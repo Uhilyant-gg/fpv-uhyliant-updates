@@ -194,8 +194,13 @@ jobs:
           git add "releases/$VERSION" "$CHANNEL/release.json"
           git commit -m "Publish FPV Uhyliant v$VERSION metadata"
           git tag -a "v$VERSION" -m "FPV Uhyliant v$VERSION" "$SOURCE_SHA"
-          git push origin HEAD:main
-          git push origin "v$VERSION"
+          # Metadata and tag go together: a refused tag must not leave a manifest without its download.
+          for attempt in 1 2 3 4; do
+            git push --atomic origin HEAD:main "v$VERSION" && exit 0
+            echo "push refused (attempt $attempt), retrying"; sleep $((attempt * 10))
+            git fetch origin main && git rebase origin/main
+          done
+          exit 1
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
