@@ -1,21 +1,21 @@
 {
   "product": "FPV-Uhyliant",
   "channel": "test",
-  "version": "2.0.17",
-  "build": 2017,
+  "version": "2.0.18",
+  "build": 2018,
   "mandatory": false,
   "minimumUpdaterVersion": "1.5.0",
   "package": {
-    "file": "FPV-Uhyliant-v2.0.17-test-UA-Windows.zip",
-    "url": "https://<scrubbed-url-domain>/Uhilyant-gg/fpv-uhyliant-updates/releases/download/v2.0.17/FPV-Uhyliant-v2.0.17-test-UA-Windows.zip",
-    "sha256": "bb386e74b103290c7991f23bdda4f0959bfaaf532e79bd6c7c776356c54b51b3"
+    "file": "FPV-Uhyliant-v2.0.18-test-UA-Windows.zip",
+    "url": "https://<scrubbed-url-domain>/Uhilyant-gg/fpv-uhyliant-updates/releases/download/v2.0.18/FPV-Uhyliant-v2.0.18-test-UA-Windows.zip",
+    "sha256": "f36a8166e417ae7e8c1930cb0afefa475cb06aa07d7a812e4864e433b6501818"
   },
   "releaseNotes": [
-    "Windows runtime stability with Python 3.11"
+    "Test build: flight screen side panel with auto streams, USB/UVC video and camera sound, link doctor, offline satellite map with MGRS and wind, flight controller through the camera, black box and flights journal, 20 s link test, calmer interface."
   ],
   "signature": {
     "algorithm": "Ed25519",
     "keyId": "fpv-uhyliant-production-v1",
-    "value": "cnx9G3nFv5gtV47bBHjJdwF59Nrnss0/ao2g+O3ea3Gjq9plZWHuYsRq56yl4D0kZQkAbVvvIKa2UgRX8ZLrDQ=="
+    "value": "sR9ovxj8dXv+7vj7IT19LBayHLoqJkb3ssSoY9gCfcQYrsncf0zOECwjFMgNOh67zjtl9Q2XTrwF9rgZ12hUAA=="
   }
 }
