@@ -231,3 +231,27 @@ def test_camera_health_names_its_own_causes():
     connections.statuses["c1"]["cloud"]["state"] = "unavailable"
     doctor.evaluate()
     assert doctor.code == "camera-unreachable", "an unreachable camera is not blamed on its service"
+
+
+class FcLink:
+    def __init__(self):
+        self.on = False
+
+    def alive(self):
+        return self.on
+
+
+def test_flight_controller_data_through_the_camera_proves_the_link_is_up():
+    monitor, connections, clock = Monitor(), Connections("starlink"), Clock()
+    fc = FcLink()
+    doctor = LinkDoctor(
+        monitor, Devices(), connections, internet_check=lambda: True, run_async=False, clock=clock, fc_link=fc
+    )
+    doctor.setActive(True)
+    monitor.lost = True
+    connections.statuses["c1"]["starlink"]["state"] = "unavailable"
+    doctor.evaluate()
+    assert doctor.code == "camera-unreachable"
+    fc.on = True
+    doctor.evaluate()
+    assert doctor.code == "video-only" and "дані польотника надходять" in doctor.text

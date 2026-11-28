@@ -68,6 +68,9 @@ in plain words, and the station fixes what it can by itself.
 3. Starlink dish data: outage causes, obstruction map, position and heading (also for the map).
 4. Camera health from a firmware helper: CPU temperature and load, video service, real bitrate.
 5. Video vs telemetry: video gone but telemetry alive means the camera, not the network.
+   Done with the flight controller read through the camera: when the video is gone but its data
+   still comes through the camera, the banner says "Зв’язок з камерою є (дані польотника надходять),
+   але відео немає" instead of blaming the link.
 6. The banner names the cause ("Пропав інтернет на ПК пілота", "Starlink: перешкода в небі", ...).
 7. Automatic bitrate reduction on a weak link: **a separate video-stream preset** the pilot chooses,
    not always on.

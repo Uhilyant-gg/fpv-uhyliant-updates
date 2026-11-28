@@ -328,6 +328,7 @@ def main():
         router=telemetry,
         may_probe=not_armed,
     )
+    link_doctor._fc_link = fc_link
     from extra_windows import ExtraWindowsRuntime
 
     extra_windows = ExtraWindowsRuntime(d, streams, DATA / 'extra-windows.json', host_resolver=connections.host_for)
