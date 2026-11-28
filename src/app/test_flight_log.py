@@ -1,5 +1,6 @@
 import json
 from datetime import datetime, timedelta
+from pathlib import Path
 
 from PySide6.QtCore import QCoreApplication, QSettings
 
@@ -27,7 +28,7 @@ def make(tmp_path, samples):
         default_folder=str(tmp_path / "box"),
         clock=clock,
         now=lambda: times["now"] + timedelta(seconds=clock.t),
-        open_url=lambda url: opened.append(url.toLocalFile()) or True,
+        open_url=lambda url: opened.append(str(Path(url.toLocalFile()))) or True,
     )
     return rt, clock, opened
 

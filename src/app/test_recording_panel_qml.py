@@ -19,7 +19,7 @@ opened = []
 runtime = DvrRuntime(
     settings=QSettings(str(tmp / "s.ini"), QSettings.IniFormat),
     default_folder=str(tmp / "default"),
-    open_url=lambda url: opened.append(url.toLocalFile()) or True,
+    open_url=lambda url: opened.append(str(Path(url.toLocalFile()))) or True,
 )
 engine = QQmlEngine()
 engine.rootContext().setContextProperty("dvrRuntime", runtime)

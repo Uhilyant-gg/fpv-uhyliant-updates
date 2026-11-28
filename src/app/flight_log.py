@@ -24,6 +24,8 @@ from pathlib import Path
 from PySide6.QtCore import Property, QObject, QSettings, QStandardPaths, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices
 
+from local_path import local_path
+
 FOLDER_KEY = "blackbox/folder"
 KEEP_FLIGHTS = 200
 SHORT_FLIGHT_S = 20  # shorter visits to the flight screen get no summary popup
@@ -323,8 +325,9 @@ class BlackBoxRuntime(QObject):
     # --- the folder -----------------------------------------------------------
     @Slot(str, result=bool)
     def setFolder(self, value):
-        url = QUrl(str(value))
-        path = url.toLocalFile() if url.isLocalFile() else str(value)
+        path = local_path(value)
+        if not path:
+            return False
         try:
             Path(path).mkdir(parents=True, exist_ok=True)
         except OSError:

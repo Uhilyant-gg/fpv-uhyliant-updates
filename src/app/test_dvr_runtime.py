@@ -1,6 +1,7 @@
 """DvrRuntime logic with a fake encoder; the real Qt encoder is in test_dvr_recording_qt."""
 
 from datetime import datetime
+from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QObject, QSettings, Signal
@@ -83,7 +84,7 @@ def make(tmp_path):
             clock=clock,
             now=lambda: datetime(2026, 11, 27, 12, 0, 0),
             default_folder=str(tmp_path / "Videos" / "FPV Uhyliant"),
-            open_url=lambda url: opened.append(url.toLocalFile()) or True,
+            open_url=lambda url: opened.append(str(Path(url.toLocalFile()))) or True,
             **kwargs,
         )
         runtime.opened = opened
