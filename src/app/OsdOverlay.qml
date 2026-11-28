@@ -16,6 +16,7 @@ Item {
  property var positions: ({})
  property string corner: "corners"
  property var layoutIssues: []
+ property var tileWidths: ({})
  readonly property real safeMarginX: Math.min(root.width * 0.04, 24 * scaleFactor)
  readonly property real safeMarginY: Math.min(root.height * 0.04, 24 * scaleFactor)
  signal positionChanged(string name, int x, int y)
@@ -173,6 +174,19 @@ Item {
   }
   return rank
  }
+ function groupCount(group) {
+  var count = 0
+  for (var i = 0; i < visibleTiles.length; i++) if (visibleTiles[i].group === group) count++
+  return count
+ }
+ function rightColumnCollides(tile) {
+  // On a narrow screen a top-right tile would lie over the top-left column: it goes below it instead.
+  var leftWidth = 0
+  for (var i = 0; i < visibleTiles.length; i++)
+   if (visibleTiles[i].group === "top-left") leftWidth = Math.max(leftWidth, tileWidths[visibleTiles[i].name] || 0)
+  var ownWidth = tileWidths[tile.name] || 0
+  return leftWidth > 0 && root.safeMarginX + leftWidth + 6 * root.scaleFactor > root.width - root.safeMarginX - ownWidth
+ }
  function cornerPosition(tile, axis, itemExtent) {
   // Tiles stack from three corners; bottom-right stays free for the REC and menu buttons.
   if (root.width <= 0 || root.height <= 0) return 0
@@ -182,6 +196,7 @@ Item {
   }
   var step = itemExtent + 6 * root.scaleFactor
   var rank = root.groupRank(tile)
+  if (tile.group === "top-right" && root.rightColumnCollides(tile)) rank += root.groupCount("top-left")
   if (tile.group !== "bottom-left") return (root.safeMarginY + rank * step) * 100 / root.height
   var count = 0
   for (var i = 0; i < visibleTiles.length; i++) if (visibleTiles[i].group === tile.group) count++
@@ -208,6 +223,8 @@ Item {
    property real movingX: 0
    property real movingY: 0
    width: Math.max(0, Math.min(root.width - 2 * root.safeMarginX, label.implicitWidth + 18))
+   onWidthChanged: { var widths = Object.assign({}, root.tileWidths); widths[modelData.name] = width; root.tileWidths = widths }
+   Component.onCompleted: { var widths = Object.assign({}, root.tileWidths); widths[modelData.name] = width; root.tileWidths = widths }
    height: label.implicitHeight + 14
    x: moving ? movingX : Math.min(Math.max(0, root.width - width), root.width * root.tilePosition(modelData, 0, width) / 100)
    y: moving ? movingY : Math.min(Math.max(0, root.height - height), root.height * root.tilePosition(modelData, 1, height) / 100)

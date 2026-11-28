@@ -24,7 +24,7 @@ overlay.setParentItem(window.contentItem())
 overlay.setProperty('editing', True)
 overlay.setProperty('enabledElements', {'homeDistance': True})
 window.show()
-for width, height in ((1280, 720), (1024, 768), (600, 600), (480, 854)):
+for width, height in ((1280, 720), (1024, 768), (600, 600), (480, 854), (300, 600)):
     window.resize(width, height)
     overlay.setWidth(width); overlay.setHeight(height)
     app.processEvents()

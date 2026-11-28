@@ -29,15 +29,14 @@ from PySide6.QtGui import QDesktopServices
 from PySide6.QtMultimedia import QMediaCaptureSession, QMediaFormat, QMediaRecorder, QVideoFrameInput, QVideoSink
 
 import dvr
+from local_path import local_path
 
 FOLDER_KEY = "recording/folder"
 DISK_CHECK_EVERY_TICKS = 10
 
 
 def _local_path(value) -> str:
-    text = str(value or "").strip()
-    url = QUrl(text)
-    return url.toLocalFile() if url.isLocalFile() else text
+    return local_path(value)
 
 
 def system_default_folder() -> str:
