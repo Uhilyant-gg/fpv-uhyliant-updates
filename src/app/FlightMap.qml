@@ -13,12 +13,18 @@ Item {
  id: root
  clip: true
  property var telemetry: (typeof telemetryRuntime !== "undefined" && telemetryRuntime) ? telemetryRuntime.telemetry : ({})
- readonly property bool hasDrone: telemetry.connected === true && isFinite(Number(telemetry.latitude)) && isFinite(Number(telemetry.longitude))
-                                  && telemetry.latitude !== null && telemetry.longitude !== null
- readonly property var drone: hasDrone ? QtPositioning.coordinate(Number(telemetry.latitude), Number(telemetry.longitude)) : QtPositioning.coordinate()
+ // The drone's position: the flight controller's GPS first; the Starlink dish's own position when
+ // there is no GPS (Starlink stopped giving it in May 2026; it shows up by itself if it comes back).
+ readonly property bool fcHasDrone: telemetry.connected === true && isFinite(Number(telemetry.latitude)) && isFinite(Number(telemetry.longitude))
+                                    && telemetry.latitude !== null && telemetry.longitude !== null
+ readonly property var starlinkPosition: (typeof starlinkDish !== "undefined" && starlinkDish) ? starlinkDish.position : ({})
+ readonly property bool fromStarlink: !fcHasDrone && starlinkPosition.lat !== undefined
+ readonly property bool hasDrone: fcHasDrone || fromStarlink
+ readonly property var drone: fcHasDrone ? QtPositioning.coordinate(Number(telemetry.latitude), Number(telemetry.longitude))
+                            : (fromStarlink ? QtPositioning.coordinate(starlinkPosition.lat, starlinkPosition.lon) : QtPositioning.coordinate())
  readonly property bool hasHome: isFinite(Number(telemetry.homeLatitude)) && telemetry.homeLatitude !== null && telemetry.homeLatitude !== undefined
  readonly property var home: hasHome ? QtPositioning.coordinate(Number(telemetry.homeLatitude), Number(telemetry.homeLongitude)) : QtPositioning.coordinate()
- readonly property real heading: isFinite(Number(telemetry.heading)) && telemetry.heading !== null ? Number(telemetry.heading) : 0
+ readonly property real heading: fcHasDrone && isFinite(Number(telemetry.heading)) && telemetry.heading !== null ? Number(telemetry.heading) : 0
  property var trail: []
  // Every time the map opens it follows the drone; panning by hand turns that off until pressed again.
  property bool follow: true
@@ -142,6 +148,8 @@ Item {
    anchorPoint.y: arrow.height / 2
    sourceItem: Canvas {
     id: arrow
+    property bool round: root.fromStarlink
+    onRoundChanged: requestPaint()
     width: 30; height: 30
     // Turned along the heading, against the map's own turn.
     rotation: root.heading - view.map.bearing
@@ -149,7 +157,9 @@ Item {
      var ctx = getContext("2d")
      ctx.reset()
      ctx.beginPath()
-     ctx.moveTo(15, 2); ctx.lineTo(27, 27); ctx.lineTo(15, 21); ctx.lineTo(3, 27); ctx.closePath()
+     // From Starlink there is no heading: a ring instead of an arrow.
+     if (round) ctx.arc(15, 15, 10, 0, Math.PI * 2)
+     else { ctx.moveTo(15, 2); ctx.lineTo(27, 27); ctx.lineTo(15, 21); ctx.lineTo(3, 27); ctx.closePath() }
      ctx.fillStyle = "#ffb84d"; ctx.fill()
      ctx.lineWidth = 2; ctx.strokeStyle = "#0b1420"; ctx.stroke()
     }
@@ -296,6 +306,15 @@ Item {
   width: noDrone.implicitWidth + 16; height: noDrone.implicitHeight + 8; radius: 6
   color: "#cc0b1420"
   Text { id: noDrone; anchors.centerIn: parent; text: "Чекаю координати від польотника"; color: "#dddddd"; font.pixelSize: 11 }
+ }
+ Rectangle {
+  objectName: "flightMapFromStarlink"
+  visible: root.fromStarlink
+  anchors.horizontalCenter: parent.horizontalCenter
+  anchors.top: parent.top; anchors.topMargin: 28
+  width: fromStarlinkText.implicitWidth + 16; height: fromStarlinkText.implicitHeight + 8; radius: 6
+  color: "#cc0b1420"
+  Text { id: fromStarlinkText; anchors.centerIn: parent; text: "Позиція з антени Starlink (GPS польотника немає)"; color: "#ffb84d"; font.pixelSize: 11 }
  }
 
  Rectangle {

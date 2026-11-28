@@ -220,8 +220,11 @@ class MapTilesRuntime(QObject):
     changed = Signal()
     _progress = Signal(int, int)
 
-    def __init__(self, root: Path, telemetry, fetcher=fetch_tile, serve=True, run_async=True, interval_ms=10000):
+    def __init__(
+        self, root: Path, telemetry, fetcher=fetch_tile, serve=True, run_async=True, interval_ms=10000, fallback=None
+    ):
         super().__init__()
+        self._fallback = fallback  # () -> {lat, lon} when the flight controller has no GPS (Starlink)
         self._store = TileStore(root)
         self._telemetry = telemetry
         self._fetcher = fetcher
@@ -277,7 +280,11 @@ class MapTilesRuntime(QObject):
         try:
             lat, lon = float(t.get("latitude")), float(t.get("longitude"))
         except (TypeError, ValueError):
-            return None
+            spare = (self._fallback() if self._fallback else None) or {}
+            try:
+                lat, lon = float(spare.get("lat")), float(spare.get("lon"))
+            except (TypeError, ValueError):
+                return None
         return (lat, lon) if -85 < lat < 85 and -180 <= lon <= 180 and (lat or lon) else None
 
     @Slot()

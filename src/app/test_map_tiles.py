@@ -113,3 +113,16 @@ def test_a_missing_detailed_tile_is_an_enlarged_part_of_a_coarser_one(tmp_path):
     assert enlarged.width() == 256 and enlarged.pixelColor(128, 128).green() > 80
     assert mt.overzoom(store, 18, 0, 0) is None, "nothing coarser kept: nothing to show"
     assert not store.has(18, 401, 803), "an enlarged part is not kept: the real tile comes later"
+
+
+def test_starlink_position_is_used_when_the_flight_controller_has_no_gps(tmp_path):
+    calls = []
+    spare = {}
+    rt = mt.MapTilesRuntime(
+        tmp_path, Telemetry(), fetcher=fake_fetch(calls), serve=False, run_async=False, fallback=lambda: spare
+    )
+    rt.check()
+    assert calls == []
+    spare.update(lat=50.45, lon=30.52)
+    rt.check()
+    assert calls, "the area around the Starlink position is fetched"
