@@ -182,7 +182,8 @@ fetches ahead the area around the drone (about 1-2 km in detail up to zoom 17, 1
 tiles, ~6 MB) and, when the drone is 1 km further, the new tiles only. Nothing kept is fetched again;
 the folder is capped at 1.5 GB (least used tiles go first). No bulk download of whole regions: only
 what the pilot flies over, at a viewer's pace. Each map window starts following the drone.
-Still to do: the Starlink position as a second source.
+The Starlink position as a second source is dropped: since May 2026 the dish no longer gives its
+location over the local gRPC API; the drone's position comes from the flight controller's GPS.
 
 ## Out of scope
 - Payload-drop / impact-point calculators are not built by this project.
