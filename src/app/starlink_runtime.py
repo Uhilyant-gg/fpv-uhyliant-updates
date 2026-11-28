@@ -16,12 +16,15 @@ from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 import starlink_dish as sd
 
 POLL_MS = 3000
+LOCATION_EVERY_S = 30  # while the dish gives its position
+LOCATION_RETRY_S = 600  # while it does not (Starlink stopped giving it in May 2026)
 
 
 class StarlinkRuntime(QObject):
     changed = Signal()
     _status = Signal(object)
     _cause = Signal(str)
+    _located = Signal(object)
 
     def __init__(self, devices, connections, shell_for, run_async=True, poll_ms=POLL_MS, clock=time.monotonic):
         super().__init__()
@@ -41,6 +44,10 @@ class StarlinkRuntime(QObject):
         self._last_cause = ""
         self._status.connect(self._apply)
         self._cause.connect(self._apply_cause)
+        self._located.connect(self._apply_location)
+        self._position: dict = {}
+        self._location_at = -1e9
+        self._location_busy = False
         self._timer = QTimer(self)
         self._timer.setInterval(poll_ms)
         self._timer.timeout.connect(self.poll)
@@ -58,6 +65,11 @@ class StarlinkRuntime(QObject):
     def reason(self):
         """Why there is no dish data, in plain words."""
         return self._reason
+
+    @Property("QVariantMap", notify=changed)
+    def position(self):
+        """The dish's (the drone's) position when Starlink gives it: {lat, lon, alt}; else empty."""
+        return dict(self._position)
 
     @Property(str, notify=changed)
     def lastOutageCause(self):
@@ -141,12 +153,36 @@ class StarlinkRuntime(QObject):
 
         self._run(work)
 
+    def _ask_location(self, host):
+        wait = LOCATION_EVERY_S if self._position else LOCATION_RETRY_S
+        if self._location_busy or self._clock() - self._location_at < wait:
+            return
+        self._location_busy, self._location_at = True, self._clock()
+
+        def work():
+            try:
+                found = self._with_session(host, lambda s: sd.ask_location(s.open_tcp))
+            except Exception:
+                found = None
+            self._located.emit(found)
+
+        self._run(work)
+
+    def _apply_location(self, found):
+        self._location_busy = False
+        if (found or {}) != self._position:
+            self._position = dict(found or {})
+            self.changed.emit()
+
     def _apply(self, result):
         self._busy = False
         if "error" in result:
             self._available, self._reason = False, result["error"]
         else:
             self._available, self._reason, self._data = True, "", result
+            host = self._host()
+            if host:
+                self._ask_location(host)
         self.changed.emit()
 
     @Slot(int)

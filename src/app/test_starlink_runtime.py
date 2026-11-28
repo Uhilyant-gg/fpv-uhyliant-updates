@@ -50,8 +50,11 @@ class Channel:
 
     def sendall(self, data):
         self.sent += data
-        field = sd.GET_HISTORY if data.endswith(sd.frame(sd.request(sd.GET_HISTORY))) else sd.GET_STATUS
-        body = sd.frame(self.answers[field])
+        if data.endswith(sd.frame(sd.request(sd.GET_LOCATION))):
+            field = sd.GET_LOCATION
+        else:
+            field = sd.GET_HISTORY if data.endswith(sd.frame(sd.request(sd.GET_HISTORY))) else sd.GET_STATUS
+        body = sd.frame(self.answers.get(field, b""))
         self.reply = [b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % len(body) + body, b""]
 
     def recv(self, n):
@@ -107,3 +110,30 @@ def test_no_camera_path_or_a_silent_dish_is_explained():
     rt.poll()
     assert not rt.available and rt.reason == "Антена Starlink не відповідає через камеру"
     assert Shell.closed == 1, "a failed session is closed and reopened next time"
+
+
+def lla(lat, lon, alt):
+    import struct
+
+    from test_starlink_dish import field
+
+    doubles = b"".join(field(n, 1, struct.pack("<d", v)) for n, v in ((1, lat), (2, lon), (3, alt)))
+    return msg(sd.GET_LOCATION, msg(1, doubles) + field(4, 1, struct.pack("<d", 3.5)))
+
+
+def test_dish_position_is_asked_and_kept_for_when_starlink_gives_it_again():
+    rt = make()
+    rt.poll()
+    assert rt.position == {}, "Starlink gives no position now: nothing shown"
+    rt._location_at = -1e9
+    Shell.answers[sd.GET_LOCATION] = lla(50.45, 30.52, 180.0)
+    rt.poll()
+    assert rt.position == {"lat": 50.45, "lon": 30.52, "alt": 180.0, "sigmaM": 3.5}
+
+
+def test_dish_position_is_not_asked_often_while_refused():
+    rt = make()
+    rt.poll()
+    asked_at = rt._location_at
+    rt.poll()
+    assert rt._location_at == asked_at, "while refused: asked again only after 10 minutes"

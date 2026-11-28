@@ -141,3 +141,13 @@ def test_outage_cause_from_the_dish_history():
     assert sd.outage_cause(hist, 4) == "Starlink втратив зв’язок із мережею"
     hist["drop"] = [0.0] * size
     assert sd.outage_cause(hist, 4).startswith("Starlink працював")
+
+
+def test_location_answer_and_refusal():
+    import struct
+
+    lla = b"".join(field(n, 1, struct.pack("<d", v)) for n, v in ((1, 48.5), (2, 35.0), (3, 120.0)))
+    assert sd.location(sd.decode(msg(1017, msg(1, lla)))) == {"lat": 48.5, "lon": 35.0, "alt": 120.0}
+    assert sd.location({}) is None, "refused: an empty answer"
+    zero = b"".join(field(n, 1, struct.pack("<d", 0.0)) for n in (1, 2, 3))
+    assert sd.location(sd.decode(msg(1017, msg(1, zero)))) is None, "0,0 is no position"

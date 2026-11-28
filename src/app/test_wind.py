@@ -57,3 +57,13 @@ def test_asked_for_the_drone_and_again_only_when_needed():
     rt._fetcher = lambda url: (_ for _ in ()).throw(OSError("offline"))
     rt.check()
     assert rt.available and rt.wind["levelM"] == 120, "the last known wind is kept when the internet is gone"
+
+
+def test_starlink_position_when_there_is_no_gps():
+    spare = {"lat": 50.45, "lon": 30.52, "alt": 180.0}
+    asked = []
+    rt = wind.WindRuntime(
+        Telemetry(), fetcher=lambda url: asked.append(url) or ANSWER, run_async=False, fallback=lambda: spare
+    )
+    rt.check()
+    assert asked and rt.wind["levelM"] == 10, "no height above take-off from the dish: the 10 m wind"

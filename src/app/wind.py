@@ -79,8 +79,11 @@ class WindRuntime(QObject):
     changed = Signal()
     _fetched = Signal(object, object)
 
-    def __init__(self, telemetry, fetcher=fetch, run_async=True, clock=time.monotonic, interval_ms=30000):
+    def __init__(
+        self, telemetry, fetcher=fetch, run_async=True, clock=time.monotonic, interval_ms=30000, fallback=None
+    ):
         super().__init__()
+        self._fallback = fallback  # () -> {lat, lon, alt} when the flight controller has no GPS (Starlink)
         self._telemetry = telemetry
         self._fetcher = fetcher
         self._run_async = run_async
@@ -124,7 +127,12 @@ class WindRuntime(QObject):
         try:
             lat, lon = float(t.get("latitude")), float(t.get("longitude"))
         except (TypeError, ValueError):
-            return None, None
+            spare = (self._fallback() if self._fallback else None) or {}
+            try:
+                lat, lon = float(spare.get("lat")), float(spare.get("lon"))
+            except (TypeError, ValueError):
+                return None, None
+            return (lat, lon), None  # the dish's height is above sea level, not above take-off
         return (lat, lon), t.get("altitude")
 
     @Slot()

@@ -24,6 +24,11 @@ Item {
  function selectFound(item) { selectedFound = item }
  function readiness(item) { return item ? devicesModel.onboardingReadiness(item.host) : ({ready:false,stageable:false,reason:""}) }
  function readySaved(item) { if (!item) return false; for (var i = 0; i < devicesModel.homeItems.length; i++) if (devicesModel.homeItems[i].host === item.host) return true; return false }
+ // Found cameras that are not saved yet: the saved ones are already on the left.
+ readonly property var newFound: devicesModel.discovered.filter(function(found) {
+  for (var i = 0; i < devicesModel.items.length; i++) if (devicesModel.items[i].host === found.host) return false
+  return true
+ })
  function savedStateText(item) { return item.onboardingState === "pending-firmware" ? "Потрібна перевірка прошивки" : (item.onboardingState === "pending-video" ? "Потрібна перевірка відео" : item.healthLabel) }
 
  Rectangle { anchors.fill: parent; color: "#08111b" }
@@ -44,7 +49,7 @@ Item {
     Button { text: devicesModel.scanning ? "Скасувати" : "Знайти камери"; font.bold: true; Layout.preferredHeight: 44; onClicked: devicesModel.scanning ? devicesModel.cancelDiscovery() : devicesModel.discoverOpenIPC(); HoverHint { text: devicesModel.scanning ? "Зупинити поточний пошук." : "Автоматично перевірити доступні безпечні приватні мережі." } }
     Button { text: "Вказати IP"; flat: true; onClicked: manualPopup.open(); HoverHint { text: "Перевірити камеру безпосередньо за приватною IPv4-адресою." } }
     Item { Layout.fillWidth: true }
-    ColumnLayout { visible: devicesModel.scanning || devicesModel.scanStatus !== "Готово"; spacing: 3; Text { text: devicesModel.scanStage; color: fg; horizontalAlignment: Text.AlignRight; Layout.fillWidth: true; font.pixelSize: 12 } ProgressBar { from: 0; to: Math.max(1, devicesModel.scanTotal); value: devicesModel.scanDone; Layout.preferredWidth: 230 } Text { text: devicesModel.foundCount + " знайдено"; color: muted; font.pixelSize: 11; horizontalAlignment: Text.AlignRight; Layout.fillWidth: true } }
+    ColumnLayout { visible: devicesModel.scanning; spacing: 3; Text { text: devicesModel.scanStage; color: fg; horizontalAlignment: Text.AlignRight; Layout.fillWidth: true; font.pixelSize: 12 } ProgressBar { from: 0; to: Math.max(1, devicesModel.scanTotal); value: devicesModel.scanDone; Layout.preferredWidth: 230 } Text { text: devicesModel.foundCount + " знайдено"; color: muted; font.pixelSize: 11; horizontalAlignment: Text.AlignRight; Layout.fillWidth: true } }
    }
   }
   SplitView {
@@ -60,11 +65,11 @@ Item {
       section.delegate: Text { required property string section; width: savedList.width; height: 24; verticalAlignment: Text.AlignVCenter; text: section; color: muted; font.bold: true; font.pixelSize: 11 }
       delegate: Rectangle {
        required property var modelData
-       width: savedList.width; height: 98; radius: 12
+       width: savedList.width; height: 66; radius: 12
        color: selectedSaved && selectedSaved.id === modelData.id ? raised : "transparent"
        border.color: modelData.active ? accent : "transparent"
        MouseArea { anchors.fill: parent; onClicked: selectedSaved = modelData }
-       Column { anchors.fill: parent; anchors.margins: 8; spacing: 2; Text { text: modelData.name; color: fg; font.bold: true; elide: Text.ElideRight; width: parent.width } Text { text: modelData.deviceTypeLabel + " · " + modelData.host; color: muted; font.pixelSize: 11; elide: Text.ElideRight; width: parent.width } Text { text: savedStateText(modelData); color: modelData.onboardingState === "ready" ? (modelData.health === "problem" ? danger : accent) : amber; font.pixelSize: 11; elide: Text.ElideRight; width: parent.width } Text { text: "Версія: " + modelData.versionLabel; color: muted; font.pixelSize: 11; elide: Text.ElideRight; width: parent.width } Text { text: "Останній зв’язок: " + lastActivity(modelData.lastObservedAt); color: muted; font.pixelSize: 11; elide: Text.ElideRight; width: parent.width } }
+       Column { anchors.fill: parent; anchors.margins: 8; spacing: 2; Text { text: modelData.name; color: fg; font.bold: true; elide: Text.ElideRight; width: parent.width } Text { text: modelData.deviceTypeLabel + " · " + modelData.host + (modelData.versionLabel && modelData.versionLabel !== "Не спостерігалася" ? " · " + modelData.versionLabel : ""); color: muted; font.pixelSize: 11; elide: Text.ElideRight; width: parent.width } Text { text: savedStateText(modelData) + " · " + lastActivity(modelData.lastObservedAt); color: modelData.onboardingState === "ready" && modelData.health === "ready" ? accent : (modelData.health === "problem" ? danger : amber); font.pixelSize: 11; elide: Text.ElideRight; width: parent.width } }
       }
      }
      RowLayout { Layout.fillWidth: true; Button { text: "Зробити активною"; Layout.fillWidth: true; enabled: selectedSaved !== null && selectedSaved.onboardingState === "ready"; onClicked: root.activateDevice(selectedSaved.id); HoverHint { text: "Вибрати лише перевірену камеру як активну для FPV." } } Button { text: "⋯"; enabled: selectedSaved !== null; onClicked: savedDetails.open(); HoverHint { text: "Показати збережені відомості про камеру." } } }
@@ -75,22 +80,23 @@ Item {
     SplitView.fillWidth: true; color: surface; radius: 16
     ColumnLayout {
      anchors.fill: parent; anchors.margins: 14; spacing: 10
-     RowLayout { Layout.fillWidth: true; Text { text: "ЗНАЙДЕНІ"; color: muted; font.bold: true; font.pixelSize: 11 } Item { Layout.fillWidth: true } Text { text: devicesModel.discovered.length === 0 ? "" : "Оберіть камеру для продовження"; color: muted; font.pixelSize: 11 } }
+     RowLayout { Layout.fillWidth: true; Text { text: "ЗНАЙДЕНІ"; color: muted; font.bold: true; font.pixelSize: 11 } Item { Layout.fillWidth: true } Text { text: root.newFound.length === 0 ? "" : "Оберіть камеру для продовження"; color: muted; font.pixelSize: 11 } }
      ListView {
-      id: foundList; Layout.fillWidth: true; Layout.fillHeight: true; spacing: 8; clip: true; model: devicesModel.discovered
+      id: foundList; Layout.fillWidth: true; Layout.fillHeight: true; spacing: 8; clip: true; model: root.newFound
       delegate: Rectangle {
        required property var modelData
        width: foundList.width; height: 78; radius: 13
        color: selectedFound && selectedFound.host === modelData.host ? raised : "#0a141f"
        MouseArea { anchors.fill: parent; onClicked: root.selectFound(modelData) }
-       RowLayout { anchors.fill: parent; anchors.margins: 12; Text { text: modelData.name + "  ·  " + modelData.host; color: fg; Layout.fillWidth: true } Text { text: root.readiness(modelData).ready ? (root.readySaved(modelData) ? "Готова · додана" : "Готова") : (root.readiness(modelData).stageable ? root.readiness(modelData).reason : (modelData.authRequired ? "Потрібен логін" : "Кандидат")); color: root.readiness(modelData).ready ? accent : muted; elide: Text.ElideRight; Layout.maximumWidth: 260 } }
+       RowLayout { anchors.fill: parent; anchors.margins: 12; Text { text: modelData.name.indexOf(modelData.host) >= 0 ? modelData.name : modelData.name + "  ·  " + modelData.host; color: fg; Layout.fillWidth: true } Text { text: root.readiness(modelData).ready ? (root.readySaved(modelData) ? "Готова · додана" : "Готова") : (root.readiness(modelData).stageable ? root.readiness(modelData).reason : (modelData.authRequired ? "Потрібен логін" : "Кандидат")); color: root.readiness(modelData).ready ? accent : muted; elide: Text.ElideRight; Layout.maximumWidth: 260 } }
       }
      }
-     ColumnLayout { visible: devicesModel.discovered.length === 0 && !devicesModel.scanning; Layout.alignment: Qt.AlignHCenter | Qt.AlignVCenter; Text { text: "Нічого не знайдено"; color: fg; font.pixelSize: 18; font.bold: true } Text { text: "Запустіть пошук або вкажіть IP камери"; color: muted } }
+     ColumnLayout { visible: root.newFound.length === 0 && !devicesModel.scanning; Layout.alignment: Qt.AlignHCenter | Qt.AlignVCenter; Text { text: devicesModel.discovered.length > 0 ? "Нових камер не знайдено" : "Нічого не знайдено"; color: fg; font.pixelSize: 18; font.bold: true } Text { text: "Станція шукала в мережах цього ПК. Можна вказати IP камери вручну."; color: muted } }
      RowLayout {
       Layout.fillWidth: true
+      visible: root.newFound.length > 0
       Button {
-        text: selectedFound === null ? "Перевірити камеру" : (root.readiness(selectedFound).ready ? (root.readySaved(selectedFound) ? "Вже на головному екрані" : "Додати на головний екран") : (root.readiness(selectedFound).stageable ? (root.readiness(selectedFound).state === "pending-firmware" ? "Підготувати прошивку" : "Зберегти для перевірки") : "Перевірити доступ"))
+        text: selectedFound === null ? "Оберіть камеру зі списку" : (root.readiness(selectedFound).ready ? (root.readySaved(selectedFound) ? "Вже на головному екрані" : "Додати на головний екран") : (root.readiness(selectedFound).stageable ? (root.readiness(selectedFound).state === "pending-firmware" ? "Підготувати прошивку" : "Зберегти для перевірки") : "Перевірити доступ"))
         font.bold: true
         enabled: selectedFound !== null && ((root.readiness(selectedFound).ready && !root.readySaved(selectedFound)) || root.readiness(selectedFound).stageable || (!selectedFound.openipc || !selectedFound.identityVerified))
         onClicked: {
@@ -131,7 +137,7 @@ Item {
    Text { visible: devicesModel.manualBusy; text: "Перевіряємо камеру…"; color: blue }
    Text { visible: !devicesModel.manualBusy && devicesModel.manualMessage !== ""; text: devicesModel.manualMessage; color: devicesModel.manualStatus === "added" || devicesModel.manualStatus === "verified" ? accent : muted; wrapMode: Text.WordWrap; Layout.fillWidth: true; font.bold: true }
    Text { visible: devicesModel.manualError !== ""; text: devicesModel.manualError; color: danger; wrapMode: Text.WordWrap; Layout.fillWidth: true }
-   Rectangle { visible: devicesModel.manualStatus === "verified" && manualPopup.verifiedHost !== "" && manualIp.text.trim() === manualPopup.verifiedHost && devicesModel.manualResult.openipc === true && devicesModel.manualResult.identityVerified === true; Layout.fillWidth: true; height: 104; radius: 12; color: "#15392f"; Column { anchors.fill: parent; anchors.margins: 10; spacing: 4; Text { text: "OpenIPC підтверджено"; color: accent; font.bold: true } Text { text: "Платформа / SoC: " + value(devicesModel.manualResult.identity.platform) + " / " + value(devicesModel.manualResult.identity.soc); color: fg } Text { text: "Сенсор: " + value(devicesModel.manualResult.identity.sensor); color: fg } Text { text: "Прошивка: " + value(devicesModel.manualResult.identity.firmware); color: fg } } }
+   Rectangle { visible: devicesModel.manualStatus === "verified" && manualPopup.verifiedHost !== "" && manualIp.text.trim() === manualPopup.verifiedHost && devicesModel.manualResult.openipc === true && devicesModel.manualResult.identityVerified === true; Layout.fillWidth: true; height: 104; radius: 12; color: "#15392f"; Column { anchors.fill: parent; anchors.margins: 10; spacing: 4; Text { text: "OpenIPC підтверджено"; color: accent; font.bold: true } Text { text: "Платформа / SoC: " + value((devicesModel.manualResult.identity || {}).platform) + " / " + value((devicesModel.manualResult.identity || {}).soc); color: fg } Text { text: "Сенсор: " + value((devicesModel.manualResult.identity || {}).sensor); color: fg } Text { text: "Прошивка: " + value((devicesModel.manualResult.identity || {}).firmware); color: fg } } }
    Rectangle { visible: devicesModel.manualStatus === "added" && manualPopup.addedHost !== ""; Layout.fillWidth: true; height: 48; radius: 12; color: "#15392f"; Text { anchors.centerIn: parent; text: "Камеру " + manualPopup.addedHost + " додано на головний екран"; color: accent; font.bold: true } }
    RowLayout {
     Layout.fillWidth: true

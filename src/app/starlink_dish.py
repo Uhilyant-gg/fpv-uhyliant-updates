@@ -19,6 +19,9 @@ PATH = "/SpaceX.API.Device.Device/Handle"
 # Request oneof → Response oneof
 GET_STATUS, DISH_GET_STATUS = 1004, 2004
 GET_HISTORY, DISH_GET_HISTORY = 1007, 2006
+# The dish's own position. Since May 2026 Starlink no longer answers it over the local API; the
+# station keeps asking now and then, so the map gets it again by itself if Starlink brings it back.
+GET_LOCATION, GET_LOCATION_ANSWERS = 1017, (1017, 2017)
 
 STATE_TEXT = {0: "стан невідомий", 1: "на зв’язку", 2: "шукає супутник", 3: "завантажується"}
 ALERT_TEXT = {
@@ -87,6 +90,13 @@ def _float(fields, number, default=None):
     if not raw or not isinstance(raw[-1], bytes) or len(raw[-1]) != 4:
         return default
     return struct.unpack("<f", raw[-1])[0]
+
+
+def _double(fields, number, default=None):
+    raw = fields.get(number)
+    if not raw or not isinstance(raw[-1], bytes) or len(raw[-1]) != 8:
+        return default
+    return struct.unpack("<d", raw[-1])[0]
 
 
 def _int(fields, number, default=0):
@@ -181,6 +191,38 @@ def call(open_channel, field: int, answer: int, timeout=4.0) -> dict:
         channel.close()
     response = decode(unframe(http_body(bytes(raw))))
     return _message(response, answer)
+
+
+def location(response_fields: dict) -> dict | None:
+    """{lat, lon, alt} from a get_location answer, or None when the dish gives none."""
+    for answer in GET_LOCATION_ANSWERS:
+        message = _message(response_fields, answer)
+        lla = _message(message, 1)
+        lat, lon, alt = _double(lla, 1), _double(lla, 2), _double(lla, 3)
+        if lat is not None and lon is not None and -90 <= lat <= 90 and -180 <= lon <= 180 and (lat or lon):
+            out = {"lat": lat, "lon": lon, "alt": alt}
+            sigma = _double(message, 4)
+            if sigma is not None and sigma >= 0:
+                out["sigmaM"] = sigma
+            return out
+    return None
+
+
+def ask_location(open_channel, timeout=4.0) -> dict | None:
+    """Ask the dish where it is; None when it does not say (refused or not supported)."""
+    channel = open_channel(DISH_HOST, GRPC_WEB_PORT)
+    try:
+        channel.settimeout(timeout)
+        channel.sendall(http_request(request(GET_LOCATION)))
+        raw = bytearray()
+        while True:
+            chunk = channel.recv(65536)
+            if not chunk:
+                break
+            raw += chunk
+    finally:
+        channel.close()
+    return location(decode(unframe(http_body(bytes(raw)))))
 
 
 # --- what the pilot needs --------------------------------------------------------

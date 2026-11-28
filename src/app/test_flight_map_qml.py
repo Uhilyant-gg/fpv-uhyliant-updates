@@ -29,8 +29,20 @@ class Telemetry(QObject):
         self.changed.emit()
 
 tel = Telemetry()
+
+class Dish(QObject):
+    changed = Signal()
+    def __init__(self):
+        super().__init__()
+        self._p = {}
+    @Property("QVariantMap", notify=changed)
+    def position(self):
+        return self._p
+
+dish = Dish()
 engine = QQmlEngine()
 engine.rootContext().setContextProperty("telemetryRuntime", tel)
+engine.rootContext().setContextProperty("starlinkDish", dish)
 import tempfile, pathlib
 sys.path.insert(0, str(pathlib.Path(sys.argv[1]).parent))
 from map_marks import MapMarksRuntime
@@ -112,6 +124,16 @@ field.setProperty("text", "36U UA 24182 91607")
 item.findChild(QObject, "flightMapMgrsAdd").clicked.emit()
 pump(0.2)
 assert [m["name"] for m in marks.marks] == ["1"] and field.property("text") == ""
+# No GPS from the flight controller: the dish's own position, marked as such.
+tel.set(connected=False)
+dish._p = {"lat": 48.5, "lon": 35.0, "alt": 150.0}
+dish.changed.emit()
+pump(0.3)
+assert item.property("hasDrone") and item.property("fromStarlink")
+assert child("flightMapFromStarlink").isVisible()
+tel.set(connected=True, latitude=50.45, longitude=30.52, heading=90)
+pump(0.2)
+assert not item.property("fromStarlink"), "the flight controller's GPS comes first"
 print("ok")
 """
 

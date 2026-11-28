@@ -430,10 +430,12 @@ def main():
     map_marks = MapMarksRuntime(DATA / 'map-marks.json')
     from wind import WindRuntime
 
-    wind_runtime = WindRuntime(telemetry)
+    wind_runtime = WindRuntime(telemetry, fallback=lambda: starlink_dish.position)
     from map_tiles import MapTilesRuntime
 
-    map_tiles = MapTilesRuntime(DATA / 'map-tiles', telemetry, serve=not x.first_run_acceptance_smoke)
+    map_tiles = MapTilesRuntime(
+        DATA / 'map-tiles', telemetry, serve=not x.first_run_acceptance_smoke, fallback=lambda: starlink_dish.position
+    )
     from link_test import LinkTestRuntime
 
     def link_test_sample():
