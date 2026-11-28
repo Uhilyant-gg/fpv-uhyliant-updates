@@ -87,8 +87,10 @@ class LinkDoctor(QObject):
         tick_ms=1000,
         starlink=None,
         camera=None,
+        fc_link=None,
     ):
         super().__init__()
+        self._fc_link = fc_link  # the flight controller's data through the camera: proves the path is up
         self._starlink = starlink
         self._camera = camera  # the camera's own health (temperature, load, video service)
         self._lost_at = None
@@ -193,10 +195,22 @@ class LinkDoctor(QObject):
             warning = self._starlink.warning()
             if warning and self._verdict["level"] == "ok":
                 self._verdict = {"code": "starlink", "level": "warning", "text": warning}
+        if (
+            lost
+            and self._fc_link is not None
+            and self._fc_link.alive()
+            and self._verdict["code"] in ("checking", "no-packets", "camera-unreachable")
+        ):
+            # The flight controller's data still comes through the camera: the link is up, the video is not.
+            self._verdict = {
+                "code": "video-only",
+                "level": "lost",
+                "text": "Зв’язок з камерою є (дані польотника надходять), але відео немає · чекаю відео",
+            }
         if self._camera is not None:
             if (
                 lost
-                and self._verdict["code"] in ("camera-silent", "checking", "no-packets")
+                and self._verdict["code"] in ("camera-silent", "checking", "no-packets", "video-only")
                 and self._camera.video_service_down()
             ):
                 self._verdict = {

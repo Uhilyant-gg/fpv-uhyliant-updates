@@ -189,6 +189,7 @@ class FcLinkRuntime(QObject):
         self._poll.setInterval(250)
         self._poll.timeout.connect(self._ask_msp)
         self._poll_index = 0
+        self._data_at = -1e9
 
     # --- saved per camera: what was found, and what the pilot set by hand ------------------
     def _load(self) -> dict:
@@ -240,6 +241,10 @@ class FcLinkRuntime(QObject):
         if self._state == "none":
             return "польотник на портах камери не знайдено"
         return "ще не шукали"
+
+    def alive(self) -> bool:
+        """For the link doctor: the flight controller's data came through the camera just now."""
+        return self._state == "streaming" and self._clock() - self._data_at <= 2.0
 
     @Property(bool, notify=changed)
     def streaming(self):
@@ -412,6 +417,7 @@ class FcLinkRuntime(QObject):
         if generation != self._generation:
             return
         protocol = (self._link() or {}).get("protocol")
+        self._data_at = self._clock()
         if self._state != "streaming":
             self._state = "streaming"
             self.changed.emit()
