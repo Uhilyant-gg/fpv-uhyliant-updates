@@ -3,14 +3,15 @@ import QtQuick
 // Frames received in each of the last seconds, newest on the right.
 // A second without video is a full-height red bar, so an outage is seen at a glance.
 Item {
+ Theme { id: theme }
  id: root
  property var values: []
  // As many seconds as fit with bars at least 2 px wide; the newest are kept.
  property int slots: Math.max(10, Math.min(60, Math.floor((width - 4) / 3)))
  readonly property var shown: values.length > slots ? values.slice(values.length - slots) : values
- property color green: "#27d59a"
- property color amber: "#ffb84d"
- property color red: "#ff6678"
+ property color green: theme.ok
+ property color amber: theme.warn
+ property color red: theme.bad
  readonly property real peak: {
   var top = 1
   for (var i = 0; i < shown.length; i++) top = Math.max(top, Number(shown[i]))
@@ -19,7 +20,7 @@ Item {
  implicitWidth: 120
  implicitHeight: 22
 
- Rectangle { anchors.fill: parent; color: "#0f1c2b"; radius: 3 }
+ Rectangle { anchors.fill: parent; color: theme.surface2; radius: 3 }
  Row {
   anchors.fill: parent
   anchors.margins: 2

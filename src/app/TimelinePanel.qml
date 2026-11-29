@@ -3,14 +3,15 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 Item {
+ Theme { id: theme }
  id: root
  signal closeRequested()
  property var items: timelineRuntime.items
- property color foreground: "#f4f7fb"
- property color secondary: "#8fa1b7"
- property color line: "#273d55"
- property color green: "#27d59a"
- property color amber: "#ffb84d"
+ property color foreground: theme.text
+ property color secondary: theme.textDim
+ property color line: theme.line
+ property color green: theme.ok
+ property color amber: theme.warn
 
  ColumnLayout {
   anchors.fill: parent
@@ -34,7 +35,7 @@ Item {
    Layout.fillWidth: true
    Layout.fillHeight: true
    radius: 10
-   color: "#0b1420"
+   color: theme.surface2
    border.color: root.line
    ListView {
     id: eventList
@@ -48,7 +49,7 @@ Item {
      width: eventList.width
      height: 48
      radius: 7
-     color: "#0d1723"
+     color: theme.surface2
      RowLayout {
       anchors.fill: parent
       anchors.margins: 10

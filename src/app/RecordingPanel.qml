@@ -4,13 +4,14 @@ import QtQuick.Dialogs
 import QtQuick.Layouts
 
 Item {
+ Theme { id: theme }
  id: root
  signal closeRequested()
- property color fg: "#f4f7fb"
- property color sub: "#b7c8da"
- property color line: "#273d55"
- property color green: "#3ddc97"
- property color red: "#ff6678"
+ property color fg: theme.text
+ property color sub: theme.textDim
+ property color line: theme.line
+ property color green: theme.ok
+ property color red: theme.bad
 
  ColumnLayout {
   anchors.fill: parent
@@ -33,7 +34,7 @@ Item {
    Layout.fillWidth: true
    implicitHeight: folderColumn.implicitHeight + 24
    radius: 12
-   color: "#132235"
+   color: theme.surface2
    border.color: root.line
    ColumnLayout {
     id: folderColumn
@@ -65,7 +66,7 @@ Item {
    Layout.fillWidth: true
    implicitHeight: boxColumn.implicitHeight + 24
    radius: 12
-   color: "#132235"
+   color: theme.surface2
    border.color: root.line
    ColumnLayout {
     id: boxColumn

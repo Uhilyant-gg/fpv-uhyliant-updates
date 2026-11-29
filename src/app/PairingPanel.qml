@@ -3,16 +3,17 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 Item {
+ Theme { id: theme }
     id: root
 
     signal closeRequested()
 
-    property color fg: "#f4f7fb"
-    property color sub: "#8fa1b7"
-    property color line: "#273d55"
-    property color green: "#27d59a"
-    property color amber: "#ffb84d"
-    property color red: "#ff6678"
+    property color fg: theme.text
+    property color sub: theme.textDim
+    property color line: theme.line
+    property color green: theme.ok
+    property color amber: theme.warn
+    property color red: theme.bad
 
     ColumnLayout {
         anchors.fill: parent
@@ -34,7 +35,7 @@ Item {
             Layout.fillWidth: true
             implicitHeight: statusColumn.implicitHeight + 24
             radius: 8
-            color: "#101d2d"
+            color: theme.surface2
             border.color: line
 
             ColumnLayout {
@@ -86,7 +87,7 @@ Item {
                 width: trustedList.width
                 height: itemColumn.implicitHeight + 20
                 radius: 8
-                color: "#101d2d"
+                color: theme.surface2
                 border.color: line
 
                 ColumnLayout {

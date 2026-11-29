@@ -5,11 +5,12 @@ import QtQuick.Layouts
 // The pilot's layouts of the additional windows, as little pictures of the screen.
 // Nothing opens unless the pilot presses it; what each tile does is said in its hint.
 Item {
+ Theme { id: theme }
  id: root
  signal closeRequested()
- property color fg: "#f4f7fb"
- property color sub: "#b7c8da"
- property color accent: "#27d59a"
+ property color fg: theme.text
+ property color sub: theme.textDim
+ property color accent: theme.ok
  implicitWidth: grid.implicitWidth + 24
  implicitHeight: grid.implicitHeight + 24
 
@@ -26,8 +27,8 @@ Item {
   padding: 0
   background: Rectangle {
    radius: 10
-   color: tile.down ? "#2b4a6a" : (tile.hovered ? "#1f3550" : "#132235")
-   border.color: tile.hovered ? "#7897b5" : "#2f4860"
+   color: tile.down ? theme.pressed : (tile.hovered ? theme.pressed : theme.surface2)
+   border.color: tile.hovered ? theme.lineStrong : theme.line
    border.width: tile.dashed ? 0 : 1
   }
   contentItem: Item {
@@ -35,8 +36,8 @@ Item {
     id: screen
     anchors.centerIn: parent
     width: 76; height: 43; radius: 4
-    color: tile.dashed ? "transparent" : "#24425f"
-    border.color: tile.dashed ? root.sub : "#5f7f9e"
+    color: tile.dashed ? "transparent" : theme.pressed
+    border.color: tile.dashed ? root.sub : theme.lineStrong
     border.width: tile.dashed ? 1.5 : 1
     Repeater {
      model: tile.shapes
@@ -59,7 +60,7 @@ Item {
     color: root.fg
     font.pixelSize: tile.dashed ? 24 : 16
     font.bold: true
-    style: Text.Outline; styleColor: "#0b1420"
+    style: Text.Outline; styleColor: theme.surface2
    }
    Rectangle { // delete, only on a saved layout under the mouse
     id: del
@@ -67,8 +68,8 @@ Item {
     opacity: tile.hovered ? 1 : 0
     anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 3
     width: 20; height: 20; radius: 10
-    color: delArea.containsMouse ? "#b3263a" : "#cc132235"
-    border.color: "#a56878"
+    color: delArea.containsMouse ? theme.bad : theme.surface2
+    border.color: theme.bad
     Text { anchors.centerIn: parent; text: "✕"; color: root.fg; font.pixelSize: 10 }
     MouseArea { id: delArea; anchors.fill: parent; hoverEnabled: true; onClicked: tile.deleteRequested() }
     Behavior on opacity { NumberAnimation { duration: 120 } }

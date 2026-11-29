@@ -3,6 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 Item {
+ Theme { id: theme }
  id: root
  signal closeRequested()
  signal openDiagnostics()
@@ -17,12 +18,12 @@ Item {
  property bool osdEnabled: true
  property string controllerHealth: "unknown"
  property string controllerDetail: ""
- property color foreground: "#f4f7fb"
- property color secondary: "#b7c8da"
- property color line: "#273d55"
- property color green: "#27d59a"
- property color amber: "#ffb84d"
- property color red: "#ff6678"
+ property color foreground: theme.text
+ property color secondary: theme.textDim
+ property color line: theme.line
+ property color green: theme.ok
+ property color amber: theme.warn
+ property color red: theme.bad
 
  function stateLabel(state) {
   var labels = {
@@ -100,98 +101,121 @@ Item {
   return list
  }
 
+ readonly property bool hasLinkTest: typeof linkTest !== "undefined" && linkTest !== null
+ readonly property string verdictLevel: !hasLinkTest || linkTest.running ? "" : (linkTest.result.level || "")
+ readonly property string verdictWord: verdictLevel === "ok" ? "Зв’язок добрий" : (verdictLevel === "warning" ? "Є ризик" : (verdictLevel === "bad" ? "Зв’язок поганий" : ""))
+ // One recommended action: test the link first, then fix it or go fly.
+ readonly property var recommended: {
+  if (!hasLinkTest) return {text: "Закрити", action: "close"}
+  if (linkTest.running) return {text: "Зупинити тест", action: "stop"}
+  if (verdictLevel === "bad") return {text: "Діагностика мережі", action: "diagnostics"}
+  if (verdictLevel === "ok" || verdictLevel === "warning") return {text: "Готово, до польоту", action: "close"}
+  return {text: "Перевірити зв’язок (20 с)", action: "test"}
+ }
+ function runRecommended() {
+  if (recommended.action === "test") linkTest.start()
+  else if (recommended.action === "stop") linkTest.stop()
+  else if (recommended.action === "diagnostics") root.openDiagnostics()
+  else root.closeRequested()
+ }
+
  ColumnLayout {
   anchors.fill: parent
   spacing: 12
 
   RowLayout {
    Layout.fillWidth: true
-   Text { text: "Стан підготовки"; color: root.foreground; font.pixelSize: 22; font.bold: true }
+   ColumnLayout {
+    spacing: 2
+    Layout.fillWidth: true
+    Text { text: "Передпольотна перевірка"; color: theme.text; font.pixelSize: theme.title; font.bold: true }
+    Text { text: root.cameraName || "Камеру не вибрано"; color: theme.textDim; font.pixelSize: 14 }
+   }
    Item { Layout.fillWidth: true }
-   Button { text: "Закрити"; onClicked: root.closeRequested() }
+   Button { text: "Закрити"; flat: true; Layout.preferredHeight: theme.target; onClicked: root.closeRequested() }
   }
   Rectangle {
    objectName: "linkTestBox"
    Layout.fillWidth: true
-   implicitHeight: linkTestColumn.implicitHeight + 20
-   radius: 10
-   color: "#0b1420"
-   border.color: linkTest.running ? root.line : (linkTest.result.level === "ok" ? root.green : (linkTest.result.level === "bad" ? root.red : (linkTest.result.level ? root.amber : root.line)))
+   implicitHeight: linkTestColumn.implicitHeight + 28
+   radius: theme.radius
+   color: root.verdictLevel === "" ? theme.surface2 : theme.stateTint(root.verdictLevel)
+   border.color: root.verdictLevel === "" ? theme.line : theme.stateColor(root.verdictLevel)
    ColumnLayout {
     id: linkTestColumn
     anchors.fill: parent
-    anchors.margins: 10
-    spacing: 4
+    anchors.margins: 14
+    spacing: 6
     RowLayout {
      Layout.fillWidth: true
-     Text {
-      objectName: "linkTestTitle"
-      text: linkTest.running ? "Тест зв’язку: ще " + linkTest.secondsLeft + " с" : (linkTest.result.title || "Тест зв’язку (20 с)")
-      color: linkTest.result.level === "ok" ? root.green : (linkTest.result.level === "bad" ? root.red : (linkTest.result.level ? root.amber : root.foreground))
-      font.pixelSize: 14; font.bold: true; wrapMode: Text.Wrap; Layout.fillWidth: true
+     spacing: 12
+     Rectangle {
+      visible: root.verdictLevel !== ""
+      Layout.preferredWidth: 36; Layout.preferredHeight: 36; radius: 18
+      color: theme.surface; border.color: theme.stateColor(root.verdictLevel); border.width: 2
+      Text { anchors.centerIn: parent; text: theme.stateIcon(root.verdictLevel); color: theme.stateColor(root.verdictLevel); font.pixelSize: 17; font.bold: true }
      }
-     Button { objectName: "linkTestStart"; text: linkTest.running ? "Зупинити" : (linkTest.result.level ? "Повторити" : "Почати"); enabled: root.cameraName !== ""; onClicked: linkTest.running ? linkTest.stop() : linkTest.start() }
+     ColumnLayout {
+      spacing: 1
+      Layout.fillWidth: true
+      Text {
+       objectName: "linkTestVerdict"
+       visible: text !== ""
+       text: root.verdictWord
+       color: theme.stateColor(root.verdictLevel)
+       font.pixelSize: 20; font.bold: true
+      }
+      Text {
+       objectName: "linkTestTitle"
+       text: !root.hasLinkTest ? "Тест зв’язку (20 с)" : (linkTest.running ? "Тест зв’язку: ще " + linkTest.secondsLeft + " с" : (linkTest.result.title || "Тест зв’язку (20 с): станція 20 секунд слухає відео й зв’язок"))
+       color: root.verdictLevel === "" ? theme.text : theme.textDim
+       font.pixelSize: root.verdictLevel === "" ? 16 : 14; font.bold: root.verdictLevel === ""
+       wrapMode: Text.Wrap; Layout.fillWidth: true
+      }
+     }
+     Button {
+      objectName: "linkTestStart"
+      flat: true
+      visible: root.hasLinkTest && root.verdictLevel !== "" && !linkTest.running
+      Layout.preferredHeight: theme.target
+      text: "Повторити"
+      enabled: root.cameraName !== ""
+      onClicked: linkTest.running ? linkTest.stop() : linkTest.start()
+     }
     }
-    ProgressBar { visible: linkTest.running; value: linkTest.progress; Layout.fillWidth: true }
+    ProgressBar { visible: root.hasLinkTest && linkTest.running; value: root.hasLinkTest ? linkTest.progress : 0; Layout.fillWidth: true }
     Repeater {
-     model: linkTest.running ? [] : (linkTest.result.lines || [])
-     delegate: Text { required property string modelData; text: "• " + modelData; color: root.secondary; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true }
+     model: !root.hasLinkTest || linkTest.running ? [] : (linkTest.result.lines || [])
+     delegate: Text { required property string modelData; text: "• " + modelData; color: theme.textDim; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true }
     }
    }
   }
-  Rectangle {
+  ListView {
+   id: checkList
    Layout.fillWidth: true
    Layout.fillHeight: true
-   radius: 10
-   color: "#0b1420"
-   border.color: root.line
-   ListView {
-    id: checkList
-    anchors.fill: parent
-    anchors.margins: 8
-    clip: true
-    spacing: 4
-    model: root.checks
-    delegate: Rectangle {
-     required property var modelData
-     width: checkList.width
-     height: 58
-     radius: 7
-     color: "#0d1723"
-     RowLayout {
-      anchors.fill: parent
-      anchors.margins: 10
-      spacing: 10
-      Rectangle {
-       width: 8
-       height: 8
-       radius: 4
-       color: root.stateColor(modelData.state)
-      }
-      ColumnLayout {
-       Layout.fillWidth: true
-       spacing: 2
-       Text { text: modelData.label; color: root.foreground; font.pixelSize: 12; font.bold: true }
-       Text { text: modelData.detail; color: root.secondary; font.pixelSize: 11; elide: Text.ElideRight; Layout.fillWidth: true }
-      }
-      Text {
-       text: root.stateLabel(modelData.state)
-       color: root.stateColor(modelData.state)
-       font.pixelSize: 11
-       font.bold: true
-      }
-     }
-    }
+   clip: true
+   spacing: 8
+   model: root.checks
+   delegate: CheckRow {
+    required property var modelData
+    width: checkList.width
+    label: modelData.label
+    detail: modelData.detail
+    level: modelData.state
+    stateLabel: root.stateLabel(modelData.state)
    }
   }
   Text {
    text: "Тут лише те, що станція бачить сама; рішення про політ — за пілотом."
-   color: root.secondary; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true
+   color: theme.textDim; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true
   }
   RowLayout {
    Layout.fillWidth: true
+   spacing: 10
+   Button { objectName: "preflightDiagnostics"; visible: root.recommended.action !== "diagnostics"; flat: true; text: "Діагностика мережі"; Layout.preferredHeight: theme.target; onClicked: root.openDiagnostics() }
    Item { Layout.fillWidth: true }
-   Button { objectName: "preflightDiagnostics"; text: "Діагностика мережі"; onClicked: root.openDiagnostics() }
+   PrimaryButton { objectName: "preflightRecommended"; big: false; text: root.recommended.text; enabled: root.recommended.action !== "test" || root.cameraName !== ""; onClicked: root.runRecommended() }
   }
  }
 }

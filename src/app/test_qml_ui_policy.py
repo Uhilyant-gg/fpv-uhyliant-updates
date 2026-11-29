@@ -14,7 +14,13 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
         self.assertEqual(
             set(self.qml),
             {
+                "AppearancePanel.qml",
                 "ArchiveDialog.qml",
+                "CheckRow.qml",
+                "PrimaryButton.qml",
+                "ProblemCard.qml",
+                "StatusChip.qml",
+                "Theme.qml",
                 "BackupPanel.qml",
                 "CameraSettingsDialog.qml",
                 "ControllerPanel.qml",

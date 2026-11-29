@@ -3,15 +3,16 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 Item {
+ Theme { id: theme }
  id: root
  signal closeRequested()
- property color fg: "#f4f7fb"
- property color sub: "#8fa1b7"
- property color line: "#273d55"
- property color blue: "#2387ff"
- property color green: "#3ddc97"
- property color amber: "#ffbf4a"
- property color red: "#ff6678"
+ property color fg: theme.text
+ property color sub: theme.textDim
+ property color line: theme.line
+ property color blue: theme.accent
+ property color green: theme.ok
+ property color amber: theme.warn
+ property color red: theme.bad
 
  function healthColor(health) {
   return health === "ready" ? green : (health === "problem" ? red : (health === "attention" ? amber : sub))
@@ -37,7 +38,7 @@ Item {
    Layout.fillWidth: true
    implicitHeight: statusColumn.implicitHeight + 24
    radius: 12
-   color: "#132235"
+   color: theme.surface2
    border.color: root.healthColor(controllerRuntime.health)
    ColumnLayout {
     id: statusColumn
@@ -96,7 +97,7 @@ Item {
      Rectangle {
       required property var modelData
       required property int index
-      width: 86; height: 34; radius: 8; color: "#0f1b2a"; border.color: root.line
+      width: 86; height: 34; radius: 8; color: theme.surface2; border.color: root.line
       Text { anchors.centerIn: parent; text: "К" + (index + 1) + ": " + Math.round(modelData); color: root.sub; font.pixelSize: 12 }
      }
     }
@@ -115,8 +116,8 @@ Item {
    Layout.fillWidth: true
    implicitHeight: swapColumn.implicitHeight + 20
    radius: 8
-   color: "#0f1c2b"
-   border.color: "#2f4860"
+   color: theme.surface2
+   border.color: theme.line
    ColumnLayout {
     id: swapColumn
     anchors.fill: parent

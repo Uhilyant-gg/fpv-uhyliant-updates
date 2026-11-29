@@ -3,6 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 Item {
+ Theme { id: theme }
  id: root
  signal closeRequested()
  property bool editingAllowed: true
@@ -58,7 +59,7 @@ Item {
    Layout.fillWidth: true
    Text {
     text: "Налаштування OSD станції"
-    color: "#f4f7fb"
+    color: theme.text
     font.pixelSize: 20
     font.bold: true
     Layout.fillWidth: true
@@ -68,7 +69,7 @@ Item {
 
   Text {
    text: "OSD станції — окремий шар поверх відео. Відео з польотника та його власне OSD не змінюються."
-   color: "#aebdd0"
+   color: theme.textDim
    wrapMode: Text.WordWrap
    Layout.fillWidth: true
   }
@@ -93,11 +94,11 @@ Item {
      Switch { text: "Показувати OSD станції"; Layout.fillWidth: true; checked: station.osdEnabled; onToggled: station.setOSDEnabled(checked) }
      Text {
       text: "Відео з камери не змінюється. Якщо її OSD вбудоване в зображення, приховати його тут неможливо."
-      color: "#b7c8da"
+      color: theme.textDim
       wrapMode: Text.WordWrap
       Layout.fillWidth: true
      }
-     Text { text: "Розміщення елементів"; color: "#dce6f2"; font.bold: true }
+     Text { text: "Розміщення елементів"; color: theme.text; font.bold: true }
      ComboBox {
       objectName: "osdLayoutSelector"
       Layout.fillWidth: true
@@ -105,9 +106,9 @@ Item {
       currentIndex: root.layoutIndex(station.osdPosition)
       onActivated: function(index) { station.setOSDPosition(root.layoutOptions[index].value) }
      }
-     Text { text: "Елемент можна перетягнути на попередньому перегляді — він прилипає до сітки з кроком 5% і залишається на своєму місці."; color: "#9fb2c6"; wrapMode: Text.WordWrap; Layout.fillWidth: true; font.pixelSize: 12 }
+     Text { text: "Елемент можна перетягнути на попередньому перегляді — він прилипає до сітки з кроком 5% і залишається на своєму місці."; color: theme.textDim; wrapMode: Text.WordWrap; Layout.fillWidth: true; font.pixelSize: 12 }
 
-     Text { text: "Прозорість підкладки: " + Math.round((1 - station.osdOpacity) * 100) + "%"; color: "#dce6f2"; font.bold: true }
+     Text { text: "Прозорість підкладки: " + Math.round((1 - station.osdOpacity) * 100) + "%"; color: theme.text; font.bold: true }
      Slider {
       id: opacitySlider
       objectName: "osdTransparencySlider"
@@ -119,7 +120,7 @@ Item {
       onMoved: station.setOSDStyle(1 - value, scaleSlider.value)
      }
 
-     Text { text: "Розмір тексту: " + Math.round(station.osdScale * 100) + "%"; color: "#dce6f2"; font.bold: true }
+     Text { text: "Розмір тексту: " + Math.round(station.osdScale * 100) + "%"; color: theme.text; font.bold: true }
      Slider {
       id: scaleSlider
       Layout.fillWidth: true
@@ -130,7 +131,7 @@ Item {
       onMoved: station.setOSDStyle(1 - opacitySlider.value, value)
      }
 
-     Text { text: "Елементи"; color: "#dce6f2"; font.bold: true; font.pixelSize: 15 }
+     Text { text: "Елементи"; color: theme.text; font.bold: true; font.pixelSize: 15 }
      GridLayout {
       columns: 2
       columnSpacing: 4
@@ -155,37 +156,37 @@ Item {
       onClicked: station.resetOSDStyle()
      }
 
-     Text { text: "Попередження в польоті"; color: "#dce6f2"; font.bold: true; font.pixelSize: 15; Layout.topMargin: 8 }
+     Text { text: "Попередження в польоті"; color: theme.text; font.bold: true; font.pixelSize: 15; Layout.topMargin: 8 }
      Text {
       text: "Значення 0 вимикає попередження. Спрацьовують лише свіжі дані телеметрії."
-      color: "#9fb2c6"; wrapMode: Text.WordWrap; Layout.fillWidth: true; font.pixelSize: 11
+      color: theme.textDim; wrapMode: Text.WordWrap; Layout.fillWidth: true; font.pixelSize: 11
      }
      GridLayout {
       columns: 2
       Layout.fillWidth: true
       columnSpacing: 10
-      Text { text: "Якість лінку (LQ) нижче, %"; color: "#dce6f2"; Layout.fillWidth: true; wrapMode: Text.WordWrap }
+      Text { text: "Якість лінку (LQ) нижче, %"; color: theme.text; Layout.fillWidth: true; wrapMode: Text.WordWrap }
       SpinBox {
        objectName: "alertLinkQualityMin"
        from: 0; to: 100; stepSize: 5; editable: true
        value: station.alertThresholds.linkQualityMin
        onValueModified: station.setAlertThreshold("linkQualityMin", value)
       }
-      Text { text: "Заряд батареї нижче, %"; color: "#dce6f2"; Layout.fillWidth: true; wrapMode: Text.WordWrap }
+      Text { text: "Заряд батареї нижче, %"; color: theme.text; Layout.fillWidth: true; wrapMode: Text.WordWrap }
       SpinBox {
        objectName: "alertBatteryRemainingMin"
        from: 0; to: 100; stepSize: 5; editable: true
        value: station.alertThresholds.batteryRemainingMin
        onValueModified: station.setAlertThreshold("batteryRemainingMin", value)
       }
-      Text { text: "Кількість банок акумулятора (0 — не задано)"; color: "#dce6f2"; Layout.fillWidth: true; wrapMode: Text.WordWrap }
+      Text { text: "Кількість банок акумулятора (0 — не задано)"; color: theme.text; Layout.fillWidth: true; wrapMode: Text.WordWrap }
       SpinBox {
        objectName: "alertCellCount"
        from: 0; to: 12; editable: true
        value: station.alertThresholds.cellCount
        onValueModified: station.setAlertThreshold("cellCount", value)
       }
-      Text { text: "Напруга на банку нижче, В"; color: "#dce6f2"; Layout.fillWidth: true; wrapMode: Text.WordWrap }
+      Text { text: "Напруга на банку нижче, В"; color: theme.text; Layout.fillWidth: true; wrapMode: Text.WordWrap }
       SpinBox {
        objectName: "alertCellVoltageMin"
        from: 0; to: 420; stepSize: 5; editable: true
@@ -211,14 +212,14 @@ Item {
      objectName: "osd-editing-locked"
      visible: !root.editingAllowed
      text: "Телеметрія показує ARM. Редагування OSD заблоковане до завершення польоту."
-     color: "#ffcf70"
+     color: theme.warn
      wrapMode: Text.WordWrap
      Layout.fillWidth: true
     }
-    Text { text: "Попередній перегляд · екран польоту"; color: "#dce6f2"; font.bold: true }
+    Text { text: "Попередній перегляд · екран польоту"; color: theme.text; font.bold: true }
      RowLayout {
      Layout.fillWidth: true
-      Text { text: "Формат перевірки"; color: "#dce6f2" }
+      Text { text: "Формат перевірки"; color: theme.text }
       ComboBox {
        id: aspectSelector
        objectName: "osdPreviewAspectSelector"
@@ -242,12 +243,12 @@ Item {
        height: Math.min(previewHost.height, previewHost.width / aspectRatio)
        anchors.centerIn: parent
        gradient: Gradient {
-        GradientStop { position: 0; color: "#355d78" }
+        GradientStop { position: 0; color: theme.line }
         GradientStop { position: 0.55; color: "#9db4b1" }
         GradientStop { position: 0.56; color: "#465c45" }
-        GradientStop { position: 1; color: "#182b23" }
+        GradientStop { position: 1; color: theme.okTint }
        }
-       border.color: "#273d55"
+       border.color: theme.line
        clip: true
        Repeater {
         model: 19
@@ -292,7 +293,7 @@ Item {
        for (var i = 0; i < previewOsd.layoutIssues.length; i++) messages.push(root.layoutIssueText(previewOsd.layoutIssues[i]))
        return messages.join(" · ") + ". Перетягніть позначені елементи по сітці. Розташування не змінюється автоматично."
       }
-      color: "#ffcf70"
+      color: theme.warn
       wrapMode: Text.WordWrap
       Layout.fillWidth: true
     }
@@ -302,14 +303,14 @@ Item {
   Text {
    visible: station.osdSettingsError !== ""
    text: station.osdSettingsError
-   color: "#ff7080"
+   color: theme.bad
    wrapMode: Text.WordWrap
    Layout.fillWidth: true
   }
 
   Text {
    text: "Попередній перегляд використовує штучні дані. Зміни зберігаються автоматично й не впливають на реальний політ."
-   color: "#b7c8da"
+   color: theme.textDim
    font.pixelSize: 13
    Layout.fillWidth: true
   }

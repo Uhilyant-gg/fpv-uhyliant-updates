@@ -5,13 +5,14 @@ import QtQuick.Layouts
 // Video presets of the camera in flight: key 1 is Auto, nine slots on the keys 2…0 from the weakest link (2) up.
 // Applying one writes it into the camera; the station re-opens the video by itself.
 Item {
+ Theme { id: theme }
  id: root
  signal closeRequested()
- property color fg: "#f4f7fb"
- property color sub: "#b7c8da"
- property color green: "#27d59a"
- property color red: "#ff6678"
- property color line: "#2f4860"
+ property color fg: theme.text
+ property color sub: theme.textDim
+ property color green: theme.ok
+ property color red: theme.bad
+ property color line: theme.line
  property string editKey: ""
 
  function mbps(kbps) { return (Math.round(kbps / 102.4) / 10).toString().replace(".", ",") }
@@ -72,8 +73,8 @@ Item {
     width: list.width
     height: 46
     radius: 7
-    color: modelData.key === videoPresets.activeKey ? "#1d3a2f" : "#132235"
-    border.color: modelData.key === root.editKey ? "#7897b5" : root.line
+    color: modelData.key === videoPresets.activeKey ? theme.okTint : theme.surface2
+    border.color: modelData.key === root.editKey ? theme.lineStrong : root.line
     RowLayout {
      anchors.fill: parent
      anchors.leftMargin: 10
@@ -98,7 +99,7 @@ Item {
    Layout.fillWidth: true
    implicitHeight: editor.implicitHeight + 20
    radius: 8
-   color: "#0f1c2b"
+   color: theme.surface2
    border.color: root.line
    ColumnLayout {
     id: editor
