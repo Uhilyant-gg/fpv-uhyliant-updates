@@ -188,6 +188,48 @@ ApplicationWindow {
    anchors.top: flightBar.visible ? flightBar.bottom : parent.top
    clip: true
    Rectangle { anchors.fill: parent; color: "black"; z: -2 }
+   // What a recording of the flight screen shows: the video, and if chosen the station's OSD and the
+   // additional windows. It lies under everything (never seen) and is grabbed at the chosen rate;
+   // banners, menus and buttons are not in it.
+   Item {
+    id: recordComposite
+    objectName: "recordComposite"
+    anchors.fill: parent
+    z: -3
+    visible: dvrRuntime.recording && dvrRuntime.composed
+    property bool grabbing: false
+    Rectangle { anchors.fill: parent; color: "black" }
+    ShaderEffectSource { sourceItem: videoOut; live: true; x: videoOut.x; y: videoOut.y; width: videoOut.width; height: videoOut.height; z: videoOut.z }
+    Repeater {
+     model: 3
+     ShaderEffectSource {
+      readonly property Item win: extraRepeater.count > index ? extraRepeater.itemAt(index) : null
+      visible: dvrRuntime.recordWindows && win !== null && win.visible
+      sourceItem: visible ? win : null
+      live: true
+      x: win ? win.x : 0; y: win ? win.y : 0; width: win ? win.width : 0; height: win ? win.height : 0
+      z: win ? win.z : 0
+     }
+    }
+    ShaderEffectSource {
+     visible: dvrRuntime.recordOsd && flightOsd.visible && !w.osdMoving
+     sourceItem: visible ? flightOsd : null
+     live: true
+     x: flightOsd.x; y: flightOsd.y; width: flightOsd.width; height: flightOsd.height
+     z: flightOsd.z
+    }
+    Timer {
+     interval: Math.max(15, Math.round(1000 / dvrRuntime.composeFps))
+     repeat: true
+     running: recordComposite.visible
+     onTriggered: {
+      if (recordComposite.grabbing || recordComposite.width < 2) return
+      recordComposite.grabbing = true
+      if (!recordComposite.grabToImage(function(result) { dvrRuntime.pushImage(result.image); recordComposite.grabbing = false }))
+       recordComposite.grabbing = false
+     }
+    }
+   }
    VideoOutput {
     id: videoOut
     objectName: "mainFlightVideoOutput"

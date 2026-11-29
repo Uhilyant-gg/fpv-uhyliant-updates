@@ -62,12 +62,33 @@ OPTIONS = {
     'size': ('screen', '1080', '720', '480'),
     'fps': ('source', '60', '30'),
     'quality': ('high', 'normal', 'low'),
-    # What goes into the video besides the main stream: the OSD, and the other streams' windows
-    # that lie over it. Either one records the picture as composed on the flight screen.
+    # What goes into the video: the clean main stream, the flight screen as the pilot sees it, or
+    # a choice of the station's OSD and the additional streams' windows (picture in picture).
+    'content': ('clean', 'screen', 'custom'),
     'osd': ('0', '1'),
     'overlays': ('0', '1'),
 }
-DEFAULTS = {'format': 'mp4', 'size': 'screen', 'fps': 'source', 'quality': 'high', 'osd': '0', 'overlays': '0'}
+DEFAULTS = {
+    'format': 'mp4',
+    'size': 'screen',
+    'fps': 'source',
+    'quality': 'high',
+    'content': 'clean',
+    'osd': '1',
+    'overlays': '1',
+}
+
+
+def layers(options):
+    """(station OSD, additional windows) that go into the video for these options."""
+    content = options.get('content', 'clean')
+    if content == 'screen':
+        return True, True
+    if content == 'custom':
+        return options.get('osd') == '1', options.get('overlays') == '1'
+    return False, False
+
+
 SIZES = {'1080': (1920, 1080), '720': (1280, 720), '480': (854, 480)}
 BITRATES = {'high': 12_000_000, 'normal': 6_000_000, 'low': 2_500_000}
 
@@ -343,8 +364,15 @@ class DvrRuntime(QObject):
     @Property(bool, notify=changed)
     def composed(self):
         """True when the recording is the composed flight screen (OSD and/or windows over the video)."""
-        options = self.options
-        return options['osd'] == '1' or options['overlays'] == '1'
+        return any(layers(self.options))
+
+    @Property(bool, notify=changed)
+    def recordOsd(self):
+        return layers(self.options)[0]
+
+    @Property(bool, notify=changed)
+    def recordWindows(self):
+        return layers(self.options)[1]
 
     @Property(int, notify=changed)
     def composeFps(self):
@@ -439,7 +467,7 @@ class DvrRuntime(QObject):
         self._pipeline = pipeline
         self._path = path
         self._min_frame_us = 1_000_000 // int(options['fps']) - 2000 if options['fps'] != 'source' else 0
-        self._composing = options['osd'] == '1' or options['overlays'] == '1'
+        self._composing = any(layers(options))
         self._last_sent_us = None
         self._recording = True
         self._started = self._clock()

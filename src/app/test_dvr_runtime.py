@@ -392,8 +392,9 @@ def test_recording_options_are_kept_and_reach_the_encoder(make, tmp_path):
         'size': 'screen',
         'fps': 'source',
         'quality': 'high',
-        'osd': '0',
-        'overlays': '0',
+        'content': 'clean',
+        'osd': '1',
+        'overlays': '1',
     }
     assert runtime.setOption('format', 'mkv') and runtime.setOption('fps', '30') and runtime.setOption('quality', 'low')
     assert not runtime.setOption('format', 'avi') and not runtime.setOption('colour', 'red')
@@ -404,7 +405,15 @@ def test_recording_options_are_kept_and_reach_the_encoder(make, tmp_path):
         runtime.setVideoAvailable(True)
         assert runtime.start()
         assert configured == [
-            {'format': 'mkv', 'size': 'screen', 'fps': '30', 'quality': 'low', 'osd': '0', 'overlays': '0'}
+            {
+                'format': 'mkv',
+                'size': 'screen',
+                'fps': '30',
+                'quality': 'low',
+                'content': 'clean',
+                'osd': '1',
+                'overlays': '1',
+            }
         ]
         assert str(FakePipeline.instances[-1].path).endswith('.mkv')
         assert not runtime.setOption('size', '720'), 'not changed while recording'
@@ -432,7 +441,11 @@ def test_composed_recording_takes_the_flight_screen_pictures_not_the_raw_stream(
     from PySide6.QtGui import QImage
 
     runtime = make()
-    assert not runtime.composed
+    assert not runtime.composed, 'clean video by default'
+    assert runtime.setOption('content', 'screen') and runtime.composed and runtime.recordOsd and runtime.recordWindows
+    assert runtime.setOption('content', 'custom') and runtime.setOption('overlays', '0')
+    assert runtime.recordOsd and not runtime.recordWindows
+    assert runtime.setOption('osd', '0') and not runtime.composed, 'custom with nothing chosen is the clean video'
     assert runtime.setOption('osd', '1') and runtime.composed and runtime.composeFps == 30
     sink = FakeSink()
     runtime.setVideoSink(sink)
