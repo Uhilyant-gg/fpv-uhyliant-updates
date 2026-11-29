@@ -27,19 +27,37 @@ component = QQmlComponent(engine, QUrl.fromLocalFile(str(Path("RecordingPanel.qm
 panel = component.create()
 assert panel is not None, [e.toString() for e in component.errors()]
 
+from PySide6.QtQuick import QQuickItem
+
+def find(name):
+    stack = list(panel.findChildren(QQuickItem))
+    while stack:
+        item = stack.pop()
+        if item.objectName() == name:
+            return item
+        stack.extend(item.childItems())
+    return None
+
 def child(name):
-    item = panel.findChild(QObject, name)
+    item = panel.findChild(QObject, name) or find(name)
     assert item is not None, name
     return item
 
 assert child("recordingFolderText").property("text") == str(tmp / "default") + "  (типова)"
-assert not child("resetRecordingFolder").property("enabled")
-assert child("recordingState").property("text") == "Записів у цьому сеансі ще немає."
+assert not child("resetRecordingFolder").property("visible")
+assert not child("recordingState").property("visible")
+assert child("dvrOption-format-mp4").property("enabled")
+child("dvrOption-format-mkv").clicked.emit()
+app.processEvents()
+assert runtime.options["format"] == "mkv"
+(tmp / "my").mkdir()
+(tmp / "my" / "FPV_x.mp4").write_bytes(b"x")
 assert runtime.setFolder(str(tmp / "my"))
 app.processEvents()
 assert child("recordingFolderText").property("text") == str(tmp / "my")
-assert child("resetRecordingFolder").property("enabled")
-assert child("recordingMessage").property("text") == "Нові записи зберігатимуться в цю папку."
+assert child("resetRecordingFolder").property("visible")
+assert child("recordingState").property("text") == "Нові записи зберігатимуться в цю папку."
+assert len(runtime.recordings) == 1
 child("openRecordingFolder").clicked.emit()
 assert opened == [str(tmp / "my")]
 child("resetRecordingFolder").clicked.emit()

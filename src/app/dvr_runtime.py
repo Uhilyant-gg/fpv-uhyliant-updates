@@ -26,8 +26,15 @@ from PySide6.QtCore import (
     Signal,
     Slot,
 )
-from PySide6.QtGui import QDesktopServices
-from PySide6.QtMultimedia import QMediaCaptureSession, QMediaFormat, QMediaRecorder, QVideoFrameInput, QVideoSink
+from PySide6.QtGui import QDesktopServices, QImage
+from PySide6.QtMultimedia import (
+    QMediaCaptureSession,
+    QMediaFormat,
+    QMediaRecorder,
+    QVideoFrame,
+    QVideoFrameInput,
+    QVideoSink,
+)
 
 import dvr
 from local_path import local_path
@@ -47,6 +54,52 @@ def system_default_folder() -> str:
 
 # About 30 minutes of high-bitrate FPV video.
 LOW_SPACE_BYTES = 5 * 1024**3
+
+
+# Recording options the pilot chooses in the Відео tab (kept in the account's settings).
+OPTIONS = {
+    'format': ('mp4', 'mkv'),
+    'size': ('screen', '1080', '720', '480'),
+    'fps': ('source', '60', '30'),
+    'quality': ('high', 'normal', 'low'),
+    # What goes into the video: the clean main stream, the flight screen as the pilot sees it, or
+    # a choice of the station's OSD and the additional streams' windows (picture in picture).
+    'content': ('clean', 'screen', 'custom'),
+    'osd': ('0', '1'),
+    'overlays': ('0', '1'),
+}
+DEFAULTS = {
+    'format': 'mp4',
+    'size': 'screen',
+    'fps': 'source',
+    'quality': 'high',
+    'content': 'clean',
+    'osd': '1',
+    'overlays': '1',
+}
+
+
+def layers(options):
+    """(station OSD, additional windows) that go into the video for these options."""
+    content = options.get('content', 'clean')
+    if content == 'screen':
+        return True, True
+    if content == 'custom':
+        return options.get('osd') == '1', options.get('overlays') == '1'
+    return False, False
+
+
+SIZES = {'1080': (1920, 1080), '720': (1280, 720), '480': (854, 480)}
+BITRATES = {'high': 12_000_000, 'normal': 6_000_000, 'low': 2_500_000}
+
+
+def recording_options(read):
+    """Valid options from settings (read(key) -> value); anything unknown falls back to the default."""
+    out = {}
+    for key, allowed in OPTIONS.items():
+        value = str(read('dvr/' + key) or '')
+        out[key] = value if value in allowed else DEFAULTS[key]
+    return out
 
 
 class QtRecorderPipeline:
@@ -69,6 +122,32 @@ class QtRecorderPipeline:
         self.recorder.setOutputLocation(QUrl.fromLocalFile(str(path)))
         self.recorder.errorOccurred.connect(self._error)
         self.recorder.recorderStateChanged.connect(self._state)
+
+    def configure(self, options):
+        """Format, size, frame rate and quality chosen by the pilot."""
+        file_format = (
+            QMediaFormat.FileFormat.Matroska if options.get('format') == 'mkv' else QMediaFormat.FileFormat.MPEG4
+        )
+        media_format = QMediaFormat(file_format)
+        if QMediaFormat.VideoCodec.H264 in media_format.supportedVideoCodecs(QMediaFormat.ConversionMode.Encode):
+            media_format.setVideoCodec(QMediaFormat.VideoCodec.H264)
+        self.recorder.setMediaFormat(media_format)
+        quality = options.get('quality', 'high')
+        self.recorder.setQuality(
+            {
+                'high': QMediaRecorder.Quality.HighQuality,
+                'normal': QMediaRecorder.Quality.NormalQuality,
+                'low': QMediaRecorder.Quality.LowQuality,
+            }[quality]
+        )
+        self.recorder.setVideoBitRate(BITRATES[quality])
+        size = SIZES.get(options.get('size'))
+        if size:
+            from PySide6.QtCore import QSize
+
+            self.recorder.setVideoResolution(QSize(*size))
+        if options.get('fps') in ('30', '60'):
+            self.recorder.setVideoFrameRate(float(options['fps']))
 
     def start(self):
         self.recorder.record()
@@ -97,6 +176,7 @@ class QtRecorderPipeline:
 class DvrRuntime(QObject):
     changed = Signal()
     recordingChanged = Signal()
+    recordingsChanged = Signal()
 
     def __init__(
         self,
@@ -131,9 +211,88 @@ class DvrRuntime(QObject):
         self._status = ""
         self._status_level = ""
         self._last_file = ""
+        self._recordings = []
+        self._min_frame_us = 0
+        self._last_sent_us = None
+        self._composing = False
         self._timer = QTimer(self)
         self._timer.setInterval(1000)
         self._timer.timeout.connect(self._tick)
+
+    # --- recording options and the recordings in the folder ---------------------
+    @Property('QVariantMap', notify=changed)
+    def options(self):
+        return recording_options(lambda key: self._settings.value(key, ''))
+
+    @Slot(str, str, result=bool)
+    def setOption(self, key, value):
+        if key not in OPTIONS or value not in OPTIONS[key] or self._recording:
+            return False
+        self._settings.setValue('dvr/' + key, value)
+        self.changed.emit()
+        return True
+
+    @Property('QVariantList', notify=recordingsChanged)
+    def recordings(self):
+        return list(self._recordings)
+
+    @Slot()
+    def refreshRecordings(self):
+        """The video files in the recordings folder, newest first, by day."""
+        from datetime import date
+
+        items = []
+        try:
+            files = [p for p in Path(self.folder).iterdir() if p.suffix.lower() in ('.mp4', '.mkv') and p.is_file()]
+        except OSError:
+            files = []
+        today = date.today()
+        for path in sorted(files, key=lambda p: p.stat().st_mtime, reverse=True)[:500]:
+            stat = path.stat()
+            when = datetime.fromtimestamp(stat.st_mtime)
+            days = (today - when.date()).days
+            day = 'Сьогодні' if days == 0 else ('Вчора' if days == 1 else when.strftime('%d.%m.%Y'))
+            mb = stat.st_size / 1_000_000
+            items.append(
+                {
+                    'path': str(path),
+                    'name': path.name,
+                    'day': day,
+                    'time': when.strftime('%H:%M'),
+                    'size': f'{mb:.0f} МБ' if mb >= 10 else f'{mb:.1f} МБ',
+                    'format': path.suffix[1:].upper(),
+                }
+            )
+        self._recordings = items
+        self.recordingsChanged.emit()
+
+    def _inside(self, path):
+        try:
+            return Path(path).resolve().parent == Path(self.folder).resolve() and Path(path).is_file()
+        except OSError:
+            return False
+
+    @Slot(str, result=bool)
+    def playRecording(self, path):
+        return self._inside(path) and bool(self._open_url(QUrl.fromLocalFile(str(path))))
+
+    @Slot(str, result=bool)
+    def deleteRecording(self, path):
+        """To the recycle bin where there is one, so a mistake can be undone."""
+        if not self._inside(path) or (self._path is not None and Path(path) == Path(self._path)):
+            return False
+        from PySide6.QtCore import QFile
+
+        result = QFile.moveToTrash(str(path)) if hasattr(QFile, 'moveToTrash') else False
+        ok = bool(result[0] if isinstance(result, tuple) else result)
+        if not ok:
+            try:
+                Path(path).unlink()
+                ok = True
+            except OSError:
+                ok = False
+        self.refreshRecordings()
+        return ok
 
     # --- properties -----------------------------------------------------
     @Property(bool, notify=changed)
@@ -195,12 +354,41 @@ class DvrRuntime(QObject):
             return
         if self._sink is not None:
             try:
-                self._sink.videoFrameChanged.disconnect(self._frame)
+                self._sink.videoFrameChanged.disconnect(self._sink_frame)
             except (RuntimeError, TypeError):
                 pass
         self._sink = sink
         if sink is not None:
-            sink.videoFrameChanged.connect(self._frame)
+            sink.videoFrameChanged.connect(self._sink_frame)
+
+    @Property(bool, notify=changed)
+    def composed(self):
+        """True when the recording is the composed flight screen (OSD and/or windows over the video)."""
+        return any(layers(self.options))
+
+    @Property(bool, notify=changed)
+    def recordOsd(self):
+        return layers(self.options)[0]
+
+    @Property(bool, notify=changed)
+    def recordWindows(self):
+        return layers(self.options)[1]
+
+    @Property(int, notify=changed)
+    def composeFps(self):
+        fps = self.options['fps']
+        return int(fps) if fps != 'source' else 30
+
+    def _sink_frame(self, frame):
+        if not self._composing:
+            self._frame(frame)
+
+    @Slot(QImage)
+    def pushImage(self, image):
+        """A picture of the composed flight screen (the flight screen grabs it at the chosen rate)."""
+        if not self._recording or not self._composing or image is None or image.isNull():
+            return
+        self._frame(QVideoFrame(image.convertToFormat(QImage.Format.Format_RGBA8888)))
 
     @Slot(bool)
     def setVideoAvailable(self, available):
@@ -225,6 +413,7 @@ class DvrRuntime(QObject):
         self._settings.setValue(FOLDER_KEY, self._folder)
         self._settings.sync()
         self._set_status("Нові записи зберігатимуться в цю папку.", "info")
+        self.refreshRecordings()
         return True
 
     @Slot()
@@ -262,15 +451,24 @@ class DvrRuntime(QObject):
         if problem:
             self._set_status(dvr.problem_text(problem), "error")
             return False
-        path = dvr.unique_path(folder, dvr.recording_file_name(self._now(), self._camera_name))
+        options = self.options
+        name = dvr.recording_file_name(self._now(), self._camera_name)
+        if options['format'] == 'mkv':
+            name = name[: -len('.mp4')] + '.mkv'
+        path = dvr.unique_path(folder, name)
         try:
             pipeline = self._pipeline_factory(path, self._finished)
+            if hasattr(pipeline, 'configure'):
+                pipeline.configure(options)
             pipeline.start()
         except Exception:
             self._set_status(dvr.problem_text("recorder-failed"), "error")
             return False
         self._pipeline = pipeline
         self._path = path
+        self._min_frame_us = 1_000_000 // int(options['fps']) - 2000 if options['fps'] != 'source' else 0
+        self._composing = any(layers(options))
+        self._last_sent_us = None
         self._recording = True
         self._started = self._clock()
         self._first_frame_us = None
@@ -330,6 +528,10 @@ class DvrRuntime(QObject):
         if self._first_frame_us is None:
             self._first_frame_us = now_us
         start_us = now_us - self._first_frame_us
+        # A lower frame rate than the camera's: drop the frames in between.
+        if self._min_frame_us and self._last_sent_us is not None and start_us - self._last_sent_us < self._min_frame_us:
+            return
+        self._last_sent_us = start_us
         try:
             frame.setStartTime(start_us)
             frame.setEndTime(-1)
@@ -375,6 +577,7 @@ class DvrRuntime(QObject):
             self._set_status("Запис перервано. Збережено: " + path.name, "error")
         else:
             self._set_status("Запис збережено: " + path.name, "info")
+        self.refreshRecordings()
 
     def _set_status(self, text, level):
         self._status = text

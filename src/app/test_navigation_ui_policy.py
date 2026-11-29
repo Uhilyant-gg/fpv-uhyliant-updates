@@ -131,6 +131,20 @@ class NavigationUiPolicyTests(unittest.TestCase):
         self.assertIn('function moveToNextScreen()', self.main)
         self.assertIn('function toggleMaximized()', self.main)
 
+    def test_each_folder_is_set_where_its_records_are(self):
+        here = Path(__file__).parent
+        log = (here / 'FlightLogPanel.qml').read_text(encoding='utf-8')
+        video = (here / 'RecordingPanel.qml').read_text(encoding='utf-8')
+        self.assertIn('objectName: "chooseBlackBoxFolder"', log, 'the flight log folder is set in the flight log')
+        self.assertNotIn('blackBox', video, 'the video tab is about video only')
+        self.assertIn('dvrRuntime.setFolder', video)
+
+    def test_flight_screen_settings_open_the_setup_mode(self):
+        self.assertIn('onOpenFlightScreenSettings:setupSim.start()', self.main)
+        self.assertIn('currentIndex:!connected&&!setupMode?0', self.main)
+        self.assertIn('РЕЖИМ НАЛАШТУВАННЯ — дані не справжні', self.main)
+        self.assertIn('property var t:setupMode?setupSim.telemetry:telemetryRuntime.telemetry', self.main)
+
     def test_home_is_my_cameras_with_one_action_per_card(self):
         self.assertEqual(self.home.count('PrimaryButton {'), 1, 'one "what to do now" button: Політ on each card')
         self.assertNotIn('homeReadiness', self.home, 'the readiness block was removed by the owner')
@@ -142,7 +156,7 @@ class NavigationUiPolicyTests(unittest.TestCase):
         self.assertIn('model: root.onlineCameras', self.home)
         self.assertIn('model: root.showOffline ? root.offlineCameras : []', self.home)
         self.assertIn(
-            'if(groupServer.flights[deviceId])return;w.connectDevice(deviceId);if(connected)preflightPopup.open()',
+            'if(groupServer.flights[deviceId])return;setupSim.stop();w.connectDevice(deviceId);if(connected)preflightPopup.open()',
             self.main,
         )
 

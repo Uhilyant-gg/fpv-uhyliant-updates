@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Dialogs
 import QtQuick.Layouts
 
 // The flights journal: every flight of the black box, newest first, grouped by day.
@@ -35,9 +36,26 @@ Item {
   RowLayout {
    Layout.fillWidth: true
    Text { text: "Журнал польотів"; color: root.fg; font.pixelSize: theme.title; font.bold: true; Layout.fillWidth: true }
-   Button { objectName: "flightLogFolder"; flat: true; Layout.preferredHeight: theme.target; text: "Папка"; onClicked: blackBox.openFolder() }
    Button { objectName: "flightLogClose"; flat: true; Layout.preferredHeight: theme.target; text: "Закрити"; onClicked: root.closeRequested() }
   }
+
+  // Where the flight log is kept: set here, in the flight log itself.
+  RowLayout {
+   objectName: "flightLogFolderRow"
+   Layout.fillWidth: true
+   spacing: 8
+   Text { text: "Папка журналу:"; color: root.sub; font.pixelSize: 13 }
+   Text {
+    objectName: "blackBoxFolderText"
+    text: blackBox.folder + (blackBox.folderIsDefault ? "  (типова)" : "")
+    color: root.fg; font.pixelSize: 13; font.bold: true; elide: Text.ElideMiddle; Layout.fillWidth: true
+   }
+   Button { objectName: "chooseBlackBoxFolder"; flat: true; text: "Змінити…"; enabled: !blackBox.active; onClicked: boxDialog.open()
+    HoverHint { text: "Куди записується журнал кожного польоту: мережа, відео, Starlink, польотник щосекунди і події. Зберігаються останні 200 польотів." } }
+   Button { objectName: "flightLogFolder"; flat: true; text: "Відкрити"; onClicked: blackBox.openFolder() }
+   Button { objectName: "resetBlackBoxFolder"; flat: true; text: "Типова"; visible: !blackBox.folderIsDefault; enabled: !blackBox.active; onClicked: blackBox.resetFolder() }
+  }
+  Text { visible: blackBox.error !== ""; text: blackBox.error; color: root.red; wrapMode: Text.WordWrap; Layout.fillWidth: true }
 
   Text {
    visible: blackBox.flights.length === 0
@@ -163,5 +181,11 @@ Item {
     }
    }
   }
+ }
+ FolderDialog {
+  id: boxDialog
+  title: "Папка журналу польотів"
+  currentFolder: blackBox.folderUrl
+  onAccepted: blackBox.setFolder(selectedFolder.toString())
  }
 }

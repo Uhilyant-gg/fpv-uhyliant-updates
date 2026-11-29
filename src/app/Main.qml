@@ -10,7 +10,7 @@ ApplicationWindow {
  font.family: theme.font
  font.pixelSize: 14
  palette.window: theme.surface; palette.windowText: theme.text; palette.text: theme.text; palette.buttonText: theme.text; palette.button: theme.surface2; palette.base: theme.surface; palette.alternateBase: theme.surface2; palette.mid: theme.lineStrong; palette.midlight: theme.hover; palette.dark: theme.lineStrong; palette.light: theme.hover; palette.shadow: theme.scrim; palette.highlight: theme.accent; palette.highlightedText: theme.onAccent; palette.placeholderText: theme.textFaint; palette.toolTipBase: theme.surface2; palette.toolTipText: theme.text
- property bool connected:devicesModel.activeName!=="";property bool serviceMode:false;property bool primaryDetached:false;property bool secondaryDetached:false;property int selectedDisplayIndex:0;property string displayMoveMessage:"";property string displayFallbackNotice:"";property string selectedStreamId:streamWorkspace.state.primaryId||"";property string secondaryStreamId:streamWorkspace.state.secondaryId||"";readonly property bool pipEnabled:videoWorkspaceRuntime.pipEnabled;property var t:telemetryRuntime.telemetry;property var vd:videoRuntime.diagnostics;property var sd:secondaryVideoRuntime.diagnostics;property var ext:linkDiagnostics.externalNavigation;property var net:linkDiagnostics.network;property int videoRecoveryCount:0;property int secondaryRecoveryCount:0
+ property bool connected:devicesModel.activeName!=="";property bool serviceMode:false;property bool primaryDetached:false;property bool secondaryDetached:false;property int selectedDisplayIndex:0;property string displayMoveMessage:"";property string displayFallbackNotice:"";property string selectedStreamId:streamWorkspace.state.primaryId||"";property string secondaryStreamId:streamWorkspace.state.secondaryId||"";readonly property bool pipEnabled:videoWorkspaceRuntime.pipEnabled;property bool setupMode:setupSim.active;property var t:setupMode?setupSim.telemetry:telemetryRuntime.telemetry;property var vd:setupMode?setupSim.video:videoRuntime.diagnostics;property var sd:secondaryVideoRuntime.diagnostics;property var ext:linkDiagnostics.externalNavigation;property var net:linkDiagnostics.network;property int videoRecoveryCount:0;property int secondaryRecoveryCount:0
  function val(v,suffix,digits){return v===undefined||v===null?"--":Number(v).toFixed(digits===undefined?0:digits)+(suffix||"")}
  function stateUa(value){if(value===undefined||value===null||value==="")return "недоступно";var states={"idle":"очікування","stopped":"зупинено","checking":"перевірка","ready":"готово","playing":"відтворення","reconnecting":"перепідключення","stalled":"зупинка потоку","error":"помилка","blocked":"заблоковано","executing":"виконання","installing":"встановлення","reboot-pending":"очікується перезапуск","verified":"перевірено","hardware-validation-pending":"очікується перевірка на обладнанні","applied-pending-verification":"застосовано, очікується перевірка","unavailable":"недоступно","unknown":"ще не визначено","connected":"підключено","disconnected":"відключено","stale":"дані давно не оновлювалися","degraded":"працює нестабільно","attention":"потребує уваги","traffic-no-heartbeat":"є передавання без підтвердження зв’язку","ok":"справно"};return states[value]||"потрібна перевірка"}
  function stopPrimary(){videoRecovery.stop();player.stop();player.source="";videoRuntime.stop();videoRecoveryCount=0}
@@ -99,8 +99,8 @@ ApplicationWindow {
  // Service tools (diagnostics, camera firmware, hardware check) are not in the menu: Ctrl+Shift+D.
  Shortcut{sequence:"Ctrl+Shift+D";onActivated:w.openService("")}
  Shortcut{sequence:"F2";enabled:connected&&!serviceMode;onActivated:startSelected()} Shortcut{sequence:"F11";onActivated:w.visibility=w.visibility===Window.FullScreen?Window.Maximized:Window.FullScreen}
- StackLayout{id:pages;objectName:"mainPages";currentIndex:!connected?0:(serviceMode?2:1);anchors.fill:parent
-  HomePanel{onOpenWhatsNew:whatsNewPopup.open();onOpenFlightScreenSettings:w.openOsdSettings();onOpenAccount:w.openAccount("");windowMaximized:w.visibility===Window.Maximized||w.visibility===Window.FullScreen;screenCount:Qt.application.screens.length;onQuitRequested:w.askQuit();onMinimizeRequested:w.showMinimized();onMaximizeToggleRequested:w.toggleMaximized();onMoveToScreenRequested:w.moveToNextScreen();onOpenFirmwareFor:function(deviceId){w.openFirmwareFor(deviceId)};onOpenPreflightFor:function(deviceId){devicesModel.setActive(deviceId);streamWorkspace.autoSelect();preflightPopup.open()};onOpenStationSettings:w.openStationSettings("");onOpenVehicleSettings:w.openVehicleSettings("");onOpenService:w.openService("");onOpenPresets:w.openVehicleSettings("presets");onOpenRecording:w.openStationSettings("recording");onOpenFlights:flightsPopup.open();onOpenController:w.openStationSettings("controller");onOpenDevices:devices.open();onOpenFirmware:w.openService("firmware");onOpenUpdate:updatePopup.open();onOpenDiagnostics:w.openService("diagnostics");onOpenPreflight:preflightPopup.open();onOpenTimeline:w.openService("timeline");onOpenOsdSettings:w.openVehicleSettings("osd");onOpenBackup:w.openStationSettings("backup");onConnectDevice:function(deviceId){if(groupServer.flights[deviceId])return;w.connectDevice(deviceId);if(connected)preflightPopup.open()};onRunNextAction:function(action){if(action==="calibrate-controller"){w.openStationSettings("controller")}else if(action==="diagnose"){w.openService("diagnostics")}else if(action==="review-firmware"){w.openService("firmware")}else if(action==="find-camera"){devices.open()}else if(action==="show-video"||action==="connect-camera"){var activeId="";for(var i=0;i<devicesModel.items.length;i++){if(devicesModel.items[i].active&&devicesModel.items[i].onboardingState==="ready"){activeId=devicesModel.items[i].id;break}}if(activeId===""){activeId=devicesModel.homeItems.length>0?devicesModel.homeItems[0].id:""}if(activeId!=="")w.connectDevice(activeId);else devices.open()}else{devices.open()}}}
+ StackLayout{id:pages;objectName:"mainPages";currentIndex:!connected&&!setupMode?0:(serviceMode?2:1);anchors.fill:parent
+  HomePanel{onOpenWhatsNew:whatsNewPopup.open();onOpenFlightScreenSettings:setupSim.start();onOpenAccount:w.openAccount("");windowMaximized:w.visibility===Window.Maximized||w.visibility===Window.FullScreen;screenCount:Qt.application.screens.length;onQuitRequested:w.askQuit();onMinimizeRequested:w.showMinimized();onMaximizeToggleRequested:w.toggleMaximized();onMoveToScreenRequested:w.moveToNextScreen();onOpenFirmwareFor:function(deviceId){w.openFirmwareFor(deviceId)};onOpenPreflightFor:function(deviceId){devicesModel.setActive(deviceId);streamWorkspace.autoSelect();preflightPopup.open()};onOpenStationSettings:w.openStationSettings("");onOpenVehicleSettings:w.openVehicleSettings("");onOpenService:w.openService("");onOpenPresets:w.openVehicleSettings("presets");onOpenRecording:w.openStationSettings("recording");onOpenFlights:flightsPopup.open();onOpenController:w.openStationSettings("controller");onOpenDevices:devices.open();onOpenFirmware:w.openService("firmware");onOpenUpdate:updatePopup.open();onOpenDiagnostics:w.openService("diagnostics");onOpenPreflight:preflightPopup.open();onOpenTimeline:w.openService("timeline");onOpenOsdSettings:w.openVehicleSettings("osd");onOpenBackup:w.openStationSettings("backup");onConnectDevice:function(deviceId){if(groupServer.flights[deviceId])return;setupSim.stop();w.connectDevice(deviceId);if(connected)preflightPopup.open()};onRunNextAction:function(action){if(action==="calibrate-controller"){w.openStationSettings("controller")}else if(action==="diagnose"){w.openService("diagnostics")}else if(action==="review-firmware"){w.openService("firmware")}else if(action==="find-camera"){devices.open()}else if(action==="show-video"||action==="connect-camera"){var activeId="";for(var i=0;i<devicesModel.items.length;i++){if(devicesModel.items[i].active&&devicesModel.items[i].onboardingState==="ready"){activeId=devicesModel.items[i].id;break}}if(activeId===""){activeId=devicesModel.homeItems.length>0?devicesModel.homeItems[0].id:""}if(activeId!=="")w.connectDevice(activeId);else devices.open()}else{devices.open()}}}
   Item {
    objectName: "flightPage"
    FlightBar {
@@ -110,23 +110,24 @@ ApplicationWindow {
     anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
     height: visible ? implicitHeight : 0
     telemetry: t
-    video: videoRuntime.diagnostics
-    cameraName: devicesModel.activeName
+    video: vd
+    cameraName: w.setupMode ? "Налаштування екрана" : devicesModel.activeName
     presetName: videoPresets.label
-    linkKind: connectionsRuntime.selected[devicesModel.activeId] || ""
+    linkKind: w.setupMode ? "starlink" : (connectionsRuntime.selected[devicesModel.activeId] || "")
     linkKindLabel: { var k = linkKind; var types = connectionsRuntime.types; for (var i = 0; i < types.length; i++) if (types[i].key === k) return types[i].label; return "" }
-    linkStatus: (connectionsRuntime.statuses[devicesModel.activeId] || {})[linkKind] || ({})
-    linkHistory: linkMonitor.history
-    linkLost: linkMonitor.lost
-    linkLostSeconds: linkMonitor.lostSeconds
-    linkFps: linkMonitor.fps
-    linkWarning: linkDoctor.level === "warning"
+    linkStatus: w.setupMode ? ({state: "available", label: "48 мс"}) : ((connectionsRuntime.statuses[devicesModel.activeId] || {})[linkKind] || ({}))
+    linkHistory: w.setupMode ? setupSim.linkHistory : linkMonitor.history
+    starlinkText: w.setupMode ? setupSim.starlinkText : ""
+    linkLost: w.setupMode ? setupSim.linkLost : linkMonitor.lost
+    linkLostSeconds: w.setupMode ? setupSim.linkLostSeconds : linkMonitor.lostSeconds
+    linkFps: w.setupMode ? setupSim.linkFps : linkMonitor.fps
+    linkWarning: w.setupMode ? setupSim.linkWarning : linkDoctor.level === "warning"
     onOpenVehicle: { videoPresets.editStream(0, ""); videoPresetsPopup.open() }
     onOpenHardware: hardwarePopup.open()
     onOpenStarlink: starlinkPopup.open()
     onOpenMenu: flightMenu.open()
     onHideRequested: w.flightBarHidden = true
-    onLeaveFlight: { if (t.armed === true) leaveFlightConfirm.open(); else disconnectDevice() }
+    onLeaveFlight: { if (w.setupMode) setupSim.stop(); else if (t.armed === true) leaveFlightConfirm.open(); else disconnectDevice() }
    }
    StreamsSidebar {
     id: streamsSidebar
@@ -188,6 +189,102 @@ ApplicationWindow {
    anchors.top: flightBar.visible ? flightBar.bottom : parent.top
    clip: true
    Rectangle { anchors.fill: parent; color: "black"; z: -2 }
+   // Setting up the flight screen: a picture that moves stands in for the camera's video.
+   Image {
+    objectName: "setupVideo"
+    visible: w.setupMode && !setupSim.linkLost
+    source: "setup-view.jpg"
+    fillMode: Image.PreserveAspectCrop
+    width: parent.width * 1.12; height: parent.height * 1.12
+    z: -1
+    property real phase: 0
+    x: -parent.width * 0.06 + Math.sin(phase) * parent.width * 0.05
+    y: -parent.height * 0.06 + Math.cos(phase * 0.7) * parent.height * 0.04
+    NumberAnimation on phase { running: w.setupMode; from: 0; to: Math.PI * 2; duration: 24000; loops: Animation.Infinite }
+   }
+   // Clearly not a real flight: the banner, the scenarios to see every warning, and leaving.
+   Rectangle {
+    objectName: "setupBanner"
+    visible: w.setupMode
+    z: 76
+    anchors.bottom: parent.bottom; anchors.horizontalCenter: parent.horizontalCenter; anchors.bottomMargin: 14
+    width: Math.min(parent.width - 24, setupColumn.implicitWidth + 28)
+    height: setupColumn.implicitHeight + 18
+    radius: 10
+    color: "#ee3a2a05"
+    border.color: theme.overlayWarn; border.width: 2
+    ColumnLayout {
+     id: setupColumn
+     anchors.centerIn: parent
+     spacing: 6
+     RowLayout {
+      spacing: 10
+      Layout.alignment: Qt.AlignHCenter
+      Text { text: "РЕЖИМ НАЛАШТУВАННЯ — дані не справжні"; color: "white"; font.pixelSize: 16; font.bold: true }
+      Button { objectName: "setupDone"; text: "Готово"; onClicked: setupSim.stop() }
+     }
+     RowLayout {
+      spacing: 4
+      Layout.alignment: Qt.AlignHCenter
+      Repeater {
+       model: setupSim.scenarios
+       delegate: Button {
+        required property var modelData
+        objectName: "setupScenario-" + modelData.key
+        readonly property bool on: setupSim.scenario === modelData.key
+        text: modelData.label
+        font.pixelSize: 12; font.bold: on
+        onClicked: setupSim.setScenario(modelData.key)
+        background: Rectangle { radius: 7; color: parent.on ? "#55ffffff" : "#22ffffff"; border.color: parent.on ? "white" : "transparent" }
+        contentItem: Text { text: parent.text; font: parent.font; color: "white"; leftPadding: 8; rightPadding: 8; verticalAlignment: Text.AlignVCenter }
+       }
+      }
+     }
+     Text { visible: setupSim.alertText !== ""; text: setupSim.alertText; color: "#ffd88a"; font.pixelSize: 13; Layout.alignment: Qt.AlignHCenter }
+    }
+   }
+   // What a recording of the flight screen shows: the video, and if chosen the station's OSD and the
+   // additional windows. It lies under everything (never seen) and is grabbed at the chosen rate;
+   // banners, menus and buttons are not in it.
+   Item {
+    id: recordComposite
+    objectName: "recordComposite"
+    anchors.fill: parent
+    z: -3
+    visible: dvrRuntime.recording && dvrRuntime.composed
+    property bool grabbing: false
+    Rectangle { anchors.fill: parent; color: "black" }
+    ShaderEffectSource { sourceItem: videoOut; live: true; x: videoOut.x; y: videoOut.y; width: videoOut.width; height: videoOut.height; z: videoOut.z }
+    Repeater {
+     model: 3
+     ShaderEffectSource {
+      readonly property Item win: extraRepeater.count > index ? extraRepeater.itemAt(index) : null
+      visible: dvrRuntime.recordWindows && win !== null && win.visible
+      sourceItem: visible ? win : null
+      live: true
+      x: win ? win.x : 0; y: win ? win.y : 0; width: win ? win.width : 0; height: win ? win.height : 0
+      z: win ? win.z : 0
+     }
+    }
+    ShaderEffectSource {
+     visible: dvrRuntime.recordOsd && flightOsd.visible && !w.osdMoving
+     sourceItem: visible ? flightOsd : null
+     live: true
+     x: flightOsd.x; y: flightOsd.y; width: flightOsd.width; height: flightOsd.height
+     z: flightOsd.z
+    }
+    Timer {
+     interval: Math.max(15, Math.round(1000 / dvrRuntime.composeFps))
+     repeat: true
+     running: recordComposite.visible
+     onTriggered: {
+      if (recordComposite.grabbing || recordComposite.width < 2) return
+      recordComposite.grabbing = true
+      if (!recordComposite.grabToImage(function(result) { dvrRuntime.pushImage(result.image); recordComposite.grabbing = false }))
+       recordComposite.grabbing = false
+     }
+    }
+   }
    VideoOutput {
     id: videoOut
     objectName: "mainFlightVideoOutput"
@@ -254,7 +351,7 @@ ApplicationWindow {
     Text { id: flightAlertText; anchors.centerIn: parent; text: (flightAlerts.level === "critical" ? "✕  " : "!  ") + flightAlerts.text; color: "white"; font.pixelSize: 18; font.bold: true }
    }
    Rectangle { visible:w.displayFallbackNotice!==""; z:20; anchors.top:parent.top; anchors.horizontalCenter:parent.horizontalCenter; anchors.topMargin:16; width:Math.min(parent.width-32,620); height:48; radius:10; color:theme.overlay; border.color:theme.overlayWarn; Text{anchors.fill:parent;anchors.margins:10;text:w.displayFallbackNotice;color:theme.overlayText;horizontalAlignment:Text.AlignHCenter;verticalAlignment:Text.AlignVCenter;wrapMode:Text.WordWrap} }
-   Column { objectName:"videoStartOverlay"; visible:player.playbackState!==MediaPlayer.PlayingState&&!primaryDetached&&!linkMonitor.lost&&videoRuntime.state!=="error"; anchors.centerIn:parent; spacing:8; Text{objectName:"videoStartText";anchors.horizontalCenter:parent.horizontalCenter;text:videoRuntime.state==="stopped"||videoRuntime.state===""?"Відео не запущено":(videoRuntime.state==="reconnecting"||videoRuntime.state==="stalled"?"Відновлюю відео…":"Підключаю відео…");color:theme.overlayText;font.pixelSize:20;font.bold:true} Button{anchors.horizontalCenter:parent.horizontalCenter;visible:videoRuntime.state==="stopped"||videoRuntime.state==="";text:"Запустити відео";enabled:selectedStreamId!=="";onClicked:startSelected()} }
+   Column { objectName:"videoStartOverlay"; visible:!w.setupMode&&player.playbackState!==MediaPlayer.PlayingState&&!primaryDetached&&!linkMonitor.lost&&videoRuntime.state!=="error"; anchors.centerIn:parent; spacing:8; Text{objectName:"videoStartText";anchors.horizontalCenter:parent.horizontalCenter;text:videoRuntime.state==="stopped"||videoRuntime.state===""?"Відео не запущено":(videoRuntime.state==="reconnecting"||videoRuntime.state==="stalled"?"Відновлюю відео…":"Підключаю відео…");color:theme.overlayText;font.pixelSize:20;font.bold:true} Button{anchors.horizontalCenter:parent.horizontalCenter;visible:videoRuntime.state==="stopped"||videoRuntime.state==="";text:"Запустити відео";enabled:selectedStreamId!=="";onClicked:startSelected()} }
    // A video that did not open is told with the common problem template, not as raw text.
    ProblemCard {
     objectName: "videoProblemCard"
@@ -537,7 +634,7 @@ ApplicationWindow {
   contentItem:Loader{id:flightsContent;objectName:"flightsContent";anchors.fill:parent;active:false;sourceComponent:Component{TabbedHub{
    anchors.fill:parent;anchors.margins:16
    title:"Журнал та записи польотів"
-   tabs:[{key:"flights",label:"Польоти",detail:"За днями, найновіші зверху"},{key:"video",label:"Відео",detail:"Якість, кадри, місце зберігання"}]
+   tabs:[{key:"flights",label:"Польоти",detail:"За днями, найновіші зверху"},{key:"video",label:"Відео",detail:"Запис відео і його папка"}]
    pages:({flights:flightsPage,video:videoRecordingPage})
    onCloseRequested:flightsPopup.close()
    Component{id:flightsPage;FlightLogPanel{onCloseRequested:flightsPopup.close()}}

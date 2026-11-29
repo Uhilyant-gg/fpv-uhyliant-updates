@@ -46,7 +46,7 @@ jobs:
         shell: pwsh
         run: |
           $qmlArgs = Get-ChildItem src\app\*.qml | Sort-Object Name | ForEach-Object { @('--add-data', "$($_.FullName);.") }
-          & .\.venv\Scripts\pyinstaller --noconfirm --clean --onedir --windowed --name FPV-Uhyliant-First-Run --paths src/app @qmlArgs --add-data "src/app/preview.jpg;." --add-data "src/app/fpv-uhyliant.ico;." --add-data "src/app/security;security" --hidden-import PySide6.QtQml --hidden-import PySide6.QtQuick --hidden-import PySide6.QtQuickControls2 --hidden-import PySide6.QtMultimedia --hidden-import PySide6.QtSerialPort --hidden-import pymavlink --hidden-import pymavlink.mavutil --hidden-import paramiko --collect-all PySide6.QtMultimedia --collect-all pymavlink --collect-all paramiko src/app/main.py
+          & .\.venv\Scripts\pyinstaller --noconfirm --clean --onedir --windowed --name FPV-Uhyliant-First-Run --paths src/app @qmlArgs --add-data "src/app/preview.jpg;." --add-data "src/app/setup-view.jpg;." --add-data "src/app/fpv-uhyliant.png;." --add-data "src/app/fpv-uhyliant.ico;." --add-data "src/app/security;security" --hidden-import PySide6.QtQml --hidden-import PySide6.QtQuick --hidden-import PySide6.QtQuickControls2 --hidden-import PySide6.QtMultimedia --hidden-import PySide6.QtSerialPort --hidden-import pymavlink --hidden-import pymavlink.mavutil --hidden-import paramiko --collect-all PySide6.QtMultimedia --collect-all pymavlink --collect-all paramiko src/app/main.py
       - name: Cold first launch (timing reported, not gated)
         # The first launch of a freshly built package is dominated by disk reads and
         # antivirus scanning of new files (measured 5-17 s on hosted runners versus

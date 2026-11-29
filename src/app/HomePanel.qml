@@ -202,10 +202,13 @@ Item {
    // No system title bar: a smaller window is moved by dragging the header, a double click fills the screen.
    DragHandler { target: null; enabled: !root.windowMaximized; onActiveChanged: if (active && root.Window.window) root.Window.window.startSystemMove() }
    TapHandler { onDoubleTapped: root.maximizeToggleRequested() }
-   Rectangle {
-    Layout.preferredWidth: 44; Layout.preferredHeight: 44; radius: 10
-    color: theme.accent
-    Text { anchors.centerIn: parent; text: "FPV"; color: theme.onAccent; font.pixelSize: 13; font.bold: true }
+   Image {
+    objectName: "homeLogo"
+    source: "fpv-uhyliant.png"
+    Layout.preferredWidth: 48; Layout.preferredHeight: 48
+    sourceSize.width: 96; sourceSize.height: 96
+    fillMode: Image.PreserveAspectFit
+    smooth: true; mipmap: true
    }
    ColumnLayout {
     spacing: 0

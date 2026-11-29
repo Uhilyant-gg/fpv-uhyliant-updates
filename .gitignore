@@ -14,3 +14,6 @@ __pycache__/
 secrets/
 **/*private*key*
 release-tools/*private*.pem
+
+# Built by tools/build_icon.py during the release build
+assets/fpv-uhyliant.ico

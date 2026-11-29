@@ -383,3 +383,79 @@ def test_link_loss_leaves_a_gap_but_never_stops_the_recording(make):
     sink.videoFrameChanged.emit(FakeFrame())
     assert runtime.recording
     assert pipeline.frames == [0, 21_000_000], "the outage stays in the file as a gap in time"
+
+
+def test_recording_options_are_kept_and_reach_the_encoder(make, tmp_path):
+    runtime = make()
+    assert runtime.options == {
+        'format': 'mp4',
+        'size': 'screen',
+        'fps': 'source',
+        'quality': 'high',
+        'content': 'clean',
+        'osd': '1',
+        'overlays': '1',
+    }
+    assert runtime.setOption('format', 'mkv') and runtime.setOption('fps', '30') and runtime.setOption('quality', 'low')
+    assert not runtime.setOption('format', 'avi') and not runtime.setOption('colour', 'red')
+    assert make().options['format'] == 'mkv', 'kept in the settings'
+    configured = []
+    FakePipeline.configure = lambda self, options: configured.append(dict(options))
+    try:
+        runtime.setVideoAvailable(True)
+        assert runtime.start()
+        assert configured == [
+            {
+                'format': 'mkv',
+                'size': 'screen',
+                'fps': '30',
+                'quality': 'low',
+                'content': 'clean',
+                'osd': '1',
+                'overlays': '1',
+            }
+        ]
+        assert str(FakePipeline.instances[-1].path).endswith('.mkv')
+        assert not runtime.setOption('size', '720'), 'not changed while recording'
+    finally:
+        del FakePipeline.configure
+
+
+def test_recordings_in_the_folder_are_listed_played_and_deleted(make, tmp_path):
+    runtime = make()
+    folder = tmp_path / 'Videos' / 'FPV Uhyliant'
+    folder.mkdir(parents=True)
+    (folder / 'FPV_a.mp4').write_bytes(b'x' * 2_000_000)
+    (folder / 'notes.txt').write_text('x')
+    runtime.refreshRecordings()
+    assert [(r['name'], r['size'], r['format'], r['day']) for r in runtime.recordings] == [
+        ('FPV_a.mp4', '2.0 МБ', 'MP4', 'Сьогодні')
+    ]
+    path = runtime.recordings[0]['path']
+    assert runtime.playRecording(path) and runtime.opened[-1] == path
+    assert not runtime.playRecording(str(tmp_path / 'elsewhere.mp4')), 'only files of the recordings folder'
+    assert runtime.deleteRecording(path) and runtime.recordings == []
+
+
+def test_composed_recording_takes_the_flight_screen_pictures_not_the_raw_stream(make):
+    from PySide6.QtGui import QImage
+
+    runtime = make()
+    assert not runtime.composed, 'clean video by default'
+    assert runtime.setOption('content', 'screen') and runtime.composed and runtime.recordOsd and runtime.recordWindows
+    assert runtime.setOption('content', 'custom') and runtime.setOption('overlays', '0')
+    assert runtime.recordOsd and not runtime.recordWindows
+    assert runtime.setOption('osd', '0') and not runtime.composed, 'custom with nothing chosen is the clean video'
+    assert runtime.setOption('osd', '1') and runtime.composed and runtime.composeFps == 30
+    sink = FakeSink()
+    runtime.setVideoSink(sink)
+    runtime.setVideoAvailable(True)
+    assert runtime.start()
+    pipeline = FakePipeline.instances[-1]
+    sink.videoFrameChanged.emit(FakeFrame())
+    assert pipeline.frames == [], 'the raw stream is not recorded while composing'
+    image = QImage(64, 36, QImage.Format.Format_ARGB32)
+    image.fill(0xFF336699)
+    runtime.clock.value += 0.1
+    runtime.pushImage(image)
+    assert len(pipeline.frames) == 1, 'the composed picture is recorded'
