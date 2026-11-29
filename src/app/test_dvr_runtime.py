@@ -383,3 +383,37 @@ def test_link_loss_leaves_a_gap_but_never_stops_the_recording(make):
     sink.videoFrameChanged.emit(FakeFrame())
     assert runtime.recording
     assert pipeline.frames == [0, 21_000_000], "the outage stays in the file as a gap in time"
+
+
+def test_recording_options_are_kept_and_reach_the_encoder(make, tmp_path):
+    runtime = make()
+    assert runtime.options == {'format': 'mp4', 'size': 'screen', 'fps': 'source', 'quality': 'high'}
+    assert runtime.setOption('format', 'mkv') and runtime.setOption('fps', '30') and runtime.setOption('quality', 'low')
+    assert not runtime.setOption('format', 'avi') and not runtime.setOption('colour', 'red')
+    assert make().options['format'] == 'mkv', 'kept in the settings'
+    configured = []
+    FakePipeline.configure = lambda self, options: configured.append(dict(options))
+    try:
+        runtime.setVideoAvailable(True)
+        assert runtime.start()
+        assert configured == [{'format': 'mkv', 'size': 'screen', 'fps': '30', 'quality': 'low'}]
+        assert str(FakePipeline.instances[-1].path).endswith('.mkv')
+        assert not runtime.setOption('size', '720'), 'not changed while recording'
+    finally:
+        del FakePipeline.configure
+
+
+def test_recordings_in_the_folder_are_listed_played_and_deleted(make, tmp_path):
+    runtime = make()
+    folder = tmp_path / 'Videos' / 'FPV Uhyliant'
+    folder.mkdir(parents=True)
+    (folder / 'FPV_a.mp4').write_bytes(b'x' * 2_000_000)
+    (folder / 'notes.txt').write_text('x')
+    runtime.refreshRecordings()
+    assert [(r['name'], r['size'], r['format'], r['day']) for r in runtime.recordings] == [
+        ('FPV_a.mp4', '2.0 МБ', 'MP4', 'Сьогодні')
+    ]
+    path = runtime.recordings[0]['path']
+    assert runtime.playRecording(path) and runtime.opened[-1] == path
+    assert not runtime.playRecording(str(tmp_path / 'elsewhere.mp4')), 'only files of the recordings folder'
+    assert runtime.deleteRecording(path) and runtime.recordings == []
