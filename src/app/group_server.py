@@ -314,6 +314,7 @@ class GroupServerState:
                     'status': 'approved',
                     'mainNetwork': self.data['mainNetwork'],
                     'serverName': self.data.get('name', ''),
+                    'serverOwner': self.owner_callsign(),
                 }
             callsign = clean(body.get('callsign'), 40)
             if not callsign:
@@ -339,7 +340,12 @@ class GroupServerState:
             req = self.data['requests'].get(rid)
             if req is None or req['nodeId'] != node:
                 return 404, {'error': 'unknown'}
-            answer = {'requestId': rid, 'status': req['status'], 'serverName': self.data.get('name', '')}
+            answer = {
+                'requestId': rid,
+                'status': req['status'],
+                'serverName': self.data.get('name', ''),
+                'serverOwner': self.owner_callsign(),
+            }
             if req['status'] == 'approved':
                 answer['mainNetwork'] = self.data['mainNetwork']
             return 200, answer
@@ -388,6 +394,9 @@ class GroupServerState:
     def pilot_of(self, node):
         member = self.member(node)
         return self.data.setdefault('pilots', {}).get(member.get('email', '')) if member else None
+
+    def owner_callsign(self):
+        return next((m.get('callsign', '') for m in self.data['members'].values() if m.get('role') == 'owner'), '')
 
     def pilots(self):
         stations = {}
@@ -525,6 +534,7 @@ class GroupServerState:
                     'mainNetwork': zt.validate_network_id(body.get('mainNetwork')),
                     'serverNode': zt.validate_node_id(body.get('serverNode')),
                     'serverName': self.data.get('name', ''),
+                    'serverOwner': self.owner_callsign(),
                 }
             except ValueError:
                 return 400, {'error': 'transfer'}
@@ -716,6 +726,8 @@ def make_handler(state, node_of, member_of=None):
                         'cameras': state.cameras(),
                         'movedTo': state.moved_to(),
                         'transferOffered': transfer.get('state') == 'offered' and transfer.get('to') == member,
+                        'serverName': state.data.get('name', ''),
+                        'serverOwner': state.owner_callsign(),
                     },
                 )
             if parts in (['v1', 'me', 'settings'], ['v1', 'group', 'settings'], ['v1', 'transfer', 'state']):

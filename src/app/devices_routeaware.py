@@ -216,7 +216,7 @@ class RouteAwareDevices(LegacyDevices):
                     readiness["ready"] or not (existing and existing.get("onboardingState") == "ready")
                 ):
                     did = self.saveDiscoveredCamera(
-                        item.get("name") or "OpenIPC " + item.get("host", ""),
+                        "",
                         item["host"],
                         identity,
                         item.get("streams", []),
@@ -364,7 +364,7 @@ class RouteAwareDevices(LegacyDevices):
             return existing["id"]
         self._remember_host(address, True)
         did = self.saveDiscoveredCamera(
-            name or "OpenIPC " + address,
+            name,
             address,
             identity,
             candidate.get("streams", []),
@@ -415,7 +415,7 @@ class RouteAwareDevices(LegacyDevices):
             None,
         )
         did = self.saveDiscoveredCamera(
-            candidate.get("name") or "OpenIPC " + address,
+            "",
             address,
             identity,
             candidate.get("streams", []),
@@ -450,7 +450,7 @@ class RouteAwareDevices(LegacyDevices):
         state = assessed["state"] if assessed["ready"] else "pending-video"
         return bool(
             self.saveDiscoveredCamera(
-                existing.get("name") or "OpenIPC " + rediscovered_host,
+                existing.get("name") or "",
                 rediscovered_host,
                 observed,
                 streams,
@@ -465,7 +465,7 @@ class RouteAwareDevices(LegacyDevices):
         host = host.strip()
         from devices import valid_host
 
-        if not name or not valid_host(host):
+        if not valid_host(host):
             return False
         if not any(x['id'] == did for x in self._items) or not self._protect_change():
             return False

@@ -9,7 +9,7 @@ from version import VERSION, WINDOW_TITLE
 
 DATA = Path(os.environ.get('LOCALAPPDATA', Path.home())) / 'FPV-Uhyliant'
 # Files of the active account; the station's own files (DATA) stay where they were.
-from app_paths import ACCOUNT_DATA  # noqa: E402
+from app_paths import ACCOUNT_DATA, PERSONAL_DATA  # noqa: E402
 
 
 def write_json_atomic(path, payload):
@@ -197,14 +197,18 @@ def main():
     s = Station()
     from osd_presets import OsdPresetsRuntime
 
-    osd_presets = OsdPresetsRuntime(s, ACCOUNT_DATA / 'osd-presets.json')
+    osd_presets = OsdPresetsRuntime(s, PERSONAL_DATA / 'osd-presets.json')
     d = Devices()
     from account import AccountRuntime
     from changelog import Changelog
 
     zerotier_local_service = ZeroTierLocal()
     account = AccountRuntime(
-        None, d, legacy_path=ACCOUNT_DATA / 'account.json', wizard=not x.first_run_acceptance_smoke
+        None,
+        d,
+        legacy_path=ACCOUNT_DATA / 'account.json',
+        wizard=not x.first_run_acceptance_smoke,
+        vault=WindowsCredentialSecretStore(),
     )
     changelog = Changelog()
     from zerotier_setup import ZeroTierSetup
@@ -286,11 +290,11 @@ def main():
     display_runtime = DisplayRuntime(app)
     controller_source = default_controller_source()
     controller = ControllerRuntime(
-        ControllerOnboarding(controller_source, JsonControllerProfileStore(ACCOUNT_DATA / 'controller-profiles.json'))
+        ControllerOnboarding(controller_source, JsonControllerProfileStore(PERSONAL_DATA / 'controller-profiles.json'))
     )
     from controller_actions import ControllerActions
 
-    controller_actions = ControllerActions(controller_source, ACCOUNT_DATA / 'controller-actions.json')
+    controller_actions = ControllerActions(controller_source, PERSONAL_DATA / 'controller-actions.json')
     app._runtime_refs = app._runtime_refs + (display_runtime, controller, controller_actions)
     home.setController(controller)
     flight_alerts = FlightAlertsRuntime(telemetry, s)
@@ -377,7 +381,7 @@ def main():
     from extra_windows import ExtraWindowsRuntime
 
     extra_windows = ExtraWindowsRuntime(
-        d, streams, ACCOUNT_DATA / 'extra-windows.json', host_resolver=connections.host_for
+        d, streams, PERSONAL_DATA / 'extra-windows.json', host_resolver=connections.host_for
     )
     camera_logins = lambda: (
         [(credentials.username or 'root', credentials.secret())]
@@ -475,7 +479,7 @@ def main():
     black_box = BlackBoxRuntime(flight_sample, flight_header)
     from map_marks import MapMarksRuntime
 
-    map_marks = MapMarksRuntime(ACCOUNT_DATA / 'map-marks.json')
+    map_marks = MapMarksRuntime(PERSONAL_DATA / 'map-marks.json')
     from wind import WindRuntime
 
     wind_runtime = WindRuntime(telemetry, fallback=lambda: starlink_dish.position)

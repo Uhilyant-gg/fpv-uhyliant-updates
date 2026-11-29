@@ -331,3 +331,24 @@ Welcome → Account kind:
   wrong password or code: error, back) → Done.
 "Пізніше" on the first step; "Назад" on Account, ZeroTier and Details; "+ Додати акаунт" starts at
 Account and ends by switching to the new account (restart).
+
+## Accounts are pilots, servers belong to accounts (owner decisions, 2026-11-29)
+
+- An account is a pilot: call sign, recovery e-mail, one password and personal settings (OSD,
+  windows, controller, map marks). Each account has its own list of servers (locally, the own
+  group server, joined group servers); the cameras and shared presets belong to the server.
+  Switching account changes everything; switching server keeps the personal settings.
+- Top panel: "👤 <call sign>" (accounts: list, switching asks the account's password, ⚙ on each,
+  "＋ Додати акаунт" under the list) and "Сервери" (servers of the current account). The program
+  opens the last account without asking (option A).
+- "＋ Додати акаунт": call sign, e-mail, password twice; no server. Servers are added in "Сервери".
+- One password per account; servers have none: a new station enters a group with the invitation
+  code and the owner's approval. The group servers know the pilot by a key derived from the
+  account's password and e-mail (the same on every PC), so the pilot signs in to their groups on
+  another PC without approval.
+- The owner of an account can leave all its servers; the account stays.
+- "Акаунт" left the menu; the station's name and the backup are in "Налаштування станції → Станція".
+- Next steps (decided): a cloud account service on the owner's free Cloudflare account. Signing in
+  on another PC pulls the account's servers and settings; a forgotten password is recovered by
+  e-mail (Brevo with a verified sender address for now). Without internet the pilot makes a local
+  account.

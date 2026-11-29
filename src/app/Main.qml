@@ -36,7 +36,8 @@ ApplicationWindow {
  MediaPlayer{id:player;videoOutput:primaryDetached?detachedPrimaryVideoOut:videoOut;onPlayingChanged:{timelineRuntime.observe("primary-video",player.playing?"playing":"stopped");if(player.playing){videoRecovery.stop();videoRecoveryCount=0;videoRuntime.markPlaying()}else if(videoRuntime.state==="playing"){videoRuntime.markStalled("Основний відеопотік несподівано зупинився.");videoRecovery.restart()}}onErrorOccurred:function(error,errorString){videoRuntime.playbackError(errorString);if(videoRuntime.streamId!=="")videoRecovery.restart()}}
  property bool dvrVideoAvailable: connected && player.playbackState === MediaPlayer.PlayingState
  onDvrVideoAvailableChanged: dvrRuntime.setVideoAvailable(dvrVideoAvailable)
- onConnectedChanged: { if (!connected) { dvrRuntime.stop(); extraWindows.closeAll(); w.mainSource = -1; connectionsRuntime.resumeListening() } else connectionsRuntime.pauseListening() }
+ Item { Component.onCompleted: account.setInFlight(w.connected) }
+ onConnectedChanged: { account.setInFlight(connected); if (!connected) { dvrRuntime.stop(); extraWindows.closeAll(); w.mainSource = -1; connectionsRuntime.resumeListening() } else connectionsRuntime.pauseListening() }
  function attachDvrSink(){var sink=player.videoOutput ? player.videoOutput.videoSink : null;dvrRuntime.setVideoSink(sink);linkMonitor.setVideoSink(sink)}
  property bool linkWatchActive: connected && !serviceMode
  onLinkWatchActiveChanged: {linkMonitor.setActive(linkWatchActive);linkDoctor.setActive(linkWatchActive);controllerActions.setActive(linkWatchActive);starlinkDish.setActive(linkWatchActive);cameraAudio.setActive(linkWatchActive);blackBox.setActive(linkWatchActive);windRuntime.setActive(linkWatchActive);mapTiles.setActive(linkWatchActive);fcLink.setActive(linkWatchActive);if(linkWatchActive){flightAlerts.resetSession();flightSummaryPopup.close()}}
@@ -100,7 +101,7 @@ ApplicationWindow {
  Shortcut{sequence:"Ctrl+Shift+D";onActivated:w.openService("")}
  Shortcut{sequence:"F2";enabled:connected&&!serviceMode;onActivated:startSelected()} Shortcut{sequence:"F11";onActivated:w.visibility=w.visibility===Window.FullScreen?Window.Maximized:Window.FullScreen}
  StackLayout{id:pages;objectName:"mainPages";currentIndex:!connected&&!setupMode?0:(serviceMode?2:1);anchors.fill:parent
-  HomePanel{onOpenWhatsNew:whatsNewPopup.open();onOpenFlightScreenSettings:setupSim.start();onOpenAccount:w.openAccount("");windowMaximized:w.visibility===Window.Maximized||w.visibility===Window.FullScreen;screenCount:Qt.application.screens.length;onQuitRequested:w.askQuit();onMinimizeRequested:w.showMinimized();onMaximizeToggleRequested:w.toggleMaximized();onMoveToScreenRequested:w.moveToNextScreen();onOpenFirmwareFor:function(deviceId){w.openFirmwareFor(deviceId)};onOpenPreflightFor:function(deviceId){devicesModel.setActive(deviceId);streamWorkspace.autoSelect();preflightPopup.open()};onOpenStationSettings:w.openStationSettings("");onOpenVehicleSettings:w.openVehicleSettings("");onOpenService:w.openService("");onOpenPresets:w.openVehicleSettings("presets");onOpenRecording:w.openStationSettings("recording");onOpenFlights:flightsPopup.open();onOpenController:w.openStationSettings("controller");onOpenDevices:devices.open();onOpenFirmware:w.openService("firmware");onOpenUpdate:updatePopup.open();onOpenDiagnostics:w.openService("diagnostics");onOpenPreflight:preflightPopup.open();onOpenTimeline:w.openService("timeline");onOpenOsdSettings:w.openVehicleSettings("osd");onOpenBackup:w.openStationSettings("backup");onConnectDevice:function(deviceId){if(groupServer.flights[deviceId])return;setupSim.stop();w.connectDevice(deviceId);if(connected)preflightPopup.open()};onRunNextAction:function(action){if(action==="calibrate-controller"){w.openStationSettings("controller")}else if(action==="diagnose"){w.openService("diagnostics")}else if(action==="review-firmware"){w.openService("firmware")}else if(action==="find-camera"){devices.open()}else if(action==="show-video"||action==="connect-camera"){var activeId="";for(var i=0;i<devicesModel.items.length;i++){if(devicesModel.items[i].active&&devicesModel.items[i].onboardingState==="ready"){activeId=devicesModel.items[i].id;break}}if(activeId===""){activeId=devicesModel.homeItems.length>0?devicesModel.homeItems[0].id:""}if(activeId!=="")w.connectDevice(activeId);else devices.open()}else{devices.open()}}}
+  HomePanel{onOpenWhatsNew:whatsNewPopup.open();onOpenFlightScreenSettings:setupSim.start();onOpenAccount:w.openAccount("profile");onOpenServerSettings:w.openAccount("server");onAddServer:firstRunWizard.beginServer();onAddAccount:firstRunWizard.begin(true);windowMaximized:w.visibility===Window.Maximized||w.visibility===Window.FullScreen;screenCount:Qt.application.screens.length;onQuitRequested:w.askQuit();onMinimizeRequested:w.showMinimized();onMaximizeToggleRequested:w.toggleMaximized();onMoveToScreenRequested:w.moveToNextScreen();onOpenFirmwareFor:function(deviceId){w.openFirmwareFor(deviceId)};onOpenPreflightFor:function(deviceId){devicesModel.setActive(deviceId);streamWorkspace.autoSelect();preflightPopup.open()};onOpenStationSettings:w.openStationSettings("");onOpenVehicleSettings:w.openVehicleSettings("");onOpenService:w.openService("");onOpenPresets:w.openVehicleSettings("presets");onOpenRecording:w.openStationSettings("recording");onOpenFlights:flightsPopup.open();onOpenController:w.openStationSettings("controller");onOpenDevices:devices.open();onOpenFirmware:w.openService("firmware");onOpenUpdate:updatePopup.open();onOpenDiagnostics:w.openService("diagnostics");onOpenPreflight:preflightPopup.open();onOpenTimeline:w.openService("timeline");onOpenOsdSettings:w.openVehicleSettings("osd");onOpenBackup:w.openStationSettings("backup");onConnectDevice:function(deviceId){if(groupServer.flights[deviceId])return;setupSim.stop();w.connectDevice(deviceId);if(connected)preflightPopup.open()};onRunNextAction:function(action){if(action==="calibrate-controller"){w.openStationSettings("controller")}else if(action==="diagnose"){w.openService("diagnostics")}else if(action==="review-firmware"){w.openService("firmware")}else if(action==="find-camera"){devices.open()}else if(action==="show-video"||action==="connect-camera"){var activeId="";for(var i=0;i<devicesModel.items.length;i++){if(devicesModel.items[i].active&&devicesModel.items[i].onboardingState==="ready"){activeId=devicesModel.items[i].id;break}}if(activeId===""){activeId=devicesModel.homeItems.length>0?devicesModel.homeItems[0].id:""}if(activeId!=="")w.connectDevice(activeId);else devices.open()}else{devices.open()}}}
   Item {
    objectName: "flightPage"
    FlightBar {
@@ -568,8 +569,8 @@ ApplicationWindow {
  function openHub(popup, loader, key){if(!loader.active){loader.active=true}if(loader.item&&key)loader.item.select(key);popup.open()}
  // Each setting lives in one place of the menu: OSD on the flight screen settings, recording in the
  // flight log, the backup in the account; the rest in the station settings.
- function openStationSettings(key){if(key==="osd"){openOsdSettings();return}if(key==="recording"){openHub(flightsPopup,flightsContent,"video");return}if(key==="backup"){openAccount("backup");return}openHub(stationSettingsPopup,stationSettingsContent,key==="appearance"?"":key)}
- function openAccount(key){openHub(accountPopup,accountContent,key)}
+ function openStationSettings(key){if(key==="osd"){openOsdSettings();return}if(key==="recording"){openHub(flightsPopup,flightsContent,"video");return}if(key==="backup"){openHub(stationSettingsPopup,stationSettingsContent,"station");return}openHub(stationSettingsPopup,stationSettingsContent,key==="appearance"?"":key)}
+ function openAccount(key){if(key==="server"){serverSettingsContent.active=true;serverSettingsPopup.open()}else{accountSettingsContent.active=true;accountSettingsPopup.open()}}
  // Vehicle presets and OSD live in the one Settings section.
  function openVehicleSettings(key){openStationSettings(key||"presets")}
  function openService(key){openHub(servicePopup,serviceContent,key)}
@@ -585,14 +586,16 @@ ApplicationWindow {
     tabs:[
      {key:"presets",label:"Дрони і пресети",detail:presetsRuntime.activeName?"Активний: "+presetsRuntime.activeName:"Активного пресета немає"},
      {key:"controller",label:"Пульт",detail:controllerRuntime.summary},
-     {key:"zerotier",label:"Мережа ZeroTier",detail:connectionsRuntime.zerotierNodeId?"Адреса ПК: "+connectionsRuntime.zerotierNodeId:connectionsRuntime.zerotierText}
+     {key:"zerotier",label:"Мережа ZeroTier",detail:connectionsRuntime.zerotierNodeId?"Адреса ПК: "+connectionsRuntime.zerotierNodeId:connectionsRuntime.zerotierText},
+     {key:"station",label:"Станція",detail:(account.stationName||"Назва, резервна копія")}
     ]
-    pages:({presets:presetsPage,controller:controllerPage,zerotier:zerotierPage})
+    pages:({presets:presetsPage,controller:controllerPage,zerotier:zerotierPage,station:stationPage})
     onCloseRequested:stationSettingsPopup.close()
     
     Component{id:presetsPage;PresetsPanel{}}
     Component{id:controllerPage;ControllerPanel{}}
     Component{id:zerotierPage;ZeroTierPanel{}}
+    Component{id:stationPage;StationPanel{onCloseRequested:stationSettingsPopup.close()}}
    }}
   }
  }
@@ -645,16 +648,12 @@ ApplicationWindow {
  FirstRunWizard{id:firstRunWizard}
  Timer{interval:400;running:account.needsSetup;onTriggered:if(account.needsSetup&&!firstRunWizard.opened)firstRunWizard.begin(false)}
  Popup{id:whatsNewPopup;objectName:"whatsNewPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(760,w.width-40);height:Math.min(760,w.height-48);background:Rectangle{color:theme.surface;border.color:theme.lineStrong;radius:14}contentItem:WhatsNewPanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:whatsNewPopup.close()}}
- Popup{id:accountPopup;objectName:"accountPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(1100,w.width-40);height:Math.min(800,w.height-48);background:Rectangle{color:theme.surface;border.color:theme.lineStrong;radius:14}onClosed:accountContent.active=false
-  contentItem:Loader{id:accountContent;objectName:"accountContent";anchors.fill:parent;active:false;sourceComponent:Component{TabbedHub{
-   anchors.fill:parent;anchors.margins:16
-   title:"Акаунт"
-   tabs:[{key:"profile",label:"Акаунти",detail:account.displayName+(account.accounts.length>1?" · всього "+account.accounts.length:"")},{key:"backup",label:"Резервна копія",detail:"Зберегти або відновити налаштування"}]
-   pages:({profile:accountPage,backup:accountBackupPage})
-   onCloseRequested:accountPopup.close()
-   Component{id:accountPage;AccountPanel{onCloseRequested:accountPopup.close();onAddRequested:{accountPopup.close();firstRunWizard.begin(true)}}}
-   Component{id:accountBackupPage;BackupPanel{onCloseRequested:accountPopup.close()}}
-  }}}
+ // Two separate windows: the account (⚙ next to the account) and the current server (⚙ next to the server).
+ Popup{id:accountSettingsPopup;objectName:"accountSettingsPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(820,w.width-40);height:Math.min(720,w.height-48);padding:20;background:Rectangle{color:theme.surface;border.color:theme.lineStrong;radius:14}onClosed:accountSettingsContent.active=false
+  contentItem:Loader{id:accountSettingsContent;objectName:"accountSettingsContent";active:false;sourceComponent:Component{AccountPanel{anchors.fill:parent;onCloseRequested:accountSettingsPopup.close()}}}
+ }
+ Popup{id:serverSettingsPopup;objectName:"serverSettingsPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(980,w.width-40);height:Math.min(800,w.height-48);padding:20;background:Rectangle{color:theme.surface;border.color:theme.lineStrong;radius:14}onClosed:serverSettingsContent.active=false
+  contentItem:Loader{id:serverSettingsContent;objectName:"serverSettingsContent";active:false;sourceComponent:Component{ServerPanel{anchors.fill:parent;onCloseRequested:serverSettingsPopup.close()}}}
  }
  Popup{id:timelinePopup;objectName:"timelinePopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(760,w.width-40);height:Math.min(560,w.height-48);background:Rectangle{color:theme.surface;border.color:theme.lineStrong;radius:14}onAboutToShow:timelineContent.active=true;contentItem:Loader{id:timelineContent;objectName:"timelineContent";anchors.fill:parent;active:false;sourceComponent:Component{TimelinePanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:timelinePopup.close()}}}}
  Popup{id:backupPopup;objectName:"backupPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(700,w.width-40);height:Math.min(600,w.height-48);background:Rectangle{color:theme.surface;border.color:theme.lineStrong;radius:14}onAboutToShow:backupContent.active=true;onClosed:if(backupContent.item)backupContent.item.clearSensitiveFields();contentItem:Loader{id:backupContent;objectName:"backupContent";anchors.fill:parent;active:false;sourceComponent:Component{BackupPanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:backupPopup.close()}}}}

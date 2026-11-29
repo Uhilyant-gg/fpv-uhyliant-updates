@@ -38,6 +38,55 @@ class Tests(unittest.TestCase):
         self.assertEqual(d.activeId, did)
         self.assertEqual(events, ['added', 'removed', 'restored'])
 
+    def test_each_camera_has_a_fixed_id_and_an_optional_name(self):
+        from devices_routeaware import RouteAwareDevices
+
+        d = RouteAwareDevices()
+        named = d.addDevice('Орел', 'Camera', '192.168.1.40', 80, 'Network', '')
+        nameless = d.saveDiscoveredCamera('OpenIPC 192.168.1.41', '192.168.1.41', {}, [], 'ready')
+        items = {x['id']: x for x in d.items}
+        self.assertEqual(items[named]['displayName'], 'Орел')
+        code = items[nameless]['code']
+        self.assertEqual(code, nameless[:6].upper())
+        self.assertEqual(len(code), 6)
+        self.assertEqual(items[nameless]['name'], '', 'a name the station made up is not a name')
+        self.assertEqual(items[nameless]['displayName'], code, 'without a name the ID is shown')
+        self.assertNotEqual(items[named]['code'], code)
+        # The pilot names it; finding the camera again keeps the pilot's name and the ID.
+        self.assertTrue(d.updateDevice(nameless, 'Сокіл', '192.168.1.41', 80, ''))
+        d.saveDiscoveredCamera('OpenIPC 192.168.1.41', '192.168.1.41', {}, [], 'ready', nameless)
+        items = {x['id']: x for x in d.items}
+        self.assertEqual(items[nameless]['displayName'], 'Сокіл')
+        self.assertEqual(items[nameless]['code'], code)
+        # The name can be taken away again: the ID comes back.
+        self.assertTrue(d.updateDevice(nameless, '', '192.168.1.41', 80, ''))
+        self.assertEqual({x['id']: x for x in d.items}[nameless]['displayName'], code)
+        self.assertTrue(d.validateSnapshot(d.exportSnapshot()), 'a backup with a nameless camera restores')
+
+    def test_new_ids_never_share_a_short_id(self):
+        d = devices_module.Devices()
+        first = d.addDevice('', 'Camera', '192.168.1.40', 80, 'Network', '')
+        ids = iter([first[:6] + 'f' * 26, 'abcdef' + '0' * 26])
+
+        class Fake:
+            def __init__(self, hex_):
+                self.hex = hex_
+
+        orig = devices_module.uuid.uuid4
+        devices_module.uuid.uuid4 = lambda: Fake(next(ids))
+        try:
+            second = d.addDevice('', 'Camera', '192.168.1.41', 80, 'Network', '')
+        finally:
+            devices_module.uuid.uuid4 = orig
+        self.assertEqual(second[:6], 'abcdef', 'the id whose short ID was taken is skipped')
+
+    def test_made_up_names_of_older_cameras_become_ids(self):
+        d = devices_module.Devices()
+        did = d.addDevice('OpenIPC 192.168.1.40', 'Camera', '192.168.1.40', 80, 'Network', '')
+        d2 = devices_module.Devices()
+        item = next(x for x in d2.items if x['id'] == did)
+        self.assertEqual(item['displayName'], did[:6].upper())
+
     def test_invalid_snapshot_leaves_live_state_unchanged(self):
         d = devices_module.Devices()
         d.addDevice('Camera', 'Camera', '192.168.1.40', 80, 'Network', '')

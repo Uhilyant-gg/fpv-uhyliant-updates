@@ -2,17 +2,16 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// Accounts of this station: which is active, switching (restarts the station with that
-// account's cameras and settings), adding one, and the active account's details.
+// The current account: call sign and recovery e-mail, its password, leaving all its servers (the
+// account stays) and deleting the account from this station. Accounts are switched in the 👤 list
+// on the home screen; servers in "Сервери".
 Item {
  id: root
  Theme { id: theme }
  signal closeRequested()
- signal addRequested()
  property string message: ""
- property string switchTo: ""
  property string passwordMessage: ""
- property string resetInfo: ""
+ property bool showPassword: false
 
  Flickable {
   id: scroll
@@ -27,173 +26,139 @@ Item {
   spacing: 12
   RowLayout {
    Layout.fillWidth: true
-   Text { text: "АКАУНТИ"; color: theme.text; font.pixelSize: 20; font.bold: true; Layout.fillWidth: true }
-   Button { objectName: "accountAdd"; text: "＋  Додати акаунт"; Layout.preferredHeight: theme.target; onClicked: root.addRequested() }
+   Text { text: "Налаштування акаунта «" + account.displayName + "»"; color: theme.text; font.pixelSize: 20; font.bold: true; Layout.fillWidth: true; elide: Text.ElideRight }
    Button { text: "Закрити"; flat: true; onClicked: root.closeRequested() }
   }
-  Repeater {
-   model: account.accounts
-   delegate: Rectangle {
-    required property var modelData
-    Layout.fillWidth: true
-    implicitHeight: 54
-    radius: 10
-    color: modelData.active ? theme.surface2 : "transparent"
-    border.color: modelData.active ? theme.accent : theme.line
-    RowLayout {
-     anchors.fill: parent; anchors.leftMargin: 14; anchors.rightMargin: 10
-     spacing: 10
-     Text { text: modelData.active ? "●" : "○"; color: modelData.active ? theme.accent : theme.textDim; font.pixelSize: 14 }
-     ColumnLayout {
-      spacing: 0; Layout.fillWidth: true
-      Text { text: modelData.callsign; color: theme.text; font.pixelSize: 15; font.bold: true }
-      Text { text: modelData.modeLabel + (modelData.email ? " · " + modelData.email : ""); color: theme.textDim; font.pixelSize: 12 }
-     }
-     Text { visible: modelData.active; text: "активний"; color: theme.accent; font.pixelSize: 12; font.bold: true }
-     Button { objectName: "accountSwitch"; visible: !modelData.active; text: "Перейти"; Layout.preferredHeight: 36; onClicked: root.switchTo = modelData.id }
-    }
-   }
-  }
   Text {
-   visible: account.accounts.length === 0
-   text: "Акаунта ще немає. Створіть його — ваші камери й налаштування перейдуть у нього."
-   color: theme.textDim; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true
+   text: "Серверів: " + account.servers.length + ". Особисті налаштування (OSD, вікна, пульт, мітки на карті) належать акаунту й не змінюються, коли ви переходите між його серверами."
+   color: theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
   }
-  Rectangle {
-   visible: root.switchTo !== ""
-   Layout.fillWidth: true
-   implicitHeight: confirmRow.implicitHeight + 20
-   radius: 10; color: theme.warnTint; border.color: theme.warn
-   RowLayout {
-    id: confirmRow
-    anchors.fill: parent; anchors.margins: 10
-    Text { text: "Станція перезапуститься з камерами й налаштуваннями іншого акаунта."; color: theme.text; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
-    Button { text: "Скасувати"; flat: true; onClicked: root.switchTo = "" }
-    Button { objectName: "accountSwitchConfirm"; text: "Перейти"; onClicked: account.switchTo(root.switchTo) }
-   }
-  }
-  Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.line; visible: account.accounts.length > 0 }
   GridLayout {
-   visible: account.accounts.length > 0
    columns: 2; columnSpacing: 12; rowSpacing: 10
    Layout.fillWidth: true
    Text { text: "Позивний"; color: theme.text; font.pixelSize: 14 }
    TextField { id: callsignField; objectName: "accountCallsign"; text: account.callsign; maximumLength: 40; Layout.fillWidth: true }
    Text { text: "Пошта для відновлення"; color: theme.text; font.pixelSize: 14 }
    TextField { id: emailField; objectName: "accountEmail"; text: account.email; placeholderText: "name@example.com"; maximumLength: 120; Layout.fillWidth: true }
-   Text { text: "Назва станції"; color: theme.text; font.pixelSize: 14 }
-   TextField { id: stationField; objectName: "accountStation"; text: account.stationName; placeholderText: "Наприклад, Станція 1"; maximumLength: 40; Layout.fillWidth: true }
   }
   RowLayout {
-   visible: account.accounts.length > 0
    Layout.fillWidth: true
    Text { text: root.message; color: root.message === "Збережено." ? theme.ok : theme.bad; font.pixelSize: 13; Layout.fillWidth: true }
    Button {
     objectName: "accountSave"
     text: "Зберегти"
     Layout.preferredHeight: theme.target
-    onClicked: root.message = account.save(callsignField.text, emailField.text, stationField.text) ? "Збережено." : "Перевірте позивний і пошту."
+    onClicked: root.message = account.save(callsignField.text, emailField.text, "") ? "Збережено." : "Перевірте позивний і пошту."
    }
   }
+
   Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.line }
-  // The group server of this account: the owner's controls, or the member's state.
+  // The account's password: switching to this account and signing in to its groups on other PCs.
+  Text { text: account.hasPassword ? "Пароль" : "Пароль не задано"; color: account.hasPassword ? theme.text : theme.warn; font.pixelSize: 16; font.bold: true }
+  Text {
+   visible: !account.hasPassword
+   text: "Задайте пароль: без нього на цей акаунт може перейти будь-хто на станції, і не можна додати сервер групи."
+   color: theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
+  }
+  GridLayout {
+   objectName: "accountPassword"
+   columns: 2; columnSpacing: 12; rowSpacing: 8
+   Layout.fillWidth: true
+   Text { visible: account.hasPassword; text: "Поточний"; color: theme.text; font.pixelSize: 14 }
+   TextField { id: oldField; visible: account.hasPassword; objectName: "accountOldPassword"; echoMode: root.showPassword ? TextInput.Normal : TextInput.Password; maximumLength: 128; Layout.fillWidth: true }
+   Text { text: "Новий"; color: theme.text; font.pixelSize: 14 }
+   RowLayout {
+    Layout.fillWidth: true
+    spacing: 6
+    TextField { id: newField; objectName: "accountNewPassword"; echoMode: root.showPassword ? TextInput.Normal : TextInput.Password; placeholderText: "Щонайменше 8 символів"; maximumLength: 128; Layout.fillWidth: true }
+    Button {
+     Layout.preferredWidth: 40; Layout.preferredHeight: 40
+     Accessible.name: root.showPassword ? "Сховати пароль" : "Показати пароль"
+     ToolTip.visible: hovered; ToolTip.text: Accessible.name
+     onClicked: root.showPassword = !root.showPassword
+     contentItem: Item { SidebarIcon { anchors.centerIn: parent; width: 20; height: 20; kind: root.showPassword ? "eye-off" : "eye"; color: theme.text } }
+    }
+   }
+   Text { text: "Ще раз"; color: theme.text; font.pixelSize: 14 }
+   TextField { id: repeatField; objectName: "accountRepeatPassword"; echoMode: root.showPassword ? TextInput.Normal : TextInput.Password; maximumLength: 128; Layout.fillWidth: true }
+  }
+  RowLayout {
+   Layout.fillWidth: true
+   Text { text: root.passwordMessage; color: root.passwordMessage === "Пароль збережено." ? theme.ok : theme.bad; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+   Button {
+    objectName: "accountPasswordSave"
+    text: account.hasPassword ? "Змінити пароль" : "Задати пароль"
+    Layout.preferredHeight: theme.target
+    onClicked: {
+     if (newField.text !== repeatField.text) { root.passwordMessage = "Паролі не збігаються."; return }
+     var e = account.setPassword(oldField.text, newField.text)
+     root.passwordMessage = e === "" ? "Пароль збережено." : e
+     if (e === "") { oldField.text = ""; newField.text = ""; repeatField.text = ""; root.showPassword = false }
+    }
+   }
+  }
+
+  Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.line; Layout.topMargin: 8 }
+  // Leave every server (the account stays), or delete the account from this station.
   ColumnLayout {
-   objectName: "accountGroup"
+   id: danger
+   objectName: "accountDanger"
    Layout.fillWidth: true
    spacing: 8
-   Text { text: groupServer.role === "" ? "Сервер групи" : "Група «" + groupServer.serverName + "»"; color: theme.text; font.pixelSize: 16; font.bold: true }
+   property string asking: ""
+   RowLayout {
+    visible: danger.asking === ""
+    Layout.fillWidth: true
+    Text { text: account.inFlight ? "Під час польоту недоступно." : ""; color: theme.textDim; font.pixelSize: 13; Layout.fillWidth: true }
+    Button {
+     objectName: "accountLeaveAll"
+     visible: account.servers.length > 0
+     text: "Вийти з усіх серверів"
+     enabled: !account.inFlight
+     Layout.preferredHeight: theme.target
+     onClicked: danger.asking = "servers"
+    }
+    Button {
+     objectName: "accountRemove"
+     text: "Видалити акаунт"
+     enabled: !account.inFlight
+     Layout.preferredHeight: theme.target
+     onClicked: danger.asking = "account"
+     contentItem: Text { text: parent.text; color: theme.bad; font.pixelSize: 14; font.bold: true; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+    }
+   }
    Text {
-    visible: groupServer.role === ""
-    text: "Цей акаунт локальний. Щоб працювати з групою, додайте акаунт: «Створити свій сервер» або «Доєднатися до сервера»."
+    visible: danger.asking !== ""
+    text: danger.asking === "servers" ? "Вийти з усіх серверів?" : "Видалити акаунт «" + account.displayName + "»?"
+    color: theme.bad; font.pixelSize: 16; font.bold: true
+   }
+   Text {
+    visible: danger.asking !== ""
+    text: danger.asking === "servers"
+     ? "Станція вийде з мереж усіх груп цього акаунта; ваш власний сервер групи перестане працювати (щоб група жила далі, спершу передайте його іншій станції). Акаунт і його налаштування лишаються. Станція перезапуститься."
+     : "Акаунт, його сервери на цій станції й налаштування зникнуть зі станції (дані відкладуться окремою папкою на диску). Станція перезапуститься."
     color: theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }
    RowLayout {
-    visible: groupServer.role !== ""
-    Text { text: groupServer.message; color: groupServer.status === "failed" || groupServer.status === "declined" ? theme.bad : theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
-    TextField { id: retryPassword; visible: groupServer.status === "failed" || groupServer.status === "declined"; echoMode: TextInput.Password; placeholderText: "Пароль"; Layout.preferredWidth: 180 }
+    visible: danger.asking === "account" && account.hasPassword
+    Layout.fillWidth: true
+    Text { text: "Пароль акаунта"; color: theme.text; font.pixelSize: 14 }
+    TextField { id: removePassword; objectName: "accountRemovePassword"; echoMode: TextInput.Password; maximumLength: 128; Layout.fillWidth: true }
+   }
+   RowLayout {
+    visible: danger.asking !== ""
+    Layout.alignment: Qt.AlignRight
+    Text { id: dangerError; color: theme.bad; font.pixelSize: 13 }
+    Button { text: "Скасувати"; flat: true; onClicked: { danger.asking = ""; removePassword.text = ""; dangerError.text = "" } }
     Button {
-     visible: groupServer.status === "failed" || groupServer.status === "declined"
-     text: "Спробувати ще"
-     onClicked: { if (groupServer.role === "owner") groupServer.retryCreate(retryPassword.text); else groupServer.retryJoin(retryPassword.text); retryPassword.text = "" }
+     objectName: "accountDangerConfirm"
+     text: danger.asking === "servers" ? "Вийти з усіх" : "Видалити акаунт"
+     onClicked: {
+      if (danger.asking === "servers") dangerError.text = groupServer.leaveAllServers() ? "" : "Не вдалося."
+      else { dangerError.text = account.removePerson(account.personId, removePassword.text); removePassword.text = "" }
+     }
+     contentItem: Text { text: parent.text; color: theme.bad; font.pixelSize: 14; font.bold: true; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
     }
-   }
-   // The server is moving to this station: the owner offered it.
-   Rectangle {
-    visible: groupServer.transferOffered
-    Layout.fillWidth: true
-    implicitHeight: transferRow.implicitHeight + 20
-    radius: 10; color: theme.warnTint; border.color: theme.warn
-    RowLayout {
-     id: transferRow
-     anchors.fill: parent; anchors.margins: 10
-     Text { text: "Власник передає вам сервер групи. Ця станція стане сервером; інші пілоти й камери перейдуть самі."; color: theme.text; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
-     Button { objectName: "transferAccept"; text: "Прийняти сервер"; onClicked: groupServer.acceptTransfer() }
-    }
-   }
-   // Every pilot of a group can change the password used to sign in on other PCs.
-   RowLayout {
-    visible: groupServer.inGroup
-    Layout.fillWidth: true
-    spacing: 8
-    Text { text: "Пароль"; color: theme.text; font.pixelSize: 13 }
-    TextField { id: oldPassword; echoMode: TextInput.Password; placeholderText: "Поточний"; Layout.fillWidth: true }
-    TextField { id: newPassword; echoMode: TextInput.Password; placeholderText: "Новий (від 8 символів)"; Layout.fillWidth: true }
-    Button {
-     objectName: "passwordChange"
-     text: "Змінити"
-     onClicked: { var e = groupServer.changePassword(oldPassword.text, newPassword.text); root.passwordMessage = e === "" ? "Пароль змінено." : e; if (e === "") { oldPassword.text = ""; newPassword.text = "" } }
-    }
-   }
-   Text { visible: root.passwordMessage !== ""; text: root.passwordMessage; color: root.passwordMessage === "Пароль змінено." ? theme.ok : theme.bad; font.pixelSize: 12 }
-   RowLayout {
-    visible: groupServer.role === "owner" && groupServer.inviteCode !== ""
-    Layout.fillWidth: true
-    InviteCodeRow { Layout.fillWidth: true }
-    Button { objectName: "inviteNew"; text: "Новий код"; flat: true; onClicked: groupServer.newInviteCode()
-     ToolTip.visible: hovered; ToolTip.text: "Старий код перестане діяти" }
-   }
-   Text { visible: groupServer.requests.length > 0; text: "Запити на приєднання"; color: theme.text; font.pixelSize: 14; font.bold: true; Layout.topMargin: 4 }
-   Repeater {
-    model: groupServer.requests
-    delegate: RowLayout {
-     required property var modelData
-     Layout.fillWidth: true
-     Text { text: modelData.callsign + (modelData.email ? " · " + modelData.email : "") + (modelData.stationName ? " · " + modelData.stationName : ""); color: theme.text; font.pixelSize: 13; Layout.fillWidth: true; elide: Text.ElideRight }
-     Button { objectName: "requestDecline"; text: "Відхилити"; flat: true; onClicked: groupServer.decline(modelData.requestId) }
-     Button { objectName: "requestApprove"; text: "Погодити"; onClicked: groupServer.approve(modelData.requestId) }
-    }
-   }
-   Text { visible: groupServer.pilots.length > 0; text: "Пілоти групи (" + groupServer.pilots.length + ")"; color: theme.text; font.pixelSize: 14; font.bold: true; Layout.topMargin: 4 }
-   Repeater {
-    model: groupServer.pilots
-    delegate: RowLayout {
-     required property var modelData
-     Layout.fillWidth: true
-     Text { text: modelData.callsign + (modelData.owner ? " · власник" : "") + " · " + modelData.email + " · станцій: " + modelData.stations; color: theme.textDim; font.pixelSize: 13; Layout.fillWidth: true; elide: Text.ElideRight }
-     Button { objectName: "pilotReset"; text: "Скинути пароль"; flat: true; onClicked: { var t = groupServer.resetPassword(modelData.email); root.resetInfo = t ? "Тимчасовий пароль для " + modelData.callsign + ": " + t + " — скажіть його пілоту." : "" }
-      ToolTip.visible: hovered; ToolTip.text: "Пілот увійде з тимчасовим паролем і змінить його в «Акаунт»" }
-     Button { visible: !modelData.owner; text: "Видалити з групи"; flat: true; onClicked: groupServer.removePilot(modelData.email)
-      ToolTip.visible: hovered; ToolTip.text: "Усі станції пілота одразу втратять доступ до мережі групи" }
-    }
-   }
-   Text { visible: root.resetInfo !== ""; objectName: "pilotResetInfo"; text: root.resetInfo; color: theme.warn; font.pixelSize: 14; font.bold: true; wrapMode: Text.WordWrap; Layout.fillWidth: true }
-   Text { visible: groupServer.members.length > 0; text: "Станції групи (" + groupServer.members.length + ")"; color: theme.text; font.pixelSize: 14; font.bold: true; Layout.topMargin: 4 }
-   Repeater {
-    model: groupServer.members
-    delegate: RowLayout {
-     required property var modelData
-     Layout.fillWidth: true
-     Text { text: modelData.callsign + (modelData.role === "owner" ? " · сервер" : "") + (modelData.stationName ? " · " + modelData.stationName : ""); color: theme.textDim; font.pixelSize: 13; Layout.fillWidth: true; elide: Text.ElideRight }
-     Button { visible: modelData.role !== "owner"; text: "Передати сервер"; flat: true; onClicked: groupServer.offerTransfer(modelData.nodeId)
-      ToolTip.visible: hovered; ToolTip.text: "Сервер групи переїде на цю станцію; пілоти й камери перейдуть самі" }
-     Button { visible: modelData.role !== "owner"; text: "Відключити станцію"; flat: true; onClicked: groupServer.removeMember(modelData.nodeId)
-      ToolTip.visible: hovered; ToolTip.text: "Ця станція одразу втратить доступ до мережі групи (наприклад, якщо ноутбук загублено)" }
-    }
-   }
-   RowLayout {
-    visible: groupServer.transferTo !== ""
-    Text { text: "Чекаємо, поки " + groupServer.transferTo + " прийме сервер групи."; color: theme.warn; font.pixelSize: 13; Layout.fillWidth: true }
-    Button { text: "Скасувати"; flat: true; onClicked: groupServer.cancelTransfer() }
    }
   }
   Item { Layout.fillHeight: true }
