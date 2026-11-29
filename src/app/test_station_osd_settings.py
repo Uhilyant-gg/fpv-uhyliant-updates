@@ -89,7 +89,7 @@ class StationOsdSettingsTests(unittest.TestCase):
         station = Station(settings)
 
         self.assertEqual(station.osdOpacity, 1)
-        self.assertEqual(station.osdScale, 0.85)
+        self.assertEqual(station.osdScale, 0.7)
         self.assertEqual(station.osdPosition, "corners")
         self.assertFalse(station.setOSDStyle(1.1, 1.0))
         self.assertFalse(station.setOSDPosition("center"))

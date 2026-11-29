@@ -6,7 +6,6 @@ Item {
  Theme { id: theme }
  id: root
  signal closeRequested()
- property bool editingAllowed: true
  property var elementOptions: [
   {name:"link", label:"Стан зв’язку", shortLabel:"Зв’язок"},
   {name:"arm", label:"Стан ARM", shortLabel:"ARM"},
@@ -58,7 +57,7 @@ Item {
   RowLayout {
    Layout.fillWidth: true
    Text {
-    text: "Налаштування OSD станції"
+    text: "Налаштування OSD"
     color: theme.text
     font.pixelSize: 20
     font.bold: true
@@ -68,7 +67,7 @@ Item {
   }
 
   Text {
-   text: "OSD станції — окремий шар поверх відео. Відео з польотника та його власне OSD не змінюються."
+   text: "Вибраний пресет OSD діє, доки не оберете інший; усі зміни зберігаються в ньому самі. Відео з камери не змінюється."
    color: theme.textDim
    wrapMode: Text.WordWrap
    Layout.fillWidth: true
@@ -80,7 +79,6 @@ Item {
    spacing: 18
 
    ScrollView {
-    enabled: root.editingAllowed
     id: settingsScroll
     Layout.preferredWidth: 360
     Layout.fillHeight: true
@@ -91,23 +89,80 @@ Item {
      width: settingsScroll.availableWidth - 12
      spacing: 10
 
-     Switch { text: "Показувати OSD станції"; Layout.fillWidth: true; checked: station.osdEnabled; onToggled: station.setOSDEnabled(checked) }
+     // --- presets -------------------------------------------------------------
+     Text { text: "Пресет OSD"; color: theme.text; font.bold: true; font.pixelSize: 15 }
+     RowLayout {
+      Layout.fillWidth: true; spacing: 6
+      ComboBox {
+       id: presetSelector
+       objectName: "osdPresetSelector"
+       Layout.fillWidth: true
+       model: osdPresets.presets.map(function(p) { return p.name })
+       currentIndex: Math.max(0, osdPresets.presets.findIndex(function(p) { return p.active }))
+       onActivated: function(index) { osdPresets.select(osdPresets.presets[index].id) }
+       HoverHint { text: "Вибраний пресет залишається активним і після перезапуску станції." }
+      }
+      Button { objectName: "osdPresetNew"; text: "＋ Новий"; onClicked: { nameDialog.mode = "new"; presetName.text = ""; nameDialog.open() } HoverHint { text: "Новий пресет з поточного вигляду OSD." } }
+     }
+     RowLayout {
+      Layout.fillWidth: true; spacing: 4
+      Button { text: "Перейменувати"; flat: true; onClicked: { nameDialog.mode = "rename"; presetName.text = osdPresets.activeName; nameDialog.open() } }
+      Button { text: "Копія"; flat: true; onClicked: osdPresets.duplicate(osdPresets.activeId) }
+      Item { Layout.fillWidth: true }
+      Button { objectName: "osdPresetDelete"; text: "Видалити"; flat: true; enabled: osdPresets.presets.length > 1; onClicked: osdPresets.remove(osdPresets.activeId); HoverHint { text: "Останній пресет видалити не можна." } }
+     }
+     Text { visible: osdPresets.message !== ""; text: osdPresets.message; color: theme.textDim; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true }
+
+     // --- source --------------------------------------------------------------
+     Text { text: "Що показувати"; color: theme.text; font.bold: true; font.pixelSize: 15; Layout.topMargin: 6 }
+     Repeater {
+      model: [
+       {value: "fc", title: "OSD польотника", detail: "Як в окулярах: екран OSD з польотника (MSP DisplayPort). Якщо польотник його не надсилає — дані польотника плитками."},
+       {value: "video", title: "Лише OSD у відео", detail: "Станція нічого не домальовує: видно тільки те, що камера вже вбудувала в зображення."},
+       {value: "both", title: "Польотника і плитки станції", detail: "Екран OSD польотника разом із плитками станції."}
+      ]
+      delegate: Button {
+       required property var modelData
+       objectName: "osdSource-" + modelData.value
+       Layout.fillWidth: true
+       implicitHeight: sourceText.implicitHeight + 18
+       checkable: true
+       checked: station.osdSourceMode === modelData.value
+       onClicked: station.setOSDSourceMode(modelData.value)
+       background: Rectangle { radius: theme.radius; color: parent.checked ? theme.hover : theme.surface2; border.color: parent.checked ? theme.accent : theme.line; border.width: parent.checked ? 2 : 1 }
+       contentItem: ColumnLayout {
+        id: sourceText
+        spacing: 2
+        Text { text: modelData.title; color: theme.text; font.bold: true; font.pixelSize: 14 }
+        Text { text: modelData.detail; color: theme.textDim; font.pixelSize: 11; wrapMode: Text.Wrap; Layout.fillWidth: true }
+       }
+      }
+     }
      Text {
-      text: "Відео з камери не змінюється. Якщо її OSD вбудоване в зображення, приховати його тут неможливо."
+      objectName: "osdFcState"
+      text: typeof fcOsd !== "undefined" && fcOsd !== null && fcOsd.active ? "Польотник надсилає свій OSD." : "Польотник зараз не надсилає свій OSD. Щоб він з’явився, у польотнику має бути ввімкнений MSP DisplayPort на порту камери."
+      color: theme.textDim; font.pixelSize: 11; wrapMode: Text.Wrap; Layout.fillWidth: true
+     }
+     Text {
+      text: "Відео з камери не змінюється. Якщо її OSD вбудоване в зображення, прибрати його тут неможливо."
       color: theme.textDim
       wrapMode: Text.WordWrap
       Layout.fillWidth: true
+      font.pixelSize: 11
      }
-     Text { text: "Розміщення елементів"; color: theme.text; font.bold: true }
-     ComboBox {
-      objectName: "osdLayoutSelector"
-      Layout.fillWidth: true
-      model: root.layoutOptions.map(function(option) { return option.label })
-      currentIndex: root.layoutIndex(station.osdPosition)
-      onActivated: function(index) { station.setOSDPosition(root.layoutOptions[index].value) }
-     }
-     Text { text: "Елемент можна перетягнути на попередньому перегляді — він прилипає до сітки з кроком 5% і залишається на своєму місці."; color: theme.textDim; wrapMode: Text.WordWrap; Layout.fillWidth: true; font.pixelSize: 12 }
 
+     // --- look ----------------------------------------------------------------
+     Text { text: "Розмір: " + Math.round(station.osdScale * 100) + "%"; color: theme.text; font.bold: true; Layout.topMargin: 6 }
+     Slider {
+      id: scaleSlider
+      objectName: "osdScaleSlider"
+      Layout.fillWidth: true
+      from: 0.7
+      to: 2.0
+      stepSize: 0.05
+      value: station.osdScale
+      onMoved: station.setOSDStyle(1 - opacitySlider.value, value)
+     }
      Text { text: "Прозорість підкладки: " + Math.round((1 - station.osdOpacity) * 100) + "%"; color: theme.text; font.bold: true }
      Slider {
       id: opacitySlider
@@ -119,17 +174,39 @@ Item {
       value: 1 - station.osdOpacity
       onMoved: station.setOSDStyle(1 - value, scaleSlider.value)
      }
-
-     Text { text: "Розмір тексту: " + Math.round(station.osdScale * 100) + "%"; color: theme.text; font.bold: true }
-     Slider {
-      id: scaleSlider
-      Layout.fillWidth: true
-      from: 0.85
-      to: 1.3
-      stepSize: 0.05
-      value: station.osdScale
-      onMoved: station.setOSDStyle(1 - opacitySlider.value, value)
+     Text { text: "Колір шрифту"; color: theme.text; font.bold: true }
+     RowLayout {
+      Layout.fillWidth: true; spacing: 6
+      Repeater {
+       model: [
+        {value: "auto", label: "Авто", color: "white"},
+        {value: "white", label: "", color: "white"},
+        {value: "yellow", label: "", color: "#ffe14d"},
+        {value: "green", label: "", color: "#5cf08f"},
+        {value: "cyan", label: "", color: "#6fe7ff"}
+       ]
+       delegate: Button {
+        required property var modelData
+        objectName: "osdColor-" + modelData.value
+        implicitWidth: modelData.label ? 64 : 44; implicitHeight: 36
+        onClicked: station.setOSDFontColor(modelData.value)
+        background: Rectangle { radius: 8; color: "#202a33"; border.color: station.osdFontColor === modelData.value ? theme.accent : theme.line; border.width: station.osdFontColor === modelData.value ? 3 : 1 }
+        contentItem: Text { text: modelData.label || "Aa"; color: modelData.color; font.bold: true; font.pixelSize: 14; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; style: Text.Outline; styleColor: "black" }
+        HoverHint { text: modelData.value === "auto" ? "Білий із чорним обведенням: читається на будь-якому фоні." : "Колір цифр і підписів OSD." }
+       }
+      }
      }
+     Switch { objectName: "osdOutline"; text: "Обведення літер (краще видно на сонці)"; Layout.fillWidth: true; checked: station.osdOutline || station.osdFontColor === "auto"; enabled: station.osdFontColor !== "auto"; onToggled: station.setOSDOutline(checked) }
+
+     Text { text: "Початкове розміщення"; color: theme.text; font.bold: true }
+     ComboBox {
+      objectName: "osdLayoutSelector"
+      Layout.fillWidth: true
+      model: root.layoutOptions.map(function(option) { return option.label })
+      currentIndex: root.layoutIndex(station.osdPosition)
+      onActivated: function(index) { station.setOSDPosition(root.layoutOptions[index].value) }
+     }
+     Text { text: "Елементи можна перетягнути на попередньому перегляді або прямо на екрані польоту кнопкою «OSD» на лівій панелі. Вони прилипають до сусідніх елементів і країв."; color: theme.textDim; wrapMode: Text.WordWrap; Layout.fillWidth: true; font.pixelSize: 12 }
 
      Text { text: "Елементи"; color: theme.text; font.bold: true; font.pixelSize: 15 }
      GridLayout {
@@ -158,7 +235,7 @@ Item {
 
      Text { text: "Попередження в польоті"; color: theme.text; font.bold: true; font.pixelSize: 15; Layout.topMargin: 8 }
      Text {
-      text: "Значення 0 вимикає попередження. Спрацьовують лише свіжі дані телеметрії."
+      text: "Значення 0 вимикає попередження. Спрацьовують лише свіжі дані телеметрії. Біля порогу батарея і зв’язок на OSD жовтіють, за порогом — червоніють."
       color: theme.textDim; wrapMode: Text.WordWrap; Layout.fillWidth: true; font.pixelSize: 11
      }
      GridLayout {
@@ -208,14 +285,6 @@ Item {
     Layout.fillWidth: true
     Layout.fillHeight: true
     spacing: 6
-    Text {
-     objectName: "osd-editing-locked"
-     visible: !root.editingAllowed
-     text: "Телеметрія показує ARM. Редагування OSD заблоковане до завершення польоту."
-     color: theme.warn
-     wrapMode: Text.WordWrap
-     Layout.fillWidth: true
-    }
     Text { text: "Попередній перегляд · екран польоту"; color: theme.text; font.bold: true }
      RowLayout {
      Layout.fillWidth: true
@@ -250,14 +319,6 @@ Item {
        }
        border.color: theme.line
        clip: true
-       Repeater {
-        model: 19
-        Rectangle { required property int index; x: preview.width * (index + 1) / 20; height: preview.height; width: 1; color: "#55ffffff" }
-       }
-       Repeater {
-        model: 19
-        Rectangle { required property int index; y: preview.height * (index + 1) / 20; width: preview.width; height: 1; color: "#55ffffff" }
-       }
        Rectangle {
         anchors.fill: parent
         anchors.leftMargin: previewOsd.safeMarginX
@@ -273,11 +334,15 @@ Item {
         id: previewOsd
         objectName: "osdPreviewOverlay"
         anchors.fill: parent
-        editing: root.editingAllowed
+        editing: true
+        source: station.osdSourceMode
+        fontColor: station.osdFontColor
+        outline: station.osdOutline || station.osdFontColor === "auto"
+        thresholds: station.alertThresholds
         positions: station.osdElements
         enabledElements: station.osdEnabledElements
         corner: station.osdPosition
-        telemetry: ({connected:true, provider:"MAVLink", armed:false, flightMode:"STABILIZE", batteryVoltage:15.8, batteryRemaining:82, gpsFix:3, satellites:12, altitude:124, groundSpeed:12.4, heading:348, roll:7, pitch:-3, yaw:348, homeDistance:86})
+        telemetry: ({connected:true, provider:"MAVLink", armed:false, flightMode:"STABILIZE", batteryVoltage:15.8, batteryRemaining:82, linkQuality:96, gpsFix:3, satellites:12, altitude:124, groundSpeed:12.4, heading:348, roll:7, pitch:-3, yaw:348, homeDistance:86})
         video: ({streamId:"preview", state:"playing"})
         opacityValue: station.osdOpacity
         scaleFactor: station.osdScale
@@ -291,7 +356,7 @@ Item {
       text: {
        var messages = []
        for (var i = 0; i < previewOsd.layoutIssues.length; i++) messages.push(root.layoutIssueText(previewOsd.layoutIssues[i]))
-       return messages.join(" · ") + ". Перетягніть позначені елементи по сітці. Розташування не змінюється автоматично."
+       return messages.join(" · ") + ". Перетягніть позначені елементи на вільне місце."
       }
       color: theme.warn
       wrapMode: Text.WordWrap
@@ -309,10 +374,31 @@ Item {
   }
 
   Text {
-   text: "Попередній перегляд використовує штучні дані. Зміни зберігаються автоматично й не впливають на реальний політ."
+   text: "Попередній перегляд показує лише розкладку з прикладами значень. Зміни зберігаються в активний пресет автоматично."
    color: theme.textDim
    font.pixelSize: 13
    Layout.fillWidth: true
+  }
+ }
+ Popup {
+  id: nameDialog
+  objectName: "osdPresetNameDialog"
+  property string mode: "new"
+  anchors.centerIn: parent; modal: true; width: Math.min(420, root.width - 40); padding: 18
+  background: Rectangle { color: theme.surface; radius: 14; border.color: theme.lineStrong }
+  onOpened: presetName.forceActiveFocus()
+  ColumnLayout {
+   width: parent.width; spacing: 10
+   Text { text: nameDialog.mode === "new" ? "Новий пресет OSD" : "Перейменувати пресет"; color: theme.text; font.pixelSize: 18; font.bold: true }
+   Text { visible: nameDialog.mode === "new"; text: "Буде створено з того, як OSD налаштоване зараз, і він стане активним."; color: theme.textDim; wrapMode: Text.Wrap; Layout.fillWidth: true; font.pixelSize: 12 }
+   TextField { id: presetName; objectName: "osdPresetName"; Layout.fillWidth: true; placeholderText: "Наприклад, «Нічний» або «Мінімум»"; maximumLength: 40; onAccepted: okButton.clicked() }
+   RowLayout {
+    Layout.fillWidth: true
+    Item { Layout.fillWidth: true }
+    Button { text: "Скасувати"; flat: true; onClicked: nameDialog.close() }
+    Button { id: okButton; objectName: "osdPresetNameOk"; text: nameDialog.mode === "new" ? "Створити" : "Зберегти"; font.bold: true
+     onClicked: { if (nameDialog.mode === "new") osdPresets.create(presetName.text); else osdPresets.rename(osdPresets.activeId, presetName.text); nameDialog.close() } }
+   }
   }
  }
 }

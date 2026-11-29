@@ -70,6 +70,13 @@ Canvas {
     ctx.beginPath(); ctx.arc(0.5 * s, 0.5 * s, 0.17 * s, -Math.PI / 4, Math.PI / 4); ctx.stroke()
     ctx.beginPath(); ctx.arc(0.5 * s, 0.5 * s, 0.32 * s, -Math.PI / 4, Math.PI / 4); ctx.stroke()
    }
+  } else if (kind === "osd") {
+   // A screen with OSD readouts in three corners and a crosshair.
+   ctx.beginPath(); ctx.roundedRect(0.08 * s, 0.2 * s, 0.84 * s, 0.6 * s, 0.07 * s, 0.07 * s); ctx.stroke()
+   ctx.fillRect(0.16 * s, 0.28 * s, 0.2 * s, 0.07 * s)
+   ctx.fillRect(0.64 * s, 0.28 * s, 0.2 * s, 0.07 * s)
+   ctx.fillRect(0.16 * s, 0.65 * s, 0.24 * s, 0.07 * s)
+   ctx.beginPath(); ctx.moveTo(0.5 * s, 0.42 * s); ctx.lineTo(0.5 * s, 0.58 * s); ctx.moveTo(0.42 * s, 0.5 * s); ctx.lineTo(0.58 * s, 0.5 * s); ctx.stroke()
   } else if (kind === "layouts") {
    // A screen with two windows.
    ctx.beginPath(); ctx.roundedRect(0.08 * s, 0.2 * s, 0.84 * s, 0.6 * s, 0.07 * s, 0.07 * s); ctx.stroke()

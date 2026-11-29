@@ -39,7 +39,7 @@ def valid_osd(value):
         return False
     if not isinstance(value['enabled'], bool):
         return False
-    for key, low, high in (('opacity', 0.25, 0.8), ('scale', 0.85, 1.3)):
+    for key, low, high in (('opacity', 0.0, 1.0), ('scale', 0.7, 2.0)):
         v = value[key]
         if isinstance(v, bool) or not isinstance(v, (int, float)) or not low <= v <= high:
             return False

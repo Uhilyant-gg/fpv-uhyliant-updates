@@ -5,6 +5,8 @@ import struct, time
 from dataclasses import dataclass
 from PySide6.QtCore import QCoreApplication, QObject, Property, QTimer, Signal, Slot
 
+from osd_displayport import MSP_DISPLAYPORT, DisplayPortScreen
+
 MSP_API_VERSION = 1
 MSP_FC_VARIANT = 2
 MSP_FC_VERSION = 3
@@ -134,6 +136,7 @@ class MspRuntime(QObject):
     def __init__(self, clock=time.monotonic):
         super().__init__()
         self._clock = clock
+        self.displayport = DisplayPortScreen(clock)
         self._parser = MspParser()
         self._values = {}
         self._updated = {}
@@ -203,7 +206,9 @@ class MspRuntime(QObject):
         self._updated.update({k: stamp for k in values})
 
     def _decode(self, command, payload):
-        if command == MSP_API_VERSION and len(payload) >= 3:
+        if command == MSP_DISPLAYPORT:
+            self.displayport.handle(payload)
+        elif command == MSP_API_VERSION and len(payload) >= 3:
             self._api_version = f'{payload[1]}.{payload[2]}'
         elif command == MSP_FC_VARIANT and len(payload) >= 4:
             self._fc_variant = payload[:4].decode('ascii', 'replace')

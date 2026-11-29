@@ -16,6 +16,9 @@ Rectangle {
  signal openLayouts()
  signal openStreamSettings(var stream)
  signal openAudio()
+ signal arrangeOsd()
+ signal openOsdSettings()
+ property bool osdArranging: false
  property color fg: theme.text
  property color sub: theme.textDim
  property color green: theme.ok
@@ -144,7 +147,7 @@ Rectangle {
   }
  }
 
- // Bottom: sound, map, layouts.
+ // Bottom: sound, map, OSD, layouts.
  ColumnLayout {
   id: bottomGroup
   anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
@@ -163,6 +166,14 @@ Rectangle {
    onSettingsRequested: root.openAudio()
   }
   SourceTile { objectName: "sideMap"; source: root.mapSource }
+  Tile {
+   objectName: "sideOsd"
+   iconKind: "osd"
+   on: root.osdArranging
+   hint: root.osdArranging ? "OSD: розставляєте елементи. Клік — готово." : "OSD: клік — перетягнути елементи по екрану (вони прилипають один до одного). ⚙ — налаштування OSD."
+   onClicked: root.arrangeOsd()
+   onSettingsRequested: root.openOsdSettings()
+  }
   Tile {
    objectName: "sideLayouts"
    iconKind: "layouts"

@@ -78,22 +78,35 @@ def persist(name, x, y):
 overlay.positionChanged.connect(persist)
 window.show(); app.processEvents()
 tile = next((child for child in overlay.childItems() if child.objectName() == 'osd-link'), None)
-assert tile is not None
+other = next((child for child in overlay.childItems() if child.objectName() == 'osd-battery'), None)
+assert tile is not None and other is not None
+# Dragged close to the right of the battery tile: it sticks to it with a small gap, at the same height.
+target_x = round(other.x() - tile.width() - 6 - 4)
+target_y = round(other.y() + 3)
 QTest.mousePress(window, Qt.LeftButton, Qt.NoModifier, QPoint(round(tile.x() + 8), round(tile.y() + 8)))
-QTest.mouseMove(window, QPoint(310, 260), 50)
+QTest.mouseMove(window, QPoint(target_x + 8, target_y + 8), 50)
 app.processEvents()
-assert abs(tile.x() / (overlay.width() / 20) - round(tile.x() / (overlay.width() / 20))) < 0.01, tile.x()
-QTest.mouseRelease(window, Qt.LeftButton, Qt.NoModifier, QPoint(310, 260))
+assert abs(tile.x() + tile.width() + 6 - other.x()) < 0.6, (tile.x(), tile.width(), other.x())
+assert abs(tile.y() - other.y()) < 0.6, (tile.y(), other.y())
+assert overlay.property('guideX') >= 0, 'a guide line shows the magnet'
+QTest.mouseRelease(window, Qt.LeftButton, Qt.NoModifier, QPoint(target_x + 8, target_y + 8))
 app.processEvents()
 assert saved and saved[0][0] == 'link', saved
 name, x, y = saved[0]
-assert 0 < x < 100 and 0 < y < 100 and x % 5 == 0 and y % 5 == 0, saved
+assert 0 < x < 100 and 0 < y < 100, saved
+assert overlay.property('guideX') < 0, 'guides go away after the drop'
+# Dropped on top of another tile: it moves to a free spot instead of covering it.
+QTest.mousePress(window, Qt.LeftButton, Qt.NoModifier, QPoint(round(tile.x() + 8), round(tile.y() + 8)))
+QTest.mouseMove(window, QPoint(round(other.x() + 10), round(other.y() + 8)), 50)
+QTest.mouseRelease(window, Qt.LeftButton, Qt.NoModifier, QPoint(round(other.x() + 10), round(other.y() + 8)))
+app.processEvents()
+overlap = tile.x() < other.x() + other.width() and tile.x() + tile.width() > other.x() and tile.y() < other.y() + other.height() and tile.y() + tile.height() > other.y()
+assert not overlap, (tile.x(), tile.y(), other.x(), other.y())
 QTest.mousePress(window, Qt.LeftButton, Qt.NoModifier, QPoint(round(tile.x() + 8), round(tile.y() + 8)))
 QTest.mouseMove(window, QPoint(790, 590), 50)
 QTest.mouseRelease(window, Qt.LeftButton, Qt.NoModifier, QPoint(790, 590))
 app.processEvents()
 assert tile.x() + tile.width() <= overlay.width() + 0.01, (tile.x(), tile.width(), overlay.width())
-assert saved[-1][1] % 5 == 0 and saved[-1][2] % 5 == 0, saved
 old_x = tile.x()
 overlay.setWidth(1000); app.processEvents()
 assert tile.x() > old_x, (tile.x(), old_x)
@@ -199,3 +212,38 @@ assert unavailable is not None and unavailable.property('visible')
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_source_modes_show_the_controller_screen_or_the_tiles():
+    script = """
+import sys
+from PySide6.QtCore import QUrl
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtQml import QQmlComponent, QQmlEngine
+app = QGuiApplication([])
+engine = QQmlEngine()
+component = QQmlComponent(engine, QUrl.fromLocalFile(sys.argv[1]))
+overlay = component.create()
+assert overlay is not None, [e.toString() for e in component.errors()]
+overlay.setProperty('width', 800); overlay.setProperty('height', 450)
+overlay.setProperty('telemetry', {'connected': True, 'batteryVoltage': 14.0, 'batteryRemaining': 15, 'linkQuality': 60,
+                                  'freshness': {'batteryVoltage': True, 'batteryRemaining': True, 'linkQuality': True}})
+overlay.setProperty('thresholds', {'batteryRemainingMin': 20, 'linkQualityMin': 50, 'cellCount': 0, 'cellVoltageMin': 3.5})
+assert overlay.tileLevel('battery') == 'bad' and overlay.tileLevel('link') == 'warn' and overlay.tileLevel('gps') == ''
+assert overlay.property('tilesShown') and not overlay.property('fcShown'), 'no controller screen yet: tiles'
+overlay.setProperty('fcLines', ['  14.8V', '', 'ACRO'])
+app.processEvents()
+assert overlay.property('fcShown') and not overlay.property('tilesShown'), 'fc: the controller screen alone'
+overlay.setProperty('source', 'both')
+assert overlay.property('fcShown') and overlay.property('tilesShown')
+overlay.setProperty('source', 'video')
+assert not overlay.property('fcShown') and not overlay.property('tilesShown')
+overlay.setProperty('editing', True)
+assert overlay.property('tilesShown'), 'arranging always shows the tiles'
+overlay.setProperty('fontColor', 'yellow')
+assert overlay.property('textColor').name() == '#ffe14d'
+"""
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen")
+    path = str(Path(__file__).with_name("OsdOverlay.qml").resolve())
+    result = subprocess.run([sys.executable, "-c", script, path], capture_output=True, text=True, env=env, timeout=30)
+    assert result.returncode == 0, result.stderr

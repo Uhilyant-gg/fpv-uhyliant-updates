@@ -13,13 +13,28 @@ Item {
  property real opacityValue: 0.58
  property real scaleFactor: 1.0
  property bool editing: false
+ // fc: the controller's own OSD screen when it sends one (tiles otherwise); video: nothing drawn;
+ // both: the controller's screen and the tiles.
+ property string source: "fc"
+ property string fontColor: "white"
+ property bool outline: true
+ property var fcLines: []
+ property int fcColumns: 30
+ property int fcRows: 16
+ property var thresholds: ({})
+ // Magnet guides drawn while an element is dragged (-1: none).
+ property real guideX: -1
+ property real guideY: -1
+ readonly property bool tilesShown: editing || source === "both" || (source === "fc" && fcLines.length === 0)
+ readonly property bool fcShown: !editing && source !== "video" && fcLines.length > 0
+ readonly property color textColor: fontColor === "yellow" ? "#ffe14d" : (fontColor === "green" ? "#5cf08f" : (fontColor === "cyan" ? "#6fe7ff" : "white"))
  property var positions: ({})
  property string corner: "corners"
  property var layoutIssues: []
  property var tileWidths: ({})
  readonly property real safeMarginX: Math.min(root.width * 0.04, 24 * scaleFactor)
  readonly property real safeMarginY: Math.min(root.height * 0.04, 24 * scaleFactor)
- signal positionChanged(string name, int x, int y)
+ signal positionChanged(string name, real x, real y)
 
  function valueText(value, suffix, digits) {
   if (value === undefined || value === null || value === "") return "—"
@@ -69,8 +84,80 @@ Item {
  }
  function snapPercent(value, extent) {
   if (extent <= 0) return 0
-  return Math.max(0, Math.min(100, Math.round(value * 20 / extent) * 5))
+  return Math.max(0, Math.min(100, Math.round(value * 10000 / extent) / 100))
  }
+ // Warning colour from the alert thresholds: red under the limit, amber close to it.
+ function levelColor(level) { return level === "bad" ? "#ff6b6b" : (level === "warn" ? "#ffcf4d" : root.textColor) }
+ function tileLevel(name) {
+  if (telemetry.connected !== true) return ""
+  var th = thresholds || {}
+  if (name === "battery") {
+   var remaining = Number(telemetry.batteryRemaining), cells = Number(th.cellCount), volts = Number(telemetry.batteryVoltage)
+   var minRemaining = Number(th.batteryRemainingMin), minCell = Number(th.cellVoltageMin)
+   if (isFinite(remaining) && telemetry.batteryRemaining !== null && telemetry.batteryRemaining !== undefined && isFinite(minRemaining)) {
+    if (remaining < minRemaining) return "bad"
+    if (remaining < minRemaining + 10) return "warn"
+   }
+   if (cells > 0 && isFinite(volts) && isFinite(minCell) && telemetry.batteryVoltage !== null && telemetry.batteryVoltage !== undefined) {
+    if (volts / cells < minCell) return "bad"
+    if (volts / cells < minCell + 0.15) return "warn"
+   }
+  }
+  if (name === "link") {
+   var lq = Number(telemetry.linkQuality), minLq = Number(th.linkQualityMin)
+   if (telemetry.linkQuality !== null && telemetry.linkQuality !== undefined && isFinite(lq) && isFinite(minLq)) {
+    if (lq < minLq) return "bad"
+    if (lq < minLq + 15) return "warn"
+   }
+  }
+  return ""
+ }
+ // Magnets: an edge within 10 px of a neighbour's edge (side by side with a small gap, or
+ // aligned), of the safe area, of the centre or of a third snaps to it.
+ function magnet(name, x, y, w, h) {
+  var reach = 10, gap = 6 * root.scaleFactor
+  var lx = root.safeMarginX, rx = root.width - root.safeMarginX, ty = root.safeMarginY, by = root.height - root.safeMarginY
+  var xs = [[lx, 0], [rx, 1], [root.width / 2, 0.5], [root.width / 3, 0.5], [root.width * 2 / 3, 0.5]]
+  var ys = [[ty, 0], [by, 1], [root.height / 2, 0.5], [root.height / 3, 0.5], [root.height * 2 / 3, 0.5]]
+  for (var i = 0; i < root.children.length; i++) {
+   var o = root.children[i]
+   var on = (o.objectName || "")
+   if (on.indexOf("osd-") !== 0 || on === "osd-" + name || !o.visible || o.width <= 0) continue
+   xs.push([o.x, 0], [o.x + o.width, 1], [o.x - gap, 1], [o.x + o.width + gap, 0])
+   ys.push([o.y, 0], [o.y + o.height, 1], [o.y - gap, 1], [o.y + o.height + gap, 0])
+  }
+  var best = reach + 1, nx = x, gx = -1
+  for (var a = 0; a < xs.length; a++) {
+   var target = xs[a][0], anchor = xs[a][1], cand = target - w * anchor, d = Math.abs(cand - x)
+   if (d < best) { best = d; nx = cand; gx = target }
+  }
+  var bestY = reach + 1, ny = y, gy = -1
+  for (var b = 0; b < ys.length; b++) {
+   var ty2 = ys[b][0], an = ys[b][1], c2 = ty2 - h * an, d2 = Math.abs(c2 - y)
+   if (d2 < bestY) { bestY = d2; ny = c2; gy = ty2 }
+  }
+  root.guideX = best <= reach ? gx : -1
+  root.guideY = bestY <= reach ? gy : -1
+  return [Math.max(lx, Math.min(rx - w, best <= reach ? nx : x)), Math.max(ty, Math.min(by - h, bestY <= reach ? ny : y))]
+ }
+ // A dropped element never covers another: it goes just below (or above) what it would cover.
+ function freeSpot(name, x, y, w, h) {
+  var gap = 6 * root.scaleFactor
+  for (var tries = 0; tries < 12; tries++) {
+   var hit = null
+   for (var i = 0; i < root.children.length; i++) {
+    var o = root.children[i], on = (o.objectName || "")
+    if (on.indexOf("osd-") !== 0 || on === "osd-" + name || !o.visible || o.width <= 0) continue
+    if (x < o.x + o.width && x + w > o.x && y < o.y + o.height && y + h > o.y) { hit = o; break }
+   }
+   if (hit === null) return [x, y]
+   var below = hit.y + hit.height + gap
+   y = below + h <= root.height - root.safeMarginY ? below : Math.max(root.safeMarginY, hit.y - gap - h)
+   if (y === hit.y - gap - h && tries > 6) x = Math.min(root.width - root.safeMarginX - w, hit.x + hit.width + gap)
+  }
+  return [x, y]
+ }
+
  function speedSuffix() {
   return telemetry.provider === "CRSF" ? " км/год" : " м/с"
  }
@@ -213,7 +300,7 @@ Item {
   return value
  }
  Repeater {
-  model: root.visibleTiles
+  model: root.tilesShown ? root.visibleTiles : []
   delegate: Rectangle {
    id: tile
    required property var modelData
@@ -235,7 +322,9 @@ Item {
     id: label
     anchors.centerIn: parent
     text: tile.modelData.text
-    color: root.foreground
+    color: root.levelColor(root.tileLevel(tile.modelData.name))
+    style: root.outline ? Text.Outline : Text.Normal
+    styleColor: "#cc000000"
     font.pixelSize: 13 * root.scaleFactor
     font.bold: true
     // Tabular digits: altitude, speed and battery do not jump sideways as they change.
@@ -253,23 +342,26 @@ Item {
     onPositionChanged: function(event) {
      if (!pressed) return
      var point = mapToItem(root, event.x, event.y)
-     tile.movingX = root.gridPixel(point.x - offsetX, root.width, root.safeMarginX, root.width - root.safeMarginX - tile.width)
-     tile.movingY = root.gridPixel(point.y - offsetY, root.height, root.safeMarginY, root.height - root.safeMarginY - tile.height)
+     var spot = root.magnet(tile.modelData.name, point.x - offsetX, point.y - offsetY, tile.width, tile.height)
+     tile.movingX = spot[0]
+     tile.movingY = spot[1]
     }
     onReleased: {
-     var x = root.width > tile.width ? root.snapPercent(tile.x, root.width) : 0
-     var y = root.height > tile.height ? root.snapPercent(tile.y, root.height) : 0
+     var free = root.freeSpot(tile.modelData.name, tile.x, tile.y, tile.width, tile.height)
+     var x = root.width > tile.width ? root.snapPercent(free[0], root.width) : 0
+     var y = root.height > tile.height ? root.snapPercent(free[1], root.height) : 0
      root.positionChanged(tile.modelData.name, x, y)
      tile.moving = false
+     root.guideX = -1; root.guideY = -1
     }
-    onCanceled: tile.moving = false
+    onCanceled: { tile.moving = false; root.guideX = -1; root.guideY = -1 }
    }
   }
  }
  Item {
   id: horizon
   objectName: "osd-horizon"
-  visible: root.elementEnabled("horizon")
+  visible: root.tilesShown && root.elementEnabled("horizon")
   z: 2
   width: 176 * root.scaleFactor
   height: 94 * root.scaleFactor
@@ -325,7 +417,7 @@ Item {
  Item {
   id: reticle
   objectName: "osd-reticle"
-  visible: root.elementEnabled("reticle")
+  visible: root.tilesShown && root.elementEnabled("reticle")
   z: 4
   width: 44 * root.scaleFactor
   height: 44 * root.scaleFactor
@@ -360,7 +452,37 @@ Item {
    onCanceled: reticle.moving = false
   }
  }
-  Timer {
+  // The flight controller's own OSD screen (MSP DisplayPort), as in goggles.
+ Item {
+  id: fcScreen
+  objectName: "osdFcScreen"
+  visible: root.fcShown
+  anchors.fill: parent
+  readonly property real cell: Math.min(width / Math.max(1, root.fcColumns), height / Math.max(1, root.fcRows))
+  readonly property real charPx: cell * 0.9 * Math.min(1.4, root.scaleFactor)
+  Column {
+   anchors.centerIn: parent
+   Repeater {
+    model: root.fcLines
+    delegate: Text {
+     required property var modelData
+     text: modelData
+     width: fcScreen.cell * root.fcColumns
+     height: fcScreen.cell
+     color: root.textColor
+     style: root.outline ? Text.Outline : Text.Normal
+     styleColor: "#e6000000"
+     font.family: "Consolas"
+     font.pixelSize: fcScreen.charPx
+     font.bold: true
+     font.letterSpacing: Math.max(0, fcScreen.cell * 0.6 - fcScreen.charPx * 0.55)
+    }
+   }
+  }
+ }
+ Rectangle { objectName: "osdGuideX"; visible: root.editing && root.guideX >= 0; x: root.guideX; y: 0; width: 1; height: root.height; color: "#80c5ff"; z: 20 }
+ Rectangle { objectName: "osdGuideY"; visible: root.editing && root.guideY >= 0; x: 0; y: root.guideY; width: root.width; height: 1; color: "#80c5ff"; z: 20 }
+ Timer {
    interval: 200
    repeat: true
    running: root.editing

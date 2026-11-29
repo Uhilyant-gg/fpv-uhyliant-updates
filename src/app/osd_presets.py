@@ -1,0 +1,187 @@
+"""OSD presets: named looks of the station's OSD, chosen by the pilot and not tied to a drone.
+
+A preset holds everything about the OSD (source, size, transparency, font colour, outline,
+which elements are shown and where). The preset chosen last stays active after a restart,
+and every change made while it is active is kept in it, so there is no separate "save".
+"""
+
+from __future__ import annotations
+
+import json
+import uuid
+from pathlib import Path
+
+from PySide6.QtCore import Property, QObject, Signal, Slot
+
+from station_settings import validate_station_settings
+
+MAX_PRESETS = 30
+MAX_NAME = 40
+FIRST_NAME = "Основний"
+
+
+def clean_name(name) -> str:
+    return " ".join(str(name or "").split())[:MAX_NAME]
+
+
+class OsdPresetsRuntime(QObject):
+    changed = Signal()
+
+    def __init__(self, station, path):
+        super().__init__()
+        self._station = station
+        self._path = Path(path)
+        self._presets: list[dict] = []
+        self._active = ""
+        self._message = ""
+        self._applying = False
+        self._load()
+        if not self._presets:
+            self._presets = [{"id": uuid.uuid4().hex, "name": FIRST_NAME, "osd": self._current()}]
+            self._active = self._presets[0]["id"]
+            self._save()
+        elif self._find(self._active) is None:
+            self._active = self._presets[0]["id"]
+        station.changed.connect(self._follow_station)
+
+    # --- storage ---------------------------------------------------------------
+    def _current(self) -> dict:
+        return dict(self._station.exportSettings()["osd"])
+
+    def _load(self):
+        try:
+            data = json.loads(self._path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        if not isinstance(data, dict):
+            return
+        for item in data.get("presets", [])[:MAX_PRESETS]:
+            try:
+                osd = validate_station_settings({"osd": item["osd"]})["osd"]
+                name = clean_name(item["name"])
+                pid = str(item["id"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if name and pid:
+                self._presets.append({"id": pid, "name": name, "osd": osd})
+        self._active = str(data.get("active", ""))
+
+    def _save(self):
+        try:
+            self._path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self._path.with_suffix(".tmp")
+            tmp.write_text(
+                json.dumps({"active": self._active, "presets": self._presets}, ensure_ascii=False, indent=1),
+                encoding="utf-8",
+            )
+            tmp.replace(self._path)
+        except OSError:
+            self._message = "Не вдалося зберегти пресети OSD. Перевірте доступ до папки даних."
+            return False
+        return True
+
+    def _find(self, pid):
+        return next((p for p in self._presets if p["id"] == pid), None)
+
+    def _follow_station(self):
+        """Changes made while a preset is active go into it."""
+        if self._applying:
+            return
+        active = self._find(self._active)
+        current = self._current()
+        if active is not None and active["osd"] != current:
+            active["osd"] = current
+            self._save()
+            self.changed.emit()
+
+    # --- what QML sees ---------------------------------------------------------
+    @Property("QVariantList", notify=changed)
+    def presets(self):
+        return [{"id": p["id"], "name": p["name"], "active": p["id"] == self._active} for p in self._presets]
+
+    @Property(str, notify=changed)
+    def activeId(self):
+        return self._active
+
+    @Property(str, notify=changed)
+    def activeName(self):
+        active = self._find(self._active)
+        return active["name"] if active else ""
+
+    @Property(str, notify=changed)
+    def message(self):
+        return self._message
+
+    # --- actions ---------------------------------------------------------------
+    @Slot(str, result=bool)
+    def create(self, name):
+        """A new preset from the OSD as it is now; it becomes the active one."""
+        name = clean_name(name) or f"Пресет {len(self._presets) + 1}"
+        if len(self._presets) >= MAX_PRESETS:
+            self._message = f"Можна мати до {MAX_PRESETS} пресетів OSD."
+            self.changed.emit()
+            return False
+        preset = {"id": uuid.uuid4().hex, "name": name, "osd": self._current()}
+        self._presets.append(preset)
+        self._active = preset["id"]
+        self._message = f"Створено пресет «{name}»."
+        self._save()
+        self.changed.emit()
+        return True
+
+    @Slot(str, result=bool)
+    def select(self, pid):
+        preset = self._find(pid)
+        if preset is None:
+            return False
+        settings = self._station.exportSettings()
+        settings["osd"] = dict(preset["osd"])
+        self._applying = True
+        try:
+            ok = self._station.applySettings(settings)
+        finally:
+            self._applying = False
+        if not ok:
+            self._message = "Цей пресет не вдалося застосувати."
+            self.changed.emit()
+            return False
+        self._active = pid
+        self._message = ""
+        self._save()
+        self.changed.emit()
+        return True
+
+    @Slot(str, str, result=bool)
+    def rename(self, pid, name):
+        preset, name = self._find(pid), clean_name(name)
+        if preset is None or not name:
+            return False
+        preset["name"] = name
+        self._save()
+        self.changed.emit()
+        return True
+
+    @Slot(str, result=bool)
+    def duplicate(self, pid):
+        preset = self._find(pid)
+        if preset is None or len(self._presets) >= MAX_PRESETS:
+            return False
+        copy = {"id": uuid.uuid4().hex, "name": clean_name(preset["name"] + " (копія)"), "osd": dict(preset["osd"])}
+        self._presets.insert(self._presets.index(preset) + 1, copy)
+        self._save()
+        self.changed.emit()
+        return True
+
+    @Slot(str, result=bool)
+    def remove(self, pid):
+        """The last preset cannot go: something has to be active."""
+        preset = self._find(pid)
+        if preset is None or len(self._presets) <= 1:
+            return False
+        index = self._presets.index(preset)
+        self._presets.remove(preset)
+        if pid == self._active:
+            self.select(self._presets[max(0, index - 1)]["id"])
+        self._save()
+        self.changed.emit()
+        return True
