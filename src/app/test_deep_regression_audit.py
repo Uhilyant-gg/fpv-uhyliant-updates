@@ -19,6 +19,10 @@ class Tests(unittest.TestCase):
             p = self.root / name
             if '<scrubbed-url-domain>' in p.read_text(encoding='utf-8', errors='ignore'):
                 bad.append(name)
+        # The release pipeline writes the download address into every signed manifest.
+        for path in (self.root.parent.parent / '.github' / 'workflows').glob('*.yml'):
+            if '<scrubbed' in path.read_text(encoding='utf-8', errors='ignore'):
+                bad.append(path.name)
         self.assertEqual(bad, [])
 
     def test_openipc_discovery_has_both_fixed_real_paths(self):
