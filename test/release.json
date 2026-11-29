@@ -1,21 +1,21 @@
 {
   "product": "FPV-Uhyliant",
   "channel": "test",
-  "version": "2.0.25",
-  "build": 2025,
+  "version": "2.0.26",
+  "build": 2026,
   "mandatory": false,
   "minimumUpdaterVersion": "1.5.0",
   "package": {
-    "file": "FPV-Uhyliant-v2.0.25-test-UA-Windows.zip",
-    "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-updates/releases/download/v2.0.25/FPV-Uhyliant-v2.0.25-test-UA-Windows.zip",
-    "sha256": "a27b1e3d0b49bea1855dfb9be0379727c48605fa83391bfd58db8987e7692e8a"
+    "file": "FPV-Uhyliant-v2.0.26-test-UA-Windows.zip",
+    "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-updates/releases/download/v2.0.26/FPV-Uhyliant-v2.0.26-test-UA-Windows.zip",
+    "sha256": "a22e2f218d1ddb3dc4279d09cc70f55138588dfbcbee7097fd751e0db822bd5a"
   },
   "releaseNotes": [
-    "Майстер перевіряє ZeroTier перед даними акаунта; пароль двічі з кнопкою показу; новий значок і ярлик; налаштування запису відео; режим налаштування польотного екрану з несправжніми даними."
+    "Оновлення не зупиняється, якщо програма довго закривається. Акаунти пілотів з паролем і своїми серверами; кнопки «Акаунти» і «Сервери» на верхній панелі; ID камер; архів біля «Додати камеру»; усі типи зв’язку на картках."
   ],
   "signature": {
     "algorithm": "Ed25519",
     "keyId": "fpv-uhyliant-production-v1",
-    "value": "dn8J0QOD3unYVCEbfo8TAb8Q2ouarqBYb8dg8/R1tFSTnYb7BJVrCtQOQDqwY2N9c9kvqgA7E29gJg5XKdlpCw=="
+    "value": "uCjWrqMs5svXvVVFzFbaTOJHYZQcgGkLAtIAuM+HAzE7xQJBk1r2UlHVWuLlfLKVc56HaQ8Hqru7JMU1JmSDBg=="
   }
 }
