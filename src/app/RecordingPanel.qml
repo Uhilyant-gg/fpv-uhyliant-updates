@@ -14,20 +14,9 @@ Item {
  property color line: theme.line
  property color green: theme.ok
  property color red: theme.bad
- property string selected: ""
- property var chosen: ({})
- property bool confirmDelete: false
  readonly property var opts: dvrRuntime.options
 
- function choose(item) {
-  chosen = item || ({})
-  selected = item ? item.path : ""
-  confirmDelete = false
- }
- Component.onCompleted: {
-  dvrRuntime.refreshRecordings()
-  if (dvrRuntime.recordings.length > 0) choose(dvrRuntime.recordings[0])
- }
+ Component.onCompleted: dvrRuntime.refreshRecordings()
 
  // One choice of the recording options: a label and a row of buttons.
  component Choice: RowLayout {
@@ -149,94 +138,68 @@ Item {
   }
   Item { visible: dvrRuntime.recordings.length === 0; Layout.fillHeight: true }
 
-  RowLayout {
+  // The recordings by day: each card says everything, ▶ opens it in the player chosen in Windows.
+  Rectangle {
    visible: dvrRuntime.recordings.length > 0
    Layout.fillWidth: true
    Layout.fillHeight: true
-   spacing: 12
-
-   Rectangle {
-    Layout.preferredWidth: 330
-    Layout.fillHeight: true
-    radius: 10
-    color: theme.surface2
-    border.color: root.line
-    ListView {
-     id: list
-     objectName: "recordingList"
-     anchors.fill: parent
-     anchors.margins: 6
-     clip: true
-     spacing: 4
-     model: dvrRuntime.recordings
-     section.property: "day"
-     section.delegate: Text {
-      required property string section
-      text: section
-      color: root.sub; font.pixelSize: 12; font.bold: true
-      topPadding: 8; bottomPadding: 4; leftPadding: 6
-     }
-     delegate: Button {
-      id: row
-      required property var modelData
-      objectName: "recordingItem"
-      width: list.width
-      height: 56
-      padding: 8
-      background: Rectangle {
-       radius: 8
-       color: root.selected === row.modelData.path ? theme.okTint : theme.surface2
-       border.color: root.selected === row.modelData.path ? root.green : theme.hover
-      }
-      contentItem: RowLayout {
-       spacing: 10
-       Text { text: row.modelData.time; color: root.fg; font.pixelSize: 16; font.bold: true; font.family: theme.mono }
-       ColumnLayout {
-        spacing: 0
-        Layout.fillWidth: true
-        Text { text: row.modelData.name; color: root.fg; font.pixelSize: 12; elide: Text.ElideMiddle; Layout.fillWidth: true }
-        Text { text: row.modelData.size; color: root.sub; font.pixelSize: 11 }
-       }
-       Rectangle {
-        radius: 6
-        implicitWidth: fmt.implicitWidth + 12
-        implicitHeight: 20
-        color: theme.unknownTint
-        Text { id: fmt; anchors.centerIn: parent; text: row.modelData.format; color: root.sub; font.pixelSize: 11 }
-       }
-      }
-      onClicked: root.choose(modelData)
-     }
+   radius: 10
+   color: theme.surface2
+   border.color: root.line
+   ListView {
+    id: list
+    objectName: "recordingList"
+    anchors.fill: parent
+    anchors.margins: 6
+    clip: true
+    spacing: 4
+    model: dvrRuntime.recordings
+    ScrollBar.vertical: ScrollBar { policy: list.contentHeight > list.height ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded }
+    section.property: "day"
+    section.delegate: Text {
+     required property string section
+     text: section
+     color: root.sub; font.pixelSize: 12; font.bold: true
+     topPadding: 8; bottomPadding: 4; leftPadding: 6
     }
-   }
-
-   Rectangle {
-    Layout.fillWidth: true
-    Layout.fillHeight: true
-    radius: 10
-    color: theme.surface2
-    border.color: root.line
-    ColumnLayout {
-     anchors.fill: parent
-     anchors.margins: 14
-     spacing: 6
-     Text { objectName: "recordingTitle"; text: root.chosen.name || ""; color: root.fg; font.pixelSize: 17; font.bold: true; wrapMode: Text.WrapAnywhere; Layout.fillWidth: true }
-     Text { visible: !!root.chosen.day; text: (root.chosen.day || "") + " · " + (root.chosen.time || "") + " · " + (root.chosen.size || "") + " · " + (root.chosen.format || ""); color: root.sub; font.pixelSize: 13 }
-     Item { Layout.fillHeight: true }
+    delegate: Rectangle {
+     id: card
+     required property var modelData
+     objectName: "recordingItem"
+     width: list.width - 14
+     height: 56
+     radius: 8
+     color: cardHover.hovered ? theme.hover : theme.surface
+     border.color: theme.line
+     property bool confirmDelete: false
+     HoverHandler { id: cardHover }
      RowLayout {
-      Layout.fillWidth: true
-      Button { objectName: "recordingPlay"; text: "▶  Переглянути"; enabled: root.selected !== ""; onClicked: dvrRuntime.playRecording(root.selected) }
-      Button { objectName: "recordingOpenFolder"; text: "Відкрити папку"; flat: true; onClicked: dvrRuntime.openFolder() }
-      Item { Layout.fillWidth: true }
+      anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 8
+      spacing: 12
+      Button {
+       objectName: "recordingPlay"
+       Layout.preferredWidth: 40; Layout.preferredHeight: 40
+       Accessible.name: "Переглянути"
+       onClicked: dvrRuntime.playRecording(card.modelData.path)
+       HoverHint { text: "Відкрити в програвачі, вибраному у Windows." }
+       background: Rectangle { radius: 20; color: parent.hovered ? theme.accentHover : theme.accent }
+       contentItem: Item { SidebarIcon { anchors.centerIn: parent; anchors.horizontalCenterOffset: 2; width: 18; height: 18; kind: "play"; color: theme.onAccent } }
+      }
+      Text { text: card.modelData.time; color: root.fg; font.pixelSize: 16; font.bold: true; font.family: theme.mono }
+      ColumnLayout {
+       spacing: 0
+       Layout.fillWidth: true
+       Text { text: card.modelData.name; color: root.fg; font.pixelSize: 13; elide: Text.ElideMiddle; Layout.fillWidth: true }
+       Text { text: card.modelData.size + " · " + card.modelData.format; color: root.sub; font.pixelSize: 11 }
+      }
       Button {
        objectName: "recordingDelete"
-       text: root.confirmDelete ? "Точно видалити?" : "Видалити"
-       enabled: root.selected !== ""
-       onClicked: {
-        if (!root.confirmDelete) { root.confirmDelete = true; return }
-        dvrRuntime.deleteRecording(root.selected)
-        root.choose(dvrRuntime.recordings.length > 0 ? dvrRuntime.recordings[0] : null)
-       }
+       flat: true
+       text: card.confirmDelete ? "Точно видалити?" : "Видалити"
+       visible: cardHover.hovered || card.confirmDelete
+       font.pixelSize: 12
+       onClicked: { if (!card.confirmDelete) { card.confirmDelete = true; return } dvrRuntime.deleteRecording(card.modelData.path) }
+       HoverHint { text: "Запис піде в Кошик Windows — його можна відновити." }
       }
      }
     }
@@ -248,6 +211,6 @@ Item {
   id: folderDialog
   title: "Папка для записів відео"
   currentFolder: dvrRuntime.folderUrl
-  onAccepted: { dvrRuntime.setFolder(selectedFolder.toString()); root.choose(dvrRuntime.recordings.length > 0 ? dvrRuntime.recordings[0] : null) }
+  onAccepted: dvrRuntime.setFolder(selectedFolder.toString())
  }
 }
