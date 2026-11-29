@@ -1,4 +1,4 @@
-import base64, hashlib, json, os, re, subprocess, urllib.parse, urllib.request
+import base64, hashlib, json, os, re, subprocess, threading, time, urllib.parse, urllib.request
 from pathlib import Path
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import serialization
@@ -268,6 +268,19 @@ def refresh_update_helper(root):
         return False
 
 
+def exit_for_update(delay=8.0, sleep=time.sleep, end=os._exit):
+    """The update helper waits for this process to end. A normal quit is asked first; if
+    something hangs while closing (a stream, a device, a thread), the process ends anyway."""
+
+    def work():
+        sleep(delay)
+        end(0)
+
+    thread = threading.Thread(target=work, name='exit-for-update', daemon=True)
+    thread.start()
+    return thread
+
+
 class Updater(QObject):
     changed = Signal()
     progressChanged = Signal()
@@ -387,6 +400,7 @@ class Updater(QObject):
         self.status = 'Встановлення оновлення розпочато'
         self.changed.emit()
         QTimer.singleShot(300, QCoreApplication.quit)
+        exit_for_update()
 
     def _start(self, a, p, s):
         if self.busy:

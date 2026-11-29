@@ -1,0 +1,12 @@
+# FPV Uhyliant 2.0.26
+
+Test-channel build: updates finish even when the program is slow to close.
+
+- After "Так, перезапустити" the program asks itself to close and, if something hangs while
+  closing, ends its own process after 8 s.
+- The update helper waits 30 s for the program; if it is still running it ends it and goes on
+  with the update instead of stopping with an error.
+- A failed update no longer shows an English error window with a traceback: the reason goes to
+  updater.log and the program that was there starts again.
+- Stations on 2.0.25 or older still use their own update helper; if their update stops with
+  "application did not exit before update timeout", install 2.0.26 once with the Setup file.

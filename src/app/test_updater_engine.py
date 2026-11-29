@@ -142,9 +142,11 @@ class Tests(unittest.TestCase):
             patch('updater_engine.stage_ready_package', return_value=ready),
             patch('updater_engine.subprocess.Popen'),
             patch('updater_engine.QTimer.singleShot'),
+            patch('updater_engine.exit_for_update') as exit_for_update,
         ):
             updater.install()
         self.assertEqual(updater.updateState, 'installing')
+        exit_for_update.assert_called_once_with()
         self.assertIn('розпочато', updater.updateStatus)
 
 
@@ -180,3 +182,11 @@ def test_the_newest_signed_manifest_wins_and_a_dead_source_does_not_stop_the_che
         pass
     else:
         raise AssertionError("no source at all is an error")
+
+
+class ExitForUpdateTests(unittest.TestCase):
+    def test_the_process_ends_even_if_closing_hangs(self):
+        slept, ended = [], []
+        updater_engine.exit_for_update(delay=8.0, sleep=slept.append, end=ended.append).join(2)
+        self.assertEqual(slept, [8.0])
+        self.assertEqual(ended, [0])
