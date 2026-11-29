@@ -54,7 +54,6 @@ Item {
   {label: "Журнал та записи польотів", detail: "Польоти, мережа й відео", glyph: "▤", action: "flights", section: "main"},
   {label: "Налаштування польотного екрану", detail: "OSD, вікна, звук, карта", glyph: "▦", action: "flightscreen", section: "main"},
   {label: "Налаштування станції", detail: "Дрони і пресети, пульт, ZeroTier", glyph: "⚙", action: "station", section: "main"},
-  {label: "Архів пристроїв", detail: devicesModel.archivedItems.length ? "Камер в архіві: " + devicesModel.archivedItems.length : "Порожній", glyph: "▣", action: "archive", section: "main"},
   {label: "Акаунт", detail: account.callsign ? account.callsign + (account.stationName ? " · " + account.stationName : "") : "Позивний, назва станції, резервна копія", glyph: "◎", action: "account", section: "main"}
  ]
 
@@ -181,7 +180,6 @@ Item {
   else if (action === "flights") openFlights()
   else if (action === "flightscreen") openFlightScreenSettings()
   else if (action === "station") openStationSettings()
-  else if (action === "archive") archiveDialog.open()
   else if (action === "account") openAccount()
  }
 
@@ -379,6 +377,25 @@ Item {
       contentItem: Text { text: parent.text; font: parent.font; color: theme.accent; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
       background: Rectangle { radius: theme.radius; color: parent.hovered ? theme.hover : "transparent"; border.color: theme.accent; border.width: 2 }
       HoverHint { text: "Станція сама знайде камеру в мережі, запропонує прошити й перевірить її." }
+     }
+     // The device archive sits right of "add camera": a compact picture with the number inside.
+     Button {
+      objectName: "homeArchive"
+      Layout.preferredWidth: theme.target; Layout.preferredHeight: theme.target
+      onClicked: archiveDialog.open()
+      background: Rectangle { radius: theme.radius; color: parent.hovered ? theme.hover : "transparent"; border.color: theme.line; border.width: 1 }
+      contentItem: Item {
+       SidebarIcon { anchors.centerIn: parent; width: 22; height: 22; kind: "archive"; color: theme.textDim }
+       Rectangle {
+        visible: devicesModel.archivedItems.length > 0
+        anchors.right: parent.right; anchors.top: parent.top; anchors.margins: -2
+        width: Math.max(16, archiveCount.implicitWidth + 8); height: 16; radius: 8
+        color: theme.surface2
+        border.color: theme.line
+        Text { id: archiveCount; anchors.centerIn: parent; text: devicesModel.archivedItems.length; color: theme.textDim; font.pixelSize: 10; font.bold: true }
+       }
+      }
+      HoverHint { text: devicesModel.archivedItems.length ? "Архів пристроїв: камер в архіві — " + devicesModel.archivedItems.length : "Архів пристроїв: порожній" }
      }
     }
 

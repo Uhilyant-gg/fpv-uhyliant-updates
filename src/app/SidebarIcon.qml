@@ -107,6 +107,11 @@ Canvas {
   } else if (kind === "play") {
    // Fly: a solid triangle.
    ctx.beginPath(); ctx.moveTo(0.3 * s, 0.2 * s); ctx.lineTo(0.82 * s, 0.5 * s); ctx.lineTo(0.3 * s, 0.8 * s); ctx.closePath(); ctx.fill()
+  } else if (kind === "archive") {
+   // Device archive: a box with a lid and a handle slot.
+   ctx.strokeRect(0.14 * s, 0.2 * s, 0.72 * s, 0.18 * s)
+   ctx.strokeRect(0.2 * s, 0.38 * s, 0.6 * s, 0.44 * s)
+   ctx.beginPath(); ctx.moveTo(0.4 * s, 0.52 * s); ctx.lineTo(0.6 * s, 0.52 * s); ctx.stroke()
   } else if (kind === "gear") {
    // Settings: a gear.
    ctx.beginPath()

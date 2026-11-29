@@ -10,3 +10,5 @@ Test-channel build: updates finish even when the program is slow to close.
   updater.log and the program that was there starts again.
 - Stations on 2.0.25 or older still use their own update helper; if their update stops with
   "application did not exit before update timeout", install 2.0.26 once with the Setup file.
+- The device archive is a compact button right of "+ Додати камеру" on the home screen, with the
+  number of archived cameras; it left the main menu.

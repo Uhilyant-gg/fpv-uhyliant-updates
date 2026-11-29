@@ -24,7 +24,6 @@ class NavigationUiPolicyTests(unittest.TestCase):
             '"Журнал та записи польотів"',
             '"Налаштування польотного екрану"',
             '"Налаштування станції"',
-            '"Архів пристроїв"',
             '"Акаунт"',
         ):
             self.assertIn(label, self.home)
@@ -117,7 +116,14 @@ class NavigationUiPolicyTests(unittest.TestCase):
         self.assertIn('objectName: "mainMenuDrawer"', self.home)
         self.assertIn('color: theme.surface', self.home)
         actions = re.findall(r'action: "([a-z]+)", section', self.home)
-        self.assertEqual(actions, ['whatsnew', 'flights', 'flightscreen', 'station', 'archive', 'account'])
+        self.assertEqual(actions, ['whatsnew', 'flights', 'flightscreen', 'station', 'account'])
+
+    def test_device_archive_sits_right_of_add_camera(self):
+        row = self.home.split('objectName: "homeAddCamera"', 1)[1].split('Flickable {', 1)[0]
+        self.assertIn('objectName: "homeArchive"', row)
+        self.assertIn('kind: "archive"', row)
+        self.assertIn('onClicked: archiveDialog.open()', row)
+        self.assertNotIn('action: "archive"', self.home, 'not in the menu any more')
 
     def test_home_screen_has_compact_window_buttons(self):
         header = self.home.split('НАЗЕМНА СТАНЦІЯ', 1)[1].split('МОЇ КАМЕРИ', 1)[0]

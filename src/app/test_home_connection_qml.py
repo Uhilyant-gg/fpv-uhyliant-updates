@@ -162,9 +162,7 @@ def single_shot(delay, callback):
         devices = runtime._devices
         assert devices.homeItems == [] and [d['id'] for d in devices.archivedItems] == ['c1']
         assert find_all(window.contentItem(), 'cameraCard', []) == [], 'archived camera leaves the home screen'
-        one(window, 'mainMenuToggle').clicked.emit()
-        app.processEvents()
-        archive_button = one(window, 'menu-archive')
+        archive_button = one(window, 'homeArchive')
         archive_button.clicked.emit()
         app.processEvents()
         archive = window.findChild(QObject, 'archiveDialog')
