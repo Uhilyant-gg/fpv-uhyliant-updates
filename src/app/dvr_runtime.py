@@ -26,8 +26,15 @@ from PySide6.QtCore import (
     Signal,
     Slot,
 )
-from PySide6.QtGui import QDesktopServices
-from PySide6.QtMultimedia import QMediaCaptureSession, QMediaFormat, QMediaRecorder, QVideoFrameInput, QVideoSink
+from PySide6.QtGui import QDesktopServices, QImage
+from PySide6.QtMultimedia import (
+    QMediaCaptureSession,
+    QMediaFormat,
+    QMediaRecorder,
+    QVideoFrame,
+    QVideoFrameInput,
+    QVideoSink,
+)
 
 import dvr
 from local_path import local_path
@@ -55,8 +62,12 @@ OPTIONS = {
     'size': ('screen', '1080', '720', '480'),
     'fps': ('source', '60', '30'),
     'quality': ('high', 'normal', 'low'),
+    # What goes into the video besides the main stream: the OSD, and the other streams' windows
+    # that lie over it. Either one records the picture as composed on the flight screen.
+    'osd': ('0', '1'),
+    'overlays': ('0', '1'),
 }
-DEFAULTS = {'format': 'mp4', 'size': 'screen', 'fps': 'source', 'quality': 'high'}
+DEFAULTS = {'format': 'mp4', 'size': 'screen', 'fps': 'source', 'quality': 'high', 'osd': '0', 'overlays': '0'}
 SIZES = {'1080': (1920, 1080), '720': (1280, 720), '480': (854, 480)}
 BITRATES = {'high': 12_000_000, 'normal': 6_000_000, 'low': 2_500_000}
 
@@ -182,6 +193,7 @@ class DvrRuntime(QObject):
         self._recordings = []
         self._min_frame_us = 0
         self._last_sent_us = None
+        self._composing = False
         self._timer = QTimer(self)
         self._timer.setInterval(1000)
         self._timer.timeout.connect(self._tick)
@@ -321,12 +333,34 @@ class DvrRuntime(QObject):
             return
         if self._sink is not None:
             try:
-                self._sink.videoFrameChanged.disconnect(self._frame)
+                self._sink.videoFrameChanged.disconnect(self._sink_frame)
             except (RuntimeError, TypeError):
                 pass
         self._sink = sink
         if sink is not None:
-            sink.videoFrameChanged.connect(self._frame)
+            sink.videoFrameChanged.connect(self._sink_frame)
+
+    @Property(bool, notify=changed)
+    def composed(self):
+        """True when the recording is the composed flight screen (OSD and/or windows over the video)."""
+        options = self.options
+        return options['osd'] == '1' or options['overlays'] == '1'
+
+    @Property(int, notify=changed)
+    def composeFps(self):
+        fps = self.options['fps']
+        return int(fps) if fps != 'source' else 30
+
+    def _sink_frame(self, frame):
+        if not self._composing:
+            self._frame(frame)
+
+    @Slot(QImage)
+    def pushImage(self, image):
+        """A picture of the composed flight screen (the flight screen grabs it at the chosen rate)."""
+        if not self._recording or not self._composing or image is None or image.isNull():
+            return
+        self._frame(QVideoFrame(image.convertToFormat(QImage.Format.Format_RGBA8888)))
 
     @Slot(bool)
     def setVideoAvailable(self, available):
@@ -405,6 +439,7 @@ class DvrRuntime(QObject):
         self._pipeline = pipeline
         self._path = path
         self._min_frame_us = 1_000_000 // int(options['fps']) - 2000 if options['fps'] != 'source' else 0
+        self._composing = options['osd'] == '1' or options['overlays'] == '1'
         self._last_sent_us = None
         self._recording = True
         self._started = self._clock()
