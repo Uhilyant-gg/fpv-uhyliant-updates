@@ -23,3 +23,13 @@ Test-channel build: updates finish even when the program is slow to close.
   each (the current one opens its settings, another one asks to move to it first: moving restarts
   the station with that server's cameras) and "Додати сервер" under the list. The owner's call sign
   now comes with the join answer of the group server.
+- The servers list shows whether each server is there: a joined server is asked over the group's
+  ZeroTier network (green answers, red does not), the own server is green when the station works
+  on it and amber ("зупинено") while the station is on another account. The own server's invitation
+  code is in its row with a copy button.
+- No switching servers in flight (the button is grey, and the station refuses it too).
+- Account settings: "Вийти з сервера" (member: leaves the group network, cameras stay on the
+  server), "Видалити сервер групи" (owner) or "Видалити локальний акаунт", asked first; the station
+  restarts on another account or in the wizard. The left account's data folder is put aside, not
+  deleted; the first account's folder is never reused for a new account.
+- Servers joined earlier learn their owner's call sign on the next sync.

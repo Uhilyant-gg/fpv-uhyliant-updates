@@ -175,6 +175,11 @@ Item {
   else root.runNextAction(primary.action)
  }
 
+ function serverStateText(state) {
+  return {online: "сервер на зв’язку", here: "сервер працює на цій станції", offline: "сервер не відповідає",
+          stopped: "не працює, поки станція на іншому сервері", checking: "перевіряю зв’язок…"}[state] || ""
+ }
+
  function cameraCountText(n) {
   n = n || 0
   var m10 = n % 10, m100 = n % 100
@@ -273,6 +278,8 @@ Item {
     Layout.maximumWidth: 300
     font.pixelSize: 15
     readonly property var current: (account.servers || []).filter(function(x) { return x.active })[0] || null
+    // Never switch servers in flight: the cameras and settings would change under the pilot.
+    enabled: !account.inFlight
     onClicked: serversPopup.opened ? serversPopup.close() : serversPopup.open()
     contentItem: RowLayout {
      spacing: 8
@@ -285,15 +292,16 @@ Item {
      }
      Text { text: serversPopup.opened ? "▴" : "▾"; color: theme.textDim; font.pixelSize: 12 }
     }
-    HoverHint { text: "Сервери груп і локальна робота: перехід між ними, налаштування, новий сервер." }
+    HoverHint { text: account.inFlight ? "Спершу завершіть політ." : "Сервери груп і локальна робота: перехід між ними, налаштування, новий сервер." }
 
     Popup {
      id: serversPopup
      objectName: "serversPopup"
      y: serversButton.height + 6
      x: serversButton.width - width
-     width: 400
+     width: 420
      padding: 8
+     onAboutToShow: groupServer.probeServers()
      background: Rectangle { color: theme.surface; border.color: theme.lineStrong; radius: theme.radius }
      contentItem: ColumnLayout {
       spacing: 4
@@ -304,7 +312,9 @@ Item {
         required property var modelData
         objectName: "serverRow"
         Layout.fillWidth: true
-        implicitHeight: 56
+        readonly property string state: groupServer.serverStates[modelData.id] || ""
+        readonly property bool showCode: modelData.active && modelData.mode === "owner" && groupServer.inviteCode !== ""
+        implicitHeight: showCode ? 92 : 56
         radius: 8
         color: modelData.active ? theme.surface2 : (rowMouse.containsMouse ? theme.hover : "transparent")
         border.color: modelData.active ? theme.accent : "transparent"
@@ -318,9 +328,24 @@ Item {
         RowLayout {
          anchors.fill: parent; anchors.leftMargin: 10; anchors.rightMargin: 4
          spacing: 10
-         SidebarIcon { Layout.preferredWidth: 20; Layout.preferredHeight: 20; kind: serverRow.modelData.mode === "local" ? "local" : "cloud"; color: serverRow.modelData.active ? theme.accent : theme.textDim }
+         Item {
+          Layout.preferredWidth: 22; Layout.preferredHeight: 22
+          Layout.alignment: Qt.AlignTop; Layout.topMargin: 8
+          SidebarIcon { anchors.fill: parent; kind: serverRow.modelData.mode === "local" ? "local" : "cloud"; color: serverRow.modelData.active ? theme.accent : theme.textDim }
+          // Is the server there: green answers, grey does not, amber stopped (own server while on another).
+          Rectangle {
+           objectName: "serverState"
+           visible: serverRow.state !== ""
+           width: 9; height: 9; radius: 4.5
+           anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.margins: -2
+           border.color: theme.surface; border.width: 1.5
+           color: serverRow.state === "online" || serverRow.state === "here" ? theme.ok : (serverRow.state === "stopped" ? theme.warn : (serverRow.state === "checking" ? theme.textFaint : theme.bad))
+           HoverHint { text: root.serverStateText(serverRow.state) }
+          }
+         }
          ColumnLayout {
           Layout.fillWidth: true
+          Layout.alignment: Qt.AlignTop; Layout.topMargin: 8
           spacing: 1
           Text { text: serverRow.modelData.name; color: theme.text; font.bold: true; font.pixelSize: 14; elide: Text.ElideRight; Layout.fillWidth: true }
           Text {
@@ -328,15 +353,38 @@ Item {
            text: (serverRow.modelData.owner ? "власник: " + serverRow.modelData.owner + (serverRow.modelData.mine && serverRow.modelData.mode !== "local" ? " (ви)" : "") + " · " : "")
                  + root.cameraCountText(serverRow.modelData.deviceCount)
                  + (serverRow.modelData.statusLabel ? " · " + serverRow.modelData.statusLabel : "")
+                 + (serverRow.state === "stopped" ? " · зупинено" : (serverRow.state === "offline" ? " · не відповідає" : ""))
            color: serverRow.modelData.status === "declined" ? theme.bad : theme.textDim
            font.pixelSize: 12; elide: Text.ElideRight; Layout.fillWidth: true
           }
+          // The own server's invitation code, ready to copy.
+          RowLayout {
+           id: inviteRow
+           objectName: "serverInvite"
+           visible: serverRow.showCode
+           spacing: 6
+           Layout.topMargin: 4
+           property bool copied: false
+           Text { text: "Код:"; color: theme.textDim; font.pixelSize: 12 }
+           Text { text: groupServer.inviteCode; color: theme.text; font.pixelSize: 13; font.bold: true; font.family: "Consolas"; font.letterSpacing: 1 }
+           Button {
+            objectName: "serverInviteCopy"
+            flat: true
+            Layout.preferredWidth: 30; Layout.preferredHeight: 26
+            Accessible.name: "Копіювати код"
+            onClicked: { groupServer.copyInviteCode(); inviteRow.copied = true; inviteCopied.restart() }
+            contentItem: Text { text: inviteRow.copied ? "✓" : "⧉"; color: inviteRow.copied ? theme.ok : theme.text; font.pixelSize: 15; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+            ToolTip.visible: hovered; ToolTip.text: inviteRow.copied ? "Скопійовано" : "Копіювати код запрошення"
+            Timer { id: inviteCopied; interval: 2000; onTriggered: inviteRow.copied = false }
+           }
+          }
          }
-         Text { visible: serverRow.modelData.active; text: "✓"; color: theme.accent; font.pixelSize: 16; font.bold: true }
+         Text { visible: serverRow.modelData.active; text: "✓"; color: theme.accent; font.pixelSize: 16; font.bold: true; Layout.alignment: Qt.AlignTop; Layout.topMargin: 14 }
          Button {
           objectName: "serverSettings"
           flat: true
           Layout.preferredWidth: 36; Layout.preferredHeight: 36
+          Layout.alignment: Qt.AlignTop; Layout.topMargin: 10
           Accessible.name: "Налаштування сервера"
           onClicked: {
            if (serverRow.modelData.active) { serversPopup.close(); root.openAccount() }

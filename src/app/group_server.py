@@ -726,6 +726,8 @@ def make_handler(state, node_of, member_of=None):
                         'cameras': state.cameras(),
                         'movedTo': state.moved_to(),
                         'transferOffered': transfer.get('state') == 'offered' and transfer.get('to') == member,
+                        'serverName': state.data.get('name', ''),
+                        'serverOwner': state.owner_callsign(),
                     },
                 )
             if parts in (['v1', 'me', 'settings'], ['v1', 'group', 'settings'], ['v1', 'transfer', 'state']):

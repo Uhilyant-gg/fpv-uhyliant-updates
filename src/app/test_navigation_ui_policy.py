@@ -143,6 +143,14 @@ class NavigationUiPolicyTests(unittest.TestCase):
         self.assertLess(servers.index('serverRow'), servers.index('serverAdd'), 'add a server under the list')
         self.assertIn('onAddServer:firstRunWizard.begin(true)', self.main)
         self.assertIn('account.switchTo(serverSwitch.target.id)', self.home, 'switching asks first')
+        self.assertIn('enabled: !account.inFlight', servers, 'never switched in flight')
+        self.assertIn('onAboutToShow: groupServer.probeServers()', servers)
+        self.assertIn('objectName: "serverState"', servers)
+        self.assertIn('objectName: "serverInviteCopy"', servers)
+        self.assertIn('account.setInFlight(connected)', self.main)
+        panel = (Path(__file__).parent / 'AccountPanel.qml').read_text(encoding='utf-8')
+        self.assertIn('groupServer.leaveServer()', panel)
+        self.assertIn('objectName: "accountLeaveConfirm"', panel, 'leaving asks first')
 
     def test_home_screen_has_compact_window_buttons(self):
         header = self.home.split('НАЗЕМНА СТАНЦІЯ', 1)[1].split('МОЇ КАМЕРИ', 1)[0]

@@ -42,8 +42,10 @@ class AccountRuntime(QObject):
         self._wizard = wizard
         self._dismissed = False
         self._last_created = ''
+        self._in_flight = False
         self._registry = self._load(legacy_path)
         self._active = active or app_paths.active_id(self._registry)
+        self._purge_removed()
         if devices is not None and getattr(devices, 'changed', None) is not None:
             devices.changed.connect(self._devices_changed)
 
@@ -72,6 +74,24 @@ class AccountRuntime(QObject):
             return True
         except OSError:
             return False
+
+    def _purge_removed(self):
+        """Data of accounts the pilot left is put aside (not deleted) once it is no longer open."""
+        removed = [i for i in self._registry.get('removed') or [] if i != self._active]
+        if not removed:
+            return
+        base = self._path.parent
+        for account_id in removed:
+            source = app_paths.account_data(account_id, base)
+            if account_id != app_paths.MAIN and source.exists():
+                target = base / 'removed' / f'{account_id}-{int(time.time())}'
+                try:
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    os.replace(source, target)
+                except OSError:
+                    continue
+        self._registry['removed'] = [i for i in self._registry.get('removed') or [] if i not in removed]
+        self._save()
 
     def _account(self, account_id=None):
         account_id = account_id or self._active
@@ -137,6 +157,34 @@ class AccountRuntime(QObject):
                 }
             )
         return out
+
+    @Property(bool, notify=changed)
+    def inFlight(self):
+        return self._in_flight
+
+    @Slot(bool)
+    def setInFlight(self, value):
+        if bool(value) != self._in_flight:
+            self._in_flight = bool(value)
+            self.changed.emit()
+
+    @Slot(result=bool)
+    def leaveCurrent(self):
+        """Remove the current account from this station and restart on another one (or the wizard)."""
+        a = self._account()
+        if a is None or self._in_flight:
+            return False
+        self._registry['accounts'] = [x for x in self._registry['accounts'] if x['id'] != a['id']]
+        self._registry.setdefault('removed', []).append(a['id'])
+        if a['id'] == app_paths.MAIN:
+            # The station's first data folder is not reused for a new account.
+            self._registry['retiredMain'] = True
+        others = self._registry['accounts']
+        self._registry['active'] = others[0]['id'] if others else app_paths.MAIN
+        if not self._save():
+            return False
+        self.restartRequested.emit()
+        return True
 
     @Property(str, notify=changed)
     def activeId(self):
@@ -232,7 +280,7 @@ class AccountRuntime(QObject):
             except ValueError:
                 return 'Код запрошення неправильний. Перевірте його.'
             server = {'code': str(extra).strip().upper(), 'status': 'pending'}
-        first = not self._registry['accounts']
+        first = not self._registry['accounts'] and not self._registry.get('retiredMain')
         account_id = app_paths.MAIN if first else uuid.uuid4().hex[:12]
         entry = {'id': account_id, 'callsign': callsign, 'email': email, 'mode': mode, 'created': int(time.time())}
         if server:
@@ -280,7 +328,7 @@ class AccountRuntime(QObject):
 
     @Slot(str, result=bool)
     def switchTo(self, account_id):
-        if account_id == self._active or self._account(account_id) is None:
+        if self._in_flight or account_id == self._active or self._account(account_id) is None:
             return False
         self._registry['active'] = account_id
         if not self._save():

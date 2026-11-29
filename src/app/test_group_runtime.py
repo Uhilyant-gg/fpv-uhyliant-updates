@@ -1,6 +1,6 @@
 from account import AccountRuntime
 from group_runtime import GroupRuntime
-from test_group_server import NODE, FakeController
+from test_group_server import NODE, FakeController, FakeLocal
 
 
 def test_owner_account_creates_its_server_and_shows_requests(tmp_path):
@@ -45,3 +45,87 @@ def test_member_account_keeps_the_code_and_a_bad_code_is_refused(tmp_path):
     group = GroupRuntime(account, FakeController(), tmp_path / 'g.json', serve=False, run_async=False)
     group.start()
     assert group.status == 'approved' and group.serverName == 'Група Схід' and group.inviteCode == ''
+
+
+def test_servers_list_knows_which_server_is_there(tmp_path):
+    import invite_code
+
+    account = AccountRuntime(tmp_path / 'accounts.json')
+    account.createLocal('Сокіл', '', '')
+    account.createAccount('owner', 'Сокіл', 's@x.com', '', 'Схід')
+    owner_id = account.lastCreatedId
+    code = invite_code.make(NODE + '000002', 'K3M9QP')
+    account.createAccount('member', 'Сокіл', 's@x.com', '', code)
+    member_id = account.lastCreatedId
+    account.update_server_for(member_id, status='approved', mainNetwork=NODE + '000002', serverNode='1122334455')
+    asked = []
+    group = GroupRuntime(
+        account,
+        FakeController(),
+        tmp_path / 'g.json',
+        serve=False,
+        run_async=False,
+        probe=lambda address, port: asked.append((address, port)) or True,
+    )
+    group.probeServers()
+    states = group.serverStates
+    assert 'main' not in states, 'the local account has no server'
+    assert states[owner_id] == 'stopped', 'the own server does not run while the station is on another account'
+    assert states[member_id] == 'online'
+    assert asked and asked[0][0].startswith('fd') and asked[0][1] == 47600
+
+
+def test_leaving_a_server_and_never_in_flight(tmp_path):
+    import invite_code
+
+    path = tmp_path / 'accounts.json'
+    account = AccountRuntime(path)
+    account.createLocal('Сокіл', '', '')
+    code = invite_code.make(NODE + '000002', 'K3M9QP')
+    account.createAccount('member', 'Сокіл', 's@x.com', '', code)
+    member_id = account.lastCreatedId
+    account.update_server_for(member_id, status='approved', mainNetwork=NODE + '000002', serverNode='1122334455')
+    (tmp_path / 'accounts' / member_id).mkdir(parents=True)
+    (tmp_path / 'accounts' / member_id / 'devices.sqlite3').write_text('x')
+    assert account.switchTo(member_id)
+    account = AccountRuntime(path)
+    assert account.activeId == member_id
+    ctl = FakeLocal()
+    group = GroupRuntime(account, ctl, tmp_path / 'g.json', serve=False, run_async=False)
+    restarts = []
+    account.restartRequested.connect(lambda: restarts.append(1))
+    account.setInFlight(True)
+    assert not account.switchTo('main') and not group.leaveServer(), 'nothing changes in flight'
+    assert ctl.left == []
+    account.setInFlight(False)
+    assert group.leaveServer() and restarts == [1]
+    assert NODE + '000002' in ctl.left, 'the station leaves the group network'
+    after = AccountRuntime(path)
+    assert after.activeId == 'main' and [a['id'] for a in after.accounts] == ['main']
+    assert not (tmp_path / 'accounts' / member_id).exists(), 'its data is put aside, not left in use'
+    assert any((tmp_path / 'removed').iterdir())
+
+
+def test_leaving_the_first_account_never_reuses_its_data(tmp_path):
+    path = tmp_path / 'accounts.json'
+    account = AccountRuntime(path)
+    account.createLocal('Сокіл', '', '')
+    assert account.leaveCurrent()
+    account = AccountRuntime(path)
+    assert account.needsSetup
+    assert account.createLocal('Орел', '', '') == ''
+    assert account.lastCreatedId != 'main', 'a new account gets its own folder'
+    assert account.switchTo(account.lastCreatedId)
+
+
+def test_a_joined_server_tells_its_owner_on_sync(tmp_path):
+    import invite_code
+
+    account = AccountRuntime(tmp_path / 'accounts.json')
+    account.createAccount('member', 'Орел', 'o@x.com', '', invite_code.make(NODE + '000002', 'K3M9QP'))
+    account.update_server(status='approved', name='Захід')
+    group = GroupRuntime(account, FakeLocal(), tmp_path / 'g.json', serve=False, run_async=False)
+    group._sync_busy = True
+    group._on_synced({'server': {'name': 'Захід', 'owner': 'Беркут'}})
+    assert account.server_info()['owner'] == 'Беркут'
+    assert next(s for s in account.servers if s['active'])['owner'] == 'Беркут'

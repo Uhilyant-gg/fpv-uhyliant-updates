@@ -46,7 +46,7 @@ Popup {
   else if (page === "zerotier") page = "details"
   else if (page === "details") createAccount()
   else if (page === "network") page = "done"
-  else { close(); if (addMode) account.switchTo(account.lastCreatedId) }
+  else { close(); if (account.lastCreatedId !== "" && account.lastCreatedId !== account.activeId) account.switchTo(account.lastCreatedId) }
  }
  function back() {
   error = ""

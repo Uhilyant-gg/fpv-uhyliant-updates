@@ -38,6 +38,16 @@ ERRORS = {
 }
 
 
+def reachable(address, port, timeout=2.0):
+    import socket
+
+    try:
+        with socket.create_connection((address, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
 class GroupRuntime(QObject):
     changed = Signal()
     restartRequested = Signal()
@@ -47,9 +57,19 @@ class GroupRuntime(QObject):
     _synced = Signal(object)
     _cameraJoined = Signal(str, object)
     _moved = Signal(str)
+    _probed = Signal(object)
 
     def __init__(
-        self, account, local, state_path=None, serve=True, run_async=True, interval_ms=3000, vault=None, parent=None
+        self,
+        account,
+        local,
+        state_path=None,
+        serve=True,
+        run_async=True,
+        interval_ms=3000,
+        vault=None,
+        probe=None,
+        parent=None,
     ):
         super().__init__(parent)
         self._vault = vault
@@ -75,6 +95,10 @@ class GroupRuntime(QObject):
         self._my_node = ''
         self._transfer_offered = False
         self._restart_pending = False
+        self._probe = probe or reachable
+        self._server_states = {}
+        self._probing = False
+        self._probed.connect(self._on_probed)
         self._report.connect(self._on_report)
         self._created.connect(self._on_created)
         self._joined.connect(self._on_joined)
@@ -88,6 +112,66 @@ class GroupRuntime(QObject):
         self._sync_timer.setInterval(5000)
         self._sync_timer.timeout.connect(self.syncNow)
         account.changed.connect(self._account_changed)
+
+    # --- the servers list: is each server there? ------------------------------------------
+    @Property('QVariantMap', notify=changed)
+    def serverStates(self):
+        """Per account: 'here' (this station is the server), 'stopped' (own server, while the station
+        works on another one), 'online' / 'offline' (a joined server answers or not), 'checking'."""
+        return dict(self._server_states)
+
+    @Slot()
+    def probeServers(self):
+        if self._probing:
+            return
+        states, targets = {}, []
+        for a in self._account.accounts:
+            entry = self._account.entry(a['id'])
+            server = entry.get('server') or {}
+            if a['mode'] == 'owner':
+                states[a['id']] = 'here' if a['active'] else 'stopped'
+            elif a['mode'] == 'member' and server.get('status') == 'approved' and server.get('mainNetwork'):
+                try:
+                    address = zt.rfc4193_address(server['mainNetwork'], server['serverNode'])
+                except (KeyError, ValueError):
+                    continue
+                states[a['id']] = self._server_states.get(a['id']) or 'checking'
+                targets.append((a['id'], address))
+        self._server_states = states
+        self.changed.emit()
+        if not targets:
+            return
+        self._probing = True
+
+        def work():
+            self._probed.emit({account_id: self._probe(address, PORT) for account_id, address in targets})
+
+        self._work(work)
+
+    def _on_probed(self, result):
+        self._probing = False
+        for account_id, ok in result.items():
+            if account_id in self._server_states:
+                self._server_states[account_id] = 'online' if ok else 'offline'
+        self.changed.emit()
+
+    # --- leaving a server ----------------------------------------------------------------
+    @Slot(result=bool)
+    def leaveServer(self):
+        """Leave the current server (a member) or delete the own group (the owner), then restart on
+        another account. The station leaves the group's ZeroTier network."""
+        if self._flying or self._account.inFlight:
+            return False
+        main = self._main_network()
+        if self._server is not None:
+            self._server.shutdown()
+            self._server = None
+        if main:
+            try:
+                self._local.leave(main)
+            except Exception:
+                pass
+        return self._account.leaveCurrent()
 
     def _path_for(self, account_id):
         if self._state_path is not None and account_id == self._account.activeId:
@@ -350,6 +434,10 @@ class GroupRuntime(QObject):
                     result['cameras'] = body.get('cameras') or []
                     result['movedTo'] = body.get('movedTo') or {}
                     result['transferOffered'] = bool(body.get('transferOffered'))
+                    result['server'] = {
+                        'name': str(body.get('serverName') or '')[:40],
+                        'owner': str(body.get('serverOwner') or '')[:40],
+                    }
             except (OSError, ValueError, KeyError):
                 pass
             self._synced.emit(result)
@@ -376,6 +464,11 @@ class GroupRuntime(QObject):
         if result.get('refused'):
             self._message = 'Камеру вже взяв для польоту ' + result['refused'] + '.'
         self._transfer_offered = bool(result.get('transferOffered'))
+        # Servers joined before the owner's name was sent learn it here.
+        known = self._account.server_info()
+        fresh = {k: v for k, v in (result.get('server') or {}).items() if v and known.get(k) != v}
+        if fresh and self._account.mode == 'member':
+            self._account.update_server(**fresh)
         if result.get('movedTo'):
             self._follow_move(result['movedTo'])
         self._join_cameras()
