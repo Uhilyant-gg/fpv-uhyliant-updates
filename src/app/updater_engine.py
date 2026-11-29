@@ -242,6 +242,32 @@ class W(QThread):
             self.done.emit(False, human_update_error(self.a, e))
 
 
+def refresh_update_helper(root):
+    """Put the update helper shipped inside this version next to the launcher.
+
+    The installer puts FPV-Uhyliant-Update.exe beside the launcher; an update replaces only
+    app/current, so without this the helper of the first installed version would run forever,
+    with its old faults. Each package carries its own helper; the running version copies it out
+    (the helper is not running now) so the next update uses the new one.
+    """
+    if root is None:
+        return False
+    try:
+        r = Path(root)
+        shipped = r / 'app' / 'current' / 'FPV-Uhyliant-Update.exe'
+        target = r / 'FPV-Uhyliant-Update.exe'
+        if not shipped.is_file():
+            return False
+        if target.is_file() and target.read_bytes() == shipped.read_bytes():
+            return False
+        tmp = target.with_name(target.name + '.new')
+        tmp.write_bytes(shipped.read_bytes())
+        os.replace(tmp, target)
+        return True
+    except OSError:
+        return False
+
+
 class Updater(QObject):
     changed = Signal()
     progressChanged = Signal()
@@ -250,6 +276,7 @@ class Updater(QObject):
         super().__init__()
         self.network = network
         self.root = validate_install_root(root)
+        refresh_update_helper(self.root)
         self.guard = guard or (lambda: (True, ''))
         self.url = DEFAULT
         self.state = 'idle'

@@ -2,6 +2,7 @@ import argparse, json, os, shutil, subprocess, time
 from pathlib import Path
 from app.update_package import extract_verified_zip, verify_package
 from updater_handoff import valid_handoff
+from process_wait import wait_exit
 
 a = argparse.ArgumentParser()
 a.add_argument('--root', required=True)
@@ -42,13 +43,7 @@ def save_state(v):
 
 try:
     note('begin version=' + x.version)
-    for _ in range(120):
-        try:
-            os.kill(x.wait_pid, 0)
-            time.sleep(0.25)
-        except OSError:
-            break
-    else:
+    if not wait_exit(x.wait_pid, timeout=30.0):
         fail('application did not exit before update timeout')
     pkg = Path(x.package).resolve()
     if not verify_package(pkg, x.sha256):
