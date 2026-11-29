@@ -27,9 +27,8 @@ u = urllib.parse.urlparse(m['package']['url'])
 assert u.scheme == 'https' and u.hostname
 # A real host name: a placeholder such as <...> left in the pipeline must never reach a station.
 # Checked when the release pipeline builds a manifest (the manifest committed before 2.0.21 has one).
-assert not a.package or re.fullmatch(r'[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+', u.hostname), (
-    u.hostname
-)
+HOST_RE = r'[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+'
+assert not a.package or re.fullmatch(HOST_RE, u.hostname), u.hostname
 if a.package:
     pkg = Path(a.package)
     assert pkg.is_file()
