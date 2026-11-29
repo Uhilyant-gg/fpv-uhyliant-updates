@@ -23,7 +23,7 @@ Item {
   spacing: 12
   RowLayout {
    Layout.fillWidth: true
-   Text { text: "СЕРВЕР"; color: theme.text; font.pixelSize: 20; font.bold: true; Layout.fillWidth: true }
+   Text { text: "Налаштування сервера"; color: theme.text; font.pixelSize: 20; font.bold: true; Layout.fillWidth: true }
    Button { text: "Закрити"; flat: true; onClicked: root.closeRequested() }
   }
   // The group server of this account: the owner's controls, or the member's state.
@@ -31,7 +31,7 @@ Item {
    objectName: "accountGroup"
    Layout.fillWidth: true
    spacing: 8
-   Text { text: groupServer.role === "" ? "Сервер групи" : "Група «" + groupServer.serverName + "»"; color: theme.text; font.pixelSize: 16; font.bold: true }
+   Text { text: groupServer.role === "" ? ((account.servers.filter(function(x) { return x.active })[0] || {name: "Сервер"}).name) : "Група «" + (groupServer.serverName || (account.servers.filter(function(x) { return x.active })[0] || {name: ""}).name) + "»"; color: theme.text; font.pixelSize: 16; font.bold: true }
    Text {
     visible: groupServer.role === ""
     text: account.hasServer ? "Цей сервер локальний: лише ця станція. Щоб працювати з групою, додайте сервер у «Сервери»." : "У цього акаунта ще немає сервера. Додайте його у «Сервери»."
@@ -105,48 +105,6 @@ Item {
     visible: groupServer.transferTo !== ""
     Text { text: "Чекаємо, поки " + groupServer.transferTo + " прийме сервер групи."; color: theme.warn; font.pixelSize: 13; Layout.fillWidth: true }
     Button { text: "Скасувати"; flat: true; onClicked: groupServer.cancelTransfer() }
-   }
-  }
-  // Leaving the current server (a member), deleting the own group (the owner) or removing the local
-  // account: asked twice, the station then restarts on another account (or the wizard).
-  Rectangle { visible: account.accounts.length > 0; Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.line; Layout.topMargin: 8 }
-  ColumnLayout {
-   objectName: "accountLeave"
-   visible: account.accounts.length > 0
-   Layout.fillWidth: true
-   spacing: 8
-   property bool asking: false
-   readonly property string what: account.mode === "owner" ? "Видалити сервер групи" : (account.mode === "member" ? "Вийти з сервера" : "Видалити локальний акаунт")
-   readonly property string consequence: account.mode === "owner"
-     ? "Група зникне: пілоти й станції групи втратять доступ до її мережі, спільні камери й пресети. Щоб група жила далі, спершу передайте сервер іншій станції."
-     : (account.mode === "member"
-       ? "Станція вийде з мережі групи. Камери й налаштування лишаються на сервері групи — повернутися можна за кодом запрошення."
-       : "Камери й налаштування цього акаунта зникнуть зі станції (вони збережуться окремою папкою на диску).")
-   RowLayout {
-    visible: !parent.asking
-    Layout.fillWidth: true
-    Text { text: account.inFlight ? "Під час польоту недоступно." : ""; color: theme.textDim; font.pixelSize: 13; Layout.fillWidth: true }
-    Button {
-     objectName: "accountLeaveStart"
-     text: parent.parent.what
-     enabled: !account.inFlight
-     Layout.preferredHeight: theme.target
-     onClicked: parent.parent.asking = true
-     contentItem: Text { text: parent.text; color: theme.bad; font.pixelSize: 14; font.bold: true; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-    }
-   }
-   Text { visible: parent.asking; text: parent.what + "?"; color: theme.bad; font.pixelSize: 16; font.bold: true }
-   Text { visible: parent.asking; text: parent.consequence + " Станція перезапуститься."; color: theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
-   RowLayout {
-    visible: parent.asking
-    Layout.alignment: Qt.AlignRight
-    Button { text: "Скасувати"; flat: true; onClicked: parent.parent.asking = false }
-    Button {
-     objectName: "accountLeaveConfirm"
-     text: parent.parent.what
-     onClicked: { parent.parent.asking = false; root.message = groupServer.leaveServer() ? "" : "Не вдалося. Спробуйте ще раз." }
-     contentItem: Text { text: parent.text; color: theme.bad; font.pixelSize: 14; font.bold: true; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-    }
    }
   }
   // Leaving the current server (a member), deleting the own group (the owner) or removing the local

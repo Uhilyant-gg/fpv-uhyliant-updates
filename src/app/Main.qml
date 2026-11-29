@@ -570,7 +570,7 @@ ApplicationWindow {
  // Each setting lives in one place of the menu: OSD on the flight screen settings, recording in the
  // flight log, the backup in the account; the rest in the station settings.
  function openStationSettings(key){if(key==="osd"){openOsdSettings();return}if(key==="recording"){openHub(flightsPopup,flightsContent,"video");return}if(key==="backup"){openHub(stationSettingsPopup,stationSettingsContent,"station");return}openHub(stationSettingsPopup,stationSettingsContent,key==="appearance"?"":key)}
- function openAccount(key){openHub(accountPopup,accountContent,key)}
+ function openAccount(key){if(key==="server"){serverSettingsContent.active=true;serverSettingsPopup.open()}else{accountSettingsContent.active=true;accountSettingsPopup.open()}}
  // Vehicle presets and OSD live in the one Settings section.
  function openVehicleSettings(key){openStationSettings(key||"presets")}
  function openService(key){openHub(servicePopup,serviceContent,key)}
@@ -648,16 +648,12 @@ ApplicationWindow {
  FirstRunWizard{id:firstRunWizard}
  Timer{interval:400;running:account.needsSetup;onTriggered:if(account.needsSetup&&!firstRunWizard.opened)firstRunWizard.begin(false)}
  Popup{id:whatsNewPopup;objectName:"whatsNewPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(760,w.width-40);height:Math.min(760,w.height-48);background:Rectangle{color:theme.surface;border.color:theme.lineStrong;radius:14}contentItem:WhatsNewPanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:whatsNewPopup.close()}}
- Popup{id:accountPopup;objectName:"accountPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(1100,w.width-40);height:Math.min(800,w.height-48);background:Rectangle{color:theme.surface;border.color:theme.lineStrong;radius:14}onClosed:accountContent.active=false
-  contentItem:Loader{id:accountContent;objectName:"accountContent";anchors.fill:parent;active:false;sourceComponent:Component{TabbedHub{
-   anchors.fill:parent;anchors.margins:16
-   title:"Акаунт і сервер"
-   tabs:[{key:"profile",label:"Акаунт",detail:account.displayName+" · серверів: "+account.servers.length},{key:"server",label:"Сервер",detail:account.hasServer?(account.servers.filter(function(x){return x.active})[0]||{name:""}).name:"Немає сервера"}]
-   pages:({profile:accountPage,server:serverPage})
-   onCloseRequested:accountPopup.close()
-   Component{id:accountPage;AccountPanel{onCloseRequested:accountPopup.close()}}
-   Component{id:serverPage;ServerPanel{onCloseRequested:accountPopup.close()}}
-  }}}
+ // Two separate windows: the account (⚙ next to the account) and the current server (⚙ next to the server).
+ Popup{id:accountSettingsPopup;objectName:"accountSettingsPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(820,w.width-40);height:Math.min(720,w.height-48);padding:20;background:Rectangle{color:theme.surface;border.color:theme.lineStrong;radius:14}onClosed:accountSettingsContent.active=false
+  contentItem:Loader{id:accountSettingsContent;objectName:"accountSettingsContent";active:false;sourceComponent:Component{AccountPanel{anchors.fill:parent;onCloseRequested:accountSettingsPopup.close()}}}
+ }
+ Popup{id:serverSettingsPopup;objectName:"serverSettingsPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(980,w.width-40);height:Math.min(800,w.height-48);padding:20;background:Rectangle{color:theme.surface;border.color:theme.lineStrong;radius:14}onClosed:serverSettingsContent.active=false
+  contentItem:Loader{id:serverSettingsContent;objectName:"serverSettingsContent";active:false;sourceComponent:Component{ServerPanel{anchors.fill:parent;onCloseRequested:serverSettingsPopup.close()}}}
  }
  Popup{id:timelinePopup;objectName:"timelinePopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(760,w.width-40);height:Math.min(560,w.height-48);background:Rectangle{color:theme.surface;border.color:theme.lineStrong;radius:14}onAboutToShow:timelineContent.active=true;contentItem:Loader{id:timelineContent;objectName:"timelineContent";anchors.fill:parent;active:false;sourceComponent:Component{TimelinePanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:timelinePopup.close()}}}}
  Popup{id:backupPopup;objectName:"backupPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(700,w.width-40);height:Math.min(600,w.height-48);background:Rectangle{color:theme.surface;border.color:theme.lineStrong;radius:14}onAboutToShow:backupContent.active=true;onClosed:if(backupContent.item)backupContent.item.clearSensitiveFields();contentItem:Loader{id:backupContent;objectName:"backupContent";anchors.fill:parent;active:false;sourceComponent:Component{BackupPanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:backupPopup.close()}}}}

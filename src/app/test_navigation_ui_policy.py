@@ -168,6 +168,10 @@ class NavigationUiPolicyTests(unittest.TestCase):
         self.assertIn('account.switchAccount(target.id, switchPassword.text)', self.home, 'switching asks the password')
         self.assertIn('onAddAccount:firstRunWizard.begin(true)', self.main)
         self.assertNotIn('action: "account"', self.home, 'the menu item gave way to the accounts button')
+        # Two separate windows, no tabs: the account and the current server.
+        self.assertIn('Popup{id:accountSettingsPopup;', self.main)
+        self.assertIn('Popup{id:serverSettingsPopup;', self.main)
+        self.assertNotIn('id:accountPopup', self.main)
 
     def test_home_screen_has_compact_window_buttons(self):
         header = self.home.split('НАЗЕМНА СТАНЦІЯ', 1)[1].split('МОЇ КАМЕРИ', 1)[0]

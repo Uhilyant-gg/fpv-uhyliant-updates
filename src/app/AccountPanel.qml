@@ -26,7 +26,7 @@ Item {
   spacing: 12
   RowLayout {
    Layout.fillWidth: true
-   Text { text: "АКАУНТ «" + account.displayName + "»"; color: theme.text; font.pixelSize: 20; font.bold: true; Layout.fillWidth: true; elide: Text.ElideRight }
+   Text { text: "Налаштування акаунта «" + account.displayName + "»"; color: theme.text; font.pixelSize: 20; font.bold: true; Layout.fillWidth: true; elide: Text.ElideRight }
    Button { text: "Закрити"; flat: true; onClicked: root.closeRequested() }
   }
   Text {
