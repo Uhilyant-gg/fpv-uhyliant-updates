@@ -239,3 +239,41 @@ on the home screen. It opens "Бажаєте оновити?" with the list of c
 the package downloads in the background and the progress shows next to the version. When the package
 is verified, the same place asks "Перезапустити станцію?"; "Так" installs and restarts, "Пізніше"
 hides the question. The station checks for a new version at start and every 30 minutes.
+
+## New home screen and menu (owner decisions, 2026-11-29)
+
+Home screen: header (logo, version, update button when a newer version exists, theme, menu, window
+buttons). "Чи все готово?" with one main action. "Мої камери" with "+ Додати камеру"; cameras that do
+not answer fold into "Не в мережі" and come back by themselves.
+
+Adding a camera: the station searches, offers to flash it, runs every pre-flash check itself (local
+network only, OpenIPC confirmed, chip and sensor known, camera answers, firmware file checksum, plan
+matches the approval, password present, the operator's "Так") and shows only a failed check in plain
+words. The separate "Перевірка обладнання" screen goes away.
+
+Camera ⚙: name, connections (LAN, ZeroTier, Starlink), video presets, flight controller through the
+camera (the camera's serial port and baud rate only: the flight controller never connects to the
+station), firmware update, plugins (installed on the camera; the list comes later, when needed),
+"Перемістити в архів пристроїв" instead of deleting.
+
+Menu:
+1. Що нового: the history of changes by version.
+2. Журнал та записи польотів: per flight the video and, on one time scale, network (latency, loss,
+   bitrate, frames), Starlink and flight-controller data with dropout marks and their causes; a
+   "Відео" tab with recording quality, frame rate and the storage folder, sorted by date, playback.
+   Flight events (dropouts, warnings, preset changes) stay in the flight log.
+3. Налаштування польотного екрану: the flight screen without a camera on clearly marked
+   not-real data (Starlink, flight controller, network, video) with scenarios (good link, dropout,
+   loss, Starlink obstruction, low battery) to arrange OSD, windows, sound and map.
+4. Налаштування станції: drones and presets, controller, network (ZeroTier).
+5. Архів пристроїв: archived cameras, can be brought back.
+6. Акаунт: local, devices are bound to it; later synced through the cloud when signing in on
+   another PC, and a device can be shared with another pilot.
+
+Starlink moves to the flight screen (side panel button: data, reboot only while disarmed) and its
+values can be put on the OSD. Removed: "Політ" in the menu, the "Пристрої" window, the old
+"Налаштування", "Сервіс", "Події", "Діагностика", the hardware check screen, "Вигляд" (☀ stays).
+
+Order of work: cameras on the home screen with automatic flashing → new menu → station settings →
+flight screen setup mode → Starlink on the flight screen → flight log and records → "Що нового" and
+the account.
