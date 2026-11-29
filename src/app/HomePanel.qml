@@ -422,6 +422,7 @@ Item {
        readonly property string cameraId: modelData.id
        readonly property string selectedKind: connectionsRuntime.selected[cameraId] || ""
        readonly property bool online: root.cameraOnline(cameraId)
+       readonly property string flyingBy: groupServer.flights[cameraId] || ""
        // Only connections that are set up (or chosen) are shown; the rest wait behind "＋".
        property bool showAllConnections: false
        function connectionShown(key) {
@@ -459,7 +460,20 @@ Item {
            color: !cameraCell.online ? theme.unknown : theme.stateColor(cameraCell.modelData.health || "unknown")
            HoverHint { text: (cameraCell.modelData.healthLabel || "") + (cameraCell.modelData.lastObservedAt ? " · " + root.lastSeenText(cameraCell.modelData.lastObservedAt) : "") }
           }
-          Text { text: cameraCell.modelData.name; color: theme.text; font.bold: true; font.pixelSize: 15; elide: Text.ElideRight; Layout.fillWidth: true; Layout.minimumWidth: 64; Layout.leftMargin: 2 }
+          ColumnLayout {
+           spacing: 0
+           Layout.fillWidth: true; Layout.minimumWidth: 64; Layout.leftMargin: 2
+           Text { text: cameraCell.modelData.name; color: theme.text; font.bold: true; font.pixelSize: 15; elide: Text.ElideRight; Layout.fillWidth: true }
+           // Group cameras: who added it, and who flies it now (then it is locked for the others).
+           Text {
+            objectName: "cameraAddedBy"
+            visible: text !== ""
+            text: cameraCell.flyingBy ? "Летить: " + cameraCell.flyingBy : (cameraCell.modelData.addedBy ? "додав: " + cameraCell.modelData.addedBy : "")
+            color: cameraCell.flyingBy ? theme.warn : theme.textFaint
+            font.pixelSize: 11; font.bold: cameraCell.flyingBy !== ""
+            elide: Text.ElideRight; Layout.fillWidth: true
+           }
+          }
           // Connections as icons: green answers, framed is chosen, grey does not answer.
           Repeater {
            model: connectionsRuntime.types
@@ -525,12 +539,12 @@ Item {
            text: "▶  Політ"
            implicitWidth: 42
            implicitHeight: 32
-           enabled: root.canEnterFpv(cameraCell.cameraId) && root.connectionReady(cameraCell.cameraId)
+           enabled: cameraCell.flyingBy === "" && root.canEnterFpv(cameraCell.cameraId) && root.connectionReady(cameraCell.cameraId)
            Accessible.name: "Політ"
            // The flight screen opens with the preflight check on top: the link test needs live video.
            onClicked: root.connectDevice(cameraCell.cameraId)
            contentItem: Item { SidebarIcon { anchors.centerIn: parent; width: 18; height: 18; kind: "play"; color: parent.parent.enabled ? theme.onAccent : theme.textFaint } }
-           HoverHint { text: "Політ. " + root.flyHint(cameraCell.cameraId) }
+           HoverHint { text: cameraCell.flyingBy ? "На цій камері зараз летить " + cameraCell.flyingBy + "." : "Політ. " + root.flyHint(cameraCell.cameraId) }
           }
          }
         }

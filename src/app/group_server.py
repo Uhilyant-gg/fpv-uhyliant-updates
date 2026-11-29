@@ -28,7 +28,21 @@ import zerotier_local as zt
 
 PORT = 47600
 MAX_PENDING = 20
-MAX_BODY = 4096
+MAX_BODY = 65536
+FLIGHT_HOLD = 45
+CAMERA_KEYS = (
+    'id',
+    'name',
+    'type',
+    'host',
+    'port',
+    'connection',
+    'identity',
+    'streams',
+    'links',
+    'archived',
+    'updatedAt',
+)
 
 
 def network_body(name):
@@ -234,6 +248,78 @@ class GroupServerState:
             self.save()
             return True
 
+    # --- the group's cameras and who flies them ----------------------------------------
+    def member(self, node):
+        return self.data['members'].get(node)
+
+    def cameras(self):
+        with self.lock:
+            now = self.clock()
+            flights = {cid: f for cid, f in self.data.setdefault('flights', {}).items() if f.get('until', 0) > now}
+            out = []
+            for record in self.data.setdefault('cameras', {}).values():
+                item = dict(record)
+                flight = flights.get(record['id'])
+                item['flyingBy'] = flight['callsign'] if flight else ''
+                item['flyingNode'] = flight['node'] if flight else ''
+                out.append(item)
+            return out
+
+    def put_camera(self, node, record):
+        """A member adds or changes a camera of the group; the newer change wins."""
+        with self.lock:
+            member = self.member(node)
+            if member is None or not isinstance(record, dict):
+                return 403, {'error': 'member'}
+            cid = clean(record.get('id'), 64)
+            if not cid or not clean(record.get('name')):
+                return 400, {'error': 'camera'}
+            cameras = self.data.setdefault('cameras', {})
+            old = cameras.get(cid)
+            if old is not None and int(record.get('updatedAt') or 0) < int(old.get('updatedAt') or 0):
+                return 200, {'camera': old, 'kept': 'newer'}
+            stored = {k: record[k] for k in CAMERA_KEYS if k in record}
+            stored['id'] = cid
+            stored['addedBy'] = old['addedBy'] if old else member.get('callsign', '')
+            stored['updatedAt'] = int(record.get('updatedAt') or self.clock())
+            stored['changedBy'] = member.get('callsign', '')
+            cameras[cid] = stored
+            self.save()
+            return 200, {'camera': stored}
+
+    def flight(self, node, camera_id, active):
+        """Take (or keep) a camera for a flight, or give it back. The lock lasts FLIGHT_HOLD s."""
+        with self.lock:
+            member = self.member(node)
+            if member is None:
+                return 403, {'error': 'member'}
+            flights = self.data.setdefault('flights', {})
+            now = self.clock()
+            current = flights.get(camera_id)
+            if current and current.get('until', 0) > now and current['node'] != node:
+                return 409, {'error': 'busy', 'flyingBy': current['callsign']}
+            if active:
+                flights[camera_id] = {'node': node, 'callsign': member.get('callsign', ''), 'until': now + FLIGHT_HOLD}
+            else:
+                flights.pop(camera_id, None)
+            return 200, {'ok': True}
+
+    def authorize_camera(self, node, camera_node):
+        """A member put a camera into the group's network: let it in."""
+        with self.lock:
+            if self.member(node) is None:
+                return 403, {'error': 'member'}
+            try:
+                camera_node = zt.validate_node_id(camera_node)
+                self.zt.call(
+                    'POST',
+                    f"/controller/network/{self.data['mainNetwork']}/member/{camera_node}",
+                    {'authorized': True, 'name': 'camera'},
+                )
+            except (OSError, ValueError):
+                return 400, {'error': 'camera'}
+            return 200, {'ok': True}
+
     def pending(self):
         return [dict(r, requestId=k) for k, r in self.data['requests'].items() if r['status'] == 'pending']
 
@@ -241,8 +327,10 @@ class GroupServerState:
         return sorted(self.data['members'].values(), key=lambda m: (m.get('role') != 'owner', m.get('callsign', '')))
 
 
-def make_handler(state, node_of):
-    """HTTP handler; node_of(address) gives the sender's node ID or '' when it is not ours."""
+def make_handler(state, node_of, member_of=None):
+    """HTTP handler; node_of(address) gives the sender's node ID or '' when it is not ours;
+    member_of(address) gives it only for an approved station on the group's main network."""
+    member_of = member_of or (lambda address: node_of(address) if state.member(node_of(address)) else '')
 
     class Handler(BaseHTTPRequestHandler):
         server_version = 'FPV-Uhyliant-Group'
@@ -264,22 +352,40 @@ def make_handler(state, node_of):
                 self._answer(403, {'error': 'network'})
             return node
 
+        def _body(self):
+            length = int(self.headers.get('Content-Length') or 0)
+            if length <= 0 or length > MAX_BODY:
+                return None
+            try:
+                body = json.loads(self.rfile.read(length).decode('utf-8'))
+            except ValueError:
+                return None
+            return body if isinstance(body, dict) else None
+
         def do_POST(self):
             node = self._node()
             if not node:
                 return
-            if self.path != '/v1/join':
-                return self._answer(404, {'error': 'path'})
-            length = int(self.headers.get('Content-Length') or 0)
-            if length <= 0 or length > MAX_BODY:
+            if self.path == '/v1/join':
+                body = self._body()
+                return (
+                    self._answer(*state.request(node, body))
+                    if body is not None
+                    else self._answer(400, {'error': 'body'})
+                )
+            member = member_of(self.client_address[0])
+            if not member:
+                return self._answer(403, {'error': 'member'})
+            body = self._body()
+            if body is None:
                 return self._answer(400, {'error': 'body'})
-            try:
-                body = json.loads(self.rfile.read(length).decode('utf-8'))
-            except ValueError:
-                return self._answer(400, {'error': 'body'})
-            if not isinstance(body, dict):
-                return self._answer(400, {'error': 'body'})
-            self._answer(*state.request(node, body))
+            if self.path == '/v1/cameras':
+                return self._answer(*state.put_camera(member, body.get('camera')))
+            if self.path == '/v1/flight':
+                return self._answer(*state.flight(member, clean(body.get('cameraId'), 64), bool(body.get('active'))))
+            if self.path == '/v1/camera-node':
+                return self._answer(*state.authorize_camera(member, body.get('node')))
+            self._answer(404, {'error': 'path'})
 
         def do_GET(self):
             node = self._node()
@@ -288,6 +394,11 @@ def make_handler(state, node_of):
             parts = self.path.strip('/').split('/')
             if len(parts) == 3 and parts[:2] == ['v1', 'join']:
                 return self._answer(*state.request_status(node, parts[2]))
+            if parts == ['v1', 'cameras']:
+                member = member_of(self.client_address[0])
+                if not member:
+                    return self._answer(403, {'error': 'member'})
+                return self._answer(200, {'cameras': state.cameras()})
             if parts == ['v1', 'hello']:
                 return self._answer(200, {'name': state.data.get('name', ''), 'server': state.node_id})
             self._answer(404, {'error': 'path'})
@@ -321,8 +432,18 @@ def node_resolver(state):
     return node_of
 
 
+def member_resolver(state):
+    def member_of(address):
+        network = state.data.get('mainNetwork')
+        node = sender_node(address, network) if network else ''
+        return node if node and state.member(node) else ''
+
+    return member_of
+
+
 def start_http(state, port=PORT, host='::', node_of=None):
-    """Serve the join API on the ZeroTier networks of the group (senders elsewhere are refused)."""
-    server = DualStackServer((host, port), make_handler(state, node_of or node_resolver(state)))
+    """Serve the group API on the ZeroTier networks of the group (senders elsewhere are refused).
+    The lobby reaches only the join requests; the group's data only approved stations on the main network."""
+    server = DualStackServer((host, port), make_handler(state, node_of or node_resolver(state), member_resolver(state)))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server

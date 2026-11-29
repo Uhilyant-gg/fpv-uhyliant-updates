@@ -141,7 +141,10 @@ class NavigationUiPolicyTests(unittest.TestCase):
         self.assertIn('"Не в мережі ("', self.home)
         self.assertIn('model: root.onlineCameras', self.home)
         self.assertIn('model: root.showOffline ? root.offlineCameras : []', self.home)
-        self.assertIn('if(connected)preflightPopup.open()', self.main)
+        self.assertIn(
+            'if(groupServer.flights[deviceId])return;w.connectDevice(deviceId);if(connected)preflightPopup.open()',
+            self.main,
+        )
 
     def test_station_settings_hold_drones_controller_and_network(self):
         self.assertIn('function openVehicleSettings(key){openStationSettings(key||"presets")}', self.main)
@@ -155,7 +158,7 @@ class NavigationUiPolicyTests(unittest.TestCase):
         self.assertIn('if(key==="osd"){openOsdSettings();return}', self.main)
 
     def test_compact_home_keeps_delayed_help_on_primary_action(self):
-        self.assertIn('HoverHint { text: "Політ. " + root.flyHint(cameraCell.cameraId) }', self.home)
+        self.assertIn('"Політ. " + root.flyHint(cameraCell.cameraId)', self.home)
 
 
 if __name__ == '__main__':

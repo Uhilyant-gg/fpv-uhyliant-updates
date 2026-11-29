@@ -119,6 +119,7 @@ class Devices(QObject):
                 'lastObservedAt': r[9],
                 'archived': bool(r[10]),
                 'archivedAt': r[10],
+                'addedBy': str(identity.get('groupAddedBy') or ''),
             }
             item.update(device_center_fields(item))
             self._items.append(item)
@@ -370,6 +371,97 @@ class Devices(QObject):
         else:
             self.deviceAdded.emit()
         return did
+
+    # --- the group's shared cameras -----------------------------------------------------
+    GROUP_LOCAL_KEYS = ('groupAddedBy',)
+
+    def group_records(self):
+        """This station's cameras as the group server keeps them (without local-only fields)."""
+        records = []
+        for item in self._items:
+            identity = {k: v for k, v in item['openipcIdentity'].items() if k not in self.GROUP_LOCAL_KEYS}
+            records.append(
+                {
+                    'id': item['id'],
+                    'name': item['name'],
+                    'type': item['type'],
+                    'host': item['host'],
+                    'port': item['port'],
+                    'connection': item['connection'],
+                    'identity': identity,
+                    'archived': item['archived'],
+                    'streams': [
+                        {k: st[k] for k in ('id', 'name', 'kind', 'port', 'path', 'protocol', 'enabled')}
+                        for st in self._streams
+                        if st['device_id'] == item['id']
+                    ],
+                }
+            )
+        return records
+
+    def apply_group_record(self, record):
+        """Add or update a camera of the group as another pilot left it. Returns True if stored."""
+        try:
+            did = str(record['id'])
+            name = str(record['name'])[:80]
+            port = int(record.get('port') or 80)
+        except (KeyError, TypeError, ValueError):
+            return False
+        identity = record.get('identity') if isinstance(record.get('identity'), dict) else {}
+        identity = dict(identity, groupAddedBy=str(record.get('addedBy') or ''))
+        archived = bool(record.get('archived'))
+        with self._connect() as d:
+            row = d.execute('SELECT archived_at FROM devices WHERE id=?', (did,)).fetchone()
+            values = (
+                name,
+                str(record.get('type') or 'OpenIPC'),
+                str(record.get('host') or ''),
+                port,
+                str(record.get('connection') or 'Network'),
+                json.dumps(identity, ensure_ascii=False),
+            )
+            if row:
+                d.execute(
+                    'UPDATE devices SET name=?,type=?,host=?,port=?,connection=?,identity_json=? WHERE id=?',
+                    values + (did,),
+                )
+            else:
+                d.execute(
+                    "INSERT INTO devices(id,name,type,host,port,connection,notes,active,identity_json,last_observed_at) VALUES(?,?,?,?,?,?,'',0,?,0)",
+                    (did,) + values,
+                )
+            if archived and not (row and row[0]):
+                d.execute("UPDATE devices SET archived_at=strftime('%s','now'),active=0 WHERE id=?", (did,))
+            elif not archived:
+                d.execute('UPDATE devices SET archived_at=0 WHERE id=?', (did,))
+            streams = record.get('streams') if isinstance(record.get('streams'), list) else None
+            if streams is not None:
+                d.execute('DELETE FROM streams WHERE device_id=?', (did,))
+                for st in streams:
+                    try:
+                        sport = int(st['port'])
+                        path, protocol = str(st['path']), str(st['protocol']).lower()
+                    except (KeyError, TypeError, ValueError):
+                        continue
+                    if protocol not in ('rtsp', 'udp', 'rtp') or not 1 <= sport <= 65535:
+                        continue
+                    d.execute(
+                        'INSERT OR REPLACE INTO streams(id,device_id,name,kind,port,path,protocol,enabled) VALUES(?,?,?,?,?,?,?,?)',
+                        (
+                            str(st.get('id') or uuid.uuid4().hex),
+                            did,
+                            str(st.get('name') or 'Відео')[:60],
+                            str(st.get('kind') or 'main')[:20],
+                            sport,
+                            path[:200],
+                            protocol,
+                            1 if st.get('enabled', True) else 0,
+                        ),
+                    )
+        self._load()
+        self.changed.emit()
+        self.streamsChanged.emit()
+        return True
 
     @Slot(str, result=bool)
     def markObserved(self, host):

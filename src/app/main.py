@@ -315,6 +315,20 @@ def main():
         sdp_folder=ACCOUNT_DATA / 'push-video',
         relay=RtpRelay,
     )
+
+    def join_camera_network(device_id, network):
+        # The group's network for a camera, through the station's own network only.
+        host = connections.control_host(device_id)
+        if not host:
+            return {}
+        return camera_setup.join_zerotier(
+            host,
+            network,
+            [(credentials.username or 'root', credentials.secret())] + list(camera_setup.DEFAULT_CREDENTIALS),
+            lambda h, u, p: camera_setup.CameraShell(h, u, p, ACCOUNT_DATA / 'camera_known_hosts'),
+        )
+
+    group.attach(d, connections, join_camera_network)
     from starlink_runtime import StarlinkRuntime
 
     def dish_shell(host):

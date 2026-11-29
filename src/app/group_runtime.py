@@ -11,8 +11,14 @@ import threading
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
-from group_client import GroupJoin
-from group_server import GroupServerState, start_http
+import time
+
+import zerotier_local as zt
+from group_client import GroupJoin, http_json
+from group_server import PORT, GroupServerState, start_http
+from group_sync import GroupSync
+
+CAMERA_JOIN_RETRY_S = 600
 
 STATE_TEXT = {
     '': '',
@@ -31,6 +37,8 @@ class GroupRuntime(QObject):
     _report = Signal(str, str, str)
     _created = Signal(str)
     _joined = Signal(object)
+    _synced = Signal(object)
+    _cameraJoined = Signal(str, object)
 
     def __init__(self, account, local, state_path, serve=True, run_async=True, interval_ms=3000, parent=None):
         super().__init__(parent)
@@ -46,6 +54,20 @@ class GroupRuntime(QObject):
         self._report.connect(self._on_report)
         self._created.connect(self._on_created)
         self._joined.connect(self._on_joined)
+        self._synced.connect(self._on_synced)
+        self._cameraJoined.connect(self._on_camera_joined)
+        self._devices = None
+        self._connections = None
+        self._join_camera = None
+        self._sync = None
+        self._flights = {}
+        self._flying = ''
+        self._sync_busy = False
+        self._camera_tries = {}
+        self._my_node = ''
+        self._sync_timer = QTimer(self)
+        self._sync_timer.setInterval(5000)
+        self._sync_timer.timeout.connect(self.syncNow)
         self._timer = QTimer(self)
         self._timer.setInterval(interval_ms)
         self._timer.timeout.connect(self._tick)
@@ -64,6 +86,8 @@ class GroupRuntime(QObject):
 
     def _account_changed(self):
         mode = self._account.mode
+        if self._sync is not None and not self._sync_timer.isActive():
+            self._sync_timer.start()
         if mode == 'owner':
             if self._state.ready:
                 self._status = 'ready'
@@ -225,7 +249,145 @@ class GroupRuntime(QObject):
             self._create()
             self.changed.emit()
 
+    # --- the group's cameras ---------------------------------------------------------------
+    def attach(self, devices, connections, join_camera=None):
+        """Cameras of this station, their addresses, and how to put a camera into a network."""
+        self._devices = devices
+        self._connections = connections
+        self._join_camera = join_camera
+        self._sync = GroupSync(devices, connections.links_for, connections.apply_links)
+
+    def _in_group(self):
+        if self._sync is None:
+            return False
+        if self._account.mode == 'owner':
+            return self._state.ready
+        return self._account.mode == 'member' and self._account.server_info().get('status') == 'approved'
+
+    def _main_network(self):
+        if self._account.mode == 'owner':
+            return self._state.data.get('mainNetwork', '')
+        return self._account.server_info().get('mainNetwork', '')
+
+    def _server_url(self, path):
+        info = self._account.server_info()
+        address = zt.rfc4193_address(info['mainNetwork'], info['serverNode'])
+        return f'http://[{address}]:{PORT}{path}'
+
+    @Slot()
+    def syncNow(self):
+        if not self._in_group() or self._sync_busy:
+            return
+        active = getattr(self._devices, 'activeId', '') or ''
+        release = self._flying if self._flying and self._flying != active else ''
+        self._flying = active
+        changes = self._sync.changes()
+        if self._account.mode == 'owner':
+            node = self._state.node_id
+            sent = []
+            for record in changes:
+                code, body = self._state.put_camera(node, record)
+                if code == 200:
+                    sent.append(body['camera'])
+            if release:
+                self._state.flight(node, release, False)
+            refused = ''
+            if active:
+                code, body = self._state.flight(node, active, True)
+                refused = body.get('flyingBy', '') if code == 409 else ''
+            self._on_synced({'sent': sent, 'cameras': self._state.cameras(), 'me': node, 'refused': refused})
+            return
+        self._sync_busy = True
+
+        def work():
+            result = {'sent': [], 'cameras': None, 'me': self._my_node, 'refused': ''}
+            try:
+                if not result['me']:
+                    result['me'] = self._local.snapshot().get('nodeId', '')
+                for record in changes:
+                    code, body = http_json('POST', self._server_url('/v1/cameras'), {'camera': record})
+                    if code == 200:
+                        result['sent'].append(body.get('camera') or record)
+                if release:
+                    http_json('POST', self._server_url('/v1/flight'), {'cameraId': release, 'active': False})
+                if active:
+                    code, body = http_json('POST', self._server_url('/v1/flight'), {'cameraId': active, 'active': True})
+                    result['refused'] = body.get('flyingBy', '') if code == 409 else ''
+                code, body = http_json('GET', self._server_url('/v1/cameras'))
+                if code == 200:
+                    result['cameras'] = body.get('cameras') or []
+            except (OSError, ValueError, KeyError):
+                pass
+            self._synced.emit(result)
+
+        self._work(work)
+
+    def _on_synced(self, result):
+        self._sync_busy = False
+        self._my_node = result.get('me') or self._my_node
+        for record in result.get('sent') or []:
+            self._sync.sent(record)
+        cameras = result.get('cameras')
+        if cameras is not None:
+            self._sync.apply(cameras)
+            me = self._my_node
+            self._flights = {c['id']: c['flyingBy'] for c in cameras if c.get('flyingBy') and c.get('flyingNode') != me}
+        if result.get('refused'):
+            self._message = 'Камеру вже взяв для польоту ' + result['refused'] + '.'
+        self._join_cameras()
+        self.changed.emit()
+
+    def _join_cameras(self):
+        """Put the group's cameras that answer on the local network into the group's network."""
+        main = self._main_network()
+        if not main or self._join_camera is None or self._connections is None:
+            return
+        now = time.monotonic()
+        for record in self._sync.local_records():
+            if record.get('archived') or (record.get('links') or {}).get('ztNetwork') == main:
+                continue
+            if now - self._camera_tries.get(record['id'], -1e9) < CAMERA_JOIN_RETRY_S:
+                continue
+            self._camera_tries[record['id']] = now
+            device_id = record['id']
+
+            def work(device_id=device_id):
+                self._cameraJoined.emit(device_id, self._join_camera(device_id, main) or {})
+
+            self._work(work)
+
+    def _on_camera_joined(self, device_id, result):
+        if result.get('state') != 'joined':
+            return
+        node, network = result['node'], result['network']
+        if self._account.mode == 'owner':
+            ok = self._state.authorize_camera(self._state.node_id, node)[0] == 200
+        else:
+
+            def work():
+                try:
+                    http_json('POST', self._server_url('/v1/camera-node'), {'node': node})
+                except (OSError, ValueError, KeyError):
+                    pass
+
+            self._work(work)
+            ok = True
+        if ok:
+            self._connections.set_group_zerotier(device_id, network, node)
+
+    @Property('QVariantMap', notify=changed)
+    def flights(self):
+        """Cameras other pilots of the group fly right now: camera ID -> call sign."""
+        return dict(self._flights)
+
+    @Property(bool, notify=changed)
+    def inGroup(self):
+        return self._in_group()
+
     def shutdown(self):
+        self._sync_timer.stop()
+        if self._flying and self._in_group() and self._account.mode == 'owner':
+            self._state.flight(self._state.node_id, self._flying, False)
         self._timer.stop()
         if self._join is not None:
             self._join.cancelled = True
