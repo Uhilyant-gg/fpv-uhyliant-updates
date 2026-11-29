@@ -27,6 +27,8 @@ Item {
  signal openPreflightFor(string deviceId)
  signal openFirmwareFor(string deviceId)
  signal runNextAction(string action)
+ signal quitRequested()
+ signal minimizeRequested()
 
  Theme { id: theme }
  property bool menuOpen: false
@@ -595,6 +597,13 @@ Item {
        Text { text: "›"; color: theme.textDim; font.pixelSize: 22 }
       }
      }
+    }
+    Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; Layout.topMargin: 6; Layout.bottomMargin: 6; color: theme.line }
+    RowLayout {
+     Layout.fillWidth: true; spacing: 8
+     Button { objectName: "menuMinimize"; text: "Згорнути вікно"; flat: true; Layout.fillWidth: true; Layout.preferredHeight: theme.target; onClicked: { root.menuOpen = false; root.minimizeRequested() } }
+     Button { objectName: "menuQuit"; text: "Вийти з програми"; Layout.fillWidth: true; Layout.preferredHeight: theme.target; onClicked: { root.menuOpen = false; root.quitRequested() }
+      background: Rectangle { radius: theme.radius; color: parent.hovered ? theme.badTint : theme.surface2; border.color: theme.bad } }
     }
    }
   }
