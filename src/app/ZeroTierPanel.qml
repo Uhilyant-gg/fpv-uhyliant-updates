@@ -4,12 +4,13 @@ import QtQuick.Layouts
 
 // ZeroTier on this PC: is the service there, and the node ID the camera owner needs.
 Item {
+ Theme { id: theme }
  id: root
  signal closeRequested()
- property color fg: "#f4f7fb"
- property color sub: "#b7c8da"
- property color green: "#3ddc97"
- property color amber: "#ffbf4a"
+ property color fg: theme.text
+ property color sub: theme.textDim
+ property color green: theme.ok
+ property color amber: theme.warn
  property bool copied: false
 
  Component.onCompleted: connectionsRuntime.refresh()
@@ -35,8 +36,8 @@ Item {
    Layout.fillWidth: true
    implicitHeight: stateColumn.implicitHeight + 24
    radius: 12
-   color: "#132235"
-   border.color: "#2f4860"
+   color: theme.surface2
+   border.color: theme.line
    ColumnLayout {
     id: stateColumn
     anchors.fill: parent

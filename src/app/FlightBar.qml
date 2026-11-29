@@ -6,6 +6,7 @@ import QtQuick.Layouts
 // the vehicle, one link block, one flight-controller block, recording, menu, hide, exit.
 // Everything set once (preflight, OSD, presets, streams) is in the menu.
 Rectangle {
+ Theme { id: theme }
  id: root
  signal openVehicle()
  signal openHardware()
@@ -29,14 +30,14 @@ Rectangle {
  property bool linkWarning: false
  // Narrow screens keep the dots and values, without captions.
  readonly property bool compact: width < 1100
- property color fg: "#f4f7fb"
- property color sub: "#b7c8da"
- property color green: "#27d59a"
- property color amber: "#ffb84d"
- property color red: "#ff6678"
- implicitHeight: 44
- color: "#0b1420"
- border.color: "#22364b"
+ property color fg: theme.text
+ property color sub: theme.textDim
+ property color green: theme.ok
+ property color amber: theme.warn
+ property color red: theme.bad
+ implicitHeight: 52
+ color: theme.surface
+ border.color: theme.line
 
  function fresh(field) {
   return telemetry.connected === true && (telemetry.freshness || {})[field] !== false &&
@@ -58,6 +59,28 @@ Rectangle {
   parts.push(linkFps + " к/с")
   return parts.join(" · ")
  }
+ function linkLevel() {
+  if (simulation) return "attention"
+  if (linkLost) return "problem"
+  if (linkWarning || video.state !== "playing") return "attention"
+  return "ready"
+ }
+ function fcLevel() {
+  if (simulation) return "attention"
+  return telemetry.connected === true ? "ready" : "problem"
+ }
+ // What is missing, said in words (nothing when everything works).
+ function sentence() {
+  if (simulation) return ""
+  var videoOk = !linkLost && video.state === "playing"
+  var fcOk = telemetry.connected === true
+  if (!videoOk && fcOk) return "Відео немає, дані польотника є · чекаю відео"
+  if (!videoOk && !fcOk) return "Немає ні відео, ні даних польотника · відновлюю зв’язок"
+  if (videoOk && !fcOk) return "Відео є, даних польотника немає"
+  return ""
+ }
+ readonly property real bitrateKbps: typeof linkDoctor !== "undefined" && linkDoctor && linkDoctor.details ? Number(linkDoctor.details.kbps || 0) : 0
+ readonly property bool dishShown: !simulation && linkKind === "starlink" && typeof starlinkDish !== "undefined" && starlinkDish !== null
  function fcColor() {
   if (simulation) return amber
   return telemetry.connected === true ? green : red
@@ -70,26 +93,28 @@ Rectangle {
  }
 
  component BarButton: Button {
-  font.pixelSize: 13
-  Layout.preferredHeight: 34
-  background: Rectangle { radius: 7; color: parent.down ? "#2b4a6a" : (parent.hovered ? "#22364b" : "#132235"); border.color: parent.hovered ? "#5f7f9e" : "#2f4860" }
+  font.pixelSize: 14
+  Layout.preferredHeight: theme.target
+  Layout.minimumWidth: theme.target
+  background: Rectangle { radius: 7; color: parent.down ? theme.pressed : (parent.hovered ? theme.hover : theme.surface2); border.color: parent.hovered ? theme.lineStrong : theme.line }
  }
  component Info: Button {
   id: info
   property string caption: ""
   property string value: ""
   property color dot: "transparent"
+  property string level: ""
   default property alias extra: extraSlot.data
-  Layout.preferredHeight: 38
+  Layout.preferredHeight: theme.target
   flat: true
-  background: Rectangle { radius: 7; color: info.hovered ? "#1a2b3e" : "transparent"; border.color: info.hovered ? "#2f4860" : "transparent" }
+  background: Rectangle { radius: 7; color: info.hovered ? theme.surface2 : "transparent"; border.color: info.hovered ? theme.line : "transparent" }
   contentItem: RowLayout {
    spacing: 7
-   Rectangle { visible: info.dot !== Qt.color("transparent"); width: 9; height: 9; radius: 5; color: info.dot }
+   Text { visible: info.level !== ""; text: theme.stateIcon(info.level); color: theme.stateColor(info.level); font.pixelSize: 15; font.bold: true }
    ColumnLayout {
     spacing: 0
     Text { visible: !root.compact; text: info.caption; color: root.sub; font.pixelSize: 11 }
-    Text { text: info.value; color: root.fg; font.pixelSize: 13; font.bold: true; elide: Text.ElideRight; Layout.maximumWidth: 200 }
+    Text { text: info.value; color: root.fg; font.pixelSize: 13; font.bold: true; font.features: { "tnum": 1 }; elide: Text.ElideRight; Layout.maximumWidth: 200 }
    }
    Item { id: extraSlot; implicitWidth: children.length > 0 ? children[0].width : 0; implicitHeight: children.length > 0 ? children[0].height : 0; visible: children.length > 0 }
   }
@@ -113,25 +138,34 @@ Rectangle {
    visible: !root.simulation
    enabled: !videoPresets.busy
    text: "−"
-   Layout.preferredWidth: 30
+   Layout.preferredWidth: theme.target
    onClicked: videoPresets.stepBitrateMain(-1)
    HoverHint { text: "Зменшити бітрейт камери на крок." }
+  }
+  Text {
+   objectName: "flightBarBitrate"
+   visible: !root.simulation && root.bitrateKbps > 0
+   text: (root.bitrateKbps / 1000).toFixed(1).replace(".", ",") + " Мбіт/с"
+   color: root.fg
+   font.family: theme.mono
+   font.pixelSize: 13
+   font.bold: true
   }
   BarButton {
    objectName: "flightBarBitrateUp"
    visible: !root.simulation
    enabled: !videoPresets.busy
    text: "+"
-   Layout.preferredWidth: 30
+   Layout.preferredWidth: theme.target
    onClicked: videoPresets.stepBitrateMain(1)
    HoverHint { text: "Збільшити бітрейт камери на крок." }
   }
-  Rectangle { Layout.preferredWidth: 1; Layout.preferredHeight: 26; color: "#22364b" }
+  Rectangle { Layout.preferredWidth: 1; Layout.preferredHeight: 26; color: theme.hover }
   Info {
    objectName: "flightBarLink"
    caption: "Зв’язок" + (root.linkKindLabel ? " · " + root.linkKindLabel : "")
    value: root.linkValue()
-   dot: root.linkColor()
+   level: root.linkLevel()
    onClicked: root.openHardware()
    LinkGraph { visible: !root.simulation; width: root.compact ? 64 : 110; height: 20; values: root.linkHistory }
    HoverHint { text: "Відео за останню хвилину: стовпчик — кадри за секунду, червоний — секунда без відео. Натисніть, щоб побачити все обладнання." }
@@ -140,11 +174,33 @@ Rectangle {
    objectName: "flightBarFc"
    caption: "Польотник"
    value: (root.compact ? "Польотник: " : "") + root.fcValue()
-   dot: root.fcColor()
+   level: root.fcLevel()
    onClicked: root.openHardware()
   }
 
-  Item { Layout.fillWidth: true }
+  Info {
+   objectName: "flightBarStarlinkStatus"
+   visible: root.dishShown
+   caption: "Starlink"
+   value: root.dishShown && starlinkDish.available ? (starlinkDish.status.stateText || "стан невідомий") : "антена не відповідає"
+   level: root.dishShown && starlinkDish.available ? (starlinkDish.status.stateText === "на зв’язку" ? "ready" : "attention") : "unknown"
+   onClicked: root.openStarlink()
+   HoverHint { text: "Стан антени Starlink. Натисніть, щоб побачити подробиці." }
+  }
+
+  Text {
+   objectName: "flightBarSentence"
+   visible: text !== ""
+   text: root.sentence()
+   color: root.linkLost ? theme.bad : theme.warn
+   font.pixelSize: 14
+   font.bold: true
+   elide: Text.ElideRight
+   horizontalAlignment: Text.AlignHCenter
+   Layout.fillWidth: true
+   Layout.leftMargin: 10
+  }
+  Item { visible: root.sentence() === ""; Layout.fillWidth: true }
 
   Text {
    objectName: "flightBarLowSpace"
@@ -162,7 +218,7 @@ Rectangle {
    font.bold: true
    onClicked: dvrRuntime.toggle()
    contentItem: Text { text: parent.text; font: parent.font; color: dvrRuntime.recording ? "white" : (parent.enabled ? root.red : root.sub); horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-   background: Rectangle { radius: 7; color: dvrRuntime.recording ? "#b3263a" : (parent.hovered ? "#22364b" : "#132235"); border.color: dvrRuntime.recording ? root.red : "#2f4860" }
+   background: Rectangle { radius: 7; color: dvrRuntime.recording ? theme.bad : (parent.hovered ? theme.hover : theme.surface2); border.color: dvrRuntime.recording ? root.red : theme.line }
    HoverHint { text: "Почати або зупинити запис відео (F9). " + dvrRuntime.freeSpaceText }
   }
   BarButton { objectName: "flightMenuToggle"; text: root.compact ? "☰" : "☰ Меню"; onClicked: root.openMenu() }

@@ -5,6 +5,7 @@ import QtQuick.Layouts
 // A section of the station menu: tabs on the left, the selected page on the right.
 // Pages are loaded only while their tab is open, so closing the hub releases them.
 Item {
+ Theme { id: theme }
  id: root
  objectName: "tabbedHub"
  signal closeRequested()
@@ -13,8 +14,8 @@ Item {
  property var tabs: []          // [{key, label, detail}]
  property var pages: ({})       // key -> Component
  property string currentKey: tabs.length ? tabs[0].key : ""
- property color fg: "#f4f7fb"
- property color sub: "#b7c8da"
+ property color fg: theme.text
+ property color sub: theme.textDim
 
  function select(key) {
   for (var i = 0; i < tabs.length; i++) {
@@ -45,8 +46,8 @@ Item {
      onClicked: root.currentKey = modelData.key
      background: Rectangle {
       radius: 8
-      color: parent.checked ? "#2b4a6a" : (parent.hovered ? "#22364b" : "#132235")
-      border.color: parent.checked ? "#5aa4ff" : "#2f4860"
+      color: parent.checked ? theme.pressed : (parent.hovered ? theme.hover : theme.surface2)
+      border.color: parent.checked ? theme.accent : theme.line
      }
      contentItem: ColumnLayout {
       spacing: 1
@@ -59,7 +60,7 @@ Item {
    Text { text: "Esc — закрити"; color: root.sub; font.pixelSize: 11 }
   }
 
-  Rectangle { Layout.preferredWidth: 1; Layout.fillHeight: true; color: "#2f4860" }
+  Rectangle { Layout.preferredWidth: 1; Layout.fillHeight: true; color: theme.line }
 
   Loader {
    id: page

@@ -22,6 +22,15 @@ Manual IP and manual controller transport/port configuration are fallbacks to au
 
 Normal firmware UX exposes the practical device/update decision while catalog, integrity, binding, reboot rediscovery and verification stay internal unless intervention is required. Diagnostics presents the practical problem before technical evidence and offers Fix only for known deterministic non-destructive remediation.
 
+## Interface design system
+All screens take colours, sizes and the state vocabulary from `src/app/Theme.qml` (each QML file creates its own `Theme { id: theme }`, so panels also work when loaded alone). Dark is the default; light is chosen in Settings → Appearance or with the sun button on Home and is remembered by `ui_preferences.py`. Do not add new hard-coded colours outside live-video overlays.
+
+- A state is always colour + icon + word: `StatusChip`, `CheckRow` (ready / attention / problem / unknown via `theme.normalize`).
+- Each screen has at most one `PrimaryButton` ("what to do now"); other buttons stay quiet (`flat` or default).
+- Problems use `ProblemCard`: what happened, what it means, likely cause, one action, hidden technical details.
+- Anything opened during flight is a side sheet or banner at the top/side, never a modal over the centre of the video. Overlays on video use the fixed `theme.overlay*` colours.
+- Click targets are at least `theme.target` (44 px); numbers that change in flight use tabular digits.
+
 ## Account and synchronization boundaries
 Account/cloud support is optional for local operation. A cloud device registry may synchronize ownership metadata, added-device records and eligible non-secret preferences across workstations, but locally observed reachability, network coordinates, identity, firmware, streams, telemetry, controller presence and health remain authoritative for the current session.
 

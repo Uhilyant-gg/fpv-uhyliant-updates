@@ -4,15 +4,16 @@ import QtQuick.Dialogs
 import QtQuick.Layouts
 
 Item {
+ Theme { id: theme }
  id: root
  signal closeRequested()
- property color fg: "#f4f7fb"
- property color sub: "#8fa1b7"
- property color line: "#273d55"
- property color blue: "#2387ff"
- property color green: "#3ddc97"
- property color amber: "#ffbf4a"
- property color red: "#ff6678"
+ property color fg: theme.text
+ property color sub: theme.textDim
+ property color line: theme.line
+ property color blue: theme.accent
+ property color green: theme.ok
+ property color amber: theme.warn
+ property color red: theme.bad
  property string renamingId: ""
  property string exportId: ""
  property string deleteId: ""
@@ -35,7 +36,7 @@ Item {
    Layout.fillWidth: true
    implicitHeight: activeRow.implicitHeight + 20
    radius: 10
-   color: "#132235"
+   color: theme.surface2
    border.color: presetsRuntime.dirty ? root.amber : root.line
    RowLayout {
     id: activeRow
@@ -92,7 +93,7 @@ Item {
     width: ListView.view.width
     height: 52
     radius: 8
-    color: modelData.active ? "#16314a" : "#0f1b2a"
+    color: modelData.active ? theme.pressed : theme.surface2
     border.color: modelData.active ? root.blue : root.line
     RowLayout {
      anchors.fill: parent
@@ -177,7 +178,7 @@ Item {
   modal: true
   anchors.centerIn: parent
   padding: 16
-  background: Rectangle { color: "#0d1725"; border.color: root.red; radius: 12 }
+  background: Rectangle { color: theme.surface; border.color: root.red; radius: 12 }
   contentItem: ColumnLayout {
    spacing: 12
    Text { text: "Видалити пресет? Цю дію не можна скасувати."; color: root.fg; wrapMode: Text.WordWrap; Layout.preferredWidth: 320 }

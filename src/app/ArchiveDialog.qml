@@ -4,18 +4,19 @@ import QtQuick.Layouts
 
 // Archived cameras: restore one to the home screen, or delete it for good.
 Popup {
+ Theme { id: theme }
  id: root
  objectName: "archiveDialog"
  property string confirmId: ""
- property color fg: "#f4f7fb"
- property color sub: "#b7c8da"
- property color red: "#ff6678"
+ property color fg: theme.text
+ property color sub: theme.textDim
+ property color red: theme.bad
  modal: true
  padding: 20
  width: Math.min(620, parent ? parent.width - 40 : 620)
  height: Math.min(520, parent ? parent.height - 48 : 520)
  anchors.centerIn: parent
- background: Rectangle { color: "#0d1725"; border.color: "#2387ff"; radius: 12 }
+ background: Rectangle { color: theme.surface; border.color: theme.accent; radius: 12 }
  onClosed: confirmId = ""
 
  function archivedText(seconds) {
@@ -56,8 +57,8 @@ Popup {
     width: archiveList.width
     height: archiveColumn.implicitHeight + 20
     radius: 9
-    color: "#132235"
-    border.color: root.confirmId === modelData.id ? root.red : "#2f4860"
+    color: theme.surface2
+    border.color: root.confirmId === modelData.id ? root.red : theme.line
     ColumnLayout {
      id: archiveColumn
      anchors.fill: parent
@@ -84,7 +85,7 @@ Popup {
        text: "Так, видалити"
        onClicked: { devicesModel.removeDevice(modelData.id); root.confirmId = "" }
        contentItem: Text { text: parent.text; font: parent.font; color: "white"; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-       background: Rectangle { radius: 7; color: "#b3263a" }
+       background: Rectangle { radius: 7; color: theme.bad }
       }
      }
     }

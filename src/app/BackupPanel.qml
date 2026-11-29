@@ -4,16 +4,17 @@ import QtQuick.Dialogs
 import QtQuick.Layouts
 
 Item {
+ Theme { id: theme }
  id:root
  signal closeRequested()
  property string message:""
  property bool messageOk:false
  property var restorePlan:({})
- property color fg:"#f4f7fb"
- property color sub:"#8fa1b7"
- property color line:"#273d55"
- property color blue:"#2387ff"
- property color red:"#ff6678"
+ property color fg:theme.text
+ property color sub:theme.textDim
+ property color line:theme.line
+ property color blue:theme.accent
+ property color red:theme.bad
 
  function clearExportPassword(){exportPassword.text="";confirmPassword.text=""}
  function clearSensitiveFields(){clearExportPassword();restorePassword.text="";if(restorePlan.execution)cancelRestore()}
@@ -69,7 +70,7 @@ Item {
    Layout.fillWidth:true
    Layout.fillHeight:true
    radius:10
-   color:"#0b1420"
+   color:theme.surface2
    border.color:root.line
    ColumnLayout {
     anchors.fill:parent
@@ -85,7 +86,7 @@ Item {
     Button{text:"Перевірити копію";onClicked:root.chooseRestore()}
     Button{text:"Перевірити останню автоматичну копію";onClicked:root.inspectAutomatic()}
     Text{text:"Автоматична копія зберігається лише на цій станції. Відновлення OSD з неї поки не підтримується.";color:root.sub;wrapMode:Text.WordWrap;Layout.fillWidth:true}
-    Text{visible:root.message!=="";text:root.message;color:root.messageOk?"#27d59a":root.red;wrapMode:Text.WordWrap;Layout.fillWidth:true}
+    Text{visible:root.message!=="";text:root.message;color:root.messageOk?theme.ok:root.red;wrapMode:Text.WordWrap;Layout.fillWidth:true}
     Item{Layout.fillHeight:true}
    }
   }
@@ -120,7 +121,7 @@ Item {
   anchors.centerIn:Overlay.overlay
   width:Math.min(460,root.width-32)
   padding:18
-  background:Rectangle{color:"#0d1725";border.color:root.blue;radius:12}
+  background:Rectangle{color:theme.surface;border.color:root.blue;radius:12}
   contentItem:ColumnLayout {
    spacing:12
    Text{text:"Підтвердьте відновлення";color:root.fg;font.pixelSize:18;font.bold:true}
