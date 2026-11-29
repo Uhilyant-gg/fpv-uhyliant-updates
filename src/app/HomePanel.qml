@@ -29,6 +29,11 @@ Item {
  signal runNextAction(string action)
  signal quitRequested()
  signal minimizeRequested()
+ signal maximizeToggleRequested()
+ signal moveToScreenRequested()
+ // Set by the window: whether it fills the screen, and how many displays there are.
+ property bool windowMaximized: true
+ property int screenCount: 1
 
  Theme { id: theme }
  property bool menuOpen: false
@@ -187,6 +192,9 @@ Item {
    Layout.fillWidth: true
    Layout.preferredHeight: 56
    spacing: 14
+   // No system title bar: a smaller window is moved by dragging the header, a double click fills the screen.
+   DragHandler { target: null; enabled: !root.windowMaximized; onActiveChanged: if (active && root.Window.window) root.Window.window.startSystemMove() }
+   TapHandler { onDoubleTapped: root.maximizeToggleRequested() }
    Rectangle {
     Layout.preferredWidth: 44; Layout.preferredHeight: 44; radius: 10
     color: theme.accent
@@ -591,7 +599,44 @@ Item {
     id: drawerContent
     width: drawerScroll.width
     spacing: 6
-    Text { text: "МЕНЮ"; color: theme.textDim; font.pixelSize: 12; font.bold: true; font.letterSpacing: 1; Layout.bottomMargin: 2 }
+    // Title and quick window buttons: pictures only, the name shows under the mouse.
+    RowLayout {
+     objectName: "menuWindowButtons"
+     Layout.fillWidth: true; Layout.bottomMargin: 2; spacing: 6
+     Text { text: "МЕНЮ"; color: theme.textDim; font.pixelSize: 12; font.bold: true; font.letterSpacing: 1; Layout.fillWidth: true }
+     Repeater {
+      model: [
+       {name: "menuMinimize", icon: "minimize", hint: "Згорнути вікно", show: true},
+       {name: "menuMaximize", icon: root.windowMaximized ? "restore" : "maximize", hint: root.windowMaximized ? "Зменшити вікно" : "Розгорнути на весь екран", show: true},
+       {name: "menuScreen", icon: "display", hint: "Перемістити на інший дисплей", show: root.screenCount > 1},
+       {name: "menuQuit", icon: "power", hint: "Вийти з програми", show: true}
+      ]
+      delegate: Button {
+       required property var modelData
+       objectName: modelData.name
+       visible: modelData.show
+       Layout.preferredWidth: 40; Layout.preferredHeight: 40
+       flat: true
+       Accessible.name: modelData.hint
+       ToolTip.visible: hovered; ToolTip.delay: 500; ToolTip.text: modelData.hint
+       onClicked: {
+        root.menuOpen = false
+        if (modelData.icon === "minimize") root.minimizeRequested()
+        else if (modelData.icon === "display") root.moveToScreenRequested()
+        else if (modelData.icon === "power") root.quitRequested()
+        else root.maximizeToggleRequested()
+       }
+       background: Rectangle {
+        radius: 9
+        color: parent.down ? theme.pressed : (parent.hovered ? (modelData.icon === "power" ? theme.badTint : theme.hover) : theme.surface2)
+        border.color: modelData.icon === "power" ? theme.bad : theme.line
+       }
+       contentItem: Item {
+        SidebarIcon { anchors.centerIn: parent; width: 20; height: 20; kind: modelData.icon; color: modelData.icon === "power" ? theme.bad : theme.text }
+       }
+      }
+     }
+    }
     Repeater {
      model: root.menuItems
      delegate: Button {
@@ -619,13 +664,6 @@ Item {
        Text { text: "›"; color: theme.textDim; font.pixelSize: 22 }
       }
      }
-    }
-    Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; Layout.topMargin: 6; Layout.bottomMargin: 6; color: theme.line }
-    RowLayout {
-     Layout.fillWidth: true; spacing: 8
-     Button { objectName: "menuMinimize"; text: "Згорнути вікно"; flat: true; Layout.fillWidth: true; Layout.preferredHeight: theme.target; onClicked: { root.menuOpen = false; root.minimizeRequested() } }
-     Button { objectName: "menuQuit"; text: "Вийти з програми"; Layout.fillWidth: true; Layout.preferredHeight: theme.target; onClicked: { root.menuOpen = false; root.quitRequested() }
-      background: Rectangle { radius: theme.radius; color: parent.hovered ? theme.badTint : theme.surface2; border.color: theme.bad } }
     }
    }
   }

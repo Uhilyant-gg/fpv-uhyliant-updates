@@ -115,6 +115,18 @@ class NavigationUiPolicyTests(unittest.TestCase):
         self.assertEqual(len(re.findall(r'action: "[a-z]+", section', self.home)), 5, 'the menu has exactly five items')
         self.assertEqual(self.home.count('objectName: "homePreflight"'), 1)
 
+    def test_home_menu_has_compact_window_buttons(self):
+        buttons = self.home.split('objectName: "menuWindowButtons"', 1)[1].split(
+            'Repeater {\n     model: root.menuItems', 1
+        )[0]
+        for name in ('menuMinimize', 'menuMaximize', 'menuScreen', 'menuQuit'):
+            self.assertIn(name, buttons)
+        self.assertIn('show: root.screenCount > 1', buttons, 'the display button only with a second display')
+        self.assertIn('SidebarIcon {', buttons, 'pictures, not names')
+        self.assertIn('onQuitRequested:w.askQuit()', self.main, 'leaving asks first')
+        self.assertIn('function moveToNextScreen()', self.main)
+        self.assertIn('function toggleMaximized()', self.main)
+
     def test_home_has_one_primary_action_and_readiness_block(self):
         self.assertEqual(self.home.count('PrimaryButton {'), 1, 'one "what to do now" button per screen')
         self.assertIn('objectName: "homeReadiness"', self.home)

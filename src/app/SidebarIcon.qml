@@ -77,6 +77,26 @@ Canvas {
    ctx.fillRect(0.64 * s, 0.28 * s, 0.2 * s, 0.07 * s)
    ctx.fillRect(0.16 * s, 0.65 * s, 0.24 * s, 0.07 * s)
    ctx.beginPath(); ctx.moveTo(0.5 * s, 0.42 * s); ctx.lineTo(0.5 * s, 0.58 * s); ctx.moveTo(0.42 * s, 0.5 * s); ctx.lineTo(0.58 * s, 0.5 * s); ctx.stroke()
+  } else if (kind === "minimize") {
+   // A line at the bottom: the window goes down to the task bar.
+   ctx.beginPath(); ctx.moveTo(0.22 * s, 0.72 * s); ctx.lineTo(0.78 * s, 0.72 * s); ctx.stroke()
+  } else if (kind === "maximize") {
+   // One big frame: the window fills the screen.
+   ctx.beginPath(); ctx.roundedRect(0.22 * s, 0.22 * s, 0.56 * s, 0.56 * s, 0.05 * s, 0.05 * s); ctx.stroke()
+  } else if (kind === "restore") {
+   // Two frames: back to a smaller window.
+   ctx.beginPath(); ctx.roundedRect(0.2 * s, 0.34 * s, 0.46 * s, 0.46 * s, 0.05 * s, 0.05 * s); ctx.stroke()
+   ctx.beginPath(); ctx.moveTo(0.34 * s, 0.34 * s); ctx.lineTo(0.34 * s, 0.2 * s); ctx.lineTo(0.8 * s, 0.2 * s)
+   ctx.lineTo(0.8 * s, 0.66 * s); ctx.lineTo(0.66 * s, 0.66 * s); ctx.stroke()
+  } else if (kind === "display") {
+   // A monitor on a stand with an arrow to the right: to the other display.
+   ctx.beginPath(); ctx.roundedRect(0.1 * s, 0.2 * s, 0.62 * s, 0.44 * s, 0.05 * s, 0.05 * s); ctx.stroke()
+   ctx.beginPath(); ctx.moveTo(0.41 * s, 0.64 * s); ctx.lineTo(0.41 * s, 0.78 * s); ctx.moveTo(0.27 * s, 0.8 * s); ctx.lineTo(0.55 * s, 0.8 * s); ctx.stroke()
+   ctx.beginPath(); ctx.moveTo(0.6 * s, 0.42 * s); ctx.lineTo(0.92 * s, 0.42 * s); ctx.moveTo(0.82 * s, 0.32 * s); ctx.lineTo(0.92 * s, 0.42 * s); ctx.lineTo(0.82 * s, 0.52 * s); ctx.stroke()
+  } else if (kind === "power") {
+   // The power sign: leave the program.
+   ctx.beginPath(); ctx.arc(0.5 * s, 0.54 * s, 0.28 * s, -Math.PI * 0.32, Math.PI * 1.32); ctx.stroke()
+   ctx.beginPath(); ctx.moveTo(0.5 * s, 0.16 * s); ctx.lineTo(0.5 * s, 0.5 * s); ctx.stroke()
   } else if (kind === "layouts") {
    // A screen with two windows.
    ctx.beginPath(); ctx.roundedRect(0.08 * s, 0.2 * s, 0.84 * s, 0.6 * s, 0.07 * s, 0.07 * s); ctx.stroke()
