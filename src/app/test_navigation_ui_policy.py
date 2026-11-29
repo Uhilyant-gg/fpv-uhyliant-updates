@@ -20,10 +20,12 @@ class NavigationUiPolicyTests(unittest.TestCase):
         self.assertIn('action: "devices"', self.home)
 
     def test_home_keeps_secondary_app_entry_points_compact(self):
-        for label in ('"Політ"', '"Пристрої"', '"Журнал польотів"', '"Налаштування"', '"Сервіс"', 'Симуляція'):
+        for label in ('"Політ"', '"Пристрої"', '"Журнал польотів"', '"Налаштування"', '"Сервіс"'):
             self.assertIn(label, self.home)
         for label in ('прошивка камери', 'резервна копія', 'Діагностика'):
             self.assertIn(label, self.home)
+        self.assertNotIn('Симуляція', self.home, 'simulation was removed by the owner')
+        self.assertNotIn('simulation', self.main)
         self.assertIn('НАЗЕМНА СТАНЦІЯ', self.home)
         self.assertIn('Встановити ', self.home)
         header = self.home.split('НАЗЕМНА СТАНЦІЯ', 1)[1].split('МОЇ КАМЕРИ', 1)[0]

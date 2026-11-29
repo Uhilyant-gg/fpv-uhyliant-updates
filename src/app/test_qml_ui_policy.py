@@ -122,14 +122,14 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
         panel = self.qml["OsdSettingsPanel.qml"]
         main = re.sub(r"\s+", "", main)
         self.assertIn(
-            "functionopenOsdSettings(){if(!osdSettingsLoader.active){osdSettingsLoader.active=true;Qt.callLater(openOsdSettings);return}osdSettingsLoader.item.editingAllowed=w.simulation||t.armed!==true;osdSettingsPopup.open()}",
+            "functionopenOsdSettings(){if(!osdSettingsLoader.active){osdSettingsLoader.active=true;Qt.callLater(openOsdSettings);return}osdSettingsLoader.item.editingAllowed=t.armed!==true;osdSettingsPopup.open()}",
             main,
         )
         self.assertIn(
-            "if(osdSettingsPopup.visible&&!w.simulation&&osdSettingsLoader.item)osdSettingsLoader.item.editingAllowed=t.armed!==true",
+            "if(osdSettingsPopup.visible&&osdSettingsLoader.item)osdSettingsLoader.item.editingAllowed=t.armed!==true",
             main,
         )
-        self.assertNotIn("editingAllowed:w.simulation||t.armed!==true", main)
+        self.assertNotIn("simulation", main)
         self.assertIn("enabled: root.editingAllowed", panel)
         self.assertIn("editing: root.editingAllowed", panel)
         self.assertIn("Телеметрія показує ARM", panel)

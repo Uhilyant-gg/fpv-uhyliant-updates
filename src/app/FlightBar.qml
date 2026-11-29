@@ -14,7 +14,6 @@ Rectangle {
  signal openMenu()
  signal leaveFlight()
  signal hideRequested()
- property bool simulation: false
  property var telemetry: ({})
  property var video: ({})
  property string cameraName: ""
@@ -44,13 +43,11 @@ Rectangle {
     telemetry[field] !== undefined && telemetry[field] !== null && telemetry[field] !== ""
  }
  function linkColor() {
-  if (simulation) return amber
   if (linkLost) return red
   if (linkWarning || video.state !== "playing") return amber
   return green
  }
  function linkValue() {
-  if (simulation) return "симуляція"
   if (linkLost) return "немає відео " + linkLostSeconds + " с"
   if (video.state !== "playing") return "підключення…"
   var parts = []
@@ -60,7 +57,6 @@ Rectangle {
   return parts.join(" · ")
  }
  function linkLevel() {
-  if (simulation) return "attention"
   if (linkLost) return "problem"
   if (linkWarning || video.state !== "playing") return "attention"
   return "ready"
@@ -68,12 +64,10 @@ Rectangle {
  // A drone without a flight-controller link is not a fault until its data has been seen in this flight.
  readonly property bool fcSeen: typeof flightAlerts !== "undefined" && flightAlerts !== null && flightAlerts.telemetrySeen === true
  function fcLevel() {
-  if (simulation) return "attention"
   return telemetry.connected === true ? "ready" : (fcSeen ? "problem" : "unknown")
  }
  // What is missing, said in words (nothing when everything works).
  function sentence() {
-  if (simulation) return ""
   var videoOk = !linkLost && video.state === "playing"
   var fcOk = telemetry.connected === true
   if (!videoOk && fcOk) return "Відео немає, дані польотника є · чекаю відео"
@@ -82,13 +76,11 @@ Rectangle {
   return ""
  }
  readonly property real bitrateKbps: typeof linkDoctor !== "undefined" && linkDoctor && linkDoctor.details ? Number(linkDoctor.details.kbps || 0) : 0
- readonly property bool dishShown: !simulation && linkKind === "starlink" && typeof starlinkDish !== "undefined" && starlinkDish !== null
+ readonly property bool dishShown: linkKind === "starlink" && typeof starlinkDish !== "undefined" && starlinkDish !== null
  function fcColor() {
-  if (simulation) return amber
   return telemetry.connected === true ? green : (fcSeen ? red : theme.unknown)
  }
  function fcValue() {
-  if (simulation) return "штучні дані"
   if (telemetry.connected !== true) return root.fcSeen ? "немає даних" : "не підключено"
   if (fresh("batteryVoltage")) return "АКБ " + Number(telemetry.batteryVoltage).toFixed(1).replace(".", ",") + " В"
   return "дані є"
@@ -130,14 +122,13 @@ Rectangle {
 
   Info {
    objectName: "flightBarVehicle"
-   caption: root.simulation ? "Симуляція" : (root.cameraName || "Камера")
+   caption: root.cameraName || "Камера"
    value: root.compact ? (root.cameraName || "Камера") : (root.presetName || "Як у камері")
    onClicked: root.openVehicle()
    HoverHint { text: "Пресет відео камери. Клавіша 1 — «Авто», 2…0 — пресети, − і + змінюють бітрейт." }
   }
   BarButton {
    objectName: "flightBarBitrateDown"
-   visible: !root.simulation
    enabled: !videoPresets.busy
    text: "−"
    Layout.preferredWidth: theme.target
@@ -146,7 +137,7 @@ Rectangle {
   }
   Text {
    objectName: "flightBarBitrate"
-   visible: !root.simulation && root.bitrateKbps > 0
+   visible: root.bitrateKbps > 0
    text: (root.bitrateKbps / 1000).toFixed(1).replace(".", ",") + " Мбіт/с"
    color: root.fg
    font.family: theme.mono
@@ -155,7 +146,6 @@ Rectangle {
   }
   BarButton {
    objectName: "flightBarBitrateUp"
-   visible: !root.simulation
    enabled: !videoPresets.busy
    text: "+"
    Layout.preferredWidth: theme.target
@@ -169,7 +159,7 @@ Rectangle {
    value: root.linkValue()
    level: root.linkLevel()
    onClicked: root.openHardware()
-   LinkGraph { visible: !root.simulation; width: root.compact ? 64 : 110; height: 20; values: root.linkHistory }
+   LinkGraph { width: root.compact ? 64 : 110; height: 20; values: root.linkHistory }
    HoverHint { text: "Відео за останню хвилину: стовпчик — кадри за секунду, червоний — секунда без відео. Натисніть, щоб побачити все обладнання." }
   }
   Info {
@@ -206,7 +196,7 @@ Rectangle {
 
   Text {
    objectName: "flightBarLowSpace"
-   visible: !root.simulation && dvrRuntime.lowSpace
+   visible: dvrRuntime.lowSpace
    text: dvrRuntime.freeSpaceText
    color: root.amber
    font.pixelSize: 12
@@ -214,7 +204,6 @@ Rectangle {
   }
   BarButton {
    objectName: "dvrToggle"
-   visible: !root.simulation
    enabled: dvrRuntime.recording || dvrRuntime.canStart
    text: dvrRuntime.recording ? "■ " + dvrRuntime.elapsedText : "● REC"
    font.bold: true
@@ -231,8 +220,8 @@ Rectangle {
    HoverHint { text: "Сховати панель (F10). Відео займе весь екран." }
   }
   BarButton {
-   objectName: root.simulation ? "exitSimulation" : "flightBarLeave"
-   text: root.simulation ? "Вийти з симуляції" : (root.compact ? "⌂" : "⌂ Головна")
+   objectName: "flightBarLeave"
+   text: root.compact ? "⌂" : "⌂ Головна"
    onClicked: root.leaveFlight()
    HoverHint { text: "Вийти з екрана польоту. Якщо дрон озброєний, станція перепитає." }
   }

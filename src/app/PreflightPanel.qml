@@ -8,7 +8,6 @@ Item {
  signal closeRequested()
  signal openDiagnostics()
  signal openOsdSettings()
- signal openSimulation()
  property string cameraName: ""
  property var video: ({})
  property var telemetry: ({})
