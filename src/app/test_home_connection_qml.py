@@ -83,7 +83,8 @@ def single_shot(delay, callback):
         runtime.refresh()
         app.processEvents()
         fly = one(window, 'cameraFly')
-        assert not fly.property('enabled'), 'no connection chosen yet'
+        assert runtime.selected == {'c1': 'local'}, 'the connection that answers is chosen by itself'
+        assert fly.property('enabled')
         assert not one(window, 'connection-static').property('visible'), 'not set up yet: behind "＋"'
         one(window, 'connectionMore').clicked.emit()
         app.processEvents()

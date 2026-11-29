@@ -677,6 +677,10 @@ class ConnectionsRuntime(QObject):
         if kind == "cloud" and latency is not None:
             label = zt.path_label(self._zt, self._addresses[device_id]["ztNode"], latency)
         self._statuses[device_id][kind] = cp.status_entry(state, latency, label)
+        if state == "available" and not self._selected.get(device_id):
+            # Nothing chosen yet: the first connection that answers is chosen by itself; the pilot can
+            # pick another on the camera's card.
+            self._selected[device_id] = kind
         self.changed.emit()
         if state == "available" and kind in ("local", "cloud"):
             # React at once: the camera just became reachable.

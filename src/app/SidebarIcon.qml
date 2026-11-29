@@ -77,6 +77,67 @@ Canvas {
    ctx.fillRect(0.64 * s, 0.28 * s, 0.2 * s, 0.07 * s)
    ctx.fillRect(0.16 * s, 0.65 * s, 0.24 * s, 0.07 * s)
    ctx.beginPath(); ctx.moveTo(0.5 * s, 0.42 * s); ctx.lineTo(0.5 * s, 0.58 * s); ctx.moveTo(0.42 * s, 0.5 * s); ctx.lineTo(0.58 * s, 0.5 * s); ctx.stroke()
+  } else if (kind === "local") {
+   // Local network: a router with two antennas.
+   ctx.beginPath(); ctx.roundedRect(0.14 * s, 0.52 * s, 0.72 * s, 0.26 * s, 0.06 * s, 0.06 * s); ctx.stroke()
+   ctx.beginPath(); ctx.moveTo(0.3 * s, 0.52 * s); ctx.lineTo(0.24 * s, 0.22 * s); ctx.moveTo(0.7 * s, 0.52 * s); ctx.lineTo(0.76 * s, 0.22 * s); ctx.stroke()
+   ctx.beginPath(); ctx.arc(0.3 * s, 0.65 * s, 0.035 * s, 0, Math.PI * 2); ctx.arc(0.44 * s, 0.65 * s, 0.035 * s, 0, Math.PI * 2); ctx.fill()
+  } else if (kind === "cloud") {
+   // ZeroTier: a private network of nodes joined by lines.
+   var n = [[0.5, 0.18], [0.18, 0.74], [0.82, 0.74], [0.5, 0.52]]
+   ctx.beginPath()
+   ctx.moveTo(n[0][0] * s, n[0][1] * s); ctx.lineTo(n[3][0] * s, n[3][1] * s)
+   ctx.moveTo(n[1][0] * s, n[1][1] * s); ctx.lineTo(n[3][0] * s, n[3][1] * s)
+   ctx.moveTo(n[2][0] * s, n[2][1] * s); ctx.lineTo(n[3][0] * s, n[3][1] * s)
+   ctx.moveTo(n[0][0] * s, n[0][1] * s); ctx.lineTo(n[1][0] * s, n[1][1] * s); ctx.lineTo(n[2][0] * s, n[2][1] * s); ctx.closePath()
+   ctx.stroke()
+   for (var i = 0; i < n.length; i++) { ctx.beginPath(); ctx.arc(n[i][0] * s, n[i][1] * s, 0.08 * s, 0, Math.PI * 2); ctx.fill() }
+  } else if (kind === "starlink") {
+   // Starlink: a satellite dish with a signal.
+   ctx.beginPath(); ctx.arc(0.42 * s, 0.58 * s, 0.3 * s, Math.PI * 0.25, Math.PI * 1.25); ctx.closePath(); ctx.stroke()
+   ctx.beginPath(); ctx.moveTo(0.42 * s, 0.58 * s); ctx.lineTo(0.62 * s, 0.38 * s); ctx.stroke()
+   ctx.beginPath(); ctx.arc(0.62 * s, 0.38 * s, 0.05 * s, 0, Math.PI * 2); ctx.fill()
+   ctx.beginPath(); ctx.arc(0.62 * s, 0.38 * s, 0.16 * s, -Math.PI * 0.45, -Math.PI * 0.05); ctx.stroke()
+   ctx.beginPath(); ctx.arc(0.62 * s, 0.38 * s, 0.28 * s, -Math.PI * 0.45, -Math.PI * 0.05); ctx.stroke()
+  } else if (kind === "static") {
+   // A public ("white") address: the globe.
+   ctx.beginPath(); ctx.arc(0.5 * s, 0.5 * s, 0.34 * s, 0, Math.PI * 2); ctx.stroke()
+   ctx.beginPath(); ctx.ellipse(0.34 * s, 0.16 * s, 0.32 * s, 0.68 * s); ctx.stroke()
+   ctx.beginPath(); ctx.moveTo(0.16 * s, 0.4 * s); ctx.lineTo(0.84 * s, 0.4 * s); ctx.moveTo(0.16 * s, 0.6 * s); ctx.lineTo(0.84 * s, 0.6 * s); ctx.stroke()
+  } else if (kind === "play") {
+   // Fly: a solid triangle.
+   ctx.beginPath(); ctx.moveTo(0.3 * s, 0.2 * s); ctx.lineTo(0.82 * s, 0.5 * s); ctx.lineTo(0.3 * s, 0.8 * s); ctx.closePath(); ctx.fill()
+  } else if (kind === "gear") {
+   // Settings: a gear.
+   ctx.beginPath()
+   for (var t = 0; t < 8; t++) {
+    var ang = t * Math.PI / 4
+    ctx.moveTo((0.5 + Math.cos(ang) * 0.26) * s, (0.5 + Math.sin(ang) * 0.26) * s)
+    ctx.lineTo((0.5 + Math.cos(ang) * 0.4) * s, (0.5 + Math.sin(ang) * 0.4) * s)
+   }
+   ctx.stroke()
+   ctx.beginPath(); ctx.arc(0.5 * s, 0.5 * s, 0.26 * s, 0, Math.PI * 2); ctx.stroke()
+   ctx.beginPath(); ctx.arc(0.5 * s, 0.5 * s, 0.1 * s, 0, Math.PI * 2); ctx.stroke()
+  } else if (kind === "minimize") {
+   // A line at the bottom: the window goes down to the task bar.
+   ctx.beginPath(); ctx.moveTo(0.22 * s, 0.72 * s); ctx.lineTo(0.78 * s, 0.72 * s); ctx.stroke()
+  } else if (kind === "maximize") {
+   // One big frame: the window fills the screen.
+   ctx.beginPath(); ctx.roundedRect(0.22 * s, 0.22 * s, 0.56 * s, 0.56 * s, 0.05 * s, 0.05 * s); ctx.stroke()
+  } else if (kind === "restore") {
+   // Two frames: back to a smaller window.
+   ctx.beginPath(); ctx.roundedRect(0.2 * s, 0.34 * s, 0.46 * s, 0.46 * s, 0.05 * s, 0.05 * s); ctx.stroke()
+   ctx.beginPath(); ctx.moveTo(0.34 * s, 0.34 * s); ctx.lineTo(0.34 * s, 0.2 * s); ctx.lineTo(0.8 * s, 0.2 * s)
+   ctx.lineTo(0.8 * s, 0.66 * s); ctx.lineTo(0.66 * s, 0.66 * s); ctx.stroke()
+  } else if (kind === "display") {
+   // A monitor on a stand with an arrow to the right: to the other display.
+   ctx.beginPath(); ctx.roundedRect(0.1 * s, 0.2 * s, 0.62 * s, 0.44 * s, 0.05 * s, 0.05 * s); ctx.stroke()
+   ctx.beginPath(); ctx.moveTo(0.41 * s, 0.64 * s); ctx.lineTo(0.41 * s, 0.78 * s); ctx.moveTo(0.27 * s, 0.8 * s); ctx.lineTo(0.55 * s, 0.8 * s); ctx.stroke()
+   ctx.beginPath(); ctx.moveTo(0.6 * s, 0.42 * s); ctx.lineTo(0.92 * s, 0.42 * s); ctx.moveTo(0.82 * s, 0.32 * s); ctx.lineTo(0.92 * s, 0.42 * s); ctx.lineTo(0.82 * s, 0.52 * s); ctx.stroke()
+  } else if (kind === "power") {
+   // The power sign: leave the program.
+   ctx.beginPath(); ctx.arc(0.5 * s, 0.54 * s, 0.28 * s, -Math.PI * 0.32, Math.PI * 1.32); ctx.stroke()
+   ctx.beginPath(); ctx.moveTo(0.5 * s, 0.16 * s); ctx.lineTo(0.5 * s, 0.5 * s); ctx.stroke()
   } else if (kind === "layouts") {
    // A screen with two windows.
    ctx.beginPath(); ctx.roundedRect(0.08 * s, 0.2 * s, 0.84 * s, 0.6 * s, 0.07 * s, 0.07 * s); ctx.stroke()

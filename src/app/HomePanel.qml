@@ -2,9 +2,9 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// Home before flight. Answers in under 10 seconds: is everything ready, what works, what needs
-// attention, what to do now — with exactly one primary action ("Почати політ" or "Знайти камеру").
-// Only what is connected or set up is listed; nothing is guessed.
+// Home before flight: my cameras. Each card shows whether the camera is ready, its connections
+// (the ones that answer are highlighted, the pilot picks one) and one action, "Політ", which opens
+// the flight screen with the preflight check. Cameras that do not answer fold into "Не в мережі".
 Item {
  id: root
  property bool restartLater: false
@@ -29,9 +29,23 @@ Item {
  signal runNextAction(string action)
  signal quitRequested()
  signal minimizeRequested()
+ signal maximizeToggleRequested()
+ signal moveToScreenRequested()
+ // Set by the window: whether it fills the screen, and how many displays there are.
+ property bool windowMaximized: true
+ property int screenCount: 1
 
  Theme { id: theme }
  property bool menuOpen: false
+ property bool showOffline: false
+ // A camera is "in the network" while any of its connections answers or is being checked.
+ function cameraOnline(id) {
+  var st = connectionsRuntime.statuses[id] || {}
+  for (var k in st) if (st[k].state === "available" || st[k].state === "checking") return true
+  return false
+ }
+ readonly property var onlineCameras: devicesModel.homeItems.filter(function(x) { return root.cameraOnline(x.id) })
+ readonly property var offlineCameras: devicesModel.homeItems.filter(function(x) { return !root.cameraOnline(x.id) })
  readonly property var menuItems: [
   {label: "Політ", detail: "Передпольотна перевірка й політ", glyph: "▶", action: "flight", section: "main"},
   {label: "Пристрої", detail: "Камери, польотники й пульти", glyph: "◉", action: "devices", section: "main"},
@@ -187,6 +201,9 @@ Item {
    Layout.fillWidth: true
    Layout.preferredHeight: 56
    spacing: 14
+   // No system title bar: a smaller window is moved by dragging the header, a double click fills the screen.
+   DragHandler { target: null; enabled: !root.windowMaximized; onActiveChanged: if (active && root.Window.window) root.Window.window.startSystemMove() }
+   TapHandler { onDoubleTapped: root.maximizeToggleRequested() }
    Rectangle {
     Layout.preferredWidth: 44; Layout.preferredHeight: 44; radius: 10
     color: theme.accent
@@ -259,77 +276,50 @@ Item {
     Accessible.name: root.menuOpen ? "Закрити меню" : "Відкрити меню"
     onClicked: root.menuOpen = !root.menuOpen
    }
+   // Window buttons, pictures only (the name shows under the mouse): minimize, full screen, other display, quit.
+   RowLayout {
+    objectName: "windowButtons"
+    spacing: 6
+    Layout.leftMargin: 6
+    Repeater {
+     model: [
+      {name: "windowMinimize", icon: "minimize", hint: "Згорнути вікно", show: true},
+      {name: "windowMaximize", icon: root.windowMaximized ? "restore" : "maximize", hint: root.windowMaximized ? "Зменшити вікно" : "Розгорнути на весь екран", show: true},
+      {name: "windowScreen", icon: "display", hint: "Перемістити на інший дисплей", show: root.screenCount > 1},
+      {name: "windowQuit", icon: "power", hint: "Вийти з програми", show: true}
+     ]
+     delegate: Button {
+      required property var modelData
+      objectName: modelData.name
+      visible: modelData.show
+      Layout.preferredWidth: theme.target; Layout.preferredHeight: theme.target
+      flat: true
+      Accessible.name: modelData.hint
+      ToolTip.visible: hovered; ToolTip.delay: 500; ToolTip.text: modelData.hint
+      onClicked: {
+       root.menuOpen = false
+       if (modelData.icon === "minimize") root.minimizeRequested()
+       else if (modelData.icon === "display") root.moveToScreenRequested()
+       else if (modelData.icon === "power") root.quitRequested()
+       else root.maximizeToggleRequested()
+      }
+      background: Rectangle {
+       radius: 9
+       color: parent.down ? theme.pressed : (parent.hovered ? (modelData.icon === "power" ? theme.badTint : theme.hover) : theme.surface2)
+       border.color: modelData.icon === "power" ? theme.bad : theme.line
+      }
+      contentItem: Item {
+       SidebarIcon { anchors.centerIn: parent; width: 20; height: 20; kind: modelData.icon; color: modelData.icon === "power" ? theme.bad : theme.text }
+      }
+     }
+    }
+   }
   }
 
   RowLayout {
    Layout.fillWidth: true
    Layout.fillHeight: true
    spacing: 20
-
-   // "Чи все готово?" — the answer, what works, what needs attention, and one action.
-   Rectangle {
-    objectName: "homeReadiness"
-    Layout.preferredWidth: Math.min(500, Math.max(380, root.width * 0.34))
-    Layout.fillHeight: true
-    radius: 14
-    color: theme.surface
-    border.color: root.overall === "problem" ? theme.bad : theme.line
-    ColumnLayout {
-     anchors.fill: parent
-     anchors.margins: 22
-     spacing: 12
-     Text { text: "Чи все готово?"; color: theme.textDim; font.pixelSize: 15; font.bold: true }
-     RowLayout {
-      objectName: "homeStatus"
-      spacing: 12
-      Layout.fillWidth: true
-      Rectangle {
-       Layout.preferredWidth: 46; Layout.preferredHeight: 46; radius: 23
-       color: theme.stateTint(root.overall); border.color: theme.stateColor(root.overall); border.width: 2
-       Text { anchors.centerIn: parent; text: theme.stateIcon(root.overall); color: theme.stateColor(root.overall); font.pixelSize: 22; font.bold: true }
-      }
-      Text { objectName: "homeOverallTitle"; text: root.overallTitle; color: theme.text; font.pixelSize: theme.display; font.bold: true; Layout.fillWidth: true; elide: Text.ElideRight }
-     }
-     Text {
-      objectName: "homeSummary"
-      text: root.overall === "ready" ? "Можна відкривати відео й летіти." : homeDashboard.summary
-      color: theme.textDim; font.pixelSize: theme.body; wrapMode: Text.WordWrap; Layout.fillWidth: true
-     }
-     ListView {
-      id: checkList
-      objectName: "homeChecks"
-      Layout.fillWidth: true
-      Layout.fillHeight: true
-      Layout.topMargin: 4
-      clip: true
-      spacing: 8
-      model: root.checks
-      delegate: CheckRow {
-       required property var modelData
-       width: checkList.width
-       label: modelData.label
-       detail: modelData.detail || ""
-       level: modelData.level
-       stateLabel: modelData.stateLabel || ""
-      }
-     }
-     PrimaryButton {
-      objectName: "homeNextAction"
-      Layout.fillWidth: true
-      text: root.primary.text
-      enabled: root.primary.enabled
-      onClicked: root.runPrimary()
-      HoverHint { text: "Рекомендована дія для поточного стану." }
-     }
-     Text {
-      objectName: "homeNextActionWhy"
-      visible: !root.primary.enabled && root.focusId !== ""
-      text: root.flyHint(root.focusId)
-      color: theme.warn; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
-      horizontalAlignment: Text.AlignHCenter
-     }
-    }
-   }
 
    // My cameras: pick one, choose its connection; manual settings behind ⚙.
    ColumnLayout {
@@ -344,29 +334,76 @@ Item {
      Text { visible: devicesModel.homeItems.length > 0; text: devicesModel.homeItems.length; color: theme.textDim; font.pixelSize: 15; font.bold: true }
      Item { Layout.fillWidth: true }
      Button { objectName: "homeArchive"; visible: devicesModel.archivedItems.length > 0; flat: true; text: "Архів (" + devicesModel.archivedItems.length + ")"; font.pixelSize: 14; Layout.preferredHeight: theme.target; onClicked: archiveDialog.open() }
-     Button { objectName: "homeAddCamera"; visible: devicesModel.homeItems.length > 0; flat: true; text: "＋ Камери"; font.pixelSize: 14; Layout.preferredHeight: theme.target; onClicked: root.openDevices() }
+     Button {
+      objectName: "homeAddCamera"
+      text: "＋  Додати камеру"
+      font.pixelSize: 15; font.bold: true
+      Layout.preferredHeight: theme.target
+      onClicked: root.openDevices()
+      contentItem: Text { text: parent.text; font: parent.font; color: theme.accent; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+      background: Rectangle { radius: theme.radius; color: parent.hovered ? theme.hover : "transparent"; border.color: theme.accent; border.width: 2 }
+      HoverHint { text: "Станція сама знайде камеру в мережі, запропонує прошити й перевірить її." }
+     }
     }
 
-    Item {
+    // Cameras that answer first; the ones that do not are folded into "Не в мережі".
+    Flickable {
+     id: cameraScroll
+     objectName: "homeCameraGrid"
      visible: devicesModel.homeItems.length > 0
      Layout.fillWidth: true
      Layout.fillHeight: true
-     GridView {
-      id: list
-      objectName: "homeCameraGrid"
-      anchors.fill: parent
-      anchors.rightMargin: -14
-      clip: true
-      model: devicesModel.homeItems
-      readonly property int columns: Math.max(1, Math.floor(width / 360))
-      cellWidth: Math.floor(width / columns)
-      cellHeight: 236
-      delegate: Item {
+     Layout.rightMargin: -10
+     clip: true
+     contentHeight: cameraColumn.implicitHeight
+     boundsBehavior: Flickable.StopAtBounds
+     ScrollBar.vertical: ScrollBar { policy: cameraScroll.contentHeight > cameraScroll.height ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded }
+     readonly property int columns: Math.max(1, Math.floor(width / 340))
+     readonly property int cellWidth: Math.floor(width / columns)
+     ColumnLayout {
+      id: cameraColumn
+      width: cameraScroll.width
+      spacing: 0
+      Flow {
+       objectName: "homeOnlineCameras"
+       Layout.fillWidth: true
+       Repeater { model: root.onlineCameras; delegate: cameraCard }
+      }
+      Text {
+       visible: root.onlineCameras.length === 0
+       text: "Жодна камера зараз не відповідає. Увімкніть камеру — вона з’явиться тут сама."
+       color: theme.textDim; font.pixelSize: 14; wrapMode: Text.WordWrap
+       Layout.fillWidth: true; Layout.bottomMargin: 14
+      }
+      Button {
+       objectName: "homeOfflineToggle"
+       visible: root.offlineCameras.length > 0
+       flat: true
+       text: (root.showOffline ? "▾  " : "▸  ") + "Не в мережі (" + root.offlineCameras.length + ")"
+       font.pixelSize: 15; font.bold: true
+       Layout.preferredHeight: theme.target
+       onClicked: root.showOffline = !root.showOffline
+       contentItem: Text { text: parent.text; font: parent.font; color: theme.textDim; verticalAlignment: Text.AlignVCenter }
+       HoverHint { text: "Камери, які зараз не відповідають. Щойно камера з’явиться в мережі, вона сама повернеться нагору." }
+      }
+      Flow {
+       objectName: "homeOfflineCameras"
+       visible: root.showOffline
+       Layout.fillWidth: true
+       Layout.topMargin: 6
+       Repeater { model: root.showOffline ? root.offlineCameras : []; delegate: cameraCard }
+      }
+     }
+    }
+
+    Component {
+     id: cameraCard
+      Item {
        id: cameraCell
        required property var modelData
        readonly property string cameraId: modelData.id
        readonly property string selectedKind: connectionsRuntime.selected[cameraId] || ""
-       readonly property bool focused: root.focusId === cameraId
+       readonly property bool online: root.cameraOnline(cameraId)
        // Only connections that are set up (or chosen) are shown; the rest wait behind "＋".
        property bool showAllConnections: false
        function connectionShown(key) {
@@ -378,53 +415,34 @@ Item {
         for (var i = 0; i < connectionsRuntime.types.length; i++) if (!connectionShown(connectionsRuntime.types[i].key)) n++
         return n
        }
-       width: list.cellWidth
-       height: list.cellHeight
+       width: cameraScroll.cellWidth
+       height: cardBody.implicitHeight + 20 + 10
+       opacity: online ? 1 : 0.7
+       // Compact card: dot, name, ⚙ and "Політ" in one line; the connections in the second.
        Rectangle {
         objectName: "cameraCard"
         anchors.fill: parent
-        anchors.rightMargin: 14
-        anchors.bottomMargin: 14
-        radius: 12
+        anchors.rightMargin: 10
+        anchors.bottomMargin: 10
+        radius: 10
         color: cardHover.hovered ? theme.surface2 : theme.surface
-        border.color: cameraCell.focused ? theme.accent : theme.line
-        border.width: cameraCell.focused ? 2 : 1
+        border.color: theme.line
         HoverHandler { id: cardHover }
-        TapHandler { onTapped: root.pickedId = cameraCell.cameraId }
         ColumnLayout {
-         anchors.fill: parent
-         anchors.margins: 14
+         id: cardBody
+         anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+         anchors.margins: 10
          spacing: 8
          RowLayout {
           Layout.fillWidth: true
-          spacing: 10
-          ColumnLayout {
-           Layout.fillWidth: true
-           spacing: 4
-           Text { text: modelData.name; color: theme.text; font.bold: true; font.pixelSize: 17; elide: Text.ElideRight; Layout.fillWidth: true }
-           RowLayout {
-            spacing: 8
-            StatusChip { compact: true; level: modelData.health || "unknown"; label: modelData.healthLabel || "" }
-            Text { text: root.lastSeenText(modelData.lastObservedAt); color: theme.textDim; font.pixelSize: 12; elide: Text.ElideRight; Layout.fillWidth: true }
-           }
+          spacing: 4
+          Rectangle {
+           Layout.preferredWidth: 10; Layout.preferredHeight: 10; radius: 5
+           color: !cameraCell.online ? theme.unknown : theme.stateColor(cameraCell.modelData.health || "unknown")
+           HoverHint { text: (cameraCell.modelData.healthLabel || "") + (cameraCell.modelData.lastObservedAt ? " · " + root.lastSeenText(cameraCell.modelData.lastObservedAt) : "") }
           }
-          Button {
-           objectName: "cameraSettings"
-           text: "⚙"
-           flat: true
-           font.pixelSize: 18
-           Layout.alignment: Qt.AlignTop
-           Layout.preferredWidth: theme.target
-           Layout.preferredHeight: theme.target
-           onClicked: cameraSettings.show(cameraCell.modelData, "")
-           HoverHint { text: "Налаштування камери." }
-          }
-         }
-         GridLayout {
-          columns: 2
-          columnSpacing: 6
-          rowSpacing: 6
-          Layout.fillWidth: true
+          Text { text: cameraCell.modelData.name; color: theme.text; font.bold: true; font.pixelSize: 15; elide: Text.ElideRight; Layout.fillWidth: true; Layout.minimumWidth: 64; Layout.leftMargin: 2 }
+          // Connections as icons: green answers, framed is chosen, grey does not answer.
           Repeater {
            model: connectionsRuntime.types
            delegate: Button {
@@ -432,14 +450,13 @@ Item {
             required property var modelData
             readonly property var status: (connectionsRuntime.statuses[cameraCell.cameraId] || {})[modelData.key] || ({})
             readonly property bool chosen: cameraCell.selectedKind === modelData.key
+            readonly property bool answers: status.state === "available"
             objectName: "connection-" + modelData.key
             visible: cameraCell.connectionShown(modelData.key)
-            Layout.fillWidth: true
-            Layout.preferredWidth: 1
-            Layout.preferredHeight: theme.target
+            Layout.preferredWidth: 30; Layout.preferredHeight: 32
             enabled: status.state !== "unsupported"
+            Accessible.name: modelData.label
             onClicked: {
-             root.pickedId = cameraCell.cameraId
              if (modelData.key === "static" && status.state === "unconfigured") {
               // The station finds the pilot's white address and opens the port itself.
               connectionsRuntime.bindThisNetwork(cameraCell.cameraId)
@@ -447,24 +464,19 @@ Item {
              } else if (modelData.needsAddress && status.state === "unconfigured") cameraSettings.show(cameraCell.modelData, modelData.key)
              else connectionsRuntime.select(cameraCell.cameraId, modelData.key)
             }
+            ToolTip.visible: hovered; ToolTip.delay: 400
+            ToolTip.text: modelData.label + (status.label ? ": " + status.label : "") + (chosen ? " — вибрано для польоту" : (answers ? " — натисніть, щоб летіти через це з’єднання" : ""))
             background: Rectangle {
              radius: 8
-             color: chip.chosen ? theme.stateTint(chip.status.state === "available" ? "ready" : chip.status.state) : (chip.hovered ? theme.hover : theme.surface2)
-             border.color: chip.chosen ? theme.accent : theme.line
+             color: chip.answers ? theme.okTint : (chip.hovered ? theme.hover : "transparent")
+             border.color: chip.chosen ? theme.accent : (chip.answers ? theme.ok : theme.line)
              border.width: chip.chosen ? 2 : 1
             }
-            contentItem: RowLayout {
-             spacing: 7
-             Text {
-              text: chip.status.state === "available" ? "✓" : (chip.status.state === "unavailable" ? "✕" : (chip.status.state === "checking" ? "…" : "○"))
-              color: chip.status.state === "available" ? theme.ok : (chip.status.state === "unavailable" ? theme.bad : (chip.status.state === "checking" ? theme.warn : theme.unknown))
-              font.pixelSize: 13; font.bold: true
-             }
-             ColumnLayout {
-              spacing: 0
-              Layout.fillWidth: true
-              Text { text: chip.modelData.label; color: chip.enabled ? theme.text : theme.textFaint; font.pixelSize: 12; font.bold: chip.chosen; elide: Text.ElideRight; Layout.fillWidth: true }
-              Text { text: chip.status.label || ""; color: theme.textDim; font.pixelSize: 11; elide: Text.ElideRight; Layout.fillWidth: true }
+            contentItem: Item {
+             SidebarIcon {
+              anchors.centerIn: parent; width: 18; height: 18
+              kind: chip.modelData.key
+              color: chip.answers ? theme.ok : (chip.status.state === "unavailable" ? theme.bad : (chip.status.state === "checking" ? theme.warn : theme.textFaint))
              }
             }
            }
@@ -472,51 +484,43 @@ Item {
           Button {
            objectName: "connectionMore"
            visible: cameraCell.hiddenConnections > 0 || cameraCell.showAllConnections
-           Layout.fillWidth: true
-           Layout.preferredWidth: 1
-           Layout.preferredHeight: theme.target
+           Layout.preferredWidth: 22; Layout.preferredHeight: 32
            flat: true
-           text: cameraCell.showAllConnections ? "Сховати зайві" : "＋ Інші з’єднання"
-           font.pixelSize: 12
-           onClicked: cameraCell.showAllConnections = !cameraCell.showAllConnections
-           HoverHint { text: "Інші способи зв’язку: показати, щоб налаштувати або вибрати." }
-          }
-         }
-         Item { Layout.fillHeight: true }
-         RowLayout {
-          Layout.fillWidth: true
-          spacing: 8
-          Button {
-           objectName: "homePreflight"
-           text: "✓ Перевірка"
-           flat: true
-           font.pixelSize: 13
-           Layout.preferredHeight: theme.target
-           onClicked: root.openPreflightFor(modelData.id)
-          }
-          Item { Layout.fillWidth: true }
-          Button {
-           objectName: "cameraFly"
-           text: "▶  Летіти"
-           enabled: root.canEnterFpv(modelData.id) && root.connectionReady(cameraCell.cameraId)
+           text: cameraCell.showAllConnections ? "‹" : "＋"
            font.pixelSize: 14
-           font.bold: true
-           Layout.preferredWidth: 140
-           Layout.preferredHeight: theme.target
-           onClicked: root.connectDevice(modelData.id)
-           // Quiet on purpose: the one bright button of the screen is in the readiness block.
-           contentItem: Text { text: parent.text; font: parent.font; color: parent.enabled ? theme.accent : theme.textFaint; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-           background: Rectangle { radius: 8; color: parent.enabled && parent.hovered ? theme.hover : "transparent"; border.color: parent.enabled ? theme.accent : theme.line }
-           HoverHint { text: root.flyHint(cameraCell.cameraId) }
+           onClicked: cameraCell.showAllConnections = !cameraCell.showAllConnections
+           ToolTip.visible: hovered; ToolTip.delay: 400
+           ToolTip.text: cameraCell.showAllConnections ? "Сховати ненастроєні з’єднання" : "Інші способи зв’язку"
+          }
+          Button {
+           objectName: "cameraSettings"
+           flat: true
+           Layout.preferredWidth: 30; Layout.preferredHeight: 32
+           onClicked: cameraSettings.show(cameraCell.modelData, "")
+           Accessible.name: "Налаштування камери"
+           ToolTip.visible: hovered; ToolTip.delay: 400; ToolTip.text: "Налаштування камери"
+           contentItem: Item { SidebarIcon { anchors.centerIn: parent; width: 20; height: 20; kind: "gear"; color: theme.textDim } }
+          }
+          PrimaryButton {
+           objectName: "cameraFly"
+           big: false
+           text: "▶  Політ"
+           implicitWidth: 42
+           implicitHeight: 32
+           enabled: root.canEnterFpv(cameraCell.cameraId) && root.connectionReady(cameraCell.cameraId)
+           Accessible.name: "Політ"
+           // The flight screen opens with the preflight check on top: the link test needs live video.
+           onClicked: root.connectDevice(cameraCell.cameraId)
+           contentItem: Item { SidebarIcon { anchors.centerIn: parent; width: 18; height: 18; kind: "play"; color: parent.parent.enabled ? theme.onAccent : theme.textFaint } }
+           HoverHint { text: "Політ. " + root.flyHint(cameraCell.cameraId) }
           }
          }
         }
        }
       }
-     }
     }
 
-    // No cameras yet: what is needed. The primary action ("Знайти камеру") is in the readiness block.
+    // No cameras yet: what is needed; "+ Додати камеру" is above.
     Item {
      visible: devicesModel.homeItems.length === 0
      Layout.fillWidth: true
@@ -544,7 +548,7 @@ Item {
         Layout.fillWidth: true
         text: devicesModel.pendingCount
          ? "На головний екран камера потрапить після підтвердження прошивки та відео."
-         : "Увімкніть камеру в тій самій мережі, що й цей комп’ютер. Станція знайде її сама — натисніть «Знайти камеру»."
+         : "Увімкніть камеру в тій самій мережі, що й цей комп’ютер. Натисніть «＋ Додати камеру» — станція знайде її сама."
         color: theme.textDim; font.pixelSize: 15; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter
        }
       }
@@ -619,13 +623,6 @@ Item {
        Text { text: "›"; color: theme.textDim; font.pixelSize: 22 }
       }
      }
-    }
-    Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; Layout.topMargin: 6; Layout.bottomMargin: 6; color: theme.line }
-    RowLayout {
-     Layout.fillWidth: true; spacing: 8
-     Button { objectName: "menuMinimize"; text: "Згорнути вікно"; flat: true; Layout.fillWidth: true; Layout.preferredHeight: theme.target; onClicked: { root.menuOpen = false; root.minimizeRequested() } }
-     Button { objectName: "menuQuit"; text: "Вийти з програми"; Layout.fillWidth: true; Layout.preferredHeight: theme.target; onClicked: { root.menuOpen = false; root.quitRequested() }
-      background: Rectangle { radius: theme.radius; color: parent.hovered ? theme.badTint : theme.surface2; border.color: theme.bad } }
     }
    }
   }

@@ -104,13 +104,19 @@ def test_initial_statuses(runtime):
     assert not runtime.canFly("c1"), "nothing is selected yet"
 
 
-def test_refresh_probes_the_video_port_and_fly_needs_a_selection(runtime):
+def test_refresh_probes_the_video_port_and_chooses_the_answering_connection(runtime):
+    assert not runtime.canFly("c1")
     runtime.refresh()
     assert runtime.prober.calls == [("192.168.1.10", 8554)]
     assert runtime.statuses["c1"]["local"] == cp.status_entry("available", 4)
-    assert not runtime.canFly("c1")
-    assert runtime.select("c1", "local")
+    assert runtime.selected == {"c1": "local"}, "the first connection that answers is chosen by itself"
     assert runtime.canFly("c1")
+
+
+def test_a_connection_chosen_by_the_pilot_is_kept(runtime):
+    runtime.select("c1", "starlink")
+    runtime.refresh()
+    assert runtime.selected == {"c1": "starlink"}
 
 
 def test_unreachable_selection_cannot_fly(runtime):
@@ -281,7 +287,7 @@ def test_clearing_zerotier_unselects(zt_runtime):
     zt_runtime.setZeroTier("c1", "8056c2e21c000001", "89e92ceee5")
     zt_runtime.select("c1", "cloud")
     assert zt_runtime.setZeroTier("c1", "", "")
-    assert zt_runtime.selected == {}
+    assert zt_runtime.selected.get("c1") != "cloud"
     assert zt_runtime.statuses["c1"]["cloud"]["label"] == "вказати мережу"
 
 

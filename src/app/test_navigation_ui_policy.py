@@ -53,12 +53,12 @@ class NavigationUiPolicyTests(unittest.TestCase):
         self.assertIn('Component{id:backupPage;BackupPanel{}}', self.main)
 
     def test_saved_camera_rows_are_direct_fpv_entry(self):
-        self.assertIn('model: devicesModel.homeItems', self.home)
+        self.assertIn('devicesModel.homeItems.filter', self.home)
         self.assertIn('devicesModel.items.length', self.home)
         self.assertIn('item.onboardingState!=="ready"', self.main)
         self.assertIn('devicesModel.streams.length', self.home)
         self.assertIn('enabled === true', self.home)
-        self.assertIn('root.connectDevice(modelData.id)', self.home)
+        self.assertIn('root.connectDevice(cameraCell.cameraId)', self.home)
 
     def test_devices_activation_uses_unified_fpv_handoff(self):
         self.assertIn('signal activateDevice(string deviceId)', self.devices)
@@ -113,16 +113,30 @@ class NavigationUiPolicyTests(unittest.TestCase):
         self.assertIn('color: theme.surface', self.home)
         self.assertEqual(len(re.findall(r'action: "(flight|devices|flights|settings|service)"', self.home)), 5)
         self.assertEqual(len(re.findall(r'action: "[a-z]+", section', self.home)), 5, 'the menu has exactly five items')
-        self.assertEqual(self.home.count('objectName: "homePreflight"'), 1)
 
-    def test_home_has_one_primary_action_and_readiness_block(self):
-        self.assertEqual(self.home.count('PrimaryButton {'), 1, 'one "what to do now" button per screen')
-        self.assertIn('objectName: "homeReadiness"', self.home)
-        self.assertIn('Чи все готово?', self.home)
-        for label in ('"Камера"', '"Відео"', '"Зв’язок"', '"Польотник"', '"GPS"', '"Пульт"'):
-            self.assertIn(label, self.home)
-        self.assertIn('Почати політ', self.home)
-        self.assertIn('Знайти камеру', self.home)
+    def test_home_screen_has_compact_window_buttons(self):
+        header = self.home.split('НАЗЕМНА СТАНЦІЯ', 1)[1].split('МОЇ КАМЕРИ', 1)[0]
+        self.assertIn('objectName: "windowButtons"', header, 'on the home screen itself, not in the menu')
+        buttons = header.split('objectName: "windowButtons"', 1)[1]
+        for name in ('windowMinimize', 'windowMaximize', 'windowScreen', 'windowQuit'):
+            self.assertIn(name, buttons)
+        self.assertIn('show: root.screenCount > 1', buttons, 'the display button only with a second display')
+        self.assertIn('SidebarIcon {', buttons, 'pictures, not names')
+        self.assertIn('onQuitRequested:w.askQuit()', self.main, 'leaving asks first')
+        self.assertIn('function moveToNextScreen()', self.main)
+        self.assertIn('function toggleMaximized()', self.main)
+
+    def test_home_is_my_cameras_with_one_action_per_card(self):
+        self.assertEqual(self.home.count('PrimaryButton {'), 1, 'one "what to do now" button: Політ on each card')
+        self.assertNotIn('homeReadiness', self.home, 'the readiness block was removed by the owner')
+        self.assertNotIn('Чи все готово?', self.home)
+        self.assertNotIn('homePreflight', self.home, 'Політ opens the preflight check by itself')
+        self.assertIn('text: "▶  Політ"', self.home)
+        self.assertIn('Додати камеру', self.home)
+        self.assertIn('"Не в мережі ("', self.home)
+        self.assertIn('model: root.onlineCameras', self.home)
+        self.assertIn('model: root.showOffline ? root.offlineCameras : []', self.home)
+        self.assertIn('if(connected)preflightPopup.open()', self.main)
 
     def test_settings_is_one_section_with_vehicle_presets_and_appearance(self):
         self.assertIn('function openVehicleSettings(key){openStationSettings(key||"presets")}', self.main)
@@ -139,7 +153,7 @@ class NavigationUiPolicyTests(unittest.TestCase):
             self.assertIn(tab, self.main)
 
     def test_compact_home_keeps_delayed_help_on_primary_action(self):
-        self.assertIn('HoverHint { text: "Рекомендована дія для поточного стану." }', self.home)
+        self.assertIn('HoverHint { text: "Політ. " + root.flyHint(cameraCell.cameraId) }', self.home)
 
 
 if __name__ == '__main__':
