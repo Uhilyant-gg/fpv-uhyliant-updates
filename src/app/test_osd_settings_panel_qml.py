@@ -13,6 +13,9 @@ from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlComponent, QQmlEngine
 from backend import Station
 
+from PySide6.QtQuickControls2 import QQuickStyle
+
+QQuickStyle.setStyle("Basic")  # as the app does (main.py); the Windows style rejects custom buttons
 app = QGuiApplication(sys.argv)
 tmp = Path(tempfile.mkdtemp())
 station = Station(QSettings(str(tmp / "s.ini"), QSettings.IniFormat))
