@@ -544,15 +544,18 @@ ApplicationWindow {
    Component{id:videoRecordingPage;RecordingPanel{}}
   }}}
  }
+ // First setup of the station (account and network); shown once, until an account exists.
+ FirstRunWizard{id:firstRunWizard}
+ Timer{interval:400;running:account.needsSetup;onTriggered:if(account.needsSetup&&!firstRunWizard.opened)firstRunWizard.begin(false)}
  Popup{id:whatsNewPopup;objectName:"whatsNewPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(760,w.width-40);height:Math.min(760,w.height-48);background:Rectangle{color:theme.surface;border.color:theme.lineStrong;radius:14}contentItem:WhatsNewPanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:whatsNewPopup.close()}}
  Popup{id:accountPopup;objectName:"accountPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(1100,w.width-40);height:Math.min(800,w.height-48);background:Rectangle{color:theme.surface;border.color:theme.lineStrong;radius:14}onClosed:accountContent.active=false
   contentItem:Loader{id:accountContent;objectName:"accountContent";anchors.fill:parent;active:false;sourceComponent:Component{TabbedHub{
    anchors.fill:parent;anchors.margins:16
    title:"Акаунт"
-   tabs:[{key:"profile",label:"Профіль",detail:account.displayName},{key:"backup",label:"Резервна копія",detail:"Зберегти або відновити налаштування"}]
+   tabs:[{key:"profile",label:"Акаунти",detail:account.displayName+(account.accounts.length>1?" · всього "+account.accounts.length:"")},{key:"backup",label:"Резервна копія",detail:"Зберегти або відновити налаштування"}]
    pages:({profile:accountPage,backup:accountBackupPage})
    onCloseRequested:accountPopup.close()
-   Component{id:accountPage;AccountPanel{onCloseRequested:accountPopup.close()}}
+   Component{id:accountPage;AccountPanel{onCloseRequested:accountPopup.close();onAddRequested:{accountPopup.close();firstRunWizard.begin(true)}}}
    Component{id:accountBackupPage;BackupPanel{onCloseRequested:accountPopup.close()}}
   }}}
  }

@@ -1,15 +1,15 @@
+import app_paths
 import json
 import math
-import os
 import threading
 import time
 from collections import Counter, deque
 from datetime import datetime, timezone
-from pathlib import Path
-from PySide6.QtCore import QObject, Property, QSettings, QThread, Signal, Slot
+from PySide6.QtCore import QObject, Property, QThread, Signal, Slot
 from pymavlink import mavutil
 
-DATA = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "FPV-Uhyliant"
+from app_paths import ACCOUNT_DATA as DATA  # noqa: E402
+
 DEFAULT_ENDPOINT = "udpin:0.0.0.0:14550"
 HEARTBEAT_TIMEOUT = 3.0
 PRESETS = {"UDP Listen": "udpin:0.0.0.0:14550", "UDP Out": "udpout:127.0.0.1:14550", "TCP": "tcp:127.0.0.1:5760"}
@@ -367,7 +367,7 @@ class MavlinkRuntime(QObject):
 
     def __init__(self, auto_start=True):
         super().__init__()
-        settings = QSettings("FPV-Uhyliant", "FPV-Uhyliant")
+        settings = app_paths.settings()
         self._endpoint = str(settings.value("mavlink/endpoint", DEFAULT_ENDPOINT))
         self._baud = int(settings.value("mavlink/baud", 115200))
         self._enabled = str(settings.value("mavlink/enabled", "true")).lower() not in ("0", "false")
@@ -429,7 +429,7 @@ class MavlinkRuntime(QObject):
         self._enabled = bool(enabled)
         self._target_system = max(0, min(int(target_system), 255))
         self._target_component = max(0, min(int(target_component), 255))
-        settings = QSettings("FPV-Uhyliant", "FPV-Uhyliant")
+        settings = app_paths.settings()
         settings.setValue("mavlink/endpoint", self._endpoint)
         settings.setValue("mavlink/baud", self._baud)
         settings.setValue("mavlink/enabled", self._enabled)

@@ -1,3 +1,4 @@
+import app_paths
 from datetime import datetime
 import time
 from PySide6.QtCore import QObject, Property, QSettings, Signal, Slot
@@ -90,7 +91,7 @@ class TimelineRuntime(QObject):
 
     def __init__(self, settings=None, clock=time.time):
         super().__init__()
-        self._settings = settings or QSettings("FPV-Uhyliant", "FPV-Uhyliant")
+        self._settings = settings or app_paths.settings()
         self._clock = clock
         self._last_states = {}
         self._persistence_error = ""

@@ -1,10 +1,10 @@
-import json, os, sqlite3, time, uuid
+import json, sqlite3, time, uuid
 from contextlib import closing, contextmanager
-from pathlib import Path
 from PySide6.QtCore import QObject, Property, Signal, Slot
 from device_center import device_center_fields
 
-DATA = Path(os.environ.get('LOCALAPPDATA', Path.home())) / 'FPV-Uhyliant'
+from app_paths import ACCOUNT_DATA as DATA  # noqa: E402
+
 DB = DATA / 'station.db'
 
 

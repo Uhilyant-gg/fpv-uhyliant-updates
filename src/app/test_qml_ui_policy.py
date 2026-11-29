@@ -34,6 +34,7 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "FlightMap.qml",
                 "SidebarIcon.qml",
                 "FirmwareCenter.qml",
+                "FirstRunWizard.qml",
                 "HardwareE2EPanel.qml",
                 "HardwarePanel.qml",
                 "LinkGraph.qml",

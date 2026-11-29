@@ -8,6 +8,8 @@ os.environ.setdefault('QT_FFMPEG_PROTOCOL_WHITELIST', 'file,crypto,data,rtsp,rtp
 from version import VERSION, WINDOW_TITLE
 
 DATA = Path(os.environ.get('LOCALAPPDATA', Path.home())) / 'FPV-Uhyliant'
+# Files of the active account; the station's own files (DATA) stay where they were.
+from app_paths import ACCOUNT_DATA  # noqa: E402
 
 
 def write_json_atomic(path, payload):
@@ -195,12 +197,14 @@ def main():
     s = Station()
     from osd_presets import OsdPresetsRuntime
 
-    osd_presets = OsdPresetsRuntime(s, DATA / 'osd-presets.json')
+    osd_presets = OsdPresetsRuntime(s, ACCOUNT_DATA / 'osd-presets.json')
     d = Devices()
     from account import AccountRuntime
     from changelog import Changelog
 
-    account = AccountRuntime(DATA / 'account.json', d)
+    account = AccountRuntime(
+        None, d, legacy_path=ACCOUNT_DATA / 'account.json', wizard=not x.first_run_acceptance_smoke
+    )
     changelog = Changelog()
     harness.mark('restore', detail={'savedDevices': d.count})
     home = HomeDashboard(d)
@@ -215,17 +219,17 @@ def main():
     presets = CameraPresets(d)
     presetexec = CameraPresetExecutor(presets)
     links = LinkDiagnostics()
-    automatic = AutomaticBackup(DATA / 'automatic-backups', WindowsCredentialSecretStore(), d, s)
-    preset_store = PresetStore(DATA / 'presets.json')
+    automatic = AutomaticBackup(ACCOUNT_DATA / 'automatic-backups', WindowsCredentialSecretStore(), d, s)
+    preset_store = PresetStore(ACCOUNT_DATA / 'presets.json')
     backup = StationBackup(d, automatic, station=s, presets=preset_store)
-    pairing = PairingRegistry(metadata_store=JsonMetadataStore(DATA / 'pairing-trust.json'))
+    pairing = PairingRegistry(metadata_store=JsonMetadataStore(ACCOUNT_DATA / 'pairing-trust.json'))
     telemetry = TelemetryRouter([MavlinkProvider(m), MspProvider(msp), CrsfProvider(crsf)])
     vehicle = VehicleRuntime(telemetry, v)
     u = Updater(x.install_root, s.canInstallUpdate, network=not x.first_run_acceptance_smoke)
     diag_events = DiagnosticEvents()
     timeline = TimelineRuntime()
     fwsession = FirmwareUpdateSession(fwexec, d, events=diag_events)
-    diag = DiagnosticsRuntime(VERSION, d, links, telemetry, u, diag_events, DATA, video)
+    diag = DiagnosticsRuntime(VERSION, d, links, telemetry, u, diag_events, ACCOUNT_DATA, video)
     hardware_e2e = HardwareE2ERuntime(d, diag, credentials, fw, fwsession)
     app._runtime_refs = (
         e,
@@ -266,11 +270,11 @@ def main():
     display_runtime = DisplayRuntime(app)
     controller_source = default_controller_source()
     controller = ControllerRuntime(
-        ControllerOnboarding(controller_source, JsonControllerProfileStore(DATA / 'controller-profiles.json'))
+        ControllerOnboarding(controller_source, JsonControllerProfileStore(ACCOUNT_DATA / 'controller-profiles.json'))
     )
     from controller_actions import ControllerActions
 
-    controller_actions = ControllerActions(controller_source, DATA / 'controller-actions.json')
+    controller_actions = ControllerActions(controller_source, ACCOUNT_DATA / 'controller-actions.json')
     app._runtime_refs = app._runtime_refs + (display_runtime, controller, controller_actions)
     home.setController(controller)
     flight_alerts = FlightAlertsRuntime(telemetry, s)
@@ -286,23 +290,23 @@ def main():
             address,
             port,
             session + list(camera_setup.DEFAULT_CREDENTIALS),
-            lambda h, u, p: camera_setup.CameraShell(h, u, p, DATA / 'camera_known_hosts'),
+            lambda h, u, p: camera_setup.CameraShell(h, u, p, ACCOUNT_DATA / 'camera_known_hosts'),
         )
 
     inspector = camera_inspect.InspectorPool(
         lambda: [(credentials.username or 'root', credentials.secret())] + list(camera_setup.DEFAULT_CREDENTIALS),
-        lambda h, u, p: camera_setup.CameraShell(h, u, p, DATA / 'camera_known_hosts'),
+        lambda h, u, p: camera_setup.CameraShell(h, u, p, ACCOUNT_DATA / 'camera_known_hosts'),
     )
 
     connections = ConnectionsRuntime(
         d,
-        ConnectionStore(DATA / 'connections.json'),
+        ConnectionStore(ACCOUNT_DATA / 'connections.json'),
         camera_setup=configure_camera,
         camera_inspect=inspector.inspect,
         camera_inspect_close=inspector.close_all,
         zerotier=ZeroTierLocal(),
         listen=not x.first_run_acceptance_smoke,
-        sdp_folder=DATA / 'push-video',
+        sdp_folder=ACCOUNT_DATA / 'push-video',
         relay=RtpRelay,
     )
     from starlink_runtime import StarlinkRuntime
@@ -310,7 +314,7 @@ def main():
     def dish_shell(host):
         logins = [(u, p) for u, p in [(credentials.username or 'root', credentials.secret())] if p]
         username, password = (logins + list(camera_setup.DEFAULT_CREDENTIALS))[0]
-        return camera_setup.CameraShell(host, username, password, DATA / 'camera_known_hosts')
+        return camera_setup.CameraShell(host, username, password, ACCOUNT_DATA / 'camera_known_hosts')
 
     starlink_dish = StarlinkRuntime(d, connections, dish_shell)
     from camera_audio import AudioRuntime
@@ -321,7 +325,7 @@ def main():
 
     camera_features = CameraFeaturesRuntime(d, connections, dish_shell, may_restart_video=not_armed)
     camera_audio = AudioRuntime(
-        d, connections, camera_features, logins=lambda: camera_logins(), store_path=DATA / 'camera-audio.json'
+        d, connections, camera_features, logins=lambda: camera_logins(), store_path=ACCOUNT_DATA / 'camera-audio.json'
     )
     if not x.first_run_acceptance_smoke:
         camera_features.start()
@@ -332,7 +336,7 @@ def main():
         d,
         connections,
         dish_shell,
-        DATA / 'fc-link.json',
+        ACCOUNT_DATA / 'fc-link.json',
         mavlink=m,
         msp=msp,
         crsf=crsf,
@@ -342,7 +346,9 @@ def main():
     link_doctor._fc_link = fc_link
     from extra_windows import ExtraWindowsRuntime
 
-    extra_windows = ExtraWindowsRuntime(d, streams, DATA / 'extra-windows.json', host_resolver=connections.host_for)
+    extra_windows = ExtraWindowsRuntime(
+        d, streams, ACCOUNT_DATA / 'extra-windows.json', host_resolver=connections.host_for
+    )
     camera_logins = lambda: (
         [(credentials.username or 'root', credentials.secret())]
         + list(  # noqa: E731
@@ -350,13 +356,13 @@ def main():
         )
     )
     video_preset_runtime = video_presets.VideoPresetsRuntime(
-        video_presets.VideoPresetStore(DATA / 'video-presets.json'),
+        video_presets.VideoPresetStore(ACCOUNT_DATA / 'video-presets.json'),
         d,
         connections,
         lambda host, lines: video_presets.run_on_camera(
             host,
             camera_logins(),
-            lambda h, u, p: camera_setup.CameraShell(h, u, p, DATA / 'camera_known_hosts'),
+            lambda h, u, p: camera_setup.CameraShell(h, u, p, ACCOUNT_DATA / 'camera_known_hosts'),
             lines,
         ),
     )
@@ -439,7 +445,7 @@ def main():
     black_box = BlackBoxRuntime(flight_sample, flight_header)
     from map_marks import MapMarksRuntime
 
-    map_marks = MapMarksRuntime(DATA / 'map-marks.json')
+    map_marks = MapMarksRuntime(ACCOUNT_DATA / 'map-marks.json')
     from wind import WindRuntime
 
     wind_runtime = WindRuntime(telemetry, fallback=lambda: starlink_dish.position)
@@ -572,6 +578,19 @@ def main():
         shutdown()
         raise RuntimeError('QML root object failed to load')
     app.aboutToQuit.connect(shutdown)
+
+    def restart_for_account():
+        # Each account has its own data, opened at start: start again with the chosen one.
+        from PySide6.QtCore import QProcess
+
+        args = list(sys.argv[1:]) if getattr(sys, 'frozen', False) else list(sys.argv)
+        if '--startup-token' in args:
+            i = args.index('--startup-token')
+            del args[i : i + 2]
+        QProcess.startDetached(sys.executable, args)
+        app.quit()
+
+    account.restartRequested.connect(restart_for_account)
     root = e.rootObjects()[0]
 
     def start_discovery():

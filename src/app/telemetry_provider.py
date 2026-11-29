@@ -1,6 +1,7 @@
 """Normalized read-only telemetry provider boundary and provider selection."""
 
-from PySide6.QtCore import QObject, Property, QSettings, Signal, Slot
+import app_paths
+from PySide6.QtCore import QObject, Property, Signal, Slot
 
 NORMALIZED_FIELDS = (
     "connected",
@@ -97,7 +98,7 @@ class TelemetryRouter(QObject):
     def __init__(self, providers, active="MAVLink", settings=None):
         super().__init__()
         self._providers = {p.name: p for p in providers}
-        self._settings = settings or QSettings("FPV-Uhyliant", "FPV-Uhyliant")
+        self._settings = settings or app_paths.settings()
         saved = str(self._settings.value(self.SETTINGS_KEY, active) or active)
         self._active = (
             saved
