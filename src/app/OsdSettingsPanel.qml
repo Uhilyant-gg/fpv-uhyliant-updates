@@ -278,7 +278,7 @@ Item {
         enabledElements: station.osdEnabledElements
         corner: station.osdPosition
         telemetry: ({connected:true, provider:"MAVLink", armed:false, flightMode:"STABILIZE", batteryVoltage:15.8, batteryRemaining:82, gpsFix:3, satellites:12, altitude:124, groundSpeed:12.4, heading:348, roll:7, pitch:-3, yaw:348, homeDistance:86})
-        video: ({streamId:"simulation", state:"playing"})
+        video: ({streamId:"preview", state:"playing"})
         opacityValue: station.osdOpacity
         scaleFactor: station.osdScale
         onPositionChanged: function(name, x, y) { station.setOSDElementPosition(name, x, y) }

@@ -133,10 +133,6 @@ assert child(bar, 'flightMenuToggle').property('text') == '☰ Меню'
 bar.setProperty('width', 1000)
 app.processEvents()
 assert child(bar, 'flightMenuToggle').property('text') == '☰', 'narrow screen: icons only'
-bar.setProperty('simulation', True)
-app.processEvents()
-assert link.property('value') == 'симуляція' and child(bar, 'flightBarFc').property('value') == 'Польотник: штучні дані'
-assert not child(bar, 'dvrToggle').property('visible')
 
 hw = load('HardwarePanel.qml', video={'streamId': 's1', 'state': 'playing', 'width': 1280, 'height': 720},
           telemetry={'connected': True, 'batteryVoltage': 16.4, 'satellites': 12})

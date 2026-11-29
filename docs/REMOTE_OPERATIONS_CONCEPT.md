@@ -193,3 +193,10 @@ flight controller has no GPS, the map shows the drone from it (a ring instead of
 
 ## Out of scope
 - Payload-drop / impact-point calculators are not built by this project.
+
+## Simulation mode removed (owner decision, 2026-11-29)
+
+The station has no simulation mode. The drawn world with invented telemetry is gone from the home
+screen, the menu, preflight and the flight screen. The OSD layout is arranged in Settings → OSD with
+its own layout-only preview, and the flight menu always offers "Налаштувати розташування OSD"
+(locked while the drone is armed). A fuller simulation of devices was proposed and declined.

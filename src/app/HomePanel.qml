@@ -15,7 +15,6 @@ Item {
  signal openTimeline()
  signal openOsdSettings()
  signal openBackup()
- signal openSimulation()
  signal openController()
  signal openPresets()
  signal openRecording()
@@ -33,7 +32,7 @@ Item {
  Theme { id: theme }
  property bool menuOpen: false
  readonly property var menuItems: [
-  {label: "Політ", detail: "Передпольотна перевірка, симуляція", glyph: "▶", action: "flight", section: "main"},
+  {label: "Політ", detail: "Передпольотна перевірка й політ", glyph: "▶", action: "flight", section: "main"},
   {label: "Пристрої", detail: "Камери, польотники й пульти", glyph: "◉", action: "devices", section: "main"},
   {label: "Журнал польотів", detail: "Усі польоти за днями", glyph: "▤", action: "flights", section: "main"},
   {label: "Налаштування", detail: "Пресети, OSD, пульт, запис, резервна копія, вигляд", glyph: "⚙", action: "settings", section: "main"},
@@ -160,9 +159,8 @@ Item {
  function activateMenuItem(action) {
   menuOpen = false
   if (action === "devices") openDevices()
-  else if (action === "flight") { if (root.focusId !== "") openPreflightFor(root.focusId); else openSimulation() }
+  else if (action === "flight") { if (root.focusId !== "") openPreflightFor(root.focusId); else openDevices() }
   else if (action === "preflight") openPreflight()
-  else if (action === "simulation") openSimulation()
   else if (action === "timeline") openTimeline()
   else if (action === "firmware") openFirmware()
   else if (action === "diagnostics") openDiagnostics()
@@ -312,7 +310,6 @@ Item {
      Item { Layout.fillWidth: true }
      Button { objectName: "homeArchive"; visible: devicesModel.archivedItems.length > 0; flat: true; text: "Архів (" + devicesModel.archivedItems.length + ")"; font.pixelSize: 14; Layout.preferredHeight: theme.target; onClicked: archiveDialog.open() }
      Button { objectName: "homeAddCamera"; visible: devicesModel.homeItems.length > 0; flat: true; text: "＋ Камери"; font.pixelSize: 14; Layout.preferredHeight: theme.target; onClicked: root.openDevices() }
-     Button { objectName: "homeSimulation"; visible: devicesModel.homeItems.length > 0; flat: true; text: "Симуляція"; font.pixelSize: 14; Layout.preferredHeight: theme.target; onClicked: root.openSimulation() }
     }
 
     Item {
@@ -512,18 +509,8 @@ Item {
         Layout.fillWidth: true
         text: devicesModel.pendingCount
          ? "На головний екран камера потрапить після підтвердження прошивки та відео."
-         : "Увімкніть камеру в тій самій мережі, що й цей комп’ютер. Станція знайде її сама — натисніть «Знайти камеру». Без обладнання можна спробувати симуляцію."
+         : "Увімкніть камеру в тій самій мережі, що й цей комп’ютер. Станція знайде її сама — натисніть «Знайти камеру»."
         color: theme.textDim; font.pixelSize: 15; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter
-       }
-       Button {
-        objectName: "emptyOpenSimulation"
-        Layout.alignment: Qt.AlignHCenter
-        Layout.topMargin: 6
-        text: "Спробувати симуляцію"
-        flat: true
-        font.pixelSize: 15
-        Layout.preferredHeight: theme.target
-        onClicked: root.openSimulation()
        }
       }
      }
