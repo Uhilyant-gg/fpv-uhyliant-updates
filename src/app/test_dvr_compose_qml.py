@@ -46,7 +46,7 @@ while len(Pipe.frames) < 3 and time.monotonic() < deadline:
     app.processEvents(); time.sleep(0.02)
 assert len(Pipe.frames) >= 3, Pipe.frames
 assert Pipe.frames[0].width() == 320, Pipe.frames[0]
-print('ok')
+print('ok', flush=True)
 import os; os._exit(0)
 """
 
