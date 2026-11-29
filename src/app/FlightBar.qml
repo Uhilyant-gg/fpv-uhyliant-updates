@@ -65,9 +65,11 @@ Rectangle {
   if (linkWarning || video.state !== "playing") return "attention"
   return "ready"
  }
+ // A drone without a flight-controller link is not a fault until its data has been seen in this flight.
+ readonly property bool fcSeen: typeof flightAlerts !== "undefined" && flightAlerts !== null && flightAlerts.telemetrySeen === true
  function fcLevel() {
   if (simulation) return "attention"
-  return telemetry.connected === true ? "ready" : "problem"
+  return telemetry.connected === true ? "ready" : (fcSeen ? "problem" : "unknown")
  }
  // What is missing, said in words (nothing when everything works).
  function sentence() {
@@ -75,19 +77,19 @@ Rectangle {
   var videoOk = !linkLost && video.state === "playing"
   var fcOk = telemetry.connected === true
   if (!videoOk && fcOk) return "Відео немає, дані польотника є · чекаю відео"
-  if (!videoOk && !fcOk) return "Немає ні відео, ні даних польотника · відновлюю зв’язок"
-  if (videoOk && !fcOk) return "Відео є, даних польотника немає"
+  if (!videoOk && !fcOk) return fcSeen ? "Немає ні відео, ні даних польотника · відновлюю зв’язок" : "Відео немає · відновлюю зв’язок"
+  if (videoOk && !fcOk && fcSeen) return "Відео є, даних польотника немає"
   return ""
  }
  readonly property real bitrateKbps: typeof linkDoctor !== "undefined" && linkDoctor && linkDoctor.details ? Number(linkDoctor.details.kbps || 0) : 0
  readonly property bool dishShown: !simulation && linkKind === "starlink" && typeof starlinkDish !== "undefined" && starlinkDish !== null
  function fcColor() {
   if (simulation) return amber
-  return telemetry.connected === true ? green : red
+  return telemetry.connected === true ? green : (fcSeen ? red : theme.unknown)
  }
  function fcValue() {
   if (simulation) return "штучні дані"
-  if (telemetry.connected !== true) return "немає даних"
+  if (telemetry.connected !== true) return root.fcSeen ? "немає даних" : "не підключено"
   if (fresh("batteryVoltage")) return "АКБ " + Number(telemetry.batteryVoltage).toFixed(1).replace(".", ",") + " В"
   return "дані є"
  }

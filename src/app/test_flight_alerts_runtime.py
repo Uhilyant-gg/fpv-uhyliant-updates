@@ -101,6 +101,17 @@ class FlightAlertsRuntimeTests(unittest.TestCase):
         runtime.resetSession()
         self.assertFalse(runtime.active, "a new flight starts clean")
 
+    def test_telemetry_seen_tells_the_screens_when_missing_data_is_a_fault(self):
+        telemetry = Telemetry()
+        runtime = FlightAlertsRuntime(telemetry, Station(Settings()))
+        self.assertFalse(runtime.telemetrySeen)
+        telemetry.set(connected=True)
+        self.assertTrue(runtime.telemetrySeen)
+        telemetry.set(connected=False)
+        self.assertTrue(runtime.telemetrySeen, "lost after it was there: still a fault")
+        runtime.resetSession()
+        self.assertFalse(runtime.telemetrySeen)
+
 
 if __name__ == "__main__":
     unittest.main()

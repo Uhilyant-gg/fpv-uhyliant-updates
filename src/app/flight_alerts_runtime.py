@@ -24,8 +24,9 @@ class FlightAlertsRuntime(QObject):
 
     def refresh(self):
         telemetry = self._telemetry.telemetry or {}
-        if telemetry.get("connected") is True:
+        if telemetry.get("connected") is True and not self._seen_connected:
             self._seen_connected = True
+            self.changed.emit()
         alerts = evaluate_alerts(telemetry, self._station.alertThresholds)
         if not self._seen_connected:
             alerts = [a for a in alerts if a["code"] != "telemetry-lost"]
@@ -37,11 +38,17 @@ class FlightAlertsRuntime(QObject):
     def resetSession(self):
         """A new flight: telemetry has to show up again before its loss is an alert."""
         self._seen_connected = False
+        self.changed.emit()
         self.refresh()
 
     @Property("QVariantList", notify=changed)
     def alerts(self):
         return [dict(alert) for alert in self._alerts]
+
+    @Property(bool, notify=changed)
+    def telemetrySeen(self):
+        """Flight-controller data has come in this flight (before that, none is not a problem)."""
+        return self._seen_connected
 
     @Property(bool, notify=changed)
     def active(self):
