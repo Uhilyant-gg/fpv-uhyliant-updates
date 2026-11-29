@@ -210,7 +210,11 @@ def main():
     from group_runtime import GroupRuntime
 
     group = GroupRuntime(
-        account, zerotier_local_service, ACCOUNT_DATA / 'group-server.json', serve=not x.first_run_acceptance_smoke
+        account,
+        zerotier_local_service,
+        ACCOUNT_DATA / 'group-server.json',
+        serve=not x.first_run_acceptance_smoke,
+        vault=WindowsCredentialSecretStore(),
     )
     harness.mark('restore', detail={'savedDevices': d.count})
     home = HomeDashboard(d)

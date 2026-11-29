@@ -13,6 +13,7 @@ The owner approves or declines; an approved station is authorised in the main ne
 
 from __future__ import annotations
 
+import hashlib
 import hmac
 import ipaddress
 import json
@@ -91,10 +92,65 @@ def clean(value, limit=60):
     return ' '.join(str(value or '').split())[:limit]
 
 
-class GroupServerState:
-    """The server's networks, code, members and requests, kept in one JSON file."""
+class SealedKeys:
+    """The invitation secret and the pilots' password hashes, never in a plain file.
 
-    def __init__(self, path, controller, clock=time.time):
+    They are encrypted (AES-GCM) into <state>.keys with a random key that lives in the Windows
+    Credential Manager of this user (vault). Without a vault they stay in memory only.
+    """
+
+    def __init__(self, path, vault):
+        self.path = Path(path)
+        self.vault = vault
+        self.name = 'group/' + hashlib.sha256(str(self.path.resolve()).encode('utf-8')).hexdigest()[:24]
+
+    @property
+    def persistent(self):
+        return bool(self.vault is not None and getattr(self.vault, 'available', True))
+
+    def _key(self, create):
+        try:
+            key = self.vault.get(self.name)
+        except Exception:
+            key = None
+        if not key and create:
+            key = os.urandom(32)
+            self.vault.put(self.name, key)
+        return key
+
+    def load(self):
+        if not self.persistent:
+            return {}
+        try:
+            sealed = self.path.read_bytes()
+            key = self._key(False)
+            if not key or len(sealed) < 13:
+                return {}
+            from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+            return json.loads(AESGCM(bytes(key)).decrypt(sealed[:12], sealed[12:], None).decode('utf-8'))
+        except Exception:
+            return {}
+
+    def save(self, keys):
+        if not self.persistent:
+            return False
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+        key = self._key(True)
+        nonce = os.urandom(12)
+        sealed = nonce + AESGCM(bytes(key)).encrypt(nonce, json.dumps(keys).encode('utf-8'), None)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_name(self.path.name + '.tmp')
+        tmp.write_bytes(sealed)
+        os.replace(tmp, self.path)
+        return True
+
+
+class GroupServerState:
+    """The server's networks, members, requests and cameras (JSON); its secrets sealed apart."""
+
+    def __init__(self, path, controller, clock=time.time, vault=None):
         self.path = Path(path)
         self.zt = controller
         self.clock = clock
@@ -105,6 +161,11 @@ class GroupServerState:
             self.data = {}
         self.data.setdefault('members', {})
         self.data.setdefault('requests', {})
+        self.sealed = SealedKeys(self.path.with_name(self.path.name + '.keys'), vault)
+        self.keys = self.sealed.load()
+        self.keys.setdefault('secret', '')
+        self.keys.setdefault('pilots', {})
+        self.keys.setdefault('requests', {})
 
     # --- storage --------------------------------------------------------------
     def save(self):
@@ -113,6 +174,14 @@ class GroupServerState:
             tmp = self.path.with_name(self.path.name + '.tmp')
             tmp.write_text(json.dumps(self.data, ensure_ascii=False, indent=1), encoding='utf-8')
             os.replace(tmp, self.path)
+            self.sealed.save(self.keys)
+
+    def password_of(self, email):
+        salt, digest = (self.keys['pilots'].get(email) or ['', ''])[:2]
+        return salt, digest
+
+    def set_password(self, email, salt, digest):
+        self.keys['pilots'][email] = [salt, digest]
 
     @property
     def ready(self):
@@ -123,9 +192,9 @@ class GroupServerState:
         return self.data.get('nodeId', '')
 
     def invite(self):
-        if not self.ready:
+        if not self.ready or not self.keys['secret']:
             return ''
-        return invite_code.make(self.data['lobbyNetwork'], self.data['secret'])
+        return invite_code.make(self.data['lobbyNetwork'], self.keys['secret'])
 
     # --- creation ---------------------------------------------------------------
     def create(self, name, owner, password='', imported=None):
@@ -151,12 +220,12 @@ class GroupServerState:
                     self.zt.call('POST', f'/network/{network}', {})
             except (OSError, ValueError, AttributeError):
                 return 'ZeroTier не дав створити мережу. Оновіть ZeroTier до останньої версії.'
+            self.keys['secret'] = invite_code.new_secret()
             self.data.update(
                 name=clean(name) or 'FPV Uhyliant',
                 nodeId=node,
                 mainNetwork=main_id,
                 lobbyNetwork=lobby_id,
-                secret=invite_code.new_secret(),
                 created=int(self.clock()),
             )
             email = norm_email(owner.get('email'))
@@ -164,6 +233,9 @@ class GroupServerState:
                 for key in ('pilots', 'members', 'cameras', 'groupSettings'):
                     if isinstance(imported.get(key), dict):
                         self.data[key] = imported[key]
+                for mail, pair in (imported.get('passwords') or {}).items():
+                    if isinstance(pair, list) and len(pair) == 2:
+                        self.set_password(norm_email(mail), str(pair[0]), str(pair[1]))
                 self.data['name'] = clean(imported.get('name')) or self.data['name']
                 for member in list(self.data['members'].values()):
                     member['role'] = 'pilot'
@@ -179,20 +251,16 @@ class GroupServerState:
                         continue
             pilots = self.data.setdefault('pilots', {})
             if email and email not in pilots:
-                salt, digest = hash_password(password) if password else ('', '')
-                pilots[email] = {
-                    'callsign': clean(owner.get('callsign'), 40),
-                    'email': email,
-                    'salt': salt,
-                    'hash': digest,
-                }
+                pilots[email] = {'callsign': clean(owner.get('callsign'), 40), 'email': email}
+                if password:
+                    self.set_password(email, *hash_password(password))
             self.data['members'][node] = dict(owner, email=email, nodeId=node, role='owner', since=int(self.clock()))
             self.save()
             return ''
 
     def new_code(self):
         with self.lock:
-            self.data['secret'] = invite_code.new_secret()
+            self.keys['secret'] = invite_code.new_secret()
             self.save()
 
     # --- the lobby ----------------------------------------------------------------
@@ -222,7 +290,7 @@ class GroupServerState:
         with self.lock:
             if not self.ready:
                 return 503, {'error': 'not-ready'}
-            if not hmac.compare_digest(str(body.get('secret', '')), self.data['secret']):
+            if not self.keys['secret'] or not hmac.compare_digest(str(body.get('secret', '')), self.keys['secret']):
                 return 403, {'error': 'code'}
             if node in self.data['members']:
                 return 200, {'requestId': '', 'status': 'approved', 'mainNetwork': self.data['mainNetwork']}
@@ -237,7 +305,7 @@ class GroupServerState:
             pilot = self.data.setdefault('pilots', {}).get(email)
             if pilot is not None:
                 # A pilot of the group signs in on another PC: no approval needed, the password is enough.
-                if not check_password(password, pilot.get('salt'), pilot.get('hash')):
+                if not check_password(password, *self.password_of(email)):
                     return 403, {'error': 'password'}
                 if not self._admit(node, pilot, clean(body.get('stationName'), 40)):
                     return 503, {'error': 'zerotier'}
@@ -261,9 +329,8 @@ class GroupServerState:
                 'stationName': clean(body.get('stationName'), 40),
                 'status': 'pending',
                 'at': int(self.clock()),
-                'salt': salt,
-                'hash': digest,
             }
+            self.keys['requests'][rid] = [salt, digest]
             self.save()
             return 200, {'requestId': rid, 'status': 'pending'}
 
@@ -305,19 +372,15 @@ class GroupServerState:
                 return False
             if approve:
                 pilots = self.data.setdefault('pilots', {})
-                pilot = pilots.get(req['email']) or {
-                    'callsign': req['callsign'],
-                    'email': req['email'],
-                    'salt': req.get('salt', ''),
-                    'hash': req.get('hash', ''),
-                }
+                pilot = pilots.get(req['email']) or {'callsign': req['callsign'], 'email': req['email']}
                 if not self._admit(req['nodeId'], pilot, req['stationName']):
                     return False
                 if req['email']:
+                    if req['email'] not in pilots:
+                        self.set_password(req['email'], *(self.keys['requests'].get(rid) or ['', '']))
                     pilots[req['email']] = pilot
             req['status'] = 'approved' if approve else 'declined'
-            req.pop('salt', None)
-            req.pop('hash', None)
+            self.keys['requests'].pop(rid, None)
             self.save()
             return True
 
@@ -350,7 +413,7 @@ class GroupServerState:
             if pilot is None:
                 return ''
             temporary = '-'.join(_secrets.token_hex(2) for _ in range(3))
-            pilot['salt'], pilot['hash'] = hash_password(temporary)
+            self.set_password(pilot['email'], *hash_password(temporary))
             self.save()
             return temporary
 
@@ -359,11 +422,12 @@ class GroupServerState:
             pilot = self.pilot_of(node)
             if pilot is None:
                 return 403, {'error': 'member'}
-            if pilot.get('hash') and not check_password(old, pilot.get('salt'), pilot.get('hash')):
+            salt, digest = self.password_of(pilot['email'])
+            if digest and not check_password(old, salt, digest):
                 return 403, {'error': 'password'}
             if len(str(new or '')) < MIN_PASSWORD:
                 return 400, {'error': 'password-short'}
-            pilot['salt'], pilot['hash'] = hash_password(new)
+            self.set_password(pilot['email'], *hash_password(new))
             self.save()
             return 200, {'ok': True}
 
@@ -377,6 +441,7 @@ class GroupServerState:
             for node in nodes:
                 self.remove(node)
             self.data.setdefault('pilots', {}).pop(email, None)
+            self.keys['pilots'].pop(email, None)
             self.save()
             return True
 
@@ -447,6 +512,7 @@ class GroupServerState:
                 'cameras': self.data.get('cameras', {}),
                 'groupSettings': self.data.get('groupSettings', {}),
                 'cameraNodes': camera_nodes,
+                'passwords': dict(self.keys['pilots']),
             }
 
     def transfer_done(self, node, body):

@@ -17,7 +17,7 @@ def test_owner_account_creates_its_server_and_shows_requests(tmp_path):
     group.setUp(account.lastCreatedId, 'sokil-pass')
     assert group.status == 'ready' and group.serverName == 'Група Схід'
     assert group.inviteCode.count('-') == 3
-    lobby_secret = group._state.data['secret']
+    lobby_secret = group._state.keys['secret']
     code, body = group._state.request(
         '1122334455', {'secret': lobby_secret, 'callsign': 'Орел', 'email': 'o@x.com', 'password': 'orel-pass-1'}
     )

@@ -48,8 +48,11 @@ class GroupRuntime(QObject):
     _cameraJoined = Signal(str, object)
     _moved = Signal(str)
 
-    def __init__(self, account, local, state_path=None, serve=True, run_async=True, interval_ms=3000, parent=None):
+    def __init__(
+        self, account, local, state_path=None, serve=True, run_async=True, interval_ms=3000, vault=None, parent=None
+    ):
         super().__init__(parent)
+        self._vault = vault
         self._account = account
         self._local = local
         self._serve = serve
@@ -57,7 +60,7 @@ class GroupRuntime(QObject):
         self._server = None
         self._join = None
         self._state_path = state_path
-        self._state = GroupServerState(self._path_for(account.activeId), local)
+        self._state = GroupServerState(self._path_for(account.activeId), local, vault=vault)
         self._status = ''
         self._message = ''
         self._devices = None
@@ -151,10 +154,12 @@ class GroupRuntime(QObject):
         state = (
             self._state
             if account_id == self._account.activeId
-            else GroupServerState(self._path_for(account_id), self._local)
+            else GroupServerState(self._path_for(account_id), self._local, vault=self._vault)
         )
         owner = {'callsign': entry.get('callsign', ''), 'email': entry.get('email', '')}
         name = (entry.get('server') or {}).get('name', '')
+
+        self._made = state
 
         def work():
             self._created.emit(account_id, state.create(name, owner, password, imported))
@@ -168,7 +173,8 @@ class GroupRuntime(QObject):
         else:
             self._status, self._message = 'ready', STATE_TEXT['ready']
             if account_id == self._account.activeId:
-                self._state = GroupServerState(self._path_for(account_id), self._local)
+                # The same state object: its secrets are in memory even where no vault keeps them.
+                self._state = self._made
                 self._start_server()
         self.changed.emit()
 
@@ -444,7 +450,7 @@ class GroupRuntime(QObject):
                 code, imported = http_json('GET', self._server_url('/v1/transfer/state'))
                 if code != 200:
                     raise OSError('transfer')
-                state = GroupServerState(self._path_for(account_id), self._local)
+                state = GroupServerState(self._path_for(account_id), self._local, vault=self._vault)
                 error = state.create(
                     imported.get('name', ''),
                     {'callsign': entry.get('callsign', ''), 'email': entry.get('email', '')},
@@ -458,6 +464,7 @@ class GroupRuntime(QObject):
                     self._server_url('/v1/transfer/done'),
                     {'mainNetwork': state.data['mainNetwork'], 'serverNode': state.node_id},
                 )
+                self._made = state
                 self._moved.emit('' if code == 200 else 'Старий сервер не підтвердив перенесення.')
             except (OSError, ValueError, KeyError) as error:
                 self._moved.emit(str(error) if str(error) not in ('transfer', '') else 'Не вдалося перенести сервер.')
@@ -469,7 +476,7 @@ class GroupRuntime(QObject):
             self._status, self._message = 'failed', error
         else:
             self._account.update_server_for(self._account.activeId, mode='owner', status='approved')
-            self._state = GroupServerState(self._path_for(self._account.activeId), self._local)
+            self._state = self._made
             self._status, self._message = 'ready', 'Сервер групи тепер на цій станції.'
             self._transfer_offered = False
             self._start_server()

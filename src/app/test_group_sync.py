@@ -86,7 +86,7 @@ def test_owner_shares_cameras_and_sees_other_pilots_flying(tmp_path):
     # Another pilot joins, adds a camera and flies the owner's one.
     code, body = state.request(
         '1122334455',
-        {'secret': state.data['secret'], 'callsign': 'Орел', 'email': 'o@x.com', 'password': 'orel-pass-1'},
+        {'secret': state.keys['secret'], 'callsign': 'Орел', 'email': 'o@x.com', 'password': 'orel-pass-1'},
     )
     state.decide(body['requestId'], True)
     state.put_camera('1122334455', dict(CAM, id='c2', name='Беркут-кам', updatedAt=10))
