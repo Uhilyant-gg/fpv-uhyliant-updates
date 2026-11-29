@@ -318,3 +318,16 @@ the account.
   station of the group: it creates new networks with the same pilots, cameras and settings, lets
   every known station and camera in, and every station follows by itself.
 - Camera passwords are not shared: the station deliberately keeps them only for the session.
+
+### First-run wizard branches (accepted by the owner, 2026-11-29)
+
+Welcome → Account kind:
+- Local → Details (call sign, optional e-mail, station name) → Done.
+- Own server → ZeroTier (only when missing: install the signed official installer or open the
+  site; re-checked by itself) → Details (call sign, e-mail, group name, password twice, station
+  name) → Network (server created, invitation code with copy) → Done.
+- Join → ZeroTier (same) → Details (call sign, e-mail, code, password twice, station name) →
+  Network (known e-mail with the right password: in at once; new pilot: waits for the owner;
+  wrong password or code: error, back) → Done.
+"Пізніше" on the first step; "Назад" on Account, ZeroTier and Details; "+ Додати акаунт" starts at
+Account and ends by switching to the new account (restart).
