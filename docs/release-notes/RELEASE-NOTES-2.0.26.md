@@ -12,3 +12,5 @@ Test-channel build: updates finish even when the program is slow to close.
   "application did not exit before update timeout", install 2.0.26 once with the Setup file.
 - The device archive is a compact button right of "+ Додати камеру" on the home screen, with the
   number of archived cameras; it left the main menu.
+- Camera cards always show every kind of connection; only the ones that answer are lit, the chosen
+  one is framed (no more "+" for the rest).

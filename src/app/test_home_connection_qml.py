@@ -85,10 +85,8 @@ def single_shot(delay, callback):
         fly = one(window, 'cameraFly')
         assert runtime.selected == {'c1': 'local'}, 'the connection that answers is chosen by itself'
         assert fly.property('enabled')
-        assert not one(window, 'connection-static').property('visible'), 'not set up yet: behind "＋"'
-        one(window, 'connectionMore').clicked.emit()
-        app.processEvents()
-        assert one(window, 'connection-static').property('visible')
+        assert one(window, 'connection-static').property('visible'), 'every kind is always shown'
+        assert window.findChild(QObject, 'connectionMore') is None and not find_all(window.contentItem(), 'connectionMore', [])
         one(window, 'connection-static').clicked.emit()
         app.processEvents()
         assert not window.findChild(QObject, 'cameraSettingsDialog').property('visible'), 'no form: the station binds by itself'

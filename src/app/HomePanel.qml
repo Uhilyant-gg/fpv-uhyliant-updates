@@ -458,17 +458,6 @@ Item {
        readonly property string selectedKind: connectionsRuntime.selected[cameraId] || ""
        readonly property bool online: root.cameraOnline(cameraId)
        readonly property string flyingBy: groupServer.flights[cameraId] || ""
-       // Only connections that are set up (or chosen) are shown; the rest wait behind "＋".
-       property bool showAllConnections: false
-       function connectionShown(key) {
-        var state = root.connectionState(cameraId, key)
-        return showAllConnections || selectedKind === key || state === "available" || state === "unavailable" || state === "checking"
-       }
-       readonly property int hiddenConnections: {
-        var n = 0
-        for (var i = 0; i < connectionsRuntime.types.length; i++) if (!connectionShown(connectionsRuntime.types[i].key)) n++
-        return n
-       }
        width: cameraScroll.cellWidth
        height: cardBody.implicitHeight + 20 + 10
        opacity: online ? 1 : 0.7
@@ -509,7 +498,8 @@ Item {
             elide: Text.ElideRight; Layout.fillWidth: true
            }
           }
-          // Connections as icons: green answers, framed is chosen, grey does not answer.
+          // Every kind of connection is always shown; only the ones that answer are lit (green),
+          // the chosen one is framed.
           Repeater {
            model: connectionsRuntime.types
            delegate: Button {
@@ -519,7 +509,6 @@ Item {
             readonly property bool chosen: cameraCell.selectedKind === modelData.key
             readonly property bool answers: status.state === "available"
             objectName: "connection-" + modelData.key
-            visible: cameraCell.connectionShown(modelData.key)
             Layout.preferredWidth: 30; Layout.preferredHeight: 32
             enabled: status.state !== "unsupported"
             Accessible.name: modelData.label
@@ -536,28 +525,17 @@ Item {
             background: Rectangle {
              radius: 8
              color: chip.answers ? theme.okTint : (chip.hovered ? theme.hover : "transparent")
-             border.color: chip.chosen ? theme.accent : (chip.answers ? theme.ok : theme.line)
+             border.color: chip.chosen ? theme.accent : (chip.answers ? theme.ok : "transparent")
              border.width: chip.chosen ? 2 : 1
             }
             contentItem: Item {
              SidebarIcon {
               anchors.centerIn: parent; width: 18; height: 18
               kind: chip.modelData.key
-              color: chip.answers ? theme.ok : (chip.status.state === "unavailable" ? theme.bad : (chip.status.state === "checking" ? theme.warn : theme.textFaint))
+              color: chip.answers ? theme.ok : theme.lineStrong
              }
             }
            }
-          }
-          Button {
-           objectName: "connectionMore"
-           visible: cameraCell.hiddenConnections > 0 || cameraCell.showAllConnections
-           Layout.preferredWidth: 22; Layout.preferredHeight: 32
-           flat: true
-           text: cameraCell.showAllConnections ? "‹" : "＋"
-           font.pixelSize: 14
-           onClicked: cameraCell.showAllConnections = !cameraCell.showAllConnections
-           ToolTip.visible: hovered; ToolTip.delay: 400
-           ToolTip.text: cameraCell.showAllConnections ? "Сховати ненастроєні з’єднання" : "Інші способи зв’язку"
           }
           Button {
            objectName: "cameraSettings"
