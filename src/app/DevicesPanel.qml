@@ -139,7 +139,7 @@ Item {
       RowLayout {
        anchors.fill: parent; anchors.margins: 12; spacing: 12
        ColumnLayout { Layout.fillWidth: true; spacing: 2
-        Text { text: modelData.name; color: fg; font.pixelSize: 15; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
+        Text { text: modelData.displayName; color: fg; font.pixelSize: 15; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
         Text { text: modelData.deviceTypeLabel + (modelData.versionLabel && modelData.versionLabel !== "Не спостерігалася" ? " · " + modelData.versionLabel : "") + " · " + root.lastActivity(modelData.lastObservedAt); color: muted; font.pixelSize: 12; elide: Text.ElideRight; Layout.fillWidth: true } }
        StatusChip { compact: true; level: modelData.active ? "ready" : root.savedLevel(modelData); label: modelData.active ? "Активна" : root.savedStateText(modelData) }
        Button { text: "Відомості"; flat: true; onClicked: { selectedSaved = modelData; savedDetails.open() } HoverHint { text: "Показати збережені відомості про камеру." } }
@@ -231,7 +231,7 @@ Item {
   background: Rectangle { color: theme.surface; radius: 18; border.color: theme.lineStrong }
   ColumnLayout {
    width: parent.width; spacing: 9
-   Text { text: selectedSaved ? selectedSaved.name : "Камера"; color: fg; font.pixelSize: 21; font.bold: true }
+   Text { text: selectedSaved ? selectedSaved.displayName : "Камера"; color: fg; font.pixelSize: 21; font.bold: true }
    Text { text: selectedSaved ? selectedSaved.host : ""; color: muted }
    Text { visible: selectedSaved && selectedSaved.onboardingState !== "ready"; text: selectedSaved ? root.savedStateText(selectedSaved) : ""; color: amber; wrapMode: Text.WordWrap; Layout.fillWidth: true }
    Text { text: selectedSaved && selectedSaved.openipcIdentity.verified ? "OpenIPC підтверджено" : "OpenIPC не підтверджено"; color: selectedSaved && selectedSaved.openipcIdentity.verified ? accent : muted }

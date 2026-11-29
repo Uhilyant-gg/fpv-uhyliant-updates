@@ -57,7 +57,6 @@ Popup {
  }
 
  function save() {
-  if (nameField.text.trim() === "") { error = "Вкажіть назву камери."; return }
   if (nameField.text.trim() !== camera.name || hostField.text.trim() !== camera.host) {
    if (!devicesModel.updateDevice(deviceId, nameField.text, hostField.text, camera.port || 80, camera.notes || "")) {
     error = "Не вдалося зберегти назву чи локальну адресу. Перевірте адресу камери."
@@ -93,8 +92,16 @@ Popup {
    wrapMode: Text.WordWrap
    Layout.fillWidth: true
   }
-  Text { text: "Назва"; color: root.sub; font.pixelSize: 12 }
-  TextField { id: nameField; objectName: "cameraNameField"; Layout.fillWidth: true }
+  // The camera's ID is given when it is added and never changes; the name is the pilot's choice.
+  RowLayout {
+   Layout.fillWidth: true
+   spacing: 8
+   Text { text: "ID камери"; color: root.sub; font.pixelSize: 12 }
+   Text { objectName: "cameraCode"; text: root.camera.code || ""; color: root.fg; font.bold: true; font.pixelSize: 15; font.family: "Consolas"; font.letterSpacing: 1 }
+   Text { text: "не змінюється"; color: theme.textFaint; font.pixelSize: 11; Layout.fillWidth: true }
+  }
+  Text { text: "Назва (необов’язково)"; color: root.sub; font.pixelSize: 12 }
+  TextField { id: nameField; objectName: "cameraNameField"; Layout.fillWidth: true; maximumLength: 80; placeholderText: "Без назви — на головному екрані буде ID " + (root.camera.code || "") }
 
   Text { text: "Локальна адреса (у мережі станції)"; color: root.sub; font.pixelSize: 12; Layout.topMargin: 4 }
   TextField { id: hostField; objectName: "cameraHostField"; Layout.fillWidth: true; placeholderText: "192.168.1.10" }

@@ -69,7 +69,7 @@ Popup {
       ColumnLayout {
        Layout.fillWidth: true
        spacing: 1
-       Text { text: modelData.name; color: root.fg; font.bold: true; font.pixelSize: 15; elide: Text.ElideRight; Layout.fillWidth: true }
+       Text { text: modelData.displayName; color: root.fg; font.bold: true; font.pixelSize: 15; elide: Text.ElideRight; Layout.fillWidth: true }
        Text { text: modelData.host + "  ·  " + root.archivedText(modelData.archivedAt); color: root.sub; font.pixelSize: 12; elide: Text.ElideRight; Layout.fillWidth: true }
       }
       Button { objectName: "archiveRestore"; text: "Відновити"; visible: root.confirmId !== modelData.id; onClicked: devicesModel.restoreDevice(modelData.id) }
@@ -78,7 +78,7 @@ Popup {
      RowLayout {
       visible: root.confirmId === modelData.id
       Layout.fillWidth: true
-      Text { text: "Видалити «" + modelData.name + "» назавжди? Повернути її не вийде."; color: root.red; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+      Text { text: "Видалити «" + modelData.displayName + "» назавжди? Повернути її не вийде."; color: root.red; wrapMode: Text.WordWrap; Layout.fillWidth: true }
       Button { text: "Ні"; onClicked: root.confirmId = "" }
       Button {
        objectName: "archiveDeleteConfirm"

@@ -3,6 +3,23 @@ from contextlib import closing, contextmanager
 from PySide6.QtCore import QObject, Property, Signal, Slot
 from device_center import device_center_fields
 
+
+def camera_code(did):
+    """The camera's ID for people: set when the camera is added, the same on every station of a
+    group (it comes from the stored id) and never changed."""
+    return str(did or '')[:6].upper()
+
+
+def auto_name(name, host=''):
+    """A name the station made up (\"OpenIPC 192.168.1.10\"): not the pilot's, so the ID is shown."""
+    name = str(name or '').strip()
+    return not name or name in ('OpenIPC ' + str(host), 'Камера ' + str(host))
+
+
+def display_name(name, did):
+    return str(name or '').strip() or camera_code(did)
+
+
 from app_paths import ACCOUNT_DATA as DATA  # noqa: E402
 
 DB = DATA / 'station.db'
@@ -91,6 +108,8 @@ class Devices(QObject):
 
     def _load(self):
         with self._connect() as d:
+            # Names the station made up are not names: such cameras show their ID.
+            d.execute("UPDATE devices SET name='' WHERE name='OpenIPC '||host OR name='Камера '||host")
             rows = d.execute(
                 'SELECT id,name,type,host,port,connection,notes,active,identity_json,last_observed_at,archived_at FROM devices ORDER BY name'
             ).fetchall()
@@ -120,12 +139,14 @@ class Devices(QObject):
                 'archived': bool(r[10]),
                 'archivedAt': r[10],
                 'addedBy': str(identity.get('groupAddedBy') or ''),
+                'code': camera_code(r[0]),
+                'displayName': display_name(r[1], r[0]),
             }
             item.update(device_center_fields(item))
             self._items.append(item)
             if item['active']:
                 self._active = item['id']
-        self._items.sort(key=lambda item: (item['deviceGroup'], item['name'].casefold()))
+        self._items.sort(key=lambda item: (item['deviceGroup'], item['displayName'].casefold()))
         self._streams = [
             {
                 'id': r[0],
@@ -199,7 +220,7 @@ class Devices(QObject):
 
     @Property(str, notify=changed)
     def activeName(self):
-        return next((x['name'] for x in self._items if x['id'] == self._active), '')
+        return next((x['displayName'] for x in self._items if x['id'] == self._active), '')
 
     @Property('QVariantList', notify=discoveryChanged)
     def discovered(self):
@@ -233,11 +254,19 @@ class Devices(QObject):
     def interfaces(self):
         return interfaces()
 
+    def new_device_id(self):
+        """A new camera id whose short ID differs from every camera already on the station."""
+        codes = {x.get('code') for x in self._items}
+        while True:
+            did = uuid.uuid4().hex
+            if camera_code(did) not in codes:
+                return did
+
     @Slot(str, str, str, int, str, str, result=str)
     def addDevice(self, name, typ, host, port, connection, notes):
-        if not name.strip() or not valid_host(host.strip()):
+        if not valid_host(host.strip()):
             return ''
-        did = uuid.uuid4().hex
+        did = self.new_device_id()
         with self._connect() as d:
             d.execute(
                 'INSERT INTO devices(id,name,type,host,port,connection,notes,active,identity_json) VALUES(?,?,?,?,?,?,?,?,?)',
@@ -326,16 +355,26 @@ class Devices(QObject):
         did = ''
         identity = dict(identity)
         identity['onboardingState'] = onboarding_state
+        name = '' if auto_name(name, host) else str(name).strip()[:80]
         with self._connect() as d:
             row = d.execute('SELECT id FROM devices WHERE id=?', (existing_id,)).fetchone() if existing_id else None
             if row:
                 did = row[0]
                 d.execute(
-                    "UPDATE devices SET name=?,type=?,host=?,port=80,connection=?,active=CASE WHEN ?='ready' THEN active ELSE 0 END,identity_json=?,last_observed_at=strftime('%s','now') WHERE id=?",
-                    (name, 'OpenIPC', host, 'Network', onboarding_state, json.dumps(identity, ensure_ascii=False), did),
+                    "UPDATE devices SET name=CASE WHEN ?='' THEN name ELSE ? END,type=?,host=?,port=80,connection=?,active=CASE WHEN ?='ready' THEN active ELSE 0 END,identity_json=?,last_observed_at=strftime('%s','now') WHERE id=?",
+                    (
+                        name,
+                        name,
+                        'OpenIPC',
+                        host,
+                        'Network',
+                        onboarding_state,
+                        json.dumps(identity, ensure_ascii=False),
+                        did,
+                    ),
                 )
             else:
-                did = uuid.uuid4().hex
+                did = self.new_device_id()
                 d.execute(
                     "INSERT INTO devices(id,name,type,host,port,connection,notes,active,identity_json,last_observed_at) VALUES(?,?,?,?,?,?,?,?,?,strftime('%s','now'))",
                     (did, name, 'OpenIPC', host, 80, 'Network', '', 0, json.dumps(identity, ensure_ascii=False)),
@@ -580,7 +619,7 @@ class Devices(QObject):
                 not isinstance(d, dict)
                 or set(d) != {'id', 'name', 'type', 'host', 'port', 'connection', 'notes'}
                 or not d.get('id')
-                or not d.get('name')
+                or not isinstance(d.get('name'), str)
                 or not valid_host(str(d.get('host', '')))
             ):
                 return False

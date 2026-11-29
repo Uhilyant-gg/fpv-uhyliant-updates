@@ -123,7 +123,7 @@ Item {
               detail: devicesModel.pendingCount ? "Камера проходить перевірку" : "Камеру ще не знайдено"})
    return list
   }
-  list.push({label: "Камера", level: cam.health || "unknown", stateLabel: cam.healthLabel || "", detail: cam.name + " · " + root.lastSeenText(cam.lastObservedAt)})
+  list.push({label: "Камера", level: cam.health || "unknown", stateLabel: cam.healthLabel || "", detail: cam.displayName + " · " + root.lastSeenText(cam.lastObservedAt)})
   var video = root.canEnterFpv(cam.id)
   list.push({label: "Відео", level: video ? "ready" : "attention",
              detail: video ? "Відеопотік налаштовано, запуститься з польотом" : "Відеопотік камери ще не налаштовано"})
@@ -487,7 +487,7 @@ Item {
           ColumnLayout {
            spacing: 0
            Layout.fillWidth: true; Layout.minimumWidth: 64; Layout.leftMargin: 2
-           Text { text: cameraCell.modelData.name; color: theme.text; font.bold: true; font.pixelSize: 15; elide: Text.ElideRight; Layout.fillWidth: true }
+           Text { text: cameraCell.modelData.displayName; color: theme.text; font.bold: true; font.pixelSize: 15; elide: Text.ElideRight; Layout.fillWidth: true }
            // Group cameras: who added it, and who flies it now (then it is locked for the others).
            Text {
             objectName: "cameraAddedBy"

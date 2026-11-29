@@ -125,6 +125,14 @@ class NavigationUiPolicyTests(unittest.TestCase):
         self.assertIn('onClicked: archiveDialog.open()', row)
         self.assertNotIn('action: "archive"', self.home, 'not in the menu any more')
 
+    def test_cameras_show_their_name_or_their_fixed_id(self):
+        here = Path(__file__).parent
+        settings = (here / 'CameraSettingsDialog.qml').read_text(encoding='utf-8')
+        self.assertIn('Text { text: cameraCell.modelData.displayName;', self.home)
+        self.assertIn('objectName: "cameraCode"', settings)
+        self.assertIn('не змінюється', settings)
+        self.assertNotIn('Вкажіть назву камери', settings, 'the name is optional')
+
     def test_home_screen_has_compact_window_buttons(self):
         header = self.home.split('НАЗЕМНА СТАНЦІЯ', 1)[1].split('МОЇ КАМЕРИ', 1)[0]
         self.assertIn('objectName: "windowButtons"', header, 'on the home screen itself, not in the menu')

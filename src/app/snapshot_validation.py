@@ -45,7 +45,6 @@ def validate_snapshot(value):
             return False
         if (
             not d['id']
-            or not d['name']
             or not valid_host(d['host'])
             or not _int(d['port'], 1, 65535)
             or d['id'] in ids

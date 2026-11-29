@@ -14,3 +14,7 @@ Test-channel build: updates finish even when the program is slow to close.
   number of archived cameras; it left the main menu.
 - Camera cards always show every kind of connection; only the ones that answer are lit, the chosen
   one is framed (no more "+" for the rest).
+- Each camera gets an ID when it is added (six characters, the same on every station of a group,
+  never changed, shown in the camera's settings). The name is optional; a camera without a name
+  shows its ID on the home screen. Names the station used to make up ("OpenIPC 192.168.1.10") are
+  turned into no name, and finding a camera again never replaces the pilot's name.
