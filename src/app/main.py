@@ -193,6 +193,9 @@ def main():
 
     ui_preferences = UiPreferences(DATA / 'ui-preferences.json')
     s = Station()
+    from osd_presets import OsdPresetsRuntime
+
+    osd_presets = OsdPresetsRuntime(s, DATA / 'osd-presets.json')
     d = Devices()
     harness.mark('restore', detail={'savedDevices': d.count})
     home = HomeDashboard(d)
@@ -526,6 +529,8 @@ def main():
         ('videoPresets', video_preset_runtime),
         ('connectionsRuntime', connections),
         ('uiPreferences', ui_preferences),
+        ('osdPresets', osd_presets),
+        ('fcOsd', msp.displayport),
     ]:
         ctx.setContextProperty(name, obj)
     ctx.setContextProperty('appWindowTitle', WINDOW_TITLE)

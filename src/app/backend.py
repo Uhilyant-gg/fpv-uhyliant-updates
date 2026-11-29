@@ -80,6 +80,9 @@ class Station(QObject):
     OSD_POSITION_KEY = "osd/station-position"
     OSD_ELEMENTS_KEY = "osd/station-elements"
     OSD_ELEMENT_VISIBILITY_KEY = "osd/station-element-visibility"
+    OSD_SOURCE_KEY = "osd/source"
+    OSD_FONT_COLOR_KEY = "osd/font-color"
+    OSD_OUTLINE_KEY = "osd/outline"
     OSD_ELEMENT_NAMES = station_settings.ELEMENT_NAMES
     OSD_POSITIONS = station_settings.POSITIONS
     OSD_DEFAULT_ELEMENT_VISIBILITY = station_settings.DEFAULT_ELEMENT_VISIBILITY
@@ -97,7 +100,21 @@ class Station(QObject):
         self._osd_enabled = self._read_osd_enabled()
         self._edit = False
         self._opacity = self._read_osd_number(self.OSD_OPACITY_KEY, self.OSD_DEFAULT_OPACITY, 0, 1)
-        self._scale = self._read_osd_number(self.OSD_SCALE_KEY, self.OSD_DEFAULT_SCALE, 0.85, 1.3)
+        self._scale = self._read_osd_number(
+            self.OSD_SCALE_KEY, self.OSD_DEFAULT_SCALE, station_settings.SCALE_MIN, station_settings.SCALE_MAX
+        )
+        self._osd_source = self._read_choice(
+            self.OSD_SOURCE_KEY, station_settings.SOURCES, station_settings.DEFAULT_SOURCE
+        )
+        self._font_color = self._read_choice(
+            self.OSD_FONT_COLOR_KEY, station_settings.FONT_COLORS, station_settings.DEFAULT_FONT_COLOR
+        )
+        self._outline = str(self._settings.value(self.OSD_OUTLINE_KEY, True)).strip().lower() not in (
+            "0",
+            "false",
+            "no",
+            "off",
+        )
         self._position = self._read_osd_position()
         self._elements = self._read_osd_elements()
         self._element_visibility = self._read_osd_element_visibility()
@@ -124,6 +141,9 @@ class Station(QObject):
                 "position": self._position,
                 "elements": {name: list(value) for name, value in self._elements.items()},
                 "elementVisibility": dict(self._element_visibility),
+                "source": self._osd_source,
+                "fontColor": self._font_color,
+                "outline": self._outline,
             },
             "alerts": dict(self._alert_thresholds),
         }
@@ -141,6 +161,7 @@ class Station(QObject):
         self._position = osd["position"]
         self._elements = {name: list(pos) for name, pos in osd["elements"].items()}
         self._element_visibility = dict(osd["elementVisibility"])
+        self._osd_source, self._font_color, self._outline = osd["source"], osd["fontColor"], osd["outline"]
         self._alert_thresholds = dict(value["alerts"])
         self._settings.setValue(self.OSD_ENABLED_KEY, self._osd_enabled)
         self._settings.setValue(self.OSD_OPACITY_KEY, self._opacity)
@@ -148,6 +169,7 @@ class Station(QObject):
         self._settings.setValue(self.OSD_POSITION_KEY, self._position)
         self._settings.setValue(self.OSD_ELEMENTS_KEY, json.dumps(self._elements))
         self._settings.setValue(self.OSD_ELEMENT_VISIBILITY_KEY, json.dumps(self._element_visibility))
+        self._write_look()
         self._settings.setValue(self.ALERT_THRESHOLDS_KEY, json.dumps(self._alert_thresholds, sort_keys=True))
         saved = self._save_osd_settings()
         if saved:
@@ -180,6 +202,58 @@ class Station(QObject):
         self.changed.emit()
         return saved
 
+    def _read_choice(self, key, allowed, default):
+        value = str(self._settings.value(key, default))
+        return value if value in allowed else default
+
+    def _write_look(self):
+        self._settings.setValue(self.OSD_SOURCE_KEY, self._osd_source)
+        self._settings.setValue(self.OSD_FONT_COLOR_KEY, self._font_color)
+        self._settings.setValue(self.OSD_OUTLINE_KEY, self._outline)
+
+    def _look_changed(self):
+        self._write_look()
+        if self._save_osd_settings():
+            self.osdSettingsSaved.emit()
+        self.changed.emit()
+
+    @Property(str, notify=changed)
+    def osdSourceMode(self):
+        """fc / video / both: see station_settings.SOURCES."""
+        return self._osd_source
+
+    @Property(str, notify=changed)
+    def osdFontColor(self):
+        return self._font_color
+
+    @Property(bool, notify=changed)
+    def osdOutline(self):
+        return self._outline
+
+    @Slot(str, result=bool)
+    def setOSDSourceMode(self, value):
+        if value not in station_settings.SOURCES:
+            return False
+        if value != self._osd_source:
+            self._osd_source = value
+            self._look_changed()
+        return True
+
+    @Slot(str, result=bool)
+    def setOSDFontColor(self, value):
+        if value not in station_settings.FONT_COLORS:
+            return False
+        if value != self._font_color:
+            self._font_color = value
+            self._look_changed()
+        return True
+
+    @Slot(bool)
+    def setOSDOutline(self, value):
+        if bool(value) != self._outline:
+            self._outline = bool(value)
+            self._look_changed()
+
     def _read_osd_enabled(self):
         value = self._settings.value(self.OSD_ENABLED_KEY, True)
         return str(value).strip().lower() not in ("0", "false", "no", "off")
@@ -210,7 +284,10 @@ class Station(QObject):
             if key in self.OSD_ELEMENT_NAMES
             and isinstance(value, list)
             and len(value) == 2
-            and all(type(n) is int and 0 <= n <= 100 for n in value)
+            and all(
+                isinstance(n, (int, float)) and not isinstance(n, bool) and math.isfinite(n) and 0 <= n <= 100
+                for n in value
+            )
         }
 
     def _read_osd_element_visibility(self):
@@ -310,7 +387,12 @@ class Station(QObject):
 
     @Slot(float, float, result=bool)
     def setOSDStyle(self, o, s):
-        if not math.isfinite(o) or not math.isfinite(s) or not 0 <= o <= 1 or not 0.85 <= s <= 1.3:
+        if (
+            not math.isfinite(o)
+            or not math.isfinite(s)
+            or not 0 <= o <= 1
+            or not station_settings.SCALE_MIN <= s <= station_settings.SCALE_MAX
+        ):
             return False
         self._opacity = o
         self._scale = s
@@ -334,11 +416,29 @@ class Station(QObject):
         self.changed.emit()
         return saved
 
-    @Slot(str, int, int, result=bool)
+    @Slot(str, float, float, result=bool)
     def setOSDElementPosition(self, name, x, y):
-        if name not in self.OSD_ELEMENT_NAMES or not 0 <= x <= 100 or not 0 <= y <= 100:
+        """Position in percent of the OSD area, kept to 0.01 % so magnet alignment survives."""
+        if name not in self.OSD_ELEMENT_NAMES or not math.isfinite(x) or not math.isfinite(y):
             return False
-        self._elements[name] = [x, y]
+        if not 0 <= x <= 100 or not 0 <= y <= 100:
+            return False
+        self._elements[name] = [round(x, 2), round(y, 2)]
+        self._settings.setValue(self.OSD_ELEMENTS_KEY, json.dumps(self._elements))
+        saved = self._save_osd_settings()
+        if saved:
+            self.osdSettingsSaved.emit()
+        self.changed.emit()
+        return saved
+
+    @Slot("QVariantMap", result=bool)
+    def setOSDElements(self, elements):
+        """Put back a whole arrangement (undo / cancel of the on-screen arranging)."""
+        try:
+            osd = validate_station_settings({"osd": {"elements": dict(elements or {})}})["osd"]
+        except ValueError:
+            return False
+        self._elements = {name: list(pos) for name, pos in osd["elements"].items()}
         self._settings.setValue(self.OSD_ELEMENTS_KEY, json.dumps(self._elements))
         saved = self._save_osd_settings()
         if saved:
@@ -368,6 +468,10 @@ class Station(QObject):
         self._position = self.OSD_DEFAULT_POSITION
         self._elements = {}
         self._element_visibility = dict(self.OSD_DEFAULT_ELEMENT_VISIBILITY)
+        self._osd_source = station_settings.DEFAULT_SOURCE
+        self._font_color = station_settings.DEFAULT_FONT_COLOR
+        self._outline = True
+        self._write_look()
         self._settings.setValue(self.OSD_OPACITY_KEY, self._opacity)
         self._settings.setValue(self.OSD_SCALE_KEY, self._scale)
         self._settings.setValue(self.OSD_POSITION_KEY, self._position)

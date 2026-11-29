@@ -105,6 +105,26 @@ Item {
   color: root.fg; font.bold: true
  }
 
+ // The OSD in this window, when the pilot turned it on here (same look as on the main video).
+ OsdOverlay {
+  objectName: "extraOsd" + root.slot + "Overlay"
+  visible: !root.isMap && !root.detached && (root.win.display || {}).osd === true && station.osdSourceMode !== "video"
+  x: (root.fullscreen || root.shownAsMain ? 0 : root.boxX) + 6
+  y: (root.fullscreen || root.shownAsMain ? 0 : root.boxY) + 6
+  width: (root.fullscreen || root.shownAsMain ? root.width : root.boxW) - 12
+  height: (root.fullscreen || root.shownAsMain ? root.height : root.boxH) - 12
+  z: root.fullscreen ? 61.5 : root.baseZ + 2.5
+  source: station.osdSourceMode; fontColor: station.osdFontColor; outline: station.osdOutline || station.osdFontColor === "auto"
+  thresholds: station.alertThresholds
+  fcLines: typeof fcOsd !== "undefined" && fcOsd ? fcOsd.lines : []
+  fcColumns: typeof fcOsd !== "undefined" && fcOsd ? fcOsd.columns : 30
+  fcRows: typeof fcOsd !== "undefined" && fcOsd ? fcOsd.rows : 16
+  positions: station.osdElements; enabledElements: station.osdEnabledElements; corner: station.osdPosition
+  opacityValue: station.osdOpacity
+  scaleFactor: station.osdScale * Math.max(0.6, Math.min(1, width / 900))
+  telemetry: typeof telemetryRuntime !== "undefined" && telemetryRuntime ? telemetryRuntime.telemetry : ({})
+ }
+
  // The frame the pilot handles: always where the window is (or over everything in full screen).
  Rectangle {
   id: frame
@@ -235,6 +255,8 @@ Item {
    Tool { objectName: "extraSwap" + root.slot; visible: !root.fullscreen; text: "⇄"; onClicked: root.swapRequested(root.slot); HoverHint { text: "Поміняти з основним відео (Tab)." } }
    Tool { objectName: "extraFullscreen" + root.slot; text: "⤢"; onClicked: extraWindows.setFullscreen(root.slot, !root.fullscreen); HoverHint { text: root.fullscreen ? "Повернути у вікно (Esc)." : "На весь екран." } }
    Tool { objectName: "extraDetach" + root.slot; visible: root.canDetach && !root.fullscreen && !root.isMap; text: "⧉"; onClicked: extraWindows.setDetached(root.slot, true); HoverHint { text: "На другий дисплей." } }
+   Tool { objectName: "extraOsd" + root.slot; visible: !root.isMap && station.osdSourceMode !== "video"; text: "OSD"; checkable: true; checked: (root.win.display || {}).osd === true
+    onClicked: extraWindows.setDisplay(root.win.streamId || "", "osd", !((root.win.display || {}).osd === true)); HoverHint { text: (root.win.display || {}).osd === true ? "Сховати OSD у цьому вікні." : "Показати OSD у цьому вікні." } }
    Tool { objectName: "extraClose" + root.slot; text: "✕"; onClicked: extraWindows.close(root.slot); HoverHint { text: "Закрити. Потік стане на паузу і не витрачатиме бітрейт." } }
   }
  }

@@ -17,7 +17,12 @@ app = QGuiApplication(sys.argv)
 tmp = Path(tempfile.mkdtemp())
 station = Station(QSettings(str(tmp / "s.ini"), QSettings.IniFormat))
 engine = QQmlEngine()
+from osd_presets import OsdPresetsRuntime
+presets = OsdPresetsRuntime(station, tmp / "osd-presets.json")
 engine.rootContext().setContextProperty("station", station)
+engine.rootContext().setContextProperty("osdPresets", presets)
+errors = []
+engine.warnings.connect(lambda ws: errors.extend(w.toString() for w in ws))
 component = QQmlComponent(engine, QUrl.fromLocalFile(str(Path("OsdSettingsPanel.qml").resolve())))
 panel = component.create()
 assert panel is not None, [e.toString() for e in component.errors()]
@@ -36,6 +41,30 @@ station.resetOSDStyle()
 app.processEvents()
 assert station.osdPosition == "corners"
 assert selector.property("currentIndex") == 0
+from PySide6.QtQuick import QQuickItem
+
+
+def item(node, name):
+    for child in node.findChildren(QQuickItem):
+        if child.objectName() == name:
+            return child
+    for child in node.findChildren(QQuickItem):
+        for sub in child.childItems():
+            if sub.objectName() == name:
+                return sub
+item(panel, "osdSource-both").clicked.emit()
+item(panel, "osdColor-yellow").clicked.emit()
+app.processEvents()
+assert station.osdSourceMode == "both" and station.osdFontColor == "yellow"
+preview = panel.findChild(QObject, "osdPreviewOverlay")
+assert preview.property("source") == "both" and preview.property("fontColor") == "yellow"
+panel.findChild(QObject, "osdPresetNew").clicked.emit()
+app.processEvents()
+panel.findChild(QObject, "osdPresetName").setProperty("text", "Нічний")
+panel.findChild(QObject, "osdPresetNameOk").clicked.emit()
+app.processEvents()
+assert presets.activeName == "Нічний" and panel.findChild(QObject, "osdPresetSelector").property("currentIndex") == 1
+assert not [e for e in errors if 'of null' not in e], errors
 print("ok")
 """
 

@@ -105,8 +105,7 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
             self.assertIn(label, source)
         self.assertIn("previewHost.height * aspectRatio", source)
         self.assertIn("previewHost.width / aspectRatio", source)
-        self.assertIn("Перетягніть позначені елементи по сітці", source)
-        self.assertIn("Розташування не змінюється автоматично", source)
+        self.assertIn("Перетягніть позначені елементи на вільне місце", source)
 
     def test_osd_controls_explain_camera_pixels_cannot_be_removed(self):
         copy = "\n".join(
@@ -114,25 +113,17 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
         )
         self.assertIn("вбудоване в зображення", copy)
         self.assertIn("прибрати його тут неможливо", copy)
-        self.assertIn("Додавати OSD станції поверх відео", copy)
+        self.assertIn("Налаштування OSD", copy)
         self.assertNotIn("Вимкнути OSD камери", copy)
 
-    def test_osd_layout_editing_locks_when_telemetry_reports_armed(self):
-        main = self.qml["Main.qml"]
+    def test_osd_layout_can_be_arranged_even_when_armed(self):
+        # Owner decision: moving OSD elements is not blocked while the drone is armed.
+        main = re.sub(r"\s+", "", self.qml["Main.qml"])
         panel = self.qml["OsdSettingsPanel.qml"]
-        main = re.sub(r"\s+", "", main)
-        self.assertIn(
-            "functionopenOsdSettings(){if(!osdSettingsLoader.active){osdSettingsLoader.active=true;Qt.callLater(openOsdSettings);return}osdSettingsLoader.item.editingAllowed=t.armed!==true;osdSettingsPopup.open()}",
-            main,
-        )
-        self.assertIn(
-            "if(osdSettingsPopup.visible&&osdSettingsLoader.item)osdSettingsLoader.item.editingAllowed=t.armed!==true",
-            main,
-        )
+        self.assertNotIn("editingAllowed", main)
+        self.assertNotIn("editingAllowed", panel)
+        self.assertIn("editing: true", panel)
         self.assertNotIn("simulation", main)
-        self.assertIn("enabled: root.editingAllowed", panel)
-        self.assertIn("editing: root.editingAllowed", panel)
-        self.assertIn("Телеметрія показує ARM", panel)
 
     def test_shared_hover_hint_contract_is_five_seconds(self):
         hint = self.qml["HoverHint.qml"]

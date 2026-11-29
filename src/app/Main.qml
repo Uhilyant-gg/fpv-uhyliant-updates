@@ -26,7 +26,7 @@ ApplicationWindow {
  function disconnectDevice(){serviceMode=false;primaryDetached=false;secondaryDetached=false;stopPrimary();setPip(false);videoWorkspaceRuntime.stopAll();devicesModel.clearActive();streamWorkspace.autoSelect()}
  function enterServiceMode(){serviceMode=true;stopPrimary();setPip(false)}
  function openFirmwareFor(deviceId){devices.close();firmwarePopup.open();Qt.callLater(function(){if(firmwarePanelLoader.item)firmwarePanelLoader.item.selectDevice(deviceId)})}
- function openOsdSettings(){if(!osdSettingsLoader.active){osdSettingsLoader.active=true;Qt.callLater(openOsdSettings);return}osdSettingsLoader.item.editingAllowed=t.armed!==true;osdSettingsPopup.open()}
+ function openOsdSettings(){if(!osdSettingsLoader.active){osdSettingsLoader.active=true;Qt.callLater(openOsdSettings);return}osdSettingsPopup.open()}
  function startSelected(){stopPrimary();if(connected&&selectedStreamId!==""&&videoWorkspaceRuntime.preparePrimary(selectedStreamId)){player.source=videoRuntime.url;player.play()}if(pipEnabled)startSecondary()}
  function startSecondary(){stopSecondary();if(pipEnabled&&connected&&secondaryStreamId!==""&&videoWorkspaceRuntime.prepareSecondary(secondaryStreamId)){secondaryPlayer.source=secondaryVideoRuntime.url;secondaryPlayer.play()}}
  function rebuildPlayback(){var wasPlaying=player.playbackState===MediaPlayer.PlayingState||videoRuntime.streamId!=="";var keepPip=pipEnabled&&streamWorkspace.state.pipAvailable;stopPrimary();stopSecondary();if(wasPlaying)startSelected();if(keepPip&&streamWorkspace.state.pipAvailable){videoWorkspaceRuntime.setPipEnabled(true);startSecondary()}}
@@ -50,7 +50,7 @@ ApplicationWindow {
  Component.onCompleted: {attachDvrSink();dvrRuntime.setCameraName(devicesModel.activeName);dvrRuntime.setVideoAvailable(dvrVideoAvailable)}
  Timer{id:dvrNoticeTimer;interval:6000;onTriggered:dvrNotice.text=""}
  MediaPlayer{id:secondaryPlayer;videoOutput:secondaryDetached?detachedSecondaryVideoOut:secondaryVideoOut;onPlayingChanged:{timelineRuntime.observe("secondary-video",playing?"playing":"stopped");if(playing){secondaryRecovery.stop();secondaryRecoveryCount=0;secondaryVideoRuntime.markPlaying()}else if(pipEnabled&&secondaryVideoRuntime.state==="playing"){secondaryVideoRuntime.markStalled("Додатковий відеопотік несподівано зупинився.");secondaryRecovery.restart()}}onErrorOccurred:function(error,errorString){secondaryVideoRuntime.playbackError(errorString);if(pipEnabled&&secondaryVideoRuntime.streamId!=="")secondaryRecovery.restart()}}
- Connections{target:telemetryRuntime;function onChanged(){timelineRuntime.observe("telemetry",t.connected===true?"connected":(t.connected===false?"lost":"unknown"));if(osdSettingsPopup.visible&&osdSettingsLoader.item)osdSettingsLoader.item.editingAllowed=t.armed!==true}}
+ Connections{target:telemetryRuntime;function onChanged(){timelineRuntime.observe("telemetry",t.connected===true?"connected":(t.connected===false?"lost":"unknown"));}}
  Connections{target:devicesModel;function onDiscoveryChanged(){timelineRuntime.observe("discovery",devicesModel.scanning?"scanning":(devicesModel.discoveryStage==="Готово"?"completed":(devicesModel.discoveryStage==="Скасовано"?"cancelled":(devicesModel.discoveryStage==="Помилка"?"failed":"unknown"))))}}
  Connections{target:devicesModel;function onDeviceAdded(){timelineRuntime.recordEvent("device-added")}function onDeviceUpdated(){timelineRuntime.recordEvent("device-updated")}function onDeviceRemoved(){timelineRuntime.recordEvent("device-removed")}function onDeviceListRestored(){timelineRuntime.recordEvent("device-list-restored")}function onFirmwarePreparationRequested(deviceId){w.openFirmwareFor(deviceId)}}
  Connections{target:station;function onOsdSettingsSaved(){osdSettingsTimelineTimer.restart()}}
@@ -71,6 +71,16 @@ ApplicationWindow {
   OsdOverlay{anchors.fill:parent;anchors.margins:12;visible:station.osdEnabled;positions:station.osdElements;enabledElements:station.osdEnabledElements;corner:station.osdPosition;opacityValue:station.osdOpacity;scaleFactor:station.osdScale;telemetry:t;video:sd}
  }
  property bool flightBarHidden: false
+ // Arranging the OSD on the flight screen (sidebar "OSD"): drag elements, they stick to each other.
+ property bool osdMoving: false
+ property var osdMoveStart: ({})
+ property var osdUndo: []
+ function startOsdMove(){osdMoveStart=station.osdElements;osdUndo=[];osdMoving=true}
+ function finishOsdMove(keep){if(!keep)station.setOSDElements(osdMoveStart);osdMoving=false;osdUndo=[]}
+ function undoOsdMove(){if(osdUndo.length===0)return;var last=osdUndo[osdUndo.length-1];osdUndo=osdUndo.slice(0,osdUndo.length-1);station.setOSDElements(last)}
+ Shortcut{sequence:"O";enabled:pages.currentIndex===1;onActivated:station.setOSDEnabled(!station.osdEnabled)}
+ Shortcut{sequences:[StandardKey.Undo];enabled:w.osdMoving;onActivated:w.undoOsdMove()}
+ Shortcut{sequence:"Esc";enabled:w.osdMoving;onActivated:w.finishOsdMove(false)}
  Shortcut{sequence:"M";enabled:pages.currentIndex===1;onActivated:cameraAudio.toggleMute()}
  Shortcut{sequence:"1";enabled:pages.currentIndex===1&&!w.serviceMode;onActivated:videoPresets.chooseMain("1")}
  Shortcut{sequence:"2";enabled:pages.currentIndex===1&&!w.serviceMode;onActivated:videoPresets.chooseMain("2")}
@@ -126,6 +136,9 @@ ApplicationWindow {
     width: visible ? implicitWidth : 0
     onOpenLayouts: layoutsPopup.open()
     onOpenAudio: audioPopup.open()
+    osdArranging: w.osdMoving
+    onArrangeOsd: w.osdMoving ? w.finishOsdMove(true) : w.startOsdMove()
+    onOpenOsdSettings: w.openOsdSettings()
     onOpenStreamSettings: function(stream) {
      if (stream.kind === "main") { videoPresets.editStream(0, ""); videoPresetsPopup.open(); return }
      streamSettingsContent.stream = stream
@@ -255,15 +268,56 @@ ApplicationWindow {
    }
    Column { visible:primaryDetached; anchors.centerIn:parent; spacing:8; Text{text:"Основний потік відкрито в окремому вікні";color:theme.overlayText;font.pixelSize:18} Button{text:"Повернути до основного екрана";onClicked:primaryDetached=false} }
    OsdOverlay {
+    id: flightOsd
     objectName: "flightOsdOverlay"
-    // Above whatever is on the big screen (the main video or a swapped-in window), under the windows.
-    z: 2
+    // Above whatever is on the big screen (the main video or a swapped-in window), under the windows;
+    // above the windows while it is being arranged.
+    z: w.osdMoving ? 40 : 2
     anchors.fill:parent; anchors.margins:12
-    visible:station.osdEnabled&&!primaryDetached
+    anchors.leftMargin: 12 + (streamsSidebar.visible ? streamsSidebar.width : 0)
+    visible: w.osdMoving || (station.osdEnabled && station.osdSourceMode !== "video" && !primaryDetached)
+    editing: w.osdMoving
+    source: station.osdSourceMode; fontColor: station.osdFontColor; outline: station.osdOutline || station.osdFontColor === "auto"
+    thresholds: station.alertThresholds
+    fcLines: fcOsd.lines; fcColumns: fcOsd.columns; fcRows: fcOsd.rows
     positions:station.osdElements; enabledElements:station.osdEnabledElements; corner:station.osdPosition
     opacityValue:station.osdOpacity; scaleFactor:station.osdScale
     telemetry:t
     video:vd
+    onPositionChanged: function(name, x, y) { w.osdUndo = w.osdUndo.concat([station.osdElements]); station.setOSDElementPosition(name, x, y) }
+   }
+   // On/off for the OSD on the main video (also the O key).
+   Button {
+    objectName: "mainOsdToggle"
+    z: 30
+    visible: !w.osdMoving && station.osdSourceMode !== "video"
+    anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.margins: 10
+    implicitWidth: 64; implicitHeight: 34
+    opacity: hovered ? 1 : 0.6
+    text: station.osdEnabled ? "OSD ✓" : "OSD"
+    font.bold: true
+    onClicked: station.setOSDEnabled(!station.osdEnabled)
+    background: Rectangle { radius: 8; color: theme.overlay; border.color: station.osdEnabled ? theme.overlayOk : theme.overlayDim }
+    contentItem: Text { text: parent.text; color: theme.overlayText; font: parent.font; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+    HoverHint { text: station.osdEnabled ? "Сховати OSD на основному відео (O)." : "Показати OSD на основному відео (O)." }
+   }
+   // While arranging: what to do, and the way out.
+   Rectangle {
+    objectName: "osdMoveBar"
+    visible: w.osdMoving
+    z: 50
+    anchors.bottom: parent.bottom; anchors.bottomMargin: 14; anchors.horizontalCenter: parent.horizontalCenter
+    width: moveRow.implicitWidth + 24; height: 50; radius: 12
+    color: theme.overlay; border.color: theme.overlayOk
+    RowLayout {
+     id: moveRow
+     anchors.centerIn: parent; spacing: 8
+     Text { text: "Перетягніть елементи OSD · вони прилипають один до одного"; color: theme.overlayText; font.bold: true }
+     Button { objectName: "osdMoveUndo"; text: "↶"; enabled: w.osdUndo.length > 0; onClicked: w.undoOsdMove(); HoverHint { text: "Повернути попередній крок (Ctrl+Z)." } }
+     Button { objectName: "osdMoveReset"; text: "Як було за замовчуванням"; onClicked: { w.osdUndo = w.osdUndo.concat([station.osdElements]); station.setOSDElements({}) } }
+     Button { objectName: "osdMoveCancel"; text: "Скасувати"; onClicked: w.finishOsdMove(false); HoverHint { text: "Повернути розстановку, як була до початку (Esc)." } }
+     Button { objectName: "osdMoveDone"; text: "Готово"; font.bold: true; onClicked: w.finishOsdMove(true) }
+    }
    }
    Button {
     objectName: "flightBarShow"
@@ -326,15 +380,7 @@ ApplicationWindow {
      elide: Text.ElideRight
     }
     Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.line }
-    Text {
-     text: "ПОЛІТ"
-     color: sub
-     font.pixelSize: 12
-     font.bold: true
-     Layout.fillWidth: true
-     Layout.leftMargin: 14
-     Layout.topMargin: 5
-    }
+    // Only what matters in flight; service tools live on the home screen (Сервіс).
     Button {
      objectName: "flightMenuPreflight"
      text: "Підготовка до польоту"; font.pixelSize: 15; Layout.fillWidth: true; Layout.preferredHeight: 46
@@ -345,6 +391,18 @@ ApplicationWindow {
      objectName: "flightMenuVideoPresets"
      text: "Пресети відео камери"; font.pixelSize: 15; Layout.fillWidth: true; Layout.preferredHeight: 46
      onClicked: { flightMenu.close(); videoPresets.editStream(0, ""); videoPresetsPopup.open() }
+     background: Rectangle { radius: 8; color: parent.down ? theme.pressed : (parent.hovered ? theme.hover : theme.surface2); border.color: theme.line }
+    }
+    Button {
+     objectName: "flightMenuOsdSettings"
+     text: "Налаштування OSD"; font.pixelSize: 15; Layout.fillWidth: true; Layout.preferredHeight: 46
+     onClicked: { flightMenu.close(); openOsdSettings() }
+     background: Rectangle { radius: 8; color: parent.down ? theme.pressed : (parent.hovered ? theme.hover : theme.surface2); border.color: theme.line }
+    }
+    Button {
+     objectName: "flightMenuAudio"
+     text: "Звук з камери"; font.pixelSize: 15; Layout.fillWidth: true; Layout.preferredHeight: 46
+     onClicked: { flightMenu.close(); audioPopup.open() }
      background: Rectangle { radius: 8; color: parent.down ? theme.pressed : (parent.hovered ? theme.hover : theme.surface2); border.color: theme.line }
     }
     Button {
@@ -360,90 +418,25 @@ ApplicationWindow {
      onClicked: { flightMenu.close(); starlinkPopup.open() }
      background: Rectangle { radius: 8; color: parent.down ? theme.pressed : (parent.hovered ? theme.hover : theme.surface2); border.color: theme.line }
     }
-    Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.line }
-    Text {
-     text: "ВІДЕО І ЗВУК"
-     color: sub
-     font.pixelSize: 12
-     font.bold: true
-     Layout.fillWidth: true
-     Layout.leftMargin: 14
-     Layout.topMargin: 5
-    }
-    Button {
-     objectName: "flightMenuAudio"
-     text: "Звук з камери"; font.pixelSize: 15; Layout.fillWidth: true; Layout.preferredHeight: 46
-     onClicked: { flightMenu.close(); audioPopup.open() }
-     background: Rectangle { radius: 8; color: parent.down ? theme.pressed : (parent.hovered ? theme.hover : theme.surface2); border.color: theme.line }
-    }
-    Switch {
-     text: "Додавати OSD станції поверх відео"
-     font.pixelSize: 15
-     Layout.fillWidth: true
-     Layout.leftMargin: 8
-     checked: station.osdEnabled
-     onToggled: station.setOSDEnabled(checked)
-     HoverHint { text: "Відео камери залишається без змін. Якщо її OSD вбудоване в зображення, прибрати його тут неможливо." }
-    }
-    Button {
-     text: "Налаштувати розташування OSD"
-     objectName: "flightMenuOsdSettings"
-     font.pixelSize: 14
-     Layout.fillWidth: true
-     Layout.preferredHeight: 44
-     onClicked: { flightMenu.close(); openOsdSettings() }
-     background: Rectangle { radius: 8; color: parent.down ? theme.pressed : (parent.hovered ? theme.hover : theme.surface2); border.color: theme.line }
-    }
     Button {
      objectName: "flightMenuDetach"
      visible: primaryDetached || Qt.application.screens.length > 1
      text: primaryDetached ? "Повернути основне відео" : "Основне відео — на другий екран"
-     font.pixelSize: 14
-     Layout.fillWidth: true
-     Layout.preferredHeight: 46
+     font.pixelSize: 15; Layout.fillWidth: true; Layout.preferredHeight: 46
      enabled: (primaryDetached || player.playbackState === MediaPlayer.PlayingState)
      onClicked: { primaryDetached = !primaryDetached; flightMenu.close() }
      background: Rectangle { radius: 8; color: parent.down ? theme.pressed : (parent.hovered ? theme.hover : theme.surface2); border.color: theme.line }
     }
-    Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.line }
-    Text {
-     text: "СЕРВІС"
-     color: sub
-     font.pixelSize: 12
-     font.bold: true
-     Layout.fillWidth: true
-     Layout.leftMargin: 14
-     Layout.topMargin: 5
-    }
-    Button {
-     text: "Перейти до сервісного режиму"; font.pixelSize: 14; Layout.fillWidth: true; Layout.preferredHeight: 46
-     onClicked: { flightMenu.close(); enterServiceMode() }
-     background: Rectangle { radius: 8; color: parent.down ? theme.pressed : (parent.hovered ? theme.hover : theme.surface2); border.color: theme.line }
-    }
-    Button {
-     text: "Перевірка обладнання (Hardware E2E)"; font.pixelSize: 14; Layout.fillWidth: true; Layout.preferredHeight: 46
-     onClicked: { flightMenu.close(); hardwareE2EPopup.open() }
-     background: Rectangle { radius: 8; color: parent.down ? theme.pressed : (parent.hovered ? theme.hover : theme.surface2); border.color: theme.line }
-    }
-    Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.line }
+    Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; Layout.topMargin: 4; color: theme.line }
     Button {
      objectName: "flightMenuDisconnect"
-     text: "Відключити камеру"
-     font.pixelSize: 15
-     Layout.fillWidth: true
-     Layout.preferredHeight: 48
+     text: "Відключити камеру"; font.pixelSize: 15; Layout.fillWidth: true; Layout.preferredHeight: 46
      onClicked: { flightMenu.close(); flightBar.leaveFlight() }
      background: Rectangle { radius: 8; color: parent.hovered ? theme.badTint : theme.surface2; border.color: theme.bad }
     }
     Button {
-     objectName: "flightMenuMinimize"
-     text: "Згорнути вікно"; font.pixelSize: 14; Layout.fillWidth: true; Layout.preferredHeight: 44
-     onClicked: { flightMenu.close(); w.showMinimized() }
-     background: Rectangle { radius: 8; color: parent.down ? theme.pressed : (parent.hovered ? theme.hover : theme.surface2); border.color: theme.line }
-    }
-    Button {
      objectName: "flightMenuQuit"
-     text: "Вийти з програми"; font.pixelSize: 14; Layout.fillWidth: true; Layout.preferredHeight: 44
+     text: "Вийти з програми"; font.pixelSize: 15; Layout.fillWidth: true; Layout.preferredHeight: 46
      onClicked: { flightMenu.close(); w.askQuit() }
      background: Rectangle { radius: 8; color: parent.hovered ? theme.badTint : theme.surface2; border.color: theme.bad }
     }
@@ -499,7 +492,7 @@ ApplicationWindow {
     ]
     pages:({presets:presetsPage,osd:osdPage,controller:controllerPage,recording:recordingPage,appearance:appearancePage,zerotier:zerotierPage,backup:backupPage})
     onCloseRequested:stationSettingsPopup.close()
-    onPageLoaded:function(key,item){if(key==="osd")item.editingAllowed=Qt.binding(function(){return t.armed!==true})}
+    
     Component{id:presetsPage;PresetsPanel{}}
     Component{id:osdPage;OsdSettingsPanel{}}
     Component{id:controllerPage;ControllerPanel{}}
@@ -522,14 +515,23 @@ ApplicationWindow {
     tabs:[
      {key:"diagnostics",label:"Діагностика",detail:"Перевірити підключення"},
      {key:"timeline",label:"Події",detail:"Історія важливих змін"},
-     {key:"firmware",label:"Прошивка камери",detail:"Оновлення камери"}
+     {key:"firmware",label:"Прошивка камери",detail:"Оновлення камери"},
+     {key:"hardware",label:"Перевірка обладнання",detail:"Hardware E2E, сервісний режим"}
     ]
-    pages:({diagnostics:diagnosticsPage,timeline:timelinePage,firmware:firmwarePage})
+    pages:({diagnostics:diagnosticsPage,timeline:timelinePage,firmware:firmwarePage,hardware:hardwareToolsPage})
     onCloseRequested:servicePopup.close()
     onPageLoaded:function(key,item){if(key==="firmware")item.activeDevice()}
     Component{id:diagnosticsPage;DiagnosticsPanel{}}
     Component{id:timelinePage;TimelinePanel{}}
     Component{id:firmwarePage;FirmwareCenter{}}
+    Component{id:hardwareToolsPage;ColumnLayout{spacing:12
+     Text{text:"ПЕРЕВІРКА ОБЛАДНАННЯ";color:fg;font.pixelSize:20;font.bold:true}
+     Text{text:"Інструменти для обслуговування камери. У польоті вони не потрібні, тому їх немає в меню польоту.";color:sub;wrapMode:Text.Wrap;Layout.fillWidth:true}
+     Button{objectName:"serviceHardwareE2E";text:"Перевірка обладнання (Hardware E2E)";Layout.preferredHeight:theme.target;onClicked:{servicePopup.close();hardwareE2EPopup.open()}}
+     Button{objectName:"serviceModeEnter";text:"Перейти до сервісного режиму";enabled:connected;Layout.preferredHeight:theme.target;onClicked:{servicePopup.close();enterServiceMode()}}
+     Text{visible:!connected;text:"Сервісний режим доступний, коли вибрано камеру.";color:sub;font.pixelSize:12}
+     Item{Layout.fillHeight:true}
+    }}
    }}
   }
  }

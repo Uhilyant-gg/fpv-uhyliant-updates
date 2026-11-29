@@ -211,12 +211,14 @@ def test_the_map_is_a_window_that_spends_no_bitrate(tmp_path):
 
 def test_each_stream_has_its_own_way_of_showing(tmp_path):
     rt, _ = make(tmp_path)
-    assert rt.display("thermal") == {"fill": False, "rotate": 0, "mirror": False}
+    assert rt.display("thermal") == {"fill": False, "rotate": 0, "mirror": False, "osd": False}
     rt.setDisplay("thermal", "rotate", 180)
     rt.setDisplay("thermal", "mirror", True)
     rt.setDisplay("thermal", "rotate", 33)
     rt.setDisplay("thermal", "unknown", 1)
-    assert rt.display("thermal") == {"fill": False, "rotate": 0, "mirror": True}
+    assert rt.display("thermal") == {"fill": False, "rotate": 0, "mirror": True, "osd": False}
+    rt.setDisplay("thermal", "osd", True)
+    assert rt.display("thermal")["osd"] is True, "each window has its own OSD on/off"
     rt.setDisplay("thermal", "rotate", 180)
     rt.open("thermal")
     assert rt.windows[0]["display"]["rotate"] == 180

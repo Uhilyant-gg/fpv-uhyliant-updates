@@ -200,3 +200,26 @@ The station has no simulation mode. The drawn world with invented telemetry is g
 screen, the menu, preflight and the flight screen. The OSD layout is arranged in Settings → OSD with
 its own layout-only preview, and the flight menu always offers "Налаштувати розташування OSD"
 (locked while the drone is armed). A fuller simulation of devices was proposed and declined.
+
+## OSD: presets, source, arranging on screen (owner decisions, 2026-11-29)
+
+- **OSD presets** are named looks of the OSD (source, size, transparency, font colour, outline,
+  elements and their places). They are not tied to a drone: the preset chosen last stays active,
+  also after a restart, and every change made while it is active goes into it. Vehicle presets no
+  longer change the OSD; they keep the alert thresholds.
+- **Source:** "OSD польотника" draws the flight controller's own OSD screen sent over MSP
+  DisplayPort (Betaflight/INAV, ArduPilot with an MSP DisplayPort OSD), as in goggles; when the
+  controller sends none, its data is shown as tiles. "Лише OSD у відео" draws nothing over the
+  video. "Польотника і плитки станції" draws both. Only letters, digits and known symbols of the
+  controller's font are shown; to be checked on real hardware.
+- **Look:** size 70–200 %, background transparency, font colour (Авто = white with an outline,
+  white, yellow, green, cyan), outline on/off. Battery and link turn amber near the alert
+  threshold and red past it.
+- **Arranging:** the sidebar "OSD" tile puts the flight screen into arranging: elements are
+  dragged and stick to their neighbours (side by side with a small gap, or aligned), to the safe
+  edges, the centre and the thirds, with guide lines; a dropped element never covers another.
+  Undo (Ctrl+Z), reset, cancel (Esc), done. Allowed even when the drone is armed.
+- **On/off per window:** a button on the main video and on every additional video window; the O
+  key toggles the main video's OSD.
+- **Flight menu** keeps only flight items; Hardware E2E and the service mode moved to
+  Сервіс → Перевірка обладнання on the home screen.

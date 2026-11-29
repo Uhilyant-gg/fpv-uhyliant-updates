@@ -90,7 +90,10 @@ class PresetsRuntime(QObject):
             self._set_message("preset-not-found", False)
             self.changed.emit()
             return False
-        if not self._station.applySettings(preset["settings"]):
+        # OSD does not belong to a drone (owner decision): a vehicle preset keeps the current OSD.
+        settings = dict(preset["settings"])
+        settings["osd"] = self._station.exportSettings()["osd"]
+        if not self._station.applySettings(settings):
             self._set_message("settings-apply-failed", False)
             self.changed.emit()
             return False
@@ -144,7 +147,8 @@ class PresetsRuntime(QObject):
     @Property(bool, notify=changed)
     def dirty(self):
         active = self._active()
-        return active is not None and active["settings"] != self._station.exportSettings()
+        current = self._station.exportSettings()
+        return active is not None and active["settings"].get("alerts") != current.get("alerts")
 
     @Property(str, notify=changed)
     def message(self):

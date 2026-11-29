@@ -25,7 +25,7 @@ MIN_WIDTH, MAX_WIDTH = 0.12, 0.7
 GAP = 0.006
 
 
-DISPLAY_DEFAULT = {"fill": False, "rotate": 0, "mirror": False}
+DISPLAY_DEFAULT = {"fill": False, "rotate": 0, "mirror": False, "osd": False}
 
 
 def channel_for(stream) -> int:

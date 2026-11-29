@@ -31,6 +31,8 @@ def _meta_names(meta):
 # QML context property name -> (module, class) as registered in main.py.
 MODELS = {
     "station": ("backend", "Station"),
+    "osdPresets": ("osd_presets", "OsdPresetsRuntime"),
+    "fcOsd": ("osd_displayport", "DisplayPortScreen"),
     "homeDashboard": ("backend", "HomeDashboard"),
     "devicesModel": ("devices_routeaware", "Devices"),
     "videoRuntime": ("video", "VideoRuntime"),

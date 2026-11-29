@@ -34,6 +34,14 @@ DEFAULT_ELEMENT_VISIBILITY.update({"homeDistance": False, "reticle": False, "hor
 DEFAULT_OPACITY = 0.58
 DEFAULT_SCALE = 1.0
 DEFAULT_POSITION = "corners"
+# What the station draws over the video: the flight controller's own OSD ("fc", as in goggles;
+# data tiles when the controller sends no OSD screen), nothing ("video": only what the camera
+# already burned in), or both the controller's OSD screen and the station's tiles.
+SOURCES = ("fc", "video", "both")
+DEFAULT_SOURCE = "fc"
+FONT_COLORS = ("auto", "white", "yellow", "green", "cyan")
+DEFAULT_FONT_COLOR = "white"
+SCALE_MIN, SCALE_MAX = 0.7, 2.0
 
 
 def default_settings() -> dict[str, Any]:
@@ -45,6 +53,9 @@ def default_settings() -> dict[str, Any]:
             "position": DEFAULT_POSITION,
             "elements": {},
             "elementVisibility": dict(DEFAULT_ELEMENT_VISIBILITY),
+            "source": DEFAULT_SOURCE,
+            "fontColor": DEFAULT_FONT_COLOR,
+            "outline": True,
         },
         "alerts": {name: spec[0] for name, spec in THRESHOLD_SPEC.items()},
     }
@@ -80,11 +91,20 @@ def validate_station_settings(value: Any) -> dict[str, Any]:
     if "opacity" in osd:
         out["opacity"] = _number(osd["opacity"], 0.0, 1.0)
     if "scale" in osd:
-        out["scale"] = _number(osd["scale"], 0.85, 1.3)
+        out["scale"] = _number(osd["scale"], SCALE_MIN, SCALE_MAX)
     if "position" in osd:
         if osd["position"] not in POSITIONS:
             raise ValueError("station-settings-invalid")
         out["position"] = osd["position"]
+    for key, allowed in (("source", SOURCES), ("fontColor", FONT_COLORS)):
+        if key in osd:
+            if osd[key] not in allowed:
+                raise ValueError("station-settings-invalid")
+            out[key] = osd[key]
+    if "outline" in osd:
+        if not isinstance(osd["outline"], bool):
+            raise ValueError("station-settings-invalid")
+        out["outline"] = osd["outline"]
     if "elements" in osd:
         elements = osd["elements"]
         if not isinstance(elements, Mapping):
@@ -95,7 +115,10 @@ def validate_station_settings(value: Any) -> dict[str, Any]:
             if (
                 not isinstance(position, (list, tuple))
                 or len(position) != 2
-                or not all(type(n) is int and 0 <= n <= 100 for n in position)
+                or not all(
+                    isinstance(n, (int, float)) and not isinstance(n, bool) and math.isfinite(n) and 0 <= n <= 100
+                    for n in position
+                )
             ):
                 raise ValueError("station-settings-invalid")
             out["elements"][name] = [position[0], position[1]]
