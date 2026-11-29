@@ -91,8 +91,16 @@ def test_each_flight_gets_its_own_folder_with_seconds_events_and_summary(tmp_pat
     assert opened == [str(folder)]
 
 
-def test_a_short_visit_writes_a_log_but_no_popup(tmp_path):
+def test_a_short_visit_without_arming_leaves_nothing_in_the_journal(tmp_path):
     rt, clock, _ = make(tmp_path, [{"fps": 30, "lost": False}])
+    finished = []
+    rt.finished.connect(lambda: finished.append(1))
+    fly(rt, clock, 5)
+    assert finished == [] and list((tmp_path / "box").iterdir()) == [] and rt.flights == []
+
+
+def test_a_short_armed_flight_is_kept_without_a_popup(tmp_path):
+    rt, clock, _ = make(tmp_path, [{"fps": 30, "lost": False, "armed": True}])
     finished = []
     rt.finished.connect(lambda: finished.append(1))
     fly(rt, clock, 5)

@@ -83,7 +83,7 @@ Item {
      anchors.fill: parent; anchors.margins: 14; spacing: 10
      RowLayout { Layout.fillWidth: true; Text { text: "ЗНАЙДЕНІ"; color: muted; font.bold: true; font.pixelSize: 11 } Item { Layout.fillWidth: true } Text { text: root.newFound.length === 0 ? "" : "Оберіть камеру для продовження"; color: muted; font.pixelSize: 11 } }
      ListView {
-      id: foundList; Layout.fillWidth: true; Layout.fillHeight: true; spacing: 8; clip: true; model: root.newFound
+      id: foundList; visible: root.newFound.length > 0; Layout.fillWidth: true; Layout.fillHeight: true; spacing: 8; clip: true; model: root.newFound
       delegate: Rectangle {
        required property var modelData
        width: foundList.width; height: 78; radius: 13
@@ -92,7 +92,10 @@ Item {
        RowLayout { anchors.fill: parent; anchors.margins: 12; Text { text: modelData.name && modelData.name !== modelData.host && modelData.name.indexOf(modelData.host) < 0 ? modelData.name : (modelData.openipc ? "Нова камера OpenIPC" : "Пристрій у мережі"); color: fg; font.pixelSize: 15; font.bold: true; Layout.fillWidth: true } Text { text: root.readiness(modelData).ready ? (root.readySaved(modelData) ? "Готова · додана" : "Готова") : (root.readiness(modelData).stageable ? root.readiness(modelData).reason : (modelData.authRequired ? "Потрібен логін" : "Кандидат")); color: root.readiness(modelData).ready ? accent : muted; elide: Text.ElideRight; Layout.maximumWidth: 260 } }
       }
      }
-     ColumnLayout { visible: root.newFound.length === 0 && !devicesModel.scanning; Layout.fillWidth: true; Layout.alignment: Qt.AlignHCenter | Qt.AlignVCenter; Text { text: devicesModel.discovered.length > 0 ? "Нових камер не знайдено" : "Нічого не знайдено"; color: fg; font.pixelSize: 18; font.bold: true; Layout.fillWidth: true; wrapMode: Text.WordWrap } Text { text: "Станція шукала в мережах цього ПК. Якщо камера ввімкнена, спробуйте ще раз або додайте її вручну в «Додатково»."; color: muted; Layout.fillWidth: true; wrapMode: Text.WordWrap } }
+     Item { visible: root.newFound.length === 0; Layout.fillWidth: true; Layout.fillHeight: true
+      ColumnLayout { visible: !devicesModel.scanning; anchors.centerIn: parent; width: Math.min(parent.width, 420); spacing: 6
+       Text { text: devicesModel.discovered.length > 0 ? "Нових камер не знайдено" : "Нічого не знайдено"; color: fg; font.pixelSize: 18; font.bold: true; Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.Wrap }
+       Text { text: "Станція шукала в мережах цього ПК. Якщо камера ввімкнена, спробуйте ще раз або додайте її вручну в «Додатково»."; color: muted; Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.Wrap } } }
      RowLayout {
       Layout.fillWidth: true
       visible: root.newFound.length > 0

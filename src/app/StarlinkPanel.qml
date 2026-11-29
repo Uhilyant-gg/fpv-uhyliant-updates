@@ -30,6 +30,7 @@ Item {
   var t = starlinkDish.status.stateText
   return t === "завантажується" ? 1 : (t === "шукає супутник" ? 2 : (t === "на зв’язку" ? 3 : -1))
  }
+ readonly property bool fcSeen: typeof flightAlerts !== "undefined" && flightAlerts !== null && flightAlerts.telemetrySeen === true
  readonly property var rows: [
   {label: "Антена Starlink", level: !starlinkDish.available ? "unknown" : (pathStep === 3 ? ((starlinkDish.status.alerts || []).length > 0 || starlinkDish.status.currentlyObstructed ? "attention" : "ready") : "attention"),
    detail: starlinkDish.available ? starlinkDish.status.stateText : (starlinkDish.reason || "дані ще не отримано")},
@@ -37,8 +38,8 @@ Item {
    detail: link.state === "available" ? "Станція бачить камеру · затримка " + link.label : (link.state === "unconfigured" ? "Адресу камери ще не отримано" : (link.state === "unavailable" ? "Камера не відповідає · відновлюю" : "Перевіряю"))},
   {label: "Відео", level: linkMonitor.lost ? "problem" : (linkMonitor.fps > 0 ? "ready" : "unknown"),
    detail: linkMonitor.lost ? "Відео немає " + linkMonitor.lostSeconds + " с" : (linkMonitor.fps > 0 ? linkMonitor.fps + " кадрів/с" : "Немає даних")},
-  {label: "Телеметрія", level: telemetry.connected === true ? "ready" : (telemetry.connected === false ? "problem" : "unknown"),
-   detail: telemetry.connected === true ? "Дані польотника надходять" : (telemetry.connected === false ? "Дані польотника не надходять" : "Немає даних")},
+  {label: "Телеметрія", level: telemetry.connected === true ? "ready" : (telemetry.connected === false && fcSeen ? "problem" : "unknown"),
+   detail: telemetry.connected === true ? "Дані польотника надходять" : (fcSeen ? "Дані польотника не надходять" : "Польотник не підключено")},
   {label: "Керування", level: controlHealth === "ready" ? "ready" : (controlHealth === "problem" ? "problem" : (controlHealth === "attention" ? "attention" : "unknown")),
    detail: typeof controllerRuntime !== "undefined" && controllerRuntime && controllerRuntime.summary ? controllerRuntime.summary : "Немає даних"}
  ]

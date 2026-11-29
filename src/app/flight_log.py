@@ -459,6 +459,10 @@ class BlackBoxRuntime(QObject):
             summary = log.close(self._now().strftime("%Y-%m-%d %H:%M:%S"))
         except OSError:
             summary = {}
+        if summary.get("durationS", 0) < SHORT_FLIGHT_S and not any(x.get("armed") for x in log.samples):
+            # A short look at the flight screen without arming is not a flight: nothing for the journal.
+            shutil.rmtree(log.folder, ignore_errors=True)
+            summary = {}
         self._summary = summary
         self._flights = list_flights(Path(self.folder), self._now().date())
         self.changed.emit()
