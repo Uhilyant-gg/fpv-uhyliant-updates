@@ -154,6 +154,24 @@ class ZeroTierLocal:
                 result["peers"][str(peer["address"]).lower()] = {"latency": latency, "direct": direct}
         return result
 
+    def call(self, method: str, path: str, body: dict | None = None):
+        """One request to the local service (also its network controller). Raises OSError/ValueError."""
+        token = self._token()
+        if not token:
+            raise OSError("zerotier-no-token")
+        data = json.dumps(body).encode("utf-8") if body is not None else (b"{}" if method == "POST" else None)
+        return self._request(method, path, token, data)
+
+    def leave(self, network_id: str) -> bool:
+        token = self._token()
+        if not token:
+            return False
+        try:
+            self._request("DELETE", f"/network/{validate_network_id(network_id)}", token, None)
+        except (OSError, ValueError):
+            return False
+        return True
+
     def join(self, network_id: str) -> bool:
         token = self._token()
         if not token:

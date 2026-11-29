@@ -133,7 +133,7 @@ class AccountRuntime(QObject):
 
     @Property(bool, constant=True)
     def serverAvailable(self):
-        return False
+        return True
 
     # --- actions -------------------------------------------------------------------
     @Slot(str, result=bool)
@@ -142,17 +142,40 @@ class AccountRuntime(QObject):
 
     @Slot(str, str, str, result=str)
     def createLocal(self, callsign, email, station_name):
-        """Create a local account; returns '' or a plain reason. The first one keeps this station's data."""
+        return self.createAccount('local', callsign, email, station_name, '')
+
+    @Slot(str, str, str, str, str, result=str)
+    def createAccount(self, mode, callsign, email, station_name, extra):
+        """Create an account; returns '' or a plain reason. The first one keeps this station's data.
+
+        mode: 'local'; 'owner' (extra: the group's name); 'member' (extra: the invitation code).
+        """
+        import invite_code
+
         callsign, email = _clean(callsign), str(email or '').strip()
+        if mode not in MODES:
+            return 'Невідомий вид акаунта.'
         if not callsign:
             return 'Вкажіть позивний.'
         if not valid_email(email):
             return 'Пошта виглядає неправильно.'
+        if mode != 'local' and not email:
+            return 'Для сервера групи потрібна пошта — для відновлення пароля.'
+        server = {}
+        if mode == 'owner':
+            server = {'name': _clean(extra) or 'Моя група'}
+        elif mode == 'member':
+            try:
+                invite_code.parse(extra)
+            except ValueError:
+                return 'Код запрошення неправильний. Перевірте його.'
+            server = {'code': str(extra).strip().upper(), 'status': 'pending'}
         first = not self._registry['accounts']
         account_id = app_paths.MAIN if first else uuid.uuid4().hex[:12]
-        self._registry['accounts'].append(
-            {'id': account_id, 'callsign': callsign, 'email': email, 'mode': 'local', 'created': int(time.time())}
-        )
+        entry = {'id': account_id, 'callsign': callsign, 'email': email, 'mode': mode, 'created': int(time.time())}
+        if server:
+            entry['server'] = server
+        self._registry['accounts'].append(entry)
         if _clean(station_name):
             self._registry['stationName'] = _clean(station_name)
         self._registry['active'] = account_id
@@ -166,6 +189,19 @@ class AccountRuntime(QObject):
             self.changed.emit()
             self.restartRequested.emit()
         return ''
+
+    def server_info(self):
+        a = self._account()
+        return dict(a.get('server') or {}) if a else {}
+
+    def update_server(self, **values):
+        a = self._account()
+        if a is None:
+            return False
+        a.setdefault('server', {}).update(values)
+        ok = self._save()
+        self.changed.emit()
+        return ok
 
     @Slot(str, str, str, result=bool)
     def save(self, callsign, email, station_name):

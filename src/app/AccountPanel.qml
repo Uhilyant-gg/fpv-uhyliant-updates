@@ -12,8 +12,16 @@ Item {
  property string message: ""
  property string switchTo: ""
 
- ColumnLayout {
+ Flickable {
+  id: scroll
   anchors.fill: parent
+  contentHeight: body.implicitHeight
+  clip: true
+  boundsBehavior: Flickable.StopAtBounds
+  ScrollBar.vertical: ScrollBar { policy: scroll.contentHeight > scroll.height ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded }
+ ColumnLayout {
+  id: body
+  width: scroll.width - 14
   spacing: 12
   RowLayout {
    Layout.fillWidth: true
@@ -85,10 +93,55 @@ Item {
     onClicked: root.message = account.save(callsignField.text, emailField.text, stationField.text) ? "Збережено." : "Перевірте позивний і пошту."
    }
   }
-  Text {
-   text: "Сервер групи (створити свій або доєднатися за кодом) з’явиться в наступній версії. Тоді камери й налаштування будуть спільні для пілотів групи і з’являтимуться на будь-якому комп’ютері після входу."
-   color: theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
+  Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.line }
+  // The group server of this account: the owner's controls, or the member's state.
+  ColumnLayout {
+   objectName: "accountGroup"
+   Layout.fillWidth: true
+   spacing: 8
+   Text { text: groupServer.role === "" ? "Сервер групи" : "Група «" + groupServer.serverName + "»"; color: theme.text; font.pixelSize: 16; font.bold: true }
+   Text {
+    visible: groupServer.role === ""
+    text: "Цей акаунт локальний. Щоб працювати з групою, додайте акаунт: «Створити свій сервер» або «Доєднатися до сервера»."
+    color: theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
+   }
+   RowLayout {
+    visible: groupServer.role !== ""
+    Text { text: groupServer.message; color: groupServer.status === "failed" || groupServer.status === "declined" ? theme.bad : theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+    Button { visible: groupServer.role === "member" && (groupServer.status === "failed" || groupServer.status === "declined"); text: "Спробувати ще"; onClicked: groupServer.retryJoin() }
+    Button { visible: groupServer.role === "owner" && groupServer.status === "failed"; text: "Спробувати ще"; onClicked: groupServer.retryCreate() }
+   }
+   RowLayout {
+    visible: groupServer.role === "owner" && groupServer.inviteCode !== ""
+    Layout.fillWidth: true
+    InviteCodeRow { Layout.fillWidth: true }
+    Button { objectName: "inviteNew"; text: "Новий код"; flat: true; onClicked: groupServer.newInviteCode()
+     ToolTip.visible: hovered; ToolTip.text: "Старий код перестане діяти" }
+   }
+   Text { visible: groupServer.requests.length > 0; text: "Запити на приєднання"; color: theme.text; font.pixelSize: 14; font.bold: true; Layout.topMargin: 4 }
+   Repeater {
+    model: groupServer.requests
+    delegate: RowLayout {
+     required property var modelData
+     Layout.fillWidth: true
+     Text { text: modelData.callsign + (modelData.email ? " · " + modelData.email : "") + (modelData.stationName ? " · " + modelData.stationName : ""); color: theme.text; font.pixelSize: 13; Layout.fillWidth: true; elide: Text.ElideRight }
+     Button { objectName: "requestDecline"; text: "Відхилити"; flat: true; onClicked: groupServer.decline(modelData.requestId) }
+     Button { objectName: "requestApprove"; text: "Погодити"; onClicked: groupServer.approve(modelData.requestId) }
+    }
+   }
+   Text { visible: groupServer.members.length > 0; text: "Пілоти групи (" + groupServer.members.length + ")"; color: theme.text; font.pixelSize: 14; font.bold: true; Layout.topMargin: 4 }
+   Repeater {
+    model: groupServer.members
+    delegate: RowLayout {
+     required property var modelData
+     Layout.fillWidth: true
+     Text { text: modelData.callsign + (modelData.role === "owner" ? " · власник" : "") + (modelData.stationName ? " · " + modelData.stationName : ""); color: theme.textDim; font.pixelSize: 13; Layout.fillWidth: true; elide: Text.ElideRight }
+     Button { visible: modelData.role !== "owner"; text: "Відключити"; flat: true; onClicked: groupServer.removeMember(modelData.nodeId)
+      ToolTip.visible: hovered; ToolTip.text: "Станція пілота одразу втратить доступ до мережі групи" }
+    }
+   }
   }
   Item { Layout.fillHeight: true }
+ }
  }
 }

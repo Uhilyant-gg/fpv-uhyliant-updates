@@ -25,11 +25,14 @@ Popup {
   choice = "local"; error = ""
   callsignField.text = addMode ? "" : account.callsign
   emailField.text = ""
+  groupField.text = ""
+  codeField.text = ""
   stationField.text = account.stationName
   open()
  }
  function createAccount() {
-  error = account.createLocal(callsignField.text, emailField.text, stationField.text)
+  var extra = choice === "owner" ? groupField.text : (choice === "member" ? codeField.text : "")
+  error = account.createAccount(choice, callsignField.text, emailField.text, stationField.text, extra)
   if (error === "") step = addMode ? 3 : 2
  }
 
@@ -71,8 +74,8 @@ Popup {
    Repeater {
     model: [
      {key: "local", title: "Працювати локально", detail: "Лише на цьому комп’ютері. Увійти на сервер можна пізніше — камери й налаштування перейдуть разом.", ready: true},
-     {key: "owner", title: "Створити свій сервер", detail: "Ця станція стане сервером вашої групи, ви — власник. З’явиться в наступній версії.", ready: false},
-     {key: "member", title: "Доєднатися до сервера", detail: "За кодом запрошення; власник сервера погодить. З’явиться в наступній версії.", ready: false}
+     {key: "owner", title: "Створити свій сервер", detail: "Ця станція стане сервером вашої групи, ви — власник. Інші пілоти приєднуються за кодом.", ready: true},
+     {key: "member", title: "Доєднатися до сервера", detail: "Введіть код запрошення від власника сервера; він погодить ваш запит.", ready: true}
     ]
     delegate: Button {
      required property var modelData
@@ -96,6 +99,10 @@ Popup {
     TextField { id: callsignField; objectName: "wizardCallsign"; placeholderText: "Наприклад, Сокіл"; maximumLength: 40; Layout.fillWidth: true }
     Text { text: "Пошта для відновлення"; color: theme.text; font.pixelSize: 14 }
     TextField { id: emailField; objectName: "wizardEmail"; placeholderText: "name@example.com"; maximumLength: 120; inputMethodHints: Qt.ImhEmailCharactersOnly; Layout.fillWidth: true }
+    Text { visible: root.choice === "owner"; text: "Назва групи"; color: theme.text; font.pixelSize: 14 }
+    TextField { id: groupField; visible: root.choice === "owner"; objectName: "wizardGroup"; placeholderText: "Наприклад, Група Схід"; maximumLength: 40; Layout.fillWidth: true }
+    Text { visible: root.choice === "member"; text: "Код запрошення"; color: theme.text; font.pixelSize: 14 }
+    TextField { id: codeField; visible: root.choice === "member"; objectName: "wizardCode"; placeholderText: "XXXXX-XXXXX-XXXXX-XXXXX"; maximumLength: 30; font.family: "monospace"; Layout.fillWidth: true }
     Text { visible: !root.addMode; text: "Назва станції"; color: theme.text; font.pixelSize: 14 }
     TextField { id: stationField; visible: !root.addMode; objectName: "wizardStation"; placeholderText: "Наприклад, Станція 1 (необов’язково)"; maximumLength: 40; Layout.fillWidth: true }
    }
@@ -108,10 +115,24 @@ Popup {
    spacing: 10
    Text { text: "Мережа"; color: theme.text; font.pixelSize: 22; font.bold: true }
    Text {
+    visible: groupServer.role === ""
     text: "Локальний акаунт працює без сервера групи. Коли увійдете на сервер (меню «Акаунт»), станція сама підключиться до мережі ZeroTier групи."
     color: theme.textDim; font.pixelSize: 15; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }
-   Text { text: "ZeroTier на цьому комп’ютері: " + (connectionsRuntime.zerotierText || "не знайдено"); color: theme.text; font.pixelSize: 14 }
+   Text {
+    visible: groupServer.role !== ""
+    objectName: "wizardGroupStatus"
+    text: groupServer.message
+    color: groupServer.status === "failed" || groupServer.status === "declined" ? theme.bad : theme.text
+    font.pixelSize: 16; font.bold: true; wrapMode: Text.WordWrap; Layout.fillWidth: true
+   }
+   InviteCodeRow { visible: groupServer.role === "owner" && groupServer.inviteCode !== ""; Layout.fillWidth: true }
+   Text {
+    visible: groupServer.role === "member" && groupServer.status === "waiting"
+    text: "Можна вже працювати: щойно власник погодить, станція сама підключиться до мережі групи."
+    color: theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
+   }
+   Text { visible: groupServer.role === "" || groupServer.status === "failed"; text: "ZeroTier на цьому комп’ютері: " + (connectionsRuntime.zerotierText || "не знайдено"); color: theme.text; font.pixelSize: 14 }
   }
 
   // 3. Done

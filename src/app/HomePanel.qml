@@ -324,6 +324,27 @@ Item {
     Layout.fillWidth: true
     Layout.fillHeight: true
     spacing: 12
+    // A pilot asks to join the group of this station's server: the owner decides here.
+    Rectangle {
+     objectName: "homeJoinRequest"
+     visible: groupServer.requests.length > 0
+     Layout.fillWidth: true
+     implicitHeight: 52
+     radius: 10
+     color: theme.warnTint
+     border.color: theme.warn
+     readonly property var first: groupServer.requests.length > 0 ? groupServer.requests[0] : ({})
+     RowLayout {
+      anchors.fill: parent; anchors.leftMargin: 14; anchors.rightMargin: 8
+      spacing: 8
+      Text {
+       text: "Запит на приєднання до групи: " + (parent.parent.first.callsign || "") + (parent.parent.first.email ? " (" + parent.parent.first.email + ")" : "") + (groupServer.requests.length > 1 ? " · ще " + (groupServer.requests.length - 1) : "")
+       color: theme.text; font.pixelSize: 14; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true
+      }
+      Button { text: "Відхилити"; flat: true; onClicked: groupServer.decline(parent.parent.first.requestId) }
+      Button { objectName: "homeJoinApprove"; text: "Погодити"; onClicked: groupServer.approve(parent.parent.first.requestId) }
+     }
+    }
     RowLayout {
      Layout.fillWidth: true
      Layout.preferredHeight: theme.target

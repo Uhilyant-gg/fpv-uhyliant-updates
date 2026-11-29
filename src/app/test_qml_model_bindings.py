@@ -35,6 +35,7 @@ MODELS = {
     "fcOsd": ("osd_displayport", "DisplayPortScreen"),
     "account": ("account", "AccountRuntime"),
     "changelog": ("changelog", "Changelog"),
+    "groupServer": ("group_runtime", "GroupRuntime"),
     "homeDashboard": ("backend", "HomeDashboard"),
     "devicesModel": ("devices_routeaware", "Devices"),
     "videoRuntime": ("video", "VideoRuntime"),

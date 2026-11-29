@@ -202,10 +202,16 @@ def main():
     from account import AccountRuntime
     from changelog import Changelog
 
+    zerotier_local_service = ZeroTierLocal()
     account = AccountRuntime(
         None, d, legacy_path=ACCOUNT_DATA / 'account.json', wizard=not x.first_run_acceptance_smoke
     )
     changelog = Changelog()
+    from group_runtime import GroupRuntime
+
+    group = GroupRuntime(
+        account, zerotier_local_service, ACCOUNT_DATA / 'group-server.json', serve=not x.first_run_acceptance_smoke
+    )
     harness.mark('restore', detail={'savedDevices': d.count})
     home = HomeDashboard(d)
     video = VideoWorkspaceRuntime(d)
@@ -304,7 +310,7 @@ def main():
         camera_setup=configure_camera,
         camera_inspect=inspector.inspect,
         camera_inspect_close=inspector.close_all,
-        zerotier=ZeroTierLocal(),
+        zerotier=zerotier_local_service,
         listen=not x.first_run_acceptance_smoke,
         sdp_folder=ACCOUNT_DATA / 'push-video',
         relay=RtpRelay,
@@ -544,6 +550,7 @@ def main():
         ('fcOsd', msp.displayport),
         ('account', account),
         ('changelog', changelog),
+        ('groupServer', group),
     ]:
         ctx.setContextProperty(name, obj)
     ctx.setContextProperty('appWindowTitle', WINDOW_TITLE)
@@ -553,6 +560,7 @@ def main():
     harness.mark('qml-load-complete')
 
     def shutdown():
+        group.shutdown()
         hardware_e2e.reset()
         credentials.clear()
         dvr_runtime.shutdown()
@@ -635,6 +643,8 @@ def main():
             QTimer.singleShot(0, app.quit)
 
     QTimer.singleShot(0, show_home)
+    if not x.first_run_acceptance_smoke:
+        QTimer.singleShot(500, group.start)
     if not x.first_run_acceptance_smoke:
         QTimer.singleShot(0, m.start)
         QTimer.singleShot(1500, controller.startIdleObservation)

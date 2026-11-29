@@ -40,6 +40,7 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "LinkGraph.qml",
                 "StarlinkPanel.qml",
                 "HomePanel.qml",
+                "InviteCodeRow.qml",
                 "HoverHint.qml",
                 "LayoutsPanel.qml",
                 "Main.qml",
