@@ -7,6 +7,7 @@ import QtQuick.Layouts
 // Only what is connected or set up is listed; nothing is guessed.
 Item {
  id: root
+ property bool restartLater: false
  signal openDevices()
  signal openFirmware()
  signal openUpdate()
@@ -196,14 +197,48 @@ Item {
     Text { text: "ФПВ УХИЛЯНТ"; color: theme.text; font.pixelSize: 20; font.bold: true; font.letterSpacing: 1 }
     Text { text: "НАЗЕМНА СТАНЦІЯ  ·  v" + updater.currentVersion; color: theme.textDim; font.pixelSize: 12 }
    }
+   // Update next to the version: a bright button, then the progress, then "restart?".
    Button {
     objectName: "homeUpdate"
-    visible: updater.updateState === "available" || updater.updateState === "ready"
-    text: updater.updateState === "ready" ? "Встановити " + updater.availableVersion : "Оновити до " + updater.availableVersion
-    font.pixelSize: 14
+    visible: updater.updateState === "available"
+    text: "⬆  Оновити до " + updater.availableVersion
+    font.pixelSize: 15; font.bold: true
     Layout.preferredHeight: theme.target
-    onClicked: root.openUpdate()
-    HoverHint { text: "Вийшла нова версія програми." }
+    onClicked: updateAsk.open()
+    background: Rectangle { radius: theme.radius; color: parent.hovered ? Qt.lighter(theme.ok, 1.15) : theme.ok }
+    contentItem: Text { text: parent.text; font: parent.font; color: theme.dark ? "#06200f" : "white"; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+    HoverHint { text: "Вийшла нова версія програми. Натисніть, щоб побачити зміни й оновити." }
+   }
+   RowLayout {
+    objectName: "homeUpdateProgress"
+    visible: updater.updateState === "download"
+    spacing: 8
+    Text { text: "Оновлення до " + updater.availableVersion + ": " + updater.progress + "%"; color: theme.text; font.pixelSize: 14; font.bold: true }
+    ProgressBar { from: 0; to: 100; value: updater.progress; Layout.preferredWidth: 140 }
+   }
+   RowLayout {
+    objectName: "homeUpdateReady"
+    visible: updater.updateState === "ready" && !root.restartLater
+    spacing: 8
+    Text { text: "Оновлення " + updater.availableVersion + " готове. Перезапустити станцію?"; color: theme.text; font.pixelSize: 14; font.bold: true }
+    Button {
+     objectName: "homeUpdateRestart"
+     text: "Так, перезапустити"; font.bold: true
+     Layout.preferredHeight: theme.target
+     onClicked: updater.install()
+     background: Rectangle { radius: theme.radius; color: parent.hovered ? Qt.lighter(theme.ok, 1.15) : theme.ok }
+     contentItem: Text { text: parent.text; font: parent.font; color: theme.dark ? "#06200f" : "white"; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+     HoverHint { text: "Станція закриється, встановить нову версію і відкриється знову." }
+    }
+    Button { objectName: "homeUpdateLater"; text: "Пізніше"; flat: true; Layout.preferredHeight: theme.target; onClicked: root.restartLater = true }
+   }
+   RowLayout {
+    objectName: "homeUpdateFailed"
+    visible: updater.updateState === "error" && updater.availableVersion !== ""
+    spacing: 8
+    Text { text: "Оновлення не вдалося"; color: theme.bad; font.pixelSize: 14; font.bold: true }
+    Button { text: "Спробувати ще"; Layout.preferredHeight: theme.target; onClicked: updater.download() }
+    Button { text: "Деталі"; flat: true; Layout.preferredHeight: theme.target; onClicked: root.openUpdate() }
    }
    Item { Layout.fillWidth: true }
    Button {
@@ -604,4 +639,42 @@ Item {
  }
 
  Component.onCompleted: updater.check()
+ // Look for a new version every 30 minutes, so the button appears without restarting the station.
+ Timer {
+  interval: 30 * 60 * 1000; repeat: true; running: true
+  onTriggered: if (!updater.busy && (updater.updateState === "current" || updater.updateState === "idle")) updater.check()
+ }
+ // "Do you want to update?" with what changes; "Yes" downloads and the header shows the progress.
+ Popup {
+  id: updateAsk
+  objectName: "updateAsk"
+  parent: Overlay.overlay
+  anchors.centerIn: parent
+  modal: true; padding: 22
+  width: Math.min(600, root.width - 40)
+  background: Rectangle { color: theme.surface; radius: 14; border.color: theme.lineStrong }
+  ColumnLayout {
+   width: parent.width; spacing: 12
+   Text { text: "Бажаєте оновити станцію до " + updater.availableVersion + "?"; color: theme.text; font.pixelSize: 22; font.bold: true; wrapMode: Text.Wrap; Layout.fillWidth: true }
+   Text { text: "Зараз: " + updater.currentVersion + ". Оновлення завантажиться у фоні; коли буде готове, станція запитає, чи перезапуститися."; color: theme.textDim; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true }
+   Text { text: "Що нового"; color: theme.text; font.bold: true; font.pixelSize: 15; Layout.topMargin: 4 }
+   Repeater {
+    model: updater.releaseNotes
+    delegate: Text { required property var modelData; text: "•  " + modelData; color: theme.text; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true }
+   }
+   RowLayout {
+    Layout.fillWidth: true; Layout.topMargin: 8; spacing: 10
+    Item { Layout.fillWidth: true }
+    Button { objectName: "updateAskNo"; text: "Ні"; Layout.preferredHeight: theme.target; onClicked: updateAsk.close() }
+    Button {
+     objectName: "updateAskYes"
+     text: "Так, оновити"; font.bold: true
+     Layout.preferredHeight: theme.target
+     onClicked: { updateAsk.close(); updater.download() }
+     background: Rectangle { radius: theme.radius; color: parent.hovered ? theme.accentHover : theme.accent }
+     contentItem: Text { text: parent.text; font: parent.font; color: theme.onAccent; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+    }
+   }
+  }
+ }
 }
