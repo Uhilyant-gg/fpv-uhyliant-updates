@@ -1,12 +1,20 @@
 # FPV Uhyliant 2.0.24
 
-Test-channel build: installing an update works.
+Test-channel build: accounts, group servers, a new menu, and installing an update works.
 
-- "Перезапустити зараз" no longer ends with an error window from the update helper
-  ("<built-in function kill> returned a result with an exception set"). The helper waited for the
-  program to close with a call that on Windows does not check a process but ends it; it now asks
-  Windows whether the program is still running.
-- Each package carries its own update helper and the running version puts it beside the launcher,
-  so a fix to the helper reaches stations with the next update.
-- Stations on 2.0.23 or older still have the old helper: install this version once with
+- Installing an update works: the update helper no longer ends with an error window. Stations on
+  2.0.23 or older still have the old helper: install this version once with
   FPV-Uhyliant-Setup-2.0.24.exe from the release page; later updates install from the button.
+- New menu: Що нового (history by version), Журнал та записи польотів (with a Відео tab),
+  Налаштування польотного екрану, Налаштування станції, Архів пристроїв, Акаунт. Service tools:
+  Ctrl+Shift+D.
+- First-run wizard and accounts: local, own group server, or join one with a code. Several
+  accounts on one station, each with its own cameras and settings.
+- Group server on the owner's station: its own ZeroTier network, an invitation code with a copy
+  button, join requests approved on the home screen; signing in on another PC with e-mail and
+  password; shared group cameras ("додав: …"), a camera in flight locked for the others
+  ("Летить: …"); cameras join the group's network by themselves.
+- Personal settings follow the pilot; drone and video presets are shared by the group.
+- Owner tools: reset a password, remove a pilot, disconnect a station, hand the server to another
+  station.
+- Not yet tried with real ZeroTier on two PCs: this build is for that test.
