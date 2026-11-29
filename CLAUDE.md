@@ -8,3 +8,22 @@
 - Work on branch `automation/copilot-autopilot`, open PRs to `main`; merge your own PR only when CI is fully green.
 - Checks before a PR: `ruff format src tools && ruff check src tools`, `cd src/app && python -m pytest -q -p no:cacheprovider .`,
   `python tools/project_doctor.py` (READY), and the QML smoke tests under xvfb.
+
+## Working economically (owner decision, 2026-11-29)
+
+- Short answers in simple Ukrainian: what was done and what is needed from the owner; no long explanations.
+- One screenshot per UI change, not several.
+- Run the full checks once, before committing, not after every small step.
+- Do not re-ask what is already decided: decisions live in `docs/REMOTE_OPERATIONS_CONCEPT.md`.
+- When offering options, mark the recommended one; "роби як радиш" means take it.
+- A new big topic starts in a new session; keep the open items below current so the next session can start from them.
+
+## Open items (keep current)
+
+- Cloud accounts (decided, not started): Cloudflare Worker for accounts, sign-in on another PC pulls the
+  account's servers and settings, password recovery by e-mail through Brevo (verified sender, no domain
+  for now). The owner creates the Cloudflare and Brevo accounts; keys only through the secure form.
+- "+ Додати камеру" with automatic flashing and built-in checks; camera ⚙ (FC port/baud, plugins later).
+- Starlink on the flight screen and Starlink OSD elements; richer flight log (video plus synced graphs, export).
+- Not yet verified on real hardware: ZeroTier controller on Windows, firewall, camera join, composed
+  recording performance, the account key in Windows Credential Manager.
