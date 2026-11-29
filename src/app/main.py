@@ -668,6 +668,14 @@ def main():
     QTimer.singleShot(0, show_home)
     if not x.first_run_acceptance_smoke:
         QTimer.singleShot(500, group.start)
+        import threading
+
+        import desktop_shortcut
+
+        # A desktop shortcut with the program's icon, once (in the background: PowerShell is slow).
+        threading.Thread(
+            target=desktop_shortcut.ensure, args=(x.install_root, DATA / 'desktop-shortcut.json'), daemon=True
+        ).start()
     if not x.first_run_acceptance_smoke:
         QTimer.singleShot(0, m.start)
         QTimer.singleShot(1500, controller.startIdleObservation)
