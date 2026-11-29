@@ -11,6 +11,8 @@ Item {
  signal addRequested()
  property string message: ""
  property string switchTo: ""
+ property string passwordMessage: ""
+ property string resetInfo: ""
 
  Flickable {
   id: scroll
@@ -108,9 +110,41 @@ Item {
    RowLayout {
     visible: groupServer.role !== ""
     Text { text: groupServer.message; color: groupServer.status === "failed" || groupServer.status === "declined" ? theme.bad : theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
-    Button { visible: groupServer.role === "member" && (groupServer.status === "failed" || groupServer.status === "declined"); text: "Спробувати ще"; onClicked: groupServer.retryJoin() }
-    Button { visible: groupServer.role === "owner" && groupServer.status === "failed"; text: "Спробувати ще"; onClicked: groupServer.retryCreate() }
+    TextField { id: retryPassword; visible: groupServer.status === "failed" || groupServer.status === "declined"; echoMode: TextInput.Password; placeholderText: "Пароль"; Layout.preferredWidth: 180 }
+    Button {
+     visible: groupServer.status === "failed" || groupServer.status === "declined"
+     text: "Спробувати ще"
+     onClicked: { if (groupServer.role === "owner") groupServer.retryCreate(retryPassword.text); else groupServer.retryJoin(retryPassword.text); retryPassword.text = "" }
+    }
    }
+   // The server is moving to this station: the owner offered it.
+   Rectangle {
+    visible: groupServer.transferOffered
+    Layout.fillWidth: true
+    implicitHeight: transferRow.implicitHeight + 20
+    radius: 10; color: theme.warnTint; border.color: theme.warn
+    RowLayout {
+     id: transferRow
+     anchors.fill: parent; anchors.margins: 10
+     Text { text: "Власник передає вам сервер групи. Ця станція стане сервером; інші пілоти й камери перейдуть самі."; color: theme.text; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+     Button { objectName: "transferAccept"; text: "Прийняти сервер"; onClicked: groupServer.acceptTransfer() }
+    }
+   }
+   // Every pilot of a group can change the password used to sign in on other PCs.
+   RowLayout {
+    visible: groupServer.inGroup
+    Layout.fillWidth: true
+    spacing: 8
+    Text { text: "Пароль"; color: theme.text; font.pixelSize: 13 }
+    TextField { id: oldPassword; echoMode: TextInput.Password; placeholderText: "Поточний"; Layout.fillWidth: true }
+    TextField { id: newPassword; echoMode: TextInput.Password; placeholderText: "Новий (від 8 символів)"; Layout.fillWidth: true }
+    Button {
+     objectName: "passwordChange"
+     text: "Змінити"
+     onClicked: { var e = groupServer.changePassword(oldPassword.text, newPassword.text); root.passwordMessage = e === "" ? "Пароль змінено." : e; if (e === "") { oldPassword.text = ""; newPassword.text = "" } }
+    }
+   }
+   Text { visible: root.passwordMessage !== ""; text: root.passwordMessage; color: root.passwordMessage === "Пароль змінено." ? theme.ok : theme.bad; font.pixelSize: 12 }
    RowLayout {
     visible: groupServer.role === "owner" && groupServer.inviteCode !== ""
     Layout.fillWidth: true
@@ -129,16 +163,37 @@ Item {
      Button { objectName: "requestApprove"; text: "Погодити"; onClicked: groupServer.approve(modelData.requestId) }
     }
    }
-   Text { visible: groupServer.members.length > 0; text: "Пілоти групи (" + groupServer.members.length + ")"; color: theme.text; font.pixelSize: 14; font.bold: true; Layout.topMargin: 4 }
+   Text { visible: groupServer.pilots.length > 0; text: "Пілоти групи (" + groupServer.pilots.length + ")"; color: theme.text; font.pixelSize: 14; font.bold: true; Layout.topMargin: 4 }
+   Repeater {
+    model: groupServer.pilots
+    delegate: RowLayout {
+     required property var modelData
+     Layout.fillWidth: true
+     Text { text: modelData.callsign + (modelData.owner ? " · власник" : "") + " · " + modelData.email + " · станцій: " + modelData.stations; color: theme.textDim; font.pixelSize: 13; Layout.fillWidth: true; elide: Text.ElideRight }
+     Button { objectName: "pilotReset"; text: "Скинути пароль"; flat: true; onClicked: { var t = groupServer.resetPassword(modelData.email); root.resetInfo = t ? "Тимчасовий пароль для " + modelData.callsign + ": " + t + " — скажіть його пілоту." : "" }
+      ToolTip.visible: hovered; ToolTip.text: "Пілот увійде з тимчасовим паролем і змінить його в «Акаунт»" }
+     Button { visible: !modelData.owner; text: "Видалити з групи"; flat: true; onClicked: groupServer.removePilot(modelData.email)
+      ToolTip.visible: hovered; ToolTip.text: "Усі станції пілота одразу втратять доступ до мережі групи" }
+    }
+   }
+   Text { visible: root.resetInfo !== ""; objectName: "pilotResetInfo"; text: root.resetInfo; color: theme.warn; font.pixelSize: 14; font.bold: true; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+   Text { visible: groupServer.members.length > 0; text: "Станції групи (" + groupServer.members.length + ")"; color: theme.text; font.pixelSize: 14; font.bold: true; Layout.topMargin: 4 }
    Repeater {
     model: groupServer.members
     delegate: RowLayout {
      required property var modelData
      Layout.fillWidth: true
-     Text { text: modelData.callsign + (modelData.role === "owner" ? " · власник" : "") + (modelData.stationName ? " · " + modelData.stationName : ""); color: theme.textDim; font.pixelSize: 13; Layout.fillWidth: true; elide: Text.ElideRight }
-     Button { visible: modelData.role !== "owner"; text: "Відключити"; flat: true; onClicked: groupServer.removeMember(modelData.nodeId)
-      ToolTip.visible: hovered; ToolTip.text: "Станція пілота одразу втратить доступ до мережі групи" }
+     Text { text: modelData.callsign + (modelData.role === "owner" ? " · сервер" : "") + (modelData.stationName ? " · " + modelData.stationName : ""); color: theme.textDim; font.pixelSize: 13; Layout.fillWidth: true; elide: Text.ElideRight }
+     Button { visible: modelData.role !== "owner"; text: "Передати сервер"; flat: true; onClicked: groupServer.offerTransfer(modelData.nodeId)
+      ToolTip.visible: hovered; ToolTip.text: "Сервер групи переїде на цю станцію; пілоти й камери перейдуть самі" }
+     Button { visible: modelData.role !== "owner"; text: "Відключити станцію"; flat: true; onClicked: groupServer.removeMember(modelData.nodeId)
+      ToolTip.visible: hovered; ToolTip.text: "Ця станція одразу втратить доступ до мережі групи (наприклад, якщо ноутбук загублено)" }
     }
+   }
+   RowLayout {
+    visible: groupServer.transferTo !== ""
+    Text { text: "Чекаємо, поки " + groupServer.transferTo + " прийме сервер групи."; color: theme.warn; font.pixelSize: 13; Layout.fillWidth: true }
+    Button { text: "Скасувати"; flat: true; onClicked: groupServer.cancelTransfer() }
    }
   }
   Item { Layout.fillHeight: true }

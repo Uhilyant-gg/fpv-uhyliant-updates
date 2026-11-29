@@ -304,3 +304,17 @@ the account.
   ZeroTier network, invitation code, approval; 3) shared cameras with "додав", "Летить"; 4) sync of
   personal settings, signing in on another PC; 5) roles, "Відключити станцію", "Перенести сервер",
   e-mail; 6) server on a mini PC or a rented server if needed.
+
+### Steps 4 and 5 as built
+
+- Server accounts have a password (at least 8 characters). The server keeps only a PBKDF2 hash;
+  the station never stores it. Joining with the code, an e-mail the group already knows and the
+  right password lets the station in without the owner's approval (signing in on another PC).
+- Personal settings (OSD presets, window layouts, controller profiles and actions, map marks)
+  belong to the pilot; drone presets and video presets to the group. Files are sent whole, the
+  newer side wins; settings that came in take effect after a restart, which never happens in flight.
+- The owner resets a pilot's password to a temporary one (no mail is sent from a station), removes
+  a pilot (all their stations lose the network) or one station, and hands the server to another
+  station of the group: it creates new networks with the same pilots, cameras and settings, lets
+  every known station and camera in, and every station follows by itself.
+- Camera passwords are not shared: the station deliberately keeps them only for the session.

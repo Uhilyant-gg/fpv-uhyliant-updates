@@ -77,6 +77,12 @@ class GroupJoin:
                 except OSError:
                     self.sleep(3)
             status, body = answer
+            if status == 403 and body.get('error') == 'password':
+                report('failed', 'Неправильний пароль для цієї пошти.')
+                return {'status': 'failed', 'error': 'password'}
+            if status == 400 and body.get('error') == 'password-short':
+                report('failed', 'Пароль має бути щонайменше з 8 символів.')
+                return {'status': 'failed', 'error': 'password-short'}
             if status == 403:
                 report('failed', 'Код запрошення застарів. Попросіть у власника новий.')
                 return {'status': 'failed'}

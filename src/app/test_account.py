@@ -35,9 +35,10 @@ def test_another_account_gets_its_own_data_and_restarts(tmp_path):
     restarts = []
     a.restartRequested.connect(lambda: restarts.append(1))
     assert a.createLocal('Орел', '', '') == ''
-    assert restarts == [1]
+    assert restarts == [] and a.activeId == 'main', 'stays on the current account until switched'
+    other = a.lastCreatedId
+    assert a.switchTo(other) and restarts == [1]
     registry = app_paths.read_registry(path)
-    other = registry['active']
     assert other != 'main' and app_paths.active_id(registry) == other
     assert app_paths.account_data(other, tmp_path) == tmp_path / 'accounts' / other
     assert app_paths.settings_application(other) == 'FPV-Uhyliant-' + other

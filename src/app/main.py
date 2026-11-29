@@ -613,6 +613,7 @@ def main():
         app.quit()
 
     account.restartRequested.connect(restart_for_account)
+    group.restartRequested.connect(restart_for_account)
     root = e.rootObjects()[0]
 
     def start_discovery():

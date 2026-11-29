@@ -27,13 +27,19 @@ Popup {
   emailField.text = ""
   groupField.text = ""
   codeField.text = ""
+  passwordField.text = ""
   stationField.text = account.stationName
   open()
  }
  function createAccount() {
   var extra = choice === "owner" ? groupField.text : (choice === "member" ? codeField.text : "")
+  if (choice !== "local" && passwordField.text.length < 8) { error = "Пароль має бути щонайменше з 8 символів."; return }
   error = account.createAccount(choice, callsignField.text, emailField.text, stationField.text, extra)
-  if (error === "") step = addMode ? 3 : 2
+  if (error !== "") return
+  // The group is set up now, with the password just typed; the password is not kept.
+  if (choice !== "local") groupServer.setUp(account.lastCreatedId, passwordField.text)
+  passwordField.text = ""
+  step = 2
  }
 
  contentItem: ColumnLayout {
@@ -75,7 +81,7 @@ Popup {
     model: [
      {key: "local", title: "Працювати локально", detail: "Лише на цьому комп’ютері. Увійти на сервер можна пізніше — камери й налаштування перейдуть разом.", ready: true},
      {key: "owner", title: "Створити свій сервер", detail: "Ця станція стане сервером вашої групи, ви — власник. Інші пілоти приєднуються за кодом.", ready: true},
-     {key: "member", title: "Доєднатися до сервера", detail: "Введіть код запрошення від власника сервера; він погодить ваш запит.", ready: true}
+     {key: "member", title: "Доєднатися до сервера", detail: "Код запрошення від власника. Новий пілот чекає погодження; пілот групи на іншому ПК входить одразу своїм паролем.", ready: true}
     ]
     delegate: Button {
      required property var modelData
@@ -103,6 +109,8 @@ Popup {
     TextField { id: groupField; visible: root.choice === "owner"; objectName: "wizardGroup"; placeholderText: "Наприклад, Група Схід"; maximumLength: 40; Layout.fillWidth: true }
     Text { visible: root.choice === "member"; text: "Код запрошення"; color: theme.text; font.pixelSize: 14 }
     TextField { id: codeField; visible: root.choice === "member"; objectName: "wizardCode"; placeholderText: "XXXXX-XXXXX-XXXXX-XXXXX"; maximumLength: 30; font.family: "monospace"; Layout.fillWidth: true }
+    Text { visible: root.choice !== "local"; text: "Пароль"; color: theme.text; font.pixelSize: 14 }
+    TextField { id: passwordField; visible: root.choice !== "local"; objectName: "wizardPassword"; echoMode: TextInput.Password; placeholderText: "Щонайменше 8 символів"; maximumLength: 128; Layout.fillWidth: true }
     Text { visible: !root.addMode; text: "Назва станції"; color: theme.text; font.pixelSize: 14 }
     TextField { id: stationField; visible: !root.addMode; objectName: "wizardStation"; placeholderText: "Наприклад, Станція 1 (необов’язково)"; maximumLength: 40; Layout.fillWidth: true }
    }
@@ -115,24 +123,29 @@ Popup {
    spacing: 10
    Text { text: "Мережа"; color: theme.text; font.pixelSize: 22; font.bold: true }
    Text {
-    visible: groupServer.role === ""
+    visible: root.choice === "local"
     text: "Локальний акаунт працює без сервера групи. Коли увійдете на сервер (меню «Акаунт»), станція сама підключиться до мережі ZeroTier групи."
     color: theme.textDim; font.pixelSize: 15; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }
    Text {
-    visible: groupServer.role !== ""
+    visible: root.choice !== "local"
     objectName: "wizardGroupStatus"
     text: groupServer.message
     color: groupServer.status === "failed" || groupServer.status === "declined" ? theme.bad : theme.text
     font.pixelSize: 16; font.bold: true; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }
-   InviteCodeRow { visible: groupServer.role === "owner" && groupServer.inviteCode !== ""; Layout.fillWidth: true }
+   InviteCodeRow { visible: !root.addMode && root.choice === "owner" && groupServer.inviteCode !== ""; Layout.fillWidth: true }
    Text {
-    visible: groupServer.role === "member" && groupServer.status === "waiting"
+    visible: root.addMode && root.choice === "owner" && groupServer.status === "ready"
+    text: "Код запрошення для інших пілотів буде в меню «Акаунт» після переходу на новий акаунт."
+    color: theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
+   }
+   Text {
+    visible: root.choice === "member" && groupServer.status === "waiting"
     text: "Можна вже працювати: щойно власник погодить, станція сама підключиться до мережі групи."
     color: theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }
-   Text { visible: groupServer.role === "" || groupServer.status === "failed"; text: "ZeroTier на цьому комп’ютері: " + (connectionsRuntime.zerotierText || "не знайдено"); color: theme.text; font.pixelSize: 14 }
+   Text { visible: root.choice === "local" || groupServer.status === "failed"; text: "ZeroTier на цьому комп’ютері: " + (connectionsRuntime.zerotierText || "не знайдено"); color: theme.text; font.pixelSize: 14 }
   }
 
   // 3. Done
@@ -141,7 +154,7 @@ Popup {
    spacing: 10
    Text { text: "Готово"; color: theme.text; font.pixelSize: 26; font.bold: true }
    Text {
-    text: root.addMode ? "Акаунт «" + callsignField.text + "» створено. Станція перезапуститься з ним." : "Акаунт «" + account.displayName + "» створено. Додайте камеру кнопкою «＋ Додати камеру»."
+    text: root.addMode ? "Акаунт «" + callsignField.text + "» створено. Станція перезапуститься з ним — його камери й налаштування." : "Акаунт «" + account.displayName + "» створено. Додайте камеру кнопкою «＋ Додати камеру»."
     color: theme.textDim; font.pixelSize: 15; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }
   }
@@ -159,12 +172,12 @@ Popup {
    PrimaryButton {
     objectName: "wizardNext"
     big: false
-    text: root.step === 0 ? "Почати" : (root.step === 1 ? "Створити акаунт" : (root.step === 2 ? "Далі" : "До станції"))
+    text: root.step === 0 ? "Почати" : (root.step === 1 ? "Створити акаунт" : (root.step === 2 ? "Далі" : (root.addMode ? "Перейти на новий акаунт" : "До станції")))
     onClicked: {
      if (root.step === 0) root.step = 1
      else if (root.step === 1) root.createAccount()
      else if (root.step === 2) root.step = 3
-     else root.close()
+     else { root.close(); if (root.addMode) account.switchTo(account.lastCreatedId) }
     }
    }
   }

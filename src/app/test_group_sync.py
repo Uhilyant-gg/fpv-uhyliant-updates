@@ -70,9 +70,10 @@ def make_owner(tmp_path, devices, conns, joins=None):
     account = AccountRuntime(tmp_path / 'accounts.json')
     ctl = FakeController()
     group = GroupRuntime(account, ctl, tmp_path / 'g.json', serve=False, run_async=False)
-    group.attach(devices, conns, joins)
+    group.attach(devices, conns, joins, data_folder=tmp_path / 'data')
     group.start()
     account.createAccount('owner', 'Сокіл', 's@x.com', '', 'Група')
+    group.setUp(account.lastCreatedId, 'sokil-pass')
     return group, ctl
 
 
@@ -83,7 +84,10 @@ def test_owner_shares_cameras_and_sees_other_pilots_flying(tmp_path):
     group.syncNow()
     assert [c['addedBy'] for c in state.cameras()] == ['Сокіл']
     # Another pilot joins, adds a camera and flies the owner's one.
-    code, body = state.request('1122334455', {'secret': state.data['secret'], 'callsign': 'Орел'})
+    code, body = state.request(
+        '1122334455',
+        {'secret': state.data['secret'], 'callsign': 'Орел', 'email': 'o@x.com', 'password': 'orel-pass-1'},
+    )
     state.decide(body['requestId'], True)
     state.put_camera('1122334455', dict(CAM, id='c2', name='Беркут-кам', updatedAt=10))
     assert state.flight('1122334455', 'c1', True)[0] == 200
@@ -127,3 +131,40 @@ def test_flight_lock_expires_without_heartbeat(tmp_path):
     assert state.flight(state.node_id, 'c1', True)[0] == 409
     now[0] += 60
     assert state.flight(state.node_id, 'c1', True)[0] == 200, 'a station that went silent loses the lock'
+
+
+def test_personal_settings_travel_and_restart_after_coming_in(tmp_path):
+    from settings_sync import FileSet
+
+    folder = tmp_path / 'data'
+    folder.mkdir()
+    (folder / 'osd-presets.json').write_text('{"a": 1}', encoding='utf-8')
+    clock = [100]
+    mine = FileSet(folder, ('osd-presets.json',), folder / 'sync.json', 'me', clock=lambda: clock[0])
+    blob = mine.outgoing()
+    assert blob == {'files': {'osd-presets.json': '{"a": 1}'}, 'at': 100}
+    mine.sent(blob)
+    assert mine.outgoing() is None
+    other = tmp_path / 'other'
+    theirs = FileSet(other, ('osd-presets.json',), other / 'sync.json', 'me')
+    assert theirs.incoming(blob), 'a new PC writes the pilot settings and restarts'
+    assert (other / 'osd-presets.json').read_text(encoding='utf-8') == '{"a": 1}'
+    assert not theirs.incoming(blob), 'the same settings again change nothing'
+
+
+def test_owner_restarts_for_settings_from_another_station_but_not_in_flight(tmp_path):
+    devices, conns = FakeDevices([CAM]), FakeConnections()
+    group, ctl = make_owner(tmp_path, devices, conns)
+    restarts = []
+    group.restartRequested.connect(lambda: restarts.append(1))
+    group.syncNow()
+    assert restarts == []
+    state = group._state
+    devices.activeId = 'c1'
+    state.put_settings(state.node_id, 'me', {'files': {'osd-presets.json': '{"from": "laptop"}'}, 'at': 9_999_999_999})
+    group.syncNow()
+    assert restarts == [], 'never during a flight'
+    devices.activeId = ''
+    group.syncNow()
+    assert restarts == [1]
+    assert (tmp_path / 'data' / 'osd-presets.json').read_text(encoding='utf-8') == '{"from": "laptop"}'

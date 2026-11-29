@@ -1,25 +1,26 @@
-"""The group server or the group membership of the active account, for QML.
+"""The group of the active account, for QML: create a server, join or sign in, keep cameras and
+settings the same on every station of the group, lock a camera in flight, and move the server.
 
-Owner: the station creates its group's networks once, lets the lobby in, serves join requests
-and shows them to the owner to approve. Member: the station joins with the invitation code and
-waits for the owner's approval; the state is kept in the account, so a restart continues.
+Owner: the station is the group's server (group_server). Member: the station talks to it over
+the group's ZeroTier network. Setting up a new account happens before the station switches to it,
+so the password typed in the wizard is used at once and never stored.
 """
 
 from __future__ import annotations
 
 import threading
+import time
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
-import time
-
+import app_paths
 import zerotier_local as zt
 from group_client import GroupJoin, http_json
-from group_server import PORT, GroupServerState, start_http
+from group_server import MIN_PASSWORD, PORT, GroupServerState, start_http
 from group_sync import GroupSync
+from settings_sync import GROUP, PERSONAL, FileSet
 
 CAMERA_JOIN_RETRY_S = 600
-
 STATE_TEXT = {
     '': '',
     'creating': 'Створюю сервер групи і його мережу…',
@@ -29,18 +30,25 @@ STATE_TEXT = {
     'approved': 'Ви в групі',
     'declined': 'Власник сервера відхилив запит',
     'failed': 'Не вдалося',
+    'moving': 'Переношу сервер групи на цю станцію…',
+}
+ERRORS = {
+    'password': 'Неправильний пароль для цієї пошти.',
+    'password-short': 'Пароль має бути щонайменше з 8 символів.',
 }
 
 
 class GroupRuntime(QObject):
     changed = Signal()
-    _report = Signal(str, str, str)
-    _created = Signal(str)
-    _joined = Signal(object)
+    restartRequested = Signal()
+    _report = Signal(str, str, str, str)
+    _created = Signal(str, str)
+    _joined = Signal(str, object)
     _synced = Signal(object)
     _cameraJoined = Signal(str, object)
+    _moved = Signal(str)
 
-    def __init__(self, account, local, state_path, serve=True, run_async=True, interval_ms=3000, parent=None):
+    def __init__(self, account, local, state_path=None, serve=True, run_async=True, interval_ms=3000, parent=None):
         super().__init__(parent)
         self._account = account
         self._local = local
@@ -48,30 +56,40 @@ class GroupRuntime(QObject):
         self._run_async = run_async
         self._server = None
         self._join = None
-        self._state = GroupServerState(state_path, local)
+        self._state_path = state_path
+        self._state = GroupServerState(self._path_for(account.activeId), local)
         self._status = ''
         self._message = ''
-        self._report.connect(self._on_report)
-        self._created.connect(self._on_created)
-        self._joined.connect(self._on_joined)
-        self._synced.connect(self._on_synced)
-        self._cameraJoined.connect(self._on_camera_joined)
         self._devices = None
         self._connections = None
         self._join_camera = None
         self._sync = None
+        self._files = []
         self._flights = {}
         self._flying = ''
         self._sync_busy = False
         self._camera_tries = {}
         self._my_node = ''
-        self._sync_timer = QTimer(self)
-        self._sync_timer.setInterval(5000)
-        self._sync_timer.timeout.connect(self.syncNow)
+        self._transfer_offered = False
+        self._restart_pending = False
+        self._report.connect(self._on_report)
+        self._created.connect(self._on_created)
+        self._joined.connect(self._on_joined)
+        self._synced.connect(self._on_synced)
+        self._cameraJoined.connect(self._on_camera_joined)
+        self._moved.connect(self._on_moved)
         self._timer = QTimer(self)
         self._timer.setInterval(interval_ms)
         self._timer.timeout.connect(self._tick)
+        self._sync_timer = QTimer(self)
+        self._sync_timer.setInterval(5000)
+        self._sync_timer.timeout.connect(self.syncNow)
         account.changed.connect(self._account_changed)
+
+    def _path_for(self, account_id):
+        if self._state_path is not None and account_id == self._account.activeId:
+            return self._state_path
+        return app_paths.account_data(account_id) / 'group-server.json'
 
     def _work(self, fn):
         if self._run_async:
@@ -79,7 +97,7 @@ class GroupRuntime(QObject):
         else:
             fn()
 
-    # --- start and account changes ----------------------------------------------
+    # --- start ------------------------------------------------------------------------
     @Slot()
     def start(self):
         self._account_changed()
@@ -90,36 +108,74 @@ class GroupRuntime(QObject):
             self._sync_timer.start()
         if mode == 'owner':
             if self._state.ready:
-                self._status = 'ready'
+                if self._status not in ('ready',):
+                    self._status, self._message = 'ready', STATE_TEXT['ready']
                 self._start_server()
             elif self._status not in ('creating', 'failed'):
-                self._create()
+                self._status, self._message = (
+                    'failed',
+                    'Сервер групи ще не створено. Введіть пароль і спробуйте ще раз.',
+                )
         elif mode == 'member':
             server = self._account.server_info()
             if server.get('status') == 'approved':
-                self._status = 'approved'
-            elif self._join is None and server.get('code') and server.get('status') != 'declined':
-                self._start_join(server)
+                if self._status != 'approved':
+                    self._status, self._message = 'approved', 'Ви в групі «' + server.get('name', '') + '»'
+            elif self._join is None and server.get('requestId') and server.get('status') == 'pending':
+                self._start_join(self._account.activeId, server, '')
+            elif self._join is None and self._status not in ('waiting', 'joining', 'failed', 'declined'):
+                self._status, self._message = 'failed', 'Запит ще не надіслано. Введіть пароль і спробуйте ще раз.'
         self.changed.emit()
 
-    # --- owner ---------------------------------------------------------------------
-    def _create(self):
-        self._status, self._message = 'creating', STATE_TEXT['creating']
-        name = self._account.server_info().get('name') or ''
-        owner = {'callsign': self._account.callsign, 'email': self._account.email}
+    # --- setting up an account's group (wizard) ------------------------------------------------
+    @Slot(str, str)
+    def setUp(self, account_id, password):
+        """Create the server (owner) or join / sign in (member) for a just-created account."""
+        entry = self._account.entry(account_id)
+        if not entry:
+            return
+        if entry.get('mode') == 'owner':
+            if len(password) < MIN_PASSWORD:
+                self._status, self._message = 'failed', ERRORS['password-short']
+                self.changed.emit()
+                return
+            self._create(account_id, entry, password)
+        elif entry.get('mode') == 'member':
+            self._start_join(account_id, entry.get('server') or {}, password)
+
+    def _create(self, account_id, entry, password, imported=None):
+        self._status, self._message = (
+            ('moving' if imported else 'creating'),
+            STATE_TEXT['moving' if imported else 'creating'],
+        )
+        state = (
+            self._state
+            if account_id == self._account.activeId
+            else GroupServerState(self._path_for(account_id), self._local)
+        )
+        owner = {'callsign': entry.get('callsign', ''), 'email': entry.get('email', '')}
+        name = (entry.get('server') or {}).get('name', '')
 
         def work():
-            self._created.emit(self._state.create(name, owner))
+            self._created.emit(account_id, state.create(name, owner, password, imported))
 
+        self.changed.emit()
         self._work(work)
 
-    def _on_created(self, error):
+    def _on_created(self, account_id, error):
         if error:
             self._status, self._message = 'failed', error
         else:
             self._status, self._message = 'ready', STATE_TEXT['ready']
-            self._start_server()
+            if account_id == self._account.activeId:
+                self._state = GroupServerState(self._path_for(account_id), self._local)
+                self._start_server()
         self.changed.emit()
+
+    @Slot(str)
+    def retryCreate(self, password):
+        if self._account.mode == 'owner' and not self._state.ready:
+            self.setUp(self._account.activeId, password)
 
     def _start_server(self):
         if self._serve and self._server is None:
@@ -132,130 +188,76 @@ class GroupRuntime(QObject):
     def _tick(self):
         if self._account.mode == 'owner' and self._state.ready:
             self._work(self._state.admit_lobby)
-            # Join requests arrive on the server's own thread: show them as soon as they come.
             seen = (tuple(r['requestId'] for r in self._state.pending()), len(self._state.members()))
             if seen != getattr(self, '_seen', None):
                 self._seen = seen
                 self.changed.emit()
 
-    # --- member --------------------------------------------------------------------
-    def _start_join(self, server):
+    # --- joining / signing in --------------------------------------------------------------------
+    def _start_join(self, account_id, server, password):
+        if not server.get('code'):
+            return
         self._join = GroupJoin(self._local)
+        entry = self._account.entry(account_id)
         profile = {
-            'callsign': self._account.callsign,
-            'email': self._account.email,
+            'callsign': entry.get('callsign', ''),
+            'email': entry.get('email', ''),
             'stationName': self._account.stationName,
+            'password': password,
         }
 
         def report(state, message, request_id=''):
-            self._report.emit(state, message, request_id)
+            self._report.emit(account_id, state, message, request_id)
 
         def work():
-            self._joined.emit(self._join.run(server['code'], profile, report, server.get('requestId', '')))
+            self._joined.emit(account_id, self._join.run(server['code'], profile, report, server.get('requestId', '')))
 
         self._work(work)
 
-    def _on_report(self, state, message, request_id):
+    def _on_report(self, account_id, state, message, request_id):
         self._status, self._message = state, message
         if request_id:
-            self._account.update_server(requestId=request_id, status='pending')
+            self._account.update_server_for(account_id, requestId=request_id, status='pending')
         self.changed.emit()
 
-    def _on_joined(self, result):
+    def _on_joined(self, account_id, result):
         self._join = None
         if result.get('status') == 'approved':
-            self._account.update_server(
+            self._account.update_server_for(
+                account_id,
                 status='approved',
                 mainNetwork=result['mainNetwork'],
                 serverNode=result['serverNode'],
                 name=result.get('serverName', ''),
             )
         elif result.get('status') == 'declined':
-            self._account.update_server(status='declined')
+            self._account.update_server_for(account_id, status='declined')
+        elif result.get('error') in ERRORS:
+            self._status, self._message = 'failed', ERRORS[result['error']]
         self.changed.emit()
 
-    @Slot()
-    def retryJoin(self):
+    @Slot(str)
+    def retryJoin(self, password):
         if self._account.mode == 'member' and self._join is None:
             server = self._account.server_info()
             if server.get('status') != 'approved':
                 self._account.update_server(status='pending', requestId='')
-                self._start_join(self._account.server_info())
+                self._start_join(self._account.activeId, self._account.server_info(), password)
 
-    # --- what QML sees ---------------------------------------------------------------
-    @Property(str, notify=changed)
-    def role(self):
-        return self._account.mode if self._account.mode in ('owner', 'member') else ''
-
-    @Property(str, notify=changed)
-    def status(self):
-        return self._status
-
-    @Property(str, notify=changed)
-    def message(self):
-        return self._message or STATE_TEXT.get(self._status, '')
-
-    @Property(str, notify=changed)
-    def serverName(self):
-        if self._account.mode == 'owner':
-            return self._state.data.get('name', '')
-        return self._account.server_info().get('name', '')
-
-    @Property(str, notify=changed)
-    def inviteCode(self):
-        return self._state.invite() if self._account.mode == 'owner' else ''
-
-    @Property('QVariantList', notify=changed)
-    def requests(self):
-        return self._state.pending() if self._account.mode == 'owner' else []
-
-    @Property('QVariantList', notify=changed)
-    def members(self):
-        return self._state.members() if self._account.mode == 'owner' else []
-
-    # --- owner actions ------------------------------------------------------------------
-    @Slot(str)
-    def approve(self, request_id):
-        self._state.decide(request_id, True)
-        self.changed.emit()
-
-    @Slot(str)
-    def decline(self, request_id):
-        self._state.decide(request_id, False)
-        self.changed.emit()
-
-    @Slot(str)
-    def removeMember(self, node):
-        self._state.remove(node)
-        self.changed.emit()
-
-    @Slot()
-    def newInviteCode(self):
-        self._state.new_code()
-        self.changed.emit()
-
-    @Slot()
-    def copyInviteCode(self):
-        from PySide6.QtGui import QGuiApplication
-
-        app = QGuiApplication.instance()
-        if app is not None and self.inviteCode:
-            QGuiApplication.clipboard().setText(self.inviteCode)
-
-    @Slot()
-    def retryCreate(self):
-        if self._account.mode == 'owner' and not self._state.ready:
-            self._status = ''
-            self._create()
-            self.changed.emit()
-
-    # --- the group's cameras ---------------------------------------------------------------
-    def attach(self, devices, connections, join_camera=None):
-        """Cameras of this station, their addresses, and how to put a camera into a network."""
+    # --- the group's cameras and settings --------------------------------------------------------
+    def attach(self, devices, connections, join_camera=None, data_folder=None):
         self._devices = devices
         self._connections = connections
         self._join_camera = join_camera
         self._sync = GroupSync(devices, connections.links_for, connections.apply_links)
+        folder = data_folder or app_paths.ACCOUNT_DATA
+        state = folder / 'settings-sync.json'
+        self._files = [
+            ('me', FileSet(folder, PERSONAL, state, 'me')),
+            ('group', FileSet(folder, GROUP, state, 'group')),
+        ]
+        if not self._sync_timer.isActive():
+            self._sync_timer.start()
 
     def _in_group(self):
         if self._sync is None:
@@ -282,25 +284,41 @@ class GroupRuntime(QObject):
         release = self._flying if self._flying and self._flying != active else ''
         self._flying = active
         changes = self._sync.changes()
+        outgoing = [(scope, fs.outgoing()) for scope, fs in self._files]
+        if self._account.mode == 'owner' and self._state.moved_to():
+            self._owner_follow_move()
+            return
         if self._account.mode == 'owner':
             node = self._state.node_id
-            sent = []
+            result = {'sent': [], 'me': node, 'refused': '', 'settingsSent': [], 'settings': {}}
             for record in changes:
                 code, body = self._state.put_camera(node, record)
                 if code == 200:
-                    sent.append(body['camera'])
+                    result['sent'].append(body['camera'])
+            for scope, blob in outgoing:
+                if blob and self._state.put_settings(node, scope, blob)[0] == 200:
+                    result['settingsSent'].append((scope, blob))
+            for scope, _ in self._files:
+                result['settings'][scope] = self._state.settings(node, scope)[1]
             if release:
                 self._state.flight(node, release, False)
-            refused = ''
             if active:
                 code, body = self._state.flight(node, active, True)
-                refused = body.get('flyingBy', '') if code == 409 else ''
-            self._on_synced({'sent': sent, 'cameras': self._state.cameras(), 'me': node, 'refused': refused})
+                result['refused'] = body.get('flyingBy', '') if code == 409 else ''
+            result['cameras'] = self._state.cameras()
+            self._on_synced(result)
             return
         self._sync_busy = True
 
         def work():
-            result = {'sent': [], 'cameras': None, 'me': self._my_node, 'refused': ''}
+            result = {
+                'sent': [],
+                'cameras': None,
+                'me': self._my_node,
+                'refused': '',
+                'settingsSent': [],
+                'settings': {},
+            }
             try:
                 if not result['me']:
                     result['me'] = self._local.snapshot().get('nodeId', '')
@@ -308,6 +326,13 @@ class GroupRuntime(QObject):
                     code, body = http_json('POST', self._server_url('/v1/cameras'), {'camera': record})
                     if code == 200:
                         result['sent'].append(body.get('camera') or record)
+                for scope, blob in outgoing:
+                    if blob and http_json('POST', self._server_url(f'/v1/{scope}/settings'), blob)[0] == 200:
+                        result['settingsSent'].append((scope, blob))
+                for scope, _ in self._files:
+                    code, body = http_json('GET', self._server_url(f'/v1/{scope}/settings'))
+                    if code == 200:
+                        result['settings'][scope] = body
                 if release:
                     http_json('POST', self._server_url('/v1/flight'), {'cameraId': release, 'active': False})
                 if active:
@@ -316,6 +341,8 @@ class GroupRuntime(QObject):
                 code, body = http_json('GET', self._server_url('/v1/cameras'))
                 if code == 200:
                     result['cameras'] = body.get('cameras') or []
+                    result['movedTo'] = body.get('movedTo') or {}
+                    result['transferOffered'] = bool(body.get('transferOffered'))
             except (OSError, ValueError, KeyError):
                 pass
             self._synced.emit(result)
@@ -327,6 +354,13 @@ class GroupRuntime(QObject):
         self._my_node = result.get('me') or self._my_node
         for record in result.get('sent') or []:
             self._sync.sent(record)
+        files = dict(self._files)
+        for scope, blob in result.get('settingsSent') or []:
+            files[scope].sent(blob)
+        restart = False
+        for scope, blob in (result.get('settings') or {}).items():
+            if isinstance(blob, dict) and scope in files:
+                restart = files[scope].incoming(blob) or restart
         cameras = result.get('cameras')
         if cameras is not None:
             self._sync.apply(cameras)
@@ -334,11 +368,19 @@ class GroupRuntime(QObject):
             self._flights = {c['id']: c['flyingBy'] for c in cameras if c.get('flyingBy') and c.get('flyingNode') != me}
         if result.get('refused'):
             self._message = 'Камеру вже взяв для польоту ' + result['refused'] + '.'
+        self._transfer_offered = bool(result.get('transferOffered'))
+        if result.get('movedTo'):
+            self._follow_move(result['movedTo'])
         self._join_cameras()
+        if restart:
+            self._restart_pending = True
+        if self._restart_pending and not self._flying:
+            # Settings from another station of this pilot or group take effect after a restart.
+            self._restart_pending = False
+            self.restartRequested.emit()
         self.changed.emit()
 
     def _join_cameras(self):
-        """Put the group's cameras that answer on the local network into the group's network."""
         main = self._main_network()
         if not main or self._join_camera is None or self._connections is None:
             return
@@ -375,14 +417,199 @@ class GroupRuntime(QObject):
         if ok:
             self._connections.set_group_zerotier(device_id, network, node)
 
+    # --- moving the server -------------------------------------------------------------------------
+    @Slot(str)
+    def offerTransfer(self, node):
+        if self._account.mode == 'owner' and self._state.offer_transfer(node):
+            self._message = 'Чекаємо, поки пілот прийме сервер.'
+            self.changed.emit()
+
+    @Slot()
+    def cancelTransfer(self):
+        self._state.cancel_transfer()
+        self.changed.emit()
+
+    @Slot()
+    def acceptTransfer(self):
+        """This station becomes the group's server; everybody follows by themselves."""
+        if self._account.mode != 'member' or not self._transfer_offered:
+            return
+        account_id = self._account.activeId
+        entry = self._account.entry(account_id)
+        self._status, self._message = 'moving', STATE_TEXT['moving']
+        self.changed.emit()
+
+        def work():
+            try:
+                code, imported = http_json('GET', self._server_url('/v1/transfer/state'))
+                if code != 200:
+                    raise OSError('transfer')
+                state = GroupServerState(self._path_for(account_id), self._local)
+                error = state.create(
+                    imported.get('name', ''),
+                    {'callsign': entry.get('callsign', ''), 'email': entry.get('email', '')},
+                    '',
+                    imported,
+                )
+                if error:
+                    raise OSError(error)
+                code, _ = http_json(
+                    'POST',
+                    self._server_url('/v1/transfer/done'),
+                    {'mainNetwork': state.data['mainNetwork'], 'serverNode': state.node_id},
+                )
+                self._moved.emit('' if code == 200 else 'Старий сервер не підтвердив перенесення.')
+            except (OSError, ValueError, KeyError) as error:
+                self._moved.emit(str(error) if str(error) not in ('transfer', '') else 'Не вдалося перенести сервер.')
+
+        self._work(work)
+
+    def _on_moved(self, error):
+        if error:
+            self._status, self._message = 'failed', error
+        else:
+            self._account.update_server_for(self._account.activeId, mode='owner', status='approved')
+            self._state = GroupServerState(self._path_for(self._account.activeId), self._local)
+            self._status, self._message = 'ready', 'Сервер групи тепер на цій станції.'
+            self._transfer_offered = False
+            self._start_server()
+        self.changed.emit()
+
+    def _follow_move(self, moved):
+        """The server moved to another station: join its network and talk to it from now on."""
+        try:
+            network = zt.validate_network_id(moved.get('mainNetwork'))
+            node = zt.validate_node_id(moved.get('serverNode'))
+        except ValueError:
+            return
+        if node == self._my_node:
+            return
+        old = self._main_network()
+        self._local.join(network)
+        self._account.update_server_for(
+            self._account.activeId,
+            mode='member',
+            status='approved',
+            mainNetwork=network,
+            serverNode=node,
+            name=moved.get('serverName', ''),
+        )
+        if old and old != network and self._account.mode == 'member':
+            self._message = 'Сервер групи переїхав на іншу станцію.'
+
+    def _owner_follow_move(self):
+        moved = self._state.moved_to()
+        if moved and self._account.mode == 'owner':
+            self._follow_move(moved)
+            if self._server is not None:
+                self._server.shutdown()
+                self._server = None
+            self._timer.stop()
+
+    # --- what QML sees -------------------------------------------------------------------------
+    @Property(str, notify=changed)
+    def role(self):
+        return self._account.mode if self._account.mode in ('owner', 'member') else ''
+
+    @Property(str, notify=changed)
+    def status(self):
+        return self._status
+
+    @Property(str, notify=changed)
+    def message(self):
+        return self._message or STATE_TEXT.get(self._status, '')
+
+    @Property(str, notify=changed)
+    def serverName(self):
+        if self._account.mode == 'owner':
+            return self._state.data.get('name', '')
+        return self._account.server_info().get('name', '')
+
+    @Property(str, notify=changed)
+    def inviteCode(self):
+        return self._state.invite() if self._account.mode == 'owner' else ''
+
+    @Property('QVariantList', notify=changed)
+    def requests(self):
+        return self._state.pending() if self._account.mode == 'owner' else []
+
+    @Property('QVariantList', notify=changed)
+    def members(self):
+        return self._state.members() if self._account.mode == 'owner' else []
+
+    @Property('QVariantList', notify=changed)
+    def pilots(self):
+        return self._state.pilots() if self._account.mode == 'owner' else []
+
     @Property('QVariantMap', notify=changed)
     def flights(self):
-        """Cameras other pilots of the group fly right now: camera ID -> call sign."""
         return dict(self._flights)
 
     @Property(bool, notify=changed)
     def inGroup(self):
         return self._in_group()
+
+    @Property(bool, notify=changed)
+    def transferOffered(self):
+        return self._transfer_offered
+
+    @Property(str, notify=changed)
+    def transferTo(self):
+        transfer = self._state.data.get('transfer') or {}
+        return transfer.get('callsign', '') if transfer.get('state') == 'offered' else ''
+
+    # --- owner actions ---------------------------------------------------------------------------
+    @Slot(str)
+    def approve(self, request_id):
+        self._state.decide(request_id, True)
+        self.changed.emit()
+
+    @Slot(str)
+    def decline(self, request_id):
+        self._state.decide(request_id, False)
+        self.changed.emit()
+
+    @Slot(str)
+    def removeMember(self, node):
+        self._state.remove(node)
+        self.changed.emit()
+
+    @Slot(str)
+    def removePilot(self, email):
+        self._state.remove_pilot(email)
+        self.changed.emit()
+
+    @Slot(str, result=str)
+    def resetPassword(self, email):
+        return self._state.reset_password(email)
+
+    @Slot(str, str, result=str)
+    def changePassword(self, old, new):
+        """Change this pilot's password on the group server; returns '' or a plain reason."""
+        if len(new) < MIN_PASSWORD:
+            return ERRORS['password-short']
+        if self._account.mode == 'owner':
+            code, body = self._state.change_password(self._state.node_id, old, new)
+        elif self._in_group():
+            try:
+                code, body = http_json('POST', self._server_url('/v1/me/password'), {'old': old, 'new': new})
+            except (OSError, ValueError):
+                return 'Сервер групи не відповідає.'
+        else:
+            return 'Станція не в групі.'
+        return '' if code == 200 else ERRORS.get(body.get('error'), 'Не вдалося змінити пароль.')
+
+    @Slot()
+    def newInviteCode(self):
+        self._state.new_code()
+        self.changed.emit()
+
+    @Slot()
+    def copyInviteCode(self):
+        from PySide6.QtGui import QGuiApplication
+
+        if QGuiApplication.instance() is not None and self.inviteCode:
+            QGuiApplication.clipboard().setText(self.inviteCode)
 
     def shutdown(self):
         self._sync_timer.stop()

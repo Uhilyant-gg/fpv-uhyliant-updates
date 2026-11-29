@@ -41,6 +41,7 @@ class AccountRuntime(QObject):
         self._devices = devices
         self._wizard = wizard
         self._dismissed = False
+        self._last_created = ''
         self._registry = self._load(legacy_path)
         self._active = active or app_paths.active_id(self._registry)
         if devices is not None and getattr(devices, 'changed', None) is not None:
@@ -144,6 +145,25 @@ class AccountRuntime(QObject):
     def createLocal(self, callsign, email, station_name):
         return self.createAccount('local', callsign, email, station_name, '')
 
+    @Property(str, notify=changed)
+    def lastCreatedId(self):
+        return self._last_created
+
+    def entry(self, account_id):
+        a = self._account(account_id)
+        return dict(a) if a else {}
+
+    def update_server_for(self, account_id, mode=None, **values):
+        a = self._account(account_id)
+        if a is None:
+            return False
+        a.setdefault('server', {}).update(values)
+        if mode in MODES:
+            a['mode'] = mode
+        ok = self._save()
+        self.changed.emit()
+        return ok
+
     @Slot(str, str, str, str, str, result=str)
     def createAccount(self, mode, callsign, email, station_name, extra):
         """Create an account; returns '' or a plain reason. The first one keeps this station's data.
@@ -182,12 +202,14 @@ class AccountRuntime(QObject):
         if not self._save():
             self._registry['accounts'].pop()
             return 'Не вдалося зберегти акаунт.'
+        self._last_created = account_id
         if first:
             self._active = account_id
-            self.changed.emit()
         else:
-            self.changed.emit()
-            self.restartRequested.emit()
+            # Stay on the current account until the new one is set up; switchTo() restarts.
+            self._registry['active'] = self._active
+            self._save()
+        self.changed.emit()
         return ''
 
     def server_info(self):

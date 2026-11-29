@@ -11,10 +11,16 @@ def test_owner_account_creates_its_server_and_shows_requests(tmp_path):
     assert group.role == '' and group.inviteCode == ''
     assert account.createAccount('owner', 'Сокіл', '', '', 'Група') != '', 'a server needs a recovery e-mail'
     assert account.createAccount('owner', 'Сокіл', 's@x.com', '', 'Група Схід') == ''
-    assert group.role == 'owner' and group.status == 'ready' and group.serverName == 'Група Схід'
+    assert group.role == 'owner' and group.status == 'failed', 'the server needs the password typed in the wizard'
+    group.setUp(account.lastCreatedId, 'short')
+    assert group.status == 'failed'
+    group.setUp(account.lastCreatedId, 'sokil-pass')
+    assert group.status == 'ready' and group.serverName == 'Група Схід'
     assert group.inviteCode.count('-') == 3
     lobby_secret = group._state.data['secret']
-    code, body = group._state.request('1122334455', {'secret': lobby_secret, 'callsign': 'Орел'})
+    code, body = group._state.request(
+        '1122334455', {'secret': lobby_secret, 'callsign': 'Орел', 'email': 'o@x.com', 'password': 'orel-pass-1'}
+    )
     group._tick()
     assert [r['callsign'] for r in group.requests] == ['Орел']
     group.approve(body['requestId'])

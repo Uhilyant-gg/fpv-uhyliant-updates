@@ -324,6 +324,21 @@ Item {
     Layout.fillWidth: true
     Layout.fillHeight: true
     spacing: 12
+    // The owner hands the group's server to this station.
+    Rectangle {
+     objectName: "homeTransferOffer"
+     visible: groupServer.transferOffered
+     Layout.fillWidth: true
+     implicitHeight: 52
+     radius: 10
+     color: theme.warnTint
+     border.color: theme.warn
+     RowLayout {
+      anchors.fill: parent; anchors.leftMargin: 14; anchors.rightMargin: 8
+      Text { text: "Власник передає сервер групи на цю станцію."; color: theme.text; font.pixelSize: 14; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
+      Button { text: "Прийняти сервер"; onClicked: groupServer.acceptTransfer() }
+     }
+    }
     // A pilot asks to join the group of this station's server: the owner decides here.
     Rectangle {
      objectName: "homeJoinRequest"

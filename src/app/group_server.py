@@ -45,6 +45,28 @@ CAMERA_KEYS = (
 )
 
 
+PBKDF2_ROUNDS = 200_000
+MIN_PASSWORD = 8
+
+
+def hash_password(password, salt=None):
+    """(salt, hash) of a pilot's password; the password itself is never kept."""
+    import hashlib
+    import secrets as _secrets
+
+    salt = salt or _secrets.token_hex(16)
+    digest = hashlib.pbkdf2_hmac('sha256', str(password).encode('utf-8'), bytes.fromhex(salt), PBKDF2_ROUNDS)
+    return salt, digest.hex()
+
+
+def check_password(password, salt, expected):
+    return bool(salt and expected) and hmac.compare_digest(hash_password(password, salt)[1], expected)
+
+
+def norm_email(value):
+    return str(value or '').strip().lower()[:120]
+
+
 def network_body(name):
     return {
         'name': name[:60],
@@ -106,8 +128,10 @@ class GroupServerState:
         return invite_code.make(self.data['lobbyNetwork'], self.data['secret'])
 
     # --- creation ---------------------------------------------------------------
-    def create(self, name, owner):
-        """Create both networks, join them and authorise this station. Returns '' or a reason."""
+    def create(self, name, owner, password='', imported=None):
+        """Create both networks, join them and authorise this station. Returns '' or a reason.
+
+        imported: the whole state of a group moving here from another station (see transfer)."""
         with self.lock:
             if self.ready:
                 return ''
@@ -135,7 +159,34 @@ class GroupServerState:
                 secret=invite_code.new_secret(),
                 created=int(self.clock()),
             )
-            self.data['members'][node] = dict(owner, nodeId=node, role='owner', since=int(self.clock()))
+            email = norm_email(owner.get('email'))
+            if imported:
+                for key in ('pilots', 'members', 'cameras', 'groupSettings'):
+                    if isinstance(imported.get(key), dict):
+                        self.data[key] = imported[key]
+                self.data['name'] = clean(imported.get('name')) or self.data['name']
+                for member in list(self.data['members'].values()):
+                    member['role'] = 'pilot'
+                # Everybody who was in the group, and every camera, is let in at once.
+                for known in list(self.data['members']) + list(imported.get('cameraNodes') or []):
+                    try:
+                        self.zt.call(
+                            'POST',
+                            f'/controller/network/{main_id}/member/{zt.validate_node_id(known)}',
+                            {'authorized': True},
+                        )
+                    except (OSError, ValueError):
+                        continue
+            pilots = self.data.setdefault('pilots', {})
+            if email and email not in pilots:
+                salt, digest = hash_password(password) if password else ('', '')
+                pilots[email] = {
+                    'callsign': clean(owner.get('callsign'), 40),
+                    'email': email,
+                    'salt': salt,
+                    'hash': digest,
+                }
+            self.data['members'][node] = dict(owner, email=email, nodeId=node, role='owner', since=int(self.clock()))
             self.save()
             return ''
 
@@ -181,17 +232,37 @@ class GroupServerState:
             pending = sum(1 for r in self.data['requests'].values() if r['status'] == 'pending')
             if pending >= MAX_PENDING:
                 return 429, {'error': 'busy'}
+            email = norm_email(body.get('email'))
+            password = str(body.get('password') or '')
+            pilot = self.data.setdefault('pilots', {}).get(email)
+            if pilot is not None:
+                # A pilot of the group signs in on another PC: no approval needed, the password is enough.
+                if not check_password(password, pilot.get('salt'), pilot.get('hash')):
+                    return 403, {'error': 'password'}
+                if not self._admit(node, pilot, clean(body.get('stationName'), 40)):
+                    return 503, {'error': 'zerotier'}
+                return 200, {
+                    'requestId': '',
+                    'status': 'approved',
+                    'mainNetwork': self.data['mainNetwork'],
+                    'serverName': self.data.get('name', ''),
+                }
             callsign = clean(body.get('callsign'), 40)
             if not callsign:
                 return 400, {'error': 'callsign'}
+            if len(password) < MIN_PASSWORD:
+                return 400, {'error': 'password-short'}
+            salt, digest = hash_password(password)
             rid = uuid.uuid4().hex[:12]
             self.data['requests'][rid] = {
                 'nodeId': node,
                 'callsign': callsign,
-                'email': clean(body.get('email'), 120),
+                'email': email,
                 'stationName': clean(body.get('stationName'), 40),
                 'status': 'pending',
                 'at': int(self.clock()),
+                'salt': salt,
+                'hash': digest,
             }
             self.save()
             return 200, {'requestId': rid, 'status': 'pending'}
@@ -206,31 +277,198 @@ class GroupServerState:
                 answer['mainNetwork'] = self.data['mainNetwork']
             return 200, answer
 
+    def _admit(self, node, pilot, station_name):
+        try:
+            self.zt.call(
+                'POST',
+                f"/controller/network/{self.data['mainNetwork']}/member/{node}",
+                {'authorized': True, 'name': pilot.get('callsign', '')},
+            )
+        except (OSError, ValueError):
+            return False
+        old = self.data['members'].get(node, {})
+        self.data['members'][node] = {
+            'nodeId': node,
+            'callsign': pilot.get('callsign', ''),
+            'email': pilot.get('email', ''),
+            'stationName': station_name or old.get('stationName', ''),
+            'role': old.get('role', 'pilot'),
+            'since': old.get('since', int(self.clock())),
+        }
+        self.save()
+        return True
+
     def decide(self, rid, approve):
         with self.lock:
             req = self.data['requests'].get(rid)
             if req is None or req['status'] != 'pending':
                 return False
             if approve:
-                try:
-                    self.zt.call(
-                        'POST',
-                        f"/controller/network/{self.data['mainNetwork']}/member/{req['nodeId']}",
-                        {'authorized': True, 'name': req['callsign']},
-                    )
-                except (OSError, ValueError):
-                    return False
-                self.data['members'][req['nodeId']] = {
-                    'nodeId': req['nodeId'],
+                pilots = self.data.setdefault('pilots', {})
+                pilot = pilots.get(req['email']) or {
                     'callsign': req['callsign'],
                     'email': req['email'],
-                    'stationName': req['stationName'],
-                    'role': 'pilot',
-                    'since': int(self.clock()),
+                    'salt': req.get('salt', ''),
+                    'hash': req.get('hash', ''),
                 }
+                if not self._admit(req['nodeId'], pilot, req['stationName']):
+                    return False
+                if req['email']:
+                    pilots[req['email']] = pilot
             req['status'] = 'approved' if approve else 'declined'
+            req.pop('salt', None)
+            req.pop('hash', None)
             self.save()
             return True
+
+    # --- pilots: passwords, settings ---------------------------------------------------
+    def pilot_of(self, node):
+        member = self.member(node)
+        return self.data.setdefault('pilots', {}).get(member.get('email', '')) if member else None
+
+    def pilots(self):
+        stations = {}
+        for member in self.data['members'].values():
+            stations.setdefault(member.get('email', ''), []).append(member)
+        owner = next((m.get('email') for m in self.data['members'].values() if m.get('role') == 'owner'), '')
+        return [
+            {
+                'email': p['email'],
+                'callsign': p.get('callsign', ''),
+                'owner': p['email'] == owner,
+                'stations': len(stations.get(p['email'], [])),
+            }
+            for p in sorted(self.data.setdefault('pilots', {}).values(), key=lambda p: p.get('callsign', ''))
+        ]
+
+    def reset_password(self, email):
+        """A temporary password the owner tells the pilot (no mail is sent from a station)."""
+        import secrets as _secrets
+
+        with self.lock:
+            pilot = self.data.setdefault('pilots', {}).get(norm_email(email))
+            if pilot is None:
+                return ''
+            temporary = '-'.join(_secrets.token_hex(2) for _ in range(3))
+            pilot['salt'], pilot['hash'] = hash_password(temporary)
+            self.save()
+            return temporary
+
+    def change_password(self, node, old, new):
+        with self.lock:
+            pilot = self.pilot_of(node)
+            if pilot is None:
+                return 403, {'error': 'member'}
+            if pilot.get('hash') and not check_password(old, pilot.get('salt'), pilot.get('hash')):
+                return 403, {'error': 'password'}
+            if len(str(new or '')) < MIN_PASSWORD:
+                return 400, {'error': 'password-short'}
+            pilot['salt'], pilot['hash'] = hash_password(new)
+            self.save()
+            return 200, {'ok': True}
+
+    def remove_pilot(self, email):
+        """Take a pilot out of the group: every station of the pilot loses the network."""
+        with self.lock:
+            email = norm_email(email)
+            nodes = [n for n, m in self.data['members'].items() if m.get('email') == email and m.get('role') != 'owner']
+            if any(m.get('email') == email and m.get('role') == 'owner' for m in self.data['members'].values()):
+                return False
+            for node in nodes:
+                self.remove(node)
+            self.data.setdefault('pilots', {}).pop(email, None)
+            self.save()
+            return True
+
+    def settings(self, node, scope):
+        """('me'|'group') settings blob kept on the server."""
+        with self.lock:
+            if scope == 'group':
+                return 200, dict(self.data.get('groupSettings') or {'files': {}, 'at': 0})
+            pilot = self.pilot_of(node)
+            if pilot is None:
+                return 403, {'error': 'member'}
+            return 200, dict(pilot.get('settings') or {'files': {}, 'at': 0})
+
+    def put_settings(self, node, scope, body):
+        with self.lock:
+            files = body.get('files')
+            at = int(body.get('at') or 0)
+            if not isinstance(files, dict) or self.member(node) is None:
+                return 400, {'error': 'settings'}
+            files = {str(k)[:60]: str(v)[:200_000] for k, v in list(files.items())[:20]}
+            if scope == 'group':
+                current = self.data.get('groupSettings') or {'files': {}, 'at': 0}
+                target = self.data
+                key = 'groupSettings'
+            else:
+                target = self.pilot_of(node)
+                if target is None:
+                    return 403, {'error': 'member'}
+                current = target.get('settings') or {'files': {}, 'at': 0}
+                key = 'settings'
+            if at <= int(current.get('at') or 0):
+                return 200, dict(current, kept='newer')
+            target[key] = {'files': files, 'at': at}
+            self.save()
+            return 200, target[key]
+
+    # --- moving the server to another station of the group ------------------------------
+    def offer_transfer(self, node):
+        with self.lock:
+            member = self.member(node)
+            if member is None or member.get('role') == 'owner':
+                return False
+            self.data['transfer'] = {'to': node, 'state': 'offered', 'callsign': member.get('callsign', '')}
+            self.save()
+            return True
+
+    def cancel_transfer(self):
+        with self.lock:
+            if self.data.get('transfer', {}).get('state') == 'offered':
+                self.data.pop('transfer')
+                self.save()
+
+    def transfer_state(self, node):
+        """Everything the new owner needs, only for the station the transfer was offered to."""
+        with self.lock:
+            transfer = self.data.get('transfer') or {}
+            if transfer.get('to') != node or transfer.get('state') != 'offered':
+                return 403, {'error': 'transfer'}
+            camera_nodes = [
+                (c.get('links') or {}).get('ztNode')
+                for c in self.data.get('cameras', {}).values()
+                if (c.get('links') or {}).get('ztNode')
+            ]
+            return 200, {
+                'name': self.data.get('name', ''),
+                'pilots': self.data.get('pilots', {}),
+                'members': self.data.get('members', {}),
+                'cameras': self.data.get('cameras', {}),
+                'groupSettings': self.data.get('groupSettings', {}),
+                'cameraNodes': camera_nodes,
+            }
+
+    def transfer_done(self, node, body):
+        with self.lock:
+            transfer = self.data.get('transfer') or {}
+            if transfer.get('to') != node or transfer.get('state') != 'offered':
+                return 403, {'error': 'transfer'}
+            try:
+                moved = {
+                    'mainNetwork': zt.validate_network_id(body.get('mainNetwork')),
+                    'serverNode': zt.validate_node_id(body.get('serverNode')),
+                    'serverName': self.data.get('name', ''),
+                }
+            except ValueError:
+                return 400, {'error': 'transfer'}
+            transfer['state'] = 'done'
+            self.data['movedTo'] = moved
+            self.save()
+            return 200, {'ok': True}
+
+    def moved_to(self):
+        return dict(self.data.get('movedTo') or {})
 
     def remove(self, node):
         """Take a station out of the group: it loses the main network at once."""
@@ -385,6 +623,13 @@ def make_handler(state, node_of, member_of=None):
                 return self._answer(*state.flight(member, clean(body.get('cameraId'), 64), bool(body.get('active'))))
             if self.path == '/v1/camera-node':
                 return self._answer(*state.authorize_camera(member, body.get('node')))
+            if self.path in ('/v1/me/settings', '/v1/group/settings'):
+                scope = 'group' if self.path.startswith('/v1/group') else 'me'
+                return self._answer(*state.put_settings(member, scope, body))
+            if self.path == '/v1/me/password':
+                return self._answer(*state.change_password(member, body.get('old'), body.get('new')))
+            if self.path == '/v1/transfer/done':
+                return self._answer(*state.transfer_done(member, body))
             self._answer(404, {'error': 'path'})
 
         def do_GET(self):
@@ -398,7 +643,22 @@ def make_handler(state, node_of, member_of=None):
                 member = member_of(self.client_address[0])
                 if not member:
                     return self._answer(403, {'error': 'member'})
-                return self._answer(200, {'cameras': state.cameras()})
+                transfer = state.data.get('transfer') or {}
+                return self._answer(
+                    200,
+                    {
+                        'cameras': state.cameras(),
+                        'movedTo': state.moved_to(),
+                        'transferOffered': transfer.get('state') == 'offered' and transfer.get('to') == member,
+                    },
+                )
+            if parts in (['v1', 'me', 'settings'], ['v1', 'group', 'settings'], ['v1', 'transfer', 'state']):
+                member = member_of(self.client_address[0])
+                if not member:
+                    return self._answer(403, {'error': 'member'})
+                if parts[1] == 'transfer':
+                    return self._answer(*state.transfer_state(member))
+                return self._answer(*state.settings(member, 'group' if parts[1] == 'group' else 'me'))
             if parts == ['v1', 'hello']:
                 return self._answer(200, {'name': state.data.get('name', ''), 'server': state.node_id})
             self._answer(404, {'error': 'path'})

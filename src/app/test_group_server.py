@@ -63,14 +63,28 @@ def test_server_creates_its_networks_and_approves_a_station(tmp_path):
     assert state.admit_lobby() == 1 and ctl.networks[lobby]['members']['1122334455']['authorized']
 
     assert state.request('1122334455', {'secret': 'WRONG1', 'callsign': 'Орел'})[0] == 403
-    code, body = state.request('1122334455', {'secret': state.data['secret'], 'callsign': 'Орел', 'email': 'o@x'})
+    assert (
+        state.request(
+            '1122334455', {'secret': state.data['secret'], 'callsign': 'Орел', 'email': 'o@x', 'password': 'short'}
+        )[0]
+        == 400
+    )
+    code, body = state.request(
+        '1122334455', {'secret': state.data['secret'], 'callsign': 'Орел', 'email': 'o@x', 'password': 'orel-pass-1'}
+    )
     assert code == 200 and body['status'] == 'pending'
     rid = body['requestId']
-    assert state.request('1122334455', {'secret': state.data['secret'], 'callsign': 'Орел'})[1]['requestId'] == rid
+    assert (
+        state.request('1122334455', {'secret': state.data['secret'], 'callsign': 'Орел', 'password': 'orel-pass-1'})[1][
+            'requestId'
+        ]
+        == rid
+    )
     assert state.request_status('9999999999', rid)[0] == 404, 'only the asking station sees its request'
     assert [r['callsign'] for r in state.pending()] == ['Орел']
     assert state.decide(rid, True)
     assert ctl.networks[main]['members']['1122334455'] == {'authorized': True, 'name': 'Орел'}
+    assert 'hash' not in state.data['requests'][rid], 'the password hash moves to the pilot'
     assert state.request_status('1122334455', rid)[1]['mainNetwork'] == main
     assert [m['callsign'] for m in state.members()] == ['Сокіл', 'Орел']
     assert state.remove('1122334455') and not ctl.networks[main]['members']['1122334455']['authorized']
@@ -121,7 +135,11 @@ def test_a_station_joins_through_the_lobby_and_waits_for_approval(tmp_path):
 
     local = FakeLocal()
     join = GroupJoin(local, http=http, sleep=sleep)
-    result = join.run(state.invite(), {'callsign': 'Орел', 'email': 'o@x.com'}, lambda *a: reports.append(a[0]))
+    result = join.run(
+        state.invite(),
+        {'callsign': 'Орел', 'email': 'o@x.com', 'password': 'orel-pass-1'},
+        lambda *a: reports.append(a[0]),
+    )
     server.shutdown()
     assert result['status'] == 'approved' and result['mainNetwork'] == state.data['mainNetwork']
     assert local.joined == [state.data['lobbyNetwork'], state.data['mainNetwork']]
@@ -152,3 +170,74 @@ def test_the_api_refuses_bad_bodies(tmp_path, payload):
     server.shutdown()
     assert code == 400
     assert json.loads((tmp_path / 'g.json').read_text())['requests'] == {}
+
+
+def test_a_pilot_signs_in_on_another_pc_with_the_password(tmp_path):
+    ctl = FakeController()
+    state = GroupServerState(tmp_path / 'g.json', ctl)
+    state.create('Група', {'callsign': 'Сокіл', 'email': 'S@x.com'}, 'sokil-pass')
+    secret = state.data['secret']
+    assert state.request('2222222222', {'secret': secret, 'email': 's@x.com', 'password': 'wrong-pass'}) == (
+        403,
+        {'error': 'password'},
+    )
+    code, body = state.request(
+        '2222222222', {'secret': secret, 'email': 's@x.com', 'password': 'sokil-pass', 'stationName': 'Ноутбук'}
+    )
+    assert code == 200 and body['status'] == 'approved', 'no approval needed for a pilot of the group'
+    assert ctl.networks[state.data['mainNetwork']]['members']['2222222222']['authorized']
+    assert [p['stations'] for p in state.pilots()] == [2]
+    temporary = state.reset_password('s@x.com')
+    assert (
+        temporary
+        and state.request('3333333333', {'secret': secret, 'email': 's@x.com', 'password': temporary})[0] == 200
+    )
+    assert state.change_password('3333333333', temporary, 'new-password')[0] == 200
+    assert state.request('4444444444', {'secret': secret, 'email': 's@x.com', 'password': 'new-password'})[0] == 200
+
+
+def test_settings_newer_side_wins_and_pilots_can_be_removed(tmp_path):
+    ctl = FakeController()
+    state = GroupServerState(tmp_path / 'g.json', ctl)
+    state.create('Група', {'callsign': 'Сокіл', 'email': 's@x.com'}, 'sokil-pass')
+    code, body = state.request(
+        '1122334455',
+        {'secret': state.data['secret'], 'callsign': 'Орел', 'email': 'o@x.com', 'password': 'orel-pass-1'},
+    )
+    state.decide(body['requestId'], True)
+    assert state.put_settings('1122334455', 'me', {'files': {'osd-presets.json': '{}'}, 'at': 10})[0] == 200
+    assert state.put_settings('1122334455', 'me', {'files': {'osd-presets.json': 'old'}, 'at': 5})[1]['kept'] == 'newer'
+    assert state.settings('1122334455', 'me')[1]['files'] == {'osd-presets.json': '{}'}
+    assert state.settings(state.node_id, 'me')[1]['files'] == {}, 'personal settings are per pilot'
+    state.put_settings(state.node_id, 'group', {'files': {'presets.json': '[1]'}, 'at': 3})
+    assert state.settings('1122334455', 'group')[1]['files'] == {'presets.json': '[1]'}, 'group settings are shared'
+    assert not state.remove_pilot('s@x.com'), 'the owner stays'
+    assert state.remove_pilot('o@x.com') and state.member('1122334455') is None
+    assert not ctl.networks[state.data['mainNetwork']]['members']['1122334455']['authorized']
+
+
+def test_the_server_moves_to_another_station(tmp_path):
+    ctl = FakeController()
+    old = GroupServerState(tmp_path / 'old.json', ctl)
+    old.create('Група', {'callsign': 'Сокіл', 'email': 's@x.com'}, 'sokil-pass')
+    code, body = old.request(
+        '1122334455', {'secret': old.data['secret'], 'callsign': 'Орел', 'email': 'o@x.com', 'password': 'orel-pass-1'}
+    )
+    old.decide(body['requestId'], True)
+    old.put_camera('1122334455', {'id': 'c1', 'name': 'Кам', 'links': {'ztNode': '5566778899'}, 'updatedAt': 1})
+    assert old.transfer_state('1122334455')[0] == 403, 'not offered yet'
+    assert old.offer_transfer('1122334455') and not old.offer_transfer(old.node_id)
+    code, imported = old.transfer_state('1122334455')
+    assert code == 200 and imported['cameraNodes'] == ['5566778899']
+    new = GroupServerState(tmp_path / 'new.json', ctl)
+    assert new.create('', {'callsign': 'Орел', 'email': 'o@x.com'}, '', imported) == ''
+    main = new.data['mainNetwork']
+    for node in (old.node_id, '1122334455', '5566778899'):
+        assert ctl.networks[main]['members'][node]['authorized'], node
+    assert (
+        new.request('7777777777', {'secret': new.data['secret'], 'email': 's@x.com', 'password': 'sokil-pass'})[0]
+        == 200
+    ), 'pilots and passwords moved'
+    assert [c['id'] for c in new.cameras()] == ['c1']
+    assert old.transfer_done('1122334455', {'mainNetwork': main, 'serverNode': new.node_id})[0] == 200
+    assert old.moved_to()['mainNetwork'] == main
