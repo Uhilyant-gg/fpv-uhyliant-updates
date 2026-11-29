@@ -50,6 +50,40 @@ def alive(pid):
         return False
 
 
+PROCESS_TERMINATE = 0x0001
+
+
+def _terminate_windows(pid):
+    import ctypes
+
+    kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
+    kernel32.OpenProcess.restype = ctypes.c_void_p
+    handle = kernel32.OpenProcess(PROCESS_TERMINATE, False, int(pid))
+    if not handle:
+        return False
+    try:
+        return bool(kernel32.TerminateProcess(ctypes.c_void_p(handle), 1))
+    finally:
+        kernel32.CloseHandle(ctypes.c_void_p(handle))
+
+
+def _terminate_posix(pid):
+    import signal
+
+    os.kill(int(pid), signal.SIGKILL)
+    return True
+
+
+def terminate(pid):
+    """End a process that did not close by itself (the program that asked to be updated)."""
+    if int(pid) <= 0 or int(pid) == os.getpid():
+        return False
+    try:
+        return _terminate_windows(pid) if sys.platform == 'win32' else _terminate_posix(pid)
+    except Exception:
+        return False
+
+
 def wait_exit(pid, timeout=30.0, step=0.25, is_alive=alive, sleep=time.sleep):
     """True once the process is gone; False if it is still running after the timeout."""
     waited = 0.0

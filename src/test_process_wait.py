@@ -3,7 +3,7 @@ import subprocess
 import sys
 import unittest
 
-from process_wait import alive, wait_exit
+from process_wait import alive, terminate, wait_exit
 
 
 class Tests(unittest.TestCase):
@@ -25,6 +25,27 @@ class Tests(unittest.TestCase):
 
     def test_gives_up_after_the_timeout(self):
         self.assertFalse(wait_exit(1, timeout=1.0, step=0.25, is_alive=lambda pid: True, sleep=lambda s: None))
+
+    def test_a_hanging_process_is_ended(self):
+        p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])
+        try:
+            self.assertTrue(alive(p.pid))
+            self.assertTrue(terminate(p.pid))
+            p.wait(5)
+        finally:
+            if p.poll() is None:
+                p.kill()
+        self.assertFalse(terminate(os.getpid()), 'never itself')
+        self.assertFalse(terminate(0))
+
+    def test_helper_ends_a_hanging_program_and_shows_no_traceback(self):
+        from pathlib import Path
+
+        text = (Path(__file__).parent / 'update_helper.py').read_text(encoding='utf-8')
+        self.assertIn('terminate(x.wait_pid)', text)
+        last = text.rsplit('except Exception as e:', 1)[1]
+        self.assertNotIn('raise', last, 'a failure ends quietly with the reason in updater.log')
+        self.assertIn('sys.exit(1)', last)
 
     def test_helper_no_longer_probes_with_kill(self):
         from pathlib import Path

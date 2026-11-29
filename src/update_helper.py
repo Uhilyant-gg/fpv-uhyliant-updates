@@ -1,8 +1,8 @@
-import argparse, json, os, shutil, subprocess, time
+import argparse, json, os, shutil, subprocess, sys, time
 from pathlib import Path
 from app.update_package import extract_verified_zip, verify_package
 from updater_handoff import valid_handoff
-from process_wait import wait_exit
+from process_wait import alive, terminate, wait_exit
 
 a = argparse.ArgumentParser()
 a.add_argument('--root', required=True)
@@ -44,7 +44,11 @@ def save_state(v):
 try:
     note('begin version=' + x.version)
     if not wait_exit(x.wait_pid, timeout=30.0):
-        fail('application did not exit before update timeout')
+        # The pilot chose to restart: a program that hangs while closing is ended here.
+        note('application still running after 30 s; ending it')
+        terminate(x.wait_pid)
+        if not wait_exit(x.wait_pid, timeout=10.0):
+            fail('application did not exit before update timeout')
     pkg = Path(x.package).resolve()
     if not verify_package(pkg, x.sha256):
         fail('package digest mismatch at helper handoff')
@@ -100,5 +104,11 @@ try:
         [str(r / 'FPV-Uhyliant-Launcher.exe')], cwd=r, creationflags=getattr(subprocess, 'DETACHED_PROCESS', 0)
     )
 except Exception as e:
+    # Never an error window with a traceback: the reason goes to updater.log and the pilot gets
+    # the program back (the version that was there, if the switch did not happen).
     note('failed ' + repr(e))
-    raise
+    if not alive(x.wait_pid):
+        subprocess.Popen(
+            [str(r / 'FPV-Uhyliant-Launcher.exe')], cwd=r, creationflags=getattr(subprocess, 'DETACHED_PROCESS', 0)
+        )
+    sys.exit(1)
