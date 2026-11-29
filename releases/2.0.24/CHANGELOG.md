@@ -1,0 +1,3 @@
+# FPV Uhyliant 2.0.24
+
+Installing an update works (fixed update helper; stations on 2.0.23 or older install this once with the Setup exe). New menu (What's new, Flight log and records, Flight screen settings, Station settings, Device archive, Account). First-run wizard and accounts: local, own group server, or join with a code; several accounts per station. Group server: own ZeroTier network, invitation code, approval, sign in on another PC with e-mail and password, shared group cameras with 'added by', flight lock, personal and group settings sync, owner tools, moving the server. Secrets sealed in Windows Credential Manager.

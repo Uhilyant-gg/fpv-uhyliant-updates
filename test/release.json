@@ -1,21 +1,21 @@
 {
   "product": "FPV-Uhyliant",
   "channel": "test",
-  "version": "2.0.23",
-  "build": 2023,
+  "version": "2.0.24",
+  "build": 2024,
   "mandatory": false,
   "minimumUpdaterVersion": "1.5.0",
   "package": {
-    "file": "FPV-Uhyliant-v2.0.23-test-UA-Windows.zip",
-    "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-updates/releases/download/v2.0.23/FPV-Uhyliant-v2.0.23-test-UA-Windows.zip",
-    "sha256": "4028326d4c97f983831c22b9f35818e089f46582db7f7759f29d9c7e745a371e"
+    "file": "FPV-Uhyliant-v2.0.24-test-UA-Windows.zip",
+    "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-updates/releases/download/v2.0.24/FPV-Uhyliant-v2.0.24-test-UA-Windows.zip",
+    "sha256": "a76bc9e48a2ca5438a8acab5fae8347aac6659277ca6351a911a928acd425468"
   },
   "releaseNotes": [
-    "Home is 'My cameras': compact one-line cards with connection icons (green answers, framed is chosen; the first that answers is chosen by itself); one Fly button opens the flight screen with the preflight check; cameras that do not answer fold into 'Не в мережі'; window buttons (minimize, full screen, other display, quit with confirmation) on the home screen; update pages republished after every release."
+    "Installing an update works (fixed update helper; stations on 2.0.23 or older install this once with the Setup exe). New menu (What's new, Flight log and records, Flight screen settings, Station settings, Device archive, Account). First-run wizard and accounts: local, own group server, or join with a code; several accounts per station. Group server: own ZeroTier network, invitation code, approval, sign in on another PC with e-mail and password, shared group cameras with 'added by', flight lock, personal and group settings sync, owner tools, moving the server. Secrets sealed in Windows Credential Manager."
   ],
   "signature": {
     "algorithm": "Ed25519",
     "keyId": "fpv-uhyliant-production-v1",
-    "value": "yP8zd5WsUwGNNl197++7HM3A9toZ5O5iZbBxCc7ZQbzhSTCysnGrRIg8OhcwmPoldY0gQ7tghbrZiBO61C2uDQ=="
+    "value": "C2UtM25nTyvvSzjAGyu7/+NEUzJi9rykna2LghA+g4dRMOpky7i+azsB5dJyHDyuiOqNYBsCGKZEVSkFb9cMBA=="
   }
 }
