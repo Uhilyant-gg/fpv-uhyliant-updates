@@ -1,6 +1,7 @@
 import json
 
 import app_paths
+import account as account_module
 from account import AccountRuntime, valid_email
 from changelog import HISTORY, Changelog
 from version import VERSION
@@ -25,28 +26,98 @@ def test_first_account_keeps_the_station_data_without_restart(tmp_path):
     assert not a.needsSetup and restarts == []
     assert (a.activeId, a.callsign, a.stationName, a.modeLabel) == ('main', 'Сокіл 7', 'Станція Схід', 'Локально')
     saved = json.loads(path.read_text(encoding='utf-8'))
-    assert saved['active'] == 'main' and saved['accounts'][0]['email'] == 'sokil@example.com'
+    person = saved['accounts'][0]
+    assert saved['active'] == person['id'] and person['email'] == 'sokil@example.com'
+    assert [s['id'] for s in person['servers']] == ['main']
 
 
-def test_another_account_gets_its_own_data_and_restarts(tmp_path):
+def test_an_account_is_a_pilot_with_a_password_and_its_own_servers(tmp_path):
     path = tmp_path / 'accounts.json'
     a = AccountRuntime(path)
-    a.createLocal('Сокіл', '', '')
+    assert a.createPerson('Сокіл', 's@x.com', 'short') == 'Пароль має бути щонайменше з 8 символів.'
+    assert a.createPerson('Сокіл', 's@x.com', 'sokil-pass') == ''
+    assert a.lastCreatedId == a.personId
+    assert a.activeId == 'main', 'the first account keeps the station data as its local server'
+    assert [s['mode'] for s in a.servers] == ['local']
+    assert a.createPerson('сокіл', '', 'other-pass') == 'Акаунт з таким позивним уже є на цій станції.'
+    assert a.createPerson('Орел', 'o@x.com', 'orel-pass') == ''
+    orel = a.lastCreatedId
+    assert [x['callsign'] for x in a.accounts] == ['Сокіл', 'Орел'] and a.accounts[0]['active']
+    assert next(x for x in a.accounts if x['id'] == orel)['serverCount'] == 0, 'a new account has no server'
+    saved = path.read_text(encoding='utf-8')
+    assert 'orel-pass' not in saved and 'sokil-pass' not in saved, 'only a hash is kept'
     restarts = []
     a.restartRequested.connect(lambda: restarts.append(1))
-    assert a.createLocal('Орел', '', '') == ''
-    assert restarts == [] and a.activeId == 'main', 'stays on the current account until switched'
-    other = a.lastCreatedId
-    assert a.switchTo(other) and restarts == [1]
-    registry = app_paths.read_registry(path)
-    assert other != 'main' and app_paths.active_id(registry) == other
-    assert app_paths.account_data(other, tmp_path) == tmp_path / 'accounts' / other
-    assert app_paths.settings_application(other) == 'FPV-Uhyliant-' + other
+    assert a.switchAccount(orel, 'wrong-pass') == 'Пароль неправильний.' and restarts == []
+    assert a.switchAccount(orel, 'orel-pass') == '' and restarts == [1]
     b = AccountRuntime(path)
-    assert b.activeId == other and b.callsign == 'Орел'
-    assert [x['active'] for x in b.accounts] == [False, True]
-    assert b.switchTo('main') and restarts == [1]
-    assert AccountRuntime(path).activeId == 'main'
+    assert b.personId == orel and b.callsign == 'Орел' and b.servers == [] and not b.hasServer
+    assert b.activeId == orel, 'an account without servers works in its own empty folder'
+    assert b.createServer('local', '') == ''
+    local = b.lastCreatedId
+    assert [s['id'] for s in b.servers] == [local], 'the other account keeps its own list'
+    assert not b.switchTo('main'), "another pilot's server needs that pilot's password"
+    assert b.switchTo(local) and AccountRuntime(path).activeId == local
+
+
+def test_group_servers_need_the_account_password_and_e_mail(tmp_path):
+    import invite_code
+
+    a = AccountRuntime(tmp_path / 'accounts.json')
+    assert a.createLocal('Сокіл', '', '') == ''  # an account of 2.0.26: no password yet
+    code = invite_code.make('8056c2e21c000001', invite_code.new_secret())
+    assert 'пошту' in a.createServer('member', code)
+    a.save('Сокіл', 's@x.com', '')
+    assert 'пароль' in a.createServer('member', code)
+    assert a.setPassword('', 'sokil-pass') == ''
+    key = a.server_key()
+    assert len(key) == 32 and key == account_module.server_key('sokil-pass', 'S@x.com'), 'the same on every PC'
+    assert a.createServer('member', code) == ''
+    assert a.setPassword('wrong', 'new-pass-1') == 'Поточний пароль неправильний.'
+    assert a.setPassword('sokil-pass', 'new-pass-1') == ''
+
+
+def test_leaving_servers_keeps_the_account(tmp_path):
+    path = tmp_path / 'accounts.json'
+    a = AccountRuntime(path)
+    a.createPerson('Сокіл', 's@x.com', 'sokil-pass')
+    a.createServer('local', '')
+    assert len(a.servers) == 2
+    assert a.leave_all() and a.servers == []
+    b = AccountRuntime(path)
+    assert b.callsign == 'Сокіл' and b.servers == [] and b.personId != ''
+    assert b.removePerson(b.personId, 'wrong') == 'Пароль неправильний.'
+    assert b.removePerson(b.personId, 'sokil-pass') == ''
+    assert AccountRuntime(path).needsSetup
+
+
+def test_accounts_of_2_0_26_become_one_account_with_servers(tmp_path):
+    path = tmp_path / 'accounts.json'
+    path.write_text(
+        json.dumps(
+            {
+                'active': 'b1',
+                'stationName': 'Ноутбук',
+                'accounts': [
+                    {'id': 'main', 'callsign': 'Сокіл', 'email': 's@x.com', 'mode': 'local'},
+                    {'id': 'b1', 'callsign': 'Сокіл', 'email': 'S@x.com', 'mode': 'owner', 'server': {'name': 'Схід'}},
+                    {'id': 'b2', 'callsign': 'Орел', 'email': '', 'mode': 'local', 'deviceCount': 3},
+                ],
+            }
+        ),
+        encoding='utf-8',
+    )
+    (tmp_path / 'accounts' / 'b1').mkdir(parents=True)
+    (tmp_path / 'accounts' / 'b1' / 'osd-presets.json').write_text('{"x": 1}', encoding='utf-8')
+    registry = app_paths.prepare(path, tmp_path)
+    assert app_paths.active_id(registry) == 'b1', 'the station opens where it was'
+    a = AccountRuntime(path)
+    assert [x['callsign'] for x in a.accounts] == ['Сокіл', 'Орел']
+    assert [s['id'] for s in a.servers] == ['main', 'b1'] and a.activeId == 'b1'
+    sokil = a.personId
+    assert (tmp_path / 'people' / sokil / 'osd-presets.json').read_text(encoding='utf-8') == '{"x": 1}'
+    assert (tmp_path / 'accounts' / 'b1' / 'osd-presets.json').exists(), 'copied, the old file stays'
+    assert a.stationName == 'Ноутбук'
 
 
 def test_unknown_or_bad_active_account_falls_back_to_main(tmp_path):
@@ -69,7 +140,7 @@ def test_servers_list_names_owners_and_cameras(tmp_path):
     path = tmp_path / 'accounts.json'
     devices = Devices([{'id': 'c1'}, {'id': 'c2'}, {'id': 'c3', 'archived': 1}])
     a = AccountRuntime(path, devices)
-    assert a.createLocal('Сокіл', '', '') == ''
+    assert a.createLocal('Сокіл', 'sokil@example.com', '') == ''
     assert a.createAccount('owner', 'Сокіл', 'sokil@example.com', '', 'Схід') == ''
     owner_id = a.lastCreatedId
     a.update_server_for(owner_id, status='approved')
@@ -81,7 +152,7 @@ def test_servers_list_names_owners_and_cameras(tmp_path):
     assert servers[owner_id]['mine'] and not servers[owner_id]['active']
     assert servers[owner_id]['deviceCount'] == 0
     saved = json.loads(path.read_text(encoding='utf-8'))
-    assert saved['accounts'][0]['deviceCount'] == 2
+    assert saved['accounts'][0]['servers'][0]['deviceCount'] == 2
 
 
 def test_a_joined_server_shows_its_owner_and_state(tmp_path):
@@ -89,7 +160,7 @@ def test_a_joined_server_shows_its_owner_and_state(tmp_path):
 
     path = tmp_path / 'accounts.json'
     a = AccountRuntime(path)
-    a.createLocal('Сокіл', '', '')
+    a.createLocal('Орел', 'orel@example.com', '')
     code = invite_code.make('8056c2e21c000001', invite_code.new_secret())
     assert a.createAccount('member', 'Орел', 'orel@example.com', '', code) == ''
     member = next(s for s in a.servers if s['mode'] == 'member')

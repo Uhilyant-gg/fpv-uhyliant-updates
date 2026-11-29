@@ -33,3 +33,11 @@ Test-channel build: updates finish even when the program is slow to close.
   restarts on another account or in the wizard. The left account's data folder is put aside, not
   deleted; the first account's folder is never reused for a new account.
 - Servers joined earlier learn their owner's call sign on the next sync.
+- Accounts are pilots: call sign, e-mail, one password and personal settings; each account has its
+  own list of servers. "👤" on the top panel lists the accounts of the station (moving to another
+  one asks for its password, ⚙ on each, "Додати акаунт" under the list). A new account has no
+  server; servers are added in "Сервери". Servers have no password of their own: the group servers
+  know the pilot by a key derived from the account's password. "Вийти з усіх серверів" keeps the
+  account. The accounts of 2.0.24-2.0.26 are moved by themselves (same call sign and e-mail = one
+  account with several servers; personal settings copied from the server used last). "Акаунт" left
+  the menu; the station's name and the backup are in "Налаштування станції → Станція".

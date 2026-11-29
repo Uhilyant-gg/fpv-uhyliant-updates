@@ -27,6 +27,8 @@ Item {
  signal openFlightScreenSettings()
  signal openAccount()
  signal addServer()
+ signal addAccount()
+ signal openServerSettings()
  signal connectDevice(string deviceId)
  signal openPreflightFor(string deviceId)
  signal openFirmwareFor(string deviceId)
@@ -55,7 +57,6 @@ Item {
   {label: "Журнал та записи польотів", detail: "Польоти, мережа й відео", glyph: "▤", action: "flights", section: "main"},
   {label: "Налаштування польотного екрану", detail: "OSD, вікна, звук, карта", glyph: "▦", action: "flightscreen", section: "main"},
   {label: "Налаштування станції", detail: "Дрони і пресети, пульт, ZeroTier", glyph: "⚙", action: "station", section: "main"},
-  {label: "Акаунт", detail: account.callsign ? account.callsign + (account.stationName ? " · " + account.stationName : "") : "Позивний, назва станції, резервна копія", glyph: "◎", action: "account", section: "main"}
  ]
 
  // The camera the readiness block talks about: the active one, the one the pilot clicked, or the first.
@@ -180,6 +181,13 @@ Item {
           stopped: "не працює, поки станція на іншому сервері", checking: "перевіряю зв’язок…"}[state] || ""
  }
 
+ function serverCountText(n) {
+  n = n || 0
+  var m10 = n % 10, m100 = n % 100
+  var word = m10 === 1 && m100 !== 11 ? "сервер" : (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14) ? "сервери" : "серверів")
+  return n + " " + word
+ }
+
  function cameraCountText(n) {
   n = n || 0
   var m10 = n % 10, m100 = n % 100
@@ -193,7 +201,6 @@ Item {
   else if (action === "flights") openFlights()
   else if (action === "flightscreen") openFlightScreenSettings()
   else if (action === "station") openStationSettings()
-  else if (action === "account") openAccount()
  }
 
 
@@ -270,6 +277,95 @@ Item {
     Button { text: "Деталі"; flat: true; Layout.preferredHeight: theme.target; onClicked: root.openUpdate() }
    }
    Item { Layout.fillWidth: true }
+   // Accounts: the pilots of this station; moving to another one asks for its password.
+   Button {
+    id: accountsButton
+    objectName: "homeAccounts"
+    Layout.preferredHeight: theme.target
+    Layout.maximumWidth: 220
+    font.pixelSize: 15
+    enabled: !account.inFlight
+    onClicked: accountsPopup.opened ? accountsPopup.close() : accountsPopup.open()
+    contentItem: RowLayout {
+     spacing: 8
+     SidebarIcon { Layout.preferredWidth: 18; Layout.preferredHeight: 18; kind: "pilot"; color: theme.text }
+     Text { text: account.callsign || "Акаунт"; color: theme.text; font: accountsButton.font; elide: Text.ElideRight; Layout.maximumWidth: 140 }
+     Text { text: accountsPopup.opened ? "▴" : "▾"; color: theme.textDim; font.pixelSize: 12 }
+    }
+    HoverHint { text: account.inFlight ? "Спершу завершіть політ." : "Акаунти станції: перехід (з паролем), налаштування, новий акаунт." }
+
+    Popup {
+     id: accountsPopup
+     objectName: "accountsPopup"
+     y: accountsButton.height + 6
+     x: accountsButton.width - width
+     width: 380
+     padding: 8
+     background: Rectangle { color: theme.surface; border.color: theme.lineStrong; radius: theme.radius }
+     contentItem: ColumnLayout {
+      spacing: 4
+      Repeater {
+       model: account.accounts
+       delegate: Rectangle {
+        id: accountRow
+        required property var modelData
+        objectName: "accountRow"
+        Layout.fillWidth: true
+        implicitHeight: 54
+        radius: 8
+        color: modelData.active ? theme.surface2 : (accountMouse.containsMouse ? theme.hover : "transparent")
+        border.color: modelData.active ? theme.accent : "transparent"
+        MouseArea {
+         id: accountMouse
+         anchors.fill: parent
+         hoverEnabled: true
+         cursorShape: accountRow.modelData.active ? Qt.ArrowCursor : Qt.PointingHandCursor
+         onClicked: if (!accountRow.modelData.active) accountSwitch.ask(accountRow.modelData, false)
+        }
+        RowLayout {
+         anchors.fill: parent; anchors.leftMargin: 10; anchors.rightMargin: 4
+         spacing: 10
+         SidebarIcon { Layout.preferredWidth: 20; Layout.preferredHeight: 20; kind: "pilot"; color: accountRow.modelData.active ? theme.accent : theme.textDim }
+         ColumnLayout {
+          Layout.fillWidth: true
+          spacing: 1
+          Text { text: accountRow.modelData.callsign; color: theme.text; font.bold: true; font.pixelSize: 14; elide: Text.ElideRight; Layout.fillWidth: true }
+          Text {
+           text: (accountRow.modelData.email ? accountRow.modelData.email + " · " : "") + root.serverCountText(accountRow.modelData.serverCount)
+                 + (accountRow.modelData.hasPassword ? "" : " · без пароля")
+           color: accountRow.modelData.hasPassword ? theme.textDim : theme.warn
+           font.pixelSize: 12; elide: Text.ElideRight; Layout.fillWidth: true
+          }
+         }
+         Text { visible: accountRow.modelData.active; text: "✓"; color: theme.accent; font.pixelSize: 16; font.bold: true }
+         Button {
+          objectName: "accountSettings"
+          flat: true
+          Layout.preferredWidth: 36; Layout.preferredHeight: 36
+          Accessible.name: "Налаштування акаунта"
+          onClicked: {
+           if (accountRow.modelData.active) { accountsPopup.close(); root.openAccount() }
+           else accountSwitch.ask(accountRow.modelData, true)
+          }
+          contentItem: Item { SidebarIcon { anchors.centerIn: parent; width: 18; height: 18; kind: "gear"; color: theme.textDim } }
+          HoverHint { text: accountRow.modelData.active ? "Налаштування акаунта" : "Щоб налаштувати цей акаунт, станція перейде на нього (з паролем)" }
+         }
+        }
+       }
+      }
+      Rectangle { Layout.fillWidth: true; Layout.topMargin: 2; height: 1; color: theme.line }
+      Button {
+       objectName: "accountAdd"
+       Layout.fillWidth: true
+       Layout.preferredHeight: theme.target
+       flat: true
+       onClicked: { accountsPopup.close(); root.addAccount() }
+       contentItem: Text { text: "＋  Додати акаунт"; color: theme.accent; font.pixelSize: 14; font.bold: true; horizontalAlignment: Text.AlignLeft; verticalAlignment: Text.AlignVCenter; leftPadding: 8 }
+       HoverHint { text: "Новий пілот на цій станції: позивний, пошта, пароль. Сервери додаються потім." }
+      }
+     }
+    }
+   }
    // Servers: the group servers (and the local account) this station works with.
    Button {
     id: serversButton
@@ -387,11 +483,11 @@ Item {
           Layout.alignment: Qt.AlignTop; Layout.topMargin: 10
           Accessible.name: "Налаштування сервера"
           onClicked: {
-           if (serverRow.modelData.active) { serversPopup.close(); root.openAccount() }
+           if (serverRow.modelData.active) { serversPopup.close(); root.openServerSettings() }
            else serverSwitch.ask(serverRow.modelData, true)
           }
           contentItem: Item { SidebarIcon { anchors.centerIn: parent; width: 18; height: 18; kind: "gear"; color: theme.textDim } }
-          HoverHint { text: serverRow.modelData.active ? "Налаштування сервера й акаунта" : "Щоб налаштувати цей сервер, станція перейде на нього" }
+          HoverHint { text: serverRow.modelData.active ? "Налаштування сервера" : "Щоб налаштувати цей сервер, станція перейде на нього" }
          }
         }
        }
@@ -522,6 +618,7 @@ Item {
      Item { Layout.fillWidth: true }
      Button {
       objectName: "homeAddCamera"
+      visible: account.hasServer || account.accounts.length === 0
       text: "＋  Додати камеру"
       font.pixelSize: 15; font.bold: true
       Layout.preferredHeight: theme.target
@@ -551,6 +648,21 @@ Item {
      }
     }
 
+    // An account without servers: cameras belong to a server, so first a server.
+    Rectangle {
+     objectName: "homeNoServer"
+     visible: account.accounts.length > 0 && !account.hasServer
+     Layout.fillWidth: true
+     implicitHeight: noServerRow.implicitHeight + 28
+     radius: theme.radius; color: theme.surface2; border.color: theme.line
+     RowLayout {
+      id: noServerRow
+      anchors.fill: parent; anchors.margins: 14
+      spacing: 12
+      Text { text: "У акаунта «" + account.displayName + "» ще немає сервера. Камери належать серверу: додайте сервер — локальний, свій або групи."; color: theme.text; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+      Button { objectName: "homeNoServerAdd"; text: "＋  Додати сервер"; font.bold: true; Layout.preferredHeight: theme.target; onClicked: root.addServer() }
+     }
+    }
     // Cameras that answer first; the ones that do not are folded into "Не в мережі".
     Flickable {
      id: cameraScroll
@@ -897,6 +1009,56 @@ Item {
     spacing: 8
     Button { text: "Скасувати"; flat: true; onClicked: serverSwitch.close() }
     Button { objectName: "serverSwitchConfirm"; text: "Перейти"; onClicked: { serverSwitch.close(); account.switchTo(serverSwitch.target.id) } }
+   }
+  }
+ }
+ // Moving to another account: its password (when it has one), then the station restarts.
+ Popup {
+  id: accountSwitch
+  objectName: "accountSwitch"
+  property var target: ({})
+  property bool forSettings: false
+  property string error: ""
+  function ask(person, settings) {
+   target = person; forSettings = settings; error = ""; switchPassword.text = ""
+   accountsPopup.close(); open()
+   if (person.hasPassword) switchPassword.forceActiveFocus()
+  }
+  function go() {
+   error = account.switchAccount(target.id, switchPassword.text)
+   switchPassword.text = ""
+   if (error === "") close()
+  }
+  modal: true
+  anchors.centerIn: Overlay.overlay
+  width: Math.min(440, root.width - 40)
+  padding: 20
+  onClosed: switchPassword.text = ""
+  background: Rectangle { color: theme.surface; border.color: theme.lineStrong; radius: theme.radius }
+  contentItem: ColumnLayout {
+   spacing: 12
+   Text { text: "Перейти на акаунт «" + (accountSwitch.target.callsign || "") + "»?"; color: theme.text; font.bold: true; font.pixelSize: 17; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+   Text {
+    text: (accountSwitch.forSettings ? "Налаштування акаунта відкриваються в ньому самому. " : "")
+          + "Станція перезапуститься з його серверами й налаштуваннями."
+    color: theme.textDim; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true
+   }
+   TextField {
+    id: switchPassword
+    objectName: "accountSwitchPassword"
+    visible: accountSwitch.target.hasPassword === true
+    echoMode: TextInput.Password
+    placeholderText: "Пароль акаунта"
+    maximumLength: 128
+    Layout.fillWidth: true
+    onAccepted: accountSwitch.go()
+   }
+   Text { visible: accountSwitch.error !== ""; text: accountSwitch.error; color: theme.bad; font.pixelSize: 13 }
+   RowLayout {
+    Layout.alignment: Qt.AlignRight
+    spacing: 8
+    Button { text: "Скасувати"; flat: true; onClicked: accountSwitch.close() }
+    Button { objectName: "accountSwitchConfirm"; text: "Перейти"; onClicked: accountSwitch.go() }
    }
   }
  }

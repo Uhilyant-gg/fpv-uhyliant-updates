@@ -2,21 +2,29 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// First setup of the station. Local account: welcome, kind, details, done. Group server (own or
-// join): welcome, kind, ZeroTier (only if it is missing; the station installs it), details,
-// network, done. Also used to add another account ("addMode": starts at the kind step).
+// Two wizards in one window.
+// Account (first start, or "＋ Додати акаунт"): welcome (first start only), call sign, e-mail and the
+// password twice, done. No server here: the first account of a station works locally with the data
+// the station already had; servers are added in "Сервери".
+// Server ("＋ Додати сервер"): kind (locally / own group server / join), ZeroTier (only for a group
+// and only while it is missing; the station installs it), the group's name or the invitation code,
+// the group's network, done. No password: the group servers know the pilot by the account.
 Popup {
  id: root
  objectName: "firstRunWizard"
  Theme { id: theme }
  property bool addMode: false
+ property string flow: "account"
  property string page: "welcome"
  property string choice: "local"
  property string error: ""
- readonly property bool server: choice !== "local"
+ property string newPassword: ""
+ readonly property bool server: flow === "server" && choice !== "local"
  readonly property bool zerotierReady: connectionsRuntime.zerotierState === "ok" || connectionsRuntime.zerotierState === "offline"
- readonly property var pages: server ? ["welcome", "kind", "zerotier", "details", "network", "done"] : ["welcome", "kind", "details", "done"]
- readonly property var titles: ({welcome: "Вітання", kind: "Акаунт", zerotier: "ZeroTier", details: "Дані", network: "Мережа", done: "Готово"})
+ readonly property var pages: flow === "account"
+   ? (addMode ? ["account", "done"] : ["welcome", "account", "done"])
+   : (server ? ["kind", "zerotier", "details", "network", "done"] : ["kind", "done"])
+ readonly property var titles: ({welcome: "Вітання", account: "Акаунт", kind: "Сервер", zerotier: "ZeroTier", details: "Дані", network: "Мережа", done: "Готово"})
  readonly property int index: pages.indexOf(page)
  modal: true
  closePolicy: Popup.NoAutoClose
@@ -25,47 +33,75 @@ Popup {
  padding: 28
  background: Rectangle { color: theme.surface; radius: 16; border.color: theme.lineStrong }
 
+ // A new account: first start (add false) or "＋ Додати акаунт" (add true).
  function begin(add) {
+  flow = "account"
   addMode = add === true
-  page = addMode ? "kind" : "welcome"
-  choice = "local"; error = ""
+  page = addMode ? "account" : "welcome"
+  error = ""
   callsignField.text = addMode ? "" : account.callsign
   emailField.text = ""
-  groupField.text = ""
-  codeField.text = ""
   clearPasswords()
   stationField.text = account.stationName
+  open()
+ }
+ // A new server of the current account ("＋ Додати сервер").
+ function beginServer() {
+  flow = "server"
+  addMode = true
+  page = "kind"
+  choice = "local"; error = ""
+  groupField.text = ""
+  codeField.text = ""
   open()
  }
  function clearPasswords() { passwordField.text = ""; repeatField.text = ""; showPassword = false }
  property bool showPassword: false
  function next() {
   error = ""
-  if (page === "welcome") page = "kind"
-  else if (page === "kind") page = server ? (zerotierReady ? "details" : "zerotier") : "details"
+  if (page === "welcome") page = "account"
+  else if (page === "account") createPerson()
+  else if (page === "kind") { if (server) page = zerotierReady ? "details" : "zerotier"; else createServer() }
   else if (page === "zerotier") page = "details"
-  else if (page === "details") createAccount()
+  else if (page === "details") createServer()
   else if (page === "network") page = "done"
-  else { close(); if (account.lastCreatedId !== "" && account.lastCreatedId !== account.activeId) account.switchTo(account.lastCreatedId) }
+  else finish()
+ }
+ function finish() {
+  close()
+  if (flow === "account" && addMode) {
+   var password = newPassword
+   newPassword = ""
+   account.switchAccount(account.lastCreatedId, password)
+  } else if (flow === "server" && account.lastCreatedId !== "" && account.lastCreatedId !== account.activeId) {
+   account.switchTo(account.lastCreatedId)
+  }
  }
  function back() {
   error = ""
   var i = pages.indexOf(page)
   if (i > 0) page = pages[i - 1] === "zerotier" && zerotierReady ? "kind" : pages[i - 1]
  }
- function createAccount() {
-  if (server) {
-   if (passwordField.text.length < 8) { error = "Пароль має бути щонайменше з 8 символів."; return }
-   if (passwordField.text !== repeatField.text) { error = "Паролі не збігаються."; return }
-  }
-  var extra = choice === "owner" ? groupField.text : (choice === "member" ? codeField.text : "")
-  error = account.createAccount(choice, callsignField.text, emailField.text, stationField.text, extra)
+ function createPerson() {
+  if (passwordField.text.length < 8) { error = "Пароль має бути щонайменше з 8 символів."; return }
+  if (passwordField.text !== repeatField.text) { error = "Паролі не збігаються."; return }
+  error = account.createPerson(callsignField.text, emailField.text, passwordField.text)
   if (error !== "") return
-  // The group is set up now, with the password just typed; the password is not kept.
-  if (server) groupServer.setUp(account.lastCreatedId, passwordField.text)
+  if (!addMode && stationField.text.trim() !== "") account.saveStationName(stationField.text)
+  // Kept only until the station moves to the new account, then forgotten.
+  newPassword = addMode ? passwordField.text : ""
   clearPasswords()
+  page = "done"
+ }
+ function createServer() {
+  var extra = choice === "owner" ? groupField.text : (choice === "member" ? codeField.text : "")
+  error = account.createServer(choice, extra)
+  if (error !== "") return
+  // The group is set up now; the group servers know the pilot by the account.
+  if (server) groupServer.setUp(account.lastCreatedId, "")
   page = server ? "network" : "done"
  }
+ onClosed: newPassword = ""
  onZerotierReadyChanged: if (zerotierReady && page === "zerotier") page = "details"
  // While waiting for ZeroTier to be installed, look again every few seconds.
  Timer { interval: 3000; repeat: true; running: root.opened && root.page === "zerotier" && !root.zerotierReady; onTriggered: connectionsRuntime.refresh() }
@@ -94,21 +130,67 @@ Popup {
    spacing: 10
    Text { text: "Вітаємо у FPV Uhyliant"; color: theme.text; font.pixelSize: 26; font.bold: true }
    Text {
-    text: "Налаштуймо станцію: акаунт і, якщо потрібно, мережа групи. Це займе хвилину." + (devicesModel.items.length ? "\nВаші камери (" + devicesModel.items.length + ") і налаштування перейдуть у ваш акаунт." : "")
+    text: "Створімо ваш акаунт: позивний, пошта й пароль. Сервери груп додаються потім у «Сервери»." + (devicesModel.items.length ? "\nВаші камери (" + devicesModel.items.length + ") і налаштування перейдуть у ваш акаунт." : "")
     color: theme.textDim; font.pixelSize: 15; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }
   }
 
-  // Kind of account
+  // Account: call sign, e-mail, password twice (and the station's name on the first start).
+  ColumnLayout {
+   objectName: "wizardAccount"
+   visible: root.page === "account"
+   spacing: 10
+   Text { text: root.addMode ? "Новий акаунт" : "Ваш акаунт"; color: theme.text; font.pixelSize: 22; font.bold: true }
+   GridLayout {
+    columns: 2; columnSpacing: 12; rowSpacing: 8
+    Layout.fillWidth: true
+    Text { text: "Позивний"; color: theme.text; font.pixelSize: 14 }
+    TextField { id: callsignField; objectName: "wizardCallsign"; placeholderText: "Наприклад, Сокіл"; maximumLength: 40; Layout.fillWidth: true }
+    Text { text: "Пошта для відновлення"; color: theme.text; font.pixelSize: 14 }
+    TextField { id: emailField; objectName: "wizardEmail"; placeholderText: "name@example.com (потрібна для серверів груп)"; maximumLength: 120; inputMethodHints: Qt.ImhEmailCharactersOnly; Layout.fillWidth: true }
+    Text { text: "Пароль"; color: theme.text; font.pixelSize: 14 }
+    RowLayout {
+     Layout.fillWidth: true
+     spacing: 6
+     TextField { id: passwordField; objectName: "wizardPassword"; echoMode: root.showPassword ? TextInput.Normal : TextInput.Password; placeholderText: "Щонайменше 8 символів"; maximumLength: 128; Layout.fillWidth: true }
+     Button {
+      objectName: "wizardShowPassword"
+      Layout.preferredWidth: 40; Layout.preferredHeight: 40
+      Accessible.name: root.showPassword ? "Сховати пароль" : "Показати пароль"
+      ToolTip.visible: hovered; ToolTip.text: Accessible.name
+      onClicked: root.showPassword = !root.showPassword
+      contentItem: Item { SidebarIcon { anchors.centerIn: parent; width: 20; height: 20; kind: root.showPassword ? "eye-off" : "eye"; color: theme.text } }
+     }
+    }
+    Text { text: "Пароль ще раз"; color: theme.text; font.pixelSize: 14 }
+    TextField {
+     id: repeatField
+     objectName: "wizardPasswordRepeat"
+     echoMode: root.showPassword ? TextInput.Normal : TextInput.Password
+     placeholderText: "Повторіть пароль"
+     maximumLength: 128
+     Layout.fillWidth: true
+    }
+    Text { visible: !root.addMode; text: "Назва станції"; color: theme.text; font.pixelSize: 14 }
+    TextField { id: stationField; visible: !root.addMode; objectName: "wizardStation"; placeholderText: "Наприклад, Станція 1 (необов’язково)"; maximumLength: 40; Layout.fillWidth: true }
+   }
+   Text {
+    visible: repeatField.text !== "" && passwordField.text !== repeatField.text
+    text: "Паролі не збігаються"; color: theme.bad; font.pixelSize: 12
+   }
+   Text { text: "Пароль потрібен, щоб перейти на цей акаунт на станції, і для входу у ваші групи з іншого ПК."; color: theme.textFaint; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+  }
+
+  // Kind of server
   ColumnLayout {
    visible: root.page === "kind"
    spacing: 10
-   Text { text: root.addMode ? "Новий акаунт" : "Ваш акаунт"; color: theme.text; font.pixelSize: 22; font.bold: true }
+   Text { text: "Новий сервер"; color: theme.text; font.pixelSize: 22; font.bold: true }
    Repeater {
     model: [
-     {key: "local", title: "Працювати локально", detail: "Лише на цьому комп’ютері, без мережі групи. Увійти на сервер можна пізніше — камери й налаштування перейдуть разом."},
+     {key: "local", title: "Працювати локально", detail: "Лише на цьому комп’ютері, без мережі групи: свої камери й пресети."},
      {key: "owner", title: "Створити свій сервер", detail: "Ця станція стане сервером вашої групи, ви — власник. Інші пілоти приєднуються за кодом."},
-     {key: "member", title: "Доєднатися до сервера", detail: "Код запрошення від власника. Новий пілот чекає погодження; пілот групи на іншому ПК входить одразу своїм паролем."}
+     {key: "member", title: "Доєднатися до сервера", detail: "Код запрошення від власника. Новий пілот чекає погодження; ваш акаунт на іншому ПК входить одразу."}
     ]
     delegate: Button {
      required property var modelData
@@ -160,53 +242,18 @@ Popup {
    Text { visible: !root.zerotierReady; text: "Станція сама перевіряє кожні кілька секунд і продовжить, щойно ZeroTier запрацює."; color: theme.textFaint; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
   }
 
-  // Details
+  // Server details: the group's name or the invitation code.
   ColumnLayout {
    visible: root.page === "details"
    spacing: 10
-   Text { text: root.choice === "owner" ? "Ваш сервер групи" : (root.choice === "member" ? "Доєднатися до сервера" : "Локальний акаунт"); color: theme.text; font.pixelSize: 22; font.bold: true }
+   Text { text: root.choice === "owner" ? "Ваш сервер групи" : "Доєднатися до сервера"; color: theme.text; font.pixelSize: 22; font.bold: true }
    GridLayout {
     columns: 2; columnSpacing: 12; rowSpacing: 8
     Layout.fillWidth: true
-    Text { text: "Позивний"; color: theme.text; font.pixelSize: 14 }
-    TextField { id: callsignField; objectName: "wizardCallsign"; placeholderText: "Наприклад, Сокіл"; maximumLength: 40; Layout.fillWidth: true }
-    Text { text: "Пошта для відновлення"; color: theme.text; font.pixelSize: 14 }
-    TextField { id: emailField; objectName: "wizardEmail"; placeholderText: root.server ? "name@example.com" : "name@example.com (необов’язково)"; maximumLength: 120; inputMethodHints: Qt.ImhEmailCharactersOnly; Layout.fillWidth: true }
     Text { visible: root.choice === "owner"; text: "Назва групи"; color: theme.text; font.pixelSize: 14 }
     TextField { id: groupField; visible: root.choice === "owner"; objectName: "wizardGroup"; placeholderText: "Наприклад, Група Схід"; maximumLength: 40; Layout.fillWidth: true }
     Text { visible: root.choice === "member"; text: "Код запрошення"; color: theme.text; font.pixelSize: 14 }
     TextField { id: codeField; visible: root.choice === "member"; objectName: "wizardCode"; placeholderText: "XXXXX-XXXXX-XXXXX-XXXXX"; maximumLength: 30; font.family: "monospace"; Layout.fillWidth: true }
-    Text { visible: root.server; text: "Пароль"; color: theme.text; font.pixelSize: 14 }
-    RowLayout {
-     visible: root.server
-     Layout.fillWidth: true
-     spacing: 6
-     TextField { id: passwordField; objectName: "wizardPassword"; echoMode: root.showPassword ? TextInput.Normal : TextInput.Password; placeholderText: "Щонайменше 8 символів"; maximumLength: 128; Layout.fillWidth: true }
-     Button {
-      objectName: "wizardShowPassword"
-      Layout.preferredWidth: 40; Layout.preferredHeight: 40
-      Accessible.name: root.showPassword ? "Сховати пароль" : "Показати пароль"
-      ToolTip.visible: hovered; ToolTip.text: Accessible.name
-      onClicked: root.showPassword = !root.showPassword
-      contentItem: Item { SidebarIcon { anchors.centerIn: parent; width: 20; height: 20; kind: root.showPassword ? "eye-off" : "eye"; color: theme.text } }
-     }
-    }
-    Text { visible: root.server; text: "Пароль ще раз"; color: theme.text; font.pixelSize: 14 }
-    TextField {
-     id: repeatField
-     objectName: "wizardPasswordRepeat"
-     visible: root.server
-     echoMode: root.showPassword ? TextInput.Normal : TextInput.Password
-     placeholderText: "Повторіть пароль"
-     maximumLength: 128
-     Layout.fillWidth: true
-    }
-    Text { visible: !root.addMode; text: "Назва станції"; color: theme.text; font.pixelSize: 14 }
-    TextField { id: stationField; visible: !root.addMode; objectName: "wizardStation"; placeholderText: "Наприклад, Станція 1 (необов’язково)"; maximumLength: 40; Layout.fillWidth: true }
-   }
-   Text {
-    visible: root.server && repeatField.text !== "" && passwordField.text !== repeatField.text
-    text: "Паролі не збігаються"; color: theme.bad; font.pixelSize: 12
    }
   }
 
@@ -221,10 +268,9 @@ Popup {
     color: groupServer.status === "failed" || groupServer.status === "declined" ? theme.bad : theme.text
     font.pixelSize: 16; font.bold: true; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }
-   InviteCodeRow { visible: !root.addMode && root.choice === "owner" && groupServer.inviteCode !== ""; Layout.fillWidth: true }
    Text {
-    visible: root.addMode && root.choice === "owner" && groupServer.status === "ready"
-    text: "Код запрошення для інших пілотів буде в меню «Акаунт» після переходу на новий акаунт."
+    visible: root.choice === "owner" && groupServer.status === "ready"
+    text: "Код запрошення для інших пілотів буде в «Сервери» після переходу на новий сервер."
     color: theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }
    Text {
@@ -240,7 +286,10 @@ Popup {
    spacing: 10
    Text { text: "Готово"; color: theme.text; font.pixelSize: 26; font.bold: true }
    Text {
-    text: root.addMode ? "Акаунт «" + callsignField.text + "» створено. Станція перезапуститься з ним — його камери й налаштування." : "Акаунт «" + account.displayName + "» створено. Додайте камеру кнопкою «＋ Додати камеру»."
+    text: root.flow === "server"
+     ? "Сервер додано. Станція перезапуститься на ньому — з його камерами."
+     : (root.addMode ? "Акаунт створено. Станція перезапуститься з ним. Сервери додаються в «Сервери»."
+                     : "Акаунт «" + account.displayName + "» створено. Додайте камеру кнопкою «＋ Додати камеру», а сервер групи — у «Сервери».")
     color: theme.textDim; font.pixelSize: 15; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }
   }
@@ -251,14 +300,14 @@ Popup {
    Layout.fillWidth: true; Layout.topMargin: 6
    Button {
     objectName: "wizardLater"
-    visible: root.page === "welcome" || (root.page === "kind" && root.addMode)
+    visible: root.page === "welcome" || ((root.page === "kind" || root.page === "account") && root.addMode)
     text: root.addMode ? "Скасувати" : "Пізніше"; flat: true
     Layout.preferredHeight: theme.target
     onClicked: { if (!root.addMode) account.dismissSetup(); root.close() }
    }
    Button {
     objectName: "wizardBack"
-    visible: root.page === "kind" && !root.addMode || root.page === "zerotier" || root.page === "details"
+    visible: root.page === "account" && !root.addMode || root.page === "zerotier" || root.page === "details"
     text: "‹ Назад"; flat: true
     Layout.preferredHeight: theme.target
     onClicked: root.back()
@@ -268,7 +317,10 @@ Popup {
     objectName: "wizardNext"
     big: false
     enabled: root.page !== "zerotier" || root.zerotierReady
-    text: root.page === "welcome" ? "Почати" : (root.page === "details" ? "Створити акаунт" : (root.page === "done" ? (root.addMode ? "Перейти на новий акаунт" : "До станції") : "Далі"))
+    text: root.page === "welcome" ? "Почати"
+      : (root.page === "account" ? "Створити акаунт"
+      : (root.page === "details" || (root.page === "kind" && !root.server) ? "Додати сервер"
+      : (root.page === "done" ? (root.flow === "server" ? "Перейти на сервер" : (root.addMode ? "Перейти на новий акаунт" : "До станції")) : "Далі")))
     onClicked: root.next()
    }
   }

@@ -112,6 +112,8 @@ class GroupRuntime(QObject):
         self._sync_timer.setInterval(5000)
         self._sync_timer.timeout.connect(self.syncNow)
         account.changed.connect(self._account_changed)
+        if hasattr(account, 'keyChanged'):
+            account.keyChanged.connect(self._key_changed)
 
     # --- the servers list: is each server there? ------------------------------------------
     @Property('QVariantMap', notify=changed)
@@ -125,7 +127,7 @@ class GroupRuntime(QObject):
         if self._probing:
             return
         states, targets = {}, []
-        for a in self._account.accounts:
+        for a in self._account.servers:
             entry = self._account.entry(a['id'])
             server = entry.get('server') or {}
             if a['mode'] == 'owner':
@@ -172,6 +174,30 @@ class GroupRuntime(QObject):
             except Exception:
                 pass
         return self._account.leaveCurrent()
+
+    @Slot(result=bool)
+    def leaveAllServers(self):
+        """Leave every server of the account (the account stays): the station leaves each group's
+        network; an own server stops (the group goes away unless handed over first)."""
+        if self._flying or self._account.inFlight:
+            return False
+        if self._server is not None:
+            self._server.shutdown()
+            self._server = None
+        for s in self._account.servers:
+            network = (self._account.entry(s['id']).get('server') or {}).get('mainNetwork', '')
+            if s['mode'] == 'owner' and s['id'] != self._account.activeId:
+                network = GroupServerState(self._path_for(s['id']), self._local, vault=self._vault).data.get(
+                    'mainNetwork', ''
+                )
+            elif s['mode'] == 'owner':
+                network = self._state.data.get('mainNetwork', '')
+            if network:
+                try:
+                    self._local.leave(network)
+                except Exception:
+                    pass
+        return self._account.leave_all()
 
     def _path_for(self, account_id):
         if self._state_path is not None and account_id == self._account.activeId:
@@ -221,6 +247,8 @@ class GroupRuntime(QObject):
         entry = self._account.entry(account_id)
         if not entry:
             return
+        # No password of its own: the group servers know the pilot by the account's key.
+        password = password or self._account.server_key()
         if entry.get('mode') == 'owner':
             if len(password) < MIN_PASSWORD:
                 self._status, self._message = 'failed', ERRORS['password-short']
@@ -333,7 +361,14 @@ class GroupRuntime(QObject):
             server = self._account.server_info()
             if server.get('status') != 'approved':
                 self._account.update_server(status='pending', requestId='')
-                self._start_join(self._account.activeId, self._account.server_info(), password)
+                self._start_join(
+                    self._account.activeId, self._account.server_info(), password or self._account.server_key()
+                )
+
+    def _key_changed(self, old, new):
+        # The account's password changed: the current group server learns the new key.
+        if old and new and old != new and self._in_group():
+            self.changePassword(old, new)
 
     # --- the group's cameras and settings --------------------------------------------------------
     def attach(self, devices, connections, join_camera=None, data_folder=None):
@@ -342,9 +377,10 @@ class GroupRuntime(QObject):
         self._join_camera = join_camera
         self._sync = GroupSync(devices, connections.links_for, connections.apply_links)
         folder = data_folder or app_paths.ACCOUNT_DATA
+        personal = data_folder or app_paths.PERSONAL_DATA
         state = folder / 'settings-sync.json'
         self._files = [
-            ('me', FileSet(folder, PERSONAL, state, 'me')),
+            ('me', FileSet(personal, PERSONAL, state, 'me')),
             ('group', FileSet(folder, GROUP, state, 'group')),
         ]
         if not self._sync_timer.isActive():

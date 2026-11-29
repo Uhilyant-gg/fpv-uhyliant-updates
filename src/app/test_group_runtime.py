@@ -51,7 +51,7 @@ def test_servers_list_knows_which_server_is_there(tmp_path):
     import invite_code
 
     account = AccountRuntime(tmp_path / 'accounts.json')
-    account.createLocal('Сокіл', '', '')
+    account.createLocal('Сокіл', 's@x.com', '')
     account.createAccount('owner', 'Сокіл', 's@x.com', '', 'Схід')
     owner_id = account.lastCreatedId
     code = invite_code.make(NODE + '000002', 'K3M9QP')
@@ -80,7 +80,7 @@ def test_leaving_a_server_and_never_in_flight(tmp_path):
 
     path = tmp_path / 'accounts.json'
     account = AccountRuntime(path)
-    account.createLocal('Сокіл', '', '')
+    account.createLocal('Сокіл', 's@x.com', '')
     code = invite_code.make(NODE + '000002', 'K3M9QP')
     account.createAccount('member', 'Сокіл', 's@x.com', '', code)
     member_id = account.lastCreatedId
@@ -101,21 +101,37 @@ def test_leaving_a_server_and_never_in_flight(tmp_path):
     assert group.leaveServer() and restarts == [1]
     assert NODE + '000002' in ctl.left, 'the station leaves the group network'
     after = AccountRuntime(path)
-    assert after.activeId == 'main' and [a['id'] for a in after.accounts] == ['main']
+    assert after.activeId == 'main' and [s['id'] for s in after.servers] == ['main'], 'the account stays'
     assert not (tmp_path / 'accounts' / member_id).exists(), 'its data is put aside, not left in use'
     assert any((tmp_path / 'removed').iterdir())
 
 
-def test_leaving_the_first_account_never_reuses_its_data(tmp_path):
+def test_leaving_the_first_server_never_reuses_its_data(tmp_path):
     path = tmp_path / 'accounts.json'
     account = AccountRuntime(path)
     account.createLocal('Сокіл', '', '')
     assert account.leaveCurrent()
     account = AccountRuntime(path)
-    assert account.needsSetup
-    assert account.createLocal('Орел', '', '') == ''
-    assert account.lastCreatedId != 'main', 'a new account gets its own folder'
-    assert account.switchTo(account.lastCreatedId)
+    assert account.servers == [] and account.callsign == 'Сокіл', 'the account stays without servers'
+    assert account.createServer('local', '') == ''
+    assert account.lastCreatedId != 'main', 'a new server gets its own folder'
+
+
+def test_leaving_all_servers(tmp_path):
+    import invite_code
+
+    path = tmp_path / 'accounts.json'
+    account = AccountRuntime(path)
+    account.createLocal('Сокіл', 's@x.com', '')
+    account.createAccount('member', 'Сокіл', 's@x.com', '', invite_code.make(NODE + '000002', 'K3M9QP'))
+    member = account.lastCreatedId
+    account.update_server_for(member, status='approved', mainNetwork=NODE + '000002', serverNode='1122334455')
+    local = FakeLocal()
+    group = GroupRuntime(account, local, tmp_path / 'g.json', serve=False, run_async=False)
+    assert group.leaveAllServers()
+    assert local.left == [NODE + '000002']
+    after = AccountRuntime(path)
+    assert after.servers == [] and after.callsign == 'Сокіл'
 
 
 def test_a_joined_server_tells_its_owner_on_sync(tmp_path):

@@ -24,7 +24,6 @@ class NavigationUiPolicyTests(unittest.TestCase):
             '"Журнал та записи польотів"',
             '"Налаштування польотного екрану"',
             '"Налаштування станції"',
-            '"Акаунт"',
         ):
             self.assertIn(label, self.home)
         for removed in ('label: "Політ"', 'label: "Пристрої"', 'label: "Сервіс"', 'action: "service"'):
@@ -52,9 +51,12 @@ class NavigationUiPolicyTests(unittest.TestCase):
 
     def test_home_exposes_encrypted_backup_and_restore(self):
         self.assertIn('signal openBackup()', self.home)
-        self.assertIn('if(key==="backup"){openAccount("backup");return}', self.main)
-        self.assertIn('{key:"backup",label:"Резервна копія"', self.main)
-        self.assertIn('Component{id:accountBackupPage;BackupPanel{', self.main)
+        self.assertIn(
+            'if(key==="backup"){openHub(stationSettingsPopup,stationSettingsContent,"station");return}', self.main
+        )
+        self.assertIn('{key:"station",label:"Станція"', self.main, 'the backup lives in the station settings')
+        station = (Path(__file__).parent / 'StationPanel.qml').read_text(encoding='utf-8')
+        self.assertIn('BackupPanel {', station)
 
     def test_saved_camera_rows_are_direct_fpv_entry(self):
         self.assertIn('devicesModel.homeItems.filter', self.home)
@@ -116,7 +118,7 @@ class NavigationUiPolicyTests(unittest.TestCase):
         self.assertIn('objectName: "mainMenuDrawer"', self.home)
         self.assertIn('color: theme.surface', self.home)
         actions = re.findall(r'action: "([a-z]+)", section', self.home)
-        self.assertEqual(actions, ['whatsnew', 'flights', 'flightscreen', 'station', 'account'])
+        self.assertEqual(actions, ['whatsnew', 'flights', 'flightscreen', 'station'])
 
     def test_device_archive_sits_right_of_add_camera(self):
         row = self.home.split('objectName: "homeAddCamera"', 1)[1].split('Flickable {', 1)[0]
@@ -141,16 +143,31 @@ class NavigationUiPolicyTests(unittest.TestCase):
             self.assertIn(name, servers)
         self.assertIn('model: account.servers', servers)
         self.assertLess(servers.index('serverRow'), servers.index('serverAdd'), 'add a server under the list')
-        self.assertIn('onAddServer:firstRunWizard.begin(true)', self.main)
+        self.assertIn('onAddServer:firstRunWizard.beginServer()', self.main)
+        self.assertIn('onOpenServerSettings:w.openAccount("server")', self.main)
         self.assertIn('account.switchTo(serverSwitch.target.id)', self.home, 'switching asks first')
         self.assertIn('enabled: !account.inFlight', servers, 'never switched in flight')
         self.assertIn('onAboutToShow: groupServer.probeServers()', servers)
         self.assertIn('objectName: "serverState"', servers)
         self.assertIn('objectName: "serverInviteCopy"', servers)
         self.assertIn('account.setInFlight(connected)', self.main)
-        panel = (Path(__file__).parent / 'AccountPanel.qml').read_text(encoding='utf-8')
+        panel = (Path(__file__).parent / 'ServerPanel.qml').read_text(encoding='utf-8')
         self.assertIn('groupServer.leaveServer()', panel)
         self.assertIn('objectName: "accountLeaveConfirm"', panel, 'leaving asks first')
+        profile = (Path(__file__).parent / 'AccountPanel.qml').read_text(encoding='utf-8')
+        self.assertIn('groupServer.leaveAllServers()', profile, 'leave every server, the account stays')
+        self.assertIn('account.removePerson(account.personId, removePassword.text)', profile)
+
+    def test_accounts_button_lists_accounts_with_password_settings_and_add(self):
+        header = self.home.split('НАЗЕМНА СТАНЦІЯ', 1)[1].split('МОЇ КАМЕРИ', 1)[0]
+        self.assertIn('objectName: "homeAccounts"', header, 'on the top panel, next to the servers')
+        accounts = header.split('objectName: "homeAccounts"', 1)[1].split('objectName: "homeServers"', 1)[0]
+        for name in ('accountsPopup', 'accountRow', 'accountSettings', 'accountAdd'):
+            self.assertIn(name, accounts)
+        self.assertLess(accounts.index('accountRow'), accounts.index('accountAdd'), 'add an account under the list')
+        self.assertIn('account.switchAccount(target.id, switchPassword.text)', self.home, 'switching asks the password')
+        self.assertIn('onAddAccount:firstRunWizard.begin(true)', self.main)
+        self.assertNotIn('action: "account"', self.home, 'the menu item gave way to the accounts button')
 
     def test_home_screen_has_compact_window_buttons(self):
         header = self.home.split('НАЗЕМНА СТАНЦІЯ', 1)[1].split('МОЇ КАМЕРИ', 1)[0]

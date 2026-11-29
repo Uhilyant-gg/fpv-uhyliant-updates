@@ -15,6 +15,8 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
             set(self.qml),
             {
                 "AccountPanel.qml",
+                "ServerPanel.qml",
+                "StationPanel.qml",
                 "AppearancePanel.qml",
                 "ArchiveDialog.qml",
                 "CheckRow.qml",
