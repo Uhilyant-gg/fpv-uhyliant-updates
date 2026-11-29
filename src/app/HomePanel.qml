@@ -267,6 +267,44 @@ Item {
     Accessible.name: root.menuOpen ? "Закрити меню" : "Відкрити меню"
     onClicked: root.menuOpen = !root.menuOpen
    }
+   // Window buttons, pictures only (the name shows under the mouse): minimize, full screen, other display, quit.
+   RowLayout {
+    objectName: "windowButtons"
+    spacing: 6
+    Layout.leftMargin: 6
+    Repeater {
+     model: [
+      {name: "windowMinimize", icon: "minimize", hint: "Згорнути вікно", show: true},
+      {name: "windowMaximize", icon: root.windowMaximized ? "restore" : "maximize", hint: root.windowMaximized ? "Зменшити вікно" : "Розгорнути на весь екран", show: true},
+      {name: "windowScreen", icon: "display", hint: "Перемістити на інший дисплей", show: root.screenCount > 1},
+      {name: "windowQuit", icon: "power", hint: "Вийти з програми", show: true}
+     ]
+     delegate: Button {
+      required property var modelData
+      objectName: modelData.name
+      visible: modelData.show
+      Layout.preferredWidth: theme.target; Layout.preferredHeight: theme.target
+      flat: true
+      Accessible.name: modelData.hint
+      ToolTip.visible: hovered; ToolTip.delay: 500; ToolTip.text: modelData.hint
+      onClicked: {
+       root.menuOpen = false
+       if (modelData.icon === "minimize") root.minimizeRequested()
+       else if (modelData.icon === "display") root.moveToScreenRequested()
+       else if (modelData.icon === "power") root.quitRequested()
+       else root.maximizeToggleRequested()
+      }
+      background: Rectangle {
+       radius: 9
+       color: parent.down ? theme.pressed : (parent.hovered ? (modelData.icon === "power" ? theme.badTint : theme.hover) : theme.surface2)
+       border.color: modelData.icon === "power" ? theme.bad : theme.line
+      }
+      contentItem: Item {
+       SidebarIcon { anchors.centerIn: parent; width: 20; height: 20; kind: modelData.icon; color: modelData.icon === "power" ? theme.bad : theme.text }
+      }
+     }
+    }
+   }
   }
 
   RowLayout {
@@ -599,44 +637,7 @@ Item {
     id: drawerContent
     width: drawerScroll.width
     spacing: 6
-    // Title and quick window buttons: pictures only, the name shows under the mouse.
-    RowLayout {
-     objectName: "menuWindowButtons"
-     Layout.fillWidth: true; Layout.bottomMargin: 2; spacing: 6
-     Text { text: "МЕНЮ"; color: theme.textDim; font.pixelSize: 12; font.bold: true; font.letterSpacing: 1; Layout.fillWidth: true }
-     Repeater {
-      model: [
-       {name: "menuMinimize", icon: "minimize", hint: "Згорнути вікно", show: true},
-       {name: "menuMaximize", icon: root.windowMaximized ? "restore" : "maximize", hint: root.windowMaximized ? "Зменшити вікно" : "Розгорнути на весь екран", show: true},
-       {name: "menuScreen", icon: "display", hint: "Перемістити на інший дисплей", show: root.screenCount > 1},
-       {name: "menuQuit", icon: "power", hint: "Вийти з програми", show: true}
-      ]
-      delegate: Button {
-       required property var modelData
-       objectName: modelData.name
-       visible: modelData.show
-       Layout.preferredWidth: 40; Layout.preferredHeight: 40
-       flat: true
-       Accessible.name: modelData.hint
-       ToolTip.visible: hovered; ToolTip.delay: 500; ToolTip.text: modelData.hint
-       onClicked: {
-        root.menuOpen = false
-        if (modelData.icon === "minimize") root.minimizeRequested()
-        else if (modelData.icon === "display") root.moveToScreenRequested()
-        else if (modelData.icon === "power") root.quitRequested()
-        else root.maximizeToggleRequested()
-       }
-       background: Rectangle {
-        radius: 9
-        color: parent.down ? theme.pressed : (parent.hovered ? (modelData.icon === "power" ? theme.badTint : theme.hover) : theme.surface2)
-        border.color: modelData.icon === "power" ? theme.bad : theme.line
-       }
-       contentItem: Item {
-        SidebarIcon { anchors.centerIn: parent; width: 20; height: 20; kind: modelData.icon; color: modelData.icon === "power" ? theme.bad : theme.text }
-       }
-      }
-     }
-    }
+    Text { text: "МЕНЮ"; color: theme.textDim; font.pixelSize: 12; font.bold: true; font.letterSpacing: 1; Layout.bottomMargin: 2 }
     Repeater {
      model: root.menuItems
      delegate: Button {
