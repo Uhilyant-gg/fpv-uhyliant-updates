@@ -1,3 +1,4 @@
+from urllib.parse import urlparse
 from zerotier_setup import ZeroTierSetup, signed_by_zerotier
 
 
@@ -37,7 +38,8 @@ def test_installer_runs_only_after_the_signature_check():
     )
     setup.install()
     assert setup.state == 'installing' and len(launched) == 1
-    assert 'download.zerotier.com' in __import__('zerotier_setup').INSTALLER_URL
+    url = urlparse(__import__('zerotier_setup').INSTALLER_URL)
+    assert url.scheme == 'https' and url.hostname == 'download.zerotier.com'
 
 
 def test_not_on_windows_the_site_is_offered():
