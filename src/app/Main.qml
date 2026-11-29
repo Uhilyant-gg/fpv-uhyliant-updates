@@ -537,7 +537,7 @@ ApplicationWindow {
   contentItem:Loader{id:flightsContent;objectName:"flightsContent";anchors.fill:parent;active:false;sourceComponent:Component{TabbedHub{
    anchors.fill:parent;anchors.margins:16
    title:"Журнал та записи польотів"
-   tabs:[{key:"flights",label:"Польоти",detail:"За днями, найновіші зверху"},{key:"video",label:"Відео",detail:"Якість, кадри, місце зберігання"}]
+   tabs:[{key:"flights",label:"Польоти",detail:"За днями, найновіші зверху"},{key:"video",label:"Відео",detail:"Запис відео і його папка"}]
    pages:({flights:flightsPage,video:videoRecordingPage})
    onCloseRequested:flightsPopup.close()
    Component{id:flightsPage;FlightLogPanel{onCloseRequested:flightsPopup.close()}}
