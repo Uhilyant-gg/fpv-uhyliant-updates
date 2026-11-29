@@ -23,6 +23,33 @@ def _manifest_url():
 
 
 DEFAULT = _manifest_url()
+# The same signed manifest straight from the repository: used too, so a stale web page (as when
+# the Pages deployment stopped) never hides a release. The newest correctly signed one wins.
+MIRROR = 'https://raw.githubusercontent.com/Uhilyant-gg/fpv-uhyliant-updates/main/test/release.json'
+
+
+def fetch_manifest(url, timeout=15):
+    https_url(url, 'маніфесту')
+    with urllib.request.urlopen(url, timeout=timeout) as r:
+        return json.loads(r.read(2097152).decode('utf-8'))
+
+
+def newest_manifest(urls, fetch=fetch_manifest, check=None):
+    """The newest manifest with a valid signature among the sources; the first error if none."""
+    check = check or verify
+    best, first_error = None, None
+    for url in urls:
+        try:
+            o = fetch(url)
+            check(o)
+        except Exception as e:  # one dead or stale source must not stop the others
+            first_error = first_error or e
+            continue
+        if best is None or vt(o['version']) > vt(best['version']):
+            best = o
+    if best is None:
+        raise first_error or RuntimeError('Маніфест має некоректний формат')
+    return best
 
 
 def canon(o):
@@ -173,10 +200,7 @@ class W(QThread):
     def run(self):
         try:
             if self.a == 'check':
-                https_url(self.p['url'], 'маніфесту')
-                with urllib.request.urlopen(self.p['url'], timeout=15) as r:
-                    o = json.loads(r.read(2097152).decode('utf-8'))
-                verify(o)
+                o = newest_manifest(self.p.get('urls') or [self.p['url']])
                 self.done.emit(True, o)
                 return
             o = self.p['m']
@@ -276,7 +300,7 @@ class Updater(QObject):
             self.status = 'Перевірку оновлень вимкнено в цьому режимі'
             self.changed.emit()
             return
-        self._start('check', {'url': self.url}, 'Перевірка підписаного маніфесту')
+        self._start('check', {'url': self.url, 'urls': [self.url, MIRROR]}, 'Перевірка підписаного маніфесту')
 
     def shutdown(self, timeout_ms=3000):
         """Stop a running check/download before the application exits.

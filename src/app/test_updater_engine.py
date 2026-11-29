@@ -150,3 +150,33 @@ class Tests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+def test_the_newest_signed_manifest_wins_and_a_dead_source_does_not_stop_the_check():
+    import updater_engine as ue
+
+    sources = {
+        "https://pages/test/release.json": {"version": "2.0.10"},
+        "https://raw/test/release.json": {"version": "2.0.20"},
+        "https://dead/test/release.json": None,
+    }
+
+    def fetch(url):
+        if sources[url] is None:
+            raise OSError("offline")
+        return dict(sources[url])
+
+    def check(o):
+        if o.get("version") == "9.9.9":
+            raise RuntimeError("Підпис маніфесту не пройшов перевірку")
+
+    best = ue.newest_manifest(list(sources), fetch=fetch, check=check)
+    assert best["version"] == "2.0.20"
+    sources["https://raw/test/release.json"] = {"version": "9.9.9"}  # badly signed: never chosen
+    assert ue.newest_manifest(list(sources), fetch=fetch, check=check)["version"] == "2.0.10"
+    try:
+        ue.newest_manifest(["https://dead/test/release.json"], fetch=fetch, check=check)
+    except OSError:
+        pass
+    else:
+        raise AssertionError("no source at all is an error")
