@@ -179,7 +179,7 @@ jobs:
           install -m 700 -d "$RUNNER_TEMP/sign" "releases/$VERSION"
           trap 'rm -f "$RUNNER_TEMP/sign/private.pem"' EXIT
           printf '%s\n' "$PRIVATE_KEY" > "$RUNNER_TEMP/sign/private.pem"
-          PACKAGE="FPV-Uhyliant-v$VERSION-$CHANNEL-UA-Windows.zip"; PACKAGE_PATH="build/release-output/$PACKAGE"; BUILD="$(printf '%s' "$VERSION" | tr -d '.')"; RELEASE_URL="https://<scrubbed-url-domain>/$GITHUB_REPOSITORY/releases/download/v$VERSION"
+          PACKAGE="FPV-Uhyliant-v$VERSION-$CHANNEL-UA-Windows.zip"; PACKAGE_PATH="build/release-output/$PACKAGE"; BUILD="$(printf '%s' "$VERSION" | tr -d '.')"; RELEASE_URL="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/v$VERSION"
           python tools/build_release.py --channel "$CHANNEL" --version "$VERSION" --build "$BUILD" --package "$PACKAGE_PATH" --base-url "$RELEASE_URL" --notes "$NOTES" --no-copy
           python src/release-tools/sign_release.py "$CHANNEL/release.unsigned.json" --key "$RUNNER_TEMP/sign/private.pem"
           mv "$CHANNEL/release.unsigned.json" "$CHANNEL/release.json"

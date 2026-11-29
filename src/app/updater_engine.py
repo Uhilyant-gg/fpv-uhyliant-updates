@@ -11,6 +11,7 @@ HERE = Path(__file__).resolve().parent
 PUB = HERE / 'security/production-v1-public.pem'
 DATA = Path(os.environ.get('LOCALAPPDATA', Path.home())) / 'FPV-Uhyliant'
 UP = DATA / 'updates'
+HOST_RE = re.compile(r'[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+')
 VERSION_RE = re.compile(r'^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$')
 
 
@@ -67,6 +68,8 @@ def vt(v):
 def https_url(v, label):
     u = urllib.parse.urlparse(v)
     if u.scheme != 'https' or not u.hostname or u.username or u.password:
+        raise RuntimeError(f'Некоректний HTTPS URL для {label}')
+    if not HOST_RE.fullmatch(u.hostname):
         raise RuntimeError(f'Некоректний HTTPS URL для {label}')
 
 
