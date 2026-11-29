@@ -33,6 +33,8 @@ MODELS = {
     "station": ("backend", "Station"),
     "osdPresets": ("osd_presets", "OsdPresetsRuntime"),
     "fcOsd": ("osd_displayport", "DisplayPortScreen"),
+    "account": ("account", "AccountRuntime"),
+    "changelog": ("changelog", "Changelog"),
     "homeDashboard": ("backend", "HomeDashboard"),
     "devicesModel": ("devices_routeaware", "Devices"),
     "videoRuntime": ("video", "VideoRuntime"),

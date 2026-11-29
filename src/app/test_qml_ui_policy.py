@@ -14,6 +14,7 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
         self.assertEqual(
             set(self.qml),
             {
+                "AccountPanel.qml",
                 "AppearancePanel.qml",
                 "ArchiveDialog.qml",
                 "CheckRow.qml",
@@ -55,6 +56,7 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "ZeroTierPanel.qml",
                 "UpdatePanel.qml",
                 "VideoPresetsPanel.qml",
+                "WhatsNewPanel.qml",
             },
         )
 

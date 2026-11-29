@@ -96,9 +96,11 @@ ApplicationWindow {
  Shortcut{sequence:"Esc";enabled:pages.currentIndex===1;onActivated:{for(var i=0;i<extraWindows.windows.length;i++)if(extraWindows.windows[i].fullscreen)extraWindows.setFullscreen(i,false)}}
  Shortcut{sequence:"F10";enabled:pages.currentIndex===1;onActivated:w.flightBarHidden=!w.flightBarHidden}
  Shortcut{sequence:"F9";enabled:connected&&!serviceMode;onActivated:dvrRuntime.toggle()}
+ // Service tools (diagnostics, camera firmware, hardware check) are not in the menu: Ctrl+Shift+D.
+ Shortcut{sequence:"Ctrl+Shift+D";onActivated:w.openService("")}
  Shortcut{sequence:"F2";enabled:connected&&!serviceMode;onActivated:startSelected()} Shortcut{sequence:"F11";onActivated:w.visibility=w.visibility===Window.FullScreen?Window.Maximized:Window.FullScreen}
  StackLayout{id:pages;objectName:"mainPages";currentIndex:!connected?0:(serviceMode?2:1);anchors.fill:parent
-  HomePanel{windowMaximized:w.visibility===Window.Maximized||w.visibility===Window.FullScreen;screenCount:Qt.application.screens.length;onQuitRequested:w.askQuit();onMinimizeRequested:w.showMinimized();onMaximizeToggleRequested:w.toggleMaximized();onMoveToScreenRequested:w.moveToNextScreen();onOpenFirmwareFor:function(deviceId){w.openFirmwareFor(deviceId)};onOpenPreflightFor:function(deviceId){devicesModel.setActive(deviceId);streamWorkspace.autoSelect();preflightPopup.open()};onOpenStationSettings:w.openStationSettings("");onOpenVehicleSettings:w.openVehicleSettings("");onOpenService:w.openService("");onOpenPresets:w.openVehicleSettings("presets");onOpenRecording:w.openStationSettings("recording");onOpenFlights:flightsPopup.open();onOpenController:w.openStationSettings("controller");onOpenDevices:devices.open();onOpenFirmware:w.openService("firmware");onOpenUpdate:updatePopup.open();onOpenDiagnostics:w.openService("diagnostics");onOpenPreflight:preflightPopup.open();onOpenTimeline:w.openService("timeline");onOpenOsdSettings:w.openVehicleSettings("osd");onOpenBackup:w.openStationSettings("backup");onConnectDevice:function(deviceId){w.connectDevice(deviceId);if(connected)preflightPopup.open()};onRunNextAction:function(action){if(action==="calibrate-controller"){w.openStationSettings("controller")}else if(action==="diagnose"){w.openService("diagnostics")}else if(action==="review-firmware"){w.openService("firmware")}else if(action==="find-camera"){devices.open()}else if(action==="show-video"||action==="connect-camera"){var activeId="";for(var i=0;i<devicesModel.items.length;i++){if(devicesModel.items[i].active&&devicesModel.items[i].onboardingState==="ready"){activeId=devicesModel.items[i].id;break}}if(activeId===""){activeId=devicesModel.homeItems.length>0?devicesModel.homeItems[0].id:""}if(activeId!=="")w.connectDevice(activeId);else devices.open()}else{devices.open()}}}
+  HomePanel{onOpenWhatsNew:whatsNewPopup.open();onOpenFlightScreenSettings:w.openOsdSettings();onOpenAccount:w.openAccount("");windowMaximized:w.visibility===Window.Maximized||w.visibility===Window.FullScreen;screenCount:Qt.application.screens.length;onQuitRequested:w.askQuit();onMinimizeRequested:w.showMinimized();onMaximizeToggleRequested:w.toggleMaximized();onMoveToScreenRequested:w.moveToNextScreen();onOpenFirmwareFor:function(deviceId){w.openFirmwareFor(deviceId)};onOpenPreflightFor:function(deviceId){devicesModel.setActive(deviceId);streamWorkspace.autoSelect();preflightPopup.open()};onOpenStationSettings:w.openStationSettings("");onOpenVehicleSettings:w.openVehicleSettings("");onOpenService:w.openService("");onOpenPresets:w.openVehicleSettings("presets");onOpenRecording:w.openStationSettings("recording");onOpenFlights:flightsPopup.open();onOpenController:w.openStationSettings("controller");onOpenDevices:devices.open();onOpenFirmware:w.openService("firmware");onOpenUpdate:updatePopup.open();onOpenDiagnostics:w.openService("diagnostics");onOpenPreflight:preflightPopup.open();onOpenTimeline:w.openService("timeline");onOpenOsdSettings:w.openVehicleSettings("osd");onOpenBackup:w.openStationSettings("backup");onConnectDevice:function(deviceId){w.connectDevice(deviceId);if(connected)preflightPopup.open()};onRunNextAction:function(action){if(action==="calibrate-controller"){w.openStationSettings("controller")}else if(action==="diagnose"){w.openService("diagnostics")}else if(action==="review-firmware"){w.openService("firmware")}else if(action==="find-camera"){devices.open()}else if(action==="show-video"||action==="connect-camera"){var activeId="";for(var i=0;i<devicesModel.items.length;i++){if(devicesModel.items[i].active&&devicesModel.items[i].onboardingState==="ready"){activeId=devicesModel.items[i].id;break}}if(activeId===""){activeId=devicesModel.homeItems.length>0?devicesModel.homeItems[0].id:""}if(activeId!=="")w.connectDevice(activeId);else devices.open()}else{devices.open()}}}
   Item {
    objectName: "flightPage"
    FlightBar {
@@ -467,7 +469,10 @@ ApplicationWindow {
   }
  }
  function openHub(popup, loader, key){if(!loader.active){loader.active=true}if(loader.item&&key)loader.item.select(key);popup.open()}
- function openStationSettings(key){openHub(stationSettingsPopup,stationSettingsContent,key)}
+ // Each setting lives in one place of the menu: OSD on the flight screen settings, recording in the
+ // flight log, the backup in the account; the rest in the station settings.
+ function openStationSettings(key){if(key==="osd"){openOsdSettings();return}if(key==="recording"){openHub(flightsPopup,flightsContent,"video");return}if(key==="backup"){openAccount("backup");return}openHub(stationSettingsPopup,stationSettingsContent,key==="appearance"?"":key)}
+ function openAccount(key){openHub(accountPopup,accountContent,key)}
  // Vehicle presets and OSD live in the one Settings section.
  function openVehicleSettings(key){openStationSettings(key||"presets")}
  function openService(key){openHub(servicePopup,serviceContent,key)}
@@ -479,27 +484,18 @@ ApplicationWindow {
   contentItem:Loader{id:stationSettingsContent;objectName:"stationSettingsContent";anchors.fill:parent;active:false
    sourceComponent:Component{TabbedHub{
     anchors.fill:parent;anchors.margins:16
-    title:"Налаштування"
-    // Usual settings first; manual connection options sit last, under "Додатково".
+    title:"Налаштування станції"
     tabs:[
      {key:"presets",label:"Дрони і пресети",detail:presetsRuntime.activeName?"Активний: "+presetsRuntime.activeName:"Активного пресета немає"},
-     {key:"osd",label:"OSD і попередження",detail:"Що показувати поверх відео"},
      {key:"controller",label:"Пульт",detail:controllerRuntime.summary},
-     {key:"recording",label:"Запис і чорна скринька",detail:dvrRuntime.folder},
-     {key:"appearance",label:"Вигляд",detail:theme.dark?"Темна тема":"Світла тема"},
-     {key:"backup",label:"Резервна копія",detail:"Зберегти або відновити налаштування"},
-     {key:"zerotier",label:"Додатково: ZeroTier",detail:connectionsRuntime.zerotierNodeId?"Адреса ПК: "+connectionsRuntime.zerotierNodeId:connectionsRuntime.zerotierText}
+     {key:"zerotier",label:"Мережа ZeroTier",detail:connectionsRuntime.zerotierNodeId?"Адреса ПК: "+connectionsRuntime.zerotierNodeId:connectionsRuntime.zerotierText}
     ]
-    pages:({presets:presetsPage,osd:osdPage,controller:controllerPage,recording:recordingPage,appearance:appearancePage,zerotier:zerotierPage,backup:backupPage})
+    pages:({presets:presetsPage,controller:controllerPage,zerotier:zerotierPage})
     onCloseRequested:stationSettingsPopup.close()
     
     Component{id:presetsPage;PresetsPanel{}}
-    Component{id:osdPage;OsdSettingsPanel{}}
     Component{id:controllerPage;ControllerPanel{}}
-    Component{id:recordingPage;RecordingPanel{}}
-    Component{id:appearancePage;AppearancePanel{}}
     Component{id:zerotierPage;ZeroTierPanel{}}
-    Component{id:backupPage;BackupPanel{}}
    }}
   }
  }
@@ -514,15 +510,13 @@ ApplicationWindow {
     title:"Сервіс"
     tabs:[
      {key:"diagnostics",label:"Діагностика",detail:"Перевірити підключення"},
-     {key:"timeline",label:"Події",detail:"Історія важливих змін"},
      {key:"firmware",label:"Прошивка камери",detail:"Оновлення камери"},
      {key:"hardware",label:"Перевірка обладнання",detail:"Hardware E2E, сервісний режим"}
     ]
-    pages:({diagnostics:diagnosticsPage,timeline:timelinePage,firmware:firmwarePage,hardware:hardwareToolsPage})
+    pages:({diagnostics:diagnosticsPage,firmware:firmwarePage,hardware:hardwareToolsPage})
     onCloseRequested:servicePopup.close()
     onPageLoaded:function(key,item){if(key==="firmware")item.activeDevice()}
     Component{id:diagnosticsPage;DiagnosticsPanel{}}
-    Component{id:timelinePage;TimelinePanel{}}
     Component{id:firmwarePage;FirmwareCenter{}}
     Component{id:hardwareToolsPage;ColumnLayout{spacing:12
      Text{text:"ПЕРЕВІРКА ОБЛАДНАННЯ";color:fg;font.pixelSize:20;font.bold:true}
@@ -538,7 +532,30 @@ ApplicationWindow {
  Popup{id:recordingPopup;objectName:"recordingPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(720,w.width-40);height:Math.min(420,w.height-48);background:Rectangle{color:theme.surface;border.color:theme.lineStrong;radius:14}onAboutToShow:recordingContent.active=true;contentItem:Loader{id:recordingContent;objectName:"recordingContent";anchors.fill:parent;active:false;sourceComponent:Component{RecordingPanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:recordingPopup.close()}}}}
  Popup{id:presetsPopup;objectName:"presetsPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(820,w.width-40);height:Math.min(620,w.height-48);background:Rectangle{color:theme.surface;border.color:theme.lineStrong;radius:14}onAboutToShow:presetsContent.active=true;contentItem:Loader{id:presetsContent;objectName:"presetsContent";anchors.fill:parent;active:false;sourceComponent:Component{PresetsPanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:presetsPopup.close()}}}}
  Popup{id:controllerPopup;objectName:"controllerPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(720,w.width-40);height:Math.min(560,w.height-48);background:Rectangle{color:theme.surface;border.color:theme.lineStrong;radius:14}onAboutToShow:controllerContent.active=true;onClosed:controllerContent.active=false;contentItem:Loader{id:controllerContent;objectName:"controllerContent";anchors.fill:parent;active:false;sourceComponent:Component{ControllerPanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:controllerPopup.close()}}}}
- Popup{id:flightsPopup;objectName:"flightsPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(1000,w.width-40);height:Math.min(700,w.height-48);background:Rectangle{color:theme.surface;border.color:theme.lineStrong;radius:14}onAboutToShow:flightsContent.active=true;onClosed:flightsContent.active=false;contentItem:Loader{id:flightsContent;objectName:"flightsContent";anchors.fill:parent;active:false;sourceComponent:Component{FlightLogPanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:flightsPopup.close()}}}}
+ // Flight log and records: the flights with their data, and the video recording settings.
+ Popup{id:flightsPopup;objectName:"flightsPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(1240,w.width-40);height:Math.min(860,w.height-48);background:Rectangle{color:theme.surface;border.color:theme.lineStrong;radius:14}onAboutToShow:flightsContent.active=true;onClosed:flightsContent.active=false
+  contentItem:Loader{id:flightsContent;objectName:"flightsContent";anchors.fill:parent;active:false;sourceComponent:Component{TabbedHub{
+   anchors.fill:parent;anchors.margins:16
+   title:"Журнал та записи польотів"
+   tabs:[{key:"flights",label:"Польоти",detail:"За днями, найновіші зверху"},{key:"video",label:"Відео",detail:"Якість, кадри, місце зберігання"}]
+   pages:({flights:flightsPage,video:videoRecordingPage})
+   onCloseRequested:flightsPopup.close()
+   Component{id:flightsPage;FlightLogPanel{onCloseRequested:flightsPopup.close()}}
+   Component{id:videoRecordingPage;RecordingPanel{}}
+  }}}
+ }
+ Popup{id:whatsNewPopup;objectName:"whatsNewPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(760,w.width-40);height:Math.min(760,w.height-48);background:Rectangle{color:theme.surface;border.color:theme.lineStrong;radius:14}contentItem:WhatsNewPanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:whatsNewPopup.close()}}
+ Popup{id:accountPopup;objectName:"accountPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(1100,w.width-40);height:Math.min(800,w.height-48);background:Rectangle{color:theme.surface;border.color:theme.lineStrong;radius:14}onClosed:accountContent.active=false
+  contentItem:Loader{id:accountContent;objectName:"accountContent";anchors.fill:parent;active:false;sourceComponent:Component{TabbedHub{
+   anchors.fill:parent;anchors.margins:16
+   title:"Акаунт"
+   tabs:[{key:"profile",label:"Профіль",detail:account.displayName},{key:"backup",label:"Резервна копія",detail:"Зберегти або відновити налаштування"}]
+   pages:({profile:accountPage,backup:accountBackupPage})
+   onCloseRequested:accountPopup.close()
+   Component{id:accountPage;AccountPanel{onCloseRequested:accountPopup.close()}}
+   Component{id:accountBackupPage;BackupPanel{onCloseRequested:accountPopup.close()}}
+  }}}
+ }
  Popup{id:timelinePopup;objectName:"timelinePopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(760,w.width-40);height:Math.min(560,w.height-48);background:Rectangle{color:theme.surface;border.color:theme.lineStrong;radius:14}onAboutToShow:timelineContent.active=true;contentItem:Loader{id:timelineContent;objectName:"timelineContent";anchors.fill:parent;active:false;sourceComponent:Component{TimelinePanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:timelinePopup.close()}}}}
  Popup{id:backupPopup;objectName:"backupPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(700,w.width-40);height:Math.min(600,w.height-48);background:Rectangle{color:theme.surface;border.color:theme.lineStrong;radius:14}onAboutToShow:backupContent.active=true;onClosed:if(backupContent.item)backupContent.item.clearSensitiveFields();contentItem:Loader{id:backupContent;objectName:"backupContent";anchors.fill:parent;active:false;sourceComponent:Component{BackupPanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:backupPopup.close()}}}}
  Popup{id:osdSettingsPopup;objectName:"osdSettingsPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(1180,w.width-40);height:Math.min(900,w.height-48);background:Rectangle{color:theme.surface;border.color:theme.lineStrong;radius:14}onAboutToShow:osdSettingsLoader.active=true;contentItem:Loader{id:osdSettingsLoader;objectName:"osdSettingsLoader";anchors.fill:parent;active:false;sourceComponent:Component{OsdSettingsPanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:osdSettingsPopup.close()}}}}

@@ -197,6 +197,11 @@ def main():
 
     osd_presets = OsdPresetsRuntime(s, DATA / 'osd-presets.json')
     d = Devices()
+    from account import AccountRuntime
+    from changelog import Changelog
+
+    account = AccountRuntime(DATA / 'account.json', d)
+    changelog = Changelog()
     harness.mark('restore', detail={'savedDevices': d.count})
     home = HomeDashboard(d)
     video = VideoWorkspaceRuntime(d)
@@ -531,6 +536,8 @@ def main():
         ('uiPreferences', ui_preferences),
         ('osdPresets', osd_presets),
         ('fcOsd', msp.displayport),
+        ('account', account),
+        ('changelog', changelog),
     ]:
         ctx.setContextProperty(name, obj)
     ctx.setContextProperty('appWindowTitle', WINDOW_TITLE)
