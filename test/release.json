@@ -1,21 +1,21 @@
 {
   "product": "FPV-Uhyliant",
   "channel": "test",
-  "version": "2.0.22",
-  "build": 2022,
+  "version": "2.0.23",
+  "build": 2023,
   "mandatory": false,
   "minimumUpdaterVersion": "1.5.0",
   "package": {
-    "file": "FPV-Uhyliant-v2.0.22-test-UA-Windows.zip",
-    "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-updates/releases/download/v2.0.22/FPV-Uhyliant-v2.0.22-test-UA-Windows.zip",
-    "sha256": "d4f4c4d180c741023a6f747c70f4e6ad5085961bbaf848ed7c863510b73428f3"
+    "file": "FPV-Uhyliant-v2.0.23-test-UA-Windows.zip",
+    "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-updates/releases/download/v2.0.23/FPV-Uhyliant-v2.0.23-test-UA-Windows.zip",
+    "sha256": "4028326d4c97f983831c22b9f35818e089f46582db7f7759f29d9c7e745a371e"
   },
   "releaseNotes": [
-    "Updates download again (fixed download address). Bright green 'Оновити до X' button next to the version; 'Бажаєте оновити?' dialog with the list of changes; download progress next to the version; after download the station asks whether to restart; checks for a new version every 30 minutes."
+    "Home is 'My cameras': compact one-line cards with connection icons (green answers, framed is chosen; the first that answers is chosen by itself); one Fly button opens the flight screen with the preflight check; cameras that do not answer fold into 'Не в мережі'; window buttons (minimize, full screen, other display, quit with confirmation) on the home screen; update pages republished after every release."
   ],
   "signature": {
     "algorithm": "Ed25519",
     "keyId": "fpv-uhyliant-production-v1",
-    "value": "yUjNORgwbJBemplOTL84wP1/feDlYAFROBcjvn4jzE4DYFMUpJKm9+Lv8BNrCd4FiUB1e+dEr0eKkI5hLi1OBQ=="
+    "value": "yP8zd5WsUwGNNl197++7HM3A9toZ5O5iZbBxCc7ZQbzhSTCysnGrRIg8OhcwmPoldY0gQ7tghbrZiBO61C2uDQ=="
   }
 }
