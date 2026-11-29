@@ -207,6 +207,9 @@ def main():
         None, d, legacy_path=ACCOUNT_DATA / 'account.json', wizard=not x.first_run_acceptance_smoke
     )
     changelog = Changelog()
+    from zerotier_setup import ZeroTierSetup
+
+    zerotier_setup = ZeroTierSetup()
     from group_runtime import GroupRuntime
 
     group = GroupRuntime(
@@ -569,6 +572,7 @@ def main():
         ('account', account),
         ('changelog', changelog),
         ('groupServer', group),
+        ('zerotierSetup', zerotier_setup),
     ]:
         ctx.setContextProperty(name, obj)
     ctx.setContextProperty('appWindowTitle', WINDOW_TITLE)

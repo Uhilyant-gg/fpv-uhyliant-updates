@@ -118,6 +118,12 @@ Canvas {
    ctx.stroke()
    ctx.beginPath(); ctx.arc(0.5 * s, 0.5 * s, 0.26 * s, 0, Math.PI * 2); ctx.stroke()
    ctx.beginPath(); ctx.arc(0.5 * s, 0.5 * s, 0.1 * s, 0, Math.PI * 2); ctx.stroke()
+  } else if (kind === "eye" || kind === "eye-off") {
+   // Show the password: an eye; hide it: the eye crossed out.
+   ctx.beginPath(); ctx.moveTo(0.08 * s, 0.5 * s); ctx.quadraticCurveTo(0.5 * s, 0.1 * s, 0.92 * s, 0.5 * s)
+   ctx.quadraticCurveTo(0.5 * s, 0.9 * s, 0.08 * s, 0.5 * s); ctx.closePath(); ctx.stroke()
+   ctx.beginPath(); ctx.arc(0.5 * s, 0.5 * s, 0.13 * s, 0, Math.PI * 2); ctx.fill()
+   if (kind === "eye-off") { ctx.beginPath(); ctx.moveTo(0.18 * s, 0.82 * s); ctx.lineTo(0.82 * s, 0.18 * s); ctx.stroke() }
   } else if (kind === "minimize") {
    // A line at the bottom: the window goes down to the task bar.
    ctx.beginPath(); ctx.moveTo(0.22 * s, 0.72 * s); ctx.lineTo(0.78 * s, 0.72 * s); ctx.stroke()
