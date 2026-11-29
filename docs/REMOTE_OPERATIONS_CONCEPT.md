@@ -223,3 +223,11 @@ its own layout-only preview, and the flight menu always offers "Налаштув
   key toggles the main video's OSD.
 - **Flight menu** keeps only flight items; Hardware E2E and the service mode moved to
   Сервіс → Перевірка обладнання on the home screen.
+
+## Updates reach the stations again (2026-11-29)
+
+Stations read `test/release.json` from GitHub Pages. The Pages deployment was removed from the
+release pipeline on 2026-11-21, so Pages kept serving 2.0.10 and no station was offered 2.0.11 and
+later. `publish-manifests.yml` copies the signed manifests to Pages whenever they change on main.
+The station also reads the same manifest straight from the repository and takes the newest
+correctly signed one, so a stale page can no longer hide a release.

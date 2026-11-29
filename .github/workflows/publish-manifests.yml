@@ -1,0 +1,50 @@
+name: Publish update manifests to Pages
+# Stations read the signed release.json of their channel from GitHub Pages. The release pipeline
+# commits it to main; this copies it to Pages every time it changes, so stations see new releases.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'test/release.json'
+      - 'stable/release.json'
+      - 'development/release.json'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: pages
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare Pages artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p _site
+          for channel in test stable development; do
+            if [ -f "$channel/release.json" ]; then
+              mkdir -p "_site/$channel"
+              cp "$channel/release.json" "_site/$channel/release.json"
+            fi
+          done
+          touch _site/.nojekyll
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: _site
+  deploy:
+    needs: build
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
