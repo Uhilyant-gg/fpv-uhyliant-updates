@@ -1,0 +1,21 @@
+{
+  "product": "FPV-Uhyliant",
+  "channel": "test",
+  "version": "2.0.22",
+  "build": 2022,
+  "mandatory": false,
+  "minimumUpdaterVersion": "1.5.0",
+  "package": {
+    "file": "FPV-Uhyliant-v2.0.22-test-UA-Windows.zip",
+    "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-updates/releases/download/v2.0.22/FPV-Uhyliant-v2.0.22-test-UA-Windows.zip",
+    "sha256": "d4f4c4d180c741023a6f747c70f4e6ad5085961bbaf848ed7c863510b73428f3"
+  },
+  "releaseNotes": [
+    "Updates download again (fixed download address). Bright green 'Оновити до X' button next to the version; 'Бажаєте оновити?' dialog with the list of changes; download progress next to the version; after download the station asks whether to restart; checks for a new version every 30 minutes."
+  ],
+  "signature": {
+    "algorithm": "Ed25519",
+    "keyId": "fpv-uhyliant-production-v1",
+    "value": "yUjNORgwbJBemplOTL84wP1/feDlYAFROBcjvn4jzE4DYFMUpJKm9+Lv8BNrCd4FiUB1e+dEr0eKkI5hLi1OBQ=="
+  }
+}
