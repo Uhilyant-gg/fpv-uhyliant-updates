@@ -1,7 +1,11 @@
 name: Publish update manifests to Pages
 # Stations read the signed release.json of their channel from GitHub Pages. The release pipeline
 # commits it to main; this copies it to Pages every time it changes, so stations see new releases.
+# A push made by the release pipeline itself starts no other workflow, so its completion does.
 on:
+  workflow_run:
+    workflows: ['FPV Uhyliant Release Pipeline']
+    types: [completed]
   push:
     branches: [main]
     paths:
@@ -16,6 +20,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   build:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
