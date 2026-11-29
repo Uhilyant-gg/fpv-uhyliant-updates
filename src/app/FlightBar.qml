@@ -27,6 +27,7 @@ Rectangle {
  property int linkLostSeconds: 0
  property int linkFps: 0
  property bool linkWarning: false
+ property string starlinkText: ""
  // Narrow screens keep the dots and values, without captions.
  readonly property bool compact: width < 1100
  property color fg: theme.text
@@ -174,8 +175,8 @@ Rectangle {
    objectName: "flightBarStarlinkStatus"
    visible: root.dishShown
    caption: "Starlink"
-   value: root.dishShown && starlinkDish.available ? (starlinkDish.status.stateText || "стан невідомий") : "антена не відповідає"
-   level: root.dishShown && starlinkDish.available ? (starlinkDish.status.stateText === "на зв’язку" ? "ready" : "attention") : "unknown"
+   value: root.starlinkText !== "" ? root.starlinkText : (root.dishShown && starlinkDish.available ? (starlinkDish.status.stateText || "стан невідомий") : "антена не відповідає")
+   level: root.starlinkText !== "" ? (root.starlinkText === "на зв’язку" ? "ready" : "attention") : (root.dishShown && starlinkDish.available ? (starlinkDish.status.stateText === "на зв’язку" ? "ready" : "attention") : "unknown")
    onClicked: root.openStarlink()
    HoverHint { text: "Стан антени Starlink. Натисніть, щоб побачити подробиці." }
   }

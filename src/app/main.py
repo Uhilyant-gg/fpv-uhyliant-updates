@@ -210,6 +210,9 @@ def main():
     from zerotier_setup import ZeroTierSetup
 
     zerotier_setup = ZeroTierSetup()
+    from setup_sim import SetupSimRuntime
+
+    setup_sim = SetupSimRuntime()
     from group_runtime import GroupRuntime
 
     group = GroupRuntime(
@@ -573,6 +576,7 @@ def main():
         ('changelog', changelog),
         ('groupServer', group),
         ('zerotierSetup', zerotier_setup),
+        ('setupSim', setup_sim),
     ]:
         ctx.setContextProperty(name, obj)
     ctx.setContextProperty('appWindowTitle', WINDOW_TITLE)
