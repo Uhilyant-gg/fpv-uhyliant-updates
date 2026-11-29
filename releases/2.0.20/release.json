@@ -1,0 +1,21 @@
+{
+  "product": "FPV-Uhyliant",
+  "channel": "test",
+  "version": "2.0.20",
+  "build": 2020,
+  "mandatory": false,
+  "minimumUpdaterVersion": "1.5.0",
+  "package": {
+    "file": "FPV-Uhyliant-v2.0.20-test-UA-Windows.zip",
+    "url": "https://<scrubbed-url-domain>/Uhilyant-gg/fpv-uhyliant-updates/releases/download/v2.0.20/FPV-Uhyliant-v2.0.20-test-UA-Windows.zip",
+    "sha256": "2dc352c1e07f4fcfa9cc51247d56d2890b8ee0d635a5e6bb671f174aa4b8d198"
+  },
+  "releaseNotes": [
+    "Test build: OSD presets (not tied to a drone), OSD source (flight controller OSD over MSP DisplayPort / only video / both), size, transparency, font colour, outline; arrange OSD on the flight screen with magnets; OSD on/off per window and O key; warning colours; flight menu only for flight; devices window rebuilt; no title bar, quit from the menu with confirmation; simulation removed."
+  ],
+  "signature": {
+    "algorithm": "Ed25519",
+    "keyId": "fpv-uhyliant-production-v1",
+    "value": "MCG9GE76aNRNA5X/1/pMuMyzVJzfy7YTVL4bhsubZp8JowqjySD5sKRcG1QvYFHRbtzVvvk+91KWM9ugDCxABg=="
+  }
+}

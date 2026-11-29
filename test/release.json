@@ -1,21 +1,21 @@
 {
   "product": "FPV-Uhyliant",
   "channel": "test",
-  "version": "2.0.19",
-  "build": 2019,
+  "version": "2.0.20",
+  "build": 2020,
   "mandatory": false,
   "minimumUpdaterVersion": "1.5.0",
   "package": {
-    "file": "FPV-Uhyliant-v2.0.19-test-UA-Windows.zip",
-    "url": "https://<scrubbed-url-domain>/Uhilyant-gg/fpv-uhyliant-updates/releases/download/v2.0.19/FPV-Uhyliant-v2.0.19-test-UA-Windows.zip",
-    "sha256": "f521edb377357f3612821dd45adaecb23cc5f973efc58138121244c6e1d48e97"
+    "file": "FPV-Uhyliant-v2.0.20-test-UA-Windows.zip",
+    "url": "https://<scrubbed-url-domain>/Uhilyant-gg/fpv-uhyliant-updates/releases/download/v2.0.20/FPV-Uhyliant-v2.0.20-test-UA-Windows.zip",
+    "sha256": "2dc352c1e07f4fcfa9cc51247d56d2890b8ee0d635a5e6bb671f174aa4b8d198"
   },
   "releaseNotes": [
-    "Test build: the new interface. Dark and light themes, home screen 'Is everything ready?' with one main action, flight status in words, Starlink and hardware as side panels, preflight verdict; a flight controller that was never connected is not shown as a fault; Windows folder and OSD fixes; diagnostics in plain Ukrainian."
+    "Test build: OSD presets (not tied to a drone), OSD source (flight controller OSD over MSP DisplayPort / only video / both), size, transparency, font colour, outline; arrange OSD on the flight screen with magnets; OSD on/off per window and O key; warning colours; flight menu only for flight; devices window rebuilt; no title bar, quit from the menu with confirmation; simulation removed."
   ],
   "signature": {
     "algorithm": "Ed25519",
     "keyId": "fpv-uhyliant-production-v1",
-    "value": "g9IGtWT0K5cxfmCeHVnb524XDISehXqPpmLZWdpY4Z7JKz5eBS52UW/G/7lmcVqUPjn7KDMyQU5RcID5wwXnAQ=="
+    "value": "MCG9GE76aNRNA5X/1/pMuMyzVJzfy7YTVL4bhsubZp8JowqjySD5sKRcG1QvYFHRbtzVvvk+91KWM9ugDCxABg=="
   }
 }
