@@ -32,6 +32,33 @@ Item {
  })
  function savedStateText(item) { return item.onboardingState === "pending-firmware" ? "Потрібна перевірка прошивки" : (item.onboardingState === "pending-video" ? "Потрібна перевірка відео" : item.healthLabel) }
 
+ function foundStatus(item) {
+  var r = root.readiness(item)
+  if (r.ready) return root.readySaved(item) ? "Вже на головному екрані" : "Готова до додавання"
+  if (r.stageable) return r.reason
+  return item.authRequired ? "Потрібен логін" : (item.openipc ? "Перевіряю доступ" : "Пристрій у мережі, не схожий на камеру")
+ }
+ function foundActionText(item) {
+  var r = root.readiness(item)
+  if (r.ready) return root.readySaved(item) ? "" : "Додати"
+  if (r.stageable) return r.state === "pending-firmware" ? "Підготувати прошивку" : "Зберегти для перевірки"
+  return item.openipc && item.identityVerified ? "" : "Увійти"
+ }
+ function foundAction(item) {
+  selectedFound = item
+  var state = root.readiness(item)
+  if (state.ready) {
+   var id = devicesModel.addDiscovered(item.host, item.name, true)
+   if (id !== "") { selectedSaved = null; selectedFound = null }
+  } else if (state.stageable) {
+   devicesModel.stageDiscovered(item.host)
+  } else {
+   root.authHost = item.host; root.authName = item.name; authPopup.open()
+  }
+ }
+ function savedLevel(item) { return item.onboardingState === "ready" && item.health === "ready" ? "ready" : (item.health === "problem" ? "problem" : "attention") }
+ function foundName(item) { return item.name && item.name !== item.host && item.name.indexOf(item.host) < 0 ? item.name : (item.openipc ? "Нова камера OpenIPC" : "Пристрій у мережі") }
+
  Rectangle { anchors.fill: parent; color: theme.surface }
  ColumnLayout {
   anchors.fill: parent
@@ -39,88 +66,88 @@ Item {
   spacing: 14
   RowLayout {
    Layout.fillWidth: true
-   ColumnLayout { spacing: 3; Text { text: "Пристрої"; color: fg; font.pixelSize: 26; font.bold: true } Text { text: "Станція шукає камери сама. «Додати» з’являється, коли знайдено нову."; color: muted; font.pixelSize: 13 } }
+   ColumnLayout { spacing: 3; Text { text: "Пристрої"; color: fg; font.pixelSize: 26; font.bold: true } Text { text: "Станція сама шукає камери в мережах цього ПК і перевіряє збережені."; color: muted; font.pixelSize: 13 } }
    Item { Layout.fillWidth: true }
    Button { text: "Закрити"; flat: true; onClicked: root.closeRequested(); HoverHint { text: "Повернутися до попереднього екрана." } }
   }
+
+  // One line that says what the search is doing; the bar fills while it runs.
   Rectangle {
-   Layout.fillWidth: true; height: 74; radius: 16; color: theme.surface2
-   RowLayout {
-    anchors.fill: parent; anchors.margins: 12; spacing: 10
-    Button { text: devicesModel.scanning ? "Скасувати" : "Шукати ще раз"; font.bold: true; Layout.preferredHeight: 44; onClicked: devicesModel.scanning ? devicesModel.cancelDiscovery() : devicesModel.discoverOpenIPC(); HoverHint { text: devicesModel.scanning ? "Зупинити поточний пошук." : "Автоматично перевірити доступні безпечні приватні мережі." } }
-    Button { text: "Додатково: вручну"; flat: true; Layout.preferredHeight: 44; onClicked: manualPopup.open(); HoverHint { text: "Перевірити камеру безпосередньо за приватною IPv4-адресою." } }
-    Item { Layout.fillWidth: true }
-    ColumnLayout { visible: devicesModel.scanning; spacing: 3; Text { text: devicesModel.scanStage; color: fg; horizontalAlignment: Text.AlignRight; Layout.fillWidth: true; font.pixelSize: 12 } ProgressBar { from: 0; to: Math.max(1, devicesModel.scanTotal); value: devicesModel.scanDone; Layout.preferredWidth: 230 } Text { text: devicesModel.foundCount + " знайдено"; color: muted; font.pixelSize: 11; horizontalAlignment: Text.AlignRight; Layout.fillWidth: true } }
+   objectName: "devicesSearch"
+   Layout.fillWidth: true; implicitHeight: searchColumn.implicitHeight + 24; radius: theme.radius; color: theme.surface2; border.color: theme.line
+   ColumnLayout {
+    id: searchColumn
+    anchors.left: parent.left; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; anchors.margins: 14
+    spacing: 8
+    RowLayout {
+     Layout.fillWidth: true; spacing: 10
+     StatusChip { level: devicesModel.scanning ? "attention" : (root.newFound.length > 0 ? "ready" : "unknown"); label: devicesModel.scanning ? "Шукаю…" : (root.newFound.length > 0 ? "Є нові" : "Пошук завершено") }
+     Text {
+      objectName: "devicesSearchText"
+      Layout.fillWidth: true; color: fg; font.pixelSize: 14; wrapMode: Text.Wrap
+      text: devicesModel.scanning
+       ? "Перевірено адрес: " + devicesModel.scanDone + " з " + Math.max(devicesModel.scanTotal, devicesModel.scanDone) + (devicesModel.foundCount > 0 ? " · відповіли: " + devicesModel.foundCount : "")
+       : (root.newFound.length > 0 ? "Нових камер: " + root.newFound.length + ". Додайте потрібну кнопкою поруч із нею." : "Нових камер немає. Збережені камери нижче.")
+     }
+     Button { objectName: "devicesSearchAgain"; text: devicesModel.scanning ? "Скасувати" : "Шукати ще раз"; Layout.preferredHeight: theme.target; onClicked: devicesModel.scanning ? devicesModel.cancelDiscovery() : devicesModel.discoverOpenIPC(); HoverHint { text: devicesModel.scanning ? "Зупинити поточний пошук." : "Автоматично перевірити доступні безпечні приватні мережі." } }
+     Button { text: "Додати вручну"; flat: true; Layout.preferredHeight: theme.target; onClicked: manualPopup.open(); HoverHint { text: "Перевірити камеру безпосередньо за приватною IPv4-адресою." } }
+    }
+    ProgressBar { visible: devicesModel.scanning; Layout.fillWidth: true; from: 0; to: Math.max(1, devicesModel.scanTotal); value: devicesModel.scanDone }
    }
   }
-  SplitView {
-   Layout.fillWidth: true; Layout.fillHeight: true; orientation: Qt.Horizontal
-   Rectangle {
-    SplitView.preferredWidth: 310; SplitView.minimumWidth: 250; color: surface; radius: 16
-    ColumnLayout {
-     anchors.fill: parent; anchors.margins: 12; spacing: 10
-     RowLayout { Layout.fillWidth: true; Text { text: "МОЇ ПРИСТРОЇ"; color: muted; font.bold: true; font.pixelSize: 11 } Item { Layout.fillWidth: true } Text { text: devicesModel.count; color: muted } }
-     ListView {
-      id: savedList; Layout.fillWidth: true; Layout.fillHeight: true; spacing: 7; clip: true; model: devicesModel.items
-      section.property: "deviceGroupLabel"; section.criteria: ViewSection.FullString
-      section.delegate: Text { required property string section; width: savedList.width; height: 24; verticalAlignment: Text.AlignVCenter; text: section; color: muted; font.bold: true; font.pixelSize: 11 }
-      delegate: Rectangle {
-       required property var modelData
-       width: savedList.width; height: 66; radius: 12
-       color: selectedSaved && selectedSaved.id === modelData.id ? raised : "transparent"
-       border.color: modelData.active ? accent : "transparent"
-       MouseArea { anchors.fill: parent; onClicked: selectedSaved = modelData }
-       Column { anchors.fill: parent; anchors.margins: 8; spacing: 2; Text { text: modelData.name; color: fg; font.bold: true; elide: Text.ElideRight; width: parent.width } Text { text: modelData.deviceTypeLabel + (modelData.versionLabel && modelData.versionLabel !== "Не спостерігалася" ? " · " + modelData.versionLabel : ""); color: muted; font.pixelSize: 11; elide: Text.ElideRight; width: parent.width } Text { text: savedStateText(modelData) + " · " + lastActivity(modelData.lastObservedAt); color: modelData.onboardingState === "ready" && modelData.health === "ready" ? accent : (modelData.health === "problem" ? danger : amber); font.pixelSize: 11; elide: Text.ElideRight; width: parent.width } }
+
+  Flickable {
+   id: devicesScroll
+   Layout.fillWidth: true; Layout.fillHeight: true
+   contentHeight: listColumn.implicitHeight; clip: true; boundsBehavior: Flickable.StopAtBounds
+   ScrollBar.vertical: ScrollBar { policy: devicesScroll.contentHeight > devicesScroll.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
+   ColumnLayout {
+    id: listColumn
+    width: devicesScroll.width - 14; spacing: 8
+
+    // New cameras: each with its own button, nothing to select first.
+    Text { visible: root.newFound.length > 0 || devicesModel.scanning; text: "НОВІ КАМЕРИ"; color: muted; font.bold: true; font.pixelSize: 12; Layout.topMargin: 4 }
+    Text { visible: devicesModel.scanning && root.newFound.length === 0; text: "Знайдені камери з’являться тут одразу, щойно відповідатимуть."; color: muted; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true }
+    Repeater {
+     model: root.newFound
+     delegate: Rectangle {
+      objectName: "foundCard"
+      required property var modelData
+      Layout.fillWidth: true; implicitHeight: 72; radius: theme.radius; color: theme.surface2; border.color: theme.line
+      RowLayout {
+       anchors.fill: parent; anchors.margins: 12; spacing: 12
+       Text { text: "◉"; color: blue; font.pixelSize: 22 }
+       ColumnLayout { Layout.fillWidth: true; spacing: 2
+        Text { text: root.foundName(modelData); color: fg; font.pixelSize: 15; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
+        Text { text: root.foundStatus(modelData); color: root.readiness(modelData).ready ? accent : muted; font.pixelSize: 12; elide: Text.ElideRight; Layout.fillWidth: true } }
+       Button { text: "Відомості"; flat: true; onClicked: { selectedFound = modelData; detailsPopup.open() } HoverHint { text: "Показати спостережену ідентичність та технічні відомості." } }
+       PrimaryButton { objectName: "foundAdd"; big: false; visible: root.foundActionText(modelData) !== ""; text: root.foundActionText(modelData); onClicked: root.foundAction(modelData); HoverHint { text: "Прошивка та відео мають бути підтверджені до появи камери на головному екрані." } }
       }
-     }
-     RowLayout { Layout.fillWidth: true; Button { text: "Зробити активною"; Layout.fillWidth: true; enabled: selectedSaved !== null && selectedSaved.onboardingState === "ready"; onClicked: root.activateDevice(selectedSaved.id); HoverHint { text: "Вибрати лише перевірену камеру як активну для FPV." } } Button { text: "⋯"; enabled: selectedSaved !== null; onClicked: savedDetails.open(); HoverHint { text: "Показати збережені відомості про камеру." } } }
-    }
-   }
-   Item { SplitView.preferredWidth: 12 }
-   Rectangle {
-    SplitView.fillWidth: true; color: surface; radius: 16
-    ColumnLayout {
-     anchors.fill: parent; anchors.margins: 14; spacing: 10
-     RowLayout { Layout.fillWidth: true; Text { text: "ЗНАЙДЕНІ"; color: muted; font.bold: true; font.pixelSize: 11 } Item { Layout.fillWidth: true } Text { text: root.newFound.length === 0 ? "" : "Оберіть камеру для продовження"; color: muted; font.pixelSize: 11 } }
-     ListView {
-      id: foundList; visible: root.newFound.length > 0; Layout.fillWidth: true; Layout.fillHeight: true; spacing: 8; clip: true; model: root.newFound
-      delegate: Rectangle {
-       required property var modelData
-       width: foundList.width; height: 78; radius: 13
-       color: selectedFound && selectedFound.host === modelData.host ? raised : theme.surface2
-       MouseArea { anchors.fill: parent; onClicked: root.selectFound(modelData) }
-       RowLayout { anchors.fill: parent; anchors.margins: 12; Text { text: modelData.name && modelData.name !== modelData.host && modelData.name.indexOf(modelData.host) < 0 ? modelData.name : (modelData.openipc ? "Нова камера OpenIPC" : "Пристрій у мережі"); color: fg; font.pixelSize: 15; font.bold: true; Layout.fillWidth: true } Text { text: root.readiness(modelData).ready ? (root.readySaved(modelData) ? "Готова · додана" : "Готова") : (root.readiness(modelData).stageable ? root.readiness(modelData).reason : (modelData.authRequired ? "Потрібен логін" : "Кандидат")); color: root.readiness(modelData).ready ? accent : muted; elide: Text.ElideRight; Layout.maximumWidth: 260 } }
-      }
-     }
-     Item { visible: root.newFound.length === 0; Layout.fillWidth: true; Layout.fillHeight: true
-      ColumnLayout { visible: !devicesModel.scanning; anchors.centerIn: parent; width: Math.min(parent.width, 420); spacing: 6
-       Text { text: devicesModel.discovered.length > 0 ? "Нових камер не знайдено" : "Нічого не знайдено"; color: fg; font.pixelSize: 18; font.bold: true; Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.Wrap }
-       Text { text: "Станція шукала в мережах цього ПК. Якщо камера ввімкнена, спробуйте ще раз або додайте її вручну в «Додатково»."; color: muted; Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.Wrap } } }
-     RowLayout {
-      Layout.fillWidth: true
-      visible: root.newFound.length > 0
-      Button {
-        text: selectedFound === null ? "Оберіть камеру зі списку" : (root.readiness(selectedFound).ready ? (root.readySaved(selectedFound) ? "Вже на головному екрані" : "Додати на головний екран") : (root.readiness(selectedFound).stageable ? (root.readiness(selectedFound).state === "pending-firmware" ? "Підготувати прошивку" : "Зберегти для перевірки") : "Перевірити доступ"))
-        font.bold: true
-        enabled: selectedFound !== null && ((root.readiness(selectedFound).ready && !root.readySaved(selectedFound)) || root.readiness(selectedFound).stageable || (!selectedFound.openipc || !selectedFound.identityVerified))
-        onClicked: {
-         var state = root.readiness(selectedFound)
-         if (state.ready) {
-          var id = devicesModel.addDiscovered(selectedFound.host, selectedFound.name, true)
-          if (id !== "") { selectedSaved = null; selectedFound = null }
-         } else if (state.stageable) {
-          devicesModel.stageDiscovered(selectedFound.host)
-         } else {
-          root.authHost = selectedFound.host; root.authName = selectedFound.name; authPopup.open()
-         }
-        }
-        HoverHint { text: selectedFound !== null && !root.readiness(selectedFound).stageable && selectedFound.openipc ? root.readiness(selectedFound).reason : "Прошивка та відео мають бути підтверджені до появи камери на головному екрані." }
-      }
-       Text { visible: selectedFound !== null && selectedFound.openipc && selectedFound.identityVerified && !root.readiness(selectedFound).stageable; text: root.readiness(selectedFound).reason; color: muted; wrapMode: Text.WordWrap; Layout.fillWidth: true }
-      Button { text: "Відомості"; flat: true; enabled: selectedFound !== null; onClicked: detailsPopup.open(); HoverHint { text: "Показати спостережену ідентичність та технічні відомості." } }
-      Item { Layout.fillWidth: true }
      }
     }
+
+    // Saved cameras.
+    RowLayout { Layout.fillWidth: true; Layout.topMargin: 10; Text { text: "МОЇ КАМЕРИ"; color: muted; font.bold: true; font.pixelSize: 12 } Text { text: devicesModel.count > 0 ? devicesModel.count : ""; color: muted; font.pixelSize: 12 } }
+    Text { visible: devicesModel.count === 0; text: devicesModel.scanning ? "Збережених камер ще немає. Перевірену камеру станція збереже сама." : "Збережених камер ще немає. Увімкніть камеру в тій самій мережі й натисніть «Шукати ще раз»."; color: muted; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true }
+    Repeater {
+     model: devicesModel.items
+     delegate: Rectangle {
+      objectName: "savedCard"
+      required property var modelData
+      Layout.fillWidth: true; implicitHeight: 72; radius: theme.radius; color: theme.surface2
+      border.color: modelData.active ? accent : theme.line; border.width: modelData.active ? 2 : 1
+      RowLayout {
+       anchors.fill: parent; anchors.margins: 12; spacing: 12
+       ColumnLayout { Layout.fillWidth: true; spacing: 2
+        Text { text: modelData.name; color: fg; font.pixelSize: 15; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
+        Text { text: modelData.deviceTypeLabel + (modelData.versionLabel && modelData.versionLabel !== "Не спостерігалася" ? " · " + modelData.versionLabel : "") + " · " + root.lastActivity(modelData.lastObservedAt); color: muted; font.pixelSize: 12; elide: Text.ElideRight; Layout.fillWidth: true } }
+       StatusChip { compact: true; level: modelData.active ? "ready" : root.savedLevel(modelData); label: modelData.active ? "Активна" : root.savedStateText(modelData) }
+       Button { text: "Відомості"; flat: true; onClicked: { selectedSaved = modelData; savedDetails.open() } HoverHint { text: "Показати збережені відомості про камеру." } }
+       Button { visible: !modelData.active && modelData.onboardingState === "ready"; text: "Зробити активною"; onClicked: { selectedSaved = modelData; root.activateDevice(selectedSaved.id) } HoverHint { text: "Вибрати лише перевірену камеру як активну для FPV." } }
+      }
+     }
+    }
+    Item { implicitHeight: 6 }
    }
   }
  }
