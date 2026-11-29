@@ -1,0 +1,266 @@
+import json
+import threading
+
+import pytest
+
+import invite_code
+import zerotier_local as zt
+from group_client import GroupJoin
+from group_server import GroupServerState, make_handler, sender_node
+from http.server import ThreadingHTTPServer
+
+NODE = 'aabbccddee'
+
+
+class FakeVault:
+    """The Windows Credential Manager of the tests."""
+
+    available = True
+
+    def __init__(self):
+        self.items = {}
+
+    def put(self, key, value):
+        assert key.startswith('group/')
+        self.items[key] = bytes(value)
+
+    def get(self, key):
+        return self.items.get(key)
+
+
+class FakeController:
+    """The local ZeroTier service with its network controller."""
+
+    def __init__(self):
+        self.networks = {}
+        self.joined = set()
+        self.counter = 0
+
+    def call(self, method, path, body=None):
+        parts = path.strip('/').split('/')
+        if path == '/status':
+            return {'address': NODE, 'online': True}
+        if parts[0] == 'controller' and len(parts) == 3 and method == 'POST':
+            self.counter += 1
+            nwid = NODE + f'{self.counter:06x}'
+            self.networks[nwid] = {'config': body, 'members': {}}
+            return {'id': nwid}
+        if parts[0] == 'controller' and parts[3:4] == ['member'] and len(parts) == 4:
+            return {m: 1 for m in self.networks[parts[2]]['members']}
+        if parts[0] == 'controller' and len(parts) == 5:
+            members = self.networks[parts[2]]['members']
+            if method == 'POST':
+                members.setdefault(parts[4], {}).update(body)
+            return members.get(parts[4], {})
+        if parts[0] == 'network' and method == 'POST':
+            self.joined.add(parts[1])
+            return {}
+        raise OSError(path)
+
+
+def test_sender_is_known_only_inside_the_group_networks():
+    nwid = NODE + '000001'
+    assert sender_node(zt.rfc4193_address(nwid, '1122334455'), nwid) == '1122334455'
+    assert sender_node('fd00::1', nwid) == ''
+    assert sender_node('192.168.1.5', nwid) == ''
+
+
+def test_server_creates_its_networks_and_approves_a_station(tmp_path):
+    ctl = FakeController()
+    vault = FakeVault()
+    state = GroupServerState(tmp_path / 'g.json', ctl, clock=lambda: 100, vault=vault)
+    assert state.create('Група Схід', {'callsign': 'Сокіл', 'email': 's@x.com'}) == ''
+    main, lobby = state.data['mainNetwork'], state.data['lobbyNetwork']
+    assert ctl.networks[main]['config']['private'] is True
+    assert {main, lobby} <= ctl.joined, 'the owner station is in both networks'
+    assert ctl.networks[main]['members'][NODE]['authorized']
+    assert invite_code.parse(state.invite()) == (lobby, state.keys['secret'])
+
+    ctl.networks[lobby]['members']['1122334455'] = {'authorized': False}
+    assert state.admit_lobby() == 1 and ctl.networks[lobby]['members']['1122334455']['authorized']
+
+    assert state.request('1122334455', {'secret': 'WRONG1', 'callsign': 'Орел'})[0] == 403
+    assert (
+        state.request(
+            '1122334455', {'secret': state.keys['secret'], 'callsign': 'Орел', 'email': 'o@x', 'password': 'short'}
+        )[0]
+        == 400
+    )
+    code, body = state.request(
+        '1122334455', {'secret': state.keys['secret'], 'callsign': 'Орел', 'email': 'o@x', 'password': 'orel-pass-1'}
+    )
+    assert code == 200 and body['status'] == 'pending'
+    rid = body['requestId']
+    assert (
+        state.request('1122334455', {'secret': state.keys['secret'], 'callsign': 'Орел', 'password': 'orel-pass-1'})[1][
+            'requestId'
+        ]
+        == rid
+    )
+    assert state.request_status('9999999999', rid)[0] == 404, 'only the asking station sees its request'
+    assert [r['callsign'] for r in state.pending()] == ['Орел']
+    assert state.decide(rid, True)
+    assert ctl.networks[main]['members']['1122334455'] == {'authorized': True, 'name': 'Орел'}
+    assert 'hash' not in state.data['requests'][rid], 'the password hash moves to the pilot'
+    assert state.request_status('1122334455', rid)[1]['mainNetwork'] == main
+    assert [m['callsign'] for m in state.members()] == ['Сокіл', 'Орел']
+    assert state.remove('1122334455') and not ctl.networks[main]['members']['1122334455']['authorized']
+    assert not state.remove(NODE), 'the owner cannot be removed'
+    again = GroupServerState(tmp_path / 'g.json', ctl, vault=vault)
+    assert again.ready and again.invite() == state.invite()
+    plain = (tmp_path / 'g.json').read_text(encoding='utf-8')
+    assert state.keys['secret'] not in plain and '"hash"' not in plain and '"salt"' not in plain
+    sealed = (tmp_path / 'g.json.keys').read_bytes()
+    assert state.keys['secret'].encode() not in sealed, 'the secrets file is encrypted'
+    assert GroupServerState(tmp_path / 'g.json', ctl).invite() == '', 'without the vault key nothing is readable'
+    assert GroupServerState(tmp_path / 'g.json', ctl).request('1122334455', {'secret': ''})[0] == 403
+
+
+class FakeLocal:
+    def __init__(self):
+        self.joined, self.left = [], []
+
+    def join(self, network):
+        self.joined.append(network)
+        return True
+
+    def leave(self, network):
+        self.left.append(network)
+        return True
+
+    def snapshot(self):
+        return {'networks': {n: {'status': 'OK'} for n in self.joined}}
+
+
+def test_a_station_joins_through_the_lobby_and_waits_for_approval(tmp_path):
+    ctl = FakeController()
+    state = GroupServerState(tmp_path / 'g.json', ctl)
+    state.create('Група', {'callsign': 'Сокіл'})
+    handler = make_handler(state, lambda address: '1122334455' if address in ('::1', '127.0.0.1') else '')
+    server = ThreadingHTTPServer(('127.0.0.1', 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    port = server.server_address[1]
+
+    import group_client
+
+    def http(method, url, body=None):
+        path = url.split(']:', 1)[1].split('/', 1)[1]
+        return group_client.http_json(method, f'http://127.0.0.1:{port}/' + path, body)
+
+    reports = []
+    sleeps = []
+
+    def sleep(seconds):
+        sleeps.append(seconds)
+        pending = state.pending()
+        if pending:
+            state.decide(pending[0]['requestId'], True)
+
+    local = FakeLocal()
+    join = GroupJoin(local, http=http, sleep=sleep)
+    result = join.run(
+        state.invite(),
+        {'callsign': 'Орел', 'email': 'o@x.com', 'password': 'orel-pass-1'},
+        lambda *a: reports.append(a[0]),
+    )
+    server.shutdown()
+    assert result['status'] == 'approved' and result['mainNetwork'] == state.data['mainNetwork']
+    assert local.joined == [state.data['lobbyNetwork'], state.data['mainNetwork']]
+    assert local.left == [state.data['lobbyNetwork']]
+    assert reports == ['joining', 'waiting', 'approved']
+
+
+def test_a_wrong_code_is_refused_at_once():
+    reports = []
+    assert GroupJoin(FakeLocal()).run('ABCDE-FGHJK', {}, lambda *a: reports.append(a))['status'] == 'failed'
+    assert 'неправильний' in reports[0][1]
+
+
+@pytest.mark.parametrize('payload', [b'[]', b'not json'])
+def test_the_api_refuses_bad_bodies(tmp_path, payload):
+    import urllib.request
+
+    state = GroupServerState(tmp_path / 'g.json', FakeController())
+    state.create('Г', {'callsign': 'С'})
+    server = ThreadingHTTPServer(('127.0.0.1', 0), make_handler(state, lambda a: '1122334455'))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    req = urllib.request.Request(f'http://127.0.0.1:{server.server_address[1]}/v1/join', data=payload, method='POST')
+    try:
+        urllib.request.urlopen(req, timeout=3)
+        code = 200
+    except urllib.error.HTTPError as error:
+        code = error.code
+    server.shutdown()
+    assert code == 400
+    assert json.loads((tmp_path / 'g.json').read_text())['requests'] == {}
+
+
+def test_a_pilot_signs_in_on_another_pc_with_the_password(tmp_path):
+    ctl = FakeController()
+    state = GroupServerState(tmp_path / 'g.json', ctl)
+    state.create('Група', {'callsign': 'Сокіл', 'email': 'S@x.com'}, 'sokil-pass')
+    secret = state.keys['secret']
+    assert state.request('2222222222', {'secret': secret, 'email': 's@x.com', 'password': 'wrong-pass'}) == (
+        403,
+        {'error': 'password'},
+    )
+    code, body = state.request(
+        '2222222222', {'secret': secret, 'email': 's@x.com', 'password': 'sokil-pass', 'stationName': 'Ноутбук'}
+    )
+    assert code == 200 and body['status'] == 'approved', 'no approval needed for a pilot of the group'
+    assert ctl.networks[state.data['mainNetwork']]['members']['2222222222']['authorized']
+    assert [p['stations'] for p in state.pilots()] == [2]
+    temporary = state.reset_password('s@x.com')
+    assert (
+        temporary
+        and state.request('3333333333', {'secret': secret, 'email': 's@x.com', 'password': temporary})[0] == 200
+    )
+    assert state.change_password('3333333333', temporary, 'new-password')[0] == 200
+    assert state.request('4444444444', {'secret': secret, 'email': 's@x.com', 'password': 'new-password'})[0] == 200
+
+
+def test_settings_newer_side_wins_and_pilots_can_be_removed(tmp_path):
+    ctl = FakeController()
+    state = GroupServerState(tmp_path / 'g.json', ctl)
+    state.create('Група', {'callsign': 'Сокіл', 'email': 's@x.com'}, 'sokil-pass')
+    code, body = state.request(
+        '1122334455',
+        {'secret': state.keys['secret'], 'callsign': 'Орел', 'email': 'o@x.com', 'password': 'orel-pass-1'},
+    )
+    state.decide(body['requestId'], True)
+    assert state.put_settings('1122334455', 'me', {'files': {'osd-presets.json': '{}'}, 'at': 10})[0] == 200
+    assert state.put_settings('1122334455', 'me', {'files': {'osd-presets.json': 'old'}, 'at': 5})[1]['kept'] == 'newer'
+    assert state.settings('1122334455', 'me')[1]['files'] == {'osd-presets.json': '{}'}
+    assert state.settings(state.node_id, 'me')[1]['files'] == {}, 'personal settings are per pilot'
+    state.put_settings(state.node_id, 'group', {'files': {'presets.json': '[1]'}, 'at': 3})
+    assert state.settings('1122334455', 'group')[1]['files'] == {'presets.json': '[1]'}, 'group settings are shared'
+    assert not state.remove_pilot('s@x.com'), 'the owner stays'
+    assert state.remove_pilot('o@x.com') and state.member('1122334455') is None
+    assert not ctl.networks[state.data['mainNetwork']]['members']['1122334455']['authorized']
+
+
+def test_the_server_moves_to_another_station(tmp_path):
+    ctl = FakeController()
+    old = GroupServerState(tmp_path / 'old.json', ctl)
+    old.create('Група', {'callsign': 'Сокіл', 'email': 's@x.com'}, 'sokil-pass')
+    code, body = old.request(
+        '1122334455', {'secret': old.keys['secret'], 'callsign': 'Орел', 'email': 'o@x.com', 'password': 'orel-pass-1'}
+    )
+    old.decide(body['requestId'], True)
+    old.put_camera('1122334455', {'id': 'c1', 'name': 'Кам', 'links': {'ztNode': '5566778899'}, 'updatedAt': 1})
+    assert old.transfer_state('1122334455')[0] == 403, 'not offered yet'
+    assert old.offer_transfer('1122334455') and not old.offer_transfer(old.node_id)
+    code, imported = old.transfer_state('1122334455')
+    assert code == 200 and imported['cameraNodes'] == ['5566778899']
+    new = GroupServerState(tmp_path / 'new.json', ctl)
+    assert new.create('', {'callsign': 'Орел', 'email': 'o@x.com'}, '', imported) == ''
+    main = new.data['mainNetwork']
+    for node in (old.node_id, '1122334455', '5566778899'):
+        assert ctl.networks[main]['members'][node]['authorized'], node
+    assert (
+        new.request('7777777777', {'secret': new.keys['secret'], 'email': 's@x.com', 'password': 'sokil-pass'})[0]
+        == 200
+    ), 'pilots and passwords moved'
+    assert [c['id'] for c in new.cameras()] == ['c1']
+    assert old.transfer_done('1122334455', {'mainNetwork': main, 'serverNode': new.node_id})[0] == 200
+    assert old.moved_to()['mainNetwork'] == main

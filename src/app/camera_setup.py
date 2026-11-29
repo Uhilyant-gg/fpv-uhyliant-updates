@@ -196,3 +196,34 @@ def configure_push(
         return {"state": "configured", "message": MESSAGES["configured"], "codec": codec, "target": target}
 
     return with_camera(host, credentials, shell, apply)
+
+
+def join_zerotier(
+    host: str,
+    network_id: str,
+    credentials: Iterable[tuple[str, str]],
+    shell: Callable[[str, str, str], CameraShell],
+) -> dict:
+    """Put the camera into the group's ZeroTier network; returns its node ID. Never raises."""
+    import zerotier_local
+
+    try:
+        network = zerotier_local.validate_network_id(network_id)
+    except ValueError:
+        return {"state": "failed", "message": MESSAGES["failed"]}
+
+    def apply(session):
+        code, info = session.run("zerotier-cli info")
+        parts = info.split()
+        if code != 0 or len(parts) < 3:
+            return {"state": "missing", "message": "На камері немає ZeroTier."}
+        try:
+            node = zerotier_local.validate_node_id(parts[2])
+        except ValueError:
+            return {"state": "missing", "message": "На камері немає ZeroTier."}
+        code, _ = session.run(f"zerotier-cli join {network}")
+        if code != 0:
+            return {"state": "failed", "message": MESSAGES["failed"]}
+        return {"state": "joined", "node": node, "network": network}
+
+    return with_camera(host, credentials, shell, apply)

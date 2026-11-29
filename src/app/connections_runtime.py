@@ -345,6 +345,38 @@ class ConnectionsRuntime(QObject):
         self.refresh()
         return True
 
+    # --- the group's shared camera addresses -------------------------------------------
+    LINK_KEYS = ("ztNetwork", "ztNode", "starlink")
+
+    def links_for(self, device_id):
+        addresses = self._addresses.get(device_id, {})
+        return {k: addresses[k] for k in self.LINK_KEYS if addresses.get(k)}
+
+    def apply_links(self, device_id, links):
+        """Addresses of a group camera as another pilot set them (only valid values are kept)."""
+        if not isinstance(links, dict):
+            return False
+        changed = False
+        if links.get("ztNetwork") and links.get("ztNode"):
+            current = self._addresses.get(device_id, {})
+            if (current.get("ztNetwork"), current.get("ztNode")) != (links["ztNetwork"], links["ztNode"]):
+                changed = self._set_zerotier(device_id, links["ztNetwork"], links["ztNode"], "group") or changed
+        if links.get("starlink") and links["starlink"] != self._addresses.get(device_id, {}).get("starlink"):
+            try:
+                value = cp.validate_address("starlink", links["starlink"])
+            except ValueError:
+                value = ""
+            if value:
+                self._addresses.setdefault(device_id, {})["starlink"] = value
+                self._addresses[device_id]["starlinkSource"] = "group"
+                self._store.save(self._addresses)
+                self._rebuild()
+                changed = True
+        return changed
+
+    def set_group_zerotier(self, device_id, network_id, node_id):
+        return self._set_zerotier(device_id, network_id, node_id, "group")
+
     @Slot(str, str)
     def clearAddress(self, device_id, kind):
         addresses = self._addresses.get(device_id, {})

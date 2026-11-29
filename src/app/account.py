@@ -1,0 +1,252 @@
+"""Accounts of this station.
+
+An account is local (this PC only) or bound to a group server (own server or joined; the server
+part comes in the next step). Several accounts can live on one station; one is active, and its
+cameras and settings are used (app_paths). The first account takes the data the station already
+had. Switching to another account restarts the program with that account's data.
+"""
+
+import json
+import os
+import re
+import time
+import uuid
+from pathlib import Path
+
+from PySide6.QtCore import Property, QObject, Signal, Slot
+
+import app_paths
+
+MAX_LEN = 40
+EMAIL_RE = re.compile(r'^[^@\s]{1,64}@[^@\s]{1,253}\.[^@\s.]{2,63}$')
+MODES = {'local': 'Локально', 'owner': 'Власний сервер', 'member': 'Сервер групи'}
+
+
+def _clean(value):
+    return ' '.join(str(value or '').split())[:MAX_LEN]
+
+
+def valid_email(value):
+    value = str(value or '').strip()
+    return value == '' or bool(EMAIL_RE.fullmatch(value))
+
+
+class AccountRuntime(QObject):
+    changed = Signal()
+    restartRequested = Signal()
+
+    def __init__(self, registry_path=None, devices=None, legacy_path=None, active=None, wizard=True, parent=None):
+        super().__init__(parent)
+        self._path = Path(registry_path or app_paths.REGISTRY)
+        self._devices = devices
+        self._wizard = wizard
+        self._dismissed = False
+        self._last_created = ''
+        self._registry = self._load(legacy_path)
+        self._active = active or app_paths.active_id(self._registry)
+        if devices is not None and getattr(devices, 'changed', None) is not None:
+            devices.changed.connect(self.changed)
+
+    # --- storage ---------------------------------------------------------------
+    def _load(self, legacy_path):
+        registry = app_paths.read_registry(self._path)
+        accounts = [a for a in registry.get('accounts') or [] if isinstance(a, dict) and a.get('id')]
+        registry['accounts'] = accounts
+        if not accounts and legacy_path is not None:
+            # The single-account file of 2.0.24 development builds: keep its names.
+            try:
+                old = json.loads(Path(legacy_path).read_text(encoding='utf-8'))
+                registry.setdefault('stationName', _clean(old.get('stationName')))
+                registry['_legacyCallsign'] = _clean(old.get('callsign'))
+            except (OSError, ValueError, AttributeError):
+                pass
+        return registry
+
+    def _save(self):
+        try:
+            self._path.parent.mkdir(parents=True, exist_ok=True)
+            data = {k: v for k, v in self._registry.items() if not k.startswith('_')}
+            tmp = self._path.with_name(self._path.name + '.tmp')
+            tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding='utf-8')
+            os.replace(tmp, self._path)
+            return True
+        except OSError:
+            return False
+
+    def _account(self, account_id=None):
+        account_id = account_id or self._active
+        return next((a for a in self._registry['accounts'] if a['id'] == account_id), None)
+
+    # --- what QML sees -----------------------------------------------------------
+    @Property(bool, notify=changed)
+    def needsSetup(self):
+        return self._wizard and not self._dismissed and not self._registry['accounts']
+
+    @Property('QVariantList', notify=changed)
+    def accounts(self):
+        return [
+            {
+                'id': a['id'],
+                'callsign': a.get('callsign', ''),
+                'email': a.get('email', ''),
+                'mode': a.get('mode', 'local'),
+                'modeLabel': MODES.get(a.get('mode', 'local'), ''),
+                'active': a['id'] == self._active,
+            }
+            for a in self._registry['accounts']
+        ]
+
+    @Property(str, notify=changed)
+    def activeId(self):
+        return self._active
+
+    @Property(str, notify=changed)
+    def callsign(self):
+        a = self._account()
+        return a.get('callsign', '') if a else self._registry.get('_legacyCallsign', '')
+
+    @Property(str, notify=changed)
+    def email(self):
+        a = self._account()
+        return a.get('email', '') if a else ''
+
+    @Property(str, notify=changed)
+    def mode(self):
+        a = self._account()
+        return a.get('mode', 'local') if a else 'local'
+
+    @Property(str, notify=changed)
+    def modeLabel(self):
+        return MODES.get(self.mode, '')
+
+    @Property(str, notify=changed)
+    def stationName(self):
+        return self._registry.get('stationName', '')
+
+    @Property(str, notify=changed)
+    def displayName(self):
+        return self.callsign or 'Пілот'
+
+    @Property(int, notify=changed)
+    def deviceCount(self):
+        items = getattr(self._devices, 'items', None) or []
+        return sum(1 for x in items if not x.get('archived'))
+
+    @Property(bool, constant=True)
+    def serverAvailable(self):
+        return True
+
+    # --- actions -------------------------------------------------------------------
+    @Slot(str, result=bool)
+    def validEmail(self, value):
+        return valid_email(value)
+
+    @Slot(str, str, str, result=str)
+    def createLocal(self, callsign, email, station_name):
+        return self.createAccount('local', callsign, email, station_name, '')
+
+    @Property(str, notify=changed)
+    def lastCreatedId(self):
+        return self._last_created
+
+    def entry(self, account_id):
+        a = self._account(account_id)
+        return dict(a) if a else {}
+
+    def update_server_for(self, account_id, mode=None, **values):
+        a = self._account(account_id)
+        if a is None:
+            return False
+        a.setdefault('server', {}).update(values)
+        if mode in MODES:
+            a['mode'] = mode
+        ok = self._save()
+        self.changed.emit()
+        return ok
+
+    @Slot(str, str, str, str, str, result=str)
+    def createAccount(self, mode, callsign, email, station_name, extra):
+        """Create an account; returns '' or a plain reason. The first one keeps this station's data.
+
+        mode: 'local'; 'owner' (extra: the group's name); 'member' (extra: the invitation code).
+        """
+        import invite_code
+
+        callsign, email = _clean(callsign), str(email or '').strip()
+        if mode not in MODES:
+            return 'Невідомий вид акаунта.'
+        if not callsign:
+            return 'Вкажіть позивний.'
+        if not valid_email(email):
+            return 'Пошта виглядає неправильно.'
+        if mode != 'local' and not email:
+            return 'Для сервера групи потрібна пошта — для відновлення пароля.'
+        server = {}
+        if mode == 'owner':
+            server = {'name': _clean(extra) or 'Моя група'}
+        elif mode == 'member':
+            try:
+                invite_code.parse(extra)
+            except ValueError:
+                return 'Код запрошення неправильний. Перевірте його.'
+            server = {'code': str(extra).strip().upper(), 'status': 'pending'}
+        first = not self._registry['accounts']
+        account_id = app_paths.MAIN if first else uuid.uuid4().hex[:12]
+        entry = {'id': account_id, 'callsign': callsign, 'email': email, 'mode': mode, 'created': int(time.time())}
+        if server:
+            entry['server'] = server
+        self._registry['accounts'].append(entry)
+        if _clean(station_name):
+            self._registry['stationName'] = _clean(station_name)
+        self._registry['active'] = account_id
+        if not self._save():
+            self._registry['accounts'].pop()
+            return 'Не вдалося зберегти акаунт.'
+        self._last_created = account_id
+        if first:
+            self._active = account_id
+        else:
+            # Stay on the current account until the new one is set up; switchTo() restarts.
+            self._registry['active'] = self._active
+            self._save()
+        self.changed.emit()
+        return ''
+
+    def server_info(self):
+        a = self._account()
+        return dict(a.get('server') or {}) if a else {}
+
+    def update_server(self, **values):
+        a = self._account()
+        if a is None:
+            return False
+        a.setdefault('server', {}).update(values)
+        ok = self._save()
+        self.changed.emit()
+        return ok
+
+    @Slot(str, str, str, result=bool)
+    def save(self, callsign, email, station_name):
+        a = self._account()
+        if a is None or not _clean(callsign) or not valid_email(email):
+            return False
+        a['callsign'], a['email'] = _clean(callsign), str(email or '').strip()
+        self._registry['stationName'] = _clean(station_name)
+        ok = self._save()
+        self.changed.emit()
+        return ok
+
+    @Slot(str, result=bool)
+    def switchTo(self, account_id):
+        if account_id == self._active or self._account(account_id) is None:
+            return False
+        self._registry['active'] = account_id
+        if not self._save():
+            return False
+        self.restartRequested.emit()
+        return True
+
+    @Slot()
+    def dismissSetup(self):
+        self._dismissed = True
+        self.changed.emit()

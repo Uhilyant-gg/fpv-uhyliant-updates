@@ -14,6 +14,8 @@ removed when there are more than ``KEEP_FLIGHTS``.
 
 from __future__ import annotations
 
+import app_paths
+
 import json
 import re
 import shutil
@@ -21,7 +23,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import Property, QObject, QSettings, QStandardPaths, QTimer, QUrl, Signal, Slot
+from PySide6.QtCore import Property, QObject, QStandardPaths, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices
 
 from local_path import local_path
@@ -279,7 +281,7 @@ class BlackBoxRuntime(QObject):
         super().__init__()
         self._sample = sample  # () -> dict of what the station sees now
         self._header = header  # () -> dict about the camera and the link
-        self._settings = settings or QSettings("FPV-Uhyliant", "FPV-Uhyliant")
+        self._settings = settings or app_paths.settings()
         self._default_folder = default_folder or system_default_folder()
         self._clock = clock
         self._now = now

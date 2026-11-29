@@ -8,6 +8,8 @@ The recordings folder is a station setting, not part of a vehicle preset.
 
 from __future__ import annotations
 
+import app_paths
+
 import os
 import time
 from datetime import datetime
@@ -18,7 +20,6 @@ from PySide6.QtCore import (
     QCoreApplication,
     QEventLoop,
     QObject,
-    QSettings,
     QStandardPaths,
     QTimer,
     QUrl,
@@ -107,7 +108,7 @@ class DvrRuntime(QObject):
         open_url=QDesktopServices.openUrl,
     ):
         super().__init__()
-        self._settings = settings or QSettings("FPV-Uhyliant", "FPV-Uhyliant")
+        self._settings = settings or app_paths.settings()
         self._pipeline_factory = pipeline_factory
         self._clock = clock
         self._now = now

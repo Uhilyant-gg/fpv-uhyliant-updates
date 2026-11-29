@@ -277,3 +277,44 @@ values can be put on the OSD. Removed: "Політ" in the menu, the "Прист
 Order of work: cameras on the home screen with automatic flashing → new menu → station settings →
 flight screen setup mode → Starlink on the flight screen → flight log and records → "Що нового" and
 the account.
+
+## Accounts, group servers and the first-run wizard (owner decisions, 2026-11-29)
+
+- Every group of pilots has its own server; servers know nothing about each other. The server is
+  FPV Uhyliant itself in "group server" mode, first on the owner's station (option A); later it can
+  be moved to a mini PC or a rented server with "Перенести сервер", keeping accounts, cameras and
+  the ZeroTier network ID.
+- The server is the controller of the group's own ZeroTier network. A pilot joins with a short
+  invitation code (with a copy button) that carries the network and the server's fingerprint; the
+  station joins the network and sends a request; the owner approves or declines.
+- A new account: work locally (this PC only, can sign in to a server later and take its cameras
+  and settings along), create own server (this station becomes the group server, the creator is
+  the owner) or join a server (code, then the owner's approval). Several accounts on one station,
+  each bound to its server or local; one active at a time.
+- E-mail is kept for password recovery (on a station-hosted server the owner resets passwords).
+- Cameras: any pilot of the server adds them, every pilot of the server sees them with "додав:
+  <who>"; every pilot of the server may change or archive them. Drone presets and video presets
+  are shared by the server; OSD presets, window layouts, controller settings and map marks are
+  personal and follow the pilot. Flight video and black boxes stay on the PC that recorded them.
+- A camera in flight is locked for the others: "Летить: <who>", their Fly button is blocked.
+- The first-run wizard: welcome, account (local / own server / join), network (ZeroTier checked,
+  installed if missing, joined; skipped for a local account), sync. Cameras and controller are
+  not part of it. The data already on a station goes into its first account.
+- Order: 1) wizard, local accounts, several accounts on a station; 2) group server on the station,
+  ZeroTier network, invitation code, approval; 3) shared cameras with "додав", "Летить"; 4) sync of
+  personal settings, signing in on another PC; 5) roles, "Відключити станцію", "Перенести сервер",
+  e-mail; 6) server on a mini PC or a rented server if needed.
+
+### Steps 4 and 5 as built
+
+- Server accounts have a password (at least 8 characters). The server keeps only a PBKDF2 hash;
+  the station never stores it. Joining with the code, an e-mail the group already knows and the
+  right password lets the station in without the owner's approval (signing in on another PC).
+- Personal settings (OSD presets, window layouts, controller profiles and actions, map marks)
+  belong to the pilot; drone presets and video presets to the group. Files are sent whole, the
+  newer side wins; settings that came in take effect after a restart, which never happens in flight.
+- The owner resets a pilot's password to a temporary one (no mail is sent from a station), removes
+  a pilot (all their stations lose the network) or one station, and hands the server to another
+  station of the group: it creates new networks with the same pilots, cameras and settings, lets
+  every known station and camera in, and every station follows by itself.
+- Camera passwords are not shared: the station deliberately keeps them only for the session.

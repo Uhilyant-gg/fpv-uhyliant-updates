@@ -1,12 +1,13 @@
-import json, math, os
-from pathlib import Path
+import app_paths
+import json, math
 from PySide6.QtCore import QObject, Property, QSettings, Signal, Slot
 from flight_alerts import DEFAULT_THRESHOLDS, validate_threshold, validate_thresholds
 from home_dashboard import home_dashboard
 import station_settings
 from station_settings import validate_station_settings
 
-DATA = Path(os.environ.get('LOCALAPPDATA', Path.home())) / 'FPV-Uhyliant'
+from app_paths import ACCOUNT_DATA as DATA  # noqa: E402
+
 DATA.mkdir(parents=True, exist_ok=True)
 
 
@@ -93,7 +94,7 @@ class Station(QObject):
 
     def __init__(self, settings=None):
         super().__init__()
-        self._settings = settings or QSettings("FPV-Uhyliant", "FPV-Uhyliant")
+        self._settings = settings or app_paths.settings()
         self._menu = False
         self._video = False
         self._osd = 'station'

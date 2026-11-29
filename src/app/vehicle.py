@@ -1,10 +1,8 @@
 import json
-import os
 from datetime import datetime, timezone
-from pathlib import Path
 from PySide6.QtCore import QObject, Property, Signal, Slot
 
-DATA = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "FPV-Uhyliant"
+from app_paths import ACCOUNT_DATA as DATA  # noqa: E402
 
 
 class VehicleRuntime(QObject):

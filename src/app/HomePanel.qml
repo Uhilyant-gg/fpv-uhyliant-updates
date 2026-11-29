@@ -23,6 +23,9 @@ Item {
  signal openStationSettings()
  signal openVehicleSettings()
  signal openService()
+ signal openWhatsNew()
+ signal openFlightScreenSettings()
+ signal openAccount()
  signal connectDevice(string deviceId)
  signal openPreflightFor(string deviceId)
  signal openFirmwareFor(string deviceId)
@@ -47,11 +50,12 @@ Item {
  readonly property var onlineCameras: devicesModel.homeItems.filter(function(x) { return root.cameraOnline(x.id) })
  readonly property var offlineCameras: devicesModel.homeItems.filter(function(x) { return !root.cameraOnline(x.id) })
  readonly property var menuItems: [
-  {label: "Політ", detail: "Передпольотна перевірка й політ", glyph: "▶", action: "flight", section: "main"},
-  {label: "Пристрої", detail: "Камери, польотники й пульти", glyph: "◉", action: "devices", section: "main"},
-  {label: "Журнал польотів", detail: "Усі польоти за днями", glyph: "▤", action: "flights", section: "main"},
-  {label: "Налаштування", detail: "Пресети, OSD, пульт, запис, резервна копія, вигляд", glyph: "⚙", action: "settings", section: "main"},
-  {label: "Сервіс", detail: "Діагностика, події, прошивка камери", glyph: "⌕", action: "service", section: "main"}
+  {label: "Що нового", detail: updater.updateState === "available" ? "Вийшла версія " + updater.availableVersion : "Історія змін по версіях", glyph: "✦", action: "whatsnew", section: "main", badge: updater.updateState === "available"},
+  {label: "Журнал та записи польотів", detail: "Польоти, мережа й відео", glyph: "▤", action: "flights", section: "main"},
+  {label: "Налаштування польотного екрану", detail: "OSD, вікна, звук, карта", glyph: "▦", action: "flightscreen", section: "main"},
+  {label: "Налаштування станції", detail: "Дрони і пресети, пульт, ZeroTier", glyph: "⚙", action: "station", section: "main"},
+  {label: "Архів пристроїв", detail: devicesModel.archivedItems.length ? "Камер в архіві: " + devicesModel.archivedItems.length : "Порожній", glyph: "▣", action: "archive", section: "main"},
+  {label: "Акаунт", detail: account.callsign ? account.callsign + (account.stationName ? " · " + account.stationName : "") : "Позивний, назва станції, резервна копія", glyph: "◎", action: "account", section: "main"}
  ]
 
  // The camera the readiness block talks about: the active one, the one the pilot clicked, or the first.
@@ -173,20 +177,14 @@ Item {
 
  function activateMenuItem(action) {
   menuOpen = false
-  if (action === "devices") openDevices()
-  else if (action === "flight") { if (root.focusId !== "") openPreflightFor(root.focusId); else openDevices() }
-  else if (action === "preflight") openPreflight()
-  else if (action === "timeline") openTimeline()
-  else if (action === "firmware") openFirmware()
-  else if (action === "diagnostics") openDiagnostics()
-  else if (action === "backup") openBackup()
-  else if (action === "controller") openController()
-  else if (action === "presets") openPresets()
-  else if (action === "recording") openRecording()
+  if (action === "whatsnew") openWhatsNew()
   else if (action === "flights") openFlights()
-  else if (action === "settings") openStationSettings()
-  else if (action === "service") openService()
+  else if (action === "flightscreen") openFlightScreenSettings()
+  else if (action === "station") openStationSettings()
+  else if (action === "archive") archiveDialog.open()
+  else if (action === "account") openAccount()
  }
+
 
  Rectangle { anchors.fill: parent; color: theme.bg }
 
@@ -326,6 +324,42 @@ Item {
     Layout.fillWidth: true
     Layout.fillHeight: true
     spacing: 12
+    // The owner hands the group's server to this station.
+    Rectangle {
+     objectName: "homeTransferOffer"
+     visible: groupServer.transferOffered
+     Layout.fillWidth: true
+     implicitHeight: 52
+     radius: 10
+     color: theme.warnTint
+     border.color: theme.warn
+     RowLayout {
+      anchors.fill: parent; anchors.leftMargin: 14; anchors.rightMargin: 8
+      Text { text: "Власник передає сервер групи на цю станцію."; color: theme.text; font.pixelSize: 14; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
+      Button { text: "Прийняти сервер"; onClicked: groupServer.acceptTransfer() }
+     }
+    }
+    // A pilot asks to join the group of this station's server: the owner decides here.
+    Rectangle {
+     objectName: "homeJoinRequest"
+     visible: groupServer.requests.length > 0
+     Layout.fillWidth: true
+     implicitHeight: 52
+     radius: 10
+     color: theme.warnTint
+     border.color: theme.warn
+     readonly property var first: groupServer.requests.length > 0 ? groupServer.requests[0] : ({})
+     RowLayout {
+      anchors.fill: parent; anchors.leftMargin: 14; anchors.rightMargin: 8
+      spacing: 8
+      Text {
+       text: "Запит на приєднання до групи: " + (parent.parent.first.callsign || "") + (parent.parent.first.email ? " (" + parent.parent.first.email + ")" : "") + (groupServer.requests.length > 1 ? " · ще " + (groupServer.requests.length - 1) : "")
+       color: theme.text; font.pixelSize: 14; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true
+      }
+      Button { text: "Відхилити"; flat: true; onClicked: groupServer.decline(parent.parent.first.requestId) }
+      Button { objectName: "homeJoinApprove"; text: "Погодити"; onClicked: groupServer.approve(parent.parent.first.requestId) }
+     }
+    }
     RowLayout {
      Layout.fillWidth: true
      Layout.preferredHeight: theme.target
@@ -333,7 +367,6 @@ Item {
      Text { text: "МОЇ КАМЕРИ"; color: theme.text; font.bold: true; font.pixelSize: 15; font.letterSpacing: 1 }
      Text { visible: devicesModel.homeItems.length > 0; text: devicesModel.homeItems.length; color: theme.textDim; font.pixelSize: 15; font.bold: true }
      Item { Layout.fillWidth: true }
-     Button { objectName: "homeArchive"; visible: devicesModel.archivedItems.length > 0; flat: true; text: "Архів (" + devicesModel.archivedItems.length + ")"; font.pixelSize: 14; Layout.preferredHeight: theme.target; onClicked: archiveDialog.open() }
      Button {
       objectName: "homeAddCamera"
       text: "＋  Додати камеру"
@@ -404,6 +437,7 @@ Item {
        readonly property string cameraId: modelData.id
        readonly property string selectedKind: connectionsRuntime.selected[cameraId] || ""
        readonly property bool online: root.cameraOnline(cameraId)
+       readonly property string flyingBy: groupServer.flights[cameraId] || ""
        // Only connections that are set up (or chosen) are shown; the rest wait behind "＋".
        property bool showAllConnections: false
        function connectionShown(key) {
@@ -418,7 +452,7 @@ Item {
        width: cameraScroll.cellWidth
        height: cardBody.implicitHeight + 20 + 10
        opacity: online ? 1 : 0.7
-       // Compact card: dot, name, ⚙ and "Політ" in one line; the connections in the second.
+       // Compact card in one line: dot, name, connection icons, settings and fly.
        Rectangle {
         objectName: "cameraCard"
         anchors.fill: parent
@@ -441,7 +475,20 @@ Item {
            color: !cameraCell.online ? theme.unknown : theme.stateColor(cameraCell.modelData.health || "unknown")
            HoverHint { text: (cameraCell.modelData.healthLabel || "") + (cameraCell.modelData.lastObservedAt ? " · " + root.lastSeenText(cameraCell.modelData.lastObservedAt) : "") }
           }
-          Text { text: cameraCell.modelData.name; color: theme.text; font.bold: true; font.pixelSize: 15; elide: Text.ElideRight; Layout.fillWidth: true; Layout.minimumWidth: 64; Layout.leftMargin: 2 }
+          ColumnLayout {
+           spacing: 0
+           Layout.fillWidth: true; Layout.minimumWidth: 64; Layout.leftMargin: 2
+           Text { text: cameraCell.modelData.name; color: theme.text; font.bold: true; font.pixelSize: 15; elide: Text.ElideRight; Layout.fillWidth: true }
+           // Group cameras: who added it, and who flies it now (then it is locked for the others).
+           Text {
+            objectName: "cameraAddedBy"
+            visible: text !== ""
+            text: cameraCell.flyingBy ? "Летить: " + cameraCell.flyingBy : (cameraCell.modelData.addedBy ? "додав: " + cameraCell.modelData.addedBy : "")
+            color: cameraCell.flyingBy ? theme.warn : theme.textFaint
+            font.pixelSize: 11; font.bold: cameraCell.flyingBy !== ""
+            elide: Text.ElideRight; Layout.fillWidth: true
+           }
+          }
           // Connections as icons: green answers, framed is chosen, grey does not answer.
           Repeater {
            model: connectionsRuntime.types
@@ -507,12 +554,12 @@ Item {
            text: "▶  Політ"
            implicitWidth: 42
            implicitHeight: 32
-           enabled: root.canEnterFpv(cameraCell.cameraId) && root.connectionReady(cameraCell.cameraId)
+           enabled: cameraCell.flyingBy === "" && root.canEnterFpv(cameraCell.cameraId) && root.connectionReady(cameraCell.cameraId)
            Accessible.name: "Політ"
            // The flight screen opens with the preflight check on top: the link test needs live video.
            onClicked: root.connectDevice(cameraCell.cameraId)
            contentItem: Item { SidebarIcon { anchors.centerIn: parent; width: 18; height: 18; kind: "play"; color: parent.parent.enabled ? theme.onAccent : theme.textFaint } }
-           HoverHint { text: "Політ. " + root.flyHint(cameraCell.cameraId) }
+           HoverHint { text: cameraCell.flyingBy ? "На цій камері зараз летить " + cameraCell.flyingBy + "." : "Політ. " + root.flyHint(cameraCell.cameraId) }
           }
          }
         }
@@ -575,7 +622,7 @@ Item {
   anchors.right: parent.right
   anchors.topMargin: 84
   anchors.rightMargin: 20
-  width: Math.min(380, root.width - 40)
+  width: Math.min(400, root.width - 40)
   height: Math.min(drawerContent.implicitHeight + 28, root.height - 104)
   radius: 14
   color: theme.surface
@@ -613,11 +660,12 @@ Item {
         color: theme.surface2
         border.color: theme.line
         Text { anchors.centerIn: parent; text: modelData.glyph; color: theme.text; font.pixelSize: 17; font.bold: true }
+        Rectangle { visible: modelData.badge === true; anchors.right: parent.right; anchors.top: parent.top; anchors.margins: -3; width: 12; height: 12; radius: 6; color: theme.ok; border.color: theme.surface; border.width: 2 }
        }
        ColumnLayout {
         Layout.fillWidth: true
         spacing: 1
-        Text { text: modelData.label; color: theme.text; font.pixelSize: 16; font.bold: true }
+        Text { text: modelData.label; color: theme.text; font.pixelSize: 16; font.bold: true; Layout.fillWidth: true; elide: Text.ElideRight }
         Text { text: modelData.detail; color: theme.textDim; font.pixelSize: 12; Layout.fillWidth: true; elide: Text.ElideRight }
        }
        Text { text: "›"; color: theme.textDim; font.pixelSize: 22 }

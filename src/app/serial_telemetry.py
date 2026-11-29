@@ -1,6 +1,7 @@
 """Serial transports for read-only MSP polling and passive CRSF telemetry."""
 
-from PySide6.QtCore import QObject, Property, QSettings, QTimer, Signal, Slot
+import app_paths
+from PySide6.QtCore import QObject, Property, QTimer, Signal, Slot
 from PySide6.QtSerialPort import QSerialPort, QSerialPortInfo
 from msp_runtime import READ_ONLY_COMMANDS, build_request
 
@@ -13,7 +14,7 @@ class SerialTelemetryTransport(QObject):
         self.runtime = runtime
         self.protocol = protocol
         self.settings_prefix = settings_prefix
-        settings = QSettings("FPV-Uhyliant", "FPV-Uhyliant")
+        settings = app_paths.settings()
         self._port_name = str(settings.value(f"{settings_prefix}/port", ""))
         self._baud = int(settings.value(f"{settings_prefix}/baud", baud))
         self._enabled = str(settings.value(f"{settings_prefix}/enabled", "false")).lower() not in ("0", "false")
@@ -63,7 +64,7 @@ class SerialTelemetryTransport(QObject):
         self._port_name = port_name.strip()
         self._baud = max(1200, min(int(baud), 4000000))
         self._enabled = bool(enabled)
-        settings = QSettings("FPV-Uhyliant", "FPV-Uhyliant")
+        settings = app_paths.settings()
         settings.setValue(f"{self.settings_prefix}/port", self._port_name)
         settings.setValue(f"{self.settings_prefix}/baud", self._baud)
         settings.setValue(f"{self.settings_prefix}/enabled", self._enabled)

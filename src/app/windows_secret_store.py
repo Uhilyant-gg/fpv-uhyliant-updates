@@ -105,7 +105,7 @@ class WindowsCredentialSecretStore(SecretStore):
 
     def _target(self, key):
         if not isinstance(key, str) or not any(
-            key.startswith(prefix) and len(key) > len(prefix) for prefix in ('pairing/', 'backup/')
+            key.startswith(prefix) and len(key) > len(prefix) for prefix in ('pairing/', 'backup/', 'group/')
         ):
             raise SecretStoreUnavailable('invalid secret key')
         return self._prefix + key

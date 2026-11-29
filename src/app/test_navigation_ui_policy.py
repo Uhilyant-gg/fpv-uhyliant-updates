@@ -13,17 +13,23 @@ class NavigationUiPolicyTests(unittest.TestCase):
         self.hint = (here / 'HoverHint.qml').read_text(encoding='utf-8')
 
     def test_home_has_single_camera_management_entry(self):
-        self.assertEqual(self.home.count('action: "devices"'), 1)
-        self.assertIn('Камери', self.home)
+        self.assertIn('objectName: "homeAddCamera"', self.home)
+        self.assertNotIn('action: "devices"', self.home, 'cameras live on the home screen, not in the menu')
         self.assertNotIn('Швидке підключення', self.home)
         self.assertNotIn('Popup{id:quick', self.home)
-        self.assertIn('action: "devices"', self.home)
 
     def test_home_keeps_secondary_app_entry_points_compact(self):
-        for label in ('"Політ"', '"Пристрої"', '"Журнал польотів"', '"Налаштування"', '"Сервіс"'):
+        for label in (
+            '"Що нового"',
+            '"Журнал та записи польотів"',
+            '"Налаштування польотного екрану"',
+            '"Налаштування станції"',
+            '"Архів пристроїв"',
+            '"Акаунт"',
+        ):
             self.assertIn(label, self.home)
-        for label in ('прошивка камери', 'резервна копія', 'Діагностика'):
-            self.assertIn(label, self.home)
+        for removed in ('label: "Політ"', 'label: "Пристрої"', 'label: "Сервіс"', 'action: "service"'):
+            self.assertNotIn(removed, self.home)
         self.assertNotIn('Симуляція', self.home, 'simulation was removed by the owner')
         self.assertNotIn('simulation', self.main)
         self.assertIn('НАЗЕМНА СТАНЦІЯ', self.home)
@@ -35,8 +41,8 @@ class NavigationUiPolicyTests(unittest.TestCase):
         self.assertIn('visible: updater.updateState === "ready"', self.home)
         self.assertIn('onClicked: { updateAsk.close(); updater.download() }', self.home)
         self.assertNotIn('Button{text:"Оновлення"', self.home)
-        self.assertNotIn('Пристрої · Додати камеру', self.home)
-        self.assertNotIn('Відео передусім', self.home)
+        self.assertIn('Shortcut{sequence:"Ctrl+Shift+D";onActivated:w.openService("")}', self.main)
+        self.assertNotIn('{key:"timeline"', self.main, 'events were removed by the owner')
 
     def test_home_checks_for_updates_and_routes_contextual_action_to_guarded_ui(self):
         self.assertIn('Component.onCompleted: updater.check()', self.home)
@@ -47,10 +53,9 @@ class NavigationUiPolicyTests(unittest.TestCase):
 
     def test_home_exposes_encrypted_backup_and_restore(self):
         self.assertIn('signal openBackup()', self.home)
-        self.assertIn('резервна копія', self.home)
-        self.assertIn('onOpenBackup:w.openStationSettings("backup")', self.main)
+        self.assertIn('if(key==="backup"){openAccount("backup");return}', self.main)
         self.assertIn('{key:"backup",label:"Резервна копія"', self.main)
-        self.assertIn('Component{id:backupPage;BackupPanel{}}', self.main)
+        self.assertIn('Component{id:accountBackupPage;BackupPanel{', self.main)
 
     def test_saved_camera_rows_are_direct_fpv_entry(self):
         self.assertIn('devicesModel.homeItems.filter', self.home)
@@ -111,8 +116,8 @@ class NavigationUiPolicyTests(unittest.TestCase):
         self.assertIn('objectName: "mainMenuToggle"', self.home)
         self.assertIn('objectName: "mainMenuDrawer"', self.home)
         self.assertIn('color: theme.surface', self.home)
-        self.assertEqual(len(re.findall(r'action: "(flight|devices|flights|settings|service)"', self.home)), 5)
-        self.assertEqual(len(re.findall(r'action: "[a-z]+", section', self.home)), 5, 'the menu has exactly five items')
+        actions = re.findall(r'action: "([a-z]+)", section', self.home)
+        self.assertEqual(actions, ['whatsnew', 'flights', 'flightscreen', 'station', 'archive', 'account'])
 
     def test_home_screen_has_compact_window_buttons(self):
         header = self.home.split('НАЗЕМНА СТАНЦІЯ', 1)[1].split('МОЇ КАМЕРИ', 1)[0]
@@ -136,24 +141,24 @@ class NavigationUiPolicyTests(unittest.TestCase):
         self.assertIn('"Не в мережі ("', self.home)
         self.assertIn('model: root.onlineCameras', self.home)
         self.assertIn('model: root.showOffline ? root.offlineCameras : []', self.home)
-        self.assertIn('if(connected)preflightPopup.open()', self.main)
+        self.assertIn(
+            'if(groupServer.flights[deviceId])return;w.connectDevice(deviceId);if(connected)preflightPopup.open()',
+            self.main,
+        )
 
-    def test_settings_is_one_section_with_vehicle_presets_and_appearance(self):
+    def test_station_settings_hold_drones_controller_and_network(self):
         self.assertIn('function openVehicleSettings(key){openStationSettings(key||"presets")}', self.main)
         self.assertNotIn('vehicleSettingsPopup', self.main)
-        for tab in (
-            '{key:"presets"',
-            '{key:"osd"',
-            '{key:"controller"',
-            '{key:"recording"',
-            '{key:"appearance"',
-            '{key:"backup"',
-            '{key:"zerotier"',
-        ):
-            self.assertIn(tab, self.main)
+        settings = self.main.split('title:"Налаштування станції"', 1)[1].split('onCloseRequested', 1)[0]
+        for tab in ('{key:"presets"', '{key:"controller"', '{key:"zerotier"'):
+            self.assertIn(tab, settings)
+        for moved in ('{key:"osd"', '{key:"recording"', '{key:"appearance"', '{key:"backup"'):
+            self.assertNotIn(moved, settings)
+        self.assertIn('{key:"video",label:"Відео"', self.main, 'recording settings live in the flight log')
+        self.assertIn('if(key==="osd"){openOsdSettings();return}', self.main)
 
     def test_compact_home_keeps_delayed_help_on_primary_action(self):
-        self.assertIn('HoverHint { text: "Політ. " + root.flyHint(cameraCell.cameraId) }', self.home)
+        self.assertIn('"Політ. " + root.flyHint(cameraCell.cameraId)', self.home)
 
 
 if __name__ == '__main__':

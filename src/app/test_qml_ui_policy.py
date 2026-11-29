@@ -14,6 +14,7 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
         self.assertEqual(
             set(self.qml),
             {
+                "AccountPanel.qml",
                 "AppearancePanel.qml",
                 "ArchiveDialog.qml",
                 "CheckRow.qml",
@@ -33,11 +34,13 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "FlightMap.qml",
                 "SidebarIcon.qml",
                 "FirmwareCenter.qml",
+                "FirstRunWizard.qml",
                 "HardwareE2EPanel.qml",
                 "HardwarePanel.qml",
                 "LinkGraph.qml",
                 "StarlinkPanel.qml",
                 "HomePanel.qml",
+                "InviteCodeRow.qml",
                 "HoverHint.qml",
                 "LayoutsPanel.qml",
                 "Main.qml",
@@ -55,6 +58,7 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "ZeroTierPanel.qml",
                 "UpdatePanel.qml",
                 "VideoPresetsPanel.qml",
+                "WhatsNewPanel.qml",
             },
         )
 
