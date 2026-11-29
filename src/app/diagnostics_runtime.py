@@ -117,6 +117,7 @@ class DiagnosticsRuntime(QObject):
         after = self.build().get('networkHealth', {})
         self._last_remediation = {
             'action': action,
+            'title': allowed.get('title', ''),
             'ok': bool(ok),
             'before': before.get('state'),
             'after': after.get('state'),

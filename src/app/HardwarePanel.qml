@@ -101,7 +101,7 @@ Item {
   contentHeight: hwColumn.implicitHeight
   clip: true
   boundsBehavior: Flickable.StopAtBounds
-  ScrollBar.vertical: ScrollBar { policy: hwScroll.contentHeight > hwScroll.height ? ScrollBar.AsNeeded : ScrollBar.AlwaysOff }
+  ScrollBar.vertical: ScrollBar { policy: hwScroll.contentHeight > hwScroll.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
  ColumnLayout {
   id: hwColumn
   width: hwScroll.width - 12
