@@ -45,7 +45,7 @@ class AccountRuntime(QObject):
         self._registry = self._load(legacy_path)
         self._active = active or app_paths.active_id(self._registry)
         if devices is not None and getattr(devices, 'changed', None) is not None:
-            devices.changed.connect(self.changed)
+            devices.changed.connect(self._devices_changed)
 
     # --- storage ---------------------------------------------------------------
     def _load(self, legacy_path):
@@ -77,6 +77,14 @@ class AccountRuntime(QObject):
         account_id = account_id or self._active
         return next((a for a in self._registry['accounts'] if a['id'] == account_id), None)
 
+    def _devices_changed(self):
+        # Each server remembers how many cameras it had, so the list shows them for the others too.
+        a = self._account()
+        if a is not None and a.get('deviceCount') != self.deviceCount:
+            a['deviceCount'] = self.deviceCount
+            self._save()
+        self.changed.emit()
+
     # --- what QML sees -----------------------------------------------------------
     @Property(bool, notify=changed)
     def needsSetup(self):
@@ -95,6 +103,40 @@ class AccountRuntime(QObject):
             }
             for a in self._registry['accounts']
         ]
+
+    @Property('QVariantList', notify=changed)
+    def servers(self):
+        """The servers this station works with (one per account): name, owner and cameras."""
+        out = []
+        for a in self._registry['accounts']:
+            mode = a.get('mode', 'local')
+            server = a.get('server') or {}
+            active = a['id'] == self._active
+            if mode == 'local':
+                name, owner = 'Локально — лише ця станція', a.get('callsign', '')
+            elif mode == 'owner':
+                name, owner = server.get('name') or 'Моя група', a.get('callsign', '')
+            else:
+                name, owner = server.get('name') or 'Сервер групи', server.get('owner', '')
+            status = server.get('status', '') if mode == 'member' else ''
+            out.append(
+                {
+                    'id': a['id'],
+                    'name': name,
+                    'owner': owner,
+                    'mine': mode != 'member',
+                    'mode': mode,
+                    'modeLabel': MODES.get(mode, ''),
+                    'status': status,
+                    'statusLabel': {'pending': 'чекає схвалення власника', 'declined': 'запит відхилено'}.get(
+                        status, ''
+                    ),
+                    'callsign': a.get('callsign', ''),
+                    'deviceCount': self.deviceCount if active else int(a.get('deviceCount') or 0),
+                    'active': active,
+                }
+            )
+        return out
 
     @Property(str, notify=changed)
     def activeId(self):

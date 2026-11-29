@@ -18,3 +18,8 @@ Test-channel build: updates finish even when the program is slow to close.
   never changed, shown in the camera's settings). The name is optional; a camera without a name
   shows its ID on the home screen. Names the station used to make up ("OpenIPC 192.168.1.10") are
   turned into no name, and finding a camera again never replaces the pilot's name.
+- "Сервери" on the top panel: a drop-down list of the servers this station works with (one per
+  account, the local one included) with the owner and the number of cameras, a settings button on
+  each (the current one opens its settings, another one asks to move to it first: moving restarts
+  the station with that server's cameras) and "Додати сервер" under the list. The owner's call sign
+  now comes with the join answer of the group server.

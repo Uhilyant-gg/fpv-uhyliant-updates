@@ -165,6 +165,7 @@ def test_a_station_joins_through_the_lobby_and_waits_for_approval(tmp_path):
     )
     server.shutdown()
     assert result['status'] == 'approved' and result['mainNetwork'] == state.data['mainNetwork']
+    assert result['serverOwner'] == 'Сокіл', 'the joined station learns who owns the server'
     assert local.joined == [state.data['lobbyNetwork'], state.data['mainNetwork']]
     assert local.left == [state.data['lobbyNetwork']]
     assert reports == ['joining', 'waiting', 'approved']
@@ -208,6 +209,7 @@ def test_a_pilot_signs_in_on_another_pc_with_the_password(tmp_path):
         '2222222222', {'secret': secret, 'email': 's@x.com', 'password': 'sokil-pass', 'stationName': 'Ноутбук'}
     )
     assert code == 200 and body['status'] == 'approved', 'no approval needed for a pilot of the group'
+    assert body['serverOwner'] == 'Сокіл'
     assert ctl.networks[state.data['mainNetwork']]['members']['2222222222']['authorized']
     assert [p['stations'] for p in state.pilots()] == [2]
     temporary = state.reset_password('s@x.com')

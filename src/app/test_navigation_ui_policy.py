@@ -133,6 +133,17 @@ class NavigationUiPolicyTests(unittest.TestCase):
         self.assertIn('не змінюється', settings)
         self.assertNotIn('Вкажіть назву камери', settings, 'the name is optional')
 
+    def test_servers_button_lists_servers_with_settings_and_add(self):
+        header = self.home.split('НАЗЕМНА СТАНЦІЯ', 1)[1].split('МОЇ КАМЕРИ', 1)[0]
+        self.assertIn('objectName: "homeServers"', header, 'on the top panel')
+        servers = header.split('objectName: "homeServers"', 1)[1]
+        for name in ('serversPopup', 'serverRow', 'serverSettings', 'serverAdd'):
+            self.assertIn(name, servers)
+        self.assertIn('model: account.servers', servers)
+        self.assertLess(servers.index('serverRow'), servers.index('serverAdd'), 'add a server under the list')
+        self.assertIn('onAddServer:firstRunWizard.begin(true)', self.main)
+        self.assertIn('account.switchTo(serverSwitch.target.id)', self.home, 'switching asks first')
+
     def test_home_screen_has_compact_window_buttons(self):
         header = self.home.split('НАЗЕМНА СТАНЦІЯ', 1)[1].split('МОЇ КАМЕРИ', 1)[0]
         self.assertIn('objectName: "windowButtons"', header, 'on the home screen itself, not in the menu')

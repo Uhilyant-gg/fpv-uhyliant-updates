@@ -26,6 +26,7 @@ Item {
  signal openWhatsNew()
  signal openFlightScreenSettings()
  signal openAccount()
+ signal addServer()
  signal connectDevice(string deviceId)
  signal openPreflightFor(string deviceId)
  signal openFirmwareFor(string deviceId)
@@ -174,6 +175,13 @@ Item {
   else root.runNextAction(primary.action)
  }
 
+ function cameraCountText(n) {
+  n = n || 0
+  var m10 = n % 10, m100 = n % 100
+  var word = m10 === 1 && m100 !== 11 ? "камера" : (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14) ? "камери" : "камер")
+  return n + " " + word
+ }
+
  function activateMenuItem(action) {
   menuOpen = false
   if (action === "whatsnew") openWhatsNew()
@@ -257,6 +265,102 @@ Item {
     Button { text: "Деталі"; flat: true; Layout.preferredHeight: theme.target; onClicked: root.openUpdate() }
    }
    Item { Layout.fillWidth: true }
+   // Servers: the group servers (and the local account) this station works with.
+   Button {
+    id: serversButton
+    objectName: "homeServers"
+    Layout.preferredHeight: theme.target
+    Layout.maximumWidth: 300
+    font.pixelSize: 15
+    readonly property var current: (account.servers || []).filter(function(x) { return x.active })[0] || null
+    onClicked: serversPopup.opened ? serversPopup.close() : serversPopup.open()
+    contentItem: RowLayout {
+     spacing: 8
+     SidebarIcon { Layout.preferredWidth: 18; Layout.preferredHeight: 18; kind: serversButton.current && serversButton.current.mode === "local" ? "local" : "cloud"; color: theme.text }
+     Text { text: "Сервери"; color: theme.text; font: serversButton.font }
+     Text {
+      visible: text !== ""
+      text: serversButton.current ? "· " + serversButton.current.name : ""
+      color: theme.textDim; font.pixelSize: 13; elide: Text.ElideRight; Layout.maximumWidth: 150
+     }
+     Text { text: serversPopup.opened ? "▴" : "▾"; color: theme.textDim; font.pixelSize: 12 }
+    }
+    HoverHint { text: "Сервери груп і локальна робота: перехід між ними, налаштування, новий сервер." }
+
+    Popup {
+     id: serversPopup
+     objectName: "serversPopup"
+     y: serversButton.height + 6
+     x: serversButton.width - width
+     width: 400
+     padding: 8
+     background: Rectangle { color: theme.surface; border.color: theme.lineStrong; radius: theme.radius }
+     contentItem: ColumnLayout {
+      spacing: 4
+      Repeater {
+       model: account.servers
+       delegate: Rectangle {
+        id: serverRow
+        required property var modelData
+        objectName: "serverRow"
+        Layout.fillWidth: true
+        implicitHeight: 56
+        radius: 8
+        color: modelData.active ? theme.surface2 : (rowMouse.containsMouse ? theme.hover : "transparent")
+        border.color: modelData.active ? theme.accent : "transparent"
+        MouseArea {
+         id: rowMouse
+         anchors.fill: parent
+         hoverEnabled: true
+         cursorShape: serverRow.modelData.active ? Qt.ArrowCursor : Qt.PointingHandCursor
+         onClicked: if (!serverRow.modelData.active) serverSwitch.ask(serverRow.modelData, false)
+        }
+        RowLayout {
+         anchors.fill: parent; anchors.leftMargin: 10; anchors.rightMargin: 4
+         spacing: 10
+         SidebarIcon { Layout.preferredWidth: 20; Layout.preferredHeight: 20; kind: serverRow.modelData.mode === "local" ? "local" : "cloud"; color: serverRow.modelData.active ? theme.accent : theme.textDim }
+         ColumnLayout {
+          Layout.fillWidth: true
+          spacing: 1
+          Text { text: serverRow.modelData.name; color: theme.text; font.bold: true; font.pixelSize: 14; elide: Text.ElideRight; Layout.fillWidth: true }
+          Text {
+           objectName: "serverDetails"
+           text: (serverRow.modelData.owner ? "власник: " + serverRow.modelData.owner + (serverRow.modelData.mine && serverRow.modelData.mode !== "local" ? " (ви)" : "") + " · " : "")
+                 + root.cameraCountText(serverRow.modelData.deviceCount)
+                 + (serverRow.modelData.statusLabel ? " · " + serverRow.modelData.statusLabel : "")
+           color: serverRow.modelData.status === "declined" ? theme.bad : theme.textDim
+           font.pixelSize: 12; elide: Text.ElideRight; Layout.fillWidth: true
+          }
+         }
+         Text { visible: serverRow.modelData.active; text: "✓"; color: theme.accent; font.pixelSize: 16; font.bold: true }
+         Button {
+          objectName: "serverSettings"
+          flat: true
+          Layout.preferredWidth: 36; Layout.preferredHeight: 36
+          Accessible.name: "Налаштування сервера"
+          onClicked: {
+           if (serverRow.modelData.active) { serversPopup.close(); root.openAccount() }
+           else serverSwitch.ask(serverRow.modelData, true)
+          }
+          contentItem: Item { SidebarIcon { anchors.centerIn: parent; width: 18; height: 18; kind: "gear"; color: theme.textDim } }
+          HoverHint { text: serverRow.modelData.active ? "Налаштування сервера й акаунта" : "Щоб налаштувати цей сервер, станція перейде на нього" }
+         }
+        }
+       }
+      }
+      Rectangle { Layout.fillWidth: true; Layout.topMargin: 2; height: 1; color: theme.line }
+      Button {
+       objectName: "serverAdd"
+       Layout.fillWidth: true
+       Layout.preferredHeight: theme.target
+       flat: true
+       onClicked: { serversPopup.close(); root.addServer() }
+       contentItem: Text { text: "＋  Додати сервер"; color: theme.accent; font.pixelSize: 14; font.bold: true; horizontalAlignment: Text.AlignLeft; verticalAlignment: Text.AlignVCenter; leftPadding: 8 }
+       HoverHint { text: "Створити власний сервер групи, приєднатися за кодом запрошення або додати локальний акаунт." }
+      }
+     }
+    }
+   }
    Button {
     objectName: "homeThemeToggle"
     Layout.preferredWidth: theme.target; Layout.preferredHeight: theme.target
@@ -717,6 +821,34 @@ Item {
      background: Rectangle { radius: theme.radius; color: parent.hovered ? theme.accentHover : theme.accent }
      contentItem: Text { text: parent.text; font: parent.font; color: theme.onAccent; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
     }
+   }
+  }
+ }
+ // Moving to another server restarts the station with that server's cameras and settings.
+ Popup {
+  id: serverSwitch
+  objectName: "serverSwitch"
+  property var target: ({})
+  property bool forSettings: false
+  function ask(server, settings) { target = server; forSettings = settings; serversPopup.close(); open() }
+  modal: true
+  anchors.centerIn: Overlay.overlay
+  width: Math.min(440, root.width - 40)
+  padding: 20
+  background: Rectangle { color: theme.surface; border.color: theme.lineStrong; radius: theme.radius }
+  contentItem: ColumnLayout {
+   spacing: 12
+   Text { text: "Перейти на «" + (serverSwitch.target.name || "") + "»?"; color: theme.text; font.bold: true; font.pixelSize: 17; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+   Text {
+    text: (serverSwitch.forSettings ? "Налаштування сервера відкриваються на ньому самому. " : "")
+          + "Станція перезапуститься з камерами й налаштуваннями цього сервера (акаунт «" + (serverSwitch.target.callsign || "") + "»)."
+    color: theme.textDim; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true
+   }
+   RowLayout {
+    Layout.alignment: Qt.AlignRight
+    spacing: 8
+    Button { text: "Скасувати"; flat: true; onClicked: serverSwitch.close() }
+    Button { objectName: "serverSwitchConfirm"; text: "Перейти"; onClicked: { serverSwitch.close(); account.switchTo(serverSwitch.target.id) } }
    }
   }
  }

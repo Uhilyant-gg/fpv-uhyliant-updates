@@ -120,4 +120,5 @@ class GroupJoin:
             'mainNetwork': main,
             'serverNode': lobby[:10],
             'serverName': str(body.get('serverName') or ''),
+            'serverOwner': str(body.get('serverOwner') or '')[:40],
         }

@@ -235,6 +235,7 @@ class GroupRuntime(QObject):
                 mainNetwork=result['mainNetwork'],
                 serverNode=result['serverNode'],
                 name=result.get('serverName', ''),
+                owner=result.get('serverOwner', ''),
             )
         elif result.get('status') == 'declined':
             self._account.update_server_for(account_id, status='declined')
@@ -500,6 +501,7 @@ class GroupRuntime(QObject):
             mainNetwork=network,
             serverNode=node,
             name=moved.get('serverName', ''),
+            owner=str(moved.get('serverOwner') or '')[:40],
         )
         if old and old != network and self._account.mode == 'member':
             self._message = 'Сервер групи переїхав на іншу станцію.'
