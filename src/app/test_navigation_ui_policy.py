@@ -153,7 +153,7 @@ class NavigationUiPolicyTests(unittest.TestCase):
             self.assertIn(tab, self.main)
 
     def test_compact_home_keeps_delayed_help_on_primary_action(self):
-        self.assertIn('HoverHint { text: root.flyHint(cameraCell.cameraId) }', self.home)
+        self.assertIn('HoverHint { text: "Політ. " + root.flyHint(cameraCell.cameraId) }', self.home)
 
 
 if __name__ == '__main__':

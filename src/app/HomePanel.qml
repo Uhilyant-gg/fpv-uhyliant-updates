@@ -358,7 +358,7 @@ Item {
      contentHeight: cameraColumn.implicitHeight
      boundsBehavior: Flickable.StopAtBounds
      ScrollBar.vertical: ScrollBar { policy: cameraScroll.contentHeight > cameraScroll.height ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded }
-     readonly property int columns: Math.max(1, Math.floor(width / 330))
+     readonly property int columns: Math.max(1, Math.floor(width / 340))
      readonly property int cellWidth: Math.floor(width / columns)
      ColumnLayout {
       id: cameraColumn
@@ -435,39 +435,14 @@ Item {
          spacing: 8
          RowLayout {
           Layout.fillWidth: true
-          spacing: 8
+          spacing: 4
           Rectangle {
            Layout.preferredWidth: 10; Layout.preferredHeight: 10; radius: 5
            color: !cameraCell.online ? theme.unknown : theme.stateColor(cameraCell.modelData.health || "unknown")
            HoverHint { text: (cameraCell.modelData.healthLabel || "") + (cameraCell.modelData.lastObservedAt ? " · " + root.lastSeenText(cameraCell.modelData.lastObservedAt) : "") }
           }
-          Text { text: cameraCell.modelData.name; color: theme.text; font.bold: true; font.pixelSize: 16; elide: Text.ElideRight; Layout.fillWidth: true }
-          Button {
-           objectName: "cameraSettings"
-           text: "⚙"
-           flat: true
-           font.pixelSize: 16
-           Layout.preferredWidth: 36
-           Layout.preferredHeight: 36
-           onClicked: cameraSettings.show(cameraCell.modelData, "")
-           HoverHint { text: "Налаштування камери." }
-          }
-          PrimaryButton {
-           objectName: "cameraFly"
-           big: false
-           text: "▶  Політ"
-           implicitWidth: 112
-           implicitHeight: 36
-           font.pixelSize: 14
-           enabled: root.canEnterFpv(cameraCell.cameraId) && root.connectionReady(cameraCell.cameraId)
-           // The flight screen opens with the preflight check on top: the link test needs live video.
-           onClicked: root.connectDevice(cameraCell.cameraId)
-           HoverHint { text: root.flyHint(cameraCell.cameraId) }
-          }
-         }
-         Flow {
-          Layout.fillWidth: true
-          spacing: 6
+          Text { text: cameraCell.modelData.name; color: theme.text; font.bold: true; font.pixelSize: 15; elide: Text.ElideRight; Layout.fillWidth: true; Layout.minimumWidth: 64; Layout.leftMargin: 2 }
+          // Connections as icons: green answers, framed is chosen, grey does not answer.
           Repeater {
            model: connectionsRuntime.types
            delegate: Button {
@@ -475,10 +450,12 @@ Item {
             required property var modelData
             readonly property var status: (connectionsRuntime.statuses[cameraCell.cameraId] || {})[modelData.key] || ({})
             readonly property bool chosen: cameraCell.selectedKind === modelData.key
+            readonly property bool answers: status.state === "available"
             objectName: "connection-" + modelData.key
             visible: cameraCell.connectionShown(modelData.key)
-            height: 32
+            Layout.preferredWidth: 30; Layout.preferredHeight: 32
             enabled: status.state !== "unsupported"
+            Accessible.name: modelData.label
             onClicked: {
              if (modelData.key === "static" && status.state === "unconfigured") {
               // The station finds the pilot's white address and opens the port itself.
@@ -487,33 +464,55 @@ Item {
              } else if (modelData.needsAddress && status.state === "unconfigured") cameraSettings.show(cameraCell.modelData, modelData.key)
              else connectionsRuntime.select(cameraCell.cameraId, modelData.key)
             }
-            HoverHint { text: chip.modelData.label + (chip.status.label ? ": " + chip.status.label : "") + (chip.chosen ? " — вибрано для польоту." : " — натисніть, щоб летіти через це з’єднання.") }
-            // Chosen: accent frame. A connection that answers: green, so it is seen at once.
+            ToolTip.visible: hovered; ToolTip.delay: 400
+            ToolTip.text: modelData.label + (status.label ? ": " + status.label : "") + (chosen ? " — вибрано для польоту" : (answers ? " — натисніть, щоб летіти через це з’єднання" : ""))
             background: Rectangle {
-             radius: 7
-             color: chip.chosen || chip.status.state === "available" ? theme.stateTint(chip.status.state === "available" ? "ready" : chip.status.state) : (chip.hovered ? theme.hover : theme.surface2)
-             border.color: chip.chosen ? theme.accent : (chip.status.state === "available" ? theme.ok : theme.line)
+             radius: 8
+             color: chip.answers ? theme.okTint : (chip.hovered ? theme.hover : "transparent")
+             border.color: chip.chosen ? theme.accent : (chip.answers ? theme.ok : theme.line)
              border.width: chip.chosen ? 2 : 1
             }
-            contentItem: Text {
-             readonly property string mark: chip.status.state === "available" ? "✓ " : (chip.status.state === "unavailable" ? "✕ " : (chip.status.state === "checking" ? "… " : ""))
-             text: mark + chip.modelData.label + (chip.status.state === "available" && chip.status.label ? " · " + chip.status.label : "")
-             color: chip.status.state === "unavailable" ? theme.textDim : (chip.enabled ? theme.text : theme.textFaint)
-             font.pixelSize: 12; font.bold: chip.chosen
-             verticalAlignment: Text.AlignVCenter
+            contentItem: Item {
+             SidebarIcon {
+              anchors.centerIn: parent; width: 18; height: 18
+              kind: chip.modelData.key
+              color: chip.answers ? theme.ok : (chip.status.state === "unavailable" ? theme.bad : (chip.status.state === "checking" ? theme.warn : theme.textFaint))
+             }
             }
            }
           }
           Button {
            objectName: "connectionMore"
            visible: cameraCell.hiddenConnections > 0 || cameraCell.showAllConnections
-           height: 32
-           width: 32
+           Layout.preferredWidth: 22; Layout.preferredHeight: 32
            flat: true
-           text: cameraCell.showAllConnections ? "−" : "＋"
+           text: cameraCell.showAllConnections ? "‹" : "＋"
            font.pixelSize: 14
            onClicked: cameraCell.showAllConnections = !cameraCell.showAllConnections
-           HoverHint { text: cameraCell.showAllConnections ? "Сховати ненастроєні з’єднання." : "Інші способи зв’язку: показати, щоб налаштувати або вибрати." }
+           ToolTip.visible: hovered; ToolTip.delay: 400
+           ToolTip.text: cameraCell.showAllConnections ? "Сховати ненастроєні з’єднання" : "Інші способи зв’язку"
+          }
+          Button {
+           objectName: "cameraSettings"
+           flat: true
+           Layout.preferredWidth: 30; Layout.preferredHeight: 32
+           onClicked: cameraSettings.show(cameraCell.modelData, "")
+           Accessible.name: "Налаштування камери"
+           ToolTip.visible: hovered; ToolTip.delay: 400; ToolTip.text: "Налаштування камери"
+           contentItem: Item { SidebarIcon { anchors.centerIn: parent; width: 20; height: 20; kind: "gear"; color: theme.textDim } }
+          }
+          PrimaryButton {
+           objectName: "cameraFly"
+           big: false
+           text: "▶  Політ"
+           implicitWidth: 42
+           implicitHeight: 32
+           enabled: root.canEnterFpv(cameraCell.cameraId) && root.connectionReady(cameraCell.cameraId)
+           Accessible.name: "Політ"
+           // The flight screen opens with the preflight check on top: the link test needs live video.
+           onClicked: root.connectDevice(cameraCell.cameraId)
+           contentItem: Item { SidebarIcon { anchors.centerIn: parent; width: 18; height: 18; kind: "play"; color: parent.parent.enabled ? theme.onAccent : theme.textFaint } }
+           HoverHint { text: "Політ. " + root.flyHint(cameraCell.cameraId) }
           }
          }
         }
