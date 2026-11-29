@@ -238,6 +238,8 @@ Item {
     color: root.foreground
     font.pixelSize: 13 * root.scaleFactor
     font.bold: true
+    // Tabular digits: altitude, speed and battery do not jump sideways as they change.
+    font.features: { "tnum": 1 }
     elide: Text.ElideRight
     width: Math.min(implicitWidth, Math.max(0, tile.width - 18))
    }

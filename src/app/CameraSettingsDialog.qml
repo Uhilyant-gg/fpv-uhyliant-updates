@@ -5,6 +5,7 @@ import QtQuick.Layouts
 // Settings of one camera from the home screen: name, addresses for every
 // connection type, firmware and moving to the archive.
 Popup {
+ Theme { id: theme }
  id: root
  objectName: "cameraSettingsDialog"
  signal openFirmware(string deviceId)
@@ -22,14 +23,14 @@ Popup {
    }
   }
  }
- property color fg: "#f4f7fb"
- property color sub: "#b7c8da"
- property color red: "#ff6678"
+ property color fg: theme.text
+ property color sub: theme.textDim
+ property color red: theme.bad
  modal: true
  padding: 20
  width: Math.min(520, parent ? parent.width - 40 : 520)
  anchors.centerIn: parent
- background: Rectangle { color: "#0d1725"; border.color: "#2387ff"; radius: 12 }
+ background: Rectangle { color: theme.surface; border.color: theme.accent; radius: 12 }
 
  function show(device, focusKind) {
   deviceId = device.id
@@ -115,7 +116,7 @@ Popup {
    objectName: "cameraBindMessage"
    visible: text !== ""
    text: root.bindForThis ? (connectionsRuntime.bindStatus.message || "") : ""
-   color: root.binding ? root.sub : ({ready: "#3ddc97", manual: "#ffbf4a"})[connectionsRuntime.bindStatus.state] || root.red
+   color: root.binding ? root.sub : ({ready: theme.ok, manual: theme.warn})[connectionsRuntime.bindStatus.state] || root.red
    wrapMode: Text.WordWrap
    Layout.fillWidth: true
    font.pixelSize: 12
@@ -125,7 +126,7 @@ Popup {
    objectName: "cameraSetupMessage"
    visible: text !== ""
    text: parent.setup.message || ""
-   color: ({configured: "#3ddc97", already: "#3ddc97", working: root.sub})[parent.setup.state] || "#ffbf4a"
+   color: ({configured: theme.ok, already: theme.ok, working: root.sub})[parent.setup.state] || theme.warn
    wrapMode: Text.WordWrap
    Layout.fillWidth: true
    font.pixelSize: 12
@@ -165,7 +166,7 @@ Popup {
   Text { text: "Порожнє поле — цей тип підключення не використовується."; color: root.sub; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true }
   Text { objectName: "cameraSettingsError"; visible: text !== ""; text: root.error; color: root.red; wrapMode: Text.WordWrap; Layout.fillWidth: true }
 
-  Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; Layout.topMargin: 6; color: "#2f4860" }
+  Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; Layout.topMargin: 6; color: theme.line }
 
   RowLayout {
    Layout.fillWidth: true

@@ -189,6 +189,9 @@ def main():
     harness.mark('application-objects-begin')
     QQuickStyle.setStyle('Basic')
     e = QQmlApplicationEngine()
+    from ui_preferences import UiPreferences
+
+    ui_preferences = UiPreferences(DATA / 'ui-preferences.json')
     s = Station()
     d = Devices()
     harness.mark('restore', detail={'savedDevices': d.count})
@@ -522,6 +525,7 @@ def main():
         ('controllerActions', controller_actions),
         ('videoPresets', video_preset_runtime),
         ('connectionsRuntime', connections),
+        ('uiPreferences', ui_preferences),
     ]:
         ctx.setContextProperty(name, obj)
     ctx.setContextProperty('appWindowTitle', WINDOW_TITLE)

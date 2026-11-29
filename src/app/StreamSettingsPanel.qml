@@ -5,15 +5,16 @@ import QtQuick.Layouts
 // Settings of one stream: its quality (the camera's presets for that stream) and how it is
 // shown in its window. Showing settings change only this PC's picture, never the camera.
 Item {
+ Theme { id: theme }
  id: root
  signal closeRequested()
  signal openPresets(int channel, string name)
  property var stream: ({})
  readonly property var shown: stream.id ? extraWindows.display(stream.id) : ({})
  property int revision: 0  // re-read after a change
- property color fg: "#f4f7fb"
- property color sub: "#b7c8da"
- property color green: "#27d59a"
+ property color fg: theme.text
+ property color sub: theme.textDim
+ property color green: theme.ok
  implicitWidth: 340
  implicitHeight: column.implicitHeight + 24
 
@@ -24,7 +25,7 @@ Item {
   property bool on: false
   checkable: false
   implicitHeight: 34
-  background: Rectangle { radius: 7; color: parent.on ? "#1d3a2f" : (parent.hovered ? "#22364b" : "#132235"); border.color: parent.on ? root.green : "#2f4860" }
+  background: Rectangle { radius: 7; color: parent.on ? theme.okTint : (parent.hovered ? theme.hover : theme.surface2); border.color: parent.on ? root.green : theme.line }
   contentItem: Text { text: parent.text; color: root.fg; font.pixelSize: 13; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
  }
 

@@ -44,7 +44,7 @@ def single_shot(delay, callback):
                 if found is not None:
                     return found
             return None
-        for action in ('devices', 'vehicles', 'station', 'service'):
+        for action in ('flight', 'devices', 'flights', 'settings', 'service'):
             assert find_item(drawer, 'menu-' + action) is not None, action
         button = window.findChild(QObject, 'emptyOpenSimulation')
         assert button is not None, [(child.objectName(), child.metaObject().className()) for child in drawer.childItems()]
@@ -126,13 +126,12 @@ def single_shot(delay, callback):
             app.processEvents()
         from PySide6.QtCore import QMetaObject, Q_ARG
         hubs = {
-            'openStationSettings': ('stationSettingsPopup', ('controller', 'recording', 'zerotier', 'backup')),
-            'openVehicleSettings': ('vehicleSettingsPopup', ('presets', 'osd')),
+            'openStationSettings': ('stationSettingsPopup', ('controller', 'recording', 'appearance', 'zerotier', 'backup')),
+            'openVehicleSettings': ('stationSettingsPopup', ('presets', 'osd')),
             'openService': ('servicePopup', ('diagnostics', 'timeline', 'firmware')),
         }
         hub_loaders = {
             'stationSettingsPopup': 'stationSettingsContent',
-            'vehicleSettingsPopup': 'vehicleSettingsContent',
             'servicePopup': 'serviceContent',
         }
         for function, (popup_name, keys) in hubs.items():
@@ -150,6 +149,8 @@ def single_shot(delay, callback):
             hub_popup.close()
             app.processEvents()
             assert not window.findChild(QObject, hub_loaders[popup_name]).property('active'), 'closing a section releases its pages'
+            from PySide6.QtCore import QEvent
+            app.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)  # the released hub is really gone
         close = window.findChild(QObject, 'exitSimulation')
         assert close is not None
         close.clicked.emit()

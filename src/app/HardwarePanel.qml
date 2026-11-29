@@ -5,18 +5,19 @@ import QtQuick.Layouts
 // Everything the station is connected to, one line each, in plain words.
 // Values come from live data only; what is not known is said so, never guessed.
 Item {
+ Theme { id: theme }
  id: root
  signal closeRequested()
  signal openNetworkDetails()
  signal openStarlink()
  property var video: ({})
  property var telemetry: ({})
- property color fg: "#f4f7fb"
- property color sub: "#b7c8da"
- property color green: "#27d59a"
- property color amber: "#ffb84d"
- property color red: "#ff6678"
- property color grey: "#6f8299"
+ property color fg: theme.text
+ property color sub: theme.textDim
+ property color green: theme.ok
+ property color amber: theme.warn
+ property color red: theme.bad
+ property color grey: theme.textDim
 
  readonly property string deviceId: devicesModel.activeId
  readonly property string kind: connectionsRuntime.selected[deviceId] || ""

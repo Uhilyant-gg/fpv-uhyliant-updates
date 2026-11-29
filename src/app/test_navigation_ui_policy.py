@@ -20,7 +20,7 @@ class NavigationUiPolicyTests(unittest.TestCase):
         self.assertIn('action: "devices"', self.home)
 
     def test_home_keeps_secondary_app_entry_points_compact(self):
-        for label in ('Дрони і пресети', 'Налаштування станції', 'Обслуговування', 'Підготовка', 'Симуляція'):
+        for label in ('"Політ"', '"Пристрої"', '"Журнал польотів"', '"Налаштування"', '"Сервіс"', 'Симуляція'):
             self.assertIn(label, self.home)
         for label in ('прошивка камери', 'резервна копія', 'Діагностика'):
             self.assertIn(label, self.home)
@@ -103,9 +103,33 @@ class NavigationUiPolicyTests(unittest.TestCase):
     def test_main_menu_is_a_single_translucent_drawer(self):
         self.assertIn('objectName: "mainMenuToggle"', self.home)
         self.assertIn('objectName: "mainMenuDrawer"', self.home)
-        self.assertIn('color: "#f20a1420"', self.home)
-        self.assertEqual(len(re.findall(r'action: "(devices|vehicles|station|service)"', self.home)), 4)
+        self.assertIn('color: theme.surface', self.home)
+        self.assertEqual(len(re.findall(r'action: "(flight|devices|flights|settings|service)"', self.home)), 5)
+        self.assertEqual(len(re.findall(r'action: "[a-z]+", section', self.home)), 5, 'the menu has exactly five items')
         self.assertEqual(self.home.count('objectName: "homePreflight"'), 1)
+
+    def test_home_has_one_primary_action_and_readiness_block(self):
+        self.assertEqual(self.home.count('PrimaryButton {'), 1, 'one "what to do now" button per screen')
+        self.assertIn('objectName: "homeReadiness"', self.home)
+        self.assertIn('Чи все готово?', self.home)
+        for label in ('"Камера"', '"Відео"', '"Зв’язок"', '"Польотник"', '"GPS"', '"Пульт"'):
+            self.assertIn(label, self.home)
+        self.assertIn('Почати політ', self.home)
+        self.assertIn('Знайти камеру', self.home)
+
+    def test_settings_is_one_section_with_vehicle_presets_and_appearance(self):
+        self.assertIn('function openVehicleSettings(key){openStationSettings(key||"presets")}', self.main)
+        self.assertNotIn('vehicleSettingsPopup', self.main)
+        for tab in (
+            '{key:"presets"',
+            '{key:"osd"',
+            '{key:"controller"',
+            '{key:"recording"',
+            '{key:"appearance"',
+            '{key:"backup"',
+            '{key:"zerotier"',
+        ):
+            self.assertIn(tab, self.main)
 
     def test_compact_home_keeps_delayed_help_on_primary_action(self):
         self.assertIn('HoverHint { text: "Рекомендована дія для поточного стану." }', self.home)

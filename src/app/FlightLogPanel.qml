@@ -5,14 +5,15 @@ import QtQuick.Layouts
 // The flights journal: every flight of the black box, newest first, grouped by day.
 // On the left the list, on the right what happened in the chosen flight.
 Item {
+ Theme { id: theme }
  id: root
  signal closeRequested()
- property color fg: "#f4f7fb"
- property color sub: "#b7c8da"
- property color line: "#273d55"
- property color green: "#27d59a"
- property color red: "#ff6678"
- property color amber: "#ffb84d"
+ property color fg: theme.text
+ property color sub: theme.textDim
+ property color line: theme.line
+ property color green: theme.ok
+ property color red: theme.bad
+ property color amber: theme.warn
  property string selected: ""
  property var details: ({})
  property bool confirmDelete: false
@@ -33,16 +34,17 @@ Item {
 
   RowLayout {
    Layout.fillWidth: true
-   Text { text: "ЖУРНАЛ ПОЛЬОТІВ"; color: root.fg; font.pixelSize: 20; font.bold: true; Layout.fillWidth: true }
-   Button { objectName: "flightLogFolder"; text: "Папка"; onClicked: blackBox.openFolder() }
-   Button { objectName: "flightLogClose"; text: "Закрити"; onClicked: root.closeRequested() }
+   Text { text: "Журнал польотів"; color: root.fg; font.pixelSize: theme.title; font.bold: true; Layout.fillWidth: true }
+   Button { objectName: "flightLogFolder"; flat: true; Layout.preferredHeight: theme.target; text: "Папка"; onClicked: blackBox.openFolder() }
+   Button { objectName: "flightLogClose"; flat: true; Layout.preferredHeight: theme.target; text: "Закрити"; onClicked: root.closeRequested() }
   }
 
   Text {
    visible: blackBox.flights.length === 0
    text: "Польотів ще немає. Кожен політ записується сам, коли відкривається екран польоту."
-   color: root.sub; wrapMode: Text.WordWrap; Layout.fillWidth: true
+   color: root.sub; font.pixelSize: 15; wrapMode: Text.WordWrap; Layout.fillWidth: true
   }
+  Item { visible: blackBox.flights.length === 0; Layout.fillHeight: true }
 
   RowLayout {
    visible: blackBox.flights.length > 0
@@ -54,7 +56,7 @@ Item {
     Layout.preferredWidth: 330
     Layout.fillHeight: true
     radius: 10
-    color: "#0b1420"
+    color: theme.surface2
     border.color: root.line
     ListView {
      id: list
@@ -76,16 +78,16 @@ Item {
       required property var modelData
       objectName: "flightLogItem"
       width: list.width
-      height: 50
+      height: 56
       padding: 8
       background: Rectangle {
        radius: 8
-       color: root.selected === row.modelData.path ? "#1d3a2f" : (row.hovered ? "#1a2a3d" : "#0f1a28")
-       border.color: root.selected === row.modelData.path ? root.green : "#1e3045"
+       color: root.selected === row.modelData.path ? theme.okTint : (row.hovered ? theme.surface2 : theme.surface2)
+       border.color: root.selected === row.modelData.path ? root.green : theme.hover
       }
       contentItem: RowLayout {
        spacing: 10
-       Text { text: row.modelData.time; color: root.fg; font.pixelSize: 16; font.bold: true }
+       Text { text: row.modelData.time; color: root.fg; font.pixelSize: 16; font.bold: true; font.family: theme.mono }
        ColumnLayout {
         spacing: 0
         Layout.fillWidth: true
@@ -96,7 +98,7 @@ Item {
         radius: 6
         implicitWidth: badge.implicitWidth + 12
         implicitHeight: 20
-        color: !row.modelData.finished ? "#3a3220" : (row.modelData.outages > 0 ? "#3d1d26" : "#173528")
+        color: !row.modelData.finished ? theme.warnTint : (row.modelData.outages > 0 ? theme.badTint : theme.okTint)
         Text {
          id: badge
          anchors.centerIn: parent
@@ -115,7 +117,7 @@ Item {
     Layout.fillWidth: true
     Layout.fillHeight: true
     radius: 10
-    color: "#0b1420"
+    color: theme.surface2
     border.color: root.line
     ColumnLayout {
      anchors.fill: parent
@@ -138,7 +140,7 @@ Item {
        required property var modelData
        width: ListView.view.width
        spacing: 10
-       Text { text: modelData.time; color: root.sub; font.pixelSize: 12; font.family: "monospace" }
+       Text { text: modelData.time; color: root.sub; font.pixelSize: 12; font.family: theme.mono }
        Text { text: modelData.text; color: root.fg; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true }
       }
      }

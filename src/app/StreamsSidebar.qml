@@ -11,17 +11,18 @@ import QtQuick.Layouts
 // Dot in the corner: green — the picture plays, amber — waiting for it, none — paused.
 // The camera's streams come and go here by themselves.
 Rectangle {
+ Theme { id: theme }
  id: root
  signal openLayouts()
  signal openStreamSettings(var stream)
  signal openAudio()
- property color fg: "#f4f7fb"
- property color sub: "#b7c8da"
- property color green: "#27d59a"
- property color amber: "#ffb84d"
+ property color fg: theme.text
+ property color sub: theme.textDim
+ property color green: theme.ok
+ property color amber: theme.warn
  implicitWidth: 64
- color: "#0b1420"
- border.color: "#1a2a3c"
+ color: theme.surface2
+ border.color: theme.surface2
 
  // Green dot: the picture plays; amber: waiting for it; none: the stream is paused (no bitrate).
  function dotFor(stream, slot) {
@@ -53,8 +54,8 @@ Rectangle {
   opacity: enabled ? 1 : 0.4
   background: Rectangle {
    radius: 12
-   color: tile.on ? "#123627" : (tile.hovered ? "#192a3d" : "#0f1a28")
-   border.color: tile.on ? root.green : (tile.hovered ? "#3f5c79" : "#1e3045")
+   color: tile.on ? theme.okTint : (tile.hovered ? theme.surface2 : theme.surface2)
+   border.color: tile.on ? root.green : (tile.hovered ? theme.line : theme.hover)
    border.width: tile.on ? 1.5 : 1
   }
   contentItem: Item {
@@ -69,15 +70,15 @@ Rectangle {
     visible: tile.number > 0
     anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.margins: 3
     width: 15; height: 15; radius: 5
-    color: tile.on ? root.green : "#22364b"
-    Text { anchors.centerIn: parent; text: tile.number; color: tile.on ? "#06130d" : root.fg; font.pixelSize: 10; font.bold: true }
+    color: tile.on ? root.green : theme.hover
+    Text { anchors.centerIn: parent; text: tile.number; color: tile.on ? theme.surface : root.fg; font.pixelSize: 10; font.bold: true }
    }
    Rectangle { // state dot
     visible: tile.dot.a > 0
     anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 4
     width: 8; height: 8; radius: 4
     color: tile.dot
-    border.color: "#0b1420"; border.width: 1
+    border.color: theme.surface2; border.width: 1
    }
    Button { // settings, only under the mouse
     objectName: "sideSettings"
@@ -85,7 +86,7 @@ Rectangle {
     anchors.left: parent.left; anchors.top: parent.top; anchors.margins: 2
     width: 18; height: 18; padding: 0
     hoverEnabled: true
-    background: Rectangle { radius: 9; color: parent.hovered ? "#3f5c79" : "#e0192a3d"; border.color: "#3f5c79" }
+    background: Rectangle { radius: 9; color: parent.hovered ? theme.line : theme.pressed; border.color: theme.line }
     contentItem: Text { text: "⚙"; color: root.fg; font.pixelSize: 11; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
     onClicked: tile.settingsRequested()
    }
@@ -149,7 +150,7 @@ Rectangle {
   anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
   anchors.bottomMargin: 8
   spacing: 7
-  Rectangle { Layout.alignment: Qt.AlignHCenter; Layout.preferredWidth: 34; Layout.preferredHeight: 1; color: "#22364b" }
+  Rectangle { Layout.alignment: Qt.AlignHCenter; Layout.preferredWidth: 34; Layout.preferredHeight: 1; color: theme.hover }
   Tile {
    objectName: "sideSound"
    visible: cameraFeatures.audioSupported

@@ -6,18 +6,19 @@ import QtQuick.Layouts
 // own microphone (on/off, its sensitivity, quality). Changes on the camera restart its video
 // for about a second, so the station says so next to them.
 Item {
+ Theme { id: theme }
  id: root
  signal closeRequested()
- property color fg: "#f4f7fb"
- property color sub: "#b7c8da"
- property color green: "#27d59a"
+ property color fg: theme.text
+ property color sub: theme.textDim
+ property color green: theme.ok
  implicitWidth: 360
  implicitHeight: column.implicitHeight + 24
 
  component Choice: Button {
   property bool on: false
   implicitHeight: 34
-  background: Rectangle { radius: 7; color: parent.on ? "#1d3a2f" : (parent.hovered ? "#22364b" : "#132235"); border.color: parent.on ? root.green : "#2f4860" }
+  background: Rectangle { radius: 7; color: parent.on ? theme.okTint : (parent.hovered ? theme.hover : theme.surface2); border.color: parent.on ? root.green : theme.line }
   contentItem: Text { text: parent.text; color: root.fg; font.pixelSize: 12; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; wrapMode: Text.Wrap }
  }
 

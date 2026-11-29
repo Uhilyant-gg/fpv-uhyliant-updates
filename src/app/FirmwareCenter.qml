@@ -2,7 +2,8 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 Item {
- id:root;signal closeRequested();property color fg:"#f4f7fb";property color sub:"#8fa1b7";property color line:"#273d55";property color green:"#27d59a";property color red:"#ff6678";property color amber:"#ffb84d";property var hw:firmwareCenter.acquisitionIdentity(deviceBox.currentValue||"");property var selectedFirmware:firmwareAcquisition.status.selection||({});property var sessionResult:firmwareUpdateSession.result;property var hardwareReady:hardwareE2ERuntime.readiness;property bool advanced:false;property string automaticProfile:firmwareCenter.compatibleProfile(deviceBox.currentValue||"")
+ Theme { id: theme }
+ id:root;signal closeRequested();property color fg:theme.text;property color sub:theme.textDim;property color line:theme.line;property color green:theme.ok;property color red:theme.bad;property color amber:theme.warn;property var hw:firmwareCenter.acquisitionIdentity(deviceBox.currentValue||"");property var selectedFirmware:firmwareAcquisition.status.selection||({});property var sessionResult:firmwareUpdateSession.result;property var hardwareReady:hardwareE2ERuntime.readiness;property bool advanced:false;property string automaticProfile:firmwareCenter.compatibleProfile(deviceBox.currentValue||"")
  function clearSensitive(){passwordField.text="";cameraCredentials.clear()} function closePanel(){clearSensitive();firmwareUpdateSession.disableTransport();hardwareE2ERuntime.selectDevice("");root.closeRequested()}
  function bindDevice(){hardwareE2ERuntime.selectDevice(deviceBox.currentValue||"")}
  function selectDevice(deviceId){var items=devicesModel.items||[];for(var i=0;i<items.length;i++){if(items[i].id===deviceId){deviceBox.currentIndex=i;bindDevice();return true}}return false}
@@ -15,7 +16,7 @@ Item {
   ColumnLayout{width:root.width;spacing:12
    RowLayout{Layout.fillWidth:true;Text{text:"ЦЕНТР ПРОШИВКИ";color:fg;font.pixelSize:22;font.bold:true}Item{Layout.fillWidth:true}Button{text:"Закрити";enabled:!firmwareExecutor.busy;onClicked:root.closePanel()}}
    Text{text:"Безпечне автоматичне оновлення OpenIPC-камери";color:sub;Layout.fillWidth:true;wrapMode:Text.WordWrap}
-   Rectangle{Layout.fillWidth:true;implicitHeight:cameraCard.implicitHeight+24;radius:10;color:"#111d2c";border.color:hw.ready?green:line
+   Rectangle{Layout.fillWidth:true;implicitHeight:cameraCard.implicitHeight+24;radius:10;color:theme.surface2;border.color:hw.ready?green:line
     ColumnLayout{id:cameraCard;anchors.fill:parent;anchors.margins:12;spacing:7
      Text{text:"КАМЕРА";color:sub;font.bold:true}
      ComboBox{id:deviceBox;Layout.fillWidth:true;model:devicesModel.items;textRole:"name";valueRole:"id";enabled:!firmwareExecutor.busy;onCurrentValueChanged:root.bindDevice()}
@@ -26,7 +27,7 @@ Item {
      Button{text:"Знайти або вибрати камеру";visible:!deviceBox.currentValue||!hw.ready;enabled:!firmwareExecutor.busy;onClicked:root.closeRequested()}
     }
    }
-   Rectangle{Layout.fillWidth:true;implicitHeight:updateCard.implicitHeight+24;radius:10;color:"#111d2c";border.color:firmwareCenter.executionPlan.ready?green:line
+   Rectangle{Layout.fillWidth:true;implicitHeight:updateCard.implicitHeight+24;radius:10;color:theme.surface2;border.color:firmwareCenter.executionPlan.ready?green:line
     ColumnLayout{id:updateCard;anchors.fill:parent;anchors.margins:12;spacing:8
      Text{text:"ОНОВЛЕННЯ";color:sub;font.bold:true}
      Text{text:selectedFirmware.ready?("Доступна firmware: "+selectedFirmware.artifact.build):"Доступна firmware: ще не визначено";color:selectedFirmware.ready?fg:sub;font.pixelSize:17;font.bold:true}
@@ -36,7 +37,7 @@ Item {
      RowLayout{Layout.fillWidth:true;visible:firmwareExecutor.busy||firmwareExecutor.status.state==="reboot-pending"||firmwareExecutor.status.state==="rediscovering";Repeater{model:["Підготовка","Завантаження","Оновлення","Перезапуск","Перевірка"];delegate:Text{required property var modelData;text:modelData;color:modelData===phase()?green:sub;font.bold:modelData===phase()}}}
     }
    }
-   Rectangle{Layout.fillWidth:true;implicitHeight:authColumn.implicitHeight+24;radius:10;color:"#111d2c";border.color:hardwareReady.ready?green:line;visible:firmwareCenter.executionPlan.ready||hardwareReady.checks.credentialsPresent
+   Rectangle{Layout.fillWidth:true;implicitHeight:authColumn.implicitHeight+24;radius:10;color:theme.surface2;border.color:hardwareReady.ready?green:line;visible:firmwareCenter.executionPlan.ready||hardwareReady.checks.credentialsPresent
     ColumnLayout{id:authColumn;anchors.fill:parent;anchors.margins:12;spacing:8
      Text{text:"ПІДТВЕРДЖЕННЯ ДОСТУПУ";color:sub;font.bold:true}
      Text{text:"Дані потрібні лише для цього сеансу й не зберігаються.";color:sub;Layout.fillWidth:true;wrapMode:Text.WordWrap}
