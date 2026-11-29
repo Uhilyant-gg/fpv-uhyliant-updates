@@ -231,3 +231,11 @@ release pipeline on 2026-11-21, so Pages kept serving 2.0.10 and no station was 
 later. `publish-manifests.yml` copies the signed manifests to Pages whenever they change on main.
 The station also reads the same manifest straight from the repository and takes the newest
 correctly signed one, so a stale page can no longer hide a release.
+
+### How the operator sees an update (2.0.22, owner request)
+
+When a newer signed version exists, a bright green "Оновити до X" button appears next to the version
+on the home screen. It opens "Бажаєте оновити?" with the list of changes. After "Так" the dialog closes,
+the package downloads in the background and the progress shows next to the version. When the package
+is verified, the same place asks "Перезапустити станцію?"; "Так" installs and restarts, "Пізніше"
+hides the question. The station checks for a new version at start and every 30 minutes.

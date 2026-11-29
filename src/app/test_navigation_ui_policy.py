@@ -27,11 +27,13 @@ class NavigationUiPolicyTests(unittest.TestCase):
         self.assertNotIn('Симуляція', self.home, 'simulation was removed by the owner')
         self.assertNotIn('simulation', self.main)
         self.assertIn('НАЗЕМНА СТАНЦІЯ', self.home)
-        self.assertIn('Встановити ', self.home)
+        self.assertIn('Так, перезапустити', self.home)
         header = self.home.split('НАЗЕМНА СТАНЦІЯ', 1)[1].split('МОЇ КАМЕРИ', 1)[0]
         self.assertIn('objectName: "homeUpdate"', header, 'update button sits next to the build version')
         self.assertNotIn('key:"update"', self.main)
-        self.assertIn('visible: updater.updateState === "available" || updater.updateState === "ready"', self.home)
+        self.assertIn('visible: updater.updateState === "available"', self.home)
+        self.assertIn('visible: updater.updateState === "ready"', self.home)
+        self.assertIn('onClicked: { updateAsk.close(); updater.download() }', self.home)
         self.assertNotIn('Button{text:"Оновлення"', self.home)
         self.assertNotIn('Пристрої · Додати камеру', self.home)
         self.assertNotIn('Відео передусім', self.home)
@@ -39,6 +41,9 @@ class NavigationUiPolicyTests(unittest.TestCase):
     def test_home_checks_for_updates_and_routes_contextual_action_to_guarded_ui(self):
         self.assertIn('Component.onCompleted: updater.check()', self.home)
         self.assertIn('onClicked: root.openUpdate()', self.home)
+        self.assertIn('interval: 30 * 60 * 1000', self.home, 'new versions appear without restarting the station')
+        self.assertIn('onClicked: updater.install()', self.home, 'the restart question sits next to the version')
+        self.assertIn('updater.progress', self.home)
 
     def test_home_exposes_encrypted_backup_and_restore(self):
         self.assertIn('signal openBackup()', self.home)
