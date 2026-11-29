@@ -1,21 +1,21 @@
 {
   "product": "FPV-Uhyliant",
   "channel": "test",
-  "version": "2.0.18",
-  "build": 2018,
+  "version": "2.0.19",
+  "build": 2019,
   "mandatory": false,
   "minimumUpdaterVersion": "1.5.0",
   "package": {
-    "file": "FPV-Uhyliant-v2.0.18-test-UA-Windows.zip",
-    "url": "https://<scrubbed-url-domain>/Uhilyant-gg/fpv-uhyliant-updates/releases/download/v2.0.18/FPV-Uhyliant-v2.0.18-test-UA-Windows.zip",
-    "sha256": "31806ddebc23b227c0d581460d75ff5a1e4507f6c2e8d255a6cd199aecbdbe15"
+    "file": "FPV-Uhyliant-v2.0.19-test-UA-Windows.zip",
+    "url": "https://<scrubbed-url-domain>/Uhilyant-gg/fpv-uhyliant-updates/releases/download/v2.0.19/FPV-Uhyliant-v2.0.19-test-UA-Windows.zip",
+    "sha256": "f521edb377357f3612821dd45adaecb23cc5f973efc58138121244c6e1d48e97"
   },
   "releaseNotes": [
-    "Test build: flight screen side panel with auto streams, USB/UVC video and camera sound, link doctor, offline satellite map with MGRS and wind, flight controller through the camera, black box and flights journal, 20 s link test, calmer interface."
+    "Test build: the new interface. Dark and light themes, home screen 'Is everything ready?' with one main action, flight status in words, Starlink and hardware as side panels, preflight verdict; a flight controller that was never connected is not shown as a fault; Windows folder and OSD fixes; diagnostics in plain Ukrainian."
   ],
   "signature": {
     "algorithm": "Ed25519",
     "keyId": "fpv-uhyliant-production-v1",
-    "value": "4ZEGaN/P5xgxm+ca8jGjZOoaQJPRDPczGWIyMRfgLllrxRcqu8pzwiLqBFm4RIFOnO80/w7MyPiJEGKjHuN+AA=="
+    "value": "g9IGtWT0K5cxfmCeHVnb524XDISehXqPpmLZWdpY4Z7JKz5eBS52UW/G/7lmcVqUPjn7KDMyQU5RcID5wwXnAQ=="
   }
 }
