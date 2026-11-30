@@ -237,6 +237,12 @@ The toggle is remembered between launches and is off by default.
 - The result is an area (semi-major/semi-minor axes, orientation), not a point, with a confidence of
   `good`, `degraded` or `unavailable`. Missing height, missing motion or stale fields hide the area
   and show a short human reason; missing wind widens the area and marks it approximate.
+- Over every opened video stream except the map window, a small ring shows the same estimate: it
+  moves away from the centre of the picture in the direction the drone would drift relative to the
+  camera. The camera is assumed to look along the aircraft heading with a horizontal field of view
+  of 120 degrees; roll, pitch and the real lens are ignored. This is a coarse direction hint, not a
+  geometric projection of the ground, and the ring is clamped to the frame. Unknown heading keeps it
+  centred; the ring grows with uncertainty and disappears when the estimate is unavailable.
 - All constants live in `landing_area.py`, are documented and are covered by tests.
 - Known limitations: no terrain/AGL source, no measured wind, no airframe drag/attitude model, no
   wind gusts. The area is an estimate for awareness, not a flight-planning or drop tool; it is not a

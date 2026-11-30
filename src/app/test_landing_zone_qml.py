@@ -109,6 +109,17 @@ assert "± 35 м" in child("osdLandingUncertainty").property("text")
 assert child("osdLandingWind").property("text").startswith("вітер за прогнозом")
 assert child("osdLandingDiagram").property("visible")
 assert not child("osdLandingReason").property("visible")
+marker = child("osdLandingMarker")
+assert marker.property("visible"), "the ring over the video follows the overlay"
+overlay.setProperty("mapShown", True)
+app.processEvents()
+assert not marker.property("visible"), "no ring over a map"
+overlay.setProperty("mapShown", False)
+overlay.setProperty("editing", True)
+app.processEvents()
+assert not marker.property("visible"), "no ring while arranging the OSD"
+overlay.setProperty("editing", False)
+app.processEvents()
 
 zone.set_state(True, unavailable)
 app.processEvents()

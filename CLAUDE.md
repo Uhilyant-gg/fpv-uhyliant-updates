@@ -30,8 +30,9 @@
   кодує власна вузька збірка ffmpeg (~2 МБ, LGPL, збирається в CI). Лишилося: перевірити на реальному медіасервері й каналі; SRT у вузьку збірку ще не входить.
 - Імовірна зона приземлення: read-only OSD-картка (кнопка в лівій панелі, off за замовчуванням,
   стан зберігається). Оцінка області за виміряним вектором швидкості, вертикальною швидкістю, висотою
-  над точкою зльоту й вітром (поки прогноз). Лишилося: реальний terrain/AGL, виміряний вітер, модель опору.
+  над точкою зльоту й вітром (поки прогноз). На відео — кружечок, що зсувається за напрямком зносу (припущення: камера дивиться вперед, FOV 120°; карта виключена). Лишилося: реальний terrain/AGL, виміряний вітер, модель опору.
 - Not yet verified on real hardware: ZeroTier controller on Windows, firewall, camera join, composed
   recording performance, the account key in Windows Credential Manager, the RTSP broadcast to a real
   media server, and the probable landing area against real flight data.
+
 

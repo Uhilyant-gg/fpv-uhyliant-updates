@@ -105,6 +105,21 @@ Item {
   color: root.fg; font.bold: true
  }
 
+ // The probable landing ring over this stream (never over the map).
+ LandingAreaMarker {
+  objectName: "extraLandingMarker" + root.slot
+  visible: !root.isMap && !root.detached && root.win.open === true
+  x: root.fullscreen || root.shownAsMain ? 0 : root.boxX
+  y: root.fullscreen || root.shownAsMain ? 0 : root.boxY
+  width: root.fullscreen || root.shownAsMain ? root.width : root.boxW
+  height: root.fullscreen || root.shownAsMain ? root.height : root.boxH
+  z: root.fullscreen ? 61.6 : root.baseZ + 2.6
+  active: !root.isMap && root.win.open === true && root.playing
+  prediction: typeof landingZoneRuntime !== "undefined" && landingZoneRuntime ? landingZoneRuntime.prediction : ({})
+  heading: typeof telemetryRuntime !== "undefined" && telemetryRuntime ? Number(telemetryRuntime.telemetry.heading) : NaN
+  scaleFactor: Math.max(0.6, Math.min(1.2, width / 900))
+ }
+
  // The OSD in this window, when the pilot turned it on here (same look as on the main video).
  OsdOverlay {
   objectName: "extraOsd" + root.slot + "Overlay"
@@ -269,6 +284,14 @@ Item {
   color: "black"
   onClosing: extraWindows.setDetached(root.slot, false)
   VideoOutput { id: detachedOut; anchors.fill: parent; fillMode: VideoOutput.PreserveAspectFit }
+  LandingAreaMarker {
+   objectName: "extraDetachedLandingMarker" + root.slot
+   anchors.fill: parent
+   active: !root.isMap && root.win.open === true
+   prediction: typeof landingZoneRuntime !== "undefined" && landingZoneRuntime ? landingZoneRuntime.prediction : ({})
+   heading: typeof telemetryRuntime !== "undefined" && telemetryRuntime ? Number(telemetryRuntime.telemetry.heading) : NaN
+   scaleFactor: 1.2
+  }
   Button {
    anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 8
    text: "Повернути"
