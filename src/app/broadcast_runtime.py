@@ -1,12 +1,15 @@
-"""Broadcasting the camera's video to the pilot's own RTSP server.
+"""Broadcasting the camera's video to the pilot's own server.
 
-The station takes the camera's stream over RTSP and republishes the same packets (no decoding,
-no re-encoding), so a broadcast costs little CPU and does not change what the pilot sees. Only
-the camera's own picture goes on air: the station OSD and the extra windows stay local, and the
-settings screen says so plainly.
+Two ways, chosen by what the pilot wants on air:
 
-The station reports only what it observes: connecting, live, stopped, or one plain reason. The
-transport lives in `rtsp_publish` and is injected, so the interface stays testable without sockets.
+- clean camera video: the station republishes the camera's RTSP packets without decoding or
+  re-encoding (`rtsp_publish.py`), so the picture is exactly the camera's and the CPU stays low;
+- the composed flight picture (station OSD and extra windows): the flight screen hands pictures to
+  an ffmpeg process that ships with the station (`broadcast_encoder.py`) and publishes them.
+
+The settings mirror the recording tab, so choosing what to broadcast feels the same as choosing
+what to record. The station reports only what it observes: connecting, live with the elapsed time,
+stopped, or one plain reason. Nothing here proves a real broadcast.
 """
 
 from __future__ import annotations
@@ -17,12 +20,27 @@ from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
 import app_paths
 
+PREFIX = 'video-broadcast/'
+OPTIONS = {
+    'content': ('clean', 'screen', 'custom'),
+    'size': ('screen', '1080', '720', '480'),
+    'fps': ('source', '60', '30'),
+    'quality': ('high', 'normal', 'low'),
+    'osd': ('0', '1'),
+    'overlays': ('0', '1'),
+}
+DEFAULTS = {'content': 'clean', 'size': '720', 'fps': 'source', 'quality': 'normal', 'osd': '1', 'overlays': '1'}
+FPS_VALUES = {'source': 30, '60': 60, '30': 30}
+HEIGHTS = {'screen': 1080, '1080': 1080, '720': 720, '480': 480}
+
 TEXT = {
     'no-video': 'Немає відео для трансляції. Спочатку підключіть камеру.',
     'no-destination': 'Не задано адресу трансляції. Вкажіть її в «Налаштування станції» → «Трансляція відео».',
-    'no-source': 'Станція бере відео не по RTSP (режим статичної IP). У цьому режимі трансляція ще не підтримується.',
-    'not-rtsp': 'SRT ще не підтримується. Виберіть RTSP.',
+    'no-source': 'Станція бере відео не по RTSP (режим статичної IP). У цьому режимі транслюйте «як на екрані».',
+    'clean-rtsp': 'Чисте відео передається лише на RTSP-сервер. Для SRT або RTMP виберіть «як на екрані».',
+    'no-encoder': 'Для трансляції «як на екрані» потрібен кодувальник у комплекті станції. Перевстановіть повну версію.',
     'connecting': 'Підключаюся до сервера трансляції…',
+    'waiting': 'Чекаю перший кадр для трансляції…',
     'live': 'Трансляція йде.',
     'stopped': 'Трансляцію зупинено.',
     'video-lost': 'Відео зникло. Трансляцію зупинено.',
@@ -37,6 +55,10 @@ REASONS = {
     'destination-unreachable': 'Сервер трансляції не відповідає. Перевірте адресу й інтернет.',
     'destination-refused': 'Сервер трансляції відмовив. Перевірте, що він приймає публікацію.',
     'destination-timeout': 'Сервер трансляції не відповів вчасно. Спробуйте ще раз.',
+    'destination-invalid': 'Адреса трансляції неправильна. Перевірте її у налаштуваннях.',
+    'destination-failed': 'Сервер трансляції закрив з’єднання. Перевірте його журнал.',
+    'destination-unsupported': 'Цей сервер не приймає такий спосіб передачі. Перевірте адресу.',
+    'encoder-missing': TEXT['no-encoder'],
     'unsupported-codec': 'Формат відео камери не підтримується для трансляції.',
 }
 
@@ -50,10 +72,14 @@ class BroadcastRuntime(QObject):
     changed = Signal()
     streamingChanged = Signal()
 
-    def __init__(self, settings=None, transport_factory=None, parent=None):
+    def __init__(
+        self, settings=None, passthrough_factory=None, composed_factory=None, encoder_available=None, parent=None
+    ):
         super().__init__(parent)
         self._settings = settings or app_paths.settings()
-        self._factory = transport_factory or self._default_factory
+        self._passthrough_factory = passthrough_factory or self._default_passthrough
+        self._composed_factory = composed_factory or self._default_composed
+        self._encoder_available = encoder_available
         self._video_available = False
         self._source_url = ''
         self._streaming = False
@@ -61,6 +87,7 @@ class BroadcastRuntime(QObject):
         self._status = ''
         self._status_level = ''
         self._transport = None
+        self._composed = False
         self._result = None
         self._lock = threading.Lock()
         self._live_seconds = 0
@@ -68,15 +95,45 @@ class BroadcastRuntime(QObject):
         self._timer.setInterval(1000)
         self._timer.timeout.connect(self._tick)
 
-    # --- where the video comes from and where it goes --------------------------------
+    # --- transports --------------------------------------------------------------------
     @staticmethod
-    def _default_factory(source_url, destination_url):
+    def _default_passthrough(source_url, destination_url):
         import rtsp_publish
 
         return rtsp_publish.BroadcastTransport(source_url, destination_url)
 
+    @staticmethod
+    def _default_composed(destination, options):
+        import broadcast_encoder
+
+        fps = FPS_VALUES.get(str(options.get('fps')), 30)
+        height = HEIGHTS.get(str(options.get('size')), 720)
+        return broadcast_encoder.BroadcastEncoder(
+            destination,
+            quality=str(options.get('quality', 'normal')),
+            target_height=height,
+            fps=fps,
+        )
+
+    # --- settings ------------------------------------------------------------------------
     def _value(self, key, default=''):
-        return str(self._settings.value('video-broadcast/' + key, default) or '').strip()
+        return str(self._settings.value(PREFIX + key, default) or '').strip()
+
+    @Property('QVariantMap', notify=changed)
+    def options(self):
+        out = {}
+        for key, allowed in OPTIONS.items():
+            value = self._value(key, DEFAULTS[key])
+            out[key] = value if value in allowed else DEFAULTS[key]
+        return out
+
+    @Slot(str, str, result=bool)
+    def setOption(self, key, value):
+        if key not in OPTIONS or str(value) not in OPTIONS[key] or self._streaming:
+            return False
+        self._settings.setValue(PREFIX + key, str(value))
+        self.changed.emit()
+        return True
 
     @Property(str, notify=changed)
     def destination(self):
@@ -84,22 +141,47 @@ class BroadcastRuntime(QObject):
 
     @Property(str, notify=changed)
     def protocol(self):
-        return (self._value('protocol', 'rtsp') or 'rtsp').lower()
+        url = self.destination.lower()
+        for scheme in ('rtsps://', 'rtsp://', 'srt://', 'rtmps://', 'rtmp://'):
+            if url.startswith(scheme):
+                return scheme.split('://')[0]
+        return ''
 
+    @Property(bool, notify=changed)
+    def composed(self):
+        return self.options['content'] != 'clean'
+
+    @Property(bool, notify=changed)
+    def needsFrames(self):
+        return (self._starting or self._streaming) and self._composed
+
+    @Property(int, notify=changed)
+    def composeFps(self):
+        return FPS_VALUES.get(self.options['fps'], 30)
+
+    @Property(bool, notify=changed)
+    def encoderAvailable(self):
+        if self._encoder_available is not None:
+            return bool(self._encoder_available)
+        import broadcast_encoder
+
+        return broadcast_encoder.find_ffmpeg() != ''
+
+    # --- state ---------------------------------------------------------------------------
     @Property(bool, notify=changed)
     def streaming(self):
         return self._streaming
 
     @Property(bool, notify=changed)
     def canStart(self):
-        return (
-            not self._streaming
-            and not self._starting
-            and self._video_available
-            and bool(self._source_url)
-            and bool(self.destination)
-            and self.protocol == 'rtsp'
-        )
+        if self._streaming or self._starting or not self._video_available:
+            return False
+        if not self.destination:
+            return False
+        options = self.options
+        if options['content'] == 'clean':
+            return bool(self._source_url) and self.destination.lower().startswith(('rtsp://', 'rtsps://'))
+        return self.encoderAvailable
 
     @Property(str, notify=changed)
     def status(self):
@@ -117,7 +199,6 @@ class BroadcastRuntime(QObject):
     def elapsedText(self):
         return _duration(self._live_seconds)
 
-    # --- what the video runtime tells the station -------------------------------------
     @Slot(bool)
     def setVideoAvailable(self, available):
         available = bool(available)
@@ -141,13 +222,25 @@ class BroadcastRuntime(QObject):
     def refreshSettings(self):
         self.changed.emit()
 
-    # --- start and stop ----------------------------------------------------------------
-    @Slot(result=bool)
-    def toggle(self):
-        return self.stop() if self._streaming else self.start()
+    # --- the composed picture from the flight screen -------------------------------------
+    @Slot('QVariant')
+    def pushImage(self, image):
+        transport = self._transport
+        if transport is None or not self._composed:
+            return False
+        push = getattr(transport, 'push_image', None)
+        if push is None:
+            return False
+        try:
+            return bool(push(image))
+        except Exception:
+            return False
 
+    # --- start and stop ------------------------------------------------------------------
     def _fail(self, text, level='error'):
         self._starting = False
+        self._composed = False
+        self._timer.stop()
         self._set_status(text, level)
         return False
 
@@ -157,25 +250,38 @@ class BroadcastRuntime(QObject):
             return True
         if not self._video_available:
             return self._fail(TEXT['no-video'])
-        if not self._source_url:
-            return self._fail(TEXT['no-source'])
         if not self.destination:
             return self._fail(TEXT['no-destination'])
-        if self.protocol != 'rtsp':
-            return self._fail(TEXT['not-rtsp'])
+        options = self.options
+        composed = options['content'] != 'clean'
+        if composed:
+            factory = lambda: self._composed_factory(self.destination, options)  # noqa: E731
+            if not self.encoderAvailable:
+                return self._fail(TEXT['no-encoder'])
+        else:
+            if not self.destination.lower().startswith(('rtsp://', 'rtsps://')):
+                return self._fail(TEXT['clean-rtsp'])
+            if not self._source_url:
+                return self._fail(TEXT['no-source'])
+            factory = lambda: self._passthrough_factory(self._source_url, self.destination)  # noqa: E731
+        self._composed = composed
         self._starting = True
         self._result = None
         self._timer.start()
         self._set_status(TEXT['connecting'], 'info')
-        threading.Thread(target=self._open, args=(self._source_url, self.destination), daemon=True).start()
+        threading.Thread(target=self._open, args=(factory,), daemon=True).start()
         return True
 
-    def _open(self, source_url, destination_url):
+    def _open(self, factory):
         """Runs in a worker thread: only reports its result, the timer applies it."""
         try:
-            transport = self._factory(source_url, destination_url)
+            transport = factory()
             ok = bool(transport.start())
-        except Exception as exc:  # the transport speaks in codes, never in tracebacks
+        except ValueError:
+            with self._lock:
+                self._result = ('error', REASONS['destination-invalid'], 'destination-invalid')
+            return
+        except Exception as exc:
             code = str(getattr(exc, 'code', '') or '')
             with self._lock:
                 self._result = ('error', REASONS.get(code, TEXT['failed']), code)
@@ -202,6 +308,7 @@ class BroadcastRuntime(QObject):
         was_live = self._streaming
         self._starting = False
         self._streaming = False
+        self._composed = False
         self._live_seconds = 0
         self._timer.stop()
         if transport is not None:
@@ -218,7 +325,7 @@ class BroadcastRuntime(QObject):
     def shutdown(self):
         self.stop()
 
-    # --- what QML sees once a second ------------------------------------------------------
+    # --- once a second -------------------------------------------------------------------
     def _tick(self):
         with self._lock:
             result, self._result = self._result, None
@@ -227,9 +334,10 @@ class BroadcastRuntime(QObject):
             if result[0] == 'live':
                 self._streaming = True
                 self._timer.start()
-                self._set_status(TEXT['live'], 'ok')
+                self._set_status(TEXT['waiting'] if self._composed else TEXT['live'], 'ok')
                 self.streamingChanged.emit()
             else:
+                self._composed = False
                 self._set_status(result[1], 'error')
             return
         transport = self._transport
@@ -238,7 +346,7 @@ class BroadcastRuntime(QObject):
         try:
             snapshot = transport.snapshot()
         except Exception:
-            self.stop(TEXT['failed'])
+            self._stop(TEXT['failed'], 'error')
             return
         state = str(snapshot.get('state') or '')
         self._live_seconds = int(snapshot.get('liveSeconds') or 0)
@@ -247,6 +355,8 @@ class BroadcastRuntime(QObject):
             self._stop(REASONS.get(code, TEXT['failed']), 'error')
         elif state in ('stopped', 'idle'):
             self._stop(TEXT['stopped'], 'info')
+        elif state == 'live' and self._status == TEXT['waiting']:
+            self._set_status(TEXT['live'], 'ok')
         else:
             self.changed.emit()
 

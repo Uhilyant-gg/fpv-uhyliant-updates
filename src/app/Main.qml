@@ -252,7 +252,14 @@ ApplicationWindow {
     objectName: "recordComposite"
     anchors.fill: parent
     z: -3
-    visible: dvrRuntime.recording && dvrRuntime.composed
+    // Recording and broadcasting share one composed picture: the video, and if chosen the
+    // station's OSD and the additional windows.
+    readonly property bool dvrWants: dvrRuntime.recording && dvrRuntime.composed
+    readonly property bool broadcastWants: broadcastRuntime.needsFrames
+    readonly property var bopts: broadcastRuntime.options
+    readonly property bool bOsd: broadcastWants && bopts.content !== "clean" && (bopts.content === "screen" || bopts.osd === "1")
+    readonly property bool bWindows: broadcastWants && bopts.content !== "clean" && (bopts.content === "screen" || bopts.overlays === "1")
+    visible: dvrWants || broadcastWants
     property bool grabbing: false
     Rectangle { anchors.fill: parent; color: "black" }
     ShaderEffectSource { sourceItem: videoOut; live: true; x: videoOut.x; y: videoOut.y; width: videoOut.width; height: videoOut.height; z: videoOut.z }
@@ -260,7 +267,8 @@ ApplicationWindow {
      model: 3
      ShaderEffectSource {
       readonly property Item win: extraRepeater.count > index ? extraRepeater.itemAt(index) : null
-      visible: dvrRuntime.recordWindows && win !== null && win.visible
+      visible: (recordComposite.dvrWants && dvrRuntime.recordWindows && win !== null && win.visible) ||
+               (recordComposite.bWindows && win !== null && win.visible)
       sourceItem: visible ? win : null
       live: true
       x: win ? win.x : 0; y: win ? win.y : 0; width: win ? win.width : 0; height: win ? win.height : 0
@@ -268,20 +276,25 @@ ApplicationWindow {
      }
     }
     ShaderEffectSource {
-     visible: dvrRuntime.recordOsd && flightOsd.visible && !w.osdMoving
+     visible: (recordComposite.dvrWants && dvrRuntime.recordOsd && flightOsd.visible && !w.osdMoving) ||
+              (recordComposite.bOsd && flightOsd.visible && !w.osdMoving)
      sourceItem: visible ? flightOsd : null
      live: true
      x: flightOsd.x; y: flightOsd.y; width: flightOsd.width; height: flightOsd.height
      z: flightOsd.z
     }
     Timer {
-     interval: Math.max(15, Math.round(1000 / dvrRuntime.composeFps))
+     interval: Math.max(15, Math.round(1000 / Math.max(recordComposite.dvrWants ? dvrRuntime.composeFps : 0, recordComposite.broadcastWants ? broadcastRuntime.composeFps : 0, 1)))
      repeat: true
      running: recordComposite.visible
      onTriggered: {
       if (recordComposite.grabbing || recordComposite.width < 2) return
       recordComposite.grabbing = true
-      if (!recordComposite.grabToImage(function(result) { dvrRuntime.pushImage(result.image); recordComposite.grabbing = false }))
+      if (!recordComposite.grabToImage(function(result) {
+       if (recordComposite.dvrWants) dvrRuntime.pushImage(result.image)
+       if (recordComposite.broadcastWants) broadcastRuntime.pushImage(result.image)
+       recordComposite.grabbing = false
+      }))
        recordComposite.grabbing = false
      }
     }

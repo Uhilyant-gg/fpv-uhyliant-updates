@@ -25,8 +25,9 @@
   for now). The owner creates the Cloudflare and Brevo accounts; keys only through the secure form.
 - "+ Додати камеру" with automatic flashing and built-in checks; camera ⚙ (FC port/baud, plugins later).
 - Starlink on the flight screen and Starlink OSD elements; richer flight log (video plus synced graphs, export).
-- Трансляція відео: RTSP-передача чистого відео камери працює; лишилися SRT/RTMP і трансляція в
-  режимі статичної IP (треба перехоплювати RTP-ретрансляцію).
+- Трансляція відео: вкладка повторює налаштування запису (вміст, розмір, кадри, якість); чисте відео
+  камери йде без перекодування, «як на екрані» кодує ffmpeg, який тепер їде в комплекті (LGPL).
+  Лишилося: перевірити на реальному медіасервері й каналі; у режимі статичної IP — лише «як на екрані».
 - Not yet verified on real hardware: ZeroTier controller on Windows, firewall, camera join, composed
   recording performance, the account key in Windows Credential Manager, the RTSP broadcast to a real
   media server.

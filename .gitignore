@@ -17,3 +17,8 @@ release-tools/*private*.pem
 
 # Built by tools/build_icon.py during the release build
 assets/fpv-uhyliant.ico
+
+# Shipped ffmpeg build: fetched by tools/fetch_ffmpeg.py, never committed
+third_party/ffmpeg/
+.probe/
+

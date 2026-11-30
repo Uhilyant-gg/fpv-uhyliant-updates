@@ -191,23 +191,27 @@ The Starlink position as a second source is prepared for its return (owner, 2026
 flight controller has no GPS, the map shows the drone from it (a ring instead of an arrow, marked
 "Позиція з антени Starlink"); the map tiles ahead and the wind (10 m level) use it too.
 
-## Broadcasting the camera's video (owner decision, 2026-11-30)
+## Broadcasting the camera's video (owner decisions, 2026-11-30)
 
-- The station sends the camera's own RTSP video to the pilot's RTSP server without decoding or
-  re-encoding: the same packets, so the pilot's picture is unchanged and the station CPU stays low.
-- Only what the camera sends goes on air. Station OSD, extra stream windows and the map stay on the
-  station. Size, frames and bitrate are the camera's video preset (keys 1…0 on the flight screen).
-- Settings → Station → «Трансляція відео» holds one RTSP address. Starting and stopping is the
-  «◉ LIVE» button on the flight bar next to REC; the station shows connecting, live with the elapsed
-  time, or one plain reason. It never claims a broadcast that did not start.
-- The broadcast is independent of recording: it neither starts nor stops the DVR, and the DVR never
-  touches it.
-- SRT and RTMP are not supported yet; the settings screen says so instead of pretending.
-- Static-IP (pushed) video cannot be broadcast yet: in that mode the station receives RTP and has no
-  RTSP stream of its own to re-publish. Tapping the RTP relay is the later step for that mode.
-- To verify on real hardware: an RTSP server that accepts publishing (for example MediaMTX) plays
-  the stream, the station CPU shows little extra load, and losing the video stops the broadcast with
-  the stated reason.
+- The broadcast tab repeats the recording tab, so choosing what to broadcast feels like choosing
+  what to record: what goes on air (clean camera video / the flight screen as the pilot sees it /
+  a choice of the station OSD and the extra stream windows), size, frames and quality.
+- Clean camera video is republished packet by packet without decoding or re-encoding
+  (`rtsp_publish.py`), so the picture is exactly the camera's and the CPU stays low; it goes to an
+  RTSP server.
+- The composed picture is encoded on the station by ffmpeg, which now ships with the package
+  (LGPL build from BtbN FFmpeg-Builds, no GPL codecs: H.264 through Media Foundation or OpenH264;
+  fetched by `tools/fetch_ffmpeg.py`, pinned by SHA-256, never committed). It can go to RTSP, SRT or
+  RTMP, so a pilot can also publish to YouTube/Twitch later; the address field accepts all three.
+  The station shows plainly when the encoded picture is impossible (no encoder in an old install).
+- Recording and broadcasting share the same composed layers but stay independent: one never starts
+  the other.
+- Starting and stopping is the «◉ LIVE» button on the flight bar next to REC; the station shows
+  connecting, live with the elapsed time, or one plain reason. It never claims a broadcast that did
+  not start.
+- To verify on real hardware: a media server that accepts publishing (for example MediaMTX) plays
+  the stream, the station CPU stays acceptable while encoding, and losing the video stops the
+  broadcast with the stated reason. A real camera and a real uplink remain required.
 
 ## Out of scope
 - Payload-drop / impact-point calculators are not built by this project.
