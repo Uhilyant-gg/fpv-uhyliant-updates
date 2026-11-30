@@ -214,10 +214,6 @@ flight controller has no GPS, the map shows the drone from it (a ring instead of
 - To verify on real hardware: a media server that accepts publishing (for example MediaMTX) plays
   the stream, the station CPU stays acceptable while encoding, and losing the video stops the
   broadcast with the stated reason. A real camera and a real uplink remain required.
-
-## Out of scope
-- Payload-drop / impact-point calculators are not built by this project.
-
 ## Simulation mode removed (owner decision, 2026-11-29)
 
 The station has no simulation mode. The drawn world with invented telemetry is gone from the home
