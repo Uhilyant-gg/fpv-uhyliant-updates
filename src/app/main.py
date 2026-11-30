@@ -503,6 +503,9 @@ def main():
     from wind import WindRuntime
 
     wind_runtime = WindRuntime(telemetry, fallback=lambda: starlink_dish.position)
+    from landing_zone import LandingZoneRuntime
+
+    landing_zone_runtime = LandingZoneRuntime(telemetry, wind_runtime)
     from map_tiles import MapTilesRuntime
 
     map_tiles = MapTilesRuntime(
@@ -589,6 +592,7 @@ def main():
         ('linkTest', link_test),
         ('mapMarks', map_marks),
         ('windRuntime', wind_runtime),
+        ('landingZoneRuntime', landing_zone_runtime),
         ('mapTiles', map_tiles),
         ('fcLink', fc_link),
         ('controllerActions', controller_actions),

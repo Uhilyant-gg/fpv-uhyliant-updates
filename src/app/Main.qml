@@ -65,11 +65,11 @@ ApplicationWindow {
  Timer{id:videoRecovery;interval:2000;repeat:false;onTriggered:recoverPrimary()} Timer{id:secondaryRecovery;interval:2000;repeat:false;onTriggered:recoverSecondary()}
  Window{id:primaryStreamWindow;visible:connected&&!serviceMode&&primaryDetached;x:w.x+40;y:w.y+40;width:Math.min(960,w.width);height:Math.min(540,w.height);title:"Основний відеопотік · "+devicesModel.activeName;color:"black";onClosing:primaryDetached=false;onVisibleChanged:if(visible)displayRuntime.trackWindow(primaryStreamWindow)
   VideoOutput{id:detachedPrimaryVideoOut;anchors.fill:parent;fillMode:VideoOutput.PreserveAspectFit}
-  OsdOverlay{anchors.fill:parent;anchors.margins:12;visible:station.osdEnabled;positions:station.osdElements;enabledElements:station.osdEnabledElements;corner:station.osdPosition;opacityValue:station.osdOpacity;scaleFactor:station.osdScale;telemetry:t;video:vd}
+  OsdOverlay{anchors.fill:parent;anchors.margins:12;visible:station.osdEnabled;positions:station.osdElements;enabledElements:station.osdEnabledElements;corner:station.osdPosition;opacityValue:station.osdOpacity;scaleFactor:station.osdScale;telemetry:t;video:vd;landingZone:landingZoneRuntime}
  }
  Window{id:secondaryStreamWindow;visible:connected&&!serviceMode&&secondaryDetached;x:w.x+80;y:w.y+80;width:Math.min(960,w.width);height:Math.min(540,w.height);title:"Додатковий відеопотік · "+devicesModel.activeName;color:"black";onClosing:secondaryDetached=false;onVisibleChanged:if(visible)displayRuntime.trackWindow(secondaryStreamWindow)
   VideoOutput{id:detachedSecondaryVideoOut;anchors.fill:parent;fillMode:VideoOutput.PreserveAspectFit}
-  OsdOverlay{anchors.fill:parent;anchors.margins:12;visible:station.osdEnabled;positions:station.osdElements;enabledElements:station.osdEnabledElements;corner:station.osdPosition;opacityValue:station.osdOpacity;scaleFactor:station.osdScale;telemetry:t;video:sd}
+  OsdOverlay{anchors.fill:parent;anchors.margins:12;visible:station.osdEnabled;positions:station.osdElements;enabledElements:station.osdEnabledElements;corner:station.osdPosition;opacityValue:station.osdOpacity;scaleFactor:station.osdScale;telemetry:t;video:sd;landingZone:landingZoneRuntime}
  }
  property bool flightBarHidden: false
  // Arranging the OSD on the flight screen (sidebar "OSD"): drag elements, they stick to each other.
@@ -388,7 +388,7 @@ ApplicationWindow {
     z: w.osdMoving ? 40 : 2
     anchors.fill:parent; anchors.margins:12
     anchors.leftMargin: 12 + (streamsSidebar.visible ? streamsSidebar.width : 0)
-    visible: w.osdMoving || (station.osdEnabled && station.osdSourceMode !== "video" && !primaryDetached)
+    visible: w.osdMoving || (station.osdEnabled && station.osdSourceMode !== "video" && !primaryDetached) || (station.osdEnabled && landingZoneRuntime.enabled)
     editing: w.osdMoving
     source: station.osdSourceMode; fontColor: station.osdFontColor; outline: station.osdOutline || station.osdFontColor === "auto"
     thresholds: station.alertThresholds
@@ -397,6 +397,7 @@ ApplicationWindow {
     opacityValue:station.osdOpacity; scaleFactor:station.osdScale
     telemetry:t
     video:vd
+    landingZone: landingZoneRuntime
     onPositionChanged: function(name, x, y) { w.osdUndo = w.osdUndo.concat([station.osdElements]); station.setOSDElementPosition(name, x, y) }
    }
    // On/off for the OSD on the main video (also the O key).
@@ -730,3 +731,4 @@ ApplicationWindow {
  Popup{id:devices;objectName:"devices";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(960,w.width-40);height:Math.min(660,w.height-60);background:Rectangle{color:theme.surface;border.color:theme.lineStrong;radius:14}onAboutToShow:{devicesContent.active=true;if(!devicesModel.scanning&&devicesModel.discovered.length===0)devicesModel.discoverOpenIPC()}contentItem:Loader{id:devicesContent;objectName:"devicesContent";anchors.fill:parent;active:false;sourceComponent:Component{DevicesPanel{anchors.fill:parent;anchors.margins:18;onCloseRequested:devices.close();onActivateDevice:function(deviceId){devices.close();connectDevice(deviceId)}}}}}
  Popup{id:backupFailurePopup;modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(500,w.width-40);padding:18;background:Rectangle{color:theme.surface;border.color:theme.bad;radius:12}contentItem:ColumnLayout{spacing:12;Text{id:backupFailureText;color:fg;wrapMode:Text.WordWrap;Layout.fillWidth:true}Button{text:"Зрозуміло";onClicked:backupFailurePopup.close()}}}
 }
+

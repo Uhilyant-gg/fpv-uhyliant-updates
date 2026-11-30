@@ -28,7 +28,10 @@
 - Трансляція відео: вкладка повторює налаштування запису (вміст, розмір, кадри, якість); чисте відео
   камери працює за будь-якого з'єднання (RTSP-потяг або перехоплення RTP-ретрансляції), «як на екрані»
   кодує власна вузька збірка ffmpeg (~2 МБ, LGPL, збирається в CI). Лишилося: перевірити на реальному медіасервері й каналі; SRT у вузьку збірку ще не входить.
+- Імовірна зона приземлення: read-only OSD-картка (кнопка в лівій панелі, off за замовчуванням,
+  стан зберігається). Оцінка області за виміряним вектором швидкості, вертикальною швидкістю, висотою
+  над точкою зльоту й вітром (поки прогноз). Лишилося: реальний terrain/AGL, виміряний вітер, модель опору.
 - Not yet verified on real hardware: ZeroTier controller on Windows, firewall, camera join, composed
   recording performance, the account key in Windows Credential Manager, the RTSP broadcast to a real
-  media server.
+  media server, and the probable landing area against real flight data.
 
