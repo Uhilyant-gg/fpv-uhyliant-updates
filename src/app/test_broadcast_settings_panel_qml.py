@@ -28,7 +28,7 @@ def test_broadcast_and_recording_settings_are_independent():
 def test_broadcast_destination_accepts_the_ways_a_publisher_speaks():
     assert 'objectName: "broadcastDestination"' in PANEL
     assert "rtsp:// або rtsps://" not in PANEL  # the message names every accepted scheme
-    assert "rtsp://, srt:// або rtmp://" in PANEL
+    assert "rtsp:// або rtmp://" in PANEL
     assert "Адресу не задано" in PANEL
     assert "rtsp://сервер/потік" in PANEL
 
@@ -56,5 +56,5 @@ def test_broadcast_panel_explains_the_clean_and_composed_ways():
 
 
 def test_broadcast_panel_does_not_promise_unsupported_things():
-    for stale in ("SRT ще не підтримується", "includeOsd", "includeWindows"):
+    for stale in ("SRT", "srt://", "includeOsd", "includeWindows"):
         assert stale not in PANEL

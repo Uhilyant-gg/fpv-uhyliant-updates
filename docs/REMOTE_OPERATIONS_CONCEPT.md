@@ -201,11 +201,12 @@ flight controller has no GPS, the map shows the drone from it (a ring instead of
   camera connection the station already has: the camera's RTSP stream when the station pulls it, or
   the same RTP packets the station relays when the camera pushes them ("Static IP", Starlink). One
   setting, any connection; the destination is an RTSP server.
-- The composed picture is encoded on the station by ffmpeg, which now ships with the package
-  (LGPL build from BtbN FFmpeg-Builds, no GPL codecs: H.264 through Media Foundation or OpenH264;
-  fetched by `tools/fetch_ffmpeg.py`, pinned by SHA-256, never committed). It can go to RTSP, SRT or
-  RTMP, so a pilot can also publish to YouTube/Twitch later; the address field accepts all three.
-  The station shows plainly when the encoded picture is impossible (no encoder in an old install).
+- The composed picture is encoded on the station by ffmpeg. The station builds its own narrow ffmpeg
+  (`.github/actions/build-ffmpeg`, LGPL, no GPL codecs): only the raw-video input, the H.264 Media
+  Foundation encoder and the RTSP/MPEG-TS/FLV muxers, linked statically — about 2 MB instead of the
+  139 MB full build. It can go to RTSP or RTMP; SRT is not in the narrow build yet. The station shows
+  plainly when the encoded picture is impossible (no encoder in an old install, or a Windows edition
+  without Media Foundation).
 - Recording and broadcasting share the same composed layers but stay independent: one never starts
   the other.
 - Starting and stopping is the «◉ LIVE» button on the flight bar next to REC; the station shows

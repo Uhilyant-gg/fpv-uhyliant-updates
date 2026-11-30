@@ -38,11 +38,8 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r src/requirements-dev.txt
           python -m pip install pyinstaller pillow
-      - name: Fetch the shipped ffmpeg (composed broadcast encoder)
-        shell: pwsh
-        run: |
-          python tools/fetch_ffmpeg.py --json
-          if ($LASTEXITCODE -ne 0) { throw 'ffmpeg fetch failed' }
+      - name: Build the shipped ffmpeg (composed broadcast encoder)
+        uses: ./.github/actions/build-ffmpeg
       - name: Source checks
         shell: pwsh
         run: |
@@ -221,4 +218,5 @@ jobs:
             build/installer-output/*.exe
             releases/${{ inputs.version }}/SHA256SUMS.txt
             releases/${{ inputs.version }}/release.json
+
 
