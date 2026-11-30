@@ -146,6 +146,7 @@ class FcLinkRuntime(QObject):
     _detected = Signal(str, object)
     _data = Signal(int, bytes)
     _ended = Signal(int)
+    _audited = Signal(object)
 
     def __init__(
         self,
@@ -181,6 +182,7 @@ class FcLinkRuntime(QObject):
         self._detected.connect(self._apply_detected)
         self._data.connect(self._route)
         self._ended.connect(self._stream_ended)
+        self._audited.connect(self._apply_audit)
         self._retry = QTimer(self)
         self._retry.setSingleShot(True)
         self._retry.setInterval(3000)
@@ -190,6 +192,9 @@ class FcLinkRuntime(QObject):
         self._poll.timeout.connect(self._ask_msp)
         self._poll_index = 0
         self._data_at = -1e9
+        self._audit_busy = False
+        self._audit_text = ""
+        self._audit_report: dict = {}
 
     # --- saved per camera: what was found, and what the pilot set by hand ------------------
     def _load(self) -> dict:
@@ -262,6 +267,18 @@ class FcLinkRuntime(QObject):
     def ports(self):
         return list(self._entry().get("ports") or [])
 
+    @Property(bool, notify=changed)
+    def auditBusy(self):
+        return self._audit_busy
+
+    @Property(str, notify=changed)
+    def uartAuditText(self):
+        return self._audit_text
+
+    @Property("QVariantMap", notify=changed)
+    def uartAudit(self):
+        return dict(self._audit_report)
+
     # --- control -------------------------------------------------------------------------------
     @Slot(bool)
     def setActive(self, active):
@@ -300,6 +317,49 @@ class FcLinkRuntime(QObject):
         self._searched_at.pop(self._device(), None)
         self._save()
         self._restart()
+
+    @Slot()
+    def auditUarts(self):
+        """Read-only report of every camera UART (the stream pauses while it listens)."""
+        import uart_audit
+
+        if self._audit_busy or self._state == "searching":
+            return
+        if not self._may_probe():
+            self._audit_text = "Аудит заборонено, поки дрон заармлено"
+            self.changed.emit()
+            return
+        host = self._host()
+        if not host:
+            self._audit_text = "Камера не підключена: нічого перевіряти"
+            self.changed.emit()
+            return
+        self._audit_busy = True
+        self._audit_text = "Перевіряю UART камери…"
+        self.changed.emit()
+        self._stop()
+
+        def work():
+            report = None
+            try:
+                with self._shell_for(host) as session:
+                    report = uart_audit.audit(session)
+            except Exception:
+                report = None
+            self._audited.emit(report)
+
+        self._run(work)
+
+    def _apply_audit(self, report):
+        self._audit_busy = False
+        if report:
+            self._audit_report = {"rows": report["rows"], "verdict": report["verdict"]}
+            self._audit_text = report["text"]
+        else:
+            self._audit_text = "Не вдалося перевірити UART: камера не відповідає"
+        self.changed.emit()
+        if self._active:
+            self._restart()
 
     def _restart(self):
         self._stop()
