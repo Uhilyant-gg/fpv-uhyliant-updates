@@ -1,0 +1,75 @@
+name: build ffmpeg (minimal, LGPL)
+description: Build the narrow ffmpeg the station ships for the composed broadcast.
+
+inputs:
+  version:
+    description: FFmpeg release tag to build
+    required: false
+    default: n8.1.3
+  output:
+    description: Folder that receives bin/ffmpeg.exe
+    required: false
+    default: third_party/ffmpeg
+
+runs:
+  using: composite
+  steps:
+    - uses: msys2/setup-msys2@v2
+      with:
+        msystem: MINGW64
+        update: true
+        install: >-
+          git
+          make
+          diffutils
+          pkgconf
+          mingw-w64-x86_64-toolchain
+          mingw-w64-x86_64-nasm
+          mingw-w64-x86_64-yasm
+    - name: Fetch FFmpeg source
+      shell: msys2 {0}
+      run: |
+        rm -rf "$GITHUB_WORKSPACE/ffmpeg-src"
+        git clone --depth 1 --branch "${{ inputs.version }}" https://github.com/FFmpeg/FFmpeg.git "$GITHUB_WORKSPACE/ffmpeg-src"
+    - name: Configure the narrow build
+      shell: msys2 {0}
+      working-directory: ${{ github.workspace }}/ffmpeg-src
+      run: |
+        ./configure \
+          --arch=x86_64 --target-os=mingw32 --cross-prefix=x86_64-w64-mingw32- \
+          --prefix="$GITHUB_WORKSPACE/ffmpeg-build" \
+          --disable-everything --disable-doc --disable-debug --enable-small --disable-autodetect \
+          --enable-protocol=file,pipe,tcp,udp \
+          --enable-demuxer=rawvideo \
+          --enable-decoder=rawvideo \
+          --enable-muxer=rtsp,mpegts,flv \
+          --enable-encoder=h264_mf \
+          --enable-mediafoundation \
+          --enable-filter=scale,format,null,buffersink,buffersrc,abuffersink,abuffersrc,aresample,anull \
+          --enable-swscale --enable-swresample
+    - name: Compile
+      shell: msys2 {0}
+      working-directory: ${{ github.workspace }}/ffmpeg-src
+      run: make -j"$(nproc)"
+    - name: Install the executable
+      shell: msys2 {0}
+      working-directory: ${{ github.workspace }}/ffmpeg-src
+      run: |
+        make install
+        mkdir -p "$GITHUB_WORKSPACE/${{ inputs.output }}/bin"
+        cp "$GITHUB_WORKSPACE/ffmpeg-build/bin/ffmpeg.exe" "$GITHUB_WORKSPACE/${{ inputs.output }}/bin/ffmpeg.exe"
+        cp COPYING.LGPLv2.1 "$GITHUB_WORKSPACE/${{ inputs.output }}/LICENSE.txt"
+    - name: Verify and encode a real frame
+      shell: pwsh
+      run: |
+        $ffmpeg = "$env:GITHUB_WORKSPACE/${{ inputs.output }}/bin/ffmpeg.exe"
+        & $ffmpeg -hide_banner -version | Select-Object -First 3
+        $encoders = (& $ffmpeg -hide_banner -encoders 2>&1 | Out-String)
+        if ($encoders -notmatch 'h264_mf') { throw 'h264_mf is missing from the narrow ffmpeg' }
+        $muxers = (& $ffmpeg -hide_banner -muxers 2>&1 | Out-String)
+        foreach ($muxer in 'rtsp', 'mpegts', 'flv') { if ($muxers -notmatch " $muxer ") { throw "muxer $muxer is missing" } }
+        python -c "import pathlib,sys; frame=bytes([20,60,120,255])*(320*180); pathlib.Path(sys.argv[1]).write_bytes(frame*10)" "$env:RUNNER_TEMP\frames.rgba"
+        & $ffmpeg -hide_banner -loglevel error -f rawvideo -pix_fmt rgba -s 320x180 -r 25 -i "$env:RUNNER_TEMP\frames.rgba" -c:v h264_mf -f mpegts "$env:RUNNER_TEMP\out.ts"
+        if (-not (Test-Path "$env:RUNNER_TEMP\out.ts") -or (Get-Item "$env:RUNNER_TEMP\out.ts").Length -lt 1000) { throw 'The narrow ffmpeg could not encode with h264_mf' }
+        $size = [math]::Round((Get-Item $ffmpeg).Length / 1MB, 1)
+        Write-Output "narrow ffmpeg.exe: $size MB"
