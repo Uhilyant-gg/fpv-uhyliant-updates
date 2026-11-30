@@ -219,5 +219,3 @@ class LandingZoneRuntime(QObject):
             'distance': 0.0,
             'timeS': 0.0,
         }
-
-
