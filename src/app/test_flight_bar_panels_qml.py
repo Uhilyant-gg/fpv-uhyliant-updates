@@ -44,7 +44,7 @@ Broadcast = make('Broadcast', {'streaming': bool, 'canStart': bool, 'elapsedText
                                'statusLevel': str, 'destination': str},
                  {'toggle': ((), None, lambda self: broadcast_toggles.append(1))})
 broadcast_toggles = []
-Dish = make('Dish', {'available': bool, 'status': 'QVariantMap', 'reason': str, 'lastOutageCause': str}, {'poll': ((), None, lambda self: polled.append(1))})
+Dish = make('Dish', {'available': bool, 'status': 'QVariantMap', 'reason': str, 'lastOutageCause': str, 'safety': 'QVariantMap'}, {'poll': ((), None, lambda self: polled.append(1))})
 polled = []
 VP = make('VP', {'busy': bool}, {'stepBitrateMain': ((int,), bool, lambda self, d: steps.append(d) or True)})
 steps = []
@@ -81,7 +81,7 @@ props = dict(
     controllerRuntime=Ctl(health='ready', summary='Пульт готовий'),
     station=Station(osdEnabled=True),
     videoPresets=VP(busy=False),
-    starlinkDish=Dish(available=True, status={'stateText': 'на зв’язку', 'latencyMs': 42, 'dropPct': 0.5, 'obstructedPct': 3.1, 'currentlyObstructed': False, 'downMbps': 85.3, 'upMbps': 12.4, 'alerts': ['антена перегріта, швидкість знижена']}, reason='', lastOutageCause='перешкода в небі (дерева, будівлі, корпус дрона)'),
+    starlinkDish=Dish(available=True, status={'stateText': 'на зв’язку', 'latencyMs': 42, 'dropPct': 0.5, 'obstructedPct': 3.1, 'currentlyObstructed': False, 'downMbps': 85.3, 'upMbps': 12.4, 'alerts': ['антена перегріта, швидкість знижена']}, reason='', lastOutageCause='перешкода в небі (дерева, будівлі, корпус дрона)', safety={'blocked': False, 'text': '', 'progress': 0}),
     cameraFeatures=Features(features={'usb': {'device': 'P2 Pro', 'enabled': True}, 'health': {'videoService': True, 'tempC': 61}}, healthText='відеосервіс працює · чип 61 °C · навантаження 0,4', usbText='P2 Pro: камера кодує, потік на бічній панелі',
                             audioText='мікрофон увімкнено · 8 кГц', audioSupported=True, micEnabled=True, micRate=8000, micVolume=60, message=''),
     fcLink=FcLink(text='дані надходять · MAVLink · порт ttyS2 · 57600 · ArduPilot', streaming=True, manual={}, bauds=[115200, 57600], ports=['/dev/ttyS2']),

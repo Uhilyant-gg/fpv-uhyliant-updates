@@ -173,10 +173,14 @@ Rectangle {
 
   Info {
    objectName: "flightBarStarlinkStatus"
-   visible: root.dishShown
+   readonly property bool known: typeof starlinkDish !== "undefined" && starlinkDish !== null
+   readonly property var safety: known ? (starlinkDish.safety || ({})) : ({})
+   visible: known && (root.dishShown || starlinkDish.available || safety.blocked === true)
    caption: "Starlink"
-   value: root.starlinkText !== "" ? root.starlinkText : (root.dishShown && starlinkDish.available ? (starlinkDish.status.stateText || "стан невідомий") : "антена не відповідає")
-   level: root.starlinkText !== "" ? (root.starlinkText === "на зв’язку" ? "ready" : "attention") : (root.dishShown && starlinkDish.available ? (starlinkDish.status.stateText === "на зв’язку" ? "ready" : "attention") : "unknown")
+   value: safety.blocked === true ? safety.text
+     : (root.starlinkText !== "" ? root.starlinkText : (known && starlinkDish.available ? (starlinkDish.status.stateText || "стан невідомий") : "антена не відповідає"))
+   level: safety.blocked === true ? "problem"
+     : (root.starlinkText !== "" ? (root.starlinkText === "на зв’язку" ? "ready" : "attention") : (known && starlinkDish.available ? (starlinkDish.status.stateText === "на зв’язку" ? "ready" : "attention") : "unknown"))
    onClicked: root.openStarlink()
    HoverHint { text: "Стан антени Starlink. Натисніть, щоб побачити подробиці." }
   }

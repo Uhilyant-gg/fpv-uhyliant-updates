@@ -24,7 +24,10 @@
   account's servers and settings, password recovery by e-mail through Brevo (verified sender, no domain
   for now). The owner creates the Cloudflare and Brevo accounts; keys only through the secure form.
 - "+ Додати камеру" with automatic flashing and built-in checks; camera ⚙ (FC port/baud, plugins later).
-- Starlink on the flight screen and Starlink OSD elements; richer flight log (video plus synced graphs, export).
+- Starlink на польотному екрані: стан і затримка в польотній панелі, дві OSD-плитки (стан, якість),
+  червоний банер «ЗЛІТ ЗАБОРОНЕНО» під час оновлення/перезавантаження антени (відсотки — від антени).
+  Це локальна готовність станції; фізичний ARM з пульта не блокується. Окремий майбутній епік:
+  пульт у режимі джойстика → канали → камера (потребує заліза й safety-контракту).
 - Трансляція відео: вкладка повторює налаштування запису (вміст, розмір, кадри, якість); чисте відео
   камери працює за будь-якого з'єднання (RTSP-потяг або перехоплення RTP-ретрансляції), «як на екрані»
   кодує власна вузька збірка ffmpeg (~2 МБ, LGPL, збирається в CI). Лишилося: перевірити на реальному медіасервері й каналі; SRT у вузьку збірку ще не входить.

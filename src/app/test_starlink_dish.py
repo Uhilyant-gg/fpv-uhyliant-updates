@@ -68,6 +68,12 @@ def test_status_for_the_pilot():
         "alerts": ["антена перегріта, швидкість знижена"],
         "uptimeS": 7200,
         "software": "2026.11.1.mr1",
+        "softwareUpdateState": 0,
+        "softwareUpdateText": "стан невідомий",
+        "softwareUpdateProgress": 0,
+        "updateRequiresReboot": False,
+        "rebootScheduledUtc": 0,
+        "secondsUntilRebootPossible": 0,
     }
 
 
@@ -151,3 +157,19 @@ def test_location_answer_and_refusal():
     assert sd.location({}) is None, "refused: an empty answer"
     zero = b"".join(field(n, 1, struct.pack("<d", 0.0)) for n in (1, 2, 3))
     assert sd.location(sd.decode(msg(1017, msg(1, zero)))) is None, "0,0 is no position"
+
+
+def test_update_fields_are_read_from_the_dish():
+    update = vint(1, 4) + f32(2, 0.42) + vint(3, 0)
+    message = msg(1, msg(3, b"2026.11.1.mr1")) + msg(1026, update) + vint(1031, 120)
+    s = sd.status(sd.decode(message))
+    assert s["softwareUpdateState"] == 4
+    assert s["softwareUpdateText"] == "записується"
+    assert s["softwareUpdateProgress"] == 42
+    assert s["updateRequiresReboot"] is False
+    assert s["secondsUntilRebootPossible"] == 120
+
+    reboot = msg(1, msg(3, b"2026.11.1.mr1")) + msg(1026, vint(1, 6)) + vint(1030, 1)
+    s = sd.status(sd.decode(reboot))
+    assert s["updateRequiresReboot"] is True
+    assert s["softwareUpdateText"] == "потрібне перезавантаження"

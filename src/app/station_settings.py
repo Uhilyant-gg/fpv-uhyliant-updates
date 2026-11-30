@@ -22,6 +22,8 @@ ELEMENT_NAMES = (
     "speed",
     "heading",
     "video",
+    "starlink",
+    "starlinkQuality",
     "homeDistance",
     "reticle",
     "horizon",
@@ -30,7 +32,9 @@ ELEMENT_NAMES = (
 # the other values stack every tile in one corner.
 POSITIONS = ("corners", "top-left", "top-right", "bottom-left", "bottom-right")
 DEFAULT_ELEMENT_VISIBILITY = {name: True for name in ELEMENT_NAMES}
-DEFAULT_ELEMENT_VISIBILITY.update({"homeDistance": False, "reticle": False, "horizon": False})
+DEFAULT_ELEMENT_VISIBILITY.update(
+    {"homeDistance": False, "reticle": False, "horizon": False, "starlink": False, "starlinkQuality": False}
+)
 DEFAULT_OPACITY = 0.58
 DEFAULT_SCALE = 1.0
 DEFAULT_POSITION = "corners"
