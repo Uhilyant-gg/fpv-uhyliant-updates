@@ -21,6 +21,13 @@ Item {
  property var fcLines: []
  property int fcColumns: 30
  property int fcRows: 16
+ // Read-only landing-area prediction of the station (see landing_zone.py). An empty object keeps
+ // the overlay invisible; the card shows only when the pilot turned it on.
+ property var landingZone: ({})
+ readonly property var landingPrediction: root.landingZone.prediction || ({})
+ readonly property bool landingShown: root.landingZone.enabled === true && root.width > 220
+ onLandingPredictionChanged: landingDiagram.requestPaint()
+ onLandingShownChanged: landingDiagram.requestPaint()
  property var thresholds: ({})
  // Magnet guides drawn while an element is dragged (-1: none).
  property real guideX: -1
@@ -359,6 +366,124 @@ Item {
   }
  }
  Item {
+  id: landingCard
+  objectName: "landingZoneCard"
+  visible: root.landingShown && !root.editing
+  z: 3
+  width: 250 * root.scaleFactor
+  height: content.implicitHeight + 18 * root.scaleFactor
+  x: Math.max(root.safeMarginX, (root.width - width) / 2)
+  y: root.safeMarginY + 4 * root.scaleFactor
+  Rectangle {
+   anchors.fill: parent
+   radius: 8 * root.scaleFactor
+   color: Qt.rgba(0, 0, 0, Math.min(0.85, root.opacityValue + 0.15))
+   border.color: root.landingPrediction.available === true
+    ? (root.landingPrediction.confidence === "good" ? root.good : root.warning)
+    : "#8093a6"
+   border.width: 1
+  }
+  ColumnLayout {
+   id: content
+   anchors.fill: parent
+   anchors.margins: 8 * root.scaleFactor
+   spacing: 3 * root.scaleFactor
+   RowLayout {
+    Layout.fillWidth: true
+    Text {
+     text: "Зона приземлення"
+     color: root.foreground
+     font.pixelSize: 12 * root.scaleFactor
+     font.bold: true
+     Layout.fillWidth: true
+    }
+    Text {
+     objectName: "osdLandingConfidence"
+     text: root.landingPrediction.confidenceText || ""
+     color: root.landingPrediction.confidence === "good" ? root.good : root.warning
+     font.pixelSize: 10 * root.scaleFactor
+    }
+   }
+   Text {
+    objectName: "osdLandingReason"
+    visible: root.landingPrediction.available !== true
+    text: "Прогноз недоступний: " + (root.landingPrediction.reasonText || "немає даних")
+    color: root.foreground
+    font.pixelSize: 11 * root.scaleFactor
+    wrapMode: Text.WordWrap
+    Layout.fillWidth: true
+   }
+   Canvas {
+    id: landingDiagram
+    objectName: "osdLandingDiagram"
+    visible: root.landingPrediction.available === true
+    Layout.preferredWidth: content.width
+    Layout.preferredHeight: 64 * root.scaleFactor
+    onPaint: {
+     var ctx = getContext("2d")
+     var w = width, h = height
+     ctx.reset()
+     if (w < 4 || h < 4) return
+     var prediction = root.landingPrediction
+     var cx = w / 2, cy = h / 2
+     var extent = Math.max(Number(prediction.distance) + Number(prediction.semiMajor), 20)
+     var k = Math.max(0.05, (Math.min(w, h) / 2 - 5 * root.scaleFactor) / extent)
+     var semiMajor = Math.max(2, Number(prediction.semiMajor) * k)
+     var semiMinor = Math.max(2, Number(prediction.semiMinor) * k)
+     var bearing = Number(prediction.bearing) * Math.PI / 180
+     var ex = cx + Number(prediction.east) * k
+     var ey = cy - Number(prediction.north) * k
+     // Uncertainty area: semi-transparent ellipse, its long side along the drift.
+     ctx.beginPath()
+     ctx.ellipse(ex, ey, semiMajor, semiMinor, bearing, 0, Math.PI * 2)
+     ctx.fillStyle = prediction.confidence === "good" ? "rgba(53,224,161,0.22)" : "rgba(255,207,77,0.20)"
+     ctx.fill()
+     ctx.strokeStyle = prediction.confidence === "good" ? "#35e0a1" : "#ffcf70"
+     ctx.lineWidth = Math.max(1, 1.4 * root.scaleFactor)
+     ctx.stroke()
+     // The drone: a dot with the drift direction.
+     ctx.beginPath(); ctx.arc(cx, cy, 3 * root.scaleFactor, 0, Math.PI * 2)
+     ctx.fillStyle = root.foreground; ctx.fill()
+     ctx.beginPath()
+     ctx.moveTo(cx, cy)
+     ctx.lineTo(ex, ey)
+     ctx.strokeStyle = "rgba(255,255,255,0.55)"
+     ctx.lineWidth = Math.max(1, root.scaleFactor)
+     ctx.stroke()
+     // North is always up on this little map.
+     ctx.fillStyle = "rgba(255,255,255,0.7)"
+     ctx.font = (9 * root.scaleFactor) + "px sans-serif"
+     ctx.fillText("Пн", 3 * root.scaleFactor, 10 * root.scaleFactor)
+    }
+   }
+   Text {
+    objectName: "osdLandingSummary"
+    visible: root.landingPrediction.available === true
+    text: (root.landingPrediction.distanceText || "") + " · " + (root.landingPrediction.bearingText || "")
+    color: root.foreground
+    font.pixelSize: 11 * root.scaleFactor
+    font.bold: true
+    Layout.fillWidth: true
+   }
+   Text {
+    objectName: "osdLandingUncertainty"
+    visible: root.landingPrediction.available === true
+    text: (root.landingPrediction.uncertaintyText || "") + " · " + (root.landingPrediction.timeText || "")
+    color: root.muted
+    font.pixelSize: 10 * root.scaleFactor
+    Layout.fillWidth: true
+   }
+   Text {
+    objectName: "osdLandingWind"
+    visible: root.landingPrediction.available === true
+    text: root.landingPrediction.windText || ""
+    color: root.muted
+    font.pixelSize: 10 * root.scaleFactor
+    Layout.fillWidth: true
+   }
+  }
+ }
+ Item {
   id: horizon
   objectName: "osd-horizon"
   visible: root.tilesShown && root.elementEnabled("horizon")
@@ -489,3 +614,5 @@ Item {
    onTriggered: root.refreshLayoutIssues()
   }
 }
+
+

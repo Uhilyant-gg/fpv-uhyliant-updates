@@ -154,6 +154,11 @@ Canvas {
    // The power sign: leave the program.
    ctx.beginPath(); ctx.arc(0.5 * s, 0.54 * s, 0.28 * s, -Math.PI * 0.32, Math.PI * 1.32); ctx.stroke()
    ctx.beginPath(); ctx.moveTo(0.5 * s, 0.16 * s); ctx.lineTo(0.5 * s, 0.5 * s); ctx.stroke()
+  } else if (kind === "landing") {
+   // A landing-area ellipse with a downward arrow inside: the probable landing zone.
+   ctx.beginPath(); ctx.ellipse(0.5 * s, 0.66 * s, 0.36 * s, 0.17 * s, 0, 0, Math.PI * 2); ctx.stroke()
+   ctx.beginPath(); ctx.moveTo(0.5 * s, 0.14 * s); ctx.lineTo(0.5 * s, 0.56 * s); ctx.stroke()
+   ctx.beginPath(); ctx.moveTo(0.4 * s, 0.45 * s); ctx.lineTo(0.5 * s, 0.57 * s); ctx.lineTo(0.6 * s, 0.45 * s); ctx.stroke()
   } else if (kind === "layouts") {
    // A screen with two windows.
    ctx.beginPath(); ctx.roundedRect(0.08 * s, 0.2 * s, 0.84 * s, 0.6 * s, 0.07 * s, 0.07 * s); ctx.stroke()

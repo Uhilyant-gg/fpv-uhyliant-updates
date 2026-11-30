@@ -215,6 +215,33 @@ flight controller has no GPS, the map shows the drone from it (a ring instead of
 - To verify on real hardware: a media server that accepts publishing (for example MediaMTX) plays
   the stream, the station CPU stays acceptable while encoding, and losing the video stops the
   broadcast with the stated reason. A real camera and a real uplink remain required.
+## Probable landing area (owner request, 2026-11-30)
+
+The left panel has one tile that turns a local overlay on or off: the probable area where the drone
+itself could come down if it lost thrust from its current state. It is an informational, read-only
+visualization: the station sends no command to the aircraft, performs no ARM/DISARM, changes no
+flight mode and touches no motor. ARM state is not a trigger; the pilot may look at it at any time.
+The toggle is remembered between launches and is off by default.
+
+- Inputs: the measured horizontal velocity vector (`velocityNorth`/`velocityEast`), the vertical
+  velocity (`velocityDown` or `climb`), the height above the take-off point (`relativeAltitude`; a
+  plain altitude is accepted only as a rough height), GPS quality (`hdop`, `satellites`), field
+  freshness, and an optional wind source.
+- Wind: handled as a vector. The wind source is a separate boundary in `landing_zone.py`; today the
+  station's Open-Meteo forecast (`WindRuntime`) is used and marked as a forecast. A measured wind can
+  be plugged in later without touching the UI.
+- Model: the centre of the area is the inertial continuation of the measured motion; gravity sets
+  the fall time. No drag model is invented, because the station does not know the airframe. Wind
+  never moves the centre: it widens the uncertainty area, which is conservative and avoids false
+  precision.
+- The result is an area (semi-major/semi-minor axes, orientation), not a point, with a confidence of
+  `good`, `degraded` or `unavailable`. Missing height, missing motion or stale fields hide the area
+  and show a short human reason; missing wind widens the area and marks it approximate.
+- All constants live in `landing_area.py`, are documented and are covered by tests.
+- Known limitations: no terrain/AGL source, no measured wind, no airframe drag/attitude model, no
+  wind gusts. The area is an estimate for awareness, not a flight-planning or drop tool; it is not a
+  payload-release calculator and never aims anything.
+
 ## Simulation mode removed (owner decision, 2026-11-29)
 
 The station has no simulation mode. The drawn world with invented telemetry is gone from the home

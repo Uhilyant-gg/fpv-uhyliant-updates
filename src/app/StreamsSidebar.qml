@@ -175,6 +175,15 @@ Rectangle {
    onSettingsRequested: root.openOsdSettings()
   }
   Tile {
+   objectName: "sideLandingZone"
+   iconKind: "landing"
+   settings: false
+   on: landingZoneRuntime.enabled
+   hint: "Імовірна зона приземлення: " + (landingZoneRuntime.enabled ? "увімкнено" : "вимкнено")
+         + ". Показує приблизну область, де може опинитися дрон у разі втрати тяги. Не впливає на керування дроном."
+   onClicked: landingZoneRuntime.toggle()
+  }
+  Tile {
    objectName: "sideLayouts"
    iconKind: "layouts"
    settings: false
