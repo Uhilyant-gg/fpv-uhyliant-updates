@@ -16,6 +16,8 @@ Item {
   {name:"speed", label:"Швидкість"},
   {name:"heading", label:"Напрямок"},
   {name:"video", label:"Стан відео", shortLabel:"Відео"},
+  {name:"starlink", label:"Starlink: стан", shortLabel:"Starlink"},
+  {name:"starlinkQuality", label:"Starlink: якість", shortLabel:"Starlink якість"},
   {name:"homeDistance", label:"Відстань до точки повернення", shortLabel:"Відстань додому"},
   {name:"reticle", label:"Приціл"},
   {name:"horizon", label:"Штучний горизонт", shortLabel:"Горизонт"}
@@ -346,6 +348,9 @@ Item {
         video: ({streamId:"preview", state:"playing"})
         opacityValue: station.osdOpacity
         scaleFactor: station.osdScale
+        starlinkAvailable: true
+        starlinkStatus: ({stateText: "на зв’язку", latencyMs: 42, dropPct: 0.1, downMbps: 120, upMbps: 12, obstructedPct: 0.3})
+        starlinkSafety: ({blocked: false, text: "", progress: 0})
         onPositionChanged: function(name, x, y) { station.setOSDElementPosition(name, x, y) }
        }
      }

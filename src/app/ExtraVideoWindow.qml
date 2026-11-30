@@ -138,6 +138,9 @@ Item {
   opacityValue: station.osdOpacity
   scaleFactor: station.osdScale * Math.max(0.6, Math.min(1, width / 900))
   telemetry: typeof telemetryRuntime !== "undefined" && telemetryRuntime ? telemetryRuntime.telemetry : ({})
+  starlinkAvailable: typeof starlinkDish !== "undefined" && starlinkDish ? starlinkDish.available : false
+  starlinkStatus: typeof starlinkDish !== "undefined" && starlinkDish ? starlinkDish.status : ({})
+  starlinkSafety: typeof starlinkDish !== "undefined" && starlinkDish ? starlinkDish.safety : ({})
  }
 
  // The frame the pilot handles: always where the window is (or over everything in full screen).

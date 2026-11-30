@@ -5,6 +5,10 @@ Item {
  id: root
  property var telemetry: ({})
  property var video: ({})
+ // Starlink dish on the drone: availability, its status map and the local take-off ban.
+ property bool starlinkAvailable: false
+ property var starlinkStatus: ({})
+ property var starlinkSafety: ({})
  property var enabledElements: ({})
  property color foreground: "white"
  property color muted: "#d5e0eb"
@@ -69,8 +73,9 @@ Item {
  }
  function elementEnabled(name) {
   if (enabledElements[name] !== undefined) return enabledElements[name] === true
-  // The video state is on the flight bar already; it stays off unless the pilot turns it on.
+  // The video state is on the flight bar already; these stay off unless the pilot turns them on.
   return name !== "homeDistance" && name !== "reticle" && name !== "horizon" && name !== "video"
+    && name !== "starlink" && name !== "starlinkQuality"
  }
  // A tile is shown only when it has something to say: no flight controller, no empty "—" boxes.
  // While the pilot arranges the OSD every enabled tile is shown.
@@ -78,6 +83,20 @@ Item {
   if (telemetry.connected !== true) return false
   if ((telemetry.freshness || {})[field] === false) return true
   return value !== undefined && value !== null && value !== ""
+ }
+ function starlinkLine() {
+  var safety = root.starlinkSafety || {}
+  if (safety.blocked === true) return "Starlink: " + (safety.text || "оновлення")
+  if (!root.starlinkAvailable) return "Starlink"
+  var status = root.starlinkStatus || {}
+  var latency = Number(status.latencyMs)
+  return "Starlink: " + (status.stateText || "стан невідомий") + (isFinite(latency) ? " · " + latency + " мс" : "")
+ }
+ function starlinkQualityLine() {
+  if (!root.starlinkAvailable) return "Starlink: якість"
+  var status = root.starlinkStatus || {}
+  function num(value) { var n = Number(value); return isFinite(n) ? String(Math.round(n * 10) / 10).replace(".", ",") : "—" }
+  return "Starlink: небо " + num(status.obstructedPct) + "% · втрати " + num(status.dropPct) + "% · ↓ " + num(status.downMbps) + " ↑ " + num(status.upMbps)
  }
  function attitudeAvailable() {
   var freshness = telemetry.freshness || {}
@@ -259,6 +278,8 @@ Item {
   {name:"speed", data:root.has("groundSpeed", telemetry.groundSpeed), group:"bottom-left", defaultX:5, defaultY:41, text:"Швидкість: " + root.telemetryText("groundSpeed", telemetry.groundSpeed, root.speedSuffix(), 1)},
   {name:"heading", data:root.has("heading", telemetry.heading), group:"bottom-left", defaultX:5, defaultY:47, text:"Напрямок: " + root.telemetryText("heading", telemetry.heading, "°", 0)},
   {name:"video", data:true, group:"top-right", defaultX:5, defaultY:53, text:"Відео: " + (video.streamId ? (video.state === "playing" ? "активне" : "перевіряється") : "немає")},
+  {name:"starlink", data:root.starlinkAvailable || (root.editing && root.elementEnabled("starlink")), group:"top-right", defaultX:5, defaultY:65, text:root.starlinkLine()},
+  {name:"starlinkQuality", data:root.starlinkAvailable && (root.starlinkStatus.obstructedPct !== undefined || root.starlinkStatus.dropPct !== undefined), group:"top-right", defaultX:5, defaultY:71, text:root.starlinkQualityLine()},
   {name:"homeDistance", data:root.has("homeDistance", telemetry.homeDistance), group:"bottom-left", defaultX:5, defaultY:59, text:"До точки повернення: " + root.telemetryText("homeDistance", telemetry.homeDistance, " м", 0) + root.homeArrow()}
  ]
  property var visibleTiles: root.tiles.filter(function(tileData) { return root.elementEnabled(tileData.name) && (root.editing || tileData.data) })
@@ -315,6 +336,7 @@ Item {
    required property var modelData
    required property int index
    objectName: "osd-" + modelData.name
+   readonly property string tileText: label.text
    property bool moving: false
    property real movingX: 0
    property real movingY: 0
@@ -625,5 +647,6 @@ Item {
    onTriggered: root.refreshLayoutIssues()
   }
 }
+
 
 

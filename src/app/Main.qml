@@ -65,12 +65,12 @@ ApplicationWindow {
  Timer{id:videoRecovery;interval:2000;repeat:false;onTriggered:recoverPrimary()} Timer{id:secondaryRecovery;interval:2000;repeat:false;onTriggered:recoverSecondary()}
  Window{id:primaryStreamWindow;visible:connected&&!serviceMode&&primaryDetached;x:w.x+40;y:w.y+40;width:Math.min(960,w.width);height:Math.min(540,w.height);title:"Основний відеопотік · "+devicesModel.activeName;color:"black";onClosing:primaryDetached=false;onVisibleChanged:if(visible)displayRuntime.trackWindow(primaryStreamWindow)
   VideoOutput{id:detachedPrimaryVideoOut;anchors.fill:parent;fillMode:VideoOutput.PreserveAspectFit}
-  OsdOverlay{anchors.fill:parent;anchors.margins:12;visible:station.osdEnabled;positions:station.osdElements;enabledElements:station.osdEnabledElements;corner:station.osdPosition;opacityValue:station.osdOpacity;scaleFactor:station.osdScale;telemetry:t;video:vd;landingZone:landingZoneRuntime}
+  OsdOverlay{anchors.fill:parent;anchors.margins:12;visible:station.osdEnabled;positions:station.osdElements;enabledElements:station.osdEnabledElements;corner:station.osdPosition;opacityValue:station.osdOpacity;scaleFactor:station.osdScale;telemetry:t;video:vd;landingZone:landingZoneRuntime;starlinkAvailable:starlinkDish.available;starlinkStatus:starlinkDish.status;starlinkSafety:starlinkDish.safety}
   LandingAreaMarker{anchors.fill:parent;active:landingZoneRuntime.enabled;prediction:landingZoneRuntime.prediction;heading:Number(t.heading);scaleFactor:1.2;objectName:"detachedPrimaryLandingMarker"}
  }
  Window{id:secondaryStreamWindow;visible:connected&&!serviceMode&&secondaryDetached;x:w.x+80;y:w.y+80;width:Math.min(960,w.width);height:Math.min(540,w.height);title:"Додатковий відеопотік · "+devicesModel.activeName;color:"black";onClosing:secondaryDetached=false;onVisibleChanged:if(visible)displayRuntime.trackWindow(secondaryStreamWindow)
   VideoOutput{id:detachedSecondaryVideoOut;anchors.fill:parent;fillMode:VideoOutput.PreserveAspectFit}
-  OsdOverlay{anchors.fill:parent;anchors.margins:12;visible:station.osdEnabled;positions:station.osdElements;enabledElements:station.osdEnabledElements;corner:station.osdPosition;opacityValue:station.osdOpacity;scaleFactor:station.osdScale;telemetry:t;video:sd;landingZone:landingZoneRuntime}
+  OsdOverlay{anchors.fill:parent;anchors.margins:12;visible:station.osdEnabled;positions:station.osdElements;enabledElements:station.osdEnabledElements;corner:station.osdPosition;opacityValue:station.osdOpacity;scaleFactor:station.osdScale;telemetry:t;video:sd;landingZone:landingZoneRuntime;starlinkAvailable:starlinkDish.available;starlinkStatus:starlinkDish.status;starlinkSafety:starlinkDish.safety}
   LandingAreaMarker{anchors.fill:parent;active:landingZoneRuntime.enabled;prediction:landingZoneRuntime.prediction;heading:Number(t.heading);scaleFactor:1.2;objectName:"detachedSecondaryLandingMarker"}
  }
  property bool flightBarHidden: false
@@ -353,8 +353,30 @@ ApplicationWindow {
     }
    }
    Rectangle {
+    objectName: "starlinkSafetyBanner"
+    visible: typeof starlinkDish !== "undefined" && starlinkDish !== null && starlinkDish.safety !== undefined && starlinkDish.safety.blocked === true
+    z: 72
+    anchors.top: parent.top
+    anchors.horizontalCenter: parent.horizontalCenter
+    anchors.topMargin: 16
+    width: Math.min(parent.width - 32, starlinkSafetyText.implicitWidth + 44)
+    height: 38
+    radius: 9
+    color: "#c0281f"
+    border.color: "#ff8a80"
+    Text {
+     id: starlinkSafetyText
+     objectName: "starlinkSafetyText"
+     anchors.centerIn: parent
+     text: "ЗЛІТ ЗАБОРОНЕНО: " + ((starlinkDish.safety && starlinkDish.safety.text) || "Starlink оновлюється")
+     color: "white"
+     font.pixelSize: 15
+     font.bold: true
+    }
+   }
+   Rectangle {
     objectName: "flightAlertBanner"
-    visible: flightAlerts.active
+    visible: flightAlerts.active && !(typeof starlinkDish !== "undefined" && starlinkDish !== null && starlinkDish.safety !== undefined && starlinkDish.safety.blocked === true)
     z: 70
     anchors.top: parent.top
     anchors.horizontalCenter: parent.horizontalCenter
@@ -400,6 +422,9 @@ ApplicationWindow {
     telemetry:t
     video:vd
     landingZone: landingZoneRuntime
+    starlinkAvailable: starlinkDish.available
+    starlinkStatus: starlinkDish.status
+    starlinkSafety: starlinkDish.safety
     mapShown: w.mainSource >= 0 && extraWindows.windows[w.mainSource] !== undefined && extraWindows.windows[w.mainSource].kind === "map"
     onPositionChanged: function(name, x, y) { w.osdUndo = w.osdUndo.concat([station.osdElements]); station.setOSDElementPosition(name, x, y) }
    }
@@ -734,5 +759,6 @@ ApplicationWindow {
  Popup{id:devices;objectName:"devices";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(960,w.width-40);height:Math.min(660,w.height-60);background:Rectangle{color:theme.surface;border.color:theme.lineStrong;radius:14}onAboutToShow:{devicesContent.active=true;if(!devicesModel.scanning&&devicesModel.discovered.length===0)devicesModel.discoverOpenIPC()}contentItem:Loader{id:devicesContent;objectName:"devicesContent";anchors.fill:parent;active:false;sourceComponent:Component{DevicesPanel{anchors.fill:parent;anchors.margins:18;onCloseRequested:devices.close();onActivateDevice:function(deviceId){devices.close();connectDevice(deviceId)}}}}}
  Popup{id:backupFailurePopup;modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(500,w.width-40);padding:18;background:Rectangle{color:theme.surface;border.color:theme.bad;radius:12}contentItem:ColumnLayout{spacing:12;Text{id:backupFailureText;color:fg;wrapMode:Text.WordWrap;Layout.fillWidth:true}Button{text:"Зрозуміло";onClicked:backupFailurePopup.close()}}}
 }
+
 
 

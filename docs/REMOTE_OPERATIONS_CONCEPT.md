@@ -60,7 +60,28 @@ This records decisions agreed with the product owner, so later work builds on th
 - Control is taken automatically and never taken away by the station; the flight controller has its
   own failsafe for link loss.
 
+## Starlink updates and the local take-off ban (owner decision, 2026-11-30)
+
+The station reads the dish's software-update status (`software_update_stats`: state, progress,
+requires-reboot, `swupdate_reboot_ready`) together with the dish's own state and uptime.
+
+- While the dish updates, the flight bar shows «Оновлення Starlink NN%» (the percentage comes from
+  the dish; nothing is invented if the dish reports none) and a red banner «ЗЛІТ ЗАБОРОНЕНО: …».
+- When the dish says a reboot is required, or the update is faulted, the same red ban stays, even
+  while the dish is offline during the reboot.
+- A dish that boots or reports a very young uptime, or whose software version changed, is treated
+  as updating/rebooting; the ban clears by itself after 60 seconds of a stable connected state.
+- Two Starlink OSD tiles (off by default, enabled in OSD settings and kept in presets): state with
+  latency, and quality (obstruction, loss, downlink/uplink). During an update the state tile shows
+  the update instead.
+- This is a local advisory and a station-readiness block. The project has no RC transmitter path, so
+  the station cannot physically prevent arming from the pilot's radio; the ban means «the station
+  says not ready» and is visible to the pilot. A real RC-channel lock, and a controller-as-joystick
+  control path to the camera, is a separate future safety epic with explicit hardware, failsafe and
+  flight-test requirements; it is not implemented and must not be added inside this status feature.
+
 ## Link-loss diagnosis (agreed 2026-11-28)
+
 The pilot must see at once where the chain camera → Starlink → internet → pilot's PC → decoder broke,
 in plain words, and the station fixes what it can by itself.
 1. Stream analysis on the PC: packets arriving, loss, jitter, bitrate, packets without frames.
@@ -406,3 +427,4 @@ Account and ends by switching to the new account (restart).
   on another PC pulls the account's servers and settings; a forgotten password is recovered by
   e-mail (Brevo with a verified sender address for now). Without internet the pilot makes a local
   account.
+

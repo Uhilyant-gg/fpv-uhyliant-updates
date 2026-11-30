@@ -24,6 +24,17 @@ GET_HISTORY, DISH_GET_HISTORY = 1007, 2006
 GET_LOCATION, GET_LOCATION_ANSWERS = 1017, (1017, 2017)
 
 STATE_TEXT = {0: "стан невідомий", 1: "на зв’язку", 2: "шукає супутник", 3: "завантажується"}
+SOFTWARE_UPDATE_TEXT = {
+    0: "стан невідомий",
+    1: "немає оновлення",
+    2: "завантажується",
+    3: "перевіряється",
+    4: "записується",
+    5: "перевірка після запису",
+    6: "потрібне перезавантаження",
+    7: "вимкнено",
+    8: "помилка оновлення",
+}
 ALERT_TEXT = {
     1: "двигуни антени заблоковані",
     2: "антена вимкнулась від перегріву",
@@ -231,7 +242,17 @@ def status(message: dict) -> dict:
     alerts = _message(message, 1005)
     device = _message(message, 2)
     info = _message(message, 1)
+    update = _message(message, 1026)
+    update_state = _int(update, 1, _int(message, 1021, 0))
+    progress = max(0.0, min(1.0, _float(update, 2, 0.0)))
+    requires_reboot = bool(_int(update, 3, 0)) or bool(_int(message, 1030, 0)) or update_state == 6
     return {
+        "softwareUpdateState": update_state,
+        "softwareUpdateText": SOFTWARE_UPDATE_TEXT.get(update_state, "стан невідомий"),
+        "softwareUpdateProgress": round(progress * 100),
+        "updateRequiresReboot": requires_reboot,
+        "rebootScheduledUtc": _int(update, 4, 0),
+        "secondsUntilRebootPossible": _int(message, 1031, 0),
         "state": _int(message, 1006, 0),
         "stateText": STATE_TEXT.get(_int(message, 1006, 0), "стан невідомий"),
         "latencyMs": round(_float(message, 1009, 0.0)),

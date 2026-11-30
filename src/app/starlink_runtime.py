@@ -14,6 +14,7 @@ import time
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
 import starlink_dish as sd
+from starlink_safety import StarlinkUpdateGate
 
 POLL_MS = 3000
 LOCATION_EVERY_S = 30  # while the dish gives its position
@@ -42,6 +43,8 @@ class StarlinkRuntime(QObject):
         self._available = False
         self._reason = ""
         self._last_cause = ""
+        self._gate = StarlinkUpdateGate(clock)
+        self._safety = self._gate.observe(False, None)
         self._status.connect(self._apply)
         self._cause.connect(self._apply_cause)
         self._located.connect(self._apply_location)
@@ -70,6 +73,10 @@ class StarlinkRuntime(QObject):
     def position(self):
         """The dish's (the drone's) position when Starlink gives it: {lat, lon, alt}; else empty."""
         return dict(self._position)
+
+    @Property("QVariantMap", notify=changed)
+    def safety(self):
+        return dict(self._safety)
 
     @Property(str, notify=changed)
     def lastOutageCause(self):
@@ -183,6 +190,7 @@ class StarlinkRuntime(QObject):
             host = self._host()
             if host:
                 self._ask_location(host)
+        self._safety = self._gate.observe(self._available, self._data)
         self.changed.emit()
 
     @Slot(int)
