@@ -25,6 +25,7 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "StatusChip.qml",
                 "Theme.qml",
                 "BackupPanel.qml",
+                "BroadcastSettingsPanel.qml",
                 "CameraSettingsDialog.qml",
                 "ControllerPanel.qml",
                 "DevicesPanel.qml",
