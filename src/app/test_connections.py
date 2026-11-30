@@ -649,3 +649,21 @@ def test_control_host_reaches_the_camera_by_any_working_way(runtime):
     runtime.setAddress("c1", "starlink", "2001:db8::10")
     runtime.select("c1", "starlink")
     assert runtime.control_host("c1") == "192.168.1.10", "never over Starlink's public address"
+
+
+def test_pushed_packets_are_tapped_for_a_broadcast(push_runtime, tmp_path):
+    rt = push_runtime
+    FakeRelay.made = []
+    rt._relay_factory = FakeRelay
+    rt.setAddress("c1", "static", "93.170.12.5")
+    rt.select("c1", "static")
+    rt.push_url_for({"id": "c1"})
+    relay = FakeRelay.made[0]
+    seen = []
+    rt.pushPacket.connect(lambda device, data: seen.append((device, data)))
+    assert relay.on_packet is not None, "the relay offers its packets to the station"
+    relay.on_packet(b"packet-bytes")
+    assert seen == [("c1", b"packet-bytes")], "the broadcast receives the same packets"
+    rt._addresses["c1"]["pushCodec"] = "h264"
+    assert rt.pushCodecFor("c1") == "h264"
+    assert rt.pushCodecFor("c2") == ""
