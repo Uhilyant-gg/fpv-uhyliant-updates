@@ -14,10 +14,9 @@ def test_station_settings_exposes_separate_video_broadcast_tab():
 
 
 def test_broadcast_panel_is_configuration_only():
-    assert "Запуск, зупинка й поточний стан будуть на польотному екрані" in PANEL
+    assert "Запуск, зупинка й поточний стан — на польотному екрані" in PANEL
     assert "startBroadcast" not in PANEL
     assert "stopBroadcast" not in PANEL
-    assert "broadcastStatus" not in PANEL
 
 
 def test_broadcast_and_recording_settings_are_independent():
@@ -29,22 +28,18 @@ def test_broadcast_and_recording_settings_are_independent():
 def test_broadcast_destination_has_human_validation():
     assert 'objectName: "broadcastDestination"' in PANEL
     assert "rtsp:// або rtsps://" in PANEL
-    assert "srt://" in PANEL
     assert "Адресу не задано" in PANEL
+    assert "rtsp://сервер/потік" in PANEL
 
 
-def test_broadcast_options_cover_agreed_video_controls():
-    for value in (
-        "Чисте відео",
-        "Як на екрані",
-        "OSD станції",
-        "Вікна потоків",
-        "1080p",
-        "720p",
-        "60",
-        "30",
-        "Висока",
-        "Середня",
-        "Економна",
-    ):
-        assert value in PANEL
+def test_broadcast_panel_states_what_is_sent():
+    assert "Чисте відео камери" in PANEL
+    assert "без перекодування" in PANEL
+    assert "OSD станції та додаткові вікна залишаються на станції" in PANEL
+    assert "Станція передає" in PANEL
+    assert "SRT ще не підтримується" in PANEL
+
+
+def test_broadcast_panel_does_not_promise_unsupported_composition():
+    for unavailable in ("Як на екрані", "Вікна потоків", "includeOsd", "includeWindows", "srt://"):
+        assert unavailable not in PANEL

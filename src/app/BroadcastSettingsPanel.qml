@@ -15,39 +15,21 @@ Item {
   category: "video-broadcast"
   property string protocol: "rtsp"
   property string destination: ""
-  property string content: "clean"
-  property string size: "source"
-  property string fps: "source"
-  property string quality: "normal"
-  property bool includeOsd: false
-  property bool includeWindows: false
  }
 
  function validDestination(value) {
   var text = String(value || "").trim()
   if (text === "") return true
-  if (broadcastSettings.protocol === "rtsp") return /^rtsps?:\/\/.+/i.test(text)
-  return /^srt:\/\/.+/i.test(text)
+  return /^rtsps?:\/\/.+/i.test(text)
  }
  function saveDestination() {
   var value = destinationField.text.trim()
   if (!validDestination(value)) {
-   validationMessage = broadcastSettings.protocol === "rtsp"
-    ? "Адреса має починатися з rtsp:// або rtsps://."
-    : "Адреса має починатися з srt://."
+   validationMessage = "Адреса має починатися з rtsp:// або rtsps://."
    return
   }
   broadcastSettings.destination = value
   validationMessage = value === "" ? "Адресу не задано. Вкажіть сервер перед початком трансляції." : "Налаштування збережено."
- }
-
- component Choice: Button {
-  property bool on: false
-  implicitHeight: 34
-  font.pixelSize: 12
-  font.bold: on
-  background: Rectangle { radius: 7; color: parent.on ? theme.okTint : (parent.hovered ? theme.hover : theme.surface2); border.color: parent.on ? theme.ok : theme.line }
-  contentItem: Text { text: parent.text; font: parent.font; color: theme.text; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; leftPadding: 8; rightPadding: 8 }
  }
 
  Flickable {
@@ -61,7 +43,7 @@ Item {
    spacing: 12
    Text { text: "Трансляція відео"; color: theme.text; font.pixelSize: theme.title; font.bold: true }
    Text {
-    text: "Тут задаються лише параметри. Запуск, зупинка й поточний стан будуть на польотному екрані поруч із записом відео."
+    text: "Запуск, зупинка й поточний стан — на польотному екрані, кнопка «◉ LIVE» поруч із записом."
     color: theme.textDim; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }
 
@@ -75,8 +57,8 @@ Item {
      Text { text: "Куди передавати"; color: theme.text; font.bold: true }
      RowLayout {
       Layout.fillWidth: true; spacing: 6
-      Choice { objectName: "broadcastProtocolRtsp"; text: "RTSP"; on: broadcastSettings.protocol === "rtsp"; onClicked: broadcastSettings.protocol = "rtsp" }
-      Choice { objectName: "broadcastProtocolSrt"; text: "SRT"; on: broadcastSettings.protocol === "srt"; onClicked: broadcastSettings.protocol = "srt" }
+      Text { text: "RTSP"; color: theme.text; font.bold: true }
+      Text { text: "SRT ще не підтримується"; color: theme.textFaint; font.pixelSize: 12 }
      }
      RowLayout {
       Layout.fillWidth: true; spacing: 8
@@ -84,7 +66,7 @@ Item {
        id: destinationField
        objectName: "broadcastDestination"
        text: broadcastSettings.destination
-       placeholderText: broadcastSettings.protocol === "rtsp" ? "rtsp://сервер/потік" : "srt://сервер:порт"
+       placeholderText: "rtsp://сервер/потік"
        Layout.fillWidth: true
        onAccepted: root.saveDestination()
       }
@@ -96,33 +78,19 @@ Item {
 
    Rectangle {
     Layout.fillWidth: true
-    implicitHeight: optionsFlow.implicitHeight + 20
+    implicitHeight: contentColumn.implicitHeight + 20
     radius: 10; color: theme.surface2; border.color: theme.line
-    Flow {
-     id: optionsFlow
-     anchors.fill: parent; anchors.margins: 10; spacing: 12
-     RowLayout {
-      Text { text: "Вміст"; color: theme.textDim }
-      Choice { text: "Чисте відео"; on: broadcastSettings.content === "clean"; onClicked: broadcastSettings.content = "clean" }
-      Choice { text: "Як на екрані"; on: broadcastSettings.content === "screen"; onClicked: broadcastSettings.content = "screen" }
-      Choice { text: "Вибрати"; on: broadcastSettings.content === "custom"; onClicked: broadcastSettings.content = "custom" }
+    ColumnLayout {
+     id: contentColumn
+     anchors.fill: parent; anchors.margins: 10; spacing: 6
+     Text { text: "Що йде в трансляцію"; color: theme.text; font.bold: true }
+     Text {
+      text: "Чисте відео камери — те саме, що бачить пілот. Станція передає його без перекодування, тож OSD станції та додаткові вікна залишаються на станції."
+      color: theme.textDim; wrapMode: Text.WordWrap; Layout.fillWidth: true
      }
-     RowLayout {
-      visible: broadcastSettings.content === "custom"
-      Choice { text: (broadcastSettings.includeOsd ? "✓ " : "") + "OSD станції"; on: broadcastSettings.includeOsd; onClicked: broadcastSettings.includeOsd = !broadcastSettings.includeOsd }
-      Choice { text: (broadcastSettings.includeWindows ? "✓ " : "") + "Вікна потоків"; on: broadcastSettings.includeWindows; onClicked: broadcastSettings.includeWindows = !broadcastSettings.includeWindows }
-     }
-     RowLayout {
-      Text { text: "Розмір"; color: theme.textDim }
-      Repeater { model: [{v:"source",t:"Як є"},{v:"1080",t:"1080p"},{v:"720",t:"720p"},{v:"480",t:"480p"}]; delegate: Choice { required property var modelData; text: modelData.t; on: broadcastSettings.size === modelData.v; onClicked: broadcastSettings.size = modelData.v } }
-     }
-     RowLayout {
-      Text { text: "Кадри"; color: theme.textDim }
-      Repeater { model: [{v:"source",t:"Як у камери"},{v:"60",t:"60"},{v:"30",t:"30"}]; delegate: Choice { required property var modelData; text: modelData.t; on: broadcastSettings.fps === modelData.v; onClicked: broadcastSettings.fps = modelData.v } }
-     }
-     RowLayout {
-      Text { text: "Якість"; color: theme.textDim }
-      Repeater { model: [{v:"high",t:"Висока"},{v:"normal",t:"Середня"},{v:"low",t:"Економна"}]; delegate: Choice { required property var modelData; text: modelData.t; on: broadcastSettings.quality === modelData.v; onClicked: broadcastSettings.quality = modelData.v } }
+     Text {
+      text: "Розмір, кадри й бітрейт задає відеопресет камери: клавіші 1…0 на польотному екрані."
+      color: theme.textDim; wrapMode: Text.WordWrap; Layout.fillWidth: true
      }
     }
    }
