@@ -183,6 +183,14 @@ To try on a camera: whether an IDR request exists in the installed build.
   text as root, is never used). MAVLink goes to the station's MAVLink reader on UDP 127.0.0.1:14550,
   MSP (polled with read-only requests) and CRSF to their readers; the telemetry source switches to it.
 - To verify on hardware: busybox stty/timeout/od on the camera, which UART the flight controller is on.
+- UART audit (owner request, 2026-11-30): "Обладнання" → «Перевірити UART» gives a read-only report of
+  every camera serial port: camera model/architecture/memory, then for each port what answers —
+  MAVLink, MSP (Betaflight/INAV) or CRSF — and a verdict whether a separate RC input is visible.
+  It pauses the flight-controller stream for a few seconds, never runs while armed, sends no RC
+  frames (only the same short MSP "which controller are you?" question as normal detection) and
+  never touches the camera console port. This report is the prerequisite for any future
+  controller-as-joystick control path: with two UARTs one is telemetry/OSD and the other must be the
+  CRSF RC input; failsafe stays entirely on the flight controller (no CRSF frames → its own failsafe).
 
 ## Map and wind
 - Satellite base map (Esri World Imagery); download a selected area in advance, or automatically

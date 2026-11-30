@@ -188,6 +188,16 @@ Item {
      spacing: 8
      Button { objectName: "fcLinkSearch"; text: "Шукати знову"; onClicked: fcLink.search() }
      Button { objectName: "fcLinkManualToggle"; text: manualBox.visible ? "Сховати ручні" : "Вручну…"; onClicked: manualBox.visible = !manualBox.visible }
+     Button { objectName: "fcUartAudit"; text: fcLink.auditBusy ? "Перевіряю…" : "Перевірити UART"; enabled: !fcLink.auditBusy; onClicked: fcLink.auditUarts() }
+    }
+    Text {
+     objectName: "fcUartAuditResult"
+     visible: fcLink.uartAuditText !== ""
+     text: fcLink.uartAuditText
+     color: root.sub
+     font.pixelSize: 12
+     wrapMode: Text.WordWrap
+     Layout.fillWidth: true
     }
     RowLayout {
      id: manualBox
