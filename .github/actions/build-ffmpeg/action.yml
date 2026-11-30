@@ -36,6 +36,7 @@ runs:
       run: |
         ./configure \
           --arch=x86_64 --target-os=mingw32 --cross-prefix=x86_64-w64-mingw32- \
+          --ar=ar --ranlib=ranlib --windres=windres --strip=strip --nm=nm \\
           --prefix="$GITHUB_WORKSPACE/ffmpeg-build" \
           --disable-everything --disable-doc --disable-debug --enable-small --disable-autodetect \
           --enable-protocol=file,pipe,tcp,udp \
@@ -72,5 +73,6 @@ runs:
         if (-not (Test-Path "$env:RUNNER_TEMP\out.ts") -or (Get-Item "$env:RUNNER_TEMP\out.ts").Length -lt 1000) { throw 'The narrow ffmpeg could not encode with h264_mf' }
         $size = [math]::Round((Get-Item $ffmpeg).Length / 1MB, 1)
         Write-Output "narrow ffmpeg.exe: $size MB"
+
 
 
