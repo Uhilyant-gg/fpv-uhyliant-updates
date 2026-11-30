@@ -36,7 +36,8 @@ HEIGHTS = {'screen': 1080, '1080': 1080, '720': 720, '480': 480}
 TEXT = {
     'no-video': 'Немає відео для трансляції. Спочатку підключіть камеру.',
     'no-destination': 'Не задано адресу трансляції. Вкажіть її в «Налаштування станції» → «Трансляція відео».',
-    'no-source': 'Станція бере відео не по RTSP (режим статичної IP). У цьому режимі транслюйте «як на екрані».',
+    'no-source': 'Станція не має відео камери для трансляції в цьому режимі. Підключіть камеру.',
+    'no-codec': 'Станція ще не знає формату відео камери. Зачекайте, поки вона зчитає камеру, або виберіть «як на екрані».',
     'clean-rtsp': 'Чисте відео передається лише на RTSP-сервер. Для SRT або RTMP виберіть «як на екрані».',
     'no-encoder': 'Для трансляції «як на екрані» потрібен кодувальник у комплекті станції. Перевстановіть повну версію.',
     'connecting': 'Підключаюся до сервера трансляції…',
@@ -73,13 +74,21 @@ class BroadcastRuntime(QObject):
     streamingChanged = Signal()
 
     def __init__(
-        self, settings=None, passthrough_factory=None, composed_factory=None, encoder_available=None, parent=None
+        self,
+        settings=None,
+        passthrough_factory=None,
+        composed_factory=None,
+        tap_factory=None,
+        encoder_available=None,
+        parent=None,
     ):
         super().__init__(parent)
         self._settings = settings or app_paths.settings()
         self._passthrough_factory = passthrough_factory or self._default_passthrough
         self._composed_factory = composed_factory or self._default_composed
+        self._tap_factory = tap_factory or self._default_tap
         self._encoder_available = encoder_available
+        self._push_codec = ''
         self._video_available = False
         self._source_url = ''
         self._streaming = False
@@ -114,6 +123,12 @@ class BroadcastRuntime(QObject):
             target_height=height,
             fps=fps,
         )
+
+    @staticmethod
+    def _default_tap(destination, codec):
+        import rtp_broadcast
+
+        return rtp_broadcast.RtpTapTransport(destination, codec=codec)
 
     # --- settings ------------------------------------------------------------------------
     def _value(self, key, default=''):
@@ -180,7 +195,9 @@ class BroadcastRuntime(QObject):
             return False
         options = self.options
         if options['content'] == 'clean':
-            return bool(self._source_url) and self.destination.lower().startswith(('rtsp://', 'rtsps://'))
+            return bool(self._source_url or self._push_codec) and self.destination.lower().startswith(
+                ('rtsp://', 'rtsps://')
+            )
         return self.encoderAvailable
 
     @Property(str, notify=changed)
@@ -217,6 +234,29 @@ class BroadcastRuntime(QObject):
             return
         self._source_url = url
         self.changed.emit()
+
+    @Slot(str)
+    def setPushSource(self, codec):
+        """The codec of video the camera pushes to this PC ('' when the video is pulled by RTSP)."""
+        codec = str(codec or '').strip().lower()
+        if codec == self._push_codec:
+            return
+        self._push_codec = codec
+        self.changed.emit()
+
+    @Slot(bytes)
+    def pushPacket(self, packet):
+        """One RTP packet tapped from the station's relay, for a clean broadcast of pushed video."""
+        transport = self._transport
+        if transport is None or self._composed:
+            return False
+        send = getattr(transport, 'send', None)
+        if send is None:
+            return False
+        try:
+            return bool(send(packet))
+        except Exception:
+            return False
 
     @Slot()
     def refreshSettings(self):
@@ -261,9 +301,12 @@ class BroadcastRuntime(QObject):
         else:
             if not self.destination.lower().startswith(('rtsp://', 'rtsps://')):
                 return self._fail(TEXT['clean-rtsp'])
-            if not self._source_url:
-                return self._fail(TEXT['no-source'])
-            factory = lambda: self._passthrough_factory(self._source_url, self.destination)  # noqa: E731
+            if self._source_url:
+                factory = lambda: self._passthrough_factory(self._source_url, self.destination)  # noqa: E731
+            elif self._push_codec:
+                factory = lambda: self._tap_factory(self.destination, self._push_codec)  # noqa: E731
+            else:
+                return self._fail(TEXT['no-codec'])
         self._composed = composed
         self._starting = True
         self._result = None

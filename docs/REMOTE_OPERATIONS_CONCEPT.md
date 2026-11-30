@@ -197,8 +197,10 @@ flight controller has no GPS, the map shows the drone from it (a ring instead of
   what to record: what goes on air (clean camera video / the flight screen as the pilot sees it /
   a choice of the station OSD and the extra stream windows), size, frames and quality.
 - Clean camera video is republished packet by packet without decoding or re-encoding
-  (`rtsp_publish.py`), so the picture is exactly the camera's and the CPU stays low; it goes to an
-  RTSP server.
+  (`rtsp_publish.py`), so the picture is exactly the camera's and the CPU stays low. It follows the
+  camera connection the station already has: the camera's RTSP stream when the station pulls it, or
+  the same RTP packets the station relays when the camera pushes them ("Static IP", Starlink). One
+  setting, any connection; the destination is an RTSP server.
 - The composed picture is encoded on the station by ffmpeg, which now ships with the package
   (LGPL build from BtbN FFmpeg-Builds, no GPL codecs: H.264 through Media Foundation or OpenH264;
   fetched by `tools/fetch_ffmpeg.py`, pinned by SHA-256, never committed). It can go to RTSP, SRT or

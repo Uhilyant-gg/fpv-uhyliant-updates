@@ -203,3 +203,36 @@ def test_relay_with_smoothing_still_delivers_everything_in_order():
         relay.stop()
         player.close()
         camera.close()
+
+
+def test_relay_taps_the_same_packets_and_survives_a_broken_listener():
+    listen, forward = free_udp_port(), free_udp_port()
+    player = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    player.bind(("127.0.0.1", forward))
+    player.settimeout(2)
+    relay = RtpRelay(listen, forward)
+    tapped = []
+    relay.on_packet = tapped.append
+    assert relay.start()
+    try:
+        camera = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        for seq in range(5):
+            camera.sendto(packet(seq), ("127.0.0.1", listen))
+        received = [player.recv(2048) for _ in range(5)]
+        assert [parse_rtp(p)[0] for p in received] == list(range(5))
+        deadline = time.monotonic() + 2
+        while len(tapped) < 5 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert [parse_rtp(p)[0] for p in tapped] == list(range(5)), "the tap sees the same packets"
+
+        def broken(data):
+            raise RuntimeError("a listener must never stop the player's video")
+
+        relay.on_packet = broken
+        camera.sendto(packet(9), ("127.0.0.1", listen))
+        assert parse_rtp(player.recv(2048))[0] == 9, "video still reaches the player"
+        assert relay.on_packet is None, "a broken listener is dropped"
+    finally:
+        relay.stop()
+        player.close()
+        camera.close()

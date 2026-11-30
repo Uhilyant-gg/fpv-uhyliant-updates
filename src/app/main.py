@@ -409,14 +409,21 @@ def main():
     dvr_runtime.recordingChanged.connect(lambda: s.setRecordingActive(dvr_runtime.recording))
 
     def sync_broadcast_video():
-        # A broadcast republishes the camera's own RTSP stream; pushed (static IP) video has none.
+        # Clean broadcast uses the camera's own picture: an RTSP stream when the station pulls it, or
+        # the same RTP packets the station already relays when the camera pushes them to this PC.
         playing = str(v.state) == 'playing'
         url = str(v.url or '')
-        source = url if playing and url.lower().startswith('rtsp://') else ''
+        rtsp = playing and url.lower().startswith('rtsp://')
         broadcast.setVideoAvailable(playing)
-        broadcast.setSourceUrl(source)
+        broadcast.setSourceUrl(url if rtsp else '')
+        broadcast.setPushSource('' if rtsp or not playing else connections.pushCodecFor(d.activeId))
+
+    def tap_push_packet(device_id, packet):
+        if device_id == d.activeId:
+            broadcast.pushPacket(packet)
 
     v.changed.connect(sync_broadcast_video)
+    connections.pushPacket.connect(tap_push_packet)
 
     def feed_auto():
         # Once a second in flight: how the link behaves, for the "Auto" video preset.

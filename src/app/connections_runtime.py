@@ -53,6 +53,8 @@ class ConnectionsRuntime(QObject):
     _bound = Signal(str, object)
     _setupDone = Signal(str, object)
     _inspected = Signal(str, str, object)
+    # RTP of video the camera pushes to this PC ("Static IP"): a broadcast may tap the same packets.
+    pushPacket = Signal(str, bytes)
 
     def __init__(
         self,
@@ -207,6 +209,17 @@ class ConnectionsRuntime(QObject):
         """Stream counters of the last window for pushed video, or None without a relay."""
         relay = self._relays.get(device_id)
         return relay.window() if relay is not None else None
+
+    def pushCodecFor(self, device_id) -> str:
+        """The codec of the camera's pushed video (h264/h265), or '' when it is not known."""
+        return str(self._addresses.get(device_id, {}).get("pushCodec", "") or "")
+
+    def _relay_packet(self, device_id, data):
+        # Runs in the relay's thread; Qt delivers it to the station's thread.
+        try:
+            self.pushPacket.emit(device_id, data)
+        except RuntimeError:
+            pass
 
     def control_host(self, device_id) -> str:
         """Where the station can reach the camera to change its settings, in flight too.
@@ -431,6 +444,7 @@ class ConnectionsRuntime(QObject):
             forward = pv.free_loopback_port()
             relay = self._relay_factory(port, forward, codec=addresses.get("pushCodec", "h265")) if forward else None
             if relay is not None and relay.start():
+                relay.on_packet = lambda data, device_id=device_id: self._relay_packet(device_id, data)
                 self._relays[device_id] = relay
                 player_port = forward
         path = pv.write_sdp(

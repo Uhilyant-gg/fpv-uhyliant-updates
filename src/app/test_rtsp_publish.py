@@ -340,7 +340,8 @@ def test_publish_sdp_carries_the_camera_track_as_sendonly():
     assert "m=video 0 RTP/AVP 96" in lines
     assert "a=rtpmap:96 H264/90000" in lines
     assert "a=fmtp:96 sprop-parameter-sets=Z0LgHtoCgPaBAAA=,aM48gA==;packetization-mode=1" in lines
-    assert lines[-2] == "a=sendonly"
+    assert lines[-3] == "a=sendonly"
+    assert lines[-2] == "a=control:trackID=0"
     assert lines[-1] == ""
     assert text.endswith("\r\n")
 
@@ -458,9 +459,9 @@ def test_publisher_announces_and_forwards_the_packets_byte_for_byte():
         assert announce["body"] == publish_sdp(info).encode()
         assert announce["headers"]["content-type"] == "application/sdp"
         setup = server.request_for("SETUP")
-        assert setup["headers"]["transport"] == "RTP/AVP/TCP;unicast;interleaved=0-1"
+        assert setup["headers"]["transport"] == "RTP/AVP/TCP;unicast;interleaved=0-1;mode=record"
         assert setup["headers"]["session"] == DEST_SESSION
-        assert setup["url"] == f"rtsp://127.0.0.1:{server.port}/live/"
+        assert setup["url"] == f"rtsp://127.0.0.1:{server.port}/live/{info['control']}"
         assert server.request_for("RECORD")["headers"]["session"] == DEST_SESSION
         assert server.request_for("GET_PARAMETER")["headers"]["session"] == DEST_SESSION
         assert server.request_for("TEARDOWN")["headers"]["session"] == DEST_SESSION

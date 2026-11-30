@@ -40,6 +40,10 @@ class FakeTransport:
         self.pushed.append(image)
         return True
 
+    def send(self, packet):
+        self.pushed.append(packet)
+        return True
+
     def snapshot(self):
         return {
             'state': self.state,
@@ -119,7 +123,24 @@ def test_clean_broadcast_requires_an_rtsp_source():
     instance.setSourceUrl('')
     assert instance.canStart is False
     assert instance.start() is False
-    assert 'режим статичної IP' in instance.status
+    assert 'ще не знає формату відео' in instance.status
+
+
+def test_clean_broadcast_taps_video_the_camera_pushes_when_rtsp_is_unavailable():
+    instance, _, _ = runtime()
+    tapped = FakeTransport(state='connecting')
+    seen = []
+    instance._tap_factory = lambda destination, codec: seen.append((destination, codec)) or tapped
+    instance.setVideoAvailable(True)
+    instance.setSourceUrl('')
+    instance.setPushSource('h265')
+    assert instance.canStart is True
+    assert instance.start() is True
+    assert wait_live(instance)
+    assert seen == [('rtsp://example.test/live', 'h265')]
+    packet = b'\x80\x60' + b'\x00' * 10
+    assert instance.pushPacket(packet) is True
+    assert tapped.pushed == [packet], 'the tapped packet goes to the same publisher'
 
 
 def test_clean_broadcast_uses_the_passthrough_and_reports_live():

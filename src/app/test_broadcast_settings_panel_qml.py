@@ -49,7 +49,7 @@ def test_broadcast_options_are_locked_while_streaming():
 
 
 def test_broadcast_panel_explains_the_clean_and_composed_ways():
-    assert "без перекодування" in PANEL
+    assert "без перекодування" in PANEL and "за будь-якого з'єднання" in PANEL
     assert "Кодується на станції" in PANEL
     assert "потрібен кодувальник у комплекті станції" in PANEL
     assert 'objectName: "broadcastEncoderNote"' in PANEL

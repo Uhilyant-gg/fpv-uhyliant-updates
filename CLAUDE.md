@@ -26,8 +26,8 @@
 - "+ Додати камеру" with automatic flashing and built-in checks; camera ⚙ (FC port/baud, plugins later).
 - Starlink on the flight screen and Starlink OSD elements; richer flight log (video plus synced graphs, export).
 - Трансляція відео: вкладка повторює налаштування запису (вміст, розмір, кадри, якість); чисте відео
-  камери йде без перекодування, «як на екрані» кодує ffmpeg, який тепер їде в комплекті (LGPL).
-  Лишилося: перевірити на реальному медіасервері й каналі; у режимі статичної IP — лише «як на екрані».
+  камери працює за будь-якого з'єднання (RTSP-потяг або перехоплення RTP-ретрансляції), «як на екрані»
+  кодує ffmpeg, який їде в комплекті (LGPL). Лишилося: перевірити на реальному медіасервері й каналі.
 - Not yet verified on real hardware: ZeroTier controller on Windows, firewall, camera join, composed
   recording performance, the account key in Windows Credential Manager, the RTSP broadcast to a real
   media server.

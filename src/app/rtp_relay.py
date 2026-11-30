@@ -194,6 +194,8 @@ class RtpRelay:
     def __init__(self, listen_port: int, forward_port: int, codec: str = "h265", clock=time.monotonic):
         self.listen_port = listen_port
         self.forward_port = forward_port
+        # Optional: whoever needs the same packets (a broadcast of clean camera video).
+        self.on_packet = None
         self._clock = clock
         self._stats = RtpStats(codec)
         self._smoother = Smoother()
@@ -240,6 +242,13 @@ class RtpRelay:
                 header = parse_rtp(data)
                 if header is None:
                     continue  # the port is open to the internet: only RTP video goes on to the player
+                listener = self.on_packet
+                if listener is not None:
+                    try:
+                        listener(data)
+                    except Exception:
+                        # A broadcast listener must never break the player's video.
+                        self.on_packet = None
                 now = self._clock()
                 with self._lock:
                     self._stats.feed(data, now)

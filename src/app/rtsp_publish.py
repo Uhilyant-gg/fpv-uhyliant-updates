@@ -152,6 +152,17 @@ def _session_token(value: str) -> str:
     return str(value or "").split(";", 1)[0].strip()
 
 
+def _publish_track_url(base: str, control: str) -> str:
+    """The SETUP URL of a publishing track: the server's base plus the track control."""
+    control = str(control or "").strip()
+    if control.lower().startswith("rtsp://"):
+        return control
+    if control.startswith("/"):
+        scheme, _, rest = base.partition("://")
+        return f"{scheme}://{rest.split('/', 1)[0]}{control}" if rest else control
+    return base.rstrip("/") + "/" + control
+
+
 def _parse_fmtp(text: str) -> dict:
     """``sprop-parameter-sets=Z0L...,aM4...; packetization-mode=1`` as a dict.
 
@@ -296,6 +307,7 @@ def publish_sdp(info) -> str:
     elif isinstance(fmtp, str) and fmtp.strip():
         lines.append(f"a=fmtp:{payload} {fmtp.strip()}")
     lines.append("a=sendonly")
+    lines.append("a=control:" + str(info.get("control") or "streamid=0"))
     return "\r\n".join(lines) + "\r\n"
 
 
@@ -623,17 +635,18 @@ class RtspPublisher:
         self._link.check(announce, "ANNOUNCE")
         base = announce.header("content-base") or announce.header("location") or self.url
         session = _session_token(announce.header("session"))
-        setup_headers = {"Transport": "RTP/AVP/TCP;unicast;interleaved=0-1"}
+        setup_url = _publish_track_url(base, str(self.info.get("control") or "streamid=0"))
+        setup_headers = {"Transport": "RTP/AVP/TCP;unicast;interleaved=0-1;mode=record"}
         if session:
             setup_headers["Session"] = session
-        setup = self._link.request("SETUP", base, setup_headers)
+        setup = self._link.request("SETUP", setup_url, setup_headers)
         self._link.check(setup, "SETUP")
         session = _session_token(setup.header("session")) or session
         if not session:
             raise self._link.error("refused", "SETUP without a session")
         self.session = session
-        self.publish_url = setup.header("content-base") or setup.header("location") or base
-        record = self._link.request("RECORD", self.publish_url, {"Session": session, "Range": "npt=0.000-"})
+        self.publish_url = base
+        record = self._link.request("RECORD", base, {"Session": session, "Range": "npt=0.000-"})
         self._link.check(record, "RECORD")
         return True
 
