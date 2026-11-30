@@ -22,12 +22,12 @@ Item {
  function validDestination(value) {
   var text = String(value || "").trim()
   if (text === "") return true
-  return /^(rtsps?|srt|rtmps?):\/\/.+/i.test(text)
+  return /^(rtsps?|rtmps?):\/\/.+/i.test(text)
  }
  function saveDestination() {
   var value = destinationField.text.trim()
   if (!validDestination(value)) {
-   validationMessage = "Адреса має починатися з rtsp://, srt:// або rtmp://."
+   validationMessage = "Адреса має починатися з rtsp:// або rtmp://."
    return
   }
   broadcastSettings.destination = value
@@ -84,7 +84,7 @@ Item {
      Text { text: "Куди передавати"; color: theme.text; font.bold: true }
      RowLayout {
       Layout.fillWidth: true; spacing: 6
-      Text { text: "RTSP, SRT або RTMP"; color: theme.textDim; font.pixelSize: 12 }
+      Text { text: "RTSP або RTMP"; color: theme.textDim; font.pixelSize: 12 }
      }
      RowLayout {
       Layout.fillWidth: true; spacing: 8
@@ -155,3 +155,4 @@ Item {
   }
  }
 }
+

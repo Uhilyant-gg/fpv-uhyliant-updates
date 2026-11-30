@@ -46,6 +46,7 @@ ERROR_HINTS = (
     ('no route to host', 'destination-unreachable'),
     ('name or service not known', 'destination-unreachable'),
     ('protocol not found', 'destination-unsupported'),
+    ('unknown encoder', 'encoder-missing'),
 )
 
 

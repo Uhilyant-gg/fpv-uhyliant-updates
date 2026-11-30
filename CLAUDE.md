@@ -27,7 +27,8 @@
 - Starlink on the flight screen and Starlink OSD elements; richer flight log (video plus synced graphs, export).
 - Трансляція відео: вкладка повторює налаштування запису (вміст, розмір, кадри, якість); чисте відео
   камери працює за будь-якого з'єднання (RTSP-потяг або перехоплення RTP-ретрансляції), «як на екрані»
-  кодує ffmpeg, який їде в комплекті (LGPL). Лишилося: перевірити на реальному медіасервері й каналі.
+  кодує власна вузька збірка ffmpeg (~2 МБ, LGPL, збирається в CI). Лишилося: перевірити на реальному медіасервері й каналі; SRT у вузьку збірку ще не входить.
 - Not yet verified on real hardware: ZeroTier controller on Windows, firewall, camera join, composed
   recording performance, the account key in Windows Credential Manager, the RTSP broadcast to a real
   media server.
+
