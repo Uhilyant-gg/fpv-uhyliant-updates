@@ -26,6 +26,8 @@ Item {
  property var landingZone: ({})
  readonly property var landingPrediction: root.landingZone.prediction || ({})
  readonly property bool landingShown: root.landingZone.enabled === true && root.width > 220
+ // The main video can show a map window instead of a camera; the landing ring does not belong there.
+ property bool mapShown: false
  onLandingPredictionChanged: landingDiagram.requestPaint()
  onLandingShownChanged: landingDiagram.requestPaint()
  property var thresholds: ({})
@@ -482,6 +484,15 @@ Item {
     Layout.fillWidth: true
    }
   }
+ }
+ LandingAreaMarker {
+  objectName: "osdLandingMarker"
+  anchors.fill: parent
+  z: 5
+  active: root.landingShown && !root.editing && !root.mapShown
+  prediction: root.landingPrediction
+  heading: Number(root.telemetry.heading)
+  scaleFactor: root.scaleFactor
  }
  Item {
   id: horizon

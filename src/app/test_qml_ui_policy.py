@@ -45,6 +45,7 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "HomePanel.qml",
                 "InviteCodeRow.qml",
                 "HoverHint.qml",
+                "LandingAreaMarker.qml",
                 "LayoutsPanel.qml",
                 "Main.qml",
                 "MavlinkDiagnostics.qml",
