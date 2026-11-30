@@ -25,7 +25,6 @@ runs:
           pkgconf
           mingw-w64-x86_64-toolchain
           mingw-w64-x86_64-nasm
-          mingw-w64-x86_64-yasm
     - name: Fetch FFmpeg source
       shell: msys2 {0}
       run: |
@@ -73,3 +72,4 @@ runs:
         if (-not (Test-Path "$env:RUNNER_TEMP\out.ts") -or (Get-Item "$env:RUNNER_TEMP\out.ts").Length -lt 1000) { throw 'The narrow ffmpeg could not encode with h264_mf' }
         $size = [math]::Round((Get-Item $ffmpeg).Length / 1MB, 1)
         Write-Output "narrow ffmpeg.exe: $size MB"
+
