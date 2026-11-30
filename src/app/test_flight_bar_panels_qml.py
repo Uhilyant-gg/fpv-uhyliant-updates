@@ -40,6 +40,10 @@ Link = make('Link', {'history': 'QVariantList', 'fps': int, 'lost': bool, 'lostS
 Dvr = make('Dvr', {'recording': bool, 'canStart': bool, 'elapsedText': str, 'freeSpaceText': str, 'lowSpace': bool},
            {'toggle': ((), None, lambda self: None)})
 Ctl = make('Ctl', {'health': str, 'summary': str})
+Broadcast = make('Broadcast', {'streaming': bool, 'canStart': bool, 'elapsedText': str, 'status': str,
+                               'statusLevel': str, 'destination': str},
+                 {'toggle': ((), None, lambda self: broadcast_toggles.append(1))})
+broadcast_toggles = []
 Dish = make('Dish', {'available': bool, 'status': 'QVariantMap', 'reason': str, 'lastOutageCause': str}, {'poll': ((), None, lambda self: polled.append(1))})
 polled = []
 VP = make('VP', {'busy': bool}, {'stepBitrateMain': ((int,), bool, lambda self, d: steps.append(d) or True)})
@@ -73,6 +77,7 @@ props = dict(
                                    types=types, zerotierText='', zerotierState='ok'),
     linkMonitor=Link(history=[30, 30, 0, 12, 30], fps=30, lost=False, lostSeconds=0, frameSize='1280×720'),
     dvrRuntime=Dvr(recording=False, canStart=True, elapsedText='', freeSpaceText='вільно 3,1 ГБ', lowSpace=False),
+    broadcastRuntime=Broadcast(streaming=False, canStart=False, elapsedText='', status='', statusLevel='', destination=''),
     controllerRuntime=Ctl(health='ready', summary='Пульт готовий'),
     station=Station(osdEnabled=True),
     videoPresets=VP(busy=False),
@@ -120,6 +125,24 @@ props['dvrRuntime']._v['lowSpace'] = True
 props['dvrRuntime'].changed.emit()
 app.processEvents()
 assert child(bar, 'flightBarLowSpace').property('visible')
+# The broadcast button appears only when a destination is set; live state comes from the runtime.
+live = child(bar, 'broadcastToggle')
+assert not live.property('visible'), 'no destination: no broadcast button'
+props['broadcastRuntime']._v.update(destination='rtsp://example.test/live', canStart=True)
+props['broadcastRuntime'].changed.emit()
+app.processEvents()
+assert live.property('visible') and live.property('enabled')
+live.clicked.emit()
+assert broadcast_toggles == [1], broadcast_toggles
+props['broadcastRuntime']._v.update(streaming=True, elapsedText='00:42')
+props['broadcastRuntime'].changed.emit()
+app.processEvents()
+assert live.property('text') == '◉ LIVE 00:42'
+props['broadcastRuntime']._v.update(streaming=False, status='Не вдалося почати трансляцію', statusLevel='error')
+props['broadcastRuntime'].changed.emit()
+app.processEvents()
+assert child(bar, 'broadcastNotice').property('visible')
+assert child(bar, 'broadcastNotice').property('text') == 'Не вдалося почати трансляцію'
 opened = []
 bar.openHardware.connect(lambda: opened.append('hardware'))
 link.clicked.emit()

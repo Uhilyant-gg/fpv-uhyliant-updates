@@ -213,6 +213,26 @@ Rectangle {
    background: Rectangle { radius: 7; color: dvrRuntime.recording ? theme.bad : (parent.hovered ? theme.hover : theme.surface2); border.color: dvrRuntime.recording ? root.red : theme.line }
    HoverHint { text: "Почати або зупинити запис відео (F9). " + dvrRuntime.freeSpaceText }
   }
+  BarButton {
+   objectName: "broadcastToggle"
+   visible: broadcastRuntime.destination !== "" || broadcastRuntime.streaming
+   enabled: broadcastRuntime.streaming || broadcastRuntime.canStart
+   text: broadcastRuntime.streaming ? "◉ LIVE " + broadcastRuntime.elapsedText : "◉ LIVE"
+   font.bold: true
+   onClicked: broadcastRuntime.toggle()
+   contentItem: Text { text: parent.text; font: parent.font; color: broadcastRuntime.streaming ? "white" : (parent.enabled ? root.green : root.sub); horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+   background: Rectangle { radius: 7; color: broadcastRuntime.streaming ? theme.ok : (parent.hovered ? theme.hover : theme.surface2); border.color: broadcastRuntime.streaming ? root.green : theme.line }
+   HoverHint { text: broadcastRuntime.status !== "" ? broadcastRuntime.status : (broadcastRuntime.streaming || broadcastRuntime.canStart ? "Трансляція відео камери на свій сервер. Налаштування — у «Налаштування станції» → «Трансляція відео»." : "Трансляція почнеться, коли буде відео камери по RTSP і задана адреса сервера.") }
+  }
+  Text {
+   objectName: "broadcastNotice"
+   visible: broadcastRuntime.statusLevel === "error" || (broadcastRuntime.statusLevel === "info" && broadcastRuntime.status !== "" && !broadcastRuntime.streaming)
+   text: broadcastRuntime.status
+   color: broadcastRuntime.statusLevel === "error" ? root.red : root.sub
+   font.pixelSize: 12
+   elide: Text.ElideRight
+   Layout.maximumWidth: root.compact ? 150 : 240
+  }
   BarButton { objectName: "flightMenuToggle"; text: root.compact ? "☰" : "☰ Меню"; onClicked: root.openMenu() }
   BarButton {
    objectName: "flightBarHide"

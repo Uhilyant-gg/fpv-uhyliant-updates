@@ -301,6 +301,9 @@ def main():
     presets = PresetsRuntime(preset_store, s)
     backup.restored.connect(presets.reload)
     dvr_runtime = DvrRuntime()
+    from broadcast_runtime import BroadcastRuntime
+
+    broadcast = BroadcastRuntime()
     link_monitor = LinkMonitor()
 
     def configure_camera(host, address, port):
@@ -404,6 +407,16 @@ def main():
     secondary.host_resolver = connections.host_for
     v.push_resolver = connections.push_url_for
     dvr_runtime.recordingChanged.connect(lambda: s.setRecordingActive(dvr_runtime.recording))
+
+    def sync_broadcast_video():
+        # A broadcast republishes the camera's own RTSP stream; pushed (static IP) video has none.
+        playing = str(v.state) == 'playing'
+        url = str(v.url or '')
+        source = url if playing and url.lower().startswith('rtsp://') else ''
+        broadcast.setVideoAvailable(playing)
+        broadcast.setSourceUrl(source)
+
+    v.changed.connect(sync_broadcast_video)
 
     def feed_auto():
         # Once a second in flight: how the link behaves, for the "Auto" video preset.
@@ -558,6 +571,7 @@ def main():
         ('flightAlerts', flight_alerts),
         ('presetsRuntime', presets),
         ('dvrRuntime', dvr_runtime),
+        ('broadcastRuntime', broadcast),
         ('linkMonitor', link_monitor),
         ('linkDoctor', link_doctor),
         ('extraWindows', extra_windows),
@@ -594,6 +608,7 @@ def main():
         hardware_e2e.reset()
         credentials.clear()
         dvr_runtime.shutdown()
+        broadcast.shutdown()
         connections.stop()
         camera_features.stop()
         camera_audio.setActive(False)

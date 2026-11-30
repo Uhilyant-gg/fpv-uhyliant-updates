@@ -191,6 +191,24 @@ The Starlink position as a second source is prepared for its return (owner, 2026
 flight controller has no GPS, the map shows the drone from it (a ring instead of an arrow, marked
 "Позиція з антени Starlink"); the map tiles ahead and the wind (10 m level) use it too.
 
+## Broadcasting the camera's video (owner decision, 2026-11-30)
+
+- The station sends the camera's own RTSP video to the pilot's RTSP server without decoding or
+  re-encoding: the same packets, so the pilot's picture is unchanged and the station CPU stays low.
+- Only what the camera sends goes on air. Station OSD, extra stream windows and the map stay on the
+  station. Size, frames and bitrate are the camera's video preset (keys 1…0 on the flight screen).
+- Settings → Station → «Трансляція відео» holds one RTSP address. Starting and stopping is the
+  «◉ LIVE» button on the flight bar next to REC; the station shows connecting, live with the elapsed
+  time, or one plain reason. It never claims a broadcast that did not start.
+- The broadcast is independent of recording: it neither starts nor stops the DVR, and the DVR never
+  touches it.
+- SRT and RTMP are not supported yet; the settings screen says so instead of pretending.
+- Static-IP (pushed) video cannot be broadcast yet: in that mode the station receives RTP and has no
+  RTSP stream of its own to re-publish. Tapping the RTP relay is the later step for that mode.
+- To verify on real hardware: an RTSP server that accepts publishing (for example MediaMTX) plays
+  the stream, the station CPU shows little extra load, and losing the video stops the broadcast with
+  the stated reason.
+
 ## Out of scope
 - Payload-drop / impact-point calculators are not built by this project.
 
