@@ -60,7 +60,7 @@ Audio = make('Audio', {'text': str, 'playing': bool, 'muted': bool, 'volume': in
              {'setMuted': ((bool,), None, lambda self, v: heard.append(('muted', v))),
               'setVolume': ((int,), None, lambda self, v: heard.append(('volume', v))),
               'toggleMute': ((), None, lambda self: heard.append('toggle'))})
-FcLink = make('FcLink', {'text': str, 'streaming': bool, 'manual': 'QVariantMap', 'bauds': 'QVariantList', 'ports': 'QVariantList'},
+FcLink = make('FcLink', {'text': str, 'streaming': bool, 'manual': 'QVariantMap', 'bauds': 'QVariantList', 'ports': 'QVariantList', 'auditBusy': bool, 'uartAuditText': str},
                {'search': ((), None, lambda self: None), 'setManual': ((str, int, str), None, lambda self, p, b, pr: manual_set.append((p, b, pr)))})
 manual_set = []
 Station = make('Station', {'osdEnabled': bool}, {'setOSDEnabled': ((bool,), None, lambda self, v: None)})
