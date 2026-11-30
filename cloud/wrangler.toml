@@ -1,0 +1,19 @@
+# Cloudflare Worker: FPV Uhyliant cloud accounts (protocol v1).
+# Deploy from this folder: `wrangler deploy`.
+
+name = "fpv-uhyliant-accounts"
+main = "worker.mjs"
+compatibility_date = "2025-09-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "fpv-uhyliant-accounts"
+# Paste the database_id printed by `wrangler d1 create fpv-uhyliant-accounts`.
+database_id = "PASTE-DATABASE-ID-HERE"
+
+[vars]
+# The real verified Brevo sender comes from the encrypted secret:
+# `wrangler secret put BREVO_SENDER`; a secret overrides this placeholder.
+BREVO_SENDER = ""
+# Optional display name shown to the pilot in the e-mail:
+# BREVO_SENDER_NAME = "FPV Uhyliant"
