@@ -43,7 +43,7 @@ runs:
           --enable-decoder=rawvideo \
           --enable-muxer=rtsp,mpegts,flv \
           --enable-encoder=h264_mf \
-          --enable-mediafoundation \
+          --enable-mediafoundation --enable-d3d11va \
           --enable-filter=scale,format,null,buffersink,buffersrc,abuffersink,abuffersrc,aresample,anull \
           --enable-swscale --enable-swresample
     - name: Compile
@@ -72,4 +72,5 @@ runs:
         if (-not (Test-Path "$env:RUNNER_TEMP\out.ts") -or (Get-Item "$env:RUNNER_TEMP\out.ts").Length -lt 1000) { throw 'The narrow ffmpeg could not encode with h264_mf' }
         $size = [math]::Round((Get-Item $ffmpeg).Length / 1MB, 1)
         Write-Output "narrow ffmpeg.exe: $size MB"
+
 
