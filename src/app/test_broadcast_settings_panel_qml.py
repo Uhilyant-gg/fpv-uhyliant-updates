@@ -34,5 +34,17 @@ def test_broadcast_destination_has_human_validation():
 
 
 def test_broadcast_options_cover_agreed_video_controls():
-    for value in ("Чисте відео", "Як на екрані", "OSD станції", "Вікна потоків", "1080p", "720p", "60", "30", "Висока", "Середня", "Економна"):
+    for value in (
+        "Чисте відео",
+        "Як на екрані",
+        "OSD станції",
+        "Вікна потоків",
+        "1080p",
+        "720p",
+        "60",
+        "30",
+        "Висока",
+        "Середня",
+        "Економна",
+    ):
         assert value in PANEL
