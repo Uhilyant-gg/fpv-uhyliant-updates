@@ -73,8 +73,9 @@ Item {
  }
  function elementEnabled(name) {
   if (enabledElements[name] !== undefined) return enabledElements[name] === true
-  // The video state is on the flight bar already; it stays off unless the pilot turns it on.
+  // The video state is on the flight bar already; these stay off unless the pilot turns them on.
   return name !== "homeDistance" && name !== "reticle" && name !== "horizon" && name !== "video"
+    && name !== "starlink" && name !== "starlinkQuality"
  }
  // A tile is shown only when it has something to say: no flight controller, no empty "—" boxes.
  // While the pilot arranges the OSD every enabled tile is shown.
@@ -646,5 +647,6 @@ Item {
    onTriggered: root.refreshLayoutIssues()
   }
 }
+
 
 
