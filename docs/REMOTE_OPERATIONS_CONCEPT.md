@@ -455,8 +455,8 @@ Account and ends by switching to the new account (restart).
 
 ## «Перенесення даних» (owner decision, 2026-12-01)
 
-- The station settings tab «Станція» is now «Перенесення даних»: the station's name on top, what is
-  on the station (all of it goes into the file), «Зберегти у файл», «Відновити з файлу», and the
+- The station settings tab «Станція» is now «Перенесення даних»: what is on the station (all of it
+  goes into the file), «Зберегти у файл», «Відновити з файлу», and the
   automatic copy with «Відновити» and «Повернути як було».
 - The station's name moved to «Налаштування сервера» and shows only for a group server (only the
   group's pilots see it).
