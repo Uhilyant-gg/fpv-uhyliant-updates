@@ -148,3 +148,10 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_a_small_map_window_shows_its_buttons_without_the_mouse():
+    source = (Path(__file__).parent / "ExtraVideoWindow.qml").read_text(encoding="utf-8")
+    assert 'visible: root.isMap || hover.hovered || tools.running' in source
+    assert 'visible: !root.fullscreen && (root.isMap || hover.hovered || tools.running)' in source
+    assert 'visible: root.isMap && !root.shownAsMain && !root.fullscreen\n' in source

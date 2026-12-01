@@ -37,6 +37,17 @@ Item {
  readonly property int trailLength: trail.length
  readonly property real zoom: view.map.zoomLevel
  function panTo(lat, lon) { view.map.center = QtPositioning.coordinate(lat, lon) }
+ // A typed point (or one picked in the list): the map goes there close enough to see the ground,
+ // and the station loads the area around it first, so it is not black.
+ function showPoint(lat, lon) {
+  follow = false
+  if (view.map.zoomLevel < 15) view.map.zoomLevel = 15
+  view.map.center = QtPositioning.coordinate(lat, lon)
+  if (typeof mapTiles !== "undefined" && mapTiles) mapTiles.prefetchAround(lat, lon)
+ }
+ function showLastMark() { var m = mapMarks.marks; if (m.length) showPoint(m[m.length - 1].lat, m[m.length - 1].lon) }
+ // When the drone's position first comes, the map goes to it even if it was moved before.
+ onHasDroneChanged: if (hasDrone) { follow = true; Qt.callLater(centreOnDrone) }
  readonly property int trailMax: 600  // ten minutes at one point a second
 
  Settings {
@@ -77,17 +88,48 @@ Item {
   }
  }
 
- MapView {
+ // The map itself, without Qt's MapView: that one keeps sliding after the mouse is let go (a flick
+ // throws the map several times the drag) and tilts it on a two-finger move. Here the place under
+ // the pointer stays under it while dragging, and the map stops where it is let go.
+ Item {
   id: view
   objectName: "flightMapView"
   anchors.fill: parent
-  map.plugin: satellite
-  map.activeMapType: map.supportedMapTypes.length > 0 ? map.supportedMapTypes[map.supportedMapTypes.length - 1] : null
-  map.center: QtPositioning.coordinate(saved.lat, saved.lon)
-  map.zoomLevel: saved.zoom
-  map.bearing: saved.courseUp && root.hasDrone ? root.heading : 0
-  map.copyrightsVisible: false
+  property alias map: map
   Component.onDestruction: { saved.lat = map.center.latitude; saved.lon = map.center.longitude; saved.zoom = map.zoomLevel }
+  Map {
+   id: map
+   anchors.fill: parent
+   plugin: satellite
+   activeMapType: supportedMapTypes.length > 0 ? supportedMapTypes[supportedMapTypes.length - 1] : null
+   center: QtPositioning.coordinate(saved.lat, saved.lon)
+   zoomLevel: saved.zoom
+   bearing: saved.courseUp && root.hasDrone ? root.heading : 0
+   copyrightsVisible: false
+   DragHandler {
+    id: panHandler
+    objectName: "flightMapPan"
+    target: null
+    acceptedButtons: Qt.LeftButton
+    dragThreshold: 2
+    property point last
+    onActiveChanged: if (active) last = centroid.pressPosition
+    onCentroidChanged: {
+     if (!active) return
+     var p = centroid.position
+     map.pan(last.x - p.x, last.y - p.y)
+     last = p
+    }
+   }
+   PinchHandler {
+    // Two fingers on a touch screen: zoom around the fingers (no tilt, no turn).
+    target: null
+    rotationAxis.enabled: false
+    property real startZoom
+    onActiveChanged: if (active) startZoom = map.zoomLevel
+    onActiveScaleChanged: map.zoomLevel = Math.max(map.minimumZoomLevel, Math.min(map.maximumZoomLevel, startZoom + Math.log2(activeScale)))
+   }
+  }
 
   MapPolyline {
    objectName: "flightMapTrail"
@@ -290,7 +332,7 @@ Item {
 
  Rectangle {
   objectName: "flightMapAhead"
-  visible: typeof mapTiles !== "undefined" && mapTiles && mapTiles.downloading && root.hasDrone
+  visible: typeof mapTiles !== "undefined" && mapTiles && mapTiles.downloading
   anchors.horizontalCenter: parent.horizontalCenter
   anchors.bottom: parent.bottom; anchors.bottomMargin: 18
   width: aheadText.implicitWidth + 16; height: aheadText.implicitHeight + 8; radius: 6
@@ -300,7 +342,7 @@ Item {
 
  Rectangle {
   objectName: "flightMapNoDrone"
-  visible: !root.hasDrone
+  visible: !root.hasDrone && !(typeof mapTiles !== "undefined" && mapTiles && mapTiles.downloading)
   anchors.horizontalCenter: parent.horizontalCenter
   anchors.bottom: parent.bottom; anchors.bottomMargin: 18
   width: noDrone.implicitWidth + 16; height: noDrone.implicitHeight + 8; radius: 6
@@ -339,9 +381,9 @@ Item {
      width: marksColumn.width - addButton.width - 6
      placeholderText: "MGRS, напр. 36U UA 24182 91607"
      font.pixelSize: 12
-     onAccepted: if (mapMarks.addMgrs(text, "")) text = ""
+     onAccepted: if (mapMarks.addMgrs(text, "")) { text = ""; root.showLastMark() }
     }
-    Button { id: addButton; objectName: "flightMapMgrsAdd"; text: "＋"; width: 34; onClicked: if (mapMarks.addMgrs(mgrsField.text, "")) mgrsField.text = "" }
+    Button { id: addButton; objectName: "flightMapMgrsAdd"; text: "＋"; width: 34; onClicked: if (mapMarks.addMgrs(mgrsField.text, "")) { mgrsField.text = ""; root.showLastMark() } }
    }
    Text { visible: root.marksAvailable && mapMarks.message !== ""; text: root.marksAvailable ? mapMarks.message : ""; color: "#b7c8da"; font.pixelSize: 11; wrapMode: Text.Wrap; width: marksColumn.width }
    Repeater {
@@ -354,7 +396,7 @@ Item {
       height: 26; padding: 2
       contentItem: Text { text: modelData.name + "   " + modelData.mgrs; color: "#f4f7fb"; font.pixelSize: 12; elide: Text.ElideRight; verticalAlignment: Text.AlignVCenter }
       background: Rectangle { radius: 4; color: parent.hovered ? "#22364b" : "transparent" }
-      onClicked: { root.follow = false; view.map.center = QtPositioning.coordinate(modelData.lat, modelData.lon) }
+      onClicked: root.showPoint(modelData.lat, modelData.lon)
      }
      Button { width: 28; height: 26; text: "✕"; onClicked: mapMarks.remove(modelData.index) }
     }

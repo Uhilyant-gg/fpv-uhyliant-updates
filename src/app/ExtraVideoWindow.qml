@@ -198,13 +198,13 @@ Item {
    onReleased: { if (!frame.moved) root.swapRequested(root.slot); else frame.endMove() }
   }
 
-  Rectangle { // the map window's handle: a strip along the top, shown under the mouse
+  Rectangle { // the map window's handle: a strip along the top, always shown
    objectName: "extraWindowHandle" + root.slot
-   visible: root.isMap && !root.shownAsMain && !root.fullscreen && (hover.hovered || tools.running)
+   visible: root.isMap && !root.shownAsMain && !root.fullscreen
    anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
    height: 22; radius: 8
    color: "#cc0b1420"
-   Text { anchors.left: parent.left; anchors.leftMargin: 8; anchors.verticalCenter: parent.verticalCenter; text: "✥ Карта"; color: root.fg; font.pixelSize: 11 }
+   Text { anchors.left: parent.left; anchors.leftMargin: 30; anchors.verticalCenter: parent.verticalCenter; text: "✥ Карта"; color: root.fg; font.pixelSize: 11 }
    MouseArea {
     id: handleArea
     anchors.fill: parent
@@ -217,7 +217,8 @@ Item {
 
   Rectangle { // resize handle in the corner
    objectName: "extraWindowResize" + root.slot
-   visible: !root.fullscreen && (hover.hovered || tools.running)
+   // On a map nothing is hidden under it: always shown; on a video only under the mouse.
+   visible: !root.fullscreen && (root.isMap || hover.hovered || tools.running)
    width: 18; height: 18; radius: 4
    anchors.left: parent.left; anchors.bottom: parent.bottom; anchors.margins: 2
    color: "#cc22364b"; border.color: "#7897b5"
@@ -261,9 +262,9 @@ Item {
     Text { visible: (root.win.number || 0) > 0; text: root.win.number || ""; color: root.fg; font.pixelSize: 11; font.bold: true }
    }
   }
-  Row { // small buttons, only while the mouse is over the window
+  Row { // small buttons: on a map always, on a video only while the mouse is over the window
    objectName: "extraWindowTools" + root.slot
-   visible: hover.hovered || tools.running
+   visible: root.isMap || hover.hovered || tools.running
    anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 4
    spacing: 3
    component Tool: Button {

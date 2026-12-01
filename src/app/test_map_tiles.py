@@ -126,3 +126,13 @@ def test_starlink_position_is_used_when_the_flight_controller_has_no_gps(tmp_pat
     spare.update(lat=50.45, lon=30.52)
     rt.check()
     assert calls, "the area around the Starlink position is fetched"
+
+
+def test_a_typed_point_loads_the_area_around_it(tmp_path):
+    calls = []
+    rt = mt.MapTilesRuntime(tmp_path, Telemetry(), fetcher=fake_fetch(calls), serve=False, run_async=False)
+    rt.prefetchAround(48.62, 37.52)
+    assert set(calls) == set(mt.tiles_around(48.62, 37.52))
+    before = len(calls)
+    rt.prefetchAround(91.0, 0.0)
+    assert len(calls) == before, "a wrong point loads nothing"

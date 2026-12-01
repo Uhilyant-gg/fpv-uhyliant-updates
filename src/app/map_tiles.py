@@ -297,6 +297,13 @@ class MapTilesRuntime(QObject):
         self._enqueue(missing)
         self.changed.emit()
 
+    @Slot(float, float)
+    def prefetchAround(self, lat, lon):
+        """A point the pilot typed: the same area as around the drone, first in the queue."""
+        if not (-85 < lat < 85 and -180 <= lon <= 180):
+            return
+        self._enqueue([t for t in tiles_around(lat, lon) if not self._store.has(*t)])
+
     @Slot(float, float, float, float, float)
     def prefetchView(self, north, west, south, east, zoom):
         """What the map window shows, and one level closer, so zooming in is already there."""

@@ -124,6 +124,25 @@ field.setProperty("text", "36U UA 24182 91607")
 item.findChild(QObject, "flightMapMgrsAdd").clicked.emit()
 pump(0.2)
 assert [m["name"] for m in marks.marks] == ["1"] and field.property("text") == ""
+m = marks.marks[0]
+assert abs(item.property("centerLatitude") - m["lat"]) < 1e-6 and abs(item.property("centerLongitude") - m["lon"]) < 1e-6, "the map goes to the typed point"
+assert item.property("zoom") >= 15 and not item.property("follow")
+
+# Dragging moves the map with the pointer and it stops where it is let go (no throw, no tilt).
+from PySide6.QtTest import QTest
+from PySide6.QtCore import Qt, QPoint
+z = item.property("zoom")
+lon0 = item.property("centerLongitude")
+QTest.mousePress(window, Qt.LeftButton, Qt.NoModifier, QPoint(320, 180))
+for i in range(1, 4):
+    QTest.mouseMove(window, QPoint(320 + 50 * i, 180), 16)
+    pump(0.02)
+QTest.mouseRelease(window, Qt.LeftButton, Qt.NoModifier, QPoint(470, 180))
+lon1 = item.property("centerLongitude")
+pump(0.8)
+expected = 150 * 360 / (256 * 2 ** z)
+assert abs((lon0 - lon1) - expected) < expected * 0.05, (lon0 - lon1, expected)
+assert abs(item.property("centerLongitude") - lon1) < 1e-9, "the map does not slide on after the mouse is let go"
 # No GPS from the flight controller: the dish's own position, marked as such.
 tel.set(connected=False)
 dish._p = {"lat": 48.5, "lon": 35.0, "alt": 150.0}

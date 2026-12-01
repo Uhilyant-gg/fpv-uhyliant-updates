@@ -20,12 +20,11 @@
 
 ## Open items (keep current)
 
-- Next task (decided 2026-12-01, «роби як радиш»): station settings without the «Мережа ZeroTier» tab.
-  The station keeps ZeroTier working by itself; its state shows where it matters («Сервери» for a
-  group, the card of a device connected over ZeroTier); when it breaks and the station cannot fix it,
-  one message with «Налаштувати ZeroTier». The PC's ZeroTier node ID (for joining a device by hand)
-  moves into the device's ⚙. Keep «Дрони і пресети», «Пульт», «Трансляція», «Перенесення даних»;
-  shorten the controller subtitle to «Не підключено» (no cut text). Add nothing.
+- Done after 2.0.29 (not released yet, owner batches): station settings without the «Мережа ZeroTier» tab
+  (ZeroTier state in «Сервери», on the card of a device on ZeroTier, PC node ID in the device ⚙; controller
+  subtitle «Не підключено»); updates are found without a restart (every 10 min, retry after a failed check,
+  past GitHub caches); the map stops where it is let go (own Map without Qt's flick/tilt); a typed MGRS point
+  opens on the map at zoom 15 and the area around it loads first; a small map window shows its buttons always.
 - Now (2026-12-01): 2.0.29 is out in the test channel (after 2.0.28). 2.0.29: ZeroTier downloads
   again (its server answered 403 to Python's default User-Agent; now «FPV-Uhyliant/<version>»), ready
   window layouts + «Вільне розміщення», the setup banner hides down, OSD text-only with a fine grid,
