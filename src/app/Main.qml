@@ -469,26 +469,42 @@ ApplicationWindow {
     anchors.bottom: parent.bottom; anchors.bottomMargin: 8; anchors.horizontalCenter: parent.horizontalCenter
     width: moveRow.implicitWidth + 12; height: 36; radius: 9
     color: theme.overlay; border.color: theme.overlayOk
+    // Calm colours on the dark panel: dark buttons with a thin frame, «Готово» in the panel's green.
+    component BarButton: Button {
+     id: bb
+     property bool primary: false
+     implicitHeight: 28; font.pixelSize: 12
+     contentItem: Text { text: bb.text; font: bb.font; color: bb.primary ? "#06130d" : (bb.enabled ? theme.overlayText : "#6f8092"); horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+     background: Rectangle {
+      radius: 6
+      color: bb.primary ? (bb.down || bb.hovered ? "#5fe09b" : theme.overlayOk) : (bb.down ? "#2a3a4d" : (bb.hovered ? "#22364b" : "#132235"))
+      border.color: bb.primary ? "transparent" : (bb.hovered ? "#7897b5" : "#3a4b5e")
+     }
+    }
     RowLayout {
      id: moveRow
      anchors.centerIn: parent; spacing: 4
      ComboBox {
+      id: presetBox
       objectName: "osdMovePreset"
       Layout.preferredWidth: 150; Layout.preferredHeight: 28; font.pixelSize: 12
       model: osdPresets.presets.map(function(p) { return p.name })
       currentIndex: Math.max(0, osdPresets.presets.findIndex(function(p) { return p.active }))
       // Another preset: arranging goes on from it; Esc returns to it as it was.
       onActivated: function(index) { osdPresets.select(osdPresets.presets[index].id); w.osdMoveStart = station.osdElements; w.osdUndo = [] }
+      contentItem: Text { leftPadding: 8; rightPadding: 22; text: presetBox.displayText; font: presetBox.font; color: theme.overlayText; verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight }
+      indicator: Text { x: presetBox.width - width - 8; anchors.verticalCenter: parent.verticalCenter; text: "▾"; color: theme.overlayDim; font.pixelSize: 12 }
+      background: Rectangle { radius: 6; color: presetBox.hovered ? "#22364b" : "#132235"; border.color: presetBox.hovered ? "#7897b5" : "#3a4b5e" }
       HoverHint { text: "Пресет OSD цього пристрою: розстановка зберігається в ньому." }
      }
-     Button {
-      objectName: "osdMoveNewPreset"; text: "＋"; implicitWidth: 28; implicitHeight: 28; font.pixelSize: 12
+     BarButton {
+      objectName: "osdMoveNewPreset"; text: "＋"; implicitWidth: 28
       // A new preset from the OSD as it is now; it is named by itself and can be renamed in the OSD settings.
       onClicked: { osdPresets.create(""); w.osdMoveStart = station.osdElements; w.osdUndo = [] }
       HoverHint { text: "Новий пресет з цієї розстановки." }
      }
-     Button { objectName: "osdMoveUndo"; text: "↶"; implicitWidth: 28; implicitHeight: 28; font.pixelSize: 12; enabled: w.osdUndo.length > 0; onClicked: w.undoOsdMove(); HoverHint { text: "Крок назад (Ctrl+Z)." } }
-     Button { objectName: "osdMoveDone"; text: "Готово"; implicitHeight: 28; font.pixelSize: 12; font.bold: true; onClicked: w.finishOsdMove(true); HoverHint { text: "Зберегти. Esc — скасувати все." } }
+     BarButton { objectName: "osdMoveUndo"; text: "↶"; implicitWidth: 28; enabled: w.osdUndo.length > 0; onClicked: w.undoOsdMove(); HoverHint { text: "Крок назад (Ctrl+Z)." } }
+     BarButton { objectName: "osdMoveDone"; text: "Готово"; primary: true; implicitWidth: 72; font.bold: true; onClicked: w.finishOsdMove(true); HoverHint { text: "Зберегти. Esc — скасувати все." } }
     }
    }
    Button {
