@@ -651,7 +651,8 @@ def test_control_host_reaches_the_camera_by_any_working_way(runtime):
     assert runtime.control_host("c1") == "192.168.1.10", "never over Starlink's public address"
 
 
-def test_pushed_packets_are_tapped_for_a_broadcast(push_runtime, tmp_path):
+def test_pushed_video_is_not_copied_for_a_broadcast(push_runtime, tmp_path):
+    """The broadcast encodes the player's frames; the relay never copies packets for it."""
     rt = push_runtime
     FakeRelay.made = []
     rt._relay_factory = FakeRelay
@@ -659,11 +660,8 @@ def test_pushed_packets_are_tapped_for_a_broadcast(push_runtime, tmp_path):
     rt.select("c1", "static")
     rt.push_url_for({"id": "c1"})
     relay = FakeRelay.made[0]
-    seen = []
-    rt.pushPacket.connect(lambda device, data: seen.append((device, data)))
-    assert relay.on_packet is not None, "the relay offers its packets to the station"
-    relay.on_packet(b"packet-bytes")
-    assert seen == [("c1", b"packet-bytes")], "the broadcast receives the same packets"
+    assert getattr(relay, "on_packet", None) is None
+    assert not hasattr(rt, "pushPacket")
     rt._addresses["c1"]["pushCodec"] = "h264"
     assert rt.pushCodecFor("c1") == "h264"
     assert rt.pushCodecFor("c2") == ""

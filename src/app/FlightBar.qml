@@ -219,18 +219,19 @@ Rectangle {
   }
   BarButton {
    objectName: "broadcastToggle"
-   visible: broadcastRuntime.destination !== "" || broadcastRuntime.streaming
-   enabled: broadcastRuntime.streaming || broadcastRuntime.canStart
-   text: broadcastRuntime.streaming ? "◉ LIVE " + broadcastRuntime.elapsedText : "◉ LIVE"
+   // Shown once an address is set; LIVE is on air, "◉ …" means started and connecting, waiting or retrying.
+   visible: broadcastRuntime.destinationSet || broadcastRuntime.active
+   enabled: broadcastRuntime.active || broadcastRuntime.canStart
+   text: broadcastRuntime.streaming ? "◉ LIVE " + broadcastRuntime.elapsedText : (broadcastRuntime.active ? "◉ …" : "◉ LIVE")
    font.bold: true
    onClicked: broadcastRuntime.toggle()
-   contentItem: Text { text: parent.text; font: parent.font; color: broadcastRuntime.streaming ? "white" : (parent.enabled ? root.green : root.sub); horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-   background: Rectangle { radius: 7; color: broadcastRuntime.streaming ? theme.ok : (parent.hovered ? theme.hover : theme.surface2); border.color: broadcastRuntime.streaming ? root.green : theme.line }
-   HoverHint { text: broadcastRuntime.status !== "" ? broadcastRuntime.status : (broadcastRuntime.streaming || broadcastRuntime.canStart ? "Трансляція відео камери на свій сервер. Налаштування — у «Налаштування станції» → «Трансляція відео»." : "Трансляція почнеться, коли буде відео камери по RTSP і задана адреса сервера.") }
+   contentItem: Text { text: parent.text; font: parent.font; color: broadcastRuntime.streaming ? "white" : (broadcastRuntime.active ? root.amber : (parent.enabled ? root.green : root.sub)); horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+   background: Rectangle { radius: 7; color: broadcastRuntime.streaming ? theme.ok : (parent.hovered ? theme.hover : theme.surface2); border.color: broadcastRuntime.streaming ? root.green : (broadcastRuntime.active ? root.amber : theme.line) }
+   HoverHint { text: (broadcastRuntime.status !== "" ? broadcastRuntime.status + " " : "") + (broadcastRuntime.active ? "Бітрейт " + broadcastRuntime.bitrateText + ". Натисніть, щоб зупинити трансляцію." : "Почати трансляцію (" + broadcastRuntime.contentLabel + ") на " + broadcastRuntime.destinationMasked + ". Налаштування — «Налаштування станції» → «Трансляція».") }
   }
   Text {
    objectName: "broadcastNotice"
-   visible: broadcastRuntime.statusLevel === "error" || (broadcastRuntime.statusLevel === "info" && broadcastRuntime.status !== "" && !broadcastRuntime.streaming)
+   visible: broadcastRuntime.status !== "" && !broadcastRuntime.streaming && (broadcastRuntime.statusLevel === "error" || broadcastRuntime.active)
    text: broadcastRuntime.status
    color: broadcastRuntime.statusLevel === "error" ? root.red : root.sub
    font.pixelSize: 12

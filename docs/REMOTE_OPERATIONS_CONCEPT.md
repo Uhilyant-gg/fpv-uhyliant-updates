@@ -220,30 +220,43 @@ The Starlink position as a second source is prepared for its return (owner, 2026
 flight controller has no GPS, the map shows the drone from it (a ring instead of an arrow, marked
 "Позиція з антени Starlink"); the map tiles ahead and the wind (10 m level) use it too.
 
-## Broadcasting the camera's video (owner decisions, 2026-11-30)
+## Broadcasting the camera's video (owner decisions, 2026-11-30, revised 2026-12-01)
 
-- The broadcast tab repeats the recording tab, so choosing what to broadcast feels like choosing
-  what to record: what goes on air (clean camera video / the flight screen as the pilot sees it /
-  a choice of the station OSD and the extra stream windows), size, frames and quality.
-- Clean camera video is republished packet by packet without decoding or re-encoding
-  (`rtsp_publish.py`), so the picture is exactly the camera's and the CPU stays low. It follows the
-  camera connection the station already has: the camera's RTSP stream when the station pulls it, or
-  the same RTP packets the station relays when the camera pushes them ("Static IP", Starlink). One
-  setting, any connection; the destination is an RTSP server.
-- The composed picture is encoded on the station by ffmpeg. The station builds its own narrow ffmpeg
-  (`.github/actions/build-ffmpeg`, LGPL, no GPL codecs): only the raw-video input, the H.264 Media
-  Foundation encoder and the RTSP/MPEG-TS/FLV muxers, linked statically — about 2 MB instead of the
-  139 MB full build. It can go to RTSP or RTMP; SRT is not in the narrow build yet. The station shows
-  plainly when the encoded picture is impossible (no encoder in an old install, or a Windows edition
-  without Media Foundation).
-- Recording and broadcasting share the same composed layers but stay independent: one never starts
-  the other.
-- Starting and stopping is the «◉ LIVE» button on the flight bar next to REC; the station shows
-  connecting, live with the elapsed time, or one plain reason. It never claims a broadcast that did
-  not start.
-- To verify on real hardware: a media server that accepts publishing (for example MediaMTX) plays
-  the stream, the station CPU stays acceptable while encoding, and losing the video stops the
-  broadcast with the stated reason. A real camera and a real uplink remain required.
+- "Трансляція" is its own tab in the station settings. The pilot chooses what goes on air:
+  **clean video** (the camera picture only), **video with OSD** (the main stream and the station
+  OSD) or **everything as on screen** (the main stream, the OSD and every extra video window), and
+  the size (as is / 1080p / 720p / 480p), frames (60 / 30 / 25) and bitrate (4 / 2.5 / 1.2 Mbit/s).
+- Any address: rtsp://, rtsps://, rtmp://, rtmps:// (YouTube, Facebook, Telegram) or srt://, with a
+  login and password inside the address where the server needs one. The address is a secret: it is
+  kept in Windows Credential Manager, never in plain settings, and shown only masked (password,
+  RTMP stream key and SRT options hidden). It is passed to the bundled ffmpeg on its command line,
+  which only programs of the same Windows user can read; it is never logged or shown in an error.
+- A broadcast never opens a second connection to the camera, so it adds no traffic on the drone
+  link: the clean picture comes from the main player's frames; the OSD and full-screen pictures come
+  from the flight-screen composition shared with recording. Every picture is encoded, so that:
+- Lost drone signal never stops a broadcast (owner decision, 2026-12-01): viewers see a "НЕМАЄ
+  СИГНАЛУ З ДРОНА" card with the time since the loss, and the camera picture comes back by itself.
+  A broadcast started before there is video goes on air with the same card. (The earlier byte-for-byte
+  republishing of pushed RTP, `rtp_broadcast.py`, is no longer used: it could not show the card.)
+- Encoding is the station's own narrow ffmpeg (`.github/actions/build-ffmpeg`, LGPL, built in CI):
+  raw-video input, the Media Foundation H.264 encoder, AAC for a silent audio track (RTMP services
+  expect one), RTSP/MPEG-TS/FLV muxers, TCP/UDP/TLS (Windows Schannel), RTMP/RTMPS and SRT (libsrt).
+  Frames go out at a steady rate; the last picture repeats when the source is slower.
+- «◉ LIVE» next to REC starts and stops it. Once started it keeps going on its own: a dropped server
+  is retried every 5 s for as long as LIVE is on; lost video shows the no-signal card;
+  only the pilot stops it, or a failure that waiting cannot fix (a wrong address, no encoder). The
+  button shows "◉ …" while connecting or retrying, and "◉ LIVE mm:ss" when on air.
+- The bitrate follows the uplink (owner decision, 2026-12-01; `broadcast_bitrate.py`): when fewer
+  than 80% of the frames get through for 5 s, the broadcast restarts at 60% of the bitrate (never
+  below 0.6 Mbit/s); after 10 steady seconds it goes one step back up, never above the pilot's
+  choice, and stays lower for 30 seconds if a step up fails at once (owner: 10 s and 30 s). Each change restarts the
+  encoder (a few seconds for viewers) and is shown on the flight bar.
+- While LIVE is on, Windows is asked not to sleep (`keep_awake.py`, `SetThreadExecutionState`);
+  the request is given back when the broadcast stops. A backup server is not wanted (owner).
+- Recording and broadcasting stay independent: one never starts the other.
+- To verify on real hardware: a real media server (for example MediaMTX) and YouTube/Facebook take
+  the stream, SRT and RTMPS connect, the station CPU stays acceptable while encoding, and retries
+  and resume after lost video behave as described.
 ## Probable landing area (owner request, 2026-11-30)
 
 The left panel has one tile that turns a local overlay on or off: the probable area where the drone

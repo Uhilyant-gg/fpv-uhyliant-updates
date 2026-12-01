@@ -1,5 +1,9 @@
 """Broadcast the station's video to a media server without touching the pixels.
 
+Note: the station no longer pulls a second camera session for a broadcast (it would double the
+video traffic on the drone link). It uses ``RtspPublisher`` for camera packets it already relays
+(``rtp_broadcast.py``); ``RtspSource``/``BroadcastTransport`` remain for tests and tools.
+
 The station already pulls the camera's RTSP stream. To broadcast, it opens a
 second RTSP session to the camera, asks for the video track and republishes
 those same RTP packets to a destination RTSP server that accepts publishing

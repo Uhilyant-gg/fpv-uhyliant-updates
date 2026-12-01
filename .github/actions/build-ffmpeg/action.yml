@@ -1,5 +1,5 @@
 name: build ffmpeg (minimal, LGPL)
-description: Build the narrow ffmpeg the station ships for the composed broadcast.
+description: Build the narrow ffmpeg the station ships for the video broadcast (H.264 via Media Foundation; RTSP/RTSPS, RTMP/RTMPS, SRT).
 
 inputs:
   version:
@@ -25,6 +25,8 @@ runs:
           pkgconf
           mingw-w64-x86_64-toolchain
           mingw-w64-x86_64-nasm
+          mingw-w64-x86_64-srt
+          mingw-w64-x86_64-pkgconf
     - name: Fetch FFmpeg source
       shell: msys2 {0}
       run: |
@@ -34,19 +36,32 @@ runs:
       shell: msys2 {0}
       working-directory: ${{ github.workspace }}/ffmpeg-src
       run: |
+        # On failure show why: configure only prints the first line of what went wrong.
+        trap 'status=$?; if [ $status -ne 0 ]; then tail -n 80 ffbuild/config.log; fi' EXIT
+        # libsrt's pkg-config asks for the shared libgcc_s, which clashes with a fully static exe.
+        for pc in /mingw64/lib/pkgconfig/srt.pc /mingw64/lib/pkgconfig/haisrt.pc; do
+          [ -f "$pc" ] && sed -i -E 's/(^|[[:space:]])-lgcc_s([[:space:]]|$)/ /g' "$pc"
+        done
+        grep -h '^Libs' /mingw64/lib/pkgconfig/srt.pc || true
         ./configure \
           --arch=x86_64 --target-os=mingw32 --cross-prefix=x86_64-w64-mingw32- \
           --ar=ar --ranlib=ranlib --windres=windres --strip=strip --nm=nm \
           --prefix="$GITHUB_WORKSPACE/ffmpeg-build" \
           --disable-everything --disable-doc --disable-debug --enable-small --disable-autodetect \
-          --pkg-config-flags=--static --extra-ldflags=-static \
-          --enable-protocol=file,pipe,tcp,udp \
+          --disable-ffprobe --disable-ffplay \
+          --pkg-config=pkg-config --pkg-config-flags=--static \
+          --extra-ldflags="-static -static-libgcc -static-libstdc++" \
+          --extra-libs="-lstdc++ -lws2_32 -lcrypt32 -lbcrypt" \
+          --enable-protocol=file,pipe,tcp,udp,tls,rtmp,rtmps,libsrt \
           --enable-demuxer=rawvideo \
-          --enable-decoder=rawvideo \
+          --enable-decoder=rawvideo,pcm_u8,pcm_s16le,pcm_s32le,pcm_f32le,pcm_f64le \
+          --enable-indev=lavfi \
           --enable-muxer=rtsp,mpegts,flv \
-          --enable-encoder=h264_mf \
+          --enable-encoder=h264_mf,aac \
+          --enable-bsf=h264_mp4toannexb,aac_adtstoasc \
           --enable-mediafoundation --enable-d3d11va \
-          --enable-filter=scale,format,null,buffersink,buffersrc,abuffersink,abuffersrc,aresample,anull \
+          --enable-schannel --enable-libsrt \
+          --enable-filter=scale,format,null,buffersink,buffersrc,abuffersink,abuffersrc,aresample,anull,anullsrc,aformat \
           --enable-swscale --enable-swresample
     - name: Compile
       shell: msys2 {0}
@@ -60,6 +75,12 @@ runs:
         mkdir -p "$GITHUB_WORKSPACE/${{ inputs.output }}/bin"
         cp "$GITHUB_WORKSPACE/ffmpeg-build/bin/ffmpeg.exe" "$GITHUB_WORKSPACE/${{ inputs.output }}/bin/ffmpeg.exe"
         cp COPYING.LGPLv2.1 "$GITHUB_WORKSPACE/${{ inputs.output }}/LICENSE.txt"
+        # Libraries linked into ffmpeg.exe (SRT and the TLS library it uses) ship their notices too.
+        for dir in /mingw64/share/licenses/srt /mingw64/share/licenses/openssl /mingw64/share/licenses/mbedtls; do
+          if [ -d "$dir" ]; then
+            for f in "$dir"/*; do printf '\n\n==== %s ====\n' "$f"; cat "$f"; done >> "$GITHUB_WORKSPACE/${{ inputs.output }}/LICENSE.txt"
+          fi
+        done
     - name: Verify and encode a real frame
       shell: pwsh
       run: |
@@ -70,15 +91,11 @@ runs:
         $muxers = (& $ffmpeg -hide_banner -muxers 2>&1 | Out-String)
         foreach ($muxer in 'rtsp', 'mpegts', 'flv') { if ($muxers -notmatch " $muxer ") { throw "muxer $muxer is missing" } }
         python -c "import pathlib,sys; frame=bytes([20,60,120,255])*(320*180); pathlib.Path(sys.argv[1]).write_bytes(frame*10)" "$env:RUNNER_TEMP\frames.rgba"
+        $protocols = (& $ffmpeg -hide_banner -protocols 2>&1 | Out-String)
+        foreach ($protocol in 'rtmp', 'rtmps', 'tls', 'srt') { if ($protocols -notmatch "(?m)^\s+$protocol\s*$") { throw "protocol $protocol is missing" } }
+        & $ffmpeg -hide_banner -loglevel error -f rawvideo -pix_fmt rgba -s 320x180 -r 25 -i "$env:RUNNER_TEMP\frames.rgba" -f lavfi -i anullsrc=r=44100:cl=stereo -map 0:v -map 1:a -c:a aac -b:a 64k -shortest -c:v h264_mf -rate_control cbr -b:v 1000000 -g 50 -pix_fmt yuv420p -f flv "$env:RUNNER_TEMP\out.flv"
+        if (-not (Test-Path "$env:RUNNER_TEMP\out.flv") -or (Get-Item "$env:RUNNER_TEMP\out.flv").Length -lt 1000) { throw 'The narrow ffmpeg could not make an RTMP (flv) stream with silent audio' }
         & $ffmpeg -hide_banner -loglevel error -f rawvideo -pix_fmt rgba -s 320x180 -r 25 -i "$env:RUNNER_TEMP\frames.rgba" -c:v h264_mf -f mpegts "$env:RUNNER_TEMP\out.ts"
         if (-not (Test-Path "$env:RUNNER_TEMP\out.ts") -or (Get-Item "$env:RUNNER_TEMP\out.ts").Length -lt 1000) { throw 'The narrow ffmpeg could not encode with h264_mf' }
         $size = [math]::Round((Get-Item $ffmpeg).Length / 1MB, 1)
         Write-Output "narrow ffmpeg.exe: $size MB"
-
-
-
-
-
-
-
-

@@ -1,4 +1,4 @@
-"""The composed broadcast encoder: ffmpeg arguments, frame piping and honest failures."""
+"""The broadcast encoder: ffmpeg arguments, steady frames, secrets kept out of logs, honest failures."""
 
 import time
 from pathlib import Path
@@ -69,6 +69,11 @@ class FakeProcess:
         self.exit_code = -9
 
 
+def output_format(args):
+    """The format of the output (the last -f), whatever extra inputs come before it."""
+    return args[len(args) - 1 - args[::-1].index('-f') + 1]
+
+
 def image(width=64, height=36):
     picture = QImage(width, height, QImage.Format.Format_RGBA8888)
     picture.fill(0xFF336699)
@@ -92,16 +97,23 @@ def encoder(process=None, destination='rtsp://example.test/live', **kwargs):
 
 def test_encode_args_for_every_supported_destination():
     rtsp = be.encode_args('ffmpeg.exe', 'rtsp://host/live', 1280, 720, 30, 'normal')
-    assert rtsp[rtsp.index('-f', rtsp.index('pipe:0')) + 1] == 'rtsp'
+    assert output_format(rtsp) == 'rtsp'
     assert '-rtsp_transport' in rtsp and rtsp[rtsp.index('-rtsp_transport') + 1] == 'tcp'
     assert rtsp[-1] == 'rtsp://host/live'
     assert '-s' in rtsp and rtsp[rtsp.index('-s') + 1] == '1280x720'
     assert '-c:v' in rtsp and rtsp[rtsp.index('-c:v') + 1] == 'h264_mf'
     srt = be.encode_args('ffmpeg.exe', 'srt://host:9000?mode=caller', 1280, 720, 30, 'low')
-    assert srt[srt.index('-f', srt.index('pipe:0')) + 1] == 'mpegts'
+    assert output_format(srt) == 'mpegts'
     rtmp = be.encode_args('ffmpeg.exe', 'rtmp://a.rtmp.youtube.com/live2/key', 1280, 720, 30, 'high')
-    assert rtmp[rtmp.index('-f', rtmp.index('pipe:0')) + 1] == 'flv'
+    assert output_format(rtmp) == 'flv'
     assert rtmp[rtmp.index('-b:v') + 1] == '4000000'
+    # RTMP services expect sound: a silent track goes with the video; elsewhere no audio.
+    assert 'anullsrc=r=44100:cl=stereo' in rtmp and rtmp[rtmp.index('-c:a') + 1] == 'aac'
+    assert '-an' in rtsp and 'anullsrc=r=44100:cl=stereo' not in rtsp
+    rtmps = be.encode_args('ffmpeg.exe', 'rtmps://live-api-s.facebook.com:443/rtmp/key', 1280, 720, 30, 'high')
+    assert output_format(rtmps) == 'flv'
+    rtsps = be.encode_args('ffmpeg.exe', 'rtsps://u:p@host:8322/live', 1280, 720, 30, 'high')
+    assert rtsps[-1] == 'rtsps://u:p@host:8322/live'
 
 
 def test_encode_args_refuse_an_unknown_destination():
@@ -159,6 +171,14 @@ def test_first_picture_spawns_ffmpeg_with_the_scaled_size_and_reports_live():
     assert instance.push_image(image(1920, 1080)) is True
     args = instance.seen['args']
     assert args[args.index('-s') + 1] == '1280x720'
+    # Live only once ffmpeg has been up a moment and keeps taking frames.
+    assert instance.snapshot()['state'] == 'connecting'
+    instance._spawned_at -= be.SETTLE_SECONDS
+    with instance._lock:
+        instance._sent = 0
+    assert instance.snapshot()['state'] == 'connecting', 'up, but no frames taken: still reaching the server'
+    with instance._lock:
+        instance._sent = 60
     snapshot = instance.snapshot()
     assert snapshot['state'] == 'live'
     assert snapshot['reasonCode'] == ''
@@ -199,7 +219,30 @@ def test_a_refused_publish_reports_the_server_refusal():
     deadline = time.monotonic() + 1.0
     while time.monotonic() < deadline and instance.snapshot()['reasonCode'] in ('', 'destination-failed'):
         time.sleep(0.01)
-    assert instance.snapshot()['reasonCode'] == 'destination-refused'
+    assert instance.snapshot()['reasonCode'] == 'destination-login'
+
+
+def test_the_stream_key_never_stays_in_the_log():
+    url = 'rtmp://a.rtmp.youtube.com/live2/abcd-401-tls-KEY'
+    process = FakeProcess(exit_code=1, stderr_lines=(f'{url}: Input/output error',))
+    instance = encoder(process=process, destination=url)
+    instance.start()
+    instance.push_image(image())
+    instance._drain.join(timeout=1)
+    assert all('abcd' not in line for line in instance._log)
+    # Words inside the key are not mistaken for a server answer.
+    assert instance.snapshot()['reasonCode'] == 'destination-failed'
+
+
+def test_frames_keep_flowing_when_the_source_is_slower():
+    instance = encoder(fps=30)
+    instance.start()
+    instance.push_image(image())
+    deadline = time.monotonic() + 1.0
+    while time.monotonic() < deadline and instance.snapshot()['packets'] < 5:
+        time.sleep(0.01)
+    assert instance.snapshot()['packets'] >= 5, 'the last picture is repeated at the broadcast rate'
+    instance.stop()
 
 
 def test_stop_closes_the_pipe_and_waits():
@@ -236,7 +279,23 @@ def test_constructor_refuses_an_unusable_destination_before_any_process():
 
 
 def test_reason_mapping_reads_the_log():
-    assert be.reason_from_log(['Connection timed out']) == 'destination-unreachable'
+    assert be.reason_from_log(['Connection timed out']) == 'destination-timeout'
+    assert be.reason_from_log(['Connection refused']) == 'destination-unreachable'
     assert be.reason_from_log(['403 Forbidden']) == 'destination-refused'
+    assert be.reason_from_log(['Server returned 404 Not Found']) == 'destination-path'
+    assert be.reason_from_log(['Error: stream is busy']) == 'destination-busy'
     assert be.reason_from_log(['protocol not found']) == 'destination-unsupported'
     assert be.reason_from_log(['something else']) == 'destination-failed'
+
+
+def test_a_connection_that_never_moves_is_given_up():
+    clock = [100.0]
+    instance = encoder(clock=lambda: clock[0])
+    instance.start()
+    instance.push_image(image())
+    instance._stop_requested = True  # keep the writer from counting frames in this test
+    with instance._lock:
+        instance._sent = 1
+    clock[0] += be.CONNECT_TIMEOUT_SECONDS
+    snapshot = instance.snapshot()
+    assert snapshot['state'] == 'error' and snapshot['reasonCode'] == 'destination-timeout'
