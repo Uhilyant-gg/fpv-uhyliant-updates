@@ -2,8 +2,9 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// The current account: call sign and recovery e-mail, its password, leaving all its servers (the
-// account stays) and deleting the account from this station. Accounts are switched in the 👤 list
+// The current account: call sign, the e-mail (needed for groups and password recovery), the
+// password («Пароль задано ✓», fields only when changing it) and deleting the account from this
+// station. Leaving a server is done in that server's settings. Accounts are switched in the 👤 list
 // on the home screen; servers in "Сервери".
 Item {
  id: root
@@ -12,6 +13,8 @@ Item {
  property string message: ""
  property string passwordMessage: ""
  property bool showPassword: false
+ property bool changingPassword: !account.hasPassword
+ readonly property bool edited: callsignField.text !== account.callsign || emailField.text !== account.email
 
  Flickable {
   id: scroll
@@ -26,26 +29,30 @@ Item {
   spacing: 12
   RowLayout {
    Layout.fillWidth: true
-   Text { text: "Налаштування акаунта «" + account.displayName + "»"; color: theme.text; font.pixelSize: 20; font.bold: true; Layout.fillWidth: true; elide: Text.ElideRight }
+   Text { text: "Акаунт «" + account.displayName + "»"; color: theme.text; font.pixelSize: 20; font.bold: true; Layout.fillWidth: true; elide: Text.ElideRight }
    Button { text: "Закрити"; flat: true; onClicked: root.closeRequested() }
-  }
-  Text {
-   text: "Серверів: " + account.servers.length + ". Особисті налаштування (OSD, вікна, пульт, мітки на карті) належать акаунту й не змінюються, коли ви переходите між його серверами."
-   color: theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
   }
   GridLayout {
    columns: 2; columnSpacing: 12; rowSpacing: 10
    Layout.fillWidth: true
    Text { text: "Позивний"; color: theme.text; font.pixelSize: 14 }
-   TextField { id: callsignField; objectName: "accountCallsign"; text: account.callsign; maximumLength: 40; Layout.fillWidth: true }
-   Text { text: "Пошта для відновлення"; color: theme.text; font.pixelSize: 14 }
-   TextField { id: emailField; objectName: "accountEmail"; text: account.email; placeholderText: "name@example.com"; maximumLength: 120; Layout.fillWidth: true }
+   TextField { id: callsignField; objectName: "accountCallsign"; text: account.callsign; maximumLength: 40; Layout.fillWidth: true; Layout.preferredHeight: theme.target }
+   Text { text: "Пошта"; color: theme.text; font.pixelSize: 14 }
+   TextField { id: emailField; objectName: "accountEmail"; text: account.email; placeholderText: "name@example.com"; maximumLength: 120; Layout.fillWidth: true; Layout.preferredHeight: theme.target }
+   Item { width: 1; height: 1 }
+   Text {
+    objectName: "accountEmailHint"
+    text: emailField.text.trim() === "" ? "Без пошти не вийде створити групу й відновити пароль." : "Для відновлення пароля й входу в групи."
+    color: emailField.text.trim() === "" ? theme.warn : theme.textFaint; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true
+   }
   }
   RowLayout {
+   visible: root.edited || root.message !== ""
    Layout.fillWidth: true
    Text { text: root.message; color: root.message === "Збережено." ? theme.ok : theme.bad; font.pixelSize: 13; Layout.fillWidth: true }
    Button {
     objectName: "accountSave"
+    visible: root.edited
     text: "Зберегти"
     Layout.preferredHeight: theme.target
     onClicked: root.message = account.save(callsignField.text, emailField.text, "") ? "Збережено." : "Перевірте позивний і пошту."
@@ -53,15 +60,18 @@ Item {
   }
 
   Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.line }
-  // The account's password: switching to this account and signing in to its groups on other PCs.
-  Text { text: account.hasPassword ? "Пароль" : "Пароль не задано"; color: account.hasPassword ? theme.text : theme.warn; font.pixelSize: 16; font.bold: true }
-  Text {
-   visible: !account.hasPassword
-   text: "Задайте пароль: без нього на цей акаунт може перейти будь-хто на станції, і не можна додати сервер групи."
-   color: theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
+  // The password: one line while it is set; the fields only when changing it.
+  RowLayout {
+   visible: !root.changingPassword
+   Layout.fillWidth: true
+   Text { objectName: "accountPasswordSet"; text: "Пароль задано ✓"; color: theme.text; font.pixelSize: 14; Layout.fillWidth: true }
+   Text { visible: root.passwordMessage !== ""; text: root.passwordMessage; color: theme.ok; font.pixelSize: 13 }
+   Button { objectName: "accountPasswordChange"; text: "Змінити пароль"; Layout.preferredHeight: theme.target; onClicked: { root.passwordMessage = ""; root.changingPassword = true } }
   }
+  Text { visible: root.changingPassword; text: account.hasPassword ? "Новий пароль" : "Задайте пароль"; color: account.hasPassword ? theme.text : theme.warn; font.pixelSize: 16; font.bold: true }
   GridLayout {
    objectName: "accountPassword"
+   visible: root.changingPassword
    columns: 2; columnSpacing: 12; rowSpacing: 8
    Layout.fillWidth: true
    Text { visible: account.hasPassword; text: "Поточний"; color: theme.text; font.pixelSize: 14 }
@@ -83,8 +93,14 @@ Item {
    TextField { id: repeatField; objectName: "accountRepeatPassword"; echoMode: root.showPassword ? TextInput.Normal : TextInput.Password; maximumLength: 128; Layout.fillWidth: true }
   }
   RowLayout {
+   visible: root.changingPassword
    Layout.fillWidth: true
-   Text { text: root.passwordMessage; color: root.passwordMessage === "Пароль збережено." ? theme.ok : theme.bad; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+   Text { text: root.passwordMessage; color: theme.bad; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+   Button {
+    visible: account.hasPassword
+    text: "Скасувати"; flat: true
+    onClicked: { oldField.text = ""; newField.text = ""; repeatField.text = ""; root.showPassword = false; root.passwordMessage = ""; root.changingPassword = false }
+   }
    Button {
     objectName: "accountPasswordSave"
     text: account.hasPassword ? "Змінити пароль" : "Задати пароль"
@@ -92,71 +108,56 @@ Item {
     onClicked: {
      if (newField.text !== repeatField.text) { root.passwordMessage = "Паролі не збігаються."; return }
      var e = account.setPassword(oldField.text, newField.text)
-     root.passwordMessage = e === "" ? "Пароль збережено." : e
-     if (e === "") { oldField.text = ""; newField.text = ""; repeatField.text = ""; root.showPassword = false }
+     if (e !== "") { root.passwordMessage = e; return }
+     oldField.text = ""; newField.text = ""; repeatField.text = ""; root.showPassword = false
+     root.passwordMessage = "Збережено."
+     root.changingPassword = false
     }
    }
   }
 
   Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.line; Layout.topMargin: 8 }
-  // Leave every server (the account stays), or delete the account from this station.
+  // Deleting the account from this station (asked with its password).
   ColumnLayout {
    id: danger
    objectName: "accountDanger"
    Layout.fillWidth: true
    spacing: 8
-   property string asking: ""
+   property bool asking: false
    RowLayout {
-    visible: danger.asking === ""
+    visible: !danger.asking
     Layout.fillWidth: true
     Text { text: account.inFlight ? "Під час польоту недоступно." : ""; color: theme.textDim; font.pixelSize: 13; Layout.fillWidth: true }
-    Button {
-     objectName: "accountLeaveAll"
-     visible: account.servers.length > 0
-     text: "Вийти з усіх серверів"
-     enabled: !account.inFlight
-     Layout.preferredHeight: theme.target
-     onClicked: danger.asking = "servers"
-    }
     Button {
      objectName: "accountRemove"
      text: "Видалити акаунт"
      enabled: !account.inFlight
      Layout.preferredHeight: theme.target
-     onClicked: danger.asking = "account"
+     onClicked: danger.asking = true
      contentItem: Text { text: parent.text; color: theme.bad; font.pixelSize: 14; font.bold: true; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
     }
    }
+   Text { visible: danger.asking; text: "Видалити акаунт «" + account.displayName + "»?"; color: theme.bad; font.pixelSize: 16; font.bold: true }
    Text {
-    visible: danger.asking !== ""
-    text: danger.asking === "servers" ? "Вийти з усіх серверів?" : "Видалити акаунт «" + account.displayName + "»?"
-    color: theme.bad; font.pixelSize: 16; font.bold: true
-   }
-   Text {
-    visible: danger.asking !== ""
-    text: danger.asking === "servers"
-     ? "Станція вийде з мереж усіх груп цього акаунта; ваш власний сервер групи перестане працювати (щоб група жила далі, спершу передайте його іншій станції). Акаунт і його налаштування лишаються. Станція перезапуститься."
-     : "Акаунт, його сервери на цій станції й налаштування зникнуть зі станції (дані відкладуться окремою папкою на диску). Станція перезапуститься."
+    visible: danger.asking
+    text: "Акаунт, його сервери й налаштування зникнуть з цієї станції (дані відкладуться окремою папкою на диску). Станція перезапуститься."
     color: theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }
    RowLayout {
-    visible: danger.asking === "account" && account.hasPassword
+    visible: danger.asking && account.hasPassword
     Layout.fillWidth: true
     Text { text: "Пароль акаунта"; color: theme.text; font.pixelSize: 14 }
     TextField { id: removePassword; objectName: "accountRemovePassword"; echoMode: TextInput.Password; maximumLength: 128; Layout.fillWidth: true }
    }
    RowLayout {
-    visible: danger.asking !== ""
+    visible: danger.asking
     Layout.alignment: Qt.AlignRight
     Text { id: dangerError; color: theme.bad; font.pixelSize: 13 }
-    Button { text: "Скасувати"; flat: true; onClicked: { danger.asking = ""; removePassword.text = ""; dangerError.text = "" } }
+    Button { text: "Скасувати"; flat: true; onClicked: { danger.asking = false; removePassword.text = ""; dangerError.text = "" } }
     Button {
      objectName: "accountDangerConfirm"
-     text: danger.asking === "servers" ? "Вийти з усіх" : "Видалити акаунт"
-     onClicked: {
-      if (danger.asking === "servers") dangerError.text = groupServer.leaveAllServers() ? "" : "Не вдалося."
-      else { dangerError.text = account.removePerson(account.personId, removePassword.text); removePassword.text = "" }
-     }
+     text: "Видалити акаунт"
+     onClicked: { dangerError.text = account.removePerson(account.personId, removePassword.text); removePassword.text = "" }
      contentItem: Text { text: parent.text; color: theme.bad; font.pixelSize: 14; font.bold: true; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
     }
    }
