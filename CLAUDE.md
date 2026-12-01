@@ -28,6 +28,8 @@
   text instead of the eye; window buttons hide 2 s after the mouse leaves; flight bar with one row per
   stream (preset · fps · ping · bitrate, presets menu, − / +), link = ping to the drone and to the group
   server, no battery, small icon buttons; «Авто» per stream with limits; Starlink menu only the dish.
+  Also: link block with a 1-minute ping graph, a click opens «Зв’язок» (charts of the last minute);
+  🔧 «Обладнання» button with a state dot, a diagnostic panel (problems first, the rest folded).
   Known gaps: the real bitrate of streams in windows is not measured yet («— Мбіт/с»); a thermal / USB
   camera has no presets (no encoder settings in the camera). The owner tests 2.0.31: wait for remarks.
   Later, separate task: packet re-sending and FEC through a sender on the camera (test on the drone).

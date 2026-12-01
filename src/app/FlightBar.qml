@@ -10,6 +10,7 @@ Rectangle {
  id: root
  signal openPresets(int channel, string name)
  signal openHardware()
+ signal openConnection()
  signal openStarlink()
  signal openMenu()
  signal leaveFlight()
@@ -94,6 +95,52 @@ Rectangle {
    rows.push({number: win.number || (i + 2), channel: channel, name: win.name || "", fps: win.fps || 0, kbps: win.kbps || 0, main: false})
   }
   return rows
+ }
+ // The last minute of the link, once a second: the bar's ping graph and the «Зв’язок» charts.
+ property var history: ({})
+ property int outages: 0
+ onLinkLostChanged: if (linkLost) outages++
+ function push(list, value) { var out = (list || []).slice(Math.max(0, (list || []).length - 59)); out.push(value); return out }
+ Timer {
+  interval: 1000; repeat: true; running: true
+  onTriggered: {
+   var h = root.history, d = typeof linkDoctor !== "undefined" && linkDoctor && linkDoctor.details ? linkDoctor.details : {}
+   var server = typeof groupServer !== "undefined" && groupServer ? groupServer.serverPingMs : -1
+   var dish = typeof starlinkDish !== "undefined" && starlinkDish && starlinkDish.available ? (starlinkDish.status || {}) : null
+   var set = typeof videoPresets !== "undefined" && videoPresets ? Number(videoPresets.bitrateKbps || 0) : 0
+   var rows = root.streamRows
+   root.history = {
+    drone: root.push(h.drone, root.linkLost ? -1 : (root.droneMs >= 0 ? root.droneMs : null)),
+    server: root.push(h.server, server > 0 ? server : (server === -2 ? -1 : null)),
+    fps: root.push(h.fps, root.linkFps),
+    fps2: root.push(h.fps2, rows.length > 1 ? rows[1].fps : null),
+    fps3: root.push(h.fps3, rows.length > 2 ? rows[2].fps : null),
+    loss: root.push(h.loss, d.hasStream ? Number(d.lossPct || 0) : null),
+    jitter: root.push(h.jitter, d.hasStream ? Number(d.jitterMs || 0) : null),
+    kbps: root.push(h.kbps, d.hasStream ? Number(d.kbps || 0) : null),
+    setKbps: root.push(h.setKbps, set > 0 ? set : null),
+    screen: root.push(h.screen, root.droneMs >= 0 ? Math.round(root.droneMs / 2 + 60 + Number(d.smoothingMs || 0)) : null),
+    dishMs: root.push(h.dishMs, dish ? Number(dish.latencyMs || 0) : null),
+    dishDrop: root.push(h.dishDrop, dish ? Number(dish.dropPct || 0) : null)
+   }
+  }
+ }
+ // The 🔧 dot: the worst of what the «Обладнання» panel checks.
+ function hardwareLevel() {
+  var bad = false, warn = false
+  if (linkLost || video.state === "error") bad = true
+  if (telemetry.connected !== true && fcSeen) bad = true
+  if (typeof controllerRuntime !== "undefined" && controllerRuntime && controllerRuntime.health === "problem") bad = true
+  var health = typeof cameraFeatures !== "undefined" && cameraFeatures ? ((cameraFeatures.features || {}).health || {}) : {}
+  if (health.videoService === false) bad = true
+  if ((health.tempC || 0) >= 90) warn = true
+  var d = typeof linkDoctor !== "undefined" && linkDoctor && linkDoctor.details ? linkDoctor.details : {}
+  if (linkKind !== "" && linkKind !== "local" && d.internet === false) bad = true
+  if (linkKind === "cloud" && typeof connectionsRuntime !== "undefined" && connectionsRuntime && connectionsRuntime.zerotierState !== "ok") bad = true
+  if (typeof starlinkDish !== "undefined" && starlinkDish && starlinkDish.available && (((starlinkDish.status || {}).alerts || []).length || (starlinkDish.status || {}).currentlyObstructed)) warn = true
+  if (typeof dvrRuntime !== "undefined" && dvrRuntime && dvrRuntime.lowSpace) warn = true
+  if (linkWarning) warn = true
+  return bad ? "problem" : (warn ? "attention" : "ready")
  }
  // The group server's delay: looked at every 5 s while the bar is shown.
  Timer { interval: 5000; repeat: true; triggeredOnStart: true; running: root.visible && typeof groupServer !== "undefined" && groupServer !== null; onTriggered: groupServer.measurePing() }
@@ -235,9 +282,9 @@ Rectangle {
    caption: "Зв’язок" + (root.linkKindLabel ? " · " + root.linkKindLabel : "")
    value: root.linkValue()
    level: root.linkLevel()
-   onClicked: root.openHardware()
-   LinkGraph { width: root.compact ? 48 : 80; height: 18; values: root.linkHistory }
-   HoverHint { text: "Тип зв’язку, затримка до дрона і до сервера групи. Графік — відео за останню хвилину: стовпчик — кадри за секунду, червоний — секунда без відео. Натисніть, щоб побачити все обладнання." }
+   onClicked: root.openConnection()
+   PingGraph { objectName: "flightBarPingGraph"; width: root.compact ? 60 : 96; height: 18; values: root.history.drone || [] }
+   HoverHint { text: "Тип зв’язку, пінг до дрона і до сервера групи. Графік — пінг за останню хвилину: зелений до 100 мс, жовтий до 200 мс, червоний — більше або немає відповіді. Натисніть — графіки зв’язку." }
   }
   Info {
    objectName: "flightBarStarlinkStatus"
@@ -305,6 +352,20 @@ Rectangle {
    font.pixelSize: 12
    elide: Text.ElideRight
    Layout.maximumWidth: root.compact ? 150 : 240
+  }
+  // «Обладнання»: a diagnostic panel; the dot says at a glance if anything does not work.
+  BarButton {
+   objectName: "flightBarHardware"
+   readonly property string level: root.hardwareLevel()
+   text: "🔧"
+   onClicked: root.openHardware()
+   Rectangle {
+    objectName: "flightBarHardwareDot"
+    width: 9; height: 9; radius: 4.5
+    anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 4
+    color: parent.level === "problem" ? theme.bad : (parent.level === "attention" ? theme.warn : theme.ok)
+   }
+   HoverHint { text: parent.level === "problem" ? "Обладнання: щось не працює. Натисніть, щоб побачити що." : (parent.level === "attention" ? "Обладнання: щось потребує уваги." : "Обладнання: усе працює.") }
   }
   BarButton { objectName: "flightMenuToggle"; text: "☰"; onClicked: root.openMenu(); HoverHint { text: "Меню" } }
   BarButton {

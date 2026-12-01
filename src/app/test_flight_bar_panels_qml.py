@@ -147,7 +147,9 @@ QMetaObject.invokeMethod(child(bar, 'flightBarBitrateDown1'), 'clicked')
 QMetaObject.invokeMethod(child(bar, 'flightBarBitrateUp1'), 'clicked')
 assert steps == [(0, -1), (0, 1)], steps
 assert not child(bar, 'flightBarBitrateDown2').property('visible'), 'a thermal camera has no bitrate in the camera'
-for gone in ('flightBarPreflight', 'flightBarOsd', 'flightBarVideo', 'flightBarStarlink', 'flightBarHardware', 'flightBarVehicle'):
+assert child(bar, 'flightBarHardware').property('text') == '🔧', 'the hardware panel has its own button'
+assert child(bar, 'flightBarHardwareDot') is not None
+for gone in ('flightBarPreflight', 'flightBarOsd', 'flightBarVideo', 'flightBarStarlink', 'flightBarVehicle'):
     assert bar.findChild(QObject, gone) is None, gone + ' moved to the menu'
 assert not child(bar, 'flightBarLowSpace').property('visible'), 'free space only when it runs low'
 props['dvrRuntime']._v['lowSpace'] = True
@@ -178,8 +180,22 @@ assert child(bar, 'broadcastNotice').property('visible')
 assert child(bar, 'broadcastNotice').property('text') == 'Не вдалося почати трансляцію'
 opened = []
 bar.openHardware.connect(lambda: opened.append('hardware'))
+bar.openConnection.connect(lambda: opened.append('connection'))
 link.clicked.emit()
-assert opened == ['hardware'], opened
+child(bar, 'flightBarHardware').clicked.emit()
+assert opened == ['connection', 'hardware'], opened
+# A second of the link goes into the history: the ping graph and the «Зв’язок» charts.
+import time as _t
+_end = _t.monotonic() + 1.2
+while _t.monotonic() < _end:
+    app.processEvents(); _t.sleep(0.02)
+hist = bar.property('history').toVariant()
+assert hist['drone'][-1] == 58 and hist['fps'][-1] == 30 and hist['server'][-1] == 41, hist
+assert hist['loss'][-1] == 2.5 and hist['kbps'][-1] == 3200, hist
+cp = load('ConnectionPanel.qml', history=hist, outages=2, linkLabel='Starlink IPv6', lastCause='перешкода в небі', starlink=True)
+assert child(cp, 'connectionSummary').property('text') == 'Starlink IPv6 · обривів за політ: 2 · останній: перешкода в небі'
+assert child(cp, 'chartPing').property('current') == 'дрон 58 · сервер 41'
+assert child(cp, 'chartStarlink').property('visible')
 bar.setProperty('linkLost', True)
 bar.setProperty('linkLostSeconds', 4)
 app.processEvents()
@@ -206,6 +222,14 @@ props['connectionsRuntime']._v['selected'] = {'c1': 'starlink'}
 props['connectionsRuntime'].changed.emit()
 app.processEvents()
 assert child(hw, 'hardwareInternet').property('visible')
+# A diagnostic panel: the problem (no internet) shows, what works folds under «Ще N справні».
+assert not child(hw, 'hardwareCamera').property('visible'), 'a working camera is folded away'
+fold = child(hw, 'hardwareShowOk')
+assert fold.property('visible') and fold.property('text').startswith('Ще '), fold.property('text')
+fold.clicked.emit()
+app.processEvents()
+assert child(hw, 'hardwareCamera').property('visible') and fold.property('text') == 'Сховати справне ▾'
+fold.clicked.emit()
 assert 'немає · перевірте роутер або провайдера' in value_texts(hw)
 props['connectionsRuntime']._v['selected'] = {'c1': 'static'}
 props['connectionsRuntime']._v['statuses'] = {'c1': {'static': {'state': 'available', 'latencyMs': None, 'label': 'камера надсилає'}}}

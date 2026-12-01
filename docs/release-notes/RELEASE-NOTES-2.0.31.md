@@ -15,6 +15,12 @@ Test-channel build: the owner's fix list after 2.0.30.
   opens that stream's presets, − / + beside a manual preset; keys 1…0 and − / + act on the main
   stream. Link: type, ping to the drone and to the group server. No battery (it is in the OSD); small
   icon buttons on the right. The Starlink menu shows only the dish.
+- Link block: a ping graph of the last minute (green up to 100 ms, yellow up to 200 ms, red over
+  or no answer). A click opens «Зв’язок»: the last minute as charts — ping to the drone and the group
+  server, fps of each stream, packet loss, unevenness, real and set bitrate, the delay to the screen
+  and, over Starlink, the dish; above, the link type, outages in this flight and the last cause.
+- «Обладнання» is its own 🔧 button with a state dot: a diagnostic panel, what does not work first in
+  words, what works folded under «Ще N справні», «Перевірити зараз».
 - «Авто» for each stream within the pilot's limits (video presets settings): the highest bitrate, the
   fewest fps, the longest delay to the screen, smoothness or detail first.
 
