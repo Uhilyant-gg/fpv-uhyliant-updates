@@ -58,7 +58,7 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "RecordingPanel.qml",
                 "TabbedHub.qml",
                 "TimelinePanel.qml",
-                "ZeroTierPanel.qml",
+                "ZeroTierStatus.qml",
                 "UpdatePanel.qml",
                 "VideoPresetsPanel.qml",
                 "WhatsNewPanel.qml",
@@ -148,3 +148,33 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_a_small_map_window_shows_its_buttons_without_the_mouse():
+    source = (Path(__file__).parent / "ExtraVideoWindow.qml").read_text(encoding="utf-8")
+    assert 'visible: root.isMap || hover.hovered || tools.running' in source
+    assert 'visible: !root.fullscreen && (root.isMap || hover.hovered || tools.running)' in source
+    assert 'visible: root.isMap && !root.shownAsMain && !root.fullscreen\n' in source
+
+
+def test_osd_arranging_bar_is_compact_with_the_preset_list_and_the_osd_covers_the_whole_video():
+    main = (Path(__file__).parent / "Main.qml").read_text(encoding="utf-8")
+    bar = main.split('objectName: "osdMoveBar"', 1)[1].split('objectName: "flightBarShow"', 1)[0]
+    assert 'objectName: "osdMovePreset"' in bar and "osdPresets.select(" in bar
+    assert "height: 36" in bar and 'objectName: "osdMoveNewPreset"' in bar and "osdPresets.create(" in bar
+    for gone in ('"osdMoveReset"', '"osdMoveCancel"', "Перетягніть"):
+        assert gone not in bar, gone
+    osd = main.split('objectName: "flightOsdOverlay"', 1)[1].split("editing: w.osdMoving", 1)[0]
+    assert "streamsSidebar" not in osd and "anchors.margins" not in osd
+
+
+def test_the_station_opens_on_the_whole_screen_and_remembers_a_window():
+    here = Path(__file__).parent
+    main = (here / "Main.qml").read_text(encoding="utf-8")
+    assert (
+        "property bool fullScreen:true" in main
+        and "readonly property bool startFullScreen:windowPrefs.fullScreen" in main
+    )
+    assert "else w.showFullScreen()}" in main, "□ from a window goes back to the whole screen"
+    py = (here / "main.py").read_text(encoding="utf-8")
+    assert "root.showFullScreen()" in py and "root.property('startFullScreen') is False" in py

@@ -170,6 +170,26 @@ Popup {
    TextField { id: ztNodeField; objectName: "cameraZtNodeField"; Layout.fillWidth: true; Layout.preferredWidth: 2; placeholderText: "89e92ceee5" }
   }
 
+  // For joining a device by hand: its owner allows this PC in the device's ZeroTier network.
+  RowLayout {
+   visible: connectionsRuntime.zerotierNodeId !== ""
+   Layout.fillWidth: true
+   spacing: 8
+   Text { text: "Адреса цього ПК у ZeroTier:"; color: root.sub; font.pixelSize: 12 }
+   Text { objectName: "pcZerotierNode"; text: connectionsRuntime.zerotierNodeId; color: root.fg; font.pixelSize: 13; font.bold: true; font.family: "Consolas" }
+   Button {
+    objectName: "pcZerotierCopy"
+    property bool copied: false
+    text: copied ? "Скопійовано" : "Копіювати"
+    flat: true
+    onClicked: { pcNodeCopy.text = connectionsRuntime.zerotierNodeId; pcNodeCopy.selectAll(); pcNodeCopy.copy(); copied = true }
+    HoverHint { text: "Власник пристрою дозволяє цю адресу в мережі ZeroTier пристрою — і цей ПК підключиться." }
+   }
+   TextEdit { id: pcNodeCopy; visible: false }
+   Item { Layout.fillWidth: true }
+  }
+  ZeroTierStatus { problemsOnly: true; Layout.fillWidth: true }
+
   Text { text: "Порожнє поле — цей тип підключення не використовується."; color: root.sub; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true }
   Text { objectName: "cameraSettingsError"; visible: text !== ""; text: root.error; color: root.red; wrapMode: Text.WordWrap; Layout.fillWidth: true }
 

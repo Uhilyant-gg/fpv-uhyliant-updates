@@ -3,6 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Window
 import QtMultimedia
+import QtCore
 ApplicationWindow {
  id:w;visible:true;visibility:Window.Maximized;flags:Qt.Window|Qt.FramelessWindowHint;minimumWidth:1024;minimumHeight:640;color:theme.bg;title:appWindowTitle
  Theme{id:theme}
@@ -10,7 +11,15 @@ ApplicationWindow {
  font.family: theme.font
  font.pixelSize: 14
  palette.window: theme.surface; palette.windowText: theme.text; palette.text: theme.text; palette.buttonText: theme.text; palette.button: theme.surface2; palette.base: theme.surface; palette.alternateBase: theme.surface2; palette.mid: theme.lineStrong; palette.midlight: theme.hover; palette.dark: theme.lineStrong; palette.light: theme.hover; palette.shadow: theme.scrim; palette.highlight: theme.accent; palette.highlightedText: theme.onAccent; palette.placeholderText: theme.textFaint; palette.toolTipBase: theme.surface2; palette.toolTipText: theme.text
- property bool connected:devicesModel.activeName!=="";property bool serviceMode:false;property bool primaryDetached:false;property bool secondaryDetached:false;property int selectedDisplayIndex:0;property string displayMoveMessage:"";property string displayFallbackNotice:"";property string selectedStreamId:streamWorkspace.state.primaryId||"";property string secondaryStreamId:streamWorkspace.state.secondaryId||"";readonly property bool pipEnabled:videoWorkspaceRuntime.pipEnabled;property bool setupMode:setupSim.active;property var t:setupMode?setupSim.telemetry:telemetryRuntime.telemetry;property var vd:setupMode?setupSim.video:videoRuntime.diagnostics;property var sd:secondaryVideoRuntime.diagnostics;property var ext:linkDiagnostics.externalNavigation;property var net:linkDiagnostics.network;property int videoRecoveryCount:0;property int secondaryRecoveryCount:0
+ property bool connected:devicesModel.activeName!=="";property bool serviceMode:false;property bool primaryDetached:false;property bool secondaryDetached:false;property int selectedDisplayIndex:0;property string displayMoveMessage:"";property string displayFallbackNotice:"";property string selectedStreamId:streamWorkspace.state.primaryId||"";property string secondaryStreamId:streamWorkspace.state.secondaryId||"";readonly property bool pipEnabled:videoWorkspaceRuntime.pipEnabled;property bool setupMode:setupSim.active;onSetupModeChanged:{w.mainSource=-1;extraWindows.setDemo(setupMode)}
+ property var t:setupMode?setupSim.telemetry:telemetryRuntime.telemetry;property var vd:setupMode?setupSim.video:videoRuntime.diagnostics;property var sd:secondaryVideoRuntime.diagnostics;property var ext:linkDiagnostics.externalNavigation;property var net:linkDiagnostics.network;property int videoRecoveryCount:0;property int secondaryRecoveryCount:0
+ function demoSync(p) {
+  // The teaching streams are three cameras of one flight: each player keeps to the shared clock.
+  if (!extraWindows.demo || extraWindows.demoClock <= 0 || p.duration <= 0) return
+  var want = (Date.now() - extraWindows.demoClock) % p.duration
+  var off = Math.abs(p.position - want)
+  if (off > 400 && off < p.duration - 400) p.position = want
+ }
  function val(v,suffix,digits){return v===undefined||v===null?"--":Number(v).toFixed(digits===undefined?0:digits)+(suffix||"")}
  function stateUa(value){if(value===undefined||value===null||value==="")return "недоступно";var states={"idle":"очікування","stopped":"зупинено","checking":"перевірка","ready":"готово","playing":"відтворення","reconnecting":"перепідключення","stalled":"зупинка потоку","error":"помилка","blocked":"заблоковано","executing":"виконання","installing":"встановлення","reboot-pending":"очікується перезапуск","verified":"перевірено","hardware-validation-pending":"очікується перевірка на обладнанні","applied-pending-verification":"застосовано, очікується перевірка","unavailable":"недоступно","unknown":"ще не визначено","connected":"підключено","disconnected":"відключено","stale":"дані давно не оновлювалися","degraded":"працює нестабільно","attention":"потребує уваги","traffic-no-heartbeat":"є передавання без підтвердження зв’язку","ok":"справно"};return states[value]||"потрібна перевірка"}
  function stopPrimary(){videoRecovery.stop();player.stop();player.source="";videoRuntime.stop();videoRecoveryCount=0}
@@ -198,12 +207,44 @@ ApplicationWindow {
     visible: w.setupMode && !setupSim.linkLost
     source: "setup-view.jpg"
     fillMode: Image.PreserveAspectCrop
-    width: parent.width * 1.12; height: parent.height * 1.12
-    z: -1
+    // Swapped with a window (the map on the big screen): the picture takes that window's place, like the video.
+    readonly property var box: videoOut.box
+    clip: box !== null
+    width: box ? box.width : parent.width * 1.12; height: box ? box.height : parent.height * 1.12
+    z: box ? videoOut.z : -1
     property real phase: 0
-    x: -parent.width * 0.06 + Math.sin(phase) * parent.width * 0.05
-    y: -parent.height * 0.06 + Math.cos(phase * 0.7) * parent.height * 0.04
+    x: box ? box.x : -parent.width * 0.06 + Math.sin(phase) * parent.width * 0.05
+    y: box ? box.y : -parent.height * 0.06 + Math.cos(phase * 0.7) * parent.height * 0.04
     NumberAnimation on phase { running: w.setupMode; from: 0; to: Math.PI * 2; duration: 24000; loops: Animation.Infinite }
+   }
+   // The main teaching stream: a real FPV flight that loops, over the picture (which stays if the file is missing).
+   Item {
+    id: setupDemo
+    objectName: "setupDemoVideo"
+    readonly property string url: w.setupMode ? extraWindows.demoUrl("demo-main") : ""
+    visible: url !== "" && !setupSim.linkLost
+    readonly property var box: videoOut.box
+    x: box ? box.x : 0; y: box ? box.y : 0
+    width: box ? box.width : parent.width; height: box ? box.height : parent.height
+    z: box ? videoOut.z : -0.5
+    clip: true
+    Rectangle { anchors.fill: parent; color: "black" }
+    MediaPlayer {
+     id: setupDemoPlayer
+     source: setupDemo.url
+     loops: MediaPlayer.Infinite
+     videoOutput: setupDemoOut
+     onSourceChanged: if (source.toString() !== "") play(); else stop()
+     onMediaStatusChanged: if (mediaStatus === MediaPlayer.BufferedMedia) w.demoSync(setupDemoPlayer)
+    }
+    Timer { interval: 3000; repeat: true; running: setupDemoPlayer.playing; onTriggered: w.demoSync(setupDemoPlayer) }
+    VideoOutput { id: setupDemoOut; anchors.fill: parent; fillMode: VideoOutput.PreserveAspectCrop }
+    // The licence of the teaching video asks to name its author.
+    Text {
+     anchors.left: parent.left; anchors.bottom: parent.bottom; anchors.margins: 6
+     text: "Навчальне відео: Daniel Peckham, CC BY 3.0"
+     color: "#ccf4f7fb"; font.pixelSize: 10; style: Text.Outline; styleColor: "#99000000"
+    }
    }
    // Clearly not a real flight: the banner, the scenarios to see every warning, and leaving. «▾»
    // slides it down out of the way; a small tab at the bottom brings it back.
@@ -439,8 +480,8 @@ ApplicationWindow {
     // Above whatever is on the big screen (the main video or a swapped-in window), under the windows;
     // above the windows while it is being arranged.
     z: w.osdMoving ? 40 : 2
-    anchors.fill:parent; anchors.margins:12
-    anchors.leftMargin: 12 + (streamsSidebar.visible ? streamsSidebar.width : 0)
+    // The whole video area (it already starts right of the side panel): elements go anywhere, to the edge.
+    anchors.fill:parent
     visible: w.osdMoving || (station.osdEnabled && station.osdSourceMode !== "video" && !primaryDetached) || (station.osdEnabled && landingZoneRuntime.enabled)
     editing: w.osdMoving
     source: station.osdSourceMode; fontColor: station.osdFontColor; outline: station.osdOutline || station.osdFontColor === "auto"
@@ -457,22 +498,51 @@ ApplicationWindow {
     mapShown: w.mainSource >= 0 && extraWindows.windows[w.mainSource] !== undefined && extraWindows.windows[w.mainSource].kind === "map"
     onPositionChanged: function(name, x, y) { w.osdUndo = w.osdUndo.concat([station.osdElements]); station.setOSDElementPosition(name, x, y) }
    }
-   // While arranging: what to do, and the way out.
+   // While arranging: only the OSD preset, a new preset, a step back and «Готово». Small, so it covers
+   // little of the screen; Esc cancels everything, Ctrl+Z steps back.
    Rectangle {
     objectName: "osdMoveBar"
     visible: w.osdMoving
     z: 50
-    anchors.bottom: parent.bottom; anchors.bottomMargin: 14; anchors.horizontalCenter: parent.horizontalCenter
-    width: moveRow.implicitWidth + 24; height: 50; radius: 12
+    anchors.bottom: parent.bottom; anchors.bottomMargin: 8; anchors.horizontalCenter: parent.horizontalCenter
+    width: moveRow.implicitWidth + 12; height: 36; radius: 9
     color: theme.overlay; border.color: theme.overlayOk
+    // Calm colours on the dark panel: dark buttons with a thin frame, «Готово» in the panel's green.
+    component BarButton: Button {
+     id: bb
+     property bool primary: false
+     implicitHeight: 28; font.pixelSize: 12
+     contentItem: Text { text: bb.text; font: bb.font; color: bb.primary ? "#06130d" : (bb.enabled ? theme.overlayText : "#6f8092"); horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+     background: Rectangle {
+      radius: 6
+      color: bb.primary ? (bb.down || bb.hovered ? "#5fe09b" : theme.overlayOk) : (bb.down ? "#2a3a4d" : (bb.hovered ? "#22364b" : "#132235"))
+      border.color: bb.primary ? "transparent" : (bb.hovered ? "#7897b5" : "#3a4b5e")
+     }
+    }
     RowLayout {
      id: moveRow
-     anchors.centerIn: parent; spacing: 8
-     Text { text: "Перетягніть елементи OSD · вони стають рівно по сітці"; color: theme.overlayText; font.bold: true }
-     Button { objectName: "osdMoveUndo"; text: "↶"; enabled: w.osdUndo.length > 0; onClicked: w.undoOsdMove(); HoverHint { text: "Повернути попередній крок (Ctrl+Z)." } }
-     Button { objectName: "osdMoveReset"; text: "Як було за замовчуванням"; onClicked: { w.osdUndo = w.osdUndo.concat([station.osdElements]); station.setOSDElements({}) } }
-     Button { objectName: "osdMoveCancel"; text: "Скасувати"; onClicked: w.finishOsdMove(false); HoverHint { text: "Повернути розстановку, як була до початку (Esc)." } }
-     Button { objectName: "osdMoveDone"; text: "Готово"; font.bold: true; onClicked: w.finishOsdMove(true) }
+     anchors.centerIn: parent; spacing: 4
+     ComboBox {
+      id: presetBox
+      objectName: "osdMovePreset"
+      Layout.preferredWidth: 150; Layout.preferredHeight: 28; font.pixelSize: 12
+      model: osdPresets.presets.map(function(p) { return p.name })
+      currentIndex: Math.max(0, osdPresets.presets.findIndex(function(p) { return p.active }))
+      // Another preset: arranging goes on from it; Esc returns to it as it was.
+      onActivated: function(index) { osdPresets.select(osdPresets.presets[index].id); w.osdMoveStart = station.osdElements; w.osdUndo = [] }
+      contentItem: Text { leftPadding: 8; rightPadding: 22; text: presetBox.displayText; font: presetBox.font; color: theme.overlayText; verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight }
+      indicator: Text { x: presetBox.width - width - 8; anchors.verticalCenter: parent.verticalCenter; text: "▾"; color: theme.overlayDim; font.pixelSize: 12 }
+      background: Rectangle { radius: 6; color: presetBox.hovered ? "#22364b" : "#132235"; border.color: presetBox.hovered ? "#7897b5" : "#3a4b5e" }
+      HoverHint { text: "Пресет OSD цього пристрою: розстановка зберігається в ньому." }
+     }
+     BarButton {
+      objectName: "osdMoveNewPreset"; text: "＋"; implicitWidth: 28
+      // A new preset from the OSD as it is now; it is named by itself and can be renamed in the OSD settings.
+      onClicked: { osdPresets.create(""); w.osdMoveStart = station.osdElements; w.osdUndo = [] }
+      HoverHint { text: "Новий пресет з цієї розстановки." }
+     }
+     BarButton { objectName: "osdMoveUndo"; text: "↶"; implicitWidth: 28; enabled: w.osdUndo.length > 0; onClicked: w.undoOsdMove(); HoverHint { text: "Крок назад (Ctrl+Z)." } }
+     BarButton { objectName: "osdMoveDone"; text: "Готово"; primary: true; implicitWidth: 72; font.bold: true; onClicked: w.finishOsdMove(true); HoverHint { text: "Зберегти. Esc — скасувати все." } }
     }
    }
    Button {
@@ -641,17 +711,15 @@ ApplicationWindow {
     title:"Налаштування станції"
     tabs:[
      {key:"presets",label:"Дрони і пресети",detail:presetsRuntime.activeName?"Активний: "+presetsRuntime.activeName:"Активного пресета немає"},
-     {key:"controller",label:"Пульт",detail:controllerRuntime.summary},
-     {key:"zerotier",label:"Мережа ZeroTier",detail:connectionsRuntime.zerotierNodeId?"Адреса ПК: "+connectionsRuntime.zerotierNodeId:connectionsRuntime.zerotierText},
+     {key:"controller",label:"Пульт",detail:controllerRuntime.controllerName?controllerRuntime.controllerName:"Не підключено"},
      {key:"broadcast",label:"Трансляція",detail:broadcastRuntime.destinationSet?broadcastRuntime.contentLabel+" · "+broadcastRuntime.protocol.toUpperCase():"Адресу не задано"},
      {key:"station",label:"Перенесення даних",detail:"Копія у файл і відновлення"}
     ]
-    pages:({presets:presetsPage,controller:controllerPage,zerotier:zerotierPage,broadcast:broadcastPage,station:stationPage})
+    pages:({presets:presetsPage,controller:controllerPage,broadcast:broadcastPage,station:stationPage})
     onCloseRequested:stationSettingsPopup.close()
     
     Component{id:presetsPage;PresetsPanel{}}
     Component{id:controllerPage;ControllerPanel{}}
-    Component{id:zerotierPage;ZeroTierPanel{}}
     Component{id:broadcastPage;BroadcastSettingsPanel{}}
     Component{id:stationPage;DataTransferPanel{onCloseRequested:stationSettingsPopup.close()}}
    }}
@@ -720,8 +788,13 @@ ApplicationWindow {
  // No system title bar: leaving the program is a menu item and always asks first.
  function askQuit(){quitConfirm.open()}
  // Window buttons of the home menu. A smaller window keeps 80 % of its display, centred.
- function toggleMaximized(){if(w.visibility===Window.Maximized||w.visibility===Window.FullScreen){var g=w.screen;w.showNormal();w.width=Math.round(g.width*0.8);w.height=Math.round(g.height*0.8);w.x=g.virtualX+Math.round((g.width-w.width)/2);w.y=g.virtualY+Math.round((g.height-w.height)/2)}else w.showMaximized()}
- function moveToNextScreen(){var list=Qt.application.screens;if(list.length<2)return;var i=0;for(var k=0;k<list.length;k++)if(list[k].name===w.screen.name)i=k;var next=list[(i+1)%list.length];var wasMax=w.visibility!==Window.Windowed;w.showNormal();w.screen=next;w.x=next.virtualX+Math.round((next.width-w.width)/2);w.y=next.virtualY+Math.round((next.height-w.height)/2);if(wasMax)w.showMaximized()}
+ function toggleMaximized(){if(w.visibility===Window.Maximized||w.visibility===Window.FullScreen){var g=w.screen;w.showNormal();w.width=Math.round(g.width*0.8);w.height=Math.round(g.height*0.8);w.x=g.virtualX+Math.round((g.width-w.width)/2);w.y=g.virtualY+Math.round((g.height-w.height)/2)}else w.showFullScreen()}
+ // The whole screen without the Windows taskbar, always (owner decision); □ or F11 back to a window
+ // is remembered until the pilot goes back to the whole screen.
+ Settings{id:windowPrefs;location:StandardPaths.writableLocation(StandardPaths.AppLocalDataLocation)+"/window.ini";category:"window";property bool fullScreen:true}
+ readonly property bool startFullScreen:windowPrefs.fullScreen
+ onVisibilityChanged:function(v){if(v===Window.FullScreen)windowPrefs.fullScreen=true;else if(v===Window.Maximized||v===Window.Windowed)windowPrefs.fullScreen=false}
+ function moveToNextScreen(){var list=Qt.application.screens;if(list.length<2)return;var i=0;for(var k=0;k<list.length;k++)if(list[k].name===w.screen.name)i=k;var next=list[(i+1)%list.length];var wasFull=w.visibility===Window.FullScreen;var wasMax=w.visibility!==Window.Windowed;w.showNormal();w.screen=next;w.x=next.virtualX+Math.round((next.width-w.width)/2);w.y=next.virtualY+Math.round((next.height-w.height)/2);if(wasFull)w.showFullScreen();else if(wasMax)w.showMaximized()}
  Popup{id:quitConfirm;objectName:"quitConfirm";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(460,w.width-40);padding:22
   background:Rectangle{color:theme.surface;radius:14;border.color:theme.lineStrong}
   readonly property bool armed:t.armed===true&&t.connected===true

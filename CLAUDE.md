@@ -16,23 +16,18 @@
 - Run the full checks once, before committing, not after every small step.
 - Do not re-ask what is already decided: decisions live in `docs/REMOTE_OPERATIONS_CONCEPT.md`.
 - When offering options, mark the recommended one; "роби як радиш" means take it.
+- Owner rule (2026-12-01): when anything is unclear, ask first and propose options (how to do it better,
+  the recommended one marked); do the work only after the owner agrees.
 - A new big topic starts in a new session; keep the open items below current so the next session can start from them.
 
 ## Open items (keep current)
 
-- Next task (decided 2026-12-01, «роби як радиш»): station settings without the «Мережа ZeroTier» tab.
-  The station keeps ZeroTier working by itself; its state shows where it matters («Сервери» for a
-  group, the card of a device connected over ZeroTier); when it breaks and the station cannot fix it,
-  one message with «Налаштувати ZeroTier». The PC's ZeroTier node ID (for joining a device by hand)
-  moves into the device's ⚙. Keep «Дрони і пресети», «Пульт», «Трансляція», «Перенесення даних»;
-  shorten the controller subtitle to «Не підключено» (no cut text). Add nothing.
-- Now (2026-12-01): 2.0.29 is out in the test channel (after 2.0.28). 2.0.29: ZeroTier downloads
-  again (its server answered 403 to Python's default User-Agent; now «FPV-Uhyliant/<version>»), ready
-  window layouts + «Вільне розміщення», the setup banner hides down, OSD text-only with a fine grid,
-  OSD tiles (eye / hand), no OSD settings preview, OSD preset per device, speed in km/h (decisions in
-  docs/REMOTE_OPERATIONS_CONCEPT.md, «OSD»). The owner tests 2.0.29 (first: ZeroTier self-install
-  with one UAC «Так»): wait for remarks and fix them. The owner batches fixes and says when to
-  release. `wip/plain-copies` is superseded and can be deleted.
+- Now (2026-12-01): 2.0.30 goes to the test channel (owner asked to build right after the merge):
+  the map plugin shipped (the map was empty on Windows), map without throw/tilt, MGRS point loads its
+  area, small map buttons always shown, updates without restart, OSD anywhere + small arranging bar
+  with presets, three synced teaching streams in the set-up (CC BY video), whole screen by default,
+  station settings without the ZeroTier tab. The owner tests 2.0.30: wait for remarks and fix them.
+  The owner batches fixes and says when to release. `wip/plain-copies` is superseded and can be deleted.
 - Proposed, not agreed: group server status card with self-check, group action log, group server
   backup to a file.
 - Cloud accounts (decided, not started): Cloudflare Worker for accounts, sign-in on another PC pulls the

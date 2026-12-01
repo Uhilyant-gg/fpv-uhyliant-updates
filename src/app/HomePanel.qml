@@ -56,7 +56,7 @@ Item {
   {label: "Що нового", detail: updater.updateState === "available" ? "Вийшла версія " + updater.availableVersion : "Історія змін по версіях", glyph: "✦", action: "whatsnew", section: "main", badge: updater.updateState === "available"},
   {label: "Журнал та записи польотів", detail: "Польоти, мережа й відео", glyph: "▤", action: "flights", section: "main"},
   {label: "Налаштування польотного екрану", detail: "OSD, вікна, звук, карта", glyph: "▦", action: "flightscreen", section: "main"},
-  {label: "Налаштування станції", detail: "Дрони і пресети, пульт, ZeroTier, трансляція", glyph: "⚙", action: "station", section: "main"},
+  {label: "Налаштування станції", detail: "Дрони і пресети, пульт, трансляція", glyph: "⚙", action: "station", section: "main"},
  ]
 
  // The camera the readiness block talks about: the active one, the one the pilot clicked, or the first.
@@ -824,6 +824,8 @@ Item {
            HoverHint { text: cameraCell.flyingBy ? "На цьому пристрої зараз летить " + cameraCell.flyingBy + "." : "Політ. " + root.flyHint(cameraCell.cameraId) }
           }
          }
+         // Connected over ZeroTier and ZeroTier broke: one line with the fix, only then.
+         ZeroTierStatus { objectName: "cameraZerotier"; problemsOnly: true; visible: cameraCell.selectedKind === "cloud" && !working; Layout.fillWidth: true }
         }
        }
       }
@@ -946,10 +948,11 @@ Item {
  }
 
  Component.onCompleted: updater.check()
- // Look for a new version every 30 minutes, so the button appears without restarting the station.
+ // Look for a new version every 10 minutes, so the button appears without restarting the station;
+ // a failed look (no internet yet at start) is tried again too.
  Timer {
-  interval: 30 * 60 * 1000; repeat: true; running: true
-  onTriggered: if (!updater.busy && (updater.updateState === "current" || updater.updateState === "idle")) updater.check()
+  interval: 10 * 60 * 1000; repeat: true; running: true
+  onTriggered: if (!updater.busy && (updater.updateState === "current" || updater.updateState === "idle" || updater.updateState === "error" && updater.availableVersion === "")) updater.check()
  }
  // "Do you want to update?" with what changes; "Yes" downloads and the header shows the progress.
  Popup {

@@ -109,6 +109,14 @@ assert tile.x() + tile.width() <= overlay.width() + 0.01, (tile.x(), tile.width(
 old_x = tile.x()
 overlay.setWidth(1000); app.processEvents()
 assert tile.x() > old_x, (tile.x(), old_x)
+# Anywhere on the screen, to the very edge (no margin kept free).
+QTest.mousePress(window, Qt.LeftButton, Qt.NoModifier, QPoint(round(tile.x() + 8), round(tile.y() + 8)))
+QTest.mouseMove(window, QPoint(2, 300), 50)
+app.processEvents()
+assert tile.x() == 0, tile.x()
+QTest.mouseRelease(window, Qt.LeftButton, Qt.NoModifier, QPoint(2, 300))
+app.processEvents()
+assert tile.x() == 0, tile.x()
 """
         env = dict(os.environ, QT_QPA_PLATFORM="offscreen")
         path = str(Path(__file__).with_name("OsdOverlay.qml").resolve())

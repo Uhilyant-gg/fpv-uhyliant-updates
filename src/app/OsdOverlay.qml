@@ -155,8 +155,8 @@ Item {
    }
    if (hit === null) return [x, y]
    var below = hit.y + hit.height + gap
-   y = below + h <= root.height - root.safeMarginY ? below : Math.max(root.safeMarginY, hit.y - gap - h)
-   if (y === hit.y - gap - h && tries > 6) x = Math.min(root.width - root.safeMarginX - w, hit.x + hit.width + gap)
+   y = below + h <= root.height ? below : Math.max(0, hit.y - gap - h)
+   if (y === hit.y - gap - h && tries > 6) x = Math.min(root.width - w, hit.x + hit.width + gap)
   }
   return [x, y]
  }
@@ -208,10 +208,10 @@ Item {
   return saved && saved.length === 2 ? saved[axis] : defaultValue
  }
  function centeredLeft(name, itemWidth, defaultValue) {
-  return Math.max(root.safeMarginX, Math.min(root.width - root.safeMarginX - itemWidth, root.width * centerPercent(name, 0, defaultValue) / 100 - itemWidth / 2))
+  return Math.max(0, Math.min(root.width - itemWidth, root.width * centerPercent(name, 0, defaultValue) / 100 - itemWidth / 2))
  }
  function centeredTop(name, itemHeight, defaultValue) {
-  return Math.max(root.safeMarginY, Math.min(root.height - root.safeMarginY - itemHeight, root.height * centerPercent(name, 1, defaultValue) / 100 - itemHeight / 2))
+  return Math.max(0, Math.min(root.height - itemHeight, root.height * centerPercent(name, 1, defaultValue) / 100 - itemHeight / 2))
  }
  function hasLayoutIssue(name) {
   for (var i = 0; i < layoutIssues.length; i++) {
@@ -356,8 +356,9 @@ Item {
      if (!pressed) return
      var point = mapToItem(root, event.x, event.y)
      var px = root.onGrid(point.x - offsetX, root.width), py = root.onGrid(point.y - offsetY, root.height)
-     tile.movingX = Math.max(root.safeMarginX, Math.min(root.width - root.safeMarginX - tile.width, px))
-     tile.movingY = Math.max(root.safeMarginY, Math.min(root.height - root.safeMarginY - tile.height, py))
+     // Anywhere on the screen, to the very edge.
+     tile.movingX = Math.max(0, Math.min(root.width - tile.width, px))
+     tile.movingY = Math.max(0, Math.min(root.height - tile.height, py))
     }
     onReleased: {
      var free = root.freeSpot(tile.modelData.name, tile.x, tile.y, tile.width, tile.height)
@@ -547,8 +548,8 @@ Item {
    onPositionChanged: function(event) {
     if (!pressed) return
     var point = mapToItem(root, event.x, event.y)
-    horizon.movingX = root.gridPixel(point.x + offsetX, root.width, root.safeMarginX + horizon.width / 2, root.width - root.safeMarginX - horizon.width / 2)
-    horizon.movingY = root.gridPixel(point.y + offsetY, root.height, root.safeMarginY + horizon.height / 2, root.height - root.safeMarginY - horizon.height / 2)
+    horizon.movingX = root.gridPixel(point.x + offsetX, root.width, horizon.width / 2, root.width - horizon.width / 2)
+    horizon.movingY = root.gridPixel(point.y + offsetY, root.height, horizon.height / 2, root.height - horizon.height / 2)
    }
    onReleased: { root.positionChanged("horizon", root.snapPercent(horizon.x + horizon.width / 2, root.width), root.snapPercent(horizon.y + horizon.height / 2, root.height)); horizon.moving = false }
    onCanceled: horizon.moving = false
@@ -585,8 +586,8 @@ Item {
    onPositionChanged: function(event) {
     if (!pressed) return
     var point = mapToItem(root, event.x, event.y)
-    reticle.movingX = root.gridPixel(point.x + offsetX, root.width, root.safeMarginX + reticle.width / 2, root.width - root.safeMarginX - reticle.width / 2)
-    reticle.movingY = root.gridPixel(point.y + offsetY, root.height, root.safeMarginY + reticle.height / 2, root.height - root.safeMarginY - reticle.height / 2)
+    reticle.movingX = root.gridPixel(point.x + offsetX, root.width, reticle.width / 2, root.width - reticle.width / 2)
+    reticle.movingY = root.gridPixel(point.y + offsetY, root.height, reticle.height / 2, root.height - reticle.height / 2)
    }
    onReleased: { root.positionChanged("reticle", root.snapPercent(reticle.x + reticle.width / 2, root.width), root.snapPercent(reticle.y + reticle.height / 2, root.height)); reticle.moving = false }
    onCanceled: reticle.moving = false

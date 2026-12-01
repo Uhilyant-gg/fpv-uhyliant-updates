@@ -190,3 +190,9 @@ class ExitForUpdateTests(unittest.TestCase):
         updater_engine.exit_for_update(delay=8.0, sleep=slept.append, end=ended.append).join(2)
         self.assertEqual(slept, [8.0])
         self.assertEqual(ended, [0])
+
+
+def test_the_manifest_address_changes_each_time_so_caches_do_not_hide_a_release():
+    url = 'https://example.github.io/x/release.json'
+    assert updater_engine.fresh_url(url, now=100) == url + '?t=100'
+    assert updater_engine.fresh_url(url + '?a=1', now=5) == url + '?a=1&t=5'
