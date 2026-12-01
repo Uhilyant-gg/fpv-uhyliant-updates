@@ -77,6 +77,30 @@ def when_text(ts, now=None):
     return time.strftime('%d.%m.%Y ', t) + clock
 
 
+def devices_text(n):
+    m10, m100 = n % 10, n % 100
+    word = (
+        'пристрій'
+        if m10 == 1 and m100 != 11
+        else ('пристрої' if 2 <= m10 <= 4 and not 12 <= m100 <= 14 else 'пристроїв')
+    )
+    return '%d %s' % (n, word)
+
+
+def what_text(devices, servers, settings=True):
+    """«3 пристрої, група «Схід» і налаштування» — what a copy holds, in one line."""
+    parts = []
+    if devices is not None:
+        parts.append(devices_text(devices))
+    if servers:
+        parts.append(('група ' if len(servers) == 1 else 'групи ') + ', '.join('«%s»' % s for s in servers))
+    if settings:
+        parts.append('налаштування')
+    if len(parts) > 1:
+        return ', '.join(parts[:-1]) + ' і ' + parts[-1]
+    return parts[0] if parts else 'нічого'
+
+
 def _safe(name):
     keep = ''.join(c if c.isalnum() or c in '-_' else '-' for c in (name or '').strip())
     return keep.strip('-')[:30]
@@ -169,6 +193,12 @@ class DataTransfer(QObject):
         if names:
             out.append('🔒 Сервери: ' + ', '.join(names))
         return out
+
+    @Property(str, notify=changed)
+    def overview(self):
+        """What «Зберегти» saves, in one line."""
+        items = getattr(self._devices, 'items', None) or []
+        return what_text(sum(1 for x in items if not x.get('archived')), [x['name'] for x in self._servers_for_copy()])
 
     @Property('QVariantMap', notify=changed)
     def lastAuto(self):
@@ -348,6 +378,9 @@ class DataTransfer(QObject):
                 locked_items.append('🔒 Сервери: ' + ', '.join(plan['servers']))
         self._plan = {
             'title': self._title(path),
+            'text': what_text(plan.get('deviceCount', 0), plan.get('servers'))
+            if plan['lock'] == 'open'
+            else 'налаштування',
             'items': self._settings_items(plan),
             'lockedItems': locked_items,
             'lock': plan['lock'],
@@ -365,7 +398,14 @@ class DataTransfer(QObject):
             return False
         items = ['Пристрої: %d' % plan.get('deviceCount', 0)] + self._settings_items(plan)
         items += [FILE_LABELS[n] for n in plan.get('files') or [] if n in LOCKED_FILES]
-        self._plan = {'title': self._title(path), 'items': items, 'lockedItems': [], 'lock': 'none', 'source': 'file'}
+        self._plan = {
+            'title': self._title(path),
+            'text': what_text(plan.get('deviceCount', 0), []),
+            'items': items,
+            'lockedItems': [],
+            'lock': 'none',
+            'source': 'file',
+        }
         self._locked_email, self._locked, self._message = '', False, ''
         self.changed.emit()
         return True

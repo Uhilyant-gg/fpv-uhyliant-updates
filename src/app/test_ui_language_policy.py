@@ -80,7 +80,7 @@ class UiLanguagePolicyTests(unittest.TestCase):
     def test_backup_surface_explains_encryption_and_requires_confirmed_restore(self):
         source = self.sources["DataTransferPanel.qml"]
         visible = self.visible(source)
-        for expected in ("Перенесення даних", "Зберегти у файл", "Відновити з файлу", "Відновити"):
+        for expected in ("Перенесення даних", "Зберегти у файл", "Перенести з файлу", "Перенести"):
             self.assertIn(expected, visible)
         # Nothing changes before the pilot sees what the copy holds and confirms it.
         self.assertIn("Поточні дані буде замінено", source)
