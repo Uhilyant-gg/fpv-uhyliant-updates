@@ -26,16 +26,13 @@
   one message with «Налаштувати ZeroTier». The PC's ZeroTier node ID (for joining a device by hand)
   moves into the device's ⚙. Keep «Дрони і пресети», «Пульт», «Трансляція», «Перенесення даних»;
   shorten the controller subtitle to «Не підключено» (no cut text). Add nothing.
-- Now (2026-12-01): 2.0.28 is out in the test channel (release v2.0.28, FPV-Uhyliant-Setup-2.0.28.exe).
-  In it: the station installs and sets up ZeroTier by itself (signed MSI, one UAC «Так», service
-  started and opened to the station; left-over files of a removed ZeroTier are not «installed»);
-  local server settings with «Зробити сервером групи» (same server becomes the group, devices stay);
-  «Перенесення даних» (two cards: «Зберегти у файл» / «Перенести з файлу»; settings open, devices
-  and joined groups locked with the account backup key; daily copy, copy before update/restore,
-  «Повернути як було» 7 days); simpler account settings; station name in the group server
-  settings; «пристрій» instead of «камера» for devices in general. The owner is testing 2.0.28:
-  wait for remarks and fix them. The unmerged «fully plain copies» experiment is on `wip/plain-copies`
-  (superseded by the two-part decision, can be deleted).
+- Now (2026-12-01): 2.0.29 is out in the test channel (after 2.0.28). 2.0.29: ZeroTier downloads
+  again (its server answered 403 to Python's default User-Agent; now «FPV-Uhyliant/<version>»), ready
+  window layouts + «Вільне розміщення», the setup banner hides down, OSD text-only with a fine grid,
+  OSD tiles (eye / hand), no OSD settings preview, OSD preset per device, speed in km/h (decisions in
+  docs/REMOTE_OPERATIONS_CONCEPT.md, «OSD»). The owner tests 2.0.29 (first: ZeroTier self-install
+  with one UAC «Так»): wait for remarks and fix them. The owner batches fixes and says when to
+  release. `wip/plain-copies` is superseded and can be deleted.
 - Proposed, not agreed: group server status card with self-check, group action log, group server
   backup to a file.
 - Cloud accounts (decided, not started): Cloudflare Worker for accounts, sign-in on another PC pulls the
