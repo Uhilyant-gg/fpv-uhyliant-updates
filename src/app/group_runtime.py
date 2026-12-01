@@ -290,6 +290,16 @@ class GroupRuntime(QObject):
                 self._start_server()
         self.changed.emit()
 
+    @Slot(str, result=str)
+    def makeGroup(self, name):
+        """Turn the local server into this account's group server, keeping its cameras and presets."""
+        if self._flying:
+            return 'Під час польоту недоступно.'
+        error = self._account.makeGroup(name)
+        if not error:
+            self.setUp(self._account.activeId, '')
+        return error
+
     @Slot(str)
     def retryCreate(self, password):
         if self._account.mode == 'owner' and not self._state.ready:

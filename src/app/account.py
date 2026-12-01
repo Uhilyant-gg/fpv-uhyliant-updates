@@ -13,6 +13,7 @@ of their own: a new station enters a group with the invitation code and the owne
 """
 
 import hashlib
+import json
 import hmac
 import os
 import re
@@ -284,6 +285,22 @@ class AccountRuntime(QObject):
         items = getattr(self._devices, 'items', None) or []
         return sum(1 for x in items if not x.get('archived'))
 
+    @Property('QVariantMap', notify=changed)
+    def localSummary(self):
+        """What the current server keeps on this station: cameras, drone presets and the folder."""
+        items = getattr(self._devices, 'items', None) or []
+        folder = app_paths.account_data(self._active, self._path.parent)
+        try:
+            presets = json.loads((folder / 'presets.json').read_text(encoding='utf-8')).get('presets') or []
+        except (OSError, ValueError, AttributeError):
+            presets = []
+        return {
+            'cameras': self.deviceCount,
+            'archived': sum(1 for x in items if x.get('archived')),
+            'dronePresets': len(presets) if isinstance(presets, list) else 0,
+            'folder': str(folder),
+        }
+
     @Property(bool, constant=True)
     def serverAvailable(self):
         return True
@@ -530,6 +547,28 @@ class AccountRuntime(QObject):
             person['servers'].pop()
             return 'Не вдалося зберегти сервер.'
         self._last_created = entry['id']
+        self.changed.emit()
+        return ''
+
+    @Slot(str, result=str)
+    def makeGroup(self, name):
+        """The local server becomes this account's group server in place: its cameras and presets
+        stay where they are. Returns '' or a plain reason; the group itself is set up by groupServer."""
+        person, s = self._person(), self._server()
+        if person is None or s is None or s.get('mode', 'local') != 'local':
+            return 'Це не локальний сервер.'
+        if self._in_flight:
+            return 'Під час польоту недоступно.'
+        if not person.get('email'):
+            return 'Для сервера групи вкажіть в акаунті пошту — для відновлення пароля.'
+        if not self.server_key():
+            return 'Для сервера групи задайте пароль акаунта (⚙ біля акаунта).'
+        s['mode'] = 'owner'
+        s['server'] = {'name': _clean(name) or 'Моя група'}
+        if not self._save():
+            s['mode'] = 'local'
+            s.pop('server', None)
+            return 'Не вдалося зберегти сервер.'
         self.changed.emit()
         return ''
 

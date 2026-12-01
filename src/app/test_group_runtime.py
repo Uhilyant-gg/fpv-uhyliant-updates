@@ -145,3 +145,31 @@ def test_a_joined_server_tells_its_owner_on_sync(tmp_path):
     group._on_synced({'server': {'name': 'Захід', 'owner': 'Беркут'}})
     assert account.server_info()['owner'] == 'Беркут'
     assert next(s for s in account.servers if s['active'])['owner'] == 'Беркут'
+
+
+def test_a_local_server_becomes_the_group_server_in_place(tmp_path):
+    import json
+
+    class Devices:
+        changed = None
+        items = [{'id': 'c1'}, {'id': 'c2', 'archived': 5}]
+
+    (tmp_path / 'presets.json').write_text(json.dumps({'presets': [{'id': 'p1'}, {'id': 'p2'}]}), encoding='utf-8')
+    account = AccountRuntime(tmp_path / 'accounts.json', Devices())
+    group = GroupRuntime(account, FakeController(), tmp_path / 'group-server.json', serve=False, run_async=False)
+    group.start()
+    assert account.createLocal('Сокіл', '', '') == ''
+    info = account.localSummary
+    assert (info['cameras'], info['archived'], info['dronePresets']) == (1, 1, 2)
+    assert info['folder'] == str(tmp_path)
+    assert 'пошту' in group.makeGroup('Схід') and account.mode == 'local'
+    account.save('Сокіл', 's@x.com', '')
+    assert 'пароль' in group.makeGroup('Схід')
+    assert account.setPassword('', 'sokil-pass') == ''
+    account.setInFlight(True)
+    assert group.makeGroup('Схід') != '' and account.mode == 'local', 'never in flight'
+    account.setInFlight(False)
+    assert group.makeGroup('  Схід ') == ''
+    assert account.activeId == 'main', 'the same data folder: cameras and presets stay'
+    assert account.mode == 'owner' and group.status == 'ready' and group.serverName == 'Схід'
+    assert group.makeGroup('Ще') != '', 'only a local server'
