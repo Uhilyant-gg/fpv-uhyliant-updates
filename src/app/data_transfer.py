@@ -1,7 +1,9 @@
 """«Перенесення даних»: the station's data in one file and back, with no separate password.
 
-A copy is encrypted with the account's backup key (made from its e-mail and password with its own
-salt, the same on every PC, never sent to any server), so the pilot remembers nothing new. Saving picks the place by itself (a flash drive when one is
+A copy has two parts (owner decision, 2026-12-01): the settings, open on any PC, and «🔒 Акаунт,
+сервери й пристрої», encrypted with the account's backup key (its e-mail and password with its own
+salt, never sent anywhere). On this account the locked part opens by itself; on another the
+account's password opens it, or only the settings are restored. Saving picks the place by itself (a flash drive when one is
 plugged in, otherwise Documents) and checks the file it wrote. Restoring shows what the file holds,
 keeps the current state first (so it can be put back for 7 days) and restarts the station.
 Automatic copies are made by themselves: once a day, before an update and before a restore; the
@@ -37,8 +39,8 @@ FILE_LABELS = {
     'controller-actions.json': 'Кнопки пульта',
     'map-marks.json': 'Мітки на карті',
 }
-NO_KEY_HINT = 'Перевірте місце на диску; якщо пише про ключ — введіть пароль акаунта ще раз (👤 → ⚙).'
-NO_KEY = 'Немає ключа акаунта. Відкрийте 👤 → ⚙ біля акаунта і введіть пароль ще раз.'
+NO_COPY = 'Не вдалося зберегти теперішній стан перед відновленням. Нічого не змінено. Перевірте місце на диску.'
+LOCKED_FILES = ('connections.json',)
 
 
 def removable_drives():
@@ -110,9 +112,10 @@ class DataTransfer(QObject):
         self._restart_delay = restart_delay_ms
         self._message, self._ok, self._saved = '', False, ''
         self._plan = {}
-        self._path = ''
+        self._path, self._source = '', ''
         self._locked_email = ''
         self._locked = False
+        self._needs_password = False
 
     # --- what QML sees -----------------------------------------------------------------------
     @Property(str, notify=changed)
@@ -133,26 +136,38 @@ class DataTransfer(QObject):
 
     @Property(bool, notify=changed)
     def locked(self):
-        """The copy needs a password: of another account, made before a password change, or an
-        older copy made with its own password."""
+        """An older copy made with its own password: the whole copy needs it."""
         return self._locked
 
     @Property(str, notify=changed)
     def lockedEmail(self):
-        """The copy is of another account: its password is asked (its e-mail is shown)."""
         return self._locked_email
+
+    @Property(bool, notify=changed)
+    def needsPassword(self):
+        """Saving needs the account's password once on this PC (to lock the 🔒 part)."""
+        return self._needs_password
 
     @Property('QVariantList', notify=changed)
     def summary(self):
-        items = getattr(self._devices, 'items', None) or []
-        cameras = sum(1 for x in items if not x.get('archived'))
+        """The open part: settings."""
         try:
             presets = len((self._presets.load() or {}).get('presets') or []) if self._presets is not None else 0
         except Exception:
             presets = 0
-        out = ['Пристрої: %d' % cameras, 'Пресети дрона: %d' % presets, 'OSD і попередження']
+        out = ['Пресети дрона: %d' % presets, 'OSD і попередження']
         for folder, names in ((self._server_dir, SERVER_FILES), (self._personal_dir, PERSONAL_FILES)):
-            out += [FILE_LABELS[n] for n in names if (folder / n).is_file()]
+            out += [FILE_LABELS[n] for n in names if n not in LOCKED_FILES and (folder / n).is_file()]
+        return out
+
+    @Property('QVariantList', notify=changed)
+    def lockedSummary(self):
+        """The 🔒 part: the account, its servers and the devices."""
+        items = getattr(self._devices, 'items', None) or []
+        out = ['Акаунт ' + (self._account.email or ''), 'Пристрої: %d' % sum(1 for x in items if not x.get('archived'))]
+        names = [x['name'] for x in self._servers_for_copy()]
+        if names:
+            out.append('Сервери: ' + ', '.join(names))
         return out
 
     @Property('QVariantMap', notify=changed)
@@ -175,6 +190,19 @@ class DataTransfer(QObject):
     def suggestedFolderUrl(self):
         folder = self._target_folder()
         return QUrl.fromLocalFile(str(folder if folder.is_dir() else folder.parent)).toString()
+
+    # --- the account's servers that go into the 🔒 part --------------------------------------
+    def _servers_for_copy(self):
+        """Joined group servers (by their invitation code); an own group server is moved with
+        «Передати сервер», not with a copy."""
+        out = []
+        for s in getattr(self._account, 'servers', None) or []:
+            if s.get('mode') != 'member':
+                continue
+            server = (self._account.entry(s['id']).get('server') or {}) if hasattr(self._account, 'entry') else {}
+            if server.get('code'):
+                out.append({'code': server['code'], 'name': s.get('name') or server.get('name') or ''})
+        return out
 
     # --- automatic copies --------------------------------------------------------------------
     def _copies(self):
@@ -201,18 +229,16 @@ class DataTransfer(QObject):
         }
 
     def make_automatic(self, kind):
-        """An automatic copy ('daily', 'update', 'restore'); the last KEEP stay. True when made."""
-        key = self._account.backup_key()
-        if not key:
-            return False
+        """An automatic copy ('daily', 'update', 'restore'), kept next to the data itself, so its
+        🔒 part stays open; the last KEEP stay. True when made."""
         stamp = int(self._clock())
         path = self._auto_dir / ('auto-%d-%s%s' % (stamp, kind, SUFFIX))
         try:
             self._auto_dir.mkdir(parents=True, exist_ok=True)
-            made = self._backup.exportEncrypted(str(path), key, self._meta())
+            made = self._backup.write_file(str(path), self._meta(), None, self._servers_for_copy())
         except OSError:
             made = False
-        # The last KEEP stay; the copy «Повернути як було» needs is kept for its 7 days anyway.
+        # The copy «Повернути як було» needs is kept for its 7 days anyway.
         undo = self._undo_copy()
         extra = [c for c in self._copies() if c[2] != undo][KEEP - (1 if undo else 0) :]
         for _s, _k, old in extra:
@@ -230,10 +256,7 @@ class DataTransfer(QObject):
             self.make_automatic('daily')
 
     def before_update(self):
-        """True when the update may go on: a fresh copy is there or was just made. Without the
-        account's key (not typed on this PC yet) no copy can be made and the update is not held."""
-        if not self._account.backup_key():
-            return True
+        """True when the update may go on: a fresh copy is there or was just made."""
         copies = self._copies()
         if copies and self._clock() - copies[0][0] <= 600:
             return True
@@ -254,7 +277,9 @@ class DataTransfer(QObject):
         self.cancel()
         key = self._account.backup_key()
         if not key:
-            self._say(False, NO_KEY)
+            # Once on this PC: the account's password locks the 🔒 part.
+            self._needs_password = True
+            self._say(False, '')
             return
         folder = self._target_folder()
         name = 'FPV-Uhyliant-%s-%s%s' % (
@@ -263,17 +288,25 @@ class DataTransfer(QObject):
             SUFFIX,
         )
         path = folder / name
-        if not self._backup.exportEncrypted(str(path), key, self._meta()):
+        if not self._backup.write_file(str(path), self._meta(), key, self._servers_for_copy()):
             self._say(False, 'Не вдалося зберегти у «%s». Перевірте флешку чи місце на диску.' % folder)
             return
-        # The file is read back before the pilot is told it is there.
-        check = self._backup.inspectEncryptedImport(str(path), key)
+        # The file is read back (both parts) before the pilot is told it is there.
+        check = self._backup.inspect_file(str(path), key)
         self._backup.cancelRestore()
-        if not check.get('execution'):
+        if check.get('lock') != 'open':
             self._say(False, 'Файл записано, але він не читається. Спробуйте ще раз або іншу флешку.')
             return
         self._saved = str(path)
         self._say(True, '✓ Збережено: %s' % path)
+
+    @Slot(str)
+    def saveWithPassword(self, password):
+        if not self._account.rememberPassword(password):
+            self._say(False, 'Пароль акаунта неправильний.')
+            return
+        self._needs_password = False
+        self.save()
 
     @Slot()
     def openFolder(self):
@@ -283,37 +316,69 @@ class DataTransfer(QObject):
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(self._saved).parent)))
 
     # --- restoring ---------------------------------------------------------------------------
-    def _inspect(self, path, key, source):
-        plan = self._backup.inspectEncryptedImport(str(path), key) if key else {}
-        if not plan.get('execution'):
-            return False
+    def _title(self, path):
         meta = read_meta(path)
         created = meta.get('created')
-        items = ['Пристрої: %d' % plan.get('deviceCount', 0)]
-        if plan.get('presetCount'):
-            items.append('Пресети дрона: %d' % plan['presetCount'])
-        if plan.get('includesSettings'):
-            items.append('OSD і попередження')
-        items += [FILE_LABELS[n] for n in plan.get('files') or [] if n in FILE_LABELS]
         title = 'Копія'
         if isinstance(created, int):
             title += ' від ' + when_text(created, self._clock())
         if meta.get('station'):
             title += ' · станція «%s»' % meta['station']
-        self._plan = {'title': title, 'items': items, 'source': source}
-        self._locked_email, self._locked = '', False
-        self._message = ''
+        return title
+
+    def _settings_items(self, plan):
+        items = []
+        if plan.get('presetCount'):
+            items.append('Пресети дрона: %d' % plan['presetCount'])
+        if plan.get('includesSettings'):
+            items.append('OSD і попередження')
+        items += [FILE_LABELS[n] for n in plan.get('files') or [] if n in FILE_LABELS and n not in LOCKED_FILES]
+        return items
+
+    def _inspect(self, path, key, source):
+        """A two-part copy: shown even when its 🔒 part stays closed."""
+        plan = self._backup.inspect_file(str(path), key or '')
+        if not plan.get('execution'):
+            return False
+        email = read_meta(path).get('account', '')
+        locked_items = []
+        if plan['lock'] == 'open':
+            locked_items = ['Пристрої: %d' % plan.get('deviceCount', 0)]
+            if plan.get('servers'):
+                locked_items.append('Сервери: ' + ', '.join(plan['servers']))
+        self._plan = {
+            'title': self._title(path),
+            'items': self._settings_items(plan),
+            'lockedItems': locked_items,
+            'lock': plan['lock'],
+            'email': email,
+            'source': source,
+        }
+        self._locked_email, self._locked, self._message = '', False, ''
+        self.changed.emit()
+        return True
+
+    def _inspect_old(self, path, key):
+        """An older copy (one encrypted part, versions 3-5)."""
+        plan = self._backup.inspectEncryptedImport(str(path), key) if key else {}
+        if not plan.get('execution'):
+            return False
+        items = ['Пристрої: %d' % plan.get('deviceCount', 0)] + self._settings_items(plan)
+        items += [FILE_LABELS[n] for n in plan.get('files') or [] if n in LOCKED_FILES]
+        self._plan = {'title': self._title(path), 'items': items, 'lockedItems': [], 'lock': 'none', 'source': 'file'}
+        self._locked_email, self._locked, self._message = '', False, ''
         self.changed.emit()
         return True
 
     @Slot(str)
     def chooseFile(self, path):
-        """A file the pilot picked: opened with this account's key, or its own account's password."""
         self.cancel()
         if path.startswith('file:'):
             path = QUrl(path).toLocalFile()
-        self._path = path
+        self._path, self._source = path, 'file'
         if self._inspect(path, self._account.backup_key(), 'file'):
+            return
+        if self._inspect_old(path, self._account.backup_key()):
             return
         try:
             wrapper = json.loads(Path(path).read_text(encoding='utf-8'))
@@ -322,32 +387,56 @@ class DataTransfer(QObject):
         if not isinstance(wrapper, dict) or wrapper.get('schema') != 'fpv-uhyliant-station-backup':
             self._say(False, 'Не вдалося відкрити файл. Це не копія FPV Uhyliant або вона пошкоджена.')
             return
-        # Another account's copy, one made before a password change, or an older copy made with
-        # its own password: the password is asked.
+        # An older copy: of another account (its e-mail is shown) or made with its own password.
         self._locked, self._locked_email = True, read_meta(path).get('account', '')
         self._say(False, '')
 
     @Slot(str)
     def unlock(self, password):
-        if not self._locked or not password:
+        """The account's password for the 🔒 part (or for an older copy as a whole)."""
+        if not password or not self._path:
+            return
+        if self._plan.get('lock') == 'closed':
+            key = account_module.backup_key(password, self._plan.get('email', ''))
+            if not (self._inspect(self._path, key, self._source) and self._plan.get('lock') == 'open'):
+                self._inspect(self._path, '', self._source)
+                self._say(False, 'Пароль не підходить до цієї копії.')
+            return
+        if not self._locked:
             return
         keys = [account_module.backup_key(password, self._locked_email)] if self._locked_email else [password]
-        if not any(self._inspect(self._path, key, 'file') for key in keys):
+        if not any(self._inspect_old(self._path, key) for key in keys):
             self._say(False, 'Пароль не підходить до цієї копії.')
 
     @Slot()
     def chooseLastAuto(self):
         self.cancel()
         copies = self._copies()
-        if not copies or not self._inspect(copies[0][2], self._account.backup_key(), 'auto'):
+        if copies:
+            self._path, self._source = str(copies[0][2]), 'auto'
+        if not copies or not self._inspect(copies[0][2], '', 'auto'):
             self._say(False, 'Автоматичну копію не вдалося відкрити.')
 
     @Slot()
     def chooseUndo(self):
         self.cancel()
         path = self._undo_copy()
-        if path is None or not self._inspect(path, self._account.backup_key(), 'undo'):
+        if path is not None:
+            self._path, self._source = str(path), 'undo'
+        if path is None or not self._inspect(path, '', 'undo'):
             self._say(False, 'Немає стану, до якого можна повернутися.')
+
+    def _add_servers(self, servers, email):
+        """Joined servers of the 🔒 part come back to the same account (by their invitation code);
+        the station joins each one when the pilot opens it."""
+        if not servers or email != (self._account.email or '').strip().casefold():
+            return 0
+        have = {(self._account.entry(s['id']).get('server') or {}).get('code') for s in self._account.servers}
+        added = 0
+        for server in servers:
+            if server['code'] not in have and self._account.createServer('member', server['code']) == '':
+                added += 1
+        return added
 
     @Slot()
     def restore(self):
@@ -358,14 +447,15 @@ class DataTransfer(QObject):
             return
         # What is here now is kept first, so it can be put back; without it nothing is restored.
         if not self.make_automatic('restore'):
-            self._say(
-                False, 'Не вдалося зберегти теперішній стан перед відновленням. Нічого не змінено. ' + NO_KEY_HINT
-            )
+            self._say(False, NO_COPY)
             return
+        email = self._plan.get('email', '')
         self._plan = {}
+        servers = self._backup.pending_servers()
         if not self._backup.restoreInspected(True):
             self._say(False, self._backup.result.get('reason') or 'Не вдалося відновити.')
             return
+        self._add_servers(servers, email)
         self._say(True, '✓ Відновлено. Станція перезапускається…')
         QTimer.singleShot(self._restart_delay, self._account.restartRequested.emit)
 
@@ -374,6 +464,7 @@ class DataTransfer(QObject):
         if self._plan:
             self._backup.cancelRestore()
         self._plan, self._locked_email, self._locked, self._message = {}, '', False, ''
+        self._needs_password = False
         self.changed.emit()
 
 

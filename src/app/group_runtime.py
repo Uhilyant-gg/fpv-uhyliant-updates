@@ -236,6 +236,14 @@ class GroupRuntime(QObject):
                     self._status, self._message = 'approved', 'Ви в групі «' + server.get('name', '') + '»'
             elif self._join is None and server.get('requestId') and server.get('status') == 'pending':
                 self._start_join(self._account.activeId, server, '')
+            elif (
+                self._join is None
+                and server.get('code')
+                and self._account.server_key()
+                and self._status not in ('waiting', 'joining', 'failed', 'declined')
+            ):
+                # A server that came back with a copy: the station joins it by itself, once.
+                self._start_join(self._account.activeId, server, self._account.server_key())
             elif self._join is None and self._status not in ('waiting', 'joining', 'failed', 'declined'):
                 self._status, self._message = 'failed', 'Запит ще не надіслано. Введіть пароль і спробуйте ще раз.'
         self.changed.emit()

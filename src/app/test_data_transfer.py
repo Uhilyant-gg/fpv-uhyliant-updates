@@ -11,11 +11,31 @@ APP = QCoreApplication.instance() or QCoreApplication([])
 
 
 class Account:
-    def __init__(self, email='s@x.com', password='sokil-pass', station='Схід'):
+    def __init__(self, email='s@x.com', password='sokil-pass', station='Схід', servers=()):
         self.email, self.stationName, self.inFlight = email, station, False
+        self.password = password
         self.key = account_module.backup_key(password, email) if password else ''
         self.restarts = []
         self.restartRequested = type('S', (), {'emit': lambda s: self.restarts.append(1)})()
+        self._servers = [dict(x) for x in servers]
+
+    @property
+    def servers(self):
+        return [{'id': x['id'], 'mode': x['mode'], 'name': x.get('name', '')} for x in self._servers]
+
+    def entry(self, server_id):
+        x = next(x for x in self._servers if x['id'] == server_id)
+        return {'server': {'code': x.get('code', ''), 'name': x.get('name', '')}}
+
+    def createServer(self, mode, code):
+        self._servers.append({'id': 'n%d' % len(self._servers), 'mode': mode, 'code': code})
+        return ''
+
+    def rememberPassword(self, password):
+        if password != 'right-pass':
+            return False
+        self.key = account_module.backup_key(password, self.email)
+        return True
 
     def backup_key(self):
         return self.key
@@ -63,20 +83,18 @@ def make(tmp, account=None, drives=lambda: []):
 def test_saving_needs_no_password_and_checks_the_file(tmp_path):
     transfer, _, server, personal, _ = make(tmp_path)
     (server / 'video-presets.json').write_text(json.dumps({'camera': {'a': 1}}), encoding='utf-8')
+    (server / 'connections.json').write_text(json.dumps({'camera': {}}), encoding='utf-8')
     (personal / 'extra-windows.json').write_text('{"w": [1, 2]}', encoding='utf-8')
-    assert transfer.summary == [
-        'Пристрої: 1',
-        'Пресети дрона: 1',
-        'OSD і попередження',
-        'Відеопресети камер',
-        'Розташування вікон',
-    ]
+    assert transfer.summary == ['Пресети дрона: 1', 'OSD і попередження', 'Відеопресети камер', 'Розташування вікон']
+    assert transfer.lockedSummary == ['Акаунт s@x.com', 'Пристрої: 1']
     transfer.save()
     assert transfer.ok, transfer.message
     saved = list((tmp_path / 'docs' / 'FPV-Uhyliant').glob('FPV-Uhyliant-*.fub'))
     assert len(saved) == 1 and 'Схід' in saved[0].name
+    wrapper = json.loads(saved[0].read_text(encoding='utf-8'))
+    assert 'video-presets.json' in wrapper['settings']['files']['server'], 'settings are open'
     text = saved[0].read_text(encoding='utf-8')
-    assert 'video-presets' not in text and 's@x.com' in text, 'the content is encrypted; the e-mail is open'
+    assert 'connections.json' not in text and '"camera"' not in json.dumps(wrapper['locked']), '🔒 part is locked'
 
 
 def test_a_flash_drive_is_used_when_plugged_in(tmp_path):
@@ -88,27 +106,36 @@ def test_a_flash_drive_is_used_when_plugged_in(tmp_path):
     assert transfer.ok and list((drive / 'FPV-Uhyliant').glob('*.fub'))
 
 
-def test_no_key_means_a_plain_reason(tmp_path):
-    transfer, *_ = make(tmp_path, account=Account(password=''))
+def test_without_the_key_the_password_is_asked_once(tmp_path):
+    me = Account(password='')
+    transfer, *_ = make(tmp_path, account=me)
     transfer.save()
-    assert not transfer.ok and 'пароль' in transfer.message
+    assert transfer.needsPassword and not transfer.ok
+    transfer.saveWithPassword('wrong')
+    assert not transfer.ok and 'неправильний' in transfer.message
+    transfer.saveWithPassword('right-pass')
+    assert transfer.ok and not transfer.needsPassword and me.key
 
 
 def test_restore_shows_the_copy_keeps_the_current_state_and_restarts(tmp_path):
-    me = Account()
+    me = Account(servers=[{'id': 'g', 'mode': 'member', 'code': 'AAAAA-BBBBB', 'name': 'Група Схід'}])
     transfer, devices, server, personal, clock = make(tmp_path, account=me)
     (personal / 'controller-actions.json').write_text('{"arm": 5}', encoding='utf-8')
     transfer.save()
     path = next((tmp_path / 'docs' / 'FPV-Uhyliant').glob('*.fub'))
     (personal / 'controller-actions.json').write_text('{"arm": 7}', encoding='utf-8')
+    me._servers = []
     clock.now += 3600
     transfer.chooseFile(path.as_uri())
-    assert transfer.plan['title'].startswith('Копія від') and 'станція «Схід»' in transfer.plan['title']
-    assert transfer.plan['items'] == ['Пристрої: 1', 'Кнопки пульта']
+    plan = transfer.plan
+    assert plan['title'].startswith('Копія від') and 'станція «Схід»' in plan['title']
+    assert plan['items'] == ['Кнопки пульта'] and plan['lock'] == 'open'
+    assert plan['lockedItems'] == ['Пристрої: 1', 'Сервери: Група Схід']
     assert devices.restored is None, 'nothing changes before the pilot confirms'
     transfer.restore()
     APP.processEvents()
     assert transfer.ok and devices.restored is not None and me.restarts == [1]
+    assert [x['code'] for x in me._servers] == ['AAAAA-BBBBB'], 'the joined server comes back'
     assert transfer.undoAvailable, 'the state before the restore can be put back'
     assert apply_pending(server, personal) == 1
     assert json.loads((personal / 'controller-actions.json').read_text(encoding='utf-8')) == {'arm': 5}
@@ -116,19 +143,35 @@ def test_restore_shows_the_copy_keeps_the_current_state_and_restarts(tmp_path):
     assert not transfer.undoAvailable, 'for 7 days'
 
 
-def test_a_copy_of_another_account_opens_with_its_password(tmp_path):
+def test_another_account_restores_the_settings_or_opens_the_lock_with_its_password(tmp_path):
     other = tmp_path / 'other'
     other.mkdir()
     source, *_ = make(other, account=Account('o@x.com', 'orel-pass-1', 'Захід'))
     source.save()
     path = next((other / 'docs' / 'FPV-Uhyliant').glob('*.fub'))
-    transfer, *_ = make(tmp_path)
+    transfer, devices, *_ = make(tmp_path)
     transfer.chooseFile(str(path))
-    assert transfer.locked and transfer.lockedEmail == 'o@x.com' and not transfer.plan
+    assert transfer.plan['lock'] == 'closed' and transfer.plan['email'] == 'o@x.com'
     transfer.unlock('wrong-password')
-    assert not transfer.plan and 'не підходить' in transfer.message
+    assert transfer.plan['lock'] == 'closed' and 'не підходить' in transfer.message
     transfer.unlock('orel-pass-1')
-    assert 'Захід' in transfer.plan['title'] and transfer.lockedEmail == ''
+    assert transfer.plan['lock'] == 'open' and 'Захід' in transfer.plan['title']
+
+
+def test_only_the_settings_are_restored_without_the_password(tmp_path):
+    other = tmp_path / 'other'
+    other.mkdir()
+    source, _, _, source_personal, _ = make(other, account=Account('o@x.com', 'orel-pass-1'))
+    (source_personal / 'map-marks.json').write_text('[]', encoding='utf-8')
+    source.save()
+    path = next((other / 'docs' / 'FPV-Uhyliant').glob('*.fub'))
+    transfer, devices, server, personal, _ = make(tmp_path)
+    (server / 'connections.json').write_text('{"keep": {}}', encoding='utf-8')
+    transfer.chooseFile(str(path))
+    transfer.restore()
+    assert transfer.ok and devices.restored is None, 'devices stay as they are'
+    apply_pending(server, personal)
+    assert (personal / 'map-marks.json').exists() and (server / 'connections.json').exists()
 
 
 def test_automatic_copies_daily_before_update_and_the_last_seven_kept(tmp_path):
@@ -159,9 +202,8 @@ def test_the_copy_key_is_never_what_group_servers_see(tmp_path):
     transfer, *_ = make(tmp_path, account=me)
     transfer.save()
     path = next((tmp_path / 'docs' / 'FPV-Uhyliant').glob('*.fub'))
-    backup = transfer._backup
     assert me.backup_key() != me.server_key()
-    assert backup.inspectEncryptedImport(str(path), me.server_key()) == {}, 'a group server cannot open it'
+    assert transfer._backup.inspect_file(str(path), me.server_key())['lock'] == 'closed'
 
 
 def test_an_older_copy_with_its_own_password_still_opens(tmp_path):
@@ -171,7 +213,7 @@ def test_an_older_copy_with_its_own_password_still_opens(tmp_path):
     transfer.chooseFile(str(old))
     assert transfer.locked and transfer.lockedEmail == ''
     transfer.unlock('old-copy-pass')
-    assert transfer.plan['items'][0] == 'Пристрої: 1'
+    assert transfer.plan['items'][0] == 'Пристрої: 1' and transfer.plan['lock'] == 'none'
 
 
 def test_nothing_is_restored_without_a_copy_of_the_current_state(tmp_path):
