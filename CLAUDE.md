@@ -22,17 +22,27 @@
 
 ## Open items (keep current)
 
-- Now (2026-12-01): 2.0.31 goes to the test channel with the owner's fix list (all ten points): map
-  content moves with its window; OSD arranging bar at the top; centred reticle/horizon with their own
-  look (OSD settings, OSD preset); OSD tiles without frames, above the windows while arranged; «OSD»
-  text instead of the eye; window buttons hide 2 s after the mouse leaves; flight bar with one row per
-  stream (preset · fps · ping · bitrate, presets menu, − / +), link = ping to the drone and to the group
-  server, no battery, small icon buttons; «Авто» per stream with limits; Starlink menu only the dish.
-  Also: link block with a 1-minute ping graph, a click opens «Зв’язок» (charts of the last minute);
-  🔧 «Обладнання» button with a state dot, a diagnostic panel (problems first, the rest folded).
-  Known gaps: the real bitrate of streams in windows is not measured yet («— Мбіт/с»); a thermal / USB
-  camera has no presets (no encoder settings in the camera). The owner tests 2.0.31: wait for remarks.
-  Later, separate task: packet re-sending and FEC through a sender on the camera (test on the drone).
+- Now (2026-12-01): 2.0.31 is out (test). Fix list for the next build (agreed, not started):
+  1. Icons: the desktop shortcut keeps the old icon (glasses); the taskbar shows the default window
+     icon instead of the new quad. Fix both — the shortcut remade with a fresh-named icon file so
+     Windows does not reuse the cached old one; an explicit AppUserModelID + window icon for the taskbar;
+     a package check that the icon is embedded.
+  2. Rename «Журнал та записи польотів» to «Польотні логи» (detail «Що сталося в кожному польоті, і
+     відео»). Add a «Що записується ▸» list of everything the flight log keeps. Add to the log: roll
+     and pitch, ping to the group server, fps and bitrate of each extra stream, «Авто» switches (to what
+     and why), map marks the pilot placed. Do NOT log the drone's GPS position (owner decision).
+- Paid distribution / anti-copying (owner decided direction А, 2026-12-01): make THIS repo private and
+  serve updates from a new PUBLIC repo «Uhilyant-gg/fpv-uhyliant-releases» that holds only signed,
+  finished update files (manifest + packages), no source. The build stays here (private), and at the
+  end publishes the signed manifest + built package to the public releases repo. Zero-downtime order:
+  (1) owner creates the empty public repo + a write token stored here as secret RELEASES_REPO_TOKEN;
+  (2) Claude makes the pipeline dual-publish (old Pages + new repo) and the updater read BOTH URLs
+  (newest signed wins — already how it works); (3) cut one release to fill the new repo; (4) owner makes
+  this repo private; (5) later drop the old URL. The station today reads the manifest from
+  uhilyant-gg.github.io/fpv-uhyliant-updates/<channel>/release.json (+ raw mirror) and the package from
+  this repo's Releases — both go dark when private, so both must move to the public repo. Branch
+  protection on main is still owner-only to enable (Settings → Rules → Ruleset «ЗАХИСТ»). Later, separate:
+  per-station licence key tied to the PC and checked via the planned cloud account; harden the built app.
 - Proposed, not agreed: group server status card with self-check, group action log, group server
   backup to a file.
 - Cloud accounts (decided, not started): Cloudflare Worker for accounts, sign-in on another PC pulls the
