@@ -27,6 +27,12 @@ DEFAULT = _manifest_url()
 # The same signed manifest straight from the repository: used too, so a stale web page (as when
 # the Pages deployment stopped) never hides a release. The newest correctly signed one wins.
 MIRROR = 'https://raw.githubusercontent.com/Uhilyant-gg/fpv-uhyliant-updates/main/test/release.json'
+# The public releases repository (only signed, finished files; no source). The station reads it first,
+# so once it carries a release the download comes from there; the old source repository stays as a
+# fall-back until it is made private. The signature is what is trusted, not where the file is served.
+PUBLIC_DEFAULT = 'https://uhilyant-gg.github.io/fpv-uhyliant-releases/test/release.json'
+PUBLIC_MIRROR = 'https://raw.githubusercontent.com/Uhilyant-gg/fpv-uhyliant-releases/main/test/release.json'
+SOURCES = (PUBLIC_DEFAULT, DEFAULT, PUBLIC_MIRROR, MIRROR)
 
 
 def fresh_url(url, now=None):
@@ -351,7 +357,7 @@ class Updater(QObject):
             self.status = 'Перевірку оновлень вимкнено в цьому режимі'
             self.changed.emit()
             return
-        self._start('check', {'url': self.url, 'urls': [self.url, MIRROR]}, 'Перевірка підписаного маніфесту')
+        self._start('check', {'url': self.url, 'urls': list(SOURCES)}, 'Перевірка підписаного маніфесту')
 
     def shutdown(self, timeout_ms=3000):
         """Stop a running check/download before the application exits.
