@@ -29,7 +29,7 @@ Popup {
   spacing: 10
   RowLayout {
    Layout.fillWidth: true
-   Text { text: "Архів камер"; color: root.fg; font.pixelSize: 18; font.bold: true; Layout.fillWidth: true }
+   Text { text: "Архів пристроїв"; color: root.fg; font.pixelSize: 18; font.bold: true; Layout.fillWidth: true }
    Button { objectName: "archiveClose"; text: "✕"; flat: true; onClicked: root.close() }
   }
   Text {

@@ -204,7 +204,7 @@ class NavigationUiPolicyTests(unittest.TestCase):
         self.assertNotIn('Чи все готово?', self.home)
         self.assertNotIn('homePreflight', self.home, 'Політ opens the preflight check by itself')
         self.assertIn('text: "▶  Політ"', self.home)
-        self.assertIn('Додати камеру', self.home)
+        self.assertIn('Додати пристрій', self.home)
         self.assertIn('"Не в мережі ("', self.home)
         self.assertIn('model: root.onlineCameras', self.home)
         self.assertIn('model: root.showOffline ? root.offlineCameras : []', self.home)

@@ -65,7 +65,7 @@ def test_saving_needs_no_password_and_checks_the_file(tmp_path):
     (server / 'video-presets.json').write_text(json.dumps({'camera': {'a': 1}}), encoding='utf-8')
     (personal / 'extra-windows.json').write_text('{"w": [1, 2]}', encoding='utf-8')
     assert transfer.summary == [
-        'Камери: 1',
+        'Пристрої: 1',
         'Пресети дрона: 1',
         'OSD і попередження',
         'Відеопресети камер',
@@ -104,7 +104,7 @@ def test_restore_shows_the_copy_keeps_the_current_state_and_restarts(tmp_path):
     clock.now += 3600
     transfer.chooseFile(path.as_uri())
     assert transfer.plan['title'].startswith('Копія від') and 'станція «Схід»' in transfer.plan['title']
-    assert transfer.plan['items'] == ['Камери: 1', 'Кнопки пульта']
+    assert transfer.plan['items'] == ['Пристрої: 1', 'Кнопки пульта']
     assert devices.restored is None, 'nothing changes before the pilot confirms'
     transfer.restore()
     APP.processEvents()
@@ -171,7 +171,7 @@ def test_an_older_copy_with_its_own_password_still_opens(tmp_path):
     transfer.chooseFile(str(old))
     assert transfer.locked and transfer.lockedEmail == ''
     transfer.unlock('old-copy-pass')
-    assert transfer.plan['items'][0] == 'Камери: 1'
+    assert transfer.plan['items'][0] == 'Пристрої: 1'
 
 
 def test_nothing_is_restored_without_a_copy_of_the_current_state(tmp_path):

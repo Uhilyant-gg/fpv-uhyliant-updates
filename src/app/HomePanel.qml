@@ -163,7 +163,7 @@ Item {
  // The single "what to do now".
  readonly property var primary: {
   if (devicesModel.homeItems.length === 0)
-   return {text: devicesModel.pendingCount ? "Відкрити камери" : "Знайти камеру", action: "find-camera", enabled: true}
+   return {text: devicesModel.pendingCount ? "Відкрити пристрої" : "Знайти пристрій", action: "find-camera", enabled: true}
   if (root.canFly(root.focusId)) return {text: "▶  Почати політ", action: "fly", enabled: true}
   var next = homeDashboard.nextAction
   if (next.available && next.action !== "show-video" && next.action !== "connect-camera" && next.action !== "find-camera")
@@ -191,7 +191,7 @@ Item {
  function cameraCountText(n) {
   n = n || 0
   var m10 = n % 10, m100 = n % 100
-  var word = m10 === 1 && m100 !== 11 ? "камера" : (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14) ? "камери" : "камер")
+  var word = m10 === 1 && m100 !== 11 ? "пристрій" : (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14) ? "пристрої" : "пристроїв")
   return n + " " + word
  }
 
@@ -619,13 +619,13 @@ Item {
      Button {
       objectName: "homeAddCamera"
       visible: account.hasServer || account.accounts.length === 0
-      text: "＋  Додати камеру"
+      text: "＋  Додати пристрій"
       font.pixelSize: 15; font.bold: true
       Layout.preferredHeight: theme.target
       onClicked: root.openDevices()
       contentItem: Text { text: parent.text; font: parent.font; color: theme.accent; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
       background: Rectangle { radius: theme.radius; color: parent.hovered ? theme.hover : "transparent"; border.color: theme.accent; border.width: 2 }
-      HoverHint { text: "Станція сама знайде камеру в мережі, запропонує прошити й перевірить її." }
+      HoverHint { text: "Станція сама знайде пристрій у мережі, запропонує прошити й перевірить його." }
      }
      // The device archive sits right of "add camera": a compact picture with the number inside.
      Button {
@@ -644,7 +644,7 @@ Item {
         Text { id: archiveCount; anchors.centerIn: parent; text: devicesModel.archivedItems.length; color: theme.textDim; font.pixelSize: 10; font.bold: true }
        }
       }
-      HoverHint { text: devicesModel.archivedItems.length ? "Архів пристроїв: камер в архіві — " + devicesModel.archivedItems.length : "Архів пристроїв: порожній" }
+      HoverHint { text: devicesModel.archivedItems.length ? "Архів пристроїв: в архіві — " + devicesModel.archivedItems.length : "Архів пристроїв: порожній" }
      }
     }
 
@@ -688,7 +688,7 @@ Item {
       }
       Text {
        visible: root.onlineCameras.length === 0
-       text: "Жодна камера зараз не відповідає. Увімкніть камеру — вона з’явиться тут сама."
+       text: "Жоден пристрій зараз не відповідає. Увімкніть пристрій — він з’явиться тут сам."
        color: theme.textDim; font.pixelSize: 14; wrapMode: Text.WordWrap
        Layout.fillWidth: true; Layout.bottomMargin: 14
       }
@@ -701,7 +701,7 @@ Item {
        Layout.preferredHeight: theme.target
        onClicked: root.showOffline = !root.showOffline
        contentItem: Text { text: parent.text; font: parent.font; color: theme.textDim; verticalAlignment: Text.AlignVCenter }
-       HoverHint { text: "Камери, які зараз не відповідають. Щойно камера з’явиться в мережі, вона сама повернеться нагору." }
+       HoverHint { text: "Пристрої, які зараз не відповідають. Щойно пристрій з’явиться в мережі, він сам повернеться нагору." }
       }
       Flow {
        objectName: "homeOfflineCameras"
@@ -821,7 +821,7 @@ Item {
            // The flight screen opens with the preflight check on top: the link test needs live video.
            onClicked: root.connectDevice(cameraCell.cameraId)
            contentItem: Item { SidebarIcon { anchors.centerIn: parent; width: 18; height: 18; kind: "play"; color: parent.parent.enabled ? theme.onAccent : theme.textFaint } }
-           HoverHint { text: cameraCell.flyingBy ? "На цій камері зараз летить " + cameraCell.flyingBy + "." : "Політ. " + root.flyHint(cameraCell.cameraId) }
+           HoverHint { text: cameraCell.flyingBy ? "На цьому пристрої зараз летить " + cameraCell.flyingBy + "." : "Політ. " + root.flyHint(cameraCell.cameraId) }
           }
          }
         }
@@ -829,7 +829,7 @@ Item {
       }
     }
 
-    // No cameras yet: what is needed; "+ Додати камеру" is above.
+    // No devices yet: what is needed; "+ Додати пристрій" is above.
     Item {
      visible: devicesModel.homeItems.length === 0
      Layout.fillWidth: true
@@ -850,14 +850,14 @@ Item {
        Text { Layout.alignment: Qt.AlignHCenter; text: "◉"; color: theme.textFaint; font.pixelSize: 40 }
        Text {
         Layout.alignment: Qt.AlignHCenter
-        text: devicesModel.pendingCount ? "Камера проходить перевірку" : (devicesModel.archivedItems.length ? "Усі камери в архіві" : "Камер ще не додано")
+        text: devicesModel.pendingCount ? "Камера проходить перевірку" : (devicesModel.archivedItems.length ? "Усі пристрої в архіві" : "Камер ще не додано")
         color: theme.text; font.pixelSize: 21; font.bold: true
        }
        Text {
         Layout.fillWidth: true
         text: devicesModel.pendingCount
-         ? "На головний екран камера потрапить після підтвердження прошивки та відео."
-         : "Увімкніть камеру в тій самій мережі, що й цей комп’ютер. Натисніть «＋ Додати камеру» — станція знайде її сама."
+         ? "На головний екран пристрій потрапить після підтвердження прошивки та відео."
+         : "Увімкніть пристрій у тій самій мережі, що й цей комп’ютер. Натисніть «＋ Додати пристрій» — станція знайде його сама."
         color: theme.textDim; font.pixelSize: 15; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter
        }
       }
@@ -1001,7 +1001,7 @@ Item {
    Text { text: "Перейти на «" + (serverSwitch.target.name || "") + "»?"; color: theme.text; font.bold: true; font.pixelSize: 17; wrapMode: Text.WordWrap; Layout.fillWidth: true }
    Text {
     text: (serverSwitch.forSettings ? "Налаштування сервера відкриваються на ньому самому. " : "")
-          + "Станція перезапуститься з камерами й налаштуваннями цього сервера (акаунт «" + (serverSwitch.target.callsign || "") + "»)."
+          + "Станція перезапуститься з пристроями й налаштуваннями цього сервера (акаунт «" + (serverSwitch.target.callsign || "") + "»)."
     color: theme.textDim; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }
    RowLayout {

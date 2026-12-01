@@ -28,7 +28,7 @@ UNDO_DAYS = 7
 SUFFIX = '.fub'
 FILE_LABELS = {
     'video-presets.json': 'Відеопресети камер',
-    'connections.json': 'Зв’язок камер',
+    'connections.json': 'Зв’язок пристроїв',
     'camera-audio.json': 'Звук камер',
     'fc-link.json': 'Порт польотного контролера',
     'osd-presets.json': 'Пресети OSD',
@@ -150,7 +150,7 @@ class DataTransfer(QObject):
             presets = len((self._presets.load() or {}).get('presets') or []) if self._presets is not None else 0
         except Exception:
             presets = 0
-        out = ['Камери: %d' % cameras, 'Пресети дрона: %d' % presets, 'OSD і попередження']
+        out = ['Пристрої: %d' % cameras, 'Пресети дрона: %d' % presets, 'OSD і попередження']
         for folder, names in ((self._server_dir, SERVER_FILES), (self._personal_dir, PERSONAL_FILES)):
             out += [FILE_LABELS[n] for n in names if (folder / n).is_file()]
         return out
@@ -289,7 +289,7 @@ class DataTransfer(QObject):
             return False
         meta = read_meta(path)
         created = meta.get('created')
-        items = ['Камери: %d' % plan.get('deviceCount', 0)]
+        items = ['Пристрої: %d' % plan.get('deviceCount', 0)]
         if plan.get('presetCount'):
             items.append('Пресети дрона: %d' % plan['presetCount'])
         if plan.get('includesSettings'):

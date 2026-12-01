@@ -396,9 +396,9 @@ ApplicationWindow {
     visible: player.playbackState!==MediaPlayer.PlayingState&&!primaryDetached&&!linkMonitor.lost&&videoRuntime.state==="error"
     anchors.centerIn: parent
     width: Math.min(parent.width - 48, 560)
-    what: "Не вдалося підключитися до камери."
+    what: "Не вдалося підключитися до пристрою."
     meaning: "Відео поки не буде."
-    cause: "камера ще вмикається або мережа не готова."
+    cause: "пристрій ще вмикається або мережа не готова."
     actionText: "Спробувати ще раз"
     details: videoRuntime.error
     onActionRequested: startSelected()
@@ -572,7 +572,7 @@ ApplicationWindow {
     Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; Layout.topMargin: 4; color: theme.line }
     Button {
      objectName: "flightMenuDisconnect"
-     text: "Відключити камеру"; font.pixelSize: 15; Layout.fillWidth: true; Layout.preferredHeight: 46
+     text: "Відключити пристрій"; font.pixelSize: 15; Layout.fillWidth: true; Layout.preferredHeight: 46
      onClicked: { flightMenu.close(); flightBar.leaveFlight() }
      background: Rectangle { radius: 8; color: parent.hovered ? theme.badTint : theme.surface2; border.color: theme.bad }
     }
@@ -664,10 +664,10 @@ ApplicationWindow {
     Component{id:firmwarePage;FirmwareCenter{}}
     Component{id:hardwareToolsPage;ColumnLayout{spacing:12
      Text{text:"ПЕРЕВІРКА ОБЛАДНАННЯ";color:fg;font.pixelSize:20;font.bold:true}
-     Text{text:"Інструменти для обслуговування камери. У польоті вони не потрібні, тому їх немає в меню польоту.";color:sub;wrapMode:Text.Wrap;Layout.fillWidth:true}
+     Text{text:"Інструменти для обслуговування пристрою. У польоті вони не потрібні, тому їх немає в меню польоту.";color:sub;wrapMode:Text.Wrap;Layout.fillWidth:true}
      Button{objectName:"serviceHardwareE2E";text:"Перевірка обладнання (Hardware E2E)";Layout.preferredHeight:theme.target;onClicked:{servicePopup.close();hardwareE2EPopup.open()}}
      Button{objectName:"serviceModeEnter";text:"Перейти до сервісного режиму";enabled:connected;Layout.preferredHeight:theme.target;onClicked:{servicePopup.close();enterServiceMode()}}
-     Text{visible:!connected;text:"Сервісний режим доступний, коли вибрано камеру.";color:sub;font.pixelSize:12}
+     Text{visible:!connected;text:"Сервісний режим доступний, коли вибрано пристрій.";color:sub;font.pixelSize:12}
      Item{Layout.fillHeight:true}
     }}
    }}

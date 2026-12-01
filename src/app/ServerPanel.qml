@@ -55,7 +55,7 @@ Item {
    Text { text: groupServer.role === "" ? ((account.servers.filter(function(x) { return x.active })[0] || {name: "Сервер"}).name) : "Група «" + (groupServer.serverName || (account.servers.filter(function(x) { return x.active })[0] || {name: ""}).name) + "»"; color: theme.text; font.pixelSize: 16; font.bold: true }
    Text {
     visible: groupServer.role === ""
-    text: account.hasServer ? "Цей сервер локальний: камери й пресети лише на цій станції." : "У цього акаунта ще немає сервера. Додайте його у «Сервери»."
+    text: account.hasServer ? "Цей сервер локальний: пристрої й пресети лише на цій станції." : "У цього акаунта ще немає сервера. Додайте його у «Сервери»."
     color: theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }
    // The local server: what it keeps, and making it the group server in place (cameras stay).
@@ -85,7 +85,7 @@ Item {
     Text { text: "Що на цьому сервері"; color: theme.text; font.pixelSize: 14; font.bold: true; Layout.topMargin: 4 }
     Text {
      objectName: "localSummary"
-     text: "Камер: " + (local.info.cameras || 0) + (local.info.archived ? " (ще в архіві: " + local.info.archived + ")" : "")
+     text: "Пристроїв: " + (local.info.cameras || 0) + (local.info.archived ? " (ще в архіві: " + local.info.archived + ")" : "")
        + " · пресетів дрона: " + (local.info.dronePresets || 0)
      color: theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
     }
@@ -95,7 +95,7 @@ Item {
     RowLayout {
      visible: !local.asking
      Layout.fillWidth: true
-     Text { text: "Ця станція стане сервером групи: інші пілоти приєднаються за кодом, камери й пресети залишаться."; color: theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+     Text { text: "Ця станція стане сервером групи: інші пілоти приєднаються за кодом, пристрої й пресети залишаться."; color: theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
      Button { objectName: "makeGroupStart"; text: "Зробити сервером групи"; enabled: !account.inFlight; Layout.preferredHeight: theme.target; onClicked: { local.error = ""; local.asking = true } }
     }
     RowLayout {
@@ -132,7 +132,7 @@ Item {
     RowLayout {
      id: transferRow
      anchors.fill: parent; anchors.margins: 10
-     Text { text: "Власник передає вам сервер групи. Ця станція стане сервером; інші пілоти й камери перейдуть самі."; color: theme.text; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+     Text { text: "Власник передає вам сервер групи. Ця станція стане сервером; інші пілоти й пристрої перейдуть самі."; color: theme.text; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
      Button { objectName: "transferAccept"; text: "Прийняти сервер"; onClicked: groupServer.acceptTransfer() }
     }
    }
@@ -173,7 +173,7 @@ Item {
      Layout.fillWidth: true
      Text { text: modelData.callsign + (modelData.role === "owner" ? " · сервер" : "") + (modelData.stationName ? " · " + modelData.stationName : ""); color: theme.textDim; font.pixelSize: 13; Layout.fillWidth: true; elide: Text.ElideRight }
      Button { visible: modelData.role !== "owner"; text: "Передати сервер"; flat: true; onClicked: groupServer.offerTransfer(modelData.nodeId)
-      ToolTip.visible: hovered; ToolTip.text: "Сервер групи переїде на цю станцію; пілоти й камери перейдуть самі" }
+      ToolTip.visible: hovered; ToolTip.text: "Сервер групи переїде на цю станцію; пілоти й пристрої перейдуть самі" }
      Button { visible: modelData.role !== "owner"; text: "Відключити станцію"; flat: true; onClicked: groupServer.removeMember(modelData.nodeId)
       ToolTip.visible: hovered; ToolTip.text: "Ця станція одразу втратить доступ до мережі групи (наприклад, якщо ноутбук загублено)" }
     }
@@ -196,7 +196,7 @@ Item {
    property bool asking: false
    readonly property string what: account.mode === "owner" ? "Видалити сервер групи" : (account.mode === "member" ? "Вийти з сервера" : "Видалити локальний сервер")
    readonly property string consequence: account.mode === "owner"
-     ? "Група зникне: пілоти й станції групи втратять доступ до її мережі, спільні камери й пресети. Щоб група жила далі, спершу передайте сервер іншій станції."
+     ? "Група зникне: пілоти й станції групи втратять доступ до її мережі, спільні пристрої й пресети. Щоб група жила далі, спершу передайте сервер іншій станції."
      : (account.mode === "member"
        ? "Станція вийде з мережі групи. Камери й налаштування лишаються на сервері групи — повернутися можна за кодом запрошення."
        : "Камери цього сервера зникнуть зі станції (вони збережуться окремою папкою на диску). Акаунт лишається.")

@@ -136,7 +136,7 @@ Popup {
    spacing: 10
    Text { text: "Вітаємо у FPV Uhyliant"; color: theme.text; font.pixelSize: 26; font.bold: true }
    Text {
-    text: "Створімо ваш акаунт: позивний, пошта й пароль. Сервери груп додаються потім у «Сервери»." + (devicesModel.items.length ? "\nВаші камери (" + devicesModel.items.length + ") і налаштування перейдуть у ваш акаунт." : "")
+    text: "Створімо ваш акаунт: позивний, пошта й пароль. Сервери груп додаються потім у «Сервери»." + (devicesModel.items.length ? "\nВаші пристрої (" + devicesModel.items.length + ") і налаштування перейдуть у ваш акаунт." : "")
     color: theme.textDim; font.pixelSize: 15; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }
   }
@@ -194,7 +194,7 @@ Popup {
    Text { text: "Новий сервер"; color: theme.text; font.pixelSize: 22; font.bold: true }
    Repeater {
     model: [
-     {key: "local", title: "Працювати локально", detail: "Лише на цьому комп’ютері, без мережі групи: свої камери й пресети."},
+     {key: "local", title: "Працювати локально", detail: "Лише на цьому комп’ютері, без мережі групи: свої пристрої й пресети."},
      {key: "owner", title: "Створити свій сервер", detail: "Ця станція стане сервером вашої групи, ви — власник. Інші пілоти приєднуються за кодом."},
      {key: "member", title: "Доєднатися до сервера", detail: "Код запрошення від власника. Новий пілот чекає погодження; ваш акаунт на іншому ПК входить одразу."}
     ]
@@ -292,9 +292,9 @@ Popup {
    Text { text: "Готово"; color: theme.text; font.pixelSize: 26; font.bold: true }
    Text {
     text: root.flow === "server"
-     ? "Сервер додано. Станція перезапуститься на ньому — з його камерами."
+     ? "Сервер додано. Станція перезапуститься на ньому — з його пристроями."
      : (root.addMode ? "Акаунт створено. Станція перезапуститься з ним. Сервери додаються в «Сервери»."
-                     : "Акаунт «" + account.displayName + "» створено. Додайте камеру кнопкою «＋ Додати камеру», а сервер групи — у «Сервери».")
+                     : "Акаунт «" + account.displayName + "» створено. Додайте пристрій кнопкою «＋ Додати пристрій», а сервер групи — у «Сервери».")
     color: theme.textDim; font.pixelSize: 15; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }
   }

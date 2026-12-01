@@ -48,7 +48,7 @@ Item {
        }
       }
      }
-     Text { text: "Паролі камер і ключі у файл не потрапляють. Відео польотів і чорні скриньки переносіть папкою."; color: theme.textFaint; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+     Text { text: "Паролі пристроїв і ключі у файл не потрапляють. Відео польотів і чорні скриньки переносіть папкою."; color: theme.textFaint; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
     }
    }
 

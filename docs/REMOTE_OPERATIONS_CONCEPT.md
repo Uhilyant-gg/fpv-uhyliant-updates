@@ -471,3 +471,10 @@ Account and ends by switching to the new account (restart).
   and reads the file back. Restoring shows what the file holds first, keeps the current state
   (put back for 7 days), restores and restarts; settings files are put in place at the next start.
 - Automatic copies: daily, before an update and before a restore; the last 7 kept.
+
+## Words: «пристрій», not «камера», where it is about devices in general (owner decision, 2026-12-01)
+
+- Later the station will support more than cameras (Raspberry Pi and other devices). Wherever the
+  text is about devices in general (the list, adding, the archive, the group, the copy, ZeroTier)
+  it says «пристрій» / «пристрої». «Камера» stays where it is about the camera itself: video,
+  bitrate, video presets, OpenIPC firmware, the camera's microphone and USB video.
