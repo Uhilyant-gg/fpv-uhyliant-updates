@@ -31,22 +31,17 @@
      відео»). Add a «Що записується ▸» list of everything the flight log keeps. Add to the log: roll
      and pitch, ping to the group server, fps and bitrate of each extra stream, «Авто» switches (to what
      and why), map marks the pilot placed. Do NOT log the drone's GPS position (owner decision).
-- Paid distribution / anti-copying (owner decided direction А, 2026-12-01): make THIS repo private and
-  serve updates from a new PUBLIC repo «Uhilyant-gg/fpv-uhyliant-releases» that holds only signed,
-  finished update files (manifest + packages), no source. The build stays here (private), and at the
-  end publishes the signed manifest + built package to the public releases repo. Zero-downtime order:
-  (1) DONE: owner created the public repo and the secret RELEASES_REPO_TOKEN;
-  (2) DONE in code (PR after 2.0.31): the signed manifest's package URL points at the public repo's
-  Releases; the pipeline uploads the package there and pushes <channel>/release.json to it, and still
-  commits the manifest here (old Pages keeps working); the updater reads the public URL first
-  (SOURCES; on a version tie the first source wins). Owner still must enable Pages on the public repo
-  (Settings → Pages → Deploy from a branch: main / root) before the next release; (3) cut one release to fill the new repo; (4) owner makes
-  this repo private ONLY after every station runs a version that reads the public URL (≥ the next
-  release); a station still on 2.0.31 reads only the old URLs and would stop getting updates; (5) later drop the old URL. The station today reads the manifest from
-  uhilyant-gg.github.io/fpv-uhyliant-updates/<channel>/release.json (+ raw mirror) and the package from
-  this repo's Releases — both go dark when private, so both must move to the public repo. Branch
-  protection on main is still owner-only to enable (Settings → Rules → Ruleset «ЗАХИСТ»). Later, separate:
-  per-station licence key tied to the PC and checked via the planned cloud account; harden the built app.
+- Paid distribution / anti-copying (2026-12-01): the owner decided to KEEP this repo public for now
+  (a private repo would cost Actions minutes — Windows counts double over the free 2000 min — and CodeQL
+  / secret scanning). Done anyway (PR #240): updates are served from the public repo
+  «Uhilyant-gg/fpv-uhyliant-releases» (secret RELEASES_REPO_TOKEN, Pages on main / root): the signed
+  manifest points its download there, the pipeline uploads the package there and pushes
+  <channel>/release.json to it, the station reads it first; the manifest is still committed here too.
+  So the repo can go private later without breaking updates (a station must first run a version
+  ≥ the next release, or install that one by hand). Agreed to add: a LICENSE «власницьке ПЗ, усі права
+  захищено» (legal protection only; a public repo cannot be protected technically). Later, if the
+  product goes paid: make this repo private, a per-station licence key tied to the PC (cloud account),
+  harden the built app. Branch protection on main is still owner-only (Settings → Rules → «ЗАХИСТ»).
 - Proposed, not agreed: group server status card with self-check, group action log, group server
   backup to a file.
 - Cloud accounts (decided, not started): Cloudflare Worker for accounts, sign-in on another PC pulls the
