@@ -107,3 +107,25 @@ def test_the_chosen_preset_stays_with_its_device(tmp_path):
     assert rt.activeId == first
     again = OsdPresetsRuntime(station, tmp_path / "osd-presets.json", Devices())
     assert again.activeName == "Нічний", "remembered for cam1 after a restart"
+
+
+def test_the_reticle_and_horizon_look_is_kept_in_the_preset_and_they_never_move(tmp_path):
+    settings = Settings()
+    station, rt = make(tmp_path, settings)
+    assert station.osdMarks["reticle"]["shape"] == "cross" and station.osdMarks["horizon"]["type"] == "wings"
+    assert station.setOSDMark("reticle", "shape", "fpm") and station.setOSDMark("horizon", "type", "ladder")
+    assert station.setOSDMark("reticle", "opacity", 0.5) and station.setOSDMark("horizon", "color", "green")
+    assert not station.setOSDMark("reticle", "shape", "star") and not station.setOSDMark("horizon", "opacity", 3)
+    assert not station.setOSDMark("reticle", "type", "wings"), "a reticle has a shape, not a horizon type"
+    assert rt.create("Мій")
+    station.setOSDMark("reticle", "shape", "dot")
+    assert rt.select(rt.presets[0]["id"]) and station.osdMarks["reticle"]["shape"] == "fpm"
+    assert rt.select(rt.presets[1]["id"]) and station.osdMarks["reticle"]["shape"] == "dot"
+    assert Station(settings).osdMarks["horizon"] == {
+        "type": "ladder",
+        "color": "green",
+        "size": "medium",
+        "thickness": "normal",
+        "opacity": 0.8,
+    }, "kept after a restart"
+    assert not station.setOSDElementPosition("reticle", 10, 10), "always in the centre"

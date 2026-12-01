@@ -22,12 +22,26 @@
 
 ## Open items (keep current)
 
-- Now (2026-12-01): 2.0.30 goes to the test channel (owner asked to build right after the merge):
-  the map plugin shipped (the map was empty on Windows), map without throw/tilt, MGRS point loads its
-  area, small map buttons always shown, updates without restart, OSD anywhere + small arranging bar
-  with presets, three synced teaching streams in the set-up (CC BY video), whole screen by default,
-  station settings without the ZeroTier tab. The owner tests 2.0.30: wait for remarks and fix them.
-  The owner batches fixes and says when to release. `wip/plain-copies` is superseded and can be deleted.
+- Now (2026-12-01): 2.0.30 is out (test). Owner's fix list for 2.0.31 (agreed, in work):
+  1. Map window: the map content stays behind when the window is dragged by its «✥ Карта» strip.
+  2. OSD arranging bar at the top centre; the «Режим налаштування» tab stays at the bottom.
+  3. «Горизонт і приціл» in the OSD settings (kept in the OSD preset): reticle shapes cross / dot /
+     circle+dot / corner brackets / flight-path marker; horizon types line+wings / line+pitch ladder
+     (10°) / sky+ground (semi-transparent); both: colour (white/green/yellow/as OSD text), size,
+     thickness, opacity. No opaque box over the video.
+  4. The text «OSD» instead of the eye icon everywhere (sidebar tile, window button, wide enough).
+  5. A window's «OSD» button turns the OSD on in that window, not another.
+  6. OSD arranging: no frames; under the mouse a hand cursor and a light highlight; no red mark (the
+     station never lets an element lie on another); while arranging the OSD is above all windows.
+  7. Reticle and horizon always in the centre of the window, not movable (saved offsets ignored).
+  8. Window buttons hide 2 s after the mouse leaves a video window (always shown on the map).
+  9. Flight bar: one row per stream (number · preset · fps · ping · real bitrate); a click opens that
+     stream's presets, − / + beside manual presets; keys 1…0 and −/+ act on the main stream; link:
+     type, ping to the server and to the drone; battery only in the OSD; Starlink: dish state only,
+     its menu only Starlink and its settings; the middle for messages; small icon buttons on the right.
+  10. «Авто» per stream: bitrate, fps, size, keyframe interval, station buffer; limits per stream in the
+     video presets settings: max bitrate, min fps, max delay, priority smoothness / detail.
+  Later, separate task: packet re-sending and FEC through a sender on the camera (test on the drone).
 - Proposed, not agreed: group server status card with self-check, group action log, group server
   backup to a file.
 - Cloud accounts (decided, not started): Cloudflare Worker for accounts, sign-in on another PC pulls the

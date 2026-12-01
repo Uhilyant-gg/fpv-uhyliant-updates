@@ -74,12 +74,12 @@ ApplicationWindow {
  Timer{id:videoRecovery;interval:2000;repeat:false;onTriggered:recoverPrimary()} Timer{id:secondaryRecovery;interval:2000;repeat:false;onTriggered:recoverSecondary()}
  Window{id:primaryStreamWindow;visible:connected&&!serviceMode&&primaryDetached;x:w.x+40;y:w.y+40;width:Math.min(960,w.width);height:Math.min(540,w.height);title:"Основний відеопотік · "+devicesModel.activeName;color:"black";onClosing:primaryDetached=false;onVisibleChanged:if(visible)displayRuntime.trackWindow(primaryStreamWindow)
   VideoOutput{id:detachedPrimaryVideoOut;anchors.fill:parent;fillMode:VideoOutput.PreserveAspectFit}
-  OsdOverlay{anchors.fill:parent;anchors.margins:12;visible:station.osdEnabled;positions:station.osdElements;enabledElements:station.osdEnabledElements;corner:station.osdPosition;opacityValue:station.osdOpacity;scaleFactor:station.osdScale;telemetry:t;video:vd;landingZone:landingZoneRuntime;starlinkAvailable:starlinkDish.available;starlinkStatus:starlinkDish.status;starlinkSafety:starlinkDish.safety}
+  OsdOverlay{anchors.fill:parent;anchors.margins:12;visible:station.osdEnabled;positions:station.osdElements;enabledElements:station.osdEnabledElements;corner:station.osdPosition;marks:station.osdMarks;opacityValue:station.osdOpacity;scaleFactor:station.osdScale;telemetry:t;video:vd;landingZone:landingZoneRuntime;starlinkAvailable:starlinkDish.available;starlinkStatus:starlinkDish.status;starlinkSafety:starlinkDish.safety}
   LandingAreaMarker{anchors.fill:parent;active:landingZoneRuntime.enabled;prediction:landingZoneRuntime.prediction;heading:Number(t.heading);scaleFactor:1.2;objectName:"detachedPrimaryLandingMarker"}
  }
  Window{id:secondaryStreamWindow;visible:connected&&!serviceMode&&secondaryDetached;x:w.x+80;y:w.y+80;width:Math.min(960,w.width);height:Math.min(540,w.height);title:"Додатковий відеопотік · "+devicesModel.activeName;color:"black";onClosing:secondaryDetached=false;onVisibleChanged:if(visible)displayRuntime.trackWindow(secondaryStreamWindow)
   VideoOutput{id:detachedSecondaryVideoOut;anchors.fill:parent;fillMode:VideoOutput.PreserveAspectFit}
-  OsdOverlay{anchors.fill:parent;anchors.margins:12;visible:station.osdEnabled;positions:station.osdElements;enabledElements:station.osdEnabledElements;corner:station.osdPosition;opacityValue:station.osdOpacity;scaleFactor:station.osdScale;telemetry:t;video:sd;landingZone:landingZoneRuntime;starlinkAvailable:starlinkDish.available;starlinkStatus:starlinkDish.status;starlinkSafety:starlinkDish.safety}
+  OsdOverlay{anchors.fill:parent;anchors.margins:12;visible:station.osdEnabled;positions:station.osdElements;enabledElements:station.osdEnabledElements;corner:station.osdPosition;marks:station.osdMarks;opacityValue:station.osdOpacity;scaleFactor:station.osdScale;telemetry:t;video:sd;landingZone:landingZoneRuntime;starlinkAvailable:starlinkDish.available;starlinkStatus:starlinkDish.status;starlinkSafety:starlinkDish.safety}
   LandingAreaMarker{anchors.fill:parent;active:landingZoneRuntime.enabled;prediction:landingZoneRuntime.prediction;heading:Number(t.heading);scaleFactor:1.2;objectName:"detachedSecondaryLandingMarker"}
  }
  property bool flightBarHidden: false
@@ -479,7 +479,7 @@ ApplicationWindow {
     objectName: "flightOsdOverlay"
     // Above whatever is on the big screen (the main video or a swapped-in window), under the windows;
     // above the windows while it is being arranged.
-    z: w.osdMoving ? 40 : 2
+    z: w.osdMoving ? 70 : 2
     // The whole video area (it already starts right of the side panel): elements go anywhere, to the edge.
     anchors.fill:parent
     visible: w.osdMoving || (station.osdEnabled && station.osdSourceMode !== "video" && !primaryDetached) || (station.osdEnabled && landingZoneRuntime.enabled)
@@ -488,6 +488,7 @@ ApplicationWindow {
     thresholds: station.alertThresholds
     fcLines: fcOsd.lines; fcColumns: fcOsd.columns; fcRows: fcOsd.rows
     positions:station.osdElements; enabledElements:station.osdEnabledElements; corner:station.osdPosition
+    marks:station.osdMarks
     opacityValue:station.osdOpacity; scaleFactor:station.osdScale
     telemetry:t
     video:vd
@@ -503,8 +504,9 @@ ApplicationWindow {
    Rectangle {
     objectName: "osdMoveBar"
     visible: w.osdMoving
-    z: 50
-    anchors.bottom: parent.bottom; anchors.bottomMargin: 8; anchors.horizontalCenter: parent.horizontalCenter
+    z: 80
+    // At the top in the centre: the «Режим налаштування» tab stays at the bottom (owner decision).
+    anchors.top: parent.top; anchors.topMargin: 8; anchors.horizontalCenter: parent.horizontalCenter
     width: moveRow.implicitWidth + 12; height: 36; radius: 9
     color: theme.overlay; border.color: theme.overlayOk
     // Calm colours on the dark panel: dark buttons with a thin frame, «Готово» in the panel's green.

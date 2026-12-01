@@ -47,6 +47,38 @@ FONT_COLORS = ("auto", "white", "yellow", "green", "cyan")
 DEFAULT_FONT_COLOR = "white"
 SCALE_MIN, SCALE_MAX = 0.7, 2.0
 
+# The reticle and the horizon line: always in the centre of the picture, their look chosen by the
+# pilot (owner decision). Kept in the OSD preset with the rest of the OSD.
+RETICLE_SHAPES = ("cross", "dot", "circle", "brackets", "fpm")
+HORIZON_TYPES = ("wings", "ladder", "skyground")
+MARK_COLORS = ("white", "green", "yellow", "text")
+MARK_SIZES = ("small", "medium", "large")
+MARK_THICKNESS = ("thin", "normal", "thick")
+DEFAULT_MARKS = {
+    "reticle": {"shape": "cross", "color": "white", "size": "medium", "thickness": "normal", "opacity": 0.9},
+    "horizon": {"type": "wings", "color": "white", "size": "medium", "thickness": "normal", "opacity": 0.8},
+}
+_MARK_CHOICES = {
+    "reticle": {"shape": RETICLE_SHAPES},
+    "horizon": {"type": HORIZON_TYPES},
+}
+
+
+def default_marks() -> dict[str, dict[str, Any]]:
+    return {name: dict(values) for name, values in DEFAULT_MARKS.items()}
+
+
+def validate_mark(element: str, key: str, value: Any) -> Any:
+    """One setting of the reticle or the horizon, or ValueError."""
+    choices = {**_MARK_CHOICES.get(element, {}), "color": MARK_COLORS, "size": MARK_SIZES, "thickness": MARK_THICKNESS}
+    if element not in DEFAULT_MARKS or key not in DEFAULT_MARKS[element]:
+        raise ValueError("station-settings-invalid")
+    if key == "opacity":
+        return round(_number(value, 0.1, 1.0), 2)
+    if value not in choices[key]:
+        raise ValueError("station-settings-invalid")
+    return value
+
 
 def default_settings() -> dict[str, Any]:
     return {
@@ -60,6 +92,7 @@ def default_settings() -> dict[str, Any]:
             "source": DEFAULT_SOURCE,
             "fontColor": DEFAULT_FONT_COLOR,
             "outline": True,
+            "marks": default_marks(),
         },
         "alerts": {name: spec[0] for name, spec in THRESHOLD_SPEC.items()},
     }
@@ -126,6 +159,18 @@ def validate_station_settings(value: Any) -> dict[str, Any]:
             ):
                 raise ValueError("station-settings-invalid")
             out["elements"][name] = [position[0], position[1]]
+    if "marks" in osd:
+        marks = osd["marks"]
+        if not isinstance(marks, Mapping):
+            raise ValueError("station-settings-invalid")
+        for element, values in marks.items():
+            if element not in DEFAULT_MARKS:
+                continue
+            if not isinstance(values, Mapping):
+                raise ValueError("station-settings-invalid")
+            for key, value in values.items():
+                if key in DEFAULT_MARKS[element]:
+                    out["marks"][element][key] = validate_mark(element, key, value)
     if "elementVisibility" in osd:
         visibility = osd["elementVisibility"]
         if not isinstance(visibility, Mapping):

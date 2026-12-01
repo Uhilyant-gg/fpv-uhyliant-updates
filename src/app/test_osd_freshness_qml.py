@@ -196,18 +196,20 @@ window.show()
 app.processEvents()
 assert reticle.property('visible') and horizon.property('visible')
 assert overlay.findChild(QObject, 'osd-battery') is None
+# The reticle and the horizon stay in the centre: dragging does not move them, saved places are ignored.
 QTest.mousePress(window, Qt.LeftButton, Qt.NoModifier, QPoint(400, 300))
 QTest.mouseMove(window, QPoint(520, 390), 50)
-app.processEvents()
-center_x = reticle.x() + reticle.width() / 2
-step_x = max(8, overlay.width() / 80)  # the fine grid
-assert abs(center_x / step_x - round(center_x / step_x)) < 0.01
 QTest.mouseRelease(window, Qt.LeftButton, Qt.NoModifier, QPoint(520, 390))
 app.processEvents()
-step_y = max(8, overlay.height() / 80)
-px, py = saved[0][1] * overlay.width() / 100, saved[0][2] * overlay.height() / 100
-assert saved and saved[0][0] == 'reticle', saved
-assert abs(px / step_x - round(px / step_x)) < 0.05 and abs(py / step_y - round(py / step_y)) < 0.05, saved
+assert not [x for x in saved if x[0] in ('reticle', 'horizon')], saved
+overlay.setProperty('positions', {'reticle': [10, 10], 'horizon': [80, 80]})
+app.processEvents()
+for item in (reticle, horizon):
+    assert abs(item.x() + item.width() / 2 - 400) < 1 and abs(item.y() + item.height() / 2 - 300) < 1, (item.x(), item.y())
+# Their look comes from the OSD settings: another shape and size redraws them.
+overlay.setProperty('marks', {'reticle': {'shape': 'brackets', 'size': 'large'}, 'horizon': {'type': 'ladder'}})
+app.processEvents()
+assert reticle.width() > 50 and abs(reticle.x() + reticle.width() / 2 - 400) < 1
 overlay.setProperty('telemetry', {'connected': True, 'freshness': {'roll': False}, 'roll': 12, 'pitch': -4})
 app.processEvents()
 unavailable = horizon.findChild(QObject, 'osd-horizon-unavailable')
