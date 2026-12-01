@@ -10,15 +10,17 @@ What goes on air is the pilot's choice:
 The station never opens a second connection to the camera for this, so a broadcast adds no
 traffic on the drone link. The picture comes from what the station already receives:
 
-- the clean picture from the main player's frames, or, when the camera pushes RTP to this PC and
-  the server is a plain RTSP one, the very same packets byte for byte (`rtp_broadcast.py`, no
-  encoding at all);
+- the clean picture from the main player's frames;
 - the OSD and full-screen pictures from the flight screen composition.
+
+Everything is encoded, even the clean picture: that is what lets the broadcast go on when the drone
+signal is lost (owner decision). Viewers then see a "no signal from the drone" card with the time
+since the loss, and the picture comes back by itself when the video returns.
 
 Encoding and publishing go through the bundled ffmpeg (`broadcast_encoder.py`) to RTSP, RTSPS,
 RTMP, RTMPS or SRT. The address is a secret (`broadcast_destination.py`). After the pilot starts a
-broadcast it keeps going on its own: a dropped server is retried every 5 seconds, and if the
-video disappears the broadcast waits and resumes when the video returns, until the pilot stops it.
+broadcast it keeps going on its own until the pilot stops it: a dropped server is retried every
+5 seconds, and lost video never stops it.
 
 The station reports only what it observes: connecting, live with the elapsed time, waiting,
 retrying, or one plain reason. Nothing here proves that viewers see the broadcast.
@@ -52,8 +54,7 @@ TEXT = {
     'no-destination': 'Не задано адресу трансляції. Вкажіть її в «Налаштування станції» → «Трансляція».',
     'no-encoder': 'Для трансляції потрібен кодувальник із комплекту станції. Перевстановіть станцію.',
     'connecting': 'Підключаюся до сервера трансляції…',
-    'waiting-video': 'Чекаю відео з камери. Трансляція почнеться, щойно воно з’явиться.',
-    'video-lost': 'Відео зникло. Трансляція продовжиться, щойно воно повернеться.',
+    'video-lost': 'Сигнал з дрона втрачено: глядачі бачать заставку «Немає сигналу». Трансляція триває.',
     'live': 'Трансляція йде.',
     'stopped': 'Трансляцію зупинено.',
     'failed': 'Не вдалося почати трансляцію. Перевірте адресу сервера й що він приймає публікацію.',
@@ -76,8 +77,10 @@ REASONS = {
     'destination-failed': 'Сервер трансляції закрив з’єднання.',
     'destination-unsupported': 'Ця збірка станції не вміє передавати на таку адресу. Оновіть станцію.',
     'encoder-missing': 'Не вдалося запустити кодувальник відео. Перевстановіть станцію.',
-    'unsupported-codec': 'Формат відео камери не підтримується для передачі без перекодування.',
 }
+
+PLACEHOLDER_TITLE = 'НЕМАЄ СИГНАЛУ З ДРОНА'
+PLACEHOLDER_NOTE = 'Трансляція продовжиться автоматично'
 
 CONTENT_LABELS = {
     'clean': 'чисте відео камери',
@@ -92,6 +95,32 @@ def _duration(seconds: int) -> str:
     if hours:
         return f'{hours}:{rest // 60:02d}:{rest % 60:02d}'
     return f'{rest // 60:02d}:{rest % 60:02d}'
+
+
+def placeholder_image(width, height, seconds=None):
+    """The card viewers see while there is no video from the drone."""
+    from PySide6.QtCore import QRect, Qt
+    from PySide6.QtGui import QColor, QFont, QGuiApplication, QImage, QPainter
+
+    image = QImage(int(width), int(height), QImage.Format.Format_RGBA8888)
+    image.fill(QColor('#10141b'))
+    if QGuiApplication.instance() is None:
+        return image  # text needs fonts, which only a GUI application has
+    painter = QPainter(image)
+    font = QFont()
+    font.setBold(True)
+    font.setPixelSize(max(16, height // 12))
+    painter.setFont(font)
+    painter.setPen(QColor('#ffcf70'))
+    painter.drawText(QRect(0, 0, width, int(height * 0.55)), Qt.AlignHCenter | Qt.AlignBottom, PLACEHOLDER_TITLE)
+    font.setBold(False)
+    font.setPixelSize(max(12, height // 24))
+    painter.setFont(font)
+    painter.setPen(QColor('#c9d1dc'))
+    note = PLACEHOLDER_NOTE + (f' · {_duration(seconds)}' if seconds is not None else '')
+    painter.drawText(QRect(0, int(height * 0.6), width, height // 6), Qt.AlignHCenter | Qt.AlignTop, note)
+    painter.end()
+    return image
 
 
 def migrate_options(read):
@@ -113,7 +142,7 @@ class BroadcastRuntime(QObject):
         settings=None,
         vault=None,
         encoder_factory=None,
-        tap_factory=None,
+        placeholder=placeholder_image,
         encoder_available=None,
         clock=time.monotonic,
         parent=None,
@@ -122,15 +151,15 @@ class BroadcastRuntime(QObject):
         self._settings = settings or app_paths.settings()
         self._destination = broadcast_destination.DestinationStore(self._settings, vault)
         self._encoder_factory = encoder_factory or self._default_encoder
-        self._tap_factory = tap_factory or self._default_tap
+        self._placeholder = placeholder
+        self._lost_since = None
         self._encoder_available = encoder_available
         self._clock = clock
-        self._push_codec = ''
         self._video_available = False
         self._wanted = False  # the pilot pressed LIVE and has not stopped it
         self._starting = False
         self._streaming = False
-        self._mode = ''  # 'tap', 'clean' or 'composed' while a transport runs
+        self._mode = ''  # 'clean' or 'composed' while a transport runs
         self._transport = None
         self._result = None
         self._lock = threading.Lock()
@@ -158,12 +187,6 @@ class BroadcastRuntime(QObject):
             target_height=HEIGHTS.get(str(options.get('size')), 720),
             fps=int(options.get('fps', 30)),
         )
-
-    @staticmethod
-    def _default_tap(destination, codec):
-        import rtp_broadcast
-
-        return rtp_broadcast.RtpTapTransport(destination, codec=codec)
 
     # --- settings ------------------------------------------------------------------------
     def _value(self, key, default=''):
@@ -237,7 +260,7 @@ class BroadcastRuntime(QObject):
     @Property(bool, notify=changed)
     def needsFrames(self):
         """The flight screen should compose pictures for the broadcast right now."""
-        return self._mode == 'composed' and self._transport is not None
+        return self._mode == 'composed' and self._transport is not None and self._video_available
 
     @Property(bool, notify=changed)
     def withOsd(self):
@@ -296,44 +319,23 @@ class BroadcastRuntime(QObject):
 
     @Slot(bool)
     def setVideoAvailable(self, available):
+        """Lost video never stops a broadcast: viewers see the no-signal card until it returns."""
         available = bool(available)
         if available == self._video_available:
             return
         self._video_available = available
-        if not self._wanted:
-            self.changed.emit()
-            return
-        if available:
-            self._retry_at = None
-            self._launch()
-        else:
-            self._halt_transport()
-            self._retry_at = None
-            self._set_status(TEXT['video-lost'], 'info')
+        self._lost_since = None if available else self._clock()
+        if self._wanted:
+            if not available:
+                self._set_status(TEXT['video-lost'], 'info')
+                self._push_placeholder()
+            elif self._streaming:
+                self._set_status(TEXT['live'], 'ok')
+        self.changed.emit()
 
     @Slot(str)
     def setSourceUrl(self, url):
         """Kept for older wiring: the broadcast never opens its own connection to the camera."""
-
-    @Slot(str)
-    def setPushSource(self, codec):
-        """The codec of video the camera pushes to this PC ('' when the video is pulled by RTSP)."""
-        codec = str(codec or '').strip().lower()
-        if codec == self._push_codec:
-            return
-        self._push_codec = codec
-        self.changed.emit()
-
-    @Slot(bytes)
-    def pushPacket(self, packet):
-        """One RTP packet tapped from the station's relay (clean video sent without re-encoding)."""
-        transport = self._transport
-        if transport is None or self._mode != 'tap':
-            return False
-        try:
-            return bool(transport.send(packet))
-        except Exception:
-            return False
 
     @Slot()
     def refreshSettings(self):
@@ -343,7 +345,7 @@ class BroadcastRuntime(QObject):
     @Slot('QVariant')
     def pushImage(self, image):
         """A composed flight-screen picture (OSD, and the windows if chosen)."""
-        if self._mode != 'composed':
+        if self._mode != 'composed' or not self._video_available:
             return False
         return self._push(image)
 
@@ -362,7 +364,7 @@ class BroadcastRuntime(QObject):
             sink.videoFrameChanged.connect(self._sink_frame)
 
     def _sink_frame(self, frame):
-        if self._mode != 'clean' or self._transport is None:
+        if self._mode != 'clean' or self._transport is None or not self._video_available:
             return
         now = self._clock()
         # Convert at most as often as the broadcast frame rate: the rest would be thrown away.
@@ -374,6 +376,22 @@ class BroadcastRuntime(QObject):
         except Exception:
             return
         self._push(image)
+
+    def _push_placeholder(self):
+        transport = self._transport
+        if transport is None or self._placeholder is None:
+            return False
+        width, height = getattr(transport, 'size', (0, 0)) or (0, 0)
+        if width < 2 or height < 2:
+            height = HEIGHTS.get(self.options['size'], 720)
+            width = round(height * 16 / 9)
+            width -= width % 2
+        seconds = int(self._clock() - self._lost_since) if self._lost_since is not None else None
+        try:
+            image = self._placeholder(width, height, seconds)
+        except Exception:
+            return False
+        return self._push(image)
 
     def _push(self, image):
         transport = self._transport
@@ -388,12 +406,9 @@ class BroadcastRuntime(QObject):
             return False
 
     # --- start and stop ------------------------------------------------------------------
-    def _choose_mode(self, options, url):
-        if options['content'] != 'clean':
-            return 'composed'
-        if self._push_codec and broadcast_destination.can_republish_packets(url):
-            return 'tap'
-        return 'clean'
+    @staticmethod
+    def _choose_mode(options):
+        return 'clean' if options['content'] == 'clean' else 'composed'
 
     @Slot()
     def toggle(self):
@@ -414,10 +429,7 @@ class BroadcastRuntime(QObject):
         self._retry_at = None
         self._timer.start()
         self.streamingChanged.emit()
-        if not self._video_available:
-            self._set_status(TEXT['waiting-video'], 'info')
-            return True
-        self._launch()
+        self._launch()  # with no video yet, viewers see the no-signal card until it comes
         return True
 
     def _launch(self):
@@ -428,15 +440,11 @@ class BroadcastRuntime(QObject):
             self._give_up(TEXT['no-destination'])
             return
         options = self.options
-        mode = self._choose_mode(options, url)
-        if mode != 'tap' and not self.encoderAvailable:
+        mode = self._choose_mode(options)
+        if not self.encoderAvailable:
             self._give_up(TEXT['no-encoder'])
             return
-        if mode == 'tap':
-            codec = self._push_codec
-            factory = lambda: self._tap_factory(url, codec)  # noqa: E731
-        else:
-            factory = lambda: self._encoder_factory(url, options)  # noqa: E731
+        factory = lambda: self._encoder_factory(url, options)  # noqa: E731
         self._mode = mode
         self._starting = True
         with self._lock:
@@ -538,18 +546,15 @@ class BroadcastRuntime(QObject):
             self._starting = False
             if result[0] == 'open':
                 self._transport = result[2]
+                if not self._video_available:
+                    self._push_placeholder()  # the encoder starts with the first picture
                 self.changed.emit()
             else:
                 self._mode = ''
                 self._failed(result[1])
                 return
         if self._transport is None:
-            if (
-                not self._starting
-                and self._retry_at is not None
-                and self._clock() >= self._retry_at
-                and self._video_available
-            ):
+            if not self._starting and self._retry_at is not None and self._clock() >= self._retry_at:
                 self._retry_at = None
                 self._launch()
             return
@@ -566,13 +571,16 @@ class BroadcastRuntime(QObject):
             self._failed('destination-failed')
             return
         self._live_seconds = int(snapshot.get('liveSeconds') or 0)
+        if not self._video_available:
+            self._push_placeholder()  # once a second: the time since the loss moves on
         if state == 'live':
             if not self._streaming:
                 self._streaming = True
                 self._attempt = 0
                 self.streamingChanged.emit()
-            if self._status != TEXT['live']:
-                self._set_status(TEXT['live'], 'ok')
+            wanted = TEXT['live'] if self._video_available else TEXT['video-lost']
+            if self._status != wanted:
+                self._set_status(wanted, 'ok' if self._video_available else 'info')
                 return
         self.changed.emit()
 

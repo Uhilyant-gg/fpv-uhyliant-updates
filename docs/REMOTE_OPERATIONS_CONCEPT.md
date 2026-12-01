@@ -232,18 +232,20 @@ flight controller has no GPS, the map shows the drone from it (a ring instead of
   RTMP stream key and SRT options hidden). It is passed to the bundled ffmpeg on its command line,
   which only programs of the same Windows user can read; it is never logged or shown in an error.
 - A broadcast never opens a second connection to the camera, so it adds no traffic on the drone
-  link: the clean picture comes from the main player's frames; when the camera pushes RTP to this PC
-  and the server is a plain RTSP one without a login, the same packets go out byte for byte without
-  re-encoding (`rtp_broadcast.py`). The OSD and full-screen pictures come from the flight-screen
-  composition shared with recording.
+  link: the clean picture comes from the main player's frames; the OSD and full-screen pictures come
+  from the flight-screen composition shared with recording. Every picture is encoded, so that:
+- Lost drone signal never stops a broadcast (owner decision, 2026-12-01): viewers see a "НЕМАЄ
+  СИГНАЛУ З ДРОНА" card with the time since the loss, and the camera picture comes back by itself.
+  A broadcast started before there is video goes on air with the same card. (The earlier byte-for-byte
+  republishing of pushed RTP, `rtp_broadcast.py`, is no longer used: it could not show the card.)
 - Encoding is the station's own narrow ffmpeg (`.github/actions/build-ffmpeg`, LGPL, built in CI):
   raw-video input, the Media Foundation H.264 encoder, AAC for a silent audio track (RTMP services
   expect one), RTSP/MPEG-TS/FLV muxers, TCP/UDP/TLS (Windows Schannel), RTMP/RTMPS and SRT (libsrt).
   Frames go out at a steady rate; the last picture repeats when the source is slower.
 - «◉ LIVE» next to REC starts and stops it. Once started it keeps going on its own: a dropped server
-  is retried every 5 s for as long as LIVE is on; lost video pauses it and returning video resumes it;
+  is retried every 5 s for as long as LIVE is on; lost video shows the no-signal card;
   only the pilot stops it, or a failure that waiting cannot fix (a wrong address, no encoder). The
-  button shows "◉ …" while connecting, waiting or retrying, and "◉ LIVE mm:ss" only when on air.
+  button shows "◉ …" while connecting or retrying, and "◉ LIVE mm:ss" when on air.
 - Recording and broadcasting stay independent: one never starts the other.
 - To verify on real hardware: a real media server (for example MediaMTX) and YouTube/Facebook take
   the stream, SRT and RTMPS connect, the station CPU stays acceptable while encoding, and retries

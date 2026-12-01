@@ -1,5 +1,5 @@
 """The broadcast runtime: the pilot's choice of picture, no second camera connection, a secret
-address, honest states, retries after a drop and waiting for the video to come back."""
+address, honest states, retries after a drop, and a broadcast that survives a lost drone signal."""
 
 from PySide6.QtCore import QCoreApplication
 
@@ -94,7 +94,7 @@ def make(settings=None, url='rtmp://a.rtmp.youtube.com/live2/SECRET-KEY', encode
         settings=FakeSettings(settings),
         vault=vault,
         encoder_factory=factory,
-        tap_factory=factory,
+        placeholder=lambda width, height, seconds: ('card', width, height, seconds),
         encoder_available=encoder,
         clock=clock,
     )
@@ -226,27 +226,6 @@ def test_clean_frames_come_from_the_main_player_at_the_broadcast_rate():
     assert made[0][1].pushed == ['image-a', 'image-c']
 
 
-def test_pushed_camera_packets_go_out_untouched_to_a_plain_rtsp_server():
-    runtime, made, _, _ = make(url='rtsp://media.example:8554/drone1')
-    runtime.setPushSource('h265')
-    runtime.setVideoAvailable(True)
-    runtime.start()
-    settle(runtime)
-    assert runtime._mode == 'tap'
-    assert made[0][0] == ('rtsp://media.example:8554/drone1', 'h265')
-    assert runtime.pushPacket(b'rtp')
-
-
-def test_pushed_video_to_rtmp_or_a_login_is_encoded_from_frames():
-    for url in ('rtmp://x.example/app/KEY', 'rtsp://u:p@media.example/drone', 'rtsps://media.example/drone'):
-        runtime, _, _, _ = make(url=url)
-        runtime.setPushSource('h265')
-        runtime.setVideoAvailable(True)
-        runtime.start()
-        settle(runtime)
-        assert runtime._mode == 'clean', url
-
-
 def test_live_only_when_the_transport_says_so():
     connecting = FakeTransport(state='connecting')
     runtime, _, _, _ = make(transports=[connecting])
@@ -298,29 +277,6 @@ def test_what_waiting_cannot_fix_stops_the_broadcast():
     assert runtime.status == broadcast_runtime.REASONS['destination-invalid']
 
 
-def test_lost_video_pauses_and_returning_video_resumes():
-    first, second = FakeTransport(), FakeTransport()
-    runtime, made, _, _ = make(transports=[first, second])
-    runtime.setVideoAvailable(True)
-    runtime.start()
-    settle(runtime)
-    runtime.setVideoAvailable(False)
-    assert first.stopped and runtime.active
-    assert runtime.status == TEXT['video-lost']
-    runtime.setVideoAvailable(True)
-    settle(runtime)
-    assert len(made) == 2 and second.started
-
-
-def test_start_before_the_video_waits_for_it():
-    runtime, made, _, _ = make()
-    runtime.start()
-    assert runtime.active and runtime.status == TEXT['waiting-video'] and not made
-    runtime.setVideoAvailable(True)
-    settle(runtime)
-    assert made
-
-
 def test_no_address_or_no_encoder_is_explained():
     runtime, _, _, _ = make(url='')
     assert not runtime.start()
@@ -340,3 +296,75 @@ def test_settings_and_address_are_locked_while_broadcasting():
     runtime.stop()
     assert runtime.setOption('quality', 'high')
     assert runtime.clearDestination() and not runtime.destinationSet
+
+
+def test_lost_drone_signal_never_stops_the_broadcast():
+    transport = FakeTransport()
+    transport.size = (1280, 720)
+    runtime, made, clock, _ = make(transports=[transport])
+    runtime.setVideoAvailable(True)
+    runtime.start()
+    settle(runtime)
+    runtime._tick()
+    assert runtime.streaming
+    runtime.setVideoAvailable(False)
+    assert runtime.active and runtime.streaming and not transport.stopped
+    assert runtime.status == TEXT['video-lost']
+    assert transport.pushed[-1] == ('card', 1280, 720, 0), 'viewers see the no-signal card at once'
+    clock.now += 12
+    runtime._tick()
+    assert transport.pushed[-1] == ('card', 1280, 720, 12), 'the card shows the time since the loss'
+    # Frames of a frozen or black picture are not sent while the signal is lost.
+    runtime._last_sink_frame = 0
+    runtime._sink_frame(Frame('frozen'))
+    assert 'image-frozen' not in transport.pushed
+    runtime.setVideoAvailable(True)
+    assert runtime.status == TEXT['live'] and len(made) == 1, 'the same broadcast goes on'
+
+
+def test_a_broadcast_started_without_video_goes_on_air_with_the_card():
+    runtime, made, _, _ = make()
+    runtime.start()
+    settle(runtime)
+    transport = made[0][1]
+    assert transport.pushed and transport.pushed[0][0] == 'card'
+    assert transport.pushed[0][1:3] == (1280, 720), 'a 16:9 card at the chosen height'
+
+
+def test_composed_pictures_wait_while_the_signal_is_lost():
+    runtime, made, _, _ = make()
+    runtime.setOption('content', 'screen')
+    runtime.setVideoAvailable(True)
+    runtime.start()
+    settle(runtime)
+    assert runtime.needsFrames and runtime.pushImage('screen-picture')
+    runtime.setVideoAvailable(False)
+    assert not runtime.needsFrames, 'the flight screen stops composing for the broadcast'
+    assert not runtime.pushImage('frozen-picture')
+    assert 'frozen-picture' not in made[0][1].pushed
+
+
+def test_the_no_signal_card_draws():
+    """Drawn in a GUI application of its own, as in the station."""
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    script = (
+        "from PySide6.QtGui import QGuiApplication\n"
+        "app = QGuiApplication([])\n"
+        "import broadcast_runtime\n"
+        "image = broadcast_runtime.placeholder_image(640, 360, 75)\n"
+        "plain = image.pixelColor(5, 5).name()\n"
+        "inked = sum(image.pixelColor(x, y).name() != plain for x in range(0, 640, 4) for y in range(150, 210, 3))\n"
+        "print(image.width(), image.height(), inked)\n"
+    )
+    env = dict(os.environ, QT_QPA_PLATFORM='offscreen')
+    out = subprocess.run(
+        [sys.executable, '-c', script], cwd=Path(__file__).parent, env=env, capture_output=True, text=True, timeout=60
+    )
+    assert out.returncode == 0, out.stderr
+    width, height, inked = map(int, out.stdout.split()[-3:])
+    assert (width, height) == (640, 360)
+    assert inked > 20, 'the card carries its text'

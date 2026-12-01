@@ -410,19 +410,11 @@ def main():
     dvr_runtime.recordingChanged.connect(lambda: s.setRecordingActive(dvr_runtime.recording))
 
     def sync_broadcast_video():
-        # The broadcast never opens its own connection to the camera: it takes the main player's
-        # frames, or the same RTP packets the station already relays when the camera pushes them.
-        playing = str(v.state) == 'playing'
-        rtsp = playing and str(v.url or '').lower().startswith('rtsp://')
-        broadcast.setVideoAvailable(playing)
-        broadcast.setPushSource('' if rtsp or not playing else connections.pushCodecFor(d.activeId))
-
-    def tap_push_packet(device_id, packet):
-        if device_id == d.activeId:
-            broadcast.pushPacket(packet)
+        # The broadcast never opens its own connection to the camera: it encodes the main player's
+        # frames (or the composed flight screen) and keeps going through a lost signal.
+        broadcast.setVideoAvailable(str(v.state) == 'playing')
 
     v.changed.connect(sync_broadcast_video)
-    connections.pushPacket.connect(tap_push_packet)
 
     def feed_auto():
         # Once a second in flight: how the link behaves, for the "Auto" video preset.
