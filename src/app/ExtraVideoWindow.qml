@@ -41,6 +41,8 @@ Item {
  MediaPlayer {
   id: player
   source: root.win.url || ""
+  // A teaching stream of the set-up is a file: it plays round and round.
+  loops: String(root.win.url || "").indexOf("file:") === 0 ? MediaPlayer.Infinite : 1
   videoOutput: out
   onSourceChanged: if (source.toString() !== "") play(); else stop()
   onPlayingChanged: if (playing) { retry.stop(); extraWindows.markPlaying(root.slot) }

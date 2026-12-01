@@ -10,7 +10,8 @@ ApplicationWindow {
  font.family: theme.font
  font.pixelSize: 14
  palette.window: theme.surface; palette.windowText: theme.text; palette.text: theme.text; palette.buttonText: theme.text; palette.button: theme.surface2; palette.base: theme.surface; palette.alternateBase: theme.surface2; palette.mid: theme.lineStrong; palette.midlight: theme.hover; palette.dark: theme.lineStrong; palette.light: theme.hover; palette.shadow: theme.scrim; palette.highlight: theme.accent; palette.highlightedText: theme.onAccent; palette.placeholderText: theme.textFaint; palette.toolTipBase: theme.surface2; palette.toolTipText: theme.text
- property bool connected:devicesModel.activeName!=="";property bool serviceMode:false;property bool primaryDetached:false;property bool secondaryDetached:false;property int selectedDisplayIndex:0;property string displayMoveMessage:"";property string displayFallbackNotice:"";property string selectedStreamId:streamWorkspace.state.primaryId||"";property string secondaryStreamId:streamWorkspace.state.secondaryId||"";readonly property bool pipEnabled:videoWorkspaceRuntime.pipEnabled;property bool setupMode:setupSim.active;property var t:setupMode?setupSim.telemetry:telemetryRuntime.telemetry;property var vd:setupMode?setupSim.video:videoRuntime.diagnostics;property var sd:secondaryVideoRuntime.diagnostics;property var ext:linkDiagnostics.externalNavigation;property var net:linkDiagnostics.network;property int videoRecoveryCount:0;property int secondaryRecoveryCount:0
+ property bool connected:devicesModel.activeName!=="";property bool serviceMode:false;property bool primaryDetached:false;property bool secondaryDetached:false;property int selectedDisplayIndex:0;property string displayMoveMessage:"";property string displayFallbackNotice:"";property string selectedStreamId:streamWorkspace.state.primaryId||"";property string secondaryStreamId:streamWorkspace.state.secondaryId||"";readonly property bool pipEnabled:videoWorkspaceRuntime.pipEnabled;property bool setupMode:setupSim.active;onSetupModeChanged:{w.mainSource=-1;extraWindows.setDemo(setupMode)}
+ property var t:setupMode?setupSim.telemetry:telemetryRuntime.telemetry;property var vd:setupMode?setupSim.video:videoRuntime.diagnostics;property var sd:secondaryVideoRuntime.diagnostics;property var ext:linkDiagnostics.externalNavigation;property var net:linkDiagnostics.network;property int videoRecoveryCount:0;property int secondaryRecoveryCount:0
  function val(v,suffix,digits){return v===undefined||v===null?"--":Number(v).toFixed(digits===undefined?0:digits)+(suffix||"")}
  function stateUa(value){if(value===undefined||value===null||value==="")return "недоступно";var states={"idle":"очікування","stopped":"зупинено","checking":"перевірка","ready":"готово","playing":"відтворення","reconnecting":"перепідключення","stalled":"зупинка потоку","error":"помилка","blocked":"заблоковано","executing":"виконання","installing":"встановлення","reboot-pending":"очікується перезапуск","verified":"перевірено","hardware-validation-pending":"очікується перевірка на обладнанні","applied-pending-verification":"застосовано, очікується перевірка","unavailable":"недоступно","unknown":"ще не визначено","connected":"підключено","disconnected":"відключено","stale":"дані давно не оновлювалися","degraded":"працює нестабільно","attention":"потребує уваги","traffic-no-heartbeat":"є передавання без підтвердження зв’язку","ok":"справно"};return states[value]||"потрібна перевірка"}
  function stopPrimary(){videoRecovery.stop();player.stop();player.source="";videoRuntime.stop();videoRecoveryCount=0}
@@ -207,6 +208,32 @@ ApplicationWindow {
     x: box ? box.x : -parent.width * 0.06 + Math.sin(phase) * parent.width * 0.05
     y: box ? box.y : -parent.height * 0.06 + Math.cos(phase * 0.7) * parent.height * 0.04
     NumberAnimation on phase { running: w.setupMode; from: 0; to: Math.PI * 2; duration: 24000; loops: Animation.Infinite }
+   }
+   // The main teaching stream: a real FPV flight that loops, over the picture (which stays if the file is missing).
+   Item {
+    objectName: "setupDemoVideo"
+    readonly property string url: w.setupMode ? extraWindows.demoUrl("demo-main") : ""
+    visible: url !== "" && !setupSim.linkLost
+    readonly property var box: videoOut.box
+    x: box ? box.x : 0; y: box ? box.y : 0
+    width: box ? box.width : parent.width; height: box ? box.height : parent.height
+    z: box ? videoOut.z : -0.5
+    clip: true
+    Rectangle { anchors.fill: parent; color: "black" }
+    MediaPlayer {
+     id: setupDemoPlayer
+     source: parent.url
+     loops: MediaPlayer.Infinite
+     videoOutput: setupDemoOut
+     onSourceChanged: if (source.toString() !== "") play(); else stop()
+    }
+    VideoOutput { id: setupDemoOut; anchors.fill: parent; fillMode: VideoOutput.PreserveAspectCrop }
+    // The licence of the teaching video asks to name its author.
+    Text {
+     anchors.left: parent.left; anchors.bottom: parent.bottom; anchors.margins: 6
+     text: "Навчальне відео: Daniel Peckham, CC BY 3.0"
+     color: "#ccf4f7fb"; font.pixelSize: 10; style: Text.Outline; styleColor: "#99000000"
+    }
    }
    // Clearly not a real flight: the banner, the scenarios to see every warning, and leaving. «▾»
    // slides it down out of the way; a small tab at the bottom brings it back.

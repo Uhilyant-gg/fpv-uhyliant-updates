@@ -266,3 +266,26 @@ def test_free_placement_keeps_windows_where_the_pilot_put_them(tmp_path):
     rt.setFreePlacement(False)
     a = rt.windows[0]
     assert rt._free(0, a["x"], a["y"], a["w"]), "off again: the station moves them apart"
+
+
+def test_setting_up_the_screen_shows_the_teaching_streams_from_files(tmp_path):
+    demo = tmp_path / "demo"
+    demo.mkdir()
+    for name in ("demo-main.mp4", "demo-thermal.mp4", "demo-night.mp4"):
+        (demo / name).write_bytes(b"x")
+    devices = Devices()
+    devices.activeId = ""
+    rt = ExtraWindowsRuntime(
+        devices, Workspace(), tmp_path / "windows.json", runtime_factory=lambda: Runtime(False), demo_dir=demo
+    )
+    rt.setDemo(True)
+    assert [s["id"] for s in rt.sources] == ["demo-thermal", "demo-night", "map"], "the main one is on the big screen"
+    assert [s["name"] for s in rt.sources][:2] == ["Тепловізор", "Нічна камера"]
+    assert rt.demoUrl("demo-main").startswith("file:") and rt.demoUrl("demo-main").endswith("demo-main.mp4")
+    index = rt.open("demo-thermal")
+    assert index >= 0, "a teaching stream opens without a camera"
+    win = rt.windows[index]
+    assert win["url"].endswith("demo-thermal.mp4") and win["state"] == "playing" and win["streamKind"] == "thermal"
+    rt.setDemo(False)
+    assert rt.openCount == 0 and "demo-thermal" not in [s["id"] for s in rt.sources], "leaving the set-up closes them"
+    assert rt.demoUrl("nothing") == ""

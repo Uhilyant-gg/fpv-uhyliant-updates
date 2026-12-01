@@ -28,6 +28,15 @@ FREE_KEY = "freePlacement"  # a setting of the pilot, next to the cameras' arran
 
 DISPLAY_DEFAULT = {"fill": False, "rotate": 0, "mirror": False, "osd": False}
 
+# Setting up the flight screen without a camera: three teaching streams cut from one real FPV flight
+# (the main camera, a thermal look and a night look), played from files that ship with the station.
+DEMO_STREAMS = (
+    {"id": "demo-main", "name": "Основна камера", "kind": "main", "file": "demo-main.mp4"},
+    {"id": "demo-thermal", "name": "Тепловізор", "kind": "thermal", "file": "demo-thermal.mp4"},
+    {"id": "demo-night", "name": "Нічна камера", "kind": "usb", "file": "demo-night.mp4"},
+)
+DEMO_KEY = "setup-demo"  # the windows arranged while setting up are kept apart from the cameras'
+
 
 def channel_for(stream) -> int:
     """Which of the camera's own encoders sends this stream: 1 for the second stream,
@@ -45,8 +54,10 @@ def _clamp(value, low, high):
 class ExtraWindowsRuntime(QObject):
     changed = Signal()
 
-    def __init__(self, devices, workspace, store_path: Path, host_resolver=None, runtime_factory=None):
+    def __init__(self, devices, workspace, store_path: Path, host_resolver=None, runtime_factory=None, demo_dir=None):
         super().__init__()
+        self._demo = False
+        self._demo_dir = Path(demo_dir) if demo_dir else None
         self._devices = devices
         self._workspace = workspace
         self._path = Path(store_path)
@@ -81,10 +92,43 @@ class ExtraWindowsRuntime(QObject):
 
     # --- what QML shows -------------------------------------------------------
     def _streams(self):
+        if self._demo:
+            return [{k: s[k] for k in ("id", "name", "kind")} for s in DEMO_STREAMS]
         return [s for s in getattr(self._devices, "activeStreams", []) if s.get("enabled", True)]
 
     def _primary_id(self):
+        if self._demo:
+            return DEMO_STREAMS[0]["id"]
         return (getattr(self._workspace, "state", {}) or {}).get("primaryId", "")
+
+    def _camera_key(self):
+        return DEMO_KEY if self._demo else getattr(self._devices, "activeId", "")
+
+    # --- the teaching streams of the flight screen set-up --------------------------
+    @Slot(str, result=str)
+    def demoUrl(self, stream_id):
+        """The file of a teaching stream as a URL, or "" when it is not there."""
+        from PySide6.QtCore import QUrl
+
+        item = next((s for s in DEMO_STREAMS if s["id"] == stream_id), None)
+        if item is None or self._demo_dir is None:
+            return ""
+        path = self._demo_dir / item["file"]
+        return QUrl.fromLocalFile(str(path)).toString() if path.is_file() else ""
+
+    @Property(bool, notify=changed)
+    def demo(self):
+        return self._demo
+
+    @Slot(bool)
+    def setDemo(self, on):
+        """Setting up the flight screen: the windows show the teaching streams instead of a camera's."""
+        on = bool(on)
+        if on == self._demo:
+            return
+        self.closeAll()
+        self._demo = on
+        self.changed.emit()
 
     def _numbers(self):
         """Streams are told apart by number, not by name: 1 is the main one, the others follow."""
@@ -107,12 +151,22 @@ class ExtraWindowsRuntime(QObject):
                     "kind": "map" if slot["streamId"] == MAP_ID else "video",
                     "streamKind": "map" if slot["streamId"] == MAP_ID else kinds.get(slot["streamId"], ""),
                     "number": numbers.get(slot["streamId"], 0),
-                    "url": runtime.url if slot["open"] and slot["streamId"] != MAP_ID else "",
+                    "url": self._url(slot, runtime),
                     "display": self.display(slot["streamId"]) if slot["open"] else dict(DISPLAY_DEFAULT),
-                    "state": runtime.state if slot["open"] and slot["streamId"] != MAP_ID else "stopped",
+                    "state": self._state(slot, runtime),
                 }
             )
         return out
+
+    def _url(self, slot, runtime):
+        if not slot["open"] or slot["streamId"] == MAP_ID:
+            return ""
+        return self.demoUrl(slot["streamId"]) if self._demo else runtime.url
+
+    def _state(self, slot, runtime):
+        if not slot["open"] or slot["streamId"] == MAP_ID:
+            return "stopped"
+        return "playing" if self._demo else runtime.state
 
     @Property("QVariantList", notify=changed)
     def sources(self):
@@ -197,7 +251,7 @@ class ExtraWindowsRuntime(QObject):
         free = next((i for i, s in enumerate(self._slots) if not s["open"]), -1)
         if free < 0:
             return -1
-        if stream_id != MAP_ID and not self._runtimes[free].prepare(stream_id):
+        if stream_id != MAP_ID and not self._demo and not self._runtimes[free].prepare(stream_id):
             self.changed.emit()
             return -1
         count = self.openCount
@@ -350,14 +404,14 @@ class ExtraWindowsRuntime(QObject):
 
     def _camera_data(self, data=None) -> dict:
         data = self._load() if data is None else data
-        entry = data.get(getattr(self._devices, "activeId", ""))
+        entry = data.get(self._camera_key())
         if isinstance(entry, list):  # older files kept only the last arrangement
             entry = {"last": entry}
         return entry if isinstance(entry, dict) else {}
 
     def _write_camera(self, entry: dict):
         data = self._load()
-        data[getattr(self._devices, "activeId", "")] = entry
+        data[self._camera_key()] = entry
         self._path.parent.mkdir(parents=True, exist_ok=True)
         self._path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
 
@@ -526,6 +580,8 @@ class ExtraWindowsRuntime(QObject):
             self.changed.emit()
 
     def _camera_changed(self):
+        if self._demo:
+            return
         camera = getattr(self._devices, "activeId", "")
         if camera != self._camera:
             self._camera = camera

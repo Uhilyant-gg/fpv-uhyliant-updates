@@ -402,7 +402,11 @@ def main():
     from extra_windows import ExtraWindowsRuntime
 
     extra_windows = ExtraWindowsRuntime(
-        d, streams, PERSONAL_DATA / 'extra-windows.json', host_resolver=connections.host_for
+        d,
+        streams,
+        PERSONAL_DATA / 'extra-windows.json',
+        host_resolver=connections.host_for,
+        demo_dir=Path(here) / 'demo',
     )
     camera_logins = lambda: (
         [(credentials.username or 'root', credentials.secret())]
