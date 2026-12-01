@@ -22,18 +22,12 @@
 
 ## Open items (keep current)
 
-- Done after 2.0.29 (not released yet, owner batches): station settings without the «Мережа ZeroTier» tab
-  (ZeroTier state in «Сервери», on the card of a device on ZeroTier, PC node ID in the device ⚙; controller
-  subtitle «Не підключено»); updates are found without a restart (every 10 min, retry after a failed check,
-  past GitHub caches); the map stops where it is let go (own Map without Qt's flick/tilt); a typed MGRS point
-  opens on the map at zoom 15 and the area around it loads first; a small map window shows its buttons always.
-- Now (2026-12-01): 2.0.29 is out in the test channel (after 2.0.28). 2.0.29: ZeroTier downloads
-  again (its server answered 403 to Python's default User-Agent; now «FPV-Uhyliant/<version>»), ready
-  window layouts + «Вільне розміщення», the setup banner hides down, OSD text-only with a fine grid,
-  OSD tiles (eye / hand), no OSD settings preview, OSD preset per device, speed in km/h (decisions in
-  docs/REMOTE_OPERATIONS_CONCEPT.md, «OSD»). The owner tests 2.0.29 (first: ZeroTier self-install
-  with one UAC «Так»): wait for remarks and fix them. The owner batches fixes and says when to
-  release. `wip/plain-copies` is superseded and can be deleted.
+- Now (2026-12-01): 2.0.30 goes to the test channel (owner asked to build right after the merge):
+  the map plugin shipped (the map was empty on Windows), map without throw/tilt, MGRS point loads its
+  area, small map buttons always shown, updates without restart, OSD anywhere + small arranging bar
+  with presets, three synced teaching streams in the set-up (CC BY video), whole screen by default,
+  station settings without the ZeroTier tab. The owner tests 2.0.30: wait for remarks and fix them.
+  The owner batches fixes and says when to release. `wip/plain-copies` is superseded and can be deleted.
 - Proposed, not agreed: group server status card with self-check, group action log, group server
   backup to a file.
 - Cloud accounts (decided, not started): Cloudflare Worker for accounts, sign-in on another PC pulls the
