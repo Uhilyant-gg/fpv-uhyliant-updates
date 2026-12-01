@@ -452,3 +452,19 @@ Account and ends by switching to the new account (restart).
   e-mail (Brevo with a verified sender address for now). Without internet the pilot makes a local
   account.
 
+
+## «Перенесення даних» (owner decision, 2026-12-01)
+
+- The station settings tab «Станція» is now «Перенесення даних»: the station's name on top, what is
+  on the station (all of it goes into the file), «Зберегти у файл», «Відновити з файлу», and the
+  automatic copy with «Відновити» and «Повернути як було».
+- No separate password: a copy is encrypted with the account's key (e-mail + password, the same on
+  every PC). Accounts without a password (old ones) are not considered. A copy of another account
+  asks for that account's password (its e-mail is shown, it is stored open in the file).
+- The file holds cameras, streams, drone presets, OSD and alerts, and whole settings files: video
+  presets, camera links, audio, FC port; OSD presets, window layout, controller and its buttons, map
+  marks. Never: camera passwords and keys, flight video, black boxes.
+- Saving picks the place by itself (a flash drive when plugged in, else Documents\FPV-Uhyliant)
+  and reads the file back. Restoring shows what the file holds first, keeps the current state
+  (put back for 7 days), restores and restarts; settings files are put in place at the next start.
+- Automatic copies: daily, before an update and before a restore; the last 7 kept.

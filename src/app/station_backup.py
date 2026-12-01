@@ -11,9 +11,21 @@ from settings_presets import PresetError, validate_state
 from station_settings import validate_station_settings
 
 SCHEMA = 'fpv-uhyliant-station-backup'
-VERSION = 4
-# Version 3 files (devices only) remain importable; version 4 adds presets and station settings.
-SUPPORTED_VERSIONS = (3, 4)
+VERSION = 5
+# Version 3 files (devices only) remain importable; version 4 adds presets and station settings;
+# version 5 adds the other settings files and an open 'meta' (account e-mail, time, station name).
+SUPPORTED_VERSIONS = (3, 4, 5)
+# Settings files that go into a copy whole: of the server (shared) and of the pilot (personal).
+SERVER_FILES = ('video-presets.json', 'connections.json', 'camera-audio.json', 'fc-link.json')
+PERSONAL_FILES = (
+    'osd-presets.json',
+    'extra-windows.json',
+    'controller-profiles.json',
+    'controller-actions.json',
+    'map-marks.json',
+)
+PENDING = 'pending-restore'
+MAX_FILE = 4 * 1024 * 1024
 KDF = 'scrypt'
 CIPHER = 'aes-256-gcm'
 N = 16384
@@ -41,7 +53,7 @@ def _aad(header):
     return _json(header)
 
 
-def _seal(payload, password):
+def _seal(payload, password, meta=None):
     salt = secrets.token_bytes(16)
     nonce = secrets.token_bytes(12)
     header = {
@@ -53,8 +65,90 @@ def _seal(payload, password):
         'salt': _b64(salt),
         'nonce': _b64(nonce),
     }
+    if meta is not None:
+        header['meta'] = dict(meta)
     cipher = AESGCM(_derive(password, salt)).encrypt(nonce, _json(payload), _aad(header))
     return {**header, 'ciphertext': _b64(cipher)}
+
+
+def read_meta(path):
+    """The open part of a copy (account e-mail, time, station), without the password; {} when none."""
+    try:
+        wrapper = json.loads(Path(path).read_text(encoding='utf-8'))
+    except (OSError, ValueError, UnicodeError):
+        return {}
+    meta = wrapper.get('meta') if isinstance(wrapper, dict) and wrapper.get('schema') == SCHEMA else None
+    return dict(meta) if isinstance(meta, dict) else {}
+
+
+def _read_files(folder, names):
+    out = {}
+    for name in names:
+        path = Path(folder) / name
+        try:
+            if path.stat().st_size > MAX_FILE:
+                continue
+            out[name] = json.loads(path.read_text(encoding='utf-8'))
+        except (OSError, ValueError, UnicodeError):
+            continue
+    return out
+
+
+def _valid_files(value):
+    if value is None:
+        return {'server': {}, 'personal': {}}
+    if not isinstance(value, dict) or set(value) - {'server', 'personal'}:
+        raise ValueError('invalid files')
+    out = {}
+    for group, names in (('server', SERVER_FILES), ('personal', PERSONAL_FILES)):
+        part = value.get(group) or {}
+        if not isinstance(part, dict) or set(part) - set(names):
+            raise ValueError('invalid files')
+        if any(len(_json(v)) > MAX_FILE for v in part.values()):
+            raise ValueError('file too large')
+        out[group] = dict(part)
+    return out
+
+
+def stage_files(files, server_dir):
+    """Restored settings files wait in the server folder; the station puts them in place at its next start."""
+    root = Path(server_dir) / PENDING
+    temp = Path(server_dir) / (PENDING + '.tmp')
+    if temp.exists():
+        import shutil
+
+        shutil.rmtree(temp)
+    for group in ('server', 'personal'):
+        (temp / group).mkdir(parents=True, exist_ok=True)
+        for name, value in files.get(group, {}).items():
+            (temp / group / name).write_text(json.dumps(value, ensure_ascii=False, indent=1), encoding='utf-8')
+    if root.exists():
+        import shutil
+
+        shutil.rmtree(root)
+    os.replace(temp, root)
+
+
+def apply_pending(server_dir, personal_dir):
+    """At start, before anything reads them: put restored settings files in place. Returns how many."""
+    root = Path(server_dir) / PENDING
+    if not root.is_dir():
+        return 0
+    count = 0
+    for group, folder, names in (
+        ('server', Path(server_dir), SERVER_FILES),
+        ('personal', Path(personal_dir), PERSONAL_FILES),
+    ):
+        for name in names:
+            source = root / group / name
+            if source.is_file():
+                folder.mkdir(parents=True, exist_ok=True)
+                os.replace(source, folder / name)
+                count += 1
+    import shutil
+
+    shutil.rmtree(root, ignore_errors=True)
+    return count
 
 
 def _open(wrapper, password):
@@ -68,6 +162,10 @@ def _open(wrapper, password):
     ):
         raise ValueError('unsupported backup envelope')
     header = {k: wrapper[k] for k in ('schema', 'version', 'kdf', 'cipher', 'scrypt', 'salt', 'nonce')}
+    if 'meta' in wrapper:
+        if not isinstance(wrapper['meta'], dict):
+            raise ValueError('invalid backup meta')
+        header['meta'] = wrapper['meta']
     salt, nonce, cipher = _unb64(header['salt']), _unb64(header['nonce']), _unb64(wrapper['ciphertext'])
     if len(salt) != 16 or len(nonce) != 12:
         raise ValueError('invalid backup parameters')
@@ -80,8 +178,10 @@ class StationBackup(QObject):
     automaticFailure = Signal(str)
     restored = Signal()
 
-    def __init__(self, devices, automatic=None, station=None, presets=None):
+    def __init__(self, devices, automatic=None, station=None, presets=None, server_dir=None, personal_dir=None):
         super().__init__()
+        self.server_dir = Path(server_dir) if server_dir else None
+        self.personal_dir = Path(personal_dir) if personal_dir else None
         self.devices = devices
         self.automatic = automatic
         self.station = station
@@ -107,6 +207,11 @@ class StationBackup(QObject):
             payload['stationSettings'] = self.station.exportSettings()
         if self.presets is not None:
             payload['presets'] = self.presets.load()
+        if self.server_dir is not None and self.personal_dir is not None:
+            payload['files'] = {
+                'server': _read_files(self.server_dir, SERVER_FILES),
+                'personal': _read_files(self.personal_dir, PERSONAL_FILES),
+            }
         return payload
 
     def _pending_from(self, payload):
@@ -115,13 +220,15 @@ class StationBackup(QObject):
             return None
         if not self.devices.validateSnapshot(payload.get('devices')):
             return None
-        pending = {'devices': payload['devices'], 'settings': None, 'presets': None}
+        pending = {'devices': payload['devices'], 'settings': None, 'presets': None, 'files': None}
         try:
+            if 'files' in payload:
+                pending['files'] = _valid_files(payload['files'])
             if 'stationSettings' in payload:
                 pending['settings'] = validate_station_settings(payload['stationSettings'])
             if 'presets' in payload:
                 pending['presets'] = validate_state(payload['presets'])
-        except (ValueError, PresetError):
+        except (ValueError, PresetError, TypeError):
             return None
         return pending
 
@@ -130,14 +237,14 @@ class StationBackup(QObject):
         self.changed.emit()
 
     @Slot(str, str, result=bool)
-    def exportEncrypted(self, path, password):
+    def exportEncrypted(self, path, password, meta=None):
         if len(password) < 8:
             self._set(False, 'Пароль має містити щонайменше 8 символів.')
             return False
         try:
             target = Path(path)
             target.parent.mkdir(parents=True, exist_ok=True)
-            wrapper = _seal(self._payload(), password)
+            wrapper = _seal(self._payload(), password, meta)
             temp = target.with_suffix(target.suffix + '.tmp')
             temp.write_text(json.dumps(wrapper, ensure_ascii=False, indent=2), encoding='utf-8')
             os.replace(temp, target)
@@ -172,6 +279,10 @@ class StationBackup(QObject):
                 'deviceCount': len(pending['devices']['devices']),
                 'presetCount': len(pending['presets']['presets']) if pending['presets'] is not None else 0,
                 'includesSettings': pending['settings'] is not None,
+                'files': sorted(
+                    list((pending['files'] or {}).get('server', {}))
+                    + list((pending['files'] or {}).get('personal', {}))
+                ),
                 'execution': 'explicit-confirmation-required',
             }
             self._set(True, 'Копію перевірено. Поточні дані не змінено.', plan)
@@ -191,7 +302,7 @@ class StationBackup(QObject):
             self.automaticFailure.emit(self.automatic.error)
             self._set(False, self.automatic.error)
             return {}
-        self._pending = {'devices': payload['devices'], 'settings': None, 'presets': None}
+        self._pending = {'devices': payload['devices'], 'settings': None, 'presets': None, 'files': None}
         plan = {
             'schema': SCHEMA,
             'version': VERSION,
@@ -235,6 +346,13 @@ class StationBackup(QObject):
             self._set(False, 'Пристрої та пресети відновлено, але не вдалося застосувати налаштування станції.')
             self.restored.emit()
             return False
+        if pending.get('files') and self.server_dir is not None:
+            try:
+                stage_files(pending['files'], self.server_dir)
+            except OSError:
+                self._set(False, 'Пристрої та пресети відновлено, але не вдалося підготувати інші налаштування.')
+                self.restored.emit()
+                return False
         restored_presets = pending['presets'] is not None and self.presets is not None
         self._set(
             True,

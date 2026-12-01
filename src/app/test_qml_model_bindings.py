@@ -55,6 +55,7 @@ MODELS = {
     "cameraPresetExecutor": ("camera_preset_executor", "CameraPresetExecutor"),
     "linkDiagnostics": ("link_diagnostics", "LinkDiagnostics"),
     "stationBackup": ("station_backup", "StationBackup"),
+    "dataTransfer": ("data_transfer", "DataTransfer"),
     "pairingRegistry": ("pairing", "PairingRegistry"),
     "mavlinkRuntime": ("mavlink_runtime", "MavlinkRuntime"),
     "telemetryRuntime": ("telemetry_provider", "TelemetryRouter"),

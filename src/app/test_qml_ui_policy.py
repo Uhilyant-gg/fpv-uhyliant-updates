@@ -16,7 +16,7 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
             {
                 "AccountPanel.qml",
                 "ServerPanel.qml",
-                "StationPanel.qml",
+                "DataTransferPanel.qml",
                 "AppearancePanel.qml",
                 "ArchiveDialog.qml",
                 "CheckRow.qml",
@@ -24,7 +24,6 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "ProblemCard.qml",
                 "StatusChip.qml",
                 "Theme.qml",
-                "BackupPanel.qml",
                 "BroadcastSettingsPanel.qml",
                 "CameraSettingsDialog.qml",
                 "ControllerPanel.qml",

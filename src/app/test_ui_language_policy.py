@@ -9,7 +9,7 @@ class UiLanguagePolicyTests(unittest.TestCase):
         self.sources = {
             name: (here / name).read_text(encoding="utf-8")
             for name in (
-                "BackupPanel.qml",
+                "DataTransferPanel.qml",
                 "FirmwareCenter.qml",
                 "UpdatePanel.qml",
                 "DevicesPanel.qml",
@@ -78,22 +78,14 @@ class UiLanguagePolicyTests(unittest.TestCase):
             self.assertNotIn(obsolete, visible)
 
     def test_backup_surface_explains_encryption_and_requires_confirmed_restore(self):
-        source = self.sources["BackupPanel.qml"]
+        source = self.sources["DataTransferPanel.qml"]
         visible = self.visible(source)
-        for expected in (
-            "РЕЗЕРВНА КОПІЯ",
-            "у зашифрованому файлі.",
-            "Пароль не зберігається.",
-            "Зберегти резервну копію",
-            "Перевірити копію",
-            "Відновити",
-        ):
+        for expected in ("Перенесення даних", "Зберегти у файл", "Відновити з файлу", "Відновити"):
             self.assertIn(expected, visible)
-        # The confirmation must warn that current data (devices, and presets when present) will be replaced.
-        self.assertIn('"пристрої та відеопотоки")+" буде замінено."', source)
-        self.assertIn("пристрої, пресети та налаштування", source)
-        self.assertNotIn("stationBackup.result.reason", source)
-        self.assertIn("stationBackup.restoreInspected(true)", source)
+        # Nothing changes before the pilot sees what the copy holds and confirms it.
+        self.assertIn("Поточні дані буде замінено", source)
+        self.assertIn("dataTransfer.restore()", source)
+        self.assertNotIn("echoMode: TextInput.Password; placeholderText: \"Повторіть", source)
 
     def test_main_surface_core_copy_is_ukrainian(self):
         visible = self.visible(self.sources["Main.qml"])
