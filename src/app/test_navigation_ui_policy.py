@@ -21,7 +21,7 @@ class NavigationUiPolicyTests(unittest.TestCase):
     def test_home_keeps_secondary_app_entry_points_compact(self):
         for label in (
             '"Що нового"',
-            '"Журнал та записи польотів"',
+            '"Польотні логи"',
             '"Налаштування польотного екрану"',
             '"Налаштування станції"',
         ):

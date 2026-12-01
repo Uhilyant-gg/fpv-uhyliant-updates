@@ -740,7 +740,7 @@ ApplicationWindow {
  Popup{id:flightsPopup;objectName:"flightsPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(1240,w.width-40);height:Math.min(860,w.height-48);background:Rectangle{color:theme.surface;border.color:theme.lineStrong;radius:14}onAboutToShow:flightsContent.active=true;onClosed:flightsContent.active=false
   contentItem:Loader{id:flightsContent;objectName:"flightsContent";anchors.fill:parent;active:false;sourceComponent:Component{TabbedHub{
    anchors.fill:parent;anchors.margins:16
-   title:"Журнал та записи польотів"
+   title:"Польотні логи"
    tabs:[{key:"flights",label:"Польоти",detail:"За днями, найновіші зверху"},{key:"video",label:"Відео",detail:"Запис відео і його папка"}]
    pages:({flights:flightsPage,video:videoRecordingPage})
    onCloseRequested:flightsPopup.close()
@@ -806,11 +806,11 @@ ApplicationWindow {
     model: blackBox.lastSummaryLines
     delegate: Text { required property string modelData; text: "• " + modelData; color: theme.text; font.pixelSize: 15; wrapMode: Text.Wrap; Layout.fillWidth: true }
    }
-   Text { text: "Усі деталі польоту записано в чорну скриньку."; color: theme.textDim; font.pixelSize: 12; Layout.topMargin: 4 }
+   Text { text: "Усі деталі польоту записано в польотні логи."; color: theme.textDim; font.pixelSize: 12; Layout.topMargin: 4 }
    RowLayout {
     Layout.fillWidth: true
     Button { objectName: "flightSummaryOpen"; text: "Відкрити папку польоту"; onClicked: blackBox.openLastFlight() }
-    Button { objectName: "flightSummaryJournal"; text: "Журнал польотів"; onClicked: { flightSummaryPopup.close(); flightsPopup.open() } }
+    Button { objectName: "flightSummaryJournal"; text: "Польотні логи"; onClicked: { flightSummaryPopup.close(); flightsPopup.open() } }
     Item { Layout.fillWidth: true }
     Button { objectName: "flightSummaryClose"; text: "Закрити"; onClicked: flightSummaryPopup.close() }
    }

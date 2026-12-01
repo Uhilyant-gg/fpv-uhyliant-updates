@@ -81,6 +81,8 @@ jobs:
           $missing = @($expected | Where-Object { $_ -notin $packaged })
           if ($missing.Count) { throw "Required application QML missing from package: $($missing -join ', ')" }
           if (-not (Test-Path 'dist\FPV-Uhyliant\_internal\ffmpeg\ffmpeg.exe')) { throw 'Shipped ffmpeg missing from package' }
+          # The program's icon (window, taskbar, desktop shortcut) must be in the package.
+          if (-not (Test-Path 'dist\FPV-Uhyliant\_internal\fpv-uhyliant.ico')) { throw 'Program icon missing from package' }
           # The flight map draws nothing without Qt's OpenStreetMap plugin (2.0.29 shipped without it).
           foreach ($demo in 'demo-main.mp4','demo-thermal.mp4','demo-night.mp4') { if (-not (Test-Path "dist\FPV-Uhyliant\_internal\demo\$demo")) { throw "Teaching video $demo missing from package" } }
           if (-not (Get-ChildItem dist\FPV-Uhyliant -Recurse -File -Filter 'qtgeoservices_osm*.dll')) { throw 'Map plugin (geoservices osm) missing from package' }

@@ -38,3 +38,15 @@ def test_nothing_outside_an_installed_windows_station(tmp_path):
 def test_a_failure_is_tried_again_next_time(tmp_path):
     root, marker = install(tmp_path / 'root'), tmp_path / 'm.json'
     assert not ensure(root, marker, 'win32', Run(1)) and not marker.exists()
+
+
+def test_the_shortcut_takes_a_fresh_named_copy_of_the_icon(tmp_path):
+    from desktop_shortcut import ICON_NAME
+
+    root, run = install(tmp_path / 'root'), Run()
+    internal = root / 'app' / 'current' / '_internal'
+    internal.mkdir()
+    (internal / 'fpv-uhyliant.ico').write_bytes(b'ICON')
+    assert ensure(root, tmp_path / 'm.json', 'win32', run)
+    assert run.calls[0]['FPV_ICON'] == str(root / ICON_NAME), 'a new name: Windows cannot show the cached old icon'
+    assert (root / ICON_NAME).read_bytes() == b'ICON'

@@ -129,7 +129,7 @@ def test_unwritable_folder_is_told_not_crashed(tmp_path):
     rt, clock, _ = make(tmp_path, [{"fps": 30}])
     rt._folder = str(blocker / "box")
     rt.setActive(True)
-    assert not rt.active and "не може писати" in rt.error
+    assert not rt.active and "не можуть писати" in rt.error
 
 
 def test_durations_in_plain_words():

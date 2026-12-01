@@ -263,6 +263,7 @@ def test_auto_keeps_to_the_limits_of_each_stream(tmp_path):
         rt._clock = lambda second=second: 100.0 + second
         rt.observe({"lossPct": 5, "jitterMs": 0, "latencyMs": 40})
     assert int(sent[-1][1][3].split()[-1]) < 2048
+    assert rt.autoReason.startswith("основний потік: нижче") and "втрати 5%" in rt.autoReason, rt.autoReason
     assert rt.shortLabelFor(0) == "Авто" and rt.autoFor(0) and not rt.autoFor(1)
     assert rt.shortLabelFor(1) == "Як у камері"
     assert rt.chooseFor(1, "4") and sent[-1][1][0] == "cli -s .video1.rcMode cbr", "the row acts on its own stream"

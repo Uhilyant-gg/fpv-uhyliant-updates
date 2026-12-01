@@ -229,6 +229,8 @@ Item {
    MouseArea {
     id: handleArea
     anchors.fill: parent
+    // The map's own drag would take the mouse from the strip: the strip keeps it (the window moves).
+    preventStealing: true
     cursorShape: Qt.SizeAllCursor
     onPressed: function(mouse) { frame.beginMove(handleArea, mouse) }
     onPositionChanged: function(mouse) { frame.moveTo(handleArea, mouse) }
@@ -248,6 +250,7 @@ Item {
     // Bottom-left corner: the window grows to the left and down, its top-right corner stays.
     anchors.fill: parent
     cursorShape: Qt.SizeBDiagCursor
+    preventStealing: true
     property real startW
     property real startX
     property real rightEdge
@@ -277,7 +280,7 @@ Item {
     spacing: 3
     SidebarIcon {
      width: 14; height: 14
-     kind: ["map", "thermal", "usb"].indexOf(root.win.streamKind) >= 0 ? root.win.streamKind : "main"
+     kind: ["map", "thermal"].indexOf(root.win.streamKind) >= 0 ? root.win.streamKind : "main"
      color: root.fg
     }
     Text { visible: (root.win.number || 0) > 0; text: root.win.number || ""; color: root.fg; font.pixelSize: 11; font.bold: true }

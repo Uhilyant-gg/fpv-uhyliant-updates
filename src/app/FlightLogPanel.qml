@@ -8,6 +8,7 @@ import QtQuick.Layouts
 Item {
  Theme { id: theme }
  id: root
+ property bool keptOpen: false
  signal closeRequested()
  property color fg: theme.text
  property color sub: theme.textDim
@@ -35,7 +36,8 @@ Item {
 
   RowLayout {
    Layout.fillWidth: true
-   Text { text: "Журнал польотів"; color: root.fg; font.pixelSize: theme.title; font.bold: true; Layout.fillWidth: true }
+   Text { text: "Польотні логи"; color: root.fg; font.pixelSize: theme.title; font.bold: true; Layout.fillWidth: true }
+   Button { objectName: "flightLogWhatIsKept"; flat: true; Layout.preferredHeight: theme.target; text: root.keptOpen ? "Що записується ▾" : "Що записується ▸"; onClicked: root.keptOpen = !root.keptOpen }
    Button { objectName: "flightLogClose"; flat: true; Layout.preferredHeight: theme.target; text: "Закрити"; onClicked: root.closeRequested() }
   }
 
@@ -56,6 +58,28 @@ Item {
    Button { objectName: "resetBlackBoxFolder"; flat: true; text: "Типова"; visible: !blackBox.folderIsDefault; enabled: !blackBox.active; onClicked: blackBox.resetFolder() }
   }
   Text { visible: blackBox.error !== ""; text: blackBox.error; color: root.red; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+  // Everything a flight log keeps, in plain words (owner decision: a full list, no GPS position).
+  Rectangle {
+   objectName: "flightLogKeptList"
+   visible: root.keptOpen
+   Layout.fillWidth: true
+   implicitHeight: keptText.implicitHeight + 20
+   radius: theme.radius; color: theme.surface2; border.color: theme.line
+   Text {
+    id: keptText
+    anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 10
+    wrapMode: Text.WordWrap; color: root.fg; font.pixelSize: 13; textFormat: Text.PlainText
+    text: "Щосекунди, від відкриття екрана польоту до виходу:\n"
+     + "• Відео: кадри/с, чи є відео, розмір кадру; кадри/с кожного додаткового потоку.\n"
+     + "• Зв’язок: затримка до дрона, пінг до сервера групи, втрати пакетів, нерівність доставки, реальний бітрейт, згладжування, чи є інтернет, висновок станції.\n"
+     + "• Налаштування: пресет відео, чи йде запис, скільки вікон відкрито, чи грає звук.\n"
+     + "• Польотник: ARM, режим, напруга й заряд АКБ, висота, швидкість, курс, нахил і крен, супутники, відстань додому, якість лінку (LQ).\n"
+     + "• Вітер (прогноз): швидкість і напрямок.  • Starlink: затримка антени, втрати, перешкода в небі.\n"
+     + "Події з часом: відео зникло / повернулося з причиною; зміна пресета; перемикання «Авто» (на що й чому); ARM / роззброєння; режим польоту; запис почато / зупинено; перешкода Starlink; точки, поставлені на карті.\n"
+     + "Після польоту — підсумок простими словами. Відео польоту — окремо, вкладка «Відео».\n"
+     + "Положення дрона (GPS-координати) не записується."
+   }
+  }
 
   Text {
    visible: blackBox.flights.length === 0
