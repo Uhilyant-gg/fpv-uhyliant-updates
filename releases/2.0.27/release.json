@@ -1,0 +1,21 @@
+{
+  "product": "FPV-Uhyliant",
+  "channel": "test",
+  "version": "2.0.27",
+  "build": 2027,
+  "mandatory": false,
+  "minimumUpdaterVersion": "1.5.0",
+  "package": {
+    "file": "FPV-Uhyliant-v2.0.27-test-UA-Windows.zip",
+    "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-updates/releases/download/v2.0.27/FPV-Uhyliant-v2.0.27-test-UA-Windows.zip",
+    "sha256": "b89ccf2ca71c48df696b2d30155dc2be31f8bf9bc919194a9283677b4df0dc26"
+  },
+  "releaseNotes": [
+    "Трансляція відео на будь-який сервер (RTSP, RTMP/YouTube, SRT): чисте відео, з OSD або все як на екрані; ефір не обривається при втраті сигналу з дрона. Starlink на польотному екрані, імовірна зона приземлення, перевірка UART."
+  ],
+  "signature": {
+    "algorithm": "Ed25519",
+    "keyId": "fpv-uhyliant-production-v1",
+    "value": "M15av0tYTMmrRhxrwjjnzzxhO7VoHseLeI7pstcjU1sbwLczdPCjoSae4b+4cd/0LPwUy+vCBzmCc1J02TRmDw=="
+  }
+}

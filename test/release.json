@@ -1,21 +1,21 @@
 {
   "product": "FPV-Uhyliant",
   "channel": "test",
-  "version": "2.0.26",
-  "build": 2026,
+  "version": "2.0.27",
+  "build": 2027,
   "mandatory": false,
   "minimumUpdaterVersion": "1.5.0",
   "package": {
-    "file": "FPV-Uhyliant-v2.0.26-test-UA-Windows.zip",
-    "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-updates/releases/download/v2.0.26/FPV-Uhyliant-v2.0.26-test-UA-Windows.zip",
-    "sha256": "a22e2f218d1ddb3dc4279d09cc70f55138588dfbcbee7097fd751e0db822bd5a"
+    "file": "FPV-Uhyliant-v2.0.27-test-UA-Windows.zip",
+    "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-updates/releases/download/v2.0.27/FPV-Uhyliant-v2.0.27-test-UA-Windows.zip",
+    "sha256": "b89ccf2ca71c48df696b2d30155dc2be31f8bf9bc919194a9283677b4df0dc26"
   },
   "releaseNotes": [
-    "Оновлення не зупиняється, якщо програма довго закривається. Акаунти пілотів з паролем і своїми серверами; кнопки «Акаунти» і «Сервери» на верхній панелі; ID камер; архів біля «Додати камеру»; усі типи зв’язку на картках."
+    "Трансляція відео на будь-який сервер (RTSP, RTMP/YouTube, SRT): чисте відео, з OSD або все як на екрані; ефір не обривається при втраті сигналу з дрона. Starlink на польотному екрані, імовірна зона приземлення, перевірка UART."
   ],
   "signature": {
     "algorithm": "Ed25519",
     "keyId": "fpv-uhyliant-production-v1",
-    "value": "uCjWrqMs5svXvVVFzFbaTOJHYZQcgGkLAtIAuM+HAzE7xQJBk1r2UlHVWuLlfLKVc56HaQ8Hqru7JMU1JmSDBg=="
+    "value": "M15av0tYTMmrRhxrwjjnzzxhO7VoHseLeI7pstcjU1sbwLczdPCjoSae4b+4cd/0LPwUy+vCBzmCc1J02TRmDw=="
   }
 }
