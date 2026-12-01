@@ -208,7 +208,7 @@ Item {
       currentIndex: root.layoutIndex(station.osdPosition)
       onActivated: function(index) { station.setOSDPosition(root.layoutOptions[index].value) }
      }
-     Text { text: "Елементи можна перетягнути на попередньому перегляді або прямо на екрані польоту кнопкою «OSD» на лівій панелі. Вони прилипають до сусідніх елементів і країв."; color: theme.textDim; wrapMode: Text.WordWrap; Layout.fillWidth: true; font.pixelSize: 12 }
+     Text { text: "Елементи можна перетягнути на попередньому перегляді або прямо на екрані польоту кнопкою з рукою на лівій панелі. Вони стають рівно по дрібній сітці."; color: theme.textDim; wrapMode: Text.WordWrap; Layout.fillWidth: true; font.pixelSize: 12 }
 
      Text { text: "Елементи"; color: theme.text; font.bold: true; font.pixelSize: 15 }
      GridLayout {

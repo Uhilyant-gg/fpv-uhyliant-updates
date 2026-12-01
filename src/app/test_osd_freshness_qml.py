@@ -86,15 +86,14 @@ target_y = round(other.y() + 3)
 QTest.mousePress(window, Qt.LeftButton, Qt.NoModifier, QPoint(round(tile.x() + 8), round(tile.y() + 8)))
 QTest.mouseMove(window, QPoint(target_x + 8, target_y + 8), 50)
 app.processEvents()
-assert abs(tile.x() + tile.width() + 6 - other.x()) < 0.6, (tile.x(), tile.width(), other.x())
-assert abs(tile.y() - other.y()) < 0.6, (tile.y(), other.y())
-assert overlay.property('guideX') >= 0, 'a guide line shows the magnet'
+# It moves along a fine grid (1/80 of the screen, at least 8 px): elements always line up.
+assert abs(tile.x() / 10 - round(tile.x() / 10)) < 0.01, tile.x()
+assert abs(tile.y() / 8 - round(tile.y() / 8)) < 0.01, tile.y()
 QTest.mouseRelease(window, Qt.LeftButton, Qt.NoModifier, QPoint(target_x + 8, target_y + 8))
 app.processEvents()
 assert saved and saved[0][0] == 'link', saved
 name, x, y = saved[0]
 assert 0 < x < 100 and 0 < y < 100, saved
-assert overlay.property('guideX') < 0, 'guides go away after the drop'
 # Dropped on top of another tile: it moves to a free spot instead of covering it.
 QTest.mousePress(window, Qt.LeftButton, Qt.NoModifier, QPoint(round(tile.x() + 8), round(tile.y() + 8)))
 QTest.mouseMove(window, QPoint(round(other.x() + 10), round(other.y() + 8)), 50)
@@ -193,10 +192,14 @@ QTest.mousePress(window, Qt.LeftButton, Qt.NoModifier, QPoint(400, 300))
 QTest.mouseMove(window, QPoint(520, 390), 50)
 app.processEvents()
 center_x = reticle.x() + reticle.width() / 2
-assert abs(center_x / (overlay.width() / 20) - round(center_x / (overlay.width() / 20))) < 0.01
+step_x = max(8, overlay.width() / 80)  # the fine grid
+assert abs(center_x / step_x - round(center_x / step_x)) < 0.01
 QTest.mouseRelease(window, Qt.LeftButton, Qt.NoModifier, QPoint(520, 390))
 app.processEvents()
-assert saved and saved[0][0] == 'reticle' and saved[0][1] % 5 == 0 and saved[0][2] % 5 == 0, saved
+step_y = max(8, overlay.height() / 80)
+px, py = saved[0][1] * overlay.width() / 100, saved[0][2] * overlay.height() / 100
+assert saved and saved[0][0] == 'reticle', saved
+assert abs(px / step_x - round(px / step_x)) < 0.05 and abs(py / step_y - round(py / step_y)) < 0.05, saved
 overlay.setProperty('telemetry', {'connected': True, 'freshness': {'roll': False}, 'roll': 12, 'pitch': -4})
 app.processEvents()
 unavailable = horizon.findChild(QObject, 'osd-horizon-unavailable')

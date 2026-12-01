@@ -105,11 +105,14 @@ Item {
  }
  function gridPixel(value, extent, minimum, maximum) {
   if (extent <= 0) return 0
-  var step = extent / 20
+  var step = root.gridStep(extent)
   var first = Math.min(extent, Math.ceil((minimum || 0) / step) * step)
   var last = Math.max(first, Math.floor((maximum === undefined ? extent : maximum) / step) * step)
   return Math.max(first, Math.min(last, Math.round(value / step) * step))
  }
+ // A fine grid (about 1/80 of the screen, at least 8 px): elements always line up.
+ function gridStep(extent) { return Math.max(8, extent / 80) }
+ function onGrid(value, extent) { var step = gridStep(extent); return Math.round(value / step) * step }
  function snapPercent(value, extent) {
   if (extent <= 0) return 0
   return Math.max(0, Math.min(100, Math.round(value * 10000 / extent) / 100))
@@ -139,34 +142,6 @@ Item {
    }
   }
   return ""
- }
- // Magnets: an edge within 10 px of a neighbour's edge (side by side with a small gap, or
- // aligned), of the safe area, of the centre or of a third snaps to it.
- function magnet(name, x, y, w, h) {
-  var reach = 10, gap = 6 * root.scaleFactor
-  var lx = root.safeMarginX, rx = root.width - root.safeMarginX, ty = root.safeMarginY, by = root.height - root.safeMarginY
-  var xs = [[lx, 0], [rx, 1], [root.width / 2, 0.5], [root.width / 3, 0.5], [root.width * 2 / 3, 0.5]]
-  var ys = [[ty, 0], [by, 1], [root.height / 2, 0.5], [root.height / 3, 0.5], [root.height * 2 / 3, 0.5]]
-  for (var i = 0; i < root.children.length; i++) {
-   var o = root.children[i]
-   var on = (o.objectName || "")
-   if (on.indexOf("osd-") !== 0 || on === "osd-" + name || !o.visible || o.width <= 0) continue
-   xs.push([o.x, 0], [o.x + o.width, 1], [o.x - gap, 1], [o.x + o.width + gap, 0])
-   ys.push([o.y, 0], [o.y + o.height, 1], [o.y - gap, 1], [o.y + o.height + gap, 0])
-  }
-  var best = reach + 1, nx = x, gx = -1
-  for (var a = 0; a < xs.length; a++) {
-   var target = xs[a][0], anchor = xs[a][1], cand = target - w * anchor, d = Math.abs(cand - x)
-   if (d < best) { best = d; nx = cand; gx = target }
-  }
-  var bestY = reach + 1, ny = y, gy = -1
-  for (var b = 0; b < ys.length; b++) {
-   var ty2 = ys[b][0], an = ys[b][1], c2 = ty2 - h * an, d2 = Math.abs(c2 - y)
-   if (d2 < bestY) { bestY = d2; ny = c2; gy = ty2 }
-  }
-  root.guideX = best <= reach ? gx : -1
-  root.guideY = bestY <= reach ? gy : -1
-  return [Math.max(lx, Math.min(rx - w, best <= reach ? nx : x)), Math.max(ty, Math.min(by - h, bestY <= reach ? ny : y))]
  }
  // A dropped element never covers another: it goes just below (or above) what it would cover.
  function freeSpot(name, x, y, w, h) {
@@ -346,9 +321,12 @@ Item {
    height: label.implicitHeight + 14
    x: moving ? movingX : Math.min(Math.max(0, root.width - width), root.width * root.tilePosition(modelData, 0, width) / 100)
    y: moving ? movingY : Math.min(Math.max(0, root.height - height), root.height * root.tilePosition(modelData, 1, height) / 100)
-   radius: 6
-   color: Qt.rgba(0, 0, 0, root.opacityValue)
-   border.color: root.hasLayoutIssue(modelData.name) ? "#ff7080" : (root.editing ? "#80c5ff" : "#8093a6")
+   // Only the text on the video, no frame or background; while arranging a faint outline shows
+   // what moves, and a layout problem is still marked in red.
+   radius: 4
+   color: root.editing ? "#1a80c5ff" : "transparent"
+   border.width: root.hasLayoutIssue(modelData.name) || root.editing ? 1 : 0
+   border.color: root.hasLayoutIssue(modelData.name) ? "#ff7080" : "#5580c5ff"
    Text {
     id: label
     anchors.centerIn: parent
@@ -373,14 +351,14 @@ Item {
     onPositionChanged: function(event) {
      if (!pressed) return
      var point = mapToItem(root, event.x, event.y)
-     var spot = root.magnet(tile.modelData.name, point.x - offsetX, point.y - offsetY, tile.width, tile.height)
-     tile.movingX = spot[0]
-     tile.movingY = spot[1]
+     var px = root.onGrid(point.x - offsetX, root.width), py = root.onGrid(point.y - offsetY, root.height)
+     tile.movingX = Math.max(root.safeMarginX, Math.min(root.width - root.safeMarginX - tile.width, px))
+     tile.movingY = Math.max(root.safeMarginY, Math.min(root.height - root.safeMarginY - tile.height, py))
     }
     onReleased: {
      var free = root.freeSpot(tile.modelData.name, tile.x, tile.y, tile.width, tile.height)
-     var x = root.width > tile.width ? root.snapPercent(free[0], root.width) : 0
-     var y = root.height > tile.height ? root.snapPercent(free[1], root.height) : 0
+     var x = root.width > tile.width ? root.snapPercent(root.onGrid(free[0], root.width), root.width) : 0
+     var y = root.height > tile.height ? root.snapPercent(root.onGrid(free[1], root.height), root.height) : 0
      root.positionChanged(tile.modelData.name, x, y)
      tile.moving = false
      root.guideX = -1; root.guideY = -1
@@ -636,6 +614,27 @@ Item {
      font.letterSpacing: Math.max(0, fcScreen.cell * 0.6 - fcScreen.charPx * 0.55)
     }
    }
+  }
+ }
+ // The fine grid, barely visible, only while arranging.
+ Canvas {
+  objectName: "osdGrid"
+  anchors.fill: parent
+  visible: root.editing
+  z: -1
+  onWidthChanged: requestPaint()
+  onHeightChanged: requestPaint()
+  onVisibleChanged: if (visible) requestPaint()
+  onPaint: {
+   var ctx = getContext("2d")
+   ctx.clearRect(0, 0, width, height)
+   ctx.strokeStyle = "rgba(255,255,255,0.07)"
+   ctx.lineWidth = 1
+   ctx.beginPath()
+   var sx = root.gridStep(width), sy = root.gridStep(height)
+   for (var x = sx; x < width; x += sx) { ctx.moveTo(Math.round(x) + 0.5, 0); ctx.lineTo(Math.round(x) + 0.5, height) }
+   for (var y = sy; y < height; y += sy) { ctx.moveTo(0, Math.round(y) + 0.5); ctx.lineTo(width, Math.round(y) + 0.5) }
+   ctx.stroke()
   }
  }
  Rectangle { objectName: "osdGuideX"; visible: root.editing && root.guideX >= 0; x: root.guideX; y: 0; width: 1; height: root.height; color: "#80c5ff"; z: 20 }

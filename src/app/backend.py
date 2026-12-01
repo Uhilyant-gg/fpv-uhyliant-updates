@@ -419,7 +419,7 @@ class Station(QObject):
 
     @Slot(str, float, float, result=bool)
     def setOSDElementPosition(self, name, x, y):
-        """Position in percent of the OSD area, kept to 0.01 % so magnet alignment survives."""
+        """Position in percent of the OSD area, kept to 0.01 % so grid alignment survives."""
         if name not in self.OSD_ELEMENT_NAMES or not math.isfinite(x) or not math.isfinite(y):
             return False
         if not 0 <= x <= 100 or not 0 <= y <= 100:

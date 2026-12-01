@@ -468,7 +468,7 @@ ApplicationWindow {
     RowLayout {
      id: moveRow
      anchors.centerIn: parent; spacing: 8
-     Text { text: "Перетягніть елементи OSD · вони прилипають один до одного"; color: theme.overlayText; font.bold: true }
+     Text { text: "Перетягніть елементи OSD · вони стають рівно по сітці"; color: theme.overlayText; font.bold: true }
      Button { objectName: "osdMoveUndo"; text: "↶"; enabled: w.osdUndo.length > 0; onClicked: w.undoOsdMove(); HoverHint { text: "Повернути попередній крок (Ctrl+Z)." } }
      Button { objectName: "osdMoveReset"; text: "Як було за замовчуванням"; onClicked: { w.osdUndo = w.osdUndo.concat([station.osdElements]); station.setOSDElements({}) } }
      Button { objectName: "osdMoveCancel"; text: "Скасувати"; onClicked: w.finishOsdMove(false); HoverHint { text: "Повернути розстановку, як була до початку (Esc)." } }
