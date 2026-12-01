@@ -26,6 +26,7 @@ runs:
           mingw-w64-x86_64-toolchain
           mingw-w64-x86_64-nasm
           mingw-w64-x86_64-srt
+          mingw-w64-x86_64-pkgconf
     - name: Fetch FFmpeg source
       shell: msys2 {0}
       run: |
@@ -42,7 +43,7 @@ runs:
           --ar=ar --ranlib=ranlib --windres=windres --strip=strip --nm=nm \
           --prefix="$GITHUB_WORKSPACE/ffmpeg-build" \
           --disable-everything --disable-doc --disable-debug --enable-small --disable-autodetect \
-          --pkg-config-flags=--static --extra-ldflags=-static \
+          --pkg-config=pkg-config --pkg-config-flags=--static --extra-ldflags=-static \
           --extra-libs="-lstdc++ -lws2_32 -lcrypt32 -lbcrypt" \
           --enable-protocol=file,pipe,tcp,udp,tls,rtmp,rtmps,libsrt \
           --enable-demuxer=rawvideo \
