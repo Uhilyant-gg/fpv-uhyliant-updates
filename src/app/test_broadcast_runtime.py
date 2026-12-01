@@ -414,3 +414,61 @@ def test_a_slow_uplink_restarts_the_broadcast_at_a_lower_bitrate():
     assert first.stopped and len(made) == 2
     assert made[1][0][1]['bitrate'] == 1_500_000
     assert runtime.bitrateText == '1,5 Мбіт/с'
+
+
+def test_an_address_that_cannot_be_parsed_is_explained_not_raised():
+    import broadcast_destination as bd
+
+    assert bd.problem('rtsp://[') == 'host'
+    assert bd.masked('rtsp://[') == 'rtsp://•••'
+    assert not bd.has_credentials('rtsp://[')
+    runtime, _, _, _ = make(settings={'video-broadcast/destination': 'rtsp://['}, url='')
+    assert not runtime.destinationSet, 'a broken old address is dropped, the station still starts'
+
+
+def test_a_refused_delete_is_reported_and_the_address_kept():
+    runtime, _, _, vault = make()
+
+    def refuse(key):
+        raise OSError('CredDeleteW failed')
+
+    vault.delete = refuse
+    assert not runtime.clearDestination()
+    assert runtime.status == TEXT['clear-failed']
+    assert runtime.destinationSet
+
+
+def test_a_cancelled_attempt_is_never_taken_for_a_newer_one():
+    import threading
+
+    gate = threading.Event()
+    slow, fresh = FakeTransport(), FakeTransport()
+    order = [slow, fresh]
+
+    def factory(*args):
+        transport = order.pop(0)
+        if transport is slow:
+            gate.wait(2)
+        return transport
+
+    app()
+    runtime = BroadcastRuntime(
+        settings=FakeSettings(), encoder_factory=factory, encoder_available=True, placeholder=None, clock=Clock()
+    )
+    runtime.saveDestination('rtmp://x.example/app/KEY')
+    runtime.setVideoAvailable(True)
+    runtime.start()  # the first attempt hangs while opening
+    runtime.stop()
+    runtime.start()
+    settle(runtime)
+    assert runtime._transport is fresh
+    gate.set()
+    import time
+
+    for _ in range(100):
+        if slow.stopped:
+            break
+        time.sleep(0.01)
+    assert slow.stopped, 'the cancelled attempt closes its own transport'
+    runtime._tick()
+    assert runtime._transport is fresh

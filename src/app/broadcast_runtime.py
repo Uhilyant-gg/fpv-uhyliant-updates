@@ -68,6 +68,7 @@ TEXT = {
     'saved': 'Адресу збережено в захищеному сховищі Windows.',
     'saved-session': 'Адресу прийнято лише до перезапуску станції: захищене сховище Windows недоступне.',
     'cleared': 'Адресу видалено.',
+    'clear-failed': 'Не вдалося видалити адресу зі сховища Windows. Спробуйте ще раз.',
     'locked': 'Адресу можна змінити, коли трансляцію зупинено.',
 }
 
@@ -171,6 +172,7 @@ class BroadcastRuntime(QObject):
         self._mode = ''  # 'clean' or 'composed' while a transport runs
         self._transport = None
         self._result = None
+        self._generation = 0  # each launch and halt starts a new one; stale attempts close themselves
         self._lock = threading.Lock()
         self._attempt = 0
         self._retry_at = None
@@ -259,7 +261,9 @@ class BroadcastRuntime(QObject):
         if self._wanted:
             self._set_status(TEXT['locked'], 'error')
             return False
-        self._destination.clear()
+        if not self._destination.clear():
+            self._set_status(TEXT['clear-failed'], 'error')
+            return False
         self._set_status(TEXT['cleared'], 'info')
         return True
 
@@ -465,32 +469,42 @@ class BroadcastRuntime(QObject):
         self._starting = True
         with self._lock:
             self._result = None
+            self._generation += 1
+            generation = self._generation
         self._set_status(TEXT['connecting'], 'info')
-        threading.Thread(target=self._open, args=(factory,), daemon=True).start()
+        threading.Thread(target=self._open, args=(factory, generation), daemon=True).start()
 
-    def _open(self, factory):
-        """Runs in a worker thread: only reports its result, the timer applies it."""
+    def _open(self, factory, generation=None):
+        """Runs in a worker thread: only reports its result, the timer applies it.
+
+        If the attempt was cancelled meanwhile (stop, a restart), its transport is closed here and
+        its result is dropped, so it can never be mistaken for a newer attempt."""
+        transport = None
         try:
             transport = factory()
             ok = bool(transport.start())
         except ValueError:
-            with self._lock:
-                self._result = ('error', 'destination-invalid', None)
-            return
+            result = ('error', 'destination-invalid', None)
         except Exception as exc:
-            with self._lock:
-                self._result = ('error', str(getattr(exc, 'code', '') or ''), None)
-            return
-        if ok:
-            result = ('open', '', transport)
+            result = ('error', str(getattr(exc, 'code', '') or ''), None)
         else:
-            try:
-                code = str((transport.snapshot() or {}).get('reasonCode') or '')
-            except Exception:
-                code = ''
-            result = ('error', code, None)
+            if ok:
+                result = ('open', '', transport)
+            else:
+                try:
+                    code = str((transport.snapshot() or {}).get('reasonCode') or '')
+                except Exception:
+                    code = ''
+                result = ('error', code, None)
         with self._lock:
-            self._result = result
+            current = generation is None or generation == self._generation
+            if current:
+                self._result = result
+        if not current and transport is not None:
+            try:
+                transport.stop()
+            except Exception:
+                pass
 
     @Slot(result=bool)
     def stop(self):
@@ -509,6 +523,7 @@ class BroadcastRuntime(QObject):
         transport, self._transport = self._transport, None
         with self._lock:
             pending, self._result = self._result, None
+            self._generation += 1  # an attempt still opening is now stale and closes itself
         if pending is not None and pending[2] is not None:
             try:
                 pending[2].stop()

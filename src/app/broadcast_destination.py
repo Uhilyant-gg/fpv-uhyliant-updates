@@ -34,6 +34,14 @@ PROBLEMS = {
 }
 
 
+def _split(url):
+    """urlsplit that never raises (it does for addresses like 'rtsp://[')."""
+    try:
+        return urllib.parse.urlsplit(str(url or '').strip())
+    except ValueError:
+        return None
+
+
 def scheme_of(url) -> str:
     text = str(url or '').strip()
     head, sep, _ = text.partition('://')
@@ -53,8 +61,8 @@ def problem(url) -> str:
     scheme = scheme_of(text)
     if not scheme:
         return 'scheme'
-    parts = urllib.parse.urlsplit(text)
-    if not parts.hostname:
+    parts = _split(text)
+    if parts is None or not parts.hostname:
         return 'host'
     try:
         port = parts.port
@@ -72,8 +80,8 @@ def problem_text(code: str) -> str:
 
 
 def has_credentials(url) -> bool:
-    parts = urllib.parse.urlsplit(str(url or '').strip())
-    return bool(parts.username or parts.password)
+    parts = _split(url)
+    return bool(parts is not None and (parts.username or parts.password))
 
 
 def masked(url) -> str:
@@ -82,7 +90,9 @@ def masked(url) -> str:
     scheme = scheme_of(text)
     if not scheme:
         return ''
-    parts = urllib.parse.urlsplit(text)
+    parts = _split(text)
+    if parts is None:
+        return f'{scheme}://{DOT}'
     host = parts.hostname or ''
     if ':' in host:
         host = f'[{host}]'
@@ -161,14 +171,19 @@ class DestinationStore:
         except Exception:
             return False
 
-    def clear(self):
-        self._memory = ''
-        self._remove(MASK_SETTING)
+    def clear(self) -> bool:
+        """Forget the address; False (and nothing forgotten) when the vault refused to delete it."""
         if self.persistent:
             try:
                 self._vault.delete(SECRET_KEY)
+                still = self._vault.get(SECRET_KEY)
             except Exception:
-                pass
+                return False
+            if still:
+                return False
+        self._memory = ''
+        self._remove(MASK_SETTING)
+        return True
 
     def masked(self) -> str:
         url = self.load()

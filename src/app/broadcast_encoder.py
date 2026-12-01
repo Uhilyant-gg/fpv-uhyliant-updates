@@ -38,8 +38,12 @@ STATE_CONNECTING = 'connecting'
 STATE_LIVE = 'live'
 STATE_STOPPED = 'stopped'
 STATE_ERROR = 'error'
-# ffmpeg needs a moment to reach the server; if it has not died by then, it is publishing.
+# Live only once ffmpeg has been up a moment AND keeps taking frames: while it is still reaching the
+# server it stops reading, so frames taken prove the stream is moving. A connection that does not
+# start moving in time is given up (and retried by the runtime).
 SETTLE_SECONDS = 3.0
+PROGRESS_SECONDS = 2.0  # frames worth of this many seconds must have gone into ffmpeg
+CONNECT_TIMEOUT_SECONDS = 20.0
 
 ERROR_HINTS = (
     ('protocol not found', 'destination-unsupported'),
@@ -353,13 +357,15 @@ class BroadcastEncoder:
             if self._drain is not None:
                 self._drain.join(timeout=0.5)
             self._fail()
-        if (
-            self._state == STATE_CONNECTING
-            and self._spawned_at is not None
-            and self._clock() - self._spawned_at >= SETTLE_SECONDS
-        ):
-            self._state = STATE_LIVE
-            self._started = self._spawned_at
+        if self._state == STATE_CONNECTING and self._spawned_at is not None:
+            waited = self._clock() - self._spawned_at
+            with self._lock:
+                taken = self._sent
+            if waited >= SETTLE_SECONDS and taken >= self._fps * PROGRESS_SECONDS:
+                self._state = STATE_LIVE
+                self._started = self._clock()
+            elif waited >= CONNECT_TIMEOUT_SECONDS:
+                self._state, self._reason = STATE_ERROR, 'destination-timeout'
         if self._state == STATE_ERROR and not self._reason:
             self._reason = reason_from_log(self._log)
         live_seconds = int(self._clock() - self._started) if self._started is not None else 0

@@ -171,9 +171,14 @@ def test_first_picture_spawns_ffmpeg_with_the_scaled_size_and_reports_live():
     assert instance.push_image(image(1920, 1080)) is True
     args = instance.seen['args']
     assert args[args.index('-s') + 1] == '1280x720'
-    # Live only once ffmpeg has stayed up long enough to reach the server.
+    # Live only once ffmpeg has been up a moment and keeps taking frames.
     assert instance.snapshot()['state'] == 'connecting'
     instance._spawned_at -= be.SETTLE_SECONDS
+    with instance._lock:
+        instance._sent = 0
+    assert instance.snapshot()['state'] == 'connecting', 'up, but no frames taken: still reaching the server'
+    with instance._lock:
+        instance._sent = 60
     snapshot = instance.snapshot()
     assert snapshot['state'] == 'live'
     assert snapshot['reasonCode'] == ''
@@ -281,3 +286,16 @@ def test_reason_mapping_reads_the_log():
     assert be.reason_from_log(['Error: stream is busy']) == 'destination-busy'
     assert be.reason_from_log(['protocol not found']) == 'destination-unsupported'
     assert be.reason_from_log(['something else']) == 'destination-failed'
+
+
+def test_a_connection_that_never_moves_is_given_up():
+    clock = [100.0]
+    instance = encoder(clock=lambda: clock[0])
+    instance.start()
+    instance.push_image(image())
+    instance._stop_requested = True  # keep the writer from counting frames in this test
+    with instance._lock:
+        instance._sent = 1
+    clock[0] += be.CONNECT_TIMEOUT_SECONDS
+    snapshot = instance.snapshot()
+    assert snapshot['state'] == 'error' and snapshot['reasonCode'] == 'destination-timeout'
