@@ -243,7 +243,7 @@ Rectangle {
        HoverHint { text: "Збільшити бітрейт цього потоку на крок" + (modelData.main ? " (клавіша +)." : ".") }
       }
      }
-     onClicked: { presetMenu.channel = modelData.channel; presetMenu.streamName = modelData.name; presetMenu.items = row.camera ? videoPresets.presetsFor(modelData.channel) : []; presetMenu.popup(row, 0, row.height) }
+     onClicked: { presetMenu.channel = row.camera ? modelData.channel : -1; presetMenu.streamName = modelData.name; presetMenu.popup(row, 0, row.height) }
      HoverHint { text: (modelData.main ? "Основний потік" : modelData.name) + (row.camera ? ": натисніть, щоб вибрати пресет." : ": цей потік не має налаштувань якості в камері.") }
     }
    }
@@ -254,20 +254,26 @@ Rectangle {
    property int channel: 0
    property string streamName: ""
    property var items: []
+   property bool auto: false
+   // Only the preset in use is marked (one ✓): the marks come from the station, not from clicks.
+   function refresh() {
+    if (channel < 0) { items = []; auto = false; return }
+    items = videoPresets.presetsFor(channel)
+    auto = videoPresets.autoFor(channel)
+   }
+   onAboutToShow: refresh()
+   Connections { target: videoPresets; function onChanged() { if (presetMenu.visible) presetMenu.refresh() } }
    MenuItem {
-    text: presetMenu.channel >= 0 ? "Авто" : "Немає налаштувань у камері"
+    objectName: "flightBarPresetAuto"
+    text: presetMenu.channel >= 0 ? (presetMenu.auto ? "✓  Авто" : "     Авто") : "Немає налаштувань у камері"
     enabled: presetMenu.channel >= 0
-    checkable: true
-    checked: presetMenu.channel >= 0 && videoPresets.autoFor(presetMenu.channel)
     onTriggered: videoPresets.chooseFor(presetMenu.channel, "1")
    }
    Instantiator {
     model: presetMenu.items
     delegate: MenuItem {
      required property var modelData
-     text: modelData.key + " · " + modelData.name
-     checkable: true
-     checked: modelData.active
+     text: (modelData.active ? "✓  " : "     ") + modelData.key + " · " + modelData.name
      onTriggered: videoPresets.chooseFor(presetMenu.channel, modelData.key)
     }
     onObjectAdded: function(index, object) { presetMenu.insertItem(index + 1, object) }

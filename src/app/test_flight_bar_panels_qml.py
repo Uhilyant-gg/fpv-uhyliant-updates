@@ -147,6 +147,14 @@ QMetaObject.invokeMethod(child(bar, 'flightBarBitrateDown1'), 'clicked')
 QMetaObject.invokeMethod(child(bar, 'flightBarBitrateUp1'), 'clicked')
 assert steps == [(0, -1), (0, 1)], steps
 assert not child(bar, 'flightBarBitrateDown2').property('visible'), 'a thermal camera has no bitrate in the camera'
+# The presets menu marks only the preset in use, from the station's state (not from clicks).
+menu = child(bar, 'flightBarPresetMenu')
+menu.setProperty('channel', 0)
+QMetaObject.invokeMethod(menu, 'refresh')
+items = menu.property('items')
+items = items.toVariant() if hasattr(items, 'toVariant') else items
+assert [i['key'] for i in items if i['active']] == ['6'] and not menu.property('auto'), items
+assert child(bar, 'flightBarPresetAuto').property('text') == '     Авто'
 assert child(bar, 'flightBarHardware').property('text') == '🔧', 'the hardware panel has its own button'
 assert child(bar, 'flightBarHardwareDot') is not None
 for gone in ('flightBarPreflight', 'flightBarOsd', 'flightBarVideo', 'flightBarStarlink', 'flightBarVehicle'):
