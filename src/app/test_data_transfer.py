@@ -39,8 +39,8 @@ class Clock:
 
 def make(tmp, account=None, drives=lambda: []):
     server, personal = tmp / 'server', tmp / 'personal'
-    server.mkdir(exist_ok=True)
-    personal.mkdir(exist_ok=True)
+    server.mkdir(parents=True, exist_ok=True)
+    personal.mkdir(parents=True, exist_ok=True)
     devices = Devices()
     devices.items = [{'id': 'camera'}, {'id': 'old', 'archived': 5}]
     backup = StationBackup(devices, server_dir=server, personal_dir=personal)
@@ -63,7 +63,7 @@ def make(tmp, account=None, drives=lambda: []):
 def test_saving_needs_no_password_and_checks_the_file(tmp_path):
     transfer, _, server, personal, _ = make(tmp_path)
     (server / 'video-presets.json').write_text(json.dumps({'camera': {'a': 1}}), encoding='utf-8')
-    (personal / 'extra-windows.json').write_text('[1, 2]', encoding='utf-8')
+    (personal / 'extra-windows.json').write_text('{"w": [1, 2]}', encoding='utf-8')
     assert transfer.summary == [
         'Камери: 1',
         'Пресети дрона: 1',
@@ -124,7 +124,7 @@ def test_a_copy_of_another_account_opens_with_its_password(tmp_path):
     path = next((other / 'docs' / 'FPV-Uhyliant').glob('*.fub'))
     transfer, *_ = make(tmp_path)
     transfer.chooseFile(str(path))
-    assert transfer.lockedEmail == 'o@x.com' and not transfer.plan
+    assert transfer.locked and transfer.lockedEmail == 'o@x.com' and not transfer.plan
     transfer.unlock('wrong-password')
     assert not transfer.plan and 'не підходить' in transfer.message
     transfer.unlock('orel-pass-1')
@@ -162,3 +162,77 @@ def test_the_copy_key_is_never_what_group_servers_see(tmp_path):
     backup = transfer._backup
     assert me.backup_key() != me.server_key()
     assert backup.inspectEncryptedImport(str(path), me.server_key()) == {}, 'a group server cannot open it'
+
+
+def test_an_older_copy_with_its_own_password_still_opens(tmp_path):
+    transfer, devices, *_ = make(tmp_path)
+    old = tmp_path / 'old.fub'
+    assert StationBackup(Devices()).exportEncrypted(str(old), 'old-copy-pass')
+    transfer.chooseFile(str(old))
+    assert transfer.locked and transfer.lockedEmail == ''
+    transfer.unlock('old-copy-pass')
+    assert transfer.plan['items'][0] == 'Камери: 1'
+
+
+def test_nothing_is_restored_without_a_copy_of_the_current_state(tmp_path):
+    me = Account()
+    transfer, devices, server, *_ = make(tmp_path, account=me)
+    transfer.save()
+    path = next((tmp_path / 'docs' / 'FPV-Uhyliant').glob('*.fub'))
+    transfer.chooseFile(str(path))
+    (server / 'automatic-backups').write_text('not a folder', encoding='utf-8')
+    transfer.restore()
+    assert not transfer.ok and devices.restored is None and transfer.plan, 'the plan stays for another try'
+    assert me.restarts == []
+
+
+def test_an_update_waits_for_its_copy_and_startup_survives_a_bad_folder(tmp_path):
+    transfer, _, server, *_ = make(tmp_path)
+    (server / 'automatic-backups').write_text('not a folder', encoding='utf-8')
+    transfer.dailyCheck()  # never raises
+    assert transfer.before_update() is False
+    nokey, *_ = make(tmp_path / 'n', account=Account(password=''))
+    assert nokey.before_update() is True, 'without the key the update is not held'
+
+
+def test_the_undo_copy_survives_many_copies(tmp_path):
+    transfer, _, server, _, clock = make(tmp_path)
+    assert transfer.make_automatic('restore')
+    for _ in range(9):
+        clock.now += 3600
+        transfer.make_automatic('update')
+    names = [p.name for p in (server / 'automatic-backups' / 'full').glob('*.fub')]
+    assert len(names) == 7 and any(n.endswith('-restore.fub') for n in names) and transfer.undoAvailable
+
+
+def test_a_settings_file_of_a_wrong_shape_refuses_the_copy_and_a_broken_one_stops_saving(tmp_path):
+    transfer, devices, server, personal, _ = make(tmp_path)
+    (personal / 'controller-actions.json').write_text('[]', encoding='utf-8')
+    transfer.save()
+    path = next((tmp_path / 'docs' / 'FPV-Uhyliant').glob('*.fub'))
+    transfer.chooseFile(str(path))
+    assert not transfer.plan, 'a copy a module could not read is refused as a whole'
+    (personal / 'controller-actions.json').write_text('{broken', encoding='utf-8')
+    transfer.save()
+    assert not transfer.ok, 'never a partial copy'
+
+
+def test_a_full_copy_removes_settings_it_does_not_have(tmp_path):
+    from station_backup import stage_files
+
+    server, personal = tmp_path / 's', tmp_path / 'p'
+    personal.mkdir()
+    (personal / 'controller-actions.json').write_text('{}', encoding='utf-8')
+    stage_files({'server': {}, 'personal': {'map-marks.json': []}}, server)
+    apply_pending(server, personal)
+    assert not (personal / 'controller-actions.json').exists() and (personal / 'map-marks.json').exists()
+
+
+def test_saving_while_a_plan_is_shown_clears_the_plan(tmp_path):
+    transfer, *_ = make(tmp_path)
+    transfer.save()
+    path = next((tmp_path / 'docs' / 'FPV-Uhyliant').glob('*.fub'))
+    transfer.chooseFile(str(path))
+    assert transfer.plan
+    transfer.save()
+    assert transfer.ok and not transfer.plan

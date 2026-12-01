@@ -10,6 +10,7 @@ last 7 are kept.
 
 from __future__ import annotations
 
+import json
 import os
 import string
 import sys
@@ -36,6 +37,7 @@ FILE_LABELS = {
     'controller-actions.json': 'Кнопки пульта',
     'map-marks.json': 'Мітки на карті',
 }
+NO_KEY_HINT = 'Перевірте місце на диску; якщо пише про ключ — введіть пароль акаунта ще раз (👤 → ⚙).'
 NO_KEY = 'Немає ключа акаунта. Відкрийте 👤 → ⚙ біля акаунта і введіть пароль ще раз.'
 
 
@@ -110,6 +112,7 @@ class DataTransfer(QObject):
         self._plan = {}
         self._path = ''
         self._locked_email = ''
+        self._locked = False
 
     # --- what QML sees -----------------------------------------------------------------------
     @Property(str, notify=changed)
@@ -127,6 +130,12 @@ class DataTransfer(QObject):
     @Property('QVariantMap', notify=changed)
     def plan(self):
         return dict(self._plan)
+
+    @Property(bool, notify=changed)
+    def locked(self):
+        """The copy needs a password: of another account, made before a password change, or an
+        older copy made with its own password."""
+        return self._locked
 
     @Property(str, notify=changed)
     def lockedEmail(self):
@@ -196,11 +205,17 @@ class DataTransfer(QObject):
         key = self._account.backup_key()
         if not key:
             return False
-        self._auto_dir.mkdir(parents=True, exist_ok=True)
         stamp = int(self._clock())
         path = self._auto_dir / ('auto-%d-%s%s' % (stamp, kind, SUFFIX))
-        made = self._backup.exportEncrypted(str(path), key, self._meta())
-        for _s, _k, old in self._copies()[KEEP:]:
+        try:
+            self._auto_dir.mkdir(parents=True, exist_ok=True)
+            made = self._backup.exportEncrypted(str(path), key, self._meta())
+        except OSError:
+            made = False
+        # The last KEEP stay; the copy «Повернути як було» needs is kept for its 7 days anyway.
+        undo = self._undo_copy()
+        extra = [c for c in self._copies() if c[2] != undo][KEEP - (1 if undo else 0) :]
+        for _s, _k, old in extra:
             try:
                 old.unlink()
             except OSError:
@@ -215,9 +230,14 @@ class DataTransfer(QObject):
             self.make_automatic('daily')
 
     def before_update(self):
+        """True when the update may go on: a fresh copy is there or was just made. Without the
+        account's key (not typed on this PC yet) no copy can be made and the update is not held."""
+        if not self._account.backup_key():
+            return True
         copies = self._copies()
-        if not copies or self._clock() - copies[0][0] > 600:
-            self.make_automatic('update')
+        if copies and self._clock() - copies[0][0] <= 600:
+            return True
+        return self.make_automatic('update')
 
     # --- saving ------------------------------------------------------------------------------
     def _target_folder(self):
@@ -231,6 +251,7 @@ class DataTransfer(QObject):
 
     @Slot()
     def save(self):
+        self.cancel()
         key = self._account.backup_key()
         if not key:
             self._say(False, NO_KEY)
@@ -280,7 +301,7 @@ class DataTransfer(QObject):
         if meta.get('station'):
             title += ' · станція «%s»' % meta['station']
         self._plan = {'title': title, 'items': items, 'source': source}
-        self._locked_email = ''
+        self._locked_email, self._locked = '', False
         self._message = ''
         self.changed.emit()
         return True
@@ -294,19 +315,24 @@ class DataTransfer(QObject):
         self._path = path
         if self._inspect(path, self._account.backup_key(), 'file'):
             return
-        email = read_meta(path).get('account', '')
-        if email and email != (self._account.email or '').strip().casefold():
-            self._locked_email = email
-            self._say(False, '')
+        try:
+            wrapper = json.loads(Path(path).read_text(encoding='utf-8'))
+        except (OSError, ValueError, UnicodeError):
+            wrapper = None
+        if not isinstance(wrapper, dict) or wrapper.get('schema') != 'fpv-uhyliant-station-backup':
+            self._say(False, 'Не вдалося відкрити файл. Це не копія FPV Uhyliant або вона пошкоджена.')
             return
-        self._say(False, 'Не вдалося відкрити файл. Це не копія FPV Uhyliant або вона пошкоджена.')
+        # Another account's copy, one made before a password change, or an older copy made with
+        # its own password: the password is asked.
+        self._locked, self._locked_email = True, read_meta(path).get('account', '')
+        self._say(False, '')
 
     @Slot(str)
     def unlock(self, password):
-        if not self._locked_email:
+        if not self._locked or not password:
             return
-        key = account_module.backup_key(password, self._locked_email)
-        if not self._inspect(self._path, key, 'file'):
+        keys = [account_module.backup_key(password, self._locked_email)] if self._locked_email else [password]
+        if not any(self._inspect(self._path, key, 'file') for key in keys):
             self._say(False, 'Пароль не підходить до цієї копії.')
 
     @Slot()
@@ -330,8 +356,12 @@ class DataTransfer(QObject):
         if self._account.inFlight:
             self._say(False, 'Під час польоту недоступно.')
             return
-        # What is here now is kept first, so it can be put back.
-        self.make_automatic('restore')
+        # What is here now is kept first, so it can be put back; without it nothing is restored.
+        if not self.make_automatic('restore'):
+            self._say(
+                False, 'Не вдалося зберегти теперішній стан перед відновленням. Нічого не змінено. ' + NO_KEY_HINT
+            )
+            return
         self._plan = {}
         if not self._backup.restoreInspected(True):
             self._say(False, self._backup.result.get('reason') or 'Не вдалося відновити.')
@@ -343,7 +373,7 @@ class DataTransfer(QObject):
     def cancel(self):
         if self._plan:
             self._backup.cancelRestore()
-        self._plan, self._locked_email, self._message = {}, '', ''
+        self._plan, self._locked_email, self._locked, self._message = {}, '', False, ''
         self.changed.emit()
 
 

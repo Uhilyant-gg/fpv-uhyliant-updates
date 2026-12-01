@@ -81,17 +81,39 @@ def read_meta(path):
     return dict(meta) if isinstance(meta, dict) else {}
 
 
+# The top-level shape each module reads; a copy whose file does not fit is refused as a whole.
+SHAPES = {'map-marks.json': list}
+
+
 def _read_files(folder, names):
+    """Present files only; one that exists but cannot be read stops the copy (never a partial copy)."""
     out = {}
     for name in names:
         path = Path(folder) / name
-        try:
-            if path.stat().st_size > MAX_FILE:
-                continue
-            out[name] = json.loads(path.read_text(encoding='utf-8'))
-        except (OSError, ValueError, UnicodeError):
+        if not path.exists():
             continue
+        if path.stat().st_size > MAX_FILE:
+            raise ValueError('settings file too large: ' + name)
+        out[name] = json.loads(path.read_text(encoding='utf-8'))
     return out
+
+
+def _valid_file(name, value):
+    if not isinstance(value, SHAPES.get(name, dict)):
+        return False
+    if name == 'controller-profiles.json':
+        import tempfile
+
+        from controller_profile_store import ControllerProfileStoreInvalid, JsonControllerProfileStore
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / name
+            path.write_text(json.dumps(value), encoding='utf-8')
+            try:
+                JsonControllerProfileStore(path).load()
+            except (ControllerProfileStoreInvalid, ValueError, TypeError, KeyError):
+                return False
+    return True
 
 
 def _valid_files(value):
@@ -106,6 +128,8 @@ def _valid_files(value):
             raise ValueError('invalid files')
         if any(len(_json(v)) > MAX_FILE for v in part.values()):
             raise ValueError('file too large')
+        if not all(_valid_file(name, v) for name, v in part.items()):
+            raise ValueError('settings file of a wrong shape')
         out[group] = dict(part)
     return out
 
@@ -122,6 +146,8 @@ def stage_files(files, server_dir):
         (temp / group).mkdir(parents=True, exist_ok=True)
         for name, value in files.get(group, {}).items():
             (temp / group / name).write_text(json.dumps(value, ensure_ascii=False, indent=1), encoding='utf-8')
+    # A full copy: a settings file it does not have is removed too.
+    (temp / 'complete').write_text('1', encoding='ascii')
     if root.exists():
         import shutil
 
@@ -134,6 +160,7 @@ def apply_pending(server_dir, personal_dir):
     root = Path(server_dir) / PENDING
     if not root.is_dir():
         return 0
+    complete = (root / 'complete').is_file()
     count = 0
     for group, folder, names in (
         ('server', Path(server_dir), SERVER_FILES),
@@ -145,6 +172,8 @@ def apply_pending(server_dir, personal_dir):
                 folder.mkdir(parents=True, exist_ok=True)
                 os.replace(source, folder / name)
                 count += 1
+            elif complete and (folder / name).is_file():
+                (folder / name).unlink()
     import shutil
 
     shutil.rmtree(root, ignore_errors=True)

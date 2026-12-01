@@ -258,8 +258,8 @@ def main():
     def update_guard():
         # An automatic copy of the station's data before an update.
         ok, why = s.canInstallUpdate()
-        if ok:
-            transfer.before_update()
+        if ok and not transfer.before_update():
+            return False, 'Не вдалося зробити копію даних станції перед оновленням. Перевірте місце на диску.'
         return ok, why
 
     u = Updater(x.install_root, update_guard, network=not x.first_run_acceptance_smoke)

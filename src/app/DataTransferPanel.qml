@@ -70,7 +70,7 @@ Item {
 
    // A copy of another account: its own password opens it.
    Rectangle {
-    visible: dataTransfer.lockedEmail !== ""
+    visible: dataTransfer.locked
     Layout.fillWidth: true
     implicitHeight: locked.implicitHeight + 28
     radius: 10; color: theme.surface2; border.color: theme.warn
@@ -78,10 +78,10 @@ Item {
      id: locked
      anchors.fill: parent; anchors.margins: 14
      spacing: 8
-     Text { text: "Це копія іншого акаунта (" + dataTransfer.lockedEmail + "). Введіть його пароль."; color: theme.text; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+     Text { text: dataTransfer.lockedEmail !== "" ? "Цю копію зроблено акаунтом " + dataTransfer.lockedEmail + " або до зміни пароля. Введіть пароль, з яким її збережено." : "Це старіша копія з окремим паролем. Введіть пароль цієї копії."; color: theme.text; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true }
      RowLayout {
       Layout.fillWidth: true
-      TextField { id: otherPassword; objectName: "transferPassword"; echoMode: TextInput.Password; placeholderText: "Пароль того акаунта"; Layout.fillWidth: true; Layout.preferredHeight: theme.target; inputMethodHints: Qt.ImhSensitiveData | Qt.ImhNoPredictiveText; onAccepted: openLocked.clicked() }
+      TextField { id: otherPassword; objectName: "transferPassword"; echoMode: TextInput.Password; placeholderText: "Пароль копії"; Layout.fillWidth: true; Layout.preferredHeight: theme.target; inputMethodHints: Qt.ImhSensitiveData | Qt.ImhNoPredictiveText; onAccepted: openLocked.clicked() }
       Button { id: openLocked; text: "Відкрити"; Layout.preferredHeight: theme.target; onClicked: { dataTransfer.unlock(otherPassword.text); otherPassword.text = "" } }
       Button { text: "Скасувати"; flat: true; onClicked: dataTransfer.cancel() }
      }
