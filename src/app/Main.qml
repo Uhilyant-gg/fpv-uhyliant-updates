@@ -442,8 +442,8 @@ ApplicationWindow {
     // Above whatever is on the big screen (the main video or a swapped-in window), under the windows;
     // above the windows while it is being arranged.
     z: w.osdMoving ? 40 : 2
-    anchors.fill:parent; anchors.margins:12
-    anchors.leftMargin: 12 + (streamsSidebar.visible ? streamsSidebar.width : 0)
+    // The whole video area (it already starts right of the side panel): elements go anywhere, to the edge.
+    anchors.fill:parent
     visible: w.osdMoving || (station.osdEnabled && station.osdSourceMode !== "video" && !primaryDetached) || (station.osdEnabled && landingZoneRuntime.enabled)
     editing: w.osdMoving
     source: station.osdSourceMode; fontColor: station.osdFontColor; outline: station.osdOutline || station.osdFontColor === "auto"
@@ -460,22 +460,31 @@ ApplicationWindow {
     mapShown: w.mainSource >= 0 && extraWindows.windows[w.mainSource] !== undefined && extraWindows.windows[w.mainSource].kind === "map"
     onPositionChanged: function(name, x, y) { w.osdUndo = w.osdUndo.concat([station.osdElements]); station.setOSDElementPosition(name, x, y) }
    }
-   // While arranging: what to do, and the way out.
+   // While arranging: the OSD preset, what to do, and the way out. Compact: it covers little of the screen.
    Rectangle {
     objectName: "osdMoveBar"
     visible: w.osdMoving
     z: 50
-    anchors.bottom: parent.bottom; anchors.bottomMargin: 14; anchors.horizontalCenter: parent.horizontalCenter
-    width: moveRow.implicitWidth + 24; height: 50; radius: 12
+    anchors.bottom: parent.bottom; anchors.bottomMargin: 10; anchors.horizontalCenter: parent.horizontalCenter
+    width: moveRow.implicitWidth + 16; height: 42; radius: 10
     color: theme.overlay; border.color: theme.overlayOk
     RowLayout {
      id: moveRow
-     anchors.centerIn: parent; spacing: 8
-     Text { text: "Перетягніть елементи OSD · вони стають рівно по сітці"; color: theme.overlayText; font.bold: true }
-     Button { objectName: "osdMoveUndo"; text: "↶"; enabled: w.osdUndo.length > 0; onClicked: w.undoOsdMove(); HoverHint { text: "Повернути попередній крок (Ctrl+Z)." } }
-     Button { objectName: "osdMoveReset"; text: "Як було за замовчуванням"; onClicked: { w.osdUndo = w.osdUndo.concat([station.osdElements]); station.setOSDElements({}) } }
-     Button { objectName: "osdMoveCancel"; text: "Скасувати"; onClicked: w.finishOsdMove(false); HoverHint { text: "Повернути розстановку, як була до початку (Esc)." } }
-     Button { objectName: "osdMoveDone"; text: "Готово"; font.bold: true; onClicked: w.finishOsdMove(true) }
+     anchors.centerIn: parent; spacing: 6
+     Text { text: "Перетягніть елементи"; color: theme.overlayText; font.bold: true; font.pixelSize: 13; Layout.leftMargin: 4 }
+     ComboBox {
+      objectName: "osdMovePreset"
+      Layout.preferredWidth: 170; Layout.preferredHeight: 32; font.pixelSize: 13
+      model: osdPresets.presets.map(function(p) { return p.name })
+      currentIndex: Math.max(0, osdPresets.presets.findIndex(function(p) { return p.active }))
+      // Another preset: arranging goes on from it; «Скасувати» returns to it as it was.
+      onActivated: function(index) { osdPresets.select(osdPresets.presets[index].id); w.osdMoveStart = station.osdElements; w.osdUndo = [] }
+      HoverHint { text: "Пресет OSD цього пристрою: розстановка зберігається в ньому." }
+     }
+     Button { objectName: "osdMoveUndo"; text: "↶"; implicitWidth: 34; implicitHeight: 32; enabled: w.osdUndo.length > 0; onClicked: w.undoOsdMove(); HoverHint { text: "Повернути попередній крок (Ctrl+Z)." } }
+     Button { objectName: "osdMoveReset"; text: "⟲"; implicitWidth: 34; implicitHeight: 32; onClicked: { w.osdUndo = w.osdUndo.concat([station.osdElements]); station.setOSDElements({}) } HoverHint { text: "Як було за замовчуванням." } }
+     Button { objectName: "osdMoveCancel"; text: "Скасувати"; implicitHeight: 32; font.pixelSize: 13; onClicked: w.finishOsdMove(false); HoverHint { text: "Повернути розстановку, як була до початку (Esc)." } }
+     Button { objectName: "osdMoveDone"; text: "Готово"; implicitHeight: 32; font.pixelSize: 13; font.bold: true; onClicked: w.finishOsdMove(true) }
     }
    }
    Button {
