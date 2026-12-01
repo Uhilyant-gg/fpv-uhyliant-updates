@@ -84,6 +84,7 @@ class Station(QObject):
     OSD_SOURCE_KEY = "osd/source"
     OSD_FONT_COLOR_KEY = "osd/font-color"
     OSD_OUTLINE_KEY = "osd/outline"
+    OSD_MARKS_KEY = "osd/marks"
     OSD_ELEMENT_NAMES = station_settings.ELEMENT_NAMES
     OSD_POSITIONS = station_settings.POSITIONS
     OSD_DEFAULT_ELEMENT_VISIBILITY = station_settings.DEFAULT_ELEMENT_VISIBILITY
@@ -117,6 +118,7 @@ class Station(QObject):
             "off",
         )
         self._position = self._read_osd_position()
+        self._marks = self._read_marks()
         self._elements = self._read_osd_elements()
         self._element_visibility = self._read_osd_element_visibility()
         self._osd_settings_error = ""
@@ -145,6 +147,7 @@ class Station(QObject):
                 "source": self._osd_source,
                 "fontColor": self._font_color,
                 "outline": self._outline,
+                "marks": {name: dict(values) for name, values in self._marks.items()},
             },
             "alerts": dict(self._alert_thresholds),
         }
@@ -163,6 +166,7 @@ class Station(QObject):
         self._elements = {name: list(pos) for name, pos in osd["elements"].items()}
         self._element_visibility = dict(osd["elementVisibility"])
         self._osd_source, self._font_color, self._outline = osd["source"], osd["fontColor"], osd["outline"]
+        self._marks = {name: dict(values) for name, values in osd["marks"].items()}
         self._alert_thresholds = dict(value["alerts"])
         self._settings.setValue(self.OSD_ENABLED_KEY, self._osd_enabled)
         self._settings.setValue(self.OSD_OPACITY_KEY, self._opacity)
@@ -207,7 +211,31 @@ class Station(QObject):
         value = str(self._settings.value(key, default))
         return value if value in allowed else default
 
+    def _read_marks(self):
+        try:
+            stored = json.loads(str(self._settings.value(self.OSD_MARKS_KEY, "{}")))
+            return validate_station_settings({"osd": {"marks": stored}})["osd"]["marks"]
+        except (TypeError, ValueError):
+            return station_settings.default_marks()
+
+    @Property("QVariantMap", notify=changed)
+    def osdMarks(self):
+        """The look of the reticle and the horizon line (both always in the centre)."""
+        return {name: dict(values) for name, values in self._marks.items()}
+
+    @Slot(str, str, "QVariant", result=bool)
+    def setOSDMark(self, element, key, value):
+        try:
+            value = station_settings.validate_mark(element, key, value)
+        except ValueError:
+            return False
+        if self._marks[element].get(key) != value:
+            self._marks[element][key] = value
+            self._look_changed()
+        return True
+
     def _write_look(self):
+        self._settings.setValue(self.OSD_MARKS_KEY, json.dumps(self._marks, sort_keys=True))
         self._settings.setValue(self.OSD_SOURCE_KEY, self._osd_source)
         self._settings.setValue(self.OSD_FONT_COLOR_KEY, self._font_color)
         self._settings.setValue(self.OSD_OUTLINE_KEY, self._outline)
@@ -422,6 +450,8 @@ class Station(QObject):
         """Position in percent of the OSD area, kept to 0.01 % so grid alignment survives."""
         if name not in self.OSD_ELEMENT_NAMES or not math.isfinite(x) or not math.isfinite(y):
             return False
+        if name in ("reticle", "horizon"):  # always in the centre of the picture (owner decision)
+            return False
         if not 0 <= x <= 100 or not 0 <= y <= 100:
             return False
         self._elements[name] = [round(x, 2), round(y, 2)]
@@ -472,6 +502,7 @@ class Station(QObject):
         self._osd_source = station_settings.DEFAULT_SOURCE
         self._font_color = station_settings.DEFAULT_FONT_COLOR
         self._outline = True
+        self._marks = station_settings.default_marks()
         self._write_look()
         self._settings.setValue(self.OSD_OPACITY_KEY, self._opacity)
         self._settings.setValue(self.OSD_SCALE_KEY, self._scale)

@@ -42,6 +42,7 @@ Rectangle {
  component Tile: Button {
   id: tile
   property string iconKind: "main"
+  property string label: ""  // a short word instead of the icon (owner: «OSD» as text, not an eye)
   property int number: 0
   property bool on: false
   property bool muted: false
@@ -62,7 +63,16 @@ Rectangle {
    border.width: tile.on ? 1.5 : 1
   }
   contentItem: Item {
+   Text {
+    visible: tile.label !== ""
+    anchors.centerIn: parent
+    text: tile.label
+    color: tile.on ? root.green : (tile.hovered ? root.fg : root.sub)
+    font.pixelSize: 14; font.bold: true
+    font.strikeout: tile.muted
+   }
    SidebarIcon {
+    visible: tile.label === ""
     anchors.centerIn: parent
     width: 26; height: 26
     kind: tile.iconKind
@@ -169,8 +179,9 @@ Rectangle {
   // OSD: shown or hidden (O); ⚙ — all the OSD settings.
   Tile {
    objectName: "sideOsd"
-   iconKind: station.osdEnabled ? "eye" : "eye-off"
+   label: "OSD"
    on: station.osdEnabled
+   muted: !station.osdEnabled
    hint: (station.osdEnabled ? "OSD показано. Клік — сховати (O)." : "OSD сховано. Клік — показати (O).") + " ⚙ — налаштування OSD."
    onClicked: station.setOSDEnabled(!station.osdEnabled)
    onSettingsRequested: root.openOsdSettings()

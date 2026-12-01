@@ -21,7 +21,7 @@ Item {
   {name:"starlinkQuality", label:"Starlink: якість", shortLabel:"Starlink якість"},
   {name:"homeDistance", label:"Відстань до точки повернення", shortLabel:"Відстань додому"},
   {name:"reticle", label:"Приціл"},
-  {name:"horizon", label:"Штучний горизонт", shortLabel:"Горизонт"}
+  {name:"horizon", label:"Лінія горизонту", shortLabel:"Горизонт"}
  ]
  property var layoutOptions: [
   {value:"corners", label:"По кутах (рекомендовано)"},
@@ -198,7 +198,7 @@ Item {
       currentIndex: root.layoutIndex(station.osdPosition)
       onActivated: function(index) { station.setOSDPosition(root.layoutOptions[index].value) }
      }
-     Text { text: "Елементи можна перетягнути на попередньому перегляді або прямо на екрані польоту кнопкою з рукою на лівій панелі. Вони стають рівно по дрібній сітці."; color: theme.textDim; wrapMode: Text.WordWrap; Layout.fillWidth: true; font.pixelSize: 12 }
+     Text { text: "Елементи перетягуються прямо на екрані польоту плиткою з рукою на лівій панелі. Вони стають рівно по дрібній сітці."; color: theme.textDim; wrapMode: Text.WordWrap; Layout.fillWidth: true; font.pixelSize: 12 }
 
      Text { text: "Елементи"; color: theme.text; font.bold: true; font.pixelSize: 15 }
      GridLayout {
@@ -218,6 +218,17 @@ Item {
         onToggled: station.setOSDElementEnabled(modelData.name, checked)
        }
       }
+     }
+     // --- the reticle and the horizon line: always in the centre, their look here -----------
+     Text { objectName: "osdMarksTitle"; text: "Горизонт і приціл"; color: theme.text; font.bold: true; font.pixelSize: 15; Layout.topMargin: 8 }
+     Text { text: "Завжди в центрі картинки. Показати чи сховати — галочками «Приціл» і «Горизонт» вище."; color: theme.textDim; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+     MarkEditor {
+      element: "reticle"; title: "Приціл"; kindKey: "shape"
+      kinds: [{value: "cross", label: "Хрестик"}, {value: "dot", label: "Крапка"}, {value: "circle", label: "Коло з крапкою"}, {value: "brackets", label: "Кутові дужки"}, {value: "fpm", label: "«Пташка»"}]
+     }
+     MarkEditor {
+      element: "horizon"; title: "Лінія горизонту"; kindKey: "type"
+      kinds: [{value: "wings", label: "Лінія з «крилами»"}, {value: "ladder", label: "Зі шкалою нахилу"}, {value: "skyground", label: "Небо й земля"}]
      }
      Button {
       text: "Стандартні налаштування"
@@ -304,5 +315,32 @@ Item {
      onClicked: { if (nameDialog.mode === "new") osdPresets.create(presetName.text); else osdPresets.rename(osdPresets.activeId, presetName.text); nameDialog.close() } }
    }
   }
+ }
+
+ // One of the two centre marks: its kind, colour, size, line and opacity (kept in the OSD preset).
+ component MarkEditor: GridLayout {
+  id: editor
+  property string element: ""
+  property string title: ""
+  property string kindKey: "shape"
+  property var kinds: []
+  readonly property var look: (station.osdMarks || {})[element] || ({})
+  readonly property var colors: [{value: "white", label: "Білий"}, {value: "green", label: "Зелений"}, {value: "yellow", label: "Жовтий"}, {value: "text", label: "Як текст OSD"}]
+  readonly property var sizes: [{value: "small", label: "Малий"}, {value: "medium", label: "Середній"}, {value: "large", label: "Великий"}]
+  readonly property var lines: [{value: "thin", label: "Тонка"}, {value: "normal", label: "Звичайна"}, {value: "thick", label: "Товста"}]
+  function indexOf(list, value) { for (var i = 0; i < list.length; i++) if (list[i].value === value) return i; return 0 }
+  Layout.fillWidth: true
+  columns: 2; columnSpacing: 10; rowSpacing: 4
+  Text { text: editor.title; color: theme.text; font.bold: true; Layout.columnSpan: 2; Layout.topMargin: 4 }
+  Text { text: "Вигляд"; color: theme.textDim }
+  ComboBox { objectName: "osdMark-" + editor.element + "-kind"; Layout.fillWidth: true; model: editor.kinds.map(function(k) { return k.label }); currentIndex: editor.indexOf(editor.kinds, editor.look[editor.kindKey]); onActivated: function(i) { station.setOSDMark(editor.element, editor.kindKey, editor.kinds[i].value) } }
+  Text { text: "Колір"; color: theme.textDim }
+  ComboBox { objectName: "osdMark-" + editor.element + "-color"; Layout.fillWidth: true; model: editor.colors.map(function(k) { return k.label }); currentIndex: editor.indexOf(editor.colors, editor.look.color); onActivated: function(i) { station.setOSDMark(editor.element, "color", editor.colors[i].value) } }
+  Text { text: "Розмір"; color: theme.textDim }
+  ComboBox { objectName: "osdMark-" + editor.element + "-size"; Layout.fillWidth: true; model: editor.sizes.map(function(k) { return k.label }); currentIndex: editor.indexOf(editor.sizes, editor.look.size); onActivated: function(i) { station.setOSDMark(editor.element, "size", editor.sizes[i].value) } }
+  Text { text: "Товщина"; color: theme.textDim }
+  ComboBox { objectName: "osdMark-" + editor.element + "-thickness"; Layout.fillWidth: true; model: editor.lines.map(function(k) { return k.label }); currentIndex: editor.indexOf(editor.lines, editor.look.thickness); onActivated: function(i) { station.setOSDMark(editor.element, "thickness", editor.lines[i].value) } }
+  Text { text: "Прозорість"; color: theme.textDim }
+  Slider { objectName: "osdMark-" + editor.element + "-opacity"; Layout.fillWidth: true; from: 0.1; to: 1.0; stepSize: 0.05; value: editor.look.opacity === undefined ? 0.9 : editor.look.opacity; onMoved: station.setOSDMark(editor.element, "opacity", value) }
  }
 }

@@ -75,8 +75,32 @@ Item {
  }
  function controllerColor(health) { return health === "ready" ? green : (health === "problem" ? red : (health === "attention" ? amber : grey)) }
 
+ property bool showOk: false
+ function problemCount() {
+  var n = 0
+  for (var i = 0; i < hwColumn.children.length; i++) {
+   var c = hwColumn.children[i]
+   if (c.relevant === true && c.ok === false) n++
+  }
+  return n
+ }
+ // How many lines are fine (folded under «Ще N справні»).
+ function okCount() {
+  var n = 0
+  for (var i = 0; i < hwColumn.children.length; i++) {
+   var c = hwColumn.children[i]
+   if (c.relevant === true && c.ok === true) n++
+  }
+  return n
+ }
+ // A diagnostic panel (owner decision): what does not work comes first, in words; what works folds away.
  component Row_: RowLayout {
   id: row
+  property int order: 0
+  property bool relevant: true
+  readonly property bool ok: Qt.colorEqual(dot, root.green) || Qt.colorEqual(dot, root.grey)
+  visible: relevant && (!ok || root.showOk)
+  Layout.row: (ok ? 200 : 10) + order
   property string title: ""
   property string value: ""
   property string detail: ""
@@ -103,22 +127,29 @@ Item {
   clip: true
   boundsBehavior: Flickable.StopAtBounds
   ScrollBar.vertical: ScrollBar { policy: hwScroll.contentHeight > hwScroll.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
- ColumnLayout {
+ GridLayout {
   id: hwColumn
   width: hwScroll.width - 12
-  spacing: 14
+  columns: 1
+  rowSpacing: 14
 
   RowLayout {
+   Layout.row: 0
    Layout.fillWidth: true
    Text { text: "ОБЛАДНАННЯ"; color: root.fg; font.pixelSize: 20; font.bold: true; Layout.fillWidth: true }
    Button { objectName: "closeHardware"; text: "Закрити"; onClicked: root.closeRequested() }
   }
   Text {
-   text: "Стан усього, що підключено до станції, оновлюється сам. Якщо щось червоне, станція вже пробує відновити зв’язок."
+   Layout.row: 1
+   objectName: "hardwareSummary"
+   text: hwColumn.children.length && root.okCount() >= 0 && root.problemCount() === 0
+     ? "Усе працює. Станція перевіряє обладнання сама, постійно."
+     : "Що не працює — зверху. Станція вже пробує відновити сама; кнопка є лише там, де потрібні ви."
    color: root.sub; wrapMode: Text.Wrap; Layout.fillWidth: true
   }
 
   Row_ {
+   order: 0
    objectName: "hardwareCamera"
    title: "Камера · " + (devicesModel.activeName || "не вибрана")
    value: root.facts.summary || (linkMonitor.lost ? "немає кадрів " + linkMonitor.lostSeconds + " с · відновлюю" : "на зв’язку")
@@ -126,6 +157,7 @@ Item {
    dot: root.video.streamId && !linkMonitor.lost && root.video.state === "playing" ? root.green : root.red
   }
   Row_ {
+   order: 1
    objectName: "hardwareVideo"
    title: "Відео"
    value: root.videoValue2()
@@ -133,6 +165,7 @@ Item {
    dot: root.video.streamId && !linkMonitor.lost && root.video.state === "playing" ? root.green : root.red
   }
   Row_ {
+   order: 2
    objectName: "hardwareLink"
    title: "Канал зв’язку · " + root.kindLabel(root.kind)
    // A camera pushing to a static IP is not pinged: the video arriving is its answer.
@@ -143,39 +176,45 @@ Item {
    LinkGraph { width: Math.min(parent.width, 480); height: 36; values: linkMonitor.history }
   }
   Row_ {
+   order: 3
    objectName: "hardwareStarlinkDish"
-   visible: root.kind === "starlink" || starlinkDish.available
+   relevant: root.kind === "starlink" || starlinkDish.available
    title: "Антена Starlink на дроні"
    value: starlinkDish.available ? starlinkDish.status.stateText + " · " + starlinkDish.status.latencyMs + " мс · небо закрите на " + String(starlinkDish.status.obstructedPct).replace(".", ",") + "%" : (starlinkDish.reason || "дані ще не отримано")
    detail: starlinkDish.available && (starlinkDish.status.alerts || []).length ? "Увага: " + starlinkDish.status.alerts.join(", ") : (starlinkDish.lastOutageCause ? "Останній обрив: " + starlinkDish.lastOutageCause : "")
    dot: !starlinkDish.available ? root.grey : ((starlinkDish.status.alerts || []).length || starlinkDish.status.currentlyObstructed ? root.amber : root.green)
   }
   Row_ {
+   order: 4
    objectName: "hardwareInternet"
-   visible: root.kind !== "" && root.kind !== "local"
+   relevant: root.kind !== "" && root.kind !== "local"
    title: "Інтернет на цьому ПК"
    value: linkDoctor.details.internet === true ? "є" : (linkDoctor.details.internet === false ? "немає · перевірте роутер або провайдера" : "перевіряю…")
    dot: linkDoctor.details.internet === true ? root.green : (linkDoctor.details.internet === false ? root.red : root.amber)
   }
   Row_ {
+   order: 5
    objectName: "hardwareCameraHealth"
    title: "Стан камери"
    value: cameraFeatures.healthText
    dot: (cameraFeatures.features.health || {}).videoService === false ? root.red : (((cameraFeatures.features.health || {}).tempC || 0) >= 90 ? root.amber : ((cameraFeatures.features.health || {}).videoService ? root.green : root.grey))
   }
   Row_ {
+   order: 6
    objectName: "hardwareUsbVideo"
    title: "USB-відео на камері"
    value: cameraFeatures.usbText
    dot: (cameraFeatures.features.usb || {}).enabled ? root.green : ((cameraFeatures.features.usb || {}).device ? root.amber : root.grey)
   }
   Row_ {
+   order: 7
    objectName: "hardwareAudio"
    title: "Звук з камери"
    value: cameraAudio.text
    dot: cameraAudio.playing ? root.green : (cameraFeatures.micEnabled ? root.amber : root.grey)
   }
   Row_ {
+   order: 8
    objectName: "hardwareFcLink"
    title: "Польотник через камеру"
    value: fcLink.text
@@ -235,34 +274,48 @@ Item {
    }
   }
   Row_ {
+   order: 9
    objectName: "hardwareFlightController"
    title: "Польотний контролер"
    value: root.fcValue()
    dot: root.telemetry.connected === true ? root.green : root.red
   }
   Row_ {
+   order: 10
    objectName: "hardwareController"
    title: "Пульт"
    value: controllerRuntime.summary || "немає даних"
    dot: root.controllerColor(controllerRuntime.health)
   }
   Row_ {
+   order: 11
    objectName: "hardwareZeroTier"
-   visible: root.kind === "cloud"
+   relevant: root.kind === "cloud"
    title: "ZeroTier на цьому ПК"
    value: connectionsRuntime.zerotierText || "немає даних"
    dot: connectionsRuntime.zerotierState === "ok" ? root.green : root.red
   }
   Row_ {
+   order: 12
    objectName: "hardwareRecording"
    title: "Запис відео на цьому ПК"
    value: (dvrRuntime.recording ? "йде запис " + dvrRuntime.elapsedText : "запис вимкнено") + (dvrRuntime.freeSpaceText ? " · " + dvrRuntime.freeSpaceText : "")
-   dot: dvrRuntime.recording ? root.red : root.grey
+   dot: dvrRuntime.lowSpace ? root.amber : (dvrRuntime.recording ? root.green : root.grey)
   }
 
-  Item { Layout.fillHeight: true }
+  Button {
+   objectName: "hardwareShowOk"
+   Layout.row: 199
+   flat: true
+   visible: root.okCount() > 0
+   text: root.showOk ? "Сховати справне ▾" : "Ще " + root.okCount() + " справні ▸"
+   onClicked: root.showOk = !root.showOk
+  }
+  Item { Layout.row: 300; Layout.fillHeight: true }
   RowLayout {
+   Layout.row: 301
    spacing: 8
+   PrimaryButton { objectName: "hardwareCheckNow"; big: false; text: "Перевірити зараз"; onClicked: { connectionsRuntime.refresh(); if (typeof starlinkDish !== "undefined" && starlinkDish) starlinkDish.poll() } }
    Button { objectName: "hardwareStarlink"; visible: root.kind === "starlink"; text: "Starlink"; onClicked: root.openStarlink() }
    Button { objectName: "hardwareNetworkDetails"; text: "Мережа ПК детально"; onClicked: root.openNetworkDetails() }
   }

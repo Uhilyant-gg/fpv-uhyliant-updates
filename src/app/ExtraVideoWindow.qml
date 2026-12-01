@@ -36,7 +36,9 @@ Item {
  readonly property real boxH: boxW * 9 / 16
  readonly property bool playing: player.playbackState === MediaPlayer.PlayingState
  // Where the main video goes when it changes places with this window.
- readonly property rect windowRect: Qt.rect(boxX, boxY, boxW, boxH)
+ // The window's place as it is on screen now, also while it is being dragged or resized: what is
+ // inside it (the map, the video, the main video swapped in) moves together with its frame.
+ readonly property rect windowRect: Qt.rect(frame.x, frame.y, frame.width, frame.height)
 
  MediaPlayer {
   id: player
@@ -49,6 +51,10 @@ Item {
   onMediaStatusChanged: if (mediaStatus === MediaPlayer.BufferedMedia) root.demoSync()
   onErrorOccurred: function(error, errorString) { extraWindows.playbackError(root.slot, errorString); retry.restart() }
  }
+ // Frames shown each second, for this stream's row on the flight bar.
+ property int frames: 0
+ Connections { target: out.videoSink; ignoreUnknownSignals: true; function onVideoFrameChanged() { root.frames++ } }
+ Timer { interval: 1000; repeat: true; running: root.win.open === true && !root.isMap; onTriggered: { extraWindows.reportFps(root.slot, root.frames); root.frames = 0 } }
  // A teaching stream keeps to the same moment of the flight as the others (three cameras, one drone).
  function demoSync() {
   if (!extraWindows.demo || extraWindows.demoClock <= 0 || player.duration <= 0) return
@@ -67,7 +73,7 @@ Item {
 
  Rectangle { // backdrop behind the small picture
   visible: !root.detached && !root.fullscreen && !root.shownAsMain
-  x: root.boxX; y: root.boxY; width: root.boxW; height: root.boxH
+  x: frame.x; y: frame.y; width: frame.width; height: frame.height
   radius: 8; color: "black"; z: root.baseZ
  }
  Rectangle { // full screen hides the main video completely, even before the first frame
@@ -82,10 +88,10 @@ Item {
   active: root.isMap && root.win.open === true
   parent: root.shownAsMain && !root.fullscreen ? root.parent : root
   readonly property bool big: root.fullscreen || root.shownAsMain
-  x: big ? 0 : root.boxX
-  y: big ? 0 : root.boxY
-  width: big ? root.width : root.boxW
-  height: big ? root.height : root.boxH
+  x: big ? 0 : frame.x
+  y: big ? 0 : frame.y
+  width: big ? root.width : frame.width
+  height: big ? root.height : frame.height
   z: root.fullscreen ? 60 : (root.shownAsMain ? 1 : root.baseZ + 1)
   sourceComponent: Component { FlightMap {} }
  }
@@ -96,10 +102,10 @@ Item {
   objectName: "extraVideoOutput" + root.slot
   readonly property bool big: root.fullscreen || root.shownAsMain
   visible: !root.detached
-  x: big ? 0 : root.boxX
-  y: big ? 0 : root.boxY
-  width: big ? root.width : root.boxW
-  height: big ? root.height : root.boxH
+  x: big ? 0 : frame.x
+  y: big ? 0 : frame.y
+  width: big ? root.width : frame.width
+  height: big ? root.height : frame.height
   z: root.fullscreen ? 60 : (root.shownAsMain ? 1 : root.baseZ + 1)
   // How the pilot wants this stream shown: fit or fill, turned over, mirrored.
   fillMode: (root.win.display || {}).fill ? VideoOutput.PreserveAspectCrop : VideoOutput.PreserveAspectFit
@@ -109,8 +115,8 @@ Item {
  }
  Text {
   visible: !root.isMap && !root.playing && !root.detached
-  x: root.fullscreen || root.shownAsMain ? (root.width - width) / 2 : root.boxX + (root.boxW - width) / 2
-  y: root.fullscreen || root.shownAsMain ? (root.height - height) / 2 : root.boxY + (root.boxH - height) / 2
+  x: root.fullscreen || root.shownAsMain ? (root.width - width) / 2 : frame.x + (frame.width - width) / 2
+  y: root.fullscreen || root.shownAsMain ? (root.height - height) / 2 : frame.y + (frame.height - height) / 2
   z: root.fullscreen ? 61 : root.baseZ + 2
   text: "немає сигналу · відновлюю"
   color: root.fg; font.bold: true
@@ -120,10 +126,10 @@ Item {
  LandingAreaMarker {
   objectName: "extraLandingMarker" + root.slot
   visible: !root.isMap && !root.detached && root.win.open === true
-  x: root.fullscreen || root.shownAsMain ? 0 : root.boxX
-  y: root.fullscreen || root.shownAsMain ? 0 : root.boxY
-  width: root.fullscreen || root.shownAsMain ? root.width : root.boxW
-  height: root.fullscreen || root.shownAsMain ? root.height : root.boxH
+  x: root.fullscreen || root.shownAsMain ? 0 : frame.x
+  y: root.fullscreen || root.shownAsMain ? 0 : frame.y
+  width: root.fullscreen || root.shownAsMain ? root.width : frame.width
+  height: root.fullscreen || root.shownAsMain ? root.height : frame.height
   z: root.fullscreen ? 61.6 : root.baseZ + 2.6
   active: !root.isMap && root.win.open === true && root.playing
   prediction: typeof landingZoneRuntime !== "undefined" && landingZoneRuntime ? landingZoneRuntime.prediction : ({})
@@ -135,10 +141,10 @@ Item {
  OsdOverlay {
   objectName: "extraOsd" + root.slot + "Overlay"
   visible: !root.isMap && !root.detached && (root.win.display || {}).osd === true && station.osdSourceMode !== "video"
-  x: (root.fullscreen || root.shownAsMain ? 0 : root.boxX) + 6
-  y: (root.fullscreen || root.shownAsMain ? 0 : root.boxY) + 6
-  width: (root.fullscreen || root.shownAsMain ? root.width : root.boxW) - 12
-  height: (root.fullscreen || root.shownAsMain ? root.height : root.boxH) - 12
+  x: (root.fullscreen || root.shownAsMain ? 0 : frame.x) + 6
+  y: (root.fullscreen || root.shownAsMain ? 0 : frame.y) + 6
+  width: (root.fullscreen || root.shownAsMain ? root.width : frame.width) - 12
+  height: (root.fullscreen || root.shownAsMain ? root.height : frame.height) - 12
   z: root.fullscreen ? 61.5 : root.baseZ + 2.5
   source: station.osdSourceMode; fontColor: station.osdFontColor; outline: station.osdOutline || station.osdFontColor === "auto"
   thresholds: station.alertThresholds
@@ -146,6 +152,7 @@ Item {
   fcColumns: typeof fcOsd !== "undefined" && fcOsd ? fcOsd.columns : 30
   fcRows: typeof fcOsd !== "undefined" && fcOsd ? fcOsd.rows : 16
   positions: station.osdElements; enabledElements: station.osdEnabledElements; corner: station.osdPosition
+  marks: station.osdMarks
   opacityValue: station.osdOpacity
   scaleFactor: station.osdScale * Math.max(0.6, Math.min(1, width / 900))
   telemetry: typeof telemetryRuntime !== "undefined" && telemetryRuntime ? telemetryRuntime.telemetry : ({})
@@ -169,8 +176,11 @@ Item {
   border.width: root.fullscreen ? 0 : 2
   border.color: root.isMap || root.playing || root.shownAsMain ? root.green : root.amber
 
-  HoverHandler { id: hover; onPointChanged: tools.restart(); onHoveredChanged: if (hovered) tools.restart() }
-  Timer { id: tools; interval: 2000 }
+  // The buttons show while the mouse moves over the window and hide 2 s after it leaves. Only the
+  // timer decides (Qt can keep "hovered" on after the mouse has gone): a mouse resting still on the
+  // window hides them after 6 s, a move brings them back.
+  HoverHandler { id: hover; onPointChanged: tools.restart(); onHoveredChanged: tools.restart() }
+  Timer { id: tools; interval: hover.hovered ? 6000 : 2000 }
 
   property point grab
   property real startX
@@ -229,7 +239,7 @@ Item {
   Rectangle { // resize handle in the corner
    objectName: "extraWindowResize" + root.slot
    // On a map nothing is hidden under it: always shown; on a video only under the mouse.
-   visible: !root.fullscreen && (root.isMap || hover.hovered || tools.running)
+   visible: !root.fullscreen && (root.isMap || tools.running)
    width: 18; height: 18; radius: 4
    anchors.left: parent.left; anchors.bottom: parent.bottom; anchors.margins: 2
    color: "#cc22364b"; border.color: "#7897b5"
@@ -275,7 +285,7 @@ Item {
   }
   Row { // small buttons: on a map always, on a video only while the mouse is over the window
    objectName: "extraWindowTools" + root.slot
-   visible: root.isMap || hover.hovered || tools.running
+   visible: root.isMap || tools.running
    anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 4
    spacing: 3
    component Tool: Button {
@@ -285,7 +295,7 @@ Item {
    Tool { objectName: "extraSwap" + root.slot; visible: !root.fullscreen; text: "⇄"; onClicked: root.swapRequested(root.slot); HoverHint { text: "Поміняти з основним відео (Tab)." } }
    Tool { objectName: "extraFullscreen" + root.slot; text: "⤢"; onClicked: extraWindows.setFullscreen(root.slot, !root.fullscreen); HoverHint { text: root.fullscreen ? "Повернути у вікно (Esc)." : "На весь екран." } }
    Tool { objectName: "extraDetach" + root.slot; visible: root.canDetach && !root.fullscreen && !root.isMap; text: "⧉"; onClicked: extraWindows.setDetached(root.slot, true); HoverHint { text: "На другий дисплей." } }
-   Tool { objectName: "extraOsd" + root.slot; visible: !root.isMap && station.osdSourceMode !== "video"; text: "OSD"; checkable: true; checked: (root.win.display || {}).osd === true
+   Tool { objectName: "extraOsd" + root.slot; width: 40; visible: !root.isMap && station.osdSourceMode !== "video"; text: "OSD"; checkable: true; checked: (root.win.display || {}).osd === true
     onClicked: extraWindows.setDisplay(root.win.streamId || "", "osd", !((root.win.display || {}).osd === true)); HoverHint { text: (root.win.display || {}).osd === true ? "Сховати OSD у цьому вікні." : "Показати OSD у цьому вікні." } }
    Tool { objectName: "extraClose" + root.slot; text: "✕"; onClicked: extraWindows.close(root.slot); HoverHint { text: "Закрити. Потік стане на паузу і не витрачатиме бітрейт." } }
   }

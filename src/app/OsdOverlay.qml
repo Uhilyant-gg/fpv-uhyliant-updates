@@ -10,6 +10,8 @@ Item {
  property var starlinkStatus: ({})
  property var starlinkSafety: ({})
  property var enabledElements: ({})
+ // The look of the reticle and the horizon (station.osdMarks).
+ property var marks: ({})
  property color foreground: "white"
  property color muted: "#d5e0eb"
  property color good: "#35e0a1"
@@ -325,12 +327,10 @@ Item {
    height: label.implicitHeight + 14
    x: moving ? movingX : Math.min(Math.max(0, root.width - width), root.width * root.tilePosition(modelData, 0, width) / 100)
    y: moving ? movingY : Math.min(Math.max(0, root.height - height), root.height * root.tilePosition(modelData, 1, height) / 100)
-   // Only the text on the video, no frame or background; while arranging a faint outline shows
-   // what moves, and a layout problem is still marked in red.
+   // Only the text on the video, never a frame (owner decision); while arranging, the element under
+   // the mouse gets a light highlight and a hand cursor. The station itself never lets one lie on another.
    radius: 4
-   color: root.editing ? "#1a80c5ff" : "transparent"
-   border.width: root.hasLayoutIssue(modelData.name) || root.editing ? 1 : 0
-   border.color: root.hasLayoutIssue(modelData.name) ? "#ff7080" : "#5580c5ff"
+   color: root.editing && (mouse.containsMouse || tile.moving) ? "#3380c5ff" : "transparent"
    Text {
     id: label
     anchors.centerIn: parent
@@ -349,6 +349,8 @@ Item {
     id: mouse
     anchors.fill: parent
     enabled: root.editing
+    hoverEnabled: true
+    cursorShape: pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
     property real offsetX: 0
     property real offsetY: 0
     onPressed: function(event) { offsetX = event.x; offsetY = event.y; tile.movingX = tile.x; tile.movingY = tile.y; tile.moving = true }
@@ -499,60 +501,85 @@ Item {
   heading: Number(root.telemetry.heading)
   scaleFactor: root.scaleFactor
  }
+
+ // The horizon line and the reticle: always in the centre of the picture (not movable), drawn as thin
+ // lines with a dark edge so they show on any video; their look comes from the OSD settings.
+ function markColor(name) {
+  return name === "green" ? "#4cff7a" : (name === "yellow" ? "#ffd23f" : (name === "text" ? root.foreground : "#f4f7fb"))
+ }
+ function markSize(name) { return name === "small" ? 0.75 : (name === "large" ? 1.35 : 1.0) }
+ function markLine(name) { return (name === "thin" ? 1 : (name === "thick" ? 3 : 2)) * Math.max(1, root.scaleFactor) }
+ readonly property var reticleLook: Object.assign({shape: "cross", color: "white", size: "medium", thickness: "normal", opacity: 0.9}, (marks || {}).reticle || {})
+ readonly property var horizonLook: Object.assign({type: "wings", color: "white", size: "medium", thickness: "normal", opacity: 0.8}, (marks || {}).horizon || {})
  Item {
   id: horizon
   objectName: "osd-horizon"
   visible: root.tilesShown && root.elementEnabled("horizon")
   z: 2
-  width: 176 * root.scaleFactor
-  height: 94 * root.scaleFactor
-  x: moving ? movingX - width / 2 : root.centeredLeft("horizon", width, 50)
-  y: moving ? movingY - height / 2 : root.centeredTop("horizon", height, 48)
-  property bool moving: false
-  property real movingX: 0
-  property real movingY: 0
-  Rectangle {
+  width: Math.min(root.width * 0.6, 300 * root.scaleFactor * root.markSize(root.horizonLook.size))
+  height: Math.min(root.height * 0.8, (root.horizonLook.type === "ladder" ? 260 : 120) * root.scaleFactor * root.markSize(root.horizonLook.size))
+  x: (root.width - width) / 2
+  y: (root.height - height) / 2
+  opacity: root.horizonLook.opacity
+  readonly property real pitch: Number(root.telemetry.pitch) || 0
+  readonly property real roll: Number(root.telemetry.roll) || 0
+  readonly property bool known: root.attitudeAvailable()
+  Canvas {
+   id: horizonCanvas
+   objectName: "osd-horizon-canvas"
    anchors.fill: parent
-   radius: height / 2
-   color: "#cc0b1522"
-   border.color: root.hasLayoutIssue("horizon") ? "#ff7080" : (root.editing ? "#80c5ff" : "#8093a6")
-   clip: true
-   Item {
-    visible: root.attitudeAvailable()
-    width: parent.width * 1.7
-    height: parent.height * 2
-    x: (parent.width - width) / 2
-    y: (parent.height - height) / 2 + Number(root.telemetry.pitch) * root.scaleFactor * 1.4
-    rotation: -Number(root.telemetry.roll)
-    Rectangle { anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top; height: parent.height / 2; color: "#4b8db8" }
-    Rectangle { anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom; height: parent.height / 2; color: "#697d48" }
-    Rectangle { anchors.left: parent.left; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; height: 2 * root.scaleFactor; color: "#f6f1d8" }
+   property var look: root.horizonLook
+   onLookChanged: requestPaint()
+   onWidthChanged: requestPaint()
+   onHeightChanged: requestPaint()
+   Connections { target: horizon; function onPitchChanged() { horizonCanvas.requestPaint() } function onRollChanged() { horizonCanvas.requestPaint() } function onKnownChanged() { horizonCanvas.requestPaint() } }
+   onPaint: {
+    var ctx = getContext("2d")
+    ctx.reset()
+    var w = width, h = height, color = root.markColor(look.color), lw = root.markLine(look.thickness)
+    var ppd = h / 60  // pixels per degree of pitch: ±30° fill the height
+    ctx.save()
+    ctx.beginPath(); ctx.rect(0, 0, w, h); ctx.clip()
+    ctx.translate(w / 2, h / 2)
+    if (horizon.known) { ctx.rotate(-horizon.roll * Math.PI / 180); ctx.translate(0, horizon.pitch * ppd) }
+    var half = w / 2
+    if (look.type === "skyground" && horizon.known) {
+     ctx.fillStyle = "rgba(75,141,184,0.45)"; ctx.fillRect(-w * 2, -h * 3, w * 4, h * 3)
+     ctx.fillStyle = "rgba(105,125,72,0.45)"; ctx.fillRect(-w * 2, 0, w * 4, h * 3)
+    }
+    function stroke(drawFn) {
+     ctx.lineCap = "round"
+     ctx.strokeStyle = "rgba(0,0,0,0.55)"; ctx.lineWidth = lw + 2; ctx.beginPath(); drawFn(); ctx.stroke()
+     ctx.strokeStyle = color; ctx.lineWidth = lw; ctx.beginPath(); drawFn(); ctx.stroke()
+    }
+    var gap = w * 0.12
+    stroke(function() {
+     ctx.moveTo(-half * 0.95, 0); ctx.lineTo(-gap, 0); ctx.moveTo(gap, 0); ctx.lineTo(half * 0.95, 0)
+     if (look.type === "wings") { ctx.moveTo(-half * 0.95, 0); ctx.lineTo(-half * 0.95, h * 0.06); ctx.moveTo(half * 0.95, 0); ctx.lineTo(half * 0.95, h * 0.06) }
+    })
+    if (look.type === "ladder" && horizon.known) {
+     ctx.font = "bold " + Math.round(10 * root.scaleFactor) + "px sans-serif"
+     for (var deg = -30; deg <= 30; deg += 10) {
+      if (deg === 0) continue
+      var y = -deg * ppd, len = half * 0.45
+      stroke(function() {
+       if (deg > 0) { ctx.moveTo(-len, y); ctx.lineTo(-gap, y); ctx.moveTo(gap, y); ctx.lineTo(len, y) }
+       else for (var x = gap; x < len; x += 8) { ctx.moveTo(-x, y); ctx.lineTo(-Math.min(len, x + 4), y); ctx.moveTo(x, y); ctx.lineTo(Math.min(len, x + 4), y) }
+      })
+      ctx.fillStyle = color; ctx.fillText(String(Math.abs(deg)), len + 4, y + 4)
+     }
+    }
+    ctx.restore()
    }
-   Text {
-    objectName: "osd-horizon-unavailable"
-    anchors.centerIn: parent
-    visible: !root.attitudeAvailable()
-    text: "Нахил: немає даних"
-    color: root.foreground
-    font.pixelSize: 11 * root.scaleFactor
-   }
-   Rectangle { anchors.left: parent.left; anchors.leftMargin: parent.width * 0.18; anchors.verticalCenter: parent.verticalCenter; width: parent.width * 0.16; height: 2; color: root.foreground }
-   Rectangle { anchors.right: parent.right; anchors.rightMargin: parent.width * 0.18; anchors.verticalCenter: parent.verticalCenter; width: parent.width * 0.16; height: 2; color: root.foreground }
   }
-  MouseArea {
-   anchors.fill: parent
-   enabled: root.editing
-   property real offsetX: 0
-   property real offsetY: 0
-   onPressed: function(event) { offsetX = horizon.width / 2 - event.x; offsetY = horizon.height / 2 - event.y; horizon.movingX = horizon.x + horizon.width / 2; horizon.movingY = horizon.y + horizon.height / 2; horizon.moving = true }
-   onPositionChanged: function(event) {
-    if (!pressed) return
-    var point = mapToItem(root, event.x, event.y)
-    horizon.movingX = root.gridPixel(point.x + offsetX, root.width, horizon.width / 2, root.width - horizon.width / 2)
-    horizon.movingY = root.gridPixel(point.y + offsetY, root.height, horizon.height / 2, root.height - horizon.height / 2)
-   }
-   onReleased: { root.positionChanged("horizon", root.snapPercent(horizon.x + horizon.width / 2, root.width), root.snapPercent(horizon.y + horizon.height / 2, root.height)); horizon.moving = false }
-   onCanceled: horizon.moving = false
+  Text {
+   objectName: "osd-horizon-unavailable"
+   anchors.horizontalCenter: parent.horizontalCenter; anchors.top: parent.verticalCenter; anchors.topMargin: 8
+   visible: !horizon.known
+   text: "Нахил: немає даних"
+   color: root.foreground
+   style: Text.Outline; styleColor: "#99000000"
+   font.pixelSize: 11 * root.scaleFactor
   }
  }
  Item {
@@ -560,40 +587,54 @@ Item {
   objectName: "osd-reticle"
   visible: root.tilesShown && root.elementEnabled("reticle")
   z: 4
-  width: 44 * root.scaleFactor
-  height: 44 * root.scaleFactor
-  x: moving ? movingX - width / 2 : root.centeredLeft("reticle", width, 50)
-  y: moving ? movingY - height / 2 : root.centeredTop("reticle", height, 50)
-  property bool moving: false
-  property real movingX: 0
-  property real movingY: 0
-  Rectangle { anchors.fill: parent; color: "transparent"; border.color: root.hasLayoutIssue("reticle") ? "#ff7080" : "transparent"; border.width: 2 }
-  Rectangle { anchors.horizontalCenter: parent.horizontalCenter; anchors.top: parent.top; width: 2; height: 13 * root.scaleFactor; color: "#cc08111b" }
-  Rectangle { anchors.horizontalCenter: parent.horizontalCenter; anchors.bottom: parent.bottom; width: 2; height: 13 * root.scaleFactor; color: "#cc08111b" }
-  Rectangle { anchors.verticalCenter: parent.verticalCenter; anchors.left: parent.left; width: 13 * root.scaleFactor; height: 2; color: "#cc08111b" }
-  Rectangle { anchors.verticalCenter: parent.verticalCenter; anchors.right: parent.right; width: 13 * root.scaleFactor; height: 2; color: "#cc08111b" }
-  Rectangle { anchors.horizontalCenter: parent.horizontalCenter; anchors.top: parent.top; width: 1; height: 12 * root.scaleFactor; color: "#72f4d5" }
-  Rectangle { anchors.horizontalCenter: parent.horizontalCenter; anchors.bottom: parent.bottom; width: 1; height: 12 * root.scaleFactor; color: "#72f4d5" }
-  Rectangle { anchors.verticalCenter: parent.verticalCenter; anchors.left: parent.left; width: 12 * root.scaleFactor; height: 1; color: "#72f4d5" }
-  Rectangle { anchors.verticalCenter: parent.verticalCenter; anchors.right: parent.right; width: 12 * root.scaleFactor; height: 1; color: "#72f4d5" }
-  Rectangle { anchors.centerIn: parent; width: 3 * root.scaleFactor; height: 3 * root.scaleFactor; radius: width / 2; color: "#72f4d5" }
-  MouseArea {
+  width: 44 * root.scaleFactor * root.markSize(root.reticleLook.size)
+  height: width
+  x: (root.width - width) / 2
+  y: (root.height - height) / 2
+  opacity: root.reticleLook.opacity
+  Canvas {
+   objectName: "osd-reticle-canvas"
    anchors.fill: parent
-   enabled: root.editing
-   property real offsetX: 0
-   property real offsetY: 0
-   onPressed: function(event) { offsetX = reticle.width / 2 - event.x; offsetY = reticle.height / 2 - event.y; reticle.movingX = reticle.x + reticle.width / 2; reticle.movingY = reticle.y + reticle.height / 2; reticle.moving = true }
-   onPositionChanged: function(event) {
-    if (!pressed) return
-    var point = mapToItem(root, event.x, event.y)
-    reticle.movingX = root.gridPixel(point.x + offsetX, root.width, reticle.width / 2, root.width - reticle.width / 2)
-    reticle.movingY = root.gridPixel(point.y + offsetY, root.height, reticle.height / 2, root.height - reticle.height / 2)
+   property var look: root.reticleLook
+   onLookChanged: requestPaint()
+   onWidthChanged: requestPaint()
+   onPaint: {
+    var ctx = getContext("2d")
+    ctx.reset()
+    var s = width, c = s / 2, lw = root.markLine(look.thickness), color = root.markColor(look.color)
+    function both(drawFn, fill) {
+     ctx.lineCap = "round"
+     ctx.strokeStyle = "rgba(0,0,0,0.55)"; ctx.lineWidth = lw + 2; ctx.beginPath(); drawFn(); ctx.stroke()
+     ctx.strokeStyle = color; ctx.lineWidth = lw; ctx.beginPath(); drawFn(); ctx.stroke()
+     if (fill) { ctx.fillStyle = color; ctx.beginPath(); drawFn(); ctx.fill() }
+    }
+    var dot = function() { ctx.arc(c, c, Math.max(1.5, lw * 1.2), 0, Math.PI * 2) }
+    if (look.shape === "cross") {
+     var g = s * 0.14
+     both(function() { ctx.moveTo(c, 2); ctx.lineTo(c, c - g); ctx.moveTo(c, c + g); ctx.lineTo(c, s - 2); ctx.moveTo(2, c); ctx.lineTo(c - g, c); ctx.moveTo(c + g, c); ctx.lineTo(s - 2, c) })
+     both(dot, true)
+    } else if (look.shape === "dot") {
+     both(function() { ctx.arc(c, c, Math.max(2, lw * 2), 0, Math.PI * 2) }, true)
+    } else if (look.shape === "circle") {
+     both(function() { ctx.arc(c, c, s * 0.36, 0, Math.PI * 2) })
+     both(dot, true)
+    } else if (look.shape === "brackets") {
+     var a = s * 0.28, e = 3
+     both(function() {
+      ctx.moveTo(e, e + a); ctx.lineTo(e, e); ctx.lineTo(e + a, e)
+      ctx.moveTo(s - e - a, e); ctx.lineTo(s - e, e); ctx.lineTo(s - e, e + a)
+      ctx.moveTo(s - e, s - e - a); ctx.lineTo(s - e, s - e); ctx.lineTo(s - e - a, s - e)
+      ctx.moveTo(e + a, s - e); ctx.lineTo(e, s - e); ctx.lineTo(e, s - e - a)
+     })
+    } else {
+     // The flight path marker: a small ring with wings and a fin.
+     var r = s * 0.16
+     both(function() { ctx.moveTo(c + r, c); ctx.arc(c, c, r, 0, Math.PI * 2) })
+     both(function() { ctx.moveTo(c - r, c); ctx.lineTo(c - r - s * 0.28, c); ctx.moveTo(c + r, c); ctx.lineTo(c + r + s * 0.28, c); ctx.moveTo(c, c - r); ctx.lineTo(c, c - r - s * 0.18) })
+    }
    }
-   onReleased: { root.positionChanged("reticle", root.snapPercent(reticle.x + reticle.width / 2, root.width), root.snapPercent(reticle.y + reticle.height / 2, root.height)); reticle.moving = false }
-   onCanceled: reticle.moving = false
   }
  }
-  // The flight controller's own OSD screen (MSP DisplayPort), as in goggles.
  Item {
   id: fcScreen
   objectName: "osdFcScreen"

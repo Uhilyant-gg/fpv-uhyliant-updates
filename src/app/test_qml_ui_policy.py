@@ -59,6 +59,8 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "TabbedHub.qml",
                 "TimelinePanel.qml",
                 "ZeroTierStatus.qml",
+                "PingGraph.qml",
+                "ConnectionPanel.qml",
                 "UpdatePanel.qml",
                 "VideoPresetsPanel.qml",
                 "WhatsNewPanel.qml",
@@ -152,8 +154,12 @@ if __name__ == "__main__":
 
 def test_a_small_map_window_shows_its_buttons_without_the_mouse():
     source = (Path(__file__).parent / "ExtraVideoWindow.qml").read_text(encoding="utf-8")
-    assert 'visible: root.isMap || hover.hovered || tools.running' in source
-    assert 'visible: !root.fullscreen && (root.isMap || hover.hovered || tools.running)' in source
+    assert 'visible: root.isMap || tools.running' in source
+    assert 'visible: !root.fullscreen && (root.isMap || tools.running)' in source
+    assert "hover.hovered ||" not in source, "only the timer decides: Qt can keep hovered on"
+    # What is inside a window moves with its frame, also while it is dragged.
+    assert "readonly property rect windowRect: Qt.rect(frame.x, frame.y, frame.width, frame.height)" in source
+    assert "x: big ? 0 : frame.x" in source
     assert 'visible: root.isMap && !root.shownAsMain && !root.fullscreen\n' in source
 
 

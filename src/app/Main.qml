@@ -74,12 +74,12 @@ ApplicationWindow {
  Timer{id:videoRecovery;interval:2000;repeat:false;onTriggered:recoverPrimary()} Timer{id:secondaryRecovery;interval:2000;repeat:false;onTriggered:recoverSecondary()}
  Window{id:primaryStreamWindow;visible:connected&&!serviceMode&&primaryDetached;x:w.x+40;y:w.y+40;width:Math.min(960,w.width);height:Math.min(540,w.height);title:"Основний відеопотік · "+devicesModel.activeName;color:"black";onClosing:primaryDetached=false;onVisibleChanged:if(visible)displayRuntime.trackWindow(primaryStreamWindow)
   VideoOutput{id:detachedPrimaryVideoOut;anchors.fill:parent;fillMode:VideoOutput.PreserveAspectFit}
-  OsdOverlay{anchors.fill:parent;anchors.margins:12;visible:station.osdEnabled;positions:station.osdElements;enabledElements:station.osdEnabledElements;corner:station.osdPosition;opacityValue:station.osdOpacity;scaleFactor:station.osdScale;telemetry:t;video:vd;landingZone:landingZoneRuntime;starlinkAvailable:starlinkDish.available;starlinkStatus:starlinkDish.status;starlinkSafety:starlinkDish.safety}
+  OsdOverlay{anchors.fill:parent;anchors.margins:12;visible:station.osdEnabled;positions:station.osdElements;enabledElements:station.osdEnabledElements;corner:station.osdPosition;marks:station.osdMarks;opacityValue:station.osdOpacity;scaleFactor:station.osdScale;telemetry:t;video:vd;landingZone:landingZoneRuntime;starlinkAvailable:starlinkDish.available;starlinkStatus:starlinkDish.status;starlinkSafety:starlinkDish.safety}
   LandingAreaMarker{anchors.fill:parent;active:landingZoneRuntime.enabled;prediction:landingZoneRuntime.prediction;heading:Number(t.heading);scaleFactor:1.2;objectName:"detachedPrimaryLandingMarker"}
  }
  Window{id:secondaryStreamWindow;visible:connected&&!serviceMode&&secondaryDetached;x:w.x+80;y:w.y+80;width:Math.min(960,w.width);height:Math.min(540,w.height);title:"Додатковий відеопотік · "+devicesModel.activeName;color:"black";onClosing:secondaryDetached=false;onVisibleChanged:if(visible)displayRuntime.trackWindow(secondaryStreamWindow)
   VideoOutput{id:detachedSecondaryVideoOut;anchors.fill:parent;fillMode:VideoOutput.PreserveAspectFit}
-  OsdOverlay{anchors.fill:parent;anchors.margins:12;visible:station.osdEnabled;positions:station.osdElements;enabledElements:station.osdEnabledElements;corner:station.osdPosition;opacityValue:station.osdOpacity;scaleFactor:station.osdScale;telemetry:t;video:sd;landingZone:landingZoneRuntime;starlinkAvailable:starlinkDish.available;starlinkStatus:starlinkDish.status;starlinkSafety:starlinkDish.safety}
+  OsdOverlay{anchors.fill:parent;anchors.margins:12;visible:station.osdEnabled;positions:station.osdElements;enabledElements:station.osdEnabledElements;corner:station.osdPosition;marks:station.osdMarks;opacityValue:station.osdOpacity;scaleFactor:station.osdScale;telemetry:t;video:sd;landingZone:landingZoneRuntime;starlinkAvailable:starlinkDish.available;starlinkStatus:starlinkDish.status;starlinkSafety:starlinkDish.safety}
   LandingAreaMarker{anchors.fill:parent;active:landingZoneRuntime.enabled;prediction:landingZoneRuntime.prediction;heading:Number(t.heading);scaleFactor:1.2;objectName:"detachedSecondaryLandingMarker"}
  }
  property bool flightBarHidden: false
@@ -134,8 +134,9 @@ ApplicationWindow {
     linkLostSeconds: w.setupMode ? setupSim.linkLostSeconds : linkMonitor.lostSeconds
     linkFps: w.setupMode ? setupSim.linkFps : linkMonitor.fps
     linkWarning: w.setupMode ? setupSim.linkWarning : linkDoctor.level === "warning"
-    onOpenVehicle: { videoPresets.editStream(0, ""); videoPresetsPopup.open() }
+    onOpenPresets: function(channel, name) { videoPresets.editStream(channel, channel === 0 ? "" : name); videoPresetsPopup.open() }
     onOpenHardware: hardwarePopup.open()
+    onOpenConnection: connectionPopup.open()
     onOpenStarlink: starlinkPopup.open()
     onOpenMenu: flightMenu.open()
     onHideRequested: w.flightBarHidden = true
@@ -479,7 +480,7 @@ ApplicationWindow {
     objectName: "flightOsdOverlay"
     // Above whatever is on the big screen (the main video or a swapped-in window), under the windows;
     // above the windows while it is being arranged.
-    z: w.osdMoving ? 40 : 2
+    z: w.osdMoving ? 70 : 2
     // The whole video area (it already starts right of the side panel): elements go anywhere, to the edge.
     anchors.fill:parent
     visible: w.osdMoving || (station.osdEnabled && station.osdSourceMode !== "video" && !primaryDetached) || (station.osdEnabled && landingZoneRuntime.enabled)
@@ -488,6 +489,7 @@ ApplicationWindow {
     thresholds: station.alertThresholds
     fcLines: fcOsd.lines; fcColumns: fcOsd.columns; fcRows: fcOsd.rows
     positions:station.osdElements; enabledElements:station.osdEnabledElements; corner:station.osdPosition
+    marks:station.osdMarks
     opacityValue:station.osdOpacity; scaleFactor:station.osdScale
     telemetry:t
     video:vd
@@ -503,8 +505,9 @@ ApplicationWindow {
    Rectangle {
     objectName: "osdMoveBar"
     visible: w.osdMoving
-    z: 50
-    anchors.bottom: parent.bottom; anchors.bottomMargin: 8; anchors.horizontalCenter: parent.horizontalCenter
+    z: 80
+    // At the top in the centre: the «Режим налаштування» tab stays at the bottom (owner decision).
+    anchors.top: parent.top; anchors.topMargin: 8; anchors.horizontalCenter: parent.horizontalCenter
     width: moveRow.implicitWidth + 12; height: 36; radius: 9
     color: theme.overlay; border.color: theme.overlayOk
     // Calm colours on the dark panel: dark buttons with a thin frame, «Готово» in the panel's green.
@@ -606,66 +609,41 @@ ApplicationWindow {
      elide: Text.ElideRight
     }
     Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.line }
-    // Only what matters in flight; service tools live on the home screen (Сервіс).
-    Button {
-     objectName: "flightMenuPreflight"
-     text: "Підготовка до польоту"; font.pixelSize: 15; Layout.fillWidth: true; Layout.preferredHeight: 46
-     onClicked: { flightMenu.close(); preflightPopup.open() }
-     background: Rectangle { radius: 8; color: parent.down ? theme.pressed : (parent.hovered ? theme.hover : theme.surface2); border.color: theme.line }
+    // Only what matters in flight (owner decision, variant А): the hardware and Starlink are on the
+    // flight bar; a short row each, an icon on the left and its key on the right; leaving at the bottom.
+    component MenuRow: Button {
+     id: menuRow
+     property string glyph: ""
+     property string shortcutText: ""
+     property bool danger: false
+     Layout.fillWidth: true
+     Layout.leftMargin: 6; Layout.rightMargin: 6
+     Layout.preferredHeight: danger ? 32 : 36
+     font.pixelSize: danger ? 13 : 14
+     contentItem: RowLayout {
+      spacing: 10
+      Text { text: menuRow.glyph; color: menuRow.danger ? theme.bad : theme.textDim; font.pixelSize: 15; Layout.preferredWidth: 22; horizontalAlignment: Text.AlignHCenter }
+      Text { text: menuRow.text; color: menuRow.danger ? theme.bad : (menuRow.enabled ? fg : theme.textFaint); font: menuRow.font; Layout.fillWidth: true; elide: Text.ElideRight }
+      Text { visible: menuRow.shortcutText !== ""; text: menuRow.shortcutText; color: theme.textFaint; font.pixelSize: 12; font.family: theme.mono }
+     }
+     background: Rectangle { radius: 7; color: menuRow.down ? (menuRow.danger ? theme.badTint : theme.pressed) : (menuRow.hovered ? (menuRow.danger ? theme.badTint : theme.hover) : "transparent") }
     }
-    Button {
-     objectName: "flightMenuVideoPresets"
-     text: "Пресети відео камери"; font.pixelSize: 15; Layout.fillWidth: true; Layout.preferredHeight: 46
-     onClicked: { flightMenu.close(); videoPresets.editStream(0, ""); videoPresetsPopup.open() }
-     background: Rectangle { radius: 8; color: parent.down ? theme.pressed : (parent.hovered ? theme.hover : theme.surface2); border.color: theme.line }
-    }
-    Button {
-     objectName: "flightMenuOsdSettings"
-     text: "Налаштування OSD"; font.pixelSize: 15; Layout.fillWidth: true; Layout.preferredHeight: 46
-     onClicked: { flightMenu.close(); openOsdSettings() }
-     background: Rectangle { radius: 8; color: parent.down ? theme.pressed : (parent.hovered ? theme.hover : theme.surface2); border.color: theme.line }
-    }
-    Button {
-     objectName: "flightMenuAudio"
-     text: "Звук з камери"; font.pixelSize: 15; Layout.fillWidth: true; Layout.preferredHeight: 46
-     onClicked: { flightMenu.close(); audioPopup.open() }
-     background: Rectangle { radius: 8; color: parent.down ? theme.pressed : (parent.hovered ? theme.hover : theme.surface2); border.color: theme.line }
-    }
-    Button {
-     objectName: "flightMenuHardware"
-     text: "Обладнання"; font.pixelSize: 15; Layout.fillWidth: true; Layout.preferredHeight: 46
-     onClicked: { flightMenu.close(); hardwarePopup.open() }
-     background: Rectangle { radius: 8; color: parent.down ? theme.pressed : (parent.hovered ? theme.hover : theme.surface2); border.color: theme.line }
-    }
-    Button {
-     objectName: "flightMenuStarlink"
-     visible: flightBar.linkKind === "starlink"
-     text: "Starlink"; font.pixelSize: 15; Layout.fillWidth: true; Layout.preferredHeight: 46
-     onClicked: { flightMenu.close(); starlinkPopup.open() }
-     background: Rectangle { radius: 8; color: parent.down ? theme.pressed : (parent.hovered ? theme.hover : theme.surface2); border.color: theme.line }
-    }
-    Button {
+    MenuRow { objectName: "flightMenuPreflight"; glyph: "✓"; text: "Підготовка до польоту"; onClicked: { flightMenu.close(); preflightPopup.open() } }
+    MenuRow { objectName: "flightMenuVideoPresets"; glyph: "▤"; text: "Пресети відео"; shortcutText: "1–0"; onClicked: { flightMenu.close(); videoPresets.editStream(0, ""); videoPresetsPopup.open() } }
+    MenuRow { objectName: "flightMenuOsdSettings"; glyph: "▦"; text: "Налаштування OSD"; shortcutText: "O"; onClicked: { flightMenu.close(); openOsdSettings() } }
+    MenuRow { objectName: "flightMenuAudio"; glyph: "♪"; text: "Звук з камери"; shortcutText: "M"; onClicked: { flightMenu.close(); audioPopup.open() } }
+    MenuRow {
      objectName: "flightMenuDetach"
      visible: primaryDetached || Qt.application.screens.length > 1
+     glyph: "⧉"
      text: primaryDetached ? "Повернути основне відео" : "Основне відео — на другий екран"
-     font.pixelSize: 15; Layout.fillWidth: true; Layout.preferredHeight: 46
      enabled: (primaryDetached || player.playbackState === MediaPlayer.PlayingState)
      onClicked: { primaryDetached = !primaryDetached; flightMenu.close() }
-     background: Rectangle { radius: 8; color: parent.down ? theme.pressed : (parent.hovered ? theme.hover : theme.surface2); border.color: theme.line }
     }
     Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; Layout.topMargin: 4; color: theme.line }
-    Button {
-     objectName: "flightMenuDisconnect"
-     text: "Відключити пристрій"; font.pixelSize: 15; Layout.fillWidth: true; Layout.preferredHeight: 46
-     onClicked: { flightMenu.close(); flightBar.leaveFlight() }
-     background: Rectangle { radius: 8; color: parent.hovered ? theme.badTint : theme.surface2; border.color: theme.bad }
-    }
-    Button {
-     objectName: "flightMenuQuit"
-     text: "Вийти з програми"; font.pixelSize: 15; Layout.fillWidth: true; Layout.preferredHeight: 46
-     onClicked: { flightMenu.close(); w.askQuit() }
-     background: Rectangle { radius: 8; color: parent.hovered ? theme.badTint : theme.surface2; border.color: theme.bad }
-    }
+    // Leaving the flight lives only here (no «Головна» on the bar): it asks again if the drone is armed.
+    MenuRow { objectName: "flightMenuDisconnect"; danger: true; glyph: "⏏"; text: w.setupMode ? "Вийти з налаштування екрана" : "Відключити пристрій"; onClicked: { flightMenu.close(); flightBar.leaveFlight() } }
+    MenuRow { objectName: "flightMenuQuit"; danger: true; glyph: "⏻"; text: "Вийти з програми"; onClicked: { flightMenu.close(); w.askQuit() } }
     Item { Layout.preferredHeight: 8 }
    }
   }
@@ -840,6 +818,8 @@ ApplicationWindow {
  }
  Popup{id:hardwarePopup;objectName:"hardwarePopup";modal:false;x:w.width-width-12;y:(flightBar.visible?flightBar.height:0)+8;width:Math.min(640,w.width-40);height:Math.min(900,w.height-(flightBar.visible?flightBar.height:0)-20);background:Rectangle{color:theme.surface;border.color:theme.lineStrong;radius:14}onAboutToShow:hardwareContent.active=true;contentItem:Loader{id:hardwareContent;objectName:"hardwareContent";anchors.fill:parent;active:false;sourceComponent:Component{HardwarePanel{anchors.fill:parent;anchors.margins:16;video:vd;telemetry:t;onCloseRequested:hardwarePopup.close();onOpenStarlink:{hardwarePopup.close();starlinkPopup.open()}onOpenNetworkDetails:{hardwarePopup.close();diagnostics.open()}}}}}
  // Opened from the flight bar: a side sheet on the right, never a modal over the centre of the video.
+ // «Зв’язок»: the last minute of the link as charts (opened from the link block on the flight bar).
+ Popup{id:connectionPopup;objectName:"connectionPopup";modal:false;x:w.width-width-12;y:(flightBar.visible?flightBar.height:0)+8;width:Math.min(640,w.width-40);height:Math.min(900,w.height-(flightBar.visible?flightBar.height:0)-20);background:Rectangle{color:theme.surface;border.color:theme.lineStrong;radius:14}onAboutToShow:connectionContent.active=true;onClosed:connectionContent.active=false;contentItem:Loader{id:connectionContent;anchors.fill:parent;active:false;sourceComponent:Component{ConnectionPanel{anchors.fill:parent;anchors.margins:16;history:flightBar.history;outages:flightBar.outages;linkLabel:flightBar.linkKindLabel;starlink:flightBar.linkKind==="starlink";lastCause:typeof starlinkDish!=="undefined"&&starlinkDish?starlinkDish.lastOutageCause:"";onCloseRequested:connectionPopup.close()}}}}
  Popup{id:starlinkPopup;objectName:"starlinkPopup";modal:false;x:w.width-width-12;y:(flightBar.visible?flightBar.height:0)+8;width:Math.min(600,w.width-40);height:Math.min(900,w.height-(flightBar.visible?flightBar.height:0)-20);background:Rectangle{color:theme.surface;border.color:theme.lineStrong;radius:14}onAboutToShow:starlinkContent.active=true;contentItem:Loader{id:starlinkContent;objectName:"starlinkContent";anchors.fill:parent;active:false;sourceComponent:Component{StarlinkPanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:starlinkPopup.close()}}}}
  Popup{id:diagnostics;objectName:"diagnostics";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(860,w.width-40);height:Math.min(640,w.height-48);background:Rectangle{color:theme.surface;border.color:theme.lineStrong;radius:14}onAboutToShow:diagnosticsContent.active=true;contentItem:Loader{id:diagnosticsContent;objectName:"diagnosticsContent";anchors.fill:parent;active:false;sourceComponent:Component{DiagnosticsPanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:diagnostics.close()}}}}
  Popup{id:firmwarePopup;objectName:"firmwarePopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(900,w.width-40);height:Math.min(700,w.height-48);onAboutToShow:firmwarePanelLoader.active=true;onOpened:if(firmwarePanelLoader.item)firmwarePanelLoader.item.activeDevice();background:Rectangle{color:theme.surface;border.color:theme.warn;radius:14}contentItem:Loader{id:firmwarePanelLoader;objectName:"firmwarePanelLoader";anchors.fill:parent;active:false;sourceComponent:Component{FirmwareCenter{anchors.fill:parent;anchors.margins:18;onCloseRequested:firmwarePopup.close()}}}}

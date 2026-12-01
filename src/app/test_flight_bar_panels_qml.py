@@ -46,7 +46,17 @@ Broadcast = make('Broadcast', {'streaming': bool, 'active': bool, 'canStart': bo
 broadcast_toggles = []
 Dish = make('Dish', {'available': bool, 'status': 'QVariantMap', 'reason': str, 'lastOutageCause': str, 'safety': 'QVariantMap'}, {'poll': ((), None, lambda self: polled.append(1))})
 polled = []
-VP = make('VP', {'busy': bool}, {'stepBitrateMain': ((int,), bool, lambda self, d: steps.append(d) or True)})
+VP = make('VP', {'busy': bool, 'label': str},
+          {'stepBitrateMain': ((int,), bool, lambda self, d: steps.append(d) or True),
+           'stepBitrateFor': ((int, int), bool, lambda self, c, d: steps.append((c, d)) or True),
+           'autoFor': ((int,), bool, lambda self, c: False),
+           'shortLabelFor': ((int,), str, lambda self, c: 'Середній' if c == 0 else ''),
+           'presetsFor': ((int,), 'QVariantList', lambda self, c: [{'key': '6', 'name': 'Середній', 'active': True}]),
+           'chooseFor': ((int, str), bool, lambda self, c, k: chosen.append((c, k)) or True)})
+chosen = []
+Windows = make('Windows', {'windows': 'QVariantList', 'sources': 'QVariantList'})
+Group = make('Group', {'serverPingMs': int}, {'measurePing': ((), None, lambda self: pings.append(1))})
+pings = []
 steps = []
 Doctor = make('Doctor', {'details': 'QVariantMap', 'text': str, 'level': str})
 mic = []
@@ -81,7 +91,11 @@ props = dict(
                                destinationSet=False, destinationMasked='', contentLabel='чисте відео камери', bitrateText='2,5 Мбіт/с'),
     controllerRuntime=Ctl(health='ready', summary='Пульт готовий'),
     station=Station(osdEnabled=True),
-    videoPresets=VP(busy=False),
+    videoPresets=VP(busy=False, label='6'),
+    extraWindows=Windows(windows=[{'open': True, 'kind': 'video', 'streamId': 'thermal', 'number': 2, 'name': 'Тепловізор', 'fps': 25},
+                                  {'open': False, 'kind': 'video', 'streamId': '', 'number': 0, 'name': ''}],
+                         sources=[{'id': 'thermal', 'channel': -1}]),
+    groupServer=Group(serverPingMs=41),
     starlinkDish=Dish(available=True, status={'stateText': 'на зв’язку', 'latencyMs': 42, 'dropPct': 0.5, 'obstructedPct': 3.1, 'currentlyObstructed': False, 'downMbps': 85.3, 'upMbps': 12.4, 'alerts': ['антена перегріта, швидкість знижена']}, reason='', lastOutageCause='перешкода в небі (дерева, будівлі, корпус дрона)', safety={'blocked': False, 'text': '', 'progress': 0}),
     cameraFeatures=Features(features={'usb': {'device': 'P2 Pro', 'enabled': True}, 'health': {'videoService': True, 'tempC': 61}}, healthText='відеосервіс працює · чип 61 °C · навантаження 0,4', usbText='P2 Pro: камера кодує, потік на бічній панелі',
                             audioText='мікрофон увімкнено · 8 кГц', audioSupported=True, micEnabled=True, micRate=8000, micVolume=60, message=''),
@@ -103,6 +117,16 @@ def load(name, **init):
 
 def child(item, name):
     found = item.findChild(QObject, name)
+    if found is None:
+        # Rows made by a Repeater are in the item tree only: the flight bar's stream rows.
+        from PySide6.QtQuick import QQuickItem
+        col = item.findChild(QQuickItem, 'flightBarStreams')
+        rows = col.childItems() if col is not None else []
+        keep.append(rows)  # PySide would let go of the rows' wrappers otherwise
+        for row in rows:
+            found = row if row.objectName() == name else row.findChild(QObject, name)
+            if found is not None:
+                break
     assert found is not None, name
     return found
 
@@ -112,14 +136,20 @@ bar = load('FlightBar.qml', linkKind='starlink', linkKindLabel='Starlink IPv6', 
 bar.setProperty('width', 1366)
 app.processEvents()
 link = child(bar, 'flightBarLink')
-assert link.property('caption') == 'Зв’язок · Starlink IPv6' and link.property('value') == '58 мс · 30 к/с'
-assert child(bar, 'flightBarFc').property('value') == 'АКБ 16,4 В'
-assert bar.findChild(QObject, 'flightBarWindows') is None, 'the streams live in the side panel'
-
-child(bar, 'flightBarBitrateDown').clicked.emit()
-child(bar, 'flightBarBitrateUp').clicked.emit()
-assert steps == [-1, 1], steps
-for gone in ('flightBarPreflight', 'flightBarOsd', 'flightBarVideo', 'flightBarStarlink', 'flightBarHardware'):
+assert link.property('caption') == 'Зв’язок · Starlink IPv6' and link.property('value') == 'дрон 58 мс · сервер 41 мс', link.property('value')
+assert pings, 'the group server delay is measured'
+assert bar.findChild(QObject, 'flightBarFc') is None, 'the battery lives in the OSD'
+# One row per stream: the main one and the thermal window.
+rows = bar.property('streamRows').toVariant()
+assert [r['number'] for r in rows] == [1, 2] and rows[1]['fps'] == 25 and rows[1]['channel'] == -1, rows
+from PySide6.QtCore import QMetaObject
+QMetaObject.invokeMethod(child(bar, 'flightBarBitrateDown1'), 'clicked')
+QMetaObject.invokeMethod(child(bar, 'flightBarBitrateUp1'), 'clicked')
+assert steps == [(0, -1), (0, 1)], steps
+assert not child(bar, 'flightBarBitrateDown2').property('visible'), 'a thermal camera has no bitrate in the camera'
+assert child(bar, 'flightBarHardware').property('text') == '🔧', 'the hardware panel has its own button'
+assert child(bar, 'flightBarHardwareDot') is not None
+for gone in ('flightBarPreflight', 'flightBarOsd', 'flightBarVideo', 'flightBarStarlink', 'flightBarVehicle'):
     assert bar.findChild(QObject, gone) is None, gone + ' moved to the menu'
 assert not child(bar, 'flightBarLowSpace').property('visible'), 'free space only when it runs low'
 props['dvrRuntime']._v['lowSpace'] = True
@@ -150,17 +180,28 @@ assert child(bar, 'broadcastNotice').property('visible')
 assert child(bar, 'broadcastNotice').property('text') == 'Не вдалося почати трансляцію'
 opened = []
 bar.openHardware.connect(lambda: opened.append('hardware'))
+bar.openConnection.connect(lambda: opened.append('connection'))
 link.clicked.emit()
-child(bar, 'flightBarFc').clicked.emit()
-assert opened == ['hardware', 'hardware'], opened
+child(bar, 'flightBarHardware').clicked.emit()
+assert opened == ['connection', 'hardware'], opened
+# A second of the link goes into the history: the ping graph and the «Зв’язок» charts.
+import time as _t
+_end = _t.monotonic() + 1.2
+while _t.monotonic() < _end:
+    app.processEvents(); _t.sleep(0.02)
+hist = bar.property('history').toVariant()
+assert hist['drone'][-1] == 58 and hist['fps'][-1] == 30 and hist['server'][-1] == 41, hist
+assert hist['loss'][-1] == 2.5 and hist['kbps'][-1] == 3200, hist
+cp = load('ConnectionPanel.qml', history=hist, outages=2, linkLabel='Starlink IPv6', lastCause='перешкода в небі', starlink=True)
+assert child(cp, 'connectionSummary').property('text') == 'Starlink IPv6 · обривів за політ: 2 · останній: перешкода в небі'
+assert child(cp, 'chartPing').property('current') == 'дрон 58 · сервер 41'
+assert child(cp, 'chartStarlink').property('visible')
 bar.setProperty('linkLost', True)
 bar.setProperty('linkLostSeconds', 4)
 app.processEvents()
 assert link.property('value') == 'немає відео 4 с'
-assert child(bar, 'flightMenuToggle').property('text') == '☰ Меню'
-bar.setProperty('width', 1000)
-app.processEvents()
-assert child(bar, 'flightMenuToggle').property('text') == '☰', 'narrow screen: icons only'
+assert child(bar, 'flightMenuToggle').property('text') == '☰', 'small icon buttons'
+assert bar.findChild(QObject, 'flightBarLeave') is None, 'no «Головна» on the bar: leaving the flight only through the menu'
 
 hw = load('HardwarePanel.qml', video={'streamId': 's1', 'state': 'playing', 'width': 1280, 'height': 720},
           telemetry={'connected': True, 'batteryVoltage': 16.4, 'satellites': 12})
@@ -182,6 +223,14 @@ props['connectionsRuntime']._v['selected'] = {'c1': 'starlink'}
 props['connectionsRuntime'].changed.emit()
 app.processEvents()
 assert child(hw, 'hardwareInternet').property('visible')
+# A diagnostic panel: the problem (no internet) shows, what works folds under «Ще N справні».
+assert not child(hw, 'hardwareCamera').property('visible'), 'a working camera is folded away'
+fold = child(hw, 'hardwareShowOk')
+assert fold.property('visible') and fold.property('text').startswith('Ще '), fold.property('text')
+fold.clicked.emit()
+app.processEvents()
+assert child(hw, 'hardwareCamera').property('visible') and fold.property('text') == 'Сховати справне ▾'
+fold.clicked.emit()
 assert 'немає · перевірте роутер або провайдера' in value_texts(hw)
 props['connectionsRuntime']._v['selected'] = {'c1': 'static'}
 props['connectionsRuntime']._v['statuses'] = {'c1': {'static': {'state': 'available', 'latencyMs': None, 'label': 'камера надсилає'}}}
@@ -193,7 +242,8 @@ props['connectionsRuntime']._v['statuses'] = statuses
 props['connectionsRuntime'].changed.emit()
 sl = load('StarlinkPanel.qml')
 app.processEvents()
-assert child(sl, 'starlinkState').property('text') == 'Зв’язок є · затримка 58 мс'
+assert child(sl, 'starlinkState').property('text') == 'Антена: на зв’язку', 'only the dish'
+assert sl.findChild(QObject, 'starlinkRow') is None, 'the link, video and control are not in the Starlink menu'
 assert child(sl, 'starlinkAddress').property('text') == '2001:db8::10 — зчитано з камери'
 child(sl, 'starlinkCheckNow').clicked.emit()
 assert refreshed == [1]
@@ -201,10 +251,6 @@ assert polled == [1], 'the dish is asked too'
 assert child(sl, 'starlinkDishState').property('text') == 'на зв’язку · затримка до мережі Starlink 42 мс · втрати 0,5%'
 assert child(sl, 'starlinkDishAlerts').property('text') == 'Увага: антена перегріта, швидкість знижена'
 assert child(sl, 'starlinkLastOutage').property('text') == 'Останній обрив: перешкода в небі (дерева, будівлі, корпус дрона)'
-props['connectionsRuntime']._v['statuses'] = {'c1': {'starlink': {'state': 'unconfigured', 'latencyMs': None, 'label': 'вказати адресу'}}}
-props['connectionsRuntime'].changed.emit()
-app.processEvents()
-assert child(sl, 'starlinkState').property('text') == 'Адресу камери в Starlink ще не отримано'
 assert 'відеосервіс працює · чип 61 °C · навантаження 0,4' in value_texts(hw)
 assert 'дані надходять · MAVLink · порт ttyS2 · 57600 · ArduPilot' in value_texts(hw)
 hw.findChild(QObject, 'fcLinkPort').setProperty('currentIndex', 1)

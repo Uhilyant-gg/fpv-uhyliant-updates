@@ -22,12 +22,17 @@
 
 ## Open items (keep current)
 
-- Now (2026-12-01): 2.0.30 goes to the test channel (owner asked to build right after the merge):
-  the map plugin shipped (the map was empty on Windows), map without throw/tilt, MGRS point loads its
-  area, small map buttons always shown, updates without restart, OSD anywhere + small arranging bar
-  with presets, three synced teaching streams in the set-up (CC BY video), whole screen by default,
-  station settings without the ZeroTier tab. The owner tests 2.0.30: wait for remarks and fix them.
-  The owner batches fixes and says when to release. `wip/plain-copies` is superseded and can be deleted.
+- Now (2026-12-01): 2.0.31 goes to the test channel with the owner's fix list (all ten points): map
+  content moves with its window; OSD arranging bar at the top; centred reticle/horizon with their own
+  look (OSD settings, OSD preset); OSD tiles without frames, above the windows while arranged; «OSD»
+  text instead of the eye; window buttons hide 2 s after the mouse leaves; flight bar with one row per
+  stream (preset · fps · ping · bitrate, presets menu, − / +), link = ping to the drone and to the group
+  server, no battery, small icon buttons; «Авто» per stream with limits; Starlink menu only the dish.
+  Also: link block with a 1-minute ping graph, a click opens «Зв’язок» (charts of the last minute);
+  🔧 «Обладнання» button with a state dot, a diagnostic panel (problems first, the rest folded).
+  Known gaps: the real bitrate of streams in windows is not measured yet («— Мбіт/с»); a thermal / USB
+  camera has no presets (no encoder settings in the camera). The owner tests 2.0.31: wait for remarks.
+  Later, separate task: packet re-sending and FEC through a sender on the camera (test on the drone).
 - Proposed, not agreed: group server status card with self-check, group action log, group server
   backup to a file.
 - Cloud accounts (decided, not started): Cloudflare Worker for accounts, sign-in on another PC pulls the
