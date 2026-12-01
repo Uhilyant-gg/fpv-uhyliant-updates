@@ -47,6 +47,20 @@ Item {
     property bool asking: false
     property string error: ""
     readonly property var info: account.localSummary
+    // The group needs ZeroTier: the station sets it up first and then creates the group by itself.
+    property bool waitingZt: false
+    readonly property bool ztReady: connectionsRuntime.zerotierState === "ok" || connectionsRuntime.zerotierState === "offline"
+    function create() {
+     if (!ztReady && zerotierSetup.canInstall) {
+      waitingZt = true
+      if (zerotierSetup.state !== "downloading" && zerotierSetup.state !== "installing") zerotierSetup.fix(connectionsRuntime.zerotierState)
+      return
+     }
+     error = groupServer.makeGroup(groupName.text)
+     if (error === "") asking = false
+    }
+    onZtReadyChanged: if (ztReady && waitingZt) { waitingZt = false; create() }
+    Timer { interval: 3000; repeat: true; running: local.waitingZt; onTriggered: connectionsRuntime.refresh() }
     Text { text: "Що на цьому сервері"; color: theme.text; font.pixelSize: 14; font.bold: true; Layout.topMargin: 4 }
     Text {
      objectName: "localSummary"
@@ -71,11 +85,12 @@ Item {
      Button {
       objectName: "makeGroupConfirm"
       text: "Створити групу"
-      enabled: !account.inFlight
+      enabled: !account.inFlight && !(local.waitingZt && zerotierSetup.state !== "failed")
       Layout.preferredHeight: theme.target
-      onClicked: { local.error = groupServer.makeGroup(groupName.text); if (local.error === "") local.asking = false }
+      onClicked: local.create()
      }
     }
+    Text { visible: local.waitingZt; text: "Спершу налаштовую ZeroTier. " + zerotierSetup.message; color: zerotierSetup.state === "failed" ? theme.bad : theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
     Text { visible: local.error !== ""; text: local.error; color: theme.bad; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
    }
    RowLayout {

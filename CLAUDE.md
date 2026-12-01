@@ -37,6 +37,6 @@
 - Імовірна зона приземлення: read-only OSD-картка (кнопка в лівій панелі, off за замовчуванням,
   стан зберігається). Оцінка області за виміряним вектором швидкості, вертикальною швидкістю, висотою
   над точкою зльоту й вітром (поки прогноз). На відео — кружечок, що зсувається за напрямком зносу (припущення: камера дивиться вперед, FOV 120°; карта виключена). Лишилося: реальний terrain/AGL, виміряний вітер, модель опору.
-- Not yet verified on real hardware: ZeroTier controller on Windows, firewall, camera join, composed
+- Not yet verified on real hardware: the station installing and setting up ZeroTier by itself (one UAC "Так"), ZeroTier controller on Windows, firewall, camera join, composed
   recording performance, the account key in Windows Credential Manager, the video broadcast to a real
   media server, YouTube/Facebook and SRT, and the probable landing area against real flight data.

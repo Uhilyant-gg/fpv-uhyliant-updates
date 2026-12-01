@@ -86,6 +86,7 @@ def test_snapshot_states():
     assert make(RESPONSES, token="", installed=True).snapshot()["service"] == "no-access"
     refused = {**RESPONSES, ("GET", "/status"): urllib.error.URLError("refused")}
     assert make(refused).snapshot()["service"] == "stopped"
+    assert make(refused, installed=False).snapshot()["service"] == "missing", "left-over files are not ZeroTier"
     denied = {**RESPONSES, ("GET", "/status"): urllib.error.HTTPError("u", 401, "no", {}, None)}
     assert make(denied).snapshot()["service"] == "no-access"
     offline = {**RESPONSES, ("GET", "/status"): {"address": "a1b2c3d4e5", "online": False}}

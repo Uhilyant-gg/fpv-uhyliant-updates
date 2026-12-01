@@ -1,12 +1,16 @@
-"""Installing ZeroTier on this PC when a group server needs it.
+"""Installing and setting up ZeroTier on this PC when a group server needs it (owner decision,
+2026-12-01: the station does it by itself).
 
-The official installer is downloaded over HTTPS from ZeroTier's own site, its Windows signature
-is checked to be ZeroTier's, and only then it is started; Windows asks the pilot for permission
-(administrator rights). The station never installs anything silently.
+The official installer is downloaded over HTTPS from ZeroTier's own site and its Windows signature
+is checked to be ZeroTier's. Then one elevated step (Windows asks the pilot once, "Так") installs it
+without the installer's windows, starts the ZeroTier service, makes it start with Windows and gives
+the station access to it (a copy of the service's key in the pilot's own profile). When ZeroTier is
+there but stopped or closed to the station, the same step without the installer fixes it.
 """
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -16,6 +20,92 @@ import urllib.request
 from pathlib import Path
 
 from PySide6.QtCore import Property, QObject, QUrl, Signal, Slot
+
+SERVICE = 'ZeroTierOneService'
+
+# Runs elevated. The installer and the pilot's key path come through arguments, not the script text.
+ELEVATED_SCRIPT = r"""
+param([string]$Msi, [string]$Token)
+$ErrorActionPreference = 'Stop'
+if ($Msi) {
+  $p = Start-Process msiexec -ArgumentList @('/i', "`"$Msi`"", '/qn', '/norestart') -Wait -PassThru
+  if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) { exit 10 }
+}
+$svc = Get-Service -Name 'ZeroTierOneService' -ErrorAction SilentlyContinue
+if (-not $svc) { exit 11 }
+Set-Service -Name 'ZeroTierOneService' -StartupType Automatic
+if ($svc.Status -ne 'Running') { Start-Service -Name 'ZeroTierOneService' }
+$src = Join-Path $env:ProgramData 'ZeroTier\One\authtoken.secret'
+for ($i = 0; $i -lt 60 -and -not (Test-Path -LiteralPath $src); $i++) { Start-Sleep -Milliseconds 500 }
+if (-not (Test-Path -LiteralPath $src)) { exit 12 }
+New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Token) | Out-Null
+Copy-Item -LiteralPath $src -Destination $Token -Force
+exit 0
+"""
+
+
+def token_target(env=None):
+    """Where the station reads the service's key from in the pilot's own profile."""
+    env = os.environ if env is None else env
+    return str(Path(env.get('LOCALAPPDATA') or Path.home()) / 'ZeroTier' / 'authtoken.secret')
+
+
+def run_elevated(msi, token, run=subprocess.run):
+    """Asks Windows once for administrator rights and runs ELEVATED_SCRIPT; returns its exit code
+    (or -1 when the pilot said no or it could not start)."""
+    script_path = Path(tempfile.gettempdir()) / 'FPV-Uhyliant-ZeroTier-setup.ps1'
+    script_path.write_text(ELEVATED_SCRIPT, encoding='utf-8-sig')
+    args = [
+        '-NoProfile',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-File',
+        str(script_path),
+        '-Msi',
+        str(msi or ''),
+        '-Token',
+        token,
+    ]
+    outer = (
+        '$a = $env:FPV_ZT_ARGS | ConvertFrom-Json; '
+        "try { $p = Start-Process powershell -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ArgumentList $a; "
+        'exit $p.ExitCode } catch { exit -1 }'
+    )
+    quoted = ['"' + a.replace('"', '') + '"' if (' ' in a or not a) else a for a in args]
+    try:
+        result = run(
+            ['powershell', '-NoProfile', '-NonInteractive', '-Command', outer],
+            capture_output=True,
+            text=True,
+            timeout=600,
+            env=dict(os.environ, FPV_ZT_ARGS=json.dumps(quoted)),
+            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
+        )
+    except (OSError, subprocess.SubprocessError):
+        return -1
+    finally:
+        try:
+            script_path.unlink()
+        except OSError:
+            pass
+    code = result.returncode
+    return code if code < 2**31 else code - 2**32
+
+
+def service_registered(run=subprocess.run):
+    """True when Windows knows the ZeroTier service (left-over files of a removed ZeroTier do not count)."""
+    try:
+        result = run(
+            ['sc', 'query', SERVICE],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return result.returncode == 0
+
 
 INSTALLER_URL = 'https://download.zerotier.com/dist/ZeroTier%20One.msi'
 SITE_URL = 'https://www.zerotier.com/download/'
@@ -43,15 +133,28 @@ def signed_by_zerotier(path, run=subprocess.run):
     return result.returncode == 0 and subject != 'INVALID' and f'O={SIGNER}' in subject.replace('"', '')
 
 
+RESULTS = {
+    0: ('done', 'ZeroTier налаштовано. Чекаю, поки він вийде в мережу…'),
+    -1: ('failed', 'Windows не дала дозволу. Натисніть «Налаштувати ZeroTier» і погодьтеся («Так»).'),
+    10: ('failed', 'Встановлення ZeroTier не завершилося. Спробуйте ще раз.'),
+    11: ('failed', 'Служби ZeroTier немає після встановлення. Спробуйте ще раз або відкрийте сайт ZeroTier.'),
+    12: ('failed', 'ZeroTier запущено, але він не відповідає. Перезапустіть комп’ютер.'),
+    None: ('failed', 'Не вдалося налаштувати ZeroTier. Спробуйте ще раз.'),
+}
+
+
 class ZeroTierSetup(QObject):
     changed = Signal()
     _done = Signal(str, str)
 
-    def __init__(self, download=None, verify=signed_by_zerotier, launch=None, platform=None, run_async=True):
+    def __init__(
+        self, download=None, verify=signed_by_zerotier, elevate=None, platform=None, run_async=True, token=None
+    ):
         super().__init__()
         self._download = download or self._http_download
         self._verify = verify
-        self._launch = launch or self._msiexec
+        self._elevate = elevate or run_elevated
+        self._token = token or token_target()
         self._platform = platform or sys.platform
         self._run_async = run_async
         self._state = ''
@@ -67,10 +170,6 @@ class ZeroTierSetup(QObject):
                     break
                 out.write(chunk)
 
-    @staticmethod
-    def _msiexec(path):
-        subprocess.Popen(['msiexec', '/i', str(path)])
-
     @Property(str, notify=changed)
     def state(self):
         return self._state
@@ -83,43 +182,61 @@ class ZeroTierSetup(QObject):
     def canInstall(self):
         return self._platform == 'win32'
 
-    @Slot()
-    def install(self):
+    @Slot(str)
+    def fix(self, service):
+        """Make ZeroTier work: install it when missing, then start it and open it to the station.
+        service: the state the station sees ('missing', 'stopped', 'no-access')."""
         if self._state in ('downloading', 'installing'):
             return
         if self._platform != 'win32':
-            self._finish('failed', 'Автоматичне встановлення працює лише на Windows. Відкрийте сайт ZeroTier.')
+            self._finish('failed', 'Автоматичне налаштування працює лише на Windows. Відкрийте сайт ZeroTier.')
             return
-        self._state, self._message = 'downloading', 'Завантажую ZeroTier з офіційного сайту…'
+        install = service == 'missing'
+        self._state = 'downloading' if install else 'installing'
+        self._message = (
+            'Завантажую ZeroTier з офіційного сайту…'
+            if install
+            else 'Запускаю ZeroTier. Windows попросить дозвіл — натисніть «Так».'
+        )
         self.changed.emit()
 
         def work():
-            target = Path(tempfile.gettempdir()) / 'FPV-Uhyliant-ZeroTier-One.msi'
-            try:
-                self._download(INSTALLER_URL, target)
-            except OSError:
-                self._done.emit('failed', 'Не вдалося завантажити ZeroTier. Перевірте інтернет або відкрийте сайт.')
-                return
-            if not self._verify(target):
+            target = None
+            if install:
+                target = Path(tempfile.gettempdir()) / 'FPV-Uhyliant-ZeroTier-One.msi'
+                try:
+                    self._download(INSTALLER_URL, target)
+                except OSError:
+                    self._done.emit('failed', 'Не вдалося завантажити ZeroTier. Перевірте інтернет і спробуйте ще раз.')
+                    return
+                if not self._verify(target):
+                    try:
+                        target.unlink()
+                    except OSError:
+                        pass
+                    self._done.emit(
+                        'failed', 'Файл не підписаний ZeroTier — його не запущено. Відкрийте сайт ZeroTier.'
+                    )
+                    return
+                self._done.emit(
+                    'installing', 'Встановлюю ZeroTier. Windows попросить дозвіл — натисніть «Так», далі все само.'
+                )
+            code = self._elevate(target, self._token)
+            if target is not None:
                 try:
                     target.unlink()
                 except OSError:
                     pass
-                self._done.emit('failed', 'Файл не підписаний ZeroTier — його не запущено. Відкрийте сайт ZeroTier.')
-                return
-            try:
-                self._launch(target)
-            except OSError:
-                self._done.emit('failed', 'Не вдалося запустити встановлення ZeroTier.')
-                return
-            self._done.emit(
-                'installing', 'Windows попросить дозвіл — натисніть «Так» і завершіть встановлення ZeroTier.'
-            )
+            self._done.emit(*RESULTS.get(code, RESULTS[None]))
 
         if self._run_async:
             threading.Thread(target=work, daemon=True).start()
         else:
             work()
+
+    @Slot()
+    def install(self):
+        self.fix('missing')
 
     def _finish(self, state, message):
         self._state, self._message = state, message
