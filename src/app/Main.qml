@@ -205,12 +205,18 @@ ApplicationWindow {
     y: -parent.height * 0.06 + Math.cos(phase * 0.7) * parent.height * 0.04
     NumberAnimation on phase { running: w.setupMode; from: 0; to: Math.PI * 2; duration: 24000; loops: Animation.Infinite }
    }
-   // Clearly not a real flight: the banner, the scenarios to see every warning, and leaving.
+   // Clearly not a real flight: the banner, the scenarios to see every warning, and leaving. «▾»
+   // slides it down out of the way; a small tab at the bottom brings it back.
    Rectangle {
+    id: setupBanner
     objectName: "setupBanner"
     visible: w.setupMode
+    property bool hidden: false
+    onVisibleChanged: if (!visible) hidden = false  // every new setup starts with the banner shown
     z: 76
-    anchors.bottom: parent.bottom; anchors.horizontalCenter: parent.horizontalCenter; anchors.bottomMargin: 14
+    anchors.horizontalCenter: parent.horizontalCenter
+    y: hidden ? parent.height + 4 : parent.height - height - 14
+    Behavior on y { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
     width: Math.min(parent.width - 24, setupColumn.implicitWidth + 28)
     height: setupColumn.implicitHeight + 18
     radius: 10
@@ -225,6 +231,16 @@ ApplicationWindow {
       Layout.alignment: Qt.AlignHCenter
       Text { text: "РЕЖИМ НАЛАШТУВАННЯ — дані не справжні"; color: "white"; font.pixelSize: 16; font.bold: true }
       Button { objectName: "setupDone"; text: "Готово"; onClicked: setupSim.stop() }
+      Button {
+       objectName: "setupHide"
+       text: "▾"
+       font.pixelSize: 16
+       Accessible.name: "Сховати вниз"
+       ToolTip.visible: hovered; ToolTip.text: "Сховати вниз, щоб не заважав"
+       onClicked: setupBanner.hidden = true
+       background: Rectangle { radius: 7; color: parent.hovered ? "#44ffffff" : "#22ffffff" }
+       contentItem: Text { text: parent.text; font: parent.font; color: "white"; leftPadding: 10; rightPadding: 10; verticalAlignment: Text.AlignVCenter }
+      }
      }
      RowLayout {
       spacing: 4
@@ -245,6 +261,19 @@ ApplicationWindow {
      }
      Text { visible: setupSim.alertText !== ""; text: setupSim.alertText; color: "#ffd88a"; font.pixelSize: 13; Layout.alignment: Qt.AlignHCenter }
     }
+   }
+   // The hidden banner's tab: still clearly the setup mode; a press brings the banner back.
+   Rectangle {
+    objectName: "setupTab"
+    visible: w.setupMode && setupBanner.hidden
+    z: 76
+    anchors.horizontalCenter: parent.horizontalCenter; anchors.bottom: parent.bottom
+    width: tabText.implicitWidth + 28; height: 30
+    radius: 8
+    color: "#ee3a2a05"
+    border.color: theme.overlayWarn; border.width: 2
+    Text { id: tabText; anchors.centerIn: parent; text: "Режим налаштування ▴"; color: "white"; font.pixelSize: 13; font.bold: true }
+    MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: setupBanner.hidden = false }
    }
    // What a recording of the flight screen shows: the video, and if chosen the station's OSD and the
    // additional windows. It lies under everything (never seen) and is grabbed at the chosen rate;
