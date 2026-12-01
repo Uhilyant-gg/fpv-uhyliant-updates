@@ -109,8 +109,8 @@ def wants_audio(destination) -> bool:
     return broadcast_destination.scheme_of(destination) in ('rtmp', 'rtmps')
 
 
-def encode_args(ffmpeg, destination, width, height, fps, quality, codec='h264_mf'):
-    bitrate = int(QUALITY_BITRATES.get(str(quality), QUALITY_BITRATES['normal']))
+def encode_args(ffmpeg, destination, width, height, fps, quality, codec='h264_mf', bitrate=None):
+    bitrate = int(bitrate or QUALITY_BITRATES.get(str(quality), QUALITY_BITRATES['normal']))
     fps = int(fps)
     args = [
         str(ffmpeg),
@@ -195,6 +195,7 @@ class BroadcastEncoder:
         quality='normal',
         target_height=720,
         fps=30,
+        bitrate=None,
         ffmpeg='',
         popen=None,
         clock=time.monotonic,
@@ -203,6 +204,8 @@ class BroadcastEncoder:
         self.destination = str(destination or '').strip()
         output_args(self.destination)  # fail early on an address we cannot publish to
         self._quality = str(quality)
+        # bits/s: the quality's rate, or a lower one the station chose for a slow uplink
+        self._bitrate = int(bitrate or QUALITY_BITRATES.get(self._quality, QUALITY_BITRATES['normal']))
         self._height = int(target_height)
         self._fps = max(5, min(int(fps), 60))
         self._ffmpeg = str(ffmpeg or '') or find_ffmpeg()
@@ -259,7 +262,9 @@ class BroadcastEncoder:
         if width < 2 or height < 2:
             return False
         self._size = (width, height)
-        args = encode_args(self._ffmpeg, self.destination, width, height, self._fps, self._quality)
+        args = encode_args(
+            self._ffmpeg, self.destination, width, height, self._fps, self._quality, bitrate=self._bitrate
+        )
         kwargs = {}
         if sys.platform == 'win32':
             kwargs['creationflags'] = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
@@ -360,11 +365,7 @@ class BroadcastEncoder:
         live_seconds = int(self._clock() - self._started) if self._started is not None else 0
         with self._lock:
             sent = self._sent
-        bitrate = (
-            int(QUALITY_BITRATES.get(self._quality, QUALITY_BITRATES['normal']) / 1000)
-            if self._state == STATE_LIVE
-            else 0
-        )
+        bitrate = self._bitrate // 1000 if self._state == STATE_LIVE else 0
         return {
             'state': self._state,
             'reasonCode': self._reason,

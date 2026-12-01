@@ -41,7 +41,7 @@ Dvr = make('Dvr', {'recording': bool, 'canStart': bool, 'elapsedText': str, 'fre
            {'toggle': ((), None, lambda self: None)})
 Ctl = make('Ctl', {'health': str, 'summary': str})
 Broadcast = make('Broadcast', {'streaming': bool, 'active': bool, 'canStart': bool, 'elapsedText': str, 'status': str,
-                               'statusLevel': str, 'destinationSet': bool, 'destinationMasked': str, 'contentLabel': str},
+                               'statusLevel': str, 'destinationSet': bool, 'destinationMasked': str, 'contentLabel': str, 'bitrateText': str},
                  {'toggle': ((), None, lambda self: broadcast_toggles.append(1))})
 broadcast_toggles = []
 Dish = make('Dish', {'available': bool, 'status': 'QVariantMap', 'reason': str, 'lastOutageCause': str, 'safety': 'QVariantMap'}, {'poll': ((), None, lambda self: polled.append(1))})
@@ -78,7 +78,7 @@ props = dict(
     linkMonitor=Link(history=[30, 30, 0, 12, 30], fps=30, lost=False, lostSeconds=0, frameSize='1280×720'),
     dvrRuntime=Dvr(recording=False, canStart=True, elapsedText='', freeSpaceText='вільно 3,1 ГБ', lowSpace=False),
     broadcastRuntime=Broadcast(streaming=False, active=False, canStart=False, elapsedText='', status='', statusLevel='',
-                               destinationSet=False, destinationMasked='', contentLabel='чисте відео камери'),
+                               destinationSet=False, destinationMasked='', contentLabel='чисте відео камери', bitrateText='2,5 Мбіт/с'),
     controllerRuntime=Ctl(health='ready', summary='Пульт готовий'),
     station=Station(osdEnabled=True),
     videoPresets=VP(busy=False),

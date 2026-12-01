@@ -368,3 +368,49 @@ def test_the_no_signal_card_draws():
     width, height, inked = map(int, out.stdout.split()[-3:])
     assert (width, height) == (640, 360)
     assert inked > 20, 'the card carries its text'
+
+
+class Awake:
+    def __init__(self):
+        self.states = []
+
+    def set(self, active):
+        self.states.append(bool(active))
+        return True
+
+
+def test_windows_stays_awake_while_live_is_on():
+    app()
+    awake = Awake()
+    runtime = BroadcastRuntime(
+        settings=FakeSettings(),
+        encoder_available=True,
+        keep_awake=awake,
+        encoder_factory=lambda *a: FakeTransport(),
+        placeholder=None,
+    )
+    runtime.saveDestination('rtmp://x.example/app/KEY')
+    runtime.start()
+    runtime.stop()
+    assert awake.states == [True, False]
+
+
+def test_a_slow_uplink_restarts_the_broadcast_at_a_lower_bitrate():
+    first, second = FakeTransport(), FakeTransport()
+    runtime, made, clock, _ = make(transports=[first, second])
+    runtime.setVideoAvailable(True)
+    runtime.start()
+    settle(runtime)
+    assert made[0][0][1]['bitrate'] == 2_500_000
+    first.packets = 0
+    first.snapshot = lambda: {'state': 'live', 'reasonCode': '', 'liveSeconds': 1, 'packets': first.packets}
+    for _ in range(20):
+        clock.now += 1
+        first.packets += 10  # 10 of 30 frames a second get through
+        runtime._tick()
+        if len(made) > 1 or first.stopped:
+            break
+    settle(runtime)
+    assert first.stopped and len(made) == 2
+    assert made[1][0][1]['bitrate'] == 1_500_000
+    assert runtime.bitrateText == '1,5 Мбіт/с'

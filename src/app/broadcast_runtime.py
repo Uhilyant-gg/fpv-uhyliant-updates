@@ -20,7 +20,8 @@ since the loss, and the picture comes back by itself when the video returns.
 Encoding and publishing go through the bundled ffmpeg (`broadcast_encoder.py`) to RTSP, RTSPS,
 RTMP, RTMPS or SRT. The address is a secret (`broadcast_destination.py`). After the pilot starts a
 broadcast it keeps going on its own until the pilot stops it: a dropped server is retried every
-5 seconds, and lost video never stops it.
+5 seconds, lost video never stops it, the bitrate goes down when the internet cannot keep up and
+back up when it can (`broadcast_bitrate.py`), and Windows is kept from sleeping (`keep_awake.py`).
 
 The station reports only what it observes: connecting, live with the elapsed time, waiting,
 retrying, or one plain reason. Nothing here proves that viewers see the broadcast.
@@ -36,6 +37,9 @@ from PySide6.QtMultimedia import QVideoSink
 
 import app_paths
 import broadcast_destination
+from broadcast_bitrate import BitrateGovernor, mbit_text
+from broadcast_encoder import QUALITY_BITRATES
+from keep_awake import KeepAwake
 
 PREFIX = 'video-broadcast/'
 OPTIONS = {
@@ -59,6 +63,8 @@ TEXT = {
     'stopped': 'Трансляцію зупинено.',
     'failed': 'Не вдалося почати трансляцію. Перевірте адресу сервера й що він приймає публікацію.',
     'retry': '{reason} Повторю через {seconds} с (спроба {attempt}).',
+    'slower': 'Інтернет або комп’ютер не встигає: бітрейт знижено до {rate}.',
+    'faster': 'Канал знову тягне: бітрейт піднято до {rate}.',
     'saved': 'Адресу збережено в захищеному сховищі Windows.',
     'saved-session': 'Адресу прийнято лише до перезапуску станції: захищене сховище Windows недоступне.',
     'cleared': 'Адресу видалено.',
@@ -145,6 +151,7 @@ class BroadcastRuntime(QObject):
         placeholder=placeholder_image,
         encoder_available=None,
         clock=time.monotonic,
+        keep_awake=None,
         parent=None,
     ):
         super().__init__(parent)
@@ -153,6 +160,8 @@ class BroadcastRuntime(QObject):
         self._encoder_factory = encoder_factory or self._default_encoder
         self._placeholder = placeholder
         self._lost_since = None
+        self._keep_awake = keep_awake if keep_awake is not None else KeepAwake()
+        self._governor = None
         self._encoder_available = encoder_available
         self._clock = clock
         self._video_available = False
@@ -186,6 +195,7 @@ class BroadcastRuntime(QObject):
             quality=str(options.get('quality', 'normal')),
             target_height=HEIGHTS.get(str(options.get('size')), 720),
             fps=int(options.get('fps', 30)),
+            bitrate=options.get('bitrate'),
         )
 
     # --- settings ------------------------------------------------------------------------
@@ -427,6 +437,9 @@ class BroadcastRuntime(QObject):
         self._wanted = True
         self._attempt = 0
         self._retry_at = None
+        options = self.options
+        self._governor = BitrateGovernor(QUALITY_BITRATES[options['quality']], int(options['fps']))
+        self._keep_awake.set(True)  # no sleep and no power-saving network while on air
         self._timer.start()
         self.streamingChanged.emit()
         self._launch()  # with no video yet, viewers see the no-signal card until it comes
@@ -444,6 +457,9 @@ class BroadcastRuntime(QObject):
         if not self.encoderAvailable:
             self._give_up(TEXT['no-encoder'])
             return
+        options = dict(options)
+        if self._governor is not None:
+            options['bitrate'] = self._governor.current
         factory = lambda: self._encoder_factory(url, options)  # noqa: E731
         self._mode = mode
         self._starting = True
@@ -481,6 +497,7 @@ class BroadcastRuntime(QObject):
         was = self._wanted
         self._wanted = False
         self._retry_at = None
+        self._keep_awake.set(False)
         self._halt_transport()
         self._timer.stop()
         self._set_status(TEXT['stopped'], 'info')
@@ -513,6 +530,7 @@ class BroadcastRuntime(QObject):
     def _give_up(self, text):
         self._wanted = False
         self._retry_at = None
+        self._keep_awake.set(False)
         self._halt_transport()
         self._timer.stop()
         self._set_status(text, 'error')
@@ -546,6 +564,8 @@ class BroadcastRuntime(QObject):
             self._starting = False
             if result[0] == 'open':
                 self._transport = result[2]
+                if self._governor is not None:
+                    self._governor.restarted(self._clock())
                 if not self._video_available:
                     self._push_placeholder()  # the encoder starts with the first picture
                 self.changed.emit()
@@ -573,6 +593,8 @@ class BroadcastRuntime(QObject):
         self._live_seconds = int(snapshot.get('liveSeconds') or 0)
         if not self._video_available:
             self._push_placeholder()  # once a second: the time since the loss moves on
+        if state == 'live' and self._adapt_bitrate(snapshot):
+            return
         if state == 'live':
             if not self._streaming:
                 self._streaming = True
@@ -583,6 +605,26 @@ class BroadcastRuntime(QObject):
                 self._set_status(wanted, 'ok' if self._video_available else 'info')
                 return
         self.changed.emit()
+
+    def _adapt_bitrate(self, snapshot):
+        """Restart at a lower (or again higher) bitrate when the uplink says so."""
+        if self._governor is None:
+            return False
+        action = self._governor.observe(int(snapshot.get('packets') or 0), self._clock())
+        if action is None:
+            return False
+        self._halt_transport()
+        self._launch()
+        text = TEXT['slower'] if action == 'down' else TEXT['faster']
+        self._set_status(text.format(rate=mbit_text(self._governor.current)), 'info')
+        return True
+
+    @Property(str, notify=changed)
+    def bitrateText(self):
+        """The bitrate on air now; lower than chosen while the uplink is slow."""
+        if self._governor is not None and self._wanted:
+            return mbit_text(self._governor.current)
+        return mbit_text(QUALITY_BITRATES[self.options['quality']])
 
     def _set_status(self, text, level):
         self._status = text
