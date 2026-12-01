@@ -38,6 +38,19 @@ ERRORS = {
 }
 
 
+def round_trip_ms(address, port, timeout=2.0):
+    """How long a connection to the group server takes, in ms; None when it does not answer."""
+    import socket
+    import time as _time
+
+    start = _time.monotonic()
+    try:
+        with socket.create_connection((address, port), timeout=timeout):
+            return max(1, round((_time.monotonic() - start) * 1000))
+    except OSError:
+        return None
+
+
 def reachable(address, port, timeout=2.0):
     import socket
 
@@ -58,6 +71,7 @@ class GroupRuntime(QObject):
     _cameraJoined = Signal(str, object)
     _moved = Signal(str)
     _probed = Signal(object)
+    _pinged = Signal(int)
 
     def __init__(
         self,
@@ -96,6 +110,10 @@ class GroupRuntime(QObject):
         self._transfer_offered = False
         self._restart_pending = False
         self._probe = probe or reachable
+        self._ping = round_trip_ms
+        self._ping_ms = -1
+        self._pinging = False
+        self._pinged.connect(self._on_pinged)
         self._server_states = {}
         self._probing = False
         self._probed.connect(self._on_probed)
@@ -121,6 +139,45 @@ class GroupRuntime(QObject):
         """Per account: 'here' (this station is the server), 'stopped' (own server, while the station
         works on another one), 'online' / 'offline' (a joined server answers or not), 'checking'."""
         return dict(self._server_states)
+
+    # --- the flight bar: the delay to the group server ----------------------------------------
+    @Property(int, notify=changed)
+    def serverPingMs(self):
+        """-1 unknown or not in a group, 0 this station is the server, else ms to the server."""
+        return self._ping_ms
+
+    @Slot()
+    def measurePing(self):
+        if self._pinging:
+            return
+        if not self._in_group():
+            self._set_ping(-1)
+            return
+        if self._account.mode == 'owner':
+            self._set_ping(0)
+            return
+        try:
+            info = self._account.server_info()
+            address = zt.rfc4193_address(info['mainNetwork'], info['serverNode'])
+        except (KeyError, ValueError, TypeError):
+            self._set_ping(-1)
+            return
+        self._pinging = True
+
+        def work():
+            ms = self._ping(address, PORT)
+            self._pinged.emit(-2 if ms is None else int(ms))
+
+        self._work(work)
+
+    def _on_pinged(self, ms):
+        self._pinging = False
+        self._set_ping(ms)
+
+    def _set_ping(self, ms):
+        if ms != self._ping_ms:
+            self._ping_ms = ms
+            self.changed.emit()
 
     @Slot()
     def probeServers(self):

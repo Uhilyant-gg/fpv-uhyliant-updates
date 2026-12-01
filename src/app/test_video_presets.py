@@ -244,3 +244,28 @@ def test_the_second_stream_has_its_own_presets_on_video1(tmp_path):
     assert sent[-1][1][0].startswith("cli -s .video0.bitrate")
     rt.editStream(0, "")
     assert rt.channel == 0 and rt.streamName == "Основний потік"
+
+
+def test_auto_keeps_to_the_limits_of_each_stream(tmp_path):
+    rt, sent, store = make(tmp_path)
+    assert rt.autoLimits == {"maxKbps": 6144, "minFps": 30, "maxDelayMs": 150, "priority": "smooth"}
+    assert rt.setAutoLimit("maxKbps", 2048) and rt.setAutoLimit("minFps", 60) and rt.setAutoLimit("maxDelayMs", 200)
+    assert not rt.setAutoLimit("maxKbps", 777) and not rt.setAutoLimit("priority", "fast")
+    rt.editStream(1, "Другий")
+    assert rt.autoLimits["maxKbps"] == 6144, "each stream has its own limits"
+    rt.editStream(0, "")
+    assert rt.choose("1") and rt.auto
+    fps = int(sent[-1][1][2].split()[-1])
+    assert fps >= 60, "never under the pilot's fewest frames"
+    assert int(sent[-1][1][3].split()[-1]) <= 2048, "never over the highest bitrate"
+    # Bad link: one step down, still within the limits.
+    for second in range(4):
+        rt._clock = lambda second=second: 100.0 + second
+        rt.observe({"lossPct": 5, "jitterMs": 0, "latencyMs": 40})
+    assert int(sent[-1][1][3].split()[-1]) < 2048
+    assert rt.shortLabelFor(0) == "Авто" and rt.autoFor(0) and not rt.autoFor(1)
+    assert rt.shortLabelFor(1) == "Як у камері"
+    assert rt.chooseFor(1, "4") and sent[-1][1][0] == "cli -s .video1.rcMode cbr", "the row acts on its own stream"
+    assert rt.stepBitrateFor(1, 1) and sent[-1][1][0].startswith("cli -s .video1.bitrate")
+    assert [p["key"] for p in rt.presetsFor(1) if p["active"]] == ["4"]
+    assert vp.picture_within(2048, 30, "detail")[0] == "1280x720" and vp.picture_within(2048, 30, "smooth")[1] == 60

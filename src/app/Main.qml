@@ -134,7 +134,7 @@ ApplicationWindow {
     linkLostSeconds: w.setupMode ? setupSim.linkLostSeconds : linkMonitor.lostSeconds
     linkFps: w.setupMode ? setupSim.linkFps : linkMonitor.fps
     linkWarning: w.setupMode ? setupSim.linkWarning : linkDoctor.level === "warning"
-    onOpenVehicle: { videoPresets.editStream(0, ""); videoPresetsPopup.open() }
+    onOpenPresets: function(channel, name) { videoPresets.editStream(channel, channel === 0 ? "" : name); videoPresetsPopup.open() }
     onOpenHardware: hardwarePopup.open()
     onOpenStarlink: starlinkPopup.open()
     onOpenMenu: flightMenu.open()

@@ -51,6 +51,10 @@ Item {
   onMediaStatusChanged: if (mediaStatus === MediaPlayer.BufferedMedia) root.demoSync()
   onErrorOccurred: function(error, errorString) { extraWindows.playbackError(root.slot, errorString); retry.restart() }
  }
+ // Frames shown each second, for this stream's row on the flight bar.
+ property int frames: 0
+ Connections { target: out.videoSink; ignoreUnknownSignals: true; function onVideoFrameChanged() { root.frames++ } }
+ Timer { interval: 1000; repeat: true; running: root.win.open === true && !root.isMap; onTriggered: { extraWindows.reportFps(root.slot, root.frames); root.frames = 0 } }
  // A teaching stream keeps to the same moment of the flight as the others (three cameras, one drone).
  function demoSync() {
   if (!extraWindows.demo || extraWindows.demoClock <= 0 || player.duration <= 0) return

@@ -2,9 +2,8 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// Connection / Starlink: the dish, the internet route, video, telemetry and control are shown
-// separately — a working dish does not prove that video or control work. The address is technical
-// and waits behind "Деталі".
+// Starlink: only the dish on the drone (owner decision) — its state, its way back to the network,
+// sky and speed, alerts, the last outage. Its address is technical and waits behind "Деталі".
 Item {
  Theme { id: theme }
  id: root
@@ -55,38 +54,14 @@ Item {
 
   RowLayout {
    Layout.fillWidth: true
-   Text { text: "Зв’язок і Starlink"; color: theme.text; font.pixelSize: theme.title; font.bold: true; Layout.fillWidth: true }
+   Text { text: "Starlink"; color: theme.text; font.pixelSize: theme.title; font.bold: true; Layout.fillWidth: true }
    Button { objectName: "closeStarlink"; flat: true; text: "Закрити"; Layout.preferredHeight: theme.target; onClicked: root.closeRequested() }
   }
+  // Only the dish (owner decision): the link, video and control are in «Зв’язок» on the flight bar.
   RowLayout {
    spacing: 10
-   Text { text: theme.stateIcon(root.rows[1].level); color: theme.stateColor(root.rows[1].level); font.pixelSize: 20; font.bold: true }
-   Text {
-    objectName: "starlinkState"
-    text: root.link.state === "available" ? "Зв’язок є · затримка " + root.link.label
-        : (root.link.state === "unconfigured" ? "Адресу камери в Starlink ще не отримано"
-        : (root.link.state === "unavailable" ? "Зв’язку немає · відновлюю автоматично" : "Перевіряю…"))
-    color: theme.text; font.pixelSize: 18; font.bold: true
-   }
-  }
-
-  // Five separate answers.
-  GridLayout {
-   Layout.fillWidth: true
-   columns: root.width > 760 ? 2 : 1
-   columnSpacing: 8
-   rowSpacing: 8
-   Repeater {
-    model: root.rows
-    delegate: CheckRow {
-     required property var modelData
-     objectName: "starlinkRow"
-     Layout.fillWidth: true
-     label: modelData.label
-     detail: modelData.detail
-     level: modelData.level
-    }
-   }
+   Text { text: theme.stateIcon(root.rows[0].level); color: theme.stateColor(root.rows[0].level); font.pixelSize: 20; font.bold: true }
+   Text { objectName: "starlinkState"; text: "Антена: " + root.rows[0].detail; color: theme.text; font.pixelSize: 18; font.bold: true }
   }
 
   // The dish's way back: shown step by step, as the dish reports it.
@@ -159,13 +134,6 @@ Item {
      color: theme.textDim; wrapMode: Text.Wrap; Layout.fillWidth: true
     }
    }
-  }
-
-  ColumnLayout {
-   spacing: 4
-   Layout.fillWidth: true
-   Text { text: "Відео за останню хвилину (кадрів щосекунди)"; color: theme.textDim; font.pixelSize: 12 }
-   LinkGraph { Layout.fillWidth: true; Layout.preferredHeight: 44; values: linkMonitor.history }
   }
 
   RowLayout {

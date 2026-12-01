@@ -38,20 +38,54 @@ Item {
    Button { objectName: "closeVideoPresets"; text: "Закрити"; onClicked: root.closeRequested() }
   }
   Text {
-   text: "Пресети будує станція: для кожного бітрейту — найбільша картинка без «квадратів», не менше 30 к/с, 60 к/с щойно канал дозволяє. Клавіша 1 — «Авто» (тримає затримку до екрана ≤150 мс), клавіші 2…0 — від мінімуму до максимуму. Вибір пресету пілотом вимикає «Авто»."
+   text: "Пресети будує станція: для кожного бітрейту — найбільша картинка без «квадратів». «Авто» сам підбирає бітрейт, кадри/с, розмір і повні кадри в межах нижче (окремо для кожного потоку); станція сама згладжує відео. Клавіші 1…0 діють на основний потік. Вибір пресету пілотом вимикає «Авто»."
    color: root.sub; wrapMode: Text.Wrap; Layout.fillWidth: true
   }
   RowLayout {
    Layout.fillWidth: true
   Switch {
-   visible: videoPresets.channel === 0
    objectName: "videoPresetsAuto"
-   text: "1 · Авто: станція сама перемикає ці пресети за станом каналу"
+   text: (videoPresets.channel === 0 ? "1 · " : "") + "Авто: станція сама підбирає якість цього потоку"
    checked: videoPresets.auto
    onToggled: checked ? videoPresets.choose("1") : videoPresets.setAuto(false)
    Layout.fillWidth: true
   }
   Button { objectName: "videoPresetsRebuild"; text: "Побудувати заново"; onClicked: videoPresets.rebuildLadder() }
+  }
+  // The limits of «Авто» for this stream (owner decision): it never goes past them.
+  GridLayout {
+   objectName: "videoPresetsAutoLimits"
+   Layout.fillWidth: true
+   columns: 4; columnSpacing: 10; rowSpacing: 4
+   readonly property var limits: videoPresets.autoLimits
+   Text { text: "Межі «Авто»: найбільший бітрейт"; color: root.sub }
+   ComboBox {
+    objectName: "autoMaxKbps"; Layout.fillWidth: true
+    model: videoPresets.bitrateChoices.map(function(k) { return (k / 1024).toFixed(1).replace(".", ",").replace(",0", "") + " Мбіт/с" })
+    currentIndex: Math.max(0, videoPresets.bitrateChoices.indexOf(parent.limits.maxKbps))
+    onActivated: function(i) { videoPresets.setAutoLimit("maxKbps", videoPresets.bitrateChoices[i]) }
+   }
+   Text { text: "найменше кадрів/с"; color: root.sub }
+   ComboBox {
+    objectName: "autoMinFps"; Layout.fillWidth: true
+    model: videoPresets.fpsChoices.map(function(f) { return f + " к/с" })
+    currentIndex: Math.max(0, videoPresets.fpsChoices.indexOf(parent.limits.minFps))
+    onActivated: function(i) { videoPresets.setAutoLimit("minFps", videoPresets.fpsChoices[i]) }
+   }
+   Text { text: "найбільша затримка до екрана"; color: root.sub }
+   ComboBox {
+    objectName: "autoMaxDelay"; Layout.fillWidth: true
+    model: videoPresets.delayChoices.map(function(d) { return d + " мс" })
+    currentIndex: Math.max(0, videoPresets.delayChoices.indexOf(parent.limits.maxDelayMs))
+    onActivated: function(i) { videoPresets.setAutoLimit("maxDelayMs", videoPresets.delayChoices[i]) }
+   }
+   Text { text: "що важливіше"; color: root.sub }
+   ComboBox {
+    objectName: "autoPriority"; Layout.fillWidth: true
+    model: ["Плавність (кадри/с)", "Чіткість (розмір)"]
+    currentIndex: parent.limits.priority === "detail" ? 1 : 0
+    onActivated: function(i) { videoPresets.setAutoLimit("priority", i === 1 ? "detail" : "smooth") }
+   }
   }
   Text {
    objectName: "videoPresetsMessage"

@@ -8,7 +8,7 @@ import QtQuick.Layouts
 Rectangle {
  Theme { id: theme }
  id: root
- signal openVehicle()
+ signal openPresets(int channel, string name)
  signal openHardware()
  signal openStarlink()
  signal openMenu()
@@ -35,7 +35,7 @@ Rectangle {
  property color green: theme.ok
  property color amber: theme.warn
  property color red: theme.bad
- implicitHeight: 52
+ implicitHeight: Math.max(44, streamRows.length * 17 + 8)
  color: theme.surface
  border.color: theme.line
 
@@ -50,11 +50,12 @@ Rectangle {
  }
  function linkValue() {
   if (linkLost) return "немає відео " + linkLostSeconds + " с"
-  if (video.state !== "playing") return "підключення…"
   var parts = []
-  if (linkStatus.state === "available" && linkStatus.latencyMs !== null && linkStatus.latencyMs !== undefined)
-   parts.push(linkStatus.latencyMs + " мс")
-  parts.push(linkFps + " к/с")
+  parts.push("дрон " + (root.droneMs >= 0 ? root.droneMs + " мс" : "—"))
+  var server = typeof groupServer !== "undefined" && groupServer ? groupServer.serverPingMs : -1
+  if (server === 0) parts.push("сервер тут")
+  else if (server > 0) parts.push("сервер " + server + " мс")
+  else if (server === -2) parts.push("сервер не відповідає")
   return parts.join(" · ")
  }
  function linkLevel() {
@@ -76,6 +77,26 @@ Rectangle {
   if (videoOk && !fcOk && fcSeen) return "Відео є, даних польотника немає"
   return ""
  }
+ // The delay to the drone over the chosen link (ms), -1 unknown.
+ readonly property int droneMs: linkStatus.state === "available" && linkStatus.latencyMs !== null && linkStatus.latencyMs !== undefined ? Number(linkStatus.latencyMs)
+   : (linkStatus.label && /^(\d+) мс/.test(linkStatus.label) ? Number(/^(\d+)/.exec(linkStatus.label)[1]) : -1)
+ // The main stream and every stream open in a window: one row each.
+ readonly property var streamRows: {
+  var rows = [{number: 1, channel: 0, name: "Основний потік", fps: linkFps, kbps: bitrateKbps, main: true}]
+  var known = typeof extraWindows !== "undefined" && extraWindows
+  var wins = known ? extraWindows.windows : []
+  var sources = known ? extraWindows.sources : []
+  for (var i = 0; i < wins.length; i++) {
+   var win = wins[i]
+   if (!win.open || win.kind !== "video") continue
+   var channel = -1
+   for (var k = 0; k < sources.length; k++) if (sources[k].id === win.streamId) channel = sources[k].channel
+   rows.push({number: win.number || (i + 2), channel: channel, name: win.name || "", fps: win.fps || 0, kbps: win.kbps || 0, main: false})
+  }
+  return rows
+ }
+ // The group server's delay: looked at every 5 s while the bar is shown.
+ Timer { interval: 5000; repeat: true; triggeredOnStart: true; running: root.visible && typeof groupServer !== "undefined" && groupServer !== null; onTriggered: groupServer.measurePing() }
  readonly property real bitrateKbps: typeof linkDoctor !== "undefined" && linkDoctor && linkDoctor.details ? Number(linkDoctor.details.kbps || 0) : 0
  readonly property bool dishShown: linkKind === "starlink" && typeof starlinkDish !== "undefined" && starlinkDish !== null
  function fcColor() {
@@ -89,8 +110,8 @@ Rectangle {
 
  component BarButton: Button {
   font.pixelSize: 14
-  Layout.preferredHeight: theme.target
-  Layout.minimumWidth: theme.target
+  Layout.preferredHeight: 34
+  Layout.minimumWidth: 34
   background: Rectangle { radius: 7; color: parent.down ? theme.pressed : (parent.hovered ? theme.hover : theme.surface2); border.color: parent.hovered ? theme.lineStrong : theme.line }
  }
  component Info: Button {
@@ -121,37 +142,92 @@ Rectangle {
   anchors.rightMargin: 8
   spacing: 6
 
-  Info {
-   objectName: "flightBarVehicle"
-   caption: root.cameraName || "Камера"
-   value: root.compact ? (root.cameraName || "Камера") : (root.presetName || "Як у камері")
-   onClicked: root.openVehicle()
-   HoverHint { text: "Пресет відео камери. Клавіша 1 — «Авто», 2…0 — пресети, − і + змінюють бітрейт." }
+  // One row per stream: number · preset · frames · delay to the drone · real bitrate; a click opens
+  // that stream's presets, − / + beside a manual preset (owner decision).
+  Column {
+   objectName: "flightBarStreams"
+   spacing: 1
+   Layout.alignment: Qt.AlignVCenter
+   Repeater {
+    // By count, not by the list: the rows stay (and a menu stays open) while their numbers change.
+    model: root.streamRows.length
+    delegate: Button {
+     id: row
+     required property int index
+     readonly property var modelData: root.streamRows[index] || ({number: 0, channel: -1, name: "", fps: 0, kbps: 0, main: false})
+     objectName: "flightBarStream" + modelData.number
+     flat: true
+     padding: 0
+     height: 16
+     readonly property bool camera: modelData.channel >= 0
+     readonly property bool auto: (videoPresets.label, videoPresets.autoFor(modelData.channel))
+     background: Rectangle { radius: 4; color: row.hovered ? theme.surface2 : "transparent" }
+     contentItem: RowLayout {
+      spacing: 6
+      Rectangle {
+       Layout.preferredWidth: 15; Layout.preferredHeight: 14; radius: 4
+       color: modelData.main ? theme.okTint : theme.hover
+       Text { anchors.centerIn: parent; text: modelData.number; color: root.fg; font.pixelSize: 10; font.bold: true }
+      }
+      Text {
+       Layout.preferredWidth: 92
+       text: row.camera ? ((videoPresets.label, videoPresets.shortLabelFor(modelData.channel)) || "Як у камері") : "—"
+       color: root.fg; font.pixelSize: 11; font.bold: true; elide: Text.ElideRight
+      }
+      Text { Layout.preferredWidth: 44; text: modelData.fps > 0 ? modelData.fps + " к/с" : "— к/с"; color: modelData.fps > 0 ? root.fg : root.sub; font.pixelSize: 11; font.family: theme.mono }
+      Text { Layout.preferredWidth: 46; text: root.droneMs >= 0 ? root.droneMs + " мс" : "— мс"; color: root.sub; font.pixelSize: 11; font.family: theme.mono }
+      Text { Layout.preferredWidth: 72; text: modelData.kbps > 0 ? (modelData.kbps / 1000).toFixed(1).replace(".", ",") + " Мбіт/с" : "— Мбіт/с"; color: modelData.kbps > 0 ? root.fg : root.sub; font.pixelSize: 11; font.family: theme.mono }
+      Button {
+       objectName: "flightBarBitrateDown" + modelData.number
+       visible: row.camera && !row.auto
+       enabled: !videoPresets.busy
+       Layout.preferredWidth: 18; Layout.preferredHeight: 14; padding: 0
+       text: "−"; font.pixelSize: 11
+       onClicked: videoPresets.stepBitrateFor(modelData.channel, -1)
+       HoverHint { text: "Зменшити бітрейт цього потоку на крок" + (modelData.main ? " (клавіша −)." : ".") }
+      }
+      Button {
+       objectName: "flightBarBitrateUp" + modelData.number
+       visible: row.camera && !row.auto
+       enabled: !videoPresets.busy
+       Layout.preferredWidth: 18; Layout.preferredHeight: 14; padding: 0
+       text: "+"; font.pixelSize: 11
+       onClicked: videoPresets.stepBitrateFor(modelData.channel, 1)
+       HoverHint { text: "Збільшити бітрейт цього потоку на крок" + (modelData.main ? " (клавіша +)." : ".") }
+      }
+     }
+     onClicked: { presetMenu.channel = modelData.channel; presetMenu.streamName = modelData.name; presetMenu.items = row.camera ? videoPresets.presetsFor(modelData.channel) : []; presetMenu.popup(row, 0, row.height) }
+     HoverHint { text: (modelData.main ? "Основний потік" : modelData.name) + (row.camera ? ": натисніть, щоб вибрати пресет." : ": цей потік не має налаштувань якості в камері.") }
+    }
+   }
   }
-  BarButton {
-   objectName: "flightBarBitrateDown"
-   enabled: !videoPresets.busy
-   text: "−"
-   Layout.preferredWidth: theme.target
-   onClicked: videoPresets.stepBitrateMain(-1)
-   HoverHint { text: "Зменшити бітрейт камери на крок." }
-  }
-  Text {
-   objectName: "flightBarBitrate"
-   visible: root.bitrateKbps > 0
-   text: (root.bitrateKbps / 1000).toFixed(1).replace(".", ",") + " Мбіт/с"
-   color: root.fg
-   font.family: theme.mono
-   font.pixelSize: 13
-   font.bold: true
-  }
-  BarButton {
-   objectName: "flightBarBitrateUp"
-   enabled: !videoPresets.busy
-   text: "+"
-   Layout.preferredWidth: theme.target
-   onClicked: videoPresets.stepBitrateMain(1)
-   HoverHint { text: "Збільшити бітрейт камери на крок." }
+  Menu {
+   id: presetMenu
+   objectName: "flightBarPresetMenu"
+   property int channel: 0
+   property string streamName: ""
+   property var items: []
+   MenuItem {
+    text: presetMenu.channel >= 0 ? "Авто" : "Немає налаштувань у камері"
+    enabled: presetMenu.channel >= 0
+    checkable: true
+    checked: presetMenu.channel >= 0 && videoPresets.autoFor(presetMenu.channel)
+    onTriggered: videoPresets.chooseFor(presetMenu.channel, "1")
+   }
+   Instantiator {
+    model: presetMenu.items
+    delegate: MenuItem {
+     required property var modelData
+     text: modelData.key + " · " + modelData.name
+     checkable: true
+     checked: modelData.active
+     onTriggered: videoPresets.chooseFor(presetMenu.channel, modelData.key)
+    }
+    onObjectAdded: function(index, object) { presetMenu.insertItem(index + 1, object) }
+    onObjectRemoved: function(index, object) { presetMenu.removeItem(object) }
+   }
+   MenuSeparator { visible: presetMenu.channel >= 0 }
+   MenuItem { visible: presetMenu.channel >= 0; height: visible ? implicitHeight : 0; text: "Налаштувати пресети й межі «Авто»…"; onTriggered: root.openPresets(presetMenu.channel, presetMenu.streamName) }
   }
   Rectangle { Layout.preferredWidth: 1; Layout.preferredHeight: 26; color: theme.hover }
   Info {
@@ -160,17 +236,9 @@ Rectangle {
    value: root.linkValue()
    level: root.linkLevel()
    onClicked: root.openHardware()
-   LinkGraph { width: root.compact ? 64 : 110; height: 20; values: root.linkHistory }
-   HoverHint { text: "Відео за останню хвилину: стовпчик — кадри за секунду, червоний — секунда без відео. Натисніть, щоб побачити все обладнання." }
+   LinkGraph { width: root.compact ? 48 : 80; height: 18; values: root.linkHistory }
+   HoverHint { text: "Тип зв’язку, затримка до дрона і до сервера групи. Графік — відео за останню хвилину: стовпчик — кадри за секунду, червоний — секунда без відео. Натисніть, щоб побачити все обладнання." }
   }
-  Info {
-   objectName: "flightBarFc"
-   caption: "Польотник"
-   value: (root.compact ? "Польотник: " : "") + root.fcValue()
-   level: root.fcLevel()
-   onClicked: root.openHardware()
-  }
-
   Info {
    objectName: "flightBarStarlinkStatus"
    readonly property bool known: typeof starlinkDish !== "undefined" && starlinkDish !== null
@@ -238,7 +306,7 @@ Rectangle {
    elide: Text.ElideRight
    Layout.maximumWidth: root.compact ? 150 : 240
   }
-  BarButton { objectName: "flightMenuToggle"; text: root.compact ? "☰" : "☰ Меню"; onClicked: root.openMenu() }
+  BarButton { objectName: "flightMenuToggle"; text: "☰"; onClicked: root.openMenu(); HoverHint { text: "Меню" } }
   BarButton {
    objectName: "flightBarHide"
    text: "▴"
@@ -247,7 +315,7 @@ Rectangle {
   }
   BarButton {
    objectName: "flightBarLeave"
-   text: root.compact ? "⌂" : "⌂ Головна"
+   text: "⌂"
    onClicked: root.leaveFlight()
    HoverHint { text: "Вийти з екрана польоту. Якщо дрон озброєний, станція перепитає." }
   }

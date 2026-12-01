@@ -59,6 +59,7 @@ class ExtraWindowsRuntime(QObject):
         super().__init__()
         self._demo = False
         self._demo_started = 0
+        self._fps = {}  # window index -> frames shown in the last second (for the flight bar)
         self._demo_dir = Path(demo_dir) if demo_dir else None
         self._devices = devices
         self._workspace = workspace
@@ -163,6 +164,7 @@ class ExtraWindowsRuntime(QObject):
                     "url": self._url(slot, runtime),
                     "display": self.display(slot["streamId"]) if slot["open"] else dict(DISPLAY_DEFAULT),
                     "state": self._state(slot, runtime),
+                    "fps": self._fps.get(index, 0) if slot["open"] else 0,
                 }
             )
         return out
@@ -392,6 +394,13 @@ class ExtraWindowsRuntime(QObject):
     @Slot(int, result=bool)
     def reconnect(self, index):
         return 0 <= index < MAX_WINDOWS and self._slots[index]["open"] and self._runtimes[index].reconnect()
+
+    @Slot(int, int)
+    def reportFps(self, index, fps):
+        """Once a second from each window: how many frames it showed (the flight bar's rows)."""
+        if 0 <= index < MAX_WINDOWS and self._fps.get(index) != int(fps):
+            self._fps[index] = int(fps)
+            self.changed.emit()
 
     @Slot(int)
     def markPlaying(self, index):

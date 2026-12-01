@@ -49,6 +49,43 @@ MIN_BITS_PER_PIXEL = 0.05
 PICTURES = (("640x360", 30), ("960x540", 30), ("1280x720", 30), ("1280x720", 60), ("1920x1080", 60))
 
 
+# «Авто» works within the pilot's limits, set for each stream (owner decision): the highest bitrate,
+# the fewest frames per second, the longest delay to the screen, and what matters more.
+AUTO_LIMIT_DEFAULTS = {"maxKbps": 6144, "minFps": 30, "maxDelayMs": 150, "priority": "smooth"}
+DELAY_CHOICES = (100, 150, 200, 300)
+PRIORITIES = ("smooth", "detail")  # smoothness (keep the frames, lower the size) / detail (the opposite)
+
+
+def validate_limit(key, value):
+    if key == "maxKbps" and int(value) in BITRATE_STEPS:
+        return int(value)
+    if key == "minFps" and int(value) in FPS:
+        return int(value)
+    if key == "maxDelayMs" and int(value) in DELAY_CHOICES:
+        return int(value)
+    if key == "priority" and value in PRIORITIES:
+        return value
+    raise ValueError("limit")
+
+
+def picture_within(kbps: int, min_fps: int = 30, priority: str = "smooth") -> tuple[str, int]:
+    """The picture «Авто» sends at this bitrate: clean enough (no blocks), never under the pilot's
+    fewest frames, the frames first ("smooth") or the size first ("detail")."""
+    fits = []
+    for size in SIZES:
+        w, h = (int(x) for x in size.split("x"))
+        for fps in FPS:
+            if fps >= min_fps and kbps * 1000 >= w * h * fps * MIN_BITS_PER_PIXEL:
+                fits.append((size, fps, w * h))
+    if not fits:
+        return SIZES[0], max(min_fps, FPS[0])
+    if priority == "detail":
+        best = max(fits, key=lambda f: (f[2], f[1]))
+    else:
+        best = max(fits, key=lambda f: (min(f[1], 60), f[2], f[1]))
+    return best[0], best[1]
+
+
 def picture_for(kbps: int) -> tuple[str, int]:
     best = PICTURES[0]
     for size, fps in PICTURES:
@@ -169,7 +206,7 @@ class VideoPresetsRuntime(QObject):
         import time
 
         self._clock = clock or time.monotonic
-        self._auto = AutoDecider()
+        self._autos = {0: AutoDecider(), 1: AutoDecider()}
         self._store = store
         self._devices = devices
         self._connections = connections
@@ -284,27 +321,85 @@ class VideoPresetsRuntime(QObject):
         camera["auto"] = bool(on)
         self._data[device_id] = camera
         self._store.save(self._data)
-        self._auto = AutoDecider()
-        self._say("Авто: станція сама перемикає пресети цієї камери за станом каналу" if on else "Авто вимкнено", True)
+        self._autos[self._channel] = AutoDecider()
+        self._say(
+            "Авто: станція сама підбирає якість цього потоку в межах, які ви задали" if on else "Авто вимкнено", True
+        )
+
+    # --- the limits of «Авто», for the stream shown in the presets window ------------------
+    @Property("QVariantMap", notify=changed)
+    def autoLimits(self):
+        return self._limits()
+
+    def _limits(self):
+        saved = self._camera().get("autoLimits") if self._device_id() else None
+        out = dict(AUTO_LIMIT_DEFAULTS)
+        for key, value in (saved or {}).items():
+            try:
+                out[key] = validate_limit(key, value)
+            except (KeyError, ValueError, TypeError):
+                pass
+        return out
+
+    @Slot(str, "QVariant", result=bool)
+    def setAutoLimit(self, key, value):
+        device_id = self._device_id()
+        if not device_id:
+            return False
+        try:
+            value = validate_limit(key, value)
+        except (ValueError, TypeError):
+            return False
+        camera = self._camera()
+        camera["autoLimits"] = {**self._limits(), key: value}
+        self._data[device_id] = camera
+        self._store.save(self._data)
+        self.changed.emit()
+        return True
+
+    @Property("QVariantList", constant=True)
+    def bitrateChoices(self):
+        return list(BITRATE_STEPS)
+
+    @Property("QVariantList", constant=True)
+    def delayChoices(self):
+        return list(DELAY_CHOICES)
 
     @Slot("QVariantMap")
     def observe(self, sample):
-        """Once a second in flight: how the link behaves. In Auto, may step one preset (main stream)."""
-        self._main(lambda: self._observe(sample))
+        """Once a second in flight: how the link behaves. Each stream in «Авто» may step once."""
+        for channel in (0, 1):
+            self._on(channel, lambda: self._observe(sample))
+
+    def _on(self, channel, action):
+        saved = self._channel
+        self._channel = 1 if int(channel) == 1 else 0
+        try:
+            return action()
+        finally:
+            self._channel = saved
+
+    def _auto_keys(self):
+        """The presets «Авто» may use: within the pilot's highest bitrate."""
+        limit = self._limits()["maxKbps"]
+        keys = [k for k in KEYS if self._slot(k) is not None and self._slot(k)["bitrateKbps"] <= limit]
+        return keys or [k for k in KEYS if self._slot(k) is not None][:1]
 
     def _observe(self, sample):
         if not self.auto or self._busy:
             return
-        step = self._auto.update(dict(sample), self._clock())
+        decider = self._autos[self._channel]
+        decider.target_ms = self._limits()["maxDelayMs"]
+        step = decider.update(dict(sample), self._clock())
         if not step:
             return
-        filled = [k for k in KEYS if self._slot(k) is not None]
-        if not filled:
+        allowed = self._auto_keys()
+        if not allowed:
             return
-        current = self.activeKey if self.activeKey in filled else filled[-1]
-        index = max(0, min(len(filled) - 1, filled.index(current) + step))
-        if filled[index] != current or self.activeKey not in filled:
-            self.apply(filled[index])
+        current = self.activeKey if self.activeKey in allowed else allowed[-1]
+        index = max(0, min(len(allowed) - 1, allowed.index(current) + step))
+        if allowed[index] != current or self.activeKey not in allowed:
+            self.apply(allowed[index])
 
     @Property(bool, notify=changed)
     def busy(self):
@@ -378,7 +473,49 @@ class VideoPresetsRuntime(QObject):
         if preset is None:
             self._say(MESSAGES["empty"], False)
             return False
+        if self.auto:
+            # «Авто» keeps to the pilot's limits: the fewest frames and what matters more.
+            limits = self._limits()
+            size, fps = picture_within(preset["bitrateKbps"], limits["minFps"], limits["priority"])
+            preset = {**preset, "size": size, "fps": fps}
         return self._start({"key": key, "bitrateKbps": preset["bitrateKbps"]}, commands(preset, self._channel))
+
+    # --- the flight bar: one row per stream ---------------------------------------------
+    @Slot(int, result=str)
+    def shortLabelFor(self, channel):
+        """«Авто», a preset's name, or «Як у камері», for the stream's row on the flight bar."""
+        return self._on(channel, self._short_label)
+
+    def _short_label(self):
+        if not self._device_id():
+            return ""
+        if self.auto:
+            return "Авто"
+        preset = self._slot(self.activeKey) if self.activeKey else None
+        return preset["name"] if preset else "Як у камері"
+
+    @Slot(int, result=bool)
+    def autoFor(self, channel):
+        return bool(self._on(channel, lambda: self.auto))
+
+    @Slot(int, result="QVariantList")
+    def presetsFor(self, channel):
+        def rows():
+            return [
+                {"key": k, "name": self._slot(k)["name"], "active": k == self.activeKey and not self.auto}
+                for k in KEYS
+                if self._slot(k) is not None
+            ]
+
+        return self._on(channel, rows)
+
+    @Slot(int, str, result=bool)
+    def chooseFor(self, channel, key):
+        return bool(self._on(channel, lambda: self.choose(key)))
+
+    @Slot(int, int, result=bool)
+    def stepBitrateFor(self, channel, direction):
+        return bool(self._on(channel, lambda: self.stepBitrate(direction)))
 
     @Slot(int, result=bool)
     def setBitrate(self, kbps):
