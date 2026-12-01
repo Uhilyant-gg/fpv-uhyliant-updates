@@ -1,0 +1,21 @@
+{
+  "product": "FPV-Uhyliant",
+  "channel": "test",
+  "version": "2.0.29",
+  "build": 2029,
+  "mandatory": false,
+  "minimumUpdaterVersion": "1.5.0",
+  "package": {
+    "file": "FPV-Uhyliant-v2.0.29-test-UA-Windows.zip",
+    "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-updates/releases/download/v2.0.29/FPV-Uhyliant-v2.0.29-test-UA-Windows.zip",
+    "sha256": "7a237ae7c2550028f381f648c86ff5c8b58da953cc0592f502cdeb421e84c75c"
+  },
+  "releaseNotes": [
+    "Виправлено завантаження ZeroTier; готові розташування вікон і вільне розміщення; банер режиму налаштування ховається вниз; OSD без рамок, розставляється по сітці на екрані польоту; пресет OSD запам’ятовується для пристрою; швидкість у км/год."
+  ],
+  "signature": {
+    "algorithm": "Ed25519",
+    "keyId": "fpv-uhyliant-production-v1",
+    "value": "2JKXh8W4pyUXwJ5mTHDFR38a78VA84w8Yx1hDR2WaSS1IvuzpWg7euIS6iVtE0BbjuTZihtqIrfFMyM95bD7BQ=="
+  }
+}
