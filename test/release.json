@@ -1,21 +1,21 @@
 {
   "product": "FPV-Uhyliant",
   "channel": "test",
-  "version": "2.0.30",
-  "build": 2030,
+  "version": "2.0.31",
+  "build": 2031,
   "mandatory": false,
   "minimumUpdaterVersion": "1.5.0",
   "package": {
-    "file": "FPV-Uhyliant-v2.0.30-test-UA-Windows.zip",
-    "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-updates/releases/download/v2.0.30/FPV-Uhyliant-v2.0.30-test-UA-Windows.zip",
-    "sha256": "ca861ad1d27417dfd2c5c2a3cad62a8b16842fbf75f9237f08505cf3ce3ca0d3"
+    "file": "FPV-Uhyliant-v2.0.31-test-UA-Windows.zip",
+    "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-updates/releases/download/v2.0.31/FPV-Uhyliant-v2.0.31-test-UA-Windows.zip",
+    "sha256": "274c25671085ef47ab045f701221d40e95ec87a4ffe59c6ff6c0aa691ef6cefd"
   },
   "releaseNotes": [
-    "The map works on Windows (map plugin shipped), OSD anywhere with a small arranging bar, three synced teaching streams in the set-up, whole screen by default, updates without restart, station settings without the ZeroTier tab"
+    "Owner's fix list: windows, OSD, centred reticle and horizon with their own look, flight bar with a row per stream, Auto per stream with limits, link graphs, diagnostic hardware panel, shorter flight menu"
   ],
   "signature": {
     "algorithm": "Ed25519",
     "keyId": "fpv-uhyliant-production-v1",
-    "value": "WzA7HkXeG0tBB7vQ9Vi5grnYhA9pw41b00u4Rtftkijcm38MvkKsqXBiUUo1Ow0E5tklS/M2GKKvXI8gymi7AA=="
+    "value": "xqSB1/JPpf38klNH63JQF3eAZgNmU1B2wD08fYrTdTxJ1LPHvsz8fGdpxPfrej0I+NQHSCkiC22KBltf3uurDA=="
   }
 }
