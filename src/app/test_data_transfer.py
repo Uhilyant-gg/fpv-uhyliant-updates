@@ -86,7 +86,7 @@ def test_saving_needs_no_password_and_checks_the_file(tmp_path):
     (server / 'connections.json').write_text(json.dumps({'camera': {}}), encoding='utf-8')
     (personal / 'extra-windows.json').write_text('{"w": [1, 2]}', encoding='utf-8')
     assert transfer.summary == ['Пресети дрона: 1', 'OSD і попередження', 'Відеопресети камер', 'Розташування вікон']
-    assert transfer.lockedSummary == ['Акаунт s@x.com', 'Пристрої: 1']
+    assert transfer.lockedSummary == ['🔒 Пристрої: 1']
     transfer.save()
     assert transfer.ok, transfer.message
     saved = list((tmp_path / 'docs' / 'FPV-Uhyliant').glob('FPV-Uhyliant-*.fub'))
@@ -130,7 +130,7 @@ def test_restore_shows_the_copy_keeps_the_current_state_and_restarts(tmp_path):
     plan = transfer.plan
     assert plan['title'].startswith('Копія від') and 'станція «Схід»' in plan['title']
     assert plan['items'] == ['Кнопки пульта'] and plan['lock'] == 'open'
-    assert plan['lockedItems'] == ['Пристрої: 1', 'Сервери: Група Схід']
+    assert plan['lockedItems'] == ['🔒 Пристрої: 1', '🔒 Сервери: Група Схід']
     assert devices.restored is None, 'nothing changes before the pilot confirms'
     transfer.restore()
     APP.processEvents()

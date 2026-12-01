@@ -164,10 +164,10 @@ class DataTransfer(QObject):
     def lockedSummary(self):
         """The 🔒 part: the account, its servers and the devices."""
         items = getattr(self._devices, 'items', None) or []
-        out = ['Акаунт ' + (self._account.email or ''), 'Пристрої: %d' % sum(1 for x in items if not x.get('archived'))]
+        out = ['🔒 Пристрої: %d' % sum(1 for x in items if not x.get('archived'))]
         names = [x['name'] for x in self._servers_for_copy()]
         if names:
-            out.append('Сервери: ' + ', '.join(names))
+            out.append('🔒 Сервери: ' + ', '.join(names))
         return out
 
     @Property('QVariantMap', notify=changed)
@@ -343,9 +343,9 @@ class DataTransfer(QObject):
         email = read_meta(path).get('account', '')
         locked_items = []
         if plan['lock'] == 'open':
-            locked_items = ['Пристрої: %d' % plan.get('deviceCount', 0)]
+            locked_items = ['🔒 Пристрої: %d' % plan.get('deviceCount', 0)]
             if plan.get('servers'):
-                locked_items.append('Сервери: ' + ', '.join(plan['servers']))
+                locked_items.append('🔒 Сервери: ' + ', '.join(plan['servers']))
         self._plan = {
             'title': self._title(path),
             'items': self._settings_items(plan),
