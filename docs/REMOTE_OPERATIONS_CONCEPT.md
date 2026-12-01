@@ -460,13 +460,19 @@ Account and ends by switching to the new account (restart).
   automatic copy with «Відновити» and «Повернути як було».
 - The station's name moved to «Налаштування сервера» and shows only for a group server (only the
   group's pilots see it).
-- No separate password: a copy is encrypted with the account's backup key (e-mail + password with
-  its own salt, the same on every PC). It is never the key the group servers see, and it is never
-  sent anywhere. Accounts without a password (old ones) are not considered. A copy of another account
-  asks for that account's password (its e-mail is shown, it is stored open in the file).
-- The file holds cameras, streams, drone presets, OSD and alerts, and whole settings files: video
-  presets, camera links, audio, FC port; OSD presets, window layout, controller and its buttons, map
-  marks. Never: camera passwords and keys, flight video, black boxes.
+- A copy has two parts (owner decision, 2026-12-01, replaces "everything encrypted"): the settings
+  (drone presets, OSD and alerts, video presets, audio, FC port, OSD presets, window layout,
+  controller and its buttons, map marks) are open: they restore on any PC without a password. The
+  🔒 part (the account, its joined group servers by invitation code, the devices and their links)
+  is encrypted with the account's backup key (e-mail + password with its own salt, never what the
+  group servers see, never sent anywhere). On the same account it opens by itself; on another, the
+  account's password opens it, or only the settings are restored («Відновити лише налаштування»).
+  Restored joined servers come back to the account list and the station joins each by itself.
+  Saving asks the account's password only once on a PC where it was not typed yet. Old copies with
+  a separate password still open with it.
+- Never in the file: device passwords (the station keeps them only while it runs), an own group
+  server (moved with «Передати сервер»), flight video, black boxes. Automatic copies, kept next to
+  the data itself, leave the 🔒 part open.
 - Saving picks the place by itself (a flash drive when plugged in, else Documents\FPV-Uhyliant)
   and reads the file back. Restoring shows what the file holds first, keeps the current state
   (put back for 7 days), restores and restarts; settings files are put in place at the next start.

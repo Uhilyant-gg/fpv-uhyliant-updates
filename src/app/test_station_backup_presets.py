@@ -81,12 +81,12 @@ class BackupWithPresetsTests(unittest.TestCase):
 
     def test_version_3_backups_still_restore_devices_only(self):
         path = self.dir / "old.fub"
-        original_version = station_backup.VERSION
-        station_backup.VERSION = 3
+        original = station_backup.VERSION, station_backup.ENCRYPTED_VERSION
+        station_backup.VERSION = station_backup.ENCRYPTED_VERSION = 3
         try:
             self.assertTrue(StationBackup(Devices()).exportEncrypted(str(path), "correct horse"))
         finally:
-            station_backup.VERSION = original_version
+            station_backup.VERSION, station_backup.ENCRYPTED_VERSION = original
         self.assertEqual(json.loads(path.read_text())["version"], 3)
         presets = PresetStore(self.dir / "p.json")
         presets.create("Мій", default_settings())

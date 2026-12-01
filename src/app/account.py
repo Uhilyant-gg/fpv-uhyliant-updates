@@ -370,6 +370,16 @@ class AccountRuntime(QObject):
                 key = ''
         return key
 
+    @Slot(str, result=bool)
+    def rememberPassword(self, password):
+        """The current account's password typed once on this PC: its keys are kept (Windows vault)."""
+        person = self._person()
+        if person is None or not check_password(password, person.get('password')):
+            return False
+        self._remember_key(person, password)
+        self._save()
+        return True
+
     @Slot(str, str, result=bool)
     def checkPassword(self, person_id, password):
         person = self._person(person_id)

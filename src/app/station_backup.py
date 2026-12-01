@@ -11,10 +11,15 @@ from settings_presets import PresetError, validate_state
 from station_settings import validate_station_settings
 
 SCHEMA = 'fpv-uhyliant-station-backup'
-VERSION = 5
+VERSION = 6
 # Version 3 files (devices only) remain importable; version 4 adds presets and station settings;
 # version 5 adds the other settings files and an open 'meta' (account e-mail, time, station name).
-SUPPORTED_VERSIONS = (3, 4, 5)
+# Version 6 (owner decision, 2026-12-01) has two parts: the settings, open, and the locked part
+# (devices, their links, the account's servers), encrypted with the account's backup key. Automatic
+# copies, kept next to the data itself, leave the locked part open.
+ENCRYPTED_VERSION = 5
+SUPPORTED_VERSIONS = (3, 4, 5, 6)
+LOCKED_SERVER_FILES = ('connections.json',)
 # Settings files that go into a copy whole: of the server (shared) and of the pilot (personal).
 SERVER_FILES = ('video-presets.json', 'connections.json', 'camera-audio.json', 'fc-link.json')
 PERSONAL_FILES = (
@@ -58,7 +63,7 @@ def _seal(payload, password, meta=None):
     nonce = secrets.token_bytes(12)
     header = {
         'schema': SCHEMA,
-        'version': VERSION,
+        'version': ENCRYPTED_VERSION,
         'kdf': KDF,
         'cipher': CIPHER,
         'scrypt': {'n': N, 'r': R, 'p': P},
@@ -134,7 +139,7 @@ def _valid_files(value):
     return out
 
 
-def stage_files(files, server_dir):
+def stage_files(files, server_dir, covered=None):
     """Restored settings files wait in the server folder; the station puts them in place at its next start."""
     root = Path(server_dir) / PENDING
     temp = Path(server_dir) / (PENDING + '.tmp')
@@ -146,8 +151,9 @@ def stage_files(files, server_dir):
         (temp / group).mkdir(parents=True, exist_ok=True)
         for name, value in files.get(group, {}).items():
             (temp / group / name).write_text(json.dumps(value, ensure_ascii=False, indent=1), encoding='utf-8')
-    # A full copy: a settings file it does not have is removed too.
-    (temp / 'complete').write_text('1', encoding='ascii')
+    # The files the copy speaks for: one of them it does not have is removed too.
+    names = list(covered) if covered is not None else list(SERVER_FILES) + list(PERSONAL_FILES)
+    (temp / 'complete').write_text(json.dumps(names), encoding='utf-8')
     if root.exists():
         import shutil
 
@@ -160,7 +166,11 @@ def apply_pending(server_dir, personal_dir):
     root = Path(server_dir) / PENDING
     if not root.is_dir():
         return 0
-    complete = (root / 'complete').is_file()
+    try:
+        covered = json.loads((root / 'complete').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        covered = []
+    complete = set(covered) if isinstance(covered, list) else set()
     count = 0
     for group, folder, names in (
         ('server', Path(server_dir), SERVER_FILES),
@@ -172,7 +182,7 @@ def apply_pending(server_dir, personal_dir):
                 folder.mkdir(parents=True, exist_ok=True)
                 os.replace(source, folder / name)
                 count += 1
-            elif complete and (folder / name).is_file():
+            elif name in complete and (folder / name).is_file():
                 (folder / name).unlink()
     import shutil
 
@@ -247,9 +257,21 @@ class StationBackup(QObject):
         """Validate every part of a decrypted payload before anything is restored."""
         if payload.get('schema') != SCHEMA or payload.get('version') not in SUPPORTED_VERSIONS:
             return None
-        if not self.devices.validateSnapshot(payload.get('devices')):
+        settings_only = payload.get('version') == VERSION and payload.get('devices') is None
+        if not settings_only and not self.devices.validateSnapshot(payload.get('devices')):
             return None
-        pending = {'devices': payload['devices'], 'settings': None, 'presets': None, 'files': None}
+        pending = {
+            'devices': payload.get('devices'),
+            'settings': None,
+            'presets': None,
+            'files': None,
+            'servers': payload.get('servers') or [],
+            'covered': payload.get('covered'),
+        }
+        if not isinstance(pending['servers'], list) or not all(
+            isinstance(x, dict) and isinstance(x.get('code'), str) for x in pending['servers']
+        ):
+            return None
         try:
             if 'files' in payload:
                 pending['files'] = _valid_files(payload['files'])
@@ -260,6 +282,96 @@ class StationBackup(QObject):
         except (ValueError, PresetError, TypeError):
             return None
         return pending
+
+    # --- version 6: settings open, the locked part with the account's key ----------------------
+    def write_file(self, path, meta, key=None, servers=()):
+        """A two-part copy. key: the account's backup key for the locked part; None leaves it open
+        (automatic copies, kept next to the data). True when written."""
+        try:
+            payload = self._payload()
+            files = payload.get('files') or {'server': {}, 'personal': {}}
+            settings = {k: payload[k] for k in ('stationSettings', 'presets') if k in payload}
+            settings['files'] = {
+                'server': {n: v for n, v in files['server'].items() if n not in LOCKED_SERVER_FILES},
+                'personal': files['personal'],
+            }
+            locked = {
+                'devices': payload['devices'],
+                'files': {'server': {n: v for n, v in files['server'].items() if n in LOCKED_SERVER_FILES}},
+                'servers': [dict(x) for x in servers],
+            }
+            wrapper = {
+                'schema': SCHEMA,
+                'version': VERSION,
+                'meta': dict(meta or {}),
+                'settings': settings,
+                'lockedEncrypted': bool(key),
+                'locked': _seal(locked, key, meta) if key else locked,
+            }
+            target = Path(path)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            temp = target.with_suffix(target.suffix + '.tmp')
+            temp.write_text(json.dumps(wrapper, ensure_ascii=False, indent=1), encoding='utf-8')
+            os.replace(temp, target)
+            return True
+        except (OSError, TypeError, ValueError, KeyError, PresetError):
+            return False
+
+    def inspect_file(self, path, key=''):
+        """What a two-part copy holds. {} when it is not one; 'lock' is 'open' or 'closed' (the
+        locked part did not open with this key). The open parts are prepared for restoreInspected."""
+        self._pending = None
+        try:
+            wrapper = json.loads(Path(path).read_text(encoding='utf-8'))
+        except (OSError, ValueError, UnicodeError):
+            return {}
+        if not isinstance(wrapper, dict) or wrapper.get('schema') != SCHEMA or wrapper.get('version') != VERSION:
+            return {}
+        settings, locked = wrapper.get('settings'), wrapper.get('locked')
+        if not isinstance(settings, dict):
+            return {}
+        if wrapper.get('lockedEncrypted'):
+            try:
+                locked = _open(locked, key) if key else None
+            except (TypeError, ValueError, KeyError, InvalidTag, UnicodeError):
+                locked = None
+        if locked is not None and not isinstance(locked, dict):
+            return {}
+        sfiles = settings.get('files') or {}
+        lfiles = (locked or {}).get('files') or {}
+        if not isinstance(sfiles, dict) or not isinstance(lfiles, dict):
+            return {}
+        payload = {
+            'schema': SCHEMA,
+            'version': VERSION,
+            'devices': (locked or {}).get('devices'),
+            'files': {
+                'server': {**(sfiles.get('server') or {}), **(lfiles.get('server') or {})},
+                'personal': sfiles.get('personal') or {},
+            },
+            'servers': (locked or {}).get('servers') or [],
+            'covered': [n for n in SERVER_FILES + PERSONAL_FILES if locked is not None or n not in LOCKED_SERVER_FILES],
+        }
+        for k in ('stationSettings', 'presets'):
+            if k in settings:
+                payload[k] = settings[k]
+        pending = self._pending_from(payload)
+        if pending is None or (locked is not None and pending['devices'] is None):
+            return {}
+        self._pending = pending
+        files = pending['files'] or {}
+        return {
+            'lock': 'open' if locked is not None else 'closed',
+            'deviceCount': len(pending['devices']['devices']) if pending['devices'] else 0,
+            'servers': [str(x.get('name') or x['code']) for x in pending['servers']],
+            'presetCount': len(pending['presets']['presets']) if pending['presets'] is not None else 0,
+            'includesSettings': pending['settings'] is not None,
+            'files': sorted(list(files.get('server', {})) + list(files.get('personal', {}))),
+            'execution': 'explicit-confirmation-required',
+        }
+
+    def pending_servers(self):
+        return list((self._pending or {}).get('servers') or [])
 
     def _set(self, ready, reason, manifest=None):
         self._result = {'ready': bool(ready), 'reason': reason, 'manifest': dict(manifest or {})}
@@ -350,7 +462,7 @@ class StationBackup(QObject):
             return False
         pending = self._pending
         self._pending = None
-        if not self.devices.restoreSnapshot(pending['devices']):
+        if pending['devices'] is not None and not self.devices.restoreSnapshot(pending['devices']):
             self._set(
                 False,
                 (
@@ -377,7 +489,7 @@ class StationBackup(QObject):
             return False
         if pending.get('files') and self.server_dir is not None:
             try:
-                stage_files(pending['files'], self.server_dir)
+                stage_files(pending['files'], self.server_dir, pending.get('covered'))
             except OSError:
                 self._set(False, 'Пристрої та пресети відновлено, але не вдалося підготувати інші налаштування.')
                 self.restored.emit()
