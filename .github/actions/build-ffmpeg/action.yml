@@ -38,12 +38,19 @@ runs:
       run: |
         # On failure show why: configure only prints the first line of what went wrong.
         trap 'status=$?; if [ $status -ne 0 ]; then tail -n 80 ffbuild/config.log; fi' EXIT
+        # libsrt's pkg-config asks for the shared libgcc_s, which clashes with a fully static exe.
+        for pc in /mingw64/lib/pkgconfig/srt.pc /mingw64/lib/pkgconfig/haisrt.pc; do
+          [ -f "$pc" ] && sed -i -E 's/(^|[[:space:]])-lgcc_s([[:space:]]|$)/ /g' "$pc"
+        done
+        grep -h '^Libs' /mingw64/lib/pkgconfig/srt.pc || true
         ./configure \
           --arch=x86_64 --target-os=mingw32 --cross-prefix=x86_64-w64-mingw32- \
           --ar=ar --ranlib=ranlib --windres=windres --strip=strip --nm=nm \
           --prefix="$GITHUB_WORKSPACE/ffmpeg-build" \
           --disable-everything --disable-doc --disable-debug --enable-small --disable-autodetect \
-          --pkg-config=pkg-config --pkg-config-flags=--static --extra-ldflags=-static \
+          --disable-ffprobe --disable-ffplay \
+          --pkg-config=pkg-config --pkg-config-flags=--static \
+          --extra-ldflags="-static -static-libgcc -static-libstdc++" \
           --extra-libs="-lstdc++ -lws2_32 -lcrypt32 -lbcrypt" \
           --enable-protocol=file,pipe,tcp,udp,tls,rtmp,rtmps,libsrt \
           --enable-demuxer=rawvideo \
