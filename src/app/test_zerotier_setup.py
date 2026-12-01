@@ -92,3 +92,21 @@ def test_not_on_windows_the_site_is_offered():
     assert not setup.canInstall
     setup.install()
     assert setup.state == 'failed'
+
+
+def test_the_download_says_who_it_is(monkeypatch, tmp_path):
+    # ZeroTier's server answers 403 to Python's default User-Agent.
+    import io
+    import urllib.request
+
+    import zerotier_setup
+
+    seen = {}
+
+    def urlopen(request, timeout):
+        seen['agent'] = request.get_header('User-agent')
+        return io.BytesIO(b'msi')
+
+    monkeypatch.setattr(urllib.request, 'urlopen', urlopen)
+    zerotier_setup.ZeroTierSetup._http_download(zerotier_setup.INSTALLER_URL, tmp_path / 'z.msi')
+    assert seen['agent'].startswith('FPV-Uhyliant/') and (tmp_path / 'z.msi').read_bytes() == b'msi'

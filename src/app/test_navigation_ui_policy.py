@@ -197,6 +197,8 @@ class NavigationUiPolicyTests(unittest.TestCase):
         self.assertIn('onOpenFlightScreenSettings:setupSim.start()', self.main)
         self.assertIn('currentIndex:!connected&&!setupMode?0', self.main)
         self.assertIn('РЕЖИМ НАЛАШТУВАННЯ — дані не справжні', self.main)
+        self.assertIn('objectName: "setupHide"', self.main, 'the banner slides down out of the way')
+        self.assertIn('objectName: "setupTab"', self.main, 'a small tab brings it back')
         self.assertIn('property var t:setupMode?setupSim.telemetry:telemetryRuntime.telemetry', self.main)
 
     def test_home_is_my_cameras_with_one_action_per_card(self):

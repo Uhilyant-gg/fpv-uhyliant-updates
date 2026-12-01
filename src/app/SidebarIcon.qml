@@ -77,6 +77,25 @@ Canvas {
    ctx.fillRect(0.64 * s, 0.28 * s, 0.2 * s, 0.07 * s)
    ctx.fillRect(0.16 * s, 0.65 * s, 0.24 * s, 0.07 * s)
    ctx.beginPath(); ctx.moveTo(0.5 * s, 0.42 * s); ctx.lineTo(0.5 * s, 0.58 * s); ctx.moveTo(0.42 * s, 0.5 * s); ctx.lineTo(0.58 * s, 0.5 * s); ctx.stroke()
+  } else if (kind === "hand") {
+   // Arranging the OSD: a hand with the index finger pointing, dragging a small element.
+   ctx.strokeRect(0.08 * s, 0.1 * s, 0.3 * s, 0.16 * s)
+   ctx.beginPath()
+   ctx.moveTo(0.44 * s, 0.9 * s); ctx.lineTo(0.38 * s, 0.62 * s); ctx.lineTo(0.28 * s, 0.5 * s)
+   ctx.quadraticCurveTo(0.32 * s, 0.42 * s, 0.4 * s, 0.48 * s); ctx.lineTo(0.46 * s, 0.54 * s)
+   ctx.lineTo(0.46 * s, 0.2 * s); ctx.quadraticCurveTo(0.52 * s, 0.13 * s, 0.58 * s, 0.2 * s)
+   ctx.lineTo(0.58 * s, 0.44 * s); ctx.lineTo(0.78 * s, 0.48 * s)
+   ctx.quadraticCurveTo(0.86 * s, 0.5 * s, 0.84 * s, 0.6 * s); ctx.lineTo(0.78 * s, 0.9 * s)
+   ctx.stroke()
+  } else if (kind === "move") {
+   // Arranging the OSD: four arrows from the middle.
+   ctx.beginPath()
+   ctx.moveTo(0.5 * s, 0.12 * s); ctx.lineTo(0.5 * s, 0.88 * s); ctx.moveTo(0.12 * s, 0.5 * s); ctx.lineTo(0.88 * s, 0.5 * s)
+   ctx.moveTo(0.4 * s, 0.22 * s); ctx.lineTo(0.5 * s, 0.12 * s); ctx.lineTo(0.6 * s, 0.22 * s)
+   ctx.moveTo(0.4 * s, 0.78 * s); ctx.lineTo(0.5 * s, 0.88 * s); ctx.lineTo(0.6 * s, 0.78 * s)
+   ctx.moveTo(0.22 * s, 0.4 * s); ctx.lineTo(0.12 * s, 0.5 * s); ctx.lineTo(0.22 * s, 0.6 * s)
+   ctx.moveTo(0.78 * s, 0.4 * s); ctx.lineTo(0.88 * s, 0.5 * s); ctx.lineTo(0.78 * s, 0.6 * s)
+   ctx.stroke()
   } else if (kind === "local") {
    // Local network: a router with two antennas.
    ctx.beginPath(); ctx.roundedRect(0.14 * s, 0.52 * s, 0.72 * s, 0.26 * s, 0.06 * s, 0.06 * s); ctx.stroke()

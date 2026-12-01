@@ -484,3 +484,16 @@ Account and ends by switching to the new account (restart).
   text is about devices in general (the list, adding, the archive, the group, the copy, ZeroTier)
   it says «пристрій» / «пристрої». «Камера» stays where it is about the camera itself: video,
   bitrate, video presets, OpenIPC firmware, the camera's microphone and USB video.
+
+## OSD (owner decisions, 2026-12-01)
+
+- On the video the OSD elements are text only (no frame, no background); arranging happens only on
+  the flight screen, along a barely visible fine grid (about 1/80 of the screen), so they always
+  line up. «Налаштування OSD» has no preview; its button «Розставити елементи на екрані польоту»
+  starts arranging (in the setup mode when no device is open).
+- Sidebar: «OSD» (an eye: shown / hidden, O; ⚙ — the OSD settings) and «Розставити OSD» (a hand).
+  No captions under the sidebar tiles.
+- OSD presets: the pilot saves and chooses them; the chosen one is remembered for the device and
+  applied by itself the next time that device opens.
+- Speed is always in km/h. Nothing hides by itself («лише важливе» — no), and no big warning banner
+  in the middle.

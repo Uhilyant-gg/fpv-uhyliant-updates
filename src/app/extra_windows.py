@@ -23,6 +23,7 @@ DEFAULT_WIDTH = 0.3
 MIN_WIDTH, MAX_WIDTH = 0.12, 0.7
 # Windows never lie over each other (owner's rule): this gap stays between them.
 GAP = 0.006
+FREE_KEY = "freePlacement"  # a setting of the pilot, next to the cameras' arrangements
 
 
 DISPLAY_DEFAULT = {"fill": False, "rotate": 0, "mirror": False, "osd": False}
@@ -270,6 +271,12 @@ class ExtraWindowsRuntime(QObject):
 
     def _place(self, index, x, y, w):
         slot = self._slots[index]
+        if self.freePlacement:
+            # Free placement: the window stays exactly where and as big as the pilot put it, even over
+            # another one; it is only kept on screen.
+            w = _clamp(w, MIN_WIDTH, min(MAX_WIDTH, 1 / (9 / 16 * self._aspect)))
+            slot["x"], slot["y"], slot["w"] = _clamp(x, 0.0, 1.0 - w), _clamp(y, 0.0, 1.0 - self._height(w)), w
+            return True
         spot = self._fit(index, x, y, w)
         if spot is None:
             if slot["w"] and self._free(index, slot["x"], slot["y"], slot["w"]):
@@ -354,6 +361,25 @@ class ExtraWindowsRuntime(QObject):
         self._path.parent.mkdir(parents=True, exist_ok=True)
         self._path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
 
+    @Property(bool, notify=changed)
+    def freePlacement(self):
+        """The pilot places the windows freely (they may overlap); off: the station keeps them apart."""
+        return bool(self._load().get(FREE_KEY))
+
+    @Slot(bool)
+    def setFreePlacement(self, value):
+        data = self._load()
+        data[FREE_KEY] = bool(value)
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        self._path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        if not value:
+            # Back to the station's arrangement: windows are moved apart again.
+            for index, slot in enumerate(self._slots):
+                if slot["open"]:
+                    self._place(index, slot["x"], slot["y"], slot["w"])
+            self._save()
+        self.changed.emit()
+
     def _current(self):
         return [{"streamId": s["streamId"], "x": s["x"], "y": s["y"], "w": s["w"]} for s in self._slots if s["open"]]
 
@@ -411,6 +437,54 @@ class ExtraWindowsRuntime(QObject):
             except (KeyError, TypeError, ValueError):
                 continue
         return out
+
+    def _standard(self):
+        """Ready arrangements built from what this device has: the second video (another stream,
+        a thermal or USB camera) and the map. One is offered only when there is something for it."""
+        primary = self._primary_id()
+        others = [s for s in self._streams() if s.get("id") != primary]
+        # A thermal camera first: it is what a pilot puts next to the main video.
+        videos = [s.get("id") for s in sorted(others, key=lambda s: s.get("kind") != "thermal")]
+        out = []
+        if videos:
+            out.append(
+                {
+                    "key": "pip",
+                    "name": "Картинка в картинці",
+                    "windows": [{"streamId": videos[0], "x": 0.73, "y": 0.72, "w": 0.25}],
+                }
+            )
+        out.append(
+            {"key": "map", "name": "Карта в куті", "windows": [{"streamId": MAP_ID, "x": 0.73, "y": 0.03, "w": 0.25}]}
+        )
+        if videos:
+            row = videos[: MAX_WINDOWS - 1] + [MAP_ID]
+            width = 0.22
+            gap = (1 - width * len(row)) / (len(row) + 1)
+            out.append(
+                {
+                    "key": "row",
+                    "name": "Усе знизу рядком",
+                    "windows": [
+                        {"streamId": sid, "x": round(gap + i * (width + gap), 3), "y": 0.74, "w": width}
+                        for i, sid in enumerate(row)
+                    ],
+                }
+            )
+        return out
+
+    @Property("QVariantList", notify=changed)
+    def standardLayouts(self):
+        """Ready arrangements (not deletable), before the pilot's own."""
+        return [{"key": i["key"], "name": i["name"], "windows": self._shapes(i["windows"])} for i in self._standard()]
+
+    @Slot(str, result=int)
+    def applyStandard(self, key):
+        item = next((i for i in self._standard() if i["key"] == key), None)
+        if item is None:
+            return 0
+        self.closeAll()
+        return self._open_all(item["windows"])
 
     @Property("QVariantList", notify=changed)
     def lastWindows(self):

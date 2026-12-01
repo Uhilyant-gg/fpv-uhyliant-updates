@@ -27,9 +27,12 @@ def clean_name(name) -> str:
 class OsdPresetsRuntime(QObject):
     changed = Signal()
 
-    def __init__(self, station, path):
+    def __init__(self, station, path, devices=None):
         super().__init__()
         self._station = station
+        self._devices = devices
+        self._by_device: dict[str, str] = {}  # the preset the pilot chose for each device
+        self._device = ""
         self._path = Path(path)
         self._presets: list[dict] = []
         self._active = ""
@@ -43,6 +46,9 @@ class OsdPresetsRuntime(QObject):
         elif self._find(self._active) is None:
             self._active = self._presets[0]["id"]
         station.changed.connect(self._follow_station)
+        if devices is not None and getattr(devices, "changed", None) is not None:
+            devices.changed.connect(self._device_changed)
+            self._device_changed()
 
     # --- storage ---------------------------------------------------------------
     def _current(self) -> dict:
@@ -65,13 +71,20 @@ class OsdPresetsRuntime(QObject):
             if name and pid:
                 self._presets.append({"id": pid, "name": name, "osd": osd})
         self._active = str(data.get("active", ""))
+        by_device = data.get("byDevice")
+        if isinstance(by_device, dict):
+            self._by_device = {str(k): str(v) for k, v in by_device.items() if isinstance(v, str)}
 
     def _save(self):
         try:
             self._path.parent.mkdir(parents=True, exist_ok=True)
             tmp = self._path.with_suffix(".tmp")
             tmp.write_text(
-                json.dumps({"active": self._active, "presets": self._presets}, ensure_ascii=False, indent=1),
+                json.dumps(
+                    {"active": self._active, "presets": self._presets, "byDevice": self._by_device},
+                    ensure_ascii=False,
+                    indent=1,
+                ),
                 encoding="utf-8",
             )
             tmp.replace(self._path)
@@ -93,6 +106,16 @@ class OsdPresetsRuntime(QObject):
             active["osd"] = current
             self._save()
             self.changed.emit()
+
+    def _device_changed(self):
+        """Another device opened: its own OSD preset comes back by itself."""
+        device = str(getattr(self._devices, "activeId", "") or "")
+        if device == self._device:
+            return
+        self._device = device
+        pid = self._by_device.get(device)
+        if device and pid and pid != self._active and self._find(pid) is not None:
+            self.select(pid)
 
     # --- what QML sees ---------------------------------------------------------
     @Property("QVariantList", notify=changed)
@@ -124,6 +147,8 @@ class OsdPresetsRuntime(QObject):
         preset = {"id": uuid.uuid4().hex, "name": name, "osd": self._current()}
         self._presets.append(preset)
         self._active = preset["id"]
+        if self._device:
+            self._by_device[self._device] = preset["id"]
         self._message = f"Створено пресет «{name}»."
         self._save()
         self.changed.emit()
@@ -147,6 +172,9 @@ class OsdPresetsRuntime(QObject):
             return False
         self._active = pid
         self._message = ""
+        if self._device:
+            # The chosen preset stays with this device and is applied the next time it opens.
+            self._by_device[self._device] = pid
         self._save()
         self.changed.emit()
         return True

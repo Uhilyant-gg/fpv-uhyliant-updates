@@ -2,7 +2,8 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// The pilot's layouts of the additional windows, as little pictures of the screen.
+// Layouts of the additional windows, as little pictures of the screen: only the main video, as
+// last time, the ready ones (picture in picture, map in the corner, all in a row) and the pilot's own.
 // Nothing opens unless the pilot presses it; what each tile does is said in its hint.
 Item {
  Theme { id: theme }
@@ -99,6 +100,16 @@ Item {
    HoverHint { text: "Як минулого разу" }
   }
   Repeater {
+   model: extraWindows.standardLayouts
+   delegate: Tile {
+    required property var modelData
+    objectName: "layoutStandard"
+    shapes: modelData.windows
+    onClicked: { extraWindows.applyStandard(modelData.key); root.closeRequested() }
+    HoverHint { text: modelData.name }
+   }
+  }
+  Repeater {
    model: extraWindows.layouts
    delegate: Tile {
     required property var modelData
@@ -110,6 +121,20 @@ Item {
     onDeleteRequested: extraWindows.deleteLayout(index)
     HoverHint { text: modelData.name + " · вікон: " + modelData.count + ". Натисніть, щоб відкрити; ✕ — видалити." }
    }
+  }
+  Tile {
+   objectName: "layoutFree"
+   badge: "✥"
+   checkable: true
+   checked: extraWindows.freePlacement
+   onClicked: extraWindows.setFreePlacement(!extraWindows.freePlacement)
+   background: Rectangle {
+    radius: 10
+    color: extraWindows.freePlacement ? theme.pressed : theme.surface2
+    border.color: extraWindows.freePlacement ? theme.accent : theme.line
+    border.width: extraWindows.freePlacement ? 2 : 1
+   }
+   HoverHint { text: extraWindows.freePlacement ? "Вільне розміщення увімкнено: вікна стоять там, куди ви їх поставили. Натисніть, щоб станція знову розставляла їх сама." : "Вільне розміщення: ставте вікна куди завгодно й будь-якого розміру, навіть одне поверх іншого." }
   }
   Tile {
    objectName: "layoutSave"

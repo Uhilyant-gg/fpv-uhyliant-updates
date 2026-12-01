@@ -205,12 +205,18 @@ ApplicationWindow {
     y: -parent.height * 0.06 + Math.cos(phase * 0.7) * parent.height * 0.04
     NumberAnimation on phase { running: w.setupMode; from: 0; to: Math.PI * 2; duration: 24000; loops: Animation.Infinite }
    }
-   // Clearly not a real flight: the banner, the scenarios to see every warning, and leaving.
+   // Clearly not a real flight: the banner, the scenarios to see every warning, and leaving. «▾»
+   // slides it down out of the way; a small tab at the bottom brings it back.
    Rectangle {
+    id: setupBanner
     objectName: "setupBanner"
     visible: w.setupMode
+    property bool hidden: false
+    onVisibleChanged: if (!visible) hidden = false  // every new setup starts with the banner shown
     z: 76
-    anchors.bottom: parent.bottom; anchors.horizontalCenter: parent.horizontalCenter; anchors.bottomMargin: 14
+    anchors.horizontalCenter: parent.horizontalCenter
+    y: hidden ? parent.height + 4 : parent.height - height - 14
+    Behavior on y { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
     width: Math.min(parent.width - 24, setupColumn.implicitWidth + 28)
     height: setupColumn.implicitHeight + 18
     radius: 10
@@ -225,6 +231,16 @@ ApplicationWindow {
       Layout.alignment: Qt.AlignHCenter
       Text { text: "РЕЖИМ НАЛАШТУВАННЯ — дані не справжні"; color: "white"; font.pixelSize: 16; font.bold: true }
       Button { objectName: "setupDone"; text: "Готово"; onClicked: setupSim.stop() }
+      Button {
+       objectName: "setupHide"
+       text: "▾"
+       font.pixelSize: 16
+       Accessible.name: "Сховати вниз"
+       ToolTip.visible: hovered; ToolTip.text: "Сховати вниз, щоб не заважав"
+       onClicked: setupBanner.hidden = true
+       background: Rectangle { radius: 7; color: parent.hovered ? "#44ffffff" : "#22ffffff" }
+       contentItem: Text { text: parent.text; font: parent.font; color: "white"; leftPadding: 10; rightPadding: 10; verticalAlignment: Text.AlignVCenter }
+      }
      }
      RowLayout {
       spacing: 4
@@ -245,6 +261,19 @@ ApplicationWindow {
      }
      Text { visible: setupSim.alertText !== ""; text: setupSim.alertText; color: "#ffd88a"; font.pixelSize: 13; Layout.alignment: Qt.AlignHCenter }
     }
+   }
+   // The hidden banner's tab: still clearly the setup mode; a press brings the banner back.
+   Rectangle {
+    objectName: "setupTab"
+    visible: w.setupMode && setupBanner.hidden
+    z: 76
+    anchors.horizontalCenter: parent.horizontalCenter; anchors.bottom: parent.bottom
+    width: tabText.implicitWidth + 28; height: 30
+    radius: 8
+    color: "#ee3a2a05"
+    border.color: theme.overlayWarn; border.width: 2
+    Text { id: tabText; anchors.centerIn: parent; text: "Режим налаштування ▴"; color: "white"; font.pixelSize: 13; font.bold: true }
+    MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: setupBanner.hidden = false }
    }
    // What a recording of the flight screen shows: the video, and if chosen the station's OSD and the
    // additional windows. It lies under everything (never seen) and is grabbed at the chosen rate;
@@ -428,21 +457,6 @@ ApplicationWindow {
     mapShown: w.mainSource >= 0 && extraWindows.windows[w.mainSource] !== undefined && extraWindows.windows[w.mainSource].kind === "map"
     onPositionChanged: function(name, x, y) { w.osdUndo = w.osdUndo.concat([station.osdElements]); station.setOSDElementPosition(name, x, y) }
    }
-   // On/off for the OSD on the main video (also the O key).
-   Button {
-    objectName: "mainOsdToggle"
-    z: 30
-    visible: !w.osdMoving && station.osdSourceMode !== "video"
-    anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.margins: 10
-    implicitWidth: 64; implicitHeight: 34
-    opacity: hovered ? 1 : 0.6
-    text: station.osdEnabled ? "OSD ✓" : "OSD"
-    font.bold: true
-    onClicked: station.setOSDEnabled(!station.osdEnabled)
-    background: Rectangle { radius: 8; color: theme.overlay; border.color: station.osdEnabled ? theme.overlayOk : theme.overlayDim }
-    contentItem: Text { text: parent.text; color: theme.overlayText; font: parent.font; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-    HoverHint { text: station.osdEnabled ? "Сховати OSD на основному відео (O)." : "Показати OSD на основному відео (O)." }
-   }
    // While arranging: what to do, and the way out.
    Rectangle {
     objectName: "osdMoveBar"
@@ -454,7 +468,7 @@ ApplicationWindow {
     RowLayout {
      id: moveRow
      anchors.centerIn: parent; spacing: 8
-     Text { text: "Перетягніть елементи OSD · вони прилипають один до одного"; color: theme.overlayText; font.bold: true }
+     Text { text: "Перетягніть елементи OSD · вони стають рівно по сітці"; color: theme.overlayText; font.bold: true }
      Button { objectName: "osdMoveUndo"; text: "↶"; enabled: w.osdUndo.length > 0; onClicked: w.undoOsdMove(); HoverHint { text: "Повернути попередній крок (Ctrl+Z)." } }
      Button { objectName: "osdMoveReset"; text: "Як було за замовчуванням"; onClicked: { w.osdUndo = w.osdUndo.concat([station.osdElements]); station.setOSDElements({}) } }
      Button { objectName: "osdMoveCancel"; text: "Скасувати"; onClicked: w.finishOsdMove(false); HoverHint { text: "Повернути розстановку, як була до початку (Esc)." } }
@@ -701,7 +715,7 @@ ApplicationWindow {
  }
  Popup{id:timelinePopup;objectName:"timelinePopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(760,w.width-40);height:Math.min(560,w.height-48);background:Rectangle{color:theme.surface;border.color:theme.lineStrong;radius:14}onAboutToShow:timelineContent.active=true;contentItem:Loader{id:timelineContent;objectName:"timelineContent";anchors.fill:parent;active:false;sourceComponent:Component{TimelinePanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:timelinePopup.close()}}}}
  Popup{id:backupPopup;objectName:"backupPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(700,w.width-40);height:Math.min(600,w.height-48);background:Rectangle{color:theme.surface;border.color:theme.lineStrong;radius:14}onAboutToShow:backupContent.active=true;onClosed:if(backupContent.item)backupContent.item.clearSensitiveFields();contentItem:Loader{id:backupContent;objectName:"backupContent";anchors.fill:parent;active:false;sourceComponent:Component{DataTransferPanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:backupPopup.close()}}}}
- Popup{id:osdSettingsPopup;objectName:"osdSettingsPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(1180,w.width-40);height:Math.min(900,w.height-48);background:Rectangle{color:theme.surface;border.color:theme.lineStrong;radius:14}onAboutToShow:osdSettingsLoader.active=true;contentItem:Loader{id:osdSettingsLoader;objectName:"osdSettingsLoader";anchors.fill:parent;active:false;sourceComponent:Component{OsdSettingsPanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:osdSettingsPopup.close()}}}}
+ Popup{id:osdSettingsPopup;objectName:"osdSettingsPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(1180,w.width-40);height:Math.min(900,w.height-48);background:Rectangle{color:theme.surface;border.color:theme.lineStrong;radius:14}onAboutToShow:osdSettingsLoader.active=true;contentItem:Loader{id:osdSettingsLoader;objectName:"osdSettingsLoader";anchors.fill:parent;active:false;sourceComponent:Component{OsdSettingsPanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:osdSettingsPopup.close();onArrangeOnScreen:{osdSettingsPopup.close();if(!w.connected&&!w.setupMode)setupSim.start();w.startOsdMove()}}}}}
  Popup{id:preflightPopup;objectName:"preflightPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(860,w.width-40);height:Math.min(640,w.height-48);background:Rectangle{color:theme.surface;border.color:theme.lineStrong;radius:14}onAboutToShow:{preflightContent.active=true;controllerRuntime.observe();if(devicesModel.activeId!==""&&!linkTest.running)linkTest.start()}onClosed:{linkTest.stop()}contentItem:Loader{id:preflightContent;objectName:"preflightContent";anchors.fill:parent;active:false;sourceComponent:Component{PreflightPanel{anchors.fill:parent;anchors.margins:16;cameraName:devicesModel.activeName;linkKind:flightBar.linkKind;linkLabel:flightBar.linkKindLabel;linkStatus:flightBar.linkStatus;video:vd;telemetry:t;network:net;navigation:ext;nextAction:homeDashboard.nextAction;osdEnabled:station.osdEnabled;controllerHealth:controllerRuntime.health;controllerDetail:controllerRuntime.summary;onCloseRequested:preflightPopup.close();onOpenOsdSettings:function(){preflightPopup.close();w.openOsdSettings()}onOpenDiagnostics:function(){preflightPopup.close();diagnostics.open()}}}}}
  // No system title bar: leaving the program is a menu item and always asks first.
  function askQuit(){quitConfirm.open()}

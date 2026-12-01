@@ -6,6 +6,7 @@ Item {
  Theme { id: theme }
  id: root
  signal closeRequested()
+ signal arrangeOnScreen()
  property var elementOptions: [
   {name:"link", label:"Стан зв’язку", shortLabel:"Зв’язок"},
   {name:"arm", label:"Стан ARM", shortLabel:"ARM"},
@@ -22,7 +23,6 @@ Item {
   {name:"reticle", label:"Приціл"},
   {name:"horizon", label:"Штучний горизонт", shortLabel:"Горизонт"}
  ]
- property var aspectRatios: [16 / 9, 4 / 3, 1, 9 / 16]
  property var layoutOptions: [
   {value:"corners", label:"По кутах (рекомендовано)"},
   {value:"top-left", label:"Стовпчиком зліва вгорі"},
@@ -35,17 +35,8 @@ Item {
   return 0
  }
 
- function elementLabel(name) {
-  for (var i = 0; i < elementOptions.length; i++) {
-   if (elementOptions[i].name === name) return elementOptions[i].label
-  }
-  return name
- }
 
- function layoutIssueText(issue) {
-  if (issue.kind === "safe-area") return elementLabel(issue.name) + " виходить за безпечну область"
-  return elementLabel(issue.first) + " перекриває " + elementLabel(issue.second)
- }
+
 
  Rectangle {
   anchors.fill: parent
@@ -82,7 +73,7 @@ Item {
 
    ScrollView {
     id: settingsScroll
-    Layout.preferredWidth: 360
+    Layout.fillWidth: true
     Layout.fillHeight: true
     contentWidth: availableWidth
     ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
@@ -91,8 +82,18 @@ Item {
      width: settingsScroll.availableWidth - 12
      spacing: 10
 
+     // Arranging is done right on the flight screen.
+     Button {
+      objectName: "osdArrangeOnScreen"
+      text: "Розставити елементи на екрані польоту"
+      font.bold: true
+      Layout.fillWidth: true
+      Layout.preferredHeight: theme.target
+      onClicked: root.arrangeOnScreen()
+     }
      // --- presets -------------------------------------------------------------
      Text { text: "Пресет OSD"; color: theme.text; font.bold: true; font.pixelSize: 15 }
+     Text { text: "Вибраний пресет запам’ятовується для цього пристрою і вмикається сам наступного разу."; color: theme.textDim; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
      RowLayout {
       Layout.fillWidth: true; spacing: 6
       ComboBox {
@@ -163,18 +164,7 @@ Item {
       to: 2.0
       stepSize: 0.05
       value: station.osdScale
-      onMoved: station.setOSDStyle(1 - opacitySlider.value, value)
-     }
-     Text { text: "Прозорість підкладки: " + Math.round((1 - station.osdOpacity) * 100) + "%"; color: theme.text; font.bold: true }
-     Slider {
-      id: opacitySlider
-      objectName: "osdTransparencySlider"
-      Layout.fillWidth: true
-      from: 0
-      to: 1
-      stepSize: 0.05
-      value: 1 - station.osdOpacity
-      onMoved: station.setOSDStyle(1 - value, scaleSlider.value)
+      onMoved: station.setOSDStyle(station.osdOpacity, value)  // the elements have no background: only the size
      }
      Text { text: "Колір шрифту"; color: theme.text; font.bold: true }
      RowLayout {
@@ -208,7 +198,7 @@ Item {
       currentIndex: root.layoutIndex(station.osdPosition)
       onActivated: function(index) { station.setOSDPosition(root.layoutOptions[index].value) }
      }
-     Text { text: "Елементи можна перетягнути на попередньому перегляді або прямо на екрані польоту кнопкою «OSD» на лівій панелі. Вони прилипають до сусідніх елементів і країв."; color: theme.textDim; wrapMode: Text.WordWrap; Layout.fillWidth: true; font.pixelSize: 12 }
+     Text { text: "Елементи можна перетягнути на попередньому перегляді або прямо на екрані польоту кнопкою з рукою на лівій панелі. Вони стають рівно по дрібній сітці."; color: theme.textDim; wrapMode: Text.WordWrap; Layout.fillWidth: true; font.pixelSize: 12 }
 
      Text { text: "Елементи"; color: theme.text; font.bold: true; font.pixelSize: 15 }
      GridLayout {
@@ -283,91 +273,6 @@ Item {
     }
    }
 
-   ColumnLayout {
-    Layout.fillWidth: true
-    Layout.fillHeight: true
-    spacing: 6
-    Text { text: "Попередній перегляд · екран польоту"; color: theme.text; font.bold: true }
-     RowLayout {
-     Layout.fillWidth: true
-      Text { text: "Формат перевірки"; color: theme.text }
-      ComboBox {
-       id: aspectSelector
-       objectName: "osdPreviewAspectSelector"
-       Layout.preferredWidth: 220
-       model: ["Широкий 16:9", "Класичний 4:3", "Квадрат 1:1", "Вертикальний 9:16"]
-     }
-      Item { Layout.fillWidth: true }
-     }
-     Item {
-      id: previewHost
-      objectName: "osdPreviewHost"
-      Layout.fillWidth: true
-      Layout.fillHeight: true
-      Layout.minimumHeight: 150
-
-      Rectangle {
-       id: preview
-       objectName: "osdPreviewViewport"
-       property real aspectRatio: root.aspectRatios[aspectSelector.currentIndex]
-       width: Math.min(previewHost.width, previewHost.height * aspectRatio)
-       height: Math.min(previewHost.height, previewHost.width / aspectRatio)
-       anchors.centerIn: parent
-       gradient: Gradient {
-        GradientStop { position: 0; color: theme.line }
-        GradientStop { position: 0.55; color: "#9db4b1" }
-        GradientStop { position: 0.56; color: "#465c45" }
-        GradientStop { position: 1; color: theme.okTint }
-       }
-       border.color: theme.line
-       clip: true
-       Rectangle {
-        anchors.fill: parent
-        anchors.leftMargin: previewOsd.safeMarginX
-        anchors.rightMargin: previewOsd.safeMarginX
-        anchors.topMargin: previewOsd.safeMarginY
-        anchors.bottomMargin: previewOsd.safeMarginY
-        color: "transparent"
-        border.color: "#a9e3f2"
-        border.width: 1
-        z: 1
-       }
-       OsdOverlay {
-        id: previewOsd
-        objectName: "osdPreviewOverlay"
-        anchors.fill: parent
-        editing: true
-        source: station.osdSourceMode
-        fontColor: station.osdFontColor
-        outline: station.osdOutline || station.osdFontColor === "auto"
-        thresholds: station.alertThresholds
-        positions: station.osdElements
-        enabledElements: station.osdEnabledElements
-        corner: station.osdPosition
-        telemetry: ({connected:true, provider:"MAVLink", armed:false, flightMode:"STABILIZE", batteryVoltage:15.8, batteryRemaining:82, linkQuality:96, gpsFix:3, satellites:12, altitude:124, groundSpeed:12.4, heading:348, roll:7, pitch:-3, yaw:348, homeDistance:86})
-        video: ({streamId:"preview", state:"playing"})
-        opacityValue: station.osdOpacity
-        scaleFactor: station.osdScale
-        starlinkAvailable: true
-        starlinkStatus: ({stateText: "на зв’язку", latencyMs: 42, dropPct: 0.1, downMbps: 120, upMbps: 12, obstructedPct: 0.3})
-        starlinkSafety: ({blocked: false, text: "", progress: 0})
-        onPositionChanged: function(name, x, y) { station.setOSDElementPosition(name, x, y) }
-       }
-     }
-     }
-     Text {
-      objectName: "osd-layout-warning"
-      visible: previewOsd.layoutIssues.length > 0
-      text: {
-       var messages = []
-       for (var i = 0; i < previewOsd.layoutIssues.length; i++) messages.push(root.layoutIssueText(previewOsd.layoutIssues[i]))
-       return messages.join(" · ") + ". Перетягніть позначені елементи на вільне місце."
-      }
-      color: theme.warn
-      wrapMode: Text.WordWrap
-      Layout.fillWidth: true
-    }
-   }
   }
 
   Text {
@@ -378,12 +283,6 @@ Item {
    Layout.fillWidth: true
   }
 
-  Text {
-   text: "Попередній перегляд показує лише розкладку з прикладами значень. Зміни зберігаються в активний пресет автоматично."
-   color: theme.textDim
-   font.pixelSize: 13
-   Layout.fillWidth: true
-  }
  }
  Popup {
   id: nameDialog

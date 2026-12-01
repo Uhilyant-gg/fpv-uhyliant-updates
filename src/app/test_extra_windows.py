@@ -231,3 +231,38 @@ def test_which_camera_encoder_sends_a_stream():
     assert channel_for({"kind": "sub", "path": "/stream=1"}) == 1
     assert channel_for({"kind": "thermal", "path": "/thermal"}) == -1
     assert channel_for({"kind": "main", "path": "/stream=1"}) == 1
+
+
+def test_ready_layouts_come_from_what_the_device_has(tmp_path):
+    rt, devices = make(tmp_path)
+    assert [x["key"] for x in rt.standardLayouts] == ["pip", "map", "row"]
+    assert rt.applyStandard("pip") == 1
+    assert rt.windows[0]["streamId"] == "thermal", "a thermal camera first"
+    assert rt.applyStandard("map") == 1 and rt.windows[0]["streamId"] == "map", "the others are closed"
+    assert rt.applyStandard("row") == 3
+    shown = [w for w in rt.windows if w["open"]] if "open" in rt.windows[0] else rt.windows
+    assert {w["streamId"] for w in shown} == {"thermal", "sub", "map"}
+    assert rt.applyStandard("nothing") == 0
+    devices.activeStreams = devices.activeStreams[:1]
+    assert [x["key"] for x in rt.standardLayouts] == ["map"], "with only the main video: the map alone"
+
+
+def test_free_placement_keeps_windows_where_the_pilot_put_them(tmp_path):
+    rt, _ = make(tmp_path)
+    rt.open("thermal")
+    rt.open("sub")
+    assert not rt.freePlacement
+    rt.place(1, 0.0, 0.0, 0.4)
+    rt.place(0, 0.05, 0.05, 0.4)
+    first = rt.windows[0]
+    assert (first["x"], first["y"]) != (0.05, 0.05), "the station keeps them apart"
+    rt.setFreePlacement(True)
+    rt.place(0, 0.05, 0.05, 0.4)
+    assert (rt.windows[0]["x"], rt.windows[0]["y"], rt.windows[0]["w"]) == (0.05, 0.05, 0.4), "even over another one"
+    rt.place(0, 0.95, 0.95, 0.4)
+    assert rt.windows[0]["x"] <= 0.6 and rt.windows[0]["y"] < 1.0, "only kept on screen"
+    again, _ = make(tmp_path)
+    assert again.freePlacement, "remembered"
+    rt.setFreePlacement(False)
+    a = rt.windows[0]
+    assert rt._free(0, a["x"], a["y"], a["w"]), "off again: the station moves them apart"
