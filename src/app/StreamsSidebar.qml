@@ -169,7 +169,7 @@ Rectangle {
   // OSD: shown or hidden (O); ⚙ — all the OSD settings.
   Tile {
    objectName: "sideOsd"
-   iconKind: "osd"
+   iconKind: station.osdEnabled ? "eye" : "eye-off"
    on: station.osdEnabled
    hint: (station.osdEnabled ? "OSD показано. Клік — сховати (O)." : "OSD сховано. Клік — показати (O).") + " ⚙ — налаштування OSD."
    onClicked: station.setOSDEnabled(!station.osdEnabled)
@@ -178,7 +178,7 @@ Rectangle {
   // Arranging the OSD right on the flight screen.
   Tile {
    objectName: "sideOsdArrange"
-   iconKind: "move"
+   iconKind: "hand"
    settings: false
    on: root.osdArranging
    hint: root.osdArranging ? "Розставляєте OSD. Клік — готово." : "Розставити OSD: перетягуйте елементи прямо на польотному екрані."
