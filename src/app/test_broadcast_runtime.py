@@ -4,7 +4,7 @@ address, honest states, retries after a drop and waiting for the video to come b
 from PySide6.QtCore import QCoreApplication
 
 import broadcast_runtime
-from broadcast_runtime import RETRY_PAUSES, TEXT, BroadcastRuntime
+from broadcast_runtime import RETRY_SECONDS, TEXT, BroadcastRuntime
 
 
 class FakeSettings:
@@ -261,9 +261,9 @@ def test_live_only_when_the_transport_says_so():
     assert runtime.elapsedText == '01:05'
 
 
-def test_a_dropped_server_is_retried_with_growing_pauses():
+def test_a_dropped_server_is_retried_every_five_seconds():
     first = FakeTransport()
-    second = FakeTransport()
+    second = FakeTransport(state='connecting')  # never reaches the server: the count goes on
     runtime, made, clock, _ = make(transports=[first, second])
     runtime.setVideoAvailable(True)
     runtime.start()
@@ -273,13 +273,18 @@ def test_a_dropped_server_is_retried_with_growing_pauses():
     first.state, first.reason = 'error', 'destination-unreachable'
     runtime._tick()
     assert runtime.active and not runtime.streaming
-    assert f'{RETRY_PAUSES[0]} с' in runtime.status and 'спроба 1' in runtime.status
+    assert RETRY_SECONDS == 5
+    assert '5 с' in runtime.status and 'спроба 1' in runtime.status
     runtime._tick()
     assert len(made) == 1  # waits for the pause
-    clock.now += RETRY_PAUSES[0]
+    clock.now += RETRY_SECONDS
     runtime._tick()
     settle(runtime)
     assert len(made) == 2 and second.started
+    # The pause stays 5 s however many attempts fail.
+    second.state, second.reason = 'error', 'destination-unreachable'
+    runtime._tick()
+    assert '5 с' in runtime.status and 'спроба 2' in runtime.status
 
 
 def test_what_waiting_cannot_fix_stops_the_broadcast():

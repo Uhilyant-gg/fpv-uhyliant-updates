@@ -241,7 +241,7 @@ flight controller has no GPS, the map shows the drone from it (a ring instead of
   expect one), RTSP/MPEG-TS/FLV muxers, TCP/UDP/TLS (Windows Schannel), RTMP/RTMPS and SRT (libsrt).
   Frames go out at a steady rate; the last picture repeats when the source is slower.
 - «◉ LIVE» next to REC starts and stops it. Once started it keeps going on its own: a dropped server
-  is retried after 2, 4, 8, 15, then every 30 s; lost video pauses it and returning video resumes it;
+  is retried every 5 s for as long as LIVE is on; lost video pauses it and returning video resumes it;
   only the pilot stops it, or a failure that waiting cannot fix (a wrong address, no encoder). The
   button shows "◉ …" while connecting, waiting or retrying, and "◉ LIVE mm:ss" only when on air.
 - Recording and broadcasting stay independent: one never starts the other.

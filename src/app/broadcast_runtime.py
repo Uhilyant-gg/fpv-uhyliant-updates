@@ -17,7 +17,7 @@ traffic on the drone link. The picture comes from what the station already recei
 
 Encoding and publishing go through the bundled ffmpeg (`broadcast_encoder.py`) to RTSP, RTSPS,
 RTMP, RTMPS or SRT. The address is a secret (`broadcast_destination.py`). After the pilot starts a
-broadcast it keeps going on its own: a dropped server is retried with growing pauses, and if the
+broadcast it keeps going on its own: a dropped server is retried every 5 seconds, and if the
 video disappears the broadcast waits and resumes when the video returns, until the pilot stops it.
 
 The station reports only what it observes: connecting, live with the elapsed time, waiting,
@@ -44,7 +44,7 @@ OPTIONS = {
 }
 DEFAULTS = {'content': 'clean', 'size': '720', 'fps': '30', 'quality': 'normal'}
 HEIGHTS = {'screen': 1080, '1080': 1080, '720': 720, '480': 480}
-RETRY_PAUSES = (2, 4, 8, 15, 30)
+RETRY_SECONDS = 5  # owner decision: retry every 5 s for as long as LIVE is on
 # A failure that waiting cannot fix: the pilot has to change something first.
 FATAL = {'destination-invalid', 'encoder-missing', 'destination-unsupported'}
 
@@ -518,7 +518,7 @@ class BroadcastRuntime(QObject):
         if code in FATAL:
             self._give_up(REASONS.get(code, TEXT['failed']))
             return
-        pause = RETRY_PAUSES[min(self._attempt, len(RETRY_PAUSES) - 1)]
+        pause = RETRY_SECONDS
         self._attempt += 1
         self._retry_at = self._clock() + pause
         reason = REASONS.get(code, TEXT['failed'])
