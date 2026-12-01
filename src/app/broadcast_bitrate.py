@@ -6,8 +6,8 @@ That is the signal used here: it needs no help from the server and no guess abou
 
 - Slow for 5 s in a row (under 80% of the frame rate): the bitrate drops to 60% of what it was,
   never below 0.6 Mbit/s. The broadcast restarts at the new rate (a few seconds for viewers).
-- Steady for 2 minutes (95% or more): the bitrate goes one step back up, never above the pilot's
-  choice. If that step is too much again within a minute, the station stays lower for 10 minutes
+- Steady for 10 seconds (95% or more): the bitrate goes one step back up, never above the pilot's
+  choice. If that step is too much again within a minute, the station stays lower for 30 seconds
   instead of going up and down.
 """
 
@@ -19,9 +19,9 @@ SLOW_RATIO = 0.8
 STEADY_RATIO = 0.95
 SLOW_SECONDS = 5
 GRACE_SECONDS = 5
-UP_AFTER_SECONDS = 120
+UP_AFTER_SECONDS = 10  # owner decision, 2026-12-01
 UP_FAILED_WITHIN = 60
-UP_BLOCK_SECONDS = 600
+UP_BLOCK_SECONDS = 30  # owner decision, 2026-12-01
 
 
 def mbit_text(bps: int) -> str:

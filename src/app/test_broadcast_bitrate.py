@@ -38,35 +38,35 @@ def test_never_below_the_floor():
     assert g.current == bb.MIN_BPS
 
 
-def test_back_up_after_two_steady_minutes_but_not_above_the_choice():
+def test_back_up_after_ten_steady_seconds_but_not_above_the_choice():
     g = BitrateGovernor(2_500_000, 30)
     g.restarted(0)
     sent, now, _ = feed(g, 0, 15, 10, 0)
     assert g.current == 1_500_000
     g.restarted(now)
-    sent, now, actions = feed(g, sent, 100, 30, now)
-    assert actions == []
-    sent, now, actions = feed(g, sent, 40, 30, now)
+    sent, now, actions = feed(g, sent, 12, 30, now)
+    assert actions == [], 'grace after the restart, then 10 steady seconds'
+    sent, now, actions = feed(g, sent, 6, 30, now)
     assert actions == ['up'] and g.current == 2_500_000
     g.restarted(now)
     sent, now, actions = feed(g, sent, 300, 30, now)
     assert actions == [], 'never above the pilot’s choice'
 
 
-def test_a_failed_step_up_holds_the_lower_rate_for_ten_minutes():
+def test_a_failed_step_up_holds_the_lower_rate_for_thirty_seconds():
     g = BitrateGovernor(2_500_000, 30)
     g.restarted(0)
     sent, now, _ = feed(g, 0, 15, 10, 0)
     g.restarted(now)
-    sent, now, actions = feed(g, sent, 140, 30, now)
+    sent, now, actions = feed(g, sent, 20, 30, now)
     assert actions == ['up']
     g.restarted(now)
     sent, now, actions = feed(g, sent, 15, 10, now)
     assert actions == ['down']
     g.restarted(now)
-    sent, now, actions = feed(g, sent, 500, 30, now)
-    assert actions == [], 'no going up and down'
-    sent, now, actions = feed(g, sent, 200, 30, now)
+    sent, now, actions = feed(g, sent, 20, 30, now)
+    assert actions == [], 'no going up and down: held lower for 30 s after the failed step'
+    sent, now, actions = feed(g, sent, 10, 30, now)
     assert actions == ['up']
 
 

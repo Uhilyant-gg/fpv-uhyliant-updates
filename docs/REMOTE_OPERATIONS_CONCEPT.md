@@ -248,8 +248,8 @@ flight controller has no GPS, the map shows the drone from it (a ring instead of
   button shows "◉ …" while connecting or retrying, and "◉ LIVE mm:ss" when on air.
 - The bitrate follows the uplink (owner decision, 2026-12-01; `broadcast_bitrate.py`): when fewer
   than 80% of the frames get through for 5 s, the broadcast restarts at 60% of the bitrate (never
-  below 0.6 Mbit/s); after 2 steady minutes it goes one step back up, never above the pilot's
-  choice, and stays lower for 10 minutes if a step up fails at once. Each change restarts the
+  below 0.6 Mbit/s); after 10 steady seconds it goes one step back up, never above the pilot's
+  choice, and stays lower for 30 seconds if a step up fails at once (owner: 10 s and 30 s). Each change restarts the
   encoder (a few seconds for viewers) and is shown on the flight bar.
 - While LIVE is on, Windows is asked not to sleep (`keep_awake.py`, `SetThreadExecutionState`);
   the request is given back when the broadcast stops. A backup server is not wanted (owner).
