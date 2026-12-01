@@ -374,11 +374,6 @@ Rectangle {
    onClicked: root.hideRequested()
    HoverHint { text: "Сховати панель (F10). Відео займе весь екран." }
   }
-  BarButton {
-   objectName: "flightBarLeave"
-   text: "⌂"
-   onClicked: root.leaveFlight()
-   HoverHint { text: "Вийти з екрана польоту. Якщо дрон озброєний, станція перепитає." }
-  }
+
  }
 }

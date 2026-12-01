@@ -609,66 +609,41 @@ ApplicationWindow {
      elide: Text.ElideRight
     }
     Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.line }
-    // Only what matters in flight; service tools live on the home screen (Сервіс).
-    Button {
-     objectName: "flightMenuPreflight"
-     text: "Підготовка до польоту"; font.pixelSize: 15; Layout.fillWidth: true; Layout.preferredHeight: 46
-     onClicked: { flightMenu.close(); preflightPopup.open() }
-     background: Rectangle { radius: 8; color: parent.down ? theme.pressed : (parent.hovered ? theme.hover : theme.surface2); border.color: theme.line }
+    // Only what matters in flight (owner decision, variant А): the hardware and Starlink are on the
+    // flight bar; a short row each, an icon on the left and its key on the right; leaving at the bottom.
+    component MenuRow: Button {
+     id: menuRow
+     property string glyph: ""
+     property string shortcutText: ""
+     property bool danger: false
+     Layout.fillWidth: true
+     Layout.leftMargin: 6; Layout.rightMargin: 6
+     Layout.preferredHeight: danger ? 32 : 36
+     font.pixelSize: danger ? 13 : 14
+     contentItem: RowLayout {
+      spacing: 10
+      Text { text: menuRow.glyph; color: menuRow.danger ? theme.bad : theme.textDim; font.pixelSize: 15; Layout.preferredWidth: 22; horizontalAlignment: Text.AlignHCenter }
+      Text { text: menuRow.text; color: menuRow.danger ? theme.bad : (menuRow.enabled ? fg : theme.textFaint); font: menuRow.font; Layout.fillWidth: true; elide: Text.ElideRight }
+      Text { visible: menuRow.shortcutText !== ""; text: menuRow.shortcutText; color: theme.textFaint; font.pixelSize: 12; font.family: theme.mono }
+     }
+     background: Rectangle { radius: 7; color: menuRow.down ? (menuRow.danger ? theme.badTint : theme.pressed) : (menuRow.hovered ? (menuRow.danger ? theme.badTint : theme.hover) : "transparent") }
     }
-    Button {
-     objectName: "flightMenuVideoPresets"
-     text: "Пресети відео камери"; font.pixelSize: 15; Layout.fillWidth: true; Layout.preferredHeight: 46
-     onClicked: { flightMenu.close(); videoPresets.editStream(0, ""); videoPresetsPopup.open() }
-     background: Rectangle { radius: 8; color: parent.down ? theme.pressed : (parent.hovered ? theme.hover : theme.surface2); border.color: theme.line }
-    }
-    Button {
-     objectName: "flightMenuOsdSettings"
-     text: "Налаштування OSD"; font.pixelSize: 15; Layout.fillWidth: true; Layout.preferredHeight: 46
-     onClicked: { flightMenu.close(); openOsdSettings() }
-     background: Rectangle { radius: 8; color: parent.down ? theme.pressed : (parent.hovered ? theme.hover : theme.surface2); border.color: theme.line }
-    }
-    Button {
-     objectName: "flightMenuAudio"
-     text: "Звук з камери"; font.pixelSize: 15; Layout.fillWidth: true; Layout.preferredHeight: 46
-     onClicked: { flightMenu.close(); audioPopup.open() }
-     background: Rectangle { radius: 8; color: parent.down ? theme.pressed : (parent.hovered ? theme.hover : theme.surface2); border.color: theme.line }
-    }
-    Button {
-     objectName: "flightMenuHardware"
-     text: "Обладнання"; font.pixelSize: 15; Layout.fillWidth: true; Layout.preferredHeight: 46
-     onClicked: { flightMenu.close(); hardwarePopup.open() }
-     background: Rectangle { radius: 8; color: parent.down ? theme.pressed : (parent.hovered ? theme.hover : theme.surface2); border.color: theme.line }
-    }
-    Button {
-     objectName: "flightMenuStarlink"
-     visible: flightBar.linkKind === "starlink"
-     text: "Starlink"; font.pixelSize: 15; Layout.fillWidth: true; Layout.preferredHeight: 46
-     onClicked: { flightMenu.close(); starlinkPopup.open() }
-     background: Rectangle { radius: 8; color: parent.down ? theme.pressed : (parent.hovered ? theme.hover : theme.surface2); border.color: theme.line }
-    }
-    Button {
+    MenuRow { objectName: "flightMenuPreflight"; glyph: "✓"; text: "Підготовка до польоту"; onClicked: { flightMenu.close(); preflightPopup.open() } }
+    MenuRow { objectName: "flightMenuVideoPresets"; glyph: "▤"; text: "Пресети відео"; shortcutText: "1–0"; onClicked: { flightMenu.close(); videoPresets.editStream(0, ""); videoPresetsPopup.open() } }
+    MenuRow { objectName: "flightMenuOsdSettings"; glyph: "▦"; text: "Налаштування OSD"; shortcutText: "O"; onClicked: { flightMenu.close(); openOsdSettings() } }
+    MenuRow { objectName: "flightMenuAudio"; glyph: "♪"; text: "Звук з камери"; shortcutText: "M"; onClicked: { flightMenu.close(); audioPopup.open() } }
+    MenuRow {
      objectName: "flightMenuDetach"
      visible: primaryDetached || Qt.application.screens.length > 1
+     glyph: "⧉"
      text: primaryDetached ? "Повернути основне відео" : "Основне відео — на другий екран"
-     font.pixelSize: 15; Layout.fillWidth: true; Layout.preferredHeight: 46
      enabled: (primaryDetached || player.playbackState === MediaPlayer.PlayingState)
      onClicked: { primaryDetached = !primaryDetached; flightMenu.close() }
-     background: Rectangle { radius: 8; color: parent.down ? theme.pressed : (parent.hovered ? theme.hover : theme.surface2); border.color: theme.line }
     }
     Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; Layout.topMargin: 4; color: theme.line }
-    Button {
-     objectName: "flightMenuDisconnect"
-     text: "Відключити пристрій"; font.pixelSize: 15; Layout.fillWidth: true; Layout.preferredHeight: 46
-     onClicked: { flightMenu.close(); flightBar.leaveFlight() }
-     background: Rectangle { radius: 8; color: parent.hovered ? theme.badTint : theme.surface2; border.color: theme.bad }
-    }
-    Button {
-     objectName: "flightMenuQuit"
-     text: "Вийти з програми"; font.pixelSize: 15; Layout.fillWidth: true; Layout.preferredHeight: 46
-     onClicked: { flightMenu.close(); w.askQuit() }
-     background: Rectangle { radius: 8; color: parent.hovered ? theme.badTint : theme.surface2; border.color: theme.bad }
-    }
+    // Leaving the flight lives only here (no «Головна» on the bar): it asks again if the drone is armed.
+    MenuRow { objectName: "flightMenuDisconnect"; danger: true; glyph: "⏏"; text: w.setupMode ? "Вийти з налаштування екрана" : "Відключити пристрій"; onClicked: { flightMenu.close(); flightBar.leaveFlight() } }
+    MenuRow { objectName: "flightMenuQuit"; danger: true; glyph: "⏻"; text: "Вийти з програми"; onClicked: { flightMenu.close(); w.askQuit() } }
     Item { Layout.preferredHeight: 8 }
    }
   }

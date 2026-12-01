@@ -21,6 +21,10 @@ Test-channel build: the owner's fix list after 2.0.30.
   and, over Starlink, the dish; above, the link type, outages in this flight and the last cause.
 - «Обладнання» is its own 🔧 button with a state dot: a diagnostic panel, what does not work first in
   words, what works folded under «Ще N справні», «Перевірити зараз».
+- Flight menu, shorter (variant А): preflight, video presets, OSD settings, sound (and the second
+  display); hardware and Starlink are on the bar. Low rows with an icon and the key; «Відключити
+  пристрій» and «Вийти з програми» small and red at the bottom. No «Головна» on the bar: leaving the
+  flight only through the menu (it asks again if the drone is armed).
 - «Авто» for each stream within the pilot's limits (video presets settings): the highest bitrate, the
   fewest fps, the longest delay to the screen, smoothness or detail first.
 
