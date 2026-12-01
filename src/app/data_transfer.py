@@ -1,7 +1,7 @@
 """«Перенесення даних»: the station's data in one file and back, with no separate password.
 
-A copy is encrypted with the account's backup key (made from its e-mail and password with its own
-salt, the same on every PC, never sent to any server), so the pilot remembers nothing new. Saving picks the place by itself (a flash drive when one is
+A copy is a plain file: settings are not secret documents (owner decision, 2026-12-01), and device
+passwords and keys never go into it. Older encrypted copies still open with their password. Saving picks the place by itself (a flash drive when one is
 plugged in, otherwise Documents) and checks the file it wrote. Restoring shows what the file holds,
 keeps the current state first (so it can be put back for 7 days) and restarts the station.
 Automatic copies are made by themselves: once a day, before an update and before a restore; the
@@ -37,8 +37,7 @@ FILE_LABELS = {
     'controller-actions.json': 'Кнопки пульта',
     'map-marks.json': 'Мітки на карті',
 }
-NO_KEY_HINT = 'Перевірте місце на диску; якщо пише про ключ — введіть пароль акаунта ще раз (👤 → ⚙).'
-NO_KEY = 'Немає ключа акаунта. Відкрийте 👤 → ⚙ біля акаунта і введіть пароль ще раз.'
+NO_COPY = 'Не вдалося зберегти теперішній стан перед відновленням. Нічого не змінено. Перевірте місце на диску.'
 
 
 def removable_drives():
@@ -202,14 +201,11 @@ class DataTransfer(QObject):
 
     def make_automatic(self, kind):
         """An automatic copy ('daily', 'update', 'restore'); the last KEEP stay. True when made."""
-        key = self._account.backup_key()
-        if not key:
-            return False
         stamp = int(self._clock())
         path = self._auto_dir / ('auto-%d-%s%s' % (stamp, kind, SUFFIX))
         try:
             self._auto_dir.mkdir(parents=True, exist_ok=True)
-            made = self._backup.exportEncrypted(str(path), key, self._meta())
+            made = self._backup.exportFile(str(path), self._meta())
         except OSError:
             made = False
         # The last KEEP stay; the copy «Повернути як було» needs is kept for its 7 days anyway.
@@ -230,10 +226,7 @@ class DataTransfer(QObject):
             self.make_automatic('daily')
 
     def before_update(self):
-        """True when the update may go on: a fresh copy is there or was just made. Without the
-        account's key (not typed on this PC yet) no copy can be made and the update is not held."""
-        if not self._account.backup_key():
-            return True
+        """True when the update may go on: a fresh copy is there or was just made."""
         copies = self._copies()
         if copies and self._clock() - copies[0][0] <= 600:
             return True
@@ -252,10 +245,6 @@ class DataTransfer(QObject):
     @Slot()
     def save(self):
         self.cancel()
-        key = self._account.backup_key()
-        if not key:
-            self._say(False, NO_KEY)
-            return
         folder = self._target_folder()
         name = 'FPV-Uhyliant-%s-%s%s' % (
             _safe(self._account.stationName) or 'станція',
@@ -263,11 +252,11 @@ class DataTransfer(QObject):
             SUFFIX,
         )
         path = folder / name
-        if not self._backup.exportEncrypted(str(path), key, self._meta()):
+        if not self._backup.exportFile(str(path), self._meta()):
             self._say(False, 'Не вдалося зберегти у «%s». Перевірте флешку чи місце на диску.' % folder)
             return
         # The file is read back before the pilot is told it is there.
-        check = self._backup.inspectEncryptedImport(str(path), key)
+        check = self._backup.inspectEncryptedImport(str(path), '')
         self._backup.cancelRestore()
         if not check.get('execution'):
             self._say(False, 'Файл записано, але він не читається. Спробуйте ще раз або іншу флешку.')
@@ -284,7 +273,7 @@ class DataTransfer(QObject):
 
     # --- restoring ---------------------------------------------------------------------------
     def _inspect(self, path, key, source):
-        plan = self._backup.inspectEncryptedImport(str(path), key) if key else {}
+        plan = self._backup.inspectEncryptedImport(str(path), key or '')
         if not plan.get('execution'):
             return False
         meta = read_meta(path)
@@ -313,7 +302,10 @@ class DataTransfer(QObject):
         if path.startswith('file:'):
             path = QUrl(path).toLocalFile()
         self._path = path
-        if self._inspect(path, self._account.backup_key(), 'file'):
+        # A plain copy opens by itself; an older encrypted one of this account with its key.
+        if self._inspect(path, '', 'file') or (
+            self._account.backup_key() and self._inspect(path, self._account.backup_key(), 'file')
+        ):
             return
         try:
             wrapper = json.loads(Path(path).read_text(encoding='utf-8'))
@@ -339,14 +331,14 @@ class DataTransfer(QObject):
     def chooseLastAuto(self):
         self.cancel()
         copies = self._copies()
-        if not copies or not self._inspect(copies[0][2], self._account.backup_key(), 'auto'):
+        if not copies or not self._inspect(copies[0][2], '', 'auto'):
             self._say(False, 'Автоматичну копію не вдалося відкрити.')
 
     @Slot()
     def chooseUndo(self):
         self.cancel()
         path = self._undo_copy()
-        if path is None or not self._inspect(path, self._account.backup_key(), 'undo'):
+        if path is None or not self._inspect(path, '', 'undo'):
             self._say(False, 'Немає стану, до якого можна повернутися.')
 
     @Slot()
@@ -359,7 +351,7 @@ class DataTransfer(QObject):
         # What is here now is kept first, so it can be put back; without it nothing is restored.
         if not self.make_automatic('restore'):
             self._say(
-                False, 'Не вдалося зберегти теперішній стан перед відновленням. Нічого не змінено. ' + NO_KEY_HINT
+                False, NO_COPY
             )
             return
         self._plan = {}

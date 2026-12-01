@@ -11,10 +11,13 @@ from settings_presets import PresetError, validate_state
 from station_settings import validate_station_settings
 
 SCHEMA = 'fpv-uhyliant-station-backup'
-VERSION = 5
+VERSION = 6
+# Encrypted files (made with a password) keep version 5; version 6 is a plain file: settings are not
+# secret documents (owner decision, 2026-12-01) and device passwords never go into a copy.
+ENCRYPTED_VERSION = 5
 # Version 3 files (devices only) remain importable; version 4 adds presets and station settings;
 # version 5 adds the other settings files and an open 'meta' (account e-mail, time, station name).
-SUPPORTED_VERSIONS = (3, 4, 5)
+SUPPORTED_VERSIONS = (3, 4, 5, 6)
 # Settings files that go into a copy whole: of the server (shared) and of the pilot (personal).
 SERVER_FILES = ('video-presets.json', 'connections.json', 'camera-audio.json', 'fc-link.json')
 PERSONAL_FILES = (
@@ -58,7 +61,7 @@ def _seal(payload, password, meta=None):
     nonce = secrets.token_bytes(12)
     header = {
         'schema': SCHEMA,
-        'version': VERSION,
+        'version': ENCRYPTED_VERSION,
         'kdf': KDF,
         'cipher': CIPHER,
         'scrypt': {'n': N, 'r': R, 'p': P},
@@ -180,7 +183,20 @@ def apply_pending(server_dir, personal_dir):
     return count
 
 
+def is_plain(path):
+    try:
+        wrapper = json.loads(Path(path).read_text(encoding='utf-8'))
+    except (OSError, ValueError, UnicodeError):
+        return False
+    return isinstance(wrapper, dict) and wrapper.get('schema') == SCHEMA and wrapper.get('version') == VERSION
+
+
 def _open(wrapper, password):
+    if isinstance(wrapper, dict) and wrapper.get('schema') == SCHEMA and wrapper.get('version') == VERSION:
+        payload = wrapper.get('payload')
+        if not isinstance(payload, dict) or (('meta' in wrapper) and not isinstance(wrapper['meta'], dict)):
+            raise ValueError('invalid backup file')
+        return payload
     if (
         not isinstance(wrapper, dict)
         or wrapper.get('schema') != SCHEMA
@@ -288,6 +304,21 @@ class StationBackup(QObject):
                 False,
                 'Не вдалося створити резервну копію. Перевірте доступ до вибраної папки та наявність вільного місця.',
             )
+            return False
+
+    def exportFile(self, path, meta=None):
+        """A plain copy (no password)."""
+        try:
+            target = Path(path)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            wrapper = {'schema': SCHEMA, 'version': VERSION, 'meta': dict(meta or {}), 'payload': self._payload()}
+            temp = target.with_suffix(target.suffix + '.tmp')
+            temp.write_text(json.dumps(wrapper, ensure_ascii=False, indent=1), encoding='utf-8')
+            os.replace(temp, target)
+            self._set(True, 'Копію збережено.', {'schema': SCHEMA, 'version': VERSION, 'encrypted': False})
+            return True
+        except (OSError, TypeError, ValueError, PresetError):
+            self._set(False, 'Не вдалося зберегти копію. Перевірте доступ до папки та вільне місце.')
             return False
 
     @Slot(str, str, result='QVariantMap')
