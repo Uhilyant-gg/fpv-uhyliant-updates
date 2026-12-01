@@ -13,12 +13,15 @@ APP = QCoreApplication.instance() or QCoreApplication([])
 class Account:
     def __init__(self, email='s@x.com', password='sokil-pass', station='Схід'):
         self.email, self.stationName, self.inFlight = email, station, False
-        self.key = account_module.server_key(password, email) if password else ''
+        self.key = account_module.backup_key(password, email) if password else ''
         self.restarts = []
         self.restartRequested = type('S', (), {'emit': lambda s: self.restarts.append(1)})()
 
-    def server_key(self):
+    def backup_key(self):
         return self.key
+
+    def server_key(self):
+        return account_module.server_key('sokil-pass', self.email)
 
 
 class Presets:
@@ -149,3 +152,13 @@ def test_when_text():
     now = 1_800_000_000
     assert when_text(now - 60, now).startswith('сьогодні')
     assert '.' in when_text(now - 10 * 24 * 3600, now)
+
+
+def test_the_copy_key_is_never_what_group_servers_see(tmp_path):
+    me = Account()
+    transfer, *_ = make(tmp_path, account=me)
+    transfer.save()
+    path = next((tmp_path / 'docs' / 'FPV-Uhyliant').glob('*.fub'))
+    backup = transfer._backup
+    assert me.backup_key() != me.server_key()
+    assert backup.inspectEncryptedImport(str(path), me.server_key()) == {}, 'a group server cannot open it'

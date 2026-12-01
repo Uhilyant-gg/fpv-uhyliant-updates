@@ -1,7 +1,7 @@
 """«Перенесення даних»: the station's data in one file and back, with no separate password.
 
-A copy is encrypted with the account's key (made from its e-mail and password, the same on every
-PC), so the pilot remembers nothing new. Saving picks the place by itself (a flash drive when one is
+A copy is encrypted with the account's backup key (made from its e-mail and password with its own
+salt, the same on every PC, never sent to any server), so the pilot remembers nothing new. Saving picks the place by itself (a flash drive when one is
 plugged in, otherwise Documents) and checks the file it wrote. Restoring shows what the file holds,
 keeps the current state first (so it can be put back for 7 days) and restarts the station.
 Automatic copies are made by themselves: once a day, before an update and before a restore; the
@@ -193,7 +193,7 @@ class DataTransfer(QObject):
 
     def make_automatic(self, kind):
         """An automatic copy ('daily', 'update', 'restore'); the last KEEP stay. True when made."""
-        key = self._account.server_key()
+        key = self._account.backup_key()
         if not key:
             return False
         self._auto_dir.mkdir(parents=True, exist_ok=True)
@@ -231,7 +231,7 @@ class DataTransfer(QObject):
 
     @Slot()
     def save(self):
-        key = self._account.server_key()
+        key = self._account.backup_key()
         if not key:
             self._say(False, NO_KEY)
             return
@@ -292,7 +292,7 @@ class DataTransfer(QObject):
         if path.startswith('file:'):
             path = QUrl(path).toLocalFile()
         self._path = path
-        if self._inspect(path, self._account.server_key(), 'file'):
+        if self._inspect(path, self._account.backup_key(), 'file'):
             return
         email = read_meta(path).get('account', '')
         if email and email != (self._account.email or '').strip().casefold():
@@ -305,7 +305,7 @@ class DataTransfer(QObject):
     def unlock(self, password):
         if not self._locked_email:
             return
-        key = account_module.server_key(password, self._locked_email)
+        key = account_module.backup_key(password, self._locked_email)
         if not self._inspect(self._path, key, 'file'):
             self._say(False, 'Пароль не підходить до цієї копії.')
 
@@ -313,14 +313,14 @@ class DataTransfer(QObject):
     def chooseLastAuto(self):
         self.cancel()
         copies = self._copies()
-        if not copies or not self._inspect(copies[0][2], self._account.server_key(), 'auto'):
+        if not copies or not self._inspect(copies[0][2], self._account.backup_key(), 'auto'):
             self._say(False, 'Автоматичну копію не вдалося відкрити.')
 
     @Slot()
     def chooseUndo(self):
         self.cancel()
         path = self._undo_copy()
-        if path is None or not self._inspect(path, self._account.server_key(), 'undo'):
+        if path is None or not self._inspect(path, self._account.backup_key(), 'undo'):
             self._say(False, 'Немає стану, до якого можна повернутися.')
 
     @Slot()

@@ -60,6 +60,13 @@ def check_password(password, stored):
     return hmac.compare_digest(digest, stored['hash'])
 
 
+def backup_key(password, email):
+    """What copies of the station's data are encrypted with: made from the same e-mail and password
+    with its own salt, so it is never what the group servers see (server_key)."""
+    salt = ('fpv-uhyliant-backup:' + str(email or '').strip().casefold()).encode()
+    return hashlib.pbkdf2_hmac('sha256', str(password).encode(), salt, ITERATIONS).hex()
+
+
 def server_key(password, email):
     """What the group servers know the pilot by: the same on every PC for the same e-mail and password."""
     salt = ('fpv-uhyliant-server:' + str(email or '').strip().casefold()).encode()
@@ -80,6 +87,7 @@ class AccountRuntime(QObject):
         self._wizard = wizard
         self._vault = vault
         self._keys = {}
+        self._backup_keys = {}
         self._dismissed = False
         self._last_created = ''
         self._in_flight = False
@@ -319,11 +327,32 @@ class AccountRuntime(QObject):
         self._keys[person['id']] = key
         # The key is made from the e-mail too: after the e-mail changes it is asked for again.
         person['keyEmail'] = person.get('email', '').strip().casefold()
+        backup = backup_key(password, person.get('email', ''))
+        self._backup_keys[person['id']] = backup
         if self._vault is not None and getattr(self._vault, 'available', True):
             try:
                 self._vault.put('group/pilot-' + person['id'], key.encode())
+                self._vault.put('backup/pilot-' + person['id'], backup.encode())
             except Exception:
                 pass
+
+    def backup_key(self, person_id=None):
+        """The key of this account's copies; never sent anywhere. '' until the password is typed
+        on this PC (or after the e-mail changed)."""
+        person = self._person(person_id)
+        if person is None:
+            return ''
+        made_for = person.get('keyEmail')
+        if made_for is not None and made_for != person.get('email', '').strip().casefold():
+            return ''
+        key = self._backup_keys.get(person['id'], '')
+        if not key and self._vault is not None:
+            try:
+                value = self._vault.get('backup/pilot-' + person['id'])
+                key = value.decode() if value else ''
+            except Exception:
+                key = ''
+        return key
 
     def server_key(self, person_id=None, any_email=False):
         person = self._person(person_id)

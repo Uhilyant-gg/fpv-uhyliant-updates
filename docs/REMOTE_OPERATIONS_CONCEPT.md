@@ -458,8 +458,9 @@ Account and ends by switching to the new account (restart).
 - The station settings tab «Станція» is now «Перенесення даних»: the station's name on top, what is
   on the station (all of it goes into the file), «Зберегти у файл», «Відновити з файлу», and the
   automatic copy with «Відновити» and «Повернути як було».
-- No separate password: a copy is encrypted with the account's key (e-mail + password, the same on
-  every PC). Accounts without a password (old ones) are not considered. A copy of another account
+- No separate password: a copy is encrypted with the account's backup key (e-mail + password with
+  its own salt, the same on every PC). It is never the key the group servers see, and it is never
+  sent anywhere. Accounts without a password (old ones) are not considered. A copy of another account
   asks for that account's password (its e-mail is shown, it is stored open in the file).
 - The file holds cameras, streams, drone presets, OSD and alerts, and whole settings files: video
   presets, camera links, audio, FC port; OSD presets, window layout, controller and its buttons, map
