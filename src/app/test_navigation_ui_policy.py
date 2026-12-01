@@ -154,7 +154,8 @@ class NavigationUiPolicyTests(unittest.TestCase):
         self.assertIn('groupServer.leaveServer()', panel)
         self.assertIn('objectName: "accountLeaveConfirm"', panel, 'leaving asks first')
         profile = (Path(__file__).parent / 'AccountPanel.qml').read_text(encoding='utf-8')
-        self.assertIn('groupServer.leaveAllServers()', profile, 'leave every server, the account stays')
+        self.assertNotIn('leaveAllServers', profile, 'servers are left one by one, in their own settings')
+        self.assertIn('objectName: "accountPasswordChange"', profile, 'the password fields only when changing it')
         self.assertIn('account.removePerson(account.personId, removePassword.text)', profile)
 
     def test_accounts_button_lists_accounts_with_password_settings_and_add(self):
