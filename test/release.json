@@ -1,21 +1,21 @@
 {
   "product": "FPV-Uhyliant",
   "channel": "test",
-  "version": "2.0.27",
-  "build": 2027,
+  "version": "2.0.28",
+  "build": 2028,
   "mandatory": false,
   "minimumUpdaterVersion": "1.5.0",
   "package": {
-    "file": "FPV-Uhyliant-v2.0.27-test-UA-Windows.zip",
-    "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-updates/releases/download/v2.0.27/FPV-Uhyliant-v2.0.27-test-UA-Windows.zip",
-    "sha256": "b89ccf2ca71c48df696b2d30155dc2be31f8bf9bc919194a9283677b4df0dc26"
+    "file": "FPV-Uhyliant-v2.0.28-test-UA-Windows.zip",
+    "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-updates/releases/download/v2.0.28/FPV-Uhyliant-v2.0.28-test-UA-Windows.zip",
+    "sha256": "5d91edeacac05cd3392b19b2ffc4b1fb97184dc8376de485b33c188d507331ba"
   },
   "releaseNotes": [
-    "Трансляція відео на будь-який сервер (RTSP, RTMP/YouTube, SRT): чисте відео, з OSD або все як на екрані; ефір не обривається при втраті сигналу з дрона. Starlink на польотному екрані, імовірна зона приземлення, перевірка UART."
+    "Станція сама встановлює й налаштовує ZeroTier; «Зробити сервером групи» для локального сервера; «Перенесення даних»: зберегти у файл і перенести на інший комп’ютер (пристрої й групи — лише з паролем акаунта); простіші налаштування акаунта; «пристрій» замість «камера»."
   ],
   "signature": {
     "algorithm": "Ed25519",
     "keyId": "fpv-uhyliant-production-v1",
-    "value": "M15av0tYTMmrRhxrwjjnzzxhO7VoHseLeI7pstcjU1sbwLczdPCjoSae4b+4cd/0LPwUy+vCBzmCc1J02TRmDw=="
+    "value": "Wc9PmNxVqQXohaP+/JvRBKI+jSNNvIx9z43RTVLMZvW6DmWNj+QD1tsbAcsniU/6ZYCU5hr728U41wRktdpoAA=="
   }
 }
