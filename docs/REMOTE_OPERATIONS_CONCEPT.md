@@ -419,8 +419,11 @@ the account.
 
 Welcome → Account kind:
 - Local → Details (call sign, optional e-mail, station name) → Done.
-- Own server → ZeroTier (only when missing: install the signed official installer or open the
-  site; re-checked by itself) → Details (call sign, e-mail, group name, password twice, station
+- Own server → ZeroTier (only when not working: the station itself downloads the signed official
+  installer, installs it without the installer's windows, starts the service, makes it start with
+  Windows and opens it to the station; Windows asks once, "Так" (owner decision, 2026-12-01). Files
+  left by a removed ZeroTier do not count as installed. The site link stays only off Windows or
+  after a failure; re-checked by itself) → Details (call sign, e-mail, group name, password twice, station
   name) → Network (server created, invitation code with copy) → Done.
 - Join → ZeroTier (same) → Details (call sign, e-mail, code, password twice, station name) →
   Network (known e-mail with the right password: in at once; new pilot: waits for the owner;

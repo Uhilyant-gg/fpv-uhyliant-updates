@@ -105,6 +105,12 @@ Popup {
  onZerotierReadyChanged: if (zerotierReady && page === "zerotier") page = "details"
  // While waiting for ZeroTier to be installed, look again every few seconds.
  Timer { interval: 3000; repeat: true; running: root.opened && root.page === "zerotier" && !root.zerotierReady; onTriggered: connectionsRuntime.refresh() }
+ // ZeroTier is installed, started and opened to the station by itself (Windows asks once, "Так").
+ function fixZeroTier() {
+  if (!zerotierReady && zerotierSetup.canInstall && zerotierSetup.state === "")
+   zerotierSetup.fix(connectionsRuntime.zerotierState)
+ }
+ onPageChanged: if (page === "zerotier") fixZeroTier()
 
  contentItem: ColumnLayout {
   spacing: 16
@@ -217,22 +223,21 @@ Popup {
    Text {
     text: root.zerotierReady
      ? "✓ ZeroTier працює на цьому комп’ютері. Можна продовжувати."
-     : (connectionsRuntime.zerotierState === "no-access"
-        ? "ZeroTier встановлено, але станція ще не має до нього доступу. Один раз відкрийте програму ZeroTier на цьому комп’ютері."
-        : (connectionsRuntime.zerotierState === "stopped" ? "ZeroTier встановлено, але служба не запущена. Перезапустіть комп’ютер або запустіть ZeroTier." : "Для мережі групи потрібна програма ZeroTier. Її ще немає на цьому комп’ютері."))
+     : (zerotierSetup.canInstall
+        ? "Для мережі групи потрібен ZeroTier. Станція сама встановить його, запустить і налаштує — Windows один раз попросить дозвіл, натисніть «Так»."
+        : "Для мережі групи потрібна програма ZeroTier. Встановіть її з сайту ZeroTier.")
     color: root.zerotierReady ? theme.ok : theme.text
     font.pixelSize: 15; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }
    RowLayout {
-    visible: !root.zerotierReady && connectionsRuntime.zerotierState === "missing"
+    visible: !root.zerotierReady && (zerotierSetup.state === "failed" || !zerotierSetup.canInstall)
     spacing: 10
     Button {
      objectName: "wizardInstallZeroTier"
      visible: zerotierSetup.canInstall
-     text: "Встановити ZeroTier"; font.bold: true
-     enabled: zerotierSetup.state !== "downloading"
+     text: "Налаштувати ZeroTier"; font.bold: true
      Layout.preferredHeight: theme.target
-     onClicked: zerotierSetup.install()
+     onClicked: zerotierSetup.fix(connectionsRuntime.zerotierState)
      background: Rectangle { radius: theme.radius; color: parent.enabled ? (parent.hovered ? theme.accentHover : theme.accent) : theme.surface2 }
      contentItem: Text { text: parent.text; font: parent.font; color: theme.onAccent; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
     }

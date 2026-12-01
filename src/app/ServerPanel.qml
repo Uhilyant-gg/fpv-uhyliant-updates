@@ -34,8 +34,64 @@ Item {
    Text { text: groupServer.role === "" ? ((account.servers.filter(function(x) { return x.active })[0] || {name: "Сервер"}).name) : "Група «" + (groupServer.serverName || (account.servers.filter(function(x) { return x.active })[0] || {name: ""}).name) + "»"; color: theme.text; font.pixelSize: 16; font.bold: true }
    Text {
     visible: groupServer.role === ""
-    text: account.hasServer ? "Цей сервер локальний: лише ця станція. Щоб працювати з групою, додайте сервер у «Сервери»." : "У цього акаунта ще немає сервера. Додайте його у «Сервери»."
+    text: account.hasServer ? "Цей сервер локальний: камери й пресети лише на цій станції." : "У цього акаунта ще немає сервера. Додайте його у «Сервери»."
     color: theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
+   }
+   // The local server: what it keeps, and making it the group server in place (cameras stay).
+   ColumnLayout {
+    id: local
+    objectName: "localServer"
+    visible: groupServer.role === "" && account.hasServer && account.mode === "local"
+    Layout.fillWidth: true
+    spacing: 8
+    property bool asking: false
+    property string error: ""
+    readonly property var info: account.localSummary
+    // The group needs ZeroTier: the station sets it up first and then creates the group by itself.
+    property bool waitingZt: false
+    readonly property bool ztReady: connectionsRuntime.zerotierState === "ok" || connectionsRuntime.zerotierState === "offline"
+    function create() {
+     if (!ztReady && zerotierSetup.canInstall) {
+      waitingZt = true
+      if (zerotierSetup.state !== "downloading" && zerotierSetup.state !== "installing") zerotierSetup.fix(connectionsRuntime.zerotierState)
+      return
+     }
+     error = groupServer.makeGroup(groupName.text)
+     if (error === "") asking = false
+    }
+    onZtReadyChanged: if (ztReady && waitingZt) { waitingZt = false; create() }
+    Timer { interval: 3000; repeat: true; running: local.waitingZt; onTriggered: connectionsRuntime.refresh() }
+    Text { text: "Що на цьому сервері"; color: theme.text; font.pixelSize: 14; font.bold: true; Layout.topMargin: 4 }
+    Text {
+     objectName: "localSummary"
+     text: "Камер: " + (local.info.cameras || 0) + (local.info.archived ? " (ще в архіві: " + local.info.archived + ")" : "")
+       + " · пресетів дрона: " + (local.info.dronePresets || 0)
+     color: theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
+    }
+    Text { text: "Дані: " + (local.info.folder || ""); color: theme.textDim; font.pixelSize: 12; elide: Text.ElideMiddle; Layout.fillWidth: true }
+    Text { text: "Резервна копія — у «Налаштування станції → Станція»."; color: theme.textDim; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+    Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.line; Layout.topMargin: 4 }
+    RowLayout {
+     visible: !local.asking
+     Layout.fillWidth: true
+     Text { text: "Ця станція стане сервером групи: інші пілоти приєднаються за кодом, камери й пресети залишаться."; color: theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+     Button { objectName: "makeGroupStart"; text: "Зробити сервером групи"; enabled: !account.inFlight; Layout.preferredHeight: theme.target; onClicked: { local.error = ""; local.asking = true } }
+    }
+    RowLayout {
+     visible: local.asking
+     Layout.fillWidth: true
+     TextField { id: groupName; objectName: "makeGroupName"; placeholderText: "Назва групи (необов’язково)"; Layout.fillWidth: true; Layout.preferredHeight: theme.target }
+     Button { text: "Скасувати"; flat: true; onClicked: local.asking = false }
+     Button {
+      objectName: "makeGroupConfirm"
+      text: "Створити групу"
+      enabled: !account.inFlight && !(local.waitingZt && zerotierSetup.state !== "failed")
+      Layout.preferredHeight: theme.target
+      onClicked: local.create()
+     }
+    }
+    Text { visible: local.waitingZt; text: "Спершу налаштовую ZeroTier. " + zerotierSetup.message; color: zerotierSetup.state === "failed" ? theme.bad : theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+    Text { visible: local.error !== ""; text: local.error; color: theme.bad; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
    }
    RowLayout {
     visible: groupServer.role !== ""

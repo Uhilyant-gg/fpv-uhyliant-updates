@@ -15,6 +15,7 @@ import ipaddress
 import json
 import os
 import re
+import sys
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -70,6 +71,11 @@ def token_candidates(env: dict | None = None) -> list[Path]:
 
 
 def service_installed(env: dict | None = None) -> bool:
+    """On Windows: the service is registered (files left by a removed ZeroTier do not count)."""
+    if env is None and sys.platform == "win32":
+        from zerotier_setup import service_registered
+
+        return service_registered()
     env = os.environ if env is None else env
     dirs = []
     if env.get("PROGRAMDATA"):
@@ -138,7 +144,7 @@ class ZeroTierLocal:
             result["service"] = "no-access" if error.code in (401, 403) else "stopped"
             return result
         except (OSError, ValueError):
-            result["service"] = "stopped"
+            result["service"] = "stopped" if self._installed() else "missing"
             return result
         result["service"] = "ok" if status.get("online") else "offline"
         result["nodeId"] = str(status.get("address") or "")
