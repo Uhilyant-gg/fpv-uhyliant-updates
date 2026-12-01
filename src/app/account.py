@@ -317,15 +317,20 @@ class AccountRuntime(QObject):
     def _remember_key(self, person, password):
         key = server_key(password, person.get('email', ''))
         self._keys[person['id']] = key
+        # The key is made from the e-mail too: after the e-mail changes it is asked for again.
+        person['keyEmail'] = person.get('email', '').strip().casefold()
         if self._vault is not None and getattr(self._vault, 'available', True):
             try:
                 self._vault.put('group/pilot-' + person['id'], key.encode())
             except Exception:
                 pass
 
-    def server_key(self, person_id=None):
+    def server_key(self, person_id=None, any_email=False):
         person = self._person(person_id)
         if person is None:
+            return ''
+        made_for = person.get('keyEmail')
+        if not any_email and made_for is not None and made_for != person.get('email', '').strip().casefold():
             return ''
         key = self._keys.get(person['id'], '')
         if not key and self._vault is not None:
@@ -351,7 +356,7 @@ class AccountRuntime(QObject):
             return 'Поточний пароль неправильний.'
         if len(new) < MIN_PASSWORD:
             return 'Пароль має бути щонайменше з 8 символів.'
-        old_key = self.server_key()
+        old_key = self.server_key(any_email=True)
         person['password'] = hash_password(new)
         self._remember_key(person, new)
         if not self._save():

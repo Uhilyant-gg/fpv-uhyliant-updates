@@ -1,3 +1,4 @@
+import account as account_module
 from account import AccountRuntime
 from group_runtime import GroupRuntime
 from test_group_server import NODE, FakeController, FakeLocal
@@ -166,6 +167,10 @@ def test_a_local_server_becomes_the_group_server_in_place(tmp_path):
     account.save('Сокіл', 's@x.com', '')
     assert 'пароль' in group.makeGroup('Схід')
     assert account.setPassword('', 'sokil-pass') == ''
+    account.save('Сокіл', 'new@x.com', '')
+    assert 'пароль' in group.makeGroup('Схід'), 'a key made for the old e-mail is not used'
+    assert account.setPassword('sokil-pass', 'sokil-pass') == ''
+    assert account.server_key() == account_module.server_key('sokil-pass', 'new@x.com')
     account.setInFlight(True)
     assert group.makeGroup('Схід') != '' and account.mode == 'local', 'never in flight'
     account.setInFlight(False)
