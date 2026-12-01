@@ -36,6 +36,7 @@
   rebuilt on every telemetry sample and re-created the tile under the mouse); new windows go to the
   top-right corner, each next one right under the one before (a new column to the left when full),
   never over another one, also with free placement.
+  The stream presets menu marks only the preset in use. A 4th ready layout «Усе стовпчиком праворуч».
 - Paid distribution / anti-copying (2026-12-01): the owner decided to KEEP this repo public for now
   (a private repo would cost Actions minutes — Windows counts double over the free 2000 min — and CodeQL
   / secret scanning). Done anyway (PR #240): updates are served from the public repo

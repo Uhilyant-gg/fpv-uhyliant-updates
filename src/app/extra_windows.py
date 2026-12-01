@@ -564,6 +564,20 @@ class ExtraWindowsRuntime(QObject):
                     ],
                 }
             )
+            # The owner's scheme: everything in the top-right corner, one right under another.
+            column = videos[: MAX_WINDOWS - 1] + [MAP_ID]
+            cw = round(min(0.3, (0.98 - GAP * (len(column) - 1)) / len(column) / (9 / 16 * self._aspect)), 3)
+            ch = self._height(cw)
+            out.append(
+                {
+                    "key": "column",
+                    "name": "Усе стовпчиком праворуч",
+                    "windows": [
+                        {"streamId": sid, "x": round(0.99 - cw, 3), "y": round(0.01 + i * (ch + GAP), 3), "w": cw}
+                        for i, sid in enumerate(column)
+                    ],
+                }
+            )
         return out
 
     @Property("QVariantList", notify=changed)
