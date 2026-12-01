@@ -80,3 +80,30 @@ def test_station_osd_look_is_validated():
     assert station.setOSDStyle(0.5, 2.0) and not station.setOSDStyle(0.5, 2.1)
     station.setOSDOutline(False)
     assert station.exportSettings()["osd"]["outline"] is False
+
+
+def test_the_chosen_preset_stays_with_its_device(tmp_path):
+    from PySide6.QtCore import QObject, Signal
+
+    class Devices(QObject):
+        changed = Signal()
+        activeId = "cam1"
+
+    devices = Devices()
+    station = Station(Settings())
+    rt = OsdPresetsRuntime(station, tmp_path / "osd-presets.json", devices)
+    first = rt.presets[0]["id"]
+    assert rt.create("Нічний")  # chosen on cam1
+    night = rt.activeId
+    devices.activeId = "cam2"
+    devices.changed.emit()
+    assert rt.activeId == night, "a device with no choice keeps what is on"
+    assert rt.select(first)  # chosen on cam2
+    devices.activeId = "cam1"
+    devices.changed.emit()
+    assert rt.activeName == "Нічний", "cam1 gets its own preset back"
+    devices.activeId = "cam2"
+    devices.changed.emit()
+    assert rt.activeId == first
+    again = OsdPresetsRuntime(station, tmp_path / "osd-presets.json", Devices())
+    assert again.activeName == "Нічний", "remembered for cam1 after a restart"

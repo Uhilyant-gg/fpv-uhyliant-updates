@@ -201,8 +201,8 @@ def main():
     s = Station()
     from osd_presets import OsdPresetsRuntime
 
-    osd_presets = OsdPresetsRuntime(s, PERSONAL_DATA / 'osd-presets.json')
     d = Devices()
+    osd_presets = OsdPresetsRuntime(s, PERSONAL_DATA / 'osd-presets.json', d)
     from account import AccountRuntime
     from changelog import Changelog
 

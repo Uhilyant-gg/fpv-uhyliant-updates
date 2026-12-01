@@ -161,8 +161,12 @@ Item {
   return [x, y]
  }
 
- function speedSuffix() {
-  return telemetry.provider === "CRSF" ? " км/год" : " м/с"
+ // Speed is always in km/h (owner decision): CRSF already sends km/h, MAVLink and MSP send m/s.
+ function speedKmh(value) {
+  if (value === undefined || value === null || value === "") return value
+  var v = Number(value)
+  if (!isFinite(v)) return value
+  return telemetry.provider === "CRSF" ? v : v * 3.6
  }
  function gpsFixText(value) {
   if (value === undefined || value === null || value === "") return "—"
@@ -250,7 +254,7 @@ Item {
   {name:"battery", data:root.has("batteryVoltage", telemetry.batteryVoltage), group:"top-right", defaultX:5, defaultY:23, text:"АКБ: " + root.telemetryText("batteryVoltage", telemetry.batteryVoltage, " В", 1) + root.optionalTelemetryText("batteryRemaining", telemetry.batteryRemaining, "%", 0)},
   {name:"gps", data:root.has("gpsFix", telemetry.gpsFix), group:"top-right", defaultX:5, defaultY:29, text:"GPS: " + root.gpsFixDisplay() + root.optionalTelemetryText("satellites", telemetry.satellites, " супутн.", 0)},
   {name:"altitude", data:root.has("altitude", telemetry.altitude), group:"bottom-left", defaultX:5, defaultY:35, text:"Висота: " + root.telemetryText("altitude", telemetry.altitude, " м", 0)},
-  {name:"speed", data:root.has("groundSpeed", telemetry.groundSpeed), group:"bottom-left", defaultX:5, defaultY:41, text:"Швидкість: " + root.telemetryText("groundSpeed", telemetry.groundSpeed, root.speedSuffix(), 1)},
+  {name:"speed", data:root.has("groundSpeed", telemetry.groundSpeed), group:"bottom-left", defaultX:5, defaultY:41, text:"Швидкість: " + root.telemetryText("groundSpeed", root.speedKmh(telemetry.groundSpeed), " км/год", 0)},
   {name:"heading", data:root.has("heading", telemetry.heading), group:"bottom-left", defaultX:5, defaultY:47, text:"Напрямок: " + root.telemetryText("heading", telemetry.heading, "°", 0)},
   {name:"video", data:true, group:"top-right", defaultX:5, defaultY:53, text:"Відео: " + (video.streamId ? (video.state === "playing" ? "активне" : "перевіряється") : "немає")},
   {name:"starlink", data:root.starlinkAvailable || (root.editing && root.elementEnabled("starlink")), group:"top-right", defaultX:5, defaultY:65, text:root.starlinkLine()},

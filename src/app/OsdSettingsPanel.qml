@@ -93,6 +93,7 @@ Item {
      }
      // --- presets -------------------------------------------------------------
      Text { text: "Пресет OSD"; color: theme.text; font.bold: true; font.pixelSize: 15 }
+     Text { text: "Вибраний пресет запам’ятовується для цього пристрою і вмикається сам наступного разу."; color: theme.textDim; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
      RowLayout {
       Layout.fillWidth: true; spacing: 6
       ComboBox {
