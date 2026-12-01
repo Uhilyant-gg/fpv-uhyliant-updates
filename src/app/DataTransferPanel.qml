@@ -3,8 +3,8 @@ import QtQuick.Controls
 import QtQuick.Dialogs
 import QtQuick.Layouts
 
-// «Перенесення даних»: what the station keeps, one file to save or restore everything
-// (encrypted with the account's key: no separate password), and the automatic copies.
+// «Перенесення даних»: what goes into the file (settings open, 🔒 devices and servers with the
+// account's password), save and restore, and the automatic copies.
 Item {
  id: root
  objectName: "dataTransferPanel"
@@ -120,7 +120,7 @@ Item {
       TextField { id: lockPassword; objectName: "transferPassword"; echoMode: TextInput.Password; placeholderText: "Пароль акаунта"; Layout.preferredWidth: 200; Layout.preferredHeight: theme.target; inputMethodHints: Qt.ImhSensitiveData | Qt.ImhNoPredictiveText; onAccepted: openLock.clicked() }
       Button { id: openLock; text: "Відкрити"; Layout.preferredHeight: theme.target; onClicked: { dataTransfer.unlock(lockPassword.text); lockPassword.text = "" } }
      }
-     Text { text: "Станція перезапуститься. Теперішній стан можна повернути протягом 7 днів."; color: theme.textDim; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+     Text { text: "Поточні дані буде замінено, станція перезапуститься. Повернути як було можна протягом 7 днів."; color: theme.textDim; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
      RowLayout {
       Layout.fillWidth: true
       Item { Layout.fillWidth: true }
