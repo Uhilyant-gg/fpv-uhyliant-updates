@@ -187,7 +187,7 @@ jobs:
           install -m 700 -d "$RUNNER_TEMP/sign" "releases/$VERSION"
           trap 'rm -f "$RUNNER_TEMP/sign/private.pem"' EXIT
           printf '%s\n' "$PRIVATE_KEY" > "$RUNNER_TEMP/sign/private.pem"
-          PACKAGE="FPV-Uhyliant-v$VERSION-$CHANNEL-UA-Windows.zip"; PACKAGE_PATH="build/release-output/$PACKAGE"; BUILD="$(printf '%s' "$VERSION" | tr -d '.')"; RELEASE_URL="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/v$VERSION"
+          PACKAGE="FPV-Uhyliant-v$VERSION-$CHANNEL-UA-Windows.zip"; PACKAGE_PATH="build/release-output/$PACKAGE"; BUILD="$(printf '%s' "$VERSION" | tr -d '.')"; RELEASE_URL="$GITHUB_SERVER_URL/Uhilyant-gg/fpv-uhyliant-releases/releases/download/v$VERSION"  # the signed manifest points at the public releases repo
           python tools/build_release.py --channel "$CHANNEL" --version "$VERSION" --build "$BUILD" --package "$PACKAGE_PATH" --base-url "$RELEASE_URL" --notes "$NOTES" --no-copy
           python src/release-tools/sign_release.py "$CHANNEL/release.unsigned.json" --key "$RUNNER_TEMP/sign/private.pem"
           mv "$CHANNEL/release.unsigned.json" "$CHANNEL/release.json"
@@ -209,9 +209,12 @@ jobs:
             git fetch origin main && git rebase origin/main
           done
           exit 1
-      - name: Publish GitHub Release
+      - name: Publish the package to the public releases repository
+        # Only finished, signed files live there; the source stays in this (soon private) repository.
         uses: softprops/action-gh-release@v2
         with:
+          repository: Uhilyant-gg/fpv-uhyliant-releases
+          token: ${{ secrets.RELEASES_REPO_TOKEN }}
           tag_name: v${{ inputs.version }}
           name: FPV Uhyliant ${{ inputs.version }}
           prerelease: ${{ inputs.prerelease }}
@@ -221,5 +224,29 @@ jobs:
             build/installer-output/*.exe
             releases/${{ inputs.version }}/SHA256SUMS.txt
             releases/${{ inputs.version }}/release.json
+      - name: Publish the signed manifest to the public releases repository
+        # The station reads <channel>/release.json from this repo's Pages first; the package it names
+        # is the public Release uploaded above, so downloads keep working after this repo goes private.
+        shell: bash
+        env: {RELEASES_REPO_TOKEN: "${{ secrets.RELEASES_REPO_TOKEN }}"}
+        run: |
+          set -euo pipefail
+          test -n "$RELEASES_REPO_TOKEN"
+          git clone --depth 1 "https://x-access-token:${RELEASES_REPO_TOKEN}@github.com/Uhilyant-gg/fpv-uhyliant-releases.git" "$RUNNER_TEMP/pubrepo"
+          cd "$RUNNER_TEMP/pubrepo"
+          git config user.name github-actions[bot]; git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          install -d "$CHANNEL" "releases/$VERSION"
+          cp "$GITHUB_WORKSPACE/$CHANNEL/release.json" "$CHANNEL/release.json"
+          cp "$GITHUB_WORKSPACE/releases/$VERSION/release.json" "releases/$VERSION/release.json"
+          cp "$GITHUB_WORKSPACE/releases/$VERSION/SHA256SUMS.txt" "releases/$VERSION/SHA256SUMS.txt"
+          cp "$GITHUB_WORKSPACE/releases/$VERSION/CHANGELOG.md" "releases/$VERSION/CHANGELOG.md"
+          git add -A
+          git commit -m "FPV Uhyliant v$VERSION ($CHANNEL): signed manifest and checksums"
+          for attempt in 1 2 3 4; do
+            git push origin HEAD:main && exit 0
+            echo "push refused (attempt $attempt), retrying"; sleep $((attempt * 10))
+            git fetch origin main && git rebase origin/main
+          done
+          exit 1
 
 

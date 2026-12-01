@@ -196,3 +196,29 @@ def test_the_manifest_address_changes_each_time_so_caches_do_not_hide_a_release(
     url = 'https://example.github.io/x/release.json'
     assert updater_engine.fresh_url(url, now=100) == url + '?t=100'
     assert updater_engine.fresh_url(url + '?a=1', now=5) == url + '?a=1&t=5'
+
+
+def test_the_public_releases_source_is_preferred_on_a_version_tie():
+    import updater_engine as ue
+
+    # The station reads the public releases repository first; the old source repository is a fall-back.
+    assert ue.SOURCES[0] == ue.PUBLIC_DEFAULT and ue.DEFAULT in ue.SOURCES
+    manifests = {
+        ue.PUBLIC_DEFAULT: {"version": "2.0.31", "package": {"url": "https://public/pkg.zip"}},
+        ue.DEFAULT: {"version": "2.0.31", "package": {"url": "https://old/pkg.zip"}},
+    }
+    best = ue.newest_manifest(
+        list(ue.SOURCES),
+        fetch=lambda u: dict(manifests[u]) if u in manifests else (_ for _ in ()).throw(OSError("404")),
+        check=lambda o: None,
+    )
+    assert best["package"]["url"] == "https://public/pkg.zip", "same version: the public copy wins"
+
+    # Before the public repo carries a release it 404s; the station still updates from the old source.
+    only_old = {ue.DEFAULT: {"version": "2.0.31", "package": {"url": "https://old/pkg.zip"}}}
+    best = ue.newest_manifest(
+        list(ue.SOURCES),
+        fetch=lambda u: dict(only_old[u]) if u in only_old else (_ for _ in ()).throw(OSError("404")),
+        check=lambda o: None,
+    )
+    assert best["package"]["url"] == "https://old/pkg.zip"

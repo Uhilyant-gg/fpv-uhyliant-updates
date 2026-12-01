@@ -35,10 +35,14 @@
   serve updates from a new PUBLIC repo «Uhilyant-gg/fpv-uhyliant-releases» that holds only signed,
   finished update files (manifest + packages), no source. The build stays here (private), and at the
   end publishes the signed manifest + built package to the public releases repo. Zero-downtime order:
-  (1) owner creates the empty public repo + a write token stored here as secret RELEASES_REPO_TOKEN;
-  (2) Claude makes the pipeline dual-publish (old Pages + new repo) and the updater read BOTH URLs
-  (newest signed wins — already how it works); (3) cut one release to fill the new repo; (4) owner makes
-  this repo private; (5) later drop the old URL. The station today reads the manifest from
+  (1) DONE: owner created the public repo and the secret RELEASES_REPO_TOKEN;
+  (2) DONE in code (PR after 2.0.31): the signed manifest's package URL points at the public repo's
+  Releases; the pipeline uploads the package there and pushes <channel>/release.json to it, and still
+  commits the manifest here (old Pages keeps working); the updater reads the public URL first
+  (SOURCES; on a version tie the first source wins). Owner still must enable Pages on the public repo
+  (Settings → Pages → Deploy from a branch: main / root) before the next release; (3) cut one release to fill the new repo; (4) owner makes
+  this repo private ONLY after every station runs a version that reads the public URL (≥ the next
+  release); a station still on 2.0.31 reads only the old URLs and would stop getting updates; (5) later drop the old URL. The station today reads the manifest from
   uhilyant-gg.github.io/fpv-uhyliant-updates/<channel>/release.json (+ raw mirror) and the package from
   this repo's Releases — both go dark when private, so both must move to the public repo. Branch
   protection on main is still owner-only to enable (Settings → Rules → Ruleset «ЗАХИСТ»). Later, separate:
