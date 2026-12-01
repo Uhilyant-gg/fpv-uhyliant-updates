@@ -1,8 +1,8 @@
 name: narrow ffmpeg
 on:
   workflow_dispatch:
-  push:
-    branches: [automation/ffmpeg-narrow]
+  # Every change to the shipped ffmpeg build is built and checked before it can reach a release.
+  pull_request:
     paths:
       - '.github/actions/build-ffmpeg/**'
       - '.github/workflows/ffmpeg-narrow.yml'

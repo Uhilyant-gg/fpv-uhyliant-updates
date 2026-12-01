@@ -303,7 +303,8 @@ def main():
     dvr_runtime = DvrRuntime()
     from broadcast_runtime import BroadcastRuntime
 
-    broadcast = BroadcastRuntime()
+    # The broadcast address may carry a password or a stream key: it lives in Credential Manager.
+    broadcast = BroadcastRuntime(vault=WindowsCredentialSecretStore())
     link_monitor = LinkMonitor()
 
     def configure_camera(host, address, port):
@@ -409,13 +410,11 @@ def main():
     dvr_runtime.recordingChanged.connect(lambda: s.setRecordingActive(dvr_runtime.recording))
 
     def sync_broadcast_video():
-        # Clean broadcast uses the camera's own picture: an RTSP stream when the station pulls it, or
-        # the same RTP packets the station already relays when the camera pushes them to this PC.
+        # The broadcast never opens its own connection to the camera: it takes the main player's
+        # frames, or the same RTP packets the station already relays when the camera pushes them.
         playing = str(v.state) == 'playing'
-        url = str(v.url or '')
-        rtsp = playing and url.lower().startswith('rtsp://')
+        rtsp = playing and str(v.url or '').lower().startswith('rtsp://')
         broadcast.setVideoAvailable(playing)
-        broadcast.setSourceUrl(url if rtsp else '')
         broadcast.setPushSource('' if rtsp or not playing else connections.pushCodecFor(d.activeId))
 
     def tap_push_packet(device_id, packet):

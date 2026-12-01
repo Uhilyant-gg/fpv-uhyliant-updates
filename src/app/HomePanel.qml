@@ -56,7 +56,7 @@ Item {
   {label: "Що нового", detail: updater.updateState === "available" ? "Вийшла версія " + updater.availableVersion : "Історія змін по версіях", glyph: "✦", action: "whatsnew", section: "main", badge: updater.updateState === "available"},
   {label: "Журнал та записи польотів", detail: "Польоти, мережа й відео", glyph: "▤", action: "flights", section: "main"},
   {label: "Налаштування польотного екрану", detail: "OSD, вікна, звук, карта", glyph: "▦", action: "flightscreen", section: "main"},
-  {label: "Налаштування станції", detail: "Дрони і пресети, пульт, ZeroTier", glyph: "⚙", action: "station", section: "main"},
+  {label: "Налаштування станції", detail: "Дрони і пресети, пульт, ZeroTier, трансляція", glyph: "⚙", action: "station", section: "main"},
  ]
 
  // The camera the readiness block talks about: the active one, the one the pilot clicked, or the first.

@@ -1,60 +1,77 @@
-from pathlib import Path
+"""Broadcast settings: its own tab in the station settings, three choices of picture, a secret
+address, and an interface that only uses what the real runtime has."""
 
+import re
+import subprocess
+import sys
+import os
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 PANEL = (ROOT / "BroadcastSettingsPanel.qml").read_text(encoding="utf-8")
+MAIN = (ROOT / "Main.qml").read_text(encoding="utf-8")
 STATION = (ROOT / "StationPanel.qml").read_text(encoding="utf-8")
 RECORDING = (ROOT / "RecordingPanel.qml").read_text(encoding="utf-8")
 
 
-def test_station_settings_exposes_separate_video_broadcast_tab():
-    assert 'objectName: "stationBroadcastTab"' in STATION
-    assert 'text: "Трансляція відео"' in STATION
-    assert 'BroadcastSettingsPanel { objectName: "broadcastSettingsPanel" }' in STATION
+def test_broadcast_is_its_own_tab_in_the_station_settings():
+    assert '{key:"broadcast",label:"Трансляція"' in MAIN
+    assert "broadcast:broadcastPage" in MAIN
+    assert "Component{id:broadcastPage;BroadcastSettingsPanel{}}" in MAIN
+    assert "BroadcastSettingsPanel" not in STATION
 
 
-def test_broadcast_panel_is_configuration_only():
-    assert "Запуск, зупинка й поточний стан — на польотному екрані" in PANEL
-    assert "startBroadcast" not in PANEL
-    assert "stopBroadcast" not in PANEL
+def test_three_choices_of_what_goes_on_air():
+    for value, label in (("clean", "Чисте відео"), ("osd", "Відео з OSD"), ("screen", "Усе як на екрані")):
+        assert '{value: "%s", text: "%s"' % (value, label) in PANEL
+    assert 'broadcastRuntime.setOption("content", modelData.value)' in PANEL
+    assert "всі вікна додаткових потоків" in PANEL
 
 
-def test_broadcast_and_recording_settings_are_independent():
-    assert 'category: "video-broadcast"' in PANEL
-    assert "dvrRuntime" not in PANEL
-    assert "broadcastSettings" not in RECORDING
-
-
-def test_broadcast_destination_accepts_the_ways_a_publisher_speaks():
-    assert 'objectName: "broadcastDestination"' in PANEL
-    assert "rtsp:// або rtsps://" not in PANEL  # the message names every accepted scheme
-    assert "rtsp:// або rtmp://" in PANEL
-    assert "Адресу не задано" in PANEL
-    assert "rtsp://сервер/потік" in PANEL
-
-
-def test_broadcast_choices_match_the_recording_tab():
-    for label in ("Вміст", "Розмір", "Кадри", "Якість"):
+def test_quality_size_and_frames_are_the_pilots_choice():
+    for label in ("Розмір", "Кадри", "Бітрейт"):
         assert 'label: "%s"' % label in PANEL, label
-    for value in ("Чисте відео", "Як на екрані", "Вибрати", "1080p", "720p", "480p", "Висока", "Середня", "Економна"):
+    for value in ("1080p", "720p", "480p", "60", "30", "25", "4 Мбіт/с", "2,5 Мбіт/с", "1,2 Мбіт/с"):
         assert value in PANEL, value
-    assert 'objectName: "broadcastOption-content-clean"' not in PANEL  # objectNames are built at run time
-    assert 'broadcastRuntime.setOption(choice.key, modelData.value)' in PANEL
-    assert 'broadcastRuntime.setOption(modelData.key, on ? "0" : "1")' in PANEL
-    assert "OSD станції" in PANEL and "Вікна потоків" in PANEL
 
 
-def test_broadcast_options_are_locked_while_streaming():
-    assert PANEL.count("enabled: !broadcastRuntime.streaming") >= 2
+def test_any_kind_of_address_is_accepted_and_kept_secret():
+    for scheme in ("rtsp://", "rtsps://", "rtmp://", "rtmps://", "srt://"):
+        assert scheme in PANEL, scheme
+    assert "echoMode: TextInput.Password" in PANEL
+    assert "broadcastRuntime.destinationMasked" in PANEL
+    assert "broadcastRuntime.saveDestination(destinationField.text)" in PANEL
+    # The address never goes to plain settings from QML.
+    assert "Settings {" not in PANEL and 'category: "video-broadcast"' not in PANEL
 
 
-def test_broadcast_panel_explains_the_clean_and_composed_ways():
-    assert "без перекодування" in PANEL and "за будь-якого з'єднання" in PANEL
-    assert "Кодується на станції" in PANEL
-    assert "потрібен кодувальник у комплекті станції" in PANEL
-    assert 'objectName: "broadcastEncoderNote"' in PANEL
+def test_broadcast_panel_is_configuration_only_and_locked_while_on_air():
+    assert "Запуск, зупинка й поточний стан — на польотному екрані" in PANEL
+    assert "readonly property bool locked: broadcastRuntime.active" in PANEL
+    assert PANEL.count("enabled: !root.locked") >= 4
+    assert "dvrRuntime" not in PANEL and "broadcastRuntime" not in RECORDING
 
 
-def test_broadcast_panel_does_not_promise_unsupported_things():
-    for stale in ("SRT", "srt://", "includeOsd", "includeWindows"):
-        assert stale not in PANEL
+def test_the_interface_uses_only_what_the_real_runtime_has():
+    """A fake runtime once hid a missing toggle(): the LIVE button did nothing in the real app."""
+    used = set()
+    for path in ROOT.glob("*.qml"):
+        used |= set(re.findall(r"broadcastRuntime\.([A-Za-z_]\w*)", path.read_text(encoding="utf-8")))
+    assert {"toggle", "active", "streaming", "destinationSet"} <= used
+    script = (
+        "import sys, json\n"
+        "from PySide6.QtCore import QCoreApplication\n"
+        "app = QCoreApplication([])\n"
+        "from broadcast_runtime import BroadcastRuntime\n"
+        "runtime = BroadcastRuntime(settings=type('S', (), {'value': lambda s, k, d='': d, 'setValue': lambda s, k, v: None})())\n"
+        "meta = runtime.metaObject()\n"
+        "names = {meta.property(i).name() for i in range(meta.propertyCount())}\n"
+        "names |= {bytes(meta.method(i).name()).decode() for i in range(meta.methodCount())}\n"
+        "print(json.dumps(sorted(names)))\n"
+    )
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen")
+    out = subprocess.run([sys.executable, "-c", script], cwd=ROOT, env=env, capture_output=True, text=True, timeout=60)
+    assert out.returncode == 0, out.stderr
+    exposed = set(__import__("json").loads(out.stdout.strip().splitlines()[-1]))
+    missing = sorted(used - exposed)
+    assert not missing, f"QML uses broadcastRuntime members that do not exist: {missing}"

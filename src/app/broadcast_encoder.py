@@ -1,22 +1,25 @@
-"""Sending the composed flight picture to a broadcast server through ffmpeg.
+"""Encoding the broadcast picture with the bundled ffmpeg and publishing it.
 
-The station already composes what the pilot sees (the main video, the station OSD and the extra
-stream windows) for recording. Broadcasting that same picture needs an encoder, and the station
-carries one: `ffmpeg.exe` ships with the package (LGPL build, no GPL codecs). Frames arrive from the
-flight screen as pictures, are scaled once to the chosen height, and go to ffmpeg through a pipe;
-ffmpeg encodes H.264 (Media Foundation when the machine has it, OpenH264 otherwise) and publishes
-to RTSP, SRT or RTMP.
+The pictures come from the station itself, never from a second connection to the camera: the
+clean camera picture from the main player, or the flight screen composed with the station OSD
+and, if chosen, every extra video window. So broadcasting never adds traffic on the drone link.
 
-Clean camera video does not go through here: it is republished packet by packet without decoding
-(`rtsp_publish.py`) and costs almost no CPU.
+`ffmpeg.exe` ships with the package: a narrow LGPL build (see `.github/actions/build-ffmpeg`) with
+the Windows Media Foundation H.264 encoder and the RTSP/RTSPS, RTMP/RTMPS and SRT outputs.
+
+Pictures are queued as they come; a writer thread scales and converts them off the interface
+thread and hands ffmpeg exactly `fps` frames a second, repeating the last picture when the source
+is slower, so servers always receive a steady stream. RTMP servers (YouTube, Facebook) expect an
+audio track, so a silent one is added there.
 
 Nothing here proves a real broadcast: the station reports only what the encoder process says.
+The address is never logged: ffmpeg's last lines are kept only to pick one plain reason.
 """
 
 from __future__ import annotations
 
 import os
-import queue
+import re
 import shutil
 import subprocess
 import sys
@@ -27,26 +30,44 @@ from pathlib import Path
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QImage
 
+import broadcast_destination
+
 FFMPEG_ENV = 'FPV_FFMPEG'
 QUALITY_BITRATES = {'high': 4_000_000, 'normal': 2_500_000, 'low': 1_200_000}
-TARGET_HEIGHTS = {'1080': 1080, '720': 720, '480': 480}
 STATE_CONNECTING = 'connecting'
 STATE_LIVE = 'live'
 STATE_STOPPED = 'stopped'
 STATE_ERROR = 'error'
+# ffmpeg needs a moment to reach the server; if it has not died by then, it is publishing.
+SETTLE_SECONDS = 3.0
 
 ERROR_HINTS = (
-    ('401', 'destination-refused'),
-    ('403', 'destination-refused'),
-    ('unauthorized', 'destination-refused'),
-    ('forbidden', 'destination-refused'),
-    ('connection refused', 'destination-unreachable'),
-    ('failed to connect', 'destination-unreachable'),
-    ('connection timed out', 'destination-unreachable'),
-    ('no route to host', 'destination-unreachable'),
-    ('name or service not known', 'destination-unreachable'),
     ('protocol not found', 'destination-unsupported'),
+    ('401', 'destination-login'),
+    ('unauthorized', 'destination-login'),
+    ('authentication', 'destination-login'),
+    ('auth failed', 'destination-login'),
+    ('403', 'destination-refused'),
+    ('forbidden', 'destination-refused'),
+    ('already publishing', 'destination-busy'),
+    ('stream is busy', 'destination-busy'),
+    ('already in use', 'destination-busy'),
+    ('404', 'destination-path'),
+    ('not found', 'destination-path'),
+    ('certificate', 'destination-tls'),
+    ('tls', 'destination-tls'),
+    ('ssl', 'destination-tls'),
+    ('connection refused', 'destination-unreachable'),
+    ('failed to resolve', 'destination-unreachable'),
+    ('name or service not known', 'destination-unreachable'),
+    ('no route to host', 'destination-unreachable'),
+    ('network is unreachable', 'destination-unreachable'),
+    ('timed out', 'destination-timeout'),
+    ('timeout', 'destination-timeout'),
+    ('rejected', 'destination-refused'),
     ('unknown encoder', 'encoder-missing'),
+    ('could not open encoder', 'encoder-missing'),
+    ('error while opening encoder', 'encoder-missing'),
 )
 
 
@@ -74,19 +95,24 @@ def find_ffmpeg(explicit=''):
 def output_args(destination):
     """Publishing options for the destination's scheme; raises ValueError for anything else."""
     url = str(destination or '').strip()
-    lower = url.lower()
-    if lower.startswith(('rtsp://', 'rtsps://')):
+    if broadcast_destination.problem(url):
+        raise ValueError('destination-invalid')
+    scheme = broadcast_destination.scheme_of(url)
+    if scheme in ('rtsp', 'rtsps'):
         return ['-f', 'rtsp', '-rtsp_transport', 'tcp', url]
-    if lower.startswith('srt://'):
+    if scheme == 'srt':
         return ['-f', 'mpegts', url]
-    if lower.startswith(('rtmp://', 'rtmps://')):
-        return ['-f', 'flv', url]
-    raise ValueError('destination-invalid')
+    return ['-f', 'flv', url]  # rtmp, rtmps
+
+
+def wants_audio(destination) -> bool:
+    return broadcast_destination.scheme_of(destination) in ('rtmp', 'rtmps')
 
 
 def encode_args(ffmpeg, destination, width, height, fps, quality, codec='h264_mf'):
     bitrate = int(QUALITY_BITRATES.get(str(quality), QUALITY_BITRATES['normal']))
-    return [
+    fps = int(fps)
+    args = [
         str(ffmpeg),
         '-hide_banner',
         '-nostdin',
@@ -99,20 +125,36 @@ def encode_args(ffmpeg, destination, width, height, fps, quality, codec='h264_mf
         '-s',
         f'{int(width)}x{int(height)}',
         '-r',
-        str(int(fps)),
+        str(fps),
         '-i',
         'pipe:0',
-        '-an',
+    ]
+    audio = wants_audio(destination)
+    if audio:
+        args += ['-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=stereo']
+    args += ['-map', '0:v']
+    if audio:
+        args += ['-map', '1:a', '-c:a', 'aac', '-b:a', '64k']
+    else:
+        args += ['-an']
+    args += [
         '-c:v',
         codec,
+        '-rate_control',
+        'cbr',
         '-b:v',
         str(bitrate),
+        '-maxrate',
+        str(bitrate),
+        '-bufsize',
+        str(bitrate),
         '-g',
-        str(max(2, int(fps) * 2)),
+        str(max(2, fps * 2)),
         '-pix_fmt',
         'yuv420p',
         *output_args(destination),
     ]
+    return args
 
 
 def scaled_size(width, height, target_height):
@@ -125,6 +167,17 @@ def scaled_size(width, height, target_height):
     return scaled_width - scaled_width % 2, target_height - target_height % 2
 
 
+URL_PATTERN = re.compile(r'[a-z][a-z0-9+.-]*://\S+', re.IGNORECASE)
+
+
+def scrub(line, destination=''):
+    """An ffmpeg log line without any address in it (stream keys and passwords live there)."""
+    text = str(line or '')
+    if destination:
+        text = text.replace(destination, '<url>')
+    return URL_PATTERN.sub('<url>', text)
+
+
 def reason_from_log(lines):
     text = ' '.join(lines).lower()
     for needle, code in ERROR_HINTS:
@@ -134,7 +187,7 @@ def reason_from_log(lines):
 
 
 class BroadcastEncoder:
-    """One ffmpeg process fed with composed frames from a worker thread."""
+    """One ffmpeg process fed at a steady frame rate from a writer thread."""
 
     def __init__(
         self,
@@ -145,6 +198,7 @@ class BroadcastEncoder:
         ffmpeg='',
         popen=None,
         clock=time.monotonic,
+        sleep=time.sleep,
     ):
         self.destination = str(destination or '').strip()
         output_args(self.destination)  # fail early on an address we cannot publish to
@@ -154,8 +208,10 @@ class BroadcastEncoder:
         self._ffmpeg = str(ffmpeg or '') or find_ffmpeg()
         self._popen = popen or subprocess.Popen
         self._clock = clock
+        self._sleep = sleep
         self._process = None
-        self._frames = queue.Queue(maxsize=3)
+        self._latest = None  # the newest picture, converted by the writer thread
+        self._new = threading.Event()
         self._writer = None
         self._drain = None
         self._log = []
@@ -163,6 +219,7 @@ class BroadcastEncoder:
         self._reason = ''
         self._size = (0, 0)
         self._sent = 0
+        self._spawned_at = None
         self._started = None
         self._stop_requested = False
         self._lock = threading.Lock()
@@ -187,29 +244,14 @@ class BroadcastEncoder:
         return True
 
     def push_image(self, image):
+        """Keep the newest picture; cheap, so it can be called from the interface thread."""
         if self._state not in (STATE_CONNECTING, STATE_LIVE) or image is None or image.isNull():
             return False
         if self._process is None and not self._spawn(image):
             return False
-        width, height = self._size
-        if (image.width(), image.height()) != (width, height):
-            image = image.scaled(width, height, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
-        data = image.convertToFormat(QImage.Format.Format_RGBA8888)
-        raw = bytes(data.constBits())
-        try:
-            self._frames.put_nowait(raw)
-        except queue.Full:
-            try:
-                self._frames.get_nowait()
-            except queue.Empty:
-                pass
-            try:
-                self._frames.put_nowait(raw)
-            except queue.Full:
-                return False
-        if self._state == STATE_CONNECTING:
-            self._state = STATE_LIVE
-            self._started = self._clock()
+        with self._lock:
+            self._latest = image
+        self._new.set()
         return True
 
     def _spawn(self, image):
@@ -218,48 +260,82 @@ class BroadcastEncoder:
             return False
         self._size = (width, height)
         args = encode_args(self._ffmpeg, self.destination, width, height, self._fps, self._quality)
+        kwargs = {}
+        if sys.platform == 'win32':
+            kwargs['creationflags'] = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
         try:
             self._process = self._popen(
                 args,
                 stdin=subprocess.PIPE,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.PIPE,
+                **kwargs,
             )
         except OSError:
             self._state, self._reason = STATE_ERROR, 'encoder-missing'
             return False
+        self._spawned_at = self._clock()
         self._writer = threading.Thread(target=self._write_loop, name='broadcast-writer', daemon=True)
         self._writer.start()
         self._drain = threading.Thread(target=self._drain_log, name='broadcast-log', daemon=True)
         self._drain.start()
         return True
 
+    def _convert(self, image):
+        width, height = self._size
+        if (image.width(), image.height()) != (width, height):
+            image = image.scaled(width, height, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+        data = image.convertToFormat(QImage.Format.Format_RGBA8888)
+        if data.bytesPerLine() == width * 4:
+            return bytes(data.constBits())[: width * height * 4]
+        rows = data.constBits()
+        stride = data.bytesPerLine()
+        return b''.join(bytes(rows[y * stride : y * stride + width * 4]) for y in range(height))
+
     def _write_loop(self):
+        """Steady frames: a new picture when there is one, else the last one again."""
         process = self._process
+        period = 1.0 / self._fps
+        raw = None
+        self._new.wait(timeout=5)
+        next_at = self._clock()
         while process is not None and not self._stop_requested:
-            try:
-                raw = self._frames.get(timeout=0.5)
-            except queue.Empty:
-                continue
-            try:
-                process.stdin.write(raw)
-                process.stdin.flush()
-            except (OSError, ValueError):
-                self._fail()
-                return
-            with self._lock:
-                self._sent += 1
+            if self._new.is_set():
+                self._new.clear()
+                with self._lock:
+                    image = self._latest
+                if image is not None:
+                    try:
+                        raw = self._convert(image)
+                    except Exception:
+                        raw = raw
+            if raw is not None:
+                try:
+                    process.stdin.write(raw)
+                    process.stdin.flush()
+                except (OSError, ValueError, AttributeError):
+                    if not self._stop_requested:
+                        self._fail()
+                    return
+                with self._lock:
+                    self._sent += 1
+            next_at += period
+            delay = next_at - self._clock()
+            if delay > 0:
+                self._sleep(delay)
+            elif delay < -1.0:
+                next_at = self._clock()  # far behind (a slow PC): do not burst to catch up
 
     def _drain_log(self):
         process = self._process
         if process is None or process.stderr is None:
             return
         for raw in iter(process.stderr.readline, b''):
-            line = raw.decode(errors='replace').strip()
+            line = scrub(raw.decode(errors='replace').strip(), self.destination)
             if not line:
                 continue
             self._log.append(line)
-            del self._log[:-5]
+            del self._log[:-8]
 
     def _fail(self):
         if self._state != STATE_ERROR:
@@ -269,7 +345,16 @@ class BroadcastEncoder:
     def snapshot(self):
         process = self._process
         if process is not None and process.poll() is not None and not self._stop_requested:
+            if self._drain is not None:
+                self._drain.join(timeout=0.5)
             self._fail()
+        if (
+            self._state == STATE_CONNECTING
+            and self._spawned_at is not None
+            and self._clock() - self._spawned_at >= SETTLE_SECONDS
+        ):
+            self._state = STATE_LIVE
+            self._started = self._spawned_at
         if self._state == STATE_ERROR and not self._reason:
             self._reason = reason_from_log(self._log)
         live_seconds = int(self._clock() - self._started) if self._started is not None else 0
@@ -292,6 +377,7 @@ class BroadcastEncoder:
 
     def stop(self):
         self._stop_requested = True
+        self._new.set()
         process, self._process = self._process, None
         if process is not None:
             try:
