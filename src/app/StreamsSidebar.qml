@@ -166,13 +166,23 @@ Rectangle {
    onSettingsRequested: root.openAudio()
   }
   SourceTile { objectName: "sideMap"; source: root.mapSource }
+  // OSD: shown or hidden (O); ⚙ — all the OSD settings.
   Tile {
    objectName: "sideOsd"
    iconKind: "osd"
-   on: root.osdArranging
-   hint: root.osdArranging ? "OSD: розставляєте елементи. Клік — готово." : "OSD: клік — перетягнути елементи по екрану (вони прилипають один до одного). ⚙ — налаштування OSD."
-   onClicked: root.arrangeOsd()
+   on: station.osdEnabled
+   hint: (station.osdEnabled ? "OSD показано. Клік — сховати (O)." : "OSD сховано. Клік — показати (O).") + " ⚙ — налаштування OSD."
+   onClicked: station.setOSDEnabled(!station.osdEnabled)
    onSettingsRequested: root.openOsdSettings()
+  }
+  // Arranging the OSD right on the flight screen.
+  Tile {
+   objectName: "sideOsdArrange"
+   iconKind: "move"
+   settings: false
+   on: root.osdArranging
+   hint: root.osdArranging ? "Розставляєте OSD. Клік — готово." : "Розставити OSD: перетягуйте елементи прямо на польотному екрані."
+   onClicked: root.arrangeOsd()
   }
   Tile {
    objectName: "sideLandingZone"

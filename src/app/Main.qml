@@ -457,21 +457,6 @@ ApplicationWindow {
     mapShown: w.mainSource >= 0 && extraWindows.windows[w.mainSource] !== undefined && extraWindows.windows[w.mainSource].kind === "map"
     onPositionChanged: function(name, x, y) { w.osdUndo = w.osdUndo.concat([station.osdElements]); station.setOSDElementPosition(name, x, y) }
    }
-   // On/off for the OSD on the main video (also the O key).
-   Button {
-    objectName: "mainOsdToggle"
-    z: 30
-    visible: !w.osdMoving && station.osdSourceMode !== "video"
-    anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.margins: 10
-    implicitWidth: 64; implicitHeight: 34
-    opacity: hovered ? 1 : 0.6
-    text: station.osdEnabled ? "OSD ✓" : "OSD"
-    font.bold: true
-    onClicked: station.setOSDEnabled(!station.osdEnabled)
-    background: Rectangle { radius: 8; color: theme.overlay; border.color: station.osdEnabled ? theme.overlayOk : theme.overlayDim }
-    contentItem: Text { text: parent.text; color: theme.overlayText; font: parent.font; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-    HoverHint { text: station.osdEnabled ? "Сховати OSD на основному відео (O)." : "Показати OSD на основному відео (O)." }
-   }
    // While arranging: what to do, and the way out.
    Rectangle {
     objectName: "osdMoveBar"
