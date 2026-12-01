@@ -6,6 +6,7 @@ Item {
  Theme { id: theme }
  id: root
  signal closeRequested()
+ signal arrangeOnScreen()
  property var elementOptions: [
   {name:"link", label:"Стан зв’язку", shortLabel:"Зв’язок"},
   {name:"arm", label:"Стан ARM", shortLabel:"ARM"},
@@ -163,18 +164,7 @@ Item {
       to: 2.0
       stepSize: 0.05
       value: station.osdScale
-      onMoved: station.setOSDStyle(1 - opacitySlider.value, value)
-     }
-     Text { text: "Прозорість підкладки: " + Math.round((1 - station.osdOpacity) * 100) + "%"; color: theme.text; font.bold: true }
-     Slider {
-      id: opacitySlider
-      objectName: "osdTransparencySlider"
-      Layout.fillWidth: true
-      from: 0
-      to: 1
-      stepSize: 0.05
-      value: 1 - station.osdOpacity
-      onMoved: station.setOSDStyle(1 - value, scaleSlider.value)
+      onMoved: station.setOSDStyle(station.osdOpacity, value)  // the elements have no background: only the size
      }
      Text { text: "Колір шрифту"; color: theme.text; font.bold: true }
      RowLayout {
@@ -287,7 +277,11 @@ Item {
     Layout.fillWidth: true
     Layout.fillHeight: true
     spacing: 6
-    Text { text: "Попередній перегляд · екран польоту"; color: theme.text; font.bold: true }
+    RowLayout {
+     Layout.fillWidth: true
+     Text { text: "Попередній перегляд · перетягуйте елементи"; color: theme.text; font.bold: true; Layout.fillWidth: true }
+     Button { objectName: "osdArrangeOnScreen"; text: "Розставити на екрані польоту"; onClicked: root.arrangeOnScreen() }
+    }
      RowLayout {
      Layout.fillWidth: true
       Text { text: "Формат перевірки"; color: theme.text }
