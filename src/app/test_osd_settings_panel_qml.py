@@ -39,7 +39,7 @@ selector.activated.emit(2)
 app.processEvents()
 assert station.osdPosition == "top-right"
 assert selector.property("currentIndex") == 2
-assert panel.findChild(QObject, "osdPreviewOverlay").property("corner") == "top-right"
+assert panel.findChild(QObject, "osdPreviewOverlay") is None, "no preview: arranging is on the flight screen"
 station.resetOSDStyle()
 app.processEvents()
 assert station.osdPosition == "corners"
@@ -59,8 +59,7 @@ item(panel, "osdSource-both").clicked.emit()
 item(panel, "osdColor-yellow").clicked.emit()
 app.processEvents()
 assert station.osdSourceMode == "both" and station.osdFontColor == "yellow"
-preview = panel.findChild(QObject, "osdPreviewOverlay")
-assert preview.property("source") == "both" and preview.property("fontColor") == "yellow"
+assert panel.findChild(QObject, "osdArrangeOnScreen") is not None
 panel.findChild(QObject, "osdPresetNew").clicked.emit()
 app.processEvents()
 panel.findChild(QObject, "osdPresetName").setProperty("text", "Нічний")

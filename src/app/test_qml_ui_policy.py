@@ -106,13 +106,13 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
         self.assertIn('"застаріло"', source)
         self.assertIn("optionalTelemetryText", source)
 
-    def test_osd_preview_can_check_common_aspect_ratios_and_explains_layout_issues(self):
+    def test_osd_settings_have_no_preview_arranging_is_on_the_flight_screen(self):
+        # Owner decision: the OSD is arranged only on the flight screen; the settings open it there.
         source = self.qml["OsdSettingsPanel.qml"]
-        for label in ("Широкий 16:9", "Класичний 4:3", "Квадрат 1:1", "Вертикальний 9:16"):
-            self.assertIn(label, source)
-        self.assertIn("previewHost.height * aspectRatio", source)
-        self.assertIn("previewHost.width / aspectRatio", source)
-        self.assertIn("Перетягніть позначені елементи на вільне місце", source)
+        self.assertNotIn("osdPreviewOverlay", source)
+        self.assertNotIn("Формат перевірки", source)
+        self.assertIn('objectName: "osdArrangeOnScreen"', source)
+        self.assertIn("onArrangeOnScreen:", self.qml["Main.qml"])
 
     def test_osd_controls_explain_camera_pixels_cannot_be_removed(self):
         copy = "\n".join(
@@ -129,7 +129,8 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
         panel = self.qml["OsdSettingsPanel.qml"]
         self.assertNotIn("editingAllowed", main)
         self.assertNotIn("editingAllowed", panel)
-        self.assertIn("editing: true", panel)
+        self.assertIn("root.arrangeOnScreen()", panel)
+        self.assertIn("w.startOsdMove()", main)
         self.assertNotIn("simulation", main)
 
     def test_shared_hover_hint_contract_is_five_seconds(self):
