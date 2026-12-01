@@ -1,0 +1,21 @@
+{
+  "product": "FPV-Uhyliant",
+  "channel": "test",
+  "version": "2.0.31",
+  "build": 2031,
+  "mandatory": false,
+  "minimumUpdaterVersion": "1.5.0",
+  "package": {
+    "file": "FPV-Uhyliant-v2.0.31-test-UA-Windows.zip",
+    "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-updates/releases/download/v2.0.31/FPV-Uhyliant-v2.0.31-test-UA-Windows.zip",
+    "sha256": "274c25671085ef47ab045f701221d40e95ec87a4ffe59c6ff6c0aa691ef6cefd"
+  },
+  "releaseNotes": [
+    "Owner's fix list: windows, OSD, centred reticle and horizon with their own look, flight bar with a row per stream, Auto per stream with limits, link graphs, diagnostic hardware panel, shorter flight menu"
+  ],
+  "signature": {
+    "algorithm": "Ed25519",
+    "keyId": "fpv-uhyliant-production-v1",
+    "value": "xqSB1/JPpf38klNH63JQF3eAZgNmU1B2wD08fYrTdTxJ1LPHvsz8fGdpxPfrej0I+NQHSCkiC22KBltf3uurDA=="
+  }
+}
