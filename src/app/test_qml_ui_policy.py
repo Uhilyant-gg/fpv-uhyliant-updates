@@ -58,7 +58,7 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "RecordingPanel.qml",
                 "TabbedHub.qml",
                 "TimelinePanel.qml",
-                "ZeroTierPanel.qml",
+                "ZeroTierStatus.qml",
                 "UpdatePanel.qml",
                 "VideoPresetsPanel.qml",
                 "WhatsNewPanel.qml",

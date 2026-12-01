@@ -641,17 +641,15 @@ ApplicationWindow {
     title:"Налаштування станції"
     tabs:[
      {key:"presets",label:"Дрони і пресети",detail:presetsRuntime.activeName?"Активний: "+presetsRuntime.activeName:"Активного пресета немає"},
-     {key:"controller",label:"Пульт",detail:controllerRuntime.summary},
-     {key:"zerotier",label:"Мережа ZeroTier",detail:connectionsRuntime.zerotierNodeId?"Адреса ПК: "+connectionsRuntime.zerotierNodeId:connectionsRuntime.zerotierText},
+     {key:"controller",label:"Пульт",detail:controllerRuntime.controllerName?controllerRuntime.controllerName:"Не підключено"},
      {key:"broadcast",label:"Трансляція",detail:broadcastRuntime.destinationSet?broadcastRuntime.contentLabel+" · "+broadcastRuntime.protocol.toUpperCase():"Адресу не задано"},
      {key:"station",label:"Перенесення даних",detail:"Копія у файл і відновлення"}
     ]
-    pages:({presets:presetsPage,controller:controllerPage,zerotier:zerotierPage,broadcast:broadcastPage,station:stationPage})
+    pages:({presets:presetsPage,controller:controllerPage,broadcast:broadcastPage,station:stationPage})
     onCloseRequested:stationSettingsPopup.close()
     
     Component{id:presetsPage;PresetsPanel{}}
     Component{id:controllerPage;ControllerPanel{}}
-    Component{id:zerotierPage;ZeroTierPanel{}}
     Component{id:broadcastPage;BroadcastSettingsPanel{}}
     Component{id:stationPage;DataTransferPanel{onCloseRequested:stationSettingsPopup.close()}}
    }}

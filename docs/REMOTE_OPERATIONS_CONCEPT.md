@@ -361,7 +361,10 @@ Menu:
 3. Налаштування польотного екрану: the flight screen without a camera on clearly marked
    not-real data (Starlink, flight controller, network, video) with scenarios (good link, dropout,
    loss, Starlink obstruction, low battery) to arrange OSD, windows, sound and map.
-4. Налаштування станції: drones and presets, controller, network (ZeroTier).
+4. Налаштування станції: drones and presets, controller, broadcast, data transfer. No ZeroTier tab:
+   the station keeps ZeroTier working by itself; its state shows in «Сервери» (group) and on the card of
+   a device connected over ZeroTier, with «Налаштувати ZeroTier» only when it cannot fix it; the PC node
+   ID (to join a device by hand) is in the device ⚙.
 5. Архів пристроїв: archived cameras, can be brought back.
 6. Акаунт: local, devices are bound to it; later synced through the cloud when signing in on
    another PC, and a device can be shared with another pilot.

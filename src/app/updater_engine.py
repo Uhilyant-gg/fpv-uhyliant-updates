@@ -29,9 +29,17 @@ DEFAULT = _manifest_url()
 MIRROR = 'https://raw.githubusercontent.com/Uhilyant-gg/fpv-uhyliant-updates/main/test/release.json'
 
 
+def fresh_url(url, now=None):
+    """The same address with a changing query: GitHub's caches keep a release file up to 10 minutes,
+    so without it a new version was seen only after a restart."""
+    stamp = int(time.time() if now is None else now)
+    return url + ('&' if '?' in url else '?') + 't=' + str(stamp)
+
+
 def fetch_manifest(url, timeout=15):
     https_url(url, 'маніфесту')
-    with urllib.request.urlopen(url, timeout=timeout) as r:
+    request = urllib.request.Request(fresh_url(url), headers={'Cache-Control': 'no-cache'})
+    with urllib.request.urlopen(request, timeout=timeout) as r:
         return json.loads(r.read(2097152).decode('utf-8'))
 
 

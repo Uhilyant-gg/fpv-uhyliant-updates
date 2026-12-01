@@ -123,6 +123,8 @@ Item {
      onClicked: { if (groupServer.role === "owner") groupServer.retryCreate(""); else groupServer.retryJoin("") }
     }
    }
+   // The group's network: ZeroTier on this PC, with a fix when the station cannot keep it working.
+   ZeroTierStatus { objectName: "groupZerotier"; visible: groupServer.role !== ""; Layout.fillWidth: true }
    // The server is moving to this station: the owner offered it.
    Rectangle {
     visible: groupServer.transferOffered

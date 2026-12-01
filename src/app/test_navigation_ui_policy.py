@@ -45,7 +45,12 @@ class NavigationUiPolicyTests(unittest.TestCase):
     def test_home_checks_for_updates_and_routes_contextual_action_to_guarded_ui(self):
         self.assertIn('Component.onCompleted: updater.check()', self.home)
         self.assertIn('onClicked: root.openUpdate()', self.home)
-        self.assertIn('interval: 30 * 60 * 1000', self.home, 'new versions appear without restarting the station')
+        self.assertIn('interval: 10 * 60 * 1000', self.home, 'new versions appear without restarting the station')
+        self.assertIn(
+            'updater.updateState === "error" && updater.availableVersion === ""',
+            self.home,
+            'a failed look is tried again',
+        )
         self.assertIn('onClicked: updater.install()', self.home, 'the restart question sits next to the version')
         self.assertIn('updater.progress', self.home)
 
@@ -216,13 +221,18 @@ class NavigationUiPolicyTests(unittest.TestCase):
             self.main,
         )
 
-    def test_station_settings_hold_drones_controller_and_network(self):
+    def test_station_settings_hold_drones_controller_broadcast_and_transfer(self):
         self.assertIn('function openVehicleSettings(key){openStationSettings(key||"presets")}', self.main)
         self.assertNotIn('vehicleSettingsPopup', self.main)
         settings = self.main.split('title:"Налаштування станції"', 1)[1].split('onCloseRequested', 1)[0]
-        for tab in ('{key:"presets"', '{key:"controller"', '{key:"zerotier"'):
+        for tab in ('{key:"presets"', '{key:"controller"', '{key:"broadcast"', '{key:"station"'):
             self.assertIn(tab, settings)
-        for moved in ('{key:"osd"', '{key:"recording"', '{key:"appearance"', '{key:"backup"'):
+        # ZeroTier keeps itself working: its state lives in «Сервери», on the device card and in the device ⚙.
+        self.assertIn(
+            'label:"Пульт",detail:controllerRuntime.controllerName?controllerRuntime.controllerName:"Не підключено"',
+            settings,
+        )
+        for moved in ('{key:"zerotier"', '{key:"osd"', '{key:"recording"', '{key:"appearance"', '{key:"backup"'):
             self.assertNotIn(moved, settings)
         self.assertIn('{key:"video",label:"Відео"', self.main, 'recording settings live in the flight log')
         self.assertIn('if(key==="osd"){openOsdSettings();return}', self.main)
