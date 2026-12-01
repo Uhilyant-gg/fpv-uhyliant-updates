@@ -29,9 +29,10 @@ for _ in range(3): app.processEvents()
 
 
 def child_or_none(name):
+    # A tile is made once and hidden when it has nothing to show: «no tile» means none visible.
     def walk0(item):
         for node in item.childItems():
-            if node.objectName() == name:
+            if node.objectName() == name and node.isVisible():
                 return node
             found = walk0(node)
             if found is not None:

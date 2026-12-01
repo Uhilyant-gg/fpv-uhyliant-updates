@@ -235,7 +235,7 @@ def test_which_camera_encoder_sends_a_stream():
 
 def test_ready_layouts_come_from_what_the_device_has(tmp_path):
     rt, devices = make(tmp_path)
-    assert [x["key"] for x in rt.standardLayouts] == ["pip", "map", "row"]
+    assert [x["key"] for x in rt.standardLayouts] == ["pip", "map", "row", "column"]
     assert rt.applyStandard("pip") == 1
     assert rt.windows[0]["streamId"] == "thermal", "a thermal camera first"
     assert rt.applyStandard("map") == 1 and rt.windows[0]["streamId"] == "map", "the others are closed"
@@ -289,3 +289,26 @@ def test_setting_up_the_screen_shows_the_teaching_streams_from_files(tmp_path):
     rt.setDemo(False)
     assert rt.openCount == 0 and "demo-thermal" not in [s["id"] for s in rt.sources], "leaving the set-up closes them"
     assert rt.demoUrl("nothing") == ""
+
+
+def test_new_windows_go_top_right_then_each_right_under_the_one_before(tmp_path):
+    rt, _ = make(tmp_path)
+    rt.setFreePlacement(True)  # even when the pilot places windows freely, a new one never lands on another
+    a, b, c = rt.open("sub"), rt.open("thermal"), rt.open("cam2")
+    wa, wb, wc = rt.windows[a], rt.windows[b], rt.windows[c]
+    h = wa["w"] * 9 / 16 * rt._aspect
+    assert abs(wa["x"] + wa["w"] - 0.99) < 1e-6 and abs(wa["y"] - 0.01) < 1e-6, "first: the top-right corner"
+    assert abs(wb["x"] - wa["x"]) < 1e-6 and abs(wb["y"] - (wa["y"] + h + 0.006)) < 1e-6, "next: right under it"
+    assert abs(wc["x"] - wa["x"]) < 1e-6 and abs(wc["y"] - (wb["y"] + h + 0.006)) < 1e-6
+
+
+def test_the_ready_column_puts_everything_top_right_one_under_another(tmp_path):
+    rt, _ = make(tmp_path)
+    assert rt.applyStandard("column") == 3
+    wins = sorted((w for w in rt.windows if w["open"]), key=lambda w: w["y"])
+    assert [w["streamId"] for w in wins][-1] == "map", "the map at the bottom of the column"
+    assert len({round(w["x"], 3) for w in wins}) == 1 and abs(wins[0]["x"] + wins[0]["w"] - 0.99) < 0.002
+    h = wins[0]["w"] * 9 / 16 * rt._aspect
+    for upper, lower in zip(wins, wins[1:]):
+        assert lower["y"] >= upper["y"] + h - 1e-6, "no window over another"
+    assert wins[-1]["y"] + h <= 1.0 + 1e-6, "all on screen"
