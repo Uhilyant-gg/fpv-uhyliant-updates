@@ -696,7 +696,11 @@ def main():
             harness.failed('discovery', exc)
 
     def show_home():
-        root.showMaximized()
+        # The whole screen without the taskbar, unless the pilot last chose a window.
+        if root.property('startFullScreen') is False:
+            root.showMaximized()
+        else:
+            root.showFullScreen()
         app.processEvents()
         visible = root.isVisible()
         harness.mark('window-visible', 'ok' if visible else 'error', {'windowVisible': visible})

@@ -3,6 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Window
 import QtMultimedia
+import QtCore
 ApplicationWindow {
  id:w;visible:true;visibility:Window.Maximized;flags:Qt.Window|Qt.FramelessWindowHint;minimumWidth:1024;minimumHeight:640;color:theme.bg;title:appWindowTitle
  Theme{id:theme}
@@ -218,6 +219,7 @@ ApplicationWindow {
    }
    // The main teaching stream: a real FPV flight that loops, over the picture (which stays if the file is missing).
    Item {
+    id: setupDemo
     objectName: "setupDemoVideo"
     readonly property string url: w.setupMode ? extraWindows.demoUrl("demo-main") : ""
     visible: url !== "" && !setupSim.linkLost
@@ -229,7 +231,7 @@ ApplicationWindow {
     Rectangle { anchors.fill: parent; color: "black" }
     MediaPlayer {
      id: setupDemoPlayer
-     source: parent.url
+     source: setupDemo.url
      loops: MediaPlayer.Infinite
      videoOutput: setupDemoOut
      onSourceChanged: if (source.toString() !== "") play(); else stop()
@@ -786,8 +788,13 @@ ApplicationWindow {
  // No system title bar: leaving the program is a menu item and always asks first.
  function askQuit(){quitConfirm.open()}
  // Window buttons of the home menu. A smaller window keeps 80 % of its display, centred.
- function toggleMaximized(){if(w.visibility===Window.Maximized||w.visibility===Window.FullScreen){var g=w.screen;w.showNormal();w.width=Math.round(g.width*0.8);w.height=Math.round(g.height*0.8);w.x=g.virtualX+Math.round((g.width-w.width)/2);w.y=g.virtualY+Math.round((g.height-w.height)/2)}else w.showMaximized()}
- function moveToNextScreen(){var list=Qt.application.screens;if(list.length<2)return;var i=0;for(var k=0;k<list.length;k++)if(list[k].name===w.screen.name)i=k;var next=list[(i+1)%list.length];var wasMax=w.visibility!==Window.Windowed;w.showNormal();w.screen=next;w.x=next.virtualX+Math.round((next.width-w.width)/2);w.y=next.virtualY+Math.round((next.height-w.height)/2);if(wasMax)w.showMaximized()}
+ function toggleMaximized(){if(w.visibility===Window.Maximized||w.visibility===Window.FullScreen){var g=w.screen;w.showNormal();w.width=Math.round(g.width*0.8);w.height=Math.round(g.height*0.8);w.x=g.virtualX+Math.round((g.width-w.width)/2);w.y=g.virtualY+Math.round((g.height-w.height)/2)}else w.showFullScreen()}
+ // The whole screen without the Windows taskbar, always (owner decision); □ or F11 back to a window
+ // is remembered until the pilot goes back to the whole screen.
+ Settings{id:windowPrefs;location:StandardPaths.writableLocation(StandardPaths.AppLocalDataLocation)+"/window.ini";category:"window";property bool fullScreen:true}
+ readonly property bool startFullScreen:windowPrefs.fullScreen
+ onVisibilityChanged:function(v){if(v===Window.FullScreen)windowPrefs.fullScreen=true;else if(v===Window.Maximized||v===Window.Windowed)windowPrefs.fullScreen=false}
+ function moveToNextScreen(){var list=Qt.application.screens;if(list.length<2)return;var i=0;for(var k=0;k<list.length;k++)if(list[k].name===w.screen.name)i=k;var next=list[(i+1)%list.length];var wasFull=w.visibility===Window.FullScreen;var wasMax=w.visibility!==Window.Windowed;w.showNormal();w.screen=next;w.x=next.virtualX+Math.round((next.width-w.width)/2);w.y=next.virtualY+Math.round((next.height-w.height)/2);if(wasFull)w.showFullScreen();else if(wasMax)w.showMaximized()}
  Popup{id:quitConfirm;objectName:"quitConfirm";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(460,w.width-40);padding:22
   background:Rectangle{color:theme.surface;radius:14;border.color:theme.lineStrong}
   readonly property bool armed:t.armed===true&&t.connected===true

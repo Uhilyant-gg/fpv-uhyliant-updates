@@ -166,3 +166,15 @@ def test_osd_arranging_bar_is_compact_with_the_preset_list_and_the_osd_covers_th
         assert gone not in bar, gone
     osd = main.split('objectName: "flightOsdOverlay"', 1)[1].split("editing: w.osdMoving", 1)[0]
     assert "streamsSidebar" not in osd and "anchors.margins" not in osd
+
+
+def test_the_station_opens_on_the_whole_screen_and_remembers_a_window():
+    here = Path(__file__).parent
+    main = (here / "Main.qml").read_text(encoding="utf-8")
+    assert (
+        "property bool fullScreen:true" in main
+        and "readonly property bool startFullScreen:windowPrefs.fullScreen" in main
+    )
+    assert "else w.showFullScreen()}" in main, "□ from a window goes back to the whole screen"
+    py = (here / "main.py").read_text(encoding="utf-8")
+    assert "root.showFullScreen()" in py and "root.property('startFullScreen') is False" in py
