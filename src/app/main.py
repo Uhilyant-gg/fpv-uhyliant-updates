@@ -164,6 +164,15 @@ def main():
         print(line, file=sys.stderr, flush=True)
 
     harness.mark('qgui-application-begin')
+    if sys.platform == 'win32':
+        # The station's own name for the Windows taskbar: without it the taskbar shows a plain window
+        # icon instead of the program's.
+        try:
+            import ctypes
+
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('Uhilyant.FPVUhyliant.Station')
+        except (AttributeError, OSError):
+            pass
     app = QGuiApplication(sys.argv)
     app.setFont(QFont('Segoe UI'))
     app.setApplicationName('FPV-Uhyliant')
@@ -185,9 +194,11 @@ def main():
         crsf_serial.stop()
         print(json.dumps({'status': 'ok', 'backend': 'mavlink', 'telemetry': 'not simulated'}))
         return rc
-    icon = here / 'fpv-uhyliant.ico'
-    if icon.exists():
-        app.setWindowIcon(QIcon(str(icon)))
+    # The window and taskbar icon: the .ico, else the logo picture (never Windows' plain window icon).
+    for icon in (here / 'fpv-uhyliant.ico', here / 'fpv-uhyliant.png'):
+        if icon.exists():
+            app.setWindowIcon(QIcon(str(icon)))
+            break
     harness.mark('application-objects-begin')
     QQuickStyle.setStyle('Basic')
     e = QQmlApplicationEngine()
@@ -475,7 +486,13 @@ def main():
             'recording': dvr_runtime.recording,
             'windows': extra_windows.openCount,
             'sound': camera_audio.playing,
+            'autoReason': video_preset_runtime.autoReason,
         }
+        if group.serverPingMs > 0:
+            sample['serverPingMs'] = group.serverPingMs
+        extra = [w.get('fps', 0) for w in extra_windows.windows if w.get('open') and w.get('kind') == 'video']
+        if extra:
+            sample['extraFps'] = extra
         if wind_runtime.available:
             sample['windMs'] = wind_runtime.wind.get('speedMs')
             sample['windFromDeg'] = wind_runtime.wind.get('fromDeg')
@@ -493,6 +510,8 @@ def main():
             'satellites',
             'homeDistance',
             'linkQuality',
+            'roll',
+            'pitch',
         ):
             if tel.get(key) is not None:
                 sample[key] = tel[key]

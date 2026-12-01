@@ -1,0 +1,22 @@
+FPV Uhyliant
+Copyright (c) 2025-2026 Uhilyant-gg. Усі права захищено. All rights reserved.
+
+Це власницьке програмне забезпечення. Його вихідний код і зібрані програми є
+власністю правовласника. Без письмового дозволу правовласника заборонено
+використовувати, копіювати, змінювати, поширювати, продавати чи передавати
+третім особам цю програму або будь-яку її частину, а також створювати на її
+основі похідні твори.
+
+Те, що вихідний код можна переглянути публічно, не надає жодних прав на нього.
+Отримати ліцензію на використання можна лише у правовласника.
+
+This is proprietary software. The source code and the built programs are the
+property of the copyright holder. Without the copyright holder's written
+permission, no one may use, copy, modify, distribute, sell or pass on this
+program or any part of it, or create derivative works based on it.
+
+That the source code can be viewed publicly grants no rights to it. A licence to
+use it can only be obtained from the copyright holder.
+
+Third-party components keep their own licences (see their notices, e.g.
+third_party/ffmpeg/LICENSE.txt and src/app/demo/LICENSE.txt).

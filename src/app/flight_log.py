@@ -43,6 +43,7 @@ WATCHED = {
     "flightMode": lambda old, new: f"Режим польоту: {new}" if new else "",
     "recording": lambda old, new: "Почато запис відео" if new else "Запис відео зупинено",
     "starlinkObstructed": lambda old, new: "Starlink: перешкода в небі" if new else "Starlink: небо відкрите",
+    "autoReason": lambda old, new: f"Авто: {new}" if new else "",
 }
 
 
@@ -448,7 +449,7 @@ class BlackBoxRuntime(QObject):
             self._error = ""
         except OSError:
             self._log = None
-            self._error = "Чорна скринька не може писати в свою папку. Змініть папку в налаштуваннях запису."
+            self._error = "Польотні логи не можуть писати в свою папку. Змініть папку тут, у «Польотні логи»."
         self.changed.emit()
         if self._log is not None:
             self._timer.start()
@@ -483,5 +484,5 @@ class BlackBoxRuntime(QObject):
             self._log.write(sample)
         except OSError:
             self._timer.stop()
-            self._error = "Чорна скринька не може писати: перевірте вільне місце."
+            self._error = "Польотні логи не можуть писати: перевірте вільне місце."
             self.changed.emit()

@@ -207,6 +207,7 @@ class VideoPresetsRuntime(QObject):
 
         self._clock = clock or time.monotonic
         self._autos = {0: AutoDecider(), 1: AutoDecider()}
+        self._auto_reason = ""  # the last «Авто» switch and why, for the flight log
         self._store = store
         self._devices = devices
         self._connections = connections
@@ -399,7 +400,16 @@ class VideoPresetsRuntime(QObject):
         current = self.activeKey if self.activeKey in allowed else allowed[-1]
         index = max(0, min(len(allowed) - 1, allowed.index(current) + step))
         if allowed[index] != current or self.activeKey not in allowed:
-            self.apply(allowed[index])
+            target = allowed[index]
+            stream = "основний потік" if self._channel == 0 else "другий потік"
+            direction = "нижче" if step < 0 else "вище"
+            name = (self._slot(target) or {}).get("name", "")
+            self._auto_reason = f"{stream}: {direction}, на {target} «{name}» — {decider.why(dict(sample), step)}"
+            self.apply(target)
+
+    @Property(str, notify=changed)
+    def autoReason(self):
+        return self._auto_reason
 
     @Property(bool, notify=changed)
     def busy(self):
@@ -660,6 +670,20 @@ class AutoDecider:
             and float(s.get("jitterMs") or 0) < 15
             and (delay is None or delay < self.target_ms * 0.8)
         )
+
+    def why(self, s, step):
+        """Why «Авто» stepped, in plain words (for the flight log)."""
+        if step > 0:
+            return "канал добрий 30 с"
+        parts = []
+        if float(s.get("lossPct") or 0) >= 2:
+            parts.append(f"втрати {float(s.get('lossPct')):g}%")
+        if float(s.get("jitterMs") or 0) >= 30:
+            parts.append(f"нерівність {round(float(s.get('jitterMs')))} мс")
+        delay = self.glass_to_glass(s)
+        if delay is not None and delay > self.target_ms:
+            parts.append(f"затримка до екрана {round(delay)} мс")
+        return ", ".join(parts) or "канал погіршився"
 
     def update(self, sample: dict, now: float) -> int:
         if sample.get("lost"):

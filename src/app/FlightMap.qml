@@ -46,6 +46,11 @@ Item {
   if (typeof mapTiles !== "undefined" && mapTiles) mapTiles.prefetchAround(lat, lon)
  }
  function showLastMark() { var m = mapMarks.marks; if (m.length) showPoint(m[m.length - 1].lat, m[m.length - 1].lon) }
+ // A point the pilot put on the map goes into the flight log (its name and MGRS; not the drone's place).
+ function logLastMark() {
+  var m = mapMarks.marks
+  if (m.length && typeof blackBox !== "undefined" && blackBox) blackBox.note("Точка на карті: " + m[m.length - 1].name + " · " + m[m.length - 1].mgrs)
+ }
  // When the drone's position first comes, the map goes to it even if it was moved before.
  onHasDroneChanged: if (hasDrone) { follow = true; Qt.callLater(centreOnDrone) }
  readonly property int trailMax: 600  // ten minutes at one point a second
@@ -225,7 +230,7 @@ Item {
    enabled: root.marksAvailable
    onTapped: function(eventPoint) {
     var c = view.map.toCoordinate(eventPoint.position, false)
-    if (c.isValid) mapMarks.addAt(c.latitude, c.longitude)
+    if (c.isValid && mapMarks.addAt(c.latitude, c.longitude)) root.logLastMark()
    }
   }
   WheelHandler {
@@ -384,9 +389,9 @@ Item {
      width: marksColumn.width - addButton.width - 6
      placeholderText: "MGRS, напр. 36U UA 24182 91607"
      font.pixelSize: 12
-     onAccepted: if (mapMarks.addMgrs(text, "")) { text = ""; root.showLastMark() }
+     onAccepted: if (mapMarks.addMgrs(text, "")) { text = ""; root.showLastMark(); root.logLastMark() }
     }
-    Button { id: addButton; objectName: "flightMapMgrsAdd"; text: "＋"; width: 34; onClicked: if (mapMarks.addMgrs(mgrsField.text, "")) { mgrsField.text = ""; root.showLastMark() } }
+    Button { id: addButton; objectName: "flightMapMgrsAdd"; text: "＋"; width: 34; onClicked: if (mapMarks.addMgrs(mgrsField.text, "")) { mgrsField.text = ""; root.showLastMark(); root.logLastMark() } }
    }
    Text { visible: root.marksAvailable && mapMarks.message !== ""; text: root.marksAvailable ? mapMarks.message : ""; color: "#b7c8da"; font.pixelSize: 11; wrapMode: Text.Wrap; width: marksColumn.width }
    Repeater {
