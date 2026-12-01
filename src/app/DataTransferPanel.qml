@@ -3,14 +3,13 @@ import QtQuick.Controls
 import QtQuick.Dialogs
 import QtQuick.Layouts
 
-// «Перенесення даних»: the station's name, what it keeps, one file to save or restore everything
+// «Перенесення даних»: what the station keeps, one file to save or restore everything
 // (encrypted with the account's key: no separate password), and the automatic copies.
 Item {
  id: root
  objectName: "dataTransferPanel"
  Theme { id: theme }
  signal closeRequested()
- property string nameMessage: ""
  function clearSensitiveFields() { otherPassword.text = ""; dataTransfer.cancel() }
 
  Flickable {
@@ -25,22 +24,6 @@ Item {
    width: scroll.width - 14
    spacing: 14
    Text { text: "Перенесення даних"; color: theme.text; font.pixelSize: 21; font.bold: true }
-
-   // The station's name, seen by the group.
-   RowLayout {
-    Layout.fillWidth: true
-    spacing: 10
-    Text { text: "Станція"; color: theme.textDim; font.pixelSize: 14 }
-    TextField { id: stationField; objectName: "stationName"; text: account.stationName; placeholderText: "Наприклад, Станція 1"; maximumLength: 40; Layout.fillWidth: true; Layout.preferredHeight: theme.target }
-    Button {
-     objectName: "stationNameSave"
-     visible: stationField.text !== account.stationName
-     text: "Зберегти"
-     Layout.preferredHeight: theme.target
-     onClicked: root.nameMessage = account.saveStationName(stationField.text) ? "" : "Не вдалося зберегти."
-    }
-   }
-   Text { text: root.nameMessage || "Назву станції бачать пілоти вашої групи."; color: root.nameMessage ? theme.bad : theme.textFaint; font.pixelSize: 12 }
 
    // What is on this station: all of it goes into the file.
    Rectangle {
@@ -73,14 +56,7 @@ Item {
    RowLayout {
     Layout.fillWidth: true
     spacing: 12
-    Button {
-     objectName: "transferSave"
-     text: "Зберегти у файл"; font.bold: true
-     Layout.preferredHeight: theme.target
-     onClicked: dataTransfer.save()
-     background: Rectangle { radius: theme.radius; color: parent.hovered ? theme.accentHover : theme.accent }
-     contentItem: Text { text: parent.text; font: parent.font; color: theme.onAccent; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; leftPadding: 10; rightPadding: 10 }
-    }
+    PrimaryButton { objectName: "transferSave"; big: false; text: "Зберегти у файл"; onClicked: dataTransfer.save() }
     Button { objectName: "transferRestore"; text: "Відновити з файлу"; Layout.preferredHeight: theme.target; onClicked: openDialog.open() }
     Item { Layout.fillWidth: true }
    }

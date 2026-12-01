@@ -9,6 +9,7 @@ Item {
  Theme { id: theme }
  signal closeRequested()
  property string message: ""
+ property string nameMessage: ""
 
  Flickable {
   id: scroll
@@ -25,6 +26,26 @@ Item {
    Layout.fillWidth: true
    Text { text: "Налаштування сервера"; color: theme.text; font.pixelSize: 20; font.bold: true; Layout.fillWidth: true }
    Button { text: "Закрити"; flat: true; onClicked: root.closeRequested() }
+  }
+  // The name of this station: the pilots of the group see it in the list of stations.
+  ColumnLayout {
+   visible: groupServer.role !== ""
+   Layout.fillWidth: true
+   spacing: 4
+   RowLayout {
+    Layout.fillWidth: true
+    spacing: 10
+    Text { text: "Назва цієї станції"; color: theme.textDim; font.pixelSize: 14 }
+    TextField { id: stationField; objectName: "stationName"; text: account.stationName; placeholderText: "Наприклад, Станція 1"; maximumLength: 40; Layout.fillWidth: true; Layout.preferredHeight: theme.target }
+    Button {
+     objectName: "stationNameSave"
+     visible: stationField.text !== account.stationName
+     text: "Зберегти"
+     Layout.preferredHeight: theme.target
+     onClicked: root.nameMessage = account.saveStationName(stationField.text) ? "" : "Не вдалося зберегти назву станції."
+    }
+   }
+   Text { text: root.nameMessage || "Її бачать пілоти групи у списку станцій."; color: root.nameMessage ? theme.bad : theme.textFaint; font.pixelSize: 12 }
   }
   // The group server of this account: the owner's controls, or the member's state.
   ColumnLayout {

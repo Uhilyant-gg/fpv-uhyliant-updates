@@ -458,6 +458,8 @@ Account and ends by switching to the new account (restart).
 - The station settings tab «Станція» is now «Перенесення даних»: the station's name on top, what is
   on the station (all of it goes into the file), «Зберегти у файл», «Відновити з файлу», and the
   automatic copy with «Відновити» and «Повернути як було».
+- The station's name moved to «Налаштування сервера» and shows only for a group server (only the
+  group's pilots see it).
 - No separate password: a copy is encrypted with the account's backup key (e-mail + password with
   its own salt, the same on every PC). It is never the key the group servers see, and it is never
   sent anywhere. Accounts without a password (old ones) are not considered. A copy of another account
