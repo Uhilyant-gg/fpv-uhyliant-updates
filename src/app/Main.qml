@@ -12,6 +12,13 @@ ApplicationWindow {
  palette.window: theme.surface; palette.windowText: theme.text; palette.text: theme.text; palette.buttonText: theme.text; palette.button: theme.surface2; palette.base: theme.surface; palette.alternateBase: theme.surface2; palette.mid: theme.lineStrong; palette.midlight: theme.hover; palette.dark: theme.lineStrong; palette.light: theme.hover; palette.shadow: theme.scrim; palette.highlight: theme.accent; palette.highlightedText: theme.onAccent; palette.placeholderText: theme.textFaint; palette.toolTipBase: theme.surface2; palette.toolTipText: theme.text
  property bool connected:devicesModel.activeName!=="";property bool serviceMode:false;property bool primaryDetached:false;property bool secondaryDetached:false;property int selectedDisplayIndex:0;property string displayMoveMessage:"";property string displayFallbackNotice:"";property string selectedStreamId:streamWorkspace.state.primaryId||"";property string secondaryStreamId:streamWorkspace.state.secondaryId||"";readonly property bool pipEnabled:videoWorkspaceRuntime.pipEnabled;property bool setupMode:setupSim.active;onSetupModeChanged:{w.mainSource=-1;extraWindows.setDemo(setupMode)}
  property var t:setupMode?setupSim.telemetry:telemetryRuntime.telemetry;property var vd:setupMode?setupSim.video:videoRuntime.diagnostics;property var sd:secondaryVideoRuntime.diagnostics;property var ext:linkDiagnostics.externalNavigation;property var net:linkDiagnostics.network;property int videoRecoveryCount:0;property int secondaryRecoveryCount:0
+ function demoSync(p) {
+  // The teaching streams are three cameras of one flight: each player keeps to the shared clock.
+  if (!extraWindows.demo || extraWindows.demoClock <= 0 || p.duration <= 0) return
+  var want = (Date.now() - extraWindows.demoClock) % p.duration
+  var off = Math.abs(p.position - want)
+  if (off > 400 && off < p.duration - 400) p.position = want
+ }
  function val(v,suffix,digits){return v===undefined||v===null?"--":Number(v).toFixed(digits===undefined?0:digits)+(suffix||"")}
  function stateUa(value){if(value===undefined||value===null||value==="")return "недоступно";var states={"idle":"очікування","stopped":"зупинено","checking":"перевірка","ready":"готово","playing":"відтворення","reconnecting":"перепідключення","stalled":"зупинка потоку","error":"помилка","blocked":"заблоковано","executing":"виконання","installing":"встановлення","reboot-pending":"очікується перезапуск","verified":"перевірено","hardware-validation-pending":"очікується перевірка на обладнанні","applied-pending-verification":"застосовано, очікується перевірка","unavailable":"недоступно","unknown":"ще не визначено","connected":"підключено","disconnected":"відключено","stale":"дані давно не оновлювалися","degraded":"працює нестабільно","attention":"потребує уваги","traffic-no-heartbeat":"є передавання без підтвердження зв’язку","ok":"справно"};return states[value]||"потрібна перевірка"}
  function stopPrimary(){videoRecovery.stop();player.stop();player.source="";videoRuntime.stop();videoRecoveryCount=0}
@@ -226,7 +233,9 @@ ApplicationWindow {
      loops: MediaPlayer.Infinite
      videoOutput: setupDemoOut
      onSourceChanged: if (source.toString() !== "") play(); else stop()
+     onMediaStatusChanged: if (mediaStatus === MediaPlayer.BufferedMedia) w.demoSync(setupDemoPlayer)
     }
+    Timer { interval: 3000; repeat: true; running: setupDemoPlayer.playing; onTriggered: w.demoSync(setupDemoPlayer) }
     VideoOutput { id: setupDemoOut; anchors.fill: parent; fillMode: VideoOutput.PreserveAspectCrop }
     // The licence of the teaching video asks to name its author.
     Text {

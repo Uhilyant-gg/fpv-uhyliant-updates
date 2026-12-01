@@ -10,6 +10,7 @@ flight area, so they survive a window resize.
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 
 from PySide6.QtCore import Property, QObject, Signal, Slot
@@ -57,6 +58,7 @@ class ExtraWindowsRuntime(QObject):
     def __init__(self, devices, workspace, store_path: Path, host_resolver=None, runtime_factory=None, demo_dir=None):
         super().__init__()
         self._demo = False
+        self._demo_started = 0
         self._demo_dir = Path(demo_dir) if demo_dir else None
         self._devices = devices
         self._workspace = workspace
@@ -128,7 +130,14 @@ class ExtraWindowsRuntime(QObject):
             return
         self.closeAll()
         self._demo = on
+        self._demo_started = int(time.time() * 1000) if on else 0
         self.changed.emit()
+
+    @Property(float, notify=changed)
+    def demoClock(self):
+        """When the teaching flight started (ms since 1970): every teaching player plays the same
+        moment of it, as three cameras of one drone filming at once."""
+        return float(self._demo_started)
 
     def _numbers(self):
         """Streams are told apart by number, not by name: 1 is the main one, the others follow."""

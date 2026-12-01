@@ -46,8 +46,17 @@ Item {
   videoOutput: out
   onSourceChanged: if (source.toString() !== "") play(); else stop()
   onPlayingChanged: if (playing) { retry.stop(); extraWindows.markPlaying(root.slot) }
+  onMediaStatusChanged: if (mediaStatus === MediaPlayer.BufferedMedia) root.demoSync()
   onErrorOccurred: function(error, errorString) { extraWindows.playbackError(root.slot, errorString); retry.restart() }
  }
+ // A teaching stream keeps to the same moment of the flight as the others (three cameras, one drone).
+ function demoSync() {
+  if (!extraWindows.demo || extraWindows.demoClock <= 0 || player.duration <= 0) return
+  var want = (Date.now() - extraWindows.demoClock) % player.duration
+  var off = Math.abs(player.position - want)
+  if (off > 400 && off < player.duration - 400) player.position = want
+ }
+ Timer { interval: 3000; repeat: true; running: extraWindows.demo && root.playing; onTriggered: root.demoSync() }
  Timer {
   id: retry
   interval: 1500

@@ -16,6 +16,8 @@
 - Run the full checks once, before committing, not after every small step.
 - Do not re-ask what is already decided: decisions live in `docs/REMOTE_OPERATIONS_CONCEPT.md`.
 - When offering options, mark the recommended one; "роби як радиш" means take it.
+- Owner rule (2026-12-01): when anything is unclear, ask first and propose options (how to do it better,
+  the recommended one marked); do the work only after the owner agrees.
 - A new big topic starts in a new session; keep the open items below current so the next session can start from them.
 
 ## Open items (keep current)
