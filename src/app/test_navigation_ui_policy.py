@@ -54,9 +54,8 @@ class NavigationUiPolicyTests(unittest.TestCase):
         self.assertIn(
             'if(key==="backup"){openHub(stationSettingsPopup,stationSettingsContent,"station");return}', self.main
         )
-        self.assertIn('{key:"station",label:"Станція"', self.main, 'the backup lives in the station settings')
-        station = (Path(__file__).parent / 'StationPanel.qml').read_text(encoding='utf-8')
-        self.assertIn('BackupPanel {', station)
+        self.assertIn('{key:"station",label:"Перенесення даних"', self.main, 'the copy lives in the station settings')
+        self.assertIn('DataTransferPanel{onCloseRequested:stationSettingsPopup.close()}', self.main)
 
     def test_saved_camera_rows_are_direct_fpv_entry(self):
         self.assertIn('devicesModel.homeItems.filter', self.home)
@@ -205,7 +204,7 @@ class NavigationUiPolicyTests(unittest.TestCase):
         self.assertNotIn('Чи все готово?', self.home)
         self.assertNotIn('homePreflight', self.home, 'Політ opens the preflight check by itself')
         self.assertIn('text: "▶  Політ"', self.home)
-        self.assertIn('Додати камеру', self.home)
+        self.assertIn('Додати пристрій', self.home)
         self.assertIn('"Не в мережі ("', self.home)
         self.assertIn('model: root.onlineCameras', self.home)
         self.assertIn('model: root.showOffline ? root.offlineCameras : []', self.home)

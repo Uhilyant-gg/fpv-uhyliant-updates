@@ -10,7 +10,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 PANEL = (ROOT / "BroadcastSettingsPanel.qml").read_text(encoding="utf-8")
 MAIN = (ROOT / "Main.qml").read_text(encoding="utf-8")
-STATION = (ROOT / "StationPanel.qml").read_text(encoding="utf-8")
+STATION = (ROOT / "DataTransferPanel.qml").read_text(encoding="utf-8")
 RECORDING = (ROOT / "RecordingPanel.qml").read_text(encoding="utf-8")
 
 

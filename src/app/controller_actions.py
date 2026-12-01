@@ -68,7 +68,7 @@ class ControllerActions(QObject):
             swap = data.get("swap")
             if isinstance(swap, dict) and isinstance(swap.get("channel"), int):
                 return {"swap": {"channel": swap["channel"], "low": float(swap["low"]), "high": float(swap["high"])}}
-        except (OSError, ValueError, KeyError, TypeError):
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
             pass
         return {}
 

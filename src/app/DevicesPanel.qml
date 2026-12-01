@@ -66,7 +66,7 @@ Item {
   spacing: 14
   RowLayout {
    Layout.fillWidth: true
-   ColumnLayout { spacing: 3; Text { text: "Пристрої"; color: fg; font.pixelSize: 26; font.bold: true } Text { text: "Станція сама шукає камери в мережах цього ПК і перевіряє збережені."; color: muted; font.pixelSize: 13 } }
+   ColumnLayout { spacing: 3; Text { text: "Пристрої"; color: fg; font.pixelSize: 26; font.bold: true } Text { text: "Станція сама шукає пристрої в мережах цього ПК і перевіряє збережені."; color: muted; font.pixelSize: 13 } }
    Item { Layout.fillWidth: true }
    Button { text: "Закрити"; flat: true; onClicked: root.closeRequested(); HoverHint { text: "Повернутися до попереднього екрана." } }
   }
@@ -87,7 +87,7 @@ Item {
       Layout.fillWidth: true; color: fg; font.pixelSize: 14; wrapMode: Text.Wrap
       text: devicesModel.scanning
        ? "Перевірено адрес: " + devicesModel.scanDone + " з " + Math.max(devicesModel.scanTotal, devicesModel.scanDone) + (devicesModel.foundCount > 0 ? " · відповіли: " + devicesModel.foundCount : "")
-       : (root.newFound.length > 0 ? "Нових камер: " + root.newFound.length + ". Додайте потрібну кнопкою поруч із нею." : "Нових камер немає. Збережені камери нижче.")
+       : (root.newFound.length > 0 ? "Нових пристроїв: " + root.newFound.length + ". Додайте потрібну кнопкою поруч із нею." : "Нових пристроїв немає. Збережені пристрої нижче.")
      }
      Button { objectName: "devicesSearchAgain"; text: devicesModel.scanning ? "Скасувати" : "Шукати ще раз"; Layout.preferredHeight: theme.target; onClicked: devicesModel.scanning ? devicesModel.cancelDiscovery() : devicesModel.discoverOpenIPC(); HoverHint { text: devicesModel.scanning ? "Зупинити поточний пошук." : "Автоматично перевірити доступні безпечні приватні мережі." } }
      Button { text: "Додати вручну"; flat: true; Layout.preferredHeight: theme.target; onClicked: manualPopup.open(); HoverHint { text: "Перевірити камеру безпосередньо за приватною IPv4-адресою." } }
@@ -107,7 +107,7 @@ Item {
 
     // New cameras: each with its own button, nothing to select first.
     Text { visible: root.newFound.length > 0 || devicesModel.scanning; text: "НОВІ КАМЕРИ"; color: muted; font.bold: true; font.pixelSize: 12; Layout.topMargin: 4 }
-    Text { visible: devicesModel.scanning && root.newFound.length === 0; text: "Знайдені камери з’являться тут одразу, щойно відповідатимуть."; color: muted; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true }
+    Text { visible: devicesModel.scanning && root.newFound.length === 0; text: "Знайдені пристрої з’являться тут одразу, щойно відповідатимуть."; color: muted; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true }
     Repeater {
      model: root.newFound
      delegate: Rectangle {
@@ -121,14 +121,14 @@ Item {
         Text { text: root.foundName(modelData); color: fg; font.pixelSize: 15; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
         Text { text: root.foundStatus(modelData); color: root.readiness(modelData).ready ? accent : muted; font.pixelSize: 12; elide: Text.ElideRight; Layout.fillWidth: true } }
        Button { text: "Відомості"; flat: true; onClicked: { selectedFound = modelData; detailsPopup.open() } HoverHint { text: "Показати спостережену ідентичність та технічні відомості." } }
-       PrimaryButton { objectName: "foundAdd"; big: false; visible: root.foundActionText(modelData) !== ""; text: root.foundActionText(modelData); onClicked: root.foundAction(modelData); HoverHint { text: "Прошивка та відео мають бути підтверджені до появи камери на головному екрані." } }
+       PrimaryButton { objectName: "foundAdd"; big: false; visible: root.foundActionText(modelData) !== ""; text: root.foundActionText(modelData); onClicked: root.foundAction(modelData); HoverHint { text: "Прошивка та відео мають бути підтверджені до появи пристрою на головному екрані." } }
       }
      }
     }
 
     // Saved cameras.
     RowLayout { Layout.fillWidth: true; Layout.topMargin: 10; Text { text: "МОЇ КАМЕРИ"; color: muted; font.bold: true; font.pixelSize: 12 } Text { text: devicesModel.count > 0 ? devicesModel.count : ""; color: muted; font.pixelSize: 12 } }
-    Text { visible: devicesModel.count === 0; text: devicesModel.scanning ? "Збережених камер ще немає. Перевірену камеру станція збереже сама." : "Збережених камер ще немає. Увімкніть камеру в тій самій мережі й натисніть «Шукати ще раз»."; color: muted; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true }
+    Text { visible: devicesModel.count === 0; text: devicesModel.scanning ? "Збережених пристроїв ще немає. Перевірений пристрій станція збереже сама." : "Збережених пристроїв ще немає. Увімкніть пристрій у тій самій мережі й натисніть «Шукати ще раз»."; color: muted; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true }
     Repeater {
      model: devicesModel.items
      delegate: Rectangle {
@@ -142,8 +142,8 @@ Item {
         Text { text: modelData.displayName; color: fg; font.pixelSize: 15; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
         Text { text: modelData.deviceTypeLabel + (modelData.versionLabel && modelData.versionLabel !== "Не спостерігалася" ? " · " + modelData.versionLabel : "") + " · " + root.lastActivity(modelData.lastObservedAt); color: muted; font.pixelSize: 12; elide: Text.ElideRight; Layout.fillWidth: true } }
        StatusChip { compact: true; level: modelData.active ? "ready" : root.savedLevel(modelData); label: modelData.active ? "Активна" : root.savedStateText(modelData) }
-       Button { text: "Відомості"; flat: true; onClicked: { selectedSaved = modelData; savedDetails.open() } HoverHint { text: "Показати збережені відомості про камеру." } }
-       Button { visible: !modelData.active && modelData.onboardingState === "ready"; text: "Зробити активною"; onClicked: { selectedSaved = modelData; root.activateDevice(selectedSaved.id) } HoverHint { text: "Вибрати лише перевірену камеру як активну для FPV." } }
+       Button { text: "Відомості"; flat: true; onClicked: { selectedSaved = modelData; savedDetails.open() } HoverHint { text: "Показати збережені відомості про пристрій." } }
+       Button { visible: !modelData.active && modelData.onboardingState === "ready"; text: "Зробити активною"; onClicked: { selectedSaved = modelData; root.activateDevice(selectedSaved.id) } HoverHint { text: "Вибрати лише перевірений пристрій як активний для FPV." } }
       }
      }
     }
@@ -162,22 +162,22 @@ Item {
   ColumnLayout {
    width: parent.width; spacing: 13
    Text { text: "Вказати IP"; color: fg; font.pixelSize: 22; font.bold: true }
-   Text { text: "Введіть адресу камери. Решту програма перевірить автоматично."; color: muted; wrapMode: Text.WordWrap; Layout.fillWidth: true }
-   TextField { id: manualIp; Layout.fillWidth: true; placeholderText: "192.168.1.50"; inputMethodHints: Qt.ImhFormattedNumbersOnly; onTextEdited: manualPopup.invalidateEvidence(text); HoverHint { text: "Приватна IPv4-адреса камери для прямої перевірки." } }
+   Text { text: "Введіть адресу пристрою. Решту програма перевірить автоматично."; color: muted; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+   TextField { id: manualIp; Layout.fillWidth: true; placeholderText: "192.168.1.50"; inputMethodHints: Qt.ImhFormattedNumbersOnly; onTextEdited: manualPopup.invalidateEvidence(text); HoverHint { text: "Приватна IPv4-адреса пристрою для прямої перевірки." } }
    Connections { target: devicesModel; function onManualChanged() { if (devicesModel.manualStatus === "verified") manualPopup.verifiedHost = devicesModel.manualResult.host || ""; if (devicesModel.manualStatus === "added") manualPopup.addedHost = devicesModel.manualResult.host || "" } }
-   Text { visible: devicesModel.manualBusy; text: "Перевіряємо камеру…"; color: blue }
+   Text { visible: devicesModel.manualBusy; text: "Перевіряємо пристрій…"; color: blue }
    Text { visible: !devicesModel.manualBusy && devicesModel.manualMessage !== ""; text: devicesModel.manualMessage; color: devicesModel.manualStatus === "added" || devicesModel.manualStatus === "verified" ? accent : muted; wrapMode: Text.WordWrap; Layout.fillWidth: true; font.bold: true }
    Text { visible: devicesModel.manualError !== ""; text: devicesModel.manualError; color: danger; wrapMode: Text.WordWrap; Layout.fillWidth: true }
    Rectangle { visible: devicesModel.manualStatus === "verified" && manualPopup.verifiedHost !== "" && manualIp.text.trim() === manualPopup.verifiedHost && devicesModel.manualResult.openipc === true && devicesModel.manualResult.identityVerified === true; Layout.fillWidth: true; height: 104; radius: 12; color: theme.okTint; Column { anchors.fill: parent; anchors.margins: 10; spacing: 4; Text { text: "OpenIPC підтверджено"; color: accent; font.bold: true } Text { text: "Платформа / SoC: " + value((devicesModel.manualResult.identity || {}).platform) + " / " + value((devicesModel.manualResult.identity || {}).soc); color: fg } Text { text: "Сенсор: " + value((devicesModel.manualResult.identity || {}).sensor); color: fg } Text { text: "Прошивка: " + value((devicesModel.manualResult.identity || {}).firmware); color: fg } } }
    Rectangle { visible: devicesModel.manualStatus === "added" && manualPopup.addedHost !== ""; Layout.fillWidth: true; height: 48; radius: 12; color: theme.okTint; Text { anchors.centerIn: parent; text: "Камеру " + manualPopup.addedHost + " додано на головний екран"; color: accent; font.bold: true } }
    RowLayout {
     Layout.fillWidth: true
-    Button { text: devicesModel.manualBusy ? "Перевірка…" : "Перевірити"; enabled: !devicesModel.manualBusy; onClicked: devicesModel.inspectManualIp(manualIp.text); HoverHint { text: "Перевірити доступність, OpenIPC та спостережену ідентичність камери." } }
+    Button { text: devicesModel.manualBusy ? "Перевірка…" : "Перевірити"; enabled: !devicesModel.manualBusy; onClicked: devicesModel.inspectManualIp(manualIp.text); HoverHint { text: "Перевірити доступність, OpenIPC та спостережену ідентичність пристрою." } }
     Button {
      text: devicesModel.manualStatus === "added" ? "Додано" : (devicesModel.manualStatus === "staged" ? "На перевірці" : "Перевірити готовність")
      enabled: !devicesModel.manualBusy && devicesModel.manualStatus === "verified" && manualPopup.verifiedHost !== "" && manualIp.text.trim() === manualPopup.verifiedHost && devicesModel.manualResult.camera === true && devicesModel.manualResult.openipc === true && devicesModel.manualResult.identityVerified === true
      onClicked: { var id = devicesModel.addDiscovered(manualPopup.verifiedHost, "OpenIPC " + manualPopup.verifiedHost, true); if (id !== "") { selectedSaved = null; manualPopup.addedHost = manualPopup.verifiedHost } }
-     HoverHint { text: "Головний екран покаже камеру лише після підтвердження сумісної прошивки та відеопотоку." }
+     HoverHint { text: "Головний екран покаже пристрій лише після підтвердження сумісної прошивки та відеопотоку." }
     }
     Item { Layout.fillWidth: true }
     Button { text: "Закрити"; flat: true; onClicked: manualPopup.close() }
@@ -191,7 +191,7 @@ Item {
   background: Rectangle { color: theme.surface; radius: 18; border.color: theme.lineStrong }
   ColumnLayout {
    width: parent.width; spacing: 12
-   Text { text: "Доступ до камери"; color: fg; font.pixelSize: 22; font.bold: true }
+   Text { text: "Доступ до пристрою"; color: fg; font.pixelSize: 22; font.bold: true }
    Text { text: root.authHost; color: muted }
    TextField { id: authUser; Layout.fillWidth: true; text: "root"; placeholderText: "Логін" }
    TextField { id: authPassword; Layout.fillWidth: true; placeholderText: "Пароль"; echoMode: TextInput.Password }
@@ -215,7 +215,7 @@ Item {
   background: Rectangle { color: theme.surface; radius: 18; border.color: theme.lineStrong }
   ColumnLayout {
    width: parent.width; spacing: 9
-   Text { text: "Відомості про камеру"; color: fg; font.pixelSize: 21; font.bold: true }
+   Text { text: "Відомості про пристрій"; color: fg; font.pixelSize: 21; font.bold: true }
    Text { text: "Адреса  " + (selectedFound ? selectedFound.host : ""); color: fg }
    Text { text: "OpenIPC  " + (selectedFound && selectedFound.openipc ? "підтверджено" : "не підтверджено"); color: selectedFound && selectedFound.openipc ? accent : muted }
    Text { text: "Платформа / SoC  " + value(selectedFound ? selectedFound.identity.platform : "") + " / " + value(selectedFound ? selectedFound.identity.soc : ""); color: fg }

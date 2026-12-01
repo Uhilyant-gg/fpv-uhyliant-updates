@@ -193,6 +193,10 @@ def main():
     e = QQmlApplicationEngine()
     from ui_preferences import UiPreferences
 
+    from station_backup import apply_pending
+
+    # Settings files of a restored copy are put in place before anything reads them.
+    apply_pending(ACCOUNT_DATA, PERSONAL_DATA)
     ui_preferences = UiPreferences(DATA / 'ui-preferences.json')
     s = Station()
     from osd_presets import OsdPresetsRuntime
@@ -241,11 +245,24 @@ def main():
     links = LinkDiagnostics()
     automatic = AutomaticBackup(ACCOUNT_DATA / 'automatic-backups', WindowsCredentialSecretStore(), d, s)
     preset_store = PresetStore(ACCOUNT_DATA / 'presets.json')
-    backup = StationBackup(d, automatic, station=s, presets=preset_store)
+    backup = StationBackup(
+        d, automatic, station=s, presets=preset_store, server_dir=ACCOUNT_DATA, personal_dir=PERSONAL_DATA
+    )
+    from data_transfer import DataTransfer
+
+    transfer = DataTransfer(backup, account, d, preset_store, ACCOUNT_DATA, PERSONAL_DATA)
     pairing = PairingRegistry(metadata_store=JsonMetadataStore(ACCOUNT_DATA / 'pairing-trust.json'))
     telemetry = TelemetryRouter([MavlinkProvider(m), MspProvider(msp), CrsfProvider(crsf)])
     vehicle = VehicleRuntime(telemetry, v)
-    u = Updater(x.install_root, s.canInstallUpdate, network=not x.first_run_acceptance_smoke)
+
+    def update_guard():
+        # An automatic copy of the station's data before an update.
+        ok, why = s.canInstallUpdate()
+        if ok and not transfer.before_update():
+            return False, 'Не вдалося зробити копію даних станції перед оновленням. Перевірте місце на диску.'
+        return ok, why
+
+    u = Updater(x.install_root, update_guard, network=not x.first_run_acceptance_smoke)
     diag_events = DiagnosticEvents()
     timeline = TimelineRuntime()
     fwsession = FirmwareUpdateSession(fwexec, d, events=diag_events)
@@ -557,6 +574,7 @@ def main():
         ('cameraPresetExecutor', presetexec),
         ('linkDiagnostics', links),
         ('stationBackup', backup),
+        ('dataTransfer', transfer),
         ('pairingRegistry', pairing),
         ('mavlinkRuntime', m),
         ('mspSerial', msp_serial),
@@ -661,6 +679,12 @@ def main():
             )
             return
         connections.start()
+        # A daily automatic copy of the station's data: checked now and every hour.
+        transfer.dailyCheck()
+        daily = QTimer(app)
+        daily.setInterval(3600 * 1000)
+        daily.timeout.connect(transfer.dailyCheck)
+        daily.start()
         try:
             d.discoverOpenIPC()
             harness.mark('discovery', detail={'started': True, 'savedDevices': d.count})

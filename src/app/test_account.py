@@ -168,3 +168,12 @@ def test_a_joined_server_shows_its_owner_and_state(tmp_path):
     a.update_server_for(member['id'], status='approved', name='Захід', owner='Беркут')
     member = next(s for s in a.servers if s['mode'] == 'member')
     assert (member['name'], member['owner'], member['mine'], member['statusLabel']) == ('Захід', 'Беркут', False, '')
+
+
+def test_the_backup_key_is_separate_from_the_group_key(tmp_path):
+    a = AccountRuntime(tmp_path / 'accounts.json')
+    assert a.createPerson('Сокіл', 's@x.com', 'sokil-pass') == ''
+    assert a.backup_key() == account_module.backup_key('sokil-pass', 's@x.com')
+    assert a.backup_key() != a.server_key() and a.server_key() not in a.backup_key()
+    a.save('Сокіл', 'new@x.com', '')
+    assert a.backup_key() == '', 'a key made for the old e-mail is not used'

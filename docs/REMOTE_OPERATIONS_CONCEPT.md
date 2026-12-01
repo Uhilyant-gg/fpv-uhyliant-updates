@@ -452,3 +452,29 @@ Account and ends by switching to the new account (restart).
   e-mail (Brevo with a verified sender address for now). Without internet the pilot makes a local
   account.
 
+
+## «Перенесення даних» (owner decision, 2026-12-01)
+
+- The station settings tab «Станція» is now «Перенесення даних»: what is on the station (all of it
+  goes into the file), «Зберегти у файл», «Відновити з файлу», and the
+  automatic copy with «Відновити» and «Повернути як було».
+- The station's name moved to «Налаштування сервера» and shows only for a group server (only the
+  group's pilots see it).
+- No separate password: a copy is encrypted with the account's backup key (e-mail + password with
+  its own salt, the same on every PC). It is never the key the group servers see, and it is never
+  sent anywhere. Accounts without a password (old ones) are not considered. A copy of another account
+  asks for that account's password (its e-mail is shown, it is stored open in the file).
+- The file holds cameras, streams, drone presets, OSD and alerts, and whole settings files: video
+  presets, camera links, audio, FC port; OSD presets, window layout, controller and its buttons, map
+  marks. Never: camera passwords and keys, flight video, black boxes.
+- Saving picks the place by itself (a flash drive when plugged in, else Documents\FPV-Uhyliant)
+  and reads the file back. Restoring shows what the file holds first, keeps the current state
+  (put back for 7 days), restores and restarts; settings files are put in place at the next start.
+- Automatic copies: daily, before an update and before a restore; the last 7 kept.
+
+## Words: «пристрій», not «камера», where it is about devices in general (owner decision, 2026-12-01)
+
+- Later the station will support more than cameras (Raspberry Pi and other devices). Wherever the
+  text is about devices in general (the list, adding, the archive, the group, the copy, ZeroTier)
+  it says «пристрій» / «пристрої». «Камера» stays where it is about the camera itself: video,
+  bitrate, video presets, OpenIPC firmware, the camera's microphone and USB video.

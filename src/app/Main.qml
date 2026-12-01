@@ -396,9 +396,9 @@ ApplicationWindow {
     visible: player.playbackState!==MediaPlayer.PlayingState&&!primaryDetached&&!linkMonitor.lost&&videoRuntime.state==="error"
     anchors.centerIn: parent
     width: Math.min(parent.width - 48, 560)
-    what: "Не вдалося підключитися до камери."
+    what: "Не вдалося підключитися до пристрою."
     meaning: "Відео поки не буде."
-    cause: "камера ще вмикається або мережа не готова."
+    cause: "пристрій ще вмикається або мережа не готова."
     actionText: "Спробувати ще раз"
     details: videoRuntime.error
     onActionRequested: startSelected()
@@ -572,7 +572,7 @@ ApplicationWindow {
     Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; Layout.topMargin: 4; color: theme.line }
     Button {
      objectName: "flightMenuDisconnect"
-     text: "Відключити камеру"; font.pixelSize: 15; Layout.fillWidth: true; Layout.preferredHeight: 46
+     text: "Відключити пристрій"; font.pixelSize: 15; Layout.fillWidth: true; Layout.preferredHeight: 46
      onClicked: { flightMenu.close(); flightBar.leaveFlight() }
      background: Rectangle { radius: 8; color: parent.hovered ? theme.badTint : theme.surface2; border.color: theme.bad }
     }
@@ -630,7 +630,7 @@ ApplicationWindow {
      {key:"controller",label:"Пульт",detail:controllerRuntime.summary},
      {key:"zerotier",label:"Мережа ZeroTier",detail:connectionsRuntime.zerotierNodeId?"Адреса ПК: "+connectionsRuntime.zerotierNodeId:connectionsRuntime.zerotierText},
      {key:"broadcast",label:"Трансляція",detail:broadcastRuntime.destinationSet?broadcastRuntime.contentLabel+" · "+broadcastRuntime.protocol.toUpperCase():"Адресу не задано"},
-     {key:"station",label:"Станція",detail:(account.stationName||"Назва, резервна копія")}
+     {key:"station",label:"Перенесення даних",detail:"Копія у файл і відновлення"}
     ]
     pages:({presets:presetsPage,controller:controllerPage,zerotier:zerotierPage,broadcast:broadcastPage,station:stationPage})
     onCloseRequested:stationSettingsPopup.close()
@@ -639,7 +639,7 @@ ApplicationWindow {
     Component{id:controllerPage;ControllerPanel{}}
     Component{id:zerotierPage;ZeroTierPanel{}}
     Component{id:broadcastPage;BroadcastSettingsPanel{}}
-    Component{id:stationPage;StationPanel{onCloseRequested:stationSettingsPopup.close()}}
+    Component{id:stationPage;DataTransferPanel{onCloseRequested:stationSettingsPopup.close()}}
    }}
   }
  }
@@ -664,10 +664,10 @@ ApplicationWindow {
     Component{id:firmwarePage;FirmwareCenter{}}
     Component{id:hardwareToolsPage;ColumnLayout{spacing:12
      Text{text:"ПЕРЕВІРКА ОБЛАДНАННЯ";color:fg;font.pixelSize:20;font.bold:true}
-     Text{text:"Інструменти для обслуговування камери. У польоті вони не потрібні, тому їх немає в меню польоту.";color:sub;wrapMode:Text.Wrap;Layout.fillWidth:true}
+     Text{text:"Інструменти для обслуговування пристрою. У польоті вони не потрібні, тому їх немає в меню польоту.";color:sub;wrapMode:Text.Wrap;Layout.fillWidth:true}
      Button{objectName:"serviceHardwareE2E";text:"Перевірка обладнання (Hardware E2E)";Layout.preferredHeight:theme.target;onClicked:{servicePopup.close();hardwareE2EPopup.open()}}
      Button{objectName:"serviceModeEnter";text:"Перейти до сервісного режиму";enabled:connected;Layout.preferredHeight:theme.target;onClicked:{servicePopup.close();enterServiceMode()}}
-     Text{visible:!connected;text:"Сервісний режим доступний, коли вибрано камеру.";color:sub;font.pixelSize:12}
+     Text{visible:!connected;text:"Сервісний режим доступний, коли вибрано пристрій.";color:sub;font.pixelSize:12}
      Item{Layout.fillHeight:true}
     }}
    }}
@@ -700,7 +700,7 @@ ApplicationWindow {
   contentItem:Loader{id:serverSettingsContent;objectName:"serverSettingsContent";active:false;sourceComponent:Component{ServerPanel{anchors.fill:parent;onCloseRequested:serverSettingsPopup.close()}}}
  }
  Popup{id:timelinePopup;objectName:"timelinePopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(760,w.width-40);height:Math.min(560,w.height-48);background:Rectangle{color:theme.surface;border.color:theme.lineStrong;radius:14}onAboutToShow:timelineContent.active=true;contentItem:Loader{id:timelineContent;objectName:"timelineContent";anchors.fill:parent;active:false;sourceComponent:Component{TimelinePanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:timelinePopup.close()}}}}
- Popup{id:backupPopup;objectName:"backupPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(700,w.width-40);height:Math.min(600,w.height-48);background:Rectangle{color:theme.surface;border.color:theme.lineStrong;radius:14}onAboutToShow:backupContent.active=true;onClosed:if(backupContent.item)backupContent.item.clearSensitiveFields();contentItem:Loader{id:backupContent;objectName:"backupContent";anchors.fill:parent;active:false;sourceComponent:Component{BackupPanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:backupPopup.close()}}}}
+ Popup{id:backupPopup;objectName:"backupPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(700,w.width-40);height:Math.min(600,w.height-48);background:Rectangle{color:theme.surface;border.color:theme.lineStrong;radius:14}onAboutToShow:backupContent.active=true;onClosed:if(backupContent.item)backupContent.item.clearSensitiveFields();contentItem:Loader{id:backupContent;objectName:"backupContent";anchors.fill:parent;active:false;sourceComponent:Component{DataTransferPanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:backupPopup.close()}}}}
  Popup{id:osdSettingsPopup;objectName:"osdSettingsPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(1180,w.width-40);height:Math.min(900,w.height-48);background:Rectangle{color:theme.surface;border.color:theme.lineStrong;radius:14}onAboutToShow:osdSettingsLoader.active=true;contentItem:Loader{id:osdSettingsLoader;objectName:"osdSettingsLoader";anchors.fill:parent;active:false;sourceComponent:Component{OsdSettingsPanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:osdSettingsPopup.close()}}}}
  Popup{id:preflightPopup;objectName:"preflightPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(860,w.width-40);height:Math.min(640,w.height-48);background:Rectangle{color:theme.surface;border.color:theme.lineStrong;radius:14}onAboutToShow:{preflightContent.active=true;controllerRuntime.observe();if(devicesModel.activeId!==""&&!linkTest.running)linkTest.start()}onClosed:{linkTest.stop()}contentItem:Loader{id:preflightContent;objectName:"preflightContent";anchors.fill:parent;active:false;sourceComponent:Component{PreflightPanel{anchors.fill:parent;anchors.margins:16;cameraName:devicesModel.activeName;linkKind:flightBar.linkKind;linkLabel:flightBar.linkKindLabel;linkStatus:flightBar.linkStatus;video:vd;telemetry:t;network:net;navigation:ext;nextAction:homeDashboard.nextAction;osdEnabled:station.osdEnabled;controllerHealth:controllerRuntime.health;controllerDetail:controllerRuntime.summary;onCloseRequested:preflightPopup.close();onOpenOsdSettings:function(){preflightPopup.close();w.openOsdSettings()}onOpenDiagnostics:function(){preflightPopup.close();diagnostics.open()}}}}}
  // No system title bar: leaving the program is a menu item and always asks first.
