@@ -161,6 +161,8 @@ def test_osd_arranging_bar_is_compact_with_the_preset_list_and_the_osd_covers_th
     main = (Path(__file__).parent / "Main.qml").read_text(encoding="utf-8")
     bar = main.split('objectName: "osdMoveBar"', 1)[1].split('objectName: "flightBarShow"', 1)[0]
     assert 'objectName: "osdMovePreset"' in bar and "osdPresets.select(" in bar
-    assert "height: 42" in bar
+    assert "height: 36" in bar and 'objectName: "osdMoveNewPreset"' in bar and "osdPresets.create(" in bar
+    for gone in ('"osdMoveReset"', '"osdMoveCancel"', "Перетягніть"):
+        assert gone not in bar, gone
     osd = main.split('objectName: "flightOsdOverlay"', 1)[1].split("editing: w.osdMoving", 1)[0]
     assert "streamsSidebar" not in osd and "anchors.margins" not in osd

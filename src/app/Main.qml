@@ -460,31 +460,35 @@ ApplicationWindow {
     mapShown: w.mainSource >= 0 && extraWindows.windows[w.mainSource] !== undefined && extraWindows.windows[w.mainSource].kind === "map"
     onPositionChanged: function(name, x, y) { w.osdUndo = w.osdUndo.concat([station.osdElements]); station.setOSDElementPosition(name, x, y) }
    }
-   // While arranging: the OSD preset, what to do, and the way out. Compact: it covers little of the screen.
+   // While arranging: only the OSD preset, a new preset, a step back and «Готово». Small, so it covers
+   // little of the screen; Esc cancels everything, Ctrl+Z steps back.
    Rectangle {
     objectName: "osdMoveBar"
     visible: w.osdMoving
     z: 50
-    anchors.bottom: parent.bottom; anchors.bottomMargin: 10; anchors.horizontalCenter: parent.horizontalCenter
-    width: moveRow.implicitWidth + 16; height: 42; radius: 10
+    anchors.bottom: parent.bottom; anchors.bottomMargin: 8; anchors.horizontalCenter: parent.horizontalCenter
+    width: moveRow.implicitWidth + 12; height: 36; radius: 9
     color: theme.overlay; border.color: theme.overlayOk
     RowLayout {
      id: moveRow
-     anchors.centerIn: parent; spacing: 6
-     Text { text: "Перетягніть елементи"; color: theme.overlayText; font.bold: true; font.pixelSize: 13; Layout.leftMargin: 4 }
+     anchors.centerIn: parent; spacing: 4
      ComboBox {
       objectName: "osdMovePreset"
-      Layout.preferredWidth: 170; Layout.preferredHeight: 32; font.pixelSize: 13
+      Layout.preferredWidth: 150; Layout.preferredHeight: 28; font.pixelSize: 12
       model: osdPresets.presets.map(function(p) { return p.name })
       currentIndex: Math.max(0, osdPresets.presets.findIndex(function(p) { return p.active }))
-      // Another preset: arranging goes on from it; «Скасувати» returns to it as it was.
+      // Another preset: arranging goes on from it; Esc returns to it as it was.
       onActivated: function(index) { osdPresets.select(osdPresets.presets[index].id); w.osdMoveStart = station.osdElements; w.osdUndo = [] }
       HoverHint { text: "Пресет OSD цього пристрою: розстановка зберігається в ньому." }
      }
-     Button { objectName: "osdMoveUndo"; text: "↶"; implicitWidth: 34; implicitHeight: 32; enabled: w.osdUndo.length > 0; onClicked: w.undoOsdMove(); HoverHint { text: "Повернути попередній крок (Ctrl+Z)." } }
-     Button { objectName: "osdMoveReset"; text: "⟲"; implicitWidth: 34; implicitHeight: 32; onClicked: { w.osdUndo = w.osdUndo.concat([station.osdElements]); station.setOSDElements({}) } HoverHint { text: "Як було за замовчуванням." } }
-     Button { objectName: "osdMoveCancel"; text: "Скасувати"; implicitHeight: 32; font.pixelSize: 13; onClicked: w.finishOsdMove(false); HoverHint { text: "Повернути розстановку, як була до початку (Esc)." } }
-     Button { objectName: "osdMoveDone"; text: "Готово"; implicitHeight: 32; font.pixelSize: 13; font.bold: true; onClicked: w.finishOsdMove(true) }
+     Button {
+      objectName: "osdMoveNewPreset"; text: "＋"; implicitWidth: 28; implicitHeight: 28; font.pixelSize: 12
+      // A new preset from the OSD as it is now; it is named by itself and can be renamed in the OSD settings.
+      onClicked: { osdPresets.create(""); w.osdMoveStart = station.osdElements; w.osdUndo = [] }
+      HoverHint { text: "Новий пресет з цієї розстановки." }
+     }
+     Button { objectName: "osdMoveUndo"; text: "↶"; implicitWidth: 28; implicitHeight: 28; font.pixelSize: 12; enabled: w.osdUndo.length > 0; onClicked: w.undoOsdMove(); HoverHint { text: "Крок назад (Ctrl+Z)." } }
+     Button { objectName: "osdMoveDone"; text: "Готово"; implicitHeight: 28; font.pixelSize: 12; font.bold: true; onClicked: w.finishOsdMove(true); HoverHint { text: "Зберегти. Esc — скасувати все." } }
     }
    }
    Button {
