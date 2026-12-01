@@ -31,6 +31,11 @@
      відео»). Add a «Що записується ▸» list of everything the flight log keeps. Add to the log: roll
      and pitch, ping to the group server, fps and bitrate of each extra stream, «Авто» switches (to what
      and why), map marks the pilot placed. Do NOT log the drone's GPS position (owner decision).
+  3. A LICENSE «власницьке ПЗ, усі права захищено».
+  Done after 2.0.31 (on the branch, not released): OSD tiles move again in the app (the tile list was
+  rebuilt on every telemetry sample and re-created the tile under the mouse); new windows go to the
+  top-right corner, each next one right under the one before (a new column to the left when full),
+  never over another one, also with free placement.
 - Paid distribution / anti-copying (2026-12-01): the owner decided to KEEP this repo public for now
   (a private repo would cost Actions minutes — Windows counts double over the free 2000 min — and CodeQL
   / secret scanning). Done anyway (PR #240): updates are served from the public repo

@@ -265,8 +265,7 @@ class ExtraWindowsRuntime(QObject):
         if stream_id != MAP_ID and not self._demo and not self._runtimes[free].prepare(stream_id):
             self.changed.emit()
             return -1
-        count = self.openCount
-        x, y, w = place if place else (1 - DEFAULT_WIDTH - 0.01 - 0.03 * count, 0.02 + 0.06 * count, DEFAULT_WIDTH)
+        x, y, w = place if place else self._next_spot(free, DEFAULT_WIDTH)
         self._slots[free] = {**self._empty(), "open": True, "streamId": stream_id}
         self._place(free, x, y, w)
         self._last_used = free
@@ -307,6 +306,28 @@ class ExtraWindowsRuntime(QObject):
             for j, s in enumerate(self._slots)
             if j != index and s["open"] and not s["detached"]
         ]
+
+    def _next_spot(self, index, w):
+        """Where a newly opened window goes (owner decision): the first in the top-right corner, each next
+        one right under the one before; when the column is full, a new column to its left. Never over
+        another window, whether or not the pilot places the windows freely."""
+        h = self._height(w)
+        margin = 0.01
+        x = 1 - w - margin
+        while x >= 0:
+            y = margin
+            while y + h <= 1 + 1e-9:
+                if self._free(index, x, y, w):
+                    return x, y, w
+                # Right under the lowest window that is in the way in this column.
+                below = [
+                    oy + oh + GAP
+                    for ox, oy, ow, oh in self._others(index)
+                    if ox < x + w and x < ox + ow and oy + oh + GAP > y
+                ]
+                y = min(below) if below else y + h + GAP
+            x -= w + GAP
+        return 1 - w - margin, margin, w  # no room left: the corner, the station's own spacing applies
 
     def _free(self, index, x, y, w):
         h = self._height(w)

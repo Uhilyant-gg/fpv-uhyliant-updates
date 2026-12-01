@@ -260,3 +260,47 @@ assert overlay.property('textColor').name() == '#ffe14d'
     path = str(Path(__file__).with_name("OsdOverlay.qml").resolve())
     result = subprocess.run([sys.executable, "-c", script, path], capture_output=True, text=True, env=env, timeout=30)
     assert result.returncode == 0, result.stderr
+
+
+def test_a_tile_keeps_moving_while_the_telemetry_updates():
+    # The tile list is rebuilt on every telemetry update (5 times a second in flight and in the set-up);
+    # the tiles must stay, or the one under the mouse is re-created and the drag is cut short.
+    script = """
+import sys
+from PySide6.QtCore import QPoint, QUrl, Qt
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtQml import QQmlComponent, QQmlEngine
+from PySide6.QtQuick import QQuickWindow
+from PySide6.QtTest import QTest
+app = QGuiApplication([])
+engine = QQmlEngine()
+component = QQmlComponent(engine, QUrl.fromLocalFile(sys.argv[1]))
+overlay = component.create()
+assert overlay is not None, [e.toString() for e in component.errors()]
+window = QQuickWindow(); window.resize(800, 600)
+overlay.setParentItem(window.contentItem())
+overlay.setWidth(800); overlay.setHeight(600); overlay.setProperty('editing', True)
+overlay.setProperty('telemetry', {'connected': True, 'altitude': 10})
+saved = []
+def persist(name, x, y):
+    saved.append((name, x, y))
+    overlay.setProperty('positions', {name: [x, y]})
+overlay.positionChanged.connect(persist)
+window.show(); app.processEvents()
+tile = next(c for c in overlay.childItems() if c.objectName() == 'osd-altitude')
+start = (tile.x(), tile.y())
+QTest.mousePress(window, Qt.LeftButton, Qt.NoModifier, QPoint(round(tile.x() + 8), round(tile.y() + 8)))
+for i in range(1, 9):
+    overlay.setProperty('telemetry', {'connected': True, 'altitude': 10 + i})  # a new sample mid-drag
+    QTest.mouseMove(window, QPoint(round(start[0] + 8 + 30 * i), round(start[1] + 8 - 20 * i)), 16)
+    app.processEvents()
+QTest.mouseRelease(window, Qt.LeftButton, Qt.NoModifier, QPoint(round(start[0] + 248), round(start[1] - 152)))
+app.processEvents()
+assert saved and saved[-1][0] == 'altitude', saved
+assert tile.x() > start[0] + 100 and tile.y() < start[1] - 50, (start, tile.x(), tile.y())
+assert 'Висота: 18' in tile.property('tileText'), tile.property('tileText')
+"""
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen")
+    path = str(Path(__file__).with_name("OsdOverlay.qml").resolve())
+    result = subprocess.run([sys.executable, "-c", script, path], capture_output=True, text=True, env=env, timeout=30)
+    assert result.returncode == 0, result.stderr

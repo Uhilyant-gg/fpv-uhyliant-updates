@@ -289,3 +289,14 @@ def test_setting_up_the_screen_shows_the_teaching_streams_from_files(tmp_path):
     rt.setDemo(False)
     assert rt.openCount == 0 and "demo-thermal" not in [s["id"] for s in rt.sources], "leaving the set-up closes them"
     assert rt.demoUrl("nothing") == ""
+
+
+def test_new_windows_go_top_right_then_each_right_under_the_one_before(tmp_path):
+    rt, _ = make(tmp_path)
+    rt.setFreePlacement(True)  # even when the pilot places windows freely, a new one never lands on another
+    a, b, c = rt.open("sub"), rt.open("thermal"), rt.open("cam2")
+    wa, wb, wc = rt.windows[a], rt.windows[b], rt.windows[c]
+    h = wa["w"] * 9 / 16 * rt._aspect
+    assert abs(wa["x"] + wa["w"] - 0.99) < 1e-6 and abs(wa["y"] - 0.01) < 1e-6, "first: the top-right corner"
+    assert abs(wb["x"] - wa["x"]) < 1e-6 and abs(wb["y"] - (wa["y"] + h + 0.006)) < 1e-6, "next: right under it"
+    assert abs(wc["x"] - wa["x"]) < 1e-6 and abs(wc["y"] - (wb["y"] + h + 0.006)) < 1e-6

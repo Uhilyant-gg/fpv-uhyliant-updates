@@ -311,11 +311,15 @@ Item {
   return value
  }
  Repeater {
-  model: root.tilesShown ? root.visibleTiles : []
+  // One tile per kind, made once: the list of tiles is rebuilt on every telemetry update (5 times a
+  // second), and a model of that list re-created every tile — the one under the mouse too, which
+  // cut every drag short. By count, each tile stays and only its text and visibility change.
+  model: root.tiles.length
   delegate: Rectangle {
    id: tile
-   required property var modelData
    required property int index
+   readonly property var modelData: root.tiles[index] || ({name: "", text: "", data: false, group: "top-left", defaultX: 5, defaultY: 5})
+   visible: root.tilesShown && root.elementEnabled(modelData.name) && (root.editing || modelData.data === true)
    objectName: "osd-" + modelData.name
    readonly property string tileText: label.text
    property bool moving: false
