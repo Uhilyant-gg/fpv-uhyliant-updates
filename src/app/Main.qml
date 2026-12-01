@@ -198,11 +198,14 @@ ApplicationWindow {
     visible: w.setupMode && !setupSim.linkLost
     source: "setup-view.jpg"
     fillMode: Image.PreserveAspectCrop
-    width: parent.width * 1.12; height: parent.height * 1.12
-    z: -1
+    // Swapped with a window (the map on the big screen): the picture takes that window's place, like the video.
+    readonly property var box: videoOut.box
+    clip: box !== null
+    width: box ? box.width : parent.width * 1.12; height: box ? box.height : parent.height * 1.12
+    z: box ? videoOut.z : -1
     property real phase: 0
-    x: -parent.width * 0.06 + Math.sin(phase) * parent.width * 0.05
-    y: -parent.height * 0.06 + Math.cos(phase * 0.7) * parent.height * 0.04
+    x: box ? box.x : -parent.width * 0.06 + Math.sin(phase) * parent.width * 0.05
+    y: box ? box.y : -parent.height * 0.06 + Math.cos(phase * 0.7) * parent.height * 0.04
     NumberAnimation on phase { running: w.setupMode; from: 0; to: Math.PI * 2; duration: 24000; loops: Animation.Infinite }
    }
    // Clearly not a real flight: the banner, the scenarios to see every warning, and leaving. «▾»

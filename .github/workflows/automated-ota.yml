@@ -68,7 +68,7 @@ jobs:
         shell: pwsh
         run: |
           $qmlArgs = Get-ChildItem src\app\*.qml | Sort-Object Name | ForEach-Object { @('--add-data', "$($_.FullName);.") }
-          & pyinstaller --noconfirm --clean --onedir --windowed --name FPV-Uhyliant --icon assets/fpv-uhyliant.ico --paths src/app @qmlArgs --add-data "src/app/preview.jpg;." --add-data "src/app/setup-view.jpg;." --add-data "src/app/fpv-uhyliant.png;." --add-data "src/app/fpv-uhyliant.ico;." --add-data "src/app/security;security" --hidden-import PySide6.QtQml --hidden-import PySide6.QtQuick --hidden-import PySide6.QtQuickControls2 --hidden-import PySide6.QtMultimedia --hidden-import PySide6.QtSerialPort --hidden-import pymavlink --hidden-import pymavlink.mavutil --hidden-import paramiko --collect-all PySide6.QtMultimedia --collect-all pymavlink --collect-all paramiko --add-binary "third_party\ffmpeg\bin\ffmpeg.exe;ffmpeg" --add-data "third_party\ffmpeg\LICENSE.txt;ffmpeg" src/app/main.py
+          & pyinstaller --noconfirm --clean --onedir --windowed --name FPV-Uhyliant --icon assets/fpv-uhyliant.ico --paths src/app @qmlArgs --add-data "src/app/preview.jpg;." --add-data "src/app/setup-view.jpg;." --add-data "src/app/fpv-uhyliant.png;." --add-data "src/app/fpv-uhyliant.ico;." --add-data "src/app/security;security" --hidden-import PySide6.QtQml --hidden-import PySide6.QtQuick --hidden-import PySide6.QtQuickControls2 --hidden-import PySide6.QtLocation --hidden-import PySide6.QtPositioning --hidden-import PySide6.QtMultimedia --hidden-import PySide6.QtSerialPort --hidden-import pymavlink --hidden-import pymavlink.mavutil --hidden-import paramiko --collect-all PySide6.QtMultimedia --collect-all pymavlink --collect-all paramiko --add-binary "third_party\ffmpeg\bin\ffmpeg.exe;ffmpeg" --add-data "third_party\ffmpeg\LICENSE.txt;ffmpeg" src/app/main.py
           pyinstaller --noconfirm --clean --onefile --windowed --name FPV-Uhyliant-Launcher --icon assets/fpv-uhyliant.ico src/launcher.py
           pyinstaller --noconfirm --clean --onefile --windowed --name FPV-Uhyliant-Update --icon assets/fpv-uhyliant.ico src/update_helper.py
           # Each package carries its own update helper; the running version puts it beside the launcher.
@@ -81,6 +81,8 @@ jobs:
           $missing = @($expected | Where-Object { $_ -notin $packaged })
           if ($missing.Count) { throw "Required application QML missing from package: $($missing -join ', ')" }
           if (-not (Test-Path 'dist\FPV-Uhyliant\_internal\ffmpeg\ffmpeg.exe')) { throw 'Shipped ffmpeg missing from package' }
+          # The flight map draws nothing without Qt's OpenStreetMap plugin (2.0.29 shipped without it).
+          if (-not (Get-ChildItem dist\FPV-Uhyliant -Recurse -File -Filter 'qtgeoservices_osm*.dll')) { throw 'Map plugin (geoservices osm) missing from package' }
       - name: Packaged application tests
         shell: pwsh
         run: |

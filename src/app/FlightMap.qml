@@ -88,6 +88,9 @@ Item {
   }
  }
 
+ // Never see-through: while tiles load (or swapped over the video) the map is dark, not the video.
+ Rectangle { anchors.fill: parent; color: "#0b1420" }
+
  // The map itself, without Qt's MapView: that one keeps sliding after the mouse is let go (a flick
  // throws the map several times the drag) and tilts it on a two-finger move. Here the place under
  // the pointer stays under it while dragging, and the map stops where it is let go.
