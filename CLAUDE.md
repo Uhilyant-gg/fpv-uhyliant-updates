@@ -20,6 +20,12 @@
 
 ## Open items (keep current)
 
+- Next task (decided 2026-12-01, «роби як радиш»): station settings without the «Мережа ZeroTier» tab.
+  The station keeps ZeroTier working by itself; its state shows where it matters («Сервери» for a
+  group, the card of a device connected over ZeroTier); when it breaks and the station cannot fix it,
+  one message with «Налаштувати ZeroTier». The PC's ZeroTier node ID (for joining a device by hand)
+  moves into the device's ⚙. Keep «Дрони і пресети», «Пульт», «Трансляція», «Перенесення даних»;
+  shorten the controller subtitle to «Не підключено» (no cut text). Add nothing.
 - Now (2026-12-01): 2.0.28 is out in the test channel (release v2.0.28, FPV-Uhyliant-Setup-2.0.28.exe).
   In it: the station installs and sets up ZeroTier by itself (signed MSI, one UAC «Так», service
   started and opened to the station; left-over files of a removed ZeroTier are not «installed»);
