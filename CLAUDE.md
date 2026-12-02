@@ -27,7 +27,13 @@
   The owner installs 2.0.32 by hand once and tests it; collect remarks into a fix list, release only on «запуск».
   Fixes for 2.0.33 (done on the branch, not released): taskbar icon (windows get the .ico via WM_SETICON;
   desktop / Start menu / pinned shortcuts get AppUserModelID + fresh icon, shortcut VERSION 4); every video
-  stream, thermal included, shows the camera icon (sidebar and extra windows). 2.0.32 contents:
+  stream, thermal included, shows the camera icon (sidebar and extra windows); window buttons hide the
+  moment the mouse leaves, a map over another window shows its buttons/strip/corner only under the mouse;
+  fit/fill = one button by the window's number (under the mouse); the stream's ⚙ is now «Картинка»:
+  brightness, contrast, saturation, shadows (gamma), sharpness, anti-fog (GPU shader
+  src/app/shaders/picture.frag.qsb, PictureEffect.qml; in recording/broadcast «з OSD»/«усе як на
+  екрані», not in «чисте відео»); 180°/mirror and the quality block removed; no stabilisation (owner:
+  adds latency). 2.0.32 contents:
   OSD tiles drag again in the app (made once, by count — the list is rebuilt on every telemetry sample);
   the map window moves by its strip and resizes (preventStealing: the map's own drag took the mouse);
   new windows stack top-right one under another; 4th ready layout «Усе стовпчиком праворуч»; one ✓ in

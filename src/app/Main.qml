@@ -73,7 +73,7 @@ ApplicationWindow {
  Timer{id:osdSettingsTimelineTimer;interval:1200;repeat:false;onTriggered:timelineRuntime.recordEvent("station-osd-settings-saved")}
  Timer{id:videoRecovery;interval:2000;repeat:false;onTriggered:recoverPrimary()} Timer{id:secondaryRecovery;interval:2000;repeat:false;onTriggered:recoverSecondary()}
  Window{id:primaryStreamWindow;visible:connected&&!serviceMode&&primaryDetached;x:w.x+40;y:w.y+40;width:Math.min(960,w.width);height:Math.min(540,w.height);title:"Основний відеопотік · "+devicesModel.activeName;color:"black";onClosing:primaryDetached=false;onVisibleChanged:if(visible)displayRuntime.trackWindow(primaryStreamWindow)
-  VideoOutput{id:detachedPrimaryVideoOut;anchors.fill:parent;fillMode:VideoOutput.PreserveAspectFit}
+  VideoOutput{id:detachedPrimaryVideoOut;anchors.fill:parent;fillMode:VideoOutput.PreserveAspectFit;layer.enabled:extraWindows.mainDisplay.adjusted===true;layer.effect:PictureEffect{settings:extraWindows.mainDisplay}}
   OsdOverlay{anchors.fill:parent;anchors.margins:12;visible:station.osdEnabled;positions:station.osdElements;enabledElements:station.osdEnabledElements;corner:station.osdPosition;marks:station.osdMarks;opacityValue:station.osdOpacity;scaleFactor:station.osdScale;telemetry:t;video:vd;landingZone:landingZoneRuntime;starlinkAvailable:starlinkDish.available;starlinkStatus:starlinkDish.status;starlinkSafety:starlinkDish.safety}
   LandingAreaMarker{anchors.fill:parent;active:landingZoneRuntime.enabled;prediction:landingZoneRuntime.prediction;heading:Number(t.heading);scaleFactor:1.2;objectName:"detachedPrimaryLandingMarker"}
  }
@@ -171,7 +171,6 @@ ApplicationWindow {
     contentItem: StreamSettingsPanel {
      id: streamSettingsContent
      onCloseRequested: streamSettingsPopup.close()
-     onOpenPresets: function(channel, name) { streamSettingsPopup.close(); videoPresets.editStream(channel, name); videoPresetsPopup.open() }
     }
    }
    Popup {
@@ -335,7 +334,9 @@ ApplicationWindow {
     visible: dvrWants || broadcastWants
     property bool grabbing: false
     Rectangle { anchors.fill: parent; color: "black" }
-    ShaderEffectSource { sourceItem: videoOut; live: true; x: videoOut.x; y: videoOut.y; width: videoOut.width; height: videoOut.height; z: videoOut.z }
+    // A copy of an item leaves out the item's own effect: the main video's picture settings are put on again.
+    ShaderEffectSource { sourceItem: videoOut; live: true; x: videoOut.x; y: videoOut.y; width: videoOut.width; height: videoOut.height; z: videoOut.z
+     layer.enabled: extraWindows.mainDisplay.adjusted === true; layer.effect: PictureEffect { settings: extraWindows.mainDisplay } }
     Repeater {
      model: 3
      ShaderEffectSource {
@@ -383,6 +384,9 @@ ApplicationWindow {
     height: box ? box.height : parent.height
     z: box ? extraRepeater.itemAt(w.mainSource).contentZ : 0
     fillMode: VideoOutput.PreserveAspectFit
+    // The main stream's picture settings (its ⚙): brightness, contrast... on the graphics card.
+    layer.enabled: extraWindows.mainDisplay.adjusted === true
+    layer.effect: PictureEffect { settings: extraWindows.mainDisplay }
    }
    // The older single second stream keeps an output; its window is replaced by the windows below.
    VideoOutput { id: secondaryVideoOut; visible: false; width: 1; height: 1 }

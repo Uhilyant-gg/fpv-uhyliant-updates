@@ -55,6 +55,7 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "PresetsPanel.qml",
                 "StreamSettingsPanel.qml",
                 "StreamsSidebar.qml",
+                "PictureEffect.qml",
                 "RecordingPanel.qml",
                 "TabbedHub.qml",
                 "TimelinePanel.qml",
@@ -198,3 +199,22 @@ def test_every_video_stream_has_the_same_camera_icon():
     window = (here / 'ExtraVideoWindow.qml').read_text(encoding='utf-8')
     assert 'return kind === "map" || kind === "sound" ? kind : "main"' in sidebar
     assert 'kind: root.win.streamKind === "map" ? "map" : "main"' in window
+
+
+def test_stream_picture_settings_replace_turn_and_mirror():
+    """Owner (2026-12-02): fit/fill is one button by the window's number; the stream's ⚙ has the
+    picture (brightness, contrast, saturation, shadows, sharpness, anti-fog) and nothing else."""
+    here = Path(__file__).parent
+    panel = (here / "StreamSettingsPanel.qml").read_text(encoding="utf-8")
+    window = (here / "ExtraVideoWindow.qml").read_text(encoding="utf-8")
+    main = (here / "Main.qml").read_text(encoding="utf-8")
+    for key in ("brightness", "contrast", "saturation", "gamma", "sharpness"):
+        assert f'key: "{key}"' in panel, key
+    assert 'objectName: "pictureAntifog"' in panel and "resetPicture" in panel
+    for gone in ("streamRotate", "streamMirror", "streamFit", "streamFill", "streamPresets", "stabil"):
+        assert gone not in panel, gone
+    assert "orientation:" not in window and "xScale" not in window
+    assert 'objectName: "extraFit" + root.slot' in window
+    assert window.count("layer.effect: PictureEffect") == 2, "the window and its second-display copy"
+    assert main.count("layer.effect: PictureEffect") + main.count("layer.effect:PictureEffect") == 3
+    assert (here / "shaders" / "picture.frag.qsb").is_file()

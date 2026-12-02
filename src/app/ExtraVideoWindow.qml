@@ -121,10 +121,11 @@ Item {
   width: big ? root.width : frame.width
   height: big ? root.height : frame.height
   z: root.fullscreen ? 60 : (root.shownAsMain ? 1 : root.baseZ + 1)
-  // How the pilot wants this stream shown: fit or fill, turned over, mirrored.
+  // How the pilot wants this stream shown: fit or fill (the button by the number), and its picture
+  // settings (brightness, contrast...: the stream's ⚙), drawn on the graphics card.
   fillMode: (root.win.display || {}).fill ? VideoOutput.PreserveAspectCrop : VideoOutput.PreserveAspectFit
-  orientation: (root.win.display || {}).rotate === 180 ? 180 : 0
-  transform: Scale { origin.x: out.width / 2; xScale: (root.win.display || {}).mirror ? -1 : 1 }
+  layer.enabled: (root.win.display || {}).adjusted === true
+  layer.effect: PictureEffect { settings: root.win.display || ({}) }
   clip: true
  }
  Text {
@@ -299,7 +300,18 @@ Item {
      kind: root.win.streamKind === "map" ? "map" : "main"  // every video: the camera icon (as in the sidebar)
      color: root.fg
     }
-    Text { visible: (root.win.number || 0) > 0; text: root.win.number || ""; color: root.fg; font.pixelSize: 11; font.bold: true }
+    Text { visible: (root.win.number || 0) > 0; text: root.win.number || ""; color: root.fg; font.pixelSize: 11; font.bold: true; anchors.verticalCenter: parent.verticalCenter }
+    Button { // fit or fill: one button by the number (owner, 2026-12-02), under the mouse like the others
+     objectName: "extraFit" + root.slot
+     readonly property bool fill: (root.win.display || {}).fill === true
+     visible: !root.isMap && tools.running
+     width: 22; height: 16; padding: 0; font.pixelSize: 11
+     anchors.verticalCenter: parent.verticalCenter
+     text: fill ? "▣" : "▭"
+     background: Rectangle { radius: 4; color: parent.hovered ? "#e040566e" : "#cc132235"; border.color: "#5f7f9e" }
+     onClicked: extraWindows.setDisplay(root.win.streamId || "", "fill", !fill)
+     HoverHint { text: parent.fill ? "Заповнено без чорних смуг. Натисніть — вписати весь кадр." : "Вписано весь кадр. Натисніть — заповнити вікно без чорних смуг." }
+    }
    }
   }
   Row { // small buttons: on a video only while the mouse is over the window; on a map always, unless it
@@ -328,7 +340,12 @@ Item {
   title: (root.win.name || "Відео") + " · FPV Uhyliant"
   color: "black"
   onClosing: extraWindows.setDetached(root.slot, false)
-  VideoOutput { id: detachedOut; anchors.fill: parent; fillMode: VideoOutput.PreserveAspectFit }
+  VideoOutput {
+   id: detachedOut; anchors.fill: parent
+   fillMode: (root.win.display || {}).fill ? VideoOutput.PreserveAspectCrop : VideoOutput.PreserveAspectFit
+   layer.enabled: (root.win.display || {}).adjusted === true
+   layer.effect: PictureEffect { settings: root.win.display || ({}) }
+  }
   LandingAreaMarker {
    objectName: "extraDetachedLandingMarker" + root.slot
    anchors.fill: parent
