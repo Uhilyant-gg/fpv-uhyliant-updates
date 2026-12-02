@@ -7,7 +7,8 @@ import QtPositioning
 // Satellite map (Esri World Imagery) for a flight window. Mouse wheel zooms, dragging pans.
 // Tiles are kept on this PC, so places already seen open without the internet.
 // The drone is drawn from its flight controller's GPS: an arrow along its heading, the trail it
-// flew, its home point and a line home. "Follow" keeps it in the middle (dragging the map turns
+// flew (kept by the station: flightTrack) and its home point (can be hidden). Without a fresh position
+// the arrow stays where the drone was last seen, grey, with the seconds since. "Follow" keeps it in the middle (dragging the map turns
 // following off); "Course up" turns the map so the drone flies up the screen.
 Item {
  id: root
@@ -18,18 +19,39 @@ Item {
  readonly property bool fcHasDrone: telemetry.connected === true && isFinite(Number(telemetry.latitude)) && isFinite(Number(telemetry.longitude))
                                     && telemetry.latitude !== null && telemetry.longitude !== null
  readonly property var starlinkPosition: (typeof starlinkDish !== "undefined" && starlinkDish) ? starlinkDish.position : ({})
- readonly property bool fromStarlink: !fcHasDrone && starlinkPosition.lat !== undefined
- readonly property bool hasDrone: fcHasDrone || fromStarlink
+ readonly property bool trackKnown: typeof flightTrack !== "undefined" && flightTrack !== null
+ // The last known position (the link, the telemetry or the GPS lost): kept until the flight screen is left.
+ readonly property bool lastKnown: !fcHasDrone && trackKnown && flightTrack.hasPosition
+ readonly property bool fromStarlink: !fcHasDrone && !lastKnown && starlinkPosition.lat !== undefined
+ readonly property bool hasDrone: fcHasDrone || lastKnown || fromStarlink
  readonly property var drone: fcHasDrone ? QtPositioning.coordinate(Number(telemetry.latitude), Number(telemetry.longitude))
-                            : (fromStarlink ? QtPositioning.coordinate(starlinkPosition.lat, starlinkPosition.lon) : QtPositioning.coordinate())
- readonly property bool hasHome: isFinite(Number(telemetry.homeLatitude)) && telemetry.homeLatitude !== null && telemetry.homeLatitude !== undefined
- readonly property var home: hasHome ? QtPositioning.coordinate(Number(telemetry.homeLatitude), Number(telemetry.homeLongitude)) : QtPositioning.coordinate()
- readonly property real heading: fcHasDrone && isFinite(Number(telemetry.heading)) && telemetry.heading !== null ? Number(telemetry.heading) : 0
- property var trail: []
+                            : (lastKnown ? QtPositioning.coordinate(flightTrack.latitude, flightTrack.longitude)
+                            : (fromStarlink ? QtPositioning.coordinate(starlinkPosition.lat, starlinkPosition.lon) : QtPositioning.coordinate()))
+ readonly property int lostSeconds: lastKnown ? Math.max(1, flightTrack.lostSeconds) : 0
+ readonly property bool telemetryHome: isFinite(Number(telemetry.homeLatitude)) && telemetry.homeLatitude !== null && telemetry.homeLatitude !== undefined
+ readonly property bool hasHome: telemetryHome || (trackKnown && flightTrack.hasHome)
+ readonly property var home: telemetryHome ? QtPositioning.coordinate(Number(telemetry.homeLatitude), Number(telemetry.homeLongitude))
+                           : (hasHome ? QtPositioning.coordinate(flightTrack.homeLatitude, flightTrack.homeLongitude) : QtPositioning.coordinate())
+ readonly property real heading: fcHasDrone && isFinite(Number(telemetry.heading)) && telemetry.heading !== null ? Number(telemetry.heading)
+                                : (lastKnown ? flightTrack.heading : 0)
+ // The trail always reaches the arrow: the station's points, then where the drone is now.
+ readonly property var trail: {
+  var out = []
+  var pts = trackKnown ? flightTrack.points : []
+  for (var i = 0; i < pts.length; i++) out.push(QtPositioning.coordinate(pts[i].lat, pts[i].lon))
+  if (fcHasDrone) out.push(drone)
+  return out
+ }
+ // A click on coordinates copies them: MGRS as written (left), latitude, longitude (right).
+ property string copiedText: ""
+ function copy(text) { if (!marksAvailable || text === "") return; mapMarks.copyText(text); copiedText = text; copiedTimer.restart() }
+ Timer { id: copiedTimer; interval: 1600; onTriggered: root.copiedText = "" }
  // Every time the map opens it follows the drone; panning by hand turns that off until pressed again.
  property bool follow: true
  readonly property bool marksAvailable: typeof mapMarks !== "undefined" && mapMarks !== null
  property bool marksOpen: false
+ // The buttons on the left show only under the mouse (set by the window; the points panel keeps them).
+ property bool controlsShown: true
  // For checks: where the map looks and how it is turned.
  readonly property real centerLatitude: view.map.center.latitude
  readonly property real centerLongitude: view.map.center.longitude
@@ -64,6 +86,7 @@ Item {
   property real lon: 31.2
   property real zoom: 6
   property bool courseUp: false
+  property bool showHome: true
  }
 
  Plugin {
@@ -78,19 +101,13 @@ Item {
   PluginParameter { name: "osm.useragent"; value: "FPV-Uhyliant-ground-station" }
  }
 
- // Once a second: a point of the trail, and the map follows the drone.
+ // Once a second the map follows the drone (the trail itself is kept by the station).
  Timer {
   interval: 1000
   repeat: true
-  running: root.hasDrone
+  running: root.hasDrone && root.follow
   triggeredOnStart: true
-  onTriggered: {
-   var points = root.trail.slice(Math.max(0, root.trail.length - root.trailMax + 1))
-   var last = points.length ? points[points.length - 1] : null
-   if (!last || last.distanceTo(root.drone) > 2) points.push(root.drone)
-   root.trail = points
-   if (root.follow) root.centreOnDrone()
-  }
+  onTriggered: root.centreOnDrone()
  }
 
  // Never see-through: while tiles load (or swapped over the video) the map is dark, not the video.
@@ -146,14 +163,6 @@ Item {
    line.color: "#ccffb84d"
    path: root.trail
   }
-  MapPolyline {
-   objectName: "flightMapHomeLine"
-   parent: view.map
-   visible: root.hasDrone && root.hasHome
-   line.width: 2
-   line.color: "#cc27d59a"
-   path: root.hasDrone && root.hasHome ? [root.drone, root.home] : []
-  }
   MapItemView {
    parent: view.map
    model: root.marksAvailable ? mapMarks.marks : []
@@ -178,7 +187,7 @@ Item {
   MapQuickItem {
    objectName: "flightMapHome"
    parent: view.map
-   visible: root.hasHome
+   visible: root.hasHome && saved.showHome
    coordinate: root.home
    anchorPoint.x: homeMark.width / 2
    anchorPoint.y: homeMark.height / 2
@@ -199,7 +208,9 @@ Item {
    sourceItem: Canvas {
     id: arrow
     property bool round: root.fromStarlink
+    property bool lost: root.lastKnown
     onRoundChanged: requestPaint()
+    onLostChanged: requestPaint()
     width: 30; height: 30
     // Turned along the heading, against the map's own turn.
     rotation: root.heading - view.map.bearing
@@ -210,9 +221,22 @@ Item {
      // From Starlink there is no heading: a ring instead of an arrow.
      if (round) ctx.arc(15, 15, 10, 0, Math.PI * 2)
      else { ctx.moveTo(15, 2); ctx.lineTo(27, 27); ctx.lineTo(15, 21); ctx.lineTo(3, 27); ctx.closePath() }
-     ctx.fillStyle = "#ffb84d"; ctx.fill()
+     ctx.fillStyle = lost ? "#9aa4ae" : "#ffb84d"; ctx.fill()
      ctx.lineWidth = 2; ctx.strokeStyle = "#0b1420"; ctx.stroke()
     }
+   }
+  }
+  MapQuickItem { // the seconds since the drone was last seen, beside the grey arrow
+   objectName: "flightMapLostSeconds"
+   parent: view.map
+   visible: root.lastKnown
+   coordinate: root.drone
+   anchorPoint.x: -18
+   anchorPoint.y: lostText.implicitHeight / 2 + 2
+   sourceItem: Rectangle {
+    width: lostText.implicitWidth + 8; height: lostText.implicitHeight + 4; radius: 4
+    color: "#cc0b1420"
+    Text { id: lostText; anchors.centerIn: parent; text: root.lostSeconds + " с"; color: "#d5dde5"; font.pixelSize: 11; font.bold: true }
    }
   }
  }
@@ -290,6 +314,7 @@ Item {
 
  Column {
   z: 2
+  visible: root.controlsShown || root.marksOpen
   anchors.left: parent.left; anchors.top: parent.top; anchors.margins: 6
   anchors.topMargin: 28  // below the window's own handle strip
   spacing: 4
@@ -315,6 +340,13 @@ Item {
    on: saved.courseUp
    onClicked: saved.courseUp = !saved.courseUp
    HoverHint { text: saved.courseUp ? "Карта повертається за курсом дрона. Натисніть — північ угорі." : "Північ угорі. Натисніть — карта за курсом дрона."; delay: 500 }
+  }
+  MapButton {
+   objectName: "flightMapShowHome"
+   text: "H"
+   on: saved.showHome
+   onClicked: saved.showHome = !saved.showHome
+   HoverHint { text: saved.showHome ? "Точку дому показано. Натисніть — сховати." : "Точку дому сховано. Натисніть — показати."; delay: 500 }
   }
   MapButton {
    objectName: "flightMapZoomIn"
@@ -404,7 +436,9 @@ Item {
       height: 26; padding: 2
       contentItem: Text { text: modelData.name + "   " + modelData.mgrs; color: "#f4f7fb"; font.pixelSize: 12; elide: Text.ElideRight; verticalAlignment: Text.AlignVCenter }
       background: Rectangle { radius: 4; color: parent.hovered ? "#22364b" : "transparent" }
-      onClicked: root.showPoint(modelData.lat, modelData.lon)
+      // A click shows the point and copies its MGRS; the right button copies latitude, longitude.
+      onClicked: { root.showPoint(modelData.lat, modelData.lon); root.copy(modelData.mgrs) }
+      TapHandler { acceptedButtons: Qt.RightButton; onTapped: root.copy(mapMarks.decimalOf(modelData.lat, modelData.lon)) }
      }
      Button { width: 28; height: 26; text: "✕"; onClicked: mapMarks.remove(modelData.index) }
     }
@@ -442,16 +476,38 @@ Item {
  }
 
  Rectangle {
+  id: droneMgrsBox
   objectName: "flightMapDroneMgrs"
   visible: root.hasDrone && root.marksAvailable
-  anchors.left: parent.left; anchors.bottom: parent.bottom
+  // Clear of the window's resize corner.
+  anchors.left: parent.left; anchors.bottom: parent.bottom; anchors.leftMargin: 24
   width: droneMgrs.implicitWidth + 10; height: droneMgrs.implicitHeight + 4
   color: "#99000000"
-  Text { id: droneMgrs; anchors.centerIn: parent; text: root.marksAvailable && root.hasDrone ? "Дрон: " + mapMarks.mgrsOf(Number(root.telemetry.latitude), Number(root.telemetry.longitude)) : ""; color: "#f4f7fb"; font.pixelSize: 11; font.bold: true }
+  readonly property string mgrs: root.marksAvailable && root.hasDrone ? mapMarks.mgrsOf(root.drone.latitude, root.drone.longitude) : ""
+  Text { id: droneMgrs; anchors.centerIn: parent; text: parent.mgrs !== "" ? "Дрон: " + parent.mgrs : ""; color: "#f4f7fb"; font.pixelSize: 11; font.bold: true }
+  // A click copies the coordinates as written (MGRS); the right button copies latitude, longitude.
+  MouseArea {
+   anchors.fill: parent
+   acceptedButtons: Qt.LeftButton | Qt.RightButton
+   cursorShape: Qt.PointingHandCursor
+   onClicked: function(mouse) { root.copy(mouse.button === Qt.RightButton ? mapMarks.decimalOf(root.drone.latitude, root.drone.longitude) : parent.mgrs) }
+  }
+  HoverHint { text: "Клік — скопіювати координати MGRS. Правий клік — широту й довготу."; delay: 500 }
+ }
+ Rectangle { // «Скопійовано ✓» for a moment after a copy
+  objectName: "flightMapCopied"
+  visible: root.copiedText !== ""
+  anchors.horizontalCenter: parent.horizontalCenter; anchors.bottom: parent.bottom; anchors.bottomMargin: 26
+  width: copiedLabel.implicitWidth + 16; height: copiedLabel.implicitHeight + 8; radius: 6
+  color: "#e01d3a2f"; border.color: "#27d59a"
+  Text { id: copiedLabel; anchors.centerIn: parent; text: "Скопійовано ✓  " + root.copiedText; color: "#f4f7fb"; font.pixelSize: 11 }
  }
 
- Rectangle {
+ Rectangle { // the imagery's credit; in a narrow window it sits above the drone's coordinates
+  objectName: "flightMapCredit"
+  readonly property bool crowded: droneMgrsBox.visible && droneMgrsBox.x + droneMgrsBox.width + width + 6 > root.width
   anchors.right: parent.right; anchors.bottom: parent.bottom
+  anchors.bottomMargin: crowded ? droneMgrsBox.height + 2 : 0
   width: credit.implicitWidth + 8; height: credit.implicitHeight + 2
   color: "#99000000"
   Text { id: credit; anchors.centerIn: parent; text: "© Esri, Maxar, Earthstar Geographics"; color: "#dddddd"; font.pixelSize: 9 }

@@ -68,6 +68,7 @@ class SetupSimRuntime(QObject):
         self._t0 = 0.0
         self._history = []
         self._flight_start = None  # when the teaching video started (ms since 1970), see set_flight_clock
+        self._presets = None  # channel -> the simulated preset of that stream, see set_presets
         self._paused_at = None  # wall time of the pause
         self._paused_clock = None
         self._paused_total = 0.0  # seconds stood still (when no video clock is given)
@@ -173,6 +174,29 @@ class SetupSimRuntime(QObject):
         moment of the lap the video shows."""
         self._flight_start = started_ms
 
+    def set_presets(self, choice):
+        """The simulated presets (video_presets.VideoPresetsRuntime.sim_choice): bitrate, frames and
+        sharpness of each stream follow the preset the pilot (or «Авто») picked."""
+        self._presets = choice
+
+    def _preset(self, channel):
+        try:
+            return self._presets(channel) if self._presets else None
+        except (AttributeError, KeyError, TypeError):
+            return None
+
+    def _auto_key(self):
+        """What «Авто» picks for the simulated link."""
+        if self._has('dropout'):
+            return '3'
+        if self._has('loss'):
+            return '4'
+        if self._has('weak'):
+            return '5'
+        if self._has('latency') or self._has('obstruction'):
+            return '6'
+        return '8'
+
     def _tick(self):
         if self._tour and self._clock() - self._tour_at >= TOUR_S:
             keys = [k for _, k, _, _ in SCENARIO_LIST]
@@ -209,13 +233,15 @@ class SetupSimRuntime(QObject):
         return key in self._on
 
     def _fps(self):
+        preset = self._preset(0)
+        full = int(preset['fps']) if preset else 30
         if self._has('dropout'):
             return 0
         if self._has('loss'):
-            return 17 + int(6 * math.sin(self._elapsed() * 1.7))
+            return int(full * 0.6) + int(6 * math.sin(self._elapsed() * 1.7))
         if self._has('weak'):
-            return 26 + int(3 * math.sin(self._elapsed()))
-        return 30
+            return full - 4 + int(3 * math.sin(self._elapsed()))
+        return full
 
     # --- what the screen shows ----------------------------------------------------
     def _telemetry(self):
@@ -295,13 +321,17 @@ class SetupSimRuntime(QObject):
             'health': 'stale' if stale else 'ok',
         }
 
+    def _kbps(self):
+        preset = self._preset(0)
+        return int(preset['kbps']) if preset else 4096
+
     def _link_doctor(self):
         base = {
             'internet': True,
             'hasStream': not self._has('dropout'),
             'lossPct': 0.3,
             'jitterMs': 4.0,
-            'kbps': int(4100 + 250 * math.sin(self._elapsed() / 3)),
+            'kbps': int(self._kbps() * (1 + 0.06 * math.sin(self._elapsed() / 3))),
             'codec': 'H.265',
             'keyframeS': 1.0,
             'smoothingMs': 40,
@@ -311,7 +341,7 @@ class SetupSimRuntime(QObject):
             base.update(kbps=0, lossPct=100.0)
             verdict = {'code': 'no-picture', 'level': 'lost', 'text': 'Відео не надходить (симуляція обриву)'}
         elif self._has('loss'):
-            base.update(lossPct=6.2, jitterMs=18.0, kbps=2600)
+            base.update(lossPct=6.2, jitterMs=18.0, kbps=int(self._kbps() * 0.8))
             verdict = {'code': 'loss', 'level': 'warning', 'text': 'Втрачено 6,2 % пакетів · відео може сипатися'}
         elif self._has('latency') or self._has('weak'):
             base.update(jitterMs=45.0)
@@ -390,7 +420,7 @@ class SetupSimRuntime(QObject):
                 'statuses': {'': {'starlink': {'state': 'available', 'latencyMs': latency, 'label': f'{latency} мс'}}},
                 'cameraFacts': {
                     '': {
-                        'summary': 'OpenIPC fpv · SSC338Q (симуляція)',
+                        'summary': 'OpenIPC fpv · SSC30KQ (симуляція)',
                         'starlinkFromCamera': True,
                         'video': {'codec': 'h265', 'size': '1280x720', 'fps': 30, 'bitrateKbps': 4096, 'gopS': 1},
                     }
@@ -399,11 +429,26 @@ class SetupSimRuntime(QObject):
                 'zerotierText': '',
             },
             'cameraFeatures': {
-                'features': {'health': {'videoService': True, 'tempC': 92 if hot else 58}},
+                'features': {
+                    'health': {'videoService': True, 'tempC': 92 if hot else 58},
+                    'usb': {
+                        'supported': True,
+                        'device': 'AV2USB (тепловізор)',
+                        'thermal': True,
+                        'enabled': True,
+                        'controls': ['bitrate', 'size', 'fps', 'gopSize'],
+                        'modes': [
+                            {'size': '352x288', 'fps': 25},
+                            {'size': '640x480', 'fps': 25},
+                            {'size': '720x576', 'fps': 25},
+                        ],
+                    },
+                },
                 'healthText': 'ПЕРЕГРІВ · чип 92 °C — дайте камері охолонути'
                 if hot
                 else 'відеосервіс працює · чип 58 °C · навантаження 0,4',
-                'usbText': 'Тепловізор P2 Pro: камера кодує, потік на бічній панелі',
+                'usbText': 'AV2USB (тепловізор): камера кодує, потік на бічній панелі · режими карти захоплення: '
+                '352x288 25 к/с, 640x480 25 к/с, 720x576 25 к/с · станція змінює: бітрейт, розмір, кадри, повний кадр',
             },
             'fcLink': {
                 'text': ('даних немає · ' if self._has('telemetry') else 'дані надходять · ')
@@ -414,7 +459,7 @@ class SetupSimRuntime(QObject):
             'groupServer': {
                 'serverPingMs': (160 if self._has('latency') else 41) + int(3 * math.sin(self._elapsed() / 2))
             },
-            'videoPresets': {'label': 'Авто'},
+            'videoPresets': {'label': 'Авто', 'autoKey': self._auto_key()},
             'dvr': {
                 'recording': rec,
                 'canStart': not self._has('disk'),
@@ -484,7 +529,13 @@ class SetupSimRuntime(QObject):
     @Property('QVariantMap', notify=changed)
     def videoEffect(self):
         """How the teaching videos misbehave: blocks (packet loss), noise (weak signal), hold (stutter)."""
+        softs = {}
+        for channel in (0, 2):  # a weak preset: a softer picture
+            preset = self._preset(channel)
+            kbps = int(preset['kbps']) if preset else 4096
+            softs[str(channel)] = max(0.0, min(0.85, (2048 - kbps) / 1800)) if kbps < 2048 else 0.0
         return {
+            'softs': softs,
             'blocks': 1.0 if self._has('loss') else 0.0,
             'noise': 1.0 if self._has('weak') else 0.0,
             'stutter': self._has('loss'),

@@ -126,7 +126,40 @@ MESSAGES = {
 }
 
 
-def validate(preset) -> dict:
+# A thermal camera through a USB capture card: an analog picture, its modes from the card.
+USB_SIZES = ("352x288", "640x480", "720x480", "720x576")
+USB_FPS = (25, 50)
+USB_LADDER_KBPS = (384, 512, 640, 768, 1024, 1280, 1536, 2048, 3072)
+
+
+# The simulated capture card (an AV2USB adapter with a PAL thermal camera).
+SIM_USB_MODES = ({"size": "352x288", "fps": 25}, {"size": "640x480", "fps": 25}, {"size": "720x576", "fps": 25})
+
+
+def build_usb_ladder(modes) -> dict:
+    """The thermal camera's presets: by bitrate, 0.4…3 Mbit/s; the size and frames only from the modes the
+    capture card gives (the smallest on a weak link, the largest from 1 Mbit/s up)."""
+    modes = [m for m in (modes or []) if m.get("size") in USB_SIZES and int(m.get("fps", 0)) in FPS + USB_FPS]
+    by_width = sorted(modes, key=lambda m: (int(m["size"].split("x")[0]), -int(m["fps"])))
+    ladder = {}
+    for key, kbps, name in zip(KEYS, USB_LADDER_KBPS, LADDER_NAMES):
+        if by_width:
+            mode = by_width[0] if kbps < 640 else (by_width[len(by_width) // 2] if kbps < 1024 else by_width[-1])
+            size, fps = mode["size"], int(mode["fps"])
+        else:  # the card's modes are not known: only the bitrate is sent
+            size, fps = "720x576", 25
+        ladder[key] = {
+            "name": name,
+            "size": size,
+            "fps": fps,
+            "bitrateKbps": kbps,
+            "gopS": 0.5 if kbps <= 1024 else 1,
+            "auto": True,
+        }
+    return ladder
+
+
+def validate(preset, usb: bool = False) -> dict:
     """A clean preset, or ValueError. Names are free text; numbers only from the allowed sets."""
     if not isinstance(preset, dict):
         raise ValueError("preset")
@@ -135,7 +168,13 @@ def validate(preset) -> dict:
     fps = int(preset.get("fps", 0))
     kbps = int(preset.get("bitrateKbps", 0))
     gop = float(preset.get("gopS", 0))
-    if not name or size not in SIZES or fps not in FPS or not MIN_KBPS <= kbps <= MAX_KBPS or gop not in GOPS:
+    if (
+        not name
+        or size not in (USB_SIZES if usb else SIZES)
+        or fps not in (FPS + USB_FPS if usb else FPS)
+        or not MIN_KBPS <= kbps <= MAX_KBPS
+        or gop not in GOPS
+    ):
         raise ValueError("preset")
     clean = {"name": name, "size": size, "fps": fps, "bitrateKbps": kbps, "gopS": int(gop) if gop == int(gop) else gop}
     if preset.get("auto"):
@@ -143,24 +182,44 @@ def validate(preset) -> dict:
     return clean
 
 
-def commands(preset: dict, channel: int = 0) -> list[str]:
-    """majestic settings of one stream (video0 main, video1 second) for a validated preset,
-    then a reload of the video service."""
-    v = f".video{int(channel)}"
-    return [
-        f"cli -s {v}.rcMode cbr",  # an even stream: no bursts that choke the link
-        f"cli -s {v}.size {preset['size']}",
-        f"cli -s {v}.fps {int(preset['fps'])}",
-        f"cli -s {v}.bitrate {int(preset['bitrateKbps'])}",
-        f"cli -s {v}.gopSize {preset['gopS']}",
-        "killall -1 majestic",
+USB_CHANNEL = 2  # the thermal camera on the USB capture card, encoded by the same camera (majestic usbcam)
+USB_CONTROLS = ("bitrate", "size", "fps", "gopSize")
+
+
+def channel_of(channel) -> int:
+    """0 the camera's main stream, 1 its second stream, 2 the USB device it encodes."""
+    try:
+        channel = int(channel)
+    except (TypeError, ValueError):
+        return 0
+    return channel if channel in (0, 1, USB_CHANNEL) else 0
+
+
+def _section(channel):
+    return ".usbcam" if channel == USB_CHANNEL else f".video{int(channel)}"
+
+
+def commands(preset: dict, channel: int = 0, usb_controls=USB_CONTROLS) -> list[str]:
+    """majestic settings of one stream (video0 main, video1 second, usbcam the USB device) for a
+    validated preset, then a reload of the video service. For the USB device only the settings the
+    camera's firmware answers (usb_controls, read when the camera connects)."""
+    v = _section(channel)
+    lines = [
+        ("rcMode", f"cli -s {v}.rcMode cbr"),  # an even stream: no bursts that choke the link
+        ("size", f"cli -s {v}.size {preset['size']}"),
+        ("fps", f"cli -s {v}.fps {int(preset['fps'])}"),
+        ("bitrate", f"cli -s {v}.bitrate {int(preset['bitrateKbps'])}"),
+        ("gopSize", f"cli -s {v}.gopSize {preset['gopS']}"),
     ]
+    if channel == USB_CHANNEL:
+        lines = [line for line in lines if line[0] in usb_controls]
+    return [line for _, line in lines] + ["killall -1 majestic"]
 
 
 def bitrate_commands(kbps: int, channel: int = 0) -> list[str]:
     if not MIN_KBPS <= int(kbps) <= MAX_KBPS:
         raise ValueError("bitrate")
-    return [f"cli -s .video{int(channel)}.bitrate {int(kbps)}", "killall -1 majestic"]
+    return [f"cli -s {_section(channel)}.bitrate {int(kbps)}", "killall -1 majestic"]
 
 
 # A reload's exit code, or a setting an older majestic does not know, is not a failure.
@@ -202,12 +261,17 @@ class VideoPresetsRuntime(Simulated, QObject):
     changed = Signal()
     _done = Signal(str, object, object)  # device id, what was applied, result
 
-    def __init__(self, store, devices, connections, apply, run_async=True, clock=None):
+    def __init__(self, store, devices, connections, apply, run_async=True, clock=None, usb_info=None):
         super().__init__()
+        # What the camera told about the USB device (camera_features «usb»): what the firmware lets the
+        # station set (controls) and the capture card's modes (size × frames).
+        self._usb_info = usb_info or (lambda: {"controls": list(USB_CONTROLS), "modes": []})
+        # «Симуляція польотних показників»: the presets only look real (per stream; "1" = «Авто»).
+        self._sim_keys = {}
         import time
 
         self._clock = clock or time.monotonic
-        self._autos = {0: AutoDecider(), 1: AutoDecider()}
+        self._autos = {0: AutoDecider(), 1: AutoDecider(), USB_CHANNEL: AutoDecider()}
         self._auto_reason = ""  # the last «Авто» switch and why, for the flight log
         self._store = store
         self._devices = devices
@@ -246,7 +310,7 @@ class VideoPresetsRuntime(Simulated, QObject):
     @Slot(int, str)
     def editStream(self, channel, name):
         """The presets window for one stream: 0 the main one, 1 the camera's second stream."""
-        self._channel = 1 if int(channel) == 1 else 0
+        self._channel = channel_of(channel)
         self._stream_name = str(name or "")
         self._message = ""
         self.changed.emit()
@@ -263,13 +327,28 @@ class VideoPresetsRuntime(Simulated, QObject):
         device_id = device_id or self._device_id()
         camera = self._data.get(device_id)
         if not isinstance(camera, dict):
-            camera = {"slots": {k: dict(v) for k, v in DEFAULTS.items()}, "active": "", "bitrateKbps": 0}
+            ladder = build_usb_ladder(self._usb().get("modes")) if self._channel == USB_CHANNEL else DEFAULTS
+            camera = {"slots": {k: dict(v) for k, v in ladder.items()}, "active": "", "bitrateKbps": 0}
         return camera
+
+    def _usb(self):
+        try:
+            return dict(self._usb_info() or {})
+        except (AttributeError, TypeError):
+            return {}
+
+    def _usb_controls(self):
+        """What may be sent for the USB device: the size and frames only as one of the card's own modes."""
+        info = self._usb()
+        controls = list(info.get("controls") or [])
+        if not info.get("modes"):
+            controls = [c for c in controls if c not in ("size", "fps")]
+        return tuple(controls)
 
     def _slot(self, key):
         preset = self._camera()["slots"].get(key)
         try:
-            return validate(preset) if preset else None
+            return validate(preset, self._channel == USB_CHANNEL) if preset else None
         except (ValueError, TypeError):
             return None
 
@@ -377,7 +456,7 @@ class VideoPresetsRuntime(Simulated, QObject):
 
     def _on(self, channel, action):
         saved = self._channel
-        self._channel = 1 if int(channel) == 1 else 0
+        self._channel = channel_of(channel)
         try:
             return action()
         finally:
@@ -404,7 +483,7 @@ class VideoPresetsRuntime(Simulated, QObject):
         index = max(0, min(len(allowed) - 1, allowed.index(current) + step))
         if allowed[index] != current or self.activeKey not in allowed:
             target = allowed[index]
-            stream = "основний потік" if self._channel == 0 else "другий потік"
+            stream = {0: "основний потік", 1: "другий потік"}.get(self._channel, "тепловізор (USB)")
             direction = "нижче" if step < 0 else "вище"
             name = (self._slot(target) or {}).get("name", "")
             self._auto_reason = f"{stream}: {direction}, на {target} «{name}» — {decider.why(dict(sample), step)}"
@@ -491,14 +570,18 @@ class VideoPresetsRuntime(Simulated, QObject):
             limits = self._limits()
             size, fps = picture_within(preset["bitrateKbps"], limits["minFps"], limits["priority"])
             preset = {**preset, "size": size, "fps": fps}
-        return self._start({"key": key, "bitrateKbps": preset["bitrateKbps"]}, commands(preset, self._channel))
+        return self._start(
+            {"key": key, "bitrateKbps": preset["bitrateKbps"]},
+            commands(preset, self._channel, self._usb_controls()),
+        )
 
     # --- the flight bar: one row per stream ---------------------------------------------
     @Slot(int, result=str)
     def shortLabelFor(self, channel):
         """«Авто», a preset's name, or «Як у камері», for the stream's row on the flight bar."""
         if self.simulating:
-            return "Авто"
+            c = self.sim_choice(channel)
+            return "Авто" if c["auto"] else c["name"]
         return self._on(channel, self._short_label)
 
     def _short_label(self):
@@ -512,11 +595,16 @@ class VideoPresetsRuntime(Simulated, QObject):
     @Slot(int, result=bool)
     def autoFor(self, channel):
         if self.simulating:
-            return True
+            return self.sim_choice(channel)["auto"]
         return bool(self._on(channel, lambda: self.auto))
 
     @Slot(int, result="QVariantList")
     def presetsFor(self, channel):
+        if self.simulating:
+            c = self.sim_choice(channel)
+            ladder = build_usb_ladder(SIM_USB_MODES) if channel_of(channel) == USB_CHANNEL else DEFAULTS
+            return [{"key": k, "name": ladder[k]["name"], "active": k == c["key"] and not c["auto"]} for k in KEYS]
+
         def rows():
             return [
                 {"key": k, "name": self._slot(k)["name"], "active": k == self.activeKey and not self.auto}
@@ -528,10 +616,43 @@ class VideoPresetsRuntime(Simulated, QObject):
 
     @Slot(int, str, result=bool)
     def chooseFor(self, channel, key):
+        if self.simulating:
+            if key == AUTO_KEY or key in DEFAULTS:
+                self._sim_keys[channel_of(channel)] = key
+                self.changed.emit()
+                return True
+            return False
         return bool(self._on(channel, lambda: self.choose(key)))
+
+    # --- «Симуляція польотних показників» ---------------------------------------------
+    def simulate(self, values):
+        if values is None:
+            self._sim_keys = {}
+        super().simulate(values)
+
+    def sim_choice(self, channel):
+        """The simulated preset of one stream: «Авто» picks by the simulated link (autoKey)."""
+        channel = channel_of(channel)
+        ladder = build_usb_ladder(SIM_USB_MODES) if channel == USB_CHANNEL else DEFAULTS
+        key = self._sim_keys.get(channel, AUTO_KEY)
+        auto = key == AUTO_KEY
+        if auto:
+            picked = self.simulated("autoKey")
+            key = picked if picked is not NOT_SIMULATED and picked in ladder else "8"
+        preset = ladder[key]
+        return {
+            "auto": auto,
+            "key": key,
+            "name": preset["name"],
+            "kbps": preset["bitrateKbps"],
+            "fps": preset["fps"],
+            "size": preset["size"],
+        }
 
     @Slot(int, int, result=bool)
     def stepBitrateFor(self, channel, direction):
+        if self.simulating:
+            return False
         return bool(self._on(channel, lambda: self.stepBitrate(direction)))
 
     @Slot(int, result=bool)
@@ -576,7 +697,7 @@ class VideoPresetsRuntime(Simulated, QObject):
         if key not in KEYS or not device_id:
             return False
         try:
-            clean = validate(dict(preset))
+            clean = validate(dict(preset), self._channel == USB_CHANNEL)
         except (ValueError, TypeError):
             self._say(MESSAGES["invalid"], False)
             return False

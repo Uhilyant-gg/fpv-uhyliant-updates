@@ -33,6 +33,13 @@ READ_COMMANDS = {
     "video1": "cli -g .video1.enabled",
     "usbEnabled": "cli -g .usbcam.enabled",
     "usbCodec": "cli -g .usbcam.codec",
+    # What the firmware lets the station set for the USB device (the presets of the thermal camera).
+    "usbBitrate": "cli -g .usbcam.bitrate",
+    "usbSize": "cli -g .usbcam.size",
+    "usbFps": "cli -g .usbcam.fps",
+    "usbGopSize": "cli -g .usbcam.gopSize",
+    # The modes the capture card gives (size × frames), when the firmware has v4l2-ctl.
+    "usbModes": "v4l2-ctl --list-formats-ext -d /dev/video0 2>/dev/null",
     # Names of the USB video devices plugged into the camera (the sensor is not one of them).
     "usbDevices": "cat /sys/class/video4linux/*/name",
     "audioEnabled": "cli -g .audio.enabled",
@@ -96,6 +103,12 @@ def parse_features(answers: dict) -> dict:
     usb_codec = get("usbCodec")[1].strip().lower() if get("usbCodec")[0] == 0 else ""
     usb_supported = usb_enabled is not None
     usb_name = devices[0] if devices else ""
+    usb_modes_found = usb_modes(get("usbModes")[1]) if get("usbModes")[0] == 0 else []
+    usb_controls = [
+        name
+        for name, key in (("bitrate", "usbBitrate"), ("size", "usbSize"), ("fps", "usbFps"), ("gopSize", "usbGopSize"))
+        if get(key)[0] == 0 and get(key)[1].strip() not in ("", "null")
+    ]
 
     audio_enabled = _flag(get("audioEnabled"))
     rate = _number(get("audioRate"))
@@ -128,6 +141,8 @@ def parse_features(answers: dict) -> dict:
             "thermal": bool(_THERMAL.search(usb_name)),
             "enabled": usb_enabled is True,
             "codec": usb_codec,
+            "controls": usb_controls,
+            "modes": usb_modes_found,
         },
         "audio": {
             "supported": audio_supported,
@@ -147,7 +162,14 @@ def streams_for(features: dict) -> list[dict]:
     if usb.get("supported") and usb.get("enabled") and usb.get("device"):
         name = "Тепловізор" if usb.get("thermal") else "USB-камера"
         streams.append(
-            {"name": name, "kind": "thermal" if usb.get("thermal") else "usb", "path": USB_PATH, "port": RTSP_PORT}
+            {
+                "name": name,
+                "kind": "thermal" if usb.get("thermal") else "usb",
+                "path": USB_PATH,
+                "port": RTSP_PORT,
+                # Its presets go to the same camera when the firmware lets the station set them.
+                "controls": list(usb.get("controls") or []),
+            }
         )
     return streams
 
@@ -176,6 +198,27 @@ def audio_commands(enabled=None, volume=None, rate=None) -> list[str]:
     return lines + [RELOAD] if lines else []
 
 
+# An analog picture (PAL/NTSC) through a capture card: larger modes only upscale it, so they are not used.
+ANALOG_MAX = (720, 576)
+
+
+def usb_modes(text: str) -> list[dict]:
+    """The capture card's modes from `v4l2-ctl --list-formats-ext`: [{size, fps}], up to the analog size."""
+    modes, size = [], None
+    for line in (text or "").splitlines():
+        found = re.search(r"Size:\s*Discrete\s+(\d+)x(\d+)", line)
+        if found:
+            w, h = int(found.group(1)), int(found.group(2))
+            size = f"{w}x{h}" if w <= ANALOG_MAX[0] and h <= ANALOG_MAX[1] else None
+            continue
+        fps = re.search(r"\(([\d.]+)\s*fps\)", line)
+        if fps and size:
+            mode = {"size": size, "fps": int(round(float(fps.group(1))))}
+            if mode not in modes:
+                modes.append(mode)
+    return sorted(modes, key=lambda m: (int(m["size"].split("x")[0]), m["fps"]))
+
+
 def usb_text(features: dict) -> str:
     """The USB video state in plain words (hardware panel)."""
     usb = features.get("usb") or {}
@@ -188,7 +231,15 @@ def usb_text(features: dict) -> str:
         return f"{name}: прошивка камери не вміє кодувати USB-відео (вміють Goke gk7205v200/v500 з OTG)"
     if not usb.get("enabled"):
         return f"{name}: увімкну, коли дрон не заармлено"
-    return f"{name}: камера кодує, потік на бічній панелі"
+    controls = {"bitrate": "бітрейт", "size": "розмір", "fps": "кадри", "gopSize": "повний кадр"}
+    can = [controls[c] for c in usb.get("controls") or [] if c in controls]
+    modes = ", ".join(f"{m['size']} {m['fps']} к/с" for m in usb.get("modes") or [])
+    return (
+        f"{name}: камера кодує, потік на бічній панелі · "
+        + (f"режими карти захоплення: {modes}" if modes else "режими карти захоплення камера не повідомила")
+        + " · "
+        + (f"станція змінює: {', '.join(can)}" if can else "якість змінювати прошивка не дає")
+    )
 
 
 def health_text(features: dict) -> str:

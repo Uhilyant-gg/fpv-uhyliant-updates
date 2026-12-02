@@ -71,7 +71,9 @@ def test_plus_opens_up_to_three_windows_and_minus_stops_the_stream(tmp_path):
     assert rt.open("sub") == 1 and rt.open("cam2") == 2
     assert rt.open("cam3") == -1, "at most three windows"
     assert rt.openCount == MAX_WINDOWS
-    assert rt.windows[0]["url"] == "rtsp://cam/thermal" and rt.windows[0]["name"] == "Тепловізор"
+    assert rt.windows[0]["url"] == "rtsp://cam/thermal" and rt.windows[0]["name"] == "Кам " + str(
+        rt.windows[0]["number"]
+    ), "named by number, not «Тепловізор»"
     assert rt.open("main") == -1, "the main stream is on the big screen already"
     rt.close(1)
     assert rt.openCount == 2 and rt._runtimes[1].stopped == 1, "a closed stream is stopped: no bitrate"
@@ -282,7 +284,7 @@ def test_free_placement_keeps_windows_where_the_pilot_put_them(tmp_path):
 def test_setting_up_the_screen_shows_the_teaching_streams_from_files(tmp_path):
     demo = tmp_path / "demo"
     demo.mkdir()
-    for name in ("demo-main.mp4", "demo-thermal.mp4", "demo-night.mp4"):
+    for name in ("demo-main.mp4", "demo-thermal.mp4"):
         (demo / name).write_bytes(b"x")
     devices = Devices()
     devices.activeId = ""
@@ -290,8 +292,13 @@ def test_setting_up_the_screen_shows_the_teaching_streams_from_files(tmp_path):
         devices, Workspace(), tmp_path / "windows.json", runtime_factory=lambda: Runtime(False), demo_dir=demo
     )
     rt.setDemo(True)
-    assert [s["id"] for s in rt.sources] == ["demo-thermal", "demo-night", "map"], "the main one is on the big screen"
-    assert [s["name"] for s in rt.sources][:2] == ["Тепловізор", "Нічна камера"]
+    assert [s["id"] for s in rt.sources] == [
+        "demo-thermal",
+        "map",
+    ], "two streams, as on the camera; the main one is big"
+    assert (
+        rt.sources[0]["name"] == "Кам 2" and rt.sources[0]["channel"] == 2
+    ), "the thermal camera's presets: USB on the camera"
     assert rt.demoUrl("demo-main").startswith("file:") and rt.demoUrl("demo-main").endswith("demo-main.mp4")
     index = rt.open("demo-thermal")
     assert index >= 0, "a teaching stream opens without a camera"

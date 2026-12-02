@@ -437,6 +437,7 @@ def main():
             lambda h, u, p: camera_setup.CameraShell(h, u, p, ACCOUNT_DATA / 'camera_known_hosts'),
             lines,
         ),
+        usb_info=lambda: camera_features.features.get('usb') or {},
     )
     v.host_resolver = connections.host_for
     secondary.host_resolver = connections.host_for
@@ -533,6 +534,9 @@ def main():
     from map_marks import MapMarksRuntime
 
     map_marks = MapMarksRuntime(PERSONAL_DATA / 'map-marks.json')
+    from flight_track import FlightTrackRuntime
+
+    flight_track = FlightTrackRuntime(telemetry)
     from wind import WindRuntime
 
     wind_runtime = WindRuntime(telemetry, fallback=lambda: starlink_dish.position)
@@ -640,6 +644,7 @@ def main():
         ('groupServer', group),
         ('zerotierSetup', zerotier_setup),
         ('setupSim', setup_sim),
+        ('flightTrack', flight_track),
     ]:
         ctx.setContextProperty(name, obj)
     ctx.setContextProperty('appWindowTitle', WINDOW_TITLE)
@@ -648,6 +653,7 @@ def main():
     import simulation
 
     setup_sim.set_flight_clock(lambda: extra_windows.demoClock)
+    setup_sim.set_presets(video_preset_runtime.sim_choice)
     setup_sim.resumed.connect(extra_windows.shiftDemo)
     simulation.wire(
         setup_sim,

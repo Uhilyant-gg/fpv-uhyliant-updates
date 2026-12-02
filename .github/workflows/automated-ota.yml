@@ -84,7 +84,7 @@ jobs:
           # The program's icon (window, taskbar, desktop shortcut) must be in the package.
           if (-not (Test-Path 'dist\FPV-Uhyliant\_internal\fpv-uhyliant.ico')) { throw 'Program icon missing from package' }
           # The flight map draws nothing without Qt's OpenStreetMap plugin (2.0.29 shipped without it).
-          foreach ($demo in 'demo-main.mp4','demo-thermal.mp4','demo-night.mp4') { if (-not (Test-Path "dist\FPV-Uhyliant\_internal\demo\$demo")) { throw "Teaching video $demo missing from package" } }
+          foreach ($demo in 'demo-main.mp4','demo-thermal.mp4','demo-track.json') { if (-not (Test-Path "dist\FPV-Uhyliant\_internal\demo\$demo")) { throw "Teaching video $demo missing from package" } }
           # The picture settings of a stream (brightness, contrast...) need their compiled shader.
           if (-not (Test-Path 'dist\FPV-Uhyliant\_internal\shaders\picture.frag.qsb')) { throw 'Picture shader missing from package' }
           if (-not (Get-ChildItem dist\FPV-Uhyliant -Recurse -File -Filter 'qtgeoservices_osm*.dll')) { throw 'Map plugin (geoservices osm) missing from package' }

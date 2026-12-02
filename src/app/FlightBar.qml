@@ -25,6 +25,8 @@ Rectangle {
  property string linkKindLabel: ""
  property var linkStatus: ({})
  property var linkHistory: []
+ // Which stream the keys 1…0 act on (the one on the big screen): its row is marked.
+ property int keysChannel: 0
  property bool linkLost: false
  property int linkLostSeconds: 0
  property int linkFps: 0
@@ -84,15 +86,14 @@ Rectangle {
    : (linkStatus.label && /^(\d+) мс/.test(linkStatus.label) ? Number(/^(\d+)/.exec(linkStatus.label)[1]) : -1)
  // The main stream and every stream open in a window: one row each.
  readonly property var streamRows: {
-  var rows = [{number: 1, channel: 0, name: "Основний потік", fps: linkFps, kbps: bitrateKbps, main: true}]
+  var rows = [{number: 1, channel: 0, name: "Кам 1", fps: linkFps, kbps: bitrateKbps, main: true}]
   var known = typeof extraWindows !== "undefined" && extraWindows
   var wins = known ? extraWindows.windows : []
   var sources = known ? extraWindows.sources : []
   for (var i = 0; i < wins.length; i++) {
    var win = wins[i]
    if (!win.open || win.kind !== "video") continue
-   var channel = -1
-   for (var k = 0; k < sources.length; k++) if (sources[k].id === win.streamId) channel = sources[k].channel
+   var channel = win.channel === undefined ? -1 : win.channel
    rows.push({number: win.number || (i + 2), channel: channel, name: win.name || "", fps: win.fps || 0, kbps: win.kbps || 0, main: false})
   }
   return rows
@@ -209,7 +210,8 @@ Rectangle {
      height: 16
      readonly property bool camera: modelData.channel >= 0
      readonly property bool auto: (videoPresets.label, videoPresets.autoFor(modelData.channel))
-     background: Rectangle { radius: 4; color: row.hovered ? theme.surface2 : "transparent" }
+     readonly property bool keys: row.camera && modelData.channel === root.keysChannel
+     background: Rectangle { radius: 4; color: row.hovered ? theme.surface2 : (row.keys ? theme.okTint : "transparent"); border.color: row.keys ? theme.ok : "transparent" }
      contentItem: RowLayout {
       spacing: 6
       Rectangle {
@@ -227,7 +229,7 @@ Rectangle {
       Text { Layout.preferredWidth: 72; text: modelData.kbps > 0 ? (modelData.kbps / 1000).toFixed(1).replace(".", ",") + " Мбіт/с" : "— Мбіт/с"; color: modelData.kbps > 0 ? root.fg : root.sub; font.pixelSize: 11; font.family: theme.mono }
       Button {
        objectName: "flightBarBitrateDown" + modelData.number
-       visible: row.camera && !row.auto
+       visible: row.camera && !row.auto && !setupSim.active  // in the simulation the presets only
        enabled: !videoPresets.busy
        Layout.preferredWidth: 18; Layout.preferredHeight: 14; padding: 0
        text: "−"; font.pixelSize: 11
@@ -236,7 +238,7 @@ Rectangle {
       }
       Button {
        objectName: "flightBarBitrateUp" + modelData.number
-       visible: row.camera && !row.auto
+       visible: row.camera && !row.auto && !setupSim.active  // in the simulation the presets only
        enabled: !videoPresets.busy
        Layout.preferredWidth: 18; Layout.preferredHeight: 14; padding: 0
        text: "+"; font.pixelSize: 11
@@ -245,7 +247,7 @@ Rectangle {
       }
      }
      onClicked: { presetMenu.channel = row.camera ? modelData.channel : -1; presetMenu.streamName = modelData.name; presetMenu.popup(row, 0, row.height) }
-     HoverHint { text: (modelData.main ? "Основний потік" : modelData.name) + (row.camera ? ": натисніть, щоб вибрати пресет." : ": цей потік не має налаштувань якості в камері.") }
+     HoverHint { text: "Кам " + modelData.number + (row.camera ? ": натисніть, щоб вибрати пресет." + (row.keys ? " Клавіші 1…0 діють на цей потік (він на весь екран)." : "") : ": якість цього потоку станція змінювати не може (прошивка камери не дає).") }
     }
    }
   }
@@ -267,7 +269,7 @@ Rectangle {
    Connections { target: videoPresets; function onChanged() { if (presetMenu.visible) presetMenu.refresh() } }
    MenuItem {
     objectName: "flightBarPresetAuto"
-    text: presetMenu.channel >= 0 ? (presetMenu.auto ? "✓  Авто" : "     Авто") : "Немає налаштувань у камері"
+    text: presetMenu.channel >= 0 ? (presetMenu.auto ? "✓  1 · Авто" : "     1 · Авто") : "Прошивка камери не дає змінювати якість"
     enabled: presetMenu.channel >= 0
     onTriggered: videoPresets.chooseFor(presetMenu.channel, "1")
    }
@@ -282,7 +284,7 @@ Rectangle {
     onObjectRemoved: function(index, object) { presetMenu.removeItem(object) }
    }
    MenuSeparator { visible: presetMenu.channel >= 0 }
-   MenuItem { visible: presetMenu.channel >= 0; height: visible ? implicitHeight : 0; text: "Налаштувати пресети й межі «Авто»…"; onTriggered: root.openPresets(presetMenu.channel, presetMenu.streamName) }
+   MenuItem { visible: presetMenu.channel >= 0 && !setupSim.active; height: visible ? implicitHeight : 0; text: "Налаштувати пресети й межі «Авто»…"; onTriggered: root.openPresets(presetMenu.channel, presetMenu.streamName) }
   }
   Rectangle { Layout.preferredWidth: 1; Layout.preferredHeight: 26; color: theme.hover }
   Info {

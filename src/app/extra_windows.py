@@ -41,21 +41,32 @@ DISPLAY_DEFAULT = {
 PICTURE_KEYS = ("brightness", "contrast", "saturation", "gamma", "sharpness", "antifog")
 
 # Setting up the flight screen without a camera: three teaching streams cut from one real FPV flight
-# (the main camera, a thermal look and a night look), played from files that ship with the station.
+# (the main camera and a thermal look), played from files that ship with the station.
 DEMO_STREAMS = (
-    {"id": "demo-main", "name": "Основна камера", "kind": "main", "file": "demo-main.mp4"},
-    {"id": "demo-thermal", "name": "Тепловізор", "kind": "thermal", "file": "demo-thermal.mp4"},
-    {"id": "demo-night", "name": "Нічна камера", "kind": "usb", "file": "demo-night.mp4"},
+    # Two streams, as on the station's camera (owner, 2026-12-02): the SSC30KQ's own and the thermal
+    # camera on its USB capture card, both encoded by the SSC30KQ.
+    {"id": "demo-main", "name": "Кам 1", "kind": "main", "file": "demo-main.mp4"},
+    {
+        "id": "demo-thermal",
+        "name": "Кам 2",
+        "kind": "thermal",
+        "file": "demo-thermal.mp4",
+        "path": "/stream=3",
+        "controls": ["bitrate", "size", "fps", "gopSize"],
+    },
 )
 DEMO_KEY = "setup-demo"  # the windows arranged while setting up are kept apart from the cameras'
 
 
 def channel_for(stream) -> int:
-    """Which of the camera's own encoders sends this stream: 1 for the second stream,
-    -1 when the camera does not encode it itself (e.g. a USB thermal camera)."""
+    """Which of the camera's own encoders sends this stream: 1 for the second stream, 2 for the USB
+    device the camera encodes (the thermal camera on the capture card) when its firmware lets the station
+    set it, -1 when the station cannot set its quality."""
     path = str(stream.get("path", ""))
     if stream.get("kind") in ("sub", "secondary") or path.rstrip("/").endswith(("=1", "/1")):
         return 1
+    if path.rstrip("/").endswith("=3") and stream.get("controls"):
+        return 2
     return -1
 
 
@@ -107,7 +118,7 @@ class ExtraWindowsRuntime(QObject):
     # --- what QML shows -------------------------------------------------------
     def _streams(self):
         if self._demo:
-            return [{k: s[k] for k in ("id", "name", "kind")} for s in DEMO_STREAMS]
+            return [dict(s) for s in DEMO_STREAMS]
         return [s for s in getattr(self._devices, "activeStreams", []) if s.get("enabled", True)]
 
     def _primary_id(self):
@@ -158,6 +169,11 @@ class ExtraWindowsRuntime(QObject):
         moment of it, as three cameras of one drone filming at once."""
         return float(self._demo_started)
 
+    @staticmethod
+    def _cam(number):
+        """Streams are named by their number (owner, 2026-12-02): «Кам 1», «Кам 2»… not «Тепловізор»."""
+        return f"Кам {number}" if number else ""
+
     def _numbers(self):
         """Streams are told apart by number, not by name: 1 is the main one, the others follow."""
         primary = self._primary_id()
@@ -166,8 +182,8 @@ class ExtraWindowsRuntime(QObject):
 
     @Property("QVariantList", notify=changed)
     def windows(self):
-        names = {s.get("id"): s.get("name", "") for s in self._streams()}
         kinds = {s.get("id"): s.get("kind", "") for s in self._streams()}
+        channels = {s.get("id"): channel_for(s) for s in self._streams()}
         numbers = self._numbers()
         out = []
         for index, (slot, runtime) in enumerate(zip(self._slots, self._runtimes)):
@@ -175,10 +191,11 @@ class ExtraWindowsRuntime(QObject):
                 {
                     **slot,
                     "index": index,
-                    "name": "Карта" if slot["streamId"] == MAP_ID else names.get(slot["streamId"], ""),
+                    "name": "Карта" if slot["streamId"] == MAP_ID else self._cam(numbers.get(slot["streamId"], 0)),
                     "kind": "map" if slot["streamId"] == MAP_ID else "video",
                     "streamKind": "map" if slot["streamId"] == MAP_ID else kinds.get(slot["streamId"], ""),
                     "number": numbers.get(slot["streamId"], 0),
+                    "channel": channels.get(slot["streamId"], -1),
                     "url": self._url(slot, runtime),
                     "display": self.display(slot["streamId"]) if slot["open"] else dict(DISPLAY_DEFAULT),
                     "state": self._state(slot, runtime),
@@ -206,7 +223,7 @@ class ExtraWindowsRuntime(QObject):
         return [
             {
                 "id": s.get("id"),
-                "name": s.get("name", ""),
+                "name": self._cam(numbers.get(s.get("id"), 0)),
                 "kind": s.get("kind", ""),
                 "slot": open_by_stream.get(s.get("id"), -1),
                 "channel": channel_for(s),
@@ -226,9 +243,13 @@ class ExtraWindowsRuntime(QObject):
         ]
 
     @Property(str, notify=changed)
+    def mainId(self):
+        """The main stream's id (in the simulation the teaching one): its ⚙ «Картинка» is kept under it."""
+        return self._primary_id() or ""
+
+    @Property(str, notify=changed)
     def mainName(self):
-        primary = self._primary_id()
-        return next((s.get("name", "") for s in self._streams() if s.get("id") == primary), "")
+        return self._cam(1) if self._streams() else ""
 
     # --- how each stream is shown in its window -----------------------------------
     @Slot(str, result="QVariantMap")

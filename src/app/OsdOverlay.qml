@@ -531,7 +531,10 @@ Item {
   Canvas {
    id: horizonCanvas
    objectName: "osd-horizon-canvas"
-   anchors.fill: parent
+   // The whole picture: the line and the ladder go as far as the screen, not just the centre box
+   // (owner, 2026-12-02: they hid behind an invisible wall at a steep pitch).
+   x: -horizon.x; y: -horizon.y
+   width: root.width; height: root.height
    property var look: root.horizonLook
    onLookChanged: requestPaint()
    onWidthChanged: requestPaint()
@@ -540,16 +543,22 @@ Item {
    onPaint: {
     var ctx = getContext("2d")
     ctx.reset()
-    var w = width, h = height, color = root.markColor(look.color), lw = root.markLine(look.thickness)
-    var ppd = h / 60  // pixels per degree of pitch: ±30° fill the height
+    var w = horizon.width, h = horizon.height, color = root.markColor(look.color), lw = root.markLine(look.thickness)
+    var ppd = h / 60  // pixels per degree of pitch: ±30° fill the centre box
     ctx.save()
-    ctx.beginPath(); ctx.rect(0, 0, w, h); ctx.clip()
-    ctx.translate(w / 2, h / 2)
+    ctx.beginPath(); ctx.rect(0, 0, width, height); ctx.clip()
+    ctx.translate(horizon.x + w / 2, horizon.y + h / 2)
     if (horizon.known) { ctx.rotate(-horizon.roll * Math.PI / 180); ctx.translate(0, horizon.pitch * ppd) }
     var half = w / 2
-    if (look.type === "skyground" && horizon.known) {
+    if (look.type === "skyground" && horizon.known) {  // the sky and ground tint stays in the centre box
+     ctx.save()
+     ctx.setTransform(1, 0, 0, 1, 0, 0)
+     ctx.beginPath(); ctx.rect(horizon.x, horizon.y, w, h); ctx.clip()
+     ctx.translate(horizon.x + w / 2, horizon.y + h / 2)
+     ctx.rotate(-horizon.roll * Math.PI / 180); ctx.translate(0, horizon.pitch * ppd)
      ctx.fillStyle = "rgba(75,141,184,0.45)"; ctx.fillRect(-w * 2, -h * 3, w * 4, h * 3)
      ctx.fillStyle = "rgba(105,125,72,0.45)"; ctx.fillRect(-w * 2, 0, w * 4, h * 3)
+     ctx.restore()
     }
     function stroke(drawFn) {
      ctx.lineCap = "round"
@@ -563,8 +572,8 @@ Item {
     })
     if (look.type === "ladder" && horizon.known) {
      ctx.font = "bold " + Math.round(10 * root.scaleFactor) + "px sans-serif"
-     for (var deg = -30; deg <= 30; deg += 10) {
-      if (deg === 0) continue
+     for (var deg = -90; deg <= 90; deg += 10) {
+      if (deg === 0 || Math.abs(deg - horizon.pitch) > 45) continue  // the rungs around the present pitch
       var y = -deg * ppd, len = half * 0.45
       stroke(function() {
        if (deg > 0) { ctx.moveTo(-len, y); ctx.lineTo(-gap, y); ctx.moveTo(gap, y); ctx.lineTo(len, y) }

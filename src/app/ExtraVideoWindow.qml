@@ -70,7 +70,8 @@ Item {
  Timer { interval: 1000; repeat: true; running: root.win.open === true && !root.isMap; onTriggered: { extraWindows.reportFps(root.slot, root.frames); root.frames = 0 } }
  // A teaching stream keeps to the same moment of the flight as the others (three cameras, one drone).
  // «Симуляція польотних показників»: the teaching stream misbehaves like the simulated link.
- readonly property var simEffect: extraWindows.demo && typeof setupSim !== "undefined" && setupSim ? setupSim.videoEffect : ({})
+ readonly property var simEffect: extraWindows.demo && typeof setupSim !== "undefined" && setupSim
+                                  ? Object.assign({}, setupSim.videoEffect, {soft: (setupSim.videoEffect.softs || {})[String(win.channel)] || 0}) : ({})
  readonly property bool simHold: extraWindows.demo && typeof setupSim !== "undefined" && setupSim !== null && (setupSim.paused || simEffect.frozen === true)
  onSimHoldChanged: if (root.win.url) { if (simHold) player.pause(); else { player.play(); root.demoSync() } }
  Timer { // lost packets: the picture sticks for a moment now and then
@@ -117,7 +118,8 @@ Item {
   width: root.detached ? detachedWindow.width : (big ? root.width : frame.width)
   height: root.detached ? detachedWindow.height : (big ? root.height : frame.height)
   z: root.fullscreen ? 60 : (root.shownAsMain ? 1 : root.baseZ + 1)
-  sourceComponent: Component { FlightMap {} }
+  // The map's own buttons too show only under the mouse, like the window's (or while its points are open).
+  sourceComponent: Component { FlightMap { controlsShown: tools.running || (root.detached && detachedHover.hovered) } }
  }
  VideoOutput {
   id: out
@@ -134,7 +136,7 @@ Item {
   // How the pilot wants this stream shown: fit or fill (the button by the number), and its picture
   // settings (brightness, contrast...: the stream's ⚙), drawn on the graphics card.
   fillMode: (root.win.display || {}).fill ? VideoOutput.PreserveAspectCrop : VideoOutput.PreserveAspectFit
-  layer.enabled: (root.win.display || {}).adjusted === true || Number(root.simEffect.blocks) > 0 || Number(root.simEffect.noise) > 0
+  layer.enabled: (root.win.display || {}).adjusted === true || Number(root.simEffect.blocks) > 0 || Number(root.simEffect.noise) > 0 || Number(root.simEffect.soft) > 0
   layer.effect: PictureEffect { settings: root.win.display || ({}); signal: root.simEffect }
   clip: true
  }
@@ -254,10 +256,9 @@ Item {
    onReleased: { if (!frame.moved) root.swapRequested(root.slot); else frame.endMove() }
   }
 
-  Rectangle { // the map window's handle: a strip along the top, always shown (over another window:
-   // only under the mouse, like the buttons)
+  Rectangle { // the map window's handle: a strip along the top, only under the mouse (owner, 2026-12-02)
    objectName: "extraWindowHandle" + root.slot
-   visible: root.isMap && !root.shownAsMain && !root.fullscreen && (!root.overOther || tools.running || handleArea.pressed)
+   visible: root.isMap && !root.shownAsMain && !root.fullscreen && (tools.running || handleArea.pressed)
    anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
    height: 22; radius: 8
    color: "#cc0b1420"
@@ -276,9 +277,8 @@ Item {
 
   Rectangle { // resize handle in the corner
    objectName: "extraWindowResize" + root.slot
-   // On a map nothing is hidden under it: always shown (over another window only under the mouse);
-   // on a video only under the mouse.
-   visible: !root.fullscreen && ((root.isMap && !root.overOther) || tools.running)
+   // Only under the mouse, on a map too (owner, 2026-12-02).
+   visible: !root.fullscreen && tools.running
    width: 18; height: 18; radius: 4
    anchors.left: parent.left; anchors.bottom: parent.bottom; anchors.margins: 2
    color: "#cc22364b"; border.color: "#7897b5"
@@ -334,10 +334,9 @@ Item {
     }
    }
   }
-  Row { // small buttons: on a video only while the mouse is over the window; on a map always, unless it
-   // lies over another window (then also only under the mouse, so it does not cover that window)
+  Row { // small buttons: only while the mouse is over the window, on a video and on a map alike
    objectName: "extraWindowTools" + root.slot
-   visible: (root.isMap && !root.overOther) || tools.running
+   visible: tools.running
    anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 4
    spacing: 3
    component Tool: Button {

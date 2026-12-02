@@ -22,7 +22,28 @@
 
 ## Open items (keep current)
 
-- Now (2026-12-02): 2.0.33 goes to the test channel (owner: «роби автономно, далі випускай наступну збірку»).
+- Now (2026-12-02): 2.0.34 goes to the test channel (owner: «запускай збірку і продовжимо в новому сеансі»).
+  Next session: check the 2.0.34 release, then the owner tests it (thermal presets and «Обладнання» → USB line
+  on the real SSC30KQ are the first things to verify). 2.0.33 was released (PR #244, run 46812690248).
+  2.0.34 contents: the OSD horizon/ladder canvas covers the whole picture (it was cut by its
+  centre box at a steep pitch); ladder rungs within ±45° of the present pitch; skyground tint stays in the box.
+  Map: the trail is kept by the station (flight_track.py, 2×/s, whole flight, thinned) and reaches the arrow;
+  without a fresh position the arrow stays grey with seconds beside it, cleared only when leaving the flight
+  screen; click on «Дрон: MGRS» / a saved point copies MGRS, right click lat, lon; «H» hides the home point;
+  no green line home. Every stream's ⚙ (the main one too) is «Картинка»; streams are named «Кам 1/2/3».
+  Presets: two streams for now (owner): Кам 1 = the SSC30KQ, Кам 2 = the thermal camera on its USB capture
+  card, encoded by the same SSC30KQ (majestic .usbcam): channel 2, presets sent only for the .usbcam keys the
+  firmware answers (camera_features probes usbBitrate/Size/Fps/GopSize → usb.controls) — NOT verified on
+  hardware. Keys 1…0 act on the stream on the big screen (Main.keysChannel; its row on the top bar is marked).
+  Simulation: presets only look real per stream (VideoPresetsRuntime.sim_choice; «Авто» follows the scenario),
+  bitrate/fps follow them, a weak preset softens the picture; demo-night removed (two teaching streams).
+  Map window: its buttons, strip, corner and the map's own buttons show only under the mouse; the drone's
+  coordinates sit clear of the resize corner; the imagery credit moves above them in a narrow window.
+  Thermal camera = analog → AV2USB capture card → SSC30KQ USB (docs/hardware/SSC30KQ_THERMAL_WIRING.md; an
+  example, not a requirement — any FC/UARTs). Its presets: build_usb_ladder from the card's modes
+  (v4l2-ctl --list-formats-ext → usb.modes, ≤720×576), 0.4…3 Mbit/s; size/fps sent only as one of the card's
+  modes, else only the bitrate; «Обладнання» shows the card's modes and what the station can change.
+  Firmware: official OpenIPC + our add-ons over SSH, no custom build unless official cannot do it.
   2.0.33: «Симуляція польотних показників» (was «Налаштування польотного екрану»): teaching video = real FPV
   flight (Idaho, Chauncy Earl, CC BY 3.0) as a seamless loop, data read from the picture
   (tools/build_demo_video.py → demo/demo-track.json, demo_track.py; each lap = a side of an octagon round
