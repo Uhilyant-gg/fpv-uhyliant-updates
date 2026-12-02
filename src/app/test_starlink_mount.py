@@ -18,8 +18,9 @@ def test_direction_of_travel_from_gps_first_else_the_flight_controllers_heading(
 def test_only_level_and_fast_flight_counts():
     assert sm.level_and_fast(tel())
     assert not sm.level_and_fast(tel(speed=3))
-    assert not sm.level_and_fast(tel(roll=25))
-    assert not sm.level_and_fast(tel(pitch=-15))
+    assert sm.level_and_fast(tel(pitch=-15)), "a multirotor leans forward to fly"
+    assert not sm.level_and_fast(tel(roll=35))
+    assert not sm.level_and_fast(tel(pitch=-30))
 
 
 def test_angle_once_the_samples_agree_also_across_north():
@@ -49,3 +50,18 @@ def test_store_keeps_manual_and_auto_per_camera(tmp_path):
     assert again.get('c2') == {'manual': None, 'auto': None}
     (tmp_path / 'bad.json').write_text('not json')
     assert sm.MountStore(tmp_path / 'bad.json').get('c1') == {'manual': None, 'auto': None}
+
+
+def test_flight_controller_heading_is_trusted_only_when_it_matches_the_gps_direction():
+    check = sm.HeadingCheck()
+    east = {'connected': True, 'groundSpeed': 10.0, 'velocityNorth': 0.0, 'velocityEast': 10.0, 'roll': 3, 'pitch': -15}
+    for _ in range(sm.HeadingCheck.NEEDED - 1):
+        check.observe({**east, 'heading': 95})
+    assert check.trusted is None, "not enough yet"
+    check.observe({**east, 'heading': 88})
+    assert check.trusted is True
+    check.observe({**east, 'groundSpeed': 1.0, 'velocityEast': 1.0, 'heading': 0})  # hovering: not counted
+    assert check.trusted is True
+    for _ in range(sm.HeadingCheck.WINDOW):
+        check.observe({**east, 'heading': 0})  # no compass: stuck at north while flying east
+    assert check.trusted is False

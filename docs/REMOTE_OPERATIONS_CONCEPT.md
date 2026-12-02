@@ -69,8 +69,11 @@ This records decisions agreed with the product owner, so later work builds on th
 - The sky map from the dish (dish_get_obstruction_map, asked every 30 s and when the panel opens):
   centre = straight up, circle edge = horizon; blue clear, yellow weaker, red blocked, empty not seen yet.
 - The dish's angle to the drone's nose (owner, 2026-12-02): found by the station in level flight (≥ 5 m/s,
-  roll/pitch ≤ 10°) from the dish's azimuth against the GPS direction of travel (the flight controller's
+  roll/pitch ≤ 25°) from the dish's azimuth against the GPS direction of travel (the flight controller's
   heading only without GPS speed: the drone may have no compass, which is the main reason for this angle), ~40 agreeing readings; kept per camera; a typed angle wins until «Визначати автоматично».
+  The map arrow takes the flight controller's heading only once it matches the GPS direction of travel
+  (≥ 80 % of the last readings within 25°, owner's option 1), else the dish's heading, the unchecked
+  flight-controller heading only as the last resort.
   It turns the sky map so the nose is up (drone silhouette, «ніс/хвіст/ліво/право») and gives the map
   arrow a heading from the dish when the flight controller gives none. Assumes the sky map is in the
   dish's own frame and the dish's azimuth turns with the drone — to verify on the owner's dish.

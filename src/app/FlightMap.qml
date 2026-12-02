@@ -35,8 +35,12 @@ Item {
  // Without the flight controller's heading: the dish's azimuth less its angle to the nose, once known.
  readonly property real dishHeading: (typeof starlinkDish !== "undefined" && starlinkDish && starlinkDish.droneHeading !== undefined) ? starlinkDish.droneHeading : -1
  readonly property bool fcHeading: fcHasDrone && isFinite(Number(telemetry.heading)) && telemetry.heading !== null
- readonly property real heading: fcHeading ? Number(telemetry.heading)
-                                : (dishHeading >= 0 ? dishHeading : (lastKnown ? flightTrack.heading : 0))
+ // The flight controller's heading only once it matches the GPS direction of travel (a drone without a
+ // compass may report a wrong one); else the dish's; the flight controller's unchecked one is the last resort.
+ readonly property int fcTrusted: trackKnown && flightTrack.fcHeadingTrusted !== undefined ? flightTrack.fcHeadingTrusted : -1
+ readonly property real heading: fcHeading && fcTrusted === 1 ? Number(telemetry.heading)
+                                : (dishHeading >= 0 ? dishHeading
+                                : (fcHeading ? Number(telemetry.heading) : (lastKnown ? flightTrack.heading : 0)))
  // The trail always reaches the arrow: the station's points (one line, added to point by point: rebuilding
  // thousands of points on every telemetry sample froze the station), then a short piece to the drone now.
  property int drawnCount: 0

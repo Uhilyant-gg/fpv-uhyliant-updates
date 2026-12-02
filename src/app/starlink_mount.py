@@ -4,7 +4,7 @@ The dish may be mounted at an angle to the drone's nose. The angle turns the dis
 drone's nose is up, and gives the drone's heading from the dish when the flight controller gives none.
 
 The station finds the angle by itself: while the drone flies level and fast enough (≥ 5 m/s, roll and
-pitch within 10°), it compares the azimuth the dish reports with the drone's direction of travel from
+pitch within 25°), it compares the azimuth the dish reports with the drone's direction of travel from
 GPS speed (the flight controller's heading only without GPS speed): the drone may have no compass, and
 then the dish's azimuth less this angle is what turns the arrow on the map. When enough of these agree, the angle is
 kept for that camera. A pilot may type the angle instead; a typed angle wins until cleared.
@@ -17,7 +17,7 @@ import math
 from pathlib import Path
 
 MIN_SPEED_MPS = 5.0
-MAX_TILT_DEG = 10.0
+MAX_TILT_DEG = 25.0  # a multirotor leans forward to fly; more than this is a turn or a dive
 MIN_SAMPLES = 40  # about two minutes of level flight at one dish reading every 3 s
 MIN_AGREEMENT = 0.97  # the samples must point the same way (mean resultant length)
 
@@ -72,6 +72,59 @@ def level_and_fast(tel: dict) -> bool:
         except (TypeError, ValueError):
             return False
     return True
+
+
+def gps_course(tel: dict) -> float | None:
+    """The direction of travel from GPS speed alone (never the flight controller's heading); None when slow."""
+    try:
+        north, east = float(tel.get('velocityNorth')), float(tel.get('velocityEast'))
+    except (TypeError, ValueError):
+        return None
+    if not (math.isfinite(north) and math.isfinite(east)) or math.hypot(north, east) < MIN_SPEED_MPS:
+        return None
+    return math.degrees(math.atan2(east, north)) % 360
+
+
+class HeadingCheck:
+    """Does the flight controller's heading show where the drone flies? (owner, 2026-12-02)
+
+    A drone without a compass may report a heading that is not its nose. While it flies level and fast,
+    the station compares that heading with the GPS direction of travel over the last readings:
+    True when at least 80 % agree within 25°, False when they do not, None until there are 10.
+    """
+
+    WINDOW = 30
+    NEEDED = 10
+    TOLERANCE_DEG = 25.0
+    AGREE_RATIO = 0.8
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self._results: list[bool] = []
+
+    def observe(self, tel: dict):
+        if not tel or tel.get('connected') is not True or not level_and_fast(tel):
+            return
+        course = gps_course(tel)
+        heading = tel.get('heading')
+        if course is None or heading is None or (tel.get('freshness') or {}).get('heading') is False:
+            return
+        try:
+            heading = float(heading)
+        except (TypeError, ValueError):
+            return
+        if not math.isfinite(heading):
+            return
+        diff = abs((heading - course + 180) % 360 - 180)
+        self._results = (self._results + [diff <= self.TOLERANCE_DEG])[-self.WINDOW :]
+
+    @property
+    def trusted(self) -> bool | None:
+        if len(self._results) < self.NEEDED:
+            return None
+        return sum(self._results) / len(self._results) >= self.AGREE_RATIO
 
 
 class MountEstimator:

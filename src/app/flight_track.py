@@ -14,6 +14,8 @@ import time
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
+from starlink_mount import HeadingCheck
+
 STEP_M = 2.0  # a new trail point once the drone has moved this far
 KEEP = 4000  # points; beyond it the older half is thinned to every other point
 STALE_S = 2.0  # no fresh position for this long: the last known one, greyed
@@ -61,6 +63,7 @@ class FlightTrackRuntime(QObject):
         self._seen_at = None
         self._home = None
         self._active = False
+        self._heading_check = HeadingCheck()
         self._timer = QTimer(self)
         self._timer.setInterval(interval_ms)
         self._timer.timeout.connect(self.sample)
@@ -82,6 +85,7 @@ class FlightTrackRuntime(QObject):
     @Slot()
     def clear(self):
         self._points, self._last, self._seen_at, self._home = [], None, None, None
+        self._heading_check.reset()
         self._revision += 1
         self.changed.emit()
         self.trailChanged.emit()
@@ -90,6 +94,7 @@ class FlightTrackRuntime(QObject):
     def sample(self):
         tel = self._router.telemetry or {}
         pos = _position(tel)
+        self._heading_check.observe(tel)
         home_lat, home_lon = tel.get('homeLatitude'), tel.get('homeLongitude')
         if home_lat is not None and home_lon is not None:
             try:
@@ -158,6 +163,13 @@ class FlightTrackRuntime(QObject):
             return 0
         gone = self._clock() - self._seen_at
         return int(gone) if gone >= STALE_S else 0
+
+    @Property(int, notify=changed)
+    def fcHeadingTrusted(self):
+        """1: the flight controller's heading matches the GPS direction of travel; 0: it does not (no
+        compass?); -1: not known yet. The map arrow takes the flight controller's heading only on 1."""
+        trusted = self._heading_check.trusted
+        return -1 if trusted is None else int(trusted)
 
     @Property(bool, notify=changed)
     def hasHome(self):
