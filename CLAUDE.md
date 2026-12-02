@@ -38,6 +38,11 @@
   bitrate/fps follow them, a weak preset softens the picture; demo-night removed (two teaching streams).
   Map window: its buttons, strip, corner and the map's own buttons show only under the mouse; the drone's
   coordinates sit clear of the resize corner; the imagery credit moves above them in a narrow window.
+  Thermal camera = analog → AV2USB capture card → SSC30KQ USB (docs/hardware/SSC30KQ_THERMAL_WIRING.md; an
+  example, not a requirement — any FC/UARTs). Its presets: build_usb_ladder from the card's modes
+  (v4l2-ctl --list-formats-ext → usb.modes, ≤720×576), 0.4…3 Mbit/s; size/fps sent only as one of the card's
+  modes, else only the bitrate; «Обладнання» shows the card's modes and what the station can change.
+  Firmware: official OpenIPC + our add-ons over SSH, no custom build unless official cannot do it.
   2.0.33: «Симуляція польотних показників» (was «Налаштування польотного екрану»): teaching video = real FPV
   flight (Idaho, Chauncy Earl, CC BY 3.0) as a seamless loop, data read from the picture
   (tools/build_demo_video.py → demo/demo-track.json, demo_track.py; each lap = a side of an octagon round

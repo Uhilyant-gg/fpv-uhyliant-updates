@@ -151,7 +151,7 @@ Item {
   Row_ {
    order: 0
    objectName: "hardwareCamera"
-   title: "Камера · " + (devicesModel.activeName || "не вибрана")
+   title: "Камера · " + (devicesModel.activeName || (typeof setupSim !== "undefined" && setupSim && setupSim.active ? "симуляція" : "не вибрана"))
    value: root.facts.summary || (linkMonitor.lost ? "немає кадрів " + linkMonitor.lostSeconds + " с · відновлюю" : "на зв’язку")
    detail: ""
    dot: root.video.streamId && !linkMonitor.lost && root.video.state === "playing" ? root.green : root.red

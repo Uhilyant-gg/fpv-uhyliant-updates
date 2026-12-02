@@ -420,7 +420,7 @@ class SetupSimRuntime(QObject):
                 'statuses': {'': {'starlink': {'state': 'available', 'latencyMs': latency, 'label': f'{latency} мс'}}},
                 'cameraFacts': {
                     '': {
-                        'summary': 'OpenIPC fpv · SSC338Q (симуляція)',
+                        'summary': 'OpenIPC fpv · SSC30KQ (симуляція)',
                         'starlinkFromCamera': True,
                         'video': {'codec': 'h265', 'size': '1280x720', 'fps': 30, 'bitrateKbps': 4096, 'gopS': 1},
                     }
@@ -429,11 +429,26 @@ class SetupSimRuntime(QObject):
                 'zerotierText': '',
             },
             'cameraFeatures': {
-                'features': {'health': {'videoService': True, 'tempC': 92 if hot else 58}},
+                'features': {
+                    'health': {'videoService': True, 'tempC': 92 if hot else 58},
+                    'usb': {
+                        'supported': True,
+                        'device': 'AV2USB (тепловізор)',
+                        'thermal': True,
+                        'enabled': True,
+                        'controls': ['bitrate', 'size', 'fps', 'gopSize'],
+                        'modes': [
+                            {'size': '352x288', 'fps': 25},
+                            {'size': '640x480', 'fps': 25},
+                            {'size': '720x576', 'fps': 25},
+                        ],
+                    },
+                },
                 'healthText': 'ПЕРЕГРІВ · чип 92 °C — дайте камері охолонути'
                 if hot
                 else 'відеосервіс працює · чип 58 °C · навантаження 0,4',
-                'usbText': 'Тепловізор P2 Pro: камера кодує, потік на бічній панелі',
+                'usbText': 'AV2USB (тепловізор): камера кодує, потік на бічній панелі · режими карти захоплення: '
+                '352x288 25 к/с, 640x480 25 к/с, 720x576 25 к/с · станція змінює: бітрейт, розмір, кадри, повний кадр',
             },
             'fcLink': {
                 'text': ('даних немає · ' if self._has('telemetry') else 'дані надходять · ')

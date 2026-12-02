@@ -304,3 +304,42 @@ def test_the_presets_only_look_real_in_the_simulation(tmp_path):
     assert rt.sim_choice(0)["auto"], "each stream on its own"
     rt.simulate(None)
     assert rt._sim_keys == {}, "leaving the simulation forgets them"
+
+
+def test_thermal_presets_come_from_the_capture_cards_modes():
+    from camera_features import usb_modes
+    from video_presets import build_usb_ladder, validate
+
+    text = """
+        [0]: 'MJPG' (Motion-JPEG, compressed)
+                Size: Discrete 720x576
+                        Interval: Discrete 0.040s (25.000 fps)
+                Size: Discrete 640x480
+                        Interval: Discrete 0.033s (30.000 fps)
+                Size: Discrete 1280x720
+                        Interval: Discrete 0.033s (30.000 fps)
+    """
+    modes = usb_modes(text)
+    assert modes == [{"size": "640x480", "fps": 30}, {"size": "720x576", "fps": 25}], "no upscaled analog modes"
+    ladder = build_usb_ladder(modes)
+    assert ladder["2"]["size"] == "640x480" and ladder["0"]["size"] == "720x576" and ladder["0"]["fps"] == 25
+    assert 384 <= ladder["2"]["bitrateKbps"] and ladder["0"]["bitrateKbps"] <= 3072, "0.4…3 Mbit/s: an analog picture"
+    assert all(validate(p, usb=True) for p in ladder.values())
+
+
+def test_without_the_cards_modes_only_the_bitrate_goes_to_the_thermal_camera(tmp_path):
+    from video_presets import USB_CHANNEL, VideoPresetStore, VideoPresetsRuntime
+
+    class Dev:
+        activeId = "cam"
+
+    sent = []
+    rt = VideoPresetsRuntime(
+        VideoPresetStore(tmp_path / "p.json"),
+        Dev(),
+        None,
+        lambda h, lines: sent.append(lines) or {"state": "applied"},
+        run_async=False,
+        usb_info=lambda: {"controls": ["bitrate", "size", "fps"], "modes": []},
+    )
+    assert rt._on(USB_CHANNEL, rt._usb_controls) == ("bitrate",), "size and frames only as one of the card's modes"

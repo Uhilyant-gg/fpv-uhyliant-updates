@@ -437,7 +437,7 @@ def main():
             lambda h, u, p: camera_setup.CameraShell(h, u, p, ACCOUNT_DATA / 'camera_known_hosts'),
             lines,
         ),
-        usb_controls=lambda: (camera_features.features.get('usb') or {}).get('controls') or (),
+        usb_info=lambda: camera_features.features.get('usb') or {},
     )
     v.host_resolver = connections.host_for
     secondary.host_resolver = connections.host_for
