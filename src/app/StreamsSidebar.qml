@@ -36,9 +36,9 @@ Rectangle {
   return win.state === "playing" ? root.green : root.amber
  }
  function iconFor(kind) {
-  // By what the picture is (owner decision): a thermal camera has its own icon, every other video stream
-  // the camera icon (USB is how a camera is connected, not what it shows).
-  return kind === "map" || kind === "thermal" || kind === "sound" ? kind : "main"
+  // Owner decision (2026-12-02): every video stream, thermal included, has the same camera icon; the
+  // number on the tile tells them apart. Only the map and the sound have their own icons.
+  return kind === "map" || kind === "sound" ? kind : "main"
  }
 
  component Tile: Button {

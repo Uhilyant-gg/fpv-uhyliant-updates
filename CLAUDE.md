@@ -24,11 +24,14 @@
 
 - Now (2026-12-02): 2.0.32 RELEASED to the test channel (run 46788040470 green; public manifest
   uhilyant-gg.github.io/fpv-uhyliant-releases/test/release.json = 2.0.32; installer in the public repo releases).
-  The owner installs 2.0.32 by hand once and tests it; collect remarks into a fix list, release only on «запуск». 2.0.32 contents:
+  The owner installs 2.0.32 by hand once and tests it; collect remarks into a fix list, release only on «запуск».
+  Fixes for 2.0.33 (done on the branch, not released): taskbar icon (windows get the .ico via WM_SETICON;
+  desktop / Start menu / pinned shortcuts get AppUserModelID + fresh icon, shortcut VERSION 4); every video
+  stream, thermal included, shows the camera icon (sidebar and extra windows). 2.0.32 contents:
   OSD tiles drag again in the app (made once, by count — the list is rebuilt on every telemetry sample);
   the map window moves by its strip and resizes (preventStealing: the map's own drag took the mouse);
   new windows stack top-right one under another; 4th ready layout «Усе стовпчиком праворуч»; one ✓ in
-  the stream presets menu; stream icons: thermal = thermometer, every other video = camera (no USB plug);
+  the stream presets menu; stream icons: every video = camera (no USB plug; thermal too since 2026-12-02);
   OSD settings as six numbered cards, preset rename/copy/delete under «⋯»; «Польотні логи» with
   «Що записується ▸», the log adds roll/pitch, server ping, fps of extra streams, «Авто» switches with
   the reason, map marks (no GPS position); icons: AppUserModelID + window icon, the desktop shortcut

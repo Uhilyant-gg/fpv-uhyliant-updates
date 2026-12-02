@@ -280,7 +280,7 @@ Item {
     spacing: 3
     SidebarIcon {
      width: 14; height: 14
-     kind: ["map", "thermal"].indexOf(root.win.streamKind) >= 0 ? root.win.streamKind : "main"
+     kind: root.win.streamKind === "map" ? "map" : "main"  // every video: the camera icon (as in the sidebar)
      color: root.fg
     }
     Text { visible: (root.win.number || 0) > 0; text: root.win.number || ""; color: root.fg; font.pixelSize: 11; font.bold: true }
