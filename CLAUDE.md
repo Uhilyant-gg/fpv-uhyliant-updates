@@ -36,7 +36,9 @@
   adds latency); the picture dialog is short and half see-through. Sound: tile only when the camera has
   sound, always in the flight-screen setup (there it only looks real: setupSim.audio); minimal half
   see-through panel (🔊 loudness, 🎤 mic + sensitivity, Мова/Чіткіше/Найкраще). ⧉ on every window
-  (video and map), also with one display: a separate Windows window, ✕ or ⧈ returns it. 2.0.32 contents:
+  (video and map), also with one display: a separate Windows window, ✕ or ⧈ returns it. Every popup and
+  menu over the flight screen uses theme.glass (surface at 72 %). «◉ LIVE» always beside REC: without an
+  address it is grey, its hint says how, a click opens «Налаштування станції» → «Трансляція». 2.0.32 contents:
   OSD tiles drag again in the app (made once, by count — the list is rebuilt on every telemetry sample);
   the map window moves by its strip and resizes (preventStealing: the map's own drag took the mouse);
   new windows stack top-right one under another; 4th ready layout «Усе стовпчиком праворуч»; one ✓ in

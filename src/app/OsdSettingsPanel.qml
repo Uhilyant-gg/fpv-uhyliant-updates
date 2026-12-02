@@ -116,6 +116,7 @@ Item {
          HoverHint { text: "Перейменувати, копія, видалити." }
          Menu {
           id: presetMenu
+          background: Rectangle { implicitWidth: 200; color: theme.glass; border.color: theme.lineStrong; radius: 8 }
           MenuItem { objectName: "osdPresetRename"; text: "Перейменувати"; onTriggered: { nameDialog.mode = "rename"; presetName.text = osdPresets.activeName; nameDialog.open() } }
           MenuItem { objectName: "osdPresetCopy"; text: "Зробити копію"; onTriggered: osdPresets.duplicate(osdPresets.activeId) }
           MenuItem { objectName: "osdPresetDelete"; text: "Видалити"; enabled: osdPresets.presets.length > 1; onTriggered: osdPresets.remove(osdPresets.activeId) }
@@ -325,7 +326,7 @@ Item {
   objectName: "osdPresetNameDialog"
   property string mode: "new"
   anchors.centerIn: parent; modal: true; width: Math.min(420, root.width - 40); padding: 18
-  background: Rectangle { color: theme.surface; radius: 14; border.color: theme.lineStrong }
+  background: Rectangle { color: theme.glass; radius: 14; border.color: theme.lineStrong }
   onOpened: presetName.forceActiveFocus()
   ColumnLayout {
    width: parent.width; spacing: 10

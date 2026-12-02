@@ -178,7 +178,7 @@ Item {
   modal: true
   anchors.centerIn: parent
   padding: 16
-  background: Rectangle { color: theme.surface; border.color: root.red; radius: 12 }
+  background: Rectangle { color: theme.glass; border.color: root.red; radius: 12 }
   contentItem: ColumnLayout {
    spacing: 12
    Text { text: "Видалити пресет? Цю дію не можна скасувати."; color: root.fg; wrapMode: Text.WordWrap; Layout.preferredWidth: 320 }

@@ -167,9 +167,11 @@ props['dvrRuntime']._v['lowSpace'] = True
 props['dvrRuntime'].changed.emit()
 app.processEvents()
 assert child(bar, 'flightBarLowSpace').property('visible')
-# The broadcast button appears only when a destination is set; live state comes from the runtime.
+# The broadcast button is always beside REC; without an address it opens the broadcast settings.
 live = child(bar, 'broadcastToggle')
-assert not live.property('visible'), 'no destination: no broadcast button'
+assert live.property('visible') and live.property('enabled') and not live.property('ready')
+live.clicked.emit()
+assert broadcast_toggles == [], 'not set up: the click opens the settings, nothing starts'
 props['broadcastRuntime']._v.update(destinationSet=True, destinationMasked='rtmp://example.test/live/•••', canStart=True)
 props['broadcastRuntime'].changed.emit()
 app.processEvents()
