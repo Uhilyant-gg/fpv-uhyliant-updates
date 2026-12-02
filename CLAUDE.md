@@ -22,7 +22,9 @@
 
 ## Open items (keep current)
 
-- 2.0.35 (2026-12-02): releasing on the owner's «випускай» (PR to main, then the release workflow). Contents:
+- Now (2026-12-02): 2.0.35 RELEASED to the test channel (PR #246, run 46882798998 green; manifest in the
+  releases repo = 2.0.35). Next: the owner tests 2.0.35 on the real dish (Starlink panel: «Положення антени»,
+  sky map, mount angle) and the thermal camera presets. Contents:
   the map no longer freezes the station on a long trail (it added only new points; was rebuilding all on
   every telemetry sample); «Небо й земля» horizon removed (saved → plain line); new reticles Т-подібний,
   Шеврон «^», Ромб з крапкою; new horizons: roll arc, dotted (Betaflight-style), side bars (INAV-style);
