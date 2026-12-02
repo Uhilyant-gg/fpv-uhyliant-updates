@@ -7,8 +7,8 @@ Source: "DJI FPV DRONE flight 3-19-21 Idaho" by Chauncy Earl, CC BY 3.0, Wikimed
 1. cuts 7.67–47.97 s of the flight and fades its last 1.5 s into its start: the loop has no seam;
 2. reads the flight from the picture, ten times a second: the horizon's tilt gives the roll, its height the
    pitch, the sideways drift of the far hills the turns; speed, height and the map track follow from those;
-3. writes src/app/demo/demo-main.mp4, demo-thermal.mp4, demo-night.mp4 (the same frames as a thermal and
-   a night camera), demo-track.json (the data) and src/app/setup-view.jpg (the still shown while loading).
+3. writes src/app/demo/demo-main.mp4, demo-thermal.mp4 (the same frames as a thermal camera: the station's
+   two streams), demo-track.json (the data) and src/app/setup-view.jpg (the still shown while loading).
 """
 
 from __future__ import annotations
@@ -68,11 +68,7 @@ def make_videos(source):
         ]
     )
     thermal = 'format=gray,negate,gblur=sigma=1.2,eq=contrast=1.35:brightness=0.03,format=yuv420p'
-    night = (
-        'crop=iw*0.9:ih*0.9,scale=960:540,format=gray,eq=brightness=-0.05:contrast=1.4,format=rgb24,'
-        'colorchannelmixer=rr=0.15:gg=1.0:bb=0.25,noise=alls=10,format=yuv420p'
-    )
-    for name, vf in (('demo-thermal.mp4', thermal), ('demo-night.mp4', night)):
+    for name, vf in (('demo-thermal.mp4', thermal),):
         run(['ffmpeg', '-y', '-loglevel', 'error', '-i', str(main), '-vf', vf, '-crf', '27', *enc, str(DEMO / name)])
     run(
         [

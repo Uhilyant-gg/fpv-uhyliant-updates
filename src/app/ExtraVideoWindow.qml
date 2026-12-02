@@ -70,7 +70,8 @@ Item {
  Timer { interval: 1000; repeat: true; running: root.win.open === true && !root.isMap; onTriggered: { extraWindows.reportFps(root.slot, root.frames); root.frames = 0 } }
  // A teaching stream keeps to the same moment of the flight as the others (three cameras, one drone).
  // «Симуляція польотних показників»: the teaching stream misbehaves like the simulated link.
- readonly property var simEffect: extraWindows.demo && typeof setupSim !== "undefined" && setupSim ? setupSim.videoEffect : ({})
+ readonly property var simEffect: extraWindows.demo && typeof setupSim !== "undefined" && setupSim
+                                  ? Object.assign({}, setupSim.videoEffect, {soft: (setupSim.videoEffect.softs || {})[String(win.channel)] || 0}) : ({})
  readonly property bool simHold: extraWindows.demo && typeof setupSim !== "undefined" && setupSim !== null && (setupSim.paused || simEffect.frozen === true)
  onSimHoldChanged: if (root.win.url) { if (simHold) player.pause(); else { player.play(); root.demoSync() } }
  Timer { // lost packets: the picture sticks for a moment now and then
@@ -134,7 +135,7 @@ Item {
   // How the pilot wants this stream shown: fit or fill (the button by the number), and its picture
   // settings (brightness, contrast...: the stream's ⚙), drawn on the graphics card.
   fillMode: (root.win.display || {}).fill ? VideoOutput.PreserveAspectCrop : VideoOutput.PreserveAspectFit
-  layer.enabled: (root.win.display || {}).adjusted === true || Number(root.simEffect.blocks) > 0 || Number(root.simEffect.noise) > 0
+  layer.enabled: (root.win.display || {}).adjusted === true || Number(root.simEffect.blocks) > 0 || Number(root.simEffect.noise) > 0 || Number(root.simEffect.soft) > 0
   layer.effect: PictureEffect { settings: root.win.display || ({}); signal: root.simEffect }
   clip: true
  }

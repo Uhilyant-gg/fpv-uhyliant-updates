@@ -284,7 +284,7 @@ def test_free_placement_keeps_windows_where_the_pilot_put_them(tmp_path):
 def test_setting_up_the_screen_shows_the_teaching_streams_from_files(tmp_path):
     demo = tmp_path / "demo"
     demo.mkdir()
-    for name in ("demo-main.mp4", "demo-thermal.mp4", "demo-night.mp4"):
+    for name in ("demo-main.mp4", "demo-thermal.mp4"):
         (demo / name).write_bytes(b"x")
     devices = Devices()
     devices.activeId = ""
@@ -292,8 +292,13 @@ def test_setting_up_the_screen_shows_the_teaching_streams_from_files(tmp_path):
         devices, Workspace(), tmp_path / "windows.json", runtime_factory=lambda: Runtime(False), demo_dir=demo
     )
     rt.setDemo(True)
-    assert [s["id"] for s in rt.sources] == ["demo-thermal", "demo-night", "map"], "the main one is on the big screen"
-    assert [s["name"] for s in rt.sources][:2] == ["Кам 2", "Кам 3"], "named by number"
+    assert [s["id"] for s in rt.sources] == [
+        "demo-thermal",
+        "map",
+    ], "two streams, as on the camera; the main one is big"
+    assert (
+        rt.sources[0]["name"] == "Кам 2" and rt.sources[0]["channel"] == 2
+    ), "the thermal camera's presets: USB on the camera"
     assert rt.demoUrl("demo-main").startswith("file:") and rt.demoUrl("demo-main").endswith("demo-main.mp4")
     index = rt.open("demo-thermal")
     assert index >= 0, "a teaching stream opens without a camera"

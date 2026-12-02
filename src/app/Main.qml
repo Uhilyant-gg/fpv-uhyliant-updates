@@ -13,6 +13,9 @@ ApplicationWindow {
  palette.window: theme.surface; palette.windowText: theme.text; palette.text: theme.text; palette.buttonText: theme.text; palette.button: theme.surface2; palette.base: theme.surface; palette.alternateBase: theme.surface2; palette.mid: theme.lineStrong; palette.midlight: theme.hover; palette.dark: theme.lineStrong; palette.light: theme.hover; palette.shadow: theme.scrim; palette.highlight: theme.accent; palette.highlightedText: theme.onAccent; palette.placeholderText: theme.textFaint; palette.toolTipBase: theme.surface2; palette.toolTipText: theme.text
  property bool connected:devicesModel.activeName!=="";property bool serviceMode:false;property bool primaryDetached:false;property bool secondaryDetached:false;property int selectedDisplayIndex:0;property string displayMoveMessage:"";property string displayFallbackNotice:"";property string selectedStreamId:streamWorkspace.state.primaryId||"";property string secondaryStreamId:streamWorkspace.state.secondaryId||"";readonly property bool pipEnabled:videoWorkspaceRuntime.pipEnabled;property bool setupMode:setupSim.active;onSetupModeChanged:{w.mainSource=-1;extraWindows.setDemo(setupMode)}
  property var t:setupMode?setupSim.telemetry:telemetryRuntime.telemetry;property var vd:setupMode?setupSim.video:videoRuntime.diagnostics;property var sd:secondaryVideoRuntime.diagnostics;property var ext:linkDiagnostics.externalNavigation;property var net:linkDiagnostics.network;property int videoRecoveryCount:0;property int secondaryRecoveryCount:0
+ // Keys 1…0 act on the stream on the big screen (owner, 2026-12-02): the main one, or the window swapped in.
+ readonly property int keysChannel: { if (mainSource < 0) return 0; var win = extraWindows.windows[mainSource] || {}; return win.channel === undefined ? -1 : win.channel }
+ function choosePreset(key) { if (keysChannel >= 0) videoPresets.chooseFor(keysChannel, key) }
  function demoSync(p) {
   // The teaching streams are three cameras of one flight: each player keeps to the shared clock.
   if (setupSim.paused || !extraWindows.demo || extraWindows.demoClock <= 0 || p.duration <= 0) return
@@ -97,16 +100,16 @@ ApplicationWindow {
  Shortcut{sequences:[StandardKey.Undo];enabled:w.osdMoving;onActivated:w.undoOsdMove()}
  Shortcut{sequence:"Esc";enabled:w.osdMoving;onActivated:w.finishOsdMove(false)}
  Shortcut{sequence:"M";enabled:pages.currentIndex===1;onActivated:cameraAudio.toggleMute()}
- Shortcut{sequence:"1";enabled:pages.currentIndex===1&&!w.serviceMode;onActivated:videoPresets.chooseMain("1")}
- Shortcut{sequence:"2";enabled:pages.currentIndex===1&&!w.serviceMode;onActivated:videoPresets.chooseMain("2")}
- Shortcut{sequence:"3";enabled:pages.currentIndex===1&&!w.serviceMode;onActivated:videoPresets.chooseMain("3")}
- Shortcut{sequence:"4";enabled:pages.currentIndex===1&&!w.serviceMode;onActivated:videoPresets.chooseMain("4")}
- Shortcut{sequence:"5";enabled:pages.currentIndex===1&&!w.serviceMode;onActivated:videoPresets.chooseMain("5")}
- Shortcut{sequence:"6";enabled:pages.currentIndex===1&&!w.serviceMode;onActivated:videoPresets.chooseMain("6")}
- Shortcut{sequence:"7";enabled:pages.currentIndex===1&&!w.serviceMode;onActivated:videoPresets.chooseMain("7")}
- Shortcut{sequence:"8";enabled:pages.currentIndex===1&&!w.serviceMode;onActivated:videoPresets.chooseMain("8")}
- Shortcut{sequence:"9";enabled:pages.currentIndex===1&&!w.serviceMode;onActivated:videoPresets.chooseMain("9")}
- Shortcut{sequence:"0";enabled:pages.currentIndex===1&&!w.serviceMode;onActivated:videoPresets.chooseMain("0")}
+ Shortcut{sequence:"1";enabled:pages.currentIndex===1&&!w.serviceMode;onActivated:w.choosePreset("1")}
+ Shortcut{sequence:"2";enabled:pages.currentIndex===1&&!w.serviceMode;onActivated:w.choosePreset("2")}
+ Shortcut{sequence:"3";enabled:pages.currentIndex===1&&!w.serviceMode;onActivated:w.choosePreset("3")}
+ Shortcut{sequence:"4";enabled:pages.currentIndex===1&&!w.serviceMode;onActivated:w.choosePreset("4")}
+ Shortcut{sequence:"5";enabled:pages.currentIndex===1&&!w.serviceMode;onActivated:w.choosePreset("5")}
+ Shortcut{sequence:"6";enabled:pages.currentIndex===1&&!w.serviceMode;onActivated:w.choosePreset("6")}
+ Shortcut{sequence:"7";enabled:pages.currentIndex===1&&!w.serviceMode;onActivated:w.choosePreset("7")}
+ Shortcut{sequence:"8";enabled:pages.currentIndex===1&&!w.serviceMode;onActivated:w.choosePreset("8")}
+ Shortcut{sequence:"9";enabled:pages.currentIndex===1&&!w.serviceMode;onActivated:w.choosePreset("9")}
+ Shortcut{sequence:"0";enabled:pages.currentIndex===1&&!w.serviceMode;onActivated:w.choosePreset("0")}
  Shortcut{sequence:"Tab";enabled:pages.currentIndex===1;onActivated:w.swapWindows()}
  Shortcut{sequence:"Esc";enabled:pages.currentIndex===1;onActivated:{for(var i=0;i<extraWindows.windows.length;i++)if(extraWindows.windows[i].fullscreen)extraWindows.setFullscreen(i,false)}}
  Shortcut{sequence:"F10";enabled:pages.currentIndex===1;onActivated:w.flightBarHidden=!w.flightBarHidden}
@@ -126,6 +129,7 @@ ApplicationWindow {
     height: visible ? implicitHeight : 0
     telemetry: t
     video: vd
+    keysChannel: w.keysChannel
     cameraName: w.setupMode ? "Симуляція" : devicesModel.activeName
     presetName: videoPresets.label
     linkKind: w.setupMode ? "starlink" : (connectionsRuntime.selected[devicesModel.activeId] || "")
@@ -228,7 +232,8 @@ ApplicationWindow {
     objectName: "setupDemoVideo"
     readonly property string url: w.setupMode ? extraWindows.demoUrl("demo-main") : ""
     // A bad simulated link: the picture holds, then goes; lost packets make it stutter.
-    readonly property var effect: setupSim.videoEffect
+    // The simulated link and this stream's simulated preset (a weak one: a softer picture).
+    readonly property var effect: Object.assign({}, setupSim.videoEffect, {soft: (setupSim.videoEffect.softs || {})["0"] || 0})
     readonly property bool hold: setupSim.paused || effect.frozen === true
     onHoldChanged: if (url !== "") { if (hold) setupDemoPlayer.pause(); else { setupDemoPlayer.play(); w.demoSync(setupDemoPlayer) } }
     visible: url !== "" && effect.lost !== true
@@ -256,7 +261,7 @@ ApplicationWindow {
     Timer { id: stutterResume; interval: 160; onTriggered: if (!setupDemo.hold) setupDemoPlayer.play() }
     VideoOutput {
      id: setupDemoOut; anchors.fill: parent; fillMode: VideoOutput.PreserveAspectCrop
-     layer.enabled: extraWindows.mainDisplay.adjusted === true || Number(setupDemo.effect.blocks) > 0 || Number(setupDemo.effect.noise) > 0
+     layer.enabled: extraWindows.mainDisplay.adjusted === true || Number(setupDemo.effect.blocks) > 0 || Number(setupDemo.effect.noise) > 0 || Number(setupDemo.effect.soft) > 0
      layer.effect: PictureEffect { settings: extraWindows.mainDisplay; signal: setupDemo.effect }
     }
     // The licence of the teaching video asks to name its author.

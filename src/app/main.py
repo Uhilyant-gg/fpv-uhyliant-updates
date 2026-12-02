@@ -437,6 +437,7 @@ def main():
             lambda h, u, p: camera_setup.CameraShell(h, u, p, ACCOUNT_DATA / 'camera_known_hosts'),
             lines,
         ),
+        usb_controls=lambda: (camera_features.features.get('usb') or {}).get('controls') or (),
     )
     v.host_resolver = connections.host_for
     secondary.host_resolver = connections.host_for
@@ -652,6 +653,7 @@ def main():
     import simulation
 
     setup_sim.set_flight_clock(lambda: extra_windows.demoClock)
+    setup_sim.set_presets(video_preset_runtime.sim_choice)
     setup_sim.resumed.connect(extra_windows.shiftDemo)
     simulation.wire(
         setup_sim,

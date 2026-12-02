@@ -33,6 +33,11 @@ READ_COMMANDS = {
     "video1": "cli -g .video1.enabled",
     "usbEnabled": "cli -g .usbcam.enabled",
     "usbCodec": "cli -g .usbcam.codec",
+    # What the firmware lets the station set for the USB device (the presets of the thermal camera).
+    "usbBitrate": "cli -g .usbcam.bitrate",
+    "usbSize": "cli -g .usbcam.size",
+    "usbFps": "cli -g .usbcam.fps",
+    "usbGopSize": "cli -g .usbcam.gopSize",
     # Names of the USB video devices plugged into the camera (the sensor is not one of them).
     "usbDevices": "cat /sys/class/video4linux/*/name",
     "audioEnabled": "cli -g .audio.enabled",
@@ -96,6 +101,11 @@ def parse_features(answers: dict) -> dict:
     usb_codec = get("usbCodec")[1].strip().lower() if get("usbCodec")[0] == 0 else ""
     usb_supported = usb_enabled is not None
     usb_name = devices[0] if devices else ""
+    usb_controls = [
+        name
+        for name, key in (("bitrate", "usbBitrate"), ("size", "usbSize"), ("fps", "usbFps"), ("gopSize", "usbGopSize"))
+        if get(key)[0] == 0 and get(key)[1].strip() not in ("", "null")
+    ]
 
     audio_enabled = _flag(get("audioEnabled"))
     rate = _number(get("audioRate"))
@@ -128,6 +138,7 @@ def parse_features(answers: dict) -> dict:
             "thermal": bool(_THERMAL.search(usb_name)),
             "enabled": usb_enabled is True,
             "codec": usb_codec,
+            "controls": usb_controls,
         },
         "audio": {
             "supported": audio_supported,
@@ -147,7 +158,14 @@ def streams_for(features: dict) -> list[dict]:
     if usb.get("supported") and usb.get("enabled") and usb.get("device"):
         name = "Тепловізор" if usb.get("thermal") else "USB-камера"
         streams.append(
-            {"name": name, "kind": "thermal" if usb.get("thermal") else "usb", "path": USB_PATH, "port": RTSP_PORT}
+            {
+                "name": name,
+                "kind": "thermal" if usb.get("thermal") else "usb",
+                "path": USB_PATH,
+                "port": RTSP_PORT,
+                # Its presets go to the same camera when the firmware lets the station set them.
+                "controls": list(usb.get("controls") or []),
+            }
         )
     return streams
 

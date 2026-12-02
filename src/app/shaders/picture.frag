@@ -19,6 +19,7 @@ layout(std140, binding = 0) uniform buf {
     float blocks;     // 0..1: lost packets break bands into smeared squares
     float grain;      // 0..1: a weak signal adds grain, rolling and torn lines ("noise" is reserved)
     float aspect;     // width / height
+    float soft;       // 0..1: a weak preset in the simulation, a softer picture
 };
 layout(binding = 1) uniform sampler2D source;
 
@@ -45,6 +46,8 @@ void main() {
             c = mix(c, b, 0.9);
         }
     }
+    if (soft > 0.0)
+        c = mix(c, (blurAt(uv, texel * 1.5) + blurAt(uv, texel * 3.0)) * 0.5, soft);
     if (grain > 0.0) {
         float g = hash(uv * vec2(911.0, 577.0) + time) - 0.5;
         float roll = smoothstep(0.0, 0.02, abs(fract(uv.y - time * 0.35) - 0.5) - 0.47);

@@ -157,7 +157,7 @@ QMetaObject.invokeMethod(menu, 'refresh')
 items = menu.property('items')
 items = items.toVariant() if hasattr(items, 'toVariant') else items
 assert [i['key'] for i in items if i['active']] == ['6'] and not menu.property('auto'), items
-assert child(bar, 'flightBarPresetAuto').property('text') == '     Авто'
+assert child(bar, 'flightBarPresetAuto').property('text') == '     1 · Авто', 'the key that picks it: 1'
 assert child(bar, 'flightBarHardware').property('text') == '🔧', 'the hardware panel has its own button'
 assert child(bar, 'flightBarHardwareDot') is not None
 for gone in ('flightBarPreflight', 'flightBarOsd', 'flightBarVideo', 'flightBarStarlink', 'flightBarVehicle'):

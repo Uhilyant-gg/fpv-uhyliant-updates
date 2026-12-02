@@ -270,3 +270,37 @@ def test_auto_keeps_to_the_limits_of_each_stream(tmp_path):
     assert rt.stepBitrateFor(1, 1) and sent[-1][1][0].startswith("cli -s .video1.bitrate")
     assert [p["key"] for p in rt.presetsFor(1) if p["active"]] == ["4"]
     assert vp.picture_within(2048, 30, "detail")[0] == "1280x720" and vp.picture_within(2048, 30, "smooth")[1] == 60
+
+
+def test_the_thermal_camera_on_usb_takes_presets_on_the_same_camera():
+    from video_presets import DEFAULTS, USB_CHANNEL, channel_of, commands
+
+    preset = DEFAULTS["6"]
+    lines = commands(preset, USB_CHANNEL, ("bitrate", "fps"))
+    assert lines == [
+        f"cli -s .usbcam.fps {preset['fps']}",
+        f"cli -s .usbcam.bitrate {preset['bitrateKbps']}",
+        "killall -1 majestic",
+    ], "only what the firmware answers"
+    assert commands(preset, 0)[1].startswith("cli -s .video0.size")
+    assert channel_of(2) == 2 and channel_of(5) == 0
+
+
+def test_the_presets_only_look_real_in_the_simulation(tmp_path):
+    from video_presets import VideoPresetStore, VideoPresetsRuntime
+
+    class Dev:
+        activeId = ""
+
+    rt = VideoPresetsRuntime(
+        VideoPresetStore(tmp_path / "p.json"), Dev(), None, lambda h, l: {"state": "applied"}, run_async=False
+    )
+    rt.simulate(lambda: {"autoKey": "4"})
+    assert (
+        rt.autoFor(0) and rt.shortLabelFor(0) == "Авто" and rt.sim_choice(0)["key"] == "4"
+    ), "«Авто» follows the simulated link"
+    assert rt.chooseFor(2, "7") and rt.shortLabelFor(2) == "Добрий канал" and not rt.autoFor(2)
+    assert [r["key"] for r in rt.presetsFor(2) if r["active"]] == ["7"], "one ✓"
+    assert rt.sim_choice(0)["auto"], "each stream on its own"
+    rt.simulate(None)
+    assert rt._sim_keys == {}, "leaving the simulation forgets them"
