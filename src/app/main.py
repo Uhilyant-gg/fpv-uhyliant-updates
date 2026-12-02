@@ -170,7 +170,9 @@ def main():
         try:
             import ctypes
 
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('Uhilyant.FPVUhyliant.Station')
+            from windows_icon import APP_ID
+
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)
         except (AttributeError, OSError):
             pass
     app = QGuiApplication(sys.argv)
@@ -689,6 +691,24 @@ def main():
     account.restartRequested.connect(restart_for_account)
     group.restartRequested.connect(restart_for_account)
     root = e.rootObjects()[0]
+    # The taskbar icon, handed to Windows for every station window (Qt's own did not reach the taskbar).
+    from windows_icon import WindowIcons
+
+    window_icons = WindowIcons(here / 'fpv-uhyliant.ico')
+
+    def give_icon(window):
+        if window is None:
+            return
+        try:
+            result = window_icons.apply(window.winId())
+        except RuntimeError:
+            return
+        if result != 'already':
+            qt_message(0, None, f'taskbar icon for "{window.title()}": {result}')
+
+    if sys.platform == 'win32':
+        give_icon(root)
+        app.focusWindowChanged.connect(give_icon)
 
     def start_discovery():
         if x.first_run_acceptance_smoke:

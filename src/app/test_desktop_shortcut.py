@@ -50,3 +50,48 @@ def test_the_shortcut_takes_a_fresh_named_copy_of_the_icon(tmp_path):
     assert ensure(root, tmp_path / 'm.json', 'win32', run)
     assert run.calls[0]['FPV_ICON'] == str(root / ICON_NAME), 'a new name: Windows cannot show the cached old icon'
     assert (root / ICON_NAME).read_bytes() == b'ICON'
+
+
+def test_the_shortcuts_carry_the_station_name_for_windows(tmp_path):
+    import base64
+
+    from desktop_shortcut import APP_ID, SCRIPT
+    from windows_icon import APP_ID as WINDOW_APP_ID
+
+    root, run = install(tmp_path / 'root'), Run()
+    args = []
+    run_args = run
+
+    def capture(a, **kw):
+        args.append(a)
+        return run_args(a, **kw)
+
+    assert ensure(root, tmp_path / 'm.json', 'win32', capture)
+    env = run.calls[0]
+    assert APP_ID == WINDOW_APP_ID == env['FPV_APP_ID'], 'the window and the shortcuts share one name: one taskbar icon'
+    assert 'FpvAumid' in env['FPV_AUMID_CS'] and env['FPV_PROGRAM'].endswith('FPV-Uhyliant.exe')
+    command = args[0]
+    assert command[-2] == '-EncodedCommand'
+    assert base64.b64decode(command[-1]).decode('utf-16-le') == SCRIPT
+    for place in ("'Programs'", 'User Pinned', '[FpvAumid]::Set', 'ie4uinit'):
+        assert place in SCRIPT, place
+
+
+def test_older_icon_copies_are_removed_and_the_result_is_kept(tmp_path):
+    import json
+
+    from desktop_shortcut import ICON_NAME
+
+    root = install(tmp_path / 'root')
+    internal = root / 'app' / 'current' / '_internal'
+    internal.mkdir()
+    (internal / 'fpv-uhyliant.ico').write_bytes(b'ICON')
+    (root / 'FPV-Uhyliant-icon-3.ico').write_bytes(b'OLD')
+
+    def run(args, **kw):
+        return type('R', (), {'returncode': 0, 'stdout': 'noise\n{"aumid":true,"shortcuts":["ok: x"]}\n'})()
+
+    marker = tmp_path / 'm.json'
+    assert ensure(root, marker, 'win32', run)
+    assert not (root / 'FPV-Uhyliant-icon-3.ico').exists() and (root / ICON_NAME).exists()
+    assert json.loads(marker.read_text(encoding='utf-8'))['result'] == {'aumid': True, 'shortcuts': ['ok: x']}
