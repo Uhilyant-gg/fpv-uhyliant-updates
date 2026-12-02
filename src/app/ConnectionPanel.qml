@@ -129,6 +129,36 @@ Item {
     dot: !root.dishKnown || !starlinkDish.available ? theme.textDim : ((starlinkDish.status.alerts || []).length || starlinkDish.status.currentlyObstructed ? theme.warn : theme.ok)
     Button { objectName: "connectionOpenStarlink"; text: "Starlink ▸"; onClicked: root.openStarlink() }
    }
+   // A quick check of the internet from this PC: well-known DNS servers (owner, 2026-12-02).
+   HealthRow {
+    id: dnsRow
+    objectName: "connectionDnsPing"
+    readonly property bool known: typeof dnsPing !== "undefined" && dnsPing !== null
+    readonly property var results: known ? dnsPing.results : []
+    title: "Швидка перевірка інтернету · сервери DNS" + (known && dnsPing.checkedAt ? " · " + dnsPing.checkedAt : "")
+    value: !known ? "недоступно" : (dnsPing.running ? "перевіряю…" : (dnsPing.summary || "натисніть «Перевірити», щоб виміряти"))
+    dot: !known || dnsPing.running || results.length === 0 ? theme.textDim : (dnsPing.summary.indexOf("Інтернет працює") === 0 ? theme.ok : (dnsPing.summary.indexOf("Інтернету немає") === 0 ? theme.bad : theme.warn))
+    ColumnLayout {
+     width: parent.width
+     spacing: 4
+     Repeater {
+      model: dnsRow.results
+      Text {
+       required property var modelData
+       text: modelData.name + " " + modelData.host + " — " + (modelData.ms === null || modelData.ms === undefined ? "не відповідає" : modelData.ms + " мс" + (modelData.answered < modelData.tries ? " (відповів " + modelData.answered + " з " + modelData.tries + ")" : ""))
+       color: modelData.ms === null || modelData.ms === undefined ? theme.bad : theme.text
+       font.pixelSize: 13; font.family: theme.mono
+      }
+     }
+     Button {
+      objectName: "connectionDnsPingRun"
+      text: typeof dnsPing !== "undefined" && dnsPing && dnsPing.running ? "Перевіряю…" : "Перевірити"
+      enabled: typeof dnsPing !== "undefined" && dnsPing !== null && !dnsPing.running
+      onClicked: dnsPing.run()
+      HoverHint { text: "Станція тричі звертається до Cloudflare 1.1.1.1, Google 8.8.8.8 і Quad9 9.9.9.9 і показує найкращий час відповіді. Займає кілька секунд." }
+     }
+    }
+   }
    Text { Layout.topMargin: 6; text: "Остання хвилина, найновіше справа."; color: theme.textDim; font.pixelSize: 12 }
    Chart {
     objectName: "chartPing"

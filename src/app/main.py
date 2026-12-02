@@ -569,6 +569,9 @@ def main():
                     sample[key] = details[key]
         return sample
 
+    from dns_ping import DnsPingRuntime
+
+    dns_ping = DnsPingRuntime()
     link_test = LinkTestRuntime(link_test_sample, probe=lambda: connections.probeSelected(d.activeId))
     app._runtime_refs = app._runtime_refs + (
         starlink_dish,
@@ -630,6 +633,7 @@ def main():
         ('cameraAudio', camera_audio),
         ('blackBox', black_box),
         ('linkTest', link_test),
+        ('dnsPing', dns_ping),
         ('mapMarks', map_marks),
         ('windRuntime', wind_runtime),
         ('landingZoneRuntime', landing_zone_runtime),
