@@ -17,6 +17,7 @@ from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 import connection_profiles as cp
 import push_video as pv
 import zerotier_local as zt
+from simulation import NOT_SIMULATED, Simulated
 
 PUSH_FRESH_S = 3.0
 # Read the camera on every periodic check (5 s); it never happens in flight, and the
@@ -46,7 +47,7 @@ def tcp_probe(host: str, port: int, timeout: float = PROBE_TIMEOUT_S) -> int | N
     return max(1, round((time.monotonic() - started) * 1000))
 
 
-class ConnectionsRuntime(QObject):
+class ConnectionsRuntime(Simulated, QObject):
     changed = Signal()
     _probed = Signal(str, str, str, object)  # device id, type, host, latency ms or None
     _ztSnapshot = Signal(object)
@@ -118,18 +119,26 @@ class ConnectionsRuntime(QObject):
     # --- properties used by QML ------------------------------------------------
     @Property("QVariantMap", notify=changed)
     def statuses(self):
+        if (v := self.simulated('statuses')) is not NOT_SIMULATED:
+            return v
         return self._statuses
 
     @Property("QVariantMap", notify=changed)
     def selected(self):
+        if (v := self.simulated('selected')) is not NOT_SIMULATED:
+            return v
         return dict(self._selected)
 
     @Property(str, notify=changed)
     def zerotierState(self):
+        if (v := self.simulated('zerotierState')) is not NOT_SIMULATED:
+            return v
         return self._zt.get("service", "missing") if self._zerotier is not None else "missing"
 
     @Property(str, notify=changed)
     def zerotierText(self):
+        if (v := self.simulated('zerotierText')) is not NOT_SIMULATED:
+            return v
         return zt.SERVICE_TEXT.get(self.zerotierState, "")
 
     @Property(str, notify=changed)
@@ -138,6 +147,8 @@ class ConnectionsRuntime(QObject):
 
     @Property("QVariantMap", notify=changed)
     def cameraFacts(self):
+        if (v := self.simulated('cameraFacts')) is not NOT_SIMULATED:
+            return v
         import camera_inspect as ci
 
         result = {}

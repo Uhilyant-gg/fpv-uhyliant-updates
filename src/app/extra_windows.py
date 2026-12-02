@@ -145,6 +145,13 @@ class ExtraWindowsRuntime(QObject):
         self._demo_started = int(time.time() * 1000) if on else 0
         self.changed.emit()
 
+    @Slot(float)
+    def shiftDemo(self, ms):
+        """The simulation stood still for `ms`: the teaching flight goes on from where it stopped."""
+        if self._demo_started:
+            self._demo_started += int(ms)
+            self.changed.emit()
+
     @Property(float, notify=changed)
     def demoClock(self):
         """When the teaching flight started (ms since 1970): every teaching player plays the same

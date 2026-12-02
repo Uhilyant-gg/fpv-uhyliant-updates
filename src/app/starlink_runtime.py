@@ -15,13 +15,14 @@ from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
 import starlink_dish as sd
 from starlink_safety import StarlinkUpdateGate
+from simulation import NOT_SIMULATED, Simulated
 
 POLL_MS = 3000
 LOCATION_EVERY_S = 30  # while the dish gives its position
 LOCATION_RETRY_S = 600  # while it does not (Starlink stopped giving it in May 2026)
 
 
-class StarlinkRuntime(QObject):
+class StarlinkRuntime(Simulated, QObject):
     changed = Signal()
     _status = Signal(object)
     _cause = Signal(str)
@@ -58,28 +59,40 @@ class StarlinkRuntime(QObject):
     # --- properties ------------------------------------------------------------
     @Property(bool, notify=changed)
     def available(self):
+        if (v := self.simulated('available')) is not NOT_SIMULATED:
+            return v
         return self._available
 
     @Property("QVariantMap", notify=changed)
     def status(self):
+        if (v := self.simulated('status')) is not NOT_SIMULATED:
+            return v
         return dict(self._data)
 
     @Property(str, notify=changed)
     def reason(self):
         """Why there is no dish data, in plain words."""
+        if (v := self.simulated('reason')) is not NOT_SIMULATED:
+            return v
         return self._reason
 
     @Property("QVariantMap", notify=changed)
     def position(self):
         """The dish's (the drone's) position when Starlink gives it: {lat, lon, alt}; else empty."""
+        if (v := self.simulated('position')) is not NOT_SIMULATED:
+            return v
         return dict(self._position)
 
     @Property("QVariantMap", notify=changed)
     def safety(self):
+        if (v := self.simulated('safety')) is not NOT_SIMULATED:
+            return v
         return dict(self._safety)
 
     @Property(str, notify=changed)
     def lastOutageCause(self):
+        if (v := self.simulated('lastOutageCause')) is not NOT_SIMULATED:
+            return v
         return self._last_cause
 
     def warning(self) -> str:

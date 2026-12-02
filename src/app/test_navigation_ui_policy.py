@@ -22,14 +22,14 @@ class NavigationUiPolicyTests(unittest.TestCase):
         for label in (
             '"Що нового"',
             '"Польотні логи"',
-            '"Налаштування польотного екрану"',
+            '"Симуляція польотних показників"',
             '"Налаштування станції"',
         ):
             self.assertIn(label, self.home)
         for removed in ('label: "Політ"', 'label: "Пристрої"', 'label: "Сервіс"', 'action: "service"'):
             self.assertNotIn(removed, self.home)
-        self.assertNotIn('Симуляція', self.home, 'simulation was removed by the owner')
-        self.assertNotIn('simulation', self.main)
+        # Owner (2026-12-02): the flight-screen setup is «Симуляція польотних показників» now.
+        self.assertEqual(self.home.count('Симуляція'), 1, 'one entry, the flight-screen simulation')
         self.assertIn('НАЗЕМНА СТАНЦІЯ', self.home)
         self.assertIn('Так, перезапустити', self.home)
         header = self.home.split('НАЗЕМНА СТАНЦІЯ', 1)[1].split('МОЇ КАМЕРИ', 1)[0]
@@ -201,7 +201,10 @@ class NavigationUiPolicyTests(unittest.TestCase):
     def test_flight_screen_settings_open_the_setup_mode(self):
         self.assertIn('onOpenFlightScreenSettings:setupSim.start()', self.main)
         self.assertIn('currentIndex:!connected&&!setupMode?0', self.main)
-        self.assertIn('РЕЖИМ НАЛАШТУВАННЯ — дані не справжні', self.main)
+        self.assertIn('СИМУЛЯЦІЯ — дані не справжні', self.main)
+        for name in ('setupPause', 'setupTour', 'setupClear', 'setupDone'):
+            self.assertIn(f'objectName: "{name}"', self.main)
+        self.assertIn('setupSim.toggleScenario(modelData.key)', self.main, 'scenarios combine')
         self.assertIn('objectName: "setupHide"', self.main, 'the banner slides down out of the way')
         self.assertIn('objectName: "setupTab"', self.main, 'a small tab brings it back')
         self.assertIn('property var t:setupMode?setupSim.telemetry:telemetryRuntime.telemetry', self.main)

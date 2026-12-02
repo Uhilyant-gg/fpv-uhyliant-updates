@@ -15,7 +15,7 @@ ApplicationWindow {
  property var t:setupMode?setupSim.telemetry:telemetryRuntime.telemetry;property var vd:setupMode?setupSim.video:videoRuntime.diagnostics;property var sd:secondaryVideoRuntime.diagnostics;property var ext:linkDiagnostics.externalNavigation;property var net:linkDiagnostics.network;property int videoRecoveryCount:0;property int secondaryRecoveryCount:0
  function demoSync(p) {
   // The teaching streams are three cameras of one flight: each player keeps to the shared clock.
-  if (!extraWindows.demo || extraWindows.demoClock <= 0 || p.duration <= 0) return
+  if (setupSim.paused || !extraWindows.demo || extraWindows.demoClock <= 0 || p.duration <= 0) return
   var want = (Date.now() - extraWindows.demoClock) % p.duration
   var off = Math.abs(p.position - want)
   if (off > 400 && off < p.duration - 400) p.position = want
@@ -107,7 +107,7 @@ ApplicationWindow {
  Shortcut{sequence:"Tab";enabled:pages.currentIndex===1;onActivated:w.swapWindows()}
  Shortcut{sequence:"Esc";enabled:pages.currentIndex===1;onActivated:{for(var i=0;i<extraWindows.windows.length;i++)if(extraWindows.windows[i].fullscreen)extraWindows.setFullscreen(i,false)}}
  Shortcut{sequence:"F10";enabled:pages.currentIndex===1;onActivated:w.flightBarHidden=!w.flightBarHidden}
- Shortcut{sequence:"F9";enabled:connected&&!serviceMode;onActivated:dvrRuntime.toggle()}
+ Shortcut{sequence:"F9";enabled:(connected&&!serviceMode)||setupMode;onActivated:setupMode?setupSim.toggleRecording():dvrRuntime.toggle()}
  // Service tools (diagnostics, camera firmware, hardware check) are not in the menu: Ctrl+Shift+D.
  Shortcut{sequence:"Ctrl+Shift+D";onActivated:w.openService("")}
  Shortcut{sequence:"F2";enabled:connected&&!serviceMode;onActivated:startSelected()} Shortcut{sequence:"F11";onActivated:w.visibility=w.visibility===Window.FullScreen?Window.Maximized:Window.FullScreen}
@@ -123,7 +123,7 @@ ApplicationWindow {
     height: visible ? implicitHeight : 0
     telemetry: t
     video: vd
-    cameraName: w.setupMode ? "Налаштування екрана" : devicesModel.activeName
+    cameraName: w.setupMode ? "Симуляція" : devicesModel.activeName
     presetName: videoPresets.label
     linkKind: w.setupMode ? "starlink" : (connectionsRuntime.selected[devicesModel.activeId] || "")
     linkKindLabel: { var k = linkKind; var types = connectionsRuntime.types; for (var i = 0; i < types.length; i++) if (types[i].key === k) return types[i].label; return "" }
@@ -206,7 +206,7 @@ ApplicationWindow {
    // Setting up the flight screen: a picture that moves stands in for the camera's video.
    Image {
     objectName: "setupVideo"
-    visible: w.setupMode && !setupSim.linkLost
+    visible: w.setupMode && !setupSim.videoEffect.lost
     source: "setup-view.jpg"
     fillMode: Image.PreserveAspectCrop
     // Swapped with a window (the map on the big screen): the picture takes that window's place, like the video.
@@ -217,14 +217,18 @@ ApplicationWindow {
     property real phase: 0
     x: box ? box.x : -parent.width * 0.06 + Math.sin(phase) * parent.width * 0.05
     y: box ? box.y : -parent.height * 0.06 + Math.cos(phase * 0.7) * parent.height * 0.04
-    NumberAnimation on phase { running: w.setupMode; from: 0; to: Math.PI * 2; duration: 24000; loops: Animation.Infinite }
+    NumberAnimation on phase { running: w.setupMode && !setupSim.paused; from: 0; to: Math.PI * 2; duration: 24000; loops: Animation.Infinite }
    }
    // The main teaching stream: a real FPV flight that loops, over the picture (which stays if the file is missing).
    Item {
     id: setupDemo
     objectName: "setupDemoVideo"
     readonly property string url: w.setupMode ? extraWindows.demoUrl("demo-main") : ""
-    visible: url !== "" && !setupSim.linkLost
+    // A bad simulated link: the picture holds, then goes; lost packets make it stutter.
+    readonly property var effect: setupSim.videoEffect
+    readonly property bool hold: setupSim.paused || effect.frozen === true
+    onHoldChanged: if (url !== "") { if (hold) setupDemoPlayer.pause(); else { setupDemoPlayer.play(); w.demoSync(setupDemoPlayer) } }
+    visible: url !== "" && effect.lost !== true
     readonly property var box: videoOut.box
     x: box ? box.x : 0; y: box ? box.y : 0
     width: box ? box.width : parent.width; height: box ? box.height : parent.height
@@ -240,11 +244,22 @@ ApplicationWindow {
      onMediaStatusChanged: if (mediaStatus === MediaPlayer.BufferedMedia) w.demoSync(setupDemoPlayer)
     }
     Timer { interval: 3000; repeat: true; running: setupDemoPlayer.playing; onTriggered: w.demoSync(setupDemoPlayer) }
-    VideoOutput { id: setupDemoOut; anchors.fill: parent; fillMode: VideoOutput.PreserveAspectCrop }
+    Timer { // lost packets: the picture sticks for a moment now and then
+     interval: 350 + Math.random() * 700; repeat: true
+     running: setupDemo.effect.stutter === true && !setupDemo.hold
+     onTriggered: { interval = 350 + Math.random() * 700; setupDemoPlayer.pause(); stutterResume.restart() }
+     onRunningChanged: if (!running && !setupDemo.hold && setupDemo.url !== "") setupDemoPlayer.play()
+    }
+    Timer { id: stutterResume; interval: 160; onTriggered: if (!setupDemo.hold) setupDemoPlayer.play() }
+    VideoOutput {
+     id: setupDemoOut; anchors.fill: parent; fillMode: VideoOutput.PreserveAspectCrop
+     layer.enabled: extraWindows.mainDisplay.adjusted === true || Number(setupDemo.effect.blocks) > 0 || Number(setupDemo.effect.noise) > 0
+     layer.effect: PictureEffect { settings: extraWindows.mainDisplay; signal: setupDemo.effect }
+    }
     // The licence of the teaching video asks to name its author.
     Text {
      anchors.left: parent.left; anchors.bottom: parent.bottom; anchors.margins: 6
-     text: "Навчальне відео: Daniel Peckham, CC BY 3.0"
+     text: "Навчальне відео: Chauncy Earl, CC BY 3.0"
      color: "#ccf4f7fb"; font.pixelSize: 10; style: Text.Outline; styleColor: "#99000000"
     }
    }
@@ -263,46 +278,67 @@ ApplicationWindow {
     width: Math.min(parent.width - 24, setupColumn.implicitWidth + 28)
     height: setupColumn.implicitHeight + 18
     radius: 10
-    color: "#ee3a2a05"
+    color: "#c43a2a05"  // half see-through, like everything over the video
     border.color: theme.overlayWarn; border.width: 2
     ColumnLayout {
      id: setupColumn
      anchors.centerIn: parent
      spacing: 6
-     RowLayout {
-      spacing: 10
-      Layout.alignment: Qt.AlignHCenter
-      Text { text: "РЕЖИМ НАЛАШТУВАННЯ — дані не справжні"; color: "white"; font.pixelSize: 16; font.bold: true }
-      Button { objectName: "setupDone"; text: "Готово"; onClicked: setupSim.stop() }
-      Button {
-       objectName: "setupHide"
-       text: "▾"
-       font.pixelSize: 16
-       Accessible.name: "Сховати вниз"
-       ToolTip.visible: hovered; ToolTip.text: "Сховати вниз, щоб не заважав"
-       onClicked: setupBanner.hidden = true
-       background: Rectangle { radius: 7; color: parent.hovered ? "#44ffffff" : "#22ffffff" }
-       contentItem: Text { text: parent.text; font: parent.font; color: "white"; leftPadding: 10; rightPadding: 10; verticalAlignment: Text.AlignVCenter }
-      }
+     component SimButton: Button {
+      property bool on: false
+      font.pixelSize: 12; font.bold: on
+      background: Rectangle { radius: 7; color: parent.on ? "#55ffffff" : (parent.hovered ? "#33ffffff" : "#1fffffff"); border.color: parent.on ? "white" : "transparent" }
+      contentItem: Text { text: parent.text; font: parent.font; color: "white"; leftPadding: 8; rightPadding: 8; verticalAlignment: Text.AlignVCenter; horizontalAlignment: Text.AlignHCenter }
      }
      RowLayout {
-      spacing: 4
+      spacing: 8
+      Layout.alignment: Qt.AlignHCenter
+      Text { text: "СИМУЛЯЦІЯ — дані не справжні"; color: "white"; font.pixelSize: 15; font.bold: true }
+      SimButton { objectName: "setupPause"; text: setupSim.paused ? "▶ Далі" : "❚❚ Пауза"; on: setupSim.paused; onClicked: setupSim.togglePause(); ToolTip.visible: hovered; ToolTip.text: setupSim.paused ? "Продовжити політ" : "Зупинити політ (пауза)" }
+      SimButton { objectName: "setupTour"; text: "Показати все по черзі"; on: setupSim.touring; onClicked: setupSim.toggleTour(); ToolTip.visible: hovered; ToolTip.text: "Сценарії змінюються самі кожні 15 с" }
+      SimButton { objectName: "setupClear"; text: "Усе добре"; on: setupSim.activeScenarios.length === 0; onClicked: setupSim.clearScenarios() }
+      SimButton { objectName: "setupDone"; text: "Вийти"; onClicked: setupSim.stop() }
+      SimButton { objectName: "setupHide"; text: "▾"; font.pixelSize: 15; Accessible.name: "Сховати вниз"; ToolTip.visible: hovered; ToolTip.text: "Сховати вниз, щоб не заважала"; onClicked: setupBanner.hidden = true }
+     }
+     // The scenarios in groups; each is switched on and off by itself, so they combine.
+     GridLayout {
+      columns: 2
+      columnSpacing: 8; rowSpacing: 4
       Layout.alignment: Qt.AlignHCenter
       Repeater {
-       model: setupSim.scenarios
-       delegate: Button {
+       model: setupSim.groups
+       delegate: Item {
+        id: groupItem
         required property var modelData
-        objectName: "setupScenario-" + modelData.key
-        readonly property bool on: setupSim.scenario === modelData.key
-        text: modelData.label
-        font.pixelSize: 12; font.bold: on
-        onClicked: setupSim.setScenario(modelData.key)
-        background: Rectangle { radius: 7; color: parent.on ? "#55ffffff" : "#22ffffff"; border.color: parent.on ? "white" : "transparent" }
-        contentItem: Text { text: parent.text; font: parent.font; color: "white"; leftPadding: 8; rightPadding: 8; verticalAlignment: Text.AlignVCenter }
+        required property int index
+        Layout.row: index; Layout.column: 0
+        implicitWidth: groupLabel.implicitWidth; implicitHeight: 26
+        Text { id: groupLabel; anchors.verticalCenter: parent.verticalCenter; text: groupItem.modelData.label; color: "#ffd88a"; font.pixelSize: 12; font.bold: true }
+       }
+      }
+      Repeater {
+       model: setupSim.groups
+       delegate: Flow {
+        id: groupFlow
+        required property var modelData
+        required property int index
+        Layout.row: index; Layout.column: 1
+        Layout.preferredWidth: Math.min(640, setupBanner.parent.width - 140)
+        spacing: 4
+        Repeater {
+         model: setupSim.scenarios.filter(function(x) { return x.group === groupFlow.modelData.key })
+         delegate: SimButton {
+          required property var modelData
+          objectName: "setupScenario-" + modelData.key
+          on: setupSim.activeScenarios.indexOf(modelData.key) >= 0
+          text: modelData.label
+          onClicked: setupSim.toggleScenario(modelData.key)
+         }
+        }
        }
       }
      }
-     Text { visible: setupSim.alertText !== ""; text: setupSim.alertText; color: "#ffd88a"; font.pixelSize: 13; Layout.alignment: Qt.AlignHCenter }
+     Text { visible: setupSim.alertText !== ""; text: setupSim.alertText; color: "#ffd88a"; font.pixelSize: 13; wrapMode: Text.Wrap; horizontalAlignment: Text.AlignHCenter; Layout.maximumWidth: 760; Layout.alignment: Qt.AlignHCenter }
     }
    }
    // The hidden banner's tab: still clearly the setup mode; a press brings the banner back.
@@ -315,7 +351,7 @@ ApplicationWindow {
     radius: 8
     color: "#ee3a2a05"
     border.color: theme.overlayWarn; border.width: 2
-    Text { id: tabText; anchors.centerIn: parent; text: "Режим налаштування ▴"; color: "white"; font.pixelSize: 13; font.bold: true }
+    Text { id: tabText; anchors.centerIn: parent; text: "Симуляція ▴"; color: "white"; font.pixelSize: 13; font.bold: true }
     MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: setupBanner.hidden = false }
    }
    // What a recording of the flight screen shows: the video, and if chosen the station's OSD and the
@@ -647,7 +683,7 @@ ApplicationWindow {
     }
     Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; Layout.topMargin: 4; color: theme.line }
     // Leaving the flight lives only here (no «Головна» on the bar): it asks again if the drone is armed.
-    MenuRow { objectName: "flightMenuDisconnect"; danger: true; glyph: "⏏"; text: w.setupMode ? "Вийти з налаштування екрана" : "Відключити пристрій"; onClicked: { flightMenu.close(); flightBar.leaveFlight() } }
+    MenuRow { objectName: "flightMenuDisconnect"; danger: true; glyph: "⏏"; text: w.setupMode ? "Вийти з симуляції" : "Відключити пристрій"; onClicked: { flightMenu.close(); flightBar.leaveFlight() } }
     MenuRow { objectName: "flightMenuQuit"; danger: true; glyph: "⏻"; text: "Вийти з програми"; onClicked: { flightMenu.close(); w.askQuit() } }
     Item { Layout.preferredHeight: 8 }
    }

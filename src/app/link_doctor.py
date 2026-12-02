@@ -16,6 +16,7 @@ import threading
 import time
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
+from simulation import NOT_SIMULATED, Simulated
 
 LOSS_WARN_PCT = 3.0
 JITTER_WARN_MS = 30.0
@@ -71,7 +72,7 @@ def diagnose(kind, lost, stream=None, internet=None, camera_reachable=None) -> d
     return {"code": "ok", "level": "ok", "text": ""}
 
 
-class LinkDoctor(QObject):
+class LinkDoctor(Simulated, QObject):
     changed = Signal()
     retryNeeded = Signal()
     _internetChecked = Signal(bool)
@@ -114,18 +115,26 @@ class LinkDoctor(QObject):
 
     @Property(str, notify=changed)
     def code(self):
+        if (v := self.simulated('code')) is not NOT_SIMULATED:
+            return v
         return self._verdict["code"]
 
     @Property(str, notify=changed)
     def level(self):
+        if (v := self.simulated('level')) is not NOT_SIMULATED:
+            return v
         return self._verdict["level"]
 
     @Property(str, notify=changed)
     def text(self):
+        if (v := self.simulated('text')) is not NOT_SIMULATED:
+            return v
         return self._verdict["text"]
 
     @Property("QVariantMap", notify=changed)
     def details(self):
+        if (v := self.simulated('details')) is not NOT_SIMULATED:
+            return v
         stream = self._stream or {}
         return {
             "internet": self._internet,

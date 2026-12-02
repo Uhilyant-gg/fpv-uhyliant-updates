@@ -22,23 +22,21 @@
 
 ## Open items (keep current)
 
-- Now (2026-12-02): 2.0.32 RELEASED to the test channel (run 46788040470 green; public manifest
-  uhilyant-gg.github.io/fpv-uhyliant-releases/test/release.json = 2.0.32; installer in the public repo releases).
-  The owner installs 2.0.32 by hand once and tests it; collect remarks into a fix list, release only on «запуск».
-  Fixes for 2.0.33 (done on the branch, not released): taskbar icon (windows get the .ico via WM_SETICON;
-  desktop / Start menu / pinned shortcuts get AppUserModelID + fresh icon, shortcut VERSION 4); every video
-  stream, thermal included, shows the camera icon (sidebar and extra windows); window buttons hide the
-  moment the mouse leaves, a map over another window shows its buttons/strip/corner only under the mouse;
-  fit/fill = one button by the window's number (under the mouse); the stream's ⚙ is now «Картинка»:
-  brightness, contrast, saturation, shadows (gamma), sharpness, anti-fog (GPU shader
-  src/app/shaders/picture.frag.qsb, PictureEffect.qml; in recording/broadcast «з OSD»/«усе як на
-  екрані», not in «чисте відео»); 180°/mirror and the quality block removed; no stabilisation (owner:
-  adds latency); the picture dialog is short and half see-through. Sound: tile only when the camera has
-  sound, always in the flight-screen setup (there it only looks real: setupSim.audio); minimal half
-  see-through panel (🔊 loudness, 🎤 mic + sensitivity, Мова/Чіткіше/Найкраще). ⧉ on every window
-  (video and map), also with one display: a separate Windows window, ✕ or ⧈ returns it. Every popup and
-  menu over the flight screen uses theme.glass (surface at 72 %). «◉ LIVE» always beside REC: without an
-  address it is grey, its hint says how, a click opens «Налаштування станції» → «Трансляція». 2.0.32 contents:
+- Now (2026-12-02): 2.0.33 goes to the test channel (owner: «роби автономно, далі випускай наступну збірку»).
+  2.0.33: «Симуляція польотних показників» (was «Налаштування польотного екрану»): teaching video = real FPV
+  flight (Idaho, Chauncy Earl, CC BY 3.0) as a seamless loop, data read from the picture
+  (tools/build_demo_video.py → demo/demo-track.json, demo_track.py; each lap = a side of an octagon round
+  the pilot, fields west of Kyiv). simulation.py: every data source (telemetry router, link monitor/doctor,
+  Starlink, connections, camera features, FC link, controller, group ping, presets, DVR, broadcast) returns
+  setupSim.values(name) while simulating; REC/LIVE only for show; flight log only with a real camera.
+  Scenarios in 4 groups, combinable, pause, «Показати все по черзі»; videos misbehave per scenario (shader
+  blocks/grain in picture.frag — "noise" is a reserved word there, stutter, freeze, black). Also in 2.0.33:
+  taskbar icon (WM_SETICON + shortcut AppUserModelID, shortcut VERSION 4); camera icon for every video;
+  window buttons hide on mouse leave (map over a window too); fit/fill button by the number; stream ⚙ =
+  «Картинка» (brightness, contrast, saturation, shadows, sharpness, anti-fog; no 180°/mirror/quality; no
+  stabilisation); ⧉ separate Windows window for every window incl. map; minimal half see-through sound
+  panel; theme.glass for popups over the video; LIVE always beside REC. Next: the owner tests 2.0.33.
+  2.0.32 (released, run 46788040470) contents:
   OSD tiles drag again in the app (made once, by count — the list is rebuilt on every telemetry sample);
   the map window moves by its strip and resizes (preventStealing: the map's own drag took the mouse);
   new windows stack top-right one under another; 4th ready layout «Усе стовпчиком праворуч»; one ✓ in
@@ -62,9 +60,6 @@
   захищено» (legal protection only; a public repo cannot be protected technically). Later, if the
   product goes paid: make this repo private, a per-station licence key tied to the PC (cloud account),
   harden the built app. Branch protection on main is still owner-only (Settings → Rules → «ЗАХИСТ»).
-- Paused (owner, 2026-12-02): a new looping «по колу» teaching video for the flight-screen setup with data
-  simulated to match it. A video generated over aerial photos was tried and rejected («не підходить»); do not
-  restart it until the owner brings it up again.
 - Proposed, not agreed: group server status card with self-check, group action log, group server
   backup to a file.
 - Cloud accounts (decided, not started): Cloudflare Worker for accounts, sign-in on another PC pulls the

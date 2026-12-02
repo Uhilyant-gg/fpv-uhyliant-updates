@@ -643,6 +643,29 @@ def main():
     ]:
         ctx.setContextProperty(name, obj)
     ctx.setContextProperty('appWindowTitle', WINDOW_TITLE)
+    # «Симуляція польотних показників»: while it is on, every data source of the flight screen shows the
+    # simulated values that follow the teaching video, moment by moment.
+    import simulation
+
+    setup_sim.set_flight_clock(lambda: extra_windows.demoClock)
+    setup_sim.resumed.connect(extra_windows.shiftDemo)
+    simulation.wire(
+        setup_sim,
+        {
+            'telemetry': telemetry,
+            'linkMonitor': link_monitor,
+            'linkDoctor': link_doctor,
+            'starlinkDish': starlink_dish,
+            'connections': connections,
+            'cameraFeatures': camera_features,
+            'fcLink': fc_link,
+            'controller': controller,
+            'groupServer': group,
+            'videoPresets': video_preset_runtime,
+            'dvr': dvr_runtime,
+            'broadcast': broadcast,
+        },
+    )
     ctx.setContextProperty('mapTilesDir', str(DATA / 'map-cache'))
     harness.mark('qml-load-begin')
     e.load(QUrl.fromLocalFile(str(here / 'Main.qml')))

@@ -134,7 +134,6 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
         self.assertNotIn("editingAllowed", panel)
         self.assertIn("root.arrangeOnScreen()", panel)
         self.assertIn("w.startOsdMove()", main)
-        self.assertNotIn("simulation", main)
 
     def test_shared_hover_hint_contract_is_five_seconds(self):
         hint = self.qml["HoverHint.qml"]
@@ -216,7 +215,9 @@ def test_stream_picture_settings_replace_turn_and_mirror():
     assert "orientation:" not in window and "xScale" not in window
     assert 'objectName: "extraFit" + root.slot' in window
     assert window.count("layer.effect: PictureEffect") == 2, "the window and its second-display copy"
-    assert main.count("layer.effect: PictureEffect") + main.count("layer.effect:PictureEffect") == 3
+    assert main.count("layer.effect: PictureEffect") + main.count("layer.effect:PictureEffect") == 4, (
+        "+ the teaching video"
+    )
     assert (here / "shaders" / "picture.frag.qsb").is_file()
 
 
