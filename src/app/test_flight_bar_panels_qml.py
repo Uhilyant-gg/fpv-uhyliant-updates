@@ -161,8 +161,8 @@ items = menu.property('items')
 items = items.toVariant() if hasattr(items, 'toVariant') else items
 assert [i['key'] for i in items if i['active']] == ['6'] and not menu.property('auto'), items
 assert child(bar, 'flightBarPresetAuto').property('text') == '     1 · Авто', 'the key that picks it: 1'
-assert child(bar, 'flightBarHardware').property('text') == 'Обладнання', 'the hardware panel has its own button, a word (owner)'
-assert child(bar, 'flightBarHardwareDot') is not None
+assert child(bar, 'flightBarHardware').property('caption') == 'Обладнання', 'the hardware block in the style of «Зв’язок» (owner)'
+assert child(bar, 'flightBarHardware').property('value') in ('усе працює', 'потребує уваги', 'не працює')
 for gone in ('flightBarPreflight', 'flightBarOsd', 'flightBarVideo', 'flightBarStarlink', 'flightBarVehicle'):
     assert bar.findChild(QObject, gone) is None, gone + ' moved to the menu'
 assert not child(bar, 'flightBarLowSpace').property('visible'), 'free space only when it runs low'
