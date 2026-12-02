@@ -33,7 +33,10 @@
   brightness, contrast, saturation, shadows (gamma), sharpness, anti-fog (GPU shader
   src/app/shaders/picture.frag.qsb, PictureEffect.qml; in recording/broadcast «з OSD»/«усе як на
   екрані», not in «чисте відео»); 180°/mirror and the quality block removed; no stabilisation (owner:
-  adds latency). 2.0.32 contents:
+  adds latency); the picture dialog is short and half see-through. Sound: tile only when the camera has
+  sound, always in the flight-screen setup (there it only looks real: setupSim.audio); minimal half
+  see-through panel (🔊 loudness, 🎤 mic + sensitivity, Мова/Чіткіше/Найкраще). ⧉ on every window
+  (video and map), also with one display: a separate Windows window, ✕ or ⧈ returns it. 2.0.32 contents:
   OSD tiles drag again in the app (made once, by count — the list is rebuilt on every telemetry sample);
   the map window moves by its strip and resizes (preventStealing: the map's own drag took the mouse);
   new windows stack top-right one under another; 4th ready layout «Усе стовпчиком праворуч»; one ✓ in

@@ -218,3 +218,12 @@ def test_stream_picture_settings_replace_turn_and_mirror():
     assert window.count("layer.effect: PictureEffect") == 2, "the window and its second-display copy"
     assert main.count("layer.effect: PictureEffect") + main.count("layer.effect:PictureEffect") == 3
     assert (here / "shaders" / "picture.frag.qsb").is_file()
+
+
+def test_every_window_opens_in_its_own_windows_window():
+    """Owner (2026-12-02): ⧉ on every window (video and map), also with one display."""
+    source = (Path(__file__).parent / "ExtraVideoWindow.qml").read_text(encoding="utf-8")
+    assert 'objectName: "extraDetach" + root.slot; visible: !root.fullscreen;' in source
+    assert "canDetach" not in source
+    assert "parent: root.detached ? detachedWindow.contentItem" in source, "the map goes into the window too"
+    assert "onClosing: extraWindows.setDetached(root.slot, false)" in source

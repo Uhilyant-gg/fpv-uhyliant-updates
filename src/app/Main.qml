@@ -399,7 +399,6 @@ ApplicationWindow {
      win: extraWindows.windows[index] || ({})
      shownAsMain: w.mainSource === index
      baseZ: 30 + (extraWindows.lastUsed === index ? 12 : index * 4)
-     canDetach: Qt.application.screens.length > 1
      visible: win.open === true
      onSwapRequested: function(s) { w.swapWithWindow(s) }
     }

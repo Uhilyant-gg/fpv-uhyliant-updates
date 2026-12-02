@@ -12,7 +12,6 @@ Item {
  property var win: ({})
  property Item area
  property bool shownAsMain: false   // the main video sits in this window's place
- property bool canDetach: false
  // Above the OSD; the window used last lies on top of the others. Full screen covers everything but the banners.
  property int baseZ: 30
  // The main video, swapped into this window, lies just under the window's frame and buttons.
@@ -100,12 +99,13 @@ Item {
   id: mapContent
   objectName: "extraMap" + root.slot
   active: root.isMap && root.win.open === true
-  parent: root.shownAsMain && !root.fullscreen ? root.parent : root
+  // In its own Windows window the map moves there (the map itself stays, nothing is reloaded).
+  parent: root.detached ? detachedWindow.contentItem : (root.shownAsMain && !root.fullscreen ? root.parent : root)
   readonly property bool big: root.fullscreen || root.shownAsMain
-  x: big ? 0 : frame.x
-  y: big ? 0 : frame.y
-  width: big ? root.width : frame.width
-  height: big ? root.height : frame.height
+  x: root.detached || big ? 0 : frame.x
+  y: root.detached || big ? 0 : frame.y
+  width: root.detached ? detachedWindow.width : (big ? root.width : frame.width)
+  height: root.detached ? detachedWindow.height : (big ? root.height : frame.height)
   z: root.fullscreen ? 60 : (root.shownAsMain ? 1 : root.baseZ + 1)
   sourceComponent: Component { FlightMap {} }
  }
@@ -326,7 +326,8 @@ Item {
    }
    Tool { objectName: "extraSwap" + root.slot; visible: !root.fullscreen; text: "⇄"; onClicked: root.swapRequested(root.slot); HoverHint { text: "Поміняти з основним відео (Tab)." } }
    Tool { objectName: "extraFullscreen" + root.slot; text: "⤢"; onClicked: extraWindows.setFullscreen(root.slot, !root.fullscreen); HoverHint { text: root.fullscreen ? "Повернути у вікно (Esc)." : "На весь екран." } }
-   Tool { objectName: "extraDetach" + root.slot; visible: root.canDetach && !root.fullscreen && !root.isMap; text: "⧉"; onClicked: extraWindows.setDetached(root.slot, true); HoverHint { text: "На другий дисплей." } }
+   // A separate Windows window, also with one display (owner, 2026-12-02): move it anywhere, any size.
+   Tool { objectName: "extraDetach" + root.slot; visible: !root.fullscreen; text: "⧉"; onClicked: extraWindows.setDetached(root.slot, true); HoverHint { text: "Відкрити в окремому вікні Windows: його можна перенести куди завгодно, зокрема на інший дисплей." } }
    Tool { objectName: "extraOsd" + root.slot; width: 40; visible: !root.isMap && station.osdSourceMode !== "video"; text: "OSD"; checkable: true; checked: (root.win.display || {}).osd === true
     onClicked: extraWindows.setDisplay(root.win.streamId || "", "osd", !((root.win.display || {}).osd === true)); HoverHint { text: (root.win.display || {}).osd === true ? "Сховати OSD у цьому вікні." : "Показати OSD у цьому вікні." } }
    Tool { objectName: "extraClose" + root.slot; text: "✕"; onClicked: extraWindows.close(root.slot); HoverHint { text: "Закрити. Потік стане на паузу і не витрачатиме бітрейт." } }
@@ -337,9 +338,12 @@ Item {
   id: detachedWindow
   visible: root.detached && root.win.open === true
   width: 960; height: 540
-  title: (root.win.name || "Відео") + " · FPV Uhyliant"
+  minimumWidth: 240; minimumHeight: 135
+  title: (root.win.number ? root.win.number + " · " : "") + (root.win.name || (root.isMap ? "Карта" : "Відео")) + " · FPV Uhyliant"
   color: "black"
+  // Closing the Windows window (✕) puts the picture back into the flight screen.
   onClosing: extraWindows.setDetached(root.slot, false)
+  HoverHandler { id: detachedHover }
   VideoOutput {
    id: detachedOut; anchors.fill: parent
    fillMode: (root.win.display || {}).fill ? VideoOutput.PreserveAspectCrop : VideoOutput.PreserveAspectFit
@@ -354,10 +358,17 @@ Item {
    heading: typeof telemetryRuntime !== "undefined" && telemetryRuntime ? Number(telemetryRuntime.telemetry.heading) : NaN
    scaleFactor: 1.2
   }
-  Button {
+  Button { // back into the flight screen; only under the mouse, like the window buttons
+   objectName: "extraAttach" + root.slot
+   visible: detachedHover.hovered
+   z: 5
    anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 8
-   text: "Повернути"
+   width: 34; height: 28; padding: 0
+   text: "⧈"
+   background: Rectangle { radius: 6; color: parent.hovered ? "#e040566e" : "#cc132235"; border.color: "#5f7f9e" }
+   contentItem: Text { text: parent.text; color: root.fg; font.pixelSize: 15; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
    onClicked: extraWindows.setDetached(root.slot, false)
+   HoverHint { text: "Повернути на польотний екран." }
   }
  }
 }
