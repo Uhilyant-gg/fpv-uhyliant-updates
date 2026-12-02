@@ -154,13 +154,17 @@ if __name__ == "__main__":
 
 def test_a_small_map_window_shows_its_buttons_without_the_mouse():
     source = (Path(__file__).parent / "ExtraVideoWindow.qml").read_text(encoding="utf-8")
-    assert 'visible: root.isMap || tools.running' in source
-    assert 'visible: !root.fullscreen && (root.isMap || tools.running)' in source
-    assert "hover.hovered ||" not in source, "only the timer decides: Qt can keep hovered on"
+    # Over another window the map's buttons, strip and corner also show only under the mouse.
+    assert 'visible: (root.isMap && !root.overOther) || tools.running' in source
+    assert 'visible: !root.fullscreen && ((root.isMap && !root.overOther) || tools.running)' in source
+    assert "(!root.overOther || tools.running || handleArea.pressed)" in source
+    assert "hover.hovered ||" not in source, "the timer decides: Qt can keep hovered on"
+    # The buttons hide the moment the mouse leaves (owner, 2026-12-02), not seconds later.
+    assert "onHoveredChanged: if (hovered) tools.restart(); else tools.stop()" in source
     # What is inside a window moves with its frame, also while it is dragged.
     assert "readonly property rect windowRect: Qt.rect(frame.x, frame.y, frame.width, frame.height)" in source
     assert "x: big ? 0 : frame.x" in source
-    assert 'visible: root.isMap && !root.shownAsMain && !root.fullscreen\n' in source
+    assert 'visible: root.isMap && !root.shownAsMain && !root.fullscreen && (' in source
 
 
 def test_osd_arranging_bar_is_compact_with_the_preset_list_and_the_osd_covers_the_whole_video():

@@ -39,6 +39,20 @@ Item {
  // The window's place as it is on screen now, also while it is being dragged or resized: what is
  // inside it (the map, the video, the main video swapped in) moves together with its frame.
  readonly property rect windowRect: Qt.rect(frame.x, frame.y, frame.width, frame.height)
+ // This window lies over (or under) another open window of the flight screen.
+ readonly property bool overOther: {
+  if (fullscreen || detached || width <= 0 || height <= 0) return false
+  var list = extraWindows.windows || []
+  var aspect = width / height
+  var ax = win.x || 0, ay = win.y || 0, aw = win.w || 0.3, ah = aw * 9 / 16 * aspect
+  for (var i = 0; i < list.length; i++) {
+   var o = list[i] || {}
+   if (i === slot || o.open !== true || o.detached === true || o.fullscreen === true) continue
+   var bx = o.x || 0, by = o.y || 0, bw = o.w || 0.3, bh = bw * 9 / 16 * aspect
+   if (ax < bx + bw && bx < ax + aw && ay < by + bh && by < ay + ah) return true
+  }
+  return false
+ }
 
  MediaPlayer {
   id: player
@@ -176,11 +190,11 @@ Item {
   border.width: root.fullscreen ? 0 : 2
   border.color: root.isMap || root.playing || root.shownAsMain ? root.green : root.amber
 
-  // The buttons show while the mouse moves over the window and hide 2 s after it leaves. Only the
-  // timer decides (Qt can keep "hovered" on after the mouse has gone): a mouse resting still on the
-  // window hides them after 6 s, a move brings them back.
-  HoverHandler { id: hover; onPointChanged: tools.restart(); onHoveredChanged: tools.restart() }
-  Timer { id: tools; interval: hover.hovered ? 6000 : 2000 }
+  // The buttons show while the mouse is over the window and hide the moment it leaves (owner,
+  // 2026-12-02). A mouse resting still on the window hides them after 6 s, a move brings them back
+  // (this also covers Qt keeping "hovered" on after the mouse has gone).
+  HoverHandler { id: hover; onPointChanged: if (hovered) tools.restart(); onHoveredChanged: if (hovered) tools.restart(); else tools.stop() }
+  Timer { id: tools; interval: 6000 }
 
   property point grab
   property real startX
@@ -219,9 +233,10 @@ Item {
    onReleased: { if (!frame.moved) root.swapRequested(root.slot); else frame.endMove() }
   }
 
-  Rectangle { // the map window's handle: a strip along the top, always shown
+  Rectangle { // the map window's handle: a strip along the top, always shown (over another window:
+   // only under the mouse, like the buttons)
    objectName: "extraWindowHandle" + root.slot
-   visible: root.isMap && !root.shownAsMain && !root.fullscreen
+   visible: root.isMap && !root.shownAsMain && !root.fullscreen && (!root.overOther || tools.running || handleArea.pressed)
    anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
    height: 22; radius: 8
    color: "#cc0b1420"
@@ -240,8 +255,9 @@ Item {
 
   Rectangle { // resize handle in the corner
    objectName: "extraWindowResize" + root.slot
-   // On a map nothing is hidden under it: always shown; on a video only under the mouse.
-   visible: !root.fullscreen && (root.isMap || tools.running)
+   // On a map nothing is hidden under it: always shown (over another window only under the mouse);
+   // on a video only under the mouse.
+   visible: !root.fullscreen && ((root.isMap && !root.overOther) || tools.running)
    width: 18; height: 18; radius: 4
    anchors.left: parent.left; anchors.bottom: parent.bottom; anchors.margins: 2
    color: "#cc22364b"; border.color: "#7897b5"
@@ -286,9 +302,10 @@ Item {
     Text { visible: (root.win.number || 0) > 0; text: root.win.number || ""; color: root.fg; font.pixelSize: 11; font.bold: true }
    }
   }
-  Row { // small buttons: on a map always, on a video only while the mouse is over the window
+  Row { // small buttons: on a video only while the mouse is over the window; on a map always, unless it
+   // lies over another window (then also only under the mouse, so it does not cover that window)
    objectName: "extraWindowTools" + root.slot
-   visible: root.isMap || tools.running
+   visible: (root.isMap && !root.overOther) || tools.running
    anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 4
    spacing: 3
    component Tool: Button {
