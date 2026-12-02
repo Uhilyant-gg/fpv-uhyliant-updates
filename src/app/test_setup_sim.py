@@ -28,3 +28,13 @@ def test_starlink_state_follows_the_scenario():
     sim.setScenario('obstruction')
     assert sim.starlinkText == 'перешкода в небі'
     sim.stop()
+
+
+def test_the_sound_panel_only_looks_real_while_setting_up():
+    sim = SetupSimRuntime()
+    sim.setAudio('muted', True)
+    sim.setAudio('volume', '35')
+    sim.setAudio('rate', 'x')
+    sim.setAudio('unknown', 1)
+    assert sim.audio['muted'] is True and sim.audio['volume'] == 35 and sim.audio['rate'] == 8000
+    assert 'unknown' not in sim.audio

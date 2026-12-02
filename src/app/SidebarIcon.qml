@@ -70,6 +70,12 @@ Canvas {
     ctx.beginPath(); ctx.arc(0.5 * s, 0.5 * s, 0.17 * s, -Math.PI / 4, Math.PI / 4); ctx.stroke()
     ctx.beginPath(); ctx.arc(0.5 * s, 0.5 * s, 0.32 * s, -Math.PI / 4, Math.PI / 4); ctx.stroke()
    }
+  } else if (kind === "mic") {
+   // A microphone on its stand, slashed when off.
+   ctx.beginPath(); ctx.roundedRect(0.38 * s, 0.1 * s, 0.24 * s, 0.44 * s, 0.12 * s, 0.12 * s); ctx.stroke()
+   ctx.beginPath(); ctx.arc(0.5 * s, 0.42 * s, 0.22 * s, 0, Math.PI); ctx.stroke()
+   ctx.beginPath(); ctx.moveTo(0.5 * s, 0.64 * s); ctx.lineTo(0.5 * s, 0.82 * s); ctx.moveTo(0.36 * s, 0.86 * s); ctx.lineTo(0.64 * s, 0.86 * s); ctx.stroke()
+   if (muted) { ctx.beginPath(); ctx.moveTo(0.18 * s, 0.14 * s); ctx.lineTo(0.82 * s, 0.86 * s); ctx.stroke() }
   } else if (kind === "osd") {
    // A screen with OSD readouts in three corners and a crosshair.
    ctx.beginPath(); ctx.roundedRect(0.08 * s, 0.2 * s, 0.84 * s, 0.6 * s, 0.07 * s, 0.07 * s); ctx.stroke()

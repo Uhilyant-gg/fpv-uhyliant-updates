@@ -166,15 +166,23 @@ Rectangle {
   anchors.bottomMargin: 8
   spacing: 7
   Rectangle { Layout.alignment: Qt.AlignHCenter; Layout.preferredWidth: 34; Layout.preferredHeight: 1; color: theme.hover }
+  // Sound: only when the camera has it; while the flight screen is set up, always (it only looks real).
   Tile {
    objectName: "sideSound"
-   visible: cameraFeatures.audioSupported
+   readonly property bool demo: setupSim.active
+   readonly property bool micOn: demo ? setupSim.audio.mic === true : cameraFeatures.micEnabled
+   readonly property bool silent: demo ? setupSim.audio.muted === true : cameraAudio.muted
+   visible: demo || cameraFeatures.audioSupported
    iconKind: "sound"
-   on: cameraFeatures.micEnabled && !cameraAudio.muted
-   muted: cameraAudio.muted || !cameraFeatures.micEnabled
-   dot: cameraAudio.playing ? root.green : (on ? root.amber : "transparent")
-   hint: "Звук з камери: " + cameraAudio.text + ". " + (cameraFeatures.micEnabled ? (cameraAudio.muted ? "Клік — увімкнути (M)." : "Клік — вимкнути (M).") : "⚙ — увімкнути мікрофон.")
-   onClicked: cameraFeatures.micEnabled ? cameraAudio.toggleMute() : root.openAudio()
+   on: micOn && !silent
+   muted: silent || !micOn
+   dot: demo ? (on ? root.green : "transparent") : (cameraAudio.playing ? root.green : (on ? root.amber : "transparent"))
+   hint: "Звук з камери" + (demo ? "" : ": " + cameraAudio.text) + ". " + (micOn ? (silent ? "Клік — увімкнути (M)." : "Клік — вимкнути (M).") : "⚙ — увімкнути мікрофон.")
+   onClicked: {
+    if (!micOn) root.openAudio()
+    else if (demo) setupSim.setAudio("muted", !silent)
+    else cameraAudio.toggleMute()
+   }
    onSettingsRequested: root.openAudio()
   }
   SourceTile { objectName: "sideMap"; source: root.mapSource }

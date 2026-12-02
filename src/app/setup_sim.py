@@ -22,6 +22,9 @@ SCENARIOS = {
 }
 
 
+AUDIO_DEFAULT = {'muted': False, 'volume': 70, 'mic': True, 'micVolume': 60, 'rate': 8000}
+
+
 class SetupSimRuntime(QObject):
     changed = Signal()
 
@@ -36,6 +39,9 @@ class SetupSimRuntime(QObject):
         self._timer.setInterval(interval_ms)
         self._timer.timeout.connect(self._tick)
         self._last_second = -1
+        # The sound panel while setting up the flight screen: it only looks real (owner, 2026-12-02);
+        # nothing goes to a camera and nothing plays.
+        self._audio = dict(AUDIO_DEFAULT)
 
     # --- control ---------------------------------------------------------------
     @Slot()
@@ -45,6 +51,24 @@ class SetupSimRuntime(QObject):
         self._t0 = self._clock()
         self._history = [30] * 60
         self._timer.start()
+        self.changed.emit()
+
+    @Property('QVariantMap', notify=changed)
+    def audio(self):
+        return dict(self._audio)
+
+    @Slot(str, 'QVariant')
+    def setAudio(self, key, value):
+        """The sound panel's controls while setting up: they move, nothing else happens."""
+        if key not in AUDIO_DEFAULT:
+            return
+        if isinstance(AUDIO_DEFAULT[key], bool):
+            self._audio[key] = bool(value)
+        else:
+            try:
+                self._audio[key] = int(value)
+            except (TypeError, ValueError):
+                return
         self.changed.emit()
 
     @Slot()
