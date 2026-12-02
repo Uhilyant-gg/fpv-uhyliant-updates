@@ -22,8 +22,8 @@
 
 ## Open items (keep current)
 
-- Now (2026-12-02): 2.0.34 goes to the test channel (owner: «запускай збірку і продовжимо в новому сеансі»).
-  Next session: check the 2.0.34 release, then the owner tests it (thermal presets and «Обладнання» → USB line
+- Now (2026-12-02): 2.0.34 RELEASED to the test channel (PR #245, run 46866640450 green; public manifest = 2.0.34).
+  Next session: the owner tests 2.0.34 (thermal presets and «Обладнання» → USB line
   on the real SSC30KQ are the first things to verify). 2.0.33 was released (PR #244, run 46812690248).
   2.0.34 contents: the OSD horizon/ladder canvas covers the whole picture (it was cut by its
   centre box at a steep pitch); ladder rungs within ±45° of the present pitch; skyground tint stays in the box.
