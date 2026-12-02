@@ -7,7 +7,6 @@ import QtQuick.Layouts
 // the flight screen with the preflight check. Cameras that do not answer fold into "Не в мережі".
 Item {
  id: root
- property bool restartLater: false
  signal openDevices()
  signal openFirmware()
  signal openUpdate()
@@ -231,7 +230,26 @@ Item {
    ColumnLayout {
     spacing: 0
     Text { text: "ФПВ УХИЛЯНТ"; color: theme.text; font.pixelSize: 20; font.bold: true; font.letterSpacing: 1 }
-    Text { text: "НАЗЕМНА СТАНЦІЯ  ·  v" + updater.currentVersion; color: theme.textDim; font.pixelSize: 12 }
+    RowLayout {
+     spacing: 10
+     Text { text: "НАЗЕМНА СТАНЦІЯ  ·  v" + updater.currentVersion; color: theme.textDim; font.pixelSize: 12 }
+     // A downloaded update: one compact green link under the name, a click restarts into it.
+     Text {
+      objectName: "homeUpdateReady"
+      visible: updater.updateState === "ready"
+      text: "⟳ " + updater.availableVersion + " — перезапустити"
+      color: readyMouse.containsMouse ? Qt.lighter(theme.ok, 1.2) : theme.ok
+      font.pixelSize: 12; font.bold: true; font.underline: readyMouse.containsMouse
+      MouseArea {
+       id: readyMouse
+       objectName: "homeUpdateRestart"
+       anchors.fill: parent; anchors.margins: -6
+       hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+       onClicked: updater.install()
+      }
+      HoverHint { text: "Оновлення " + updater.availableVersion + " завантажене. Натисніть: станція закриється, встановить нову версію і відкриється знову." }
+     }
+    }
    }
    // Update next to the version: a bright button, then the progress, then "restart?".
    Button {
@@ -251,22 +269,6 @@ Item {
     spacing: 8
     Text { text: "Оновлення до " + updater.availableVersion + ": " + updater.progress + "%"; color: theme.text; font.pixelSize: 14; font.bold: true }
     ProgressBar { from: 0; to: 100; value: updater.progress; Layout.preferredWidth: 140 }
-   }
-   RowLayout {
-    objectName: "homeUpdateReady"
-    visible: updater.updateState === "ready" && !root.restartLater
-    spacing: 8
-    Text { text: "Оновлення " + updater.availableVersion + " готове. Перезапустити станцію?"; color: theme.text; font.pixelSize: 14; font.bold: true }
-    Button {
-     objectName: "homeUpdateRestart"
-     text: "Так, перезапустити"; font.bold: true
-     Layout.preferredHeight: theme.target
-     onClicked: updater.install()
-     background: Rectangle { radius: theme.radius; color: parent.hovered ? Qt.lighter(theme.ok, 1.15) : theme.ok }
-     contentItem: Text { text: parent.text; font: parent.font; color: theme.dark ? "#06200f" : "white"; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-     HoverHint { text: "Станція закриється, встановить нову версію і відкриється знову." }
-    }
-    Button { objectName: "homeUpdateLater"; text: "Пізніше"; flat: true; Layout.preferredHeight: theme.target; onClicked: root.restartLater = true }
    }
    RowLayout {
     objectName: "homeUpdateFailed"
