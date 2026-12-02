@@ -93,16 +93,22 @@ def test_relay_forwards_every_packet_and_counts_them():
         relay.stop()
         player.close()
         camera.close()
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as again:
-        again.bind(("0.0.0.0", listen))  # the port is free again after stop
+    # The port is free again after stop: a new relay takes it (the test itself binds only this PC).
+    again = RtpRelay(listen, free_udp_port())
+    assert again.start()
+    again.stop()
 
 
 def test_relay_that_cannot_take_the_port_says_so():
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as busy:
-        busy.bind(("0.0.0.0", 0))
-        relay = RtpRelay(busy.getsockname()[1], free_udp_port())
+    port = free_udp_port()
+    busy = RtpRelay(port, free_udp_port())  # another relay already holds the port
+    assert busy.start()
+    try:
+        relay = RtpRelay(port, free_udp_port())
         assert relay.start() is False
         relay.stop()
+    finally:
+        busy.stop()
 
 
 @pytest.mark.parametrize("seq", [0, 1])
