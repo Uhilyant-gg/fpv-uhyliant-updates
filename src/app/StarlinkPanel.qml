@@ -44,8 +44,8 @@ Item {
   {group: "Положення антени", items: [
    ["Азимут", starlinkDish.dishHeading === undefined || starlinkDish.dishHeading < 0 ? "—" : num(starlinkDish.dishHeading) + "°"],
    ["Нахил", st.tiltDeg === undefined || st.tiltDeg === null ? "—" : num(st.tiltDeg) + "°"],
-   ["Pitch", st.dishPitchDeg === undefined || st.dishPitchDeg === null ? "—" : num(st.dishPitchDeg, 1) + "°"],
-   ["Roll", st.dishRollDeg === undefined || st.dishRollDeg === null ? "—" : num(st.dishRollDeg, 1) + "°"],
+   ["Тангаж", st.dishPitchDeg === undefined || st.dishPitchDeg === null ? "—" : num(st.dishPitchDeg, 1) + "°"],
+   ["Крен", st.dishRollDeg === undefined || st.dishRollDeg === null ? "—" : num(st.dishRollDeg, 1) + "°"],
    ["Впевненість", !st.attitudeText ? "—" : st.attitudeText + (st.attitudeUncertaintyDeg === undefined || st.attitudeUncertaintyDeg === null ? "" : " ±" + num(st.attitudeUncertaintyDeg, 1) + "°")],
    ["Кут над горизонтом", st.elevationDeg === undefined || st.elevationDeg === null ? "—" : num(st.elevationDeg) + "°"]]},
   {group: "Оновлення", items: [
