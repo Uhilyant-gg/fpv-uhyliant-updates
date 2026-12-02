@@ -236,3 +236,25 @@ def test_relay_taps_the_same_packets_and_survives_a_broken_listener():
         relay.stop()
         player.close()
         camera.close()
+
+
+def test_a_packet_due_now_never_overtakes_one_still_waiting():
+    # Windows' coarse clock: packet 8 waits in the pacer, packet 9 is already due — it must queue behind 8.
+    from rtp_relay import _PacedSender
+
+    sent, now = [], [10.0]
+    pacer = _PacedSender(sent.append, lambda: now[0])
+    try:
+        pacer.schedule(10.05, b"8")
+        assert pacer.busy(), "a waiting packet keeps the pacer busy"
+        pacer.schedule(10.05, b"9")
+        now[0] = 10.1
+        with pacer._cv:
+            pacer._cv.notify()
+        deadline = time.monotonic() + 2
+        while len(sent) < 2 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert sent == [b"8", b"9"]
+        assert not pacer.busy()
+    finally:
+        pacer.stop()
