@@ -34,6 +34,31 @@ Item {
  function last(name) { var v = root.history[name] || []; return v.length ? v[v.length - 1] : null }
  function num(v, digits) { return v === null || v === undefined || v < 0 ? "—" : Number(v).toFixed(digits || 0).replace(".", ",") }
 
+ // One state per line (owner, 2026-12-02: a compact window): dot, name, value, an optional button.
+ // A grey explanation, when there is one, opens with a click on the line.
+ component Line: ColumnLayout {
+  id: line
+  property string title: ""
+  property string value: ""
+  property string detail: ""
+  property color dot: theme.textDim
+  property bool expanded: false
+  default property alias extra: tail.data
+  Layout.fillWidth: true
+  spacing: 0
+  RowLayout {
+   Layout.fillWidth: true
+   spacing: 8
+   Rectangle { width: 10; height: 10; radius: 5; color: line.dot }
+   Text { text: line.title; color: theme.textDim; font.pixelSize: 13; Layout.preferredWidth: 110; elide: Text.ElideRight }
+   Text { text: line.value; color: theme.text; font.pixelSize: 14; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
+   Text { visible: line.detail !== ""; text: line.expanded ? "▾" : "▸"; color: theme.textFaint; font.pixelSize: 12 }
+   Row { id: tail; spacing: 4 }
+  }
+  Text { visible: line.expanded && line.detail !== ""; text: line.detail; color: theme.textDim; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true; Layout.leftMargin: 18 }
+  TapHandler { enabled: line.detail !== ""; onTapped: line.expanded = !line.expanded }
+ }
+
  // One chart: lines of the last 60 s, scaled to their own highest value.
  component Chart: ColumnLayout {
   id: chart
@@ -98,66 +123,59 @@ Item {
     text: (root.linkLabel || "Тип зв’язку не вибрано") + " · обривів за політ: " + root.outages + (root.lastCause ? " · останній: " + root.lastCause : "")
     color: theme.text; font.pixelSize: 14; font.bold: true; wrapMode: Text.Wrap; Layout.fillWidth: true
    }
-   HealthRow {
+   ColumnLayout {
+   Layout.fillWidth: true
+   spacing: 6
+   Line {
     objectName: "connectionChannel"
     // A camera pushing to a static IP is not pinged: the video arriving is its answer.
     readonly property bool pushing: root.kind === "static" && root.doctor.hasStream === true && !(typeof linkMonitor !== "undefined" && linkMonitor && linkMonitor.lost)
-    title: "Канал зв’язку" + (root.linkLabel ? " · " + root.linkLabel : "")
+    title: "Канал"
     value: pushing ? "камера надсилає відео" : (root.link.state === "available" && root.link.latencyMs !== null && root.link.latencyMs !== undefined ? "затримка " + root.link.label : (root.link.label || "немає даних"))
     detail: root.streamText()
     dot: pushing ? theme.ok : root.stateColor(root.link.state)
    }
-   HealthRow {
+   Line {
     objectName: "connectionInternet"
     visible: root.kind !== "" && root.kind !== "local"
-    title: "Інтернет на цьому ПК"
+    title: "Інтернет ПК"
     value: root.doctor.internet === true ? "є" : (root.doctor.internet === false ? "немає · перевірте роутер або провайдера" : "перевіряю…")
     dot: root.doctor.internet === true ? theme.ok : (root.doctor.internet === false ? theme.bad : theme.warn)
    }
-   HealthRow {
+   Line {
     objectName: "connectionZeroTier"
     visible: root.kind === "cloud"
-    title: "ZeroTier на цьому ПК"
+    title: "ZeroTier"
     value: connectionsRuntime.zerotierText || "немає даних"
     dot: connectionsRuntime.zerotierState === "ok" ? theme.ok : theme.bad
    }
-   HealthRow {
+   Line {
     objectName: "connectionStarlink"
     visible: root.dishKnown && (root.starlink || starlinkDish.available)
-    title: "Антена Starlink на дроні"
-    value: root.dishKnown && starlinkDish.available ? starlinkDish.status.stateText + " · " + starlinkDish.status.latencyMs + " мс · небо закрите на " + String(starlinkDish.status.obstructedPct).replace(".", ",") + "%" : (root.dishKnown ? (starlinkDish.reason || "дані ще не отримано") : "")
+    title: "Starlink"
+    value: root.dishKnown && starlinkDish.available ? starlinkDish.status.stateText + " · " + starlinkDish.status.latencyMs + " мс · небо закрите " + String(starlinkDish.status.obstructedPct).replace(".", ",") + "%" : (root.dishKnown ? (starlinkDish.reason || "дані ще не отримано") : "")
     dot: !root.dishKnown || !starlinkDish.available ? theme.textDim : ((starlinkDish.status.alerts || []).length || starlinkDish.status.currentlyObstructed ? theme.warn : theme.ok)
-    Button { objectName: "connectionOpenStarlink"; text: "Starlink ▸"; onClicked: root.openStarlink() }
+    Button { objectName: "connectionOpenStarlink"; text: "▸"; flat: true; width: 32; height: 28; padding: 0; onClicked: root.openStarlink(); HoverHint { text: "Відкрити панель Starlink: усі дані антени й карта неба." } }
    }
    // A quick check of the internet from this PC: well-known DNS servers (owner, 2026-12-02).
-   HealthRow {
+   Line {
     id: dnsRow
     objectName: "connectionDnsPing"
     readonly property bool known: typeof dnsPing !== "undefined" && dnsPing !== null
     readonly property var results: known ? dnsPing.results : []
-    title: "Швидка перевірка інтернету · сервери DNS" + (known && dnsPing.checkedAt ? " · " + dnsPing.checkedAt : "")
-    value: !known ? "недоступно" : (dnsPing.running ? "перевіряю…" : (dnsPing.summary || "натисніть «Перевірити», щоб виміряти"))
+    title: "DNS-пінг"
+    value: !known ? "недоступно" : (dnsPing.running ? "перевіряю…" : (results.length === 0 ? "натисніть «Перевірити»" : results.map(function(r) { return r.name + " " + (r.ms === null || r.ms === undefined ? "—" : r.ms) }).join(" · ") + " мс"))
+    detail: known && results.length ? dnsPing.summary + " · " + dnsPing.checkedAt + " · " + results.map(function(r) { return r.name + " " + r.host + " — " + (r.ms === null || r.ms === undefined ? "не відповідає" : r.ms + " мс" + (r.answered < r.tries ? " (відповів " + r.answered + " з " + r.tries + ")" : "")) }).join(", ") : ""
     dot: !known || dnsPing.running || results.length === 0 ? theme.textDim : (dnsPing.summary.indexOf("Інтернет працює") === 0 ? theme.ok : (dnsPing.summary.indexOf("Інтернету немає") === 0 ? theme.bad : theme.warn))
-    ColumnLayout {
-     width: parent.width
-     spacing: 4
-     Repeater {
-      model: dnsRow.results
-      Text {
-       required property var modelData
-       text: modelData.name + " " + modelData.host + " — " + (modelData.ms === null || modelData.ms === undefined ? "не відповідає" : modelData.ms + " мс" + (modelData.answered < modelData.tries ? " (відповів " + modelData.answered + " з " + modelData.tries + ")" : ""))
-       color: modelData.ms === null || modelData.ms === undefined ? theme.bad : theme.text
-       font.pixelSize: 13; font.family: theme.mono
-      }
-     }
-     Button {
-      objectName: "connectionDnsPingRun"
-      text: typeof dnsPing !== "undefined" && dnsPing && dnsPing.running ? "Перевіряю…" : "Перевірити"
-      enabled: typeof dnsPing !== "undefined" && dnsPing !== null && !dnsPing.running
-      onClicked: dnsPing.run()
-      HoverHint { text: "Станція тричі звертається до Cloudflare 1.1.1.1, Google 8.8.8.8 і Quad9 9.9.9.9 і показує найкращий час відповіді. Займає кілька секунд." }
-     }
+    Button {
+     objectName: "connectionDnsPingRun"
+     height: 28; font.pixelSize: 12
+     text: typeof dnsPing !== "undefined" && dnsPing && dnsPing.running ? "…" : "Перевірити"
+     enabled: typeof dnsPing !== "undefined" && dnsPing !== null && !dnsPing.running
+     onClicked: dnsPing.run()
+     HoverHint { text: "Станція тричі звертається до Cloudflare 1.1.1.1, Google 8.8.8.8 і Quad9 9.9.9.9 і показує найкращий час відповіді, мс. Займає кілька секунд." }
     }
+   }
    }
    Text { Layout.topMargin: 6; text: "Остання хвилина, найновіше справа."; color: theme.textDim; font.pixelSize: 12 }
    Chart {
