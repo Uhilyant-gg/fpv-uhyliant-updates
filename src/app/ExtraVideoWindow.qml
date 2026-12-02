@@ -377,17 +377,94 @@ Item {
    heading: typeof telemetryRuntime !== "undefined" && telemetryRuntime ? Number(telemetryRuntime.telemetry.heading) : NaN
    scaleFactor: 1.2
   }
-  Button { // back into the flight screen; only under the mouse, like the window buttons
-   objectName: "extraAttach" + root.slot
-   visible: detachedHover.hovered
+  // The same icons and buttons as the small window on the flight screen (owner, 2026-12-02), under the
+  // mouse and hidden after 6 s of a still mouse.
+  OsdOverlay {
+   objectName: "extraDetachedOsd" + root.slot
+   visible: !root.isMap && (root.win.display || {}).osd === true && station.osdSourceMode !== "video"
+   anchors.fill: parent; anchors.margins: 12
+   z: 3
+   source: station.osdSourceMode; fontColor: station.osdFontColor; outline: station.osdOutline || station.osdFontColor === "auto"
+   thresholds: station.alertThresholds
+   fcLines: typeof fcOsd !== "undefined" && fcOsd ? fcOsd.lines : []
+   fcColumns: typeof fcOsd !== "undefined" && fcOsd ? fcOsd.columns : 30
+   fcRows: typeof fcOsd !== "undefined" && fcOsd ? fcOsd.rows : 16
+   positions: station.osdElements; enabledElements: station.osdEnabledElements; corner: station.osdPosition
+   marks: station.osdMarks
+   opacityValue: station.osdOpacity
+   scaleFactor: station.osdScale * Math.max(0.6, Math.min(1, width / 900))
+   telemetry: typeof telemetryRuntime !== "undefined" && telemetryRuntime ? telemetryRuntime.telemetry : ({})
+   starlinkAvailable: typeof starlinkDish !== "undefined" && starlinkDish ? starlinkDish.available : false
+   starlinkStatus: typeof starlinkDish !== "undefined" && starlinkDish ? starlinkDish.status : ({})
+   starlinkSafety: typeof starlinkDish !== "undefined" && starlinkDish ? starlinkDish.safety : ({})
+  }
+  HoverHandler { onPointChanged: if (hovered) detachedTools.restart(); onHoveredChanged: if (hovered) detachedTools.restart(); else detachedTools.stop() }
+  Timer { id: detachedTools; interval: 6000 }
+  Rectangle { // which source this is: its icon and number, and fit/fill, as on the small window
+   objectName: "extraDetachedBadge" + root.slot
+   z: 5
+   anchors.left: parent.left; anchors.top: parent.top; anchors.margins: 8
+   width: detachedBadgeRow.implicitWidth + 10; height: 26; radius: 6
+   color: "#b30b1420"
+   Row {
+    id: detachedBadgeRow
+    anchors.centerIn: parent
+    spacing: 4
+    SidebarIcon { width: 16; height: 16; kind: root.isMap ? "map" : "main"; color: root.fg; anchors.verticalCenter: parent.verticalCenter }
+    Text { visible: (root.win.number || 0) > 0; text: root.win.number || ""; color: root.fg; font.pixelSize: 13; font.bold: true; anchors.verticalCenter: parent.verticalCenter }
+    Button {
+     objectName: "extraDetachedFit" + root.slot
+     readonly property bool fill: (root.win.display || {}).fill === true
+     visible: !root.isMap && detachedTools.running
+     width: 26; height: 20; padding: 0; font.pixelSize: 12
+     anchors.verticalCenter: parent.verticalCenter
+     text: fill ? "▣" : "▭"
+     background: Rectangle { radius: 4; color: parent.hovered ? "#e040566e" : "#cc132235"; border.color: "#5f7f9e" }
+     contentItem: Text { text: parent.text; font: parent.font; color: root.fg; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+     onClicked: extraWindows.setDisplay(root.win.streamId || "", "fill", !fill)
+     HoverHint { text: parent.fill ? "Заповнено без чорних смуг. Натисніть — вписати весь кадр." : "Вписано весь кадр. Натисніть — заповнити вікно без чорних смуг." }
+    }
+   }
+  }
+  Row {
+   objectName: "extraDetachedTools" + root.slot
+   visible: detachedTools.running
    z: 5
    anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 8
-   width: 34; height: 28; padding: 0
-   text: "⧈"
-   background: Rectangle { radius: 6; color: parent.hovered ? "#e040566e" : "#cc132235"; border.color: "#5f7f9e" }
-   contentItem: Text { text: parent.text; color: root.fg; font.pixelSize: 15; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-   onClicked: extraWindows.setDetached(root.slot, false)
-   HoverHint { text: "Повернути на польотний екран." }
+   spacing: 4
+   component DTool: Button {
+    width: 34; height: 28; padding: 0; font.pixelSize: 15
+    background: Rectangle { radius: 6; color: parent.hovered || parent.checked ? "#e040566e" : "#cc132235"; border.color: "#5f7f9e" }
+    contentItem: Text { text: parent.text; font: parent.font; color: root.fg; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+   }
+   DTool {
+    objectName: "extraDetachedFullscreen" + root.slot
+    readonly property bool full: detachedWindow.visibility === Window.FullScreen
+    text: "⤢"
+    onClicked: detachedWindow.visibility = full ? Window.Windowed : Window.FullScreen
+    HoverHint { text: parent.full ? "Повернути у вікно (Esc)." : "На весь екран цього дисплея." }
+   }
+   DTool {
+    objectName: "extraDetachedOsd" + root.slot + "Toggle"
+    width: 44; font.pixelSize: 13
+    visible: !root.isMap && station.osdSourceMode !== "video"
+    text: "OSD"; checkable: true; checked: (root.win.display || {}).osd === true
+    onClicked: extraWindows.setDisplay(root.win.streamId || "", "osd", !((root.win.display || {}).osd === true))
+    HoverHint { text: (root.win.display || {}).osd === true ? "Сховати OSD у цьому вікні." : "Показати OSD у цьому вікні." }
+   }
+   DTool { // back into the flight screen
+    objectName: "extraAttach" + root.slot
+    text: "⧈"
+    onClicked: extraWindows.setDetached(root.slot, false)
+    HoverHint { text: "Повернути на польотний екран." }
+   }
+   DTool {
+    objectName: "extraDetachedClose" + root.slot
+    text: "✕"
+    onClicked: { detachedWindow.visibility = Window.Windowed; extraWindows.close(root.slot) }
+    HoverHint { text: "Закрити. Потік стане на паузу і не витрачатиме бітрейт." }
+   }
   }
+  Shortcut { sequence: "Esc"; enabled: detachedWindow.visibility === Window.FullScreen; onActivated: detachedWindow.visibility = Window.Windowed }
  }
 }
