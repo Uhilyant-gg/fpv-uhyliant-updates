@@ -543,46 +543,8 @@ Item {
    onPaint: {
     var ctx = getContext("2d")
     ctx.reset()
-    var w = horizon.width, h = horizon.height, color = root.markColor(look.color), lw = root.markLine(look.thickness)
-    var ppd = h / 60  // pixels per degree of pitch: ±30° fill the centre box
-    ctx.save()
-    ctx.beginPath(); ctx.rect(0, 0, width, height); ctx.clip()
-    ctx.translate(horizon.x + w / 2, horizon.y + h / 2)
-    if (horizon.known) { ctx.rotate(-horizon.roll * Math.PI / 180); ctx.translate(0, horizon.pitch * ppd) }
-    var half = w / 2
-    if (look.type === "skyground" && horizon.known) {  // the sky and ground tint stays in the centre box
-     ctx.save()
-     ctx.setTransform(1, 0, 0, 1, 0, 0)
-     ctx.beginPath(); ctx.rect(horizon.x, horizon.y, w, h); ctx.clip()
-     ctx.translate(horizon.x + w / 2, horizon.y + h / 2)
-     ctx.rotate(-horizon.roll * Math.PI / 180); ctx.translate(0, horizon.pitch * ppd)
-     ctx.fillStyle = "rgba(75,141,184,0.45)"; ctx.fillRect(-w * 2, -h * 3, w * 4, h * 3)
-     ctx.fillStyle = "rgba(105,125,72,0.45)"; ctx.fillRect(-w * 2, 0, w * 4, h * 3)
-     ctx.restore()
-    }
-    function stroke(drawFn) {
-     ctx.lineCap = "round"
-     ctx.strokeStyle = "rgba(0,0,0,0.55)"; ctx.lineWidth = lw + 2; ctx.beginPath(); drawFn(); ctx.stroke()
-     ctx.strokeStyle = color; ctx.lineWidth = lw; ctx.beginPath(); drawFn(); ctx.stroke()
-    }
-    var gap = w * 0.12
-    stroke(function() {
-     ctx.moveTo(-half * 0.95, 0); ctx.lineTo(-gap, 0); ctx.moveTo(gap, 0); ctx.lineTo(half * 0.95, 0)
-     if (look.type === "wings") { ctx.moveTo(-half * 0.95, 0); ctx.lineTo(-half * 0.95, h * 0.06); ctx.moveTo(half * 0.95, 0); ctx.lineTo(half * 0.95, h * 0.06) }
-    })
-    if (look.type === "ladder" && horizon.known) {
-     ctx.font = "bold " + Math.round(10 * root.scaleFactor) + "px sans-serif"
-     for (var deg = -90; deg <= 90; deg += 10) {
-      if (deg === 0 || Math.abs(deg - horizon.pitch) > 45) continue  // the rungs around the present pitch
-      var y = -deg * ppd, len = half * 0.45
-      stroke(function() {
-       if (deg > 0) { ctx.moveTo(-len, y); ctx.lineTo(-gap, y); ctx.moveTo(gap, y); ctx.lineTo(len, y) }
-       else for (var x = gap; x < len; x += 8) { ctx.moveTo(-x, y); ctx.lineTo(-Math.min(len, x + 4), y); ctx.moveTo(x, y); ctx.lineTo(Math.min(len, x + 4), y) }
-      })
-      ctx.fillStyle = color; ctx.fillText(String(Math.abs(deg)), len + 4, y + 4)
-     }
-    }
-    ctx.restore()
+    markPainter.horizon(ctx, look.type, horizon.x + horizon.width / 2, horizon.y + horizon.height / 2, horizon.width, horizon.height,
+                        horizon.roll, horizon.pitch, horizon.known, root.markColor(look.color), root.markLine(look.thickness), 10 * root.scaleFactor)
    }
   }
   Text {
@@ -614,40 +576,11 @@ Item {
    onPaint: {
     var ctx = getContext("2d")
     ctx.reset()
-    var s = width, c = s / 2, lw = root.markLine(look.thickness), color = root.markColor(look.color)
-    function both(drawFn, fill) {
-     ctx.lineCap = "round"
-     ctx.strokeStyle = "rgba(0,0,0,0.55)"; ctx.lineWidth = lw + 2; ctx.beginPath(); drawFn(); ctx.stroke()
-     ctx.strokeStyle = color; ctx.lineWidth = lw; ctx.beginPath(); drawFn(); ctx.stroke()
-     if (fill) { ctx.fillStyle = color; ctx.beginPath(); drawFn(); ctx.fill() }
-    }
-    var dot = function() { ctx.arc(c, c, Math.max(1.5, lw * 1.2), 0, Math.PI * 2) }
-    if (look.shape === "cross") {
-     var g = s * 0.14
-     both(function() { ctx.moveTo(c, 2); ctx.lineTo(c, c - g); ctx.moveTo(c, c + g); ctx.lineTo(c, s - 2); ctx.moveTo(2, c); ctx.lineTo(c - g, c); ctx.moveTo(c + g, c); ctx.lineTo(s - 2, c) })
-     both(dot, true)
-    } else if (look.shape === "dot") {
-     both(function() { ctx.arc(c, c, Math.max(2, lw * 2), 0, Math.PI * 2) }, true)
-    } else if (look.shape === "circle") {
-     both(function() { ctx.arc(c, c, s * 0.36, 0, Math.PI * 2) })
-     both(dot, true)
-    } else if (look.shape === "brackets") {
-     var a = s * 0.28, e = 3
-     both(function() {
-      ctx.moveTo(e, e + a); ctx.lineTo(e, e); ctx.lineTo(e + a, e)
-      ctx.moveTo(s - e - a, e); ctx.lineTo(s - e, e); ctx.lineTo(s - e, e + a)
-      ctx.moveTo(s - e, s - e - a); ctx.lineTo(s - e, s - e); ctx.lineTo(s - e - a, s - e)
-      ctx.moveTo(e + a, s - e); ctx.lineTo(e, s - e); ctx.lineTo(e, s - e - a)
-     })
-    } else {
-     // The flight path marker: a small ring with wings and a fin.
-     var r = s * 0.16
-     both(function() { ctx.moveTo(c + r, c); ctx.arc(c, c, r, 0, Math.PI * 2) })
-     both(function() { ctx.moveTo(c - r, c); ctx.lineTo(c - r - s * 0.28, c); ctx.moveTo(c + r, c); ctx.lineTo(c + r + s * 0.28, c); ctx.moveTo(c, c - r); ctx.lineTo(c, c - r - s * 0.18) })
-    }
+    markPainter.reticle(ctx, look.shape, width, root.markColor(look.color), root.markLine(look.thickness))
    }
   }
  }
+ MarkPainter { id: markPainter }
  Item {
   id: fcScreen
   objectName: "osdFcScreen"

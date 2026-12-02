@@ -66,6 +66,17 @@ panel.findChild(QObject, "osdPresetName").setProperty("text", "Нічний")
 panel.findChild(QObject, "osdPresetNameOk").clicked.emit()
 app.processEvents()
 assert presets.activeName == "Нічний" and panel.findChild(QObject, "osdPresetSelector").property("currentIndex") == 1
+# The look is chosen from pictures, not names: one tile per kind, the chosen one marked.
+for kind in ("cross", "tee", "chevron", "diamond"):
+    assert item(panel, "osdMark-reticle-kind-" + kind) is not None, kind
+for kind in ("wings", "ladder", "rollarc", "dotted", "sidebars"):
+    assert item(panel, "osdMark-horizon-kind-" + kind) is not None, kind
+assert item(panel, "osdMark-horizon-kind-skyground") is None
+assert item(panel, "osdMark-reticle-kind-cross").property("chosen") is True
+station.setOSDMark("reticle", "shape", "chevron")
+app.processEvents()
+assert item(panel, "osdMark-reticle-kind-chevron").property("chosen") is True
+assert item(panel, "osdMark-reticle-kind-cross").property("chosen") is False
 assert not [e for e in errors if 'of null' not in e], errors
 print("ok")
 """

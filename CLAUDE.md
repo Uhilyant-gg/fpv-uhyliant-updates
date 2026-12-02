@@ -22,7 +22,12 @@
 
 ## Open items (keep current)
 
-- Now (2026-12-02): 2.0.34 RELEASED to the test channel (PR #245, run 46866640450 green; public manifest = 2.0.34).
+- Next release 2.0.35 (collecting the owner's notes on 2.0.34; release only on «запуск»), done on the branch:
+  the map no longer freezes the station on a long trail (it added only new points; was rebuilding all on
+  every telemetry sample); «Небо й земля» horizon removed (saved → plain line); new reticles Т-подібний,
+  Шеврон «^», Ромб з крапкою; new horizons: roll arc, dotted (Betaflight-style), side bars (INAV-style);
+  «Вигляд» chosen from a row of pictures (MarkPainter.qml draws both the OSD and the pictures).
+- 2.0.34 (2026-12-02): RELEASED to the test channel (PR #245, run 46866640450 green; public manifest = 2.0.34).
   Next session: the owner tests 2.0.34 (thermal presets and «Обладнання» → USB line
   on the real SSC30KQ are the first things to verify). 2.0.33 was released (PR #244, run 46812690248).
   2.0.34 contents: the OSD horizon/ladder canvas covers the whole picture (it was cut by its

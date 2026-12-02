@@ -49,8 +49,11 @@ SCALE_MIN, SCALE_MAX = 0.7, 2.0
 
 # The reticle and the horizon line: always in the centre of the picture, their look chosen by the
 # pilot (owner decision). Kept in the OSD preset with the rest of the OSD.
-RETICLE_SHAPES = ("cross", "dot", "circle", "brackets", "fpm")
-HORIZON_TYPES = ("wings", "ladder", "skyground")
+RETICLE_SHAPES = ("cross", "dot", "circle", "brackets", "fpm", "tee", "chevron", "diamond")
+HORIZON_TYPES = ("wings", "ladder", "rollarc", "dotted", "sidebars")
+# Kinds taken out of the choice: a saved one becomes this, instead of resetting every mark
+# ("skyground", the sky and ground tint, removed by the owner 2026-12-02).
+RETIRED_MARKS = {("horizon", "type", "skyground"): "wings"}
 MARK_COLORS = ("white", "green", "yellow", "text")
 MARK_SIZES = ("small", "medium", "large")
 MARK_THICKNESS = ("thin", "normal", "thick")
@@ -170,6 +173,7 @@ def validate_station_settings(value: Any) -> dict[str, Any]:
                 raise ValueError("station-settings-invalid")
             for key, value in values.items():
                 if key in DEFAULT_MARKS[element]:
+                    value = RETIRED_MARKS.get((element, key, value), value) if isinstance(value, str) else value
                     out["marks"][element][key] = validate_mark(element, key, value)
     if "elementVisibility" in osd:
         visibility = osd["elementVisibility"]
