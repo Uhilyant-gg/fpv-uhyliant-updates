@@ -230,7 +230,7 @@ Item {
      property var sky: parent.parent.sky
      Layout.preferredWidth: 250; Layout.preferredHeight: 230
      onSkyChanged: requestPaint()
-     // The dish's map is turned by the mount angle, so the drone's nose is up and its sides are
+     // The dish's map is turned by the mount angle (clockwise, as the angle is measured), so the drone's nose is up and its sides are
      // where the drone silhouette shows them (owner, 2026-12-02).
      // In the dish's own frame (or not said) the map turns by the mount angle; with north up (newer
      // firmware says so) it turns by the drone's heading. -1: not known, the map stays as the dish gives it.
@@ -238,6 +238,8 @@ Item {
      readonly property real droneHeading: starlinkDish.droneHeading === undefined ? -1 : starlinkDish.droneHeading
      property int angle: (sky.frame === 1) ? (droneHeading >= 0 ? Math.round(droneHeading) : -1) : mountAngle
      onAngleChanged: requestPaint()
+     // Degrees clockwise from the nose where the map's own top is drawn.
+     readonly property int turn: sky.frame === 1 ? -angle : angle
      onPaint: {
       var ctx = getContext("2d")
       ctx.reset()
@@ -248,7 +250,9 @@ Item {
       if (rows > 0 && cols > 0) {
        ctx.save(); ctx.beginPath(); ctx.arc(cx, cy, r - 1, 0, Math.PI * 2); ctx.clip()
        ctx.translate(cx, cy)
-       if (angle >= 0) ctx.rotate(-angle * Math.PI / 180)
+       // The map's top goes where it points: the dish's front at +mount angle from the nose (the angle is
+       // dish azimuth − drone heading), north at −heading for a north-up map.
+       if (angle >= 0) ctx.rotate(turn * Math.PI / 180)
        ctx.translate(-r, -r)
        var cw = n / cols, ch = n / rows
        for (var y = 0; y < rows; y++) for (var x = 0; x < cols; x++) {
@@ -264,6 +268,30 @@ Item {
       ctx.beginPath(); ctx.arc(cx, cy, r - 1, 0, Math.PI * 2); ctx.stroke()
       ctx.beginPath(); ctx.arc(cx, cy, r * 0.5, 0, Math.PI * 2); ctx.stroke()
       if (angle < 0) return
+      // A scale on the rim (a tick every 30°, longer each 90°) turns with the map, and a mark shows where
+      // the map's own top is: the dish's front, or north when the dish gives the map north-up. So the turn
+      // is visible even when the whole sky is one colour (owner, 2026-12-02).
+      var rad = turn * Math.PI / 180
+      ctx.strokeStyle = "#c2cfdd"; ctx.lineWidth = 1.5
+      for (var t = 0; t < 360; t += 30) {
+       var ta = rad + t * Math.PI / 180, len = (t % 90 === 0) ? 10 : 5
+       ctx.beginPath()
+       ctx.moveTo(cx + (r - 1) * Math.sin(ta), cy - (r - 1) * Math.cos(ta))
+       ctx.lineTo(cx + (r - 1 - len) * Math.sin(ta), cy - (r - 1 - len) * Math.cos(ta))
+       ctx.stroke()
+      }
+      var mx = cx + r * Math.sin(rad), my = cy - r * Math.cos(rad)
+      ctx.strokeStyle = "#ffb84d"; ctx.lineWidth = 2
+      ctx.setLineDash([4, 3])
+      ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(mx, my); ctx.stroke()
+      ctx.setLineDash([])
+      ctx.fillStyle = "#ffb84d"; ctx.strokeStyle = "#0b1420"; ctx.lineWidth = 1.5
+      ctx.beginPath(); ctx.moveTo(mx, my - 7); ctx.lineTo(mx + 7, my); ctx.lineTo(mx, my + 7); ctx.lineTo(mx - 7, my); ctx.closePath(); ctx.fill(); ctx.stroke()
+      var label = sky.frame === 1 ? "Пн" : "антена " + angle + "°"
+      ctx.font = "bold 11px sans-serif"; ctx.textAlign = Math.sin(rad) >= 0 ? "left" : "right"
+      var lx = mx + (Math.sin(rad) >= 0 ? 10 : -10), ly = my + (Math.cos(rad) >= 0 ? -6 : 14)
+      ctx.lineWidth = 3; ctx.strokeStyle = "#0b1420"; ctx.strokeText(label, lx, ly)
+      ctx.fillStyle = "#ffb84d"; ctx.fillText(label, lx, ly)
       // The drone, nose up: four arms with rotors and an arrow at the nose.
       var a = r * 0.2
       ctx.strokeStyle = "#ffffff"; ctx.fillStyle = "rgba(11,20,32,0.75)"; ctx.lineWidth = 2
