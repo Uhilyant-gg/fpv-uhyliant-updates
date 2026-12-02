@@ -1,0 +1,33 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+// One state per line (owner, 2026-12-02: compact windows «Зв’язок» and «Обладнання»): a dot, a name,
+// the value, optional small buttons at the end. A grey explanation, when there is one, opens with a
+// click on the line; anything else (settings, results) goes under it through `below`.
+ColumnLayout {
+ id: line
+ Theme { id: theme }
+ property string title: ""
+ property string value: ""
+ property string detail: ""
+ property color dot: theme.textDim
+ property bool expanded: false
+ property int titleWidth: 110
+ default property alias extra: tail.data
+ property alias below: under.data
+ Layout.fillWidth: true
+ spacing: 2
+ RowLayout {
+  Layout.fillWidth: true
+  spacing: 8
+  Rectangle { width: 10; height: 10; radius: 5; color: line.dot }
+  Text { text: line.title; color: theme.textDim; font.pixelSize: 13; Layout.preferredWidth: line.titleWidth; elide: Text.ElideRight }
+  Text { text: line.value; color: theme.text; font.pixelSize: 14; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
+  Text { visible: line.detail !== ""; text: line.expanded ? "▾" : "▸"; color: theme.textFaint; font.pixelSize: 12 }
+  Row { id: tail; spacing: 4 }
+ }
+ Text { objectName: "compactLineDetail"; visible: line.expanded && line.detail !== ""; text: line.detail; color: theme.textDim; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true; Layout.leftMargin: 18 }
+ ColumnLayout { id: under; Layout.fillWidth: true; Layout.leftMargin: 18; visible: children.length > 0; spacing: 4 }
+ TapHandler { enabled: line.detail !== ""; onTapped: line.expanded = !line.expanded }
+}

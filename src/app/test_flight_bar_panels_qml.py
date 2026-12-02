@@ -227,20 +227,17 @@ def value_texts(item):
     return [t for t in texts if isinstance(t, str) and t]
 texts = value_texts(hw)
 assert 'H.265 · 1280×720 · 30 к/с · 3,2 Мбіт/с' in texts, texts
-assert 'повний кадр кожні 1 с · у камері задано: 1920×1080, 60 к/с, 4,1 Мбіт/с, повний кадр кожні 1 с' in texts, texts
-assert 'Кам 1 · OpenIPC fpv' in texts and 'Пульт готовий' in texts, texts
+assert any(t.endswith('повний кадр кожні 1 с · у камері задано: 1920×1080, 60 к/с, 4,1 Мбіт/с, повний кадр кожні 1 с') for t in texts), texts
+assert 'Кам 1' in texts and 'Пульт готовий' in texts and any('OpenIPC fpv' in t for t in texts), texts
 assert 'дані надходять' in texts and '16,4 В' in texts, texts
 # Owner (2026-12-02): the network and the link moved to «Зв’язок»; «Обладнання» is the hardware only.
 for gone in ('hardwareLink', 'hardwareInternet', 'hardwareZeroTier', 'hardwareStarlinkDish', 'hardwareNetworkDetails', 'hardwareStarlink'):
     assert hw.findChild(QObject, gone) is None, gone
-assert child(hw, 'hardwarePower').property('visible') or True
-fold = child(hw, 'hardwareShowOk')
-assert fold.property('visible') and fold.property('text').startswith('Ще '), fold.property('text')
-assert not child(hw, 'hardwareCamera').property('visible'), 'a working camera is folded away'
-fold.clicked.emit()
-app.processEvents()
-assert child(hw, 'hardwareCamera').property('visible') and fold.property('text') == 'Сховати справне ▾'
-fold.clicked.emit()
+# Owner (2026-12-02): groups, one line each, no «Перевірити зараз», «Шукати знову» or «Сховати справне».
+for gone in ('hardwareShowOk', 'hardwareCheckNow', 'fcLinkSearch'):
+    assert hw.findChild(QObject, gone) is None, gone
+assert child(hw, 'hardwareCamera').property('visible'), 'everything shows, problems first in their group'
+assert child(hw, 'fcLinkMore') is not None, 'rare actions sit under «⋯»'
 
 # «Зв’язок»: the channel, the internet on this PC, ZeroTier, the dish and the PC network.
 ctexts = value_texts(cp)

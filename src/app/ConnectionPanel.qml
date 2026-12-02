@@ -34,31 +34,6 @@ Item {
  function last(name) { var v = root.history[name] || []; return v.length ? v[v.length - 1] : null }
  function num(v, digits) { return v === null || v === undefined || v < 0 ? "—" : Number(v).toFixed(digits || 0).replace(".", ",") }
 
- // One state per line (owner, 2026-12-02: a compact window): dot, name, value, an optional button.
- // A grey explanation, when there is one, opens with a click on the line.
- component Line: ColumnLayout {
-  id: line
-  property string title: ""
-  property string value: ""
-  property string detail: ""
-  property color dot: theme.textDim
-  property bool expanded: false
-  default property alias extra: tail.data
-  Layout.fillWidth: true
-  spacing: 0
-  RowLayout {
-   Layout.fillWidth: true
-   spacing: 8
-   Rectangle { width: 10; height: 10; radius: 5; color: line.dot }
-   Text { text: line.title; color: theme.textDim; font.pixelSize: 13; Layout.preferredWidth: 110; elide: Text.ElideRight }
-   Text { text: line.value; color: theme.text; font.pixelSize: 14; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
-   Text { visible: line.detail !== ""; text: line.expanded ? "▾" : "▸"; color: theme.textFaint; font.pixelSize: 12 }
-   Row { id: tail; spacing: 4 }
-  }
-  Text { visible: line.expanded && line.detail !== ""; text: line.detail; color: theme.textDim; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true; Layout.leftMargin: 18 }
-  TapHandler { enabled: line.detail !== ""; onTapped: line.expanded = !line.expanded }
- }
-
  // One chart: lines of the last 60 s, scaled to their own highest value.
  component Chart: ColumnLayout {
   id: chart
@@ -126,7 +101,7 @@ Item {
    ColumnLayout {
    Layout.fillWidth: true
    spacing: 6
-   Line {
+   CompactLine {
     objectName: "connectionChannel"
     // A camera pushing to a static IP is not pinged: the video arriving is its answer.
     readonly property bool pushing: root.kind === "static" && root.doctor.hasStream === true && !(typeof linkMonitor !== "undefined" && linkMonitor && linkMonitor.lost)
@@ -135,21 +110,21 @@ Item {
     detail: root.streamText()
     dot: pushing ? theme.ok : root.stateColor(root.link.state)
    }
-   Line {
+   CompactLine {
     objectName: "connectionInternet"
     visible: root.kind !== "" && root.kind !== "local"
     title: "Інтернет ПК"
     value: root.doctor.internet === true ? "є" : (root.doctor.internet === false ? "немає · перевірте роутер або провайдера" : "перевіряю…")
     dot: root.doctor.internet === true ? theme.ok : (root.doctor.internet === false ? theme.bad : theme.warn)
    }
-   Line {
+   CompactLine {
     objectName: "connectionZeroTier"
     visible: root.kind === "cloud"
     title: "ZeroTier"
     value: connectionsRuntime.zerotierText || "немає даних"
     dot: connectionsRuntime.zerotierState === "ok" ? theme.ok : theme.bad
    }
-   Line {
+   CompactLine {
     objectName: "connectionStarlink"
     visible: root.dishKnown && (root.starlink || starlinkDish.available)
     title: "Starlink"
@@ -158,7 +133,7 @@ Item {
     Button { objectName: "connectionOpenStarlink"; text: "▸"; flat: true; width: 32; height: 28; padding: 0; onClicked: root.openStarlink(); HoverHint { text: "Відкрити панель Starlink: усі дані антени й карта неба." } }
    }
    // A quick check of the internet from this PC: well-known DNS servers (owner, 2026-12-02).
-   Line {
+   CompactLine {
     id: dnsRow
     objectName: "connectionDnsPing"
     readonly property bool known: typeof dnsPing !== "undefined" && dnsPing !== null

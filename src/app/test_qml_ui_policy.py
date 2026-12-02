@@ -32,6 +32,7 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "ExtraVideoWindow.qml",
                 "DetachedWindowControls.qml",
                 "HealthRow.qml",
+                "CompactLine.qml",
                 "FlightBar.qml",
                 "AudioPanel.qml",
                 "FlightLogPanel.qml",
