@@ -22,9 +22,10 @@
 
 ## Open items (keep current)
 
-- Now (2026-12-02): 2.0.33 RELEASED to the test channel (PR #244, run 46812690248 green; public manifest = 2.0.33;
-  stations on 2.0.32 update by themselves). The owner tests 2.0.33: collect remarks, release on «запуск».
-  Fixes for 2.0.34 (on the branch): the OSD horizon/ladder canvas covers the whole picture (it was cut by its
+- Now (2026-12-02): 2.0.34 goes to the test channel (owner: «запускай збірку і продовжимо в новому сеансі»).
+  Next session: check the 2.0.34 release, then the owner tests it (thermal presets and «Обладнання» → USB line
+  on the real SSC30KQ are the first things to verify). 2.0.33 was released (PR #244, run 46812690248).
+  2.0.34 contents: the OSD horizon/ladder canvas covers the whole picture (it was cut by its
   centre box at a steep pitch); ladder rungs within ±45° of the present pitch; skyground tint stays in the box.
   Map: the trail is kept by the station (flight_track.py, 2×/s, whole flight, thinned) and reaches the arrow;
   without a fresh position the arrow stays grey with seconds beside it, cleared only when leaving the flight
