@@ -167,7 +167,8 @@ ApplicationWindow {
     x: streamsSidebar.width + 6
     y: (flightBar.visible ? flightBar.height : 0) + 6
     padding: 0
-    background: Rectangle { color: theme.surface; border.color: theme.lineStrong; radius: 12 }
+    // Half see-through: the video under it stays visible while the picture is set (owner, 2026-12-02).
+    background: Rectangle { color: Qt.rgba(theme.surface.r, theme.surface.g, theme.surface.b, 0.72); border.color: theme.lineStrong; radius: 12 }
     contentItem: StreamSettingsPanel {
      id: streamSettingsContent
      onCloseRequested: streamSettingsPopup.close()
