@@ -37,7 +37,10 @@
   / secret scanning). Done anyway (PR #240): updates are served from the public repo
   «Uhilyant-gg/fpv-uhyliant-releases» (secret RELEASES_REPO_TOKEN, Pages on main / root): the signed
   manifest points its download there, the pipeline uploads the package there and pushes
-  <channel>/release.json to it, the station reads it first; the manifest is still committed here too.
+  <channel>/release.json to it, the station reads it first. Since 2.0.32 (main is protected by the
+  ruleset «ЗАХИСТ», GitHub Actions is not a bypass actor — owner's choice) the release does NOT commit the
+  manifest here any more, only pushes the tag; the old address here stays at 2.0.31, so a station on
+  2.0.31 installs 2.0.32 by hand once (the owner did / does), then updates come from the public repo.
   So the repo can go private later without breaking updates (a station must first run a version
   ≥ the next release, or install that one by hand). Agreed to add: a LICENSE «власницьке ПЗ, усі права
   захищено» (legal protection only; a public repo cannot be protected technically). Later, if the
