@@ -216,8 +216,9 @@ bar.setProperty('linkLost', True)
 bar.setProperty('linkLostSeconds', 4)
 app.processEvents()
 assert link.property('value') == 'немає відео 4 с'
-assert child(bar, 'flightMenuToggle').property('text') == '☰', 'small icon buttons'
-assert bar.findChild(QObject, 'flightBarLeave') is None, 'no «Головна» on the bar: leaving the flight only through the menu'
+# Owner (2026-12-02): no flight-screen menu; leaving is one button on the bar.
+assert bar.findChild(QObject, 'flightMenuToggle') is None, 'no ☰ menu'
+assert child(bar, 'flightBarLeave').property('text').startswith('⏏')
 
 hw = load('HardwarePanel.qml', video={'streamId': 's1', 'state': 'playing', 'width': 1280, 'height': 720},
           telemetry={'connected': True, 'batteryVoltage': 16.4, 'satellites': 12})

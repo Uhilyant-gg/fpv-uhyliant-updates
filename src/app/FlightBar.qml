@@ -13,7 +13,6 @@ Rectangle {
  signal openConnection()
  signal openStarlink()
  signal openBroadcastSettings()
- signal openMenu()
  signal leaveFlight()
  signal hideRequested()
  property var telemetry: ({})
@@ -372,7 +371,15 @@ Rectangle {
    elide: Text.ElideRight
    Layout.maximumWidth: root.compact ? 150 : 240
   }
-  BarButton { objectName: "flightMenuToggle"; text: "☰"; onClicked: root.openMenu(); HoverHint { text: "Меню" } }
+  // No flight-screen menu (owner, 2026-12-02): everything it held is on the screen; leaving is one button.
+  BarButton {
+   objectName: "flightBarLeave"
+   readonly property bool sim: typeof setupSim !== "undefined" && setupSim !== null && setupSim.active
+   text: root.compact ? "⏏" : "⏏ Вийти"
+   onClicked: root.leaveFlight()
+   contentItem: Text { text: parent.text; font: parent.font; color: theme.bad; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+   HoverHint { text: parent.sim ? "Вийти з симуляції на головний екран." : "Відключити дрон і повернутися на головний екран. Якщо дрон заармлено — станція перепитає." }
+  }
   BarButton {
    objectName: "flightBarHide"
    text: "▴"
