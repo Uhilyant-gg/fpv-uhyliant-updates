@@ -186,6 +186,11 @@ USB_CHANNEL = 2  # the thermal camera on the USB capture card, encoded by the sa
 USB_CONTROLS = ("bitrate", "size", "fps", "gopSize")
 
 
+def _brief(preset: dict) -> dict:
+    """A preset in short, for the presets menu on the flight bar."""
+    return {k: preset[k] for k in ("name", "size", "fps", "bitrateKbps") if k in preset}
+
+
 def channel_of(channel) -> int:
     """0 the camera's main stream, 1 its second stream, 2 the USB device it encodes."""
     try:
@@ -306,6 +311,7 @@ class VideoPresetsRuntime(Simulated, QObject):
         self._stream_name = ""
         # What each stream is set to in the camera, read back by the station: device id -> {video, at}.
         self._now = {}
+        self._read_tries = {}  # device id -> when the station last read the stream by itself
         self._sim_now = {}  # «Польотний екран з симуляцією»: a stream set by hand, for show only
         self._done.connect(self._finish)
         if hasattr(devices, "changed"):
@@ -730,16 +736,59 @@ class VideoPresetsRuntime(Simulated, QObject):
         if self.simulating:
             c = self.sim_choice(channel)
             ladder = build_usb_ladder(SIM_USB_MODES) if channel_of(channel) == USB_CHANNEL else DEFAULTS
-            return [{"key": k, "name": ladder[k]["name"], "active": k == c["key"] and not c["auto"]} for k in KEYS]
+            return [{**_brief(ladder[k]), "key": k, "active": k == c["key"] and not c["auto"]} for k in KEYS]
 
         def rows():
             return [
-                {"key": k, "name": self._slot(k)["name"], "active": k == self.activeKey and not self.auto}
+                {**_brief(self._slot(k)), "key": k, "active": k == self.activeKey and not self.auto}
                 for k in KEYS
                 if self._slot(k) is not None
             ]
 
         return self._on(channel, rows)
+
+    @Slot(int, result="QVariantMap")
+    def nowFor(self, channel):
+        """What the camera holds for one stream (read back), for its row on the flight bar."""
+        return dict(self._on(channel, lambda: self.cameraNow) or {})
+
+    @Slot(int, result="QVariantMap")
+    def wantFor(self, channel):
+        """The preset the stream should hold (empty when none): what differs from it is marked on the bar."""
+        if self.simulating:
+            c = self.sim_choice(channel)
+            return {"size": c["size"], "fps": c["fps"], "bitrateKbps": c["kbps"]}
+
+        def want():
+            preset = self._slot(self.activeKey) if self._device_id() and self.activeKey else None
+            if not preset:
+                return {}
+            return {**_brief(preset), "bitrateKbps": self.bitrateKbps or preset["bitrateKbps"]}
+
+        return dict(self._on(channel, want) or {})
+
+    @Slot(int, result="QVariantMap")
+    def autoLimitsFor(self, channel):
+        return dict(self._on(channel, self._limits) or {})
+
+    @Slot(int, result=bool)
+    def readFor(self, channel):
+        """The station reads a stream's settings by itself when it does not know them yet (once a minute
+        at most per stream), so the flight bar shows what is really in the camera."""
+        if self.simulating or self._busy:
+            return False
+
+        def read():
+            device_id = self._device_id()
+            if not device_id or self.cameraNow.get("known"):
+                return False
+            now = self._clock()
+            if now - self._read_tries.get(device_id, -1e9) < 60:
+                return False
+            self._read_tries[device_id] = now
+            return self._start({"read": True}, read_commands(self._channel), "Читаю налаштування з камери…")
+
+        return bool(self._on(channel, read))
 
     @Slot(int, str, result=bool)
     def chooseFor(self, channel, key):
@@ -873,12 +922,13 @@ class VideoPresetsRuntime(Simulated, QObject):
         if not device_id:
             return False
         camera = self._camera()
-        camera["slots"] = build_ladder()
+        ladder = build_usb_ladder(self._usb().get("modes")) if self._channel == USB_CHANNEL else build_ladder()
+        camera["slots"] = {k: dict(v) for k, v in ladder.items()}
         if camera.get("active") not in camera["slots"]:
             camera["active"] = ""
         self._data[device_id] = camera
         self._store.save(self._data)
-        self._say("Пресети побудовано заново", True)
+        self._say("Стандартні пресети відновлено", True)
         return True
 
     @Slot(str, result=bool)

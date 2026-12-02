@@ -22,7 +22,15 @@
 
 ## Open items (keep current)
 
-- Now (2026-12-02): 2.0.37 RELEASED to the test channel (PR #249, run 46950212749 green; public manifest =
+- In work for 2.0.38 (branch, not released): owner's remark on 2.0.37 presets — «Пресети відео» window is
+  setup only (a click opens that preset's settings under it, nothing is sent to the camera; «Зараз у камері»
+  and the «Авто» switch removed, «Межі «Авто»» stay, «Відновити стандартні» under «⋯», Кам 2 restores the
+  thermal ladder); presets/«Авто» are switched only on the flight bar beside the camera's number: the menu
+  shows each preset in short (size · fps · Mbit/s) and «Авто» with its limits; the row shows size and codec
+  as read from the camera (nowFor/wantFor/readFor: the station reads a stream it does not know by itself,
+  once a minute at most), received fps and Mbit/s, delay; what the camera holds otherwise than the preset is
+  yellow. Collect further remarks; release only on «випускай».
+- 2.0.37 (2026-12-02): RELEASED to the test channel (PR #249, run 46950212749 green; public manifest =
   2.0.37; delayed ~2.5 h by a GitHub Actions outage). CodeQL fixes merged to main without a release (PR #250:
   disabled stub workflows get `permissions: {}`, relay tests no longer bind 0.0.0.0; alerts #1–#3, #8, #9
   closed); the owner dismisses the 3 code alerts #5–#7 (rtp_relay.py / push_video.py) as «won't fix» (the

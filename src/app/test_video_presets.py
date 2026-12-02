@@ -400,3 +400,35 @@ def test_reading_back_parses_the_camera_answers():
     finally:
         cs.with_camera = original
     assert result["read"] == {"codec": "h265", "size": "1280x720", "fps": 60, "bitrateKbps": 3072, "gopS": 1}
+
+
+def test_the_flight_bar_gets_what_the_camera_holds_and_reads_it_by_itself(tmp_path):
+    read = {"codec": "h265", "size": "1280x720", "fps": 30, "bitrateKbps": 2048, "gopS": 1}
+    rt, sent, _ = make(tmp_path, result={"state": "applied", "read": read})
+    clock = [100.0]
+    rt._clock = lambda: clock[0]
+    assert rt.presetsFor(0)[4] == {
+        "key": "6",
+        "name": rt.slots[4]["name"],
+        "size": rt.slots[4]["size"],
+        "fps": rt.slots[4]["fps"],
+        "bitrateKbps": rt.slots[4]["bitrateKbps"],
+        "active": False,
+    }, "the menu shows each preset in short"
+    assert rt.readFor(0) and sent[-1][1][0] == "cli -g .video0.codec"
+    now = rt.nowFor(0)
+    assert now["size"] == "1280x720" and now["codec"] == "h265" and now["known"]
+    assert not rt.readFor(0), "known: not read again"
+    assert rt.wantFor(0) == {}, "no preset chosen yet"
+    rt.apply("2")
+    assert rt.wantFor(0)["size"] == rt.slots[0]["size"]
+    assert rt.autoLimitsFor(0)["maxKbps"] == vp.AUTO_LIMIT_DEFAULTS["maxKbps"]
+
+
+def test_reading_by_itself_is_not_repeated_more_than_once_a_minute(tmp_path):
+    rt, sent, _ = make(tmp_path, result={"state": "failed", "message": "немає"})
+    clock = [100.0]
+    rt._clock = lambda: clock[0]
+    assert rt.readFor(0) and not rt.readFor(0)
+    clock[0] += 61
+    assert rt.readFor(0) and len(sent) == 2

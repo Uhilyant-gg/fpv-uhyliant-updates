@@ -64,30 +64,24 @@ def all_named(name):
     walk(panel)
     return found
 
-applies = all_named('videoPresetApply')
-assert len(applies) == 9, len(applies)
-assert all(a.property('enabled') for a in applies), 'every slot is filled by the station'
-applies[2].clicked.emit()
+rows = all_named('videoPresetEdit')
+assert len(rows) == 9, len(rows)
+assert not all_named('videoPresetsNow') and not all_named('videoPresetsAuto'), 'only the setup here'
+rows[2].clicked.emit()
 app.processEvents()
-assert runtime.activeKey == '4' and sent[0][3] == 'cli -s .video0.bitrate 1024'
-message = all_named('videoPresetsMessage')[0]
-assert message.property('text') == 'Пресет 4 «Слабкий канал» застосовано в камері'
-
-auto = all_named('videoPresetsAuto')[0]
-auto.toggle(); auto.toggled.emit()
+assert runtime.activeKey == '' and not sent, 'a click here opens the settings, it does not switch'
+editors = all_named('videoPresetEditor')
+assert len(editors) == 1 and editors[0].property('visible')
+assert all_named('videoPresetName')[0].property('text') == 'Слабкий канал'
+rows[7].clicked.emit()
 app.processEvents()
-assert runtime.auto and runtime.label.startswith('Авто · 4')
-applies[1].clicked.emit()
-app.processEvents()
-assert not runtime.auto and runtime.activeKey == '3', 'a click by the pilot turns Auto off'
-all_named('videoPresetEdit')[7].clicked.emit()
-app.processEvents()
-assert all_named('videoPresetEditor')[0].property('visible')
+assert len(all_named('videoPresetEditor')) == 1, 'one preset open at a time'
 all_named('videoPresetName')[0].setProperty('text', 'Ніч')
 all_named('videoPresetSave')[0].clicked.emit()
 app.processEvents()
 assert runtime.slots[7]['name'] == 'Ніч' and runtime.slots[7]['size'] == '1280x720'
-assert not all_named('videoPresetEditor')[0].property('visible')
+assert not all_named('videoPresetEditor'), 'closed after saving'
+assert not sent, 'nothing sent to the camera from this window'
 print('ok')
 """
 
