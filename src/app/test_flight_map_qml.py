@@ -48,6 +48,10 @@ sys.path.insert(0, str(pathlib.Path(sys.argv[1]).parent))
 from map_marks import MapMarksRuntime
 marks = MapMarksRuntime(pathlib.Path(tempfile.mkdtemp()) / "marks.json")
 engine.rootContext().setContextProperty("mapMarks", marks)
+from flight_track import FlightTrackRuntime
+track = FlightTrackRuntime(tel, interval_ms=100)
+engine.rootContext().setContextProperty("flightTrack", track)
+track.setActive(True)
 component = QQmlComponent(engine, QUrl.fromLocalFile(sys.argv[1]))
 item = component.create()
 assert item is not None, [e.toString() for e in component.errors()]
@@ -85,7 +89,7 @@ assert abs(item.property("centerLatitude") - 50.45) < 1e-6 and abs(item.property
 assert child("flightMapView") is not None
 tel.set(connected=True, latitude=50.46, longitude=30.52, heading=90, homeLatitude=50.44, homeLongitude=30.52)
 pump(1.3)
-assert item.property("trailLength") == 2, item.property("trailLength")
+assert item.property("trailLength") == 3, "the station's two points, then the arrow itself"
 
 course = item.findChild(QObject, "flightMapCourseUp")
 course.clicked.emit()
@@ -143,6 +147,26 @@ pump(0.8)
 expected = 150 * 360 / (256 * 2 ** z)
 assert abs((lon0 - lon1) - expected) < expected * 0.05, (lon0 - lon1, expected)
 assert abs(item.property("centerLongitude") - lon1) < 1e-9, "the map does not slide on after the mouse is let go"
+# Coordinates: a click copies MGRS, the right button latitude, longitude.
+item.copy(child("flightMapDroneMgrs").property("mgrs"))
+assert QGuiApplication.clipboard().text().startswith("36U") and child("flightMapCopied").isVisible()
+# The home point can be hidden; there is no line home.
+assert item.findChild(QObject, "flightMapHomeLine") is None
+assert child("flightMapHome").isVisible()
+item.findChild(QObject, "flightMapShowHome").clicked.emit()
+pump(0.2)
+assert not child("flightMapHome").isVisible()
+item.findChild(QObject, "flightMapShowHome").clicked.emit()
+# The position lost: the last known one stays, grey, with the seconds since.
+tel.set(connected=False)
+pump(2.5)
+assert item.property("hasDrone") and item.property("lastKnown") and not item.property("fromStarlink")
+assert child("flightMapLostSeconds").isVisible() and item.property("lostSeconds") >= 2
+assert abs(item.property("trailLength") - 2) == 0, "the trail stays"
+# Leaving the flight screen forgets it.
+track.setActive(False)
+pump(0.2)
+assert not item.property("lastKnown") and item.property("trailLength") == 0
 # No GPS from the flight controller: the dish's own position, marked as such.
 tel.set(connected=False)
 dish._p = {"lat": 48.5, "lon": 35.0, "alt": 150.0}

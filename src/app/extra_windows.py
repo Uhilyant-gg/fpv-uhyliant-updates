@@ -43,9 +43,9 @@ PICTURE_KEYS = ("brightness", "contrast", "saturation", "gamma", "sharpness", "a
 # Setting up the flight screen without a camera: three teaching streams cut from one real FPV flight
 # (the main camera, a thermal look and a night look), played from files that ship with the station.
 DEMO_STREAMS = (
-    {"id": "demo-main", "name": "Основна камера", "kind": "main", "file": "demo-main.mp4"},
-    {"id": "demo-thermal", "name": "Тепловізор", "kind": "thermal", "file": "demo-thermal.mp4"},
-    {"id": "demo-night", "name": "Нічна камера", "kind": "usb", "file": "demo-night.mp4"},
+    {"id": "demo-main", "name": "Кам 1", "kind": "main", "file": "demo-main.mp4"},
+    {"id": "demo-thermal", "name": "Кам 2", "kind": "thermal", "file": "demo-thermal.mp4"},
+    {"id": "demo-night", "name": "Кам 3", "kind": "usb", "file": "demo-night.mp4"},
 )
 DEMO_KEY = "setup-demo"  # the windows arranged while setting up are kept apart from the cameras'
 
@@ -158,6 +158,11 @@ class ExtraWindowsRuntime(QObject):
         moment of it, as three cameras of one drone filming at once."""
         return float(self._demo_started)
 
+    @staticmethod
+    def _cam(number):
+        """Streams are named by their number (owner, 2026-12-02): «Кам 1», «Кам 2»… not «Тепловізор»."""
+        return f"Кам {number}" if number else ""
+
     def _numbers(self):
         """Streams are told apart by number, not by name: 1 is the main one, the others follow."""
         primary = self._primary_id()
@@ -166,7 +171,6 @@ class ExtraWindowsRuntime(QObject):
 
     @Property("QVariantList", notify=changed)
     def windows(self):
-        names = {s.get("id"): s.get("name", "") for s in self._streams()}
         kinds = {s.get("id"): s.get("kind", "") for s in self._streams()}
         numbers = self._numbers()
         out = []
@@ -175,7 +179,7 @@ class ExtraWindowsRuntime(QObject):
                 {
                     **slot,
                     "index": index,
-                    "name": "Карта" if slot["streamId"] == MAP_ID else names.get(slot["streamId"], ""),
+                    "name": "Карта" if slot["streamId"] == MAP_ID else self._cam(numbers.get(slot["streamId"], 0)),
                     "kind": "map" if slot["streamId"] == MAP_ID else "video",
                     "streamKind": "map" if slot["streamId"] == MAP_ID else kinds.get(slot["streamId"], ""),
                     "number": numbers.get(slot["streamId"], 0),
@@ -206,7 +210,7 @@ class ExtraWindowsRuntime(QObject):
         return [
             {
                 "id": s.get("id"),
-                "name": s.get("name", ""),
+                "name": self._cam(numbers.get(s.get("id"), 0)),
                 "kind": s.get("kind", ""),
                 "slot": open_by_stream.get(s.get("id"), -1),
                 "channel": channel_for(s),
@@ -226,9 +230,13 @@ class ExtraWindowsRuntime(QObject):
         ]
 
     @Property(str, notify=changed)
+    def mainId(self):
+        """The main stream's id (in the simulation the teaching one): its ⚙ «Картинка» is kept under it."""
+        return self._primary_id() or ""
+
+    @Property(str, notify=changed)
     def mainName(self):
-        primary = self._primary_id()
-        return next((s.get("name", "") for s in self._streams() if s.get("id") == primary), "")
+        return self._cam(1) if self._streams() else ""
 
     # --- how each stream is shown in its window -----------------------------------
     @Slot(str, result="QVariantMap")

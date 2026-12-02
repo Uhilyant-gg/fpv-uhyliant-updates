@@ -60,6 +60,18 @@ class MapMarksRuntime(QObject):
     def message(self):
         return self._message
 
+    @Slot(str)
+    def copyText(self, text):
+        """Coordinates to the clipboard (a click on them on the map)."""
+        from PySide6.QtGui import QGuiApplication
+
+        QGuiApplication.clipboard().setText(str(text))
+
+    @Slot(float, float, result=str)
+    def decimalOf(self, lat, lon):
+        """Latitude and longitude as Google Maps and messengers take them."""
+        return f"{lat:.6f}, {lon:.6f}"
+
     @Slot(float, float, result=str)
     def mgrsOf(self, lat, lon):
         try:

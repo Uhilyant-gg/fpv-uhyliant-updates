@@ -26,6 +26,10 @@
   stations on 2.0.32 update by themselves). The owner tests 2.0.33: collect remarks, release on «запуск».
   Fixes for 2.0.34 (on the branch): the OSD horizon/ladder canvas covers the whole picture (it was cut by its
   centre box at a steep pitch); ladder rungs within ±45° of the present pitch; skyground tint stays in the box.
+  Map: the trail is kept by the station (flight_track.py, 2×/s, whole flight, thinned) and reaches the arrow;
+  without a fresh position the arrow stays grey with seconds beside it, cleared only when leaving the flight
+  screen; click on «Дрон: MGRS» / a saved point copies MGRS, right click lat, lon; «H» hides the home point;
+  no green line home. Every stream's ⚙ (the main one too) is «Картинка»; streams are named «Кам 1/2/3».
   2.0.33: «Симуляція польотних показників» (was «Налаштування польотного екрану»): teaching video = real FPV
   flight (Idaho, Chauncy Earl, CC BY 3.0) as a seamless loop, data read from the picture
   (tools/build_demo_video.py → demo/demo-track.json, demo_track.py; each lap = a side of an octagon round

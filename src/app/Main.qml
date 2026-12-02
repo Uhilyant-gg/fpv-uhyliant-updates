@@ -49,6 +49,9 @@ ApplicationWindow {
  onConnectedChanged: { account.setInFlight(connected); if (!connected) { dvrRuntime.stop(); extraWindows.closeAll(); w.mainSource = -1; connectionsRuntime.resumeListening() } else connectionsRuntime.pauseListening() }
  function attachDvrSink(){var sink=player.videoOutput ? player.videoOutput.videoSink : null;dvrRuntime.setVideoSink(sink);broadcastRuntime.setVideoSink(sink);linkMonitor.setVideoSink(sink)}
  property bool linkWatchActive: connected && !serviceMode
+ // The drone's way on the map is kept for the whole time on the flight screen (real or simulated).
+ property bool trackActive: (connected && !serviceMode) || setupMode
+ onTrackActiveChanged: flightTrack.setActive(trackActive)
  onLinkWatchActiveChanged: {linkMonitor.setActive(linkWatchActive);linkDoctor.setActive(linkWatchActive);controllerActions.setActive(linkWatchActive);starlinkDish.setActive(linkWatchActive);cameraAudio.setActive(linkWatchActive);blackBox.setActive(linkWatchActive);windRuntime.setActive(linkWatchActive);mapTiles.setActive(linkWatchActive);fcLink.setActive(linkWatchActive);if(linkWatchActive){flightAlerts.resetSession();flightSummaryPopup.close()}}
  Connections{target:controllerActions;function onSwapRequested(){w.swapWindows()}}
  Connections{target:linkDoctor;function onRetryNeeded(){w.recoverPrimary()}}
@@ -157,7 +160,7 @@ ApplicationWindow {
     onArrangeOsd: w.osdMoving ? w.finishOsdMove(true) : w.startOsdMove()
     onOpenOsdSettings: w.openOsdSettings()
     onOpenStreamSettings: function(stream) {
-     if (stream.kind === "main") { videoPresets.editStream(0, ""); videoPresetsPopup.open(); return }
+     // Every stream's ⚙, the main one too, is its «Картинка» (owner, 2026-12-02): presets live on the top bar.
      streamSettingsContent.stream = stream
      streamSettingsPopup.open()
     }

@@ -144,8 +144,8 @@ Rectangle {
     on: true
     number: 1
     dot: root.dotFor({ kind: "main" }, 0)
-    readonly property var stream: ({ id: streamWorkspace.state.primaryId || "", name: extraWindows.mainName || "Основне відео", kind: "main", channel: 0 })
-    hint: "1 · " + stream.name + " — на великому екрані. ⚙ — пресети якості."
+    readonly property var stream: ({ id: extraWindows.mainId || streamWorkspace.state.primaryId || "", name: extraWindows.mainName || "Кам 1", kind: "main", channel: 0 })
+    hint: "Кам 1 — на великому екрані. ⚙ — картинка (яскравість, контраст…)."
     onSettingsRequested: root.openStreamSettings(stream)
    }
    Repeater {

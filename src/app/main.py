@@ -533,6 +533,9 @@ def main():
     from map_marks import MapMarksRuntime
 
     map_marks = MapMarksRuntime(PERSONAL_DATA / 'map-marks.json')
+    from flight_track import FlightTrackRuntime
+
+    flight_track = FlightTrackRuntime(telemetry)
     from wind import WindRuntime
 
     wind_runtime = WindRuntime(telemetry, fallback=lambda: starlink_dish.position)
@@ -640,6 +643,7 @@ def main():
         ('groupServer', group),
         ('zerotierSetup', zerotier_setup),
         ('setupSim', setup_sim),
+        ('flightTrack', flight_track),
     ]:
         ctx.setContextProperty(name, obj)
     ctx.setContextProperty('appWindowTitle', WINDOW_TITLE)
