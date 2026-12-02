@@ -317,6 +317,10 @@ class SetupSimRuntime(QObject):
             'batteryVoltage': voltage,
             'current': current,
             'batteryRemaining': battery,
+            # A 4S 1800 mAh pack: what is drawn follows what is left.
+            'consumedMah': round(1800 * (100 - battery) / 100),
+            'cellCount': 4,
+            'cellVoltage': round(voltage / 4, 2),
             'gpsFix': 3 if gps else 1,
             'satellites': 16 if gps else 4,
             'hdop': 0.8 if gps else 9.9,

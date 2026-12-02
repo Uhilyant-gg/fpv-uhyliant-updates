@@ -15,6 +15,7 @@ MSP_RAW_GPS = 106
 MSP_ATTITUDE = 108
 MSP_ALTITUDE = 109
 MSP_ANALOG = 110
+MSP_BATTERY_STATE = 130
 READ_ONLY_COMMANDS = (
     MSP_API_VERSION,
     MSP_FC_VARIANT,
@@ -24,6 +25,7 @@ READ_ONLY_COMMANDS = (
     MSP_ATTITUDE,
     MSP_ALTITUDE,
     MSP_ANALOG,
+    MSP_BATTERY_STATE,
 )
 
 
@@ -220,8 +222,16 @@ class MspRuntime(QObject):
         elif command == MSP_ALTITUDE and len(payload) >= 4:
             self._set({'altitude': struct.unpack_from('<i', payload)[0] / 100})
         elif command == MSP_ANALOG and len(payload) >= 7:
-            voltage, _mah, rssi, current = struct.unpack_from('<BHHH', payload)
-            self._set({'batteryVoltage': voltage / 10, 'current': current / 100, 'rssi': rssi})
+            voltage, mah, rssi, current = struct.unpack_from('<BHHH', payload)
+            self._set({'batteryVoltage': voltage / 10, 'current': current / 100, 'rssi': rssi, 'consumedMah': mah})
+        elif command == MSP_BATTERY_STATE and len(payload) >= 9:
+            # cells, capacity (mAh), voltage (0.1 V), drawn (mAh), amperage (0.01 A); newer: voltage (0.01 V)
+            cells, _capacity, volt_dv, drawn, _amps = struct.unpack_from('<BHBHH', payload)
+            volts = struct.unpack_from('<H', payload, 10)[0] / 100 if len(payload) >= 12 else volt_dv / 10
+            values = {'consumedMah': drawn}
+            if cells > 0 and volts > 0:
+                values.update({'cellCount': cells, 'cellVoltage': round(volts / cells, 2)})
+            self._set(values)
         elif command == MSP_RAW_GPS and len(payload) >= 16:
             fix, sats, lat, lon, alt, speed, course = struct.unpack_from('<BBiihHH', payload)
             self._set(

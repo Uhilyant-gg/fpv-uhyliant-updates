@@ -24,7 +24,7 @@ STALE_AFTER = {
 }
 GROUP_FIELDS = {
     "heartbeat": ("armed", "flightMode"),
-    "battery": ("batteryVoltage", "current", "batteryRemaining"),
+    "battery": ("batteryVoltage", "current", "batteryRemaining", "consumedMah", "cellCount", "cellVoltage"),
     "gps": ("gpsFix", "satellites", "hdop"),
     "position": (
         "altitude",
@@ -283,6 +283,13 @@ class MavlinkWorker(QThread):
             }
             if valid:
                 values["batteryVoltage"] = sum(valid) / 1000.0
+            # Per-cell voltages only when the controller gives each cell (one value is the pack total).
+            if len(valid) > 1:
+                values["cellCount"] = len(valid)
+                values["cellVoltage"] = round(sum(valid) / len(valid) / 1000.0, 2)
+            consumed = getattr(msg, "current_consumed", -1)
+            if consumed is not None and consumed >= 0:
+                values["consumedMah"] = int(consumed)
             self._emit("battery", **values)
         elif kind == "GPS_RAW_INT":
             sats = int(getattr(msg, "satellites_visible", 0))

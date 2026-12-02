@@ -4,6 +4,7 @@ from msp_runtime import (
     MSP_ALTITUDE,
     MSP_ANALOG,
     MSP_ATTITUDE,
+    MSP_BATTERY_STATE,
     MSP_RAW_GPS,
     MspParser,
     MspRuntime,
@@ -86,3 +87,14 @@ class MspRuntimeTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class MspBatteryTests(unittest.TestCase):
+    def test_drawn_and_per_cell_voltage(self):
+        runtime = MspRuntime(clock=lambda: 5.0)
+        runtime.feed(response_v1(MSP_ANALOG, struct.pack('<BHHH', 162, 640, 75, 2050)))
+        self.assertEqual(runtime.telemetry['consumedMah'], 640)
+        # 4 cells, 1800 mAh, 16.4 V, 700 mAh drawn, 20.5 A, state, 16.40 V
+        runtime.feed(response_v1(MSP_BATTERY_STATE, struct.pack('<BHBHHBH', 4, 1800, 164, 700, 2050, 0, 1640)))
+        telemetry = runtime.telemetry
+        self.assertEqual((telemetry['cellCount'], telemetry['cellVoltage'], telemetry['consumedMah']), (4, 4.1, 700))

@@ -82,6 +82,23 @@ class Tests(unittest.TestCase):
         self.assertTrue(snapshot['freshness']['current'])
         self.assertEqual(snapshot['current'], 1.0)
 
+    def test_battery_status_gives_cells_and_consumed(self):
+        worker = MavlinkWorker('udpin:0.0.0.0:14550', 115200)
+        msg = SimpleNamespace(
+            get_type=lambda: 'BATTERY_STATUS',
+            voltages=[4100, 4120, 4080, 4100] + [65535] * 6,
+            current_battery=2050,
+            battery_remaining=60,
+            current_consumed=730,
+        )
+        with (
+            patch.object(worker, '_account', return_value=True),
+            patch('mavlink_runtime.time.monotonic', return_value=16),
+        ):
+            worker._handle(msg)
+            snapshot = worker._snapshot()
+        self.assertEqual((snapshot['cellCount'], snapshot['cellVoltage'], snapshot['consumedMah']), (4, 4.1, 730))
+
     def test_runtime_can_defer_worker_until_qt_startup_completes(self):
         with patch.object(MavlinkRuntime, 'start') as start:
             runtime = MavlinkRuntime(auto_start=False)

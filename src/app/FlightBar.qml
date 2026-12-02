@@ -369,12 +369,14 @@ Rectangle {
   BarButton {
    objectName: "flightBarHardware"
    readonly property string level: root.hardwareLevel()
-   text: "🔧"
+   // A word instead of the wrench (owner, 2026-12-02); the dot before it says the state.
+   text: "Обладнання"
+   leftPadding: 24; rightPadding: 10
    onClicked: root.openHardware()
    Rectangle {
     objectName: "flightBarHardwareDot"
     width: 9; height: 9; radius: 4.5
-    anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 4
+    anchors.left: parent.left; anchors.leftMargin: 9; anchors.verticalCenter: parent.verticalCenter
     color: parent.level === "problem" ? theme.bad : (parent.level === "attention" ? theme.warn : theme.ok)
    }
    HoverHint { text: parent.level === "problem" ? "Обладнання: щось не працює. Натисніть, щоб побачити що." : (parent.level === "attention" ? "Обладнання: щось потребує уваги." : "Обладнання: усе працює.") }
