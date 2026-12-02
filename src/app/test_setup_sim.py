@@ -158,3 +158,24 @@ def test_the_teaching_track_follows_the_video_and_closes_round_the_pilot():
     distances = [track.state(k * d + d / 2)['homeDistance'] for k in range(track.laps)]
     assert all(300 < x < 2000 for x in distances), 'round the pilot, never over them'
     assert abs(start['latitude'] - 50.41) < 0.05, 'fields west of Kyiv'
+
+
+def test_high_latency_ending_never_moves_the_drone_backwards():
+    # Owner (2026-12-02): the trail ran past the arrow on the map: the data jumped 0.8 s back.
+    from setup_sim import LATENCY_AHEAD_S
+
+    now = [0.0]
+    sim = SetupSimRuntime(clock=lambda: now[0])
+    sim.start()
+    now[0] = 5.0
+    sim.toggleScenario('latency')
+    sim._tick()
+    ahead = sim._data_t
+    sim.toggleScenario('latency')
+    now[0] = 5.2
+    sim._tick()
+    assert sim._data_t == ahead, 'the data wait for the picture instead of going back'
+    now[0] = 5.0 + LATENCY_AHEAD_S + 0.3
+    sim._tick()
+    assert sim._data_t > ahead, 'then they go on with the picture'
+    sim.stop()
