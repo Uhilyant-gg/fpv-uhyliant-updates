@@ -52,6 +52,7 @@ READ_COMMANDS = {
 }
 
 TEMP_WARN_C = 90  # the SoC slows down or resets near 100 °C
+TEMP_HOT_C = 75  # hot but working: said on the flight screen too (owner, 2026-12-02)
 LOAD_WARN = 2.0  # on a one- or two-core camera chip
 
 # RTSP paths of majestic: the second stream, and the USB camera encoded by the camera.
@@ -264,6 +265,8 @@ def health_warning(features: dict) -> str:
     health = (features or {}).get("health") or {}
     if (health.get("tempC") or 0) >= TEMP_WARN_C:
         return f"Камера перегрівається: {health['tempC']:g} °C".replace(".", ",")
+    if (health.get("tempC") or 0) >= TEMP_HOT_C:
+        return f"Камера гаряча: {health['tempC']:g} °C · стежте, від 90 °C вона пригальмовує".replace(".", ",")
     if (health.get("load") or 0) >= LOAD_WARN:
         return "Камера перевантажена · можливі посмикування відео"
     return ""

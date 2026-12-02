@@ -55,7 +55,7 @@ Item {
  readonly property var menuItems: [
   {label: "Що нового", detail: updater.updateState === "available" ? "Вийшла версія " + updater.availableVersion : "Історія змін по версіях", glyph: "✦", action: "whatsnew", section: "main", badge: updater.updateState === "available"},
   {label: "Польотні логи", detail: "Що сталося в кожному польоті, і відео", glyph: "▤", action: "flights", section: "main"},
-  {label: "Симуляція польотних показників", detail: "Політ без камери: OSD, вікна, карта, усі попередження", glyph: "▦", action: "flightscreen", section: "main"},
+  {label: "Польотний екран з симуляцією", detail: "Без камери: OSD, вікна, карта, попередження", glyph: "▦", action: "flightscreen", section: "main"},
   {label: "Налаштування станції", detail: "Дрони і пресети, пульт, трансляція", glyph: "⚙", action: "station", section: "main"},
  ]
 
@@ -252,21 +252,28 @@ Item {
     Text { text: "Оновлення до " + updater.availableVersion + ": " + updater.progress + "%"; color: theme.text; font.pixelSize: 14; font.bold: true }
     ProgressBar { from: 0; to: 100; value: updater.progress; Layout.preferredWidth: 140 }
    }
+   // A downloaded update: one green button like «Оновити до…», a small ✕ hides it until the next start.
    RowLayout {
     objectName: "homeUpdateReady"
     visible: updater.updateState === "ready" && !root.restartLater
-    spacing: 8
-    Text { text: "Оновлення " + updater.availableVersion + " готове. Перезапустити станцію?"; color: theme.text; font.pixelSize: 14; font.bold: true }
+    spacing: 2
     Button {
      objectName: "homeUpdateRestart"
-     text: "Так, перезапустити"; font.bold: true
+     text: "⟳  Перезапустити: " + updater.availableVersion
+     font.pixelSize: 15; font.bold: true
      Layout.preferredHeight: theme.target
      onClicked: updater.install()
      background: Rectangle { radius: theme.radius; color: parent.hovered ? Qt.lighter(theme.ok, 1.15) : theme.ok }
      contentItem: Text { text: parent.text; font: parent.font; color: theme.dark ? "#06200f" : "white"; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-     HoverHint { text: "Станція закриється, встановить нову версію і відкриється знову." }
+     HoverHint { text: "Оновлення " + updater.availableVersion + " завантажене. Станція закриється, встановить нову версію і відкриється знову." }
     }
-    Button { objectName: "homeUpdateLater"; text: "Пізніше"; flat: true; Layout.preferredHeight: theme.target; onClicked: root.restartLater = true }
+    Button {
+     objectName: "homeUpdateLater"
+     text: "✕"; flat: true
+     Layout.preferredWidth: 32; Layout.preferredHeight: theme.target
+     onClicked: root.restartLater = true
+     HoverHint { text: "Пізніше: сховати до наступного запуску станції." }
+    }
    }
    RowLayout {
     objectName: "homeUpdateFailed"

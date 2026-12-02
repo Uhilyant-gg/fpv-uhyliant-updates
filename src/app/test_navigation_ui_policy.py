@@ -22,16 +22,16 @@ class NavigationUiPolicyTests(unittest.TestCase):
         for label in (
             '"Що нового"',
             '"Польотні логи"',
-            '"Симуляція польотних показників"',
+            '"Польотний екран з симуляцією"',
             '"Налаштування станції"',
         ):
             self.assertIn(label, self.home)
         for removed in ('label: "Політ"', 'label: "Пристрої"', 'label: "Сервіс"', 'action: "service"'):
             self.assertNotIn(removed, self.home)
-        # Owner (2026-12-02): the flight-screen setup is «Симуляція польотних показників» now.
-        self.assertEqual(self.home.count('Симуляція'), 1, 'one entry, the flight-screen simulation')
+        # Owner (2026-12-02): the flight-screen setup is «Польотний екран з симуляцією» now.
+        self.assertEqual(self.home.count('симуляцією'), 1, 'one entry, the flight-screen simulation')
         self.assertIn('НАЗЕМНА СТАНЦІЯ', self.home)
-        self.assertIn('Так, перезапустити', self.home)
+        self.assertIn('"⟳  Перезапустити: " + updater.availableVersion', self.home)
         header = self.home.split('НАЗЕМНА СТАНЦІЯ', 1)[1].split('МОЇ КАМЕРИ', 1)[0]
         self.assertIn('objectName: "homeUpdate"', header, 'update button sits next to the build version')
         self.assertNotIn('key:"update"', self.main)

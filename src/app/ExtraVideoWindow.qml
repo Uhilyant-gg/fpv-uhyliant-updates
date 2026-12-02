@@ -69,7 +69,7 @@ Item {
  Connections { target: out.videoSink; ignoreUnknownSignals: true; function onVideoFrameChanged() { root.frames++ } }
  Timer { interval: 1000; repeat: true; running: root.win.open === true && !root.isMap; onTriggered: { extraWindows.reportFps(root.slot, root.frames); root.frames = 0 } }
  // A teaching stream keeps to the same moment of the flight as the others (three cameras, one drone).
- // «Симуляція польотних показників»: the teaching stream misbehaves like the simulated link.
+ // «Польотний екран з симуляцією»: the teaching stream misbehaves like the simulated link.
  readonly property var simEffect: extraWindows.demo && typeof setupSim !== "undefined" && setupSim
                                   ? Object.assign({}, setupSim.videoEffect, {soft: (setupSim.videoEffect.softs || {})[String(win.channel)] || 0}) : ({})
  readonly property bool simHold: extraWindows.demo && typeof setupSim !== "undefined" && setupSim !== null && (setupSim.paused || simEffect.frozen === true)
@@ -377,17 +377,41 @@ Item {
    heading: typeof telemetryRuntime !== "undefined" && telemetryRuntime ? Number(telemetryRuntime.telemetry.heading) : NaN
    scaleFactor: 1.2
   }
-  Button { // back into the flight screen; only under the mouse, like the window buttons
-   objectName: "extraAttach" + root.slot
-   visible: detachedHover.hovered
-   z: 5
-   anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 8
-   width: 34; height: 28; padding: 0
-   text: "⧈"
-   background: Rectangle { radius: 6; color: parent.hovered ? "#e040566e" : "#cc132235"; border.color: "#5f7f9e" }
-   contentItem: Text { text: parent.text; color: root.fg; font.pixelSize: 15; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-   onClicked: extraWindows.setDetached(root.slot, false)
-   HoverHint { text: "Повернути на польотний екран." }
+  // The same icons and buttons as the small window on the flight screen (owner, 2026-12-02), under the
+  // mouse and hidden after 6 s of a still mouse.
+  OsdOverlay {
+   objectName: "extraDetachedOsd" + root.slot
+   visible: !root.isMap && (root.win.display || {}).osd === true && station.osdSourceMode !== "video"
+   anchors.fill: parent; anchors.margins: 12
+   z: 3
+   source: station.osdSourceMode; fontColor: station.osdFontColor; outline: station.osdOutline || station.osdFontColor === "auto"
+   thresholds: station.alertThresholds
+   fcLines: typeof fcOsd !== "undefined" && fcOsd ? fcOsd.lines : []
+   fcColumns: typeof fcOsd !== "undefined" && fcOsd ? fcOsd.columns : 30
+   fcRows: typeof fcOsd !== "undefined" && fcOsd ? fcOsd.rows : 16
+   positions: station.osdElements; enabledElements: station.osdEnabledElements; corner: station.osdPosition
+   marks: station.osdMarks
+   opacityValue: station.osdOpacity
+   scaleFactor: station.osdScale * Math.max(0.6, Math.min(1, width / 900))
+   telemetry: typeof telemetryRuntime !== "undefined" && telemetryRuntime ? telemetryRuntime.telemetry : ({})
+   starlinkAvailable: typeof starlinkDish !== "undefined" && starlinkDish ? starlinkDish.available : false
+   starlinkStatus: typeof starlinkDish !== "undefined" && starlinkDish ? starlinkDish.status : ({})
+   starlinkSafety: typeof starlinkDish !== "undefined" && starlinkDish ? starlinkDish.safety : ({})
+  }
+  DetachedWindowControls {
+   window: detachedWindow
+   objectPrefix: "extraDetached" + root.slot
+   iconKind: root.isMap ? "map" : "main"
+   number: root.win.number || 0
+   showFit: !root.isMap
+   fill: (root.win.display || {}).fill === true
+   showOsd: !root.isMap && station.osdSourceMode !== "video"
+   osdOn: (root.win.display || {}).osd === true
+   fg: root.fg
+   onFitToggled: extraWindows.setDisplay(root.win.streamId || "", "fill", !fill)
+   onOsdToggled: extraWindows.setDisplay(root.win.streamId || "", "osd", !osdOn)
+   onAttachRequested: extraWindows.setDetached(root.slot, false)
+   onCloseRequested: extraWindows.close(root.slot)
   }
  }
 }

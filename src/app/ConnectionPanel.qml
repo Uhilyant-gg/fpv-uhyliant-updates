@@ -8,6 +8,23 @@ Item {
  Theme { id: theme }
  id: root
  signal closeRequested()
+ signal openStarlink()
+ // Everything about the network and the link lives here (owner, 2026-12-02): the channel, the
+ // internet on this PC, ZeroTier, the dish in short, the charts and the PC network in detail.
+ readonly property string deviceId: typeof devicesModel !== "undefined" && devicesModel ? devicesModel.activeId : ""
+ readonly property string kind: typeof connectionsRuntime !== "undefined" && connectionsRuntime ? (connectionsRuntime.selected[deviceId] || "") : ""
+ readonly property var link: typeof connectionsRuntime !== "undefined" && connectionsRuntime ? ((connectionsRuntime.statuses[deviceId] || {})[kind] || ({})) : ({})
+ readonly property var doctor: typeof linkDoctor !== "undefined" && linkDoctor ? (linkDoctor.details || ({})) : ({})
+ readonly property bool dishKnown: typeof starlinkDish !== "undefined" && starlinkDish !== null
+ readonly property var netSnap: typeof diagnosticsRuntime !== "undefined" && diagnosticsRuntime ? (diagnosticsRuntime.snapshot || ({})) : ({})
+ readonly property var netHealth: netSnap.networkHealth || ({})
+ property bool netOpen: false
+ function stateColor(state) { return state === "available" ? theme.ok : (state === "unavailable" ? theme.bad : theme.warn) }
+ function streamText() {
+  var d = root.doctor
+  if (!d.hasStream) return ""
+  return "втрачено " + String(d.lossPct).replace(".", ",") + "% пакетів · нерівність " + Math.round(d.jitterMs) + " мс · " + (d.kbps / 1000).toFixed(1).replace(".", ",") + " Мбіт/с" + (d.smoothingMs ? " · згладжування " + d.smoothingMs + " мс" : "")
+ }
  property var history: ({})
  property string linkLabel: ""
  property int outages: 0
@@ -81,7 +98,61 @@ Item {
     text: (root.linkLabel || "Тип зв’язку не вибрано") + " · обривів за політ: " + root.outages + (root.lastCause ? " · останній: " + root.lastCause : "")
     color: theme.text; font.pixelSize: 14; font.bold: true; wrapMode: Text.Wrap; Layout.fillWidth: true
    }
-   Text { text: "Остання хвилина, найновіше справа."; color: theme.textDim; font.pixelSize: 12 }
+   ColumnLayout {
+   Layout.fillWidth: true
+   spacing: 6
+   CompactLine {
+    objectName: "connectionChannel"
+    // A camera pushing to a static IP is not pinged: the video arriving is its answer.
+    readonly property bool pushing: root.kind === "static" && root.doctor.hasStream === true && !(typeof linkMonitor !== "undefined" && linkMonitor && linkMonitor.lost)
+    title: "Канал"
+    value: pushing ? "камера надсилає відео" : (root.link.state === "available" && root.link.latencyMs !== null && root.link.latencyMs !== undefined ? "затримка " + root.link.label : (root.link.label || "немає даних"))
+    detail: root.streamText()
+    dot: pushing ? theme.ok : root.stateColor(root.link.state)
+   }
+   CompactLine {
+    objectName: "connectionInternet"
+    visible: root.kind !== "" && root.kind !== "local"
+    title: "Інтернет ПК"
+    value: root.doctor.internet === true ? "є" : (root.doctor.internet === false ? "немає · перевірте роутер або провайдера" : "перевіряю…")
+    dot: root.doctor.internet === true ? theme.ok : (root.doctor.internet === false ? theme.bad : theme.warn)
+   }
+   CompactLine {
+    objectName: "connectionZeroTier"
+    visible: root.kind === "cloud"
+    title: "ZeroTier"
+    value: connectionsRuntime.zerotierText || "немає даних"
+    dot: connectionsRuntime.zerotierState === "ok" ? theme.ok : theme.bad
+   }
+   CompactLine {
+    objectName: "connectionStarlink"
+    visible: root.dishKnown && (root.starlink || starlinkDish.available)
+    title: "Starlink"
+    value: root.dishKnown && starlinkDish.available ? starlinkDish.status.stateText + " · " + starlinkDish.status.latencyMs + " мс · небо закрите " + String(starlinkDish.status.obstructedPct).replace(".", ",") + "%" : (root.dishKnown ? (starlinkDish.reason || "дані ще не отримано") : "")
+    dot: !root.dishKnown || !starlinkDish.available ? theme.textDim : ((starlinkDish.status.alerts || []).length || starlinkDish.status.currentlyObstructed ? theme.warn : theme.ok)
+    Button { objectName: "connectionOpenStarlink"; text: "▸"; flat: true; width: 32; height: 28; padding: 0; onClicked: root.openStarlink(); HoverHint { text: "Відкрити панель Starlink: усі дані антени й карта неба." } }
+   }
+   // A quick check of the internet from this PC: well-known DNS servers (owner, 2026-12-02).
+   CompactLine {
+    id: dnsRow
+    objectName: "connectionDnsPing"
+    readonly property bool known: typeof dnsPing !== "undefined" && dnsPing !== null
+    readonly property var results: known ? dnsPing.results : []
+    title: "DNS-пінг"
+    value: !known ? "недоступно" : (dnsPing.running ? "перевіряю…" : (results.length === 0 ? "натисніть «Перевірити»" : results.map(function(r) { return r.name + " " + (r.ms === null || r.ms === undefined ? "—" : r.ms) }).join(" · ") + " мс"))
+    detail: known && results.length ? dnsPing.summary + " · " + dnsPing.checkedAt + " · " + results.map(function(r) { return r.name + " " + r.host + " — " + (r.ms === null || r.ms === undefined ? "не відповідає" : r.ms + " мс" + (r.answered < r.tries ? " (відповів " + r.answered + " з " + r.tries + ")" : "")) }).join(", ") : ""
+    dot: !known || dnsPing.running || results.length === 0 ? theme.textDim : (dnsPing.summary.indexOf("Інтернет працює") === 0 ? theme.ok : (dnsPing.summary.indexOf("Інтернету немає") === 0 ? theme.bad : theme.warn))
+    Button {
+     objectName: "connectionDnsPingRun"
+     height: 28; font.pixelSize: 12
+     text: typeof dnsPing !== "undefined" && dnsPing && dnsPing.running ? "…" : "Перевірити"
+     enabled: typeof dnsPing !== "undefined" && dnsPing !== null && !dnsPing.running
+     onClicked: dnsPing.run()
+     HoverHint { text: "Станція тричі звертається до Cloudflare 1.1.1.1, Google 8.8.8.8 і Quad9 9.9.9.9 і показує найкращий час відповіді, мс. Займає кілька секунд." }
+    }
+   }
+   }
+   Text { Layout.topMargin: 6; text: "Остання хвилина, найновіше справа."; color: theme.textDim; font.pixelSize: 12 }
    Chart {
     objectName: "chartPing"
     title: "Пінг: до дрона (зелений) і до сервера групи (синій), мс"
@@ -131,6 +202,42 @@ Item {
     current: root.num(root.last("dishMs")) + " мс · " + root.num(root.last("dishDrop"), 1) + "%"
     floor: 60
     series: [{values: root.history.dishMs || [], color: theme.accent}, {values: (root.history.dishDrop || []).map(function(v) { return v === null ? null : v * 10 }), color: theme.bad}]
+   }
+   // The PC network in detail (was «Мережа ПК детально»): needed rarely, when something does not work.
+   Button {
+    objectName: "connectionNetworkToggle"
+    Layout.topMargin: 6
+    flat: true
+    text: (root.netOpen ? "Мережа ПК детально ▾" : "Мережа ПК детально ▸") + (root.netHealth.state === "problem" || root.netHealth.state === "attention" ? " · потребує уваги" : "")
+    onClicked: root.netOpen = !root.netOpen
+   }
+   ColumnLayout {
+    objectName: "connectionNetwork"
+    visible: root.netOpen
+    Layout.fillWidth: true
+    spacing: 6
+    HealthRow {
+     title: "Мережа ПК"
+     value: ({ready: "готова", attention: "потребує уваги", problem: "проблема", unknown: "невідомо"})[root.netHealth.state] || "невідомо"
+     detail: root.netHealth.problem || ""
+     expanded: true
+     dot: root.netHealth.state === "ready" ? theme.ok : (root.netHealth.state === "problem" ? theme.bad : (root.netHealth.state === "attention" ? theme.warn : theme.textDim))
+    }
+    RowLayout {
+     visible: root.netHealth.remediation !== null && root.netHealth.remediation !== undefined
+     Layout.fillWidth: true
+     Text { text: root.netHealth.remediation ? "Рекомендована дія: " + root.netHealth.remediation.title : ""; color: theme.ok; wrapMode: Text.Wrap; Layout.fillWidth: true }
+     Button { objectName: "connectionNetworkFix"; text: "Виправити"; onClicked: diagnosticsRuntime.applyRemediation(root.netHealth.remediation.action); HoverHint { text: "Виконати лише запропоновану безпечну дію та повторно оцінити стан." } }
+    }
+    Text {
+     text: "Остання дія станції: " + (root.netSnap.lastRemediation && root.netSnap.lastRemediation.action ? (root.netSnap.lastRemediation.title || "безпечна дія станції") + " · " + (root.netSnap.lastRemediation.ok ? "виконано" : "не виконано") : "немає")
+     color: theme.textDim; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true
+    }
+    RowLayout {
+     Layout.fillWidth: true
+     Button { objectName: "connectionExport"; text: "Зберегти діагностику у файл"; onClicked: exportPath.text = diagnosticsRuntime.export(); HoverHint { text: "Зберегти очищений від секретів діагностичний пакет для підтримки." } }
+     Text { id: exportPath; Layout.fillWidth: true; color: theme.ok; elide: Text.ElideMiddle }
+    }
    }
   }
  }

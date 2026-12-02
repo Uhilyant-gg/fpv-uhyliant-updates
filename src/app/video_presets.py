@@ -266,7 +266,7 @@ class VideoPresetsRuntime(Simulated, QObject):
         # What the camera told about the USB device (camera_features «usb»): what the firmware lets the
         # station set (controls) and the capture card's modes (size × frames).
         self._usb_info = usb_info or (lambda: {"controls": list(USB_CONTROLS), "modes": []})
-        # «Симуляція польотних показників»: the presets only look real (per stream; "1" = «Авто»).
+        # «Польотний екран з симуляцією»: the presets only look real (per stream; "1" = «Авто»).
         self._sim_keys = {}
         import time
 
@@ -624,7 +624,7 @@ class VideoPresetsRuntime(Simulated, QObject):
             return False
         return bool(self._on(channel, lambda: self.choose(key)))
 
-    # --- «Симуляція польотних показників» ---------------------------------------------
+    # --- «Польотний екран з симуляцією» ---------------------------------------------
     def simulate(self, values):
         if values is None:
             self._sim_keys = {}

@@ -1,4 +1,4 @@
-"""«Симуляція польотних показників»: the flight screen without a camera, every value simulated.
+"""«Польотний екран з симуляцією»: the flight screen without a camera, every value simulated.
 
 Owner decisions (2026-12-01/02): the flight screen with the teaching video (a real FPV flight, a seamless
 loop) and data read from that very video (demo_track), marked «СИМУЛЯЦІЯ — дані не справжні», so the OSD,
@@ -317,6 +317,10 @@ class SetupSimRuntime(QObject):
             'batteryVoltage': voltage,
             'current': current,
             'batteryRemaining': battery,
+            # A 4S 1800 mAh pack: what is drawn follows what is left.
+            'consumedMah': round(1800 * (100 - battery) / 100),
+            'cellCount': 4,
+            'cellVoltage': round(voltage / 4, 2),
             'gpsFix': 3 if gps else 1,
             'satellites': 16 if gps else 4,
             'hdop': 0.8 if gps else 9.9,

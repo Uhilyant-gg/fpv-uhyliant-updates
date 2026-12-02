@@ -2,7 +2,7 @@ import QtQuick
 
 // The pilot's picture settings of one stream (StreamSettingsPanel), as an item's layer effect:
 //   layer.enabled: display.adjusted === true; layer.effect: PictureEffect { settings: display }
-// `signal` (setupSim.videoEffect) adds how a bad link looks in «Симуляція польотних показників».
+// `signal` (setupSim.videoEffect) adds how a bad link looks in «Польотний екран з симуляцією».
 // Values are stored from -100 to 100 (sharpness 0 to 100); 0 means "as the camera sends it".
 // Being part of the picture on screen, it is in the recording and broadcast «з OSD» / «усе як на
 // екрані»; «чисте відео» is the camera's own stream, copied as it is.

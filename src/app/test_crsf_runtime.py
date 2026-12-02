@@ -40,6 +40,7 @@ class CrsfRuntimeTests(unittest.TestCase):
         telemetry = runtime.telemetry
         self.assertTrue(telemetry['connected'])
         self.assertTrue(telemetry['freshness']['batteryVoltage'])
+        self.assertEqual(telemetry['consumedMah'], 1, 'capacity used: 24 bits after voltage and current')
         self.assertEqual(telemetry['batteryVoltage'], 15.2)
         self.assertEqual(telemetry['current'], 1.2)
         self.assertEqual(telemetry['batteryRemaining'], 75)

@@ -569,6 +569,9 @@ def main():
                     sample[key] = details[key]
         return sample
 
+    from dns_ping import DnsPingRuntime
+
+    dns_ping = DnsPingRuntime()
     link_test = LinkTestRuntime(link_test_sample, probe=lambda: connections.probeSelected(d.activeId))
     app._runtime_refs = app._runtime_refs + (
         starlink_dish,
@@ -630,6 +633,7 @@ def main():
         ('cameraAudio', camera_audio),
         ('blackBox', black_box),
         ('linkTest', link_test),
+        ('dnsPing', dns_ping),
         ('mapMarks', map_marks),
         ('windRuntime', wind_runtime),
         ('landingZoneRuntime', landing_zone_runtime),
@@ -650,7 +654,7 @@ def main():
     ]:
         ctx.setContextProperty(name, obj)
     ctx.setContextProperty('appWindowTitle', WINDOW_TITLE)
-    # «Симуляція польотних показників»: while it is on, every data source of the flight screen shows the
+    # «Польотний екран з симуляцією»: while it is on, every data source of the flight screen shows the
     # simulated values that follow the teaching video, moment by moment.
     import simulation
 

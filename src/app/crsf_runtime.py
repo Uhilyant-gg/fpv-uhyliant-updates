@@ -123,6 +123,7 @@ class CrsfRuntime(QObject):
                     'batteryVoltage': int.from_bytes(payload[0:2], 'big') / 10.0,
                     'current': int.from_bytes(payload[2:4], 'big') / 10.0,
                     'batteryRemaining': payload[7],
+                    'consumedMah': int.from_bytes(payload[4:7], 'big'),
                 }
             )
         elif frame_type == CRSF_FRAMETYPE_GPS and len(payload) >= 15:

@@ -161,7 +161,7 @@ items = menu.property('items')
 items = items.toVariant() if hasattr(items, 'toVariant') else items
 assert [i['key'] for i in items if i['active']] == ['6'] and not menu.property('auto'), items
 assert child(bar, 'flightBarPresetAuto').property('text') == '     1 · Авто', 'the key that picks it: 1'
-assert child(bar, 'flightBarHardware').property('text') == '🔧', 'the hardware panel has its own button'
+assert child(bar, 'flightBarHardware').property('text') == 'Обладнання', 'the hardware panel has its own button, a word (owner)'
 assert child(bar, 'flightBarHardwareDot') is not None
 for gone in ('flightBarPreflight', 'flightBarOsd', 'flightBarVideo', 'flightBarStarlink', 'flightBarVehicle'):
     assert bar.findChild(QObject, gone) is None, gone + ' moved to the menu'
@@ -227,32 +227,35 @@ def value_texts(item):
     return [t for t in texts if isinstance(t, str) and t]
 texts = value_texts(hw)
 assert 'H.265 · 1280×720 · 30 к/с · 3,2 Мбіт/с' in texts, texts
-assert 'повний кадр кожні 1 с · у камері задано: 1920×1080, 60 к/с, 4,1 Мбіт/с, повний кадр кожні 1 с' in texts, texts
-assert 'затримка 3 мс' in texts, texts
-assert 'дані надходять · АКБ 16.4 В · супутників 12' in texts, texts
-assert 'Пульт готовий' in texts and 'OpenIPC fpv' in texts, texts
-assert not child(hw, 'hardwareZeroTier').property('visible'), 'ZeroTier line only for a ZeroTier connection'
-assert not child(hw, 'hardwareInternet').property('visible'), 'a local flight does not need the internet'
-assert 'втрачено 2,5% пакетів · нерівність 4 мс · 3,2 Мбіт/с' in texts, texts
+assert any(t.endswith('повний кадр кожні 1 с · у камері задано: 1920×1080, 60 к/с, 4,1 Мбіт/с, повний кадр кожні 1 с') for t in texts), texts
+assert 'Кам 1' in texts and 'Пульт готовий' in texts and any('OpenIPC fpv' in t for t in texts), texts
+assert 'дані надходять' in texts and '16,4 В' in texts, texts
+# Owner (2026-12-02): the network and the link moved to «Зв’язок»; «Обладнання» is the hardware only.
+for gone in ('hardwareLink', 'hardwareInternet', 'hardwareZeroTier', 'hardwareStarlinkDish', 'hardwareNetworkDetails', 'hardwareStarlink'):
+    assert hw.findChild(QObject, gone) is None, gone
+# Owner (2026-12-02): groups, one line each, no «Перевірити зараз», «Шукати знову» or «Сховати справне».
+for gone in ('hardwareShowOk', 'hardwareCheckNow', 'fcLinkSearch'):
+    assert hw.findChild(QObject, gone) is None, gone
+assert child(hw, 'hardwareCamera').property('visible'), 'everything shows, problems first in their group'
+assert child(hw, 'fcLinkMore') is not None, 'rare actions sit under «⋯»'
 
+# «Зв’язок»: the channel, the internet on this PC, ZeroTier, the dish and the PC network.
+ctexts = value_texts(cp)
+assert 'затримка 3 мс' in ctexts, ctexts
+assert 'втрачено 2,5% пакетів · нерівність 4 мс · 3,2 Мбіт/с' in ctexts, ctexts
+assert not child(cp, 'connectionZeroTier').property('visible'), 'ZeroTier line only for a ZeroTier connection'
+assert not child(cp, 'connectionInternet').property('visible'), 'a local flight does not need the internet'
+assert child(cp, 'connectionNetworkToggle') is not None and not child(cp, 'connectionNetwork').property('visible')
 props['connectionsRuntime']._v['selected'] = {'c1': 'starlink'}
 props['connectionsRuntime'].changed.emit()
 app.processEvents()
-assert child(hw, 'hardwareInternet').property('visible')
-# A diagnostic panel: the problem (no internet) shows, what works folds under «Ще N справні».
-assert not child(hw, 'hardwareCamera').property('visible'), 'a working camera is folded away'
-fold = child(hw, 'hardwareShowOk')
-assert fold.property('visible') and fold.property('text').startswith('Ще '), fold.property('text')
-fold.clicked.emit()
-app.processEvents()
-assert child(hw, 'hardwareCamera').property('visible') and fold.property('text') == 'Сховати справне ▾'
-fold.clicked.emit()
-assert 'немає · перевірте роутер або провайдера' in value_texts(hw)
+assert child(cp, 'connectionInternet').property('visible')
+assert 'немає · перевірте роутер або провайдера' in value_texts(cp)
 props['connectionsRuntime']._v['selected'] = {'c1': 'static'}
 props['connectionsRuntime']._v['statuses'] = {'c1': {'static': {'state': 'available', 'latencyMs': None, 'label': 'камера надсилає'}}}
 props['connectionsRuntime'].changed.emit()
 app.processEvents()
-assert 'камера надсилає відео' in value_texts(hw), 'a static IP has no latency to show: the video arriving is the answer'
+assert 'камера надсилає відео' in value_texts(cp), 'a static IP has no latency to show: the video arriving is the answer'
 props['connectionsRuntime']._v['selected'] = {'c1': 'starlink'}
 props['connectionsRuntime']._v['statuses'] = statuses
 props['connectionsRuntime'].changed.emit()
