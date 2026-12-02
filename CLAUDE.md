@@ -23,10 +23,14 @@
 ## Open items (keep current)
 
 - Now (2026-12-02): 2.0.37 RELEASED to the test channel (PR #249, run 46950212749 green; public manifest =
-  2.0.37; delayed ~2.5 h by a GitHub Actions outage). On the work branch, not yet released: CodeQL fixes
-  (disabled stub workflows get `permissions: {}`, relay tests no longer bind 0.0.0.0); the owner dismisses the
-  3 code alerts in rtp_relay.py / push_video.py as «won't fix» (the station must hear video on every
-  interface). Next: the owner tests 2.0.37. Contents: video presets window as a side
+  2.0.37; delayed ~2.5 h by a GitHub Actions outage). CodeQL fixes merged to main without a release (PR #250:
+  disabled stub workflows get `permissions: {}`, relay tests no longer bind 0.0.0.0; alerts #1–#3, #8, #9
+  closed); the owner dismisses the 3 code alerts #5–#7 (rtp_relay.py / push_video.py) as «won't fix» (the
+  station must hear video on every interface). Old draft PRs: #215, #216 empty Copilot drafts (may be closed
+  by the owner, harmless); #219 «Cloud accounts» WIP (2.2k lines) kept as the start of that topic. The
+  temporary branch automation/codeql-fixes can be deleted by the owner (this session may not delete refs).
+  Next session: the owner tests 2.0.37 (presets «Зараз у камері» on the real SSC30KQ, Кам 2 thermal,
+  «⏏ Вийти», «Обладнання» → «Підготовка до польоту») and sends remarks. Contents: video presets window as a side
   sheet with stream tabs and «Зараз у камері» (video_presets: read_commands/cli -g read-back after every
   write, setNow, cameraNow, sizeChoices/streamFpsChoices/controls; in the sim for show via _sim_now);
   «⚙ Налаштування» at the bottom of a stream's preset menu; no ☰ flight menu («⏏ Вийти», preflight in
