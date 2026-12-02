@@ -8,8 +8,6 @@ Item {
  Theme { id: theme }
  id: root
  signal closeRequested()
- signal openNetworkDetails()
- signal openStarlink()
  property var video: ({})
  property var telemetry: ({})
  property color fg: theme.text
@@ -39,10 +37,7 @@ Item {
  }
  function fcValue() {
   if (telemetry.connected !== true) return "немає даних від польотника"
-  var parts = ["дані надходять"]
-  if (telemetry.batteryVoltage) parts.push("АКБ " + Number(telemetry.batteryVoltage).toFixed(1) + " В")
-  if (telemetry.satellites !== undefined && telemetry.satellites !== null) parts.push("супутників " + telemetry.satellites)
-  return parts.join(" · ")
+  return "дані надходять" + (telemetry.provider && telemetry.provider !== "setup" ? " · " + telemetry.provider : "")
  }
  function streamText() {
   var d = linkDoctor.details
@@ -73,6 +68,46 @@ Item {
   if (set.length) parts.push("у камері задано: " + set.join(", "))
   return parts.join(" · ")
  }
+ function known(v) { return v !== undefined && v !== null && v !== "" && isFinite(Number(v)) && Number(v) >= 0 }
+ function powerValue() {
+  var t = telemetry, parts = []
+  if (known(t.batteryVoltage) && Number(t.batteryVoltage) > 0) parts.push(Number(t.batteryVoltage).toFixed(1).replace(".", ",") + " В")
+  if (known(t.current)) parts.push(Number(t.current).toFixed(1).replace(".", ",") + " А")
+  if (known(t.batteryRemaining)) parts.push("залишок " + Math.round(t.batteryRemaining) + "%")
+  return parts.length ? parts.join(" · ") : "польотник не надсилає дані батареї"
+ }
+ function gpsValue() {
+  var t = telemetry
+  if (t.gpsFix === undefined || t.gpsFix === null) return "польотник не надсилає дані GPS"
+  var fix = Number(t.gpsFix), parts = [fix <= 1 ? "немає фіксу" : (fix === 2 ? "2D" : "3D-фікс")]
+  if (known(t.satellites)) parts.push("супутників " + t.satellites)
+  if (known(t.hdop)) parts.push("точність HDOP " + Number(t.hdop).toFixed(1).replace(".", ","))
+  return parts.join(" · ")
+ }
+ // The camera's other streams (not the main one, not the map), with their window's frames per second.
+ function otherStreams() {
+  if (typeof extraWindows === "undefined" || !extraWindows) return []
+  var wins = extraWindows.windows || [], out = []
+  var list = extraWindows.sources || []
+  for (var i = 0; i < list.length; i++) {
+   var s = list[i]
+   if (s.kind === "map") continue
+   var w = s.slot >= 0 ? (wins[s.slot] || {}) : {}
+   out.push({name: s.name, kind: s.kind, number: s.number, slot: s.slot, fps: w.fps || 0})
+  }
+  return out
+ }
+ // The capture card in a few words: its name and largest mode.
+ function usbShort() {
+  var usb = cameraFeatures.features.usb || {}
+  if (!usb.device) return ""
+  var modes = usb.modes || [], best = null
+  for (var i = 0; i < modes.length; i++) {
+   var m = modes[i], px = String(m.size).split("x").reduce(function(a, b) { return a * Number(b) }, 1)
+   if (!best || px > best.px) best = {px: px, text: String(m.size).replace("x", "×") + " " + m.fps + " к/с"}
+  }
+  return usb.device + (best ? " · до " + best.text : "")
+ }
  function controllerColor(health) { return health === "ready" ? green : (health === "problem" ? red : (health === "attention" ? amber : grey)) }
 
  property bool showOk: false
@@ -94,29 +129,14 @@ Item {
   return n
  }
  // A diagnostic panel (owner decision): what does not work comes first, in words; what works folds away.
- component Row_: RowLayout {
-  id: row
+ component Row_: HealthRow {
   property int order: 0
   property bool relevant: true
   readonly property bool ok: Qt.colorEqual(dot, root.green) || Qt.colorEqual(dot, root.grey)
   visible: relevant && (!ok || root.showOk)
-  Layout.row: (ok ? 200 : 10) + order
-  property string title: ""
-  property string value: ""
-  property string detail: ""
-  property color dot: root.grey
-  default property alias extra: slot.data
-  Layout.fillWidth: true
-  spacing: 12
-  Rectangle { width: 12; height: 12; radius: 6; color: row.dot; Layout.alignment: Qt.AlignTop; Layout.topMargin: 5 }
-  ColumnLayout {
-   Layout.fillWidth: true
-   spacing: 2
-   Text { text: row.title; color: root.sub; font.pixelSize: 12 }
-   Text { text: row.value; color: root.fg; font.pixelSize: 16; font.bold: true; wrapMode: Text.Wrap; Layout.fillWidth: true }
-   Text { visible: row.detail !== ""; text: row.detail; color: root.sub; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true }
-   Item { id: slot; Layout.fillWidth: true; implicitHeight: childrenRect.height; visible: children.length > 0 }
-  }
+  property int sub: 0
+  Layout.row: (ok ? 1000 : 100) + order * 10 + sub
+  dot: root.grey
  }
 
  // Scrolls when the rows (and the flight-controller settings) are taller than the window.
@@ -151,60 +171,42 @@ Item {
   Row_ {
    order: 0
    objectName: "hardwareCamera"
-   title: "Камера · " + (devicesModel.activeName || (typeof setupSim !== "undefined" && setupSim && setupSim.active ? "симуляція" : "не вибрана"))
-   value: root.facts.summary || (linkMonitor.lost ? "немає кадрів " + linkMonitor.lostSeconds + " с · відновлюю" : "на зв’язку")
-   detail: ""
-   dot: root.video.streamId && !linkMonitor.lost && root.video.state === "playing" ? root.green : root.red
-  }
-  Row_ {
-   order: 1
-   objectName: "hardwareVideo"
-   title: "Відео"
-   value: root.videoValue2()
+   title: "Кам 1 · " + (root.facts.summary || devicesModel.activeName || (typeof setupSim !== "undefined" && setupSim && setupSim.active ? "симуляція" : "камера не вибрана"))
+   value: linkMonitor.lost ? "немає кадрів " + linkMonitor.lostSeconds + " с · відновлюю" : root.videoValue2()
    detail: root.videoDetail()
    dot: root.video.streamId && !linkMonitor.lost && root.video.state === "playing" ? root.green : root.red
   }
+  // Every other stream of the camera (Кам 2: the thermal camera on its USB capture card...).
+  Repeater {
+   model: root.otherStreams()
+   Row_ {
+    required property var modelData
+    order: 1
+    sub: index
+    required property int index
+    objectName: "hardwareStream" + modelData.number
+    readonly property string usb: modelData.kind === "thermal" ? root.usbShort() : ""
+    title: modelData.name + (modelData.kind === "thermal" && usb.indexOf("тепловіз") < 0 ? " · тепловізор" : "") + (usb ? " · " + usb : "")
+    value: modelData.slot < 0 ? "на паузі · відкрийте у вікні з бічної панелі" : (modelData.fps > 0 ? modelData.fps + " к/с" : "підключення…")
+    detail: modelData.kind === "thermal" ? cameraFeatures.usbText : ""
+    dot: modelData.slot < 0 ? root.grey : (modelData.fps > 0 ? root.green : root.amber)
+   }
+  }
   Row_ {
    order: 2
-   objectName: "hardwareLink"
-   title: "Канал зв’язку · " + root.kindLabel(root.kind)
-   // A camera pushing to a static IP is not pinged: the video arriving is its answer.
-   readonly property bool pushing: root.kind === "static" && linkDoctor.details.hasStream === true && !linkMonitor.lost
-   value: pushing ? "камера надсилає відео" : (root.link.state === "available" && root.link.latencyMs !== null && root.link.latencyMs !== undefined ? "затримка " + root.link.label : (root.link.label || "немає даних"))
-   dot: pushing ? root.green : root.stateColor(root.link.state)
-   detail: root.streamText()
-   LinkGraph { width: Math.min(parent.width, 480); height: 36; values: linkMonitor.history }
-  }
-  Row_ {
-   order: 3
-   objectName: "hardwareStarlinkDish"
-   relevant: root.kind === "starlink" || starlinkDish.available
-   title: "Антена Starlink на дроні"
-   value: starlinkDish.available ? starlinkDish.status.stateText + " · " + starlinkDish.status.latencyMs + " мс · небо закрите на " + String(starlinkDish.status.obstructedPct).replace(".", ",") + "%" : (starlinkDish.reason || "дані ще не отримано")
-   detail: starlinkDish.available && (starlinkDish.status.alerts || []).length ? "Увага: " + starlinkDish.status.alerts.join(", ") : (starlinkDish.lastOutageCause ? "Останній обрив: " + starlinkDish.lastOutageCause : "")
-   dot: !starlinkDish.available ? root.grey : ((starlinkDish.status.alerts || []).length || starlinkDish.status.currentlyObstructed ? root.amber : root.green)
-  }
-  Row_ {
-   order: 4
-   objectName: "hardwareInternet"
-   relevant: root.kind !== "" && root.kind !== "local"
-   title: "Інтернет на цьому ПК"
-   value: linkDoctor.details.internet === true ? "є" : (linkDoctor.details.internet === false ? "немає · перевірте роутер або провайдера" : "перевіряю…")
-   dot: linkDoctor.details.internet === true ? root.green : (linkDoctor.details.internet === false ? root.red : root.amber)
-  }
-  Row_ {
-   order: 5
    objectName: "hardwareCameraHealth"
    title: "Стан камери"
    value: cameraFeatures.healthText
    dot: (cameraFeatures.features.health || {}).videoService === false ? root.red : (((cameraFeatures.features.health || {}).tempC || 0) >= 90 ? root.amber : ((cameraFeatures.features.health || {}).videoService ? root.green : root.grey))
   }
   Row_ {
-   order: 6
+   order: 3
    objectName: "hardwareUsbVideo"
+   // Only while the USB video is not working: once it is, it is the stream line above.
+   relevant: !(cameraFeatures.features.usb || {}).enabled
    title: "USB-відео на камері"
    value: cameraFeatures.usbText
-   dot: (cameraFeatures.features.usb || {}).enabled ? root.green : ((cameraFeatures.features.usb || {}).device ? root.amber : root.grey)
+   dot: (cameraFeatures.features.usb || {}).device ? root.amber : root.grey
   }
   Row_ {
    order: 7
@@ -282,21 +284,29 @@ Item {
   }
   Row_ {
    order: 10
+   objectName: "hardwarePower"
+   relevant: root.telemetry.connected === true
+   title: "Живлення дрона"
+   value: root.powerValue()
+   dot: root.telemetry.batteryVoltage ? (root.telemetry.batteryRemaining !== undefined && root.telemetry.batteryRemaining !== null && root.telemetry.batteryRemaining >= 0 && root.telemetry.batteryRemaining < 20 ? root.amber : root.green) : root.grey
+  }
+  Row_ {
+   order: 11
+   objectName: "hardwareGps"
+   relevant: root.telemetry.connected === true
+   title: "GPS дрона"
+   value: root.gpsValue()
+   dot: root.telemetry.gpsFix === undefined || root.telemetry.gpsFix === null ? root.grey : (Number(root.telemetry.gpsFix) >= 3 ? root.green : root.amber)
+  }
+  Row_ {
+   order: 12
    objectName: "hardwareController"
    title: "Пульт"
    value: controllerRuntime.summary || "немає даних"
    dot: root.controllerColor(controllerRuntime.health)
   }
   Row_ {
-   order: 11
-   objectName: "hardwareZeroTier"
-   relevant: root.kind === "cloud"
-   title: "ZeroTier на цьому ПК"
-   value: connectionsRuntime.zerotierText || "немає даних"
-   dot: connectionsRuntime.zerotierState === "ok" ? root.green : root.red
-  }
-  Row_ {
-   order: 12
+   order: 13
    objectName: "hardwareRecording"
    title: "Запис відео на цьому ПК"
    value: (dvrRuntime.recording ? "йде запис " + dvrRuntime.elapsedText : "запис вимкнено") + (dvrRuntime.freeSpaceText ? " · " + dvrRuntime.freeSpaceText : "")
@@ -305,19 +315,17 @@ Item {
 
   Button {
    objectName: "hardwareShowOk"
-   Layout.row: 199
+   Layout.row: 999
    flat: true
    visible: root.okCount() > 0
    text: root.showOk ? "Сховати справне ▾" : "Ще " + root.okCount() + " справні ▸"
    onClicked: root.showOk = !root.showOk
   }
-  Item { Layout.row: 300; Layout.fillHeight: true }
+  Item { Layout.row: 3000; Layout.fillHeight: true }
   RowLayout {
-   Layout.row: 301
+   Layout.row: 3001
    spacing: 8
-   PrimaryButton { objectName: "hardwareCheckNow"; big: false; text: "Перевірити зараз"; onClicked: { connectionsRuntime.refresh(); if (typeof starlinkDish !== "undefined" && starlinkDish) starlinkDish.poll() } }
-   Button { objectName: "hardwareStarlink"; visible: root.kind === "starlink"; text: "Starlink"; onClicked: root.openStarlink() }
-   Button { objectName: "hardwareNetworkDetails"; text: "Мережа ПК детально"; onClicked: root.openNetworkDetails() }
+   PrimaryButton { objectName: "hardwareCheckNow"; big: false; text: "Перевірити зараз"; onClicked: connectionsRuntime.refresh() }
   }
  }
  }
