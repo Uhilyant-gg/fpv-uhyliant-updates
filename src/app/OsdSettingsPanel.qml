@@ -19,6 +19,7 @@ Item {
   {name:"video", label:"Стан відео", shortLabel:"Відео"},
   {name:"starlink", label:"Starlink: стан", shortLabel:"Starlink"},
   {name:"starlinkQuality", label:"Starlink: якість", shortLabel:"Starlink якість"},
+  {name:"starlinkSignal", label:"Starlink: сигнал і GPS антени", shortLabel:"Starlink сигнал"},
   {name:"homeDistance", label:"Відстань до точки повернення", shortLabel:"Відстань додому"},
   {name:"reticle", label:"Приціл"},
   {name:"horizon", label:"Лінія горизонту", shortLabel:"Горизонт"}
@@ -254,11 +255,13 @@ Item {
        Text { objectName: "osdMarksTitle"; visible: false; text: "Горизонт і приціл" }
        MarkEditor {
         element: "reticle"; title: "Приціл"; kindKey: "shape"
-        kinds: [{value: "cross", label: "Хрестик"}, {value: "dot", label: "Крапка"}, {value: "circle", label: "Коло з крапкою"}, {value: "brackets", label: "Кутові дужки"}, {value: "fpm", label: "«Пташка»"}]
+        kinds: [{value: "cross", label: "Хрестик"}, {value: "dot", label: "Крапка"}, {value: "circle", label: "Коло з крапкою"}, {value: "brackets", label: "Кутові дужки"}, {value: "fpm", label: "«Пташка»"},
+                {value: "tee", label: "Т-подібний"}, {value: "chevron", label: "Шеврон «^»"}, {value: "diamond", label: "Ромб з крапкою"}]
        }
        MarkEditor {
         element: "horizon"; title: "Лінія горизонту"; kindKey: "type"
-        kinds: [{value: "wings", label: "Лінія з «крилами»"}, {value: "ladder", label: "Зі шкалою нахилу"}, {value: "skyground", label: "Небо й земля"}]
+        kinds: [{value: "wings", label: "Лінія з «крилами»"}, {value: "ladder", label: "Зі шкалою нахилу"}, {value: "rollarc", label: "Зі шкалою крену (дуга)"},
+                {value: "dotted", label: "Пунктирна (як у Betaflight)"}, {value: "sidebars", label: "З бічними рамками (як в INAV)"}]
        }
       }
 
@@ -344,6 +347,8 @@ Item {
  }
 
  // One of the two centre marks: its kind, colour, size, line and opacity (kept in the OSD preset).
+ MarkPainter { id: markPainter }
+
  component MarkEditor: GridLayout {
   id: editor
   property string element: ""
@@ -355,11 +360,56 @@ Item {
   readonly property var sizes: [{value: "small", label: "Малий"}, {value: "medium", label: "Середній"}, {value: "large", label: "Великий"}]
   readonly property var lines: [{value: "thin", label: "Тонка"}, {value: "normal", label: "Звичайна"}, {value: "thick", label: "Товста"}]
   function indexOf(list, value) { for (var i = 0; i < list.length; i++) if (list[i].value === value) return i; return 0 }
+  function inkFor(name) { return name === "green" ? "#4cff7a" : (name === "yellow" ? "#ffd23f" : "#f4f7fb") }
   Layout.fillWidth: true
   columns: 2; columnSpacing: 10; rowSpacing: 4
   Text { text: editor.title; color: theme.text; font.bold: true; Layout.columnSpan: 2; Layout.topMargin: 4 }
   Text { text: "Вигляд"; color: theme.textDim }
-  ComboBox { objectName: "osdMark-" + editor.element + "-kind"; Layout.fillWidth: true; model: editor.kinds.map(function(k) { return k.label }); currentIndex: editor.indexOf(editor.kinds, editor.look[editor.kindKey]); onActivated: function(i) { station.setOSDMark(editor.element, editor.kindKey, editor.kinds[i].value) } }
+  // Pictures instead of names (owner, 2026-12-02): each kind drawn as it shows over the video; the
+  // name appears under the mouse. The horizon is drawn banked a little, so its look is clear.
+  Flow {
+   objectName: "osdMark-" + editor.element + "-kind"
+   Layout.fillWidth: true
+   spacing: 6
+   Repeater {
+    model: editor.kinds
+    Rectangle {
+     id: tile
+     required property var modelData
+     readonly property bool chosen: (editor.look[editor.kindKey] || editor.kinds[0].value) === modelData.value
+     objectName: "osdMark-" + editor.element + "-kind-" + modelData.value
+     width: editor.element === "horizon" ? 92 : 56; height: theme.target + 8
+     radius: 8
+     color: "#0b1420"
+     border.color: chosen ? theme.accent : theme.line
+     border.width: chosen ? 2 : 1
+     Accessible.name: modelData.label
+     Canvas {
+      anchors.fill: parent; anchors.margins: 3
+      property string kind: tile.modelData.value
+      property color ink: editor.inkFor(editor.look.color)
+      onInkChanged: requestPaint()
+      onPaint: {
+       var ctx = getContext("2d")
+       ctx.reset()
+       ctx.save(); ctx.beginPath(); ctx.rect(0, 0, width, height); ctx.clip()
+       if (editor.element === "horizon") {
+        if (kind === "rollarc") markPainter.horizon(ctx, kind, width / 2, height - 9, width * 0.62, height * 0.7, 12, 0, true, ink, 1.5, 7)
+        else if (kind === "ladder") markPainter.horizon(ctx, kind, width / 2 - 6, height / 2, width * 0.7, height * 2.6, 12, 0, true, ink, 1.5, 7)
+        else markPainter.horizon(ctx, kind, width / 2, height / 2 + 4, width * 0.78, height * 0.7, 12, 0, true, ink, 1.5, 7)
+       } else {
+        var side = Math.min(width, height) - 6
+        ctx.translate((width - side) / 2, (height - side) / 2)
+        markPainter.reticle(ctx, kind, side, ink, 1.5)
+       }
+       ctx.restore()
+      }
+     }
+     MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: station.setOSDMark(editor.element, editor.kindKey, tile.modelData.value) }
+     HoverHint { text: tile.modelData.label; delay: 400 }
+    }
+   }
+  }
   Text { text: "Колір"; color: theme.textDim }
   ComboBox { objectName: "osdMark-" + editor.element + "-color"; Layout.fillWidth: true; model: editor.colors.map(function(k) { return k.label }); currentIndex: editor.indexOf(editor.colors, editor.look.color); onActivated: function(i) { station.setOSDMark(editor.element, "color", editor.colors[i].value) } }
   Text { text: "Розмір"; color: theme.textDim }

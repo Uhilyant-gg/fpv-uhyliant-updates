@@ -22,8 +22,19 @@
 
 ## Open items (keep current)
 
-- Now (2026-12-02): 2.0.34 goes to the test channel (owner: «запускай збірку і продовжимо в новому сеансі»).
-  Next session: check the 2.0.34 release, then the owner tests it (thermal presets and «Обладнання» → USB line
+- 2.0.35 (2026-12-02): releasing on the owner's «випускай» (PR to main, then the release workflow). Contents:
+  the map no longer freezes the station on a long trail (it added only new points; was rebuilding all on
+  every telemetry sample); «Небо й земля» horizon removed (saved → plain line); new reticles Т-подібний,
+  Шеврон «^», Ромб з крапкою; new horizons: roll arc, dotted (Betaflight-style), side bars (INAV-style);
+  «Вигляд» chosen from a row of pictures (MarkPainter.qml draws both the OSD and the pictures);
+  Starlink panel: every dish reading (signal, dish GPS, azimuth/elevation, update) + the dish's sky map
+  (obstruction map, 2008) + OSD tile «Starlink: сигнал»; the dish's angle to the nose (starlink_mount.py:
+  learned in level flight, typed one wins) turns the sky map (drone silhouette) and gives the map arrow a
+  heading from the dish; the FC heading is used for the arrow only once it matches the GPS direction of
+  travel (HeadingCheck, flightTrack.fcHeadingTrusted); the dish's attitude (quaternion 1049, both readings
+  learned, alignment 1027) gives azimuth/pitch/roll and the heading — NOT verified on the real dish.
+- 2.0.34 (2026-12-02): RELEASED to the test channel (PR #245, run 46866640450 green; public manifest = 2.0.34).
+  Next session: the owner tests 2.0.34 (thermal presets and «Обладнання» → USB line
   on the real SSC30KQ are the first things to verify). 2.0.33 was released (PR #244, run 46812690248).
   2.0.34 contents: the OSD horizon/ladder canvas covers the whole picture (it was cut by its
   centre box at a steep pitch); ladder rungs within ±45° of the present pitch; skyground tint stays in the box.

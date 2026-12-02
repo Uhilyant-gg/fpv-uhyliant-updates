@@ -22,6 +22,38 @@ Item {
  readonly property var telemetry: typeof telemetryRuntime !== "undefined" && telemetryRuntime ? (telemetryRuntime.telemetry || ({})) : ({})
  readonly property string controlHealth: typeof controllerRuntime !== "undefined" && controllerRuntime ? (controllerRuntime.health || "unknown") : "unknown"
  property bool detailsOpen: false
+ onVisibleChanged: if (visible && typeof starlinkDish.refreshSkyMap === "function") starlinkDish.refreshSkyMap()
+ // What the dish reports, as «назва — значення»; «—» when the dish does not say (never guessed).
+ readonly property var st: starlinkDish.available ? (starlinkDish.status || ({})) : ({})
+ readonly property var pos: starlinkDish.position || ({})
+ function num(v, digits) { return v === undefined || v === null || !isFinite(Number(v)) ? "—" : Number(v).toFixed(digits || 0).replace(".", ",") }
+ readonly property var facts2: [
+  {group: "Зв’язок", items: [
+   ["Сигнал", st.snrAboveNoise === undefined ? "—" : (st.snrPersistentlyLow ? "довго слабкий" : (st.snrAboveNoise ? "добрий" : "слабкий"))],
+   ["Затримка", st.latencyMs === undefined ? "—" : st.latencyMs + " мс"],
+   ["↓ Від супутника", st.downMbps === undefined ? "—" : num(st.downMbps, 1) + " Мбіт/с"],
+   ["↑ До супутника", st.upMbps === undefined ? "—" : num(st.upMbps, 1) + " Мбіт/с"],
+   ["Втрати", st.dropPct === undefined ? "—" : num(st.dropPct, 1) + "%"],
+   ["Небо закрите", st.obstructedPct === undefined ? "—" : num(st.obstructedPct, 1) + "%"]]},
+  {group: "GPS антени", items: [
+   ["GPS", st.gpsValid === undefined || st.gpsValid === null ? "—" : (st.gpsValid ? "є" : "немає")],
+   ["Супутники GPS", st.gpsSats === undefined || st.gpsSats === null ? "—" : String(st.gpsSats)],
+   ["Координати", pos.lat === undefined ? "—" : Number(pos.lat).toFixed(5) + ", " + Number(pos.lon).toFixed(5)],
+   ["Точність", pos.sigmaM === undefined ? "—" : "±" + num(pos.sigmaM) + " м"],
+   ["Висота", pos.alt === undefined || pos.alt === null ? "—" : num(pos.alt) + " м"]]},
+  {group: "Положення антени", items: [
+   ["Азимут", starlinkDish.dishHeading === undefined || starlinkDish.dishHeading < 0 ? "—" : num(starlinkDish.dishHeading) + "°"],
+   ["Нахил", st.tiltDeg === undefined || st.tiltDeg === null ? "—" : num(st.tiltDeg) + "°"],
+   ["Pitch", st.dishPitchDeg === undefined || st.dishPitchDeg === null ? "—" : num(st.dishPitchDeg, 1) + "°"],
+   ["Roll", st.dishRollDeg === undefined || st.dishRollDeg === null ? "—" : num(st.dishRollDeg, 1) + "°"],
+   ["Впевненість", !st.attitudeText ? "—" : st.attitudeText + (st.attitudeUncertaintyDeg === undefined || st.attitudeUncertaintyDeg === null ? "" : " ±" + num(st.attitudeUncertaintyDeg, 1) + "°")],
+   ["Кут над горизонтом", st.elevationDeg === undefined || st.elevationDeg === null ? "—" : num(st.elevationDeg) + "°"]]},
+  {group: "Оновлення", items: [
+   ["Стан", st.softwareUpdateText || "—"],
+   ["Прогрес", st.softwareUpdateState === 2 || st.softwareUpdateState === 3 || st.softwareUpdateState === 4 ? num(st.softwareUpdateProgress) + "%" : "—"],
+   ["Перезавантаження", st.updateRequiresReboot === undefined ? "—" : (st.updateRequiresReboot ? "потрібне" : "не потрібне")],
+   ["Версія ПЗ", st.software || "—"]]}
+ ]
  // The dish's own path back to the network, from what it reports (never guessed).
  readonly property var path: ["Перезапуск або немає відповіді", "Завантажується", "Шукає супутник", "На зв’язку"]
  readonly property int pathStep: {
@@ -132,6 +164,165 @@ Item {
      visible: starlinkDish.lastOutageCause !== ""
      text: "Останній обрив: " + starlinkDish.lastOutageCause
      color: theme.textDim; wrapMode: Text.Wrap; Layout.fillWidth: true
+    }
+   }
+  }
+
+  // Everything else the dish reports (owner, 2026-12-02: as much as other Starlink programs show).
+  Rectangle {
+   objectName: "starlinkFacts"
+   visible: starlinkDish.available
+   Layout.fillWidth: true
+   implicitHeight: factsColumn.implicitHeight + 20
+   radius: theme.radius
+   color: theme.surface2
+   border.color: theme.line
+   ColumnLayout {
+    id: factsColumn
+    anchors.fill: parent
+    anchors.margins: 10
+    spacing: 4
+    Repeater {
+     model: root.facts2
+     ColumnLayout {
+      required property var modelData
+      Layout.fillWidth: true
+      spacing: 2
+      Text { text: modelData.group; color: theme.textDim; font.pixelSize: 12; font.bold: true; Layout.topMargin: 4 }
+      GridLayout {
+       Layout.fillWidth: true
+       columns: 2
+       columnSpacing: 12; rowSpacing: 2
+       Repeater {
+        model: modelData.items
+        RowLayout {
+         required property var modelData
+         Layout.fillWidth: true
+         Layout.preferredWidth: 1
+         Text { text: modelData[0]; color: theme.textDim; font.pixelSize: 13; Layout.fillWidth: true; elide: Text.ElideRight }
+         Text { text: modelData[1]; color: theme.text; font.pixelSize: 13; font.bold: true; font.features: {"tnum": 1} }
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+
+  // The sky map from the dish itself: where it hears the satellites and where something blocks them.
+  Rectangle {
+   objectName: "starlinkSkyMap"
+   readonly property var sky: starlinkDish.skyMap || ({})
+   visible: starlinkDish.available && (sky.rows || 0) > 0
+   Layout.fillWidth: true
+   implicitHeight: skyRow.implicitHeight + 20
+   radius: theme.radius
+   color: theme.surface2
+   border.color: theme.line
+   RowLayout {
+    id: skyRow
+    anchors.fill: parent
+    anchors.margins: 10
+    spacing: 14
+    Canvas {
+     id: skyCanvas
+     objectName: "starlinkSkyCanvas"
+     property var sky: parent.parent.sky
+     Layout.preferredWidth: 250; Layout.preferredHeight: 230
+     onSkyChanged: requestPaint()
+     // The dish's map is turned by the mount angle, so the drone's nose is up and its sides are
+     // where the drone silhouette shows them (owner, 2026-12-02).
+     // In the dish's own frame (or not said) the map turns by the mount angle; with north up (newer
+     // firmware says so) it turns by the drone's heading. -1: not known, the map stays as the dish gives it.
+     readonly property int mountAngle: (starlinkDish.mount || {}).angle === undefined ? -1 : starlinkDish.mount.angle
+     readonly property real droneHeading: starlinkDish.droneHeading === undefined ? -1 : starlinkDish.droneHeading
+     property int angle: (sky.frame === 1) ? (droneHeading >= 0 ? Math.round(droneHeading) : -1) : mountAngle
+     onAngleChanged: requestPaint()
+     onPaint: {
+      var ctx = getContext("2d")
+      ctx.reset()
+      var n = Math.min(width - 84, height - 30), r = n / 2, cx = width / 2, cy = height / 2
+      ctx.fillStyle = "#0b1420"
+      ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill()
+      var rows = sky.rows || 0, cols = sky.cols || 0, cells = sky.snr || []
+      if (rows > 0 && cols > 0) {
+       ctx.save(); ctx.beginPath(); ctx.arc(cx, cy, r - 1, 0, Math.PI * 2); ctx.clip()
+       ctx.translate(cx, cy)
+       if (angle >= 0) ctx.rotate(-angle * Math.PI / 180)
+       ctx.translate(-r, -r)
+       var cw = n / cols, ch = n / rows
+       for (var y = 0; y < rows; y++) for (var x = 0; x < cols; x++) {
+        var v = cells[y * cols + x]
+        if (v === undefined || v < 0) continue
+        // Clear sky blue, blocked red, in between yellow.
+        ctx.fillStyle = v >= 0.7 ? "#3d8bfd" : (v >= 0.35 ? "#f2c037" : "#ff5d5d")
+        ctx.fillRect(x * cw, y * ch, Math.ceil(cw), Math.ceil(ch))
+       }
+       ctx.restore()
+      }
+      ctx.strokeStyle = "#5a6a7a"; ctx.lineWidth = 1
+      ctx.beginPath(); ctx.arc(cx, cy, r - 1, 0, Math.PI * 2); ctx.stroke()
+      ctx.beginPath(); ctx.arc(cx, cy, r * 0.5, 0, Math.PI * 2); ctx.stroke()
+      if (angle < 0) return
+      // The drone, nose up: four arms with rotors and an arrow at the nose.
+      var a = r * 0.2
+      ctx.strokeStyle = "#ffffff"; ctx.fillStyle = "rgba(11,20,32,0.75)"; ctx.lineWidth = 2
+      ctx.beginPath(); ctx.moveTo(cx - a, cy - a); ctx.lineTo(cx + a, cy + a); ctx.moveTo(cx + a, cy - a); ctx.lineTo(cx - a, cy + a); ctx.stroke()
+      var rotors = [[-a, -a], [a, -a], [a, a], [-a, a]]
+      for (var i = 0; i < 4; i++) { ctx.beginPath(); ctx.arc(cx + rotors[i][0], cy + rotors[i][1], a * 0.45, 0, Math.PI * 2); ctx.fill(); ctx.stroke() }
+      ctx.fillStyle = "#ffb84d"
+      ctx.beginPath(); ctx.moveTo(cx, cy - a * 1.1); ctx.lineTo(cx + a * 0.35, cy - a * 0.35); ctx.lineTo(cx - a * 0.35, cy - a * 0.35); ctx.closePath(); ctx.fill()
+      ctx.fillStyle = "#c2cfdd"; ctx.font = "bold 11px sans-serif"; ctx.textAlign = "center"
+      ctx.fillText("ніс", cx, cy - r - 4); ctx.fillText("хвіст", cx, cy + r + 13)
+      ctx.textAlign = "left"; ctx.fillText("право", cx + r + 3, cy + 4)
+      ctx.textAlign = "right"; ctx.fillText("ліво", cx - r - 3, cy + 4)
+     }
+    }
+    ColumnLayout {
+     Layout.fillWidth: true
+     spacing: 6
+     Text { text: "Карта неба від антени"; color: theme.text; font.pixelSize: 15; font.bold: true }
+     Text {
+      text: "Центр — небо прямо над дроном, край кола — горизонт. Антена заповнює карту сама, коли над нею пролітають супутники."
+      color: theme.textDim; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true
+     }
+     Repeater {
+      model: [["#3d8bfd", "небо чисте"], ["#f2c037", "сигнал слабшає"], ["#ff5d5d", "щось закриває небо"], ["#0b1420", "антена туди ще не дивилася"]]
+      RowLayout {
+       required property var modelData
+       spacing: 6
+       Rectangle { width: 14; height: 14; radius: 3; color: modelData[0]; border.color: theme.line }
+       Text { text: modelData[1]; color: theme.textDim; font.pixelSize: 12 }
+      }
+     }
+     // The dish's angle to the drone's nose: found by the station in level flight; a typed one wins.
+     readonly property var mount: starlinkDish.mount || ({})
+     Text {
+      objectName: "starlinkMountText"
+      Layout.topMargin: 6
+      text: parent.mount.angle === undefined || parent.mount.angle < 0
+            ? "Кут антени до носа ще не визначено: станція визначить сама за ~2 хв рівного польоту (зараз " + (parent.mount.samples || 0) + " з " + (parent.mount.needed || 40) + ")"
+            : "Антена повернута на " + parent.mount.angle + "° від носа · " + (parent.mount.source === "manual" ? "введено вручну" : "визначено автоматично")
+      color: theme.text; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true
+     }
+     RowLayout {
+      spacing: 6
+      Text { text: "Задати вручну:"; color: theme.textDim; font.pixelSize: 12 }
+      SpinBox {
+       id: mountSpin
+       objectName: "starlinkMountAngle"
+       from: 0; to: 359; editable: true; wrap: true
+       value: parent.parent.mount.angle >= 0 ? parent.parent.mount.angle : 0
+       onValueModified: starlinkDish.setMountAngle(value)
+      }
+      Text { text: "°"; color: theme.textDim }
+      Button {
+       objectName: "starlinkMountAuto"
+       visible: parent.parent.mount.source === "manual"
+       flat: true; text: "Визначати автоматично"
+       onClicked: starlinkDish.clearMountAngle()
+      }
+     }
     }
    }
   }

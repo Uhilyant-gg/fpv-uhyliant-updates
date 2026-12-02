@@ -60,6 +60,33 @@ This records decisions agreed with the product owner, so later work builds on th
 - Control is taken automatically and never taken away by the station; the flight controller has its
   own failsafe for link loss.
 
+## Starlink dish readings and the sky map (owner, 2026-12-02)
+- The Starlink panel shows everything the dish reports over its local API, read-only, «—» for what it
+  does not report: link (signal above noise / weak / weak for long, latency, ↓/↑, loss, sky blocked),
+  the dish's GPS (valid, satellites; coordinates, accuracy and altitude only while Starlink gives the
+  position), where the dish looks (azimuth, elevation), the software update (state, progress, reboot,
+  version). OSD tile «Starlink: сигнал і GPS антени» (off by default).
+- The sky map from the dish (dish_get_obstruction_map, asked every 30 s and when the panel opens):
+  centre = straight up, circle edge = horizon; blue clear, yellow weaker, red blocked, empty not seen yet.
+- The dish's angle to the drone's nose (owner, 2026-12-02): found by the station in level flight (≥ 5 m/s,
+  roll/pitch ≤ 25°) from the dish's azimuth against the GPS direction of travel (the flight controller's
+  heading only without GPS speed: the drone may have no compass, which is the main reason for this angle), ~40 agreeing readings; kept per camera; a typed angle wins until «Визначати автоматично».
+  The map arrow takes the flight controller's heading only once it matches the GPS direction of travel
+  (≥ 80 % of the last readings within 25°, owner's option 1), else the dish's heading, the unchecked
+  flight-controller heading only as the last resort.
+  It turns the sky map so the nose is up (drone silhouette, «ніс/хвіст/ліво/право») and gives the map
+  arrow a heading from the dish when the flight controller gives none. Assumes the sky map is in the
+  dish's own frame and the dish's azimuth turns with the drone — to verify on the owner's dish.
+- The dish's own attitude (owner, 2026-12-02; newer firmware: ned2dish_quaternion 1049, alignment_stats
+  1027): azimuth, pitch, roll, tilt and how sure the dish is, in the panel. The heading for the map
+  arrow comes from it (only while the dish is sure), else from the older boresight azimuth. The protos do
+  not say which way the quaternion turns: both readings are learned in flight and the one that follows
+  the drone is kept with the angle. Without the flight controller's roll/pitch, «level flight» uses the
+  dish's. The sky map turns by the drone's heading when the dish says it is north-up (frame 1), else by
+  the mount angle.
+- Not taken over from other Starlink programs: switching the dish's GPS and sending MAVLink out (owner's choice).
+- Field numbers follow the public SpaceX.API.Device protos; not yet verified on the owner's dish.
+
 ## Starlink updates and the local take-off ban (owner decision, 2026-11-30)
 
 The station reads the dish's software-update status (`software_update_stats`: state, progress,

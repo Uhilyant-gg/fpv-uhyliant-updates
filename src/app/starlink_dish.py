@@ -10,6 +10,7 @@ public SpaceX.API.Device protos (device.proto, dish.proto).
 
 from __future__ import annotations
 
+import math
 import struct
 
 DISH_HOST = "192.168.100.1"
@@ -22,6 +23,8 @@ GET_HISTORY, DISH_GET_HISTORY = 1007, 2006
 # The dish's own position. Since May 2026 Starlink no longer answers it over the local API; the
 # station keeps asking now and then, so the map gets it again by itself if Starlink brings it back.
 GET_LOCATION, GET_LOCATION_ANSWERS = 1017, (1017, 2017)
+# The sky map: which parts of the sky the dish sees clearly and which are blocked.
+GET_OBSTRUCTION_MAP = DISH_GET_OBSTRUCTION_MAP = 2008
 
 STATE_TEXT = {0: "стан невідомий", 1: "на зв’язку", 2: "шукає супутник", 3: "завантажується"}
 SOFTWARE_UPDATE_TEXT = {
@@ -237,7 +240,62 @@ def ask_location(open_channel, timeout=4.0) -> dict | None:
 
 
 # --- what the pilot needs --------------------------------------------------------
+def _present_float(fields, number):
+    """A float the dish sent, rounded; None when it did not send it (shown as «—»)."""
+    value = _float(fields, number)
+    return None if value is None else round(value, 1)
+
+
+def _azimuth(north, east):
+    return round(math.degrees(math.atan2(east, north)) % 360, 1)
+
+
+def dish_attitude(w: float, x: float, y: float, z: float) -> dict | None:
+    """The dish's attitude from its NED quaternion (ned2dish_quaternion).
+
+    The public protos do not say which way the quaternion turns, so both readings of the dish's heading
+    are given: ``yawDeg`` (the quaternion as the dish's attitude in NED) and ``yawAltDeg`` (as its
+    inverse); the station keeps the one that follows the drone's flight (starlink_mount). The heading is
+    that of the dish's x axis, or of its y axis less 90° when x points nearly straight up or down (a dish
+    lying flat), so it stays defined however the dish is mounted. Pitch and roll as the usual
+    aerospace angles of the first reading.
+    """
+    norm = math.sqrt(w * w + x * x + y * y + z * z)
+    if not math.isfinite(norm) or norm < 0.5:
+        return None
+    w, x, y, z = w / norm, x / norm, y / norm, z / norm
+
+    def heading(ax, ay):
+        # ax / ay: the dish's x / y axis in NED (north, east, down)
+        if abs(ax[2]) < 0.9:
+            return _azimuth(ax[0], ax[1])
+        return round((_azimuth(ay[0], ay[1]) - 90) % 360, 1)
+
+    cols_x = (1 - 2 * (y * y + z * z), 2 * (x * y + w * z), 2 * (x * z - w * y))
+    cols_y = (2 * (x * y - w * z), 1 - 2 * (x * x + z * z), 2 * (y * z + w * x))
+    rows_x = (1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y))
+    rows_y = (2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x))
+    pitch = math.degrees(math.asin(max(-1.0, min(1.0, 2 * (w * y - z * x)))))
+    roll = math.degrees(math.atan2(2 * (w * x + y * z), 1 - 2 * (x * x + y * y)))
+    return {
+        "yawDeg": heading(cols_x, cols_y),
+        "yawAltDeg": heading(rows_x, rows_y),
+        "pitchDeg": round(pitch, 1),
+        "rollDeg": round(roll, 1),
+    }
+
+
+ATTITUDE_TEXT = {0: "скидається", 1: "уточнює", 2: "впевнена", 3: "збій", 4: "недійсне"}
+
+
 def status(message: dict) -> dict:
+    gps = _message(message, 1015) if message.get(1015) else None
+    alignment = _message(message, 1027)
+    quaternion = _message(message, 1049) if message.get(1049) else None
+    attitude = None
+    if quaternion is not None:
+        attitude = dish_attitude(*(_float(quaternion, n, 0.0) for n in (1, 2, 3, 4)))
+    attitude_state = _int(alignment, 6, -1) if alignment else -1
     obstruction = _message(message, 1004)
     alerts = _message(message, 1005)
     device = _message(message, 2)
@@ -264,7 +322,41 @@ def status(message: dict) -> dict:
         "alerts": [ALERT_TEXT[n] for n in sorted(ALERT_TEXT) if _int(alerts, n, 0)],
         "uptimeS": _int(device, 1, 0),
         "software": (info.get(3) or [b""])[-1].decode("utf-8", "replace") if info.get(3) else "",
+        # Signal: whether the dish hears the satellites above the noise, and whether it is low for long.
+        "snrAboveNoise": bool(_int(message, 1018, 0)),
+        "snrPersistentlyLow": bool(_int(message, 1022, 0)),
+        # The dish's own GPS (None: the dish did not report it).
+        "gpsValid": None if gps is None else bool(_int(gps, 1, 0)),
+        "gpsSats": None if gps is None else _int(gps, 2, 0),
+        # Where the dish looks (degrees; None when not reported; newer firmware moved them to alignment).
+        "azimuthDeg": _present_float(message, 1011) if message.get(1011) else _present_float(alignment, 4),
+        "elevationDeg": _present_float(message, 1012) if message.get(1012) else _present_float(alignment, 5),
+        "tiltDeg": _present_float(alignment, 3),
+        # The dish's own attitude (newer firmware): heading both ways, pitch, roll, and how sure it is.
+        "dishYawDeg": attitude["yawDeg"] if attitude else None,
+        "dishYawAltDeg": attitude["yawAltDeg"] if attitude else None,
+        "dishPitchDeg": attitude["pitchDeg"] if attitude else None,
+        "dishRollDeg": attitude["rollDeg"] if attitude else None,
+        "attitudeConverged": None if attitude_state < 0 else attitude_state == 2,
+        "attitudeText": ATTITUDE_TEXT.get(attitude_state, "") if attitude_state >= 0 else "",
+        "attitudeUncertaintyDeg": _present_float(alignment, 7),
+        "ethSpeedMbps": _int(message, 1016, 0) or None,
     }
+
+
+def obstruction_map(message: dict) -> dict:
+    """The sky above the dish as a square grid (the zenith in the middle, the horizon at the circle's edge).
+
+    Each cell: -1 the dish has not looked there yet, else 0…1 how well it hears the satellites there
+    (low = something blocks the sky). Empty when the dish sends no map.
+    """
+    rows, cols = _int(message, 1, 0), _int(message, 2, 0)
+    snr = _floats(message, 3)
+    if rows <= 0 or cols <= 0 or rows * cols > 256 * 256 or len(snr) < rows * cols:
+        return {}
+    cells = [-1.0 if not (v == v) or v < 0 else round(min(1.0, v), 2) for v in snr[: rows * cols]]
+    # 1: north is up (the Earth's frame); 2: the dish's own frame; 0 or absent: not said.
+    return {"rows": rows, "cols": cols, "snr": cells, "frame": _int(message, 6, 0)}
 
 
 def history(message: dict) -> dict:

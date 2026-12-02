@@ -14,12 +14,14 @@ import time
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
 import starlink_dish as sd
+import starlink_mount as sm
 from starlink_safety import StarlinkUpdateGate
 from simulation import NOT_SIMULATED, Simulated
 
 POLL_MS = 3000
 LOCATION_EVERY_S = 30  # while the dish gives its position
 LOCATION_RETRY_S = 600  # while it does not (Starlink stopped giving it in May 2026)
+SKY_MAP_EVERY_S = 30  # the sky map changes slowly (the dish fills it as satellites pass)
 
 
 class StarlinkRuntime(Simulated, QObject):
@@ -27,9 +29,24 @@ class StarlinkRuntime(Simulated, QObject):
     _status = Signal(object)
     _cause = Signal(str)
     _located = Signal(object)
+    _sky = Signal(object)
 
-    def __init__(self, devices, connections, shell_for, run_async=True, poll_ms=POLL_MS, clock=time.monotonic):
+    def __init__(
+        self,
+        devices,
+        connections,
+        shell_for,
+        run_async=True,
+        poll_ms=POLL_MS,
+        clock=time.monotonic,
+        telemetry=None,
+        mount_path=None,
+    ):
         super().__init__()
+        self._telemetry = telemetry  # the telemetry router: the drone's heading for the mount angle
+        self._mount_store = sm.MountStore(mount_path)
+        self._estimators = {source: sm.MountEstimator() for source in sm.SOURCES}
+        self._estimating_for = ""
         self._devices = devices
         self._connections = connections
         self._shell_for = shell_for  # host -> CameraShell (context manager with open_tcp)
@@ -49,6 +66,10 @@ class StarlinkRuntime(Simulated, QObject):
         self._status.connect(self._apply)
         self._cause.connect(self._apply_cause)
         self._located.connect(self._apply_location)
+        self._sky.connect(self._apply_sky)
+        self._sky_map: dict = {}
+        self._sky_at = -1e9
+        self._sky_busy = False
         self._position: dict = {}
         self._location_at = -1e9
         self._location_busy = False
@@ -84,6 +105,69 @@ class StarlinkRuntime(Simulated, QObject):
         return dict(self._position)
 
     @Property("QVariantMap", notify=changed)
+    def mount(self):
+        """How the dish is turned to the drone's nose: {angle (-1 unknown), source manual|auto|"", autoAngle,
+        samples, needed}."""
+        if (v := self.simulated('mount')) is not NOT_SIMULATED:
+            return v
+        saved = self._mount_store.get(self._device_id())
+        angle, source = (saved['manual'], 'manual') if saved['manual'] is not None else (saved['auto'], 'auto')
+        return {
+            'angle': -1 if angle is None else angle,
+            'source': source if angle is not None else '',
+            'autoAngle': -1 if saved['auto'] is None else saved['auto'],
+            'samples': max(e.samples for e in self._estimators.values()),
+            'needed': sm.MIN_SAMPLES,
+        }
+
+    @Property(float, notify=changed)
+    def droneHeading(self):
+        """The drone's heading from the dish (its heading less the mount angle); -1 when not known."""
+        if (v := self.simulated('droneHeading')) is not NOT_SIMULATED:
+            return v
+        angle = self.mount['angle']
+        if not self._available or angle < 0:
+            return -1.0
+        saved = self._mount_store.get(self._device_id())
+        source = sm.preferred_source(self._data, saved['autoSource'])
+        if source is None:
+            return -1.0
+        return float((sm.dish_headings(self._data)[source] - angle) % 360)
+
+    @Property(float, notify=changed)
+    def dishHeading(self):
+        """The dish's own heading (the reading the station trusts), degrees; -1 when not known."""
+        if (v := self.simulated('dishHeading')) is not NOT_SIMULATED:
+            return v
+        if not self._available:
+            return -1.0
+        source = sm.preferred_source(self._data, self._mount_store.get(self._device_id())['autoSource'])
+        return -1.0 if source is None else float(sm.dish_headings(self._data)[source])
+
+    @Slot(int)
+    def setMountAngle(self, angle):
+        """The pilot typed the angle: it wins over the one found in flight."""
+        device_id = self._device_id()
+        if device_id:
+            self._mount_store.set(device_id, 'manual', int(angle) % 360)
+            self.changed.emit()
+
+    @Slot()
+    def clearMountAngle(self):
+        """Back to the angle the station finds by itself."""
+        device_id = self._device_id()
+        if device_id:
+            self._mount_store.set(device_id, 'manual', None)
+            self.changed.emit()
+
+    @Property("QVariantMap", notify=changed)
+    def skyMap(self):
+        """The dish's sky map: {rows, cols, snr: [-1 not seen yet | 0…1 how clear]}; empty until it sends one."""
+        if (v := self.simulated('skyMap')) is not NOT_SIMULATED:
+            return v
+        return dict(self._sky_map)
+
+    @Property("QVariantMap", notify=changed)
     def safety(self):
         if (v := self.simulated('safety')) is not NOT_SIMULATED:
             return v
@@ -114,6 +198,34 @@ class StarlinkRuntime(Simulated, QObject):
         else:
             self._timer.stop()
             self._close()
+
+    def _device_id(self):
+        return getattr(self._devices, "activeId", "") or ""
+
+    def _learn_mount(self):
+        """While the drone flies level, compare the dish's heading with the drone's (see starlink_mount).
+
+        Each way of reading the dish's heading is learned separately; the first that agrees with the
+        flight is kept with its angle (a wrong reading never agrees: its difference turns with the drone).
+        """
+        device_id = self._device_id()
+        if device_id != self._estimating_for:
+            for estimator in self._estimators.values():
+                estimator.reset()
+            self._estimating_for = device_id
+        tel = (getattr(self._telemetry, 'telemetry', None) or {}) if self._telemetry is not None else {}
+        heading = sm.drone_heading(tel)
+        dish_tilt = (self._data.get('dishPitchDeg'), self._data.get('dishRollDeg'))
+        if not device_id or heading is None or not sm.level_and_fast(tel, dish_tilt):
+            return
+        for source, value in sm.dish_headings(self._data).items():
+            estimator = self._estimators[source]
+            estimator.add(value, heading)
+            angle = estimator.angle()
+            saved = self._mount_store.get(device_id)
+            if angle is not None and (angle, source) != (saved['auto'], saved['autoSource']):
+                self._mount_store.set(device_id, 'auto', angle, source)
+                break
 
     def _host(self):
         device_id = getattr(self._devices, "activeId", "") or ""
@@ -188,6 +300,37 @@ class StarlinkRuntime(Simulated, QObject):
 
         self._run(work)
 
+    @Slot()
+    def refreshSkyMap(self):
+        """Ask for the sky map now (the Starlink panel opened)."""
+        self._sky_at = -1e9
+        host = self._host()
+        if host and self._available:
+            self._ask_sky_map(host)
+
+    def _ask_sky_map(self, host):
+        if self._sky_busy or self._clock() - self._sky_at < SKY_MAP_EVERY_S:
+            return
+        self._sky_busy, self._sky_at = True, self._clock()
+
+        def work():
+            try:
+                message = self._with_session(
+                    host, lambda s: sd.call(s.open_tcp, sd.GET_OBSTRUCTION_MAP, sd.DISH_GET_OBSTRUCTION_MAP)
+                )
+                found = sd.obstruction_map(message)
+            except Exception:
+                found = None  # keep the last map; the dish may be busy
+            self._sky.emit(found)
+
+        self._run(work)
+
+    def _apply_sky(self, found):
+        self._sky_busy = False
+        if found is not None and found != self._sky_map:
+            self._sky_map = dict(found)
+            self.changed.emit()
+
     def _apply_location(self, found):
         self._location_busy = False
         if (found or {}) != self._position:
@@ -200,9 +343,11 @@ class StarlinkRuntime(Simulated, QObject):
             self._available, self._reason = False, result["error"]
         else:
             self._available, self._reason, self._data = True, "", result
+            self._learn_mount()
             host = self._host()
             if host:
                 self._ask_location(host)
+                self._ask_sky_map(host)
         self._safety = self._gate.observe(self._available, self._data)
         self.changed.emit()
 

@@ -14,6 +14,8 @@ import time
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
+from starlink_mount import HeadingCheck
+
 STEP_M = 2.0  # a new trail point once the drone has moved this far
 KEEP = 4000  # points; beyond it the older half is thinned to every other point
 STALE_S = 2.0  # no fresh position for this long: the last known one, greyed
@@ -44,18 +46,24 @@ def _position(tel):
 
 
 class FlightTrackRuntime(QObject):
-    changed = Signal()
+    changed = Signal()  # the position, heading, home: twice a second
+    # The trail itself: only when a point is added, the trail thinned or cleared. The map adds just the
+    # new points (pointsFrom) and redraws the whole line only when `revision` changes: redrawing
+    # thousands of points on every telemetry sample froze the station (2.0.34).
+    trailChanged = Signal()
 
     def __init__(self, router, interval_ms=500, clock=time.monotonic, parent=None):
         super().__init__(parent)
         self._router = router
         self._clock = clock
         self._points = []
+        self._revision = 0  # grows when the old points change (thinned, cleared), not when one is added
         self._last = None  # (lat, lon)
         self._heading = 0.0
         self._seen_at = None
         self._home = None
         self._active = False
+        self._heading_check = HeadingCheck()
         self._timer = QTimer(self)
         self._timer.setInterval(interval_ms)
         self._timer.timeout.connect(self.sample)
@@ -77,12 +85,16 @@ class FlightTrackRuntime(QObject):
     @Slot()
     def clear(self):
         self._points, self._last, self._seen_at, self._home = [], None, None, None
+        self._heading_check.reset()
+        self._revision += 1
         self.changed.emit()
+        self.trailChanged.emit()
 
     @Slot()
     def sample(self):
         tel = self._router.telemetry or {}
         pos = _position(tel)
+        self._heading_check.observe(tel)
         home_lat, home_lon = tel.get('homeLatitude'), tel.get('homeLongitude')
         if home_lat is not None and home_lon is not None:
             try:
@@ -103,11 +115,26 @@ class FlightTrackRuntime(QObject):
                 if len(self._points) > KEEP:
                     half = len(self._points) // 2
                     self._points = self._points[:half:2] + self._points[half:]
+                    self._revision += 1
+                self.trailChanged.emit()
         self.changed.emit()
 
-    @Property('QVariantList', notify=changed)
+    @Property('QVariantList', notify=trailChanged)
     def points(self):
-        return [{'lat': p[0], 'lon': p[1]} for p in self._points]
+        return self.pointsFrom(0)
+
+    @Slot(int, result='QVariantList')
+    def pointsFrom(self, start):
+        """The trail's points from this index on (the map asks only for the ones it has not drawn)."""
+        return [{'lat': p[0], 'lon': p[1]} for p in self._points[max(0, int(start)) :]]
+
+    @Property(int, notify=trailChanged)
+    def count(self):
+        return len(self._points)
+
+    @Property(int, notify=trailChanged)
+    def revision(self):
+        return self._revision
 
     @Property(bool, notify=changed)
     def hasPosition(self):
@@ -136,6 +163,13 @@ class FlightTrackRuntime(QObject):
             return 0
         gone = self._clock() - self._seen_at
         return int(gone) if gone >= STALE_S else 0
+
+    @Property(int, notify=changed)
+    def fcHeadingTrusted(self):
+        """1: the flight controller's heading matches the GPS direction of travel; 0: it does not (no
+        compass?); -1: not known yet. The map arrow takes the flight controller's heading only on 1."""
+        trusted = self._heading_check.trusted
+        return -1 if trusted is None else int(trusted)
 
     @Property(bool, notify=changed)
     def hasHome(self):

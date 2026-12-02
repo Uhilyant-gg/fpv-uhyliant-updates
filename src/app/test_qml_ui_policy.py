@@ -47,6 +47,7 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "LandingAreaMarker.qml",
                 "LayoutsPanel.qml",
                 "Main.qml",
+                "MarkPainter.qml",
                 "MavlinkDiagnostics.qml",
                 "OsdOverlay.qml",
                 "OsdSettingsPanel.qml",
@@ -238,5 +239,7 @@ def test_the_horizon_is_not_cut_by_a_box():
     """Owner (2026-12-02): at a steep pitch the horizon and the ladder hid behind an invisible wall."""
     osd = (Path(__file__).parent / "OsdOverlay.qml").read_text(encoding="utf-8")
     assert "x: -horizon.x; y: -horizon.y" in osd and "width: root.width; height: root.height" in osd
-    assert "ctx.beginPath(); ctx.rect(0, 0, width, height); ctx.clip()" in osd, "only the screen's edges cut it"
-    assert "for (var deg = -90; deg <= 90; deg += 10)" in osd
+    painter = (Path(__file__).parent / "MarkPainter.qml").read_text(encoding="utf-8")
+    assert "markPainter.horizon(ctx" in osd
+    assert "clip()" not in painter, "only the screen's edges cut it, never the centre box"
+    assert "for (var deg = -90; deg <= 90; deg += 10)" in painter

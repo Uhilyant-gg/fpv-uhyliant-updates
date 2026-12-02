@@ -74,6 +74,21 @@ def test_status_for_the_pilot():
         "updateRequiresReboot": False,
         "rebootScheduledUtc": 0,
         "secondsUntilRebootPossible": 0,
+        "snrAboveNoise": False,
+        "snrPersistentlyLow": False,
+        "gpsValid": None,
+        "gpsSats": None,
+        "azimuthDeg": None,
+        "elevationDeg": None,
+        "ethSpeedMbps": None,
+        "tiltDeg": None,
+        "dishYawDeg": None,
+        "dishYawAltDeg": None,
+        "dishPitchDeg": None,
+        "dishRollDeg": None,
+        "attitudeConverged": None,
+        "attitudeText": "",
+        "attitudeUncertaintyDeg": None,
     }
 
 
@@ -173,3 +188,43 @@ def test_update_fields_are_read_from_the_dish():
     s = sd.status(sd.decode(reboot))
     assert s["updateRequiresReboot"] is True
     assert s["softwareUpdateText"] == "потрібне перезавантаження"
+
+
+def test_signal_gps_and_pointing_are_read_and_absent_ones_stay_unknown():
+    body = vint(1018, 1) + msg(1015, vint(1, 1) + vint(2, 14)) + f32(1011, 181.44) + f32(1012, 63.96) + vint(1016, 100)
+    s = sd.status(sd.decode(body))
+    assert s["snrAboveNoise"] is True and s["snrPersistentlyLow"] is False
+    assert s["gpsValid"] is True and s["gpsSats"] == 14
+    assert s["azimuthDeg"] == 181.4 and s["elevationDeg"] == 64.0 and s["ethSpeedMbps"] == 100
+    empty = sd.status({})
+    assert empty["gpsValid"] is None and empty["gpsSats"] is None
+    assert empty["azimuthDeg"] is None and empty["elevationDeg"] is None and empty["ethSpeedMbps"] is None
+
+
+def test_sky_map_from_the_dish():
+    cells = [-1.0, 0.0, 0.5, 1.0, 1.3, -1.0]
+    message = sd.decode(vint(1, 2) + vint(2, 3) + packed_floats(3, cells))
+    sky = sd.obstruction_map(message)
+    assert sky == {"rows": 2, "cols": 3, "snr": [-1.0, 0.0, 0.5, 1.0, 1.0, -1.0], "frame": 0}
+    assert sd.obstruction_map(sd.decode(vint(1, 1) + vint(2, 1) + packed_floats(3, [1.0]) + vint(6, 1)))["frame"] == 1
+    assert sd.obstruction_map(sd.decode(vint(1, 2) + vint(2, 3) + packed_floats(3, [0.5]))) == {}, "too few cells"
+    assert sd.obstruction_map({}) == {}
+    assert sd.request(sd.GET_OBSTRUCTION_MAP)[:2] == b"\xc2\x7d"
+
+
+def test_dish_attitude_from_its_quaternion():
+    import math
+
+    half = math.radians(90) / 2  # turned 90° to the east, level
+    body = msg(1049, f32(1, math.cos(half)) + f32(4, math.sin(half))) + msg(
+        1027, vint(6, 2) + f32(3, 4.0) + f32(7, 1.5)
+    )
+    s = sd.status(sd.decode(body))
+    assert s["dishYawDeg"] == 90.0 and s["dishYawAltDeg"] == 270.0, "both readings of the heading"
+    assert s["dishPitchDeg"] == 0.0 and s["dishRollDeg"] == 0.0
+    assert s["attitudeConverged"] is True and s["attitudeText"] == "впевнена"
+    assert s["tiltDeg"] == 4.0 and s["attitudeUncertaintyDeg"] == 1.5
+    # A dish lying flat (its x axis straight up): the heading still comes, from its y axis.
+    flat = sd.dish_attitude(math.cos(math.radians(-45)), 0.0, math.sin(math.radians(-45)), 0.0)
+    assert flat is not None and flat["yawDeg"] is not None
+    assert sd.dish_attitude(0, 0, 0, 0) is None

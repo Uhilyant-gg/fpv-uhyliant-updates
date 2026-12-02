@@ -175,3 +175,21 @@ class StationOsdSettingsTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MarkKindsTests(unittest.TestCase):
+    def test_new_kinds_are_accepted_and_the_removed_sky_and_ground_becomes_a_line(self):
+        import json
+
+        station = Station(Settings())
+        for shape in ("tee", "chevron", "diamond"):
+            self.assertTrue(station.setOSDMark("reticle", "shape", shape))
+        for kind in ("rollarc", "dotted", "sidebars"):
+            self.assertTrue(station.setOSDMark("horizon", "type", kind))
+        self.assertFalse(station.setOSDMark("horizon", "type", "skyground"))
+        # A station that saved «Небо й земля» keeps its other choices; the horizon becomes the plain line.
+        saved = {"reticle": {"shape": "diamond"}, "horizon": {"type": "skyground", "color": "green"}}
+        old = Station(Settings({Station.OSD_MARKS_KEY: json.dumps(saved)}))
+        self.assertEqual(old.osdMarks["horizon"]["type"], "wings")
+        self.assertEqual(old.osdMarks["horizon"]["color"], "green")
+        self.assertEqual(old.osdMarks["reticle"]["shape"], "diamond")

@@ -384,7 +384,9 @@ def main():
         username, password = (logins + list(camera_setup.DEFAULT_CREDENTIALS))[0]
         return camera_setup.CameraShell(host, username, password, ACCOUNT_DATA / 'camera_known_hosts')
 
-    starlink_dish = StarlinkRuntime(d, connections, dish_shell)
+    starlink_dish = StarlinkRuntime(
+        d, connections, dish_shell, telemetry=telemetry, mount_path=ACCOUNT_DATA / 'starlink-mount.json'
+    )
     from camera_audio import AudioRuntime
     from camera_features import CameraFeaturesRuntime
 
