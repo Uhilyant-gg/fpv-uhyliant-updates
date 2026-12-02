@@ -22,7 +22,18 @@
 
 ## Open items (keep current)
 
-- Now (2026-12-02): 2.0.35 RELEASED to the test channel (PR #246, run 46882798998 green; manifest in the
+- Now (2026-12-02): 2.0.36 being released to the test channel (owner said «випускай»). Contents (owner's
+  remarks after 2.0.35): update ready = one button «⟳ Перезапустити: версія» + ✕; «Польотний екран з
+  симуляцією»; Starlink sky map: dish mark + rim scale, map turns clockwise by the mount angle (was the
+  wrong way); detached Windows windows (extra streams and the main video) get the small window's buttons
+  (DetachedWindowControls.qml); Starlink panel 760 wide, «Тангаж/Крен»; «Зв’язок» holds ALL the network
+  (channel, internet PC, ZeroTier, dish, DNS ping dns_ping.py, PC network detail), one line per state
+  (CompactLine.qml); «Обладнання» = hardware only, groups Камера/Дрон/Станція, problems first, rare actions
+  under «⋯», power with cell voltage + mAh (new telemetry consumedMah/cellCount/cellVoltage), drone GPS,
+  camera temp 75/90 °C; bar button «Обладнання» as a word between «Зв’язок» and Starlink. Owner keeps the
+  half see-through popups. NOT verified on hardware: mAh/cell from a real FC, DNS check on the owner's PC,
+  sky map turn on the real dish. Still to test from 2.0.35: Starlink panel on the real dish, thermal presets.
+- 2.0.35 (2026-12-02): RELEASED to the test channel (PR #246, run 46882798998 green; manifest in the
   releases repo = 2.0.35). Next: the owner tests 2.0.35 on the real dish (Starlink panel: «Положення антени»,
   sky map, mount angle) and the thermal camera presets. Contents:
   the map no longer freezes the station on a long trail (it added only new points; was rebuilding all on
