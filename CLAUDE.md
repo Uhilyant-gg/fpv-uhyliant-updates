@@ -22,7 +22,11 @@
 
 ## Open items (keep current)
 
-- Now (2026-12-02): 2.0.37 being released (owner said «випускай»). Contents: video presets window as a side
+- Now (2026-12-02): 2.0.37 RELEASED to the test channel (PR #249, run 46950212749 green; public manifest =
+  2.0.37; delayed ~2.5 h by a GitHub Actions outage). On the work branch, not yet released: CodeQL fixes
+  (disabled stub workflows get `permissions: {}`, relay tests no longer bind 0.0.0.0); the owner dismisses the
+  3 code alerts in rtp_relay.py / push_video.py as «won't fix» (the station must hear video on every
+  interface). Next: the owner tests 2.0.37. Contents: video presets window as a side
   sheet with stream tabs and «Зараз у камері» (video_presets: read_commands/cli -g read-back after every
   write, setNow, cameraNow, sizeChoices/streamFpsChoices/controls; in the sim for show via _sim_now);
   «⚙ Налаштування» at the bottom of a stream's preset menu; no ☰ flight menu («⏏ Вийти», preflight in
