@@ -228,3 +228,11 @@ def test_every_window_opens_in_its_own_windows_window():
     assert "canDetach" not in source
     assert "parent: root.detached ? detachedWindow.contentItem" in source, "the map goes into the window too"
     assert "onClosing: extraWindows.setDetached(root.slot, false)" in source
+
+
+def test_the_horizon_is_not_cut_by_a_box():
+    """Owner (2026-12-02): at a steep pitch the horizon and the ladder hid behind an invisible wall."""
+    osd = (Path(__file__).parent / "OsdOverlay.qml").read_text(encoding="utf-8")
+    assert "x: -horizon.x; y: -horizon.y" in osd and "width: root.width; height: root.height" in osd
+    assert "ctx.beginPath(); ctx.rect(0, 0, width, height); ctx.clip()" in osd, "only the screen's edges cut it"
+    assert "for (var deg = -90; deg <= 90; deg += 10)" in osd
