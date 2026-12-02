@@ -64,13 +64,13 @@ Item {
   Setting { key: "sharpness"; label: "Різкість"; from: 0 }
   CheckBox {
    objectName: "pictureAntifog"
-   text: "Антитуман — прибрати пелену туману й серпанку"
+   text: "Антитуман"
    checked: root.value("antifog") === true
    onToggled: root.set("antifog", checked)
    contentItem: Text { leftPadding: parent.indicator.width + parent.spacing; text: parent.text; color: root.fg; font.pixelSize: 13; verticalAlignment: Text.AlignVCenter; wrapMode: Text.Wrap }
   }
   Text {
-   text: "Лише для цього потоку і лише на цьому ПК: камера не змінюється, затримки немає. Потрапляє в запис і трансляцію «з OSD» та «усе як на екрані»; «чисте відео» лишається таким, як знімає камера."
+   text: "Лише для цього потоку на цьому ПК."
    color: root.sub; font.pixelSize: 11; wrapMode: Text.Wrap; Layout.fillWidth: true
   }
   RowLayout {
