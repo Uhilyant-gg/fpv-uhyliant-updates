@@ -51,6 +51,9 @@
   захищено» (legal protection only; a public repo cannot be protected technically). Later, if the
   product goes paid: make this repo private, a per-station licence key tied to the PC (cloud account),
   harden the built app. Branch protection on main is still owner-only (Settings → Rules → «ЗАХИСТ»).
+- Paused (owner, 2026-12-02): a new looping «по колу» teaching video for the flight-screen setup with data
+  simulated to match it. A video generated over aerial photos was tried and rejected («не підходить»); do not
+  restart it until the owner brings it up again.
 - Proposed, not agreed: group server status card with self-check, group action log, group server
   backup to a file.
 - Cloud accounts (decided, not started): Cloudflare Worker for accounts, sign-in on another PC pulls the
