@@ -398,73 +398,20 @@ Item {
    starlinkStatus: typeof starlinkDish !== "undefined" && starlinkDish ? starlinkDish.status : ({})
    starlinkSafety: typeof starlinkDish !== "undefined" && starlinkDish ? starlinkDish.safety : ({})
   }
-  HoverHandler { onPointChanged: if (hovered) detachedTools.restart(); onHoveredChanged: if (hovered) detachedTools.restart(); else detachedTools.stop() }
-  Timer { id: detachedTools; interval: 6000 }
-  Rectangle { // which source this is: its icon and number, and fit/fill, as on the small window
-   objectName: "extraDetachedBadge" + root.slot
-   z: 5
-   anchors.left: parent.left; anchors.top: parent.top; anchors.margins: 8
-   width: detachedBadgeRow.implicitWidth + 10; height: 26; radius: 6
-   color: "#b30b1420"
-   Row {
-    id: detachedBadgeRow
-    anchors.centerIn: parent
-    spacing: 4
-    SidebarIcon { width: 16; height: 16; kind: root.isMap ? "map" : "main"; color: root.fg; anchors.verticalCenter: parent.verticalCenter }
-    Text { visible: (root.win.number || 0) > 0; text: root.win.number || ""; color: root.fg; font.pixelSize: 13; font.bold: true; anchors.verticalCenter: parent.verticalCenter }
-    Button {
-     objectName: "extraDetachedFit" + root.slot
-     readonly property bool fill: (root.win.display || {}).fill === true
-     visible: !root.isMap && detachedTools.running
-     width: 26; height: 20; padding: 0; font.pixelSize: 12
-     anchors.verticalCenter: parent.verticalCenter
-     text: fill ? "▣" : "▭"
-     background: Rectangle { radius: 4; color: parent.hovered ? "#e040566e" : "#cc132235"; border.color: "#5f7f9e" }
-     contentItem: Text { text: parent.text; font: parent.font; color: root.fg; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-     onClicked: extraWindows.setDisplay(root.win.streamId || "", "fill", !fill)
-     HoverHint { text: parent.fill ? "Заповнено без чорних смуг. Натисніть — вписати весь кадр." : "Вписано весь кадр. Натисніть — заповнити вікно без чорних смуг." }
-    }
-   }
+  DetachedWindowControls {
+   window: detachedWindow
+   objectPrefix: "extraDetached" + root.slot
+   iconKind: root.isMap ? "map" : "main"
+   number: root.win.number || 0
+   showFit: !root.isMap
+   fill: (root.win.display || {}).fill === true
+   showOsd: !root.isMap && station.osdSourceMode !== "video"
+   osdOn: (root.win.display || {}).osd === true
+   fg: root.fg
+   onFitToggled: extraWindows.setDisplay(root.win.streamId || "", "fill", !fill)
+   onOsdToggled: extraWindows.setDisplay(root.win.streamId || "", "osd", !osdOn)
+   onAttachRequested: extraWindows.setDetached(root.slot, false)
+   onCloseRequested: extraWindows.close(root.slot)
   }
-  Row {
-   objectName: "extraDetachedTools" + root.slot
-   visible: detachedTools.running
-   z: 5
-   anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 8
-   spacing: 4
-   component DTool: Button {
-    width: 34; height: 28; padding: 0; font.pixelSize: 15
-    background: Rectangle { radius: 6; color: parent.hovered || parent.checked ? "#e040566e" : "#cc132235"; border.color: "#5f7f9e" }
-    contentItem: Text { text: parent.text; font: parent.font; color: root.fg; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-   }
-   DTool {
-    objectName: "extraDetachedFullscreen" + root.slot
-    readonly property bool full: detachedWindow.visibility === Window.FullScreen
-    text: "⤢"
-    onClicked: detachedWindow.visibility = full ? Window.Windowed : Window.FullScreen
-    HoverHint { text: parent.full ? "Повернути у вікно (Esc)." : "На весь екран цього дисплея." }
-   }
-   DTool {
-    objectName: "extraDetachedOsd" + root.slot + "Toggle"
-    width: 44; font.pixelSize: 13
-    visible: !root.isMap && station.osdSourceMode !== "video"
-    text: "OSD"; checkable: true; checked: (root.win.display || {}).osd === true
-    onClicked: extraWindows.setDisplay(root.win.streamId || "", "osd", !((root.win.display || {}).osd === true))
-    HoverHint { text: (root.win.display || {}).osd === true ? "Сховати OSD у цьому вікні." : "Показати OSD у цьому вікні." }
-   }
-   DTool { // back into the flight screen
-    objectName: "extraAttach" + root.slot
-    text: "⧈"
-    onClicked: extraWindows.setDetached(root.slot, false)
-    HoverHint { text: "Повернути на польотний екран." }
-   }
-   DTool {
-    objectName: "extraDetachedClose" + root.slot
-    text: "✕"
-    onClicked: { detachedWindow.visibility = Window.Windowed; extraWindows.close(root.slot) }
-    HoverHint { text: "Закрити. Потік стане на паузу і не витрачатиме бітрейт." }
-   }
-  }
-  Shortcut { sequence: "Esc"; enabled: detachedWindow.visibility === Window.FullScreen; onActivated: detachedWindow.visibility = Window.Windowed }
  }
 }
