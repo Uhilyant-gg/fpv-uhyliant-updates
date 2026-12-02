@@ -53,6 +53,29 @@ def _mmss(seconds):
     return f'{seconds // 60:02d}:{seconds % 60:02d}'
 
 
+def _sim_sky_map(obstructed, size=61):
+    """A teaching sky map: clear sky round the zenith, a few tracks not seen yet, and with «Перешкода в
+    небі» a blocked sector in the south-west (like a tree line or the drone's own body)."""
+    cells = []
+    c = (size - 1) / 2
+    for row in range(size):
+        for col in range(size):
+            dx, dy = col - c, row - c
+            r = math.hypot(dx, dy) / c
+            if r > 1:
+                cells.append(-1.0)
+                continue
+            angle = math.degrees(math.atan2(dx, -dy)) % 360  # 0 = north (up), clockwise
+            seen = r < 0.85 or int(angle / 25) % 3 != 0  # near the horizon the dish has not looked everywhere yet
+            if not seen:
+                cells.append(-1.0)
+            elif obstructed and 200 <= angle <= 250 and r > 0.45:
+                cells.append(0.05)
+            else:
+                cells.append(round(0.85 + 0.15 * math.cos(angle / 17), 2))
+    return {'rows': size, 'cols': size, 'snr': cells}
+
+
 class SetupSimRuntime(QObject):
     changed = Signal()
     resumed = Signal(float)  # ms the flight stood still: the teaching videos move on by as much
@@ -371,6 +394,13 @@ class SetupSimRuntime(QObject):
             'updateRequiresReboot': False,
             'uptimeS': 3600 + int(self._elapsed()),
             'software': 'симуляція',
+            'snrAboveNoise': not obstructed,
+            'snrPersistentlyLow': False,
+            'gpsValid': True,
+            'gpsSats': 14,
+            'azimuthDeg': 181.4,
+            'elevationDeg': 64.0,
+            'ethSpeedMbps': 100,
         }
         safety = {
             'blocked': update,
@@ -388,6 +418,7 @@ class SetupSimRuntime(QObject):
             'position': {'lat': self._track.home_lat, 'lon': self._track.home_lon, 'alt': 150},
             'safety': safety,
             'lastOutageCause': 'перешкода в небі (дерева, будівлі, корпус дрона)' if obstructed else '',
+            'skyMap': _sim_sky_map(obstructed),
         }
 
     def _compute(self):

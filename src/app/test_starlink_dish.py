@@ -74,6 +74,13 @@ def test_status_for_the_pilot():
         "updateRequiresReboot": False,
         "rebootScheduledUtc": 0,
         "secondsUntilRebootPossible": 0,
+        "snrAboveNoise": False,
+        "snrPersistentlyLow": False,
+        "gpsValid": None,
+        "gpsSats": None,
+        "azimuthDeg": None,
+        "elevationDeg": None,
+        "ethSpeedMbps": None,
     }
 
 
@@ -173,3 +180,24 @@ def test_update_fields_are_read_from_the_dish():
     s = sd.status(sd.decode(reboot))
     assert s["updateRequiresReboot"] is True
     assert s["softwareUpdateText"] == "потрібне перезавантаження"
+
+
+def test_signal_gps_and_pointing_are_read_and_absent_ones_stay_unknown():
+    body = vint(1018, 1) + msg(1015, vint(1, 1) + vint(2, 14)) + f32(1011, 181.44) + f32(1012, 63.96) + vint(1016, 100)
+    s = sd.status(sd.decode(body))
+    assert s["snrAboveNoise"] is True and s["snrPersistentlyLow"] is False
+    assert s["gpsValid"] is True and s["gpsSats"] == 14
+    assert s["azimuthDeg"] == 181.4 and s["elevationDeg"] == 64.0 and s["ethSpeedMbps"] == 100
+    empty = sd.status({})
+    assert empty["gpsValid"] is None and empty["gpsSats"] is None
+    assert empty["azimuthDeg"] is None and empty["elevationDeg"] is None and empty["ethSpeedMbps"] is None
+
+
+def test_sky_map_from_the_dish():
+    cells = [-1.0, 0.0, 0.5, 1.0, 1.3, -1.0]
+    message = sd.decode(vint(1, 2) + vint(2, 3) + packed_floats(3, cells))
+    sky = sd.obstruction_map(message)
+    assert sky == {"rows": 2, "cols": 3, "snr": [-1.0, 0.0, 0.5, 1.0, 1.0, -1.0]}
+    assert sd.obstruction_map(sd.decode(vint(1, 2) + vint(2, 3) + packed_floats(3, [0.5]))) == {}, "too few cells"
+    assert sd.obstruction_map({}) == {}
+    assert sd.request(sd.GET_OBSTRUCTION_MAP)[:2] == b"\xc2\x7d"

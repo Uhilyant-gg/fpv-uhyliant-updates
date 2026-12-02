@@ -52,6 +52,8 @@ class Channel:
         self.sent += data
         if data.endswith(sd.frame(sd.request(sd.GET_LOCATION))):
             field = sd.GET_LOCATION
+        elif data.endswith(sd.frame(sd.request(sd.GET_OBSTRUCTION_MAP))):
+            field = sd.GET_OBSTRUCTION_MAP
         else:
             field = sd.GET_HISTORY if data.endswith(sd.frame(sd.request(sd.GET_HISTORY))) else sd.GET_STATUS
         body = sd.frame(self.answers.get(field, b""))
@@ -137,3 +139,19 @@ def test_dish_position_is_not_asked_often_while_refused():
     asked_at = rt._location_at
     rt.poll()
     assert rt._location_at == asked_at, "while refused: asked again only after 10 minutes"
+
+
+def test_sky_map_is_asked_now_and_then_and_kept_when_the_dish_is_busy():
+    rt = make()
+    rt.poll()
+    assert rt.skyMap == {}, "no map from the dish yet"
+    Shell.answers[sd.GET_OBSTRUCTION_MAP] = msg(
+        sd.DISH_GET_OBSTRUCTION_MAP, vint(1, 2) + vint(2, 2) + packed_floats(3, [1.0, 0.2, -1.0, 0.9])
+    )
+    rt.poll()
+    assert rt.skyMap == {}, "asked again only after 30 s"
+    rt.refreshSkyMap()  # the Starlink panel opened
+    assert rt.skyMap == {"rows": 2, "cols": 2, "snr": [1.0, 0.2, -1.0, 0.9]}
+    Shell.fail = True
+    rt.refreshSkyMap()
+    assert rt.skyMap["rows"] == 2, "a failed read keeps the last map"

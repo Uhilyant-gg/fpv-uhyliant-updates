@@ -60,6 +60,17 @@ This records decisions agreed with the product owner, so later work builds on th
 - Control is taken automatically and never taken away by the station; the flight controller has its
   own failsafe for link loss.
 
+## Starlink dish readings and the sky map (owner, 2026-12-02)
+- The Starlink panel shows everything the dish reports over its local API, read-only, «—» for what it
+  does not report: link (signal above noise / weak / weak for long, latency, ↓/↑, loss, sky blocked),
+  the dish's GPS (valid, satellites; coordinates, accuracy and altitude only while Starlink gives the
+  position), where the dish looks (azimuth, elevation), the software update (state, progress, reboot,
+  version). OSD tile «Starlink: сигнал і GPS антени» (off by default).
+- The sky map from the dish (dish_get_obstruction_map, asked every 30 s and when the panel opens):
+  centre = straight up, circle edge = horizon; blue clear, yellow weaker, red blocked, empty not seen yet.
+- Not taken over from other Starlink programs: switching the dish's GPS and sending MAVLink out (owner's choice).
+- Field numbers follow the public SpaceX.API.Device protos; not yet verified on the owner's dish.
+
 ## Starlink updates and the local take-off ban (owner decision, 2026-11-30)
 
 The station reads the dish's software-update status (`software_update_stats`: state, progress,

@@ -22,6 +22,8 @@ GET_HISTORY, DISH_GET_HISTORY = 1007, 2006
 # The dish's own position. Since May 2026 Starlink no longer answers it over the local API; the
 # station keeps asking now and then, so the map gets it again by itself if Starlink brings it back.
 GET_LOCATION, GET_LOCATION_ANSWERS = 1017, (1017, 2017)
+# The sky map: which parts of the sky the dish sees clearly and which are blocked.
+GET_OBSTRUCTION_MAP = DISH_GET_OBSTRUCTION_MAP = 2008
 
 STATE_TEXT = {0: "стан невідомий", 1: "на зв’язку", 2: "шукає супутник", 3: "завантажується"}
 SOFTWARE_UPDATE_TEXT = {
@@ -237,7 +239,14 @@ def ask_location(open_channel, timeout=4.0) -> dict | None:
 
 
 # --- what the pilot needs --------------------------------------------------------
+def _present_float(fields, number):
+    """A float the dish sent, rounded; None when it did not send it (shown as «—»)."""
+    value = _float(fields, number)
+    return None if value is None else round(value, 1)
+
+
 def status(message: dict) -> dict:
+    gps = _message(message, 1015) if message.get(1015) else None
     obstruction = _message(message, 1004)
     alerts = _message(message, 1005)
     device = _message(message, 2)
@@ -264,7 +273,31 @@ def status(message: dict) -> dict:
         "alerts": [ALERT_TEXT[n] for n in sorted(ALERT_TEXT) if _int(alerts, n, 0)],
         "uptimeS": _int(device, 1, 0),
         "software": (info.get(3) or [b""])[-1].decode("utf-8", "replace") if info.get(3) else "",
+        # Signal: whether the dish hears the satellites above the noise, and whether it is low for long.
+        "snrAboveNoise": bool(_int(message, 1018, 0)),
+        "snrPersistentlyLow": bool(_int(message, 1022, 0)),
+        # The dish's own GPS (None: the dish did not report it).
+        "gpsValid": None if gps is None else bool(_int(gps, 1, 0)),
+        "gpsSats": None if gps is None else _int(gps, 2, 0),
+        # Where the dish looks (degrees; None when not reported).
+        "azimuthDeg": _present_float(message, 1011),
+        "elevationDeg": _present_float(message, 1012),
+        "ethSpeedMbps": _int(message, 1016, 0) or None,
     }
+
+
+def obstruction_map(message: dict) -> dict:
+    """The sky above the dish as a square grid (the zenith in the middle, the horizon at the circle's edge).
+
+    Each cell: -1 the dish has not looked there yet, else 0…1 how well it hears the satellites there
+    (low = something blocks the sky). Empty when the dish sends no map.
+    """
+    rows, cols = _int(message, 1, 0), _int(message, 2, 0)
+    snr = _floats(message, 3)
+    if rows <= 0 or cols <= 0 or rows * cols > 256 * 256 or len(snr) < rows * cols:
+        return {}
+    cells = [-1.0 if not (v == v) or v < 0 else round(min(1.0, v), 2) for v in snr[: rows * cols]]
+    return {"rows": rows, "cols": cols, "snr": cells}
 
 
 def history(message: dict) -> dict:

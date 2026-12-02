@@ -77,7 +77,7 @@ Item {
   if (enabledElements[name] !== undefined) return enabledElements[name] === true
   // The video state is on the flight bar already; these stay off unless the pilot turns them on.
   return name !== "homeDistance" && name !== "reticle" && name !== "horizon" && name !== "video"
-    && name !== "starlink" && name !== "starlinkQuality"
+    && name !== "starlink" && name !== "starlinkQuality" && name !== "starlinkSignal"
  }
  // A tile is shown only when it has something to say: no flight controller, no empty "—" boxes.
  // While the pilot arranges the OSD every enabled tile is shown.
@@ -99,6 +99,13 @@ Item {
   var status = root.starlinkStatus || {}
   function num(value) { var n = Number(value); return isFinite(n) ? String(Math.round(n * 10) / 10).replace(".", ",") : "—" }
   return "Starlink: небо " + num(status.obstructedPct) + "% · втрати " + num(status.dropPct) + "% · ↓ " + num(status.downMbps) + " ↑ " + num(status.upMbps)
+ }
+ function starlinkSignalLine() {
+  if (!root.starlinkAvailable) return "Starlink: сигнал"
+  var status = root.starlinkStatus || {}
+  var signal = status.snrAboveNoise === undefined ? "—" : (status.snrPersistentlyLow ? "довго слабкий" : (status.snrAboveNoise ? "добрий" : "слабкий"))
+  var gps = status.gpsSats === undefined || status.gpsSats === null ? "" : " · GPS " + (status.gpsValid ? status.gpsSats + " супутн." : "немає")
+  return "Starlink: сигнал " + signal + gps
  }
  function attitudeAvailable() {
   var freshness = telemetry.freshness || {}
@@ -261,6 +268,7 @@ Item {
   {name:"video", data:true, group:"top-right", defaultX:5, defaultY:53, text:"Відео: " + (video.streamId ? (video.state === "playing" ? "активне" : "перевіряється") : "немає")},
   {name:"starlink", data:root.starlinkAvailable || (root.editing && root.elementEnabled("starlink")), group:"top-right", defaultX:5, defaultY:65, text:root.starlinkLine()},
   {name:"starlinkQuality", data:root.starlinkAvailable && (root.starlinkStatus.obstructedPct !== undefined || root.starlinkStatus.dropPct !== undefined), group:"top-right", defaultX:5, defaultY:71, text:root.starlinkQualityLine()},
+  {name:"starlinkSignal", data:root.starlinkAvailable && root.starlinkStatus.snrAboveNoise !== undefined, group:"top-right", defaultX:5, defaultY:77, text:root.starlinkSignalLine()},
   {name:"homeDistance", data:root.has("homeDistance", telemetry.homeDistance), group:"bottom-left", defaultX:5, defaultY:59, text:"До точки повернення: " + root.telemetryText("homeDistance", telemetry.homeDistance, " м", 0) + root.homeArrow()}
  ]
  property var visibleTiles: root.tiles.filter(function(tileData) { return root.elementEnabled(tileData.name) && (root.editing || tileData.data) })

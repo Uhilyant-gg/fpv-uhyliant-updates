@@ -19,6 +19,7 @@ Item {
   {name:"video", label:"Стан відео", shortLabel:"Відео"},
   {name:"starlink", label:"Starlink: стан", shortLabel:"Starlink"},
   {name:"starlinkQuality", label:"Starlink: якість", shortLabel:"Starlink якість"},
+  {name:"starlinkSignal", label:"Starlink: сигнал і GPS антени", shortLabel:"Starlink сигнал"},
   {name:"homeDistance", label:"Відстань до точки повернення", shortLabel:"Відстань додому"},
   {name:"reticle", label:"Приціл"},
   {name:"horizon", label:"Лінія горизонту", shortLabel:"Горизонт"}

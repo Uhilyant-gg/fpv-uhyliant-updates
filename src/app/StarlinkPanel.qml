@@ -22,6 +22,34 @@ Item {
  readonly property var telemetry: typeof telemetryRuntime !== "undefined" && telemetryRuntime ? (telemetryRuntime.telemetry || ({})) : ({})
  readonly property string controlHealth: typeof controllerRuntime !== "undefined" && controllerRuntime ? (controllerRuntime.health || "unknown") : "unknown"
  property bool detailsOpen: false
+ onVisibleChanged: if (visible && typeof starlinkDish.refreshSkyMap === "function") starlinkDish.refreshSkyMap()
+ // What the dish reports, as «назва — значення»; «—» when the dish does not say (never guessed).
+ readonly property var st: starlinkDish.available ? (starlinkDish.status || ({})) : ({})
+ readonly property var pos: starlinkDish.position || ({})
+ function num(v, digits) { return v === undefined || v === null || !isFinite(Number(v)) ? "—" : Number(v).toFixed(digits || 0).replace(".", ",") }
+ readonly property var facts2: [
+  {group: "Зв’язок", items: [
+   ["Сигнал", st.snrAboveNoise === undefined ? "—" : (st.snrPersistentlyLow ? "довго слабкий" : (st.snrAboveNoise ? "добрий" : "слабкий"))],
+   ["Затримка", st.latencyMs === undefined ? "—" : st.latencyMs + " мс"],
+   ["↓ Від супутника", st.downMbps === undefined ? "—" : num(st.downMbps, 1) + " Мбіт/с"],
+   ["↑ До супутника", st.upMbps === undefined ? "—" : num(st.upMbps, 1) + " Мбіт/с"],
+   ["Втрати", st.dropPct === undefined ? "—" : num(st.dropPct, 1) + "%"],
+   ["Небо закрите", st.obstructedPct === undefined ? "—" : num(st.obstructedPct, 1) + "%"]]},
+  {group: "GPS антени", items: [
+   ["GPS", st.gpsValid === undefined || st.gpsValid === null ? "—" : (st.gpsValid ? "є" : "немає")],
+   ["Супутники GPS", st.gpsSats === undefined || st.gpsSats === null ? "—" : String(st.gpsSats)],
+   ["Координати", pos.lat === undefined ? "—" : Number(pos.lat).toFixed(5) + ", " + Number(pos.lon).toFixed(5)],
+   ["Точність", pos.sigmaM === undefined ? "—" : "±" + num(pos.sigmaM) + " м"],
+   ["Висота", pos.alt === undefined || pos.alt === null ? "—" : num(pos.alt) + " м"]]},
+  {group: "Куди дивиться антена", items: [
+   ["Азимут", st.azimuthDeg === undefined || st.azimuthDeg === null ? "—" : num(st.azimuthDeg) + "°"],
+   ["Кут над горизонтом", st.elevationDeg === undefined || st.elevationDeg === null ? "—" : num(st.elevationDeg) + "°"]]},
+  {group: "Оновлення", items: [
+   ["Стан", st.softwareUpdateText || "—"],
+   ["Прогрес", st.softwareUpdateState === 2 || st.softwareUpdateState === 3 || st.softwareUpdateState === 4 ? num(st.softwareUpdateProgress) + "%" : "—"],
+   ["Перезавантаження", st.updateRequiresReboot === undefined ? "—" : (st.updateRequiresReboot ? "потрібне" : "не потрібне")],
+   ["Версія ПЗ", st.software || "—"]]}
+ ]
  // The dish's own path back to the network, from what it reports (never guessed).
  readonly property var path: ["Перезапуск або немає відповіді", "Завантажується", "Шукає супутник", "На зв’язку"]
  readonly property int pathStep: {
@@ -132,6 +160,114 @@ Item {
      visible: starlinkDish.lastOutageCause !== ""
      text: "Останній обрив: " + starlinkDish.lastOutageCause
      color: theme.textDim; wrapMode: Text.Wrap; Layout.fillWidth: true
+    }
+   }
+  }
+
+  // Everything else the dish reports (owner, 2026-12-02: as much as other Starlink programs show).
+  Rectangle {
+   objectName: "starlinkFacts"
+   visible: starlinkDish.available
+   Layout.fillWidth: true
+   implicitHeight: factsColumn.implicitHeight + 20
+   radius: theme.radius
+   color: theme.surface2
+   border.color: theme.line
+   ColumnLayout {
+    id: factsColumn
+    anchors.fill: parent
+    anchors.margins: 10
+    spacing: 4
+    Repeater {
+     model: root.facts2
+     ColumnLayout {
+      required property var modelData
+      Layout.fillWidth: true
+      spacing: 2
+      Text { text: modelData.group; color: theme.textDim; font.pixelSize: 12; font.bold: true; Layout.topMargin: 4 }
+      GridLayout {
+       Layout.fillWidth: true
+       columns: 2
+       columnSpacing: 12; rowSpacing: 2
+       Repeater {
+        model: modelData.items
+        RowLayout {
+         required property var modelData
+         Layout.fillWidth: true
+         Layout.preferredWidth: 1
+         Text { text: modelData[0]; color: theme.textDim; font.pixelSize: 13; Layout.fillWidth: true; elide: Text.ElideRight }
+         Text { text: modelData[1]; color: theme.text; font.pixelSize: 13; font.bold: true; font.features: {"tnum": 1} }
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+
+  // The sky map from the dish itself: where it hears the satellites and where something blocks them.
+  Rectangle {
+   objectName: "starlinkSkyMap"
+   readonly property var sky: starlinkDish.skyMap || ({})
+   visible: starlinkDish.available && (sky.rows || 0) > 0
+   Layout.fillWidth: true
+   implicitHeight: skyRow.implicitHeight + 20
+   radius: theme.radius
+   color: theme.surface2
+   border.color: theme.line
+   RowLayout {
+    id: skyRow
+    anchors.fill: parent
+    anchors.margins: 10
+    spacing: 14
+    Canvas {
+     id: skyCanvas
+     objectName: "starlinkSkyCanvas"
+     property var sky: parent.parent.sky
+     Layout.preferredWidth: 200; Layout.preferredHeight: 200
+     onSkyChanged: requestPaint()
+     onPaint: {
+      var ctx = getContext("2d")
+      ctx.reset()
+      var n = Math.min(width, height), r = n / 2
+      ctx.fillStyle = "#0b1420"
+      ctx.beginPath(); ctx.arc(r, r, r, 0, Math.PI * 2); ctx.fill()
+      var rows = sky.rows || 0, cols = sky.cols || 0, cells = sky.snr || []
+      if (rows > 0 && cols > 0) {
+       ctx.save(); ctx.beginPath(); ctx.arc(r, r, r - 1, 0, Math.PI * 2); ctx.clip()
+       var cw = n / cols, ch = n / rows
+       for (var y = 0; y < rows; y++) for (var x = 0; x < cols; x++) {
+        var v = cells[y * cols + x]
+        if (v === undefined || v < 0) continue
+        // Clear sky blue, blocked red, in between yellow.
+        ctx.fillStyle = v >= 0.7 ? "#3d8bfd" : (v >= 0.35 ? "#f2c037" : "#ff5d5d")
+        ctx.fillRect(x * cw, y * ch, Math.ceil(cw), Math.ceil(ch))
+       }
+       ctx.restore()
+      }
+      ctx.strokeStyle = "#5a6a7a"; ctx.lineWidth = 1
+      ctx.beginPath(); ctx.arc(r, r, r - 1, 0, Math.PI * 2); ctx.stroke()
+      ctx.beginPath(); ctx.arc(r, r, r * 0.5, 0, Math.PI * 2); ctx.stroke()
+      ctx.beginPath(); ctx.moveTo(r, 2); ctx.lineTo(r, n - 2); ctx.moveTo(2, r); ctx.lineTo(n - 2, r); ctx.stroke()
+     }
+    }
+    ColumnLayout {
+     Layout.fillWidth: true
+     spacing: 6
+     Text { text: "Карта неба від антени"; color: theme.text; font.pixelSize: 15; font.bold: true }
+     Text {
+      text: "Центр — небо прямо над антеною, край кола — горизонт. Антена заповнює карту сама, коли над нею пролітають супутники."
+      color: theme.textDim; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true
+     }
+     Repeater {
+      model: [["#3d8bfd", "небо чисте"], ["#f2c037", "сигнал слабшає"], ["#ff5d5d", "щось закриває небо"], ["#0b1420", "антена туди ще не дивилася"]]
+      RowLayout {
+       required property var modelData
+       spacing: 6
+       Rectangle { width: 14; height: 14; radius: 3; color: modelData[0]; border.color: theme.line }
+       Text { text: modelData[1]; color: theme.textDim; font.pixelSize: 12 }
+      }
+     }
     }
    }
   }
