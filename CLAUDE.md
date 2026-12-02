@@ -22,7 +22,9 @@
 
 ## Open items (keep current)
 
-- Now (2026-12-02): 2.0.32 goes to the test channel (owner: «після всіх змін запускай нову версію»):
+- Now (2026-12-02): 2.0.32 RELEASED to the test channel (run 46788040470 green; public manifest
+  uhilyant-gg.github.io/fpv-uhyliant-releases/test/release.json = 2.0.32; installer in the public repo releases).
+  The owner installs 2.0.32 by hand once and tests it; collect remarks into a fix list, release only on «запуск». 2.0.32 contents:
   OSD tiles drag again in the app (made once, by count — the list is rebuilt on every telemetry sample);
   the map window moves by its strip and resizes (preventStealing: the map's own drag took the mouse);
   new windows stack top-right one under another; 4th ready layout «Усе стовпчиком праворуч»; one ✓ in
@@ -31,7 +33,7 @@
   «Що записується ▸», the log adds roll/pitch, server ping, fps of extra streams, «Авто» switches with
   the reason, map marks (no GPS position); icons: AppUserModelID + window icon, the desktop shortcut
   remade (VERSION 3) with a fresh-named .ico copy, a package check for the icon; LICENSE (proprietary).
-  First release from the public releases repo. The owner tests 2.0.32: wait for remarks.
+  First release from the public releases repo.
 - Paid distribution / anti-copying (2026-12-01): the owner decided to KEEP this repo public for now
   (a private repo would cost Actions minutes — Windows counts double over the free 2000 min — and CodeQL
   / secret scanning). Done anyway (PR #240): updates are served from the public repo
