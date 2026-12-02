@@ -22,7 +22,7 @@
 
 ## Open items (keep current)
 
-- Next release 2.0.35 (collecting the owner's notes on 2.0.34; release only on «запуск»), done on the branch:
+- 2.0.35 (2026-12-02): releasing on the owner's «випускай» (PR to main, then the release workflow). Contents:
   the map no longer freezes the station on a long trail (it added only new points; was rebuilding all on
   every telemetry sample); «Небо й земля» horizon removed (saved → plain line); new reticles Т-подібний,
   Шеврон «^», Ромб з крапкою; new horizons: roll arc, dotted (Betaflight-style), side bars (INAV-style);
