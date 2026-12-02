@@ -117,6 +117,7 @@ class SetupSimRuntime(QObject):
         self._paused_total = 0.0
         self._tour = False
         self._rec_at = self._live_at = None
+        self._data_t = None
         self._timer.start()
         self._refresh()
 
@@ -269,6 +270,12 @@ class SetupSimRuntime(QObject):
     # --- what the screen shows ----------------------------------------------------
     def _telemetry(self):
         t = self._flight_time() + (LATENCY_AHEAD_S if self._has('latency') else 0.0)
+        # The drone never flies backwards: when «Висока затримка» ends, the data wait for the picture to
+        # catch up instead of jumping 0.8 s back (the trail ran past the arrow on the map, owner 2026-12-02).
+        last = getattr(self, '_data_t', None)
+        if last is not None and last - LATENCY_AHEAD_S - 0.5 <= t < last:
+            t = last
+        self._data_t = t
         f = self._track.state(t)
         s = self._elapsed()
         if self._has('batteryCritical'):

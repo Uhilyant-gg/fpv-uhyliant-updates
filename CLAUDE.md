@@ -22,7 +22,16 @@
 
 ## Open items (keep current)
 
-- Now (2026-12-02): 2.0.36 being released to the test channel (owner said «випускай»). Contents (owner's
+- Now (2026-12-02): 2.0.37 being released (owner said «випускай»). Contents: video presets window as a side
+  sheet with stream tabs and «Зараз у камері» (video_presets: read_commands/cli -g read-back after every
+  write, setNow, cameraNow, sizeChoices/streamFpsChoices/controls; in the sim for show via _sim_now);
+  «⚙ Налаштування» at the bottom of a stream's preset menu; no ☰ flight menu («⏏ Вийти», preflight in
+  «Обладнання», main video to another display by a click on «Кам 1», quit only on home); «Обладнання»
+  bar block in the Info style (hardware level only); theme.sideSheet 640 for all side windows; sim: no
+  jump back after «Висока затримка». NOT verified on hardware: stream read-back/write on the real SSC30KQ.
+- 2.0.36 (2026-12-02): RELEASED to the test channel (PR #247 + #248, run 46916571003 green; public
+  manifest = 2.0.36). The first run 46913087975 failed on Windows: rtp_relay sent a due packet past one still
+  waiting in the pacer (8/9 swapped); fixed in #248. Next: the owner tests 2.0.36. Contents (owner's
   remarks after 2.0.35): update ready = one button «⟳ Перезапустити: версія» + ✕; «Польотний екран з
   симуляцією»; Starlink sky map: dish mark + rim scale, map turns clockwise by the mount angle (was the
   wrong way); detached Windows windows (extra streams and the main video) get the small window's buttons

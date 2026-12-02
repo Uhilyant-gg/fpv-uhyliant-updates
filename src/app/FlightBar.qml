@@ -13,7 +13,6 @@ Rectangle {
  signal openConnection()
  signal openStarlink()
  signal openBroadcastSettings()
- signal openMenu()
  signal leaveFlight()
  signal hideRequested()
  property var telemetry: ({})
@@ -135,11 +134,9 @@ Rectangle {
   if (typeof controllerRuntime !== "undefined" && controllerRuntime && controllerRuntime.health === "problem") bad = true
   var health = typeof cameraFeatures !== "undefined" && cameraFeatures ? ((cameraFeatures.features || {}).health || {}) : {}
   if (health.videoService === false) bad = true
-  if ((health.tempC || 0) >= 90) warn = true
-  var d = typeof linkDoctor !== "undefined" && linkDoctor && linkDoctor.details ? linkDoctor.details : {}
-  if (linkKind !== "" && linkKind !== "local" && d.internet === false) bad = true
-  if (linkKind === "cloud" && typeof connectionsRuntime !== "undefined" && connectionsRuntime && connectionsRuntime.zerotierState !== "ok") bad = true
-  if (typeof starlinkDish !== "undefined" && starlinkDish && starlinkDish.available && (((starlinkDish.status || {}).alerts || []).length || (starlinkDish.status || {}).currentlyObstructed)) warn = true
+  // The hardware only: the network and the dish are in «Зв’язок» and Starlink beside it.
+  if ((health.tempC || 0) >= 90) bad = true
+  else if ((health.tempC || 0) >= 75) warn = true
   if (typeof dvrRuntime !== "undefined" && dvrRuntime && dvrRuntime.lowSpace) warn = true
   if (linkWarning) warn = true
   return bad ? "problem" : (warn ? "attention" : "ready")
@@ -284,7 +281,8 @@ Rectangle {
     onObjectRemoved: function(index, object) { presetMenu.removeItem(object) }
    }
    MenuSeparator { visible: presetMenu.channel >= 0 }
-   MenuItem { visible: presetMenu.channel >= 0 && !setupSim.active; height: visible ? implicitHeight : 0; text: "Налаштувати пресети й межі «Авто»…"; onTriggered: root.openPresets(presetMenu.channel, presetMenu.streamName) }
+   // At the bottom, after «0», also in the simulation (owner, 2026-12-02): the presets and the «Авто» limits.
+   MenuItem { objectName: "flightBarPresetSettings"; visible: presetMenu.channel >= 0; height: visible ? implicitHeight : 0; text: "⚙  Налаштування"; onTriggered: root.openPresets(presetMenu.channel, presetMenu.streamName) }
   }
   Rectangle { Layout.preferredWidth: 1; Layout.preferredHeight: 26; color: theme.hover }
   Info {
@@ -296,21 +294,14 @@ Rectangle {
    PingGraph { objectName: "flightBarPingGraph"; width: root.compact ? 60 : 96; height: 18; values: root.history.drone || [] }
    HoverHint { text: "Тип зв’язку, пінг до дрона і до сервера групи. Графік — пінг за останню хвилину: зелений до 100 мс, жовтий до 200 мс, червоний — більше або немає відповіді. Натисніть — графіки зв’язку." }
   }
-  // «Обладнання» between «Зв’язок» and Starlink (owner, 2026-12-02): a diagnostic panel; the dot says at a glance if anything does not work.
-  BarButton {
+  // «Обладнання» between «Зв’язок» and Starlink, in their style (owner, 2026-12-02): the hardware's state in a word.
+  Info {
    objectName: "flightBarHardware"
-   readonly property string level: root.hardwareLevel()
-   // A word instead of the wrench (owner, 2026-12-02); the dot before it says the state.
-   text: "Обладнання"
-   leftPadding: 24; rightPadding: 10
+   caption: "Обладнання"
+   level: root.hardwareLevel()
+   value: level === "problem" ? "не працює" : (level === "attention" ? "потребує уваги" : "усе працює")
    onClicked: root.openHardware()
-   Rectangle {
-    objectName: "flightBarHardwareDot"
-    width: 9; height: 9; radius: 4.5
-    anchors.left: parent.left; anchors.leftMargin: 9; anchors.verticalCenter: parent.verticalCenter
-    color: parent.level === "problem" ? theme.bad : (parent.level === "attention" ? theme.warn : theme.ok)
-   }
-   HoverHint { text: parent.level === "problem" ? "Обладнання: щось не працює. Натисніть, щоб побачити що." : (parent.level === "attention" ? "Обладнання: щось потребує уваги." : "Обладнання: усе працює.") }
+   HoverHint { text: parent.level === "problem" ? "Обладнання: щось не працює. Натисніть, щоб побачити що." : (parent.level === "attention" ? "Обладнання: щось потребує уваги." : "Обладнання: усе працює. Натисніть, щоб побачити подробиці.") }
   }
   Info {
    objectName: "flightBarStarlinkStatus"
@@ -381,7 +372,15 @@ Rectangle {
    elide: Text.ElideRight
    Layout.maximumWidth: root.compact ? 150 : 240
   }
-  BarButton { objectName: "flightMenuToggle"; text: "☰"; onClicked: root.openMenu(); HoverHint { text: "Меню" } }
+  // No flight-screen menu (owner, 2026-12-02): everything it held is on the screen; leaving is one button.
+  BarButton {
+   objectName: "flightBarLeave"
+   readonly property bool sim: typeof setupSim !== "undefined" && setupSim !== null && setupSim.active
+   text: root.compact ? "⏏" : "⏏ Вийти"
+   onClicked: root.leaveFlight()
+   contentItem: Text { text: parent.text; font: parent.font; color: theme.bad; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+   HoverHint { text: parent.sim ? "Вийти з симуляції на головний екран." : "Відключити дрон і повернутися на головний екран. Якщо дрон заармлено — станція перепитає." }
+  }
   BarButton {
    objectName: "flightBarHide"
    text: "▴"

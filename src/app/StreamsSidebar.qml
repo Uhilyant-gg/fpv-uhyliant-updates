@@ -14,6 +14,10 @@ Rectangle {
  Theme { id: theme }
  id: root
  signal openLayouts()
+ // The main video to another display and back (was in the flight-screen menu, owner 2026-12-02).
+ signal detachMainRequested()
+ property bool mainDetached: false
+ property bool canDetachMain: false
  signal openStreamSettings(var stream)
  signal openAudio()
  signal arrangeOsd()
@@ -145,7 +149,10 @@ Rectangle {
     number: 1
     dot: root.dotFor({ kind: "main" }, 0)
     readonly property var stream: ({ id: extraWindows.mainId || streamWorkspace.state.primaryId || "", name: extraWindows.mainName || "Кам 1", kind: "main", channel: 0 })
-    hint: "Кам 1 — на великому екрані. ⚙ — картинка (яскравість, контраст…)."
+    hint: root.mainDetached ? "Кам 1 — на іншому дисплеї. Клік — повернути на польотний екран. ⚙ — картинка."
+          : (Qt.application.screens.length > 1 ? "Кам 1 — на великому екрані. Клік — перенести на інший дисплей. ⚙ — картинка (яскравість, контраст…)."
+                                               : "Кам 1 — на великому екрані. ⚙ — картинка (яскравість, контраст…).")
+    onClicked: if (root.mainDetached || (Qt.application.screens.length > 1 && root.canDetachMain)) root.detachMainRequested()
     onSettingsRequested: root.openStreamSettings(stream)
    }
    Repeater {

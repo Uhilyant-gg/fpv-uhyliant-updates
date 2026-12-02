@@ -55,7 +55,7 @@ Item {
    ["Версія ПЗ", st.software || "—"]]}
  ]
  // The dish's own path back to the network, from what it reports (never guessed).
- readonly property var path: ["Перезапуск або немає відповіді", "Завантажується", "Шукає супутник", "На зв’язку"]
+ readonly property var path: ["Не відповідає", "Завантажується", "Шукає супутник", "На зв’язку"]
  readonly property int pathStep: {
   if (!starlinkDish.available) return 0
   var t = starlinkDish.status.stateText
@@ -109,8 +109,8 @@ Item {
    Flow {
     id: pathRow
     anchors.fill: parent
-    anchors.margins: 12
-    spacing: 8
+    anchors.margins: 10
+    spacing: 5
     Repeater {
      model: root.path
      delegate: Row {
@@ -118,12 +118,12 @@ Item {
       required property int index
       spacing: 6
       Rectangle {
-       width: 24; height: 24; radius: 12
+       width: 20; height: 20; radius: 10
        color: index < root.pathStep ? theme.okTint : (index === root.pathStep ? (index === 3 ? theme.okTint : theme.warnTint) : theme.surface)
        border.color: index < root.pathStep || (index === 3 && root.pathStep === 3) ? theme.ok : (index === root.pathStep ? theme.warn : theme.line)
        Text { anchors.centerIn: parent; text: index < root.pathStep || (index === 3 && root.pathStep === 3) ? "✓" : (index === root.pathStep ? "…" : String(index + 1)); color: theme.text; font.pixelSize: 11; font.bold: true }
       }
-      Text { anchors.verticalCenter: parent.verticalCenter; text: modelData; color: index === root.pathStep ? theme.text : theme.textDim; font.pixelSize: 13; font.bold: index === root.pathStep }
+      Text { anchors.verticalCenter: parent.verticalCenter; text: modelData; color: index === root.pathStep ? theme.text : theme.textDim; font.pixelSize: 12; font.bold: index === root.pathStep }
       Text { anchors.verticalCenter: parent.verticalCenter; visible: index < 3; text: "→"; color: theme.textFaint; font.pixelSize: 14 }
      }
     }
@@ -228,7 +228,7 @@ Item {
      id: skyCanvas
      objectName: "starlinkSkyCanvas"
      property var sky: parent.parent.sky
-     Layout.preferredWidth: 250; Layout.preferredHeight: 230
+     Layout.preferredWidth: 220; Layout.preferredHeight: 200
      onSkyChanged: requestPaint()
      // The dish's map is turned by the mount angle (clockwise, as the angle is measured), so the drone's nose is up and its sides are
      // where the drone silhouette shows them (owner, 2026-12-02).

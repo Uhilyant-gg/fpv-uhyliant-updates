@@ -9,6 +9,7 @@ Item {
  Theme { id: theme }
  id: root
  signal closeRequested()
+ signal openPreflight()
  property var video: ({})
  property var telemetry: ({})
  property color fg: theme.text
@@ -164,6 +165,8 @@ Item {
   RowLayout {
    Layout.fillWidth: true
    Text { text: "ОБЛАДНАННЯ"; color: root.fg; font.pixelSize: 20; font.bold: true; Layout.fillWidth: true }
+   // «Підготовка до польоту» lives here since the flight-screen menu is gone (owner, 2026-12-02).
+   Button { objectName: "hardwarePreflight"; text: "✓ Підготовка до польоту"; onClicked: root.openPreflight() }
    Button { objectName: "closeHardware"; flat: true; text: "Закрити"; onClicked: root.closeRequested() }
   }
   Text {

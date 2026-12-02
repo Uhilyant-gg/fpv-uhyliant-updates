@@ -89,7 +89,7 @@ class NavigationUiPolicyTests(unittest.TestCase):
         self.assertNotIn('GridLayout{Layout.fillWidth:true;columns:4', self.main)
 
     def test_service_mode_hides_technical_provider_names_and_unknown_states(self):
-        service = self.main.split('СЕРВІСНИЙ РЕЖИМ', 1)[1].split('Popup{id:flightMenu', 1)[0]
+        service = self.main.split('СЕРВІСНИЙ РЕЖИМ', 1)[1].split('Popup{\n  id:streamsPopup', 1)[0]
         for technical in ('telemetryRuntime.name', 'ext.source', 'net.transport'):
             self.assertNotIn(technical, service)
         for label in ('Поточний стан системи', 'Дані польоту:', 'Зовнішня навігація:', 'Мережеве з’єднання:'):
