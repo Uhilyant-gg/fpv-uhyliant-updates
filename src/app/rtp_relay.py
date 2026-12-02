@@ -159,10 +159,16 @@ class _PacedSender:
         self._clock = clock
         self._heap: list = []
         self._order = 0
+        self._sending = False
         self._cv = threading.Condition()
         self._stopped = False
         self._thread = threading.Thread(target=self._run, name="rtp-pacer", daemon=True)
         self._thread.start()
+
+    def busy(self) -> bool:
+        """Packets are still waiting: a new one must queue behind them, never overtake them."""
+        with self._cv:
+            return bool(self._heap) or self._sending
 
     def schedule(self, at: float, data: bytes):
         with self._cv:
@@ -179,7 +185,10 @@ class _PacedSender:
                 if self._stopped:
                     return
                 _, _, data = heapq.heappop(self._heap)
+                self._sending = True
             self._send(data)
+            with self._cv:
+                self._sending = False
 
     def stop(self):
         with self._cv:
@@ -233,6 +242,7 @@ class RtpRelay:
                 pass
 
         pacer = _PacedSender(send, self._clock)
+        last_at = 0.0
         try:
             while True:
                 try:
@@ -252,8 +262,10 @@ class RtpRelay:
                 now = self._clock()
                 with self._lock:
                     self._stats.feed(data, now)
-                    at = self._smoother.release_at(now, header[1], header[2])
-                if at <= now:
+                    # Never earlier than the packet before it: the order the camera sent is kept.
+                    at = max(self._smoother.release_at(now, header[1], header[2]), last_at)
+                last_at = at
+                if at <= now and not pacer.busy():
                     send(data)
                 else:
                     pacer.schedule(at, data)
