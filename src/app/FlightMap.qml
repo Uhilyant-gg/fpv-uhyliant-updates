@@ -34,13 +34,32 @@ Item {
                            : (hasHome ? QtPositioning.coordinate(flightTrack.homeLatitude, flightTrack.homeLongitude) : QtPositioning.coordinate())
  readonly property real heading: fcHasDrone && isFinite(Number(telemetry.heading)) && telemetry.heading !== null ? Number(telemetry.heading)
                                 : (lastKnown ? flightTrack.heading : 0)
- // The trail always reaches the arrow: the station's points, then where the drone is now.
- readonly property var trail: {
-  var out = []
-  var pts = trackKnown ? flightTrack.points : []
-  for (var i = 0; i < pts.length; i++) out.push(QtPositioning.coordinate(pts[i].lat, pts[i].lon))
-  if (fcHasDrone) out.push(drone)
-  return out
+ // The trail always reaches the arrow: the station's points (one line, added to point by point: rebuilding
+ // thousands of points on every telemetry sample froze the station), then a short piece to the drone now.
+ property int drawnCount: 0
+ property int drawnRevision: -1
+ function syncTrail() {
+  if (!trackKnown) return
+  var n = flightTrack.count
+  if (flightTrack.revision !== drawnRevision || n < drawnCount) {
+   var all = flightTrack.pointsFrom(0), path = []
+   for (var i = 0; i < all.length; i++) path.push(QtPositioning.coordinate(all[i].lat, all[i].lon))
+   trailLine.path = path
+   drawnRevision = flightTrack.revision
+   drawnCount = all.length
+   return
+  }
+  if (n === drawnCount) return
+  var add = flightTrack.pointsFrom(drawnCount)
+  for (var j = 0; j < add.length; j++) trailLine.addCoordinate(QtPositioning.coordinate(add[j].lat, add[j].lon))
+  drawnCount += add.length
+ }
+ Connections { target: root.trackKnown ? flightTrack : null; function onTrailChanged() { root.syncTrail() } }
+ Component.onCompleted: syncTrail()
+ readonly property var tailPath: {
+  if (!fcHasDrone || drawnCount === 0) return []
+  var last = trailLine.coordinateAt(drawnCount - 1)
+  return [last, drone]
  }
  // A click on coordinates copies them: MGRS as written (left), latitude, longitude (right).
  property string copiedText: ""
@@ -56,7 +75,7 @@ Item {
  readonly property real centerLatitude: view.map.center.latitude
  readonly property real centerLongitude: view.map.center.longitude
  readonly property real mapBearing: view.map.bearing
- readonly property int trailLength: trail.length
+ readonly property int trailLength: drawnCount + (tailPath.length > 0 ? 1 : 0)
  readonly property real zoom: view.map.zoomLevel
  function panTo(lat, lon) { view.map.center = QtPositioning.coordinate(lat, lon) }
  // A typed point (or one picked in the list): the map goes there close enough to see the ground,
@@ -75,7 +94,6 @@ Item {
  }
  // When the drone's position first comes, the map goes to it even if it was moved before.
  onHasDroneChanged: if (hasDrone) { follow = true; Qt.callLater(centreOnDrone) }
- readonly property int trailMax: 600  // ten minutes at one point a second
 
  Settings {
   id: saved
@@ -157,11 +175,17 @@ Item {
   }
 
   MapPolyline {
+   id: trailLine
    objectName: "flightMapTrail"
    parent: view.map
    line.width: 3
    line.color: "#ccffb84d"
-   path: root.trail
+  }
+  MapPolyline { // from the last kept point to where the drone is now
+   parent: view.map
+   line.width: 3
+   line.color: "#ccffb84d"
+   path: root.tailPath
   }
   MapItemView {
    parent: view.map

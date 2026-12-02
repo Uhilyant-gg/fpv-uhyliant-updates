@@ -44,13 +44,18 @@ def _position(tel):
 
 
 class FlightTrackRuntime(QObject):
-    changed = Signal()
+    changed = Signal()  # the position, heading, home: twice a second
+    # The trail itself: only when a point is added, the trail thinned or cleared. The map adds just the
+    # new points (pointsFrom) and redraws the whole line only when `revision` changes: redrawing
+    # thousands of points on every telemetry sample froze the station (2.0.34).
+    trailChanged = Signal()
 
     def __init__(self, router, interval_ms=500, clock=time.monotonic, parent=None):
         super().__init__(parent)
         self._router = router
         self._clock = clock
         self._points = []
+        self._revision = 0  # grows when the old points change (thinned, cleared), not when one is added
         self._last = None  # (lat, lon)
         self._heading = 0.0
         self._seen_at = None
@@ -77,7 +82,9 @@ class FlightTrackRuntime(QObject):
     @Slot()
     def clear(self):
         self._points, self._last, self._seen_at, self._home = [], None, None, None
+        self._revision += 1
         self.changed.emit()
+        self.trailChanged.emit()
 
     @Slot()
     def sample(self):
@@ -103,11 +110,26 @@ class FlightTrackRuntime(QObject):
                 if len(self._points) > KEEP:
                     half = len(self._points) // 2
                     self._points = self._points[:half:2] + self._points[half:]
+                    self._revision += 1
+                self.trailChanged.emit()
         self.changed.emit()
 
-    @Property('QVariantList', notify=changed)
+    @Property('QVariantList', notify=trailChanged)
     def points(self):
-        return [{'lat': p[0], 'lon': p[1]} for p in self._points]
+        return self.pointsFrom(0)
+
+    @Slot(int, result='QVariantList')
+    def pointsFrom(self, start):
+        """The trail's points from this index on (the map asks only for the ones it has not drawn)."""
+        return [{'lat': p[0], 'lon': p[1]} for p in self._points[max(0, int(start)) :]]
+
+    @Property(int, notify=trailChanged)
+    def count(self):
+        return len(self._points)
+
+    @Property(int, notify=trailChanged)
+    def revision(self):
+        return self._revision
 
     @Property(bool, notify=changed)
     def hasPosition(self):
