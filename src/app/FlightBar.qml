@@ -281,7 +281,8 @@ Rectangle {
     onObjectRemoved: function(index, object) { presetMenu.removeItem(object) }
    }
    MenuSeparator { visible: presetMenu.channel >= 0 }
-   MenuItem { visible: presetMenu.channel >= 0 && !setupSim.active; height: visible ? implicitHeight : 0; text: "Налаштувати пресети й межі «Авто»…"; onTriggered: root.openPresets(presetMenu.channel, presetMenu.streamName) }
+   // At the bottom, after «0», also in the simulation (owner, 2026-12-02): the presets and the «Авто» limits.
+   MenuItem { objectName: "flightBarPresetSettings"; visible: presetMenu.channel >= 0; height: visible ? implicitHeight : 0; text: "⚙  Налаштування"; onTriggered: root.openPresets(presetMenu.channel, presetMenu.streamName) }
   }
   Rectangle { Layout.preferredWidth: 1; Layout.preferredHeight: 26; color: theme.hover }
   Info {

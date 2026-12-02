@@ -34,7 +34,7 @@ Item {
 
   RowLayout {
    Layout.fillWidth: true
-   Text { text: "ПРЕСЕТИ ВІДЕО · " + (devicesModel.activeName || "камера не вибрана") + " · " + videoPresets.streamName; color: root.fg; font.pixelSize: 20; font.bold: true; Layout.fillWidth: true; elide: Text.ElideRight }
+   Text { text: "ПРЕСЕТИ ВІДЕО · " + (devicesModel.activeName || (typeof setupSim !== "undefined" && setupSim && setupSim.active ? "симуляція" : "камера не вибрана")) + " · " + videoPresets.streamName; color: root.fg; font.pixelSize: 20; font.bold: true; Layout.fillWidth: true; elide: Text.ElideRight }
    Button { objectName: "closeVideoPresets"; text: "Закрити"; onClicked: root.closeRequested() }
   }
   Text {
