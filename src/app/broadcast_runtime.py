@@ -40,6 +40,7 @@ import broadcast_destination
 from broadcast_bitrate import BitrateGovernor, mbit_text
 from broadcast_encoder import QUALITY_BITRATES
 from keep_awake import KeepAwake
+from simulation import NOT_SIMULATED, Simulated
 
 PREFIX = 'video-broadcast/'
 OPTIONS = {
@@ -140,7 +141,7 @@ def migrate_options(read):
     return {}
 
 
-class BroadcastRuntime(QObject):
+class BroadcastRuntime(Simulated, QObject):
     changed = Signal()
     streamingChanged = Signal()
 
@@ -222,11 +223,15 @@ class BroadcastRuntime(QObject):
 
     @Property(bool, notify=changed)
     def destinationSet(self):
+        if (v := self.simulated('destinationSet')) is not NOT_SIMULATED:
+            return v
         return bool(self._destination.load())
 
     @Property(str, notify=changed)
     def destinationMasked(self):
         """The address with its login, password and stream key hidden: safe to show."""
+        if (v := self.simulated('destinationMasked')) is not NOT_SIMULATED:
+            return v
         return self._destination.masked()
 
     @Property(bool, notify=changed)
@@ -235,6 +240,8 @@ class BroadcastRuntime(QObject):
 
     @Property(str, notify=changed)
     def protocol(self):
+        if (v := self.simulated('protocol')) is not NOT_SIMULATED:
+            return v
         return broadcast_destination.scheme_of(self._destination.load())
 
     @Slot(str, result=str)
@@ -274,6 +281,8 @@ class BroadcastRuntime(QObject):
     @Property(bool, notify=changed)
     def needsFrames(self):
         """The flight screen should compose pictures for the broadcast right now."""
+        if (v := self.simulated('needsFrames')) is not NOT_SIMULATED:
+            return v
         return self._mode == 'composed' and self._transport is not None and self._video_available
 
     @Property(bool, notify=changed)
@@ -290,6 +299,8 @@ class BroadcastRuntime(QObject):
 
     @Property(str, notify=changed)
     def contentLabel(self):
+        if (v := self.simulated('contentLabel')) is not NOT_SIMULATED:
+            return v
         return CONTENT_LABELS[self.options['content']]
 
     @Property(bool, notify=changed)
@@ -304,23 +315,33 @@ class BroadcastRuntime(QObject):
     @Property(bool, notify=changed)
     def active(self):
         """The pilot started a broadcast and has not stopped it (it may be waiting or retrying)."""
+        if (v := self.simulated('active')) is not NOT_SIMULATED:
+            return v
         return self._wanted
 
     @Property(bool, notify=changed)
     def streaming(self):
         """On air right now."""
+        if (v := self.simulated('streaming')) is not NOT_SIMULATED:
+            return v
         return self._streaming
 
     @Property(bool, notify=changed)
     def canStart(self):
+        if (v := self.simulated('canStart')) is not NOT_SIMULATED:
+            return v
         return not self._wanted and self.destinationSet
 
     @Property(str, notify=changed)
     def status(self):
+        if (v := self.simulated('status')) is not NOT_SIMULATED:
+            return v
         return self._status
 
     @Property(str, notify=changed)
     def statusLevel(self):
+        if (v := self.simulated('statusLevel')) is not NOT_SIMULATED:
+            return v
         return self._status_level
 
     @Property(int, notify=changed)
@@ -329,6 +350,8 @@ class BroadcastRuntime(QObject):
 
     @Property(str, notify=changed)
     def elapsedText(self):
+        if (v := self.simulated('elapsedText')) is not NOT_SIMULATED:
+            return v
         return _duration(self._live_seconds)
 
     @Slot(bool)
@@ -637,6 +660,8 @@ class BroadcastRuntime(QObject):
     @Property(str, notify=changed)
     def bitrateText(self):
         """The bitrate on air now; lower than chosen while the uplink is slow."""
+        if (v := self.simulated('bitrateText')) is not NOT_SIMULATED:
+            return v
         if self._governor is not None and self._wanted:
             return mbit_text(self._governor.current)
         return mbit_text(QUALITY_BITRATES[self.options['quality']])

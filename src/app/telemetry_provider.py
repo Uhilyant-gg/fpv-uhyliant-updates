@@ -2,6 +2,7 @@
 
 import app_paths
 from PySide6.QtCore import QObject, Property, Signal, Slot
+from simulation import NOT_SIMULATED, Simulated
 
 NORMALIZED_FIELDS = (
     "connected",
@@ -94,7 +95,7 @@ class CrsfProvider(TelemetryProvider):
         super().__init__("CRSF", runtime)
 
 
-class TelemetryRouter(QObject):
+class TelemetryRouter(Simulated, QObject):
     """Stable QML/vehicle-facing provider that can switch read-only backends."""
 
     changed = Signal()
@@ -127,16 +128,22 @@ class TelemetryRouter(QObject):
 
     @Property("QVariantMap", notify=changed)
     def telemetry(self):
+        if (v := self.simulated('telemetry')) is not NOT_SIMULATED:
+            return v
         provider = self._providers.get(self._active)
         return dict(provider.telemetry) if provider else unavailable_telemetry(self._active)
 
     @Property(str, notify=changed)
     def error(self):
+        if (v := self.simulated('error')) is not NOT_SIMULATED:
+            return v
         provider = self._providers.get(self._active)
         return provider.error if provider else ""
 
     @Property(bool, notify=changed)
     def available(self):
+        if (v := self.simulated('available')) is not NOT_SIMULATED:
+            return v
         provider = self._providers.get(self._active)
         return bool(provider and provider.available)
 

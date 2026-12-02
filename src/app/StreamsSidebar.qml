@@ -36,9 +36,9 @@ Rectangle {
   return win.state === "playing" ? root.green : root.amber
  }
  function iconFor(kind) {
-  // By what the picture is (owner decision): a thermal camera has its own icon, every other video stream
-  // the camera icon (USB is how a camera is connected, not what it shows).
-  return kind === "map" || kind === "thermal" || kind === "sound" ? kind : "main"
+  // Owner decision (2026-12-02): every video stream, thermal included, has the same camera icon; the
+  // number on the tile tells them apart. Only the map and the sound have their own icons.
+  return kind === "map" || kind === "sound" ? kind : "main"
  }
 
  component Tile: Button {
@@ -166,15 +166,23 @@ Rectangle {
   anchors.bottomMargin: 8
   spacing: 7
   Rectangle { Layout.alignment: Qt.AlignHCenter; Layout.preferredWidth: 34; Layout.preferredHeight: 1; color: theme.hover }
+  // Sound: only when the camera has it; while the flight screen is set up, always (it only looks real).
   Tile {
    objectName: "sideSound"
-   visible: cameraFeatures.audioSupported
+   readonly property bool demo: setupSim.active
+   readonly property bool micOn: demo ? setupSim.audio.mic === true : cameraFeatures.micEnabled
+   readonly property bool silent: demo ? setupSim.audio.muted === true : cameraAudio.muted
+   visible: demo || cameraFeatures.audioSupported
    iconKind: "sound"
-   on: cameraFeatures.micEnabled && !cameraAudio.muted
-   muted: cameraAudio.muted || !cameraFeatures.micEnabled
-   dot: cameraAudio.playing ? root.green : (on ? root.amber : "transparent")
-   hint: "Звук з камери: " + cameraAudio.text + ". " + (cameraFeatures.micEnabled ? (cameraAudio.muted ? "Клік — увімкнути (M)." : "Клік — вимкнути (M).") : "⚙ — увімкнути мікрофон.")
-   onClicked: cameraFeatures.micEnabled ? cameraAudio.toggleMute() : root.openAudio()
+   on: micOn && !silent
+   muted: silent || !micOn
+   dot: demo ? (on ? root.green : "transparent") : (cameraAudio.playing ? root.green : (on ? root.amber : "transparent"))
+   hint: "Звук з камери" + (demo ? "" : ": " + cameraAudio.text) + ". " + (micOn ? (silent ? "Клік — увімкнути (M)." : "Клік — вимкнути (M).") : "⚙ — увімкнути мікрофон.")
+   onClicked: {
+    if (!micOn) root.openAudio()
+    else if (demo) setupSim.setAudio("muted", !silent)
+    else cameraAudio.toggleMute()
+   }
    onSettingsRequested: root.openAudio()
   }
   SourceTile { objectName: "sideMap"; source: root.mapSource }

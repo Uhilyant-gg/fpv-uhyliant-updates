@@ -12,7 +12,6 @@ Item {
  property var win: ({})
  property Item area
  property bool shownAsMain: false   // the main video sits in this window's place
- property bool canDetach: false
  // Above the OSD; the window used last lies on top of the others. Full screen covers everything but the banners.
  property int baseZ: 30
  // The main video, swapped into this window, lies just under the window's frame and buttons.
@@ -39,6 +38,20 @@ Item {
  // The window's place as it is on screen now, also while it is being dragged or resized: what is
  // inside it (the map, the video, the main video swapped in) moves together with its frame.
  readonly property rect windowRect: Qt.rect(frame.x, frame.y, frame.width, frame.height)
+ // This window lies over (or under) another open window of the flight screen.
+ readonly property bool overOther: {
+  if (fullscreen || detached || width <= 0 || height <= 0) return false
+  var list = extraWindows.windows || []
+  var aspect = width / height
+  var ax = win.x || 0, ay = win.y || 0, aw = win.w || 0.3, ah = aw * 9 / 16 * aspect
+  for (var i = 0; i < list.length; i++) {
+   var o = list[i] || {}
+   if (i === slot || o.open !== true || o.detached === true || o.fullscreen === true) continue
+   var bx = o.x || 0, by = o.y || 0, bw = o.w || 0.3, bh = bw * 9 / 16 * aspect
+   if (ax < bx + bw && bx < ax + aw && ay < by + bh && by < ay + ah) return true
+  }
+  return false
+ }
 
  MediaPlayer {
   id: player
@@ -56,8 +69,18 @@ Item {
  Connections { target: out.videoSink; ignoreUnknownSignals: true; function onVideoFrameChanged() { root.frames++ } }
  Timer { interval: 1000; repeat: true; running: root.win.open === true && !root.isMap; onTriggered: { extraWindows.reportFps(root.slot, root.frames); root.frames = 0 } }
  // A teaching stream keeps to the same moment of the flight as the others (three cameras, one drone).
+ // «Симуляція польотних показників»: the teaching stream misbehaves like the simulated link.
+ readonly property var simEffect: extraWindows.demo && typeof setupSim !== "undefined" && setupSim ? setupSim.videoEffect : ({})
+ readonly property bool simHold: extraWindows.demo && typeof setupSim !== "undefined" && setupSim !== null && (setupSim.paused || simEffect.frozen === true)
+ onSimHoldChanged: if (root.win.url) { if (simHold) player.pause(); else { player.play(); root.demoSync() } }
+ Timer { // lost packets: the picture sticks for a moment now and then
+  interval: 400 + Math.random() * 700; repeat: true
+  running: root.simEffect.stutter === true && !root.simHold && root.win.open === true
+  onTriggered: { interval = 400 + Math.random() * 700; player.pause(); simResume.restart() }
+ }
+ Timer { id: simResume; interval: 160; onTriggered: if (!root.simHold && root.win.url) player.play() }
  function demoSync() {
-  if (!extraWindows.demo || extraWindows.demoClock <= 0 || player.duration <= 0) return
+  if ((typeof setupSim !== "undefined" && setupSim && setupSim.paused) || !extraWindows.demo || extraWindows.demoClock <= 0 || player.duration <= 0) return
   var want = (Date.now() - extraWindows.demoClock) % player.duration
   var off = Math.abs(player.position - want)
   if (off > 400 && off < player.duration - 400) player.position = want
@@ -86,12 +109,13 @@ Item {
   id: mapContent
   objectName: "extraMap" + root.slot
   active: root.isMap && root.win.open === true
-  parent: root.shownAsMain && !root.fullscreen ? root.parent : root
+  // In its own Windows window the map moves there (the map itself stays, nothing is reloaded).
+  parent: root.detached ? detachedWindow.contentItem : (root.shownAsMain && !root.fullscreen ? root.parent : root)
   readonly property bool big: root.fullscreen || root.shownAsMain
-  x: big ? 0 : frame.x
-  y: big ? 0 : frame.y
-  width: big ? root.width : frame.width
-  height: big ? root.height : frame.height
+  x: root.detached || big ? 0 : frame.x
+  y: root.detached || big ? 0 : frame.y
+  width: root.detached ? detachedWindow.width : (big ? root.width : frame.width)
+  height: root.detached ? detachedWindow.height : (big ? root.height : frame.height)
   z: root.fullscreen ? 60 : (root.shownAsMain ? 1 : root.baseZ + 1)
   sourceComponent: Component { FlightMap {} }
  }
@@ -107,11 +131,22 @@ Item {
   width: big ? root.width : frame.width
   height: big ? root.height : frame.height
   z: root.fullscreen ? 60 : (root.shownAsMain ? 1 : root.baseZ + 1)
-  // How the pilot wants this stream shown: fit or fill, turned over, mirrored.
+  // How the pilot wants this stream shown: fit or fill (the button by the number), and its picture
+  // settings (brightness, contrast...: the stream's ⚙), drawn on the graphics card.
   fillMode: (root.win.display || {}).fill ? VideoOutput.PreserveAspectCrop : VideoOutput.PreserveAspectFit
-  orientation: (root.win.display || {}).rotate === 180 ? 180 : 0
-  transform: Scale { origin.x: out.width / 2; xScale: (root.win.display || {}).mirror ? -1 : 1 }
+  layer.enabled: (root.win.display || {}).adjusted === true || Number(root.simEffect.blocks) > 0 || Number(root.simEffect.noise) > 0
+  layer.effect: PictureEffect { settings: root.win.display || ({}); signal: root.simEffect }
   clip: true
+ }
+ Rectangle { // the simulated link is lost: the window goes black
+  visible: root.simEffect.lost === true && !root.isMap && !root.detached && root.win.open === true
+  x: root.fullscreen || root.shownAsMain ? 0 : frame.x
+  y: root.fullscreen || root.shownAsMain ? 0 : frame.y
+  width: root.fullscreen || root.shownAsMain ? root.width : frame.width
+  height: root.fullscreen || root.shownAsMain ? root.height : frame.height
+  z: root.fullscreen ? 61 : root.baseZ + 2
+  color: "black"
+  Text { anchors.centerIn: parent; text: "немає сигналу · відновлюю"; color: root.fg; font.bold: true }
  }
  Text {
   visible: !root.isMap && !root.playing && !root.detached
@@ -176,11 +211,11 @@ Item {
   border.width: root.fullscreen ? 0 : 2
   border.color: root.isMap || root.playing || root.shownAsMain ? root.green : root.amber
 
-  // The buttons show while the mouse moves over the window and hide 2 s after it leaves. Only the
-  // timer decides (Qt can keep "hovered" on after the mouse has gone): a mouse resting still on the
-  // window hides them after 6 s, a move brings them back.
-  HoverHandler { id: hover; onPointChanged: tools.restart(); onHoveredChanged: tools.restart() }
-  Timer { id: tools; interval: hover.hovered ? 6000 : 2000 }
+  // The buttons show while the mouse is over the window and hide the moment it leaves (owner,
+  // 2026-12-02). A mouse resting still on the window hides them after 6 s, a move brings them back
+  // (this also covers Qt keeping "hovered" on after the mouse has gone).
+  HoverHandler { id: hover; onPointChanged: if (hovered) tools.restart(); onHoveredChanged: if (hovered) tools.restart(); else tools.stop() }
+  Timer { id: tools; interval: 6000 }
 
   property point grab
   property real startX
@@ -219,9 +254,10 @@ Item {
    onReleased: { if (!frame.moved) root.swapRequested(root.slot); else frame.endMove() }
   }
 
-  Rectangle { // the map window's handle: a strip along the top, always shown
+  Rectangle { // the map window's handle: a strip along the top, always shown (over another window:
+   // only under the mouse, like the buttons)
    objectName: "extraWindowHandle" + root.slot
-   visible: root.isMap && !root.shownAsMain && !root.fullscreen
+   visible: root.isMap && !root.shownAsMain && !root.fullscreen && (!root.overOther || tools.running || handleArea.pressed)
    anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
    height: 22; radius: 8
    color: "#cc0b1420"
@@ -240,8 +276,9 @@ Item {
 
   Rectangle { // resize handle in the corner
    objectName: "extraWindowResize" + root.slot
-   // On a map nothing is hidden under it: always shown; on a video only under the mouse.
-   visible: !root.fullscreen && (root.isMap || tools.running)
+   // On a map nothing is hidden under it: always shown (over another window only under the mouse);
+   // on a video only under the mouse.
+   visible: !root.fullscreen && ((root.isMap && !root.overOther) || tools.running)
    width: 18; height: 18; radius: 4
    anchors.left: parent.left; anchors.bottom: parent.bottom; anchors.margins: 2
    color: "#cc22364b"; border.color: "#7897b5"
@@ -280,15 +317,27 @@ Item {
     spacing: 3
     SidebarIcon {
      width: 14; height: 14
-     kind: ["map", "thermal"].indexOf(root.win.streamKind) >= 0 ? root.win.streamKind : "main"
+     kind: root.win.streamKind === "map" ? "map" : "main"  // every video: the camera icon (as in the sidebar)
      color: root.fg
     }
-    Text { visible: (root.win.number || 0) > 0; text: root.win.number || ""; color: root.fg; font.pixelSize: 11; font.bold: true }
+    Text { visible: (root.win.number || 0) > 0; text: root.win.number || ""; color: root.fg; font.pixelSize: 11; font.bold: true; anchors.verticalCenter: parent.verticalCenter }
+    Button { // fit or fill: one button by the number (owner, 2026-12-02), under the mouse like the others
+     objectName: "extraFit" + root.slot
+     readonly property bool fill: (root.win.display || {}).fill === true
+     visible: !root.isMap && tools.running
+     width: 22; height: 16; padding: 0; font.pixelSize: 11
+     anchors.verticalCenter: parent.verticalCenter
+     text: fill ? "▣" : "▭"
+     background: Rectangle { radius: 4; color: parent.hovered ? "#e040566e" : "#cc132235"; border.color: "#5f7f9e" }
+     onClicked: extraWindows.setDisplay(root.win.streamId || "", "fill", !fill)
+     HoverHint { text: parent.fill ? "Заповнено без чорних смуг. Натисніть — вписати весь кадр." : "Вписано весь кадр. Натисніть — заповнити вікно без чорних смуг." }
+    }
    }
   }
-  Row { // small buttons: on a map always, on a video only while the mouse is over the window
+  Row { // small buttons: on a video only while the mouse is over the window; on a map always, unless it
+   // lies over another window (then also only under the mouse, so it does not cover that window)
    objectName: "extraWindowTools" + root.slot
-   visible: root.isMap || tools.running
+   visible: (root.isMap && !root.overOther) || tools.running
    anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 4
    spacing: 3
    component Tool: Button {
@@ -297,7 +346,8 @@ Item {
    }
    Tool { objectName: "extraSwap" + root.slot; visible: !root.fullscreen; text: "⇄"; onClicked: root.swapRequested(root.slot); HoverHint { text: "Поміняти з основним відео (Tab)." } }
    Tool { objectName: "extraFullscreen" + root.slot; text: "⤢"; onClicked: extraWindows.setFullscreen(root.slot, !root.fullscreen); HoverHint { text: root.fullscreen ? "Повернути у вікно (Esc)." : "На весь екран." } }
-   Tool { objectName: "extraDetach" + root.slot; visible: root.canDetach && !root.fullscreen && !root.isMap; text: "⧉"; onClicked: extraWindows.setDetached(root.slot, true); HoverHint { text: "На другий дисплей." } }
+   // A separate Windows window, also with one display (owner, 2026-12-02): move it anywhere, any size.
+   Tool { objectName: "extraDetach" + root.slot; visible: !root.fullscreen; text: "⧉"; onClicked: extraWindows.setDetached(root.slot, true); HoverHint { text: "Відкрити в окремому вікні Windows: його можна перенести куди завгодно, зокрема на інший дисплей." } }
    Tool { objectName: "extraOsd" + root.slot; width: 40; visible: !root.isMap && station.osdSourceMode !== "video"; text: "OSD"; checkable: true; checked: (root.win.display || {}).osd === true
     onClicked: extraWindows.setDisplay(root.win.streamId || "", "osd", !((root.win.display || {}).osd === true)); HoverHint { text: (root.win.display || {}).osd === true ? "Сховати OSD у цьому вікні." : "Показати OSD у цьому вікні." } }
    Tool { objectName: "extraClose" + root.slot; text: "✕"; onClicked: extraWindows.close(root.slot); HoverHint { text: "Закрити. Потік стане на паузу і не витрачатиме бітрейт." } }
@@ -308,10 +358,18 @@ Item {
   id: detachedWindow
   visible: root.detached && root.win.open === true
   width: 960; height: 540
-  title: (root.win.name || "Відео") + " · FPV Uhyliant"
+  minimumWidth: 240; minimumHeight: 135
+  title: (root.win.number ? root.win.number + " · " : "") + (root.win.name || (root.isMap ? "Карта" : "Відео")) + " · FPV Uhyliant"
   color: "black"
+  // Closing the Windows window (✕) puts the picture back into the flight screen.
   onClosing: extraWindows.setDetached(root.slot, false)
-  VideoOutput { id: detachedOut; anchors.fill: parent; fillMode: VideoOutput.PreserveAspectFit }
+  HoverHandler { id: detachedHover }
+  VideoOutput {
+   id: detachedOut; anchors.fill: parent
+   fillMode: (root.win.display || {}).fill ? VideoOutput.PreserveAspectCrop : VideoOutput.PreserveAspectFit
+   layer.enabled: (root.win.display || {}).adjusted === true
+   layer.effect: PictureEffect { settings: root.win.display || ({}) }
+  }
   LandingAreaMarker {
    objectName: "extraDetachedLandingMarker" + root.slot
    anchors.fill: parent
@@ -320,10 +378,17 @@ Item {
    heading: typeof telemetryRuntime !== "undefined" && telemetryRuntime ? Number(telemetryRuntime.telemetry.heading) : NaN
    scaleFactor: 1.2
   }
-  Button {
+  Button { // back into the flight screen; only under the mouse, like the window buttons
+   objectName: "extraAttach" + root.slot
+   visible: detachedHover.hovered
+   z: 5
    anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 8
-   text: "Повернути"
+   width: 34; height: 28; padding: 0
+   text: "⧈"
+   background: Rectangle { radius: 6; color: parent.hovered ? "#e040566e" : "#cc132235"; border.color: "#5f7f9e" }
+   contentItem: Text { text: parent.text; color: root.fg; font.pixelSize: 15; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
    onClicked: extraWindows.setDetached(root.slot, false)
+   HoverHint { text: "Повернути на польотний екран." }
   }
  }
 }

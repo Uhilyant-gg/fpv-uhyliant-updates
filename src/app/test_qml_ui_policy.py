@@ -55,6 +55,7 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "PresetsPanel.qml",
                 "StreamSettingsPanel.qml",
                 "StreamsSidebar.qml",
+                "PictureEffect.qml",
                 "RecordingPanel.qml",
                 "TabbedHub.qml",
                 "TimelinePanel.qml",
@@ -133,7 +134,6 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
         self.assertNotIn("editingAllowed", panel)
         self.assertIn("root.arrangeOnScreen()", panel)
         self.assertIn("w.startOsdMove()", main)
-        self.assertNotIn("simulation", main)
 
     def test_shared_hover_hint_contract_is_five_seconds(self):
         hint = self.qml["HoverHint.qml"]
@@ -154,13 +154,17 @@ if __name__ == "__main__":
 
 def test_a_small_map_window_shows_its_buttons_without_the_mouse():
     source = (Path(__file__).parent / "ExtraVideoWindow.qml").read_text(encoding="utf-8")
-    assert 'visible: root.isMap || tools.running' in source
-    assert 'visible: !root.fullscreen && (root.isMap || tools.running)' in source
-    assert "hover.hovered ||" not in source, "only the timer decides: Qt can keep hovered on"
+    # Over another window the map's buttons, strip and corner also show only under the mouse.
+    assert 'visible: (root.isMap && !root.overOther) || tools.running' in source
+    assert 'visible: !root.fullscreen && ((root.isMap && !root.overOther) || tools.running)' in source
+    assert "(!root.overOther || tools.running || handleArea.pressed)" in source
+    assert "hover.hovered ||" not in source, "the timer decides: Qt can keep hovered on"
+    # The buttons hide the moment the mouse leaves (owner, 2026-12-02), not seconds later.
+    assert "onHoveredChanged: if (hovered) tools.restart(); else tools.stop()" in source
     # What is inside a window moves with its frame, also while it is dragged.
     assert "readonly property rect windowRect: Qt.rect(frame.x, frame.y, frame.width, frame.height)" in source
     assert "x: big ? 0 : frame.x" in source
-    assert 'visible: root.isMap && !root.shownAsMain && !root.fullscreen\n' in source
+    assert 'visible: root.isMap && !root.shownAsMain && !root.fullscreen && (' in source
 
 
 def test_osd_arranging_bar_is_compact_with_the_preset_list_and_the_osd_covers_the_whole_video():
@@ -184,3 +188,43 @@ def test_the_station_opens_on_the_whole_screen_and_remembers_a_window():
     assert "else w.showFullScreen()}" in main, "□ from a window goes back to the whole screen"
     py = (here / "main.py").read_text(encoding="utf-8")
     assert "root.showFullScreen()" in py and "root.property('startFullScreen') is False" in py
+
+
+def test_every_video_stream_has_the_same_camera_icon():
+    """Owner decision (2026-12-02): thermal included, every video shows the camera icon, in the
+    sidebar and on the extra video windows alike; only the map and the sound have their own."""
+    here = Path(__file__).resolve().parent
+    sidebar = (here / 'StreamsSidebar.qml').read_text(encoding='utf-8')
+    window = (here / 'ExtraVideoWindow.qml').read_text(encoding='utf-8')
+    assert 'return kind === "map" || kind === "sound" ? kind : "main"' in sidebar
+    assert 'kind: root.win.streamKind === "map" ? "map" : "main"' in window
+
+
+def test_stream_picture_settings_replace_turn_and_mirror():
+    """Owner (2026-12-02): fit/fill is one button by the window's number; the stream's ⚙ has the
+    picture (brightness, contrast, saturation, shadows, sharpness, anti-fog) and nothing else."""
+    here = Path(__file__).parent
+    panel = (here / "StreamSettingsPanel.qml").read_text(encoding="utf-8")
+    window = (here / "ExtraVideoWindow.qml").read_text(encoding="utf-8")
+    main = (here / "Main.qml").read_text(encoding="utf-8")
+    for key in ("brightness", "contrast", "saturation", "gamma", "sharpness"):
+        assert f'key: "{key}"' in panel, key
+    assert 'objectName: "pictureAntifog"' in panel and "resetPicture" in panel
+    for gone in ("streamRotate", "streamMirror", "streamFit", "streamFill", "streamPresets", "stabil"):
+        assert gone not in panel, gone
+    assert "orientation:" not in window and "xScale" not in window
+    assert 'objectName: "extraFit" + root.slot' in window
+    assert window.count("layer.effect: PictureEffect") == 2, "the window and its second-display copy"
+    assert (
+        main.count("layer.effect: PictureEffect") + main.count("layer.effect:PictureEffect") == 4
+    ), "+ the teaching video"
+    assert (here / "shaders" / "picture.frag.qsb").is_file()
+
+
+def test_every_window_opens_in_its_own_windows_window():
+    """Owner (2026-12-02): ⧉ on every window (video and map), also with one display."""
+    source = (Path(__file__).parent / "ExtraVideoWindow.qml").read_text(encoding="utf-8")
+    assert 'objectName: "extraDetach" + root.slot; visible: !root.fullscreen;' in source
+    assert "canDetach" not in source
+    assert "parent: root.detached ? detachedWindow.contentItem" in source, "the map goes into the window too"
+    assert "onClosing: extraWindows.setDetached(root.slot, false)" in source

@@ -1,9 +1,10 @@
-Teaching videos of the flight screen set-up (demo-main.mp4, demo-thermal.mp4, demo-night.mp4)
+Teaching videos of «Симуляція польотних показників» (demo-main.mp4, demo-thermal.mp4, demo-night.mp4)
 
-Cut from "Paso Robles Vineyards, Deer and Golden Hills in California, USA as viewed from a FPV drone"
-by Daniel Peckham, licensed under CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/).
-Source: https://commons.wikimedia.org/wiki/File:Paso_Robles_Vineyards,_Deer_and_Golden_Hills_in_California,_USA_as_viewed_from_a_FPV_drone.webm
+Cut from "DJI FPV DRONE flight 3-19-21 Idaho" by Chauncy Earl, licensed under CC BY 3.0
+(https://creativecommons.org/licenses/by/3.0/).
+Source: https://commons.wikimedia.org/wiki/File:DJI_FPV_DRONE_flight_3-19-21_Idaho.webm
 
-Changes: one 36-second part (18-54 s) of the flight, scaled down; demo-thermal.mp4 is a grey,
-inverted, blurred version (a thermal camera look) and demo-night.mp4 a green, grainy, cropped
-version (a night camera look) of the same frames.
+Changes: one part (7.7-48.0 s) of the flight, scaled down, its last 1.5 s faded into its start so it
+loops without a seam (tools/build_demo_video.py); demo-thermal.mp4 is a grey, inverted, blurred version
+(a thermal camera look) and demo-night.mp4 a green, grainy, cropped version (a night camera look) of the
+same frames. demo-track.json holds flight data read from the picture (horizon, turns) by the same tool.

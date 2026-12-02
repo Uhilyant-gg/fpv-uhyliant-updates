@@ -170,7 +170,9 @@ def main():
         try:
             import ctypes
 
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('Uhilyant.FPVUhyliant.Station')
+            from windows_icon import APP_ID
+
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)
         except (AttributeError, OSError):
             pass
     app = QGuiApplication(sys.argv)
@@ -641,6 +643,29 @@ def main():
     ]:
         ctx.setContextProperty(name, obj)
     ctx.setContextProperty('appWindowTitle', WINDOW_TITLE)
+    # «Симуляція польотних показників»: while it is on, every data source of the flight screen shows the
+    # simulated values that follow the teaching video, moment by moment.
+    import simulation
+
+    setup_sim.set_flight_clock(lambda: extra_windows.demoClock)
+    setup_sim.resumed.connect(extra_windows.shiftDemo)
+    simulation.wire(
+        setup_sim,
+        {
+            'telemetry': telemetry,
+            'linkMonitor': link_monitor,
+            'linkDoctor': link_doctor,
+            'starlinkDish': starlink_dish,
+            'connections': connections,
+            'cameraFeatures': camera_features,
+            'fcLink': fc_link,
+            'controller': controller,
+            'groupServer': group,
+            'videoPresets': video_preset_runtime,
+            'dvr': dvr_runtime,
+            'broadcast': broadcast,
+        },
+    )
     ctx.setContextProperty('mapTilesDir', str(DATA / 'map-cache'))
     harness.mark('qml-load-begin')
     e.load(QUrl.fromLocalFile(str(here / 'Main.qml')))
@@ -689,6 +714,24 @@ def main():
     account.restartRequested.connect(restart_for_account)
     group.restartRequested.connect(restart_for_account)
     root = e.rootObjects()[0]
+    # The taskbar icon, handed to Windows for every station window (Qt's own did not reach the taskbar).
+    from windows_icon import WindowIcons
+
+    window_icons = WindowIcons(here / 'fpv-uhyliant.ico')
+
+    def give_icon(window):
+        if window is None:
+            return
+        try:
+            result = window_icons.apply(window.winId())
+        except RuntimeError:
+            return
+        if result != 'already':
+            qt_message(0, None, f'taskbar icon for "{window.title()}": {result}')
+
+    if sys.platform == 'win32':
+        give_icon(root)
+        app.focusWindowChanged.connect(give_icon)
 
     def start_discovery():
         if x.first_run_acceptance_smoke:

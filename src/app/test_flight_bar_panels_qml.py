@@ -73,6 +73,8 @@ Audio = make('Audio', {'text': str, 'playing': bool, 'muted': bool, 'volume': in
 FcLink = make('FcLink', {'text': str, 'streaming': bool, 'manual': 'QVariantMap', 'bauds': 'QVariantList', 'ports': 'QVariantList', 'auditBusy': bool, 'uartAuditText': str},
                {'search': ((), None, lambda self: None), 'setManual': ((str, int, str), None, lambda self, p, b, pr: manual_set.append((p, b, pr)))})
 manual_set = []
+SetupSim = make('SetupSim', {'active': bool, 'audio': 'QVariantMap'}, {'setAudio': ((str, 'QVariant'), None, lambda self, k, v: demo_audio.append((k, v)))})
+demo_audio = []
 Station = make('Station', {'osdEnabled': bool}, {'setOSDEnabled': ((bool,), None, lambda self, v: None)})
 
 types = [{'key': 'local', 'label': 'Локальна мережа'}, {'key': 'starlink', 'label': 'Starlink IPv6'}]
@@ -91,6 +93,7 @@ props = dict(
                                destinationSet=False, destinationMasked='', contentLabel='чисте відео камери', bitrateText='2,5 Мбіт/с'),
     controllerRuntime=Ctl(health='ready', summary='Пульт готовий'),
     station=Station(osdEnabled=True),
+    setupSim=SetupSim(active=False, audio={'muted': False, 'volume': 70, 'mic': True, 'micVolume': 60, 'rate': 8000}),
     videoPresets=VP(busy=False, label='6'),
     extraWindows=Windows(windows=[{'open': True, 'kind': 'video', 'streamId': 'thermal', 'number': 2, 'name': 'Тепловізор', 'fps': 25},
                                   {'open': False, 'kind': 'video', 'streamId': '', 'number': 0, 'name': ''}],
@@ -164,9 +167,11 @@ props['dvrRuntime']._v['lowSpace'] = True
 props['dvrRuntime'].changed.emit()
 app.processEvents()
 assert child(bar, 'flightBarLowSpace').property('visible')
-# The broadcast button appears only when a destination is set; live state comes from the runtime.
+# The broadcast button is always beside REC; without an address it opens the broadcast settings.
 live = child(bar, 'broadcastToggle')
-assert not live.property('visible'), 'no destination: no broadcast button'
+assert live.property('visible') and live.property('enabled') and not live.property('ready')
+live.clicked.emit()
+assert broadcast_toggles == [], 'not set up: the click opens the settings, nothing starts'
 props['broadcastRuntime']._v.update(destinationSet=True, destinationMasked='rtmp://example.test/live/•••', canStart=True)
 props['broadcastRuntime'].changed.emit()
 app.processEvents()
@@ -272,14 +277,21 @@ audio = load('AudioPanel.qml')
 child(audio, 'audioRate16000').clicked.emit()
 assert mic == [('rate', 16000)], mic
 assert child(audio, 'audioRate8000').property('on') and not child(audio, 'audioRate48000').property('on')
-child(audio, 'audioPlay').toggle(); child(audio, 'audioPlay').toggled.emit()
+child(audio, 'audioPlay').clicked.emit()
 assert heard == [('muted', True)], heard
-assert child(audio, 'audioState').property('text') == 'звук грає'
+assert not child(audio, 'audioState').property('visible'), 'minimal: nothing said while the sound plays'
 props['cameraFeatures']._v.update(audioSupported=False, micEnabled=False, audioText='у прошивці FPV звуку немає (потрібна Lite або Ultimate)')
-props['cameraAudio']._v['text'] = 'у прошивці FPV звуку немає (потрібна Lite або Ultimate)'
+props['cameraAudio']._v.update(text='у прошивці FPV звуку немає (потрібна Lite або Ultimate)', playing=False)
 props['cameraFeatures'].changed.emit(); props['cameraAudio'].changed.emit(); app.processEvents()
 assert not child(audio, 'audioMic').property('visible') and not child(audio, 'audioPlay').property('visible')
-assert 'FPV' in child(audio, 'audioState').property('text')
+assert 'FPV' in child(audio, 'audioState').property('text') and child(audio, 'audioState').property('visible')
+# Setting up the flight screen: the panel is always there and only looks real.
+props['setupSim']._v['active'] = True
+props['setupSim'].changed.emit(); app.processEvents()
+assert child(audio, 'audioPlay').property('visible') and not child(audio, 'audioState').property('visible')
+child(audio, 'audioPlay').clicked.emit(); child(audio, 'audioRate48000').clicked.emit()
+assert demo_audio == [('muted', True), ('rate', 48000)], demo_audio
+assert heard == [('muted', True)] and mic == [('rate', 16000)], 'nothing reaches the camera'
 print('ok')
 """
 

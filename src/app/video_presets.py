@@ -17,6 +17,7 @@ from pathlib import Path
 from PySide6.QtCore import Property, QObject, Signal, Slot
 
 import camera_setup as cs
+from simulation import NOT_SIMULATED, Simulated
 
 AUTO_KEY = "1"
 KEYS = ("2", "3", "4", "5", "6", "7", "8", "9", "0")
@@ -197,7 +198,7 @@ class VideoPresetStore:
         tmp.replace(self._path)
 
 
-class VideoPresetsRuntime(QObject):
+class VideoPresetsRuntime(Simulated, QObject):
     changed = Signal()
     _done = Signal(str, object, object)  # device id, what was applied, result
 
@@ -291,6 +292,8 @@ class VideoPresetsRuntime(QObject):
     @Property(str, notify=changed)
     def label(self):
         """For the flight bar (the main stream): "3 · Баланс · 4 Мбіт/с", * after a change by hand."""
+        if (v := self.simulated('label')) is not NOT_SIMULATED:
+            return v
         return self._main(self._label_now)
 
     @Property(str, notify=changed)
@@ -494,6 +497,8 @@ class VideoPresetsRuntime(QObject):
     @Slot(int, result=str)
     def shortLabelFor(self, channel):
         """«Авто», a preset's name, or «Як у камері», for the stream's row on the flight bar."""
+        if self.simulating:
+            return "Авто"
         return self._on(channel, self._short_label)
 
     def _short_label(self):
@@ -506,6 +511,8 @@ class VideoPresetsRuntime(QObject):
 
     @Slot(int, result=bool)
     def autoFor(self, channel):
+        if self.simulating:
+            return True
         return bool(self._on(channel, lambda: self.auto))
 
     @Slot(int, result="QVariantList")

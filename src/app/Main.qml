@@ -15,7 +15,7 @@ ApplicationWindow {
  property var t:setupMode?setupSim.telemetry:telemetryRuntime.telemetry;property var vd:setupMode?setupSim.video:videoRuntime.diagnostics;property var sd:secondaryVideoRuntime.diagnostics;property var ext:linkDiagnostics.externalNavigation;property var net:linkDiagnostics.network;property int videoRecoveryCount:0;property int secondaryRecoveryCount:0
  function demoSync(p) {
   // The teaching streams are three cameras of one flight: each player keeps to the shared clock.
-  if (!extraWindows.demo || extraWindows.demoClock <= 0 || p.duration <= 0) return
+  if (setupSim.paused || !extraWindows.demo || extraWindows.demoClock <= 0 || p.duration <= 0) return
   var want = (Date.now() - extraWindows.demoClock) % p.duration
   var off = Math.abs(p.position - want)
   if (off > 400 && off < p.duration - 400) p.position = want
@@ -73,7 +73,7 @@ ApplicationWindow {
  Timer{id:osdSettingsTimelineTimer;interval:1200;repeat:false;onTriggered:timelineRuntime.recordEvent("station-osd-settings-saved")}
  Timer{id:videoRecovery;interval:2000;repeat:false;onTriggered:recoverPrimary()} Timer{id:secondaryRecovery;interval:2000;repeat:false;onTriggered:recoverSecondary()}
  Window{id:primaryStreamWindow;visible:connected&&!serviceMode&&primaryDetached;x:w.x+40;y:w.y+40;width:Math.min(960,w.width);height:Math.min(540,w.height);title:"Основний відеопотік · "+devicesModel.activeName;color:"black";onClosing:primaryDetached=false;onVisibleChanged:if(visible)displayRuntime.trackWindow(primaryStreamWindow)
-  VideoOutput{id:detachedPrimaryVideoOut;anchors.fill:parent;fillMode:VideoOutput.PreserveAspectFit}
+  VideoOutput{id:detachedPrimaryVideoOut;anchors.fill:parent;fillMode:VideoOutput.PreserveAspectFit;layer.enabled:extraWindows.mainDisplay.adjusted===true;layer.effect:PictureEffect{settings:extraWindows.mainDisplay}}
   OsdOverlay{anchors.fill:parent;anchors.margins:12;visible:station.osdEnabled;positions:station.osdElements;enabledElements:station.osdEnabledElements;corner:station.osdPosition;marks:station.osdMarks;opacityValue:station.osdOpacity;scaleFactor:station.osdScale;telemetry:t;video:vd;landingZone:landingZoneRuntime;starlinkAvailable:starlinkDish.available;starlinkStatus:starlinkDish.status;starlinkSafety:starlinkDish.safety}
   LandingAreaMarker{anchors.fill:parent;active:landingZoneRuntime.enabled;prediction:landingZoneRuntime.prediction;heading:Number(t.heading);scaleFactor:1.2;objectName:"detachedPrimaryLandingMarker"}
  }
@@ -107,7 +107,7 @@ ApplicationWindow {
  Shortcut{sequence:"Tab";enabled:pages.currentIndex===1;onActivated:w.swapWindows()}
  Shortcut{sequence:"Esc";enabled:pages.currentIndex===1;onActivated:{for(var i=0;i<extraWindows.windows.length;i++)if(extraWindows.windows[i].fullscreen)extraWindows.setFullscreen(i,false)}}
  Shortcut{sequence:"F10";enabled:pages.currentIndex===1;onActivated:w.flightBarHidden=!w.flightBarHidden}
- Shortcut{sequence:"F9";enabled:connected&&!serviceMode;onActivated:dvrRuntime.toggle()}
+ Shortcut{sequence:"F9";enabled:(connected&&!serviceMode)||setupMode;onActivated:setupMode?setupSim.toggleRecording():dvrRuntime.toggle()}
  // Service tools (diagnostics, camera firmware, hardware check) are not in the menu: Ctrl+Shift+D.
  Shortcut{sequence:"Ctrl+Shift+D";onActivated:w.openService("")}
  Shortcut{sequence:"F2";enabled:connected&&!serviceMode;onActivated:startSelected()} Shortcut{sequence:"F11";onActivated:w.visibility=w.visibility===Window.FullScreen?Window.Maximized:Window.FullScreen}
@@ -123,7 +123,7 @@ ApplicationWindow {
     height: visible ? implicitHeight : 0
     telemetry: t
     video: vd
-    cameraName: w.setupMode ? "Налаштування екрана" : devicesModel.activeName
+    cameraName: w.setupMode ? "Симуляція" : devicesModel.activeName
     presetName: videoPresets.label
     linkKind: w.setupMode ? "starlink" : (connectionsRuntime.selected[devicesModel.activeId] || "")
     linkKindLabel: { var k = linkKind; var types = connectionsRuntime.types; for (var i = 0; i < types.length; i++) if (types[i].key === k) return types[i].label; return "" }
@@ -138,6 +138,7 @@ ApplicationWindow {
     onOpenHardware: hardwarePopup.open()
     onOpenConnection: connectionPopup.open()
     onOpenStarlink: starlinkPopup.open()
+    onOpenBroadcastSettings: w.openStationSettings("broadcast")
     onOpenMenu: flightMenu.open()
     onHideRequested: w.flightBarHidden = true
     onLeaveFlight: { if (w.setupMode) setupSim.stop(); else if (t.armed === true) leaveFlightConfirm.open(); else disconnectDevice() }
@@ -167,11 +168,11 @@ ApplicationWindow {
     x: streamsSidebar.width + 6
     y: (flightBar.visible ? flightBar.height : 0) + 6
     padding: 0
-    background: Rectangle { color: theme.surface; border.color: theme.lineStrong; radius: 12 }
+    // Half see-through: the video under it stays visible while the picture is set (owner, 2026-12-02).
+    background: Rectangle { color: theme.glass; border.color: theme.lineStrong; radius: 12 }
     contentItem: StreamSettingsPanel {
      id: streamSettingsContent
      onCloseRequested: streamSettingsPopup.close()
-     onOpenPresets: function(channel, name) { streamSettingsPopup.close(); videoPresets.editStream(channel, name); videoPresetsPopup.open() }
     }
    }
    Popup {
@@ -180,7 +181,7 @@ ApplicationWindow {
     x: streamsSidebar.width + 6
     y: (flightBar.visible ? flightBar.height : 0) + 6
     padding: 0
-    background: Rectangle { color: theme.surface; border.color: theme.lineStrong; radius: 12 }
+    background: Rectangle { color: theme.glass; border.color: theme.lineStrong; radius: 12 }
     contentItem: AudioPanel { onCloseRequested: audioPopup.close() }
    }
    Popup {
@@ -189,7 +190,7 @@ ApplicationWindow {
     x: streamsSidebar.width + 6
     y: parent.height - height - 12
     padding: 0
-    background: Rectangle { color: theme.surface; border.color: theme.lineStrong; radius: 12 }
+    background: Rectangle { color: theme.glass; border.color: theme.lineStrong; radius: 12 }
     contentItem: LayoutsPanel { onCloseRequested: layoutsPopup.close() }
    }
    Item {
@@ -205,7 +206,7 @@ ApplicationWindow {
    // Setting up the flight screen: a picture that moves stands in for the camera's video.
    Image {
     objectName: "setupVideo"
-    visible: w.setupMode && !setupSim.linkLost
+    visible: w.setupMode && !setupSim.videoEffect.lost
     source: "setup-view.jpg"
     fillMode: Image.PreserveAspectCrop
     // Swapped with a window (the map on the big screen): the picture takes that window's place, like the video.
@@ -216,14 +217,18 @@ ApplicationWindow {
     property real phase: 0
     x: box ? box.x : -parent.width * 0.06 + Math.sin(phase) * parent.width * 0.05
     y: box ? box.y : -parent.height * 0.06 + Math.cos(phase * 0.7) * parent.height * 0.04
-    NumberAnimation on phase { running: w.setupMode; from: 0; to: Math.PI * 2; duration: 24000; loops: Animation.Infinite }
+    NumberAnimation on phase { running: w.setupMode && !setupSim.paused; from: 0; to: Math.PI * 2; duration: 24000; loops: Animation.Infinite }
    }
    // The main teaching stream: a real FPV flight that loops, over the picture (which stays if the file is missing).
    Item {
     id: setupDemo
     objectName: "setupDemoVideo"
     readonly property string url: w.setupMode ? extraWindows.demoUrl("demo-main") : ""
-    visible: url !== "" && !setupSim.linkLost
+    // A bad simulated link: the picture holds, then goes; lost packets make it stutter.
+    readonly property var effect: setupSim.videoEffect
+    readonly property bool hold: setupSim.paused || effect.frozen === true
+    onHoldChanged: if (url !== "") { if (hold) setupDemoPlayer.pause(); else { setupDemoPlayer.play(); w.demoSync(setupDemoPlayer) } }
+    visible: url !== "" && effect.lost !== true
     readonly property var box: videoOut.box
     x: box ? box.x : 0; y: box ? box.y : 0
     width: box ? box.width : parent.width; height: box ? box.height : parent.height
@@ -239,11 +244,22 @@ ApplicationWindow {
      onMediaStatusChanged: if (mediaStatus === MediaPlayer.BufferedMedia) w.demoSync(setupDemoPlayer)
     }
     Timer { interval: 3000; repeat: true; running: setupDemoPlayer.playing; onTriggered: w.demoSync(setupDemoPlayer) }
-    VideoOutput { id: setupDemoOut; anchors.fill: parent; fillMode: VideoOutput.PreserveAspectCrop }
+    Timer { // lost packets: the picture sticks for a moment now and then
+     interval: 350 + Math.random() * 700; repeat: true
+     running: setupDemo.effect.stutter === true && !setupDemo.hold
+     onTriggered: { interval = 350 + Math.random() * 700; setupDemoPlayer.pause(); stutterResume.restart() }
+     onRunningChanged: if (!running && !setupDemo.hold && setupDemo.url !== "") setupDemoPlayer.play()
+    }
+    Timer { id: stutterResume; interval: 160; onTriggered: if (!setupDemo.hold) setupDemoPlayer.play() }
+    VideoOutput {
+     id: setupDemoOut; anchors.fill: parent; fillMode: VideoOutput.PreserveAspectCrop
+     layer.enabled: extraWindows.mainDisplay.adjusted === true || Number(setupDemo.effect.blocks) > 0 || Number(setupDemo.effect.noise) > 0
+     layer.effect: PictureEffect { settings: extraWindows.mainDisplay; signal: setupDemo.effect }
+    }
     // The licence of the teaching video asks to name its author.
     Text {
      anchors.left: parent.left; anchors.bottom: parent.bottom; anchors.margins: 6
-     text: "Навчальне відео: Daniel Peckham, CC BY 3.0"
+     text: "Навчальне відео: Chauncy Earl, CC BY 3.0"
      color: "#ccf4f7fb"; font.pixelSize: 10; style: Text.Outline; styleColor: "#99000000"
     }
    }
@@ -262,46 +278,67 @@ ApplicationWindow {
     width: Math.min(parent.width - 24, setupColumn.implicitWidth + 28)
     height: setupColumn.implicitHeight + 18
     radius: 10
-    color: "#ee3a2a05"
+    color: "#c43a2a05"  // half see-through, like everything over the video
     border.color: theme.overlayWarn; border.width: 2
     ColumnLayout {
      id: setupColumn
      anchors.centerIn: parent
      spacing: 6
-     RowLayout {
-      spacing: 10
-      Layout.alignment: Qt.AlignHCenter
-      Text { text: "РЕЖИМ НАЛАШТУВАННЯ — дані не справжні"; color: "white"; font.pixelSize: 16; font.bold: true }
-      Button { objectName: "setupDone"; text: "Готово"; onClicked: setupSim.stop() }
-      Button {
-       objectName: "setupHide"
-       text: "▾"
-       font.pixelSize: 16
-       Accessible.name: "Сховати вниз"
-       ToolTip.visible: hovered; ToolTip.text: "Сховати вниз, щоб не заважав"
-       onClicked: setupBanner.hidden = true
-       background: Rectangle { radius: 7; color: parent.hovered ? "#44ffffff" : "#22ffffff" }
-       contentItem: Text { text: parent.text; font: parent.font; color: "white"; leftPadding: 10; rightPadding: 10; verticalAlignment: Text.AlignVCenter }
-      }
+     component SimButton: Button {
+      property bool on: false
+      font.pixelSize: 12; font.bold: on
+      background: Rectangle { radius: 7; color: parent.on ? "#55ffffff" : (parent.hovered ? "#33ffffff" : "#1fffffff"); border.color: parent.on ? "white" : "transparent" }
+      contentItem: Text { text: parent.text; font: parent.font; color: "white"; leftPadding: 8; rightPadding: 8; verticalAlignment: Text.AlignVCenter; horizontalAlignment: Text.AlignHCenter }
      }
      RowLayout {
-      spacing: 4
+      spacing: 8
+      Layout.alignment: Qt.AlignHCenter
+      Text { text: "СИМУЛЯЦІЯ — дані не справжні"; color: "white"; font.pixelSize: 15; font.bold: true }
+      SimButton { objectName: "setupPause"; text: setupSim.paused ? "▶ Далі" : "❚❚ Пауза"; on: setupSim.paused; onClicked: setupSim.togglePause(); ToolTip.visible: hovered; ToolTip.text: setupSim.paused ? "Продовжити політ" : "Зупинити політ (пауза)" }
+      SimButton { objectName: "setupTour"; text: "Показати все по черзі"; on: setupSim.touring; onClicked: setupSim.toggleTour(); ToolTip.visible: hovered; ToolTip.text: "Сценарії змінюються самі кожні 15 с" }
+      SimButton { objectName: "setupClear"; text: "Усе добре"; on: setupSim.activeScenarios.length === 0; onClicked: setupSim.clearScenarios() }
+      SimButton { objectName: "setupDone"; text: "Вийти"; onClicked: setupSim.stop() }
+      SimButton { objectName: "setupHide"; text: "▾"; font.pixelSize: 15; Accessible.name: "Сховати вниз"; ToolTip.visible: hovered; ToolTip.text: "Сховати вниз, щоб не заважала"; onClicked: setupBanner.hidden = true }
+     }
+     // The scenarios in groups; each is switched on and off by itself, so they combine.
+     GridLayout {
+      columns: 2
+      columnSpacing: 8; rowSpacing: 4
       Layout.alignment: Qt.AlignHCenter
       Repeater {
-       model: setupSim.scenarios
-       delegate: Button {
+       model: setupSim.groups
+       delegate: Item {
+        id: groupItem
         required property var modelData
-        objectName: "setupScenario-" + modelData.key
-        readonly property bool on: setupSim.scenario === modelData.key
-        text: modelData.label
-        font.pixelSize: 12; font.bold: on
-        onClicked: setupSim.setScenario(modelData.key)
-        background: Rectangle { radius: 7; color: parent.on ? "#55ffffff" : "#22ffffff"; border.color: parent.on ? "white" : "transparent" }
-        contentItem: Text { text: parent.text; font: parent.font; color: "white"; leftPadding: 8; rightPadding: 8; verticalAlignment: Text.AlignVCenter }
+        required property int index
+        Layout.row: index; Layout.column: 0
+        implicitWidth: groupLabel.implicitWidth; implicitHeight: 26
+        Text { id: groupLabel; anchors.verticalCenter: parent.verticalCenter; text: groupItem.modelData.label; color: "#ffd88a"; font.pixelSize: 12; font.bold: true }
+       }
+      }
+      Repeater {
+       model: setupSim.groups
+       delegate: Flow {
+        id: groupFlow
+        required property var modelData
+        required property int index
+        Layout.row: index; Layout.column: 1
+        Layout.preferredWidth: Math.min(640, setupBanner.parent.width - 140)
+        spacing: 4
+        Repeater {
+         model: setupSim.scenarios.filter(function(x) { return x.group === groupFlow.modelData.key })
+         delegate: SimButton {
+          required property var modelData
+          objectName: "setupScenario-" + modelData.key
+          on: setupSim.activeScenarios.indexOf(modelData.key) >= 0
+          text: modelData.label
+          onClicked: setupSim.toggleScenario(modelData.key)
+         }
+        }
        }
       }
      }
-     Text { visible: setupSim.alertText !== ""; text: setupSim.alertText; color: "#ffd88a"; font.pixelSize: 13; Layout.alignment: Qt.AlignHCenter }
+     Text { visible: setupSim.alertText !== ""; text: setupSim.alertText; color: "#ffd88a"; font.pixelSize: 13; wrapMode: Text.Wrap; horizontalAlignment: Text.AlignHCenter; Layout.maximumWidth: 760; Layout.alignment: Qt.AlignHCenter }
     }
    }
    // The hidden banner's tab: still clearly the setup mode; a press brings the banner back.
@@ -314,7 +351,7 @@ ApplicationWindow {
     radius: 8
     color: "#ee3a2a05"
     border.color: theme.overlayWarn; border.width: 2
-    Text { id: tabText; anchors.centerIn: parent; text: "Режим налаштування ▴"; color: "white"; font.pixelSize: 13; font.bold: true }
+    Text { id: tabText; anchors.centerIn: parent; text: "Симуляція ▴"; color: "white"; font.pixelSize: 13; font.bold: true }
     MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: setupBanner.hidden = false }
    }
    // What a recording of the flight screen shows: the video, and if chosen the station's OSD and the
@@ -335,7 +372,9 @@ ApplicationWindow {
     visible: dvrWants || broadcastWants
     property bool grabbing: false
     Rectangle { anchors.fill: parent; color: "black" }
-    ShaderEffectSource { sourceItem: videoOut; live: true; x: videoOut.x; y: videoOut.y; width: videoOut.width; height: videoOut.height; z: videoOut.z }
+    // A copy of an item leaves out the item's own effect: the main video's picture settings are put on again.
+    ShaderEffectSource { sourceItem: videoOut; live: true; x: videoOut.x; y: videoOut.y; width: videoOut.width; height: videoOut.height; z: videoOut.z
+     layer.enabled: extraWindows.mainDisplay.adjusted === true; layer.effect: PictureEffect { settings: extraWindows.mainDisplay } }
     Repeater {
      model: 3
      ShaderEffectSource {
@@ -383,6 +422,9 @@ ApplicationWindow {
     height: box ? box.height : parent.height
     z: box ? extraRepeater.itemAt(w.mainSource).contentZ : 0
     fillMode: VideoOutput.PreserveAspectFit
+    // The main stream's picture settings (its ⚙): brightness, contrast... on the graphics card.
+    layer.enabled: extraWindows.mainDisplay.adjusted === true
+    layer.effect: PictureEffect { settings: extraWindows.mainDisplay }
    }
    // The older single second stream keeps an output; its window is replaced by the windows below.
    VideoOutput { id: secondaryVideoOut; visible: false; width: 1; height: 1 }
@@ -394,7 +436,6 @@ ApplicationWindow {
      win: extraWindows.windows[index] || ({})
      shownAsMain: w.mainSource === index
      baseZ: 30 + (extraWindows.lastUsed === index ? 12 : index * 4)
-     canDetach: Qt.application.screens.length > 1
      visible: win.open === true
      onSwapRequested: function(s) { w.swapWithWindow(s) }
     }
@@ -585,7 +626,7 @@ ApplicationWindow {
   // As tall as its items, never taller than the window (then it scrolls).
   height: Math.min(flightMenuContentColumn.implicitHeight + 16, w.height - (flightBar.visible ? flightBar.height + 18 : 24))
   padding: 0
-  background: Rectangle { color: theme.surface; border.color: theme.lineStrong; radius: 12 }
+  background: Rectangle { color: theme.glass; border.color: theme.lineStrong; radius: 12 }
   contentItem: ScrollView {
    id: flightMenuScroll
    clip: true
@@ -642,14 +683,14 @@ ApplicationWindow {
     }
     Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; Layout.topMargin: 4; color: theme.line }
     // Leaving the flight lives only here (no «Головна» on the bar): it asks again if the drone is armed.
-    MenuRow { objectName: "flightMenuDisconnect"; danger: true; glyph: "⏏"; text: w.setupMode ? "Вийти з налаштування екрана" : "Відключити пристрій"; onClicked: { flightMenu.close(); flightBar.leaveFlight() } }
+    MenuRow { objectName: "flightMenuDisconnect"; danger: true; glyph: "⏏"; text: w.setupMode ? "Вийти з симуляції" : "Відключити пристрій"; onClicked: { flightMenu.close(); flightBar.leaveFlight() } }
     MenuRow { objectName: "flightMenuQuit"; danger: true; glyph: "⏻"; text: "Вийти з програми"; onClicked: { flightMenu.close(); w.askQuit() } }
     Item { Layout.preferredHeight: 8 }
    }
   }
  }
  Popup{
-  id:streamsPopup;objectName:"streamsPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(700,w.width-40);height:Math.min(520,w.height-48);background:Rectangle{color:theme.surface;border.color:theme.lineStrong;radius:14}
+  id:streamsPopup;objectName:"streamsPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(700,w.width-40);height:Math.min(520,w.height-48);background:Rectangle{color:theme.glass;border.color:theme.lineStrong;radius:14}
   onAboutToShow:streamsContent.active=true
   contentItem:Loader{
    id:streamsContent;objectName:"streamsContent";anchors.fill:parent;active:false
@@ -681,7 +722,7 @@ ApplicationWindow {
  Popup{
   id:stationSettingsPopup;objectName:"stationSettingsPopup";modal:true;anchors.centerIn:Overlay.overlay
   width:Math.min(1240,w.width-40);height:Math.min(900,w.height-48)
-  background:Rectangle{color:theme.surface;border.color:theme.lineStrong;radius:14}
+  background:Rectangle{color:theme.glass;border.color:theme.lineStrong;radius:14}
   onClosed:stationSettingsContent.active=false
   contentItem:Loader{id:stationSettingsContent;objectName:"stationSettingsContent";anchors.fill:parent;active:false
    sourceComponent:Component{TabbedHub{
@@ -706,7 +747,7 @@ ApplicationWindow {
  Popup{
   id:servicePopup;objectName:"servicePopup";modal:true;anchors.centerIn:Overlay.overlay
   width:Math.min(1180,w.width-40);height:Math.min(800,w.height-48)
-  background:Rectangle{color:theme.surface;border.color:theme.lineStrong;radius:14}
+  background:Rectangle{color:theme.glass;border.color:theme.lineStrong;radius:14}
   onClosed:serviceContent.active=false
   contentItem:Loader{id:serviceContent;objectName:"serviceContent";anchors.fill:parent;active:false
    sourceComponent:Component{TabbedHub{
@@ -733,11 +774,11 @@ ApplicationWindow {
    }}
   }
  }
- Popup{id:recordingPopup;objectName:"recordingPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(720,w.width-40);height:Math.min(420,w.height-48);background:Rectangle{color:theme.surface;border.color:theme.lineStrong;radius:14}onAboutToShow:recordingContent.active=true;contentItem:Loader{id:recordingContent;objectName:"recordingContent";anchors.fill:parent;active:false;sourceComponent:Component{RecordingPanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:recordingPopup.close()}}}}
- Popup{id:presetsPopup;objectName:"presetsPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(820,w.width-40);height:Math.min(620,w.height-48);background:Rectangle{color:theme.surface;border.color:theme.lineStrong;radius:14}onAboutToShow:presetsContent.active=true;contentItem:Loader{id:presetsContent;objectName:"presetsContent";anchors.fill:parent;active:false;sourceComponent:Component{PresetsPanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:presetsPopup.close()}}}}
- Popup{id:controllerPopup;objectName:"controllerPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(720,w.width-40);height:Math.min(560,w.height-48);background:Rectangle{color:theme.surface;border.color:theme.lineStrong;radius:14}onAboutToShow:controllerContent.active=true;onClosed:controllerContent.active=false;contentItem:Loader{id:controllerContent;objectName:"controllerContent";anchors.fill:parent;active:false;sourceComponent:Component{ControllerPanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:controllerPopup.close()}}}}
+ Popup{id:recordingPopup;objectName:"recordingPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(720,w.width-40);height:Math.min(420,w.height-48);background:Rectangle{color:theme.glass;border.color:theme.lineStrong;radius:14}onAboutToShow:recordingContent.active=true;contentItem:Loader{id:recordingContent;objectName:"recordingContent";anchors.fill:parent;active:false;sourceComponent:Component{RecordingPanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:recordingPopup.close()}}}}
+ Popup{id:presetsPopup;objectName:"presetsPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(820,w.width-40);height:Math.min(620,w.height-48);background:Rectangle{color:theme.glass;border.color:theme.lineStrong;radius:14}onAboutToShow:presetsContent.active=true;contentItem:Loader{id:presetsContent;objectName:"presetsContent";anchors.fill:parent;active:false;sourceComponent:Component{PresetsPanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:presetsPopup.close()}}}}
+ Popup{id:controllerPopup;objectName:"controllerPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(720,w.width-40);height:Math.min(560,w.height-48);background:Rectangle{color:theme.glass;border.color:theme.lineStrong;radius:14}onAboutToShow:controllerContent.active=true;onClosed:controllerContent.active=false;contentItem:Loader{id:controllerContent;objectName:"controllerContent";anchors.fill:parent;active:false;sourceComponent:Component{ControllerPanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:controllerPopup.close()}}}}
  // Flight log and records: the flights with their data, and the video recording settings.
- Popup{id:flightsPopup;objectName:"flightsPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(1240,w.width-40);height:Math.min(860,w.height-48);background:Rectangle{color:theme.surface;border.color:theme.lineStrong;radius:14}onAboutToShow:flightsContent.active=true;onClosed:flightsContent.active=false
+ Popup{id:flightsPopup;objectName:"flightsPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(1240,w.width-40);height:Math.min(860,w.height-48);background:Rectangle{color:theme.glass;border.color:theme.lineStrong;radius:14}onAboutToShow:flightsContent.active=true;onClosed:flightsContent.active=false
   contentItem:Loader{id:flightsContent;objectName:"flightsContent";anchors.fill:parent;active:false;sourceComponent:Component{TabbedHub{
    anchors.fill:parent;anchors.margins:16
    title:"Польотні логи"
@@ -751,18 +792,18 @@ ApplicationWindow {
  // First setup of the station (account and network); shown once, until an account exists.
  FirstRunWizard{id:firstRunWizard}
  Timer{interval:400;running:account.needsSetup;onTriggered:if(account.needsSetup&&!firstRunWizard.opened)firstRunWizard.begin(false)}
- Popup{id:whatsNewPopup;objectName:"whatsNewPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(760,w.width-40);height:Math.min(760,w.height-48);background:Rectangle{color:theme.surface;border.color:theme.lineStrong;radius:14}contentItem:WhatsNewPanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:whatsNewPopup.close()}}
+ Popup{id:whatsNewPopup;objectName:"whatsNewPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(760,w.width-40);height:Math.min(760,w.height-48);background:Rectangle{color:theme.glass;border.color:theme.lineStrong;radius:14}contentItem:WhatsNewPanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:whatsNewPopup.close()}}
  // Two separate windows: the account (⚙ next to the account) and the current server (⚙ next to the server).
- Popup{id:accountSettingsPopup;objectName:"accountSettingsPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(820,w.width-40);height:Math.min(720,w.height-48);padding:20;background:Rectangle{color:theme.surface;border.color:theme.lineStrong;radius:14}onClosed:accountSettingsContent.active=false
+ Popup{id:accountSettingsPopup;objectName:"accountSettingsPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(820,w.width-40);height:Math.min(720,w.height-48);padding:20;background:Rectangle{color:theme.glass;border.color:theme.lineStrong;radius:14}onClosed:accountSettingsContent.active=false
   contentItem:Loader{id:accountSettingsContent;objectName:"accountSettingsContent";active:false;sourceComponent:Component{AccountPanel{anchors.fill:parent;onCloseRequested:accountSettingsPopup.close()}}}
  }
- Popup{id:serverSettingsPopup;objectName:"serverSettingsPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(980,w.width-40);height:Math.min(800,w.height-48);padding:20;background:Rectangle{color:theme.surface;border.color:theme.lineStrong;radius:14}onClosed:serverSettingsContent.active=false
+ Popup{id:serverSettingsPopup;objectName:"serverSettingsPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(980,w.width-40);height:Math.min(800,w.height-48);padding:20;background:Rectangle{color:theme.glass;border.color:theme.lineStrong;radius:14}onClosed:serverSettingsContent.active=false
   contentItem:Loader{id:serverSettingsContent;objectName:"serverSettingsContent";active:false;sourceComponent:Component{ServerPanel{anchors.fill:parent;onCloseRequested:serverSettingsPopup.close()}}}
  }
- Popup{id:timelinePopup;objectName:"timelinePopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(760,w.width-40);height:Math.min(560,w.height-48);background:Rectangle{color:theme.surface;border.color:theme.lineStrong;radius:14}onAboutToShow:timelineContent.active=true;contentItem:Loader{id:timelineContent;objectName:"timelineContent";anchors.fill:parent;active:false;sourceComponent:Component{TimelinePanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:timelinePopup.close()}}}}
- Popup{id:backupPopup;objectName:"backupPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(700,w.width-40);height:Math.min(600,w.height-48);background:Rectangle{color:theme.surface;border.color:theme.lineStrong;radius:14}onAboutToShow:backupContent.active=true;onClosed:if(backupContent.item)backupContent.item.clearSensitiveFields();contentItem:Loader{id:backupContent;objectName:"backupContent";anchors.fill:parent;active:false;sourceComponent:Component{DataTransferPanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:backupPopup.close()}}}}
- Popup{id:osdSettingsPopup;objectName:"osdSettingsPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(1180,w.width-40);height:Math.min(900,w.height-48);background:Rectangle{color:theme.surface;border.color:theme.lineStrong;radius:14}onAboutToShow:osdSettingsLoader.active=true;contentItem:Loader{id:osdSettingsLoader;objectName:"osdSettingsLoader";anchors.fill:parent;active:false;sourceComponent:Component{OsdSettingsPanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:osdSettingsPopup.close();onArrangeOnScreen:{osdSettingsPopup.close();if(!w.connected&&!w.setupMode)setupSim.start();w.startOsdMove()}}}}}
- Popup{id:preflightPopup;objectName:"preflightPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(860,w.width-40);height:Math.min(640,w.height-48);background:Rectangle{color:theme.surface;border.color:theme.lineStrong;radius:14}onAboutToShow:{preflightContent.active=true;controllerRuntime.observe();if(devicesModel.activeId!==""&&!linkTest.running)linkTest.start()}onClosed:{linkTest.stop()}contentItem:Loader{id:preflightContent;objectName:"preflightContent";anchors.fill:parent;active:false;sourceComponent:Component{PreflightPanel{anchors.fill:parent;anchors.margins:16;cameraName:devicesModel.activeName;linkKind:flightBar.linkKind;linkLabel:flightBar.linkKindLabel;linkStatus:flightBar.linkStatus;video:vd;telemetry:t;network:net;navigation:ext;nextAction:homeDashboard.nextAction;osdEnabled:station.osdEnabled;controllerHealth:controllerRuntime.health;controllerDetail:controllerRuntime.summary;onCloseRequested:preflightPopup.close();onOpenOsdSettings:function(){preflightPopup.close();w.openOsdSettings()}onOpenDiagnostics:function(){preflightPopup.close();diagnostics.open()}}}}}
+ Popup{id:timelinePopup;objectName:"timelinePopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(760,w.width-40);height:Math.min(560,w.height-48);background:Rectangle{color:theme.glass;border.color:theme.lineStrong;radius:14}onAboutToShow:timelineContent.active=true;contentItem:Loader{id:timelineContent;objectName:"timelineContent";anchors.fill:parent;active:false;sourceComponent:Component{TimelinePanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:timelinePopup.close()}}}}
+ Popup{id:backupPopup;objectName:"backupPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(700,w.width-40);height:Math.min(600,w.height-48);background:Rectangle{color:theme.glass;border.color:theme.lineStrong;radius:14}onAboutToShow:backupContent.active=true;onClosed:if(backupContent.item)backupContent.item.clearSensitiveFields();contentItem:Loader{id:backupContent;objectName:"backupContent";anchors.fill:parent;active:false;sourceComponent:Component{DataTransferPanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:backupPopup.close()}}}}
+ Popup{id:osdSettingsPopup;objectName:"osdSettingsPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(1180,w.width-40);height:Math.min(900,w.height-48);background:Rectangle{color:theme.glass;border.color:theme.lineStrong;radius:14}onAboutToShow:osdSettingsLoader.active=true;contentItem:Loader{id:osdSettingsLoader;objectName:"osdSettingsLoader";anchors.fill:parent;active:false;sourceComponent:Component{OsdSettingsPanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:osdSettingsPopup.close();onArrangeOnScreen:{osdSettingsPopup.close();if(!w.connected&&!w.setupMode)setupSim.start();w.startOsdMove()}}}}}
+ Popup{id:preflightPopup;objectName:"preflightPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(860,w.width-40);height:Math.min(640,w.height-48);background:Rectangle{color:theme.glass;border.color:theme.lineStrong;radius:14}onAboutToShow:{preflightContent.active=true;controllerRuntime.observe();if(devicesModel.activeId!==""&&!linkTest.running)linkTest.start()}onClosed:{linkTest.stop()}contentItem:Loader{id:preflightContent;objectName:"preflightContent";anchors.fill:parent;active:false;sourceComponent:Component{PreflightPanel{anchors.fill:parent;anchors.margins:16;cameraName:devicesModel.activeName;linkKind:flightBar.linkKind;linkLabel:flightBar.linkKindLabel;linkStatus:flightBar.linkStatus;video:vd;telemetry:t;network:net;navigation:ext;nextAction:homeDashboard.nextAction;osdEnabled:station.osdEnabled;controllerHealth:controllerRuntime.health;controllerDetail:controllerRuntime.summary;onCloseRequested:preflightPopup.close();onOpenOsdSettings:function(){preflightPopup.close();w.openOsdSettings()}onOpenDiagnostics:function(){preflightPopup.close();diagnostics.open()}}}}}
  // No system title bar: leaving the program is a menu item and always asks first.
  function askQuit(){quitConfirm.open()}
  // Window buttons of the home menu. A smaller window keeps 80 % of its display, centred.
@@ -774,7 +815,7 @@ ApplicationWindow {
  onVisibilityChanged:function(v){if(v===Window.FullScreen)windowPrefs.fullScreen=true;else if(v===Window.Maximized||v===Window.Windowed)windowPrefs.fullScreen=false}
  function moveToNextScreen(){var list=Qt.application.screens;if(list.length<2)return;var i=0;for(var k=0;k<list.length;k++)if(list[k].name===w.screen.name)i=k;var next=list[(i+1)%list.length];var wasFull=w.visibility===Window.FullScreen;var wasMax=w.visibility!==Window.Windowed;w.showNormal();w.screen=next;w.x=next.virtualX+Math.round((next.width-w.width)/2);w.y=next.virtualY+Math.round((next.height-w.height)/2);if(wasFull)w.showFullScreen();else if(wasMax)w.showMaximized()}
  Popup{id:quitConfirm;objectName:"quitConfirm";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(460,w.width-40);padding:22
-  background:Rectangle{color:theme.surface;radius:14;border.color:theme.lineStrong}
+  background:Rectangle{color:theme.glass;radius:14;border.color:theme.lineStrong}
   readonly property bool armed:t.armed===true&&t.connected===true
   ColumnLayout{width:parent.width;spacing:12
    Text{text:"Вийти з FPV Uhyliant?";color:fg;font.pixelSize:22;font.bold:true}
@@ -788,7 +829,7 @@ ApplicationWindow {
   }
  }
  Dialog{id:leaveFlightConfirm;objectName:"leaveFlightConfirm";modal:true;anchors.centerIn:Overlay.overlay;title:"Дрон озброєний. Вийти з польоту?";standardButtons:Dialog.Yes|Dialog.No;onAccepted:disconnectDevice();Text{text:"Відео і телеметрія на станції зупиняться. На сам дрон це не впливає.";color:fg;wrapMode:Text.Wrap;width:360}}
- Popup{id:videoPresetsPopup;objectName:"videoPresetsPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(860,w.width-40);height:Math.min(640,w.height-48);background:Rectangle{color:theme.surface;border.color:theme.lineStrong;radius:14}onAboutToShow:videoPresetsContent.active=true;contentItem:Loader{id:videoPresetsContent;objectName:"videoPresetsContent";anchors.fill:parent;active:false;sourceComponent:Component{VideoPresetsPanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:videoPresetsPopup.close()}}}}
+ Popup{id:videoPresetsPopup;objectName:"videoPresetsPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(860,w.width-40);height:Math.min(640,w.height-48);background:Rectangle{color:theme.glass;border.color:theme.lineStrong;radius:14}onAboutToShow:videoPresetsContent.active=true;contentItem:Loader{id:videoPresetsContent;objectName:"videoPresetsContent";anchors.fill:parent;active:false;sourceComponent:Component{VideoPresetsPanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:videoPresetsPopup.close()}}}}
  Connections { target: blackBox; function onFinished() { flightSummaryPopup.open() } }
  Popup {
   id: flightSummaryPopup
@@ -797,7 +838,7 @@ ApplicationWindow {
   anchors.centerIn: Overlay.overlay
   width: Math.min(560, w.width - 40)
   padding: 18
-  background: Rectangle { color: theme.surface; border.color: theme.lineStrong; radius: 14 }
+  background: Rectangle { color: theme.glass; border.color: theme.lineStrong; radius: 14 }
   contentItem: ColumnLayout {
    spacing: 8
    Text { text: "Підсумок польоту"; color: theme.text; font.pixelSize: 20; font.bold: true }
@@ -816,17 +857,17 @@ ApplicationWindow {
    }
   }
  }
- Popup{id:hardwarePopup;objectName:"hardwarePopup";modal:false;x:w.width-width-12;y:(flightBar.visible?flightBar.height:0)+8;width:Math.min(640,w.width-40);height:Math.min(900,w.height-(flightBar.visible?flightBar.height:0)-20);background:Rectangle{color:theme.surface;border.color:theme.lineStrong;radius:14}onAboutToShow:hardwareContent.active=true;contentItem:Loader{id:hardwareContent;objectName:"hardwareContent";anchors.fill:parent;active:false;sourceComponent:Component{HardwarePanel{anchors.fill:parent;anchors.margins:16;video:vd;telemetry:t;onCloseRequested:hardwarePopup.close();onOpenStarlink:{hardwarePopup.close();starlinkPopup.open()}onOpenNetworkDetails:{hardwarePopup.close();diagnostics.open()}}}}}
+ Popup{id:hardwarePopup;objectName:"hardwarePopup";modal:false;x:w.width-width-12;y:(flightBar.visible?flightBar.height:0)+8;width:Math.min(640,w.width-40);height:Math.min(900,w.height-(flightBar.visible?flightBar.height:0)-20);background:Rectangle{color:theme.glass;border.color:theme.lineStrong;radius:14}onAboutToShow:hardwareContent.active=true;contentItem:Loader{id:hardwareContent;objectName:"hardwareContent";anchors.fill:parent;active:false;sourceComponent:Component{HardwarePanel{anchors.fill:parent;anchors.margins:16;video:vd;telemetry:t;onCloseRequested:hardwarePopup.close();onOpenStarlink:{hardwarePopup.close();starlinkPopup.open()}onOpenNetworkDetails:{hardwarePopup.close();diagnostics.open()}}}}}
  // Opened from the flight bar: a side sheet on the right, never a modal over the centre of the video.
  // «Зв’язок»: the last minute of the link as charts (opened from the link block on the flight bar).
- Popup{id:connectionPopup;objectName:"connectionPopup";modal:false;x:w.width-width-12;y:(flightBar.visible?flightBar.height:0)+8;width:Math.min(640,w.width-40);height:Math.min(900,w.height-(flightBar.visible?flightBar.height:0)-20);background:Rectangle{color:theme.surface;border.color:theme.lineStrong;radius:14}onAboutToShow:connectionContent.active=true;onClosed:connectionContent.active=false;contentItem:Loader{id:connectionContent;anchors.fill:parent;active:false;sourceComponent:Component{ConnectionPanel{anchors.fill:parent;anchors.margins:16;history:flightBar.history;outages:flightBar.outages;linkLabel:flightBar.linkKindLabel;starlink:flightBar.linkKind==="starlink";lastCause:typeof starlinkDish!=="undefined"&&starlinkDish?starlinkDish.lastOutageCause:"";onCloseRequested:connectionPopup.close()}}}}
- Popup{id:starlinkPopup;objectName:"starlinkPopup";modal:false;x:w.width-width-12;y:(flightBar.visible?flightBar.height:0)+8;width:Math.min(600,w.width-40);height:Math.min(900,w.height-(flightBar.visible?flightBar.height:0)-20);background:Rectangle{color:theme.surface;border.color:theme.lineStrong;radius:14}onAboutToShow:starlinkContent.active=true;contentItem:Loader{id:starlinkContent;objectName:"starlinkContent";anchors.fill:parent;active:false;sourceComponent:Component{StarlinkPanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:starlinkPopup.close()}}}}
- Popup{id:diagnostics;objectName:"diagnostics";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(860,w.width-40);height:Math.min(640,w.height-48);background:Rectangle{color:theme.surface;border.color:theme.lineStrong;radius:14}onAboutToShow:diagnosticsContent.active=true;contentItem:Loader{id:diagnosticsContent;objectName:"diagnosticsContent";anchors.fill:parent;active:false;sourceComponent:Component{DiagnosticsPanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:diagnostics.close()}}}}
- Popup{id:firmwarePopup;objectName:"firmwarePopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(900,w.width-40);height:Math.min(700,w.height-48);onAboutToShow:firmwarePanelLoader.active=true;onOpened:if(firmwarePanelLoader.item)firmwarePanelLoader.item.activeDevice();background:Rectangle{color:theme.surface;border.color:theme.warn;radius:14}contentItem:Loader{id:firmwarePanelLoader;objectName:"firmwarePanelLoader";anchors.fill:parent;active:false;sourceComponent:Component{FirmwareCenter{anchors.fill:parent;anchors.margins:18;onCloseRequested:firmwarePopup.close()}}}}
- Popup{id:hardwareE2EPopup;objectName:"hardwareE2EPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(760,w.width-40);height:Math.min(600,w.height-48);onOpened:hardwareE2ERuntime.reset();onAboutToShow:hardwareE2EContent.active=true;background:Rectangle{color:theme.surface;border.color:theme.warn;radius:14}contentItem:Loader{id:hardwareE2EContent;objectName:"hardwareE2EContent";anchors.fill:parent;active:false;sourceComponent:Component{HardwareE2EPanel{anchors.fill:parent;anchors.margins:18;onCloseRequested:hardwareE2EPopup.close()}}}}
- Popup{id:updatePopup;objectName:"updatePopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(740,w.width-40);height:Math.min(580,w.height-48);background:Rectangle{color:theme.surface;border.color:theme.lineStrong;radius:14}onAboutToShow:updateContent.active=true;contentItem:Loader{id:updateContent;objectName:"updateContent";anchors.fill:parent;active:false;sourceComponent:Component{UpdatePanel{anchors.fill:parent;anchors.margins:18;onCloseRequested:updatePopup.close()}}}}
- Popup{id:devices;objectName:"devices";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(960,w.width-40);height:Math.min(660,w.height-60);background:Rectangle{color:theme.surface;border.color:theme.lineStrong;radius:14}onAboutToShow:{devicesContent.active=true;if(!devicesModel.scanning&&devicesModel.discovered.length===0)devicesModel.discoverOpenIPC()}contentItem:Loader{id:devicesContent;objectName:"devicesContent";anchors.fill:parent;active:false;sourceComponent:Component{DevicesPanel{anchors.fill:parent;anchors.margins:18;onCloseRequested:devices.close();onActivateDevice:function(deviceId){devices.close();connectDevice(deviceId)}}}}}
- Popup{id:backupFailurePopup;modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(500,w.width-40);padding:18;background:Rectangle{color:theme.surface;border.color:theme.bad;radius:12}contentItem:ColumnLayout{spacing:12;Text{id:backupFailureText;color:fg;wrapMode:Text.WordWrap;Layout.fillWidth:true}Button{text:"Зрозуміло";onClicked:backupFailurePopup.close()}}}
+ Popup{id:connectionPopup;objectName:"connectionPopup";modal:false;x:w.width-width-12;y:(flightBar.visible?flightBar.height:0)+8;width:Math.min(640,w.width-40);height:Math.min(900,w.height-(flightBar.visible?flightBar.height:0)-20);background:Rectangle{color:theme.glass;border.color:theme.lineStrong;radius:14}onAboutToShow:connectionContent.active=true;onClosed:connectionContent.active=false;contentItem:Loader{id:connectionContent;anchors.fill:parent;active:false;sourceComponent:Component{ConnectionPanel{anchors.fill:parent;anchors.margins:16;history:flightBar.history;outages:flightBar.outages;linkLabel:flightBar.linkKindLabel;starlink:flightBar.linkKind==="starlink";lastCause:typeof starlinkDish!=="undefined"&&starlinkDish?starlinkDish.lastOutageCause:"";onCloseRequested:connectionPopup.close()}}}}
+ Popup{id:starlinkPopup;objectName:"starlinkPopup";modal:false;x:w.width-width-12;y:(flightBar.visible?flightBar.height:0)+8;width:Math.min(600,w.width-40);height:Math.min(900,w.height-(flightBar.visible?flightBar.height:0)-20);background:Rectangle{color:theme.glass;border.color:theme.lineStrong;radius:14}onAboutToShow:starlinkContent.active=true;contentItem:Loader{id:starlinkContent;objectName:"starlinkContent";anchors.fill:parent;active:false;sourceComponent:Component{StarlinkPanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:starlinkPopup.close()}}}}
+ Popup{id:diagnostics;objectName:"diagnostics";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(860,w.width-40);height:Math.min(640,w.height-48);background:Rectangle{color:theme.glass;border.color:theme.lineStrong;radius:14}onAboutToShow:diagnosticsContent.active=true;contentItem:Loader{id:diagnosticsContent;objectName:"diagnosticsContent";anchors.fill:parent;active:false;sourceComponent:Component{DiagnosticsPanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:diagnostics.close()}}}}
+ Popup{id:firmwarePopup;objectName:"firmwarePopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(900,w.width-40);height:Math.min(700,w.height-48);onAboutToShow:firmwarePanelLoader.active=true;onOpened:if(firmwarePanelLoader.item)firmwarePanelLoader.item.activeDevice();background:Rectangle{color:theme.glass;border.color:theme.warn;radius:14}contentItem:Loader{id:firmwarePanelLoader;objectName:"firmwarePanelLoader";anchors.fill:parent;active:false;sourceComponent:Component{FirmwareCenter{anchors.fill:parent;anchors.margins:18;onCloseRequested:firmwarePopup.close()}}}}
+ Popup{id:hardwareE2EPopup;objectName:"hardwareE2EPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(760,w.width-40);height:Math.min(600,w.height-48);onOpened:hardwareE2ERuntime.reset();onAboutToShow:hardwareE2EContent.active=true;background:Rectangle{color:theme.glass;border.color:theme.warn;radius:14}contentItem:Loader{id:hardwareE2EContent;objectName:"hardwareE2EContent";anchors.fill:parent;active:false;sourceComponent:Component{HardwareE2EPanel{anchors.fill:parent;anchors.margins:18;onCloseRequested:hardwareE2EPopup.close()}}}}
+ Popup{id:updatePopup;objectName:"updatePopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(740,w.width-40);height:Math.min(580,w.height-48);background:Rectangle{color:theme.glass;border.color:theme.lineStrong;radius:14}onAboutToShow:updateContent.active=true;contentItem:Loader{id:updateContent;objectName:"updateContent";anchors.fill:parent;active:false;sourceComponent:Component{UpdatePanel{anchors.fill:parent;anchors.margins:18;onCloseRequested:updatePopup.close()}}}}
+ Popup{id:devices;objectName:"devices";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(960,w.width-40);height:Math.min(660,w.height-60);background:Rectangle{color:theme.glass;border.color:theme.lineStrong;radius:14}onAboutToShow:{devicesContent.active=true;if(!devicesModel.scanning&&devicesModel.discovered.length===0)devicesModel.discoverOpenIPC()}contentItem:Loader{id:devicesContent;objectName:"devicesContent";anchors.fill:parent;active:false;sourceComponent:Component{DevicesPanel{anchors.fill:parent;anchors.margins:18;onCloseRequested:devices.close();onActivateDevice:function(deviceId){devices.close();connectDevice(deviceId)}}}}}
+ Popup{id:backupFailurePopup;modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(500,w.width-40);padding:18;background:Rectangle{color:theme.glass;border.color:theme.bad;radius:12}contentItem:ColumnLayout{spacing:12;Text{id:backupFailureText;color:fg;wrapMode:Text.WordWrap;Layout.fillWidth:true}Button{text:"Зрозуміло";onClicked:backupFailurePopup.close()}}}
 }
 
 

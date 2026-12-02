@@ -22,16 +22,30 @@
 
 ## Open items (keep current)
 
-- Now (2026-12-02): 2.0.32 goes to the test channel (owner: «після всіх змін запускай нову версію»):
+- Now (2026-12-02): 2.0.33 goes to the test channel (owner: «роби автономно, далі випускай наступну збірку»).
+  2.0.33: «Симуляція польотних показників» (was «Налаштування польотного екрану»): teaching video = real FPV
+  flight (Idaho, Chauncy Earl, CC BY 3.0) as a seamless loop, data read from the picture
+  (tools/build_demo_video.py → demo/demo-track.json, demo_track.py; each lap = a side of an octagon round
+  the pilot, fields west of Kyiv). simulation.py: every data source (telemetry router, link monitor/doctor,
+  Starlink, connections, camera features, FC link, controller, group ping, presets, DVR, broadcast) returns
+  setupSim.values(name) while simulating; REC/LIVE only for show; flight log only with a real camera.
+  Scenarios in 4 groups, combinable, pause, «Показати все по черзі»; videos misbehave per scenario (shader
+  blocks/grain in picture.frag — "noise" is a reserved word there, stutter, freeze, black). Also in 2.0.33:
+  taskbar icon (WM_SETICON + shortcut AppUserModelID, shortcut VERSION 4); camera icon for every video;
+  window buttons hide on mouse leave (map over a window too); fit/fill button by the number; stream ⚙ =
+  «Картинка» (brightness, contrast, saturation, shadows, sharpness, anti-fog; no 180°/mirror/quality; no
+  stabilisation); ⧉ separate Windows window for every window incl. map; minimal half see-through sound
+  panel; theme.glass for popups over the video; LIVE always beside REC. Next: the owner tests 2.0.33.
+  2.0.32 (released, run 46788040470) contents:
   OSD tiles drag again in the app (made once, by count — the list is rebuilt on every telemetry sample);
   the map window moves by its strip and resizes (preventStealing: the map's own drag took the mouse);
   new windows stack top-right one under another; 4th ready layout «Усе стовпчиком праворуч»; one ✓ in
-  the stream presets menu; stream icons: thermal = thermometer, every other video = camera (no USB plug);
+  the stream presets menu; stream icons: every video = camera (no USB plug; thermal too since 2026-12-02);
   OSD settings as six numbered cards, preset rename/copy/delete under «⋯»; «Польотні логи» with
   «Що записується ▸», the log adds roll/pitch, server ping, fps of extra streams, «Авто» switches with
   the reason, map marks (no GPS position); icons: AppUserModelID + window icon, the desktop shortcut
   remade (VERSION 3) with a fresh-named .ico copy, a package check for the icon; LICENSE (proprietary).
-  First release from the public releases repo. The owner tests 2.0.32: wait for remarks.
+  First release from the public releases repo.
 - Paid distribution / anti-copying (2026-12-01): the owner decided to KEEP this repo public for now
   (a private repo would cost Actions minutes — Windows counts double over the free 2000 min — and CodeQL
   / secret scanning). Done anyway (PR #240): updates are served from the public repo

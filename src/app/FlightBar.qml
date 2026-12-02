@@ -12,6 +12,7 @@ Rectangle {
  signal openHardware()
  signal openConnection()
  signal openStarlink()
+ signal openBroadcastSettings()
  signal openMenu()
  signal leaveFlight()
  signal hideRequested()
@@ -251,6 +252,7 @@ Rectangle {
   Menu {
    id: presetMenu
    objectName: "flightBarPresetMenu"
+   background: Rectangle { implicitWidth: 220; color: theme.glass; border.color: theme.lineStrong; radius: 8 }
    property int channel: 0
    property string streamName: ""
    property var items: []
@@ -333,22 +335,24 @@ Rectangle {
    enabled: dvrRuntime.recording || dvrRuntime.canStart
    text: dvrRuntime.recording ? "■ " + dvrRuntime.elapsedText : "● REC"
    font.bold: true
-   onClicked: dvrRuntime.toggle()
+   // In the simulation REC is shown only: nothing is written.
+   onClicked: setupSim.active ? setupSim.toggleRecording() : dvrRuntime.toggle()
    contentItem: Text { text: parent.text; font: parent.font; color: dvrRuntime.recording ? "white" : (parent.enabled ? root.red : root.sub); horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
    background: Rectangle { radius: 7; color: dvrRuntime.recording ? theme.bad : (parent.hovered ? theme.hover : theme.surface2); border.color: dvrRuntime.recording ? root.red : theme.line }
    HoverHint { text: "Почати або зупинити запис відео (F9). " + dvrRuntime.freeSpaceText }
   }
   BarButton {
    objectName: "broadcastToggle"
-   // Shown once an address is set; LIVE is on air, "◉ …" means started and connecting, waiting or retrying.
-   visible: broadcastRuntime.destinationSet || broadcastRuntime.active
-   enabled: broadcastRuntime.active || broadcastRuntime.canStart
+   // Always beside REC (owner, 2026-12-02). LIVE is on air, "◉ …" means started and connecting, waiting
+   // or retrying; without an address it is grey and opens the broadcast settings.
+   readonly property bool ready: broadcastRuntime.destinationSet || broadcastRuntime.active
+   enabled: !ready || broadcastRuntime.active || broadcastRuntime.canStart
    text: broadcastRuntime.streaming ? "◉ LIVE " + broadcastRuntime.elapsedText : (broadcastRuntime.active ? "◉ …" : "◉ LIVE")
    font.bold: true
-   onClicked: broadcastRuntime.toggle()
-   contentItem: Text { text: parent.text; font: parent.font; color: broadcastRuntime.streaming ? "white" : (broadcastRuntime.active ? root.amber : (parent.enabled ? root.green : root.sub)); horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+   onClicked: !ready ? root.openBroadcastSettings() : (setupSim.active ? setupSim.toggleBroadcast() : broadcastRuntime.toggle())
+   contentItem: Text { text: parent.text; font: parent.font; color: broadcastRuntime.streaming ? "white" : (broadcastRuntime.active ? root.amber : (parent.enabled && parent.ready ? root.green : root.sub)); horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
    background: Rectangle { radius: 7; color: broadcastRuntime.streaming ? theme.ok : (parent.hovered ? theme.hover : theme.surface2); border.color: broadcastRuntime.streaming ? root.green : (broadcastRuntime.active ? root.amber : theme.line) }
-   HoverHint { text: (broadcastRuntime.status !== "" ? broadcastRuntime.status + " " : "") + (broadcastRuntime.active ? "Бітрейт " + broadcastRuntime.bitrateText + ". Натисніть, щоб зупинити трансляцію." : "Почати трансляцію (" + broadcastRuntime.contentLabel + ") на " + broadcastRuntime.destinationMasked + ". Налаштування — «Налаштування станції» → «Трансляція».") }
+   HoverHint { text: !parent.ready ? "Трансляцію ще не налаштовано. Натисніть — відкриються «Налаштування станції» → «Трансляція»: вставте адресу сервера (наприклад, rtmp://… з YouTube або Facebook). Решту станція підбере сама." : (broadcastRuntime.status !== "" ? broadcastRuntime.status + " " : "") + (broadcastRuntime.active ? "Бітрейт " + broadcastRuntime.bitrateText + ". Натисніть, щоб зупинити трансляцію." : "Почати трансляцію (" + broadcastRuntime.contentLabel + ") на " + broadcastRuntime.destinationMasked + ". Налаштування — «Налаштування станції» → «Трансляція».") }
   }
   Text {
    objectName: "broadcastNotice"

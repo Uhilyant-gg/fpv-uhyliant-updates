@@ -30,7 +30,7 @@ Popup {
  padding: 20
  width: Math.min(520, parent ? parent.width - 40 : 520)
  anchors.centerIn: parent
- background: Rectangle { color: theme.surface; border.color: theme.accent; radius: 12 }
+ background: Rectangle { color: theme.glass; border.color: theme.accent; radius: 12 }
 
  function show(device, focusKind) {
   deviceId = device.id

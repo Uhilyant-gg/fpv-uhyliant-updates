@@ -27,7 +27,18 @@ GAP = 0.006
 FREE_KEY = "freePlacement"  # a setting of the pilot, next to the cameras' arrangements
 
 
-DISPLAY_DEFAULT = {"fill": False, "rotate": 0, "mirror": False, "osd": False}
+DISPLAY_DEFAULT = {
+    "fill": False,
+    "osd": False,
+    # The picture settings of a stream (PictureEffect.qml): -100..100, sharpness 0..100; 0 = as sent.
+    "brightness": 0,
+    "contrast": 0,
+    "saturation": 0,
+    "gamma": 0,
+    "sharpness": 0,
+    "antifog": False,
+}
+PICTURE_KEYS = ("brightness", "contrast", "saturation", "gamma", "sharpness", "antifog")
 
 # Setting up the flight screen without a camera: three teaching streams cut from one real FPV flight
 # (the main camera, a thermal look and a night look), played from files that ship with the station.
@@ -134,6 +145,13 @@ class ExtraWindowsRuntime(QObject):
         self._demo_started = int(time.time() * 1000) if on else 0
         self.changed.emit()
 
+    @Slot(float)
+    def shiftDemo(self, ms):
+        """The simulation stood still for `ms`: the teaching flight goes on from where it stopped."""
+        if self._demo_started:
+            self._demo_started += int(ms)
+            self.changed.emit()
+
     @Property(float, notify=changed)
     def demoClock(self):
         """When the teaching flight started (ms since 1970): every teaching player plays the same
@@ -218,20 +236,45 @@ class ExtraWindowsRuntime(QObject):
         saved = (self._camera_data().get("display") or {}).get(stream_id) or {}
         out = dict(DISPLAY_DEFAULT)
         out.update({k: saved[k] for k in DISPLAY_DEFAULT if k in saved})
+        # Whether the picture is changed at all: only then does the screen spend work on it.
+        out["adjusted"] = any(out[k] for k in PICTURE_KEYS)
         return out
+
+    @Property("QVariantMap", notify=changed)
+    def mainDisplay(self):
+        """How the main stream is shown: its picture settings, for the big video."""
+        return self.display(self._primary_id() or "")
 
     @Slot(str, str, "QVariant")
     def setDisplay(self, stream_id, key, value):
-        """Fit or fill the window, turn the picture over (a camera mounted upside down), mirror it."""
+        """Fit or fill the window, the OSD in it, the picture settings (brightness, contrast...)."""
         if key not in DISPLAY_DEFAULT or not stream_id:
             return
-        if key == "rotate":
-            value = 180 if int(value) == 180 else 0
-        else:
+        if isinstance(DISPLAY_DEFAULT[key], bool):
             value = bool(value)
+        else:
+            try:
+                value = int(round(float(value)))
+            except (TypeError, ValueError):
+                return
+            value = max(0 if key == "sharpness" else -100, min(100, value))
         entry = self._camera_data()
         display = entry.get("display") if isinstance(entry.get("display"), dict) else {}
         display.setdefault(stream_id, {})[key] = value
+        entry["display"] = display
+        self._write_camera(entry)
+        self.changed.emit()
+
+    @Slot(str)
+    def resetPicture(self, stream_id):
+        """The picture of one stream back to what the camera sends."""
+        entry = self._camera_data()
+        display = entry.get("display") if isinstance(entry.get("display"), dict) else {}
+        saved = display.get(stream_id)
+        if not stream_id or not isinstance(saved, dict):
+            return
+        for key in PICTURE_KEYS:
+            saved.pop(key, None)
         entry["display"] = display
         self._write_camera(entry)
         self.changed.emit()

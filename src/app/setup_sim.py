@@ -1,37 +1,82 @@
-"""Setting up the flight screen without a camera: clearly not-real data that moves.
+"""«Симуляція польотних показників»: the flight screen without a camera, every value simulated.
 
-Owner decision: "Налаштування польотного екрану" opens the flight screen with simulated video,
-flight controller, network and Starlink data, marked "РЕЖИМ НАЛАШТУВАННЯ — дані не справжні",
-so the OSD, windows, sound and map can be arranged and every warning seen. Nothing here ever
-reaches a real flight: the data is used only while this mode is on.
+Owner decisions (2026-12-01/02): the flight screen with the teaching video (a real FPV flight, a seamless
+loop) and data read from that very video (demo_track), marked «СИМУЛЯЦІЯ — дані не справжні», so the OSD,
+windows, sound, map, recording and broadcast buttons can be arranged and every warning seen. Scenarios
+(link, Starlink, drone, station) are switched on one by one and can be combined; ⏸ stops the flight;
+«Показати все по черзі» goes through them by itself.
+
+Every data source of the flight screen takes its values from values(name) while the simulation is on
+(see simulation.py), so all of it agrees. Nothing here reaches a camera, a server or the flight log.
 """
 
 from __future__ import annotations
 
 import math
 import time
+from pathlib import Path
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
-SCENARIOS = {
-    'good': 'Добрий зв’язок',
-    'dropout': 'Обрив відео',
-    'loss': 'Втрати пакетів',
-    'obstruction': 'Перешкода Starlink',
-    'battery': 'Низький заряд',
-}
+from demo_track import DemoTrack
+
+# (group, key, label, what the banner says)
+SCENARIO_LIST = (
+    ('link', 'dropout', 'Обрив відео', 'Відео втрачено — так виглядає обрив зв’язку'),
+    ('link', 'loss', 'Втрати пакетів', 'Втрати пакетів 6 % — відео сиплеться й посмикується'),
+    ('link', 'latency', 'Висока затримка', 'Затримка 190 мс — картинка запізнюється'),
+    ('link', 'weak', 'Слабкий сигнал', 'Слабкий сигнал — шум і смуги на відео'),
+    ('link', 'telemetry', 'Обрив телеметрії', 'Дані польотника не надходять — OSD застаріло'),
+    ('starlink', 'obstruction', 'Перешкода в небі', 'Перешкода в небі для Starlink'),
+    ('starlink', 'dishUpdate', 'Оновлення антени', 'Антена Starlink оновлюється — ЗЛІТ ЗАБОРОНЕНО'),
+    ('drone', 'battery', 'Низький заряд', 'Низький заряд батареї'),
+    ('drone', 'batteryCritical', 'Критичний заряд', 'Критичний заряд — саджайте дрон'),
+    ('drone', 'gpsLost', 'Втрата GPS', 'GPS втрачено — немає позиції на карті'),
+    ('drone', 'far', 'Далеко від дому', 'Дрон далеко від дому'),
+    ('drone', 'failsafe', 'Повернення додому', 'Failsafe: дрон повертається додому'),
+    ('drone', 'disarmed', 'Дрон вимкнено', 'Мотори вимкнено (disarm)'),
+    ('station', 'disk', 'Мало місця', 'Мало місця на диску для запису'),
+    ('station', 'hot', 'Камера перегріта', 'Камера перегріта'),
+)
+SCENARIOS = {key: label for _, key, label, _ in SCENARIO_LIST}
+GROUPS = (('link', 'Зв’язок'), ('starlink', 'Starlink'), ('drone', 'Дрон'), ('station', 'Станція'))
+ALERTS = {key: alert for _, key, _, alert in SCENARIO_LIST}
+TOUR_S = 15  # «Показати все по черзі»: each scenario this long
+LATENCY_AHEAD_S = 0.8  # «Висока затримка»: the data run ahead of the picture by this much
+
+AUDIO_DEFAULT = {'muted': False, 'volume': 70, 'mic': True, 'micVolume': 60, 'rate': 8000}
+TRACK = Path(__file__).resolve().parent / 'demo' / 'demo-track.json'
+
+
+def _mmss(seconds):
+    seconds = int(max(0, seconds))
+    return f'{seconds // 60:02d}:{seconds % 60:02d}'
 
 
 class SetupSimRuntime(QObject):
     changed = Signal()
+    resumed = Signal(float)  # ms the flight stood still: the teaching videos move on by as much
 
-    def __init__(self, interval_ms=200, clock=time.monotonic, parent=None):
+    def __init__(self, interval_ms=200, clock=time.monotonic, wall=time.time, track=None, parent=None):
         super().__init__(parent)
         self._clock = clock
+        self._wall = wall
+        self._track = track or DemoTrack(TRACK)
         self._active = False
-        self._scenario = 'good'
+        self._on = []  # scenario keys, in the order switched on
+        self._since = {}  # key -> when it was switched on (clock)
         self._t0 = 0.0
         self._history = []
+        self._flight_start = None  # when the teaching video started (ms since 1970), see set_flight_clock
+        self._paused_at = None  # wall time of the pause
+        self._paused_clock = None
+        self._paused_total = 0.0  # seconds stood still (when no video clock is given)
+        self._tour = False
+        self._tour_at = 0.0
+        self._rec_at = None
+        self._live_at = None
+        self._audio = dict(AUDIO_DEFAULT)
+        self._snap = {}
         self._timer = QTimer(self)
         self._timer.setInterval(interval_ms)
         self._timer.timeout.connect(self._tick)
@@ -41,103 +86,427 @@ class SetupSimRuntime(QObject):
     @Slot()
     def start(self):
         self._active = True
-        self._scenario = 'good'
+        self._on, self._since = [], {}
         self._t0 = self._clock()
         self._history = [30] * 60
+        self._paused_at = self._paused_clock = None
+        self._paused_total = 0.0
+        self._tour = False
+        self._rec_at = self._live_at = None
         self._timer.start()
-        self.changed.emit()
+        self._refresh()
 
     @Slot()
     def stop(self):
         self._active = False
         self._timer.stop()
+        self._snap = {}
+        self._paused_at = self._paused_clock = None
+        self._tour = False
+        self._rec_at = self._live_at = None
         self.changed.emit()
 
     @Slot(str)
     def setScenario(self, name):
-        if name in SCENARIOS:
-            self._scenario = name
-            self._t0 = self._clock()
-            self.changed.emit()
+        """Exactly this one scenario ('good': none)."""
+        if name == 'good':
+            self.clearScenarios()
+        elif name in SCENARIOS:
+            self._on = [name]
+            self._since = {name: self._clock()}
+            self._refresh()
+
+    @Slot(str)
+    def toggleScenario(self, name):
+        if name not in SCENARIOS:
+            return
+        if name in self._on:
+            self._on.remove(name)
+            self._since.pop(name, None)
+        else:
+            self._on.append(name)
+            self._since[name] = self._clock()
+        self._tour = False
+        self._refresh()
+
+    @Slot()
+    def clearScenarios(self):
+        self._on, self._since = [], {}
+        self._tour = False
+        self._refresh()
+
+    @Slot()
+    def togglePause(self):
+        if self._paused_at is None:
+            self._paused_at, self._paused_clock = self._wall(), self._clock()
+        else:
+            stood = (self._wall() - self._paused_at) * 1000
+            self._paused_total += self._clock() - self._paused_clock
+            self._paused_at = self._paused_clock = None
+            self.resumed.emit(stood)
+        self._refresh()
+
+    @Slot()
+    def toggleTour(self):
+        self._tour = not self._tour
+        self._tour_at = self._clock()
+        if self._tour:
+            self._on, self._since = [SCENARIO_LIST[0][1]], {SCENARIO_LIST[0][1]: self._clock()}
+        else:
+            self._on, self._since = [], {}
+        self._refresh()
+
+    @Slot()
+    def toggleRecording(self):
+        """REC while simulating: the button and its time only; nothing is written."""
+        self._rec_at = None if self._rec_at is not None else self._clock()
+        self._refresh()
+
+    @Slot()
+    def toggleBroadcast(self):
+        """LIVE while simulating: the button and its time only; nothing is sent."""
+        self._live_at = None if self._live_at is not None else self._clock()
+        self._refresh()
+
+    def set_flight_clock(self, started_ms):
+        """The teaching video's start (a function giving ms since 1970): the data follow the very
+        moment of the lap the video shows."""
+        self._flight_start = started_ms
 
     def _tick(self):
+        if self._tour and self._clock() - self._tour_at >= TOUR_S:
+            keys = [k for _, k, _, _ in SCENARIO_LIST]
+            now = self._on[0] if self._on else keys[-1]
+            nxt = keys[(keys.index(now) + 1) % len(keys)]
+            self._on, self._since = [nxt], {nxt: self._clock()}
+            self._tour_at = self._clock()
         second = int(self._clock() - self._t0)
         if second != self._last_second:
             self._last_second = second
-            self._history = (self._history + [self.linkFps])[-60:]
+            self._history = (self._history + [self._fps()])[-60:]
+        self._refresh()
+
+    def _refresh(self):
+        self._snap = self._compute() if self._active else {}
         self.changed.emit()
 
-    # --- what the flight screen shows ---------------------------------------------
+    # --- time -------------------------------------------------------------------
     def _elapsed(self):
         return max(0.0, self._clock() - self._t0)
+
+    def _since_on(self, key):
+        return max(0.0, self._clock() - self._since.get(key, self._clock()))
+
+    def _flight_time(self):
+        now = self._paused_at if self._paused_at is not None else self._wall()
+        started = self._flight_start() if self._flight_start else 0
+        if started and started > 0:
+            return max(0.0, now - started / 1000.0)
+        clock = self._paused_clock if self._paused_clock is not None else self._clock()
+        return max(0.0, clock - self._t0 - self._paused_total)
+
+    def _has(self, key):
+        return key in self._on
+
+    def _fps(self):
+        if self._has('dropout'):
+            return 0
+        if self._has('loss'):
+            return 17 + int(6 * math.sin(self._elapsed() * 1.7))
+        if self._has('weak'):
+            return 26 + int(3 * math.sin(self._elapsed()))
+        return 30
+
+    # --- what the screen shows ----------------------------------------------------
+    def _telemetry(self):
+        t = self._flight_time() + (LATENCY_AHEAD_S if self._has('latency') else 0.0)
+        f = self._track.state(t)
+        s = self._elapsed()
+        if self._has('batteryCritical'):
+            battery, voltage = 8, 13.9
+        elif self._has('battery'):
+            battery, voltage = 22, 14.6
+        else:
+            battery = max(35, 95 - int(s / 10))
+            voltage = round(14.0 + 2.8 * battery / 100, 2)
+        home_lat, home_lon = f['homeLatitude'], f['homeLongitude']
+        lat, lon = f['latitude'], f['longitude']
+        east, north = f['east'], f['north']  # from home
+        if self._has('far'):  # the same flight, the pilot 2.4 km away
+            home_lat, home_lon = self._track.latlon(-1700, -1700)
+            east, north = east + 1700, north + 1700
+        distance = math.hypot(east, north)
+        bearing = math.degrees(math.atan2(-east, -north)) % 360
+        gps = not self._has('gpsLost')
+        lost = self._has('dropout')
+        stale = self._has('telemetry')
+        mode = 'RTL' if self._has('failsafe') else 'ACRO'
+        current = (
+            0.0 if self._has('disarmed') else round(16 + 0.7 * (f['groundSpeed'] - 15) + 3 * max(0.0, f['climb']), 1)
+        )
+        fields = (
+            'batteryVoltage',
+            'batteryRemaining',
+            'altitude',
+            'groundSpeed',
+            'heading',
+            'roll',
+            'pitch',
+            'gpsFix',
+            'satellites',
+            'homeDistance',
+            'latitude',
+            'longitude',
+            'linkQuality',
+            'rssi',
+        )
+        return {
+            'connected': True,
+            'provider': 'setup',
+            'armed': not self._has('disarmed'),
+            'flightMode': mode,
+            'batteryVoltage': voltage,
+            'current': current,
+            'batteryRemaining': battery,
+            'gpsFix': 3 if gps else 1,
+            'satellites': 16 if gps else 4,
+            'hdop': 0.8 if gps else 9.9,
+            'altitude': round(f['up'], 1),
+            'relativeAltitude': round(f['up'], 1),
+            'groundSpeed': round(f['groundSpeed'], 1),
+            'velocityNorth': round(f['velocityNorth'], 2),
+            'velocityEast': round(f['velocityEast'], 2),
+            'velocityDown': round(-f['climb'], 2),
+            'climb': round(f['climb'], 2),
+            'heading': int(f['heading']) % 360,
+            'yaw': int(f['yaw']) % 360,
+            'homeDistance': int(distance) if gps else None,
+            'homeBearing': int(bearing) if gps else None,
+            'latitude': round(lat, 7) if gps else None,
+            'longitude': round(lon, 7) if gps else None,
+            'homeLatitude': round(home_lat, 7),
+            'homeLongitude': round(home_lon, 7),
+            'roll': round(f['roll'], 1),
+            'pitch': round(f['pitch'], 1),
+            'rssi': 28 if self._has('weak') else (40 if lost else 80),
+            'rssiDbm': -104 if self._has('weak') else (-98 if lost else -62),
+            'linkQuality': 42 if self._has('weak') else (35 if lost else (76 if self._has('loss') else 98)),
+            'freshness': {k: False for k in fields} if stale else {},
+            'health': 'stale' if stale else 'ok',
+        }
+
+    def _link_doctor(self):
+        base = {
+            'internet': True,
+            'hasStream': not self._has('dropout'),
+            'lossPct': 0.3,
+            'jitterMs': 4.0,
+            'kbps': int(4100 + 250 * math.sin(self._elapsed() / 3)),
+            'codec': 'H.265',
+            'keyframeS': 1.0,
+            'smoothingMs': 40,
+        }
+        verdict = {'code': 'ok', 'level': 'ok', 'text': ''}
+        if self._has('dropout'):
+            base.update(kbps=0, lossPct=100.0)
+            verdict = {'code': 'no-picture', 'level': 'lost', 'text': 'Відео не надходить (симуляція обриву)'}
+        elif self._has('loss'):
+            base.update(lossPct=6.2, jitterMs=18.0, kbps=2600)
+            verdict = {'code': 'loss', 'level': 'warning', 'text': 'Втрачено 6,2 % пакетів · відео може сипатися'}
+        elif self._has('latency') or self._has('weak'):
+            base.update(jitterMs=45.0)
+            verdict = {'code': 'jitter', 'level': 'warning', 'text': 'Відео приходить нерівно · можливі посмикування'}
+        elif self._has('obstruction'):
+            verdict = {'code': 'starlink', 'level': 'warning', 'text': 'Starlink: перешкода в небі'}
+        return dict(verdict, details=base)
+
+    def _starlink(self):
+        obstructed = self._has('obstruction')
+        update = self._has('dishUpdate')
+        progress = min(100, int(self._since_on('dishUpdate') * 100 / 60)) if update else 0
+        latency = 160 if self._has('latency') else 38
+        status = {
+            'state': 1,
+            'stateText': 'оновлення ПЗ' if update else ('перешкода в небі' if obstructed else 'на зв’язку'),
+            'latencyMs': latency + int(4 * math.sin(self._elapsed())),
+            'dropPct': 6.0 if self._has('loss') else (3.5 if obstructed else 0.4),
+            'downMbps': 142.3,
+            'upMbps': 17.8,
+            'obstructedPct': 14.0 if obstructed else 1.2,
+            'currentlyObstructed': obstructed,
+            'alerts': [],
+            'softwareUpdateState': 2 if update else 1,
+            'softwareUpdateText': 'встановлюється' if update else 'встановлено',
+            'softwareUpdateProgress': progress,
+            'updateRequiresReboot': False,
+            'uptimeS': 3600 + int(self._elapsed()),
+            'software': 'симуляція',
+        }
+        safety = {
+            'blocked': update,
+            'reason': 'updating' if update else '',
+            'text': f'Оновлення Starlink {progress}%' if update else '',
+            'progress': progress,
+            'rebootRequired': False,
+            'updating': update,
+            'stableSeconds': 60,
+        }
+        return {
+            'available': True,
+            'status': status,
+            'reason': '',
+            'position': {'lat': self._track.home_lat, 'lon': self._track.home_lon, 'alt': 150},
+            'safety': safety,
+            'lastOutageCause': 'перешкода в небі (дерева, будівлі, корпус дрона)' if obstructed else '',
+        }
+
+    def _compute(self):
+        lost = self._has('dropout')
+        latency = 190 if self._has('latency') else 48
+        rec = self._rec_at is not None
+        live = self._live_at is not None
+        hot = self._has('hot')
+        tel = self._telemetry()
+        doctor = self._link_doctor()
+        return {
+            'telemetry': {'telemetry': tel, 'available': not self._has('telemetry'), 'error': ''},
+            'linkMonitor': {
+                'lost': lost,
+                'lostSeconds': int(self._since_on('dropout')) if lost else 0,
+                'justRestored': False,
+                'history': list(self._history),
+                'frameSize': '1280×720',
+                'fps': self._fps(),
+            },
+            'linkDoctor': {
+                'code': doctor['code'],
+                'level': doctor['level'],
+                'text': doctor['text'],
+                'details': doctor['details'],
+            },
+            'starlinkDish': self._starlink(),
+            'connections': {
+                'selected': {'': 'starlink'},
+                'statuses': {'': {'starlink': {'state': 'available', 'latencyMs': latency, 'label': f'{latency} мс'}}},
+                'cameraFacts': {
+                    '': {
+                        'summary': 'OpenIPC fpv · SSC338Q (симуляція)',
+                        'starlinkFromCamera': True,
+                        'video': {'codec': 'h265', 'size': '1280x720', 'fps': 30, 'bitrateKbps': 4096, 'gopS': 1},
+                    }
+                },
+                'zerotierState': 'ok',
+                'zerotierText': '',
+            },
+            'cameraFeatures': {
+                'features': {'health': {'videoService': True, 'tempC': 92 if hot else 58}},
+                'healthText': 'ПЕРЕГРІВ · чип 92 °C — дайте камері охолонути'
+                if hot
+                else 'відеосервіс працює · чип 58 °C · навантаження 0,4',
+                'usbText': 'Тепловізор P2 Pro: камера кодує, потік на бічній панелі',
+            },
+            'fcLink': {
+                'text': ('даних немає · ' if self._has('telemetry') else 'дані надходять · ')
+                + 'MAVLink · порт ttyS2 · 115200 · Betaflight',
+                'streaming': not self._has('telemetry'),
+            },
+            'controller': {'health': 'ready', 'summary': 'Пульт готовий', 'controllerName': 'RadioMaster TX16S'},
+            'groupServer': {
+                'serverPingMs': (160 if self._has('latency') else 41) + int(3 * math.sin(self._elapsed() / 2))
+            },
+            'videoPresets': {'label': 'Авто'},
+            'dvr': {
+                'recording': rec,
+                'canStart': not self._has('disk'),
+                'elapsedText': _mmss(self._clock() - self._rec_at) if rec else '',
+                'freeSpaceText': 'вільно 0,4 ГБ' if self._has('disk') else 'вільно 48,2 ГБ',
+                'lowSpace': self._has('disk'),
+                'composed': False,
+                'status': '',
+                'statusLevel': '',
+            },
+            'broadcast': {
+                'destinationSet': True,
+                'destinationMasked': 'rtmp://a.rtmp.youtube.com/live2/•••',
+                'protocol': 'rtmp',
+                'needsFrames': False,
+                'contentLabel': 'відео з OSD',
+                'active': live,
+                'streaming': live,
+                'canStart': True,
+                'status': 'Трансляція йде (симуляція: нічого не надсилається).' if live else '',
+                'statusLevel': 'ok' if live else '',
+                'elapsedText': _mmss(self._clock() - self._live_at) if live else '',
+                'bitrateText': '2,5 Мбіт/с',
+            },
+        }
+
+    def values(self, name):
+        """The simulated values of one data source (see simulation.wire)."""
+        return self._snap.get(name, {})
 
     @Property(bool, notify=changed)
     def active(self):
         return self._active
 
+    @Property(bool, notify=changed)
+    def paused(self):
+        return self._paused_at is not None
+
+    @Property(bool, notify=changed)
+    def touring(self):
+        return self._tour
+
     @Property(str, notify=changed)
     def scenario(self):
-        return self._scenario
+        return self._on[0] if self._on else 'good'
+
+    @Property('QVariantList', notify=changed)
+    def activeScenarios(self):
+        return list(self._on)
 
     @Property('QVariantList', constant=True)
     def scenarios(self):
-        return [{'key': k, 'label': v} for k, v in SCENARIOS.items()]
+        return [{'key': k, 'label': label, 'group': g} for g, k, label, _ in SCENARIO_LIST]
+
+    @Property('QVariantList', constant=True)
+    def groups(self):
+        return [{'key': k, 'label': label} for k, label in GROUPS]
 
     @Property('QVariantMap', notify=changed)
     def telemetry(self):
-        s = self._elapsed()
-        battery = 22 if self._scenario == 'battery' else max(30, 86 - int(s / 20))
-        voltage = 14.1 if self._scenario == 'battery' else round(16.6 - (86 - battery) * 0.02, 2)
-        lost = self._scenario == 'dropout'
-        return {
-            'connected': True,
-            'provider': 'setup',
-            'armed': True,
-            'flightMode': 'ACRO',
-            'batteryVoltage': voltage,
-            'current': 18.5,
-            'batteryRemaining': battery,
-            'gpsFix': 3,
-            'satellites': 14,
-            'hdop': 0.9,
-            'altitude': round(42 + 8 * math.sin(s / 6), 1),
-            'groundSpeed': round(14 + 4 * math.sin(s / 4), 1),
-            'heading': int((s * 9) % 360),
-            'homeDistance': int(350 + 120 * math.sin(s / 15)),
-            'homeBearing': int((180 + s * 9) % 360),
-            'roll': round(12 * math.sin(s / 2), 1),
-            'pitch': round(6 * math.sin(s / 3), 1),
-            'yaw': int((s * 9) % 360),
-            'rssi': 40 if lost else 80,
-            'rssiDbm': -98 if lost else -62,
-            'linkQuality': 35 if self._scenario in ('loss', 'dropout') else 98,
-            'freshness': 'fresh',
-            'health': 'ok',
-        }
+        return (self._snap.get('telemetry') or {}).get('telemetry') or {}
 
     @Property('QVariantMap', notify=changed)
     def video(self):
-        return {'state': 'lost' if self._scenario == 'dropout' else 'playing', 'streamId': 'setup'}
+        return {'state': 'lost' if self._has('dropout') else 'playing', 'streamId': 'setup'}
+
+    @Property('QVariantMap', notify=changed)
+    def videoEffect(self):
+        """How the teaching videos misbehave: blocks (packet loss), noise (weak signal), hold (stutter)."""
+        return {
+            'blocks': 1.0 if self._has('loss') else 0.0,
+            'noise': 1.0 if self._has('weak') else 0.0,
+            'stutter': self._has('loss'),
+            'frozen': self._has('dropout') and self._since_on('dropout') < 1.5,
+            'lost': self._has('dropout') and self._since_on('dropout') >= 1.5,
+        }
 
     @Property(int, notify=changed)
     def linkFps(self):
-        if self._scenario == 'dropout':
-            return 0
-        if self._scenario == 'loss':
-            return 18 + int(6 * math.sin(self._elapsed()))
-        return 30
+        return self._fps()
 
     @Property(bool, notify=changed)
     def linkLost(self):
-        return self._scenario == 'dropout'
+        return self._has('dropout')
 
     @Property(int, notify=changed)
     def linkLostSeconds(self):
-        return int(self._elapsed()) if self._scenario == 'dropout' else 0
+        return int(self._since_on('dropout')) if self._has('dropout') else 0
 
     @Property(bool, notify=changed)
     def linkWarning(self):
-        return self._scenario in ('loss', 'obstruction')
+        return any(self._has(k) for k in ('loss', 'latency', 'weak', 'obstruction'))
 
     @Property('QVariantList', notify=changed)
     def linkHistory(self):
@@ -145,13 +514,28 @@ class SetupSimRuntime(QObject):
 
     @Property(str, notify=changed)
     def starlinkText(self):
-        return 'перешкода в небі' if self._scenario == 'obstruction' else 'на зв’язку'
+        if self._has('dishUpdate'):
+            return 'оновлюється'
+        return 'перешкода в небі' if self._has('obstruction') else 'на зв’язку'
 
     @Property(str, notify=changed)
     def alertText(self):
-        return {
-            'dropout': 'Відео втрачено — так виглядатиме обрив зв’язку',
-            'loss': 'Втрати пакетів 6 % — так виглядатиме нестабільний зв’язок',
-            'obstruction': 'Перешкода в небі для Starlink — так виглядатиме попередження антени',
-            'battery': 'Низький заряд батареї — так виглядатиме попередження польотника',
-        }.get(self._scenario, '')
+        return ' · '.join(ALERTS[k] for k in self._on)
+
+    @Property('QVariantMap', notify=changed)
+    def audio(self):
+        return dict(self._audio)
+
+    @Slot(str, 'QVariant')
+    def setAudio(self, key, value):
+        """The sound panel's controls while simulating: they move, nothing else happens."""
+        if key not in AUDIO_DEFAULT:
+            return
+        if isinstance(AUDIO_DEFAULT[key], bool):
+            self._audio[key] = bool(value)
+        else:
+            try:
+                self._audio[key] = int(value)
+            except (TypeError, ValueError):
+                return
+        self.changed.emit()

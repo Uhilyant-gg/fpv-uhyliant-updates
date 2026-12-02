@@ -19,6 +19,7 @@ from group_client import GroupJoin, http_json
 from group_server import MIN_PASSWORD, PORT, GroupServerState, start_http
 from group_sync import GroupSync
 from settings_sync import GROUP, PERSONAL, FileSet
+from simulation import NOT_SIMULATED, Simulated
 
 CAMERA_JOIN_RETRY_S = 600
 STATE_TEXT = {
@@ -61,7 +62,7 @@ def reachable(address, port, timeout=2.0):
         return False
 
 
-class GroupRuntime(QObject):
+class GroupRuntime(Simulated, QObject):
     changed = Signal()
     restartRequested = Signal()
     _report = Signal(str, str, str, str)
@@ -144,6 +145,8 @@ class GroupRuntime(QObject):
     @Property(int, notify=changed)
     def serverPingMs(self):
         """-1 unknown or not in a group, 0 this station is the server, else ms to the server."""
+        if (v := self.simulated('serverPingMs')) is not NOT_SIMULATED:
+            return v
         return self._ping_ms
 
     @Slot()

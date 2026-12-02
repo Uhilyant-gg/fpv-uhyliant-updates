@@ -2,74 +2,92 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// Settings of one stream: its quality (the camera's presets for that stream) and how it is
-// shown in its window. Showing settings change only this PC's picture, never the camera.
+// The picture of one stream (its ⚙ on the side panel): brightness, contrast, saturation, shadows,
+// sharpness and anti-fog, for this stream's window only. Drawn on this PC's graphics card: no delay, the
+// camera is not touched. Fit/fill is a button by the window's number; the quality presets are switched
+// on the top bar (owner, 2026-12-02).
 Item {
  Theme { id: theme }
  id: root
  signal closeRequested()
- signal openPresets(int channel, string name)
  property var stream: ({})
- readonly property var shown: stream.id ? extraWindows.display(stream.id) : ({})
  property int revision: 0  // re-read after a change
  property color fg: theme.text
  property color sub: theme.textDim
  property color green: theme.ok
- implicitWidth: 340
+ implicitWidth: 360
  implicitHeight: column.implicitHeight + 24
 
  function value(key) { root.revision; return (extraWindows.display(stream.id || "") || {})[key] }
  function set(key, v) { extraWindows.setDisplay(stream.id, key, v); root.revision++ }
 
- component Choice: Button {
-  property bool on: false
-  checkable: false
-  implicitHeight: 34
-  background: Rectangle { radius: 7; color: parent.on ? theme.okTint : (parent.hovered ? theme.hover : theme.surface2); border.color: parent.on ? root.green : theme.line }
-  contentItem: Text { text: parent.text; color: root.fg; font.pixelSize: 13; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+ component Setting: RowLayout {
+  id: setting
+  property string key: ""
+  property string label: ""
+  property int from: -100
+  readonly property int current: Number(root.value(key) || 0)
+  Layout.fillWidth: true
+  spacing: 6
+  Text { text: setting.label; color: root.fg; font.pixelSize: 13; Layout.preferredWidth: 92 }
+  Slider {
+   objectName: "picture_" + setting.key
+   Layout.fillWidth: true
+   from: setting.from; to: 100; stepSize: 5; snapMode: Slider.SnapAlways
+   value: setting.current
+   onMoved: root.set(setting.key, value)
+  }
+  Text { text: (setting.current > 0 ? "+" : "") + setting.current; color: setting.current !== 0 ? root.green : root.sub; font.pixelSize: 12; horizontalAlignment: Text.AlignRight; Layout.preferredWidth: 34 }
+  Button {
+   objectName: "pictureReset_" + setting.key
+   enabled: setting.current !== 0
+   flat: true; implicitWidth: 26; implicitHeight: 26; padding: 0
+   text: "↺"
+   contentItem: Text { text: parent.text; color: parent.enabled ? root.fg : theme.line; font.pixelSize: 15; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+   onClicked: root.set(setting.key, 0)
+   HoverHint { text: "Як знімає камера." }
+  }
  }
 
  ColumnLayout {
   id: column
   anchors.fill: parent
   anchors.margins: 12
-  spacing: 8
+  spacing: 6
   Text { text: stream.name || "Потік"; color: root.fg; font.pixelSize: 16; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
+  Text { text: "Картинка"; color: root.sub; font.pixelSize: 12 }
 
-  Text { text: "Якість"; color: root.sub; font.pixelSize: 12 }
-  Choice {
-   objectName: "streamPresets"
-   visible: stream.channel === 0 || stream.channel === 1
-   Layout.fillWidth: true
-   text: "▤  Пресети відео цього потоку"
-   onClicked: root.openPresets(stream.channel, stream.name || "")
+  Setting { key: "brightness"; label: "Яскравість" }
+  Setting { key: "contrast"; label: "Контраст" }
+  Setting { key: "saturation"; label: "Насиченість" }
+  Setting { key: "gamma"; label: "Тіні" }
+  Setting { key: "sharpness"; label: "Різкість"; from: 0 }
+  CheckBox {
+   objectName: "pictureAntifog"
+   text: "Антитуман"
+   checked: root.value("antifog") === true
+   onToggled: root.set("antifog", checked)
+   contentItem: Text { leftPadding: parent.indicator.width + parent.spacing; text: parent.text; color: root.fg; font.pixelSize: 13; verticalAlignment: Text.AlignVCenter; wrapMode: Text.Wrap }
   }
   Text {
-   visible: stream.channel !== 0 && stream.channel !== 1
-   text: "Цей потік камера не кодує сама (наприклад, тепловізор через USB): його якість задається на самому пристрої."
-   color: root.sub; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true
-  }
-
-  Text { visible: stream.kind !== "main"; text: "Показ у вікні"; color: root.sub; font.pixelSize: 12 }
-  RowLayout {
-   visible: stream.kind !== "main"
-   Layout.fillWidth: true
-   spacing: 6
-   Choice { objectName: "streamFit"; Layout.fillWidth: true; text: "▭ Вписати"; on: !root.value("fill"); onClicked: root.set("fill", false) }
-   Choice { objectName: "streamFill"; Layout.fillWidth: true; text: "▣ Заповнити"; on: root.value("fill") === true; onClicked: root.set("fill", true) }
-  }
-  RowLayout {
-   visible: stream.kind !== "main"
-   Layout.fillWidth: true
-   spacing: 6
-   Choice { objectName: "streamRotate"; Layout.fillWidth: true; text: "↻ 180°"; on: root.value("rotate") === 180; onClicked: root.set("rotate", root.value("rotate") === 180 ? 0 : 180) }
-   Choice { objectName: "streamMirror"; Layout.fillWidth: true; text: "⇋ Дзеркально"; on: root.value("mirror") === true; onClicked: root.set("mirror", !root.value("mirror")) }
-  }
-  Text {
-   visible: stream.kind !== "main"
-   text: "«Вписати» показує весь кадр, «Заповнити» — без чорних смуг. Поворот і дзеркало — для камери, встановленої догори дриґом або через дзеркало."
+   text: "Лише для цього потоку на цьому ПК."
    color: root.sub; font.pixelSize: 11; wrapMode: Text.Wrap; Layout.fillWidth: true
   }
-  RowLayout { Item { Layout.fillWidth: true } Button { text: "Закрити"; flat: true; onClicked: root.closeRequested() } }
+  RowLayout {
+   Button {
+    objectName: "pictureResetAll"
+    text: "↺ Скинути все"
+    enabled: root.value("adjusted") === true
+    implicitHeight: 32
+    background: Rectangle { radius: 7; color: parent.hovered ? theme.hover : theme.surface2; border.color: theme.line; opacity: parent.enabled ? 1 : 0.5 }
+    contentItem: Text { text: parent.text; color: parent.enabled ? root.fg : root.sub; font.pixelSize: 13; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; leftPadding: 10; rightPadding: 10 }
+    onClicked: { extraWindows.resetPicture(stream.id || ""); root.revision++ }
+   }
+   Item { Layout.fillWidth: true }
+   Button {
+    text: "Закрити"; flat: true; onClicked: root.closeRequested()
+    contentItem: Text { text: parent.text; color: root.fg; font.pixelSize: 14; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+   }
+  }
  }
 }

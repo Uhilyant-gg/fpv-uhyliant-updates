@@ -210,19 +210,30 @@ def test_the_map_is_a_window_that_spends_no_bitrate(tmp_path):
 
 
 def test_each_stream_has_its_own_way_of_showing(tmp_path):
+    from extra_windows import DISPLAY_DEFAULT
+
     rt, _ = make(tmp_path)
-    assert rt.display("thermal") == {"fill": False, "rotate": 0, "mirror": False, "osd": False}
-    rt.setDisplay("thermal", "rotate", 180)
-    rt.setDisplay("thermal", "mirror", True)
-    rt.setDisplay("thermal", "rotate", 33)
+    assert rt.display("thermal") == dict(DISPLAY_DEFAULT, adjusted=False)
+    assert "rotate" not in DISPLAY_DEFAULT and "mirror" not in DISPLAY_DEFAULT, "owner: not needed"
+    rt.setDisplay("thermal", "fill", True)
     rt.setDisplay("thermal", "unknown", 1)
-    assert rt.display("thermal") == {"fill": False, "rotate": 0, "mirror": True, "osd": False}
     rt.setDisplay("thermal", "osd", True)
-    assert rt.display("thermal")["osd"] is True, "each window has its own OSD on/off"
-    rt.setDisplay("thermal", "rotate", 180)
+    assert rt.display("thermal")["osd"] is True and rt.display("thermal")["fill"] is True
+    assert rt.display("thermal")["adjusted"] is False, "fit/fill and the OSD do not change the picture"
+    rt.setDisplay("thermal", "brightness", 250)
+    rt.setDisplay("thermal", "contrast", -30.4)
+    rt.setDisplay("thermal", "sharpness", -20)
+    rt.setDisplay("thermal", "gamma", "nonsense")
+    rt.setDisplay("thermal", "antifog", True)
+    d = rt.display("thermal")
+    assert (d["brightness"], d["contrast"], d["sharpness"], d["gamma"]) == (100, -30, 0, 0)
+    assert d["antifog"] is True and d["adjusted"] is True
     rt.open("thermal")
-    assert rt.windows[0]["display"]["rotate"] == 180
-    assert rt.display("sub")["rotate"] == 0, "other streams are untouched"
+    assert rt.windows[0]["display"]["brightness"] == 100
+    assert rt.display("sub")["brightness"] == 0, "other streams are untouched"
+    rt.resetPicture("thermal")
+    d = rt.display("thermal")
+    assert d["adjusted"] is False and d["fill"] is True and d["osd"] is True, "reset: only the picture"
 
 
 def test_which_camera_encoder_sends_a_stream():

@@ -13,6 +13,7 @@ from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
 from controller_mapping import MappingWizard
 from controller_onboarding import ControllerOnboarding
+from simulation import NOT_SIMULATED, Simulated
 
 POLL_INTERVAL_MS = 50
 IDLE_OBSERVE_INTERVAL_MS = 5000
@@ -55,7 +56,7 @@ def human_step_error(reason_code: str) -> str:
     return _STEP_ERRORS.get(reason_code, "Крок не вдався. Спробуйте ще раз.")
 
 
-class ControllerRuntime(QObject):
+class ControllerRuntime(Simulated, QObject):
     changed = Signal()
 
     def __init__(self, onboarding: ControllerOnboarding, interval_ms: int = POLL_INTERVAL_MS):
@@ -187,16 +188,22 @@ class ControllerRuntime(QObject):
     # -- properties -------------------------------------------------------------
     @Property(str, notify=changed)
     def health(self):
+        if (v := self.simulated('health')) is not NOT_SIMULATED:
+            return v
         return "attention" if self._wizard is not None else self._state.get("health", "unknown")
 
     @Property(str, notify=changed)
     def summary(self):
+        if (v := self.simulated('summary')) is not NOT_SIMULATED:
+            return v
         if self._wizard is not None:
             return human_summary("controller-calibration-in-progress")
         return human_summary(self._state.get("reasonCode", ""))
 
     @Property(str, notify=changed)
     def controllerName(self):
+        if (v := self.simulated('controllerName')) is not NOT_SIMULATED:
+            return v
         controller = self._state.get("controller") or {}
         return controller.get("name") or ""
 
