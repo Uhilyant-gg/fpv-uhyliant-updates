@@ -36,6 +36,8 @@
   hardware. Keys 1…0 act on the stream on the big screen (Main.keysChannel; its row on the top bar is marked).
   Simulation: presets only look real per stream (VideoPresetsRuntime.sim_choice; «Авто» follows the scenario),
   bitrate/fps follow them, a weak preset softens the picture; demo-night removed (two teaching streams).
+  Map window: its buttons, strip, corner and the map's own buttons show only under the mouse; the drone's
+  coordinates sit clear of the resize corner; the imagery credit moves above them in a narrow window.
   2.0.33: «Симуляція польотних показників» (was «Налаштування польотного екрану»): teaching video = real FPV
   flight (Idaho, Chauncy Earl, CC BY 3.0) as a seamless loop, data read from the picture
   (tools/build_demo_video.py → demo/demo-track.json, demo_track.py; each lap = a side of an octagon round

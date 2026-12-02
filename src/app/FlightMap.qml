@@ -50,6 +50,8 @@ Item {
  property bool follow: true
  readonly property bool marksAvailable: typeof mapMarks !== "undefined" && mapMarks !== null
  property bool marksOpen: false
+ // The buttons on the left show only under the mouse (set by the window; the points panel keeps them).
+ property bool controlsShown: true
  // For checks: where the map looks and how it is turned.
  readonly property real centerLatitude: view.map.center.latitude
  readonly property real centerLongitude: view.map.center.longitude
@@ -312,6 +314,7 @@ Item {
 
  Column {
   z: 2
+  visible: root.controlsShown || root.marksOpen
   anchors.left: parent.left; anchors.top: parent.top; anchors.margins: 6
   anchors.topMargin: 28  // below the window's own handle strip
   spacing: 4
@@ -473,9 +476,11 @@ Item {
  }
 
  Rectangle {
+  id: droneMgrsBox
   objectName: "flightMapDroneMgrs"
   visible: root.hasDrone && root.marksAvailable
-  anchors.left: parent.left; anchors.bottom: parent.bottom
+  // Clear of the window's resize corner.
+  anchors.left: parent.left; anchors.bottom: parent.bottom; anchors.leftMargin: 24
   width: droneMgrs.implicitWidth + 10; height: droneMgrs.implicitHeight + 4
   color: "#99000000"
   readonly property string mgrs: root.marksAvailable && root.hasDrone ? mapMarks.mgrsOf(root.drone.latitude, root.drone.longitude) : ""
@@ -498,8 +503,11 @@ Item {
   Text { id: copiedLabel; anchors.centerIn: parent; text: "Скопійовано ✓  " + root.copiedText; color: "#f4f7fb"; font.pixelSize: 11 }
  }
 
- Rectangle {
+ Rectangle { // the imagery's credit; in a narrow window it sits above the drone's coordinates
+  objectName: "flightMapCredit"
+  readonly property bool crowded: droneMgrsBox.visible && droneMgrsBox.x + droneMgrsBox.width + width + 6 > root.width
   anchors.right: parent.right; anchors.bottom: parent.bottom
+  anchors.bottomMargin: crowded ? droneMgrsBox.height + 2 : 0
   width: credit.implicitWidth + 8; height: credit.implicitHeight + 2
   color: "#99000000"
   Text { id: credit; anchors.centerIn: parent; text: "© Esri, Maxar, Earthstar Geographics"; color: "#dddddd"; font.pixelSize: 9 }
