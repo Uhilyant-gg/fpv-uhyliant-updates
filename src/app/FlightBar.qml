@@ -296,6 +296,22 @@ Rectangle {
    PingGraph { objectName: "flightBarPingGraph"; width: root.compact ? 60 : 96; height: 18; values: root.history.drone || [] }
    HoverHint { text: "Тип зв’язку, пінг до дрона і до сервера групи. Графік — пінг за останню хвилину: зелений до 100 мс, жовтий до 200 мс, червоний — більше або немає відповіді. Натисніть — графіки зв’язку." }
   }
+  // «Обладнання» between «Зв’язок» and Starlink (owner, 2026-12-02): a diagnostic panel; the dot says at a glance if anything does not work.
+  BarButton {
+   objectName: "flightBarHardware"
+   readonly property string level: root.hardwareLevel()
+   // A word instead of the wrench (owner, 2026-12-02); the dot before it says the state.
+   text: "Обладнання"
+   leftPadding: 24; rightPadding: 10
+   onClicked: root.openHardware()
+   Rectangle {
+    objectName: "flightBarHardwareDot"
+    width: 9; height: 9; radius: 4.5
+    anchors.left: parent.left; anchors.leftMargin: 9; anchors.verticalCenter: parent.verticalCenter
+    color: parent.level === "problem" ? theme.bad : (parent.level === "attention" ? theme.warn : theme.ok)
+   }
+   HoverHint { text: parent.level === "problem" ? "Обладнання: щось не працює. Натисніть, щоб побачити що." : (parent.level === "attention" ? "Обладнання: щось потребує уваги." : "Обладнання: усе працює.") }
+  }
   Info {
    objectName: "flightBarStarlinkStatus"
    readonly property bool known: typeof starlinkDish !== "undefined" && starlinkDish !== null
@@ -364,22 +380,6 @@ Rectangle {
    font.pixelSize: 12
    elide: Text.ElideRight
    Layout.maximumWidth: root.compact ? 150 : 240
-  }
-  // «Обладнання»: a diagnostic panel; the dot says at a glance if anything does not work.
-  BarButton {
-   objectName: "flightBarHardware"
-   readonly property string level: root.hardwareLevel()
-   // A word instead of the wrench (owner, 2026-12-02); the dot before it says the state.
-   text: "Обладнання"
-   leftPadding: 24; rightPadding: 10
-   onClicked: root.openHardware()
-   Rectangle {
-    objectName: "flightBarHardwareDot"
-    width: 9; height: 9; radius: 4.5
-    anchors.left: parent.left; anchors.leftMargin: 9; anchors.verticalCenter: parent.verticalCenter
-    color: parent.level === "problem" ? theme.bad : (parent.level === "attention" ? theme.warn : theme.ok)
-   }
-   HoverHint { text: parent.level === "problem" ? "Обладнання: щось не працює. Натисніть, щоб побачити що." : (parent.level === "attention" ? "Обладнання: щось потребує уваги." : "Обладнання: усе працює.") }
   }
   BarButton { objectName: "flightMenuToggle"; text: "☰"; onClicked: root.openMenu(); HoverHint { text: "Меню" } }
   BarButton {
