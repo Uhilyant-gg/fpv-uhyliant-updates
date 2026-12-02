@@ -45,7 +45,7 @@ class StarlinkRuntime(Simulated, QObject):
         super().__init__()
         self._telemetry = telemetry  # the telemetry router: the drone's heading for the mount angle
         self._mount_store = sm.MountStore(mount_path)
-        self._estimator = sm.MountEstimator()
+        self._estimators = {source: sm.MountEstimator() for source in sm.SOURCES}
         self._estimating_for = ""
         self._devices = devices
         self._connections = connections
@@ -116,20 +116,33 @@ class StarlinkRuntime(Simulated, QObject):
             'angle': -1 if angle is None else angle,
             'source': source if angle is not None else '',
             'autoAngle': -1 if saved['auto'] is None else saved['auto'],
-            'samples': self._estimator.samples,
+            'samples': max(e.samples for e in self._estimators.values()),
             'needed': sm.MIN_SAMPLES,
         }
 
     @Property(float, notify=changed)
     def droneHeading(self):
-        """The drone's heading from the dish (its azimuth less the mount angle); -1 when not known."""
+        """The drone's heading from the dish (its heading less the mount angle); -1 when not known."""
         if (v := self.simulated('droneHeading')) is not NOT_SIMULATED:
             return v
-        azimuth = self._data.get('azimuthDeg') if self._available else None
         angle = self.mount['angle']
-        if azimuth is None or angle < 0:
+        if not self._available or angle < 0:
             return -1.0
-        return float((azimuth - angle) % 360)
+        saved = self._mount_store.get(self._device_id())
+        source = sm.preferred_source(self._data, saved['autoSource'])
+        if source is None:
+            return -1.0
+        return float((sm.dish_headings(self._data)[source] - angle) % 360)
+
+    @Property(float, notify=changed)
+    def dishHeading(self):
+        """The dish's own heading (the reading the station trusts), degrees; -1 when not known."""
+        if (v := self.simulated('dishHeading')) is not NOT_SIMULATED:
+            return v
+        if not self._available:
+            return -1.0
+        source = sm.preferred_source(self._data, self._mount_store.get(self._device_id())['autoSource'])
+        return -1.0 if source is None else float(sm.dish_headings(self._data)[source])
 
     @Slot(int)
     def setMountAngle(self, angle):
@@ -190,20 +203,29 @@ class StarlinkRuntime(Simulated, QObject):
         return getattr(self._devices, "activeId", "") or ""
 
     def _learn_mount(self):
-        """While the drone flies level, compare the dish's azimuth with its heading (see starlink_mount)."""
+        """While the drone flies level, compare the dish's heading with the drone's (see starlink_mount).
+
+        Each way of reading the dish's heading is learned separately; the first that agrees with the
+        flight is kept with its angle (a wrong reading never agrees: its difference turns with the drone).
+        """
         device_id = self._device_id()
         if device_id != self._estimating_for:
-            self._estimator.reset()
+            for estimator in self._estimators.values():
+                estimator.reset()
             self._estimating_for = device_id
-        azimuth = self._data.get('azimuthDeg')
         tel = (getattr(self._telemetry, 'telemetry', None) or {}) if self._telemetry is not None else {}
         heading = sm.drone_heading(tel)
-        if not device_id or azimuth is None or heading is None or not sm.level_and_fast(tel):
+        dish_tilt = (self._data.get('dishPitchDeg'), self._data.get('dishRollDeg'))
+        if not device_id or heading is None or not sm.level_and_fast(tel, dish_tilt):
             return
-        self._estimator.add(float(azimuth), heading)
-        angle = self._estimator.angle()
-        if angle is not None and angle != self._mount_store.get(device_id)['auto']:
-            self._mount_store.set(device_id, 'auto', angle)
+        for source, value in sm.dish_headings(self._data).items():
+            estimator = self._estimators[source]
+            estimator.add(value, heading)
+            angle = estimator.angle()
+            saved = self._mount_store.get(device_id)
+            if angle is not None and (angle, source) != (saved['auto'], saved['autoSource']):
+                self._mount_store.set(device_id, 'auto', angle, source)
+                break
 
     def _host(self):
         device_id = getattr(self._devices, "activeId", "") or ""

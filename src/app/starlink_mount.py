@@ -52,7 +52,9 @@ def drone_heading(tel: dict) -> float | None:
     return None
 
 
-def level_and_fast(tel: dict) -> bool:
+def level_and_fast(tel: dict, dish_tilt: tuple | None = None) -> bool:
+    """Fast enough and not leaning much: the flight controller's roll and pitch, else the dish's own
+    (``dish_tilt`` = (pitch, roll), for a drone whose flight controller gives no attitude)."""
     try:
         speed = float(tel.get('groundSpeed'))
     except (TypeError, ValueError):
@@ -62,8 +64,10 @@ def level_and_fast(tel: dict) -> bool:
             return False
     if not math.isfinite(speed) or speed < MIN_SPEED_MPS:
         return False
-    for key in ('roll', 'pitch'):
-        value = tel.get(key)
+    values = [tel.get('roll'), tel.get('pitch')]
+    if all(v is None for v in values) and dish_tilt:
+        values = list(dish_tilt)
+    for value in values:
         if value is None:
             continue  # no attitude: speed alone
         try:
@@ -72,6 +76,36 @@ def level_and_fast(tel: dict) -> bool:
         except (TypeError, ValueError):
             return False
     return True
+
+
+# Where the dish's heading comes from: its attitude read one way or the other, or (older firmware) the
+# azimuth it points at. The station learns the angle for each and keeps the first that agrees in flight.
+SOURCES = ('yaw', 'yawAlt', 'boresight')
+SOURCE_FIELDS = {'yaw': 'dishYawDeg', 'yawAlt': 'dishYawAltDeg', 'boresight': 'azimuthDeg'}
+
+
+def dish_headings(status: dict) -> dict:
+    """{source: degrees} the dish gives now (its attitude only while it is sure of it)."""
+    out = {}
+    for source in SOURCES:
+        value = status.get(SOURCE_FIELDS[source])
+        if value is None:
+            continue
+        if source != 'boresight' and status.get('attitudeConverged') is False:
+            continue
+        out[source] = float(value)
+    return out
+
+
+def preferred_source(status: dict, learned: str | None) -> str | None:
+    """The learned source when the dish gives it; else its attitude, else the azimuth it points at."""
+    now = dish_headings(status)
+    if learned in now:
+        return learned
+    for source in SOURCES:
+        if source in now and source != 'yawAlt':
+            return source
+    return None
 
 
 def gps_course(tel: dict) -> float | None:
@@ -154,7 +188,7 @@ class MountEstimator:
 
 
 class MountStore:
-    """Per camera: {"manual": angle or None, "auto": angle or None}, in a small JSON file."""
+    """Per camera: {"manual": angle or None, "auto": angle or None, "autoSource": a SOURCES item or None}."""
 
     def __init__(self, path: Path | None):
         self._path = Path(path) if path else None
@@ -169,11 +203,18 @@ class MountStore:
 
     def get(self, device_id: str) -> dict:
         entry = self._data.get(device_id) or {}
-        return {'manual': _angle_or_none(entry.get('manual')), 'auto': _angle_or_none(entry.get('auto'))}
+        source = entry.get('autoSource')
+        return {
+            'manual': _angle_or_none(entry.get('manual')),
+            'auto': _angle_or_none(entry.get('auto')),
+            'autoSource': source if source in SOURCES else None,
+        }
 
-    def set(self, device_id: str, key: str, angle):
+    def set(self, device_id: str, key: str, angle, source=None):
         entry = self.get(device_id)
         entry[key] = _angle_or_none(angle)
+        if key == 'auto':
+            entry['autoSource'] = source if source in SOURCES else None
         self._data[device_id] = entry
         if self._path:
             try:

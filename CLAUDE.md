@@ -31,7 +31,8 @@
   (obstruction map, 2008) + OSD tile «Starlink: сигнал»; the dish's angle to the nose (starlink_mount.py:
   learned in level flight, typed one wins) turns the sky map (drone silhouette) and gives the map arrow a
   heading from the dish; the FC heading is used for the arrow only once it matches the GPS direction of
-  travel (HeadingCheck, flightTrack.fcHeadingTrusted) — NOT verified on the real dish.
+  travel (HeadingCheck, flightTrack.fcHeadingTrusted); the dish's attitude (quaternion 1049, both readings
+  learned, alignment 1027) gives azimuth/pitch/roll and the heading — NOT verified on the real dish.
 - 2.0.34 (2026-12-02): RELEASED to the test channel (PR #245, run 46866640450 green; public manifest = 2.0.34).
   Next session: the owner tests 2.0.34 (thermal presets and «Обладнання» → USB line
   on the real SSC30KQ are the first things to verify). 2.0.33 was released (PR #244, run 46812690248).

@@ -77,6 +77,13 @@ This records decisions agreed with the product owner, so later work builds on th
   It turns the sky map so the nose is up (drone silhouette, «ніс/хвіст/ліво/право») and gives the map
   arrow a heading from the dish when the flight controller gives none. Assumes the sky map is in the
   dish's own frame and the dish's azimuth turns with the drone — to verify on the owner's dish.
+- The dish's own attitude (owner, 2026-12-02; newer firmware: ned2dish_quaternion 1049, alignment_stats
+  1027): azimuth, pitch, roll, tilt and how sure the dish is, in the panel. The heading for the map
+  arrow comes from it (only while the dish is sure), else from the older boresight azimuth. The protos do
+  not say which way the quaternion turns: both readings are learned in flight and the one that follows
+  the drone is kept with the angle. Without the flight controller's roll/pitch, «level flight» uses the
+  dish's. The sky map turns by the drone's heading when the dish says it is north-up (frame 1), else by
+  the mount angle.
 - Not taken over from other Starlink programs: switching the dish's GPS and sending MAVLink out (owner's choice).
 - Field numbers follow the public SpaceX.API.Device protos; not yet verified on the owner's dish.
 

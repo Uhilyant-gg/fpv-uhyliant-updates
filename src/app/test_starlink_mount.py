@@ -43,13 +43,26 @@ def test_scattered_samples_give_no_angle():
 def test_store_keeps_manual_and_auto_per_camera(tmp_path):
     path = tmp_path / 'mount.json'
     store = sm.MountStore(path)
-    store.set('c1', 'auto', 35)
+    store.set('c1', 'auto', 35, 'yaw')
     store.set('c1', 'manual', -90)
     again = sm.MountStore(path)
-    assert again.get('c1') == {'manual': 270, 'auto': 35}
-    assert again.get('c2') == {'manual': None, 'auto': None}
+    assert again.get('c1') == {'manual': 270, 'auto': 35, 'autoSource': 'yaw'}
+    assert again.get('c2') == {'manual': None, 'auto': None, 'autoSource': None}
     (tmp_path / 'bad.json').write_text('not json')
-    assert sm.MountStore(tmp_path / 'bad.json').get('c1') == {'manual': None, 'auto': None}
+    assert sm.MountStore(tmp_path / 'bad.json').get('c1') == {'manual': None, 'auto': None, 'autoSource': None}
+
+
+def test_the_dish_heading_comes_from_its_attitude_while_it_is_sure():
+    status = {'dishYawDeg': 10.0, 'dishYawAltDeg': 350.0, 'azimuthDeg': 120.0, 'attitudeConverged': True}
+    assert sm.dish_headings(status) == {'yaw': 10.0, 'yawAlt': 350.0, 'boresight': 120.0}
+    assert sm.preferred_source(status, None) == 'yaw'
+    assert sm.preferred_source(status, 'yawAlt') == 'yawAlt', 'the reading that followed the flight'
+    unsure = dict(status, attitudeConverged=False)
+    assert sm.dish_headings(unsure) == {'boresight': 120.0}
+    assert sm.preferred_source(unsure, 'yaw') == 'boresight'
+    assert sm.preferred_source({}, None) is None
+    assert sm.level_and_fast({'groundSpeed': 8}, dish_tilt=(5, 3))
+    assert not sm.level_and_fast({'groundSpeed': 8}, dish_tilt=(40, 3)), 'no FC attitude: the dish says it leans'
 
 
 def test_flight_controller_heading_is_trusted_only_when_it_matches_the_gps_direction():

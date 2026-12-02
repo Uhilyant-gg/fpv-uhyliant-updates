@@ -41,8 +41,12 @@ Item {
    ["Координати", pos.lat === undefined ? "—" : Number(pos.lat).toFixed(5) + ", " + Number(pos.lon).toFixed(5)],
    ["Точність", pos.sigmaM === undefined ? "—" : "±" + num(pos.sigmaM) + " м"],
    ["Висота", pos.alt === undefined || pos.alt === null ? "—" : num(pos.alt) + " м"]]},
-  {group: "Куди дивиться антена", items: [
-   ["Азимут", st.azimuthDeg === undefined || st.azimuthDeg === null ? "—" : num(st.azimuthDeg) + "°"],
+  {group: "Положення антени", items: [
+   ["Азимут", starlinkDish.dishHeading === undefined || starlinkDish.dishHeading < 0 ? "—" : num(starlinkDish.dishHeading) + "°"],
+   ["Нахил", st.tiltDeg === undefined || st.tiltDeg === null ? "—" : num(st.tiltDeg) + "°"],
+   ["Pitch", st.dishPitchDeg === undefined || st.dishPitchDeg === null ? "—" : num(st.dishPitchDeg, 1) + "°"],
+   ["Roll", st.dishRollDeg === undefined || st.dishRollDeg === null ? "—" : num(st.dishRollDeg, 1) + "°"],
+   ["Впевненість", !st.attitudeText ? "—" : st.attitudeText + (st.attitudeUncertaintyDeg === undefined || st.attitudeUncertaintyDeg === null ? "" : " ±" + num(st.attitudeUncertaintyDeg, 1) + "°")],
    ["Кут над горизонтом", st.elevationDeg === undefined || st.elevationDeg === null ? "—" : num(st.elevationDeg) + "°"]]},
   {group: "Оновлення", items: [
    ["Стан", st.softwareUpdateText || "—"],
@@ -228,7 +232,11 @@ Item {
      onSkyChanged: requestPaint()
      // The dish's map is turned by the mount angle, so the drone's nose is up and its sides are
      // where the drone silhouette shows them (owner, 2026-12-02).
-     property int angle: (starlinkDish.mount || {}).angle === undefined ? -1 : starlinkDish.mount.angle
+     // In the dish's own frame (or not said) the map turns by the mount angle; with north up (newer
+     // firmware says so) it turns by the drone's heading. -1: not known, the map stays as the dish gives it.
+     readonly property int mountAngle: (starlinkDish.mount || {}).angle === undefined ? -1 : starlinkDish.mount.angle
+     readonly property real droneHeading: starlinkDish.droneHeading === undefined ? -1 : starlinkDish.droneHeading
+     property int angle: (sky.frame === 1) ? (droneHeading >= 0 ? Math.round(droneHeading) : -1) : mountAngle
      onAngleChanged: requestPaint()
      onPaint: {
       var ctx = getContext("2d")

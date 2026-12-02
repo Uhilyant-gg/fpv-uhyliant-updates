@@ -151,7 +151,7 @@ def test_sky_map_is_asked_now_and_then_and_kept_when_the_dish_is_busy():
     rt.poll()
     assert rt.skyMap == {}, "asked again only after 30 s"
     rt.refreshSkyMap()  # the Starlink panel opened
-    assert rt.skyMap == {"rows": 2, "cols": 2, "snr": [1.0, 0.2, -1.0, 0.9]}
+    assert rt.skyMap == {"rows": 2, "cols": 2, "snr": [1.0, 0.2, -1.0, 0.9], "frame": 0}
     Shell.fail = True
     rt.refreshSkyMap()
     assert rt.skyMap["rows"] == 2, "a failed read keeps the last map"
@@ -188,3 +188,25 @@ def test_mount_angle_is_learned_in_level_flight_and_a_typed_one_wins(tmp_path):
     assert rt.mount['angle'] == 345 and rt.mount['source'] == 'manual'
     rt.clearMountAngle()
     assert rt.mount['angle'] == 40 and rt.mount['source'] == 'auto'
+
+
+def test_the_reading_of_the_dish_attitude_that_follows_the_flight_is_kept(tmp_path):
+    import math
+
+    import starlink_mount as sm
+
+    rt = make()
+    router = Router()
+    rt._telemetry = router
+    rt._mount_store = sm.MountStore(tmp_path / 'mount.json')
+    for i in range(sm.MIN_SAMPLES):
+        heading = (i * 29) % 360
+        # The dish turned 30° from the nose, its quaternion the other way round from the first reading.
+        half = math.radians(-((heading + 30) % 360)) / 2
+        quaternion = msg(1049, f32(1, math.cos(half)) + f32(4, math.sin(half)))
+        Shell.answers[sd.GET_STATUS] = msg(sd.DISH_GET_STATUS, status_message() + quaternion + msg(1027, vint(6, 2)))
+        router.telemetry = {'connected': True, 'heading': heading, 'groundSpeed': 12.0}
+        rt.poll()
+    saved = rt._mount_store.get('c1')
+    assert saved['auto'] == 30 and saved['autoSource'] == 'yawAlt'
+    assert abs(rt.droneHeading - ((i * 29) % 360)) < 0.5, "the drone's heading from the dish"

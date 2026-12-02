@@ -73,7 +73,7 @@ def _sim_sky_map(obstructed, size=61):
                 cells.append(0.05)
             else:
                 cells.append(round(0.85 + 0.15 * math.cos(angle / 17), 2))
-    return {'rows': size, 'cols': size, 'snr': cells}
+    return {'rows': size, 'cols': size, 'snr': cells, 'frame': 2}
 
 
 class SetupSimRuntime(QObject):
@@ -400,6 +400,14 @@ class SetupSimRuntime(QObject):
             'gpsSats': 14,
             'azimuthDeg': 181.4,
             'elevationDeg': 64.0,
+            'tiltDeg': 3.2,
+            'dishYawDeg': 181.4,
+            'dishYawAltDeg': 178.6,
+            'dishPitchDeg': -2.1,
+            'dishRollDeg': 1.4,
+            'attitudeConverged': True,
+            'attitudeText': 'впевнена',
+            'attitudeUncertaintyDeg': 1.2,
             'ethSpeedMbps': 100,
         }
         safety = {
@@ -421,6 +429,7 @@ class SetupSimRuntime(QObject):
             'skyMap': _sim_sky_map(obstructed),
             'mount': {'angle': 35, 'source': 'auto', 'autoAngle': 35, 'samples': 40, 'needed': 40},
             'droneHeading': -1.0,  # the teaching flight has the flight controller's heading
+            'dishHeading': 181.4,
         }
 
     def _compute(self):
