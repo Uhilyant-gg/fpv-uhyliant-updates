@@ -14,6 +14,7 @@ import time
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
 import starlink_dish as sd
+import starlink_mount as sm
 from starlink_safety import StarlinkUpdateGate
 from simulation import NOT_SIMULATED, Simulated
 
@@ -30,8 +31,22 @@ class StarlinkRuntime(Simulated, QObject):
     _located = Signal(object)
     _sky = Signal(object)
 
-    def __init__(self, devices, connections, shell_for, run_async=True, poll_ms=POLL_MS, clock=time.monotonic):
+    def __init__(
+        self,
+        devices,
+        connections,
+        shell_for,
+        run_async=True,
+        poll_ms=POLL_MS,
+        clock=time.monotonic,
+        telemetry=None,
+        mount_path=None,
+    ):
         super().__init__()
+        self._telemetry = telemetry  # the telemetry router: the drone's heading for the mount angle
+        self._mount_store = sm.MountStore(mount_path)
+        self._estimator = sm.MountEstimator()
+        self._estimating_for = ""
         self._devices = devices
         self._connections = connections
         self._shell_for = shell_for  # host -> CameraShell (context manager with open_tcp)
@@ -90,6 +105,49 @@ class StarlinkRuntime(Simulated, QObject):
         return dict(self._position)
 
     @Property("QVariantMap", notify=changed)
+    def mount(self):
+        """How the dish is turned to the drone's nose: {angle (-1 unknown), source manual|auto|"", autoAngle,
+        samples, needed}."""
+        if (v := self.simulated('mount')) is not NOT_SIMULATED:
+            return v
+        saved = self._mount_store.get(self._device_id())
+        angle, source = (saved['manual'], 'manual') if saved['manual'] is not None else (saved['auto'], 'auto')
+        return {
+            'angle': -1 if angle is None else angle,
+            'source': source if angle is not None else '',
+            'autoAngle': -1 if saved['auto'] is None else saved['auto'],
+            'samples': self._estimator.samples,
+            'needed': sm.MIN_SAMPLES,
+        }
+
+    @Property(float, notify=changed)
+    def droneHeading(self):
+        """The drone's heading from the dish (its azimuth less the mount angle); -1 when not known."""
+        if (v := self.simulated('droneHeading')) is not NOT_SIMULATED:
+            return v
+        azimuth = self._data.get('azimuthDeg') if self._available else None
+        angle = self.mount['angle']
+        if azimuth is None or angle < 0:
+            return -1.0
+        return float((azimuth - angle) % 360)
+
+    @Slot(int)
+    def setMountAngle(self, angle):
+        """The pilot typed the angle: it wins over the one found in flight."""
+        device_id = self._device_id()
+        if device_id:
+            self._mount_store.set(device_id, 'manual', int(angle) % 360)
+            self.changed.emit()
+
+    @Slot()
+    def clearMountAngle(self):
+        """Back to the angle the station finds by itself."""
+        device_id = self._device_id()
+        if device_id:
+            self._mount_store.set(device_id, 'manual', None)
+            self.changed.emit()
+
+    @Property("QVariantMap", notify=changed)
     def skyMap(self):
         """The dish's sky map: {rows, cols, snr: [-1 not seen yet | 0…1 how clear]}; empty until it sends one."""
         if (v := self.simulated('skyMap')) is not NOT_SIMULATED:
@@ -127,6 +185,25 @@ class StarlinkRuntime(Simulated, QObject):
         else:
             self._timer.stop()
             self._close()
+
+    def _device_id(self):
+        return getattr(self._devices, "activeId", "") or ""
+
+    def _learn_mount(self):
+        """While the drone flies level, compare the dish's azimuth with its heading (see starlink_mount)."""
+        device_id = self._device_id()
+        if device_id != self._estimating_for:
+            self._estimator.reset()
+            self._estimating_for = device_id
+        azimuth = self._data.get('azimuthDeg')
+        tel = (getattr(self._telemetry, 'telemetry', None) or {}) if self._telemetry is not None else {}
+        heading = sm.drone_heading(tel)
+        if not device_id or azimuth is None or heading is None or not sm.level_and_fast(tel):
+            return
+        self._estimator.add(float(azimuth), heading)
+        angle = self._estimator.angle()
+        if angle is not None and angle != self._mount_store.get(device_id)['auto']:
+            self._mount_store.set(device_id, 'auto', angle)
 
     def _host(self):
         device_id = getattr(self._devices, "activeId", "") or ""
@@ -244,6 +321,7 @@ class StarlinkRuntime(Simulated, QObject):
             self._available, self._reason = False, result["error"]
         else:
             self._available, self._reason, self._data = True, "", result
+            self._learn_mount()
             host = self._host()
             if host:
                 self._ask_location(host)

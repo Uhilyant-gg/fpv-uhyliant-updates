@@ -419,6 +419,8 @@ class SetupSimRuntime(QObject):
             'safety': safety,
             'lastOutageCause': 'перешкода в небі (дерева, будівлі, корпус дрона)' if obstructed else '',
             'skyMap': _sim_sky_map(obstructed),
+            'mount': {'angle': 35, 'source': 'auto', 'autoAngle': 35, 'samples': 40, 'needed': 40},
+            'droneHeading': -1.0,  # the teaching flight has the flight controller's heading
         }
 
     def _compute(self):

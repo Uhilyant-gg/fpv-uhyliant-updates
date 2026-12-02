@@ -68,6 +68,12 @@ This records decisions agreed with the product owner, so later work builds on th
   version). OSD tile «Starlink: сигнал і GPS антени» (off by default).
 - The sky map from the dish (dish_get_obstruction_map, asked every 30 s and when the panel opens):
   centre = straight up, circle edge = horizon; blue clear, yellow weaker, red blocked, empty not seen yet.
+- The dish's angle to the drone's nose (owner, 2026-12-02): found by the station in level flight (≥ 5 m/s,
+  roll/pitch ≤ 10°) from the dish's azimuth against the GPS direction of travel (the flight controller's
+  heading only without GPS speed: the drone may have no compass, which is the main reason for this angle), ~40 agreeing readings; kept per camera; a typed angle wins until «Визначати автоматично».
+  It turns the sky map so the nose is up (drone silhouette, «ніс/хвіст/ліво/право») and gives the map
+  arrow a heading from the dish when the flight controller gives none. Assumes the sky map is in the
+  dish's own frame and the dish's azimuth turns with the drone — to verify on the owner's dish.
 - Not taken over from other Starlink programs: switching the dish's GPS and sending MAVLink out (owner's choice).
 - Field numbers follow the public SpaceX.API.Device protos; not yet verified on the owner's dish.
 

@@ -1,6 +1,6 @@
 import starlink_dish as sd
 from starlink_runtime import StarlinkRuntime
-from test_starlink_dish import msg, packed_bools, packed_floats, status_message, vint
+from test_starlink_dish import f32, msg, packed_bools, packed_floats, status_message, vint
 
 
 class Devices:
@@ -155,3 +155,36 @@ def test_sky_map_is_asked_now_and_then_and_kept_when_the_dish_is_busy():
     Shell.fail = True
     rt.refreshSkyMap()
     assert rt.skyMap["rows"] == 2, "a failed read keeps the last map"
+
+
+class Router:
+    telemetry = {}
+
+
+def test_mount_angle_is_learned_in_level_flight_and_a_typed_one_wins(tmp_path):
+    import starlink_mount as sm
+
+    rt = make()
+    router = Router()
+    rt._telemetry = router
+    rt._mount_store = sm.MountStore(tmp_path / 'mount.json')
+    status = status_message() + vint(1018, 1)
+    assert rt.mount['angle'] == -1 and rt.droneHeading == -1.0
+    for i in range(sm.MIN_SAMPLES):
+        heading = (i * 29) % 360
+        Shell.answers[sd.GET_STATUS] = msg(sd.DISH_GET_STATUS, status + f32(1011, (heading + 40) % 360))
+        router.telemetry = {'connected': True, 'heading': heading, 'groundSpeed': 12.0, 'roll': 1, 'pitch': 2}
+        rt.poll()
+    assert rt.mount == {
+        'angle': 40,
+        'source': 'auto',
+        'autoAngle': 40,
+        'samples': sm.MIN_SAMPLES,
+        'needed': sm.MIN_SAMPLES,
+    }
+    last_azimuth = rt.status['azimuthDeg']
+    assert abs(rt.droneHeading - (last_azimuth - 40) % 360) < 0.01, "the drone's heading from the dish"
+    rt.setMountAngle(-15)
+    assert rt.mount['angle'] == 345 and rt.mount['source'] == 'manual'
+    rt.clearMountAngle()
+    assert rt.mount['angle'] == 40 and rt.mount['source'] == 'auto'

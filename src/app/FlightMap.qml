@@ -32,8 +32,11 @@ Item {
  readonly property bool hasHome: telemetryHome || (trackKnown && flightTrack.hasHome)
  readonly property var home: telemetryHome ? QtPositioning.coordinate(Number(telemetry.homeLatitude), Number(telemetry.homeLongitude))
                            : (hasHome ? QtPositioning.coordinate(flightTrack.homeLatitude, flightTrack.homeLongitude) : QtPositioning.coordinate())
- readonly property real heading: fcHasDrone && isFinite(Number(telemetry.heading)) && telemetry.heading !== null ? Number(telemetry.heading)
-                                : (lastKnown ? flightTrack.heading : 0)
+ // Without the flight controller's heading: the dish's azimuth less its angle to the nose, once known.
+ readonly property real dishHeading: (typeof starlinkDish !== "undefined" && starlinkDish && starlinkDish.droneHeading !== undefined) ? starlinkDish.droneHeading : -1
+ readonly property bool fcHeading: fcHasDrone && isFinite(Number(telemetry.heading)) && telemetry.heading !== null
+ readonly property real heading: fcHeading ? Number(telemetry.heading)
+                                : (dishHeading >= 0 ? dishHeading : (lastKnown ? flightTrack.heading : 0))
  // The trail always reaches the arrow: the station's points (one line, added to point by point: rebuilding
  // thousands of points on every telemetry sample froze the station), then a short piece to the drone now.
  property int drawnCount: 0
@@ -231,7 +234,7 @@ Item {
    anchorPoint.y: arrow.height / 2
    sourceItem: Canvas {
     id: arrow
-    property bool round: root.fromStarlink
+    property bool round: root.fromStarlink && root.dishHeading < 0
     property bool lost: root.lastKnown
     onRoundChanged: requestPaint()
     onLostChanged: requestPaint()

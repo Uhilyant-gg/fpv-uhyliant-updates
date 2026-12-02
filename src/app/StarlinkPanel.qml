@@ -224,17 +224,24 @@ Item {
      id: skyCanvas
      objectName: "starlinkSkyCanvas"
      property var sky: parent.parent.sky
-     Layout.preferredWidth: 200; Layout.preferredHeight: 200
+     Layout.preferredWidth: 250; Layout.preferredHeight: 230
      onSkyChanged: requestPaint()
+     // The dish's map is turned by the mount angle, so the drone's nose is up and its sides are
+     // where the drone silhouette shows them (owner, 2026-12-02).
+     property int angle: (starlinkDish.mount || {}).angle === undefined ? -1 : starlinkDish.mount.angle
+     onAngleChanged: requestPaint()
      onPaint: {
       var ctx = getContext("2d")
       ctx.reset()
-      var n = Math.min(width, height), r = n / 2
+      var n = Math.min(width - 84, height - 30), r = n / 2, cx = width / 2, cy = height / 2
       ctx.fillStyle = "#0b1420"
-      ctx.beginPath(); ctx.arc(r, r, r, 0, Math.PI * 2); ctx.fill()
+      ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill()
       var rows = sky.rows || 0, cols = sky.cols || 0, cells = sky.snr || []
       if (rows > 0 && cols > 0) {
-       ctx.save(); ctx.beginPath(); ctx.arc(r, r, r - 1, 0, Math.PI * 2); ctx.clip()
+       ctx.save(); ctx.beginPath(); ctx.arc(cx, cy, r - 1, 0, Math.PI * 2); ctx.clip()
+       ctx.translate(cx, cy)
+       if (angle >= 0) ctx.rotate(-angle * Math.PI / 180)
+       ctx.translate(-r, -r)
        var cw = n / cols, ch = n / rows
        for (var y = 0; y < rows; y++) for (var x = 0; x < cols; x++) {
         var v = cells[y * cols + x]
@@ -246,9 +253,21 @@ Item {
        ctx.restore()
       }
       ctx.strokeStyle = "#5a6a7a"; ctx.lineWidth = 1
-      ctx.beginPath(); ctx.arc(r, r, r - 1, 0, Math.PI * 2); ctx.stroke()
-      ctx.beginPath(); ctx.arc(r, r, r * 0.5, 0, Math.PI * 2); ctx.stroke()
-      ctx.beginPath(); ctx.moveTo(r, 2); ctx.lineTo(r, n - 2); ctx.moveTo(2, r); ctx.lineTo(n - 2, r); ctx.stroke()
+      ctx.beginPath(); ctx.arc(cx, cy, r - 1, 0, Math.PI * 2); ctx.stroke()
+      ctx.beginPath(); ctx.arc(cx, cy, r * 0.5, 0, Math.PI * 2); ctx.stroke()
+      if (angle < 0) return
+      // The drone, nose up: four arms with rotors and an arrow at the nose.
+      var a = r * 0.2
+      ctx.strokeStyle = "#ffffff"; ctx.fillStyle = "rgba(11,20,32,0.75)"; ctx.lineWidth = 2
+      ctx.beginPath(); ctx.moveTo(cx - a, cy - a); ctx.lineTo(cx + a, cy + a); ctx.moveTo(cx + a, cy - a); ctx.lineTo(cx - a, cy + a); ctx.stroke()
+      var rotors = [[-a, -a], [a, -a], [a, a], [-a, a]]
+      for (var i = 0; i < 4; i++) { ctx.beginPath(); ctx.arc(cx + rotors[i][0], cy + rotors[i][1], a * 0.45, 0, Math.PI * 2); ctx.fill(); ctx.stroke() }
+      ctx.fillStyle = "#ffb84d"
+      ctx.beginPath(); ctx.moveTo(cx, cy - a * 1.1); ctx.lineTo(cx + a * 0.35, cy - a * 0.35); ctx.lineTo(cx - a * 0.35, cy - a * 0.35); ctx.closePath(); ctx.fill()
+      ctx.fillStyle = "#c2cfdd"; ctx.font = "bold 11px sans-serif"; ctx.textAlign = "center"
+      ctx.fillText("ніс", cx, cy - r - 4); ctx.fillText("хвіст", cx, cy + r + 13)
+      ctx.textAlign = "left"; ctx.fillText("право", cx + r + 3, cy + 4)
+      ctx.textAlign = "right"; ctx.fillText("ліво", cx - r - 3, cy + 4)
      }
     }
     ColumnLayout {
@@ -256,7 +275,7 @@ Item {
      spacing: 6
      Text { text: "Карта неба від антени"; color: theme.text; font.pixelSize: 15; font.bold: true }
      Text {
-      text: "Центр — небо прямо над антеною, край кола — горизонт. Антена заповнює карту сама, коли над нею пролітають супутники."
+      text: "Центр — небо прямо над дроном, край кола — горизонт. Антена заповнює карту сама, коли над нею пролітають супутники."
       color: theme.textDim; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true
      }
      Repeater {
@@ -266,6 +285,34 @@ Item {
        spacing: 6
        Rectangle { width: 14; height: 14; radius: 3; color: modelData[0]; border.color: theme.line }
        Text { text: modelData[1]; color: theme.textDim; font.pixelSize: 12 }
+      }
+     }
+     // The dish's angle to the drone's nose: found by the station in level flight; a typed one wins.
+     readonly property var mount: starlinkDish.mount || ({})
+     Text {
+      objectName: "starlinkMountText"
+      Layout.topMargin: 6
+      text: parent.mount.angle === undefined || parent.mount.angle < 0
+            ? "Кут антени до носа ще не визначено: станція визначить сама за ~2 хв рівного польоту (зараз " + (parent.mount.samples || 0) + " з " + (parent.mount.needed || 40) + ")"
+            : "Антена повернута на " + parent.mount.angle + "° від носа · " + (parent.mount.source === "manual" ? "введено вручну" : "визначено автоматично")
+      color: theme.text; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true
+     }
+     RowLayout {
+      spacing: 6
+      Text { text: "Задати вручну:"; color: theme.textDim; font.pixelSize: 12 }
+      SpinBox {
+       id: mountSpin
+       objectName: "starlinkMountAngle"
+       from: 0; to: 359; editable: true; wrap: true
+       value: parent.parent.mount.angle >= 0 ? parent.parent.mount.angle : 0
+       onValueModified: starlinkDish.setMountAngle(value)
+      }
+      Text { text: "°"; color: theme.textDim }
+      Button {
+       objectName: "starlinkMountAuto"
+       visible: parent.parent.mount.source === "manual"
+       flat: true; text: "Визначати автоматично"
+       onClicked: starlinkDish.clearMountAngle()
       }
      }
     }
