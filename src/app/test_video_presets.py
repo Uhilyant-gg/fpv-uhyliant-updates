@@ -55,6 +55,12 @@ def test_applying_a_preset_writes_it_into_the_camera(tmp_path):
                 "cli -s .video0.bitrate 2048",
                 "cli -s .video0.gopSize 0.5",
                 "killall -1 majestic",
+                # then read back, to see what the camera really holds (owner, 2026-12-02)
+                "cli -g .video0.codec",
+                "cli -g .video0.size",
+                "cli -g .video0.fps",
+                "cli -g .video0.bitrate",
+                "cli -g .video0.gopSize",
             ],
         )
     ]
@@ -343,3 +349,54 @@ def test_without_the_cards_modes_only_the_bitrate_goes_to_the_thermal_camera(tmp
         usb_info=lambda: {"controls": ["bitrate", "size", "fps"], "modes": []},
     )
     assert rt._on(USB_CHANNEL, rt._usb_controls) == ("bitrate",), "size and frames only as one of the card's modes"
+
+
+def test_a_stream_setting_by_hand_goes_into_the_camera_and_is_read_back(tmp_path):
+    rt, sent, _ = make(tmp_path)
+    rt.setAuto(True)
+    assert rt.setNow("fps", 60)
+    lines = sent[-1][1]
+    assert "cli -s .video0.fps 60" in lines and lines[-1] == "cli -g .video0.gopSize"
+    assert not rt.auto, "a choice by hand turns «Авто» off"
+    assert rt.activeKey == "" and rt.message == "Застосовано в камері й перевірено ✓"
+    assert not rt.setNow("fps", 7), "only allowed values reach the camera"
+
+
+def test_what_the_camera_holds_otherwise_is_said():
+    from video_presets import VideoPresetsRuntime
+
+    assert (
+        VideoPresetsRuntime._differs(
+            {"size": "1280x720", "fps": 60, "bitrateKbps": 2048}, {"size": "1280x720", "fps": 30, "bitrateKbps": 2048}
+        )
+        == "30 к/с"
+    )
+    assert VideoPresetsRuntime._differs({"size": "1280x720"}, {}) == ""
+
+
+def test_reading_back_parses_the_camera_answers():
+    from video_presets import run_on_camera
+
+    answers = {
+        "cli -g .video0.size": "1280x720",
+        "cli -g .video0.fps": "60",
+        "cli -g .video0.bitrate": "3072",
+        "cli -g .video0.codec": "h265",
+        "cli -g .video0.gopSize": "1",
+    }
+
+    class Session:
+        def run(self, line):
+            return (0, answers.get(line, ""))
+
+    import camera_setup as cs
+
+    original = cs.with_camera
+    cs.with_camera = lambda host, credentials, shell, action: action(Session())
+    try:
+        from video_presets import read_commands
+
+        result = run_on_camera("h", None, None, read_commands(0))
+    finally:
+        cs.with_camera = original
+    assert result["read"] == {"codec": "h265", "size": "1280x720", "fps": 60, "bitrateKbps": 3072, "gopS": 1}

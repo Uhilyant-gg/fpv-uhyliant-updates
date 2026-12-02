@@ -216,6 +216,15 @@ def commands(preset: dict, channel: int = 0, usb_controls=USB_CONTROLS) -> list[
     return [line for _, line in lines] + ["killall -1 majestic"]
 
 
+READ_FIELDS = ("codec", "size", "fps", "bitrate", "gopSize")
+
+
+def read_commands(channel: int = 0) -> list[str]:
+    """What the camera's video service is set to for one stream, read back (never changes anything)."""
+    v = _section(channel)
+    return [f"cli -g {v}.{field}" for field in READ_FIELDS if not (channel == USB_CHANNEL and field == "codec")]
+
+
 def bitrate_commands(kbps: int, channel: int = 0) -> list[str]:
     if not MIN_KBPS <= int(kbps) <= MAX_KBPS:
         raise ValueError("bitrate")
@@ -230,11 +239,21 @@ def run_on_camera(host, credentials, shell, lines) -> dict:
     """Send the commands; never raises. The reload's own exit code is not an error."""
 
     def action(session):
+        read = {}
         for line in lines:
-            code, _ = session.run(line)
+            code, output = session.run(line)
+            if line.startswith("cli -g "):
+                # A read-back: what the camera holds now (a setting it does not know stays out).
+                read[line.rsplit(".", 1)[-1]] = output if code == 0 else ""
+                continue
             if code != 0 and not line.startswith(OPTIONAL_COMMANDS):
                 return {"state": "failed", "message": cs.MESSAGES["failed"]}
-        return {"state": "applied"}
+        result = {"state": "applied"}
+        if read:
+            import camera_inspect as ci
+
+            result["read"] = ci.parse_video(*(read.get(f, "") for f in READ_FIELDS))
+        return result
 
     return cs.with_camera(host, credentials, shell, action)
 
@@ -285,6 +304,9 @@ class VideoPresetsRuntime(Simulated, QObject):
         # Which of the camera's streams the presets window shows: 0 main, 1 second.
         self._channel = 0
         self._stream_name = ""
+        # What each stream is set to in the camera, read back by the station: device id -> {video, at}.
+        self._now = {}
+        self._sim_now = {}  # «Польотний екран з симуляцією»: a stream set by hand, for show only
         self._done.connect(self._finish)
         if hasattr(devices, "changed"):
             devices.changed.connect(self.changed)
@@ -362,6 +384,9 @@ class VideoPresetsRuntime(Simulated, QObject):
 
     @Property(str, notify=changed)
     def activeKey(self):
+        if self.simulating:
+            c = self.sim_choice(self._channel)
+            return "" if c["auto"] else c["key"]
         return self._camera().get("active", "") if self._device_id() else ""
 
     @Property(int, notify=changed)
@@ -392,11 +417,19 @@ class VideoPresetsRuntime(Simulated, QObject):
 
     @Property(bool, notify=changed)
     def auto(self):
+        if self.simulating:
+            return self.sim_choice(self._channel)["auto"]
         return bool(self._camera().get("auto")) if self._device_id() else False
 
     @Slot(bool)
     def setAuto(self, on):
         """The "Auto" preset: the station moves between this camera's own presets by itself."""
+        if self.simulating:
+            c = self.sim_choice(self._channel)
+            self._sim_keys[self._channel] = AUTO_KEY if on else c["key"]
+            self._sim_now.pop(self._channel, None)
+            self.changed.emit()
+            return
         device_id = self._device_id()
         if not device_id:
             return
@@ -510,7 +543,7 @@ class VideoPresetsRuntime(Simulated, QObject):
         self._message, self._ok = text, ok
         self.changed.emit()
 
-    def _start(self, what, lines):
+    def _start(self, what, lines, text="Застосовую в камері…"):
         device_id = self._device_id()
         if not device_id:
             self._say(MESSAGES["no-camera"], False)
@@ -523,7 +556,7 @@ class VideoPresetsRuntime(Simulated, QObject):
             self._say(MESSAGES["unreachable"], False)
             return False
         self._busy = True
-        self._say("Застосовую в камері…", True)
+        self._say(text, True)
 
         def work():
             try:
@@ -541,6 +574,9 @@ class VideoPresetsRuntime(Simulated, QObject):
     @Slot(str, result=bool)
     def choose(self, key):
         """A key or a click by the pilot. 1 turns Auto on; any preset key turns it off."""
+        if self.simulating:
+            self._sim_now.pop(self._channel, None)
+            return self.chooseFor(self._channel, key)
         if key == AUTO_KEY:
             self.setAuto(True)
             filled = [k for k in KEYS if self._slot(k) is not None]
@@ -571,8 +607,99 @@ class VideoPresetsRuntime(Simulated, QObject):
             size, fps = picture_within(preset["bitrateKbps"], limits["minFps"], limits["priority"])
             preset = {**preset, "size": size, "fps": fps}
         return self._start(
-            {"key": key, "bitrateKbps": preset["bitrateKbps"]},
-            commands(preset, self._channel, self._usb_controls()),
+            {"key": key, "bitrateKbps": preset["bitrateKbps"], "want": preset},
+            commands(preset, self._channel, self._usb_controls()) + read_commands(self._channel),
+        )
+
+    # --- «Зараз у камері»: the stream's settings in the camera, read back and set one by one --------
+    @Property("QVariantMap", notify=changed)
+    def cameraNow(self):
+        """{size, fps, bitrateKbps, gopS, codec, at, known}: what the camera holds for this stream."""
+        if self.simulating:
+            c = self.sim_choice(self._channel)
+            video = {"size": c["size"], "fps": c["fps"], "bitrateKbps": c["kbps"], "gopS": 1}
+            if self._channel != USB_CHANNEL:
+                video["codec"] = "h265"
+            video.update(self._sim_now.get(self._channel, {}))
+            return {**video, "at": "симуляція", "known": True}
+        device_id = self._device_id()
+        now = self._now.get(device_id)
+        if now:
+            return {**now["video"], "at": now["at"], "known": bool(now["video"])}
+        if self._channel == 0:
+            facts = (getattr(self._connections, "cameraFacts", None) or {}).get(self._camera_id()) or {}
+            video = dict(facts.get("video") or {})
+            if video:
+                return {**video, "at": "під час підключення", "known": True}
+        return {"known": False, "at": ""}
+
+    @Property("QVariantList", notify=changed)
+    def sizeChoices(self):
+        """Sizes this stream can take: the capture card's own modes for the USB device."""
+        if self._channel == USB_CHANNEL:
+            modes = self._usb().get("modes") or (SIM_USB_MODES if self.simulating else [])
+            return sorted({m["size"] for m in modes if m.get("size") in USB_SIZES}, key=lambda x: int(x.split("x")[0]))
+        return list(SIZES)
+
+    @Property("QVariantList", notify=changed)
+    def streamFpsChoices(self):
+        if self._channel == USB_CHANNEL:
+            modes = self._usb().get("modes") or (SIM_USB_MODES if self.simulating else [])
+            return sorted({int(m["fps"]) for m in modes if int(m.get("fps", 0)) in USB_FPS}) or list(USB_FPS)
+        return list(FPS)
+
+    @Property("QVariantList", notify=changed)
+    def controls(self):
+        """What the station may change in this stream (the USB device: only what its firmware answers)."""
+        if self._channel != USB_CHANNEL:
+            return ["size", "fps", "bitrate", "gopSize"]
+        return list(self._usb_controls()) if not self.simulating else list(USB_CONTROLS)
+
+    @Slot(result=bool)
+    def readNow(self):
+        """Read the stream's settings from the camera (when the window opens or a stream is picked)."""
+        if self.simulating:
+            self.changed.emit()
+            return True
+        return self._start({"read": True}, read_commands(self._channel), "Читаю налаштування з камери…")
+
+    @Slot(str, "QVariant", result=bool)
+    def setNow(self, field, value):
+        """One setting of this stream changed by the pilot: written into the camera at once, read back.
+        A choice by hand turns «Авто» off for this stream."""
+        now = self.cameraNow
+        active = self._slot(self.activeKey) if self.activeKey else None
+        base = {
+            "name": "Вручну",
+            "size": now.get("size")
+            or (active or {}).get("size")
+            or ("720x576" if self._channel == USB_CHANNEL else "1280x720"),
+            "fps": now.get("fps") or (active or {}).get("fps") or (25 if self._channel == USB_CHANNEL else 30),
+            "bitrateKbps": now.get("bitrateKbps") or (active or {}).get("bitrateKbps") or 2048,
+            "gopS": now.get("gopS") or (active or {}).get("gopS") or 1,
+        }
+        key = {"bitrate": "bitrateKbps", "gopSize": "gopS"}.get(field, field)
+        if key not in ("size", "fps", "bitrateKbps", "gopS"):
+            return False
+        base[key] = value
+        if base["gopS"] not in GOPS:
+            base["gopS"] = min(GOPS, key=lambda g: abs(g - float(base["gopS"])))
+        try:
+            preset = validate(base, self._channel == USB_CHANNEL)
+        except (ValueError, TypeError):
+            self._say(MESSAGES["invalid"], False)
+            return False
+        if self.simulating:
+            c = self.sim_choice(self._channel)
+            self._sim_keys[self._channel] = c["key"]  # by hand: «Авто» off
+            self._sim_now[self._channel] = {k: preset[k] for k in ("size", "fps", "bitrateKbps", "gopS")}
+            self._say("Симуляція: лише для вигляду, у камеру нічого не записано", True)
+            return True
+        if self.auto:
+            self.setAuto(False)
+        return self._start(
+            {"manual": True, "bitrateKbps": preset["bitrateKbps"], "want": preset},
+            commands(preset, self._channel, self._usb_controls()) + read_commands(self._channel),
         )
 
     # --- the flight bar: one row per stream ---------------------------------------------
@@ -679,17 +806,47 @@ class VideoPresetsRuntime(Simulated, QObject):
         if result.get("state") != "applied":
             self._say(result.get("message") or cs.MESSAGES["failed"], False)
             return
+        import time as _time
+
+        if "read" in result:
+            self._now[device_id] = {"video": dict(result["read"]), "at": _time.strftime("%H:%M:%S")}
+        if what.get("read"):
+            self._say("", True)
+            return
+        differ = self._differs(what.get("want"), result.get("read"))
         camera = self._camera(device_id)
         if "key" in what:
             camera["active"] = what["key"]
         camera["bitrateKbps"] = what["bitrateKbps"]
         self._data[device_id] = camera
         self._store.save(self._data)
-        if "key" in what:
+        if what.get("manual"):
+            camera["active"] = ""
+            self._data[device_id] = camera
+            self._store.save(self._data)
+        if differ:
+            self._say("Камера тримає інше: " + differ, False)
+        elif what.get("manual"):
+            self._say("Застосовано в камері й перевірено ✓", True)
+        elif "key" in what:
             preset = self._slot(what["key"]) or {"name": ""}
             self._say(MESSAGES["applied"].format(key=what["key"], name=preset["name"]), True)
         else:
             self._say(MESSAGES["bitrate"].format(mbps=mbps(what["bitrateKbps"])), True)
+
+    @staticmethod
+    def _differs(want, read) -> str:
+        """What the camera holds otherwise than was sent, in words; empty when it matches or was not read."""
+        if not want or not read:
+            return ""
+        out = []
+        if read.get("size") and want.get("size") and read["size"] != want["size"]:
+            out.append("розмір " + read["size"].replace("x", "×"))
+        if read.get("fps") and want.get("fps") and int(read["fps"]) != int(want["fps"]):
+            out.append(f"{read['fps']} к/с")
+        if read.get("bitrateKbps") and want.get("bitrateKbps") and int(read["bitrateKbps"]) != int(want["bitrateKbps"]):
+            out.append(f"{mbps(read['bitrateKbps'])} Мбіт/с")
+        return ", ".join(out)
 
     @Slot(str, "QVariantMap", result=bool)
     def saveSlot(self, key, preset):
