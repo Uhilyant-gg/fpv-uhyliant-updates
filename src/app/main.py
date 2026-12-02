@@ -650,7 +650,7 @@ def main():
     ]:
         ctx.setContextProperty(name, obj)
     ctx.setContextProperty('appWindowTitle', WINDOW_TITLE)
-    # «Симуляція польотних показників»: while it is on, every data source of the flight screen shows the
+    # «Польотний екран з симуляцією»: while it is on, every data source of the flight screen shows the
     # simulated values that follow the teaching video, moment by moment.
     import simulation
 

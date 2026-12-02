@@ -1,4 +1,4 @@
-"""«Симуляція польотних показників»: the flight screen without a camera, every value simulated.
+"""«Польотний екран з симуляцією»: the flight screen without a camera, every value simulated.
 
 Owner decisions (2026-12-01/02): the flight screen with the teaching video (a real FPV flight, a seamless
 loop) and data read from that very video (demo_track), marked «СИМУЛЯЦІЯ — дані не справжні», so the OSD,

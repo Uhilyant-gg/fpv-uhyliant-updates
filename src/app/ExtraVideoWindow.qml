@@ -69,7 +69,7 @@ Item {
  Connections { target: out.videoSink; ignoreUnknownSignals: true; function onVideoFrameChanged() { root.frames++ } }
  Timer { interval: 1000; repeat: true; running: root.win.open === true && !root.isMap; onTriggered: { extraWindows.reportFps(root.slot, root.frames); root.frames = 0 } }
  // A teaching stream keeps to the same moment of the flight as the others (three cameras, one drone).
- // «Симуляція польотних показників»: the teaching stream misbehaves like the simulated link.
+ // «Польотний екран з симуляцією»: the teaching stream misbehaves like the simulated link.
  readonly property var simEffect: extraWindows.demo && typeof setupSim !== "undefined" && setupSim
                                   ? Object.assign({}, setupSim.videoEffect, {soft: (setupSim.videoEffect.softs || {})[String(win.channel)] || 0}) : ({})
  readonly property bool simHold: extraWindows.demo && typeof setupSim !== "undefined" && setupSim !== null && (setupSim.paused || simEffect.frozen === true)

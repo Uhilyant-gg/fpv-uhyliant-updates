@@ -1,4 +1,4 @@
-"""The teaching flight of «Симуляція польотних показників»: a real FPV flight as a seamless loop, and the
+"""The teaching flight of «Польотний екран з симуляцією»: a real FPV flight as a seamless loop, and the
 flight data read from that very video.
 
     python tools/build_demo_video.py
