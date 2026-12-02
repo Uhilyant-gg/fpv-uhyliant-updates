@@ -22,7 +22,8 @@
 
 ## Open items (keep current)
 
-- Now (2026-12-02): 2.0.33 goes to the test channel (owner: «роби автономно, далі випускай наступну збірку»).
+- Now (2026-12-02): 2.0.33 RELEASED to the test channel (PR #244, run 46812690248 green; public manifest = 2.0.33;
+  stations on 2.0.32 update by themselves). The owner tests 2.0.33: collect remarks, release on «запуск».
   2.0.33: «Симуляція польотних показників» (was «Налаштування польотного екрану»): teaching video = real FPV
   flight (Idaho, Chauncy Earl, CC BY 3.0) as a seamless loop, data read from the picture
   (tools/build_demo_video.py → demo/demo-track.json, demo_track.py; each lap = a side of an octagon round
