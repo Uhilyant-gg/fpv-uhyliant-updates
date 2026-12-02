@@ -192,15 +192,9 @@ def test_key_1_starts_auto_from_the_middle_preset_when_none_was_chosen(tmp_path)
     assert rt.choose("1") and rt.auto and rt.activeKey == "6"
 
 
-def test_the_ladder_keeps_enough_data_per_pixel_and_smoothness_first():
-    for kbps in vp.LADDER_KBPS:
-        size, fps = vp.picture_for(kbps)
-        w, h = (int(x) for x in size.split("x"))
-        assert fps >= 30
-        if (size, fps) != vp.PICTURES[0]:
-            assert kbps * 1000 / (w * h * fps) >= vp.MIN_BITS_PER_PIXEL, (kbps, size, fps)
-    assert vp.picture_for(3072) == ("1280x720", 60), "60 fps before 1080p"
-    assert vp.picture_for(8192) == ("1920x1080", 60)
+def test_the_ladder_keeps_720p_so_switching_never_pauses_the_picture():
+    assert {p["size"] for p in vp.DEFAULTS.values()} == {"1280x720"}, "one size in flight (owner, 2026-12-02)"
+    assert vp.DEFAULTS["2"]["fps"] == 30 and vp.DEFAULTS["8"]["fps"] == 60
     assert max(vp.LADDER_KBPS) <= 6144, "Starlink on the drone carries at most ~6 Mbit/s"
     assert sum(k <= 2560 for k in vp.LADDER_KBPS) >= 6, "most steps where Starlink works reliably"
 
@@ -240,7 +234,7 @@ def test_the_second_stream_has_its_own_presets_on_video1(tmp_path):
     rt.editStream(1, "Другий потік")
     assert rt.channel == 1 and rt.streamName == "Другий потік" and rt.activeKey == ""
     rt.apply("3")
-    assert sent[-1][1][1] == "cli -s .video1.size 640x360" and sent[-1][1][3] == "cli -s .video1.bitrate 768"
+    assert sent[-1][1][1] == "cli -s .video1.size 1280x720" and sent[-1][1][3] == "cli -s .video1.bitrate 768"
     assert rt.streamLabel.startswith("3 · ") and rt.label.startswith("6 · "), "the flight bar shows the main stream"
     assert store.load()["c1#video1"]["active"] == "3" and store.load()["c1"]["active"] == "6"
     rt.chooseMain("4")
@@ -275,7 +269,11 @@ def test_auto_keeps_to_the_limits_of_each_stream(tmp_path):
     assert rt.chooseFor(1, "4") and sent[-1][1][0] == "cli -s .video1.rcMode cbr", "the row acts on its own stream"
     assert rt.stepBitrateFor(1, 1) and sent[-1][1][0].startswith("cli -s .video1.bitrate")
     assert [p["key"] for p in rt.presetsFor(1) if p["active"]] == ["4"]
-    assert vp.picture_within(2048, 30, "detail")[0] == "1280x720" and vp.picture_within(2048, 30, "smooth")[1] == 60
+    assert (
+        vp.auto_fps({"fps": 30}, "1280x720", 30, "smooth") == 30
+        and vp.auto_fps({"fps": 60}, "1280x720", 30, "detail") == 30
+    )
+    assert vp.auto_fps({"fps": 30}, "1920x1080", 120, "smooth") == 60, "1080p: the sensor gives at most 60"
 
 
 def test_the_thermal_camera_on_usb_takes_presets_on_the_same_camera():
@@ -414,6 +412,7 @@ def test_the_flight_bar_gets_what_the_camera_holds_and_reads_it_by_itself(tmp_pa
         "fps": rt.slots[4]["fps"],
         "bitrateKbps": rt.slots[4]["bitrateKbps"],
         "active": False,
+        "heavy": False,
     }, "the menu shows each preset in short"
     assert rt.readFor(0) and sent[-1][1][0] == "cli -g .video0.codec"
     now = rt.nowFor(0)
@@ -432,3 +431,110 @@ def test_reading_by_itself_is_not_repeated_more_than_once_a_minute(tmp_path):
     assert rt.readFor(0) and not rt.readFor(0)
     clock[0] += 61
     assert rt.readFor(0) and len(sent) == 2
+
+
+def test_a_preset_goes_through_the_cameras_api_without_a_pause(tmp_path):
+    read = {"codec": "h265", "size": "1280x720", "fps": 30, "bitrateKbps": 2048, "gopS": 0.5}
+    calls = []
+    rt, sent, _ = make(tmp_path, result={"state": "applied", "read": read})
+    rt._api = lambda host, changes: calls.append((host, changes)) or {"state": "applied"}
+    assert rt.apply("6")
+    assert calls[-1] == (
+        "10.147.17.5",
+        {"video0": {"rcMode": "cbr", "size": "1280x720", "fps": 30, "bitrate": 2048, "gopSize": 0.5}},
+    )
+    assert sent[-1][1] == vp.read_commands(0), "over SSH only the read-back"
+    assert rt.nowFor(0)["size"] == "1280x720"
+    rt.apply("8")
+    assert calls[-1][1] == {"video0": {"fps": 60, "bitrate": 3072, "gopSize": 1}}, "only what differs: the size stays"
+    rt.setBitrate(1024)
+    assert calls[-1][1] == {"video0": {"bitrate": 1024}}
+
+
+def test_the_old_way_when_the_firmware_has_no_api(tmp_path):
+    rt, sent, _ = make(tmp_path)
+    rt._api = lambda host, changes: {"state": "unsupported"}
+    assert rt.apply("6") and sent[-1][1][0] == "cli -s .video0.rcMode cbr" and "killall -1 majestic" in sent[-1][1]
+
+
+def test_a_preset_of_another_size_is_marked_and_auto_keeps_the_size(tmp_path):
+    read = {"codec": "h265", "size": "1280x720", "fps": 30, "bitrateKbps": 2048, "gopS": 0.5}
+    rt, sent, _ = make(tmp_path, result={"state": "applied", "read": read})
+    calls = []
+    rt._api = lambda host, changes: calls.append(changes) or {"state": "applied"}
+    rt.apply("6")
+    assert rt.saveSlot("9", {"name": "Деталі", "size": "1920x1080", "fps": 60, "bitrateKbps": 6144, "gopS": 1})
+    assert [p["key"] for p in rt.presetsFor(0) if p["heavy"]] == ["9"]
+    assert not rt.saveSlot("9", {"name": "Х", "size": "1920x1080", "fps": 120, "bitrateKbps": 6144, "gopS": 1})
+    assert "60 к/с" in rt.message
+    rt.choose("1")
+    rt.apply("9")
+    assert "size" not in calls[-1]["video0"], "«Авто» never changes the size in flight"
+
+
+def test_the_stations_old_presets_move_to_720p_and_the_pilots_stay(tmp_path):
+    rt, _, store = make(tmp_path)
+    assert rt.saveSlot("3", {"name": "Моє", "size": "640x360", "fps": 30, "bitrateKbps": 768, "gopS": 1})
+    data = store.load()
+    data["c1"]["slots"]["2"] = {
+        "name": "Мінімум",
+        "size": "640x360",
+        "fps": 30,
+        "bitrateKbps": 512,
+        "gopS": 0.5,
+        "auto": True,
+    }
+    store.save(data)
+    rt2 = vp.VideoPresetsRuntime(
+        store, Devices(), Connections("10.147.17.5"), lambda h, lines: {"state": "applied"}, run_async=False
+    )
+    assert rt2.slots[0]["size"] == "1280x720" and rt2.slots[1]["size"] == "640x360"
+
+
+def test_the_camera_api_sends_one_request_and_keeps_the_login():
+    requests = []
+
+    class Response:
+        def __init__(self, status):
+            self.status = status
+
+        def read(self):
+            return b""
+
+    class Conn:
+        def request(self, method, path, body, headers):
+            requests.append((method, path, body, headers["Authorization"]))
+            self.status = (
+                401 if "cm9vdDp3cm9uZw" in headers["Authorization"] else (404 if path == "/request/idr" else 200)
+            )
+
+        def getresponse(self):
+            return Response(self.status)
+
+        def close(self):
+            pass
+
+    api = vp.CameraApi(connect=lambda host: Conn())
+    logins = [("root", "wrong"), ("root", "12345")]
+    assert api.apply("10.0.0.2", logins, {"video0": {"bitrate": 2048}}) == {"state": "applied"}
+    assert [r[:2] for r in requests] == [
+        ("POST", "/api/v1/config"),
+        ("POST", "/api/v1/config"),
+        ("GET", "/request/idr"),
+    ]
+    assert requests[1][2] == b'{"video0": {"bitrate": 2048}}'
+    requests.clear()
+    api.apply("10.0.0.2", logins, {"video0": {"bitrate": 1024}})
+    assert len([r for r in requests if r[1] == "/api/v1/config"]) == 1, "the login that worked is kept"
+
+
+def test_the_camera_api_says_when_it_is_not_there():
+    class Conn:
+        def request(self, *a):
+            raise ConnectionRefusedError
+
+        def close(self):
+            pass
+
+    api = vp.CameraApi(connect=lambda host: Conn())
+    assert api.apply("10.0.0.2", [("root", "12345")], {"video0": {"bitrate": 2048}}) == {"state": "unsupported"}

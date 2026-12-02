@@ -1,15 +1,23 @@
 """Video presets of each camera. Key 1 is "Auto"; nine slots on the keys 2…0 go from the
 weakest link (2) up.
 
-A preset is written into the camera itself (majestic's settings) and the video
-service reloads; the station re-opens the video by itself. In flight this goes
-through a connection the station can log in to the camera on (local or ZeroTier);
-over a static IP or Starlink's public address the camera sends video only.
+A preset goes into the camera without a pause in the picture (owner, 2026-12-02):
+- through majestic's own HTTP API (one request, only what differs from what the camera holds,
+  applied by the running streamer, then a full frame is asked for); the old way — over SSH,
+  ``cli -s`` and a reload of the video service — is kept as the fallback for firmware without it;
+- in flight the picture size stays (1280×720 by default; a change of size rebuilds the encoder,
+  a short pause, so such presets are marked and «Авто» never picks them): presets differ in
+  bitrate, frames and full-frame interval, which the streamer changes on the fly;
+- then the station reads back what the camera holds.
+In flight this goes through a connection the station can log in to the camera on (local or
+ZeroTier); over a static IP or Starlink's public address the camera sends video only.
 Only fixed, validated values ever go into the commands.
 """
 
 from __future__ import annotations
 
+import base64
+import http.client
 import json
 import threading
 from pathlib import Path
@@ -22,14 +30,16 @@ from simulation import NOT_SIMULATED, Simulated
 AUTO_KEY = "1"
 KEYS = ("2", "3", "4", "5", "6", "7", "8", "9", "0")
 SIZES = ("640x360", "960x540", "1280x720", "1920x1080")
-FPS = (30, 60, 90)
+FPS = (30, 60, 90, 120)
+FLIGHT_SIZE = "1280x720"  # the picture the station's presets keep in flight (owner, 2026-12-02)
+MAX_FPS_BY_SIZE = {"1920x1080": 60}  # the IMX335 sensor: 1080p up to 60, 720p up to 120 frames
 GOPS = (0.5, 1, 2)
 MIN_KBPS, MAX_KBPS = 256, 20000
 BITRATE_STEPS = (512, 768, 1024, 1536, 2048, 2560, 3072, 4096, 6144)
 
-# The automatic ladder: nine bitrates for the keys 2…0. For each, the largest picture
-# that still gets enough data per pixel to stay clean (no blocks), never below 30 fps,
-# 60 fps as soon as the bitrate carries it: smoothness and detail together.
+# The automatic ladder: nine bitrates for the keys 2…0, all at 1280×720 (owner, 2026-12-02: the
+# picture size does not change in flight, so switching presets never pauses the video); 30 fps on a
+# weak link, 60 from 3 Mbit/s; the pilot may set 1920×1080 in a preset by hand.
 # Starlink on the drone carries at most ~6 Mbit/s and works reliably up to ~2.5 Mbit/s
 # (owner's measurements), so the ladder is dense below 2.5 and stops at 6.
 LADDER_KBPS = (512, 768, 1024, 1536, 2048, 2560, 3072, 4096, 6144)
@@ -44,17 +54,13 @@ LADDER_NAMES = (
     "Дуже високий",
     "Максимум",
 )
-# H.265 bits per pixel per frame below which fast FPV motion turns into blocks.
-MIN_BITS_PER_PIXEL = 0.05
-# From the least to the most wanted picture for FPV: smoothness before size.
-PICTURES = (("640x360", 30), ("960x540", 30), ("1280x720", 30), ("1280x720", 60), ("1920x1080", 60))
 
 
 # «Авто» works within the pilot's limits, set for each stream (owner decision): the highest bitrate,
 # the fewest frames per second, the longest delay to the screen, and what matters more.
 AUTO_LIMIT_DEFAULTS = {"maxKbps": 6144, "minFps": 30, "maxDelayMs": 150, "priority": "smooth"}
 DELAY_CHOICES = (100, 150, 200, 300)
-PRIORITIES = ("smooth", "detail")  # smoothness (keep the frames, lower the size) / detail (the opposite)
+PRIORITIES = ("smooth", "detail")  # smoothness (the preset's frames) / detail (the fewest frames, more per frame)
 
 
 def validate_limit(key, value):
@@ -69,43 +75,22 @@ def validate_limit(key, value):
     raise ValueError("limit")
 
 
-def picture_within(kbps: int, min_fps: int = 30, priority: str = "smooth") -> tuple[str, int]:
-    """The picture «Авто» sends at this bitrate: clean enough (no blocks), never under the pilot's
-    fewest frames, the frames first ("smooth") or the size first ("detail")."""
-    fits = []
-    for size in SIZES:
-        w, h = (int(x) for x in size.split("x"))
-        for fps in FPS:
-            if fps >= min_fps and kbps * 1000 >= w * h * fps * MIN_BITS_PER_PIXEL:
-                fits.append((size, fps, w * h))
-    if not fits:
-        return SIZES[0], max(min_fps, FPS[0])
-    if priority == "detail":
-        best = max(fits, key=lambda f: (f[2], f[1]))
-    else:
-        best = max(fits, key=lambda f: (min(f[1], 60), f[2], f[1]))
-    return best[0], best[1]
-
-
-def picture_for(kbps: int) -> tuple[str, int]:
-    best = PICTURES[0]
-    for size, fps in PICTURES:
-        w, h = (int(x) for x in size.split("x"))
-        if kbps * 1000 >= w * h * fps * MIN_BITS_PER_PIXEL:
-            best = (size, fps)
-    return best
+def auto_fps(preset: dict, size: str, min_fps: int = 30, priority: str = "smooth") -> int:
+    """The frames «Авто» sends with a preset, the size kept: never under the pilot's fewest, the preset's
+    own for smoothness, the fewest for detail (more data in every frame); within what the size allows."""
+    fps = min_fps if priority == "detail" else max(int(preset["fps"]), min_fps)
+    return min(fps, MAX_FPS_BY_SIZE.get(size, FPS[-1]))
 
 
 def build_ladder() -> dict:
     """The camera's presets built by the station: no manual filling needed."""
     ladder = {}
     for key, kbps, name in zip(KEYS, LADDER_KBPS, LADDER_NAMES):
-        size, fps = picture_for(kbps)
         # Short full-frame interval on weak links: a dropout heals faster there.
         ladder[key] = {
             "name": name,
-            "size": size,
-            "fps": fps,
+            "size": FLIGHT_SIZE,
+            "fps": 30 if kbps < 3072 else 60,
             "bitrateKbps": kbps,
             "gopS": 0.5 if kbps <= 2048 else 1,
             "auto": True,
@@ -123,6 +108,7 @@ MESSAGES = {
     "unreachable": "Камера недоступна для керування: потрібне підключення через локальну мережу або ZeroTier",
     "empty": "Цей слот порожній. Задайте пресет у налаштуваннях пресетів відео.",
     "invalid": "Перевірте значення пресета",
+    "too-fast": "1920×1080 — щонайбільше 60 к/с (так уміє сенсор камери)",
 }
 
 
@@ -174,6 +160,7 @@ def validate(preset, usb: bool = False) -> dict:
         or fps not in (FPS + USB_FPS if usb else FPS)
         or not MIN_KBPS <= kbps <= MAX_KBPS
         or gop not in GOPS
+        or fps > MAX_FPS_BY_SIZE.get(size, fps)
     ):
         raise ValueError("preset")
     clean = {"name": name, "size": size, "fps": fps, "bitrateKbps": kbps, "gopS": int(gop) if gop == int(gop) else gop}
@@ -236,6 +223,84 @@ def bitrate_commands(kbps: int, channel: int = 0) -> list[str]:
     return [f"cli -s {_section(channel)}.bitrate {int(kbps)}", "killall -1 majestic"]
 
 
+API_FIELDS = (("size", "size"), ("fps", "fps"), ("bitrateKbps", "bitrate"), ("gopS", "gopSize"))
+
+
+def api_changes(preset: dict, channel: int = 0, now=None, rc_set: bool = False) -> dict:
+    """A preset for majestic's HTTP API: only what differs from what the camera holds (so an unchanged
+    size never rebuilds the encoder); the even rate (cbr) once per camera. Never empty."""
+    now = now or {}
+    out = {} if rc_set else {"rcMode": "cbr"}
+    for key, field in API_FIELDS:
+        value = preset.get(key)
+        if value is None:
+            continue
+        held = now.get(key)
+        same = held is not None and (held == value if key == "size" else float(held) == float(value))
+        if not same:
+            out[field] = value
+    if not out:
+        out["bitrate"] = int(preset.get("bitrateKbps") or now.get("bitrateKbps") or 0) or 2048
+    return {f"video{int(channel)}": out}
+
+
+class CameraApi:
+    """majestic's HTTP API on the camera: one request applies a stream's settings in the running streamer
+    (and saves them), then a full frame is asked for so the picture heals at once. The connection and the
+    login that worked are kept, so a change in flight costs one request. Never raises.
+
+    "applied", "failed" (the camera refused a value) or "unsupported" (no such API: use the old way)."""
+
+    def __init__(self, connect=None, timeout=3.0):
+        self._connect = connect or (lambda host: http.client.HTTPConnection(host, 80, timeout=timeout))
+        self._conns = {}
+        self._logins = {}
+        self._lock = threading.Lock()
+
+    def _request(self, host, method, path, body, login):
+        headers = {"Authorization": "Basic " + base64.b64encode(f"{login[0]}:{login[1]}".encode()).decode()}
+        if body is not None:
+            headers["Content-Type"] = "application/json"
+        for attempt in (0, 1):  # a kept connection the camera closed: once more on a fresh one
+            conn = self._conns.get(host) or self._connect(host)
+            self._conns[host] = conn
+            try:
+                conn.request(method, path, body, headers)
+                response = conn.getresponse()
+                response.read()
+                return response.status
+            except (OSError, http.client.HTTPException):
+                conn.close()
+                self._conns.pop(host, None)
+                if attempt:
+                    raise
+        return 0
+
+    def apply(self, host, credentials, changes) -> dict:
+        body = json.dumps(changes).encode()
+        with self._lock:
+            logins = [self._logins[host]] if host in self._logins else []
+            logins += [c for c in credentials if c[1] and c not in logins]
+            for login in logins:
+                try:
+                    status = self._request(host, "POST", "/api/v1/config", body, login)
+                except (OSError, http.client.HTTPException):
+                    return {"state": "unsupported"}
+                if status in (401, 403):
+                    continue
+                if status == 400:
+                    return {"state": "failed", "message": "Камера не прийняла це значення"}
+                if not 200 <= status < 300:
+                    return {"state": "unsupported"}
+                self._logins[host] = login
+                try:  # a full frame now: not every firmware has it, and it is not needed for success
+                    self._request(host, "GET", "/request/idr", None, login)
+                except (OSError, http.client.HTTPException):
+                    pass
+                return {"state": "applied"}
+            return {"state": "unsupported"}
+
+
 # A reload's exit code, or a setting an older majestic does not know, is not a failure.
 OPTIONAL_COMMANDS = ("killall", "cli -s .video0.rcMode", "cli -s .video1.rcMode")
 
@@ -285,8 +350,11 @@ class VideoPresetsRuntime(Simulated, QObject):
     changed = Signal()
     _done = Signal(str, object, object)  # device id, what was applied, result
 
-    def __init__(self, store, devices, connections, apply, run_async=True, clock=None, usb_info=None):
+    def __init__(self, store, devices, connections, apply, run_async=True, clock=None, usb_info=None, api=None):
         super().__init__()
+        # majestic's HTTP API, (host, changes) -> result: a preset without a pause; None = the old way only.
+        self._api = api
+        self._rc_set = set()  # device ids already set to an even rate (cbr) through the API
         # What the camera told about the USB device (camera_features «usb»): what the firmware lets the
         # station set (controls) and the capture card's modes (size × frames).
         self._usb_info = usb_info or (lambda: {"controls": list(USB_CONTROLS), "modes": []})
@@ -357,6 +425,11 @@ class VideoPresetsRuntime(Simulated, QObject):
         if not isinstance(camera, dict):
             ladder = build_usb_ladder(self._usb().get("modes")) if self._channel == USB_CHANNEL else DEFAULTS
             camera = {"slots": {k: dict(v) for k, v in ladder.items()}, "active": "", "bitrateKbps": 0}
+        elif self._channel != USB_CHANNEL:
+            # The station's own presets follow its present ladder (1280×720 since 2.0.38); the pilot's stay.
+            for key, preset in list((camera.get("slots") or {}).items()):
+                if isinstance(preset, dict) and preset.get("auto") and key in DEFAULTS:
+                    camera["slots"][key] = dict(DEFAULTS[key])
         return camera
 
     def _usb(self):
@@ -502,7 +575,8 @@ class VideoPresetsRuntime(Simulated, QObject):
             self._channel = saved
 
     def _auto_keys(self):
-        """The presets «Авто» may use: within the pilot's highest bitrate."""
+        """The presets «Авто» may use: within the pilot's highest bitrate. apply() keeps the picture size in
+        «Авто», so no preset ever pauses the video there."""
         limit = self._limits()["maxKbps"]
         keys = [k for k in KEYS if self._slot(k) is not None and self._slot(k)["bitrateKbps"] <= limit]
         return keys or [k for k in KEYS if self._slot(k) is not None][:1]
@@ -549,7 +623,9 @@ class VideoPresetsRuntime(Simulated, QObject):
         self._message, self._ok = text, ok
         self.changed.emit()
 
-    def _start(self, what, lines, text="Застосовую в камері…"):
+    def _start(self, what, lines, text="Застосовую в камері…", changes=None):
+        """Into the camera: through its HTTP API when ``changes`` are given (then read back over SSH),
+        else — or when the firmware has no such API — the SSH ``lines``."""
         device_id = self._device_id()
         if not device_id:
             self._say(MESSAGES["no-camera"], False)
@@ -563,10 +639,17 @@ class VideoPresetsRuntime(Simulated, QObject):
             return False
         self._busy = True
         self._say(text, True)
+        api = self._api if changes and self._channel != USB_CHANNEL else None
+        read_lines = read_commands(self._channel)
 
         def work():
             try:
-                result = self._apply(host, lines)
+                result = api(host, changes) if api else {"state": "unsupported"}
+                if result.get("state") == "applied":
+                    read = self._apply(host, read_lines)
+                    result = {**(read if read.get("state") == "applied" else {"state": "applied"}), "via": "api"}
+                elif result.get("state") == "unsupported":
+                    result = self._apply(host, lines)
             except Exception:
                 result = {"state": "failed", "message": cs.MESSAGES["failed"]}
             self._done.emit(device_id, what, result)
@@ -608,14 +691,27 @@ class VideoPresetsRuntime(Simulated, QObject):
             self._say(MESSAGES["empty"], False)
             return False
         if self.auto:
-            # «Авто» keeps to the pilot's limits: the fewest frames and what matters more.
+            # «Авто» keeps the picture size (no pause) and the pilot's limits: the fewest frames, what matters more.
             limits = self._limits()
-            size, fps = picture_within(preset["bitrateKbps"], limits["minFps"], limits["priority"])
-            preset = {**preset, "size": size, "fps": fps}
+            size = self._held_size() or preset["size"]
+            preset = {**preset, "size": size, "fps": auto_fps(preset, size, limits["minFps"], limits["priority"])}
         return self._start(
             {"key": key, "bitrateKbps": preset["bitrateKbps"], "want": preset},
             commands(preset, self._channel, self._usb_controls()) + read_commands(self._channel),
+            changes=self._changes(preset),
         )
+
+    def _held_size(self):
+        now = self.cameraNow
+        return now.get("size", "") if now.get("known") else ""
+
+    def _changes(self, preset):
+        return api_changes(preset, self._channel, self.cameraNow, self._device_id() in self._rc_set)
+
+    def _heavy(self, preset):
+        """A preset that changes the picture size: the encoder is rebuilt, a short pause in the video."""
+        held = self._held_size()
+        return bool(held) and preset.get("size") != held
 
     # --- «Зараз у камері»: the stream's settings in the camera, read back and set one by one --------
     @Property("QVariantMap", notify=changed)
@@ -706,6 +802,7 @@ class VideoPresetsRuntime(Simulated, QObject):
         return self._start(
             {"manual": True, "bitrateKbps": preset["bitrateKbps"], "want": preset},
             commands(preset, self._channel, self._usb_controls()) + read_commands(self._channel),
+            changes=self._changes(preset),
         )
 
     # --- the flight bar: one row per stream ---------------------------------------------
@@ -736,11 +833,25 @@ class VideoPresetsRuntime(Simulated, QObject):
         if self.simulating:
             c = self.sim_choice(channel)
             ladder = build_usb_ladder(SIM_USB_MODES) if channel_of(channel) == USB_CHANNEL else DEFAULTS
-            return [{**_brief(ladder[k]), "key": k, "active": k == c["key"] and not c["auto"]} for k in KEYS]
+            held = self.sim_choice(channel)["size"]
+            return [
+                {
+                    **_brief(ladder[k]),
+                    "key": k,
+                    "active": k == c["key"] and not c["auto"],
+                    "heavy": ladder[k]["size"] != held,
+                }
+                for k in KEYS
+            ]
 
         def rows():
             return [
-                {**_brief(self._slot(k)), "key": k, "active": k == self.activeKey and not self.auto}
+                {
+                    **_brief(self._slot(k)),
+                    "key": k,
+                    "active": k == self.activeKey and not self.auto,
+                    "heavy": self._heavy(self._slot(k)),
+                }
                 for k in KEYS
                 if self._slot(k) is not None
             ]
@@ -838,7 +949,11 @@ class VideoPresetsRuntime(Simulated, QObject):
         except (ValueError, TypeError):
             self._say(MESSAGES["invalid"], False)
             return False
-        return self._start({"bitrateKbps": int(kbps)}, lines)
+        return self._start(
+            {"bitrateKbps": int(kbps)},
+            lines,
+            changes={f"video{self._channel}": {"bitrate": int(kbps)}},
+        )
 
     @Slot(int, result=bool)
     def stepBitrate(self, direction):
@@ -859,6 +974,8 @@ class VideoPresetsRuntime(Simulated, QObject):
 
         if "read" in result:
             self._now[device_id] = {"video": dict(result["read"]), "at": _time.strftime("%H:%M:%S")}
+        if result.get("via") == "api" and what.get("want"):
+            self._rc_set.add(device_id)
         if what.get("read"):
             self._say("", True)
             return
@@ -905,7 +1022,10 @@ class VideoPresetsRuntime(Simulated, QObject):
         try:
             clean = validate(dict(preset), self._channel == USB_CHANNEL)
         except (ValueError, TypeError):
-            self._say(MESSAGES["invalid"], False)
+            fast = str(preset.get("size")) in MAX_FPS_BY_SIZE and int(preset.get("fps") or 0) > MAX_FPS_BY_SIZE.get(
+                str(preset.get("size")), 999
+            )
+            self._say(MESSAGES["too-fast" if fast else "invalid"], False)
             return False
         clean.pop("auto", None)  # edited by the pilot: the station leaves it as it is
         camera = self._camera()

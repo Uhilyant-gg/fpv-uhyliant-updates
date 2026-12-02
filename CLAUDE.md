@@ -29,7 +29,21 @@
   shows each preset in short (size · fps · Mbit/s) and «Авто» with its limits; the row shows size and codec
   as read from the camera (nowFor/wantFor/readFor: the station reads a stream it does not know by itself,
   once a minute at most), received fps and Mbit/s, delay; what the camera holds otherwise than the preset is
-  yellow. Collect further remarks; release only on «випускай».
+  yellow. Also (owner, 2026-12-02, after researching the SSC30KQ): a preset goes into the camera without a
+  pause — majestic's HTTP API (CameraApi: one POST /api/v1/config with only what differs from what the camera
+  holds, cbr once per camera, kept connection and login, then GET /request/idr best effort; then read-back
+  over SSH); SSH `cli -s` + `killall -1` stays as the fallback (old firmware without the API). Flight size
+  1280×720: the station's ladder is all 720p (30 fps below 3 Mbit/s, 60 above; old station-built presets move
+  to it, the pilot's stay); 1920×1080 only set by hand (≤60 fps, IMX335: 720p up to 120, FPS adds 120);
+  a preset of another size than the camera holds is ⚠ in the menu (encoder rebuild, short pause), «Авто»
+  keeps the held size and only changes fps (auto_fps) / bitrate / gop. NOT verified on the real SSC30KQ
+  (API path, /request/idr, login over HTTP). Collect further remarks; release only on «випускай».
+- Decided for later (owner, 2026-12-02), with our firmware patches (newest OpenIPC + our add-ons, not done
+  yet): presets stored on the camera itself, the station sends only the preset's number and the camera
+  applies everything at once; «Авто» can then run on the camera (faster, independent of the link to the
+  station). Also from the research: /api/v1/config.json gives every key with its range (learn limits from
+  the firmware), /metrics (no login) gives venc0_bitrate_kbps and isp_* for the real values on the bar,
+  bitrate 0 = «Автоматично» in builds from 2026-10 (show it as «Авто (камера)»), night mode via /night/*.
 - 2.0.37 (2026-12-02): RELEASED to the test channel (PR #249, run 46950212749 green; public manifest =
   2.0.37; delayed ~2.5 h by a GitHub Actions outage). CodeQL fixes merged to main without a release (PR #250:
   disabled stub workflows get `permissions: {}`, relay tests no longer bind 0.0.0.0; alerts #1–#3, #8, #9

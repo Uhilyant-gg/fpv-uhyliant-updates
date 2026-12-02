@@ -440,6 +440,7 @@ def main():
             lines,
         ),
         usb_info=lambda: camera_features.features.get('usb') or {},
+        api=lambda host, changes, _api=video_presets.CameraApi(): _api.apply(host, camera_logins(), changes),
     )
     v.host_resolver = connections.host_for
     secondary.host_resolver = connections.host_for

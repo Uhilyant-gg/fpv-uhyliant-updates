@@ -141,7 +141,7 @@ Item {
     label: "Що важливіше"
     ComboBox {
      objectName: "autoPriority"; anchors.fill: parent
-     model: ["Плавність (кадри/с)", "Чіткість (розмір)"]
+     model: ["Плавність (кадри пресета)", "Чіткість (менше кадрів)"]
      currentIndex: parent.parent.parent.limits.priority === "detail" ? 1 : 0
      onActivated: function(i) { videoPresets.setAutoLimit("priority", i === 1 ? "detail" : "smooth") }
     }
@@ -222,6 +222,16 @@ Item {
      ComboBox { id: fpsBox; objectName: "videoPresetFps"; model: root.fpsList; displayText: currentText + " к/с"; Layout.fillWidth: true }
      SpinBox { id: bitrateBox; objectName: "videoPresetBitrate"; from: 256; to: 20000; stepSize: 256; editable: true; textFromValue: function(v) { return v + " кбіт/с" }; valueFromText: function(t) { return parseInt(t) }; Layout.fillWidth: true }
      ComboBox { id: gopBox; objectName: "videoPresetGop"; model: videoPresets.gopChoices; displayText: "кадр кожні " + currentText.replace(".", ",") + " с"; Layout.fillWidth: true }
+    }
+    Text {
+     text: "1280×720 — стандарт, до 120 к/с; 1920×1080 — до 60 к/с. Пресет з іншим розміром, ніж зараз у камері, при перемиканні дає коротку паузу картинки (⚠ у меню)."
+     color: root.sub; font.pixelSize: 11; wrapMode: Text.Wrap; Layout.fillWidth: true
+    }
+    Text {
+     objectName: "videoPresetEditorError"
+     visible: !videoPresets.messageOk && videoPresets.message !== ""
+     text: videoPresets.message
+     color: root.red; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true
     }
     RowLayout {
      spacing: 8

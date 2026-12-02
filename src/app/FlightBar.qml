@@ -296,7 +296,8 @@ Rectangle {
     model: presetMenu.items
     delegate: MenuItem {
      required property var modelData
-     text: (modelData.active ? "✓  " : "     ") + modelData.key + " · " + modelData.name + "  —  " + presetMenu.brief(modelData)
+     text: (modelData.active ? "✓  " : "     ") + modelData.key + " · " + modelData.name + "  —  " + presetMenu.brief(modelData) + (modelData.heavy ? "  ⚠" : "")
+     HoverHint { delay: 600; visible: !!modelData.heavy; text: "Інший розмір картинки: камера перебудує відео, коротка пауза. «Авто» такий пресет не вибирає." }
      onTriggered: videoPresets.chooseFor(presetMenu.channel, modelData.key)
     }
     onObjectAdded: function(index, object) { presetMenu.insertItem(index + 1, object) }
