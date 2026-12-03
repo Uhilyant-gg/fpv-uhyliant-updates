@@ -129,3 +129,25 @@ def test_the_reticle_and_horizon_look_is_kept_in_the_preset_and_they_never_move(
         "opacity": 0.8,
     }, "kept after a restart"
     assert not station.setOSDElementPosition("reticle", 10, 10), "always in the centre"
+
+
+def test_each_preset_keeps_its_own_warnings(tmp_path):
+    station, rt = make(tmp_path)
+    assert station.setAlertThreshold("cellCount", 4)
+    first = rt.activeId
+    assert rt.create("Крило")
+    assert station.setAlertThreshold("cellCount", 6)
+    assert rt.select(first) and station.alertThresholds["cellCount"] == 4, "the warnings come back with the preset"
+    second = [p["id"] for p in rt.presets if p["id"] != first][0]
+    assert rt.select(second) and station.alertThresholds["cellCount"] == 6
+
+
+def test_an_old_preset_takes_the_warnings_the_station_holds(tmp_path):
+    station, _rt = make(tmp_path)
+    assert station.setAlertThreshold("cellCount", 3)
+    data = json.loads((tmp_path / "osd-presets.json").read_text(encoding="utf-8"))
+    for preset in data["presets"]:
+        preset.pop("alerts", None)
+    (tmp_path / "osd-presets.json").write_text(json.dumps(data), encoding="utf-8")
+    rt = OsdPresetsRuntime(station, tmp_path / "osd-presets.json")
+    assert rt._find(rt.activeId)["alerts"]["cellCount"] == 3, "nothing changes for the pilot"

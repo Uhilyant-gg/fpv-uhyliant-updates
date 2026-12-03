@@ -227,10 +227,11 @@ class NavigationUiPolicyTests(unittest.TestCase):
         )
 
     def test_station_settings_hold_drones_controller_broadcast_and_transfer(self):
-        self.assertIn('function openVehicleSettings(key){openStationSettings(key||"presets")}', self.main)
+        self.assertIn('function openVehicleSettings(key){openStationSettings(key||"controller")}', self.main)
         self.assertNotIn('vehicleSettingsPopup', self.main)
         settings = self.main.split('title:"Налаштування станції"', 1)[1].split('onCloseRequested', 1)[0]
-        for tab in ('{key:"presets"', '{key:"controller"', '{key:"recording"', '{key:"broadcast"', '{key:"station"'):
+        self.assertNotIn('{key:"presets"', self.main, 'owner, 2026-12-03: warnings live in the OSD preset')
+        for tab in ('{key:"controller"', '{key:"recording"', '{key:"broadcast"', '{key:"station"'):
             self.assertIn(tab, settings)
         # ZeroTier keeps itself working: its state lives in «Сервери», on the device card and in the device ⚙.
         self.assertIn(

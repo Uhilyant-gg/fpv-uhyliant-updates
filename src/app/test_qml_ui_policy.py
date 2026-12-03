@@ -57,7 +57,6 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "OsdSettingsPanel.qml",
                 "PairingPanel.qml",
                 "PreflightPanel.qml",
-                "PresetsPanel.qml",
                 "StreamSettingsPanel.qml",
                 "StreamsSidebar.qml",
                 "PictureEffect.qml",
