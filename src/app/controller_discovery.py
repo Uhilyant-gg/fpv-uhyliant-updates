@@ -22,7 +22,7 @@ from typing import Any, Callable, Iterable, Mapping
 
 TRANSPORT_USB_HID = "usb-hid"
 DEFAULT_MAX_AGE_SECONDS = 1.0
-_MAX_CHANNELS = 16
+_MAX_CHANNELS = 32  # EdgeTX has 32 output channels; our script sends them all
 _MAX_NAME_LENGTH = 64
 
 
@@ -95,6 +95,9 @@ def discover_controllers(source: Any, clock: Callable[[], float] | None = None) 
             "connected": channels is not None,
             "channels": channels,
             "observedAt": observed_at,
+            # "us": µs as the radio shows them (our script); else the joystick's raw scale.
+            "unit": "us" if raw.get("unit") == "us" else "raw",
+            "via": "script" if raw.get("via") == "script" else "joystick",
         }
         if key is None:
             unidentified.append({**entry, "id": None, "reasonCode": "controller-identity-unavailable"})
@@ -245,8 +248,20 @@ class WinMMJoystickSource:
 
 
 def default_source() -> Any:
-    """Return the platform controller source, or ``None`` when none is available."""
+    """Our radio script over USB serial first (every channel as the radio has it), else the radio as a
+    Windows joystick (6 axes); ``None`` when neither can be used."""
+    from controller_serial import CombinedSource, RadioSerialSource
+
     try:
-        return WinMMJoystickSource()
+        joystick = WinMMJoystickSource()
     except (ControllerSourceUnavailable, OSError):
+        joystick = None
+    try:
+        import PySide6.QtSerialPort  # noqa: F401
+
+        serial = RadioSerialSource()
+    except ImportError:
+        serial = None
+    if serial is None and joystick is None:
         return None
+    return CombinedSource(serial, joystick)

@@ -117,6 +117,7 @@ Item {
  // A dot is a problem when it is red or amber; green and grey are fine or simply not used.
  function bad(c) { return Qt.colorEqual(c, root.red) || Qt.colorEqual(c, root.amber) }
  readonly property var health: cameraFeatures.features.health || ({})
+ readonly property bool guardKnown: typeof cameraGuard !== "undefined" && cameraGuard !== null
  function tempColor() {
   if (root.health.videoService === false) return root.red
   var t = root.health.tempC
@@ -212,6 +213,38 @@ Item {
     value: cameraFeatures.healthText
     detail: root.health.tempC !== undefined && root.health.tempC !== null ? "Чип до 75 °C — добре, 75–90 °C — гарячий, від 90 °C — перегрів: камера може пригальмовувати або перезапуститися." : ""
     dot: root.tempColor()
+    // The camera's integrity check (owner, 2026-12-03) under «⋯», read-only.
+    Button {
+     id: cameraMore
+     objectName: "cameraHealthMore"
+     visible: root.guardKnown
+     text: "⋯"; flat: true; width: 32; height: 26; padding: 0
+     onClicked: cameraMenu.open()
+     Menu {
+      id: cameraMenu
+      y: cameraMore.height
+      MenuItem { objectName: "cameraCheck"; text: cameraGuard.busy ? "Перевіряю…" : "Перевірити камеру"; enabled: !cameraGuard.busy; onTriggered: cameraGuard.check() }
+     }
+    }
+    below: [
+     Text {
+      objectName: "cameraCheckResult"
+      visible: root.guardKnown && (cameraGuard.reportText !== "" || cameraGuard.message !== "")
+      text: !root.guardKnown ? "" : [cameraGuard.reportText, cameraGuard.message].filter(function (t) { return t !== "" }).join(" · ")
+      color: root.guardKnown && cameraGuard.reportText.indexOf("⚠") === 0 ? root.amber : root.sub
+      font.pixelSize: 12; wrapMode: Text.WordWrap
+      Layout.fillWidth: true
+     },
+     Repeater {
+      model: root.guardKnown ? cameraGuard.report : []
+      Text {
+       objectName: "cameraCheckLine"
+       text: (modelData.ok === false ? "⚠ " : (modelData.ok ? "✓ " : "? ")) + modelData.name + ": " + modelData.text
+       color: modelData.ok === false ? root.amber : root.sub
+       font.pixelSize: 12
+      }
+     }
+    ]
    }
    Line_ {
     id: usbLine
@@ -257,6 +290,14 @@ Item {
      }
     }
     below: [
+     // The flight controller as a port on this PC (owner, 2026-12-03): configurators connect here.
+     Text {
+      objectName: "fcPortBridge"
+      visible: fcLink.streaming && typeof fcPortBridge !== "undefined" && fcPortBridge !== null
+      text: visible ? "На цьому ПК: " + fcPortBridge.text + " (налаштовуйте лише на землі)" : ""
+      color: root.sub; font.pixelSize: 12; wrapMode: Text.WordWrap
+      Layout.fillWidth: true
+     },
      Text {
       objectName: "fcUartAuditResult"
       visible: fcLink.uartAuditText !== ""

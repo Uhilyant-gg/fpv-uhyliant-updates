@@ -209,18 +209,6 @@ class SetupSimRuntime(QObject):
         except (AttributeError, KeyError, TypeError):
             return None
 
-    def _auto_key(self):
-        """What «Авто» picks for the simulated link."""
-        if self._has('dropout'):
-            return '3'
-        if self._has('loss'):
-            return '4'
-        if self._has('weak'):
-            return '5'
-        if self._has('latency') or self._has('obstruction'):
-            return '6'
-        return '8'
-
     def _tick(self):
         if self._tour and self._clock() - self._tour_at >= TOUR_S:
             keys = [k for _, k, _, _ in SCENARIO_LIST]
@@ -441,6 +429,34 @@ class SetupSimRuntime(QObject):
             'mount': {'angle': 35, 'source': 'auto', 'autoAngle': 35, 'samples': 40, 'needed': 40},
             'droneHeading': -1.0,  # the teaching flight has the flight controller's heading
             'dishHeading': 181.4,
+            'quality': self._starlink_quality(obstructed, latency),
+        }
+
+    def _starlink_quality(self, obstructed, latency):
+        # 5 minutes in 5-second points: a dip now and then; an obstruction or loss pulls it down.
+        t = int(self._elapsed())
+        series = []
+        for k in range(60):
+            moment = t - (59 - k) * 5
+            dip = (moment // 5) % 23 == 0
+            bad = (obstructed or self._has('loss')) and k >= 50
+            q = 55 if bad else (80 if dip else 97 + (moment % 3))
+            series.append(
+                {
+                    'q': min(100, q),
+                    'drop': round(100 - min(100, q), 1),
+                    'ms': latency,
+                    'blocked': obstructed and k >= 50,
+                }
+            )
+        last = series[-12:]
+        return {
+            'pct': round(sum(p['q'] for p in last) / len(last)),
+            'series': series,
+            'downMbps': 3.1,
+            'upMbps': 0.4,
+            'mb': 131.3,
+            'flightMb': round(0.44 * self._elapsed(), 1),
         }
 
     def _compute(self):
@@ -466,6 +482,21 @@ class SetupSimRuntime(QObject):
                 'level': doctor['level'],
                 'text': doctor['text'],
                 'details': doctor['details'],
+                # Two outages for show in «Зв’язок» and how their side is named.
+                'outages': [
+                    {
+                        'time': '12:04:51',
+                        'seconds': 4,
+                        'side': 'тарілка',
+                        'cause': 'перешкода в небі (дерева, будівлі, корпус дрона)',
+                    },
+                    {
+                        'time': '12:09:17',
+                        'seconds': 2,
+                        'side': 'інтернет / сервер',
+                        'cause': 'Starlink працював — причина між Starlink і ПК (інтернет, ZeroTier)',
+                    },
+                ],
             },
             'starlinkDish': self._starlink(),
             'connections': {
@@ -480,6 +511,17 @@ class SetupSimRuntime(QObject):
                 },
                 'zerotierState': 'ok',
                 'zerotierText': '',
+            },
+            'cameraGuard': {
+                'message': 'Перевірено о 12:00 (симуляція)',
+                'report': [
+                    {'name': 'Прошивка', 'ok': True, 'text': '2.6.03.01'},
+                    {'name': 'Вільне місце', 'ok': True, 'text': '2 МБ'},
+                    {'name': 'Відео-сервіс', 'ok': True, 'text': 'працює'},
+                    {'name': 'Сторож камери', 'ok': True, 'text': 'працює'},
+                    {'name': 'Пам’ять камери', 'ok': True, 'text': 'без помилок'},
+                    {'name': 'Температура', 'ok': not hot, 'text': '92 °C' if hot else '58 °C'},
+                ],
             },
             'cameraFeatures': {
                 'features': {
@@ -508,11 +550,16 @@ class SetupSimRuntime(QObject):
                 + 'MAVLink · порт ttyS2 · 115200 · Betaflight',
                 'streaming': not self._has('telemetry'),
             },
-            'controller': {'health': 'ready', 'summary': 'Пульт готовий', 'controllerName': 'RadioMaster TX16S'},
+            'controller': {
+                'health': 'ready',
+                'summary': 'Пульт готовий',
+                'controllerName': 'RadioMaster TX16S',
+                'restored': True,
+            },
             'groupServer': {
                 'serverPingMs': (160 if self._has('latency') else 41) + int(3 * math.sin(self._elapsed() / 2))
             },
-            'videoPresets': {'label': 'Авто', 'autoKey': self._auto_key()},
+            'videoPresets': {'label': 'Авто'},
             'dvr': {
                 'recording': rec,
                 'canStart': not self._has('disk'),

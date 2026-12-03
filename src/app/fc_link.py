@@ -146,6 +146,7 @@ class FcLinkRuntime(Simulated, QObject):
     changed = Signal()
     _detected = Signal(str, object)
     _data = Signal(int, bytes)
+    rawData = Signal(bytes)  # everything the flight controller sends (for the port bridge)
     _ended = Signal(int)
     _audited = Signal(object)
 
@@ -196,6 +197,7 @@ class FcLinkRuntime(Simulated, QObject):
         self._audit_busy = False
         self._audit_text = ""
         self._audit_report: dict = {}
+        self._external = False
 
     # --- saved per camera: what was found, and what the pilot set by hand ------------------
     def _load(self) -> dict:
@@ -464,7 +466,7 @@ class FcLinkRuntime(Simulated, QObject):
             self._ended.emit(generation)
 
         self._run(work)
-        if link["protocol"] == "MSP":
+        if link["protocol"] == "MSP" and not self._external:
             self._poll.start()
 
     def _ensure_mavlink_listens(self):
@@ -478,9 +480,30 @@ class FcLinkRuntime(Simulated, QObject):
         if not connected and (not listens or not getattr(m, "enabled", True)):
             m.configure(f"udpin:127.0.0.1:{MAVLINK_LOCAL_PORT}", 57600, True)
 
+    def write(self, data: bytes) -> bool:
+        """Bytes to the flight controller (from the PC's configurator through the port bridge)."""
+        channel = self._channel
+        if channel is None:
+            return False
+        try:
+            channel.sendall(bytes(data))
+            return True
+        except Exception:
+            return False
+
+    def setExternal(self, on: bool):
+        """A configurator on the PC talks to the flight controller: the station's own questions stop,
+        so its answers are not mixed with the configurator's."""
+        self._external = bool(on)
+        if on:
+            self._poll.stop()
+        elif self._channel is not None and (self._link() or {}).get("protocol") == "MSP":
+            self._poll.start()
+
     def _route(self, generation, data):
         if generation != self._generation:
             return
+        self.rawData.emit(bytes(data))
         protocol = (self._link() or {}).get("protocol")
         self._data_at = self._clock()
         if self._state != "streaming":
@@ -497,7 +520,7 @@ class FcLinkRuntime(Simulated, QObject):
             self._crsf.feed(data)
 
     def _ask_msp(self):
-        commands = (1, 2, 3, 101, 106, 108, 109, 110)
+        commands = (1, 2, 3, 101, 105, 106, 108, 109, 110)
         command = commands[self._poll_index % len(commands)]
         self._poll_index += 1
         channel = self._channel

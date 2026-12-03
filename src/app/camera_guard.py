@@ -1,0 +1,295 @@
+"""Our small guard on the camera (owner, 2026-12-03, from the R2D2 list: items 10, 15, 16).
+
+A busybox shell script, installed and kept up to date by the station itself over SSH (official OpenIPC +
+our add-ons, nothing for the pilot to do), started at boot:
+
+* 10 — the network watchdog: while the station talks to the camera it leaves a note on it every 20 s
+  (``/tmp/uh_station``: armed or not, the station's address). When the notes stop for 3 minutes the
+  camera restarts its network, after 15 minutes it reboots — but only when the last note said "not armed"
+  (a drone in the air keeps its video whatever happens), and only after the station was seen since boot,
+  so a camera on the bench without a station is never rebooted in a loop.
+* 16 — Wi-Fi off after ARM: the camera's Wi-Fi is switched off while armed (less heat and radio noise near
+  the video), unless the station reaches the camera through that Wi-Fi; back on after disarm.
+* 15 — a read-only integrity check on request («Обладнання» → «Камера» → «⋯» → «Перевірити камеру»):
+  firmware, free space, video service, our guard, file system errors, temperature.
+
+The C camera agent (DELIVERY_ROADMAP P0.12) takes these over later; until then this stays tiny and safe.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+import threading
+import time
+
+from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
+from simulation import NOT_SIMULATED, Simulated
+
+NOTE_EVERY_MS = 20000
+RESTART_NET_S = 180
+REBOOT_S = 900
+GUARD = "/usr/bin/uhguard"
+INIT = "/etc/init.d/S99uhguard"
+NOTE = "/tmp/uh_station"
+
+SCRIPT = f"""#!/bin/sh
+# FPV Uhyliant camera guard (installed by the station; do not edit, the station rewrites it).
+NOTE={NOTE}
+net_done=0
+wifi_off=0
+while true; do
+  sleep 10
+  [ -f "$NOTE" ] || continue
+  now=$(date +%s)
+  seen=$(sed -n 's/^at=//p' "$NOTE")
+  armed=$(sed -n 's/^armed=//p' "$NOTE")
+  station=$(sed -n 's/^station=//p' "$NOTE")
+  [ -n "$seen" ] || continue
+  age=$((now - seen))
+  # 16: Wi-Fi off while armed, unless the station comes through it.
+  if [ -d /sys/class/net/wlan0 ]; then
+    via_wifi=0
+    [ -n "$station" ] && ip route get "$station" 2>/dev/null | grep -q "dev wlan0" && via_wifi=1
+    if [ "$armed" = 1 ] && [ $via_wifi = 0 ] && [ $wifi_off = 0 ]; then
+      ifconfig wlan0 down && wifi_off=1 && logger -t uhguard "wifi off: armed"
+    elif [ "$armed" != 1 ] && [ $wifi_off = 1 ]; then
+      ifconfig wlan0 up && wifi_off=0 && logger -t uhguard "wifi on: disarmed"
+    fi
+  fi
+  # 10: the network watchdog, never while the last note said armed.
+  [ "$armed" = 1 ] && continue
+  if [ $age -lt {RESTART_NET_S} ]; then net_done=0; continue; fi
+  if [ $age -ge {REBOOT_S} ]; then
+    logger -t uhguard "no station for $age s: reboot"
+    rm -f "$NOTE"; sync; reboot; exit 0
+  fi
+  if [ $net_done = 0 ]; then
+    net_done=1
+    logger -t uhguard "no station for $age s: network restart"
+    if [ -x /etc/init.d/S40network ]; then /etc/init.d/S40network restart; else ifdown -a; ifup -a; fi
+  fi
+done
+"""
+
+INIT_SCRIPT = f"""#!/bin/sh
+case "$1" in
+  start) start-stop-daemon -S -b -q -x {GUARD} ;;
+  stop) killall uhguard 2>/dev/null ;;
+  restart) killall uhguard 2>/dev/null; sleep 1; start-stop-daemon -S -b -q -x {GUARD} ;;
+esac
+"""
+
+SCRIPT_MD5 = hashlib.md5(SCRIPT.encode()).hexdigest()
+
+
+def note_command(armed: bool) -> str:
+    """The station's note; the camera fills in its own clock and the station's address."""
+    a = 1 if armed else 0
+    return (
+        f"printf 'at=%s\\narmed={a}\\nstation=%s\\n' \"$(date +%s)\" "
+        f"\"$(echo $SSH_CLIENT | cut -d' ' -f1)\" > {NOTE}.new && mv {NOTE}.new {NOTE}"
+    )
+
+
+def install_commands() -> list[str]:
+    return [
+        f"cat > {GUARD} <<'UHGUARD_EOF'\n{SCRIPT}UHGUARD_EOF",
+        f"chmod 755 {GUARD}",
+        f"cat > {INIT} <<'UHGUARD_EOF'\n{INIT_SCRIPT}UHGUARD_EOF",
+        f"chmod 755 {INIT}",
+        f"{INIT} restart",
+    ]
+
+
+CHECK_COMMANDS = {
+    "release": "sed -n 's/^OPENIPC_VERSION=//p;s/^BUILD_ID=//p' /etc/os-release | head -1",
+    "overlay": "df -k /overlay 2>/dev/null | tail -1",
+    "majestic": "pidof majestic",
+    "guard": f"md5sum {GUARD} 2>/dev/null | cut -d' ' -f1; pidof uhguard",
+    "fsErrors": "dmesg 2>/dev/null | grep -ciE 'squashfs error|jffs2.*(error|crc)|ubifs.*error|I/O error'",
+    "temp": "ipcinfo --temp 2>/dev/null",
+    "uptime": "cut -d. -f1 /proc/uptime",
+}
+
+
+def _ok(code_text):
+    if isinstance(code_text, tuple):
+        return code_text[0] == 0, str(code_text[1]).strip()
+    return True, str(code_text or "").strip()
+
+
+def check_report(answers: dict) -> list[dict]:
+    """Every line {name, ok, text}; ok is None when the camera could not say (unknown stays unknown)."""
+    lines = []
+    _, release = _ok(answers.get("release"))
+    lines.append({"name": "Прошивка", "ok": None if not release else True, "text": release or "невідомо"})
+    _, overlay = _ok(answers.get("overlay"))
+    parts = overlay.split()
+    if len(parts) >= 4 and parts[3].isdigit():
+        free = int(parts[3])
+        lines.append(
+            {"name": "Вільне місце", "ok": free >= 512, "text": f"{free // 1024} МБ" if free >= 1024 else f"{free} КБ"}
+        )
+    else:
+        lines.append({"name": "Вільне місце", "ok": None, "text": "невідомо"})
+    code_ok, pid = _ok(answers.get("majestic"))
+    lines.append(
+        {"name": "Відео-сервіс", "ok": bool(code_ok and pid), "text": "працює" if code_ok and pid else "не працює"}
+    )
+    _, guard = _ok(answers.get("guard"))
+    rows = guard.splitlines()
+    guard_ok = bool(rows) and rows[0] == SCRIPT_MD5 and len(rows) > 1
+    lines.append(
+        {"name": "Сторож камери", "ok": guard_ok, "text": "працює" if guard_ok else "не встановлено або зупинено"}
+    )
+    _, errors = _ok(answers.get("fsErrors"))
+    if errors.isdigit():
+        n = int(errors)
+        lines.append({"name": "Пам’ять камери", "ok": n == 0, "text": "без помилок" if n == 0 else f"помилок: {n}"})
+    else:
+        lines.append({"name": "Пам’ять камери", "ok": None, "text": "невідомо"})
+    _, temp = _ok(answers.get("temp"))
+    m = re.search(r"-?\d+(\.\d+)?", temp)
+    if m:
+        t = float(m.group())
+        lines.append({"name": "Температура", "ok": t < 90, "text": f"{t:.0f} °C"})
+    _, up = _ok(answers.get("uptime"))
+    if up.isdigit():
+        s = int(up)
+        lines.append({"name": "Працює", "ok": True, "text": f"{s // 3600} год {s % 3600 // 60} хв"})
+    return lines
+
+
+def report_text(lines: list[dict]) -> str:
+    bad = [line for line in lines if line["ok"] is False]
+    if not lines:
+        return ""
+    return "✓ Камера в порядку" if not bad else "⚠ " + "; ".join(f"{b['name']}: {b['text']}" for b in bad)
+
+
+class CameraGuard(Simulated, QObject):
+    changed = Signal()
+    _done = Signal(str, object)
+
+    def __init__(self, devices, connections, shell_for, armed=lambda: None, run_async=True, every_ms=NOTE_EVERY_MS):
+        super().__init__()
+        self._devices, self._connections, self._shell_for = devices, connections, shell_for
+        self._armed = armed
+        self._run_async = run_async
+        self._busy = False
+        self._installed_on = ""
+        self._last_armed = False
+        self._report: list[dict] = []
+        self._message = ""
+        self._done.connect(self._finish)
+        self._timer = QTimer(self)
+        self._timer.setInterval(every_ms)
+        self._timer.timeout.connect(self.tick)
+
+    @Property("QVariantList", notify=changed)
+    def report(self):
+        if (v := self.simulated("report")) is not NOT_SIMULATED:
+            return v
+        return self._report
+
+    @Property(str, notify=changed)
+    def reportText(self):
+        return report_text(self.report)
+
+    @Property(bool, notify=changed)
+    def busy(self):
+        return self._busy
+
+    @Property(str, notify=changed)
+    def message(self):
+        if (v := self.simulated("message")) is not NOT_SIMULATED:
+            return v
+        return self._message
+
+    def start(self):
+        self._timer.start()
+        QTimer.singleShot(3000, self.tick)
+
+    def stop(self):
+        self._timer.stop()
+
+    def _host(self):
+        device = getattr(self._devices, "activeId", "") or ""
+        return (self._connections.control_host(device) if device else ""), device
+
+    def _run(self, work):
+        if self._run_async:
+            threading.Thread(target=work, name="camera-guard", daemon=True).start()
+        else:
+            work()
+
+    def _armed_now(self) -> bool:
+        """The last known arm state: a missing reading keeps the last one."""
+        value = self._armed()
+        if value is not None:
+            self._last_armed = bool(value)
+        return self._last_armed
+
+    @Slot()
+    def tick(self):
+        host, device = self._host()
+        if self._busy or not host:
+            return
+        self._busy = True
+        armed = self._armed_now()
+        install = self._installed_on != device and not armed
+
+        def work():
+            try:
+                with self._shell_for(host) as shell:
+                    if install:
+                        code, out = shell.run(f"md5sum {GUARD} 2>/dev/null | cut -d' ' -f1; pidof uhguard")
+                        rows = str(out).split()
+                        if not rows or rows[0] != SCRIPT_MD5 or len(rows) < 2:
+                            for line in install_commands():
+                                shell.run(line)
+                    shell.run(note_command(armed))
+                result = ("note", device if install else "")
+            except Exception:
+                result = ("note", None)
+            self._done.emit("note", result)
+
+        self._run(work)
+
+    @Slot()
+    def check(self):
+        host, _ = self._host()
+        if self._busy:
+            return
+        if not host:
+            self._message = "Камера не підключена"
+            self.changed.emit()
+            return
+        self._busy = True
+        self._message = "Перевіряю камеру…"
+        self.changed.emit()
+
+        def work():
+            try:
+                with self._shell_for(host) as shell:
+                    answers = {k: shell.run(c) for k, c in CHECK_COMMANDS.items()}
+                result = check_report(answers)
+            except Exception:
+                result = None
+            self._done.emit("check", result)
+
+        self._run(work)
+
+    def _finish(self, kind, result):
+        self._busy = False
+        if kind == "note":
+            _, installed = result
+            if installed:
+                self._installed_on = installed
+        elif result is None:
+            self._message = "Камера не відповіла"
+        else:
+            self._report = result
+            self._message = time.strftime("Перевірено о %H:%M")
+        self.changed.emit()

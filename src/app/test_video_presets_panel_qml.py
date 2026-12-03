@@ -66,7 +66,12 @@ def all_named(name):
 
 rows = all_named('videoPresetEdit')
 assert len(rows) == 9, len(rows)
-assert not all_named('videoPresetsNow') and not all_named('videoPresetsAuto'), 'only the setup here'
+assert all_named('videoPresetsNow0'), '«ЗАРАЗ»: a row for Кам 1'
+assert len(all_named('autoMaxKbpsSlider')) == 1 and len(all_named('autoMaxDelaySlider')) == 1, 'AUTO: the limits as sliders'
+all_named('autoReaction_fast')[0].clicked.emit()
+app.processEvents()
+assert runtime.autoLimits['reaction'] == 'fast'
+assert runtime.setAutoLimit('minKbps', 8192) and runtime.autoLimits['maxKbps'] == 8192, 'the lower limit takes the upper along'
 rows[2].clicked.emit()
 app.processEvents()
 assert runtime.activeKey == '' and not sent, 'a click here opens the settings, it does not switch'

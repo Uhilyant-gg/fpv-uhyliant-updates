@@ -299,7 +299,7 @@ class Updater(QObject):
     changed = Signal()
     progressChanged = Signal()
 
-    def __init__(self, root=None, guard=None, network=True):
+    def __init__(self, root=None, guard=None, network=True, settings=None):
         super().__init__()
         self.network = network
         self.root = validate_install_root(root)
@@ -313,10 +313,35 @@ class Updater(QObject):
         self.p = 0
         self.m = {}
         self.w = None
+        # The lowest version allowed to fly, from the last signed manifest; kept, so it holds offline too.
+        self.settings = settings
+        self.min_version = self._stored_min()
 
     @Property(str, constant=True)
     def currentVersion(self):
         return VERSION
+
+    def _stored_min(self):
+        if self.settings is None:
+            return ''
+        value = str(self.settings.value('update/minVersion', '') or '')
+        try:
+            vt(value)
+            return value
+        except Exception:
+            return ''
+
+    @Property(bool, notify=changed)
+    def updateRequired(self):
+        """This version may not fly: the signed manifest says stations below minVersion must update."""
+        try:
+            return bool(self.min_version) and vt(VERSION) < vt(self.min_version)
+        except Exception:
+            return False
+
+    @Property(str, notify=changed)
+    def requiredVersion(self):
+        return self.min_version if self.updateRequired else ''
 
     @Property(str, notify=changed)
     def manifestUrl(self):
@@ -449,6 +474,14 @@ class Updater(QObject):
             self.m = d
             self.available = d['version']
             self.notes = d.get('releaseNotes', [])
+            minimum = d.get('minVersion') or ''
+            try:
+                vt(minimum) if minimum else None
+            except Exception:
+                minimum = ''
+            self.min_version = minimum
+            if self.settings is not None:
+                self.settings.setValue('update/minVersion', minimum)
             self.state = 'available' if vt(d['version']) > vt(VERSION) else 'current'
             self.status = 'Оновлення доступне' if self.state == 'available' else 'Версія актуальна'
         else:

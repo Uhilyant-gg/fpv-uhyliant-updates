@@ -9,6 +9,7 @@ Item {
  id: root
  signal closeRequested()
  signal openStarlink()
+ signal measureDelay()
  // Everything about the network and the link lives here (owner, 2026-12-02): the channel, the
  // internet on this PC, ZeroTier, the dish in short, the charts and the PC network in detail.
  readonly property string deviceId: typeof devicesModel !== "undefined" && devicesModel ? devicesModel.activeId : ""
@@ -29,6 +30,7 @@ Item {
  property string linkLabel: ""
  property int outages: 0
  property string lastCause: ""
+ property var outageList: []  // this flight's outages: {time, seconds, side, cause}
  property bool starlink: false
 
  function last(name) { var v = root.history[name] || []; return v.length ? v[v.length - 1] : null }
@@ -95,8 +97,29 @@ Item {
    }
    Text {
     objectName: "connectionSummary"
-    text: (root.linkLabel || "Тип зв’язку не вибрано") + " · обривів за політ: " + root.outages + (root.lastCause ? " · останній: " + root.lastCause : "")
+    readonly property var lastOne: root.outageList.length ? root.outageList[root.outageList.length - 1] : null
+    text: (root.linkLabel || "Тип зв’язку не вибрано") + " · обривів за політ: " + Math.max(root.outages, root.outageList.length)
+      + (lastOne ? " · останній: " + lastOne.side + (lastOne.cause ? " — " + lastOne.cause : "") : (root.lastCause ? " · останній: " + root.lastCause : ""))
     color: theme.text; font.pixelSize: 14; font.bold: true; wrapMode: Text.Wrap; Layout.fillWidth: true
+   }
+   // Every outage of this flight: when, how long, on which side and why (newest first).
+   ColumnLayout {
+    objectName: "connectionOutages"
+    visible: root.outageList.length > 0
+    Layout.fillWidth: true
+    spacing: 2
+    Repeater {
+     model: Math.min(8, root.outageList.length)
+     RowLayout {
+      readonly property var o: root.outageList[root.outageList.length - 1 - index]
+      Layout.fillWidth: true
+      spacing: 8
+      Text { text: o.time; color: theme.textDim; font.pixelSize: 12; font.features: { "tnum": 1 } }
+      Text { text: o.seconds + " с"; color: theme.text; font.pixelSize: 12; Layout.preferredWidth: 40 }
+      Text { text: o.side; color: o.side === "не визначено" ? theme.textDim : theme.warn; font.pixelSize: 12; font.bold: true; Layout.preferredWidth: 110 }
+      Text { text: o.cause; color: theme.textDim; font.pixelSize: 12; elide: Text.ElideRight; Layout.fillWidth: true }
+     }
+    }
    }
    ColumnLayout {
    Layout.fillWidth: true
@@ -109,6 +132,16 @@ Item {
     value: pushing ? "камера надсилає відео" : (root.link.state === "available" && root.link.latencyMs !== null && root.link.latencyMs !== undefined ? "затримка " + root.link.label : (root.link.label || "немає даних"))
     detail: root.streamText()
     dot: pushing ? theme.ok : root.stateColor(root.link.state)
+   }
+   // The whole delay, lens to screen (owner, 2026-12-03): measured on request with a flashing square.
+   CompactLine {
+    objectName: "connectionVideoDelay"
+    readonly property bool known: typeof videoDelay !== "undefined" && videoDelay !== null
+    title: "Затримка відео"
+    value: !known ? "—" : (videoDelay.resultMs > 0 ? videoDelay.resultMs + " мс · виміряно о " + videoDelay.resultAt : "не виміряно")
+    detail: "Від об’єктива камери до вашого екрана, разом з екраном. Станція блимає квадратом, ви наводите на нього камеру — займає пів хвилини."
+    dot: !known || videoDelay.resultMs <= 0 ? theme.textDim : (videoDelay.resultMs <= 150 ? theme.ok : (videoDelay.resultMs <= 300 ? theme.warn : theme.bad))
+    Button { objectName: "connectionMeasureDelay"; text: "Виміряти"; flat: true; font.pixelSize: 12; onClicked: root.measureDelay() }
    }
    CompactLine {
     objectName: "connectionInternet"

@@ -275,7 +275,14 @@ def main():
             return False, 'Не вдалося зробити копію даних станції перед оновленням. Перевірте місце на диску.'
         return ok, why
 
-    u = Updater(x.install_root, update_guard, network=not x.first_run_acceptance_smoke)
+    import app_paths as _paths
+
+    u = Updater(
+        x.install_root,
+        update_guard,
+        network=not x.first_run_acceptance_smoke,
+        settings=_paths.settings(_paths.MAIN),  # the station-wide «must update» stays known offline
+    )
     diag_events = DiagnosticEvents()
     timeline = TimelineRuntime()
     fwsession = FirmwareUpdateSession(fwexec, d, events=diag_events)
@@ -319,12 +326,18 @@ def main():
     pairing.reconcile()
     display_runtime = DisplayRuntime(app)
     controller_source = default_controller_source()
-    controller = ControllerRuntime(
-        ControllerOnboarding(controller_source, JsonControllerProfileStore(PERSONAL_DATA / 'controller-profiles.json'))
-    )
+    controller_profiles = JsonControllerProfileStore(PERSONAL_DATA / 'controller-profiles.json')
+    controller = ControllerRuntime(ControllerOnboarding(controller_source, controller_profiles))
     from controller_actions import ControllerActions
 
-    controller_actions = ControllerActions(controller_source, PERSONAL_DATA / 'controller-actions.json')
+    def controller_sticks(controller_id):
+        # The stick channels of the connected radio, so a switch is never assigned to a stick.
+        record = controller_profiles.load().get(controller_id) or {}
+        return (record.get('profile') or {}).get('mapping') or {}
+
+    controller_actions = ControllerActions(
+        controller_source, PERSONAL_DATA / 'controller-actions.json', sticks=controller_sticks
+    )
     app._runtime_refs = app._runtime_refs + (display_runtime, controller, controller_actions)
     home.setController(controller)
     flight_alerts = FlightAlertsRuntime(telemetry, s)
@@ -397,8 +410,13 @@ def main():
     camera_audio = AudioRuntime(
         d, connections, camera_features, logins=lambda: camera_logins(), store_path=ACCOUNT_DATA / 'camera-audio.json'
     )
+    from camera_guard import CameraGuard
+
+    # Our small guard on the camera: network watchdog, Wi-Fi off after ARM, integrity check.
+    camera_guard = CameraGuard(d, connections, dish_shell, armed=lambda: (telemetry.telemetry or {}).get('armed'))
     if not x.first_run_acceptance_smoke:
         camera_features.start()
+        camera_guard.start()
     link_doctor = LinkDoctor(link_monitor, d, connections, starlink=starlink_dish, camera=camera_features)
     from fc_link import FcLinkRuntime
 
@@ -414,6 +432,22 @@ def main():
         may_probe=not_armed,
     )
     link_doctor._fc_link = fc_link
+    from fc_port_bridge import FcPortBridge
+
+    fc_port_bridge = FcPortBridge(fc_link)
+    from camera_agent import CameraAgent
+
+    # The drone's controls over IP through our agent on the camera (off at every start, on only on the ground).
+    camera_agent = CameraAgent(
+        d,
+        connections,
+        dish_shell,
+        fc_link,
+        controller_actions,
+        telemetry,
+        settings_path=ACCOUNT_DATA / 'camera-agent.json',
+    )
+    app._runtime_refs = app._runtime_refs + (fc_port_bridge, camera_guard, camera_agent)
     from extra_windows import ExtraWindowsRuntime
 
     extra_windows = ExtraWindowsRuntime(
@@ -442,6 +476,20 @@ def main():
         usb_info=lambda: camera_features.features.get('usb') or {},
         api=lambda host, changes, _api=video_presets.CameraApi(): _api.apply(host, camera_logins(), changes),
     )
+    from camera_night import CameraNight
+
+    camera_night = CameraNight(
+        d,
+        connections,
+        lambda host, path, _api=video_presets.CameraApi(): _api.call(host, camera_logins(), path),
+    )
+    from radio_setup import RadioSetup
+    from video_delay import VideoDelayMeter
+
+    video_delay = VideoDelayMeter()
+
+    radio_setup = RadioSetup()
+    app._runtime_refs = app._runtime_refs + (camera_night, radio_setup, video_delay)
     v.host_resolver = connections.host_for
     secondary.host_resolver = connections.host_for
     v.push_resolver = connections.push_url_for
@@ -641,6 +689,12 @@ def main():
         ('mapTiles', map_tiles),
         ('fcLink', fc_link),
         ('controllerActions', controller_actions),
+        ('cameraNight', camera_night),
+        ('radioSetup', radio_setup),
+        ('videoDelay', video_delay),
+        ('fcPortBridge', fc_port_bridge),
+        ('cameraGuard', camera_guard),
+        ('cameraAgent', camera_agent),
         ('videoPresets', video_preset_runtime),
         ('connectionsRuntime', connections),
         ('uiPreferences', ui_preferences),
@@ -671,6 +725,8 @@ def main():
             'starlinkDish': starlink_dish,
             'connections': connections,
             'cameraFeatures': camera_features,
+            'cameraGuard': camera_guard,
+            'cameraAgent': camera_agent,
             'fcLink': fc_link,
             'controller': controller,
             'groupServer': group,
@@ -692,6 +748,7 @@ def main():
         broadcast.shutdown()
         connections.stop()
         camera_features.stop()
+        camera_agent.close()
         camera_audio.setActive(False)
         black_box.setActive(False)
         map_tiles.shutdown()

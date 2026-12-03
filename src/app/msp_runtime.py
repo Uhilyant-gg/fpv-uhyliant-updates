@@ -11,6 +11,7 @@ MSP_API_VERSION = 1
 MSP_FC_VARIANT = 2
 MSP_FC_VERSION = 3
 MSP_STATUS = 101
+MSP_RC = 105
 MSP_RAW_GPS = 106
 MSP_ATTITUDE = 108
 MSP_ALTITUDE = 109
@@ -216,6 +217,9 @@ class MspRuntime(QObject):
             self._fc_variant = payload[:4].decode('ascii', 'replace')
         elif command == MSP_FC_VERSION and len(payload) >= 3:
             self._fc_version = '.'.join(str(v) for v in payload[:3])
+        elif command == MSP_RC and len(payload) >= 2:
+            # What the flight controller takes as its channels: the station checks control over IP with it.
+            self._set({'rcChannels': list(struct.unpack_from(f'<{len(payload) // 2}H', payload))})
         elif command == MSP_ATTITUDE and len(payload) >= 6:
             roll, pitch, yaw = struct.unpack_from('<hhh', payload)
             self._set({'roll': roll / 10, 'pitch': pitch / 10, 'yaw': float(yaw)})

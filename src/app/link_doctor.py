@@ -41,6 +41,34 @@ def internet_reachable(hosts=INTERNET_HOSTS, timeout=1.5, connect=socket.create_
     return False
 
 
+# Where an outage happened (owner, 2026-12-03: «де обірвався зв’язок»), from the verdict while it lasted.
+SIDE_BY_CODE = {
+    "pc-offline": "станція",
+    "no-picture": "станція",
+    "camera-silent": "дрон",
+    "camera-service": "дрон",
+    "video-only": "дрон",
+}
+SIDE_BY_STARLINK = {
+    "перешкода в небі (дерева, будівлі, корпус дрона)": "тарілка",
+    "немає супутника в розкладі Starlink": "тарілка",
+    "Starlink втратив зв’язок із мережею": "тарілка",
+    "Starlink працював — причина між Starlink і ПК (інтернет, ZeroTier)": "інтернет / сервер",
+}
+UNKNOWN_SIDE = "не визначено"
+
+
+def outage_side(code, kind, starlink_cause="") -> str:
+    """Which side the link broke on: дрон, тарілка, інтернет / сервер, станція, мережа, не визначено."""
+    if starlink_cause in SIDE_BY_STARLINK:
+        return SIDE_BY_STARLINK[starlink_cause]
+    if code in SIDE_BY_CODE:
+        return SIDE_BY_CODE[code]
+    if code == "camera-unreachable":
+        return {"cloud": "інтернет / сервер", "local": "мережа", "starlink": "тарілка"}.get(kind, UNKNOWN_SIDE)
+    return UNKNOWN_SIDE
+
+
 def diagnose(kind, lost, stream=None, internet=None, camera_reachable=None) -> dict:
     """(code, level, text). ``stream`` is the relay window for pushed video, else None."""
     stream = stream or {}
@@ -75,6 +103,7 @@ def diagnose(kind, lost, stream=None, internet=None, camera_reachable=None) -> d
 class LinkDoctor(Simulated, QObject):
     changed = Signal()
     retryNeeded = Signal()
+    outageRecorded = Signal(str)  # for the flight log: one line per outage
     _internetChecked = Signal(bool)
 
     def __init__(
@@ -89,12 +118,18 @@ class LinkDoctor(Simulated, QObject):
         starlink=None,
         camera=None,
         fc_link=None,
+        wall_clock=None,
     ):
         super().__init__()
         self._fc_link = fc_link  # the flight controller's data through the camera: proves the path is up
         self._starlink = starlink
         self._camera = camera  # the camera's own health (temperature, load, video service)
         self._lost_at = None
+        self._outage_start = None  # (monotonic, wall-clock text) while the video is lost
+        self._outage_verdict = None  # the most telling verdict while it lasted
+        self._outages: list[dict] = []
+        self._refine_until = None  # the dish's answer may still name the cause of the last one
+        self._wall = wall_clock or (lambda: time.strftime("%H:%M:%S"))
         self._monitor = link_monitor
         self._devices = devices
         self._connections = connections
@@ -147,12 +182,60 @@ class LinkDoctor(Simulated, QObject):
             "smoothingMs": stream.get("smoothingMs", 0),
         }
 
+    @Property("QVariantList", notify=changed)
+    def outages(self):
+        """This flight's outages, newest last: {time, seconds, side, cause}."""
+        if (v := self.simulated('outages')) is not NOT_SIMULATED:
+            return v
+        return list(self._outages)
+
+    def _track_outage(self, lost, now, kind):
+        if lost:
+            if self._outage_start is None:
+                self._outage_start, self._outage_verdict = (now, self._wall()), None
+            if self._verdict["code"] not in ("checking", "ok"):
+                self._outage_verdict = dict(self._verdict)
+            return
+        if self._outage_start is not None:
+            verdict = self._outage_verdict or {"code": "checking", "text": ""}
+            entry = {
+                "time": self._outage_start[1],
+                "seconds": max(1, round(now - self._outage_start[0])),
+                "side": outage_side(verdict["code"], kind),
+                "cause": verdict.get("text", ""),
+                "code": verdict["code"],
+                "kind": kind,
+            }
+            self._outages.append(entry)
+            del self._outages[:-50]
+            self._outage_start = None
+            self._refine_until = now + 20 if self._starlink is not None and kind == "starlink" else None
+            if self._refine_until is None:
+                self.outageRecorded.emit(self._line(entry))
+            return
+        if self._refine_until is not None:
+            cause = getattr(self._starlink, "lastOutageCause", "") or ""
+            if cause or now >= self._refine_until:
+                last = self._outages[-1]
+                if cause:
+                    last["side"] = outage_side(last["code"], last["kind"], cause)
+                    last["cause"] = cause
+                self._refine_until = None
+                self.outageRecorded.emit(self._line(last))
+
+    @staticmethod
+    def _line(entry):
+        return f"Обрив зв’язку {entry['seconds']} с · бік: {entry['side']}" + (
+            f" · {entry['cause']}" if entry["cause"] else ""
+        )
+
     @Slot(bool)
     def setActive(self, active):
         active = bool(active)
         if active == self._active:
             return
         self._active = active
+        self._outages, self._outage_start, self._refine_until = [], None, None
         self._internet = None
         self._internet_at = None
         self._probe_at = None
@@ -230,6 +313,7 @@ class LinkDoctor(Simulated, QObject):
             warning = self._camera.warning()
             if warning and self._verdict["level"] == "ok":
                 self._verdict = {"code": "camera-health", "level": "warning", "text": warning}
+        self._track_outage(lost, now, kind)
         self.changed.emit()
 
     def _check_internet(self, now):

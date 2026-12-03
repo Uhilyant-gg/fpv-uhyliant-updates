@@ -222,3 +222,33 @@ def test_the_public_releases_source_is_preferred_on_a_version_tie():
         check=lambda o: None,
     )
     assert best["package"]["url"] == "https://old/pkg.zip"
+
+
+class Settings:
+    def __init__(self):
+        self.values = {}
+
+    def value(self, key, default=None):
+        return self.values.get(key, default)
+
+    def setValue(self, key, value):
+        self.values[key] = value
+
+
+def test_an_older_station_must_update_before_flying_and_remembers_it_offline():
+    from version import VERSION
+
+    major, minor, patch = (int(x) for x in VERSION.split('-')[0].split('.'))
+    newer = f'{major}.{minor}.{patch + 1}'
+    settings = Settings()
+    up = updater_engine.Updater(None, network=False, settings=settings)
+    assert not up.updateRequired
+    up.w = 'worker'
+    up._done('check', 'worker', True, {'version': newer, 'minVersion': newer, 'releaseNotes': []})
+    assert up.updateRequired and up.requiredVersion == newer
+    again = updater_engine.Updater(None, network=False, settings=settings)
+    assert again.updateRequired, "known without the internet"
+    up._done('check', 'worker', True, {'version': newer, 'minVersion': VERSION, 'releaseNotes': []})
+    assert not up.updateRequired, "this version is the minimum: it may fly"
+    up._done('check', 'worker', True, {'version': newer, 'minVersion': 'bad', 'releaseNotes': []})
+    assert not up.updateRequired

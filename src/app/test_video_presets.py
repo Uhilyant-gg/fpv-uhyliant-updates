@@ -151,45 +151,65 @@ def test_run_on_camera_uses_one_login_and_ignores_the_reload_code():
     assert result == {"state": "applied"} and ran == ["cli -s .video0.bitrate 2048", "killall -1 majestic"]
 
 
-def test_auto_decider_steps_down_on_a_bad_link_and_up_after_a_long_good_one():
-    d = vp.AutoDecider(target_ms=150)
-    bad = {"lossPct": 5, "jitterMs": 3, "latencyMs": 60}
-    good = {"lossPct": 0, "jitterMs": 3, "latencyMs": 60}
-    assert [d.update(bad, t) for t in range(3)] == [0, 0, -1]
-    assert [d.update(bad, t) for t in range(3, 12)] == [0] * 9, "at least 10 s between changes"
-    assert d.update(bad, 13) == -1
-    assert [d.update(good, t) for t in range(14, 43)] == [0] * 29
-    assert d.update(good, 43) == 1, "30 good seconds"
-    assert d.update({"lost": True}, 44) == 0, "nothing changes while the video is lost"
-    assert vp.AutoDecider(150).bad({"latencyMs": 200}), "100 + 60 ms to the screen is over 150"
-    assert not vp.AutoDecider(150).bad({"latencyMs": 120}), "60 + 60 ms is within 150"
+LIMITS = dict(vp.AUTO_LIMIT_DEFAULTS, maxKbps=4096, minKbps=512, maxFps=60, minFps=15, maxDelayMs=100)
 
 
-def test_auto_moves_between_this_cameras_own_presets(tmp_path):
-    clock = [0.0]
-    sent = []
-    store = vp.VideoPresetStore(tmp_path / "v.json")
-    rt = vp.VideoPresetsRuntime(
-        store,
-        Devices(),
-        Connections(),
-        lambda h, lines: sent.append(lines) or {"state": "applied"},
-        run_async=False,
-        clock=lambda: clock[0],
-    )
+def test_auto_lowers_the_bitrate_first_then_the_frames_and_comes_back_up():
+    r = vp.AutoRegulator()
+    r.start(LIMITS, 2048, 60, 120, 12288)
+    assert (r.kbps, r.fps) == (2048, 60)
+    bad = {"lossPct": 0, "jitterMs": 3, "latencyMs": 180}
+    good = {"lossPct": 0, "jitterMs": 3, "latencyMs": 40}
+    assert [r.update(bad, t, LIMITS, 120, 12288) for t in range(2)] == [0, -1], "2 bad seconds (normal)"
+    assert r.kbps == 1536 and r.fps == 60 and r.reason == "пінг 180 мс" and r.trend == "down"
+    for t in range(2, 40):
+        r.update(bad, t, LIMITS, 120, 12288)
+    assert r.kbps == 512, "never under the pilot's lowest bitrate"
+    assert r.fps == 15, "then the frames, down to the pilot's fewest"
+    assert "уже на найнижчих межах" in r.reason
+    assert r.update({"lost": True}, 41, LIMITS, 120, 12288) == 0, "nothing changes while the video is lost"
+    steps = [r.update(good, t, LIMITS, 120, 12288) for t in range(42, 52)]
+    assert steps == [0] * 9 + [1] and r.fps == 20 and r.kbps == 512, "10 good seconds: the frames first"
+    for t in range(52, 400):
+        r.update(good, t, LIMITS, 120, 12288)
+    assert (r.kbps, r.fps) == (4096, 60), "back up to the pilot's highest"
+    r.update({"lossPct": 5, "latencyMs": 40}, 401, LIMITS, 120, 12288)
+    r.update({"lossPct": 5, "latencyMs": 40}, 402, LIMITS, 120, 12288)
+    assert r.gop == 0.5 and "втрати 5%" in r.reason, "full frames more often while packets are lost"
+
+
+def test_auto_reacts_as_fast_as_the_pilot_chose():
+    fast = dict(LIMITS, reaction="fast")
+    r = vp.AutoRegulator()
+    r.start(fast, 2048, 30, 120, 12288)
+    assert r.update({"latencyMs": 300}, 0, fast, 120, 12288) == -1 and r.kbps == 1344, "1 s, a bigger step"
+    r.start(LIMITS, 9000, 90, 60, 12288)
+    assert (r.kbps, r.fps) == (4096, 60), "starts inside the limits and what the size allows"
+    r.start(LIMITS, 2048, 25, None, 3072)
+    assert r.fps is None, "the USB device keeps its own frames"
+
+
+def test_key_1_turns_auto_on_and_it_keeps_the_size(tmp_path):
+    read = {"codec": "h265", "size": "1280x720", "fps": 30, "bitrateKbps": 2048, "gopS": 1}
+    rt, sent, _ = make(tmp_path, result={"state": "applied", "read": read})
+    calls = []
+    rt._api = lambda host, changes: calls.append(changes) or {"state": "applied"}
     rt.apply("6")
-    assert rt.choose("1"), "key 1 is Auto"
-    assert rt.auto and rt.label == "Авто · 6 · Середній · 2 Мбіт/с"
-    for _ in range(3):
+    assert rt.setAutoLimit("maxFps", 60) and rt.setAutoLimit("maxDelayMs", 100)
+    assert rt.choose("1") and rt.auto
+    assert calls[-1] == {"video0": {"bitrate": 2048}}, "starts from what the camera holds, never the size"
+    assert rt.label == "Авто · 2 Мбіт/с · 30 к/с" and rt.message == ""
+    clock = [0.0]
+    rt._clock = lambda: clock[0]
+    for _ in range(2):
         clock[0] += 1
-        rt.observe({"lossPct": 6, "jitterMs": 2})
-    assert rt.activeKey == "5", "one step down"
+        rt.observe({"lossPct": 0, "jitterMs": 2, "latencyMs": 250})
+    assert calls[-1]["video0"]["bitrate"] == 1536 and "size" not in calls[-1]["video0"]
+    assert rt.autoReason == "основний потік: нижче, 1,5 Мбіт/с · 30 к/с — пінг 250 мс", rt.autoReason
+    state = rt.autoStateFor(0)
+    assert state["auto"] and state["kbps"] == 1536 and state["trend"] == "down"
+    assert not rt.autoStateFor(1)["auto"]
     assert rt.choose("5") and not rt.auto, "the pilot's key wins over Auto"
-
-
-def test_key_1_starts_auto_from_the_middle_preset_when_none_was_chosen(tmp_path):
-    rt, sent, _ = make(tmp_path)
-    assert rt.choose("1") and rt.auto and rt.activeKey == "6"
 
 
 def test_the_ladder_keeps_720p_so_switching_never_pauses_the_picture():
@@ -246,34 +266,27 @@ def test_the_second_stream_has_its_own_presets_on_video1(tmp_path):
     assert rt.channel == 0 and rt.streamName == "Основний потік"
 
 
-def test_auto_keeps_to_the_limits_of_each_stream(tmp_path):
+def test_auto_keeps_to_the_limits_shared_by_all_streams(tmp_path):
     rt, sent, store = make(tmp_path)
-    assert rt.autoLimits == {"maxKbps": 6144, "minFps": 30, "maxDelayMs": 150, "priority": "smooth"}
-    assert rt.setAutoLimit("maxKbps", 2048) and rt.setAutoLimit("minFps", 60) and rt.setAutoLimit("maxDelayMs", 200)
-    assert not rt.setAutoLimit("maxKbps", 777) and not rt.setAutoLimit("priority", "fast")
+    assert rt.autoLimits == vp.AUTO_LIMIT_DEFAULTS
+    assert rt.setAutoLimit("maxKbps", 2048) and rt.setAutoLimit("minFps", 20) and rt.setAutoLimit("maxDelayMs", 200)
+    assert not rt.setAutoLimit("maxKbps", 99999) and not rt.setAutoLimit("reaction", "now")
+    assert not rt.setAutoLimit("priority", "smooth"), "gone with 2.0.39"
     rt.editStream(1, "Другий")
-    assert rt.autoLimits["maxKbps"] == 6144, "each stream has its own limits"
+    assert rt.autoLimits["maxKbps"] == 2048, "one set of limits for all the camera's streams"
     rt.editStream(0, "")
-    assert rt.choose("1") and rt.auto
-    fps = int(sent[-1][1][2].split()[-1])
-    assert fps >= 60, "never under the pilot's fewest frames"
-    assert int(sent[-1][1][3].split()[-1]) <= 2048, "never over the highest bitrate"
-    # Bad link: one step down, still within the limits.
-    for second in range(4):
-        rt._clock = lambda second=second: 100.0 + second
-        rt.observe({"lossPct": 5, "jitterMs": 0, "latencyMs": 40})
-    assert int(sent[-1][1][3].split()[-1]) < 2048
-    assert rt.autoReason.startswith("основний потік: нижче") and "втрати 5%" in rt.autoReason, rt.autoReason
-    assert rt.shortLabelFor(0) == "Авто" and rt.autoFor(0) and not rt.autoFor(1)
-    assert rt.shortLabelFor(1) == "Як у камері"
-    assert rt.chooseFor(1, "4") and sent[-1][1][0] == "cli -s .video1.rcMode cbr", "the row acts on its own stream"
-    assert rt.stepBitrateFor(1, 1) and sent[-1][1][0].startswith("cli -s .video1.bitrate")
-    assert [p["key"] for p in rt.presetsFor(1) if p["active"]] == ["4"]
-    assert (
-        vp.auto_fps({"fps": 30}, "1280x720", 30, "smooth") == 30
-        and vp.auto_fps({"fps": 60}, "1280x720", 30, "detail") == 30
-    )
-    assert vp.auto_fps({"fps": 30}, "1920x1080", 120, "smooth") == 60, "1080p: the sensor gives at most 60"
+    assert rt.setAutoLimit("maxFps", 10) and rt.autoLimits["minFps"] == 10, "the upper limit takes the lower along"
+    assert rt.chooseFor(vp.USB_CHANNEL, "1") and rt.autoFor(vp.USB_CHANNEL) and not rt.autoFor(0)
+    lines = sent[-1][1]
+    assert lines[0].startswith("cli -s .usbcam.bitrate") and not any(
+        "cli -s .usbcam.fps" in x for x in lines
+    ), "USB: bitrate only"
+    assert int(lines[0].split()[-1]) <= vp.USB_MAX_KBPS
+    data = store.load()
+    data["c1"]["autoLimits"] = {"maxKbps": 2048, "priority": "detail", "minFps": 30}
+    store.save(data)
+    rt._data = store.load()
+    assert rt.autoLimits["minFps"] == 30 and "priority" not in rt.autoLimits, "old saved limits still load"
 
 
 def test_the_thermal_camera_on_usb_takes_presets_on_the_same_camera():
@@ -299,10 +312,15 @@ def test_the_presets_only_look_real_in_the_simulation(tmp_path):
     rt = VideoPresetsRuntime(
         VideoPresetStore(tmp_path / "p.json"), Dev(), None, lambda h, l: {"state": "applied"}, run_async=False
     )
-    rt.simulate(lambda: {"autoKey": "4"})
-    assert (
-        rt.autoFor(0) and rt.shortLabelFor(0) == "Авто" and rt.sim_choice(0)["key"] == "4"
-    ), "«Авто» follows the simulated link"
+    rt.simulate(lambda: {})
+    assert rt.autoFor(0) and rt.shortLabelFor(0) == "Авто" and rt.sim_choice(0)["kbps"] == 3072
+    clock = [0.0]
+    rt._clock = lambda: clock[0]
+    for _ in range(2):
+        clock[0] += 1
+        rt.observe({"lossPct": 0, "jitterMs": 4, "latencyMs": 160})
+    assert rt.sim_choice(0)["kbps"] == 2304, "«Авто» regulates on the simulated link"
+    assert rt.autoStateFor(0)["reason"] == "пінг 160 мс" and rt.autoStateFor(0)["trend"] == "down"
     assert rt.chooseFor(2, "7") and rt.shortLabelFor(2) == "Добрий канал" and not rt.autoFor(2)
     assert [r["key"] for r in rt.presetsFor(2) if r["active"]] == ["7"], "one ✓"
     assert rt.sim_choice(0)["auto"], "each stream on its own"
@@ -310,9 +328,8 @@ def test_the_presets_only_look_real_in_the_simulation(tmp_path):
     assert rt._sim_keys == {}, "leaving the simulation forgets them"
 
 
-def test_thermal_presets_come_from_the_capture_cards_modes():
+def test_the_thermal_camera_takes_the_shared_presets_in_the_cards_own_mode(tmp_path):
     from camera_features import usb_modes
-    from video_presets import build_usb_ladder, validate
 
     text = """
         [0]: 'MJPG' (Motion-JPEG, compressed)
@@ -325,10 +342,35 @@ def test_thermal_presets_come_from_the_capture_cards_modes():
     """
     modes = usb_modes(text)
     assert modes == [{"size": "640x480", "fps": 30}, {"size": "720x576", "fps": 25}], "no upscaled analog modes"
-    ladder = build_usb_ladder(modes)
-    assert ladder["2"]["size"] == "640x480" and ladder["0"]["size"] == "720x576" and ladder["0"]["fps"] == 25
-    assert 384 <= ladder["2"]["bitrateKbps"] and ladder["0"]["bitrateKbps"] <= 3072, "0.4…3 Mbit/s: an analog picture"
-    assert all(validate(p, usb=True) for p in ladder.values())
+    assert vp.usb_mode(modes) == {"size": "720x576", "fps": 25}, "the card's largest mode"
+    assert vp.usb_mode(modes, "640x480", 60) == {"size": "640x480", "fps": 30}, "the preset's own size when given"
+    assert vp.usb_mode(modes, "1920x1080", 30) == {"size": "720x576", "fps": 25}, "bigger: the largest allowed"
+    assert vp.usb_mode(modes, "320x240", 30) == {"size": "640x480", "fps": 30}, "smaller than all: the smallest"
+    assert vp.usb_mode([{"size": "720x576", "fps": 25}, {"size": "720x576", "fps": 50}], "1280x720", 30)["fps"] == 25
+    assert vp.for_usb(vp.DEFAULTS["4"], modes) == {**vp.DEFAULTS["4"], "size": "720x576", "fps": 25}
+    assert vp.for_usb(vp.DEFAULTS["9"], modes) is None, "over 3 Mbit/s: not for an analog picture"
+
+    rt, sent, store = make(tmp_path)
+    rt._usb_info = lambda: {"controls": ["bitrate", "size", "fps"], "modes": modes}
+    rows = {r["key"]: r for r in rt.presetsFor(vp.USB_CHANNEL)}
+    assert len(rows) == 9, "every shared preset is in the thermal camera's menu"
+    assert rows["4"]["size"] == "720x576" and rows["4"]["bitrateKbps"] == 1024 and not rows["4"]["unavailable"]
+    assert rows["9"]["unavailable"] == vp.USB_UNAVAILABLE and rows["0"]["unavailable"], "greyed, with why"
+    assert not rt.chooseFor(vp.USB_CHANNEL, "9") and rt.message == vp.USB_UNAVAILABLE
+    assert rt.chooseFor(vp.USB_CHANNEL, "4")
+    assert "cli -s .usbcam.size 720x576" in sent[-1][1] and "cli -s .usbcam.bitrate 1024" in sent[-1][1]
+    assert [r["key"] for r in rt.presetsFor(vp.USB_CHANNEL) if r["active"]] == ["4"]
+    assert "slots" not in store.load().get("c1#video2", {}), "the presets are kept once, for the camera"
+
+
+def test_one_preset_list_for_all_the_camera_streams(tmp_path):
+    rt, sent, store = make(tmp_path)
+    assert rt.saveSlot("5", {"name": "Мій", "size": "1280x720", "fps": 60, "bitrateKbps": 1536, "gopS": 1})
+    for channel in (0, 1, vp.USB_CHANNEL):
+        assert {r["key"]: r for r in rt.presetsFor(channel)}["5"]["name"] == "Мій"
+    store.save({**store.load(), "c1#video1": {"slots": {"5": {"name": "Старий"}}, "active": "5"}})
+    rt._data = store.load()
+    assert rt.chooseFor(1, "5") and "cli -s .video1.bitrate 1536" in sent[-1][1], "old per-stream presets are dropped"
 
 
 def test_without_the_cards_modes_only_the_bitrate_goes_to_the_thermal_camera(tmp_path):
@@ -413,6 +455,7 @@ def test_the_flight_bar_gets_what_the_camera_holds_and_reads_it_by_itself(tmp_pa
         "bitrateKbps": rt.slots[4]["bitrateKbps"],
         "active": False,
         "heavy": False,
+        "unavailable": "",
     }, "the menu shows each preset in short"
     assert rt.readFor(0) and sent[-1][1][0] == "cli -g .video0.codec"
     now = rt.nowFor(0)
@@ -468,7 +511,6 @@ def test_a_preset_of_another_size_is_marked_and_auto_keeps_the_size(tmp_path):
     assert not rt.saveSlot("9", {"name": "Х", "size": "1920x1080", "fps": 120, "bitrateKbps": 6144, "gopS": 1})
     assert "60 к/с" in rt.message
     rt.choose("1")
-    rt.apply("9")
     assert "size" not in calls[-1]["video0"], "«Авто» never changes the size in flight"
 
 
@@ -538,3 +580,50 @@ def test_the_camera_api_says_when_it_is_not_there():
 
     api = vp.CameraApi(connect=lambda host: Conn())
     assert api.apply("10.0.0.2", [("root", "12345")], {"video0": {"bitrate": 2048}}) == {"state": "unsupported"}
+
+
+def test_the_camera_api_switches_night_mode():
+    paths = []
+
+    class Response:
+        def __init__(self, status):
+            self.status = status
+
+        def read(self):
+            return b""
+
+    class Conn:
+        def request(self, method, path, body, headers):
+            paths.append((method, path))
+            self.status = 404 if path == "/night/missing" else 200
+
+        def getresponse(self):
+            return Response(self.status)
+
+        def close(self):
+            pass
+
+    api = vp.CameraApi(connect=lambda host: Conn())
+    assert api.call("10.0.0.2", [("root", "12345")], "/night/on") == {"state": "applied"}
+    assert paths == [("GET", "/night/on")]
+    assert api.call("10.0.0.2", [("root", "12345")], "/night/missing") == {"state": "unsupported"}
+
+
+def test_auto_reads_back_over_ssh_only_every_30_seconds(tmp_path):
+    read = {"codec": "h265", "size": "1280x720", "fps": 30, "bitrateKbps": 2048, "gopS": 1}
+    rt, sent, _ = make(tmp_path, result={"state": "applied", "read": read})
+    rt._api = lambda host, changes: {"state": "applied"}
+    clock = [0.0]
+    rt._clock = lambda: clock[0]
+    rt.apply("6")
+    assert rt.choose("1")
+    ssh = len(sent)
+    for _ in range(6):
+        clock[0] += 1
+        rt.observe({"lossPct": 0, "jitterMs": 2, "latencyMs": 400})
+    assert len(sent) == ssh, "the camera's answer confirms each step: no SSH over a weak link"
+    assert rt.nowFor(0)["bitrateKbps"] == rt.autoStateFor(0)["kbps"] < 2048, "what it holds follows the steps"
+    clock[0] += 30
+    rt.observe({"lossPct": 0, "jitterMs": 2, "latencyMs": 400})
+    rt.observe({"lossPct": 0, "jitterMs": 2, "latencyMs": 400})
+    assert len(sent) == ssh + 1 and sent[-1][1] == vp.read_commands(0), "a full read-back every 30 s"

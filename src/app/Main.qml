@@ -50,13 +50,21 @@ ApplicationWindow {
  onDvrVideoAvailableChanged: dvrRuntime.setVideoAvailable(dvrVideoAvailable)
  Item { Component.onCompleted: account.setInFlight(w.connected) }
  onConnectedChanged: { account.setInFlight(connected); if (!connected) { dvrRuntime.stop(); extraWindows.closeAll(); w.mainSource = -1; connectionsRuntime.resumeListening() } else connectionsRuntime.pauseListening() }
- function attachDvrSink(){var sink=player.videoOutput ? player.videoOutput.videoSink : null;dvrRuntime.setVideoSink(sink);broadcastRuntime.setVideoSink(sink);linkMonitor.setVideoSink(sink)}
+ function attachDvrSink(){var sink=player.videoOutput ? player.videoOutput.videoSink : null;dvrRuntime.setVideoSink(sink);broadcastRuntime.setVideoSink(sink);linkMonitor.setVideoSink(sink);videoDelay.setVideoSink(sink)}
  property bool linkWatchActive: connected && !serviceMode
  // The drone's way on the map is kept for the whole time on the flight screen (real or simulated).
  property bool trackActive: (connected && !serviceMode) || setupMode
  onTrackActiveChanged: flightTrack.setActive(trackActive)
  onLinkWatchActiveChanged: {linkMonitor.setActive(linkWatchActive);linkDoctor.setActive(linkWatchActive);controllerActions.setActive(linkWatchActive);starlinkDish.setActive(linkWatchActive);cameraAudio.setActive(linkWatchActive);blackBox.setActive(linkWatchActive);windRuntime.setActive(linkWatchActive);mapTiles.setActive(linkWatchActive);fcLink.setActive(linkWatchActive);if(linkWatchActive){flightAlerts.resetSession();flightSummaryPopup.close()}}
- Connections{target:controllerActions;function onSwapRequested(){w.swapWindows()}}
+ Connections{target:linkDoctor;function onOutageRecorded(text){blackBox.noteOutage(text)}}
+ Connections{target:controllerActions;function onSwapRequested(){w.swapWindows()}function onActionRequested(key,pos){w.controllerAction(key,pos)}function onActionValue(key,v){if(key==="zoom")mainZoom.setFactor(1+v*(mainZoom.maxFactor-1))}}
+ // The controller's switches in flight (the «Пульт» panel): what each one does.
+ function controllerAction(key,pos){
+  if(key==="pip"){var src=(extraWindows.sources||[]).filter(function(s){return s.kind!=="map"})[0];if(!src)return;if(pos>0&&src.slot<0)extraWindows.open(src.id);else if(pos===0&&src.slot>=0)extraWindows.close(src.slot)}
+  else if(key==="ircut"){if(pos===2)cameraNight.setNight(true);else if(pos===0)cameraNight.setNight(false)}
+  else if(key==="preset"){if(pos===0){videoPresets.chooseFor(0,"1");return}var rows=(videoPresets.presetsFor(0)||[]).filter(function(r){return r.key!=="1"&&!r.unavailable&&!r.heavy});if(rows.length)videoPresets.chooseFor(0,rows[Math.min(pos-1,rows.length-1)].key)}
+  else if(key==="rec"){var on=dvrRuntime.recording;if((pos===2)!==on&&(pos===2||pos===0)){if(setupMode)setupSim.toggleRecording();else dvrRuntime.toggle()}}
+ }
  Connections{target:linkDoctor;function onRetryNeeded(){w.recoverPrimary()}}
  Connections{target:linkMonitor;function onRetryNeeded(){if(!videoRecovery.running)w.recoverPrimary()}}
  Connections{target:player;function onVideoOutputChanged(){w.attachDvrSink()}}
@@ -79,7 +87,8 @@ ApplicationWindow {
  Timer{id:osdSettingsTimelineTimer;interval:1200;repeat:false;onTriggered:timelineRuntime.recordEvent("station-osd-settings-saved")}
  Timer{id:videoRecovery;interval:2000;repeat:false;onTriggered:recoverPrimary()} Timer{id:secondaryRecovery;interval:2000;repeat:false;onTriggered:recoverSecondary()}
  Window{id:primaryStreamWindow;visible:connected&&!serviceMode&&primaryDetached;x:w.x+40;y:w.y+40;width:Math.min(960,w.width);height:Math.min(540,w.height);title:"Основний відеопотік · "+devicesModel.activeName;color:"black";onClosing:primaryDetached=false;onVisibleChanged:if(visible)displayRuntime.trackWindow(primaryStreamWindow)
-  VideoOutput{id:detachedPrimaryVideoOut;anchors.fill:parent;fillMode:extraWindows.mainDisplay.fill===true?VideoOutput.PreserveAspectCrop:VideoOutput.PreserveAspectFit;layer.enabled:extraWindows.mainDisplay.adjusted===true;layer.effect:PictureEffect{settings:extraWindows.mainDisplay}}
+  VideoOutput{id:detachedPrimaryVideoOut;anchors.fill:parent;fillMode:extraWindows.mainDisplay.fill===true?VideoOutput.PreserveAspectCrop:VideoOutput.PreserveAspectFit;layer.enabled:extraWindows.mainDisplay.adjusted===true||detachedPrimaryZoom.zoomed;layer.textureSize:detachedPrimaryZoom.textureSize(width,height);layer.smooth:true;layer.effect:PictureEffect{settings:extraWindows.mainDisplay;zoom:detachedPrimaryZoom.rect}
+   VideoZoom{id:detachedPrimaryZoom}}
   OsdOverlay{anchors.fill:parent;anchors.margins:12;visible:station.osdEnabled;positions:station.osdElements;enabledElements:station.osdEnabledElements;corner:station.osdPosition;marks:station.osdMarks;opacityValue:station.osdOpacity;scaleFactor:station.osdScale;telemetry:t;video:vd;landingZone:landingZoneRuntime;starlinkAvailable:starlinkDish.available;starlinkStatus:starlinkDish.status;starlinkSafety:starlinkDish.safety}
   LandingAreaMarker{anchors.fill:parent;active:landingZoneRuntime.enabled;prediction:landingZoneRuntime.prediction;heading:Number(t.heading);scaleFactor:1.2;objectName:"detachedPrimaryLandingMarker"}
   // The same icons and buttons as a small window (owner, 2026-12-02); the main video is not closed from here.
@@ -120,7 +129,7 @@ ApplicationWindow {
  Shortcut{sequence:"Ctrl+Shift+D";onActivated:w.openService("")}
  Shortcut{sequence:"F2";enabled:connected&&!serviceMode;onActivated:startSelected()} Shortcut{sequence:"F11";onActivated:w.visibility=w.visibility===Window.FullScreen?Window.Maximized:Window.FullScreen}
  StackLayout{id:pages;objectName:"mainPages";currentIndex:!connected&&!setupMode?0:(serviceMode?2:1);anchors.fill:parent
-  HomePanel{onOpenWhatsNew:whatsNewPopup.open();onOpenFlightScreenSettings:setupSim.start();onOpenAccount:w.openAccount("profile");onOpenServerSettings:w.openAccount("server");onAddServer:firstRunWizard.beginServer();onAddAccount:firstRunWizard.begin(true);windowMaximized:w.visibility===Window.Maximized||w.visibility===Window.FullScreen;screenCount:Qt.application.screens.length;onQuitRequested:w.askQuit();onMinimizeRequested:w.showMinimized();onMaximizeToggleRequested:w.toggleMaximized();onMoveToScreenRequested:w.moveToNextScreen();onOpenFirmwareFor:function(deviceId){w.openFirmwareFor(deviceId)};onOpenPreflightFor:function(deviceId){devicesModel.setActive(deviceId);streamWorkspace.autoSelect();preflightPopup.open()};onOpenStationSettings:w.openStationSettings("");onOpenVehicleSettings:w.openVehicleSettings("");onOpenService:w.openService("");onOpenPresets:w.openVehicleSettings("presets");onOpenRecording:w.openStationSettings("recording");onOpenFlights:flightsPopup.open();onOpenController:w.openStationSettings("controller");onOpenDevices:devices.open();onOpenFirmware:w.openService("firmware");onOpenUpdate:updatePopup.open();onOpenDiagnostics:w.openService("diagnostics");onOpenPreflight:preflightPopup.open();onOpenTimeline:w.openService("timeline");onOpenOsdSettings:w.openVehicleSettings("osd");onOpenBackup:w.openStationSettings("backup");onConnectDevice:function(deviceId){if(groupServer.flights[deviceId])return;setupSim.stop();w.connectDevice(deviceId);if(connected)preflightPopup.open()};onRunNextAction:function(action){if(action==="calibrate-controller"){w.openStationSettings("controller")}else if(action==="diagnose"){w.openService("diagnostics")}else if(action==="review-firmware"){w.openService("firmware")}else if(action==="find-camera"){devices.open()}else if(action==="show-video"||action==="connect-camera"){var activeId="";for(var i=0;i<devicesModel.items.length;i++){if(devicesModel.items[i].active&&devicesModel.items[i].onboardingState==="ready"){activeId=devicesModel.items[i].id;break}}if(activeId===""){activeId=devicesModel.homeItems.length>0?devicesModel.homeItems[0].id:""}if(activeId!=="")w.connectDevice(activeId);else devices.open()}else{devices.open()}}}
+  HomePanel{onOpenWhatsNew:whatsNewPopup.open();onOpenInstructions:instructionsPopup.open();onOpenFlightScreenSettings:setupSim.start();onOpenAccount:w.openAccount("profile");onOpenServerSettings:w.openAccount("server");onAddServer:firstRunWizard.beginServer();onAddAccount:firstRunWizard.begin(true);windowMaximized:w.visibility===Window.Maximized||w.visibility===Window.FullScreen;screenCount:Qt.application.screens.length;onQuitRequested:w.askQuit();onMinimizeRequested:w.showMinimized();onMaximizeToggleRequested:w.toggleMaximized();onMoveToScreenRequested:w.moveToNextScreen();onOpenFirmwareFor:function(deviceId){w.openFirmwareFor(deviceId)};onOpenPreflightFor:function(deviceId){devicesModel.setActive(deviceId);streamWorkspace.autoSelect();preflightPopup.open()};onOpenStationSettings:w.openStationSettings("");onOpenVehicleSettings:w.openVehicleSettings("");onOpenService:w.openService("");onOpenPresets:w.openVehicleSettings("presets");onOpenRecording:w.openStationSettings("recording");onOpenFlights:flightsPopup.open();onOpenController:w.openStationSettings("controller");onOpenDevices:devices.open();onOpenFirmware:w.openService("firmware");onOpenUpdate:updatePopup.open();onOpenDiagnostics:w.openService("diagnostics");onOpenPreflight:preflightPopup.open();onOpenTimeline:w.openService("timeline");onOpenOsdSettings:w.openVehicleSettings("osd");onOpenBackup:w.openStationSettings("backup");onConnectDevice:function(deviceId){if(groupServer.flights[deviceId]||updater.updateRequired)return;setupSim.stop();w.connectDevice(deviceId);if(connected)preflightPopup.open()};onRunNextAction:function(action){if(action==="calibrate-controller"){w.openStationSettings("controller")}else if(action==="diagnose"){w.openService("diagnostics")}else if(action==="review-firmware"){w.openService("firmware")}else if(action==="find-camera"){devices.open()}else if(action==="show-video"||action==="connect-camera"){var activeId="";for(var i=0;i<devicesModel.items.length;i++){if(devicesModel.items[i].active&&devicesModel.items[i].onboardingState==="ready"){activeId=devicesModel.items[i].id;break}}if(activeId===""){activeId=devicesModel.homeItems.length>0?devicesModel.homeItems[0].id:""}if(activeId!=="")w.connectDevice(activeId);else devices.open()}else{devices.open()}}}
   Item {
    objectName: "flightPage"
    FlightBar {
@@ -143,8 +152,9 @@ ApplicationWindow {
     linkLostSeconds: w.setupMode ? setupSim.linkLostSeconds : linkMonitor.lostSeconds
     linkFps: w.setupMode ? setupSim.linkFps : linkMonitor.fps
     linkWarning: w.setupMode ? setupSim.linkWarning : linkDoctor.level === "warning"
-    onOpenPresets: function(channel, name) { videoPresets.editStream(channel, channel === 0 ? "" : name); videoPresetsPopup.open() }
+    onOpenPresets: videoPresetsPopup.open()  // one list for all the cameras: the window has no streams
     onOpenHardware: hardwarePopup.open()
+    onOpenController: controllerSidePopup.open()
     onOpenConnection: connectionPopup.open()
     onOpenStarlink: starlinkPopup.open()
     onOpenBroadcastSettings: w.openStationSettings("broadcast")
@@ -265,8 +275,11 @@ ApplicationWindow {
     Timer { id: stutterResume; interval: 160; onTriggered: if (!setupDemo.hold) setupDemoPlayer.play() }
     VideoOutput {
      id: setupDemoOut; anchors.fill: parent; fillMode: VideoOutput.PreserveAspectCrop
-     layer.enabled: extraWindows.mainDisplay.adjusted === true || Number(setupDemo.effect.blocks) > 0 || Number(setupDemo.effect.noise) > 0 || Number(setupDemo.effect.soft) > 0
-     layer.effect: PictureEffect { settings: extraWindows.mainDisplay; signal: setupDemo.effect }
+     layer.enabled: extraWindows.mainDisplay.adjusted === true || Number(setupDemo.effect.blocks) > 0 || Number(setupDemo.effect.noise) > 0 || Number(setupDemo.effect.soft) > 0 || demoZoom.zoomed
+     layer.textureSize: demoZoom.textureSize(width, height)
+     layer.smooth: true
+     layer.effect: PictureEffect { settings: extraWindows.mainDisplay; signal: setupDemo.effect; zoom: demoZoom.rect }
+     VideoZoom { id: demoZoom; objectName: "demoVideoZoom" }
     }
     // The licence of the teaching video asks to name its author.
     Text {
@@ -434,9 +447,22 @@ ApplicationWindow {
     height: box ? box.height : parent.height
     z: box ? extraRepeater.itemAt(w.mainSource).contentZ : 0
     fillMode: VideoOutput.PreserveAspectFit
-    // The main stream's picture settings (its ⚙): brightness, contrast... on the graphics card.
-    layer.enabled: extraWindows.mainDisplay.adjusted === true
-    layer.effect: PictureEffect { settings: extraWindows.mainDisplay }
+    // The main stream's picture settings (its ⚙): brightness, contrast... on the graphics card; the wheel zoom.
+    layer.enabled: extraWindows.mainDisplay.adjusted === true || mainZoom.zoomed
+    layer.textureSize: mainZoom.textureSize(width, height)
+    layer.smooth: true
+    layer.effect: PictureEffect { settings: extraWindows.mainDisplay; zoom: mainZoom.rect }
+    VideoZoom { id: mainZoom; objectName: "mainVideoZoom" }
+    // The link is lost: the last frame stays under the OSD instead of black (the banner says so).
+    Image {
+     objectName: "lastFrame"
+     anchors.fill: parent
+     visible: source.toString() !== "" && !primaryDetached
+     source: linkMonitor.lastFrameUrl
+     fillMode: Image.PreserveAspectFit
+     cache: false; asynchronous: true
+     Rectangle { anchors.fill: parent; color: "#40000000" }
+    }
    }
    // The older single second stream keeps an output; its window is replaced by the windows below.
    VideoOutput { id: secondaryVideoOut; visible: false; width: 1; height: 1 }
@@ -473,6 +499,7 @@ ApplicationWindow {
      anchors.centerIn: parent
      spacing: 3
      Text { objectName: "linkBannerText"; anchors.horizontalCenter: parent.horizontalCenter; text: (linkMonitor.lost ? "✕  " : (linkBanner.warning ? "!  " : "✓  ")) + (linkBanner.warning ? linkDoctor.text : linkMonitor.text); color: "white"; font.pixelSize: 19; font.bold: true }
+     Text { objectName: "linkBannerFrozen"; anchors.horizontalCenter: parent.horizontalCenter; visible: linkMonitor.lost && linkMonitor.lastFrameUrl !== ""; text: "На екрані — останній кадр перед втратою"; color: "white"; font.pixelSize: 14 }
      Text { objectName: "linkBannerCause"; anchors.horizontalCenter: parent.horizontalCenter; visible: text !== ""; text: linkMonitor.lost ? linkDoctor.text : (linkMonitor.justRestored && starlinkDish.lastOutageCause !== "" ? "Причина за даними Starlink: " + starlinkDish.lastOutageCause : ""); color: "white"; font.pixelSize: 15 }
     }
    }
@@ -732,6 +759,7 @@ ApplicationWindow {
  // First setup of the station (account and network); shown once, until an account exists.
  FirstRunWizard{id:firstRunWizard}
  Timer{interval:400;running:account.needsSetup;onTriggered:if(account.needsSetup&&!firstRunWizard.opened)firstRunWizard.begin(false)}
+ Popup{id:instructionsPopup;objectName:"instructionsPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(760,w.width-40);height:Math.min(820,w.height-48);background:Rectangle{color:theme.glass;border.color:theme.lineStrong;radius:14}onAboutToShow:instructionsContent.active=true;onClosed:instructionsContent.active=false;contentItem:Loader{id:instructionsContent;anchors.fill:parent;active:false;sourceComponent:Component{InstructionsPanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:instructionsPopup.close()}}}}
  Popup{id:whatsNewPopup;objectName:"whatsNewPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(760,w.width-40);height:Math.min(760,w.height-48);background:Rectangle{color:theme.glass;border.color:theme.lineStrong;radius:14}contentItem:WhatsNewPanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:whatsNewPopup.close()}}
  // Two separate windows: the account (⚙ next to the account) and the current server (⚙ next to the server).
  Popup{id:accountSettingsPopup;objectName:"accountSettingsPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(820,w.width-40);height:Math.min(720,w.height-48);padding:20;background:Rectangle{color:theme.glass;border.color:theme.lineStrong;radius:14}onClosed:accountSettingsContent.active=false
@@ -800,7 +828,16 @@ ApplicationWindow {
  Popup{id:hardwarePopup;objectName:"hardwarePopup";modal:false;x:w.width-width-12;y:(flightBar.visible?flightBar.height:0)+8;width:Math.min(theme.sideSheet,w.width-40);height:Math.min(900,w.height-(flightBar.visible?flightBar.height:0)-20);background:Rectangle{color:theme.glass;border.color:theme.lineStrong;radius:14}onAboutToShow:hardwareContent.active=true;contentItem:Loader{id:hardwareContent;objectName:"hardwareContent";anchors.fill:parent;active:false;sourceComponent:Component{HardwarePanel{anchors.fill:parent;anchors.margins:16;video:vd;telemetry:t;onCloseRequested:hardwarePopup.close();onOpenPreflight:{hardwarePopup.close();preflightPopup.open()}}}}}
  // Opened from the flight bar: a side sheet on the right, never a modal over the centre of the video.
  // «Зв’язок»: the last minute of the link as charts (opened from the link block on the flight bar).
- Popup{id:connectionPopup;objectName:"connectionPopup";modal:false;x:w.width-width-12;y:(flightBar.visible?flightBar.height:0)+8;width:Math.min(theme.sideSheet,w.width-40);height:Math.min(900,w.height-(flightBar.visible?flightBar.height:0)-20);background:Rectangle{color:theme.glass;border.color:theme.lineStrong;radius:14}onAboutToShow:connectionContent.active=true;onClosed:connectionContent.active=false;contentItem:Loader{id:connectionContent;anchors.fill:parent;active:false;sourceComponent:Component{ConnectionPanel{anchors.fill:parent;anchors.margins:16;history:flightBar.history;outages:flightBar.outages;linkLabel:flightBar.linkKindLabel;starlink:flightBar.linkKind==="starlink";lastCause:typeof starlinkDish!=="undefined"&&starlinkDish?starlinkDish.lastOutageCause:"";onCloseRequested:connectionPopup.close();onOpenStarlink:{connectionPopup.close();starlinkPopup.open()}}}}}
+ Popup{id:controllerSidePopup;objectName:"controllerSidePopup";modal:false;x:w.width-width-12;y:(flightBar.visible?flightBar.height:0)+8;width:Math.min(theme.sideSheet,w.width-40);height:Math.min(900,w.height-(flightBar.visible?flightBar.height:0)-20);background:Rectangle{color:theme.glass;border.color:theme.lineStrong;radius:14}onAboutToShow:controllerSideContent.active=true;onClosed:controllerSideContent.active=false;contentItem:Loader{id:controllerSideContent;objectName:"controllerSideContent";anchors.fill:parent;active:false;sourceComponent:Component{ControllerPanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:controllerSidePopup.close()}}}}
+ // Measuring the video delay: a big square flashes; the camera looks at it.
+ Popup{id:delayPopup;objectName:"delayPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(620,w.width-40);height:Math.min(620,w.height-40);closePolicy:Popup.NoAutoClose;background:Rectangle{color:"black";radius:14}
+  onClosed:videoDelay.stop()
+  contentItem:ColumnLayout{spacing:10
+   Rectangle{objectName:"delaySquare";Layout.alignment:Qt.AlignHCenter;Layout.preferredWidth:Math.min(parent.width,parent.height-120);Layout.preferredHeight:Layout.preferredWidth;color:videoDelay.bright?"white":"black";border.color:"#333"}
+   Text{Layout.fillWidth:true;horizontalAlignment:Text.AlignHCenter;wrapMode:Text.WordWrap;color:"white";font.pixelSize:15;text:videoDelay.running?videoDelay.message+" · "+videoDelay.count+" з "+videoDelay.needed:videoDelay.message}
+   Button{Layout.alignment:Qt.AlignHCenter;text:videoDelay.running?"Скасувати":"Готово";onClicked:delayPopup.close()}
+  }}
+ Popup{id:connectionPopup;objectName:"connectionPopup";modal:false;x:w.width-width-12;y:(flightBar.visible?flightBar.height:0)+8;width:Math.min(theme.sideSheet,w.width-40);height:Math.min(900,w.height-(flightBar.visible?flightBar.height:0)-20);background:Rectangle{color:theme.glass;border.color:theme.lineStrong;radius:14}onAboutToShow:connectionContent.active=true;onClosed:connectionContent.active=false;contentItem:Loader{id:connectionContent;anchors.fill:parent;active:false;sourceComponent:Component{ConnectionPanel{anchors.fill:parent;anchors.margins:16;history:flightBar.history;outages:flightBar.outages;linkLabel:flightBar.linkKindLabel;starlink:flightBar.linkKind==="starlink";lastCause:typeof starlinkDish!=="undefined"&&starlinkDish?starlinkDish.lastOutageCause:"";outageList:linkDoctor.outages;onCloseRequested:connectionPopup.close();onMeasureDelay:{connectionPopup.close();delayPopup.open();videoDelay.start()}onOpenStarlink:{connectionPopup.close();starlinkPopup.open()}}}}}
  Popup{id:starlinkPopup;objectName:"starlinkPopup";modal:false;x:w.width-width-12;y:(flightBar.visible?flightBar.height:0)+8;width:Math.min(theme.sideSheet,w.width-40);height:Math.min(900,w.height-(flightBar.visible?flightBar.height:0)-20);background:Rectangle{color:theme.glass;border.color:theme.lineStrong;radius:14}onAboutToShow:starlinkContent.active=true;contentItem:Loader{id:starlinkContent;objectName:"starlinkContent";anchors.fill:parent;active:false;sourceComponent:Component{StarlinkPanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:starlinkPopup.close()}}}}
  Popup{id:diagnostics;objectName:"diagnostics";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(860,w.width-40);height:Math.min(640,w.height-48);background:Rectangle{color:theme.glass;border.color:theme.lineStrong;radius:14}onAboutToShow:diagnosticsContent.active=true;contentItem:Loader{id:diagnosticsContent;objectName:"diagnosticsContent";anchors.fill:parent;active:false;sourceComponent:Component{DiagnosticsPanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:diagnostics.close()}}}}
  Popup{id:firmwarePopup;objectName:"firmwarePopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(900,w.width-40);height:Math.min(700,w.height-48);onAboutToShow:firmwarePanelLoader.active=true;onOpened:if(firmwarePanelLoader.item)firmwarePanelLoader.item.activeDevice();background:Rectangle{color:theme.glass;border.color:theme.warn;radius:14}contentItem:Loader{id:firmwarePanelLoader;objectName:"firmwarePanelLoader";anchors.fill:parent;active:false;sourceComponent:Component{FirmwareCenter{anchors.fill:parent;anchors.margins:18;onCloseRequested:firmwarePopup.close()}}}}

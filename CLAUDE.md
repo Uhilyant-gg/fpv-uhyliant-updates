@@ -22,7 +22,51 @@
 
 ## Open items (keep current)
 
-- 2.0.38 (2026-12-03): release started (PR to main, then automated-ota test). Owner's remark on 2.0.37 presets — «Пресети відео» window is
+- 2.0.39 (2026-12-03): RELEASING to the test channel on the owner's «випускай» (PR to main, then the release
+  run). Contents (owner's remarks on 2.0.38): 1) «Пресети відео» = one list for all
+  cameras, no Кам 1 / Кам 2 tabs, «Межі «Авто»» shared too; each camera's preset is picked on the flight
+  bar; Кам 2 (thermal, USB card) takes a preset's size/fps when the card gives them, a bigger size becomes
+  the card's largest (usb_mode); the stream is named by the device (no change, owner), presets
+  over 3 Mbit/s are grey with an orange ⚠ (theme.caution) and a hint. 2) «Авто» = its own mode (AutoRegulator, not
+  preset stepping): bitrate/fps/gop within shared limits (min/max bitrate, min/max fps, ping to the drone,
+  reaction), the size kept; «AUTO» sliders + «ЗАРАЗ» in the presets window; works for Кам 2 too (bitrate
+  only). FEC/packet repeat wait for the camera agent (P0.12 step 4). Not verified on the real SSC30KQ.
+  3) «Авто» confirms a step by the camera's API answer, SSH read-back at most every 30 s; the simulation
+  runs the real regulator on the simulated link (autoKey removed). 4) Mouse-wheel zoom of the video under
+  the mouse, towards the cursor (VideoZoom.qml + zoom rect in picture.frag/PictureEffect; main, extra,
+  detached and demo videos). 5) «Пульт» on the flight bar (after «Обладнання»; ControllerPanel.qml, also in
+  settings): sticks + channels 1000…2000 live, switches assigned by flipping (controller_actions.py, a stick
+  channel refused, one switch = one action): swap streams, «картинка в картинці» (Кам 2 window), шторка
+  day/night (camera_night.py: majestic GET /night/on|off, «Клацнути» flips it 4× → day; NOT verified on the
+  SSC30KQ), preset (3-pos: «Авто» / presets), REC, zoom knob. 6) All radio channels (owner: the station mirrors
+  the radio exactly, a 3-pos switch = 3 values): our Lua script radio/uhpult.lua (function script, USB-VCP =
+  LUA, global function ON → Lua Script uhpult, USB «Serial (VCP)») sends 32 outputs (getOutputValue, frame
+  "UP"+count+int16 LE+sum; µs = 1500 + v/2); controller_serial.py reads it (0483:5740, a silent port left
+  alone 60 s), joystick (6 axes) is the fallback. Home menu «Інструкції» (InstructionsPanel.qml): the steps;
+  radio_setup.py writes the script onto the radio connected as «USB Storage (SD)» by itself, «Зберегти
+  скрипт…» for by hand. NOT verified on the real TX16S (Lua serialWrite to USB-VCP, getOutputValue).
+  Stage 2 = control over IP to the FC with failsafe, with the camera agent (P0.12).
+  7) From the R2D2 list (owner said yes to 1–3, 8–18, "integrated, no salad"): where the link broke (link_doctor
+  outage side, in «Зв’язок» and the flight log); Starlink quality % + 5-min graph + dish traffic; mandatory update
+  (signed minVersion blocks «Летіти»); glass-to-glass delay («Зв’язок» → «Виміряти», video_delay.py); last frame
+  under the OSD when video is lost; FC as tcp://127.0.0.1:5760 for Configurator/Mission Planner (fc_port_bridge.py,
+  the station's MSP polling pauses meanwhile); camera guard (camera_guard.py, sh script installed over SSH:
+  network restart after 3 min / reboot after 15 min without the station, never while armed; Wi-Fi off while
+  armed unless the station comes through it; «Стан камери» → «⋯» → «Перевірити камеру»). 13 (UART audit) and
+  14 (FC OSD via DisplayPort) already existed. 17/18 (owner: «давай все в цій сесії» = option A, through the
+  camera agent): the C camera agent STARTED — src/agent/uhagent.c (33 KB static ARMv7, tools/build_agent.py
+  with zig, built in CI into src/app/agent/, gitignored), installed by the station over SSH (CameraShell.put);
+  UDP 5770, frames "UH"+seq+channels+16-byte key (fresh random key per enable, memory only, conf 0600);
+  50 Hz MSP_SET_RAW_RC or MAVLink 2 RC_CHANNELS_OVERRIDE to the FC port fc_link found; failsafe on the camera
+  after 0.5 s: «Без сигналу» (default, FC's own failsafe) / «Тримати 1 с» / «Задані положення» (captured
+  from the radio); camera_agent.py: off at every start, on/off only when not armed, only with the radio via
+  our script and an MSP/MAVLink port; checks the FC takes the channels (MSP_RC 105 / RC_CHANNELS read-back →
+  rcChannels) and names the FC setting otherwise; «Пульт» → «Керування дроном через станцію» (confirm first).
+  NOT verified on hardware (never flown: first test on the ground without propellers). Left: 11 FEC/packet
+  repeat (agent step 4), agent steps 1–3 (status stream, presets by number, «Авто» on the camera),
+  4 (owner messages, no answer yet).
+  Collect more remarks; release on «випускай».
+- 2.0.38 (2026-12-03): RELEASED to the test channel (PR #251, run 47080773452 green; public manifest = 2.0.38). Next: the owner tests 2.0.38 (presets on the real SSC30KQ: HTTP API path, no pause, 720p). Owner's remark on 2.0.37 presets — «Пресети відео» window is
   setup only (a click opens that preset's settings under it, nothing is sent to the camera; «Зараз у камері»
   and the «Авто» switch removed, «Межі «Авто»» stay, «Відновити стандартні» under «⋯», Кам 2 restores the
   thermal ladder); presets/«Авто» are switched only on the flight bar beside the camera's number: the menu
@@ -38,8 +82,8 @@
   a preset of another size than the camera holds is ⚠ in the menu (encoder rebuild, short pause), «Авто»
   keeps the held size and only changes fps (auto_fps) / bitrate / gop. NOT verified on the real SSC30KQ
   (API path, /request/idr, login over HTTP). Collect further remarks; release only on «випускай».
-- Camera agent (owner chose option A on 2026-12-03; planned in DELIVERY_ROADMAP.md P0.12, NOT started; a
-  new session after 2.0.38): our small C program on the camera over official OpenIPC, installed by the
+- Camera agent (owner chose option A on 2026-12-03; DELIVERY_ROADMAP.md P0.12; STARTED in 2.0.39 with the
+  drone's controls over IP, see 2.0.39 item 7): our small C program on the camera over official OpenIPC, installed by the
   station over SSH; 1) status stream + presets by number + key login, 2) «Авто» on the camera, 3) move the
   remaining SSH work to it. Meanwhile keep fixing the station (СК) from the owner's remarks.
 - Decided for later (owner, 2026-12-02), with our firmware patches (newest OpenIPC + our add-ons, not done

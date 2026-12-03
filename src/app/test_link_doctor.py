@@ -255,3 +255,47 @@ def test_flight_controller_data_through_the_camera_proves_the_link_is_up():
     fc.on = True
     doctor.evaluate()
     assert doctor.code == "video-only" and "дані польотника надходять" in doctor.text
+
+
+def test_each_outage_is_recorded_with_the_side_it_happened_on():
+    monitor, connections, clock = Monitor(), Connections("starlink"), Clock()
+    starlink = Starlink()
+    starlink.lastOutageCause = ""
+    lines = []
+    doctor = LinkDoctor(
+        monitor,
+        Devices(),
+        connections,
+        internet_check=lambda: True,
+        run_async=False,
+        clock=clock,
+        starlink=starlink,
+        wall_clock=lambda: "12:00:05",
+    )
+    doctor.outageRecorded.connect(lines.append)
+    doctor.setActive(True)
+    monitor.lost = True
+    connections.statuses["c1"]["starlink"]["state"] = "unavailable"
+    doctor.evaluate()
+    clock.now += 12
+    monitor.lost = False
+    doctor.evaluate()
+    assert doctor.outages[0]["side"] == "тарілка" and lines == [], "waits for the dish to say why"
+    starlink.lastOutageCause = "Starlink працював — причина між Starlink і ПК (інтернет, ZeroTier)"
+    clock.now += 2
+    doctor.evaluate()
+    last = doctor.outages[-1]
+    assert (last["time"], last["seconds"], last["side"]) == ("12:00:05", 12, "інтернет / сервер")
+    assert lines == ["Обрив зв’язку 12 с · бік: інтернет / сервер · " + starlink.lastOutageCause]
+
+
+def test_the_side_of_an_outage():
+    from link_doctor import outage_side
+
+    assert outage_side("pc-offline", "starlink") == "станція"
+    assert outage_side("camera-silent", "cloud") == "дрон"
+    assert outage_side("camera-unreachable", "cloud") == "інтернет / сервер"
+    assert outage_side("checking", "static") == "не визначено"
+    assert (
+        outage_side("camera-unreachable", "starlink", "перешкода в небі (дерева, будівлі, корпус дрона)") == "тарілка"
+    )

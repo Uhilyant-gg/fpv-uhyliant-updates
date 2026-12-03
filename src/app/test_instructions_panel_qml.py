@@ -1,0 +1,58 @@
+"""The «Інструкції» window: the radio's steps and the script written onto the radio by itself."""
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+SCRIPT = r"""
+import sys, tempfile
+from pathlib import Path
+from PySide6.QtCore import QObject, QUrl
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtQml import QQmlComponent, QQmlEngine
+from PySide6.QtQuick import QQuickItem
+from radio_setup import RadioSetup
+
+app = QGuiApplication(sys.argv)
+tmp = Path(tempfile.mkdtemp())
+card = tmp / "card"
+(card / "RADIO").mkdir(parents=True); (card / "MODELS").mkdir()
+setup = RadioSetup(find=lambda: [card])
+engine = QQmlEngine()
+engine.rootContext().setContextProperty("radioSetup", setup)
+component = QQmlComponent(engine, QUrl.fromLocalFile(str(Path("InstructionsPanel.qml").resolve())))
+panel = component.create()
+assert panel is not None, [e.toString() for e in component.errors()]
+app.processEvents()
+
+def find(name):
+    found = []
+    def walk(item):
+        if item.objectName() == name:
+            found.append(item)
+        for child in item.childItems() if isinstance(item, QQuickItem) else item.findChildren(QQuickItem):
+            walk(child)
+    walk(panel)
+    return found[0] if found else None
+
+assert (card / "SCRIPTS" / "FUNCTIONS" / "uhpult.lua").is_file(), "opening the instructions writes the script"
+assert find("instructionsCard").property("text").startswith("✓ Скрипт уже на пульті")
+assert find("instructionsStep1").property("done") is True
+assert find("instructionsSave") is not None
+print("ok")
+"""
+
+
+def test_instructions_write_the_script_onto_the_radio():
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
+    result = subprocess.run(
+        [sys.executable, "-c", SCRIPT],
+        cwd=Path(__file__).resolve().parent,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "ok" in result.stdout

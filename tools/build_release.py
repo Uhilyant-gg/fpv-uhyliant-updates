@@ -18,6 +18,8 @@ ap.add_argument('--package', required=True)
 ap.add_argument('--base-url', required=True)
 ap.add_argument('--notes', nargs='*', default=[])
 ap.add_argument('--no-copy', action='store_true')
+# Stations older than this must update before flying (owner, 2026-12-03); signed with the manifest.
+ap.add_argument('--min-version', default='')
 a = ap.parse_args()
 root = Path(__file__).resolve().parents[1]
 ch = root / a.channel
@@ -33,7 +35,8 @@ obj = {
     'channel': a.channel,
     'version': a.version,
     'build': a.build,
-    'mandatory': False,
+    'mandatory': bool(a.min_version),
+    'minVersion': a.min_version,
     'minimumUpdaterVersion': '1.5.0',
     'package': {'file': pkg.name, 'url': a.base_url.rstrip('/') + '/' + pkg.name, 'sha256': sha256(pkg)},
     'releaseNotes': a.notes,

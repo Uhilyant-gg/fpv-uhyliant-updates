@@ -136,9 +136,13 @@ Item {
   // How the pilot wants this stream shown: fit or fill (the button by the number), and its picture
   // settings (brightness, contrast...: the stream's ⚙), drawn on the graphics card.
   fillMode: (root.win.display || {}).fill ? VideoOutput.PreserveAspectCrop : VideoOutput.PreserveAspectFit
-  layer.enabled: (root.win.display || {}).adjusted === true || Number(root.simEffect.blocks) > 0 || Number(root.simEffect.noise) > 0 || Number(root.simEffect.soft) > 0
-  layer.effect: PictureEffect { settings: root.win.display || ({}); signal: root.simEffect }
+  layer.enabled: (root.win.display || {}).adjusted === true || Number(root.simEffect.blocks) > 0 || Number(root.simEffect.noise) > 0 || Number(root.simEffect.soft) > 0 || outZoom.zoomed
+  layer.textureSize: outZoom.textureSize(width, height)
+  layer.smooth: true
+  layer.effect: PictureEffect { settings: root.win.display || ({}); signal: root.simEffect; zoom: outZoom.rect }
   clip: true
+  // The mouse wheel zooms this window's picture, towards the cursor (owner, 2026-12-03).
+  VideoZoom { id: outZoom; objectName: "extraVideoZoom" + root.slot; visible: !root.isMap }
  }
  Rectangle { // the simulated link is lost: the window goes black
   visible: root.simEffect.lost === true && !root.isMap && !root.detached && root.win.open === true
@@ -366,8 +370,11 @@ Item {
   VideoOutput {
    id: detachedOut; anchors.fill: parent
    fillMode: (root.win.display || {}).fill ? VideoOutput.PreserveAspectCrop : VideoOutput.PreserveAspectFit
-   layer.enabled: (root.win.display || {}).adjusted === true
-   layer.effect: PictureEffect { settings: root.win.display || ({}) }
+   layer.enabled: (root.win.display || {}).adjusted === true || detachedZoom.zoomed
+   layer.textureSize: detachedZoom.textureSize(width, height)
+   layer.smooth: true
+   layer.effect: PictureEffect { settings: root.win.display || ({}); zoom: detachedZoom.rect }
+   VideoZoom { id: detachedZoom; visible: !root.isMap }
   }
   LandingAreaMarker {
    objectName: "extraDetachedLandingMarker" + root.slot

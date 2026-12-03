@@ -5,6 +5,7 @@ on:
       version: {description: Release version, required: true, default: 2.0.16, type: string}
       channel: {description: OTA channel, required: true, default: test, type: choice, options: [test, stable, development]}
       notes: {description: Release notes, required: true, default: Windows runtime stability with Python 3.11, pinned Qt runtime, detached FPV audio, and installed startup validation, type: string}
+      min_version: {description: 'Stations older than this must update before flying (empty = none)', required: false, default: '', type: string}
       prerelease: {description: Publish as pre-release, required: true, default: true, type: boolean}
       publish: {description: Publish signed OTA metadata and GitHub Release after build validation, required: true, default: true, type: boolean}
 permissions: {contents: read}
@@ -12,6 +13,7 @@ env:
   VERSION: ${{ inputs.version }}
   CHANNEL: ${{ inputs.channel }}
   NOTES: ${{ inputs.notes }}
+  MIN_VERSION: ${{ inputs.min_version }}
   SOURCE_SHA: ${{ github.sha }}
 jobs:
   windows:
@@ -68,7 +70,8 @@ jobs:
         shell: pwsh
         run: |
           $qmlArgs = Get-ChildItem src\app\*.qml | Sort-Object Name | ForEach-Object { @('--add-data', "$($_.FullName);.") }
-          & pyinstaller --noconfirm --clean --onedir --windowed --name FPV-Uhyliant --icon assets/fpv-uhyliant.ico --paths src/app @qmlArgs --add-data "src/app/preview.jpg;." --add-data "src/app/setup-view.jpg;." --add-data "src/app/fpv-uhyliant.png;." --add-data "src/app/fpv-uhyliant.ico;." --add-data "src/app/security;security" --add-data "src/app/demo;demo" --add-data "src/app/shaders;shaders" --hidden-import PySide6.QtQml --hidden-import PySide6.QtQuick --hidden-import PySide6.QtQuickControls2 --hidden-import PySide6.QtLocation --hidden-import PySide6.QtPositioning --hidden-import PySide6.QtMultimedia --hidden-import PySide6.QtSerialPort --hidden-import pymavlink --hidden-import pymavlink.mavutil --hidden-import paramiko --collect-all PySide6.QtMultimedia --collect-all pymavlink --collect-all paramiko --add-binary "third_party\ffmpeg\bin\ffmpeg.exe;ffmpeg" --add-data "third_party\ffmpeg\LICENSE.txt;ffmpeg" src/app/main.py
+          python -m pip install ziglang; python tools/build_agent.py; if ($LASTEXITCODE -ne 0) { throw 'Camera agent build failed' }
+          & pyinstaller --noconfirm --clean --onedir --windowed --name FPV-Uhyliant --icon assets/fpv-uhyliant.ico --paths src/app @qmlArgs --add-data "src/app/preview.jpg;." --add-data "src/app/setup-view.jpg;." --add-data "src/app/fpv-uhyliant.png;." --add-data "src/app/fpv-uhyliant.ico;." --add-data "src/app/security;security" --add-data "src/app/demo;demo" --add-data "src/app/shaders;shaders" --add-data "src/app/radio;radio" --add-data "src/app/agent;agent" --hidden-import PySide6.QtQml --hidden-import PySide6.QtQuick --hidden-import PySide6.QtQuickControls2 --hidden-import PySide6.QtLocation --hidden-import PySide6.QtPositioning --hidden-import PySide6.QtMultimedia --hidden-import PySide6.QtSerialPort --hidden-import pymavlink --hidden-import pymavlink.mavutil --hidden-import paramiko --collect-all PySide6.QtMultimedia --collect-all pymavlink --collect-all paramiko --add-binary "third_party\ffmpeg\bin\ffmpeg.exe;ffmpeg" --add-data "third_party\ffmpeg\LICENSE.txt;ffmpeg" src/app/main.py
           pyinstaller --noconfirm --clean --onefile --windowed --name FPV-Uhyliant-Launcher --icon assets/fpv-uhyliant.ico src/launcher.py
           pyinstaller --noconfirm --clean --onefile --windowed --name FPV-Uhyliant-Update --icon assets/fpv-uhyliant.ico src/update_helper.py
           # Each package carries its own update helper; the running version puts it beside the launcher.
@@ -87,6 +90,9 @@ jobs:
           foreach ($demo in 'demo-main.mp4','demo-thermal.mp4','demo-track.json') { if (-not (Test-Path "dist\FPV-Uhyliant\_internal\demo\$demo")) { throw "Teaching video $demo missing from package" } }
           # The picture settings of a stream (brightness, contrast...) need their compiled shader.
           if (-not (Test-Path 'dist\FPV-Uhyliant\_internal\shaders\picture.frag.qsb')) { throw 'Picture shader missing from package' }
+          # The radio's script that the station copies onto the radio (the «Пульт» instructions).
+          if (-not (Test-Path 'dist\FPV-Uhyliant\_internal\radio\uhpult.lua')) { throw 'Radio script missing from package' }
+          if (-not (Test-Path 'dist\FPV-Uhyliant\_internal\agent\uhagent-armv7')) { throw 'Camera agent missing from package' }
           if (-not (Get-ChildItem dist\FPV-Uhyliant -Recurse -File -Filter 'qtgeoservices_osm*.dll')) { throw 'Map plugin (geoservices osm) missing from package' }
       - name: Packaged application tests
         shell: pwsh
@@ -192,7 +198,7 @@ jobs:
           trap 'rm -f "$RUNNER_TEMP/sign/private.pem"' EXIT
           printf '%s\n' "$PRIVATE_KEY" > "$RUNNER_TEMP/sign/private.pem"
           PACKAGE="FPV-Uhyliant-v$VERSION-$CHANNEL-UA-Windows.zip"; PACKAGE_PATH="build/release-output/$PACKAGE"; BUILD="$(printf '%s' "$VERSION" | tr -d '.')"; RELEASE_URL="$GITHUB_SERVER_URL/Uhilyant-gg/fpv-uhyliant-releases/releases/download/v$VERSION"  # the signed manifest points at the public releases repo
-          python tools/build_release.py --channel "$CHANNEL" --version "$VERSION" --build "$BUILD" --package "$PACKAGE_PATH" --base-url "$RELEASE_URL" --notes "$NOTES" --no-copy
+          python tools/build_release.py --channel "$CHANNEL" --version "$VERSION" --build "$BUILD" --package "$PACKAGE_PATH" --base-url "$RELEASE_URL" --notes "$NOTES" --min-version "$MIN_VERSION" --no-copy
           python src/release-tools/sign_release.py "$CHANNEL/release.unsigned.json" --key "$RUNNER_TEMP/sign/private.pem"
           mv "$CHANNEL/release.unsigned.json" "$CHANNEL/release.json"
           cp "$CHANNEL/release.json" "releases/$VERSION/release.json"

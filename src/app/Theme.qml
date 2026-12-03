@@ -36,6 +36,8 @@ QtObject {
  readonly property color ok: dark ? "#34d17f" : "#137a43"
  readonly property color warn: dark ? "#f2c037" : "#8a5a00"
  readonly property color bad: dark ? "#ff5d5d" : "#c22727"
+ // The orange ⚠ of a choice that is not available here (a preset this camera cannot take).
+ readonly property color caution: dark ? "#ff9a1f" : "#b85c00"
  readonly property color unknown: dark ? "#8a97a6" : "#66727f"
  readonly property color okTint: dark ? "#14321f" : "#e3f4ea"
  readonly property color warnTint: dark ? "#3a2f0c" : "#fbf0d4"

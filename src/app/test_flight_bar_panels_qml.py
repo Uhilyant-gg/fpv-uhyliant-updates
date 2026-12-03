@@ -56,7 +56,7 @@ VP = make('VP', {'busy': bool, 'label': str},
            'presetsFor': ((int,), 'QVariantList', lambda self, c: [{'key': '6', 'name': 'Середній', 'active': True, 'size': '1280x720', 'fps': 30, 'bitrateKbps': 2048}]),
            'nowFor': ((int,), 'QVariantMap', lambda self, c: {'size': '1280x720', 'fps': 30, 'bitrateKbps': 2048, 'codec': 'h265', 'known': True} if c == 0 else {}),
            'wantFor': ((int,), 'QVariantMap', lambda self, c: {'name': 'Середній', 'size': '1920x1080', 'fps': 30, 'bitrateKbps': 2048} if c == 0 else {}),
-           'autoLimitsFor': ((int,), 'QVariantMap', lambda self, c: {'maxKbps': 6144, 'minFps': 30, 'maxDelayMs': 150, 'priority': 'smooth'}),
+           'autoLimitsFor': ((int,), 'QVariantMap', lambda self, c: {'maxKbps': 6144, 'minKbps': 512, 'maxFps': 60, 'minFps': 15, 'maxDelayMs': 150, 'reaction': 'normal'}),
            'readFor': ((int,), bool, lambda self, c: reads.append(c) or False),
            'chooseFor': ((int, str), bool, lambda self, c, k: chosen.append((c, k)) or True)})
 chosen = []
@@ -82,6 +82,7 @@ FcLink = make('FcLink', {'text': str, 'streaming': bool, 'manual': 'QVariantMap'
 manual_set = []
 SetupSim = make('SetupSim', {'active': bool, 'audio': 'QVariantMap'}, {'setAudio': ((str, 'QVariant'), None, lambda self, k, v: demo_audio.append((k, v)))})
 demo_audio = []
+Guard = make('Guard', {'report': 'QVariantList', 'reportText': str, 'message': str, 'busy': bool}, {'check': ((), None, lambda self: None)})
 Station = make('Station', {'osdEnabled': bool}, {'setOSDEnabled': ((bool,), None, lambda self, v: None)})
 
 types = [{'key': 'local', 'label': 'Локальна мережа'}, {'key': 'starlink', 'label': 'Starlink IPv6'}]
@@ -111,6 +112,8 @@ props = dict(
     cameraFeatures=Features(features={'usb': {'device': 'P2 Pro', 'enabled': True}, 'health': {'videoService': True, 'tempC': 61}}, healthText='відеосервіс працює · чип 61 °C · навантаження 0,4', usbText='P2 Pro: камера кодує, потік на бічній панелі',
                             audioText='мікрофон увімкнено · 8 кГц', audioSupported=True, micEnabled=True, micRate=8000, micVolume=60, message=''),
     fcLink=FcLink(text='дані надходять · MAVLink · порт ttyS2 · 57600 · ArduPilot', streaming=True, manual={}, bauds=[115200, 57600], ports=['/dev/ttyS2']),
+    cameraGuard=Guard(report=[{'name': 'Відео-сервіс', 'ok': True, 'text': 'працює'}, {'name': 'Пам’ять камери', 'ok': False, 'text': 'помилок: 3'}],
+                      reportText='⚠ Пам’ять камери: помилок: 3', message='Перевірено о 12:00', busy=False),
     cameraAudio=Audio(text='звук грає', playing=True, muted=False, volume=80),
     linkDoctor=Doctor(details={'internet': False, 'hasStream': True, 'lossPct': 2.5, 'jitterMs': 4.2, 'kbps': 3200, 'codec': 'H.265', 'keyframeS': 1.0}, text='', level='ok'),
 )
@@ -165,7 +168,7 @@ QMetaObject.invokeMethod(menu, 'refresh')
 items = menu.property('items')
 items = items.toVariant() if hasattr(items, 'toVariant') else items
 assert [i['key'] for i in items if i['active']] == ['6'] and not menu.property('auto'), items
-assert child(bar, 'flightBarPresetAuto').property('text') == '     1 · Авто  —  до 6 Мбіт/с · від 30 к/с · до 150 мс', 'the key that picks it: 1, with its limits'
+assert child(bar, 'flightBarPresetAuto').property('text') == '     1 · Авто  —  0,5…6 Мбіт/с · 15…60 к/с · пінг до 150 мс', 'the key that picks it: 1, with its limits'
 assert child(bar, 'flightBarStreamSize1').property('text') == '1280×720', 'what the camera holds'
 assert child(bar, 'flightBarStreamCodec1').property('text') == 'H.265'
 assert child(bar, 'flightBarStreamSize1').property('color') != child(bar, 'flightBarStreamCodec1').property('color'), 'not the preset size: yellow'
@@ -248,6 +251,8 @@ for gone in ('hardwareShowOk', 'hardwareCheckNow', 'fcLinkSearch'):
     assert hw.findChild(QObject, gone) is None, gone
 assert child(hw, 'hardwareCamera').property('visible'), 'everything shows, problems first in their group'
 assert child(hw, 'fcLinkMore') is not None, 'rare actions sit under «⋯»'
+assert child(hw, 'cameraHealthMore') is not None, 'the camera check sits under «⋯»'
+assert '⚠ Пам’ять камери: помилок: 3 · Перевірено о 12:00' in texts, texts
 
 # «Зв’язок»: the channel, the internet on this PC, ZeroTier, the dish and the PC network.
 ctexts = value_texts(cp)

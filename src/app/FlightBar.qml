@@ -10,6 +10,7 @@ Rectangle {
  id: root
  signal openPresets(int channel, string name)
  signal openHardware()
+ signal openController()
  signal openConnection()
  signal openStarlink()
  signal openBroadcastSettings()
@@ -282,7 +283,7 @@ Rectangle {
     items = videoPresets.presetsFor(channel)
     auto = videoPresets.autoFor(channel)
     var l = videoPresets.autoLimitsFor(channel)
-    limitsText = "до " + mbps(l.maxKbps) + " Мбіт/с · від " + l.minFps + " к/с · до " + l.maxDelayMs + " мс"
+    limitsText = mbps(l.minKbps) + "…" + mbps(l.maxKbps) + " Мбіт/с · " + l.minFps + "…" + l.maxFps + " к/с · пінг до " + l.maxDelayMs + " мс"
    }
    onAboutToShow: refresh()
    Connections { target: videoPresets; function onChanged() { if (presetMenu.visible) presetMenu.refresh() } }
@@ -295,10 +296,20 @@ Rectangle {
    Instantiator {
     model: presetMenu.items
     delegate: MenuItem {
+     id: presetItem
      required property var modelData
-     text: (modelData.active ? "✓  " : "     ") + modelData.key + " · " + modelData.name + "  —  " + presetMenu.brief(modelData) + (modelData.heavy ? "  ⚠" : "")
-     HoverHint { delay: 600; visible: !!modelData.heavy; text: "Інший розмір картинки: камера перебудує відео, коротка пауза. «Авто» такий пресет не вибирає." }
-     onTriggered: videoPresets.chooseFor(presetMenu.channel, modelData.key)
+     // A preset this camera cannot take (the thermal camera: over 3 Mbit/s) is grey with ⚠ and says why.
+     readonly property bool off: !!modelData.unavailable
+     objectName: "flightBarPreset" + modelData.key
+     text: (modelData.active ? "✓  " : "     ") + modelData.key + " · " + modelData.name + "  —  " + presetMenu.brief(modelData) + (modelData.heavy && !off ? "  ⚠" : "")
+     contentItem: Text {
+      text: presetItem.text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/ /g, "&nbsp;") + (presetItem.off ? "  <font color=\"" + theme.caution + "\">⚠</font>" : "")
+      textFormat: Text.StyledText
+      font: presetItem.font; color: presetItem.off ? theme.textFaint : presetItem.palette.windowText
+      verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight
+     }
+     HoverHint { delay: 300; visible: presetItem.off || !!modelData.heavy; text: presetItem.off ? "Недоступний для цієї камери. " + modelData.unavailable + "." : "Інший розмір картинки: камера перебудує відео, коротка пауза. «Авто» такий пресет не вибирає." }
+     onTriggered: if (!off) videoPresets.chooseFor(presetMenu.channel, modelData.key)
     }
     onObjectAdded: function(index, object) { presetMenu.insertItem(index + 1, object) }
     onObjectRemoved: function(index, object) { presetMenu.removeItem(object) }
@@ -326,6 +337,16 @@ Rectangle {
    onClicked: root.openHardware()
    HoverHint { text: parent.level === "problem" ? "Обладнання: щось не працює. Натисніть, щоб побачити що." : (parent.level === "attention" ? "Обладнання: щось потребує уваги." : "Обладнання: усе працює. Натисніть, щоб побачити подробиці.") }
   }
+  // «Пульт» after «Обладнання» (owner, 2026-12-03): sticks, channels and the switches that act on the station.
+  Info {
+   objectName: "flightBarController"
+   readonly property bool known: typeof controllerRuntime !== "undefined" && controllerRuntime !== null
+   caption: "Пульт"
+   level: !known || controllerRuntime.controllerName === "" ? "unknown" : (controllerRuntime.health === "problem" ? "problem" : (controllerRuntime.restored ? "ready" : "attention"))
+   value: !known || controllerRuntime.controllerName === "" ? "не видно" : (controllerRuntime.restored ? "готовий" : "налаштувати")
+   onClicked: root.openController()
+   HoverHint { text: "Пульт: стіки, канали й тумблери, які перемикають шторку, потоки, пресет, запис, зум. Натисніть, щоб побачити й призначити." }
+  }
   Info {
    objectName: "flightBarStarlinkStatus"
    readonly property bool known: typeof starlinkDish !== "undefined" && starlinkDish !== null
@@ -334,10 +355,11 @@ Rectangle {
    caption: "Starlink"
    value: safety.blocked === true ? safety.text
      : (root.starlinkText !== "" ? root.starlinkText : (known && starlinkDish.available ? (starlinkDish.status.stateText || "стан невідомий") : "антена не відповідає"))
+       + (known && starlinkDish.available && safety.blocked !== true && (starlinkDish.quality || {}).pct !== undefined ? " · " + starlinkDish.quality.pct + "%" : "")
    level: safety.blocked === true ? "problem"
      : (root.starlinkText !== "" ? (root.starlinkText === "на зв’язку" ? "ready" : "attention") : (known && starlinkDish.available ? (starlinkDish.status.stateText === "на зв’язку" ? "ready" : "attention") : "unknown"))
    onClicked: root.openStarlink()
-   HoverHint { text: "Стан антени Starlink. Натисніть, щоб побачити подробиці." }
+   HoverHint { text: "Стан антени Starlink і якість зв’язку за останню хвилину (100% — без втрат). Натисніть, щоб побачити графік і подробиці." }
   }
 
   Text {

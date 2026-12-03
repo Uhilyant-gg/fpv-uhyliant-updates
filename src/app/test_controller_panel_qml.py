@@ -30,12 +30,33 @@ engine = QQmlEngine()
 engine.rootContext().setContextProperty("controllerRuntime", runtime)
 actions = ControllerActions(radio, Path(tempfile.mkdtemp()) / "a.json")
 engine.rootContext().setContextProperty("controllerActions", actions)
+from camera_agent import CameraAgent
+class O:
+    def __init__(self, **kw): self.__dict__.update(kw)
+agent_dir = Path(tempfile.mkdtemp())
+(agent_dir / "uhagent").write_bytes(b"fake")
+agent = CameraAgent(O(activeId="cam"), O(control_host=lambda d: ""), None, O(_link=lambda: {}), actions,
+                    O(telemetry={"armed": False}), settings_path=agent_dir / "a.json", binary=agent_dir / "uhagent", run_async=False)
+engine.rootContext().setContextProperty("cameraAgent", agent)
 component = QQmlComponent(engine, QUrl.fromLocalFile(str(Path("ControllerPanel.qml").resolve())))
 panel = component.create()
 assert panel is not None, [e.toString() for e in component.errors()]
 
+from PySide6.QtQuick import QQuickItem
+
+def find(name):
+    # Repeater rows have no QObject parent: walk the visual tree too.
+    found = []
+    def walk(item):
+        if item.objectName() == name:
+            found.append(item)
+        for child in item.childItems() if isinstance(item, QQuickItem) else item.findChildren(QQuickItem):
+            walk(child)
+    walk(panel)
+    return found[0] if found else None
+
 def text(name):
-    item = panel.findChild(QObject, name)
+    item = find(name)
     assert item is not None, name
     return item.property("text")
 
@@ -44,7 +65,7 @@ assert text("controllerName") == "EdgeTX Radio"
 assert "Налаштуйте" in text("controllerSummary")
 assert panel.findChild(QObject, "configureController").property("visible")
 assert text("swapChannel") == "не призначено"
-panel.findChild(QObject, "assignSwap").clicked.emit()
+find("assignSwap").clicked.emit()
 app.processEvents()
 assert text("swapChannel") == "Перемкніть тумблер, яким міняти потоки…"
 for value in (1000, 1000, 2000, 2000, 2000, 2000):
@@ -52,7 +73,30 @@ for value in (1000, 1000, 2000, 2000, 2000, 2000):
     actions.poll()
 app.processEvents()
 assert text("swapChannel") == "канал 3" and text("swapMessage") == "Потоки міняє канал 3"
+actions.setWatching(True); actions.poll(); app.processEvents()
+assert actions.channels == [1500, 1500, 2000, 1500], actions.channels
+assert actions.channelRoles[2] == "Поміняти потоки місцями"
+assert text("controllerActionChannel_ircut") == "не призначено"
+find("controllerAssign_ircut").clicked.emit()
+app.processEvents()
+assert text("controllerActionChannel_ircut") == "Перемкніть тумблер…"
 radio.frame = [1500, 1500, 1000, 1500]
+
+# «Керування дроном»: confirmation first, then the station's checks (here: the radio is not through our script).
+assert text("agentState") == "Стан: вимкнено"
+assert not find("agentConfirm").property("visible")
+switch = find("agentSwitch")
+switch.setProperty("checked", True)  # what a click does, then its signal
+switch.toggled.emit()
+app.processEvents()
+assert find("agentConfirm").property("visible") and not agent.enabled, "nothing happens before «Так»"
+find("agentConfirmYes").clicked.emit()
+app.processEvents()
+assert not agent.enabled and "скрипт" in text("agentMessage")
+assert find("agentFailsafe_stop").property("checked")
+find("agentFailsafe_values").clicked.emit()
+app.processEvents()
+assert agent.failsafe == "values" and find("agentCapture").property("visible")
 
 runtime.startWizard()
 app.processEvents()

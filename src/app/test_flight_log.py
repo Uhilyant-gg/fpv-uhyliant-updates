@@ -174,3 +174,17 @@ def test_the_journal_lists_flights_newest_first_grouped_by_day(tmp_path):
     assert len(rt.flights) == 2 and (root / "not a flight").exists()
     rt.openFlight(rt.flights[0]["path"])
     assert opened == [rt.flights[0]["path"]]
+
+
+def test_outage_sides_in_the_summary():
+    from flight_log import summarize, summary_lines
+
+    events = [
+        {"kind": "outage", "text": "Обрив зв’язку 12 с · бік: тарілка · перешкода"},
+        {"kind": "outage", "text": "Обрив зв’язку 3 с · бік: тарілка"},
+        {"kind": "outage", "text": "Обрив зв’язку 5 с · бік: станція · Пропав інтернет на ПК пілота"},
+        {"kind": "note", "text": "інше"},
+    ]
+    summary = summarize([], events, "", "", 60)
+    assert summary["outageSides"] == {"тарілка": 2, "станція": 1}
+    assert "Де обривався зв’язок: тарілка — 2, станція — 1" in summary_lines(summary)

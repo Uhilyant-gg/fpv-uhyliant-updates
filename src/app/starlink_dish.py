@@ -364,6 +364,9 @@ def history(message: dict) -> dict:
     return {
         "current": _int(message, 1, 0),
         "drop": _floats(message, 1001),
+        "latency": _floats(message, 1002),
+        "down": _floats(message, 1003),
+        "up": _floats(message, 1004),
         "obstructed": _bools(message, 1007),
         "scheduled": _bools(message, 1006),
     }
@@ -376,6 +379,48 @@ def last_seconds(ring: list, current: int, seconds: int) -> list:
         return []
     seconds = min(seconds, size, current)
     return [ring[(current - seconds + k) % size] for k in range(seconds)]
+
+
+def quality(hist: dict, seconds: int = 300, step: int = 5) -> dict:
+    """The dish's link quality from its own per-second history (owner, 2026-12-03).
+
+    A second's quality is 100 − its ping loss in %, 0 when the sky was blocked. ``pct`` is the last minute's
+    average (the flight bar), ``series`` the last ``seconds`` in ``step``-second points, oldest first:
+    {q, drop, ms, blocked}; ``downMbps``/``upMbps`` the average traffic and ``mb`` the megabytes moved."""
+    current = hist.get("current", 0)
+    drop = last_seconds(hist.get("drop", []), current, seconds)
+    if not drop:
+        return {}
+    n = len(drop)
+
+    def ring(name, default):
+        values = last_seconds(hist.get(name, []), current, seconds)
+        return values if len(values) == n else [default] * n
+
+    blocked = ring("obstructed", False)
+    latency = ring("latency", 0.0)
+    down, up = ring("down", 0.0), ring("up", 0.0)
+    per_second = [0.0 if b else max(0.0, 100.0 * (1.0 - min(1.0, d))) for d, b in zip(drop, blocked)]
+    series = []
+    for start in range(0, n, step):
+        q = per_second[start : start + step]
+        ms = [v for v in latency[start : start + step] if v and v == v]
+        series.append(
+            {
+                "q": round(sum(q) / len(q)),
+                "drop": round(100 * max(drop[start : start + step]), 1),
+                "ms": round(sum(ms) / len(ms)) if ms else 0,
+                "blocked": any(blocked[start : start + step]),
+            }
+        )
+    last = per_second[-60:]
+    return {
+        "pct": round(sum(last) / len(last)),
+        "series": series,
+        "downMbps": round(sum(down) / n / 1e6, 2),
+        "upMbps": round(sum(up) / n / 1e6, 2),
+        "mb": round((sum(down) + sum(up)) / 8 / 1e6, 1),
+    }
 
 
 def outage_cause(hist: dict, seconds: int) -> str:
