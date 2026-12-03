@@ -209,18 +209,6 @@ class SetupSimRuntime(QObject):
         except (AttributeError, KeyError, TypeError):
             return None
 
-    def _auto_key(self):
-        """What «Авто» picks for the simulated link."""
-        if self._has('dropout'):
-            return '3'
-        if self._has('loss'):
-            return '4'
-        if self._has('weak'):
-            return '5'
-        if self._has('latency') or self._has('obstruction'):
-            return '6'
-        return '8'
-
     def _tick(self):
         if self._tour and self._clock() - self._tour_at >= TOUR_S:
             keys = [k for _, k, _, _ in SCENARIO_LIST]
@@ -512,7 +500,7 @@ class SetupSimRuntime(QObject):
             'groupServer': {
                 'serverPingMs': (160 if self._has('latency') else 41) + int(3 * math.sin(self._elapsed() / 2))
             },
-            'videoPresets': {'label': 'Авто', 'autoKey': self._auto_key()},
+            'videoPresets': {'label': 'Авто'},
             'dvr': {
                 'recording': rec,
                 'canStart': not self._has('disk'),

@@ -30,6 +30,8 @@
   preset stepping): bitrate/fps/gop within shared limits (min/max bitrate, min/max fps, ping to the drone,
   reaction), the size kept; «AUTO» sliders + «ЗАРАЗ» in the presets window; works for Кам 2 too (bitrate
   only). FEC/packet repeat wait for the camera agent (P0.12 step 4). Not verified on the real SSC30KQ.
+  3) «Авто» confirms a step by the camera's API answer, SSH read-back at most every 30 s; the simulation
+  runs the real regulator on the simulated link (autoKey removed).
   Collect more remarks; release on «випускай».
 - 2.0.38 (2026-12-03): RELEASED to the test channel (PR #251, run 47080773452 green; public manifest = 2.0.38). Next: the owner tests 2.0.38 (presets on the real SSC30KQ: HTTP API path, no pause, 720p). Owner's remark on 2.0.37 presets — «Пресети відео» window is
   setup only (a click opens that preset's settings under it, nothing is sent to the camera; «Зараз у камері»

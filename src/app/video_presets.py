@@ -400,6 +400,8 @@ class VideoPresetsRuntime(Simulated, QObject):
         # What each stream is set to in the camera, read back by the station: device id -> {video, at}.
         self._now = {}
         self._read_tries = {}  # device id -> when the station last read the stream by itself
+        self._auto_read = {}  # device id -> when «Авто» last read the stream back over SSH
+        self._sim_regs = {}  # «Польотний екран з симуляцією»: «Авто» of each stream on the simulated link
         self._sim_now = {}  # «Польотний екран з симуляцією»: a stream set by hand, for show only
         self._done.connect(self._finish)
         if hasattr(devices, "changed"):
@@ -654,6 +656,8 @@ class VideoPresetsRuntime(Simulated, QObject):
         return USB_MAX_KBPS if self._channel == USB_CHANNEL else AUTO_KBPS_RANGE[1]
 
     def _observe(self, sample):
+        if self.simulating:
+            return self._observe_sim(sample)
         if not self._device_id() or not self.auto or self._busy:
             return
         reg = self._autos[self._channel]
@@ -667,6 +671,33 @@ class VideoPresetsRuntime(Simulated, QObject):
             stream = {0: "основний потік", 1: "другий потік"}.get(self._channel, "USB-камера")
             self._auto_reason = f"{stream}: {'нижче' if step < 0 else 'вище'}, {reg.brief()} — {reg.reason}"
             self._auto_send(reg)
+
+    def _sim_reg(self, channel):
+        """«Авто» of a stream in the simulation: starts from the station's «Високий» preset."""
+        reg = self._sim_regs.get(channel)
+        if reg is None:
+            reg = self._sim_regs[channel] = AutoRegulator()
+            usb = channel == USB_CHANNEL
+            start = DEFAULTS["8"]
+            reg.start(
+                self._limits(),
+                start["bitrateKbps"],
+                None if usb else start["fps"],
+                None if usb else FPS[-1],
+                USB_MAX_KBPS if usb else AUTO_KBPS_RANGE[1],
+            )
+        return reg
+
+    def _observe_sim(self, sample):
+        """The simulation: «Авто» regulates on the simulated link, nothing goes to a camera."""
+        channel = self._channel
+        if self._sim_keys.get(channel, AUTO_KEY) != AUTO_KEY:
+            return
+        reg = self._sim_reg(channel)
+        usb = channel == USB_CHANNEL
+        caps = (None, USB_MAX_KBPS) if usb else (FPS[-1], AUTO_KBPS_RANGE[1])
+        if reg.update(dict(sample), self._clock(), self._limits(), *caps):
+            self.changed.emit()
 
     def _auto_send(self, reg):
         """What «Авто» decided, into the camera: only what differs from what it holds, the size kept."""
@@ -682,12 +713,22 @@ class VideoPresetsRuntime(Simulated, QObject):
         )
         if self._device_id() not in self._rc_set:
             changes[f"video{self._channel}"]["rcMode"] = "cbr"
+        # Over a weak link every request counts: the camera's own answer confirms a step, the full read-back
+        # over SSH comes at most every 30 s (and at once after anything went wrong).
+        device_id = self._device_id()
+        read_back = self._clock() - self._auto_read.get(device_id, -1e9) >= AUTO_READ_BACK_S
+        if read_back:
+            self._auto_read[device_id] = self._clock()
         controls = ("bitrate", "gopSize") if self._channel == USB_CHANNEL else ("rcMode", "fps", "bitrate", "gopSize")
         lines = commands(want, self._channel, controls)
         if self._channel != USB_CHANNEL:
             lines = [line for line in lines if ".size " not in line]
         return self._start(
-            {"auto": True, "bitrateKbps": reg.kbps, "want": want}, lines + read_commands(self._channel), "", changes
+            {"auto": True, "bitrateKbps": reg.kbps, "want": want},
+            lines + read_commands(self._channel),
+            "",
+            changes,
+            read_back=read_back,
         )
 
     @Slot(int, result="QVariantMap")
@@ -695,7 +736,15 @@ class VideoPresetsRuntime(Simulated, QObject):
         """For «ЗАРАЗ»: what «Авто» holds for one stream and why («auto» false when the stream is not in it)."""
         if self.simulating:
             c = self.sim_choice(channel)
-            return {"auto": c["auto"], "kbps": c["kbps"], "fps": c["fps"], "reason": "симуляція", "trend": ""}
+            reg = self._sim_regs.get(channel_of(channel))
+            reason = (reg.reason if reg else "") or "канал добрий"
+            return {
+                "auto": c["auto"],
+                "kbps": c["kbps"],
+                "fps": c["fps"],
+                "reason": reason,
+                "trend": reg.trend if reg else "",
+            }
 
         def state():
             if not self.auto:
@@ -726,9 +775,10 @@ class VideoPresetsRuntime(Simulated, QObject):
         self._message, self._ok = text, ok
         self.changed.emit()
 
-    def _start(self, what, lines, text="Застосовую в камері…", changes=None):
-        """Into the camera: through its HTTP API when ``changes`` are given (then read back over SSH),
-        else — or when the firmware has no such API — the SSH ``lines``."""
+    def _start(self, what, lines, text="Застосовую в камері…", changes=None, read_back=True):
+        """Into the camera: through its HTTP API when ``changes`` are given (then read back over SSH unless
+        ``read_back`` is off: the camera's answer confirms it), else — or when the firmware has no such
+        API — the SSH ``lines``."""
         device_id = self._device_id()
         if not device_id:
             self._say(MESSAGES["no-camera"], False)
@@ -748,7 +798,9 @@ class VideoPresetsRuntime(Simulated, QObject):
         def work():
             try:
                 result = api(host, changes) if api else {"state": "unsupported"}
-                if result.get("state") == "applied":
+                if result.get("state") == "applied" and not read_back:
+                    result = {"state": "applied", "via": "api", "confirmed": True}
+                elif result.get("state") == "applied":
                     read = self._apply(host, read_lines)
                     result = {**(read if read.get("state") == "applied" else {"state": "applied"}), "via": "api"}
                 elif result.get("state") == "unsupported":
@@ -993,6 +1045,7 @@ class VideoPresetsRuntime(Simulated, QObject):
             usb = channel_of(channel) == USB_CHANNEL
             if key == AUTO_KEY or (key in DEFAULTS and (not usb or for_usb(DEFAULTS[key], SIM_USB_MODES))):
                 self._sim_keys[channel_of(channel)] = key
+                self._sim_regs.pop(channel_of(channel), None)  # «Авто» starts afresh
                 self.changed.emit()
                 return True
             return False
@@ -1002,24 +1055,31 @@ class VideoPresetsRuntime(Simulated, QObject):
     def simulate(self, values):
         if values is None:
             self._sim_keys = {}
+            self._sim_regs = {}
         super().simulate(values)
 
     def sim_choice(self, channel):
-        """The simulated preset of one stream: «Авто» picks by the simulated link (autoKey)."""
+        """The simulated preset of one stream; in «Авто» what it holds on the simulated link."""
         channel = channel_of(channel)
+        if self._sim_keys.get(channel, AUTO_KEY) == AUTO_KEY:
+            reg = self._sim_reg(channel)
+            mode = usb_mode(SIM_USB_MODES) if channel == USB_CHANNEL else {"size": FLIGHT_SIZE, "fps": reg.fps}
+            return {
+                "auto": True,
+                "key": "",
+                "name": "Авто",
+                "kbps": reg.kbps,
+                "fps": reg.fps or mode["fps"],
+                "size": mode["size"],
+            }
         if channel == USB_CHANNEL:
             ladder = {k: p for k, p in ((k, for_usb(v, SIM_USB_MODES)) for k, v in DEFAULTS.items()) if p}
         else:
             ladder = DEFAULTS
-        key = self._sim_keys.get(channel, AUTO_KEY)
-        auto = key == AUTO_KEY
-        if auto:
-            picked = self.simulated("autoKey")
-            key = picked if picked is not NOT_SIMULATED and picked in ladder else "8"
-            key = key if key in ladder else list(ladder)[-1]
+        key = self._sim_keys[channel]
         preset = ladder[key]
         return {
-            "auto": auto,
+            "auto": False,
             "key": key,
             "name": preset["name"],
             "kbps": preset["bitrateKbps"],
@@ -1059,6 +1119,7 @@ class VideoPresetsRuntime(Simulated, QObject):
     def _finish(self, device_id, what, result):
         self._busy = False
         if result.get("state") != "applied":
+            self._auto_read.pop(device_id, None)  # read it back with the next step
             self._say(result.get("message") or cs.MESSAGES["failed"], False)
             return
         import time as _time
@@ -1071,6 +1132,13 @@ class VideoPresetsRuntime(Simulated, QObject):
             self._say("", True)
             return
         if what.get("auto"):
+            if result.get("confirmed") and device_id in self._now:
+                # Not read back this time: the camera confirmed what it was sent.
+                want = what["want"]
+                video = {**self._now[device_id]["video"], "bitrateKbps": want["bitrateKbps"], "gopS": want["gopS"]}
+                if not device_id.endswith(f"#video{USB_CHANNEL}"):
+                    video["fps"] = want["fps"]
+                self._now[device_id] = {**self._now[device_id], "video": video}
             differ = self._differs(what.get("want"), result.get("read"))
             camera = self._camera(device_id)
             camera["bitrateKbps"] = what["bitrateKbps"]
@@ -1175,6 +1243,7 @@ def mbps(kbps) -> str:
     return (f"{value:g}").replace(".", ",")
 
 
+AUTO_READ_BACK_S = 30
 FPS_STEPS = (5, 10, 15, 20, 25, 30, 45, 60, 90, 120)
 # How fast «Авто» reacts: bad seconds before a step down and its size, good seconds before a step up and its size.
 REACTION_STEPS = {"slow": (4, 0.85, 20, 1.05), "normal": (2, 0.75, 10, 1.10), "fast": (1, 0.65, 5, 1.15)}

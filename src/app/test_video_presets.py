@@ -312,10 +312,15 @@ def test_the_presets_only_look_real_in_the_simulation(tmp_path):
     rt = VideoPresetsRuntime(
         VideoPresetStore(tmp_path / "p.json"), Dev(), None, lambda h, l: {"state": "applied"}, run_async=False
     )
-    rt.simulate(lambda: {"autoKey": "4"})
-    assert (
-        rt.autoFor(0) and rt.shortLabelFor(0) == "Авто" and rt.sim_choice(0)["key"] == "4"
-    ), "«Авто» follows the simulated link"
+    rt.simulate(lambda: {})
+    assert rt.autoFor(0) and rt.shortLabelFor(0) == "Авто" and rt.sim_choice(0)["kbps"] == 3072
+    clock = [0.0]
+    rt._clock = lambda: clock[0]
+    for _ in range(2):
+        clock[0] += 1
+        rt.observe({"lossPct": 0, "jitterMs": 4, "latencyMs": 160})
+    assert rt.sim_choice(0)["kbps"] == 2304, "«Авто» regulates on the simulated link"
+    assert rt.autoStateFor(0)["reason"] == "пінг 160 мс" and rt.autoStateFor(0)["trend"] == "down"
     assert rt.chooseFor(2, "7") and rt.shortLabelFor(2) == "Добрий канал" and not rt.autoFor(2)
     assert [r["key"] for r in rt.presetsFor(2) if r["active"]] == ["7"], "one ✓"
     assert rt.sim_choice(0)["auto"], "each stream on its own"
@@ -575,3 +580,23 @@ def test_the_camera_api_says_when_it_is_not_there():
 
     api = vp.CameraApi(connect=lambda host: Conn())
     assert api.apply("10.0.0.2", [("root", "12345")], {"video0": {"bitrate": 2048}}) == {"state": "unsupported"}
+
+
+def test_auto_reads_back_over_ssh_only_every_30_seconds(tmp_path):
+    read = {"codec": "h265", "size": "1280x720", "fps": 30, "bitrateKbps": 2048, "gopS": 1}
+    rt, sent, _ = make(tmp_path, result={"state": "applied", "read": read})
+    rt._api = lambda host, changes: {"state": "applied"}
+    clock = [0.0]
+    rt._clock = lambda: clock[0]
+    rt.apply("6")
+    assert rt.choose("1")
+    ssh = len(sent)
+    for _ in range(6):
+        clock[0] += 1
+        rt.observe({"lossPct": 0, "jitterMs": 2, "latencyMs": 400})
+    assert len(sent) == ssh, "the camera's answer confirms each step: no SSH over a weak link"
+    assert rt.nowFor(0)["bitrateKbps"] == rt.autoStateFor(0)["kbps"] < 2048, "what it holds follows the steps"
+    clock[0] += 30
+    rt.observe({"lossPct": 0, "jitterMs": 2, "latencyMs": 400})
+    rt.observe({"lossPct": 0, "jitterMs": 2, "latencyMs": 400})
+    assert len(sent) == ssh + 1 and sent[-1][1] == vp.read_commands(0), "a full read-back every 30 s"
