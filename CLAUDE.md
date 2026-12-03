@@ -24,7 +24,8 @@
 
 - 2.0.39 (in work, not released; owner's remarks on 2.0.38): 1) «Пресети відео» = one list for all
   cameras, no Кам 1 / Кам 2 tabs, «Межі «Авто»» shared too; each camera's preset is picked on the flight
-  bar; Кам 2 (thermal, USB card) takes the bitrate/gop of a preset with the card's largest mode, presets
+  bar; Кам 2 (thermal, USB card) takes a preset's size/fps when the card gives them, a bigger size becomes
+  the card's largest (usb_mode); the stream is named by the device (no change, owner), presets
   over 3 Mbit/s are grey with an orange ⚠ (theme.caution) and a hint. Collect more remarks; release on «випускай».
 - 2.0.38 (2026-12-03): RELEASED to the test channel (PR #251, run 47080773452 green; public manifest = 2.0.38). Next: the owner tests 2.0.38 (presets on the real SSC30KQ: HTTP API path, no pause, 720p). Owner's remark on 2.0.37 presets — «Пресети відео» window is
   setup only (a click opens that preset's settings under it, nothing is sent to the camera; «Зараз у камері»

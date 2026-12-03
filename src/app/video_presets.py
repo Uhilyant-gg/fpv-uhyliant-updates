@@ -124,22 +124,37 @@ SIM_USB_MODES = ({"size": "352x288", "fps": 25}, {"size": "640x480", "fps": 25},
 USB_MAX_KBPS = 3072  # an analog picture through a capture card: more gives nothing
 
 
-def usb_mode(modes):
-    """The capture card's largest mode (size × frames) the station may send, or None when not known."""
+def _px(size):
+    w, h = (int(x) for x in size.split("x"))
+    return w * h
+
+
+def usb_mode(modes, size=None, fps=None):
+    """The USB device's mode (size × frames) the station sends for a preset of ``size`` and ``fps`` (owner,
+    2026-12-03): the preset's own when the device gives it, otherwise the largest the device gives that is
+    not bigger (its smallest when all are), with the most frames up to the preset's. Without ``size``: the
+    device's largest mode. None when its modes are not known."""
     modes = [m for m in (modes or []) if m.get("size") in USB_SIZES and int(m.get("fps", 0)) in FPS + USB_FPS]
     if not modes:
         return None
-    best = max(modes, key=lambda m: (int(m["size"].split("x")[0]), int(m["fps"])))
-    return {"size": best["size"], "fps": int(best["fps"])}
+    sizes = sorted({m["size"] for m in modes}, key=_px)
+    fits = [x for x in sizes if size is None or _px(x) <= _px(size)]
+    pick = fits[-1] if fits else sizes[0]
+    rates = sorted(int(m["fps"]) for m in modes if m["size"] == pick)
+    slower = [f for f in rates if fps is None or f <= int(fps)]
+    return {"size": pick, "fps": slower[-1] if slower else rates[0]}
 
 
 def for_usb(preset: dict, modes) -> dict | None:
-    """One of the shared presets for the thermal camera on the USB capture card (owner, 2026-12-03): the
-    bitrate and full frames from the preset, the size and frames always the card's own (its largest mode);
-    None when the preset asks for more than the card's picture can use."""
+    """One of the shared presets for the USB device (the thermal camera on its capture card): the bitrate
+    and full frames from the preset; the size and frames the preset's when the device gives them, else the
+    nearest it allows (usb_mode). None when the preset asks for more than the device's picture can use."""
     if int(preset["bitrateKbps"]) > USB_MAX_KBPS:
         return None
-    mode = usb_mode(modes) or {"size": "720x576", "fps": 25}  # not known: only the bitrate is sent
+    mode = usb_mode(modes, preset["size"], preset["fps"]) or {
+        "size": "720x576",
+        "fps": 25,
+    }  # not known: only the bitrate
     return {**preset, **mode}
 
 

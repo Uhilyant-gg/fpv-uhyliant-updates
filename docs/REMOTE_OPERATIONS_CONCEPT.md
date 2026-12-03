@@ -196,8 +196,9 @@ To try on a camera: whether an IDR request exists in the installed build.
 - One preset list for all the camera's streams (owner, 2026-12-03): the «Пресети відео» window has no
   stream tabs (Кам 1 / Кам 2); it only sets the presets and the limits of «Авто», both shared. The pilot
   picks a preset for each camera on the flight bar beside its number. The thermal camera (USB capture
-  card) takes from a preset its bitrate and full-frame interval, while the size and frames are always the
-  card's own largest mode; a preset over 3 Mbit/s is greyed in its menu with an orange ⚠ and a hint why.
+  card) takes a preset as it is when the card gives its size and frames; a bigger size than the card gives
+  becomes the largest it does give (owner, 2026-12-03: the real size, not the preset's), frames up to the
+  preset's; a preset over 3 Mbit/s is greyed in its menu with an orange ⚠ and a hint why.
 
 - Streams from other sources (deferred, 2026-11-28): later features may need other RTSP streams or
   streams from third-party services; the side panel and the stream list stay open for that. The

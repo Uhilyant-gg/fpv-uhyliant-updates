@@ -325,6 +325,10 @@ def test_the_thermal_camera_takes_the_shared_presets_in_the_cards_own_mode(tmp_p
     modes = usb_modes(text)
     assert modes == [{"size": "640x480", "fps": 30}, {"size": "720x576", "fps": 25}], "no upscaled analog modes"
     assert vp.usb_mode(modes) == {"size": "720x576", "fps": 25}, "the card's largest mode"
+    assert vp.usb_mode(modes, "640x480", 60) == {"size": "640x480", "fps": 30}, "the preset's own size when given"
+    assert vp.usb_mode(modes, "1920x1080", 30) == {"size": "720x576", "fps": 25}, "bigger: the largest allowed"
+    assert vp.usb_mode(modes, "320x240", 30) == {"size": "640x480", "fps": 30}, "smaller than all: the smallest"
+    assert vp.usb_mode([{"size": "720x576", "fps": 25}, {"size": "720x576", "fps": 50}], "1280x720", 30)["fps"] == 25
     assert vp.for_usb(vp.DEFAULTS["4"], modes) == {**vp.DEFAULTS["4"], "size": "720x576", "fps": 25}
     assert vp.for_usb(vp.DEFAULTS["9"], modes) is None, "over 3 Mbit/s: not for an analog picture"
 
