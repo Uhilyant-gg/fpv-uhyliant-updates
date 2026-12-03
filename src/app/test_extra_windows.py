@@ -296,9 +296,9 @@ def test_setting_up_the_screen_shows_the_teaching_streams_from_files(tmp_path):
         "demo-thermal",
         "map",
     ], "two streams, as on the camera; the main one is big"
-    assert rt.sources[0]["name"] == "Кам 2" and rt.sources[0]["channel"] == 2, (
-        "the thermal camera's presets: USB on the camera"
-    )
+    assert (
+        rt.sources[0]["name"] == "Кам 2" and rt.sources[0]["channel"] == 2
+    ), "the thermal camera's presets: USB on the camera"
     assert rt.demoUrl("demo-main").startswith("file:") and rt.demoUrl("demo-main").endswith("demo-main.mp4")
     index = rt.open("demo-thermal")
     assert index >= 0, "a teaching stream opens without a camera"

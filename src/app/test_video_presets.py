@@ -278,9 +278,9 @@ def test_auto_keeps_to_the_limits_shared_by_all_streams(tmp_path):
     assert rt.setAutoLimit("maxFps", 10) and rt.autoLimits["minFps"] == 10, "the upper limit takes the lower along"
     assert rt.chooseFor(vp.USB_CHANNEL, "1") and rt.autoFor(vp.USB_CHANNEL) and not rt.autoFor(0)
     lines = sent[-1][1]
-    assert lines[0].startswith("cli -s .usbcam.bitrate") and not any("cli -s .usbcam.fps" in x for x in lines), (
-        "USB: bitrate only"
-    )
+    assert lines[0].startswith("cli -s .usbcam.bitrate") and not any(
+        "cli -s .usbcam.fps" in x for x in lines
+    ), "USB: bitrate only"
     assert int(lines[0].split()[-1]) <= vp.USB_MAX_KBPS
     assert rt.setAutoLimit("minKbps", 100) and not rt.setAutoLimit("minKbps", 99), "from 100 kbit/s (owner)"
     data = store.load()
