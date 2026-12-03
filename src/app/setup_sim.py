@@ -512,6 +512,17 @@ class SetupSimRuntime(QObject):
                 'zerotierState': 'ok',
                 'zerotierText': '',
             },
+            'cameraGuard': {
+                'message': 'Перевірено о 12:00 (симуляція)',
+                'report': [
+                    {'name': 'Прошивка', 'ok': True, 'text': '2.6.03.01'},
+                    {'name': 'Вільне місце', 'ok': True, 'text': '2 МБ'},
+                    {'name': 'Відео-сервіс', 'ok': True, 'text': 'працює'},
+                    {'name': 'Сторож камери', 'ok': True, 'text': 'працює'},
+                    {'name': 'Пам’ять камери', 'ok': True, 'text': 'без помилок'},
+                    {'name': 'Температура', 'ok': not hot, 'text': '92 °C' if hot else '58 °C'},
+                ],
+            },
             'cameraFeatures': {
                 'features': {
                     'health': {'videoService': True, 'tempC': 92 if hot else 58},

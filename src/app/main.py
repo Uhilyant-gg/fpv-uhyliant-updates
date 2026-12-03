@@ -410,8 +410,13 @@ def main():
     camera_audio = AudioRuntime(
         d, connections, camera_features, logins=lambda: camera_logins(), store_path=ACCOUNT_DATA / 'camera-audio.json'
     )
+    from camera_guard import CameraGuard
+
+    # Our small guard on the camera: network watchdog, Wi-Fi off after ARM, integrity check.
+    camera_guard = CameraGuard(d, connections, dish_shell, armed=lambda: (telemetry.telemetry or {}).get('armed'))
     if not x.first_run_acceptance_smoke:
         camera_features.start()
+        camera_guard.start()
     link_doctor = LinkDoctor(link_monitor, d, connections, starlink=starlink_dish, camera=camera_features)
     from fc_link import FcLinkRuntime
 
@@ -430,7 +435,7 @@ def main():
     from fc_port_bridge import FcPortBridge
 
     fc_port_bridge = FcPortBridge(fc_link)
-    app._runtime_refs = app._runtime_refs + (fc_port_bridge,)
+    app._runtime_refs = app._runtime_refs + (fc_port_bridge, camera_guard)
     from extra_windows import ExtraWindowsRuntime
 
     extra_windows = ExtraWindowsRuntime(
@@ -676,6 +681,7 @@ def main():
         ('radioSetup', radio_setup),
         ('videoDelay', video_delay),
         ('fcPortBridge', fc_port_bridge),
+        ('cameraGuard', camera_guard),
         ('videoPresets', video_preset_runtime),
         ('connectionsRuntime', connections),
         ('uiPreferences', ui_preferences),
@@ -706,6 +712,7 @@ def main():
             'starlinkDish': starlink_dish,
             'connections': connections,
             'cameraFeatures': camera_features,
+            'cameraGuard': camera_guard,
             'fcLink': fc_link,
             'controller': controller,
             'groupServer': group,
