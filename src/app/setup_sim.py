@@ -496,7 +496,12 @@ class SetupSimRuntime(QObject):
                 + 'MAVLink · порт ttyS2 · 115200 · Betaflight',
                 'streaming': not self._has('telemetry'),
             },
-            'controller': {'health': 'ready', 'summary': 'Пульт готовий', 'controllerName': 'RadioMaster TX16S'},
+            'controller': {
+                'health': 'ready',
+                'summary': 'Пульт готовий',
+                'controllerName': 'RadioMaster TX16S',
+                'restored': True,
+            },
             'groupServer': {
                 'serverPingMs': (160 if self._has('latency') else 41) + int(3 * math.sin(self._elapsed() / 2))
             },

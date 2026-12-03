@@ -2,6 +2,9 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
+// «Пульт» (owner, 2026-12-03): the radio's sticks and channels live, and which switch does what on the
+// station (streams, «картинка в картинці», the IR-cut filter, the preset, recording, zoom). A switch is
+// assigned by flipping it; a stick channel is refused. Opened from the flight bar and from the settings.
 Item {
  Theme { id: theme }
  id: root
@@ -13,20 +16,43 @@ Item {
  property color green: theme.ok
  property color amber: theme.warn
  property color red: theme.bad
+ readonly property var ch: controllerActions.channels || []
+ readonly property var roles: controllerActions.channelRoles || []
+ readonly property var sticks: controllerActions.sticks || ({})
+ readonly property bool hasNight: typeof cameraNight !== "undefined" && cameraNight !== null
 
  function healthColor(health) {
   return health === "ready" ? green : (health === "problem" ? red : (health === "attention" ? amber : sub))
  }
- function axisLabel(axis) {
-  return ({roll: "Крен", pitch: "Тангаж", yaw: "Рискання", throttle: "Газ"})[axis] || axis
+ // A stick's position −1…1 from its channel (1000…2000).
+ function stick(name) {
+  var i = sticks[name]
+  if (i === undefined || i >= ch.length) return 0
+  return Math.max(-1, Math.min(1, (ch[i] - 1500) / 500))
  }
 
- Component.onCompleted: controllerRuntime.activate()
- Component.onDestruction: controllerRuntime.deactivate()
+ Component.onCompleted: { controllerRuntime.activate(); controllerActions.setWatching(true) }
+ Component.onDestruction: { controllerRuntime.deactivate(); controllerActions.setWatching(false); if (controllerActions.learning) controllerActions.cancelLearning() }
+
+ component StickBox: Rectangle {
+  property real sx: 0
+  property real sy: 0
+  property string label: ""
+  width: 110; height: 110; radius: 10
+  color: theme.surface2; border.color: root.line
+  Rectangle { anchors.centerIn: parent; width: 1; height: parent.height - 16; color: root.line }
+  Rectangle { anchors.centerIn: parent; height: 1; width: parent.width - 16; color: root.line }
+  Rectangle {
+   width: 16; height: 16; radius: 8; color: root.blue
+   x: (parent.width - width) / 2 + parent.sx * (parent.width - width - 12) / 2
+   y: (parent.height - height) / 2 - parent.sy * (parent.height - height - 12) / 2
+  }
+  Text { anchors.top: parent.bottom; anchors.topMargin: 3; anchors.horizontalCenter: parent.horizontalCenter; text: parent.label; color: root.sub; font.pixelSize: 11 }
+ }
 
  ColumnLayout {
   anchors.fill: parent
-  spacing: 12
+  spacing: 10
 
   RowLayout {
    Layout.fillWidth: true
@@ -34,111 +60,195 @@ Item {
    Button { text: "Закрити"; onClicked: root.closeRequested() }
   }
 
-  Rectangle {
+  ScrollView {
+   id: scroll
    Layout.fillWidth: true
-   implicitHeight: statusColumn.implicitHeight + 24
-   radius: 12
-   color: theme.surface2
-   border.color: root.healthColor(controllerRuntime.health)
+   Layout.fillHeight: true
+   clip: true
+   contentWidth: availableWidth
+
    ColumnLayout {
-    id: statusColumn
-    anchors.fill: parent
-    anchors.margins: 12
-    spacing: 4
-    Text {
-     objectName: "controllerName"
-     text: controllerRuntime.controllerName || "Пульт не підключено"
-     color: root.fg; font.pixelSize: 17; font.bold: true
+    width: scroll.availableWidth
+    spacing: 12
+
+    Rectangle {
+     Layout.fillWidth: true
+     implicitHeight: statusColumn.implicitHeight + 24
+     radius: 12
+     color: theme.surface2
+     border.color: root.healthColor(controllerRuntime.health)
+     ColumnLayout {
+      id: statusColumn
+      anchors.fill: parent
+      anchors.margins: 12
+      spacing: 4
+      Text {
+       objectName: "controllerName"
+       text: controllerRuntime.controllerName || "Пульт не підключено"
+       color: root.fg; font.pixelSize: 17; font.bold: true
+      }
+      Text {
+       objectName: "controllerSummary"
+       text: controllerRuntime.summary
+       color: root.sub; wrapMode: Text.WordWrap; Layout.fillWidth: true
+      }
+     }
+    }
+
+    // Sticks (mode 2: throttle and yaw on the left) and every channel, live.
+    RowLayout {
+     objectName: "controllerSticks"
+     visible: root.ch.length > 0 && !controllerRuntime.wizardActive
+     Layout.fillWidth: true
+     Layout.bottomMargin: 16
+     spacing: 16
+     StickBox { label: "газ · рискання"; sx: root.stick("рискання"); sy: root.stick("газ") }
+     StickBox { label: "тангаж · крен"; sx: root.stick("крен"); sy: root.stick("тангаж") }
+     Item { Layout.fillWidth: true }
+    }
+    GridLayout {
+     objectName: "controllerChannels"
+     visible: root.ch.length > 0
+     Layout.fillWidth: true
+     columns: 2
+     columnSpacing: 12
+     rowSpacing: 4
+     Repeater {
+      model: root.ch.length
+      RowLayout {
+       required property int index
+       Layout.fillWidth: true
+       spacing: 6
+       Text { text: "К" + (index + 1); color: root.fg; font.pixelSize: 12; font.bold: true; Layout.preferredWidth: 26 }
+       Rectangle {
+        Layout.fillWidth: true; height: 14; radius: 3; color: theme.surface2; border.color: root.line
+        Rectangle {
+         height: parent.height - 4; y: 2; x: 2; radius: 2
+         width: Math.max(2, (parent.width - 4) * Math.max(0, Math.min(1, (root.ch[index] - 1000) / 1000)))
+         color: root.roles[index] ? root.blue : root.sub
+        }
+        Text { anchors.right: parent.right; anchors.rightMargin: 4; anchors.verticalCenter: parent.verticalCenter; text: root.ch[index]; color: root.fg; font.pixelSize: 10; font.features: { "tnum": 1 } }
+       }
+       Text { text: root.roles[index] || ""; color: root.sub; font.pixelSize: 11; elide: Text.ElideRight; Layout.preferredWidth: 110 }
+      }
+     }
     }
     Text {
-     objectName: "controllerSummary"
-     text: controllerRuntime.summary
+     visible: root.ch.length === 0 && !controllerRuntime.wizardActive
+     text: "Каналів не видно: підключіть пульт по USB у режимі джойстика."
      color: root.sub; wrapMode: Text.WordWrap; Layout.fillWidth: true
     }
-   }
-  }
 
-  // Live normalized sticks once a profile is restored.
-  ColumnLayout {
-   visible: controllerRuntime.restored && !controllerRuntime.wizardActive
-   Layout.fillWidth: true
-   spacing: 6
-   Repeater {
-    model: ["roll", "pitch", "yaw", "throttle"]
-    RowLayout {
-     required property string modelData
+    // Setup wizard.
+    ColumnLayout {
+     visible: controllerRuntime.wizardActive
      Layout.fillWidth: true
-     Text { text: root.axisLabel(modelData); color: root.sub; Layout.preferredWidth: 90 }
-     ProgressBar {
+     spacing: 8
+     Text {
+      objectName: "wizardPrompt"
+      text: controllerRuntime.wizardPrompt
+      color: root.fg; font.pixelSize: 16; wrapMode: Text.WordWrap; Layout.fillWidth: true
+     }
+     Flow {
       Layout.fillWidth: true
-      from: modelData === "throttle" ? 0 : -1
-      to: 1
-      value: controllerRuntime.controls[modelData] === undefined ? 0 : controllerRuntime.controls[modelData]
+      spacing: 6
+      Repeater {
+       model: controllerRuntime.channels
+       Rectangle {
+        required property var modelData
+        required property int index
+        width: 86; height: 34; radius: 8; color: theme.surface2; border.color: root.line
+        Text { anchors.centerIn: parent; text: "К" + (index + 1) + ": " + Math.round(modelData); color: root.sub; font.pixelSize: 12 }
+       }
+      }
      }
     }
-   }
-  }
 
-  // Setup wizard.
-  ColumnLayout {
-   visible: controllerRuntime.wizardActive
-   Layout.fillWidth: true
-   spacing: 8
-   Text {
-    objectName: "wizardPrompt"
-    text: controllerRuntime.wizardPrompt
-    color: root.fg; font.pixelSize: 16; wrapMode: Text.WordWrap; Layout.fillWidth: true
-   }
-   Flow {
-    Layout.fillWidth: true
-    spacing: 6
-    Repeater {
-     model: controllerRuntime.channels
-     Rectangle {
-      required property var modelData
-      required property int index
-      width: 86; height: 34; radius: 8; color: theme.surface2; border.color: root.line
-      Text { anchors.centerIn: parent; text: "К" + (index + 1) + ": " + Math.round(modelData); color: root.sub; font.pixelSize: 12 }
-     }
-    }
-   }
-  }
-
-  Text {
-   objectName: "stepError"
-   visible: controllerRuntime.stepError !== ""
-   text: controllerRuntime.stepError
-   color: root.amber; wrapMode: Text.WordWrap; Layout.fillWidth: true
-  }
-
-  Rectangle {
-   objectName: "swapSwitchSection"
-   Layout.fillWidth: true
-   implicitHeight: swapColumn.implicitHeight + 20
-   radius: 8
-   color: theme.surface2
-   border.color: theme.line
-   ColumnLayout {
-    id: swapColumn
-    anchors.fill: parent
-    anchors.margins: 10
-    spacing: 6
-    Text { text: "Тумблер «поміняти потоки місцями»"; color: root.fg; font.bold: true }
     Text {
-     text: "У польоті кожне перемикання цього тумблера міняє основне і додаткове відео місцями."
+     objectName: "stepError"
+     visible: controllerRuntime.stepError !== ""
+     text: controllerRuntime.stepError
+     color: root.amber; wrapMode: Text.WordWrap; Layout.fillWidth: true
+    }
+
+    // What the switches do in flight.
+    Text { text: "Тумблери пульта"; color: root.fg; font.pixelSize: 16; font.bold: true; Layout.topMargin: 4 }
+    Text {
+     text: "«Призначити» — і перемкніть потрібний тумблер. Діє лише в польоті. Не беріть тумблер ARM чи режимів польотника: стіки станція не дасть."
      color: root.sub; wrapMode: Text.WordWrap; Layout.fillWidth: true; font.pixelSize: 12
     }
-    RowLayout {
-     spacing: 8
-     Text { objectName: "swapChannel"; text: controllerActions.swapText; color: root.fg; font.pixelSize: 15; Layout.fillWidth: true }
-     Button { objectName: "assignSwap"; text: "Призначити"; enabled: !controllerActions.learning; onClicked: controllerActions.learnSwap() }
-     Button { objectName: "clearSwap"; text: "Прибрати"; flat: true; visible: controllerActions.assigned && !controllerActions.learning; onClicked: controllerActions.clearSwap() }
+    Repeater {
+     model: controllerActions.actions
+     Rectangle {
+      required property var modelData
+      readonly property string key: modelData.key
+      objectName: key === "swap" ? "swapSwitchSection" : "controllerAction_" + key
+      Layout.fillWidth: true
+      implicitHeight: actionRow.implicitHeight + 16
+      radius: 8
+      color: theme.surface2
+      border.color: modelData.learning ? root.blue : theme.line
+      RowLayout {
+       id: actionRow
+       anchors.fill: parent
+       anchors.margins: 8
+       spacing: 8
+       ColumnLayout {
+        Layout.fillWidth: true
+        spacing: 1
+        Text { text: modelData.name; color: root.fg; font.bold: true; font.pixelSize: 13 }
+        Text { text: modelData.hint; color: root.sub; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+       }
+       Text {
+        objectName: key === "swap" ? "swapChannel" : "controllerActionChannel_" + key
+        text: key === "swap" ? controllerActions.swapText : modelData.text
+        color: modelData.assigned ? root.fg : root.sub; font.pixelSize: 13
+        horizontalAlignment: Text.AlignRight; wrapMode: Text.WordWrap
+        Layout.preferredWidth: modelData.learning ? 170 : 100
+       }
+       Button {
+        objectName: key === "swap" ? "assignSwap" : "controllerAssign_" + key
+        text: modelData.learning ? "Скасувати" : "Призначити"
+        enabled: !controllerActions.learning || modelData.learning
+        onClicked: modelData.learning ? controllerActions.cancelLearning() : controllerActions.learn(key)
+       }
+       Button {
+        objectName: key === "swap" ? "clearSwap" : "controllerClear_" + key
+        text: "Прибрати"; flat: true
+        visible: modelData.assigned && !modelData.learning
+        onClicked: controllerActions.clear(key)
+       }
+      }
+     }
     }
-    Text { objectName: "swapMessage"; visible: text !== ""; text: controllerActions.message; color: root.sub; wrapMode: Text.WordWrap; Layout.fillWidth: true; font.pixelSize: 12 }
+    Text { objectName: "swapMessage"; visible: text !== ""; text: controllerActions.message; color: root.amber; wrapMode: Text.WordWrap; Layout.fillWidth: true; font.pixelSize: 12 }
+
+    // The IR-cut filter by hand: a stuck one leaves the picture black-and-white in daylight.
+    Rectangle {
+     objectName: "controllerNight"
+     visible: root.hasNight
+     Layout.fillWidth: true
+     implicitHeight: nightColumn.implicitHeight + 16
+     radius: 8; color: theme.surface2; border.color: theme.line
+     ColumnLayout {
+      id: nightColumn
+      anchors.fill: parent; anchors.margins: 8; spacing: 6
+      Text { text: "Шторка камери"; color: root.fg; font.bold: true; font.pixelSize: 13 }
+      Text {
+       text: "Якщо вдень картинка чорно-біла — шторка запала: натисніть «Клацнути»."
+       color: root.sub; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true
+      }
+      RowLayout {
+       spacing: 6
+       Button { objectName: "nightDay"; text: "День"; enabled: root.hasNight && !cameraNight.busy; highlighted: root.hasNight && cameraNight.mode === "day"; onClicked: cameraNight.setNight(false) }
+       Button { objectName: "nightNight"; text: "Ніч"; enabled: root.hasNight && !cameraNight.busy; highlighted: root.hasNight && cameraNight.mode === "night"; onClicked: cameraNight.setNight(true) }
+       Button { objectName: "nightUnstick"; text: "Клацнути"; enabled: root.hasNight && !cameraNight.busy; onClicked: cameraNight.unstick() }
+      }
+      Text { visible: text !== ""; text: root.hasNight ? cameraNight.message : ""; color: root.sub; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+     }
+    }
    }
   }
-
-  Item { Layout.fillHeight: true }
 
   RowLayout {
    Layout.fillWidth: true
@@ -147,7 +257,7 @@ Item {
     objectName: "configureController"
     visible: controllerRuntime.canConfigure || controllerRuntime.canForget
     enabled: !controllerRuntime.wizardActive
-    text: controllerRuntime.restored ? "Налаштувати заново" : "Налаштувати пульт"
+    text: controllerRuntime.restored ? "Налаштувати стіки заново" : "Налаштувати стіки"
     highlighted: !controllerRuntime.restored
     onClicked: controllerRuntime.startWizard()
    }

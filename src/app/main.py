@@ -319,12 +319,18 @@ def main():
     pairing.reconcile()
     display_runtime = DisplayRuntime(app)
     controller_source = default_controller_source()
-    controller = ControllerRuntime(
-        ControllerOnboarding(controller_source, JsonControllerProfileStore(PERSONAL_DATA / 'controller-profiles.json'))
-    )
+    controller_profiles = JsonControllerProfileStore(PERSONAL_DATA / 'controller-profiles.json')
+    controller = ControllerRuntime(ControllerOnboarding(controller_source, controller_profiles))
     from controller_actions import ControllerActions
 
-    controller_actions = ControllerActions(controller_source, PERSONAL_DATA / 'controller-actions.json')
+    def controller_sticks(controller_id):
+        # The stick channels of the connected radio, so a switch is never assigned to a stick.
+        record = controller_profiles.load().get(controller_id) or {}
+        return (record.get('profile') or {}).get('mapping') or {}
+
+    controller_actions = ControllerActions(
+        controller_source, PERSONAL_DATA / 'controller-actions.json', sticks=controller_sticks
+    )
     app._runtime_refs = app._runtime_refs + (display_runtime, controller, controller_actions)
     home.setController(controller)
     flight_alerts = FlightAlertsRuntime(telemetry, s)
@@ -442,6 +448,14 @@ def main():
         usb_info=lambda: camera_features.features.get('usb') or {},
         api=lambda host, changes, _api=video_presets.CameraApi(): _api.apply(host, camera_logins(), changes),
     )
+    from camera_night import CameraNight
+
+    camera_night = CameraNight(
+        d,
+        connections,
+        lambda host, path, _api=video_presets.CameraApi(): _api.call(host, camera_logins(), path),
+    )
+    app._runtime_refs = app._runtime_refs + (camera_night,)
     v.host_resolver = connections.host_for
     secondary.host_resolver = connections.host_for
     v.push_resolver = connections.push_url_for
@@ -641,6 +655,7 @@ def main():
         ('mapTiles', map_tiles),
         ('fcLink', fc_link),
         ('controllerActions', controller_actions),
+        ('cameraNight', camera_night),
         ('videoPresets', video_preset_runtime),
         ('connectionsRuntime', connections),
         ('uiPreferences', ui_preferences),

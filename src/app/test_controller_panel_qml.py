@@ -34,8 +34,21 @@ component = QQmlComponent(engine, QUrl.fromLocalFile(str(Path("ControllerPanel.q
 panel = component.create()
 assert panel is not None, [e.toString() for e in component.errors()]
 
+from PySide6.QtQuick import QQuickItem
+
+def find(name):
+    # Repeater rows have no QObject parent: walk the visual tree too.
+    found = []
+    def walk(item):
+        if item.objectName() == name:
+            found.append(item)
+        for child in item.childItems() if isinstance(item, QQuickItem) else item.findChildren(QQuickItem):
+            walk(child)
+    walk(panel)
+    return found[0] if found else None
+
 def text(name):
-    item = panel.findChild(QObject, name)
+    item = find(name)
     assert item is not None, name
     return item.property("text")
 
@@ -44,7 +57,7 @@ assert text("controllerName") == "EdgeTX Radio"
 assert "Налаштуйте" in text("controllerSummary")
 assert panel.findChild(QObject, "configureController").property("visible")
 assert text("swapChannel") == "не призначено"
-panel.findChild(QObject, "assignSwap").clicked.emit()
+find("assignSwap").clicked.emit()
 app.processEvents()
 assert text("swapChannel") == "Перемкніть тумблер, яким міняти потоки…"
 for value in (1000, 1000, 2000, 2000, 2000, 2000):
@@ -52,6 +65,13 @@ for value in (1000, 1000, 2000, 2000, 2000, 2000):
     actions.poll()
 app.processEvents()
 assert text("swapChannel") == "канал 3" and text("swapMessage") == "Потоки міняє канал 3"
+actions.setWatching(True); actions.poll(); app.processEvents()
+assert actions.channels == [1500, 1500, 2000, 1500], actions.channels
+assert actions.channelRoles[2] == "Поміняти потоки місцями"
+assert text("controllerActionChannel_ircut") == "не призначено"
+find("controllerAssign_ircut").clicked.emit()
+app.processEvents()
+assert text("controllerActionChannel_ircut") == "Перемкніть тумблер…"
 radio.frame = [1500, 1500, 1000, 1500]
 
 runtime.startWizard()

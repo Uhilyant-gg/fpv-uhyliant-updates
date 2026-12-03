@@ -32,6 +32,14 @@ Item {
   ry = Math.max(0, Math.min(1 - 1 / factor, cy - v / factor))
  }
  function reset() { factor = 1; rx = 0; ry = 0 }
+ // A set zoom (the controller's knob), keeping the centre of what is shown.
+ function setFactor(f) {
+  var next = Math.max(1, Math.min(maxFactor, f))
+  var cx = rx + 0.5 / factor, cy = ry + 0.5 / factor
+  factor = next < 1.02 ? 1 : next
+  rx = Math.max(0, Math.min(1 - 1 / factor, cx - 0.5 / factor))
+  ry = Math.max(0, Math.min(1 - 1 / factor, cy - 0.5 / factor))
+ }
 
  WheelHandler {
   objectName: "videoZoomWheel"

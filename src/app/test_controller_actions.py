@@ -89,3 +89,64 @@ def test_learning_gives_up_after_a_while(tmp_path):
     assert not actions.learning and actions.message.startswith("Тумблер не помічено")
     actions.clearSwap()
     assert not actions.assigned
+
+
+def flip(actions, source, channel, values):
+    for value in values:
+        source.channels[channel] = value
+        actions.poll()
+
+
+def test_old_file_with_only_the_swap_switch_is_kept(tmp_path):
+    (tmp_path / "actions.json").write_text('{"swap": {"channel": 2, "low": -1, "high": 1}}', encoding="utf-8")
+    actions = ControllerActions(Source(), tmp_path / "actions.json")
+    assert actions.swapText == "канал 3" and actions.textFor("ircut") == "не призначено"
+
+
+def test_a_stick_channel_is_refused(tmp_path):
+    source = Source()
+    actions = ControllerActions(
+        source, tmp_path / "a.json", clock=Clock(), sticks=lambda cid: {"throttle": {"channel": 2, "reversed": False}}
+    )
+    actions.learn("ircut")
+    flip(actions, source, 2, (-1.0, -1.0, 1.0, 1.0, 1.0))
+    assert not actions.learning and actions.textFor("ircut") == "не призначено"
+    assert actions.message.startswith("Канал 3 — це стік (газ)")
+
+
+def test_one_switch_does_one_thing(tmp_path):
+    actions, source, clock, swaps = make(tmp_path)
+    actions.learnSwap()
+    flip(actions, source, 2, (-1.0, -1.0, 1.0, 1.0, 1.0))
+    actions.learn("rec")
+    flip(actions, source, 2, (-1.0, -1.0, 1.0, 1.0, 1.0))
+    assert actions.textFor("rec") == "не призначено" and "уже керує «Поміняти потоки місцями»" in actions.message
+
+
+def test_switch_positions_and_the_zoom_knob_in_flight(tmp_path):
+    source, clock = Source(), Clock()
+    actions = ControllerActions(source, tmp_path / "a.json", clock=clock)
+    events, values = [], []
+    actions.actionRequested.connect(lambda key, pos: events.append((key, pos)))
+    actions.actionValue.connect(lambda key, v: values.append((key, round(v, 2))))
+    actions.learn("preset")
+    flip(actions, source, 2, (-1.0, -1.0, 1.0, 1.0, 1.0))
+    actions.learn("zoom")
+    flip(actions, source, 3, (-1.0, -1.0, 1.0, 1.0, 1.0))
+    assert actions.textFor("preset") == "канал 3" and actions.textFor("zoom") == "канал 4"
+    actions.setActive(True)
+    source.channels[2], source.channels[3] = -1.0, 0.0
+    actions.poll()
+    flip(actions, source, 2, (0.0, 0.0))
+    assert events == [("preset", 1)], events
+    assert values == [("zoom", 0.5)], values
+    actions.clear("preset")
+    assert actions.textFor("preset") == "не призначено"
+
+
+def test_channels_for_the_panel_in_1000_2000():
+    from controller_actions import to_us
+
+    assert to_us([-1, 0, 1]) == [1000, 1500, 2000]
+    assert to_us([0, 32767.5, 65535]) == [1000, 1500, 2000]
+    assert to_us([1000, 1500, 2000]) == [1000, 1500, 2000]

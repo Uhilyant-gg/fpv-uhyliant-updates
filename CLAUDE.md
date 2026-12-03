@@ -33,7 +33,12 @@
   3) «Авто» confirms a step by the camera's API answer, SSH read-back at most every 30 s; the simulation
   runs the real regulator on the simulated link (autoKey removed). 4) Mouse-wheel zoom of the video under
   the mouse, towards the cursor (VideoZoom.qml + zoom rect in picture.frag/PictureEffect; main, extra,
-  detached and demo videos). Open: the IR-cut «шторка» (stuck filter → black-and-white) — ask the owner.
+  detached and demo videos). 5) «Пульт» on the flight bar (after «Обладнання»; ControllerPanel.qml, also in
+  settings): sticks + channels 1000…2000 live, switches assigned by flipping (controller_actions.py, a stick
+  channel refused, one switch = one action): swap streams, «картинка в картинці» (Кам 2 window), шторка
+  day/night (camera_night.py: majestic GET /night/on|off, «Клацнути» flips it 4× → day; NOT verified on the
+  SSC30KQ), preset (3-pos: «Авто» / presets), REC, zoom knob. WinMM sees only 6 axes; proposed next: read all
+  EdgeTX channels; stage 2 = control over IP to the FC with failsafe, with the camera agent (P0.12).
   Collect more remarks; release on «випускай».
 - 2.0.38 (2026-12-03): RELEASED to the test channel (PR #251, run 47080773452 green; public manifest = 2.0.38). Next: the owner tests 2.0.38 (presets on the real SSC30KQ: HTTP API path, no pause, 720p). Owner's remark on 2.0.37 presets — «Пресети відео» window is
   setup only (a click opens that preset's settings under it, nothing is sent to the camera; «Зараз у камері»

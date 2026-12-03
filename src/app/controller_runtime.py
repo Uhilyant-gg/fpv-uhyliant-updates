@@ -209,6 +209,8 @@ class ControllerRuntime(Simulated, QObject):
 
     @Property(bool, notify=changed)
     def restored(self):
+        if (v := self.simulated('restored')) is not NOT_SIMULATED:
+            return v
         return bool(self._state.get("restored"))
 
     @Property(bool, notify=changed)

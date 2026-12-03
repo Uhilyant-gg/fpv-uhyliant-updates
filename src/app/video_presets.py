@@ -320,6 +320,24 @@ class CameraApi:
                 return {"state": "applied"}
             return {"state": "unsupported"}
 
+    def call(self, host, credentials, path) -> dict:
+        """One GET to majestic (e.g. /night/on): "applied", "failed" or "unsupported". Never raises."""
+        with self._lock:
+            logins = [self._logins[host]] if host in self._logins else []
+            logins += [c for c in credentials if c[1] and c not in logins]
+            for login in logins:
+                try:
+                    status = self._request(host, "GET", path, None, login)
+                except (OSError, http.client.HTTPException):
+                    return {"state": "unsupported"}
+                if status in (401, 403):
+                    continue
+                if 200 <= status < 300:
+                    self._logins[host] = login
+                    return {"state": "applied"}
+                return {"state": "unsupported" if status == 404 else "failed"}
+            return {"state": "unsupported"}
+
 
 # A reload's exit code, or a setting an older majestic does not know, is not a failure.
 OPTIONAL_COMMANDS = ("killall", "cli -s .video0.rcMode", "cli -s .video1.rcMode")

@@ -582,6 +582,33 @@ def test_the_camera_api_says_when_it_is_not_there():
     assert api.apply("10.0.0.2", [("root", "12345")], {"video0": {"bitrate": 2048}}) == {"state": "unsupported"}
 
 
+def test_the_camera_api_switches_night_mode():
+    paths = []
+
+    class Response:
+        def __init__(self, status):
+            self.status = status
+
+        def read(self):
+            return b""
+
+    class Conn:
+        def request(self, method, path, body, headers):
+            paths.append((method, path))
+            self.status = 404 if path == "/night/missing" else 200
+
+        def getresponse(self):
+            return Response(self.status)
+
+        def close(self):
+            pass
+
+    api = vp.CameraApi(connect=lambda host: Conn())
+    assert api.call("10.0.0.2", [("root", "12345")], "/night/on") == {"state": "applied"}
+    assert paths == [("GET", "/night/on")]
+    assert api.call("10.0.0.2", [("root", "12345")], "/night/missing") == {"state": "unsupported"}
+
+
 def test_auto_reads_back_over_ssh_only_every_30_seconds(tmp_path):
     read = {"codec": "h265", "size": "1280x720", "fps": 30, "bitrateKbps": 2048, "gopS": 1}
     rt, sent, _ = make(tmp_path, result={"state": "applied", "read": read})

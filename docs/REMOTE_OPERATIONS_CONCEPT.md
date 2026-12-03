@@ -545,3 +545,15 @@ Account and ends by switching to the new account (restart).
   applied by itself the next time that device opens.
 - Speed is always in km/h. Nothing hides by itself («лише важливе» — no), and no big warning banner
   in the middle.
+
+## «Пульт» on the flight bar (owner decisions, 2026-12-03)
+
+- The radio is connected to the station by USB (joystick); the station shows its sticks and every channel
+  (1000…2000) live and lets the pilot give switches actions by flipping them: swap streams, «картинка в
+  картинці» (the Кам 2 window), the camera's IR-cut filter «шторка» (day / night; «Клацнути» flips it to knock
+  a stuck filter loose), the Кам 1 preset (3-position: «Авто» / presets), recording, zoom (a knob). A stick
+  channel is never taken; one switch does one thing; actions work only in flight.
+- The radio controls the drone over IP, not ELRS: radio → station (USB) → network → camera → FC. That is
+  stage 2, built with the camera agent (P0.12) together with a failsafe; the station does not send stick
+  data to the camera yet.
+

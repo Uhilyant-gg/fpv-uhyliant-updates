@@ -10,6 +10,7 @@ Rectangle {
  id: root
  signal openPresets(int channel, string name)
  signal openHardware()
+ signal openController()
  signal openConnection()
  signal openStarlink()
  signal openBroadcastSettings()
@@ -335,6 +336,16 @@ Rectangle {
    value: level === "problem" ? "не працює" : (level === "attention" ? "потребує уваги" : "усе працює")
    onClicked: root.openHardware()
    HoverHint { text: parent.level === "problem" ? "Обладнання: щось не працює. Натисніть, щоб побачити що." : (parent.level === "attention" ? "Обладнання: щось потребує уваги." : "Обладнання: усе працює. Натисніть, щоб побачити подробиці.") }
+  }
+  // «Пульт» after «Обладнання» (owner, 2026-12-03): sticks, channels and the switches that act on the station.
+  Info {
+   objectName: "flightBarController"
+   readonly property bool known: typeof controllerRuntime !== "undefined" && controllerRuntime !== null
+   caption: "Пульт"
+   level: !known || controllerRuntime.controllerName === "" ? "unknown" : (controllerRuntime.health === "problem" ? "problem" : (controllerRuntime.restored ? "ready" : "attention"))
+   value: !known || controllerRuntime.controllerName === "" ? "не видно" : (controllerRuntime.restored ? "готовий" : "налаштувати")
+   onClicked: root.openController()
+   HoverHint { text: "Пульт: стіки, канали й тумблери, які перемикають шторку, потоки, пресет, запис, зум. Натисніть, щоб побачити й призначити." }
   }
   Info {
    objectName: "flightBarStarlinkStatus"
