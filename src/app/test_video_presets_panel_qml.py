@@ -71,6 +71,11 @@ assert len(all_named('autoMaxKbpsSlider')) == 1 and len(all_named('autoMaxDelayS
 all_named('autoReaction_fast')[0].clicked.emit()
 app.processEvents()
 assert runtime.autoLimits['reaction'] == 'fast'
+limits = all_named('videoPresetsAutoLimits')[0]
+assert not limits.property('visible'), 'AUTO folds like the presets'
+all_named('videoPresetsAutoTitle')[0].clicked.emit()
+app.processEvents()
+assert limits.property('visible'), 'a click opens its limits'
 field = all_named('autoMinKbpsField')[0]
 field.setProperty('text', '100')
 field.accepted.emit()
