@@ -38,6 +38,10 @@
   a preset of another size than the camera holds is ⚠ in the menu (encoder rebuild, short pause), «Авто»
   keeps the held size and only changes fps (auto_fps) / bitrate / gop. NOT verified on the real SSC30KQ
   (API path, /request/idr, login over HTTP). Collect further remarks; release only on «випускай».
+- Camera agent (owner chose option A on 2026-12-03; planned in DELIVERY_ROADMAP.md P0.12, NOT started; a
+  new session after 2.0.38): our small C program on the camera over official OpenIPC, installed by the
+  station over SSH; 1) status stream + presets by number + key login, 2) «Авто» on the camera, 3) move the
+  remaining SSH work to it. Meanwhile keep fixing the station (СК) from the owner's remarks.
 - Decided for later (owner, 2026-12-02), with our firmware patches (newest OpenIPC + our add-ons, not done
   yet): presets stored on the camera itself, the station sends only the preset's number and the camera
   applies everything at once; «Авто» can then run on the camera (faster, independent of the link to the
