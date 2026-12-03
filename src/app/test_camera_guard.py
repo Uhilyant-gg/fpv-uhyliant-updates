@@ -1,6 +1,9 @@
 """The camera guard: installed by the station, the watchdog never acts while armed, the check report."""
 
+import os
 import subprocess
+
+import pytest
 
 from PySide6.QtCore import QCoreApplication
 
@@ -9,6 +12,7 @@ import camera_guard as g
 app = QCoreApplication.instance() or QCoreApplication([])
 
 
+@pytest.mark.skipif(os.name == "nt", reason="the guard is a Linux (busybox) script for the camera")
 def test_scripts_are_valid_shell():
     for text in (g.SCRIPT, g.INIT_SCRIPT):
         assert subprocess.run(["sh", "-n"], input=text, text=True).returncode == 0
@@ -23,6 +27,7 @@ def test_watchdog_rules_are_in_the_script():
     assert 'grep -q "dev wlan0"' in s, "Wi-Fi stays on when the station comes through it"
 
 
+@pytest.mark.skipif(os.name == "nt", reason="the guard is a Linux (busybox) script for the camera")
 def test_note_runs_on_a_shell(tmp_path):
     cmd = g.note_command(True).replace(g.NOTE, str(tmp_path / "note"))
     subprocess.run(["sh", "-c", cmd], check=True, env={"SSH_CLIENT": "10.0.0.5 5000 22", "PATH": "/usr/bin:/bin"})
@@ -30,6 +35,7 @@ def test_note_runs_on_a_shell(tmp_path):
     assert "armed=1" in text and "station=10.0.0.5" in text and text.startswith("at=")
 
 
+@pytest.mark.skipif(os.name == "nt", reason="the guard is a Linux (busybox) script for the camera")
 def test_install_writes_the_same_script(tmp_path):
     line = g.install_commands()[0].replace(g.GUARD, str(tmp_path / "uhguard"))
     subprocess.run(["sh", "-c", line], check=True)
@@ -135,6 +141,7 @@ def _run_guard(tmp_path, age, armed, station="10.0.0.5", route="dev eth0", loops
     return log.read_text() if log.exists() else ""
 
 
+@pytest.mark.skipif(os.name == "nt", reason="the guard is a Linux (busybox) script for the camera")
 def test_guard_behaviour(tmp_path):
     import shutil
 
