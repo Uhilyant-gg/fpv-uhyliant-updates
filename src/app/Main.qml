@@ -681,7 +681,7 @@ ApplicationWindow {
  function openHub(popup, loader, key){if(!loader.active){loader.active=true}if(loader.item&&key)loader.item.select(key);popup.open()}
  // Each setting lives in one place of the menu: OSD on the flight screen settings, recording in the
  // flight log, the backup in the account; the rest in the station settings.
- function openStationSettings(key){if(key==="osd"){openOsdSettings();return}if(key==="recording"){openHub(flightsPopup,flightsContent,"video");return}if(key==="backup"){openHub(stationSettingsPopup,stationSettingsContent,"station");return}openHub(stationSettingsPopup,stationSettingsContent,key==="appearance"?"":key)}
+ function openStationSettings(key){if(key==="osd"){openOsdSettings();return}if(key==="backup"){openHub(stationSettingsPopup,stationSettingsContent,"station");return}openHub(stationSettingsPopup,stationSettingsContent,key==="appearance"?"":key)}
  function openAccount(key){if(key==="server"){serverSettingsContent.active=true;serverSettingsPopup.open()}else{accountSettingsContent.active=true;accountSettingsPopup.open()}}
  // Vehicle presets and OSD live in the one Settings section.
  function openVehicleSettings(key){openStationSettings(key||"presets")}
@@ -698,14 +698,16 @@ ApplicationWindow {
     tabs:[
      {key:"presets",label:"Дрони і пресети",detail:presetsRuntime.activeName?"Активний: "+presetsRuntime.activeName:"Активного пресета немає"},
      {key:"controller",label:"Пульт",detail:controllerRuntime.controllerName?controllerRuntime.controllerName:"Не підключено"},
+     {key:"recording",label:"Запис відео",detail:dvrRuntime.options.format.toUpperCase()+" · "+({clean:"чисте відео",screen:"як на екрані",custom:"вибраний вміст"})[dvrRuntime.options.content]},
      {key:"broadcast",label:"Трансляція",detail:broadcastRuntime.destinationSet?broadcastRuntime.contentLabel+" · "+broadcastRuntime.protocol.toUpperCase():"Адресу не задано"},
      {key:"station",label:"Перенесення даних",detail:"Копія у файл і відновлення"}
     ]
-    pages:({presets:presetsPage,controller:controllerPage,broadcast:broadcastPage,station:stationPage})
+    pages:({presets:presetsPage,controller:controllerPage,recording:recordingSettingsPage,broadcast:broadcastPage,station:stationPage})
     onCloseRequested:stationSettingsPopup.close()
     
     Component{id:presetsPage;PresetsPanel{}}
     Component{id:controllerPage;ControllerPanel{}}
+    Component{id:recordingSettingsPage;RecordingSettingsPanel{}}
     Component{id:broadcastPage;BroadcastSettingsPanel{}}
     Component{id:stationPage;DataTransferPanel{onCloseRequested:stationSettingsPopup.close()}}
    }}
@@ -741,7 +743,7 @@ ApplicationWindow {
    }}
   }
  }
- Popup{id:recordingPopup;objectName:"recordingPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(720,w.width-40);height:Math.min(420,w.height-48);background:Rectangle{color:theme.glass;border.color:theme.lineStrong;radius:14}onAboutToShow:recordingContent.active=true;contentItem:Loader{id:recordingContent;objectName:"recordingContent";anchors.fill:parent;active:false;sourceComponent:Component{RecordingPanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:recordingPopup.close()}}}}
+ Popup{id:recordingPopup;objectName:"recordingPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(720,w.width-40);height:Math.min(420,w.height-48);background:Rectangle{color:theme.glass;border.color:theme.lineStrong;radius:14}onAboutToShow:recordingContent.active=true;contentItem:Loader{id:recordingContent;objectName:"recordingContent";anchors.fill:parent;active:false;sourceComponent:Component{RecordingPanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:recordingPopup.close();onSettingsRequested:{recordingPopup.close();w.openStationSettings("recording")}}}}}
  Popup{id:presetsPopup;objectName:"presetsPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(820,w.width-40);height:Math.min(620,w.height-48);background:Rectangle{color:theme.glass;border.color:theme.lineStrong;radius:14}onAboutToShow:presetsContent.active=true;contentItem:Loader{id:presetsContent;objectName:"presetsContent";anchors.fill:parent;active:false;sourceComponent:Component{PresetsPanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:presetsPopup.close()}}}}
  Popup{id:controllerPopup;objectName:"controllerPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(720,w.width-40);height:Math.min(560,w.height-48);background:Rectangle{color:theme.glass;border.color:theme.lineStrong;radius:14}onAboutToShow:controllerContent.active=true;onClosed:controllerContent.active=false;contentItem:Loader{id:controllerContent;objectName:"controllerContent";anchors.fill:parent;active:false;sourceComponent:Component{ControllerPanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:controllerPopup.close()}}}}
  // Flight log and records: the flights with their data, and the video recording settings.
@@ -749,11 +751,11 @@ ApplicationWindow {
   contentItem:Loader{id:flightsContent;objectName:"flightsContent";anchors.fill:parent;active:false;sourceComponent:Component{TabbedHub{
    anchors.fill:parent;anchors.margins:16
    title:"Польотні логи"
-   tabs:[{key:"flights",label:"Польоти",detail:"За днями, найновіші зверху"},{key:"video",label:"Відео",detail:"Запис відео і його папка"}]
+   tabs:[{key:"flights",label:"Польоти",detail:"За днями, найновіші зверху"},{key:"video",label:"Відео",detail:"Записи польотів"}]
    pages:({flights:flightsPage,video:videoRecordingPage})
    onCloseRequested:flightsPopup.close()
    Component{id:flightsPage;FlightLogPanel{onCloseRequested:flightsPopup.close()}}
-   Component{id:videoRecordingPage;RecordingPanel{}}
+   Component{id:videoRecordingPage;RecordingPanel{onSettingsRequested:{flightsPopup.close();w.openStationSettings("recording")}}}
   }}}
  }
  // First setup of the station (account and network); shown once, until an account exists.

@@ -27,7 +27,9 @@
   bitrate from 100 kbit/s (was 256), limits kept station-wide (`_autoLimits` in the presets file; were lost with
   no camera picked, e.g. in the simulation, and a dragged slider kept its old position), the window's
   background denser (theme.glassDense 0.95); AUTO is row «1» in the presets list and folds like them
-  (a click opens its limits, one open at a time). Release only on «випускай».
+  (a click opens its limits, one open at a time). Recording settings (folder, content, format, size, fps,
+  quality) moved to «Налаштування станції» → «Запис відео» (RecordingSettingsPanel.qml); «Польотні логи» →
+  «Відео» keeps the records, the folder to open and «Налаштування запису…». Release only on «випускай».
 - 2.0.39 (2026-12-03): RELEASED to the test channel (PR #252 + #253, run 47120847025 green; public manifest =
   2.0.39). The first run 47117594596 failed on Windows-only test issues (camera guard shell tests, FC bridge
   test timing; fixed in #253); PR CI also caught a real broadcast race (rtp_broadcast: buffered packets now go

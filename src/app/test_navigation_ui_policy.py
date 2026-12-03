@@ -196,7 +196,9 @@ class NavigationUiPolicyTests(unittest.TestCase):
         video = (here / 'RecordingPanel.qml').read_text(encoding='utf-8')
         self.assertIn('objectName: "chooseBlackBoxFolder"', log, 'the flight log folder is set in the flight log')
         self.assertNotIn('blackBox', video, 'the video tab is about video only')
-        self.assertIn('dvrRuntime.setFolder', video)
+        settings = (here / 'RecordingSettingsPanel.qml').read_text(encoding='utf-8')
+        self.assertNotIn('dvrRuntime.setFolder', video, 'owner, 2026-12-03: set in «Налаштування станції»')
+        self.assertIn('dvrRuntime.setFolder', settings)
 
     def test_flight_screen_settings_open_the_setup_mode(self):
         self.assertIn('onOpenFlightScreenSettings:setupSim.start()', self.main)
@@ -228,16 +230,16 @@ class NavigationUiPolicyTests(unittest.TestCase):
         self.assertIn('function openVehicleSettings(key){openStationSettings(key||"presets")}', self.main)
         self.assertNotIn('vehicleSettingsPopup', self.main)
         settings = self.main.split('title:"Налаштування станції"', 1)[1].split('onCloseRequested', 1)[0]
-        for tab in ('{key:"presets"', '{key:"controller"', '{key:"broadcast"', '{key:"station"'):
+        for tab in ('{key:"presets"', '{key:"controller"', '{key:"recording"', '{key:"broadcast"', '{key:"station"'):
             self.assertIn(tab, settings)
         # ZeroTier keeps itself working: its state lives in «Сервери», on the device card and in the device ⚙.
         self.assertIn(
             'label:"Пульт",detail:controllerRuntime.controllerName?controllerRuntime.controllerName:"Не підключено"',
             settings,
         )
-        for moved in ('{key:"zerotier"', '{key:"osd"', '{key:"recording"', '{key:"appearance"', '{key:"backup"'):
+        for moved in ('{key:"zerotier"', '{key:"osd"', '{key:"appearance"', '{key:"backup"'):
             self.assertNotIn(moved, settings)
-        self.assertIn('{key:"video",label:"Відео"', self.main, 'recording settings live in the flight log')
+        self.assertIn('{key:"video",label:"Відео"', self.main, 'the records live in the flight log')
         self.assertIn('if(key==="osd"){openOsdSettings();return}', self.main)
 
     def test_compact_home_keeps_delayed_help_on_primary_action(self):
