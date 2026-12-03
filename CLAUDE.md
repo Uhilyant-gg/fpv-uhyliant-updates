@@ -45,6 +45,16 @@
   radio_setup.py writes the script onto the radio connected as «USB Storage (SD)» by itself, «Зберегти
   скрипт…» for by hand. NOT verified on the real TX16S (Lua serialWrite to USB-VCP, getOutputValue).
   Stage 2 = control over IP to the FC with failsafe, with the camera agent (P0.12).
+  7) From the R2D2 list (owner said yes to 1–3, 8–18, "integrated, no salad"): where the link broke (link_doctor
+  outage side, in «Зв’язок» and the flight log); Starlink quality % + 5-min graph + dish traffic; mandatory update
+  (signed minVersion blocks «Летіти»); glass-to-glass delay («Зв’язок» → «Виміряти», video_delay.py); last frame
+  under the OSD when video is lost; FC as tcp://127.0.0.1:5760 for Configurator/Mission Planner (fc_port_bridge.py,
+  the station's MSP polling pauses meanwhile); camera guard (camera_guard.py, sh script installed over SSH:
+  network restart after 3 min / reboot after 15 min without the station, never while armed; Wi-Fi off while
+  armed unless the station comes through it; «Стан камери» → «⋯» → «Перевірити камеру»). 13 (UART audit) and
+  14 (FC OSD via DisplayPort) already existed. NOT verified on hardware. Left: 11 FEC/packet repeat (needs
+  the C camera agent, P0.12 step 4), 17/18 failsafe + control over IP (asked the owner how), 4 (owner messages,
+  no answer yet).
   Collect more remarks; release on «випускай».
 - 2.0.38 (2026-12-03): RELEASED to the test channel (PR #251, run 47080773452 green; public manifest = 2.0.38). Next: the owner tests 2.0.38 (presets on the real SSC30KQ: HTTP API path, no pause, 720p). Owner's remark on 2.0.37 presets — «Пресети відео» window is
   setup only (a click opens that preset's settings under it, nothing is sent to the camera; «Зараз у камері»
