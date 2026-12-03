@@ -344,7 +344,14 @@ class MavlinkWorker(QThread):
             )
         elif kind == "RC_CHANNELS":
             self._emit(
-                "radio", rssi=int(msg.rssi) if getattr(msg, "rssi", 255) != 255 else None, rssiSource="RC_CHANNELS"
+                "radio",
+                rssi=int(msg.rssi) if getattr(msg, "rssi", 255) != 255 else None,
+                rssiSource="RC_CHANNELS",
+                # What the autopilot takes as its channels (an override included): the station checks control over IP.
+                rcChannels=[
+                    int(getattr(msg, f"chan{i}_raw", 0))
+                    for i in range(1, min(int(getattr(msg, "chancount", 0)), 18) + 1)
+                ],
             )
         elif kind == "HOME_POSITION":
             lat, lon = msg.latitude / 1e7, msg.longitude / 1e7

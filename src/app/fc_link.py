@@ -520,7 +520,7 @@ class FcLinkRuntime(Simulated, QObject):
             self._crsf.feed(data)
 
     def _ask_msp(self):
-        commands = (1, 2, 3, 101, 106, 108, 109, 110)
+        commands = (1, 2, 3, 101, 105, 106, 108, 109, 110)
         command = commands[self._poll_index % len(commands)]
         self._poll_index += 1
         channel = self._channel

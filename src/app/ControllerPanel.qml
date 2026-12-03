@@ -20,6 +20,8 @@ Item {
  readonly property var roles: controllerActions.channelRoles || []
  readonly property var sticks: controllerActions.sticks || ({})
  readonly property bool hasNight: typeof cameraNight !== "undefined" && cameraNight !== null
+ readonly property bool hasAgent: typeof cameraAgent !== "undefined" && cameraAgent !== null
+ property bool confirmAgent: false
 
  function healthColor(health) {
   return health === "ready" ? green : (health === "problem" ? red : (health === "attention" ? amber : sub))
@@ -253,6 +255,86 @@ Item {
        Button { objectName: "nightUnstick"; text: "Клацнути"; enabled: root.hasNight && !cameraNight.busy; onClicked: cameraNight.unstick() }
       }
       Text { visible: text !== ""; text: root.hasNight ? cameraNight.message : ""; color: root.sub; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+     }
+    }
+
+    // The drone's controls over IP (owner, 2026-12-03): radio → station → our agent on the camera → the
+    // flight controller. On and off only on the ground; the failsafe like a receiver's.
+    Rectangle {
+     objectName: "controllerDrone"
+     visible: root.hasAgent
+     Layout.fillWidth: true
+     implicitHeight: droneColumn.implicitHeight + 16
+     radius: 8; color: theme.surface2; border.color: root.hasAgent && cameraAgent.enabled ? root.green : theme.line
+     ColumnLayout {
+      id: droneColumn
+      anchors.fill: parent; anchors.margins: 8; spacing: 6
+      RowLayout {
+       Layout.fillWidth: true
+       Text { text: "Керування дроном через станцію"; color: root.fg; font.bold: true; font.pixelSize: 13; Layout.fillWidth: true }
+       Switch {
+        objectName: "agentSwitch"
+        checked: root.hasAgent && cameraAgent.enabled
+        enabled: root.hasAgent && !cameraAgent.busy && !root.confirmAgent
+        onToggled: {
+         if (checked) { checked = false; root.confirmAgent = true }
+         else cameraAgent.setEnabled(false)
+        }
+       }
+      }
+      Text {
+       text: "Канали пульта йдуть через станцію й камеру в польотник — як з приймача. Вмикається й вимикається лише на землі."
+       color: root.sub; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true
+      }
+      RowLayout {
+       objectName: "agentConfirm"
+       visible: root.confirmAgent
+       spacing: 6
+       Text { text: "Перший раз — без пропелерів. Увімкнути?"; color: root.amber; font.pixelSize: 12 }
+       Button { objectName: "agentConfirmYes"; text: "Так, увімкнути"; highlighted: true; onClicked: { root.confirmAgent = false; cameraAgent.setEnabled(true) } }
+       Button { text: "Скасувати"; flat: true; onClicked: root.confirmAgent = false }
+      }
+      Text {
+       objectName: "agentState"
+       text: root.hasAgent ? "Стан: " + cameraAgent.text : ""
+       color: root.hasAgent && cameraAgent.takes === true ? root.green : (root.hasAgent && cameraAgent.takes === false ? root.amber : root.fg)
+       font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true
+      }
+      Text { objectName: "agentFix"; visible: text !== ""; text: root.hasAgent ? cameraAgent.fixHint : ""; color: root.amber; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+      Text { text: "Якщо зв’язок зі станцією зник (0,5 с):"; color: root.fg; font.pixelSize: 12 }
+      Flow {
+       Layout.fillWidth: true
+       spacing: 6
+       Repeater {
+        model: [
+         {key: "stop", label: "Без сигналу (рекомендовано)"},
+         {key: "hold", label: "Тримати 1 с, далі без сигналу"},
+         {key: "values", label: "Задані положення"}
+        ]
+        Button {
+         objectName: "agentFailsafe_" + modelData.key
+         text: modelData.label
+         checkable: true
+         checked: root.hasAgent && cameraAgent.failsafe === modelData.key
+         highlighted: checked
+         onClicked: cameraAgent.setFailsafe(modelData.key)
+        }
+       }
+      }
+      Text {
+       text: !root.hasAgent ? "" : cameraAgent.failsafe === "stop" ? "Камера перестає слати канали — спрацьовує failsafe самого польотника (як при втраті приймача)."
+             : cameraAgent.failsafe === "hold" ? "Коротка втрата не смикає дрон; довша — failsafe польотника."
+             : (cameraAgent.failsafeValues.length ? "Камера шле збережені положення (" + cameraAgent.failsafeValues.slice(0, 4).join(" · ") + " …). Польотник failsafe не побачить — задайте там тумблер failsafe/RTH."
+                : "Поставте стіки й тумблери, як треба при втраті зв’язку, і натисніть «Запам’ятати».")
+       color: root.sub; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true
+      }
+      Button {
+       objectName: "agentCapture"
+       visible: root.hasAgent && cameraAgent.failsafe === "values"
+       text: "Запам’ятати поточні положення пульта"
+       onClicked: cameraAgent.captureFailsafe()
+      }
+      Text { objectName: "agentMessage"; visible: text !== ""; text: root.hasAgent ? cameraAgent.message : ""; color: root.amber; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
      }
     }
    }

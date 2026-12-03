@@ -22,3 +22,4 @@ assets/fpv-uhyliant.ico
 third_party/ffmpeg/
 .probe/
 
+src/app/agent/

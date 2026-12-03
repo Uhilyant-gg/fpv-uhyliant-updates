@@ -435,7 +435,19 @@ def main():
     from fc_port_bridge import FcPortBridge
 
     fc_port_bridge = FcPortBridge(fc_link)
-    app._runtime_refs = app._runtime_refs + (fc_port_bridge, camera_guard)
+    from camera_agent import CameraAgent
+
+    # The drone's controls over IP through our agent on the camera (off at every start, on only on the ground).
+    camera_agent = CameraAgent(
+        d,
+        connections,
+        dish_shell,
+        fc_link,
+        controller_actions,
+        telemetry,
+        settings_path=ACCOUNT_DATA / 'camera-agent.json',
+    )
+    app._runtime_refs = app._runtime_refs + (fc_port_bridge, camera_guard, camera_agent)
     from extra_windows import ExtraWindowsRuntime
 
     extra_windows = ExtraWindowsRuntime(
@@ -682,6 +694,7 @@ def main():
         ('videoDelay', video_delay),
         ('fcPortBridge', fc_port_bridge),
         ('cameraGuard', camera_guard),
+        ('cameraAgent', camera_agent),
         ('videoPresets', video_preset_runtime),
         ('connectionsRuntime', connections),
         ('uiPreferences', ui_preferences),
@@ -713,6 +726,7 @@ def main():
             'connections': connections,
             'cameraFeatures': camera_features,
             'cameraGuard': camera_guard,
+            'cameraAgent': camera_agent,
             'fcLink': fc_link,
             'controller': controller,
             'groupServer': group,
@@ -734,6 +748,7 @@ def main():
         broadcast.shutdown()
         connections.stop()
         camera_features.stop()
+        camera_agent.close()
         camera_audio.setActive(False)
         black_box.setActive(False)
         map_tiles.shutdown()

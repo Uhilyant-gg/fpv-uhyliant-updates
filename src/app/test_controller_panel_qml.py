@@ -30,6 +30,14 @@ engine = QQmlEngine()
 engine.rootContext().setContextProperty("controllerRuntime", runtime)
 actions = ControllerActions(radio, Path(tempfile.mkdtemp()) / "a.json")
 engine.rootContext().setContextProperty("controllerActions", actions)
+from camera_agent import CameraAgent
+class O:
+    def __init__(self, **kw): self.__dict__.update(kw)
+agent_dir = Path(tempfile.mkdtemp())
+(agent_dir / "uhagent").write_bytes(b"fake")
+agent = CameraAgent(O(activeId="cam"), O(control_host=lambda d: ""), None, O(_link=lambda: {}), actions,
+                    O(telemetry={"armed": False}), settings_path=agent_dir / "a.json", binary=agent_dir / "uhagent", run_async=False)
+engine.rootContext().setContextProperty("cameraAgent", agent)
 component = QQmlComponent(engine, QUrl.fromLocalFile(str(Path("ControllerPanel.qml").resolve())))
 panel = component.create()
 assert panel is not None, [e.toString() for e in component.errors()]
@@ -73,6 +81,22 @@ find("controllerAssign_ircut").clicked.emit()
 app.processEvents()
 assert text("controllerActionChannel_ircut") == "Перемкніть тумблер…"
 radio.frame = [1500, 1500, 1000, 1500]
+
+# «Керування дроном»: confirmation first, then the station's checks (here: the radio is not through our script).
+assert text("agentState") == "Стан: вимкнено"
+assert not find("agentConfirm").property("visible")
+switch = find("agentSwitch")
+switch.setProperty("checked", True)  # what a click does, then its signal
+switch.toggled.emit()
+app.processEvents()
+assert find("agentConfirm").property("visible") and not agent.enabled, "nothing happens before «Так»"
+find("agentConfirmYes").clicked.emit()
+app.processEvents()
+assert not agent.enabled and "скрипт" in text("agentMessage")
+assert find("agentFailsafe_stop").property("checked")
+find("agentFailsafe_values").clicked.emit()
+app.processEvents()
+assert agent.failsafe == "values" and find("agentCapture").property("visible")
 
 runtime.startWizard()
 app.processEvents()

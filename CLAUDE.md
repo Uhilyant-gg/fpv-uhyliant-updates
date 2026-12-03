@@ -52,9 +52,18 @@
   the station's MSP polling pauses meanwhile); camera guard (camera_guard.py, sh script installed over SSH:
   network restart after 3 min / reboot after 15 min without the station, never while armed; Wi-Fi off while
   armed unless the station comes through it; «Стан камери» → «⋯» → «Перевірити камеру»). 13 (UART audit) and
-  14 (FC OSD via DisplayPort) already existed. NOT verified on hardware. Left: 11 FEC/packet repeat (needs
-  the C camera agent, P0.12 step 4), 17/18 failsafe + control over IP (asked the owner how), 4 (owner messages,
-  no answer yet).
+  14 (FC OSD via DisplayPort) already existed. 17/18 (owner: «давай все в цій сесії» = option A, through the
+  camera agent): the C camera agent STARTED — src/agent/uhagent.c (33 KB static ARMv7, tools/build_agent.py
+  with zig, built in CI into src/app/agent/, gitignored), installed by the station over SSH (CameraShell.put);
+  UDP 5770, frames "UH"+seq+channels+16-byte key (fresh random key per enable, memory only, conf 0600);
+  50 Hz MSP_SET_RAW_RC or MAVLink 2 RC_CHANNELS_OVERRIDE to the FC port fc_link found; failsafe on the camera
+  after 0.5 s: «Без сигналу» (default, FC's own failsafe) / «Тримати 1 с» / «Задані положення» (captured
+  from the radio); camera_agent.py: off at every start, on/off only when not armed, only with the radio via
+  our script and an MSP/MAVLink port; checks the FC takes the channels (MSP_RC 105 / RC_CHANNELS read-back →
+  rcChannels) and names the FC setting otherwise; «Пульт» → «Керування дроном через станцію» (confirm first).
+  NOT verified on hardware (never flown: first test on the ground without propellers). Left: 11 FEC/packet
+  repeat (agent step 4), agent steps 1–3 (status stream, presets by number, «Авто» on the camera),
+  4 (owner messages, no answer yet).
   Collect more remarks; release on «випускай».
 - 2.0.38 (2026-12-03): RELEASED to the test channel (PR #251, run 47080773452 green; public manifest = 2.0.38). Next: the owner tests 2.0.38 (presets on the real SSC30KQ: HTTP API path, no pause, 720p). Owner's remark on 2.0.37 presets — «Пресети відео» window is
   setup only (a click opens that preset's settings under it, nothing is sent to the camera; «Зараз у камері»
@@ -72,8 +81,8 @@
   a preset of another size than the camera holds is ⚠ in the menu (encoder rebuild, short pause), «Авто»
   keeps the held size and only changes fps (auto_fps) / bitrate / gop. NOT verified on the real SSC30KQ
   (API path, /request/idr, login over HTTP). Collect further remarks; release only on «випускай».
-- Camera agent (owner chose option A on 2026-12-03; planned in DELIVERY_ROADMAP.md P0.12, NOT started; a
-  new session after 2.0.38): our small C program on the camera over official OpenIPC, installed by the
+- Camera agent (owner chose option A on 2026-12-03; DELIVERY_ROADMAP.md P0.12; STARTED in 2.0.39 with the
+  drone's controls over IP, see 2.0.39 item 7): our small C program on the camera over official OpenIPC, installed by the
   station over SSH; 1) status stream + presets by number + key login, 2) «Авто» on the camera, 3) move the
   remaining SSH work to it. Meanwhile keep fixing the station (СК) from the owner's remarks.
 - Decided for later (owner, 2026-12-02), with our firmware patches (newest OpenIPC + our add-ons, not done

@@ -37,6 +37,7 @@ NORMALIZED_FIELDS = (
     "rssi",
     "rssiDbm",
     "linkQuality",
+    "rcChannels",
     "health",
     "ages",
     "freshness",

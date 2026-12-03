@@ -140,6 +140,18 @@ class CameraShell:
         output = stdout.read().decode("utf-8", "replace").strip()
         return stdout.channel.recv_exit_status(), output
 
+    def put(self, path: str, data: bytes, mode: int = 0o644):
+        """Writes a file on the camera through the shell (OpenIPC has no SFTP): a temp file, then moved."""
+        tmp = f"{path}.new"
+        stdin, stdout, _stderr = self.client.exec_command(
+            f"cat > {tmp} && chmod {mode:o} {tmp} && mv {tmp} {path}", timeout=self.timeout * 6
+        )
+        stdin.write(data)
+        stdin.flush()
+        stdin.channel.shutdown_write()
+        if stdout.channel.recv_exit_status() != 0:
+            raise OSError(f"could not write {path}")
+
     def open_tcp(self, host: str, port: int, timeout=5.0):
         """A TCP channel from the camera to a device next to it (the Starlink dish)."""
         transport = self.client.get_transport()
