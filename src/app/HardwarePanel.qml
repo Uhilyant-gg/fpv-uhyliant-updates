@@ -12,6 +12,7 @@ Item {
  signal openPreflight()
  property var video: ({})
  property var telemetry: ({})
+ property bool confirmReboot: false
  property color fg: theme.text
  property color sub: theme.textDim
  property color green: theme.ok
@@ -387,6 +388,34 @@ Item {
     value: (dvrRuntime.recording ? "йде запис " + dvrRuntime.elapsedText : "запис вимкнено") + (dvrRuntime.freeSpaceText ? " · " + dvrRuntime.freeSpaceText : "")
     dot: dvrRuntime.lowSpace ? root.amber : (dvrRuntime.recording ? root.green : root.grey)
    }
+  }
+
+  // Restart the device (owner, 2026-12-03): now the camera, later the Raspberry Pi too. Asks first;
+  // never while the drone is armed.
+  Rectangle {
+   objectName: "hardwareRebootRow"
+   Layout.fillWidth: true
+   Layout.topMargin: 10
+   height: 1
+   color: theme.line
+  }
+  RowLayout {
+   Layout.fillWidth: true
+   Layout.topMargin: 4
+   spacing: 8
+   readonly property bool armed: root.telemetry.armed === true
+   Button {
+    objectName: "hardwareReboot"
+    visible: !root.confirmReboot
+    text: "⟳ Перезавантажити камеру"
+    enabled: root.guardKnown && !cameraGuard.busy && !parent.armed
+    onClicked: root.confirmReboot = true
+    HoverHint { text: parent.armed ? "Дрон заармлено: перезавантаження лише на землі." : "Камера перезапуститься; відео й телеметрія зникнуть приблизно на хвилину." }
+   }
+   Text { visible: root.confirmReboot; text: "Відео зникне приблизно на хвилину. Перезавантажити?"; color: root.amber; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true }
+   Button { objectName: "hardwareRebootYes"; visible: root.confirmReboot; text: "Так"; highlighted: true; onClicked: { root.confirmReboot = false; cameraGuard.reboot() } }
+   Button { visible: root.confirmReboot; text: "Скасувати"; flat: true; onClicked: root.confirmReboot = false }
+   Item { visible: !root.confirmReboot; Layout.fillWidth: true }
   }
  }
  }

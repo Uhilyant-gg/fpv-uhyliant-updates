@@ -281,12 +281,51 @@ class CameraGuard(Simulated, QObject):
 
         self._run(work)
 
+    @Slot()
+    def reboot(self):
+        """«Перезавантажити камеру» at the bottom of «Обладнання» (owner, 2026-12-03; later the Raspberry Pi
+        too): never while the drone is armed, the pilot confirms first in the window."""
+        host, _ = self._host()
+        if self._busy:
+            return
+        if self.simulating:
+            self._message = "Симуляція: камеру не перезавантажено"
+        elif self._armed_now():
+            self._message = "Дрон заармлено: камеру не перезавантажую"
+        elif not host:
+            self._message = "Камера не підключена"
+        else:
+            self._busy = True
+            self._message = "Перезавантажую камеру…"
+            self.changed.emit()
+
+            def work():
+                try:
+                    with self._shell_for(host) as shell:
+                        # Answer first, then reboot, so the command comes back before the camera goes.
+                        shell.run("sync; (sleep 1; reboot) >/dev/null 2>&1 &")
+                    result = True
+                except Exception:
+                    result = None
+                self._done.emit("reboot", result)
+
+            self._run(work)
+            return
+        self.changed.emit()
+
     def _finish(self, kind, result):
         self._busy = False
         if kind == "note":
             _, installed = result
             if installed:
                 self._installed_on = installed
+        elif kind == "reboot":
+            self._installed_on = ""  # the guard is checked again once the camera is back
+            self._message = (
+                "Камера перезавантажується — відео повернеться приблизно за хвилину"
+                if result
+                else "Камера не відповіла"
+            )
         elif result is None:
             self._message = "Камера не відповіла"
         else:

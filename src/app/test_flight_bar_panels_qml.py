@@ -82,7 +82,7 @@ FcLink = make('FcLink', {'text': str, 'streaming': bool, 'manual': 'QVariantMap'
 manual_set = []
 SetupSim = make('SetupSim', {'active': bool, 'audio': 'QVariantMap'}, {'setAudio': ((str, 'QVariant'), None, lambda self, k, v: demo_audio.append((k, v)))})
 demo_audio = []
-Guard = make('Guard', {'report': 'QVariantList', 'reportText': str, 'message': str, 'busy': bool}, {'check': ((), None, lambda self: None)})
+Guard = make('Guard', {'report': 'QVariantList', 'reportText': str, 'message': str, 'busy': bool}, {'check': ((), None, lambda self: None), 'reboot': ((), None, lambda self: None)})
 Station = make('Station', {'osdEnabled': bool}, {'setOSDEnabled': ((bool,), None, lambda self, v: None)})
 
 types = [{'key': 'local', 'label': 'Локальна мережа'}, {'key': 'starlink', 'label': 'Starlink IPv6'}]
@@ -253,6 +253,10 @@ assert child(hw, 'hardwareCamera').property('visible'), 'everything shows, probl
 assert child(hw, 'fcLinkMore') is not None, 'rare actions sit under «⋯»'
 assert child(hw, 'cameraHealthMore') is not None, 'the camera check sits under «⋯»'
 assert '⚠ Пам’ять камери: помилок: 3 · Перевірено о 12:00' in texts, texts
+assert child(hw, 'hardwareReboot').property('visible'), 'the device restarts from the bottom of «Обладнання»'
+child(hw, 'hardwareReboot').clicked.emit()
+app.processEvents()
+assert child(hw, 'hardwareRebootYes').property('visible'), 'it asks first'
 
 # «Зв’язок»: the channel, the internet on this PC, ZeroTier, the dish and the PC network.
 ctexts = value_texts(cp)

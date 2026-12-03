@@ -39,7 +39,9 @@
   (owner, option 1): the in-flight warnings' thresholds live in each OSD preset (osd_presets "alerts"; a
   camera = its drone, so they come back with its preset; old presets take the station's current ones);
   PresetsPanel.qml / presets_runtime.py deleted, settings_presets.PresetStore stays for backups/transfer;
-  station settings open on «Пульт». Release only on «випускай».
+  station settings open on «Пульт». «Обладнання»: denser background (theme.glassDense) and at the bottom
+  «⟳ Перезавантажити камеру» (asks first; CameraGuard.reboot over SSH, never while armed, not in the
+  simulation; later the Raspberry Pi too). Release only on «випускай».
 - 2.0.39 (2026-12-03): RELEASED to the test channel (PR #252 + #253, run 47120847025 green; public manifest =
   2.0.39). The first run 47117594596 failed on Windows-only test issues (camera guard shell tests, FC bridge
   test timing; fixed in #253); PR CI also caught a real broadcast race (rtp_broadcast: buffered packets now go
