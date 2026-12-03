@@ -22,7 +22,7 @@
 
 ## Open items (keep current)
 
-- In work for 2.0.38 (branch, not released): owner's remark on 2.0.37 presets — «Пресети відео» window is
+- 2.0.38 (2026-12-03): release started (PR to main, then automated-ota test). Owner's remark on 2.0.37 presets — «Пресети відео» window is
   setup only (a click opens that preset's settings under it, nothing is sent to the camera; «Зараз у камері»
   and the «Авто» switch removed, «Межі «Авто»» stay, «Відновити стандартні» under «⋯», Кам 2 restores the
   thermal ladder); presets/«Авто» are switched only on the flight bar beside the camera's number: the menu
