@@ -278,15 +278,25 @@ def test_auto_keeps_to_the_limits_shared_by_all_streams(tmp_path):
     assert rt.setAutoLimit("maxFps", 10) and rt.autoLimits["minFps"] == 10, "the upper limit takes the lower along"
     assert rt.chooseFor(vp.USB_CHANNEL, "1") and rt.autoFor(vp.USB_CHANNEL) and not rt.autoFor(0)
     lines = sent[-1][1]
-    assert lines[0].startswith("cli -s .usbcam.bitrate") and not any(
-        "cli -s .usbcam.fps" in x for x in lines
-    ), "USB: bitrate only"
+    assert lines[0].startswith("cli -s .usbcam.bitrate") and not any("cli -s .usbcam.fps" in x for x in lines), (
+        "USB: bitrate only"
+    )
     assert int(lines[0].split()[-1]) <= vp.USB_MAX_KBPS
+    assert rt.setAutoLimit("minKbps", 100) and not rt.setAutoLimit("minKbps", 99), "from 100 kbit/s (owner)"
     data = store.load()
-    data["c1"]["autoLimits"] = {"maxKbps": 2048, "priority": "detail", "minFps": 30}
+    data.pop(vp.STATION_LIMITS)
+    data.setdefault("c1", {})["autoLimits"] = {"maxKbps": 2048, "priority": "detail", "minFps": 30}
     store.save(data)
     rt._data = store.load()
     assert rt.autoLimits["minFps"] == 30 and "priority" not in rt.autoLimits, "old saved limits still load"
+
+
+def test_auto_limits_are_kept_with_no_camera_picked(tmp_path):
+    rt, _sent, store = make(tmp_path)
+    rt._devices.activeId = ""
+    assert rt.setAutoLimit("maxKbps", 3072), "the simulation has no camera: the limits are still kept"
+    assert store.load()[vp.STATION_LIMITS]["maxKbps"] == 3072
+    assert rt.autoLimits["maxKbps"] == 3072
 
 
 def test_the_thermal_camera_on_usb_takes_presets_on_the_same_camera():

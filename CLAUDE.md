@@ -22,6 +22,11 @@
 
 ## Open items (keep current)
 
+- 2.0.40 (collecting, not released; owner's remarks on 2.0.39): «Пресети відео» → AUTO limits: a typed value
+  beside each slider (only one within the limits; bitrate up to 12 = Mbit/s, from 100 = kbit/s), the lowest
+  bitrate from 100 kbit/s (was 256), limits kept station-wide (`_autoLimits` in the presets file; were lost with
+  no camera picked, e.g. in the simulation, and a dragged slider kept its old position), the window's
+  background denser (theme.glassDense 0.95). Release only on «випускай».
 - 2.0.39 (2026-12-03): RELEASED to the test channel (PR #252 + #253, run 47120847025 green; public manifest =
   2.0.39). The first run 47117594596 failed on Windows-only test issues (camera guard shell tests, FC bridge
   test timing; fixed in #253); PR CI also caught a real broadcast race (rtp_broadcast: buffered packets now go

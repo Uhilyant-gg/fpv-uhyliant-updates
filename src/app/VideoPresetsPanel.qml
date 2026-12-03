@@ -27,8 +27,10 @@ Item {
  readonly property var fpsList: videoPresets.fpsChoices
 
  readonly property var ranges: videoPresets.autoRanges
- function roundKbps(v) { return Math.round(v / 64) * 64 }
- // One limit of «AUTO»: a slider, saved when let go; the bitrate on a log scale (the low end matters most).
+ // The bitrate grid: 10 kbit/s below 1 Mbit/s, 64 above.
+ function roundKbps(v) { return v < 1024 ? Math.round(v / 10) * 10 : Math.round(v / 64) * 64 }
+ // One limit of «AUTO»: a slider (saved when let go; the bitrate on a log scale, the low end matters most)
+ // and the value, which may be typed too (owner, 2026-12-03): only a value within the limits is taken.
  component LimitSlider: RowLayout {
   id: limit
   property string key: ""
@@ -42,13 +44,28 @@ Item {
   readonly property real saved: Number(videoPresets.autoLimits[key] || 0)
   readonly property real shown: slider.pressed ? valueOf(slider.value) : saved
   function valueOf(pos) {
-   if (log) return root.roundKbps(from * Math.pow(to / from, pos))
+   if (log) return Math.min(to, Math.max(from, root.roundKbps(from * Math.pow(to / from, pos))))
    return Math.round((from + (to - from) * pos) / step) * step
   }
   function posOf(v) { return log ? Math.log(v / from) / Math.log(to / from) : (v - from) / (to - from) }
-  function text(v) {
-   if (unit === "kbps") return v >= 1024 ? root.mbps(v) + " Мбіт/с" : v + " кбіт/с"
-   return v + (unit === "fps" ? " к/с" : " мс")
+  function number(v) { return unit === "kbps" && v >= 1024 ? root.mbps(v) : String(v) }
+  function unitText(v) {
+   if (unit === "kbps") return v >= 1024 ? "Мбіт/с" : "кбіт/с"
+   return unit === "fps" ? "к/с" : "мс"
+  }
+  // What was typed, as the value to keep; NaN when it is not allowed. The bitrate: up to 12 means
+  // Mbit/s («6», «0,5»), from 100 kbit/s («512»).
+  function parse(t) {
+   var x = Number(String(t).trim().replace(",", "."))
+   if (!isFinite(x) || String(t).trim() === "") return NaN
+   if (unit === "kbps") x = x <= to / 1024 ? Math.round(x * 1024) : Math.round(x)
+   else if (Math.round(x / step) * step !== x) return NaN
+   return x >= from && x <= to ? x : NaN
+  }
+  function save(v) {
+   videoPresets.setAutoLimit(limit.key, v)
+   // Back to the saved value (dragging cut the binding; a limit may also move its pair along).
+   slider.value = Qt.binding(function() { return limit.posOf(limit.saved) })
   }
   Layout.fillWidth: true
   spacing: 10
@@ -63,9 +80,29 @@ Item {
    Layout.fillWidth: true
    from: 0; to: 1
    value: limit.posOf(limit.saved)
-   onPressedChanged: if (!pressed) videoPresets.setAutoLimit(limit.key, limit.valueOf(value))
+   onPressedChanged: if (!pressed) limit.save(limit.valueOf(value))
   }
-  Text { text: limit.text(limit.shown); color: root.fg; font.pixelSize: 12; font.family: theme.mono; horizontalAlignment: Text.AlignRight; Layout.preferredWidth: 96 }
+  TextField {
+   id: field
+   objectName: limit.objectName + "Field"
+   readonly property bool bad: activeFocus && text !== "" && isNaN(limit.parse(text))
+   text: limit.number(limit.shown)
+   Layout.preferredWidth: 64
+   horizontalAlignment: Text.AlignRight
+   font.pixelSize: 12; font.family: theme.mono
+   color: bad ? root.red : root.fg
+   selectByMouse: true
+   background: Rectangle { radius: 6; color: theme.surface2; border.color: field.bad ? root.red : (field.activeFocus ? theme.accent : root.line) }
+   onActiveFocusChanged: if (activeFocus) selectAll(); else text = Qt.binding(function() { return limit.number(limit.shown) })
+   onAccepted: {
+    var v = limit.parse(text)
+    if (!isNaN(v)) limit.save(v)
+    text = Qt.binding(function() { return limit.number(limit.shown) })
+    focus = false
+   }
+   HoverHint { delay: 400; text: limit.unit === "kbps" ? "Можна ввести: до 12 — у Мбіт/с (6, 0,5), від 100 — у кбіт/с. Межі: 100 кбіт/с … 12 Мбіт/с. Enter — зберегти" : "Можна ввести від " + limit.from + " до " + limit.to + ". Enter — зберегти" }
+  }
+  Text { text: limit.unitText(limit.shown); color: root.sub; font.pixelSize: 12; Layout.preferredWidth: 48 }
  }
 
  // «ЗАРАЗ»: one row per camera, refreshed once a second while the window is open.

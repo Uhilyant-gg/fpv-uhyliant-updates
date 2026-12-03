@@ -71,6 +71,20 @@ assert len(all_named('autoMaxKbpsSlider')) == 1 and len(all_named('autoMaxDelayS
 all_named('autoReaction_fast')[0].clicked.emit()
 app.processEvents()
 assert runtime.autoLimits['reaction'] == 'fast'
+field = all_named('autoMinKbpsField')[0]
+field.setProperty('text', '100')
+field.accepted.emit()
+app.processEvents()
+assert runtime.autoLimits['minKbps'] == 100, 'a typed value is kept (from 100 kbit/s)'
+field.setProperty('text', '50')
+field.accepted.emit()
+app.processEvents()
+assert runtime.autoLimits['minKbps'] == 100 and field.property('text') == '100', 'a value out of the limits is not taken'
+field = all_named('autoMaxKbpsField')[0]
+field.setProperty('text', '4,5')
+field.accepted.emit()
+app.processEvents()
+assert runtime.autoLimits['maxKbps'] == 4608, 'up to 12 means Mbit/s'
 assert runtime.setAutoLimit('minKbps', 8192) and runtime.autoLimits['maxKbps'] == 8192, 'the lower limit takes the upper along'
 rows[2].clicked.emit()
 app.processEvents()
