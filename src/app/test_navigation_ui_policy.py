@@ -234,7 +234,8 @@ class NavigationUiPolicyTests(unittest.TestCase):
             self.assertIn(tab, settings)
         # ZeroTier keeps itself working: its state lives in «Сервери», on the device card and in the device ⚙.
         self.assertIn(
-            'label:"Пульт",detail:controllerRuntime.controllerName?controllerRuntime.controllerName:"Не підключено"',
+            'label:"Пульт",detail:controllerActions.via==="script"?"Усі канали (скрипт)":'
+            '(controllerRuntime.controllerName?controllerRuntime.controllerName:"Не підключено")',
             settings,
         )
         for moved in ('{key:"zerotier"', '{key:"osd"', '{key:"appearance"', '{key:"backup"'):

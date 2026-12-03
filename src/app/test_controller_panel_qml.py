@@ -63,6 +63,11 @@ def text(name):
 assert runtime.active, "panel must start polling when shown"
 assert text("controllerName") == "EdgeTX Radio"
 assert "Налаштуйте" in text("controllerSummary")
+assert find("controllerInstructions").property("visible"), "no script yet: the way to it is offered"
+asked = []
+panel.instructionsRequested.connect(lambda: asked.append(1))
+find("controllerInstructions").clicked.emit()
+assert asked == [1]
 assert panel.findChild(QObject, "configureController").property("visible")
 assert text("swapChannel") == "не призначено"
 find("assignSwap").clicked.emit()

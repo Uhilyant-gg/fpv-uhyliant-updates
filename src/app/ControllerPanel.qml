@@ -9,6 +9,7 @@ Item {
  Theme { id: theme }
  id: root
  signal closeRequested()
+ signal instructionsRequested()
  property color fg: theme.text
  property color sub: theme.textDim
  property color line: theme.line
@@ -17,6 +18,9 @@ Item {
  property color amber: theme.warn
  property color red: theme.bad
  readonly property var ch: controllerActions.channels || []
+ // How the radio comes in (owner, 2026-12-03): "script" = our uhpult over USB Serial (VCP), every channel as
+ // the radio gives it; "joystick" = the old way, a few channels only; "" = not seen.
+ readonly property string via: controllerActions.via || ""
  readonly property var roles: controllerActions.channelRoles || []
  readonly property var sticks: controllerActions.sticks || ({})
  readonly property bool hasNight: typeof cameraNight !== "undefined" && cameraNight !== null
@@ -74,11 +78,12 @@ Item {
     spacing: 12
 
     Rectangle {
+     objectName: "controllerStatusCard"
      Layout.fillWidth: true
      implicitHeight: statusColumn.implicitHeight + 24
      radius: 12
      color: theme.surface2
-     border.color: root.healthColor(controllerRuntime.health)
+     border.color: root.via === "script" ? root.green : (root.via === "joystick" ? root.amber : root.healthColor(controllerRuntime.health))
      ColumnLayout {
       id: statusColumn
       anchors.fill: parent
@@ -86,13 +91,24 @@ Item {
       spacing: 4
       Text {
        objectName: "controllerName"
-       text: controllerRuntime.controllerName || "Пульт не підключено"
-       color: root.fg; font.pixelSize: 17; font.bold: true
+       text: root.via === "script" ? "✓ Пульт: усі " + root.ch.length + " каналів"
+           : (controllerRuntime.controllerName || (root.via === "joystick" ? "Пульт як джойстик" : "Пульт не підключено"))
+       color: root.via === "script" ? root.green : root.fg; font.pixelSize: 17; font.bold: true
       }
       Text {
        objectName: "controllerSummary"
-       text: controllerRuntime.summary
+       text: root.via === "script" ? "Станція бачить кожен канал так, як його видає сам пульт (наш скрипт uhpult через USB Serial (VCP))."
+           : root.via === "joystick" ? "Пульт підключено як джойстик: видно лише " + root.ch.length + " каналів. Щоб станція бачила всі канали так, як їх видає пульт, поставте наш скрипт — це один раз, близько 2 хвилин. " + controllerRuntime.summary
+           : controllerRuntime.controllerName ? controllerRuntime.summary
+           : "Підключіть пульт USB-кабелем і виберіть на ньому «USB Serial (VCP)». На пульті має стояти наш скрипт uhpult."
        color: root.sub; wrapMode: Text.WordWrap; Layout.fillWidth: true
+      }
+      Button {
+       objectName: "controllerInstructions"
+       visible: root.via !== "script"
+       text: "Як поставити скрипт на пульт ›"
+       flat: true
+       onClicked: root.instructionsRequested()
       }
      }
     }
@@ -135,20 +151,6 @@ Item {
       }
      }
     }
-    Text {
-     objectName: "controllerVia"
-     visible: root.ch.length > 0
-     text: controllerActions.via === "script" ? "✓ Усі канали з пульта, як їх видає пульт (скрипт uhpult)"
-       : "Пульт як джойстик: видно лише " + root.ch.length + " каналів. Усі канали — головний екран → меню → «Інструкції»."
-     color: controllerActions.via === "script" ? root.green : root.amber
-     wrapMode: Text.WordWrap; Layout.fillWidth: true; font.pixelSize: 12
-    }
-    Text {
-     visible: root.ch.length === 0 && !controllerRuntime.wizardActive
-     text: "Каналів не видно. Як підключити пульт — головний екран → меню → «Інструкції»."
-     color: root.sub; wrapMode: Text.WordWrap; Layout.fillWidth: true
-    }
-
     // Setup wizard.
     ColumnLayout {
      visible: controllerRuntime.wizardActive
