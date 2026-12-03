@@ -22,7 +22,8 @@
 
 ## Open items (keep current)
 
-- 2.0.39 (in work, not released; owner's remarks on 2.0.38): 1) «Пресети відео» = one list for all
+- 2.0.39 (2026-12-03): RELEASING to the test channel on the owner's «випускай» (PR to main, then the release
+  run). Contents (owner's remarks on 2.0.38): 1) «Пресети відео» = one list for all
   cameras, no Кам 1 / Кам 2 tabs, «Межі «Авто»» shared too; each camera's preset is picked on the flight
   bar; Кам 2 (thermal, USB card) takes a preset's size/fps when the card gives them, a bigger size becomes
   the card's largest (usb_mode); the stream is named by the device (no change, owner), presets
