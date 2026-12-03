@@ -143,7 +143,7 @@ ApplicationWindow {
     linkLostSeconds: w.setupMode ? setupSim.linkLostSeconds : linkMonitor.lostSeconds
     linkFps: w.setupMode ? setupSim.linkFps : linkMonitor.fps
     linkWarning: w.setupMode ? setupSim.linkWarning : linkDoctor.level === "warning"
-    onOpenPresets: function(channel, name) { videoPresets.editStream(channel, channel === 0 ? "" : name); videoPresetsPopup.open() }
+    onOpenPresets: videoPresetsPopup.open()  // one list for all the cameras: the window has no streams
     onOpenHardware: hardwarePopup.open()
     onOpenConnection: connectionPopup.open()
     onOpenStarlink: starlinkPopup.open()

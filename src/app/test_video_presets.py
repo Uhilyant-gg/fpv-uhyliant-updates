@@ -246,13 +246,13 @@ def test_the_second_stream_has_its_own_presets_on_video1(tmp_path):
     assert rt.channel == 0 and rt.streamName == "Основний потік"
 
 
-def test_auto_keeps_to_the_limits_of_each_stream(tmp_path):
+def test_auto_keeps_to_the_limits_shared_by_all_streams(tmp_path):
     rt, sent, store = make(tmp_path)
     assert rt.autoLimits == {"maxKbps": 6144, "minFps": 30, "maxDelayMs": 150, "priority": "smooth"}
     assert rt.setAutoLimit("maxKbps", 2048) and rt.setAutoLimit("minFps", 60) and rt.setAutoLimit("maxDelayMs", 200)
     assert not rt.setAutoLimit("maxKbps", 777) and not rt.setAutoLimit("priority", "fast")
     rt.editStream(1, "Другий")
-    assert rt.autoLimits["maxKbps"] == 6144, "each stream has its own limits"
+    assert rt.autoLimits["maxKbps"] == 2048, "one set of limits for all the camera's streams"
     rt.editStream(0, "")
     assert rt.choose("1") and rt.auto
     fps = int(sent[-1][1][2].split()[-1])
@@ -310,9 +310,8 @@ def test_the_presets_only_look_real_in_the_simulation(tmp_path):
     assert rt._sim_keys == {}, "leaving the simulation forgets them"
 
 
-def test_thermal_presets_come_from_the_capture_cards_modes():
+def test_the_thermal_camera_takes_the_shared_presets_in_the_cards_own_mode(tmp_path):
     from camera_features import usb_modes
-    from video_presets import build_usb_ladder, validate
 
     text = """
         [0]: 'MJPG' (Motion-JPEG, compressed)
@@ -325,10 +324,31 @@ def test_thermal_presets_come_from_the_capture_cards_modes():
     """
     modes = usb_modes(text)
     assert modes == [{"size": "640x480", "fps": 30}, {"size": "720x576", "fps": 25}], "no upscaled analog modes"
-    ladder = build_usb_ladder(modes)
-    assert ladder["2"]["size"] == "640x480" and ladder["0"]["size"] == "720x576" and ladder["0"]["fps"] == 25
-    assert 384 <= ladder["2"]["bitrateKbps"] and ladder["0"]["bitrateKbps"] <= 3072, "0.4…3 Mbit/s: an analog picture"
-    assert all(validate(p, usb=True) for p in ladder.values())
+    assert vp.usb_mode(modes) == {"size": "720x576", "fps": 25}, "the card's largest mode"
+    assert vp.for_usb(vp.DEFAULTS["4"], modes) == {**vp.DEFAULTS["4"], "size": "720x576", "fps": 25}
+    assert vp.for_usb(vp.DEFAULTS["9"], modes) is None, "over 3 Mbit/s: not for an analog picture"
+
+    rt, sent, store = make(tmp_path)
+    rt._usb_info = lambda: {"controls": ["bitrate", "size", "fps"], "modes": modes}
+    rows = {r["key"]: r for r in rt.presetsFor(vp.USB_CHANNEL)}
+    assert len(rows) == 9, "every shared preset is in the thermal camera's menu"
+    assert rows["4"]["size"] == "720x576" and rows["4"]["bitrateKbps"] == 1024 and not rows["4"]["unavailable"]
+    assert rows["9"]["unavailable"] == vp.USB_UNAVAILABLE and rows["0"]["unavailable"], "greyed, with why"
+    assert not rt.chooseFor(vp.USB_CHANNEL, "9") and rt.message == vp.USB_UNAVAILABLE
+    assert rt.chooseFor(vp.USB_CHANNEL, "4")
+    assert "cli -s .usbcam.size 720x576" in sent[-1][1] and "cli -s .usbcam.bitrate 1024" in sent[-1][1]
+    assert [r["key"] for r in rt.presetsFor(vp.USB_CHANNEL) if r["active"]] == ["4"]
+    assert "slots" not in store.load().get("c1#video2", {}), "the presets are kept once, for the camera"
+
+
+def test_one_preset_list_for_all_the_camera_streams(tmp_path):
+    rt, sent, store = make(tmp_path)
+    assert rt.saveSlot("5", {"name": "Мій", "size": "1280x720", "fps": 60, "bitrateKbps": 1536, "gopS": 1})
+    for channel in (0, 1, vp.USB_CHANNEL):
+        assert {r["key"]: r for r in rt.presetsFor(channel)}["5"]["name"] == "Мій"
+    store.save({**store.load(), "c1#video1": {"slots": {"5": {"name": "Старий"}}, "active": "5"}})
+    rt._data = store.load()
+    assert rt.chooseFor(1, "5") and "cli -s .video1.bitrate 1536" in sent[-1][1], "old per-stream presets are dropped"
 
 
 def test_without_the_cards_modes_only_the_bitrate_goes_to_the_thermal_camera(tmp_path):
@@ -413,6 +433,7 @@ def test_the_flight_bar_gets_what_the_camera_holds_and_reads_it_by_itself(tmp_pa
         "bitrateKbps": rt.slots[4]["bitrateKbps"],
         "active": False,
         "heavy": False,
+        "unavailable": "",
     }, "the menu shows each preset in short"
     assert rt.readFor(0) and sent[-1][1][0] == "cli -g .video0.codec"
     now = rt.nowFor(0)

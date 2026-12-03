@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// The presets of each stream, set up once (owner, 2026-12-02). One tab per stream (Кам 1, Кам 2…).
+// The camera's presets, one list for all its streams (owner, 2026-12-03: no tabs Кам 1 / Кам 2 here).
 // Only the setup here: the limits of «Авто» in one line, then the presets — a click opens that preset's
 // settings under it. Presets and «Авто» are switched on the flight bar beside the camera's number, which
 // also shows what the camera really holds.
@@ -24,18 +24,8 @@ Item {
  }
  property var editSlot: ({})
  function startEdit(slot) { editSlot = slot; editKey = slot.key }
- // The editor's choices: the stream's own (the capture card's modes for the thermal camera).
- readonly property var sizeList: videoPresets.sizeChoices.length ? videoPresets.sizeChoices : videoPresets.sizes
- readonly property var fpsList: videoPresets.streamFpsChoices.length ? videoPresets.streamFpsChoices : videoPresets.fpsChoices
- // The camera's streams for the tabs: the main one, then the others it has (not the map).
- readonly property var streams: {
-  var out = [{channel: 0, name: "Кам 1"}]
-  var list = typeof extraWindows !== "undefined" && extraWindows ? (extraWindows.sources || []) : []
-  for (var i = 0; i < list.length; i++)
-   if (list[i].kind !== "map" && list[i].channel !== undefined && list[i].channel > 0) out.push({channel: list[i].channel, name: list[i].name})
-  return out
- }
- function pick(stream) { videoPresets.editStream(stream.channel, stream.name); editKey = "" }
+ readonly property var sizeList: videoPresets.sizes
+ readonly property var fpsList: videoPresets.fpsChoices
 
  component Field: ColumnLayout {
   property string label: ""
@@ -60,28 +50,10 @@ Item {
    Text { text: "ПРЕСЕТИ ВІДЕО"; color: root.fg; font.pixelSize: 20; font.bold: true }
    Text {
     text: "ⓘ"; color: root.sub; font.pixelSize: 16
-    HoverHint { delay: 300; text: "Пресети будує станція: для кожного бітрейту — найбільша картинка без «квадратів». «Авто» сам підбирає бітрейт, кадри/с, розмір і повні кадри в межах, які ви задали (окремо для кожного потоку); станція сама згладжує відео. Тут пресети лише налаштовують; вмикають їх на верхній панелі біля номера камери або клавішами 1…0 (діють на потік, що на великому екрані)." }
+    HoverHint { delay: 300; text: "Пресети будує станція: для кожного бітрейту — найбільша картинка без «квадратів». «Авто» сам підбирає бітрейт, кадри/с, розмір і повні кадри в межах, які ви задали (однакові для всіх камер); станція сама згладжує відео. Тут пресети лише налаштовують; вмикають їх на верхній панелі біля номера камери або клавішами 1…0 (діють на потік, що на великому екрані)." }
    }
    Item { Layout.fillWidth: true }
    Button { objectName: "closeVideoPresets"; flat: true; text: "Закрити"; onClicked: root.closeRequested() }
-  }
-
-  // One tab per stream.
-  RowLayout {
-   objectName: "videoPresetsTabs"
-   spacing: 6
-   Repeater {
-    model: root.streams
-    Button {
-     required property var modelData
-     objectName: "videoPresetsTab" + modelData.channel
-     readonly property bool current: videoPresets.channel === modelData.channel
-     text: modelData.name
-     checkable: true; checked: current
-     onClicked: root.pick(modelData)
-     background: Rectangle { radius: 7; color: parent.current ? theme.okTint : theme.surface2; border.color: parent.current ? root.green : root.line }
-    }
-   }
   }
 
   Text {
@@ -102,7 +74,7 @@ Item {
     text: "до " + root.mbps(l.maxKbps) + " Мбіт/с · від " + l.minFps + " к/с · до " + l.maxDelayMs + " мс · " + (l.priority === "detail" ? "чіткість" : "плавність")
     color: root.sub; font.pixelSize: 12; elide: Text.ElideRight; Layout.fillWidth: true
    }
-   Button { objectName: "videoPresetsLimitsToggle"; flat: true; text: root.limitsOpen ? "▾" : "⋯"; onClicked: root.limitsOpen = !root.limitsOpen; HoverHint { text: "Межі «Авто» для цього потоку." } }
+   Button { objectName: "videoPresetsLimitsToggle"; flat: true; text: root.limitsOpen ? "▾" : "⋯"; onClicked: root.limitsOpen = !root.limitsOpen; HoverHint { text: "Межі «Авто» — однакові для всіх камер." } }
   }
   GridLayout {
    objectName: "videoPresetsAutoLimits"
@@ -224,7 +196,7 @@ Item {
      ComboBox { id: gopBox; objectName: "videoPresetGop"; model: videoPresets.gopChoices; displayText: "кадр кожні " + currentText.replace(".", ",") + " с"; Layout.fillWidth: true }
     }
     Text {
-     text: "1280×720 — стандарт, до 120 к/с; 1920×1080 — до 60 к/с. Пресет з іншим розміром, ніж зараз у камері, при перемиканні дає коротку паузу картинки (⚠ у меню)."
+     text: "1280×720 — стандарт, до 120 к/с; 1920×1080 — до 60 к/с. Пресет з іншим розміром, ніж зараз у камері, при перемиканні дає коротку паузу картинки (⚠ у меню). Тепловізору (USB-плата) розмір і кадри ставить сама плата, з пресета береться бітрейт до 3 Мбіт/с."
      color: root.sub; font.pixelSize: 11; wrapMode: Text.Wrap; Layout.fillWidth: true
     }
     Text {
