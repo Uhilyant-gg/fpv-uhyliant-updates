@@ -2,10 +2,10 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// Video presets and the stream in the camera (owner, 2026-12-02). One tab per stream (Кам 1, Кам 2…).
-// «Зараз у камері»: what the camera's video service holds for this stream, read back by the station;
-// a new choice is written into the camera at once, read back and marked ✓. Then «Авто» with its limits
-// in one line, then the presets: a click applies one, «⋯» edits it. Only what the firmware allows.
+// The presets of each stream, set up once (owner, 2026-12-02). One tab per stream (Кам 1, Кам 2…).
+// Only the setup here: the limits of «Авто» in one line, then the presets — a click opens that preset's
+// settings under it. Presets and «Авто» are switched on the flight bar beside the camera's number, which
+// also shows what the camera really holds.
 Item {
  Theme { id: theme }
  id: root
@@ -22,14 +22,11 @@ Item {
  function describe(slot) {
   return slot.empty ? "порожній" : slot.size.replace("x", "×") + " · " + slot.fps + " к/с · " + mbps(slot.bitrateKbps) + " Мбіт/с"
  }
- function startEdit(slot) {
-  editKey = slot.key
-  nameField.text = slot.empty ? "" : slot.name
-  sizeBox.currentIndex = Math.max(0, videoPresets.sizes.indexOf(slot.empty ? "1280x720" : slot.size))
-  fpsBox.currentIndex = Math.max(0, videoPresets.fpsChoices.indexOf(slot.empty ? 30 : slot.fps))
-  bitrateBox.value = slot.empty ? 2048 : slot.bitrateKbps
-  gopBox.currentIndex = Math.max(0, videoPresets.gopChoices.indexOf(slot.empty ? 1 : slot.gopS))
- }
+ property var editSlot: ({})
+ function startEdit(slot) { editSlot = slot; editKey = slot.key }
+ // The editor's choices: the stream's own (the capture card's modes for the thermal camera).
+ readonly property var sizeList: videoPresets.sizeChoices.length ? videoPresets.sizeChoices : videoPresets.sizes
+ readonly property var fpsList: videoPresets.streamFpsChoices.length ? videoPresets.streamFpsChoices : videoPresets.fpsChoices
  // The camera's streams for the tabs: the main one, then the others it has (not the map).
  readonly property var streams: {
   var out = [{channel: 0, name: "Кам 1"}]
@@ -38,9 +35,7 @@ Item {
    if (list[i].kind !== "map" && list[i].channel !== undefined && list[i].channel > 0) out.push({channel: list[i].channel, name: list[i].name})
   return out
  }
- function pick(stream) { videoPresets.editStream(stream.channel, stream.name); editKey = ""; videoPresets.readNow() }
- readonly property var now: videoPresets.cameraNow
- readonly property var controls: videoPresets.controls
+ function pick(stream) { videoPresets.editStream(stream.channel, stream.name); editKey = "" }
 
  component Field: ColumnLayout {
   property string label: ""
@@ -65,7 +60,7 @@ Item {
    Text { text: "ПРЕСЕТИ ВІДЕО"; color: root.fg; font.pixelSize: 20; font.bold: true }
    Text {
     text: "ⓘ"; color: root.sub; font.pixelSize: 16
-    HoverHint { delay: 300; text: "Пресети будує станція: для кожного бітрейту — найбільша картинка без «квадратів». «Авто» сам підбирає бітрейт, кадри/с, розмір і повні кадри в межах, які ви задали (окремо для кожного потоку); станція сама згладжує відео. Клавіші 1…0 діють на потік, що на великому екрані. Вибір пілотом вимикає «Авто»." }
+    HoverHint { delay: 300; text: "Пресети будує станція: для кожного бітрейту — найбільша картинка без «квадратів». «Авто» сам підбирає бітрейт, кадри/с, розмір і повні кадри в межах, які ви задали (окремо для кожного потоку); станція сама згладжує відео. Тут пресети лише налаштовують; вмикають їх на верхній панелі біля номера камери або клавішами 1…0 (діють на потік, що на великому екрані)." }
    }
    Item { Layout.fillWidth: true }
    Button { objectName: "closeVideoPresets"; flat: true; text: "Закрити"; onClicked: root.closeRequested() }
@@ -89,87 +84,6 @@ Item {
    }
   }
 
-  // What the camera holds for this stream now; a choice goes into the camera at once.
-  Rectangle {
-   objectName: "videoPresetsNow"
-   Layout.fillWidth: true
-   implicitHeight: nowColumn.implicitHeight + 20
-   radius: theme.radius
-   color: theme.surface2
-   border.color: root.line
-   ColumnLayout {
-    id: nowColumn
-    anchors.fill: parent
-    anchors.margins: 10
-    spacing: 6
-    RowLayout {
-     Layout.fillWidth: true
-     Text { text: "Зараз у камері"; color: root.fg; font.pixelSize: 15; font.bold: true }
-     Text {
-      objectName: "videoPresetsNowState"
-      text: videoPresets.busy ? "…" : (root.now.known ? "✓ " + (root.now.at === "симуляція" ? "симуляція" : "прочитано " + root.now.at) : "ще не прочитано")
-      color: root.now.known ? root.green : root.sub; font.pixelSize: 12
-      Layout.fillWidth: true
-     }
-     Text { visible: !!root.now.codec; text: root.now.codec === "h265" ? "H.265" : "H.264"; color: root.sub; font.pixelSize: 12 }
-     Button { objectName: "videoPresetsRead"; flat: true; text: "⟳"; enabled: !videoPresets.busy; onClicked: videoPresets.readNow(); HoverHint { text: "Прочитати налаштування потоку з камери ще раз." } }
-    }
-    GridLayout {
-     Layout.fillWidth: true
-     columns: 2; columnSpacing: 10; rowSpacing: 4
-     Field {
-      label: "Розмір"
-      ComboBox {
-       objectName: "nowSize"; anchors.fill: parent
-       enabled: !videoPresets.busy && root.controls.indexOf("size") >= 0
-       model: videoPresets.sizeChoices.map(function(x) { return x.replace("x", "×") })
-       currentIndex: videoPresets.sizeChoices.indexOf(root.now.size || "")
-       displayText: currentIndex < 0 ? (root.now.size ? root.now.size.replace("x", "×") : "—") : currentText
-       onActivated: function(i) { videoPresets.setNow("size", videoPresets.sizeChoices[i]) }
-      }
-     }
-     Field {
-      label: "Кадри"
-      ComboBox {
-       objectName: "nowFps"; anchors.fill: parent
-       enabled: !videoPresets.busy && root.controls.indexOf("fps") >= 0
-       model: videoPresets.streamFpsChoices.map(function(f) { return f + " к/с" })
-       currentIndex: videoPresets.streamFpsChoices.indexOf(root.now.fps)
-       displayText: currentIndex < 0 ? (root.now.fps ? root.now.fps + " к/с" : "—") : currentText
-       onActivated: function(i) { videoPresets.setNow("fps", videoPresets.streamFpsChoices[i]) }
-      }
-     }
-     Field {
-      label: "Бітрейт"
-      ComboBox {
-       objectName: "nowBitrate"; anchors.fill: parent
-       enabled: !videoPresets.busy && root.controls.indexOf("bitrate") >= 0
-       model: videoPresets.bitrateChoices.map(function(k) { return root.mbps(k) + " Мбіт/с" })
-       currentIndex: videoPresets.bitrateChoices.indexOf(root.now.bitrateKbps)
-       displayText: currentIndex < 0 ? (root.now.bitrateKbps ? root.mbps(root.now.bitrateKbps) + " Мбіт/с" : "—") : currentText
-       onActivated: function(i) { videoPresets.setNow("bitrate", videoPresets.bitrateChoices[i]) }
-      }
-     }
-     Field {
-      label: "Повний кадр"
-      ComboBox {
-       objectName: "nowGop"; anchors.fill: parent
-       enabled: !videoPresets.busy && root.controls.indexOf("gopSize") >= 0
-       model: videoPresets.gopChoices.map(function(g) { return "кожні " + String(g).replace(".", ",") + " с" })
-       currentIndex: videoPresets.gopChoices.indexOf(root.now.gopS)
-       displayText: currentIndex < 0 ? (root.now.gopS ? "кожні " + String(root.now.gopS).replace(".", ",") + " с" : "—") : currentText
-       onActivated: function(i) { videoPresets.setNow("gopSize", videoPresets.gopChoices[i]) }
-      }
-     }
-    }
-    Text {
-     visible: root.controls.length < 4
-     text: "Сіре прошивка камери змінювати не дає."
-     color: root.sub; font.pixelSize: 11
-    }
-   }
-  }
-
   Text {
    objectName: "videoPresetsMessage"
    visible: videoPresets.message !== ""
@@ -178,16 +92,11 @@ Item {
    wrapMode: Text.Wrap; Layout.fillWidth: true
   }
 
-  // «Авто» and its limits in one line; the limits open under «⋯».
+  // The limits of «Авто» in one line, open under «⋯»; «Авто» itself is switched on the flight bar.
   RowLayout {
    Layout.fillWidth: true
    spacing: 8
-   Switch {
-    objectName: "videoPresetsAuto"
-    text: (videoPresets.channel === 0 ? "1 · " : "") + "Авто"
-    checked: videoPresets.auto
-    onToggled: checked ? videoPresets.choose("1") : videoPresets.setAuto(false)
-   }
+   Text { objectName: "videoPresetsAutoTitle"; text: "Межі «Авто»"; color: root.fg; font.pixelSize: 13; font.bold: true }
    Text {
     readonly property var l: videoPresets.autoLimits
     text: "до " + root.mbps(l.maxKbps) + " Мбіт/с · від " + l.minFps + " к/с · до " + l.maxDelayMs + " мс · " + (l.priority === "detail" ? "чіткість" : "плавність")
@@ -232,17 +141,17 @@ Item {
     label: "Що важливіше"
     ComboBox {
      objectName: "autoPriority"; anchors.fill: parent
-     model: ["Плавність (кадри/с)", "Чіткість (розмір)"]
+     model: ["Плавність (кадри пресета)", "Чіткість (менше кадрів)"]
      currentIndex: parent.parent.parent.limits.priority === "detail" ? 1 : 0
      onActivated: function(i) { videoPresets.setAutoLimit("priority", i === 1 ? "detail" : "smooth") }
     }
    }
   }
 
-  // The presets: a click applies one (and turns «Авто» off), «⋯» edits it.
+  // The presets: a click opens that preset's settings under it; they are switched on the flight bar.
   RowLayout {
    Layout.fillWidth: true
-   Text { text: "Пресети · клік — застосувати"; color: root.sub; font.pixelSize: 12; font.bold: true; Layout.fillWidth: true }
+   Text { text: "Пресети · клік — змінити"; color: root.sub; font.pixelSize: 12; font.bold: true; Layout.fillWidth: true }
    Button {
     id: presetsMore
     flat: true; text: "⋯"
@@ -250,35 +159,51 @@ Item {
     Menu {
      id: presetsMenu
      y: presetsMore.height
-     MenuItem { objectName: "videoPresetsRebuild"; text: "Побудувати пресети заново"; onTriggered: videoPresets.rebuildLadder() }
+     MenuItem { objectName: "videoPresetsRebuild"; text: "Відновити стандартні"; onTriggered: { root.editKey = ""; videoPresets.rebuildLadder() } }
     }
    }
   }
   Repeater {
    model: videoPresets.slots
-   delegate: Button {
+   delegate: ColumnLayout {
+    id: slotItem
     required property var modelData
-    objectName: "videoPresetApply"
     Layout.fillWidth: true
-    implicitHeight: 34
-    enabled: !modelData.empty && !videoPresets.busy
-    readonly property bool current: modelData.key === videoPresets.activeKey && !videoPresets.auto
-    onClicked: videoPresets.choose(modelData.key)
-    background: Rectangle { radius: 6; color: parent.current ? theme.okTint : (parent.hovered ? theme.surface2 : "transparent"); border.color: parent.current ? root.green : (modelData.key === root.editKey ? theme.lineStrong : "transparent") }
-    contentItem: RowLayout {
-     spacing: 10
-     Text { text: modelData.key; color: root.fg; font.pixelSize: 15; font.bold: true; Layout.preferredWidth: 16; Layout.leftMargin: 6 }
-     Text { text: modelData.empty ? "—" : modelData.name; color: root.fg; font.pixelSize: 13; font.bold: true; Layout.preferredWidth: 160; elide: Text.ElideRight }
-     Text { text: root.describe(modelData); color: root.sub; font.pixelSize: 12; elide: Text.ElideRight; Layout.fillWidth: true }
-     Button { objectName: "videoPresetEdit"; flat: true; text: "⋯"; implicitWidth: 30; implicitHeight: 28; padding: 0; onClicked: root.startEdit(modelData); HoverHint { text: "Змінити цей пресет." } }
+    spacing: 4
+    Button {
+     objectName: "videoPresetEdit"
+     Layout.fillWidth: true
+     implicitHeight: 34
+     readonly property bool current: modelData.key === videoPresets.activeKey && !videoPresets.auto
+     readonly property bool open: modelData.key === root.editKey
+     onClicked: open ? root.editKey = "" : root.startEdit(modelData)
+     background: Rectangle { radius: 6; color: parent.open ? theme.surface2 : (parent.hovered ? theme.surface2 : "transparent"); border.color: parent.current ? root.green : (parent.open ? theme.lineStrong : "transparent") }
+     contentItem: RowLayout {
+      spacing: 10
+      Text { text: modelData.key; color: root.fg; font.pixelSize: 15; font.bold: true; Layout.preferredWidth: 16; Layout.leftMargin: 6 }
+      Text { text: modelData.empty ? "—" : modelData.name; color: root.fg; font.pixelSize: 13; font.bold: true; Layout.preferredWidth: 160; elide: Text.ElideRight }
+      Text { text: root.describe(modelData); color: root.sub; font.pixelSize: 12; elide: Text.ElideRight; Layout.fillWidth: true }
+      Text { visible: parent.parent.current; text: "зараз"; color: root.green; font.pixelSize: 11; Layout.rightMargin: 6 }
+      Text { text: parent.parent.open ? "▾" : "›"; color: root.sub; font.pixelSize: 14; Layout.rightMargin: 6 }
+     }
+     HoverHint { text: "Натисніть, щоб змінити цей пресет. Вмикають пресет на верхній панелі, біля номера камери." }
     }
+    Loader { Layout.fillWidth: true; active: modelData.key === root.editKey; visible: active; sourceComponent: editorComponent }
    }
   }
 
+  Component {
+  id: editorComponent
   Rectangle {
    objectName: "videoPresetEditor"
-   visible: root.editKey !== ""
-   Layout.fillWidth: true
+   Component.onCompleted: {
+    var slot = root.editSlot
+    nameField.text = slot.empty ? "" : slot.name
+    sizeBox.currentIndex = Math.max(0, root.sizeList.indexOf(slot.empty ? "1280x720" : slot.size))
+    fpsBox.currentIndex = Math.max(0, root.fpsList.indexOf(slot.empty ? 30 : slot.fps))
+    bitrateBox.value = slot.empty ? 2048 : slot.bitrateKbps
+    gopBox.currentIndex = Math.max(0, videoPresets.gopChoices.indexOf(slot.empty ? 1 : slot.gopS))
+   }
    implicitHeight: editor.implicitHeight + 20
    radius: 8
    color: theme.surface2
@@ -293,10 +218,20 @@ Item {
      columns: 2; columnSpacing: 8; rowSpacing: 4
      Layout.fillWidth: true
      TextField { id: nameField; objectName: "videoPresetName"; placeholderText: "Назва"; Layout.fillWidth: true }
-     ComboBox { id: sizeBox; objectName: "videoPresetSize"; model: videoPresets.sizes; displayText: currentText.replace("x", "×"); Layout.fillWidth: true }
-     ComboBox { id: fpsBox; objectName: "videoPresetFps"; model: videoPresets.fpsChoices; displayText: currentText + " к/с"; Layout.fillWidth: true }
+     ComboBox { id: sizeBox; objectName: "videoPresetSize"; model: root.sizeList; displayText: currentText.replace("x", "×"); Layout.fillWidth: true }
+     ComboBox { id: fpsBox; objectName: "videoPresetFps"; model: root.fpsList; displayText: currentText + " к/с"; Layout.fillWidth: true }
      SpinBox { id: bitrateBox; objectName: "videoPresetBitrate"; from: 256; to: 20000; stepSize: 256; editable: true; textFromValue: function(v) { return v + " кбіт/с" }; valueFromText: function(t) { return parseInt(t) }; Layout.fillWidth: true }
      ComboBox { id: gopBox; objectName: "videoPresetGop"; model: videoPresets.gopChoices; displayText: "кадр кожні " + currentText.replace(".", ",") + " с"; Layout.fillWidth: true }
+    }
+    Text {
+     text: "1280×720 — стандарт, до 120 к/с; 1920×1080 — до 60 к/с. Пресет з іншим розміром, ніж зараз у камері, при перемиканні дає коротку паузу картинки (⚠ у меню)."
+     color: root.sub; font.pixelSize: 11; wrapMode: Text.Wrap; Layout.fillWidth: true
+    }
+    Text {
+     objectName: "videoPresetEditorError"
+     visible: !videoPresets.messageOk && videoPresets.message !== ""
+     text: videoPresets.message
+     color: root.red; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true
     }
     RowLayout {
      spacing: 8
@@ -309,6 +244,7 @@ Item {
      Button { flat: true; text: "Скасувати"; onClicked: root.editKey = "" }
     }
    }
+  }
   }
  }
  }

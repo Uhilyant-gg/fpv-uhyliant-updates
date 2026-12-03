@@ -769,7 +769,7 @@ ApplicationWindow {
   }
  }
  Dialog{id:leaveFlightConfirm;objectName:"leaveFlightConfirm";modal:true;anchors.centerIn:Overlay.overlay;title:"Дрон озброєний. Вийти з польоту?";standardButtons:Dialog.Yes|Dialog.No;onAccepted:disconnectDevice();Text{text:"Відео і телеметрія на станції зупиняться. На сам дрон це не впливає.";color:fg;wrapMode:Text.Wrap;width:360}}
- Popup{id:videoPresetsPopup;objectName:"videoPresetsPopup";modal:false;x:w.width-width-12;y:(flightBar.visible?flightBar.height:0)+8;width:Math.min(theme.sideSheet,w.width-40);height:Math.min(900,w.height-(flightBar.visible?flightBar.height:0)-20);onOpened:videoPresets.readNow();background:Rectangle{color:theme.glass;border.color:theme.lineStrong;radius:14}onAboutToShow:videoPresetsContent.active=true;contentItem:Loader{id:videoPresetsContent;objectName:"videoPresetsContent";anchors.fill:parent;active:false;sourceComponent:Component{VideoPresetsPanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:videoPresetsPopup.close()}}}}
+ Popup{id:videoPresetsPopup;objectName:"videoPresetsPopup";modal:false;x:w.width-width-12;y:(flightBar.visible?flightBar.height:0)+8;width:Math.min(theme.sideSheet,w.width-40);height:Math.min(900,w.height-(flightBar.visible?flightBar.height:0)-20);background:Rectangle{color:theme.glass;border.color:theme.lineStrong;radius:14}onAboutToShow:videoPresetsContent.active=true;contentItem:Loader{id:videoPresetsContent;objectName:"videoPresetsContent";anchors.fill:parent;active:false;sourceComponent:Component{VideoPresetsPanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:videoPresetsPopup.close()}}}}
  Connections { target: blackBox; function onFinished() { flightSummaryPopup.open() } }
  Popup {
   id: flightSummaryPopup

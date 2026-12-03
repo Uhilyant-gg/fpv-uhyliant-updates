@@ -141,6 +141,12 @@ Rectangle {
   if (linkWarning) warn = true
   return bad ? "problem" : (warn ? "attention" : "ready")
  }
+ // The station reads each stream's settings from the camera by itself when it does not know them yet.
+ Timer {
+  interval: 5000; repeat: true; triggeredOnStart: true
+  running: root.visible && typeof videoPresets !== "undefined" && videoPresets !== null
+  onTriggered: { var rows = root.streamRows; for (var i = 0; i < rows.length; i++) if (rows[i].channel >= 0) videoPresets.readFor(rows[i].channel) }
+ }
  // The group server's delay: looked at every 5 s while the bar is shown.
  Timer { interval: 5000; repeat: true; triggeredOnStart: true; running: root.visible && typeof groupServer !== "undefined" && groupServer !== null; onTriggered: groupServer.measurePing() }
  readonly property real bitrateKbps: typeof linkDoctor !== "undefined" && linkDoctor && linkDoctor.details ? Number(linkDoctor.details.kbps || 0) : 0
@@ -208,6 +214,13 @@ Rectangle {
      readonly property bool camera: modelData.channel >= 0
      readonly property bool auto: (videoPresets.label, videoPresets.autoFor(modelData.channel))
      readonly property bool keys: row.camera && modelData.channel === root.keysChannel
+     // What the camera really holds for this stream (read back by the station) and the preset it should
+     // hold: what the camera did not take is yellow.
+     readonly property var now: row.camera ? (videoPresets.label, videoPresets.busy, videoPresets.nowFor(modelData.channel)) : ({})
+     readonly property var want: row.camera ? (videoPresets.label, videoPresets.busy, videoPresets.wantFor(modelData.channel)) : ({})
+     readonly property bool sizeOff: !!row.now.size && !!row.want.size && row.now.size !== row.want.size
+     readonly property bool fpsOff: !!row.now.fps && !!row.want.fps && Number(row.now.fps) !== Number(row.want.fps)
+     readonly property bool kbpsOff: !!row.now.bitrateKbps && !!row.want.bitrateKbps && Number(row.now.bitrateKbps) !== Number(row.want.bitrateKbps)
      background: Rectangle { radius: 4; color: row.hovered ? theme.surface2 : (row.keys ? theme.okTint : "transparent"); border.color: row.keys ? theme.ok : "transparent" }
      contentItem: RowLayout {
       spacing: 6
@@ -221,9 +234,11 @@ Rectangle {
        text: row.camera ? ((videoPresets.label, videoPresets.shortLabelFor(modelData.channel)) || "Як у камері") : "—"
        color: root.fg; font.pixelSize: 11; font.bold: true; elide: Text.ElideRight
       }
-      Text { Layout.preferredWidth: 44; text: modelData.fps > 0 ? modelData.fps + " к/с" : "— к/с"; color: modelData.fps > 0 ? root.fg : root.sub; font.pixelSize: 11; font.family: theme.mono }
+      Text { objectName: "flightBarStreamSize" + modelData.number; Layout.preferredWidth: 58; text: row.now.size ? row.now.size.replace("x", "×") : "—"; color: row.sizeOff ? theme.warn : (row.now.size ? root.fg : root.sub); font.pixelSize: 11; font.family: theme.mono }
+      Text { objectName: "flightBarStreamCodec" + modelData.number; Layout.preferredWidth: 40; text: row.now.codec ? (row.now.codec === "h265" ? "H.265" : "H.264") : "—"; color: row.now.codec ? root.fg : root.sub; font.pixelSize: 11; font.family: theme.mono }
+      Text { Layout.preferredWidth: 44; text: modelData.fps > 0 ? modelData.fps + " к/с" : "— к/с"; color: row.fpsOff ? theme.warn : (modelData.fps > 0 ? root.fg : root.sub); font.pixelSize: 11; font.family: theme.mono }
+      Text { Layout.preferredWidth: 72; text: modelData.kbps > 0 ? (modelData.kbps / 1000).toFixed(1).replace(".", ",") + " Мбіт/с" : "— Мбіт/с"; color: row.kbpsOff ? theme.warn : (modelData.kbps > 0 ? root.fg : root.sub); font.pixelSize: 11; font.family: theme.mono }
       Text { Layout.preferredWidth: 46; text: root.droneMs >= 0 ? root.droneMs + " мс" : "— мс"; color: root.sub; font.pixelSize: 11; font.family: theme.mono }
-      Text { Layout.preferredWidth: 72; text: modelData.kbps > 0 ? (modelData.kbps / 1000).toFixed(1).replace(".", ",") + " Мбіт/с" : "— Мбіт/с"; color: modelData.kbps > 0 ? root.fg : root.sub; font.pixelSize: 11; font.family: theme.mono }
       Button {
        objectName: "flightBarBitrateDown" + modelData.number
        visible: row.camera && !row.auto && !setupSim.active  // in the simulation the presets only
@@ -244,29 +259,36 @@ Rectangle {
       }
      }
      onClicked: { presetMenu.channel = row.camera ? modelData.channel : -1; presetMenu.streamName = modelData.name; presetMenu.popup(row, 0, row.height) }
-     HoverHint { text: "Кам " + modelData.number + (row.camera ? ": натисніть, щоб вибрати пресет." + (row.keys ? " Клавіші 1…0 діють на цей потік (він на весь екран)." : "") : ": якість цього потоку станція змінювати не може (прошивка камери не дає).") }
+     HoverHint { text: "Кам " + modelData.number + (row.camera ? ": розмір і кодек — як прочитано з камери, кадри й бітрейт — як приходять зараз"
+        + (row.sizeOff || row.fpsOff || row.kbpsOff ? "; жовте камера тримає інакше, ніж у пресеті («" + (row.want.name || "") + "»: " + (row.want.size || "").replace("x", "×") + " · " + (row.want.fps || "") + " к/с · " + ((row.want.bitrateKbps || 0) / 1024).toFixed(1).replace(".", ",") + " Мбіт/с)" : "")
+        + ". Натисніть, щоб вибрати пресет." + (row.keys ? " Клавіші 1…0 діють на цей потік (він на весь екран)." : "") : ": якість цього потоку станція змінювати не може (прошивка камери не дає).") }
     }
    }
   }
   Menu {
    id: presetMenu
    objectName: "flightBarPresetMenu"
-   background: Rectangle { implicitWidth: 220; color: theme.glass; border.color: theme.lineStrong; radius: 8 }
+   background: Rectangle { implicitWidth: 380; color: theme.glass; border.color: theme.lineStrong; radius: 8 }
    property int channel: 0
    property string streamName: ""
    property var items: []
    property bool auto: false
+   property string limitsText: ""
+   function mbps(kbps) { return (Math.round(kbps / 102.4) / 10).toString().replace(".", ",") }
+   function brief(p) { return (p.size || "").replace("x", "×") + " · " + p.fps + " к/с · " + mbps(p.bitrateKbps) + " Мбіт/с" }
    // Only the preset in use is marked (one ✓): the marks come from the station, not from clicks.
    function refresh() {
     if (channel < 0) { items = []; auto = false; return }
     items = videoPresets.presetsFor(channel)
     auto = videoPresets.autoFor(channel)
+    var l = videoPresets.autoLimitsFor(channel)
+    limitsText = "до " + mbps(l.maxKbps) + " Мбіт/с · від " + l.minFps + " к/с · до " + l.maxDelayMs + " мс"
    }
    onAboutToShow: refresh()
    Connections { target: videoPresets; function onChanged() { if (presetMenu.visible) presetMenu.refresh() } }
    MenuItem {
     objectName: "flightBarPresetAuto"
-    text: presetMenu.channel >= 0 ? (presetMenu.auto ? "✓  1 · Авто" : "     1 · Авто") : "Прошивка камери не дає змінювати якість"
+    text: presetMenu.channel >= 0 ? (presetMenu.auto ? "✓  1 · Авто" : "     1 · Авто") + "  —  " + presetMenu.limitsText : "Прошивка камери не дає змінювати якість"
     enabled: presetMenu.channel >= 0
     onTriggered: videoPresets.chooseFor(presetMenu.channel, "1")
    }
@@ -274,7 +296,8 @@ Rectangle {
     model: presetMenu.items
     delegate: MenuItem {
      required property var modelData
-     text: (modelData.active ? "✓  " : "     ") + modelData.key + " · " + modelData.name
+     text: (modelData.active ? "✓  " : "     ") + modelData.key + " · " + modelData.name + "  —  " + presetMenu.brief(modelData) + (modelData.heavy ? "  ⚠" : "")
+     HoverHint { delay: 600; visible: !!modelData.heavy; text: "Інший розмір картинки: камера перебудує відео, коротка пауза. «Авто» такий пресет не вибирає." }
      onTriggered: videoPresets.chooseFor(presetMenu.channel, modelData.key)
     }
     onObjectAdded: function(index, object) { presetMenu.insertItem(index + 1, object) }

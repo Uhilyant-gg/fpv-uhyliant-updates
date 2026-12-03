@@ -173,6 +173,16 @@ Requirements:
 
 **Flight video recording (repository software):** the pilot starts and stops recording with the «● REC» button on the flight screen, the flight menu or F9. Frames come from the primary player's video sink, so the file shows what is on screen, without the station OSD. They are encoded by Qt Multimedia into MP4: H.264 where the platform offers an encoder, as on Windows, and MPEG-4 Part 2 on Linux CI. The recordings folder is a station setting, not part of a preset. It is chosen in «Запис відео» and checked before each start for access and at least 500 MB free; recording stops itself below 200 MB, and closing the app waits up to 5 s for the file to finish. Telemetry recording and recording on real hardware are not done yet.
 
+### P0.12 Camera agent: fast station ↔ camera link (owner decision 2026-12-03, planned, not started)
+A small program of ours on the camera ("camera agent"), on top of official OpenIPC like our other add-ons, not a custom firmware build. Written in C (≈100 KB static binary, light on the single-core SSC30KQ), built automatically in CI for the camera's SoC, installed and updated by the station itself over SSH once when the camera is connected (maximum automation: no step for the pilot).
+
+Order of work:
+1. One status stream from the camera to the station (≈2×/s): real bitrate, fps, size, codec, temperature, flight-controller link, USB/thermal device; presets stored on the camera and applied by number (the station sends «4», the camera applies everything at once, without a pause in the picture); login by a key agreed at pairing and kept in Windows Credential Manager instead of the root password over SSH.
+2. «Авто» on the camera: faster reaction, keeps working when the link to the station gets worse; the pilot's limits come from the station.
+3. Move to the agent what still goes over SSH: FC port/baud, UART audit, ZeroTier, Starlink relay.
+
+Constraints: unknown values stay unknown; the key is a session/pairing secret (never synchronized as device metadata, never logged); the SSH path stays as the fallback while a camera has no agent; nothing is claimed for hardware without evidence from a real SSC30KQ.
+
 ## P1: Extensibility and recovery quality
 ### P1.1 Plugin Host
 Define a versioned plugin contract for metadata, capabilities, discovery hooks, health hooks and safe actions. Plugins cannot bypass common presentation, backup, secret or safety boundaries.

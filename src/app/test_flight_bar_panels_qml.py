@@ -53,9 +53,14 @@ VP = make('VP', {'busy': bool, 'label': str},
            'stepBitrateFor': ((int, int), bool, lambda self, c, d: steps.append((c, d)) or True),
            'autoFor': ((int,), bool, lambda self, c: False),
            'shortLabelFor': ((int,), str, lambda self, c: 'Середній' if c == 0 else ''),
-           'presetsFor': ((int,), 'QVariantList', lambda self, c: [{'key': '6', 'name': 'Середній', 'active': True}]),
+           'presetsFor': ((int,), 'QVariantList', lambda self, c: [{'key': '6', 'name': 'Середній', 'active': True, 'size': '1280x720', 'fps': 30, 'bitrateKbps': 2048}]),
+           'nowFor': ((int,), 'QVariantMap', lambda self, c: {'size': '1280x720', 'fps': 30, 'bitrateKbps': 2048, 'codec': 'h265', 'known': True} if c == 0 else {}),
+           'wantFor': ((int,), 'QVariantMap', lambda self, c: {'name': 'Середній', 'size': '1920x1080', 'fps': 30, 'bitrateKbps': 2048} if c == 0 else {}),
+           'autoLimitsFor': ((int,), 'QVariantMap', lambda self, c: {'maxKbps': 6144, 'minFps': 30, 'maxDelayMs': 150, 'priority': 'smooth'}),
+           'readFor': ((int,), bool, lambda self, c: reads.append(c) or False),
            'chooseFor': ((int, str), bool, lambda self, c, k: chosen.append((c, k)) or True)})
 chosen = []
+reads = []
 Windows = make('Windows', {'windows': 'QVariantList', 'sources': 'QVariantList'})
 Group = make('Group', {'serverPingMs': int}, {'measurePing': ((), None, lambda self: pings.append(1))})
 pings = []
@@ -160,7 +165,11 @@ QMetaObject.invokeMethod(menu, 'refresh')
 items = menu.property('items')
 items = items.toVariant() if hasattr(items, 'toVariant') else items
 assert [i['key'] for i in items if i['active']] == ['6'] and not menu.property('auto'), items
-assert child(bar, 'flightBarPresetAuto').property('text') == '     1 · Авто', 'the key that picks it: 1'
+assert child(bar, 'flightBarPresetAuto').property('text') == '     1 · Авто  —  до 6 Мбіт/с · від 30 к/с · до 150 мс', 'the key that picks it: 1, with its limits'
+assert child(bar, 'flightBarStreamSize1').property('text') == '1280×720', 'what the camera holds'
+assert child(bar, 'flightBarStreamCodec1').property('text') == 'H.265'
+assert child(bar, 'flightBarStreamSize1').property('color') != child(bar, 'flightBarStreamCodec1').property('color'), 'not the preset size: yellow'
+assert 0 in reads, 'the station reads the stream by itself'
 assert child(bar, 'flightBarHardware').property('caption') == 'Обладнання', 'the hardware block in the style of «Зв’язок» (owner)'
 assert child(bar, 'flightBarHardware').property('value') in ('усе працює', 'потребує уваги', 'не працює')
 for gone in ('flightBarPreflight', 'flightBarOsd', 'flightBarVideo', 'flightBarStarlink', 'flightBarVehicle'):

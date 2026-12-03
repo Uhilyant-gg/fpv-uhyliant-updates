@@ -22,11 +22,41 @@
 
 ## Open items (keep current)
 
-- Now (2026-12-02): 2.0.37 RELEASED to the test channel (PR #249, run 46950212749 green; public manifest =
-  2.0.37; delayed ~2.5 h by a GitHub Actions outage). On the work branch, not yet released: CodeQL fixes
-  (disabled stub workflows get `permissions: {}`, relay tests no longer bind 0.0.0.0); the owner dismisses the
-  3 code alerts in rtp_relay.py / push_video.py as «won't fix» (the station must hear video on every
-  interface). Next: the owner tests 2.0.37. Contents: video presets window as a side
+- 2.0.38 (2026-12-03): release started (PR to main, then automated-ota test). Owner's remark on 2.0.37 presets — «Пресети відео» window is
+  setup only (a click opens that preset's settings under it, nothing is sent to the camera; «Зараз у камері»
+  and the «Авто» switch removed, «Межі «Авто»» stay, «Відновити стандартні» under «⋯», Кам 2 restores the
+  thermal ladder); presets/«Авто» are switched only on the flight bar beside the camera's number: the menu
+  shows each preset in short (size · fps · Mbit/s) and «Авто» with its limits; the row shows size and codec
+  as read from the camera (nowFor/wantFor/readFor: the station reads a stream it does not know by itself,
+  once a minute at most), received fps and Mbit/s, delay; what the camera holds otherwise than the preset is
+  yellow. Also (owner, 2026-12-02, after researching the SSC30KQ): a preset goes into the camera without a
+  pause — majestic's HTTP API (CameraApi: one POST /api/v1/config with only what differs from what the camera
+  holds, cbr once per camera, kept connection and login, then GET /request/idr best effort; then read-back
+  over SSH); SSH `cli -s` + `killall -1` stays as the fallback (old firmware without the API). Flight size
+  1280×720: the station's ladder is all 720p (30 fps below 3 Mbit/s, 60 above; old station-built presets move
+  to it, the pilot's stay); 1920×1080 only set by hand (≤60 fps, IMX335: 720p up to 120, FPS adds 120);
+  a preset of another size than the camera holds is ⚠ in the menu (encoder rebuild, short pause), «Авто»
+  keeps the held size and only changes fps (auto_fps) / bitrate / gop. NOT verified on the real SSC30KQ
+  (API path, /request/idr, login over HTTP). Collect further remarks; release only on «випускай».
+- Camera agent (owner chose option A on 2026-12-03; planned in DELIVERY_ROADMAP.md P0.12, NOT started; a
+  new session after 2.0.38): our small C program on the camera over official OpenIPC, installed by the
+  station over SSH; 1) status stream + presets by number + key login, 2) «Авто» on the camera, 3) move the
+  remaining SSH work to it. Meanwhile keep fixing the station (СК) from the owner's remarks.
+- Decided for later (owner, 2026-12-02), with our firmware patches (newest OpenIPC + our add-ons, not done
+  yet): presets stored on the camera itself, the station sends only the preset's number and the camera
+  applies everything at once; «Авто» can then run on the camera (faster, independent of the link to the
+  station). Also from the research: /api/v1/config.json gives every key with its range (learn limits from
+  the firmware), /metrics (no login) gives venc0_bitrate_kbps and isp_* for the real values on the bar,
+  bitrate 0 = «Автоматично» in builds from 2026-10 (show it as «Авто (камера)»), night mode via /night/*.
+- 2.0.37 (2026-12-02): RELEASED to the test channel (PR #249, run 46950212749 green; public manifest =
+  2.0.37; delayed ~2.5 h by a GitHub Actions outage). CodeQL fixes merged to main without a release (PR #250:
+  disabled stub workflows get `permissions: {}`, relay tests no longer bind 0.0.0.0; alerts #1–#3, #8, #9
+  closed); the owner dismisses the 3 code alerts #5–#7 (rtp_relay.py / push_video.py) as «won't fix» (the
+  station must hear video on every interface). Old draft PRs: #215, #216 empty Copilot drafts (may be closed
+  by the owner, harmless); #219 «Cloud accounts» WIP (2.2k lines) kept as the start of that topic. The
+  temporary branch automation/codeql-fixes can be deleted by the owner (this session may not delete refs).
+  Next session: the owner tests 2.0.37 (presets «Зараз у камері» on the real SSC30KQ, Кам 2 thermal,
+  «⏏ Вийти», «Обладнання» → «Підготовка до польоту») and sends remarks. Contents: video presets window as a side
   sheet with stream tabs and «Зараз у камері» (video_presets: read_commands/cli -g read-back after every
   write, setNow, cameraNow, sizeChoices/streamFpsChoices/controls; in the sim for show via _sim_now);
   «⚙ Налаштування» at the bottom of a stream's preset menu; no ☰ flight menu («⏏ Вийти», preflight in
