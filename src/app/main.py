@@ -455,7 +455,10 @@ def main():
         connections,
         lambda host, path, _api=video_presets.CameraApi(): _api.call(host, camera_logins(), path),
     )
-    app._runtime_refs = app._runtime_refs + (camera_night,)
+    from radio_setup import RadioSetup
+
+    radio_setup = RadioSetup()
+    app._runtime_refs = app._runtime_refs + (camera_night, radio_setup)
     v.host_resolver = connections.host_for
     secondary.host_resolver = connections.host_for
     v.push_resolver = connections.push_url_for
@@ -656,6 +659,7 @@ def main():
         ('fcLink', fc_link),
         ('controllerActions', controller_actions),
         ('cameraNight', camera_night),
+        ('radioSetup', radio_setup),
         ('videoPresets', video_preset_runtime),
         ('connectionsRuntime', connections),
         ('uiPreferences', ui_preferences),

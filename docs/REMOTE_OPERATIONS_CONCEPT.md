@@ -556,4 +556,7 @@ Account and ends by switching to the new account (restart).
 - The radio controls the drone over IP, not ELRS: radio → station (USB) → network → camera → FC. That is
   stage 2, built with the camera agent (P0.12) together with a failsafe; the station does not send stick
   data to the camera yet.
-
+- The station mirrors the radio exactly (owner, 2026-12-03): every channel as the radio outputs it (a
+  three-position switch gives three values). A joystick shows only a few axes exactly, so a small Lua script
+  of ours on the radio sends all 32 outputs over USB serial; the station writes it onto the radio by itself
+  when the radio is connected as a drive; the home menu «Інструкції» shows the steps on the radio.

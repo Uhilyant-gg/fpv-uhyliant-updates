@@ -134,8 +134,16 @@ Item {
      }
     }
     Text {
+     objectName: "controllerVia"
+     visible: root.ch.length > 0
+     text: controllerActions.via === "script" ? "✓ Усі канали з пульта, як їх видає пульт (скрипт uhpult)"
+       : "Пульт як джойстик: видно лише " + root.ch.length + " каналів. Усі канали — головний екран → меню → «Інструкції»."
+     color: controllerActions.via === "script" ? root.green : root.amber
+     wrapMode: Text.WordWrap; Layout.fillWidth: true; font.pixelSize: 12
+    }
+    Text {
      visible: root.ch.length === 0 && !controllerRuntime.wizardActive
-     text: "Каналів не видно: підключіть пульт по USB у режимі джойстика."
+     text: "Каналів не видно. Як підключити пульт — головний екран → меню → «Інструкції»."
      color: root.sub; wrapMode: Text.WordWrap; Layout.fillWidth: true
     }
 

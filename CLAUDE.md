@@ -37,8 +37,14 @@
   settings): sticks + channels 1000…2000 live, switches assigned by flipping (controller_actions.py, a stick
   channel refused, one switch = one action): swap streams, «картинка в картинці» (Кам 2 window), шторка
   day/night (camera_night.py: majestic GET /night/on|off, «Клацнути» flips it 4× → day; NOT verified on the
-  SSC30KQ), preset (3-pos: «Авто» / presets), REC, zoom knob. WinMM sees only 6 axes; proposed next: read all
-  EdgeTX channels; stage 2 = control over IP to the FC with failsafe, with the camera agent (P0.12).
+  SSC30KQ), preset (3-pos: «Авто» / presets), REC, zoom knob. 6) All radio channels (owner: the station mirrors
+  the radio exactly, a 3-pos switch = 3 values): our Lua script radio/uhpult.lua (function script, USB-VCP =
+  LUA, global function ON → Lua Script uhpult, USB «Serial (VCP)») sends 32 outputs (getOutputValue, frame
+  "UP"+count+int16 LE+sum; µs = 1500 + v/2); controller_serial.py reads it (0483:5740, a silent port left
+  alone 60 s), joystick (6 axes) is the fallback. Home menu «Інструкції» (InstructionsPanel.qml): the steps;
+  radio_setup.py writes the script onto the radio connected as «USB Storage (SD)» by itself, «Зберегти
+  скрипт…» for by hand. NOT verified on the real TX16S (Lua serialWrite to USB-VCP, getOutputValue).
+  Stage 2 = control over IP to the FC with failsafe, with the camera agent (P0.12).
   Collect more remarks; release on «випускай».
 - 2.0.38 (2026-12-03): RELEASED to the test channel (PR #251, run 47080773452 green; public manifest = 2.0.38). Next: the owner tests 2.0.38 (presets on the real SSC30KQ: HTTP API path, no pause, 720p). Owner's remark on 2.0.37 presets — «Пресети відео» window is
   setup only (a click opens that preset's settings under it, nothing is sent to the camera; «Зараз у камері»

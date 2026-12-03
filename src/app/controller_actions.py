@@ -122,6 +122,7 @@ class ControllerActions(QObject):
         self._pending = {}
         self._values = []
         self._controller = None
+        self._unit, self._via = "raw", ""
         self._message = ""
         self._timer = QTimer(self)
         self._timer.setInterval(poll_ms)
@@ -157,6 +158,7 @@ class ControllerActions(QObject):
         for controller in found.get("controllers", []):
             if controller.get("connected") and controller.get("channels"):
                 self._controller = controller.get("id")
+                self._unit, self._via = controller.get("unit", "raw"), controller.get("via", "joystick")
                 return controller["channels"]
         self._controller = None
         return None
@@ -199,7 +201,14 @@ class ControllerActions(QObject):
     @Property("QVariantList", notify=channelsChanged)
     def channels(self):
         """The radio's channels now, 1000…2000, while the panel is open."""
+        if self._unit == "us":
+            return [int(round(v)) for v in self._values]
         return to_us(self._values)
+
+    @Property(str, notify=channelsChanged)
+    def via(self):
+        """How the channels come: "script" (all, as the radio has them), "joystick" (6 axes) or ""."""
+        return self._via if self._values else ""
 
     @Property("QVariantList", notify=channelsChanged)
     def channelRoles(self):
