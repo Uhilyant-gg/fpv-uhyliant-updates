@@ -144,9 +144,15 @@ To try on a camera: whether an IDR request exists in the installed build.
 - The pilot sees the stream itself: codec, size, frame rate, real bitrate, loss, how often a full
   frame comes, and what the camera is set to.
 - Video presets belong to each camera and change the camera's own settings, in flight too.
-- Bitrate is controlled per stream: by presets and by a quick change on the flight bar; an "Auto"
-  preset moves between the camera's own presets by itself to hold a target latency: one step
-  down after 3 bad seconds (at most every 10 s), one step up after 30 good seconds.
+- Bitrate is controlled per stream: by presets and by a quick change on the flight bar.
+- «Авто» is a mode of its own, not a choice among the presets (owner, 2026-12-03): for each camera the
+  station moves the bitrate (small steps), the frames and the full-frame interval by itself within the
+  pilot's limits (highest/lowest bitrate, most/fewest frames, the ping to the drone as on the bar,
+  reaction slow/normal/fast), the same limits for all cameras; the picture size and the codec never
+  change in it. A bad link: the bitrate down first, then the frames; a good link: the frames back first,
+  then the bitrate. The presets window shows «AUTO» (sliders) and «ЗАРАЗ» (each camera: mode, what it
+  is set to, why, what comes in). With the camera agent (P0.12) «Авто» also gets FEC and packet repeat
+  («weak link modes»): RTSP from majestic has neither. No AV1: the SSC30KQ encodes H.264/H.265 only.
 - PC keyboard: key 1 turns on "Auto"; keys 2…0 switch the camera presets, 2 is the weakest link,
   up to 0. Choosing a preset by hand turns Auto off.
 - A controller channel swaps the streams (main ↔ additional).

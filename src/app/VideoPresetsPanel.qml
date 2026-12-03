@@ -16,7 +16,6 @@ Item {
  property color red: theme.bad
  property color line: theme.line
  property string editKey: ""
- property bool limitsOpen: false
 
  function mbps(kbps) { return (Math.round(kbps / 102.4) / 10).toString().replace(".", ",") }
  function describe(slot) {
@@ -27,14 +26,78 @@ Item {
  readonly property var sizeList: videoPresets.sizes
  readonly property var fpsList: videoPresets.fpsChoices
 
- component Field: ColumnLayout {
-  property string label: ""
-  default property alias box: holder.data
+ readonly property var ranges: videoPresets.autoRanges
+ function roundKbps(v) { return Math.round(v / 64) * 64 }
+ // One limit of «AUTO»: a slider, saved when let go; the bitrate on a log scale (the low end matters most).
+ component LimitSlider: RowLayout {
+  id: limit
+  property string key: ""
+  property string title: ""
+  property string hint: ""
+  property string unit: ""
+  property bool log: false
+  property real from: 0
+  property real to: 100
+  property real step: 1
+  readonly property real saved: Number(videoPresets.autoLimits[key] || 0)
+  readonly property real shown: slider.pressed ? valueOf(slider.value) : saved
+  function valueOf(pos) {
+   if (log) return root.roundKbps(from * Math.pow(to / from, pos))
+   return Math.round((from + (to - from) * pos) / step) * step
+  }
+  function posOf(v) { return log ? Math.log(v / from) / Math.log(to / from) : (v - from) / (to - from) }
+  function text(v) {
+   if (unit === "kbps") return v >= 1024 ? root.mbps(v) + " Мбіт/с" : v + " кбіт/с"
+   return v + (unit === "fps" ? " к/с" : " мс")
+  }
   Layout.fillWidth: true
-  spacing: 2
-  Text { text: parent.label; color: root.sub; font.pixelSize: 12 }
-  Item { id: holder; Layout.fillWidth: true; implicitHeight: 36 }
+  spacing: 10
+  ColumnLayout {
+   spacing: 0; Layout.preferredWidth: 190
+   Text { text: limit.title; color: root.fg; font.pixelSize: 13; font.bold: true }
+   Text { text: limit.hint; color: root.sub; font.pixelSize: 11; elide: Text.ElideRight; Layout.fillWidth: true }
+  }
+  Slider {
+   id: slider
+   objectName: limit.objectName + "Slider"
+   Layout.fillWidth: true
+   from: 0; to: 1
+   value: limit.posOf(limit.saved)
+   onPressedChanged: if (!pressed) videoPresets.setAutoLimit(limit.key, limit.valueOf(value))
+  }
+  Text { text: limit.text(limit.shown); color: root.fg; font.pixelSize: 12; font.family: theme.mono; horizontalAlignment: Text.AlignRight; Layout.preferredWidth: 96 }
  }
+
+ // «ЗАРАЗ»: one row per camera, refreshed once a second while the window is open.
+ property var nowRows: []
+ function refreshNow() {
+  var streams = [{channel: 0, name: "Кам 1", number: 1}]
+  var known = typeof extraWindows !== "undefined" && extraWindows
+  var list = known ? (extraWindows.sources || []) : []
+  for (var i = 0; i < list.length; i++)
+   if (list[i].kind !== "map" && list[i].channel !== undefined && list[i].channel > 0)
+    streams.push({channel: list[i].channel, name: list[i].name, number: list[i].number, id: list[i].id})
+  var wins = known ? (extraWindows.windows || []) : []
+  var rows = []
+  for (var j = 0; j < streams.length; j++) {
+   var st = streams[j], a = videoPresets.autoStateFor(st.channel), now = videoPresets.nowFor(st.channel)
+   var codec = now.codec ? " · " + String(now.codec).toUpperCase().replace("H26", "H.26") : ""
+   var set = a.auto ? "до " + mbps(a.kbps || now.bitrateKbps || 0) + " Мбіт/с · " + (a.fps || now.fps || "—") + " к/с" + codec
+                    : (now.known ? mbps(now.bitrateKbps || 0) + " Мбіт/с · " + (now.fps || "—") + " к/с" + codec : "")
+   var fps = 0, kbps = 0
+   if (st.channel === 0) {
+    fps = typeof linkMonitor !== "undefined" && linkMonitor ? linkMonitor.fps : 0
+    kbps = typeof linkDoctor !== "undefined" && linkDoctor && linkDoctor.details ? (linkDoctor.details.kbps || 0) : 0
+   } else {
+    for (var k = 0; k < wins.length; k++) if (wins[k].open && wins[k].streamId === st.id) { fps = wins[k].fps || 0; kbps = wins[k].kbps || 0 }
+   }
+   var got = fps || kbps ? (fps ? fps + " к/с" : "") + (kbps ? (fps ? " · " : "") + mbps(kbps) + " Мбіт/с" : "") + (now.size ? " · " + now.size.replace("x", "×") : "") : ""
+   rows.push({channel: st.channel, name: st.name, mode: a.auto ? "Авто" : (videoPresets.shortLabelFor(st.channel) || "—"),
+              set: set, reason: a.auto && a.reason ? (a.trend === "down" ? "знижую: " : (a.trend === "up" ? "підвищую: " : "")) + a.reason : "", got: got})
+  }
+  nowRows = rows
+ }
+ Timer { interval: 1000; repeat: true; running: root.visible; triggeredOnStart: true; onTriggered: root.refreshNow() }
 
  ScrollView {
   id: scroll
@@ -64,58 +127,74 @@ Item {
    wrapMode: Text.Wrap; Layout.fillWidth: true
   }
 
-  // The limits of «Авто» in one line, open under «⋯»; «Авто» itself is switched on the flight bar.
+  // «AUTO» (owner, 2026-12-03): a mode of its own, not a choice among the presets. The station moves each
+  // stream's bitrate, frames and full-frame interval within these limits to keep the ping to the drone
+  // under the target; the picture size never changes. The same limits for all the cameras.
   RowLayout {
    Layout.fillWidth: true
-   spacing: 8
-   Text { objectName: "videoPresetsAutoTitle"; text: "Межі «Авто»"; color: root.fg; font.pixelSize: 13; font.bold: true }
+   spacing: 10
+   Text { objectName: "videoPresetsAutoTitle"; text: "AUTO"; color: root.fg; font.pixelSize: 16; font.bold: true }
    Text {
-    readonly property var l: videoPresets.autoLimits
-    text: "до " + root.mbps(l.maxKbps) + " Мбіт/с · від " + l.minFps + " к/с · до " + l.maxDelayMs + " мс · " + (l.priority === "detail" ? "чіткість" : "плавність")
-    color: root.sub; font.pixelSize: 12; elide: Text.ElideRight; Layout.fillWidth: true
+    text: "Бітрейт і кадри підлаштовуються під канал для кожної камери, щоб пінг до дрона не перевищував заданий. Розмір картинки не змінюється."
+    color: root.sub; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true
    }
-   Button { objectName: "videoPresetsLimitsToggle"; flat: true; text: root.limitsOpen ? "▾" : "⋯"; onClicked: root.limitsOpen = !root.limitsOpen; HoverHint { text: "Межі «Авто» — однакові для всіх камер." } }
   }
-  GridLayout {
+  ColumnLayout {
    objectName: "videoPresetsAutoLimits"
-   visible: root.limitsOpen
    Layout.fillWidth: true
-   columns: 2; columnSpacing: 10; rowSpacing: 4
-   readonly property var limits: videoPresets.autoLimits
-   Field {
-    label: "Найбільший бітрейт"
-    ComboBox {
-     objectName: "autoMaxKbps"; anchors.fill: parent
-     model: videoPresets.bitrateChoices.map(function(k) { return root.mbps(k) + " Мбіт/с" })
-     currentIndex: Math.max(0, videoPresets.bitrateChoices.indexOf(parent.parent.parent.limits.maxKbps))
-     onActivated: function(i) { videoPresets.setAutoLimit("maxKbps", videoPresets.bitrateChoices[i]) }
+   spacing: 8
+   LimitSlider { objectName: "autoMaxKbps"; key: "maxKbps"; title: "Найбільший бітрейт"; hint: "Камера ніколи не перевищує"; log: true; from: root.ranges.kbps[0]; to: root.ranges.kbps[1]; unit: "kbps" }
+   LimitSlider { objectName: "autoMinKbps"; key: "minKbps"; title: "Найменший бітрейт"; hint: "Нижче не опускається: далі зменшуються кадри"; log: true; from: root.ranges.kbps[0]; to: root.ranges.kbps[1]; unit: "kbps" }
+   LimitSlider { objectName: "autoMaxFps"; key: "maxFps"; title: "Найбільше кадрів/с"; hint: "На доброму каналі"; from: root.ranges.fps[0]; to: root.ranges.fps[1]; unit: "fps" }
+   LimitSlider { objectName: "autoMinFps"; key: "minFps"; title: "Найменше кадрів/с"; hint: "На поганому каналі"; from: root.ranges.fps[0]; to: root.ranges.fps[1]; unit: "fps" }
+   LimitSlider { objectName: "autoMaxDelay"; key: "maxDelayMs"; title: "Пінг до дрона"; hint: "Більший — поганий канал: якість знижується"; from: root.ranges.delayMs[0]; to: root.ranges.delayMs[1]; step: 10; unit: "ms" }
+   RowLayout {
+    Layout.fillWidth: true
+    spacing: 10
+    ColumnLayout {
+     spacing: 0; Layout.preferredWidth: 190
+     Text { text: "Підлаштування"; color: root.fg; font.pixelSize: 13; font.bold: true }
+     Text { text: "Як швидко реагує на канал"; color: root.sub; font.pixelSize: 11; elide: Text.ElideRight; Layout.fillWidth: true }
     }
-   }
-   Field {
-    label: "Найменше кадрів/с"
-    ComboBox {
-     objectName: "autoMinFps"; anchors.fill: parent
-     model: videoPresets.fpsChoices.map(function(f) { return f + " к/с" })
-     currentIndex: Math.max(0, videoPresets.fpsChoices.indexOf(parent.parent.parent.limits.minFps))
-     onActivated: function(i) { videoPresets.setAutoLimit("minFps", videoPresets.fpsChoices[i]) }
+    Repeater {
+     model: [["slow", "Повільно"], ["normal", "Звичайно"], ["fast", "Швидко"]]
+     Button {
+      required property var modelData
+      objectName: "autoReaction_" + modelData[0]
+      readonly property bool current: videoPresets.autoLimits.reaction === modelData[0]
+      text: modelData[1]
+      flat: true
+      onClicked: videoPresets.setAutoLimit("reaction", modelData[0])
+      background: Rectangle { radius: 6; color: parent.current ? theme.surface2 : "transparent"; border.color: parent.current ? root.green : root.line }
+     }
     }
+    Item { Layout.fillWidth: true }
    }
-   Field {
-    label: "Найбільша затримка до екрана"
-    ComboBox {
-     objectName: "autoMaxDelay"; anchors.fill: parent
-     model: videoPresets.delayChoices.map(function(d) { return d + " мс" })
-     currentIndex: Math.max(0, videoPresets.delayChoices.indexOf(parent.parent.parent.limits.maxDelayMs))
-     onActivated: function(i) { videoPresets.setAutoLimit("maxDelayMs", videoPresets.delayChoices[i]) }
-    }
-   }
-   Field {
-    label: "Що важливіше"
-    ComboBox {
-     objectName: "autoPriority"; anchors.fill: parent
-     model: ["Плавність (кадри пресета)", "Чіткість (менше кадрів)"]
-     currentIndex: parent.parent.parent.limits.priority === "detail" ? 1 : 0
-     onActivated: function(i) { videoPresets.setAutoLimit("priority", i === 1 ? "detail" : "smooth") }
+  }
+
+  // «ЗАРАЗ»: for every camera, what it is set to and what comes in.
+  Text { text: "ЗАРАЗ"; color: root.sub; font.pixelSize: 12; font.bold: true; Layout.topMargin: 6 }
+  Repeater {
+   model: root.nowRows
+   delegate: Rectangle {
+    required property var modelData
+    objectName: "videoPresetsNow" + modelData.channel
+    Layout.fillWidth: true
+    implicitHeight: nowCol.implicitHeight + 14
+    radius: 8; color: "transparent"; border.color: root.line
+    ColumnLayout {
+     id: nowCol
+     anchors.fill: parent; anchors.margins: 7
+     spacing: 2
+     RowLayout {
+      spacing: 10
+      Text { text: modelData.name.toUpperCase(); color: root.fg; font.pixelSize: 13; font.bold: true }
+      Text { text: modelData.mode; color: root.fg; font.pixelSize: 13; font.bold: true }
+      Text { text: modelData.set; color: root.fg; font.pixelSize: 12; font.family: theme.mono }
+      Item { Layout.fillWidth: true }
+     }
+     Text { visible: modelData.reason !== ""; text: modelData.reason; color: root.sub; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true }
+     Text { visible: modelData.got !== ""; text: "надходить " + modelData.got; color: root.sub; font.pixelSize: 12; font.family: theme.mono }
     }
    }
   }

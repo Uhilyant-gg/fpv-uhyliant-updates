@@ -56,7 +56,7 @@ VP = make('VP', {'busy': bool, 'label': str},
            'presetsFor': ((int,), 'QVariantList', lambda self, c: [{'key': '6', 'name': 'Середній', 'active': True, 'size': '1280x720', 'fps': 30, 'bitrateKbps': 2048}]),
            'nowFor': ((int,), 'QVariantMap', lambda self, c: {'size': '1280x720', 'fps': 30, 'bitrateKbps': 2048, 'codec': 'h265', 'known': True} if c == 0 else {}),
            'wantFor': ((int,), 'QVariantMap', lambda self, c: {'name': 'Середній', 'size': '1920x1080', 'fps': 30, 'bitrateKbps': 2048} if c == 0 else {}),
-           'autoLimitsFor': ((int,), 'QVariantMap', lambda self, c: {'maxKbps': 6144, 'minFps': 30, 'maxDelayMs': 150, 'priority': 'smooth'}),
+           'autoLimitsFor': ((int,), 'QVariantMap', lambda self, c: {'maxKbps': 6144, 'minKbps': 512, 'maxFps': 60, 'minFps': 15, 'maxDelayMs': 150, 'reaction': 'normal'}),
            'readFor': ((int,), bool, lambda self, c: reads.append(c) or False),
            'chooseFor': ((int, str), bool, lambda self, c, k: chosen.append((c, k)) or True)})
 chosen = []
@@ -165,7 +165,7 @@ QMetaObject.invokeMethod(menu, 'refresh')
 items = menu.property('items')
 items = items.toVariant() if hasattr(items, 'toVariant') else items
 assert [i['key'] for i in items if i['active']] == ['6'] and not menu.property('auto'), items
-assert child(bar, 'flightBarPresetAuto').property('text') == '     1 · Авто  —  до 6 Мбіт/с · від 30 к/с · до 150 мс', 'the key that picks it: 1, with its limits'
+assert child(bar, 'flightBarPresetAuto').property('text') == '     1 · Авто  —  0,5…6 Мбіт/с · 15…60 к/с · пінг до 150 мс', 'the key that picks it: 1, with its limits'
 assert child(bar, 'flightBarStreamSize1').property('text') == '1280×720', 'what the camera holds'
 assert child(bar, 'flightBarStreamCodec1').property('text') == 'H.265'
 assert child(bar, 'flightBarStreamSize1').property('color') != child(bar, 'flightBarStreamCodec1').property('color'), 'not the preset size: yellow'

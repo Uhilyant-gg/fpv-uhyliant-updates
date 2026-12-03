@@ -56,30 +56,34 @@ LADDER_NAMES = (
 )
 
 
-# «Авто» works within the pilot's limits, set for each stream (owner decision): the highest bitrate,
-# the fewest frames per second, the longest delay to the screen, and what matters more.
-AUTO_LIMIT_DEFAULTS = {"maxKbps": 6144, "minFps": 30, "maxDelayMs": 150, "priority": "smooth"}
-DELAY_CHOICES = (100, 150, 200, 300)
-PRIORITIES = ("smooth", "detail")  # smoothness (the preset's frames) / detail (the fewest frames, more per frame)
+# «Авто» is a mode of its own, not a choice among the presets (owner, 2026-12-03): the station moves the
+# bitrate, the frames and the full-frame interval of each stream by itself, within the pilot's limits, to
+# keep the ping to the drone under the target. The picture size never changes in it (no pause). One set of
+# limits for all the camera's streams.
+AUTO_LIMIT_DEFAULTS = {
+    "maxKbps": 6144,
+    "minKbps": 512,
+    "maxFps": 60,
+    "minFps": 15,
+    "maxDelayMs": 150,
+    "reaction": "normal",
+}
+AUTO_KBPS_RANGE = (256, 12288)
+AUTO_FPS_RANGE = (5, 120)
+AUTO_DELAY_RANGE = (30, 1000)
+REACTIONS = ("slow", "normal", "fast")
 
 
 def validate_limit(key, value):
-    if key == "maxKbps" and int(value) in BITRATE_STEPS:
+    if key in ("maxKbps", "minKbps") and AUTO_KBPS_RANGE[0] <= int(value) <= AUTO_KBPS_RANGE[1]:
         return int(value)
-    if key == "minFps" and int(value) in FPS:
+    if key in ("maxFps", "minFps") and AUTO_FPS_RANGE[0] <= int(value) <= AUTO_FPS_RANGE[1]:
         return int(value)
-    if key == "maxDelayMs" and int(value) in DELAY_CHOICES:
+    if key == "maxDelayMs" and AUTO_DELAY_RANGE[0] <= int(value) <= AUTO_DELAY_RANGE[1]:
         return int(value)
-    if key == "priority" and value in PRIORITIES:
+    if key == "reaction" and value in REACTIONS:
         return value
     raise ValueError("limit")
-
-
-def auto_fps(preset: dict, size: str, min_fps: int = 30, priority: str = "smooth") -> int:
-    """The frames «Авто» sends with a preset, the size kept: never under the pilot's fewest, the preset's
-    own for smoothness, the fewest for detail (more data in every frame); within what the size allows."""
-    fps = min_fps if priority == "detail" else max(int(preset["fps"]), min_fps)
-    return min(fps, MAX_FPS_BY_SIZE.get(size, FPS[-1]))
 
 
 def build_ladder() -> dict:
@@ -379,7 +383,7 @@ class VideoPresetsRuntime(Simulated, QObject):
         import time
 
         self._clock = clock or time.monotonic
-        self._autos = {0: AutoDecider(), 1: AutoDecider(), USB_CHANNEL: AutoDecider()}
+        self._autos = {0: AutoRegulator(), 1: AutoRegulator(), USB_CHANNEL: AutoRegulator()}
         self._auto_reason = ""  # the last «Авто» switch and why, for the flight log
         self._store = store
         self._devices = devices
@@ -536,6 +540,8 @@ class VideoPresetsRuntime(Simulated, QObject):
         return self._label_now()
 
     def _label_now(self):
+        if self.auto and not self.simulating and self._autos[self._channel].kbps:
+            return "Авто · " + self._autos[self._channel].brief()
         key = self.activeKey
         preset = self._slot(key) if key else None
         if preset is None:
@@ -567,9 +573,10 @@ class VideoPresetsRuntime(Simulated, QObject):
         camera["auto"] = bool(on)
         self._data[device_id] = camera
         self._store.save(self._data)
-        self._autos[self._channel] = AutoDecider()
+        self._autos[self._channel] = AutoRegulator()
         self._say(
-            "Авто: станція сама підбирає якість цього потоку в межах, які ви задали" if on else "Авто вимкнено", True
+            "Авто: станція сама регулює бітрейт і кадри цього потоку в межах, які ви задали" if on else "Авто вимкнено",
+            True,
         )
 
     # --- the limits of «Авто», for the stream shown in the presets window ------------------
@@ -584,7 +591,9 @@ class VideoPresetsRuntime(Simulated, QObject):
             try:
                 out[key] = validate_limit(key, value)
             except (KeyError, ValueError, TypeError):
-                pass
+                pass  # an old limit (the «priority» before 2.0.39) or a bad value
+        out["minKbps"] = min(out["minKbps"], out["maxKbps"])
+        out["minFps"] = min(out["minFps"], out["maxFps"])
         return out
 
     @Slot(str, "QVariant", result=bool)
@@ -596,24 +605,34 @@ class VideoPresetsRuntime(Simulated, QObject):
             value = validate_limit(key, value)
         except (ValueError, TypeError):
             return False
+        limits = {**self._limits(), key: value}
+        # A lower limit moved over the upper one takes it along, and the other way round.
+        for low, high in (("minKbps", "maxKbps"), ("minFps", "maxFps")):
+            if limits[low] > limits[high]:
+                if key == low:
+                    limits[high] = limits[low]
+                else:
+                    limits[low] = limits[high]
         camera = self._shared()
-        camera["autoLimits"] = {**self._limits(), key: value}
+        camera["autoLimits"] = limits
         self._save_shared(camera)
         self.changed.emit()
         return True
 
-    @Property("QVariantList", constant=True)
-    def bitrateChoices(self):
-        return list(BITRATE_STEPS)
-
-    @Property("QVariantList", constant=True)
-    def delayChoices(self):
-        return list(DELAY_CHOICES)
+    @Property("QVariantMap", constant=True)
+    def autoRanges(self):
+        """The sliders' ends in the «AUTO» section."""
+        return {
+            "kbps": list(AUTO_KBPS_RANGE),
+            "fps": list(AUTO_FPS_RANGE),
+            "delayMs": list(AUTO_DELAY_RANGE),
+            "reactions": list(REACTIONS),
+        }
 
     @Slot("QVariantMap")
     def observe(self, sample):
-        """Once a second in flight: how the link behaves. Each stream in «Авто» may step once."""
-        for channel in (0, 1):
+        """Once a second in flight: how the link behaves. Each stream in «Авто» is regulated on its own."""
+        for channel in (0, 1, USB_CHANNEL):
             self._on(channel, lambda: self._observe(sample))
 
     def _on(self, channel, action):
@@ -624,33 +643,67 @@ class VideoPresetsRuntime(Simulated, QObject):
         finally:
             self._channel = saved
 
-    def _auto_keys(self):
-        """The presets «Авто» may use: within the pilot's highest bitrate. apply() keeps the picture size in
-        «Авто», so no preset ever pauses the video there."""
-        limit = self._limits()["maxKbps"]
-        keys = [k for k in KEYS if self._slot(k) is not None and self._slot(k)["bitrateKbps"] <= limit]
-        return keys or [k for k in KEYS if self._slot(k) is not None][:1]
+    def _fps_cap(self):
+        """The most frames this stream may get in «Авто»; None: its frames are not changed (the USB device:
+        only one of its own modes)."""
+        if self._channel == USB_CHANNEL:
+            return None
+        return MAX_FPS_BY_SIZE.get(self._held_size() or FLIGHT_SIZE, FPS[-1])
+
+    def _kbps_cap(self):
+        return USB_MAX_KBPS if self._channel == USB_CHANNEL else AUTO_KBPS_RANGE[1]
 
     def _observe(self, sample):
-        if not self.auto or self._busy:
+        if not self._device_id() or not self.auto or self._busy:
             return
-        decider = self._autos[self._channel]
-        decider.target_ms = self._limits()["maxDelayMs"]
-        step = decider.update(dict(sample), self._clock())
-        if not step:
+        reg = self._autos[self._channel]
+        now = self.cameraNow
+        if reg.kbps is None:
+            reg.start(self._limits(), now.get("bitrateKbps"), now.get("fps"), self._fps_cap(), self._kbps_cap())
+            self._auto_send(reg)
             return
-        allowed = self._auto_keys()
-        if not allowed:
-            return
-        current = self.activeKey if self.activeKey in allowed else allowed[-1]
-        index = max(0, min(len(allowed) - 1, allowed.index(current) + step))
-        if allowed[index] != current or self.activeKey not in allowed:
-            target = allowed[index]
-            stream = {0: "основний потік", 1: "другий потік"}.get(self._channel, "тепловізор (USB)")
-            direction = "нижче" if step < 0 else "вище"
-            name = (self._slot(target) or {}).get("name", "")
-            self._auto_reason = f"{stream}: {direction}, на {target} «{name}» — {decider.why(dict(sample), step)}"
-            self.apply(target)
+        step = reg.update(dict(sample), self._clock(), self._limits(), self._fps_cap(), self._kbps_cap())
+        if step:
+            stream = {0: "основний потік", 1: "другий потік"}.get(self._channel, "USB-камера")
+            self._auto_reason = f"{stream}: {'нижче' if step < 0 else 'вище'}, {reg.brief()} — {reg.reason}"
+            self._auto_send(reg)
+
+    def _auto_send(self, reg):
+        """What «Авто» decided, into the camera: only what differs from what it holds, the size kept."""
+        now = self.cameraNow
+        want = {
+            "size": now.get("size") or FLIGHT_SIZE,
+            "fps": reg.fps or now.get("fps") or 30,
+            "bitrateKbps": reg.kbps,
+            "gopS": reg.gop,
+        }
+        changes = api_changes(
+            {k: v for k, v in want.items() if k != "size" and (k != "fps" or reg.fps)}, self._channel, now, True
+        )
+        if self._device_id() not in self._rc_set:
+            changes[f"video{self._channel}"]["rcMode"] = "cbr"
+        controls = ("bitrate", "gopSize") if self._channel == USB_CHANNEL else ("rcMode", "fps", "bitrate", "gopSize")
+        lines = commands(want, self._channel, controls)
+        if self._channel != USB_CHANNEL:
+            lines = [line for line in lines if ".size " not in line]
+        return self._start(
+            {"auto": True, "bitrateKbps": reg.kbps, "want": want}, lines + read_commands(self._channel), "", changes
+        )
+
+    @Slot(int, result="QVariantMap")
+    def autoStateFor(self, channel):
+        """For «ЗАРАЗ»: what «Авто» holds for one stream and why («auto» false when the stream is not in it)."""
+        if self.simulating:
+            c = self.sim_choice(channel)
+            return {"auto": c["auto"], "kbps": c["kbps"], "fps": c["fps"], "reason": "симуляція", "trend": ""}
+
+        def state():
+            if not self.auto:
+                return {"auto": False}
+            reg = self._autos[self._channel]
+            return {"auto": True, "kbps": reg.kbps or 0, "fps": reg.fps or 0, "reason": reg.reason, "trend": reg.trend}
+
+        return dict(self._on(channel, state) or {})
 
     @Property(str, notify=changed)
     def autoReason(self):
@@ -718,10 +771,10 @@ class VideoPresetsRuntime(Simulated, QObject):
             return self.chooseFor(self._channel, key)
         if key == AUTO_KEY:
             self.setAuto(True)
-            filled = [k for k in KEYS if self._slot(k) is not None]
-            if filled and self.activeKey not in filled:
-                return self.apply(filled[len(filled) // 2])  # start from the middle
-            return True
+            reg = self._autos[self._channel]
+            now = self.cameraNow
+            reg.start(self._limits(), now.get("bitrateKbps"), now.get("fps"), self._fps_cap(), self._kbps_cap())
+            return self._auto_send(reg)
         if self.auto:
             self.setAuto(False)
         return self.apply(key)
@@ -740,11 +793,6 @@ class VideoPresetsRuntime(Simulated, QObject):
         if preset is None:
             self._say(self._unavailable(key) or MESSAGES["empty"], False)
             return False
-        if self.auto:
-            # «Авто» keeps the picture size (no pause) and the pilot's limits: the fewest frames, what matters more.
-            limits = self._limits()
-            size = self._held_size() or preset["size"]
-            preset = {**preset, "size": size, "fps": auto_fps(preset, size, limits["minFps"], limits["priority"])}
         return self._start(
             {"key": key, "bitrateKbps": preset["bitrateKbps"], "want": preset},
             commands(preset, self._channel, self._usb_controls()) + read_commands(self._channel),
@@ -1022,6 +1070,14 @@ class VideoPresetsRuntime(Simulated, QObject):
         if what.get("read"):
             self._say("", True)
             return
+        if what.get("auto"):
+            differ = self._differs(what.get("want"), result.get("read"))
+            camera = self._camera(device_id)
+            camera["bitrateKbps"] = what["bitrateKbps"]
+            self._data[device_id] = camera
+            self._store.save(self._data)
+            self._say("Камера тримає інше: " + differ if differ else "", not differ)
+            return
         differ = self._differs(what.get("want"), result.get("read"))
         camera = self._camera(device_id)
         if "key" in what:
@@ -1119,74 +1175,117 @@ def mbps(kbps) -> str:
     return (f"{value:g}").replace(".", ",")
 
 
-class AutoDecider:
-    """Chooses one preset step down or up from how the link behaves, with patience.
+FPS_STEPS = (5, 10, 15, 20, 25, 30, 45, 60, 90, 120)
+# How fast «Авто» reacts: bad seconds before a step down and its size, good seconds before a step up and its size.
+REACTION_STEPS = {"slow": (4, 0.85, 20, 1.05), "normal": (2, 0.75, 10, 1.10), "fast": (1, 0.65, 5, 1.15)}
 
-    Down: the link has been bad for 3 s in a row (loss, uneven arrival or latency over
-    the target) and the last change was at least 10 s ago. Up: good for 30 s. Never while
-    the video is lost (the camera may not be reachable then, and the cause is elsewhere).
-    """
 
-    BAD_FOR_S = 3
-    GOOD_FOR_S = 30
-    DOWN_GAP_S = 10
-    UP_GAP_S = 30
+class AutoRegulator:
+    """«Авто» of one stream: holds the ping to the drone under the pilot's target.
 
-    # Camera encoding plus decoding and showing on the PC, on top of the one-way network delay.
-    PIPELINE_MS = 60
+    A bad link (ping over the target, losses or uneven arrival) for a few seconds: the bitrate goes down in
+    a step, and once it is at the pilot's lowest, the frames. A good link for a while: back up, the frames
+    first, then the bitrate. Full frames come every 0.5 s while packets are lost (the picture heals faster),
+    every second otherwise. Never while the video is lost (the cause is elsewhere then)."""
 
-    def __init__(self, target_ms=150):
-        self.target_ms = target_ms
+    def __init__(self):
+        self.kbps = None
+        self.fps = None
+        self.gop = 1
+        self.reason = ""
+        self.trend = ""  # "down", "up" or "" (holding)
         self._bad = 0
         self._good = 0
-        self._changed_at = None
 
-    def glass_to_glass(self, s):
-        """Estimated delay from the camera to the pilot's screen, from the round trip."""
-        rtt = s.get("latencyMs")
-        return None if rtt is None else rtt / 2 + self.PIPELINE_MS + float(s.get("smoothingMs") or 0)
+    @staticmethod
+    def _round(kbps):
+        return int(round(kbps / 64.0) * 64)
 
-    def bad(self, s):
-        delay = self.glass_to_glass(s)
-        return (
-            float(s.get("lossPct") or 0) >= 2
-            or float(s.get("jitterMs") or 0) >= 30
-            or (delay is not None and delay > self.target_ms)
+    def start(self, limits, kbps, fps, fps_cap, kbps_cap):
+        """From what the camera holds, within the limits (the middle when it is not known)."""
+        low, high = limits["minKbps"], min(limits["maxKbps"], kbps_cap)
+        self.kbps = self._round(min(max(int(kbps or (low + high) / 2), low), high))
+        self.fps = (
+            None
+            if fps_cap is None
+            else min(max(int(fps or limits["maxFps"]), limits["minFps"]), limits["maxFps"], fps_cap)
         )
+        self.gop = 1
+        self.reason, self.trend = "увімкнено", ""
+        self._bad = self._good = 0
 
-    def good(self, s):
-        delay = self.glass_to_glass(s)
-        return (
-            float(s.get("lossPct") or 0) < 0.5
-            and float(s.get("jitterMs") or 0) < 15
-            and (delay is None or delay < self.target_ms * 0.8)
-        )
+    def brief(self):
+        text = f"{mbps(self.kbps)} Мбіт/с"
+        return text + (f" · {self.fps} к/с" if self.fps else "")
 
-    def why(self, s, step):
-        """Why «Авто» stepped, in plain words (for the flight log)."""
-        if step > 0:
-            return "канал добрий 30 с"
+    @staticmethod
+    def _why_bad(s, target):
         parts = []
+        if s.get("latencyMs") is not None and float(s["latencyMs"]) > target:
+            parts.append(f"пінг {round(float(s['latencyMs']))} мс")
         if float(s.get("lossPct") or 0) >= 2:
             parts.append(f"втрати {float(s.get('lossPct')):g}%")
         if float(s.get("jitterMs") or 0) >= 30:
             parts.append(f"нерівність {round(float(s.get('jitterMs')))} мс")
-        delay = self.glass_to_glass(s)
-        if delay is not None and delay > self.target_ms:
-            parts.append(f"затримка до екрана {round(delay)} мс")
-        return ", ".join(parts) or "канал погіршився"
+        return ", ".join(parts)
 
-    def update(self, sample: dict, now: float) -> int:
-        if sample.get("lost"):
+    def update(self, s, now, limits, fps_cap, kbps_cap) -> int:
+        """One second of the link: -1 stepped down, +1 up, 0 held."""
+        if s.get("lost") or self.kbps is None:
             self._bad = self._good = 0
             return 0
-        self._bad = self._bad + 1 if self.bad(sample) else 0
-        self._good = self._good + 1 if self.good(sample) else 0
-        since = now - self._changed_at if self._changed_at is not None else 1e9
-        if self._bad >= self.BAD_FOR_S and since >= self.DOWN_GAP_S:
-            self._changed_at, self._bad, self._good = now, 0, 0
-            return -1
-        if self._good >= self.GOOD_FOR_S and since >= self.UP_GAP_S:
-            self._changed_at, self._bad, self._good = now, 0, 0
-            return 1
-        return 0
+        target = limits["maxDelayMs"]
+        bad_for, down, good_for, up = REACTION_STEPS.get(limits.get("reaction"), REACTION_STEPS["normal"])
+        why = self._why_bad(s, target)
+        ping = s.get("latencyMs")
+        good = (
+            not why
+            and float(s.get("lossPct") or 0) < 0.5
+            and float(s.get("jitterMs") or 0) < 15
+            and (ping is None or float(ping) < target * 0.8)
+        )
+        self._bad = self._bad + 1 if why else 0
+        self._good = self._good + 1 if good else 0
+        low, high = limits["minKbps"], min(limits["maxKbps"], kbps_cap)
+        fps_low = limits["minFps"]
+        fps_high = None if fps_cap is None else min(limits["maxFps"], fps_cap)
+        lossy = float(s.get("lossPct") or 0) >= 2
+        # The pilot may have moved the limits: keep inside them at once.
+        clamped = self._clamp(low, high, fps_low, fps_high)
+        if self._bad >= bad_for:
+            self._bad = 0
+            before = (self.kbps, self.fps, self.gop)
+            if self.kbps > low:
+                self.kbps = max(low, self._round(self.kbps * down))
+            elif self.fps and self.fps > fps_low:
+                self.fps = max([f for f in FPS_STEPS if f < self.fps and f >= fps_low] or [fps_low])
+            if lossy:
+                self.gop = 0.5
+            self.reason, self.trend = why, "down"
+            if (self.kbps, self.fps, self.gop) != before:
+                return -1
+            self.reason = why + " — уже на найнижчих межах"
+            return 1 if clamped else 0
+        if self._good >= good_for:
+            self._good = 0
+            before = (self.kbps, self.fps, self.gop)
+            if self.fps and fps_high and self.fps < fps_high:
+                self.fps = min([f for f in FPS_STEPS if f > self.fps and f <= fps_high] or [fps_high])
+            elif self.kbps < high:
+                self.kbps = min(high, self._round(self.kbps * up))
+            self.gop = 1
+            self.reason, self.trend = "канал добрий", "up"
+            if (self.kbps, self.fps, self.gop) != before:
+                return 1
+            self.reason, self.trend = "канал добрий, на найвищих межах", ""
+        return 1 if clamped else 0
+
+    def _clamp(self, low, high, fps_low, fps_high) -> bool:
+        before = (self.kbps, self.fps)
+        self.kbps = min(max(self.kbps, low), high)
+        if self.fps and fps_high:
+            self.fps = min(max(self.fps, fps_low), fps_high)
+        if (self.kbps, self.fps) != before:
+            self.reason, self.trend = "нові межі", ""
+            return True
+        return False

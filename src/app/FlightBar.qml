@@ -282,7 +282,7 @@ Rectangle {
     items = videoPresets.presetsFor(channel)
     auto = videoPresets.autoFor(channel)
     var l = videoPresets.autoLimitsFor(channel)
-    limitsText = "до " + mbps(l.maxKbps) + " Мбіт/с · від " + l.minFps + " к/с · до " + l.maxDelayMs + " мс"
+    limitsText = mbps(l.minKbps) + "…" + mbps(l.maxKbps) + " Мбіт/с · " + l.minFps + "…" + l.maxFps + " к/с · пінг до " + l.maxDelayMs + " мс"
    }
    onAboutToShow: refresh()
    Connections { target: videoPresets; function onChanged() { if (presetMenu.visible) presetMenu.refresh() } }

@@ -180,6 +180,8 @@ Order of work:
 1. One status stream from the camera to the station (≈2×/s): real bitrate, fps, size, codec, temperature, flight-controller link, USB/thermal device; presets stored on the camera and applied by number (the station sends «4», the camera applies everything at once, without a pause in the picture); login by a key agreed at pairing and kept in Windows Credential Manager instead of the root password over SSH.
 2. «Авто» on the camera: faster reaction, keeps working when the link to the station gets worse; the pilot's limits come from the station.
 3. Move to the agent what still goes over SSH: FC port/baud, UART audit, ZeroTier, Starlink relay.
+4. Our own video sender on the camera with FEC and packet repeat (owner, 2026-12-03), regulated by «Авто»
+   together with the bitrate and frames («weak link modes»); RTSP from majestic has neither.
 
 Constraints: unknown values stay unknown; the key is a session/pairing secret (never synchronized as device metadata, never logged); the SSH path stays as the fallback while a camera has no agent; nothing is claimed for hardware without evidence from a real SSC30KQ.
 
