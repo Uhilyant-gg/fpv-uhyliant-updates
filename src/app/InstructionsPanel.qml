@@ -37,6 +37,44 @@ Item {
   }
  }
 
+ // One instruction (owner, 2026-12-03: there will be several): its title folds, a click opens it.
+ property string openKey: ""
+ component Guide: ColumnLayout {
+  id: guide
+  property string key: ""
+  property string title: ""
+  property string summary: ""
+  readonly property bool open: root.openKey === key
+  default property alias content: guideBody.data
+  Layout.fillWidth: true
+  spacing: 10
+  Button {
+   objectName: "instructionsGuide_" + guide.key
+   Layout.fillWidth: true
+   onClicked: root.openKey = guide.open ? "" : guide.key
+   background: Rectangle { radius: 8; color: guide.open || parent.hovered ? theme.surface2 : "transparent"; border.color: guide.open ? theme.lineStrong : theme.line }
+   contentItem: RowLayout {
+    spacing: 10
+    ColumnLayout {
+     spacing: 2
+     Layout.fillWidth: true
+     Text { text: guide.title; color: theme.text; font.pixelSize: 16; font.bold: true; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+     Text { visible: text !== ""; text: guide.summary; color: theme.textDim; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+    }
+    Text { text: guide.open ? "▾" : "›"; color: theme.textDim; font.pixelSize: 18 }
+   }
+   padding: 12
+  }
+  ColumnLayout {
+   id: guideBody
+   objectName: "instructionsBody_" + guide.key
+   visible: guide.open
+   Layout.fillWidth: true
+   Layout.leftMargin: 12; Layout.rightMargin: 4
+   spacing: 14
+  }
+ }
+
  ColumnLayout {
   anchors.fill: parent
   spacing: 12
@@ -58,7 +96,12 @@ Item {
     width: scroll.availableWidth
     spacing: 14
 
-    Text { text: "Пульт RadioMaster TX16S (EdgeTX): усі канали на станцію"; color: theme.text; font.pixelSize: 17; font.bold: true; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+    Text { text: "Натисніть на інструкцію, щоб її розгорнути."; color: theme.textDim; font.pixelSize: 12; Layout.fillWidth: true }
+
+    Guide {
+    key: "radio"
+    title: "Пульт RadioMaster TX16S (EdgeTX): усі канали на станцію"
+    summary: root.known && radioSetup.installed ? "✓ Скрипт уже на пульті" : "5 кроків, один раз, близько 2 хвилин"
     Text {
      text: "Станція бачитиме кожен канал пульта так, як його видає сам пульт: тумблер на 3 положення — 3 значення. Для цього на пульт ставиться наш маленький скрипт. Один раз, займає 2 хвилини."
      color: theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
@@ -107,6 +150,8 @@ Item {
      done: typeof controllerActions !== "undefined" && controllerActions && controllerActions.via === "script"
      title: "Перевірте: верхня панель → «Пульт» показує «усі канали з пульта»"
      body: "Поворушіть стіки й тумблери — кожен канал рухається так само, як у моніторі каналів пульта. Далі там же призначте тумблери (шторка, потоки, пресет, запис, зум) і один раз налаштуйте стіки."
+    }
+
     }
 
     Text { objectName: "instructionsMessage"; visible: text !== ""; text: root.known ? radioSetup.message : ""; color: theme.warn; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }

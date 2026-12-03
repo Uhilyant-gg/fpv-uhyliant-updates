@@ -22,8 +22,31 @@
 
 ## Open items (keep current)
 
-- 2.0.39 (2026-12-03): RELEASING to the test channel on the owner's «випускай» (PR to main, then the release
-  run). Contents (owner's remarks on 2.0.38): 1) «Пресети відео» = one list for all
+- 2.0.40 (2026-12-03): RELEASING to the test channel («випускай»); owner's remarks on 2.0.39: «Пресети відео» → AUTO limits: a typed value
+  beside each slider (only one within the limits; bitrate up to 12 = Mbit/s, from 100 = kbit/s), the lowest
+  bitrate from 100 kbit/s (was 256), limits kept station-wide (`_autoLimits` in the presets file; were lost with
+  no camera picked, e.g. in the simulation, and a dragged slider kept its old position), the window's
+  background denser (theme.glassDense 0.95); AUTO is row «1» in the presets list and folds like them
+  (a click opens its limits, one open at a time). Recording settings (folder, content, format, size, fps,
+  quality) moved to «Налаштування станції» → «Запис відео» (RecordingSettingsPanel.qml); «Польотні логи» →
+  «Відео» keeps the records, the folder to open and «Налаштування запису…». «Інструкції»: each instruction
+  folds under its title (Guide in InstructionsPanel.qml; w.openInstructions(key) opens one). «Пульт»: the
+  status card follows controllerActions.via (script = «✓ усі N каналів»; joystick = few channels + offer the
+  script; none = «USB Serial (VCP)» + uhpult), «Як поставити скрипт на пульт ›» opens the radio instruction;
+  the old «режим джойстика» texts gone from the card. Through the script the sticks are always AETR
+  (owner chose this over reading the FC's channel map): no stick wizard then (controllerWizardRow hidden),
+  the channel list names each stick; the wizard stays for the joystick way. «Дрони і пресети» tab removed
+  (owner, option 1): the in-flight warnings' thresholds live in each OSD preset (osd_presets "alerts"; a
+  camera = its drone, so they come back with its preset; old presets take the station's current ones);
+  PresetsPanel.qml / presets_runtime.py deleted, settings_presets.PresetStore stays for backups/transfer;
+  station settings open on «Пульт». «Обладнання»: denser background (theme.glassDense) and at the bottom
+  «⟳ Перезавантажити камеру» (asks first; CameraGuard.reboot over SSH, never while armed, not in the
+  simulation; later the Raspberry Pi too). Release only on «випускай».
+- 2.0.39 (2026-12-03): RELEASED to the test channel (PR #252 + #253, run 47120847025 green; public manifest =
+  2.0.39). The first run 47117594596 failed on Windows-only test issues (camera guard shell tests, FC bridge
+  test timing; fixed in #253); PR CI also caught a real broadcast race (rtp_broadcast: buffered packets now go
+  first). Next: the owner tests 2.0.39 (TX16S script, «Керування дроном» on the ground without propellers,
+  camera guard). Contents (owner's remarks on 2.0.38): 1) «Пресети відео» = one list for all
   cameras, no Кам 1 / Кам 2 tabs, «Межі «Авто»» shared too; each camera's preset is picked on the flight
   bar; Кам 2 (thermal, USB card) takes a preset's size/fps when the card gives them, a bigger size becomes
   the card's largest (usb_mode); the stream is named by the device (no change, owner), presets
@@ -65,7 +88,6 @@
   NOT verified on hardware (never flown: first test on the ground without propellers). Left: 11 FEC/packet
   repeat (agent step 4), agent steps 1–3 (status stream, presets by number, «Авто» on the camera),
   4 (owner messages, no answer yet).
-  Collect more remarks; release on «випускай».
 - 2.0.38 (2026-12-03): RELEASED to the test channel (PR #251, run 47080773452 green; public manifest = 2.0.38). Next: the owner tests 2.0.38 (presets on the real SSC30KQ: HTTP API path, no pause, 720p). Owner's remark on 2.0.37 presets — «Пресети відео» window is
   setup only (a click opens that preset's settings under it, nothing is sent to the camera; «Зараз у камері»
   and the «Авто» switch removed, «Межі «Авто»» stay, «Відновити стандартні» under «⋯», Кам 2 restores the

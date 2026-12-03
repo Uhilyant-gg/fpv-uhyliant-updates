@@ -27,8 +27,15 @@ Item {
  readonly property var fpsList: videoPresets.fpsChoices
 
  readonly property var ranges: videoPresets.autoRanges
- function roundKbps(v) { return Math.round(v / 64) * 64 }
- // One limit of «AUTO»: a slider, saved when let go; the bitrate on a log scale (the low end matters most).
+ function rate(kbps) { return kbps >= 1024 ? mbps(kbps) + " Мбіт/с" : kbps + " кбіт/с" }
+ readonly property string autoSummary: {
+  var l = videoPresets.autoLimits
+  return rate(l.minKbps) + "…" + rate(l.maxKbps) + " · " + l.minFps + "…" + l.maxFps + " к/с · пінг ≤ " + l.maxDelayMs + " мс"
+ }
+ // The bitrate grid: 10 kbit/s below 1 Mbit/s, 64 above.
+ function roundKbps(v) { return v < 1024 ? Math.round(v / 10) * 10 : Math.round(v / 64) * 64 }
+ // One limit of «AUTO»: a slider (saved when let go; the bitrate on a log scale, the low end matters most)
+ // and the value, which may be typed too (owner, 2026-12-03): only a value within the limits is taken.
  component LimitSlider: RowLayout {
   id: limit
   property string key: ""
@@ -42,13 +49,28 @@ Item {
   readonly property real saved: Number(videoPresets.autoLimits[key] || 0)
   readonly property real shown: slider.pressed ? valueOf(slider.value) : saved
   function valueOf(pos) {
-   if (log) return root.roundKbps(from * Math.pow(to / from, pos))
+   if (log) return Math.min(to, Math.max(from, root.roundKbps(from * Math.pow(to / from, pos))))
    return Math.round((from + (to - from) * pos) / step) * step
   }
   function posOf(v) { return log ? Math.log(v / from) / Math.log(to / from) : (v - from) / (to - from) }
-  function text(v) {
-   if (unit === "kbps") return v >= 1024 ? root.mbps(v) + " Мбіт/с" : v + " кбіт/с"
-   return v + (unit === "fps" ? " к/с" : " мс")
+  function number(v) { return unit === "kbps" && v >= 1024 ? root.mbps(v) : String(v) }
+  function unitText(v) {
+   if (unit === "kbps") return v >= 1024 ? "Мбіт/с" : "кбіт/с"
+   return unit === "fps" ? "к/с" : "мс"
+  }
+  // What was typed, as the value to keep; NaN when it is not allowed. The bitrate: up to 12 means
+  // Mbit/s («6», «0,5»), from 100 kbit/s («512»).
+  function parse(t) {
+   var x = Number(String(t).trim().replace(",", "."))
+   if (!isFinite(x) || String(t).trim() === "") return NaN
+   if (unit === "kbps") x = x <= to / 1024 ? Math.round(x * 1024) : Math.round(x)
+   else if (Math.round(x / step) * step !== x) return NaN
+   return x >= from && x <= to ? x : NaN
+  }
+  function save(v) {
+   videoPresets.setAutoLimit(limit.key, v)
+   // Back to the saved value (dragging cut the binding; a limit may also move its pair along).
+   slider.value = Qt.binding(function() { return limit.posOf(limit.saved) })
   }
   Layout.fillWidth: true
   spacing: 10
@@ -63,9 +85,29 @@ Item {
    Layout.fillWidth: true
    from: 0; to: 1
    value: limit.posOf(limit.saved)
-   onPressedChanged: if (!pressed) videoPresets.setAutoLimit(limit.key, limit.valueOf(value))
+   onPressedChanged: if (!pressed) limit.save(limit.valueOf(value))
   }
-  Text { text: limit.text(limit.shown); color: root.fg; font.pixelSize: 12; font.family: theme.mono; horizontalAlignment: Text.AlignRight; Layout.preferredWidth: 96 }
+  TextField {
+   id: field
+   objectName: limit.objectName + "Field"
+   readonly property bool bad: activeFocus && text !== "" && isNaN(limit.parse(text))
+   text: limit.number(limit.shown)
+   Layout.preferredWidth: 64
+   horizontalAlignment: Text.AlignRight
+   font.pixelSize: 12; font.family: theme.mono
+   color: bad ? root.red : root.fg
+   selectByMouse: true
+   background: Rectangle { radius: 6; color: theme.surface2; border.color: field.bad ? root.red : (field.activeFocus ? theme.accent : root.line) }
+   onActiveFocusChanged: if (activeFocus) selectAll(); else text = Qt.binding(function() { return limit.number(limit.shown) })
+   onAccepted: {
+    var v = limit.parse(text)
+    if (!isNaN(v)) limit.save(v)
+    text = Qt.binding(function() { return limit.number(limit.shown) })
+    focus = false
+   }
+   HoverHint { delay: 400; text: limit.unit === "kbps" ? "Можна ввести: до 12 — у Мбіт/с (6, 0,5), від 100 — у кбіт/с. Межі: 100 кбіт/с … 12 Мбіт/с. Enter — зберегти" : "Можна ввести від " + limit.from + " до " + limit.to + ". Enter — зберегти" }
+  }
+  Text { text: limit.unitText(limit.shown); color: root.sub; font.pixelSize: 12; Layout.preferredWidth: 48 }
  }
 
  // «ЗАРАЗ»: one row per camera, refreshed once a second while the window is open.
@@ -127,51 +169,6 @@ Item {
    wrapMode: Text.Wrap; Layout.fillWidth: true
   }
 
-  // «AUTO» (owner, 2026-12-03): a mode of its own, not a choice among the presets. The station moves each
-  // stream's bitrate, frames and full-frame interval within these limits to keep the ping to the drone
-  // under the target; the picture size never changes. The same limits for all the cameras.
-  RowLayout {
-   Layout.fillWidth: true
-   spacing: 10
-   Text { objectName: "videoPresetsAutoTitle"; text: "AUTO"; color: root.fg; font.pixelSize: 16; font.bold: true }
-   Text {
-    text: "Бітрейт і кадри підлаштовуються під канал для кожної камери, щоб пінг до дрона не перевищував заданий. Розмір картинки не змінюється."
-    color: root.sub; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true
-   }
-  }
-  ColumnLayout {
-   objectName: "videoPresetsAutoLimits"
-   Layout.fillWidth: true
-   spacing: 8
-   LimitSlider { objectName: "autoMaxKbps"; key: "maxKbps"; title: "Найбільший бітрейт"; hint: "Камера ніколи не перевищує"; log: true; from: root.ranges.kbps[0]; to: root.ranges.kbps[1]; unit: "kbps" }
-   LimitSlider { objectName: "autoMinKbps"; key: "minKbps"; title: "Найменший бітрейт"; hint: "Нижче не опускається: далі зменшуються кадри"; log: true; from: root.ranges.kbps[0]; to: root.ranges.kbps[1]; unit: "kbps" }
-   LimitSlider { objectName: "autoMaxFps"; key: "maxFps"; title: "Найбільше кадрів/с"; hint: "На доброму каналі"; from: root.ranges.fps[0]; to: root.ranges.fps[1]; unit: "fps" }
-   LimitSlider { objectName: "autoMinFps"; key: "minFps"; title: "Найменше кадрів/с"; hint: "На поганому каналі"; from: root.ranges.fps[0]; to: root.ranges.fps[1]; unit: "fps" }
-   LimitSlider { objectName: "autoMaxDelay"; key: "maxDelayMs"; title: "Пінг до дрона"; hint: "Більший — поганий канал: якість знижується"; from: root.ranges.delayMs[0]; to: root.ranges.delayMs[1]; step: 10; unit: "ms" }
-   RowLayout {
-    Layout.fillWidth: true
-    spacing: 10
-    ColumnLayout {
-     spacing: 0; Layout.preferredWidth: 190
-     Text { text: "Підлаштування"; color: root.fg; font.pixelSize: 13; font.bold: true }
-     Text { text: "Як швидко реагує на канал"; color: root.sub; font.pixelSize: 11; elide: Text.ElideRight; Layout.fillWidth: true }
-    }
-    Repeater {
-     model: [["slow", "Повільно"], ["normal", "Звичайно"], ["fast", "Швидко"]]
-     Button {
-      required property var modelData
-      objectName: "autoReaction_" + modelData[0]
-      readonly property bool current: videoPresets.autoLimits.reaction === modelData[0]
-      text: modelData[1]
-      flat: true
-      onClicked: videoPresets.setAutoLimit("reaction", modelData[0])
-      background: Rectangle { radius: 6; color: parent.current ? theme.surface2 : "transparent"; border.color: parent.current ? root.green : root.line }
-     }
-    }
-    Item { Layout.fillWidth: true }
-   }
-  }
-
   // «ЗАРАЗ»: for every camera, what it is set to and what comes in.
   Text { text: "ЗАРАЗ"; color: root.sub; font.pixelSize: 12; font.bold: true; Layout.topMargin: 6 }
   Repeater {
@@ -214,6 +211,70 @@ Item {
     }
    }
   }
+  // «AUTO» (owner, 2026-12-03): a mode of its own, not a choice among the presets. The station moves each
+  // stream's bitrate, frames and full-frame interval within these limits to keep the ping to the drone
+  // under the target; the picture size never changes. The same limits for all the cameras.
+  // Folds like the presets (owner, 2026-12-03): a click opens its limits under it.
+  Button {
+   objectName: "videoPresetsAutoTitle"
+   Layout.fillWidth: true
+   implicitHeight: 34
+   readonly property bool open: root.editKey === "auto"
+   onClicked: root.editKey = open ? "" : "auto"
+   background: Rectangle { radius: 6; color: parent.open || parent.hovered ? theme.surface2 : "transparent"; border.color: parent.open ? theme.lineStrong : "transparent" }
+   contentItem: RowLayout {
+    spacing: 10
+    Text { text: "1"; color: root.fg; font.pixelSize: 15; font.bold: true; Layout.preferredWidth: 16; Layout.leftMargin: 6 }
+    Text { text: "AUTO"; color: root.fg; font.pixelSize: 13; font.bold: true; Layout.preferredWidth: 160 }
+    Text { text: root.autoSummary; color: root.sub; font.pixelSize: 12; elide: Text.ElideRight; Layout.fillWidth: true }
+    Text { text: parent.parent.open ? "▾" : "›"; color: root.sub; font.pixelSize: 14; Layout.rightMargin: 6 }
+   }
+   HoverHint { text: "Натисніть, щоб змінити межі «Авто». Вмикають «Авто» на верхній панелі, біля номера камери." }
+  }
+  Rectangle {
+   objectName: "videoPresetsAutoLimits"
+   visible: root.editKey === "auto"
+   Layout.fillWidth: true
+   implicitHeight: autoCol.implicitHeight + 20
+   radius: 8; color: theme.surface2; border.color: root.line
+  ColumnLayout {
+   id: autoCol
+   anchors.fill: parent; anchors.margins: 10
+   spacing: 8
+   Text {
+    text: "Бітрейт і кадри підлаштовуються під канал для кожної камери, щоб пінг до дрона не перевищував заданий. Розмір картинки не змінюється. Межі однакові для всіх камер."
+    color: root.sub; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true
+   }
+   LimitSlider { objectName: "autoMaxKbps"; key: "maxKbps"; title: "Найбільший бітрейт"; hint: "Камера ніколи не перевищує"; log: true; from: root.ranges.kbps[0]; to: root.ranges.kbps[1]; unit: "kbps" }
+   LimitSlider { objectName: "autoMinKbps"; key: "minKbps"; title: "Найменший бітрейт"; hint: "Нижче не опускається: далі зменшуються кадри"; log: true; from: root.ranges.kbps[0]; to: root.ranges.kbps[1]; unit: "kbps" }
+   LimitSlider { objectName: "autoMaxFps"; key: "maxFps"; title: "Найбільше кадрів/с"; hint: "На доброму каналі"; from: root.ranges.fps[0]; to: root.ranges.fps[1]; unit: "fps" }
+   LimitSlider { objectName: "autoMinFps"; key: "minFps"; title: "Найменше кадрів/с"; hint: "На поганому каналі"; from: root.ranges.fps[0]; to: root.ranges.fps[1]; unit: "fps" }
+   LimitSlider { objectName: "autoMaxDelay"; key: "maxDelayMs"; title: "Пінг до дрона"; hint: "Більший — поганий канал: якість знижується"; from: root.ranges.delayMs[0]; to: root.ranges.delayMs[1]; step: 10; unit: "ms" }
+   RowLayout {
+    Layout.fillWidth: true
+    spacing: 10
+    ColumnLayout {
+     spacing: 0; Layout.preferredWidth: 190
+     Text { text: "Підлаштування"; color: root.fg; font.pixelSize: 13; font.bold: true }
+     Text { text: "Як швидко реагує на канал"; color: root.sub; font.pixelSize: 11; elide: Text.ElideRight; Layout.fillWidth: true }
+    }
+    Repeater {
+     model: [["slow", "Повільно"], ["normal", "Звичайно"], ["fast", "Швидко"]]
+     Button {
+      required property var modelData
+      objectName: "autoReaction_" + modelData[0]
+      readonly property bool current: videoPresets.autoLimits.reaction === modelData[0]
+      text: modelData[1]
+      flat: true
+      onClicked: videoPresets.setAutoLimit("reaction", modelData[0])
+      background: Rectangle { radius: 6; color: parent.current ? theme.surface2 : "transparent"; border.color: parent.current ? root.green : root.line }
+     }
+    }
+    Item { Layout.fillWidth: true }
+   }
+  }
+  }
+
   Repeater {
    model: videoPresets.slots
    delegate: ColumnLayout {

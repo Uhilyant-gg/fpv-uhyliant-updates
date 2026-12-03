@@ -1,8 +1,10 @@
-"""OSD presets: named looks of the station's OSD, chosen by the pilot and not tied to a drone.
+"""OSD presets: named looks of the station's OSD, chosen by the pilot; each camera keeps its own.
 
 A preset holds everything about the OSD (source, size, transparency, font colour, outline,
-which elements are shown and where). The preset chosen last stays active after a restart,
-and every change made while it is active is kept in it, so there is no separate "save".
+which elements are shown and where) and, since 2.0.40, the in-flight warnings' thresholds (owner,
+2026-12-03: the «Дрони і пресети» tab was removed; a camera is its drone, so its warnings come back
+with its preset). The preset chosen last stays active after a restart, and every change made while
+it is active is kept in it, so there is no separate "save".
 """
 
 from __future__ import annotations
@@ -40,7 +42,9 @@ class OsdPresetsRuntime(QObject):
         self._applying = False
         self._load()
         if not self._presets:
-            self._presets = [{"id": uuid.uuid4().hex, "name": FIRST_NAME, "osd": self._current()}]
+            self._presets = [
+                {"id": uuid.uuid4().hex, "name": FIRST_NAME, "osd": self._current(), "alerts": self._current_alerts()}
+            ]
             self._active = self._presets[0]["id"]
             self._save()
         elif self._find(self._active) is None:
@@ -53,6 +57,9 @@ class OsdPresetsRuntime(QObject):
     # --- storage ---------------------------------------------------------------
     def _current(self) -> dict:
         return dict(self._station.exportSettings()["osd"])
+
+    def _current_alerts(self) -> dict:
+        return dict(self._station.exportSettings().get("alerts") or {})
 
     def _load(self):
         try:
@@ -68,8 +75,14 @@ class OsdPresetsRuntime(QObject):
                 pid = str(item["id"])
             except (KeyError, TypeError, ValueError):
                 continue
+            try:
+                alerts = validate_station_settings({"alerts": item["alerts"]})["alerts"]
+            except (KeyError, TypeError, ValueError):
+                # A preset from before 2.0.40: it takes the warnings the station holds now (those of the
+                # old drone preset that was active), so nothing changes for the pilot.
+                alerts = self._current_alerts()
             if name and pid:
-                self._presets.append({"id": pid, "name": name, "osd": osd})
+                self._presets.append({"id": pid, "name": name, "osd": osd, "alerts": alerts})
         self._active = str(data.get("active", ""))
         by_device = data.get("byDevice")
         if isinstance(by_device, dict):
@@ -101,9 +114,9 @@ class OsdPresetsRuntime(QObject):
         if self._applying:
             return
         active = self._find(self._active)
-        current = self._current()
-        if active is not None and active["osd"] != current:
-            active["osd"] = current
+        current, alerts = self._current(), self._current_alerts()
+        if active is not None and (active["osd"] != current or active.get("alerts") != alerts):
+            active["osd"], active["alerts"] = current, alerts
             self._save()
             self.changed.emit()
 
@@ -144,7 +157,7 @@ class OsdPresetsRuntime(QObject):
             self._message = f"Можна мати до {MAX_PRESETS} пресетів OSD."
             self.changed.emit()
             return False
-        preset = {"id": uuid.uuid4().hex, "name": name, "osd": self._current()}
+        preset = {"id": uuid.uuid4().hex, "name": name, "osd": self._current(), "alerts": self._current_alerts()}
         self._presets.append(preset)
         self._active = preset["id"]
         if self._device:
@@ -161,6 +174,8 @@ class OsdPresetsRuntime(QObject):
             return False
         settings = self._station.exportSettings()
         settings["osd"] = dict(preset["osd"])
+        if preset.get("alerts"):
+            settings["alerts"] = dict(preset["alerts"])
         self._applying = True
         try:
             ok = self._station.applySettings(settings)
@@ -194,7 +209,12 @@ class OsdPresetsRuntime(QObject):
         preset = self._find(pid)
         if preset is None or len(self._presets) >= MAX_PRESETS:
             return False
-        copy = {"id": uuid.uuid4().hex, "name": clean_name(preset["name"] + " (копія)"), "osd": dict(preset["osd"])}
+        copy = {
+            "id": uuid.uuid4().hex,
+            "name": clean_name(preset["name"] + " (копія)"),
+            "osd": dict(preset["osd"]),
+            "alerts": dict(preset.get("alerts") or self._current_alerts()),
+        }
         self._presets.insert(self._presets.index(preset) + 1, copy)
         self._save()
         self.changed.emit()

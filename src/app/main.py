@@ -137,7 +137,6 @@ def main():
     from controller_profile_store import JsonControllerProfileStore
     from controller_runtime import ControllerRuntime
     from flight_alerts_runtime import FlightAlertsRuntime
-    from presets_runtime import PresetsRuntime
     from dvr_runtime import DvrRuntime
     from link_monitor import LinkMonitor
     from link_doctor import LinkDoctor
@@ -341,8 +340,6 @@ def main():
     app._runtime_refs = app._runtime_refs + (display_runtime, controller, controller_actions)
     home.setController(controller)
     flight_alerts = FlightAlertsRuntime(telemetry, s)
-    presets = PresetsRuntime(preset_store, s)
-    backup.restored.connect(presets.reload)
     dvr_runtime = DvrRuntime()
     from broadcast_runtime import BroadcastRuntime
 
@@ -633,7 +630,6 @@ def main():
         map_tiles,
         fc_link,
         flight_alerts,
-        presets,
         dvr_runtime,
         connections,
         link_monitor,
@@ -671,7 +667,6 @@ def main():
         ('hardwareE2ERuntime', hardware_e2e),
         ('controllerRuntime', controller),
         ('flightAlerts', flight_alerts),
-        ('presetsRuntime', presets),
         ('dvrRuntime', dvr_runtime),
         ('broadcastRuntime', broadcast),
         ('linkMonitor', link_monitor),

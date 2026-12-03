@@ -40,6 +40,10 @@ assert (card / "SCRIPTS" / "FUNCTIONS" / "uhpult.lua").is_file(), "opening the i
 assert find("instructionsCard").property("text").startswith("✓ Скрипт уже на пульті")
 assert find("instructionsStep1").property("done") is True
 assert find("instructionsSave") is not None
+assert not find("instructionsBody_radio").property("visible"), "the instructions fold (owner)"
+find("instructionsGuide_radio").clicked.emit()
+app.processEvents()
+assert find("instructionsBody_radio").property("visible"), "a click on the title opens it"
 print("ok")
 """
 

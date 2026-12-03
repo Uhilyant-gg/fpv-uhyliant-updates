@@ -160,3 +160,15 @@ def test_guard_behaviour(tmp_path):
     out = _run_guard(fresh("viawifi"), 10, 1, route="dev wlan0")
     assert "ifconfig" not in out, "the station comes through Wi-Fi: keep it"
     shutil.rmtree(tmp_path / "ok")
+
+
+def test_reboot_only_on_the_ground():
+    shell = Shell()
+    state = {"armed": True}
+    guard = g.CameraGuard(Devices(), Connections(), lambda host: shell, armed=lambda: state["armed"], run_async=False)
+    guard.reboot()
+    assert not any("reboot" in c for c in shell.ran) and "заармлено" in guard.message
+    state["armed"] = False
+    guard.reboot()
+    assert "reboot" in shell.ran[-1] and guard.message.startswith("Камера перезавантажується")
+    assert not guard.busy

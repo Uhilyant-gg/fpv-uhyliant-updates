@@ -68,9 +68,11 @@ AUTO_LIMIT_DEFAULTS = {
     "maxDelayMs": 150,
     "reaction": "normal",
 }
-AUTO_KBPS_RANGE = (256, 12288)
+AUTO_KBPS_RANGE = (100, 12288)  # owner, 2026-12-03: the lowest bitrate may be 100 kbit/s
 AUTO_FPS_RANGE = (5, 120)
 AUTO_DELAY_RANGE = (30, 1000)
+# Where the limits of «Авто» are kept in the presets file: not a camera id.
+STATION_LIMITS = "_autoLimits"
 REACTIONS = ("slow", "normal", "fast")
 
 
@@ -605,7 +607,11 @@ class VideoPresetsRuntime(Simulated, QObject):
         return self._limits()
 
     def _limits(self):
-        saved = self._shared().get("autoLimits") if self._camera_id() else None
+        # Station-wide since 2.0.40 (the same limits for every camera, kept even with no camera picked,
+        # as in the simulation); a camera's own record from 2.0.39 is still read until they are set again.
+        saved = self._data.get(STATION_LIMITS)
+        if not isinstance(saved, dict):
+            saved = self._shared().get("autoLimits") if self._camera_id() else None
         out = dict(AUTO_LIMIT_DEFAULTS)
         for key, value in (saved or {}).items():
             try:
@@ -618,9 +624,7 @@ class VideoPresetsRuntime(Simulated, QObject):
 
     @Slot(str, "QVariant", result=bool)
     def setAutoLimit(self, key, value):
-        """The limits of «Авто», one set for all the camera's streams (like the presets)."""
-        if not self._camera_id():
-            return False
+        """The limits of «Авто», one set for all the cameras and their streams."""
         try:
             value = validate_limit(key, value)
         except (ValueError, TypeError):
@@ -633,9 +637,8 @@ class VideoPresetsRuntime(Simulated, QObject):
                     limits[high] = limits[low]
                 else:
                     limits[low] = limits[high]
-        camera = self._shared()
-        camera["autoLimits"] = limits
-        self._save_shared(camera)
+        self._data[STATION_LIMITS] = limits
+        self._store.save(self._data)
         self.changed.emit()
         return True
 

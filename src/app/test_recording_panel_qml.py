@@ -23,7 +23,10 @@ runtime = DvrRuntime(
 )
 engine = QQmlEngine()
 engine.rootContext().setContextProperty("dvrRuntime", runtime)
-component = QQmlComponent(engine, QUrl.fromLocalFile(str(Path("RecordingPanel.qml").resolve())))
+records_component = QQmlComponent(engine, QUrl.fromLocalFile(str(Path("RecordingPanel.qml").resolve())))
+records = records_component.create()
+assert records is not None
+component = QQmlComponent(engine, QUrl.fromLocalFile(str(Path("RecordingSettingsPanel.qml").resolve())))
 panel = component.create()
 assert panel is not None, [e.toString() for e in component.errors()]
 
@@ -58,11 +61,24 @@ assert child("recordingFolderText").property("text") == str(tmp / "my")
 assert child("resetRecordingFolder").property("visible")
 assert child("recordingState").property("text") == "Нові записи зберігатимуться в цю папку."
 assert len(runtime.recordings) == 1
-child("openRecordingFolder").clicked.emit()
-assert opened == [str(tmp / "my")]
 child("resetRecordingFolder").clicked.emit()
 app.processEvents()
 assert child("recordingFolderText").property("text").endswith("(типова)")
+# The records list: the folder to open and a way to these settings; nothing to change there (owner).
+def rec(name):
+    stack = list(records.findChildren(QQuickItem))
+    while stack:
+        item = stack.pop()
+        if item.objectName() == name:
+            return item
+        stack.extend(item.childItems())
+assert rec("recordingSettings") is not None and rec("chooseRecordingFolder") is None and rec("dvrOption-format-mp4") is None
+asked = []
+records.settingsRequested.connect(lambda: asked.append(1))
+rec("recordingSettings").clicked.emit()
+assert asked == [1]
+rec("openRecordingFolder").clicked.emit()
+assert opened[-1] == str(tmp / "default")
 print("ok")
 """
 

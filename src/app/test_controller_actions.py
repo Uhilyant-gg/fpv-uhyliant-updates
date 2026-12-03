@@ -150,3 +150,30 @@ def test_channels_for_the_panel_in_1000_2000():
     assert to_us([-1, 0, 1]) == [1000, 1500, 2000]
     assert to_us([0, 32767.5, 65535]) == [1000, 1500, 2000]
     assert to_us([1000, 1500, 2000]) == [1000, 1500, 2000]
+
+
+class ScriptRadio:
+    """Our radio script: every channel in µs."""
+
+    def __init__(self):
+        self.channels = [1500, 1500, 1000, 1500, 1000, 1000]
+
+    def poll(self):
+        return [
+            {
+                "vendorId": 0x0483,
+                "productId": 0x5740,
+                "name": "TX16S",
+                "channels": list(self.channels),
+                "unit": "us",
+                "via": "script",
+            }
+        ]
+
+
+def test_through_the_script_the_sticks_are_aetr(tmp_path):
+    actions = ControllerActions(ScriptRadio(), tmp_path / "a.json", clock=Clock())
+    actions.poll()
+    assert actions.via == "script"
+    assert actions.sticks == {"крен": 0, "тангаж": 1, "газ": 2, "рискання": 3}
+    assert actions.channelRoles[:4] == ["крен", "тангаж", "газ", "рискання"]

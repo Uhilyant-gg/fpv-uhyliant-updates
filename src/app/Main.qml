@@ -129,7 +129,7 @@ ApplicationWindow {
  Shortcut{sequence:"Ctrl+Shift+D";onActivated:w.openService("")}
  Shortcut{sequence:"F2";enabled:connected&&!serviceMode;onActivated:startSelected()} Shortcut{sequence:"F11";onActivated:w.visibility=w.visibility===Window.FullScreen?Window.Maximized:Window.FullScreen}
  StackLayout{id:pages;objectName:"mainPages";currentIndex:!connected&&!setupMode?0:(serviceMode?2:1);anchors.fill:parent
-  HomePanel{onOpenWhatsNew:whatsNewPopup.open();onOpenInstructions:instructionsPopup.open();onOpenFlightScreenSettings:setupSim.start();onOpenAccount:w.openAccount("profile");onOpenServerSettings:w.openAccount("server");onAddServer:firstRunWizard.beginServer();onAddAccount:firstRunWizard.begin(true);windowMaximized:w.visibility===Window.Maximized||w.visibility===Window.FullScreen;screenCount:Qt.application.screens.length;onQuitRequested:w.askQuit();onMinimizeRequested:w.showMinimized();onMaximizeToggleRequested:w.toggleMaximized();onMoveToScreenRequested:w.moveToNextScreen();onOpenFirmwareFor:function(deviceId){w.openFirmwareFor(deviceId)};onOpenPreflightFor:function(deviceId){devicesModel.setActive(deviceId);streamWorkspace.autoSelect();preflightPopup.open()};onOpenStationSettings:w.openStationSettings("");onOpenVehicleSettings:w.openVehicleSettings("");onOpenService:w.openService("");onOpenPresets:w.openVehicleSettings("presets");onOpenRecording:w.openStationSettings("recording");onOpenFlights:flightsPopup.open();onOpenController:w.openStationSettings("controller");onOpenDevices:devices.open();onOpenFirmware:w.openService("firmware");onOpenUpdate:updatePopup.open();onOpenDiagnostics:w.openService("diagnostics");onOpenPreflight:preflightPopup.open();onOpenTimeline:w.openService("timeline");onOpenOsdSettings:w.openVehicleSettings("osd");onOpenBackup:w.openStationSettings("backup");onConnectDevice:function(deviceId){if(groupServer.flights[deviceId]||updater.updateRequired)return;setupSim.stop();w.connectDevice(deviceId);if(connected)preflightPopup.open()};onRunNextAction:function(action){if(action==="calibrate-controller"){w.openStationSettings("controller")}else if(action==="diagnose"){w.openService("diagnostics")}else if(action==="review-firmware"){w.openService("firmware")}else if(action==="find-camera"){devices.open()}else if(action==="show-video"||action==="connect-camera"){var activeId="";for(var i=0;i<devicesModel.items.length;i++){if(devicesModel.items[i].active&&devicesModel.items[i].onboardingState==="ready"){activeId=devicesModel.items[i].id;break}}if(activeId===""){activeId=devicesModel.homeItems.length>0?devicesModel.homeItems[0].id:""}if(activeId!=="")w.connectDevice(activeId);else devices.open()}else{devices.open()}}}
+  HomePanel{onOpenWhatsNew:whatsNewPopup.open();onOpenInstructions:w.openInstructions("");onOpenFlightScreenSettings:setupSim.start();onOpenAccount:w.openAccount("profile");onOpenServerSettings:w.openAccount("server");onAddServer:firstRunWizard.beginServer();onAddAccount:firstRunWizard.begin(true);windowMaximized:w.visibility===Window.Maximized||w.visibility===Window.FullScreen;screenCount:Qt.application.screens.length;onQuitRequested:w.askQuit();onMinimizeRequested:w.showMinimized();onMaximizeToggleRequested:w.toggleMaximized();onMoveToScreenRequested:w.moveToNextScreen();onOpenFirmwareFor:function(deviceId){w.openFirmwareFor(deviceId)};onOpenPreflightFor:function(deviceId){devicesModel.setActive(deviceId);streamWorkspace.autoSelect();preflightPopup.open()};onOpenStationSettings:w.openStationSettings("");onOpenVehicleSettings:w.openVehicleSettings("");onOpenService:w.openService("");onOpenPresets:w.openOsdSettings();onOpenRecording:w.openStationSettings("recording");onOpenFlights:flightsPopup.open();onOpenController:w.openStationSettings("controller");onOpenDevices:devices.open();onOpenFirmware:w.openService("firmware");onOpenUpdate:updatePopup.open();onOpenDiagnostics:w.openService("diagnostics");onOpenPreflight:preflightPopup.open();onOpenTimeline:w.openService("timeline");onOpenOsdSettings:w.openVehicleSettings("osd");onOpenBackup:w.openStationSettings("backup");onConnectDevice:function(deviceId){if(groupServer.flights[deviceId]||updater.updateRequired)return;setupSim.stop();w.connectDevice(deviceId);if(connected)preflightPopup.open()};onRunNextAction:function(action){if(action==="calibrate-controller"){w.openStationSettings("controller")}else if(action==="diagnose"){w.openService("diagnostics")}else if(action==="review-firmware"){w.openService("firmware")}else if(action==="find-camera"){devices.open()}else if(action==="show-video"||action==="connect-camera"){var activeId="";for(var i=0;i<devicesModel.items.length;i++){if(devicesModel.items[i].active&&devicesModel.items[i].onboardingState==="ready"){activeId=devicesModel.items[i].id;break}}if(activeId===""){activeId=devicesModel.homeItems.length>0?devicesModel.homeItems[0].id:""}if(activeId!=="")w.connectDevice(activeId);else devices.open()}else{devices.open()}}}
   Item {
    objectName: "flightPage"
    FlightBar {
@@ -681,10 +681,13 @@ ApplicationWindow {
  function openHub(popup, loader, key){if(!loader.active){loader.active=true}if(loader.item&&key)loader.item.select(key);popup.open()}
  // Each setting lives in one place of the menu: OSD on the flight screen settings, recording in the
  // flight log, the backup in the account; the rest in the station settings.
- function openStationSettings(key){if(key==="osd"){openOsdSettings();return}if(key==="recording"){openHub(flightsPopup,flightsContent,"video");return}if(key==="backup"){openHub(stationSettingsPopup,stationSettingsContent,"station");return}openHub(stationSettingsPopup,stationSettingsContent,key==="appearance"?"":key)}
+ function openStationSettings(key){if(key==="osd"){openOsdSettings();return}if(key==="backup"){openHub(stationSettingsPopup,stationSettingsContent,"station");return}openHub(stationSettingsPopup,stationSettingsContent,key==="appearance"?"":key)}
  function openAccount(key){if(key==="server"){serverSettingsContent.active=true;serverSettingsPopup.open()}else{accountSettingsContent.active=true;accountSettingsPopup.open()}}
  // Vehicle presets and OSD live in the one Settings section.
- function openVehicleSettings(key){openStationSettings(key||"presets")}
+ // «Інструкції», with one of them opened (from «Пульт»: the radio one).
+ property string instructionsGuide:""
+ function openInstructions(key){instructionsGuide=key;instructionsPopup.open()}
+ function openVehicleSettings(key){openStationSettings(key||"controller")}
  function openService(key){openHub(servicePopup,serviceContent,key)}
  Popup{
   id:stationSettingsPopup;objectName:"stationSettingsPopup";modal:true;anchors.centerIn:Overlay.overlay
@@ -696,16 +699,16 @@ ApplicationWindow {
     anchors.fill:parent;anchors.margins:16
     title:"Налаштування станції"
     tabs:[
-     {key:"presets",label:"Дрони і пресети",detail:presetsRuntime.activeName?"Активний: "+presetsRuntime.activeName:"Активного пресета немає"},
-     {key:"controller",label:"Пульт",detail:controllerRuntime.controllerName?controllerRuntime.controllerName:"Не підключено"},
+     {key:"controller",label:"Пульт",detail:controllerActions.via==="script"?"Усі канали (скрипт)":(controllerRuntime.controllerName?controllerRuntime.controllerName:"Не підключено")},
+     {key:"recording",label:"Запис відео",detail:dvrRuntime.options.format.toUpperCase()+" · "+({clean:"чисте відео",screen:"як на екрані",custom:"вибраний вміст"})[dvrRuntime.options.content]},
      {key:"broadcast",label:"Трансляція",detail:broadcastRuntime.destinationSet?broadcastRuntime.contentLabel+" · "+broadcastRuntime.protocol.toUpperCase():"Адресу не задано"},
      {key:"station",label:"Перенесення даних",detail:"Копія у файл і відновлення"}
     ]
-    pages:({presets:presetsPage,controller:controllerPage,broadcast:broadcastPage,station:stationPage})
+    pages:({controller:controllerPage,recording:recordingSettingsPage,broadcast:broadcastPage,station:stationPage})
     onCloseRequested:stationSettingsPopup.close()
     
-    Component{id:presetsPage;PresetsPanel{}}
-    Component{id:controllerPage;ControllerPanel{}}
+    Component{id:controllerPage;ControllerPanel{onInstructionsRequested:{stationSettingsPopup.close();w.openInstructions("radio")}}}
+    Component{id:recordingSettingsPage;RecordingSettingsPanel{}}
     Component{id:broadcastPage;BroadcastSettingsPanel{}}
     Component{id:stationPage;DataTransferPanel{onCloseRequested:stationSettingsPopup.close()}}
    }}
@@ -741,25 +744,24 @@ ApplicationWindow {
    }}
   }
  }
- Popup{id:recordingPopup;objectName:"recordingPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(720,w.width-40);height:Math.min(420,w.height-48);background:Rectangle{color:theme.glass;border.color:theme.lineStrong;radius:14}onAboutToShow:recordingContent.active=true;contentItem:Loader{id:recordingContent;objectName:"recordingContent";anchors.fill:parent;active:false;sourceComponent:Component{RecordingPanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:recordingPopup.close()}}}}
- Popup{id:presetsPopup;objectName:"presetsPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(820,w.width-40);height:Math.min(620,w.height-48);background:Rectangle{color:theme.glass;border.color:theme.lineStrong;radius:14}onAboutToShow:presetsContent.active=true;contentItem:Loader{id:presetsContent;objectName:"presetsContent";anchors.fill:parent;active:false;sourceComponent:Component{PresetsPanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:presetsPopup.close()}}}}
- Popup{id:controllerPopup;objectName:"controllerPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(720,w.width-40);height:Math.min(560,w.height-48);background:Rectangle{color:theme.glass;border.color:theme.lineStrong;radius:14}onAboutToShow:controllerContent.active=true;onClosed:controllerContent.active=false;contentItem:Loader{id:controllerContent;objectName:"controllerContent";anchors.fill:parent;active:false;sourceComponent:Component{ControllerPanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:controllerPopup.close()}}}}
+ Popup{id:recordingPopup;objectName:"recordingPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(720,w.width-40);height:Math.min(420,w.height-48);background:Rectangle{color:theme.glass;border.color:theme.lineStrong;radius:14}onAboutToShow:recordingContent.active=true;contentItem:Loader{id:recordingContent;objectName:"recordingContent";anchors.fill:parent;active:false;sourceComponent:Component{RecordingPanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:recordingPopup.close();onSettingsRequested:{recordingPopup.close();w.openStationSettings("recording")}}}}}
+ Popup{id:controllerPopup;objectName:"controllerPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(720,w.width-40);height:Math.min(560,w.height-48);background:Rectangle{color:theme.glass;border.color:theme.lineStrong;radius:14}onAboutToShow:controllerContent.active=true;onClosed:controllerContent.active=false;contentItem:Loader{id:controllerContent;objectName:"controllerContent";anchors.fill:parent;active:false;sourceComponent:Component{ControllerPanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:controllerPopup.close();onInstructionsRequested:{controllerPopup.close();w.openInstructions("radio")}}}}}
  // Flight log and records: the flights with their data, and the video recording settings.
  Popup{id:flightsPopup;objectName:"flightsPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(1240,w.width-40);height:Math.min(860,w.height-48);background:Rectangle{color:theme.glass;border.color:theme.lineStrong;radius:14}onAboutToShow:flightsContent.active=true;onClosed:flightsContent.active=false
   contentItem:Loader{id:flightsContent;objectName:"flightsContent";anchors.fill:parent;active:false;sourceComponent:Component{TabbedHub{
    anchors.fill:parent;anchors.margins:16
    title:"Польотні логи"
-   tabs:[{key:"flights",label:"Польоти",detail:"За днями, найновіші зверху"},{key:"video",label:"Відео",detail:"Запис відео і його папка"}]
+   tabs:[{key:"flights",label:"Польоти",detail:"За днями, найновіші зверху"},{key:"video",label:"Відео",detail:"Записи польотів"}]
    pages:({flights:flightsPage,video:videoRecordingPage})
    onCloseRequested:flightsPopup.close()
    Component{id:flightsPage;FlightLogPanel{onCloseRequested:flightsPopup.close()}}
-   Component{id:videoRecordingPage;RecordingPanel{}}
+   Component{id:videoRecordingPage;RecordingPanel{onSettingsRequested:{flightsPopup.close();w.openStationSettings("recording")}}}
   }}}
  }
  // First setup of the station (account and network); shown once, until an account exists.
  FirstRunWizard{id:firstRunWizard}
  Timer{interval:400;running:account.needsSetup;onTriggered:if(account.needsSetup&&!firstRunWizard.opened)firstRunWizard.begin(false)}
- Popup{id:instructionsPopup;objectName:"instructionsPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(760,w.width-40);height:Math.min(820,w.height-48);background:Rectangle{color:theme.glass;border.color:theme.lineStrong;radius:14}onAboutToShow:instructionsContent.active=true;onClosed:instructionsContent.active=false;contentItem:Loader{id:instructionsContent;anchors.fill:parent;active:false;sourceComponent:Component{InstructionsPanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:instructionsPopup.close()}}}}
+ Popup{id:instructionsPopup;objectName:"instructionsPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(760,w.width-40);height:Math.min(820,w.height-48);background:Rectangle{color:theme.glass;border.color:theme.lineStrong;radius:14}onAboutToShow:instructionsContent.active=true;onClosed:instructionsContent.active=false;contentItem:Loader{id:instructionsContent;anchors.fill:parent;active:false;sourceComponent:Component{InstructionsPanel{anchors.fill:parent;anchors.margins:16;openKey:w.instructionsGuide;onCloseRequested:instructionsPopup.close()}}}}
  Popup{id:whatsNewPopup;objectName:"whatsNewPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(760,w.width-40);height:Math.min(760,w.height-48);background:Rectangle{color:theme.glass;border.color:theme.lineStrong;radius:14}contentItem:WhatsNewPanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:whatsNewPopup.close()}}
  // Two separate windows: the account (⚙ next to the account) and the current server (⚙ next to the server).
  Popup{id:accountSettingsPopup;objectName:"accountSettingsPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(820,w.width-40);height:Math.min(720,w.height-48);padding:20;background:Rectangle{color:theme.glass;border.color:theme.lineStrong;radius:14}onClosed:accountSettingsContent.active=false
@@ -797,7 +799,7 @@ ApplicationWindow {
   }
  }
  Dialog{id:leaveFlightConfirm;objectName:"leaveFlightConfirm";modal:true;anchors.centerIn:Overlay.overlay;title:"Дрон озброєний. Вийти з польоту?";standardButtons:Dialog.Yes|Dialog.No;onAccepted:disconnectDevice();Text{text:"Відео і телеметрія на станції зупиняться. На сам дрон це не впливає.";color:fg;wrapMode:Text.Wrap;width:360}}
- Popup{id:videoPresetsPopup;objectName:"videoPresetsPopup";modal:false;x:w.width-width-12;y:(flightBar.visible?flightBar.height:0)+8;width:Math.min(theme.sideSheet,w.width-40);height:Math.min(900,w.height-(flightBar.visible?flightBar.height:0)-20);background:Rectangle{color:theme.glass;border.color:theme.lineStrong;radius:14}onAboutToShow:videoPresetsContent.active=true;contentItem:Loader{id:videoPresetsContent;objectName:"videoPresetsContent";anchors.fill:parent;active:false;sourceComponent:Component{VideoPresetsPanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:videoPresetsPopup.close()}}}}
+ Popup{id:videoPresetsPopup;objectName:"videoPresetsPopup";modal:false;x:w.width-width-12;y:(flightBar.visible?flightBar.height:0)+8;width:Math.min(theme.sideSheet,w.width-40);height:Math.min(900,w.height-(flightBar.visible?flightBar.height:0)-20);background:Rectangle{color:theme.glassDense;border.color:theme.lineStrong;radius:14}onAboutToShow:videoPresetsContent.active=true;contentItem:Loader{id:videoPresetsContent;objectName:"videoPresetsContent";anchors.fill:parent;active:false;sourceComponent:Component{VideoPresetsPanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:videoPresetsPopup.close()}}}}
  Connections { target: blackBox; function onFinished() { flightSummaryPopup.open() } }
  Popup {
   id: flightSummaryPopup
@@ -825,10 +827,10 @@ ApplicationWindow {
    }
   }
  }
- Popup{id:hardwarePopup;objectName:"hardwarePopup";modal:false;x:w.width-width-12;y:(flightBar.visible?flightBar.height:0)+8;width:Math.min(theme.sideSheet,w.width-40);height:Math.min(900,w.height-(flightBar.visible?flightBar.height:0)-20);background:Rectangle{color:theme.glass;border.color:theme.lineStrong;radius:14}onAboutToShow:hardwareContent.active=true;contentItem:Loader{id:hardwareContent;objectName:"hardwareContent";anchors.fill:parent;active:false;sourceComponent:Component{HardwarePanel{anchors.fill:parent;anchors.margins:16;video:vd;telemetry:t;onCloseRequested:hardwarePopup.close();onOpenPreflight:{hardwarePopup.close();preflightPopup.open()}}}}}
+ Popup{id:hardwarePopup;objectName:"hardwarePopup";modal:false;x:w.width-width-12;y:(flightBar.visible?flightBar.height:0)+8;width:Math.min(theme.sideSheet,w.width-40);height:Math.min(900,w.height-(flightBar.visible?flightBar.height:0)-20);background:Rectangle{color:theme.glassDense;border.color:theme.lineStrong;radius:14}onAboutToShow:hardwareContent.active=true;contentItem:Loader{id:hardwareContent;objectName:"hardwareContent";anchors.fill:parent;active:false;sourceComponent:Component{HardwarePanel{anchors.fill:parent;anchors.margins:16;video:vd;telemetry:t;onCloseRequested:hardwarePopup.close();onOpenPreflight:{hardwarePopup.close();preflightPopup.open()}}}}}
  // Opened from the flight bar: a side sheet on the right, never a modal over the centre of the video.
  // «Зв’язок»: the last minute of the link as charts (opened from the link block on the flight bar).
- Popup{id:controllerSidePopup;objectName:"controllerSidePopup";modal:false;x:w.width-width-12;y:(flightBar.visible?flightBar.height:0)+8;width:Math.min(theme.sideSheet,w.width-40);height:Math.min(900,w.height-(flightBar.visible?flightBar.height:0)-20);background:Rectangle{color:theme.glass;border.color:theme.lineStrong;radius:14}onAboutToShow:controllerSideContent.active=true;onClosed:controllerSideContent.active=false;contentItem:Loader{id:controllerSideContent;objectName:"controllerSideContent";anchors.fill:parent;active:false;sourceComponent:Component{ControllerPanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:controllerSidePopup.close()}}}}
+ Popup{id:controllerSidePopup;objectName:"controllerSidePopup";modal:false;x:w.width-width-12;y:(flightBar.visible?flightBar.height:0)+8;width:Math.min(theme.sideSheet,w.width-40);height:Math.min(900,w.height-(flightBar.visible?flightBar.height:0)-20);background:Rectangle{color:theme.glass;border.color:theme.lineStrong;radius:14}onAboutToShow:controllerSideContent.active=true;onClosed:controllerSideContent.active=false;contentItem:Loader{id:controllerSideContent;objectName:"controllerSideContent";anchors.fill:parent;active:false;sourceComponent:Component{ControllerPanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:controllerSidePopup.close();onInstructionsRequested:{controllerSidePopup.close();w.openInstructions("radio")}}}}}
  // Measuring the video delay: a big square flashes; the camera looks at it.
  Popup{id:delayPopup;objectName:"delayPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(620,w.width-40);height:Math.min(620,w.height-40);closePolicy:Popup.NoAutoClose;background:Rectangle{color:"black";radius:14}
   onClosed:videoDelay.stop()

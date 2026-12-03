@@ -67,7 +67,6 @@ MODELS = {
     "hardwareE2ERuntime": ("hardware_e2e_runtime", "HardwareE2ERuntime"),
     "controllerRuntime": ("controller_runtime", "ControllerRuntime"),
     "flightAlerts": ("flight_alerts_runtime", "FlightAlertsRuntime"),
-    "presetsRuntime": ("presets_runtime", "PresetsRuntime"),
     "dvrRuntime": ("dvr_runtime", "DvrRuntime"),
     "linkMonitor": ("link_monitor", "LinkMonitor"),
     "linkDoctor": ("link_doctor", "LinkDoctor"),
