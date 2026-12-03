@@ -427,6 +427,10 @@ def main():
         may_probe=not_armed,
     )
     link_doctor._fc_link = fc_link
+    from fc_port_bridge import FcPortBridge
+
+    fc_port_bridge = FcPortBridge(fc_link)
+    app._runtime_refs = app._runtime_refs + (fc_port_bridge,)
     from extra_windows import ExtraWindowsRuntime
 
     extra_windows = ExtraWindowsRuntime(
@@ -671,6 +675,7 @@ def main():
         ('cameraNight', camera_night),
         ('radioSetup', radio_setup),
         ('videoDelay', video_delay),
+        ('fcPortBridge', fc_port_bridge),
         ('videoPresets', video_preset_runtime),
         ('connectionsRuntime', connections),
         ('uiPreferences', ui_preferences),

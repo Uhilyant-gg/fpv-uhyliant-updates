@@ -257,6 +257,14 @@ Item {
      }
     }
     below: [
+     // The flight controller as a port on this PC (owner, 2026-12-03): configurators connect here.
+     Text {
+      objectName: "fcPortBridge"
+      visible: fcLink.streaming && typeof fcPortBridge !== "undefined" && fcPortBridge !== null
+      text: visible ? "На цьому ПК: " + fcPortBridge.text + " (налаштовуйте лише на землі)" : ""
+      color: root.sub; font.pixelSize: 12; wrapMode: Text.WordWrap
+      Layout.fillWidth: true
+     },
      Text {
       objectName: "fcUartAuditResult"
       visible: fcLink.uartAuditText !== ""
