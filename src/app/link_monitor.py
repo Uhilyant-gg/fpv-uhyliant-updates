@@ -8,9 +8,11 @@ says when the link is back. Recovery itself is automatic and unlimited.
 
 from __future__ import annotations
 
+import tempfile
 import time
+from pathlib import Path
 
-from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
+from PySide6.QtCore import Property, QObject, QTimer, QUrl, Signal, Slot
 from PySide6.QtMultimedia import QVideoSink
 from simulation import NOT_SIMULATED, Simulated
 
@@ -25,13 +27,17 @@ RESTORED_SHOWN_S = 3.0
 RETRY_EVERY_S = 10.0
 # The link graph on the flight bar: frames received in each of the last seconds.
 HISTORY_SECONDS = 60
+# While the video plays, a small copy of a frame is kept this often: when the link is lost the picture
+# stays under the OSD (owner, 2026-12-03), marked as the last frame, instead of going black.
+SNAPSHOT_EVERY_S = 1.0
+SNAPSHOT_WIDTH = 960
 
 
 class LinkMonitor(Simulated, QObject):
     changed = Signal()
     retryNeeded = Signal()
 
-    def __init__(self, clock=time.monotonic, tick_ms=500):
+    def __init__(self, clock=time.monotonic, tick_ms=500, snapshot_dir=None):
         super().__init__()
         self._clock = clock
         self._sink = None
@@ -45,6 +51,11 @@ class LinkMonitor(Simulated, QObject):
         self._count = 0
         self._bucket_start = None
         self._size = ""
+        self._snapshot = None  # QImage of a recent frame
+        self._snapshot_at = None
+        self._snapshot_url = ""
+        self._snapshot_dir = Path(snapshot_dir) if snapshot_dir else Path(tempfile.gettempdir())
+        self._snapshot_n = 0
         self._timer = QTimer(self)
         self._timer.setInterval(tick_ms)
         self._timer.timeout.connect(self.evaluate)
@@ -85,6 +96,39 @@ class LinkMonitor(Simulated, QObject):
         if (v := self.simulated('fps')) is not NOT_SIMULATED:
             return v
         return self._history[-1] if self._history else 0
+
+    @Property(str, notify=changed)
+    def lastFrameUrl(self):
+        """The last frame before the link was lost (a file), shown under the OSD; "" while the video plays."""
+        return self._snapshot_url if self._lost_since is not None else ""
+
+    def _keep_snapshot(self, frame):
+        now = self._clock()
+        if self._snapshot_at is not None and now - self._snapshot_at < SNAPSHOT_EVERY_S:
+            return
+        self._snapshot_at = now
+        try:
+            image = frame.toImage()
+        except (AttributeError, RuntimeError):
+            return
+        if image is None or image.isNull():
+            return
+        if image.width() > SNAPSHOT_WIDTH:
+            image = image.scaledToWidth(SNAPSHOT_WIDTH)
+        self._snapshot = image
+
+    def _write_snapshot(self):
+        """At the moment of the loss: the kept frame into a file for QML (a new name each time)."""
+        self._snapshot_url = ""
+        if self._snapshot is None:
+            return
+        self._snapshot_n += 1
+        path = self._snapshot_dir / f"fpv-last-frame-{self._snapshot_n % 2}.jpg"
+        try:
+            if self._snapshot.save(str(path), "JPG", 85):
+                self._snapshot_url = QUrl.fromLocalFile(str(path)).toString() + f"?n={self._snapshot_n}"
+        except (OSError, RuntimeError):
+            pass
 
     @Property(str, notify=changed)
     def text(self):
@@ -129,6 +173,7 @@ class LinkMonitor(Simulated, QObject):
         self._history = []
         self._count = 0
         self._bucket_start = self._clock() if active else None
+        self._snapshot, self._snapshot_at, self._snapshot_url = None, None, ""
         if active:
             self._timer.start()
         else:
@@ -145,6 +190,8 @@ class LinkMonitor(Simulated, QObject):
         self._last_frame = self._clock()
         self._seen_frame = True
         self._count += 1
+        if frame is not None:
+            self._keep_snapshot(frame)
         try:
             size = f"{frame.width()}×{frame.height()}"
         except AttributeError:
@@ -170,6 +217,7 @@ class LinkMonitor(Simulated, QObject):
         limit = LOST_AFTER_S if self._seen_frame else STARTUP_GRACE_S
         if self._lost_since is None and now - self._last_frame > limit:
             self._lost_since = self._last_frame
+            self._write_snapshot()
             self._last_retry = now
             self.retryNeeded.emit()
         elif self._lost_since is not None and now - self._last_retry >= RETRY_EVERY_S:

@@ -22,6 +22,7 @@ POLL_MS = 3000
 LOCATION_EVERY_S = 30  # while the dish gives its position
 LOCATION_RETRY_S = 600  # while it does not (Starlink stopped giving it in May 2026)
 SKY_MAP_EVERY_S = 30  # the sky map changes slowly (the dish fills it as satellites pass)
+HISTORY_EVERY_S = 10  # the dish's quality: its per-second history, 5 minutes of it
 
 
 class StarlinkRuntime(Simulated, QObject):
@@ -30,6 +31,7 @@ class StarlinkRuntime(Simulated, QObject):
     _cause = Signal(str)
     _located = Signal(object)
     _sky = Signal(object)
+    _hist = Signal(object)
 
     def __init__(
         self,
@@ -67,6 +69,12 @@ class StarlinkRuntime(Simulated, QObject):
         self._cause.connect(self._apply_cause)
         self._located.connect(self._apply_location)
         self._sky.connect(self._apply_sky)
+        self._hist.connect(self._apply_quality)
+        self._quality: dict = {}
+        self._hist_at = -1e9
+        self._hist_busy = False
+        self._flight_bytes = 0.0  # what the dish moved while on the flight screen (from its status)
+        self._traffic_at = None
         self._sky_map: dict = {}
         self._sky_at = -1e9
         self._sky_busy = False
@@ -173,6 +181,43 @@ class StarlinkRuntime(Simulated, QObject):
             return v
         return dict(self._safety)
 
+    @Property("QVariantMap", notify=changed)
+    def quality(self):
+        """The link quality: pct (last minute), series (5 min), traffic; empty until the dish answers."""
+        if (v := self.simulated('quality')) is not NOT_SIMULATED:
+            return v
+        if not self._quality:
+            return {}
+        return {**self._quality, "flightMb": round(self._flight_bytes / 1e6, 1)}
+
+    def _ask_history(self, host):
+        if self._hist_busy or self._clock() - self._hist_at < HISTORY_EVERY_S:
+            return
+        self._hist_busy, self._hist_at = True, self._clock()
+
+        def work():
+            try:
+                message = self._with_session(host, lambda s: sd.call(s.open_tcp, sd.GET_HISTORY, sd.DISH_GET_HISTORY))
+                found = sd.quality(sd.history(message))
+            except Exception:
+                found = None
+            self._hist.emit(found)
+
+        self._run(work)
+
+    def _apply_quality(self, found):
+        self._hist_busy = False
+        if found is not None and found != self._quality:
+            self._quality = dict(found)
+            self.changed.emit()
+
+    def _count_traffic(self):
+        now = self._clock()
+        if self._traffic_at is not None and now - self._traffic_at < 30:
+            mbps = float(self._data.get("downMbps") or 0) + float(self._data.get("upMbps") or 0)
+            self._flight_bytes += mbps * 1e6 / 8 * (now - self._traffic_at)
+        self._traffic_at = now
+
     @Property(str, notify=changed)
     def lastOutageCause(self):
         if (v := self.simulated('lastOutageCause')) is not NOT_SIMULATED:
@@ -193,6 +238,7 @@ class StarlinkRuntime(Simulated, QObject):
     def setActive(self, active):
         self._active = bool(active)
         if self._active:
+            self._flight_bytes, self._traffic_at = 0.0, None
             self._timer.start()
             self.poll()
         else:
@@ -344,10 +390,12 @@ class StarlinkRuntime(Simulated, QObject):
         else:
             self._available, self._reason, self._data = True, "", result
             self._learn_mount()
+            self._count_traffic()
             host = self._host()
             if host:
                 self._ask_location(host)
                 self._ask_sky_map(host)
+                self._ask_history(host)
         self._safety = self._gate.observe(self._available, self._data)
         self.changed.emit()
 
@@ -357,6 +405,7 @@ class StarlinkRuntime(Simulated, QObject):
         host = self._host()
         if not host or seconds <= 0:
             return
+        self._last_cause = ""  # an older outage's cause must not be read as this one's
 
         def work():
             try:

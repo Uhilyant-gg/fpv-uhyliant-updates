@@ -228,3 +228,27 @@ def test_dish_attitude_from_its_quaternion():
     flat = sd.dish_attitude(math.cos(math.radians(-45)), 0.0, math.sin(math.radians(-45)), 0.0)
     assert flat is not None and flat["yawDeg"] is not None
     assert sd.dish_attitude(0, 0, 0, 0) is None
+
+
+def test_quality_from_the_dishs_own_history():
+    from starlink_dish import quality
+
+    n = 300
+    hist = {
+        "current": 1000,
+        "drop": [0.0] * 900,
+        "obstructed": [False] * 900,
+        "latency": [40.0] * 900,
+        "down": [2e6] * 900,
+        "up": [5e5] * 900,
+    }
+    for k in range(1000 - 10, 1000):  # the last 10 s: half the pings lost, 2 s blocked
+        hist["drop"][k % 900] = 0.5
+    hist["obstructed"][999 % 900] = True
+    hist["obstructed"][998 % 900] = True
+    q = quality(hist)
+    assert len(q["series"]) == n // 5
+    assert q["series"][0]["q"] == 100 and q["series"][-1]["blocked"] and q["series"][-1]["q"] < 50
+    assert q["pct"] == round((50 * 100 + 8 * 50) / 60)
+    assert q["downMbps"] == 2.0 and q["upMbps"] == 0.5 and q["mb"] == round(2.5e6 * 300 / 8 / 1e6, 1)
+    assert quality({"current": 0, "drop": []}) == {}

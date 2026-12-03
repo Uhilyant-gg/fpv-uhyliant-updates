@@ -96,6 +96,64 @@ Item {
    Text { objectName: "starlinkState"; text: "Антена: " + root.rows[0].detail; color: theme.text; font.pixelSize: 18; font.bold: true }
   }
 
+  // Quality over the last 5 minutes (owner, 2026-12-03): one bar per 5 s, red when the sky was blocked.
+  Rectangle {
+   objectName: "starlinkQuality"
+   readonly property var q: starlinkDish.quality || ({})
+   visible: (q.series || []).length > 0
+   Layout.fillWidth: true
+   implicitHeight: qualityColumn.implicitHeight + 20
+   radius: theme.radius
+   color: theme.surface2
+   border.color: theme.line
+   ColumnLayout {
+    id: qualityColumn
+    anchors.fill: parent
+    anchors.margins: 10
+    spacing: 6
+    RowLayout {
+     Text { text: "Якість зв’язку"; color: theme.text; font.pixelSize: 15; font.bold: true; Layout.fillWidth: true }
+     Text {
+      objectName: "starlinkQualityPct"
+      text: (parent.parent.parent.q.pct !== undefined ? parent.parent.parent.q.pct : "—") + "%"
+      color: parent.parent.parent.q.pct >= 90 ? theme.ok : (parent.parent.parent.q.pct >= 70 ? theme.warn : theme.bad)
+      font.pixelSize: 20; font.bold: true
+     }
+    }
+    Item {
+     Layout.fillWidth: true
+     Layout.preferredHeight: 60
+     readonly property var series: parent.parent.q.series || []
+     Rectangle { anchors.fill: parent; color: theme.surface; radius: 4 }
+     Row {
+      anchors.fill: parent
+      anchors.margins: 2
+      spacing: 1
+      Repeater {
+       model: parent.parent.series.length
+       Rectangle {
+        readonly property var p: parent.parent.series[index] || ({})
+        width: Math.max(2, (parent.width - parent.parent.series.length) / Math.max(1, parent.parent.series.length))
+        height: Math.max(2, (parent.height) * (p.q || 0) / 100)
+        anchors.bottom: parent.bottom
+        color: p.blocked ? theme.bad : (p.q >= 90 ? theme.ok : (p.q >= 70 ? theme.warn : theme.bad))
+       }
+      }
+     }
+    }
+    RowLayout {
+     Text { text: "5 хв тому"; color: theme.textFaint; font.pixelSize: 11; Layout.fillWidth: true }
+     Text { text: "зараз"; color: theme.textFaint; font.pixelSize: 11 }
+    }
+    Text {
+     objectName: "starlinkTraffic"
+     readonly property var q: parent.parent.q
+     text: "Трафік антени: ↓ " + String(q.downMbps || 0).replace(".", ",") + " ↑ " + String(q.upMbps || 0).replace(".", ",") + " Мбіт/с · за 5 хв " + String(q.mb || 0).replace(".", ",") + " МБ" + (q.flightMb !== undefined ? " · за політ " + String(q.flightMb).replace(".", ",") + " МБ" : "")
+     color: theme.textDim; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true
+    }
+   }
+  }
+
   // The dish's way back: shown step by step, as the dish reports it.
   Rectangle {
    objectName: "starlinkPath"

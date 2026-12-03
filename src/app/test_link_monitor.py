@@ -178,3 +178,40 @@ def test_the_size_of_the_frames_actually_shown():
     assert monitor.frameSize == ""
     sink.videoFrameChanged.emit(SizedFrame(True))
     assert monitor.frameSize == "1280×720"
+
+
+def test_the_last_frame_stays_under_the_osd_when_the_link_is_lost(tmp_path):
+    from PySide6.QtCore import QCoreApplication
+    from PySide6.QtGui import QColor, QImage
+
+    QCoreApplication.instance() or QCoreApplication([])
+
+    class Frame:
+        def isValid(self):
+            return True
+
+        def width(self):
+            return 1280
+
+        def height(self):
+            return 720
+
+        def toImage(self):
+            image = QImage(1280, 720, QImage.Format.Format_RGB32)
+            image.fill(QColor("red"))
+            return image
+
+    clock = Clock()
+    monitor = LinkMonitor(clock=clock, snapshot_dir=tmp_path)
+    sink = Sink()
+    monitor.setVideoSink(sink)
+    monitor.setActive(True)
+    sink.videoFrameChanged.emit(Frame())
+    assert monitor.lastFrameUrl == "", "nothing while the video plays"
+    clock.now += LOST_AFTER_S + 0.5
+    monitor.evaluate()
+    assert monitor.lost and monitor.lastFrameUrl.startswith("file://")
+    saved = QImage(str(next(tmp_path.glob("fpv-last-frame-*.jpg"))))
+    assert saved.width() == 960, "a small copy"
+    sink.videoFrameChanged.emit(Frame())
+    assert monitor.lastFrameUrl == "", "the video is back"

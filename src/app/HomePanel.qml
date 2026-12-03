@@ -98,8 +98,9 @@ Item {
   for (var i = 0; i < connectionsRuntime.types.length; i++) if (connectionsRuntime.types[i].key === key) return connectionsRuntime.types[i].label
   return ""
  }
- function canFly(deviceId) { return canEnterFpv(deviceId) && connectionReady(deviceId) }
+ function canFly(deviceId) { return !updater.updateRequired && canEnterFpv(deviceId) && connectionReady(deviceId) }
  function flyHint(deviceId) {
+  if (updater.updateRequired) return "Ця версія станції застаріла й небезпечна: спершу оновіть її до " + updater.requiredVersion + "."
   if (!canEnterFpv(deviceId)) return "Для камери ще не налаштовано відеопотік."
   if (!(connectionsRuntime.selected[deviceId] || "")) return "Спершу виберіть тип підключення."
   if (!connectionReady(deviceId)) return "Вибране підключення зараз недоступне."
@@ -166,6 +167,8 @@ Item {
  readonly property var primary: {
   if (devicesModel.homeItems.length === 0)
    return {text: devicesModel.pendingCount ? "Відкрити пристрої" : "Знайти пристрій", action: "find-camera", enabled: true}
+  // A version the owner marked unsafe does not fly until it is updated (signed manifest: minVersion).
+  if (updater.updateRequired) return {text: "⬆  Спершу оновіть станцію до " + updater.requiredVersion, action: "update", enabled: true}
   if (root.canFly(root.focusId)) return {text: "▶  Почати політ", action: "fly", enabled: true}
   var next = homeDashboard.nextAction
   if (next.available && next.action !== "show-video" && next.action !== "connect-camera" && next.action !== "find-camera")
@@ -173,7 +176,8 @@ Item {
   return {text: "▶  Почати політ", action: "fly", enabled: false}
  }
  function runPrimary() {
-  if (primary.action === "fly") root.connectDevice(root.focusId)
+  if (primary.action === "update") { if (updater.updateState === "ready") updater.install(); else if (updater.updateState === "available") updater.download(); else root.openUpdate() }
+  else if (primary.action === "fly") root.connectDevice(root.focusId)
   else if (primary.action === "find-camera") root.openDevices()
   else root.runNextAction(primary.action)
  }

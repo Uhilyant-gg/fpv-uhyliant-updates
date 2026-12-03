@@ -275,7 +275,14 @@ def main():
             return False, 'Не вдалося зробити копію даних станції перед оновленням. Перевірте місце на диску.'
         return ok, why
 
-    u = Updater(x.install_root, update_guard, network=not x.first_run_acceptance_smoke)
+    import app_paths as _paths
+
+    u = Updater(
+        x.install_root,
+        update_guard,
+        network=not x.first_run_acceptance_smoke,
+        settings=_paths.settings(_paths.MAIN),  # the station-wide «must update» stays known offline
+    )
     diag_events = DiagnosticEvents()
     timeline = TimelineRuntime()
     fwsession = FirmwareUpdateSession(fwexec, d, events=diag_events)
@@ -456,9 +463,12 @@ def main():
         lambda host, path, _api=video_presets.CameraApi(): _api.call(host, camera_logins(), path),
     )
     from radio_setup import RadioSetup
+    from video_delay import VideoDelayMeter
+
+    video_delay = VideoDelayMeter()
 
     radio_setup = RadioSetup()
-    app._runtime_refs = app._runtime_refs + (camera_night, radio_setup)
+    app._runtime_refs = app._runtime_refs + (camera_night, radio_setup, video_delay)
     v.host_resolver = connections.host_for
     secondary.host_resolver = connections.host_for
     v.push_resolver = connections.push_url_for
@@ -660,6 +670,7 @@ def main():
         ('controllerActions', controller_actions),
         ('cameraNight', camera_night),
         ('radioSetup', radio_setup),
+        ('videoDelay', video_delay),
         ('videoPresets', video_preset_runtime),
         ('connectionsRuntime', connections),
         ('uiPreferences', ui_preferences),

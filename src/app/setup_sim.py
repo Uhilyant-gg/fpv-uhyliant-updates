@@ -429,6 +429,34 @@ class SetupSimRuntime(QObject):
             'mount': {'angle': 35, 'source': 'auto', 'autoAngle': 35, 'samples': 40, 'needed': 40},
             'droneHeading': -1.0,  # the teaching flight has the flight controller's heading
             'dishHeading': 181.4,
+            'quality': self._starlink_quality(obstructed, latency),
+        }
+
+    def _starlink_quality(self, obstructed, latency):
+        # 5 minutes in 5-second points: a dip now and then; an obstruction or loss pulls it down.
+        t = int(self._elapsed())
+        series = []
+        for k in range(60):
+            moment = t - (59 - k) * 5
+            dip = (moment // 5) % 23 == 0
+            bad = (obstructed or self._has('loss')) and k >= 50
+            q = 55 if bad else (80 if dip else 97 + (moment % 3))
+            series.append(
+                {
+                    'q': min(100, q),
+                    'drop': round(100 - min(100, q), 1),
+                    'ms': latency,
+                    'blocked': obstructed and k >= 50,
+                }
+            )
+        last = series[-12:]
+        return {
+            'pct': round(sum(p['q'] for p in last) / len(last)),
+            'series': series,
+            'downMbps': 3.1,
+            'upMbps': 0.4,
+            'mb': 131.3,
+            'flightMb': round(0.44 * self._elapsed(), 1),
         }
 
     def _compute(self):
@@ -454,6 +482,21 @@ class SetupSimRuntime(QObject):
                 'level': doctor['level'],
                 'text': doctor['text'],
                 'details': doctor['details'],
+                # Two outages for show in «Зв’язок» and how their side is named.
+                'outages': [
+                    {
+                        'time': '12:04:51',
+                        'seconds': 4,
+                        'side': 'тарілка',
+                        'cause': 'перешкода в небі (дерева, будівлі, корпус дрона)',
+                    },
+                    {
+                        'time': '12:09:17',
+                        'seconds': 2,
+                        'side': 'інтернет / сервер',
+                        'cause': 'Starlink працював — причина між Starlink і ПК (інтернет, ZeroTier)',
+                    },
+                ],
             },
             'starlinkDish': self._starlink(),
             'connections': {

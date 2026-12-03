@@ -94,7 +94,13 @@ def summarize(samples: list[dict], events: list[dict], started: str, ended: str,
             and text != "Визначаю причину…"
         ):
             causes.append(text)
+    sides: dict[str, int] = {}
+    for event in events:
+        if event.get("kind") == "outage" and "бік: " in event.get("text", ""):
+            side = event["text"].split("бік: ", 1)[1].split(" · ", 1)[0]
+            sides[side] = sides.get(side, 0) + 1
     return {
+        "outageSides": sides,
         "started": started,
         "ended": ended,
         "durationS": round(duration),
@@ -120,6 +126,10 @@ def summary_lines(summary: dict) -> list[str]:
         )
     else:
         lines.append("Обривів відео не було")
+    if summary.get("outageSides"):
+        lines.append(
+            "Де обривався зв’язок: " + ", ".join(f"{side} — {n}" for side, n in summary["outageSides"].items())
+        )
     if summary.get("fpsAvg") is not None:
         lines.append(
             f"Кадрів за секунду: у середньому {summary['fpsAvg']:g}, найменше {summary['fpsMin']:g}".replace(".", ",")
@@ -435,6 +445,12 @@ class BlackBoxRuntime(QObject):
     def note(self, text):
         if self._log is not None and text:
             self._log.event(str(text))
+
+    @Slot(str)
+    def noteOutage(self, text):
+        """One outage with the side it happened on (from the link doctor)."""
+        if self._log is not None and text:
+            self._log.event(str(text), "outage")
 
     def _begin(self):
         header = dict(self._header() or {})

@@ -355,10 +355,11 @@ Rectangle {
    caption: "Starlink"
    value: safety.blocked === true ? safety.text
      : (root.starlinkText !== "" ? root.starlinkText : (known && starlinkDish.available ? (starlinkDish.status.stateText || "стан невідомий") : "антена не відповідає"))
+       + (known && starlinkDish.available && safety.blocked !== true && (starlinkDish.quality || {}).pct !== undefined ? " · " + starlinkDish.quality.pct + "%" : "")
    level: safety.blocked === true ? "problem"
      : (root.starlinkText !== "" ? (root.starlinkText === "на зв’язку" ? "ready" : "attention") : (known && starlinkDish.available ? (starlinkDish.status.stateText === "на зв’язку" ? "ready" : "attention") : "unknown"))
    onClicked: root.openStarlink()
-   HoverHint { text: "Стан антени Starlink. Натисніть, щоб побачити подробиці." }
+   HoverHint { text: "Стан антени Starlink і якість зв’язку за останню хвилину (100% — без втрат). Натисніть, щоб побачити графік і подробиці." }
   }
 
   Text {
