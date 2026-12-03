@@ -22,7 +22,7 @@
 
 ## Open items (keep current)
 
-- 2.0.40 (collecting, not released; owner's remarks on 2.0.39): «Пресети відео» → AUTO limits: a typed value
+- 2.0.40 (2026-12-03): RELEASING to the test channel («випускай»); owner's remarks on 2.0.39: «Пресети відео» → AUTO limits: a typed value
   beside each slider (only one within the limits; bitrate up to 12 = Mbit/s, from 100 = kbit/s), the lowest
   bitrate from 100 kbit/s (was 256), limits kept station-wide (`_autoLimits` in the presets file; were lost with
   no camera picked, e.g. in the simulation, and a dragged slider kept its old position), the window's
