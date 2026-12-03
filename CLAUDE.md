@@ -22,8 +22,11 @@
 
 ## Open items (keep current)
 
-- 2.0.39 (2026-12-03): RELEASING to the test channel on the owner's «випускай» (PR to main, then the release
-  run). Contents (owner's remarks on 2.0.38): 1) «Пресети відео» = one list for all
+- 2.0.39 (2026-12-03): RELEASED to the test channel (PR #252 + #253, run 47120847025 green; public manifest =
+  2.0.39). The first run 47117594596 failed on Windows-only test issues (camera guard shell tests, FC bridge
+  test timing; fixed in #253); PR CI also caught a real broadcast race (rtp_broadcast: buffered packets now go
+  first). Next: the owner tests 2.0.39 (TX16S script, «Керування дроном» on the ground without propellers,
+  camera guard). Contents (owner's remarks on 2.0.38): 1) «Пресети відео» = one list for all
   cameras, no Кам 1 / Кам 2 tabs, «Межі «Авто»» shared too; each camera's preset is picked on the flight
   bar; Кам 2 (thermal, USB card) takes a preset's size/fps when the card gives them, a bigger size becomes
   the card's largest (usb_mode); the stream is named by the device (no change, owner), presets
@@ -65,7 +68,6 @@
   NOT verified on hardware (never flown: first test on the ground without propellers). Left: 11 FEC/packet
   repeat (agent step 4), agent steps 1–3 (status stream, presets by number, «Авто» on the camera),
   4 (owner messages, no answer yet).
-  Collect more remarks; release on «випускай».
 - 2.0.38 (2026-12-03): RELEASED to the test channel (PR #251, run 47080773452 green; public manifest = 2.0.38). Next: the owner tests 2.0.38 (presets on the real SSC30KQ: HTTP API path, no pause, 720p). Owner's remark on 2.0.37 presets — «Пресети відео» window is
   setup only (a click opens that preset's settings under it, nothing is sent to the camera; «Зараз у камері»
   and the «Авто» switch removed, «Межі «Авто»» stay, «Відновити стандартні» under «⋯», Кам 2 restores the
