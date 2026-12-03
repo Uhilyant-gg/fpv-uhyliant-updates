@@ -33,8 +33,9 @@
   folds under its title (Guide in InstructionsPanel.qml; w.openInstructions(key) opens one). «Пульт»: the
   status card follows controllerActions.via (script = «✓ усі N каналів»; joystick = few channels + offer the
   script; none = «USB Serial (VCP)» + uhpult), «Як поставити скрипт на пульт ›» opens the radio instruction;
-  the old «режим джойстика» texts gone from the card. OPEN QUESTION to the owner: the stick setup wizard
-  (joystick-era) with the script — keep / replace by the FC's channel map. Release only on «випускай».
+  the old «режим джойстика» texts gone from the card. Through the script the sticks are always AETR
+  (owner chose this over reading the FC's channel map): no stick wizard then (controllerWizardRow hidden),
+  the channel list names each stick; the wizard stays for the joystick way. Release only on «випускай».
 - 2.0.39 (2026-12-03): RELEASED to the test channel (PR #252 + #253, run 47120847025 green; public manifest =
   2.0.39). The first run 47117594596 failed on Windows-only test issues (camera guard shell tests, FC bridge
   test timing; fixed in #253); PR CI also caught a real broadcast race (rtp_broadcast: buffered packets now go

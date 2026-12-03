@@ -99,6 +99,10 @@ def to_us(values: list[float]) -> list[int]:
     return [int(round(1000 + max(0.0, min(65535.0, v)) / 65535 * 1000)) for v in vals]
 
 
+# The usual order of the sticks on the radio's channels (EdgeTX default; Betaflight/ArduPilot default too).
+AETR = {"крен": 0, "тангаж": 1, "газ": 2, "рискання": 3}
+
+
 class ControllerActions(QObject):
     changed = Signal()
     channelsChanged = Signal()
@@ -164,7 +168,10 @@ class ControllerActions(QObject):
         return None
 
     def _stick_channels(self) -> dict[int, str]:
-        """Channel → stick name from the saved controller profile."""
+        """Channel → stick name. Through our script: the radios' usual AETR, nothing to set up (owner,
+        2026-12-03; the panel shows which channel is which stick); as a joystick: the saved profile."""
+        if self._via == "script":
+            return {ch: name for name, ch in AETR.items()}
         try:
             mapping = self._sticks(self._controller) or {}
         except Exception:  # a broken profile file must not stop the switches
@@ -221,7 +228,7 @@ class ControllerActions(QObject):
     def sticks(self):
         """Stick name → channel index (from the saved profile; AETR when there is none)."""
         found = {name: ch for ch, name in self._stick_channels().items()}
-        return found or {"крен": 0, "тангаж": 1, "газ": 2, "рискання": 3}
+        return found or dict(AETR)
 
     @Property(bool, notify=changed)
     def learning(self):

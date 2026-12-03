@@ -342,7 +342,11 @@ Item {
    }
   }
 
+  // The stick setup (joystick era). Through our script the sticks are the radios' usual AETR (owner,
+  // 2026-12-03): nothing to set up; the channel list above names each stick.
   RowLayout {
+   objectName: "controllerWizardRow"
+   visible: root.via !== "script"
    Layout.fillWidth: true
    spacing: 8
    Button {
