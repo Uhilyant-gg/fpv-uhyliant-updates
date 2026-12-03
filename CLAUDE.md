@@ -22,7 +22,8 @@
 
 ## Open items (keep current)
 
-- 2.0.40 (2026-12-03): RELEASING to the test channel («випускай»); owner's remarks on 2.0.39: «Пресети відео» → AUTO limits: a typed value
+- 2.0.40 (2026-12-03): RELEASED to the test channel (PR #254, run 47181309216 green; public manifest =
+  2.0.40). Next: the owner tests 2.0.40 and sends remarks. Owner's remarks on 2.0.39: «Пресети відео» → AUTO limits: a typed value
   beside each slider (only one within the limits; bitrate up to 12 = Mbit/s, from 100 = kbit/s), the lowest
   bitrate from 100 kbit/s (was 256), limits kept station-wide (`_autoLimits` in the presets file; were lost with
   no camera picked, e.g. in the simulation, and a dragged slider kept its old position), the window's
@@ -41,7 +42,7 @@
   PresetsPanel.qml / presets_runtime.py deleted, settings_presets.PresetStore stays for backups/transfer;
   station settings open on «Пульт». «Обладнання»: denser background (theme.glassDense) and at the bottom
   «⟳ Перезавантажити камеру» (asks first; CameraGuard.reboot over SSH, never while armed, not in the
-  simulation; later the Raspberry Pi too). Release only on «випускай».
+  simulation; later the Raspberry Pi too). CI pins ruff 0.8.6: format with `python -m ruff` at that version.
 - 2.0.39 (2026-12-03): RELEASED to the test channel (PR #252 + #253, run 47120847025 green; public manifest =
   2.0.39). The first run 47117594596 failed on Windows-only test issues (camera guard shell tests, FC bridge
   test timing; fixed in #253); PR CI also caught a real broadcast race (rtp_broadcast: buffered packets now go
