@@ -227,14 +227,20 @@ class RtpTapTransport:
         if not opened:
             self._fail('destination-refused')
             return
-        with self._lock:
-            buffered, self._buffer = self._buffer, []
-            self._publisher = publisher
-            self._payload_type = payload_type
-            self._state = 'live'
-            self._started = self._clock()
-        for packet in buffered:
-            self._write(publisher, packet)
+        # The buffered packets go first, in order: packets that arrive meanwhile join the buffer, and only
+        # once it is empty do new packets go straight to the publisher (they overtook the buffer before).
+        while True:
+            with self._lock:
+                buffered, self._buffer = self._buffer, []
+                if not buffered:
+                    self._publisher = publisher
+                    self._payload_type = payload_type
+                    self._state = 'live'
+                    self._started = self._clock()
+                    return
+            for packet in buffered:
+                if not self._write(publisher, packet):
+                    return
 
     def _write(self, publisher, packet):
         try:

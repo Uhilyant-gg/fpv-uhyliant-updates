@@ -201,3 +201,31 @@ def test_counters_grow_only_with_published_packets():
     instance.send(packet(96, b'x' * 1000))
     assert instance.snapshot()['packets'] == 2
     assert instance.snapshot()['bytes'] >= 1000
+
+
+def test_buffered_packets_go_out_first_and_in_order():
+    """A packet arriving while the buffer is being written must not overtake it (it did: CI run 47116181454)."""
+    import threading
+
+    started, release = threading.Event(), threading.Event()
+
+    class SlowPublisher(FakePublisher):
+        def send(self, data):
+            if not self.sent:
+                started.set()
+                release.wait(2)
+            super().send(data)
+
+    publisher = SlowPublisher({})
+    instance = tap(publisher)
+    instance.start()
+    first = h264_sets(96)
+    instance.send(first)
+    assert started.wait(2), 'the buffered packet is being written'
+    assert instance.snapshot()['state'] != 'live', 'not live before the buffer is out'
+    late = packet(96, b'late')
+    instance.send(late)
+    release.set()
+    assert wait_live(instance)
+    assert publisher.sent == [first, late]
+    assert instance.snapshot()['packets'] == 2
