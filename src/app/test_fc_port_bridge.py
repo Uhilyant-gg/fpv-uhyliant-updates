@@ -6,12 +6,20 @@ import sys
 from pathlib import Path
 
 SCRIPT = r"""
-import sys
+import sys, time
 from PySide6.QtCore import QCoreApplication, QObject, Signal
 from PySide6.QtNetwork import QTcpSocket
 from fc_port_bridge import FcPortBridge
 
 app = QCoreApplication(sys.argv)
+
+def until(check, seconds=5):
+    # The connection and the bytes arrive through the event loop: slower on Windows, so wait for them.
+    deadline = time.monotonic() + seconds
+    while not check() and time.monotonic() < deadline:
+        app.processEvents()
+        time.sleep(0.01)
+    return check()
 
 class Fc(QObject):
     rawData = Signal(bytes)
@@ -30,22 +38,21 @@ assert bridge._server.serverAddress().toString() == "127.0.0.1", "only this PC"
 client = QTcpSocket()
 client.connectToHost("127.0.0.1", port)
 assert client.waitForConnected(2000)
-for _ in range(20):
-    app.processEvents()
+until(lambda: bridge.clients == 1)
 assert bridge.clients == 1 and fc.external == [True], "the station stops its own questions"
 client.write(b"$M<\x00\x64\x64"); client.flush()
-for _ in range(50):
-    app.processEvents()
-    if fc.sent: break
+until(lambda: bool(fc.sent))
 assert fc.sent == [b"$M<\x00\x64\x64"]
 fc.rawData.emit(b"$M>answer")
-for _ in range(50):
-    app.processEvents()
-    if client.waitForReadyRead(20): break
-assert bytes(client.readAll()) == b"$M>answer"
+got = bytearray()
+def read():
+    client.waitForReadyRead(10)
+    got.extend(bytes(client.readAll()))
+    return bytes(got) == b"$M>answer"
+until(read)
+assert bytes(got) == b"$M>answer"
 client.disconnectFromHost()
-for _ in range(50):
-    app.processEvents()
+until(lambda: bridge.clients == 0)
 assert bridge.clients == 0 and fc.external[-1] is False
 print("ok")
 """
