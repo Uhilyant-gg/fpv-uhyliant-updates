@@ -31,7 +31,9 @@
   reaction), the size kept; «AUTO» sliders + «ЗАРАЗ» in the presets window; works for Кам 2 too (bitrate
   only). FEC/packet repeat wait for the camera agent (P0.12 step 4). Not verified on the real SSC30KQ.
   3) «Авто» confirms a step by the camera's API answer, SSH read-back at most every 30 s; the simulation
-  runs the real regulator on the simulated link (autoKey removed).
+  runs the real regulator on the simulated link (autoKey removed). 4) Mouse-wheel zoom of the video under
+  the mouse, towards the cursor (VideoZoom.qml + zoom rect in picture.frag/PictureEffect; main, extra,
+  detached and demo videos). Open: the IR-cut «шторка» (stuck filter → black-and-white) — ask the owner.
   Collect more remarks; release on «випускай».
 - 2.0.38 (2026-12-03): RELEASED to the test channel (PR #251, run 47080773452 green; public manifest = 2.0.38). Next: the owner tests 2.0.38 (presets on the real SSC30KQ: HTTP API path, no pause, 720p). Owner's remark on 2.0.37 presets — «Пресети відео» window is
   setup only (a click opens that preset's settings under it, nothing is sent to the camera; «Зараз у камері»

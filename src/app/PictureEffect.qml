@@ -21,6 +21,8 @@ ShaderEffect {
  property real grain: Number((signal || {}).noise || 0)  // "noise" is reserved in shaders
  property real aspect: width / Math.max(height, 1)
  property real soft: Number((signal || {}).soft || 0)
+ // The mouse-wheel zoom (VideoZoom.rect): the part of the picture shown, x, y, width, height.
+ property vector4d zoom: Qt.vector4d(0, 0, 1, 1)
  property real time: 0
  NumberAnimation on time { running: blocks > 0 || grain > 0; from: 0; to: 1000; duration: 1000000; loops: Animation.Infinite }
  fragmentShader: Qt.resolvedUrl("shaders/picture.frag.qsb")

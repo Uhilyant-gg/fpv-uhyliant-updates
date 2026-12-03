@@ -60,6 +60,7 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "StreamSettingsPanel.qml",
                 "StreamsSidebar.qml",
                 "PictureEffect.qml",
+                "VideoZoom.qml",
                 "RecordingPanel.qml",
                 "TabbedHub.qml",
                 "TimelinePanel.qml",

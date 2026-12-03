@@ -79,7 +79,8 @@ ApplicationWindow {
  Timer{id:osdSettingsTimelineTimer;interval:1200;repeat:false;onTriggered:timelineRuntime.recordEvent("station-osd-settings-saved")}
  Timer{id:videoRecovery;interval:2000;repeat:false;onTriggered:recoverPrimary()} Timer{id:secondaryRecovery;interval:2000;repeat:false;onTriggered:recoverSecondary()}
  Window{id:primaryStreamWindow;visible:connected&&!serviceMode&&primaryDetached;x:w.x+40;y:w.y+40;width:Math.min(960,w.width);height:Math.min(540,w.height);title:"Основний відеопотік · "+devicesModel.activeName;color:"black";onClosing:primaryDetached=false;onVisibleChanged:if(visible)displayRuntime.trackWindow(primaryStreamWindow)
-  VideoOutput{id:detachedPrimaryVideoOut;anchors.fill:parent;fillMode:extraWindows.mainDisplay.fill===true?VideoOutput.PreserveAspectCrop:VideoOutput.PreserveAspectFit;layer.enabled:extraWindows.mainDisplay.adjusted===true;layer.effect:PictureEffect{settings:extraWindows.mainDisplay}}
+  VideoOutput{id:detachedPrimaryVideoOut;anchors.fill:parent;fillMode:extraWindows.mainDisplay.fill===true?VideoOutput.PreserveAspectCrop:VideoOutput.PreserveAspectFit;layer.enabled:extraWindows.mainDisplay.adjusted===true||detachedPrimaryZoom.zoomed;layer.textureSize:detachedPrimaryZoom.textureSize(width,height);layer.smooth:true;layer.effect:PictureEffect{settings:extraWindows.mainDisplay;zoom:detachedPrimaryZoom.rect}
+   VideoZoom{id:detachedPrimaryZoom}}
   OsdOverlay{anchors.fill:parent;anchors.margins:12;visible:station.osdEnabled;positions:station.osdElements;enabledElements:station.osdEnabledElements;corner:station.osdPosition;marks:station.osdMarks;opacityValue:station.osdOpacity;scaleFactor:station.osdScale;telemetry:t;video:vd;landingZone:landingZoneRuntime;starlinkAvailable:starlinkDish.available;starlinkStatus:starlinkDish.status;starlinkSafety:starlinkDish.safety}
   LandingAreaMarker{anchors.fill:parent;active:landingZoneRuntime.enabled;prediction:landingZoneRuntime.prediction;heading:Number(t.heading);scaleFactor:1.2;objectName:"detachedPrimaryLandingMarker"}
   // The same icons and buttons as a small window (owner, 2026-12-02); the main video is not closed from here.
@@ -265,8 +266,11 @@ ApplicationWindow {
     Timer { id: stutterResume; interval: 160; onTriggered: if (!setupDemo.hold) setupDemoPlayer.play() }
     VideoOutput {
      id: setupDemoOut; anchors.fill: parent; fillMode: VideoOutput.PreserveAspectCrop
-     layer.enabled: extraWindows.mainDisplay.adjusted === true || Number(setupDemo.effect.blocks) > 0 || Number(setupDemo.effect.noise) > 0 || Number(setupDemo.effect.soft) > 0
-     layer.effect: PictureEffect { settings: extraWindows.mainDisplay; signal: setupDemo.effect }
+     layer.enabled: extraWindows.mainDisplay.adjusted === true || Number(setupDemo.effect.blocks) > 0 || Number(setupDemo.effect.noise) > 0 || Number(setupDemo.effect.soft) > 0 || demoZoom.zoomed
+     layer.textureSize: demoZoom.textureSize(width, height)
+     layer.smooth: true
+     layer.effect: PictureEffect { settings: extraWindows.mainDisplay; signal: setupDemo.effect; zoom: demoZoom.rect }
+     VideoZoom { id: demoZoom; objectName: "demoVideoZoom" }
     }
     // The licence of the teaching video asks to name its author.
     Text {
@@ -434,9 +438,12 @@ ApplicationWindow {
     height: box ? box.height : parent.height
     z: box ? extraRepeater.itemAt(w.mainSource).contentZ : 0
     fillMode: VideoOutput.PreserveAspectFit
-    // The main stream's picture settings (its ⚙): brightness, contrast... on the graphics card.
-    layer.enabled: extraWindows.mainDisplay.adjusted === true
-    layer.effect: PictureEffect { settings: extraWindows.mainDisplay }
+    // The main stream's picture settings (its ⚙): brightness, contrast... on the graphics card; the wheel zoom.
+    layer.enabled: extraWindows.mainDisplay.adjusted === true || mainZoom.zoomed
+    layer.textureSize: mainZoom.textureSize(width, height)
+    layer.smooth: true
+    layer.effect: PictureEffect { settings: extraWindows.mainDisplay; zoom: mainZoom.rect }
+    VideoZoom { id: mainZoom; objectName: "mainVideoZoom" }
    }
    // The older single second stream keeps an output; its window is replaced by the windows below.
    VideoOutput { id: secondaryVideoOut; visible: false; width: 1; height: 1 }

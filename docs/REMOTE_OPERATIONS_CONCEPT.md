@@ -206,6 +206,11 @@ To try on a camera: whether an IDR request exists in the installed build.
   becomes the largest it does give (owner, 2026-12-03: the real size, not the preset's), frames up to the
   preset's; a preset over 3 Mbit/s is greyed in its menu with an orange ⚠ and a hint why.
 
+- Zoom (owner, 2026-12-03): the mouse wheel zooms the video window under the mouse, towards the point
+  under the cursor (1…8×, the station's screen only: the camera, the OSD and the recording are not
+  changed); a «3,1× ✕» mark under the picture goes back to the whole picture. The IR-cut filter
+  («шторка») of the camera: to be agreed (a stuck filter gives a black-and-white picture).
+
 - Streams from other sources (deferred, 2026-11-28): later features may need other RTSP streams or
   streams from third-party services; the side panel and the stream list stay open for that. The
   proposal ("+" tile, a link, checked automatically, shown only while reachable) is kept in

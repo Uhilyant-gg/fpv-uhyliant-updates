@@ -20,6 +20,7 @@ layout(std140, binding = 0) uniform buf {
     float grain;      // 0..1: a weak signal adds grain, rolling and torn lines ("noise" is reserved)
     float aspect;     // width / height
     float soft;       // 0..1: a weak preset in the simulation, a softer picture
+    vec4 zoom;        // the part of the picture shown: x, y, width, height (0,0,1,1 = all; the mouse wheel)
 };
 layout(binding = 1) uniform sampler2D source;
 
@@ -31,7 +32,8 @@ vec3 blurAt(vec2 uv, vec2 d) {
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 
 void main() {
-    vec2 uv = qt_TexCoord0;
+    vec2 uv = zoom.xy + qt_TexCoord0 * zoom.zw;
+    vec2 tx = texel * zoom.zw;  // one pixel of the zoomed picture
     vec4 px = texture(source, uv);
     vec3 c = px.rgb;
     if (blocks > 0.0) {
@@ -47,7 +49,7 @@ void main() {
         }
     }
     if (soft > 0.0)
-        c = mix(c, (blurAt(uv, texel * 1.5) + blurAt(uv, texel * 3.0)) * 0.5, soft);
+        c = mix(c, (blurAt(uv, tx * 1.5) + blurAt(uv, tx * 3.0)) * 0.5, soft);
     if (grain > 0.0) {
         float g = hash(uv * vec2(911.0, 577.0) + time) - 0.5;
         float roll = smoothstep(0.0, 0.02, abs(fract(uv.y - time * 0.35) - 0.5) - 0.47);
@@ -57,11 +59,11 @@ void main() {
         c = mix(c, texture(source, uv + vec2(0.04 * grain, 0.0)).rgb, tear);
     }
     if (sharpness > 0.0)
-        c += (c - blurAt(uv, texel)) * sharpness * 1.8;
+        c += (c - blurAt(uv, tx)) * sharpness * 1.8;
     if (antifog > 0.0) {
         // Fog is a pale veil: lift it off (black and white points), bring back local contrast and colour.
         c = (c - 0.10) / 0.82;
-        c += (c - (blurAt(uv, texel * 7.0) - 0.10) / 0.82) * 0.55;
+        c += (c - (blurAt(uv, tx * 7.0) - 0.10) / 0.82) * 0.55;
         float l = dot(c, vec3(0.299, 0.587, 0.114));
         c = mix(vec3(l), c, 1.25);
     }
