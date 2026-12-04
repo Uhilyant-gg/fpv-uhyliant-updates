@@ -579,6 +579,7 @@ ApplicationWindow {
     starlinkAvailable: starlinkDish.available
     starlinkStatus: starlinkDish.status
     starlinkSafety: starlinkDish.safety
+    ipLink: ({pingMs: flightBar.droneMs, lossPct: Number(linkDoctor.details.lossPct), jitterMs: Number(linkDoctor.details.jitterMs), kbps: Number(linkDoctor.details.kbps), hasStream: linkDoctor.details.hasStream === true, control: typeof cameraAgent !== "undefined" && cameraAgent !== null && cameraAgent.enabled === true})
     mapShown: w.mainSource >= 0 && extraWindows.windows[w.mainSource] !== undefined && extraWindows.windows[w.mainSource].kind === "map"
     onPositionChanged: function(name, x, y) { w.osdUndo = w.osdUndo.concat([station.osdElements]); station.setOSDElementPosition(name, x, y) }
    }

@@ -9,6 +9,9 @@ Item {
  property bool starlinkAvailable: false
  property var starlinkStatus: ({})
  property var starlinkSafety: ({})
+ // The link over IP (owner, 2.0.43 tests: with the controls over IP the radio's LQ/RSSI say nothing):
+ // {pingMs, lossPct, jitterMs, kbps, hasStream, control} from the flight bar and the link doctor.
+ property var ipLink: ({})
  property var enabledElements: ({})
  // The look of the reticle and the horizon (station.osdMarks).
  property var marks: ({})
@@ -94,6 +97,21 @@ Item {
   var latency = Number(status.latencyMs)
   return "Starlink: " + (status.stateText || "стан невідомий") + (isFinite(latency) ? " · " + latency + " мс" : "")
  }
+ function ipLinkLine() {
+  var l = root.ipLink || {}
+  function num(v, d) { var n = Number(v); return isFinite(n) ? n.toFixed(d || 0).replace(".", ",") : "—" }
+  var parts = ["пінг " + (Number(l.pingMs) >= 0 ? num(l.pingMs) + " мс" : "—")]
+  if (l.hasStream) parts.push("втрати " + num(l.lossPct, 1) + "%", "нерівність " + num(l.jitterMs) + " мс", num(Number(l.kbps) / 1000, 1) + " Мбіт/с")
+  if (l.control) parts.push("керування по IP")
+  return "IP: " + parts.join(" · ")
+ }
+ function ipLinkLevel() {
+  var l = root.ipLink || {}
+  var loss = Number(l.lossPct), ping = Number(l.pingMs)
+  if ((l.hasStream && loss >= 5) || ping >= 250) return "bad"
+  if ((l.hasStream && loss >= 1) || ping >= 120) return "warn"
+  return ""
+ }
  function starlinkQualityLine() {
   if (!root.starlinkAvailable) return "Starlink: якість"
   var status = root.starlinkStatus || {}
@@ -129,6 +147,7 @@ Item {
  // Warning colour from the alert thresholds: red under the limit, amber close to it.
  function levelColor(level) { return level === "bad" ? "#ff6b6b" : (level === "warn" ? "#ffcf4d" : root.textColor) }
  function tileLevel(name) {
+  if (name === "ipLink") return root.ipLinkLevel()  // the IP link needs no flight controller
   if (telemetry.connected !== true) return ""
   var th = thresholds || {}
   if (name === "battery") {
@@ -269,6 +288,7 @@ Item {
   {name:"starlink", data:root.starlinkAvailable || (root.editing && root.elementEnabled("starlink")), group:"top-right", defaultX:5, defaultY:65, text:root.starlinkLine()},
   {name:"starlinkQuality", data:root.starlinkAvailable && (root.starlinkStatus.obstructedPct !== undefined || root.starlinkStatus.dropPct !== undefined), group:"top-right", defaultX:5, defaultY:71, text:root.starlinkQualityLine()},
   {name:"starlinkSignal", data:root.starlinkAvailable && root.starlinkStatus.snrAboveNoise !== undefined, group:"top-right", defaultX:5, defaultY:77, text:root.starlinkSignalLine()},
+  {name:"ipLink", data:Number((root.ipLink || {}).pingMs) >= 0 || (root.ipLink || {}).hasStream === true, group:"top-left", defaultX:5, defaultY:83, text:root.ipLinkLine()},
   {name:"homeDistance", data:root.has("homeDistance", telemetry.homeDistance), group:"bottom-left", defaultX:5, defaultY:59, text:"До точки повернення: " + root.telemetryText("homeDistance", telemetry.homeDistance, " м", 0) + root.homeArrow()}
  ]
  property var visibleTiles: root.tiles.filter(function(tileData) { return root.elementEnabled(tileData.name) && (root.editing || tileData.data) })

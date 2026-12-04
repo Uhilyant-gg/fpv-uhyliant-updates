@@ -42,6 +42,11 @@
   thresholds show* = 0/1, kept per preset; «Зв’язок і відео» switch hides the amber link banner); map: a stale
   position is the grey last-known arrow at the trail's end, and the simulation freezes the data while
   «Обрив телеметрії» (the arrow flew on while the trail stopped).
+  LQ/RSSI with the controls over IP (owner chose: hide by hand, no automatic hiding): the OSD element «link» is
+  now named «Радіолінк пульта (LQ, RSSI)»; new OSD element «ipLink» «Зв’язок по IP» (on by default): «IP: пінг
+  · втрати · нерівність · Мбіт/с · керування по IP» from the flight bar's drone ping and linkDoctor.details,
+  amber at ≥1 % loss / ≥120 ms, red at ≥5 % / ≥250 ms. The age of the last control frame needs the agent's
+  status stream (agent step 1), not shown yet.
 - 2.0.43 (2026-12-04): RELEASED to the test channel (PR #257, run 47392046791 green; public manifest =
   2.0.43). Next: the owner runs docs/TESTS_WITHOUT_HARDWARE.md and picks the next topic in a new session. Contents: connection kinds named and ordered like the R2 Defense
   «routes» (owner chose option 3: names and look only, no automatic choice): «Локальна мережа», «Адреса камери»

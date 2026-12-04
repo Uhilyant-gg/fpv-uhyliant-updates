@@ -8,7 +8,8 @@ Item {
  signal closeRequested()
  signal arrangeOnScreen()
  property var elementOptions: [
-  {name:"link", label:"Стан зв’язку", shortLabel:"Зв’язок"},
+  {name:"link", label:"Радіолінк пульта (LQ, RSSI)", shortLabel:"Радіолінк"},
+  {name:"ipLink", label:"Зв’язок по IP: пінг, втрати, керування", shortLabel:"Зв’язок IP"},
   {name:"arm", label:"Стан ARM", shortLabel:"ARM"},
   {name:"mode", label:"Режим польоту", shortLabel:"Режим"},
   {name:"battery", label:"Акумулятор"},
