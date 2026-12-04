@@ -486,6 +486,8 @@ class SetupSimRuntime(QObject):
                 'frameSize': '1280×720',
                 'fps': self._fps(),
             },
+            # What the camera sends: the preset's bitrate; the received one is lower while «Втрати».
+            'cameraMetrics': {'sent': {} if self._has('dropout') else {'0': self._kbps()}},
             'linkDoctor': {
                 'code': doctor['code'],
                 'level': doctor['level'],

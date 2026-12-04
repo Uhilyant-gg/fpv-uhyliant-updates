@@ -55,10 +55,42 @@ def delay_split(drone_ms, smoothing_ms=0, measured_ms=0, decode_ms=0) -> dict | 
     }
 
 
-def advice(code="", stream=None, outages=(), kind="", split=None, relayed=False) -> list[str]:
+CPU_ADVICE_PCT = 85  # this PC's processor busy on average over the last ~10 s (the video is decoded on it)
+
+
+class CpuAverage:
+    """This PC's processor load, averaged over the last `keep` samples (one per call); None when unknown."""
+
+    def __init__(self, sample=None, keep=10):
+        if sample is None:
+            try:
+                import psutil
+
+                sample = lambda: psutil.cpu_percent(interval=None)  # noqa: E731 - since the last call
+            except ImportError:
+                sample = None
+        self._sample, self._keep, self._values = sample, keep, []
+
+    def __call__(self):
+        if self._sample is None:
+            return None
+        try:
+            self._values = (self._values + [float(self._sample())])[-self._keep :]
+        except Exception:  # noqa: BLE001 - unknown
+            return None
+        return sum(self._values) / len(self._values) if len(self._values) >= self._keep // 2 else None
+
+
+def advice(code="", stream=None, outages=(), kind="", split=None, relayed=False, cpu=None) -> list[str]:
     """Up to three short tips «що бачимо → що зробити»."""
     stream = stream or {}
     tips: list[str] = []
+    if cpu is not None and cpu >= CPU_ADVICE_PCT:
+        # Owner, 2.0.45: the station's own player decodes on the processor; a weak PC shows it here.
+        tips.append(
+            f"Процесор цього ПК завантажений на {int(round(cpu))}% → відео може смикатися; знизьте пресет "
+            "(менший розмір або менше кадрів) або закрийте зайві програми."
+        )
     sides = [o.get("side", "") for o in outages or ()]
     loss = float(stream.get("lossPct") or 0)
     jitter = float(stream.get("jitterMs") or 0)

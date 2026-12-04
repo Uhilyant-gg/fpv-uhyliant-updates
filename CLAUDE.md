@@ -42,6 +42,13 @@
   point and the line to the drone all at the same pixel). The owner's 2nd screenshot: «Усе добре», map in the
   small window top-right, zoom ~16, arrow ~50 px left of the line, no line between them. Next: reproduce in the
   real app (Main.qml map window, detached?), maybe ask the owner for a short screen recording. Not checked yet from «Тести 2.0.44»: 1, 12–19.
+  Extras the owner accepted (1–4 «так», DONE, NOT verified on hardware): 1) Windows Firewall rule for TFTP flashing
+  (firewall_rule.py, one UAC «Так», UDP from the local subnet, the station's program only); 2) after flashing
+  the camera is searched for and added by itself (CameraFlashPanel: every 20 s, 12 tries); 3) what the camera
+  really sends: majestic /metrics without login (camera_metrics.py, every 2 s, venc*bitrate* lines; names not
+  verified on the SSC30KQ), the flight bar's Mbit/s is amber when <90 % arrives, the hint says «камера шле X,
+  доходить Y (втрачається Z%)»; 4) «Порада» in «Зв’язок»: this PC's processor ≥85 % over ~10 s → lower the
+  preset (link_advice.CpuAverage). Item 5 (server settings empty page) dropped: the window opens only from ⚙.
   Engineering menu with a simulated SSC30KQ (search, flashing, settings): proposed in detail, then REJECTED by the
   owner (2026-12-04: «відмовляємся від цього, не потрібно навантажувати код») — do not offer it again.
 - 2.0.44 (2026-12-04): RELEASED to the test channel (PR #258 + #259, run 47412265614 green; public manifest =
