@@ -282,10 +282,15 @@ sl = load('StarlinkPanel.qml')
 app.processEvents()
 assert child(sl, 'starlinkState').property('text') == 'Антена: на зв’язку', 'only the dish'
 assert sl.findChild(QObject, 'starlinkRow') is None, 'the link, video and control are not in the Starlink menu'
-assert child(sl, 'starlinkAddress').property('text') == '2001:db8::10 — зчитано з камери'
-child(sl, 'starlinkCheckNow').clicked.emit()
-assert refreshed == [1]
-assert polled == [1], 'the dish is asked too'
+# Owner (2026-12-04): no «Деталі» / «Перевірити зараз»; the address is a row in the facts.
+assert sl.findChild(QObject, 'starlinkCheckNow') is None and sl.findChild(QObject, 'starlinkDetailsToggle') is None
+from PySide6.QtQuick import QQuickItem
+def tree_texts(item):
+    out = [item.property('text')]
+    for c in item.childItems():
+        out += tree_texts(c)
+    return out
+assert '2001:db8::10 (з камери)' in tree_texts(sl), 'the dish address is a row in the facts'
 assert child(sl, 'starlinkDishState').property('text') == 'на зв’язку · затримка до мережі Starlink 42 мс · втрати 0,5%'
 assert child(sl, 'starlinkDishAlerts').property('text') == 'Увага: антена перегріта, швидкість знижена'
 assert child(sl, 'starlinkFacts').property('visible') is True, 'every reading the dish gives, «—» for the rest'

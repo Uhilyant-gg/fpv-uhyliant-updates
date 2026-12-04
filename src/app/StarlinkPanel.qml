@@ -3,7 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 // Starlink: only the dish on the drone (owner decision) — its state, its way back to the network,
-// sky and speed, alerts, the last outage. Its address is technical and waits behind "Деталі".
+// sky and speed, alerts, the last outage. Its address is a row in the facts.
 Item {
  Theme { id: theme }
  id: root
@@ -21,7 +21,6 @@ Item {
 
  readonly property var telemetry: typeof telemetryRuntime !== "undefined" && telemetryRuntime ? (telemetryRuntime.telemetry || ({})) : ({})
  readonly property string controlHealth: typeof controllerRuntime !== "undefined" && controllerRuntime ? (controllerRuntime.health || "unknown") : "unknown"
- property bool detailsOpen: false
  onVisibleChanged: if (visible && typeof starlinkDish.refreshSkyMap === "function") starlinkDish.refreshSkyMap()
  // What the dish reports, as «назва — значення»; «—» when the dish does not say (never guessed).
  readonly property var st: starlinkDish.available ? (starlinkDish.status || ({})) : ({})
@@ -34,7 +33,10 @@ Item {
    ["↓ Від супутника", st.downMbps === undefined ? "—" : num(st.downMbps, 1) + " Мбіт/с"],
    ["↑ До супутника", st.upMbps === undefined ? "—" : num(st.upMbps, 1) + " Мбіт/с"],
    ["Втрати", st.dropPct === undefined ? "—" : num(st.dropPct, 1) + "%"],
-   ["Небо закрите", st.obstructedPct === undefined ? "—" : num(st.obstructedPct, 1) + "%"]]},
+   ["Небо закрите", st.obstructedPct === undefined ? "—" : num(st.obstructedPct, 1) + "%"],
+   // Owner, 2026-12-04: the address is a plain row here (no «Деталі», no «Перевірити зараз»: the station
+   // asks the dish by itself every 3 s).
+   ["Адреса антени", (root.address || "не вказана") + (root.facts.starlinkFromCamera ? " (з камери)" : "")]]},
   {group: "GPS антени", items: [
    ["GPS", st.gpsValid === undefined || st.gpsValid === null ? "—" : (st.gpsValid ? "є" : "немає")],
    ["Супутники GPS", st.gpsSats === undefined || st.gpsSats === null ? "—" : String(st.gpsSats)],
@@ -415,21 +417,6 @@ Item {
    }
   }
 
-  RowLayout {
-   Layout.fillWidth: true
-   Layout.topMargin: 6
-   spacing: 10
-   Button { objectName: "starlinkDetailsToggle"; flat: true; text: root.detailsOpen ? "Деталі ▾" : "Деталі ▸"; Layout.preferredHeight: theme.target; onClicked: root.detailsOpen = !root.detailsOpen }
-   Text {
-    objectName: "starlinkAddress"
-    visible: root.detailsOpen
-    text: (root.address || "не вказана") + (root.facts.starlinkFromCamera ? " — зчитано з камери" : "")
-    color: theme.textDim; font.pixelSize: 13; font.family: theme.mono
-    Layout.fillWidth: true; elide: Text.ElideMiddle
-   }
-   Item { visible: !root.detailsOpen; Layout.fillWidth: true }
-   PrimaryButton { objectName: "starlinkCheckNow"; big: false; text: "Перевірити зараз"; onClicked: { connectionsRuntime.refresh(); starlinkDish.poll() } }
-  }
  }
 }
 }
