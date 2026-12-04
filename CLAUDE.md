@@ -28,7 +28,8 @@
   внизу» or the knob's value, «Призначити»/«Змінити», ✕); «День / Ніч / Клацнути» inside the «Шторка» row (no
   separate block); «Керування дроном через станцію» folded with its state in the title, the switch stays in
   the title, messages show even folded. The flight-screen «Пульт» is the same panel (side sheet, glassDense);
-  the IR-cut buttons are narrow so the row fits 640 px. Release only on «випускай».
+  the IR-cut buttons are narrow so the row fits 640 px. Home: «Пристроїв ще не додано» (was «Камер…»).
+  Release only on «випускай».
 - 2.0.41 (2026-12-04): RELEASED to the test channel (PR #255, run 47352754199 green; public manifest =
   2.0.41). Next: the owner tests 2.0.41 and picks what to add next. Owner's remarks on 2.0.40: Starlink panel — more room at the right edge,
   no «Деталі» / «Перевірити зараз» (the station polls every 3 s), the dish address is a row in «Зв’язок»;
