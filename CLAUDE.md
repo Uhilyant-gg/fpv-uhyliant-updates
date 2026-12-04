@@ -60,9 +60,12 @@
   damaged files skipped in copies, restore deletes only what the copy lists, newer-only updates (engine +
   helper), group password checks outside the lock with backoff, group settings only from the owner, release
   inputs never pasted into Python. UI: compact flight bar at <1100 px, preset menu 470 px, denser link/Starlink/
-  settings/service windows, Ukrainian service screens, «МОЇ ПРИСТРОЇ», comma decimals on the OSD. Left from the
-  UI audit (owner to decide): «Сервіс» in the home menu, one-button update window, one «Закрити» in the hubs,
-  heading style, server settings page when empty. Not verified on hardware.
+  settings/service windows, Ukrainian service screens, «МОЇ ПРИСТРОЇ», comma decimals on the OSD. Then (owner: «роби
+  як радиш»): «Сервіс» back in the home menu (firmware, also without a network, and diagnostics); «Оновлення»
+  = one state line + one button (check → download → restart); one «Закрити» at the bottom of the hub tabs
+  (pages with clean-up close through closePanel(), a busy firmware page keeps it disabled; pages hide their
+  own when inHub); page headings in one style (theme.title, sentence case); «Пульт» rows: no «не призначено»
+  text, «Призначити» disabled without a radio. Left: server settings page when empty. Not verified on hardware.
   Release only on «випускай».
 - 2.0.42 (2026-12-04): RELEASED to the test channel (PR #256, run 47374145915 green; public manifest =
   2.0.42); also contains the camera flashing below: «Пульт» reorganised (owner, option 1): status + sticks on top; only the

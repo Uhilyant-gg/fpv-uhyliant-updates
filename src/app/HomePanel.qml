@@ -57,7 +57,8 @@ Item {
   {label: "Що нового", detail: updater.updateState === "available" ? "Вийшла версія " + updater.availableVersion : "Історія змін по версіях", glyph: "✦", action: "whatsnew", section: "main", badge: updater.updateState === "available"},
   {label: "Польотні логи", detail: "Що сталося в кожному польоті, і відео", glyph: "▤", action: "flights", section: "main"},
   {label: "Польотний екран з симуляцією", detail: "Без камери: OSD, вікна, карта, попередження", glyph: "▦", action: "flightscreen", section: "main"},
-  {label: "Налаштування станції", detail: "Дрони і пресети, пульт, трансляція", glyph: "⚙", action: "station", section: "main"},
+  {label: "Налаштування станції", detail: "Пульт, запис відео, трансляція, перенесення даних", glyph: "⚙", action: "station", section: "main"},
+  {label: "Сервіс", detail: "Прошивка камери (і без мережі), діагностика", glyph: "⚒", action: "service", section: "main"},
   {label: "Інструкції", detail: "Як налаштувати пульт та інше, крок за кроком", glyph: "?", action: "instructions", section: "main"},
  ]
 
@@ -208,6 +209,7 @@ Item {
   else if (action === "flightscreen") openFlightScreenSettings()
   else if (action === "station") openStationSettings()
   else if (action === "instructions") openInstructions()
+  else if (action === "service") openService()
  }
 
 

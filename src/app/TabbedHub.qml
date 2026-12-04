@@ -17,6 +17,10 @@ Item {
  property color fg: theme.text
  property color sub: theme.textDim
 
+ function requestClose() {
+  if (page.item && typeof page.item.closePanel === "function") page.item.closePanel()
+  else root.closeRequested()
+ }
  function select(key) {
   for (var i = 0; i < tabs.length; i++) {
    if (tabs[i].key === key) { currentKey = key; return true }
@@ -57,7 +61,16 @@ Item {
     }
    }
    Item { Layout.fillHeight: true }
-   Text { text: "Esc — закрити"; color: root.sub; font.pixelSize: 11 }
+   // The one «Закрити» of every section (owner, 2026-12-04): a page with its own clean-up (passwords,
+   // the camera's update session) closes through its closePanel(); a busy page keeps the window open.
+   Button {
+    objectName: "hubClose"
+    Layout.fillWidth: true
+    text: "Закрити"
+    enabled: !(page.item && page.item.closeBlocked === true)
+    onClicked: root.requestClose()
+    HoverHint { text: "Закрити (Esc)." }
+   }
   }
 
   Rectangle { Layout.preferredWidth: 1; Layout.fillHeight: true; color: theme.line }
@@ -68,7 +81,7 @@ Item {
    Layout.fillWidth: true
    Layout.fillHeight: true
    sourceComponent: root.pages[root.currentKey] || null
-   onLoaded: root.pageLoaded(root.currentKey, item)
+   onLoaded: { if (item && item.inHub !== undefined) item.inHub = true; root.pageLoaded(root.currentKey, item) }
   }
   Connections {
    target: page.item

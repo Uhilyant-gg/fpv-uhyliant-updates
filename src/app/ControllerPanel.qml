@@ -9,6 +9,8 @@ Item {
  Theme { id: theme }
  id: root
  signal closeRequested()
+ // Inside «Налаштування станції» the hub has the one «Закрити».
+ property bool inHub: false
  signal instructionsRequested()
  property color fg: theme.text
  property color sub: theme.textDim
@@ -70,8 +72,8 @@ Item {
 
   RowLayout {
    Layout.fillWidth: true
-   Text { text: "ПУЛЬТ"; color: root.fg; font.pixelSize: 20; font.bold: true; Layout.fillWidth: true }
-   Button { text: "Закрити"; onClicked: root.closeRequested() }
+   Text { text: "Пульт"; color: root.fg; font.pixelSize: theme.title; font.bold: true; Layout.fillWidth: true }
+   Button { visible: !root.inHub; text: "Закрити"; onClicked: root.closeRequested() }
   }
 
   ScrollView {
@@ -243,6 +245,8 @@ Item {
        Text {
         objectName: key === "swap" ? "swapChannel" : "controllerActionChannel_" + key
         text: key === "swap" ? controllerActions.swapText : modelData.text
+        // «не призначено» is said by the «Призначити» button itself (keeps the row short, audit 2026-12-04).
+        visible: modelData.assigned || modelData.learning
         color: modelData.assigned ? root.fg : root.sub; font.pixelSize: 12
         horizontalAlignment: Text.AlignRight; wrapMode: Text.WordWrap
         Layout.preferredWidth: modelData.learning ? 170 : 90
@@ -258,7 +262,8 @@ Item {
         objectName: key === "swap" ? "assignSwap" : "controllerAssign_" + key
         text: modelData.learning ? "Скасувати" : (modelData.assigned ? "Змінити" : "Призначити")
         flat: true; font.pixelSize: 12; implicitHeight: 28; topPadding: 2; bottomPadding: 2
-        enabled: !controllerActions.learning || modelData.learning
+        // Without a radio there is nothing to flip: assigning waits for it (audit 2026-12-04).
+        enabled: modelData.learning || (!controllerActions.learning && controllerActions.via !== "")
         onClicked: modelData.learning ? controllerActions.cancelLearning() : controllerActions.learn(key)
        }
        Button {

@@ -26,8 +26,11 @@ class NavigationUiPolicyTests(unittest.TestCase):
             '"Налаштування станції"',
         ):
             self.assertIn(label, self.home)
-        for removed in ('label: "Політ"', 'label: "Пристрої"', 'label: "Сервіс"', 'action: "service"'):
+        for removed in ('label: "Політ"', 'label: "Пристрої"'):
             self.assertNotIn(removed, self.home)
+        # Owner (2026-12-04, after the UI audit): «Сервіс» back in the menu: the firmware (also without a
+        # network) and the diagnostics had no visible way in.
+        self.assertIn('action: "service"', self.home)
         # Owner (2026-12-02): the flight-screen setup is «Польотний екран з симуляцією» now.
         self.assertEqual(self.home.count('симуляцією'), 1, 'one entry, the flight-screen simulation')
         self.assertIn('НАЗЕМНА СТАНЦІЯ', self.home)
@@ -122,7 +125,7 @@ class NavigationUiPolicyTests(unittest.TestCase):
         self.assertIn('objectName: "mainMenuDrawer"', self.home)
         self.assertIn('color: theme.surface', self.home)
         actions = re.findall(r'action: "([a-z]+)", section', self.home)
-        self.assertEqual(actions, ['whatsnew', 'flights', 'flightscreen', 'station', 'instructions'])
+        self.assertEqual(actions, ['whatsnew', 'flights', 'flightscreen', 'station', 'service', 'instructions'])
 
     def test_device_archive_sits_right_of_add_camera(self):
         row = self.home.split('objectName: "homeAddCamera"', 1)[1].split('Flickable {', 1)[0]
