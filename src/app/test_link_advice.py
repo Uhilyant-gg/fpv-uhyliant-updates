@@ -75,6 +75,6 @@ def test_a_busy_processor_is_the_first_tip():
 
     assert advice(cpu=92.4)[0].startswith("Процесор цього ПК завантажений на 92%")
     assert advice(cpu=60) == [] and advice(cpu=None) == []
-    values = iter([90, 95, 100, 20, 30])
+    values = iter([0, 90, 95, 100, 20, 30])  # the first (priming) reading is left out
     average = CpuAverage(sample=lambda: next(values), keep=4)
     assert average() is None and average() == 92.5, "half of the samples first, then the average"

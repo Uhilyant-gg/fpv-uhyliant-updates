@@ -47,3 +47,24 @@ def test_simulation_gives_its_own():
     metrics.simulate(lambda: {"sent": {"0": 2048}})
     metrics.poll()
     assert metrics.sent == {"0": 2048}
+
+
+def test_another_camera_starts_afresh_and_late_answers_are_dropped():
+    class Conn:
+        host = "10.0.0.5"
+
+        def control_host(self, device):
+            return self.host
+
+    conn = Conn()
+    metrics = CameraMetrics(
+        _Devices(), conn, fetcher=lambda h: {"0": 4000 if h == "10.0.0.5" else 2000}, run_async=False
+    )
+    metrics.poll()
+    assert metrics.sent == {"0": 4000}
+    conn.host = "10.0.0.9"
+    metrics._on_fetched("10.0.0.5", {"0": 4000})  # still in flight from the old camera
+    metrics.poll()
+    assert metrics.sent == {"0": 2000}
+    metrics._on_fetched("10.0.0.5", {"0": 4000})
+    assert metrics.sent == {"0": 2000}, "the old camera's late answer is dropped"

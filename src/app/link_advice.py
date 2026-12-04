@@ -70,6 +70,11 @@ class CpuAverage:
             except ImportError:
                 sample = None
         self._sample, self._keep, self._values = sample, keep, []
+        if sample is not None:
+            try:
+                sample()  # the first reading has no interval behind it (psutil gives 0.0): left out
+            except Exception:  # noqa: BLE001 - unknown
+                pass
 
     def __call__(self):
         if self._sample is None:

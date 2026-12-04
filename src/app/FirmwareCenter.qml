@@ -76,6 +76,6 @@ Item {
   }
  }
  Rectangle{anchors.fill:parent;visible:root.flashOpen;color:theme.surface;z:5
-  Loader{anchors.fill:parent;active:root.flashOpen;sourceComponent:Component{CameraFlashPanel{onCloseRequested:root.flashOpen=false;onFindCamera:{root.flashOpen=false;root.closePanel()}}}}
+  Loader{anchors.fill:parent;active:root.flashOpen;sourceComponent:Component{CameraFlashPanel{onCloseRequested:root.flashOpen=false}}}
  }
 }

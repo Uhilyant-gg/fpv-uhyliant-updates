@@ -231,6 +231,7 @@ class OpenIPCFirmwareAcquisition(QObject):
         self._generation = 0
         self._status = {'state': 'idle', 'reason': '', 'count': 0, 'selection': {}}
         self._checking = False
+        self._rows_catalog = []  # the background check's catalog, for the camera cards only
         self._catalogFetched.connect(self._on_catalog_fetched)
 
     @Property('QVariantMap', notify=changed)
@@ -320,7 +321,7 @@ class OpenIPCFirmwareAcquisition(QObject):
         except (OSError, urllib.error.URLError, ValueError, TypeError) as exc:
             self._set('error', human_firmware_error(exc, 'catalog'))
             return False
-        self._catalog = catalog
+        self._catalog = self._rows_catalog = catalog
         self._set('ready')
         return True
 
@@ -328,7 +329,8 @@ class OpenIPCFirmwareAcquisition(QObject):
     def deviceRows(self):
         """Every camera with its firmware and whether it needs an update (owner, 2.0.44 tests)."""
         devices = getattr(getattr(self.center, 'devices', None), 'items', None) or []
-        return device_rows(devices, self._catalog, self._status.get('state') == 'ready' and bool(self._catalog))
+        catalog = self._rows_catalog or self._catalog
+        return device_rows(devices, catalog, bool(catalog))
 
     @Slot()
     def checkUpdates(self):
@@ -355,11 +357,15 @@ class OpenIPCFirmwareAcquisition(QObject):
 
     def _on_catalog_fetched(self, catalog, reason):
         self._checking = False
-        if self._status.get('state') in ('loading', 'downloading'):
-            return  # a foreground step owns the catalog now
+        idle = self._status.get('state') in ('idle', 'error', 'ready') and not self._status.get('selection')
         if catalog is None:
-            if not self._catalog:
+            if idle and not self._catalog and not self._rows_catalog:
                 self._set('error', reason)
+            return
+        self._rows_catalog = catalog
+        if not idle:
+            # A selection, a download or a verified package owns the catalog now: only the cards follow.
+            self.changed.emit()
             return
         self._generation += 1
         self._catalog = catalog

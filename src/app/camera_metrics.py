@@ -68,7 +68,7 @@ class CameraMetrics(QObject, Simulated):
         super().__init__()
         self._devices, self._connections, self._fetcher = devices, connections, fetcher
         self._run_async, self._clock = run_async, clock
-        self._sent, self._at, self._busy = {}, 0.0, False
+        self._sent, self._at, self._busy, self._polled = {}, 0.0, False, ""
         self._fetched.connect(self._on_fetched)
         self._timer = QTimer(self)
         self._timer.setInterval(every_ms)
@@ -92,6 +92,11 @@ class CameraMetrics(QObject, Simulated):
         if self.simulating or self._busy:
             return
         host = self._host()
+        if host != self._polled:  # another camera: its numbers start afresh
+            self._polled = host
+            if self._sent:
+                self._sent = {}
+                self.changed.emit()
         if not host:
             self._on_fetched("", {})
             return
@@ -112,6 +117,8 @@ class CameraMetrics(QObject, Simulated):
     @Slot(str, object)
     def _on_fetched(self, host, sent):
         self._busy = False
+        if host != self._polled:
+            return  # an answer from the camera that was active before
         if sent:
             self._sent, self._at = dict(sent), self._clock()
         elif self._sent and self._clock() - self._at > STALE_S:

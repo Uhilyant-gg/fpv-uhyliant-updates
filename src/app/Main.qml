@@ -732,7 +732,7 @@ ApplicationWindow {
   closePolicy:Popup.NoAutoClose
   onAboutToShow:flashContent.active=true;onClosed:flashContent.active=false
   contentItem:Loader{id:flashContent;anchors.fill:parent;anchors.margins:16;active:false
-   sourceComponent:Component{CameraFlashPanel{onCloseRequested:flashPopup.close();onFindCamera:{flashPopup.close();devices.open()}}}}
+   sourceComponent:Component{CameraFlashPanel{onCloseRequested:flashPopup.close()}}}
  }
  Popup{id:recordingPopup;objectName:"recordingPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(720,w.width-40);height:Math.min(420,w.height-48);background:Rectangle{color:theme.glass;border.color:theme.lineStrong;radius:14}onAboutToShow:recordingContent.active=true;contentItem:Loader{id:recordingContent;objectName:"recordingContent";anchors.fill:parent;active:false;sourceComponent:Component{RecordingPanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:recordingPopup.close();onSettingsRequested:{recordingPopup.close();w.openStationSettings("recording")}}}}}
  Popup{id:controllerPopup;objectName:"controllerPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(720,w.width-40);height:Math.min(560,w.height-48);background:Rectangle{color:theme.glass;border.color:theme.lineStrong;radius:14}onAboutToShow:controllerContent.active=true;onClosed:controllerContent.active=false;contentItem:Loader{id:controllerContent;objectName:"controllerContent";anchors.fill:parent;active:false;sourceComponent:Component{ControllerPanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:controllerPopup.close();onInstructionsRequested:{controllerPopup.close();w.openInstructions("radio")}}}}}

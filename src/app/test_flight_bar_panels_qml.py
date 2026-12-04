@@ -248,6 +248,11 @@ assert lock.property('kind') == 'lock' and not child(bar, 'flightBarLock2').prop
 # 2.0.45: the camera sends 4,0 Mbit/s, 3,2 arrive → the received number turns amber.
 kbps = child(bar, 'flightBarStreamKbps1')
 assert kbps.property('text') == '3,2 Мбіт/с'
+ok_color = kbps.property('color').name()
+for _ in range(3):  # short in 3 readings in a row
+    props['cameraMetrics'].changed.emit()
+    app.processEvents()
+assert kbps.property('color').name() != ok_color, 'amber after 3 short readings'
 lost_color = kbps.property('color').name()
 props['cameraMetrics']._v['sent'] = {'0': 3300}
 props['cameraMetrics'].changed.emit()

@@ -108,3 +108,19 @@ def test_fetch_package_takes_the_newest_stable_build_by_number(tmp_path):
         assert Path(acq.fetch_package('ssc30kq', 'imx335')).read_bytes() == b'stable-2.6.10'
         acq._catalog = [item('nightly', '2.6.9'), item('nightly', '2.6.10')]  # no stable channel at all
         assert Path(acq.fetch_package('ssc30kq', 'imx335')).read_bytes() == b'nightly-2.6.10'
+
+
+def test_the_background_check_never_breaks_a_verified_package(tmp_path):
+    from openipc_firmware_acquisition import OpenIPCFirmwareAcquisition
+
+    acq = OpenIPCFirmwareAcquisition(None, tmp_path, opener=None)
+    acq._catalog = [{'build': 'old'}]
+    acq._generation = 3
+    acq._set('verified', selection={'catalogGeneration': 3, 'path': 'x'})
+    acq._on_catalog_fetched([{'build': 'new'}], '')
+    assert acq.status['state'] == 'verified' and acq.status['selection']['path'] == 'x'
+    assert acq._generation == 3 and acq._catalog == [{'build': 'old'}]
+    assert acq._rows_catalog == [{'build': 'new'}], "the camera cards still see the new catalog"
+    acq._set('ready')
+    acq._on_catalog_fetched([{'build': 'newer'}], '')
+    assert acq._generation == 4 and acq._catalog == [{'build': 'newer'}]

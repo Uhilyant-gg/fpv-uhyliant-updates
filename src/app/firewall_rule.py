@@ -18,28 +18,29 @@ def _windows(platform=None):
     return (platform or sys.platform) == "win32"
 
 
-def rule_present(run=subprocess.run):
-    """True when the rule is already there (reading needs no administrator rights)."""
+def rule_state(program, run=subprocess.run):
+    """None: no rule; True: the rule allows this program; False: it names another one (an older install).
+
+    Reading needs no administrator rights."""
     try:
         result = run(
-            ["netsh", "advfirewall", "firewall", "show", "rule", f"name={RULE}"],
+            ["netsh", "advfirewall", "firewall", "show", "rule", f"name={RULE}", "verbose"],
             capture_output=True,
             text=True,
             timeout=15,
         )
     except (OSError, subprocess.SubprocessError):
-        return False
-    return result.returncode == 0
+        return None
+    if result.returncode != 0:
+        return None
+    return str(program).lower() in str(result.stdout or "").lower()
 
 
-def add_rule_elevated(program, run=subprocess.run):
-    """Asks Windows once for administrator rights and adds the rule; True when it is there afterwards."""
-    args = [
-        "advfirewall",
-        "firewall",
-        "add",
-        "rule",
-        f"name={RULE}",
+def add_rule_elevated(program, run=subprocess.run, update=False):
+    """Asks Windows once for administrator rights and adds the rule (or points the old one at this program);
+    True when it allows this program afterwards."""
+    head = ["advfirewall", "firewall", "set", "rule", f"name={RULE}", "new"] if update else None
+    args = (head or ["advfirewall", "firewall", "add", "rule", f"name={RULE}"]) + [
         "dir=in",
         "action=allow",
         "protocol=UDP",
@@ -65,13 +66,15 @@ def add_rule_elevated(program, run=subprocess.run):
         )
     except (OSError, subprocess.SubprocessError):
         return False
-    return rule_present(run)
+    return rule_state(program, run) is True
 
 
 def ensure_tftp_allowed(program=None, run=subprocess.run, platform=None):
     """'ok' (allowed or not Windows), 'declined' (the pilot said no or it failed)."""
     if not _windows(platform):
         return "ok"
-    if rule_present(run):
+    program = program or sys.executable
+    state = rule_state(program, run)
+    if state is True:
         return "ok"
-    return "ok" if add_rule_elevated(program or sys.executable, run) else "declined"
+    return "ok" if add_rule_elevated(program, run, update=state is False) else "declined"

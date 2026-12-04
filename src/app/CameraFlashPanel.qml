@@ -8,7 +8,6 @@ Item {
  Theme { id: theme }
  id: root
  signal closeRequested()
- signal findCamera()
  readonly property bool known: typeof cameraFlash !== "undefined" && cameraFlash !== null
  readonly property var steps: known ? cameraFlash.steps : []
  readonly property var cur: known && cameraFlash.step < steps.length ? steps[cameraFlash.step] : ({})
@@ -17,21 +16,30 @@ Item {
  // After flashing the station looks for the camera by itself (owner, 2.0.45): the search runs again every
  // 20 s for 4 minutes; the camera it finds is saved by the search itself and is named here.
  readonly property bool devicesKnown: typeof devicesModel !== "undefined" && devicesModel !== null
- property var idsBefore: []
+ property var idsBefore: ({})  // id → what the station knew of it before the search
  property int tries: 0
  readonly property int maxTries: 12
  property string foundName: ""
  readonly property bool searching: cur.key === "done" && foundName === "" && tries < maxTries
  function startSearch() {
   if (!devicesKnown) return
-  var ids = []; var items = devicesModel.items || []
-  for (var i = 0; i < items.length; i++) ids.push(items[i].id)
-  idsBefore = ids; tries = 0; foundName = ""; searchTimer.restart()
+  var before = ({}); var items = devicesModel.items || []
+  for (var i = 0; i < items.length; i++) before[items[i].id] = deviceKey(items[i])
+  idsBefore = before; tries = 0; foundName = ""; searchTimer.restart()
+ }
+ // A re-flashed camera the station knew keeps its id (same address): it counts as found when what the
+ // station read from it changed.
+ function deviceKey(d) {
+  var identity = d.openipcIdentity || {}
+  return [d.host || "", d.onboardingState || "", identity.verified === true, identity.firmware || "", identity.version || ""].join("|")
  }
  function lookForNew() {
   var items = devicesModel.items || []
-  for (var i = 0; i < items.length; i++)
-   if (idsBefore.indexOf(items[i].id) < 0 && !items[i].archived) { foundName = items[i].displayName || items[i].name; searchTimer.stop(); return true }
+  for (var i = 0; i < items.length; i++) {
+   var d = items[i]
+   if (d.archived || idsBefore[d.id] === deviceKey(d)) continue
+   foundName = d.displayName || d.name || d.host; searchTimer.stop(); return true
+  }
   return false
  }
  onCurChanged: if (cur.key === "done" && tries === 0 && foundName === "" && !searchTimer.running) startSearch()

@@ -225,8 +225,14 @@ Rectangle {
      readonly property bool sizeOff: !!row.now.size && !!row.want.size && row.now.size !== row.want.size
      readonly property bool fpsOff: !!row.now.fps && !!row.want.fps && Number(row.now.fps) !== Number(row.want.fps)
      // Owner, 2.0.45: what the camera really sends (majestic /metrics); amber when much less reaches the station.
-     readonly property int sentKbps: camera && typeof cameraMetrics !== "undefined" && cameraMetrics ? Number(cameraMetrics.sent[String(modelData.channel)] || 0) : 0
-     readonly property bool kbpsLost: sentKbps > 0 && modelData.kbps > 0 && modelData.kbps < sentKbps * 0.9
+     // Кам 1 only until the /metrics names are checked on the camera (venc1 may be the sub-stream, not .usbcam).
+     readonly property bool metricsKnown: typeof cameraMetrics !== "undefined" && cameraMetrics !== null
+     readonly property int sentKbps: modelData.channel === 0 && metricsKnown ? Number(cameraMetrics.sent["0"] || 0) : 0
+     readonly property bool kbpsShort: sentKbps > 0 && modelData.kbps > 0 && modelData.kbps < sentKbps * 0.9
+     // Amber only when it is short in 3 readings of the camera in a row (≈6 s): one keyframe is not a loss.
+     property int shortReadings: 0
+     readonly property bool kbpsLost: kbpsShort && shortReadings >= 3
+     Connections { target: row.metricsKnown ? cameraMetrics : null; function onChanged() { row.shortReadings = row.kbpsShort ? row.shortReadings + 1 : 0 } }
      readonly property bool kbpsOff: !!row.now.bitrateKbps && !!row.want.bitrateKbps && Number(row.now.bitrateKbps) !== Number(row.want.bitrateKbps)
      background: Rectangle { radius: 4; color: row.hovered ? theme.surface2 : (row.keys ? theme.okTint : "transparent"); border.color: row.keys ? theme.ok : "transparent" }
      contentItem: RowLayout {
