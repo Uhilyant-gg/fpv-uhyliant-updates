@@ -29,9 +29,12 @@ def pump(until, timeout=5.0):
 
 
 def test_pushed_video_is_opened_as_sdp_and_a_network_address_as_is():
-    assert llp.media_target("file:///tmp/video/cam1.sdp") == ("/tmp/video/cam1.sdp", "sdp")
+    # The path comes back in the system's own form (backslashes on Windows).
+    from urllib.request import url2pathname
+
+    assert llp.media_target("file:///tmp/video/cam1.sdp") == (url2pathname("/tmp/video/cam1.sdp"), "sdp")
     assert llp.media_target("file:///C:/Users/x/cam.sdp")[0] in ("C:/Users/x/cam.sdp", "C:\\Users\\x\\cam.sdp")
-    assert llp.media_target("file:///tmp/flight.mp4") == ("/tmp/flight.mp4", None)
+    assert llp.media_target("file:///tmp/flight.mp4") == (url2pathname("/tmp/flight.mp4"), None)
     assert llp.media_target("rtsp://192.168.1.10:554/stream=0") == ("rtsp://192.168.1.10:554/stream=0", None)
 
 
