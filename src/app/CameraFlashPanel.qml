@@ -64,115 +64,6 @@ Item {
   return t[key] || "Далі"
  }
 
- // The pictures: drawn here (no photos), one per step that needs hands.
- component WiringPicture: Canvas {
-  property string kind: ""
-  implicitHeight: 210
-  onKindChanged: requestPaint()
-  onWidthChanged: requestPaint()
-  onPaint: {
-   var c = getContext("2d"); c.reset()
-   c.font = "13px sans-serif"; c.lineWidth = 3
-   function box(x, y, w, h, title) {
-    c.fillStyle = "#1c2733"; c.strokeStyle = "#5b6b7b"; c.lineWidth = 2
-    c.beginPath(); c.rect(x, y, w, h); c.fill(); c.stroke()
-    c.fillStyle = "#e6edf3"; c.fillText(title, x + 10, y + 20)
-   }
-   function pin(x, y, label, color, left) {
-    c.fillStyle = color; c.beginPath(); c.arc(x, y, 6, 0, Math.PI * 2); c.fill()
-    c.fillStyle = "#e6edf3"
-    c.fillText(label, left ? x - 12 - c.measureText(label).width : x + 12, y + 5)
-   }
-   function wire(x1, y1, x2, y2, color) {
-    c.strokeStyle = color; c.lineWidth = 3; c.beginPath(); c.moveTo(x1, y1)
-    c.bezierCurveTo((x1 + x2) / 2, y1, (x1 + x2) / 2, y2, x2, y2); c.stroke()
-   }
-   function label(t, x, y, color, size) { c.fillStyle = color || "#e6edf3"; c.font = (size || 13) + "px sans-serif"; c.fillText(t, x, y); c.font = "13px sans-serif" }
-   function board(x, y, w, h, fill) { c.fillStyle = fill; c.strokeStyle = "#0d1117"; c.lineWidth = 2; c.beginPath(); c.roundedRect(x, y, w, h, 6, 6); c.fill(); c.stroke() }
-   // The common red CP2102 «USB TO TTL» adapter: USB plug on the left, 6 pins on the right.
-   function cp2102(x, y, pins) {
-    c.fillStyle = "#c9d1d9"; c.fillRect(x, y + 25, 34, 50)                 // USB plug
-    board(x + 34, y, 150, 100, "#b62324")
-    label("USB TO TTL", x + 58, y + 30, "#ffffff", 13); label("CP2102", x + 74, y + 50, "#ffd7d5", 12)
-    var names = ["3V3", "TXD", "RXD", "GND", "+5V"]
-    for (var i = 0; i < names.length; i++) {
-     var py = y + 10 + i * 20
-     c.fillStyle = "#e3b341"; c.fillRect(x + 176, py, 12, 10)
-     if (pins) label(names[i], x + 136, py + 10, "#ffffff", 11)
-    }
-    return {txd: [x + 188, y + 35], rxd: [x + 188, y + 55], gnd: [x + 188, y + 75], vcc: [x + 188, y + 15]}
-   }
-   if (kind === "adapter") {
-    var p = cp2102(20, 40, true)
-    c.strokeStyle = "#9aa6b2"; c.lineWidth = 2; c.beginPath(); c.moveTo(20, 90); c.lineTo(0, 90); c.stroke()
-    label("у USB комп’ютера", 4, 160, "#9aa6b2")
-    // A 3.3 V / 5 V jumper, when the adapter has one.
-    var jx = 280
-    board(jx, 50, 150, 80, "#1c2733")
-    label("Перемикач (якщо є)", jx + 8, 70, "#e6edf3", 12)
-    c.fillStyle = "#3fb950"; c.fillRect(jx + 20, 85, 50, 24); label("3,3 В", jx + 26, 102, "#0d1117", 13)
-    c.fillStyle = "#30363d"; c.fillRect(jx + 80, 85, 50, 24); label("5 В", jx + 92, 102, "#9aa6b2", 13)
-    label("ставте 3,3 В", jx + 20, 150, "#3fb950", 13)
-   } else if (kind === "uart") {
-    var a = cp2102(10, 40, true)
-    // The back of the SSC30KQ module: the SPEAKER / MIC connector, the RX1 / TX1 pads beside it.
-    var mx = Math.max(330, width - 230)
-    board(mx, 15, 210, 170, "#1f6feb")
-    label("Камера SSC30KQ (тильна сторона)", mx + 6, 34, "#ffffff", 12)
-    // The SPEAKER / MIC connector below the pads; its first pin is GND.
-    c.fillStyle = "#f0f6fc"; c.fillRect(mx + 30, 125, 80, 30); label("SPEAKER/MIC", mx + 120, 145, "#ffffff", 10)
-    for (var k = 0; k < 4; k++) { c.fillStyle = "#6e7681"; c.fillRect(mx + 38 + k * 18, 133, 8, 14) }
-    var rx1 = [mx + 40, 65], tx1 = [mx + 40, 95], gnd = [mx + 42, 140]
-    c.fillStyle = "#e3b341"; c.beginPath(); c.arc(rx1[0], rx1[1], 7, 0, Math.PI * 2); c.arc(tx1[0], tx1[1], 7, 0, Math.PI * 2); c.fill()
-    label("RX1", rx1[0] + 12, rx1[1] + 5, "#ffffff"); label("TX1", tx1[0] + 12, tx1[1] + 5, "#ffffff"); label("GND", mx + 30, 172, "#ffffff", 11)
-    label("площадки:", mx + 100, 70, "#ffd33d", 11); label("припаяти дроти", mx + 100, 86, "#ffd33d", 11)
-    wire(a.txd[0], a.txd[1], rx1[0] - 7, rx1[1], "#3fb950")
-    wire(a.rxd[0], a.rxd[1], tx1[0] - 7, tx1[1], "#e3b341")
-    wire(a.gnd[0], a.gnd[1], gnd[0], gnd[1], "#9aa6b2")
-    label("TXD → RX1", 215, 178, "#3fb950"); label("RXD → TX1", 300, 178, "#e3b341"); label("GND → GND", 215, 196, "#9aa6b2")
-    c.strokeStyle = "#f85149"; c.lineWidth = 3
-    c.beginPath(); c.moveTo(a.vcc[0] + 6, a.vcc[1] - 7); c.lineTo(a.vcc[0] + 20, a.vcc[1] + 7); c.moveTo(a.vcc[0] + 20, a.vcc[1] - 7); c.lineTo(a.vcc[0] + 6, a.vcc[1] + 7); c.stroke()
-    label("3V3 / +5V не під’єднувати", 10, 22, "#f85149")
-   } else if (kind === "network") {
-    board(20, 70, 150, 70, "#1f6feb"); label("Камера", 66, 110, "#ffffff", 14)
-    board(width / 2 - 70, 60, 140, 90, "#30363d"); label("Роутер", width / 2 - 26, 110, "#e6edf3", 14)
-    board(width - 170, 50, 150, 100, "#1c2733"); label("Цей комп’ютер", width - 150, 105, "#e6edf3", 13)
-    wire(170, 105, width / 2 - 70, 105, "#58a6ff"); wire(width / 2 + 70, 105, width - 170, 100, "#58a6ff")
-    label("мережевий кабель", 180, 92, "#58a6ff", 12)
-    label("або кабелем одразу в комп’ютер", width / 2 - 100, 180, "#9aa6b2", 12)
-   } else if (kind === "ch341a") {
-    // The CH341A programmer: USB plug, the ZIF socket with the «25xx» slot, the 1-2 jumper.
-    c.fillStyle = "#c9d1d9"; c.fillRect(10, 70, 40, 50)
-    board(50, 30, 260, 130, "#1a7f37")
-    label("CH341A", 70, 52, "#ffffff", 14)
-    c.fillStyle = "#30363d"; c.fillRect(150, 60, 120, 80)
-    for (var r = 0; r < 4; r++) { c.fillStyle = "#e3b341"; c.fillRect(160 + r * 26, 70, 12, 10); c.fillRect(160 + r * 26, 120, 12, 10) }
-    label("25xx", 196, 104, "#ffd33d", 14)
-    label("сюди: 8 гнізд ліворуч", 150, 156, "#ffffff", 11)
-    c.fillStyle = "#0d1117"; c.fillRect(70, 110, 50, 16)
-    c.fillStyle = "#58a6ff"; c.fillRect(70, 108, 26, 20)
-    label("1", 74, 142, "#ffffff", 12); label("2", 90, 142, "#ffffff", 12); label("3", 108, 142, "#ffffff", 12)
-    label("перемичка на 1-2", 330, 120, "#58a6ff", 13)
-    label("прищепка — у слот «25xx», червоний провід до ніжки 1", 330, 70, "#e6edf3", 12)
-   } else if (kind === "clip") {
-    var cx = width / 2 - 90
-    c.fillStyle = "#1c2733"; c.strokeStyle = "#5b6b7b"; c.lineWidth = 2
-    c.beginPath(); c.rect(cx, 50, 180, 90); c.fill(); c.stroke()
-    c.fillStyle = "#e6edf3"; c.fillText("25Q128", cx + 60, 100)
-    for (var i = 0; i < 4; i++) {
-     c.fillStyle = "#c9d1d9"
-     c.fillRect(cx + 20 + i * 42, 30, 14, 20)   // pins 1…4 on top (pin 1 left)
-     c.fillRect(cx + 20 + i * 42, 140, 14, 20)  // pins 8…5 below
-    }
-    c.fillStyle = "#e6edf3"; c.beginPath(); c.arc(cx + 18, 66, 6, 0, Math.PI * 2); c.fill()  // the dot / notch = pin 1
-    c.fillStyle = "#9aa6b2"; c.fillText("виїмка / точка", cx + 30, 70)
-    c.strokeStyle = "#f85149"; c.lineWidth = 4
-    c.beginPath(); c.moveTo(cx + 27, 30); c.lineTo(cx + 27, 8); c.lineTo(cx - 40, 8); c.stroke()
-    c.fillStyle = "#f85149"; c.fillText("червоний провід → ніжка 1 (біля точки)", Math.max(4, cx - 40), 185)
-   }
-  }
- }
-
  ColumnLayout {
   anchors.fill: parent
   spacing: 12
@@ -242,11 +133,18 @@ Item {
     anchors.fill: parent; anchors.margins: 14; spacing: 10
     Text { objectName: "flashStepTitle"; text: (cameraFlash.step + 1) + ". " + (root.cur.title || ""); color: theme.text; font.pixelSize: 18; font.bold: true; wrapMode: Text.Wrap; Layout.fillWidth: true }
     Text { text: root.cur.body || ""; color: theme.text; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true; lineHeight: 1.15 }
-    WiringPicture {
-     Layout.fillWidth: true
+    // One picture for each step that needs hands (owner, 2.0.45 tests: like the real devices;
+    // drawn by tools/build_flash_art.py).
+    Image {
+     objectName: "flashPicture"
+     readonly property string kind: ({uart: {adapter: "adapter", wires: "uart", network: "network"}, clip: {need: "ch341a", driver: "ch341a", clip: "clip"}}[cameraFlash.way] || {})[root.cur.key] || ""
      visible: kind !== ""
-     // One drawing for each step that needs hands (owner, 2.0.45 tests: the connections must be seen).
-     kind: ({uart: {adapter: "adapter", wires: "uart", network: "network"}, clip: {need: "ch341a", driver: "ch341a", clip: "clip"}}[cameraFlash.way] || {})[root.cur.key] || ""
+     source: kind !== "" ? "flashart/" + kind + ".png" : ""
+     Layout.fillWidth: true
+     Layout.maximumWidth: 760
+     Layout.preferredHeight: Math.min(width, 760) * 260 / 760
+     fillMode: Image.PreserveAspectFit
+     smooth: true; mipmap: true
     }
     CheckBox {
      objectName: "flashVoltage"
