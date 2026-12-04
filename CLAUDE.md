@@ -25,7 +25,7 @@
 
 ## Open items (keep current)
 
-- 2.0.46 work (2026-12-04, not released; release only on «випускай»): owner's «Тести 2.0.45» result: 5 of 15 «так»;
+- 2.0.46 (2026-12-04): RELEASING (owner: «випускай»): owner's «Тести 2.0.45» result: 5 of 15 «так»;
   not checked yet 6, 7, 9, 10, 15. Fixed: 1/11 hints on the lock and Mbit/s were never shown (the row's HoverHint,
   z 1000, took the mouse; now z −1 under them, test with real hover); 8 ZeroTier 1.16+ has no network controller
   (404 on /controller), so a group server could not be created: the station checks /controller first and puts
