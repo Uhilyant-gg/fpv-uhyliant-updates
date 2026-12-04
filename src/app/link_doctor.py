@@ -121,9 +121,11 @@ class LinkDoctor(Simulated, QObject):
         fc_link=None,
         wall_clock=None,
         video_delay=None,
+        decode_probe=None,
     ):
         super().__init__()
         self._video_delay = video_delay  # the measured lens-to-screen delay («Виміряти»), if any
+        self._decode_probe = decode_probe  # this PC's own share, timed once by the station
         self._split = None
         self._advice: list[str] = []
         self._fc_link = fc_link  # the flight controller's data through the camera: proves the path is up
@@ -342,7 +344,10 @@ class LinkDoctor(Simulated, QObject):
         latency = entry.get("latencyMs") if entry.get("state") == "available" else None
         stream = self._stream or {}
         measured = getattr(self._video_delay, "resultMs", 0) if self._video_delay is not None else 0
-        self._split = None if lost else link_advice.delay_split(latency, stream.get("smoothingMs", 0), measured or 0)
+        decode = getattr(self._decode_probe, "resultMs", 0) if self._decode_probe is not None else 0
+        self._split = (
+            None if lost else link_advice.delay_split(latency, stream.get("smoothingMs", 0), measured or 0, decode or 0)
+        )
         self._advice = link_advice.advice(
             self._verdict["code"],
             stream,

@@ -312,13 +312,22 @@ def test_the_doctor_gives_the_delay_in_parts_and_advice():
     doctor._video_delay = Meter()
     doctor.setActive(True)
     doctor.evaluate()
-    assert doctor.delaySplit == {
-        "channel": 90,
-        "pc": 90,
-        "total": 180,
-        "measured": False,
-        "words": doctor.delaySplit["words"],
-    }
+    split = doctor.delaySplit
+    assert (split["channel"], split["pc"], split["total"], split["measured"], split["pcTimed"]) == (
+        90,
+        90,
+        180,
+        False,
+        False,
+    )
+
+    class Probe:
+        resultMs = 120
+
+    doctor._decode_probe = Probe()
+    connections.windows = [{"packets": 100, "lossPct": 4.0, "jitterMs": 5, "kbps": 3000, "smoothingMs": 30}]
+    doctor.evaluate()
+    assert (doctor.delaySplit["pc"], doctor.delaySplit["pcTimed"]) == (150, True), "the timed share + smoothing"
     assert doctor.advice[0].startswith("Втрачається 4% пакетів")
     assert any("через сервер" in t for t in doctor.advice)
     monitor.lost = True

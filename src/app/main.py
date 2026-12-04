@@ -490,9 +490,16 @@ def main():
 
     video_delay = VideoDelayMeter()
     link_doctor._video_delay = video_delay
+    # This PC's own share of the video delay, timed once per station version in the background (R2 idea 1).
+    from decode_probe import DecodeProbe
+
+    decode_probe = DecodeProbe(DATA / 'decode-probe.json', VERSION, busy=lambda: bool(link_monitor.fps))
+    link_doctor._decode_probe = decode_probe
+    if not x.first_run_acceptance_smoke:
+        decode_probe.start()
 
     radio_setup = RadioSetup()
-    app._runtime_refs = app._runtime_refs + (camera_night, radio_setup, video_delay)
+    app._runtime_refs = app._runtime_refs + (camera_night, radio_setup, video_delay, decode_probe)
     v.host_resolver = connections.host_for
     secondary.host_resolver = connections.host_for
     v.push_resolver = connections.push_url_for

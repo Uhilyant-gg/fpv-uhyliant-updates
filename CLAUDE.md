@@ -35,7 +35,15 @@
   6) «Обладнання» → «ПЗ камери»: the firmware version read from the camera, the add-ons (guard, agent) are
   brought to the station's version by the station itself on the ground (already so), «Оновити» opens the
   firmware center for this camera (not while armed, not in the simulation). Home: the update progress bar
-  under its words (owner). Release only on «випускай».
+  under its words (owner). «Цей ПК» timed by the station itself (owner, option 1): decode_probe.py, once per
+  station version, 20 s after the start and only while no video plays, sends probe/decode-probe.h265 (3 s,
+  720p H.265, a white square every 15th frame; tools/build_decode_probe.py) as RTP to its own Qt player
+  over an SDP file and times each square from its last packet to the decoded frame (median, first left
+  out) → DATA/decode-probe.json; delay_split uses it (+ smoothing) instead of 60 ms, «без монітора» in the
+  text. FINDING to check on the owner's PC: here (Linux, Qt 6.8 FFmpeg, no HW decoder) the player holds
+  ~21 frames ≈ 700 ms at 30 fps whatever the fps — if Windows shows the same, the flight video has a big
+  avoidable delay in the player (Qt 6.8 has no low-latency option; Qt 6.10 playbackOptions or our own
+  decoder). Release only on «випускай».
 - 2.0.42 (2026-12-04): RELEASED to the test channel (PR #256, run 47374145915 green; public manifest =
   2.0.42); also contains the camera flashing below: «Пульт» reorganised (owner, option 1): status + sticks on top; only the
   channels that do something (sticks, assigned switches; all shown while none is known), «Усі канали (N) ▸»

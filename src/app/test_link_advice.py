@@ -59,3 +59,10 @@ def test_at_most_three_tips_without_repeats():
     )
     assert len(tips) == 3 and len(set(tips)) == 3
     assert la.advice() == []
+
+
+def test_the_timed_share_of_this_pc_replaces_the_estimate():
+    s = la.delay_split(100, smoothing_ms=20, decode_ms=110)
+    assert (s["pc"], s["pcTimed"], s["measured"]) == (130, True, False)
+    assert la.delay_split(100)["pcTimed"] is False
+    assert la.delay_split(100, measured_ms=300, decode_ms=110)["pc"] == 250, "a measured delay still wins"

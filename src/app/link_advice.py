@@ -16,7 +16,7 @@ SLOW_CHANNEL_MS = 120  # one way
 BIG_SMOOTHING_MS = 100
 
 
-def delay_split(drone_ms, smoothing_ms=0, measured_ms=0) -> dict | None:
+def delay_split(drone_ms, smoothing_ms=0, measured_ms=0, decode_ms=0) -> dict | None:
     """{channel, pc, total, measured}: the channel = half the ping to the drone (one way)."""
     if drone_ms is None or drone_ms < 0:
         return None
@@ -24,7 +24,8 @@ def delay_split(drone_ms, smoothing_ms=0, measured_ms=0) -> dict | None:
     if measured_ms and measured_ms > channel:
         pc, measured = measured_ms - channel, True
     else:
-        pc, measured = DECODE_MS + round(smoothing_ms or 0), False
+        # decode_ms: this PC's own share, timed by the station once (decode_probe.py), else the estimate.
+        pc, measured = (decode_ms if decode_ms and decode_ms > 0 else DECODE_MS) + round(smoothing_ms or 0), False
     total = channel + pc
     if channel > pc * 1.5:
         words = "Більша частина — канал: швидший спосіб зв’язку зменшить затримку."
@@ -36,7 +37,15 @@ def delay_split(drone_ms, smoothing_ms=0, measured_ms=0) -> dict | None:
         )
     else:
         words = "Канал і цей ПК дають приблизно порівну."
-    return {"channel": channel, "pc": pc, "total": total, "measured": measured, "words": words}
+    return {
+        "channel": channel,
+        "pc": pc,
+        "total": total,
+        "measured": measured,
+        "pcTimed": bool(measured or (decode_ms and decode_ms > 0)),
+        "smoothingMs": round(smoothing_ms or 0),
+        "words": words,
+    }
 
 
 def advice(code="", stream=None, outages=(), kind="", split=None, relayed=False) -> list[str]:
@@ -65,7 +74,7 @@ def advice(code="", stream=None, outages=(), kind="", split=None, relayed=False)
         )
     if split and split["channel"] >= SLOW_CHANNEL_MS and kind != "local" and not (kind == "cloud" and relayed):
         tips.append("Повільний канал → якщо камера й ПК поруч, «Локальна мережа» найшвидша.")
-    if split and not split["measured"] and split["pc"] - DECODE_MS >= BIG_SMOOTHING_MS:
+    if split and not split["measured"] and split.get("smoothingMs", 0) >= BIG_SMOOTHING_MS:
         tips.append("Станція довго згладжує нерівне відео → знизьте пресет, щоб канал став рівнішим.")
     seen, out = set(), []
     for tip in tips:

@@ -162,7 +162,9 @@ Item {
     value: parts ? (root.split.measured ? "" : "≈ ") + root.split.total + " мс: канал " + root.split.channel + " · цей ПК" + (root.split.measured ? " і камера " : " ") + root.split.pc
       : (!known ? "—" : (videoDelay.resultMs > 0 ? videoDelay.resultMs + " мс · виміряно о " + videoDelay.resultAt : "не виміряно"))
     detail: (parts ? root.split.words + " " : "") + "Канал — дорога від камери до ПК; цей ПК — згладжування, розшифрування й показ. "
-      + (known && videoDelay.resultMs > 0 ? "Виміряно о " + videoDelay.resultAt + "." : "Оцінка; «Виміряти» — точно, від об’єктива до екрана: станція блимає квадратом, ви наводите на нього камеру, пів хвилини.")
+      + (known && videoDelay.resultMs > 0 ? "Виміряно о " + videoDelay.resultAt + "."
+        : (root.split.pcTimed ? "Частку цього ПК станція виміряла сама, без монітора; «Виміряти» — повністю, разом з монітором: станція блимає квадратом, ви наводите на нього камеру, пів хвилини."
+          : "Оцінка; «Виміряти» — точно, від об’єктива до екрана: станція блимає квадратом, ви наводите на нього камеру, пів хвилини."))
     dot: total <= 0 ? theme.textDim : (total <= 150 ? theme.ok : (total <= 300 ? theme.warn : theme.bad))
     Button { objectName: "connectionMeasureDelay"; text: "Виміряти"; flat: true; font.pixelSize: 12; onClicked: root.measureDelay() }
    }
