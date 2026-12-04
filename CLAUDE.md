@@ -22,7 +22,7 @@
 
 ## Open items (keep current)
 
-- 2.0.42 (collecting, not released): «Пульт» reorganised (owner, option 1): status + sticks on top; only the
+- 2.0.42 (2026-12-04): RELEASING to the test channel («випускай»); also contains the camera flashing below: «Пульт» reorganised (owner, option 1): status + sticks on top; only the
   channels that do something (sticks, assigned switches; all shown while none is known), «Усі канали (N) ▸»
   for the rest; switches as compact one-line rows (hint under the mouse, live position «вгорі/посередині/
   внизу» or the knob's value, «Призначити»/«Змінити», ✕); «День / Ніч / Клацнути» inside the «Шторка» row (no
