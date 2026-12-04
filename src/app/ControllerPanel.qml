@@ -225,16 +225,17 @@ Item {
        Text {
         text: modelData.name; color: root.fg; font.bold: true; font.pixelSize: 13
         elide: Text.ElideRight; Layout.fillWidth: true
+        Layout.minimumWidth: Math.min(implicitWidth, 150)
         HoverHint { text: modelData.hint }
        }
        // The IR-cut filter by hand, in its own row (no separate block).
        Row {
         visible: key === "ircut" && root.hasNight
         spacing: 4
-        Button { objectName: "nightDay"; text: "День"; flat: true; font.pixelSize: 12; implicitHeight: 28; topPadding: 2; bottomPadding: 2; enabled: root.hasNight && !cameraNight.busy; highlighted: root.hasNight && cameraNight.mode === "day"; onClicked: cameraNight.setNight(false) }
-        Button { objectName: "nightNight"; text: "Ніч"; flat: true; font.pixelSize: 12; implicitHeight: 28; topPadding: 2; bottomPadding: 2; enabled: root.hasNight && !cameraNight.busy; highlighted: root.hasNight && cameraNight.mode === "night"; onClicked: cameraNight.setNight(true) }
+        Button { objectName: "nightDay"; leftPadding: 8; rightPadding: 8; implicitWidth: implicitContentWidth + 16; text: "День"; flat: true; font.pixelSize: 12; implicitHeight: 28; topPadding: 2; bottomPadding: 2; enabled: root.hasNight && !cameraNight.busy; highlighted: root.hasNight && cameraNight.mode === "day"; onClicked: cameraNight.setNight(false) }
+        Button { objectName: "nightNight"; leftPadding: 8; rightPadding: 8; implicitWidth: implicitContentWidth + 16; text: "Ніч"; flat: true; font.pixelSize: 12; implicitHeight: 28; topPadding: 2; bottomPadding: 2; enabled: root.hasNight && !cameraNight.busy; highlighted: root.hasNight && cameraNight.mode === "night"; onClicked: cameraNight.setNight(true) }
         Button {
-         objectName: "nightUnstick"; text: "Клацнути"; flat: true; font.pixelSize: 12; implicitHeight: 28; topPadding: 2; bottomPadding: 2; enabled: root.hasNight && !cameraNight.busy; onClicked: cameraNight.unstick()
+         objectName: "nightUnstick"; leftPadding: 8; rightPadding: 8; implicitWidth: implicitContentWidth + 16; text: "Клацнути"; flat: true; font.pixelSize: 12; implicitHeight: 28; topPadding: 2; bottomPadding: 2; enabled: root.hasNight && !cameraNight.busy; onClicked: cameraNight.unstick()
          HoverHint { text: "Якщо вдень картинка чорно-біла — шторка запала: станція клацне нею кілька разів." }
         }
        }
