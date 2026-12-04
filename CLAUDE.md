@@ -32,7 +32,10 @@
   decides per camera (the official catalog's newest stable fpv build has a later date than the camera's firmware;
   no date = «не порівняти», never guessed); the catalog is read in the background at the start and every 6 h
   (OpenIPCFirmwareAcquisition.checkUpdates, HomePanel Timer); the button opens the firmware page for that camera.
-  NOT verified on a real camera (date formats). Owner asked: is «Сервіс» still needed? (options offered)
+  NOT verified on a real camera (date formats). «Сервіс» REMOVED (owner chose option 1): no home menu item;
+  flashing without a network = «Пристрої» → «Камера не знаходиться?» → «Прошити через адаптер» (flashPopup,
+  CameraFlashPanel); diagnostics + the camera check report = «Налаштування станції» → «Діагностика»; the
+  firmware page (firmwarePopup) opens from the card's «Оновити»; openService() maps old callers there.
   OPEN from the owner: the map arrow and the trail «живуть кожен своїм життям» in the simulation (screenshot:
   the full octagon loop below, the live arrow outside it, no line between them); NOT reproduced here with the
   plain simulation over several laps, at zoom 13–16 and at 150 % screen scale (the arrow, the trail's last
