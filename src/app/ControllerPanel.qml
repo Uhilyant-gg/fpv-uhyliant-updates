@@ -9,6 +9,8 @@ Item {
  Theme { id: theme }
  id: root
  signal closeRequested()
+ // Inside «Налаштування станції» the hub has the one «Закрити».
+ property bool inHub: false
  signal instructionsRequested()
  property color fg: theme.text
  property color sub: theme.textDim
@@ -26,6 +28,7 @@ Item {
  readonly property bool hasNight: typeof cameraNight !== "undefined" && cameraNight !== null
  readonly property bool hasAgent: typeof cameraAgent !== "undefined" && cameraAgent !== null
  property bool confirmAgent: false
+ property bool confirmAgentOff: false
  // Owner, 2026-12-04 (option 1): the main things on top, the rare ones folded.
  property bool allChannels: false
  // Nothing known about the channels yet (a joystick without its stick setup): show them all.
@@ -69,8 +72,8 @@ Item {
 
   RowLayout {
    Layout.fillWidth: true
-   Text { text: "ПУЛЬТ"; color: root.fg; font.pixelSize: 20; font.bold: true; Layout.fillWidth: true }
-   Button { text: "Закрити"; onClicked: root.closeRequested() }
+   Text { text: "Пульт"; color: root.fg; font.pixelSize: theme.title; font.bold: true; Layout.fillWidth: true }
+   Button { visible: !root.inHub; text: "Закрити"; onClicked: root.closeRequested() }
   }
 
   ScrollView {
@@ -242,6 +245,8 @@ Item {
        Text {
         objectName: key === "swap" ? "swapChannel" : "controllerActionChannel_" + key
         text: key === "swap" ? controllerActions.swapText : modelData.text
+        // «не призначено» is said by the «Призначити» button itself (keeps the row short, audit 2026-12-04).
+        visible: modelData.assigned || modelData.learning
         color: modelData.assigned ? root.fg : root.sub; font.pixelSize: 12
         horizontalAlignment: Text.AlignRight; wrapMode: Text.WordWrap
         Layout.preferredWidth: modelData.learning ? 170 : 90
@@ -257,7 +262,8 @@ Item {
         objectName: key === "swap" ? "assignSwap" : "controllerAssign_" + key
         text: modelData.learning ? "Скасувати" : (modelData.assigned ? "Змінити" : "Призначити")
         flat: true; font.pixelSize: 12; implicitHeight: 28; topPadding: 2; bottomPadding: 2
-        enabled: !controllerActions.learning || modelData.learning
+        // Without a radio there is nothing to flip: assigning waits for it (audit 2026-12-04).
+        enabled: modelData.learning || (!controllerActions.learning && controllerActions.via !== "")
         onClicked: modelData.learning ? controllerActions.cancelLearning() : controllerActions.learn(key)
        }
        Button {
@@ -294,23 +300,24 @@ Item {
          spacing: 6
          Text { text: "Керування дроном через станцію"; color: root.fg; font.bold: true; font.pixelSize: 13 }
          Text { text: root.hasAgent ? "· " + (cameraAgent.enabled ? "працює" : "вимкнено") : ""; color: root.hasAgent && cameraAgent.enabled ? root.green : root.sub; font.pixelSize: 12; Layout.fillWidth: true; elide: Text.ElideRight }
-         Text { text: root.droneOpen || root.confirmAgent ? "▾" : "▸"; color: root.sub; font.pixelSize: 13 }
+         Text { text: root.droneOpen || root.confirmAgent || root.confirmAgentOff ? "▾" : "▸"; color: root.sub; font.pixelSize: 13 }
         }
         background: Item {}
        }
        Switch {
         objectName: "agentSwitch"
         checked: root.hasAgent && cameraAgent.enabled
-        enabled: root.hasAgent && !cameraAgent.busy && !root.confirmAgent
+        enabled: root.hasAgent && !cameraAgent.busy && !root.confirmAgent && !root.confirmAgentOff
+        // Both ways only after «Так»: switching off by a stray click would hand the drone to its failsafe.
         onToggled: {
          if (checked) { checked = false; root.confirmAgent = true }
-         else cameraAgent.setEnabled(false)
+         else { checked = true; root.confirmAgentOff = true }
         }
        }
       }
       ColumnLayout {
        objectName: "agentDetails"
-       visible: root.droneOpen || root.confirmAgent
+       visible: root.droneOpen || root.confirmAgent || root.confirmAgentOff
        Layout.fillWidth: true
        spacing: 6
       Text {
@@ -324,6 +331,14 @@ Item {
        Text { text: "Перший раз — без пропелерів. Увімкнути?"; color: root.amber; font.pixelSize: 12 }
        Button { objectName: "agentConfirmYes"; text: "Так, увімкнути"; highlighted: true; onClicked: { root.confirmAgent = false; cameraAgent.setEnabled(true) } }
        Button { text: "Скасувати"; flat: true; onClicked: root.confirmAgent = false }
+      }
+      RowLayout {
+       objectName: "agentConfirmOff"
+       visible: root.confirmAgentOff
+       spacing: 6
+       Text { text: "Пульт більше не керуватиме дроном через станцію. Вимкнути?"; color: root.amber; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+       Button { objectName: "agentConfirmOffYes"; text: "Так, вимкнути"; onClicked: { root.confirmAgentOff = false; cameraAgent.setEnabled(false) } }
+       Button { text: "Скасувати"; flat: true; onClicked: root.confirmAgentOff = false }
       }
       Text {
        objectName: "agentState"

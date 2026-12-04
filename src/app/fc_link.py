@@ -18,6 +18,7 @@ Only fixed commands built from a checked port name and a speed from a fixed list
 from __future__ import annotations
 
 import json
+import os
 import re
 import socket
 import threading
@@ -29,6 +30,15 @@ from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 from crsf_runtime import CrsfParser
 from msp_runtime import MSP_FC_VARIANT, MspParser, build_request
 from simulation import NOT_SIMULATED, Simulated
+
+
+def _write_atomic(path: Path, text: str) -> None:
+    """Whole file or the old one: a power cut never leaves half a JSON file behind."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
+
 
 BAUDS = (115200, 57600, 230400, 460800, 921600, 420000)
 PROTOCOLS = ("MAVLink", "MSP", "CRSF")
@@ -209,8 +219,7 @@ class FcLinkRuntime(Simulated, QObject):
 
     def _save(self):
         try:
-            self._path.parent.mkdir(parents=True, exist_ok=True)
-            self._path.write_text(json.dumps(self._store, ensure_ascii=False), encoding="utf-8")
+            _write_atomic(self._path, json.dumps(self._store, ensure_ascii=False))
         except OSError:
             pass
 

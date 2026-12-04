@@ -16,6 +16,7 @@ import threading
 import time
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
+import link_advice
 from simulation import NOT_SIMULATED, Simulated
 
 LOSS_WARN_PCT = 3.0
@@ -119,8 +120,14 @@ class LinkDoctor(Simulated, QObject):
         camera=None,
         fc_link=None,
         wall_clock=None,
+        video_delay=None,
+        decode_probe=None,
     ):
         super().__init__()
+        self._video_delay = video_delay  # the measured lens-to-screen delay («Виміряти»), if any
+        self._decode_probe = decode_probe  # this PC's own share, timed once by the station
+        self._split = None
+        self._advice: list[str] = []
         self._fc_link = fc_link  # the flight controller's data through the camera: proves the path is up
         self._starlink = starlink
         self._camera = camera  # the camera's own health (temperature, load, video service)
@@ -182,6 +189,20 @@ class LinkDoctor(Simulated, QObject):
             "smoothingMs": stream.get("smoothingMs", 0),
         }
 
+    @Property("QVariantMap", notify=changed)
+    def delaySplit(self):
+        """The video delay in two parts: {channel, pc, total, measured, words}; {} while unknown."""
+        if (v := self.simulated('delaySplit')) is not NOT_SIMULATED:
+            return v
+        return dict(self._split or {})
+
+    @Property("QVariantList", notify=changed)
+    def advice(self):
+        """Short tips «що бачимо → що зробити» for «Зв’язок» (most useful first)."""
+        if (v := self.simulated('advice')) is not NOT_SIMULATED:
+            return v
+        return list(self._advice)
+
     @Property("QVariantList", notify=changed)
     def outages(self):
         """This flight's outages, newest last: {time, seconds, side, cause}."""
@@ -240,6 +261,7 @@ class LinkDoctor(Simulated, QObject):
         self._internet_at = None
         self._probe_at = None
         self._stream = None
+        self._split, self._advice = None, []
         self._verdict = diagnose("", False)
         if active:
             self._timer.start()
@@ -314,7 +336,26 @@ class LinkDoctor(Simulated, QObject):
             if warning and self._verdict["level"] == "ok":
                 self._verdict = {"code": "camera-health", "level": "warning", "text": warning}
         self._track_outage(lost, now, kind)
+        self._update_advice(device_id, kind, lost)
         self.changed.emit()
+
+    def _update_advice(self, device_id, kind, lost):
+        entry = self._connections.statuses.get(device_id, {}).get(kind, {}) if device_id and kind else {}
+        latency = entry.get("latencyMs") if entry.get("state") == "available" else None
+        stream = self._stream or {}
+        measured = getattr(self._video_delay, "resultMs", 0) if self._video_delay is not None else 0
+        decode = getattr(self._decode_probe, "resultMs", 0) if self._decode_probe is not None else 0
+        self._split = (
+            None if lost else link_advice.delay_split(latency, stream.get("smoothingMs", 0), measured or 0, decode or 0)
+        )
+        self._advice = link_advice.advice(
+            self._verdict["code"],
+            stream,
+            self._outages,
+            kind,
+            self._split,
+            relayed="через сервер" in str(entry.get("label") or ""),
+        )
 
     def _check_internet(self, now):
         if self._internet_busy:

@@ -489,13 +489,24 @@ class GroupRuntime(Simulated, QObject):
         release = self._flying if self._flying and self._flying != active else ''
         self._flying = active
         changes = self._sync.changes()
-        outgoing = [(scope, fs.outgoing()) for scope, fs in self._files]
+        # The group's settings are the owner's: a member's station only receives them.
+        outgoing = [
+            (scope, fs.outgoing() if scope != 'group' or self._account.mode == 'owner' else None)
+            for scope, fs in self._files
+        ]
         if self._account.mode == 'owner' and self._state.moved_to():
             self._owner_follow_move()
             return
         if self._account.mode == 'owner':
             node = self._state.node_id
-            result = {'sent': [], 'me': node, 'refused': '', 'settingsSent': [], 'settings': {}}
+            result = {
+                'sent': [],
+                'me': node,
+                'refused': '',
+                'settingsSent': [],
+                'settings': {},
+                'settingsPending': [scope for scope, blob in outgoing if blob],
+            }
             for record in changes:
                 code, body = self._state.put_camera(node, record)
                 if code == 200:
@@ -523,6 +534,7 @@ class GroupRuntime(Simulated, QObject):
                 'refused': '',
                 'settingsSent': [],
                 'settings': {},
+                'settingsPending': [scope for scope, blob in outgoing if blob],
             }
             try:
                 if not result['me']:
@@ -564,11 +576,16 @@ class GroupRuntime(Simulated, QObject):
         for record in result.get('sent') or []:
             self._sync.sent(record)
         files = dict(self._files)
+        sent = set()
         for scope, blob in result.get('settingsSent') or []:
             files[scope].sent(blob)
+            sent.add(scope)
+        # Changes made here that did not reach the server are never overwritten by its older copy;
+        # they are sent again at the next sync.
+        unsent = set(result.get('settingsPending') or []) - sent
         restart = False
         for scope, blob in (result.get('settings') or {}).items():
-            if isinstance(blob, dict) and scope in files:
+            if isinstance(blob, dict) and scope in files and scope not in unsent:
                 restart = files[scope].incoming(blob) or restart
         cameras = result.get('cameras')
         if cameras is not None:

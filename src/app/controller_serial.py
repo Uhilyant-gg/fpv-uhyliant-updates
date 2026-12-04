@@ -19,7 +19,7 @@ PRODUCT_ID = 0x5740
 NAME = "Пульт EdgeTX (скрипт)"
 MAX_COUNT = 32
 FIRST_FRAME_S = 2.0
-STALE_S = 1.0
+STALE_S = 0.3  # the radio sends every ~30 ms; older channels must not reach the drone (audit)
 SKIP_S = 60.0
 
 

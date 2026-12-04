@@ -266,3 +266,96 @@ def test_the_server_moves_to_another_station(tmp_path):
     assert [c['id'] for c in new.cameras()] == ['c1']
     assert old.transfer_done('1122334455', {'mainNetwork': main, 'serverNode': new.node_id})[0] == 200
     assert old.moved_to()['mainNetwork'] == main
+
+
+def _group_with_pilot(tmp_path, now=None):
+    ctl = FakeController()
+    state = GroupServerState(tmp_path / 'g.json', ctl, clock=(lambda: now[0]) if now else __import__('time').time)
+    state.create('Група', {'callsign': 'Сокіл', 'email': 's@x.com'}, 'sokil-pass')
+    return state
+
+
+def test_password_checks_run_outside_the_lock_and_wrong_guesses_wait(tmp_path, monkeypatch):
+    import group_server
+
+    now = [1000]
+    state = _group_with_pilot(tmp_path, now)
+    secret = state.keys['secret']
+    held = []
+    real = group_server.check_password
+
+    def check(*args):
+        # Another thread (the owner's GUI) takes the lock while the password is being checked.
+        def other():
+            got = state.lock.acquire(timeout=1)
+            held.append(got)
+            if got:
+                state.lock.release()
+
+        thread = threading.Thread(target=other)
+        thread.start()
+        thread.join()
+        return real(*args)
+
+    monkeypatch.setattr(group_server, 'check_password', check)
+    wrong = {'secret': secret, 'email': 's@x.com', 'password': 'wrong-pass'}
+    assert state.request('2222222222', wrong)[0] == 403
+    assert held == [True], 'the lock was free while the password was checked'
+    for _ in range(group_server.FREE_TRIES - 1):
+        assert state.request('2222222222', wrong)[0] == 403
+    assert state.request('3333333333', dict(wrong, password='sokil-pass'))[1] == {'error': 'wait'}, 'per e-mail'
+    now[0] += group_server.FIRST_WAIT + 1
+    assert state.request('3333333333', dict(wrong, password='sokil-pass'))[0] == 200
+
+
+def test_only_the_owner_writes_the_group_settings_and_files_are_never_cut(tmp_path):
+    state = _group_with_pilot(tmp_path)
+    code, body = state.request(
+        '1122334455',
+        {'secret': state.keys['secret'], 'callsign': 'Орел', 'email': 'o@x.com', 'password': 'orel-pass-1'},
+    )
+    state.decide(body['requestId'], True)
+    assert state.put_settings('1122334455', 'group', {'files': {'presets.json': '{}'}, 'at': 5})[0] == 403
+    assert state.settings(state.node_id, 'group')[1]['files'] == {}
+    big = 'x' * 200_001
+    assert state.put_settings('1122334455', 'me', {'files': {'osd-presets.json': big}, 'at': 5})[0] == 413
+    assert state.put_settings(state.node_id, 'group', {'files': {'presets.json': '{}'}, 'at': 5})[0] == 200
+
+
+def test_a_vault_that_fails_to_answer_never_replaces_the_stored_key(tmp_path):
+    vault = FakeVault()
+    state = GroupServerState(tmp_path / 'g.json', FakeController(), vault=vault)
+    state.create('Група', {'callsign': 'Сокіл', 'email': 's@x.com'}, 'sokil-pass')
+    stored = dict(vault.items)
+    secret = state.keys['secret']
+
+    def broken(key):
+        raise OSError('Credential Manager busy')
+
+    vault.get = broken
+    state.new_code()
+    assert vault.items == stored, 'the key is kept'
+    vault.get = lambda key: vault.items.get(key)
+    again = GroupServerState(tmp_path / 'g.json', FakeController(), vault=vault)
+    assert again.keys['secret'] == secret, 'the sealed file still opens with the stored key'
+
+
+def test_whole_settings_files_fit_through_the_api(tmp_path):
+    import urllib.request
+
+    import group_server
+
+    state = _group_with_pilot(tmp_path)
+    server = ThreadingHTTPServer(('127.0.0.1', 0), make_handler(state, lambda a: NODE, lambda a: NODE))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    content = json.dumps({'presets': [{'name': 'Нічний ' * 3000}]})
+    data = json.dumps({'files': {'osd-presets.json': content}, 'at': 7}).encode('utf-8')
+    assert len(data) > group_server.MAX_BODY
+    req = urllib.request.Request(
+        f'http://127.0.0.1:{server.server_address[1]}/v1/me/settings', data=data, method='POST'
+    )
+    try:
+        code = urllib.request.urlopen(req, timeout=3).status
+    finally:
+        server.shutdown()
+    assert code == 200 and state.settings(NODE, 'me')[1]['files']['osd-presets.json'] == content

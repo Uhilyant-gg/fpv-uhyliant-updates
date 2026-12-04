@@ -144,6 +144,11 @@ class Smoother:
         base_at, base_ts, _ = self._base
         offset = ((ts - base_ts + 0x80000000) & 0xFFFFFFFF) - 0x80000000
         ideal = base_at + offset / CLOCK_HZ
+        if arrival < ideal:
+            # Earlier than the schedule: the first packet itself was late. The schedule follows the quickest
+            # way through, else that first lateness stays as a hidden extra delay for the whole stream.
+            self._base = (base_at - (ideal - arrival), base_ts, ssrc)
+            ideal = arrival
         if arrival - (ideal + delay) > RESYNC_LATE_S or (ideal + delay) - arrival > delay + RESYNC_LATE_S:
             # The camera's clock and ours drifted apart, or a long gap: start again from here.
             self._base = (arrival, ts, ssrc)

@@ -20,8 +20,9 @@ def test_scripts_are_valid_shell():
 
 def test_watchdog_rules_are_in_the_script():
     s = g.SCRIPT
-    assert '[ "$armed" = 1 ] && continue' in s, "never restart or reboot while armed"
-    assert s.index('[ "$armed" = 1 ] && continue') > s.index("wlan0"), "Wi-Fi still follows ARM"
+    assert '[ "$armed" = 0 ] || continue' in s, "never restart or reboot while armed or unknown"
+    assert s.index('[ "$armed" = 0 ] || continue') > s.index("wlan0"), "Wi-Fi still follows ARM"
+    assert "date" not in s and "/proc/uptime" in s, "a wall-clock jump (NTP) never looks like silence"
     assert "-lt 180" in s and "-ge 900" in s
     assert '[ -f "$NOTE" ] || continue' in s, "no station since boot = nothing to do"
     assert 'grep -q "dev wlan0"' in s, "Wi-Fi stays on when the station comes through it"
@@ -33,6 +34,10 @@ def test_note_runs_on_a_shell(tmp_path):
     subprocess.run(["sh", "-c", cmd], check=True, env={"SSH_CLIENT": "10.0.0.5 5000 22", "PATH": "/usr/bin:/bin"})
     text = (tmp_path / "note").read_text()
     assert "armed=1" in text and "station=10.0.0.5" in text and text.startswith("at=")
+    seen = int(text.split("\n")[0][3:])
+    uptime = int(open("/proc/uptime").read().split(".")[0])
+    assert abs(seen - uptime) <= 2, "the camera's uptime, not its wall clock"
+    assert "armed=u" in g.note_command(None) and "armed=0" in g.note_command(False)
 
 
 @pytest.mark.skipif(os.name == "nt", reason="the guard is a Linux (busybox) script for the camera")
@@ -79,15 +84,28 @@ def test_station_installs_once_then_only_notes():
     assert len(shell.ran) == 1 and "armed=0" in shell.ran[0]
 
 
-def test_never_installs_while_armed_and_keeps_last_arm_state():
+def test_never_installs_while_armed_or_unknown_and_notes_unknown():
     shell = Shell()
     state = {"armed": True}
     guard = g.CameraGuard(Devices(), Connections(), lambda host: shell, armed=lambda: state["armed"], run_async=False)
     guard.tick()
     assert not any("cat >" in c for c in shell.ran) and "armed=1" in shell.ran[-1]
-    state["armed"] = None  # telemetry gone: the last known state stays
+    state["armed"] = None  # telemetry gone: unknown, the camera treats it as maybe armed
     guard.tick()
-    assert "armed=1" in shell.ran[-1]
+    assert "armed=u" in shell.ran[-1] and not any("cat >" in c for c in shell.ran)
+
+
+def test_a_changed_arm_state_is_noted_at_once():
+    shell = Shell()
+    state = {"armed": False}
+    guard = g.CameraGuard(Devices(), Connections(), lambda host: shell, armed=lambda: state["armed"], run_async=False)
+    guard.tick()
+    shell.ran.clear()
+    guard.armedChanged()
+    assert shell.ran == [], "same state: no extra note"
+    state["armed"] = True
+    guard.armedChanged()
+    assert len(shell.ran) == 1 and "armed=1" in shell.ran[0]
 
 
 def test_check_report():
@@ -117,7 +135,7 @@ def test_unknown_stays_unknown():
     assert {line["name"]: line["ok"] for line in lines}["Пам’ять камери"] is None
 
 
-def _run_guard(tmp_path, age, armed, station="10.0.0.5", route="dev eth0", loops=2):
+def _run_guard(tmp_path, age, armed, station="10.0.0.5", route="dev eth0", loops=2, default="dev eth0"):
     """Runs the real script for a few rounds with reboot/ifconfig/ip/logger replaced by recorders."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
@@ -125,17 +143,20 @@ def _run_guard(tmp_path, age, armed, station="10.0.0.5", route="dev eth0", loops
     for name in ("reboot", "ifconfig", "logger", "ifdown", "ifup", "sync"):
         (bin_dir / name).write_text(f'#!/bin/sh\necho "{name} $*" >> {log}\n')
         (bin_dir / name).chmod(0o755)
-    (bin_dir / "ip").write_text(f'#!/bin/sh\necho "{station} via x {route}"\n')
+    (bin_dir / "ip").write_text(
+        f'#!/bin/sh\nif [ "$3" = default ]; then echo "default via x {default}"; else echo "{station} via x {route}"; fi\n'
+    )
     (bin_dir / "ip").chmod(0o755)
     (bin_dir / "sleep").write_text(
         f'#!/bin/sh\nn=$(cat {tmp_path}/n 2>/dev/null || echo 0); n=$((n+1)); echo $n > {tmp_path}/n; [ $n -gt {loops} ] && kill $PPID; exit 0\n'
     )
     (bin_dir / "sleep").chmod(0o755)
     note = tmp_path / "note"
-    import time as _t
-
-    note.write_text(f"at={int(_t.time()) - age}\narmed={armed}\nstation={station}\n")
+    uptime = tmp_path / "uptime"
+    uptime.write_text("5000.42 100.00\n")
+    note.write_text(f"at={5000 - age}\narmed={armed}\nstation={station}\n")
     script = g.SCRIPT.replace(g.NOTE, str(note)).replace("/sys/class/net/wlan0", str(tmp_path))
+    script = script.replace(g.UPTIME, str(uptime))
     script = script.replace("/etc/init.d/S40network", str(tmp_path / "none"))
     subprocess.run(["sh", "-c", script], env={"PATH": f"{bin_dir}:/usr/bin:/bin"}, timeout=20)
     return log.read_text() if log.exists() else ""
@@ -159,6 +180,10 @@ def test_guard_behaviour(tmp_path):
     assert "ifconfig wlan0 down" in out, "armed: Wi-Fi off"
     out = _run_guard(fresh("viawifi"), 10, 1, route="dev wlan0")
     assert "ifconfig" not in out, "the station comes through Wi-Fi: keep it"
+    out = _run_guard(fresh("ztwifi"), 10, 1, route="dev zt0", default="dev wlan0")
+    assert "ifconfig" not in out, "ZeroTier rides on Wi-Fi (default route): keep it"
+    out = _run_guard(fresh("unknown"), 1000, "u")
+    assert "reboot" not in out and "ifdown" not in out and "ifconfig" not in out, "unknown = maybe armed"
     shutil.rmtree(tmp_path / "ok")
 
 
@@ -168,6 +193,9 @@ def test_reboot_only_on_the_ground():
     guard = g.CameraGuard(Devices(), Connections(), lambda host: shell, armed=lambda: state["armed"], run_async=False)
     guard.reboot()
     assert not any("reboot" in c for c in shell.ran) and "заармлено" in guard.message
+    state["armed"] = None
+    guard.reboot()
+    assert not any("reboot" in c for c in shell.ran) and "не знає" in guard.message
     state["armed"] = False
     guard.reboot()
     assert "reboot" in shell.ran[-1] and guard.message.startswith("Камера перезавантажується")

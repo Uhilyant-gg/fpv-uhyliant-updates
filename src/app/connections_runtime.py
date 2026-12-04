@@ -179,7 +179,12 @@ class ConnectionsRuntime(Simulated, QObject):
     @Property("QVariantList", constant=True)
     def types(self):
         return [
-            {"key": kind, "label": cp.LABELS[kind], "needsAddress": kind in cp.ADDRESS_TYPES or kind == "cloud"}
+            {
+                "key": kind,
+                "label": cp.LABELS[kind],
+                "hint": cp.HINTS[kind],
+                "needsAddress": kind in cp.ADDRESS_TYPES or kind == "cloud",
+            }
             for kind in cp.TYPES
         ]
 

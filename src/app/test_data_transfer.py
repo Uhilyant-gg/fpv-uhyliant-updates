@@ -1,4 +1,5 @@
 import json
+import os
 
 from PySide6.QtCore import QCoreApplication
 
@@ -247,16 +248,29 @@ def test_the_undo_copy_survives_many_copies(tmp_path):
     assert len(names) == 7 and any(n.endswith('-restore.fub') for n in names) and transfer.undoAvailable
 
 
-def test_a_settings_file_of_a_wrong_shape_refuses_the_copy_and_a_broken_one_stops_saving(tmp_path):
+def test_a_damaged_settings_file_is_left_out_and_a_copy_of_a_wrong_shape_is_refused(tmp_path):
     transfer, devices, server, personal, _ = make(tmp_path)
-    (personal / 'controller-actions.json').write_text('[]', encoding='utf-8')
-    transfer.save()
-    path = next((tmp_path / 'docs' / 'FPV-Uhyliant').glob('*.fub'))
-    transfer.chooseFile(str(path))
-    assert not transfer.plan, 'a copy a module could not read is refused as a whole'
+    (personal / 'map-marks.json').write_text('[]', encoding='utf-8')
+    # Cut short by a power loss: it is left out of the copy, saving (and so updates) still works.
     (personal / 'controller-actions.json').write_text('{broken', encoding='utf-8')
     transfer.save()
-    assert not transfer.ok, 'never a partial copy'
+    assert transfer.ok, 'a damaged file never blocks a copy'
+    path = next((tmp_path / 'docs' / 'FPV-Uhyliant').glob('*.fub'))
+    wrapper = json.loads(path.read_text(encoding='utf-8'))
+    assert 'controller-actions.json' not in wrapper['settings']['files']['personal']
+    assert 'controller-actions.json' not in wrapper['settings']['covered'], 'nor removed by its restore'
+    # A file of a shape its module cannot read is refused on export as on restore.
+    (personal / 'controller-actions.json').write_text('[]', encoding='utf-8')
+    (personal / 'osd-presets.json').write_text('{"presets": null}', encoding='utf-8')
+    path.unlink()
+    transfer.save()
+    path = next((tmp_path / 'docs' / 'FPV-Uhyliant').glob('*.fub'))
+    wrapper = json.loads(path.read_text(encoding='utf-8'))
+    assert set(wrapper['settings']['files']['personal']) == {'map-marks.json'}
+    wrapper['settings']['files']['personal']['controller-actions.json'] = []
+    path.write_text(json.dumps(wrapper), encoding='utf-8')
+    transfer.chooseFile(str(path))
+    assert not transfer.plan, 'a copy a module could not read is refused as a whole'
 
 
 def test_a_full_copy_removes_settings_it_does_not_have(tmp_path):
@@ -265,9 +279,65 @@ def test_a_full_copy_removes_settings_it_does_not_have(tmp_path):
     server, personal = tmp_path / 's', tmp_path / 'p'
     personal.mkdir()
     (personal / 'controller-actions.json').write_text('{}', encoding='utf-8')
-    stage_files({'server': {}, 'personal': {'map-marks.json': []}}, server)
+    (personal / 'extra-windows.json').write_text('{}', encoding='utf-8')
+    stage_files(
+        {'server': {}, 'personal': {'map-marks.json': []}},
+        server,
+        covered=['map-marks.json', 'controller-actions.json'],
+    )
     apply_pending(server, personal)
     assert not (personal / 'controller-actions.json').exists() and (personal / 'map-marks.json').exists()
+    assert (personal / 'extra-windows.json').exists(), 'a file the copy does not cover stays'
+
+
+def test_an_interrupted_restore_never_removes_a_file_it_already_put_in_place(tmp_path):
+    from station_backup import PENDING, stage_files
+
+    server, personal = tmp_path / 's', tmp_path / 'p'
+    stage_files(
+        {'server': {'connections.json': {'restored': True}}, 'personal': {'map-marks.json': [1]}},
+        server,
+        covered=['connections.json', 'map-marks.json'],
+    )
+    # Power lost after the first file was moved.
+    os.replace(server / PENDING / 'server' / 'connections.json', server / 'connections.json')
+    apply_pending(server, personal)
+    assert json.loads((server / 'connections.json').read_text(encoding='utf-8')) == {'restored': True}
+    assert (personal / 'map-marks.json').exists() and not (server / PENDING).exists()
+
+
+def test_a_locked_file_postpones_only_itself_and_never_stops_the_start(tmp_path, monkeypatch):
+    import station_backup
+    from station_backup import PENDING, stage_files
+
+    server, personal = tmp_path / 's', tmp_path / 'p'
+    stage_files({'server': {'connections.json': {'a': 1}}, 'personal': {'map-marks.json': [1]}}, server)
+    real = os.replace
+
+    def locked(src, dst):
+        if str(dst).endswith('connections.json'):
+            raise PermissionError('locked')
+        return real(src, dst)
+
+    monkeypatch.setattr(station_backup.os, 'replace', locked)
+    assert apply_pending(server, personal) == 1
+    assert (server / PENDING / 'server' / 'connections.json').exists(), 'tried again at the next start'
+    monkeypatch.setattr(station_backup.os, 'replace', real)
+    assert apply_pending(server, personal) == 1 and not (server / PENDING).exists()
+
+
+def test_an_older_copy_never_removes_files_it_did_not_know(tmp_path):
+    transfer, devices, server, personal, _ = make(tmp_path)
+    transfer.save()
+    path = next((tmp_path / 'docs' / 'FPV-Uhyliant').glob('*.fub'))
+    wrapper = json.loads(path.read_text(encoding='utf-8'))
+    wrapper['settings'].pop('covered')  # a copy made before the copy said what it covers
+    path.write_text(json.dumps(wrapper), encoding='utf-8')
+    (personal / 'map-marks.json').write_text('[]', encoding='utf-8')
+    transfer.chooseFile(str(path))
+    transfer.restore()
+    apply_pending(server, personal)
+    assert (personal / 'map-marks.json').exists()
 
 
 def test_saving_while_a_plan_is_shown_clears_the_plan(tmp_path):

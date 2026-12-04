@@ -17,11 +17,21 @@ Actions (Main.qml does them):
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
 from controller_discovery import discover_controllers
+
+
+def _write_atomic(path: Path, text: str) -> None:
+    """Whole file or the old one: a power cut never leaves half a JSON file behind."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
+
 
 POLL_MS = 50
 LEARN_SECONDS = 10.0
@@ -121,6 +131,8 @@ class ControllerActions(QObject):
         self._config = self._load()
         self._active = False
         self._watching = 0
+        self._feeding = False  # the camera agent passes the channels to the drone: keep reading them
+        self._fresh_at = None  # when the radio last gave channels (the clock above)
         self._learning = None
         self._last = {}
         self._pending = {}
@@ -153,8 +165,7 @@ class ControllerActions(QObject):
         return out
 
     def _save(self):
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        self._path.write_text(json.dumps({"actions": self._config}), encoding="utf-8")
+        _write_atomic(self._path, json.dumps({"actions": self._config}))
 
     # -- the radio ----------------------------------------------------------------
     def _channels(self):
@@ -274,8 +285,20 @@ class ControllerActions(QObject):
         self._watching = max(0, self._watching + (1 if watching else -1))
         self._sync_timer()
 
+    @Slot(bool)
+    def setFeeding(self, feeding):
+        """The camera agent sends these channels to the drone: they are read all the time meanwhile."""
+        self._feeding = bool(feeding)
+        self._sync_timer()
+
+    def channelsAge(self):
+        """Seconds since the radio last gave channels; None = never, or not read any more."""
+        if self._fresh_at is None or not self._timer.isActive():
+            return None
+        return max(0.0, self._clock() - self._fresh_at)
+
     def _sync_timer(self):
-        if self._active or self._watching or self._learning is not None:
+        if self._active or self._watching or self._feeding or self._learning is not None:
             self._timer.start()
         else:
             self._timer.stop()
@@ -312,6 +335,7 @@ class ControllerActions(QObject):
     def poll(self):
         channels = self._channels()
         values = [float(v) for v in channels] if channels is not None else []
+        self._fresh_at = self._clock() if channels is not None else None
         if self._watching and values != self._values:
             self._values = values
             self.channelsChanged.emit()

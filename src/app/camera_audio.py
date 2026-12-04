@@ -16,10 +16,20 @@ import base64
 import http.client
 import ipaddress
 import json
+import os
 import threading
 from pathlib import Path
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
+
+
+def _write_atomic(path: Path, text: str) -> None:
+    """Whole file or the old one: a power cut never leaves half a JSON file behind."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
+
 
 PATHS = (("/audio.alaw", "alaw"), ("/audio.pcm", "pcm"))
 CHUNK = 256
@@ -152,8 +162,7 @@ class AudioRuntime(QObject):
         if self._store is None:
             return
         try:
-            self._store.parent.mkdir(parents=True, exist_ok=True)
-            self._store.write_text(json.dumps({"muted": self._muted, "volume": self._volume}), encoding="utf-8")
+            _write_atomic(self._store, json.dumps({"muted": self._muted, "volume": self._volume}))
         except OSError:
             pass
 

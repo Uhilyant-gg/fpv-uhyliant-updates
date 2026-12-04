@@ -42,18 +42,35 @@ def fresh_url(url, now=None):
     return url + ('&' if '?' in url else '?') + 't=' + str(stamp)
 
 
-def fetch_manifest(url, timeout=15):
+# Short network waits: a check or download that hangs must not hold the station's exit for long
+# (a thread still running when the program ends would abort it).
+FETCH_TIMEOUT = 8
+DOWNLOAD_TIMEOUT = 20
+
+
+def is_newer(version):
+    """True when version is a valid version above the one running now."""
+    try:
+        return vt(version) > vt(VERSION)
+    except Exception:
+        return False
+
+
+def fetch_manifest(url, timeout=FETCH_TIMEOUT):
     https_url(url, 'маніфесту')
     request = urllib.request.Request(fresh_url(url), headers={'Cache-Control': 'no-cache'})
     with urllib.request.urlopen(request, timeout=timeout) as r:
         return json.loads(r.read(2097152).decode('utf-8'))
 
 
-def newest_manifest(urls, fetch=fetch_manifest, check=None):
-    """The newest manifest with a valid signature among the sources; the first error if none."""
+def newest_manifest(urls, fetch=fetch_manifest, check=None, stop=None):
+    """The newest manifest with a valid signature among the sources; the first error if none.
+    stop(): True when the station is closing; the remaining sources are skipped."""
     check = check or verify
     best, first_error = None, None
     for url in urls:
+        if stop is not None and stop():
+            raise RuntimeError('Перевірку скасовано')
         try:
             o = fetch(url)
             check(o)
@@ -180,6 +197,7 @@ UPDATE_VALIDATION_MESSAGES = {
     'Некоректний SHA-256 у стані готовності': 'Файл оновлення не пройшов перевірку цілісності. Встановлення зупинено.',
     'Завантажений пакет змінився після перевірки': 'Файл оновлення змінився після перевірки. Завантажте його ще раз.',
     'Завантажений пакет не відповідає перевіреному маніфесту': 'Файл не відповідає перевіреній версії оновлення. Завантажте його ще раз.',
+    'Версія оновлення не новіша за встановлену': 'Ця версія вже встановлена або старіша за встановлену.',
     'SHA-256 пакета не збігається': 'Файл оновлення не пройшов перевірку цілісності. Завантажте його ще раз.',
     'Некоректний стан пакета для staging': 'Не вдалося підготувати оновлення до встановлення. Спробуйте ще раз.',
     'Пакет не пройшов перевірку перед staging': 'Файл оновлення не пройшов перевірку цілісності. Встановлення зупинено.',
@@ -217,18 +235,20 @@ class W(QThread):
     def run(self):
         try:
             if self.a == 'check':
-                o = newest_manifest(self.p.get('urls') or [self.p['url']])
+                o = newest_manifest(self.p.get('urls') or [self.p['url']], stop=self.isInterruptionRequested)
                 self.done.emit(True, o)
                 return
             o = self.p['m']
             verify(o)
+            if not is_newer(o.get('version')):
+                raise RuntimeError('Версія оновлення не новіша за встановлену')
             pkg = o['package']
             UP.mkdir(parents=True, exist_ok=True)
             t = UP / pkg['file']
             part = t.with_suffix(t.suffix + '.part')
             part.unlink(missing_ok=True)
             try:
-                with urllib.request.urlopen(pkg['url'], timeout=60) as r, part.open('wb') as f:
+                with urllib.request.urlopen(pkg['url'], timeout=DOWNLOAD_TIMEOUT) as r, part.open('wb') as f:
                     total = int(r.headers.get('Content-Length') or 0)
                     n = 0
                     while True:
@@ -396,9 +416,16 @@ class Updater(QObject):
         w.requestInterruption()
         return w.wait(timeout_ms)
 
+    def stopped(self):
+        """False while a check/download is still running (blocked in the network): the station then
+        ends its process directly instead of letting Python destroy a running QThread (a crash)."""
+        return self.w is None or not self.w.isRunning()
+
     @Slot()
     def download(self):
-        if self.m:
+        # Only a version above the installed one: never the same or an older one again (a retry
+        # after an error used to reinstall whatever the last check had seen).
+        if self.m and is_newer(self.m.get('version')):
             self._start('download', {'m': self.m}, 'Завантаження пакета')
 
     @Slot()
@@ -422,7 +449,10 @@ class Updater(QObject):
             self.changed.emit()
             return
         try:
-            r = stage_ready_package(self.root, load_ready(self.m))
+            ready = load_ready(self.m)
+            if not is_newer(ready['version']):
+                raise RuntimeError('Версія оновлення не новіша за встановлену')
+            r = stage_ready_package(self.root, ready)
             args = helper_args(self.root / 'FPV-Uhyliant-Update.exe', self.root, r, os.getpid())
             subprocess.Popen(args, cwd=self.root, creationflags=getattr(subprocess, 'DETACHED_PROCESS', 0))
         except RuntimeError as e:
@@ -471,9 +501,10 @@ class Updater(QObject):
             self.state = 'error'
             self.status = str(d)
         elif a == 'check':
-            self.m = d
-            self.available = d['version']
-            self.notes = d.get('releaseNotes', [])
+            newer = is_newer(d.get('version'))
+            self.m = d if newer else {}
+            self.available = d['version'] if newer else ''
+            self.notes = d.get('releaseNotes', []) if newer else []
             minimum = d.get('minVersion') or ''
             try:
                 vt(minimum) if minimum else None
@@ -482,7 +513,7 @@ class Updater(QObject):
             self.min_version = minimum
             if self.settings is not None:
                 self.settings.setValue('update/minVersion', minimum)
-            self.state = 'available' if vt(d['version']) > vt(VERSION) else 'current'
+            self.state = 'available' if newer else 'current'
             self.status = 'Оновлення доступне' if self.state == 'available' else 'Версія актуальна'
         else:
             self.state = 'ready'

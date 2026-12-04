@@ -11,6 +11,9 @@ Item {
  objectName: "dataTransferPanel"
  Theme { id: theme }
  signal closeRequested()
+ // Inside «Налаштування станції» the hub has the one «Закрити» (it calls closePanel()).
+ property bool inHub: false
+ function closePanel() { clearSensitiveFields(); closeRequested() }
  function clearSensitiveFields() { oldPassword.text = ""; lockPassword.text = ""; accountPassword.text = ""; dataTransfer.cancel() }
  function capital(t) { return t ? t.charAt(0).toUpperCase() + t.slice(1) : "" }
 
@@ -25,7 +28,7 @@ Item {
    id: body
    width: scroll.width - 14
    spacing: 14
-   Text { text: "Перенесення даних"; color: theme.text; font.pixelSize: 21; font.bold: true }
+   Text { text: "Перенесення даних"; color: theme.text; font.pixelSize: theme.title; font.bold: true }
    Text { text: "Щоб перенести станцію на інший комп’ютер: тут натисніть «Зберегти у файл», там — «Перенести з файлу»."; color: theme.textDim; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true }
 
    // 1. Save.
@@ -116,7 +119,7 @@ Item {
    RowLayout {
     Layout.fillWidth: true
     Item { Layout.fillWidth: true }
-    Button { text: "Закрити"; flat: true; onClicked: { root.clearSensitiveFields(); root.closeRequested() } }
+    Button { visible: !root.inHub; text: "Закрити"; flat: true; onClicked: root.closePanel() }
    }
   }
  }

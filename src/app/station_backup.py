@@ -1,6 +1,6 @@
 """Encrypted, versioned station backups with explicit transactional restore."""
 
-import base64, json, os, secrets
+import base64, json, os, secrets, sys
 from pathlib import Path
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -90,22 +90,40 @@ def read_meta(path):
 SHAPES = {'map-marks.json': list}
 
 
+def _log(text):
+    print('[station_backup] ' + text, file=sys.stderr, flush=True)
+
+
 def _read_files(folder, names):
-    """Present files only; one that exists but cannot be read stops the copy (never a partial copy)."""
+    """Present, readable files. One that is damaged (e.g. cut short by a power loss) or of a shape
+    its module cannot read is left out of the copy and logged: it would be refused on restore, and
+    it must not stop backups, restore or updates. A file the copy leaves out is not covered by it."""
     out = {}
     for name in names:
         path = Path(folder) / name
         if not path.exists():
             continue
-        if path.stat().st_size > MAX_FILE:
-            raise ValueError('settings file too large: ' + name)
-        out[name] = json.loads(path.read_text(encoding='utf-8'))
+        try:
+            if path.stat().st_size > MAX_FILE:
+                raise ValueError('too large')
+            value = json.loads(path.read_text(encoding='utf-8'))
+        except (OSError, ValueError, UnicodeError) as error:
+            _log(f'{name} skipped: {error}')
+            continue
+        if not _valid_file(name, value):
+            _log(f'{name} skipped: wrong shape')
+            continue
+        out[name] = value
     return out
 
 
 def _valid_file(name, value):
     if not isinstance(value, SHAPES.get(name, dict)):
         return False
+    if name == 'osd-presets.json':
+        from osd_presets import valid_file
+
+        return valid_file(value)
     if name == 'controller-profiles.json':
         import tempfile
 
@@ -139,6 +157,14 @@ def _valid_files(value):
     return out
 
 
+def _valid_covered(value):
+    """The covered names a copy states, limited to known files; None when it states none."""
+    if not isinstance(value, list):
+        return None
+    known = set(SERVER_FILES) | set(PERSONAL_FILES)
+    return [n for n in value if isinstance(n, str) and n in known]
+
+
 def stage_files(files, server_dir, covered=None):
     """Restored settings files wait in the server folder; the station puts them in place at its next start."""
     root = Path(server_dir) / PENDING
@@ -151,9 +177,15 @@ def stage_files(files, server_dir, covered=None):
         (temp / group).mkdir(parents=True, exist_ok=True)
         for name, value in files.get(group, {}).items():
             (temp / group / name).write_text(json.dumps(value, ensure_ascii=False, indent=1), encoding='utf-8')
-    # The files the copy speaks for: one of them it does not have is removed too.
-    names = list(covered) if covered is not None else list(SERVER_FILES) + list(PERSONAL_FILES)
-    (temp / 'complete').write_text(json.dumps(names), encoding='utf-8')
+    # The files the copy speaks for: one of them it does not have is removed too. The list of
+    # files to remove is fixed here, so a restore cut short and finished at the next start never
+    # removes a file it has already put in place. A copy that does not say what it covers
+    # removes nothing.
+    delete = {}
+    for group, names in (('server', SERVER_FILES), ('personal', PERSONAL_FILES)):
+        have = files.get(group, {})
+        delete[group] = [n for n in names if n in set(covered or ()) and n not in have]
+    (temp / 'complete').write_text(json.dumps({'delete': delete}), encoding='utf-8')
     if root.exists():
         import shutil
 
@@ -167,26 +199,37 @@ def apply_pending(server_dir, personal_dir):
     if not root.is_dir():
         return 0
     try:
-        covered = json.loads((root / 'complete').read_text(encoding='utf-8'))
+        plan = json.loads((root / 'complete').read_text(encoding='utf-8'))
     except (OSError, ValueError):
-        covered = []
-    complete = set(covered) if isinstance(covered, list) else set()
+        plan = {}
+    # Older stations wrote a plain list; it cannot tell a file already put in place from one the
+    # copy did not have, so nothing is removed for it.
+    delete = plan.get('delete') if isinstance(plan, dict) else None
+    delete = delete if isinstance(delete, dict) else {}
     count = 0
+    failed = False
     for group, folder, names in (
         ('server', Path(server_dir), SERVER_FILES),
         ('personal', Path(personal_dir), PERSONAL_FILES),
     ):
+        remove = delete.get(group) if isinstance(delete.get(group), list) else []
         for name in names:
             source = root / group / name
-            if source.is_file():
-                folder.mkdir(parents=True, exist_ok=True)
-                os.replace(source, folder / name)
-                count += 1
-            elif name in complete and (folder / name).is_file():
-                (folder / name).unlink()
-    import shutil
+            try:
+                if source.is_file():
+                    folder.mkdir(parents=True, exist_ok=True)
+                    os.replace(source, folder / name)
+                    count += 1
+                elif name in remove and (folder / name).is_file():
+                    (folder / name).unlink()
+            except OSError as error:
+                # A locked file: the rest is put in place; this one is tried again at the next start.
+                _log(f'restore of {name} postponed: {error}')
+                failed = True
+    if not failed:
+        import shutil
 
-    shutil.rmtree(root, ignore_errors=True)
+        shutil.rmtree(root, ignore_errors=True)
     return count
 
 
@@ -251,6 +294,16 @@ class StationBackup(QObject):
                 'server': _read_files(self.server_dir, SERVER_FILES),
                 'personal': _read_files(self.personal_dir, PERSONAL_FILES),
             }
+            # The files this copy speaks for (a restore removes those of them it does not hold);
+            # a damaged file left out is not among them, so a restore keeps whatever is there.
+            skipped = {
+                n
+                for n in SERVER_FILES + PERSONAL_FILES
+                if n not in payload['files']['server']
+                and n not in payload['files']['personal']
+                and ((self.server_dir / n).exists() if n in SERVER_FILES else (self.personal_dir / n).exists())
+            }
+            payload['covered'] = [n for n in SERVER_FILES + PERSONAL_FILES if n not in skipped]
         return payload
 
     def _pending_from(self, payload):
@@ -266,7 +319,7 @@ class StationBackup(QObject):
             'presets': None,
             'files': None,
             'servers': payload.get('servers') or [],
-            'covered': payload.get('covered'),
+            'covered': _valid_covered(payload.get('covered')),
         }
         if not isinstance(pending['servers'], list) or not all(
             isinstance(x, dict) and isinstance(x.get('code'), str) for x in pending['servers']
@@ -291,6 +344,10 @@ class StationBackup(QObject):
             payload = self._payload()
             files = payload.get('files') or {'server': {}, 'personal': {}}
             settings = {k: payload[k] for k in ('stationSettings', 'presets') if k in payload}
+            # What the copy speaks for; the locked part names its own files, so the open part says
+            # nothing about them.
+            covered = payload.get('covered') or []
+            settings['covered'] = [n for n in covered if n not in LOCKED_SERVER_FILES]
             settings['files'] = {
                 'server': {n: v for n, v in files['server'].items() if n not in LOCKED_SERVER_FILES},
                 'personal': files['personal'],
@@ -299,6 +356,7 @@ class StationBackup(QObject):
                 'devices': payload['devices'],
                 'files': {'server': {n: v for n, v in files['server'].items() if n in LOCKED_SERVER_FILES}},
                 'servers': [dict(x) for x in servers],
+                'covered': [n for n in covered if n in LOCKED_SERVER_FILES],
             }
             wrapper = {
                 'schema': SCHEMA,
@@ -350,7 +408,10 @@ class StationBackup(QObject):
                 'personal': sfiles.get('personal') or {},
             },
             'servers': (locked or {}).get('servers') or [],
-            'covered': [n for n in SERVER_FILES + PERSONAL_FILES if locked is not None or n not in LOCKED_SERVER_FILES],
+            # What the copy itself said it covers (an older copy: only the files it holds), never
+            # today's lists, so a file the copy never knew is not removed.
+            'covered': [n for n in (_valid_covered(settings.get('covered')) or ()) if n not in LOCKED_SERVER_FILES]
+            + [n for n in (_valid_covered((locked or {}).get('covered')) or ()) if n in LOCKED_SERVER_FILES],
         }
         for k in ('stationSettings', 'presets'):
             if k in settings:

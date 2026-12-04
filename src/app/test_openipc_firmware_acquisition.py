@@ -66,3 +66,45 @@ class Tests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+def test_fetch_package_takes_the_newest_stable_build_by_number(tmp_path):
+    import io
+
+    from openipc_firmware_acquisition import OpenIPCFirmwareAcquisition
+
+    blobs = {}
+
+    def item(channel, build):
+        data = f'{channel}-{build}'.encode()
+        url = f'https://github.com/OpenIPC/firmware/releases/download/{channel}/{build}.tgz'
+        blobs[url] = data
+        return {
+            'platform': 'ssc30kq',
+            'sensor': 'imx335',
+            'variant': 'fpv',
+            'channel': channel,
+            'build': build,
+            'url': url,
+            'sha256': hashlib.sha256(data).hexdigest(),
+            'size': len(data),
+        }
+
+    class Response(io.BytesIO):
+        headers = {}
+
+        def geturl(self):
+            return 'https://github.com/'
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    acq = OpenIPCFirmwareAcquisition(None, tmp_path, opener=lambda req, timeout=None: Response(blobs[req.full_url]))
+    with patch('openipc_firmware_acquisition._official_url', return_value=True):
+        acq._catalog = [item('stable', '2.6.9'), item('stable', '2.6.10'), item('nightly', '2.7.1')]
+        assert Path(acq.fetch_package('ssc30kq', 'imx335')).read_bytes() == b'stable-2.6.10'
+        acq._catalog = [item('nightly', '2.6.9'), item('nightly', '2.6.10')]  # no stable channel at all
+        assert Path(acq.fetch_package('ssc30kq', 'imx335')).read_bytes() == b'nightly-2.6.10'

@@ -1,13 +1,21 @@
-import socket, time
+import socket, threading, time
 
 from connection_profiles import url_host
 from datetime import datetime, timezone
 from PySide6.QtCore import QObject, Property, Signal, Slot
 
 
+def _start_thread(work):
+    threading.Thread(target=work, name='video-endpoint-check', daemon=True).start()
+
+
 class VideoRuntime(QObject):
     changed = Signal()
     notice = Signal(str)
+    # The camera's video port did not answer the background check after prepare().
+    endpointFailed = Signal()
+    # (token, reachable, ms) from the worker thread; delivered on the GUI thread (queued).
+    _endpointChecked = Signal(int, bool, int)
 
     def __init__(self, devices):
         super().__init__()
@@ -29,6 +37,11 @@ class VideoRuntime(QObject):
         # Optional: URL of video the camera pushes to this PC ("Static IP"), else "".
         self.push_resolver = None
         self._push = False
+        # The TCP check of the camera's port never runs on the GUI thread (it waited up to
+        # 1.5 s and froze the screen during outages). Tests swap this for a direct call.
+        self._run_probe = _start_thread
+        self._probe_token = 0
+        self._endpointChecked.connect(self._endpoint_checked)
 
     @Property(str, notify=changed)
     def state(self):
@@ -89,6 +102,7 @@ class VideoRuntime(QObject):
         self.changed.emit()
 
     def _clear_selection(self):
+        self._probe_token += 1
         self._push = False
         self._stream_id = ''
         self._url = ''
@@ -143,16 +157,36 @@ class VideoRuntime(QObject):
         return False
 
     def _check_endpoint(self):
-        start = time.monotonic()
-        try:
-            with socket.create_connection((self._host, self._port), timeout=1.5):
+        """Check the camera's port in the background; the answer comes via _endpoint_checked."""
+        self._probe_token += 1
+        token, host, port = self._probe_token, self._host, self._port
+        signal = self._endpointChecked
+
+        def work():
+            start = time.monotonic()
+            try:
+                with socket.create_connection((host, port), timeout=1.5):
+                    ok = True
+            except OSError:
+                ok = False
+            try:
+                signal.emit(token, ok, round((time.monotonic() - start) * 1000))
+            except RuntimeError:  # the runtime is gone (app closing)
                 pass
-        except OSError:
-            self._check_ms = round((time.monotonic() - start) * 1000)
-            self._set('error', 'Не вдалося підключитися до камери. Перевірте її живлення та мережеве з’єднання.')
-            return False
-        self._check_ms = round((time.monotonic() - start) * 1000)
+
+        self._run_probe(work)
         return True
+
+    def _endpoint_checked(self, token, ok, ms):
+        if token != self._probe_token or not self._stream_id:
+            return  # a newer selection or a stop since the check started
+        self._check_ms = ms
+        if ok or self._state != 'ready':
+            # Reachable, or the player has already moved on (playing / its own error).
+            self.changed.emit()
+            return
+        self._set('error', 'Не вдалося підключитися до камери. Перевірте її живлення та мережеве з’єднання.')
+        self.endpointFailed.emit()
 
     @Slot(str, result=bool)
     def prepare(self, stream_id):
@@ -209,11 +243,10 @@ class VideoRuntime(QObject):
         self._stream_id = stream_id
         self._url = f'rtsp://{url_host(self._host)}:{self._port}{path}'
         self._attempts = 1
-        self._set('checking')
-        if not self._check_endpoint():
-            return False
         self._set('ready')
-        return True
+        self._check_endpoint()
+        # True unless the check already answered "unreachable" (a direct runner in tests).
+        return self._state == 'ready'
 
     @Slot(result=bool)
     def reconnect(self):
@@ -224,16 +257,17 @@ class VideoRuntime(QObject):
             self._clear_selection()
             self._set('error', 'Дані відеопотоку змінилися. Оберіть його ще раз.')
             return False
+        # No TCP check here: it is called every 1-2 s while the video is lost and a blocking
+        # check froze the GUI; the player reports an unreachable camera by itself.
+        self._probe_token += 1
         self._attempts += 1
         self._set('reconnecting')
-        if not getattr(self, '_push', False) and not self._check_endpoint():
-            return False
         self._set('ready')
         return True
 
     @Slot()
     def markPlaying(self):
-        if self._url and self._source_unchanged() and self._state in ('ready', 'reconnecting'):
+        if self._url and self._source_unchanged() and self._state in ('ready', 'reconnecting', 'error'):
             self._set('playing')
         elif self._stream_id and not self._source_unchanged():
             self.invalidateIfSourceChanged()
@@ -275,10 +309,16 @@ class VideoWorkspaceRuntime(QObject):
         self.primary = VideoRuntime(devices)
         self.secondary = VideoRuntime(devices)
         self._pip = False
+        self.secondary.endpointFailed.connect(self._secondary_unreachable)
         for name in ('streamsChanged', 'changed', 'profilesChanged'):
             signal = getattr(devices, name, None)
             if signal is not None:
                 signal.connect(self.reconcile)
+
+    def _secondary_unreachable(self):
+        if self._pip:
+            self._pip = False
+            self.changed.emit()
 
     @Property(bool, notify=changed)
     def pipEnabled(self):

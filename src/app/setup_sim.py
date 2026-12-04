@@ -12,6 +12,7 @@ Every data source of the flight screen takes its values from values(name) while 
 
 from __future__ import annotations
 
+import link_advice
 import math
 import time
 from pathlib import Path
@@ -497,6 +498,21 @@ class SetupSimRuntime(QObject):
                         'cause': 'Starlink працював — причина між Starlink і ПК (інтернет, ZeroTier)',
                     },
                 ],
+                # «Зв’язок»: the delay in two parts and the advice, from the simulated link (R2 ideas 1, 8).
+                'delaySplit': (
+                    {}
+                    if lost
+                    else link_advice.delay_split(latency, doctor['details'].get('smoothingMs', 0), 0, self.decode_ms())
+                ),
+                'advice': link_advice.advice(
+                    doctor['code'],
+                    doctor['details'],
+                    [{'side': 'тарілка'}, {'side': 'тарілка'}] if self._has('dropout') else [],
+                    'starlink',
+                    None
+                    if lost
+                    else link_advice.delay_split(latency, doctor['details'].get('smoothingMs', 0), 0, self.decode_ms()),
+                ),
             },
             'starlinkDish': self._starlink(),
             'connections': {
@@ -585,6 +601,9 @@ class SetupSimRuntime(QObject):
                 'bitrateText': '2,5 Мбіт/с',
             },
         }
+
+    # This PC's own share of the video delay, timed by the station (decode_probe): the simulation shows the real one.
+    decode_ms = staticmethod(lambda: 0)
 
     def values(self, name):
         """The simulated values of one data source (see simulation.wire)."""

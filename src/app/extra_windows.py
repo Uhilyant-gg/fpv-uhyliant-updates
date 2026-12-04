@@ -10,12 +10,22 @@ flight area, so they survive a window resize.
 from __future__ import annotations
 
 import json
+import os
 import time
 from pathlib import Path
 
 from PySide6.QtCore import Property, QObject, Signal, Slot
 
 from video import VideoRuntime
+
+
+def _write_atomic(path: Path, text: str) -> None:
+    """Whole file or the old one: a power cut never leaves half a JSON file behind."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
+
 
 MAX_WINDOWS = 3
 # The map is a window like a video stream, but it spends no bitrate of the link.
@@ -515,8 +525,7 @@ class ExtraWindowsRuntime(QObject):
     def _write_camera(self, entry: dict):
         data = self._load()
         data[self._camera_key()] = entry
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        self._path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        _write_atomic(self._path, json.dumps(data, ensure_ascii=False))
 
     @Property(bool, notify=changed)
     def freePlacement(self):
@@ -527,8 +536,7 @@ class ExtraWindowsRuntime(QObject):
     def setFreePlacement(self, value):
         data = self._load()
         data[FREE_KEY] = bool(value)
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        self._path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        _write_atomic(self._path, json.dumps(data, ensure_ascii=False))
         if not value:
             # Back to the station's arrangement: windows are moved apart again.
             for index, slot in enumerate(self._slots):

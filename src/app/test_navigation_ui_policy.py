@@ -26,13 +26,16 @@ class NavigationUiPolicyTests(unittest.TestCase):
             '"Налаштування станції"',
         ):
             self.assertIn(label, self.home)
-        for removed in ('label: "Політ"', 'label: "Пристрої"', 'label: "Сервіс"', 'action: "service"'):
+        for removed in ('label: "Політ"', 'label: "Пристрої"'):
             self.assertNotIn(removed, self.home)
+        # Owner (2026-12-04, after the UI audit): «Сервіс» back in the menu: the firmware (also without a
+        # network) and the diagnostics had no visible way in.
+        self.assertIn('action: "service"', self.home)
         # Owner (2026-12-02): the flight-screen setup is «Польотний екран з симуляцією» now.
         self.assertEqual(self.home.count('симуляцією'), 1, 'one entry, the flight-screen simulation')
         self.assertIn('НАЗЕМНА СТАНЦІЯ', self.home)
         self.assertIn('"⟳  Перезапустити: " + updater.availableVersion', self.home)
-        header = self.home.split('НАЗЕМНА СТАНЦІЯ', 1)[1].split('МОЇ КАМЕРИ', 1)[0]
+        header = self.home.split('НАЗЕМНА СТАНЦІЯ', 1)[1].split('МОЇ ПРИСТРОЇ', 1)[0]
         self.assertIn('objectName: "homeUpdate"', header, 'update button sits next to the build version')
         self.assertNotIn('key:"update"', self.main)
         self.assertIn('visible: updater.updateState === "available"', self.home)
@@ -47,9 +50,9 @@ class NavigationUiPolicyTests(unittest.TestCase):
         self.assertIn('onClicked: root.openUpdate()', self.home)
         self.assertIn('interval: 10 * 60 * 1000', self.home, 'new versions appear without restarting the station')
         self.assertIn(
-            'updater.updateState === "error" && updater.availableVersion === ""',
+            'updater.updateState === "idle" || updater.updateState === "error")) updater.check()',
             self.home,
-            'a failed look is tried again',
+            'a failed look or a failed download is tried again',
         )
         self.assertIn('onClicked: updater.install()', self.home, 'the restart question sits next to the version')
         self.assertIn('updater.progress', self.home)
@@ -122,7 +125,7 @@ class NavigationUiPolicyTests(unittest.TestCase):
         self.assertIn('objectName: "mainMenuDrawer"', self.home)
         self.assertIn('color: theme.surface', self.home)
         actions = re.findall(r'action: "([a-z]+)", section', self.home)
-        self.assertEqual(actions, ['whatsnew', 'flights', 'flightscreen', 'station', 'instructions'])
+        self.assertEqual(actions, ['whatsnew', 'flights', 'flightscreen', 'station', 'service', 'instructions'])
 
     def test_device_archive_sits_right_of_add_camera(self):
         row = self.home.split('objectName: "homeAddCamera"', 1)[1].split('Flickable {', 1)[0]
@@ -140,7 +143,7 @@ class NavigationUiPolicyTests(unittest.TestCase):
         self.assertNotIn('Вкажіть назву камери', settings, 'the name is optional')
 
     def test_servers_button_lists_servers_with_settings_and_add(self):
-        header = self.home.split('НАЗЕМНА СТАНЦІЯ', 1)[1].split('МОЇ КАМЕРИ', 1)[0]
+        header = self.home.split('НАЗЕМНА СТАНЦІЯ', 1)[1].split('МОЇ ПРИСТРОЇ', 1)[0]
         self.assertIn('objectName: "homeServers"', header, 'on the top panel')
         servers = header.split('objectName: "homeServers"', 1)[1]
         for name in ('serversPopup', 'serverRow', 'serverSettings', 'serverAdd'):
@@ -164,7 +167,7 @@ class NavigationUiPolicyTests(unittest.TestCase):
         self.assertIn('account.removePerson(account.personId, removePassword.text)', profile)
 
     def test_accounts_button_lists_accounts_with_password_settings_and_add(self):
-        header = self.home.split('НАЗЕМНА СТАНЦІЯ', 1)[1].split('МОЇ КАМЕРИ', 1)[0]
+        header = self.home.split('НАЗЕМНА СТАНЦІЯ', 1)[1].split('МОЇ ПРИСТРОЇ', 1)[0]
         self.assertIn('objectName: "homeAccounts"', header, 'on the top panel, next to the servers')
         accounts = header.split('objectName: "homeAccounts"', 1)[1].split('objectName: "homeServers"', 1)[0]
         for name in ('accountsPopup', 'accountRow', 'accountSettings', 'accountAdd'):
@@ -179,7 +182,7 @@ class NavigationUiPolicyTests(unittest.TestCase):
         self.assertNotIn('id:accountPopup', self.main)
 
     def test_home_screen_has_compact_window_buttons(self):
-        header = self.home.split('НАЗЕМНА СТАНЦІЯ', 1)[1].split('МОЇ КАМЕРИ', 1)[0]
+        header = self.home.split('НАЗЕМНА СТАНЦІЯ', 1)[1].split('МОЇ ПРИСТРОЇ', 1)[0]
         self.assertIn('objectName: "windowButtons"', header, 'on the home screen itself, not in the menu')
         buttons = header.split('objectName: "windowButtons"', 1)[1]
         for name in ('windowMinimize', 'windowMaximize', 'windowScreen', 'windowQuit'):

@@ -159,7 +159,7 @@ ApplicationWindow {
     onOpenStarlink: starlinkPopup.open()
     onOpenBroadcastSettings: w.openStationSettings("broadcast")
     onHideRequested: w.flightBarHidden = true
-    onLeaveFlight: { if (w.setupMode) setupSim.stop(); else if (t.armed === true) leaveFlightConfirm.open(); else disconnectDevice() }
+    onLeaveFlight: { if (w.setupMode) setupSim.stop(); else if (t.armed !== false && t.connected === true) leaveFlightConfirm.open(); else disconnectDevice() }
    }
    StreamsSidebar {
     id: streamsSidebar
@@ -694,7 +694,7 @@ ApplicationWindow {
  Popup{
   id:stationSettingsPopup;objectName:"stationSettingsPopup";modal:true;anchors.centerIn:Overlay.overlay
   width:Math.min(1240,w.width-40);height:Math.min(900,w.height-48)
-  background:Rectangle{color:theme.glass;border.color:theme.lineStrong;radius:14}
+  background:Rectangle{color:theme.glassDense;border.color:theme.lineStrong;radius:14}
   onClosed:stationSettingsContent.active=false
   contentItem:Loader{id:stationSettingsContent;objectName:"stationSettingsContent";anchors.fill:parent;active:false
    sourceComponent:Component{TabbedHub{
@@ -719,7 +719,7 @@ ApplicationWindow {
  Popup{
   id:servicePopup;objectName:"servicePopup";modal:true;anchors.centerIn:Overlay.overlay
   width:Math.min(1180,w.width-40);height:Math.min(800,w.height-48)
-  background:Rectangle{color:theme.glass;border.color:theme.lineStrong;radius:14}
+  background:Rectangle{color:theme.glassDense;border.color:theme.lineStrong;radius:14}
   onClosed:serviceContent.active=false
   contentItem:Loader{id:serviceContent;objectName:"serviceContent";anchors.fill:parent;active:false
    sourceComponent:Component{TabbedHub{
@@ -728,7 +728,7 @@ ApplicationWindow {
     tabs:[
      {key:"diagnostics",label:"Діагностика",detail:"Перевірити підключення"},
      {key:"firmware",label:"Прошивка камери",detail:"Оновлення камери"},
-     {key:"hardware",label:"Перевірка обладнання",detail:"Hardware E2E, сервісний режим"}
+     {key:"hardware",label:"Перевірка обладнання",detail:"Звіти перевірки камери"}
     ]
     pages:({diagnostics:diagnosticsPage,firmware:firmwarePage,hardware:hardwareToolsPage})
     onCloseRequested:servicePopup.close()
@@ -737,8 +737,8 @@ ApplicationWindow {
     Component{id:firmwarePage;FirmwareCenter{}}
     Component{id:hardwareToolsPage;ColumnLayout{spacing:12
      Text{text:"ПЕРЕВІРКА ОБЛАДНАННЯ";color:fg;font.pixelSize:20;font.bold:true}
-     Text{text:"Інструменти для обслуговування пристрою. У польоті вони не потрібні, тому їх немає в меню польоту.";color:sub;wrapMode:Text.Wrap;Layout.fillWidth:true}
-     Button{objectName:"serviceHardwareE2E";text:"Перевірка обладнання (Hardware E2E)";Layout.preferredHeight:theme.target;onClicked:{servicePopup.close();hardwareE2EPopup.open()}}
+     Text{text:"Інструменти для обслуговування камери: звіти до й після оновлення прошивки.";color:sub;wrapMode:Text.Wrap;Layout.fillWidth:true}
+     Button{objectName:"serviceHardwareE2E";text:"Перевірка камери на обладнанні";Layout.preferredHeight:theme.target;onClicked:{servicePopup.close();hardwareE2EPopup.open()}}
      Button{objectName:"serviceModeEnter";text:"Перейти до сервісного режиму";enabled:connected;Layout.preferredHeight:theme.target;onClicked:{servicePopup.close();enterServiceMode()}}
      Text{visible:!connected;text:"Сервісний режим доступний, коли вибрано пристрій.";color:sub;font.pixelSize:12}
      Item{Layout.fillHeight:true}
@@ -829,7 +829,7 @@ ApplicationWindow {
    }
   }
  }
- Popup{id:hardwarePopup;objectName:"hardwarePopup";modal:false;x:w.width-width-12;y:(flightBar.visible?flightBar.height:0)+8;width:Math.min(theme.sideSheet,w.width-40);height:Math.min(900,w.height-(flightBar.visible?flightBar.height:0)-20);background:Rectangle{color:theme.glassDense;border.color:theme.lineStrong;radius:14}onAboutToShow:hardwareContent.active=true;contentItem:Loader{id:hardwareContent;objectName:"hardwareContent";anchors.fill:parent;active:false;sourceComponent:Component{HardwarePanel{anchors.fill:parent;anchors.margins:16;video:vd;telemetry:t;onCloseRequested:hardwarePopup.close();onOpenPreflight:{hardwarePopup.close();preflightPopup.open()}}}}}
+ Popup{id:hardwarePopup;objectName:"hardwarePopup";modal:false;x:w.width-width-12;y:(flightBar.visible?flightBar.height:0)+8;width:Math.min(theme.sideSheet,w.width-40);height:Math.min(900,w.height-(flightBar.visible?flightBar.height:0)-20);background:Rectangle{color:theme.glassDense;border.color:theme.lineStrong;radius:14}onAboutToShow:hardwareContent.active=true;contentItem:Loader{id:hardwareContent;objectName:"hardwareContent";anchors.fill:parent;active:false;sourceComponent:Component{HardwarePanel{anchors.fill:parent;anchors.margins:16;video:vd;telemetry:t;onCloseRequested:hardwarePopup.close();onOpenFirmwareFor:function(deviceId){hardwarePopup.close();w.openFirmwareFor(deviceId)};onOpenPreflight:{hardwarePopup.close();preflightPopup.open()}}}}}
  // Opened from the flight bar: a side sheet on the right, never a modal over the centre of the video.
  // «Зв’язок»: the last minute of the link as charts (opened from the link block on the flight bar).
  Popup{id:controllerSidePopup;objectName:"controllerSidePopup";modal:false;x:w.width-width-12;y:(flightBar.visible?flightBar.height:0)+8;width:Math.min(theme.sideSheet,w.width-40);height:Math.min(900,w.height-(flightBar.visible?flightBar.height:0)-20);background:Rectangle{color:theme.glassDense;border.color:theme.lineStrong;radius:14}onAboutToShow:controllerSideContent.active=true;onClosed:controllerSideContent.active=false;contentItem:Loader{id:controllerSideContent;objectName:"controllerSideContent";anchors.fill:parent;active:false;sourceComponent:Component{ControllerPanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:controllerSidePopup.close();onInstructionsRequested:{controllerSidePopup.close();w.openInstructions("radio")}}}}}
@@ -841,8 +841,8 @@ ApplicationWindow {
    Text{Layout.fillWidth:true;horizontalAlignment:Text.AlignHCenter;wrapMode:Text.WordWrap;color:"white";font.pixelSize:15;text:videoDelay.running?videoDelay.message+" · "+videoDelay.count+" з "+videoDelay.needed:videoDelay.message}
    Button{Layout.alignment:Qt.AlignHCenter;text:videoDelay.running?"Скасувати":"Готово";onClicked:delayPopup.close()}
   }}
- Popup{id:connectionPopup;objectName:"connectionPopup";modal:false;x:w.width-width-12;y:(flightBar.visible?flightBar.height:0)+8;width:Math.min(theme.sideSheet,w.width-40);height:Math.min(900,w.height-(flightBar.visible?flightBar.height:0)-20);background:Rectangle{color:theme.glass;border.color:theme.lineStrong;radius:14}onAboutToShow:connectionContent.active=true;onClosed:connectionContent.active=false;contentItem:Loader{id:connectionContent;anchors.fill:parent;active:false;sourceComponent:Component{ConnectionPanel{anchors.fill:parent;anchors.margins:16;history:flightBar.history;outages:flightBar.outages;linkLabel:flightBar.linkKindLabel;starlink:flightBar.linkKind==="starlink";lastCause:typeof starlinkDish!=="undefined"&&starlinkDish?starlinkDish.lastOutageCause:"";outageList:linkDoctor.outages;onCloseRequested:connectionPopup.close();onMeasureDelay:{connectionPopup.close();delayPopup.open();videoDelay.start()}onOpenStarlink:{connectionPopup.close();starlinkPopup.open()}}}}}
- Popup{id:starlinkPopup;objectName:"starlinkPopup";modal:false;x:w.width-width-12;y:(flightBar.visible?flightBar.height:0)+8;width:Math.min(theme.sideSheet,w.width-40);height:Math.min(900,w.height-(flightBar.visible?flightBar.height:0)-20);background:Rectangle{color:theme.glass;border.color:theme.lineStrong;radius:14}onAboutToShow:starlinkContent.active=true;contentItem:Loader{id:starlinkContent;objectName:"starlinkContent";anchors.fill:parent;active:false;sourceComponent:Component{StarlinkPanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:starlinkPopup.close()}}}}
+ Popup{id:connectionPopup;objectName:"connectionPopup";modal:false;x:w.width-width-12;y:(flightBar.visible?flightBar.height:0)+8;width:Math.min(theme.sideSheet,w.width-40);height:Math.min(900,w.height-(flightBar.visible?flightBar.height:0)-20);background:Rectangle{color:theme.glassDense;border.color:theme.lineStrong;radius:14}onAboutToShow:connectionContent.active=true;onClosed:connectionContent.active=false;contentItem:Loader{id:connectionContent;anchors.fill:parent;active:false;sourceComponent:Component{ConnectionPanel{anchors.fill:parent;anchors.margins:16;history:flightBar.history;outages:flightBar.outages;linkLabel:flightBar.linkKindLabel;starlink:flightBar.linkKind==="starlink";lastCause:typeof starlinkDish!=="undefined"&&starlinkDish?starlinkDish.lastOutageCause:"";outageList:linkDoctor.outages;onCloseRequested:connectionPopup.close();onMeasureDelay:{connectionPopup.close();delayPopup.open();videoDelay.start()}onOpenStarlink:{connectionPopup.close();starlinkPopup.open()}}}}}
+ Popup{id:starlinkPopup;objectName:"starlinkPopup";modal:false;x:w.width-width-12;y:(flightBar.visible?flightBar.height:0)+8;width:Math.min(theme.sideSheet,w.width-40);height:Math.min(900,w.height-(flightBar.visible?flightBar.height:0)-20);background:Rectangle{color:theme.glassDense;border.color:theme.lineStrong;radius:14}onAboutToShow:starlinkContent.active=true;contentItem:Loader{id:starlinkContent;objectName:"starlinkContent";anchors.fill:parent;active:false;sourceComponent:Component{StarlinkPanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:starlinkPopup.close()}}}}
  Popup{id:diagnostics;objectName:"diagnostics";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(860,w.width-40);height:Math.min(640,w.height-48);background:Rectangle{color:theme.glass;border.color:theme.lineStrong;radius:14}onAboutToShow:diagnosticsContent.active=true;contentItem:Loader{id:diagnosticsContent;objectName:"diagnosticsContent";anchors.fill:parent;active:false;sourceComponent:Component{DiagnosticsPanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:diagnostics.close()}}}}
  Popup{id:firmwarePopup;objectName:"firmwarePopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(900,w.width-40);height:Math.min(700,w.height-48);onAboutToShow:firmwarePanelLoader.active=true;onOpened:if(firmwarePanelLoader.item)firmwarePanelLoader.item.activeDevice();background:Rectangle{color:theme.glass;border.color:theme.warn;radius:14}contentItem:Loader{id:firmwarePanelLoader;objectName:"firmwarePanelLoader";anchors.fill:parent;active:false;sourceComponent:Component{FirmwareCenter{anchors.fill:parent;anchors.margins:18;onCloseRequested:firmwarePopup.close()}}}}
  Popup{id:hardwareE2EPopup;objectName:"hardwareE2EPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(760,w.width-40);height:Math.min(600,w.height-48);onOpened:hardwareE2ERuntime.reset();onAboutToShow:hardwareE2EContent.active=true;background:Rectangle{color:theme.glass;border.color:theme.warn;radius:14}contentItem:Loader{id:hardwareE2EContent;objectName:"hardwareE2EContent";anchors.fill:parent;active:false;sourceComponent:Component{HardwareE2EPanel{anchors.fill:parent;anchors.margins:18;onCloseRequested:hardwareE2EPopup.close()}}}}

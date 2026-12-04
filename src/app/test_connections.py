@@ -167,7 +167,14 @@ def test_unknown_camera_or_type_is_rejected(runtime):
 
 
 def test_types_for_qml(runtime):
-    assert [t["key"] for t in runtime.types] == ["local", "static", "cloud", "starlink"]
+    assert [t["key"] for t in runtime.types] == ["local", "starlink", "static", "cloud"]
+    assert [t["label"] for t in runtime.types] == [
+        "Локальна мережа",
+        "Адреса камери",
+        "Адреса станції",
+        "Через ZeroTier",
+    ]
+    assert all(t["hint"] for t in runtime.types)
     assert [t["needsAddress"] for t in runtime.types] == [False, True, True, True]
 
 
@@ -665,3 +672,23 @@ def test_pushed_video_is_not_copied_for_a_broadcast(push_runtime, tmp_path):
     rt._addresses["c1"]["pushCodec"] = "h264"
     assert rt.pushCodecFor("c1") == "h264"
     assert rt.pushCodecFor("c2") == ""
+
+
+def test_store_keeps_the_cameras_video_facts_and_group_sources(tmp_path):
+    from connection_profiles import ConnectionStore
+
+    store = ConnectionStore(tmp_path / "c.json")
+    video = {"codec": "h265", "size": "1280x720", "fps": 30, "bitrateKbps": 2048, "gopS": 0.5}
+    store.save(
+        {
+            "c1": {
+                "starlink": "2001:db8::10",
+                "starlinkSource": "group",
+                "ztSource": "group",
+                "facts": {"video": video, "version": "2.5", "junk": 1},
+            }
+        }
+    )
+    loaded = store.load()["c1"]
+    assert loaded["facts"] == {"video": video, "version": "2.5"}
+    assert loaded["starlinkSource"] == "group" and loaded["ztSource"] == "group"

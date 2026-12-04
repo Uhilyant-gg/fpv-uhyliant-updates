@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import sys
 import time
 from pathlib import Path
 
@@ -23,6 +24,29 @@ PERSONAL = (
     'map-marks.json',
 )
 GROUP = ('presets.json', 'video-presets.json')
+
+
+def valid_content(name, text):
+    """True when a settings file from the server can be read by its module (checked before it is
+    written: a broken file would reach every station of the pilot or the group)."""
+    try:
+        value = json.loads(text)
+    except (TypeError, ValueError):
+        return False
+    if name == 'presets.json':
+        from settings_presets import PresetError, validate_state
+
+        try:
+            validate_state(value)
+        except (PresetError, TypeError, ValueError, KeyError):
+            return False
+        return True
+    from station_backup import _valid_file
+
+    try:
+        return bool(_valid_file(name, value))
+    except (TypeError, ValueError, KeyError, AttributeError):
+        return False
 
 
 class FileSet:
@@ -85,10 +109,23 @@ class FileSet:
             self._remember(fp, at)
             return False
         self.folder.mkdir(parents=True, exist_ok=True)
+        changed = False
         for name, content in files.items():
-            if name in self.names:
-                tmp = self.folder / (name + '.tmp')
-                tmp.write_text(content, encoding='utf-8')
-                os.replace(tmp, self.folder / name)
+            if name not in self.names:
+                continue
+            if not isinstance(content, str) or not valid_content(name, content):
+                # The file kept here stays; the broken one from the server is not written.
+                print(f'[settings_sync] {name} from the server refused: unreadable', file=sys.stderr, flush=True)
+                continue
+            target = self.folder / name
+            try:
+                if target.read_text(encoding='utf-8') == content:
+                    continue
+            except OSError:
+                pass
+            tmp = self.folder / (name + '.tmp')
+            tmp.write_text(content, encoding='utf-8')
+            os.replace(tmp, target)
+            changed = True
         self._remember(fp, at)
-        return True
+        return changed

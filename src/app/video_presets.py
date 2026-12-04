@@ -271,12 +271,18 @@ class CameraApi:
     (and saves them), then a full frame is asked for so the picture heals at once. The connection and the
     login that worked are kept, so a change in flight costs one request. Never raises.
 
-    "applied", "failed" (the camera refused a value) or "unsupported" (no such API: use the old way)."""
+    "applied", "failed" (the camera refused a value or did not answer in time) or "unsupported" (no such API:
+    use the old way). "unsupported" only when the camera says so (HTTP 404/405) or refuses the connection
+    outright, and never for a camera whose API has already worked: a timeout on a lossy link is a failure,
+    not a reason to reload the camera's video service over SSH in flight."""
+
+    NOT_THERE = (404, 405)
 
     def __init__(self, connect=None, timeout=3.0):
         self._connect = connect or (lambda host: http.client.HTTPConnection(host, 80, timeout=timeout))
         self._conns = {}
         self._logins = {}
+        self._worked = set()  # hosts whose API has answered: never "unsupported" again
         self._lock = threading.Lock()
 
     def _request(self, host, method, path, body, login):
@@ -298,6 +304,15 @@ class CameraApi:
                     raise
         return 0
 
+    def _absent(self, host, error=None) -> dict:
+        """No API on this camera — unless it has worked before (then it is only a bad moment)."""
+        if host in self._worked:
+            return {"state": "failed", "message": "Камера не відповіла. Спробуйте ще раз"}
+        if error is not None and not isinstance(error, ConnectionRefusedError):
+            # A timeout or a dropped connection says nothing about the firmware.
+            return {"state": "failed", "message": "Камера не відповіла. Спробуйте ще раз"}
+        return {"state": "unsupported"}
+
     def apply(self, host, credentials, changes) -> dict:
         body = json.dumps(changes).encode()
         with self._lock:
@@ -306,21 +321,25 @@ class CameraApi:
             for login in logins:
                 try:
                     status = self._request(host, "POST", "/api/v1/config", body, login)
-                except (OSError, http.client.HTTPException):
-                    return {"state": "unsupported"}
+                except (OSError, http.client.HTTPException) as error:
+                    return self._absent(host, error)
                 if status in (401, 403):
                     continue
                 if status == 400:
+                    self._worked.add(host)
                     return {"state": "failed", "message": "Камера не прийняла це значення"}
+                if status in self.NOT_THERE:
+                    return self._absent(host)
                 if not 200 <= status < 300:
-                    return {"state": "unsupported"}
+                    return {"state": "failed", "message": "Камера не прийняла зміну"}
                 self._logins[host] = login
+                self._worked.add(host)
                 try:  # a full frame now: not every firmware has it, and it is not needed for success
                     self._request(host, "GET", "/request/idr", None, login)
                 except (OSError, http.client.HTTPException):
                     pass
                 return {"state": "applied"}
-            return {"state": "unsupported"}
+            return self._absent(host)
 
     def call(self, host, credentials, path) -> dict:
         """One GET to majestic (e.g. /night/on): "applied", "failed" or "unsupported". Never raises."""
@@ -330,8 +349,10 @@ class CameraApi:
             for login in logins:
                 try:
                     status = self._request(host, "GET", path, None, login)
-                except (OSError, http.client.HTTPException):
-                    return {"state": "unsupported"}
+                except (OSError, http.client.HTTPException) as error:
+                    if isinstance(error, ConnectionRefusedError):
+                        return {"state": "unsupported"}
+                    return {"state": "failed", "message": "Камера не відповіла. Спробуйте ще раз"}
                 if status in (401, 403):
                     continue
                 if 200 <= status < 300:
@@ -403,7 +424,9 @@ class VideoPresetsRuntime(Simulated, QObject):
         import time
 
         self._clock = clock or time.monotonic
-        self._autos = {0: AutoRegulator(), 1: AutoRegulator(), USB_CHANNEL: AutoRegulator()}
+        # «Авто» of each stream of each camera: (camera id, stream) -> AutoRegulator. Kept apart so another
+        # camera never starts from this one's state (a drastic drop it never needed).
+        self._autos = {}
         self._auto_reason = ""  # the last «Авто» switch and why, for the flight log
         self._store = store
         self._devices = devices
@@ -435,6 +458,14 @@ class VideoPresetsRuntime(Simulated, QObject):
         """Where this stream's presets are kept: the camera, plus the stream after the first."""
         camera = self._camera_id()
         return camera if not camera or self._channel == 0 else f"{camera}#video{self._channel}"
+
+    def _reg(self):
+        """«Авто» of the shown stream of the active camera."""
+        key = (self._camera_id(), self._channel)
+        reg = self._autos.get(key)
+        if reg is None:
+            reg = self._autos[key] = AutoRegulator()
+        return reg
 
     def _main(self, action):
         """Keys, Auto and the flight bar always act on the main stream."""
@@ -562,8 +593,8 @@ class VideoPresetsRuntime(Simulated, QObject):
         return self._label_now()
 
     def _label_now(self):
-        if self.auto and not self.simulating and self._autos[self._channel].kbps:
-            return "Авто · " + self._autos[self._channel].brief()
+        if self.auto and not self.simulating and self._reg().kbps:
+            return "Авто · " + self._reg().brief()
         key = self.activeKey
         preset = self._slot(key) if key else None
         if preset is None:
@@ -595,7 +626,7 @@ class VideoPresetsRuntime(Simulated, QObject):
         camera["auto"] = bool(on)
         self._data[device_id] = camera
         self._store.save(self._data)
-        self._autos[self._channel] = AutoRegulator()
+        self._autos[(self._camera_id(), self._channel)] = AutoRegulator()
         self._say(
             "Авто: станція сама регулює бітрейт і кадри цього потоку в межах, які ви задали" if on else "Авто вимкнено",
             True,
@@ -681,17 +712,18 @@ class VideoPresetsRuntime(Simulated, QObject):
             return self._observe_sim(sample)
         if not self._device_id() or not self.auto or self._busy:
             return
-        reg = self._autos[self._channel]
+        reg = self._reg()
         now = self.cameraNow
+        undo = reg.snapshot()
         if reg.kbps is None:
             reg.start(self._limits(), now.get("bitrateKbps"), now.get("fps"), self._fps_cap(), self._kbps_cap())
-            self._auto_send(reg)
+            self._auto_send(reg, undo)
             return
         step = reg.update(dict(sample), self._clock(), self._limits(), self._fps_cap(), self._kbps_cap())
         if step:
             stream = {0: "основний потік", 1: "другий потік"}.get(self._channel, "USB-камера")
             self._auto_reason = f"{stream}: {'нижче' if step < 0 else 'вище'}, {reg.brief()} — {reg.reason}"
-            self._auto_send(reg)
+            self._auto_send(reg, undo)
 
     def _sim_reg(self, channel):
         """«Авто» of a stream in the simulation: starts from the station's «Високий» preset."""
@@ -720,8 +752,10 @@ class VideoPresetsRuntime(Simulated, QObject):
         if reg.update(dict(sample), self._clock(), self._limits(), *caps):
             self.changed.emit()
 
-    def _auto_send(self, reg):
-        """What «Авто» decided, into the camera: only what differs from what it holds, the size kept."""
+    def _auto_send(self, reg, undo=None):
+        """What «Авто» decided, into the camera: only what differs from what it holds, the size kept.
+        When it does not get there, the regulator goes back to ``undo`` (what the camera still holds), so the
+        flight bar never shows a bitrate the camera never got."""
         now = self.cameraNow
         want = {
             "size": now.get("size") or FLIGHT_SIZE,
@@ -744,13 +778,19 @@ class VideoPresetsRuntime(Simulated, QObject):
         lines = commands(want, self._channel, controls)
         if self._channel != USB_CHANNEL:
             lines = [line for line in lines if ".size " not in line]
-        return self._start(
-            {"auto": True, "bitrateKbps": reg.kbps, "want": want},
+        started = self._start(
+            {"auto": True, "bitrateKbps": reg.kbps, "want": want, "reg": reg, "undo": undo},
             lines + read_commands(self._channel),
             "",
             changes,
             read_back=read_back,
+            # Never the SSH way (cli -s + reload of the video service) as a fallback in flight; the USB
+            # device has no API, so the SSH way is its only one.
+            fallback=self._channel == USB_CHANNEL,
         )
+        if not started and undo is not None:
+            reg.restore(undo)
+        return started
 
     @Slot(int, result="QVariantMap")
     def autoStateFor(self, channel):
@@ -770,7 +810,7 @@ class VideoPresetsRuntime(Simulated, QObject):
         def state():
             if not self.auto:
                 return {"auto": False}
-            reg = self._autos[self._channel]
+            reg = self._reg()
             return {"auto": True, "kbps": reg.kbps or 0, "fps": reg.fps or 0, "reason": reg.reason, "trend": reg.trend}
 
         return dict(self._on(channel, state) or {})
@@ -796,10 +836,11 @@ class VideoPresetsRuntime(Simulated, QObject):
         self._message, self._ok = text, ok
         self.changed.emit()
 
-    def _start(self, what, lines, text="Застосовую в камері…", changes=None, read_back=True):
+    def _start(self, what, lines, text="Застосовую в камері…", changes=None, read_back=True, fallback=True):
         """Into the camera: through its HTTP API when ``changes`` are given (then read back over SSH unless
         ``read_back`` is off: the camera's answer confirms it), else — or when the firmware has no such
-        API — the SSH ``lines``."""
+        API and ``fallback`` allows it — the SSH ``lines``. A camera that did not answer is a failure, never
+        a reason for the SSH way (it reloads the video service)."""
         device_id = self._device_id()
         if not device_id:
             self._say(MESSAGES["no-camera"], False)
@@ -818,14 +859,19 @@ class VideoPresetsRuntime(Simulated, QObject):
 
         def work():
             try:
-                result = api(host, changes) if api else {"state": "unsupported"}
-                if result.get("state") == "applied" and not read_back:
-                    result = {"state": "applied", "via": "api", "confirmed": True}
-                elif result.get("state") == "applied":
-                    read = self._apply(host, read_lines)
-                    result = {**(read if read.get("state") == "applied" else {"state": "applied"}), "via": "api"}
-                elif result.get("state") == "unsupported":
+                if not api:  # no API path here (the USB device): the SSH way is the only one
                     result = self._apply(host, lines)
+                else:
+                    result = api(host, changes)
+                    if result.get("state") == "applied" and not read_back:
+                        result = {"state": "applied", "via": "api", "confirmed": True}
+                    elif result.get("state") == "applied":
+                        read = self._apply(host, read_lines)
+                        result = {**(read if read.get("state") == "applied" else {"state": "applied"}), "via": "api"}
+                    elif result.get("state") == "unsupported" and fallback:
+                        result = self._apply(host, lines)
+                    elif result.get("state") == "unsupported":
+                        result = {"state": "failed", "message": "Ця прошивка камери не дає змінювати потік на льоту"}
             except Exception:
                 result = {"state": "failed", "message": cs.MESSAGES["failed"]}
             self._done.emit(device_id, what, result)
@@ -844,10 +890,11 @@ class VideoPresetsRuntime(Simulated, QObject):
             return self.chooseFor(self._channel, key)
         if key == AUTO_KEY:
             self.setAuto(True)
-            reg = self._autos[self._channel]
+            reg = self._reg()
             now = self.cameraNow
+            undo = reg.snapshot()
             reg.start(self._limits(), now.get("bitrateKbps"), now.get("fps"), self._fps_cap(), self._kbps_cap())
-            return self._auto_send(reg)
+            return self._auto_send(reg, undo)
         if self.auto:
             self.setAuto(False)
         return self.apply(key)
@@ -1141,6 +1188,8 @@ class VideoPresetsRuntime(Simulated, QObject):
         self._busy = False
         if result.get("state") != "applied":
             self._auto_read.pop(device_id, None)  # read it back with the next step
+            if what.get("auto") and what.get("undo") is not None:
+                what["reg"].restore(what["undo"])  # the camera did not get it: show what it still holds
             self._say(result.get("message") or cs.MESSAGES["failed"], False)
             return
         import time as _time
@@ -1291,6 +1340,12 @@ class AutoRegulator:
     def _round(kbps):
         return int(round(kbps / 64.0) * 64)
 
+    def snapshot(self) -> dict:
+        return dict(vars(self))
+
+    def restore(self, state: dict):
+        vars(self).update(state)
+
     def start(self, limits, kbps, fps, fps_cap, kbps_cap):
         """From what the camera holds, within the limits (the middle when it is not known)."""
         low, high = limits["minKbps"], min(limits["maxKbps"], kbps_cap)
@@ -1345,8 +1400,14 @@ class AutoRegulator:
         if self._bad >= bad_for:
             self._bad = 0
             before = (self.kbps, self.fps, self.gop)
-            if self.kbps > low:
-                self.kbps = max(low, self._round(self.kbps * down))
+            # Rounding could give the same value back near the lowest limit (128 × 0.75 → 128: «Авто» stuck,
+            # never reaching the frames): then at least the 64 kbit/s step below.
+            stepped = self._round(self.kbps * down)
+            if stepped >= self.kbps:
+                stepped = (self.kbps - 1) // 64 * 64
+            stepped = max(low, stepped) if self.kbps > low else self.kbps
+            if stepped < self.kbps:
+                self.kbps = stepped
             elif self.fps and self.fps > fps_low:
                 self.fps = max([f for f in FPS_STEPS if f < self.fps and f >= fps_low] or [fps_low])
             if lossy:
@@ -1362,7 +1423,10 @@ class AutoRegulator:
             if self.fps and fps_high and self.fps < fps_high:
                 self.fps = min([f for f in FPS_STEPS if f > self.fps and f <= fps_high] or [fps_high])
             elif self.kbps < high:
-                self.kbps = min(high, self._round(self.kbps * up))
+                stepped = self._round(self.kbps * up)
+                if stepped <= self.kbps:  # the same rounding trap on the way up
+                    stepped = self.kbps // 64 * 64 + 64
+                self.kbps = min(high, stepped)
             self.gop = 1
             self.reason, self.trend = "канал добрий", "up"
             if (self.kbps, self.fps, self.gop) != before:

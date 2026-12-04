@@ -6,6 +6,8 @@ from msp_runtime import (
     MSP_ATTITUDE,
     MSP_BATTERY_STATE,
     MSP_RAW_GPS,
+    MSP_STATUS,
+    MSP_STATUS_EX,
     MspParser,
     MspRuntime,
     build_request,
@@ -59,6 +61,17 @@ class MspRuntimeTests(unittest.TestCase):
         self.assertEqual(stale['health'], 'stale')
         self.assertNotIn('roll', stale)
         self.assertFalse(stale['freshness']['roll'])
+
+    def test_status_decodes_arm_flag_and_goes_unknown_when_stale(self):
+        now = [10.0]
+        runtime = MspRuntime(clock=lambda: now[0])
+        runtime.feed(response_v1(MSP_STATUS, struct.pack('<HHHIB', 125, 0, 1, 0x1, 0)))
+        self.assertIs(runtime.telemetry['armed'], True)
+        runtime.feed(response_v1(MSP_STATUS_EX, struct.pack('<HHHIB', 125, 0, 1, 0x4, 0)))
+        self.assertIs(runtime.telemetry['armed'], False)
+        now[0] += runtime.STALE_SECONDS + 0.1
+        self.assertIsNone(runtime.telemetry['armed'])  # an old answer is not "disarmed"
+        self.assertEqual(len(build_request(MSP_STATUS_EX)), 6)
 
     def test_no_frame_observation_does_not_synthesize_disconnected(self):
         t = MspRuntime(clock=lambda: 10.0).telemetry

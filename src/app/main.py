@@ -19,6 +19,22 @@ def write_json_atomic(path, payload):
     os.replace(tmp, path)
 
 
+def apply_restored_settings(server_dir, personal_dir, apply=None):
+    """Settings files of a restored copy are put in place; a failure is logged, never stops the start."""
+    if apply is None:
+        from station_backup import apply_pending as apply
+    try:
+        return apply(server_dir, personal_dir)
+    except Exception:
+        print('restored settings not applied:\n' + traceback.format_exc(), file=sys.stderr, flush=True)
+        return 0
+
+
+def broadcast_video_available(player_state, link_lost):
+    """Pushed UDP video keeps the player «playing» when packets stop: the link monitor says it is lost."""
+    return str(player_state) == 'playing' and not link_lost
+
+
 def signal_ok(t):
     if t:
         write_json_atomic(DATA / 'startup-ok.json', {'status': 'ok', 'token': t, 'version': VERSION})
@@ -205,10 +221,8 @@ def main():
     e = QQmlApplicationEngine()
     from ui_preferences import UiPreferences
 
-    from station_backup import apply_pending
-
     # Settings files of a restored copy are put in place before anything reads them.
-    apply_pending(ACCOUNT_DATA, PERSONAL_DATA)
+    apply_restored_settings(ACCOUNT_DATA, PERSONAL_DATA)
     ui_preferences = UiPreferences(DATA / 'ui-preferences.json')
     s = Station()
     from osd_presets import OsdPresetsRuntime
@@ -406,7 +420,11 @@ def main():
     from camera_features import CameraFeaturesRuntime
 
     def not_armed():
-        return (telemetry.telemetry or {}).get('armed') is not True
+        # Unknown while the flight controller talks counts as maybe armed (audit 2026-12-04); with no flight
+        # controller data at all the station may still look for its port and restart the camera's video.
+        tel = telemetry.telemetry or {}
+        armed = tel.get('armed')
+        return armed is False or (armed is None and tel.get('connected') is not True)
 
     camera_features = CameraFeaturesRuntime(d, connections, dish_shell, may_restart_video=not_armed)
     camera_audio = AudioRuntime(
@@ -449,6 +467,7 @@ def main():
         telemetry,
         settings_path=ACCOUNT_DATA / 'camera-agent.json',
     )
+    fc_port_bridge.agent_on = lambda: camera_agent.enabled
     app._runtime_refs = app._runtime_refs + (fc_port_bridge, camera_guard, camera_agent)
     from extra_windows import ExtraWindowsRuntime
 
@@ -489,9 +508,18 @@ def main():
     from video_delay import VideoDelayMeter
 
     video_delay = VideoDelayMeter()
+    link_doctor._video_delay = video_delay
+    # This PC's own share of the video delay, timed once per station version in the background (R2 idea 1).
+    from decode_probe import DecodeProbe
+
+    decode_probe = DecodeProbe(DATA / 'decode-probe.json', VERSION, busy=lambda: bool(link_monitor.fps))
+    link_doctor._decode_probe = decode_probe
+    setup_sim.decode_ms = lambda: decode_probe.resultMs
+    if not x.first_run_acceptance_smoke:
+        decode_probe.start()
 
     radio_setup = RadioSetup()
-    app._runtime_refs = app._runtime_refs + (camera_night, radio_setup, video_delay)
+    app._runtime_refs = app._runtime_refs + (camera_night, radio_setup, video_delay, decode_probe)
     v.host_resolver = connections.host_for
     secondary.host_resolver = connections.host_for
     v.push_resolver = connections.push_url_for
@@ -500,9 +528,11 @@ def main():
     def sync_broadcast_video():
         # The broadcast never opens its own connection to the camera: it encodes the main player's
         # frames (or the composed flight screen) and keeps going through a lost signal.
-        broadcast.setVideoAvailable(str(v.state) == 'playing')
+        # A frozen frame is never sent as live: with lost packets the viewers get «Немає сигналу з дрона».
+        broadcast.setVideoAvailable(broadcast_video_available(v.state, link_monitor.lost))
 
     v.changed.connect(sync_broadcast_video)
+    link_monitor.changed.connect(sync_broadcast_video)
 
     def feed_auto():
         # Once a second in flight: how the link behaves, for the "Auto" video preset.
@@ -742,6 +772,8 @@ def main():
     harness.mark('qml-load-complete')
 
     def shutdown():
+        # First, while the camera's login still works: stop (on the ground) or forget the camera agent.
+        camera_agent.close()
         group.shutdown()
         hardware_e2e.reset()
         credentials.clear()
@@ -749,7 +781,6 @@ def main():
         broadcast.shutdown()
         connections.stop()
         camera_features.stop()
-        camera_agent.close()
         camera_audio.setActive(False)
         black_box.setActive(False)
         map_tiles.shutdown()
@@ -771,15 +802,16 @@ def main():
         raise RuntimeError('QML root object failed to load')
     app.aboutToQuit.connect(shutdown)
 
-    def restart_for_account():
-        # Each account has its own data, opened at start: start again with the chosen one.
-        from PySide6.QtCore import QProcess
+    restart_args = []
 
+    def restart_for_account():
+        # Each account has its own data, opened at start: start again with the chosen one. The new
+        # process starts only after this one has shut down and saved everything (see the end of main).
         args = list(sys.argv[1:]) if getattr(sys, 'frozen', False) else list(sys.argv)
         if '--startup-token' in args:
             i = args.index('--startup-token')
             del args[i : i + 2]
-        QProcess.startDetached(sys.executable, args)
+        restart_args[:] = [args]
         app.quit()
 
     account.restartRequested.connect(restart_for_account)
@@ -884,6 +916,16 @@ def main():
     e.deleteLater()
     app.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)
     del e
+    if restart_args:
+        from PySide6.QtCore import QProcess
+
+        QProcess.startDetached(sys.executable, restart_args[0])
+    if not u.stopped():
+        # An update check still blocked in the network: Python must not destroy its running QThread
+        # (Qt aborts the process then); everything is saved and shut down, so the process ends here.
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(code)
     return code
 
 

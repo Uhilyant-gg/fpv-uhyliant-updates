@@ -29,7 +29,18 @@ import zerotier_local as zt
 
 PORT = 47600
 MAX_PENDING = 20
-MAX_BODY = 65536
+MAX_BODY = 65536  # a join request and the other small calls
+# Settings are sent whole: up to SETTINGS_FILES files of up to SETTINGS_FILE characters each (a file
+# over that is refused, never cut). JSON may escape every character as \uXXXX (6 bytes).
+SETTINGS_FILES = 20
+SETTINGS_FILE = 200_000
+MAX_SETTINGS_BODY = 4 * 1024 * 1024
+# Wrong passwords: after FREE_TRIES, each next try waits twice as long (up to MAX_WAIT seconds),
+# counted per e-mail and per sender; only a few password checks run at once.
+FREE_TRIES = 5
+FIRST_WAIT = 30
+MAX_WAIT = 900
+PARALLEL_CHECKS = 2
 FLIGHT_HOLD = 45
 CAMERA_KEYS = (
     'id',
@@ -109,11 +120,15 @@ class SealedKeys:
         return bool(self.vault is not None and getattr(self.vault, 'available', True))
 
     def _key(self, create):
+        """The stored key. A new one only when the vault surely has none: a vault that fails to
+        answer must never lead to a new key overwriting the stored one (the secrets would be lost)."""
         try:
             key = self.vault.get(self.name)
         except Exception:
-            key = None
-        if not key and create:
+            if create:
+                raise OSError('the key vault did not answer') from None
+            return None
+        if key is None and create:
             key = os.urandom(32)
             self.vault.put(self.name, key)
         return key
@@ -137,7 +152,12 @@ class SealedKeys:
             return False
         from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-        key = self._key(True)
+        try:
+            key = self._key(True)
+        except OSError:
+            return False
+        if not key:
+            return False
         nonce = os.urandom(12)
         sealed = nonce + AESGCM(bytes(key)).encrypt(nonce, json.dumps(keys).encode('utf-8'), None)
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -166,6 +186,8 @@ class GroupServerState:
         self.keys.setdefault('secret', '')
         self.keys.setdefault('pilots', {})
         self.keys.setdefault('requests', {})
+        self.failures = {}  # e-mail or node -> (wrong tries, not before)
+        self.checks = threading.BoundedSemaphore(PARALLEL_CHECKS)
 
     # --- storage --------------------------------------------------------------
     def save(self):
@@ -285,12 +307,34 @@ class GroupServerState:
         return admitted
 
     # --- requests -------------------------------------------------------------------
+    def _waiting(self, *who):
+        now = self.clock()
+        return any(self.failures.get(k, (0, 0))[1] > now for k in who if k)
+
+    def _failed(self, *who):
+        now = self.clock()
+        for k in who:
+            if not k:
+                continue
+            count = self.failures.get(k, (0, 0))[0] + 1
+            wait = 0 if count < FREE_TRIES else min(MAX_WAIT, FIRST_WAIT * 2 ** (count - FREE_TRIES))
+            self.failures[k] = (count, now + wait)
+        if len(self.failures) > 1000:  # forget the oldest
+            for k in sorted(self.failures, key=lambda k: self.failures[k][1])[:500]:
+                self.failures.pop(k, None)
+
     def request(self, node, body):
-        """A join request from a station in the lobby. Returns (http status, answer)."""
+        """A join request from a station in the lobby. Returns (http status, answer).
+
+        The password is checked (and hashed) outside the lock: it takes a noticeable time, and the
+        owner's station takes the same lock every few seconds."""
+        email = norm_email(body.get('email'))
+        password = str(body.get('password') or '')
         with self.lock:
             if not self.ready:
                 return 503, {'error': 'not-ready'}
             if not self.keys['secret'] or not hmac.compare_digest(str(body.get('secret', '')), self.keys['secret']):
+                self._failed('node:' + node)
                 return 403, {'error': 'code'}
             if node in self.data['members']:
                 return 200, {'requestId': '', 'status': 'approved', 'mainNetwork': self.data['mainNetwork']}
@@ -300,13 +344,33 @@ class GroupServerState:
             pending = sum(1 for r in self.data['requests'].values() if r['status'] == 'pending')
             if pending >= MAX_PENDING:
                 return 429, {'error': 'busy'}
-            email = norm_email(body.get('email'))
-            password = str(body.get('password') or '')
+            if self._waiting('mail:' + email, 'node:' + node):
+                return 429, {'error': 'wait'}
             pilot = self.data.setdefault('pilots', {}).get(email)
+            salt, digest = self.password_of(email) if pilot is not None else ('', '')
+            if pilot is None:
+                callsign = clean(body.get('callsign'), 40)
+                if not callsign:
+                    return 400, {'error': 'callsign'}
+                if len(password) < MIN_PASSWORD:
+                    return 400, {'error': 'password-short'}
+        if not self.checks.acquire(blocking=False):
+            return 429, {'error': 'busy'}
+        try:
+            if pilot is not None:
+                ok = check_password(password, salt, digest)
+            else:
+                salt, digest = hash_password(password)
+        finally:
+            self.checks.release()
+        with self.lock:
             if pilot is not None:
                 # A pilot of the group signs in on another PC: no approval needed, the password is enough.
-                if not check_password(password, *self.password_of(email)):
+                if not ok:
+                    self._failed('mail:' + email, 'node:' + node)
                     return 403, {'error': 'password'}
+                self.failures.pop('mail:' + email, None)
+                self.failures.pop('node:' + node, None)
                 if not self._admit(node, pilot, clean(body.get('stationName'), 40)):
                     return 503, {'error': 'zerotier'}
                 return 200, {
@@ -316,12 +380,12 @@ class GroupServerState:
                     'serverName': self.data.get('name', ''),
                     'serverOwner': self.owner_callsign(),
                 }
-            callsign = clean(body.get('callsign'), 40)
-            if not callsign:
-                return 400, {'error': 'callsign'}
-            if len(password) < MIN_PASSWORD:
-                return 400, {'error': 'password-short'}
-            salt, digest = hash_password(password)
+            # The state may have changed while the password was hashed.
+            for rid, req in self.data['requests'].items():
+                if req['nodeId'] == node and req['status'] == 'pending':
+                    return 200, {'requestId': rid, 'status': 'pending'}
+            if sum(1 for r in self.data['requests'].values() if r['status'] == 'pending') >= MAX_PENDING:
+                return 429, {'error': 'busy'}
             rid = uuid.uuid4().hex[:12]
             self.data['requests'][rid] = {
                 'nodeId': node,
@@ -431,12 +495,26 @@ class GroupServerState:
             pilot = self.pilot_of(node)
             if pilot is None:
                 return 403, {'error': 'member'}
-            salt, digest = self.password_of(pilot['email'])
-            if digest and not check_password(old, salt, digest):
-                return 403, {'error': 'password'}
+            if self._waiting('node:' + node):
+                return 429, {'error': 'wait'}
+            email = pilot['email']
+            salt, digest = self.password_of(email)
             if len(str(new or '')) < MIN_PASSWORD:
                 return 400, {'error': 'password-short'}
-            self.set_password(pilot['email'], *hash_password(new))
+        if not self.checks.acquire(blocking=False):
+            return 429, {'error': 'busy'}
+        try:
+            ok = not digest or check_password(old, salt, digest)
+            fresh = hash_password(new) if ok else None
+        finally:
+            self.checks.release()
+        with self.lock:
+            if not ok:
+                self._failed('node:' + node)
+                return 403, {'error': 'password'}
+            if self.password_of(email) != (salt, digest):
+                return 409, {'error': 'changed'}
+            self.set_password(email, *fresh)
             self.save()
             return 200, {'ok': True}
 
@@ -467,11 +545,24 @@ class GroupServerState:
     def put_settings(self, node, scope, body):
         with self.lock:
             files = body.get('files')
-            at = int(body.get('at') or 0)
-            if not isinstance(files, dict) or self.member(node) is None:
+            try:
+                at = int(body.get('at') or 0)
+            except (TypeError, ValueError):
                 return 400, {'error': 'settings'}
-            files = {str(k)[:60]: str(v)[:200_000] for k, v in list(files.items())[:20]}
+            member = self.member(node)
+            if not isinstance(files, dict) or member is None:
+                return 400, {'error': 'settings'}
+            # Files are taken whole or refused: a cut file would break every station it reaches.
+            if len(files) > SETTINGS_FILES or any(
+                not isinstance(k, str) or len(k) > 60 or not isinstance(v, str) or len(v) > SETTINGS_FILE
+                for k, v in files.items()
+            ):
+                return 413, {'error': 'too-large'}
+            files = dict(files)
             if scope == 'group':
+                # The group's settings reach every station (which restarts with them): only the owner.
+                if member.get('role') != 'owner':
+                    return 403, {'error': 'owner'}
                 current = self.data.get('groupSettings') or {'files': {}, 'at': 0}
                 target = self.data
                 key = 'groupSettings'
@@ -666,9 +757,12 @@ def make_handler(state, node_of, member_of=None):
                 self._answer(403, {'error': 'network'})
             return node
 
-        def _body(self):
-            length = int(self.headers.get('Content-Length') or 0)
-            if length <= 0 or length > MAX_BODY:
+        def _body(self, limit=MAX_BODY):
+            try:
+                length = int(self.headers.get('Content-Length') or 0)
+            except ValueError:
+                return None
+            if length <= 0 or length > limit:
                 return None
             try:
                 body = json.loads(self.rfile.read(length).decode('utf-8'))
@@ -690,7 +784,8 @@ def make_handler(state, node_of, member_of=None):
             member = member_of(self.client_address[0])
             if not member:
                 return self._answer(403, {'error': 'member'})
-            body = self._body()
+            settings = self.path in ('/v1/me/settings', '/v1/group/settings')
+            body = self._body(MAX_SETTINGS_BODY if settings else MAX_BODY)
             if body is None:
                 return self._answer(400, {'error': 'body'})
             if self.path == '/v1/cameras':

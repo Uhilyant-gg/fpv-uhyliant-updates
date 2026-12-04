@@ -103,10 +103,13 @@ Popup {
   Text { text: "Назва (необов’язково)"; color: root.sub; font.pixelSize: 12 }
   TextField { id: nameField; objectName: "cameraNameField"; Layout.fillWidth: true; maximumLength: 80; placeholderText: "Без назви — на головному екрані буде ID " + (root.camera.code || "") }
 
-  Text { text: "Локальна адреса (у мережі станції)"; color: root.sub; font.pixelSize: 12; Layout.topMargin: 4 }
+  Text { text: "Локальна мережа — адреса камери в мережі станції"; color: root.sub; font.pixelSize: 12; Layout.topMargin: 4 }
   TextField { id: hostField; objectName: "cameraHostField"; Layout.fillWidth: true; placeholderText: "192.168.1.10" }
 
-  Text { text: "Статичний IP пілота — біла адреса інтернету, куди камера надсилає відео"; color: root.sub; font.pixelSize: 12; Layout.topMargin: 4; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+  Text { text: "Адреса камери — її адреса в інтернеті (IPv6, напр. Starlink)" + (parent.facts.starlinkFromCamera ? " — зчитано з камери" : ""); color: root.sub; font.pixelSize: 12; Layout.topMargin: 4; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+  TextField { id: starlinkField; objectName: "cameraStarlinkField"; Layout.fillWidth: true; placeholderText: "2001:db8::10" }
+
+  Text { text: "Адреса станції — біла адреса цього ПК в інтернеті, куди камера надсилає відео"; color: root.sub; font.pixelSize: 12; Layout.topMargin: 4; wrapMode: Text.WordWrap; Layout.fillWidth: true }
   RowLayout {
    Layout.fillWidth: true
    spacing: 8
@@ -159,10 +162,7 @@ Popup {
    font.pixelSize: 11
   }
 
-  Text { text: "Адреса через Starlink (IPv6)" + (parent.facts.starlinkFromCamera ? " — зчитано з камери" : ""); color: root.sub; font.pixelSize: 12; Layout.topMargin: 4 }
-  TextField { id: starlinkField; objectName: "cameraStarlinkField"; Layout.fillWidth: true; placeholderText: "2001:db8::10" }
-
-  Text { text: "ZeroTier: ID мережі та ID вузла камери" + (parent.facts.ztFromCamera ? " — зчитано з камери" : ""); color: root.sub; font.pixelSize: 12; Layout.topMargin: 4 }
+  Text { text: "Через ZeroTier — ID мережі та ID вузла камери" + (parent.facts.ztFromCamera ? " — зчитано з камери" : ""); color: root.sub; font.pixelSize: 12; Layout.topMargin: 4 }
   RowLayout {
    Layout.fillWidth: true
    spacing: 8
@@ -190,7 +190,7 @@ Popup {
   }
   ZeroTierStatus { problemsOnly: true; Layout.fillWidth: true }
 
-  Text { text: "Порожнє поле — цей тип підключення не використовується."; color: root.sub; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+  Text { text: "Порожнє поле — цей спосіб зв’язку не використовується."; color: root.sub; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true }
   Text { objectName: "cameraSettingsError"; visible: text !== ""; text: root.error; color: root.red; wrapMode: Text.WordWrap; Layout.fillWidth: true }
 
   Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; Layout.topMargin: 6; color: theme.line }

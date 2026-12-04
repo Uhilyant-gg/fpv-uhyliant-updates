@@ -7,11 +7,21 @@ name (1, 2, 3, ... unless the pilot gives one), its latitude/longitude and its M
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 from PySide6.QtCore import Property, QObject, Signal, Slot
 
 import mgrs
+
+
+def _write_atomic(path: Path, text: str) -> None:
+    """Whole file or the old one: a power cut never leaves half a JSON file behind."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
+
 
 MAX_MARKS = 50
 
@@ -44,10 +54,9 @@ class MapMarksRuntime(QObject):
 
     def _save(self):
         try:
-            self._path.parent.mkdir(parents=True, exist_ok=True)
-            self._path.write_text(
+            _write_atomic(
+                self._path,
                 json.dumps([{k: m[k] for k in ("name", "lat", "lon")} for m in self._marks], ensure_ascii=False),
-                encoding="utf-8",
             )
         except OSError:
             pass

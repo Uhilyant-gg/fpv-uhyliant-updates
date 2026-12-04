@@ -106,7 +106,7 @@ Item {
     width: devicesScroll.width - 14; spacing: 8
 
     // New cameras: each with its own button, nothing to select first.
-    Text { visible: root.newFound.length > 0 || devicesModel.scanning; text: "НОВІ КАМЕРИ"; color: muted; font.bold: true; font.pixelSize: 12; Layout.topMargin: 4 }
+    Text { visible: root.newFound.length > 0 || devicesModel.scanning; text: "НОВІ ПРИСТРОЇ"; color: muted; font.bold: true; font.pixelSize: 12; Layout.topMargin: 4 }
     Text { visible: devicesModel.scanning && root.newFound.length === 0; text: "Знайдені пристрої з’являться тут одразу, щойно відповідатимуть."; color: muted; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true }
     Repeater {
      model: root.newFound
@@ -127,7 +127,7 @@ Item {
     }
 
     // Saved cameras.
-    RowLayout { Layout.fillWidth: true; Layout.topMargin: 10; Text { text: "МОЇ КАМЕРИ"; color: muted; font.bold: true; font.pixelSize: 12 } Text { text: devicesModel.count > 0 ? devicesModel.count : ""; color: muted; font.pixelSize: 12 } }
+    RowLayout { Layout.fillWidth: true; Layout.topMargin: 10; Text { text: "МОЇ ПРИСТРОЇ"; color: muted; font.bold: true; font.pixelSize: 12 } Text { text: devicesModel.count > 0 ? devicesModel.count : ""; color: muted; font.pixelSize: 12 } }
     Text { visible: devicesModel.count === 0; text: devicesModel.scanning ? "Збережених пристроїв ще немає. Перевірений пристрій станція збереже сама." : "Збережених пристроїв ще немає. Увімкніть пристрій у тій самій мережі й натисніть «Шукати ще раз»."; color: muted; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true }
     Repeater {
      model: devicesModel.items

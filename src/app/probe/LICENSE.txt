@@ -1,0 +1,7 @@
+Test recording decode-probe.h265 (times this PC's share of the video delay; never shown)
+
+3 s cut from "DJI FPV DRONE flight 3-19-21 Idaho" by Chauncy Earl, licensed under CC BY 3.0
+(https://creativecommons.org/licenses/by/3.0/).
+Source: https://commons.wikimedia.org/wiki/File:DJI_FPV_DRONE_flight_3-19-21_Idaho.webm
+Changes: scaled to 1280x720, darkened, a white square added every 15th frame, re-encoded as H.265
+(tools/build_decode_probe.py).

@@ -57,7 +57,8 @@ Item {
   {label: "Що нового", detail: updater.updateState === "available" ? "Вийшла версія " + updater.availableVersion : "Історія змін по версіях", glyph: "✦", action: "whatsnew", section: "main", badge: updater.updateState === "available"},
   {label: "Польотні логи", detail: "Що сталося в кожному польоті, і відео", glyph: "▤", action: "flights", section: "main"},
   {label: "Польотний екран з симуляцією", detail: "Без камери: OSD, вікна, карта, попередження", glyph: "▦", action: "flightscreen", section: "main"},
-  {label: "Налаштування станції", detail: "Дрони і пресети, пульт, трансляція", glyph: "⚙", action: "station", section: "main"},
+  {label: "Налаштування станції", detail: "Пульт, запис відео, трансляція, перенесення даних", glyph: "⚙", action: "station", section: "main"},
+  {label: "Сервіс", detail: "Прошивка камери (і без мережі), діагностика", glyph: "⚒", action: "service", section: "main"},
   {label: "Інструкції", detail: "Як налаштувати пульт та інше, крок за кроком", glyph: "?", action: "instructions", section: "main"},
  ]
 
@@ -208,6 +209,7 @@ Item {
   else if (action === "flightscreen") openFlightScreenSettings()
   else if (action === "station") openStationSettings()
   else if (action === "instructions") openInstructions()
+  else if (action === "service") openService()
  }
 
 
@@ -252,12 +254,13 @@ Item {
     contentItem: Text { text: parent.text; font: parent.font; color: theme.dark ? "#06200f" : "white"; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
     HoverHint { text: "Вийшла нова версія програми. Натисніть, щоб побачити зміни й оновити." }
    }
-   RowLayout {
+   // The bar under the words (owner, 2026-12-04).
+   ColumnLayout {
     objectName: "homeUpdateProgress"
     visible: updater.updateState === "download"
-    spacing: 8
-    Text { text: "Оновлення до " + updater.availableVersion + ": " + updater.progress + "%"; color: theme.text; font.pixelSize: 14; font.bold: true }
-    ProgressBar { from: 0; to: 100; value: updater.progress; Layout.preferredWidth: 140 }
+    spacing: 4
+    Text { id: updateProgressText; text: "Оновлення до " + updater.availableVersion + ": " + updater.progress + "%"; color: theme.text; font.pixelSize: 14; font.bold: true }
+    ProgressBar { from: 0; to: 100; value: updater.progress; Layout.preferredWidth: updateProgressText.implicitWidth }
    }
    // A downloaded update: one green button like «Оновити до…», a small ✕ hides it until the next start.
    RowLayout {
@@ -627,7 +630,7 @@ Item {
      Layout.fillWidth: true
      Layout.preferredHeight: theme.target
      spacing: 8
-     Text { text: "МОЇ КАМЕРИ"; color: theme.text; font.bold: true; font.pixelSize: 15; font.letterSpacing: 1 }
+     Text { text: "МОЇ ПРИСТРОЇ"; color: theme.text; font.bold: true; font.pixelSize: 15; font.letterSpacing: 1 }
      Text { visible: devicesModel.homeItems.length > 0; text: devicesModel.homeItems.length; color: theme.textDim; font.pixelSize: 15; font.bold: true }
      Item { Layout.fillWidth: true }
      Button {
@@ -799,7 +802,7 @@ Item {
              else connectionsRuntime.select(cameraCell.cameraId, modelData.key)
             }
             ToolTip.visible: hovered; ToolTip.delay: 400
-            ToolTip.text: modelData.label + (status.label ? ": " + status.label : "") + (chosen ? " — вибрано для польоту" : (answers ? " — натисніть, щоб летіти через це з’єднання" : ""))
+            ToolTip.text: modelData.label + (status.label ? ": " + status.label : "") + (chosen ? " — вибрано для польоту" : (answers ? " — натисніть, щоб летіти через це з’єднання" : "")) + (modelData.hint ? "\n" + modelData.hint : "")
             background: Rectangle {
              radius: 8
              color: chip.answers ? theme.okTint : (chip.hovered ? theme.hover : "transparent")
@@ -963,10 +966,10 @@ Item {
 
  Component.onCompleted: updater.check()
  // Look for a new version every 10 minutes, so the button appears without restarting the station;
- // a failed look (no internet yet at start) is tried again too.
+ // a failed look (no internet yet at start) or a failed download is tried again too.
  Timer {
   interval: 10 * 60 * 1000; repeat: true; running: true
-  onTriggered: if (!updater.busy && (updater.updateState === "current" || updater.updateState === "idle" || updater.updateState === "error" && updater.availableVersion === "")) updater.check()
+  onTriggered: if (!updater.busy && (updater.updateState === "current" || updater.updateState === "idle" || updater.updateState === "error")) updater.check()
  }
  // "Do you want to update?" with what changes; "Yes" downloads and the header shows the progress.
  Popup {

@@ -114,3 +114,36 @@ def test_path_label():
     snapshot = make(RESPONSES).snapshot()
     assert zt.path_label(snapshot, "89e92ceee5", 45) == "45 мс · напряму"
     assert zt.path_label(snapshot, "1234567890", 120) == "120 мс · через сервер"
+
+
+def test_the_local_service_is_never_reached_through_a_system_proxy(monkeypatch):
+    import http.server
+    import threading
+
+    seen = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen.append(self.headers.get("X-ZT1-Auth"))
+            body = b'{"online": true}'
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        for name in ("http_proxy", "HTTP_PROXY"):
+            monkeypatch.setenv(name, "http://127.0.0.1:9")  # a proxy that is not there
+        for name in ("no_proxy", "NO_PROXY"):
+            monkeypatch.delenv(name, raising=False)
+        api = zt.ZeroTierLocal(port=server.server_address[1])
+        assert api._http("GET", "/status", "secret", None) == {"online": True}
+        assert seen == ["secret"]
+    finally:
+        server.shutdown()
+        server.server_close()

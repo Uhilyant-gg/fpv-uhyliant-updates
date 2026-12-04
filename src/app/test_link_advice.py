@@ -1,0 +1,70 @@
+"""R2 ideas 1 and 8: the video delay in two parts and the advice in «Зв’язок»."""
+
+import link_advice as la
+
+
+def test_the_delay_is_split_into_the_channel_and_this_pc():
+    s = la.delay_split(100, smoothing_ms=40)
+    assert (s["channel"], s["pc"], s["total"], s["measured"]) == (50, 100, 150, False)
+    assert la.delay_split(None) is None and la.delay_split(-1) is None
+
+
+def test_a_measured_delay_replaces_the_estimate():
+    s = la.delay_split(100, smoothing_ms=40, measured_ms=230)
+    assert (s["channel"], s["pc"], s["measured"]) == (50, 180, True)
+    assert "цей ПК і камера" in s["words"]
+
+
+def test_the_bigger_part_is_named():
+    assert la.delay_split(400, 0)["words"].startswith("Більша частина — канал")
+    assert "з них 40 мс станція згладжує" in la.delay_split(20, 40)["words"], "the most the station smooths"
+    assert "згладжує" not in la.delay_split(20, 10)["words"]
+    assert la.delay_split(120, 0)["words"].startswith("Канал і цей ПК")
+
+
+def test_losses_advise_a_lower_preset():
+    tips = la.advice("loss", {"lossPct": 2.5})
+    assert tips == [
+        "Втрачається 2,5% пакетів по дорозі від дрона → знизьте пресет (менший бітрейт) або увімкніть «Авто»."
+    ]
+    assert la.advice("ok", {"lossPct": 3})[0].startswith("Втрачається 3% пакетів")
+    assert la.advice("jitter", {"jitterMs": 35})[0].startswith("Відео приходить нерівно")
+
+
+def test_outages_by_side():
+    drone = [{"side": "дрон"}, {"side": "дрон"}]
+    assert any("на боці дрона" in t for t in la.advice(outages=drone))
+    assert la.advice(outages=[{"side": "дрон"}]) == [], "one outage is not a pattern"
+    dish = [{"side": "тарілка"}] * 2
+    assert any("відкрите небо" in t for t in la.advice(outages=dish))
+    assert any("інтернет ПК" in t for t in la.advice("pc-offline"))
+
+
+def test_the_way_of_connecting():
+    split = la.delay_split(300)
+    assert any("через сервер" in t for t in la.advice(kind="cloud", split=split, relayed=True))
+    assert not any("«Локальна мережа»" in t for t in la.advice(kind="cloud", split=split, relayed=True))
+    assert any("«Локальна мережа»" in t for t in la.advice(kind="starlink", split=split))
+    assert la.advice(kind="local", split=split) == []
+    assert any("згладжує" in t for t in la.advice(split=la.delay_split(20, 40)))
+    assert la.BIG_SMOOTHING_MS <= __import__("rtp_relay").SMOOTHING_MAX_MS, "reachable"
+
+
+def test_at_most_three_tips_without_repeats():
+    tips = la.advice(
+        "pc-offline",
+        {"lossPct": 5},
+        [{"side": "дрон"}] * 2 + [{"side": "тарілка"}] * 2,
+        "cloud",
+        la.delay_split(300, 200),
+        relayed=True,
+    )
+    assert len(tips) == 3 and len(set(tips)) == 3
+    assert la.advice() == []
+
+
+def test_the_timed_share_of_this_pc_replaces_the_estimate():
+    s = la.delay_split(100, smoothing_ms=20, decode_ms=110)
+    assert (s["pc"], s["pcTimed"], s["measured"]) == (130, True, False)
+    assert la.delay_split(100)["pcTimed"] is False
+    assert la.delay_split(100, measured_ms=300, decode_ms=110)["pc"] == 250, "a measured delay still wins"

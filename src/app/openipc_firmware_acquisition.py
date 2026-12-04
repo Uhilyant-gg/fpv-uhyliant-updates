@@ -1,6 +1,6 @@
 """Fail-closed OpenIPC firmware catalog, selection binding and verified download boundary."""
 
-import hashlib, json, os, tempfile, urllib.error, urllib.request
+import hashlib, json, os, re, tempfile, urllib.error, urllib.request
 from copy import deepcopy
 from pathlib import Path
 from urllib.parse import urlparse
@@ -102,6 +102,15 @@ def parse_catalog(raw):
                 }
             )
     return result
+
+
+STABLE_CHANNELS = ('stable', 'release')
+
+
+def _build_key(build):
+    """A build's version / date as numbers for comparison: "2.6.10" > "2.6.9", "2025-01-02" > "2024-12-31"."""
+    text = _text(build)
+    return (tuple(int(n) for n in re.findall(r'\d+', text)), text)
 
 
 def resolve(catalog, platform, sensor, channel='', build='', variant=''):
@@ -450,7 +459,10 @@ class OpenIPCFirmwareAcquisition(QObject):
         ]
         if not matches:
             raise ValueError(f'В офіційному каталозі OpenIPC немає прошивки {variant} для {platform}/{sensor}')
-        artifact = max(matches, key=lambda x: (x.get('build', ''), x.get('channel', '')))
+        # The stable channel when the catalog has one (never a nightly over it), then the newest build
+        # compared by its numbers ("2.6.10" < "2.6.9" as text, not as a version).
+        stable = [x for x in matches if _text(x.get('channel')).lower() in STABLE_CHANNELS]
+        artifact = max(stable or matches, key=lambda x: _build_key(x.get('build', '')))
         expected = _sha(artifact.get('sha256'))
         try:
             size = int(artifact.get('size'))

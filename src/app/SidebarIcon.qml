@@ -137,6 +137,13 @@ Canvas {
    ctx.beginPath(); ctx.arc(0.5 * s, 0.34 * s, 0.16 * s, 0, Math.PI * 2); ctx.stroke()
    ctx.beginPath(); ctx.moveTo(0.2 * s, 0.86 * s)
    ctx.bezierCurveTo(0.2 * s, 0.6 * s, 0.8 * s, 0.6 * s, 0.8 * s, 0.86 * s); ctx.stroke()
+  } else if (kind === "lock" || kind === "lock-open") {
+   // The channel is encrypted (closed lock) or not (open shackle), R2 idea 7.
+   ctx.beginPath(); ctx.roundedRect(0.22 * s, 0.46 * s, 0.56 * s, 0.4 * s, 0.06 * s, 0.06 * s); ctx.fill()
+   ctx.beginPath()
+   if (kind === "lock") { ctx.moveTo(0.34 * s, 0.46 * s); ctx.lineTo(0.34 * s, 0.32 * s); ctx.arc(0.5 * s, 0.32 * s, 0.16 * s, Math.PI, 0); ctx.lineTo(0.66 * s, 0.46 * s) }
+   else { ctx.moveTo(0.34 * s, 0.46 * s); ctx.lineTo(0.34 * s, 0.26 * s); ctx.arc(0.5 * s, 0.26 * s, 0.16 * s, Math.PI, 0); ctx.lineTo(0.66 * s, 0.3 * s) }
+   ctx.stroke()
   } else if (kind === "archive") {
    // Device archive: a box with a lid and a handle slot.
    ctx.strokeRect(0.14 * s, 0.2 * s, 0.72 * s, 0.18 * s)

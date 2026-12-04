@@ -35,7 +35,7 @@ class Tests(unittest.TestCase):
         self.assertIn('hardwareE2ERuntime.evidenceReadiness', self.qml)
 
     def test_main_wires_preflight_panel_without_destructive_execution(self):
-        self.assertIn('Hardware E2E', self.main)
+        self.assertIn('Перевірка камери на обладнанні', self.main)
         self.assertIn('HardwareE2EPanel', self.main)
         self.assertIn('hardwareE2EPopup.open()', self.main)
         self.assertIn('onOpened:hardwareE2ERuntime.reset()', self.main)

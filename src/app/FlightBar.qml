@@ -56,6 +56,7 @@ Rectangle {
   if (linkLost) return "немає відео " + linkLostSeconds + " с"
   var parts = []
   parts.push("дрон " + (root.droneMs >= 0 ? root.droneMs + " мс" : "—"))
+  if (root.compact) return parts[0]  // narrow: the drone only, the server in «Зв’язок»
   var server = typeof groupServer !== "undefined" && groupServer ? groupServer.serverPingMs : -1
   if (server === 0) parts.push("сервер тут")
   else if (server > 0) parts.push("сервер " + server + " мс")
@@ -173,6 +174,8 @@ Rectangle {
   property string value: ""
   property color dot: "transparent"
   property string level: ""
+  // Narrow screens: the word of what it is beside its coloured state, the value in the hint and the panel.
+  property bool compactCaption: true
   default property alias extra: extraSlot.data
   Layout.preferredHeight: theme.target
   flat: true
@@ -183,7 +186,7 @@ Rectangle {
    ColumnLayout {
     spacing: 0
     Text { visible: !root.compact; text: info.caption; color: root.sub; font.pixelSize: 11 }
-    Text { text: info.value; color: root.fg; font.pixelSize: 13; font.bold: true; font.features: { "tnum": 1 }; elide: Text.ElideRight; Layout.maximumWidth: 200 }
+    Text { text: root.compact && info.compactCaption ? info.caption : info.value; color: root.fg; font.pixelSize: 13; font.bold: true; font.features: { "tnum": 1 }; elide: Text.ElideRight; Layout.maximumWidth: root.compact ? 104 : 200 }
    }
    Item { id: extraSlot; implicitWidth: children.length > 0 ? children[0].width : 0; implicitHeight: children.length > 0 ? children[0].height : 0; visible: children.length > 0 }
   }
@@ -235,11 +238,20 @@ Rectangle {
        text: row.camera ? ((videoPresets.label, videoPresets.shortLabelFor(modelData.channel)) || "Як у камері") : "—"
        color: root.fg; font.pixelSize: 11; font.bold: true; elide: Text.ElideRight
       }
-      Text { objectName: "flightBarStreamSize" + modelData.number; Layout.preferredWidth: 58; text: row.now.size ? row.now.size.replace("x", "×") : "—"; color: row.sizeOff ? theme.warn : (row.now.size ? root.fg : root.sub); font.pixelSize: 11; font.family: theme.mono }
-      Text { objectName: "flightBarStreamCodec" + modelData.number; Layout.preferredWidth: 40; text: row.now.codec ? (row.now.codec === "h265" ? "H.265" : "H.264") : "—"; color: row.now.codec ? root.fg : root.sub; font.pixelSize: 11; font.family: theme.mono }
+      Text { objectName: "flightBarStreamSize" + modelData.number; visible: !root.compact; Layout.preferredWidth: 58; text: row.now.size ? row.now.size.replace("x", "×") : "—"; color: row.sizeOff ? theme.warn : (row.now.size ? root.fg : root.sub); font.pixelSize: 11; font.family: theme.mono }
+      Text { objectName: "flightBarStreamCodec" + modelData.number; visible: !root.compact; Layout.preferredWidth: 40; text: row.now.codec ? (row.now.codec === "h265" ? "H.265" : "H.264") : "—"; color: row.now.codec ? root.fg : root.sub; font.pixelSize: 11; font.family: theme.mono }
       Text { Layout.preferredWidth: 44; text: modelData.fps > 0 ? modelData.fps + " к/с" : "— к/с"; color: row.fpsOff ? theme.warn : (modelData.fps > 0 ? root.fg : root.sub); font.pixelSize: 11; font.family: theme.mono }
       Text { Layout.preferredWidth: 72; text: modelData.kbps > 0 ? (modelData.kbps / 1000).toFixed(1).replace(".", ",") + " Мбіт/с" : "— Мбіт/с"; color: row.kbpsOff ? theme.warn : (modelData.kbps > 0 ? root.fg : root.sub); font.pixelSize: 11; font.family: theme.mono }
       Text { Layout.preferredWidth: 46; text: root.droneMs >= 0 ? root.droneMs + " мс" : "— мс"; color: root.sub; font.pixelSize: 11; font.family: theme.mono }
+      // R2 idea 7 (owner, 2026-12-04): a green lock when the channel is encrypted (ZeroTier), else a dim open one.
+      SidebarIcon {
+       objectName: "flightBarLock" + modelData.number
+       visible: row.camera && root.linkKind !== ""
+       readonly property bool encrypted: root.linkKind === "cloud"
+       Layout.preferredWidth: 12; Layout.preferredHeight: 12
+       kind: encrypted ? "lock" : "lock-open"
+       color: encrypted ? theme.ok : theme.textFaint
+      }
       Button {
        objectName: "flightBarBitrateDown" + modelData.number
        visible: row.camera && !row.auto && !setupSim.active  // in the simulation the presets only
@@ -260,7 +272,7 @@ Rectangle {
       }
      }
      onClicked: { presetMenu.channel = row.camera ? modelData.channel : -1; presetMenu.streamName = modelData.name; presetMenu.popup(row, 0, row.height) }
-     HoverHint { text: "Кам " + modelData.number + (row.camera ? ": розмір і кодек — як прочитано з камери, кадри й бітрейт — як приходять зараз"
+     HoverHint { text: "Кам " + modelData.number + (row.camera && root.linkKind !== "" ? (root.linkKind === "cloud" ? " · канал зашифровано (ZeroTier)" : " · канал не зашифровано (зашифрований — «Через ZeroTier»)") : "") + (row.camera ? ": розмір і кодек — як прочитано з камери, кадри й бітрейт — як приходять зараз"
         + (row.sizeOff || row.fpsOff || row.kbpsOff ? "; жовте камера тримає інакше, ніж у пресеті («" + (row.want.name || "") + "»: " + (row.want.size || "").replace("x", "×") + " · " + (row.want.fps || "") + " к/с · " + ((row.want.bitrateKbps || 0) / 1024).toFixed(1).replace(".", ",") + " Мбіт/с)" : "")
         + ". Натисніть, щоб вибрати пресет." + (row.keys ? " Клавіші 1…0 діють на цей потік (він на весь екран)." : "") : ": якість цього потоку станція змінювати не може (прошивка камери не дає).") }
     }
@@ -269,7 +281,7 @@ Rectangle {
   Menu {
    id: presetMenu
    objectName: "flightBarPresetMenu"
-   background: Rectangle { implicitWidth: 380; color: theme.glass; border.color: theme.lineStrong; radius: 8 }
+   background: Rectangle { implicitWidth: 470; color: theme.glass; border.color: theme.lineStrong; radius: 8 }
    property int channel: 0
    property string streamName: ""
    property var items: []
@@ -321,11 +333,12 @@ Rectangle {
   Rectangle { Layout.preferredWidth: 1; Layout.preferredHeight: 26; color: theme.hover }
   Info {
    objectName: "flightBarLink"
+   compactCaption: false
    caption: "Зв’язок" + (root.linkKindLabel ? " · " + root.linkKindLabel : "")
    value: root.linkValue()
    level: root.linkLevel()
    onClicked: root.openConnection()
-   PingGraph { objectName: "flightBarPingGraph"; width: root.compact ? 60 : 96; height: 18; values: root.history.drone || [] }
+   PingGraph { objectName: "flightBarPingGraph"; visible: !root.compact; width: 96; height: 18; values: root.history.drone || [] }
    HoverHint { text: "Тип зв’язку, пінг до дрона і до сервера групи. Графік — пінг за останню хвилину: зелений до 100 мс, жовтий до 200 мс, червоний — більше або немає відповіді. Натисніть — графіки зв’язку." }
   }
   // «Обладнання» between «Зв’язок» and Starlink, in their style (owner, 2026-12-02): the hardware's state in a word.
@@ -378,7 +391,7 @@ Rectangle {
 
   Text {
    objectName: "flightBarLowSpace"
-   visible: dvrRuntime.lowSpace
+   visible: dvrRuntime.lowSpace && !root.compact  // narrow: in the REC hint
    text: dvrRuntime.freeSpaceText
    color: root.amber
    font.pixelSize: 12
@@ -410,12 +423,12 @@ Rectangle {
   }
   Text {
    objectName: "broadcastNotice"
-   visible: broadcastRuntime.status !== "" && !broadcastRuntime.streaming && (broadcastRuntime.statusLevel === "error" || broadcastRuntime.active)
+   visible: !root.compact && broadcastRuntime.status !== "" && !broadcastRuntime.streaming && (broadcastRuntime.statusLevel === "error" || broadcastRuntime.active)
    text: broadcastRuntime.status
    color: broadcastRuntime.statusLevel === "error" ? root.red : root.sub
    font.pixelSize: 12
    elide: Text.ElideRight
-   Layout.maximumWidth: root.compact ? 150 : 240
+   Layout.maximumWidth: 240
   }
   // No flight-screen menu (owner, 2026-12-02): everything it held is on the screen; leaving is one button.
   BarButton {

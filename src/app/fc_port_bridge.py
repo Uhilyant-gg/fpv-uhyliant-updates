@@ -22,6 +22,9 @@ class FcPortBridge(QObject):
         self._fc = fc_link
         self._port = port
         self._clients = []
+        # While the station flies the drone through the camera agent, a configurator must not drive the
+        # flight controller too (audit 2026-12-04): its connection is refused.
+        self.agent_on = lambda: False
         self._server = QTcpServer(self)
         self._server.newConnection.connect(self._accept)
         self._listening = self._server.listen(QHostAddress(QHostAddress.SpecialAddress.LocalHost), port)
@@ -39,6 +42,8 @@ class FcPortBridge(QObject):
     def text(self):
         if not self._listening:
             return f"порт {self._port} на цьому ПК зайнятий іншою програмою"
+        if self.agent_on():
+            return "недоступно, поки дроном керують через станцію"
         if self._clients:
             return f"підключено програму налаштування · {self.address}"
         return f"для Configurator / Mission Planner: {self.address}"
@@ -46,10 +51,15 @@ class FcPortBridge(QObject):
     def _accept(self):
         while self._server.hasPendingConnections():
             client = self._server.nextPendingConnection()
+            if self.agent_on():
+                client.close()
+                client.deleteLater()
+                continue
             self._clients.append(client)
             client.readyRead.connect(lambda c=client: self._to_fc(c))
             client.disconnected.connect(lambda c=client: self._gone(c))
-        self._fc.setExternal(True)
+        if self._clients:
+            self._fc.setExternal(True)
         self.changed.emit()
 
     def _to_fc(self, client):

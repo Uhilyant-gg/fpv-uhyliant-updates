@@ -4,6 +4,9 @@ import base64, concurrent.futures, ipaddress, json, os, re, socket, subprocess, 
 from html import unescape
 
 MAX_SWEEP_HOSTS = 254
+# Never through the Windows system proxy: the cameras are on the local network, and an Authorization header
+# must not leave for a proxy.
+_DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 MAX_WORKERS = 24
 PROBE_TIMEOUT = 0.65
 VIRTUAL_HINTS = (
@@ -39,7 +42,8 @@ def route_is_sweepable(network, interface=""):
         return False
     return (
         net.version == 4
-        and net.prefixlen >= 24
+        # /31 and /32 are host routes (Windows lists this PC's own address and the broadcast one so): no network
+        and 24 <= net.prefixlen <= 30
         and net.num_addresses <= MAX_SWEEP_HOSTS + 2
         and _private_ipv4(net.network_address)
         and not any(h in interface.lower() for h in VIRTUAL_HINTS)
@@ -157,7 +161,7 @@ def _fetch(url, accept, limit, cancel, username="", password=""):
         headers["Authorization"] = "Basic " + token
     request = urllib.request.Request(url, headers=headers)
     try:
-        with urllib.request.urlopen(request, timeout=PROBE_TIMEOUT) as response:
+        with _DIRECT.open(request, timeout=PROBE_TIMEOUT) as response:
             return response.read(limit), int(response.status)
     except urllib.error.HTTPError as exc:
         return None, int(exc.code)

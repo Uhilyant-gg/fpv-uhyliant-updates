@@ -22,7 +22,53 @@
 
 ## Open items (keep current)
 
-- 2.0.42 (2026-12-04): RELEASING to the test channel («випускай»); also contains the camera flashing below: «Пульт» reorganised (owner, option 1): status + sticks on top; only the
+- 2.0.43 (2026-12-04): RELEASING to the test channel («випускай, потім нова сесія»); contents: connection kinds named and ordered like the R2 Defense
+  «routes» (owner chose option 3: names and look only, no automatic choice): «Локальна мережа», «Адреса камери»
+  (was «Starlink IPv6»), «Адреса станції» (was «Статичний IP»), «Через ZeroTier»; a tooltip says when each
+  works; the camera settings fields follow the same order. Also the R2 ideas (owner: «реалізовуй»), DONE:
+  1) «Зв’язок» → «Затримка відео» = «≈ N мс: канал X · цей ПК Y» (link_advice.delay_split: channel = half the
+  ping to the drone, this PC = 60 ms decode + smoothing; a measured lens-to-screen delay replaces the estimate,
+  then «цей ПК і камера») with plain words which part is bigger; 8) a «Порада» box on top of «Зв’язок»
+  (link_advice.advice, ≤3 tips: losses/unevenness → lower preset or «Авто», outages by side, ZeroTier through a
+  server, slow channel → local, long smoothing); LinkDoctor.delaySplit/advice, simulated too; 7) a lock in each
+  camera row of the flight bar: green closed over ZeroTier (encrypted), dim open otherwise, said in the hint;
+  6) «Обладнання» → «ПЗ камери»: the firmware version read from the camera, the add-ons (guard, agent) are
+  brought to the station's version by the station itself on the ground (already so), «Оновити» opens the
+  firmware center for this camera (not while armed, not in the simulation). Home: the update progress bar
+  under its words (owner). «Цей ПК» timed by the station itself (owner, option 1): decode_probe.py, once per
+  station version, 20 s after the start and only while no video plays, sends probe/decode-probe.h265 (3 s,
+  720p H.265, a white square every 15th frame; tools/build_decode_probe.py) as RTP to its own Qt player
+  over an SDP file and times each square from its last packet to the decoded frame (median, first left
+  out) → DATA/decode-probe.json; delay_split uses it (+ smoothing) instead of 60 ms, «без монітора» in the
+  text. FINDING to check on the owner's PC: here (Linux, Qt 6.8 FFmpeg, no HW decoder) the player holds
+  ~21 frames ≈ 700 ms at 30 fps whatever the fps — if Windows shows the same, the flight video has a big
+  avoidable delay in the player (Qt 6.8 has no low-latency option; Qt 6.10 playbackOptions or our own
+  decoder). The simulation shows the real timed share too (setup_sim.decode_ms), so it is seen without a
+  camera. After this release the owner runs docs/TESTS_WITHOUT_HARDWARE.md (22 checks without hardware)
+  and sends «так/ні» + the «цей ПК» number. Also the FULL AUDIT (owner, 2026-12-04: «повний аудит… ти знаєш
+  краще»): 4 read-only audits (video/link 15, updates/storage 13, camera/control safety 14, UI 25) and fixes.
+  Safety: MSP armed decoded (MSP_STATUS/_EX), unknown = maybe armed for every risky action (agent on/off,
+  camera reboot/update, guard), «Керування дроном» OFF asks first; the agent never sends channels older than
+  0.2 s and follows a new camera address; agent frames v2 = HMAC-SHA256 (16 B), no key on the wire, no replay;
+  no S98 autostart, the conf with the key removed after start, killed on the ground at station exit; failsafe
+  capture refused with AUX1 on; the guard uses /proc/uptime, notes the arm state at once, never acts on
+  armed=1/u, keeps Wi-Fi when the default route is wlan0; CH341A refuses chips >16 MiB; UART flashing checks
+  the env at 0x40000, `sf read` OK, saveenv + printenv read-back before reset; configurator bridge refused
+  while the agent flies. Video: no blocking network calls on the GUI thread, API timeouts never fall back to
+  the SSH majestic reload, broadcast stop/recorder error fixed, «Авто» per camera with rollback, smoothing
+  anchored on the fastest packet, no system proxy for ZeroTier. Storage/updates: atomic settings writes,
+  damaged files skipped in copies, restore deletes only what the copy lists, newer-only updates (engine +
+  helper), group password checks outside the lock with backoff, group settings only from the owner, release
+  inputs never pasted into Python. UI: compact flight bar at <1100 px, preset menu 470 px, denser link/Starlink/
+  settings/service windows, Ukrainian service screens, «МОЇ ПРИСТРОЇ», comma decimals on the OSD. Then (owner: «роби
+  як радиш»): «Сервіс» back in the home menu (firmware, also without a network, and diagnostics); «Оновлення»
+  = one state line + one button (check → download → restart); one «Закрити» at the bottom of the hub tabs
+  (pages with clean-up close through closePanel(), a busy firmware page keeps it disabled; pages hide their
+  own when inHub); page headings in one style (theme.title, sentence case); «Пульт» rows: no «не призначено»
+  text, «Призначити» disabled without a radio. Left: server settings page when empty. Not verified on hardware.
+  Release only on «випускай».
+- 2.0.42 (2026-12-04): RELEASED to the test channel (PR #256, run 47374145915 green; public manifest =
+  2.0.42); also contains the camera flashing below: «Пульт» reorganised (owner, option 1): status + sticks on top; only the
   channels that do something (sticks, assigned switches; all shown while none is known), «Усі канали (N) ▸»
   for the rest; switches as compact one-line rows (hint under the mouse, live position «вгорі/посередині/
   внизу» or the knob's value, «Призначити»/«Змінити», ✕); «День / Ніч / Клацнути» inside the «Шторка» row (no
@@ -230,6 +276,11 @@
   захищено» (legal protection only; a public repo cannot be protected technically). Later, if the
   product goes paid: make this repo private, a per-station licence key tied to the PC (cloud account),
   harden the built app. Branch protection on main is still owner-only (Settings → Rules → «ЗАХИСТ»).
+- NEXT (owner, 2026-12-04, ideas from the R2 Defense manual; docs/REMOTE_OPERATIONS_CONCEPT.md): 1) the video
+  delay split by itself into «канал» / «цей ПК» in «Зв’язок» with plain words; 6) update the camera's agent /
+  firmware together with the station (one press, on the ground); 7) a green lock «канал зашифровано» in the
+  camera's row; 8) advice in «Зв’язок» («втрати на боці дрона → знизьте пресет»). NOT wanted: replay player,
+  B/W mode, observer mode, push-to-talk.
 - Raspberry Pi (owner, 2026-12-04): NOT now. Later the same way as cameras (option 1): one «Пристрої» list,
   the station tells a camera from a Pi by itself, installs our agent, checks what is attached. Also to fix:
   «НОВІ КАМЕРИ» / «МОЇ КАМЕРИ» in DevicesPanel.qml → «пристрої» (owner's words rule).

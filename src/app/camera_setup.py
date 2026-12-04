@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import ipaddress
 import re
+import time
 from pathlib import Path
 from typing import Callable, Iterable
 
@@ -84,6 +85,21 @@ def trust_on_first_use_policy():
     return TrustOnFirstUse()
 
 
+def exit_status(channel, timeout: float) -> int:
+    """The command's exit code, waiting at most ``timeout`` seconds (paramiko's own wait has no limit:
+    a camera that stops answering would hang the worker forever)."""
+    deadline = time.monotonic() + timeout
+    while not channel.exit_status_ready():
+        if time.monotonic() > deadline:
+            try:
+                channel.close()
+            except Exception:  # noqa: BLE001
+                pass
+            raise TimeoutError("the camera did not finish the command in time")
+        time.sleep(0.02)
+    return channel.recv_exit_status()
+
+
 class CameraShell:
     """One SSH session to a camera (paramiko), with trust-on-first-use host keys."""
 
@@ -138,7 +154,7 @@ class CameraShell:
     def run(self, command: str) -> tuple[int, str]:
         _stdin, stdout, _stderr = self.client.exec_command(command, timeout=self.timeout)
         output = stdout.read().decode("utf-8", "replace").strip()
-        return stdout.channel.recv_exit_status(), output
+        return exit_status(stdout.channel, self.timeout), output
 
     def put(self, path: str, data: bytes, mode: int = 0o644):
         """Writes a file on the camera through the shell (OpenIPC has no SFTP): a temp file, then moved."""
@@ -149,7 +165,7 @@ class CameraShell:
         stdin.write(data)
         stdin.flush()
         stdin.channel.shutdown_write()
-        if stdout.channel.recv_exit_status() != 0:
+        if exit_status(stdout.channel, self.timeout * 6) != 0:
             raise OSError(f"could not write {path}")
 
     def open_tcp(self, host: str, port: int, timeout=5.0):

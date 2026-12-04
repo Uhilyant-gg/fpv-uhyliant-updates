@@ -231,6 +231,32 @@ def test_encoder_failure_mid_flight_keeps_what_was_written(make):
     assert runtime.status == "Запис перервано. Збережено: " + pipeline.path.name
 
 
+def test_encoder_that_stops_by_itself_does_not_leave_rec_stuck(make):
+    runtime = make()
+    sink = FakeSink()
+    runtime.setVideoSink(sink)
+    runtime.setVideoAvailable(True)
+    assert runtime.start()
+    pipeline = FakePipeline.instances[0]
+    sink.videoFrameChanged.emit(FakeFrame())
+    pipeline.finish(failed=True)  # the recorder's own error: it finishes once, nobody asked it to stop
+    assert not runtime.recording
+    assert runtime.status == "Запис перервано. Збережено: " + pipeline.path.name
+    runtime.stop()  # no effect, nothing to wait for
+    assert runtime.canStart
+    assert runtime.start()
+
+
+def test_stop_of_an_encoder_that_already_finished_does_not_wait(make):
+    runtime = make()
+    runtime.setVideoAvailable(True)
+    assert runtime.start()
+    pipeline = FakePipeline.instances[0]
+    pipeline.done = True  # finished, but its word was lost: no further call will come
+    runtime.stop()
+    assert not runtime.recording and runtime.canStart
+
+
 def test_encoder_that_cannot_start_reports_failure(make):
     def broken(path, on_finished):
         raise RuntimeError("codec")

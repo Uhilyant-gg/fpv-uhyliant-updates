@@ -16,6 +16,9 @@ Item {
  readonly property string kind: typeof connectionsRuntime !== "undefined" && connectionsRuntime ? (connectionsRuntime.selected[deviceId] || "") : ""
  readonly property var link: typeof connectionsRuntime !== "undefined" && connectionsRuntime ? ((connectionsRuntime.statuses[deviceId] || {})[kind] || ({})) : ({})
  readonly property var doctor: typeof linkDoctor !== "undefined" && linkDoctor ? (linkDoctor.details || ({})) : ({})
+ // R2 ideas 1 and 8 (owner, 2026-12-04): the delay in two parts and short advice, from the station itself.
+ readonly property var split: typeof linkDoctor !== "undefined" && linkDoctor ? (linkDoctor.delaySplit || ({})) : ({})
+ readonly property var advice: typeof linkDoctor !== "undefined" && linkDoctor ? (linkDoctor.advice || []) : []
  readonly property bool dishKnown: typeof starlinkDish !== "undefined" && starlinkDish !== null
  readonly property var netSnap: typeof diagnosticsRuntime !== "undefined" && diagnosticsRuntime ? (diagnosticsRuntime.snapshot || ({})) : ({})
  readonly property var netHealth: netSnap.networkHealth || ({})
@@ -98,7 +101,7 @@ Item {
     objectName: "connectionSummary"
     readonly property var lastOne: root.outageList.length ? root.outageList[root.outageList.length - 1] : null
     text: (root.linkLabel || "Тип зв’язку не вибрано") + " · обривів за політ: " + Math.max(root.outages, root.outageList.length)
-      + (lastOne ? " · останній: " + lastOne.side + (lastOne.cause ? " — " + lastOne.cause : "") : (root.lastCause ? " · останній: " + root.lastCause : ""))
+      + (lastOne ? "" : (root.lastCause ? " · останній: " + root.lastCause : ""))  // the list below names each one
     color: theme.text; font.pixelSize: 14; font.bold: true; wrapMode: Text.Wrap; Layout.fillWidth: true
    }
    // Every outage of this flight: when, how long, on which side and why (newest first).
@@ -116,7 +119,24 @@ Item {
       Text { text: o.time; color: theme.textDim; font.pixelSize: 12; font.features: { "tnum": 1 } }
       Text { text: o.seconds + " с"; color: theme.text; font.pixelSize: 12; Layout.preferredWidth: 40 }
       Text { text: o.side; color: o.side === "не визначено" ? theme.textDim : theme.warn; font.pixelSize: 12; font.bold: true; Layout.preferredWidth: 110 }
-      Text { text: o.cause; color: theme.textDim; font.pixelSize: 12; elide: Text.ElideRight; Layout.fillWidth: true }
+      Text { text: o.cause; color: theme.textDim; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true }
+     }
+    }
+   }
+   // What to do about what the station sees («втрати на боці дрона → знизьте пресет»).
+   Rectangle {
+    objectName: "connectionAdvice"
+    visible: root.advice.length > 0
+    Layout.fillWidth: true
+    implicitHeight: adviceCol.implicitHeight + 16
+    radius: 8; color: theme.surface2; border.color: theme.warn
+    ColumnLayout {
+     id: adviceCol
+     anchors.fill: parent; anchors.margins: 8; spacing: 4
+     Text { text: "Порада"; color: theme.warn; font.pixelSize: 12; font.bold: true }
+     Repeater {
+      model: root.advice
+      Text { objectName: "connectionAdviceLine"; text: modelData; color: theme.text; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true }
      }
     }
    }
@@ -136,10 +156,16 @@ Item {
    CompactLine {
     objectName: "connectionVideoDelay"
     readonly property bool known: typeof videoDelay !== "undefined" && videoDelay !== null
+    readonly property bool parts: root.split.total !== undefined
+    readonly property int total: parts ? root.split.total : (known ? videoDelay.resultMs : 0)
     title: "Затримка відео"
-    value: !known ? "—" : (videoDelay.resultMs > 0 ? videoDelay.resultMs + " мс · виміряно о " + videoDelay.resultAt : "не виміряно")
-    detail: "Від об’єктива камери до вашого екрана, разом з екраном. Станція блимає квадратом, ви наводите на нього камеру — займає пів хвилини."
-    dot: !known || videoDelay.resultMs <= 0 ? theme.textDim : (videoDelay.resultMs <= 150 ? theme.ok : (videoDelay.resultMs <= 300 ? theme.warn : theme.bad))
+    value: parts ? (root.split.measured ? "" : "≈ ") + root.split.total + " мс: канал " + root.split.channel + " · цей ПК" + (root.split.measured ? " і камера " : " ") + root.split.pc
+      : (!known ? "—" : (videoDelay.resultMs > 0 ? videoDelay.resultMs + " мс · виміряно о " + videoDelay.resultAt : "не виміряно"))
+    detail: (parts ? root.split.words + " " : "") + "Канал — дорога від камери до ПК; цей ПК — згладжування, розшифрування й показ. "
+      + (known && videoDelay.resultMs > 0 ? "Виміряно о " + videoDelay.resultAt + "."
+        : (root.split.pcTimed ? "Частку цього ПК станція виміряла сама, без монітора; «Виміряти» — повністю, разом з монітором: станція блимає квадратом, ви наводите на нього камеру, пів хвилини."
+          : "Оцінка; «Виміряти» — точно, від об’єктива до екрана: станція блимає квадратом, ви наводите на нього камеру, пів хвилини."))
+    dot: total <= 0 ? theme.textDim : (total <= 150 ? theme.ok : (total <= 300 ? theme.warn : theme.bad))
     Button { objectName: "connectionMeasureDelay"; text: "Виміряти"; flat: true; font.pixelSize: 12; onClicked: root.measureDelay() }
    }
    CompactLine {
@@ -193,7 +219,7 @@ Item {
     dot: !known || dnsPing.running || results.length === 0 ? theme.textDim : (dnsPing.summary.indexOf("Інтернет працює") === 0 ? theme.ok : (dnsPing.summary.indexOf("Інтернету немає") === 0 ? theme.bad : theme.warn))
     Button {
      objectName: "connectionDnsPingRun"
-     height: 28; font.pixelSize: 12
+     height: 28; font.pixelSize: 12; flat: true
      text: typeof dnsPing !== "undefined" && dnsPing && dnsPing.running ? "…" : "Перевірити"
      enabled: typeof dnsPing !== "undefined" && dnsPing !== null && !dnsPing.running
      onClicked: dnsPing.run()

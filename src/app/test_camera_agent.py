@@ -69,7 +69,7 @@ def msp_frames(data):
 
 def status(sock, addr, seq):
     sock.sendto(ca.build_frame(seq, [], KEY, kind=2), addr)
-    return ca.parse_status(sock.recv(64))
+    return ca.parse_status(sock.recv(64), KEY)
 
 
 def test_msp_channels_then_stop_failsafe(tmp_path, agent_binary):
@@ -106,6 +106,31 @@ def test_wrong_key_and_old_frames_are_refused(tmp_path, agent_binary):
         sock.sendto(ca.build_frame(7, [1500] * 4, bytes(16), kind=2), addr)
         with pytest.raises(socket.timeout):
             sock.recv(64)  # no status without the key
+    finally:
+        proc.kill()
+
+
+def test_the_key_never_goes_on_the_wire_and_old_frames_never_come_back(tmp_path, agent_binary):
+    frame = ca.build_frame(1, [1500] * 4, KEY)
+    assert KEY not in frame and len(frame) == 9 + 8 + ca.MAC_LEN
+    proc, sock, addr, out = start(tmp_path, agent_binary)
+    try:
+        # 26 channels: the tag's message crosses the SHA-256 padding boundary (C and Python must agree).
+        sock.sendto(ca.build_frame(1, list(range(1000, 1026)), KEY), addr)
+        sock.sendto(ca.build_frame(2, [1500] * 4, KEY), addr)
+        time.sleep(2.3)  # the old agent took any count again after 2 s of silence
+        sock.sendto(ca.build_frame(2, [1900] * 4, KEY), addr)  # replay of seq 2
+        sock.sendto(ca.build_frame(1, [1900] * 4, KEY), addr)
+        tampered = bytearray(ca.build_frame(3, [1500] * 4, KEY))
+        tampered[9] ^= 1
+        sock.sendto(bytes(tampered), addr)
+        time.sleep(0.1)
+        st = status(sock, addr, 4)
+        assert st["frames"] == 2 and st["rejected"] == 3
+        sock.sendto(ca.build_frame(4, [], KEY, kind=2), addr)  # a replayed status request: no answer
+        with pytest.raises(socket.timeout):
+            sock.recv(64)
+        assert ca.parse_status(b"UH\x02\x82" + bytes(16 + ca.MAC_LEN), KEY) is None  # untagged answer
     finally:
         proc.kill()
 
@@ -206,7 +231,9 @@ def make(tmp_path, armed=False, via="script", protocol="MSP", binary=True):
     if binary:
         exe.write_bytes(b"\x7fELF fake")
     telemetry = Obj(telemetry={"armed": armed, "rcChannels": [1500, 1600, 1000, 1400]})
-    actions = Obj(via=via, channels=[1500, 1600, 1000, 1400])
+    actions = Obj(via=via, channels=[1500, 1600, 1000, 1400, 1000], age=0.02, feeding=None)
+    actions.channelsAge = lambda: actions.age
+    actions.setFeeding = lambda on: setattr(actions, "feeding", on)
     agent = ca.CameraAgent(
         Obj(activeId="cam"),
         Obj(control_host=lambda d: "10.1.1.2"),
@@ -243,11 +270,15 @@ def test_station_installs_sends_and_checks(tmp_path):
     assert agent.enabled and agent.failsafe == "values"
     conf = shell.files[ca.CONF][0].decode()
     assert shell.files[ca.CONF][1] == 0o600 and "key=" + "6b" * 16 in conf and "failsafe=values" in conf
-    assert "fs=1500,1600,1000,1400" in conf and "protocol=msp" in conf and "port=/dev/ttyS2" in conf
-    assert shell.files[ca.AGENT][1] == 0o755 and any("restart" in c for c in shell.ran)
+    assert "fs=1500,1600,1000,1400,1000" in conf and "protocol=msp" in conf and "port=/dev/ttyS2" in conf
+    assert shell.files[ca.AGENT][1] == 0o755 and ca.INIT not in shell.files, "nothing starts it at boot"
+    start_cmd = next(c for c in shell.ran if "start-stop-daemon" in c)
+    assert f"rm -f {ca.CONF}" in start_cmd and f"rm -f {ca.INIT}" in start_cmd, "the key does not stay on disk"
+    assert actions.feeding is True, "the radio is read all the time while the agent is on"
     agent._send()
     data, addr = sock.sent[-1]
-    assert addr == ("10.1.1.2", ca.UDP_PORT) and data.endswith(b"k" * 16) and data[3] == 1
+    assert addr == ("10.1.1.2", ca.UDP_PORT) and b"k" * 16 not in data and data[3] == 1
+    assert data[-ca.MAC_LEN :] == ca.mac(b"k" * 16, data[: -ca.MAC_LEN])
     assert agent.takes is True
     telemetry.telemetry = {"armed": False, "rcChannels": [1500, 1500, 1500, 1500]}
     assert agent.takes is False and "MSP RX" in agent.fixHint
@@ -256,10 +287,11 @@ def test_station_installs_sends_and_checks(tmp_path):
     assert agent.enabled, "never switched off in the air"
     telemetry.telemetry = {"armed": False}
     agent.setEnabled(False)
-    assert not agent.enabled and any("killall uhagent" in c for c in shell.ran)
+    assert not agent.enabled and any("killall uhagent" in c and ca.CONF in c for c in shell.ran)
+    assert actions.feeding is False
     # The failsafe stays; control itself is off at the next start.
     again, *_ = make(tmp_path)
-    assert again.failsafe == "values" and again.failsafeValues == [1500, 1600, 1000, 1400] and not again.enabled
+    assert again.failsafe == "values" and again.failsafeValues == [1500, 1600, 1000, 1400, 1000] and not again.enabled
 
 
 def test_nothing_sent_without_the_radio(tmp_path):
@@ -270,9 +302,68 @@ def test_nothing_sent_without_the_radio(tmp_path):
     assert sock.sent == [], "no radio: nothing sent, the agent's failsafe takes over"
 
 
+def test_unknown_arm_state_switches_nothing(tmp_path):
+    agent, shell, sock, telemetry, actions = make(tmp_path)
+    telemetry.telemetry = {"armed": None}
+    agent.setEnabled(True)
+    assert not agent.enabled and "не знає" in agent.message and not shell.files
+    telemetry.telemetry = {"armed": False}
+    agent.setEnabled(True)
+    telemetry.telemetry = {}
+    agent.setEnabled(False)
+    assert agent.enabled, "no telemetry = maybe in the air: control stays"
+
+
+def test_old_channels_are_not_sent(tmp_path):
+    agent, shell, sock, telemetry, actions = make(tmp_path)
+    agent.setEnabled(True)
+    actions.age = 0.5  # the radio stopped giving channels
+    agent._send()
+    actions.age = None  # nobody reads the radio any more
+    agent._send()
+    assert sock.sent == [], "frozen channels never go to the drone"
+    actions.age = 0.05
+    agent._send()
+    assert len(sock.sent) == 1
+
+
+def test_failsafe_never_stores_an_armed_switch(tmp_path):
+    agent, shell, sock, telemetry, actions = make(tmp_path)
+    actions.channels = [1500, 1500, 1000, 1500, 1900]
+    agent.captureFailsafe()
+    assert agent.failsafeValues == [] and "ARM" in agent.message
+
+
+def test_agent_follows_a_new_camera_address(tmp_path):
+    agent, shell, sock, telemetry, actions = make(tmp_path)
+    agent.setEnabled(True)
+    agent._send()
+    seq = agent._seq
+    agent._connections.control_host = lambda d: "fd00::5"
+    agent._ask_status()
+    agent._send()
+    assert sock.sent[-1][1] == ("fd00::5", ca.UDP_PORT) and agent._seq == seq + 2 and agent._key == b"k" * 16
+
+
+def test_close_stops_the_agent_on_the_ground_and_forgets_it_in_the_air(tmp_path):
+    agent, shell, sock, telemetry, actions = make(tmp_path)
+    agent.setEnabled(True)
+    shell.ran.clear()
+    agent.close()
+    assert shell.ran == [ca.STOP] and not agent.enabled
+    agent, shell, sock, telemetry, actions = make(tmp_path)
+    agent.setEnabled(True)
+    telemetry.telemetry = {"armed": True}
+    shell.ran.clear()
+    agent.close()
+    assert shell.ran == [ca.FORGET] and "killall" not in ca.FORGET
+
+
 def test_status_parse_roundtrip():
-    raw = b"UH\x01\x82" + struct.pack("<IBIIHB", 9, 1, 120, 2, 35, 0)
-    assert ca.parse_status(raw) == {
+    body = b"UH\x02\x82" + struct.pack("<IBIIHB", 9, 1, 120, 2, 35, 0)
+    raw = body + ca.mac(KEY, body)
+    assert ca.parse_status(raw, bytes(16)) is None, "an answer without our key is not trusted"
+    assert ca.parse_status(raw, KEY) == {
         "seq": 9,
         "state": "active",
         "frames": 120,
@@ -280,4 +371,17 @@ def test_status_parse_roundtrip():
         "ageMs": 35,
         "failsafe": "stop",
     }
-    assert ca.parse_status(b"junk") is None
+    assert ca.parse_status(b"junk", KEY) is None
+
+
+def test_disconnecting_the_camera_switches_control_off_on_the_ground_only(tmp_path):
+    agent, shell, sock, telemetry, actions = make(tmp_path)
+    agent.setEnabled(True)
+    telemetry.telemetry = {"armed": True}
+    agent._devices.activeId = ""
+    agent._ask_status()
+    assert agent.enabled, "maybe in the air: control stays"
+    telemetry.telemetry = {"armed": False}
+    shell.ran.clear()
+    agent._ask_status()
+    assert not agent.enabled and shell.ran == [ca.STOP] and actions.feeding is False

@@ -179,3 +179,13 @@ def test_high_latency_ending_never_moves_the_drone_backwards():
     sim._tick()
     assert sim._data_t > ahead, 'then they go on with the picture'
     sim.stop()
+
+
+def test_the_simulation_shows_this_pcs_real_share_of_the_delay():
+    sim = SetupSimRuntime()
+    sim.start()
+    assert sim.values('linkDoctor')['delaySplit']['pcTimed'] is False, 'not timed yet: the estimate'
+    sim.decode_ms = lambda: 180
+    sim._tick()
+    split = sim.values('linkDoctor')['delaySplit']
+    assert split['pcTimed'] and split['pc'] == 180 + split['smoothingMs']

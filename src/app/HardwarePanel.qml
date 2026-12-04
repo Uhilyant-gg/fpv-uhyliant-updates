@@ -10,6 +10,7 @@ Item {
  id: root
  signal closeRequested()
  signal openPreflight()
+ signal openFirmwareFor(string deviceId)
  property var video: ({})
  property var telemetry: ({})
  property bool confirmReboot: false
@@ -257,6 +258,27 @@ Item {
     value: cameraFeatures.usbText
     dot: root.amber
    }
+   // R2 idea 6 (owner, 2026-12-04): the camera's software follows the station. Our add-ons on the camera are
+   // brought up to the station's version by the station itself on the ground; the OpenIPC firmware by one press.
+   Line_ {
+    id: softwareLine
+    order: 23
+    objectName: "hardwareCameraSoftware"
+    readonly property string firmware: [root.facts.firmware, root.facts.variant, root.facts.version].filter(function(p) { return p }).join(" ")
+    title: "ПЗ камери"
+    value: firmware || "версію ще не прочитано"
+    detail: "Наші доповнення на камері (сторож, агент керування) станція оновлює сама до своєї версії — лише на землі. Прошивку OpenIPC — кнопкою «Оновити»: станція бере найновішу офіційну для цієї камери, перевіряє її й питає підтвердження."
+    dot: firmware ? root.green : root.grey
+    Button {
+     objectName: "hardwareCameraUpdate"
+     // Unknown (no telemetry) counts as armed: maybe in the air.
+     readonly property bool armed: root.telemetry.armed !== false
+     text: "Оновити"; flat: true; font.pixelSize: 12; height: 26
+     enabled: root.deviceId !== "" && !armed && !(typeof setupSim !== "undefined" && setupSim && setupSim.active)
+     onClicked: root.openFirmwareFor(root.deviceId)
+     HoverHint { text: parent.armed ? (root.telemetry.armed === true ? "Дрон заармлено: оновлення лише на землі." : "Станція не знає, чи дрон заармлено (немає телеметрії польотника): оновлення лише на землі.") : "Оновити прошивку камери до найновішої офіційної OpenIPC: станція підготує все сама й попросить підтвердження." }
+    }
+   }
    Line_ {
     id: audioLine
     order: 22
@@ -391,7 +413,7 @@ Item {
   }
 
   // Restart the device (owner, 2026-12-03): now the camera, later the Raspberry Pi too. Asks first;
-  // never while the drone is armed.
+  // never while the drone is armed or its state is unknown.
   Rectangle {
    objectName: "hardwareRebootRow"
    Layout.fillWidth: true
@@ -403,14 +425,14 @@ Item {
    Layout.fillWidth: true
    Layout.topMargin: 4
    spacing: 8
-   readonly property bool armed: root.telemetry.armed === true
+   readonly property bool armed: root.telemetry.armed !== false  // unknown = maybe in the air
    Button {
     objectName: "hardwareReboot"
     visible: !root.confirmReboot
     text: "⟳ Перезавантажити камеру"
     enabled: root.guardKnown && !cameraGuard.busy && !parent.armed
     onClicked: root.confirmReboot = true
-    HoverHint { text: parent.armed ? "Дрон заармлено: перезавантаження лише на землі." : "Камера перезапуститься; відео й телеметрія зникнуть приблизно на хвилину." }
+    HoverHint { text: parent.armed ? (root.telemetry.armed === true ? "Дрон заармлено: перезавантаження лише на землі." : "Станція не знає, чи дрон заармлено (немає телеметрії польотника): перезавантаження лише на землі.") : "Камера перезапуститься; відео й телеметрія зникнуть приблизно на хвилину." }
    }
    Text { visible: root.confirmReboot; text: "Відео зникне приблизно на хвилину. Перезавантажити?"; color: root.amber; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true }
    Button { objectName: "hardwareRebootYes"; visible: root.confirmReboot; text: "Так"; highlighted: true; onClicked: { root.confirmReboot = false; cameraGuard.reboot() } }

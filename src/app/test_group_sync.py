@@ -168,3 +168,37 @@ def test_owner_restarts_for_settings_from_another_station_but_not_in_flight(tmp_
     group.syncNow()
     assert restarts == [1]
     assert (tmp_path / 'data' / 'osd-presets.json').read_text(encoding='utf-8') == '{"from": "laptop"}'
+
+
+def test_a_broken_settings_file_from_the_server_is_never_written(tmp_path):
+    from settings_sync import FileSet
+
+    folder = tmp_path / 'data'
+    folder.mkdir()
+    (folder / 'osd-presets.json').write_text('{"presets": []}', encoding='utf-8')
+    (folder / 'map-marks.json').write_text('[]', encoding='utf-8')
+    mine = FileSet(folder, ('osd-presets.json', 'map-marks.json'), folder / 'sync.json', 'me')
+    blob = {'files': {'osd-presets.json': '{"presets": null}', 'map-marks.json': '[{"cut'}, 'at': 50}
+    assert not mine.incoming(blob), 'nothing changed: no restart'
+    assert (folder / 'osd-presets.json').read_text(encoding='utf-8') == '{"presets": []}'
+    assert (folder / 'map-marks.json').read_text(encoding='utf-8') == '[]'
+    group = FileSet(folder, ('presets.json',), folder / 'sync.json', 'group')
+    assert not group.incoming({'files': {'presets.json': '[1]'}, 'at': 60})
+    assert not (folder / 'presets.json').exists()
+
+
+def test_changes_not_yet_sent_are_never_overwritten_by_the_server(tmp_path):
+    devices, conns = FakeDevices([CAM]), FakeConnections()
+    group, ctl = make_owner(tmp_path, devices, conns)
+    local = tmp_path / 'data' / 'osd-presets.json'
+    local.parent.mkdir(parents=True, exist_ok=True)
+    local.write_text('{"mine": 1}', encoding='utf-8')
+    server_copy = {'files': {'osd-presets.json': '{"older": 1}'}, 'at': 9_999_999_999}
+    group._on_synced(
+        {'me': group._state.node_id, 'settingsPending': ['me'], 'settingsSent': [], 'settings': {'me': server_copy}}
+    )
+    assert local.read_text(encoding='utf-8') == '{"mine": 1}', 'the upload failed: sent again next time'
+    group._on_synced(
+        {'me': group._state.node_id, 'settingsPending': [], 'settingsSent': [], 'settings': {'me': server_copy}}
+    )
+    assert local.read_text(encoding='utf-8') == '{"older": 1}'

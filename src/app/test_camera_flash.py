@@ -6,6 +6,7 @@ import socket
 import struct
 import tarfile
 import zlib
+from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QCoreApplication
@@ -351,3 +352,115 @@ def test_md_dump_parsing():
     assert cf._parse_md(text, 0x21000000, 18) == bytes(range(18))
     with pytest.raises(FlashError):
         cf._parse_md(text, 0x21000000, 32)
+
+
+def test_a_chip_over_16_mib_is_refused_before_anything_is_written():
+    """3-byte addresses wrap at 16 MiB: writing a 32 MiB chip would wipe its boot loader."""
+    for jedec in (0xEF4019, 0xC84019, 0x204020):
+        nor = ch341a.SpiNor(ch341a.Ch341aSpi(FakeCh341a(b"\xff" * MIB, jedec=jedec)))
+        with pytest.raises(FlashError, match="16 МБ"):
+            nor.identify()
+    nor = ch341a.SpiNor(ch341a.Ch341aSpi(FakeCh341a(b"\xff" * MIB, jedec=0xEF4017)))
+    with pytest.raises(FlashError):
+        nor.erase_block(16 * MIB)
+
+
+class ConsoleSession:
+    """U-Boot over the adapter at the command level: the boot area in RAM after `sf read`, the settings."""
+
+    def __init__(self, boot: bytes, env: dict, read_answer="SF: 327680 bytes @ 0x0 Read: OK", save_answer=None):
+        self.boot, self.env, self.ran = boot, dict(env), []
+        self.read_answer = read_answer
+        self.save_answer = (
+            save_answer or "Saving Environment to SPI Flash...\nErasing SPI flash...Writing to SPI flash...done"
+        )
+        self.saved = None
+
+    def run(self, cmd, timeout=10):
+        self.ran.append(cmd)
+        if cmd.startswith("sf read") and cmd.endswith(f"0 {cf.BACKUP_BOOT_SIZE:#x}"):
+            return self.read_answer
+        if cmd.startswith("md.b"):
+            _, addr, size = cmd.split()
+            off, n = int(addr, 16) - nl.LOAD_ADDR, int(size, 16)
+            lines = []
+            for i in range(0, n, 16):
+                row = self.boot[off + i : off + i + 16]
+                lines.append(f"{nl.LOAD_ADDR + off + i:08x}: " + " ".join(f"{b:02x}" for b in row))
+            return "\n".join(lines)
+        if cmd.startswith("setenv "):
+            name, value = cmd[7:].split(" ", 1)
+            self.env[name] = value.strip("'")
+            return ""
+        if cmd == "saveenv":
+            self.saved = dict(self.env)
+            return self.save_answer
+        if cmd.startswith("printenv "):
+            name = cmd.split()[1]
+            return f"{name}={(self.saved or {}).get(name, '')}"
+        if cmd.startswith("crc32"):
+            return ""
+        return ""
+
+
+class Port:
+    def __init__(self):
+        self.sent = b""
+
+    def write(self, data):
+        self.sent += data
+
+    def close(self):
+        pass
+
+
+def console_wizard(tmp_path, session):
+    wiz = cf.CameraFlash(Acq(tmp_path), tmp_path / "b", run_async=False, ports=lambda: [])
+    wiz._session, wiz._flash, wiz._env = session, ("gd25q128", 16 * MIB), dict(ENV)
+    return wiz
+
+
+def test_console_backup_needs_an_ok_read_and_the_boot_settings(tmp_path):
+    boot = bytes(factory_chip(16 * MIB)[: cf.BACKUP_BOOT_SIZE])
+    wiz = console_wizard(tmp_path, ConsoleSession(boot, ENV, read_answer="SF: probe failed"))
+    with pytest.raises(FlashError, match="OK"):
+        wiz._uart_backup()
+    garbage = bytes(cf.BACKUP_BOOT_SIZE)  # read "worked" but no settings block where U-Boot keeps it
+    wiz = console_wizard(tmp_path, ConsoleSession(garbage, ENV))
+    with pytest.raises(FlashError, match="0x40000"):
+        wiz._uart_backup()
+    assert not wiz.backupPath
+    wiz = console_wizard(tmp_path, ConsoleSession(boot, ENV))
+    wiz._uart_backup()
+    assert Path(wiz.backupPath).read_bytes() == boot
+
+
+def test_console_flash_resets_only_after_the_settings_are_saved_and_read_back(tmp_path, monkeypatch):
+    import tftp_server
+
+    class Server:
+        def __init__(self, *a, **k):
+            pass
+
+        def start(self):
+            return self
+
+        def stop(self):
+            pass
+
+    monkeypatch.setattr(tftp_server, "TftpServer", Server)
+    monkeypatch.setattr(nl, "install_commands", lambda *a: [])
+    boot = bytes(factory_chip(16 * MIB)[: cf.BACKUP_BOOT_SIZE])
+    for answer in ("Saving Environment to SPI Flash...\n## Error: write failed", "Saving Environment to SPI Flash..."):
+        session = ConsoleSession(boot, ENV, save_answer=answer)
+        wiz = console_wizard(tmp_path, session)
+        wiz._backup_path, wiz._net, wiz._port = "x", ("192.168.1.10", "192.168.1.11"), Port()
+        with pytest.raises(FlashError, match="збереження"):
+            wiz._uart_flash()
+        assert b"reset" not in wiz._port.sent
+    session = ConsoleSession(boot, ENV)
+    wiz = console_wizard(tmp_path, session)
+    port = Port()
+    wiz._backup_path, wiz._net, wiz._port = "x", ("192.168.1.10", "192.168.1.11"), port
+    wiz._uart_flash()
+    assert b"reset" in port.sent and "printenv bootcmd" in session.ran

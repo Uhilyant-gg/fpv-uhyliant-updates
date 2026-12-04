@@ -29,7 +29,7 @@ class UiLanguagePolicyTests(unittest.TestCase):
     def test_firmware_surface_is_ukrainian(self):
         source = self.sources["FirmwareCenter.qml"]
         visible = self.visible(source)
-        for text in ("ЦЕНТР ПРОШИВКИ", "Перевірити оновлення", "Оновити камеру"):
+        for text in ("Прошивка камери", "Перевірити оновлення", "Оновити камеру"):
             self.assertIn(text, visible)
         self.assertIn('advanced?"Сховати додатково":"Додатково"', source)
         for obsolete in (
@@ -60,7 +60,7 @@ class UiLanguagePolicyTests(unittest.TestCase):
 
     def test_diagnostics_surface_core_copy_is_ukrainian(self):
         visible = self.visible(self.sources["DiagnosticsPanel.qml"])
-        for expected in ("ДІАГНОСТИКА", "Телеметрія: ", "Мережа: ", "Експортувати діагностику", "Закрити"):
+        for expected in ("Діагностика", "Телеметрія: ", "Мережа: ", "Експортувати діагностику", "Закрити"):
             self.assertIn(expected, visible)
         for obsolete in ("Diagnostics", "Telemetry: ", "Network: ", "Export", "Close"):
             self.assertNotIn(obsolete, visible)
@@ -144,7 +144,8 @@ class UiLanguagePolicyTests(unittest.TestCase):
             self.assertNotIn(obsolete, visible)
 
     def test_update_surface_has_delayed_help(self):
-        self.assertGreaterEqual(self.hover_hint_count(self.sources["UpdatePanel.qml"]), 3)
+        # One button since 2026-12-04 (owner, after the UI audit): it explains itself.
+        self.assertGreaterEqual(self.hover_hint_count(self.sources["UpdatePanel.qml"]), 1)
 
     def test_firmware_surface_keeps_explanatory_copy(self):
         visible = self.visible(self.sources["FirmwareCenter.qml"])
