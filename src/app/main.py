@@ -495,6 +495,7 @@ def main():
 
     decode_probe = DecodeProbe(DATA / 'decode-probe.json', VERSION, busy=lambda: bool(link_monitor.fps))
     link_doctor._decode_probe = decode_probe
+    setup_sim.decode_ms = lambda: decode_probe.resultMs
     if not x.first_run_acceptance_smoke:
         decode_probe.start()
 
