@@ -230,6 +230,13 @@
   захищено» (legal protection only; a public repo cannot be protected technically). Later, if the
   product goes paid: make this repo private, a per-station licence key tied to the PC (cloud account),
   harden the built app. Branch protection on main is still owner-only (Settings → Rules → «ЗАХИСТ»).
+- Raspberry Pi (owner, 2026-12-04): NOT now. Later the same way as cameras (option 1): one «Пристрої» list,
+  the station tells a camera from a Pi by itself, installs our agent, checks what is attached. Also to fix:
+  «НОВІ КАМЕРИ» / «МОЇ КАМЕРИ» in DevicesPanel.qml → «пристрої» (owner's words rule).
+- Firmware licences (owner's idea, 2026-12-04; concept proposed in chat, NOT agreed yet): the operator buys
+  licences in the station, the balance is shown there, one licence is spent when our firmware is installed
+  on a device, no licence = no flashing. Depends on cloud accounts. Open: price model, payment provider,
+  offline stock, legal side (OpenIPC is open source: licence our add-ons, not OpenIPC itself).
 - Proposed, not agreed: group server status card with self-check, group action log, group server
   backup to a file.
 - Cloud accounts (decided, not started): Cloudflare Worker for accounts, sign-in on another PC pulls the
