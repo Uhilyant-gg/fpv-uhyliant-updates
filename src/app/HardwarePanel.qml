@@ -146,10 +146,15 @@ Item {
  component Group: ColumnLayout {
   property string name: ""
   default property alias lines: grid.data
+  // The group's actions as plain buttons under its lines (owner, 2.0.45 tests: no hidden «⋯»).
+  property alias actions: actionRow.data
+  property alias afterActions: afterRow.data
   Layout.fillWidth: true
   spacing: 4
   Text { text: parent.name; color: root.sub; font.pixelSize: 12; font.bold: true; font.capitalization: Font.AllUppercase; Layout.topMargin: 6 }
   GridLayout { id: grid; Layout.fillWidth: true; columns: 1; rowSpacing: 6 }
+  Flow { id: actionRow; Layout.fillWidth: true; Layout.topMargin: 4; Layout.leftMargin: 18; spacing: 8; visible: children.length > 0 }
+  ColumnLayout { id: afterRow; Layout.fillWidth: true; Layout.leftMargin: 18; spacing: 4; visible: children.length > 0 }
  }
  component Line_: CompactLine {
   property int order: 0
@@ -219,19 +224,6 @@ Item {
     value: cameraFeatures.healthText
     detail: root.health.tempC !== undefined && root.health.tempC !== null ? "Чип до 75 °C — добре, 75–90 °C — гарячий, від 90 °C — перегрів: камера може пригальмовувати або перезапуститися." : ""
     dot: root.tempColor()
-    // The camera's integrity check (owner, 2026-12-03) under «⋯», read-only.
-    Button {
-     id: cameraMore
-     objectName: "cameraHealthMore"
-     visible: root.guardKnown
-     text: "⋯"; flat: true; width: 32; height: 26; padding: 0
-     onClicked: cameraMenu.open()
-     Menu {
-      id: cameraMenu
-      y: cameraMore.height
-      MenuItem { objectName: "cameraCheck"; text: cameraGuard.busy ? "Перевіряю…" : "Перевірити камеру"; enabled: !cameraGuard.busy; onTriggered: cameraGuard.check() }
-     }
-    }
     below: [
      Text {
       objectName: "cameraCheckResult"
@@ -275,15 +267,6 @@ Item {
     value: simPressed ? "у симуляції не оновлюється (лише показ)" : (firmware || "версію ще не прочитано")
     detail: "Наші доповнення на камері (сторож, агент керування) станція оновлює сама до своєї версії — лише на землі. Прошивку OpenIPC — кнопкою «Оновити»: станція бере найновішу офіційну для цієї камери, перевіряє її й питає підтвердження."
     dot: firmware ? root.green : root.grey
-    Button {
-     objectName: "hardwareCameraUpdate"
-     // Unknown (no telemetry) counts as armed: maybe in the air.
-     readonly property bool armed: root.telemetry.armed !== false
-     text: "Оновити"; flat: true; font.pixelSize: 12; height: 26
-     enabled: root.sim || (root.deviceId !== "" && !armed)
-     onClicked: { if (root.sim) softwareLine.simPressed = true; else root.openFirmwareFor(root.deviceId) }
-     HoverHint { text: root.sim ? "У симуляції недоступно: це лише показ." : parent.armed ? (root.telemetry.armed === true ? "Дрон заармлено: оновлення лише на землі." : "Станція не знає, чи дрон заармлено (немає телеметрії польотника): оновлення лише на землі.") : "Оновити прошивку камери до найновішої офіційної OpenIPC: станція підготує все сама й попросить підтвердження." }
-    }
    }
    Line_ {
     id: audioLine
@@ -293,6 +276,49 @@ Item {
     value: cameraAudio.text
     dot: cameraAudio.playing ? root.green : (cameraFeatures.micEnabled ? root.amber : root.grey)
    }
+
+   actions: [
+    Button {
+     objectName: "cameraCheck"
+     visible: root.guardKnown
+     text: root.guardKnown && cameraGuard.busy ? "Перевіряю…" : "Перевірити камеру"
+     enabled: root.guardKnown && !cameraGuard.busy
+     onClicked: cameraGuard.check()
+     HoverHint { text: "Прочитати з камери прошивку, вільне місце, відеосервіс, сторожа, пам’ять і температуру. Нічого не змінює." }
+    },
+    Button {
+     objectName: "hardwareCameraUpdate"
+     // Unknown (no telemetry) counts as armed: maybe in the air.
+     readonly property bool armed: root.telemetry.armed !== false
+     text: "Оновити ПЗ"
+     enabled: root.sim || (root.deviceId !== "" && !armed)
+     onClicked: { if (root.sim) softwareLine.simPressed = true; else root.openFirmwareFor(root.deviceId) }
+     HoverHint { text: root.sim ? "У симуляції недоступно: це лише показ." : parent.armed ? (root.telemetry.armed === true ? "Дрон заармлено: оновлення лише на землі." : "Станція не знає, чи дрон заармлено (немає телеметрії польотника): оновлення лише на землі.") : "Оновити прошивку камери до найновішої офіційної OpenIPC: станція підготує все сама й попросить підтвердження." }
+    },
+    // Restart the device (owner, 2026-12-03): now the camera, later the Raspberry Pi too. Asks first;
+    // never while the drone is armed or its state is unknown.
+    Button {
+     objectName: "hardwareReboot"
+     readonly property bool armed: root.telemetry.armed !== false  // unknown = maybe in the air
+     visible: !root.confirmReboot
+     text: "⟳ Перезавантажити камеру"
+     enabled: root.sim || (root.guardKnown && !cameraGuard.busy && !armed)
+     onClicked: { root.simNote = ""; root.confirmReboot = true }
+     HoverHint { text: root.sim ? "У симуляції камера не перезавантажується: кнопка лише показує, як це буде." : parent.armed ? (root.telemetry.armed === true ? "Дрон заармлено: перезавантаження лише на землі." : "Станція не знає, чи дрон заармлено (немає телеметрії польотника): перезавантаження лише на землі.") : "Камера перезапуститься; відео й телеметрія зникнуть приблизно на хвилину." }
+    }
+   ]
+   afterActions: [
+    RowLayout {
+     objectName: "hardwareRebootRow"
+     visible: root.confirmReboot
+     Layout.fillWidth: true
+     spacing: 8
+     Text { text: "Відео зникне приблизно на хвилину. Перезавантажити?"; color: root.amber; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true }
+     Button { objectName: "hardwareRebootYes"; text: "Так"; highlighted: true; onClicked: { root.confirmReboot = false; if (root.sim) root.simNote = "У симуляції камера не перезавантажується: це лише показ."; else cameraGuard.reboot() } }
+     Button { text: "Скасувати"; flat: true; onClicked: root.confirmReboot = false }
+    },
+    Text { objectName: "hardwareSimNote"; visible: root.simNote !== ""; text: root.simNote; color: root.amber; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true }
+   ]
   }
 
   Group {
@@ -305,19 +331,6 @@ Item {
     value: fcLink.text
     detail: "Станція сама знаходить порт, протокол і швидкість і шукає знову, поки не знайде (лише коли дрон не заармлено)."
     dot: fcLink.streaming ? root.green : (fcLink.text.indexOf("не знайдено") >= 0 ? root.amber : root.grey)
-    // Rare actions under «⋯» (owner, 2026-12-02): set the port by hand, check every UART.
-    Button {
-     id: fcMore
-     objectName: "fcLinkMore"
-     text: "⋯"; flat: true; width: 32; height: 26; padding: 0
-     onClicked: fcMenu.open()
-     Menu {
-      id: fcMenu
-      y: fcMore.height
-      MenuItem { objectName: "fcLinkManualToggle"; text: manualBox.visible ? "Сховати ручні налаштування" : "Задати порт вручну…"; onTriggered: manualBox.visible = !manualBox.visible }
-      MenuItem { objectName: "fcUartAudit"; text: fcLink.auditBusy ? "Перевіряю UART…" : "Перевірити UART"; enabled: !fcLink.auditBusy; onTriggered: fcLink.auditUarts() }
-     }
-    }
     below: [
      // The flight controller as a port on this PC (owner, 2026-12-03): configurators connect here.
      Text {
@@ -396,6 +409,22 @@ Item {
     value: root.gpsValue()
     dot: root.telemetry.gpsFix === undefined || root.telemetry.gpsFix === null ? root.grey : (Number(root.telemetry.gpsFix) >= 3 ? root.green : root.amber)
    }
+
+   actions: [
+    Button {
+     objectName: "fcUartAudit"
+     text: fcLink.auditBusy ? "Перевіряю UART…" : "Перевірити UART"
+     enabled: !fcLink.auditBusy
+     onClicked: fcLink.auditUarts()
+     HoverHint { text: "Подивитися, що підключено до кожного порту камери (лише читає, лише на землі)." }
+    },
+    Button {
+     objectName: "fcLinkManualToggle"
+     text: manualBox.visible ? "Сховати ручне налаштування" : "Задати порт вручну…"
+     onClicked: manualBox.visible = !manualBox.visible
+     HoverHint { text: "Потрібно рідко: станція знаходить порт сама. Тут можна задати порт, швидкість і протокол самому." }
+    }
+   ]
   }
 
   Group {
@@ -418,34 +447,6 @@ Item {
    }
   }
 
-  // Restart the device (owner, 2026-12-03): now the camera, later the Raspberry Pi too. Asks first;
-  // never while the drone is armed or its state is unknown.
-  Rectangle {
-   objectName: "hardwareRebootRow"
-   Layout.fillWidth: true
-   Layout.topMargin: 10
-   height: 1
-   color: theme.line
-  }
-  RowLayout {
-   Layout.fillWidth: true
-   Layout.topMargin: 4
-   spacing: 8
-   readonly property bool armed: root.telemetry.armed !== false  // unknown = maybe in the air
-   Button {
-    objectName: "hardwareReboot"
-    visible: !root.confirmReboot
-    text: "⟳ Перезавантажити камеру"
-    enabled: root.sim || (root.guardKnown && !cameraGuard.busy && !parent.armed)
-    onClicked: { root.simNote = ""; root.confirmReboot = true }
-    HoverHint { text: root.sim ? "У симуляції камера не перезавантажується: кнопка лише показує, як це буде." : parent.armed ? (root.telemetry.armed === true ? "Дрон заармлено: перезавантаження лише на землі." : "Станція не знає, чи дрон заармлено (немає телеметрії польотника): перезавантаження лише на землі.") : "Камера перезапуститься; відео й телеметрія зникнуть приблизно на хвилину." }
-   }
-   Text { visible: root.confirmReboot; text: "Відео зникне приблизно на хвилину. Перезавантажити?"; color: root.amber; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true }
-   Button { objectName: "hardwareRebootYes"; visible: root.confirmReboot; text: "Так"; highlighted: true; onClicked: { root.confirmReboot = false; if (root.sim) root.simNote = "У симуляції камера не перезавантажується: це лише показ."; else cameraGuard.reboot() } }
-   Button { visible: root.confirmReboot; text: "Скасувати"; flat: true; onClicked: root.confirmReboot = false }
-   Item { visible: !root.confirmReboot; Layout.fillWidth: true }
-  }
-  Text { objectName: "hardwareSimNote"; visible: root.simNote !== ""; text: root.simNote; color: root.amber; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true }
  }
  }
 }

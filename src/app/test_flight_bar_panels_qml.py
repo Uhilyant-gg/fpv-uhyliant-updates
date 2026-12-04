@@ -112,7 +112,7 @@ props = dict(
                      position={}, skyMap={'rows': 2, 'cols': 2, 'snr': [1.0, 0.1, -1.0, 0.8]}),
     cameraFeatures=Features(features={'usb': {'device': 'P2 Pro', 'enabled': True}, 'health': {'videoService': True, 'tempC': 61}}, healthText='відеосервіс працює · чип 61 °C · навантаження 0,4', usbText='P2 Pro: камера кодує, потік на бічній панелі',
                             audioText='мікрофон увімкнено · 8 кГц', audioSupported=True, micEnabled=True, micRate=8000, micVolume=60, message=''),
-    fcLink=FcLink(text='дані надходять · MAVLink · порт ttyS2 · 57600 · ArduPilot', streaming=True, manual={}, bauds=[115200, 57600], ports=['/dev/ttyS2']),
+    fcLink=FcLink(text='дані надходять · MAVLink · порт ttyS2 · 57600 · ArduPilot', streaming=True, manual={}, bauds=[115200, 57600], ports=['/dev/ttyS2'], auditBusy=False, uartAuditText=''),
     cameraGuard=Guard(report=[{'name': 'Відео-сервіс', 'ok': True, 'text': 'працює'}, {'name': 'Пам’ять камери', 'ok': False, 'text': 'помилок: 3'}],
                       reportText='⚠ Пам’ять камери: помилок: 3', message='Перевірено о 12:00', busy=False),
     cameraAudio=Audio(text='звук грає', playing=True, muted=False, volume=80),
@@ -290,10 +290,10 @@ for gone in ('hardwareLink', 'hardwareInternet', 'hardwareZeroTier', 'hardwareSt
 for gone in ('hardwareShowOk', 'hardwareCheckNow', 'fcLinkSearch'):
     assert hw.findChild(QObject, gone) is None, gone
 assert child(hw, 'hardwareCamera').property('visible'), 'everything shows, problems first in their group'
-assert child(hw, 'fcLinkMore') is not None, 'rare actions sit under «⋯»'
-assert child(hw, 'cameraHealthMore') is not None, 'the camera check sits under «⋯»'
+assert child(hw, 'fcUartAudit').property('visible') and child(hw, 'fcLinkManualToggle').property('visible'), 'the drone actions are plain buttons'
+assert hw.findChild(QObject, 'fcLinkMore') is None and hw.findChild(QObject, 'cameraHealthMore') is None, 'no hidden «⋯» menus'
 assert '⚠ Пам’ять камери: помилок: 3 · Перевірено о 12:00' in texts, texts
-assert child(hw, 'hardwareReboot').property('visible'), 'the device restarts from the bottom of «Обладнання»'
+assert child(hw, 'hardwareReboot').property('visible'), 'the camera restarts from a button under its group'
 child(hw, 'hardwareReboot').clicked.emit()
 app.processEvents()
 assert child(hw, 'hardwareRebootYes').property('visible'), 'it asks first'
