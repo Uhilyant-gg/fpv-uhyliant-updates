@@ -7,3 +7,4 @@ paramiko>=3.5,<5
 pyserial>=3.5,<4
 pyusb>=1.2,<2
 libusb-package>=1.0.26,<2
+av>=14,<20

@@ -14,6 +14,10 @@ Item {
  property var video: ({})
  property var telemetry: ({})
  property bool confirmReboot: false
+ // Owner, 2.0.43 tests: in the simulation the buttons answer with a plain line instead of staying dead.
+ readonly property bool sim: typeof setupSim !== "undefined" && setupSim !== null && setupSim.active
+ property string simNote: ""
+ onSimChanged: simNote = ""
  property color fg: theme.text
  property color sub: theme.textDim
  property color green: theme.ok
@@ -265,8 +269,10 @@ Item {
     order: 23
     objectName: "hardwareCameraSoftware"
     readonly property string firmware: [root.facts.firmware, root.facts.variant, root.facts.version].filter(function(p) { return p }).join(" ")
+    property bool simPressed: false
+    Connections { target: root; function onSimChanged() { softwareLine.simPressed = false } }
     title: "ПЗ камери"
-    value: firmware || "версію ще не прочитано"
+    value: simPressed ? "у симуляції не оновлюється (лише показ)" : (firmware || "версію ще не прочитано")
     detail: "Наші доповнення на камері (сторож, агент керування) станція оновлює сама до своєї версії — лише на землі. Прошивку OpenIPC — кнопкою «Оновити»: станція бере найновішу офіційну для цієї камери, перевіряє її й питає підтвердження."
     dot: firmware ? root.green : root.grey
     Button {
@@ -274,9 +280,9 @@ Item {
      // Unknown (no telemetry) counts as armed: maybe in the air.
      readonly property bool armed: root.telemetry.armed !== false
      text: "Оновити"; flat: true; font.pixelSize: 12; height: 26
-     enabled: root.deviceId !== "" && !armed && !(typeof setupSim !== "undefined" && setupSim && setupSim.active)
-     onClicked: root.openFirmwareFor(root.deviceId)
-     HoverHint { text: parent.armed ? (root.telemetry.armed === true ? "Дрон заармлено: оновлення лише на землі." : "Станція не знає, чи дрон заармлено (немає телеметрії польотника): оновлення лише на землі.") : "Оновити прошивку камери до найновішої офіційної OpenIPC: станція підготує все сама й попросить підтвердження." }
+     enabled: root.sim || (root.deviceId !== "" && !armed)
+     onClicked: { if (root.sim) softwareLine.simPressed = true; else root.openFirmwareFor(root.deviceId) }
+     HoverHint { text: root.sim ? "У симуляції недоступно: це лише показ." : parent.armed ? (root.telemetry.armed === true ? "Дрон заармлено: оновлення лише на землі." : "Станція не знає, чи дрон заармлено (немає телеметрії польотника): оновлення лише на землі.") : "Оновити прошивку камери до найновішої офіційної OpenIPC: станція підготує все сама й попросить підтвердження." }
     }
    }
    Line_ {
@@ -430,15 +436,16 @@ Item {
     objectName: "hardwareReboot"
     visible: !root.confirmReboot
     text: "⟳ Перезавантажити камеру"
-    enabled: root.guardKnown && !cameraGuard.busy && !parent.armed
-    onClicked: root.confirmReboot = true
-    HoverHint { text: parent.armed ? (root.telemetry.armed === true ? "Дрон заармлено: перезавантаження лише на землі." : "Станція не знає, чи дрон заармлено (немає телеметрії польотника): перезавантаження лише на землі.") : "Камера перезапуститься; відео й телеметрія зникнуть приблизно на хвилину." }
+    enabled: root.sim || (root.guardKnown && !cameraGuard.busy && !parent.armed)
+    onClicked: { root.simNote = ""; root.confirmReboot = true }
+    HoverHint { text: root.sim ? "У симуляції камера не перезавантажується: кнопка лише показує, як це буде." : parent.armed ? (root.telemetry.armed === true ? "Дрон заармлено: перезавантаження лише на землі." : "Станція не знає, чи дрон заармлено (немає телеметрії польотника): перезавантаження лише на землі.") : "Камера перезапуститься; відео й телеметрія зникнуть приблизно на хвилину." }
    }
    Text { visible: root.confirmReboot; text: "Відео зникне приблизно на хвилину. Перезавантажити?"; color: root.amber; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true }
-   Button { objectName: "hardwareRebootYes"; visible: root.confirmReboot; text: "Так"; highlighted: true; onClicked: { root.confirmReboot = false; cameraGuard.reboot() } }
+   Button { objectName: "hardwareRebootYes"; visible: root.confirmReboot; text: "Так"; highlighted: true; onClicked: { root.confirmReboot = false; if (root.sim) root.simNote = "У симуляції камера не перезавантажується: це лише показ."; else cameraGuard.reboot() } }
    Button { visible: root.confirmReboot; text: "Скасувати"; flat: true; onClicked: root.confirmReboot = false }
    Item { visible: !root.confirmReboot; Layout.fillWidth: true }
   }
+  Text { objectName: "hardwareSimNote"; visible: root.simNote !== ""; text: root.simNote; color: root.amber; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true }
  }
  }
 }

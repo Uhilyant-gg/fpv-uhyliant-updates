@@ -119,6 +119,7 @@ class SetupSimRuntime(QObject):
         self._tour = False
         self._rec_at = self._live_at = None
         self._data_t = None
+        self._last_fresh = None
         self._timer.start()
         self._refresh()
 
@@ -270,7 +271,7 @@ class SetupSimRuntime(QObject):
         if self._has('batteryCritical'):
             battery, voltage = 8, 13.9
         elif self._has('battery'):
-            battery, voltage = 22, 14.6
+            battery, voltage = 18, 14.6  # under the default 20 % warning
         else:
             battery = max(35, 95 - int(s / 10))
             voltage = round(14.0 + 2.8 * battery / 100, 2)
@@ -305,7 +306,11 @@ class SetupSimRuntime(QObject):
             'linkQuality',
             'rssi',
         )
-        return {
+        if stale and getattr(self, '_last_fresh', None):
+            # Telemetry lost: the old values stay where they were, marked stale (owner, 2.0.43 tests:
+            # the map's arrow went on flying while the trail stopped).
+            return dict(self._last_fresh, freshness={k: False for k in fields}, health='stale')
+        tel = {
             'connected': True,
             'provider': 'setup',
             'armed': not self._has('disarmed'),
@@ -343,6 +348,9 @@ class SetupSimRuntime(QObject):
             'freshness': {k: False for k in fields} if stale else {},
             'health': 'stale' if stale else 'ok',
         }
+        if not stale:
+            self._last_fresh = tel
+        return tel
 
     def _kbps(self):
         preset = self._preset(0)

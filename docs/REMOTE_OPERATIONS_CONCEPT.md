@@ -625,3 +625,23 @@ Account and ends by switching to the new account (restart).
 - YES 8: advice in «Зв’язок» from what the station sees, e.g. «втрати на боці дрона → знизьте пресет».
 - NO: flight replay player, black-and-white mode, observer mode, push-to-talk, the separate web UI,
   AI agent, radio panel / frequency analyser, DroneID, payload buttons.
+
+## Herelink as an IP bridge (owner, 2026-12-04; deferred, the owner returns to it later)
+
+Owner's idea: two Herelink 1.1 air units (with Ethernet); one is switched to the ground role (CubePilot's
+official «AirUnit to AirUnit» pairing, role set by the toggle switches). Between them a plain IP network,
+like an Ethernet cable without the wire. The owner already has two air units.
+
+- For the station Herelink is **one more connection kind** beside «Локальна мережа», «Адреса камери»,
+  «Адреса станції», «Через ZeroTier»: video, presets, «Авто», the camera agent and «Пульт» work through it.
+- On the drone: an IP camera (our OpenIPC; the FC is controlled through it) or, later, a Raspberry Pi;
+  several video streams over Ethernet, plus up to 2 cameras on Herelink's own HDMI inputs.
+- Setup must be universal and automatic (maximum automation): the station recognises the Herelink network
+  (192.168.144.x, no DHCP; .10 = drone unit, .11 = ground unit, devices get other addresses), gives the PC
+  an address itself, finds every camera / Pi behind the bridge, picks up the HDMI stream
+  (`rtsp://192.168.144.10:8554/H264Video`), measures the real bandwidth and picks presets to fit.
+- Pairing and the role switches are done by hand: an instruction with pictures in «Інструкції».
+- Open, to verify on the owner's units before building: whether both HDMI inputs stream at once (forum: one
+  stream, switched); whether the HDMI stream works with an air unit on the ground (forum: it came up only with
+  the handheld controller on); the bridge's real Mbit/s and delay; Herelink's own MAVLink (UDP 14552) when
+  the FC is wired to it. Plan: first IP devices through the bridge, HDMI after the hardware check.

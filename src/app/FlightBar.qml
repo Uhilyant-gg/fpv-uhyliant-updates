@@ -251,6 +251,8 @@ Rectangle {
        Layout.preferredWidth: 12; Layout.preferredHeight: 12
        kind: encrypted ? "lock" : "lock-open"
        color: encrypted ? theme.ok : theme.textFaint
+       // Its own short-delay hint (owner, 2.0.43 tests: the row's 5 s hint was not seen).
+       HoverHint { delay: 400; text: parent.encrypted ? "Канал зашифровано: зв’язок іде «Через ZeroTier»." : "Канал не зашифровано. Зашифрований зв’язок — «Через ZeroTier»." }
       }
       Button {
        objectName: "flightBarBitrateDown" + modelData.number

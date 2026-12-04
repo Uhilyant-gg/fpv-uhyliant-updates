@@ -19,10 +19,50 @@
 - Owner rule (2026-12-01): when anything is unclear, ask first and propose options (how to do it better,
   the recommended one marked); do the work only after the owner agrees.
 - A new big topic starts in a new session; keep the open items below current so the next session can start from them.
+- Owner rule (2026-12-04): after EVERY new release, make a check list for the owner (an artifact page like
+  «Тести 2.0.43»: one line per check, only «так/ні» buttons and a note field, the result copied back as text);
+  only what changed in that release plus what is still unchecked from the previous list.
 
 ## Open items (keep current)
 
-- 2.0.43 (2026-12-04): RELEASING to the test channel («випускай, потім нова сесія»); contents: connection kinds named and ordered like the R2 Defense
+- 2.0.44 (2026-12-04): PR #258 open, CI was running at the end of the session (head e0681d1). NEXT SESSION
+  FIRST: check PR #258 CI; green → merge, run the release (same as 2.0.43), verify the public test manifest =
+  2.0.44, then make the «Тести 2.0.44» check list (owner rule above; carry over unchecked 23–26 from 2.0.43).
+  Owner: «разом із декодером, перемикач не потрібен». VIDEO DELAY (owner
+  chose option B after the measurements): every camera video (Main.qml `player`, `secondaryPlayer`, ExtraVideoWindow) is now LowLatencyPlayer
+  (low_latency_player.py, QML `import Uhyliant.Video`): PyAV (`av` in requirements, `--collect-all av` in the
+  Windows builds, startup probe «pyav») opens the stream with fflags=nobuffer (live only; a recorded file
+  would lose its probed packets), low_delay, probesize 32, analyzeduration 0, one decoding thread, and puts
+  only the newest frame into the VideoOutput's QVideoSink (DVR, broadcast, link monitor, videoDelay, zoom
+  unchanged); end/error → errorOccurred → the station's recovery. Measured here: Qt 6.8 MediaPlayer 714 ms,
+  Qt 6.10/6.12 LowLatencyStreaming worse (1.2–1.7 s, frames lost), own player 39–41 ms. decode_probe uses
+  the same player and pairs a square by the frame's number (startTime), not by order. Software decoding only
+  (watch CPU on a weak PC with 1080p60 H.265); owner («додай зараз»): Кам 2 (secondaryPlayer) and every extra stream window (ExtraVideoWindow livePlayer) use it too; only the simulation's teaching files keep Qt's MediaPlayer (loop, pause, sync).
+  NOT verified on the owner's Windows PC / real camera RTSP. Owner's 2.0.43 test
+  results (checklist page «Тести 2.0.43»): 12 of 26 «так»; «цей ПК» = 775 ms on the owner's Windows PC. Not checked yet: 23 flashing without a network, 24 «Зберегти
+  скрипт…», 25 transfer, 26 ZeroTier. Fixed here: lock on the flight bar has its own 0.4 s hint (HoverHint default
+  is 5 s); «Обладнання» in the simulation: «Оновити» / «Перезавантажити камеру» answer with a plain line
+  (reboot still asks first); «Сервіс» = «Прошивка камери» + «Діагностика» with a one-line subtitle
+  (TabbedHub.subtitle), the camera check report is a button under the diagnostics, the old service mode and
+  the «Перевірка обладнання» tab are gone; FlightLogPanel/RecordingPanel hide their own «Закрити» in a hub;
+  OSD cell voltage takes a dot or a comma; «Мережа ПК» in «Зв’язок» = pc_network.py (psutil adapters read in a
+  background thread every 5 s, names the adapter that reaches the camera; «Знайти камеру» only when no adapter
+  does) — the old line had no data source (LinkDiagnostics.observeNetwork is never called) and its «Виправити»
+  rebuilt diagnostics with `route print` on the GUI thread; zoomed video is dragged with the mouse
+  (VideoZoom DragHandler, only while zoomed); every simulation scenario shows a real station warning
+  (flight_alerts: telemetry-stale, failsafe RTL/!FS!, gps-lost after a fix, far-from-home homeDistanceMax 2000 m,
+  disarmed in the air (>2 m, 15 s), disk-low, camera-hot 75/90 °C; FC cellCount used when the preset's is 0;
+  sim «Низький заряд» = 18 %) and each warning has a «показувати» switch in the OSD preset card 6 (switches are
+  thresholds show* = 0/1, kept per preset; «Зв’язок і відео» switch hides the amber link banner); map: a stale
+  position is the grey last-known arrow at the trail's end, and the simulation freezes the data while
+  «Обрив телеметрії» (the arrow flew on while the trail stopped).
+  LQ/RSSI with the controls over IP (owner chose: hide by hand, no automatic hiding): the OSD element «link» is
+  now named «Радіолінк пульта (LQ, RSSI)»; new OSD element «ipLink» «Зв’язок по IP» (on by default): «IP 48 мс · 0,3%»
+  (owner: short; «IP⇄» = controls over IP) from the flight bar's drone ping and linkDoctor.details,
+  amber at ≥1 % loss / ≥120 ms, red at ≥5 % / ≥250 ms. The age of the last control frame needs the agent's
+  status stream (agent step 1), not shown yet.
+- 2.0.43 (2026-12-04): RELEASED to the test channel (PR #257, run 47392046791 green; public manifest =
+  2.0.43). Next: the owner runs docs/TESTS_WITHOUT_HARDWARE.md and picks the next topic in a new session. Contents: connection kinds named and ordered like the R2 Defense
   «routes» (owner chose option 3: names and look only, no automatic choice): «Локальна мережа», «Адреса камери»
   (was «Starlink IPv6»), «Адреса станції» (was «Статичний IP»), «Через ZeroTier»; a tooltip says when each
   works; the camera settings fields follow the same order. Also the R2 ideas (owner: «реалізовуй»), DONE:
@@ -281,6 +321,9 @@
   firmware together with the station (one press, on the ground); 7) a green lock «канал зашифровано» in the
   camera's row; 8) advice in «Зв’язок» («втрати на боці дрона → знизьте пресет»). NOT wanted: replay player,
   B/W mode, observer mode, push-to-talk.
+- Herelink as an IP bridge (owner, 2026-12-04): LATER, the owner returns to it; recorded in
+  docs/REMOTE_OPERATIONS_CONCEPT.md («Herelink as an IP bridge»). Two air units 1.1 (owner has them), one in
+  the ground role; a new connection kind; check the HDMI streams and bandwidth on the units first.
 - Raspberry Pi (owner, 2026-12-04): NOT now. Later the same way as cameras (option 1): one «Пристрої» list,
   the station tells a camera from a Pi by itself, installs our agent, checks what is attached. Also to fix:
   «НОВІ КАМЕРИ» / «МОЇ КАМЕРИ» in DevicesPanel.qml → «пристрої» (owner's words rule).

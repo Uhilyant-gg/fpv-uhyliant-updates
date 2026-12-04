@@ -13,6 +13,7 @@ PROBES = (
     ('pyside-serial', 'PySide6.QtSerialPort'),
     ('pymavlink', 'pymavlink.mavutil'),
     ('paramiko', 'paramiko'),
+    ('pyav', 'av'),
 )
 
 

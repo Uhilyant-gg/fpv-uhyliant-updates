@@ -57,6 +57,8 @@ def log_startup():
 def compile_qml_smoke(here):
     from PySide6.QtQml import QQmlComponent, QQmlEngine
 
+    import low_latency_player  # noqa: F401 - Main.qml imports Uhyliant.Video
+
     engine = QQmlEngine()
     errors = []
     for path in sorted(here.glob('*.qml')):
@@ -124,6 +126,7 @@ def main():
     from devices_routeaware import Devices
     from updater_engine import Updater
     from video import VideoWorkspaceRuntime
+    import low_latency_player  # noqa: F401 - registers LowLatencyPlayer for QML (import Uhyliant.Video)
     from stream_workspace import StreamWorkspace
     from firmware_center import FirmwareCenter
     from firmware_executor import FirmwareExecutor
@@ -438,6 +441,14 @@ def main():
         camera_features.start()
         camera_guard.start()
     link_doctor = LinkDoctor(link_monitor, d, connections, starlink=starlink_dish, camera=camera_features)
+    flight_alerts.attach(dvr=dvr_runtime, camera=camera_features)
+    from pc_network import PcNetwork
+
+    def active_camera_host():
+        return next((str(x.get('host') or '') for x in getattr(d, '_items', []) if x.get('id') == d.activeId), '')
+
+    pc_network = PcNetwork(camera_host=active_camera_host, rediscover=getattr(d, 'discoverOpenIPC', None))
+    app._runtime_refs = app._runtime_refs + (pc_network,)
     from fc_link import FcLinkRuntime
 
     fc_link = FcLinkRuntime(
@@ -707,6 +718,7 @@ def main():
         ('broadcastRuntime', broadcast),
         ('linkMonitor', link_monitor),
         ('linkDoctor', link_doctor),
+        ('pcNetwork', pc_network),
         ('extraWindows', extra_windows),
         ('starlinkDish', starlink_dish),
         ('cameraFeatures', camera_features),

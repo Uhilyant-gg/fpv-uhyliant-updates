@@ -4,6 +4,7 @@ import QtQuick.Layouts
 import QtQuick.Window
 import QtMultimedia
 import QtCore
+import Uhyliant.Video
 ApplicationWindow {
  id:w;visible:true;visibility:Window.Maximized;flags:Qt.Window|Qt.FramelessWindowHint;minimumWidth:1024;minimumHeight:640;color:theme.bg;title:appWindowTitle
  Theme{id:theme}
@@ -45,7 +46,7 @@ ApplicationWindow {
  function recoverPrimary(){if(!connected||videoRuntime.url==="")return;videoRecoveryCount++;videoRecovery.interval=videoRecoveryCount<10?1000:2000;player.stop();if(videoRuntime.reconnect()){player.source="";player.source=videoRuntime.url;player.play()}else videoRecovery.start()}
  function recoverSecondary(){if(!pipEnabled||secondaryVideoRuntime.url==="")return;secondaryRecoveryCount++;secondaryRecovery.interval=secondaryRecoveryCount<10?1000:2000;secondaryPlayer.stop();if(secondaryVideoRuntime.reconnect()){secondaryPlayer.source="";secondaryPlayer.source=secondaryVideoRuntime.url;secondaryPlayer.play()}else secondaryRecovery.start()}
  onPipEnabledChanged:if(!pipEnabled){secondaryDetached=false;secondaryRecovery.stop();secondaryPlayer.stop();secondaryPlayer.source="";secondaryRecoveryCount=0}
- MediaPlayer{id:player;videoOutput:primaryDetached?detachedPrimaryVideoOut:videoOut;onPlayingChanged:{timelineRuntime.observe("primary-video",player.playing?"playing":"stopped");if(player.playing){videoRecovery.stop();videoRecoveryCount=0;videoRuntime.markPlaying()}else if(videoRuntime.state==="playing"){videoRuntime.markStalled("Основний відеопотік несподівано зупинився.");videoRecovery.restart()}}onErrorOccurred:function(error,errorString){videoRuntime.playbackError(errorString);if(videoRuntime.streamId!=="")videoRecovery.restart()}}
+ LowLatencyPlayer{id:player;videoOutput:primaryDetached?detachedPrimaryVideoOut:videoOut;onPlayingChanged:{timelineRuntime.observe("primary-video",player.playing?"playing":"stopped");if(player.playing){videoRecovery.stop();videoRecoveryCount=0;videoRuntime.markPlaying()}else if(videoRuntime.state==="playing"){videoRuntime.markStalled("Основний відеопотік несподівано зупинився.");videoRecovery.restart()}}onErrorOccurred:function(error,errorString){videoRuntime.playbackError(errorString);if(videoRuntime.streamId!=="")videoRecovery.restart()}}
  property bool dvrVideoAvailable: connected && player.playbackState === MediaPlayer.PlayingState
  onDvrVideoAvailableChanged: dvrRuntime.setVideoAvailable(dvrVideoAvailable)
  Item { Component.onCompleted: account.setInFlight(w.connected) }
@@ -73,7 +74,7 @@ ApplicationWindow {
  Connections{target:dvrRuntime;function onStatusChanged(){if(dvrRuntime.status!==""){dvrNotice.text=dvrRuntime.status;dvrNoticeTimer.restart()}}}
  Component.onCompleted: {attachDvrSink();dvrRuntime.setCameraName(devicesModel.activeName);dvrRuntime.setVideoAvailable(dvrVideoAvailable)}
  Timer{id:dvrNoticeTimer;interval:6000;onTriggered:dvrNotice.text=""}
- MediaPlayer{id:secondaryPlayer;videoOutput:secondaryDetached?detachedSecondaryVideoOut:secondaryVideoOut;onPlayingChanged:{timelineRuntime.observe("secondary-video",playing?"playing":"stopped");if(playing){secondaryRecovery.stop();secondaryRecoveryCount=0;secondaryVideoRuntime.markPlaying()}else if(pipEnabled&&secondaryVideoRuntime.state==="playing"){secondaryVideoRuntime.markStalled("Додатковий відеопотік несподівано зупинився.");secondaryRecovery.restart()}}onErrorOccurred:function(error,errorString){secondaryVideoRuntime.playbackError(errorString);if(pipEnabled&&secondaryVideoRuntime.streamId!=="")secondaryRecovery.restart()}}
+ LowLatencyPlayer{id:secondaryPlayer;videoOutput:secondaryDetached?detachedSecondaryVideoOut:secondaryVideoOut;onPlayingChanged:{timelineRuntime.observe("secondary-video",playing?"playing":"stopped");if(playing){secondaryRecovery.stop();secondaryRecoveryCount=0;secondaryVideoRuntime.markPlaying()}else if(pipEnabled&&secondaryVideoRuntime.state==="playing"){secondaryVideoRuntime.markStalled("Додатковий відеопотік несподівано зупинився.");secondaryRecovery.restart()}}onErrorOccurred:function(error,errorString){secondaryVideoRuntime.playbackError(errorString);if(pipEnabled&&secondaryVideoRuntime.streamId!=="")secondaryRecovery.restart()}}
  Connections{target:telemetryRuntime;function onChanged(){timelineRuntime.observe("telemetry",t.connected===true?"connected":(t.connected===false?"lost":"unknown"));}}
  Connections{target:devicesModel;function onDiscoveryChanged(){timelineRuntime.observe("discovery",devicesModel.scanning?"scanning":(devicesModel.discoveryStage==="Готово"?"completed":(devicesModel.discoveryStage==="Скасовано"?"cancelled":(devicesModel.discoveryStage==="Помилка"?"failed":"unknown"))))}}
  Connections{target:devicesModel;function onDeviceAdded(){timelineRuntime.recordEvent("device-added")}function onDeviceUpdated(){timelineRuntime.recordEvent("device-updated")}function onDeviceRemoved(){timelineRuntime.recordEvent("device-removed")}function onDeviceListRestored(){timelineRuntime.recordEvent("device-list-restored")}function onFirmwarePreparationRequested(deviceId){w.openFirmwareFor(deviceId)}}
@@ -485,7 +486,7 @@ ApplicationWindow {
     objectName: "linkBanner"
     // Red: lost, with the cause below. Amber: the video plays but the link is getting worse.
     // Green: back again.
-    readonly property bool warning: !linkMonitor.lost && !linkMonitor.justRestored && linkDoctor.level === "warning"
+    readonly property bool warning: !linkMonitor.lost && !linkMonitor.justRestored && linkDoctor.level === "warning" && station.alertThresholds.showLink !== 0
     visible: (linkMonitor.text !== "" || warning)
     z: 71
     anchors.horizontalCenter: parent.horizontalCenter
@@ -579,6 +580,7 @@ ApplicationWindow {
     starlinkAvailable: starlinkDish.available
     starlinkStatus: starlinkDish.status
     starlinkSafety: starlinkDish.safety
+    ipLink: ({pingMs: flightBar.droneMs, lossPct: Number(linkDoctor.details.lossPct), jitterMs: Number(linkDoctor.details.jitterMs), kbps: Number(linkDoctor.details.kbps), hasStream: linkDoctor.details.hasStream === true, control: typeof cameraAgent !== "undefined" && cameraAgent !== null && cameraAgent.enabled === true})
     mapShown: w.mainSource >= 0 && extraWindows.windows[w.mainSource] !== undefined && extraWindows.windows[w.mainSource].kind === "map"
     onPositionChanged: function(name, x, y) { w.osdUndo = w.osdUndo.concat([station.osdElements]); station.setOSDElementPosition(name, x, y) }
    }
@@ -725,24 +727,22 @@ ApplicationWindow {
    sourceComponent:Component{TabbedHub{
     anchors.fill:parent;anchors.margins:16
     title:"Сервіс"
+    subtitle:"Обслуговування камери: прошити або оновити її (також без мережі) і зібрати файл для пошуку проблем."
     tabs:[
-     {key:"diagnostics",label:"Діагностика",detail:"Перевірити підключення"},
-     {key:"firmware",label:"Прошивка камери",detail:"Оновлення камери"},
-     {key:"hardware",label:"Перевірка обладнання",detail:"Звіти перевірки камери"}
+     {key:"firmware",label:"Прошивка камери",detail:"Оновити або прошити камеру"},
+     {key:"diagnostics",label:"Діагностика",detail:"Стан і файл для пошуку проблем"}
     ]
-    pages:({diagnostics:diagnosticsPage,firmware:firmwarePage,hardware:hardwareToolsPage})
+    pages:({diagnostics:diagnosticsPage,firmware:firmwarePage})
     onCloseRequested:servicePopup.close()
     onPageLoaded:function(key,item){if(key==="firmware")item.activeDevice()}
-    Component{id:diagnosticsPage;DiagnosticsPanel{}}
-    Component{id:firmwarePage;FirmwareCenter{}}
-    Component{id:hardwareToolsPage;ColumnLayout{spacing:12
-     Text{text:"ПЕРЕВІРКА ОБЛАДНАННЯ";color:fg;font.pixelSize:20;font.bold:true}
-     Text{text:"Інструменти для обслуговування камери: звіти до й після оновлення прошивки.";color:sub;wrapMode:Text.Wrap;Layout.fillWidth:true}
-     Button{objectName:"serviceHardwareE2E";text:"Перевірка камери на обладнанні";Layout.preferredHeight:theme.target;onClicked:{servicePopup.close();hardwareE2EPopup.open()}}
-     Button{objectName:"serviceModeEnter";text:"Перейти до сервісного режиму";enabled:connected;Layout.preferredHeight:theme.target;onClicked:{servicePopup.close();enterServiceMode()}}
-     Text{visible:!connected;text:"Сервісний режим доступний, коли вибрано пристрій.";color:sub;font.pixelSize:12}
-     Item{Layout.fillHeight:true}
+    // Owner, 2.0.43 tests: «Сервіс» = the camera's firmware and diagnostics only; the camera check report
+    // (before / after an update) is one button under the diagnostics, the old service mode is gone.
+    Component{id:diagnosticsPage;ColumnLayout{spacing:10
+     property bool inHub:true
+     DiagnosticsPanel{inHub:true;Layout.fillWidth:true;Layout.fillHeight:true}
+     Button{objectName:"serviceHardwareE2E";text:"Перевірка камери на обладнанні (звіт до й після прошивки)";Layout.preferredHeight:theme.target;onClicked:{servicePopup.close();hardwareE2EPopup.open()}}
     }}
+    Component{id:firmwarePage;FirmwareCenter{}}
    }}
   }
  }

@@ -8,6 +8,7 @@ Item {
  Theme { id: theme }
  id: root
  signal closeRequested()
+ property bool inHub: false  // in a hub the hub's one «Закрити» serves
  signal settingsRequested()
  property color fg: theme.text
  property color sub: theme.textDim
@@ -24,7 +25,7 @@ Item {
   RowLayout {
    Layout.fillWidth: true
    Text { text: "Записи відео"; color: root.fg; font.pixelSize: theme.title; font.bold: true; Layout.fillWidth: true }
-   Button { objectName: "recordingClose"; flat: true; Layout.preferredHeight: theme.target; text: "Закрити"; onClicked: root.closeRequested() }
+   Button { objectName: "recordingClose"; visible: !root.inHub; flat: true; Layout.preferredHeight: theme.target; text: "Закрити"; onClicked: root.closeRequested() }
   }
 
   // Where the videos are; how they are recorded is set in «Налаштування станції» → «Запис відео».

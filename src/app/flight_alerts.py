@@ -2,8 +2,12 @@
 
 Only fresh, known values can raise an alert; stale or missing values never do
 (lost telemetry is its own alert). A threshold of 0 disables that alert. The
-per-cell voltage alert needs the operator to set the cell count: it is never
-guessed from the pack voltage.
+per-cell voltage alert needs the cell count from the operator or from the flight
+controller: it is never guessed from the pack voltage.
+
+Owner, 2.0.43 tests: every warning the simulation's scenarios show is a real station
+warning too, and each one has its own «показувати» switch in the OSD preset (the
+switches live with the thresholds, so each drone keeps its own).
 """
 
 from __future__ import annotations
@@ -17,7 +21,41 @@ THRESHOLD_SPEC = {
     "batteryRemainingMin": (20, 0, 100, True),
     "cellVoltageMin": (3.5, 0.0, 4.2, False),
     "cellCount": (0, 0, 12, True),
+    "homeDistanceMax": (2000, 0, 50000, True),
 }
+# The «показувати» switches: (switch name, label in the OSD preset). 1 = shown, 0 = hidden.
+SWITCHES = (
+    ("showLinkQuality", "Слабкий радіолінк (LQ)"),
+    ("showCellVoltage", "Низька напруга на банку"),
+    ("showBatteryRemaining", "Низький заряд батареї"),
+    ("showTelemetry", "Телеметрію втрачено або застаріла"),
+    ("showGps", "GPS втрачено"),
+    ("showFarFromHome", "Далеко від дому"),
+    ("showFailsafe", "Failsafe: повернення додому"),
+    ("showDisarmed", "Мотори вимкнено в польоті"),
+    ("showDiskSpace", "Мало місця для запису"),
+    ("showCameraHot", "Камера перегрівається"),
+    ("showLink", "Зв’язок і відео (жовті попередження)"),
+)
+for _name, _label in SWITCHES:
+    THRESHOLD_SPEC[_name] = (1, 0, 1, True)
+# Which switch hides which alert.
+SWITCH_FOR = {
+    "link-quality-low": "showLinkQuality",
+    "cell-voltage-low": "showCellVoltage",
+    "battery-remaining-low": "showBatteryRemaining",
+    "telemetry-lost": "showTelemetry",
+    "telemetry-stale": "showTelemetry",
+    "gps-lost": "showGps",
+    "far-from-home": "showFarFromHome",
+    "failsafe": "showFailsafe",
+    "disarmed": "showDisarmed",
+    "disk-low": "showDiskSpace",
+    "camera-hot": "showCameraHot",
+}
+FAILSAFE_MODES = {"RTL", "SMART_RTL", "FAILSAFE", "!FS!", "FS", "RTH", "GPS RESCUE", "GPS_RESCUE"}
+CAMERA_WARM_C = 75
+CAMERA_HOT_C = 90
 DEFAULT_THRESHOLDS = {name: spec[0] for name, spec in THRESHOLD_SPEC.items()}
 
 
@@ -62,17 +100,65 @@ def _fresh(telemetry: Mapping[str, Any], field: str) -> float | None:
     return _number(telemetry.get(field))
 
 
-def evaluate_alerts(telemetry: Mapping[str, Any] | None, thresholds: Mapping[str, Any] | None) -> list[dict[str, str]]:
-    """Return active alerts, most severe first: {"code", "level", "text"}."""
+def _km(metres: float) -> str:
+    return f"{metres / 1000:.1f} км".replace(".", ",") if metres >= 1000 else f"{metres:.0f} м"
+
+
+def evaluate_alerts(
+    telemetry: Mapping[str, Any] | None,
+    thresholds: Mapping[str, Any] | None,
+    session: Mapping[str, Any] | None = None,
+    station: Mapping[str, Any] | None = None,
+) -> list[dict[str, str]]:
+    """Return active alerts, most severe first: {"code", "level", "text"}.
+
+    session: what this flight has seen (gpsSeen: a 3D fix was there; disarmedRecently: the motors were
+    switched off after being armed, within the last seconds). station: lowSpace + freeSpaceText of the
+    recording disk, cameraTempC. Alerts switched off by the operator are left out.
+    """
+    limits = validate_thresholds(thresholds)
+    alerts = _station_alerts(station or {}) + _telemetry_alerts(telemetry, limits, session or {})
+    alerts = [a for a in alerts if limits.get(SWITCH_FOR.get(a["code"], ""), 1)]
+    order = {"critical": 0, "warning": 1}
+    return sorted(alerts, key=lambda a: order.get(a["level"], 2))
+
+
+def _station_alerts(station: Mapping[str, Any]) -> list[dict[str, str]]:
+    alerts: list[dict[str, str]] = []
+    temp = _number(station.get("cameraTempC"))
+    if temp is not None and temp >= CAMERA_WARM_C:
+        hot = temp >= CAMERA_HOT_C
+        alerts.append(
+            {
+                "code": "camera-hot",
+                "level": "critical" if hot else "warning",
+                "text": f"Камера {'перегріта' if hot else 'гріється'}: {temp:.0f} °C",
+            }
+        )
+    if station.get("lowSpace") is True:
+        free = str(station.get("freeSpaceText") or "").strip()
+        alerts.append(
+            {"code": "disk-low", "level": "warning", "text": "Мало місця для запису" + (f": {free}" if free else "")}
+        )
+    return alerts
+
+
+def _telemetry_alerts(telemetry, limits, session) -> list[dict[str, str]]:
     if not isinstance(telemetry, Mapping):
         return []
-    limits = validate_thresholds(thresholds)
     if telemetry.get("connected") is False:
         return [{"code": "telemetry-lost", "level": "critical", "text": "Телеметрію втрачено"}]
     if telemetry.get("connected") is not True:
         return []
 
     alerts: list[dict[str, str]] = []
+    if telemetry.get("health") == "stale":
+        alerts.append({"code": "telemetry-stale", "level": "critical", "text": "Дані польотника не оновлюються"})
+
+    mode = str(telemetry.get("flightMode") or "").strip().upper()
+    if mode in FAILSAFE_MODES:
+        alerts.append({"code": "failsafe", "level": "critical", "text": f"Failsafe: дрон повертається додому ({mode})"})
+
     quality = _fresh(telemetry, "linkQuality")
     if limits["linkQualityMin"] and quality is not None and quality < limits["linkQualityMin"]:
         alerts.append(
@@ -80,8 +166,8 @@ def evaluate_alerts(telemetry: Mapping[str, Any] | None, thresholds: Mapping[str
         )
 
     voltage = _fresh(telemetry, "batteryVoltage")
-    cells = limits["cellCount"]
-    if limits["cellVoltageMin"] and cells and voltage is not None:
+    cells = limits["cellCount"] or int(_number(telemetry.get("cellCount")) or 0)
+    if limits["cellVoltageMin"] and 0 < cells <= 12 and voltage is not None:
         per_cell = voltage / cells
         if per_cell < limits["cellVoltageMin"]:
             alerts.append(
@@ -91,4 +177,15 @@ def evaluate_alerts(telemetry: Mapping[str, Any] | None, thresholds: Mapping[str
     remaining = _fresh(telemetry, "batteryRemaining")
     if limits["batteryRemainingMin"] and remaining is not None and remaining < limits["batteryRemainingMin"]:
         alerts.append({"code": "battery-remaining-low", "level": "warning", "text": f"Низький заряд: {remaining:.0f}%"})
+
+    fix = _fresh(telemetry, "gpsFix")
+    if session.get("gpsSeen") and fix is not None and fix < 3:
+        alerts.append({"code": "gps-lost", "level": "warning", "text": "GPS втрачено: немає позиції на карті"})
+
+    distance = _fresh(telemetry, "homeDistance")
+    if limits["homeDistanceMax"] and distance is not None and distance > limits["homeDistanceMax"]:
+        alerts.append({"code": "far-from-home", "level": "warning", "text": f"Далеко від дому: {_km(distance)}"})
+
+    if session.get("disarmedRecently"):
+        alerts.append({"code": "disarmed", "level": "warning", "text": "Мотори вимкнено (disarm)"})
     return alerts
