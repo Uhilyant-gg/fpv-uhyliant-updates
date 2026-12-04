@@ -16,6 +16,17 @@ class _BlockingWorker(QThread):
             pass
 
 
+class _Stubborn(QThread):
+    """Blocked in the network: does not look at the interruption request."""
+
+    def __init__(self):
+        super().__init__()
+        self.release = threading.Event()
+
+    def run(self):
+        self.release.wait(5)
+
+
 class UpdaterShutdownTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -38,6 +49,20 @@ class UpdaterShutdownTests(unittest.TestCase):
         worker.start()
         self.assertTrue(updater.shutdown(timeout_ms=2000))
         self.assertFalse(worker.isRunning())
+        self.assertTrue(updater.stopped())
+
+    def test_a_worker_that_does_not_stop_in_time_is_reported(self):
+        updater = updater_engine.Updater()
+        self.assertTrue(updater.stopped())
+        worker = _Stubborn()
+        updater.w = worker
+        worker.start()
+        try:
+            self.assertFalse(updater.shutdown(timeout_ms=50))
+            self.assertFalse(updater.stopped(), 'the station then ends its process instead of crashing')
+        finally:
+            worker.release.set()
+            worker.wait(2000)
 
 
 if __name__ == '__main__':

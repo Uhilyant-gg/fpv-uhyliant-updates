@@ -19,6 +19,22 @@ def write_json_atomic(path, payload):
     os.replace(tmp, path)
 
 
+def apply_restored_settings(server_dir, personal_dir, apply=None):
+    """Settings files of a restored copy are put in place; a failure is logged, never stops the start."""
+    if apply is None:
+        from station_backup import apply_pending as apply
+    try:
+        return apply(server_dir, personal_dir)
+    except Exception:
+        print('restored settings not applied:\n' + traceback.format_exc(), file=sys.stderr, flush=True)
+        return 0
+
+
+def broadcast_video_available(player_state, link_lost):
+    """Pushed UDP video keeps the player «playing» when packets stop: the link monitor says it is lost."""
+    return str(player_state) == 'playing' and not link_lost
+
+
 def signal_ok(t):
     if t:
         write_json_atomic(DATA / 'startup-ok.json', {'status': 'ok', 'token': t, 'version': VERSION})
@@ -205,10 +221,8 @@ def main():
     e = QQmlApplicationEngine()
     from ui_preferences import UiPreferences
 
-    from station_backup import apply_pending
-
     # Settings files of a restored copy are put in place before anything reads them.
-    apply_pending(ACCOUNT_DATA, PERSONAL_DATA)
+    apply_restored_settings(ACCOUNT_DATA, PERSONAL_DATA)
     ui_preferences = UiPreferences(DATA / 'ui-preferences.json')
     s = Station()
     from osd_presets import OsdPresetsRuntime
@@ -509,9 +523,11 @@ def main():
     def sync_broadcast_video():
         # The broadcast never opens its own connection to the camera: it encodes the main player's
         # frames (or the composed flight screen) and keeps going through a lost signal.
-        broadcast.setVideoAvailable(str(v.state) == 'playing')
+        # A frozen frame is never sent as live: with lost packets the viewers get «Немає сигналу з дрона».
+        broadcast.setVideoAvailable(broadcast_video_available(v.state, link_monitor.lost))
 
     v.changed.connect(sync_broadcast_video)
+    link_monitor.changed.connect(sync_broadcast_video)
 
     def feed_auto():
         # Once a second in flight: how the link behaves, for the "Auto" video preset.
@@ -780,15 +796,16 @@ def main():
         raise RuntimeError('QML root object failed to load')
     app.aboutToQuit.connect(shutdown)
 
-    def restart_for_account():
-        # Each account has its own data, opened at start: start again with the chosen one.
-        from PySide6.QtCore import QProcess
+    restart_args = []
 
+    def restart_for_account():
+        # Each account has its own data, opened at start: start again with the chosen one. The new
+        # process starts only after this one has shut down and saved everything (see the end of main).
         args = list(sys.argv[1:]) if getattr(sys, 'frozen', False) else list(sys.argv)
         if '--startup-token' in args:
             i = args.index('--startup-token')
             del args[i : i + 2]
-        QProcess.startDetached(sys.executable, args)
+        restart_args[:] = [args]
         app.quit()
 
     account.restartRequested.connect(restart_for_account)
@@ -893,6 +910,16 @@ def main():
     e.deleteLater()
     app.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)
     del e
+    if restart_args:
+        from PySide6.QtCore import QProcess
+
+        QProcess.startDetached(sys.executable, restart_args[0])
+    if not u.stopped():
+        # An update check still blocked in the network: Python must not destroy its running QThread
+        # (Qt aborts the process then); everything is saved and shut down, so the process ends here.
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(code)
     return code
 
 

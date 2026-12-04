@@ -26,6 +26,17 @@ def clean_name(name) -> str:
     return " ".join(str(name or "").split())[:MAX_NAME]
 
 
+def valid_file(data) -> bool:
+    """The file's shape the loader can read (a copy or a group server's file is checked with it)."""
+    return (
+        isinstance(data, dict)
+        and isinstance(data.get("presets", []), list)
+        and all(isinstance(item, dict) for item in data.get("presets", []))
+        and isinstance(data.get("byDevice", {}), dict)
+        and isinstance(data.get("active", ""), str)
+    )
+
+
 class OsdPresetsRuntime(QObject):
     changed = Signal()
 
@@ -68,22 +79,26 @@ class OsdPresetsRuntime(QObject):
             return
         if not isinstance(data, dict):
             return
-        for item in data.get("presets", [])[:MAX_PRESETS]:
+        presets = data.get("presets")
+        for item in (presets if isinstance(presets, list) else [])[:MAX_PRESETS]:
+            if not isinstance(item, dict):
+                continue
             try:
                 osd = validate_station_settings({"osd": item["osd"]})["osd"]
                 name = clean_name(item["name"])
                 pid = str(item["id"])
-            except (KeyError, TypeError, ValueError):
+            except (KeyError, TypeError, ValueError, AttributeError):
                 continue
             try:
                 alerts = validate_station_settings({"alerts": item["alerts"]})["alerts"]
-            except (KeyError, TypeError, ValueError):
+            except (KeyError, TypeError, ValueError, AttributeError):
                 # A preset from before 2.0.40: it takes the warnings the station holds now (those of the
                 # old drone preset that was active), so nothing changes for the pilot.
                 alerts = self._current_alerts()
             if name and pid:
                 self._presets.append({"id": pid, "name": name, "osd": osd, "alerts": alerts})
-        self._active = str(data.get("active", ""))
+        active = data.get("active", "")
+        self._active = active if isinstance(active, str) else ""
         by_device = data.get("byDevice")
         if isinstance(by_device, dict):
             self._by_device = {str(k): str(v) for k, v in by_device.items() if isinstance(v, str)}

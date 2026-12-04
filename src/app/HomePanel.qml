@@ -628,7 +628,7 @@ Item {
      Layout.fillWidth: true
      Layout.preferredHeight: theme.target
      spacing: 8
-     Text { text: "МОЇ КАМЕРИ"; color: theme.text; font.bold: true; font.pixelSize: 15; font.letterSpacing: 1 }
+     Text { text: "МОЇ ПРИСТРОЇ"; color: theme.text; font.bold: true; font.pixelSize: 15; font.letterSpacing: 1 }
      Text { visible: devicesModel.homeItems.length > 0; text: devicesModel.homeItems.length; color: theme.textDim; font.pixelSize: 15; font.bold: true }
      Item { Layout.fillWidth: true }
      Button {
@@ -964,10 +964,10 @@ Item {
 
  Component.onCompleted: updater.check()
  // Look for a new version every 10 minutes, so the button appears without restarting the station;
- // a failed look (no internet yet at start) is tried again too.
+ // a failed look (no internet yet at start) or a failed download is tried again too.
  Timer {
   interval: 10 * 60 * 1000; repeat: true; running: true
-  onTriggered: if (!updater.busy && (updater.updateState === "current" || updater.updateState === "idle" || updater.updateState === "error" && updater.availableVersion === "")) updater.check()
+  onTriggered: if (!updater.busy && (updater.updateState === "current" || updater.updateState === "idle" || updater.updateState === "error")) updater.check()
  }
  // "Do you want to update?" with what changes; "Yes" downloads and the header shows the progress.
  Popup {

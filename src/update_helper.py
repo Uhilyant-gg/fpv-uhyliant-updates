@@ -35,6 +35,26 @@ def fail(msg):
     raise RuntimeError(msg)
 
 
+def version_key(v):
+    """(major, minor, patch) of '2.0.42' (a '-suffix' ignored); None when it is not a version."""
+    try:
+        parts = str(v).split('-', 1)[0].split('.')
+        return tuple(int(p) for p in parts) if len(parts) == 3 else None
+    except ValueError:
+        return None
+
+
+def installed_version(exe):
+    """The version the installed program reports, or None when it cannot tell."""
+    try:
+        test = subprocess.run(
+            [str(exe), '--self-test'], check=True, cwd=exe.parent, capture_output=True, text=True, timeout=30
+        )
+        return json.loads(test.stdout.strip()).get('version')
+    except (OSError, ValueError, AttributeError, subprocess.SubprocessError):
+        return None
+
+
 def save_state(v):
     tmp = state.with_suffix('.tmp')
     tmp.write_text(json.dumps(v), encoding='utf-8')
@@ -49,6 +69,11 @@ try:
         terminate(x.wait_pid)
         if not wait_exit(x.wait_pid, timeout=10.0):
             fail('application did not exit before update timeout')
+    # Only a newer version is installed: never the same or an older one again.
+    installed = version_key(installed_version(cur / 'FPV-Uhyliant.exe'))
+    wanted = version_key(x.version)
+    if wanted is None or (installed is not None and wanted <= installed):
+        fail(f'version {x.version} is not newer than the installed one')
     pkg = Path(x.package).resolve()
     if not verify_package(pkg, x.sha256):
         fail('package digest mismatch at helper handoff')

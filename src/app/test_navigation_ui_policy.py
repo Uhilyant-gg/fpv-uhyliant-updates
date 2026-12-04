@@ -47,9 +47,9 @@ class NavigationUiPolicyTests(unittest.TestCase):
         self.assertIn('onClicked: root.openUpdate()', self.home)
         self.assertIn('interval: 10 * 60 * 1000', self.home, 'new versions appear without restarting the station')
         self.assertIn(
-            'updater.updateState === "error" && updater.availableVersion === ""',
+            'updater.updateState === "idle" || updater.updateState === "error")) updater.check()',
             self.home,
-            'a failed look is tried again',
+            'a failed look or a failed download is tried again',
         )
         self.assertIn('onClicked: updater.install()', self.home, 'the restart question sits next to the version')
         self.assertIn('updater.progress', self.home)

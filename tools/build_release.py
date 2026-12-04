@@ -1,6 +1,8 @@
 import argparse, hashlib, json, shutil
 from pathlib import Path
 
+from release_policy import VERSION_RE, validate_min_version
+
 
 def sha256(p):
     h = hashlib.sha256()
@@ -21,6 +23,12 @@ ap.add_argument('--no-copy', action='store_true')
 # Stations older than this must update before flying (owner, 2026-12-03); signed with the manifest.
 ap.add_argument('--min-version', default='')
 a = ap.parse_args()
+if not VERSION_RE.fullmatch(a.version):
+    raise SystemExit('invalid release version')
+try:
+    validate_min_version(a.min_version, a.version)
+except ValueError as error:
+    raise SystemExit(str(error)) from None
 root = Path(__file__).resolve().parents[1]
 ch = root / a.channel
 pkg = Path(a.package)

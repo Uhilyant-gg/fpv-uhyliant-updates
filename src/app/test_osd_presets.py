@@ -72,6 +72,22 @@ def test_a_damaged_file_is_ignored(tmp_path):
     assert [p["name"] for p in rt.presets] == ["Основний"]
 
 
+def test_a_file_of_a_wrong_shape_never_stops_the_start(tmp_path):
+    from osd_presets import valid_file
+
+    for content in (
+        {"presets": None},
+        {"presets": {"a": 1}},
+        {"presets": ["x", 5]},
+        {"presets": [], "byDevice": [], "active": 3},
+    ):
+        (tmp_path / "osd-presets.json").write_text(json.dumps(content), encoding="utf-8")
+        station, rt = make(tmp_path)
+        assert [p["name"] for p in rt.presets] == ["Основний"]
+        assert not valid_file(content)
+    assert valid_file({"presets": [], "byDevice": {}, "active": ""})
+
+
 def test_station_osd_look_is_validated():
     station = Station(Settings())
     assert station.osdSourceMode == "fc" and station.osdFontColor == "white" and station.osdOutline

@@ -29,10 +29,13 @@ jobs:
         env: {PRERELEASE: "${{ inputs.prerelease }}"}
         run: |
           if ((git rev-parse HEAD).Trim() -ne $env:SOURCE_SHA) { throw 'Checked out source differs from workflow source SHA' }
-          python -c "import sys; sys.path.insert(0,'tools'); from release_policy import validate_release_inputs; validate_release_inputs('$env:VERSION','$env:CHANNEL','$env:PRERELEASE'.lower()=='true')"
+          # The inputs are read from the environment inside Python, never pasted into its source.
+          python -c "import os, sys; sys.path.insert(0,'tools'); from release_policy import validate_release_inputs, validate_min_version; e=os.environ; validate_release_inputs(e['VERSION'], e['CHANNEL'], e['PRERELEASE'].lower()=='true'); validate_min_version(e.get('MIN_VERSION',''), e['VERSION'])"
+          if ($LASTEXITCODE -ne 0) { throw 'Invalid release inputs' }
           $meta = Get-Content VERSION.json -Raw | ConvertFrom-Json
           if ($meta.version -ne $env:VERSION) { throw 'VERSION.json mismatch' }
-          python -c "from pathlib import Path; ns={}; exec(Path('src/app/version.py').read_text(encoding='utf-8'),ns); assert ns['VERSION']=='$env:VERSION'"
+          python -c "import os; from pathlib import Path; ns={}; exec(Path('src/app/version.py').read_text(encoding='utf-8'),ns); assert ns['VERSION']==os.environ['VERSION']"
+          if ($LASTEXITCODE -ne 0) { throw 'version.py mismatch' }
           if ('${{ inputs.publish }}' -eq 'true' -and (git tag -l "v$env:VERSION")) { throw 'Tag already exists' }
       - name: Install build dependencies
         shell: pwsh

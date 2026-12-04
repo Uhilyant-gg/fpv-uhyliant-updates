@@ -8,7 +8,9 @@ class Tests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
         self.original = updater_engine.UP
+        self.original_version = updater_engine.VERSION
         updater_engine.UP = self.root
+        updater_engine.VERSION = '2.0.10'  # the package in these tests (2.0.11) is newer
         self.payload = self.root / 'package.zip'
         self.payload.write_bytes(b'payload')
         self.digest = hashlib.sha256(b'payload').hexdigest()
@@ -19,6 +21,7 @@ class Tests(unittest.TestCase):
 
     def tearDown(self):
         updater_engine.UP = self.original
+        updater_engine.VERSION = self.original_version
         self.temp.cleanup()
 
     def installed_root(self):
@@ -252,3 +255,64 @@ def test_an_older_station_must_update_before_flying_and_remembers_it_offline():
     assert not up.updateRequired, "this version is the minimum: it may fly"
     up._done('check', 'worker', True, {'version': newer, 'minVersion': 'bad', 'releaseNotes': []})
     assert not up.updateRequired
+
+
+def test_only_a_newer_version_is_offered_downloaded_or_installed(monkeypatch):
+    from version import VERSION
+
+    major, minor, patch = (int(x) for x in VERSION.split('-')[0].split('.'))
+    newer = f'{major}.{minor}.{patch + 1}'
+    up = updater_engine.Updater(None, network=False)
+    started = []
+    monkeypatch.setattr(up, '_start', lambda *a: started.append(a))
+    up.w = 'worker'
+    up._done('check', 'worker', True, {'version': VERSION, 'releaseNotes': ['x']})
+    assert up.updateState == 'current' and up.availableVersion == '' and up.m == {} and up.releaseNotes == []
+    up.download()
+    assert started == [], 'the same version is never downloaded again'
+    up.m = {'version': VERSION}  # as an older build kept it after a check
+    up.download()
+    assert started == []
+    up._done('check', 'worker', True, {'version': newer, 'releaseNotes': []})
+    assert up.updateState == 'available' and up.availableVersion == newer
+    up._done('download', 'worker', False, 'Не вдалося завантажити оновлення.')
+    assert up.updateState == 'error' and up.availableVersion == newer, '«Спробувати ще» downloads the newer one'
+    up.download()
+    assert len(started) == 1 and started[0][1]['m']['version'] == newer
+
+
+def test_installing_a_ready_package_that_is_not_newer_is_refused(monkeypatch, tmp_path):
+    from version import VERSION
+
+    root = tmp_path / 'install'
+    (root / 'app' / 'current').mkdir(parents=True)
+    for path in (
+        root / 'FPV-Uhyliant-Update.exe',
+        root / 'FPV-Uhyliant-Launcher.exe',
+        root / 'app/current/FPV-Uhyliant.exe',
+    ):
+        path.write_bytes(b'x')
+    up = updater_engine.Updater(root, guard=lambda: (True, ''))
+    up.state = 'ready'
+    staged = []
+    monkeypatch.setattr(
+        updater_engine, 'load_ready', lambda m: {'version': VERSION, 'package': 'p', 'sha256': '0' * 64}
+    )
+    monkeypatch.setattr(updater_engine, 'stage_ready_package', lambda *a: staged.append(a))
+    up.install()
+    assert up.updateState == 'error' and staged == []
+
+
+def test_a_check_stops_between_sources_when_the_station_closes():
+    seen = []
+
+    def fetch(url):
+        seen.append(url)
+        raise OSError('dead')
+
+    try:
+        updater_engine.newest_manifest(['https://a/x', 'https://b/x'], fetch=fetch, stop=lambda: bool(seen))
+    except RuntimeError:
+        pass
+    assert seen == ['https://a/x']
+    assert updater_engine.FETCH_TIMEOUT <= 10 and updater_engine.DOWNLOAD_TIMEOUT <= 30
