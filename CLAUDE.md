@@ -45,6 +45,10 @@
   UDP and TCP at once (first picture wins, UDP when within 0.3 s; ≈3–4 s without video instead of ≈8); while on
   TCP the player tries UDP in the background every 30 s (a second RTSP session up to 4 s: the camera sends
   twice meanwhile) and moves the picture to it without a gap, closing TCP.
+  «Інструкції» → «Відео по UDP: найменша затримка» (owner, 2026-12-04): 6 steps (check now — ticked from
+  player.transport; one network or ZeroTier; Windows firewall for FPV-Uhyliant.exe; «Адреса станції» port 5600+
+  UDP on the router / «Адреса камери»; networks that block UDP; nothing to restart — the 30 s UDP retry);
+  «Зв’язок» → «Спосіб відео» TCP has «Як увімкнути UDP ›» opening it; the instructions window is glassDense.
 - CLEANUP (owner, 2026-12-04: «починаємо з прибирання», plan of 3 steps agreed, behaviour must not change):
   step 1 DONE (unused code: 40 Python modules nothing imported + their tests, 6 QML panels nothing opened,
   Main.qml service-mode page and the unused «ВІДЕО» streams popup); step 3 DONE (docs no longer point at

@@ -44,6 +44,16 @@ assert not find("instructionsBody_radio").property("visible"), "the instructions
 find("instructionsGuide_radio").clicked.emit()
 app.processEvents()
 assert find("instructionsBody_radio").property("visible"), "a click on the title opens it"
+# The UDP guide (owner, 2026-12-04): it says how the video comes now and ticks its steps on UDP.
+find("instructionsGuide_udp").clicked.emit()
+app.processEvents()
+assert find("instructionsBody_udp").property("visible") and not find("instructionsBody_radio").property("visible")
+panel.setProperty("transport", "tcp")
+app.processEvents()
+assert "TCP" in find("instructionsUdpNow").property("text") and not find("instructionsUdpStep1").property("done")
+panel.setProperty("transport", "udp")
+app.processEvents()
+assert find("instructionsUdpNow").property("text") == "✓ Зараз: UDP" and find("instructionsUdpStep6").property("done")
 print("ok")
 """
 

@@ -1992,6 +1992,8 @@ ApplicationWindow {
         objectName: "instructionsPopup"
         maxWidth: 760
         maxHeight: 820
+        // Long texts: a dense background, nothing of the screen behind shows through the words.
+        fill: theme.glassDense
         onAboutToShow: instructionsContent.active = true
         onClosed: instructionsContent.active = false
         contentItem: Loader {
@@ -2002,6 +2004,7 @@ ApplicationWindow {
                 InstructionsPanel {
                     anchors.fill: parent
                     anchors.margins: 16
+                    transport: player.transport
                     openKey: w.instructionsGuide
                     onCloseRequested: instructionsPopup.close()
                 }
@@ -2470,6 +2473,10 @@ ApplicationWindow {
                     lastCause: typeof starlinkDish !== "undefined" && starlinkDish ? starlinkDish.lastOutageCause : ""
                     outageList: linkDoctor.outages
                     onCloseRequested: connectionPopup.close()
+                    onOpenUdpGuide: {
+                        connectionPopup.close();
+                        w.openInstructions("udp");
+                    }
                     onMeasureDelay: {
                         connectionPopup.close();
                         delayPopup.open();

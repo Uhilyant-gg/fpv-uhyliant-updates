@@ -10,6 +10,7 @@ Item {
  signal closeRequested()
  signal openStarlink()
  signal measureDelay()
+ signal openUdpGuide()
  // Everything about the network and the link lives here (owner, 2026-12-02): the channel, the
  // internet on this PC, ZeroTier, the dish in short, the charts and the PC network in detail.
  readonly property string deviceId: typeof devicesModel !== "undefined" && devicesModel ? devicesModel.activeId : ""
@@ -165,6 +166,13 @@ Item {
      ? "Відео має йти по UDP: так втрачений пакет не затримує наступні кадри. Зараз UDP від камери не доходить, і станція показує відео по TCP — затримка більша. Причина зазвичай у роутері, брандмауері або мережі провайдера. Що зробити: підключіться «Через ZeroTier» або в тій самій локальній мережі; дозвольте програмі станції вхідний UDP у брандмауері Windows. Станція раз на 30 секунд сама перевіряє UDP і, щойно він проходить, повертає відео на нього без перерви."
      : "Відео йде по UDP: без очікування втрачених пакетів, найменша затримка."
     dot: root.transport === "tcp" ? theme.warn : theme.ok
+    Button {
+     objectName: "connectionUdpGuide"
+     visible: root.transport === "tcp"
+     height: 28; font.pixelSize: 12; flat: true; text: "Як увімкнути UDP ›"
+     onClicked: root.openUdpGuide()
+     HoverHint { text: "Відкрити інструкцію «Відео по UDP»: що перевірити й що зробити." }
+    }
    }
    CompactLine {
     objectName: "connectionVideoDelay"
