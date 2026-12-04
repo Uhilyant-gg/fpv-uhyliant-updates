@@ -25,7 +25,8 @@
 
 ## Open items (keep current)
 
-- 2.0.45 (2026-12-04): released to the test channel (see the line below for the PR/run); contents: owner's 2.0.44 test result: 8 of 19 «так»,
+- 2.0.45 (2026-12-04): RELEASED to the test channel (PR #260, run 47428647847 green; public manifest = 2.0.45;
+  check list page «Тести 2.0.45», 15 checks). Next: the owner runs it and sends the result. Contents: owner's 2.0.44 test result: 8 of 19 «так»,
   «цей ПК» = 87 ms (was 775 ms). Fixed: the lock on the flight bar was not seen (faint 12 px) → 16 px, open =
   amber, closed = green (owner chose). «Оновити» on the home screen camera card (owner: «НЕ ТАК! На головному екрані є додані камери, якщо є
   оновлення загорається кнопка оновити»; the first try, a camera list in «Сервіс», was reverted): firmware_updates.py
