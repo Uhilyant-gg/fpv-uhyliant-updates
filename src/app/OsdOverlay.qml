@@ -97,13 +97,12 @@ Item {
   var latency = Number(status.latencyMs)
   return "Starlink: " + (status.stateText || "стан невідомий") + (isFinite(latency) ? " · " + latency + " мс" : "")
  }
+ // Short (owner, 2.0.44): ping and loss only; the rest is in «Зв’язок». «IP⇄» when the controls go over IP.
  function ipLinkLine() {
   var l = root.ipLink || {}
   function num(v, d) { var n = Number(v); return isFinite(n) ? n.toFixed(d || 0).replace(".", ",") : "—" }
-  var parts = ["пінг " + (Number(l.pingMs) >= 0 ? num(l.pingMs) + " мс" : "—")]
-  if (l.hasStream) parts.push("втрати " + num(l.lossPct, 1) + "%", "нерівність " + num(l.jitterMs) + " мс", num(Number(l.kbps) / 1000, 1) + " Мбіт/с")
-  if (l.control) parts.push("керування по IP")
-  return "IP: " + parts.join(" · ")
+  var text = (l.control ? "IP⇄ " : "IP ") + (Number(l.pingMs) >= 0 ? num(l.pingMs) + " мс" : "—")
+  return l.hasStream ? text + " · " + num(l.lossPct, 1) + "%" : text
  }
  function ipLinkLevel() {
   var l = root.ipLink || {}
