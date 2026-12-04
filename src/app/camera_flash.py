@@ -526,7 +526,7 @@ class CameraFlash(QObject):
         layout = nl.layout_for(self._flash[1])
         names = {f"uImage.{PLATFORM}": kernel, f"rootfs.squashfs.{PLATFORM}": rootfs}
         try:
-            server = TftpServer(names).start()
+            server = TftpServer(names, host=self._net[0]).start()
         except OSError as exc:
             raise FlashError(
                 "Станція не змогла відкрити передачу файлів (порт 69): закрийте інші TFTP-програми й "

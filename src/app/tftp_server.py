@@ -17,7 +17,8 @@ RETRIES = 6
 
 
 class TftpServer:
-    def __init__(self, files: dict[str, bytes], host: str = "0.0.0.0", port: int = 69, timeout: float = 1.5):
+    def __init__(self, files: dict[str, bytes], host: str, port: int = 69, timeout: float = 1.5):
+        """`host`: the PC's own address on the camera's network (never every interface)."""
         self._files = dict(files)
         self._timeout = timeout
         self._sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
