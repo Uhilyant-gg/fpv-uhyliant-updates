@@ -25,6 +25,12 @@
 
 ## Open items (keep current)
 
+- CLEANUP (owner, 2026-12-04: «починаємо з прибирання», plan of 3 steps agreed, behaviour must not change):
+  step 1 DONE (unused code: 40 Python modules nothing imported + their tests, 6 QML panels nothing opened,
+  Main.qml service-mode page and the unused «ВІДЕО» streams popup); step 3 DONE (docs no longer point at
+  «Сервіс», the old design prompt archived). Step 2 NEXT: split Main.qml (one-line Popup/Loader blocks) into
+  separate files, the policy tests that read Main.qml's text updated with it. Session environment
+  «fpv-uhyliant-updates» has a setup script (Qt libs, xvfb, requirements-dev, ruff 0.8.6).
 - 2.0.46 (2026-12-04): RELEASED to the test channel (PR #261, run 47442240961 green; public manifest =
   2.0.46; check list page «Тести 2.0.46», 15 checks). Next: the owner runs it; code clean-up continues in a new
   session («Прибирання коду (після 2.0.46)»). Contents: owner's «Тести 2.0.45» result: 5 of 15 «так»;
