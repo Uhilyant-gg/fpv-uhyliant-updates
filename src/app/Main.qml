@@ -840,6 +840,7 @@ ApplicationWindow {
             FlightBar {
                 id: flightBar
                 objectName: "flightBar"
+                mainTransport: player.transport
                 visible: !w.flightBarHidden
                 anchors.left: parent.left
                 anchors.right: parent.right
@@ -2461,6 +2462,7 @@ ApplicationWindow {
                 ConnectionPanel {
                     anchors.fill: parent
                     anchors.margins: 16
+                    transport: player.transport
                     history: flightBar.history
                     outages: flightBar.outages
                     linkLabel: flightBar.linkKindLabel

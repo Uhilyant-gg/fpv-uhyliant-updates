@@ -35,6 +35,8 @@ Item {
  property string lastCause: ""
  property var outageList: []  // this flight's outages: {time, seconds, side, cause}
  property bool starlink: false
+ // How the main video comes: "udp", "tcp" (the spare way when UDP does not get through) or "" (owner, 2026-12-04).
+ property string transport: ""
 
  function last(name) { var v = root.history[name] || []; return v.length ? v[v.length - 1] : null }
  function num(v, digits) { return v === null || v === undefined || v < 0 ? "—" : Number(v).toFixed(digits || 0).replace(".", ",") }
@@ -154,6 +156,16 @@ Item {
     dot: pushing ? theme.ok : root.stateColor(root.link.state)
    }
    // The whole delay, lens to screen (owner, 2026-12-03): measured on request with a flashing square.
+   CompactLine {
+    objectName: "connectionTransport"
+    visible: root.transport !== ""
+    title: "Спосіб відео"
+    value: root.transport === "tcp" ? "TCP (запасний) · UDP не проходить" : "UDP"
+    detail: root.transport === "tcp"
+     ? "Відео має йти по UDP: так втрачений пакет не затримує наступні кадри. Зараз UDP від камери не доходить, і станція показує відео по TCP — затримка більша. Причина зазвичай у роутері, брандмауері або мережі провайдера. Що зробити: підключіться «Через ZeroTier» або в тій самій локальній мережі; дозвольте програмі станції вхідний UDP у брандмауері Windows. Під час наступного підключення станція знову спершу спробує UDP."
+     : "Відео йде по UDP: без очікування втрачених пакетів, найменша затримка."
+    dot: root.transport === "tcp" ? theme.warn : theme.ok
+   }
    CompactLine {
     objectName: "connectionVideoDelay"
     readonly property bool known: typeof videoDelay !== "undefined" && videoDelay !== null

@@ -31,6 +31,8 @@ Rectangle {
  property int linkLostSeconds: 0
  property int linkFps: 0
  property bool linkWarning: false
+ // How the main video comes (LowLatencyPlayer.transport): "udp", "tcp" = the spare way (owner, 2026-12-04), "".
+ property string mainTransport: ""
  property string starlinkText: ""
  // Narrow screens keep the dots and values, without captions.
  readonly property bool compact: width < 1100
@@ -87,7 +89,7 @@ Rectangle {
    : (linkStatus.label && /^(\d+) мс/.test(linkStatus.label) ? Number(/^(\d+)/.exec(linkStatus.label)[1]) : -1)
  // The main stream and every stream open in a window: one row each.
  readonly property var streamRows: {
-  var rows = [{number: 1, channel: 0, name: "Кам 1", fps: linkFps, kbps: bitrateKbps, main: true}]
+  var rows = [{number: 1, channel: 0, name: "Кам 1", fps: linkFps, kbps: bitrateKbps, main: true, transport: mainTransport}]
   var known = typeof extraWindows !== "undefined" && extraWindows
   var wins = known ? extraWindows.windows : []
   var sources = known ? extraWindows.sources : []
@@ -95,7 +97,7 @@ Rectangle {
    var win = wins[i]
    if (!win.open || win.kind !== "video") continue
    var channel = win.channel === undefined ? -1 : win.channel
-   rows.push({number: win.number || (i + 2), channel: channel, name: win.name || "", fps: win.fps || 0, kbps: win.kbps || 0, main: false})
+   rows.push({number: win.number || (i + 2), channel: channel, name: win.name || "", fps: win.fps || 0, kbps: win.kbps || 0, main: false, transport: win.transport || ""})
   }
   return rows
  }
@@ -270,6 +272,13 @@ Rectangle {
        color: encrypted ? theme.ok : theme.warn
        // Its own short-delay hint (owner, 2.0.43 tests: the row's 5 s hint was not seen).
        HoverHint { delay: 400; text: parent.encrypted ? "Канал зашифровано: зв’язок іде «Через ZeroTier»." : "Канал не зашифровано. Зашифрований зв’язок — «Через ZeroTier»." }
+      }
+      // Video always over UDP; «TCP» only when UDP does not get through and the spare way plays (owner, 2026-12-04).
+      Text {
+       objectName: "flightBarTcp" + modelData.number
+       visible: modelData.transport === "tcp"
+       text: "TCP"; color: theme.warn; font.pixelSize: 11; font.bold: true; font.family: theme.mono
+       HoverHint { delay: 400; text: "UDP не проходить, тому відео йде запасним способом, по TCP: затримка більша, при втратах картинка може зависати. Що робити — у «Зв’язок»." }
       }
       Button {
        objectName: "flightBarBitrateDown" + modelData.number

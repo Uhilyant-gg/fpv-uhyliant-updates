@@ -74,6 +74,7 @@ Item {
   videoOutput: out
   onSourceChanged: if (source.toString() !== "") play(); else stop()
   onPlayingChanged: if (playing) { retry.stop(); extraWindows.markPlaying(root.slot) }
+  onTransportChanged: extraWindows.reportTransport(root.slot, transport)
   onErrorOccurred: function(error, errorString) { extraWindows.playbackError(root.slot, errorString); retry.restart() }
  }
  // Frames shown each second, for this stream's row on the flight bar.

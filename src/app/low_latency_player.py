@@ -27,6 +27,10 @@ QML_IMPORT_MAJOR_VERSION = 1
 
 STOPPED, PLAYING = 0, 1  # MediaPlayer.StoppedState, MediaPlayer.PlayingState
 OPEN_TIMEOUT_S = 8.0
+# Camera video always goes over UDP first (owner, 2026-12-04: no waiting for lost packets). When nothing comes
+# over UDP this long (a router or firewall drops it), the same stream is opened over TCP as the spare way:
+# the video plays with a bigger delay and the station says so (transport = "tcp").
+UDP_OPEN_TIMEOUT_S = 4.0
 READ_TIMEOUT_S = 2.0  # no packet this long: the stream is gone, the station's recovery opens it again
 # FFmpeg's own buffers off: no probing beyond the first packets, no reordering queue, frames out at once.
 DEMUX_OPTIONS = {
@@ -50,6 +54,12 @@ def media_target(source: str) -> tuple[str, str | None]:
     if source.lower().endswith(".sdp"):
         return source, "sdp"
     return source, None
+
+
+def transports_for(source: str) -> list[str]:
+    """How a stream is tried: an RTSP camera over UDP, then TCP; anything else as it is."""
+    target, _fmt = media_target(source)
+    return ["udp", "tcp"] if target.lower().startswith(("rtsp://", "rtsps://")) else [""]
 
 
 def frame_to_qt(frame) -> QVideoFrame | None:
@@ -88,8 +98,10 @@ class LowLatencyPlayer(QObject):
     playingChanged = Signal()
     playbackStateChanged = Signal()
     errorOccurred = Signal(int, str)
+    transportChanged = Signal()
     _frameReady = Signal(int)
     _ended = Signal(int, str)
+    _opened = Signal(int, str)
 
     def __init__(self, parent=None, opener=None):
         super().__init__(parent)
@@ -102,8 +114,10 @@ class LowLatencyPlayer(QObject):
         self._lock = threading.Lock()
         self._pending = None  # (generation, QVideoFrame): only the newest waits for the screen
         self._opener = opener or self._open
+        self._transport = ""
         self._frameReady.connect(self._show)
         self._ended.connect(self._on_ended)
+        self._opened.connect(self._on_opened)
 
     # --- like MediaPlayer ---------------------------------------------------------------------------------
     def _get_source(self):
@@ -158,6 +172,11 @@ class LowLatencyPlayer(QObject):
     def playbackState(self):
         return self._state
 
+    @Property(str, notify=transportChanged)
+    def transport(self):
+        """How the video comes now: "udp", "tcp" (the spare way, bigger delay) or "" (not playing / a file)."""
+        return self._transport
+
     @Slot()
     def play(self):
         if not self._source:
@@ -174,10 +193,11 @@ class LowLatencyPlayer(QObject):
             self._pending = None
         self._set_playing(False)
         self._set_state(STOPPED)
+        self._set_transport("")
 
     # --- the decoder thread ---------------------------------------------------------------------------------
     @staticmethod
-    def _open(source):
+    def _open(source, transport=""):
         import av
 
         target, fmt = media_target(source)
@@ -186,7 +206,13 @@ class LowLatencyPlayer(QObject):
             # A recorded file: «nobuffer» would drop what was read while probing (a live stream only loses
             # the packets before its next key frame).
             options.pop("fflags")
-        container = av.open(target, format=fmt, options=options, timeout=(OPEN_TIMEOUT_S, READ_TIMEOUT_S))
+        open_timeout = OPEN_TIMEOUT_S
+        if transport:
+            # Only this way: FFmpeg's own silent switch from UDP to TCP is off, the station decides.
+            options["rtsp_transport"] = transport
+            if transport == "udp":
+                open_timeout = UDP_OPEN_TIMEOUT_S
+        container = av.open(target, format=fmt, options=options, timeout=(open_timeout, READ_TIMEOUT_S))
         stream = container.streams.video[0]
         # One decoding thread: FFmpeg's frame threads hold one frame each, so more threads = more delay.
         stream.codec_context.thread_type = "NONE"
@@ -194,10 +220,23 @@ class LowLatencyPlayer(QObject):
         return container, stream
 
     def _run(self, generation, source):
+        ways = transports_for(source)
+        for number, transport in enumerate(ways):
+            shown, error = self._play_once(generation, source, transport)
+            # UDP gave no picture at all: the spare way, TCP. Once a picture came, an end is the station's
+            # recovery's business (it opens the stream again, UDP first).
+            if shown or not error or number + 1 == len(ways) or generation != self._generation:
+                break
+        self._ended.emit(generation, error)
+
+    def _play_once(self, generation, source, transport):
+        """Opens and plays the stream one way; returns (a frame was shown, error)."""
         container = None
         error = ""
+        shown = False
         try:
-            container, stream = self._opener(source)
+            container, stream = self._opener(source, transport)
+            self._opened.emit(generation, transport)
             for packet in container.demux(stream):
                 if generation != self._generation:
                     break
@@ -212,6 +251,7 @@ class LowLatencyPlayer(QObject):
                     with self._lock:
                         first = self._pending is None
                         self._pending = (generation, qt_frame)
+                    shown = True
                     if first:
                         self._frameReady.emit(generation)
             if generation == self._generation:
@@ -224,7 +264,7 @@ class LowLatencyPlayer(QObject):
                     container.close()
                 except Exception:  # noqa: BLE001
                     pass
-        self._ended.emit(generation, error)
+        return shown, error
 
     # --- on the GUI thread ----------------------------------------------------------------------------------
     def _show(self, _generation):
@@ -237,11 +277,16 @@ class LowLatencyPlayer(QObject):
             sink.setVideoFrame(pending[1])
         self._set_playing(True)
 
+    def _on_opened(self, generation, transport):
+        if generation == self._generation:
+            self._set_transport(transport)
+
     def _on_ended(self, generation, error):
         if generation != self._generation:
             return  # stopped or started again meanwhile
         self._set_playing(False)
         self._set_state(STOPPED)
+        self._set_transport("")
         if error:
             self.errorOccurred.emit(1, error)
 
@@ -249,6 +294,11 @@ class LowLatencyPlayer(QObject):
         if value != self._playing:
             self._playing = value
             self.playingChanged.emit()
+
+    def _set_transport(self, value):
+        if value != self._transport:
+            self._transport = value
+            self.transportChanged.emit()
 
     def _set_state(self, value):
         if value != self._state:
