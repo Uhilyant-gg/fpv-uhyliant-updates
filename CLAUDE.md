@@ -233,6 +233,11 @@
 - Raspberry Pi (owner, 2026-12-04): NOT now. Later the same way as cameras (option 1): one «Пристрої» list,
   the station tells a camera from a Pi by itself, installs our agent, checks what is attached. Also to fix:
   «НОВІ КАМЕРИ» / «МОЇ КАМЕРИ» in DevicesPanel.qml → «пристрої» (owner's words rule).
+- Camera flashing beyond the network (owner, 2026-12-04: BOTH ways, explained for first-timers): USB-UART
+  (U-Boot + the station's TFTP) and a CH341A programmer with a SOIC-8 clip; auto-detect the adapter, step by
+  step with pictures, backup of the original firmware, verify, then add the camera by itself. Plan in
+  docs/REMOTE_OPERATIONS_CONCEPT.md («Camera flashing beyond the network»). NEXT SESSION; ask the owner
+  which adapter/programmer (3.3 V?) and boards he has.
 - Firmware licences (owner's idea, 2026-12-04; draft concept recorded, details later): the operator buys
   licences in the station, the balance is shown there, one licence is spent when our firmware is installed
   on a device, no licence = no flashing. Draft written to docs/REMOTE_OPERATIONS_CONCEPT.md («Firmware

@@ -587,3 +587,23 @@ Account and ends by switching to the new account (restart).
 - Open questions: the price and pack discounts; who buys (pilots or the unit); the payment service; whether
   the offline stock is needed; the same licences for cameras and Raspberry Pi or not.
 - Raspberry Pi (owner, 2026-12-04): not now; later added the same way as cameras, in the same «Пристрої» list.
+
+## Camera flashing beyond the network (owner decision, 2026-12-04: both ways, with explanations)
+
+- Today: only over the network (LAN / ZeroTier) when the camera already runs OpenIPC.
+- Add both, in «Сервіс» → «Прошивка камери», so that someone who never did it succeeds the first time:
+  1) a USB-UART adapter (3.3 V: CH340 / CP2102 / FTDI; TX, RX, GND): the station stops U-Boot by itself and
+     sends the firmware from its own TFTP server over the cable (over UART when there is no network);
+     saves factory-firmware cameras, a broken system, a forgotten password;
+  2) a CH341A programmer with a SOIC-8 clip: the station writes the whole image into the flash chip, reads
+     it back and compares; the last resort for a dead camera. Warn about black CH341A boards with 5 V on the
+     data lines (a 3.3 V version or the fix is needed; the station cannot measure it).
+- For first-timers: step by step with pictures for the board (where the wires / the clip go, which way the
+  clip's red wire faces), one step on the screen at a time, the station checks each step by itself
+  (adapter seen, camera answers in U-Boot, chip ID read) and says plainly what to fix when it fails.
+- Automation: the station recognises the connected adapter / programmer by its USB IDs and offers the
+  matching way by itself; installs the CH341A driver (one Windows «Так»); saves the camera's original
+  firmware first (kept by the chip's serial) so it can always be put back; after flashing finds the camera
+  on the network, checks the video and adds it to home. The chip's serial is also the key for the licences.
+- Not decided yet: which adapter and programmer the owner has (3.3 V?), which boards besides the SSC30KQ.
+- To be done in its own session (big topic); verified only on the owner's hardware.
