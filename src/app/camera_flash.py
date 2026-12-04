@@ -538,6 +538,11 @@ class CameraFlash(QObject):
         kernel, rootfs = self._package()
         layout = nl.layout_for(self._flash[1])
         names = {f"uImage.{PLATFORM}": kernel, f"rootfs.squashfs.{PLATFORM}": rootfs}
+        # Windows Firewall blocks the camera's download by default: one rule for the station, asked once.
+        from firewall_rule import ensure_tftp_allowed
+
+        if ensure_tftp_allowed() == "declined":
+            self._append_log("Брандмауер Windows: дозвіл не додано (передача може не пройти).")
         try:
             server = TftpServer(names, host=self._net[0]).start()
         except OSError as exc:
