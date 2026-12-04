@@ -244,6 +244,10 @@ class NavigationUiPolicyTests(unittest.TestCase):
         self.assertIn('{key:"video",label:"Відео"', self.main, 'the records live in the flight log')
         self.assertIn('if(key==="osd"){openOsdSettings();return}', self.main)
 
+    def test_the_wheel_zooms_the_teaching_video_in_the_simulation(self):
+        # The main output lies over the teaching video: its zoom steps aside while simulating.
+        self.assertIn('VideoZoom { id: mainZoom; objectName: "mainVideoZoom"; enabled: !w.setupMode }', self.main)
+
     def test_compact_home_keeps_delayed_help_on_primary_action(self):
         self.assertIn('"Політ. " + root.flyHint(cameraCell.cameraId)', self.home)
 
