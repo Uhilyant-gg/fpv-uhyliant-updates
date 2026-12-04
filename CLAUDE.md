@@ -35,7 +35,10 @@
   the button picks the camera and prepares the update. NOT verified on a real camera (date formats).
   OPEN from the owner: the map arrow and the trail «живуть кожен своїм життям» in the simulation (screenshot:
   the full octagon loop below, the live arrow outside it, no line between them); NOT reproduced here with the
-  plain simulation over several laps — ask which scenarios were on. Not checked yet from «Тести 2.0.44»: 1, 12–19.
+  plain simulation over several laps, at zoom 13–16 and at 150 % screen scale (the arrow, the trail's last
+  point and the line to the drone all at the same pixel). The owner's 2nd screenshot: «Усе добре», map in the
+  small window top-right, zoom ~16, arrow ~50 px left of the line, no line between them. Next: reproduce in the
+  real app (Main.qml map window, detached?), maybe ask the owner for a short screen recording. Not checked yet from «Тести 2.0.44»: 1, 12–19.
   NEW TOPIC (owner): an engineering menu for the developer only, with a simulated SSC30KQ camera for more
   tests — a new session; options to be agreed first.
 - 2.0.44 (2026-12-04): RELEASED to the test channel (PR #258 + #259, run 47412265614 green; public manifest =
