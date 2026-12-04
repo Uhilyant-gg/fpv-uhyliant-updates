@@ -608,3 +608,14 @@ Account and ends by switching to the new account (restart).
 - Owner (2026-12-04): any adapter (the instructions use the most common: CP2102 «USB TO TTL» / CH340), the
   SSC30KQ only for now; built in this session following his reference guide (UART pads RX1/TX1 near the
   SPEAKER/MIC connector; CH341A jumper 1-2, «25xx» slot, WCH driver). Verified only on simulated hardware so far.
+
+## Ideas from the R2 Defense Station 5 manual (owner, 2026-12-04)
+
+- YES 1: where the video delay goes — «Зв’язок» splits the delay by itself into «канал» and «цей ПК»
+  (network, decoder queue, decoding, showing) and says in plain words which part grows; no hotkey needed.
+- YES 6: updating the camera together with the station — when the camera's agent / firmware is older than
+  the station expects, one press (on the ground only) updates it.
+- YES 7: a green lock «канал зашифровано» in the camera's row (ZeroTier encrypts already).
+- YES 8: advice in «Зв’язок» from what the station sees, e.g. «втрати на боці дрона → знизьте пресет».
+- NO: flight replay player, black-and-white mode, observer mode, push-to-talk, the separate web UI,
+  AI agent, radio panel / frequency analyser, DroneID, payload buttons.

@@ -230,6 +230,11 @@
   захищено» (legal protection only; a public repo cannot be protected technically). Later, if the
   product goes paid: make this repo private, a per-station licence key tied to the PC (cloud account),
   harden the built app. Branch protection on main is still owner-only (Settings → Rules → «ЗАХИСТ»).
+- NEXT (owner, 2026-12-04, ideas from the R2 Defense manual; docs/REMOTE_OPERATIONS_CONCEPT.md): 1) the video
+  delay split by itself into «канал» / «цей ПК» in «Зв’язок» with plain words; 6) update the camera's agent /
+  firmware together with the station (one press, on the ground); 7) a green lock «канал зашифровано» in the
+  camera's row; 8) advice in «Зв’язок» («втрати на боці дрона → знизьте пресет»). NOT wanted: replay player,
+  B/W mode, observer mode, push-to-talk.
 - Raspberry Pi (owner, 2026-12-04): NOT now. Later the same way as cameras (option 1): one «Пристрої» list,
   the station tells a camera from a Pi by itself, installs our agent, checks what is attached. Also to fix:
   «НОВІ КАМЕРИ» / «МОЇ КАМЕРИ» in DevicesPanel.qml → «пристрої» (owner's words rule).
