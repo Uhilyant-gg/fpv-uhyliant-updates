@@ -41,6 +41,10 @@
   player.transport = "tcp": amber «TCP» in the camera row of the flight bar (main + extra windows through
   extraWindows.reportTransport) and the line «Спосіб відео» in «Зв’язок» with the cause and what to do; every
   new open tries UDP first again. Pushed video (SDP) and files unchanged. NOT verified with the real camera.
+  Then (owner chose option 1 for «UDP lost in flight»): a picture that stopped by itself → the next open races
+  UDP and TCP at once (first picture wins, UDP when within 0.3 s; ≈3–4 s without video instead of ≈8); while on
+  TCP the player tries UDP in the background every 30 s (a second RTSP session up to 4 s: the camera sends
+  twice meanwhile) and moves the picture to it without a gap, closing TCP.
 - CLEANUP (owner, 2026-12-04: «починаємо з прибирання», plan of 3 steps agreed, behaviour must not change):
   step 1 DONE (unused code: 40 Python modules nothing imported + their tests, 6 QML panels nothing opened,
   Main.qml service-mode page and the unused «ВІДЕО» streams popup); step 3 DONE (docs no longer point at
