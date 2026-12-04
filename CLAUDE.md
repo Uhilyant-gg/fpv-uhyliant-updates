@@ -22,11 +22,12 @@
 
 ## Open items (keep current)
 
-- 2.0.41 (collecting, not released; owner's remarks on 2.0.40): Starlink panel — more room at the right edge,
+- 2.0.41 (2026-12-04): RELEASING to the test channel («випускай»); owner's remarks on 2.0.40: Starlink panel — more room at the right edge,
   no «Деталі» / «Перевірити зараз» (the station polls every 3 s), the dish address is a row in «Зв’язок»;
   simulation — the wheel zooms the teaching video (mainZoom disabled in setupMode: the main output lay over
   it); «Зв’язок» — no «Мережа ПК детально»: one line «Мережа ПК» with «Виправити» only when a safe fix
-  exists (diagnostics file stays in «Сервіс» → «Діагностика»). Release only on «випускай».
+  exists (diagnostics file stays in «Сервіс» → «Діагностика»). Ideas offered next (owner to pick): camera
+  agent steps 1–4, /metrics real values, «+ Додати камеру», owner messages (R2D2 4), cloud accounts, group server.
 - 2.0.40 (2026-12-03): RELEASED to the test channel (PR #254, run 47181309216 green; public manifest =
   2.0.40). Next: the owner tests 2.0.40 and sends remarks. Owner's remarks on 2.0.39: «Пресети відео» → AUTO limits: a typed value
   beside each slider (only one within the limits; bitrate up to 12 = Mbit/s, from 100 = kbit/s), the lowest
