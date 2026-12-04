@@ -54,6 +54,13 @@ assert bytes(got) == b"$M>answer"
 client.disconnectFromHost()
 until(lambda: bridge.clients == 0)
 assert bridge.clients == 0 and fc.external[-1] is False
+# While the station flies the drone through the camera agent, a configurator is refused.
+bridge.agent_on = lambda: True
+second = QTcpSocket()
+second.connectToHost("127.0.0.1", port)
+second.waitForConnected(2000)
+until(lambda: second.state() == QTcpSocket.SocketState.UnconnectedState)
+assert bridge.clients == 0 and fc.external[-1] is False and "керують" in bridge.text
 print("ok")
 """
 

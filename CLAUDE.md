@@ -45,7 +45,25 @@
   avoidable delay in the player (Qt 6.8 has no low-latency option; Qt 6.10 playbackOptions or our own
   decoder). The simulation shows the real timed share too (setup_sim.decode_ms), so it is seen without a
   camera. After this release the owner runs docs/TESTS_WITHOUT_HARDWARE.md (22 checks without hardware)
-  and sends «так/ні» + the «цей ПК» number. Release only on «випускай».
+  and sends «так/ні» + the «цей ПК» number. Also the FULL AUDIT (owner, 2026-12-04: «повний аудит… ти знаєш
+  краще»): 4 read-only audits (video/link 15, updates/storage 13, camera/control safety 14, UI 25) and fixes.
+  Safety: MSP armed decoded (MSP_STATUS/_EX), unknown = maybe armed for every risky action (agent on/off,
+  camera reboot/update, guard), «Керування дроном» OFF asks first; the agent never sends channels older than
+  0.2 s and follows a new camera address; agent frames v2 = HMAC-SHA256 (16 B), no key on the wire, no replay;
+  no S98 autostart, the conf with the key removed after start, killed on the ground at station exit; failsafe
+  capture refused with AUX1 on; the guard uses /proc/uptime, notes the arm state at once, never acts on
+  armed=1/u, keeps Wi-Fi when the default route is wlan0; CH341A refuses chips >16 MiB; UART flashing checks
+  the env at 0x40000, `sf read` OK, saveenv + printenv read-back before reset; configurator bridge refused
+  while the agent flies. Video: no blocking network calls on the GUI thread, API timeouts never fall back to
+  the SSH majestic reload, broadcast stop/recorder error fixed, «Авто» per camera with rollback, smoothing
+  anchored on the fastest packet, no system proxy for ZeroTier. Storage/updates: atomic settings writes,
+  damaged files skipped in copies, restore deletes only what the copy lists, newer-only updates (engine +
+  helper), group password checks outside the lock with backoff, group settings only from the owner, release
+  inputs never pasted into Python. UI: compact flight bar at <1100 px, preset menu 470 px, denser link/Starlink/
+  settings/service windows, Ukrainian service screens, «МОЇ ПРИСТРОЇ», comma decimals on the OSD. Left from the
+  UI audit (owner to decide): «Сервіс» in the home menu, one-button update window, one «Закрити» in the hubs,
+  heading style, server settings page when empty. Not verified on hardware.
+  Release only on «випускай».
 - 2.0.42 (2026-12-04): RELEASED to the test channel (PR #256, run 47374145915 green; public manifest =
   2.0.42); also contains the camera flashing below: «Пульт» reorganised (owner, option 1): status + sticks on top; only the
   channels that do something (sticks, assigned switches; all shown while none is known), «Усі канали (N) ▸»

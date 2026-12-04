@@ -177,3 +177,27 @@ def test_through_the_script_the_sticks_are_aetr(tmp_path):
     assert actions.via == "script"
     assert actions.sticks == {"крен": 0, "тангаж": 1, "газ": 2, "рискання": 3}
     assert actions.channelRoles[:4] == ["крен", "тангаж", "газ", "рискання"]
+
+
+def test_channels_age_for_the_camera_agent(tmp_path):
+    """The agent sends the drone only channels read just now; it keeps the reading going itself."""
+    from PySide6.QtCore import QCoreApplication
+
+    _app = QCoreApplication.instance() or QCoreApplication([])  # noqa: F841 - timers need it
+    actions, source, clock, swaps = make(tmp_path)
+    assert actions.channelsAge() is None, "never read"
+    actions.setActive(True)
+    actions.poll()
+    clock.now = 0.1
+    assert abs(actions.channelsAge() - 0.1) < 1e-9
+    actions.setActive(False)
+    assert actions.channelsAge() is None, "nobody reads the radio: the old channels have no age"
+    actions.setFeeding(True)
+    assert actions._timer.isActive(), "the agent keeps the radio read"
+    actions.poll()
+    source.channels = None  # the radio is gone
+    source.poll = lambda: []
+    actions.poll()
+    assert actions.channelsAge() is None
+    actions.setFeeding(False)
+    assert not actions._timer.isActive()

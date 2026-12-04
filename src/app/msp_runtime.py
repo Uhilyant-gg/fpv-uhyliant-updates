@@ -17,6 +17,7 @@ MSP_ATTITUDE = 108
 MSP_ALTITUDE = 109
 MSP_ANALOG = 110
 MSP_BATTERY_STATE = 130
+MSP_STATUS_EX = 150
 READ_ONLY_COMMANDS = (
     MSP_API_VERSION,
     MSP_FC_VARIANT,
@@ -27,6 +28,7 @@ READ_ONLY_COMMANDS = (
     MSP_ALTITUDE,
     MSP_ANALOG,
     MSP_BATTERY_STATE,
+    MSP_STATUS_EX,
 )
 
 
@@ -158,10 +160,11 @@ class MspRuntime(QObject):
         observed = self._last_frame is not None
         fresh = observed and now - self._last_frame <= self.STALE_SECONDS
         data = {k: v for k, v in self._values.items() if now - self._updated.get(k, 0) <= self.STALE_SECONDS}
+        armed = data.pop('armed', None)  # unknown (None) once MSP_STATUS is older than STALE_SECONDS
         data.update(
             {
                 'connected': True if fresh else (False if observed else None),
-                'armed': None,
+                'armed': armed,
                 'flightMode': None,
                 'health': 'ok' if fresh else ('stale' if observed else None),
                 'ages': {k: round(now - v, 3) for k, v in self._updated.items()},
@@ -217,6 +220,11 @@ class MspRuntime(QObject):
             self._fc_variant = payload[:4].decode('ascii', 'replace')
         elif command == MSP_FC_VERSION and len(payload) >= 3:
             self._fc_version = '.'.join(str(v) for v in payload[:3])
+        elif command in (MSP_STATUS, MSP_STATUS_EX) and len(payload) >= 10:
+            # cycleTime u16, i2cErrors u16, sensors u16, flightModeFlags u32: bit 0 is ARM
+            # (Betaflight and INAV always put the ARM box first).
+            flags = struct.unpack_from('<I', payload, 6)[0]
+            self._set({'armed': bool(flags & 1)})
         elif command == MSP_RC and len(payload) >= 2:
             # What the flight controller takes as its channels: the station checks control over IP with it.
             self._set({'rcChannels': list(struct.unpack_from(f'<{len(payload) // 2}H', payload))})

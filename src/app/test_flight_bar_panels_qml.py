@@ -255,6 +255,11 @@ assert child(bar, 'flightBarLeave').property('text').startswith('⏏')
 hw = load('HardwarePanel.qml', video={'streamId': 's1', 'state': 'playing', 'width': 1280, 'height': 720},
           telemetry={'connected': True, 'batteryVoltage': 16.4, 'satellites': 12})
 app.processEvents()
+assert not child(hw, 'hardwareReboot').property('enabled'), 'arm state unknown: maybe in the air, no reboot'
+assert not child(hw, 'hardwareCameraUpdate').property('enabled'), 'arm state unknown: no firmware update'
+hw.setProperty('telemetry', {'connected': True, 'batteryVoltage': 16.4, 'satellites': 12, 'armed': False})
+app.processEvents()
+assert child(hw, 'hardwareCameraUpdate').property('enabled'), 'disarmed: the update may go'
 def value_texts(item):
     texts = [o.property('text') for o in item.findChildren(QObject)]
     return [t for t in texts if isinstance(t, str) and t]

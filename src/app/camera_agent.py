@@ -10,13 +10,21 @@ Safety, decided here and kept simple:
 * the agent's own failsafe on the camera, like a receiver's: «Без сигналу» (send nothing, the flight
   controller's own failsafe — recommended), «Тримати» (last channels for a second, then nothing),
   «Задані значення» (the positions the pilot saved);
-* a fresh random key every time the agent is set up, written over SSH, kept only in memory;
+* a fresh random key every time the agent is set up, written over SSH and deleted from the camera as soon as
+  the agent has read it; every frame carries an HMAC-SHA256 tag with it (the key itself never goes on the
+  wire) and a sequence number that only grows for the whole session (no replay);
+* nothing starts the agent at the camera's boot: the station starts it, and stops it when control is off;
+* only fresh channels go out: when the radio has not given them for CHANNELS_MAX_AGE, nothing is sent and
+  the agent's failsafe takes over;
+* an unknown arm state (no telemetry) counts as armed: nothing is switched then;
 * the station checks that the flight controller really takes the channels (its own RC read-back) and
   says what to change in the flight controller when it does not.
 """
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import os
 import socket
 import struct
@@ -28,40 +36,47 @@ from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 from simulation import NOT_SIMULATED, Simulated
 
 UDP_PORT = 5770
-VERSION = 1
+VERSION = 2  # 2: HMAC-SHA256 tag instead of the key, seq only grows per key
+MAC_LEN = 16
 SEND_MS = 20
+CHANNELS_MAX_AGE = 0.2  # s: older radio channels are not sent to the drone
 STATUS_MS = 1000
 CHANNELS = 16
 AGENT = "/usr/bin/uhagent"
 CONF = "/etc/uhagent.conf"
-INIT = "/etc/init.d/S98uhagent"
+INIT = "/etc/init.d/S98uhagent"  # 2.0.39–2.0.42 started the agent at boot: removed now
 BINARY = Path(__file__).resolve().parent / "agent" / "uhagent-armv7"
 FAILSAFE_MODES = ("stop", "hold", "values")
 STATES = {0: "idle", 1: "active", 2: "hold", 3: "failsafe"}
 
-INIT_SCRIPT = f"""#!/bin/sh
-# FPV Uhyliant camera agent: started only by the station when the pilot switches control on.
-case "$1" in
-  start) [ -f {CONF} ] && start-stop-daemon -S -b -q -x {AGENT} -- {CONF} ;;
-  stop) killall uhagent 2>/dev/null ;;
-  restart) killall uhagent 2>/dev/null; sleep 1; [ -f {CONF} ] && start-stop-daemon -S -b -q -x {AGENT} -- {CONF} ;;
-esac
-"""
+# Start: the agent reads its config once, then the config (with the key) is deleted. No init script.
+START = (
+    f"killall uhagent 2>/dev/null; rm -f {INIT}; sleep 1; "
+    f"start-stop-daemon -S -b -q -x {AGENT} -- {CONF}; sleep 1; rm -f {CONF}; pidof uhagent >/dev/null"
+)
+STOP = f"killall uhagent 2>/dev/null; rm -f {CONF} {INIT}; true"
+FORGET = f"rm -f {CONF} {INIT}; true"  # in the air: the agent keeps its failsafe, nothing restarts it at boot
+
+
+def mac(key: bytes, data: bytes) -> bytes:
+    return hmac.new(key, data, hashlib.sha256).digest()[:MAC_LEN]
 
 
 def build_frame(seq: int, channels, key: bytes, kind: int = 1) -> bytes:
     values = [max(800, min(2200, int(round(v)))) for v in list(channels)[:32]]
-    return (
+    body = (
         b"UH"
         + bytes([VERSION, kind])
         + struct.pack("<IB", seq & 0xFFFFFFFF, len(values))
         + struct.pack(f"<{len(values)}H", *values)
-        + key
     )
+    return body + mac(key, body)
 
 
-def parse_status(data: bytes) -> dict | None:
-    if len(data) < 20 or data[:2] != b"UH" or data[2] != VERSION or data[3] != 0x82:
+def parse_status(data: bytes, key: bytes) -> dict | None:
+    if len(data) != 20 + MAC_LEN or data[:2] != b"UH" or data[2] != VERSION or data[3] != 0x82:
+        return None
+    if not key or not hmac.compare_digest(mac(key, data[:20]), data[20:]):
         return None
     seq, state, frames, rejected, age, failsafe = struct.unpack_from("<IBIIHB", data, 4)
     return {
@@ -128,6 +143,7 @@ class CameraAgent(Simulated, QObject):
         self._busy = False
         self._key = b""
         self._host = ""
+        self._device = ""  # the camera the agent runs on: its address is followed, not another camera's
         self._seq = 0
         self._sock = None
         self._status: dict = {}
@@ -242,7 +258,8 @@ class CameraAgent(Simulated, QObject):
 
     # --- what the pilot does ----------------------------------------------------------------
     def _armed(self) -> bool:
-        return (getattr(self._telemetry, "telemetry", None) or {}).get("armed") is True
+        """Maybe armed: True unless the flight controller says it is disarmed (no telemetry = maybe)."""
+        return (getattr(self._telemetry, "telemetry", None) or {}).get("armed") is not False
 
     def _refuse(self, text):
         self._message = text
@@ -254,11 +271,16 @@ class CameraAgent(Simulated, QObject):
         if on == self._enabled or self._busy:
             return
         if self._armed():
-            self._refuse("Вмикати й вимикати керування можна лише на землі (дрон не заармлено).")
+            known = (getattr(self._telemetry, "telemetry", None) or {}).get("armed") is True
+            self._refuse(
+                "Вмикати й вимикати керування можна лише на землі (дрон не заармлено)."
+                if known
+                else "Станція не знає, чи дрон заармлено (немає телеметрії польотника): перемикати не можна."
+            )
             return
         if not on:
             self._stop_sending()
-            self._run_on_camera(["killall uhagent 2>/dev/null; true"], "stop")
+            self._run_on_camera([STOP], "stop")
             return
         link = self._fc_link._link() if hasattr(self._fc_link, "_link") else {}
         if not self._binary.is_file():
@@ -287,14 +309,18 @@ class CameraAgent(Simulated, QObject):
         if not channels or getattr(self._actions, "via", "") != "script":
             self._refuse("Пульт не підключено через наш скрипт: нема що запам’ятати.")
             return
+        if len(channels) > 4 and channels[4] > 1500:
+            # Channel 5 (AUX1) is the usual arm switch: a failsafe must never arm the drone.
+            self._refuse("Канал 5 (зазвичай тумблер ARM) увімкнено. Вимкніть ARM на пульті й запам’ятайте ще раз.")
+            return
         self._values = [int(round(v)) for v in channels]
         self._save()
         self._message = "Положення стіків і тумблерів запам’ятовано як failsafe."
         self.changed.emit()
 
     # --- on the camera ------------------------------------------------------------------
-    def _control_host(self):
-        device = getattr(self._devices, "activeId", "") or ""
+    def _control_host(self, device=None):
+        device = device or getattr(self._devices, "activeId", "") or ""
         return self._connections.control_host(device) if device else ""
 
     def _run(self, work):
@@ -304,10 +330,12 @@ class CameraAgent(Simulated, QObject):
             work()
 
     def _install(self, link):
-        host = self._control_host()
+        device = getattr(self._devices, "activeId", "") or ""
+        host = self._control_host(device)
         if not host:
             self._refuse("Камера не підключена.")
             return
+        self._device = device
         key = self._random(16)
         conf = config_text(link, key, self._failsafe, self._values)
         binary = self._binary.read_bytes()
@@ -325,8 +353,7 @@ class CameraAgent(Simulated, QObject):
                         shell.run("killall uhagent 2>/dev/null; true")
                         shell.put(AGENT, binary, 0o755)
                     shell.put(CONF, conf.encode(), 0o600)
-                    shell.put(INIT, INIT_SCRIPT.encode(), 0o755)
-                    code, _ = shell.run(f"{INIT} restart")
+                    code, _ = shell.run(START)
                 result = ("start", (host, key) if code == 0 else None)
             except Exception:
                 result = ("start", None)
@@ -335,7 +362,7 @@ class CameraAgent(Simulated, QObject):
         self._run(work)
 
     def _run_on_camera(self, lines, kind):
-        host = self._control_host()
+        host = self._control_host(self._device) or self._host
         self._busy = True
         self.changed.emit()
 
@@ -362,6 +389,9 @@ class CameraAgent(Simulated, QObject):
                 self._seq = 0
                 self._status = {}
                 self._message = "Керування через станцію ввімкнено. Перевірте на землі без пропелерів."
+                feed = getattr(self._actions, "setFeeding", None)
+                if callable(feed):
+                    feed(True)
                 self._open_socket()
                 self._send_timer.start()
                 self._status_timer.start()
@@ -393,6 +423,9 @@ class CameraAgent(Simulated, QObject):
         self._sock = None
 
     def _stop_sending(self):
+        feed = getattr(self._actions, "setFeeding", None)
+        if callable(feed) and self._enabled:
+            feed(False)
         self._send_timer.stop()
         self._status_timer.stop()
         self._close_socket()
@@ -407,6 +440,10 @@ class CameraAgent(Simulated, QObject):
         self._read_answers()
         if self._sock is None or getattr(self._actions, "via", "") != "script":
             return
+        age = getattr(self._actions, "channelsAge", None)
+        age = age() if callable(age) else None
+        if age is None or age > CHANNELS_MAX_AGE:
+            return  # old channels are never sent: the agent's failsafe takes over
         channels = list(getattr(self._actions, "channels", []) or [])[:CHANNELS]
         if not channels:
             return
@@ -417,7 +454,25 @@ class CameraAgent(Simulated, QObject):
         except OSError:
             pass
 
+    def _retarget(self):
+        """The camera's address may change in flight (another route): the same key and count go there."""
+        try:
+            host = self._control_host(self._device)
+        except Exception:  # noqa: BLE001 - keep the old address
+            return
+        if host and host != self._host:
+            self._host = host
+            self._open_socket()
+
     def _ask_status(self):
+        if self._enabled and not self._busy and (getattr(self._devices, "activeId", "") or "") != self._device:
+            # The pilot disconnected this camera (or picked another): control goes off with it, on the ground
+            # only. Maybe in the air it stays, so the drone is not handed to its failsafe by a click.
+            if not self._armed():
+                self._stop_sending()
+                self._run_on_camera([STOP], "stop")
+                return
+        self._retarget()
         if self._sock is None:
             return
         self._seq += 1
@@ -434,7 +489,7 @@ class CameraAgent(Simulated, QObject):
                 data = self._sock.recv(64)
             except (BlockingIOError, OSError):
                 break
-            status = parse_status(data)
+            status = parse_status(data, self._key)
             if status is None:
                 continue
             asked = self._pings.pop(status["seq"], None)
@@ -446,4 +501,16 @@ class CameraAgent(Simulated, QObject):
         self._pings = {k: v for k, v in self._pings.items() if v > cutoff}
 
     def close(self):
+        """The station quits: the agent must not stay on the camera. On the ground it is stopped; maybe in
+        the air it keeps its failsafe (the station's frames stop anyway) and nothing starts it again."""
+        was_on = self._enabled
+        armed = self._armed()
         self._stop_sending()
+        host = self._host
+        if not was_on or not host:
+            return
+        try:
+            with self._shell_for(host) as shell:
+                shell.run(FORGET if armed else STOP)
+        except Exception:  # noqa: BLE001 - the camera may be gone already
+            pass

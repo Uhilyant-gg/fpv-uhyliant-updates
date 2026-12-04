@@ -159,7 +159,7 @@ ApplicationWindow {
     onOpenStarlink: starlinkPopup.open()
     onOpenBroadcastSettings: w.openStationSettings("broadcast")
     onHideRequested: w.flightBarHidden = true
-    onLeaveFlight: { if (w.setupMode) setupSim.stop(); else if (t.armed === true) leaveFlightConfirm.open(); else disconnectDevice() }
+    onLeaveFlight: { if (w.setupMode) setupSim.stop(); else if (t.armed !== false && t.connected === true) leaveFlightConfirm.open(); else disconnectDevice() }
    }
    StreamsSidebar {
     id: streamsSidebar

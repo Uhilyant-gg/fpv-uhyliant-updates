@@ -3,13 +3,15 @@
 A busybox shell script, installed and kept up to date by the station itself over SSH (official OpenIPC +
 our add-ons, nothing for the pilot to do), started at boot:
 
-* 10 — the network watchdog: while the station talks to the camera it leaves a note on it every 20 s
-  (``/tmp/uh_station``: armed or not, the station's address). When the notes stop for 3 minutes the
-  camera restarts its network, after 15 minutes it reboots — but only when the last note said "not armed"
-  (a drone in the air keeps its video whatever happens), and only after the station was seen since boot,
-  so a camera on the bench without a station is never rebooted in a loop.
+* 10 — the network watchdog: while the station talks to the camera it leaves a note on it every 20 s and
+  at once when the arm state changes (``/tmp/uh_station``: armed 1 / 0 / u = unknown, the station's
+  address, the camera's own uptime — not its wall clock, which an NTP jump moves). When the notes stop for
+  3 minutes the camera restarts its network, after 15 minutes it reboots — but only when the last note
+  said "not armed" (0) (armed or unknown: a drone maybe in the air keeps its video whatever happens), and only after the station was seen since boot, so a camera on the bench without a station is
+  never rebooted in a loop.
 * 16 — Wi-Fi off after ARM: the camera's Wi-Fi is switched off while armed (less heat and radio noise near
-  the video), unless the station reaches the camera through that Wi-Fi; back on after disarm.
+  the video), unless the station or the camera's default route (ZeroTier over Wi-Fi) goes through that
+  Wi-Fi; back on after disarm.
 * 15 — a read-only integrity check on request («Обладнання» → «Камера» → «⋯» → «Перевірити камеру»):
   firmware, free space, video service, our guard, file system errors, temperature.
 
@@ -27,11 +29,13 @@ from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 from simulation import NOT_SIMULATED, Simulated
 
 NOTE_EVERY_MS = 20000
+WATCH_ARMED_MS = 500  # a changed arm state is noted on the camera at once, not at the next 20 s note
 RESTART_NET_S = 180
 REBOOT_S = 900
 GUARD = "/usr/bin/uhguard"
 INIT = "/etc/init.d/S99uhguard"
 NOTE = "/tmp/uh_station"
+UPTIME = "/proc/uptime"  # seconds since boot: never jumps, unlike `date +%s`
 
 SCRIPT = f"""#!/bin/sh
 # FPV Uhyliant camera guard (installed by the station; do not edit, the station rewrites it).
@@ -41,24 +45,27 @@ wifi_off=0
 while true; do
   sleep 10
   [ -f "$NOTE" ] || continue
-  now=$(date +%s)
+  now=$(cut -d. -f1 {UPTIME})
   seen=$(sed -n 's/^at=//p' "$NOTE")
   armed=$(sed -n 's/^armed=//p' "$NOTE")
   station=$(sed -n 's/^station=//p' "$NOTE")
-  [ -n "$seen" ] || continue
+  [ -n "$seen" ] && [ -n "$now" ] || continue
   age=$((now - seen))
-  # 16: Wi-Fi off while armed, unless the station comes through it.
+  [ $age -lt 0 ] && age=0
+  # 16: Wi-Fi off while armed, unless the station or the default route (ZeroTier) comes through it.
   if [ -d /sys/class/net/wlan0 ]; then
     via_wifi=0
     [ -n "$station" ] && ip route get "$station" 2>/dev/null | grep -q "dev wlan0" && via_wifi=1
+    ip route show default 2>/dev/null | grep -q "dev wlan0" && via_wifi=1
     if [ "$armed" = 1 ] && [ $via_wifi = 0 ] && [ $wifi_off = 0 ]; then
       ifconfig wlan0 down && wifi_off=1 && logger -t uhguard "wifi off: armed"
-    elif [ "$armed" != 1 ] && [ $wifi_off = 1 ]; then
+    elif [ "$armed" = 0 ] && [ $wifi_off = 1 ]; then
       ifconfig wlan0 up && wifi_off=0 && logger -t uhguard "wifi on: disarmed"
     fi
   fi
-  # 10: the network watchdog, never while the last note said armed.
-  [ "$armed" = 1 ] && continue
+  # 10: the network watchdog, only when the last note said "not armed" (0): armed (1) or unknown (u) =
+  # maybe in the air, never.
+  [ "$armed" = 0 ] || continue
   if [ $age -lt {RESTART_NET_S} ]; then net_done=0; continue; fi
   if [ $age -ge {REBOOT_S} ]; then
     logger -t uhguard "no station for $age s: reboot"
@@ -83,11 +90,11 @@ esac
 SCRIPT_MD5 = hashlib.md5(SCRIPT.encode()).hexdigest()
 
 
-def note_command(armed: bool) -> str:
-    """The station's note; the camera fills in its own clock and the station's address."""
-    a = 1 if armed else 0
+def note_command(armed: bool | None) -> str:
+    """The station's note: armed 1 / 0 / u (unknown); the camera fills in its uptime and the station's address."""
+    a = "u" if armed is None else (1 if armed else 0)
     return (
-        f"printf 'at=%s\\narmed={a}\\nstation=%s\\n' \"$(date +%s)\" "
+        f"printf 'at=%s\\narmed={a}\\nstation=%s\\n' \"$(cut -d. -f1 {UPTIME})\" "
         f"\"$(echo $SSH_CLIENT | cut -d' ' -f1)\" > {NOTE}.new && mv {NOTE}.new {NOTE}"
     )
 
@@ -179,13 +186,17 @@ class CameraGuard(Simulated, QObject):
         self._run_async = run_async
         self._busy = False
         self._installed_on = ""
-        self._last_armed = False
+        self._noted = "none"  # the arm state of the last note the camera got (True / False / None)
+        self._quiet_until = 0.0  # after a failed note: no new try at every watch tick
         self._report: list[dict] = []
         self._message = ""
         self._done.connect(self._finish)
         self._timer = QTimer(self)
         self._timer.setInterval(every_ms)
         self._timer.timeout.connect(self.tick)
+        self._watch = QTimer(self)  # the arm state changed: the camera hears it at once
+        self._watch.setInterval(WATCH_ARMED_MS)
+        self._watch.timeout.connect(self.armedChanged)
 
     @Property("QVariantList", notify=changed)
     def report(self):
@@ -209,10 +220,12 @@ class CameraGuard(Simulated, QObject):
 
     def start(self):
         self._timer.start()
+        self._watch.start()
         QTimer.singleShot(3000, self.tick)
 
     def stop(self):
         self._timer.stop()
+        self._watch.stop()
 
     def _host(self):
         device = getattr(self._devices, "activeId", "") or ""
@@ -224,12 +237,20 @@ class CameraGuard(Simulated, QObject):
         else:
             work()
 
-    def _armed_now(self) -> bool:
-        """The last known arm state: a missing reading keeps the last one."""
-        value = self._armed()
-        if value is not None:
-            self._last_armed = bool(value)
-        return self._last_armed
+    def _armed_now(self) -> bool | None:
+        """True / False as the flight controller says; None = unknown (no fresh telemetry)."""
+        try:
+            value = self._armed()
+        except Exception:  # noqa: BLE001 - unknown
+            return None
+        return None if value is None else bool(value)
+
+    @Slot()
+    def armedChanged(self):
+        """The station calls this (or the watch timer does) when the arm state may have changed: a new
+        state goes to the camera at once instead of at the next 20 s note."""
+        if self._armed_now() != self._noted and time.monotonic() >= self._quiet_until:
+            self.tick()
 
     @Slot()
     def tick(self):
@@ -238,7 +259,7 @@ class CameraGuard(Simulated, QObject):
             return
         self._busy = True
         armed = self._armed_now()
-        install = self._installed_on != device and not armed
+        install = self._installed_on != device and armed is False
 
         def work():
             try:
@@ -250,9 +271,9 @@ class CameraGuard(Simulated, QObject):
                             for line in install_commands():
                                 shell.run(line)
                     shell.run(note_command(armed))
-                result = ("note", device if install else "")
+                result = ("note", device if install else "", armed)
             except Exception:
-                result = ("note", None)
+                result = ("note", None, "none")
             self._done.emit("note", result)
 
         self._run(work)
@@ -290,6 +311,8 @@ class CameraGuard(Simulated, QObject):
             return
         if self.simulating:
             self._message = "Симуляція: камеру не перезавантажено"
+        elif self._armed_now() is None:
+            self._message = "Станція не знає, чи дрон заармлено (немає телеметрії): камеру не перезавантажую"
         elif self._armed_now():
             self._message = "Дрон заармлено: камеру не перезавантажую"
         elif not host:
@@ -316,9 +339,14 @@ class CameraGuard(Simulated, QObject):
     def _finish(self, kind, result):
         self._busy = False
         if kind == "note":
-            _, installed = result
+            _, installed, noted = result
             if installed:
                 self._installed_on = installed
+            self._noted = noted
+            if installed is None:
+                self._quiet_until = time.monotonic() + 5
+            if noted != "none" and self._armed_now() != noted:
+                QTimer.singleShot(0, self.armedChanged)  # it changed again while the note was on its way
         elif kind == "reboot":
             self._installed_on = ""  # the guard is checked again once the camera is back
             self._message = (

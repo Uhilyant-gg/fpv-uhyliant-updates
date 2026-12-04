@@ -9,6 +9,7 @@ memory split are read from the camera itself and the station stops when anything
 from __future__ import annotations
 
 import ipaddress
+import re
 import threading
 import time
 from pathlib import Path
@@ -504,7 +505,12 @@ class CameraFlash(QObject):
 
     def _uart_backup(self):
         s = self._session
-        s.run(f"sf read {nl.LOAD_ADDR:#x} 0 {BACKUP_BOOT_SIZE:#x}", 20)
+        out = s.run(f"sf read {nl.LOAD_ADDR:#x} 0 {BACKUP_BOOT_SIZE:#x}", 20)
+        if not _said_ok(out):
+            raise FlashError(
+                "Камера не прочитала свій завантажувач (немає «OK» у відповіді): копію не зроблено, нічого не "
+                "записано. Натисніть «Спробувати ще раз»."
+            )
         data = bytearray()
         chunk = 0x4000
         for off in range(0, BACKUP_BOOT_SIZE, chunk):
@@ -512,6 +518,11 @@ class CameraFlash(QObject):
             data += _parse_md(text, nl.LOAD_ADDR + off, chunk)
             self._set_progress(off + chunk, BACKUP_BOOT_SIZE)
             self.changed.emit()
+        if not _env_in(bytes(data)):
+            raise FlashError(
+                "У копії немає налаштувань завантаження камери на звичному місці (0x40000): це інша плата або "
+                "копія пошкоджена. Станція нічого не записала. Надішліть розробникам журнал з вікна прошивки."
+            )
         path = self._backup_file(self._flash[0], "boot")
         path.write_bytes(bytes(data))
         self._backup_path = str(path)
@@ -522,6 +533,8 @@ class CameraFlash(QObject):
         from uboot_console import parse_crc, quote
 
         s = self._session
+        if not self._backup_path:
+            raise FlashError("Спершу збережіть копію завантажувача камери (попередній крок)")
         kernel, rootfs = self._package()
         layout = nl.layout_for(self._flash[1])
         names = {f"uImage.{PLATFORM}": kernel, f"rootfs.squashfs.{PLATFORM}": rootfs}
@@ -548,10 +561,25 @@ class CameraFlash(QObject):
                 self.changed.emit()
         finally:
             server.stop()
-        for name, value in nl.boot_settings(self._env, layout).items():
+        wanted = nl.boot_settings(self._env, layout)
+        for name, value in wanted.items():
             if self._env.get(name) != value:
-                s.run(f"setenv {name} {quote(value)}")
-        s.run("saveenv", 30)
+                out = s.run(f"setenv {name} {quote(value)}")
+                if _said_error(out):
+                    raise FlashError(f"Камера не прийняла налаштування «{name}»: {out.strip()[:120]}")
+        out = s.run("saveenv", 30)
+        if _said_error(out) or not (_said_ok(out) or "done" in out.lower()):
+            raise FlashError(
+                "Камера не підтвердила збереження налаштувань завантаження. Не вимикайте її й натисніть "
+                "«Спробувати ще раз»: прошивка вже записана, лишилося зберегти налаштування."
+            )
+        for name in ("bootcmd", "bootargs"):
+            got = nl.parse_printenv(s.run(f"printenv {name}", 10)).get(name, "").strip()
+            if got != wanted[name]:
+                raise FlashError(
+                    f"Після збереження камера показує інше «{name}», ніж записано. Не вимикайте її й натисніть "
+                    "«Спробувати ще раз»."
+                )
         self._port.write(b"reset\r")
         self._release()
         return "Прошивку записано й перевірено. Камера перезапускається."
@@ -602,6 +630,27 @@ class CameraFlash(QObject):
         image = nl.compose_image(self._original, kernel, rootfs)
         written = nor.write_image(image, self._original, lambda d, t: (self._set_progress(d, t), self.changed.emit()))
         return f"Прошивку записано й перевірено ({written} блоків)."
+
+
+def _said_ok(text: str) -> bool:
+    """U-Boot's `sf read` / `saveenv` end with "OK" when they worked."""
+    return re.search(r"\bOK\b", text or "") is not None and not _said_error(text)
+
+
+def _said_error(text: str) -> bool:
+    return re.search(r"error|fail|unknown command|usage:|not found", text or "", re.I) is not None
+
+
+ENV_SIZES = (nl.ENV_SIZE, 0x8000, 0x4000, 0x2000, 0x1000)  # U-Boot's CONFIG_ENV_SIZE differs by vendor
+
+
+def _env_in(boot: bytes) -> dict:
+    """The boot settings block at 0x40000 of the saved boot area ({} when none has a matching CRC)."""
+    for size in ENV_SIZES:
+        env = nl.parse_env(boot[nl.ENV_ADDR : nl.ENV_ADDR + size])
+        if env:
+            return env
+    return {}
 
 
 def _parse_md(text: str, base: int, size: int) -> bytes:

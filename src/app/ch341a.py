@@ -33,6 +33,8 @@ PAGE = 256
 BLOCK = 64 * 1024
 
 # Known chips on these cameras (JEDEC ID → name, size); any other with a sane size code still works.
+MAX_3BYTE = 16 << 20  # what 3-byte addresses reach
+
 CHIPS = {
     0xC84017: ("GigaDevice GD25Q64", 8 << 20),
     0xC84018: ("GigaDevice GD25Q128", 16 << 20),
@@ -224,11 +226,24 @@ class SpiNor:
         if jid in CHIPS:
             return CHIPS[jid]
         size_code = jid & 0xFF
-        if 0x16 <= size_code <= 0x19:
+        if size_code > 0x18:
+            # Over 16 MiB the chip needs 4-byte addresses; with 3-byte ones the writes wrap round onto its
+            # start and wipe the camera's boot loader. The station does not write such chips.
+            raise FlashError(
+                f"Мікросхема більша за 16 МБ (JEDEC {jid:06X}): програматором станція таку не пише. "
+                "Прошийте камеру через адаптер USB-UART."
+            )
+        if 0x16 <= size_code <= 0x18:
             return (f"JEDEC {jid:06X}", 1 << size_code)
         raise FlashError(f"Невідома мікросхема (JEDEC {jid:06X}): станція не ризикуватиме її писати")
 
+    @staticmethod
+    def _check_address(address: int, size: int = 1):
+        if address < 0 or address + size > MAX_3BYTE:
+            raise FlashError("Адреса поза першими 16 МБ мікросхеми: станція туди не пише")
+
     def read(self, address: int, size: int, progress=None) -> bytes:
+        self._check_address(address, size)
         out = bytearray()
         step = 4096
         for off in range(0, size, step):
@@ -255,6 +270,7 @@ class SpiNor:
             raise FlashError("Мікросхема не дозволяє запис (захист від запису або погана прищепка)")
 
     def erase_block(self, address: int):
+        self._check_address(address, BLOCK)
         self._enable_write()
         self._spi.transfer(bytes([0xD8, (address >> 16) & 0xFF, (address >> 8) & 0xFF, address & 0xFF]))
         self._wait(5)
@@ -262,6 +278,7 @@ class SpiNor:
     def program_page(self, address: int, data: bytes):
         if data.count(0xFF) == len(data):
             return  # an erased page already reads all FF
+        self._check_address(address, len(data))
         self._enable_write()
         self._spi.transfer(bytes([0x02, (address >> 16) & 0xFF, (address >> 8) & 0xFF, address & 0xFF]) + data)
         self._wait(0.1)

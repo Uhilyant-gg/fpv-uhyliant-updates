@@ -107,6 +107,19 @@ find("agentFailsafe_values").clicked.emit()
 app.processEvents()
 assert agent.failsafe == "values" and find("agentCapture").property("visible")
 
+# Switching off asks too (a stray click must not hand the drone to its failsafe).
+agent._enabled = True; agent.changed.emit(); app.processEvents()
+switch.setProperty("checked", False)
+switch.toggled.emit()
+app.processEvents()
+assert find("agentConfirmOff").property("visible") and agent.enabled and switch.property("checked")
+calls = []
+agent.setEnabled = lambda on: calls.append(on)
+find("agentConfirmOffYes").clicked.emit()
+app.processEvents()
+assert calls == [False] and not find("agentConfirmOff").property("visible")
+agent._enabled = False; agent.changed.emit(); app.processEvents()
+
 runtime.startWizard()
 app.processEvents()
 assert "центр" in text("wizardPrompt")

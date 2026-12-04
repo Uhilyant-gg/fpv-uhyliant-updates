@@ -8,8 +8,11 @@
  *   hold   - keep the last channels for hold_ms, then stop;
  *   values - send the pilot's failsafe channels.
  *
- * Frames are accepted only with the session key written by the station over SSH (/etc/uhagent.conf, 0600),
- * and only newer than the last one. Status answers (type 2) tell the station the agent's state.
+ * Frames are accepted only with a valid HMAC-SHA256 tag made with the session key the station wrote over
+ * SSH (/etc/uhagent.conf, 0600, deleted by the station once the agent has read it); the key itself never
+ * goes on the wire. The sequence number must grow for the whole session (one key = one session), so an
+ * old frame can never be played again. Status answers (type 2) tell the station the agent's state and are
+ * tagged the same way.
  *
  * Config, one key=value per line:
  *   port=/dev/ttyS2  baud=115200  protocol=msp|mavlink  udp=5770  key=<32 hex>
@@ -34,9 +37,10 @@
 #include <time.h>
 #include <unistd.h>
 
-#define VERSION 1
+#define VERSION 2
 #define MAX_CH 16
 #define KEY_LEN 16
+#define MAC_LEN 16
 #define TICK_MS 20
 
 enum { FS_STOP, FS_HOLD, FS_VALUES };
@@ -172,9 +176,83 @@ static int write_mavlink(int fd, const uint16_t *c, int n) {
     return (int)write(fd, buf, 12 + len);
 }
 
-static int same_key(const uint8_t *a) {
-    uint8_t d = 0;
-    for (int i = 0; i < KEY_LEN; i++) d |= a[i] ^ key[i];
+/* SHA-256 (FIPS 180-4) and HMAC (RFC 2104), small and plain: frames are under 128 bytes. */
+typedef struct { uint32_t h[8]; uint8_t buf[64]; uint64_t len; int fill; } sha256_ctx;
+
+static const uint32_t K256[64] = {
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2};
+
+#define ROR(x, n) (((x) >> (n)) | ((x) << (32 - (n))))
+
+static void sha256_block(sha256_ctx *c, const uint8_t *p) {
+    uint32_t w[64], a, b, d, e, f, g, h, cc, t1, t2;
+    for (int i = 0; i < 16; i++)
+        w[i] = (uint32_t)p[4 * i] << 24 | (uint32_t)p[4 * i + 1] << 16 | (uint32_t)p[4 * i + 2] << 8 | p[4 * i + 3];
+    for (int i = 16; i < 64; i++) {
+        uint32_t s0 = ROR(w[i - 15], 7) ^ ROR(w[i - 15], 18) ^ (w[i - 15] >> 3);
+        uint32_t s1 = ROR(w[i - 2], 17) ^ ROR(w[i - 2], 19) ^ (w[i - 2] >> 10);
+        w[i] = w[i - 16] + s0 + w[i - 7] + s1;
+    }
+    a = c->h[0]; b = c->h[1]; cc = c->h[2]; d = c->h[3]; e = c->h[4]; f = c->h[5]; g = c->h[6]; h = c->h[7];
+    for (int i = 0; i < 64; i++) {
+        t1 = h + (ROR(e, 6) ^ ROR(e, 11) ^ ROR(e, 25)) + ((e & f) ^ (~e & g)) + K256[i] + w[i];
+        t2 = (ROR(a, 2) ^ ROR(a, 13) ^ ROR(a, 22)) + ((a & b) ^ (a & cc) ^ (b & cc));
+        h = g; g = f; f = e; e = d + t1; d = cc; cc = b; b = a; a = t1 + t2;
+    }
+    c->h[0] += a; c->h[1] += b; c->h[2] += cc; c->h[3] += d; c->h[4] += e; c->h[5] += f; c->h[6] += g; c->h[7] += h;
+}
+
+static void sha256_init(sha256_ctx *c) {
+    static const uint32_t iv[8] = {0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+                                   0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19};
+    memcpy(c->h, iv, sizeof iv);
+    c->len = 0;
+    c->fill = 0;
+}
+
+static void sha256_update(sha256_ctx *c, const uint8_t *p, size_t n) {
+    for (size_t i = 0; i < n; i++) {
+        c->buf[c->fill++] = p[i];
+        if (c->fill == 64) { sha256_block(c, c->buf); c->fill = 0; }
+    }
+    c->len += n;
+}
+
+static void sha256_final(sha256_ctx *c, uint8_t out[32]) {
+    uint64_t bits = c->len * 8;
+    uint8_t pad = 0x80, zero = 0, lenb[8];
+    sha256_update(c, &pad, 1);
+    while (c->fill != 56) sha256_update(c, &zero, 1);
+    for (int i = 0; i < 8; i++) lenb[i] = (uint8_t)(bits >> (56 - 8 * i));
+    sha256_update(c, lenb, 8);
+    for (int i = 0; i < 8; i++) {
+        out[4 * i] = (uint8_t)(c->h[i] >> 24); out[4 * i + 1] = (uint8_t)(c->h[i] >> 16);
+        out[4 * i + 2] = (uint8_t)(c->h[i] >> 8); out[4 * i + 3] = (uint8_t)c->h[i];
+    }
+}
+
+static void hmac_sha256(const uint8_t *msg, size_t n, uint8_t out[32]) {
+    uint8_t pad[64], inner[32];
+    sha256_ctx c;
+    memset(pad, 0x36, sizeof pad);
+    for (int i = 0; i < KEY_LEN; i++) pad[i] ^= key[i];
+    sha256_init(&c); sha256_update(&c, pad, 64); sha256_update(&c, msg, n); sha256_final(&c, inner);
+    memset(pad, 0x5c, sizeof pad);
+    for (int i = 0; i < KEY_LEN; i++) pad[i] ^= key[i];
+    sha256_init(&c); sha256_update(&c, pad, 64); sha256_update(&c, inner, 32); sha256_final(&c, out);
+}
+
+static int tag_ok(const uint8_t *msg, size_t n, const uint8_t *tag) {
+    uint8_t want[32], d = 0;
+    hmac_sha256(msg, n, want);
+    for (int i = 0; i < MAC_LEN; i++) d |= want[i] ^ tag[i];  /* constant time */
     return d == 0;
 }
 
@@ -186,17 +264,22 @@ static int state_at(int64_t now) {
     return ST_FAILSAFE;
 }
 
-/* Packet: "UH" version type(1 = channels, 2 = status) seq(u32 LE) count(u8) count*u16 LE, then the 16-byte key. */
+/* Packet: "UH" version type(1 = channels, 2 = status) seq(u32 LE) count(u8) count*u16 LE, then
+ * HMAC-SHA256(key, everything before) cut to 16 bytes. */
 static void handle(int sock, const uint8_t *b, int n, struct sockaddr_storage *from, socklen_t fromlen) {
-    if (n < 9 + KEY_LEN || b[0] != 'U' || b[1] != 'H' || b[2] != VERSION) { rejected++; return; }
+    if (n < 9 + MAC_LEN || b[0] != 'U' || b[1] != 'H' || b[2] != VERSION) { rejected++; return; }
     int count = b[8];
-    if (count > 32 || n != 9 + 2 * count + KEY_LEN || !same_key(b + n - KEY_LEN)) { rejected++; return; }
+    if (count > 32 || n != 9 + 2 * count + MAC_LEN || !tag_ok(b, (size_t)(n - MAC_LEN), b + n - MAC_LEN)) {
+        rejected++;
+        return;
+    }
     uint32_t seq = b[4] | b[5] << 8 | b[6] << 16 | (uint32_t)b[7] << 24;
     int64_t now = now_ms();
+    /* Only newer than anything seen with this key (channels and status share the count): no replay. */
+    if (seq <= last_seq) { rejected++; return; }
+    if (b[3] != 1 && b[3] != 2) { rejected++; return; }
+    last_seq = seq;
     if (b[3] == 1) {
-        /* A newer frame; after 2 s of silence the station may have restarted its count. */
-        if (seq <= last_seq && last_frame_ms >= 0 && now - last_frame_ms < 2000) { rejected++; return; }
-        last_seq = seq;
         ch_count = count > MAX_CH ? MAX_CH : count;
         for (int i = 0; i < ch_count; i++) {
             uint16_t v = b[9 + 2 * i] | b[10 + 2 * i] << 8;
@@ -205,8 +288,8 @@ static void handle(int sock, const uint8_t *b, int n, struct sockaddr_storage *f
         last_frame_ms = now;
         frames++;
     } else if (b[3] == 2) {
-        /* Status: "UH" version 0x82 seq state frames(u32) rejected(u32) sent(u32) age_ms(u16) */
-        uint8_t r[20];
+        /* Status: "UH" version 0x82 seq state frames(u32) rejected(u32) age_ms(u16) failsafe, then the tag. */
+        uint8_t r[20 + MAC_LEN], tag[32];
         int64_t age = last_frame_ms < 0 ? 0xFFFF : now - last_frame_ms;
         r[0] = 'U'; r[1] = 'H'; r[2] = VERSION; r[3] = 0x82;
         memcpy(r + 4, b + 4, 4);
@@ -214,6 +297,8 @@ static void handle(int sock, const uint8_t *b, int n, struct sockaddr_storage *f
         memcpy(r + 9, &frames, 4); memcpy(r + 13, &rejected, 4);
         uint16_t a = age > 0xFFFF ? 0xFFFF : (uint16_t)age;
         r[17] = a & 0xff; r[18] = a >> 8; r[19] = (uint8_t)failsafe;
+        hmac_sha256(r, 20, tag);
+        memcpy(r + 20, tag, MAC_LEN);
         sendto(sock, r, sizeof r, 0, (struct sockaddr *)from, fromlen);
         (void)sent;
     }

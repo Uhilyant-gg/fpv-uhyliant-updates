@@ -172,3 +172,51 @@ def test_first_use_policy_only_trusts_private_hosts():
     for host in ("93.170.12.5", "[93.170.12.5]:22", "camera.example.net"):
         with pytest.raises(paramiko.SSHException):
             policy.missing_host_key(client, host, key)
+
+
+def test_shell_put_gives_up_when_the_camera_never_finishes():
+    import time as _time
+
+    import pytest
+
+    from camera_setup import CameraShell
+
+    class Channel:
+        closed = False
+
+        def exit_status_ready(self):
+            return False
+
+        def recv_exit_status(self):  # paramiko's own wait: forever
+            raise AssertionError("must not wait without a limit")
+
+        def shutdown_write(self):
+            pass
+
+        def close(self):
+            Channel.closed = True
+
+    class Stream:
+        channel = Channel()
+
+        def write(self, data):
+            pass
+
+        def flush(self):
+            pass
+
+        def read(self):
+            return b""
+
+    class Client:
+        def exec_command(self, command, timeout=None):
+            return Stream(), Stream(), Stream()
+
+    shell = CameraShell("10.0.0.2", "root", "x", "/nonexistent", timeout=0.05)
+    shell.client = Client()
+    started = _time.monotonic()
+    with pytest.raises(TimeoutError):
+        shell.put("/usr/bin/uhagent", b"x", 0o755)
+    with pytest.raises(TimeoutError):
+        shell.run("true")
+    assert _time.monotonic() - started < 2 and Channel.closed

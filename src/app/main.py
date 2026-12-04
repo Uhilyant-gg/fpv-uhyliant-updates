@@ -420,7 +420,11 @@ def main():
     from camera_features import CameraFeaturesRuntime
 
     def not_armed():
-        return (telemetry.telemetry or {}).get('armed') is not True
+        # Unknown while the flight controller talks counts as maybe armed (audit 2026-12-04); with no flight
+        # controller data at all the station may still look for its port and restart the camera's video.
+        tel = telemetry.telemetry or {}
+        armed = tel.get('armed')
+        return armed is False or (armed is None and tel.get('connected') is not True)
 
     camera_features = CameraFeaturesRuntime(d, connections, dish_shell, may_restart_video=not_armed)
     camera_audio = AudioRuntime(
@@ -463,6 +467,7 @@ def main():
         telemetry,
         settings_path=ACCOUNT_DATA / 'camera-agent.json',
     )
+    fc_port_bridge.agent_on = lambda: camera_agent.enabled
     app._runtime_refs = app._runtime_refs + (fc_port_bridge, camera_guard, camera_agent)
     from extra_windows import ExtraWindowsRuntime
 
@@ -767,6 +772,8 @@ def main():
     harness.mark('qml-load-complete')
 
     def shutdown():
+        # First, while the camera's login still works: stop (on the ground) or forget the camera agent.
+        camera_agent.close()
         group.shutdown()
         hardware_e2e.reset()
         credentials.clear()
@@ -774,7 +781,6 @@ def main():
         broadcast.shutdown()
         connections.stop()
         camera_features.stop()
-        camera_agent.close()
         camera_audio.setActive(False)
         black_box.setActive(False)
         map_tiles.shutdown()
