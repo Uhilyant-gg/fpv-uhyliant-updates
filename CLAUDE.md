@@ -25,6 +25,15 @@
 
 ## Open items (keep current)
 
+- 2.0.46 work (2026-12-04, not released; release only on «випускай»): owner's «Тести 2.0.45» result: 5 of 15 «так»;
+  not checked yet 6, 7, 9, 10, 15. Fixed: 1/11 hints on the lock and Mbit/s were never shown (the row's HoverHint,
+  z 1000, took the mouse; now z −1 under them, test with real hover); 8 ZeroTier 1.16+ has no network controller
+  (404 on /controller), so a group server could not be created: the station checks /controller first and puts
+  ZeroTier 1.14.2 in its place by itself (pinned installer, the newer one removed first, one UAC «Так») and
+  creates the group again (owner chose); 3 «Діагностика» = a «Для чого» line + one compact line per part;
+  4 «Пристрої»: «Прошити через адаптер» beside the search + a «Камеру не знайдено?» card; the flashing steps
+  show drawings like the real devices (owner chose option 1 over his photos: tools/build_flash_art.py → SVG →
+  src/app/flashart/*.png, packaged with --add-data in every build). NOT verified on Windows (ZeroTier swap).
 - 2.0.45 (2026-12-04): RELEASED to the test channel (PR #260, run 47428647847 green; public manifest = 2.0.45;
   check list page «Тести 2.0.45», 15 checks). Next: the owner runs it and sends the result. Contents: owner's 2.0.44 test result: 8 of 19 «так»,
   «цей ПК» = 87 ms (was 775 ms). Fixed: the lock on the flight bar was not seen (faint 12 px) → 16 px, open =
