@@ -34,6 +34,15 @@
   4 «Пристрої»: «Прошити через адаптер» beside the search + a «Камеру не знайдено?» card; the flashing steps
   show drawings like the real devices (owner chose option 1 over his photos: tools/build_flash_art.py → SVG →
   src/app/flashart/*.png, packaged with --add-data in every build). NOT verified on Windows (ZeroTier swap).
+  Later in 2.0.46 (owner): the UART picture redrawn after his reference photo (RX1/TX1 pads at the bottom edge
+  between the heatsink and the bottom connector; GND = lowest pin of the AUDIO connector); the map trail comes
+  out of the notch between the arrow's tail wings (the drone's point is the notch); «Обладнання»: no «⋯» menus,
+  plain buttons under each group (Камера: «Перевірити камеру», «Перезавантажити камеру»; Дрон: «Перевірити
+  UART», «Задати порт вручну…»), long values wrap. Camera firmware (owner chose): firmware_updates.MIN_FIRMWARE_DATE
+  (2025-01-01; raise it in a release once a newer firmware is verified) — an older dated firmware = state
+  «required»: «Почати політ»/«Політ» blocked, home primary «Спершу оновіть камеру», red card «Оновити», red
+  «Прошивка камери» row + «Оновити зараз» in the preflight check; a firmware without a date is never blocked;
+  a newer catalog build never blocks. «Оновити ПЗ» removed from «Обладнання».
 - 2.0.45 (2026-12-04): RELEASED to the test channel (PR #260, run 47428647847 green; public manifest = 2.0.45;
   check list page «Тести 2.0.45», 15 checks). Next: the owner runs it and sends the result. Contents: owner's 2.0.44 test result: 8 of 19 «так»,
   «цей ПК» = 87 ms (was 775 ms). Fixed: the lock on the flight bar was not seen (faint 12 px) → 16 px, open =

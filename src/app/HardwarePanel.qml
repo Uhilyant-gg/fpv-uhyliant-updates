@@ -261,11 +261,9 @@ Item {
     order: 23
     objectName: "hardwareCameraSoftware"
     readonly property string firmware: [root.facts.firmware, root.facts.variant, root.facts.version].filter(function(p) { return p }).join(" ")
-    property bool simPressed: false
-    Connections { target: root; function onSimChanged() { softwareLine.simPressed = false } }
     title: "ПЗ камери"
-    value: simPressed ? "у симуляції не оновлюється (лише показ)" : (firmware || "версію ще не прочитано")
-    detail: "Наші доповнення на камері (сторож, агент керування) станція оновлює сама до своєї версії — лише на землі. Прошивку OpenIPC — кнопкою «Оновити»: станція бере найновішу офіційну для цієї камери, перевіряє її й питає підтвердження."
+    value: firmware || "версію ще не прочитано"
+    detail: "Наші доповнення на камері (сторож, агент керування) станція оновлює сама до своєї версії — лише на землі. Застарілу прошивку OpenIPC станція не пускає в політ і пропонує оновити в «Підготовці до польоту»; новішу — кнопкою «Оновити» на картці камери на головному екрані."
     dot: firmware ? root.green : root.grey
    }
    Line_ {
@@ -285,15 +283,6 @@ Item {
      enabled: root.guardKnown && !cameraGuard.busy
      onClicked: cameraGuard.check()
      HoverHint { text: "Прочитати з камери прошивку, вільне місце, відеосервіс, сторожа, пам’ять і температуру. Нічого не змінює." }
-    },
-    Button {
-     objectName: "hardwareCameraUpdate"
-     // Unknown (no telemetry) counts as armed: maybe in the air.
-     readonly property bool armed: root.telemetry.armed !== false
-     text: "Оновити ПЗ"
-     enabled: root.sim || (root.deviceId !== "" && !armed)
-     onClicked: { if (root.sim) softwareLine.simPressed = true; else root.openFirmwareFor(root.deviceId) }
-     HoverHint { text: root.sim ? "У симуляції недоступно: це лише показ." : parent.armed ? (root.telemetry.armed === true ? "Дрон заармлено: оновлення лише на землі." : "Станція не знає, чи дрон заармлено (немає телеметрії польотника): оновлення лише на землі.") : "Оновити прошивку камери до найновішої офіційної OpenIPC: станція підготує все сама й попросить підтвердження." }
     },
     // Restart the device (owner, 2026-12-03): now the camera, later the Raspberry Pi too. Asks first;
     // never while the drone is armed or its state is unknown.

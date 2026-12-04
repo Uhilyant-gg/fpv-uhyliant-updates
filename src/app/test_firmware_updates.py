@@ -42,5 +42,14 @@ def test_each_camera_says_whether_it_needs_an_update():
 
 
 def test_without_the_catalog_nothing_is_called_old():
-    rows = device_rows([cam("1", "OpenIPC 2020-01-01")], [], False)
+    rows = device_rows([cam("1", "OpenIPC 2026-01-01")], [], False)
     assert rows[0]["state"] == "unknown" and rows[0]["text"] == "Нові версії ще не перевірено"
+
+
+def test_a_firmware_older_than_the_station_was_checked_with_may_not_fly():
+    # Owner (2.0.45 tests): the station does not let an out-of-date camera fly; no catalog is needed for it,
+    # and a firmware without a date is never blocked.
+    rows = device_rows([cam("1", "OpenIPC 2024-05-01"), cam("2", "OpenIPC master")], [], False)
+    states = {r["id"]: (r["state"], r["text"]) for r in rows}
+    assert states["1"] == ("required", "Застаріла прошивка: оновіть перед польотом (потрібна від 01.01.2025)")
+    assert states["2"][0] == "unknown"

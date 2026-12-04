@@ -105,9 +105,12 @@ Item {
   for (var i = 0; i < connectionsRuntime.types.length; i++) if (connectionsRuntime.types[i].key === key) return connectionsRuntime.types[i].label
   return ""
  }
- function canFly(deviceId) { return !updater.updateRequired && canEnterFpv(deviceId) && connectionReady(deviceId) }
+ // A camera whose firmware is older than this station was checked with does not fly (owner, 2.0.45 tests).
+ function cameraOutdated(deviceId) { return firmwareRow(deviceId).state === "required" }
+ function canFly(deviceId) { return !updater.updateRequired && !cameraOutdated(deviceId) && canEnterFpv(deviceId) && connectionReady(deviceId) }
  function flyHint(deviceId) {
   if (updater.updateRequired) return "Ця версія станції застаріла й небезпечна: спершу оновіть її до " + updater.requiredVersion + "."
+  if (cameraOutdated(deviceId)) return firmwareRow(deviceId).text + "."
   if (!canEnterFpv(deviceId)) return "Для камери ще не налаштовано відеопотік."
   if (!(connectionsRuntime.selected[deviceId] || "")) return "Спершу виберіть тип підключення."
   if (!connectionReady(deviceId)) return "Вибране підключення зараз недоступне."
@@ -176,6 +179,7 @@ Item {
    return {text: devicesModel.pendingCount ? "Відкрити пристрої" : "Знайти пристрій", action: "find-camera", enabled: true}
   // A version the owner marked unsafe does not fly until it is updated (signed manifest: minVersion).
   if (updater.updateRequired) return {text: "⬆  Спершу оновіть станцію до " + updater.requiredVersion, action: "update", enabled: true}
+  if (root.cameraOutdated(root.focusId)) return {text: "⬆  Спершу оновіть камеру", action: "camera-update", enabled: true}
   if (root.canFly(root.focusId)) return {text: "▶  Почати політ", action: "fly", enabled: true}
   var next = homeDashboard.nextAction
   if (next.available && next.action !== "show-video" && next.action !== "connect-camera" && next.action !== "find-camera")
@@ -185,6 +189,7 @@ Item {
  function runPrimary() {
   if (primary.action === "update") { if (updater.updateState === "ready") updater.install(); else if (updater.updateState === "available") updater.download(); else root.openUpdate() }
   else if (primary.action === "fly") root.connectDevice(root.focusId)
+  else if (primary.action === "camera-update") root.openFirmwareFor(root.focusId)
   else if (primary.action === "find-camera") root.openDevices()
   else root.runNextAction(primary.action)
  }
@@ -828,13 +833,14 @@ Item {
            id: updateButton
            objectName: "cameraUpdate"
            readonly property var row: root.firmwareRow(cameraCell.cameraId)
-           visible: row.state === "needed"
+           visible: row.state === "needed" || row.state === "required"
            enabled: cameraCell.flyingBy === ""
            Layout.preferredHeight: 32
            text: "Оновити"
            font.bold: true
            onClicked: root.openFirmwareFor(cameraCell.cameraId)
-           background: Rectangle { radius: 8; color: updateButton.hovered ? Qt.lighter(theme.warn, 1.1) : theme.warn }
+           readonly property color tone: row.state === "required" ? theme.bad : theme.warn
+           background: Rectangle { radius: 8; color: updateButton.hovered ? Qt.lighter(updateButton.tone, 1.1) : updateButton.tone }
            contentItem: Text { text: updateButton.text; color: "#101418"; font.bold: true; font.pixelSize: 13; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
            HoverHint { text: (updateButton.row.text || "Є нова прошивка") + ". Натисніть: відкриється оновлення цієї камери (лише на землі)." }
           }
@@ -853,7 +859,7 @@ Item {
            text: "▶  Політ"
            implicitWidth: 42
            implicitHeight: 32
-           enabled: cameraCell.flyingBy === "" && root.canEnterFpv(cameraCell.cameraId) && root.connectionReady(cameraCell.cameraId)
+           enabled: cameraCell.flyingBy === "" && root.canFly(cameraCell.cameraId)
            Accessible.name: "Політ"
            // The flight screen opens with the preflight check on top: the link test needs live video.
            onClicked: root.connectDevice(cameraCell.cameraId)

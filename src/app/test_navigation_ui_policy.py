@@ -227,7 +227,7 @@ class NavigationUiPolicyTests(unittest.TestCase):
         self.assertIn('model: root.onlineCameras', self.home)
         self.assertIn('model: root.showOffline ? root.offlineCameras : []', self.home)
         self.assertIn(
-            'if(groupServer.flights[deviceId]||updater.updateRequired)return;setupSim.stop();w.connectDevice(deviceId);if(connected)preflightPopup.open()',
+            'if(groupServer.flights[deviceId]||updater.updateRequired||!canFly(deviceId))return;setupSim.stop();w.connectDevice(deviceId);if(connected)preflightPopup.open()',
             self.main,
         )
 

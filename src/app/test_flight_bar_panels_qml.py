@@ -271,10 +271,9 @@ hw = load('HardwarePanel.qml', video={'streamId': 's1', 'state': 'playing', 'wid
           telemetry={'connected': True, 'batteryVoltage': 16.4, 'satellites': 12})
 app.processEvents()
 assert not child(hw, 'hardwareReboot').property('enabled'), 'arm state unknown: maybe in the air, no reboot'
-assert not child(hw, 'hardwareCameraUpdate').property('enabled'), 'arm state unknown: no firmware update'
 hw.setProperty('telemetry', {'connected': True, 'batteryVoltage': 16.4, 'satellites': 12, 'armed': False})
 app.processEvents()
-assert child(hw, 'hardwareCameraUpdate').property('enabled'), 'disarmed: the update may go'
+assert hw.findChild(QObject, 'hardwareCameraUpdate') is None, 'the camera update lives on its home card and in the preflight check'
 def value_texts(item):
     texts = [o.property('text') for o in item.findChildren(QObject)]
     return [t for t in texts if isinstance(t, str) and t]
@@ -300,10 +299,6 @@ assert child(hw, 'hardwareRebootYes').property('visible'), 'it asks first'
 # R2 idea 6: the camera's software, the firmware updated by one press.
 sw = child(hw, 'hardwareCameraSoftware')
 assert sw.property('value') == 'OpenIPC fpv 2.6.11.25', sw.property('value')
-opened = []
-hw.openFirmwareFor.connect(opened.append)
-QMetaObject.invokeMethod(child(hw, 'hardwareCameraUpdate'), 'clicked')
-assert opened == ['c1'], opened
 
 # «Зв’язок»: the channel, the internet on this PC, ZeroTier, the dish and the PC network.
 ctexts = value_texts(cp)
