@@ -619,6 +619,8 @@ Account and ends by switching to the new account (restart).
   (network, decoder queue, decoding, showing) and says in plain words which part grows; no hotkey needed.
 - YES 6: updating the camera together with the station — when the camera's agent / firmware is older than
   the station expects, one press (on the ground only) updates it.
+- DONE (2026-12-04, not released yet): 1 delay split, 6 «ПЗ камери» + «Оновити», 7 the lock, 8 «Порада» in
+  «Зв’язок» (see CLAUDE.md open items for the details).
 - YES 7: a green lock «канал зашифровано» in the camera's row (ZeroTier encrypts already).
 - YES 8: advice in «Зв’язок» from what the station sees, e.g. «втрати на боці дрона → знизьте пресет».
 - NO: flight replay player, black-and-white mode, observer mode, push-to-talk, the separate web UI,

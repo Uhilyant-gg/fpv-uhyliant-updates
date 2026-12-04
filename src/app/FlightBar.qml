@@ -240,6 +240,15 @@ Rectangle {
       Text { Layout.preferredWidth: 44; text: modelData.fps > 0 ? modelData.fps + " к/с" : "— к/с"; color: row.fpsOff ? theme.warn : (modelData.fps > 0 ? root.fg : root.sub); font.pixelSize: 11; font.family: theme.mono }
       Text { Layout.preferredWidth: 72; text: modelData.kbps > 0 ? (modelData.kbps / 1000).toFixed(1).replace(".", ",") + " Мбіт/с" : "— Мбіт/с"; color: row.kbpsOff ? theme.warn : (modelData.kbps > 0 ? root.fg : root.sub); font.pixelSize: 11; font.family: theme.mono }
       Text { Layout.preferredWidth: 46; text: root.droneMs >= 0 ? root.droneMs + " мс" : "— мс"; color: root.sub; font.pixelSize: 11; font.family: theme.mono }
+      // R2 idea 7 (owner, 2026-12-04): a green lock when the channel is encrypted (ZeroTier), else a dim open one.
+      SidebarIcon {
+       objectName: "flightBarLock" + modelData.number
+       visible: row.camera && root.linkKind !== ""
+       readonly property bool encrypted: root.linkKind === "cloud"
+       Layout.preferredWidth: 12; Layout.preferredHeight: 12
+       kind: encrypted ? "lock" : "lock-open"
+       color: encrypted ? theme.ok : theme.textFaint
+      }
       Button {
        objectName: "flightBarBitrateDown" + modelData.number
        visible: row.camera && !row.auto && !setupSim.active  // in the simulation the presets only
@@ -260,7 +269,7 @@ Rectangle {
       }
      }
      onClicked: { presetMenu.channel = row.camera ? modelData.channel : -1; presetMenu.streamName = modelData.name; presetMenu.popup(row, 0, row.height) }
-     HoverHint { text: "Кам " + modelData.number + (row.camera ? ": розмір і кодек — як прочитано з камери, кадри й бітрейт — як приходять зараз"
+     HoverHint { text: "Кам " + modelData.number + (row.camera && root.linkKind !== "" ? (root.linkKind === "cloud" ? " · канал зашифровано (ZeroTier)" : " · канал не зашифровано (зашифрований — «Через ZeroTier»)") : "") + (row.camera ? ": розмір і кодек — як прочитано з камери, кадри й бітрейт — як приходять зараз"
         + (row.sizeOff || row.fpsOff || row.kbpsOff ? "; жовте камера тримає інакше, ніж у пресеті («" + (row.want.name || "") + "»: " + (row.want.size || "").replace("x", "×") + " · " + (row.want.fps || "") + " к/с · " + ((row.want.bitrateKbps || 0) / 1024).toFixed(1).replace(".", ",") + " Мбіт/с)" : "")
         + ". Натисніть, щоб вибрати пресет." + (row.keys ? " Клавіші 1…0 діють на цей потік (він на весь екран)." : "") : ": якість цього потоку станція змінювати не може (прошивка камери не дає).") }
     }

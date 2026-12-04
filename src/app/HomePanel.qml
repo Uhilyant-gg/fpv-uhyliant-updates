@@ -252,12 +252,13 @@ Item {
     contentItem: Text { text: parent.text; font: parent.font; color: theme.dark ? "#06200f" : "white"; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
     HoverHint { text: "Вийшла нова версія програми. Натисніть, щоб побачити зміни й оновити." }
    }
-   RowLayout {
+   // The bar under the words (owner, 2026-12-04).
+   ColumnLayout {
     objectName: "homeUpdateProgress"
     visible: updater.updateState === "download"
-    spacing: 8
-    Text { text: "Оновлення до " + updater.availableVersion + ": " + updater.progress + "%"; color: theme.text; font.pixelSize: 14; font.bold: true }
-    ProgressBar { from: 0; to: 100; value: updater.progress; Layout.preferredWidth: 140 }
+    spacing: 4
+    Text { id: updateProgressText; text: "Оновлення до " + updater.availableVersion + ": " + updater.progress + "%"; color: theme.text; font.pixelSize: 14; font.bold: true }
+    ProgressBar { from: 0; to: 100; value: updater.progress; Layout.preferredWidth: updateProgressText.implicitWidth }
    }
    // A downloaded update: one green button like «Оновити до…», a small ✕ hides it until the next start.
    RowLayout {

@@ -25,7 +25,17 @@
 - Next version (after 2.0.42), collected, not released: connection kinds named and ordered like the R2 Defense
   «routes» (owner chose option 3: names and look only, no automatic choice): «Локальна мережа», «Адреса камери»
   (was «Starlink IPv6»), «Адреса станції» (was «Статичний IP»), «Через ZeroTier»; a tooltip says when each
-  works; the camera settings fields follow the same order. Release only on «випускай».
+  works; the camera settings fields follow the same order. Also the R2 ideas (owner: «реалізовуй»), DONE:
+  1) «Зв’язок» → «Затримка відео» = «≈ N мс: канал X · цей ПК Y» (link_advice.delay_split: channel = half the
+  ping to the drone, this PC = 60 ms decode + smoothing; a measured lens-to-screen delay replaces the estimate,
+  then «цей ПК і камера») with plain words which part is bigger; 8) a «Порада» box on top of «Зв’язок»
+  (link_advice.advice, ≤3 tips: losses/unevenness → lower preset or «Авто», outages by side, ZeroTier through a
+  server, slow channel → local, long smoothing); LinkDoctor.delaySplit/advice, simulated too; 7) a lock in each
+  camera row of the flight bar: green closed over ZeroTier (encrypted), dim open otherwise, said in the hint;
+  6) «Обладнання» → «ПЗ камери»: the firmware version read from the camera, the add-ons (guard, agent) are
+  brought to the station's version by the station itself on the ground (already so), «Оновити» opens the
+  firmware center for this camera (not while armed, not in the simulation). Home: the update progress bar
+  under its words (owner). Release only on «випускай».
 - 2.0.42 (2026-12-04): RELEASED to the test channel (PR #256, run 47374145915 green; public manifest =
   2.0.42); also contains the camera flashing below: «Пульт» reorganised (owner, option 1): status + sticks on top; only the
   channels that do something (sticks, assigned switches; all shown while none is known), «Усі канали (N) ▸»

@@ -10,6 +10,7 @@ Item {
  id: root
  signal closeRequested()
  signal openPreflight()
+ signal openFirmwareFor(string deviceId)
  property var video: ({})
  property var telemetry: ({})
  property bool confirmReboot: false
@@ -256,6 +257,26 @@ Item {
     title: "USB-відео"
     value: cameraFeatures.usbText
     dot: root.amber
+   }
+   // R2 idea 6 (owner, 2026-12-04): the camera's software follows the station. Our add-ons on the camera are
+   // brought up to the station's version by the station itself on the ground; the OpenIPC firmware by one press.
+   Line_ {
+    id: softwareLine
+    order: 23
+    objectName: "hardwareCameraSoftware"
+    readonly property string firmware: [root.facts.firmware, root.facts.variant, root.facts.version].filter(function(p) { return p }).join(" ")
+    title: "ПЗ камери"
+    value: firmware || "версію ще не прочитано"
+    detail: "Наші доповнення на камері (сторож, агент керування) станція оновлює сама до своєї версії — лише на землі. Прошивку OpenIPC — кнопкою «Оновити»: станція бере найновішу офіційну для цієї камери, перевіряє її й питає підтвердження."
+    dot: firmware ? root.green : root.grey
+    Button {
+     objectName: "hardwareCameraUpdate"
+     readonly property bool armed: root.telemetry.armed === true
+     text: "Оновити"; flat: true; font.pixelSize: 12; height: 26
+     enabled: root.deviceId !== "" && !armed && !(typeof setupSim !== "undefined" && setupSim && setupSim.active)
+     onClicked: root.openFirmwareFor(root.deviceId)
+     HoverHint { text: parent.armed ? "Дрон заармлено: оновлення лише на землі." : "Оновити прошивку камери до найновішої офіційної OpenIPC: станція підготує все сама й попросить підтвердження." }
+    }
    }
    Line_ {
     id: audioLine

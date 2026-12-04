@@ -299,3 +299,30 @@ def test_the_side_of_an_outage():
     assert (
         outage_side("camera-unreachable", "starlink", "перешкода в небі (дерева, будівлі, корпус дрона)") == "тарілка"
     )
+
+
+def test_the_doctor_gives_the_delay_in_parts_and_advice():
+    doctor, monitor, connections, clock, _ = make("cloud")
+    connections.statuses["c1"]["cloud"] = {"state": "available", "latencyMs": 180, "label": "180 мс · через сервер"}
+    connections.windows = [{"packets": 100, "lossPct": 4.0, "jitterMs": 5, "kbps": 3000, "smoothingMs": 30}]
+
+    class Meter:
+        resultMs = 0
+
+    doctor._video_delay = Meter()
+    doctor.setActive(True)
+    doctor.evaluate()
+    assert doctor.delaySplit == {
+        "channel": 90,
+        "pc": 90,
+        "total": 180,
+        "measured": False,
+        "words": doctor.delaySplit["words"],
+    }
+    assert doctor.advice[0].startswith("Втрачається 4% пакетів")
+    assert any("через сервер" in t for t in doctor.advice)
+    monitor.lost = True
+    doctor.evaluate()
+    assert doctor.delaySplit == {}, "no delay while there is no video"
+    doctor.setActive(False)
+    assert doctor.advice == [] and doctor.delaySplit == {}

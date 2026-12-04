@@ -65,7 +65,7 @@ Windows = make('Windows', {'windows': 'QVariantList', 'sources': 'QVariantList'}
 Group = make('Group', {'serverPingMs': int}, {'measurePing': ((), None, lambda self: pings.append(1))})
 pings = []
 steps = []
-Doctor = make('Doctor', {'details': 'QVariantMap', 'text': str, 'level': str})
+Doctor = make('Doctor', {'details': 'QVariantMap', 'text': str, 'level': str, 'delaySplit': 'QVariantMap', 'advice': 'QVariantList'})
 mic = []
 Features = make('Features', {'features': 'QVariantMap', 'usbText': str, 'healthText': str, 'audioText': str, 'audioSupported': bool, 'micEnabled': bool,
                              'micRate': int, 'micVolume': int, 'message': str},
@@ -93,7 +93,7 @@ ctx = engine.rootContext()
 props = dict(
     devicesModel=Devices(activeId='c1', activeName='Квадрик'),
     connectionsRuntime=Connections(selected={'c1': 'local'}, statuses=statuses,
-                                   cameraFacts={'c1': {'summary': 'OpenIPC fpv', 'starlinkFromCamera': True, 'video': {'codec': 'h265', 'size': '1920x1080', 'fps': 60, 'bitrateKbps': 4096, 'gopS': 1}}},
+                                   cameraFacts={'c1': {'summary': 'OpenIPC fpv', 'firmware': 'OpenIPC', 'variant': 'fpv', 'version': '2.6.11.25', 'starlinkFromCamera': True, 'video': {'codec': 'h265', 'size': '1920x1080', 'fps': 60, 'bitrateKbps': 4096, 'gopS': 1}}},
                                    types=types, zerotierText='', zerotierState='ok'),
     linkMonitor=Link(history=[30, 30, 0, 12, 30], fps=30, lost=False, lostSeconds=0, frameSize='1280×720'),
     dvrRuntime=Dvr(recording=False, canStart=True, elapsedText='', freeSpaceText='вільно 3,1 ГБ', lowSpace=False),
@@ -115,7 +115,9 @@ props = dict(
     cameraGuard=Guard(report=[{'name': 'Відео-сервіс', 'ok': True, 'text': 'працює'}, {'name': 'Пам’ять камери', 'ok': False, 'text': 'помилок: 3'}],
                       reportText='⚠ Пам’ять камери: помилок: 3', message='Перевірено о 12:00', busy=False),
     cameraAudio=Audio(text='звук грає', playing=True, muted=False, volume=80),
-    linkDoctor=Doctor(details={'internet': False, 'hasStream': True, 'lossPct': 2.5, 'jitterMs': 4.2, 'kbps': 3200, 'codec': 'H.265', 'keyframeS': 1.0}, text='', level='ok'),
+    linkDoctor=Doctor(details={'internet': False, 'hasStream': True, 'lossPct': 2.5, 'jitterMs': 4.2, 'kbps': 3200, 'codec': 'H.265', 'keyframeS': 1.0}, text='', level='ok',
+                      delaySplit={'channel': 29, 'pc': 100, 'total': 129, 'measured': False, 'words': 'Більша частина — цей ПК.'},
+                      advice=['Втрачається 2,5% пакетів по дорозі від дрона → знизьте пресет (менший бітрейт) або увімкніть «Авто».']),
 )
 for name, obj in props.items():
     ctx.setContextProperty(name, obj)
@@ -224,6 +226,24 @@ cp = load('ConnectionPanel.qml', history=hist, outages=2, linkLabel='Starlink IP
 assert child(cp, 'connectionSummary').property('text') == 'Starlink IPv6 · обривів за політ: 2 · останній: перешкода в небі'
 assert child(cp, 'chartPing').property('current') == 'дрон 58 · сервер 41'
 assert child(cp, 'chartStarlink').property('visible')
+# R2 ideas 1 and 8: the delay in two parts and the advice.
+assert child(cp, 'connectionVideoDelay').property('value') == '≈ 129 мс: канал 29 · цей ПК 100'
+assert child(cp, 'connectionAdvice').property('visible')
+def _items(it):
+    out = [it]
+    for c in it.childItems():
+        out += _items(c)
+    return out
+_advice = [i for i in _items(child(cp, 'connectionAdvice')) if i.objectName() == 'connectionAdviceLine']
+keep.append(_advice)
+assert len(_advice) == 1 and _advice[0].property('text').startswith('Втрачається 2,5%')
+# R2 idea 7: the lock beside the camera, open over Starlink.
+lock = child(bar, 'flightBarLock1')
+assert lock.property('visible') and lock.property('kind') == 'lock-open'
+bar.setProperty('linkKind', 'cloud')
+app.processEvents()
+assert lock.property('kind') == 'lock' and not child(bar, 'flightBarLock2').property('visible'), 'only camera streams'
+bar.setProperty('linkKind', 'starlink')
 bar.setProperty('linkLost', True)
 bar.setProperty('linkLostSeconds', 4)
 app.processEvents()
@@ -257,6 +277,13 @@ assert child(hw, 'hardwareReboot').property('visible'), 'the device restarts fro
 child(hw, 'hardwareReboot').clicked.emit()
 app.processEvents()
 assert child(hw, 'hardwareRebootYes').property('visible'), 'it asks first'
+# R2 idea 6: the camera's software, the firmware updated by one press.
+sw = child(hw, 'hardwareCameraSoftware')
+assert sw.property('value') == 'OpenIPC fpv 2.6.11.25', sw.property('value')
+opened = []
+hw.openFirmwareFor.connect(opened.append)
+QMetaObject.invokeMethod(child(hw, 'hardwareCameraUpdate'), 'clicked')
+assert opened == ['c1'], opened
 
 # «Зв’язок»: the channel, the internet on this PC, ZeroTier, the dish and the PC network.
 ctexts = value_texts(cp)

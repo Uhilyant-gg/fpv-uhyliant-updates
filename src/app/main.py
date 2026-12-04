@@ -489,6 +489,7 @@ def main():
     from video_delay import VideoDelayMeter
 
     video_delay = VideoDelayMeter()
+    link_doctor._video_delay = video_delay
 
     radio_setup = RadioSetup()
     app._runtime_refs = app._runtime_refs + (camera_night, radio_setup, video_delay)
