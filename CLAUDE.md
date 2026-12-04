@@ -25,10 +25,11 @@
 
 ## Open items (keep current)
 
-- 2.0.44 (2026-12-04): PR #258 open, CI was running at the end of the session (head e0681d1). NEXT SESSION
-  FIRST: check PR #258 CI; green → merge, run the release (same as 2.0.43), verify the public test manifest =
-  2.0.44, then make the «Тести 2.0.44» check list (owner rule above; carry over unchecked 23–26 from 2.0.43).
-  Owner: «разом із декодером, перемикач не потрібен». VIDEO DELAY (owner
+- 2.0.44 (2026-12-04): RELEASED to the test channel (PR #258 + #259, run 47412265614 green; public manifest =
+  2.0.44). The first run 47409388045 failed only on a Windows path in test_low_latency_player.py (fixed in #259;
+  the player was right). Check list page «Тести 2.0.44» made (21 checks: «цей ПК» number, the 2.0.43 fixes,
+  unchecked 23–26 from 2.0.43, optional checks with the camera: smooth video, CPU load). Next: the owner runs it
+  and sends the result. Owner: «разом із декодером, перемикач не потрібен». VIDEO DELAY (owner
   chose option B after the measurements): every camera video (Main.qml `player`, `secondaryPlayer`, ExtraVideoWindow) is now LowLatencyPlayer
   (low_latency_player.py, QML `import Uhyliant.Video`): PyAV (`av` in requirements, `--collect-all av` in the
   Windows builds, startup probe «pyav») opens the stream with fflags=nobuffer (live only; a recorded file
