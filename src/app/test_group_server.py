@@ -40,6 +40,10 @@ class FakeController:
         parts = path.strip('/').split('/')
         if path == '/status':
             return {'address': NODE, 'online': True}
+        if path == '/controller':
+            if getattr(self, 'no_controller', False):
+                raise OSError('404')
+            return {'controller': True}
         if parts[0] == 'controller' and len(parts) == 3 and method == 'POST':
             self.counter += 1
             nwid = NODE + f'{self.counter:06x}'
@@ -359,3 +363,13 @@ def test_whole_settings_files_fit_through_the_api(tmp_path):
     finally:
         server.shutdown()
     assert code == 200 and state.settings(NODE, 'me')[1]['files']['osd-presets.json'] == content
+
+
+def test_a_zerotier_without_the_controller_is_named(tmp_path):
+    from group_server import NO_CONTROLLER
+
+    ctl = FakeController()
+    ctl.no_controller = True
+    state = GroupServerState(tmp_path / 'g.json', ctl, clock=lambda: 100, vault=FakeVault())
+    assert state.create('Група', {'callsign': 'Сокіл', 'email': 's@x.com'}) == NO_CONTROLLER
+    assert ctl.networks == {}

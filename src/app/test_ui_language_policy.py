@@ -60,7 +60,7 @@ class UiLanguagePolicyTests(unittest.TestCase):
 
     def test_diagnostics_surface_core_copy_is_ukrainian(self):
         visible = self.visible(self.sources["DiagnosticsPanel.qml"])
-        for expected in ("Діагностика", "Телеметрія: ", "Мережа: ", "Експортувати діагностику", "Закрити"):
+        for expected in ("Діагностика", "Телеметрія: ", "Мережа: ", "Експортувати діагностику", "Закрити", "Для чого"):
             self.assertIn(expected, visible)
         for obsolete in ("Diagnostics", "Telemetry: ", "Network: ", "Export", "Close"):
             self.assertNotIn(obsolete, visible)

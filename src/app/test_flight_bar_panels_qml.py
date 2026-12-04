@@ -387,3 +387,39 @@ def test_flight_bar_link_graph_and_panels():
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "ok" in result.stdout
+
+
+HOVER = r"""
+from PySide6.QtQuick import QQuickWindow
+from PySide6.QtCore import QPointF, QPoint
+from PySide6.QtTest import QTest
+import time
+win = QQuickWindow(); win.resize(1366, 60)
+bar.setProperty("parent", win.contentItem()); win.show()
+for _ in range(30): app.processEvents()
+for name, start in (('flightBarLock1', 'Канал не зашифровано'), ('flightBarStreamKbps1', 'До станції доходить 3,2')):
+    it = child(bar, name)
+    p = it.mapToScene(QPointF(it.property('width') / 2, it.property('height') / 2))
+    QTest.mouseMove(win, QPoint(5, 55)); QTest.mouseMove(win, QPoint(int(p.x()), int(p.y())))
+    end = time.time() + 1.5
+    while time.time() < end: app.processEvents(); time.sleep(0.02)
+    tips = [o.property('text') for o in it.findChildren(QObject) if 'ToolTip' in o.metaObject().className() and o.property('visible')]
+    assert tips and tips[0].startswith(start), (name, tips)
+print('ok')
+"""
+
+
+def test_the_lock_and_the_bitrate_show_their_own_hints():
+    # Owner, 2.0.45 tests: the row's hint lay on top and took the mouse from them.
+    script = SCRIPT[: SCRIPT.index("link = child(bar, 'flightBarLink')")] + HOVER
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=Path(__file__).resolve().parent,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "ok" in result.stdout

@@ -92,14 +92,10 @@ Item {
      }
      Button { objectName: "devicesSearchAgain"; text: devicesModel.scanning ? "Скасувати" : "Шукати ще раз"; Layout.preferredHeight: theme.target; onClicked: devicesModel.scanning ? devicesModel.cancelDiscovery() : devicesModel.discoverOpenIPC(); HoverHint { text: devicesModel.scanning ? "Зупинити поточний пошук." : "Автоматично перевірити доступні безпечні приватні мережі." } }
      Button { text: "Додати вручну"; flat: true; Layout.preferredHeight: theme.target; onClicked: manualPopup.open(); HoverHint { text: "Перевірити камеру безпосередньо за приватною IPv4-адресою." } }
+     // Owner, 2.0.45 tests: flashing over an adapter beside the search, easy to see.
+     Button { objectName: "devicesFlash"; text: "Прошити через адаптер"; Layout.preferredHeight: theme.target; onClicked: root.flashRequested(); HoverHint { delay: 400; text: "Камера нова, із заводською прошивкою чи не запускається: прошити її через USB-UART адаптер або програматор. Станція веде крок за кроком." } }
     }
     ProgressBar { visible: devicesModel.scanning; Layout.fillWidth: true; from: 0; to: Math.max(1, devicesModel.scanTotal); value: devicesModel.scanDone }
-    // Owner, 2.0.44 tests (option 1): no «Сервіс» any more; flashing without a network lives here.
-    RowLayout {
-     Layout.fillWidth: true; spacing: 10
-     Text { text: "Камера не знаходиться (нова, із заводською прошивкою чи не запускається)?"; color: muted; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true }
-     Button { objectName: "devicesFlash"; text: "Прошити через адаптер"; flat: true; Layout.preferredHeight: theme.target; onClicked: root.flashRequested(); HoverHint { text: "Прошити камеру через USB-UART адаптер або програматор. Станція веде крок за кроком." } }
-    }
    }
   }
 
@@ -130,6 +126,23 @@ Item {
        Button { text: "Відомості"; flat: true; onClicked: { selectedFound = modelData; detailsPopup.open() } HoverHint { text: "Показати спостережену ідентичність та технічні відомості." } }
        PrimaryButton { objectName: "foundAdd"; big: false; visible: root.foundActionText(modelData) !== ""; text: root.foundActionText(modelData); onClicked: root.foundAction(modelData); HoverHint { text: "Прошивка та відео мають бути підтверджені до появи пристрою на головному екрані." } }
       }
+     }
+    }
+
+    // Nothing new found: what to do with a camera that does not show up.
+    Rectangle {
+     objectName: "devicesNotFound"
+     visible: !devicesModel.scanning && root.newFound.length === 0
+     Layout.fillWidth: true; implicitHeight: notFoundRow.implicitHeight + 28; radius: theme.radius; color: theme.surface2; border.color: theme.warn
+     RowLayout {
+      id: notFoundRow
+      anchors.left: parent.left; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; anchors.margins: 14
+      spacing: 12
+      ColumnLayout { Layout.fillWidth: true; spacing: 3
+       Text { text: "Камеру не знайдено?"; color: fg; font.pixelSize: 15; font.bold: true }
+       Text { text: "Нова камера із заводською прошивкою або камера, що не запускається, у мережі не видна. Її прошивають через USB-UART адаптер або програматор: станція покаже кожен крок і сама знайде камеру після прошивки."; color: muted; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true }
+      }
+      PrimaryButton { objectName: "devicesFlashCard"; big: false; text: "Прошити через адаптер"; onClicked: root.flashRequested() }
      }
     }
 

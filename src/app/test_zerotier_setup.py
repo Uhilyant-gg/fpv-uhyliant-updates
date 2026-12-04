@@ -110,3 +110,37 @@ def test_the_download_says_who_it_is(monkeypatch, tmp_path):
     monkeypatch.setattr(urllib.request, 'urlopen', urlopen)
     zerotier_setup.ZeroTierSetup._http_download(zerotier_setup.INSTALLER_URL, tmp_path / 'z.msi')
     assert seen['agent'].startswith('FPV-Uhyliant/') and (tmp_path / 'z.msi').read_bytes() == b'msi'
+
+
+def test_a_zerotier_without_the_controller_is_replaced_by_1_14_2():
+    import zerotier_setup as zs
+
+    seen, urls = [], []
+    setup = ZeroTierSetup(
+        download=lambda url, target: (urls.append(url), target.write_bytes(b'msi')),
+        verify=lambda p: True,
+        elevate=lambda msi, token, replace=False: (seen.append(replace), 0)[1],
+        platform='win32',
+        run_async=False,
+        token='t',
+    )
+    setup.fix('no-controller')
+    assert setup.state == 'done' and seen == [True], 'the newer one is removed first'
+    assert urls == [zs.INSTALLER_URL] and '/RELEASES/1.14.2/' in zs.INSTALLER_URL
+
+
+def test_the_replace_flag_reaches_the_elevated_step():
+    import json
+
+    from zerotier_setup import ELEVATED_SCRIPT, run_elevated
+
+    seen = {}
+
+    def run(args, **kw):
+        seen['env'] = kw['env']
+        return type('R', (), {'returncode': 0})()
+
+    run_elevated('a.msi', 't', run=run, replace=True)
+    passed = json.loads(seen['env']['FPV_ZT_ARGS'])
+    assert passed[passed.index('-Replace') + 1] == '1'
+    assert "'/x'" in ELEVATED_SCRIPT and "$Replace -eq '1'" in ELEVATED_SCRIPT

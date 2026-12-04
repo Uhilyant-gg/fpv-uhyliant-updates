@@ -25,8 +25,17 @@ SERVICE = 'ZeroTierOneService'
 
 # Runs elevated. The installer and the pilot's key path come through arguments, not the script text.
 ELEVATED_SCRIPT = r"""
-param([string]$Msi, [string]$Token)
+param([string]$Msi, [string]$Token, [string]$Replace)
 $ErrorActionPreference = 'Stop'
+if ($Msi -and $Replace -eq '1') {
+  # A newer ZeroTier without the network controller: removed first (its identity and networks stay in ProgramData).
+  $keys = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
+  $old = Get-ItemProperty $keys -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like 'ZeroTier One*' -and $_.PSChildName -like '{*}' }
+  foreach ($k in $old) {
+    $u = Start-Process msiexec -ArgumentList @('/x', $k.PSChildName, '/qn', '/norestart') -Wait -PassThru
+    if ($u.ExitCode -ne 0 -and $u.ExitCode -ne 3010) { exit 13 }
+  }
+}
 if ($Msi) {
   $p = Start-Process msiexec -ArgumentList @('/i', "`"$Msi`"", '/qn', '/norestart') -Wait -PassThru
   if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) { exit 10 }
@@ -50,7 +59,7 @@ def token_target(env=None):
     return str(Path(env.get('LOCALAPPDATA') or Path.home()) / 'ZeroTier' / 'authtoken.secret')
 
 
-def run_elevated(msi, token, run=subprocess.run):
+def run_elevated(msi, token, run=subprocess.run, replace=False):
     """Asks Windows once for administrator rights and runs ELEVATED_SCRIPT; returns its exit code
     (or -1 when the pilot said no or it could not start)."""
     script_path = Path(tempfile.gettempdir()) / 'FPV-Uhyliant-ZeroTier-setup.ps1'
@@ -65,6 +74,8 @@ def run_elevated(msi, token, run=subprocess.run):
         str(msi or ''),
         '-Token',
         token,
+        '-Replace',
+        '1' if replace else '0',
     ]
     outer = (
         '$a = $env:FPV_ZT_ARGS | ConvertFrom-Json; '
@@ -107,7 +118,10 @@ def service_registered(run=subprocess.run):
     return result.returncode == 0
 
 
-INSTALLER_URL = 'https://download.zerotier.com/dist/ZeroTier%20One.msi'
+# Pinned to 1.14.2 (owner, 2.0.45 tests): ZeroTier 1.16 and newer have no network controller, so a group server
+# cannot create its networks with them; 1.14.2 joins networks just the same.
+ZT_VERSION = '1.14.2'
+INSTALLER_URL = f'https://download.zerotier.com/RELEASES/{ZT_VERSION}/dist/ZeroTier%20One.msi'
 SITE_URL = 'https://www.zerotier.com/download/'
 SIGNER = 'ZeroTier'
 
@@ -139,6 +153,7 @@ RESULTS = {
     10: ('failed', 'Встановлення ZeroTier не завершилося. Спробуйте ще раз.'),
     11: ('failed', 'Служби ZeroTier немає після встановлення. Спробуйте ще раз або відкрийте сайт ZeroTier.'),
     12: ('failed', 'ZeroTier запущено, але він не відповідає. Перезапустіть комп’ютер.'),
+    13: ('failed', 'Не вдалося прибрати новіший ZeroTier. Видаліть його в «Програми» Windows і натисніть ще раз.'),
     None: ('failed', 'Не вдалося налаштувати ZeroTier. Спробуйте ще раз.'),
 }
 
@@ -195,10 +210,14 @@ class ZeroTierSetup(QObject):
         if self._platform != 'win32':
             self._finish('failed', 'Автоматичне налаштування працює лише на Windows. Відкрийте сайт ZeroTier.')
             return
-        install = service == 'missing'
+        # 'no-controller': ZeroTier 1.16+ is there but cannot be a group server: replaced by 1.14.2.
+        replace = service == 'no-controller'
+        install = service == 'missing' or replace
         self._state = 'downloading' if install else 'installing'
         self._message = (
-            'Завантажую ZeroTier з офіційного сайту…'
+            f'ZeroTier 1.16 і новіші не вміють створювати мережу групи. Завантажую ZeroTier {ZT_VERSION}…'
+            if replace
+            else 'Завантажую ZeroTier з офіційного сайту…'
             if install
             else 'Запускаю ZeroTier. Windows попросить дозвіл — натисніть «Так».'
         )
@@ -225,7 +244,9 @@ class ZeroTierSetup(QObject):
                 self._done.emit(
                     'installing', 'Встановлюю ZeroTier. Windows попросить дозвіл — натисніть «Так», далі все само.'
                 )
-            code = self._elevate(target, self._token)
+            code = (
+                self._elevate(target, self._token, replace=replace) if replace else self._elevate(target, self._token)
+            )
             if target is not None:
                 try:
                     target.unlink()

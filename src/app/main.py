@@ -258,6 +258,7 @@ def main():
         ACCOUNT_DATA / 'group-server.json',
         serve=not x.first_run_acceptance_smoke,
         vault=WindowsCredentialSecretStore(),
+        zerotier_setup=zerotier_setup,
     )
     harness.mark('restore', detail={'savedDevices': d.count})
     home = HomeDashboard(d)
