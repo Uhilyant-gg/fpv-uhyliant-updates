@@ -98,6 +98,10 @@ assert find("agentConfirm").property("visible") and not agent.enabled, "nothing 
 find("agentConfirmYes").clicked.emit()
 app.processEvents()
 assert not agent.enabled and "скрипт" in text("agentMessage")
+assert not find("agentDetails").property("visible"), "the rare settings stay folded"
+find("agentToggle").clicked.emit()
+app.processEvents()
+assert find("agentDetails").property("visible")
 assert find("agentFailsafe_stop").property("checked")
 find("agentFailsafe_values").clicked.emit()
 app.processEvents()

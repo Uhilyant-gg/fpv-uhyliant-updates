@@ -26,6 +26,13 @@ Item {
  readonly property bool hasNight: typeof cameraNight !== "undefined" && cameraNight !== null
  readonly property bool hasAgent: typeof cameraAgent !== "undefined" && cameraAgent !== null
  property bool confirmAgent: false
+ // Owner, 2026-12-04 (option 1): the main things on top, the rare ones folded.
+ property bool allChannels: false
+ // Nothing known about the channels yet (a joystick without its stick setup): show them all.
+ readonly property bool anyRole: { for (var i = 0; i < roles.length; i++) if (roles[i]) return true; return false }
+ property bool droneOpen: false
+ // A channel's position in words, for the switches' rows.
+ function posText(us) { return us === undefined ? "" : (us < 1300 ? "внизу" : (us > 1700 ? "вгорі" : "посередині")) }
 
  function healthColor(health) {
   return health === "ready" ? green : (health === "problem" ? red : (health === "attention" ? amber : sub))
@@ -135,6 +142,7 @@ Item {
       model: root.ch.length
       RowLayout {
        required property int index
+       visible: root.allChannels || !root.anyRole || (root.roles[index] || "") !== ""
        Layout.fillWidth: true
        spacing: 6
        Text { text: "К" + (index + 1); color: root.fg; font.pixelSize: 12; font.bold: true; Layout.preferredWidth: 26 }
@@ -150,6 +158,14 @@ Item {
        Text { text: root.roles[index] || ""; color: root.sub; font.pixelSize: 11; elide: Text.ElideRight; Layout.preferredWidth: 110 }
       }
      }
+    }
+    Button {
+     objectName: "controllerAllChannels"
+     visible: root.ch.length > 0 && root.anyRole
+     flat: true; font.pixelSize: 12
+     text: (root.allChannels ? "Лише ті, що щось роблять ▴" : "Усі канали (" + root.ch.length + ") ▸")
+     onClicked: root.allChannels = !root.allChannels
+     HoverHint { text: "Звичайно видно стіки й канали призначених тумблерів; тут — усі канали, як їх видає пульт." }
     }
     // Setup wizard.
     ColumnLayout {
@@ -194,71 +210,67 @@ Item {
      Rectangle {
       required property var modelData
       readonly property string key: modelData.key
+      readonly property int chan: modelData.channel === undefined ? -1 : modelData.channel
       objectName: key === "swap" ? "swapSwitchSection" : "controllerAction_" + key
       Layout.fillWidth: true
-      implicitHeight: actionRow.implicitHeight + 16
-      radius: 8
+      implicitHeight: actionRow.implicitHeight + 8
+      radius: 6
       color: theme.surface2
       border.color: modelData.learning ? root.blue : theme.line
       RowLayout {
        id: actionRow
        anchors.fill: parent
-       anchors.margins: 8
+       anchors.leftMargin: 10; anchors.rightMargin: 6; anchors.topMargin: 4; anchors.bottomMargin: 4
        spacing: 8
-       ColumnLayout {
-        Layout.fillWidth: true
-        spacing: 1
-        Text { text: modelData.name; color: root.fg; font.bold: true; font.pixelSize: 13 }
-        Text { text: modelData.hint; color: root.sub; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+       Text {
+        text: modelData.name; color: root.fg; font.bold: true; font.pixelSize: 13
+        elide: Text.ElideRight; Layout.fillWidth: true
+        HoverHint { text: modelData.hint }
+       }
+       // The IR-cut filter by hand, in its own row (no separate block).
+       Row {
+        visible: key === "ircut" && root.hasNight
+        spacing: 4
+        Button { objectName: "nightDay"; text: "День"; flat: true; font.pixelSize: 12; implicitHeight: 28; topPadding: 2; bottomPadding: 2; enabled: root.hasNight && !cameraNight.busy; highlighted: root.hasNight && cameraNight.mode === "day"; onClicked: cameraNight.setNight(false) }
+        Button { objectName: "nightNight"; text: "Ніч"; flat: true; font.pixelSize: 12; implicitHeight: 28; topPadding: 2; bottomPadding: 2; enabled: root.hasNight && !cameraNight.busy; highlighted: root.hasNight && cameraNight.mode === "night"; onClicked: cameraNight.setNight(true) }
+        Button {
+         objectName: "nightUnstick"; text: "Клацнути"; flat: true; font.pixelSize: 12; implicitHeight: 28; topPadding: 2; bottomPadding: 2; enabled: root.hasNight && !cameraNight.busy; onClicked: cameraNight.unstick()
+         HoverHint { text: "Якщо вдень картинка чорно-біла — шторка запала: станція клацне нею кілька разів." }
+        }
        }
        Text {
         objectName: key === "swap" ? "swapChannel" : "controllerActionChannel_" + key
         text: key === "swap" ? controllerActions.swapText : modelData.text
-        color: modelData.assigned ? root.fg : root.sub; font.pixelSize: 13
+        color: modelData.assigned ? root.fg : root.sub; font.pixelSize: 12
         horizontalAlignment: Text.AlignRight; wrapMode: Text.WordWrap
-        Layout.preferredWidth: modelData.learning ? 170 : 100
+        Layout.preferredWidth: modelData.learning ? 170 : 90
+       }
+       Text {
+        objectName: "controllerActionPos_" + key
+        visible: modelData.assigned && !modelData.learning && chan >= 0 && chan < root.ch.length
+        text: visible ? (modelData.kind === "axis" ? root.ch[chan] : root.posText(root.ch[chan])) : ""
+        color: root.blue; font.pixelSize: 12; font.features: { "tnum": 1 }
+        horizontalAlignment: Text.AlignRight; Layout.preferredWidth: 70
        }
        Button {
         objectName: key === "swap" ? "assignSwap" : "controllerAssign_" + key
-        text: modelData.learning ? "Скасувати" : "Призначити"
+        text: modelData.learning ? "Скасувати" : (modelData.assigned ? "Змінити" : "Призначити")
+        flat: true; font.pixelSize: 12; implicitHeight: 28; topPadding: 2; bottomPadding: 2
         enabled: !controllerActions.learning || modelData.learning
         onClicked: modelData.learning ? controllerActions.cancelLearning() : controllerActions.learn(key)
        }
        Button {
         objectName: key === "swap" ? "clearSwap" : "controllerClear_" + key
-        text: "Прибрати"; flat: true
+        text: "✕"; flat: true; font.pixelSize: 12; implicitHeight: 28; topPadding: 2; bottomPadding: 2
         visible: modelData.assigned && !modelData.learning
         onClicked: controllerActions.clear(key)
+        HoverHint { text: "Прибрати тумблер з цієї дії." }
        }
       }
      }
     }
+    Text { objectName: "nightMessage"; visible: text !== ""; text: root.hasNight ? cameraNight.message : ""; color: root.sub; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true }
     Text { objectName: "swapMessage"; visible: text !== ""; text: controllerActions.message; color: root.amber; wrapMode: Text.WordWrap; Layout.fillWidth: true; font.pixelSize: 12 }
-
-    // The IR-cut filter by hand: a stuck one leaves the picture black-and-white in daylight.
-    Rectangle {
-     objectName: "controllerNight"
-     visible: root.hasNight
-     Layout.fillWidth: true
-     implicitHeight: nightColumn.implicitHeight + 16
-     radius: 8; color: theme.surface2; border.color: theme.line
-     ColumnLayout {
-      id: nightColumn
-      anchors.fill: parent; anchors.margins: 8; spacing: 6
-      Text { text: "Шторка камери"; color: root.fg; font.bold: true; font.pixelSize: 13 }
-      Text {
-       text: "Якщо вдень картинка чорно-біла — шторка запала: натисніть «Клацнути»."
-       color: root.sub; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true
-      }
-      RowLayout {
-       spacing: 6
-       Button { objectName: "nightDay"; text: "День"; enabled: root.hasNight && !cameraNight.busy; highlighted: root.hasNight && cameraNight.mode === "day"; onClicked: cameraNight.setNight(false) }
-       Button { objectName: "nightNight"; text: "Ніч"; enabled: root.hasNight && !cameraNight.busy; highlighted: root.hasNight && cameraNight.mode === "night"; onClicked: cameraNight.setNight(true) }
-       Button { objectName: "nightUnstick"; text: "Клацнути"; enabled: root.hasNight && !cameraNight.busy; onClicked: cameraNight.unstick() }
-      }
-      Text { visible: text !== ""; text: root.hasNight ? cameraNight.message : ""; color: root.sub; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true }
-     }
-    }
 
     // The drone's controls over IP (owner, 2026-12-03): radio → station → our agent on the camera → the
     // flight controller. On and off only on the ground; the failsafe like a receiver's.
@@ -273,7 +285,18 @@ Item {
       anchors.fill: parent; anchors.margins: 8; spacing: 6
       RowLayout {
        Layout.fillWidth: true
-       Text { text: "Керування дроном через станцію"; color: root.fg; font.bold: true; font.pixelSize: 13; Layout.fillWidth: true }
+       Button {
+        objectName: "agentToggle"
+        flat: true; Layout.fillWidth: true
+        onClicked: root.droneOpen = !root.droneOpen
+        contentItem: RowLayout {
+         spacing: 6
+         Text { text: "Керування дроном через станцію"; color: root.fg; font.bold: true; font.pixelSize: 13 }
+         Text { text: root.hasAgent ? "· " + (cameraAgent.enabled ? "працює" : "вимкнено") : ""; color: root.hasAgent && cameraAgent.enabled ? root.green : root.sub; font.pixelSize: 12; Layout.fillWidth: true; elide: Text.ElideRight }
+         Text { text: root.droneOpen || root.confirmAgent ? "▾" : "▸"; color: root.sub; font.pixelSize: 13 }
+        }
+        background: Item {}
+       }
        Switch {
         objectName: "agentSwitch"
         checked: root.hasAgent && cameraAgent.enabled
@@ -284,6 +307,11 @@ Item {
         }
        }
       }
+      ColumnLayout {
+       objectName: "agentDetails"
+       visible: root.droneOpen || root.confirmAgent
+       Layout.fillWidth: true
+       spacing: 6
       Text {
        text: "Канали пульта йдуть через станцію й камеру в польотник — як з приймача. Вмикається й вимикається лише на землі."
        color: root.sub; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true
@@ -336,6 +364,8 @@ Item {
        text: "Запам’ятати поточні положення пульта"
        onClicked: cameraAgent.captureFailsafe()
       }
+      }
+      // Messages show even when folded: a refusal must be seen.
       Text { objectName: "agentMessage"; visible: text !== ""; text: root.hasAgent ? cameraAgent.message : ""; color: root.amber; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
      }
     }

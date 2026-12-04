@@ -22,6 +22,12 @@
 
 ## Open items (keep current)
 
+- 2.0.42 (collecting, not released): «Пульт» reorganised (owner, option 1): status + sticks on top; only the
+  channels that do something (sticks, assigned switches; all shown while none is known), «Усі канали (N) ▸»
+  for the rest; switches as compact one-line rows (hint under the mouse, live position «вгорі/посередині/
+  внизу» or the knob's value, «Призначити»/«Змінити», ✕); «День / Ніч / Клацнути» inside the «Шторка» row (no
+  separate block); «Керування дроном через станцію» folded with its state in the title, the switch stays in
+  the title, messages show even folded. Release only on «випускай».
 - 2.0.41 (2026-12-04): RELEASED to the test channel (PR #255, run 47352754199 green; public manifest =
   2.0.41). Next: the owner tests 2.0.41 and picks what to add next. Owner's remarks on 2.0.40: Starlink panel — more room at the right edge,
   no «Деталі» / «Перевірити зараз» (the station polls every 3 s), the dish address is a row in «Зв’язок»;
