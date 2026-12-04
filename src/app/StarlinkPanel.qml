@@ -81,7 +81,8 @@ Item {
   contentWidth: availableWidth
   ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
  ColumnLayout {
-  width: scroll.availableWidth
+  // Room for the scroll bar on the right (owner, 2026-12-04: the values stood at the window's edge).
+  width: scroll.availableWidth - 14
   spacing: 12
 
   RowLayout {
@@ -239,6 +240,7 @@ Item {
     id: factsColumn
     anchors.fill: parent
     anchors.margins: 10
+    anchors.leftMargin: 14; anchors.rightMargin: 18
     spacing: 4
     Repeater {
      model: root.facts2
@@ -250,7 +252,7 @@ Item {
       GridLayout {
        Layout.fillWidth: true
        columns: 2
-       columnSpacing: 12; rowSpacing: 2
+       columnSpacing: 32; rowSpacing: 2
        Repeater {
         model: modelData.items
         RowLayout {
