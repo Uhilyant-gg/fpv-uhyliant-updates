@@ -98,45 +98,94 @@ def jst(x, y, n, vertical=False):
 
 
 def camera_back(x, y, size=250):
-    """The back of the SSC30KQ module as on the owner's reference (2.0.45 tests): black board, copper corner
-    holes, the aluminium heatsink low in the middle, the GND / SPEAKER / MIC / GND connector on the left and
-    the two tiny RX1 / TX1 pads right of the heatsink, near the bottom-right connector.
-    Returns the drawing, the pads' point and the left connector's lowest GND pin."""
+    """The back of the SSC30KQ module, laid out as on the owner's reference photo (2.0.45 tests): the flat
+    cable socket on top, the big «PPT» chip top right, the «USB» connector top left, the 7-pin connector on
+    the right, two screws in the middle, the «AUDIO» connector (GND / SPEAKER / MIC / GND) low on the left,
+    the heatsink (upright fins) low in the middle, the 5-pin connector at the bottom right and the two tiny
+    RX1 / TX1 pads at the bottom edge between the heatsink and that connector.
+    Returns the drawing, the pads' point and the left connector's lowest GND box."""
+
+    def u(v):
+        return v * size
+
     s = "<g filter='url(#sh)'>"
     s += f"<rect x='{x}' y='{y}' width='{size}' height='{size}' rx='8' fill='#141618'/>"
     for cx, cy in ((x + 14, y + 14), (x + size - 14, y + 14), (x + 14, y + size - 14), (x + size - 14, y + size - 14)):
         s += f"<circle cx='{cx}' cy='{cy}' r='11' fill='#c8743a'/><circle cx='{cx}' cy='{cy}' r='6' fill='#0d1117'/>"
-    s += jst(x + 40, y + 8, 6)  # top
-    s += jst(x + size - 30, y + 40, 6, True)  # right
-    s += jst(x + size - 72, y + size - 30, 4)  # bottom right
-    s += chip(x + 120, y + 40, 60, 40, "", 8)
-    s += chip(x + 40, y + 60, 34, 34, "", 5)
-    s += f"<circle cx='{x + 100}' cy='{y + 125}' r='9' fill='#6e7681'/><circle cx='{x + 200}' cy='{y + 125}' r='9' fill='#6e7681'/>"
-    # The aluminium heatsink.
-    hx, hy, hw, hh = x + 60, y + 140, 95, 96
+    # Small parts scattered over the board.
+    for fx, fy, fw, fh in (
+        (0.38, 0.14, 0.05, 0.03),
+        (0.4, 0.21, 0.03, 0.05),
+        (0.46, 0.3, 0.06, 0.04),
+        (0.55, 0.32, 0.05, 0.03),
+        (0.63, 0.31, 0.04, 0.03),
+        (0.42, 0.4, 0.04, 0.05),
+        (0.6, 0.42, 0.05, 0.04),
+        (0.8, 0.53, 0.06, 0.04),
+        (0.58, 0.55, 0.04, 0.05),
+        (0.66, 0.6, 0.12, 0.06),
+        (0.6, 0.7, 0.05, 0.04),
+        (0.72, 0.72, 0.06, 0.06),
+        (0.6, 0.79, 0.04, 0.04),
+        (0.82, 0.7, 0.05, 0.05),
+        (0.22, 0.9, 0.24, 0.03),
+        (0.33, 0.4, 0.05, 0.06),
+    ):
+        s += f"<rect x='{x + u(fx):.1f}' y='{y + u(fy):.1f}' width='{u(fw):.1f}' height='{u(fh):.1f}' rx='1' fill='#25292e' stroke='#3a3f45' stroke-width='0.6'/>"
+    # The flat cable socket on top.
+    s += f"<rect x='{x + u(0.16)}' y='{y + u(0.015)}' width='{u(0.32)}' height='{u(0.07)}' rx='2' fill='#0b0c0d' stroke='#3a3f45'/>"
+    for i in range(12):
+        s += (
+            f"<rect x='{x + u(0.18) + i * u(0.024):.1f}' y='{y + u(0.06):.1f}' width='3' height='5' fill='url(#gold)'/>"
+        )
+    # The big chip top right and the flash chip on the left.
+    s += chip(x + u(0.52), y + u(0.04), u(0.32), u(0.2), "PPT", 8)
+    s += chip(x + u(0.2), y + u(0.2), u(0.13), u(0.17), "", 4)
+    # Connectors: «USB» top left, 7 pins on the right, 5 pins at the bottom right.
+    s += jst(x + u(0.035), y + u(0.14), 4, True)
+    s += (
+        f"<text x='{x + u(0.165):.1f}' y='{y + u(0.27):.1f}' font-size='7' fill='#8b949e' "
+        f"transform='rotate(-90 {x + u(0.165):.1f} {y + u(0.27):.1f})' text-anchor='middle'>USB</text>"
+    )
+    s += jst(x + size - 32, y + u(0.12), 7, True)
+    s += jst(x + u(0.57), y + size - 30, 5)
+    # Two screws in the middle.
+    for sx in (0.29, 0.73):
+        cx, cy = x + u(sx), y + u(0.47)
+        s += f"<circle cx='{cx}' cy='{cy}' r='10' fill='#0b0c0d' stroke='#555c63'/>"
+        s += f"<path d='M{cx - 5},{cy} h10 M{cx},{cy - 5} v10' stroke='#6e7681' stroke-width='2'/>"
+    s += text(x + u(0.07), y + u(0.5), "254 R", 7, "#8b949e")
+    # The heatsink, upright fins.
+    hx, hy, hw, hh = x + u(0.19), y + u(0.53), u(0.34), u(0.35)
     s += f"<rect x='{hx}' y='{hy}' width='{hw}' height='{hh}' rx='3' fill='url(#alu)' stroke='#8a939b'/>"
-    for i in range(1, 8):
-        s += f"<line x1='{hx + 4}' y1='{hy + i * 12}' x2='{hx + hw - 4}' y2='{hy + i * 12}' stroke='#9aa3ab' stroke-width='1.5'/>"
-    # The left connector: GND, SPEAKER, MIC, GND from the top.
-    lx, ly = x + 4, y + 120
+    for i in range(1, 7):
+        fx = hx + i * hw / 7
+        s += f"<line x1='{fx:.1f}' y1='{hy + 4}' x2='{fx:.1f}' y2='{hy + hh - 4}' stroke='#9aa3ab' stroke-width='1.5'/>"
+    # The «AUDIO» connector low on the left: GND, SPEAKER, MIC, GND from the top.
+    lx, ly = x + u(0.035), y + u(0.58)
     s += jst(lx, ly, 4, True)
+    s += (
+        f"<text x='{x + u(0.165):.1f}' y='{y + u(0.71):.1f}' font-size='7' fill='#8b949e' "
+        f"transform='rotate(-90 {x + u(0.165):.1f} {y + u(0.71):.1f})' text-anchor='middle'>AUDIO</text>"
+    )
     s += "</g>"
     names = ["GND", "SPEAKER", "MIC", "GND"]
+    top = ly - 6
     for i, n in enumerate(names):
-        by = ly - 10 + i * 24
+        by = top + i * 24
         s += f"<rect x='{x - 110}' y='{by}' width='92' height='22' fill='#ffffff' stroke='#111'/>"
         s += text(x - 64, by + 16, n, 12, "#111", "bold", "middle")
-        s += f"<line x1='{x - 18}' y1='{by + 11}' x2='{lx}' y2='{ly + 10 + i * 14}' stroke='#c9d1d9' stroke-width='1'/>"
+        s += f"<line x1='{x - 18}' y1='{by + 11}' x2='{lx + 11}' y2='{ly + 10 + i * 14}' stroke='#c9d1d9' stroke-width='1.2'/>"
         if i < 3:
             s += f"<path d='M{x - 124},{by + 6} l9,9 m0,-9 l-9,9' stroke='#f85149' stroke-width='2.5'/>"
-    gnd = (x - 110, ly - 10 + 3 * 24 + 11)
-    # The two pads, circled.
-    pads = (hx + hw + 12, y + size - 22)
-    s += f"<circle cx='{pads[0]}' cy='{pads[1]}' r='3' fill='url(#gold)'/><circle cx='{pads[0] + 7}' cy='{pads[1]}' r='3' fill='url(#gold)'/>"
-    s += f"<circle cx='{pads[0] + 3}' cy='{pads[1]}' r='11' fill='none' stroke='#f85149' stroke-width='3'/>"
+    gnd = (x - 110, top + 3 * 24 + 11)
+    # The two pads at the bottom edge, between the heatsink and the bottom connector, circled.
+    px, py = x + u(0.525), y + u(0.925)
+    s += f"<circle cx='{px - 3}' cy='{py + 3}' r='3' fill='url(#gold)'/><circle cx='{px + 3}' cy='{py - 3}' r='3' fill='url(#gold)'/>"
+    s += f"<circle cx='{px}' cy='{py}' r='11' fill='none' stroke='#f85149' stroke-width='3'/>"
     s += text(x + size / 2, y - 26, "Модуль камери SSC30KQ", 15, "#e6edf3", "bold", "middle")
     s += text(x + size / 2, y - 8, "(тильна сторона)", 13, "#e6edf3", "bold", "middle")
-    return s, pads, gnd
+    return s, (px, py), gnd
 
 
 def adapter_png():
@@ -166,7 +215,7 @@ def uart_png():
     body += cam
     # A magnifier on the pads (RX1 left, TX1 right), below the module, clear of the labels.
     mx, my = 600, 360
-    body += f"<path d='M{mx + 18},{my - 22} L{pads[0] - 2},{pads[1] + 9}' stroke='#f2a33a' stroke-width='3'/>"
+    body += f"<path d='M{pads[0]},{pads[1] + 11} L{pads[0]},{my - 50} L{mx + 12},{my - 26}' stroke='#f2a33a' stroke-width='3' fill='none'/>"
     body += f"<circle cx='{mx}' cy='{my}' r='28' fill='#1a1208' stroke='#f2a33a' stroke-width='3'/>"
     body += f"<circle cx='{mx - 9}' cy='{my + 2}' r='8' fill='url(#gold)'/><circle cx='{mx + 10}' cy='{my - 4}' r='8' fill='url(#gold)'/>"
     by = my + 36
@@ -189,8 +238,8 @@ def uart_png():
     body += text(10, 54, "3V3 і +5V не під’єднувати (✕): камера живиться від свого джерела.", 12, "#f85149")
     body += text(10, 74, "GND — нижній контакт лівого роз’єму", 12, "#c9d1d9")
     body += text(10, 92, "(GND / SPEAKER / MIC / GND).", 12, "#c9d1d9")
-    body += text(10, 116, "RX1 і TX1 — дві крихітні площадки праворуч", 12, "#f2cc60")
-    body += text(10, 134, "від радіатора, біля нижнього правого роз’єму:", 12, "#f2cc60")
+    body += text(10, 116, "RX1 і TX1 — дві крихітні площадки внизу плати,", 12, "#f2cc60")
+    body += text(10, 134, "між радіатором і нижнім роз’ємом (обведено):", 12, "#f2cc60")
     body += text(10, 152, "до них треба припаяти тонкі дроти.", 12, "#f2cc60")
     return svg(body, UART_H)
 
