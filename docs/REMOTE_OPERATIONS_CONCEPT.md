@@ -605,5 +605,6 @@ Account and ends by switching to the new account (restart).
   matching way by itself; installs the CH341A driver (one Windows «Так»); saves the camera's original
   firmware first (kept by the chip's serial) so it can always be put back; after flashing finds the camera
   on the network, checks the video and adds it to home. The chip's serial is also the key for the licences.
-- Not decided yet: which adapter and programmer the owner has (3.3 V?), which boards besides the SSC30KQ.
-- To be done in its own session (big topic); verified only on the owner's hardware.
+- Owner (2026-12-04): any adapter (the instructions use the most common: CP2102 «USB TO TTL» / CH340), the
+  SSC30KQ only for now; built in this session following his reference guide (UART pads RX1/TX1 near the
+  SPEAKER/MIC connector; CH341A jumper 1-2, «25xx» slot, WCH driver). Verified only on simulated hardware so far.

@@ -233,11 +233,22 @@
 - Raspberry Pi (owner, 2026-12-04): NOT now. Later the same way as cameras (option 1): one «Пристрої» list,
   the station tells a camera from a Pi by itself, installs our agent, checks what is attached. Also to fix:
   «НОВІ КАМЕРИ» / «МОЇ КАМЕРИ» in DevicesPanel.qml → «пристрої» (owner's words rule).
-- Camera flashing beyond the network (owner, 2026-12-04: BOTH ways, explained for first-timers): USB-UART
-  (U-Boot + the station's TFTP) and a CH341A programmer with a SOIC-8 clip; auto-detect the adapter, step by
-  step with pictures, backup of the original firmware, verify, then add the camera by itself. Plan in
-  docs/REMOTE_OPERATIONS_CONCEPT.md («Camera flashing beyond the network»). NEXT SESSION; ask the owner
-  which adapter/programmer (3.3 V?) and boards he has.
+- Camera flashing beyond the network (owner, 2026-12-04: BOTH ways, for first-timers; any adapter, the
+  instructions use the most common; SSC30KQ only): BUILT, NOT verified on hardware. «Сервіс» → «Прошивка
+  камери» → «Прошити через адаптер або програматор» (CameraFlashPanel.qml, camera_flash.py): one step at a
+  time with drawn pictures; the station checks each step. UART (uboot_console.py, pyserial): finds the adapter
+  by itself, stops U-Boot by sending Ctrl-C/Enter/Esc at power-on (vendor prompt «Anjoy #»), reads `sf probe 0`
+  and `printenv`, gives the camera an address next to the PC's and pings it, saves boot+env (0x50000) via
+  `md.b`, serves uImage/rootfs from its own TFTP (tftp_server.py) and writes them (nor_layout.py: 16 MiB =
+  kernel 3 MiB @0x50000, rootfs 10 MiB @0x350000; 8 MiB = 2/5 MiB @0x50000/0x250000), each part CRC32-checked
+  in RAM and after read-back, then setenv bootargs (the camera's own LX_MEM / mma_heap kept — stops if
+  missing) + bootcmd, saveenv, reset. Programmer (ch341a.py): WinUSB via pyusb+libusb-package or WCH's own
+  driver via CH341DLL (CH341StreamSPI4); JEDEC check, reads the whole chip twice and saves it, composes the
+  image (the camera's own boot loader kept, env rebuilt with CRC), writes only changed 64 KiB blocks and reads
+  each back. Firmware: the official OpenIPC fpv package for ssc30kq/imx335 (acquisition.fetch_package, SHA-256).
+  The owner's reference guide (R2D2 PDF): UART pads RX1/TX1 on the back near SPEAKER/MIC, CP2102 «USB TO TTL»,
+  CH341A jumper 1-2, «25xx» slot, chip notch = pin 1, WCH driver. Open: verify on the owner's camera; Windows
+  firewall for TFTP (port 69); auto-adding the camera after flashing; licences later.
 - Firmware licences (owner's idea, 2026-12-04; draft concept recorded, details later): the operator buys
   licences in the station, the balance is shown there, one licence is spent when our firmware is installed
   on a device, no licence = no flashing. Draft written to docs/REMOTE_OPERATIONS_CONCEPT.md («Firmware

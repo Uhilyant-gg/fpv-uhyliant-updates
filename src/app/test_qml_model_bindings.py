@@ -82,6 +82,7 @@ MODELS = {
     "fcLink": ("fc_link", "FcLinkRuntime"),
     "controllerActions": ("controller_actions", "ControllerActions"),
     "videoPresets": ("video_presets", "VideoPresetsRuntime"),
+    "cameraFlash": ("camera_flash", "CameraFlash"),
     "connectionsRuntime": ("connections_runtime", "ConnectionsRuntime"),
 }
 

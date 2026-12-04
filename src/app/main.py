@@ -250,6 +250,10 @@ def main():
     streams = StreamWorkspace(d)
     fw = FirmwareCenter(d)
     acquisition = OpenIPCFirmwareAcquisition(fw, DATA / 'firmware-cache')
+    from camera_flash import CameraFlash
+
+    # Flashing a camera without the network: a USB-UART adapter or a CH341A programmer (owner, 2026-12-04).
+    camera_flash = CameraFlash(acquisition, DATA / 'camera-backups')
     fwexec = FirmwareExecutor(fw)
     credentials = CameraCredentials()
     presets = CameraPresets(d)
@@ -298,6 +302,7 @@ def main():
         streams,
         fw,
         acquisition,
+        camera_flash,
         fwexec,
         fwsession,
         credentials,
@@ -646,6 +651,7 @@ def main():
         ('streamWorkspace', streams),
         ('firmwareCenter', fw),
         ('firmwareAcquisition', acquisition),
+        ('cameraFlash', camera_flash),
         ('firmwareExecutor', fwexec),
         ('firmwareUpdateSession', fwsession),
         ('cameraCredentials', credentials),

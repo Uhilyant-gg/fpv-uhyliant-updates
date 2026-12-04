@@ -435,6 +435,50 @@ class OpenIPCFirmwareAcquisition(QObject):
         self._set('verified', selection=selection)
         return True
 
+    def fetch_package(self, platform, sensor, variant='fpv'):
+        """The verified official package for a camera that is not on the network yet (flashing over the UART
+        or with a programmer, owner 2026-12-04): the newest build of the variant, downloaded and checked by
+        its SHA-256 like any other. Returns the path; raises ValueError with a plain reason."""
+        if not self._catalog and not self.refresh():
+            raise ValueError(self._status.get('reason') or 'Каталог OpenIPC недоступний')
+        matches = [
+            x
+            for x in self._catalog
+            if x.get('platform') == _text(platform).lower()
+            and x.get('sensor') == _text(sensor).lower()
+            and x.get('variant') == variant
+        ]
+        if not matches:
+            raise ValueError(f'В офіційному каталозі OpenIPC немає прошивки {variant} для {platform}/{sensor}')
+        artifact = max(matches, key=lambda x: (x.get('build', ''), x.get('channel', '')))
+        expected = _sha(artifact.get('sha256'))
+        try:
+            size = int(artifact.get('size'))
+        except (TypeError, ValueError):
+            size = 0
+        if not _official_url(artifact.get('url')) or not expected or size <= 0 or size > MAX_FIRMWARE_BYTES:
+            raise ValueError('Невалідні метадані прошивки')
+        self.cache.mkdir(parents=True, exist_ok=True)
+        target = self.cache / ('openipc-' + expected[:16] + '.tgz')
+        if target.is_file() and verify_download(target, artifact):
+            return str(target)
+        request = urllib.request.Request(
+            artifact['url'],
+            headers={'Accept': 'application/octet-stream', 'User-Agent': 'FPV-Uhyliant/firmware-acquisition'},
+        )
+        with self.opener(request, timeout=NETWORK_TIMEOUT) as response:
+            data = _read_response(response, size)
+        fd, tmp = tempfile.mkstemp(prefix='openipc-', suffix='.part', dir=self.cache)
+        os.close(fd)
+        try:
+            Path(tmp).write_bytes(data)
+            if not verify_download(tmp, artifact):
+                raise ValueError('SHA-256 або розмір завантаження не збігається')
+            os.replace(tmp, target)
+        finally:
+            Path(tmp).unlink(missing_ok=True)
+        return str(target)
+
     @Slot()
     def reset(self):
         self._generation += 1
