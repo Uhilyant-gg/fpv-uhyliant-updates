@@ -19,10 +19,16 @@
 - Owner rule (2026-12-01): when anything is unclear, ask first and propose options (how to do it better,
   the recommended one marked); do the work only after the owner agrees.
 - A new big topic starts in a new session; keep the open items below current so the next session can start from them.
+- Owner rule (2026-12-04): after EVERY new release, make a check list for the owner (an artifact page like
+  «Тести 2.0.43»: one line per check, only «так/ні» buttons and a note field, the result copied back as text);
+  only what changed in that release plus what is still unchecked from the previous list.
 
 ## Open items (keep current)
 
-- 2.0.44 (2026-12-04): being released (owner: «разом із декодером, перемикач не потрібен»). VIDEO DELAY (owner
+- 2.0.44 (2026-12-04): PR #258 open, CI was running at the end of the session (head e0681d1). NEXT SESSION
+  FIRST: check PR #258 CI; green → merge, run the release (same as 2.0.43), verify the public test manifest =
+  2.0.44, then make the «Тести 2.0.44» check list (owner rule above; carry over unchecked 23–26 from 2.0.43).
+  Owner: «разом із декодером, перемикач не потрібен». VIDEO DELAY (owner
   chose option B after the measurements): every camera video (Main.qml `player`, `secondaryPlayer`, ExtraVideoWindow) is now LowLatencyPlayer
   (low_latency_player.py, QML `import Uhyliant.Video`): PyAV (`av` in requirements, `--collect-all av` in the
   Windows builds, startup probe «pyav») opens the stream with fflags=nobuffer (live only; a recorded file
