@@ -11,7 +11,10 @@ Item {
  function prepareAutomatic(){if(!deviceBox.currentValue||firmwareExecutor.busy)return;firmwareUpdateSession.disableTransport();firmwareCenter.reset();bindDevice();if(firmwareAcquisition.prepareRecommended(deviceBox.currentValue)){firmwareCenter.prepareAutomaticUpgrade(deviceBox.currentValue)}}
  function phase(){var s=firmwareExecutor.status.state;if(s==="executing")return "Оновлення";if(s==="reboot-pending")return "Перезапуск";if(s==="rediscovering")return "Перевірка";if(firmwareAcquisition.status.state==="loading")return "Підготовка";if(firmwareAcquisition.status.state==="downloading")return "Завантаження";return ""}
  function stateText(){if(sessionResult.state==="verified"){var streams=sessionResult.verification.streams||[];return streams.length?"Камеру оновлено до "+sessionResult.observedFirmware+". Відеопотік перевірено, камера додана на головний екран.":"Прошивку оновлено до "+sessionResult.observedFirmware+", але відеопотік не підтверджено. Камера залишиться поза головним екраном до повторної перевірки."}if(sessionResult.state==="error"||sessionResult.state==="blocked")return sessionResult.reason||"Оновлення не завершено";if(firmwareAcquisition.status.reason)return firmwareAcquisition.status.reason;if(selectedFirmware.reason)return selectedFirmware.reason;if(firmwareCenter.executionPlan.ready)return "Все готово. Оновлення запуститься лише після вашого підтвердження.";if(!hw.ready)return "Потрібна камера з OpenIPC, у якої станція прочитала чип і сенсор.";if(automaticProfile==="")return "Для чипа й сенсора цієї камери немає однозначно підтримуваної прошивки.";return "Перевірте доступне оновлення."}
- Component.onCompleted:activeDevice()
+ Component.onCompleted:{activeDevice();firmwareAcquisition.checkUpdates()}
+ // Every camera with its firmware; the one that needs an update has «Потрібно оновити» (owner, 2.0.44 tests).
+ readonly property var updateRows:(devicesModel.items,firmwareAcquisition.status,firmwareAcquisition.deviceRows())
+ function updateCamera(id){if(firmwareExecutor.busy)return;selectDevice(id);if(hw.ready&&automaticProfile!=="")prepareAutomatic()}
  property bool flashOpen:false
  ScrollView{anchors.fill:parent;clip:true
   ColumnLayout{width:root.width;spacing:12
@@ -20,7 +23,24 @@ Item {
    Rectangle{Layout.fillWidth:true;implicitHeight:cameraCard.implicitHeight+24;radius:10;color:theme.surface2;border.color:hw.ready?green:line
     ColumnLayout{id:cameraCard;anchors.fill:parent;anchors.margins:12;spacing:7
      Text{text:"КАМЕРА";color:sub;font.bold:true}
-     ComboBox{id:deviceBox;Layout.fillWidth:true;model:devicesModel.items;textRole:"name";valueRole:"id";enabled:!firmwareExecutor.busy;onCurrentValueChanged:root.bindDevice()}
+     ComboBox{id:deviceBox;visible:false;Layout.fillWidth:true;model:devicesModel.items;textRole:"name";valueRole:"id";enabled:!firmwareExecutor.busy;onCurrentValueChanged:root.bindDevice()}
+     Repeater{model:root.updateRows
+      delegate:Rectangle{required property var modelData;objectName:"firmwareRow_"+modelData.id;Layout.fillWidth:true;implicitHeight:rowLine.implicitHeight+12;radius:8
+       readonly property bool chosen:modelData.id===deviceBox.currentValue
+       color:chosen?theme.okTint:(rowMouse.containsMouse?theme.hover:"transparent");border.color:chosen?green:line
+       MouseArea{id:rowMouse;anchors.fill:parent;hoverEnabled:true;enabled:!firmwareExecutor.busy;onClicked:root.selectDevice(modelData.id)}
+       RowLayout{id:rowLine;anchors.fill:parent;anchors.margins:6;anchors.leftMargin:10;spacing:10
+        ColumnLayout{Layout.fillWidth:true;spacing:1
+         Text{text:modelData.name+(modelData.active?" · з нею летите":"");color:fg;font.bold:true;elide:Text.ElideRight;Layout.fillWidth:true}
+         Text{text:"Прошивка: "+modelData.firmware;color:sub;font.pixelSize:12;elide:Text.ElideRight;Layout.fillWidth:true}
+        }
+        Button{objectName:"firmwareNeedsUpdate";visible:modelData.state==="needed";enabled:!firmwareExecutor.busy;text:"Потрібно оновити"
+         palette.button:theme.warn;palette.buttonText:"#101418";font.bold:true;onClicked:root.updateCamera(modelData.id)
+         HoverHint{text:modelData.text+". Натисніть: станція вибере цю камеру й підготує оновлення."}}
+        Text{visible:modelData.state!=="needed";text:modelData.state==="current"?"✓ "+modelData.text:modelData.text;color:modelData.state==="current"?green:sub;font.pixelSize:12}
+       }
+      }
+     }
      Text{text:deviceBox.currentText||"Активну камеру не вибрано";color:fg;font.pixelSize:18;font.bold:true}
      Text{text:"OpenIPC: "+(hw.verifiedOpenIPC?"підтверджено":"не підтверджено");color:hw.verifiedOpenIPC?green:amber}
      Text{text:"Платформа / сенсор: "+(hw.ready?(hw.platform+" / "+hw.sensor):"ще не прочитано");color:hw.ready?fg:sub}

@@ -25,6 +25,19 @@
 
 ## Open items (keep current)
 
+- 2.0.45 work (2026-12-04, not released; release only on «випускай»): owner's 2.0.44 test result: 8 of 19 «так»,
+  «цей ПК» = 87 ms (was 775 ms). Fixed: the lock on the flight bar was not seen (faint 12 px) → 16 px, open =
+  amber, closed = green (owner chose). «Сервіс» → «Прошивка камери» with several devices (owner: «на тому
+  пристрої, який потребує оновлення, загорається кнопка»): a row per camera (firmware_updates.py: name,
+  firmware read from the camera, «Потрібно оновити» when the camera is new (pending-firmware) or the official
+  catalog's newest stable fpv build has a later date than the camera's; «Версію не порівняти» when there is no
+  date — never guessed); the catalog is read in the background when the page opens (checkUpdates); a click on
+  the button picks the camera and prepares the update. NOT verified on a real camera (date formats).
+  OPEN from the owner: the map arrow and the trail «живуть кожен своїм життям» in the simulation (screenshot:
+  the full octagon loop below, the live arrow outside it, no line between them); NOT reproduced here with the
+  plain simulation over several laps — ask which scenarios were on. Not checked yet from «Тести 2.0.44»: 1, 12–19.
+  NEW TOPIC (owner): an engineering menu for the developer only, with a simulated SSC30KQ camera for more
+  tests — a new session; options to be agreed first.
 - 2.0.44 (2026-12-04): RELEASED to the test channel (PR #258 + #259, run 47412265614 green; public manifest =
   2.0.44). The first run 47409388045 failed only on a Windows path in test_low_latency_player.py (fixed in #259;
   the player was right). Check list page «Тести 2.0.44» made (21 checks: «цей ПК» number, the 2.0.43 fixes,

@@ -248,9 +248,10 @@ Rectangle {
        objectName: "flightBarLock" + modelData.number
        visible: row.camera && root.linkKind !== ""
        readonly property bool encrypted: root.linkKind === "cloud"
-       Layout.preferredWidth: 12; Layout.preferredHeight: 12
+       // Owner, 2.0.44 tests: the faint 12 px lock was not seen at all → 16 px, open = amber, closed = green.
+       Layout.preferredWidth: 16; Layout.preferredHeight: 16
        kind: encrypted ? "lock" : "lock-open"
-       color: encrypted ? theme.ok : theme.textFaint
+       color: encrypted ? theme.ok : theme.warn
        // Its own short-delay hint (owner, 2.0.43 tests: the row's 5 s hint was not seen).
        HoverHint { delay: 400; text: parent.encrypted ? "Канал зашифровано: зв’язок іде «Через ZeroTier»." : "Канал не зашифровано. Зашифрований зв’язок — «Через ZeroTier»." }
       }

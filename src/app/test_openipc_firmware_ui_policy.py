@@ -63,7 +63,7 @@ function bindDevice(){events.push("bind")}'''
         self.assertEqual(engine.evaluate('stateText()').toString(), 'Оберіть варіант')
 
     def test_selected_camera_is_bound_to_preflight(self):
-        self.assertIn('Component.onCompleted:activeDevice()', self.compact)
+        self.assertIn('Component.onCompleted:{activeDevice();firmwareAcquisition.checkUpdates()}', self.compact)
         self.has_call('hardwareE2ERuntime.selectDevice', ['deviceBox.currentValue||""'])
         self.assertIn('onCurrentValueChanged:root.bindDevice()', self.compact)
 
