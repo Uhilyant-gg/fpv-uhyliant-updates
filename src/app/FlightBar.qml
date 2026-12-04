@@ -56,6 +56,7 @@ Rectangle {
   if (linkLost) return "немає відео " + linkLostSeconds + " с"
   var parts = []
   parts.push("дрон " + (root.droneMs >= 0 ? root.droneMs + " мс" : "—"))
+  if (root.compact) return parts[0]  // narrow: the drone only, the server in «Зв’язок»
   var server = typeof groupServer !== "undefined" && groupServer ? groupServer.serverPingMs : -1
   if (server === 0) parts.push("сервер тут")
   else if (server > 0) parts.push("сервер " + server + " мс")
@@ -173,6 +174,8 @@ Rectangle {
   property string value: ""
   property color dot: "transparent"
   property string level: ""
+  // Narrow screens: the word of what it is beside its coloured state, the value in the hint and the panel.
+  property bool compactCaption: true
   default property alias extra: extraSlot.data
   Layout.preferredHeight: theme.target
   flat: true
@@ -183,7 +186,7 @@ Rectangle {
    ColumnLayout {
     spacing: 0
     Text { visible: !root.compact; text: info.caption; color: root.sub; font.pixelSize: 11 }
-    Text { text: info.value; color: root.fg; font.pixelSize: 13; font.bold: true; font.features: { "tnum": 1 }; elide: Text.ElideRight; Layout.maximumWidth: 200 }
+    Text { text: root.compact && info.compactCaption ? info.caption : info.value; color: root.fg; font.pixelSize: 13; font.bold: true; font.features: { "tnum": 1 }; elide: Text.ElideRight; Layout.maximumWidth: root.compact ? 104 : 200 }
    }
    Item { id: extraSlot; implicitWidth: children.length > 0 ? children[0].width : 0; implicitHeight: children.length > 0 ? children[0].height : 0; visible: children.length > 0 }
   }
@@ -330,6 +333,7 @@ Rectangle {
   Rectangle { Layout.preferredWidth: 1; Layout.preferredHeight: 26; color: theme.hover }
   Info {
    objectName: "flightBarLink"
+   compactCaption: false
    caption: "Зв’язок" + (root.linkKindLabel ? " · " + root.linkKindLabel : "")
    value: root.linkValue()
    level: root.linkLevel()
@@ -387,7 +391,7 @@ Rectangle {
 
   Text {
    objectName: "flightBarLowSpace"
-   visible: dvrRuntime.lowSpace
+   visible: dvrRuntime.lowSpace && !root.compact  // narrow: in the REC hint
    text: dvrRuntime.freeSpaceText
    color: root.amber
    font.pixelSize: 12
@@ -419,12 +423,12 @@ Rectangle {
   }
   Text {
    objectName: "broadcastNotice"
-   visible: broadcastRuntime.status !== "" && !broadcastRuntime.streaming && (broadcastRuntime.statusLevel === "error" || broadcastRuntime.active)
+   visible: !root.compact && broadcastRuntime.status !== "" && !broadcastRuntime.streaming && (broadcastRuntime.statusLevel === "error" || broadcastRuntime.active)
    text: broadcastRuntime.status
    color: broadcastRuntime.statusLevel === "error" ? root.red : root.sub
    font.pixelSize: 12
    elide: Text.ElideRight
-   Layout.maximumWidth: root.compact ? 150 : 240
+   Layout.maximumWidth: 240
   }
   // No flight-screen menu (owner, 2026-12-02): everything it held is on the screen; leaving is one button.
   BarButton {
