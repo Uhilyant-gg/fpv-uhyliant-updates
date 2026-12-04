@@ -19,7 +19,6 @@ Item {
  readonly property bool dishKnown: typeof starlinkDish !== "undefined" && starlinkDish !== null
  readonly property var netSnap: typeof diagnosticsRuntime !== "undefined" && diagnosticsRuntime ? (diagnosticsRuntime.snapshot || ({})) : ({})
  readonly property var netHealth: netSnap.networkHealth || ({})
- property bool netOpen: false
  function stateColor(state) { return state === "available" ? theme.ok : (state === "unavailable" ? theme.bad : theme.warn) }
  function streamText() {
   var d = root.doctor
@@ -150,6 +149,23 @@ Item {
     value: root.doctor.internet === true ? "є" : (root.doctor.internet === false ? "немає · перевірте роутер або провайдера" : "перевіряю…")
     dot: root.doctor.internet === true ? theme.ok : (root.doctor.internet === false ? theme.bad : theme.warn)
    }
+   // The PC network (owner, 2026-12-04: no «Мережа ПК детально»): one line, «Виправити» only when the
+   // station has a safe fix; the diagnostics file is in «Сервіс» → «Діагностика».
+   CompactLine {
+    objectName: "connectionNetwork"
+    title: "Мережа ПК"
+    value: (({ready: "готова", attention: "потребує уваги", problem: "проблема", unknown: "невідомо"})[root.netHealth.state] || "невідомо")
+      + (root.netHealth.remediation ? " · можна виправити: " + root.netHealth.remediation.title : "")
+    detail: root.netHealth.problem || ""
+    dot: root.netHealth.state === "ready" ? theme.ok : (root.netHealth.state === "problem" ? theme.bad : (root.netHealth.state === "attention" ? theme.warn : theme.textDim))
+    Button {
+     objectName: "connectionNetworkFix"
+     visible: root.netHealth.remediation !== null && root.netHealth.remediation !== undefined
+     text: "Виправити"; flat: true; font.pixelSize: 12
+     onClicked: diagnosticsRuntime.applyRemediation(root.netHealth.remediation.action)
+     HoverHint { text: "Виконати лише запропоновану безпечну дію та повторно оцінити стан." }
+    }
+   }
    CompactLine {
     objectName: "connectionZeroTier"
     visible: root.kind === "cloud"
@@ -235,42 +251,6 @@ Item {
     current: root.num(root.last("dishMs")) + " мс · " + root.num(root.last("dishDrop"), 1) + "%"
     floor: 60
     series: [{values: root.history.dishMs || [], color: theme.accent}, {values: (root.history.dishDrop || []).map(function(v) { return v === null ? null : v * 10 }), color: theme.bad}]
-   }
-   // The PC network in detail (was «Мережа ПК детально»): needed rarely, when something does not work.
-   Button {
-    objectName: "connectionNetworkToggle"
-    Layout.topMargin: 6
-    flat: true
-    text: (root.netOpen ? "Мережа ПК детально ▾" : "Мережа ПК детально ▸") + (root.netHealth.state === "problem" || root.netHealth.state === "attention" ? " · потребує уваги" : "")
-    onClicked: root.netOpen = !root.netOpen
-   }
-   ColumnLayout {
-    objectName: "connectionNetwork"
-    visible: root.netOpen
-    Layout.fillWidth: true
-    spacing: 6
-    HealthRow {
-     title: "Мережа ПК"
-     value: ({ready: "готова", attention: "потребує уваги", problem: "проблема", unknown: "невідомо"})[root.netHealth.state] || "невідомо"
-     detail: root.netHealth.problem || ""
-     expanded: true
-     dot: root.netHealth.state === "ready" ? theme.ok : (root.netHealth.state === "problem" ? theme.bad : (root.netHealth.state === "attention" ? theme.warn : theme.textDim))
-    }
-    RowLayout {
-     visible: root.netHealth.remediation !== null && root.netHealth.remediation !== undefined
-     Layout.fillWidth: true
-     Text { text: root.netHealth.remediation ? "Рекомендована дія: " + root.netHealth.remediation.title : ""; color: theme.ok; wrapMode: Text.Wrap; Layout.fillWidth: true }
-     Button { objectName: "connectionNetworkFix"; text: "Виправити"; onClicked: diagnosticsRuntime.applyRemediation(root.netHealth.remediation.action); HoverHint { text: "Виконати лише запропоновану безпечну дію та повторно оцінити стан." } }
-    }
-    Text {
-     text: "Остання дія станції: " + (root.netSnap.lastRemediation && root.netSnap.lastRemediation.action ? (root.netSnap.lastRemediation.title || "безпечна дія станції") + " · " + (root.netSnap.lastRemediation.ok ? "виконано" : "не виконано") : "немає")
-     color: theme.textDim; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true
-    }
-    RowLayout {
-     Layout.fillWidth: true
-     Button { objectName: "connectionExport"; text: "Зберегти діагностику у файл"; onClicked: exportPath.text = diagnosticsRuntime.export(); HoverHint { text: "Зберегти очищений від секретів діагностичний пакет для підтримки." } }
-     Text { id: exportPath; Layout.fillWidth: true; color: theme.ok; elide: Text.ElideMiddle }
-    }
    }
   }
  }

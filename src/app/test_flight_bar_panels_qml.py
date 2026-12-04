@@ -264,7 +264,7 @@ assert 'затримка 3 мс' in ctexts, ctexts
 assert 'втрачено 2,5% пакетів · нерівність 4 мс · 3,2 Мбіт/с' in ctexts, ctexts
 assert not child(cp, 'connectionZeroTier').property('visible'), 'ZeroTier line only for a ZeroTier connection'
 assert not child(cp, 'connectionInternet').property('visible'), 'a local flight does not need the internet'
-assert child(cp, 'connectionNetworkToggle') is not None and not child(cp, 'connectionNetwork').property('visible')
+assert cp.findChild(QObject, 'connectionNetworkToggle') is None and child(cp, 'connectionNetwork').property('visible'), 'one line, no «детально»'
 props['connectionsRuntime']._v['selected'] = {'c1': 'starlink'}
 props['connectionsRuntime'].changed.emit()
 app.processEvents()
