@@ -452,7 +452,9 @@ ApplicationWindow {
     layer.textureSize: mainZoom.textureSize(width, height)
     layer.smooth: true
     layer.effect: PictureEffect { settings: extraWindows.mainDisplay; zoom: mainZoom.rect }
-    VideoZoom { id: mainZoom; objectName: "mainVideoZoom" }
+    // In the simulation the teaching video lies under this output: the wheel must reach its own zoom
+    // (owner, 2026-12-04: the main video did not zoom while the separate windows did).
+    VideoZoom { id: mainZoom; objectName: "mainVideoZoom"; enabled: !w.setupMode }
     // The link is lost: the last frame stays under the OSD instead of black (the banner says so).
     Image {
      objectName: "lastFrame"
