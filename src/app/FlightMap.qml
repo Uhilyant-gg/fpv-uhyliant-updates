@@ -236,17 +236,20 @@ Item {
    parent: view.map
    visible: root.hasDrone
    coordinate: root.drone
+   // The drone's point is the notch between the arrow's tail wings (owner, 2.0.45: the trail comes out from
+   // between the tail), so the trail never runs under the arrow; the ring has it in its centre.
    anchorPoint.x: arrow.width / 2
-   anchorPoint.y: arrow.height / 2
+   anchorPoint.y: arrow.pivotY
    sourceItem: Canvas {
     id: arrow
     property bool round: root.fromStarlink && root.dishHeading < 0
     property bool lost: root.lastKnown
+    readonly property real pivotY: round ? 15 : 21
     onRoundChanged: requestPaint()
     onLostChanged: requestPaint()
     width: 30; height: 30
-    // Turned along the heading, against the map's own turn.
-    rotation: root.heading - view.map.bearing
+    // Turned along the heading round that point, against the map's own turn.
+    transform: Rotation { origin.x: 15; origin.y: arrow.pivotY; angle: root.heading - view.map.bearing }
     onPaint: {
      var ctx = getContext("2d")
      ctx.reset()

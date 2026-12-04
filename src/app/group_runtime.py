@@ -16,7 +16,7 @@ from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 import app_paths
 import zerotier_local as zt
 from group_client import GroupJoin, http_json
-from group_server import MIN_PASSWORD, PORT, GroupServerState, start_http
+from group_server import MIN_PASSWORD, NO_CONTROLLER, PORT, GroupServerState, start_http
 from group_sync import GroupSync
 from settings_sync import GROUP, PERSONAL, FileSet
 from simulation import NOT_SIMULATED, Simulated
@@ -85,8 +85,15 @@ class GroupRuntime(Simulated, QObject):
         vault=None,
         probe=None,
         parent=None,
+        zerotier_setup=None,
     ):
         super().__init__(parent)
+        # ZeroTier 1.16+ cannot create the group's networks: the station puts 1.14.2 in its place by itself
+        # (one Windows «Так») and creates the group again, once.
+        self._zt_setup = zerotier_setup
+        self._zt_retry = False
+        if zerotier_setup is not None:
+            zerotier_setup.changed.connect(self._on_zt_setup)
         self._vault = vault
         self._account = account
         self._local = local
@@ -348,6 +355,14 @@ class GroupRuntime(Simulated, QObject):
         self._work(work)
 
     def _on_created(self, account_id, error):
+        setup = self._zt_setup
+        if error == NO_CONTROLLER and setup is not None and setup.canInstall and not self._zt_retry:
+            self._zt_retry = True
+            self._status = 'creating'
+            setup.fix('no-controller')
+            self._message = setup.message or NO_CONTROLLER
+            self.changed.emit()
+            return
         if error:
             self._status, self._message = 'failed', error
         else:
@@ -371,7 +386,24 @@ class GroupRuntime(Simulated, QObject):
     @Slot(str)
     def retryCreate(self, password):
         if self._account.mode == 'owner' and not self._state.ready:
+            self._zt_retry = False  # the pilot asked again: ZeroTier may be replaced again
             self.setUp(self._account.activeId, password)
+
+    def _on_zt_setup(self):
+        if not self._zt_retry or self._status != 'creating':
+            return
+        state = self._zt_setup.state
+        if state == 'done':
+            self._message = 'ZeroTier 1.14.2 встановлено. Створюю мережу групи…'
+            self.changed.emit()
+            # The service needs a few seconds to come up with its controller.
+            QTimer.singleShot(10000, self, lambda: self.setUp(self._account.activeId, ''))
+        elif state == 'failed':
+            self._status, self._message = 'failed', self._zt_setup.message
+            self.changed.emit()
+        elif self._zt_setup.message:
+            self._message = self._zt_setup.message
+            self.changed.emit()
 
     def _start_server(self):
         if self._serve and self._server is None:

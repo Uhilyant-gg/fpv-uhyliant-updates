@@ -61,6 +61,11 @@ PBKDF2_ROUNDS = 200_000
 MIN_PASSWORD = 8
 
 
+# ZeroTier 1.16 and newer are built without the network controller a group server needs; 1.14.2 is the last
+# official build with it. The station installs that one by itself (zerotier_setup, «no-controller»).
+NO_CONTROLLER = 'Цей ZeroTier (1.16 і новіші) не вміє створювати мережу групи: потрібна версія 1.14.2.'
+
+
 def hash_password(password, salt=None):
     """(salt, hash) of a pilot's password; the password itself is never kept."""
     import hashlib
@@ -232,6 +237,11 @@ class GroupServerState:
             except (OSError, ValueError):
                 return 'ZeroTier не працює на цьому комп’ютері. Встановіть і запустіть ZeroTier.'
             try:
+                self.zt.call('GET', '/controller')
+            except (OSError, ValueError):
+                # ZeroTier 1.16+ builds have no network controller (owner, 2.0.45 tests).
+                return NO_CONTROLLER
+            try:
                 main = self.zt.call('POST', f'/controller/network/{node}______', network_body(name or 'FPV Uhyliant'))
                 lobby = self.zt.call(
                     'POST', f'/controller/network/{node}______', network_body((name or 'FPV') + ' лобі')
@@ -241,7 +251,7 @@ class GroupServerState:
                     self.zt.call('POST', f'/controller/network/{network}/member/{node}', {'authorized': True})
                     self.zt.call('POST', f'/network/{network}', {})
             except (OSError, ValueError, AttributeError):
-                return 'ZeroTier не дав створити мережу. Оновіть ZeroTier до останньої версії.'
+                return 'ZeroTier не дав створити мережу групи. Спробуйте ще раз.'
             self.keys['secret'] = invite_code.new_secret()
             self.data.update(
                 name=clean(name) or 'FPV Uhyliant',

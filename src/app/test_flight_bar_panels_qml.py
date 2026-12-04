@@ -112,7 +112,7 @@ props = dict(
                      position={}, skyMap={'rows': 2, 'cols': 2, 'snr': [1.0, 0.1, -1.0, 0.8]}),
     cameraFeatures=Features(features={'usb': {'device': 'P2 Pro', 'enabled': True}, 'health': {'videoService': True, 'tempC': 61}}, healthText='відеосервіс працює · чип 61 °C · навантаження 0,4', usbText='P2 Pro: камера кодує, потік на бічній панелі',
                             audioText='мікрофон увімкнено · 8 кГц', audioSupported=True, micEnabled=True, micRate=8000, micVolume=60, message=''),
-    fcLink=FcLink(text='дані надходять · MAVLink · порт ttyS2 · 57600 · ArduPilot', streaming=True, manual={}, bauds=[115200, 57600], ports=['/dev/ttyS2']),
+    fcLink=FcLink(text='дані надходять · MAVLink · порт ttyS2 · 57600 · ArduPilot', streaming=True, manual={}, bauds=[115200, 57600], ports=['/dev/ttyS2'], auditBusy=False, uartAuditText=''),
     cameraGuard=Guard(report=[{'name': 'Відео-сервіс', 'ok': True, 'text': 'працює'}, {'name': 'Пам’ять камери', 'ok': False, 'text': 'помилок: 3'}],
                       reportText='⚠ Пам’ять камери: помилок: 3', message='Перевірено о 12:00', busy=False),
     cameraAudio=Audio(text='звук грає', playing=True, muted=False, volume=80),
@@ -271,10 +271,9 @@ hw = load('HardwarePanel.qml', video={'streamId': 's1', 'state': 'playing', 'wid
           telemetry={'connected': True, 'batteryVoltage': 16.4, 'satellites': 12})
 app.processEvents()
 assert not child(hw, 'hardwareReboot').property('enabled'), 'arm state unknown: maybe in the air, no reboot'
-assert not child(hw, 'hardwareCameraUpdate').property('enabled'), 'arm state unknown: no firmware update'
 hw.setProperty('telemetry', {'connected': True, 'batteryVoltage': 16.4, 'satellites': 12, 'armed': False})
 app.processEvents()
-assert child(hw, 'hardwareCameraUpdate').property('enabled'), 'disarmed: the update may go'
+assert hw.findChild(QObject, 'hardwareCameraUpdate') is None, 'the camera update lives on its home card and in the preflight check'
 def value_texts(item):
     texts = [o.property('text') for o in item.findChildren(QObject)]
     return [t for t in texts if isinstance(t, str) and t]
@@ -290,20 +289,16 @@ for gone in ('hardwareLink', 'hardwareInternet', 'hardwareZeroTier', 'hardwareSt
 for gone in ('hardwareShowOk', 'hardwareCheckNow', 'fcLinkSearch'):
     assert hw.findChild(QObject, gone) is None, gone
 assert child(hw, 'hardwareCamera').property('visible'), 'everything shows, problems first in their group'
-assert child(hw, 'fcLinkMore') is not None, 'rare actions sit under «⋯»'
-assert child(hw, 'cameraHealthMore') is not None, 'the camera check sits under «⋯»'
+assert child(hw, 'fcUartAudit').property('visible') and child(hw, 'fcLinkManualToggle').property('visible'), 'the drone actions are plain buttons'
+assert hw.findChild(QObject, 'fcLinkMore') is None and hw.findChild(QObject, 'cameraHealthMore') is None, 'no hidden «⋯» menus'
 assert '⚠ Пам’ять камери: помилок: 3 · Перевірено о 12:00' in texts, texts
-assert child(hw, 'hardwareReboot').property('visible'), 'the device restarts from the bottom of «Обладнання»'
+assert child(hw, 'hardwareReboot').property('visible'), 'the camera restarts from a button under its group'
 child(hw, 'hardwareReboot').clicked.emit()
 app.processEvents()
 assert child(hw, 'hardwareRebootYes').property('visible'), 'it asks first'
 # R2 idea 6: the camera's software, the firmware updated by one press.
 sw = child(hw, 'hardwareCameraSoftware')
 assert sw.property('value') == 'OpenIPC fpv 2.6.11.25', sw.property('value')
-opened = []
-hw.openFirmwareFor.connect(opened.append)
-QMetaObject.invokeMethod(child(hw, 'hardwareCameraUpdate'), 'clicked')
-assert opened == ['c1'], opened
 
 # «Зв’язок»: the channel, the internet on this PC, ZeroTier, the dish and the PC network.
 ctexts = value_texts(cp)
@@ -379,6 +374,42 @@ def test_flight_bar_link_graph_and_panels():
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
     result = subprocess.run(
         [sys.executable, "-c", SCRIPT],
+        cwd=Path(__file__).resolve().parent,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "ok" in result.stdout
+
+
+HOVER = r"""
+from PySide6.QtQuick import QQuickWindow
+from PySide6.QtCore import QPointF, QPoint
+from PySide6.QtTest import QTest
+import time
+win = QQuickWindow(); win.resize(1366, 60)
+bar.setProperty("parent", win.contentItem()); win.show()
+for _ in range(30): app.processEvents()
+for name, start in (('flightBarLock1', 'Канал не зашифровано'), ('flightBarStreamKbps1', 'До станції доходить 3,2')):
+    it = child(bar, name)
+    p = it.mapToScene(QPointF(it.property('width') / 2, it.property('height') / 2))
+    QTest.mouseMove(win, QPoint(5, 55)); QTest.mouseMove(win, QPoint(int(p.x()), int(p.y())))
+    end = time.time() + 1.5
+    while time.time() < end: app.processEvents(); time.sleep(0.02)
+    tips = [o.property('text') for o in it.findChildren(QObject) if 'ToolTip' in o.metaObject().className() and o.property('visible')]
+    assert tips and tips[0].startswith(start), (name, tips)
+print('ok')
+"""
+
+
+def test_the_lock_and_the_bitrate_show_their_own_hints():
+    # Owner, 2.0.45 tests: the row's hint lay on top and took the mouse from them.
+    script = SCRIPT[: SCRIPT.index("link = child(bar, 'flightBarLink')")] + HOVER
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
+    result = subprocess.run(
+        [sys.executable, "-c", script],
         cwd=Path(__file__).resolve().parent,
         env=env,
         capture_output=True,

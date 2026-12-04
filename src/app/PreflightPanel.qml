@@ -8,6 +8,18 @@ Item {
  signal closeRequested()
  signal openDiagnostics()
  signal openOsdSettings()
+ signal openFirmwareFor(string deviceId)
+ // The active camera's firmware against what this station was checked with (owner, 2.0.45 tests: an
+ // out-of-date camera does not fly; one button updates it).
+ readonly property bool firmwareKnown: typeof firmwareAcquisition !== "undefined" && firmwareAcquisition !== null
+   && typeof devicesModel !== "undefined" && devicesModel !== null
+ readonly property var firmwareRow: {
+  if (!firmwareKnown) return ({})
+  var rows = (devicesModel.items, firmwareAcquisition.status, firmwareAcquisition.deviceRows())
+  for (var i = 0; i < rows.length; i++) if (rows[i].id === devicesModel.activeId) return rows[i]
+  return ({})
+ }
+ readonly property bool cameraOutdated: firmwareRow.state === "required"
  property string cameraName: ""
  property var video: ({})
  property var telemetry: ({})
@@ -88,6 +100,7 @@ Item {
     : {label: "Зв’язок", state: linkStatus.state === "available" ? "ready" : (linkKind === "" ? "unavailable" : (linkStatus.state === "unavailable" ? "error" : "degraded")),
        detail: linkKind === "" ? "Тип з’єднання не вибрано" : linkLabel + (linkStatus.label ? " · " + linkStatus.label : "")}
   ]
+  if (cameraOutdated) list.splice(1, 0, {label: "Прошивка камери", state: "error", detail: firmwareRow.text})
   if (telemetry.connected === true) {
    list.push({label: "Польотник", state: "connected", detail: telemetry.provider || ""})
    list.push({label: "GPS", state: gpsState(), detail: gpsDetail()})
@@ -105,6 +118,7 @@ Item {
  readonly property string verdictWord: verdictLevel === "ok" ? "Зв’язок добрий" : (verdictLevel === "warning" ? "Є ризик" : (verdictLevel === "bad" ? "Зв’язок поганий" : ""))
  // One recommended action: test the link first, then fix it or go fly.
  readonly property var recommended: {
+  if (cameraOutdated) return {text: "⬆  Оновити зараз", action: "camera-update"}
   if (!hasLinkTest) return {text: "Закрити", action: "close"}
   if (linkTest.running) return {text: "Зупинити тест", action: "stop"}
   if (verdictLevel === "bad") return {text: "Діагностика мережі", action: "diagnostics"}
@@ -115,6 +129,7 @@ Item {
   if (recommended.action === "test") linkTest.start()
   else if (recommended.action === "stop") linkTest.stop()
   else if (recommended.action === "diagnostics") root.openDiagnostics()
+  else if (recommended.action === "camera-update") root.openFirmwareFor(devicesModel.activeId)
   else root.closeRequested()
  }
 

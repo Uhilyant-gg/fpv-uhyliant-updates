@@ -464,3 +464,18 @@ def test_console_flash_resets_only_after_the_settings_are_saved_and_read_back(tm
     wiz._backup_path, wiz._net, wiz._port = "x", ("192.168.1.10", "192.168.1.11"), port
     wiz._uart_flash()
     assert b"reset" in port.sent and "printenv bootcmd" in session.ran
+
+
+def test_every_flashing_picture_is_there_and_packaged():
+    import re
+    from pathlib import Path
+
+    here = Path(__file__).resolve().parent
+    panel = (here / "CameraFlashPanel.qml").read_text(encoding="utf-8")
+    kinds = set(re.findall(r':\s*"(adapter|uart|network|ch341a|clip)"', panel))
+    assert kinds == {"adapter", "uart", "network", "ch341a", "clip"}
+    for kind in kinds:
+        assert (here / "flashart" / f"{kind}.png").stat().st_size > 10_000, kind
+    for workflow in ("automated-ota.yml", "windows-first-run-acceptance.yml"):
+        text = (here.parents[1] / ".github" / "workflows" / workflow).read_text(encoding="utf-8")
+        assert '--add-data "src/app/flashart;flashart"' in text, workflow

@@ -250,7 +250,14 @@ Rectangle {
       Text { objectName: "flightBarStreamSize" + modelData.number; visible: !root.compact; Layout.preferredWidth: 58; text: row.now.size ? row.now.size.replace("x", "×") : "—"; color: row.sizeOff ? theme.warn : (row.now.size ? root.fg : root.sub); font.pixelSize: 11; font.family: theme.mono }
       Text { objectName: "flightBarStreamCodec" + modelData.number; visible: !root.compact; Layout.preferredWidth: 40; text: row.now.codec ? (row.now.codec === "h265" ? "H.265" : "H.264") : "—"; color: row.now.codec ? root.fg : root.sub; font.pixelSize: 11; font.family: theme.mono }
       Text { Layout.preferredWidth: 44; text: modelData.fps > 0 ? modelData.fps + " к/с" : "— к/с"; color: row.fpsOff ? theme.warn : (modelData.fps > 0 ? root.fg : root.sub); font.pixelSize: 11; font.family: theme.mono }
-      Text { Layout.preferredWidth: 72; objectName: "flightBarStreamKbps" + modelData.number; text: modelData.kbps > 0 ? (modelData.kbps / 1000).toFixed(1).replace(".", ",") + " Мбіт/с" : "— Мбіт/с"; color: row.kbpsOff || row.kbpsLost ? theme.warn : (modelData.kbps > 0 ? root.fg : root.sub); font.pixelSize: 11; font.family: theme.mono }
+      Text { Layout.preferredWidth: 72; objectName: "flightBarStreamKbps" + modelData.number; text: modelData.kbps > 0 ? (modelData.kbps / 1000).toFixed(1).replace(".", ",") + " Мбіт/с" : "— Мбіт/с"; color: row.kbpsOff || row.kbpsLost ? theme.warn : (modelData.kbps > 0 ? root.fg : root.sub); font.pixelSize: 11; font.family: theme.mono
+       HoverHint {
+        delay: 400
+        text: (modelData.kbps > 0 ? "До станції доходить " + (modelData.kbps / 1000).toFixed(1).replace(".", ",") + " Мбіт/с" : "Відео зараз не доходить")
+            + (row.sentKbps > 0 ? "; камера шле " + (row.sentKbps / 1000).toFixed(1).replace(".", ",") + " Мбіт/с" + (row.kbpsLost ? " — втрачається " + Math.round(100 - 100 * modelData.kbps / row.sentKbps) + "%, дивіться «Зв’язок»." : " — втрат немає.")
+            : (row.camera && modelData.channel === 0 ? "; скільки шле камера, станція ще не прочитала (стара прошивка або камера не відповідає)." : "."))
+       }
+      }
       Text { Layout.preferredWidth: 46; text: root.droneMs >= 0 ? root.droneMs + " мс" : "— мс"; color: root.sub; font.pixelSize: 11; font.family: theme.mono }
       // R2 idea 7 (owner, 2026-12-04): a green lock when the channel is encrypted (ZeroTier), else a dim open one.
       SidebarIcon {
@@ -284,7 +291,8 @@ Rectangle {
       }
      }
      onClicked: { presetMenu.channel = row.camera ? modelData.channel : -1; presetMenu.streamName = modelData.name; presetMenu.popup(row, 0, row.height) }
-     HoverHint { text: "Кам " + modelData.number + (row.camera && root.linkKind !== "" ? (root.linkKind === "cloud" ? " · канал зашифровано (ZeroTier)" : " · канал не зашифровано (зашифрований — «Через ZeroTier»)") : "") + (row.camera ? ": розмір і кодек — як прочитано з камери, кадри й бітрейт — як приходять зараз"
+     // Under the lock's and the Mbit/s's own hints (owner, 2.0.45 tests: a hint on top took the mouse from them).
+     HoverHint { z: -1; delay: 800; text: "Кам " + modelData.number + (row.camera && root.linkKind !== "" ? (root.linkKind === "cloud" ? " · канал зашифровано (ZeroTier)" : " · канал не зашифровано (зашифрований — «Через ZeroTier»)") : "") + (row.camera ? ": розмір і кодек — як прочитано з камери, кадри й бітрейт — як приходять зараз"
         + (row.sizeOff || row.fpsOff || row.kbpsOff ? "; жовте камера тримає інакше, ніж у пресеті («" + (row.want.name || "") + "»: " + (row.want.size || "").replace("x", "×") + " · " + (row.want.fps || "") + " к/с · " + ((row.want.bitrateKbps || 0) / 1024).toFixed(1).replace(".", ",") + " Мбіт/с)" : "")
         + (row.sentKbps > 0 ? "; камера шле " + (row.sentKbps / 1000).toFixed(1).replace(".", ",") + " Мбіт/с, доходить " + (modelData.kbps / 1000).toFixed(1).replace(".", ",") + (row.kbpsLost ? " (втрачається " + Math.round(100 - 100 * modelData.kbps / row.sentKbps) + "% — дивіться «Зв’язок»)" : "") : "")
         + ". Натисніть, щоб вибрати пресет." + (row.keys ? " Клавіші 1…0 діють на цей потік (він на весь екран)." : "") : ": якість цього потоку станція змінювати не може (прошивка камери не дає).") }

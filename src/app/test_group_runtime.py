@@ -178,3 +178,30 @@ def test_a_local_server_becomes_the_group_server_in_place(tmp_path):
     assert account.activeId == 'main', 'the same data folder: cameras and presets stay'
     assert account.mode == 'owner' and group.status == 'ready' and group.serverName == 'Схід'
     assert group.makeGroup('Ще') != '', 'only a local server'
+
+
+def test_zerotier_without_the_controller_is_replaced_and_the_group_created_again(tmp_path):
+    from PySide6.QtCore import QObject, Signal
+
+    class Setup(QObject):
+        changed = Signal()
+        canInstall = True
+        state, message = '', ''
+
+        def fix(self, service):
+            self.asked = service
+            self.state, self.message = 'installing', 'Ставлю ZeroTier 1.14.2…'
+            self.changed.emit()
+
+    account = AccountRuntime(tmp_path / 'accounts.json')
+    ctl = FakeController()
+    ctl.no_controller = True
+    setup = Setup()
+    group = GroupRuntime(account, ctl, tmp_path / 'g.json', serve=False, run_async=False, zerotier_setup=setup)
+    group.start()
+    assert account.createAccount('owner', 'Сокіл', 's@x.com', '', 'Група Схід') == ''
+    group.setUp(account.lastCreatedId, 'sokil-pass')
+    assert setup.asked == 'no-controller' and group.status == 'creating' and '1.14.2' in group.message
+    ctl.no_controller = False  # 1.14.2 is in place
+    group.setUp(account.lastCreatedId, 'sokil-pass')  # what the timer does after «done»
+    assert group.status == 'ready'

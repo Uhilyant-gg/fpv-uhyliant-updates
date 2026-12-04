@@ -11,6 +11,11 @@ from datetime import date
 
 STABLE_CHANNELS = {"stable", "release"}
 
+# The oldest camera firmware this station release was checked with (owner, 2.0.45 tests: the station does not
+# let an out-of-date camera fly). Raise it in a release once a newer firmware is verified with the station.
+# A camera whose firmware carries no date is never blocked: the station says it cannot compare instead.
+MIN_FIRMWARE_DATE = date(2025, 1, 1)
+
 
 def _date(text):
     """The newest YYYY-MM-DD (or YYYYMMDD) date in a version string, or None."""
@@ -40,7 +45,8 @@ def newest_build(catalog, platform, sensor, variant="fpv"):
 
 
 def device_rows(devices, catalog, catalog_ready):
-    """One row per camera: {id, name, active, firmware, state, text}; state is needed / current / unknown."""
+    """One row per camera: {id, name, active, firmware, state, text}; state is required (too old to fly) /
+    needed / current / unknown."""
     rows = []
     for device in devices or []:
         if device.get("archived"):
@@ -59,6 +65,13 @@ def device_rows(devices, catalog, catalog_ready):
             row.update(state="needed", text="Нова камера: потрібна прошивка")
         elif identity.get("verified") is not True:
             row.update(state="unknown", text="Камеру ще не перевірено")
+        elif _date(firmware) is not None and _date(firmware) < MIN_FIRMWARE_DATE:
+            row.update(
+                state="required",
+                text="Застаріла прошивка: оновіть перед польотом (потрібна від "
+                + MIN_FIRMWARE_DATE.strftime("%d.%m.%Y")
+                + ")",
+            )
         elif not catalog_ready:
             row.update(state="unknown", text="Нові версії ще не перевірено")
         else:

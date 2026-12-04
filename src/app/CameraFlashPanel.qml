@@ -64,61 +64,6 @@ Item {
   return t[key] || "Далі"
  }
 
- // The pictures: drawn here (no photos), one per step that needs hands.
- component WiringPicture: Canvas {
-  property string kind: ""
-  implicitHeight: 190
-  onKindChanged: requestPaint()
-  onWidthChanged: requestPaint()
-  onPaint: {
-   var c = getContext("2d"); c.reset()
-   c.font = "13px sans-serif"; c.lineWidth = 3
-   function box(x, y, w, h, title) {
-    c.fillStyle = "#1c2733"; c.strokeStyle = "#5b6b7b"; c.lineWidth = 2
-    c.beginPath(); c.rect(x, y, w, h); c.fill(); c.stroke()
-    c.fillStyle = "#e6edf3"; c.fillText(title, x + 10, y + 20)
-   }
-   function pin(x, y, label, color, left) {
-    c.fillStyle = color; c.beginPath(); c.arc(x, y, 6, 0, Math.PI * 2); c.fill()
-    c.fillStyle = "#e6edf3"
-    c.fillText(label, left ? x - 12 - c.measureText(label).width : x + 12, y + 5)
-   }
-   function wire(x1, y1, x2, y2, color) {
-    c.strokeStyle = color; c.lineWidth = 3; c.beginPath(); c.moveTo(x1, y1)
-    c.bezierCurveTo((x1 + x2) / 2, y1, (x1 + x2) / 2, y2, x2, y2); c.stroke()
-   }
-   if (kind === "uart") {
-    var w = width
-    box(10, 10, 170, 170, "USB-UART адаптер")
-    box(w - 190, 10, 180, 170, "Камера SSC30KQ")
-    var ys = [55, 90, 125, 160]
-    pin(170, ys[0], "GND", "#9aa6b2", true); pin(170, ys[1], "TXD", "#3fb950", true); pin(170, ys[2], "RXD", "#e3b341", true); pin(170, ys[3], "VCC", "#f85149", true)
-    pin(w - 170, ys[0], "GND", "#9aa6b2"); pin(w - 170, ys[1], "RX1", "#3fb950"); pin(w - 170, ys[2], "TX1", "#e3b341")
-    wire(176, ys[0], w - 176, ys[0], "#9aa6b2")
-    wire(176, ys[1], w - 176, ys[1], "#3fb950")
-    wire(176, ys[2], w - 176, ys[2], "#e3b341")
-    c.strokeStyle = "#f85149"; c.lineWidth = 3
-    c.beginPath(); c.moveTo(196, ys[3] - 8); c.lineTo(212, ys[3] + 8); c.moveTo(212, ys[3] - 8); c.lineTo(196, ys[3] + 8); c.stroke()
-    c.fillStyle = "#f85149"; c.fillText("VCC не під’єднувати", 222, ys[3] + 5)
-   } else if (kind === "clip") {
-    var cx = width / 2 - 90
-    c.fillStyle = "#1c2733"; c.strokeStyle = "#5b6b7b"; c.lineWidth = 2
-    c.beginPath(); c.rect(cx, 50, 180, 90); c.fill(); c.stroke()
-    c.fillStyle = "#e6edf3"; c.fillText("25Q128", cx + 60, 100)
-    for (var i = 0; i < 4; i++) {
-     c.fillStyle = "#c9d1d9"
-     c.fillRect(cx + 20 + i * 42, 30, 14, 20)   // pins 1…4 on top (pin 1 left)
-     c.fillRect(cx + 20 + i * 42, 140, 14, 20)  // pins 8…5 below
-    }
-    c.fillStyle = "#e6edf3"; c.beginPath(); c.arc(cx + 18, 66, 6, 0, Math.PI * 2); c.fill()  // the dot / notch = pin 1
-    c.fillStyle = "#9aa6b2"; c.fillText("виїмка / точка", cx + 30, 70)
-    c.strokeStyle = "#f85149"; c.lineWidth = 4
-    c.beginPath(); c.moveTo(cx + 27, 30); c.lineTo(cx + 27, 8); c.lineTo(cx - 40, 8); c.stroke()
-    c.fillStyle = "#f85149"; c.fillText("червоний провід → ніжка 1 (біля точки)", Math.max(4, cx - 40), 185)
-   }
-  }
- }
-
  ColumnLayout {
   anchors.fill: parent
   spacing: 12
@@ -188,10 +133,18 @@ Item {
     anchors.fill: parent; anchors.margins: 14; spacing: 10
     Text { objectName: "flashStepTitle"; text: (cameraFlash.step + 1) + ". " + (root.cur.title || ""); color: theme.text; font.pixelSize: 18; font.bold: true; wrapMode: Text.Wrap; Layout.fillWidth: true }
     Text { text: root.cur.body || ""; color: theme.text; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true; lineHeight: 1.15 }
-    WiringPicture {
-     Layout.fillWidth: true
+    // One picture for each step that needs hands (owner, 2.0.45 tests: like the real devices;
+    // drawn by tools/build_flash_art.py).
+    Image {
+     objectName: "flashPicture"
+     readonly property string kind: ({uart: {adapter: "adapter", wires: "uart", network: "network"}, clip: {need: "ch341a", driver: "ch341a", clip: "clip"}}[cameraFlash.way] || {})[root.cur.key] || ""
      visible: kind !== ""
-     kind: cameraFlash.way === "uart" && root.cur.key === "wires" ? "uart" : (cameraFlash.way === "clip" && root.cur.key === "clip" ? "clip" : "")
+     source: kind !== "" ? "flashart/" + kind + ".png" : ""
+     Layout.fillWidth: true
+     Layout.maximumWidth: 760
+     Layout.preferredHeight: sourceSize.width > 0 ? Math.min(width, 760) * sourceSize.height / sourceSize.width : 0
+     fillMode: Image.PreserveAspectFit
+     smooth: true; mipmap: true
     }
     CheckBox {
      objectName: "flashVoltage"
