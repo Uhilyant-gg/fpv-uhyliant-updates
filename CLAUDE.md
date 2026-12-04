@@ -42,8 +42,8 @@
   point and the line to the drone all at the same pixel). The owner's 2nd screenshot: «Усе добре», map in the
   small window top-right, zoom ~16, arrow ~50 px left of the line, no line between them. Next: reproduce in the
   real app (Main.qml map window, detached?), maybe ask the owner for a short screen recording. Not checked yet from «Тести 2.0.44»: 1, 12–19.
-  NEW TOPIC (owner): an engineering menu for the developer only, with a simulated SSC30KQ camera for more
-  tests — a new session; options to be agreed first.
+  Engineering menu with a simulated SSC30KQ (search, flashing, settings): proposed in detail, then REJECTED by the
+  owner (2026-12-04: «відмовляємся від цього, не потрібно навантажувати код») — do not offer it again.
 - 2.0.44 (2026-12-04): RELEASED to the test channel (PR #258 + #259, run 47412265614 green; public manifest =
   2.0.44). The first run 47409388045 failed only on a Windows path in test_low_latency_player.py (fixed in #259;
   the player was right). Check list page «Тести 2.0.44» made (21 checks: «цей ПК» number, the 2.0.43 fixes,
