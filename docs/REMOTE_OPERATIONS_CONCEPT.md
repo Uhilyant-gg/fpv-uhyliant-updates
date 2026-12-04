@@ -560,3 +560,30 @@ Account and ends by switching to the new account (restart).
   three-position switch gives three values). A joystick shows only a few axes exactly, so a small Lua script
   of ours on the radio sends all 32 outputs over USB serial; the station writes it onto the radio by itself
   when the radio is connected as a drive; the home menu «Інструкції» shows the steps on the radio.
+
+## Firmware licences (owner's idea, 2026-12-04; draft concept, details to be agreed later)
+
+- What is bought: one licence = the right to flash one device with our firmware (OpenIPC plus our add-ons:
+  the camera agent, controls over IP, «Авто» on the camera...). It binds for good to the device's hardware
+  (the chip's serial); updating, re-flashing and recovering the same device are free. OpenIPC itself is open
+  source: only our add-ons are licensed (to check with a lawyer).
+- Where licences live: on the cloud account (recommended), not on the PC; a unit's shared pool on its group
+  server (the commander buys, the pilots flash; an optional limit per pilot). Needs the cloud accounts first.
+- In the station: «Ліцензії: N» always shown beside the account; before flashing «Прошивка використає 1
+  ліцензію (залишиться N−1)» → «Так»; with 0 licences «Купити» right there instead of flashing; a history
+  (when, which device, who).
+- Buying: packs of 1 / 5 / 10 / 50 (cheaper per licence in a bigger pack); card payment on the payment
+  service's own secure page (Monobank / LiqPay / Stripe — the station never sees card data); an invoice for
+  units paying by bank transfer.
+- Protection: when flashing, the station reserves a licence on the server, which returns a signed ticket for
+  that chip; the camera checks the ticket at every start (our add-ons do not run without it; a ticket copied
+  to another chip does not fit); a reservation not used within 24 h returns to the balance.
+- No internet in the field (recommended): a stock on the station — up to e.g. 10 tickets fetched in advance,
+  flashing works offline, the spending syncs when the internet is back.
+- A destroyed or lost drone: the licence is not returned (owner may choose a discount to «write it off»);
+  a board replaced under warranty: the licence moves on request.
+- Prerequisites: cloud accounts; the owner's payment-service account; prices and packs; the camera agent
+  checking the ticket.
+- Open questions: the price and pack discounts; who buys (pilots or the unit); the payment service; whether
+  the offline stock is needed; the same licences for cameras and Raspberry Pi or not.
+- Raspberry Pi (owner, 2026-12-04): not now; later added the same way as cameras, in the same «Пристрої» list.
