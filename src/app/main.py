@@ -57,6 +57,8 @@ def log_startup():
 def compile_qml_smoke(here):
     from PySide6.QtQml import QQmlComponent, QQmlEngine
 
+    import low_latency_player  # noqa: F401 - Main.qml imports Uhyliant.Video
+
     engine = QQmlEngine()
     errors = []
     for path in sorted(here.glob('*.qml')):
@@ -124,6 +126,7 @@ def main():
     from devices_routeaware import Devices
     from updater_engine import Updater
     from video import VideoWorkspaceRuntime
+    import low_latency_player  # noqa: F401 - registers LowLatencyPlayer for QML (import Uhyliant.Video)
     from stream_workspace import StreamWorkspace
     from firmware_center import FirmwareCenter
     from firmware_executor import FirmwareExecutor

@@ -87,3 +87,18 @@ def test_it_waits_while_a_camera_plays(tmp_path):
     probe._busy = lambda: False
     probe.maybeRun()
     assert runs == [1]
+
+
+def test_a_numbered_frame_pairs_with_the_nearest_square_not_the_first(tmp_path):
+    """The decoder starts at the first key frame: earlier squares are never seen, so the order is not enough."""
+    probe = dp.DecodeProbe(tmp_path / "p.json", "1")
+    probe._run = lambda: None
+    probe._running, probe._expected = True, 3
+    probe._player = Player()
+    for n, sent in ((7, 1.0), (22, 1.5), (37, 2.0), (52, 2.5)):
+        probe._on_sent(n, sent)
+    probe._frame(250.0, 1.54, number=23)  # square 22 (numbered one off), square 7 was skipped
+    probe._frame(250.0, 2.04, number=100)  # far from every square: not measured
+    probe._frame(250.0, 2.04, number=37)
+    probe._frame(250.0, 2.54, number=52)
+    assert not probe.running and probe.resultMs == 40

@@ -4,6 +4,7 @@ import QtQuick.Layouts
 import QtQuick.Window
 import QtMultimedia
 import QtCore
+import Uhyliant.Video
 ApplicationWindow {
  id:w;visible:true;visibility:Window.Maximized;flags:Qt.Window|Qt.FramelessWindowHint;minimumWidth:1024;minimumHeight:640;color:theme.bg;title:appWindowTitle
  Theme{id:theme}
@@ -45,7 +46,7 @@ ApplicationWindow {
  function recoverPrimary(){if(!connected||videoRuntime.url==="")return;videoRecoveryCount++;videoRecovery.interval=videoRecoveryCount<10?1000:2000;player.stop();if(videoRuntime.reconnect()){player.source="";player.source=videoRuntime.url;player.play()}else videoRecovery.start()}
  function recoverSecondary(){if(!pipEnabled||secondaryVideoRuntime.url==="")return;secondaryRecoveryCount++;secondaryRecovery.interval=secondaryRecoveryCount<10?1000:2000;secondaryPlayer.stop();if(secondaryVideoRuntime.reconnect()){secondaryPlayer.source="";secondaryPlayer.source=secondaryVideoRuntime.url;secondaryPlayer.play()}else secondaryRecovery.start()}
  onPipEnabledChanged:if(!pipEnabled){secondaryDetached=false;secondaryRecovery.stop();secondaryPlayer.stop();secondaryPlayer.source="";secondaryRecoveryCount=0}
- MediaPlayer{id:player;videoOutput:primaryDetached?detachedPrimaryVideoOut:videoOut;onPlayingChanged:{timelineRuntime.observe("primary-video",player.playing?"playing":"stopped");if(player.playing){videoRecovery.stop();videoRecoveryCount=0;videoRuntime.markPlaying()}else if(videoRuntime.state==="playing"){videoRuntime.markStalled("Основний відеопотік несподівано зупинився.");videoRecovery.restart()}}onErrorOccurred:function(error,errorString){videoRuntime.playbackError(errorString);if(videoRuntime.streamId!=="")videoRecovery.restart()}}
+ LowLatencyPlayer{id:player;videoOutput:primaryDetached?detachedPrimaryVideoOut:videoOut;onPlayingChanged:{timelineRuntime.observe("primary-video",player.playing?"playing":"stopped");if(player.playing){videoRecovery.stop();videoRecoveryCount=0;videoRuntime.markPlaying()}else if(videoRuntime.state==="playing"){videoRuntime.markStalled("Основний відеопотік несподівано зупинився.");videoRecovery.restart()}}onErrorOccurred:function(error,errorString){videoRuntime.playbackError(errorString);if(videoRuntime.streamId!=="")videoRecovery.restart()}}
  property bool dvrVideoAvailable: connected && player.playbackState === MediaPlayer.PlayingState
  onDvrVideoAvailableChanged: dvrRuntime.setVideoAvailable(dvrVideoAvailable)
  Item { Component.onCompleted: account.setInFlight(w.connected) }

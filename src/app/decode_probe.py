@@ -192,11 +192,25 @@ class DecodeProbe(QObject):
         self._waiting.append(n)
         self._sent_at[n] = at
 
-    def _frame(self, level: float | None, now: float | None = None):
-        """Called for every decoded frame with its middle brightness."""
+    def _frame(self, level: float | None, now: float | None = None, number: int | None = None):
+        """Called for every decoded frame with its middle brightness (and its number when the player knows
+        it: a decoder that starts at the first key frame skips the earlier squares, so the order alone
+        would pair a square with an earlier one, a whole second off)."""
         if not self._running or level is None or level < FLASH_LEVEL or not self._waiting:
             return
         now = time.monotonic() if now is None else now
+        # The numbering starts at the first packet the decoder took, so it may be a frame or two off: the
+        # nearest square (they are 15 frames apart) is this one.
+        near = [m for m in self._waiting if number is not None and abs(m - number) <= 3]
+        if near:
+            match = min(near, key=lambda m: abs(m - number))
+            self._waiting = [m for m in self._waiting if m > match]
+            self._pairs.append((now - self._sent_at[match]) * 1000.0)
+            if len(self._pairs) >= getattr(self, "_expected", 0):
+                self._finish()
+            return
+        if number is not None:
+            return  # a square whose sending is not known yet: not measured
         n = self._waiting.pop(0)
         self._waiting = [m for m in self._waiting if m > n]
         self._pairs.append((now - self._sent_at[n]) * 1000.0)
@@ -236,10 +250,11 @@ def _free_port() -> int:
 
 
 class _QtPlayer:
-    """The station's own player (Qt Multimedia, as for the flight video), its frames to a sink, not shown."""
+    """The station's own flight-video player (low_latency_player), its frames to a sink, not shown."""
 
     def __init__(self, port, folder, on_frame):
-        from PySide6.QtMultimedia import QMediaPlayer, QVideoSink
+        from low_latency_player import LowLatencyPlayer
+        from PySide6.QtMultimedia import QVideoSink
         from push_video import sdp_text
         from video_delay import brightness
 
@@ -247,20 +262,21 @@ class _QtPlayer:
         self._sdp = folder / "decode-probe.sdp"
         self._sdp.write_text(sdp_text(port, "h265", PAYLOAD), encoding="ascii")
         self._sink = QVideoSink()
-        self._player = QMediaPlayer()
-        self._player.setVideoSink(self._sink)
+        self._player = LowLatencyPlayer()
+        self._player.videoSink = self._sink
 
         def seen(frame):
             now = time.monotonic()  # before reading the picture: that is our own work, not the PC's share
-            on_frame(brightness(frame.toImage()), now)
+            start = frame.startTime()  # µs from the stream's first frame: which frame this is
+            number = round(start * FPS / 1_000_000) if start is not None and start >= 0 else None
+            on_frame(brightness(frame.toImage()), now, number)
 
         self._sink.videoFrameChanged.connect(seen)
-        self._player.setSource(QUrl.fromLocalFile(str(self._sdp)))
+        self._player.source = QUrl.fromLocalFile(str(self._sdp))
         self._player.play()
 
     def close(self):
         self._player.stop()
-        self._player.setSource(QUrl())
         try:
             self._sdp.unlink()
         except OSError:
