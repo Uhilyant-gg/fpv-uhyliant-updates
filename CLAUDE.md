@@ -22,7 +22,8 @@
 
 ## Open items (keep current)
 
-- 2.0.43 (2026-12-04): RELEASING to the test channel («випускай, потім нова сесія»); contents: connection kinds named and ordered like the R2 Defense
+- 2.0.43 (2026-12-04): RELEASED to the test channel (PR #257, run 47392046791 green; public manifest =
+  2.0.43). Next: the owner runs docs/TESTS_WITHOUT_HARDWARE.md and picks the next topic in a new session. Contents: connection kinds named and ordered like the R2 Defense
   «routes» (owner chose option 3: names and look only, no automatic choice): «Локальна мережа», «Адреса камери»
   (was «Starlink IPv6»), «Адреса станції» (was «Статичний IP»), «Через ZeroTier»; a tooltip says when each
   works; the camera settings fields follow the same order. Also the R2 ideas (owner: «реалізовуй»), DONE:
