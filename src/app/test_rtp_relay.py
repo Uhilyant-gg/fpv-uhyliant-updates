@@ -175,7 +175,19 @@ def test_smoother_releases_on_the_cameras_clock_within_the_cap():
     third = smoother.release_at(10.0 + 2 / 30 - 0.005, 6000, 1)
     assert abs(first - 10.02) < 1e-6
     assert abs(second - (10.02 + 1 / 30)) < 1e-6, "an evenly spaced release"
-    assert abs(third - (10.02 + 2 / 30)) < 1e-6
+    assert abs(third - (10.0 + 2 / 30 - 0.005 + 0.02)) < 1e-6, "an early one moves the schedule to the quickest"
+
+
+def test_a_late_first_packet_adds_no_hidden_delay():
+    from rtp_relay import Smoother
+
+    smoother = Smoother()
+    smoother.set_jitter(10)  # 20 ms
+    holds = []
+    for n in range(300):
+        arrival = 100.0 + n / 30 + 0.010 + (0.028 if n == 0 else 0)
+        holds.append(smoother.release_at(arrival, n * 3000, 1) - arrival)
+    assert max(holds[1:]) < 0.0201, "held for the smoothing only, not for the first packet's lateness"
 
 
 def test_smoother_starts_again_after_a_long_gap_or_a_new_stream():

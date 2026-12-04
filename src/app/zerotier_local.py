@@ -21,6 +21,8 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Callable
 
+_DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
 DEFAULT_PORT = 9993
 NETWORK_ID = re.compile(r"^[0-9a-f]{16}$")
 NODE_ID = re.compile(r"^[0-9a-f]{10}$")
@@ -123,7 +125,8 @@ class ZeroTierLocal:
         req = urllib.request.Request(
             f"http://127.0.0.1:{self._port}{path}", data=body, method=method, headers={"X-ZT1-Auth": token}
         )
-        with urllib.request.urlopen(req, timeout=2) as response:
+        # Never through the Windows system proxy: the service is on this PC and the token must stay here.
+        with _DIRECT.open(req, timeout=2) as response:
             return json.loads(response.read().decode("utf-8") or "null")
 
     def _token(self) -> str:

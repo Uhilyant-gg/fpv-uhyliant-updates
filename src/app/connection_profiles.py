@@ -31,7 +31,18 @@ HINTS = {
 }
 ADDRESS_TYPES = ("static", "starlink")
 DEFAULT_VIDEO_PORT = 554
-FACT_KEYS = ("ztInstalled", "ztNode", "ztNetwork", "ipv6", "flashMb", "freeKb", "firmware", "variant", "version")
+FACT_KEYS = (
+    "ztInstalled",
+    "ztNode",
+    "ztNetwork",
+    "ipv6",
+    "flashMb",
+    "freeKb",
+    "firmware",
+    "variant",
+    "version",
+    "video",  # the camera's own video settings (camera_inspect.parse_video): a small dict
+)
 
 _HOSTNAME = re.compile(
     r"^(?=.{1,253}$)([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$"
@@ -85,6 +96,15 @@ def url_host(host: str) -> str:
         return host
 
 
+def _fact(value):
+    """A saved fact as it may come back: a plain value, a list, or a dict of plain values (the video)."""
+    if isinstance(value, (str, int, float, bool, list)):
+        return value
+    if isinstance(value, dict):
+        return {str(k): v for k, v in value.items() if isinstance(v, (str, int, float, bool))}
+    return None
+
+
 class ConnectionStore:
     """Per-camera addresses: {device_id: {"static": "...", "starlink": "..."}}."""
 
@@ -119,15 +139,12 @@ class ConnectionStore:
             if isinstance(addresses.get("pushConfigured"), str) and addresses["pushConfigured"].startswith("udp://"):
                 clean["pushConfigured"] = addresses["pushConfigured"]
             for key in ("ztSource", "starlinkSource"):
-                if addresses.get(key) in ("camera", "manual"):
+                # "group": set from the group server (ConnectionsRuntime.apply_links).
+                if addresses.get(key) in ("camera", "manual", "group"):
                     clean[key] = addresses[key]
             facts = addresses.get("facts")
             if isinstance(facts, dict):
-                clean["facts"] = {
-                    k: v
-                    for k, v in facts.items()
-                    if k in FACT_KEYS and isinstance(v, (str, int, bool, list)) and not isinstance(v, dict)
-                }
+                clean["facts"] = {k: _fact(v) for k, v in facts.items() if k in FACT_KEYS and _fact(v) is not None}
             try:
                 from zerotier_local import validate_network_id, validate_node_id
 

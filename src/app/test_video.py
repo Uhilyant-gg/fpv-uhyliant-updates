@@ -55,6 +55,57 @@ class FakeDevices(QObject):
 
 
 class VideoRuntimeTests(unittest.TestCase):
+    def setUp(self):
+        # Run the background endpoint check inline so the tests stay deterministic.
+        p = patch('video._start_thread', lambda work: work())
+        p.start()
+        self.addCleanup(p.stop)
+
+    @patch('video.socket.create_connection')
+    def test_reconnect_never_makes_a_blocking_network_call(self, c):
+        c.return_value.__enter__.return_value = object()
+        r = VideoRuntime(FakeDevices())
+        self.assertTrue(r.prepare('main'))
+        c.reset_mock()
+        c.side_effect = OSError('offline')
+        self.assertTrue(r.reconnect())
+        c.assert_not_called()
+        self.assertEqual(r.state, 'ready')
+
+    def test_prepare_does_not_wait_for_the_camera_port(self):
+        import threading
+        import time
+
+        release = threading.Event()
+
+        def slow(*args, **kwargs):
+            release.wait(5)
+            raise OSError('timeout')
+
+        with patch('video._start_thread', lambda work: threading.Thread(target=work, daemon=True).start()):
+            r = VideoRuntime(FakeDevices())
+            with patch('video.socket.create_connection', side_effect=slow):
+                start = time.monotonic()
+                self.assertTrue(r.prepare('main'))
+                self.assertLess(time.monotonic() - start, 0.5)
+                self.assertEqual(r.state, 'ready')
+                r.stop()
+                release.set()
+
+    @patch('video.socket.create_connection', side_effect=OSError('offline'))
+    def test_late_failed_check_marks_error_and_disables_pip_but_playback_still_wins(self, c):
+        pending = []
+        with patch('video._start_thread', pending.append):
+            w = VideoWorkspaceRuntime(FakeDevices())
+            w.setPipEnabled(True)
+            self.assertTrue(w.prepareSecondary('sub'))
+        self.assertEqual(w.secondary.state, 'ready')
+        pending.pop()()
+        self.assertEqual(w.secondary.state, 'error')
+        self.assertFalse(w.pipEnabled)
+        w.secondary.markPlaying()
+        self.assertEqual(w.secondary.state, 'playing')
+
     @patch('video.socket.create_connection')
     def test_diagnostics_follow_selected_stream_and_profile_metadata(self, c):
         c.return_value.__enter__.return_value = object()

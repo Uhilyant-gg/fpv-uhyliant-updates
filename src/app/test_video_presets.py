@@ -637,3 +637,130 @@ def test_auto_reads_back_over_ssh_only_every_30_seconds(tmp_path):
     rt.observe({"lossPct": 0, "jitterMs": 2, "latencyMs": 400})
     rt.observe({"lossPct": 0, "jitterMs": 2, "latencyMs": 400})
     assert len(sent) == ssh + 1 and sent[-1][1] == vp.read_commands(0), "a full read-back every 30 s"
+
+
+def _api_with(status=None, error=None):
+    class Response:
+        def __init__(self, code):
+            self.status = code
+
+        def read(self):
+            return b""
+
+    class Conn:
+        def request(self, method, path, body, headers):
+            if error is not None and path == "/api/v1/config":
+                raise error
+            self.code = status if path == "/api/v1/config" else 200
+
+        def getresponse(self):
+            return Response(self.code)
+
+        def close(self):
+            pass
+
+    return vp.CameraApi(connect=lambda host: Conn())
+
+
+def test_a_camera_that_does_not_answer_in_time_is_a_failure_not_a_missing_api():
+    api = _api_with(error=TimeoutError("timed out"))
+    assert api.apply("10.0.0.2", [("root", "12345")], {"video0": {"bitrate": 2048}})["state"] == "failed"
+    assert _api_with(status=404).apply("10.0.0.2", [("root", "1")], {"video0": {}}) == {"state": "unsupported"}
+    assert _api_with(status=405).apply("10.0.0.2", [("root", "1")], {"video0": {}}) == {"state": "unsupported"}
+    assert _api_with(status=500).apply("10.0.0.2", [("root", "1")], {"video0": {}})["state"] == "failed"
+
+
+def test_an_api_that_worked_is_never_called_missing_later():
+    answers = [200, 404]
+
+    class Response:
+        def __init__(self, code):
+            self.status = code
+
+        def read(self):
+            return b""
+
+    class Conn:
+        def request(self, method, path, body, headers):
+            self.code = answers.pop(0) if path == "/api/v1/config" else 200
+
+        def getresponse(self):
+            return Response(self.code)
+
+        def close(self):
+            pass
+
+    api = vp.CameraApi(connect=lambda host: Conn())
+    assert api.apply("10.0.0.2", [("root", "1")], {"video0": {"bitrate": 1}}) == {"state": "applied"}
+    assert api.apply("10.0.0.2", [("root", "1")], {"video0": {"bitrate": 2}})["state"] == "failed"
+
+
+def test_a_failed_api_call_never_falls_back_to_the_ssh_reload(tmp_path):
+    rt, sent, _ = make(tmp_path)
+    rt._api = lambda host, changes: {"state": "failed", "message": "Камера не відповіла"}
+    assert rt.apply("6")
+    assert not any("killall -1 majestic" in line for _, lines in sent for line in lines)
+
+
+def test_auto_never_uses_the_ssh_reload_even_without_the_api(tmp_path):
+    rt, sent, _ = make(tmp_path)
+    rt._api = lambda host, changes: {"state": "unsupported"}
+    rt.choose("1")
+    assert not any("killall -1 majestic" in line for _, lines in sent for line in lines)
+    assert rt.autoStateFor(0)["kbps"] == 0, "the camera never got it: nothing shown as held"
+
+
+def test_a_step_the_camera_did_not_get_is_undone(tmp_path):
+    read = {"codec": "h265", "size": "1280x720", "fps": 30, "bitrateKbps": 2048, "gopS": 1}
+    rt, _, _ = make(tmp_path, result={"state": "applied", "read": read})
+    answers = []
+    rt._api = lambda host, changes: answers.pop(0) if answers else {"state": "applied"}
+    clock = [0.0]
+    rt._clock = lambda: clock[0]
+    rt.apply("6")
+    assert rt.choose("1")
+    held = rt.autoStateFor(0)["kbps"]
+    answers.append({"state": "failed", "message": "Камера не відповіла"})
+    for _ in range(2):
+        clock[0] += 1
+        rt.observe({"lossPct": 0, "jitterMs": 2, "latencyMs": 400})
+    assert rt.autoStateFor(0)["kbps"] == held, "a failed step is rolled back"
+    rt._connections.host = ""  # no address to reach the camera: the step is not even sent
+    for _ in range(2):
+        clock[0] += 1
+        rt.observe({"lossPct": 0, "jitterMs": 2, "latencyMs": 400})
+    assert rt.autoStateFor(0)["kbps"] == held
+
+
+def test_auto_of_another_camera_starts_from_its_own_state(tmp_path):
+    read = {"codec": "h265", "size": "1280x720", "fps": 30, "bitrateKbps": 2048, "gopS": 1}
+    rt, _, _ = make(tmp_path, result={"state": "applied", "read": read})
+    rt._api = lambda host, changes: {"state": "applied"}
+    clock = [0.0]
+    rt._clock = lambda: clock[0]
+    rt._devices.activeId = "c2"
+    rt.setAuto(True)  # camera B was left in «Авто» on an earlier flight
+    rt._devices.activeId = "c1"
+    rt.apply("6")
+    rt.choose("1")
+    for _ in range(12):
+        clock[0] += 1
+        rt.observe({"lossPct": 5, "jitterMs": 2, "latencyMs": 400})
+    low = rt.autoStateFor(0)["kbps"]
+    assert low < 2048
+    rt._devices.activeId = "c2"
+    clock[0] += 1
+    rt.observe({"lossPct": 0, "jitterMs": 2, "latencyMs": 20})
+    assert rt.autoStateFor(0)["kbps"] > low, "camera B starts from what it holds, not from camera A's drop"
+
+
+def test_auto_near_the_lowest_limit_does_not_get_stuck():
+    limits = dict(vp.AUTO_LIMIT_DEFAULTS, minKbps=100, minFps=15)
+    r = vp.AutoRegulator()
+    r.start(limits, 512, 60, 120, 12288)
+    for t in range(40):
+        r.update({"lossPct": 5, "jitterMs": 0, "latencyMs": 50}, t, limits, 120, 12288)
+    assert r.kbps == 100 and r.fps == 15
+    for t in range(40, 400):
+        r.update({"lossPct": 0, "jitterMs": 0, "latencyMs": 10}, t, dict(limits, reaction="slow"), 120, 12288)
+    assert r.kbps > 128, "the way up does not stick on the rounding either"

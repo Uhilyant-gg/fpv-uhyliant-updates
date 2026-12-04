@@ -210,3 +210,41 @@ def test_the_reading_of_the_dish_attitude_that_follows_the_flight_is_kept(tmp_pa
     saved = rt._mount_store.get('c1')
     assert saved['auto'] == 30 and saved['autoSource'] == 'yawAlt'
     assert abs(rt.droneHeading - ((i * 29) % 360)) < 0.5, "the drone's heading from the dish"
+
+
+def test_leaving_the_flight_screen_does_not_wait_for_a_slow_login():
+    import threading
+    import time
+
+    entered, release = threading.Event(), threading.Event()
+
+    class SlowShell:
+        def __init__(self, host):
+            pass
+
+        def __enter__(self):
+            entered.set()
+            release.wait(5)  # a login over a weak link
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+    rt = StarlinkRuntime(Devices(), Connections("10.0.0.2"), SlowShell, run_async=False)
+    failures = []
+
+    def read():
+        try:
+            rt._with_session("10.0.0.2", lambda s: "ok")
+        except Exception as error:
+            failures.append(error)
+
+    worker = threading.Thread(target=read, daemon=True)
+    worker.start()
+    assert entered.wait(2)
+    started = time.monotonic()
+    rt.setActive(False)
+    assert time.monotonic() - started < 0.5, "the interface thread is not held by the login"
+    release.set()
+    worker.join(2)
+    assert failures and rt._session is None, "a login finished after the close is not kept"

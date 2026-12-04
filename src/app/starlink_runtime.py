@@ -58,7 +58,8 @@ class StarlinkRuntime(Simulated, QObject):
         self._busy = False
         self._session = None
         self._session_host = ""
-        self._lock = threading.Lock()
+        self._lock = threading.Lock()  # guards the session fields only; never held over the network
+        self._generation = 0  # bumped by every close: a login that finishes after it is dropped
         self._data: dict = {}
         self._available = False
         self._reason = ""
@@ -284,14 +285,33 @@ class StarlinkRuntime(Simulated, QObject):
             work()
 
     def _with_session(self, host, action):
-        """Keep one SSH session to the camera between reads; reopen it after a failure."""
+        """Keep one SSH session to the camera between reads; reopen it after a failure.
+
+        The lock is never held while connecting (up to 10 s over a weak link): setActive(False) on the
+        interface thread takes it to close the session and must not wait for a login."""
         with self._lock:
-            if self._session is None or self._session_host != host:
-                self._close_locked()
-                shell = self._shell_for(host)
-                self._session = shell.__enter__()
-                self._session_host = host
-            session = self._session
+            session = self._session if self._session_host == host else None
+            stale = None
+            if session is None and self._session is not None:
+                stale, self._session, self._session_host = self._session, None, ""
+            generation = self._generation
+        if stale is not None:
+            self._exit_quietly(stale)
+        if session is None:
+            fresh = self._shell_for(host).__enter__()
+            with self._lock:
+                if self._generation != generation:
+                    kept = None  # closed meanwhile (the flight screen was left): do not keep it
+                elif self._session is None:
+                    self._session, self._session_host = fresh, host
+                    kept = fresh
+                else:
+                    kept = self._session if self._session_host == host else None
+            if kept is not fresh:
+                self._exit_quietly(fresh)
+            if kept is None:
+                raise ConnectionError("starlink session closed")
+            session = kept
         try:
             return action(session)
         except Exception:
@@ -299,17 +319,19 @@ class StarlinkRuntime(Simulated, QObject):
             raise
 
     def _close(self):
+        """Forget the session at once; the SSH goodbye itself goes on a worker thread."""
         with self._lock:
-            self._close_locked()
+            session, self._session, self._session_host = self._session, None, ""
+            self._generation += 1
+        if session is not None:
+            self._run(lambda: self._exit_quietly(session))
 
-    def _close_locked(self):
-        if self._session is not None:
-            try:
-                self._session.__exit__(None, None, None)
-            except Exception:
-                pass
-        self._session = None
-        self._session_host = ""
+    @staticmethod
+    def _exit_quietly(session):
+        try:
+            session.__exit__(None, None, None)
+        except Exception:
+            pass
 
     @Slot()
     def poll(self):

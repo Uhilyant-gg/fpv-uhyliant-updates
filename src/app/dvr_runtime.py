@@ -156,8 +156,15 @@ class QtRecorderPipeline:
     def send(self, frame) -> bool:
         return bool(self.input.sendVideoFrame(frame))
 
+    @property
+    def done(self):
+        return self._done
+
     def stop(self):
         self.recorder.stop()
+        # Already stopped (by its own error): Qt sends no state change, so finish here.
+        if self.recorder.recorderState() == self.recorder.RecorderState.StoppedState:
+            self._finish()
 
     def _error(self, *_):
         self._failed = True
@@ -532,6 +539,9 @@ class DvrRuntime(Simulated, QObject):
             pipeline.stop()
         except Exception:
             self._finished(True)
+            return
+        if self._finishing and getattr(pipeline, 'done', False):
+            self._finished(True)  # it had already finished: no word will come from it any more
 
     def _frame(self, frame):
         if not self._recording or self._pipeline is None:
@@ -573,6 +583,17 @@ class DvrRuntime(Simulated, QObject):
         self.changed.emit()
 
     def _finished(self, failed):
+        if self._recording and not self._finishing:
+            # The encoder stopped by itself (its own error) while recording: a failed stop, finished now —
+            # else REC stays on and a later stop() waits for a word that never comes.
+            self._recording = False
+            self._finishing = True
+            self._stop_reason = "recorder-failed"
+            self._timer.stop()
+            self._elapsed = max(0.0, self._clock() - self._started)
+            self.changed.emit()
+            self.recordingChanged.emit()
+            failed = True
         if not self._finishing:
             return
         self._finishing = False

@@ -9,11 +9,14 @@
 
 from __future__ import annotations
 
+from rtp_relay import SMOOTHING_MAX_MS
+
 DECODE_MS = 60  # decoding and showing a frame on an ordinary PC (estimate)
 LOSS_ADVICE_PCT = 1.5
 JITTER_ADVICE_MS = 20.0
 SLOW_CHANNEL_MS = 120  # one way
-BIG_SMOOTHING_MS = 100
+# The station smooths at most SMOOTHING_MAX_MS (40 ms): «long» is near that cap (a fixed 100 was never reached).
+BIG_SMOOTHING_MS = round(0.9 * SMOOTHING_MAX_MS)
 
 
 def delay_split(drone_ms, smoothing_ms=0, measured_ms=0, decode_ms=0) -> dict | None:
@@ -33,7 +36,11 @@ def delay_split(drone_ms, smoothing_ms=0, measured_ms=0, decode_ms=0) -> dict | 
         words = (
             "Більша частина — цей ПК"
             + (" і камера" if measured else "")
-            + (": станція згладжує нерівний канал." if (smoothing_ms or 0) >= BIG_SMOOTHING_MS else ".")
+            + (
+                f": з них {round(smoothing_ms)} мс станція згладжує нерівний канал."
+                if not measured and (smoothing_ms or 0) >= BIG_SMOOTHING_MS
+                else "."
+            )
         )
     else:
         words = "Канал і цей ПК дають приблизно порівну."

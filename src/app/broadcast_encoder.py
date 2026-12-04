@@ -383,21 +383,31 @@ class BroadcastEncoder:
         }
 
     def stop(self):
+        """Never blocks the interface thread for long: ffmpeg is ended first (closing its input while the
+        writer thread is inside a write would wait on the pipe's lock until ffmpeg exits), then the pipe."""
         self._stop_requested = True
         self._new.set()
         process, self._process = self._process, None
         if process is not None:
             try:
-                if process.stdin is not None:
-                    process.stdin.close()
-            except (OSError, ValueError):
+                process.terminate()
+            except OSError:
                 pass
             try:
-                process.wait(timeout=2)
+                process.wait(timeout=0.5)
             except subprocess.TimeoutExpired:
-                process.terminate()
                 try:
-                    process.wait(timeout=2)
-                except subprocess.TimeoutExpired:
                     process.kill()
+                    process.wait(timeout=0.5)
+                except (OSError, subprocess.TimeoutExpired):
+                    pass
+            writer = self._writer
+            if writer is not None and writer is not threading.current_thread():
+                writer.join(timeout=0.5)
+            if writer is None or not writer.is_alive():
+                try:
+                    if process.stdin is not None:
+                        process.stdin.close()
+                except (OSError, ValueError):
+                    pass
         self._state = STATE_STOPPED

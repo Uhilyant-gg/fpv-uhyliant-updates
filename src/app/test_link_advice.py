@@ -17,7 +17,8 @@ def test_a_measured_delay_replaces_the_estimate():
 
 def test_the_bigger_part_is_named():
     assert la.delay_split(400, 0)["words"].startswith("Більша частина — канал")
-    assert "згладжує" in la.delay_split(20, 150)["words"]
+    assert "з них 40 мс станція згладжує" in la.delay_split(20, 40)["words"], "the most the station smooths"
+    assert "згладжує" not in la.delay_split(20, 10)["words"]
     assert la.delay_split(120, 0)["words"].startswith("Канал і цей ПК")
 
 
@@ -45,7 +46,8 @@ def test_the_way_of_connecting():
     assert not any("«Локальна мережа»" in t for t in la.advice(kind="cloud", split=split, relayed=True))
     assert any("«Локальна мережа»" in t for t in la.advice(kind="starlink", split=split))
     assert la.advice(kind="local", split=split) == []
-    assert any("згладжує" in t for t in la.advice(split=la.delay_split(20, 150)))
+    assert any("згладжує" in t for t in la.advice(split=la.delay_split(20, 40)))
+    assert la.BIG_SMOOTHING_MS <= __import__("rtp_relay").SMOOTHING_MAX_MS, "reachable"
 
 
 def test_at_most_three_tips_without_repeats():

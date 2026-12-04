@@ -269,6 +269,49 @@ def test_stop_kills_a_process_that_does_not_exit():
     assert process.terminated is True
 
 
+def test_stop_does_not_hang_while_the_writer_is_inside_a_write():
+    """A real pipe's close() waits for the writer's lock while ffmpeg does not read: end ffmpeg first."""
+    import threading
+
+    class BlockingStdin(FakeStdin):
+        def __init__(self):
+            super().__init__()
+            self.lock = threading.Lock()
+            self.release = threading.Event()
+            self.inside = threading.Event()
+
+        def write(self, data):
+            with self.lock:
+                self.inside.set()
+                self.release.wait(5)
+                raise OSError('broken pipe')
+
+        def close(self):
+            if self.lock.acquire(timeout=3):
+                self.lock.release()
+            self.closed = True
+
+    class Stuck(FakeProcess):
+        def __init__(self):
+            super().__init__()
+            self.stdin = BlockingStdin()
+
+        def terminate(self):
+            super().terminate()
+            self.stdin.release.set()
+
+    process = Stuck()
+    instance = encoder(process=process)
+    instance.start()
+    instance.push_image(image())
+    assert process.stdin.inside.wait(2)
+    started = time.monotonic()
+    instance.stop()
+    assert time.monotonic() - started < 1.5, 'the interface thread is not held by the pipe'
+    assert process.terminated is True
+    assert instance.snapshot()['state'] == 'stopped'
+
+
 def test_constructor_refuses_an_unusable_destination_before_any_process():
     try:
         be.BroadcastEncoder('http://example.test/live', ffmpeg='ffmpeg.exe', popen=lambda *a, **k: FakeProcess())

@@ -43,6 +43,38 @@ class RouteDiscoveryTests(unittest.TestCase):
         self.assertEqual(plan_targets([], routes), [])
         self.assertFalse(route_is_sweepable("10.0.0.0/8", "Wi-Fi"))
 
+    def test_windows_host_routes_are_not_swept(self):
+        routes = [
+            {"name": "192.168.1.10", "network": "192.168.1.0/24"},
+            {"name": "192.168.1.10", "network": "192.168.1.10/32"},
+            {"name": "192.168.1.10", "network": "192.168.1.255/32"},
+        ]
+        targets = plan_targets([], routes)
+        self.assertEqual(len(targets), len(set(targets)), "no address twice")
+        self.assertNotIn("192.168.1.255", targets)
+        self.assertFalse(route_is_sweepable("192.168.1.10/32", "Ethernet"))
+
+    def test_camera_requests_never_go_through_a_system_proxy(self):
+        import route_discovery
+
+        class Response:
+            status = 200
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self, limit):
+                return b"ok"
+
+        with patch("route_discovery.urllib.request.urlopen", side_effect=AssertionError("default opener")):
+            with patch.object(route_discovery._DIRECT, "open", return_value=Response()) as direct:
+                body, status = route_discovery._fetch("http://192.168.1.50/x", "*/*", 10, threading.Event())
+        self.assertEqual((body, status), (b"ok", 200))
+        direct.assert_called_once()
+
     def test_ipv4_broadcast_host_route_is_rejected_without_overflow(self):
         self.assertFalse(route_is_sweepable("255.255.255.255/32", "Ethernet"))
 
