@@ -27,12 +27,12 @@
 
 - 2.0.45 work (2026-12-04, not released; release only on «випускай»): owner's 2.0.44 test result: 8 of 19 «так»,
   «цей ПК» = 87 ms (was 775 ms). Fixed: the lock on the flight bar was not seen (faint 12 px) → 16 px, open =
-  amber, closed = green (owner chose). «Сервіс» → «Прошивка камери» with several devices (owner: «на тому
-  пристрої, який потребує оновлення, загорається кнопка»): a row per camera (firmware_updates.py: name,
-  firmware read from the camera, «Потрібно оновити» when the camera is new (pending-firmware) or the official
-  catalog's newest stable fpv build has a later date than the camera's; «Версію не порівняти» when there is no
-  date — never guessed); the catalog is read in the background when the page opens (checkUpdates); a click on
-  the button picks the camera and prepares the update. NOT verified on a real camera (date formats).
+  amber, closed = green (owner chose). «Оновити» on the home screen camera card (owner: «НЕ ТАК! На головному екрані є додані камери, якщо є
+  оновлення загорається кнопка оновити»; the first try, a camera list in «Сервіс», was reverted): firmware_updates.py
+  decides per camera (the official catalog's newest stable fpv build has a later date than the camera's firmware;
+  no date = «не порівняти», never guessed); the catalog is read in the background at the start and every 6 h
+  (OpenIPCFirmwareAcquisition.checkUpdates, HomePanel Timer); the button opens the firmware page for that camera.
+  NOT verified on a real camera (date formats). Owner asked: is «Сервіс» still needed? (options offered)
   OPEN from the owner: the map arrow and the trail «живуть кожен своїм життям» in the simulation (screenshot:
   the full octagon loop below, the live arrow outside it, no line between them); NOT reproduced here with the
   plain simulation over several laps, at zoom 13–16 and at 150 % screen scale (the arrow, the trail's last

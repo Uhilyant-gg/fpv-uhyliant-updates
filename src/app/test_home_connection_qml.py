@@ -23,6 +23,11 @@ c.execute('INSERT INTO streams VALUES(?,?,?,?,?,?,?,?)', ('s1', 'c1', 'Осно�
 c.commit(); c.close()
 
 import backend, updater_engine, connections_runtime, station_backup, traceback
+# The firmware catalog is never read from the internet here; the card's «Оновити» follows the rows.
+import types, openipc_firmware_acquisition as ofa
+ofa.threading = types.SimpleNamespace(Thread=lambda **k: types.SimpleNamespace(start=lambda: None))
+firmware_rows = []
+ofa.device_rows = lambda devices, catalog, ready: list(firmware_rows)
 # Changing a camera first makes an automatic backup, which needs the Windows secret store.
 station_backup.StationBackup._protect_change = lambda self: True
 original_station = backend.Station
@@ -83,6 +88,17 @@ def single_shot(delay, callback):
         runtime.refresh()
         app.processEvents()
         fly = one(window, 'cameraFly')
+        update = one(window, 'cameraUpdate')
+        assert not update.property('visible'), 'no «Оновити» while nothing newer is known'
+        firmware_rows.append({'id': 'c1', 'state': 'needed', 'text': 'Є новіша: 2026-11-20'})
+        from PySide6.QtQml import QQmlEngine
+        acquisition = QQmlEngine.contextForObject(update).contextProperty('firmwareAcquisition')
+        acquisition.changed.emit()
+        app.processEvents()
+        assert update.property('visible') and update.property('text') == 'Оновити', 'a newer firmware lights the card'
+        firmware_rows.clear()
+        acquisition.changed.emit()
+        app.processEvents()
         assert runtime.selected == {'c1': 'local'}, 'the connection that answers is chosen by itself'
         assert fly.property('enabled')
         assert one(window, 'connection-static').property('visible'), 'every kind is always shown'
