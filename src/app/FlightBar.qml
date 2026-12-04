@@ -235,8 +235,8 @@ Rectangle {
        text: row.camera ? ((videoPresets.label, videoPresets.shortLabelFor(modelData.channel)) || "Як у камері") : "—"
        color: root.fg; font.pixelSize: 11; font.bold: true; elide: Text.ElideRight
       }
-      Text { objectName: "flightBarStreamSize" + modelData.number; Layout.preferredWidth: 58; text: row.now.size ? row.now.size.replace("x", "×") : "—"; color: row.sizeOff ? theme.warn : (row.now.size ? root.fg : root.sub); font.pixelSize: 11; font.family: theme.mono }
-      Text { objectName: "flightBarStreamCodec" + modelData.number; Layout.preferredWidth: 40; text: row.now.codec ? (row.now.codec === "h265" ? "H.265" : "H.264") : "—"; color: row.now.codec ? root.fg : root.sub; font.pixelSize: 11; font.family: theme.mono }
+      Text { objectName: "flightBarStreamSize" + modelData.number; visible: !root.compact; Layout.preferredWidth: 58; text: row.now.size ? row.now.size.replace("x", "×") : "—"; color: row.sizeOff ? theme.warn : (row.now.size ? root.fg : root.sub); font.pixelSize: 11; font.family: theme.mono }
+      Text { objectName: "flightBarStreamCodec" + modelData.number; visible: !root.compact; Layout.preferredWidth: 40; text: row.now.codec ? (row.now.codec === "h265" ? "H.265" : "H.264") : "—"; color: row.now.codec ? root.fg : root.sub; font.pixelSize: 11; font.family: theme.mono }
       Text { Layout.preferredWidth: 44; text: modelData.fps > 0 ? modelData.fps + " к/с" : "— к/с"; color: row.fpsOff ? theme.warn : (modelData.fps > 0 ? root.fg : root.sub); font.pixelSize: 11; font.family: theme.mono }
       Text { Layout.preferredWidth: 72; text: modelData.kbps > 0 ? (modelData.kbps / 1000).toFixed(1).replace(".", ",") + " Мбіт/с" : "— Мбіт/с"; color: row.kbpsOff ? theme.warn : (modelData.kbps > 0 ? root.fg : root.sub); font.pixelSize: 11; font.family: theme.mono }
       Text { Layout.preferredWidth: 46; text: root.droneMs >= 0 ? root.droneMs + " мс" : "— мс"; color: root.sub; font.pixelSize: 11; font.family: theme.mono }
@@ -278,7 +278,7 @@ Rectangle {
   Menu {
    id: presetMenu
    objectName: "flightBarPresetMenu"
-   background: Rectangle { implicitWidth: 380; color: theme.glass; border.color: theme.lineStrong; radius: 8 }
+   background: Rectangle { implicitWidth: 470; color: theme.glass; border.color: theme.lineStrong; radius: 8 }
    property int channel: 0
    property string streamName: ""
    property var items: []
@@ -334,7 +334,7 @@ Rectangle {
    value: root.linkValue()
    level: root.linkLevel()
    onClicked: root.openConnection()
-   PingGraph { objectName: "flightBarPingGraph"; width: root.compact ? 60 : 96; height: 18; values: root.history.drone || [] }
+   PingGraph { objectName: "flightBarPingGraph"; visible: !root.compact; width: 96; height: 18; values: root.history.drone || [] }
    HoverHint { text: "Тип зв’язку, пінг до дрона і до сервера групи. Графік — пінг за останню хвилину: зелений до 100 мс, жовтий до 200 мс, червоний — більше або немає відповіді. Натисніть — графіки зв’язку." }
   }
   // «Обладнання» between «Зв’язок» and Starlink, in their style (owner, 2026-12-02): the hardware's state in a word.

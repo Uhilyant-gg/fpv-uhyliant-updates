@@ -36,7 +36,7 @@ Item {
    ["Небо закрите", st.obstructedPct === undefined ? "—" : num(st.obstructedPct, 1) + "%"],
    // Owner, 2026-12-04: the address is a plain row here (no «Деталі», no «Перевірити зараз»: the station
    // asks the dish by itself every 3 s).
-   ["Адреса антени", (root.address || "не вказана") + (root.facts.starlinkFromCamera ? " (з камери)" : "")]]},
+   ["Адреса антени", (root.address || "не вказана") + (root.address && root.facts.starlinkFromCamera ? " (з камери)" : "")]]},
   {group: "GPS антени", items: [
    ["GPS", st.gpsValid === undefined || st.gpsValid === null ? "—" : (st.gpsValid ? "є" : "немає")],
    ["Супутники GPS", st.gpsSats === undefined || st.gpsSats === null ? "—" : String(st.gpsSats)],
@@ -48,7 +48,7 @@ Item {
    ["Нахил", st.tiltDeg === undefined || st.tiltDeg === null ? "—" : num(st.tiltDeg) + "°"],
    ["Тангаж", st.dishPitchDeg === undefined || st.dishPitchDeg === null ? "—" : num(st.dishPitchDeg, 1) + "°"],
    ["Крен", st.dishRollDeg === undefined || st.dishRollDeg === null ? "—" : num(st.dishRollDeg, 1) + "°"],
-   ["Впевненість", !st.attitudeText ? "—" : st.attitudeText + (st.attitudeUncertaintyDeg === undefined || st.attitudeUncertaintyDeg === null ? "" : " ±" + num(st.attitudeUncertaintyDeg, 1) + "°")],
+   ["Впевненість", st.attitudeUncertaintyDeg !== undefined && st.attitudeUncertaintyDeg !== null ? "±" + num(st.attitudeUncertaintyDeg, 1) + "°" : (st.attitudeText || "—")],
    ["Кут над горизонтом", st.elevationDeg === undefined || st.elevationDeg === null ? "—" : num(st.elevationDeg) + "°"]]},
   {group: "Оновлення", items: [
    ["Стан", st.softwareUpdateText || "—"],

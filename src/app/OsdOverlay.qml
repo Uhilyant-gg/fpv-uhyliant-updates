@@ -54,7 +54,7 @@ Item {
  function valueText(value, suffix, digits) {
   if (value === undefined || value === null || value === "") return "—"
   var number = Number(value)
-  return (isFinite(number) ? number.toFixed(digits || 0) : String(value)) + (suffix || "")
+  return (isFinite(number) ? number.toFixed(digits || 0).replace(".", ",") : String(value)) + (suffix || "")
  }
  function telemetryUnavailable(field) {
   var freshness = telemetry.freshness || {}

@@ -101,7 +101,7 @@ Item {
     objectName: "connectionSummary"
     readonly property var lastOne: root.outageList.length ? root.outageList[root.outageList.length - 1] : null
     text: (root.linkLabel || "Тип зв’язку не вибрано") + " · обривів за політ: " + Math.max(root.outages, root.outageList.length)
-      + (lastOne ? " · останній: " + lastOne.side + (lastOne.cause ? " — " + lastOne.cause : "") : (root.lastCause ? " · останній: " + root.lastCause : ""))
+      + (lastOne ? "" : (root.lastCause ? " · останній: " + root.lastCause : ""))  // the list below names each one
     color: theme.text; font.pixelSize: 14; font.bold: true; wrapMode: Text.Wrap; Layout.fillWidth: true
    }
    // Every outage of this flight: when, how long, on which side and why (newest first).
@@ -119,7 +119,7 @@ Item {
       Text { text: o.time; color: theme.textDim; font.pixelSize: 12; font.features: { "tnum": 1 } }
       Text { text: o.seconds + " с"; color: theme.text; font.pixelSize: 12; Layout.preferredWidth: 40 }
       Text { text: o.side; color: o.side === "не визначено" ? theme.textDim : theme.warn; font.pixelSize: 12; font.bold: true; Layout.preferredWidth: 110 }
-      Text { text: o.cause; color: theme.textDim; font.pixelSize: 12; elide: Text.ElideRight; Layout.fillWidth: true }
+      Text { text: o.cause; color: theme.textDim; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true }
      }
     }
    }
@@ -219,7 +219,7 @@ Item {
     dot: !known || dnsPing.running || results.length === 0 ? theme.textDim : (dnsPing.summary.indexOf("Інтернет працює") === 0 ? theme.ok : (dnsPing.summary.indexOf("Інтернету немає") === 0 ? theme.bad : theme.warn))
     Button {
      objectName: "connectionDnsPingRun"
-     height: 28; font.pixelSize: 12
+     height: 28; font.pixelSize: 12; flat: true
      text: typeof dnsPing !== "undefined" && dnsPing && dnsPing.running ? "…" : "Перевірити"
      enabled: typeof dnsPing !== "undefined" && dnsPing !== null && !dnsPing.running
      onClicked: dnsPing.run()

@@ -71,9 +71,9 @@ function bindDevice(){events.push("bind")}'''
         for token in (
             'OpenIPC: ',
             'Платформа / сенсор: ',
-            'Встановлена firmware: ',
-            'Доступна firmware: ',
-            'не спостережено',
+            'Прошивка на камері: ',
+            'Доступна прошивка: ',
+            'ще не прочитано',
         ):
             self.assertIn(token, self.qml)
 

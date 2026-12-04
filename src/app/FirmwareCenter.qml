@@ -10,7 +10,7 @@ Item {
  function activeDevice(){var items=devicesModel.items||[];for(var i=0;i<items.length;i++){if(items[i].onboardingState==="pending-firmware"){selectDevice(items[i].id);return}}for(var n=0;n<items.length;n++){if(items[n].active===true){selectDevice(items[n].id);return}}bindDevice()}
  function prepareAutomatic(){if(!deviceBox.currentValue||firmwareExecutor.busy)return;firmwareUpdateSession.disableTransport();firmwareCenter.reset();bindDevice();if(firmwareAcquisition.prepareRecommended(deviceBox.currentValue)){firmwareCenter.prepareAutomaticUpgrade(deviceBox.currentValue)}}
  function phase(){var s=firmwareExecutor.status.state;if(s==="executing")return "Оновлення";if(s==="reboot-pending")return "Перезапуск";if(s==="rediscovering")return "Перевірка";if(firmwareAcquisition.status.state==="loading")return "Підготовка";if(firmwareAcquisition.status.state==="downloading")return "Завантаження";return ""}
- function stateText(){if(sessionResult.state==="verified"){var streams=sessionResult.verification.streams||[];return streams.length?"Камеру оновлено до "+sessionResult.observedFirmware+". Відеопотік перевірено, камера додана на головний екран.":"Прошивку оновлено до "+sessionResult.observedFirmware+", але відеопотік не підтверджено. Камера залишиться поза головним екраном до повторної перевірки."}if(sessionResult.state==="error"||sessionResult.state==="blocked")return sessionResult.reason||"Оновлення не завершено";if(firmwareAcquisition.status.reason)return firmwareAcquisition.status.reason;if(selectedFirmware.reason)return selectedFirmware.reason;if(firmwareCenter.executionPlan.ready)return "Все готово. Оновлення запуститься лише після вашого підтвердження.";if(!hw.ready)return "Потрібна підтверджена OpenIPC-камера зі спостереженими platform і sensor.";if(automaticProfile==="")return "Для цієї спостереженої платформи та сенсора немає однозначного підтримуваного профілю.";return "Перевірте доступне оновлення."}
+ function stateText(){if(sessionResult.state==="verified"){var streams=sessionResult.verification.streams||[];return streams.length?"Камеру оновлено до "+sessionResult.observedFirmware+". Відеопотік перевірено, камера додана на головний екран.":"Прошивку оновлено до "+sessionResult.observedFirmware+", але відеопотік не підтверджено. Камера залишиться поза головним екраном до повторної перевірки."}if(sessionResult.state==="error"||sessionResult.state==="blocked")return sessionResult.reason||"Оновлення не завершено";if(firmwareAcquisition.status.reason)return firmwareAcquisition.status.reason;if(selectedFirmware.reason)return selectedFirmware.reason;if(firmwareCenter.executionPlan.ready)return "Все готово. Оновлення запуститься лише після вашого підтвердження.";if(!hw.ready)return "Потрібна камера з OpenIPC, у якої станція прочитала чип і сенсор.";if(automaticProfile==="")return "Для чипа й сенсора цієї камери немає однозначно підтримуваної прошивки.";return "Перевірте доступне оновлення."}
  Component.onCompleted:activeDevice()
  property bool flashOpen:false
  ScrollView{anchors.fill:parent;clip:true
@@ -23,15 +23,15 @@ Item {
      ComboBox{id:deviceBox;Layout.fillWidth:true;model:devicesModel.items;textRole:"name";valueRole:"id";enabled:!firmwareExecutor.busy;onCurrentValueChanged:root.bindDevice()}
      Text{text:deviceBox.currentText||"Активну камеру не вибрано";color:fg;font.pixelSize:18;font.bold:true}
      Text{text:"OpenIPC: "+(hw.verifiedOpenIPC?"підтверджено":"не підтверджено");color:hw.verifiedOpenIPC?green:amber}
-     Text{text:"Платформа / сенсор: "+(hw.ready?(hw.platform+" / "+hw.sensor):"не спостережено");color:hw.ready?fg:sub}
-     Text{text:"Встановлена firmware: "+(firmwareCenter.upgradeReadiness(deviceBox.currentValue).currentFirmware||"не спостережено");color:sub}
+     Text{text:"Платформа / сенсор: "+(hw.ready?(hw.platform+" / "+hw.sensor):"ще не прочитано");color:hw.ready?fg:sub}
+     Text{text:"Прошивка на камері: "+(firmwareCenter.upgradeReadiness(deviceBox.currentValue).currentFirmware||"ще не прочитано");color:sub}
      Button{text:"Знайти або вибрати камеру";visible:!deviceBox.currentValue||!hw.ready;enabled:!firmwareExecutor.busy;onClicked:root.closeRequested()}
     }
    }
    Rectangle{Layout.fillWidth:true;implicitHeight:updateCard.implicitHeight+24;radius:10;color:theme.surface2;border.color:firmwareCenter.executionPlan.ready?green:line
     ColumnLayout{id:updateCard;anchors.fill:parent;anchors.margins:12;spacing:8
      Text{text:"ОНОВЛЕННЯ";color:sub;font.bold:true}
-     Text{text:selectedFirmware.ready?("Доступна firmware: "+selectedFirmware.artifact.build):"Доступна firmware: ще не визначено";color:selectedFirmware.ready?fg:sub;font.pixelSize:17;font.bold:true}
+     Text{text:selectedFirmware.ready?("Доступна прошивка: "+selectedFirmware.artifact.build):"Доступна прошивка: ще не визначено";color:selectedFirmware.ready?fg:sub;font.pixelSize:17;font.bold:true}
      Text{text:stateText();color:sessionResult.state==="verified"?((sessionResult.verification.streams||[]).length?green:amber):(sessionResult.state==="error"||sessionResult.state==="blocked"?red:sub);Layout.fillWidth:true;wrapMode:Text.WordWrap}
      Button{text:"Перевірити оновлення";Layout.fillWidth:true;enabled:hw.ready&&automaticProfile!==""&&!firmwareExecutor.busy;onClicked:prepareAutomatic()}
      Text{text:phase();visible:phase()!=="";color:green;font.bold:true}

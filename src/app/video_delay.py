@@ -13,6 +13,7 @@ import statistics
 import time
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
+from PySide6.QtMultimedia import QVideoSink
 
 FLASHES = 10
 MIN_MS, MAX_MS = 15, 2000
@@ -109,7 +110,7 @@ class VideoDelayMeter(QObject):
     def message(self):
         return self._message
 
-    @Slot(object)
+    @Slot(QVideoSink)
     def setVideoSink(self, sink):
         if sink is self._sink:
             return
