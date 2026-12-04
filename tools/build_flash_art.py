@@ -14,9 +14,9 @@ W, H = 760, 260
 FONT = "font-family='Segoe UI, Arial, sans-serif'"
 
 
-def svg(body):
+def svg(body, h=H):
     return (
-        f"<svg xmlns='http://www.w3.org/2000/svg' width='{W}' height='{H}' viewBox='0 0 {W} {H}'>"
+        f"<svg xmlns='http://www.w3.org/2000/svg' width='{W}' height='{h}' viewBox='0 0 {W} {h}'>"
         "<defs>"
         "<linearGradient id='metal' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#f2f4f6'/>"
         "<stop offset='0.5' stop-color='#b9c0c7'/><stop offset='1' stop-color='#e3e7ea'/></linearGradient>"
@@ -87,30 +87,56 @@ def dupont(x1, y1, x2, y2, color):
     )
 
 
-def camera_back(x, y):
-    """The back of the SSC30KQ camera board (38 × 38 mm style): returns the RX1 / TX1 / GND points."""
+def jst(x, y, n, vertical=False):
+    """A white JST connector with n pins."""
+    w, h = (22, 14 * n + 8) if vertical else (14 * n + 8, 22)
+    out = f"<rect x='{x}' y='{y}' width='{w}' height='{h}' rx='2' fill='#f4f1e8' stroke='#b9b2a0'/>"
+    for i in range(n):
+        px, py = (x + 7, y + 6 + i * 14) if vertical else (x + 6 + i * 14, y + 7)
+        out += f"<rect x='{px}' y='{py}' width='8' height='8' fill='#8f8a7a'/>"
+    return out
+
+
+def camera_back(x, y, size=250):
+    """The back of the SSC30KQ module as on the owner's reference (2.0.45 tests): black board, copper corner
+    holes, the aluminium heatsink low in the middle, the GND / SPEAKER / MIC / GND connector on the left and
+    the two tiny RX1 / TX1 pads right of the heatsink, near the bottom-right connector.
+    Returns the drawing, the pads' point and the left connector's lowest GND pin."""
     s = "<g filter='url(#sh)'>"
-    s += f"<rect x='{x}' y='{y}' width='230' height='230' rx='10' fill='url(#greenpcb)'/>"
-    for cx, cy in ((x + 16, y + 16), (x + 214, y + 16), (x + 16, y + 214), (x + 214, y + 214)):
-        s += f"<circle cx='{cx}' cy='{cy}' r='9' fill='#c9ced3'/><circle cx='{cx}' cy='{cy}' r='5' fill='#0d1117'/>"
-    s += chip(x + 70, y + 60, 64, 64, "SSC30KQ", 8)
-    s += chip(x + 150, y + 70, 40, 24, "DDR", 5)
-    s += chip(x + 150, y + 104, 40, 18, "25Q128", 4)
-    # The SPEAKER / MIC connector (white JST) at the bottom edge; its first pin is GND.
-    s += f"<rect x='{x + 40}' y='{y + 172}' width='86' height='26' rx='2' fill='#f4f1e8' stroke='#b9b2a0'/>"
-    for i in range(4):
-        s += f"<rect x='{x + 50 + i * 19}' y='{y + 180}' width='9' height='11' fill='#8f8a7a'/>"
-    s += text(x + 83, y + 214, "SPEAKER / MIC", 9, "#ffffff", anchor="middle")
-    s += text(x + 54, y + 168, "GND", 9, "#ffffff", anchor="middle")
-    # The Ethernet connector on the side.
-    s += f"<rect x='{x + 160}' y='{y + 160}' width='54' height='26' rx='2' fill='#f4f1e8' stroke='#b9b2a0'/>"
-    s += text(x + 187, y + 200, "ETH", 9, "#ffffff", anchor="middle")
-    rx1, tx1 = (x + 40, y + 120), (x + 40, y + 145)
-    for (px, py), n in ((rx1, "RX1"), (tx1, "TX1")):
-        s += f"<circle cx='{px}' cy='{py}' r='6' fill='url(#gold)' stroke='#7a5d12'/>"
-        s += text(px + 10, py + 4, n, 11, "#ffd33d", "bold")
-    s += text(x + 115, y - 8, "Камера SSC30KQ — тильна сторона", 12, "#e6edf3", "bold", "middle")
-    return s + "</g>", rx1, tx1, (x + 55, y + 185)
+    s += f"<rect x='{x}' y='{y}' width='{size}' height='{size}' rx='8' fill='#141618'/>"
+    for cx, cy in ((x + 14, y + 14), (x + size - 14, y + 14), (x + 14, y + size - 14), (x + size - 14, y + size - 14)):
+        s += f"<circle cx='{cx}' cy='{cy}' r='11' fill='#c8743a'/><circle cx='{cx}' cy='{cy}' r='6' fill='#0d1117'/>"
+    s += jst(x + 40, y + 8, 6)  # top
+    s += jst(x + size - 30, y + 40, 6, True)  # right
+    s += jst(x + size - 72, y + size - 30, 4)  # bottom right
+    s += chip(x + 120, y + 40, 60, 40, "", 8)
+    s += chip(x + 40, y + 60, 34, 34, "", 5)
+    s += f"<circle cx='{x + 100}' cy='{y + 125}' r='9' fill='#6e7681'/><circle cx='{x + 200}' cy='{y + 125}' r='9' fill='#6e7681'/>"
+    # The aluminium heatsink.
+    hx, hy, hw, hh = x + 60, y + 140, 95, 96
+    s += f"<rect x='{hx}' y='{hy}' width='{hw}' height='{hh}' rx='3' fill='url(#alu)' stroke='#8a939b'/>"
+    for i in range(1, 8):
+        s += f"<line x1='{hx + 4}' y1='{hy + i * 12}' x2='{hx + hw - 4}' y2='{hy + i * 12}' stroke='#9aa3ab' stroke-width='1.5'/>"
+    # The left connector: GND, SPEAKER, MIC, GND from the top.
+    lx, ly = x + 4, y + 120
+    s += jst(lx, ly, 4, True)
+    s += "</g>"
+    names = ["GND", "SPEAKER", "MIC", "GND"]
+    for i, n in enumerate(names):
+        by = ly - 10 + i * 24
+        s += f"<rect x='{x - 110}' y='{by}' width='92' height='22' fill='#ffffff' stroke='#111'/>"
+        s += text(x - 64, by + 16, n, 12, "#111", "bold", "middle")
+        s += f"<line x1='{x - 18}' y1='{by + 11}' x2='{lx}' y2='{ly + 10 + i * 14}' stroke='#c9d1d9' stroke-width='1'/>"
+        if i < 3:
+            s += f"<path d='M{x - 124},{by + 6} l9,9 m0,-9 l-9,9' stroke='#f85149' stroke-width='2.5'/>"
+    gnd = (x - 110, ly - 10 + 3 * 24 + 11)
+    # The two pads, circled.
+    pads = (hx + hw + 12, y + size - 22)
+    s += f"<circle cx='{pads[0]}' cy='{pads[1]}' r='3' fill='url(#gold)'/><circle cx='{pads[0] + 7}' cy='{pads[1]}' r='3' fill='url(#gold)'/>"
+    s += f"<circle cx='{pads[0] + 3}' cy='{pads[1]}' r='11' fill='none' stroke='#f85149' stroke-width='3'/>"
+    s += text(x + size / 2, y - 26, "Модуль камери SSC30KQ", 15, "#e6edf3", "bold", "middle")
+    s += text(x + size / 2, y - 8, "(тильна сторона)", 13, "#e6edf3", "bold", "middle")
+    return s, pads, gnd
 
 
 def adapter_png():
@@ -131,19 +157,42 @@ def adapter_png():
     return svg(body)
 
 
+UART_H = 470
+
+
 def uart_png():
-    body, pins = cp2102(10, 100)
-    cam, rx1, tx1, gnd = camera_back(500, 18)
+    body, pins = cp2102(20, 340)
+    cam, pads, gnd = camera_back(500, 66)
     body += cam
-    body += dupont(*pins["TXD"], *rx1, "#2ea043")
-    body += dupont(*pins["RXD"], *tx1, "#f2cc60")
-    body += dupont(*pins["GND"], *gnd, "#30363d")
+    # A magnifier on the pads (RX1 left, TX1 right), below the module, clear of the labels.
+    mx, my = 600, 360
+    body += f"<path d='M{mx + 18},{my - 22} L{pads[0] - 2},{pads[1] + 9}' stroke='#f2a33a' stroke-width='3'/>"
+    body += f"<circle cx='{mx}' cy='{my}' r='28' fill='#1a1208' stroke='#f2a33a' stroke-width='3'/>"
+    body += f"<circle cx='{mx - 9}' cy='{my + 2}' r='8' fill='url(#gold)'/><circle cx='{mx + 10}' cy='{my - 4}' r='8' fill='url(#gold)'/>"
+    by = my + 36
+    body += f"<rect x='{mx - 48}' y='{by}' width='48' height='30' fill='#ffffff' stroke='#111'/>"
+    body += f"<rect x='{mx}' y='{by}' width='48' height='30' fill='#ffffff' stroke='#111'/>"
+    body += text(mx - 24, by + 21, "RX1", 14, "#111", "bold", "middle") + text(
+        mx + 24, by + 21, "TX1", 14, "#111", "bold", "middle"
+    )
+    # The wires: TXD → RX1 (purple), RXD → TX1 (green), GND → the left connector's lowest GND (black).
+    tx, ty = pins["TXD"]
+    body += f"<path d='M{tx},{ty} L530,{ty} L530,{by + 44} L{mx - 24},{by + 44} L{mx - 24},{by + 30}' stroke='#b48ef5' stroke-width='3' fill='none'/>"
+    rx, ry = pins["RXD"]
+    body += f"<path d='M{rx},{ry} L518,{ry} L518,{by + 56} L{mx + 24},{by + 56} L{mx + 24},{by + 30}' stroke='#7ee05b' stroke-width='3' fill='none'/>"
+    gx, gy = pins["GND"]
+    route = f"M{gx},{gy} L{gx + 60},{gy} L{gx + 60},{gnd[1]} L{gnd[0]},{gnd[1]}"
+    body += f"<path d='{route}' stroke='#000' stroke-width='4' fill='none'/><path d='{route}' stroke='#6e7681' stroke-width='1' fill='none'/>"
     body += f"<path d='M{pins['3V3'][0] + 6},{pins['3V3'][1] - 6} l12,12 m0,-12 l-12,12' stroke='#f85149' stroke-width='3'/>"
     body += f"<path d='M{pins['+5V'][0] + 6},{pins['+5V'][1] - 6} l12,12 m0,-12 l-12,12' stroke='#f85149' stroke-width='3'/>"
-    body += text(10, 30, "TXD → RX1 · RXD → TX1 · GND → GND", 15, "#e6edf3", "bold")
-    body += text(10, 52, "3V3 і +5V не під’єднувати (✕): камера живиться від свого джерела", 12, "#f85149")
-    body += text(10, 236, "RX1 і TX1 — маленькі площадки: до них треба припаяти дроти", 12, "#f2cc60")
-    return svg(body)
+    body += text(10, 30, "TXD → RX1 · RXD → TX1 · GND → GND", 16, "#e6edf3", "bold")
+    body += text(10, 54, "3V3 і +5V не під’єднувати (✕): камера живиться від свого джерела.", 12, "#f85149")
+    body += text(10, 74, "GND — нижній контакт лівого роз’єму", 12, "#c9d1d9")
+    body += text(10, 92, "(GND / SPEAKER / MIC / GND).", 12, "#c9d1d9")
+    body += text(10, 116, "RX1 і TX1 — дві крихітні площадки праворуч", 12, "#f2cc60")
+    body += text(10, 134, "від радіатора, біля нижнього правого роз’єму:", 12, "#f2cc60")
+    body += text(10, 152, "до них треба припаяти тонкі дроти.", 12, "#f2cc60")
+    return svg(body, UART_H)
 
 
 def network_png():
@@ -224,6 +273,7 @@ def clip_png():
     return svg(body)
 
 
+HEIGHTS = {"uart": UART_H}
 PICTURES = {"adapter": adapter_png, "uart": uart_png, "network": network_png, "ch341a": ch341a_png, "clip": clip_png}
 
 
@@ -236,11 +286,12 @@ def main():
     OUT.mkdir(parents=True, exist_ok=True)
     for name, make in PICTURES.items():
         renderer = QSvgRenderer(QByteArray(make().encode("utf-8")))
-        image = QImage(W * 2, H * 2, QImage.Format_ARGB32)
+        h = HEIGHTS.get(name, H)
+        image = QImage(W * 2, h * 2, QImage.Format_ARGB32)
         image.fill(0)
         painter = QPainter(image)
         painter.setRenderHint(QPainter.Antialiasing)
-        renderer.render(painter, QRectF(0, 0, W * 2, H * 2))
+        renderer.render(painter, QRectF(0, 0, W * 2, h * 2))
         painter.end()
         image.save(str(OUT / f"{name}.png"))
         print(OUT / f"{name}.png")

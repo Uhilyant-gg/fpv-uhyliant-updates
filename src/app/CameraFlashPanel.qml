@@ -142,7 +142,7 @@ Item {
      source: kind !== "" ? "flashart/" + kind + ".png" : ""
      Layout.fillWidth: true
      Layout.maximumWidth: 760
-     Layout.preferredHeight: Math.min(width, 760) * 260 / 760
+     Layout.preferredHeight: sourceSize.width > 0 ? Math.min(width, 760) * sourceSize.height / sourceSize.width : 0
      fillMode: Image.PreserveAspectFit
      smooth: true; mipmap: true
     }
