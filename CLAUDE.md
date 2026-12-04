@@ -29,7 +29,12 @@
   step 1 DONE (unused code: 40 Python modules nothing imported + their tests, 6 QML panels nothing opened,
   Main.qml service-mode page and the unused «ВІДЕО» streams popup); step 3 DONE (docs no longer point at
   «Сервіс», the old design prompt archived). Step 2 NEXT: split Main.qml (one-line Popup/Loader blocks) into
-  separate files, the policy tests that read Main.qml's text updated with it. Session environment
+  separate files, the policy tests that read Main.qml's text updated with it. Step 2 DONE (PR after #262):
+  Main.qml laid out by qmlformat (one statement per line, comments and texts kept), the centred modal windows
+  are CenterPopup.qml (maxWidth/maxHeight, fill/edge) and the right-edge flight-screen windows SideSheet.qml;
+  3 more popups nothing opened removed (recording, controller, backup); policy tests read Main.qml through
+  source_text.read_source (layout-insensitive). Checked: every popup opened in the old and the new build,
+  pictures identical pixel for pixel. Use `pyside6-qmlformat` for new QML. Session environment
   «fpv-uhyliant-updates» has a setup script (Qt libs, xvfb, requirements-dev, ruff 0.8.6).
 - 2.0.46 (2026-12-04): RELEASED to the test channel (PR #261, run 47442240961 green; public manifest =
   2.0.46; check list page «Тести 2.0.46», 15 checks). Next: the owner runs it; code clean-up continues in a new

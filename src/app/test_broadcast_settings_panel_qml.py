@@ -7,9 +7,11 @@ import sys
 import os
 from pathlib import Path
 
+from source_text import read_source
+
 ROOT = Path(__file__).resolve().parent
 PANEL = (ROOT / "BroadcastSettingsPanel.qml").read_text(encoding="utf-8")
-MAIN = (ROOT / "Main.qml").read_text(encoding="utf-8")
+MAIN = read_source(ROOT / "Main.qml")
 STATION = (ROOT / "DataTransferPanel.qml").read_text(encoding="utf-8")
 RECORDING = (ROOT / "RecordingPanel.qml").read_text(encoding="utf-8")
 

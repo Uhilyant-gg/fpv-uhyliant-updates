@@ -2,6 +2,8 @@ from pathlib import Path
 import re
 import unittest
 
+from source_text import read_source
+
 
 class QmlUiPolicyAuditTests(unittest.TestCase):
     def setUp(self):
@@ -15,6 +17,8 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
             set(self.qml),
             {
                 "AccountPanel.qml",
+                "CenterPopup.qml",
+                "SideSheet.qml",
                 "ServerPanel.qml",
                 "DataTransferPanel.qml",
                 "ArchiveDialog.qml",
@@ -167,7 +171,7 @@ def test_window_and_map_buttons_show_only_under_the_mouse():
 
 
 def test_osd_arranging_bar_is_compact_with_the_preset_list_and_the_osd_covers_the_whole_video():
-    main = (Path(__file__).parent / "Main.qml").read_text(encoding="utf-8")
+    main = read_source(Path(__file__).parent / "Main.qml")
     bar = main.split('objectName: "osdMoveBar"', 1)[1].split('objectName: "flightBarShow"', 1)[0]
     assert 'objectName: "osdMovePreset"' in bar and "osdPresets.select(" in bar
     assert "height: 36" in bar and 'objectName: "osdMoveNewPreset"' in bar and "osdPresets.create(" in bar
@@ -179,7 +183,7 @@ def test_osd_arranging_bar_is_compact_with_the_preset_list_and_the_osd_covers_th
 
 def test_the_station_opens_on_the_whole_screen_and_remembers_a_window():
     here = Path(__file__).parent
-    main = (here / "Main.qml").read_text(encoding="utf-8")
+    main = read_source(here / "Main.qml")
     assert (
         "property bool fullScreen:true" in main
         and "readonly property bool startFullScreen:windowPrefs.fullScreen" in main
@@ -205,7 +209,7 @@ def test_stream_picture_settings_replace_turn_and_mirror():
     here = Path(__file__).parent
     panel = (here / "StreamSettingsPanel.qml").read_text(encoding="utf-8")
     window = (here / "ExtraVideoWindow.qml").read_text(encoding="utf-8")
-    main = (here / "Main.qml").read_text(encoding="utf-8")
+    main = read_source(here / "Main.qml")
     for key in ("brightness", "contrast", "saturation", "gamma", "sharpness"):
         assert f'key: "{key}"' in panel, key
     assert 'objectName: "pictureAntifog"' in panel and "resetPicture" in panel
@@ -214,9 +218,7 @@ def test_stream_picture_settings_replace_turn_and_mirror():
     assert "orientation:" not in window and "xScale" not in window
     assert 'objectName: "extraFit" + root.slot' in window
     assert window.count("layer.effect: PictureEffect") == 2, "the window and its second-display copy"
-    assert (
-        main.count("layer.effect: PictureEffect") + main.count("layer.effect:PictureEffect") == 4
-    ), "+ the teaching video"
+    assert main.count("layer.effect: PictureEffect") == 4, "+ the teaching video"
     assert (here / "shaders" / "picture.frag.qsb").is_file()
 
 
