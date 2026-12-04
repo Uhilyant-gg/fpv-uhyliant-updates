@@ -18,6 +18,8 @@ Item {
  // there is no GPS (Starlink stopped giving it in May 2026; it shows up by itself if it comes back).
  readonly property bool fcHasDrone: telemetry.connected === true && isFinite(Number(telemetry.latitude)) && isFinite(Number(telemetry.longitude))
                                     && telemetry.latitude !== null && telemetry.longitude !== null
+                                    // a stale position is the last known one: grey, where the trail ends
+                                    && (telemetry.freshness || {}).latitude !== false && (telemetry.freshness || {}).longitude !== false
  readonly property var starlinkPosition: (typeof starlinkDish !== "undefined" && starlinkDish) ? starlinkDish.position : ({})
  readonly property bool trackKnown: typeof flightTrack !== "undefined" && flightTrack !== null
  // The last known position (the link, the telemetry or the GPS lost): kept until the flight screen is left.

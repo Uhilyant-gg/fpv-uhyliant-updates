@@ -20,8 +20,9 @@ Item {
  readonly property var split: typeof linkDoctor !== "undefined" && linkDoctor ? (linkDoctor.delaySplit || ({})) : ({})
  readonly property var advice: typeof linkDoctor !== "undefined" && linkDoctor ? (linkDoctor.advice || []) : []
  readonly property bool dishKnown: typeof starlinkDish !== "undefined" && starlinkDish !== null
- readonly property var netSnap: typeof diagnosticsRuntime !== "undefined" && diagnosticsRuntime ? (diagnosticsRuntime.snapshot || ({})) : ({})
- readonly property var netHealth: netSnap.networkHealth || ({})
+ readonly property bool pcKnown: typeof pcNetwork !== "undefined" && pcNetwork !== null
+ Component.onCompleted: if (pcKnown) pcNetwork.setActive(true)
+ Component.onDestruction: if (pcKnown) pcNetwork.setActive(false)
  function stateColor(state) { return state === "available" ? theme.ok : (state === "unavailable" ? theme.bad : theme.warn) }
  function streamText() {
   var d = root.doctor
@@ -176,20 +177,21 @@ Item {
     dot: root.doctor.internet === true ? theme.ok : (root.doctor.internet === false ? theme.bad : theme.warn)
    }
    // The PC network (owner, 2026-12-04: no «Мережа ПК детально»): one line, «Виправити» only when the
-   // station has a safe fix; the diagnostics file is in «Сервіс» → «Діагностика».
+   // station has a fix that can help. Read in the background (owner, 2.0.43 tests: it had no data and the
+   // old «Виправити» stalled the video); the diagnostics file is in «Сервіс» → «Діагностика».
    CompactLine {
     objectName: "connectionNetwork"
+    readonly property var pc: root.pcKnown ? pcNetwork.state : ({})
     title: "Мережа ПК"
-    value: (({ready: "готова", attention: "потребує уваги", problem: "проблема", unknown: "невідомо"})[root.netHealth.state] || "невідомо")
-      + (root.netHealth.remediation ? " · можна виправити: " + root.netHealth.remediation.title : "")
-    detail: root.netHealth.problem || ""
-    dot: root.netHealth.state === "ready" ? theme.ok : (root.netHealth.state === "problem" ? theme.bad : (root.netHealth.state === "attention" ? theme.warn : theme.textDim))
+    value: pc.text || "перевіряю…"
+    detail: pc.detail || ""
+    dot: pc.state === "ready" ? theme.ok : (pc.state === "problem" ? theme.bad : (pc.state === "attention" ? theme.warn : theme.textDim))
     Button {
      objectName: "connectionNetworkFix"
-     visible: root.netHealth.remediation !== null && root.netHealth.remediation !== undefined
-     text: "Виправити"; flat: true; font.pixelSize: 12
-     onClicked: diagnosticsRuntime.applyRemediation(root.netHealth.remediation.action)
-     HoverHint { text: "Виконати лише запропоновану безпечну дію та повторно оцінити стан." }
+     visible: parent.pc.fix === true
+     text: "Знайти камеру"; flat: true; font.pixelSize: 12
+     onClicked: pcNetwork.fix()
+     HoverHint { text: "Станція ще раз пошукає камеру в мережах цього ПК (у фоні, відео не зупиняється)." }
     }
    }
    CompactLine {

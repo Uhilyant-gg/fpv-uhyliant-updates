@@ -10,6 +10,7 @@ Item {
  id: root
  property bool keptOpen: false
  signal closeRequested()
+ property bool inHub: false  // in a hub the hub's one «Закрити» serves
  property color fg: theme.text
  property color sub: theme.textDim
  property color line: theme.line
@@ -38,7 +39,7 @@ Item {
    Layout.fillWidth: true
    Text { text: "Польотні логи"; color: root.fg; font.pixelSize: theme.title; font.bold: true; Layout.fillWidth: true }
    Button { objectName: "flightLogWhatIsKept"; flat: true; Layout.preferredHeight: theme.target; text: root.keptOpen ? "Що записується ▾" : "Що записується ▸"; onClicked: root.keptOpen = !root.keptOpen }
-   Button { objectName: "flightLogClose"; flat: true; Layout.preferredHeight: theme.target; text: "Закрити"; onClicked: root.closeRequested() }
+   Button { objectName: "flightLogClose"; visible: !root.inHub; flat: true; Layout.preferredHeight: theme.target; text: "Закрити"; onClicked: root.closeRequested() }
   }
 
   // Where the flight log is kept: set here, in the flight log itself.

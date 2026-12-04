@@ -22,6 +22,26 @@
 
 ## Open items (keep current)
 
+- 2.0.44 (2026-12-04): IN PROGRESS on the branch (not released; release only on «випускай»). Owner's 2.0.43 test
+  results (checklist page «Тести 2.0.43»): 12 of 26 «так»; «цей ПК» = 775 ms on the owner's Windows PC, so the
+  player's ~0.7 s delay is real → NEXT BIG TOPIC in a new session: video delay in the player (option A first:
+  Qt 6.10 low-latency playback; B: our own decoder). Not checked yet: 23 flashing without a network, 24 «Зберегти
+  скрипт…», 25 transfer, 26 ZeroTier. Fixed here: lock on the flight bar has its own 0.4 s hint (HoverHint default
+  is 5 s); «Обладнання» in the simulation: «Оновити» / «Перезавантажити камеру» answer with a plain line
+  (reboot still asks first); «Сервіс» = «Прошивка камери» + «Діагностика» with a one-line subtitle
+  (TabbedHub.subtitle), the camera check report is a button under the diagnostics, the old service mode and
+  the «Перевірка обладнання» tab are gone; FlightLogPanel/RecordingPanel hide their own «Закрити» in a hub;
+  OSD cell voltage takes a dot or a comma; «Мережа ПК» in «Зв’язок» = pc_network.py (psutil adapters read in a
+  background thread every 5 s, names the adapter that reaches the camera; «Знайти камеру» only when no adapter
+  does) — the old line had no data source (LinkDiagnostics.observeNetwork is never called) and its «Виправити»
+  rebuilt diagnostics with `route print` on the GUI thread; zoomed video is dragged with the mouse
+  (VideoZoom DragHandler, only while zoomed); every simulation scenario shows a real station warning
+  (flight_alerts: telemetry-stale, failsafe RTL/!FS!, gps-lost after a fix, far-from-home homeDistanceMax 2000 m,
+  disarmed in the air (>2 m, 15 s), disk-low, camera-hot 75/90 °C; FC cellCount used when the preset's is 0;
+  sim «Низький заряд» = 18 %) and each warning has a «показувати» switch in the OSD preset card 6 (switches are
+  thresholds show* = 0/1, kept per preset; «Зв’язок і відео» switch hides the amber link banner); map: a stale
+  position is the grey last-known arrow at the trail's end, and the simulation freezes the data while
+  «Обрив телеметрії» (the arrow flew on while the trail stopped).
 - 2.0.43 (2026-12-04): RELEASED to the test channel (PR #257, run 47392046791 green; public manifest =
   2.0.43). Next: the owner runs docs/TESTS_WITHOUT_HARDWARE.md and picks the next topic in a new session. Contents: connection kinds named and ordered like the R2 Defense
   «routes» (owner chose option 3: names and look only, no automatic choice): «Локальна мережа», «Адреса камери»

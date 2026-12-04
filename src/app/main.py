@@ -438,6 +438,14 @@ def main():
         camera_features.start()
         camera_guard.start()
     link_doctor = LinkDoctor(link_monitor, d, connections, starlink=starlink_dish, camera=camera_features)
+    flight_alerts.attach(dvr=dvr_runtime, camera=camera_features)
+    from pc_network import PcNetwork
+
+    def active_camera_host():
+        return next((str(x.get('host') or '') for x in getattr(d, '_items', []) if x.get('id') == d.activeId), '')
+
+    pc_network = PcNetwork(camera_host=active_camera_host, rediscover=getattr(d, 'discoverOpenIPC', None))
+    app._runtime_refs = app._runtime_refs + (pc_network,)
     from fc_link import FcLinkRuntime
 
     fc_link = FcLinkRuntime(
@@ -707,6 +715,7 @@ def main():
         ('broadcastRuntime', broadcast),
         ('linkMonitor', link_monitor),
         ('linkDoctor', link_doctor),
+        ('pcNetwork', pc_network),
         ('extraWindows', extra_windows),
         ('starlinkDish', starlink_dish),
         ('cameraFeatures', camera_features),

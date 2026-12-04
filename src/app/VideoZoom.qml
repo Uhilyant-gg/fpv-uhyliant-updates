@@ -52,6 +52,27 @@ Item {
    event.accepted = true
   }
  }
+ // Owner, 2.0.43 tests: a zoomed picture is dragged with the mouse to look at another part of it.
+ // Only while zoomed: otherwise the drag stays with the window under it.
+ function panBy(dx, dy) {
+  rx = Math.max(0, Math.min(1 - 1 / factor, rx - dx / Math.max(width, 1) / factor))
+  ry = Math.max(0, Math.min(1 - 1 / factor, ry - dy / Math.max(height, 1) / factor))
+ }
+ DragHandler {
+  id: pan
+  objectName: "videoZoomPan"
+  enabled: root.zoomed
+  acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+  acceptedButtons: Qt.LeftButton
+  target: null
+  cursorShape: active ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+  property point last: Qt.point(0, 0)
+  onActiveChanged: last = Qt.point(0, 0)
+  onTranslationChanged: {
+   root.panBy(translation.x - last.x, translation.y - last.y)
+   last = Qt.point(translation.x, translation.y)
+  }
+ }
  // How much it is zoomed; a click goes back to the whole picture. It lies beside the video item, not in
  // it: the item's own layer would zoom it away with the picture.
  Rectangle {

@@ -115,3 +115,33 @@ class FlightAlertsRuntimeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SessionAlertsTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QCoreApplication.instance() or QCoreApplication([])
+
+    def test_disarm_in_the_air_shows_for_a_while_landing_does_not(self):
+        now = [0.0]
+        telemetry = Telemetry()
+        runtime = FlightAlertsRuntime(telemetry, Station(Settings()), clock=lambda: now[0])
+        telemetry.set(connected=True, armed=True, relativeAltitude=30)
+        telemetry.set(connected=True, armed=False, relativeAltitude=30)
+        self.assertIn("Мотори вимкнено", runtime.text)
+        now[0] += 20
+        runtime.refresh()
+        self.assertFalse(runtime.active)
+        telemetry.set(connected=True, armed=True, relativeAltitude=0.5)
+        telemetry.set(connected=True, armed=False, relativeAltitude=0.5)
+        self.assertFalse(runtime.active, "a landing is not a warning")
+
+    def test_gps_lost_only_after_a_fix(self):
+        telemetry = Telemetry()
+        runtime = FlightAlertsRuntime(telemetry, Station(Settings()))
+        telemetry.set(connected=True, gpsFix=1)
+        self.assertFalse(runtime.active)
+        telemetry.set(connected=True, gpsFix=3)
+        telemetry.set(connected=True, gpsFix=1)
+        self.assertIn("GPS втрачено", runtime.text)
+        self.assertTrue(any(s["key"] == "showGps" for s in runtime.switches))

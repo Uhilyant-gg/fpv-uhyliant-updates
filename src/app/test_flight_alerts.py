@@ -67,3 +67,34 @@ class ThresholdTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NewAlertsTests(unittest.TestCase):
+    """Owner, 2.0.43 tests: every simulated scenario's warning is a real one, each with its switch."""
+
+    def test_fc_cell_count_is_used_when_the_operator_left_it_unset(self):
+        telemetry = {"connected": True, "batteryVoltage": 13.6, "cellCount": 4}
+        self.assertEqual(codes(evaluate_alerts(telemetry, {})), ["cell-voltage-low"])
+
+    def test_stale_failsafe_gps_far_and_disarm(self):
+        telemetry = {"connected": True, "health": "stale", "flightMode": "RTL", "gpsFix": 1, "homeDistance": 2400}
+        alerts = evaluate_alerts(telemetry, {}, {"gpsSeen": True, "disarmedRecently": True})
+        self.assertEqual(codes(alerts), ["telemetry-stale", "failsafe", "gps-lost", "far-from-home", "disarmed"])
+        self.assertIn("2,4 км", alerts[3]["text"])
+        # A drone that never had a fix is not «GPS втрачено».
+        self.assertNotIn("gps-lost", codes(evaluate_alerts(telemetry, {}, {"gpsSeen": False})))
+
+    def test_station_alerts_and_switches(self):
+        station = {"lowSpace": True, "freeSpaceText": "вільно 0,4 ГБ", "cameraTempC": 92}
+        alerts = evaluate_alerts({"connected": True}, {}, None, station)
+        self.assertEqual(codes(alerts), ["camera-hot", "disk-low"])
+        self.assertEqual(alerts[0]["level"], "critical")
+        self.assertEqual(codes(evaluate_alerts({}, {}, None, {"cameraTempC": 80})), ["camera-hot"])
+        hidden = evaluate_alerts({"connected": True}, {"showCameraHot": 0, "showDiskSpace": 0}, None, station)
+        self.assertEqual(hidden, [])
+
+    def test_switches_are_thresholds_of_the_preset(self):
+        self.assertEqual(DEFAULT_THRESHOLDS["showGps"], 1)
+        self.assertEqual(validate_threshold("showGps", 0), 0)
+        with self.assertRaises(ValueError):
+            validate_threshold("showGps", 2)

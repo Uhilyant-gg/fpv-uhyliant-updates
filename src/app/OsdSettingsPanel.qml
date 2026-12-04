@@ -268,7 +268,7 @@ Item {
       Card {
        objectName: "osdCardAlerts"
        title: "6 · Попередження в польоті"
-       hint: "Свої для кожного пресета OSD, тобто для кожного дрона. 0 вимикає попередження. Біля порогу батарея і зв’язок на OSD жовтіють, за порогом — червоніють. Лише зі свіжих даних."
+       hint: "Свої для кожного пресета OSD, тобто для кожного дрона. Перемикач ховає або показує попередження, 0 у порозі теж вимикає. Біля порогу батарея і зв’язок на OSD жовтіють, за порогом — червоніють. Лише зі свіжих даних."
        GridLayout {
         columns: 2
         Layout.fillWidth: true
@@ -299,9 +299,48 @@ Item {
          objectName: "alertCellVoltageMin"
          from: 0; to: 420; stepSize: 5; editable: true
          value: Math.round(station.alertThresholds.cellVoltageMin * 100)
-         textFromValue: function(v) { return (v / 100).toFixed(2) }
+         // Comma or dot, both typed (owner, 2.0.43 tests: the dot was refused).
+         validator: RegularExpressionValidator { regularExpression: /^\d?([.,]\d{0,2})?$/ }
+         textFromValue: function(v) { return (v / 100).toFixed(2).replace(".", ",") }
          valueFromText: function(text) { return Math.round(Number(String(text).replace(",", ".")) * 100) }
          onValueModified: station.setAlertThreshold("cellVoltageMin", value / 100)
+        }
+        Text { text: "Далі від дому, ніж, м"; color: theme.text; Layout.fillWidth: true; wrapMode: Text.WordWrap }
+        SpinBox {
+         objectName: "alertHomeDistanceMax"
+         from: 0; to: 50000; stepSize: 100; editable: true
+         value: station.alertThresholds.homeDistanceMax
+         textFromValue: function(v) { return String(v) }
+         valueFromText: function(text) { return parseInt(String(text).replace(/\D/g, "")) || 0 }
+         onValueModified: station.setAlertThreshold("homeDistanceMax", value)
+        }
+       }
+       Text { text: "Які попередження показувати"; color: theme.text; font.bold: true; Layout.topMargin: 8 }
+       GridLayout {
+        objectName: "alertSwitches"
+        columns: 2
+        Layout.fillWidth: true
+        columnSpacing: 10
+        rowSpacing: 0
+        Repeater {
+         model: typeof flightAlerts !== "undefined" && flightAlerts ? flightAlerts.switches : []
+         delegate: RowLayout {
+          required property var modelData
+          Layout.fillWidth: true
+          Layout.preferredWidth: 1
+          spacing: 4
+          Switch {
+           id: alertSwitch
+           objectName: "alertSwitch-" + modelData.key
+           checked: station.alertThresholds[modelData.key] !== 0
+           onToggled: station.setAlertThreshold(modelData.key, checked ? 1 : 0)
+          }
+          Text {
+           text: modelData.label; color: alertSwitch.checked ? theme.text : theme.textDim
+           wrapMode: Text.WordWrap; Layout.fillWidth: true; font.pixelSize: 13
+           MouseArea { anchors.fill: parent; onClicked: alertSwitch.toggle(), alertSwitch.toggled() }
+          }
+         }
         }
        }
        Button {

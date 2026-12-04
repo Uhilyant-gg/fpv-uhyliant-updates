@@ -11,6 +11,7 @@ Item {
  signal closeRequested()
  signal pageLoaded(string key, var item)
  property string title: ""
+ property string subtitle: ""   // one line under the title: what this section is for
  property var tabs: []          // [{key, label, detail}]
  property var pages: ({})       // key -> Component
  property string currentKey: tabs.length ? tabs[0].key : ""
@@ -38,6 +39,7 @@ Item {
    Layout.fillHeight: true
    spacing: 6
    Text { text: root.title; color: root.fg; font.pixelSize: 18; font.bold: true; wrapMode: Text.WordWrap; Layout.fillWidth: true; Layout.bottomMargin: 6 }
+   Text { visible: root.subtitle !== ""; text: root.subtitle; color: root.sub; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true; Layout.bottomMargin: 6 }
    Repeater {
     model: root.tabs
     delegate: Button {

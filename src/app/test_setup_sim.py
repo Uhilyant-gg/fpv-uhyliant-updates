@@ -14,7 +14,7 @@ def test_setup_data_moves_and_scenarios_show_their_warnings():
     sim.setScenario('dropout')
     assert sim.linkLost and sim.video['state'] == 'lost' and sim.linkFps == 0 and sim.alertText
     sim.setScenario('battery')
-    assert sim.telemetry['batteryRemaining'] == 22 and not sim.linkLost
+    assert sim.telemetry['batteryRemaining'] == 18 and not sim.linkLost
     sim.setScenario('nonsense')
     assert sim.scenario == 'battery'
     assert [s['key'] for s in sim.scenarios] == list(SCENARIOS)
@@ -48,7 +48,7 @@ def test_scenarios_combine_pause_and_tour():
     sim.toggleScenario('battery')
     sim.toggleScenario('loss')
     assert sim.activeScenarios == ['battery', 'loss'], 'they combine'
-    assert sim.telemetry['batteryRemaining'] == 22 and sim.linkWarning and sim.videoEffect['blocks'] == 1.0
+    assert sim.telemetry['batteryRemaining'] == 18 and sim.linkWarning and sim.videoEffect['blocks'] == 1.0
     assert 'Низький заряд' in sim.alertText and 'Втрати пакетів' in sim.alertText
     sim.toggleScenario('battery')
     assert sim.activeScenarios == ['loss']
@@ -189,3 +189,18 @@ def test_the_simulation_shows_this_pcs_real_share_of_the_delay():
     sim._tick()
     split = sim.values('linkDoctor')['delaySplit']
     assert split['pcTimed'] and split['pc'] == 180 + split['smoothingMs']
+
+
+def test_lost_telemetry_freezes_the_position():
+    now, wall = [0.0], [1000.0]
+    sim = SetupSimRuntime(clock=lambda: now[0], wall=lambda: wall[0])
+    sim.start()
+    now[0] += 2
+    sim._tick()
+    sim.setScenario('telemetry')
+    frozen = sim.telemetry['latitude']
+    now[0] += 3
+    sim._tick()
+    assert (
+        sim.telemetry['latitude'] == frozen and sim.telemetry['health'] == 'stale'
+    ), 'the arrow stays where the trail ends'
