@@ -1821,18 +1821,12 @@ ApplicationWindow {
         }
         openStationSettings("diagnostics");
     }
-    Popup {
+    CenterPopup {
         id: stationSettingsPopup
         objectName: "stationSettingsPopup"
-        modal: true
-        anchors.centerIn: Overlay.overlay
-        width: Math.min(1240, w.width - 40)
-        height: Math.min(900, w.height - 48)
-        background: Rectangle {
-            color: theme.glassDense
-            border.color: theme.lineStrong
-            radius: 14
-        }
+        maxWidth: 1240
+        maxHeight: 900
+        fill: theme.glassDense
         onClosed: stationSettingsContent.active = false
         contentItem: Loader {
             id: stationSettingsContent
@@ -1934,18 +1928,12 @@ ApplicationWindow {
         }
     }
     // Flashing a camera that is not on the network (from «+ Додати пристрій»); the owner chose to drop «Сервіс».
-    Popup {
+    CenterPopup {
         id: flashPopup
         objectName: "flashPopup"
-        modal: true
-        anchors.centerIn: Overlay.overlay
-        width: Math.min(1000, w.width - 40)
-        height: Math.min(760, w.height - 48)
-        background: Rectangle {
-            color: theme.glassDense
-            border.color: theme.lineStrong
-            radius: 14
-        }
+        maxWidth: 1000
+        maxHeight: 760
+        fill: theme.glassDense
         closePolicy: Popup.NoAutoClose
         onAboutToShow: flashContent.active = true
         onClosed: flashContent.active = false
@@ -1961,82 +1949,12 @@ ApplicationWindow {
             }
         }
     }
-    Popup {
-        id: recordingPopup
-        objectName: "recordingPopup"
-        modal: true
-        anchors.centerIn: Overlay.overlay
-        width: Math.min(720, w.width - 40)
-        height: Math.min(420, w.height - 48)
-        background: Rectangle {
-            color: theme.glass
-            border.color: theme.lineStrong
-            radius: 14
-        }
-        onAboutToShow: recordingContent.active = true
-        contentItem: Loader {
-            id: recordingContent
-            objectName: "recordingContent"
-            anchors.fill: parent
-            active: false
-            sourceComponent: Component {
-                RecordingPanel {
-                    anchors.fill: parent
-                    anchors.margins: 16
-                    onCloseRequested: recordingPopup.close()
-                    onSettingsRequested: {
-                        recordingPopup.close();
-                        w.openStationSettings("recording");
-                    }
-                }
-            }
-        }
-    }
-    Popup {
-        id: controllerPopup
-        objectName: "controllerPopup"
-        modal: true
-        anchors.centerIn: Overlay.overlay
-        width: Math.min(720, w.width - 40)
-        height: Math.min(560, w.height - 48)
-        background: Rectangle {
-            color: theme.glass
-            border.color: theme.lineStrong
-            radius: 14
-        }
-        onAboutToShow: controllerContent.active = true
-        onClosed: controllerContent.active = false
-        contentItem: Loader {
-            id: controllerContent
-            objectName: "controllerContent"
-            anchors.fill: parent
-            active: false
-            sourceComponent: Component {
-                ControllerPanel {
-                    anchors.fill: parent
-                    anchors.margins: 16
-                    onCloseRequested: controllerPopup.close()
-                    onInstructionsRequested: {
-                        controllerPopup.close();
-                        w.openInstructions("radio");
-                    }
-                }
-            }
-        }
-    }
     // Flight log and records: the flights with their data, and the video recording settings.
-    Popup {
+    CenterPopup {
         id: flightsPopup
         objectName: "flightsPopup"
-        modal: true
-        anchors.centerIn: Overlay.overlay
-        width: Math.min(1240, w.width - 40)
-        height: Math.min(860, w.height - 48)
-        background: Rectangle {
-            color: theme.glass
-            border.color: theme.lineStrong
-            radius: 14
-        }
+        maxWidth: 1240
+        maxHeight: 860
         onAboutToShow: flightsContent.active = true
         onClosed: flightsContent.active = false
         contentItem: Loader {
@@ -2095,18 +2013,11 @@ ApplicationWindow {
         onTriggered: if (account.needsSetup && !firstRunWizard.opened)
             firstRunWizard.begin(false)
     }
-    Popup {
+    CenterPopup {
         id: instructionsPopup
         objectName: "instructionsPopup"
-        modal: true
-        anchors.centerIn: Overlay.overlay
-        width: Math.min(760, w.width - 40)
-        height: Math.min(820, w.height - 48)
-        background: Rectangle {
-            color: theme.glass
-            border.color: theme.lineStrong
-            radius: 14
-        }
+        maxWidth: 760
+        maxHeight: 820
         onAboutToShow: instructionsContent.active = true
         onClosed: instructionsContent.active = false
         contentItem: Loader {
@@ -2123,18 +2034,11 @@ ApplicationWindow {
             }
         }
     }
-    Popup {
+    CenterPopup {
         id: whatsNewPopup
         objectName: "whatsNewPopup"
-        modal: true
-        anchors.centerIn: Overlay.overlay
-        width: Math.min(760, w.width - 40)
-        height: Math.min(760, w.height - 48)
-        background: Rectangle {
-            color: theme.glass
-            border.color: theme.lineStrong
-            radius: 14
-        }
+        maxWidth: 760
+        maxHeight: 760
         contentItem: WhatsNewPanel {
             anchors.fill: parent
             anchors.margins: 16
@@ -2142,19 +2046,12 @@ ApplicationWindow {
         }
     }
     // Two separate windows: the account (⚙ next to the account) and the current server (⚙ next to the server).
-    Popup {
+    CenterPopup {
         id: accountSettingsPopup
         objectName: "accountSettingsPopup"
-        modal: true
-        anchors.centerIn: Overlay.overlay
-        width: Math.min(820, w.width - 40)
-        height: Math.min(720, w.height - 48)
+        maxWidth: 820
+        maxHeight: 720
         padding: 20
-        background: Rectangle {
-            color: theme.glass
-            border.color: theme.lineStrong
-            radius: 14
-        }
         onClosed: accountSettingsContent.active = false
         contentItem: Loader {
             id: accountSettingsContent
@@ -2168,19 +2065,12 @@ ApplicationWindow {
             }
         }
     }
-    Popup {
+    CenterPopup {
         id: serverSettingsPopup
         objectName: "serverSettingsPopup"
-        modal: true
-        anchors.centerIn: Overlay.overlay
-        width: Math.min(980, w.width - 40)
-        height: Math.min(800, w.height - 48)
+        maxWidth: 980
+        maxHeight: 800
         padding: 20
-        background: Rectangle {
-            color: theme.glass
-            border.color: theme.lineStrong
-            radius: 14
-        }
         onClosed: serverSettingsContent.active = false
         contentItem: Loader {
             id: serverSettingsContent
@@ -2194,47 +2084,11 @@ ApplicationWindow {
             }
         }
     }
-    Popup {
-        id: backupPopup
-        objectName: "backupPopup"
-        modal: true
-        anchors.centerIn: Overlay.overlay
-        width: Math.min(700, w.width - 40)
-        height: Math.min(600, w.height - 48)
-        background: Rectangle {
-            color: theme.glass
-            border.color: theme.lineStrong
-            radius: 14
-        }
-        onAboutToShow: backupContent.active = true
-        onClosed: if (backupContent.item)
-            backupContent.item.clearSensitiveFields()
-        contentItem: Loader {
-            id: backupContent
-            objectName: "backupContent"
-            anchors.fill: parent
-            active: false
-            sourceComponent: Component {
-                DataTransferPanel {
-                    anchors.fill: parent
-                    anchors.margins: 16
-                    onCloseRequested: backupPopup.close()
-                }
-            }
-        }
-    }
-    Popup {
+    CenterPopup {
         id: osdSettingsPopup
         objectName: "osdSettingsPopup"
-        modal: true
-        anchors.centerIn: Overlay.overlay
-        width: Math.min(1180, w.width - 40)
-        height: Math.min(900, w.height - 48)
-        background: Rectangle {
-            color: theme.glass
-            border.color: theme.lineStrong
-            radius: 14
-        }
+        maxWidth: 1180
+        maxHeight: 900
         onAboutToShow: osdSettingsLoader.active = true
         contentItem: Loader {
             id: osdSettingsLoader
@@ -2256,18 +2110,11 @@ ApplicationWindow {
             }
         }
     }
-    Popup {
+    CenterPopup {
         id: preflightPopup
         objectName: "preflightPopup"
-        modal: true
-        anchors.centerIn: Overlay.overlay
-        width: Math.min(860, w.width - 40)
-        height: Math.min(640, w.height - 48)
-        background: Rectangle {
-            color: theme.glass
-            border.color: theme.lineStrong
-            radius: 14
-        }
+        maxWidth: 860
+        maxHeight: 640
         onAboutToShow: {
             preflightContent.active = true;
             controllerRuntime.observe();
@@ -2440,19 +2287,9 @@ ApplicationWindow {
             width: 360
         }
     }
-    Popup {
+    SideSheet {
         id: videoPresetsPopup
         objectName: "videoPresetsPopup"
-        modal: false
-        x: w.width - width - 12
-        y: (flightBar.visible ? flightBar.height : 0) + 8
-        width: Math.min(theme.sideSheet, w.width - 40)
-        height: Math.min(900, w.height - (flightBar.visible ? flightBar.height : 0) - 20)
-        background: Rectangle {
-            color: theme.glassDense
-            border.color: theme.lineStrong
-            radius: 14
-        }
         onAboutToShow: videoPresetsContent.active = true
         contentItem: Loader {
             id: videoPresetsContent
@@ -2542,19 +2379,9 @@ ApplicationWindow {
             }
         }
     }
-    Popup {
+    SideSheet {
         id: hardwarePopup
         objectName: "hardwarePopup"
-        modal: false
-        x: w.width - width - 12
-        y: (flightBar.visible ? flightBar.height : 0) + 8
-        width: Math.min(theme.sideSheet, w.width - 40)
-        height: Math.min(900, w.height - (flightBar.visible ? flightBar.height : 0) - 20)
-        background: Rectangle {
-            color: theme.glassDense
-            border.color: theme.lineStrong
-            radius: 14
-        }
         onAboutToShow: hardwareContent.active = true
         contentItem: Loader {
             id: hardwareContent
@@ -2582,19 +2409,9 @@ ApplicationWindow {
     }
     // Opened from the flight bar: a side sheet on the right, never a modal over the centre of the video.
     // «Зв’язок»: the last minute of the link as charts (opened from the link block on the flight bar).
-    Popup {
+    SideSheet {
         id: controllerSidePopup
         objectName: "controllerSidePopup"
-        modal: false
-        x: w.width - width - 12
-        y: (flightBar.visible ? flightBar.height : 0) + 8
-        width: Math.min(theme.sideSheet, w.width - 40)
-        height: Math.min(900, w.height - (flightBar.visible ? flightBar.height : 0) - 20)
-        background: Rectangle {
-            color: theme.glassDense
-            border.color: theme.lineStrong
-            radius: 14
-        }
         onAboutToShow: controllerSideContent.active = true
         onClosed: controllerSideContent.active = false
         contentItem: Loader {
@@ -2654,19 +2471,9 @@ ApplicationWindow {
             }
         }
     }
-    Popup {
+    SideSheet {
         id: connectionPopup
         objectName: "connectionPopup"
-        modal: false
-        x: w.width - width - 12
-        y: (flightBar.visible ? flightBar.height : 0) + 8
-        width: Math.min(theme.sideSheet, w.width - 40)
-        height: Math.min(900, w.height - (flightBar.visible ? flightBar.height : 0) - 20)
-        background: Rectangle {
-            color: theme.glassDense
-            border.color: theme.lineStrong
-            radius: 14
-        }
         onAboutToShow: connectionContent.active = true
         onClosed: connectionContent.active = false
         contentItem: Loader {
@@ -2697,19 +2504,9 @@ ApplicationWindow {
             }
         }
     }
-    Popup {
+    SideSheet {
         id: starlinkPopup
         objectName: "starlinkPopup"
-        modal: false
-        x: w.width - width - 12
-        y: (flightBar.visible ? flightBar.height : 0) + 8
-        width: Math.min(theme.sideSheet, w.width - 40)
-        height: Math.min(900, w.height - (flightBar.visible ? flightBar.height : 0) - 20)
-        background: Rectangle {
-            color: theme.glassDense
-            border.color: theme.lineStrong
-            radius: 14
-        }
         onAboutToShow: starlinkContent.active = true
         contentItem: Loader {
             id: starlinkContent
@@ -2725,18 +2522,11 @@ ApplicationWindow {
             }
         }
     }
-    Popup {
+    CenterPopup {
         id: diagnostics
         objectName: "diagnostics"
-        modal: true
-        anchors.centerIn: Overlay.overlay
-        width: Math.min(860, w.width - 40)
-        height: Math.min(640, w.height - 48)
-        background: Rectangle {
-            color: theme.glass
-            border.color: theme.lineStrong
-            radius: 14
-        }
+        maxWidth: 860
+        maxHeight: 640
         onAboutToShow: diagnosticsContent.active = true
         contentItem: Loader {
             id: diagnosticsContent
@@ -2752,21 +2542,15 @@ ApplicationWindow {
             }
         }
     }
-    Popup {
+    CenterPopup {
         id: firmwarePopup
         objectName: "firmwarePopup"
-        modal: true
-        anchors.centerIn: Overlay.overlay
-        width: Math.min(900, w.width - 40)
-        height: Math.min(700, w.height - 48)
+        maxWidth: 900
+        maxHeight: 700
         onAboutToShow: firmwarePanelLoader.active = true
         onOpened: if (firmwarePanelLoader.item)
             firmwarePanelLoader.item.activeDevice()
-        background: Rectangle {
-            color: theme.glass
-            border.color: theme.warn
-            radius: 14
-        }
+        edge: theme.warn
         contentItem: Loader {
             id: firmwarePanelLoader
             objectName: "firmwarePanelLoader"
@@ -2781,20 +2565,14 @@ ApplicationWindow {
             }
         }
     }
-    Popup {
+    CenterPopup {
         id: hardwareE2EPopup
         objectName: "hardwareE2EPopup"
-        modal: true
-        anchors.centerIn: Overlay.overlay
-        width: Math.min(760, w.width - 40)
-        height: Math.min(600, w.height - 48)
+        maxWidth: 760
+        maxHeight: 600
         onOpened: hardwareE2ERuntime.reset()
         onAboutToShow: hardwareE2EContent.active = true
-        background: Rectangle {
-            color: theme.glass
-            border.color: theme.warn
-            radius: 14
-        }
+        edge: theme.warn
         contentItem: Loader {
             id: hardwareE2EContent
             objectName: "hardwareE2EContent"
@@ -2809,18 +2587,11 @@ ApplicationWindow {
             }
         }
     }
-    Popup {
+    CenterPopup {
         id: updatePopup
         objectName: "updatePopup"
-        modal: true
-        anchors.centerIn: Overlay.overlay
-        width: Math.min(740, w.width - 40)
-        height: Math.min(580, w.height - 48)
-        background: Rectangle {
-            color: theme.glass
-            border.color: theme.lineStrong
-            radius: 14
-        }
+        maxWidth: 740
+        maxHeight: 580
         onAboutToShow: updateContent.active = true
         contentItem: Loader {
             id: updateContent
