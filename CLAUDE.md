@@ -22,7 +22,16 @@
 
 ## Open items (keep current)
 
-- 2.0.41 (2026-12-04): RELEASING to the test channel («випускай»); owner's remarks on 2.0.40: Starlink panel — more room at the right edge,
+- 2.0.42 (2026-12-04): RELEASING to the test channel («випускай»); also contains the camera flashing below: «Пульт» reorganised (owner, option 1): status + sticks on top; only the
+  channels that do something (sticks, assigned switches; all shown while none is known), «Усі канали (N) ▸»
+  for the rest; switches as compact one-line rows (hint under the mouse, live position «вгорі/посередині/
+  внизу» or the knob's value, «Призначити»/«Змінити», ✕); «День / Ніч / Клацнути» inside the «Шторка» row (no
+  separate block); «Керування дроном через станцію» folded with its state in the title, the switch stays in
+  the title, messages show even folded. The flight-screen «Пульт» is the same panel (side sheet, glassDense);
+  the IR-cut buttons are narrow so the row fits 640 px. Home: «Пристроїв ще не додано» (was «Камер…»).
+  Release only on «випускай».
+- 2.0.41 (2026-12-04): RELEASED to the test channel (PR #255, run 47352754199 green; public manifest =
+  2.0.41). Next: the owner tests 2.0.41 and picks what to add next. Owner's remarks on 2.0.40: Starlink panel — more room at the right edge,
   no «Деталі» / «Перевірити зараз» (the station polls every 3 s), the dish address is a row in «Зв’язок»;
   simulation — the wheel zooms the teaching video (mainZoom disabled in setupMode: the main output lay over
   it); «Зв’язок» — no «Мережа ПК детально»: one line «Мережа ПК» with «Виправити» only when a safe fix
@@ -221,6 +230,30 @@
   захищено» (legal protection only; a public repo cannot be protected technically). Later, if the
   product goes paid: make this repo private, a per-station licence key tied to the PC (cloud account),
   harden the built app. Branch protection on main is still owner-only (Settings → Rules → «ЗАХИСТ»).
+- Raspberry Pi (owner, 2026-12-04): NOT now. Later the same way as cameras (option 1): one «Пристрої» list,
+  the station tells a camera from a Pi by itself, installs our agent, checks what is attached. Also to fix:
+  «НОВІ КАМЕРИ» / «МОЇ КАМЕРИ» in DevicesPanel.qml → «пристрої» (owner's words rule).
+- Camera flashing beyond the network (owner, 2026-12-04: BOTH ways, for first-timers; any adapter, the
+  instructions use the most common; SSC30KQ only): BUILT, NOT verified on hardware. «Сервіс» → «Прошивка
+  камери» → «Прошити через адаптер або програматор» (CameraFlashPanel.qml, camera_flash.py): one step at a
+  time with drawn pictures; the station checks each step. UART (uboot_console.py, pyserial): finds the adapter
+  by itself, stops U-Boot by sending Ctrl-C/Enter/Esc at power-on (vendor prompt «Anjoy #»), reads `sf probe 0`
+  and `printenv`, gives the camera an address next to the PC's and pings it, saves boot+env (0x50000) via
+  `md.b`, serves uImage/rootfs from its own TFTP (tftp_server.py) and writes them (nor_layout.py: 16 MiB =
+  kernel 3 MiB @0x50000, rootfs 10 MiB @0x350000; 8 MiB = 2/5 MiB @0x50000/0x250000), each part CRC32-checked
+  in RAM and after read-back, then setenv bootargs (the camera's own LX_MEM / mma_heap kept — stops if
+  missing) + bootcmd, saveenv, reset. Programmer (ch341a.py): WinUSB via pyusb+libusb-package or WCH's own
+  driver via CH341DLL (CH341StreamSPI4); JEDEC check, reads the whole chip twice and saves it, composes the
+  image (the camera's own boot loader kept, env rebuilt with CRC), writes only changed 64 KiB blocks and reads
+  each back. Firmware: the official OpenIPC fpv package for ssc30kq/imx335 (acquisition.fetch_package, SHA-256).
+  The owner's reference guide (R2D2 PDF): UART pads RX1/TX1 on the back near SPEAKER/MIC, CP2102 «USB TO TTL»,
+  CH341A jumper 1-2, «25xx» slot, chip notch = pin 1, WCH driver. Open: verify on the owner's camera; Windows
+  firewall for TFTP (port 69); auto-adding the camera after flashing; licences later.
+- Firmware licences (owner's idea, 2026-12-04; draft concept recorded, details later): the operator buys
+  licences in the station, the balance is shown there, one licence is spent when our firmware is installed
+  on a device, no licence = no flashing. Draft written to docs/REMOTE_OPERATIONS_CONCEPT.md («Firmware
+  licences»), to be detailed later. Depends on cloud accounts. Open: price model, payment provider,
+  offline stock, legal side (OpenIPC is open source: licence our add-ons, not OpenIPC itself).
 - Proposed, not agreed: group server status card with self-check, group action log, group server
   backup to a file.
 - Cloud accounts (decided, not started): Cloudflare Worker for accounts, sign-in on another PC pulls the

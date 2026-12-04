@@ -560,3 +560,51 @@ Account and ends by switching to the new account (restart).
   three-position switch gives three values). A joystick shows only a few axes exactly, so a small Lua script
   of ours on the radio sends all 32 outputs over USB serial; the station writes it onto the radio by itself
   when the radio is connected as a drive; the home menu «Інструкції» shows the steps on the radio.
+
+## Firmware licences (owner's idea, 2026-12-04; draft concept, details to be agreed later)
+
+- What is bought: one licence = the right to flash one device with our firmware (OpenIPC plus our add-ons:
+  the camera agent, controls over IP, «Авто» on the camera...). It binds for good to the device's hardware
+  (the chip's serial); updating, re-flashing and recovering the same device are free. OpenIPC itself is open
+  source: only our add-ons are licensed (to check with a lawyer).
+- Where licences live: on the cloud account (recommended), not on the PC; a unit's shared pool on its group
+  server (the commander buys, the pilots flash; an optional limit per pilot). Needs the cloud accounts first.
+- In the station: «Ліцензії: N» always shown beside the account; before flashing «Прошивка використає 1
+  ліцензію (залишиться N−1)» → «Так»; with 0 licences «Купити» right there instead of flashing; a history
+  (when, which device, who).
+- Buying: packs of 1 / 5 / 10 / 50 (cheaper per licence in a bigger pack); card payment on the payment
+  service's own secure page (Monobank / LiqPay / Stripe — the station never sees card data); an invoice for
+  units paying by bank transfer.
+- Protection: when flashing, the station reserves a licence on the server, which returns a signed ticket for
+  that chip; the camera checks the ticket at every start (our add-ons do not run without it; a ticket copied
+  to another chip does not fit); a reservation not used within 24 h returns to the balance.
+- No internet in the field (recommended): a stock on the station — up to e.g. 10 tickets fetched in advance,
+  flashing works offline, the spending syncs when the internet is back.
+- A destroyed or lost drone: the licence is not returned (owner may choose a discount to «write it off»);
+  a board replaced under warranty: the licence moves on request.
+- Prerequisites: cloud accounts; the owner's payment-service account; prices and packs; the camera agent
+  checking the ticket.
+- Open questions: the price and pack discounts; who buys (pilots or the unit); the payment service; whether
+  the offline stock is needed; the same licences for cameras and Raspberry Pi or not.
+- Raspberry Pi (owner, 2026-12-04): not now; later added the same way as cameras, in the same «Пристрої» list.
+
+## Camera flashing beyond the network (owner decision, 2026-12-04: both ways, with explanations)
+
+- Today: only over the network (LAN / ZeroTier) when the camera already runs OpenIPC.
+- Add both, in «Сервіс» → «Прошивка камери», so that someone who never did it succeeds the first time:
+  1) a USB-UART adapter (3.3 V: CH340 / CP2102 / FTDI; TX, RX, GND): the station stops U-Boot by itself and
+     sends the firmware from its own TFTP server over the cable (over UART when there is no network);
+     saves factory-firmware cameras, a broken system, a forgotten password;
+  2) a CH341A programmer with a SOIC-8 clip: the station writes the whole image into the flash chip, reads
+     it back and compares; the last resort for a dead camera. Warn about black CH341A boards with 5 V on the
+     data lines (a 3.3 V version or the fix is needed; the station cannot measure it).
+- For first-timers: step by step with pictures for the board (where the wires / the clip go, which way the
+  clip's red wire faces), one step on the screen at a time, the station checks each step by itself
+  (adapter seen, camera answers in U-Boot, chip ID read) and says plainly what to fix when it fails.
+- Automation: the station recognises the connected adapter / programmer by its USB IDs and offers the
+  matching way by itself; installs the CH341A driver (one Windows «Так»); saves the camera's original
+  firmware first (kept by the chip's serial) so it can always be put back; after flashing finds the camera
+  on the network, checks the video and adds it to home. The chip's serial is also the key for the licences.
+- Owner (2026-12-04): any adapter (the instructions use the most common: CP2102 «USB TO TTL» / CH340), the
+  SSC30KQ only for now; built in this session following his reference guide (UART pads RX1/TX1 near the
+  SPEAKER/MIC connector; CH341A jumper 1-2, «25xx» slot, WCH driver). Verified only on simulated hardware so far.

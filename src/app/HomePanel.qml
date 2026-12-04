@@ -866,7 +866,7 @@ Item {
        Text { Layout.alignment: Qt.AlignHCenter; text: "◉"; color: theme.textFaint; font.pixelSize: 40 }
        Text {
         Layout.alignment: Qt.AlignHCenter
-        text: devicesModel.pendingCount ? "Камера проходить перевірку" : (devicesModel.archivedItems.length ? "Усі пристрої в архіві" : "Камер ще не додано")
+        text: devicesModel.pendingCount ? "Камера проходить перевірку" : (devicesModel.archivedItems.length ? "Усі пристрої в архіві" : "Пристроїв ще не додано")
         color: theme.text; font.pixelSize: 21; font.bold: true
        }
        Text {

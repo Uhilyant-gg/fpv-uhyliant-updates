@@ -1,0 +1,353 @@
+"""Flashing without the network: the flash map, U-Boot's console, the TFTP server, the CH341A and the wizard,
+against simulated hardware (nothing here is verified on a real camera yet)."""
+
+import io
+import socket
+import struct
+import tarfile
+import zlib
+
+import pytest
+from PySide6.QtCore import QCoreApplication
+
+import camera_flash as cf
+import ch341a
+import nor_layout as nl
+from nor_layout import FlashError
+from tftp_server import TftpServer
+from uboot_console import UbootSession, parse_crc, parse_flash
+
+APP = QCoreApplication.instance() or QCoreApplication([])
+MIB = nl.MIB
+ENV = {
+    "bootargs": "console=ttyS0,115200 root=/dev/mtdblock3 LX_MEM=0x7f00000 mma_heap=mma_heap_name0,miu=0,sz=0x1C00000",
+    "bootcmd": "run vendor",
+    "baudrate": "115200",
+}
+
+
+def factory_chip(size=16 * MIB):
+    chip = bytearray(b"\xff" * size)
+    chip[:0x1000] = bytes(range(256)) * 16  # the vendor's boot loader
+    chip[nl.ENV_ADDR : nl.ENV_ADDR + nl.ENV_SIZE] = nl.build_env(ENV)
+    chip[0x50000:0x60000] = b"\x11" * 0x10000  # the vendor's kernel
+    return bytes(chip)
+
+
+def package(kernel=b"K" * 300_000, rootfs=b"R" * 900_000):
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        for name, data in (("uImage.ssc30kq", kernel), ("rootfs.squashfs.ssc30kq", rootfs)):
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+    return buf.getvalue()
+
+
+# --- the flash map --------------------------------------------------------------------------------------------
+def test_env_round_trip_and_crc():
+    blob = nl.build_env({"a": "1", "bootargs": "x y"})
+    assert len(blob) == nl.ENV_SIZE and nl.parse_env(blob) == {"a": "1", "bootargs": "x y"}
+    broken = b"\0" + blob[1:]
+    assert nl.parse_env(broken) == {}, "a wrong CRC is not trusted"
+
+
+def test_boot_settings_keep_the_cameras_memory_split():
+    new = nl.boot_settings(ENV, nl.layout_for(16 * MIB))
+    assert "LX_MEM=0x7f00000" in new["bootargs"] and "mma_heap=mma_heap_name0,miu=0,sz=0x1C00000" in new["bootargs"]
+    assert "3072k(kernel),10240k(rootfs)" in new["bootargs"] and new["baudrate"] == "115200"
+    assert new["bootcmd"].startswith("sf probe 0; sf read 0x21000000 0x50000 0x300000")
+    with pytest.raises(FlashError, match="LX_MEM"):
+        nl.boot_settings({"bootargs": "console=ttyS0"}, nl.layout_for(8 * MIB))
+
+
+def test_layouts_and_sizes():
+    assert nl.layout_for(8 * MIB).rootfs_addr == 0x250000 and nl.layout_for(32 * MIB).rootfs_addr == 0x350000
+    with pytest.raises(FlashError):
+        nl.layout_for(4 * MIB)
+    with pytest.raises(FlashError, match="Ядро"):
+        nl.check_fits(nl.layout_for(8 * MIB), b"k" * (0x200000 + 1), b"r")
+
+
+def test_compose_keeps_the_boot_loader_and_writes_openipc():
+    chip = factory_chip()
+    kernel, rootfs = nl.unpack_firmware(package())
+    image = nl.compose_image(chip, kernel, rootfs)
+    assert image[: nl.BOOT_SIZE] == chip[: nl.BOOT_SIZE], "the camera's own boot loader stays"
+    assert image[0x50000 : 0x50000 + len(kernel)] == kernel and image[0x350000 : 0x350000 + len(rootfs)] == rootfs
+    env = nl.parse_env(image[nl.ENV_ADDR : nl.ENV_ADDR + nl.ENV_SIZE])
+    assert "LX_MEM=0x7f00000" in env["bootargs"]
+    with pytest.raises(FlashError, match="прищепка"):
+        nl.compose_image(b"\xff" * (16 * MIB), kernel, rootfs)
+
+
+def test_install_commands_check_every_part_twice():
+    kernel, rootfs = b"k" * 1000, b"r" * 3000
+    steps = nl.install_commands(nl.layout_for(8 * MIB), "uImage.ssc30kq", kernel, "rootfs.squashfs.ssc30kq", rootfs)
+    commands = [c for c, _ in steps]
+    assert commands[0] == "tftpboot 0x21000000 uImage.ssc30kq" and "sf erase 0x250000 0x500000" in commands
+    crcs = [crc for _, crc in steps if crc is not None]
+    assert crcs == [zlib.crc32(kernel)] * 2 + [zlib.crc32(rootfs)] * 2
+
+
+def test_unpack_refuses_a_foreign_package():
+    with pytest.raises(FlashError):
+        nl.unpack_firmware(b"not a tar")
+
+
+# --- U-Boot's console ----------------------------------------------------------------------------------------
+class FakeUboot:
+    """A camera on the other end of the adapter: boot messages, then a prompt once interrupted."""
+
+    def __init__(self, env=None, flash="SF: Detected gd25q128 with page size 256 Bytes, total 16 MiB"):
+        self.out = bytearray(b"\r\nU-Boot 2015.01 (SigmaStar)\r\nHit any key to stop autoboot:  1 ")
+        self.stopped = False
+        self.line = b""
+        self.env = dict(env or ENV)
+        self.flash = flash
+        self.ran = []
+
+    def write(self, data):
+        if not self.stopped:
+            self.stopped = True
+            self.out += b"\r\nSigmaStar # "
+            return
+        for byte in data:
+            ch = bytes([byte])
+            if ch == b"\r":
+                cmd = self.line.decode()
+                self.line = b""
+                self.ran.append(cmd)
+                self.out += cmd.encode() + b"\r\n" + self.answer(cmd).encode() + b"\r\nSigmaStar # "
+            elif ch in (b"\x03", b"\x1b", b" ") and not self.line:
+                continue
+            else:
+                self.line += ch
+
+    def answer(self, cmd):
+        if cmd == "sf probe 0":
+            return self.flash
+        if cmd == "printenv":
+            return "\r\n".join(f"{k}={v}" for k, v in self.env.items())
+        if cmd.startswith("ping"):
+            return "host 192.168.1.10 is alive"
+        return ""
+
+    def read_some(self, timeout):
+        data, self.out = bytes(self.out[:256]), self.out[256:]
+        return data
+
+    def close(self):
+        pass
+
+
+class Clock:
+    def __init__(self):
+        self.t = 0.0
+
+    def __call__(self):
+        self.t += 0.01
+        return self.t
+
+
+def test_console_stops_the_boot_and_answers():
+    cam = FakeUboot()
+    s = UbootSession(cam, clock=Clock())
+    assert s.interrupt(5) == b"SigmaStar #"
+    chip, size = parse_flash(s.run("sf probe 0"))
+    assert chip == "gd25q128" and size == 16 * MIB
+    assert "LX_MEM" in s.run("printenv")
+
+
+def test_the_chip_name_from_the_cameras_own_words():
+    text = "Flash is detected (0x0B05, 0xC8, 0x40, 0x18)\nSF: Detected nor0 with total size 16 MiB"
+    assert parse_flash(text) == ("GigaDevice GD25Q128", 16 * MIB)
+
+
+def test_a_silent_camera_says_which_wires_to_check():
+    class Silent:
+        def write(self, d):
+            pass
+
+        def read_some(self, t):
+            return b""
+
+    with pytest.raises(FlashError, match="TX"):
+        UbootSession(Silent(), clock=Clock()).interrupt(1)
+
+
+def test_crc_line():
+    assert parse_crc("crc32 for 21000000 ... 21000fff ==> 1a2b3c4d") == 0x1A2B3C4D
+
+
+# --- the TFTP server -------------------------------------------------------------------------------------------
+def test_tftp_serves_the_file_with_a_bigger_block():
+    data = bytes(range(256)) * 20
+    server = TftpServer({"uImage.ssc30kq": data}, host="127.0.0.1", port=0).start()
+    try:
+        c = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        c.settimeout(3)
+        c.sendto(struct.pack("!H", 1) + b"uImage.ssc30kq\x00octet\x00blksize\x001024\x00", ("127.0.0.1", server.port))
+        reply, peer = c.recvfrom(2048)
+        assert struct.unpack("!H", reply[:2])[0] == 6, "the block size is agreed"
+        c.sendto(struct.pack("!HH", 4, 0), peer)
+        got = b""
+        while True:
+            reply, peer = c.recvfrom(4096)
+            op, num = struct.unpack("!HH", reply[:4])
+            assert op == 3
+            got += reply[4:]
+            c.sendto(struct.pack("!HH", 4, num), peer)
+            if len(reply) - 4 < 1024:
+                break
+        assert got == data
+    finally:
+        server.stop()
+
+
+# --- the CH341A and the chip -------------------------------------------------------------------------------------
+class FakeCh341a:
+    """The programmer and a SPI NOR chip behind it, at the USB protocol level."""
+
+    def __init__(self, chip: bytes, jedec=0xC84018):
+        self.mem = bytearray(chip)
+        self.jedec = jedec
+        self.cs = False
+        self.mosi = bytearray()
+        self.wel = False
+        self.reply = bytearray()
+
+    def _spi(self, byte):
+        i = len(self.mosi)
+        self.mosi.append(byte)
+        cmd = self.mosi[0]
+        if cmd == 0x9F and 1 <= i <= 3:
+            return self.jedec.to_bytes(3, "big")[i - 1]
+        if cmd == 0x05 and i >= 1:
+            return 2 if self.wel else 0
+        if cmd == 0x03 and i >= 4:
+            addr = int.from_bytes(self.mosi[1:4], "big") + (i - 4)
+            return self.mem[addr]
+        return 0xFF
+
+    def _end(self):
+        m = self.mosi
+        if m[:1] == b"\x06":
+            self.wel = True
+        elif m[:1] == b"\xd8" and self.wel:
+            a = int.from_bytes(m[1:4], "big")
+            self.mem[a : a + ch341a.BLOCK] = b"\xff" * ch341a.BLOCK
+            self.wel = False
+        elif m[:1] == b"\x02" and self.wel:
+            a = int.from_bytes(m[1:4], "big")
+            for k, b in enumerate(m[4:]):
+                self.mem[a + k] &= b
+            self.wel = False
+        self.mosi = bytearray()
+
+    def write(self, data):
+        i = 0
+        while i < len(data):
+            op = data[i]
+            if op == ch341a.CMD_I2C_STREAM:
+                i += 3
+            elif op == ch341a.CMD_UIO_STREAM:
+                i += 1
+                while data[i] != ch341a.UIO_STM_END:
+                    if data[i] == ch341a.UIO_STM_OUT | 0x36:
+                        self.cs, self.mosi = True, bytearray()
+                    elif data[i] == ch341a.UIO_STM_OUT | 0x37 and self.cs:
+                        self.cs = False
+                        self._end()
+                    i += 1
+                i += 1
+            elif op == ch341a.CMD_SPI_STREAM:
+                chunk = data[i + 1 : i + 32]
+                for b in ch341a.reverse(chunk):
+                    self.reply.append(ch341a.reverse(bytes([self._spi(b)]))[0])
+                i += 1 + len(chunk)
+            else:
+                raise AssertionError(f"unknown command {op:#x}")
+
+    def read(self, size):
+        out, self.reply = bytes(self.reply[:size]), self.reply[size:]
+        return out
+
+    def close(self):
+        pass
+
+
+def test_spi_nor_identifies_reads_and_writes_only_what_changed():
+    chip = factory_chip(8 * MIB)
+    fake = FakeCh341a(chip, jedec=0xEF4017)
+    nor = ch341a.SpiNor(ch341a.Ch341aSpi(fake))
+    assert nor.identify() == ("Winbond W25Q64", 8 * MIB)
+    assert nor.read(0x40000, 16) == chip[0x40000 : 0x40000 + 16]
+    image = bytearray(chip)
+    image[0x60000:0x60010] = b"\x42" * 16
+    assert nor.write_image(bytes(image), chip) == 1, "one 64 KiB block changed"
+    assert bytes(fake.mem) == bytes(image)
+
+
+def test_an_unclipped_chip_is_refused():
+    nor = ch341a.SpiNor(ch341a.Ch341aSpi(FakeCh341a(b"\xff" * MIB, jedec=0xFFFFFF)))
+    with pytest.raises(FlashError, match="червоний провід"):
+        nor.identify()
+
+
+# --- the wizard ---------------------------------------------------------------------------------------------------
+class Acq:
+    def __init__(self, tmp_path):
+        self.path = tmp_path / "fw.tgz"
+        self.path.write_bytes(package())
+
+    def fetch_package(self, platform, sensor, variant="fpv"):
+        assert (platform, sensor) == ("ssc30kq", "imx335")
+        return str(self.path)
+
+
+def test_the_programmer_way_from_the_clip_to_a_written_chip(tmp_path):
+    fake = FakeCh341a(factory_chip(8 * MIB), jedec=0xC84017)
+    wiz = cf.CameraFlash(
+        Acq(tmp_path), tmp_path / "backups", run_async=False, spi_open=lambda: ch341a.Ch341aSpi(fake), ports=lambda: []
+    )
+    wiz.begin("clip")
+    wiz.next()  # what is needed
+    wiz.next()
+    assert wiz.step == 1 and not wiz.messageOk, "the 3.3 V question must be answered"
+    wiz.confirmVoltage(True)
+    wiz.next()
+    wiz.next()  # the driver: the programmer opens
+    assert wiz.steps[wiz.step]["key"] == "clip", wiz.message
+    wiz.next()
+    assert "GD25Q64" in wiz.message
+    wiz.next()  # backup: read twice, saved
+    assert wiz.backupPath and (tmp_path / "backups").exists()
+    wiz.next()  # flash
+    assert wiz.steps[wiz.step]["key"] == "done", wiz.message
+    kernel, rootfs = nl.unpack_firmware(package())
+    assert bytes(fake.mem[0x50000 : 0x50000 + len(kernel)]) == kernel
+
+
+def test_the_console_way_stops_and_reads_the_camera(tmp_path):
+    cam = FakeUboot()
+    ports = [{"name": "COM7", "label": "USB-SERIAL CH340 (COM7)"}]
+    wiz = cf.CameraFlash(
+        Acq(tmp_path), tmp_path / "b", run_async=False, serial_open=lambda name: cam, ports=lambda: ports
+    )
+    wiz.open()
+    wiz.begin("uart")
+    wiz.next()  # what is needed
+    wiz.refresh()  # the adapter is seen: the step moves on by itself
+    assert wiz.steps[wiz.step]["key"] == "wires"
+    wiz.next()
+    wiz.next()  # power on: interrupted, the flash and the settings read
+    assert "16 МБ" in wiz.message and wiz.steps[wiz.step]["key"] == "network", wiz.message
+    wiz.close()
+
+
+def test_md_dump_parsing():
+    text = "21000000: 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f    ................\n21000010: 10 11"
+    assert cf._parse_md(text, 0x21000000, 18) == bytes(range(18))
+    with pytest.raises(FlashError):
+        cf._parse_md(text, 0x21000000, 32)

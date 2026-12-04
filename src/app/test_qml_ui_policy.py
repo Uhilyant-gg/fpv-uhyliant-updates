@@ -42,6 +42,7 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "FirstRunWizard.qml",
                 "HardwareE2EPanel.qml",
                 "HardwarePanel.qml",
+                "CameraFlashPanel.qml",
                 "LinkGraph.qml",
                 "StarlinkPanel.qml",
                 "HomePanel.qml",

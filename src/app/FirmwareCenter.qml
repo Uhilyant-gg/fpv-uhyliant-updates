@@ -12,6 +12,7 @@ Item {
  function phase(){var s=firmwareExecutor.status.state;if(s==="executing")return "Оновлення";if(s==="reboot-pending")return "Перезапуск";if(s==="rediscovering")return "Перевірка";if(firmwareAcquisition.status.state==="loading")return "Підготовка";if(firmwareAcquisition.status.state==="downloading")return "Завантаження";return ""}
  function stateText(){if(sessionResult.state==="verified"){var streams=sessionResult.verification.streams||[];return streams.length?"Камеру оновлено до "+sessionResult.observedFirmware+". Відеопотік перевірено, камера додана на головний екран.":"Прошивку оновлено до "+sessionResult.observedFirmware+", але відеопотік не підтверджено. Камера залишиться поза головним екраном до повторної перевірки."}if(sessionResult.state==="error"||sessionResult.state==="blocked")return sessionResult.reason||"Оновлення не завершено";if(firmwareAcquisition.status.reason)return firmwareAcquisition.status.reason;if(selectedFirmware.reason)return selectedFirmware.reason;if(firmwareCenter.executionPlan.ready)return "Все готово. Оновлення запуститься лише після вашого підтвердження.";if(!hw.ready)return "Потрібна підтверджена OpenIPC-камера зі спостереженими platform і sensor.";if(automaticProfile==="")return "Для цієї спостереженої платформи та сенсора немає однозначного підтримуваного профілю.";return "Перевірте доступне оновлення."}
  Component.onCompleted:activeDevice()
+ property bool flashOpen:false
  ScrollView{anchors.fill:parent;clip:true
   ColumnLayout{width:root.width;spacing:12
    RowLayout{Layout.fillWidth:true;Text{text:"ЦЕНТР ПРОШИВКИ";color:fg;font.pixelSize:22;font.bold:true}Item{Layout.fillWidth:true}Button{text:"Закрити";enabled:!firmwareExecutor.busy;onClicked:root.closePanel()}}
@@ -64,6 +65,17 @@ Item {
     Text{text:"Варіант вибирається явно, якщо офіційний каталог не дає однозначної рекомендації. Збірка вибирається явно лише в цьому ручному режимі.";color:sub;Layout.fillWidth:true;wrapMode:Text.WordWrap}
     Button{text:"Скинути сеанс";enabled:!firmwareExecutor.busy;onClicked:{clearSensitive();firmwareUpdateSession.disableTransport();hardwareE2ERuntime.reset();cameraCredentials.reset();firmwareAcquisition.reset();firmwareCenter.reset();firmwareUpdateSession.reset()}}
    }
+   // A camera not on the network yet, with factory firmware or not starting (owner, 2026-12-04).
+   Rectangle{objectName:"flashOfflineCard";Layout.fillWidth:true;implicitHeight:offCol.implicitHeight+24;radius:10;color:theme.surface2;border.color:line
+    ColumnLayout{id:offCol;anchors.fill:parent;anchors.margins:12;spacing:6
+     Text{text:"КАМЕРА НЕ В МЕРЕЖІ АБО НЕ ЗАПУСКАЄТЬСЯ";color:sub;font.bold:true}
+     Text{text:"Заводська прошивка, зламана система чи забутий пароль — прошийте через USB-UART адаптер або програматор з прищепкою. Станція веде крок за кроком.";color:fg;wrapMode:Text.WordWrap;Layout.fillWidth:true}
+     Button{objectName:"openFlashOffline";text:"Прошити через адаптер або програматор";enabled:!firmwareExecutor.busy;onClicked:root.flashOpen=true}
+    }
+   }
   }
+ }
+ Rectangle{anchors.fill:parent;visible:root.flashOpen;color:theme.surface;z:5
+  Loader{anchors.fill:parent;active:root.flashOpen;sourceComponent:Component{CameraFlashPanel{onCloseRequested:root.flashOpen=false;onFindCamera:{root.flashOpen=false;root.closePanel()}}}}
  }
 }
