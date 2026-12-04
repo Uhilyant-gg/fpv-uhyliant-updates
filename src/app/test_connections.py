@@ -167,7 +167,14 @@ def test_unknown_camera_or_type_is_rejected(runtime):
 
 
 def test_types_for_qml(runtime):
-    assert [t["key"] for t in runtime.types] == ["local", "static", "cloud", "starlink"]
+    assert [t["key"] for t in runtime.types] == ["local", "starlink", "static", "cloud"]
+    assert [t["label"] for t in runtime.types] == [
+        "Локальна мережа",
+        "Адреса камери",
+        "Адреса станції",
+        "Через ZeroTier",
+    ]
+    assert all(t["hint"] for t in runtime.types)
     assert [t["needsAddress"] for t in runtime.types] == [False, True, True, True]
 
 

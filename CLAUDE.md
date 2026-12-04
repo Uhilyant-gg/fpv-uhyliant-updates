@@ -22,7 +22,12 @@
 
 ## Open items (keep current)
 
-- 2.0.42 (2026-12-04): RELEASING to the test channel («випускай»); also contains the camera flashing below: «Пульт» reorganised (owner, option 1): status + sticks on top; only the
+- Next version (after 2.0.42), collected, not released: connection kinds named and ordered like the R2 Defense
+  «routes» (owner chose option 3: names and look only, no automatic choice): «Локальна мережа», «Адреса камери»
+  (was «Starlink IPv6»), «Адреса станції» (was «Статичний IP»), «Через ZeroTier»; a tooltip says when each
+  works; the camera settings fields follow the same order. Release only on «випускай».
+- 2.0.42 (2026-12-04): RELEASED to the test channel (PR #256, run 47374145915 green; public manifest =
+  2.0.42); also contains the camera flashing below: «Пульт» reorganised (owner, option 1): status + sticks on top; only the
   channels that do something (sticks, assigned switches; all shown while none is known), «Усі канали (N) ▸»
   for the rest; switches as compact one-line rows (hint under the mouse, live position «вгорі/посередині/
   внизу» or the knob's value, «Призначити»/«Змінити», ✕); «День / Ніч / Клацнути» inside the «Шторка» row (no

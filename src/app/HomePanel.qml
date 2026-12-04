@@ -799,7 +799,7 @@ Item {
              else connectionsRuntime.select(cameraCell.cameraId, modelData.key)
             }
             ToolTip.visible: hovered; ToolTip.delay: 400
-            ToolTip.text: modelData.label + (status.label ? ": " + status.label : "") + (chosen ? " — вибрано для польоту" : (answers ? " — натисніть, щоб летіти через це з’єднання" : ""))
+            ToolTip.text: modelData.label + (status.label ? ": " + status.label : "") + (chosen ? " — вибрано для польоту" : (answers ? " — натисніть, щоб летіти через це з’єднання" : "")) + (modelData.hint ? "\n" + modelData.hint : "")
             background: Rectangle {
              radius: 8
              color: chip.answers ? theme.okTint : (chip.hovered ? theme.hover : "transparent")

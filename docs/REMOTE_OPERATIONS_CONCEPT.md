@@ -21,6 +21,10 @@ This records decisions agreed with the product owner, so later work builds on th
   *Done locally:* archive, restore, delete only from the archive (with confirmation), kept in backups.
 
 ## Connections
+- Names and order (owner, 2026-12-04, option 3 after the R2 Defense «routes»; no automatic choice): «Локальна
+  мережа» → «Адреса камери» (the camera's own internet address, IPv6/Starlink) → «Адреса станції» (the PC's
+  white address, the camera sends to it) → «Через ZeroTier» (works almost always, a bit slower); each with a
+  tooltip saying when it works.
 - Before flying, the pilot picks a connection type on the camera card; "Fly" lights up only for a
   type that is reachable right now. *Done:* Local, Static IP/DDNS, ZeroTier, Starlink IPv6 with live
   status probed every 5 s; the video uses the chosen address.

@@ -13,8 +13,22 @@ import re
 from pathlib import Path
 from typing import Any, Mapping
 
-TYPES = ("local", "static", "cloud", "starlink")
-LABELS = {"local": "Локальна", "static": "Статичний IP", "cloud": "ZeroTier", "starlink": "Starlink IPv6"}
+# The order and the names follow the owner's choice (2026-12-04, option 3 after the R2 Defense manual's «routes»):
+# from the shortest way to the longest, each named by what it is.
+TYPES = ("local", "starlink", "static", "cloud")
+LABELS = {
+    "local": "Локальна мережа",
+    "starlink": "Адреса камери",
+    "static": "Адреса станції",
+    "cloud": "Через ZeroTier",
+}
+# When each one works (the tooltip on the card).
+HINTS = {
+    "local": "Камера і станція в одній мережі (той самий Wi-Fi чи роутер). Найменша затримка.",
+    "starlink": "Камера має свою адресу в інтернеті (IPv6, напр. через Starlink) — станція підключається до неї.",
+    "static": "ПК має білу адресу в інтернеті — камера сама надсилає відео на станцію.",
+    "cloud": "Працює майже завжди, коли є інтернет; трохи більша затримка. Запасний варіант.",
+}
 ADDRESS_TYPES = ("static", "starlink")
 DEFAULT_VIDEO_PORT = 554
 FACT_KEYS = ("ztInstalled", "ztNode", "ztNetwork", "ipv6", "flashMb", "freeKb", "firmware", "variant", "version")
