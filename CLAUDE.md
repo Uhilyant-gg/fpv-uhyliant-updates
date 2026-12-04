@@ -282,6 +282,9 @@
   firmware together with the station (one press, on the ground); 7) a green lock «канал зашифровано» in the
   camera's row; 8) advice in «Зв’язок» («втрати на боці дрона → знизьте пресет»). NOT wanted: replay player,
   B/W mode, observer mode, push-to-talk.
+- Herelink as an IP bridge (owner, 2026-12-04): LATER, the owner returns to it; recorded in
+  docs/REMOTE_OPERATIONS_CONCEPT.md («Herelink as an IP bridge»). Two air units 1.1 (owner has them), one in
+  the ground role; a new connection kind; check the HDMI streams and bandwidth on the units first.
 - Raspberry Pi (owner, 2026-12-04): NOT now. Later the same way as cameras (option 1): one «Пристрої» list,
   the station tells a camera from a Pi by itself, installs our agent, checks what is attached. Also to fix:
   «НОВІ КАМЕРИ» / «МОЇ КАМЕРИ» in DevicesPanel.qml → «пристрої» (owner's words rule).
