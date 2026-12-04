@@ -1,12 +1,14 @@
 import re
 from pathlib import Path
+
+from source_text import SourceText, compact, read_source
 import unittest
 
 
 class NavigationUiPolicyTests(unittest.TestCase):
     def setUp(self):
         here = Path(__file__).parent
-        self.main = (here / 'Main.qml').read_text(encoding='utf-8')
+        self.main = read_source(here / 'Main.qml')
         self.home = (here / 'HomePanel.qml').read_text(encoding='utf-8')
         self.devices = (here / 'DevicesPanel.qml').read_text(encoding='utf-8')
         self.update = (here / 'UpdatePanel.qml').read_text(encoding='utf-8')
@@ -209,7 +211,9 @@ class NavigationUiPolicyTests(unittest.TestCase):
     def test_station_settings_hold_drones_controller_broadcast_and_transfer(self):
         self.assertIn('function openVehicleSettings(key){openStationSettings(key||"controller")}', self.main)
         self.assertNotIn('vehicleSettingsPopup', self.main)
-        settings = self.main.split('title:"Налаштування станції"', 1)[1].split('onCloseRequested', 1)[0]
+        settings = SourceText(
+            compact(self.main).split(compact('title:"Налаштування станції"'), 1)[1].split('onCloseRequested', 1)[0]
+        )
         self.assertNotIn('{key:"presets"', self.main, 'owner, 2026-12-03: warnings live in the OSD preset')
         for tab in ('{key:"controller"', '{key:"recording"', '{key:"broadcast"', '{key:"station"'):
             self.assertIn(tab, settings)

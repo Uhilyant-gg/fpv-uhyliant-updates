@@ -7,7 +7,7 @@ class Tests(unittest.TestCase):
     def setUp(self):
         root = Path(__file__).parent
         self.qml = (root / 'HardwareE2EPanel.qml').read_text(encoding='utf-8')
-        self.main = (root / 'Main.qml').read_text(encoding='utf-8')
+        self.main = read_source(root / 'Main.qml')
         self.bootstrap = read_source(root / 'main.py')
 
     def test_panel_exposes_preflight_without_destructive_execution(self):
