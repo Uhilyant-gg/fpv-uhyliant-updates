@@ -441,6 +441,11 @@ def main():
         camera_features.start()
         camera_guard.start()
     link_doctor = LinkDoctor(link_monitor, d, connections, starlink=starlink_dish, camera=camera_features)
+    from camera_metrics import CameraMetrics
+
+    camera_metrics = CameraMetrics(d, connections)  # what the camera really sends (majestic /metrics)
+    if not x.first_run_acceptance_smoke:
+        camera_metrics.start()
     flight_alerts.attach(dvr=dvr_runtime, camera=camera_features)
     from pc_network import PcNetwork
 
@@ -479,7 +484,7 @@ def main():
         settings_path=ACCOUNT_DATA / 'camera-agent.json',
     )
     fc_port_bridge.agent_on = lambda: camera_agent.enabled
-    app._runtime_refs = app._runtime_refs + (fc_port_bridge, camera_guard, camera_agent)
+    app._runtime_refs = app._runtime_refs + (fc_port_bridge, camera_guard, camera_agent, camera_metrics)
     from extra_windows import ExtraWindowsRuntime
 
     extra_windows = ExtraWindowsRuntime(
@@ -737,6 +742,7 @@ def main():
         ('videoDelay', video_delay),
         ('fcPortBridge', fc_port_bridge),
         ('cameraGuard', camera_guard),
+        ('cameraMetrics', camera_metrics),
         ('cameraAgent', camera_agent),
         ('videoPresets', video_preset_runtime),
         ('connectionsRuntime', connections),
@@ -769,6 +775,7 @@ def main():
             'connections': connections,
             'cameraFeatures': camera_features,
             'cameraGuard': camera_guard,
+            'cameraMetrics': camera_metrics,
             'cameraAgent': camera_agent,
             'fcLink': fc_link,
             'controller': controller,

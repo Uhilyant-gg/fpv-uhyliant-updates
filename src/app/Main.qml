@@ -692,7 +692,8 @@ ApplicationWindow {
  property string instructionsGuide:""
  function openInstructions(key){instructionsGuide=key;instructionsPopup.open()}
  function openVehicleSettings(key){openStationSettings(key||"controller")}
- function openService(key){openHub(servicePopup,serviceContent,key)}
+ // No «Сервіс» any more (owner, 2.0.44 tests): firmware = the camera card button, diagnostics in the station settings.
+ function openService(key){if(key==="firmware"){firmwarePopup.open();return}openStationSettings("diagnostics")}
  Popup{
   id:stationSettingsPopup;objectName:"stationSettingsPopup";modal:true;anchors.centerIn:Overlay.overlay
   width:Math.min(1240,w.width-40);height:Math.min(900,w.height-48)
@@ -706,45 +707,32 @@ ApplicationWindow {
      {key:"controller",label:"Пульт",detail:controllerActions.via==="script"?"Усі канали (скрипт)":(controllerRuntime.controllerName?controllerRuntime.controllerName:"Не підключено")},
      {key:"recording",label:"Запис відео",detail:dvrRuntime.options.format.toUpperCase()+" · "+({clean:"чисте відео",screen:"як на екрані",custom:"вибраний вміст"})[dvrRuntime.options.content]},
      {key:"broadcast",label:"Трансляція",detail:broadcastRuntime.destinationSet?broadcastRuntime.contentLabel+" · "+broadcastRuntime.protocol.toUpperCase():"Адресу не задано"},
-     {key:"station",label:"Перенесення даних",detail:"Копія у файл і відновлення"}
+     {key:"station",label:"Перенесення даних",detail:"Копія у файл і відновлення"},
+     {key:"diagnostics",label:"Діагностика",detail:"Стан і файл для пошуку проблем"}
     ]
-    pages:({controller:controllerPage,recording:recordingSettingsPage,broadcast:broadcastPage,station:stationPage})
+    pages:({controller:controllerPage,recording:recordingSettingsPage,broadcast:broadcastPage,station:stationPage,diagnostics:diagnosticsPage})
     onCloseRequested:stationSettingsPopup.close()
     
     Component{id:controllerPage;ControllerPanel{onInstructionsRequested:{stationSettingsPopup.close();w.openInstructions("radio")}}}
     Component{id:recordingSettingsPage;RecordingSettingsPanel{}}
     Component{id:broadcastPage;BroadcastSettingsPanel{}}
     Component{id:stationPage;DataTransferPanel{onCloseRequested:stationSettingsPopup.close()}}
-   }}
-  }
- }
- Popup{
-  id:servicePopup;objectName:"servicePopup";modal:true;anchors.centerIn:Overlay.overlay
-  width:Math.min(1180,w.width-40);height:Math.min(800,w.height-48)
-  background:Rectangle{color:theme.glassDense;border.color:theme.lineStrong;radius:14}
-  onClosed:serviceContent.active=false
-  contentItem:Loader{id:serviceContent;objectName:"serviceContent";anchors.fill:parent;active:false
-   sourceComponent:Component{TabbedHub{
-    anchors.fill:parent;anchors.margins:16
-    title:"Сервіс"
-    subtitle:"Обслуговування камери: прошити або оновити її (також без мережі) і зібрати файл для пошуку проблем."
-    tabs:[
-     {key:"firmware",label:"Прошивка камери",detail:"Оновити або прошити камеру"},
-     {key:"diagnostics",label:"Діагностика",detail:"Стан і файл для пошуку проблем"}
-    ]
-    pages:({diagnostics:diagnosticsPage,firmware:firmwarePage})
-    onCloseRequested:servicePopup.close()
-    onPageLoaded:function(key,item){if(key==="firmware")item.activeDevice()}
-    // Owner, 2.0.43 tests: «Сервіс» = the camera's firmware and diagnostics only; the camera check report
-    // (before / after an update) is one button under the diagnostics, the old service mode is gone.
+    // The camera check report (before / after an update) is one button under the diagnostics.
     Component{id:diagnosticsPage;ColumnLayout{spacing:10
      property bool inHub:true
      DiagnosticsPanel{inHub:true;Layout.fillWidth:true;Layout.fillHeight:true}
-     Button{objectName:"serviceHardwareE2E";text:"Перевірка камери на обладнанні (звіт до й після прошивки)";Layout.preferredHeight:theme.target;onClicked:{servicePopup.close();hardwareE2EPopup.open()}}
+     Button{objectName:"serviceHardwareE2E";text:"Перевірка камери на обладнанні (звіт до й після прошивки)";Layout.preferredHeight:theme.target;onClicked:{stationSettingsPopup.close();hardwareE2EPopup.open()}}
     }}
-    Component{id:firmwarePage;FirmwareCenter{}}
    }}
   }
+ }
+ // Flashing a camera that is not on the network (from «+ Додати пристрій»); the owner chose to drop «Сервіс».
+ Popup{id:flashPopup;objectName:"flashPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(1000,w.width-40);height:Math.min(760,w.height-48)
+  background:Rectangle{color:theme.glassDense;border.color:theme.lineStrong;radius:14}
+  closePolicy:Popup.NoAutoClose
+  onAboutToShow:flashContent.active=true;onClosed:flashContent.active=false
+  contentItem:Loader{id:flashContent;anchors.fill:parent;anchors.margins:16;active:false
+   sourceComponent:Component{CameraFlashPanel{onCloseRequested:flashPopup.close()}}}
  }
  Popup{id:recordingPopup;objectName:"recordingPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(720,w.width-40);height:Math.min(420,w.height-48);background:Rectangle{color:theme.glass;border.color:theme.lineStrong;radius:14}onAboutToShow:recordingContent.active=true;contentItem:Loader{id:recordingContent;objectName:"recordingContent";anchors.fill:parent;active:false;sourceComponent:Component{RecordingPanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:recordingPopup.close();onSettingsRequested:{recordingPopup.close();w.openStationSettings("recording")}}}}}
  Popup{id:controllerPopup;objectName:"controllerPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(720,w.width-40);height:Math.min(560,w.height-48);background:Rectangle{color:theme.glass;border.color:theme.lineStrong;radius:14}onAboutToShow:controllerContent.active=true;onClosed:controllerContent.active=false;contentItem:Loader{id:controllerContent;objectName:"controllerContent";anchors.fill:parent;active:false;sourceComponent:Component{ControllerPanel{anchors.fill:parent;anchors.margins:16;onCloseRequested:controllerPopup.close();onInstructionsRequested:{controllerPopup.close();w.openInstructions("radio")}}}}}
@@ -847,7 +835,7 @@ ApplicationWindow {
  Popup{id:firmwarePopup;objectName:"firmwarePopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(900,w.width-40);height:Math.min(700,w.height-48);onAboutToShow:firmwarePanelLoader.active=true;onOpened:if(firmwarePanelLoader.item)firmwarePanelLoader.item.activeDevice();background:Rectangle{color:theme.glass;border.color:theme.warn;radius:14}contentItem:Loader{id:firmwarePanelLoader;objectName:"firmwarePanelLoader";anchors.fill:parent;active:false;sourceComponent:Component{FirmwareCenter{anchors.fill:parent;anchors.margins:18;onCloseRequested:firmwarePopup.close()}}}}
  Popup{id:hardwareE2EPopup;objectName:"hardwareE2EPopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(760,w.width-40);height:Math.min(600,w.height-48);onOpened:hardwareE2ERuntime.reset();onAboutToShow:hardwareE2EContent.active=true;background:Rectangle{color:theme.glass;border.color:theme.warn;radius:14}contentItem:Loader{id:hardwareE2EContent;objectName:"hardwareE2EContent";anchors.fill:parent;active:false;sourceComponent:Component{HardwareE2EPanel{anchors.fill:parent;anchors.margins:18;onCloseRequested:hardwareE2EPopup.close()}}}}
  Popup{id:updatePopup;objectName:"updatePopup";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(740,w.width-40);height:Math.min(580,w.height-48);background:Rectangle{color:theme.glass;border.color:theme.lineStrong;radius:14}onAboutToShow:updateContent.active=true;contentItem:Loader{id:updateContent;objectName:"updateContent";anchors.fill:parent;active:false;sourceComponent:Component{UpdatePanel{anchors.fill:parent;anchors.margins:18;onCloseRequested:updatePopup.close()}}}}
- Popup{id:devices;objectName:"devices";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(960,w.width-40);height:Math.min(660,w.height-60);background:Rectangle{color:theme.glass;border.color:theme.lineStrong;radius:14}onAboutToShow:{devicesContent.active=true;if(!devicesModel.scanning&&devicesModel.discovered.length===0)devicesModel.discoverOpenIPC()}contentItem:Loader{id:devicesContent;objectName:"devicesContent";anchors.fill:parent;active:false;sourceComponent:Component{DevicesPanel{anchors.fill:parent;anchors.margins:18;onCloseRequested:devices.close();onActivateDevice:function(deviceId){devices.close();connectDevice(deviceId)}}}}}
+ Popup{id:devices;objectName:"devices";modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(960,w.width-40);height:Math.min(660,w.height-60);background:Rectangle{color:theme.glass;border.color:theme.lineStrong;radius:14}onAboutToShow:{devicesContent.active=true;if(!devicesModel.scanning&&devicesModel.discovered.length===0)devicesModel.discoverOpenIPC()}contentItem:Loader{id:devicesContent;objectName:"devicesContent";anchors.fill:parent;active:false;sourceComponent:Component{DevicesPanel{anchors.fill:parent;anchors.margins:18;onCloseRequested:devices.close();onActivateDevice:function(deviceId){devices.close();connectDevice(deviceId)};onFlashRequested:{devices.close();flashPopup.open()}}}}}
  Popup{id:backupFailurePopup;modal:true;anchors.centerIn:Overlay.overlay;width:Math.min(500,w.width-40);padding:18;background:Rectangle{color:theme.glass;border.color:theme.bad;radius:12}contentItem:ColumnLayout{spacing:12;Text{id:backupFailureText;color:fg;wrapMode:Text.WordWrap;Layout.fillWidth:true}Button{text:"Зрозуміло";onClicked:backupFailurePopup.close()}}}
 }
 

@@ -224,6 +224,15 @@ Rectangle {
      readonly property var want: row.camera ? (videoPresets.label, videoPresets.busy, videoPresets.wantFor(modelData.channel)) : ({})
      readonly property bool sizeOff: !!row.now.size && !!row.want.size && row.now.size !== row.want.size
      readonly property bool fpsOff: !!row.now.fps && !!row.want.fps && Number(row.now.fps) !== Number(row.want.fps)
+     // Owner, 2.0.45: what the camera really sends (majestic /metrics); amber when much less reaches the station.
+     // Кам 1 only until the /metrics names are checked on the camera (venc1 may be the sub-stream, not .usbcam).
+     readonly property bool metricsKnown: typeof cameraMetrics !== "undefined" && cameraMetrics !== null
+     readonly property int sentKbps: modelData.channel === 0 && metricsKnown ? Number(cameraMetrics.sent["0"] || 0) : 0
+     readonly property bool kbpsShort: sentKbps > 0 && modelData.kbps > 0 && modelData.kbps < sentKbps * 0.9
+     // Amber only when it is short in 3 readings of the camera in a row (≈6 s): one keyframe is not a loss.
+     property int shortReadings: 0
+     readonly property bool kbpsLost: kbpsShort && shortReadings >= 3
+     Connections { target: row.metricsKnown ? cameraMetrics : null; function onChanged() { row.shortReadings = row.kbpsShort ? row.shortReadings + 1 : 0 } }
      readonly property bool kbpsOff: !!row.now.bitrateKbps && !!row.want.bitrateKbps && Number(row.now.bitrateKbps) !== Number(row.want.bitrateKbps)
      background: Rectangle { radius: 4; color: row.hovered ? theme.surface2 : (row.keys ? theme.okTint : "transparent"); border.color: row.keys ? theme.ok : "transparent" }
      contentItem: RowLayout {
@@ -241,16 +250,17 @@ Rectangle {
       Text { objectName: "flightBarStreamSize" + modelData.number; visible: !root.compact; Layout.preferredWidth: 58; text: row.now.size ? row.now.size.replace("x", "×") : "—"; color: row.sizeOff ? theme.warn : (row.now.size ? root.fg : root.sub); font.pixelSize: 11; font.family: theme.mono }
       Text { objectName: "flightBarStreamCodec" + modelData.number; visible: !root.compact; Layout.preferredWidth: 40; text: row.now.codec ? (row.now.codec === "h265" ? "H.265" : "H.264") : "—"; color: row.now.codec ? root.fg : root.sub; font.pixelSize: 11; font.family: theme.mono }
       Text { Layout.preferredWidth: 44; text: modelData.fps > 0 ? modelData.fps + " к/с" : "— к/с"; color: row.fpsOff ? theme.warn : (modelData.fps > 0 ? root.fg : root.sub); font.pixelSize: 11; font.family: theme.mono }
-      Text { Layout.preferredWidth: 72; text: modelData.kbps > 0 ? (modelData.kbps / 1000).toFixed(1).replace(".", ",") + " Мбіт/с" : "— Мбіт/с"; color: row.kbpsOff ? theme.warn : (modelData.kbps > 0 ? root.fg : root.sub); font.pixelSize: 11; font.family: theme.mono }
+      Text { Layout.preferredWidth: 72; objectName: "flightBarStreamKbps" + modelData.number; text: modelData.kbps > 0 ? (modelData.kbps / 1000).toFixed(1).replace(".", ",") + " Мбіт/с" : "— Мбіт/с"; color: row.kbpsOff || row.kbpsLost ? theme.warn : (modelData.kbps > 0 ? root.fg : root.sub); font.pixelSize: 11; font.family: theme.mono }
       Text { Layout.preferredWidth: 46; text: root.droneMs >= 0 ? root.droneMs + " мс" : "— мс"; color: root.sub; font.pixelSize: 11; font.family: theme.mono }
       // R2 idea 7 (owner, 2026-12-04): a green lock when the channel is encrypted (ZeroTier), else a dim open one.
       SidebarIcon {
        objectName: "flightBarLock" + modelData.number
        visible: row.camera && root.linkKind !== ""
        readonly property bool encrypted: root.linkKind === "cloud"
-       Layout.preferredWidth: 12; Layout.preferredHeight: 12
+       // Owner, 2.0.44 tests: the faint 12 px lock was not seen at all → 16 px, open = amber, closed = green.
+       Layout.preferredWidth: 16; Layout.preferredHeight: 16
        kind: encrypted ? "lock" : "lock-open"
-       color: encrypted ? theme.ok : theme.textFaint
+       color: encrypted ? theme.ok : theme.warn
        // Its own short-delay hint (owner, 2.0.43 tests: the row's 5 s hint was not seen).
        HoverHint { delay: 400; text: parent.encrypted ? "Канал зашифровано: зв’язок іде «Через ZeroTier»." : "Канал не зашифровано. Зашифрований зв’язок — «Через ZeroTier»." }
       }
@@ -276,6 +286,7 @@ Rectangle {
      onClicked: { presetMenu.channel = row.camera ? modelData.channel : -1; presetMenu.streamName = modelData.name; presetMenu.popup(row, 0, row.height) }
      HoverHint { text: "Кам " + modelData.number + (row.camera && root.linkKind !== "" ? (root.linkKind === "cloud" ? " · канал зашифровано (ZeroTier)" : " · канал не зашифровано (зашифрований — «Через ZeroTier»)") : "") + (row.camera ? ": розмір і кодек — як прочитано з камери, кадри й бітрейт — як приходять зараз"
         + (row.sizeOff || row.fpsOff || row.kbpsOff ? "; жовте камера тримає інакше, ніж у пресеті («" + (row.want.name || "") + "»: " + (row.want.size || "").replace("x", "×") + " · " + (row.want.fps || "") + " к/с · " + ((row.want.bitrateKbps || 0) / 1024).toFixed(1).replace(".", ",") + " Мбіт/с)" : "")
+        + (row.sentKbps > 0 ? "; камера шле " + (row.sentKbps / 1000).toFixed(1).replace(".", ",") + " Мбіт/с, доходить " + (modelData.kbps / 1000).toFixed(1).replace(".", ",") + (row.kbpsLost ? " (втрачається " + Math.round(100 - 100 * modelData.kbps / row.sentKbps) + "% — дивіться «Зв’язок»)" : "") : "")
         + ". Натисніть, щоб вибрати пресет." + (row.keys ? " Клавіші 1…0 діють на цей потік (він на весь екран)." : "") : ": якість цього потоку станція змінювати не може (прошивка камери не дає).") }
     }
    }

@@ -122,8 +122,10 @@ class LinkDoctor(Simulated, QObject):
         wall_clock=None,
         video_delay=None,
         decode_probe=None,
+        cpu=None,
     ):
         super().__init__()
+        self._cpu = cpu if cpu is not None else link_advice.CpuAverage()  # this PC's processor, averaged
         self._video_delay = video_delay  # the measured lens-to-screen delay («Виміряти»), if any
         self._decode_probe = decode_probe  # this PC's own share, timed once by the station
         self._split = None
@@ -355,6 +357,7 @@ class LinkDoctor(Simulated, QObject):
             kind,
             self._split,
             relayed="через сервер" in str(entry.get("label") or ""),
+            cpu=None if lost else self._cpu(),
         )
 
     def _check_internet(self, now):

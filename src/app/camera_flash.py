@@ -81,8 +81,8 @@ UART_STEPS = [
     {
         "key": "done",
         "title": "Готово",
-        "body": "Камера перезапускається з OpenIPC. Від’єднайте адаптер; камеру лишіть у мережі — станція знайде "
-        "її в «＋ Додати пристрій».",
+        "body": "Камера перезапускається з OpenIPC. Від’єднайте адаптер; камеру лишіть у тій самій мережі, що й "
+        "комп’ютер. Станція сама знайде її й додасть на головний екран (до 4 хвилин).",
         "check": "",
     },
 ]
@@ -138,8 +138,8 @@ CLIP_STEPS = [
     {
         "key": "done",
         "title": "Готово",
-        "body": "Зніміть прищепку, під’єднайте камеру до мережі й увімкніть живлення — станція знайде її в "
-        "«＋ Додати пристрій».",
+        "body": "Зніміть прищепку, під’єднайте камеру до тієї самої мережі, що й комп’ютер, і увімкніть живлення. "
+        "Станція сама знайде її й додасть на головний екран (до 4 хвилин).",
         "check": "",
     },
 ]
@@ -538,6 +538,11 @@ class CameraFlash(QObject):
         kernel, rootfs = self._package()
         layout = nl.layout_for(self._flash[1])
         names = {f"uImage.{PLATFORM}": kernel, f"rootfs.squashfs.{PLATFORM}": rootfs}
+        # Windows Firewall blocks the camera's download by default: one rule for the station, asked once.
+        from firewall_rule import ensure_tftp_allowed
+
+        if ensure_tftp_allowed() == "declined":
+            self._append_log("Брандмауер Windows: дозвіл не додано (передача може не пройти).")
         try:
             server = TftpServer(names, host=self._net[0]).start()
         except OSError as exc:

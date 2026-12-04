@@ -7,6 +7,7 @@ Item {
  id: root
  signal closeRequested()
  signal activateDevice(string deviceId)
+ signal flashRequested()  // a camera that does not show up: flash it over an adapter or a programmer
  property color fg: theme.text
  property color muted: theme.textDim
  property color surface: theme.surface2
@@ -93,6 +94,12 @@ Item {
      Button { text: "Додати вручну"; flat: true; Layout.preferredHeight: theme.target; onClicked: manualPopup.open(); HoverHint { text: "Перевірити камеру безпосередньо за приватною IPv4-адресою." } }
     }
     ProgressBar { visible: devicesModel.scanning; Layout.fillWidth: true; from: 0; to: Math.max(1, devicesModel.scanTotal); value: devicesModel.scanDone }
+    // Owner, 2.0.44 tests (option 1): no «Сервіс» any more; flashing without a network lives here.
+    RowLayout {
+     Layout.fillWidth: true; spacing: 10
+     Text { text: "Камера не знаходиться (нова, із заводською прошивкою чи не запускається)?"; color: muted; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true }
+     Button { objectName: "devicesFlash"; text: "Прошити через адаптер"; flat: true; Layout.preferredHeight: theme.target; onClicked: root.flashRequested(); HoverHint { text: "Прошити камеру через USB-UART адаптер або програматор. Станція веде крок за кроком." } }
+    }
    }
   }
 

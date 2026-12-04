@@ -1,10 +1,12 @@
 """Fail-closed OpenIPC firmware catalog, selection binding and verified download boundary."""
 
-import hashlib, json, os, re, tempfile, urllib.error, urllib.request
+import hashlib, json, os, re, tempfile, threading, urllib.error, urllib.request
 from copy import deepcopy
 from pathlib import Path
 from urllib.parse import urlparse
 from PySide6.QtCore import QObject, Property, Signal, Slot
+
+from firmware_updates import device_rows
 
 OFFICIAL_MANIFEST_URL = ''.join(('https://', 'openipc.github.io', '/firmware/manifest.json'))
 OFFICIAL_DOWNLOAD_HOSTS = ('openipc.org', 'openipc.github.io')
@@ -218,6 +220,7 @@ def human_firmware_error(error, stage):
 
 class OpenIPCFirmwareAcquisition(QObject):
     changed = Signal()
+    _catalogFetched = Signal(object, str)  # from the background check to the GUI thread
 
     def __init__(self, firmware_center, cache_dir, opener=None):
         super().__init__()
@@ -227,6 +230,9 @@ class OpenIPCFirmwareAcquisition(QObject):
         self._catalog = []
         self._generation = 0
         self._status = {'state': 'idle', 'reason': '', 'count': 0, 'selection': {}}
+        self._checking = False
+        self._rows_catalog = []  # the background check's catalog, for the camera cards only
+        self._catalogFetched.connect(self._on_catalog_fetched)
 
     @Property('QVariantMap', notify=changed)
     def status(self):
@@ -315,9 +321,55 @@ class OpenIPCFirmwareAcquisition(QObject):
         except (OSError, urllib.error.URLError, ValueError, TypeError) as exc:
             self._set('error', human_firmware_error(exc, 'catalog'))
             return False
-        self._catalog = catalog
+        self._catalog = self._rows_catalog = catalog
         self._set('ready')
         return True
+
+    @Slot(result='QVariantList')
+    def deviceRows(self):
+        """Every camera with its firmware and whether it needs an update (owner, 2.0.44 tests)."""
+        devices = getattr(getattr(self.center, 'devices', None), 'items', None) or []
+        catalog = self._rows_catalog or self._catalog
+        return device_rows(devices, catalog, bool(catalog))
+
+    @Slot()
+    def checkUpdates(self):
+        """Reads the official catalog in the background, never on the GUI thread; the rows follow."""
+        if self._checking or self._status.get('state') in ('loading', 'downloading'):
+            return
+        self._checking = True
+
+        def work():
+            try:
+                request = urllib.request.Request(
+                    OFFICIAL_MANIFEST_URL,
+                    headers={'Accept': 'application/json', 'User-Agent': 'FPV-Uhyliant/firmware-acquisition'},
+                )
+                with self.opener(request, timeout=NETWORK_TIMEOUT) as response:
+                    catalog = parse_catalog(_read_response(response, MAX_MANIFEST_BYTES))
+                if not catalog:
+                    raise ValueError('Каталог OpenIPC не містить придатних образів')
+                self._catalogFetched.emit(catalog, '')
+            except (OSError, urllib.error.URLError, ValueError, TypeError) as exc:
+                self._catalogFetched.emit(None, human_firmware_error(exc, 'catalog'))
+
+        threading.Thread(target=work, name='firmware-catalog', daemon=True).start()
+
+    def _on_catalog_fetched(self, catalog, reason):
+        self._checking = False
+        idle = self._status.get('state') in ('idle', 'error', 'ready') and not self._status.get('selection')
+        if catalog is None:
+            if idle and not self._catalog and not self._rows_catalog:
+                self._set('error', reason)
+            return
+        self._rows_catalog = catalog
+        if not idle:
+            # A selection, a download or a verified package owns the catalog now: only the cards follow.
+            self.changed.emit()
+            return
+        self._generation += 1
+        self._catalog = catalog
+        self._set('ready')
 
     @Slot(str, str, str, str, result='QVariantMap')
     def selectForDevice(self, device_id, channel, build, variant):

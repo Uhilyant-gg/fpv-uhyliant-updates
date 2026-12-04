@@ -65,6 +65,7 @@ Windows = make('Windows', {'windows': 'QVariantList', 'sources': 'QVariantList'}
 Group = make('Group', {'serverPingMs': int}, {'measurePing': ((), None, lambda self: pings.append(1))})
 pings = []
 steps = []
+Metrics = make('Metrics', {'sent': 'QVariantMap'})
 Doctor = make('Doctor', {'details': 'QVariantMap', 'text': str, 'level': str, 'delaySplit': 'QVariantMap', 'advice': 'QVariantList'})
 mic = []
 Features = make('Features', {'features': 'QVariantMap', 'usbText': str, 'healthText': str, 'audioText': str, 'audioSupported': bool, 'micEnabled': bool,
@@ -115,6 +116,7 @@ props = dict(
     cameraGuard=Guard(report=[{'name': 'Відео-сервіс', 'ok': True, 'text': 'працює'}, {'name': 'Пам’ять камери', 'ok': False, 'text': 'помилок: 3'}],
                       reportText='⚠ Пам’ять камери: помилок: 3', message='Перевірено о 12:00', busy=False),
     cameraAudio=Audio(text='звук грає', playing=True, muted=False, volume=80),
+    cameraMetrics=Metrics(sent={'0': 4000}),
     linkDoctor=Doctor(details={'internet': False, 'hasStream': True, 'lossPct': 2.5, 'jitterMs': 4.2, 'kbps': 3200, 'codec': 'H.265', 'keyframeS': 1.0}, text='', level='ok',
                       delaySplit={'channel': 29, 'pc': 100, 'total': 129, 'measured': False, 'words': 'Більша частина — цей ПК.'},
                       advice=['Втрачається 2,5% пакетів по дорозі від дрона → знизьте пресет (менший бітрейт) або увімкніть «Авто».']),
@@ -243,6 +245,19 @@ assert lock.property('visible') and lock.property('kind') == 'lock-open'
 bar.setProperty('linkKind', 'cloud')
 app.processEvents()
 assert lock.property('kind') == 'lock' and not child(bar, 'flightBarLock2').property('visible'), 'only camera streams'
+# 2.0.45: the camera sends 4,0 Mbit/s, 3,2 arrive → the received number turns amber.
+kbps = child(bar, 'flightBarStreamKbps1')
+assert kbps.property('text') == '3,2 Мбіт/с'
+ok_color = kbps.property('color').name()
+for _ in range(3):  # short in 3 readings in a row
+    props['cameraMetrics'].changed.emit()
+    app.processEvents()
+assert kbps.property('color').name() != ok_color, 'amber after 3 short readings'
+lost_color = kbps.property('color').name()
+props['cameraMetrics']._v['sent'] = {'0': 3300}
+props['cameraMetrics'].changed.emit()
+app.processEvents()
+assert kbps.property('color').name() != lost_color, 'within 10 % is not a loss'
 bar.setProperty('linkKind', 'starlink')
 bar.setProperty('linkLost', True)
 bar.setProperty('linkLostSeconds', 4)

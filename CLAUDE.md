@@ -25,10 +25,37 @@
 
 ## Open items (keep current)
 
-- 2.0.44 (2026-12-04): PR #258 open, CI was running at the end of the session (head e0681d1). NEXT SESSION
-  FIRST: check PR #258 CI; green → merge, run the release (same as 2.0.43), verify the public test manifest =
-  2.0.44, then make the «Тести 2.0.44» check list (owner rule above; carry over unchecked 23–26 from 2.0.43).
-  Owner: «разом із декодером, перемикач не потрібен». VIDEO DELAY (owner
+- 2.0.45 (2026-12-04): released to the test channel (see the line below for the PR/run); contents: owner's 2.0.44 test result: 8 of 19 «так»,
+  «цей ПК» = 87 ms (was 775 ms). Fixed: the lock on the flight bar was not seen (faint 12 px) → 16 px, open =
+  amber, closed = green (owner chose). «Оновити» on the home screen camera card (owner: «НЕ ТАК! На головному екрані є додані камери, якщо є
+  оновлення загорається кнопка оновити»; the first try, a camera list in «Сервіс», was reverted): firmware_updates.py
+  decides per camera (the official catalog's newest stable fpv build has a later date than the camera's firmware;
+  no date = «не порівняти», never guessed); the catalog is read in the background at the start and every 6 h
+  (OpenIPCFirmwareAcquisition.checkUpdates, HomePanel Timer); the button opens the firmware page for that camera.
+  NOT verified on a real camera (date formats). «Сервіс» REMOVED (owner chose option 1): no home menu item;
+  flashing without a network = «Пристрої» → «Камера не знаходиться?» → «Прошити через адаптер» (flashPopup,
+  CameraFlashPanel); diagnostics + the camera check report = «Налаштування станції» → «Діагностика»; the
+  firmware page (firmwarePopup) opens from the card's «Оновити»; openService() maps old callers there.
+  OPEN from the owner: the map arrow and the trail «живуть кожен своїм життям» in the simulation (screenshot:
+  the full octagon loop below, the live arrow outside it, no line between them); NOT reproduced here with the
+  plain simulation over several laps, at zoom 13–16 and at 150 % screen scale (the arrow, the trail's last
+  point and the line to the drone all at the same pixel). The owner's 2nd screenshot: «Усе добре», map in the
+  small window top-right, zoom ~16, arrow ~50 px left of the line, no line between them. Next: reproduce in the
+  real app (Main.qml map window, detached?), maybe ask the owner for a short screen recording. Not checked yet from «Тести 2.0.44»: 1, 12–19.
+  Extras the owner accepted (1–4 «так», DONE, NOT verified on hardware): 1) Windows Firewall rule for TFTP flashing
+  (firewall_rule.py, one UAC «Так», UDP from the local subnet, the station's program only); 2) after flashing
+  the camera is searched for and added by itself (CameraFlashPanel: every 20 s, 12 tries); 3) what the camera
+  really sends: majestic /metrics without login (camera_metrics.py, every 2 s, venc*bitrate* lines; names not
+  verified on the SSC30KQ), the flight bar's Mbit/s is amber when <90 % arrives, the hint says «камера шле X,
+  доходить Y (втрачається Z%)»; 4) «Порада» in «Зв’язок»: this PC's processor ≥85 % over ~10 s → lower the
+  preset (link_advice.CpuAverage). Item 5 (server settings empty page) dropped: the window opens only from ⚙.
+  Engineering menu with a simulated SSC30KQ (search, flashing, settings): proposed in detail, then REJECTED by the
+  owner (2026-12-04: «відмовляємся від цього, не потрібно навантажувати код») — do not offer it again.
+- 2.0.44 (2026-12-04): RELEASED to the test channel (PR #258 + #259, run 47412265614 green; public manifest =
+  2.0.44). The first run 47409388045 failed only on a Windows path in test_low_latency_player.py (fixed in #259;
+  the player was right). Check list page «Тести 2.0.44» made (21 checks: «цей ПК» number, the 2.0.43 fixes,
+  unchecked 23–26 from 2.0.43, optional checks with the camera: smooth video, CPU load). Next: the owner runs it
+  and sends the result. Owner: «разом із декодером, перемикач не потрібен». VIDEO DELAY (owner
   chose option B after the measurements): every camera video (Main.qml `player`, `secondaryPlayer`, ExtraVideoWindow) is now LowLatencyPlayer
   (low_latency_player.py, QML `import Uhyliant.Video`): PyAV (`av` in requirements, `--collect-all av` in the
   Windows builds, startup probe «pyav») opens the stream with fflags=nobuffer (live only; a recorded file

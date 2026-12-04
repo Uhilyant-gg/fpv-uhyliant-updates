@@ -68,3 +68,13 @@ def test_the_timed_share_of_this_pc_replaces_the_estimate():
     assert (s["pc"], s["pcTimed"], s["measured"]) == (130, True, False)
     assert la.delay_split(100)["pcTimed"] is False
     assert la.delay_split(100, measured_ms=300, decode_ms=110)["pc"] == 250, "a measured delay still wins"
+
+
+def test_a_busy_processor_is_the_first_tip():
+    from link_advice import CpuAverage, advice
+
+    assert advice(cpu=92.4)[0].startswith("Процесор цього ПК завантажений на 92%")
+    assert advice(cpu=60) == [] and advice(cpu=None) == []
+    values = iter([0, 90, 95, 100, 20, 30])  # the first (priming) reading is left out
+    average = CpuAverage(sample=lambda: next(values), keep=4)
+    assert average() is None and average() == 92.5, "half of the samples first, then the average"

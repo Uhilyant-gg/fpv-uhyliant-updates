@@ -57,10 +57,16 @@ Item {
   {label: "Що нового", detail: updater.updateState === "available" ? "Вийшла версія " + updater.availableVersion : "Історія змін по версіях", glyph: "✦", action: "whatsnew", section: "main", badge: updater.updateState === "available"},
   {label: "Польотні логи", detail: "Що сталося в кожному польоті, і відео", glyph: "▤", action: "flights", section: "main"},
   {label: "Польотний екран з симуляцією", detail: "Без камери: OSD, вікна, карта, попередження", glyph: "▦", action: "flightscreen", section: "main"},
-  {label: "Налаштування станції", detail: "Пульт, запис відео, трансляція, перенесення даних", glyph: "⚙", action: "station", section: "main"},
-  {label: "Сервіс", detail: "Прошивка камери (і без мережі), діагностика", glyph: "⚒", action: "service", section: "main"},
+  {label: "Налаштування станції", detail: "Пульт, запис відео, трансляція, перенесення даних, діагностика", glyph: "⚙", action: "station", section: "main"},
   {label: "Інструкції", detail: "Як налаштувати пульт та інше, крок за кроком", glyph: "?", action: "instructions", section: "main"},
  ]
+
+ // A camera with newer firmware gets «Оновити» on its card (owner, 2.0.44 tests). The station reads the
+ // official catalog by itself in the background: at the start and every 6 hours.
+ readonly property bool firmwareKnown: typeof firmwareAcquisition !== "undefined" && firmwareAcquisition !== null
+ readonly property var firmwareRows: firmwareKnown ? (devicesModel.items, firmwareAcquisition.status, firmwareAcquisition.deviceRows()) : []
+ function firmwareRow(id) { for (var i = 0; i < firmwareRows.length; i++) if (firmwareRows[i].id === id) return firmwareRows[i]; return ({}) }
+ Timer { interval: 6 * 3600 * 1000; repeat: true; triggeredOnStart: true; running: root.firmwareKnown; onTriggered: firmwareAcquisition.checkUpdates() }
 
  // The camera the readiness block talks about: the active one, the one the pilot clicked, or the first.
  property string pickedId: ""
@@ -817,6 +823,20 @@ Item {
              }
             }
            }
+          }
+          Button {
+           id: updateButton
+           objectName: "cameraUpdate"
+           readonly property var row: root.firmwareRow(cameraCell.cameraId)
+           visible: row.state === "needed"
+           enabled: cameraCell.flyingBy === ""
+           Layout.preferredHeight: 32
+           text: "Оновити"
+           font.bold: true
+           onClicked: root.openFirmwareFor(cameraCell.cameraId)
+           background: Rectangle { radius: 8; color: updateButton.hovered ? Qt.lighter(theme.warn, 1.1) : theme.warn }
+           contentItem: Text { text: updateButton.text; color: "#101418"; font.bold: true; font.pixelSize: 13; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+           HoverHint { text: (updateButton.row.text || "Є нова прошивка") + ". Натисніть: відкриється оновлення цієї камери (лише на землі)." }
           }
           Button {
            objectName: "cameraSettings"
