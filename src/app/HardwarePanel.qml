@@ -11,6 +11,8 @@ Item {
  signal closeRequested()
  signal openPreflight()
  signal openFirmwareFor(string deviceId)
+ // The camera check report before / after a firmware update (was under «Діагностика», owner 2.0.46 tests).
+ signal openCameraReport()
  property var video: ({})
  property var telemetry: ({})
  property bool confirmReboot: false
@@ -283,6 +285,13 @@ Item {
      enabled: root.guardKnown && !cameraGuard.busy
      onClicked: cameraGuard.check()
      HoverHint { text: "Прочитати з камери прошивку, вільне місце, відеосервіс, сторожа, пам’ять і температуру. Нічого не змінює." }
+    },
+    Button {
+     objectName: "hardwareCameraReport"
+     visible: !root.sim
+     text: "Звіт до й після прошивки"
+     onClicked: root.openCameraReport()
+     HoverHint { text: "Зберегти звіт про камеру до прошивки й після неї (для перевірки оновлення на справжньому обладнанні)." }
     },
     // Restart the device (owner, 2026-12-03): now the camera, later the Raspberry Pi too. Asks first;
     // never while the drone is armed or its state is unknown.

@@ -178,8 +178,9 @@ Item {
    }
    // The PC network (owner, 2026-12-04: no «Мережа ПК детально»): one line, «Виправити» only when the
    // station has a fix that can help. Read in the background (owner, 2.0.43 tests: it had no data and the
-   // old «Виправити» stalled the video); the diagnostics file is in «Сервіс» → «Діагностика».
+   // old «Виправити» stalled the video); the file for the developer is the last line here.
    CompactLine {
+    id: pcLine
     objectName: "connectionNetwork"
     readonly property var pc: root.pcKnown ? pcNetwork.state : ({})
     title: "Мережа ПК"
@@ -188,7 +189,8 @@ Item {
     dot: pc.state === "ready" ? theme.ok : (pc.state === "problem" ? theme.bad : (pc.state === "attention" ? theme.warn : theme.textDim))
     Button {
      objectName: "connectionNetworkFix"
-     visible: parent.pc.fix === true
+     // By id: the button sits in the line's button row, which has no `pc` (it was always shown).
+     visible: pcLine.pc.fix === true
      text: "Знайти камеру"; flat: true; font.pixelSize: 12
      onClicked: pcNetwork.fix()
      HoverHint { text: "Станція ще раз пошукає камеру в мережах цього ПК (у фоні, відео не зупиняється)." }
@@ -226,6 +228,36 @@ Item {
      enabled: typeof dnsPing !== "undefined" && dnsPing !== null && !dnsPing.running
      onClicked: dnsPing.run()
      HoverHint { text: "Станція тричі звертається до Cloudflare 1.1.1.1, Google 8.8.8.8 і Quad9 9.9.9.9 і показує найкращий час відповіді, мс. Займає кілька секунд." }
+    }
+   }
+   // The file for the developer (owner, 2.0.46 tests: no separate «Діагностика» tab; its state lines were
+   // already here). A safe fix the station knows is offered on the same line.
+   CompactLine {
+    id: reportRow
+    objectName: "connectionReport"
+    readonly property bool known: typeof diagnosticsRuntime !== "undefined" && diagnosticsRuntime !== null
+    readonly property var fix: known ? ((diagnosticsRuntime.snapshot.networkHealth || {}).remediation || null) : null
+    property string saved: ""
+    title: "Звіт"
+    value: saved !== "" ? "збережено" : (fix ? "станція може виправити: " + fix.title : "файл для розробника, коли щось не працює")
+    detail: saved !== "" ? saved : "Без паролів і ключів."
+    dot: saved !== "" ? theme.ok : (fix ? theme.warn : theme.textDim)
+    Row {
+     spacing: 4
+     Button {
+      objectName: "connectionReportFix"
+      visible: reportRow.fix !== null
+      height: 28; font.pixelSize: 12; flat: true; text: "Виправити"
+      onClicked: diagnosticsRuntime.applyRemediation(reportRow.fix.action)
+      HoverHint { text: "Виконати лише цю безпечну дію станції й знову перевірити стан." }
+     }
+     Button {
+      objectName: "connectionReportSave"
+      enabled: reportRow.known
+      height: 28; font.pixelSize: 12; flat: true; text: "Зберегти"
+      onClicked: reportRow.saved = diagnosticsRuntime.export()
+      HoverHint { text: "Зберегти файл зі станом станції для розробника (без паролів і ключів)." }
+     }
     }
    }
    }

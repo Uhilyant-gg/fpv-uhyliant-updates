@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -123,7 +124,9 @@ def service_registered(run=subprocess.run):
 ZT_VERSION = '1.14.2'
 INSTALLER_URL = f'https://download.zerotier.com/RELEASES/{ZT_VERSION}/dist/ZeroTier%20One.msi'
 SITE_URL = 'https://www.zerotier.com/download/'
-SIGNER = 'ZeroTier'
+# The organisation in ZeroTier's code signing certificate; Windows gives it in capitals («ZEROTIER, INC.»,
+# owner's 2.0.46 test: the real installer was refused as unsigned), so it is compared without case.
+SIGNER = 'ZEROTIER, INC.'
 
 
 def signed_by_zerotier(path, run=subprocess.run):
@@ -144,7 +147,16 @@ def signed_by_zerotier(path, run=subprocess.run):
     except (OSError, subprocess.SubprocessError):
         return False
     subject = (result.stdout or '').strip()
-    return result.returncode == 0 and subject != 'INVALID' and f'O={SIGNER}' in subject.replace('"', '')
+    return result.returncode == 0 and subject != 'INVALID' and signer_organisation(subject) == SIGNER
+
+
+def signer_organisation(subject):
+    """The O= part of a certificate subject as Windows writes it, in capitals ('' when there is none)."""
+    match = re.search(r'(?:^|,)\s*O=("([^"]*)"|[^,]*)', subject or '')
+    if not match:
+        return ''
+    value = match.group(2) if match.group(2) is not None else match.group(1)
+    return ' '.join(value.split()).upper()
 
 
 RESULTS = {

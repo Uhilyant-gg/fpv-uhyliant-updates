@@ -742,7 +742,7 @@ ApplicationWindow {
         enabled: (connected) || setupMode
         onActivated: setupMode ? setupSim.toggleRecording() : dvrRuntime.toggle()
     }
-    // Service tools (diagnostics, camera firmware, hardware check) are not in the menu: Ctrl+Shift+D.
+    // Ctrl+Shift+D opens «Зв’язок» (the station's state and the file for the developer; owner, 2.0.46 tests).
     Shortcut {
         sequence: "Ctrl+Shift+D"
         onActivated: w.openService("")
@@ -1813,13 +1813,14 @@ ApplicationWindow {
     function openVehicleSettings(key) {
         openStationSettings(key || "controller");
     }
-    // No «Сервіс» any more (owner, 2.0.44 tests): firmware = the camera card button, diagnostics in the station settings.
+    // No «Сервіс» any more (owner, 2.0.44 tests): firmware = the camera card button; no «Діагностика» (2.0.46
+    // tests): its file for the developer is the «Звіт» line in «Зв’язок».
     function openService(key) {
         if (key === "firmware") {
             firmwarePopup.open();
             return;
         }
-        openStationSettings("diagnostics");
+        connectionPopup.open();
     }
     CenterPopup {
         id: stationSettingsPopup
@@ -1862,19 +1863,13 @@ ApplicationWindow {
                             key: "station",
                             label: "Перенесення даних",
                             detail: "Копія у файл і відновлення"
-                        },
-                        {
-                            key: "diagnostics",
-                            label: "Діагностика",
-                            detail: "Стан і файл для пошуку проблем"
                         }
                     ]
                     pages: ({
                             controller: controllerPage,
                             recording: recordingSettingsPage,
                             broadcast: broadcastPage,
-                            station: stationPage,
-                            diagnostics: diagnosticsPage
+                            station: stationPage
                         })
                     onCloseRequested: stationSettingsPopup.close()
 
@@ -1899,28 +1894,6 @@ ApplicationWindow {
                         id: stationPage
                         DataTransferPanel {
                             onCloseRequested: stationSettingsPopup.close()
-                        }
-                    }
-                    // The camera check report (before / after an update) is one button under the diagnostics.
-                    Component {
-                        id: diagnosticsPage
-                        ColumnLayout {
-                            spacing: 10
-                            property bool inHub: true
-                            DiagnosticsPanel {
-                                inHub: true
-                                Layout.fillWidth: true
-                                Layout.fillHeight: true
-                            }
-                            Button {
-                                objectName: "serviceHardwareE2E"
-                                text: "Перевірка камери на обладнанні (звіт до й після прошивки)"
-                                Layout.preferredHeight: theme.target
-                                onClicked: {
-                                    stationSettingsPopup.close();
-                                    hardwareE2EPopup.open();
-                                }
-                            }
                         }
                     }
                 }
@@ -2152,7 +2125,7 @@ ApplicationWindow {
                     }
                     onOpenDiagnostics: function () {
                         preflightPopup.close();
-                        diagnostics.open();
+                        connectionPopup.open();
                     }
                     onOpenFirmwareFor: function (deviceId) {
                         preflightPopup.close();
@@ -2399,6 +2372,10 @@ ApplicationWindow {
                         hardwarePopup.close();
                         w.openFirmwareFor(deviceId);
                     }
+                    onOpenCameraReport: {
+                        hardwarePopup.close();
+                        hardwareE2EPopup.open();
+                    }
                     onOpenPreflight: {
                         hardwarePopup.close();
                         preflightPopup.open();
@@ -2518,26 +2495,6 @@ ApplicationWindow {
                     anchors.fill: parent
                     anchors.margins: 16
                     onCloseRequested: starlinkPopup.close()
-                }
-            }
-        }
-    }
-    CenterPopup {
-        id: diagnostics
-        objectName: "diagnostics"
-        maxWidth: 860
-        maxHeight: 640
-        onAboutToShow: diagnosticsContent.active = true
-        contentItem: Loader {
-            id: diagnosticsContent
-            objectName: "diagnosticsContent"
-            anchors.fill: parent
-            active: false
-            sourceComponent: Component {
-                DiagnosticsPanel {
-                    anchors.fill: parent
-                    anchors.margins: 16
-                    onCloseRequested: diagnostics.close()
                 }
             }
         }

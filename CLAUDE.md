@@ -25,6 +25,16 @@
 
 ## Open items (keep current)
 
+- 2.0.47 (in work, not released; release only on «випускай»): owner's «Тести 2.0.46» result: 6 of 15 «так» (1–4, 6, 7);
+  not checked yet 9–15 (camera «ПЗ камери» text, flight with the camera, «Зберегти скрипт…», transfer, «Оновити» on the
+  card, flashing to the end, recording). Fixed: 8 ZeroTier «не встановлює» (owner's video: «Файл не підписаний
+  ZeroTier»): Windows gives the signer in capitals (O="ZEROTIER, INC."), the check wanted «O=ZeroTier» with case →
+  zerotier_setup.signer_organisation compares the O= field without case (the real 1.14.2 MSI's certificate checked
+  here: valid to 2027, timestamped). NOT verified on Windows. 5 «Діагностика» (owner chose: remove the tab): no tab;
+  «Зв’язок» has a last line «Звіт» (Зберегти = diagnosticsRuntime.export(), Виправити = the station's safe fix);
+  the camera check report = «Обладнання» → «Камера» → «Звіт до й після прошивки»; Ctrl+Shift+D, home «Діагностика»
+  actions and preflight «Діагностика мережі» open «Зв’язок»; DiagnosticsPanel.qml deleted. Also: «Знайти камеру» in
+  «Зв’язок» was always shown (`parent.pc` was the button row) → only when the PC network has a fix.
 - CLEANUP (owner, 2026-12-04: «починаємо з прибирання», plan of 3 steps agreed, behaviour must not change):
   step 1 DONE (unused code: 40 Python modules nothing imported + their tests, 6 QML panels nothing opened,
   Main.qml service-mode page and the unused «ВІДЕО» streams popup); step 3 DONE (docs no longer point at
