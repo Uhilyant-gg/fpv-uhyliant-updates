@@ -2,7 +2,7 @@
 
 Test-channel build: the owner's 2.0.43 test remarks and the video delay in the player.
 
-- Video: the main video is decoded by the station's own low-latency player (FFmpeg via PyAV, no buffering,
+- Video: every camera stream (main, Кам 2, extra windows) is decoded by the station's own low-latency player (FFmpeg via PyAV, no buffering,
   one decoding thread, only the newest frame shown). Measured here: this PC's share 39–41 ms instead of
   ~714 ms with Qt's MediaPlayer (Qt 6.10/6.12 «LowLatencyStreaming» was worse: 1.2–1.7 s).
   Recording, broadcast, link monitor, zoom and OSD use the same video sink as before.

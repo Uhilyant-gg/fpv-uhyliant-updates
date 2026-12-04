@@ -23,7 +23,7 @@
 ## Open items (keep current)
 
 - 2.0.44 (2026-12-04): being released (owner: «разом із декодером, перемикач не потрібен»). VIDEO DELAY (owner
-  chose option B after the measurements): the main video (Main.qml `player`) is now LowLatencyPlayer
+  chose option B after the measurements): every camera video (Main.qml `player`, `secondaryPlayer`, ExtraVideoWindow) is now LowLatencyPlayer
   (low_latency_player.py, QML `import Uhyliant.Video`): PyAV (`av` in requirements, `--collect-all av` in the
   Windows builds, startup probe «pyav») opens the stream with fflags=nobuffer (live only; a recorded file
   would lose its probed packets), low_delay, probesize 32, analyzeduration 0, one decoding thread, and puts
@@ -31,7 +31,7 @@
   unchanged); end/error → errorOccurred → the station's recovery. Measured here: Qt 6.8 MediaPlayer 714 ms,
   Qt 6.10/6.12 LowLatencyStreaming worse (1.2–1.7 s, frames lost), own player 39–41 ms. decode_probe uses
   the same player and pairs a square by the frame's number (startTime), not by order. Software decoding only
-  (watch CPU on a weak PC with 1080p60 H.265); the extra/secondary streams still use Qt's MediaPlayer.
+  (watch CPU on a weak PC with 1080p60 H.265); owner («додай зараз»): Кам 2 (secondaryPlayer) and every extra stream window (ExtraVideoWindow livePlayer) use it too; only the simulation's teaching files keep Qt's MediaPlayer (loop, pause, sync).
   NOT verified on the owner's Windows PC / real camera RTSP. Owner's 2.0.43 test
   results (checklist page «Тести 2.0.43»): 12 of 26 «так»; «цей ПК» = 775 ms on the owner's Windows PC. Not checked yet: 23 flashing without a network, 24 «Зберегти
   скрипт…», 25 transfer, 26 ZeroTier. Fixed here: lock on the flight bar has its own 0.4 s hint (HoverHint default

@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Window
 import QtMultimedia
+import Uhyliant.Video
 
 // One additional video window over the flight video, placed by the pilot.
 // A click on the picture swaps it with the main video; dragging moves it; the corner
@@ -33,7 +34,10 @@ Item {
  readonly property real boxY: (win.y || 0) * height
  readonly property real boxW: (win.w || 0.3) * width
  readonly property real boxH: boxW * 9 / 16
- readonly property bool playing: player.playbackState === MediaPlayer.PlayingState
+ // A camera's stream goes through the station's own low-delay player; a teaching file of the simulation
+ // keeps Qt's player (it loops, pauses and is kept in step with the other teaching streams).
+ readonly property bool live: !extraWindows.demo
+ readonly property bool playing: (live ? livePlayer.playbackState : player.playbackState) === MediaPlayer.PlayingState
  // Where the main video goes when it changes places with this window.
  // The window's place as it is on screen now, also while it is being dragged or resized: what is
  // inside it (the map, the video, the main video swapped in) moves together with its frame.
@@ -55,13 +59,21 @@ Item {
 
  MediaPlayer {
   id: player
-  source: root.win.url || ""
+  source: root.live ? "" : (root.win.url || "")
   // A teaching stream of the set-up is a file: it plays round and round.
   loops: String(root.win.url || "").indexOf("file:") === 0 ? MediaPlayer.Infinite : 1
   videoOutput: out
   onSourceChanged: if (source.toString() !== "") play(); else stop()
   onPlayingChanged: if (playing) { retry.stop(); extraWindows.markPlaying(root.slot) }
   onMediaStatusChanged: if (mediaStatus === MediaPlayer.BufferedMedia) root.demoSync()
+  onErrorOccurred: function(error, errorString) { extraWindows.playbackError(root.slot, errorString); retry.restart() }
+ }
+ LowLatencyPlayer {
+  id: livePlayer
+  source: root.live ? (root.win.url || "") : ""
+  videoOutput: out
+  onSourceChanged: if (source.toString() !== "") play(); else stop()
+  onPlayingChanged: if (playing) { retry.stop(); extraWindows.markPlaying(root.slot) }
   onErrorOccurred: function(error, errorString) { extraWindows.playbackError(root.slot, errorString); retry.restart() }
  }
  // Frames shown each second, for this stream's row on the flight bar.
@@ -90,10 +102,10 @@ Item {
  Timer {
   id: retry
   interval: 1500
-  onTriggered: if (root.win.open && extraWindows.reconnect(root.slot)) { player.stop(); player.play() } else if (root.win.open) restart()
+  onTriggered: if (root.win.open && extraWindows.reconnect(root.slot)) { var p = root.live ? livePlayer : player; p.stop(); p.play() } else if (root.win.open) restart()
  }
  // Moving the picture to another display: the player is re-opened there once.
- onDetachedChanged: { player.stop(); player.videoOutput = detached ? detachedOut : out; if (root.win.url) player.play() }
+ onDetachedChanged: { var p = root.live ? livePlayer : player; p.stop(); p.videoOutput = detached ? detachedOut : out; if (root.win.url) p.play() }
 
  Rectangle { // backdrop behind the small picture
   visible: !root.detached && !root.fullscreen && !root.shownAsMain
