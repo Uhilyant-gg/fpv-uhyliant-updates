@@ -286,7 +286,7 @@ flight controller has no GPS, the map shows the drone from it (a ring instead of
 - Lost drone signal never stops a broadcast (owner decision, 2026-12-01): viewers see a "НЕМАЄ
   СИГНАЛУ З ДРОНА" card with the time since the loss, and the camera picture comes back by itself.
   A broadcast started before there is video goes on air with the same card. (The earlier byte-for-byte
-  republishing of pushed RTP, `rtp_broadcast.py`, is no longer used: it could not show the card.)
+  republishing of pushed RTP, `rtp_broadcast.py`, was no longer used and was removed in the 2026-12 cleanup: it could not show the card.)
 - Encoding is the station's own narrow ffmpeg (`.github/actions/build-ffmpeg`, LGPL, built in CI):
   raw-video input, the Media Foundation H.264 encoder, AAC for a silent audio track (RTMP services
   expect one), RTSP/MPEG-TS/FLV muxers, TCP/UDP/TLS (Windows Schannel), RTMP/RTMPS and SRT (libsrt).
@@ -367,7 +367,8 @@ its own layout-only preview, and the flight menu always offers "Налаштув
 - **On/off per window:** a button on the main video and on every additional video window; the O
   key toggles the main video's OSD.
 - **Flight menu** keeps only flight items; Hardware E2E and the service mode moved to
-  Сервіс → Перевірка обладнання on the home screen.
+  Сервіс → Перевірка обладнання on the home screen (since 2.0.45 there is no «Сервіс»: diagnostics are in
+  «Налаштування станції» → «Діагностика», flashing without a network in «Пристрої» → «Камера не знаходиться?»).
 
 ## Updates reach the stations again (2026-11-29)
 
@@ -595,7 +596,8 @@ Account and ends by switching to the new account (restart).
 ## Camera flashing beyond the network (owner decision, 2026-12-04: both ways, with explanations)
 
 - Today: only over the network (LAN / ZeroTier) when the camera already runs OpenIPC.
-- Add both, in «Сервіс» → «Прошивка камери», so that someone who never did it succeeds the first time:
+- Add both (since 2.0.45: «Пристрої» → «Камера не знаходиться?» → «Прошити через адаптер»), so that someone
+  who never did it succeeds the first time:
   1) a USB-UART adapter (3.3 V: CH340 / CP2102 / FTDI; TX, RX, GND): the station stops U-Boot by itself and
      sends the firmware from its own TFTP server over the cable (over UART when there is no network);
      saves factory-firmware cameras, a broken system, a forgotten password;

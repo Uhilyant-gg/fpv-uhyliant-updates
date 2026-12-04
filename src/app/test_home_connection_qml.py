@@ -82,7 +82,7 @@ def single_shot(delay, callback):
     def check():
         callback()
         app = QGuiApplication.instance()
-        window = next(w for w in app.topLevelWindows() if w.objectName() == '' and w.property('connected') is not None and w.property('serviceMode') is not None)
+        window = next(w for w in app.topLevelWindows() if w.objectName() == '' and w.property('connected') is not None and w.property('primaryDetached') is not None)
         app.processEvents()
         runtime = runtimes[0]
         runtime.refresh()
