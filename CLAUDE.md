@@ -22,7 +22,8 @@
 
 ## Open items (keep current)
 
-- 2.0.41 (2026-12-04): RELEASING to the test channel («випускай»); owner's remarks on 2.0.40: Starlink panel — more room at the right edge,
+- 2.0.41 (2026-12-04): RELEASED to the test channel (PR #255, run 47352754199 green; public manifest =
+  2.0.41). Next: the owner tests 2.0.41 and picks what to add next. Owner's remarks on 2.0.40: Starlink panel — more room at the right edge,
   no «Деталі» / «Перевірити зараз» (the station polls every 3 s), the dish address is a row in «Зв’язок»;
   simulation — the wheel zooms the teaching video (mainZoom disabled in setupMode: the main output lay over
   it); «Зв’язок» — no «Мережа ПК детально»: one line «Мережа ПК» with «Виправити» only when a safe fix
