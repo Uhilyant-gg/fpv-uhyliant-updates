@@ -23,10 +23,7 @@ class Tests(unittest.TestCase):
 
     def test_no_host_key_bypass_or_plaintext_secret_flags(self):
         root = Path(__file__).parent
-        text = '\n'.join(
-            p.read_text(encoding='utf-8')
-            for p in [root / 'openipc_ssh_transport.py', root / 'authenticated_camera_transport.py']
-        )
+        text = '\n'.join(p.read_text(encoding='utf-8') for p in [root / 'authenticated_camera_transport.py'])
         self.assertNotIn('StrictHostKeyChecking=no', text)
         self.assertNotIn('sshpass', text)
         self.assertNotIn('--password', text)

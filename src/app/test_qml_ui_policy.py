@@ -17,7 +17,6 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "AccountPanel.qml",
                 "ServerPanel.qml",
                 "DataTransferPanel.qml",
-                "AppearancePanel.qml",
                 "ArchiveDialog.qml",
                 "CheckRow.qml",
                 "PrimaryButton.qml",
@@ -31,7 +30,6 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "DiagnosticsPanel.qml",
                 "ExtraVideoWindow.qml",
                 "DetachedWindowControls.qml",
-                "HealthRow.qml",
                 "CompactLine.qml",
                 "FlightBar.qml",
                 "AudioPanel.qml",
@@ -43,7 +41,6 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "HardwareE2EPanel.qml",
                 "HardwarePanel.qml",
                 "CameraFlashPanel.qml",
-                "LinkGraph.qml",
                 "StarlinkPanel.qml",
                 "HomePanel.qml",
                 "InviteCodeRow.qml",
@@ -53,10 +50,8 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "LayoutsPanel.qml",
                 "Main.qml",
                 "MarkPainter.qml",
-                "MavlinkDiagnostics.qml",
                 "OsdOverlay.qml",
                 "OsdSettingsPanel.qml",
-                "PairingPanel.qml",
                 "PreflightPanel.qml",
                 "StreamSettingsPanel.qml",
                 "StreamsSidebar.qml",
@@ -65,7 +60,6 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "RecordingPanel.qml",
                 "RecordingSettingsPanel.qml",
                 "TabbedHub.qml",
-                "TimelinePanel.qml",
                 "ZeroTierStatus.qml",
                 "PingGraph.qml",
                 "ConnectionPanel.qml",
@@ -147,12 +141,6 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
         self.assertIn("property int delay:5000", hint)
         self.assertIn("showTimer.restart()", hint)
         self.assertIn("tip.close()", hint)
-
-    def test_pairing_security_boundary_remains_fail_closed(self):
-        pairing = self.qml["PairingPanel.qml"]
-        self.assertNotIn("pairingRegistry.begin(", pairing)
-        self.assertNotIn("pairingRegistry.confirm(", pairing)
-        self.assertNotIn("secretRef", pairing)
 
 
 if __name__ == "__main__":

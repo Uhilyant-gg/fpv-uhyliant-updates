@@ -5,34 +5,25 @@ import unittest
 from device_health import device_health
 from station_health import station_health
 from unified_health import HEALTH_PROBLEM, HEALTH_READY, HEALTH_UNKNOWN
-from vehicle_health import vehicle_health
 
 
 class E2UnifiedHealthAcceptanceTests(unittest.TestCase):
-    def test_camera_vehicle_station_share_canonical_schema(self):
+    def test_camera_and_station_share_canonical_schema(self):
         camera = device_health(
             {
                 "id": "cam-1",
                 "openipcIdentity": {"verified": True, "platform": "ssc338q", "sensor": "imx335"},
             }
         )
-        vehicle = vehicle_health(
-            {"telemetry": {"connected": True}, "video": {"state": "playing"}},
-            {"issues": []},
-        )
-        combined = station_health([camera, vehicle])
+        combined = station_health([camera])
         expected = {"state", "health", "summary", "reasonCode", "evidence", "safeActions"}
-        for item in (camera, vehicle, combined):
+        for item in (camera, combined):
             self.assertEqual(set(item.as_dict()), expected)
         self.assertEqual(combined.health, HEALTH_READY)
 
-    def test_missing_camera_evidence_cannot_be_promoted_by_ready_vehicle(self):
+    def test_missing_camera_evidence_stays_unknown(self):
         camera = device_health(None)
-        vehicle = vehicle_health(
-            {"telemetry": {"connected": True}, "video": {"state": "playing"}},
-            {"issues": []},
-        )
-        combined = station_health([camera, vehicle])
+        combined = station_health([camera])
         self.assertEqual(camera.health, HEALTH_UNKNOWN)
         self.assertEqual(combined.health, HEALTH_UNKNOWN)
 
@@ -44,11 +35,7 @@ class E2UnifiedHealthAcceptanceTests(unittest.TestCase):
                 "openipcIdentity": {"verified": True, "platform": "ssc338q", "sensor": "imx335"},
             }
         )
-        vehicle = vehicle_health(
-            {"telemetry": {"connected": True}, "video": {"state": "playing"}},
-            {"issues": []},
-        )
-        combined = station_health([camera, vehicle])
+        combined = station_health([camera])
         self.assertEqual(camera.health, HEALTH_PROBLEM)
         self.assertEqual(combined.health, HEALTH_PROBLEM)
 
