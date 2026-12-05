@@ -36,6 +36,16 @@
   GStreamer; GStreamer compared on the owner's PC with the FEC work (not chosen earlier only because of Windows
   packaging); Windows sleep/update reboot during a flight (only the broadcast keeps it awake); a unique strong
   password per camera set by the station; FC compatibility across Betaflight/INAV/ArduPilot versions.
+- Agent step 1 (owner chose it first in the NEXT TOPIC session, 2026-12-05; NOT released, goes with 2.0.48): the
+  station asks the agent's status 2×/s (was 1×/s) and counts the control frames the camera took against those it
+  sent (camera_agent.control_loss, ≈5 s window); new OSD element «ipControl» «Керування по IP» (on by default,
+  only while «Керування дроном через станцію» is on): «КЕР 14 мс · 0,4%» = how long ago the camera got the last
+  control frame + lost control frames; amber ≥100 ms / ≥1 %, red ≥300 ms / ≥5 %, «КЕР: FAILSAFE», «КЕР: зв’язку
+  немає, тримаю», «КЕР: камера не відповідає» (no answer 1.5 s). The simulation shows it (follows the link
+  scenarios; setEnabled does nothing while simulating). No protocol change (agent v2 already answered age/frames).
+  Left of step 1: the wider status stream (real bitrate/fps/temperature/FC link from the camera), presets by
+  number, key login. NOT verified on hardware. Local Python 3.15 breaks 4 firmware_rediscovery tests (lazy
+  import in concurrent.futures) — not our code; CI runs 3.11.
 - Security when a camera is lost (owner, 2026-12-05, part of the NEXT TOPIC): first ideas — one «Камеру
   втрачено» action (remove it from ZeroTier, change shared keys/passwords, refuse it), minimal secrets on the
   camera (its own key only), optional key wipe on the camera after a long time without the station. Ask first.

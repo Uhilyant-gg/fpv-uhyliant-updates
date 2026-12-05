@@ -12,6 +12,7 @@ Item {
  // The link over IP (owner, 2.0.43 tests: with the controls over IP the radio's LQ/RSSI say nothing):
  // {pingMs, lossPct, jitterMs, kbps, hasStream, control} from the flight bar and the link doctor.
  property var ipLink: ({})
+ property var ipControl: ({})  // cameraAgent.link: the controls over IP as the camera sees them
  property var enabledElements: ({})
  // The look of the reticle and the horizon (station.osdMarks).
  property var marks: ({})
@@ -111,6 +112,27 @@ Item {
   if ((l.hasStream && loss >= 1) || ping >= 120) return "warn"
   return ""
  }
+ // The controls over IP (P0.12 step 1): how long ago the camera got the last frame of the radio's channels
+ // and how many frames were lost on the way; shown only while «Керування дроном через станцію» is on.
+ function ipControlLine() {
+  var c = root.ipControl || {}
+  if (!c.answering) return "КЕР: камера не відповідає"
+  if (c.state === "failsafe") return "КЕР: FAILSAFE"
+  if (c.state === "hold") return "КЕР: зв’язку немає, тримаю"
+  if (c.state === "idle") return "КЕР: чекаю канали"
+  var age = Number(c.ageMs), loss = Number(c.lossPct)
+  var text = "КЕР " + (c.ageMs !== null && c.ageMs !== undefined && isFinite(age) ? Math.round(age) + " мс" : "—")
+  return c.lossPct !== null && c.lossPct !== undefined && isFinite(loss) ? text + " · " + loss.toFixed(1).replace(".", ",") + "%" : text
+ }
+ function ipControlLevel() {
+  var c = root.ipControl || {}
+  if (!c.answering || c.state === "failsafe" || c.state === "hold") return "bad"
+  if (c.state === "idle") return "warn"
+  var age = Number(c.ageMs), loss = c.lossPct === null || c.lossPct === undefined ? 0 : Number(c.lossPct)
+  if ((isFinite(age) && age >= 300) || loss >= 5) return "bad"
+  if ((isFinite(age) && age >= 100) || loss >= 1) return "warn"
+  return ""
+ }
  function starlinkQualityLine() {
   if (!root.starlinkAvailable) return "Starlink: якість"
   var status = root.starlinkStatus || {}
@@ -147,6 +169,7 @@ Item {
  function levelColor(level) { return level === "bad" ? "#ff6b6b" : (level === "warn" ? "#ffcf4d" : root.textColor) }
  function tileLevel(name) {
   if (name === "ipLink") return root.ipLinkLevel()  // the IP link needs no flight controller
+  if (name === "ipControl") return root.ipControlLevel()
   if (telemetry.connected !== true) return ""
   var th = thresholds || {}
   if (name === "battery") {
@@ -288,6 +311,7 @@ Item {
   {name:"starlinkQuality", data:root.starlinkAvailable && (root.starlinkStatus.obstructedPct !== undefined || root.starlinkStatus.dropPct !== undefined), group:"top-right", defaultX:5, defaultY:71, text:root.starlinkQualityLine()},
   {name:"starlinkSignal", data:root.starlinkAvailable && root.starlinkStatus.snrAboveNoise !== undefined, group:"top-right", defaultX:5, defaultY:77, text:root.starlinkSignalLine()},
   {name:"ipLink", data:Number((root.ipLink || {}).pingMs) >= 0 || (root.ipLink || {}).hasStream === true, group:"top-left", defaultX:5, defaultY:83, text:root.ipLinkLine()},
+  {name:"ipControl", data:(root.ipControl || {}).on === true, group:"top-left", defaultX:5, defaultY:89, text:root.ipControlLine()},
   {name:"homeDistance", data:root.has("homeDistance", telemetry.homeDistance), group:"bottom-left", defaultX:5, defaultY:59, text:"До точки повернення: " + root.telemetryText("homeDistance", telemetry.homeDistance, " м", 0) + root.homeArrow()}
  ]
  property var visibleTiles: root.tiles.filter(function(tileData) { return root.elementEnabled(tileData.name) && (root.editing || tileData.data) })

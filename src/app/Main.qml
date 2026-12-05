@@ -1594,6 +1594,7 @@ ApplicationWindow {
                             hasStream: linkDoctor.details.hasStream === true,
                             control: typeof cameraAgent !== "undefined" && cameraAgent !== null && cameraAgent.enabled === true
                         })
+                    ipControl: typeof cameraAgent !== "undefined" && cameraAgent !== null ? cameraAgent.link : ({})
                     mapShown: w.mainSource >= 0 && extraWindows.windows[w.mainSource] !== undefined && extraWindows.windows[w.mainSource].kind === "map"
                     onPositionChanged: function (name, x, y) {
                         w.osdUndo = w.osdUndo.concat([station.osdElements]);

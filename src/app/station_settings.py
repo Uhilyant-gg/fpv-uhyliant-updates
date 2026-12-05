@@ -27,6 +27,7 @@ ELEMENT_NAMES = (
     "starlinkSignal",
     "homeDistance",
     "ipLink",
+    "ipControl",
     "reticle",
     "horizon",
 )

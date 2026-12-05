@@ -40,7 +40,10 @@ VERSION = 2  # 2: HMAC-SHA256 tag instead of the key, seq only grows per key
 MAC_LEN = 16
 SEND_MS = 20
 CHANNELS_MAX_AGE = 0.2  # s: older radio channels are not sent to the drone
-STATUS_MS = 1000
+STATUS_MS = 500  # the camera's status 2×/s (P0.12 step 1)
+ANSWER_MAX_AGE = 1.5  # s: an older status = «камера не відповідає» on the OSD
+LOSS_WINDOW = 10  # status answers (≈5 s) the loss of control frames is counted over
+LOSS_MIN_SENT = 50  # fewer frames sent in the window: no loss figure yet
 CHANNELS = 16
 AGENT = "/usr/bin/uhagent"
 CONF = "/etc/uhagent.conf"
@@ -105,6 +108,18 @@ def config_text(link: dict, key: bytes, failsafe: str, values) -> str:
     return "\n".join(lines) + "\n"
 
 
+def control_loss(counts) -> float | None:
+    """Control frames lost on the way, %: the frames the camera took against the frames the station sent over
+    the last status answers. None while too few were sent to tell."""
+    if len(counts) < 2:
+        return None
+    sent = counts[-1][0] - counts[0][0]
+    taken = counts[-1][1] - counts[0][1]
+    if sent < LOSS_MIN_SENT:
+        return None
+    return round(max(0.0, min(100.0, (1 - taken / sent) * 100)), 1)
+
+
 def takes_channels(sent, read) -> bool | None:
     """Does the flight controller's read-back follow what the station sends? None = cannot tell yet."""
     if not sent or not read:
@@ -148,9 +163,11 @@ class CameraAgent(Simulated, QObject):
         self._sock = None
         self._status: dict = {}
         self._status_at = 0.0
-        self._pings: dict[int, float] = {}
+        self._pings: dict[int, tuple] = {}  # seq -> (asked at, frames sent by then)
         self._rtt_ms = None
         self._sent: list = []
+        self._sent_count = 0  # control frames sent this session
+        self._counts: list = []  # (frames sent when asked, frames the camera had taken) per status answer
         self._message = ""
         self._failsafe, self._values = self._load()
         self._done.connect(self._finish)
@@ -239,6 +256,25 @@ class CameraAgent(Simulated, QObject):
             parts.append("⚠ польотник не бере канали")
         return " · ".join(parts)
 
+    @Property("QVariantMap", notify=changed)
+    def link(self):
+        """The control link as the camera sees it, for the OSD «Керування по IP» (P0.12 step 1): how long ago the
+        camera got the last control frame, how many frames were lost on the way, and the agent's state."""
+        if (v := self.simulated("link")) is not NOT_SIMULATED:
+            return v
+        if not self._enabled:
+            return {"on": False}
+        st = self._status
+        answering = bool(st) and time.monotonic() - self._status_at <= ANSWER_MAX_AGE
+        return {
+            "on": True,
+            "answering": answering,
+            "state": st.get("state", "") if answering else "",
+            "ageMs": st.get("ageMs") if answering else None,
+            "lossPct": control_loss(self._counts) if answering else None,
+            "rttMs": self._rtt_ms if answering else None,
+        }
+
     @Property("QVariant", notify=changed)
     def takes(self):
         """Does the flight controller follow the channels (from its own RC read-back)."""
@@ -268,6 +304,8 @@ class CameraAgent(Simulated, QObject):
     @Slot(bool)
     def setEnabled(self, on):
         on = bool(on)
+        if self.simulating:
+            return  # the simulation only shows the control; nothing is switched on the camera
         if on == self._enabled or self._busy:
             return
         if self._armed():
@@ -388,6 +426,8 @@ class CameraAgent(Simulated, QObject):
                 self._enabled = True
                 self._seq = 0
                 self._status = {}
+                self._sent_count = 0
+                self._counts = []
                 self._message = "Керування через станцію ввімкнено. Перевірте на землі без пропелерів."
                 feed = getattr(self._actions, "setFeeding", None)
                 if callable(feed):
@@ -432,6 +472,8 @@ class CameraAgent(Simulated, QObject):
         self._enabled = False
         self._key = b""
         self._sent = []
+        self._sent_count = 0
+        self._counts = []
         self._status = {}
         self._rtt_ms = None
 
@@ -451,6 +493,7 @@ class CameraAgent(Simulated, QObject):
         self._sent = [int(round(v)) for v in channels]
         try:
             self._sock.sendto(build_frame(self._seq, self._sent, self._key), (self._host, UDP_PORT))
+            self._sent_count += 1
         except OSError:
             pass
 
@@ -476,7 +519,7 @@ class CameraAgent(Simulated, QObject):
         if self._sock is None:
             return
         self._seq += 1
-        self._pings[self._seq] = time.monotonic()
+        self._pings[self._seq] = (time.monotonic(), self._sent_count)
         try:
             self._sock.sendto(build_frame(self._seq, [], self._key, kind=2), (self._host, UDP_PORT))
         except OSError:
@@ -494,11 +537,15 @@ class CameraAgent(Simulated, QObject):
                 continue
             asked = self._pings.pop(status["seq"], None)
             if asked is not None:
-                self._rtt_ms = round((time.monotonic() - asked) * 1000)
+                at, sent = asked
+                self._rtt_ms = round((time.monotonic() - at) * 1000)
+                if self._counts and status["frames"] < self._counts[-1][1]:
+                    self._counts = []  # the agent started again: its count began from zero
+                self._counts = (self._counts + [(sent, status["frames"])])[-LOSS_WINDOW:]
             self._status = status
             self._status_at = time.monotonic()
         cutoff = time.monotonic() - 10
-        self._pings = {k: v for k, v in self._pings.items() if v > cutoff}
+        self._pings = {k: v for k, v in self._pings.items() if v[0] > cutoff}
 
     def close(self):
         """The station quits: the agent must not stay on the camera. On the ground it is stopped; maybe in

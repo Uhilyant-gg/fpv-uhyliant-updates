@@ -10,6 +10,7 @@ Item {
  property var elementOptions: [
   {name:"link", label:"Радіолінк пульта (LQ, RSSI)", shortLabel:"Радіолінк"},
   {name:"ipLink", label:"Зв’язок по IP: пінг і втрати (⇄ — керування по IP)", shortLabel:"Зв’язок IP"},
+  {name:"ipControl", label:"Керування по IP: скільки мс тому камера отримала команду пульта, втрати", shortLabel:"Керування IP"},
   {name:"arm", label:"Стан ARM", shortLabel:"ARM"},
   {name:"mode", label:"Режим польоту", shortLabel:"Режим"},
   {name:"battery", label:"Акумулятор"},
