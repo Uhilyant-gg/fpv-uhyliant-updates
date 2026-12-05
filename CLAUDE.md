@@ -352,7 +352,10 @@
   the station tells a camera from a Pi by itself, installs our agent, checks what is attached.
 - «Пристрої» window = search + found devices only (owner, 2026-12-05, option «А»; NOT released): the «МОЇ
   ПРИСТРОЇ» section (saved devices, «Відомості», «Зробити активною») left it — saved devices live only on the home
-  screen (▶ / ⚙ on the card); «НОВІ ПРИСТРОЇ» → «Знайдені пристрої».
+  screen (▶ / ⚙ on the card). Then (owner «А»): only recognised cameras get a card (only «Додати», no «Відомості»);
+  routers/PCs fold into «Є ще N пристроїв, не схожих на камеру ▸»; the search frame = one line («Шукаю…» /
+  «Знайдено камер: N») + «Шукати ще раз»; no subtitle; «Вказати IP вручну», «Прошити через адаптер» and the
+  camera-simulator are small links at the bottom.
 - Camera flashing beyond the network (owner, 2026-12-04: BOTH ways, for first-timers; any adapter, the
   instructions use the most common; SSC30KQ only): BUILT, NOT verified on hardware. «Сервіс» → «Прошивка
   камери» → «Прошити через адаптер або програматор» (CameraFlashPanel.qml, camera_flash.py): one step at a

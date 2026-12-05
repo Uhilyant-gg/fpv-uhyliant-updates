@@ -91,7 +91,6 @@ class NavigationUiPolicyTests(unittest.TestCase):
             'НОВІ ПРИСТРОЇ',
         ):
             self.assertNotIn(gone, self.devices)
-        self.assertIn('"Знайдені пристрої"', self.devices)
         self.assertNotIn('onActivateDevice', self.main)
 
     def test_playback_rebuild_preserves_requested_pip(self):

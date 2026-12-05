@@ -1,4 +1,4 @@
-"""DevicesPanel.qml: search + found devices only; saved devices live on the home screen (owner, 2026-12-05, «А»)."""
+"""DevicesPanel.qml: search + found cameras only; saved devices live on the home screen (owner, 2026-12-05, «А»)."""
 
 import os
 import subprocess
@@ -18,13 +18,15 @@ FOUND = {"id": "f1", "host": "192.168.1.21", "name": "OpenIPC 192.168.1.21", "di
          "onboardingState": "found", "archived": False, "lost": False, "openipcIdentity": {"platform": "ssc30kq"}}
 NEW = {"host": "192.168.1.30", "name": "192.168.1.30", "openipc": True, "identityVerified": True, "authRequired": False,
        "identity": {}}
+ROUTER = {"host": "192.168.1.1", "name": "192.168.1.1", "openipc": False, "identityVerified": False, "authRequired": False,
+          "identity": {}}
 
 class Devices(QObject):
     changed = Signal()
     manualChanged = Signal()
     items = Property("QVariant", lambda self: [SAVED, FOUND], notify=changed)
     homeItems = Property("QVariant", lambda self: [SAVED], notify=changed)
-    discovered = Property("QVariant", lambda self: [dict(SAVED), dict(FOUND), NEW], notify=changed)
+    discovered = Property("QVariant", lambda self: [dict(SAVED), dict(FOUND), NEW, ROUTER, dict(ROUTER, host="192.168.1.5")], notify=changed)
     scanning = Property(bool, lambda self: False, notify=changed)
     scanDone = Property(int, lambda self: 254, notify=changed)
     scanTotal = Property(int, lambda self: 254, notify=changed)
@@ -59,14 +61,22 @@ def texts(item, out=None):
     return out
 root = v.rootObject()
 assert len(find(root, "foundCamera")) == 1, "the found camera waits with «Додати»"
-assert len(find(root, "foundCard")) == 1, "only the device not saved yet"
+assert len(find(root, "foundCard")) == 1, "only the camera not saved yet"
+assert not find(root, "otherDevice"), "routers and PCs stay folded"
+other = find(root, "devicesOther")[0]
+assert other.property("visible") and other.property("text").startswith("Є ще 2 пристрої, не схожих на камеру"), other.property("text")
+assert find(root, "devicesSearchText")[0].property("text") == "Знайдено камер: 2"
 assert not find(root, "savedCard"), "saved devices are on the home screen only"
 shown = texts(root)
-assert "Знайдені пристрої" in shown, shown
-assert "Камера 1" not in shown and "Зробити активною" not in shown, shown
+for gone in ("Камера 1", "Зробити активною", "Відомості", "Додати вручну"):
+    assert gone not in shown, (gone, shown)
+assert "Вказати IP вручну" in shown and "Прошити через адаптер" in shown, shown
 shot = os.environ.get("DEVICES_PANEL_SHOT")
 if shot:
     v.grabWindow().save(shot)
+root.setProperty("otherOpen", True)
+for _ in range(8): app.processEvents()
+assert len(find(root, "otherDevice")) == 2, "unfolded on a click"
 print("ok")
 """
 

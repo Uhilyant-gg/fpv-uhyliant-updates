@@ -16,11 +16,8 @@ Item {
  property color amber: theme.warn
  property color line: theme.line
  property color danger: theme.bad
- property var selectedFound: null
  property string authHost: ""
  property string authName: ""
- function value(v) { return v === undefined || v === null || v === "" ? "Не визначено" : v }
- function selectFound(item) { selectedFound = item }
  function readiness(item) { return item ? devicesModel.onboardingReadiness(item.host) : ({ready:false,stageable:false,reason:""}) }
  function readySaved(item) { if (!item) return false; for (var i = 0; i < devicesModel.homeItems.length; i++) if (devicesModel.homeItems[i].host === item.host) return true; return false }
  // Found cameras that are not saved yet: the saved ones are on the home screen.
@@ -30,6 +27,20 @@ Item {
  })
  // «Додавання камери» (owner, 2026-12-05): a camera the search found that is not added yet (new, deleted and found
  // again, or one that lost the station's trust) waits here with one «Додати»; the window does the rest.
+ // Owner, 2026-12-05 («А»): only what the station recognised as a camera gets a card; routers, PCs and the like
+ // fold into one line (their «Увійти» only confused).
+ function cameraLike(item) { return !!(item.openipc || item.authRequired) }
+ readonly property var newCameras: newFound.filter(function(item) { return root.cameraLike(item) })
+ readonly property var otherDevices: newFound.filter(function(item) { return !root.cameraLike(item) })
+ property bool otherOpen: false
+ readonly property int cameraCount: newCameras.length + foundCameras.length
+ component LinkText: Text {
+  signal clicked()
+  property alias hint: linkHint.text
+  color: root.blue; font.pixelSize: 13; font.underline: linkArea.containsMouse
+  MouseArea { id: linkArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: parent.clicked() }
+  HoverHint { id: linkHint; delay: 400 }
+ }
  readonly property bool addKnown: typeof cameraAdd !== "undefined" && cameraAdd !== null
  readonly property var foundCameras: devicesModel.items.filter(function(item) { return item.onboardingState === "found" && !item.archived })
  function startAdding(id) { if (id !== "" && root.addKnown) cameraAdd.start(id) }
@@ -52,11 +63,10 @@ Item {
   return item.openipc && item.identityVerified ? "" : "Увійти"
  }
  function foundAction(item) {
-  selectedFound = item
   var state = root.readiness(item)
   if (state.ready) {
    var id = devicesModel.addDiscovered(item.host, item.name, true)
-   if (id !== "") { selectedFound = null; root.startAdding(id) }
+   if (id !== "") root.startAdding(id)
   } else if (state.stageable) {
    devicesModel.stageDiscovered(item.host)
   } else {
@@ -78,12 +88,12 @@ Item {
   spacing: 14
   RowLayout {
    Layout.fillWidth: true
-   ColumnLayout { spacing: 3; Text { text: "Пристрої"; color: fg; font.pixelSize: 26; font.bold: true } Text { text: "Станція сама шукає пристрої в мережах цього ПК. Додані пристрої — на головному екрані."; color: muted; font.pixelSize: 13 } }
+   Text { text: "Пристрої"; color: fg; font.pixelSize: 26; font.bold: true }
    Item { Layout.fillWidth: true }
    Button { text: "Закрити"; flat: true; onClicked: root.closeRequested(); HoverHint { text: "Повернутися до попереднього екрана." } }
   }
 
-  // One line that says what the search is doing; the bar fills while it runs.
+  // One line, one action (owner, 2026-12-05, «А»): what the search is doing and «Шукати ще раз».
   Rectangle {
    objectName: "devicesSearch"
    Layout.fillWidth: true; implicitHeight: searchColumn.implicitHeight + 24; radius: theme.radius; color: theme.surface2; border.color: theme.line
@@ -93,21 +103,12 @@ Item {
     spacing: 8
     RowLayout {
      Layout.fillWidth: true; spacing: 10
-     StatusChip { level: devicesModel.scanning ? "attention" : (root.newFound.length + root.foundCameras.length > 0 ? "ready" : "unknown"); label: devicesModel.scanning ? "Шукаю…" : (root.newFound.length + root.foundCameras.length > 0 ? "Є нові" : "Пошук завершено") }
      Text {
       objectName: "devicesSearchText"
-      Layout.fillWidth: true; color: fg; font.pixelSize: 14; wrapMode: Text.Wrap
-      text: devicesModel.scanning
-       ? "Перевірено адрес: " + devicesModel.scanDone + " з " + Math.max(devicesModel.scanTotal, devicesModel.scanDone) + (devicesModel.foundCount > 0 ? " · відповіли: " + devicesModel.foundCount : "")
-       : (root.newFound.length + root.foundCameras.length > 0 ? "Нових пристроїв: " + (root.newFound.length + root.foundCameras.length) + ". Додайте потрібний кнопкою «Додати» поруч із ним." : "Нових пристроїв немає. Збережені пристрої нижче.")
+      Layout.fillWidth: true; color: devicesModel.scanning || root.cameraCount > 0 ? fg : muted; font.pixelSize: 15; font.bold: true; elide: Text.ElideRight
+      text: devicesModel.scanning ? "Шукаю… " + devicesModel.scanDone + " з " + Math.max(devicesModel.scanTotal, devicesModel.scanDone) : (root.cameraCount > 0 ? "Знайдено камер: " + root.cameraCount : "Камер не знайдено")
      }
-     Button { objectName: "devicesSearchAgain"; text: devicesModel.scanning ? "Скасувати" : "Шукати ще раз"; Layout.preferredHeight: theme.target; onClicked: devicesModel.scanning ? devicesModel.cancelDiscovery() : devicesModel.discoverOpenIPC(); HoverHint { text: devicesModel.scanning ? "Зупинити поточний пошук." : "Автоматично перевірити доступні безпечні приватні мережі." } }
-     Button { text: "Додати вручну"; flat: true; Layout.preferredHeight: theme.target; onClicked: manualPopup.open(); HoverHint { text: "Перевірити камеру безпосередньо за приватною IPv4-адресою." } }
-     // Owner, 2.0.45 tests: flashing over an adapter beside the search, easy to see.
-     // «Камера-симулятор» (owner, 2026-12-05, option «А»): a separate item here, only when the station runs from the
-     // project folder; launched here, then added right here the normal way.
-     Button { objectName: "devicesSimulator"; visible: root.simulatorKnown && simulatorLauncher.available; text: "◈ Камера-симулятор"; flat: !root.simulatorShown; Layout.preferredHeight: theme.target; onClicked: root.simulatorOpen = !root.simulatorShown; HoverHint { delay: 400; text: "Несправжня камера для перевірки станції без дрона (лише на ПК розробника)." } }
-     Button { objectName: "devicesFlash"; text: "Прошити через адаптер"; Layout.preferredHeight: theme.target; onClicked: root.flashRequested(); HoverHint { delay: 400; text: "Камера нова, із заводською прошивкою чи не запускається: прошити її через USB-UART адаптер або програматор. Станція веде крок за кроком." } }
+     Button { objectName: "devicesSearchAgain"; text: devicesModel.scanning ? "Скасувати" : "Шукати ще раз"; Layout.preferredHeight: theme.target; onClicked: devicesModel.scanning ? devicesModel.cancelDiscovery() : devicesModel.discoverOpenIPC(); HoverHint { text: devicesModel.scanning ? "Зупинити поточний пошук." : "Ще раз перевірити мережі цього ПК." } }
     }
     ProgressBar { visible: devicesModel.scanning; Layout.fillWidth: true; from: 0; to: Math.max(1, devicesModel.scanTotal); value: devicesModel.scanDone }
    }
@@ -170,11 +171,10 @@ Item {
       }
      }
     }
-    // New cameras: each with its own button, nothing to select first.
-    Text { visible: root.newFound.length > 0 || devicesModel.scanning; text: "Знайдені пристрої"; color: muted; font.bold: true; font.pixelSize: 12; Layout.topMargin: 4 }
-    Text { visible: devicesModel.scanning && root.newFound.length === 0; text: "Знайдені пристрої з’являться тут одразу, щойно відповідатимуть."; color: muted; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true }
+    // Cameras the search recognised: each with its own button, nothing to select first.
+    Text { visible: devicesModel.scanning && root.cameraCount === 0; text: "Знайдені камери з’являться тут одразу, щойно відповідатимуть."; color: muted; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true }
     Repeater {
-     model: root.newFound
+     model: root.newCameras
      delegate: Rectangle {
       objectName: "foundCard"
       required property var modelData
@@ -184,32 +184,44 @@ Item {
        Text { text: "◉"; color: blue; font.pixelSize: 22 }
        ColumnLayout { Layout.fillWidth: true; spacing: 2
         Text { text: root.foundName(modelData); color: fg; font.pixelSize: 15; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
-        Text { text: root.foundStatus(modelData); color: root.readiness(modelData).ready ? accent : muted; font.pixelSize: 12; elide: Text.ElideRight; Layout.fillWidth: true } }
-       Button { text: "Відомості"; flat: true; onClicked: { selectedFound = modelData; detailsPopup.open() } HoverHint { text: "Показати спостережену ідентичність та технічні відомості." } }
-       PrimaryButton { objectName: "foundAdd"; big: false; visible: root.foundActionText(modelData) !== ""; text: root.foundActionText(modelData); onClicked: root.foundAction(modelData); HoverHint { text: "Прошивка та відео мають бути підтверджені до появи пристрою на головному екрані." } }
+        Text { text: root.foundStatus(modelData) + " · " + modelData.host; color: root.readiness(modelData).ready ? accent : muted; font.pixelSize: 12; elide: Text.ElideRight; Layout.fillWidth: true } }
+       PrimaryButton { objectName: "foundAdd"; big: false; visible: root.foundActionText(modelData) !== ""; text: root.foundActionText(modelData); onClicked: root.foundAction(modelData); HoverHint { text: "Станція сама перевірить камеру, підготує її й перевірить відео. Потім камера з’явиться на головному екрані." } }
       }
      }
     }
+    Text { objectName: "devicesNotFound"; visible: !devicesModel.scanning && root.cameraCount === 0; text: "Нова камера із заводською прошивкою в мережі не видна: прошийте її через адаптер (посилання внизу)."; color: muted; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true }
 
-    // Nothing new found: what to do with a camera that does not show up.
-    Rectangle {
-     objectName: "devicesNotFound"
-     visible: !devicesModel.scanning && root.newFound.length === 0 && root.foundCameras.length === 0
-     Layout.fillWidth: true; implicitHeight: notFoundRow.implicitHeight + 28; radius: theme.radius; color: theme.surface2; border.color: theme.warn
-     RowLayout {
-      id: notFoundRow
-      anchors.left: parent.left; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; anchors.margins: 14
-      spacing: 12
-      ColumnLayout { Layout.fillWidth: true; spacing: 3
-       Text { text: "Камеру не знайдено?"; color: fg; font.pixelSize: 15; font.bold: true }
-       Text { text: "Нова камера із заводською прошивкою або камера, що не запускається, у мережі не видна. Її прошивають через USB-UART адаптер або програматор: станція покаже кожен крок і сама знайде камеру після прошивки."; color: muted; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true }
-      }
-      PrimaryButton { objectName: "devicesFlashCard"; big: false; text: "Прошити через адаптер"; onClicked: root.flashRequested() }
+    // Everything else that answered (routers, PCs…): folded, kept only for the rare case.
+    LinkText {
+     objectName: "devicesOther"
+     visible: root.otherDevices.length > 0; Layout.topMargin: 6
+     color: muted
+     text: "Є ще " + root.otherDevices.length + " пристр" + (root.otherDevices.length === 1 ? "ій" : (root.otherDevices.length < 5 ? "ої" : "оїв")) + ", не схож" + (root.otherDevices.length === 1 ? "ий" : "их") + " на камеру " + (root.otherOpen ? "▾" : "▸")
+     hint: "Роутери, комп’ютери та інше в мережі. Якщо серед них ваша камера, увійдіть до неї тут."
+     onClicked: root.otherOpen = !root.otherOpen
+    }
+    Repeater {
+     model: root.otherOpen ? root.otherDevices : []
+     delegate: RowLayout {
+      objectName: "otherDevice"
+      required property var modelData
+      Layout.fillWidth: true; Layout.leftMargin: 12; spacing: 10
+      Text { text: modelData.host + (root.plainFoundName(modelData) !== "Пристрій у мережі" ? " · " + root.plainFoundName(modelData) : ""); color: muted; font.pixelSize: 13; elide: Text.ElideRight; Layout.fillWidth: true }
+      Button { text: "Увійти"; flat: true; onClicked: root.foundAction(modelData); HoverHint { text: "Якщо це камера з паролем: ввести логін і перевірити її." } }
      }
     }
-
     Item { implicitHeight: 6 }
    }
+  }
+
+  // Rare ways in (owner, 2026-12-05, «А»): small links at the bottom.
+  RowLayout {
+   Layout.fillWidth: true; spacing: 22
+   LinkText { objectName: "devicesManual"; text: "Вказати IP вручну"; hint: "Камера в іншій мережі чи пошук її не бачить: перевірити її за приватною IPv4-адресою."; onClicked: manualPopup.open() }
+   LinkText { objectName: "devicesFlash"; text: "Прошити через адаптер"; hint: "Камера нова, із заводською прошивкою чи не запускається: прошити її через USB-UART адаптер або програматор. Станція веде крок за кроком."; onClicked: root.flashRequested() }
+   // «Камера-симулятор» (owner, 2026-12-05): only when the station runs from the project folder.
+   LinkText { objectName: "devicesSimulator"; visible: root.simulatorKnown && simulatorLauncher.available; text: "◈ Камера-симулятор"; color: "#b48cff"; hint: "Несправжня камера для перевірки станції без дрона (лише на ПК розробника)."; onClicked: root.simulatorOpen = !root.simulatorShown }
+   Item { Layout.fillWidth: true }
   }
  }
 
@@ -293,22 +305,6 @@ Item {
     Item { Layout.fillWidth: true }
     Button { text: "Скасувати"; flat: true; onClicked: { authPassword.text = ""; authPopup.close() } }
    }
-  }
- }
-
- Popup {
-  id: detailsPopup
-  anchors.centerIn: parent; width: Math.min(540, root.width - 40); modal: true; padding: 20
-  background: Rectangle { color: theme.surface; radius: 18; border.color: theme.lineStrong }
-  ColumnLayout {
-   width: parent.width; spacing: 9
-   Text { text: "Відомості про пристрій"; color: fg; font.pixelSize: 21; font.bold: true }
-   Text { text: "Адреса  " + (selectedFound ? selectedFound.host : ""); color: fg }
-   Text { text: "OpenIPC  " + (selectedFound && selectedFound.openipc ? "підтверджено" : "не підтверджено"); color: selectedFound && selectedFound.openipc ? accent : muted }
-   Text { text: "Платформа / SoC  " + value(selectedFound ? selectedFound.identity.platform : "") + " / " + value(selectedFound ? selectedFound.identity.soc : ""); color: fg }
-   Text { text: "Сенсор  " + value(selectedFound ? selectedFound.identity.sensor : ""); color: fg }
-   Text { text: "Прошивка  " + value(selectedFound ? selectedFound.identity.firmware : ""); color: fg }
-   Button { text: "Закрити"; Layout.alignment: Qt.AlignRight; onClicked: detailsPopup.close() }
   }
  }
 }
