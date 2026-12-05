@@ -165,3 +165,57 @@ def test_summary_renders_checks():
     meta = {"label": "bench", "started": "now", "folder": "F", "repo_version": "2.0.53"}
     text = collect.summary(meta, {"installed": {"p": {"current": "2.0.53"}}}, {}, cam)
     assert "| Чип SSC30KQ | ✓ | ssc30kq |" in text and "| x | ? |  |" in text and "554: —" in text
+
+
+class FakeCamera:
+    """cli -g/-s/-d over a dict, like majestic.yaml; majestic «runs» unless a key it does not know was set."""
+
+    def __init__(self, values, unknown=()):
+        self.values, self.unknown, self.commands = dict(values), set(unknown), []
+
+    def run(self, command, timeout=10):
+        self.commands.append(command)
+        parts = command.split()
+        if parts[:2] == ["cli", "-g"]:
+            return 0, str(self.values.get(parts[2], ""))
+        if parts[:2] == ["cli", "-s"]:
+            self.values[parts[2]] = parts[3]
+        if parts[:2] == ["cli", "-d"]:
+            self.values.pop(parts[2], None)
+        if parts[0] == "pidof":
+            return 0, "" if self.unknown & set(self.values) else "123"
+        return 0, ""
+
+
+def test_motion_steps_change_the_camera_and_always_put_its_own_values_back(tmp_path, monkeypatch):
+    from test_day import motion
+
+    monkeypatch.setattr(motion, "SETTLE_S", 0)
+    monkeypatch.setattr(motion, "record", lambda host, path, seconds: {"frames": 10, "peakToMean": 3.0})
+    monkeypatch.setattr(motion, "watch_metrics", lambda host, seconds: [{"isp_exptime": "4000", "isp_again": "2048"}])
+    cam = FakeCamera({".isp.antiFlicker": "50", ".isp.exposure": "20"}, unknown={".video0.intraLine"})
+    results = motion.run("10.0.0.5", ["base", "exp4", "intra"], 0.1, tmp_path, cam, log=lambda *_: None)
+    assert [r["step"] for r in results] == ["base", "exp4", "intra"]
+    assert results[1]["exptime"] == 4000 and results[1]["again"] == 2048
+    assert "не прийняв" in results[2]["note"]  # majestic stopped: the camera's values back at once
+    assert cam.values == {".isp.antiFlicker": "50", ".isp.exposure": "20"}  # all as before, the new keys gone
+    assert json.loads((tmp_path / "original.json").read_text(encoding="utf-8"))[".video0.intraLine"] is None
+    assert "exp4" in (tmp_path / "summary.md").read_text(encoding="utf-8")
+
+
+def test_motion_puts_the_values_back_after_an_error(tmp_path, monkeypatch):
+    from test_day import motion
+
+    monkeypatch.setattr(motion, "SETTLE_S", 0)
+
+    def broken(*_args):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(motion, "record", broken)
+    monkeypatch.setattr(motion, "watch_metrics", lambda host, seconds: [])
+    cam = FakeCamera({".isp.exposure": "20"})
+    try:
+        motion.run("10.0.0.5", ["exp2"], 0.1, tmp_path, cam, log=lambda *_: None)
+    except KeyboardInterrupt:
+        pass
+    assert cam.values == {".isp.exposure": "20"}

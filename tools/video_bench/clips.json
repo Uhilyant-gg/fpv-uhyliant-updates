@@ -1,0 +1,73 @@
+{
+  "about": "Real FPV footage for the video quality bench. All CC BY 3.0 from Wikimedia Commons (attribution below); the 1080p VP9 copies Commons makes, or only the first `bytes` of a file. Scenes without `start` take the busiest `seconds` (VMAF motion) inside the `within` part of the clip. Never packaged with the station.",
+  "clips": [
+    {
+      "name": "fox",
+      "title": "DJI FPV drone meets fox in rape field",
+      "author": "anotherview",
+      "licence": "CC BY 3.0",
+      "page": "https://commons.wikimedia.org/wiki/File:DJI_FPV_drone_meets_fox_in_rape_field.webm",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/transcoded/6/6f/DJI_FPV_drone_meets_fox_in_rape_field.webm/DJI_FPV_drone_meets_fox_in_rape_field.webm.1080p.vp9.webm",
+      "fps": 60,
+      "scenes": [
+        {"name": "field", "seconds": 10},
+        {"name": "dusk", "seconds": 10, "look": "dark"}
+      ]
+    },
+    {
+      "name": "lake",
+      "title": "Lake Elkhorn, Columbia, MD DJI FPV Drone (Normal Mode)",
+      "author": "Hector Alejandro",
+      "licence": "CC BY 3.0",
+      "page": "https://commons.wikimedia.org/wiki/File:Lake_Elkhorn,_Columbia,_MD_DJI_FPV_Drone_(Normal_Mode).webm",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/transcoded/e/e2/Lake_Elkhorn%2C_Columbia%2C_MD_DJI_FPV_Drone_%28Normal_Mode%29.webm/Lake_Elkhorn%2C_Columbia%2C_MD_DJI_FPV_Drone_%28Normal_Mode%29.webm.1080p.vp9.webm",
+      "fps": 60,
+      "scenes": [{"name": "trees", "seconds": 10}]
+    },
+    {
+      "name": "forest",
+      "title": "Forest in Finland as viewed from FPV drone",
+      "author": "anotherview",
+      "licence": "CC BY 3.0",
+      "page": "https://commons.wikimedia.org/wiki/File:Forest_in_Finland_as_viewed_from_FPV_drone.webm",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/transcoded/b/b4/Forest_in_Finland_as_viewed_from_FPV_drone.webm/Forest_in_Finland_as_viewed_from_FPV_drone.webm.1080p.vp9.webm",
+      "bytes": 40000000,
+      "fps": 30,
+      "scenes": [{"name": "forest", "seconds": 10}]
+    },
+    {
+      "name": "city",
+      "title": "FPV drone video of Downtown, San Francisco, USA",
+      "author": "the Dronalist",
+      "licence": "CC BY 3.0",
+      "page": "https://commons.wikimedia.org/wiki/File:FPV_drone_video_of_Downtown,_San_Francisco,_USA.webm",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/c/c5/FPV_drone_video_of_Downtown%2C_San_Francisco%2C_USA.webm",
+      "bytes": 40000000,
+      "fps": 30,
+      "scenes": [{"name": "city", "seconds": 10}]
+    },
+    {
+      "name": "drift",
+      "title": "Cars drifting around a race track at twilight and night as viewed from FPV drone",
+      "author": "anotherview",
+      "licence": "CC BY 3.0",
+      "page": "https://commons.wikimedia.org/wiki/File:Cars_drifting_around_a_race_track_at_twilight_and_night_as_viewed_from_FPV_drone.webm",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/transcoded/9/9d/Cars_drifting_around_a_race_track_at_twilight_and_night_as_viewed_from_FPV_drone.webm/Cars_drifting_around_a_race_track_at_twilight_and_night_as_viewed_from_FPV_drone.webm.1080p.vp9.webm",
+      "fps": 30,
+      "scenes": [
+        {"name": "twilight", "seconds": 10, "within": [0.0, 0.45]},
+        {"name": "night", "seconds": 10, "within": [0.6, 1.0]}
+      ]
+    },
+    {
+      "name": "boats",
+      "title": "2017 Newport Beach Christmas Boat Parade in California, USA as viewed from a FPV drone",
+      "author": "Daniel Peckham",
+      "licence": "CC BY 3.0",
+      "page": "https://commons.wikimedia.org/wiki/File:2017_Newport_Beach_Christmas_Boat_Parade_in_California,_USA_as_viewed_from_a_FPV_drone.webm",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/1/1f/2017_Newport_Beach_Christmas_Boat_Parade_in_California%2C_USA_as_viewed_from_a_FPV_drone.webm",
+      "fps": 30,
+      "scenes": [{"name": "night", "seconds": 10}]
+    }
+  ]
+}
