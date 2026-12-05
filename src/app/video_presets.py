@@ -1,5 +1,9 @@
-"""Video presets of each camera. Key 1 is "Auto"; nine slots on the keys 2…0 go from the
+"""Video presets of the station. Key 1 is "Auto"; nine slots on the keys 2…0 go from the
 weakest link (2) up.
+
+The presets and the limits of «Авто» are the station's, one list for every camera (owner, 2026-12-05, option
+«А», as the OSD presets): a camera (and each of its streams) keeps only what it uses now — the last preset
+chosen, its bitrate and «Авто» on/off; when the camera connects the station sends that preset to it again.
 
 A preset goes into the camera without a pause in the picture (owner, 2026-12-02):
 - through majestic's own HTTP API (one request, only what differs from what the camera holds,
@@ -85,8 +89,10 @@ AUTO_LIMIT_DEFAULTS = {
 AUTO_KBPS_RANGE = (100, 12288)  # owner, 2026-12-03: the lowest bitrate may be 100 kbit/s
 AUTO_FPS_RANGE = (5, 120)
 AUTO_DELAY_RANGE = (30, 1000)
-# Where the limits of «Авто» are kept in the presets file: not a camera id.
+# Where the limits of «Авто» and the station's presets are kept in the presets file: not camera ids.
 STATION_LIMITS = "_autoLimits"
+STATION_SLOTS = "_slots"
+STATION_KEYS = (STATION_LIMITS, STATION_SLOTS)
 REACTIONS = ("slow", "normal", "fast")
 
 
@@ -502,6 +508,9 @@ class VideoPresetsRuntime(Simulated, QObject):
         self._apply = apply  # (host, command lines) -> result dict
         self._run_async = run_async
         self._data = store.load()
+        if self._migrate():
+            store.save(self._data)
+        self._reapplied = set()  # stream ids whose last preset was sent again since the station started
         self._busy = False
         self._message = ""
         self._ok = True
@@ -519,6 +528,83 @@ class VideoPresetsRuntime(Simulated, QObject):
         self._done.connect(self._finish)
         if hasattr(devices, "changed"):
             devices.changed.connect(self.changed)
+            devices.changed.connect(self._reapply)
+        if hasattr(connections, "changed"):
+            connections.changed.connect(self._reapply)
+
+    def forget(self, device_id):
+        """A camera deleted from the archive: its streams' last choices go (the presets are the station's)."""
+        gone = [k for k in self._data if k == device_id or k.startswith(f"{device_id}#")]
+        for key in gone:
+            self._data.pop(key, None)
+            self._reapplied.discard(key)
+        if gone:
+            self._store.save(self._data)
+
+    # --- the station's presets ---------------------------------------------------
+    def _migrate(self) -> bool:
+        """Before 2.0.52 every camera had its own presets: the station keeps those of the camera worked with
+        most recently (else the active one, else its own ladder); the cameras' own copies are dropped."""
+        data, moved = self._data, False
+        if not isinstance(data.get(STATION_SLOTS), dict):
+            source = self._data.get(self._migration_source() or "") or {}
+            slots = source.get("slots") if isinstance(source.get("slots"), dict) else DEFAULTS
+            data[STATION_SLOTS] = {k: dict(v) for k, v in slots.items() if k in KEYS and isinstance(v, dict)}
+            if not isinstance(data.get(STATION_LIMITS), dict) and isinstance(source.get("autoLimits"), dict):
+                data[STATION_LIMITS] = dict(source["autoLimits"])  # the limits of 2.0.39, kept per camera then
+            moved = True
+        for key, record in list(data.items()):
+            if key in STATION_KEYS or not isinstance(record, dict):
+                continue
+            for old in ("slots", "autoLimits"):
+                if old in record:
+                    record.pop(old)
+                    moved = True
+        return moved
+
+    def _migration_source(self) -> str:
+        """The camera whose old presets become the station's: the one seen most recently, else the active one."""
+        with_slots = {k for k, v in self._data.items() if isinstance(v, dict) and isinstance(v.get("slots"), dict)}
+        items = [i for i in (getattr(self._devices, "items", None) or []) if isinstance(i, dict)]
+        seen = sorted(
+            (i for i in items if i.get("id") in with_slots and int(i.get("lastObservedAt") or 0) > 0),
+            key=lambda i: -int(i.get("lastObservedAt") or 0),
+        )
+        if seen:
+            return seen[0]["id"]
+        active = self._camera_id()
+        return active if active in with_slots else ""
+
+    def _slots_map(self) -> dict:
+        """The station's presets (key -> preset). Its own ladder follows the present one (1280×720 since 2.0.38);
+        the pilot's presets stay as they are."""
+        slots = self._data.get(STATION_SLOTS)
+        if not isinstance(slots, dict):
+            slots = self._data[STATION_SLOTS] = {k: dict(v) for k, v in DEFAULTS.items()}
+        for key, preset in list(slots.items()):
+            if isinstance(preset, dict) and preset.get("auto") and key in DEFAULTS:
+                slots[key] = dict(DEFAULTS[key])
+        return slots
+
+    def _reapply(self):
+        """A camera connected: each of its streams gets its last preset again, once per station run (another
+        station or a reflash may have changed the camera, the preset itself may have been edited meanwhile).
+        Only what differs from what the camera holds is sent; «Авто» starts by itself with the first second."""
+        if self.simulating or self._busy:
+            return
+        camera = self._camera_id()
+        if not camera or not self._connections.control_host(camera):
+            return
+        for channel in (0, 1, USB_CHANNEL):
+            device_id = camera if channel == 0 else f"{camera}#video{channel}"
+            if device_id in self._reapplied:
+                continue
+            self._reapplied.add(device_id)
+            record = self._data.get(device_id)
+            key = record.get("active") if isinstance(record, dict) and not record.get("auto") else ""
+            if key and self._on(channel, lambda k=key: self._slot(k)) is not None:
+                self._on(channel, lambda k=key: self.apply(k, quiet=True))
+                return  # the next stream after this one is done (_finish)
 
     # --- state -----------------------------------------------------------------
     def _camera_id(self):
@@ -563,33 +649,13 @@ class VideoPresetsRuntime(Simulated, QObject):
         return self._stream_name if self._channel else "Основний потік"
 
     def _camera(self, device_id=None):
-        """One stream's state (its preset, «Авто», bitrate); the main stream's record also keeps the presets."""
+        """One stream's state: its last preset, «Авто» on/off and bitrate (the presets are the station's)."""
         device_id = device_id or self._device_id()
-        if device_id == self._camera_id():
-            return self._shared()
         camera = self._data.get(device_id)
         if not isinstance(camera, dict):
             camera = {"active": "", "bitrateKbps": 0}
-        camera.pop("slots", None)  # before 2.0.39 every stream had its own presets
+        camera.pop("slots", None)  # before 2.0.52 a camera had its own presets
         return camera
-
-    def _shared(self):
-        """The camera's presets, one list for all its streams (owner, 2026-12-03): set up in the presets
-        window, chosen for each stream on the flight bar. Kept in the main stream's record."""
-        camera = self._data.get(self._camera_id())
-        if not isinstance(camera, dict):
-            return {"slots": {k: dict(v) for k, v in DEFAULTS.items()}, "active": "", "bitrateKbps": 0}
-        if not isinstance(camera.get("slots"), dict):
-            camera["slots"] = {k: dict(v) for k, v in DEFAULTS.items()}
-        # The station's own presets follow its present ladder (1280×720 since 2.0.38); the pilot's stay.
-        for key, preset in list(camera["slots"].items()):
-            if isinstance(preset, dict) and preset.get("auto") and key in DEFAULTS:
-                camera["slots"][key] = dict(DEFAULTS[key])
-        return camera
-
-    def _save_shared(self, camera):
-        self._data[self._camera_id()] = camera
-        self._store.save(self._data)
 
     def _usb(self):
         try:
@@ -607,7 +673,7 @@ class VideoPresetsRuntime(Simulated, QObject):
 
     def _preset(self, key):
         """A shared preset as it is set up (None when the slot is empty)."""
-        preset = self._shared()["slots"].get(key)
+        preset = self._slots_map().get(key)
         try:
             return validate(preset) if preset else None
         except (ValueError, TypeError):
@@ -709,10 +775,8 @@ class VideoPresetsRuntime(Simulated, QObject):
 
     def _limits(self):
         # Station-wide since 2.0.40 (the same limits for every camera, kept even with no camera picked,
-        # as in the simulation); a camera's own record from 2.0.39 is still read until they are set again.
+        # as in the simulation); a camera's own record from 2.0.39 moved here (_migrate).
         saved = self._data.get(STATION_LIMITS)
-        if not isinstance(saved, dict):
-            saved = self._shared().get("autoLimits") if self._camera_id() else None
         out = dict(AUTO_LIMIT_DEFAULTS)
         for key, value in (saved or {}).items():
             try:
@@ -923,7 +987,7 @@ class VideoPresetsRuntime(Simulated, QObject):
             self._say(MESSAGES["unreachable"], False)
             return False
         self._busy = True
-        if not what.get("reserve"):
+        if not what.get("reserve") and not what.get("again"):
             self._say(text, True)
         reserve = self._reserve if self._channel == 0 else 0.0
         if self._channel == 0:
@@ -1052,14 +1116,18 @@ class VideoPresetsRuntime(Simulated, QObject):
         return self._main(lambda: self.stepBitrate(direction))
 
     @Slot(str, result=bool)
-    def apply(self, key):
+    def apply(self, key, quiet=False):
         preset = self._slot(key)
         if preset is None:
             self._say(self._unavailable(key) or MESSAGES["empty"], False)
             return False
+        what = {"key": key, "bitrateKbps": preset["bitrateKbps"], "want": preset}
+        if quiet:
+            what["again"] = True  # sent again on connect: the pilot's messages stay
         return self._start(
-            {"key": key, "bitrateKbps": preset["bitrateKbps"], "want": preset},
+            what,
             commands(preset, self._channel, self._usb_controls()) + read_commands(self._channel),
+            "" if quiet else "Застосовую в камері…",
             changes=self._changes(preset),
         )
 
@@ -1332,6 +1400,17 @@ class VideoPresetsRuntime(Simulated, QObject):
         self._busy = False
         if result.get("state") == "applied" and "reserveUsed" in what:
             self._reserve_sent[device_id] = what["reserveUsed"]
+        if what.get("again"):
+            # A preset sent again on connect: what the camera holds is noted, nothing else changes or is said.
+            if result.get("state") == "applied" and "read" in result:
+                import time as _time
+
+                self._now[device_id] = {"video": dict(result["read"]), "at": _time.strftime("%H:%M:%S")}
+            if result.get("via") == "api":
+                self._rc_set.add(device_id)
+            self.changed.emit()
+            self._reapply()  # the camera's next stream
+            return
         if what.get("reserve"):
             self.changed.emit()  # quiet: the pilot's own messages stay; a failure is tried again next second
             return
@@ -1402,7 +1481,7 @@ class VideoPresetsRuntime(Simulated, QObject):
 
     @Slot(str, "QVariantMap", result=bool)
     def saveSlot(self, key, preset):
-        if key not in KEYS or not self._camera_id():
+        if key not in KEYS:
             return False
         try:
             clean = validate(dict(preset))
@@ -1413,34 +1492,28 @@ class VideoPresetsRuntime(Simulated, QObject):
             self._say(MESSAGES["too-fast" if fast else "invalid"], False)
             return False
         clean.pop("auto", None)  # edited by the pilot: the station leaves it as it is
-        camera = self._shared()
-        camera["slots"][key] = clean
-        self._save_shared(camera)
+        self._slots_map()[key] = clean
+        self._store.save(self._data)
         self._say(f"Слот {key} збережено", True)
         return True
 
     @Slot(result=bool)
     def rebuildLadder(self):
-        """Back to the station's own presets for this camera (edited ones are replaced too)."""
-        if not self._camera_id():
-            return False
-        camera = self._shared()
-        camera["slots"] = {k: dict(v) for k, v in build_ladder().items()}
-        if camera.get("active") not in camera["slots"]:
-            camera["active"] = ""
-        self._save_shared(camera)
+        """Back to the station's own presets (edited ones are replaced too)."""
+        self._data[STATION_SLOTS] = {k: dict(v) for k, v in build_ladder().items()}
+        self._store.save(self._data)
         self._say("Стандартні пресети відновлено", True)
         return True
 
     @Slot(str, result=bool)
     def clearSlot(self, key):
-        if key not in KEYS or not self._camera_id():
+        if key not in KEYS:
             return False
-        camera = self._shared()
-        camera["slots"].pop(key, None)
-        if camera.get("active") == key:
-            camera["active"] = ""
-        self._save_shared(camera)
+        self._slots_map().pop(key, None)
+        for record_id, record in self._data.items():  # no stream of any camera points at it any more
+            if record_id not in STATION_KEYS and isinstance(record, dict) and record.get("active") == key:
+                record["active"] = ""
+        self._store.save(self._data)
         self._say(f"Слот {key} очищено", True)
         return True
 

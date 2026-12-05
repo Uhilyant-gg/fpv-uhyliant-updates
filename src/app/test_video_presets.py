@@ -101,8 +101,8 @@ def test_saving_and_clearing_slots_validates_values(tmp_path):
     rt, _, store = make(tmp_path)
     good = {"name": "Ніч", "size": "1280x720", "fps": 60, "bitrateKbps": 3000, "gopS": 0.5}
     assert rt.saveSlot("9", good)
-    assert rt.slots[7]["name"] == "Ніч" and store.load()["c1"]["slots"]["9"]["fps"] == 60
-    assert "auto" not in store.load()["c1"]["slots"]["9"], "edited by the pilot"
+    assert rt.slots[7]["name"] == "Ніч" and store.load()[vp.STATION_SLOTS]["9"]["fps"] == 60
+    assert "auto" not in store.load()[vp.STATION_SLOTS]["9"], "edited by the pilot"
     for bad in (
         {**good, "size": "1x1; reboot"},
         {**good, "fps": 25},
@@ -115,12 +115,104 @@ def test_saving_and_clearing_slots_validates_values(tmp_path):
     assert rt.clearSlot("9") and rt.activeKey == ""
 
 
-def test_presets_belong_to_each_camera(tmp_path):
-    rt, _, _ = make(tmp_path)
+def test_presets_are_the_stations_and_each_camera_keeps_only_its_last_choice(tmp_path):
+    rt, _, store = make(tmp_path)
     rt.saveSlot("5", {"name": "Моє", "size": "1280x720", "fps": 30, "bitrateKbps": 3000, "gopS": 1})
     rt.apply("5")
     rt._devices.activeId = "c2"
-    assert rt.activeKey == "" and rt.slots[3]["name"] == "Нижче середнього"
+    assert rt.activeKey == "" and rt.slots[3]["name"] == "Моє", "one list for every camera (owner, option «А»)"
+    rt.apply("3")
+    rt._devices.activeId = "c1"
+    assert rt.activeKey == "5" and rt._devices.activeId == "c1"
+    data = store.load()
+    assert data["c1"]["active"] == "5" and data["c2"]["active"] == "3"
+    assert "slots" not in data["c1"] and "slots" not in data["c2"]
+
+
+def test_the_cleared_preset_is_no_longer_chosen_by_any_camera(tmp_path):
+    rt, _, store = make(tmp_path)
+    rt.apply("5")
+    rt._devices.activeId = "c2"
+    rt.apply("5")
+    assert rt.clearSlot("5")
+    assert store.load()["c1"]["active"] == "" and store.load()["c2"]["active"] == ""
+
+
+def test_presets_are_edited_with_no_camera_picked(tmp_path):
+    rt, _, store = make(tmp_path)
+    rt._devices.activeId = ""
+    assert rt.saveSlot("4", {"name": "Без камери", "size": "1280x720", "fps": 30, "bitrateKbps": 1536, "gopS": 1})
+    assert store.load()[vp.STATION_SLOTS]["4"]["name"] == "Без камери"
+    assert rt.rebuildLadder() and rt.slots[2]["name"] == "Ощадливий"
+
+
+class SeenDevices(Devices):
+    def __init__(self, active, items):
+        super().__init__(active)
+        self.items = items
+
+
+def _old_file(store):
+    mine = {**vp.DEFAULTS["5"], "name": "Старий c2"}
+    store.save(
+        {
+            "c1": {"slots": {k: dict(v) for k, v in vp.DEFAULTS.items()}, "active": "3", "bitrateKbps": 1024},
+            "c2": {"slots": {"5": mine}, "active": "5", "autoLimits": {"maxKbps": 2048}},
+            "c2#video1": {"active": "5", "slots": {}},
+        }
+    )
+
+
+def test_the_old_presets_of_the_camera_seen_last_become_the_stations(tmp_path):
+    store = vp.VideoPresetStore(tmp_path / "video-presets.json")
+    _old_file(store)
+    devices = SeenDevices("c1", [{"id": "c1", "lastObservedAt": 100}, {"id": "c2", "lastObservedAt": 200}])
+    rt = vp.VideoPresetsRuntime(store, devices, Connections(""), lambda h, lines: {"state": "applied"}, run_async=False)
+    data = store.load()
+    assert list(data[vp.STATION_SLOTS]) == ["5"] and data[vp.STATION_SLOTS]["5"]["name"] == "Старий c2"
+    assert data[vp.STATION_LIMITS] == {"maxKbps": 2048}, "the 2.0.39 limits of that camera move along"
+    assert all("slots" not in v and "autoLimits" not in v for k, v in data.items() if not k.startswith("_"))
+    assert data["c1"]["active"] == "3" and data["c2#video1"]["active"] == "5", "the last choices stay"
+    assert rt.activeKey == "3" and [s["empty"] for s in rt.slots].count(False) == 1
+
+
+def test_without_a_seen_camera_the_active_ones_presets_are_taken_else_the_ladder(tmp_path):
+    store = vp.VideoPresetStore(tmp_path / "video-presets.json")
+    _old_file(store)
+    vp.VideoPresetsRuntime(store, Devices("c2"), Connections(""), lambda h, lines: {}, run_async=False)
+    assert store.load()[vp.STATION_SLOTS]["5"]["name"] == "Старий c2"
+    store.save({"c9": {"active": "4"}})
+    rt = vp.VideoPresetsRuntime(store, Devices(""), Connections(""), lambda h, lines: {}, run_async=False)
+    assert store.load()[vp.STATION_SLOTS] == vp.DEFAULTS and not any(s["empty"] for s in rt.slots)
+
+
+def test_a_connected_camera_gets_its_last_preset_again_once(tmp_path):
+    store = vp.VideoPresetStore(tmp_path / "video-presets.json")
+    store.save({"c1": {"active": "4", "bitrateKbps": 1024}, "c1#video1": {"active": "3"}, "c2": {"auto": True}})
+    sent, api = [], []
+    connections = Connections("")
+    devices = Devices("c1")
+    rt = vp.VideoPresetsRuntime(
+        store,
+        devices,
+        connections,
+        lambda h, lines: sent.append(list(lines)) or {"state": "applied"},
+        run_async=False,
+        api=lambda h, changes: api.append(changes) or {"state": "applied"},
+    )
+    rt._say("моє повідомлення", True)
+    devices.changed.emit()
+    assert api == [], "not reachable yet: nothing sent"
+    connections.host = "10.147.17.5"
+    devices.changed.emit()
+    assert [list(c) for c in api] == [["video0"], ["video1"]], "the main stream, then the second one"
+    assert api[0]["video0"]["bitrate"] == vp.DEFAULTS["4"]["bitrateKbps"]
+    assert rt.message == "моє повідомлення", "sent quietly"
+    devices.changed.emit()
+    assert len(api) == 2, "once per station run"
+    devices.activeId = "c2"
+    devices.changed.emit()
+    assert len(api) == 2, "a camera in «Авто» starts by itself with the first second"
 
 
 @pytest.mark.parametrize("kbps", [100, 30000])
@@ -285,9 +377,11 @@ def test_auto_keeps_to_the_limits_shared_by_all_streams(tmp_path):
     assert rt.setAutoLimit("minKbps", 100) and not rt.setAutoLimit("minKbps", 99), "from 100 kbit/s (owner)"
     data = store.load()
     data.pop(vp.STATION_LIMITS)
+    data.pop(vp.STATION_SLOTS, None)
     data.setdefault("c1", {})["autoLimits"] = {"maxKbps": 2048, "priority": "detail", "minFps": 30}
+    data["c1"]["slots"] = {}
     store.save(data)
-    rt._data = store.load()
+    rt = vp.VideoPresetsRuntime(store, Devices(), Connections(), lambda h, lines: {}, run_async=False)
     assert rt.autoLimits["minFps"] == 30 and "priority" not in rt.autoLimits, "old saved limits still load"
 
 
@@ -528,7 +622,7 @@ def test_the_stations_old_presets_move_to_720p_and_the_pilots_stay(tmp_path):
     rt, _, store = make(tmp_path)
     assert rt.saveSlot("3", {"name": "Моє", "size": "640x360", "fps": 30, "bitrateKbps": 768, "gopS": 1})
     data = store.load()
-    data["c1"]["slots"]["2"] = {
+    data[vp.STATION_SLOTS]["2"] = {
         "name": "Мінімум",
         "size": "640x360",
         "fps": 30,
@@ -875,3 +969,12 @@ def test_scaling_helpers():
     assert found and lines == ["cli -s .video0.bitrate 1800", "cli -s .video1.bitrate 900"]
     changes, found = vp.scaled_changes({"video0": {"fps": 30}}, 0.2)
     assert not found and changes == {"video0": {"fps": 30}}
+
+
+def test_a_camera_deleted_from_the_archive_leaves_no_last_choice(tmp_path):
+    rt, _, store = make(tmp_path)
+    rt.apply("5")
+    rt.chooseFor(1, "4")
+    rt.forget("c1")
+    data = store.load()
+    assert not [k for k in data if k.startswith("c1")] and vp.STATION_SLOTS in data, "the presets stay the station's"

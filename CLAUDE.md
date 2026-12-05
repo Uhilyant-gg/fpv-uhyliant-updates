@@ -198,6 +198,14 @@
   never renamed. To verify on the SSC30KQ: /etc writable and kept, /sys/class/net MACs, whether a UART/programmer
   reflash keeps ethaddr (else the MAC changes at every boot and only the id/IP match). Not done: a camera behind a
   router / over ZeroTier has no neighbour entry (matched by IP, then fixed by preparation's id check).
+- Video presets are the station's (owner, option «А», 2026-12-05; NOT released): one list (9 slots + «Авто» limits)
+  in video-presets.json `_slots`/`_autoLimits`; a camera/stream keeps only its last preset, bitrate, «Авто» and gets
+  that preset again on connect (once per run); old per-camera lists migrated (camera seen last). Archive copy fixed:
+  snapshot_validation accepts the station's identity notes (typed) and small unknown JSON keys; «Архів пристроїв»
+  restore/delete make no automatic copy. «Видалити» from the archive forgets the camera completely (owner, option
+  «Б»): record, streams, own password, last presets, addresses, FC port, windows (devices.deviceForgotten → forget()
+  in each store); found again it is a new record (it takes the id written on the camera; unknown password →
+  «Перепрошийте її»).
 - «Тести 2.0.49» remarks (owner, 2026-12-05; 3 of 24 «так»; released in 2.0.50): «Обладнання» → «Пульт» has a
   visible «Налаштувати» before its ▸ (only this line; CompactLine.beforeArrow keeps the ▸ in one column); every
   OSD element in the OSD settings has a hover hint (what it shows, amber/red, where the data come from);
