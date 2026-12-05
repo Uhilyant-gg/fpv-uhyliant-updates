@@ -3,6 +3,8 @@
 import base64, concurrent.futures, ipaddress, json, os, re, socket, subprocess, time, urllib.error, urllib.request
 from html import unescape
 
+import camera_identity
+
 MAX_SWEEP_HOSTS = 254
 # Never through the Windows system proxy: the cameras are on the local network, and an Authorization header
 # must not leave for a proxy.
@@ -326,4 +328,16 @@ def discover_targets(targets, cancel, progress=None):
                 found.append(item)
             if progress:
                 progress(done, total, len(found))
+    attach_macs(found)
     return sorted(found, key=lambda item: int(ipaddress.ip_address(item["host"])))
+
+
+def attach_macs(items, read=None):
+    """Each found camera's network card address from this PC's neighbour table (camera_identity): read once, in
+    the search's thread, after the camera answered; no login and nothing more sent to the camera."""
+    if not items:
+        return items
+    table = (read or camera_identity.neighbour_macs)()
+    for item in items:
+        item["mac"] = table.get(str(item.get("host", "")), "")
+    return items

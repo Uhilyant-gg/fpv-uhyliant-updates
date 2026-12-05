@@ -3,8 +3,9 @@ import threading
 from PySide6.QtCore import Property, QThread, Signal, Slot
 from devices import Devices as LegacyDevices, interfaces
 from camera_onboarding import camera_onboarding
+from camera_identity import match_saved
 from openipc_device import normalize_openipc_identity
-from route_discovery import discover_targets, fingerprint, plan_targets, system_routes
+from route_discovery import attach_macs, discover_targets, fingerprint, plan_targets, system_routes
 
 DISCOVERY_ERROR_MESSAGE = "Не вдалося завершити пошук камер. Перевірте мережу та спробуйте ще раз."
 MANUAL_CHECK_ERROR_MESSAGE = "Не вдалося перевірити камеру. Перевірте її адресу, живлення та мережеве з’єднання."
@@ -25,6 +26,12 @@ def _safe_private_host(value):
     ):
         return ""
     return str(address)
+
+
+def _seen(identity, found):
+    """The MAC the search saw for this camera goes with its record (devices keeps the camera's own list)."""
+    mac = (found or {}).get("mac", "")
+    return dict(identity, seenMac=mac) if mac else identity
 
 
 class DiscoveryWorker(QThread):
@@ -65,7 +72,7 @@ class ManualWorker(QThread):
 
     def run(self):
         try:
-            self.done.emit(fingerprint(self.host, self.cancel), "")
+            self.done.emit(attach_macs([fingerprint(self.host, self.cancel)])[0], "")
         except Exception:
             self.done.emit({}, "inspection-failed")
 
@@ -114,6 +121,11 @@ class RouteAwareDevices(LegacyDevices):
                 if host:
                     hosts.add(host)
         return sorted(hosts)
+
+    def _saved_for(self, found):
+        """The saved camera a found one is: by its id, its MAC, then its address (camera_identity.match_saved)."""
+        found = found or {}
+        return match_saved(self._items, found.get("host", ""), found.get("mac", ""), found.get("cameraId", ""))
 
     def _set_manual(self, status, message="", error=""):
         self._manual_status = status
@@ -204,14 +216,7 @@ class RouteAwareDevices(LegacyDevices):
                 identity = normalize_openipc_identity(item.get("identity", {}), item.get("evidence", []))
                 item["identity"] = identity
                 readiness = camera_onboarding({**item, "identity": identity})
-                existing = next(
-                    (
-                        device
-                        for device in self._items
-                        if device.get("host") == item.get("host") and device.get("deviceGroup") == "01"
-                    ),
-                    None,
-                )
+                existing = self._saved_for(item)
                 # An archived camera (a lost one too) is never changed by a search: it stays as the archive says.
                 if (
                     readiness["stageable"]
@@ -221,7 +226,7 @@ class RouteAwareDevices(LegacyDevices):
                     did = self.saveDiscoveredCamera(
                         "",
                         item["host"],
-                        identity,
+                        _seen(identity, item),
                         item.get("streams", []),
                         readiness["state"],
                         existing.get("id", "") if existing else "",
@@ -310,6 +315,9 @@ class RouteAwareDevices(LegacyDevices):
         if not result.get("openipc") or not result.get("identityVerified"):
             self._set_manual("error", "", "Невірний логін/пароль або OpenIPC не підтверджено")
             return ""
+        seen = next((x for x in self._discovered if x.get("host") == address), None) or self._manual_result or {}
+        if seen.get("host") == address and seen.get("mac"):
+            result["mac"] = seen["mac"]
         self._manual_result = result
         for index, item in enumerate(self._discovered):
             if item.get("host") == address:
@@ -344,14 +352,10 @@ class RouteAwareDevices(LegacyDevices):
             self._set_manual("error", "", "OpenIPC identity недостатньо підтверджена для додавання")
             return ""
         assessed = camera_onboarding({**candidate, "identity": identity})
-        existing = next(
-            (
-                x
-                for x in self._items
-                if _safe_private_host(x.get("host", "")) == address and x.get("deviceGroup") == "01"
-            ),
-            None,
-        )
+        existing = self._saved_for(candidate)
+        if existing and existing.get("archived"):
+            self._set_manual("error", "", "Ця камера в архіві. Відновіть її в «Пристрої» → «Архів».")
+            return ""
         if not assessed["stageable"]:
             self._set_manual("error", "", assessed["reason"])
             return ""
@@ -369,7 +373,7 @@ class RouteAwareDevices(LegacyDevices):
         did = self.saveDiscoveredCamera(
             name,
             address,
-            identity,
+            _seen(identity, candidate),
             candidate.get("streams", []),
             assessed["state"],
             existing.get("id", "") if existing else "",
@@ -413,14 +417,13 @@ class RouteAwareDevices(LegacyDevices):
         assessed = camera_onboarding({**candidate, "identity": identity})
         if not assessed["stageable"] or assessed["ready"]:
             return
-        existing = next(
-            (device for device in self._items if device.get("host") == address and device.get("deviceGroup") == "01"),
-            None,
-        )
+        existing = self._saved_for(candidate)
+        if existing and existing.get("archived"):
+            return
         did = self.saveDiscoveredCamera(
             "",
             address,
-            identity,
+            _seen(identity, candidate),
             candidate.get("streams", []),
             assessed["state"],
             existing.get("id", "") if existing else "",

@@ -5,7 +5,10 @@ or any camera the station saved but has not prepared yet — the station prepare
    could not log in);
 2. our agent's program on the camera (started per session by camera_agent, never at boot: its key lives in RAM);
 3. the guard and the «forget at power-off» script (camera_guard);
-4. checks that the camera's video answers (RTSP), then each part, and puts the camera on the home screen (owner: «пристрої з агентом автоматично додаються на
+4. writes the station's id for the camera onto it (camera_identity: /etc/uhyliant-id, read back) and notes its MAC
+   addresses, so a search knows it whatever its address; a camera that answers with another saved camera's id
+   gives the two records their right addresses, one named first by another station keeps that id;
+5. checks that the camera's video answers (RTSP), then each part, and puts the camera on the home screen (owner: «пристрої з агентом автоматично додаються на
    головний екран»). The group's ZeroTier network is joined by the group's own flow once it is there.
 
 Never while the drone is known armed; an agent already running on the camera (it may fly the drone) is left alone.
@@ -26,6 +29,7 @@ from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
 import camera_agent
 import camera_guard
+import camera_identity
 import camera_setup
 
 VERSION = 1
@@ -40,6 +44,7 @@ TEXT = {
     "failed": "Не вдалося підготувати камеру. Спробую ще раз за хвилину.",
     "no-video": "Камера не віддає відео. Спробую ще раз за хвилину.",
     "no-access": "Не вдалося увійти на камеру: пароль не заводський. Перепрошийте її або введіть пароль.",
+    "archived-other": "На цій адресі відповідає камера з архіву. Перевірте, яка камера тут увімкнена.",
 }
 
 
@@ -76,6 +81,7 @@ class CameraPreparation(QObject):
     changed = Signal()
     _finished = Signal(str, "QVariantMap")
     _rechecked = Signal(str, str)
+    _stamped = Signal(str, "QVariantMap")
 
     def __init__(
         self,
@@ -104,6 +110,8 @@ class CameraPreparation(QObject):
         self._next = {}  # device id -> not before (after a failure)
         self._finished.connect(self._done)
         self._rechecked.connect(self._recheck_done)
+        self._stamped.connect(self._stamp_done)
+        self._stamp_next = {}  # device id -> not before (a prepared camera whose id is not on it yet)
         self._timer = QTimer(self)
         self._timer.setInterval(CHECK_MS)
         self._timer.timeout.connect(self.check)
@@ -185,12 +193,100 @@ class CameraPreparation(QObject):
             self._checked[device_id] = now
             self._start(self._recheck, device_id, host)
             return
+        # Cameras prepared before the id was written onto them (2.0.48): only the id and the MAC, nothing else.
+        for item in self._devices.items:
+            device_id, host = item.get("id", ""), self._host(item)
+            prepared = (item.get("openipcIdentity") or {}).get("prepared") or {}
+            if item.get("archived") or self.needs(item) or prepared.get("id") or not _private(host):
+                continue
+            if now < self._stamp_next.get(device_id, 0):
+                continue
+            self._busy = device_id
+            self._stamp_next[device_id] = now + RETRY_S
+            self._start(self._stamp, device_id, host)
+            return
 
     def _start(self, work, device_id, host):
         if self._run_async:
             threading.Thread(target=work, args=(device_id, host), name="camera-prepare", daemon=True).start()
         else:
             work(device_id, host)
+
+    # --- the camera's id on it (camera_identity) -------------------------------------------------------
+    def _identity_logins(self, device_id, host):
+        """This address's logins, then every other saved camera's own password: a camera that swapped addresses
+        with another one takes that one's password, and its id tells which record it is."""
+        out = list(self._passwords.logins(host))
+        own = getattr(self._passwords, "own", None)
+        if callable(own):
+            for item in self._devices.items:
+                if item.get("id") != device_id and not item.get("archived"):
+                    out += [tuple(x) for x in own(item.get("id", "")) if tuple(x) not in out]
+        return out
+
+    def _decide(self, device_id, camera_id):
+        item = next((x for x in self._devices.items if x.get("id") == device_id), {})
+        prepared = bool((item.get("openipcIdentity") or {}).get("prepared"))
+        return camera_identity.decide(
+            device_id, camera_id, self._devices.items, self._passwords.has_own(device_id), prepared
+        )
+
+    def _stamp_session(self, session, device_id, write=True) -> dict:
+        """Reads the camera's id and MACs, writes this record's id when it is not there and reads it back."""
+        _, out = session.run(camera_identity.READ_COMMAND)
+        seen = camera_identity.parse_read(out)
+        action, target = self._decide(device_id, seen["cameraId"])
+        info = {"action": action, "target": target, "mac": seen["mac"], "macs": seen["macs"], "id": action == "ok"}
+        if action == "write" and write:
+            session.run(camera_identity.write_command(device_id))
+            _, out = session.run(camera_identity.READ_COMMAND)
+            info["id"] = camera_identity.parse_read(out)["cameraId"] == device_id
+        return info
+
+    def _other_camera(self, device_id, host, info) -> bool:
+        """The camera at this record's address is another one: fix the records, prepare nothing here."""
+        action, target = info.get("action"), info.get("target", "")
+        if action == "adopt":
+            self._devices.adopt_id(device_id, target)
+            return True
+        if action != "other":
+            return False
+        other = next((x for x in self._devices.items if x.get("id") == target), {})
+        if other.get("archived"):
+            self._states[device_id] = "archived-other"
+            self._next[device_id] = self._clock() + RETRY_S
+            return True
+        self._devices.take_host(target, host, device_id)
+        self._next.pop(target, None)
+        self._stamp_next.pop(target, None)
+        return True
+
+    def _stamp(self, device_id, host):
+        info = {"state": "failed"}
+        try:
+            answer = camera_setup.with_camera(
+                host,
+                self._identity_logins(device_id, host),
+                self._shell,
+                lambda session: dict(self._stamp_session(session, device_id), state="done"),
+            )
+            info = dict(answer)
+        except Exception:  # noqa: BLE001 - tried again in a minute
+            info = {"state": "failed"}
+        info["host"] = host
+        self._stamped.emit(device_id, info)
+
+    def _stamp_done(self, device_id, info):
+        self._busy = ""
+        info = dict(info)
+        if info.get("state") == "done" and not self._other_camera(device_id, info.get("host", ""), info):
+            if info.get("id"):
+                self._stamp_next.pop(device_id, None)
+            self._devices.note_camera_identity(
+                device_id, info.get("mac", ""), info.get("macs") or (), {"id": True} if info.get("id") else None
+            )
+        self.changed.emit()
+        self._soon()
 
     def _recheck(self, device_id, host):
         state = "unreachable"
@@ -205,8 +301,20 @@ class CameraPreparation(QObject):
             self._devices.unprepare(device_id)
 
     def _work(self, device_id, host):
-        result = {"v": VERSION}
+        result = {"v": VERSION, "host": host}
         try:
+            # 0. Which camera answers here (its id on it): another saved one, or one another station named, is
+            # not prepared under this record (best effort: one not logged into yet is looked at again in step 2).
+            first = camera_setup.with_camera(
+                host,
+                self._identity_logins(device_id, host),
+                self._shell,
+                lambda session: dict(self._stamp_session(session, device_id, write=False), state="done"),
+            )
+            if first.get("state") == "done" and first.get("action") in ("other", "adopt"):
+                result.update(first, state="identity")
+                self._finished.emit(device_id, result)
+                return
             # 1. The camera's own password (logs in with the factory one the first time).
             if self._group_active():
                 result["password"] = "group"
@@ -216,7 +324,11 @@ class CameraPreparation(QObject):
             binary_md5 = hashlib.md5(binary).hexdigest()
 
             def apply(session):
-                # 2. Our agent's program, unless an agent runs there now (it may be flying the drone).
+                # 2. The station's id for this camera on it (read back), and its MACs.
+                ident = self._stamp_session(session, device_id)
+                if ident["action"] in ("other", "adopt"):
+                    return dict(ident, state="identity")
+                # 3. Our agent's program, unless an agent runs there now (it may be flying the drone).
                 code, _ = session.run("pidof uhagent >/dev/null")
                 running = code == 0
                 if not running:
@@ -226,21 +338,25 @@ class CameraPreparation(QObject):
                 _, out = session.run(f"md5sum {camera_agent.AGENT} 2>/dev/null | cut -d' ' -f1")
                 # A running agent is there; camera_agent brings it to this version when it restarts it.
                 agent = running or str(out).strip() == binary_md5
-                # 3. The guard and the «forget at power-off» script.
+                # 4. The guard and the «forget at power-off» script.
                 for line in camera_guard.install_commands():
                     session.run(line)
                 _, out = session.run(f"md5sum {camera_guard.GUARD} {camera_guard.FORGET} 2>/dev/null | cut -d' ' -f1")
                 rows = str(out).split()
                 guard = rows == [camera_guard.SCRIPT_MD5, camera_guard.FORGET_MD5]
-                return {"state": "done", "agent": agent, "guard": guard}
+                return dict(ident, state="done", agent=agent, guard=guard)
 
             answer = camera_setup.with_camera(host, self._passwords.logins(host), self._shell, apply)
             if answer.get("state") == "no-access":
                 result["state"] = "no-access"
+            elif answer.get("state") == "identity":
+                result.update(answer)
             else:
                 result.update(agent=bool(answer.get("agent")), guard=bool(answer.get("guard")))
-                # 4. The video answers.
+                result.update(id=bool(answer.get("id")), mac=answer.get("mac", ""), macs=answer.get("macs") or [])
+                # 5. The video answers.
                 result["video"] = bool(self._video_check(host))
+                # An id not written (yet) never keeps the camera off the home screen: written again later (check).
                 ok = result["agent"] and result["guard"] and result["password"] != "failed"
                 result["state"] = ("ready" if result["video"] else "no-video") if ok else "failed"
         except Exception:  # noqa: BLE001 - said in «Пристрої», tried again in a minute
@@ -251,9 +367,19 @@ class CameraPreparation(QObject):
         self._busy = ""
         result = dict(result)
         state = result.pop("state", "failed")
+        host = result.pop("host", "")
+        identity = {k: result.pop(k, None) for k in ("action", "target", "mac", "macs")}
+        if state == "identity":
+            if self._states.get(device_id) == "working":
+                self._states.pop(device_id)
+            self._other_camera(device_id, host, identity)
+            self.changed.emit()
+            self._soon()
+            return
         if state == "ready":
             result["at"] = int(time.time())
             self._devices.mark_prepared(device_id, result)
+            self._devices.note_camera_identity(device_id, identity["mac"] or "", identity["macs"] or ())
             self._states.pop(device_id, None)
             self._next.pop(device_id, None)
         else:
