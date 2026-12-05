@@ -93,7 +93,9 @@ def last_address(log: Path) -> str:
 
 def wsl_path(path: Path) -> str:
     """C:\\a\\b → /mnt/c/a/b (the distro's default automount)."""
-    text = str(path.resolve()).replace("\\", "/")
+    text = str(path).replace("\\", "/")
+    if not (len(text) > 1 and text[1] == ":"):
+        text = str(path.resolve()).replace("\\", "/")
     if len(text) > 1 and text[1] == ":":
         return f"/mnt/{text[0].lower()}{text[2:]}"
     return text
