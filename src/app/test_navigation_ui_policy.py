@@ -188,15 +188,24 @@ class NavigationUiPolicyTests(unittest.TestCase):
     def test_flight_screen_settings_open_the_setup_mode(self):
         self.assertIn('onOpenFlightScreenSettings:setupSim.start()', self.main)
         self.assertIn('currentIndex:!connected&&!setupMode?0', self.main)
-        self.assertIn('НАЛАШТУВАННЯ ЕКРАНА — дрона немає, числа-приклади', self.main)
-        for name in ('setupOsd', 'setupDone'):
-            self.assertIn(f'objectName: "{name}"', self.main)
+        for gone in (
+            'НАЛАШТУВАННЯ ЕКРАНА',
+            'setupBanner',
+            'setupTab',
+            'setupHide',
+            'showWarning',
+            'Показати попередження',
+        ):
+            self.assertNotIn(gone, self.main, 'no panel over the video (owner, 2026-12-05, option «А»)')
+        self.assertIn('objectName: "setupNote"', self.main, 'a small note in a corner: not a real flight')
+        self.assertIn('Налаштування екрана — дрона немає', self.main)
+        bar = (Path(__file__).parent / 'FlightBar.qml').read_text(encoding='utf-8')
+        self.assertIn('objectName: "setupOsd"', bar, 'OSD settings on the flight bar')
+        self.assertIn('objectName: "flightBarLeave"', bar)
+        self.assertIn('onOpenOsdSettings: w.openOsdSettings()', self.main)
         for gone in ('setupPause', 'setupTour', 'setupDemoVideo', 'СИМУЛЯЦІЯ'):
             self.assertNotIn(gone, self.main, 'no fake flight (owner, 2026-12-05)')
-        self.assertIn('setupSim.showWarning(modelData.key)', self.main, 'each warning shown for a while')
         self.assertIn('source: "setup-field.jpg"', self.main)
-        self.assertIn('objectName: "setupHide"', self.main, 'the banner slides down out of the way')
-        self.assertIn('objectName: "setupTab"', self.main, 'a small tab brings it back')
         self.assertIn('property var t:setupMode?setupSim.telemetry:telemetryRuntime.telemetry', self.main)
 
     def test_home_is_my_cameras_with_one_action_per_card(self):

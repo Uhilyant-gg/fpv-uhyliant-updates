@@ -1,7 +1,7 @@
 """«Польотний екран з симуляцією», the link scenarios: every data source tells the same story (owner, 2026-12-05)."""
 
 from link_doctor import outage_side
-from setup_sim import ALERTS, LATENCY_MS, LINK_KIND, LOSS_PCT, WEAK_LOSS_PCT, SetupSimRuntime
+from setup_sim import LATENCY_MS, LINK_KIND, LOSS_PCT, WEAK_LOSS_PCT, SetupSimRuntime
 
 
 def _sim():
@@ -20,7 +20,7 @@ def test_packet_loss_is_one_number_everywhere():
     sim.setScenario('loss')
     doctor = sim.values('linkDoctor')
     details = doctor['details']
-    assert details['lossPct'] == LOSS_PCT and '6 %' in ALERTS['loss']
+    assert details['lossPct'] == LOSS_PCT
     assert doctor['level'] == 'warning' and doctor['text'].startswith('Втрачається 6% пакетів'), 'the banner'
     assert any(a.startswith('Втрачається 6% пакетів') for a in doctor['advice']), doctor['advice']
     # What reaches the station is what the camera sends less the lost packets: the bar's Mbit/s agree.
@@ -38,7 +38,7 @@ def test_high_latency_is_the_same_ping_on_the_bar_and_in_the_delay_split():
     sim.setScenario('latency')
     doctor = sim.values('linkDoctor')
     assert _link(sim)['state'] == 'available' and _link(sim)['latencyMs'] == LATENCY_MS == 190
-    assert _link(sim)['label'] == '190 мс' and '190 мс' in ALERTS['latency']
+    assert _link(sim)['label'] == '190 мс'
     split = doctor['delaySplit']
     assert split['channel'] == LATENCY_MS // 2 and split['total'] == split['channel'] + split['pc']
 

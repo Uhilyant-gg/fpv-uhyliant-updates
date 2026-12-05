@@ -874,6 +874,7 @@ ApplicationWindow {
                 onOpenStarlink: starlinkPopup.open()
                 onOpenBroadcastSettings: w.openStationSettings("broadcast")
                 onHideRequested: w.flightBarHidden = true
+                onOpenOsdSettings: w.openOsdSettings()
                 onLostRequested: if (!w.setupMode)
                     lostConfirm.open()
                 onLeaveFlight: {
@@ -971,7 +972,7 @@ ApplicationWindow {
                     z: -2
                 }
                 // Setting up the flight screen (owner, 2026-12-05): a still photo stands in for the camera's video (a
-                // field from a drone, tools/build_setup_background.py). «Показати попередження» puts a bad link on it.
+                // field from a drone, tools/build_setup_background.py).
                 Image {
                     id: setupPicture
                     objectName: "setupVideo"
@@ -996,133 +997,25 @@ ApplicationWindow {
                         signal: setupPicture.effect
                     }
                 }
-                // Clearly not a flight: the banner, «Показати попередження» (each one for a few seconds, then all is
-                // well again), and leaving. «▾» slides it down out of the way; a small tab at the bottom brings it back.
+                // Not mistaken for a real flight (owner, 2026-12-05, option «А»): a small note in a corner, nothing
+                // else over the video; «Вийти» and «OSD, пресети, пороги» are on the flight bar.
                 Rectangle {
-                    id: setupBanner
-                    objectName: "setupBanner"
+                    objectName: "setupNote"
                     visible: w.setupMode
-                    property bool hidden: false
-                    onVisibleChanged: if (!visible)
-                        hidden = false  // every new setup starts with the banner shown
                     z: 76
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    y: hidden ? parent.height + 4 : parent.height - height - 14
-                    Behavior on y {
-                        NumberAnimation {
-                            duration: 200
-                            easing.type: Easing.OutCubic
-                        }
-                    }
-                    width: Math.min(parent.width - 24, setupColumn.implicitWidth + 28)
-                    height: setupColumn.implicitHeight + 18
-                    radius: 10
-                    color: "#c43a2a05"  // half see-through, like everything over the video
-                    border.color: theme.overlayWarn
-                    border.width: 2
-                    ColumnLayout {
-                        id: setupColumn
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    anchors.margins: 10
+                    width: setupNoteText.implicitWidth + 16
+                    height: setupNoteText.implicitHeight + 8
+                    radius: 6
+                    color: "#99000000"
+                    Text {
+                        id: setupNoteText
                         anchors.centerIn: parent
-                        spacing: 6
-                        RowLayout {
-                            spacing: 8
-                            Layout.alignment: Qt.AlignHCenter
-                            Text {
-                                text: "НАЛАШТУВАННЯ ЕКРАНА — дрона немає, числа-приклади"
-                                color: "white"
-                                font.pixelSize: 15
-                                font.bold: true
-                            }
-                            // OSD elements, presets and warning limits: the station's own OSD settings, over this screen.
-                            SimButton {
-                                objectName: "setupOsd"
-                                text: "OSD, пресети, пороги"
-                                onClicked: w.openOsdSettings()
-                                ToolTip.visible: hovered
-                                ToolTip.text: "Розставити OSD, вибрати пресет, задати пороги попереджень"
-                            }
-                            SimButton {
-                                objectName: "setupDone"
-                                text: "Вийти"
-                                onClicked: setupSim.stop()
-                            }
-                            SimButton {
-                                objectName: "setupHide"
-                                text: "▾"
-                                font.pixelSize: 15
-                                Accessible.name: "Сховати вниз"
-                                ToolTip.visible: hovered
-                                ToolTip.text: "Сховати вниз, щоб не заважала"
-                                onClicked: setupBanner.hidden = true
-                            }
-                        }
-                        Text {
-                            text: "Показати попередження (кожне на кілька секунд):"
-                            color: "#ffd88a"
-                            font.pixelSize: 12
-                            Layout.alignment: Qt.AlignHCenter
-                        }
-                        // The warnings in groups: a press shows that one for a few seconds (PREVIEW_S in setup_sim.py).
-                        GridLayout {
-                            columns: 2
-                            columnSpacing: 8
-                            rowSpacing: 4
-                            Layout.alignment: Qt.AlignHCenter
-                            Repeater {
-                                model: setupSim.groups
-                                delegate: Item {
-                                    id: groupItem
-                                    required property var modelData
-                                    required property int index
-                                    Layout.row: index
-                                    Layout.column: 0
-                                    implicitWidth: groupLabel.implicitWidth
-                                    implicitHeight: 26
-                                    Text {
-                                        id: groupLabel
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        text: groupItem.modelData.label
-                                        color: "#ffd88a"
-                                        font.pixelSize: 12
-                                        font.bold: true
-                                    }
-                                }
-                            }
-                            Repeater {
-                                model: setupSim.groups
-                                delegate: Flow {
-                                    id: groupFlow
-                                    required property var modelData
-                                    required property int index
-                                    Layout.row: index
-                                    Layout.column: 1
-                                    Layout.preferredWidth: Math.min(640, setupBanner.parent.width - 140)
-                                    spacing: 4
-                                    Repeater {
-                                        model: setupSim.scenarios.filter(function (x) {
-                                            return x.group === groupFlow.modelData.key;
-                                        })
-                                        delegate: SimButton {
-                                            required property var modelData
-                                            objectName: "setupScenario-" + modelData.key
-                                            on: setupSim.activeScenarios.indexOf(modelData.key) >= 0
-                                            text: modelData.label
-                                            onClicked: setupSim.showWarning(modelData.key)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        Text {
-                            visible: setupSim.alertText !== ""
-                            text: setupSim.alertText
-                            color: "#ffd88a"
-                            font.pixelSize: 13
-                            wrapMode: Text.Wrap
-                            horizontalAlignment: Text.AlignHCenter
-                            Layout.maximumWidth: 760
-                            Layout.alignment: Qt.AlignHCenter
-                        }
+                        text: "Налаштування екрана — дрона немає"
+                        color: "#ffd88a"
+                        font.pixelSize: 12
                     }
                 }
                 // «Сценарії»: only while the active camera is the virtual one (tools/virtual_camera, a developer tool).
@@ -1207,33 +1100,6 @@ ApplicationWindow {
                             Layout.maximumWidth: 330
                             wrapMode: Text.Wrap
                         }
-                    }
-                }
-                // The hidden banner's tab: still clearly the setup mode; a press brings the banner back.
-                Rectangle {
-                    objectName: "setupTab"
-                    visible: w.setupMode && setupBanner.hidden
-                    z: 76
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    anchors.bottom: parent.bottom
-                    width: tabText.implicitWidth + 28
-                    height: 30
-                    radius: 8
-                    color: "#ee3a2a05"
-                    border.color: theme.overlayWarn
-                    border.width: 2
-                    Text {
-                        id: tabText
-                        anchors.centerIn: parent
-                        text: "Налаштування екрана ▴"
-                        color: "white"
-                        font.pixelSize: 13
-                        font.bold: true
-                    }
-                    MouseArea {
-                        anchors.fill: parent
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: setupBanner.hidden = false
                     }
                 }
                 // What a recording of the flight screen shows: the video, and if chosen the station's OSD and the

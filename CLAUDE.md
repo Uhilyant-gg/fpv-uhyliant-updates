@@ -153,8 +153,9 @@
 - «Налаштування польотного екрана» replaces the simulation (owner, 2026-12-05, option «А»: plan «так»,
   Starlink = fake dish on the virtual camera, background = a real drone photo «Поле з дрона», public domain USDA,
   tools/build_setup_background.py → setup-field*.jpg; NOT released): PR 1 done — sample values stand still (no
-  flight, no tour/pause, no teaching video; the mp4s are no longer packaged), «Показати попередження» shows one
-  warning for 6 s, «OSD, пресети, пороги» opens the OSD settings, no «⚠ Втрачено» there. PR 2 done (owner chose
+  flight, no tour/pause, no teaching video; the mp4s are no longer packaged); no panel over the video (owner,
+  option «А»): the normal flight bar with «OSD, пресети, пороги» (in place of «⚠ Втрачено») and «⏏ Вийти», a small
+  note «Налаштування екрана — дрона немає» in the bottom-right corner; the warning buttons are gone. PR 2 done (owner chose
   «Віртуальний на MAVLink»): the virtual camera's flight controller (fakefc.py) speaks MAVLink 2 like ArduCopter
   (heartbeat/mode, battery, GPS, position, attitude, home, RC; takes the agent's RC_CHANNELS_OVERRIDE) and flies;
   12 scenarios (scenarios.py; console `сценарій <key> [вимк]`, /vcam/state «scenarios», «virtual»: true):

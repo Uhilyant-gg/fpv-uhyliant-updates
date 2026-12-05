@@ -3,9 +3,8 @@
 Owner decision (2026-12-05, option «А», replacing «Польотний екран з симуляцією»): no fake flights. The
 flight screen over a still photo (a field seen from a drone, tools/build_setup_background.py) with sample
 values of one moment (SAMPLE_T of the teaching track, level: roll and pitch 0), so the OSD, presets, warning
-limits, windows and buttons can be arranged.
-«Показати попередження» shows one warning (link, Starlink, drone, station) for PREVIEW_S, then all is well
-again. Flights with trouble are tried on the virtual camera (tools/virtual_camera), not here.
+limits, windows and buttons can be arranged (owner, 2026-12-05, option «А»: no warning buttons; the
+scenarios below stay for the tests). Flights with trouble are tried on the virtual camera (tools/virtual_camera).
 
 Every data source of the flight screen takes its values from values(name) while the simulation is on
 (see simulation.py), so all of it agrees. Nothing here reaches a camera, a server or the flight log.
@@ -32,28 +31,24 @@ from link_doctor import SIDE_BY_STARLINK, diagnose, outage_side
 from starlink_safety import StarlinkUpdateGate
 from video_presets import SIM_USB_MODES, USB_CHANNEL, mbps
 
-# (group, key, label, what the banner says)
-SCENARIO_LIST = (
-    ('link', 'dropout', 'Обрив відео', 'Відео втрачено — так виглядає обрив зв’язку'),
-    ('link', 'loss', 'Втрати пакетів', 'Втрати пакетів 6 % — відео сиплеться й посмикується'),
-    ('link', 'latency', 'Висока затримка', 'Затримка 190 мс — картинка запізнюється'),
-    ('link', 'weak', 'Слабкий сигнал', 'Слабкий сигнал — шум і смуги на відео'),
-    ('link', 'telemetry', 'Обрив телеметрії', 'Дані польотника не надходять — OSD застаріло'),
-    ('starlink', 'obstruction', 'Перешкода в небі', 'Перешкода в небі для Starlink'),
-    ('starlink', 'dishUpdate', 'Оновлення антени', 'Антена Starlink оновлюється — ЗЛІТ ЗАБОРОНЕНО'),
-    ('drone', 'battery', 'Низький заряд', 'Низький заряд батареї'),
-    ('drone', 'batteryCritical', 'Критичний заряд', 'Критичний заряд — саджайте дрон'),
-    ('drone', 'gpsLost', 'Втрата GPS', 'GPS втрачено — немає позиції на карті'),
-    ('drone', 'far', 'Далеко від дому', 'Дрон далеко від дому'),
-    ('drone', 'failsafe', 'Повернення додому', 'Failsafe: дрон повертається додому'),
-    ('drone', 'disarmed', 'Дрон вимкнено', 'Мотори вимкнено (disarm)'),
-    ('station', 'disk', 'Мало місця', 'Мало місця на диску для запису'),
-    ('station', 'hot', 'Камера перегріта', 'Камера перегріта'),
+SCENARIO_LIST = (  # (key, label)
+    ('dropout', 'Обрив відео'),
+    ('loss', 'Втрати пакетів'),
+    ('latency', 'Висока затримка'),
+    ('weak', 'Слабкий сигнал'),
+    ('telemetry', 'Обрив телеметрії'),
+    ('obstruction', 'Перешкода в небі'),
+    ('dishUpdate', 'Оновлення антени'),
+    ('battery', 'Низький заряд'),
+    ('batteryCritical', 'Критичний заряд'),
+    ('gpsLost', 'Втрата GPS'),
+    ('far', 'Далеко від дому'),
+    ('failsafe', 'Повернення додому'),
+    ('disarmed', 'Дрон вимкнено'),
+    ('disk', 'Мало місця'),
+    ('hot', 'Камера перегріта'),
 )
-SCENARIOS = {key: label for _, key, label, _ in SCENARIO_LIST}
-GROUPS = (('link', 'Зв’язок'), ('starlink', 'Starlink'), ('drone', 'Дрон'), ('station', 'Станція'))
-ALERTS = {key: alert for _, key, _, alert in SCENARIO_LIST}
-PREVIEW_S = 6  # «Показати попередження»: one warning is shown this long, then all is well again
+SCENARIOS = dict(SCENARIO_LIST)
 SAMPLE_T = 73.25  # the moment of the teaching track the sample values are taken from (≈ 870 m from home)
 SAMPLE_BATTERY = 78  # %
 FAR_OFFSET_M = 1700.0  # «Далеко від дому»: the pilot this far south and west (≈ 2,4 km from the drone)
@@ -121,7 +116,6 @@ class SetupSimRuntime(QObject):
         self._track = track or DemoTrack(TRACK)
         self._active = False
         self._on = []  # scenario keys, in the order switched on
-        self._preview = False  # shown by «Показати попередження»: ends by itself after PREVIEW_S
         self._since = {}  # key -> when it was switched on (clock)
         self._t0 = 0.0
         self._history = []
@@ -143,7 +137,7 @@ class SetupSimRuntime(QObject):
     @Slot()
     def start(self):
         self._active = True
-        self._on, self._since, self._preview = [], {}, False
+        self._on, self._since = [], {}
         self._t0 = self._clock()
         self._history = [30] * 60
         self._rec_at = self._live_at = None
@@ -163,7 +157,6 @@ class SetupSimRuntime(QObject):
     @Slot(str)
     def setScenario(self, name):
         """Exactly this one scenario ('good': none)."""
-        self._preview = False
         if name == 'good':
             self.clearScenarios()
         elif name in SCENARIOS:
@@ -175,7 +168,6 @@ class SetupSimRuntime(QObject):
     def toggleScenario(self, name):
         if name not in SCENARIOS:
             return
-        self._preview = False
         if name in self._on:
             self._on.remove(name)
             self._since.pop(name, None)
@@ -186,15 +178,8 @@ class SetupSimRuntime(QObject):
 
     @Slot()
     def clearScenarios(self):
-        self._on, self._since, self._preview = [], {}, False
+        self._on, self._since = [], {}
         self._refresh()
-
-    @Slot(str)
-    def showWarning(self, name):
-        """«Показати попередження»: this one warning for PREVIEW_S, then all is well again."""
-        if name in SCENARIOS:
-            self.setScenario(name)
-            self._preview = True
 
     @Slot()
     def toggleRecording(self):
@@ -220,8 +205,6 @@ class SetupSimRuntime(QObject):
             return None
 
     def _tick(self):
-        if self._preview and self._on and all(self._since_on(k) >= PREVIEW_S for k in self._on):
-            self._on, self._since, self._preview = [], {}, False
         second = int(self._clock() - self._t0)
         if second != self._last_second:
             self._last_second = second
@@ -885,11 +868,7 @@ class SetupSimRuntime(QObject):
 
     @Property('QVariantList', constant=True)
     def scenarios(self):
-        return [{'key': k, 'label': label, 'group': g} for g, k, label, _ in SCENARIO_LIST]
-
-    @Property('QVariantList', constant=True)
-    def groups(self):
-        return [{'key': k, 'label': label} for k, label in GROUPS]
+        return [{'key': k, 'label': label} for k, label in SCENARIO_LIST]
 
     @Property('QVariantMap', notify=changed)
     def telemetry(self):
@@ -948,10 +927,6 @@ class SetupSimRuntime(QObject):
         if self._has('dropout'):
             return ''  # the dish is reached through the camera: starlinkDish says «не відповідає» by itself
         return ((self._snap.get('starlinkDish') or {}).get('status') or {}).get('stateText', '')
-
-    @Property(str, notify=changed)
-    def alertText(self):
-        return ' · '.join(ALERTS[k] for k in self._on)
 
     @Property('QVariantMap', notify=changed)
     def audio(self):

@@ -16,6 +16,7 @@ Rectangle {
  signal leaveFlight()
  signal lostRequested()  // «Втрачено» (owner, 2026-12-05): Main asks first
  signal hideRequested()
+ signal openOsdSettings()  // setting up the flight screen: the station's OSD settings, over this screen
  property var telemetry: ({})
  property var video: ({})
  property string cameraName: ""
@@ -456,6 +457,15 @@ Rectangle {
    font.pixelSize: 12
    elide: Text.ElideRight
    Layout.maximumWidth: 240
+  }
+  // Setting up the flight screen (owner, 2026-12-05, option «А»): no panel over the video, the OSD settings sit
+  // where «⚠ Втрачено» is in a flight (there is no drone to lose).
+  BarButton {
+   objectName: "setupOsd"
+   visible: typeof setupSim !== "undefined" && setupSim !== null && setupSim.active
+   text: root.compact ? "OSD" : "OSD, пресети, пороги"
+   onClicked: root.openOsdSettings()
+   HoverHint { text: "Розставити OSD, вибрати пресет, задати пороги попереджень." }
   }
   // «⚠ Втрачено» beside «⏏ Вийти» (owner, «Тести 2.0.49» test 16, option А): out of the preset menu, red,
   // the same confirmation. Not while setting up the flight screen: there is no drone (owner, 2026-12-05).

@@ -1,9 +1,7 @@
 from setup_sim import SCENARIOS, SetupSimRuntime
 
 
-def test_sample_values_stand_still_and_each_warning_is_shown_for_a_while():
-    from setup_sim import PREVIEW_S
-
+def test_sample_values_stand_still():
     now = [0.0]
     sim = SetupSimRuntime(clock=lambda: now[0])
     assert not sim.active
@@ -15,19 +13,12 @@ def test_sample_values_stand_still_and_each_warning_is_shown_for_a_while():
     for key in ('latitude', 'longitude', 'altitude', 'batteryRemaining', 'heading'):
         assert sim.telemetry[key] == first[key], f'no fake flight: {key} stands still'
     assert sim.telemetry['roll'] == 0 and sim.telemetry['pitch'] == 0, 'level'
-    sim.showWarning('dropout')
-    assert sim.linkLost and sim.video['state'] == 'lost' and sim.linkFps == 0 and sim.alertText
-    sim.showWarning('battery')
-    assert sim.activeScenarios == ['battery'], 'one warning at a time'
-    assert sim.telemetry['batteryRemaining'] == 18 and not sim.linkLost
-    sim.showWarning('nonsense')
-    assert sim.scenario == 'battery'
-    now[0] += PREVIEW_S - 1
+    sim.setScenario('dropout')
+    assert sim.linkLost and sim.video['state'] == 'lost' and sim.linkFps == 0
+    now[0] += 600
     sim._tick()
-    assert sim.scenario == 'battery', 'still shown'
-    now[0] += 1
-    sim._tick()
-    assert sim.scenario == 'good' and sim.alertText == '', 'then all is well again by itself'
+    assert sim.scenario == 'dropout', 'a scenario stays until switched off (no warning previews any more)'
+    assert not hasattr(sim, 'showWarning')
     assert [s['key'] for s in sim.scenarios] == list(SCENARIOS)
     sim.stop()
     assert not sim.active
@@ -59,11 +50,10 @@ def test_scenarios_combine():
     sim.toggleScenario('loss')
     assert sim.activeScenarios == ['battery', 'loss'], 'they combine'
     assert sim.telemetry['batteryRemaining'] == 18 and sim.linkWarning and sim.videoEffect['blocks'] == 1.0
-    assert 'Низький заряд' in sim.alertText and 'Втрати пакетів' in sim.alertText
     sim.toggleScenario('battery')
     assert sim.activeScenarios == ['loss']
     sim.clearScenarios()
-    assert sim.scenario == 'good' and sim.alertText == ''
+    assert sim.scenario == 'good'
     sim.stop()
 
 
