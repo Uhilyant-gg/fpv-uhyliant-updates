@@ -124,6 +124,9 @@ jobs:
       - name: Station against the virtual camera
         working-directory: tools
         run: python -m pytest -v -s -p no:cacheprovider virtual_camera/test_e2e.py
+      - name: Test-day kit against the virtual camera (evidence without secrets)
+        working-directory: tools
+        run: python test_day/collect.py --label ci-vcam --host "$VCAM_HOST" --seconds 5 --no-pc --out "$RUNNER_TEMP/test-day"
       - name: Virtual camera log
         if: always()
         run: |
