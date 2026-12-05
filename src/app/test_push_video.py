@@ -63,6 +63,11 @@ def test_upnp_reads_external_address_and_forwards_udp():
     url, action, body = router.calls[-1]
     assert url == "http://192.168.1.1:5000/ctl/IPConn"
     assert action.endswith('#AddPortMapping"')
+    # The station's own earlier mapping of the port goes first: the PC may have a new address now (★2).
+    assert (
+        router.calls[-2][1].endswith('#DeletePortMapping"')
+        and b"<NewExternalPort>5602</NewExternalPort>" in router.calls[-2][2]
+    )
     assert b"<NewExternalPort>5602</NewExternalPort>" in body and b"<NewProtocol>UDP</NewProtocol>" in body
     assert b"<NewInternalClient>192.168.1.20</NewInternalClient>" in body
 

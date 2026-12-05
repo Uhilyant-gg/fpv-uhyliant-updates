@@ -49,6 +49,14 @@ _HOSTNAME = re.compile(
 )
 
 
+def is_ipv4(value: Any) -> bool:
+    try:
+        ipaddress.IPv4Address(str(value or "").strip())
+    except ValueError:
+        return False
+    return True
+
+
 def validate_address(kind: str, value: Any) -> str:
     """Return the normalized address for ``kind`` or raise ValueError."""
     text = str(value or "").strip().strip("[]")
@@ -142,6 +150,10 @@ class ConnectionStore:
                 # "group": set from the group server (ConnectionsRuntime.apply_links).
                 if addresses.get(key) in ("camera", "manual", "group"):
                     clean[key] = addresses[key]
+            if addresses.get("staticSource") in ("station", "manual"):
+                clean["staticSource"] = addresses["staticSource"]
+            if is_ipv4(addresses.get("lanIp")):
+                clean["lanIp"] = str(addresses["lanIp"]).strip()
             facts = addresses.get("facts")
             if isinstance(facts, dict):
                 clean["facts"] = {k: _fact(v) for k, v in facts.items() if k in FACT_KEYS and _fact(v) is not None}

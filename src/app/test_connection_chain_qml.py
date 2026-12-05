@@ -27,7 +27,7 @@ def make(cls_name, fields):
 
 Devices = make('Devices', {'activeId': str})
 Connections = make('Connections', {'selected': 'QVariantMap', 'statuses': 'QVariantMap', 'types': 'QVariantList',
-                                   'zerotierText': str, 'zerotierState': str, 'ipv6': 'QVariantMap'})
+                                   'zerotierText': str, 'zerotierState': str, 'ipv6': 'QVariantMap', 'addressNotes': 'QVariantMap'})
 Doctor = make('Doctor', {'details': 'QVariantMap', 'code': str, 'text': str, 'level': str, 'delaySplit': 'QVariantMap'})
 Monitor = make('Monitor', {'lost': bool, 'lostSeconds': int, 'fps': int, 'frameSize': str, 'held': bool})
 Dish = make('Dish', {'available': bool, 'status': 'QVariantMap', 'reason': str, 'lastOutageCause': str})
@@ -45,7 +45,7 @@ props = dict(
     connectionsRuntime=Connections(selected={'c1': 'local'}, statuses={'c1': {'local': {'state': 'available', 'latencyMs': 4, 'label': '4 мс'}}},
                                    types=[{'key': 'local', 'label': 'Локальна мережа'}, {'key': 'cloud', 'label': 'Через ZeroTier'},
                                           {'key': 'static', 'label': 'Адреса станції'}, {'key': 'starlink', 'label': 'Адреса камери'}],
-                                   zerotierText='на зв’язку', zerotierState='ok', ipv6={}),
+                                   zerotierText='на зв’язку', zerotierState='ok', ipv6={}, addressNotes={}),
     linkDoctor=Doctor(details={'internet': True, 'hasStream': True, 'lossPct': 0.0, 'jitterMs': 3, 'kbps': 4000, 'codec': 'H.265'},
                       code='ok', text='', level='ok', delaySplit={'channel': 20, 'pc': 70, 'total': 90, 'measured': False, 'words': ''}),
     linkMonitor=Monitor(lost=False, lostSeconds=0, fps=30, frameSize='1280×720', held=False),
@@ -178,6 +178,12 @@ put('linkMonitor', lost=True, lostSeconds=2, fps=0)
 put('linkDoctor', code='no-packets')
 assert state('channel') == ('bad', 'від камери не приходить жодного пакета відео')
 assert actions() == ['чекаю відео від камери й перепідключаю його'], actions()
+# ★2: the PC's address changed — what the station does is said; a camera left on the old address is the break.
+put('connectionsRuntime', addressNotes={'c1': {'state': 'working', 'text': 'IP ПК змінилась (93.170.12.5 → 93.170.99.1): переналаштовую роутер і камеру'}})
+assert 'IP ПК змінилась (93.170.12.5 → 93.170.99.1): переналаштовую роутер і камеру' in actions(), actions()
+put('connectionsRuntime', addressNotes={'c1': {'state': 'failed', 'text': 'IP ПК змінилась, а камеру не вдалося переналаштувати: вона шле на стару адресу'}})
+assert state('channel') == ('bad', 'IP ПК змінилась, а камеру не вдалося переналаштувати: вона шле на стару адресу'), state('channel')
+put('connectionsRuntime', addressNotes={})
 # Packets come but no picture: this PC is the broken link.
 put('linkDoctor', code='no-picture')
 assert state('pc') == ('bad', 'відео приходить, але не показується: чекаю повного кадру')

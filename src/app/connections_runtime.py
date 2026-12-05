@@ -31,6 +31,11 @@ SETUP_LABELS = {
 }
 BIND_LABELS = {"grey": "сіра адреса", "no-internet": "немає інтернету"}
 
+# The PC's own address for «Адреса станції» (owner, 2026-12-05, ★2): the LAN address is looked at on every
+# check (5 s, no packet sent), the public one every minute; a change the station can mend it mends by itself.
+PUBLIC_EVERY_S = 60.0
+NOTE_KEEP_S = 600.0
+
 PROBE_INTERVAL_MS = 5000
 PROBE_TIMEOUT_S = 1.5
 
@@ -54,6 +59,7 @@ class ConnectionsRuntime(QObject):
     _setupDone = Signal(str, object)
     _inspected = Signal(str, str, object)
     _ipv6Checked = Signal(str, object)
+    _publicRead = Signal(object)
 
     def __init__(
         self,
@@ -72,8 +78,19 @@ class ConnectionsRuntime(QObject):
         camera_inspect_close=None,
         relay=None,
         ipv6_check=None,
+        address_watch=None,
+        wall_clock=None,
     ):
         super().__init__()
+        # (lan_address(), public_ip()) of this PC, or None: nothing watched (tests, the first-run smoke).
+        self._address_watch = address_watch
+        self._wall = wall_clock or (lambda: time.strftime("%H:%M"))
+        self._address_notes: dict[str, dict] = {}
+        self._public_at = -1e9
+        self._public_busy = False
+        self._rebinding: dict[str, dict] = {}
+        self._force_setup: set[str] = set()
+        self._publicRead.connect(self._apply_public)
         # «IPv6» in «Зв’язок» (owner, 2026-12-05): only shows whether a direct path could work.
         import ipv6_check as _ipv6
 
@@ -203,6 +220,11 @@ class ConnectionsRuntime(QObject):
     @Property("QVariantMap", notify=changed)
     def bindStatus(self):
         return dict(self._bind_status)
+
+    @Property("QVariantMap", notify=changed)
+    def addressNotes(self):
+        """{device id: {state: working|done|failed, text}}: what happened to the PC's address for pushed video."""
+        return {k: dict(v) for k, v in self._address_notes.items()}
 
     @Property("QVariantList", constant=True)
     def types(self):
@@ -356,6 +378,8 @@ class ConnectionsRuntime(QObject):
             self._addresses[device_id]["starlinkSource"] = "manual"
         if kind == "static":
             self._ensure_push_port(device_id)
+            # Typed by the pilot until the station's own «визначити» fills it (_apply_bind sets "station").
+            self._addresses[device_id]["staticSource"] = "manual"
         self._store.save(self._addresses)
         self._rebuild()
         if kind != "static":
@@ -459,6 +483,7 @@ class ConnectionsRuntime(QObject):
                 if kind not in ("cloud", "static") and entry["state"] not in ("unconfigured", "unsupported"):
                     self._probe(device_id, kind)
         self._update_push_statuses()
+        self._watch_addresses()
         for device_id in list(self._statuses):
             self._auto_setup(device_id)
             self._auto_inspect(device_id)
@@ -644,19 +669,138 @@ class ConnectionsRuntime(QObject):
 
     def _apply_bind(self, device_id, result):
         self._bind_status = {"deviceId": device_id, "busy": False, **result}
-        if result.get("state") in ("ready", "manual") and result.get("publicIp"):
+        rebind = self._rebinding.pop(device_id, None)
+        old = self._addresses.get(device_id, {}).get("static", "")
+        ok = result.get("state") in ("ready", "manual") and bool(result.get("publicIp"))
+        if rebind is not None:
+            # Said before the camera is written: its answer (_apply_setup) has the last word.
+            if not ok:
+                self._force_setup.discard(device_id)
+                self._note(
+                    device_id,
+                    "failed",
+                    "IP ПК змінилась, камера шле на стару адресу: "
+                    + (result.get("message") or "не вдалося визначити нову"),
+                )
+            elif result["publicIp"] == old:
+                self._force_setup.discard(device_id)
+                self._note(
+                    device_id,
+                    "done",
+                    f"о {self._wall()} ПК отримав нову адресу в мережі: роутер знову пересилає відео на нього",
+                )
+            elif result.get("state") == "manual":
+                self._note(
+                    device_id, "failed", "IP ПК змінилась, а роутер не відкрив порт сам: " + result.get("message", "")
+                )
+            else:
+                self._note(
+                    device_id, "working", f"IP ПК змінилась ({old} → {result['publicIp']}): переналаштовую камеру"
+                )
+        if ok:
+            # The station's own: set before the camera is written, so a change of the PC's address is followed.
+            self._addresses.setdefault(device_id, {}).update(staticSource="station", lanIp=result.get("lanIp", ""))
             self.setAddress(device_id, "static", result["publicIp"])
+            self._addresses[device_id].update(staticSource="station", lanIp=result.get("lanIp", ""))
+            self._store.save(self._addresses)
         self._update_push_statuses()
+
+    # --- the PC's own address for pushed video (★2) -----------------------------------
+    def _note(self, device_id, state, text):
+        self._address_notes[device_id] = {"state": state, "text": text, "at": self._clock()}
+        self.changed.emit()
+
+    def _pushed(self):
+        """Devices whose camera sends video to this PC: (device id, its addresses)."""
+        return [
+            (d, a) for d, a in self._addresses.items() if d in self._statuses and a.get("static") and a.get("pushPort")
+        ]
+
+    @staticmethod
+    def _by_station(addresses):
+        # Before 2.0.54 the source was not saved: an IPv4 was the station's own «визначити», a name was typed.
+        source = addresses.get("staticSource")
+        if source:
+            return source == "station"
+        return cp.is_ipv4(addresses.get("static", ""))
+
+    def _watch_addresses(self):
+        now = self._clock()
+        for device_id, note in list(self._address_notes.items()):
+            if note["state"] == "done" and now - note["at"] > NOTE_KEEP_S:
+                del self._address_notes[device_id]
+        if self._address_watch is None:
+            return
+        pushed = self._pushed()
+        if not pushed:
+            return
+        lan_fn, public_fn = self._address_watch
+        try:
+            lan = lan_fn() or ""
+        except Exception:
+            lan = ""
+        for device_id, addresses in pushed:
+            known = addresses.get("lanIp", "")
+            if lan and known and lan != known and self._by_station(addresses):
+                self._rebind(device_id, known, lan)
+        if self._public_busy or now - self._public_at < PUBLIC_EVERY_S:
+            return
+        self._public_busy, self._public_at = True, now
+
+        def work():
+            try:
+                ip = public_fn() or ""
+            except Exception:
+                ip = ""
+            self._publicRead.emit(ip)
+
+        if self._run_async:
+            threading.Thread(target=work, name="public-ip", daemon=True).start()
+        else:
+            work()
+
+    def _apply_public(self, ip):
+        self._public_busy = False
+        if not ip:
+            return  # no internet: «Зв’язок» says that by itself
+        for device_id, addresses in self._pushed():
+            old = addresses.get("static", "")
+            if not cp.is_ipv4(old) or old == ip:
+                continue
+            if self._by_station(addresses):
+                self._rebind(device_id, old, ip)
+            else:
+                self._note(
+                    device_id,
+                    "failed",
+                    f"IP ПК змінилась ({old} → {ip}), а адресу станції вписано вручну: камера шле на стару",
+                )
+
+    def _rebind(self, device_id, old, new):
+        if device_id in self._rebinding or self._bind_status.get("busy"):
+            return
+        self._rebinding[device_id] = {"old": old, "new": new}
+        self._force_setup.add(device_id)  # the camera is told the new address even in flight: its video is gone anyway
+        self._note(device_id, "working", f"IP ПК змінилась ({old} → {new}): переналаштовую роутер і камеру")
+        self.bindThisNetwork(device_id)
 
     # --- configure the camera itself (over SSH, on the local network) -------------
     def _auto_setup(self, device_id):
         """Point the camera at the pilot's static IP as soon as that is possible and safe."""
         addresses = self._addresses.get(device_id, {})
         address, port = addresses.get("static"), addresses.get("pushPort")
-        if self._camera_setup is None or not address or not port or self._listening_paused:
+        paused = self._listening_paused and device_id not in self._force_setup
+        if self._camera_setup is None or not address or not port or paused:
             return
         # Through the station's own networks: the LAN or ZeroTier (the camera in the field).
         host = self.control_host(device_id)
+        if not host and device_id in self._force_setup:
+            self._force_setup.discard(device_id)
+            self._note(
+                device_id,
+                "failed",
+                "IP ПК змінилась, а до камери немає шляху (локальна мережа чи ZeroTier): вона шле на стару адресу",
+            )
         if device_id in self._setup_busy or not host:
             return
         target = f"udp://{address}:{port}"
@@ -756,6 +900,16 @@ class ConnectionsRuntime(QObject):
 
     def _apply_setup(self, device_id, result):
         self._setup_busy.discard(device_id)
+        if device_id in self._force_setup:
+            self._force_setup.discard(device_id)
+            if result.get("state") in ("configured", "already"):
+                self._note(device_id, "done", f"о {self._wall()} камеру переналаштовано на нову адресу ПК")
+            else:
+                self._note(
+                    device_id,
+                    "failed",
+                    "IP ПК змінилась, а камеру не вдалося переналаштувати: вона шле на стару адресу",
+                )
         self._setup[device_id] = dict(result, at=self._clock())
         addresses = self._addresses.setdefault(device_id, {})
         if result.get("state") in ("configured", "already"):
