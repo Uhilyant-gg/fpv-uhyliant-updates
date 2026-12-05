@@ -99,11 +99,14 @@ Item {
   if (typeof extraWindows === "undefined" || !extraWindows) return []
   var wins = extraWindows.windows || [], out = []
   var list = extraWindows.sources || []
+  // In the simulation the frames follow the stream's preset and the scenarios, as on the flight bar.
+  var sim = root.sim ? setupSim.streams : null
   for (var i = 0; i < list.length; i++) {
    var s = list[i]
    if (s.kind === "map") continue
    var w = s.slot >= 0 ? (wins[s.slot] || {}) : {}
-   out.push({name: s.name, kind: s.kind, number: s.number, slot: s.slot, fps: w.fps || 0})
+   var simmed = sim && s.slot >= 0 ? sim[String(s.channel)] : null
+   out.push({name: s.name, kind: s.kind, number: s.number, slot: s.slot, fps: simmed ? simmed.fps : (w.fps || 0)})
   }
   return out
  }
@@ -271,8 +274,9 @@ Item {
     order: 22
     objectName: "hardwareAudio"
     title: "Звук"
-    value: cameraAudio.text
-    dot: cameraAudio.playing ? root.green : (cameraFeatures.micEnabled ? root.amber : root.grey)
+    // In the simulation: the sound panel's simulated controls (nothing plays).
+    value: root.sim ? setupSim.audioText : cameraAudio.text
+    dot: root.sim ? (setupSim.audioPlaying ? root.green : (setupSim.audio.mic === true ? root.amber : root.grey)) : (cameraAudio.playing ? root.green : (cameraFeatures.micEnabled ? root.amber : root.grey))
    }
 
    actions: [

@@ -91,11 +91,14 @@ Rectangle {
   var known = typeof extraWindows !== "undefined" && extraWindows
   var wins = known ? extraWindows.windows : []
   var sources = known ? extraWindows.sources : []
+  // In the simulation each window's frames and bitrate follow its preset and the scenarios (not the teaching file).
+  var sim = typeof setupSim !== "undefined" && setupSim !== null && setupSim.active ? setupSim.streams : null
   for (var i = 0; i < wins.length; i++) {
    var win = wins[i]
    if (!win.open || win.kind !== "video") continue
    var channel = win.channel === undefined ? -1 : win.channel
-   rows.push({number: win.number || (i + 2), channel: channel, name: win.name || "", fps: win.fps || 0, kbps: win.kbps || 0, main: false})
+   var s = sim ? sim[String(channel)] : null
+   rows.push({number: win.number || (i + 2), channel: channel, name: win.name || "", fps: s ? s.fps : (win.fps || 0), kbps: s ? s.kbps : (win.kbps || 0), main: false})
   }
   return rows
  }

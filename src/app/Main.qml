@@ -666,7 +666,8 @@ ApplicationWindow {
     Shortcut {
         sequence: "M"
         enabled: pages.currentIndex === 1
-        onActivated: cameraAudio.toggleMute()
+        // In the simulation the sound panel's controls only look real: M flips them, nothing reaches the camera.
+        onActivated: setupMode ? setupSim.setAudio("muted", !setupSim.audio.muted) : cameraAudio.toggleMute()
     }
     Shortcut {
         sequence: "1"
