@@ -750,3 +750,138 @@ def test_ipv6_line_uses_the_cameras_addresses_read_by_inspect(tmp_path):
     rt._addresses.setdefault("c1", {})["facts"] = {"ipv6": ["2a0d::5"]}
     rt.checkIpv6("c1")
     assert seen[-1] == ["2a0d::5"] and rt.ipv6["c1"]["text"] == "ok"
+
+
+# --- ★2 (owner, 2026-12-05): «Адреса станції» follows the PC's own address -------------------------------------
+@pytest.fixture
+def watch_runtime(tmp_path):
+    clock = Clock()
+    calls, binds = [], []
+    net = {"lan": "192.168.1.20", "public": "93.170.12.5"}
+
+    def camera_setup(host, address, port):
+        calls.append((host, address, port))
+        return {"state": "configured", "message": "ok", "codec": "h265"}
+
+    def binder(port):
+        binds.append(port)
+        state = "ready" if net["public"] else "no-internet"
+        return {"state": state, "publicIp": net["public"], "lanIp": net["lan"], "message": "Не вдалося"}
+
+    prober = Prober()
+    rt = ConnectionsRuntime(
+        FakeDevices(),
+        cp.ConnectionStore(tmp_path / "c.json"),
+        prober=prober,
+        run_async=False,
+        listen=False,
+        sdp_folder=tmp_path / "sdp",
+        clock=clock,
+        binder=binder,
+        camera_setup=camera_setup,
+        address_watch=(lambda: net["lan"], lambda: net["public"]),
+        wall_clock=lambda: "20:41",
+    )
+    rt.clock, rt.calls, rt.binds, rt.net, rt.store_path, rt.prober = (
+        clock,
+        calls,
+        binds,
+        net,
+        tmp_path / "c.json",
+        prober,
+    )
+    rt.refresh()  # the camera answers on the local network
+    rt.bindThisNetwork("c1")  # the station's own «визначити»
+    rt.select("c1", "static")
+    return rt
+
+
+def test_bound_address_is_the_stations_own(watch_runtime):
+    rt = watch_runtime
+    saved = cp.ConnectionStore(rt.store_path).load()["c1"]
+    assert saved["static"] == "93.170.12.5" and saved["staticSource"] == "station" and saved["lanIp"] == "192.168.1.20"
+    assert rt.calls == [("192.168.1.10", "93.170.12.5", 5600)]
+    assert rt.addressNotes == {}
+
+
+def test_new_public_address_rebinds_and_rewrites_the_camera_even_in_flight(watch_runtime):
+    rt = watch_runtime
+    rt.pauseListening()  # flying
+    rt.net["public"] = "93.170.99.1"
+    rt.clock.now += 61
+    rt.refresh()
+    assert len(rt.binds) == 2, "the router is set up again for the new address"
+    assert rt.addressFor("c1", "static") == "93.170.99.1"
+    assert rt.calls[-1] == ("192.168.1.10", "93.170.99.1", 5600), "the camera is told the new address in flight too"
+    assert rt.addressNotes["c1"] == {
+        "state": "done",
+        "text": "о 20:41 камеру переналаштовано на нову адресу ПК",
+        "at": rt.clock.now,
+    }
+    rt.clock.now += 5
+    rt.refresh()
+    assert len(rt.binds) == 2 and len(rt.calls) == 2, "once"
+    rt.clock.now += 601
+    rt.refresh()
+    assert rt.addressNotes == {}, "a done note goes after 10 minutes"
+
+
+def test_public_address_is_asked_once_a_minute(watch_runtime):
+    rt = watch_runtime
+    asked = []
+    lan, _ = rt._address_watch
+    rt._address_watch = (lan, lambda: asked.append(1) or rt.net["public"])
+    for _ in range(5):
+        rt.clock.now += 5
+        rt.refresh()
+    assert asked == [1]
+    rt.clock.now += 60
+    rt.refresh()
+    assert asked == [1, 1]
+
+
+def test_new_lan_address_only_moves_the_router_forward(watch_runtime):
+    rt = watch_runtime
+    rt.net["lan"] = "192.168.1.33"
+    rt.refresh()
+    assert len(rt.binds) == 2 and len(rt.calls) == 1, "same public address: the camera is not touched"
+    assert cp.ConnectionStore(rt.store_path).load()["c1"]["lanIp"] == "192.168.1.33"
+    note = rt.addressNotes["c1"]
+    assert note["state"] == "done" and "роутер знову пересилає відео" in note["text"]
+
+
+def test_typed_address_is_only_warned_about(watch_runtime):
+    rt = watch_runtime
+    rt.setAddress("c1", "static", "93.170.12.5")  # typed by the pilot
+    rt.net["public"] = "93.170.99.1"
+    rt.clock.now += 61
+    rt.refresh()
+    assert len(rt.binds) == 1 and rt.addressFor("c1", "static") == "93.170.12.5"
+    assert rt.addressNotes["c1"]["state"] == "failed" and "вписано вручну" in rt.addressNotes["c1"]["text"]
+
+
+def test_no_internet_is_not_an_address_change(watch_runtime):
+    rt = watch_runtime
+    rt.net["public"] = ""
+    rt.clock.now += 61
+    rt.refresh()
+    assert len(rt.binds) == 1 and rt.addressNotes == {}
+
+
+def test_unreachable_camera_is_said(watch_runtime):
+    rt = watch_runtime
+    rt.prober.reachable = {}
+    rt.clock.now += 61
+    rt.refresh()  # the camera is gone from the local network
+    rt.net["public"] = "93.170.99.1"
+    rt.clock.now += 61
+    rt.refresh()
+    assert rt.addressNotes["c1"]["state"] == "failed" and "немає шляху" in rt.addressNotes["c1"]["text"]
+
+
+def test_nothing_is_watched_without_the_watch(setup_runtime):
+    rt = setup_runtime
+    rt.refresh()
+    rt.setAddress("c1", "static", "93.170.12.5")
+    rt.refresh()
+    assert rt.addressNotes == {}

@@ -65,6 +65,8 @@ QtObject {
   if ((dishStatus.alerts || []).length) return "Starlink: " + dishStatus.alerts[0]
   return dishStatus.currentlyObstructed ? "Starlink: перешкода в небі" : ""
  }
+ // What happened to the PC's address for pushed video (★2): working / done go to «Станція: …», failed is the break.
+ readonly property var addressNote: rtKnown && deviceId !== "" && connectionsRuntime.addressNotes ? (connectionsRuntime.addressNotes[deviceId] || ({})) : ({})
  readonly property bool fcLive: typeof fcLink !== "undefined" && fcLink !== null && fcLink.streaming === true
  readonly property bool fcSeen: typeof flightAlerts !== "undefined" && flightAlerts !== null && flightAlerts.telemetrySeen === true
 
@@ -89,6 +91,7 @@ QtObject {
  readonly property var channel: {
   if (none) return line("off")
   if (ztBad) return line("bad", "ZeroTier: " + ztText)
+  if (kind === "static" && addressNote.state === "failed") return line(lost || !playing ? "bad" : "warn", addressNote.text)
   if (lost) {
    if (code === "camera-unreachable") {
     if (kind === "starlink" || dish) {
@@ -194,6 +197,7 @@ QtObject {
   var out = []
   if (none) return out
   if (lost) out.push(lan || kind === "cloud" || kind === "starlink" ? "шукаю камеру кожні 2 с і перепідключаю відео" : "чекаю відео від камери й перепідключаю його")
+  if (kind === "static" && (addressNote.state === "working" || addressNote.state === "done")) out.push(addressNote.text)
   if (transport === "tcp") out.push("показую відео по TCP, кожні 30 с пробую UDP")
   var m = /запас (\d+) %/.exec(fecStatus.text || "")
   if (fecStatus.state === "ready" && m) out.push("захист від втрат " + m[1] + " %")

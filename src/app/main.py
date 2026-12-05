@@ -163,6 +163,7 @@ def main():
     from rtp_relay import RtpRelay
     from connection_profiles import ConnectionStore
     from connections_runtime import ConnectionsRuntime
+    import push_video
     from zerotier_local import ZeroTierLocal
     import camera_setup
     import camera_inspect
@@ -418,6 +419,8 @@ def main():
         listen=not x.first_run_acceptance_smoke,
         sdp_folder=ACCOUNT_DATA / 'push-video',
         relay=RtpRelay,
+        # «Адреса станції» follows the PC's own address (owner, 2026-12-05, ★2).
+        address_watch=None if x.first_run_acceptance_smoke else (push_video.lan_address, push_video.public_ip_https),
     )
 
     def join_camera_network(device_id, network):

@@ -181,6 +181,15 @@ class Upnp:
             "<NewLeaseDuration>0</NewLeaseDuration>"
         )
         try:
+            # The station's own earlier mapping of this port (to the PC's old address) would refuse the new one.
+            self._soap(
+                *control,
+                "DeletePortMapping",
+                f"<NewRemoteHost></NewRemoteHost><NewExternalPort>{int(port)}</NewExternalPort><NewProtocol>UDP</NewProtocol>",
+            )
+        except OSError:
+            pass
+        try:
             self._soap(*control, "AddPortMapping", arguments)
         except OSError:
             return False
