@@ -14,6 +14,7 @@ import socket
 import threading
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
+from simulation import NOT_SIMULATED, Simulated
 
 REFRESH_MS = 5000
 # Adapters that are never the way to a camera.
@@ -106,7 +107,7 @@ def describe(adapters, camera_host=""):
     }
 
 
-class PcNetwork(QObject):
+class PcNetwork(Simulated, QObject):
     changed = Signal()
     _ready = Signal(object)
 
@@ -161,4 +162,6 @@ class PcNetwork(QObject):
 
     @Property("QVariantMap", notify=changed)
     def state(self):
+        if (v := self.simulated('state')) is not NOT_SIMULATED:
+            return v
         return dict(self._state)

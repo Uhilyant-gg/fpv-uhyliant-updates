@@ -12,7 +12,9 @@ Item {
  signal measureDelay()
  // Everything about the network and the link lives here (owner, 2026-12-02): the channel, the
  // internet on this PC, ZeroTier, the dish in short, the charts and the PC network in detail.
- readonly property string deviceId: typeof devicesModel !== "undefined" && devicesModel ? devicesModel.activeId : ""
+ // In the simulation: the simulated camera (its id is "") and its simulated link.
+ readonly property bool sim: typeof setupSim !== "undefined" && setupSim !== null && setupSim.active
+ readonly property string deviceId: !sim && typeof devicesModel !== "undefined" && devicesModel ? devicesModel.activeId : ""
  readonly property string kind: typeof connectionsRuntime !== "undefined" && connectionsRuntime ? (connectionsRuntime.selected[deviceId] || "") : ""
  readonly property var link: typeof connectionsRuntime !== "undefined" && connectionsRuntime ? ((connectionsRuntime.statuses[deviceId] || {})[kind] || ({})) : ({})
  readonly property var doctor: typeof linkDoctor !== "undefined" && linkDoctor ? (linkDoctor.details || ({})) : ({})

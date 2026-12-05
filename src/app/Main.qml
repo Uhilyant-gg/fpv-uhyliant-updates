@@ -850,7 +850,8 @@ ApplicationWindow {
                 keysChannel: w.keysChannel
                 cameraName: w.setupMode ? "Симуляція" : devicesModel.activeName
                 presetName: videoPresets.label
-                linkKind: w.setupMode ? "starlink" : (connectionsRuntime.selected[devicesModel.activeId] || "")
+                // In the simulation the simulated camera (its id is "") and its simulated link.
+                linkKind: connectionsRuntime.selected[w.setupMode ? "" : devicesModel.activeId] || ""
                 linkKindLabel: {
                     var k = linkKind;
                     var types = connectionsRuntime.types;
@@ -859,10 +860,7 @@ ApplicationWindow {
                             return types[i].label;
                     return "";
                 }
-                linkStatus: w.setupMode ? ({
-                        state: "available",
-                        label: "48 мс"
-                    }) : ((connectionsRuntime.statuses[devicesModel.activeId] || {})[linkKind] || ({}))
+                linkStatus: (connectionsRuntime.statuses[w.setupMode ? "" : devicesModel.activeId] || {})[linkKind] || ({})
                 linkHistory: w.setupMode ? setupSim.linkHistory : linkMonitor.history
                 starlinkText: w.setupMode ? setupSim.starlinkText : ""
                 linkLost: w.setupMode ? setupSim.linkLost : linkMonitor.lost
@@ -973,7 +971,7 @@ ApplicationWindow {
                 // Setting up the flight screen: a picture that moves stands in for the camera's video.
                 Image {
                     objectName: "setupVideo"
-                    visible: w.setupMode && !setupSim.videoEffect.lost
+                    visible: w.setupMode && (!setupSim.videoEffect.lost || setupSim.videoEffect.lastFrame === true)
                     source: "setup-view.jpg"
                     fillMode: Image.PreserveAspectCrop
                     // Swapped with a window (the map on the big screen): the picture takes that window's place, like the video.
@@ -986,7 +984,7 @@ ApplicationWindow {
                     x: box ? box.x : -parent.width * 0.06 + Math.sin(phase) * parent.width * 0.05
                     y: box ? box.y : -parent.height * 0.06 + Math.cos(phase * 0.7) * parent.height * 0.04
                     NumberAnimation on phase {
-                        running: w.setupMode && !setupSim.paused
+                        running: w.setupMode && !setupSim.paused && setupSim.videoEffect.frozen !== true
                         from: 0
                         to: Math.PI * 2
                         duration: 24000
@@ -998,7 +996,7 @@ ApplicationWindow {
                     id: setupDemo
                     objectName: "setupDemoVideo"
                     readonly property string url: w.setupMode ? extraWindows.demoUrl("demo-main") : ""
-                    // A bad simulated link: the picture holds, then goes; lost packets make it stutter.
+                    // A bad simulated link: the picture holds its last frame (as linkMonitor.lastFrameUrl); lost packets make it stutter.
                     // The simulated link and this stream's simulated preset (a weak one: a softer picture).
                     readonly property var effect: Object.assign({}, setupSim.videoEffect, {
                         soft: (setupSim.videoEffect.softs || {})["0"] || 0
@@ -1012,7 +1010,7 @@ ApplicationWindow {
                             w.demoSync(setupDemoPlayer);
                         }
                     }
-                    visible: url !== "" && effect.lost !== true
+                    visible: url !== "" && (effect.lost !== true || effect.lastFrame === true)
                     readonly property var box: videoOut.box
                     x: box ? box.x : 0
                     y: box ? box.y : 0
@@ -1077,6 +1075,13 @@ ApplicationWindow {
                             id: demoZoom
                             objectName: "demoVideoZoom"
                         }
+                    }
+                    // The link is lost: the last picture stays, a little darker, like the real «lastFrame».
+                    Rectangle {
+                        objectName: "setupLastFrame"
+                        anchors.fill: parent
+                        visible: setupDemo.effect.lastFrame === true
+                        color: "#40000000"
                     }
                     // The licence of the teaching video asks to name its author.
                     Text {
@@ -1426,7 +1431,7 @@ ApplicationWindow {
                         Text {
                             objectName: "linkBannerFrozen"
                             anchors.horizontalCenter: parent.horizontalCenter
-                            visible: linkMonitor.lost && linkMonitor.lastFrameUrl !== ""
+                            visible: linkMonitor.lost && linkMonitor.lastFrameShown
                             text: "На екрані — останній кадр перед втратою"
                             color: "white"
                             font.pixelSize: 14

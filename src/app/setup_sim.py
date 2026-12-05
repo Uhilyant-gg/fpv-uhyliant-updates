@@ -19,7 +19,9 @@ from pathlib import Path
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
+from connection_profiles import status_entry
 from demo_track import DemoTrack
+from link_doctor import diagnose, outage_side
 
 # (group, key, label, what the banner says)
 SCENARIO_LIST = (
@@ -44,6 +46,14 @@ GROUPS = (('link', 'Зв’язок'), ('starlink', 'Starlink'), ('drone', 'Др
 ALERTS = {key: alert for _, key, _, alert in SCENARIO_LIST}
 TOUR_S = 15  # «Показати все по черзі»: each scenario this long
 LATENCY_AHEAD_S = 0.8  # «Висока затримка»: the data run ahead of the picture by this much
+# The link scenarios, one set of numbers for every place that shows them (the flight bar, the OSD, «Зв’язок»,
+# the advice, the banners): the simulated camera is reached «Через Starlink», like the real one.
+LINK_KIND = 'starlink'
+LOSS_PCT = 6.0  # «Втрати пакетів»
+WEAK_LOSS_PCT = 2.0  # «Слабкий сигнал»: noise and stripes on the video are packets lost on the way
+LATENCY_MS = 190  # «Висока затримка»: the ping to the drone
+GOOD_MS = 48
+RESTORED_SHOWN_S = 3.0  # «Зв’язок відновлено» after «Обрив відео», as link_monitor.RESTORED_SHOWN_S
 
 AUDIO_DEFAULT = {'muted': False, 'volume': 70, 'mic': True, 'micVolume': 60, 'rate': 8000}
 TRACK = Path(__file__).resolve().parent / 'demo' / 'demo-track.json'
@@ -102,6 +112,10 @@ class SetupSimRuntime(QObject):
         self._live_at = None
         self._audio = dict(AUDIO_DEFAULT)
         self._snap = {}
+        self._outages = []  # «Обрив відео» switched off: recorded like link_doctor records a real outage
+        self._outage_from = None  # (clock, wall-clock text) while «Обрив відео» is on
+        self._outage_code, self._outage_text = '', ''
+        self._restored_at = None
         self._timer = QTimer(self)
         self._timer.setInterval(interval_ms)
         self._timer.timeout.connect(self._tick)
@@ -120,6 +134,7 @@ class SetupSimRuntime(QObject):
         self._rec_at = self._live_at = None
         self._data_t = None
         self._last_fresh = None
+        self._outages, self._outage_from, self._restored_at = [], None, None
         self._timer.start()
         self._refresh()
 
@@ -285,7 +300,8 @@ class SetupSimRuntime(QObject):
         bearing = math.degrees(math.atan2(-east, -north)) % 360
         gps = not self._has('gpsLost')
         lost = self._has('dropout')
-        stale = self._has('telemetry')
+        # The flight controller's data come through the camera: «Обрив відео» (the camera does not answer) stops them too.
+        stale = self._has('telemetry') or lost
         mode = 'RTL' if self._has('failsafe') else 'ACRO'
         current = (
             0.0 if self._has('disarmed') else round(16 + 0.7 * (f['groundSpeed'] - 15) + 3 * max(0.0, f['climb']), 1)
@@ -356,30 +372,94 @@ class SetupSimRuntime(QObject):
         preset = self._preset(0)
         return int(preset['kbps']) if preset else 4096
 
+    def _loss_pct(self):
+        """Packets lost on the way, the same number in the flight bar, the OSD, «Зв’язок» and the advice."""
+        loss = max(LOSS_PCT if self._has('loss') else 0.0, WEAK_LOSS_PCT if self._has('weak') else 0.0)
+        return loss or 0.3
+
+    def _sent_kbps(self):
+        """What the camera sends (its /metrics): the preset's bitrate, moving a little like a real encoder."""
+        return int(self._kbps() * (1 + 0.06 * math.sin(self._elapsed() / 3)))
+
+    def _drone_ms(self):
+        """The ping to the drone (owner, 2026-12-05: «пінг не міняється»): the one number on the flight bar, its
+        graph, «Зв’язок», the OSD «Зв’язок по IP» and the delay split. Lost packets are resent and queue up: a
+        higher, jumpy ping with spikes; a weak signal: higher still and unsteady."""
+        t = self._elapsed()
+        ms = GOOD_MS
+        if self._has('loss'):
+            spike = 35 if int(t * 1.3) % 5 == 0 else 0
+            ms = max(ms, round(105 + 25 * math.sin(t * 2.1) + spike))  # ≈ 80…165 ms
+        if self._has('weak'):
+            spike = 45 if int(t * 1.7) % 4 == 0 else 0
+            ms = max(ms, round(160 + 40 * math.sin(t * 1.3) + 15 * math.sin(t * 4.7) + spike))  # ≈ 105…260 ms
+        if self._has('latency'):
+            ms = max(ms, LATENCY_MS)
+        return ms
+
     def _link_doctor(self):
+        if self._has('dropout'):
+            # The camera does not answer: no stream at all (as link_doctor.details without a stream).
+            base = {
+                'internet': True,
+                'hasStream': False,
+                'lossPct': 0.0,
+                'jitterMs': 0.0,
+                'kbps': 0,
+                'codec': '',
+                'keyframeS': None,
+                'smoothingMs': 0,
+            }
+            return dict(diagnose(LINK_KIND, True, internet=True, camera_reachable=False), details=base)
+        loss = self._loss_pct()
+        jitter = 18.0 if self._has('loss') else 4.0
+        if self._has('latency') or self._has('weak'):
+            jitter = max(jitter, 45.0)
         base = {
             'internet': True,
-            'hasStream': not self._has('dropout'),
-            'lossPct': 0.3,
-            'jitterMs': 4.0,
-            'kbps': int(self._kbps() * (1 + 0.06 * math.sin(self._elapsed() / 3))),
+            'hasStream': True,
+            'lossPct': loss,
+            'jitterMs': jitter,
+            # What reaches the station: what the camera sends less what is lost on the way.
+            'kbps': int(self._sent_kbps() * (1 - loss / 100)),
             'codec': 'H.265',
             'keyframeS': 1.0,
             'smoothingMs': 40,
         }
-        verdict = {'code': 'ok', 'level': 'ok', 'text': ''}
-        if self._has('dropout'):
-            base.update(kbps=0, lossPct=100.0)
-            verdict = {'code': 'no-picture', 'level': 'lost', 'text': 'Відео не надходить (симуляція обриву)'}
-        elif self._has('loss'):
-            base.update(lossPct=6.2, jitterMs=18.0, kbps=int(self._kbps() * 0.8))
-            verdict = {'code': 'loss', 'level': 'warning', 'text': 'Втрачено 6,2 % пакетів · відео може сипатися'}
-        elif self._has('latency') or self._has('weak'):
-            base.update(jitterMs=45.0)
-            verdict = {'code': 'jitter', 'level': 'warning', 'text': 'Відео приходить нерівно · можливі посмикування'}
-        elif self._has('obstruction'):
+        # The verdict the real station gives for these numbers (link_doctor.diagnose).
+        verdict = diagnose(LINK_KIND, False, base)
+        if verdict['code'] == 'ok' and self._has('obstruction'):
             verdict = {'code': 'starlink', 'level': 'warning', 'text': 'Starlink: перешкода в небі'}
         return dict(verdict, details=base)
+
+    def _follow_outage(self, doctor):
+        """«Обрив відео» on, then off: one outage in «Зв’язок» (when, how long, the side), «Зв’язок відновлено»."""
+        if self._has('dropout'):
+            if self._outage_from is None:
+                self._outage_from = (self._clock(), time.strftime('%H:%M:%S', time.localtime(self._wall())))
+                self._outage_code, self._outage_text = doctor['code'], doctor['text']
+            return
+        if self._outage_from is None:
+            return
+        started, at = self._outage_from
+        # The dish names the cause afterwards when it knows it (starlink_runtime.lastOutageCause).
+        cause = 'перешкода в небі (дерева, будівлі, корпус дрона)' if self._has('obstruction') else ''
+        self._outages.append(
+            {
+                'time': at,
+                'seconds': max(1, round(self._clock() - started)),
+                'side': outage_side(self._outage_code, LINK_KIND, cause),
+                'cause': cause or self._outage_text,
+                'code': self._outage_code,
+                'kind': LINK_KIND,
+            }
+        )
+        del self._outages[:-50]
+        self._outage_from = None
+        self._restored_at = self._clock()
+
+    def _just_restored(self):
+        return self._restored_at is not None and self._clock() - self._restored_at < RESTORED_SHOWN_S
 
     def _starlink(self):
         obstructed = self._has('obstruction')
@@ -470,64 +550,55 @@ class SetupSimRuntime(QObject):
 
     def _compute(self):
         lost = self._has('dropout')
-        latency = 190 if self._has('latency') else 48
+        latency = self._drone_ms()
         rec = self._rec_at is not None
         live = self._live_at is not None
         hot = self._has('hot')
         tel = self._telemetry()
         doctor = self._link_doctor()
+        self._follow_outage(doctor)
+        outages = self._demo_outages() + self._outages
+        # The delay in two parts and the advice from the very numbers shown elsewhere (link_doctor._update_advice).
+        split = (
+            None
+            if lost
+            else link_advice.delay_split(latency, doctor['details'].get('smoothingMs', 0), 0, self.decode_ms())
+        )
         return {
-            'telemetry': {'telemetry': tel, 'available': not self._has('telemetry'), 'error': ''},
+            'telemetry': {'telemetry': tel, 'available': not (self._has('telemetry') or lost), 'error': ''},
             'linkMonitor': {
                 'lost': lost,
                 'lostSeconds': int(self._since_on('dropout')) if lost else 0,
-                'justRestored': False,
+                'justRestored': self._just_restored(),
                 'history': list(self._history),
                 'frameSize': '1280×720',
                 'fps': self._fps(),
+                # The teaching video itself holds its last picture (videoEffect.lastFrame): no file of a frame.
+                'lastFrameUrl': '',
+                'lastFrameShown': lost,
             },
-            # What the camera sends: the preset's bitrate; the received one is lower while «Втрати».
-            'cameraMetrics': {'sent': {} if self._has('dropout') else {'0': self._kbps()}},
+            # What the camera sends; what reaches the station (linkDoctor kbps) is less by the lost packets.
+            'cameraMetrics': {'sent': {} if lost else {'0': self._sent_kbps()}},
             'linkDoctor': {
                 'code': doctor['code'],
                 'level': doctor['level'],
                 'text': doctor['text'],
                 'details': doctor['details'],
-                # Two outages for show in «Зв’язок» and how their side is named.
-                'outages': [
-                    {
-                        'time': '12:04:51',
-                        'seconds': 4,
-                        'side': 'тарілка',
-                        'cause': 'перешкода в небі (дерева, будівлі, корпус дрона)',
-                    },
-                    {
-                        'time': '12:09:17',
-                        'seconds': 2,
-                        'side': 'інтернет / сервер',
-                        'cause': 'Starlink працював — причина між Starlink і ПК (інтернет, ZeroTier)',
-                    },
-                ],
+                # Two outages for show in «Зв’язок» and how their side is named, then each «Обрив відео».
+                'outages': outages,
                 # «Зв’язок»: the delay in two parts and the advice, from the simulated link (R2 ideas 1, 8).
-                'delaySplit': (
-                    {}
-                    if lost
-                    else link_advice.delay_split(latency, doctor['details'].get('smoothingMs', 0), 0, self.decode_ms())
-                ),
+                'delaySplit': split or {},
                 'advice': link_advice.advice(
-                    doctor['code'],
-                    doctor['details'],
-                    [{'side': 'тарілка'}, {'side': 'тарілка'}] if self._has('dropout') else [],
-                    'starlink',
-                    None
-                    if lost
-                    else link_advice.delay_split(latency, doctor['details'].get('smoothingMs', 0), 0, self.decode_ms()),
+                    doctor['code'], {} if lost else doctor['details'], outages, LINK_KIND, split
                 ),
             },
-            'starlinkDish': self._starlink(),
+            'starlinkDish': self._dish_through_camera(lost),
             'connections': {
-                'selected': {'': 'starlink'},
-                'statuses': {'': {'starlink': {'state': 'available', 'latencyMs': latency, 'label': f'{latency} мс'}}},
+                'selected': {'': LINK_KIND},
+                # The ping to the drone: none while the camera does not answer.
+                'statuses': {
+                    '': {LINK_KIND: status_entry('unavailable') if lost else status_entry('available', latency)}
+                },
                 'cameraFacts': {
                     '': {
                         'summary': 'OpenIPC fpv · SSC30KQ (симуляція)',
@@ -572,9 +643,9 @@ class SetupSimRuntime(QObject):
                 '352x288 25 к/с, 640x480 25 к/с, 720x576 25 к/с · станція змінює: бітрейт, розмір, кадри, повний кадр',
             },
             'fcLink': {
-                'text': ('даних немає · ' if self._has('telemetry') else 'дані надходять · ')
+                'text': ('даних немає · ' if self._has('telemetry') or lost else 'дані надходять · ')
                 + 'MAVLink · порт ttyS2 · 115200 · Betaflight',
-                'streaming': not self._has('telemetry'),
+                'streaming': not (self._has('telemetry') or lost),
             },
             'controller': {
                 'health': 'ready',
@@ -586,6 +657,17 @@ class SetupSimRuntime(QObject):
                 'serverPingMs': (160 if self._has('latency') else 41) + int(3 * math.sin(self._elapsed() / 2))
             },
             'videoPresets': {'label': 'Авто'},
+            # «Зв’язок» → «Мережа ПК» and the DNS check: this PC's side, fine in every link scenario (the link
+            # breaks on the drone's side); the DNS servers answer over the PC's own internet.
+            'pcNetwork': {
+                'state': {
+                    'state': 'ready',
+                    'text': 'Ethernet 192.168.1.20 · 1000 Мбіт/с',
+                    'detail': 'Камера — через Starlink та інтернет, не в мережі цього ПК: так і має бути.',
+                    'fix': False,
+                }
+            },
+            'dnsPing': self._dns_ping(),
             'dvr': {
                 'recording': rec,
                 'canStart': not self._has('disk'),
@@ -610,6 +692,51 @@ class SetupSimRuntime(QObject):
                 'elapsedText': _mmss(self._clock() - self._live_at) if live else '',
                 'bitrateText': '2,5 Мбіт/с',
             },
+        }
+
+    def _dish_through_camera(self, lost):
+        """The dish is read through the camera: while it does not answer (Обрив відео), neither does the dish
+        (as starlink_runtime after a failed poll: its last status kept, no headings)."""
+        dish = self._starlink()
+        if lost:
+            dish = dict(
+                dish,
+                available=False,
+                reason='Антена Starlink не відповідає через камеру',
+                droneHeading=-1.0,
+                dishHeading=-1.0,
+            )
+        return dish
+
+    @staticmethod
+    def _demo_outages():
+        return [
+            {
+                'time': '12:04:51',
+                'seconds': 4,
+                'side': 'тарілка',
+                'cause': 'перешкода в небі (дерева, будівлі, корпус дрона)',
+            },
+            {
+                'time': '12:09:17',
+                'seconds': 2,
+                'side': 'інтернет / сервер',
+                'cause': 'Starlink працював — причина між Starlink і ПК (інтернет, ZeroTier)',
+            },
+        ]
+
+    def _dns_ping(self):
+        import dns_ping
+
+        results = [
+            {'name': name, 'host': host, 'ms': 18 + k * 4, 'answered': 3, 'tries': 3}
+            for k, (name, host) in enumerate(dns_ping.SERVERS)
+        ]
+        return {
+            'running': False,
+            'results': results,
+            'summary': dns_ping.summary(results),
+            'checkedAt': time.strftime('%H:%M:%S', time.localtime(self._wall())),
         }
 
     # This PC's own share of the video delay, timed by the station (decode_probe): the simulation shows the real one.
@@ -668,8 +795,12 @@ class SetupSimRuntime(QObject):
             'blocks': 1.0 if self._has('loss') else 0.0,
             'noise': 1.0 if self._has('weak') else 0.0,
             'stutter': self._has('loss'),
-            'frozen': self._has('dropout') and self._since_on('dropout') < 1.5,
+            # No frames come: every teaching video stands still (no frames are counted on the flight bar)...
+            'frozen': self._has('dropout'),
+            # ...the other streams' windows go black after a moment...
             'lost': self._has('dropout') and self._since_on('dropout') >= 1.5,
+            # ...and the main one keeps its last picture under the OSD, like linkMonitor.lastFrameUrl.
+            'lastFrame': self._has('dropout'),
         }
 
     @Property(int, notify=changed)
@@ -694,6 +825,8 @@ class SetupSimRuntime(QObject):
 
     @Property(str, notify=changed)
     def starlinkText(self):
+        if self._has('dropout'):
+            return ''  # the dish is reached through the camera: starlinkDish says «не відповідає» by itself
         if self._has('dishUpdate'):
             return 'оновлюється'
         return 'перешкода в небі' if self._has('obstruction') else 'на зв’язку'
