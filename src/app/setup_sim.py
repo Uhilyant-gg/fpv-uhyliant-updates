@@ -20,9 +20,15 @@ from pathlib import Path
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
+import camera_features
+import camera_guard
+import dvr
+from broadcast_runtime import TEXT as BROADCAST_TEXT
 from demo_track import DemoTrack
+from dvr_runtime import LOW_SPACE_BYTES
 from link_doctor import SIDE_BY_STARLINK
 from starlink_safety import StarlinkUpdateGate
+from video_presets import SIM_USB_MODES, USB_CHANNEL, mbps
 
 # (group, key, label, what the banner says)
 SCENARIO_LIST = (
@@ -65,12 +71,16 @@ DISH_UPDATE_S = 60  # «Оновлення антени»: the dish writes its n
 OBSTRUCTED_CAUSE = 'перешкода в небі (дерева, будівлі, корпус дрона)'  # as starlink_dish.outage_cause names it
 
 AUDIO_DEFAULT = {'muted': False, 'volume': 70, 'mic': True, 'micVolume': 60, 'rate': 8000}
+
+# Group «Станція»: the station's recording disk and the camera's own health. Each value is made once and
+# every place shows it through the station's own code (dvr, camera_features, camera_guard), so the REC
+# hint, «Обладнання», the warning and the camera check always say the same.
+SIM_FREE_BYTES = int(48.2 * 1024**3)
+SIM_FREE_LOW_BYTES = int(1.2 * 1024**3)  # «Мало місця»: under LOW_SPACE_BYTES, recording still starts
+SIM_CAMERA = {'tempC': 58, 'load': 0.4}
+SIM_CAMERA_HOT = {'tempC': 92, 'load': 1.3}  # «Камера перегріта»: over 90 °C
+SIM_FIRMWARE = {'firmware': 'OpenIPC', 'variant': 'fpv', 'version': '2.6.03.01'}
 TRACK = Path(__file__).resolve().parent / 'demo' / 'demo-track.json'
-
-
-def _mmss(seconds):
-    seconds = int(max(0, seconds))
-    return f'{seconds // 60:02d}:{seconds % 60:02d}'
 
 
 def _sim_sky_map(obstructed, size=61):
@@ -593,15 +603,122 @@ class SetupSimRuntime(QObject):
             'flightMb': round((down + up) / 8 * self._elapsed(), 1),
         }
 
+    # --- group «Станція» and the parts shown only (REC, LIVE, Кам 2, sound) ------------------------
+    def _free_bytes(self):
+        """The recording disk: «Мало місця» leaves 1,2 ГБ; a recording for show eats it at the main stream's rate."""
+        free = SIM_FREE_LOW_BYTES if self._has('disk') else SIM_FREE_BYTES
+        if self._rec_at is not None:
+            free -= int(self._kbps() * 1000 / 8 * max(0.0, self._clock() - self._rec_at))
+        return max(0, free)
+
+    def _dvr(self):
+        """REC for show, in the words of the station's own recorder (dvr)."""
+        rec = self._rec_at is not None
+        free = self._free_bytes()
+        return {
+            'recording': rec,
+            'canStart': not rec,
+            'elapsedText': dvr.format_duration(self._clock() - self._rec_at) if rec else '',
+            'freeSpaceText': dvr.format_free_space(free),
+            'lowSpace': free < LOW_SPACE_BYTES,
+            'composed': False,
+            'status': '',
+            'statusLevel': '',
+        }
+
+    def _camera_health(self):
+        return dict(SIM_CAMERA_HOT if self._has('hot') else SIM_CAMERA, videoService=True)
+
+    def _camera_features(self):
+        features = {
+            'health': self._camera_health(),
+            'usb': {
+                'supported': True,
+                'device': 'AV2USB (тепловізор)',
+                'thermal': True,
+                'enabled': True,
+                'controls': ['bitrate', 'size', 'fps', 'gopSize'],
+                'modes': [dict(m) for m in SIM_USB_MODES],
+            },
+        }
+        return {
+            'features': features,
+            'healthText': camera_features.health_text(features),
+            'usbText': camera_features.usb_text(features),
+        }
+
+    def _camera_guard(self):
+        """«Перевірити камеру»: the camera's answers for show, read by the station's own check."""
+        answers = {
+            'release': SIM_FIRMWARE['version'],
+            'overlay': 'overlay 5120 3072 2048 60% /overlay',
+            'majestic': '1234',
+            'guard': f'{camera_guard.SCRIPT_MD5}\n567',
+            'fsErrors': '0',
+            'temp': str(self._camera_health()['tempC']),
+            'uptime': str(3600 + int(self._elapsed())),
+        }
+        return {'message': 'Перевірено о 12:00 (симуляція)', 'report': camera_guard.check_report(answers)}
+
+    @staticmethod
+    def _camera_verdict(doctor, health):
+        """«Зв’язок» names a hot camera while the link itself is fine, as link_doctor does with a real one."""
+        warning = camera_features.health_warning({'health': health})
+        if warning and doctor['level'] == 'ok':
+            return dict(doctor, code='camera-health', level='warning', text=warning)
+        return doctor
+
+    def _stream(self, channel):
+        """Frames and kbit/s of a stream in a window (Кам 2...) as they reach the station: its preset, and the
+        link scenarios on top, as for Кам 1 (it comes over the same link)."""
+        preset = self._preset(channel)
+        fps = int(preset['fps']) if preset else 25
+        kbps = int(preset['kbps']) if preset else 1024
+        if self._has('dropout'):
+            return {'fps': 0, 'kbps': 0}
+        if self._has('loss'):
+            fps, kbps = int(fps * 0.6) + int(3 * math.sin(self._elapsed() * 1.7)), int(kbps * 0.8)
+        elif self._has('weak'):
+            fps -= 3 - int(2 * math.sin(self._elapsed()))
+        return {'fps': max(0, fps), 'kbps': kbps}
+
+    def _preset_label(self):
+        """videoPresets.label (the main stream): the preset picked in the simulation, or «Авто»."""
+        preset = self._preset(0)
+        if not preset:
+            return 'Авто'
+        if preset.get('auto'):
+            return f"Авто · {mbps(preset['kbps'])} Мбіт/с · {preset['fps']} к/с"
+        return f"{preset['key']} · {preset['name']} · {mbps(preset['kbps'])} Мбіт/с"
+
+    def _broadcast(self):
+        """LIVE for show. What it sends and at what bitrate are the station's own settings (not in here); a lost
+        drone signal is said in the station's own words (the broadcast goes on with its card)."""
+        live = self._live_at is not None
+        status, level = '', ''
+        if live:
+            status, level = 'Трансляція йде (симуляція: нічого не надсилається).', 'ok'
+            if self._has('dropout'):
+                status, level = BROADCAST_TEXT['video-lost'] + ' (Симуляція: нічого не надсилається.)', 'info'
+        return {
+            'destinationSet': True,
+            'destinationMasked': 'rtmp://a.rtmp.youtube.com/live2/•••',
+            'protocol': 'rtmp',
+            'needsFrames': False,
+            'active': live,
+            'streaming': live,
+            'canStart': not live,
+            'status': status,
+            'statusLevel': level,
+            'elapsedText': dvr.format_duration(self._clock() - self._live_at) if live else '',
+        }
+
     def _compute(self):
         lost = self._has('dropout')
         latency = 190 if self._has('latency') else 48
-        rec = self._rec_at is not None
-        live = self._live_at is not None
-        hot = self._has('hot')
         tel = self._telemetry()
         tel['ages'] = self._ages(tel)
-        doctor = self._link_doctor()
+        doctor = self._camera_verdict(self._link_doctor(), self._camera_health())
         snap = {
             'telemetry': {'telemetry': tel, 'available': not self._has('telemetry'), 'error': ''},
             'linkMonitor': {
@@ -658,45 +775,16 @@ class SetupSimRuntime(QObject):
                     '': {
                         'summary': 'OpenIPC fpv · SSC30KQ (симуляція)',
                         'starlinkFromCamera': True,
-                        'video': {'codec': 'h265', 'size': '1280x720', 'fps': 30, 'bitrateKbps': 4096, 'gopS': 1},
+                        **SIM_FIRMWARE,
+                        # «у камері задано» in «Обладнання»: the preset picked for Кам 1.
+                        'video': self._camera_video(),
                     }
                 },
                 'zerotierState': 'ok',
                 'zerotierText': '',
             },
-            'cameraGuard': {
-                'message': 'Перевірено о 12:00 (симуляція)',
-                'report': [
-                    {'name': 'Прошивка', 'ok': True, 'text': '2.6.03.01'},
-                    {'name': 'Вільне місце', 'ok': True, 'text': '2 МБ'},
-                    {'name': 'Відео-сервіс', 'ok': True, 'text': 'працює'},
-                    {'name': 'Сторож камери', 'ok': True, 'text': 'працює'},
-                    {'name': 'Пам’ять камери', 'ok': True, 'text': 'без помилок'},
-                    {'name': 'Температура', 'ok': not hot, 'text': '92 °C' if hot else '58 °C'},
-                ],
-            },
-            'cameraFeatures': {
-                'features': {
-                    'health': {'videoService': True, 'tempC': 92 if hot else 58},
-                    'usb': {
-                        'supported': True,
-                        'device': 'AV2USB (тепловізор)',
-                        'thermal': True,
-                        'enabled': True,
-                        'controls': ['bitrate', 'size', 'fps', 'gopSize'],
-                        'modes': [
-                            {'size': '352x288', 'fps': 25},
-                            {'size': '640x480', 'fps': 25},
-                            {'size': '720x576', 'fps': 25},
-                        ],
-                    },
-                },
-                'healthText': 'ПЕРЕГРІВ · чип 92 °C — дайте камері охолонути'
-                if hot
-                else 'відеосервіс працює · чип 58 °C · навантаження 0,4',
-                'usbText': 'AV2USB (тепловізор): камера кодує, потік на бічній панелі · режими карти захоплення: '
-                '352x288 25 к/с, 640x480 25 к/с, 720x576 25 к/с · станція змінює: бітрейт, розмір, кадри, повний кадр',
-            },
+            'cameraGuard': self._camera_guard(),
+            'cameraFeatures': self._camera_features(),
             'fcLink': {
                 'text': ('даних немає · ' if self._has('telemetry') else 'дані надходять · ')
                 + 'MAVLink · порт ttyS2 · 115200 · Betaflight',
@@ -711,31 +799,11 @@ class SetupSimRuntime(QObject):
             'groupServer': {
                 'serverPingMs': (160 if self._has('latency') else 41) + int(3 * math.sin(self._elapsed() / 2))
             },
-            'videoPresets': {'label': 'Авто'},
-            'dvr': {
-                'recording': rec,
-                'canStart': not self._has('disk'),
-                'elapsedText': _mmss(self._clock() - self._rec_at) if rec else '',
-                'freeSpaceText': 'вільно 0,4 ГБ' if self._has('disk') else 'вільно 48,2 ГБ',
-                'lowSpace': self._has('disk'),
-                'composed': False,
-                'status': '',
-                'statusLevel': '',
-            },
-            'broadcast': {
-                'destinationSet': True,
-                'destinationMasked': 'rtmp://a.rtmp.youtube.com/live2/•••',
-                'protocol': 'rtmp',
-                'needsFrames': False,
-                'contentLabel': 'відео з OSD',
-                'active': live,
-                'streaming': live,
-                'canStart': True,
-                'status': 'Трансляція йде (симуляція: нічого не надсилається).' if live else '',
-                'statusLevel': 'ok' if live else '',
-                'elapsedText': _mmss(self._clock() - self._live_at) if live else '',
-                'bitrateText': '2,5 Мбіт/с',
-            },
+            'videoPresets': {'label': self._preset_label()},
+            'dvr': self._dvr(),
+            'broadcast': self._broadcast(),
+            # Кам 2 and every other stream in a window: its frames and bitrate (the flight bar, «Обладнання»).
+            'streams': {str(c): self._stream(c) for c in (1, USB_CHANNEL)},
         }
         self._starlink_outage(snap)
         return snap
@@ -762,6 +830,12 @@ class SetupSimRuntime(QObject):
             )
         cause = outages[-1].get('cause', '') if outages else ''
         snap['starlinkDish']['lastOutageCause'] = cause if cause in SIDE_BY_STARLINK else ''
+
+    def _camera_video(self):
+        preset = self._preset(0)
+        if not preset:
+            return {'codec': 'h265', 'size': '1280x720', 'fps': 30, 'bitrateKbps': 4096, 'gopS': 1}
+        return {'codec': 'h265', 'size': preset['size'], 'fps': preset['fps'], 'bitrateKbps': preset['kbps'], 'gopS': 1}
 
     # This PC's own share of the video delay, timed by the station (decode_probe): the simulation shows the real one.
     decode_ms = staticmethod(lambda: 0)
@@ -837,6 +911,8 @@ class SetupSimRuntime(QObject):
 
     @Property(bool, notify=changed)
     def linkWarning(self):
+        if (self._snap.get('linkDoctor') or {}).get('code') == 'camera-health':
+            return True  # as with a real camera: its warning is the link's (link_doctor)
         return any(self._has(k) for k in ('loss', 'latency', 'weak', 'obstruction'))
 
     @Property('QVariantList', notify=changed)
@@ -855,6 +931,27 @@ class SetupSimRuntime(QObject):
     @Property('QVariantMap', notify=changed)
     def audio(self):
         return dict(self._audio)
+
+    @Property(str, notify=changed)
+    def audioText(self):
+        """The sound line of «Обладнання» and the side tile's hint, from the sound panel's simulated controls
+        (the words of camera_audio; nothing plays)."""
+        if not self._audio['mic']:
+            return 'мікрофон камери вимкнено'
+        if self._audio['muted']:
+            return 'звук вимкнено на станції'
+        if self._has('dropout'):
+            return 'чекаю звук від камери'
+        return f"звук грає · {self._audio['rate'] // 1000} кГц (симуляція: лише для вигляду)"
+
+    @Property(bool, notify=changed)
+    def audioPlaying(self):
+        return self._active and self._audio['mic'] and not self._audio['muted'] and not self._has('dropout')
+
+    @Property('QVariantMap', notify=changed)
+    def streams(self):
+        """Кам 2 and other streams in windows: {channel: {fps, kbps}} as they reach the station."""
+        return dict(self._snap.get('streams') or {})
 
     @Slot(str, 'QVariant')
     def setAudio(self, key, value):

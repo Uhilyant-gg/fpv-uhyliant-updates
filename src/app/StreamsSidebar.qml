@@ -183,8 +183,8 @@ Rectangle {
    iconKind: "sound"
    on: micOn && !silent
    muted: silent || !micOn
-   dot: demo ? (on ? root.green : "transparent") : (cameraAudio.playing ? root.green : (on ? root.amber : "transparent"))
-   hint: "Звук з камери" + (demo ? "" : ": " + cameraAudio.text) + ". " + (micOn ? (silent ? "Клік — увімкнути (M)." : "Клік — вимкнути (M).") : "⚙ — увімкнути мікрофон.")
+   dot: demo ? (setupSim.audioPlaying ? root.green : (on ? root.amber : "transparent")) : (cameraAudio.playing ? root.green : (on ? root.amber : "transparent"))
+   hint: "Звук з камери: " + (demo ? setupSim.audioText : cameraAudio.text) + ". " + (micOn ? (silent ? "Клік — увімкнути (M)." : "Клік — вимкнути (M).") : "⚙ — увімкнути мікрофон.")
    onClicked: {
     if (!micOn) root.openAudio()
     else if (demo) setupSim.setAudio("muted", !silent)

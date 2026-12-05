@@ -239,6 +239,10 @@ class CameraGuard(Simulated, QObject):
 
     def _armed_now(self) -> bool | None:
         """True / False as the flight controller says; None = unknown (no fresh telemetry)."""
+        if self.simulating:
+            # The telemetry is the simulation's: a real camera is told «unknown», so its guard neither turns
+            # Wi-Fi off nor restarts the network because of a simulated flight.
+            return None
         try:
             value = self._armed()
         except Exception:  # noqa: BLE001 - unknown
@@ -282,6 +286,10 @@ class CameraGuard(Simulated, QObject):
     def check(self):
         host, _ = self._host()
         if self._busy:
+            return
+        if self.simulating:
+            # The simulation shows its own camera check; nothing reaches a real camera.
+            self.changed.emit()
             return
         if not host:
             self._message = "Камера не підключена"

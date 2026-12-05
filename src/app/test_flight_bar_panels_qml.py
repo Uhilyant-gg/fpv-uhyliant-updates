@@ -81,7 +81,7 @@ Audio = make('Audio', {'text': str, 'playing': bool, 'muted': bool, 'volume': in
 FcLink = make('FcLink', {'text': str, 'streaming': bool, 'manual': 'QVariantMap', 'bauds': 'QVariantList', 'ports': 'QVariantList', 'auditBusy': bool, 'uartAuditText': str},
                {'search': ((), None, lambda self: None), 'setManual': ((str, int, str), None, lambda self, p, b, pr: manual_set.append((p, b, pr)))})
 manual_set = []
-SetupSim = make('SetupSim', {'active': bool, 'audio': 'QVariantMap'}, {'setAudio': ((str, 'QVariant'), None, lambda self, k, v: demo_audio.append((k, v)))})
+SetupSim = make('SetupSim', {'active': bool, 'audio': 'QVariantMap', 'streams': 'QVariantMap', 'audioText': str, 'audioPlaying': bool}, {'setAudio': ((str, 'QVariant'), None, lambda self, k, v: demo_audio.append((k, v)))})
 demo_audio = []
 Guard = make('Guard', {'report': 'QVariantList', 'reportText': str, 'message': str, 'busy': bool}, {'check': ((), None, lambda self: None), 'reboot': ((), None, lambda self: None)})
 Station = make('Station', {'osdEnabled': bool}, {'setOSDEnabled': ((bool,), None, lambda self, v: None)})
@@ -102,7 +102,8 @@ props = dict(
                                destinationSet=False, destinationMasked='', contentLabel='чисте відео камери', bitrateText='2,5 Мбіт/с'),
     controllerRuntime=Ctl(health='ready', summary='Пульт готовий'),
     station=Station(osdEnabled=True),
-    setupSim=SetupSim(active=False, audio={'muted': False, 'volume': 70, 'mic': True, 'micVolume': 60, 'rate': 8000}),
+    setupSim=SetupSim(active=False, audio={'muted': False, 'volume': 70, 'mic': True, 'micVolume': 60, 'rate': 8000},
+                      streams={'2': {'fps': 17, 'kbps': 1500}}, audioText='звук вимкнено на станції', audioPlaying=False),
     videoPresets=VP(busy=False, label='6'),
     extraWindows=Windows(windows=[{'open': True, 'kind': 'video', 'streamId': 'thermal', 'number': 2, 'name': 'Тепловізор', 'fps': 25},
                                   {'open': False, 'kind': 'video', 'streamId': '', 'number': 0, 'name': ''}],
@@ -366,6 +367,22 @@ assert child(audio, 'audioPlay').property('visible') and not child(audio, 'audio
 child(audio, 'audioPlay').clicked.emit(); child(audio, 'audioRate48000').clicked.emit()
 assert demo_audio == [('muted', True), ('rate', 48000)], demo_audio
 assert heard == [('muted', True)] and mic == [('rate', 16000)], 'nothing reaches the camera'
+# In the simulation Кам 2's window shows its preset's frames and bitrate (setupSim.streams), on the flight bar
+# and in «Обладнання», not the teaching file's; the sound line follows the sound panel's simulated controls.
+props['extraWindows']._v.update(windows=[{'open': True, 'kind': 'video', 'streamId': 'thermal', 'number': 2, 'name': 'Кам 2', 'fps': 25, 'channel': 2}],
+                                sources=[{'id': 'thermal', 'name': 'Кам 2', 'kind': 'thermal', 'number': 2, 'slot': 0, 'channel': 2}])
+props['extraWindows'].changed.emit(); props['setupSim'].changed.emit(); app.processEvents()
+rows = bar.property('streamRows').toVariant()
+assert rows[1]['fps'] == 17 and rows[1]['kbps'] == 1500, rows
+assert child(bar, 'flightBarStreamKbps2').property('text') == '1,5 Мбіт/с'
+_kam2 = [i for i in _items(hw) if i.objectName() == 'hardwareStream2']
+keep.append(_kam2)
+assert len(_kam2) == 1 and _kam2[0].property('value').startswith('17 к/с'), [i.property('value') for i in _kam2]
+assert child(hw, 'hardwareAudio').property('value') == 'звук вимкнено на станції', 'not the real camera sound'
+props['setupSim']._v['active'] = False
+props['setupSim'].changed.emit(); app.processEvents()
+assert bar.property('streamRows').toVariant()[1]['fps'] == 25, 'without the simulation: the window\'s own count'
+assert child(hw, 'hardwareAudio').property('value') == props['cameraAudio']._v['text']
 print('ok')
 """
 
