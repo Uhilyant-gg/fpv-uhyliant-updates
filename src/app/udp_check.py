@@ -48,9 +48,13 @@ def route_source(host):
 
 def run_check(host, send, source=route_source, wait_s=WAIT_S):
     """'ok' / 'blocked' / 'unknown'. ``send(host, address, port, nonce)`` → True when the camera sent the packet."""
-    address = source(host)
-    if not address:
+    try:
+        ip = ipaddress.IPv4Address(source(host) or "")
+    except ValueError:
         return "unknown"
+    if ip.is_unspecified:
+        return "unknown"  # never every network of the PC, only the one towards the camera
+    address = str(ip)
     nonce = secrets.token_hex(6)
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         sock.bind((address, 0))  # only the address the camera is told to send to, not every network of the PC
