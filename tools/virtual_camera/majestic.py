@@ -210,7 +210,7 @@ def handler(camera):
                 user, _, password = base64.b64decode(header[6:]).decode("utf-8").partition(":")
             except ValueError:
                 return False
-            return user == "root" and camera.password_ok(password)
+            return user == "root" and camera.login_matches(password)
 
         def do_GET(self):
             path = self.path.split("?", 1)[0]

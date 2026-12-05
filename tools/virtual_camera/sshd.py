@@ -118,7 +118,7 @@ class CameraServer(paramiko.ServerInterface):
         return "password"
 
     def check_auth_password(self, username, password):
-        ok = username == "root" and self.camera.password_ok(password)
+        ok = username == "root" and self.camera.login_matches(password)
         self.camera.note_login(username, ok)
         return paramiko.AUTH_SUCCESSFUL if ok else paramiko.AUTH_FAILED
 

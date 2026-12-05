@@ -150,11 +150,11 @@ class VirtualCamera:
         self._event("rtsp", f"{method} {path}")
 
     # --- state --------------------------------------------------------------------------------------
-    def password_ok(self, password: str) -> bool:
-        return rootfs.password_ok(self.root, password)
+    def login_matches(self, password: str) -> bool:
+        return rootfs.login_matches(self.root, password)
 
     def on_factory_login(self) -> bool:
-        return self.password_ok(rootfs.FACTORY_PASSWORD)
+        return self.login_matches(rootfs.FACTORY_PASSWORD)
 
     def camera_id(self) -> str:
         try:

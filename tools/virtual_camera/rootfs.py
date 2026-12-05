@@ -345,7 +345,7 @@ def set_password(root: Path, password: str):
     tmp.replace(shadow)
 
 
-def password_ok(root: Path, password: str) -> bool:
+def login_matches(root: Path, password: str) -> bool:
     salt, _, stored = stored_hash(root).partition("$")
     try:
         return bool(stored) and hmac.compare_digest(stored, _pbkdf2(password, bytes.fromhex(salt)))
