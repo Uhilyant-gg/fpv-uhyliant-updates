@@ -1,5 +1,11 @@
 /*
- * FPV Uhyliant camera agent (P0.12): the drone's controls over IP.
+ * FPV Uhyliant camera agent (P0.12): the camera's status for the station and the drone's controls over IP.
+ *
+ * The station starts the agent whenever it connects the camera (owner, 2026-12-05: «агент завжди, керування
+ * окремо»): it answers the station's status requests with its own state, the chip's temperature, the load and
+ * what the video encoder really sends (majestic's /metrics lines about venc, read on the camera itself). It
+ * writes to the flight controller only when the config says control=1, which the station sets only when the
+ * pilot switched «Керування дроном через станцію» on, on the ground.
  *
  * The station sends the radio's channels (µs) over UDP; the agent passes them to the flight controller's
  * UART 50 times a second (MSP_SET_RAW_RC or MAVLink RC_CHANNELS_OVERRIDE). When the station's frames stop
@@ -11,12 +17,14 @@
  * Frames are accepted only with a valid HMAC-SHA256 tag made with the session key the station wrote over
  * SSH (/etc/uhagent.conf, 0600, deleted by the station once the agent has read it); the key itself never
  * goes on the wire. The sequence number must grow for the whole session (one key = one session), so an
- * old frame can never be played again. Status answers (type 2) tell the station the agent's state and are
- * tagged the same way.
+ * old frame can never be played again. Status answers (type 2) tell the station the agent's state and the
+ * camera's health and are tagged the same way.
  *
  * Config, one key=value per line:
- *   port=/dev/ttyS2  baud=115200  protocol=msp|mavlink  udp=5770  key=<32 hex>
+ *   key=<32 hex>  udp=5770  control=0|1
+ *   port=/dev/ttyS2  baud=115200  protocol=msp|mavlink   (needed only with control=1)
  *   failsafe=stop|hold|values  timeout_ms=500  hold_ms=1000  fs=1500,1500,1000,1500,...
+ *   metrics=127.0.0.1:80  temp_cmd=ipcinfo --temp      (tests point them elsewhere)
  *
  * Build: zig cc -target arm-linux-musleabihf -Os -static (tools/build_agent.py). Tests run it natively.
  */
@@ -25,6 +33,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <netinet/in.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -37,7 +46,8 @@
 #include <time.h>
 #include <unistd.h>
 
-#define VERSION 2
+#define VERSION 3
+#define METRICS_MAX 700 /* bytes of /metrics lines in one status answer */
 #define MAX_CH 16
 #define KEY_LEN 16
 #define MAC_LEN 16
@@ -53,6 +63,10 @@ static uint8_t key[KEY_LEN];
 static int have_key = 0;
 static uint16_t fs_ch[MAX_CH];
 static int fs_count = 0;
+static int control = 0;
+static char metrics_host[64] = "127.0.0.1";
+static int metrics_port = 80;
+static char temp_cmd[128] = "ipcinfo --temp";
 
 static uint16_t ch[MAX_CH];
 static int ch_count = 0;
@@ -84,6 +98,13 @@ static void load_config(const char *path) {
         *v++ = 0;
         v[strcspn(v, "\r\n")] = 0;
         if (!strcmp(line, "port")) snprintf(port, sizeof port, "%s", v);
+        else if (!strcmp(line, "control")) control = atoi(v) == 1;
+        else if (!strcmp(line, "temp_cmd")) snprintf(temp_cmd, sizeof temp_cmd, "%s", v);
+        else if (!strcmp(line, "metrics")) {
+            char *colon = strrchr(v, ':');
+            if (colon) { *colon = 0; metrics_port = atoi(colon + 1); }
+            snprintf(metrics_host, sizeof metrics_host, "%s", v);
+        }
         else if (!strcmp(line, "baud")) baud = atoi(v);
         else if (!strcmp(line, "protocol")) mavlink = !strcmp(v, "mavlink");
         else if (!strcmp(line, "udp")) udp_port = atoi(v);
@@ -107,7 +128,7 @@ static void load_config(const char *path) {
     if (timeout_ms < 100) timeout_ms = 100;
     if (hold_ms < 0) hold_ms = 0;
     if (hold_ms > 5000) hold_ms = 5000;
-    if (!have_key || !port[0]) { fprintf(stderr, "uhagent: config needs port and key\n"); exit(2); }
+    if (!have_key || (control && !port[0])) { fprintf(stderr, "uhagent: config needs a key (and a port for control)\n"); exit(2); }
 }
 
 static speed_t speed_of(int b) {
@@ -256,6 +277,96 @@ static int tag_ok(const uint8_t *msg, size_t n, const uint8_t *tag) {
     return d == 0;
 }
 
+/* The camera's health, read in a thread of its own so the 50 Hz control loop never waits for it. */
+static pthread_mutex_t health_lock = PTHREAD_MUTEX_INITIALIZER;
+static int16_t temp_dc = 0x7FFF;      /* chip temperature, 0.1 °C; 0x7FFF = unknown */
+static uint16_t load_c = 0xFFFF;      /* 1-minute load average × 100; 0xFFFF = unknown */
+static uint32_t uptime_s = 0;
+static int metrics_ok = 0;
+static char metrics_text[METRICS_MAX + 1] = "";
+
+static void read_temp(void) {
+    FILE *p = popen(temp_cmd, "r");
+    char line[64] = "";
+    int16_t t = 0x7FFF;
+    if (p) {
+        if (fgets(line, sizeof line, p)) {
+            char *end;
+            double v = strtod(line, &end);
+            if (end != line && v > -40 && v < 150) t = (int16_t)(v * 10 + (v < 0 ? -0.5 : 0.5));
+        }
+        pclose(p);
+    }
+    pthread_mutex_lock(&health_lock);
+    temp_dc = t;
+    pthread_mutex_unlock(&health_lock);
+}
+
+static void read_proc(void) {
+    FILE *f = fopen("/proc/loadavg", "r");
+    double load = -1, up = -1;
+    if (f) { if (fscanf(f, "%lf", &load) != 1) load = -1; fclose(f); }
+    f = fopen("/proc/uptime", "r");
+    if (f) { if (fscanf(f, "%lf", &up) != 1) up = -1; fclose(f); }
+    pthread_mutex_lock(&health_lock);
+    load_c = load < 0 ? 0xFFFF : load * 100 > 65000 ? 65000 : (uint16_t)(load * 100 + 0.5);
+    uptime_s = up < 0 ? 0 : (uint32_t)up;
+    pthread_mutex_unlock(&health_lock);
+}
+
+/* majestic's /metrics (no login): only the lines about the video encoder go to the station. */
+static void read_metrics(void) {
+    static char body[65536];
+    char kept[METRICS_MAX + 1] = "";
+    size_t used = 0, got = 0;
+    int ok = 0, s = socket(AF_INET, SOCK_STREAM, 0);
+    if (s >= 0) {
+        struct timeval tv = {0, 400000};
+        setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+        setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+        struct sockaddr_in a = {0};
+        a.sin_family = AF_INET;
+        a.sin_port = htons((uint16_t)metrics_port);
+        if (inet_pton(AF_INET, metrics_host, &a.sin_addr) == 1 && connect(s, (struct sockaddr *)&a, sizeof a) == 0) {
+            const char req[] = "GET /metrics HTTP/1.0\r\nHost: localhost\r\nConnection: close\r\n\r\n";
+            if (write(s, req, sizeof req - 1) == (ssize_t)(sizeof req - 1)) {
+                ssize_t n;
+                while (got < sizeof body - 1 && (n = read(s, body + got, sizeof body - 1 - got)) > 0) got += (size_t)n;
+            }
+        }
+        close(s);
+    }
+    body[got] = 0;
+    char *text = strstr(body, "\r\n\r\n");
+    if (got > 12 && !strncmp(body, "HTTP/1.", 7) && !strncmp(body + 9, "200", 3) && text) {
+        ok = 1;
+        char *save = NULL;
+        for (char *line = strtok_r(text + 4, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
+            size_t len = strcspn(line, "\r");
+            if (line[0] == '#' || !strstr(line, "venc") || used + len + 1 > METRICS_MAX) continue;
+            memcpy(kept + used, line, len);
+            used += len;
+            kept[used++] = '\n';
+        }
+        kept[used] = 0;
+    }
+    pthread_mutex_lock(&health_lock);
+    metrics_ok = ok;
+    memcpy(metrics_text, kept, used + 1);
+    pthread_mutex_unlock(&health_lock);
+}
+
+static void *health_loop(void *unused) {
+    (void)unused;
+    for (int i = 0;; i++) {
+        read_proc();
+        read_metrics();
+        if (i % 5 == 0) read_temp();  /* ipcinfo starts a process: every 5 s is enough for a temperature */
+        sleep(1);
+    }
+    return NULL;
+}
+
 static int state_at(int64_t now) {
     if (last_frame_ms < 0) return ST_IDLE;
     int64_t age = now - last_frame_ms;
@@ -288,18 +399,28 @@ static void handle(int sock, const uint8_t *b, int n, struct sockaddr_storage *f
         last_frame_ms = now;
         frames++;
     } else if (b[3] == 2) {
-        /* Status: "UH" version 0x82 seq state frames(u32) rejected(u32) age_ms(u16) failsafe, then the tag. */
-        uint8_t r[20 + MAC_LEN], tag[32];
+        /* Status (little endian): "UH" version 0x82 seq state frames(u32) rejected(u32) age_ms(u16) failsafe
+         * control temp(i16, 0.1 °C) load(u16, ×100) uptime(u32 s) flags(bit 0: /metrics read) mlen(u16)
+         * then mlen bytes of /metrics lines, then the tag. */
+        uint8_t r[32 + METRICS_MAX + MAC_LEN], tag[32];
         int64_t age = last_frame_ms < 0 ? 0xFFFF : now - last_frame_ms;
         r[0] = 'U'; r[1] = 'H'; r[2] = VERSION; r[3] = 0x82;
         memcpy(r + 4, b + 4, 4);
         r[8] = (uint8_t)state_at(now);
         memcpy(r + 9, &frames, 4); memcpy(r + 13, &rejected, 4);
         uint16_t a = age > 0xFFFF ? 0xFFFF : (uint16_t)age;
-        r[17] = a & 0xff; r[18] = a >> 8; r[19] = (uint8_t)failsafe;
-        hmac_sha256(r, 20, tag);
-        memcpy(r + 20, tag, MAC_LEN);
-        sendto(sock, r, sizeof r, 0, (struct sockaddr *)from, fromlen);
+        r[17] = a & 0xff; r[18] = a >> 8; r[19] = (uint8_t)failsafe; r[20] = (uint8_t)control;
+        pthread_mutex_lock(&health_lock);
+        uint16_t t = (uint16_t)temp_dc, mlen = (uint16_t)strlen(metrics_text);
+        r[21] = t & 0xff; r[22] = t >> 8; r[23] = load_c & 0xff; r[24] = load_c >> 8;
+        memcpy(r + 25, &uptime_s, 4);
+        r[29] = (uint8_t)(metrics_ok ? 1 : 0);
+        r[30] = mlen & 0xff; r[31] = mlen >> 8;
+        memcpy(r + 32, metrics_text, mlen);
+        pthread_mutex_unlock(&health_lock);
+        hmac_sha256(r, 32 + mlen, tag);
+        memcpy(r + 32 + mlen, tag, MAC_LEN);
+        sendto(sock, r, 32 + mlen + MAC_LEN, 0, (struct sockaddr *)from, fromlen);
         (void)sent;
     }
 }
@@ -307,6 +428,8 @@ static void handle(int sock, const uint8_t *b, int n, struct sockaddr_storage *f
 int main(int argc, char **argv) {
     load_config(argc > 1 ? argv[1] : "/etc/uhagent.conf");
     signal(SIGPIPE, SIG_IGN);
+    pthread_t health;
+    pthread_create(&health, NULL, health_loop, NULL);
     /* IPv6 and IPv4 on one socket (ZeroTier gives IPv6); plain IPv4 where the kernel has no IPv6. */
     int sock = socket(AF_INET6, SOCK_DGRAM, 0);
     if (sock >= 0) {
@@ -352,7 +475,7 @@ int main(int argc, char **argv) {
         int n = 0;
         if (st == ST_ACTIVE || st == ST_HOLD) { out = ch; n = ch_count; }
         else if (st == ST_FAILSAFE && failsafe == FS_VALUES && fs_count) { out = fs_ch; n = fs_count; }
-        if (!out || !n) continue;  /* idle or "stop": nothing on the wire, the controller's own failsafe */
+        if (!control || !out || !n) continue;  /* no control, idle or "stop": nothing to the flight controller */
         if (fd < 0) fd = open_port();
         if (fd < 0) continue;
         int w = mavlink ? write_mavlink(fd, out, n) : write_msp(fd, out, n);

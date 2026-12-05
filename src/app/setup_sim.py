@@ -741,7 +741,8 @@ class SetupSimRuntime(QObject):
             rtt = self._drone_ms()
             link = {'on': True, 'answering': True, 'state': 'active', 'ageMs': age, 'lossPct': loss, 'rttMs': rtt}
             text = f'керування йде · затримка {rtt} мс · польотник приймає канали ✓'
-        return {'enabled': True, 'text': text, 'link': link}
+        agent = 'не відповідає' if lost else f'працює · відповідь {link["rttMs"]} мс'
+        return {'enabled': True, 'text': text, 'link': link, 'agentText': agent}
 
     def _camera_guard(self):
         """«Перевірити камеру»: the camera's answers for show, read by the station's own check."""

@@ -454,6 +454,22 @@ class CameraFeaturesRuntime(Simulated, QObject):
 
         self._run(work)
 
+    def take_agent_report(self, report):
+        """Our agent on the camera sends the chip's temperature and the load 2×/s: «Обладнання» and the
+        temperature warnings follow them between the slower SSH readings."""
+        report = report or {}
+        if not self._features or (report.get("tempC") is None and report.get("load") is None):
+            return
+        health = dict(self._features.get("health") or {})
+        changed = False
+        for key in ("tempC", "load"):
+            if report.get(key) is not None and health.get(key) != report[key]:
+                health[key] = report[key]
+                changed = True
+        if changed:
+            self._features = dict(self._features, health=health)
+            self.changed.emit()
+
     def _apply(self, device, result):
         self._busy = False
         if result is None or device != (getattr(self._devices, "activeId", "") or ""):

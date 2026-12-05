@@ -483,7 +483,7 @@ def main():
     fc_port_bridge = FcPortBridge(fc_link)
     from camera_agent import CameraAgent
 
-    # The drone's controls over IP through our agent on the camera (off at every start, on only on the ground).
+    # Our agent on the camera: status always, the drone's controls over IP only when the pilot turns them on.
     camera_agent = CameraAgent(
         d,
         connections,
@@ -494,6 +494,10 @@ def main():
         settings_path=ACCOUNT_DATA / 'camera-agent.json',
     )
     fc_port_bridge.agent_on = lambda: camera_agent.enabled
+    # The agent runs on every connected camera (status 2×/s): its bitrate and temperature feed these.
+    camera_agent.attach(camera_metrics, camera_features)
+    if not x.first_run_acceptance_smoke:
+        camera_agent.start()
     app._runtime_refs = app._runtime_refs + (fc_port_bridge, camera_guard, camera_agent, camera_metrics)
     from extra_windows import ExtraWindowsRuntime
 

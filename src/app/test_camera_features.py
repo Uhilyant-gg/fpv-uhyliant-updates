@@ -137,6 +137,16 @@ class RuntimeTests(unittest.TestCase):
     def paths(self):
         return sorted(s["path"] for s in self.devices.activeStreams)
 
+    def test_the_agent_keeps_the_temperature_live(self):
+        self.runtime.take_agent_report({"tempC": 80.0, "load": 0.5})
+        self.assertEqual(self.runtime.features, {}, "nothing before the first reading")
+        self.runtime.poll()
+        self.runtime.take_agent_report({"tempC": 81.5, "load": 0.7})
+        health = self.runtime.features["health"]
+        self.assertEqual((health["tempC"], health["load"]), (81.5, 0.7))
+        self.runtime.take_agent_report({})
+        self.assertEqual(self.runtime.features["health"]["tempC"], 81.5)
+
     def test_streams_come_and_go_by_themselves(self):
         self.runtime.poll()
         self.assertEqual(self.paths(), ["/stream=1"])

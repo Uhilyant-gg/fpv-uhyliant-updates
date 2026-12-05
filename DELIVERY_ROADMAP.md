@@ -184,7 +184,9 @@ Order of work:
    station over UDP (session key) and feeds the flight controller (MSP_SET_RAW_RC / MAVLink
    RC_CHANNELS_OVERRIDE) with its own failsafe; the station side is camera_agent.py.
    Started (2026-12-05): the status answers come 2×/s and the OSD «Керування по IP» shows the age of the last
-   control frame on the camera and the lost control frames (camera_agent.link).
+   control frame on the camera and the lost control frames (camera_agent.link). Then the agent runs on every
+   connected camera (status only until the pilot turns control on) and its status carries the chip's
+   temperature, the load and majestic's encoder metrics read on the camera.
 4. Our own video sender on the camera with FEC and packet repeat (owner, 2026-12-03), regulated by «Авто»
    together with the bitrate and frames («weak link modes»); RTSP from majestic has neither.
 
