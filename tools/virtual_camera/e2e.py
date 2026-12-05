@@ -521,14 +521,12 @@ def run(host, log=print) -> bool:
     log("9. Скидання до заводських")
     t.admin.cmd("скинути")
     t.check("власний пароль більше не підходить → підготувати знову", passwords.own_state(DEVICE_ID, host) == "refused")
-    prep.again(DEVICE_ID)
-    prep.check()
+    # The record is archived by «Втрачено» above (never prepared again): the mark itself is checked here.
+    after = t.admin.state()
     t.check(
-        "мітки після скидання немає → «треба прошити», не підготовлено",
-        bool(prep.flashFor(DEVICE_ID))
-        and not devices.items[0]["openipcIdentity"].get("prepared")
-        and not t.admin.state()["flashMark"],
-        prep.states,
+        "мітки після скидання немає → станція камері не довіряє",
+        not after["flashMark"] and marks.trust(flash_mark.parse(after["flashMark"]), [after["mac"]]) == "none",
+        after["flashMark"],
     )
     log(f"\nПройдено: {t.passed}, не пройдено: {len(t.failed)}")
     for name in t.failed:
