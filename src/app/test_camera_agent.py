@@ -26,7 +26,7 @@ def agent_binary(tmp_path_factory):
     if not cc or os.name == "nt":  # the agent is a Linux program
         pytest.skip("no C compiler")
     out = tmp_path_factory.mktemp("agent") / "uhagent"
-    subprocess.run([cc, "-Wall", "-Werror", "-O2", "-o", str(out), str(SOURCE)], check=True)
+    subprocess.run([cc, "-Wall", "-Werror", "-O2", "-pthread", "-o", str(out), str(SOURCE)], check=True)
     return out
 
 
@@ -38,12 +38,13 @@ def free_port():
     return port
 
 
-def start(tmp_path, binary, protocol="MSP", failsafe="stop", values=None):
+def start(tmp_path, binary, protocol="MSP", failsafe="stop", values=None, control=True, extra=""):
     out = tmp_path / "uart"
     out.write_bytes(b"")
     port = free_port()
-    conf = ca.config_text({"port": str(out), "baud": 115200, "protocol": protocol}, KEY, failsafe, values or [])
-    conf = conf.replace(f"udp={ca.UDP_PORT}", f"udp={port}")
+    link = {"port": str(out), "baud": 115200, "protocol": protocol}
+    conf = ca.config_text(link, KEY, failsafe, values or [], control=control)
+    conf = conf.replace(f"udp={ca.UDP_PORT}", f"udp={port}") + extra
     (tmp_path / "conf").write_text(conf)
     proc = subprocess.Popen([str(binary), str(tmp_path / "conf")])
     time.sleep(0.2)
@@ -69,7 +70,7 @@ def msp_frames(data):
 
 def status(sock, addr, seq):
     sock.sendto(ca.build_frame(seq, [], KEY, kind=2), addr)
-    return ca.parse_status(sock.recv(64), KEY)
+    return ca.parse_status(sock.recv(2048), KEY)
 
 
 def test_msp_channels_then_stop_failsafe(tmp_path, agent_binary):
@@ -130,9 +131,42 @@ def test_the_key_never_goes_on_the_wire_and_old_frames_never_come_back(tmp_path,
         sock.sendto(ca.build_frame(4, [], KEY, kind=2), addr)  # a replayed status request: no answer
         with pytest.raises(socket.timeout):
             sock.recv(64)
-        assert ca.parse_status(b"UH\x02\x82" + bytes(16 + ca.MAC_LEN), KEY) is None  # untagged answer
+        assert ca.parse_status(b"UH\x03\x82" + bytes(28 + ca.MAC_LEN), KEY) is None  # untagged answer
     finally:
         proc.kill()
+
+
+def test_status_only_never_writes_to_the_flight_controller_and_reports_the_camera(tmp_path, agent_binary):
+    import http.server
+    import threading
+
+    class Metrics(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802 - the http.server name
+            body = b"# HELP venc0_bitrate_kbps\nvenc0_bitrate_kbps 4012\nisp_again 3\nvenc1_bitrate_kbps 900\n"
+            self.send_response(200 if self.path == "/metrics" else 404)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Metrics)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    extra = f"metrics=127.0.0.1:{server.server_address[1]}\ntemp_cmd=echo 47.5\n"
+    proc, sock, addr, out = start(tmp_path, agent_binary, control=False, extra=extra)
+    try:
+        for seq in range(1, 6):
+            sock.sendto(ca.build_frame(seq, [1500] * 4, KEY), addr)
+            time.sleep(0.02)
+        time.sleep(1.2)  # the health thread reads once a second
+        st = status(sock, addr, 10)
+        assert not st["control"] and st["frames"] == 5
+        assert out.read_bytes() == b"", "without control nothing goes to the flight controller"
+        assert st["tempC"] == 47.5 and st["load"] is not None and st["uptimeS"] > 0
+        assert st["metricsOk"] and st["sent"] == {"0": 4012, "1": 900}, "only the encoder's lines"
+    finally:
+        proc.kill()
+        server.shutdown()
 
 
 def test_values_failsafe(tmp_path, agent_binary):
@@ -359,19 +393,35 @@ def test_close_stops_the_agent_on_the_ground_and_forgets_it_in_the_air(tmp_path)
     assert shell.ran == [ca.FORGET] and "killall" not in ca.FORGET
 
 
+def status_bytes(seq, state=1, frames=0, age=12, control=1, temp=0x7FFF, load=0xFFFF, metrics=b"", key=KEY):
+    head = b"UH\x03\x82" + struct.pack(
+        "<IBIIHBBhHIBH", seq, state, frames, 0, age, 0, control, temp, load, 3600, 1 if metrics else 0, len(metrics)
+    )
+    body = head + metrics
+    return body + ca.mac(key, body)
+
+
 def test_status_parse_roundtrip():
-    body = b"UH\x02\x82" + struct.pack("<IBIIHB", 9, 1, 120, 2, 35, 0)
-    raw = body + ca.mac(KEY, body)
+    raw = status_bytes(9, frames=120, age=35, temp=625, load=87, metrics=b"venc0_bitrate_kbps 4012\n")
     assert ca.parse_status(raw, bytes(16)) is None, "an answer without our key is not trusted"
     assert ca.parse_status(raw, KEY) == {
         "seq": 9,
         "state": "active",
         "frames": 120,
-        "rejected": 2,
+        "rejected": 0,
         "ageMs": 35,
         "failsafe": "stop",
+        "control": True,
+        "tempC": 62.5,
+        "load": 0.87,
+        "uptimeS": 3600,
+        "metricsOk": True,
+        "sent": {"0": 4012},
     }
+    unknown = ca.parse_status(status_bytes(1, control=0), KEY)
+    assert unknown["tempC"] is None and unknown["load"] is None and unknown["sent"] == {} and not unknown["control"]
     assert ca.parse_status(b"junk", KEY) is None
+    assert ca.parse_status(raw[:-1], KEY) is None, "a cut answer"
 
 
 def test_disconnecting_the_camera_switches_control_off_on_the_ground_only(tmp_path):
@@ -412,11 +462,15 @@ class AnswerSock(Sock):
             self.frames += 1
             self.taken += 1 if self.frames % 50 else 0  # one frame in 50 lost on the way
         if data[3] == 2:
-            body = b"UH\x02\x82" + data[4:8] + struct.pack("<BIIHB", self.state, self.taken, 0, self.age, 0)
-            self.answers.append(body + ca.mac(b"k" * 16, body))
+            seq = struct.unpack_from("<I", data, 4)[0]
+            self.answers.append(
+                status_bytes(
+                    seq, self.state, self.taken, self.age, temp=480, metrics=b"venc0_bitrate_kbps 3000\n", key=b"k" * 16
+                )
+            )
 
     def recv(self, n):
-        if not self.answers:
+        if not getattr(self, "answers", None):
             raise BlockingIOError
         return self.answers.pop(0)
 
@@ -452,3 +506,70 @@ def test_simulation_switches_nothing_on_the_camera(tmp_path):
     agent.setEnabled(True)
     agent.setEnabled(False)
     assert not shell.files and not shell.ran
+
+
+class Feed:
+    def __init__(self):
+        self.reports = []
+
+    def take_agent_report(self, report):
+        self.reports.append(report)
+
+
+def test_the_agent_runs_on_every_connected_camera_with_status_only(tmp_path):
+    agent, shell, _, telemetry, actions = make(tmp_path)
+    sock = AnswerSock()
+    agent._socket_factory = lambda h: sock
+    feed = Feed()
+    agent.attach(feed)
+    agent._ensure()
+    conf = shell.files[ca.CONF][0].decode()
+    assert "control=0" in conf and "port=" not in conf, "no flight-controller port without control"
+    assert any("start-stop-daemon" in c for c in shell.ran) and not agent.enabled
+    assert actions.feeding is None, "the radio is not read for the status alone"
+    agent._ask_status()
+    agent._read_answers()
+    report = agent.report
+    assert report["tempC"] == 48.0 and report["sent"] == {"0": 3000} and report["metricsOk"]
+    assert feed.reports[-1] == report, "the flight bar and the temperature get it"
+    assert agent.agentText.startswith("працює")
+    shell.ran.clear()
+    agent._ensure()
+    assert not shell.ran, "an answering agent is left as it is"
+    # Control on and off restart it with a fresh config; the status goes on.
+    agent.setEnabled(True)
+    assert agent.enabled and "control=1" in shell.files[ca.CONF][0].decode()
+    agent.setEnabled(False)
+    assert not agent.enabled and "control=0" in shell.files[ca.CONF][0].decode() and agent._session
+    assert actions.feeding is False
+    shell.ran.clear()
+    agent.close()
+    assert shell.ran == [ca.STOP], "the station quits: the status agent stops"
+
+
+def test_an_agent_left_running_is_not_touched_while_the_drone_may_fly(tmp_path):
+    agent, shell, *_ = make(tmp_path, armed=None)
+    shell.run = lambda command: (shell.ran.append(command), (0, "") if command.startswith("pidof") else (0, ""))[1]
+    agent._ensure()
+    assert shell.ran == ["pidof uhagent >/dev/null"] and not shell.files, "nothing killed, nothing written"
+    assert not agent._session and agent._next_try > time.monotonic()
+    shell.ran.clear()
+    agent._ensure()
+    assert not shell.ran, "it waits before looking again"
+
+
+def test_a_silent_agent_is_started_again(tmp_path):
+    agent, shell, *_ = make(tmp_path)
+    agent._ensure()
+    assert agent._session
+    agent._started_at -= ca.SILENT_S + 1
+    shell.ran.clear()
+    agent._ensure()
+    assert any("start-stop-daemon" in c for c in shell.ran), "no answer for long: the camera may have restarted"
+
+
+def test_simulation_starts_nothing(tmp_path):
+    agent, shell, *_ = make(tmp_path)
+    agent.simulate(lambda: {})
+    agent._ensure()
+    assert not shell.ran and not shell.files

@@ -43,9 +43,22 @@
   control frame + lost control frames; amber ≥100 ms / ≥1 %, red ≥300 ms / ≥5 %, «КЕР: FAILSAFE», «КЕР: зв’язку
   немає, тримаю», «КЕР: камера не відповідає» (no answer 1.5 s). The simulation shows it (follows the link
   scenarios; setEnabled does nothing while simulating). No protocol change (agent v2 already answered age/frames).
-  Left of step 1: the wider status stream (real bitrate/fps/temperature/FC link from the camera), presets by
-  number, key login. NOT verified on hardware. Local Python 3.15 breaks 4 firmware_rediscovery tests (lazy
-  import in concurrent.futures) — not our code; CI runs 3.11.
+  PR #266 merged. Then the camera's report (owner chose «агент завжди, керування окремо», 2026-12-05): the station
+  starts the agent (status only, control=0, no FC port in its config) by itself on every connected camera
+  (CameraAgent._ensure every 5 s; an agent already running there is killed/replaced only when the drone is known
+  disarmed, else left alone and looked at again in 30 s; no answer 20 s → started again); control on/off = the
+  agent restarted with control=1/0 and a fresh key; the station quits → STOP (FORGET only with control on and
+  maybe armed). Agent protocol v3: the status answer adds control, chip temperature (`temp_cmd`, ipcinfo --temp
+  every 5 s), load (/proc/loadavg), uptime and majestic's /metrics lines with «venc» (read on the camera from
+  127.0.0.1:80 every 1 s, ≤700 bytes) — in a thread, the 50 Hz loop never waits. The station: camera_metrics takes
+  the bitrate from the agent (no /metrics HTTP polling while it is fresh, 3 s), camera_features takes tempC/load,
+  «Обладнання» → «Камера» → line «Агент камери» («працює · відповідь N мс» / «не відповідає» / «ставлю на
+  камеру…»). Checked: the real agent (x86-64 musl build) in WSL: status only writes nothing to the UART, temp
+  and /metrics arrive; control writes. NOT verified on the SSC30KQ (ipcinfo output, /metrics names, CPU cost).
+  FC link in the report: not done (the agent would have to read the FC UART that msposd/telemetry already read).
+  Left of step 1: presets by number, key login. Local Python 3.15 breaks 4 firmware_rediscovery tests (lazy
+  import in concurrent.futures) — not our code; CI runs 3.11. Local agent check: zig cc -target
+  x86_64-linux-musl, run in WSL Ubuntu (no gcc there).
 - Security when a camera is lost (owner, 2026-12-05, part of the NEXT TOPIC): first ideas — one «Камеру
   втрачено» action (remove it from ZeroTier, change shared keys/passwords, refuse it), minimal secrets on the
   camera (its own key only), optional key wipe on the camera after a long time without the station. Ask first.

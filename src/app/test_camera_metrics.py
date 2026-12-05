@@ -68,3 +68,19 @@ def test_another_camera_starts_afresh_and_late_answers_are_dropped():
     assert metrics.sent == {"0": 2000}
     metrics._on_fetched("10.0.0.5", {"0": 4000})
     assert metrics.sent == {"0": 2000}, "the old camera's late answer is dropped"
+
+
+def test_the_camera_agent_gives_the_numbers_and_the_polling_waits():
+    now = [100.0]
+    hosts = []
+    metrics = CameraMetrics(
+        _Devices(), _Connections(), fetcher=lambda h: hosts.append(h) or {"0": 1}, run_async=False, clock=lambda: now[0]
+    )
+    metrics.take_agent_report({"metricsOk": True, "sent": {"0": 3900}})
+    assert metrics.sent == {"0": 3900}
+    metrics.poll()
+    assert not hosts, "no /metrics over the network while the agent gives them"
+    metrics.take_agent_report({"metricsOk": False, "sent": {}})
+    now[0] += 4
+    metrics.poll()
+    assert hosts == ["10.0.0.5"], "the agent stopped giving them: the station reads /metrics again"

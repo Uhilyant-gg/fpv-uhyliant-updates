@@ -18,6 +18,7 @@ from simulation import NOT_SIMULATED, Simulated
 
 POLL_MS = 2000
 STALE_S = 8.0
+AGENT_FRESH_S = 3.0  # the agent's numbers newer than this: no /metrics polling
 _LINE = re.compile(r"^([A-Za-z_:][\w:]*)(\{[^}]*\})?\s+([-+0-9.eE]+)\s*$")
 
 
@@ -69,6 +70,7 @@ class CameraMetrics(QObject, Simulated):
         self._devices, self._connections, self._fetcher = devices, connections, fetcher
         self._run_async, self._clock = run_async, clock
         self._sent, self._at, self._busy, self._polled = {}, 0.0, False, ""
+        self._agent_at = -1e9  # when our agent on the camera last gave the numbers
         self._fetched.connect(self._on_fetched)
         self._timer = QTimer(self)
         self._timer.setInterval(every_ms)
@@ -87,10 +89,25 @@ class CameraMetrics(QObject, Simulated):
         except Exception:  # noqa: BLE001 - no address yet
             return ""
 
+    def take_agent_report(self, report):
+        """Our agent on the camera reads /metrics there and sends the numbers with its status (2×/s): while it
+        does, the station does not poll /metrics over the network."""
+        sent = (report or {}).get("sent") or {}
+        if not (report or {}).get("metricsOk") or not sent:
+            return
+        self._agent_at = self._clock()
+        if sent != self._sent:
+            self._sent, self._at = dict(sent), self._clock()
+            self.changed.emit()
+        else:
+            self._at = self._clock()
+
     @Slot()
     def poll(self):
         if self.simulating or self._busy:
             return
+        if self._clock() - self._agent_at < AGENT_FRESH_S:
+            return  # the agent gives the numbers
         host = self._host()
         if host != self._polled:  # another camera: its numbers start afresh
             self._polled = host

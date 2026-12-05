@@ -271,8 +271,20 @@ Item {
     readonly property string firmware: [root.facts.firmware, root.facts.variant, root.facts.version].filter(function(p) { return p }).join(" ")
     title: "ПЗ камери"
     value: firmware || "версію ще не прочитано"
-    detail: "Наші доповнення на камері (сторож, агент керування) станція оновлює сама до своєї версії — лише на землі. Застарілу прошивку OpenIPC станція не пускає в політ і пропонує оновити в «Підготовці до польоту»; новішу — кнопкою «Оновити» на картці камери на головному екрані."
+    detail: "Наші доповнення на камері (сторож, агент) станція оновлює сама до своєї версії — лише на землі. Застарілу прошивку OpenIPC станція не пускає в політ і пропонує оновити в «Підготовці до польоту»; новішу — кнопкою «Оновити» на картці камери на головному екрані."
     dot: firmware ? root.green : root.grey
+   }
+   // Our agent on the camera (P0.12 step 1): it sends the camera's status 2×/s; the station starts it by itself.
+   Line_ {
+    id: agentLine
+    order: 24
+    objectName: "hardwareCameraAgent"
+    readonly property string state: typeof cameraAgent !== "undefined" && cameraAgent !== null ? cameraAgent.agentText : ""
+    visible: state !== ""
+    title: "Агент камери"
+    value: state
+    detail: "Наша маленька програма на камері: двічі на секунду шле станції температуру, навантаження й бітрейт. Станція ставить і запускає її сама. Дроном вона керує лише тоді, коли ви ввімкнули «Керування дроном через станцію» в «Пульті»."
+    dot: state.indexOf("працює") === 0 ? root.green : (state === "не відповідає" ? root.amber : root.grey)
    }
    Line_ {
     id: audioLine
