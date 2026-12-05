@@ -216,7 +216,9 @@ def test_stream_picture_settings_replace_turn_and_mirror():
         assert gone not in panel, gone
     assert "orientation:" not in window and "xScale" not in window
     assert 'objectName: "extraFit" + root.slot' in window
-    assert window.count("layer.effect: PictureEffect") == 2, "the window and its second-display copy"
+    assert (
+        window.count("layer.effect: PictureEffect") == 3
+    ), "the window, its second-display copy and the set-up picture"
     assert main.count("layer.effect: PictureEffect") == 4, "+ the teaching video"
     assert (here / "shaders" / "picture.frag.qsb").is_file()
 

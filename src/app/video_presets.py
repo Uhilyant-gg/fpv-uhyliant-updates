@@ -1081,7 +1081,7 @@ class VideoPresetsRuntime(Simulated, QObject):
             if self._channel != USB_CHANNEL:
                 video["codec"] = "h265"
             video.update(self._sim_now.get(self._channel, {}))
-            return {**video, "at": "симуляція", "known": True}
+            return {**video, "at": "приклад", "known": True}
         device_id = self._device_id()
         now = self._now.get(device_id)
         if now:
@@ -1131,7 +1131,7 @@ class VideoPresetsRuntime(Simulated, QObject):
             c = self.sim_choice(self._channel)
             self._sim_keys[self._channel] = c["key"]  # by hand: «Авто» off
             self._sim_now[self._channel] = {k: preset[k] for k in ("size", "fps", "bitrateKbps", "gopS")}
-            self._say("Симуляція: лише для вигляду, у камеру нічого не записано", True)
+            self._say("Налаштування екрана: лише для вигляду, у камеру нічого не записано", True)
             return True
         if self.auto:
             self.setAuto(False)

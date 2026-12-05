@@ -396,7 +396,7 @@ class CameraGuard(Simulated, QObject):
         self._report_for = device
         on_ground = ground and self._on_ground is not None and bool(self._on_ground())
         if self.simulating:
-            self._message = "Симуляція: камеру не перезавантажено"
+            self._message = "Налаштування екрана: камеру не перезавантажено"
         elif self._armed_now() is None and not on_ground:
             self._message = "Станція не знає, чи дрон заармлено (немає телеметрії): камеру не перезавантажую"
         elif self._armed_now() is True:
