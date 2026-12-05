@@ -347,6 +347,13 @@ Item {
     onOpenRequested: root.openController()
     value: controllerRuntime.summary || "немає даних"
     dot: root.controllerColor(controllerRuntime.health)
+    // The ▸ alone was not noticed (owner, «Тести 2.0.49» test 2): a visible button, only in this line.
+    beforeArrow: Button {
+     objectName: "hardwareControllerSetup"
+     height: 28; font.pixelSize: 12; text: "Налаштувати"
+     onClicked: root.openController()
+     HoverHint { text: "Стіки, перемикачі й керування дроном через станцію."; delay: 600 }
+    }
    }
    Line_ {
     id: recLine

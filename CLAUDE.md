@@ -134,6 +134,12 @@
   card says «⚠ Польотник не видно: політ без телеметрії» while fcLink.hasFcFor(id) is false; «Обладнання» →
   «Польотник» is amber «польотник не видно · політ без телеметрії» until its data were seen in this flight (red
   only when seen and then lost, flightAlerts.telemetrySeen). The silent preflight does not open for it.
+- «Тести 2.0.49» remarks (owner, 2026-12-05; 3 of 24 «так»; fixed, NOT released): «Обладнання» → «Пульт» has a
+  visible «Налаштувати» before its ▸ (only this line; CompactLine.beforeArrow keeps the ▸ in one column); every
+  OSD element in the OSD settings has a hover hint (what it shows, amber/red, where the data come from);
+  «⚠ Дрон втрачено…» left the preset menu: a red «⚠ Втрачено» beside «⏏ Вийти» on the flight bar, same
+  confirmation; in the simulation the dialog only demonstrates (no «Так, втрачено», nothing archived). The next
+  «Тести 2.0.50» page carries the unchecked items of «Тести 2.0.49»: 3–7, 9–12, 15, 17–24.
 - NEXT TOPIC (owner, 2026-12-05: «переходимо до прошивки камери, агента, безпеки при втраті дрона і тому
   подібне»): start in a NEW session. Camera firmware (flashing verified on the real SSC30KQ), the camera agent
   (P0.12: step 1 status stream + the age of the last control frame on the OSD; step 4 FEC / packet repeat — both

@@ -60,6 +60,15 @@ item(panel, "osdColor-yellow").clicked.emit()
 app.processEvents()
 assert station.osdSourceMode == "both" and station.osdFontColor == "yellow"
 assert panel.findChild(QObject, "osdArrangeOnScreen") is not None
+# «Тести 2.0.49» test 14: every OSD element has a hover hint: what it shows and where the data come from.
+for option in panel.property("elementOptions").toVariant():
+    toggle = item(panel, "osd-toggle-" + option["name"])
+    hint = next((c for c in toggle.childItems() if c.objectName() == "osd-hint-" + option["name"]), None)
+    assert hint is not None, option["name"]
+    text = hint.property("text")
+    assert "Дані" in text or "Даних не потребує" in text, (option["name"], text)
+    if option["name"] == "ipControl":
+        assert "300 мс" in text, text
 panel.findChild(QObject, "osdPresetNew").clicked.emit()
 app.processEvents()
 panel.findChild(QObject, "osdPresetName").setProperty("text", "Нічний")

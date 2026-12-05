@@ -365,14 +365,6 @@ Rectangle {
    MenuSeparator { visible: presetMenu.channel >= 0 }
    // At the bottom, after «0», also in the simulation (owner, 2026-12-02): the presets and the «Авто» limits.
    MenuItem { objectName: "flightBarPresetSettings"; visible: presetMenu.channel >= 0; height: visible ? implicitHeight : 0; text: "⚙  Налаштування"; onTriggered: root.openPresets(presetMenu.channel, presetMenu.streamName) }
-   MenuSeparator { visible: presetMenu.channel >= 0 && !setupSim.active }
-   MenuItem {
-    objectName: "flightBarLost"
-    visible: presetMenu.channel >= 0 && !setupSim.active
-    height: visible ? implicitHeight : 0
-    text: "⚠  Дрон втрачено…"
-    onTriggered: root.lostRequested()
-   }
   }
   Rectangle { Layout.preferredWidth: 1; Layout.preferredHeight: 26; color: theme.hover }
   Info {
@@ -464,6 +456,18 @@ Rectangle {
    font.pixelSize: 12
    elide: Text.ElideRight
    Layout.maximumWidth: 240
+  }
+  // «⚠ Втрачено» beside «⏏ Вийти» (owner, «Тести 2.0.49» test 16, option А): out of the preset menu, red,
+  // the same confirmation; in the simulation it only demonstrates (Main says what would happen, nothing archived).
+  BarButton {
+   objectName: "flightBarLost"
+   readonly property bool sim: typeof setupSim !== "undefined" && setupSim !== null && setupSim.active
+   text: root.compact ? "⚠" : "⚠ Втрачено"
+   font.bold: true
+   onClicked: root.lostRequested()
+   contentItem: Text { text: parent.text; font: parent.font; color: "white"; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+   background: Rectangle { radius: 7; color: parent.hovered ? Qt.darker(theme.bad, 1.2) : theme.bad; border.color: root.red }
+   HoverHint { text: parent.sim ? "Показ: що станція зробить, якщо дрон втрачено. У симуляції нічого не архівується." : "Дрон втрачено: станція спершу перепитає, потім зупинить керування через станцію, запише останню точку, відправить камеру в архів і закриє їй доступ." }
   }
   // No flight-screen menu (owner, 2026-12-02): everything it held is on the screen; leaving is one button.
   BarButton {
