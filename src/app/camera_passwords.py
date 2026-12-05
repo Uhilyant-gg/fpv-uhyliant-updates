@@ -169,6 +169,16 @@ class CameraPasswords(QObject):
             self.changed.emit()
         return added
 
+    def forget(self, device_id):
+        """A camera deleted from the archive: its own passwords (current, pending, previous) leave this PC."""
+        if not device_id or not self.available:
+            return
+        try:
+            self._vault.delete(PREFIX + device_id)
+        except Exception:  # noqa: BLE001 - nothing stored, or the vault is not reachable now
+            return
+        self.changed.emit()
+
     @Slot(str)
     def rotate(self, device_id):
         """A lost camera taken back from the archive gets a new password at the next check."""

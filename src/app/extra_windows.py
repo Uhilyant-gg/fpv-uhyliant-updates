@@ -531,6 +531,12 @@ class ExtraWindowsRuntime(QObject):
             entry = {"last": entry}
         return entry if isinstance(entry, dict) else {}
 
+    def forget(self, device_id):
+        """A camera deleted from the archive: its window arrangement goes."""
+        data = self._load()
+        if device_id and data.pop(device_id, None) is not None:
+            _write_atomic(self._path, json.dumps(data, ensure_ascii=False))
+
     def _write_camera(self, entry: dict):
         data = self._load()
         data[self._camera_key()] = entry

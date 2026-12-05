@@ -528,6 +528,15 @@ class VideoPresetsRuntime(Simulated, QObject):
         if hasattr(connections, "changed"):
             connections.changed.connect(self._reapply)
 
+    def forget(self, device_id):
+        """A camera deleted from the archive: its streams' last choices go (the presets are the station's)."""
+        gone = [k for k in self._data if k == device_id or k.startswith(f"{device_id}#")]
+        for key in gone:
+            self._data.pop(key, None)
+            self._reapplied.discard(key)
+        if gone:
+            self._store.save(self._data)
+
     # --- the station's presets ---------------------------------------------------
     def _migrate(self) -> bool:
         """Before 2.0.52 every camera had its own presets: the station keeps those of the camera worked with

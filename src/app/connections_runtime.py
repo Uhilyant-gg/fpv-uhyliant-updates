@@ -560,6 +560,13 @@ class ConnectionsRuntime(Simulated, QObject):
         self._sync_listeners()
         self.changed.emit()
 
+    def forget(self, device_id):
+        """A camera deleted from the archive: its addresses, push port and chosen connection go."""
+        self._selected.pop(device_id, None)
+        if self._addresses.pop(device_id, None) is not None:
+            self._store.save(self._addresses)
+            self._sync_listeners()
+
     # --- video pushed by the camera to this PC ("Static IP") ------------------------
     def forget_push_port(self, device_id):
         """«Втрачено»: the camera's own port on this PC is given up (a restored camera gets a new one and is set

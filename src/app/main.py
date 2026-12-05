@@ -574,6 +574,16 @@ def main():
         usb_info=lambda: camera_features.features.get('usb') or {},
         api=lambda host, changes, _api=video_presets.CameraApi(): _api.apply(host, http_logins_for(host), changes),
     )
+    # «Архів пристроїв» → «Видалити» forgets the camera completely (owner, 2026-12-05, option «Б»).
+    for forget in (
+        camera_passwords.forget,
+        video_preset_runtime.forget,
+        osd_presets.forget,
+        connections.forget,
+        fc_link.forget,
+        extra_windows.forget,
+    ):
+        d.deviceForgotten.connect(forget)
     from key_frame import KeyFrameRequester
 
     # A lost packet spoils the picture until the next full frame: the station asks the camera for one at once.

@@ -333,3 +333,9 @@ def test_a_camera_named_by_another_station_keeps_its_id(binary):
     prep.check()
     assert devices.adopted == ("c1", "0123456789abcdef0123456789abcdef")
     assert camera.camera_id == "0123456789abcdef0123456789abcdef" and devices.prepared == {}
+
+
+def test_an_unknown_password_points_to_flashing():
+    import camera_prepare
+
+    assert "Прошити через адаптер" in camera_prepare.TEXT["no-access"]

@@ -135,6 +135,11 @@ class OsdPresetsRuntime(QObject):
             self._save()
             self.changed.emit()
 
+    def forget(self, device_id):
+        """A camera deleted from the archive: its last OSD preset is not remembered any more."""
+        if self._by_device.pop(str(device_id), None) is not None:
+            self._save()
+
     def _device_changed(self):
         """Another device opened: its own OSD preset comes back by itself."""
         device = str(getattr(self._devices, "activeId", "") or "")

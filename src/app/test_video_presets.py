@@ -964,3 +964,12 @@ def test_scaling_helpers():
     assert found and lines == ["cli -s .video0.bitrate 1800", "cli -s .video1.bitrate 900"]
     changes, found = vp.scaled_changes({"video0": {"fps": 30}}, 0.2)
     assert not found and changes == {"video0": {"fps": 30}}
+
+
+def test_a_camera_deleted_from_the_archive_leaves_no_last_choice(tmp_path):
+    rt, _, store = make(tmp_path)
+    rt.apply("5")
+    rt.chooseFor(1, "4")
+    rt.forget("c1")
+    data = store.load()
+    assert not [k for k in data if k.startswith("c1")] and vp.STATION_SLOTS in data, "the presets stay the station's"
