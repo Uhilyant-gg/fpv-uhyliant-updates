@@ -9,6 +9,14 @@ Spare packets (video_fec, owner 2026-12-05): the camera's agent sends them besid
 they never go to the player: the relay rebuilds lost packets from them first. Without spares every packet goes
 on at once, as before; with them a packet behind a gap waits at most video_fec.WAIT_S.
 
+Clean picture (owner, 2026-12-05, «А + Г»): the relay hands the player whole frames only. A frame with a gap
+nobody could fill (no spare, nothing came late) is never passed on, and neither is anything after it until a
+whole key frame: FFmpeg would draw the missing pieces from old pictures (smearing, colour blocks) and show
+them, never saying so. The screen keeps the last clean frame meanwhile (a short «⏸ втрати» mark), the station
+asks the camera for a key frame at once (DAMAGE listener → key_frame), and after FREEZE_MAX_S without one the
+frames go on as before (the decoder's own timeout must never close the video). Holding a frame until its
+last packet costs nothing: the decoder cannot start a frame before that either.
+
 Pulled video (owner, 2026-12-05: spares in every way of connecting): the station's own RTSP client
 (rtsp_udp) gets the camera's RTP on its own socket and hands it here the same way; the main player's relay is
 kept in PULLED so the link figures and the spares work for it too.
@@ -128,6 +136,97 @@ class RtpStats:
         return result
 
 
+FREEZE_MAX_S = 1.5  # the longest the picture waits for a clean key frame (the player gives up at 2 s)
+# Who wants to know that a frame was hidden (main.py: ask the active camera for a key frame); called with the
+# relay, from the relay's thread.
+DAMAGE = {"listener": None}
+
+
+class FrameGate:
+    """Whole frames only; after a gap nothing until a whole key frame (at most FREEZE_MAX_S)."""
+
+    def __init__(self, codec="h265", clock=time.monotonic, max_freeze_s=FREEZE_MAX_S):
+        self._codec = codec if codec in CODEC_NAMES else "h265"
+        self._clock = clock
+        self.max_freeze_s = max_freeze_s
+        self._frame: list = []  # [(packet, arrival)] of the frame being gathered
+        self._ts = None
+        self._ssrc = None
+        self._bad = False
+        self._last_seq = None
+        self.frozen_since = None
+        self.thawed_at = None  # when the last pause ended (the «⏸ втрати» mark stays a moment longer)
+        self._reset_window()
+
+    def _reset_window(self):
+        self.counts = {"hiddenFrames": 0, "freezes": 0, "frozenMs": 0.0}
+
+    @property
+    def frozen(self) -> bool:
+        return self.frozen_since is not None
+
+    def window(self, now) -> dict:
+        out = dict(self.counts)
+        if self.frozen_since is not None:  # the running pause counts in its own second
+            out["frozenMs"] += (now - self.frozen_since) * 1000
+            self.frozen_since = now
+        out["frozenMs"] = round(out["frozenMs"])
+        out["frozen"] = self.frozen
+        self._reset_window()
+        return out
+
+    def feed(self, packet, arrival, now):
+        """One packet in the camera's order (after the spares); returns (whole frames' packets, hidden: bool)."""
+        header = parse_rtp(packet)
+        seq, ts, ssrc, _ = header
+        out, hidden = [], False
+        if ssrc != self._ssrc or (self._last_seq is not None and abs(_seq_after(seq, self._last_seq)) >= 512):
+            # A new stream: whatever was gathered is dropped, the picture waits for nothing old.
+            self._frame, self._ts, self._bad, self._ssrc = [], None, False, ssrc
+            self._last_seq = None
+        gap = self._last_seq is not None and _seq_after(seq, self._last_seq) != 1
+        self._last_seq = seq
+        if self._frame and ts != self._ts:
+            # The last frame never got its last packet (lost marker): it ends here.
+            got, h = self._finish(True if gap else self._bad, now)
+            out += got
+            hidden = hidden or h
+        elif gap:
+            self._bad = True
+        if not self._frame:
+            self._ts, self._bad = ts, gap
+        self._frame.append((packet, arrival))
+        if packet[1] & 0x80:  # marker: the frame's last packet
+            got, h = self._finish(self._bad, now)
+            out += got
+            hidden = hidden or h
+        return out, hidden
+
+    def _finish(self, bad, now):
+        frame, self._frame, self._bad = self._frame, [], False
+        key = any(starts_keyframe(p[12 + 4 * (p[0] & 0x0F) :], self._codec) for p, _ in frame)
+        if not bad and (not self.frozen or key):
+            if self.frozen:
+                self.counts["frozenMs"] += (now - self.frozen_since) * 1000
+                self.frozen_since, self.thawed_at = None, now
+            return frame, False
+        if not bad and now - self.frozen_since > self.max_freeze_s:
+            # No key frame came: the frames go on as before (the player must not time out).
+            self.counts["frozenMs"] += (now - self.frozen_since) * 1000
+            self.frozen_since, self.thawed_at = None, now
+            return frame, False
+        if self.frozen_since is None:
+            self.frozen_since = now
+            self.counts["freezes"] += 1
+        self.counts["hiddenFrames"] += 1
+        return [], True
+
+
+def _seq_after(a: int, b: int) -> int:
+    d = (a - b) & 0xFFFF
+    return d - 0x10000 if d >= 0x8000 else d
+
+
 # Smoothing: packets are released on the camera's own clock (RTP timestamps), a little
 # later than they arrived, so uneven arrival does not reach the picture. The hold
 # follows the measured unevenness and never exceeds this, keeping the whole delay
@@ -228,6 +327,7 @@ class RtpRelay:
         # Pulled video had no smoothing before the station's own RTSP client: it keeps none (no added delay).
         self._smoother = Smoother() if smoothing else Smoother(max_ms=0.0)
         self._fec = video_fec.FecReceiver()
+        self._gate = FrameGate(codec, clock=clock)
         self._lock = threading.Lock()
         self._sock = None
         self._thread = None
@@ -271,7 +371,7 @@ class RtpRelay:
         fec = self._fec
         try:
             while True:
-                deadline = fec.next_deadline()
+                deadline = fec.next_deadline(self._clock())
                 try:
                     sock.settimeout(None if deadline is None else max(0.001, deadline - self._clock()))
                     data = sock.recv(65536)
@@ -289,7 +389,21 @@ class RtpRelay:
                         continue  # the port is open to the internet: only RTP video goes on to the player
                     else:
                         ready = fec.feed(data, now)
-                for packet, arrival in ready:
+                    passed, hidden = [], False
+                    for packet, arrival in ready:
+                        # The figures see every packet that arrived (or was rebuilt), hidden frames too.
+                        self._stats.feed(packet, arrival)
+                        got, h = self._gate.feed(packet, arrival, now)
+                        passed += got
+                        hidden = hidden or h
+                if hidden:
+                    listener = DAMAGE["listener"]
+                    if listener is not None:
+                        try:
+                            listener(self)
+                        except Exception:  # noqa: BLE001 - a key frame request never breaks the video
+                            pass
+                for packet, arrival in passed:
                     last_at = self._pass_on(packet, arrival, now, last_at, pacer, send)
         finally:
             pacer.stop()
@@ -305,7 +419,6 @@ class RtpRelay:
                 # A broadcast listener must never break the player's video.
                 self.on_packet = None
         with self._lock:
-            self._stats.feed(data, arrival)
             # Never earlier than the packet before it: the order the camera sent is kept.
             at = max(self._smoother.release_at(arrival, header[1], header[2]), last_at)
         if at <= now and not pacer.busy():
@@ -314,6 +427,18 @@ class RtpRelay:
             pacer.schedule(at, data)
         return at
 
+    @property
+    def frozen(self) -> bool:
+        """The screen keeps the last clean frame now (a hidden broken frame, waiting for a key frame)."""
+        return self._gate.frozen
+
+    def paused(self, recent_s: float = 1.0) -> tuple[bool, bool]:
+        """(the picture is held now, held now or within recent_s): for the link monitor and the mark."""
+        gate = self._gate
+        now = self._clock()
+        recent = gate.thawed_at is not None and now - gate.thawed_at < recent_s
+        return gate.frozen, gate.frozen or recent
+
     def fec_window(self) -> dict:
         """The spares' counters since the last call: what came, what was lost on the way, what was rebuilt."""
         with self._lock:
@@ -321,7 +446,9 @@ class RtpRelay:
 
     def window(self) -> dict:
         with self._lock:
-            result = self._stats.window(self._clock())
+            now = self._clock()
+            result = self._stats.window(now)
+            result.update(self._gate.window(now))
             # The hold follows the unevenness measured over the last second.
             self._smoother.set_jitter(result["jitterMs"])
             result["smoothingMs"] = round(self._smoother.delay_ms)

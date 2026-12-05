@@ -30,7 +30,7 @@ Item {
  function streamText() {
   var d = root.doctor
   if (!d.hasStream) return ""
-  return "втрачено " + String(d.lossPct).replace(".", ",") + "% пакетів · нерівність " + Math.round(d.jitterMs) + " мс · " + (d.kbps / 1000).toFixed(1).replace(".", ",") + " Мбіт/с" + (d.smoothingMs ? " · згладжування " + d.smoothingMs + " мс" : "")
+  return "втрачено " + String(d.lossPct).replace(".", ",") + "% пакетів · нерівність " + Math.round(d.jitterMs) + " мс · " + (d.kbps / 1000).toFixed(1).replace(".", ",") + " Мбіт/с" + (d.smoothingMs ? " · згладжування " + d.smoothingMs + " мс" : "") + (d.hiddenFrames ? " · сховано битих кадрів " + d.hiddenFrames + " (пауза " + Math.round(d.frozenMs) + " мс)" : "")
  }
  property var history: ({})
  property string linkLabel: ""

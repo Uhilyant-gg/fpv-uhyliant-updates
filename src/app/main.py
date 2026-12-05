@@ -625,6 +625,20 @@ def main():
         simulating=lambda: bool(video_preset_runtime.simulating),
     )
     app._runtime_refs = app._runtime_refs + (key_frame,)
+    import rtp_relay
+
+    def video_damaged(relay):
+        # A broken frame was hidden (owner, 2026-12-05, «А + Г»): only the active camera's video asks its camera.
+        if d.activeId and connections.relay_for(d.activeId) is relay:
+            key_frame.damaged()
+
+    rtp_relay.DAMAGE['listener'] = video_damaged
+
+    def video_paused():
+        relay = connections.relay_for(d.activeId) if d.activeId else None
+        return relay.paused() if relay is not None and hasattr(relay, 'paused') else (False, False)
+
+    link_monitor.paused = video_paused
     from video_fec_runtime import VideoFec
 
     # «Захист від втрат» (owner, 2026-12-05): spare packets for the video, by the active preset, every second.

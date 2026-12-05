@@ -32,6 +32,11 @@ HISTORY_SECONDS = 60
 # frame is only kept (a reference, no copy) and turned into a picture once, at the moment of the loss.
 
 
+# Owner, 2026-12-05 («А + Г»): after an unrecoverable loss the relay holds the last clean frame until a key
+# frame (rtp_relay.FrameGate). Packets still come then: that pause is not a lost link (no re-opening), and
+# the picture says «⏸ втрати» while it lasts and a moment after.
+
+
 class LinkMonitor(Simulated, QObject):
     changed = Signal()
     retryNeeded = Signal()
@@ -55,6 +60,9 @@ class LinkMonitor(Simulated, QObject):
         self._snapshot_url = ""
         self._snapshot_dir = Path(snapshot_dir) if snapshot_dir else Path(tempfile.gettempdir())
         self._snapshot_n = 0
+        # () -> (held now, held now or a moment ago): the main video's relay (main.py); never raises.
+        self.paused = lambda: (False, False)
+        self._held = False
         self._timer = QTimer(self)
         self._timer.setInterval(tick_ms)
         self._timer.timeout.connect(self.evaluate)
@@ -131,6 +139,20 @@ class LinkMonitor(Simulated, QObject):
                 self._snapshot_url = QUrl.fromLocalFile(str(path)).toString() + f"?n={self._snapshot_n}"
         except (OSError, RuntimeError):
             pass
+
+    @Property(bool, notify=changed)
+    def held(self):
+        """The screen keeps the last clean frame after lost packets (or did a moment ago): «⏸ втрати»."""
+        if (v := self.simulated('held')) is not NOT_SIMULATED:
+            return v
+        return self._held and not self.lost
+
+    def _pause(self):
+        try:
+            now_held, recent = self.paused()
+            return bool(now_held), bool(recent)
+        except Exception:  # noqa: BLE001 - the monitor never stops on a relay question
+            return False, False
 
     @Property(str, notify=changed)
     def text(self):
@@ -217,7 +239,10 @@ class LinkMonitor(Simulated, QObject):
             self._bucket_start += 1.0
         del self._history[:-HISTORY_SECONDS]
         limit = LOST_AFTER_S if self._seen_frame else STARTUP_GRACE_S
-        if self._lost_since is None and now - self._last_frame > limit:
+        holding, self._held = self._pause()
+        if holding and self._lost_since is None:
+            pass  # packets come, the picture waits for a key frame: not a lost link
+        elif self._lost_since is None and now - self._last_frame > limit:
             self._lost_since = self._last_frame
             self._write_snapshot()
             self._last_retry = now

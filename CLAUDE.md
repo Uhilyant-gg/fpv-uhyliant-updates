@@ -51,8 +51,8 @@
   tools\virtual_camera\start.ps1 [-Fresh]` (WSL Ubuntu, python3-paramiko; state in /var/lib/uh-virtual-camera;
   control console in the window, also http://<ip>:8099/vcam/state|cmd). The WSL subnet is never swept by a search:
   the camera is added by hand by the address it prints. End-to-end check: `python tools/virtual_camera/e2e.py
-  --host <ip>` (45 checks: search → «треба прошити» → «Прошити по мережі» (sysupgrade -n stand-in: wiped like
-  -Fresh, new SSH key, same MAC) → «Підготовка камери» with the station's mark → presets → video incl. loss and push → agent → FC found →
+  --host <ip>` (47 checks: search → «треба прошити» → «Прошити по мережі» (sysupgrade -n stand-in: wiped like
+  -Fresh, new SSH key, same MAC) → «Підготовка камери» with the station's mark → presets → no broken frame at 2 % loss → video incl. loss and push → agent → FC found →
   controls incl. 20 % loss → «Втрачено» → power off/on → reset); CI job «virtual-camera-e2e» (sudo on ubuntu) runs
   it on every PR. Run it before each release. Found while building it (check on the real SSC30KQ): the search's
   RTSP probe lists the stream only when the camera closes the connection after «Connection: close».
@@ -93,6 +93,18 @@
   spares and loss figures (link_doctor now sees losses in pull modes too). Checked: WSL (x86 build) copies,
   spares from the same port, CPU 0.5 % at 2 Mbit/s; real H.265 decode with losses. Test day: CPU on the
   SSC30KQ, AF_PACKET/raw sockets in the OpenIPC kernel, majestic's RTSP with our client, real Starlink loss.
+- CLEAN PICTURE UNDER LOSS (owner chose «А + Г», 2026-12-05; NOT released; NOT verified on hardware). Found on
+  the virtual camera: a frame's last packet overtakes the others and the player (reorder_queue_size=0) dropped
+  late packets → every frame smeared at 0 % loss while the bar said 0 %; one lost packet spoils the picture
+  until the next key frame; FFmpeg never marks such frames. Now: video_fec.FecReceiver always puts packets back
+  in order (REORDER_S 10 ms without spares, counted from the gap's last progress); rtp_relay.FrameGate passes
+  whole frames only and after an unfilled gap nothing until a whole key frame (≤ FREEZE_MAX_S 1.5 s, then as
+  before) → the screen keeps the last clean frame, «⏸ втрати» on the video (linkMonitor.held; such a pause is
+  not «lost»), the active camera is asked for a key frame at once (rtp_relay.DAMAGE → key_frame, every ≥0.4 s);
+  «Зв’язок»/«Обладнання» say «сховано битих кадрів N (пауза X мс)»; «Захист від втрат» starts at 12 % from the
+  first lost packet. Offline (test_clean_video): 1,5 % loss: 0 broken frames (was most); with 12 % spares no
+  pauses at 1 %, 15 % paused at 5 % with 25 %. Test day: /request/idr speed on majestic SSC30KQ, reordering on
+  Starlink, pause lengths in flight; maybe a shorter GOP / intra refresh (option «Д»).
 - «Втрачено» + own camera passwords (owner, 2026-12-05: «роби як радиш»; released in 2.0.48; NOT
   verified on hardware). Flight bar → the camera's preset menu → «⚠ Дрон втрачено…» (confirm): camera_lost.py
   stops the controls over IP (CameraAgent.lost, no SSH), notes the last point (flight_track, else FC lat/lon:

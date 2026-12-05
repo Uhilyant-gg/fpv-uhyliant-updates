@@ -3,6 +3,7 @@
 search → a camera not flashed by this station is refused («треба прошити») → «Прошити по мережі» (sysupgrade with
 the station's files and -n: the camera comes back wiped) → «Підготовка камери» (the station's signed mark, own
 password, agent, guard, «forget», id, video) → a preset (web API and SSH) →
+no broken frame on the screen at 2 % video loss →
 the agent's status → the flight controller found on the camera's UART → controls over IP (also with loss on the
 control path) → «Втрачено» → power off/on (the camera forgets the station's address) → factory reset.
 
@@ -171,6 +172,56 @@ class Run:
                 return value
             time.sleep(every)
         return what()
+
+
+def clean_picture(t, host, logins, api, loss, seconds=8.0):
+    """The station's own flight video path (RTSP over UDP → relay → FFmpeg) with loss on the way (owner,
+    2026-12-05, «А + Г»): (frames shown, of them not one of the clip's clean frames, key frames asked)."""
+    import hashlib
+    import threading
+
+    import av
+    import low_latency_player
+    import rtp_relay
+
+    def digest(frame):
+        plane = frame.planes[0]
+        return hashlib.sha1(bytes(plane)[: plane.line_size * frame.height]).hexdigest()
+
+    with av.open(str(APP / "probe" / "decode-probe.h265")) as container:
+        clean = {digest(f) for f in container.decode(video=0)}
+    asked = []
+
+    def damaged(relay):
+        if not asked or time.monotonic() - asked[-1] >= 0.4:
+            asked.append(time.monotonic())
+            threading.Thread(target=api.call, args=(host, logins, "/request/idr"), daemon=True).start()
+
+    user, password = logins[0] if logins else ("root", "12345")
+    t.admin.cmd(f"відео втрати {loss}")
+    rtp_relay.DAMAGE["listener"] = damaged
+    pulled = low_latency_player.open_pulled(
+        f"rtsp://{user}:{password}@{host}:554/stream=0", dict(low_latency_player.DEMUX_OPTIONS)
+    )
+    shown = broken = 0
+    try:
+        if pulled is None:
+            return 0, 0, 0
+        stream = pulled.streams.video[0]
+        stream.codec_context.thread_type = "NONE"
+        end = time.monotonic() + seconds
+        for packet in pulled.demux(stream):
+            for frame in packet.decode():
+                shown += 1
+                broken += digest(frame) not in clean
+            if time.monotonic() > end:
+                break
+    finally:
+        rtp_relay.DAMAGE["listener"] = None
+        if pulled is not None:
+            pulled.close()
+        t.admin.cmd("відео втрати 0")
+    return shown, broken, len(asked)
 
 
 def rtp_packets(host, seconds=2.0, path="/stream=0") -> int:
@@ -388,6 +439,9 @@ def run(host, log=print) -> bool:
     lossy = rtp_packets(host)
     t.admin.cmd("відео втрати 0")
     t.check("втрати на відео працюють (≈30 % менше пакетів)", 0.5 * clean < lossy < 0.85 * clean, (clean, lossy))
+    shown, broken, asked = clean_picture(t, host, passwords.http_logins(host), api, loss=2)
+    t.check("при 2 % втрат на екран не потрапив жоден битий кадр", shown > 10 and broken == 0, (shown, broken))
+    t.check("після схованого кадру станція просить у камери повний кадр", asked > 0, asked)
 
     log("3а. Відео на «Адресу станції» (outgoing)")
     probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)

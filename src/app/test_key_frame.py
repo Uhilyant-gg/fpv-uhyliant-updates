@@ -15,13 +15,13 @@ def make(host="10.0.0.2", simulating=False):
     return req, calls, now
 
 
-def test_losses_ask_for_a_full_frame_at_most_once_a_second():
+def test_losses_ask_for_a_full_frame_at_most_every_min_gap():
     req, calls, now = make()
     assert not req.observe(0.2), "a trace of loss is not damage"
     assert req.observe(2.5) and calls == [("10.0.0.2", "/request/idr")]
-    now[0] += 0.5
+    now[0] += 0.3
     assert not req.observe(2.5)
-    now[0] += 0.6
+    now[0] += 0.15
     assert req.observe(1.0) and len(calls) == 2
 
 
