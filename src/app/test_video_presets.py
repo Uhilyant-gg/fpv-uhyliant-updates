@@ -222,7 +222,7 @@ def test_the_ladder_keeps_720p_so_switching_never_pauses_the_picture():
 def test_rebuild_brings_back_the_stations_presets(tmp_path):
     rt, _, _ = make(tmp_path)
     rt.saveSlot("4", {"name": "Моє", "size": "1920x1080", "fps": 30, "bitrateKbps": 3000, "gopS": 2})
-    assert rt.rebuildLadder() and rt.slots[2]["name"] == "Слабкий канал"
+    assert rt.rebuildLadder() and rt.slots[2]["name"] == "Ощадливий"
 
 
 def test_an_older_camera_without_cbr_still_gets_the_preset():
@@ -764,3 +764,62 @@ def test_auto_near_the_lowest_limit_does_not_get_stuck():
     for t in range(40, 400):
         r.update({"lossPct": 0, "jitterMs": 0, "latencyMs": 10}, t, dict(limits, reaction="slow"), 120, 12288)
     assert r.kbps > 128, "the way up does not stick on the rounding either"
+
+
+def test_the_saver_preset_keeps_more_bits_for_the_picture():
+    # Owner, 2026-12-05: «Ощадливий» = 720p, 30 fps, 1 Mbit/s, a full frame every 2 s.
+    saver = next(p for p in vp.DEFAULTS.values() if p["name"] == "Ощадливий")
+    assert (saver["size"], saver["fps"], saver["bitrateKbps"], saver["gopS"]) == ("1280x720", 30, 1024, 2)
+
+
+def _ceiling_api(max_qp, requests):
+    import json
+
+    class Response:
+        def __init__(self, status, data=b""):
+            self.status, self.data = status, data
+
+        def read(self):
+            return self.data
+
+    class Conn:
+        def request(self, method, path, body, headers):
+            requests.append((method, path, body))
+            self.path = path
+
+        def getresponse(self):
+            if self.path == "/api/v1/config.json":
+                return Response(200, json.dumps({"video0": {"maxQp": max_qp} if max_qp is not None else {}}).encode())
+            return Response(200)
+
+        def close(self):
+            pass
+
+    return vp.CameraApi(connect=lambda host: Conn())
+
+
+def test_a_low_compression_ceiling_is_raised_with_the_first_preset():
+    import json
+
+    requests = []
+    api = _ceiling_api(30, requests)
+    assert (
+        api.apply("10.0.0.2", [("root", "12345")], {"video0": {"rcMode": "cbr", "bitrate": 1024}})["state"] == "applied"
+    )
+    sent = json.loads(next(r[2] for r in requests if r[1] == "/api/v1/config"))
+    assert sent == {"video0": {"rcMode": "cbr", "bitrate": 1024, "maxQp": 42}}
+    requests.clear()
+    api.apply("10.0.0.2", [("root", "12345")], {"video0": {"bitrate": 768}})
+    assert [r[1] for r in requests] == ["/api/v1/config", "/request/idr"], "later changes read nothing more"
+
+
+def test_a_ceiling_that_is_high_enough_or_unknown_is_left_alone():
+    import json
+
+    for held in (42, 51, None):
+        requests = []
+        _ceiling_api(held, requests).apply(
+            "10.0.0.2", [("root", "12345")], {"video0": {"rcMode": "cbr", "bitrate": 1024}}
+        )
+        sent = json.loads(next(r[2] for r in requests if r[1] == "/api/v1/config"))
+        assert "maxQp" not in sent["video0"], held

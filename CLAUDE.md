@@ -60,6 +60,13 @@
   UAC «Так»; never asked by itself. NOT verified on Windows. 4: the UDP retry stays every 30 s, no back-off (UDP
   has the top priority). 2 FEC / packet repeat (agent step 4) and 3 the control link's status on the OSD (age of
   the last control frame, agent step 1): agreed, NEXT in a new session (camera agent work). 5 hardware test day: later.
+  Low bitrate, best picture (owner, 2026-12-05: «1 і 2», then «Обидва: А і Б»): the ladder's 1024 rung is
+  «Ощадливий» (720p, 30 fps, 1 Mbit/s, full frame every 2 s; station-built presets follow by themselves). Camera
+  noise reduction/sharpening: NOT possible on the SSC30KQ (OpenIPC: isp.nr/isp.sharpen only on HiSilicon/Goke, and
+  they restart the video). Instead A) the first preset per camera reads /api/v1/config.json and raises
+  video<N>.maxQp under 42 to 42 (MIN_MAX_QP; a lower ceiling makes the camera overshoot its bitrate, OpenIPC
+  measured 4×); B) key_frame.py: loss ≥ 0.5 % → GET /request/idr, at most once a second, not in the simulation.
+  NOT verified on the real camera (maxQp key on SigmaStar, IDR answer).
 - CLEANUP (owner, 2026-12-04: «починаємо з прибирання», plan of 3 steps agreed, behaviour must not change):
   step 1 DONE (unused code: 40 Python modules nothing imported + their tests, 6 QML panels nothing opened,
   Main.qml service-mode page and the unused «ВІДЕО» streams popup); step 3 DONE (docs no longer point at

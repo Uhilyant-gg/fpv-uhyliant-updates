@@ -43,10 +43,15 @@ BITRATE_STEPS = (512, 768, 1024, 1536, 2048, 2560, 3072, 4096, 6144)
 # Starlink on the drone carries at most ~6 Mbit/s and works reliably up to ~2.5 Mbit/s
 # (owner's measurements), so the ladder is dense below 2.5 and stops at 6.
 LADDER_KBPS = (512, 768, 1024, 1536, 2048, 2560, 3072, 4096, 6144)
+SAVER_KBPS, SAVER_GOP_S = 1024, 2
+# The hardest the encoder may compress (majestic video<N>.maxQp; OpenIPC's default since 2026-09). Lower, a
+# camera cannot keep to a low bitrate and sends several times more than set (OpenIPC measured 4× at 30),
+# which chokes a weak link. The station raises a lower ceiling to it, once per camera, with its first preset.
+MIN_MAX_QP = 42
 LADDER_NAMES = (
     "Мінімум",
     "Дуже слабкий канал",
-    "Слабкий канал",
+    "Ощадливий",
     "Нижче середнього",
     "Середній",
     "Добрий канал",
@@ -92,13 +97,15 @@ def build_ladder() -> dict:
     """The camera's presets built by the station: no manual filling needed."""
     ladder = {}
     for key, kbps, name in zip(KEYS, LADDER_KBPS, LADDER_NAMES):
-        # Short full-frame interval on weak links: a dropout heals faster there.
+        # Short full-frame interval on weak links: a dropout heals faster there. «Ощадливий» (owner,
+        # 2026-12-05: the best picture for the fewest bits): a full frame every 2 s leaves more bits for the
+        # picture; a loss still heals at once, because the station asks the camera for a full frame then.
         ladder[key] = {
             "name": name,
             "size": FLIGHT_SIZE,
             "fps": 30 if kbps < 3072 else 60,
             "bitrateKbps": kbps,
-            "gopS": 0.5 if kbps <= 2048 else 1,
+            "gopS": SAVER_GOP_S if kbps == SAVER_KBPS else (0.5 if kbps <= 2048 else 1),
             "auto": True,
         }
     return ladder
@@ -285,7 +292,7 @@ class CameraApi:
         self._worked = set()  # hosts whose API has answered: never "unsupported" again
         self._lock = threading.Lock()
 
-    def _request(self, host, method, path, body, login):
+    def _request(self, host, method, path, body, login, with_body=False):
         headers = {"Authorization": "Basic " + base64.b64encode(f"{login[0]}:{login[1]}".encode()).decode()}
         if body is not None:
             headers["Content-Type"] = "application/json"
@@ -295,8 +302,8 @@ class CameraApi:
             try:
                 conn.request(method, path, body, headers)
                 response = conn.getresponse()
-                response.read()
-                return response.status
+                data = response.read()
+                return (response.status, data) if with_body else response.status
             except (OSError, http.client.HTTPException):
                 conn.close()
                 self._conns.pop(host, None)
@@ -313,13 +320,31 @@ class CameraApi:
             return {"state": "failed", "message": "Камера не відповіла. Спробуйте ще раз"}
         return {"state": "unsupported"}
 
+    def _ceiling(self, host, login, changes):
+        """The first preset for a camera (it carries rcMode): a compression ceiling under MIN_MAX_QP is raised
+        to it. Only a number the camera gave is changed; a firmware without the key is left alone."""
+        sections = [k for k, v in changes.items() if isinstance(v, dict) and "rcMode" in v and "maxQp" not in v]
+        if not sections:
+            return changes
+        try:
+            status, data = self._request(host, "GET", "/api/v1/config.json", None, login, with_body=True)
+            config = json.loads(data) if 200 <= status < 300 else {}
+        except (OSError, http.client.HTTPException, ValueError):
+            return changes
+        out = dict(changes)
+        for section in sections:
+            held = (config.get(section) or {}).get("maxQp") if isinstance(config, dict) else None
+            if isinstance(held, (int, float)) and not isinstance(held, bool) and held < MIN_MAX_QP:
+                out[section] = {**changes[section], "maxQp": MIN_MAX_QP}
+        return out
+
     def apply(self, host, credentials, changes) -> dict:
-        body = json.dumps(changes).encode()
         with self._lock:
             logins = [self._logins[host]] if host in self._logins else []
             logins += [c for c in credentials if c[1] and c not in logins]
             for login in logins:
                 try:
+                    body = json.dumps(self._ceiling(host, login, changes)).encode()
                     status = self._request(host, "POST", "/api/v1/config", body, login)
                 except (OSError, http.client.HTTPException) as error:
                     return self._absent(host, error)

@@ -518,6 +518,15 @@ def main():
         usb_info=lambda: camera_features.features.get('usb') or {},
         api=lambda host, changes, _api=video_presets.CameraApi(): _api.apply(host, camera_logins(), changes),
     )
+    from key_frame import KeyFrameRequester
+
+    # A lost packet spoils the picture until the next full frame: the station asks the camera for one at once.
+    key_frame = KeyFrameRequester(
+        lambda host, path, _api=video_presets.CameraApi(): _api.call(host, camera_logins(), path),
+        lambda: connections.control_host(d.activeId) if d.activeId else '',
+        simulating=lambda: bool(video_preset_runtime.simulating),
+    )
+    app._runtime_refs = app._runtime_refs + (key_frame,)
     from camera_night import CameraNight
 
     camera_night = CameraNight(
@@ -570,6 +579,7 @@ def main():
                 'smoothingMs': details.get('smoothingMs', 0),
             }
         )
+        key_frame.observe(0 if link_monitor.lost else details.get('lossPct', 0))
 
     link_doctor.changed.connect(feed_auto)
     from flight_log import BlackBoxRuntime
