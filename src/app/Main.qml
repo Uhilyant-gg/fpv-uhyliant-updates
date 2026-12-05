@@ -300,6 +300,17 @@ ApplicationWindow {
         videoDelay.setVideoSink(sink);
     }
     property bool linkWatchActive: connected
+    // The ping to the well-known DNS servers by itself every 30 s on the flight screen (owner, 2026-12-05: «пінг до
+    // відомих днс залиш»): the «Інтернет» link of «Зв’язок» shows it, no button.
+    Timer {
+        objectName: "dnsPingTimer"
+        interval: 30000
+        repeat: true
+        triggeredOnStart: true
+        running: w.linkWatchActive && !w.setupMode
+        onTriggered: if (!dnsPing.running)
+            dnsPing.run()
+    }
     // The drone's way on the map is kept for the whole time on the flight screen.
     property bool trackActive: connected
     onTrackActiveChanged: flightTrack.setActive(trackActive)
@@ -313,6 +324,9 @@ ApplicationWindow {
         windRuntime.setActive(linkWatchActive);
         mapTiles.setActive(linkWatchActive);
         fcLink.setActive(linkWatchActive);
+        // «Зв’язок» as a chain (owner, 2026-12-05): the PC's network is watched for the whole flight, not only while
+        // the window is open, so the «ПК» link and the bar can say when the PC's own Wi-Fi or cable is gone.
+        pcNetwork.setActive(linkWatchActive);
         if (linkWatchActive) {
             flightAlerts.resetSession();
             flightSummaryPopup.close();

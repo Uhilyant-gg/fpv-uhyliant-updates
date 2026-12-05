@@ -310,6 +310,14 @@
   Options offered for later (recommended: own root servers for 1.14.2 now, direct IPv6 with a fallback later;
   own WireGuard only if 1.14.2 is ruled out). Keep ZeroTier's notice and licence text in the app (TODO with
   «Про програму»). Integration option «А» (station installs and hides ZeroTier) proposed, not chosen yet.
+- «Зв’язок» = a chain (owner chose «В», 2026-12-05; NOT released): ConnectionCheck.qml builds Дрон → Камера → channel
+  (named by the station: Локальна мережа / Starlink / ZeroTier / «SIM / інтернет», never «не вибрано») → Інтернет
+  (hidden on a LAN) → ПК, each green/amber/red/grey with its reason; «Станція: …» line (what it does); a click unfolds
+  the link's numbers (DNS ping, IPv6, «Захист від втрат», Starlink, delay + «Виміряти точно»); the bar = worst link
+  except «Дрон» (that is «Обладнання»'s). Removed (owner «передавай»): «Виправлення» on the flight screen, «DNS-пінг»
+  button (now every 30 s by itself, Main.qml dnsPingTimer), «Затримка відео» line, no search in flight; pcNetwork runs
+  the whole flight. Network scenarios analysed (PC sleep/Windows Update, PC or camera IP change, firewall UDP, ZeroTier
+  down, VPN, CGNAT, two adapters): table sent to the owner, his choice pending before building them.
 - «IPv6» check (owner, 2026-12-05 «включи»; NOT released): «Зв’язок» has a line «IPv6» (only shows):
   ipv6_check.py — the PC's public IPv6 (UDP route trick, nothing sent), internet over IPv6 (the same public
   resolvers as «Інтернет ПК»), the camera's public IPv6 (camera_inspect facts) and a direct TCP path to it
