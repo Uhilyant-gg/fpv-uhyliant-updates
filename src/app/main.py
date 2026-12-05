@@ -455,6 +455,7 @@ def main():
     backup.camera_secrets = camera_passwords
     from camera_prepare import CameraPreparation
     from camera_reflash import CameraReflash
+    import virtual_camera_link
 
     def forget_camera_key(host):
         return camera_setup.forget_host(ACCOUNT_DATA / 'camera_known_hosts', host)
@@ -470,6 +471,8 @@ def main():
         armed=lambda: (telemetry.telemetry or {}).get('armed'),
         host_for=connections.control_host,
         prepare_again=lambda device_id: camera_prepare.again(device_id),
+        # The virtual camera's own test firmware, for it only (tools/virtual_camera/firmware.py).
+        test_package=lambda host: virtual_camera_link.test_package(host, DATA / 'firmware-cache'),
     )
 
     # «Підготовка камери» right after flashing: own password, agent, guard, then on the home screen by itself.
@@ -485,6 +488,10 @@ def main():
         forget_host=forget_camera_key,
         busy=camera_reflash.busy,
     )
+    # «Додавання камери»: one window from «found» to «on the home screen» (owner, 2026-12-05).
+    from camera_add import CameraAdd
+
+    camera_add = CameraAdd(d, camera_prepare, camera_reflash, timer=not x.first_run_acceptance_smoke)
     transfer.camera_passwords = camera_passwords
     camera_passwords.changed.connect(transfer.changed)
     from starlink_runtime import StarlinkRuntime
@@ -916,6 +923,7 @@ def main():
         ('cameraPasswords', camera_passwords),
         ('cameraPrepare', camera_prepare),
         ('cameraReflash', camera_reflash),
+        ('cameraAdd', camera_add),
         ('videoPresets', video_preset_runtime),
         ('videoFec', video_fec),
         ('connectionsRuntime', connections),

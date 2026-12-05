@@ -758,7 +758,6 @@ ApplicationWindow {
         HomePanel {
             id: homePanel
             onOpenWhatsNew: whatsNewPopup.open()
-            onOpenCameraFlash: flashPopup.open()
             onOpenInstructions: w.openInstructions("")
             onOpenFlightScreenSettings: setupScreen.start()
             onOpenAccount: w.openAccount("profile")
@@ -1784,6 +1783,26 @@ ApplicationWindow {
                 CameraFlashPanel {
                     onCloseRequested: flashPopup.close()
                 }
+            }
+        }
+    }
+    // «Додавання камери»: one window from «found» to «on the home screen» (camera_add; owner, 2026-12-05).
+    CenterPopup {
+        id: cameraAddPopup
+        objectName: "cameraAddPopup"
+        readonly property bool wanted: typeof cameraAdd !== "undefined" && cameraAdd !== null && cameraAdd.shown
+        maxWidth: cameraAddContent.item && cameraAddContent.item.adapter ? 1000 : 620
+        maxHeight: cameraAddContent.item && cameraAddContent.item.adapter ? 760 : 520
+        fill: theme.glassDense
+        closePolicy: Popup.NoAutoClose
+        onWantedChanged: wanted ? open() : close()
+        contentItem: Loader {
+            id: cameraAddContent
+            anchors.fill: parent
+            anchors.margins: 20
+            active: cameraAddPopup.wanted
+            sourceComponent: Component {
+                CameraAddDialog {}
             }
         }
     }

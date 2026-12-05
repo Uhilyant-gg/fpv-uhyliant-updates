@@ -417,3 +417,41 @@ def test_registry_file_holds_no_private_key(tmp_path):
     text = (tmp_path / "a.json").read_text()
     raw = reg._vault.data[flash_mark.KEY_NAME]
     assert flash_mark._b64(raw) not in text and json.loads(text)["pending"]
+
+
+# --- «Додавання камери» (owner, 2026-12-05): only added cameras are prepared by themselves ----------------------
+def test_a_found_camera_is_prepared_only_when_the_add_window_drives_it(tmp_path, binary):
+    marks = registry(tmp_path)
+    camera = Camera(mark=marks.make([MAC]), camera_id="c1")
+    item = {"id": "c1", "host": "192.168.1.10", "deviceGroup": "01", "onboardingState": "found", "openipcIdentity": {}}
+    prep, devices, _ = prepare(binary, camera, marks, items=[item])
+    seen = []
+    prep.progress.connect(lambda did, what: seen.append(what))
+    prep.check()
+    assert devices.prepared == {} and camera.ran == [], "a found camera is not touched by itself"
+    prep.drive("c1")
+    prep.check()
+    assert devices.prepared["c1"]["flash"]["trust"] == "own" and seen == ["checked", "video"]
+
+
+def test_an_added_camera_that_lost_its_trust_goes_back_to_devices(tmp_path, binary):
+    marks = registry(tmp_path)
+    item = {"id": "c1", "host": "192.168.1.10", "deviceGroup": "01", "onboardingState": "ready", "openipcIdentity": {}}
+    prep, devices, _ = prepare(binary, Camera(mark=registry(tmp_path, "x").make([MAC])), marks, items=[item])
+    moved = []
+    devices.set_onboarding = lambda did, state: moved.append((did, state))
+    prep.check()
+    assert moved == [("c1", "found")]
+
+
+def test_a_driven_camera_is_never_retried_by_itself(tmp_path, binary):
+    marks = registry(tmp_path)
+    clock = Clock()
+    prep, devices, _ = prepare(binary, Camera(), marks, clock=clock)
+    prep.drive("c1")
+    prep.check()
+    assert prep.states["c1"] == "needs-flash"
+    assert prep._next["c1"] == float("inf")
+    clock.now += 10_000
+    prep.check()
+    assert prep.states["c1"] == "needs-flash"

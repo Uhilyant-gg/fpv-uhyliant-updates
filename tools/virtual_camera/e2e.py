@@ -1,8 +1,10 @@
 """The station's own modules against the virtual camera, end to end (no station window, no hardware):
 
-search → a camera not flashed by this station is refused («треба прошити») → «Прошити по мережі» (sysupgrade with
-the station's files and -n: the camera comes back wiped) → «Підготовка камери» (the station's signed mark, own
-password, agent, guard, «forget», id, video) → a preset (web API and SSH) →
+search → «Додавання камери» (owner, 2026-12-05, option «А»): the window checks the camera (not flashed by this
+station: nothing installed, ONE question), «Так, прошити» → the camera's own test firmware (virtual_camera_link,
+never offered for real hardware) over the network (sysupgrade -n: the camera comes back wiped) → preparation (the
+station's signed mark, own password, agent, guard, «forget», id) → video → on the home screen → a preset (web API
+and SSH) →
 no broken frame on the screen at 2 % video loss →
 the agent's status → the flight controller found on the camera's UART → controls over IP (also with loss on the
 control path) → «Втрачено» → power off/on (the camera forgets the station's address) → factory reset.
@@ -62,6 +64,7 @@ def make_fakes():
                 {
                     "id": DEVICE_ID,
                     "deviceGroup": "01",
+                    "onboardingState": "found",  # a search saved it: it waits for «Додати»
                     "host": host,
                     "displayName": "Віртуальна камера",
                     "openipcIdentity": {},
@@ -73,9 +76,15 @@ def make_fakes():
 
         def mark_prepared(self, did, info):
             self._item(did)["openipcIdentity"] = dict(self._item(did)["openipcIdentity"], prepared=dict(info))
+            self._item(did)["onboardingState"] = "ready"
+            self.changed.emit()
 
         def unprepare(self, did):
             self._item(did)["openipcIdentity"].pop("prepared", None)
+
+        def set_onboarding(self, did, state):
+            self._item(did)["onboardingState"] = state
+            self.changed.emit()
 
         def note_camera_identity(self, did, mac="", macs=(), prepared=None):
             ident = self._item(did)["openipcIdentity"]
@@ -282,6 +291,7 @@ def run(host, log=print) -> bool:
 
     QCoreApplication.instance() or QCoreApplication([])
 
+    import camera_add
     import camera_agent
     import camera_guard
     import camera_identity
@@ -294,6 +304,7 @@ def run(host, log=print) -> bool:
     import fc_link
     import route_discovery
     import video_presets
+    import virtual_camera_link
 
     t = Run(host, log)
     if not camera_agent.BINARY.is_file():
@@ -340,7 +351,7 @@ def run(host, log=print) -> bool:
     vault = Vault()
     passwords = camera_passwords.CameraPasswords(vault, devices, None, shell)
 
-    log("2. Камера, яку станція не прошивала: «треба прошити», нічого не встановлено")
+    log("2. «Додати»: вікно «Додавання камери» перевіряє камеру, яку станція не прошивала")
     marks = flash_mark.FlashRegistry(vault, work / "flash-marks.json")
 
     def forget(h):
@@ -350,43 +361,51 @@ def run(host, log=print) -> bool:
         devices, passwords, shell, run_async=False, timer=False, marks=marks, forget_host=forget
     )
     prep.check()
-    state = t.admin.state()
-    t.check(
-        "«Камеру треба прошити цією станцією» (по мережі)",
-        prep.flashFor(DEVICE_ID).get("way") == "network" and prep.blockFor(DEVICE_ID).get("flash") == "network",
-        prep.states,
-    )
-    t.check(
-        "нічого не встановлено",
-        not devices.items[0]["openipcIdentity"].get("prepared") and state["factoryLogin"] and not state["cameraId"],
-        state,
-    )
-
-    log("2b. «Прошити по мережі»: файли станції, sysupgrade -n")
-    kernel, rootfs_image = b"'V" + bytes(4000), b"hsqs" + bytes(8000)
-    package = work / "openipc-fpv.tgz"
-    import io
-    import tarfile
-
-    with tarfile.open(package, "w:gz") as tar:
-        for name, data in (("uImage.ssc30kq", kernel), ("rootfs.squashfs.ssc30kq", rootfs_image)):
-            info = tarfile.TarInfo(name)
-            info.size = len(data)
-            tar.addfile(info, io.BytesIO(data))
-
-    class Acquisition:
-        def fetch_package(self, platform, sensor):
-            return str(package)
-
-    boots = state["boots"]
+    t.check("знайдена камера сама не готується", not t.admin.state()["cameraId"] and prep.states == {}, prep.states)
     reflash = camera_reflash.CameraReflash(
-        devices, passwords, shell, Acquisition(), marks, forget_host=forget, prepare_again=prep.again, run_async=False
+        devices,
+        passwords,
+        shell,
+        None,  # never the official catalog here: the virtual camera's own test firmware
+        marks,
+        forget_host=forget,
+        prepare_again=prep.again,
+        test_package=lambda h: virtual_camera_link.test_package(h, work),
+        run_async=False,
     )
-    reflash.start(DEVICE_ID)
+    add = camera_add.CameraAdd(devices, prep, reflash, timer=False)
+    app = QCoreApplication.instance()
+
+    def pump(until, timeout):
+        end = time.monotonic() + timeout
+        last = 0.0
+        while time.monotonic() < end and not until():
+            app.processEvents()
+            if time.monotonic() - last > 3:
+                last = time.monotonic()
+                add.tick()
+            time.sleep(0.1)
+        return until()
+
+    offer = virtual_camera_link.fetch_state(host).get("testFirmware") or {}
+    t.check("віртуальна камера пропонує тестову прошивку", len(offer.get("sha256", "")) == 64, offer)
+    add.start(DEVICE_ID)
+    pump(lambda: add.phase != "check", 60)
+    state = t.admin.state()
+    t.check("одне питання: «Камеру буде прошито з нуля…»", add.asking and "з нуля" in add.question, add.phase)
     t.check(
-        "камера прийняла прошивку й перезапускається",
-        reflash.stateFor(DEVICE_ID).get("state") == "done",
-        reflash.stateFor(DEVICE_ID),
+        "до відповіді нічого не встановлено, камери немає на головному екрані",
+        state["factoryLogin"] and not state["cameraId"] and devices.items[0]["onboardingState"] == "found",
+        (state, devices.items[0]["onboardingState"]),
+    )
+
+    log("2b. «Так, прошити»: тестова прошивка камери, sysupgrade -n")
+    boots = state["boots"]
+    add.confirm()
+    t.check("камера прийняла прошивку й перезапускається", add.phase in ("reboot", "prepare"), (add.phase, add.text))
+    t.check(
+        "під час підготовки камера на головному екрані («Готую камеру…»)",
+        devices.items[0]["onboardingState"] == "adding",
     )
     back = t.wait(lambda: (lambda s: s["powered"] and s["boots"] > boots and s)(t.admin.state()), timeout=180, every=1)
     t.check(
@@ -395,9 +414,15 @@ def run(host, log=print) -> bool:
         back,
     )
 
-    log("2c. «Підготовка камери» після прошивки цією станцією")
+    log("2c. Вікно саме готує камеру й перевіряє відео")
     t.wait(lambda: rtp_packets(host, 0.5) > 0, timeout=30, every=1)
-    prep.check()
+    pump(lambda: add.phase in ("done", "failed"), 240)
+    t.check(
+        "«✓ Камера на головному екрані»: усі кроки ✓",
+        add.phase == "done" and all(x["state"] == "ok" for x in add.steps),
+        (add.phase, add.text, add.steps),
+    )
+    t.check("камера на головному екрані", devices.items[0]["onboardingState"] == "ready")
     prepared = devices.items[0]["openipcIdentity"].get("prepared") or {}
     mark = flash_mark.parse(t.admin.state()["flashMark"])
     t.check(

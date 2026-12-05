@@ -191,7 +191,12 @@ class Devices(QObject):
 
     @Property('QVariantList', notify=changed)
     def homeItems(self):
-        return [item for item in self._items if item.get('onboardingState') == 'ready' and not item.get('archived')]
+        # «Додавання камери» (owner, 2026-12-05): ready cameras, plus one being prepared right now («Готую камеру…»).
+        return [
+            item
+            for item in self._items
+            if item.get('onboardingState') in ('ready', 'adding') and not item.get('archived')
+        ]
 
     @Property('QVariantList', notify=changed)
     def archivedItems(self):
@@ -253,6 +258,25 @@ class Devices(QObject):
         self._load()
         self.changed.emit()
         self.streamsChanged.emit()
+        return True
+
+    def set_onboarding(self, did, state):
+        """«Додавання камери»: 'found' (in «Пристрої» with «Додати»: new, or a camera that lost the station's trust),
+        'adding' (on the home screen with «Готую камеру…» while the window adds it), 'ready'."""
+        if state not in ('found', 'adding', 'ready'):
+            return False
+        with self._connect() as d:
+            identity = self._identity(d, did)
+            if not identity or identity.get('onboardingState') == state:
+                return False
+            identity['onboardingState'] = state
+            active = ',active=0' if state != 'ready' else ''
+            d.execute(
+                f'UPDATE devices SET identity_json=?{active} WHERE id=?',
+                (json.dumps(identity, ensure_ascii=False), did),
+            )
+        self._load()
+        self.changed.emit()
         return True
 
     def mark_simulator(self, host):
@@ -537,7 +561,9 @@ class Devices(QObject):
     FIRMWARE_KEYS = ('firmware', 'version', 'build', 'variant')
 
     def saveDiscoveredCamera(self, name, host, identity, streams, onboarding_state, existing_id=''):
-        if onboarding_state not in ('ready', 'pending-firmware', 'pending-video') or not isinstance(identity, dict):
+        if onboarding_state not in ('ready', 'pending-firmware', 'pending-video', 'found') or not isinstance(
+            identity, dict
+        ):
             return ''
         did = ''
         identity = dict(identity)
@@ -557,10 +583,16 @@ class Devices(QObject):
                 # The MAC a search saw counts only until the camera itself told its own (camera_prepare).
                 if seen and not old.get('macs'):
                     identity['macs'] = [seen]
+                # «Додавання камери» (owner, 2026-12-05): a camera the station has not added (new, deleted and found
+                # again, or one that lost its trust) waits in «Пристрої» with «Додати»; only the window adds it.
+                added = (old.get('onboardingState') or 'ready') in ('ready', 'adding')
+                if not added:
+                    onboarding_state = 'found'
+                    identity['onboardingState'] = 'found'
                 # Reflashed (another firmware build): prepared again (its own password, agent, guard).
                 if any(str(old.get(k) or '') != str(identity.get(k) or '') for k in self.FIRMWARE_KEYS):
                     identity.pop('prepared', None)
-                elif identity.get('prepared'):
+                elif identity.get('prepared') and added:
                     # A prepared camera stays on the home screen whatever a search confirmed this time.
                     onboarding_state = 'ready'
                     identity['onboardingState'] = 'ready'
@@ -581,6 +613,8 @@ class Devices(QObject):
                 did = self.new_device_id()
                 if seen:
                     identity['macs'] = [seen]
+                onboarding_state = 'found'
+                identity['onboardingState'] = 'found'
                 d.execute(
                     "INSERT INTO devices(id,name,type,host,port,connection,notes,active,identity_json,last_observed_at) VALUES(?,?,?,?,?,?,?,?,?,strftime('%s','now'))",
                     (did, name, 'OpenIPC', host, 80, 'Network', '', 0, json.dumps(identity, ensure_ascii=False)),

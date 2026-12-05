@@ -17,6 +17,11 @@ nothing installed and says «Камеру треба прошити цією с�
 the adapter/programmer panel). Right after the station's own flash the camera comes back wiped and the mark is
 written onto it here, before anything else.
 
+«Додавання камери» (owner, 2026-12-05, option «А»): only cameras already added are prepared by themselves (on the
+home screen: «ready», or «adding» while the window adds one). A camera a search found waits in «Пристрої» with
+«Додати»; the window (camera_add) asks for it here (drive) and decides each retry itself. An added camera that
+lost the station's trust (no mark, a foreign one) goes back to «Пристрої» («found»).
+
 Never while the drone is known armed; an agent already running on the camera (it may fly the drone) is left alone.
 A camera reflashed later is prepared again: devices drops «prepared» when its firmware build changes, and every
 5 minutes the station checks that a prepared camera still takes its own password (a camera reset to the factory
@@ -98,6 +103,8 @@ class CameraPreparation(QObject):
     _finished = Signal(str, "QVariantMap")
     _rechecked = Signal(str, str)
     _stamped = Signal(str, "QVariantMap")
+    # For «Додавання камери»: (device id, "checked" = the camera is trusted and preparation starts, "video").
+    progress = Signal(str, str)
 
     def __init__(
         self,
@@ -133,6 +140,7 @@ class CameraPreparation(QObject):
         self._rechecked.connect(self._recheck_done)
         self._stamped.connect(self._stamp_done)
         self._stamp_next = {}  # device id -> not before (a prepared camera whose id is not on it yet)
+        self._driven = set()  # cameras «Додавання камери» adds right now: it decides every retry
         self._timer = QTimer(self)
         self._timer.setInterval(CHECK_MS)
         self._timer.timeout.connect(self.check)
@@ -181,6 +189,21 @@ class CameraPreparation(QObject):
         return out
 
     @Slot(str)
+    def drive(self, device_id):
+        """«Додавання камери»: check and prepare this camera now (also one not added yet); no retry of its own."""
+        self._driven.add(device_id)
+        self._next.pop(device_id, None)
+        if self._busy != device_id and self._states.pop(device_id, None) is not None:  # an old answer is not this one
+            self.changed.emit()
+        self._soon()
+
+    def release(self, device_id):
+        self._driven.discard(device_id)
+
+    def busy_with(self, device_id) -> bool:
+        return self._busy == device_id
+
+    @Slot(str)
     def again(self, device_id):
         """«Підготувати ще раз»."""
         self._next.pop(device_id, None)
@@ -194,6 +217,8 @@ class CameraPreparation(QObject):
     def needs(self, item) -> bool:
         prepared = (item.get("openipcIdentity") or {}).get("prepared") or {}
         if item.get("deviceGroup") != "01" or item.get("archived"):
+            return False
+        if item.get("onboardingState", "ready") not in ("ready", "adding") and item.get("id") not in self._driven:
             return False
         # Prepared before the flash mark existed (2.0.48+): one reflash by this station (owner, 2026-12-05).
         return prepared.get("v") != VERSION or (self._marks is not None and not prepared.get("flash"))
@@ -233,7 +258,7 @@ class CameraPreparation(QObject):
         for item in self._devices.items:
             device_id, host = item.get("id", ""), self._host(item)
             prepared = (item.get("openipcIdentity") or {}).get("prepared") or {}
-            if item.get("archived") or self.needs(item) or prepared.get("id") or not _private(host):
+            if item.get("archived") or self.needs(item) or not prepared or prepared.get("id") or not _private(host):
                 continue
             if now < self._stamp_next.get(device_id, 0):
                 continue
@@ -410,6 +435,7 @@ class CameraPreparation(QObject):
                 result["flash"] = decision["flash"]
                 new_mark = decision.get("write")
                 pending = decision.get("pending") or {}
+            self.progress.emit(device_id, "checked")
             # 1. The camera's own password (logs in with the factory one the first time).
             if self._group_active():
                 result["password"] = "group"
@@ -460,6 +486,7 @@ class CameraPreparation(QObject):
                 result.update(agent=bool(answer.get("agent")), guard=bool(answer.get("guard")))
                 result.update(id=bool(answer.get("id")), mac=answer.get("mac", ""), macs=answer.get("macs") or [])
                 # 5. The video answers.
+                self.progress.emit(device_id, "video")
                 result["video"] = bool(self._video_check(host))
                 # An id not written (yet) never keeps the camera off the home screen: written again later (check).
                 ok = result["agent"] and result["guard"] and result["password"] != "failed"
@@ -484,6 +511,11 @@ class CameraPreparation(QObject):
         way, reason = result.pop("flashWay", ""), result.pop("flashReason", "")
         if state == "needs-flash":
             self._flash[device_id] = {"way": way or "network", "reason": FLASH_REASON.get(reason, FLASH_REASON["none"])}
+            if device_id not in self._driven:
+                # Lost the station's trust: back to «Пристрої» with «Додати» (owner, 2026-12-05).
+                set_onboarding = getattr(self._devices, "set_onboarding", None)
+                if callable(set_onboarding):
+                    set_onboarding(device_id, "found")
         else:
             self._flash.pop(device_id, None)
         if state == "ready":
@@ -494,6 +526,7 @@ class CameraPreparation(QObject):
             self._next.pop(device_id, None)
         else:
             self._states[device_id] = state
-            self._next[device_id] = self._clock() + RETRY_S
+            # A camera the window adds is tried again only when the window says so.
+            self._next[device_id] = float("inf") if device_id in self._driven else self._clock() + RETRY_S
         self.changed.emit()
         self._soon()

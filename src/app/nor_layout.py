@@ -12,6 +12,7 @@ The layouts are OpenIPC's (docs.openipc.org, «Sysupgrade»; the OpenFPV / Quadr
 
 from __future__ import annotations
 
+import hashlib
 import io
 import tarfile
 import zlib
@@ -71,16 +72,47 @@ def check_fits(layout: Layout, kernel: bytes, rootfs: bytes):
 
 
 # --- the firmware package -------------------------------------------------------------------------------
+UIMAGE_MAGIC = b"'V"
+SQUASHFS_MAGIC = b"hsqs"
+
+
+def split_image(image: bytes) -> tuple[bytes, bytes]:
+    """OpenIPC's «split» package (2026-12: firmware.bin.<soc>) is the kernel (a uImage at 0) and the root file
+    system (squashfs, at a 64 KiB boundary after it) in one file: cut out each by its own header's size."""
+    if image[:4] != UIMAGE_MAGIC or len(image) < 64:
+        raise FlashError("Образ прошивки не схожий на образ OpenIPC (немає ядра на початку)")
+    kernel_size = 64 + int.from_bytes(image[12:16], "big")
+    start = (kernel_size + 0xFFFF) & ~0xFFFF
+    at = image.find(SQUASHFS_MAGIC, start)
+    if kernel_size > len(image) or at < 0 or at % 0x10000:
+        raise FlashError("Образ прошивки не схожий на образ OpenIPC (немає файлової системи)")
+    used = int.from_bytes(image[at + 40 : at + 48], "little")
+    end = at + ((used + 0xFFF) & ~0xFFF)
+    if used <= 0 or end > len(image):
+        raise FlashError("Файлова система в образі прошивки пошкоджена")
+    return image[:kernel_size], image[at:end]
+
+
 def unpack_firmware(package: bytes, soc: str = "ssc30kq") -> tuple[bytes, bytes]:
-    """The kernel and the root file system from OpenIPC's .tgz (uImage.<soc>, rootfs.squashfs.<soc>)."""
+    """The kernel and the root file system from OpenIPC's .tgz (uImage.<soc> + rootfs.squashfs.<soc>, or the
+    «split» package's firmware.bin.<soc> checked by its .md5sum)."""
     try:
         with tarfile.open(fileobj=io.BytesIO(package), mode="r:*") as tar:
             files = {m.name.rsplit("/", 1)[-1]: m for m in tar.getmembers() if m.isfile()}
             kernel = files.get(f"uImage.{soc}")
             rootfs = files.get(f"rootfs.squashfs.{soc}")
-            if kernel is None or rootfs is None:
+            if kernel is not None and rootfs is not None:
+                return tar.extractfile(kernel).read(), tar.extractfile(rootfs).read()
+            whole = files.get(f"firmware.bin.{soc}")
+            if whole is None:
                 raise FlashError(f"У пакеті прошивки немає файлів для {soc}")
-            return tar.extractfile(kernel).read(), tar.extractfile(rootfs).read()
+            image = tar.extractfile(whole).read()
+            check = files.get(f"firmware.bin.{soc}.md5sum")
+            if check is not None:
+                expected = tar.extractfile(check).read().decode("ascii", "replace").split()[:1]
+                if expected and expected[0].lower() != hashlib.md5(image).hexdigest():
+                    raise FlashError("Пакет прошивки пошкоджено (контрольна сума)")
+            return split_image(image)
     except (tarfile.TarError, OSError) as exc:
         raise FlashError("Пакет прошивки пошкоджено") from exc
 

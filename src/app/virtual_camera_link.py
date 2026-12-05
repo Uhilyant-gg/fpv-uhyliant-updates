@@ -9,10 +9,12 @@ everything the station shows reacts as it would in a real flight.
 
 from __future__ import annotations
 
+import hashlib
 import ipaddress
 import json
 import threading
 import urllib.request
+from pathlib import Path
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
@@ -44,6 +46,37 @@ def fetch_state(host: str, opener=urllib.request.urlopen) -> dict | None:
     except Exception:  # noqa: BLE001 - not a virtual camera
         return None
     return state if isinstance(state, dict) and state.get("virtual") is True else None
+
+
+TEST_FIRMWARE_MAX = 1024 * 1024
+
+
+def test_package(host: str, cache_dir, opener=urllib.request.urlopen) -> str:
+    """The virtual camera's own test firmware for «прошити з нуля» (owner, 2026-12-05), or '' for any other camera.
+
+    Taken only from the camera that answers as virtual on its own private address, checked by the size and SHA-256
+    it gave, and sent by the station only back to that same camera (camera_reflash): never in the official
+    catalog, never offered for real hardware (a real camera has no port 8099)."""
+    state = fetch_state(host, opener)
+    offer = (state or {}).get("testFirmware")
+    if not isinstance(offer, dict) or str(offer.get("path") or "") != "/vcam/firmware.tgz":
+        return ""
+    expected = str(offer.get("sha256") or "").lower()
+    size = offer.get("size")
+    if len(expected) != 64 or not isinstance(size, int) or not 0 < size <= TEST_FIRMWARE_MAX:
+        return ""
+    try:
+        with opener(admin_url(host, offer["path"]), timeout=TIMEOUT_S * 4) as answer:
+            data = answer.read(TEST_FIRMWARE_MAX + 1)
+    except Exception:  # noqa: BLE001 - then the official catalog is used
+        return ""
+    if len(data) != size or hashlib.sha256(data).hexdigest() != expected:
+        return ""
+    folder = Path(cache_dir)
+    folder.mkdir(parents=True, exist_ok=True)
+    target = folder / f"virtual-camera-{expected[:16]}.tgz"
+    target.write_bytes(data)
+    return str(target)
 
 
 def send_command(host: str, text: str, opener=urllib.request.urlopen) -> str:

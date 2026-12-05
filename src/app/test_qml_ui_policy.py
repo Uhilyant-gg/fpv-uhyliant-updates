@@ -32,7 +32,7 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "CameraSettingsDialog.qml",
                 "ControllerPanel.qml",
                 "DevicesPanel.qml",
-                "FlashNeededBox.qml",
+                "CameraAddDialog.qml",
                 "SimulatorLauncherBox.qml",
                 "ExtraVideoWindow.qml",
                 "DetachedWindowControls.qml",

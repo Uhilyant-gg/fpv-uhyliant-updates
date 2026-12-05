@@ -31,6 +31,12 @@ Item {
   for (var i = 0; i < devicesModel.items.length; i++) if (devicesModel.items[i].host === found.host) return false
   return true
  })
+ // «Додавання камери» (owner, 2026-12-05): a camera the search found that is not added yet (new, deleted and found
+ // again, or one that lost the station's trust) waits here with one «Додати»; the window does the rest.
+ readonly property bool addKnown: typeof cameraAdd !== "undefined" && cameraAdd !== null
+ readonly property var foundCameras: devicesModel.items.filter(function(item) { return item.onboardingState === "found" && !item.archived })
+ readonly property var savedCameras: devicesModel.items.filter(function(item) { return item.onboardingState !== "found" || item.archived })
+ function startAdding(id) { if (id !== "" && root.addKnown) cameraAdd.start(id) }
  // A camera marked «Втрачено» that answers again (owner, 2026-12-05): the station does not connect to it.
  readonly property var lostFound: devicesModel.items.filter(function(item) {
   if (!item.lost) return false
@@ -56,7 +62,7 @@ Item {
   var state = root.readiness(item)
   if (state.ready) {
    var id = devicesModel.addDiscovered(item.host, item.name, true)
-   if (id !== "") { selectedSaved = null; selectedFound = null }
+   if (id !== "") { selectedSaved = null; selectedFound = null; root.startAdding(id) }
   } else if (state.stageable) {
    devicesModel.stageDiscovered(item.host)
   } else {
@@ -94,13 +100,13 @@ Item {
     spacing: 8
     RowLayout {
      Layout.fillWidth: true; spacing: 10
-     StatusChip { level: devicesModel.scanning ? "attention" : (root.newFound.length > 0 ? "ready" : "unknown"); label: devicesModel.scanning ? "Шукаю…" : (root.newFound.length > 0 ? "Є нові" : "Пошук завершено") }
+     StatusChip { level: devicesModel.scanning ? "attention" : (root.newFound.length + root.foundCameras.length > 0 ? "ready" : "unknown"); label: devicesModel.scanning ? "Шукаю…" : (root.newFound.length + root.foundCameras.length > 0 ? "Є нові" : "Пошук завершено") }
      Text {
       objectName: "devicesSearchText"
       Layout.fillWidth: true; color: fg; font.pixelSize: 14; wrapMode: Text.Wrap
       text: devicesModel.scanning
        ? "Перевірено адрес: " + devicesModel.scanDone + " з " + Math.max(devicesModel.scanTotal, devicesModel.scanDone) + (devicesModel.foundCount > 0 ? " · відповіли: " + devicesModel.foundCount : "")
-       : (root.newFound.length > 0 ? "Нових пристроїв: " + root.newFound.length + ". Додайте потрібну кнопкою поруч із нею." : "Нових пристроїв немає. Збережені пристрої нижче.")
+       : (root.newFound.length + root.foundCameras.length > 0 ? "Нових пристроїв: " + (root.newFound.length + root.foundCameras.length) + ". Додайте потрібний кнопкою «Додати» поруч із ним." : "Нових пристроїв немає. Збережені пристрої нижче.")
      }
      Button { objectName: "devicesSearchAgain"; text: devicesModel.scanning ? "Скасувати" : "Шукати ще раз"; Layout.preferredHeight: theme.target; onClicked: devicesModel.scanning ? devicesModel.cancelDiscovery() : devicesModel.discoverOpenIPC(); HoverHint { text: devicesModel.scanning ? "Зупинити поточний пошук." : "Автоматично перевірити доступні безпечні приватні мережі." } }
      Button { text: "Додати вручну"; flat: true; Layout.preferredHeight: theme.target; onClicked: manualPopup.open(); HoverHint { text: "Перевірити камеру безпосередньо за приватною IPv4-адресою." } }
@@ -146,6 +152,31 @@ Item {
       }
      }
     }
+    // «Знайдено нову камеру»: one «Додати» each; the window flashes, prepares and checks it by itself.
+    Repeater {
+     model: root.foundCameras
+     delegate: Rectangle {
+      id: foundRect
+      objectName: "foundCamera"
+      required property var modelData
+      readonly property bool adding: root.addKnown && cameraAdd.deviceId === modelData.id && ["check", "confirm", "flash", "reboot", "prepare", "video", "adapter"].indexOf(cameraAdd.phase) >= 0
+      Layout.fillWidth: true; implicitHeight: 76; radius: theme.radius; color: theme.surface2; border.color: blue; border.width: 2
+      RowLayout {
+       anchors.fill: parent; anchors.margins: 12; spacing: 12
+       Text { text: "◉"; color: blue; font.pixelSize: 22 }
+       ColumnLayout { Layout.fillWidth: true; spacing: 2
+        Text { text: "Знайдено нову камеру"; color: fg; font.pixelSize: 15; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
+        Text { text: modelData.displayName + " · " + modelData.host + (modelData.openipcIdentity.platform ? " · " + String(modelData.openipcIdentity.platform).toUpperCase() : ""); color: muted; font.pixelSize: 12; elide: Text.ElideRight; Layout.fillWidth: true } }
+       PrimaryButton {
+        objectName: "foundCameraAdd"
+        big: false
+        text: foundRect.adding ? "Відкрити" : "Додати"
+        onClicked: root.startAdding(modelData.id)
+        HoverHint { text: "Станція сама перевірить камеру, за потреби прошиє її з нуля (спитає один раз), підготує й перевірить відео. Потім камера з’явиться на головному екрані." }
+       }
+      }
+     }
+    }
     // New cameras: each with its own button, nothing to select first.
     Text { visible: root.newFound.length > 0 || devicesModel.scanning; text: "НОВІ ПРИСТРОЇ"; color: muted; font.bold: true; font.pixelSize: 12; Layout.topMargin: 4 }
     Text { visible: devicesModel.scanning && root.newFound.length === 0; text: "Знайдені пристрої з’являться тут одразу, щойно відповідатимуть."; color: muted; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true }
@@ -170,7 +201,7 @@ Item {
     // Nothing new found: what to do with a camera that does not show up.
     Rectangle {
      objectName: "devicesNotFound"
-     visible: !devicesModel.scanning && root.newFound.length === 0
+     visible: !devicesModel.scanning && root.newFound.length === 0 && root.foundCameras.length === 0
      Layout.fillWidth: true; implicitHeight: notFoundRow.implicitHeight + 28; radius: theme.radius; color: theme.surface2; border.color: theme.warn
      RowLayout {
       id: notFoundRow
@@ -185,14 +216,14 @@ Item {
     }
 
     // Saved cameras.
-    RowLayout { Layout.fillWidth: true; Layout.topMargin: 10; Text { text: "МОЇ ПРИСТРОЇ"; color: muted; font.bold: true; font.pixelSize: 12 } Text { text: devicesModel.count > 0 ? devicesModel.count : ""; color: muted; font.pixelSize: 12 } }
-    Text { visible: devicesModel.count === 0; text: devicesModel.scanning ? "Збережених пристроїв ще немає. Перевірений пристрій станція збереже сама." : "Збережених пристроїв ще немає. Увімкніть пристрій у тій самій мережі й натисніть «Шукати ще раз»."; color: muted; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true }
+    RowLayout { Layout.fillWidth: true; Layout.topMargin: 10; Text { text: "МОЇ ПРИСТРОЇ"; color: muted; font.bold: true; font.pixelSize: 12 } Text { text: root.savedCameras.length > 0 ? root.savedCameras.length : ""; color: muted; font.pixelSize: 12 } }
+    Text { visible: root.savedCameras.length === 0; text: devicesModel.scanning ? "Збережених пристроїв ще немає. Перевірений пристрій станція збереже сама." : "Збережених пристроїв ще немає. Увімкніть пристрій у тій самій мережі й натисніть «Шукати ще раз»."; color: muted; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true }
     Repeater {
-     model: devicesModel.items
+     model: root.savedCameras
      delegate: Rectangle {
       objectName: "savedCard"
       required property var modelData
-      Layout.fillWidth: true; implicitHeight: 72 + (flashBox.visible ? flashBox.implicitHeight + 4 : 0); radius: theme.radius; color: theme.surface2
+      Layout.fillWidth: true; implicitHeight: 72; radius: theme.radius; color: theme.surface2
       border.color: modelData.active ? accent : theme.line; border.width: modelData.active ? 2 : 1
       RowLayout {
        anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top; height: 72; anchors.leftMargin: 12; anchors.rightMargin: 12; spacing: 12
@@ -203,8 +234,6 @@ Item {
        Button { text: "Відомості"; flat: true; onClicked: { selectedSaved = modelData; savedDetails.open() } HoverHint { text: "Показати збережені відомості про пристрій." } }
        Button { visible: !modelData.active && modelData.onboardingState === "ready"; text: "Зробити активною"; onClicked: { selectedSaved = modelData; root.activateDevice(selectedSaved.id) } HoverHint { text: "Вибрати лише перевірений пристрій як активний для FPV." } }
       }
-      // «Камеру треба прошити цією станцією»: the one way forward, under the camera's row.
-      FlashNeededBox { id: flashBox; deviceId: modelData.id; anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.leftMargin: 12; anchors.rightMargin: 12; anchors.bottomMargin: 12; onAdapterRequested: root.flashRequested() }
      }
     }
     Item { implicitHeight: 6 }
@@ -229,7 +258,13 @@ Item {
   function identityLine() { var id = devicesModel.manualResult.identity || {}; var parts = ["OpenIPC"]; [id.platform || id.soc, id.sensor, id.firmware].forEach(function(p) { if (p) parts.push(p) }); return "✓ " + parts.join(" · ") }
   function invalidateEvidence(hostText) { verifiedHost = ""; addedHost = ""; devicesModel.invalidateManualIp(hostText) }
   function check() { devicesModel.inspectManualIp(manualIp.text) }
-  function add() { var id = devicesModel.addDiscovered(verifiedHost, "OpenIPC " + verifiedHost, true); if (id !== "") { selectedSaved = null; addedHost = verifiedHost } }
+  function add() {
+   var id = devicesModel.addDiscovered(verifiedHost, "OpenIPC " + verifiedHost, true)
+   if (id === "") return
+   selectedSaved = null; addedHost = verifiedHost
+   // A camera not added yet: «Додавання камери» takes it from here (owner, 2026-12-05).
+   if (devicesModel.manualStatus === "found") { close(); root.startAdding(id) }
+  }
   function primary() { if (step === "check" || step === "retry") check(); else if (step === "ready") add(); else if (step === "auth") { root.authHost = manualIp.text.trim(); root.authName = "OpenIPC " + root.authHost; authPopup.open() } else if (step === "done") close() }
   onOpened: { manualIp.text = root.simulatorHost; invalidateEvidence(manualIp.text); manualIp.forceActiveFocus() }
   background: Rectangle { color: theme.surface; radius: 18; border.color: theme.lineStrong }
@@ -257,7 +292,7 @@ Item {
      font.bold: true
      text: ({ check: "Перевірити", ready: "Додати", auth: "Ввести логін", retry: "Спробувати ще раз", done: "Готово" })[manualPopup.step] || "Перевірити"
      onClicked: manualPopup.primary()
-     HoverHint { text: manualPopup.step === "ready" ? "Додати камеру на головний екран; станція сама її підготує." : (manualPopup.step === "done" ? "Закрити вікно." : "Перевірити доступність, OpenIPC та ідентичність пристрою.") }
+     HoverHint { text: manualPopup.step === "ready" ? "Відкрити «Додавання камери»: станція сама перевірить, за потреби прошиє, підготує камеру й покаже її на головному екрані." : (manualPopup.step === "done" ? "Закрити вікно." : "Перевірити доступність, OpenIPC та ідентичність пристрою.") }
     }
     Item { Layout.fillWidth: true }
     Button { visible: manualPopup.step !== "done"; text: "Закрити"; flat: true; onClicked: manualPopup.close() }
@@ -280,7 +315,7 @@ Item {
     Layout.fillWidth: true
     Button {
      text: "Перевірити й додати"; font.bold: true
-     onClicked: { var added = devicesModel.authenticateAndAdd(root.authHost, root.authName, authUser.text, authPassword.text); authPassword.text = ""; if (added !== "") authPopup.close() }
+     onClicked: { var added = devicesModel.authenticateAndAdd(root.authHost, root.authName, authUser.text, authPassword.text); authPassword.text = ""; if (added !== "") { authPopup.close(); if (devicesModel.manualStatus === "found") { manualPopup.close(); root.startAdding(added) } } }
      HoverHint { text: "Дані доступу використовуються лише для перевірки цієї сесії." }
     }
     Item { Layout.fillWidth: true }

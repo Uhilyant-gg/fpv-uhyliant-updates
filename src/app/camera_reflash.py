@@ -69,6 +69,7 @@ class CameraReflash(QObject):
         armed=lambda: None,
         host_for=None,
         prepare_again=lambda device_id: None,
+        test_package=lambda host: "",
         run_async=True,
         sleep=time.sleep,
         clock=time.monotonic,
@@ -78,6 +79,7 @@ class CameraReflash(QObject):
         self._acq, self._marks = acquisition, marks
         self._forget_host, self._armed, self._host_for = forget_host, armed, host_for
         self._prepare_again = prepare_again
+        self._test_package = test_package  # the virtual camera's own test firmware (virtual_camera_link)
         self._run_async, self._sleep, self._clock = run_async, sleep, clock
         self._states = {}  # device id -> {"state": working/done/failed, "text"}
         self._done.connect(self._finish)
@@ -141,7 +143,7 @@ class CameraReflash(QObject):
     def _work(self, device_id, host, sensor):
         result = {"state": "failed", "text": TEXT["failed"]}
         try:
-            path = self._acq.fetch_package(PLATFORM, sensor)
+            path = self._test_package(host) or self._acq.fetch_package(PLATFORM, sensor)
             with open(path, "rb") as f:
                 kernel, rootfs = nl.unpack_firmware(f.read(), PLATFORM)
             self._say.emit(device_id, "send")

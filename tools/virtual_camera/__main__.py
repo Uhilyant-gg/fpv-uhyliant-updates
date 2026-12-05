@@ -18,6 +18,8 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from . import firmware
+
 ADMIN_PORT = 8099
 WORDS = {
     "втрати": "loss",
@@ -115,6 +117,13 @@ def admin(camera, port=ADMIN_PORT):
                 return self._send(200, json.dumps(camera.status(), ensure_ascii=False))
             if self.path == "/vcam/events":
                 return self._send(200, json.dumps(list(camera.events), ensure_ascii=False))
+            if self.path == firmware.PATH:  # the test firmware for the station's «прошити з нуля» (firmware.py)
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Length", str(len(firmware.PACKAGE)))
+                self.end_headers()
+                self.wfile.write(firmware.PACKAGE)
+                return None
             return self._send(404, "{}")
 
         def do_POST(self):
