@@ -88,7 +88,8 @@ jobs:
             echo 'Private key/certificate artifact detected in repository.' >&2; exit 1
           fi
   virtual-camera-e2e:
-    # The station's own modules against the virtual SSC30KQ (tools/virtual_camera): search, «Підготовка камери»,
+    # The station's own modules against the virtual SSC30KQ (tools/virtual_camera): search, «треба прошити» →
+    # «Прошити по мережі» (sysupgrade -n, the station's signed mark), «Підготовка камери»,
     # presets, the agent, controls over IP, «Втрачено», power off/on, factory reset.
     runs-on: ubuntu-latest
     steps:

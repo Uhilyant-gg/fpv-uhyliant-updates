@@ -178,6 +178,27 @@ class CameraShell:
         return False
 
 
+def forget_host(known_hosts: Path, host: str) -> bool:
+    """The camera at this address was flashed from scratch by the station (camera_reflash / camera_flash): its
+    new SSH key is expected, so the old one is forgotten (else every login says «unsafe»)."""
+    path, host = Path(known_hosts), str(host or "").strip()
+    if not host:
+        return False
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return False
+    names = {host, f"[{host}]:22"}
+    keep = [line for line in lines if not (set(line.split(" ", 1)[0].split(",")) & names)]
+    if len(keep) == len(lines):
+        return False
+    try:
+        path.write_text("".join(line + "\n" for line in keep), encoding="utf-8")
+    except OSError:
+        return False
+    return True
+
+
 def with_camera(host: str, credentials: Iterable[tuple[str, str]], shell, action) -> dict:
     """Log in with the first working credentials and run ``action(session)``. Never raises."""
     last = "no-access"

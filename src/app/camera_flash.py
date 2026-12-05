@@ -193,8 +193,13 @@ class CameraFlash(QObject):
     changed = Signal()
     _done = Signal(str, object)
 
-    def __init__(self, acquisition, backup_dir, run_async=True, serial_open=None, spi_open=None, ports=serial_ports):
+    def __init__(
+        self, acquisition, backup_dir, run_async=True, serial_open=None, spi_open=None, ports=serial_ports, marks=None
+    ):
         super().__init__()
+        # flash_mark.FlashRegistry: a camera flashed here is noted (its MAC from the boot settings), so it gets
+        # this station's mark when it comes back (owner, 2026-12-05: only cameras flashed by us are trusted).
+        self._marks = marks
         self._acq = acquisition
         self._backup_dir = Path(backup_dir)
         self._run_async = run_async
@@ -552,7 +557,9 @@ class CameraFlash(QObject):
                 "дозвольте FPV Uhyliant у брандмауері Windows."
             ) from exc
         try:
-            commands = nl.install_commands(layout, f"uImage.{PLATFORM}", kernel, f"rootfs.squashfs.{PLATFORM}", rootfs)
+            commands = nl.install_commands(
+                layout, f"uImage.{PLATFORM}", kernel, f"rootfs.squashfs.{PLATFORM}", rootfs, self._flash[1]
+            )
             for i, (command, crc) in enumerate(commands):
                 timeout = 240 if command.startswith(("tftpboot", "sf erase", "sf write")) else 60
                 out = s.run(command, timeout)
@@ -586,9 +593,20 @@ class CameraFlash(QObject):
                     f"Після збереження камера показує інше «{name}», ніж записано. Не вимикайте її й натисніть "
                     "«Спробувати ще раз»."
                 )
+        self._note_flashed(self._env)
         self._port.write(b"reset\r")
         self._release()
         return "Прошивку записано й перевірено. Камера перезапускається."
+
+    def _note_flashed(self, env):
+        """The camera was flashed from scratch here: its MAC (U-Boot's ethaddr; none = only a camera found within
+        half an hour matches) is noted, so «Підготовка камери» writes this station's mark onto it."""
+        if self._marks is None:
+            return
+        from camera_identity import normalize_mac
+
+        mac = normalize_mac((env or {}).get("ethaddr", ""))
+        self._marks.add_pending("", [mac] if mac else [], self._way or "adapter")
 
     # --- the programmer -----------------------------------------------------------------------------------------
     def _open_spi(self):
@@ -635,6 +653,7 @@ class CameraFlash(QObject):
         kernel, rootfs = self._package()
         image = nl.compose_image(self._original, kernel, rootfs)
         written = nor.write_image(image, self._original, lambda d, t: (self._set_progress(d, t), self.changed.emit()))
+        self._note_flashed(nl.parse_env(self._original[nl.ENV_ADDR : nl.ENV_ADDR + nl.ENV_SIZE]))
         return f"Прошивку записано й перевірено ({written} блоків)."
 
 

@@ -1,6 +1,8 @@
 """The station's own modules against the virtual camera, end to end (no station window, no hardware):
 
-search → «Підготовка камери» (own password, agent, guard, «forget», id, video) → a preset (web API and SSH) →
+search → a camera not flashed by this station is refused («треба прошити») → «Прошити по мережі» (sysupgrade with
+the station's files and -n: the camera comes back wiped) → «Підготовка камери» (the station's signed mark, own
+password, agent, guard, «forget», id, video) → a preset (web API and SSH) →
 no broken frame on the screen at 2 % video loss →
 the agent's status → the flight controller found on the camera's UART → controls over IP (also with loss on the
 control path) → «Втрачено» → power off/on (the camera forgets the station's address) → factory reset.
@@ -286,7 +288,9 @@ def run(host, log=print) -> bool:
     import camera_lost
     import camera_passwords
     import camera_prepare
+    import camera_reflash
     import camera_setup
+    import flash_mark
     import fc_link
     import route_discovery
     import video_presets
@@ -322,10 +326,71 @@ def run(host, log=print) -> bool:
     vault = Vault()
     passwords = camera_passwords.CameraPasswords(vault, devices, None, shell)
 
-    log("2. «Підготовка камери»")
-    prep = camera_prepare.CameraPreparation(devices, passwords, shell, run_async=False, timer=False)
+    log("2. Камера, яку станція не прошивала: «треба прошити», нічого не встановлено")
+    marks = flash_mark.FlashRegistry(vault, work / "flash-marks.json")
+
+    def forget(h):
+        return camera_setup.forget_host(known, h)
+
+    prep = camera_prepare.CameraPreparation(
+        devices, passwords, shell, run_async=False, timer=False, marks=marks, forget_host=forget
+    )
+    prep.check()
+    state = t.admin.state()
+    t.check(
+        "«Камеру треба прошити цією станцією» (по мережі)",
+        prep.flashFor(DEVICE_ID).get("way") == "network" and prep.blockFor(DEVICE_ID).get("flash") == "network",
+        prep.states,
+    )
+    t.check(
+        "нічого не встановлено",
+        not devices.items[0]["openipcIdentity"].get("prepared") and state["factoryLogin"] and not state["cameraId"],
+        state,
+    )
+
+    log("2b. «Прошити по мережі»: файли станції, sysupgrade -n")
+    kernel, rootfs_image = b"'V" + bytes(4000), b"hsqs" + bytes(8000)
+    package = work / "openipc-fpv.tgz"
+    import io
+    import tarfile
+
+    with tarfile.open(package, "w:gz") as tar:
+        for name, data in (("uImage.ssc30kq", kernel), ("rootfs.squashfs.ssc30kq", rootfs_image)):
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+
+    class Acquisition:
+        def fetch_package(self, platform, sensor):
+            return str(package)
+
+    boots = state["boots"]
+    reflash = camera_reflash.CameraReflash(
+        devices, passwords, shell, Acquisition(), marks, forget_host=forget, prepare_again=prep.again, run_async=False
+    )
+    reflash.start(DEVICE_ID)
+    t.check(
+        "камера прийняла прошивку й перезапускається",
+        reflash.stateFor(DEVICE_ID).get("state") == "done",
+        reflash.stateFor(DEVICE_ID),
+    )
+    back = t.wait(lambda: (lambda s: s["powered"] and s["boots"] > boots and s)(t.admin.state()), timeout=180, every=1)
+    t.check(
+        "камеру прошито з нуля (новий SSH-ключ, MAC той самий)",
+        bool(back) and back["flashes"] >= 1 and back["mac"] == state["mac"],
+        back,
+    )
+
+    log("2c. «Підготовка камери» після прошивки цією станцією")
+    t.wait(lambda: rtp_packets(host, 0.5) > 0, timeout=30, every=1)
     prep.check()
     prepared = devices.items[0]["openipcIdentity"].get("prepared") or {}
+    mark = flash_mark.parse(t.admin.state()["flashMark"])
+    t.check(
+        "на камері підписана мітка цієї станції",
+        marks.trust(mark, [state["mac"]]) == "own" and (prepared.get("flash") or {}).get("trust") == "own",
+        (mark, prepared.get("flash")),
+    )
     t.check(
         "підготовлено: пароль, агент, сторож, ID, відео",
         prepared.get("password") == "own" and prepared.get("agent") and prepared.get("guard") and prepared.get("video"),
@@ -544,6 +609,13 @@ def run(host, log=print) -> bool:
     log("9. Скидання до заводських")
     t.admin.cmd("скинути")
     t.check("власний пароль більше не підходить → підготувати знову", passwords.own_state(DEVICE_ID, host) == "refused")
+    # The record is archived by «Втрачено» above (never prepared again): the mark itself is checked here.
+    after = t.admin.state()
+    t.check(
+        "мітки після скидання немає → станція камері не довіряє",
+        not after["flashMark"] and marks.trust(flash_mark.parse(after["flashMark"]), [after["mac"]]) == "none",
+        after["flashMark"],
+    )
     log(f"\nПройдено: {t.passed}, не пройдено: {len(t.failed)}")
     for name in t.failed:
         log(f"  ✗ {name}")

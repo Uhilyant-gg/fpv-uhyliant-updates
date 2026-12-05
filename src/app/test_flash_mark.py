@@ -1,0 +1,419 @@
+"""«Камеру прошито нами»: the signed mark, the group's trust, preparation only for trusted cameras, the network
+reflash and the adapter path noting the flash."""
+
+import hashlib
+import json
+
+import pytest
+from PySide6.QtCore import QCoreApplication, QObject, Signal
+
+import camera_agent
+import camera_guard
+import camera_identity
+import camera_setup
+import flash_mark
+import nor_layout as nl
+from camera_prepare import CameraPreparation
+from camera_reflash import KERNEL, ROOTFS, CameraReflash
+from group_server import GroupServerState
+
+APP = QCoreApplication.instance() or QCoreApplication([])
+MAC = "00:11:22:33:44:55"
+OTHER_MAC = "00:11:22:33:44:66"
+
+
+class Vault:
+    available = True
+
+    def __init__(self):
+        self.data = {}
+
+    def get(self, key):
+        return self.data.get(key)
+
+    def put(self, key, value):
+        self.data[key] = bytes(value)
+
+
+class Clock:
+    def __init__(self, now=1_800_000_000.0):
+        self.now = now
+
+    def __call__(self):
+        return self.now
+
+
+def registry(tmp_path, name="a", group="", clock=None):
+    return flash_mark.FlashRegistry(Vault(), tmp_path / f"{name}.json", clock=clock or Clock(), group_id=lambda: group)
+
+
+# --- the mark -------------------------------------------------------------------------------------------
+def test_own_mark_is_trusted_and_survives_a_restart(tmp_path):
+    vault = Vault()
+    reg = flash_mark.FlashRegistry(vault, tmp_path / "r.json", clock=Clock())
+    mark = reg.make([MAC])
+    assert flash_mark.parse(flash_mark.text_of(mark)) == mark
+    assert reg.trust(mark, [MAC]) == "own"
+    again = flash_mark.FlashRegistry(vault, tmp_path / "r.json", clock=Clock())
+    assert again.public() == reg.public() and again.trust(mark, [MAC]) == "own"
+
+
+def test_no_foreign_copied_or_edited_mark_is_trusted(tmp_path):
+    mine, theirs = registry(tmp_path, "mine"), registry(tmp_path, "theirs")
+    assert mine.trust({}, [MAC]) == "none"
+    foreign = theirs.make([MAC])
+    assert mine.trust(foreign, [MAC]) == "foreign"
+    own = mine.make([MAC])
+    assert mine.trust(own, [OTHER_MAC]) == "forged"  # copied onto another camera
+    assert mine.trust(dict(own, at=own["at"] + 1), [MAC]) == "forged"  # edited
+    assert mine.trust(dict(own, macs=[OTHER_MAC]), [OTHER_MAC]) == "forged"  # MAC swapped in the file
+    assert mine.trust(dict(foreign, pub=mine.public()), [MAC]) == "forged"  # someone else's mark under our key
+
+
+def test_a_group_stations_mark_is_trusted_only_in_that_group(tmp_path):
+    reg = registry(tmp_path, "me", group="net1")
+    other = registry(tmp_path, "other", group="net1")
+    mark = other.make([MAC])
+    assert reg.trust(mark, [MAC]) == "foreign"
+    reg.synced("net1", [], {"keys": [other.public()], "marks": []})
+    assert reg.trust(mark, [MAC]) == "group"
+    outside = registry(tmp_path, "outside", group="")
+    outside._data["group"] = dict(reg._data["group"])
+    assert outside.trust(mark, [MAC]) == "foreign"  # the group's keys count only while in that group
+
+
+def test_pending_flash_matches_by_record_or_mac_and_expires(tmp_path):
+    clock = Clock()
+    reg = registry(tmp_path, clock=clock)
+    reg.add_pending("c1", [MAC], "network")
+    assert reg.pending_for("c1")["way"] == "network"
+    assert reg.pending_for("", [MAC.upper()])
+    assert not reg.pending_for("c2", [OTHER_MAC])
+    clock.now += flash_mark.PENDING_S + 1
+    assert not reg.pending_for("c1", [MAC])
+    reg.add_pending("", [], "uart")  # no MAC known: only a camera found soon after
+    assert reg.pending_for("c9", [OTHER_MAC])
+    clock.now += flash_mark.PENDING_ANY_S + 1
+    assert not reg.pending_for("c9", [OTHER_MAC])
+
+
+# --- the group server --------------------------------------------------------------------------------------
+class Controller:
+    def call(self, method, path, body=None):
+        return {}
+
+
+def group_state(tmp_path):
+    state = GroupServerState(tmp_path / "group.json", Controller(), clock=Clock(), vault=Vault(), sleep=lambda s: None)
+    state.data["mainNetwork"] = "net1"
+    state.data["members"] = {"aa": {"role": "owner", "callsign": "A"}, "bb": {"role": "pilot", "callsign": "B"}}
+    return state
+
+
+def test_group_server_shares_keys_and_keeps_a_removed_stations_cameras(tmp_path):
+    state = group_state(tmp_path)
+    b = registry(tmp_path, "b", group="net1")
+    mark = b.make([MAC])
+    b.marked(mark)
+    code, trust = state.put_flash("bb", b.outgoing())
+    assert code == 200 and b.public() in trust["keys"] and flash_mark.digest(mark) in trust["marks"]
+    assert state.put_flash("zz", b.outgoing())[0] == 403  # not a member
+    # A mark not made with the member's own key is never registered.
+    c = registry(tmp_path, "c", group="net1")
+    state.put_flash("bb", {"pub": b.public(), "marks": [c.make([MAC])]})
+    assert len(state.flash_trust()["marks"]) == 1
+    # The station is removed: its key goes, the mark it registered stays (the camera stays in the group).
+    assert state.remove("bb")
+    trust = state.flash_trust()
+    assert b.public() not in trust["keys"] and flash_mark.digest(mark) in trust["marks"]
+    me = registry(tmp_path, "me", group="net1")
+    me.synced("net1", [], trust)
+    assert me.trust(mark, [MAC]) == "group"
+    assert me.trust(b.make([OTHER_MAC]), [OTHER_MAC]) == "foreign"  # its new marks are not
+
+
+# --- «Підготовка камери» ---------------------------------------------------------------------------------
+class Devices(QObject):
+    changed = Signal()
+
+    def __init__(self, items):
+        super().__init__()
+        self.items = items
+        self.prepared = {}
+
+    def mark_prepared(self, did, info):
+        self.prepared[did] = info
+
+    def note_camera_identity(self, did, mac="", macs=(), prepared=None):
+        pass
+
+    def unprepare(self, did):
+        self.prepared.pop(did, None)
+
+
+class Passwords:
+    def __init__(self):
+        self.calls = []
+        self.logged = []
+
+    def has_own(self, did):
+        return False
+
+    def ensure_now(self, did, host):
+        self.calls.append(did)
+        return True
+
+    def logins(self, host):
+        return [("root", "own")]
+
+    def with_factory(self, host):
+        return [("root", "own"), ("root", "12345")]
+
+
+class Camera:
+    """A camera's shell: its id, MACs, flash mark, «flashing» note and files."""
+
+    def __init__(self, mark=None, camera_id="", flashing=False, macs=(MAC,)):
+        self.mark = flash_mark.text_of(mark) if mark else ""
+        self.camera_id, self.flashing, self.macs = camera_id, flashing, list(macs)
+        self.files, self.ran = {}, []
+
+    def shell(self, host, user, password):
+        camera = self
+
+        class Session:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def put(self, path, data, mode):
+                camera.files[path] = bytes(data)
+
+            def run(self, command):
+                camera.ran.append(command)
+                if command == flash_mark.READ_COMMAND:
+                    return 0, f"mark {camera.mark}\nflashing {'yes' if camera.flashing else 'no'}"
+                if command == flash_mark.FLASHING_COMMAND:
+                    camera.flashing = True
+                    return 0, ""
+                if command.startswith("printf '%s\\n' '{"):
+                    camera.mark = command.split("'")[3]
+                    return 0, ""
+                if command == camera_identity.READ_COMMAND:
+                    lines = [f"id {camera.camera_id}"] + [f"mac eth{i} {m}" for i, m in enumerate(camera.macs)]
+                    return 0, "\n".join(lines)
+                if command.startswith("printf '%s\\n' "):
+                    camera.camera_id = command.split()[2]
+                    return 0, ""
+                if command.startswith("pidof uhagent"):
+                    return 1, ""
+                if "pidof sysupgrade" in command:
+                    return 1, "Update complete, rebooting"
+                if command.startswith(f"cat > {camera_guard.GUARD}"):
+                    camera.files[camera_guard.GUARD] = camera_guard.SCRIPT.encode()
+                if command.startswith(f"cat > {camera_guard.FORGET}"):
+                    camera.files[camera_guard.FORGET] = camera_guard.FORGET_SCRIPT.encode()
+                if command.startswith("md5sum"):
+                    paths = command.split("2>")[0].split()[1:]
+                    return 0, "\n".join(hashlib.md5(camera.files[p]).hexdigest() for p in paths if p in camera.files)
+                return 0, ""
+
+        return Session()
+
+
+@pytest.fixture
+def binary(tmp_path):
+    path = tmp_path / "uhagent-armv7"
+    path.write_bytes(b"\x7fELF uhagent")
+    return path
+
+
+def prepare(binary, camera, marks, items=None, **kw):
+    devices = Devices(items or [{"id": "c1", "host": "192.168.1.10", "deviceGroup": "01", "openipcIdentity": {}}])
+    passwords = Passwords()
+    prep = CameraPreparation(
+        devices,
+        passwords,
+        camera.shell,
+        binary=binary,
+        run_async=False,
+        timer=False,
+        video_check=lambda host: True,
+        marks=marks,
+        **kw,
+    )
+    return prep, devices, passwords
+
+
+def installed(camera):
+    return camera_agent.AGENT in camera.files or any("cat >" in c for c in camera.ran)
+
+
+def test_own_mark_camera_is_prepared(tmp_path, binary):
+    marks = registry(tmp_path)
+    camera = Camera(mark=marks.make([MAC]), camera_id="c1")
+    prep, devices, passwords = prepare(binary, camera, marks)
+    prep.check()
+    assert devices.prepared["c1"]["flash"]["trust"] == "own"
+    assert passwords.calls == ["c1"] and installed(camera)
+    assert prep.flashFor("c1") == {}
+
+
+def test_group_mark_camera_is_prepared(tmp_path, binary):
+    marks = registry(tmp_path, "me", group="net1")
+    other = registry(tmp_path, "other", group="net1")
+    marks.synced("net1", [], {"keys": [other.public()], "marks": []})
+    camera = Camera(mark=other.make([MAC]), camera_id="c1")
+    prep, devices, _ = prepare(binary, camera, marks)
+    prep.check()
+    assert devices.prepared["c1"]["flash"]["trust"] == "group"
+
+
+@pytest.mark.parametrize("kind", ["none", "foreign", "forged"])
+def test_untrusted_camera_must_be_flashed_and_gets_nothing(tmp_path, binary, kind):
+    marks = registry(tmp_path)
+    mark = {
+        "none": None,
+        "foreign": registry(tmp_path, "x").make([MAC]),
+        "forged": marks.make([OTHER_MAC]),  # a mark copied from another camera
+    }[kind]
+    camera = Camera(mark=mark)
+    prep, devices, passwords = prepare(binary, camera, marks)
+    prep.check()
+    assert devices.prepared == {} and passwords.calls == [] and not installed(camera)
+    block = prep.blockFor("c1")
+    assert block["text"] == "Камеру треба прошити цією станцією" and block["flash"] == "network" and block["problem"]
+    assert prep.flashFor("c1")["way"] == "network"
+
+
+def test_camera_prepared_before_the_mark_existed_needs_one_reflash(tmp_path, binary):
+    marks = registry(tmp_path)
+    item = {"id": "c1", "host": "192.168.1.10", "deviceGroup": "01", "openipcIdentity": {"prepared": {"v": 1}}}
+    camera = Camera(camera_id="c1")
+    prep, devices, _ = prepare(binary, camera, marks, items=[item])
+    assert prep.needs(item)
+    prep.check()
+    assert prep.blockFor("c1")["flash"] == "network" and not installed(camera)
+
+
+def test_camera_the_station_cannot_log_into_goes_to_the_adapter(tmp_path, binary):
+    marks = registry(tmp_path)
+
+    def refuse(host, user, password):
+        raise camera_setup.SetupError("no-access")
+
+    prep, devices, _ = prepare(binary, Camera(), marks)
+    prep._shell = refuse
+    prep.check()
+    assert prep.flashFor("c1")["way"] == "adapter"
+
+
+def test_after_the_stations_own_flash_the_mark_is_written_then_prepared(tmp_path, binary):
+    clock = Clock()
+    marks = registry(tmp_path, clock=clock)
+    marks.add_pending("c1", [MAC], "network")
+    camera = Camera()  # wiped: no id, no mark, no «flashing» note
+    forgot = []
+    prep, devices, _ = prepare(binary, camera, marks, forget_host=forgot.append)
+    prep.check()
+    assert forgot == ["192.168.1.10"]
+    written = flash_mark.parse(camera.mark)
+    assert marks.trust(written, [MAC]) == "own"
+    assert devices.prepared["c1"]["flash"]["trust"] == "own" and installed(camera)
+    assert camera.ran.index(flash_mark.write_command(written)) < camera.ran.index(camera_identity.READ_COMMAND, 3)
+    assert not marks.pending_for("c1", [MAC])
+
+
+def test_a_flash_that_did_not_wipe_is_not_marked(tmp_path, binary):
+    marks = registry(tmp_path)
+    marks.add_pending("c1", [MAC], "network")
+    camera = Camera(flashing=True)  # the note written before the flash is still there: nothing was wiped
+    prep, devices, _ = prepare(binary, camera, marks)
+    prep.check()
+    assert camera.mark == "" and devices.prepared == {} and prep.flashFor("c1")
+
+
+# --- the network reflash ---------------------------------------------------------------------------------
+class Acquisition:
+    def __init__(self, path):
+        self.path = path
+
+    def fetch_package(self, platform, sensor):
+        return str(self.path)
+
+
+def package(tmp_path):
+    import io
+    import tarfile
+
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        for name, data in (("uImage.ssc30kq", b"K" * 1000), ("rootfs.squashfs.ssc30kq", b"R" * 2000)):
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+    path = tmp_path / "fw.tgz"
+    path.write_bytes(buf.getvalue())
+    return path
+
+
+def test_network_reflash_sends_the_firmware_wipes_and_notes_the_flash(tmp_path):
+    marks = registry(tmp_path)
+    camera = Camera()
+    devices = Devices([{"id": "c1", "host": "192.168.1.10", "deviceGroup": "01", "openipcIdentity": {}}])
+    again, forgot = [], []
+    reflash = CameraReflash(
+        devices,
+        Passwords(),
+        camera.shell,
+        Acquisition(package(tmp_path)),
+        marks,
+        forget_host=forgot.append,
+        prepare_again=again.append,
+        run_async=False,
+        sleep=lambda s: None,
+    )
+    reflash.start("c1")
+    assert camera.files[KERNEL] == b"K" * 1000 and camera.files[ROOTFS] == b"R" * 2000
+    upgrade = next(c for c in camera.ran if "sysupgrade" in c)
+    assert f"--kernel={KERNEL}" in upgrade and f"--rootfs={ROOTFS}" in upgrade and " -n" in upgrade
+    assert marks.pending_for("c1", [MAC])["way"] == "network" and camera.flashing
+    assert reflash.stateFor("c1")["state"] == "done" and again == ["c1"] and forgot == ["192.168.1.10"]
+
+
+def test_network_reflash_refuses_while_armed_and_other_chips(tmp_path):
+    marks = registry(tmp_path)
+    items = [{"id": "c1", "host": "192.168.1.10", "deviceGroup": "01", "openipcIdentity": {"platform": "gk7205v300"}}]
+    reflash = CameraReflash(Devices(items), Passwords(), Camera().shell, None, marks, run_async=False)
+    reflash.start("c1")
+    assert reflash.stateFor("c1")["adapter"] is True
+    items[0]["openipcIdentity"] = {}
+    reflash = CameraReflash(Devices(items), Passwords(), Camera().shell, None, marks, armed=lambda: True)
+    reflash.start("c1")
+    assert reflash.stateFor("c1")["state"] == "failed" and not marks.pending_for("c1")
+
+
+# --- the adapter path and the camera's old SSH key --------------------------------------------------------
+def test_uart_install_erases_the_old_settings_partition():
+    layout = nl.layout_for(16 * nl.MIB)
+    steps = nl.install_commands(layout, "k", b"k" * 10, "r", b"r" * 10, 16 * nl.MIB)
+    assert steps[-1] == (f"sf erase {0xD50000:#x} {16 * nl.MIB - 0xD50000:#x}", None)
+
+
+def test_forget_host_drops_only_that_cameras_key(tmp_path):
+    known = tmp_path / "known_hosts"
+    known.write_text("192.168.1.10 ssh-rsa AAA\n192.168.1.11 ssh-rsa BBB\n[192.168.1.10]:22 ssh-rsa CCC\n")
+    assert camera_setup.forget_host(known, "192.168.1.10")
+    assert known.read_text() == "192.168.1.11 ssh-rsa BBB\n"
+    assert not camera_setup.forget_host(known, "192.168.1.99")
+
+
+def test_registry_file_holds_no_private_key(tmp_path):
+    reg = registry(tmp_path)
+    reg.marked(reg.make([MAC]) | {"grp": "net1"})
+    reg.add_pending("c1", [MAC])
+    text = (tmp_path / "a.json").read_text()
+    raw = reg._vault.data[flash_mark.KEY_NAME]
+    assert flash_mark._b64(raw) not in text and json.loads(text)["pending"]
