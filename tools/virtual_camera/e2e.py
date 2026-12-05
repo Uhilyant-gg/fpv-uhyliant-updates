@@ -13,7 +13,6 @@ camera agent's ARM build (python tools/build_agent.py), which the station instal
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import socket
 import struct
@@ -283,8 +282,10 @@ def run(host, log=print) -> bool:
     )
     state = t.admin.state()
     own = passwords.own(DEVICE_ID)
-    own_hash = hashlib.sha256(own[0][1].encode()).hexdigest() if own else ""
-    t.check("на камері власний пароль станції", bool(own) and state["passwordSha256"] == own_hash)
+    t.check(
+        "на камері власний пароль станції",
+        bool(own) and not state["factoryPassword"] and passwords._try(host, own[0][1]) == "ok",
+    )
     t.check("ID станції записано на камеру", state["cameraId"] == DEVICE_ID and prepared.get("id"), state["cameraId"])
     t.check("MAC камери запам’ятовано", devices.items[0]["openipcIdentity"].get("mac") == state["mac"])
     t.check("сторож і «забування» встановлено", all(state["files"].values()), state["files"])

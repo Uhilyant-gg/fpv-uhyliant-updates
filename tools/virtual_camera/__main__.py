@@ -129,7 +129,7 @@ def admin(camera, port=ADMIN_PORT):
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="virtual_camera", description="Віртуальна камера SSC30KQ (OpenIPC)")
     parser.add_argument("--state", default="/var/lib/uh-virtual-camera", help="де камера зберігає свої файли")
-    parser.add_argument("--ip", default="", help="адреса камери (за замовчуванням адреса цього комп’ютера)")
+    parser.add_argument("--ip", default=None, help="адреса камери (за замовчуванням адреса цього комп’ютера)")
     parser.add_argument("--mac", default="", help="MAC камери (за замовчуванням MAC мережевої карти)")
     parser.add_argument("--agent", default="", help="x86-64 збірка агента (tools/build_agent.py --x86)")
     parser.add_argument("--video", default="", help="запис H.265/H.264 у форматі Annex B")

@@ -100,7 +100,7 @@ class VirtualCamera:
     def __init__(
         self,
         state: Path,
-        ip: str = "",
+        ip: str | None = None,
         mac: str = "",
         agent: Path | None = None,
         clip: Path = video.DEFAULT_CLIP,
@@ -111,7 +111,7 @@ class VirtualCamera:
         self.state = Path(state)
         self.root = self.state / "rootfs"
         auto_ip, dev = default_route_ip()
-        self.ip = ip or auto_ip
+        self.ip = ip if ip else auto_ip
         self.mac = (mac or interface_mac(dev)).lower()
         self.agent = Path(agent) if agent else None
         self.http_auth = http_auth
@@ -188,7 +188,6 @@ class VirtualCamera:
             "ip": self.ip,
             "mac": self.mac,
             "factoryPassword": self.factory_password(),
-            "passwordSha256": rootfs.stored_hash(self.root),
             "cameraId": self.camera_id(),
             "boots": self.boots,
             "agentRunning": self._agent_pid() is not None,
@@ -332,6 +331,7 @@ class VirtualCamera:
         self.boots += 1
         self._watch_stop.clear()
         threading.Thread(target=self._watch, name="camera-watch", daemon=True).start()
+        threading.Thread(target=self._watch_password, name="camera-chpasswd", daemon=True).start()
         self._event("power", "on")
 
     def power_off(self):
@@ -380,6 +380,19 @@ class VirtualCamera:
     def close(self):
         self.power_off()
         self._unmount_all()
+
+    def _watch_password(self):
+        """chpasswd on the camera hands a new password over (rootfs.CHPASSWD): stored as a salted hash at once."""
+        handed = rootfs.inside(self.root, rootfs.NEW_PASSWORD)
+        while not self._watch_stop.wait(0.05):
+            try:
+                password = handed.read_text(encoding="utf-8")
+            except OSError:
+                continue
+            if password:
+                rootfs.set_password(self.root, password)
+                self._event("password", "changed")
+            handed.unlink(missing_ok=True)
 
     def _watch(self):
         """The camera's own power commands (reboot, poweroff) and majestic's reloads (killall -1 majestic)."""

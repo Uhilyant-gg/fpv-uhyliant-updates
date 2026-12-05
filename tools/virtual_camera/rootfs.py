@@ -20,7 +20,9 @@ from pathlib import Path
 from . import majestic
 
 FACTORY_PASSWORD = "12345"
-SHADOW_PREFIX = "vcam-sha256$"  # SHA-256 of the password (no salt: a test camera)
+SHADOW_PREFIX = "vcam-pbkdf2$"  # PBKDF2-SHA256 with a salt: <salt hex>$<hash hex>
+NEW_PASSWORD = "/tmp/.vcam-newpass"  # chpasswd hands a new password to the virtual camera program here
+PBKDF2_ROUNDS = 100_000
 AGENT_PATH = "/opt/vcam/uhagent"  # the agent's x86-64 build: runs in place of the station's ARM build
 AGENT_UDP_INSIDE = 15770  # the agent listens here; the control-path link passes 5770 to it
 FC_PORT = "/dev/ttyS2"
@@ -82,13 +84,17 @@ esac
 """
 
 CHPASSWD = r"""#!/bin/sh
-# chpasswd on the virtual camera: /etc/shadow keeps the password's SHA-256 (the virtual camera checks logins by it).
+# chpasswd on the virtual camera: the virtual camera program stores the password's salted PBKDF2 hash in
+# /etc/shadow (busybox cannot); the password waits for it in RAM (/tmp) and is gone once stored.
+umask 077
 while IFS=: read -r user pass; do
   [ "$user" = root ] && [ -n "$pass" ] || continue
-  hash=$(printf '%s' "$pass" | sha256sum | cut -d' ' -f1)
-  grep -v '^root:' /etc/shadow > /etc/shadow.new
-  printf 'root:vcam-sha256$%s:19000:0:99999:7:::\n' "$hash" >> /etc/shadow.new
-  mv /etc/shadow.new /etc/shadow
+  printf '%s' "$pass" > /tmp/.vcam-newpass.tmp && mv /tmp/.vcam-newpass.tmp /tmp/.vcam-newpass
+  i=0
+  while [ -e /tmp/.vcam-newpass ]; do
+    i=$((i + 1)); [ $i -gt 100 ] && { rm -f /tmp/.vcam-newpass; echo "chpasswd: no answer" >&2; exit 1; }
+    sleep 0.1
+  done
 done
 """
 
@@ -295,7 +301,7 @@ def build(root: Path, mac: str, busybox: Path):
         "/etc/hostname": "openipc-ssc30kq\n",
         "/etc/passwd": "root:x:0:0:root:/root:/bin/sh\n",
         "/etc/group": "root:x:0:\n",
-        "/etc/shadow": f"root:{SHADOW_PREFIX}{password_hash(FACTORY_PASSWORD)}:19000:0:99999:7:::\n",
+        "/etc/shadow": shadow_line(FACTORY_PASSWORD),
         "/etc/majestic.yaml": majestic.dump(majestic.default_config()),
         TEMP_FILE: "48.5\n",
         "/sys/class/net/eth0/address": mac + "\n",
@@ -318,17 +324,37 @@ def install_scripts(root: Path, mac: str):
         os.chmod(target, 0o755)
 
 
-def password_hash(password: str) -> str:
-    return hashlib.sha256(password.encode("utf-8")).hexdigest()
+def _pbkdf2(password: str, salt: bytes) -> str:
+    return hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, PBKDF2_ROUNDS).hex()
+
+
+def shadow_line(password: str) -> str:
+    salt = os.urandom(16)
+    return f"root:{SHADOW_PREFIX}{salt.hex()}${_pbkdf2(password, salt)}:19000:0:99999:7:::\n"
+
+
+def set_password(root: Path, password: str):
+    shadow = inside(root, "/etc/shadow")
+    try:
+        others = [x for x in shadow.read_text(encoding="utf-8").splitlines() if not x.startswith("root:")]
+    except OSError:
+        others = []
+    tmp = shadow.with_name("shadow.vcam")
+    tmp.write_text("".join(x + "\n" for x in others) + shadow_line(password), encoding="utf-8", newline="\n")
+    os.chmod(tmp, 0o600)
+    tmp.replace(shadow)
 
 
 def password_ok(root: Path, password: str) -> bool:
-    stored = stored_hash(root)
-    return bool(stored) and hmac.compare_digest(stored, password_hash(password))
+    salt, _, stored = stored_hash(root).partition("$")
+    try:
+        return bool(stored) and hmac.compare_digest(stored, _pbkdf2(password, bytes.fromhex(salt)))
+    except ValueError:
+        return False
 
 
 def stored_hash(root: Path) -> str:
-    """The SHA-256 of root's password on the camera now ('' when unreadable)."""
+    """<salt>$<hash> of root's password on the camera now ('' when unreadable)."""
     try:
         text = inside(root, "/etc/shadow").read_text(encoding="utf-8")
     except OSError:
