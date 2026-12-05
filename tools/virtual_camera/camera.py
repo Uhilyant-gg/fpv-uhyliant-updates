@@ -1,0 +1,400 @@
+"""The virtual SSC30KQ: its file system, power, SSH, web API, video, our agent and a flight controller on its UART.
+
+Linux only, as root (WSL on the owner's PC: ``wsl -u root``; CI: sudo): the camera's own ports 22, 80 and 554, and
+the camera's file system mounted with /proc and a few devices (in a mount namespace of its own: nothing stays
+mounted on this computer when the program ends).
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import signal
+import socket
+import subprocess
+import threading
+import time
+from collections import deque
+from pathlib import Path
+
+from . import fakefc, impair, majestic, rootfs, rtsp, sshd, video
+
+AGENT_UDP = 5770
+
+
+def default_route_ip() -> tuple[str, str]:
+    """(this computer's address towards the network, its interface) — the camera's address."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("10.255.255.255", 9))
+        ip = s.getsockname()[0]
+    except OSError:
+        ip = "127.0.0.1"
+    finally:
+        s.close()
+    dev = ""
+    try:
+        out = subprocess.run(["ip", "-o", "-4", "addr", "show"], capture_output=True, text=True).stdout
+        for line in out.splitlines():
+            parts = line.split()
+            if len(parts) > 3 and parts[3].split("/")[0] == ip:
+                dev = parts[1]
+    except OSError:
+        pass
+    return ip, dev
+
+
+def interface_mac(dev: str) -> str:
+    try:
+        mac = Path(f"/sys/class/net/{dev}/address").read_text().strip().lower()
+    except OSError:
+        mac = ""
+    return mac if mac and mac != "00:00:00:00:00:00" else "02:56:43:41:4d:01"
+
+
+class ControlPath:
+    """The station's control frames to the agent and its answers back, through the control link (UDP 5770 → the
+    agent inside on 15770)."""
+
+    def __init__(self, link, port=AGENT_UDP, inside=rootfs.AGENT_UDP_INSIDE):
+        self.link, self.inside = link, inside
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.sock.bind(("", port))
+        self.peers: dict[tuple, socket.socket] = {}
+        self.frames_in = 0
+        threading.Thread(target=self._run, name="control-path", daemon=True).start()
+
+    def _run(self):
+        while True:
+            try:
+                data, peer = self.sock.recvfrom(4096)
+            except OSError:
+                return
+            self.frames_in += 1
+            inner = self.peers.get(peer)
+            if inner is None:
+                inner = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                inner.bind(("127.0.0.1", 0))
+                self.peers[peer] = inner
+                threading.Thread(target=self._back, args=(inner, peer), daemon=True).start()
+            self.link.send(inner.sendto, data, ("127.0.0.1", self.inside))
+
+    def _back(self, inner, peer):
+        while True:
+            try:
+                data = inner.recv(4096)
+            except OSError:
+                return
+            self.link.send(self.sock.sendto, data, peer)
+
+    def close(self):
+        for s in [self.sock, *self.peers.values()]:
+            try:
+                s.close()
+            except OSError:
+                pass
+
+
+class VirtualCamera:
+    def __init__(
+        self,
+        state: Path,
+        ip: str = "",
+        mac: str = "",
+        agent: Path | None = None,
+        clip: Path = video.DEFAULT_CLIP,
+        http_auth: str = "writes",
+        boot_s: float = 2.0,
+        log=print,
+    ):
+        self.state = Path(state)
+        self.root = self.state / "rootfs"
+        auto_ip, dev = default_route_ip()
+        self.ip = ip or auto_ip
+        self.mac = (mac or interface_mac(dev)).lower()
+        self.agent = Path(agent) if agent else None
+        self.http_auth = http_auth
+        self.boot_s = boot_s
+        self.log = log
+        self.clip = video.Clip(clip)
+        self.video_link = impair.Link("відео")
+        self.control_link = impair.Link("керування")
+        self.fc = fakefc.FakeFc()
+        self.night = False
+        self.powered = False
+        self.events: deque = deque(maxlen=400)
+        self._mounts: list[Path] = []
+        self._servers: list = []
+        self._lock = threading.RLock()
+        self._watch_stop = threading.Event()
+        self.store = None
+        self.streamer = None
+        self.control = None
+        self.boots = 0
+
+    # --- what happened (for the log and the tests) ---------------------------------------------------
+    def _event(self, kind, text):
+        self.events.append({"at": round(time.time(), 3), "kind": kind, "text": text})
+
+    def note_ssh(self, command):
+        self._event("ssh", command)
+
+    def note_login(self, user, ok):
+        self._event("login", f"{user} {'ok' if ok else 'refused'}")
+
+    def note_http(self, method, path):
+        self._event("http", f"{method} {path}")
+
+    def note_rtsp(self, method, path):
+        self._event("rtsp", f"{method} {path}")
+
+    # --- state --------------------------------------------------------------------------------------
+    def password(self) -> str:
+        return rootfs.password(self.root)
+
+    def camera_id(self) -> str:
+        try:
+            return rootfs.inside(self.root, "/etc/uhyliant-id").read_text().strip()
+        except OSError:
+            return ""
+
+    def video_running(self) -> bool:
+        return bool(self.powered and self.streamer and self.streamer.running)
+
+    def request_idr(self):
+        if self.streamer:
+            self.streamer.idr()
+
+    def _outgoing(self):
+        if not self.store or not self.store.get("outgoing", "enabled", False):
+            return None
+        server = str(self.store.get("outgoing", "server", "") or "")
+        if not server.startswith("udp://"):
+            return None
+        host, _, port = server[6:].rpartition(":")
+        try:
+            return (host.strip("[]"), int(port))
+        except ValueError:
+            return None
+
+    def status(self) -> dict:
+        target = self._outgoing()
+        return {
+            "powered": self.powered,
+            "ip": self.ip,
+            "mac": self.mac,
+            "password": self.password(),
+            "cameraId": self.camera_id(),
+            "boots": self.boots,
+            "agentRunning": self._agent_pid() is not None,
+            "outgoing": f"udp://{target[0]}:{target[1]}" if target else "",
+            "video": {
+                "codec": self.clip.codec,
+                "viewers": len(self.streamer.viewers) if self.streamer else 0,
+                "frames": self.streamer.frames_sent if self.streamer else 0,
+                "loss": self.video_link.loss,
+                "delayMs": self.video_link.delay_ms,
+                "jitterMs": self.video_link.jitter_ms,
+                "dropped": self.video_link.dropped,
+            },
+            "control": {
+                "framesIn": self.control.frames_in if self.control else 0,
+                "loss": self.control_link.loss,
+                "delayMs": self.control_link.delay_ms,
+                "jitterMs": self.control_link.jitter_ms,
+                "dropped": self.control_link.dropped,
+            },
+            "night": self.night,
+            "fc": self.fc.state(),
+            "files": {
+                p: rootfs.inside(self.root, p).exists()
+                for p in ("/usr/bin/uhagent", "/usr/bin/uhguard", "/etc/init.d/S99uhguard", "/etc/init.d/S01uhforget")
+            },
+        }
+
+    # --- the file system and its mounts -------------------------------------------------------------
+    def _mount(self, source, target: Path, *options):
+        subprocess.run(["mount", *options, str(source), str(target)], check=True)
+        self._mounts.append(target)
+
+    def _mount_all(self):
+        if self._mounts:
+            return
+        dev = rootfs.inside(self.root, "/dev")
+        for name in rootfs.DEVICES:
+            (dev / name).touch()
+            self._mount(f"/dev/{name}", dev / name, "--bind")
+        port = rootfs.inside(self.root, rootfs.FC_PORT)
+        port.touch()
+        self._mount(self.fc.slave_path, port, "--bind")
+        self._mount("proc", rootfs.inside(self.root, "/proc"), "-t", "proc")
+
+    def _unmount_all(self):
+        for target in reversed(self._mounts):
+            subprocess.run(["umount", "-l", str(target)], capture_output=True)
+        self._mounts.clear()
+        root = str(self.root.resolve())
+        with open("/proc/self/mounts", encoding="utf-8") as f:
+            left = [line.split()[1] for line in f if line.split()[1].startswith(root + "/")]
+        if left:
+            raise RuntimeError(f"still mounted under the camera: {left}")
+
+    def build(self, fresh=False):
+        if fresh and self.root.exists():
+            self._unmount_all()
+            shutil.rmtree(self.root)
+        if not rootfs.inside(self.root, "/bin/busybox").is_file():
+            self.log("Будую файлову систему камери (як після прошивки)…")
+            rootfs.build(self.root, self.mac, rootfs.busybox_path(self.state / "busybox"))
+        else:
+            rootfs.install_scripts(self.root, self.mac)  # the «firmware» part: always this tool's version
+        rootfs.check_not_standalone(self.root)
+        self.store = majestic.Store(rootfs.inside(self.root, "/etc/majestic.yaml"))
+
+    # --- processes in the camera --------------------------------------------------------------------
+    def _camera_pids(self) -> list[int]:
+        root = str(self.root.resolve())
+        out = []
+        for entry in os.listdir("/proc"):
+            if not entry.isdigit() or int(entry) == os.getpid():
+                continue
+            try:
+                if os.readlink(f"/proc/{entry}/root") == root:
+                    out.append(int(entry))
+            except OSError:
+                continue
+        return out
+
+    def _agent_pid(self):
+        for pid in self._camera_pids():
+            try:
+                if Path(f"/proc/{pid}/comm").read_text().strip() == "uhagent":
+                    return pid
+            except OSError:
+                continue
+        return None
+
+    def run(self, command: str, timeout=30) -> tuple[int, str]:
+        """A command on the camera as the station would send it (for the console and the tests)."""
+        process = sshd.run_in_camera(self, command)
+        out, err = process.communicate(timeout=timeout)
+        return process.returncode, (out + err).decode("utf-8", "replace")
+
+    # --- power --------------------------------------------------------------------------------------
+    def power_on(self):
+        with self._lock:
+            if self.powered:
+                return
+            try:
+                self._boot()
+            except BaseException:
+                self.powered = True
+                self.power_off()  # nothing half-started stays behind
+                raise
+
+    def _boot(self):
+        self.build()
+        self._mount_all()
+        tmp = rootfs.inside(self.root, "/tmp")
+        shutil.rmtree(tmp, ignore_errors=True)  # /tmp is in RAM on the camera
+        tmp.mkdir(mode=0o1777, exist_ok=True)
+        os.chmod(tmp, 0o1777)
+        agent = rootfs.inside(self.root, rootfs.AGENT_PATH)
+        if self.agent and self.agent.is_file():
+            shutil.copy2(self.agent, agent)
+            os.chmod(agent, 0o755)
+        elif not agent.is_file():
+            self.log("⚠ Немає x86-64 збірки агента (--agent): агент на камері не запуститься.")
+        if self.boot_s:
+            time.sleep(self.boot_s)
+        # Boot: every /etc/init.d/S??* start in order, as OpenIPC's rcS (the station's S01uhforget first).
+        code, out = self.run('for s in /etc/init.d/S??*; do [ -x "$s" ] && "$s" start; done; true', timeout=60)
+        if out.strip():
+            self.log(out.strip())
+        self.store.reload()
+        key = sshd.host_key(self.state / "ssh_host_rsa_key")
+        self.streamer = rtsp.Streamer(self.clip, self.video_link, self._outgoing)
+        self.streamer.start()
+        self._servers = []
+        self._servers.append(majestic.serve(self, "", 80))
+        self._servers.append(rtsp.serve(self, "", 554))
+        self._servers.append(sshd.SshServer(self, key, "", 22))
+        self.control = ControlPath(self.control_link)
+        self.powered = True
+        self.boots += 1
+        self._watch_stop.clear()
+        threading.Thread(target=self._watch, name="camera-watch", daemon=True).start()
+        self._event("power", "on")
+
+    def power_off(self):
+        with self._lock:
+            if not self.powered:
+                return
+            self.powered = False
+            self._watch_stop.set()
+            for server in self._servers:
+                if hasattr(server, "shutdown"):
+                    server.shutdown()
+                    server.server_close()
+                else:
+                    server.close()
+            self._servers = []
+            if self.control:
+                self.control.close()
+                self.control = None
+            if self.streamer:
+                self.streamer.stop()
+                self.streamer = None
+            for pid in self._camera_pids():
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except OSError:
+                    pass
+            self._event("power", "off")
+
+    def reboot(self):
+        self.power_off()
+        time.sleep(0.5)
+        self.power_on()
+
+    def factory_reset(self, new_key=False):
+        """Back to the camera as flashed: factory password 12345, no station id, no agent, guard or scripts.
+        new_key=True also gives it a new SSH key (as a full reflash does: the station then refuses it as unsafe)."""
+        was_on = self.powered
+        self.power_off()
+        self.build(fresh=True)
+        if new_key:
+            (self.state / "ssh_host_rsa_key").unlink(missing_ok=True)
+        self._event("reset", "full" if new_key else "factory")
+        if was_on:
+            self.power_on()
+
+    def close(self):
+        self.power_off()
+        self._unmount_all()
+
+    def _watch(self):
+        """The camera's own power commands (reboot, poweroff) and majestic's reloads (killall -1 majestic)."""
+        flag = rootfs.inside(self.root, rootfs.POWER_FLAG)
+        reload = rootfs.inside(self.root, rootfs.RELOAD_FLAG)
+        seen = None
+        while not self._watch_stop.wait(0.3):
+            try:
+                stamp = reload.stat().st_mtime_ns
+            except OSError:
+                stamp = None
+            if stamp != seen:
+                seen = stamp
+                if stamp is not None:
+                    self.store.reload()
+                    self.request_idr()
+                    self._event("majestic", "reload")
+            try:
+                what = flag.read_text().strip()
+            except OSError:
+                continue
+            flag.unlink(missing_ok=True)
+            self.log(f"Камера сама: {what}")
+            threading.Thread(target=self.reboot if what == "reboot" else self.power_off, daemon=True).start()
+            return

@@ -1,0 +1,457 @@
+"""The station's own modules against the virtual camera, end to end (no station window, no hardware):
+
+search → «Підготовка камери» (own password, agent, guard, «forget», id, video) → a preset (web API and SSH) →
+the agent's status → the flight controller found on the camera's UART → controls over IP (also with loss on the
+control path) → «Втрачено» → power off/on (the camera forgets the station's address) → factory reset.
+
+    python tools/virtual_camera/e2e.py --host 172.20.131.76      (the camera already runs: start.ps1 / sudo)
+
+The camera is reset to the factory state first. Needs the station's dependencies (PySide6, paramiko) and the
+camera agent's ARM build (python tools/build_agent.py), which the station installs on the camera.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import socket
+import struct
+import sys
+import tempfile
+import time
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+APP = ROOT / "src" / "app"
+ADMIN_PORT = 8099
+DEVICE_ID = "vcam01"
+
+
+class Admin:
+    """The virtual camera's control port (power, reset, link quality, what reached the flight controller)."""
+
+    def __init__(self, host):
+        self.base = f"http://{host}:{ADMIN_PORT}"
+        self._open = urllib.request.build_opener(urllib.request.ProxyHandler({})).open
+
+    def state(self) -> dict:
+        with self._open(self.base + "/vcam/state", timeout=10) as r:
+            return json.loads(r.read())
+
+    def cmd(self, text) -> str:
+        request = urllib.request.Request(self.base + "/vcam/cmd", data=text.encode("utf-8"), method="POST")
+        with self._open(request, timeout=120) as r:
+            return r.read().decode("utf-8")
+
+
+# --- small stand-ins for the station's other objects (only what the modules under test touch) --------------
+def make_fakes():
+    from PySide6.QtCore import QObject, Signal
+
+    class Devices(QObject):
+        changed = Signal()
+
+        def __init__(self, host):
+            super().__init__()
+            self.activeId = ""
+            self.items = [
+                {
+                    "id": DEVICE_ID,
+                    "deviceGroup": "01",
+                    "host": host,
+                    "displayName": "Віртуальна камера",
+                    "openipcIdentity": {},
+                }
+            ]
+
+        def _item(self, did):
+            return next(x for x in self.items if x["id"] == did)
+
+        def mark_prepared(self, did, info):
+            self._item(did)["openipcIdentity"] = dict(self._item(did)["openipcIdentity"], prepared=dict(info))
+
+        def unprepare(self, did):
+            self._item(did)["openipcIdentity"].pop("prepared", None)
+
+        def note_camera_identity(self, did, mac="", macs=(), prepared=None):
+            ident = self._item(did)["openipcIdentity"]
+            ident.update(mac=mac, macs=list(macs))
+            if prepared and isinstance(ident.get("prepared"), dict):
+                ident["prepared"].update(prepared)
+
+        def adopt_id(self, did, other):
+            raise AssertionError("adopt_id: the virtual camera had another station's id")
+
+        def take_host(self, *args):
+            raise AssertionError("take_host: the virtual camera had another saved camera's id")
+
+        def archive(self, did, reason, details):
+            self._item(did).update(archived=True, archiveInfo=dict(details, reason=reason))
+            return True
+
+        def update_archive_info(self, did, **values):
+            self._item(did).setdefault("archiveInfo", {}).update(values)
+
+    class Vault:
+        available = True
+
+        def __init__(self):
+            self.data = {}
+
+        def get(self, key):
+            return self.data.get(key)
+
+        def put(self, key, value):
+            self.data[key] = bytes(value)
+
+    class Connections:
+        def __init__(self, host):
+            self.host = host
+            self.forgotten = []
+
+        def control_host(self, device):
+            return self.host
+
+        def _host(self, device, kind):
+            return ""
+
+        def forget_push_port(self, device):
+            self.forgotten.append(device)
+
+    class FcLink:
+        def __init__(self):
+            self.link = {}
+
+        def _link(self):
+            return self.link
+
+    class Actions:
+        via = "script"
+
+        def __init__(self):
+            self.channels = [1500, 1500, 1000, 1500, 1000, 1000, 1000, 1000]
+            self.feeding = None
+
+        def channelsAge(self):
+            return 0.01
+
+        def setFeeding(self, on):
+            self.feeding = on
+
+    class Telemetry:
+        telemetry = {"armed": False}
+
+    return Devices, Vault, Connections, FcLink, Actions, Telemetry
+
+
+class Run:
+    def __init__(self, host, log=print):
+        self.host, self.log = host, log
+        self.admin = Admin(host)
+        self.failed: list[str] = []
+        self.passed = 0
+
+    def check(self, name, ok, detail=""):
+        if ok:
+            self.passed += 1
+            self.log(f"  ✓ {name}")
+        else:
+            self.failed.append(name)
+            self.log(f"  ✗ {name} {detail}")
+        return ok
+
+    def wait(self, what, timeout=10.0, every=0.2):
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            value = what()
+            if value:
+                return value
+            time.sleep(every)
+        return what()
+
+
+def rtp_packets(host, seconds=2.0, path="/stream=0") -> int:
+    """A plain RTSP viewer over TCP: how many RTP packets arrive in ``seconds``."""
+    s = socket.create_connection((host, 554), timeout=5)
+    url = f"rtsp://{host}:554{path}"
+
+    def ask(method, cseq, extra=""):
+        s.sendall(f"{method} {url} RTSP/1.0\r\nCSeq: {cseq}\r\n{extra}\r\n".encode())
+        data = b""
+        while b"\r\n\r\n" not in data:
+            data += s.recv(4096)
+        head, _, rest = data.partition(b"\r\n\r\n")
+        length = 0
+        for line in head.split(b"\r\n"):
+            if line.lower().startswith(b"content-length:"):
+                length = int(line.split(b":")[1])
+        while len(rest) < length:
+            rest += s.recv(4096)
+        return head.decode(), rest[length:]
+
+    ask("DESCRIBE", 1, "Accept: application/sdp\r\n")
+    head, _ = ask("SETUP", 2, "Transport: RTP/AVP/TCP;unicast;interleaved=0-1\r\n")
+    session = next(
+        line.split(":", 1)[1].strip().split(";")[0] for line in head.split("\r\n") if line.startswith("Session")
+    )
+    _, buffer = ask("PLAY", 3, f"Session: {session}\r\n")
+    count, end = 0, time.monotonic() + seconds
+    s.settimeout(0.5)
+    while time.monotonic() < end:
+        try:
+            chunk = s.recv(65536)
+        except socket.timeout:
+            continue
+        if not chunk:
+            break
+        buffer += chunk
+        while len(buffer) >= 4 and buffer[:1] == b"$":
+            size = struct.unpack("!H", buffer[2:4])[0]
+            if len(buffer) < 4 + size:
+                break
+            buffer = buffer[4 + size :]
+            count += 1
+    s.close()
+    return count
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description="Станція проти віртуальної камери, від пошуку до «Втрачено»")
+    parser.add_argument("--host", required=True, help="адреса віртуальної камери")
+    args = parser.parse_args(argv)
+    return 0 if run(args.host) else 1
+
+
+def run(host, log=print) -> bool:
+    sys.path.insert(0, str(APP))
+    from PySide6.QtCore import QCoreApplication
+
+    QCoreApplication.instance() or QCoreApplication([])
+
+    import camera_agent
+    import camera_guard
+    import camera_identity
+    import camera_lost
+    import camera_passwords
+    import camera_prepare
+    import camera_setup
+    import fc_link
+    import route_discovery
+    import video_presets
+
+    t = Run(host, log)
+    if not camera_agent.BINARY.is_file():
+        log(f"Немає ARM-збірки агента ({camera_agent.BINARY}): python tools/build_agent.py")
+        return False
+    Devices, Vault, Connections, FcLink, Actions, Telemetry = make_fakes()
+
+    log("0. Камера в заводському стані")
+    t.admin.cmd("відео втрати 0 затримка 0 тремтіння 0")
+    t.admin.cmd("керування втрати 0 затримка 0 тремтіння 0")
+    t.admin.cmd("скинути")
+    state = t.admin.state()
+    t.check("заводський пароль, без ID", state["password"] == "12345" and not state["cameraId"], state)
+
+    log("1. Пошук")
+    import threading
+
+    found = route_discovery.attach_macs([route_discovery.fingerprint(host, threading.Event())])[0]
+    t.check("станція впізнає OpenIPC", found["openipc"] and found["identityVerified"], found["evidence"])
+    t.check("RTSP DESCRIBE підтверджує відео", bool(found["streams"]), found["services"])
+    t.check("чип і сенсор", found["identity"]["soc"] == "ssc30kq" and found["identity"]["sensor"] == "imx335")
+
+    work = Path(tempfile.mkdtemp(prefix="vcam-e2e-"))
+    known = work / "known_hosts"
+
+    def shell(h, user, password):
+        return camera_setup.CameraShell(h, user, password, known, timeout=20)
+
+    devices = Devices(host)
+    vault = Vault()
+    passwords = camera_passwords.CameraPasswords(vault, devices, None, shell)
+
+    log("2. «Підготовка камери»")
+    prep = camera_prepare.CameraPreparation(devices, passwords, shell, run_async=False, timer=False)
+    prep.check()
+    prepared = devices.items[0]["openipcIdentity"].get("prepared") or {}
+    t.check(
+        "підготовлено: пароль, агент, сторож, ID, відео",
+        prepared.get("password") == "own" and prepared.get("agent") and prepared.get("guard") and prepared.get("video"),
+        prepared or prep.states,
+    )
+    state = t.admin.state()
+    own = passwords.own(DEVICE_ID)
+    t.check("на камері власний пароль станції", bool(own) and state["password"] == own[0][1], state["password"])
+    t.check("ID станції записано на камеру", state["cameraId"] == DEVICE_ID and prepared.get("id"), state["cameraId"])
+    t.check("MAC камери запам’ятовано", devices.items[0]["openipcIdentity"].get("mac") == state["mac"])
+    t.check("сторож і «забування» встановлено", all(state["files"].values()), state["files"])
+    login = own[0]
+    with shell(host, *login) as session:
+        code, _ = session.run("pidof uhguard")
+        t.check("сторож працює", code == 0)
+        code, out = session.run(camera_identity.READ_COMMAND)
+        t.check("ID читається назад", camera_identity.parse_read(out)["cameraId"] == DEVICE_ID, out)
+    t.check("заводський пароль більше не підходить", passwords._try(host, "12345") == "refused")
+    t.check("перевірка власного пароля: ok", passwords.own_state(DEVICE_ID, host) == "ok")
+
+    log("3. Пресет")
+    preset = {"name": "Тест", "size": "1280x720", "fps": 60, "bitrateKbps": 3000, "gopS": 1}
+    api = video_presets.CameraApi()
+    result = api.apply(host, passwords.http_logins(host), video_presets.api_changes(preset))
+    t.check("веб-API majestic прийняв пресет", result.get("state") == "applied", result)
+    with shell(host, *login) as session:
+        _, bitrate = session.run("cli -g .video0.bitrate")
+        _, size = session.run("cli -g .video0.size")
+    t.check("налаштування збережено на камері", bitrate == "3000" and size == "1280x720", (bitrate, size))
+    preset2 = dict(preset, bitrateKbps=2500)
+    lines = video_presets.commands(preset2) + video_presets.read_commands()
+    result = video_presets.run_on_camera(host, passwords.logins(host), shell, lines)
+    t.check(
+        "старий шлях (SSH + killall -1 majestic)",
+        result.get("state") == "applied" and result.get("read", {}).get("bitrateKbps") == 2500,
+        result,
+    )
+    bad = api.apply(host, passwords.http_logins(host), {"video0": {"bitrate": 999999}})
+    t.check("неправильне значення камера не бере", bad.get("state") == "failed", bad)
+    clean = rtp_packets(host)
+    t.check("RTSP віддає відео", clean > 50, clean)
+    t.admin.cmd("відео втрати 30")
+    lossy = rtp_packets(host)
+    t.admin.cmd("відео втрати 0")
+    t.check("втрати на відео працюють (≈30 % менше пакетів)", 0.5 * clean < lossy < 0.85 * clean, (clean, lossy))
+
+    log("3а. Відео на «Адресу станції» (outgoing)")
+    probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    probe.connect((host, 9))
+    own_ip = probe.getsockname()[0]
+    probe.close()
+    receiver = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    receiver.bind(("", 0))
+    receiver.settimeout(3)
+    port = receiver.getsockname()[1]
+    result = camera_setup.configure_push(host, own_ip, port, passwords.logins(host), shell)
+    t.check("станція налаштувала надсилання відео", result.get("state") == "configured", result)
+    try:
+        data, _ = receiver.recvfrom(2048)
+        got = len(data) > 12 and data[0] >> 6 == 2 and data[1] & 0x7F == 97
+    except OSError as error:
+        got, data = False, error
+    t.check("RTP H.265 приходить на адресу станції", got, f"{own_ip}:{port} {data!r:.80}")
+    receiver.close()
+
+    log("4. Агент: стан камери")
+    connections = Connections(host)
+    fc = FcLink()
+    actions = Actions()
+    telemetry = Telemetry()
+
+    def agent_shell(h):
+        return shell(h, *passwords.own(DEVICE_ID)[0])
+
+    agent = camera_agent.CameraAgent(devices, connections, agent_shell, fc, actions, telemetry, run_async=False)
+    devices.activeId = DEVICE_ID
+    agent._ensure()
+    t.check("станція запустила агента на камері", agent._session and t.admin.state()["agentRunning"], agent.message)
+
+    def ask_status():
+        agent._ask_status()
+        time.sleep(0.1)
+        agent._read_answers()
+        return agent.report
+
+    report = t.wait(ask_status, 10, 0.3)
+    t.check(
+        "агент відповідає: температура, навантаження",
+        report.get("tempC") == 48.5 and report.get("load") is not None,
+        report,
+    )
+    t.check(
+        "агент читає /metrics (бітрейт)", report.get("metricsOk") and report.get("sent", {}).get("0", 0) > 0, report
+    )
+
+    log("5. Польотник на UART камери")
+    with shell(host, *login) as session:
+        found_fc = fc_link.detect(session, ports=["/dev/ttyS2"], bauds=(115200,))
+    t.check(
+        "станція знайшла польотник (MSP, Betaflight)", bool(found_fc) and found_fc.get("protocol") == "MSP", found_fc
+    )
+    fc.link = {"port": "/dev/ttyS2", "baud": 115200, "protocol": "MSP"}
+
+    log("6. Керування по IP")
+    agent.setEnabled(True)
+    t.check("керування ввімкнено", agent.enabled, agent.message)
+
+    def fly(seconds, status_every=25):
+        n = 0
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            agent._send()
+            n += 1
+            if n % status_every == 0:
+                agent._ask_status()
+            time.sleep(0.02)
+            agent._read_answers()
+
+    fly(1.5)
+    st = t.admin.state()
+    t.check("кадри дійшли до польотника", st["fc"]["frames"] > 20, st["fc"])
+    t.check("канали ті самі, що з пульта", st["fc"]["channels"][:8] == actions.channels, st["fc"]["channels"])
+    link = agent.link
+    t.check("OSD «Керування по IP»: камера відповідає", link.get("answering") and link.get("state") == "active", link)
+    t.admin.cmd("керування втрати 20")
+    agent._counts = []
+    fly(6)
+    loss = agent.link.get("lossPct")
+    t.check("втрати на каналі керування видно (≈20 %)", loss is not None and 8 <= loss <= 35, agent.link)
+    t.admin.cmd("керування втрати 0")
+
+    log("7. «Втрачено»")
+    lost = camera_lost.CameraLost(devices, connections, None, agent, None, telemetry, run_async=False)
+    t.check("камера в архіві як втрачена", lost.markLost(DEVICE_ID) and devices.items[0].get("archived"))
+    t.check("керування зупинено, ключ забуто", not agent.enabled and not agent._key)
+    t.check("станція не слухає її відео", connections.forgotten == [DEVICE_ID])
+    time.sleep(1.0)  # the agent's failsafe (500 ms): «Без сигналу» = nothing more to the flight controller
+    before = t.admin.state()["fc"]["frames"]
+    time.sleep(1.0)
+    t.check("польотнику більше нічого не йде (failsafe)", t.admin.state()["fc"]["frames"] == before)
+
+    log("8. Живлення: вимкнути й увімкнути")
+    with shell(host, *login) as session:
+        session.run("cli -s .outgoing.enabled true")
+        session.run("cli -s .outgoing.server udp://10.9.8.7:5600")
+    t.admin.cmd("перезавантажити")
+    with shell(host, *login) as session:
+        _, enabled = session.run("cli -g .outgoing.enabled")
+        _, server = session.run("cli -g .outgoing.server")
+        code, _ = session.run("pidof uhagent")
+    t.check(
+        "після вмикання камера забула адресу станції",
+        enabled == "false" and "10.9.8.7" not in server,
+        (enabled, server),
+    )
+    t.check("агента після вмикання немає (ключ лише в RAM)", code != 0)
+    t.check(
+        "ID і пароль лишилися",
+        t.admin.state()["cameraId"] == DEVICE_ID and passwords.own_state(DEVICE_ID, host) == "ok",
+    )
+    with shell(host, *login) as session:
+        answers = {k: session.run(c) for k, c in camera_guard.CHECK_COMMANDS.items()}
+    lines = {line["name"]: line for line in camera_guard.check_report(answers)}
+    t.check(
+        "«Перевірити камеру»: сторож і «забування» ✓",
+        lines["Сторож камери"]["ok"] and lines["Забування після вимкнення"]["ok"],
+        lines,
+    )
+
+    log("9. Скидання до заводських")
+    t.admin.cmd("скинути")
+    t.check("власний пароль більше не підходить → підготувати знову", passwords.own_state(DEVICE_ID, host) == "refused")
+    log(f"\nПройдено: {t.passed}, не пройдено: {len(t.failed)}")
+    for name in t.failed:
+        log(f"  ✗ {name}")
+    return not t.failed
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -87,6 +87,43 @@ jobs:
           if find . -type f \( -iname '*private*key*' -o -iname '*private*.pem' -o -iname '*.pfx' -o -iname '*.p12' \) | grep -q .; then
             echo 'Private key/certificate artifact detected in repository.' >&2; exit 1
           fi
+  virtual-camera-e2e:
+    # The station's own modules against the virtual SSC30KQ (tools/virtual_camera): search, «Підготовка камери»,
+    # presets, the agent, controls over IP, «Втрачено», power off/on, factory reset.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: src/requirements.txt
+      - name: Install Qt core runtime libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libegl1 libgl1 libglib2.0-0 libdbus-1-3 libxkbcommon0 libfontconfig1
+      - name: Install dependencies
+        run: pip install -r src/requirements-dev.txt ziglang
+      - name: Build the camera agent (ARM for the station, x86-64 for the virtual camera)
+        run: |
+          python tools/build_agent.py
+          python tools/build_agent.py --x86
+      - name: Start the virtual camera
+        run: |
+          sudo systemctl stop ssh.socket ssh 2>/dev/null || true
+          cd tools
+          sudo "$(which python)" -m virtual_camera --state "$RUNNER_TEMP/vcam" --no-console --boot-seconds 0 > "$RUNNER_TEMP/vcam.log" 2>&1 &
+          for i in $(seq 1 90); do curl -sf http://127.0.0.1:8099/vcam/state >/dev/null && break; sleep 1; done
+          cat "$RUNNER_TEMP/vcam.log"
+          echo "VCAM_HOST=$(hostname -I | awk '{print $1}')" >> "$GITHUB_ENV"
+      - name: Station against the virtual camera
+        working-directory: tools
+        run: python -m pytest -v -s -p no:cacheprovider virtual_camera/test_e2e.py
+      - name: Virtual camera log
+        if: always()
+        run: |
+          cat "$RUNNER_TEMP/vcam.log" || true
+          curl -s http://127.0.0.1:8099/vcam/events | python -m json.tool | tail -80 || true
   windows-pairing-secret-store:
     runs-on: windows-latest
     steps:

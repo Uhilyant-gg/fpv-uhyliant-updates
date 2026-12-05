@@ -36,6 +36,25 @@
   GStreamer; GStreamer compared on the owner's PC with the FEC work (not chosen earlier only because of Windows
   packaging); Windows sleep/update reboot during a flight (only the broadcast keeps it awake); a unique strong
   password per camera set by the station; FC compatibility across Betaflight/INAV/ArduPilot versions.
+- VIRTUAL CAMERA (owner chose option «А», 2026-12-05; a developer tool in tools/virtual_camera, NOT in the
+  station; how-to for the owner: docs/VIRTUAL_CAMERA_UA.md). A fake OpenIPC SSC30KQ in WSL/Linux (root: ports 22,
+  80, 554, chroot): Ubuntu's ordinary busybox in a chroot runs the station's SSH commands for real (NOT
+  busybox-static: it is «standalone» and would run its own reboot/chpasswd instead of the stand-ins — a guard stops
+  the camera then); stand-ins for cli (2-level /etc/majestic.yaml), ipcinfo, fw_printenv, chpasswd/passwd (plain
+  password in /etc/shadow), majestic (killall -1 = reload), reboot/poweroff, ifconfig/ifup/ifdown; majestic web API
+  (config.json, POST config with 400 for bad values, /request/idr, /night/*, /metrics, status.cgi); RTSP (UDP/TCP)
+  + outgoing push from src/app/probe/decode-probe.h265; our agent's x86-64 build (tools/build_agent.py --x86 →
+  build/uhagent-x86_64) runs in place of the ARM build the station puts there (start-stop-daemon stand-in), UDP
+  5770 passes through a lossy link to it on 15770; a Betaflight MSP responder on a pty bound as /dev/ttyS2; loss/
+  delay/jitter for video and control; power off/on runs the init scripts (S01uhforget), factory reset (12345, id
+  gone; «повністю» = new SSH key). Start on the owner's PC: `powershell -ExecutionPolicy Bypass -File
+  tools\virtual_camera\start.ps1 [-Fresh]` (WSL Ubuntu, python3-paramiko; state in /var/lib/uh-virtual-camera;
+  control console in the window, also http://<ip>:8099/vcam/state|cmd). The WSL subnet is never swept by a search:
+  the camera is added by hand by the address it prints. End-to-end check: `python tools/virtual_camera/e2e.py
+  --host <ip>` (39 checks: search → «Підготовка камери» → presets → video incl. loss and push → agent → FC found →
+  controls incl. 20 % loss → «Втрачено» → power off/on → reset); CI job «virtual-camera-e2e» (sudo on ubuntu) runs
+  it on every PR. Run it before each release. Found while building it (check on the real SSC30KQ): the search's
+  RTSP probe lists the stream only when the camera closes the connection after «Connection: close».
 - Agent step 1 (owner chose it first in the NEXT TOPIC session, 2026-12-05; released in 2.0.48): the
   station asks the agent's status 2×/s (was 1×/s) and counts the control frames the camera took against those it
   sent (camera_agent.control_loss, ≈5 s window); new OSD element «ipControl» «Керування по IP» (on by default,

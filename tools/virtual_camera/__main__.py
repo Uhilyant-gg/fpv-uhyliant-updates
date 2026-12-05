@@ -1,0 +1,210 @@
+"""Віртуальна камера SSC30KQ для перевірки станції без заліза.
+
+    cd tools && sudo python3 -m virtual_camera [--state DIR] [--agent build/uhagent-x86_64]
+
+На ПК власника — через tools/virtual_camera/start.ps1 (WSL). Команди в консолі (і через POST /vcam/cmd на 8099):
+    стан | вимкнути | увімкнути | перезавантажити | скинути [повністю]
+    відео втрати 5 затримка 50 тремтіння 10 | керування втрати 5 затримка 50 тремтіння 10
+    температура 85 | ніч | команда <shell> | журнал | вихід
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+ADMIN_PORT = 8099
+WORDS = {
+    "втрати": "loss",
+    "loss": "loss",
+    "затримка": "delay",
+    "delay": "delay",
+    "тремтіння": "jitter",
+    "jitter": "jitter",
+}
+
+HELP = """Команди:
+  стан                         що зараз на камері
+  вимкнути / увімкнути         живлення (після увімкнення камера «забуває», як справжня: S01uhforget)
+  перезавантажити              вимкнути й увімкнути
+  скинути                      заводський стан: пароль 12345, без ID, агента, сторожа
+  скинути повністю             те саме + новий SSH-ключ (як після перепрошивки: станція скаже «небезпечно»)
+  відео втрати 5 затримка 50 тремтіння 10      погіршити відео (%, мс, ±мс; 0 = без погіршення)
+  керування втрати 5 затримка 50 тремтіння 10  погіршити канал керування (агент)
+  температура 85               температура чипа, яку бачить станція
+  ніч                          перемкнути нічний режим
+  команда <shell>              виконати команду на камері (як по SSH)
+  журнал                       останні дії станції на камері
+  вихід                        вимкнути камеру й вийти"""
+
+
+def command(camera, line: str) -> str:
+    """One console command; the answer as text."""
+    words = line.strip().split()
+    if not words:
+        return ""
+    head = words[0].lower()
+    if head in ("стан", "status", "state"):
+        return json.dumps(camera.status(), ensure_ascii=False, indent=2)
+    if head in ("вимкнути", "off"):
+        camera.power_off()
+        return "Камеру вимкнено."
+    if head in ("увімкнути", "on"):
+        camera.power_on()
+        return f"Камеру увімкнено: {camera.ip}"
+    if head in ("перезавантажити", "reboot"):
+        camera.reboot()
+        return "Камеру перезавантажено."
+    if head in ("скинути", "reset"):
+        full = len(words) > 1 and words[1].lower() in ("повністю", "full")
+        camera.factory_reset(new_key=full)
+        return "Скинуто до заводського стану" + (" з новим SSH-ключем." if full else ".")
+    if head in ("відео", "video", "керування", "control"):
+        link = camera.video_link if head in ("відео", "video") else camera.control_link
+        values = {}
+        for word, number in zip(words[1::2], words[2::2]):
+            key = WORDS.get(word.lower())
+            if key:
+                values[key] = float(number.replace(",", "."))
+        link.set(values.get("loss"), values.get("delay"), values.get("jitter"))
+        return link.describe()
+    if head in ("температура", "temp"):
+        from . import rootfs
+
+        rootfs.inside(camera.root, rootfs.TEMP_FILE).write_text(words[1] + "\n")
+        return f"Температура чипа: {words[1]} °C"
+    if head in ("ніч", "night"):
+        camera.night = not camera.night
+        return "Нічний режим: " + ("так" if camera.night else "ні")
+    if head in ("команда", "run", "cmd"):
+        code, out = camera.run(line.strip().split(None, 1)[1] if len(words) > 1 else "true")
+        return f"{out.rstrip()}\n(код {code})"
+    if head in ("журнал", "log"):
+        return "\n".join(f"{e['kind']:8} {e['text'][:150]}" for e in list(camera.events)[-40:])
+    return HELP
+
+
+def admin(camera, port=ADMIN_PORT):
+    """Control for scripts and tests: GET /vcam/state, POST /vcam/cmd (the console command as the body)."""
+
+    class Admin(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def _send(self, status, text, kind="application/json"):
+            data = text.encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", kind + "; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self):
+            if self.path == "/vcam/state":
+                return self._send(200, json.dumps(camera.status(), ensure_ascii=False))
+            if self.path == "/vcam/events":
+                return self._send(200, json.dumps(list(camera.events), ensure_ascii=False))
+            return self._send(404, "{}")
+
+        def do_POST(self):
+            body = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode("utf-8")
+            if self.path != "/vcam/cmd":
+                return self._send(404, "{}")
+            try:
+                return self._send(200, command(camera, body), "text/plain")
+            except Exception as error:  # noqa: BLE001 - said to the caller
+                return self._send(500, f"{type(error).__name__}: {error}", "text/plain")
+
+    server = ThreadingHTTPServer(("", port), Admin)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, name="admin", daemon=True).start()
+    return server
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(prog="virtual_camera", description="Віртуальна камера SSC30KQ (OpenIPC)")
+    parser.add_argument("--state", default="/var/lib/uh-virtual-camera", help="де камера зберігає свої файли")
+    parser.add_argument("--ip", default="", help="адреса камери (за замовчуванням адреса цього комп’ютера)")
+    parser.add_argument("--mac", default="", help="MAC камери (за замовчуванням MAC мережевої карти)")
+    parser.add_argument("--agent", default="", help="x86-64 збірка агента (tools/build_agent.py --x86)")
+    parser.add_argument("--video", default="", help="запис H.265/H.264 у форматі Annex B")
+    parser.add_argument("--http-auth", choices=("writes", "all", "none"), default="writes")
+    parser.add_argument("--boot-seconds", type=float, default=2.0)
+    parser.add_argument("--fresh", action="store_true", help="почати з заводського стану")
+    parser.add_argument("--no-console", action="store_true", help="без консолі (керування через порт 8099)")
+    args = parser.parse_args(argv)
+
+    if not sys.platform.startswith("linux"):
+        print("Віртуальна камера працює в Linux (на Windows — у WSL): tools/virtual_camera/start.ps1")
+        return 2
+    if os.geteuid() != 0:
+        print("Потрібні права root (порти 22, 80, 554 і файлова система камери): sudo / wsl -u root")
+        return 2
+    if os.environ.get("VCAM_NAMESPACE") != "1":
+        # Own mount namespace: the camera's mounts vanish with the program, whatever happens.
+        env = dict(os.environ, VCAM_NAMESPACE="1", PYTHONPATH=str(Path(__file__).resolve().parents[1]))
+        cmd = ["unshare", "-m", "--propagation", "private", sys.executable, "-m", "virtual_camera", *sys.argv[1:]]
+        os.execvpe("unshare", cmd, env)
+
+    from . import video
+    from .camera import VirtualCamera
+
+    import fcntl
+
+    state = Path(args.state)
+    state.mkdir(parents=True, exist_ok=True)
+    lock = open(state / "lock", "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        print(f"Ця віртуальна камера вже працює ({state}): спершу вийдіть з неї («вихід»).")
+        return 1
+    agent = Path(args.agent) if args.agent else Path(__file__).resolve().parents[2] / "build" / "uhagent-x86_64"
+    camera = VirtualCamera(
+        state,
+        ip=args.ip,
+        mac=args.mac,
+        agent=agent,
+        clip=Path(args.video) if args.video else video.DEFAULT_CLIP,
+        http_auth=args.http_auth,
+        boot_s=args.boot_seconds,
+    )
+    import signal
+
+    signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
+    camera.build(fresh=args.fresh)
+    camera.power_on()
+    admin(camera)
+    print(f"Віртуальна камера працює: {camera.ip} (MAC {camera.mac}), пароль зараз: {camera.password()}")
+    print(f"У станції: «Пристрої» → додати вручну → {camera.ip}. Керування: http://{camera.ip}:{ADMIN_PORT}")
+    sys.stdout.flush()
+    try:
+        if args.no_console:
+            threading.Event().wait()
+        print(HELP)
+        while True:
+            try:
+                line = input("камера> ")
+            except EOFError:
+                threading.Event().wait()
+            if line.strip().lower() in ("вихід", "exit", "quit"):
+                break
+            try:
+                print(command(camera, line))
+            except Exception as error:  # noqa: BLE001 - the console goes on
+                print(f"Помилка: {error}")
+    except KeyboardInterrupt:
+        pass
+    finally:
+        camera.close()
+        print("Камеру вимкнено.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
