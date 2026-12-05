@@ -64,8 +64,8 @@
   stops the controls over IP (CameraAgent.lost, no SSH), notes the last point (flight_track, else FC lat/lon:
   MGRS + seconds old), archives it (devices.archive: identity['archive'] = by/pc/reason «lost»/at/position/access,
   syncs with the group through identity), closes access in a thread: group network member authorized=false
-  (owner directly, member via /v1/camera-node/remove) + the push port forgotten and DeletePortMapping on the
-  router (UPnP; else «закрийте вручну»); the archive card shows who/PC/when, MGRS (click copies), access,
+  (owner directly, member via /v1/camera-node/remove) + the push port forgotten (the router is NOT touched,
+  owner 2026-12-05); the archive card shows who/PC/when, MGRS (click copies), access,
   «Закрити доступ» on failure; restoring a lost camera asks first (reflash advice) and gives it a new password;
   «Пристрої» warns when a lost camera answers again. Own passwords (camera_passwords.py): the station sets a
   random 20-char password per camera on the ground (pending stored in Credential Manager key camera/<id> first,

@@ -5,12 +5,10 @@ import gc
 import pytest
 
 import devices as devices_module
-import push_video as pv
 from camera_lost import CameraLost, access_text, position_of
 from devices_routeaware import Devices
 from group_server import GroupServerState
 from test_group_server import NODE, FakeController, FakeVault
-from test_push_video import Router, upnp
 
 
 @pytest.fixture
@@ -36,8 +34,10 @@ class Agent:
 class Connections:
     def __init__(self, port=0):
         self.port = port
+        self.forgot = []
 
     def forget_push_port(self, device_id):
+        self.forgot.append(device_id)
         port, self.port = self.port, 0
         return port
 
@@ -54,16 +54,6 @@ class Group:
         return self.answer
 
 
-class Upnp:
-    def __init__(self, ok=True):
-        self.ok = ok
-        self.removed = []
-
-    def remove_udp(self, port):
-        self.removed.append(port)
-        return self.ok
-
-
 class Track:
     hasPosition = True
     latitude = 50.4501
@@ -71,16 +61,9 @@ class Track:
     lostSeconds = 4
 
 
-def lost(devices, group=None, connections=None, upnp_client=None, agent=None, track=None, telemetry=None):
+def lost(devices, group=None, connections=None, agent=None, track=None, telemetry=None):
     return CameraLost(
-        devices,
-        connections or Connections(),
-        group or Group(),
-        agent or Agent(),
-        track,
-        telemetry,
-        upnp=upnp_client or Upnp(),
-        run_async=False,
+        devices, connections or Connections(), group or Group(), agent or Agent(), track, telemetry, run_async=False
     )
 
 
@@ -91,41 +74,37 @@ def item(devices, did):
 def test_lost_camera_goes_to_the_archive_with_who_where_and_access_closed(devices):
     did = devices.addDevice("Квадрик", "OpenIPC", "192.168.1.10", 80, "Network", "")
     devices.setActive(did)
-    agent, group, router = Agent(did), Group(), Upnp()
-    runtime = lost(devices, group, Connections(5602), router, agent, Track())
+    agent, group, connections = Agent(did), Group(), Connections(5602)
+    runtime = lost(devices, group, connections, agent, Track())
 
     assert runtime.markLost(did)
 
     assert agent.lost_calls == 1, "the controls over IP stop first"
-    assert group.removed == [did] and router.removed == [5602]
+    assert group.removed == [did] and connections.forgot == [did], "the station stops listening for its video"
     entry = item(devices, did)
     assert entry["archived"] and entry["lost"]
     info = entry["archiveInfo"]
     assert info["reason"] == "lost" and info["by"] == "Сокіл" and info["pc"] == "PILOT-PC" and info["at"] > 0
     assert info["position"]["mgrs"].startswith("36U") and info["position"]["ageS"] == 4
-    assert info["access"] == "closed" and info["routerPort"] == 5602 and info["router"] == "closed"
-    assert runtime.accessText(did) == "доступ закрито · порт відео на роутері закрито"
+    assert info["access"] == "closed" and "routerPort" not in info, "the router is not touched"
+    assert runtime.accessText(did) == "доступ закрито"
     assert devices.activeId == "", "the lost camera is no longer the active one"
     assert not runtime.markLost(did), "an archived camera is not lost twice"
 
 
 def test_failed_access_is_said_and_tried_again_from_the_archive(devices):
     did = devices.addDevice("Крило", "OpenIPC", "192.168.1.11", 80, "Network", "")
-    group, router = Group("raise"), Upnp(ok=False)
-    runtime = lost(devices, group, Connections(5604), router)
+    group = Group("raise")
+    runtime = lost(devices, group)
 
     assert runtime.markLost(did)
     info = item(devices, did)["archiveInfo"]
-    assert info["access"] == "failed" and info["router"] == "manual"
-    assert "не вдалося" in runtime.accessText(did) and "5604 закрийте на роутері вручну" in runtime.accessText(did)
+    assert info["access"] == "failed" and "не вдалося" in runtime.accessText(did)
     assert "position" not in info, "no GPS: no point is made up"
 
     group.answer = "closed"
-    router.ok = True
     runtime.closeAccess(did)
-    info = item(devices, did)["archiveInfo"]
-    assert info["access"] == "closed" and info["router"] == "closed"
-    assert router.removed == [5604, 5604], "the router port is remembered for the second try"
+    assert item(devices, did)["archiveInfo"]["access"] == "closed" and group.removed == [did, did]
 
 
 def test_restore_keeps_the_history_and_ordinary_archive_has_no_lost_mark(devices):
@@ -153,15 +132,6 @@ def test_position_from_the_flight_controller_when_there_is_no_track():
 def test_access_text():
     assert access_text({}) == ""
     assert access_text({"access": "no-group"}) == "камера не була в мережі групи"
-
-
-def test_router_port_is_closed_with_delete_port_mapping():
-    router = Router()
-    assert upnp(router).remove_udp(5602)
-    url, action, body = router.calls[-1]
-    assert action.endswith('#DeletePortMapping"')
-    assert b"<NewExternalPort>5602</NewExternalPort>" in body and b"<NewProtocol>UDP</NewProtocol>" in body
-    assert not pv.Upnp(discover=lambda: [], http=Router().http).remove_udp(5602)
 
 
 def test_group_server_takes_a_lost_camera_out_of_the_network(tmp_path):

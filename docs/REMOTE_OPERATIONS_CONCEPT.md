@@ -21,8 +21,8 @@ This records decisions agreed with the product owner, so later work builds on th
   *Done locally:* archive, restore, delete only from the archive (with confirmation), kept in backups.
 - «Втрачено» (owner, 2026-12-05): one press with a confirmation in the camera's menu on the flight bar. The
   controls over IP stop, the last point (MGRS) is noted, the camera goes to the archive with «втрачено», who,
-  which PC and when (the group sees it), it is taken out of the group's network and its video port on the router
-  is closed; the station never logs into it again. Taking it back asks first and advises reflashing; it gets a
+  which PC and when (the group sees it), it is taken out of the group’s network and its video port
+  stops being listened to (the router is not touched); the station never logs into it again. Taking it back asks first and advises reflashing; it gets a
   new password. A lost camera that answers again is shown in «Пристрої» as a warning.
 - Every camera has its own password set by the station (Windows Credential Manager, the 🔒 part of copies,
   an encrypted copy made by itself when a password changes). Group cameras keep theirs until sharing passwords

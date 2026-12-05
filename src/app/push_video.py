@@ -186,21 +186,6 @@ class Upnp:
             return False
         return True
 
-    def remove_udp(self, port: int) -> bool:
-        """Closes the camera's port on the router again («Втрачено»): its video no longer comes in."""
-        control = self._control()
-        if control is None:
-            return False
-        arguments = (
-            f"<NewRemoteHost></NewRemoteHost><NewExternalPort>{int(port)}</NewExternalPort>"
-            "<NewProtocol>UDP</NewProtocol>"
-        )
-        try:
-            self._soap(*control, "DeletePortMapping", arguments)
-        except OSError:
-            return False
-        return True
-
 
 def public_ip_https(fetch: Callable[[str], bytes] | None = None) -> str:
     """This network's public IPv4 as seen from the internet (only an address is requested)."""
