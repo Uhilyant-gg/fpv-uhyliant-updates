@@ -126,7 +126,10 @@
   100): the camera before/after every flashing (network update: firmware_update_session states; adapter/
   programmer: camera_flash «flash» step) with the station's diagnostics, crash reports (DATA/crash-reports), a link
   report after a flight with outages or a silent-check problem. A click opens the file.
-  Follow-ups to offer the owner: «Обладнання» → «Польотник» stays red for a camera without an FC.
+  No flight controller = a warning, never a block (owner: «якщо польотника не бачить то попередження»): the home
+  card says «⚠ Польотник не видно: політ без телеметрії» while fcLink.hasFcFor(id) is false; «Обладнання» →
+  «Польотник» is amber «польотник не видно · політ без телеметрії» until its data were seen in this flight (red
+  only when seen and then lost, flightAlerts.telemetrySeen). The silent preflight does not open for it.
 - NEXT TOPIC (owner, 2026-12-05: «переходимо до прошивки камери, агента, безпеки при втраті дрона і тому
   подібне»): start in a NEW session. Camera firmware (flashing verified on the real SSC30KQ), the camera agent
   (P0.12: step 1 status stream + the age of the last control frame on the OSD; step 4 FEC / packet repeat — both

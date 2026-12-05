@@ -43,9 +43,12 @@ Item {
  }
  // The flight controller's data arrive now (not only the old ones kept: «Обрив телеметрії» in the simulation).
  readonly property bool fcLive: telemetry.connected === true && telemetry.health !== "stale"
+ // Seen in this flight and then lost = a fault (red); never seen = a warning only (owner, 2026-12-05: a camera
+ // without a flight controller flies, «якщо польотника не бачить то попередження»).
+ readonly property bool fcSeen: typeof flightAlerts !== "undefined" && flightAlerts !== null && flightAlerts.telemetrySeen === true
  function fcValue() {
   if (telemetry.connected === true && telemetry.health === "stale") return "дані не оновлюються"
-  if (telemetry.connected !== true) return "немає даних від польотника"
+  if (telemetry.connected !== true) return root.fcSeen ? "немає даних від польотника" : "польотник не видно · політ без телеметрії"
   return "дані надходять" + (telemetry.provider && telemetry.provider !== "setup" ? " · " + telemetry.provider : "")
  }
  function streamText() {
@@ -308,7 +311,8 @@ Item {
     objectName: "hardwareFlightController"
     title: "Польотник"
     value: root.fcValue()
-    dot: root.fcLive ? root.green : root.red
+    detail: root.fcLive || root.fcSeen ? "" : "Камера летить і без польотника, але без телеметрії: немає батареї, GPS, висоти й «додому». Якщо польотник підключений — у ⚙ камери на головному екрані є «Перевірити UART»."
+    dot: root.fcLive ? root.green : (root.fcSeen ? root.red : root.amber)
    }
    Line_ {
     id: powerLine

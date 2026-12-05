@@ -813,6 +813,17 @@ Item {
             font.pixelSize: 11; font.bold: cameraCell.flyingBy !== ""
             elide: Text.ElideRight; Layout.fillWidth: true
            }
+           // No flight controller found for this camera: a warning only, the camera still flies (owner, 2026-12-05).
+           Text {
+            objectName: "cameraNoFc"
+            readonly property bool known: typeof fcLink !== "undefined" && fcLink !== null
+            visible: known && !root.prepareBlock(cameraCell.cameraId).state && !(fcLink.text, fcLink.manual, fcLink.hasFcFor(cameraCell.cameraId))
+            text: "⚠ Польотник не видно: політ без телеметрії"
+            color: theme.warn
+            font.pixelSize: 11
+            wrapMode: Text.WordWrap; Layout.fillWidth: true
+            HoverHint { text: "Станція ще не знайшла польотник цієї камери. Летіти можна, але без батареї, GPS і висоти на екрані. Якщо польотник підключений — ⚙ → «Перевірити UART» або «Задати порт вручну…»." }
+           }
            // «Підготовка камери» before the flight: «Готую камеру…» or, in red, why it did not work.
            Text {
             objectName: "cameraPrepareState"

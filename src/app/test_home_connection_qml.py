@@ -96,6 +96,8 @@ def single_shot(delay, callback):
         acquisition.changed.emit()
         app.processEvents()
         assert update.property('visible') and update.property('text') == 'Оновити', 'a newer firmware lights the card'
+        no_fc = one(window, 'cameraNoFc')
+        assert no_fc.property('visible') and no_fc.property('text').startswith('⚠ Польотник не видно'), 'a warning, not a block'
         firmware_rows.clear()
         acquisition.changed.emit()
         app.processEvents()
