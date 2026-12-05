@@ -442,9 +442,43 @@ def run(host, log=print) -> bool:
     with shell(host, *login) as session:
         found_fc = fc_link.detect(session, ports=["/dev/ttyS2"], bauds=(115200,))
     t.check(
-        "станція знайшла польотник (MSP, Betaflight)", bool(found_fc) and found_fc.get("protocol") == "MSP", found_fc
+        "станція знайшла польотник (MAVLink, ArduPilot)",
+        bool(found_fc) and found_fc.get("protocol") == "MAVLink" and found_fc.get("detail") == "ArduPilot",
+        found_fc,
     )
-    fc.link = {"port": "/dev/ttyS2", "baud": 115200, "protocol": "MSP"}
+    fc.link = {"port": "/dev/ttyS2", "baud": 115200, "protocol": "MAVLink"}
+
+    def telemetry_now():
+        """What the flight controller sends now, read through the camera's UART as the station reads it."""
+        from pymavlink.dialects.v20 import ardupilotmega as mavlink
+
+        with shell(host, *login) as session:
+            _, text = session.run(fc_link.sample_command("/dev/ttyS2", 115200))
+        parser = mavlink.MAVLink(None)
+        parser.robust_parsing = True
+        return {m.get_type(): m for m in parser.parse_buffer(fc_link.parse_hex(text)) or []}
+
+    log("5а. Сценарії (панель «Сценарії» на польотному екрані)")
+    t.check("камера каже, що вона віртуальна, і дає сценарії", t.admin.state().get("virtual") is True)
+    t.admin.cmd("сценарій flight")
+
+    def flying():
+        got = telemetry_now().get("GLOBAL_POSITION_INT")
+        return got is not None and got.relative_alt > 20000 and got
+
+    t.check("«Політ»: польотник показує висоту й рух", t.wait(flying, 25, 0.5))
+    t.admin.cmd("сценарій noGps")
+    gps = telemetry_now().get("GPS_RAW_INT")
+    t.check("«Немає GPS»: фіксу немає", gps is not None and gps.fix_type < 3, gps)
+    t.admin.cmd("сценарій noGps вимк")
+    t.admin.cmd("сценарій failsafe")
+
+    def rtl():
+        beat = telemetry_now().get("HEARTBEAT")
+        return beat is not None and beat.custom_mode == 6 and beat
+
+    t.check("«Failsafe»: польотник у режимі RTL (станція покаже FAILSAFE)", t.wait(rtl, 5, 0.3))
+    t.admin.cmd("сценарій усі вимк")
 
     log("6. Керування по IP")
     agent.setEnabled(True)

@@ -202,30 +202,49 @@ Item {
   anchors.centerIn: parent; width: Math.min(500, root.width - 40); modal: true; padding: 20
   property string verifiedHost: ""
   property string addedHost: ""
+  // Owner's option «Б» (2026-12-05): one action button at a time, never a disabled one.
+  // check → «Перевірити»; ready → «Додати»; auth → «Ввести логін»; retry → «Спробувати ще раз»; done → «Готово».
+  readonly property bool hostMatches: verifiedHost !== "" && manualIp.text.trim() === verifiedHost
+  readonly property string step: devicesModel.manualBusy ? "busy"
+   : (devicesModel.manualStatus === "added" || devicesModel.manualStatus === "staged") ? "done"
+   : (devicesModel.manualStatus === "verified" && hostMatches && devicesModel.manualResult.camera === true && devicesModel.manualResult.openipc === true && devicesModel.manualResult.identityVerified === true) ? "ready"
+   : devicesModel.manualStatus === "auth-required" ? "auth"
+   : (devicesModel.manualStatus === "error" || devicesModel.manualStatus === "candidate") ? "retry"
+   : "check"
+  function identityLine() { var id = devicesModel.manualResult.identity || {}; var parts = ["OpenIPC"]; [id.platform || id.soc, id.sensor, id.firmware].forEach(function(p) { if (p) parts.push(p) }); return "✓ " + parts.join(" · ") }
   function invalidateEvidence(hostText) { verifiedHost = ""; addedHost = ""; devicesModel.invalidateManualIp(hostText) }
+  function check() { devicesModel.inspectManualIp(manualIp.text) }
+  function add() { var id = devicesModel.addDiscovered(verifiedHost, "OpenIPC " + verifiedHost, true); if (id !== "") { selectedSaved = null; addedHost = verifiedHost } }
+  function primary() { if (step === "check" || step === "retry") check(); else if (step === "ready") add(); else if (step === "auth") { root.authHost = manualIp.text.trim(); root.authName = "OpenIPC " + root.authHost; authPopup.open() } else if (step === "done") close() }
+  onOpened: { manualIp.text = ""; invalidateEvidence(""); manualIp.forceActiveFocus() }
   background: Rectangle { color: theme.surface; radius: 18; border.color: theme.lineStrong }
   ColumnLayout {
    width: parent.width; spacing: 13
    Text { text: "Вказати IP"; color: fg; font.pixelSize: 22; font.bold: true }
    Text { text: "Введіть адресу пристрою. Решту програма перевірить автоматично."; color: muted; wrapMode: Text.WordWrap; Layout.fillWidth: true }
-   TextField { id: manualIp; Layout.fillWidth: true; placeholderText: "192.168.1.50"; inputMethodHints: Qt.ImhFormattedNumbersOnly; onTextEdited: manualPopup.invalidateEvidence(text); HoverHint { text: "Приватна IPv4-адреса пристрою для прямої перевірки." } }
+   TextField { id: manualIp; Layout.fillWidth: true; placeholderText: "192.168.1.50"; inputMethodHints: Qt.ImhFormattedNumbersOnly; readOnly: manualPopup.step === "busy" || manualPopup.step === "done"; onTextEdited: manualPopup.invalidateEvidence(text); onAccepted: manualPopup.primary(); HoverHint { text: "Приватна IPv4-адреса пристрою. Enter — те саме, що кнопка нижче." } }
    Connections { target: devicesModel; function onManualChanged() { if (devicesModel.manualStatus === "verified") manualPopup.verifiedHost = devicesModel.manualResult.host || ""; if (devicesModel.manualStatus === "added") manualPopup.addedHost = devicesModel.manualResult.host || "" } }
-   Text { visible: devicesModel.manualBusy; text: "Перевіряємо пристрій…"; color: blue }
-   Text { visible: !devicesModel.manualBusy && devicesModel.manualMessage !== ""; text: devicesModel.manualMessage; color: devicesModel.manualStatus === "added" || devicesModel.manualStatus === "verified" ? accent : muted; wrapMode: Text.WordWrap; Layout.fillWidth: true; font.bold: true }
-   Text { visible: devicesModel.manualError !== ""; text: devicesModel.manualError; color: danger; wrapMode: Text.WordWrap; Layout.fillWidth: true }
-   Rectangle { visible: devicesModel.manualStatus === "verified" && manualPopup.verifiedHost !== "" && manualIp.text.trim() === manualPopup.verifiedHost && devicesModel.manualResult.openipc === true && devicesModel.manualResult.identityVerified === true; Layout.fillWidth: true; height: 104; radius: 12; color: theme.okTint; Column { anchors.fill: parent; anchors.margins: 10; spacing: 4; Text { text: "OpenIPC підтверджено"; color: accent; font.bold: true } Text { text: "Платформа / SoC: " + value((devicesModel.manualResult.identity || {}).platform) + " / " + value((devicesModel.manualResult.identity || {}).soc); color: fg } Text { text: "Сенсор: " + value((devicesModel.manualResult.identity || {}).sensor); color: fg } Text { text: "Прошивка: " + value((devicesModel.manualResult.identity || {}).firmware); color: fg } } }
-   Rectangle { visible: devicesModel.manualStatus === "added" && manualPopup.addedHost !== ""; Layout.fillWidth: true; height: 48; radius: 12; color: theme.okTint; Text { anchors.centerIn: parent; text: "Камеру " + manualPopup.addedHost + " додано на головний екран"; color: accent; font.bold: true } }
+   Text { visible: manualPopup.step === "busy"; text: "Перевіряю…"; color: blue; font.bold: true }
+   // The check's result, shown once.
+   Rectangle { visible: manualPopup.step === "ready"; Layout.fillWidth: true; implicitHeight: readyText.implicitHeight + 20; radius: 12; color: theme.okTint; Text { id: readyText; anchors.fill: parent; anchors.margins: 10; text: manualPopup.identityLine(); color: accent; font.bold: true; wrapMode: Text.WordWrap; verticalAlignment: Text.AlignVCenter } }
+   // The add's result, shown once; «Підготовка камери» starts by itself afterwards.
+   Rectangle { visible: manualPopup.step === "done"; Layout.fillWidth: true; implicitHeight: doneColumn.implicitHeight + 20; radius: 12; color: devicesModel.manualStatus === "added" ? theme.okTint : theme.surface2
+    Column { id: doneColumn; anchors.left: parent.left; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; anchors.margins: 10; spacing: 4
+     Text { width: parent.width; text: devicesModel.manualMessage; color: devicesModel.manualStatus === "added" ? accent : amber; font.bold: true; wrapMode: Text.WordWrap }
+     Text { visible: devicesModel.manualStatus === "added"; width: parent.width; text: "Станція сама підготує камеру до польоту."; color: muted; wrapMode: Text.WordWrap } } }
+   Text { visible: manualPopup.step === "auth" || (manualPopup.step === "retry" && devicesModel.manualStatus === "candidate"); text: devicesModel.manualMessage; color: amber; wrapMode: Text.WordWrap; Layout.fillWidth: true; font.bold: true }
+   Text { visible: manualPopup.step === "retry" && devicesModel.manualError !== ""; text: devicesModel.manualError; color: danger; wrapMode: Text.WordWrap; Layout.fillWidth: true; font.bold: true }
    RowLayout {
     Layout.fillWidth: true
-    Button { text: devicesModel.manualBusy ? "Перевірка…" : "Перевірити"; enabled: !devicesModel.manualBusy; onClicked: devicesModel.inspectManualIp(manualIp.text); HoverHint { text: "Перевірити доступність, OpenIPC та спостережену ідентичність пристрою." } }
     Button {
-     text: devicesModel.manualStatus === "added" ? "Додано" : (devicesModel.manualStatus === "staged" ? "На перевірці" : "Перевірити готовність")
-     enabled: !devicesModel.manualBusy && devicesModel.manualStatus === "verified" && manualPopup.verifiedHost !== "" && manualIp.text.trim() === manualPopup.verifiedHost && devicesModel.manualResult.camera === true && devicesModel.manualResult.openipc === true && devicesModel.manualResult.identityVerified === true
-     onClicked: { var id = devicesModel.addDiscovered(manualPopup.verifiedHost, "OpenIPC " + manualPopup.verifiedHost, true); if (id !== "") { selectedSaved = null; manualPopup.addedHost = manualPopup.verifiedHost } }
-     HoverHint { text: "Головний екран покаже пристрій лише після підтвердження сумісної прошивки та відеопотоку." }
+     visible: manualPopup.step !== "busy"
+     font.bold: true
+     text: ({ check: "Перевірити", ready: "Додати", auth: "Ввести логін", retry: "Спробувати ще раз", done: "Готово" })[manualPopup.step] || "Перевірити"
+     onClicked: manualPopup.primary()
+     HoverHint { text: manualPopup.step === "ready" ? "Додати камеру на головний екран; станція сама її підготує." : (manualPopup.step === "done" ? "Закрити вікно." : "Перевірити доступність, OpenIPC та ідентичність пристрою.") }
     }
     Item { Layout.fillWidth: true }
-    Button { text: "Закрити"; flat: true; onClicked: manualPopup.close() }
+    Button { visible: manualPopup.step !== "done"; text: "Закрити"; flat: true; onClicked: manualPopup.close() }
    }
   }
  }

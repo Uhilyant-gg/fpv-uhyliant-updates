@@ -17,7 +17,7 @@ import time
 from collections import deque
 from pathlib import Path
 
-from . import fakefc, impair, majestic, rootfs, rtsp, sshd, video
+from . import fakefc, impair, majestic, rootfs, rtsp, scenarios, sshd, video
 
 AGENT_UDP = 5770
 
@@ -121,6 +121,7 @@ class VirtualCamera:
         self.video_link = impair.Link("відео")
         self.control_link = impair.Link("керування")
         self.fc = fakefc.FakeFc()
+        self.scenarios = scenarios.Scenarios(self)
         self.night = False
         self.powered = False
         self.events: deque = deque(maxlen=400)
@@ -191,6 +192,7 @@ class VirtualCamera:
     def status(self) -> dict:
         target = self._outgoing()
         return {
+            "virtual": True,  # the station shows its «Сценарії» panel for this camera
             "powered": self.powered,
             "ip": self.ip,
             "mac": self.mac,
@@ -219,6 +221,7 @@ class VirtualCamera:
             },
             "night": self.night,
             "fc": self.fc.state(),
+            "scenarios": self.scenarios.describe(),
             "files": {
                 p: rootfs.inside(self.root, p).exists()
                 for p in ("/usr/bin/uhagent", "/usr/bin/uhguard", "/etc/init.d/S99uhguard", "/etc/init.d/S01uhforget")

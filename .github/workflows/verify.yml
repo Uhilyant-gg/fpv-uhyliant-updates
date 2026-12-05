@@ -118,6 +118,9 @@ jobs:
           sudo "$(which python)" -m virtual_camera --state "$RUNNER_TEMP/vcam" --ip "$host" --no-console --boot-seconds 0 > "$RUNNER_TEMP/vcam.log" 2>&1 &
           for i in $(seq 1 90); do curl -sf "http://$host:8099/vcam/state" >/dev/null && break; sleep 1; done
           cat "$RUNNER_TEMP/vcam.log"
+      - name: Virtual camera's own tests (MAVLink flight controller, scenarios)
+        working-directory: tools
+        run: python -m pytest -v -p no:cacheprovider virtual_camera/test_virtual_camera.py
       - name: Station against the virtual camera
         working-directory: tools
         run: python -m pytest -v -s -p no:cacheprovider virtual_camera/test_e2e.py

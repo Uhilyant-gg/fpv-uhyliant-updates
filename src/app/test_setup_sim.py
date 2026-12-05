@@ -1,22 +1,33 @@
 from setup_sim import SCENARIOS, SetupSimRuntime
 
 
-def test_setup_data_moves_and_scenarios_show_their_warnings():
+def test_sample_values_stand_still_and_each_warning_is_shown_for_a_while():
+    from setup_sim import PREVIEW_S
+
     now = [0.0]
     sim = SetupSimRuntime(clock=lambda: now[0])
     assert not sim.active
     sim.start()
     assert sim.active and sim.scenario == 'good' and sim.video['state'] == 'playing' and sim.linkFps == 30
-    first = sim.telemetry['latitude']
-    now[0] += 3
+    first = dict(sim.telemetry)
+    now[0] += 30
     sim._tick()
-    assert sim.telemetry['latitude'] != first, 'the data moves'
-    sim.setScenario('dropout')
+    for key in ('latitude', 'longitude', 'altitude', 'batteryRemaining', 'heading'):
+        assert sim.telemetry[key] == first[key], f'no fake flight: {key} stands still'
+    assert sim.telemetry['roll'] == 0 and sim.telemetry['pitch'] == 0, 'level'
+    sim.showWarning('dropout')
     assert sim.linkLost and sim.video['state'] == 'lost' and sim.linkFps == 0 and sim.alertText
-    sim.setScenario('battery')
+    sim.showWarning('battery')
+    assert sim.activeScenarios == ['battery'], 'one warning at a time'
     assert sim.telemetry['batteryRemaining'] == 18 and not sim.linkLost
-    sim.setScenario('nonsense')
+    sim.showWarning('nonsense')
     assert sim.scenario == 'battery'
+    now[0] += PREVIEW_S - 1
+    sim._tick()
+    assert sim.scenario == 'battery', 'still shown'
+    now[0] += 1
+    sim._tick()
+    assert sim.scenario == 'good' and sim.alertText == '', 'then all is well again by itself'
     assert [s['key'] for s in sim.scenarios] == list(SCENARIOS)
     sim.stop()
     assert not sim.active
@@ -41,9 +52,8 @@ def test_the_sound_panel_only_looks_real_while_setting_up():
     assert 'unknown' not in sim.audio
 
 
-def test_scenarios_combine_pause_and_tour():
-    now, wall = [0.0], [1000.0]
-    sim = SetupSimRuntime(clock=lambda: now[0], wall=lambda: wall[0])
+def test_scenarios_combine():
+    sim = SetupSimRuntime()
     sim.start()
     sim.toggleScenario('battery')
     sim.toggleScenario('loss')
@@ -54,25 +64,6 @@ def test_scenarios_combine_pause_and_tour():
     assert sim.activeScenarios == ['loss']
     sim.clearScenarios()
     assert sim.scenario == 'good' and sim.alertText == ''
-    # Pause: the flight stands still; the videos move on by as long as it stood.
-    stood = []
-    sim.resumed.connect(stood.append)
-    sim.togglePause()
-    lat = sim.telemetry['latitude']
-    wall[0] += 5
-    now[0] += 5
-    sim._tick()
-    assert sim.paused and sim.telemetry['latitude'] == lat
-    sim.togglePause()
-    assert not sim.paused and stood == [5000.0]
-    # The tour goes through every scenario by itself.
-    sim.toggleTour()
-    first = sim.scenario
-    now[0] += 16
-    sim._tick()
-    assert sim.touring and sim.scenario != first
-    sim.toggleScenario('hot')
-    assert not sim.touring, 'a scenario picked by hand ends the tour'
     sim.stop()
 
 
@@ -158,27 +149,6 @@ def test_the_teaching_track_follows_the_video_and_closes_round_the_pilot():
     distances = [track.state(k * d + d / 2)['homeDistance'] for k in range(track.laps)]
     assert all(300 < x < 2000 for x in distances), 'round the pilot, never over them'
     assert abs(start['latitude'] - 50.41) < 0.05, 'fields west of Kyiv'
-
-
-def test_high_latency_ending_never_moves_the_drone_backwards():
-    # Owner (2026-12-02): the trail ran past the arrow on the map: the data jumped 0.8 s back.
-    from setup_sim import LATENCY_AHEAD_S
-
-    now = [0.0]
-    sim = SetupSimRuntime(clock=lambda: now[0])
-    sim.start()
-    now[0] = 5.0
-    sim.toggleScenario('latency')
-    sim._tick()
-    ahead = sim._data_t
-    sim.toggleScenario('latency')
-    now[0] = 5.2
-    sim._tick()
-    assert sim._data_t == ahead, 'the data wait for the picture instead of going back'
-    now[0] = 5.0 + LATENCY_AHEAD_S + 0.3
-    sim._tick()
-    assert sim._data_t > ahead, 'then they go on with the picture'
-    sim.stop()
 
 
 def test_the_simulation_shows_this_pcs_real_share_of_the_delay():

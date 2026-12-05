@@ -87,7 +87,8 @@
   asks again, holds a packet ≤15 ms. The station sends the percent in each status request: 0 with no losses,
   12/18/25 % by the loss (5 s window), down after 10 quiet s, off after 30; the spares come out of the preset's
   bitrate (VideoPresetsRuntime.setReserve), never on top. Per preset «Захист від втрат»: Авто (default, only
-  scattered losses) / Увімкнено / Вимкнено. «Зв’язок» → line «Захист від втрат». Pulled UDP video now goes
+  scattered losses) / Увімкнено / Вимкнено. «Авто» (row 1) has the same switch since «Тести 2.0.51» (owner's remark; NOT released): kept with
+  the shared limits (_autoLimits["fec"], default Авто), fecMode follows it while «Авто» drives the camera. «Зв’язок» → line «Захист від втрат». Pulled UDP video now goes
   through the station's own RTSP client (rtsp_udp.py, FFmpeg's way only as a fallback), so all four kinds get
   spares and loss figures (link_doctor now sees losses in pull modes too). Checked: WSL (x86 build) copies,
   spares from the same port, CPU 0.5 % at 2 Mbit/s; real H.265 decode with losses. Test day: CPU on the
@@ -137,6 +138,21 @@
   забування/відео ✓) + «Підготувати ще раз». LATER (owner, own session): camera passwords shared in the group
   through the group server, so cameras in a group get their own password too.
   Passwords are skipped only while the station is in a group.
+- «Налаштування польотного екрана» replaces the simulation (owner, 2026-12-05, option «А»: plan «так»,
+  Starlink = fake dish on the virtual camera, background = a real drone photo «Поле з дрона», public domain USDA,
+  tools/build_setup_background.py → setup-field*.jpg; NOT released): PR 1 done — sample values stand still (no
+  flight, no tour/pause, no teaching video; the mp4s are no longer packaged), «Показати попередження» shows one
+  warning for 6 s, «OSD, пресети, пороги» opens the OSD settings, no «⚠ Втрачено» there. PR 2 done (owner chose
+  «Віртуальний на MAVLink»): the virtual camera's flight controller (fakefc.py) speaks MAVLink 2 like ArduCopter
+  (heartbeat/mode, battery, GPS, position, attitude, home, RC; takes the agent's RC_CHANNELS_OVERRIDE) and flies;
+  12 scenarios (scenarios.py; console `сценарій <key> [вимк]`, /vcam/state «scenarios», «virtual»: true):
+  політ, втрати відео 5 %, обрив 10 с, затримка 300 мс, втрати керування 20 %, батарея, без GPS, далеко,
+  failsafe (RTL home, lands), дисарм (falls), перегрів 90 °C, камера вимкнулась 20 с; «Втрачено» = the real
+  button. The station (virtual_camera_link.py) asks only the active camera on a private IPv4, port 8099, every
+  2 s / 30 s; a purple «ВІРТУАЛЬНА КАМЕРА · Сценарії» panel on the flight screen only then. e2e 43 checks.
+  LATER: Betaflight over MSP lacks home distance, battery %/cells and FAILSAFE in the station (MSP 106/108/
+  109/130/STATUS flags). Next: PR 3 fake Starlink dish in the virtual camera (station must find a dish not only
+  at 192.168.100.1). The OSD horizon (pitch 0, centre) does not lie on the photo's horizon (≈28 % from the top).
 - Release history 2.0.34…2.0.47 (what each release contained, the owner's test results) is in
   `docs/archive/RELEASE_HISTORY.md`; read it only when a question needs it. Still open from there: the map
   arrow vs trail mismatch in the simulation (2.0.45, not reproduced; maybe ask the owner for a screen
@@ -193,6 +209,14 @@
   Group: /v1/flash shares public keys + registered marks (removed member: key out, its marks stay). To verify on the
   SSC30KQ: sysupgrade's --kernel/--rootfs/-n/--force_ver, /tmp space for ~10 MB, the wipe removing /etc/*. Later:
   the station key in the encrypted copy («Перенесення даних»), else a new PC must reflash every camera.
+- Video presets are the station's (owner, option «А», 2026-12-05; NOT released): one list (9 slots + «Авто» limits)
+  in video-presets.json `_slots`/`_autoLimits`; a camera/stream keeps only its last preset, bitrate, «Авто» and gets
+  that preset again on connect (once per run); old per-camera lists migrated (camera seen last). Archive copy fixed:
+  snapshot_validation accepts the station's identity notes (typed) and small unknown JSON keys; «Архів пристроїв»
+  restore/delete make no automatic copy. «Видалити» from the archive forgets the camera completely (owner, option
+  «Б»): record, streams, own password, last presets, addresses, FC port, windows (devices.deviceForgotten → forget()
+  in each store); found again it is a new record (it takes the id written on the camera; unknown password →
+  «Перепрошийте її»).
 - «Тести 2.0.49» remarks (owner, 2026-12-05; 3 of 24 «так»; released in 2.0.50): «Обладнання» → «Пульт» has a
   visible «Налаштувати» before its ▸ (only this line; CompactLine.beforeArrow keeps the ▸ in one column); every
   OSD element in the OSD settings has a hover hint (what it shows, amber/red, where the data come from);
@@ -206,6 +230,11 @@
   «Мережа» keeps «Далі» disabled while groupServer.status is creating/joining/moving (joining is set at once
   when a join starts). The next «Тести 2.0.51» page carries the unchecked items of «Тести 2.0.50»: 7–11, 14,
   15, 17–24.
+- «Вказати IP» (owner, 2026-12-05, option «Б» after a screen recording; NOT released): «Пристрої» → «Додати
+  вручну» shows one action button at a time, never a disabled one: «Перевірити» (Enter too; «Перевіряю…» while
+  checking) → after a good check «Додати» with the result once («✓ OpenIPC · платформа · сенсор · прошивка»;
+  editing the address goes back) → «✓ Камеру додано на головний екран» once + «Готово» («Підготовка камери» runs
+  by itself); an error = red reason + «Спробувати ще раз»; login needed = «Ввести логін». «Закрити» always.
 - Group creation fix (owner, 2026-12-05, «ZeroTier не дав створити мережу групи» at «Мережа»; NOT released):
   the station waited 2 s for ZeroTier while Windows made the adapter of the first network, so the lobby step
   failed and every retry made a new pair (12 networks «Протидія»/«лобі» found on the owner's PC). Now:

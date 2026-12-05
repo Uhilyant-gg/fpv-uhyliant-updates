@@ -24,7 +24,7 @@ class NavigationUiPolicyTests(unittest.TestCase):
         for label in (
             '"Що нового"',
             '"Польотні логи"',
-            '"Польотний екран з симуляцією"',
+            '"Налаштування польотного екрана"',
             '"Налаштування станції"',
         ):
             self.assertIn(label, self.home)
@@ -37,8 +37,9 @@ class NavigationUiPolicyTests(unittest.TestCase):
         self.assertNotIn('diagnosticsPage', self.main)
         self.assertIn('return}connectionPopup.open()}', self.main)
         self.assertIn('onFlashRequested:{devices.close();flashPopup.open()}', self.main)
-        # Owner (2026-12-02): the flight-screen setup is «Польотний екран з симуляцією» now.
-        self.assertEqual(self.home.count('симуляцією'), 1, 'one entry, the flight-screen simulation')
+        # Owner (2026-12-05, option «А»): «Налаштування польотного екрана» replaced the simulation.
+        self.assertEqual(self.home.count('Налаштування польотного екрана'), 1, 'one entry, the flight-screen setup')
+        self.assertNotIn('симуляц', self.home.lower())
         self.assertIn('НАЗЕМНА СТАНЦІЯ', self.home)
         self.assertIn('"⟳  Перезапустити: " + updater.availableVersion', self.home)
         header = self.home.split('НАЗЕМНА СТАНЦІЯ', 1)[1].split('МОЇ ПРИСТРОЇ', 1)[0]
@@ -187,10 +188,13 @@ class NavigationUiPolicyTests(unittest.TestCase):
     def test_flight_screen_settings_open_the_setup_mode(self):
         self.assertIn('onOpenFlightScreenSettings:setupSim.start()', self.main)
         self.assertIn('currentIndex:!connected&&!setupMode?0', self.main)
-        self.assertIn('СИМУЛЯЦІЯ — дані не справжні', self.main)
-        for name in ('setupPause', 'setupTour', 'setupClear', 'setupDone'):
+        self.assertIn('НАЛАШТУВАННЯ ЕКРАНА — дрона немає, числа-приклади', self.main)
+        for name in ('setupOsd', 'setupDone'):
             self.assertIn(f'objectName: "{name}"', self.main)
-        self.assertIn('setupSim.toggleScenario(modelData.key)', self.main, 'scenarios combine')
+        for gone in ('setupPause', 'setupTour', 'setupDemoVideo', 'СИМУЛЯЦІЯ'):
+            self.assertNotIn(gone, self.main, 'no fake flight (owner, 2026-12-05)')
+        self.assertIn('setupSim.showWarning(modelData.key)', self.main, 'each warning shown for a while')
+        self.assertIn('source: "setup-field.jpg"', self.main)
         self.assertIn('objectName: "setupHide"', self.main, 'the banner slides down out of the way')
         self.assertIn('objectName: "setupTab"', self.main, 'a small tab brings it back')
         self.assertIn('property var t:setupMode?setupSim.telemetry:telemetryRuntime.telemetry', self.main)

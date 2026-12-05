@@ -34,10 +34,10 @@ Item {
  readonly property real boxY: (win.y || 0) * height
  readonly property real boxW: (win.w || 0.3) * width
  readonly property real boxH: boxW * 9 / 16
- // A camera's stream goes through the station's own low-delay player; a teaching file of the simulation
- // keeps Qt's player (it loops, pauses and is kept in step with the other teaching streams).
+ // A camera's stream goes through the station's own low-delay player. Setting up the flight screen there is no
+ // stream: the window shows a still picture (setup-field.jpg, the thermal look for a thermal stream).
  readonly property bool live: !extraWindows.demo
- readonly property bool playing: (live ? livePlayer.playbackState : player.playbackState) === MediaPlayer.PlayingState
+ readonly property bool playing: live ? livePlayer.playbackState === MediaPlayer.PlayingState : true
  // Where the main video goes when it changes places with this window.
  // The window's place as it is on screen now, also while it is being dragged or resized: what is
  // inside it (the map, the video, the main video swapped in) moves together with its frame.
@@ -57,17 +57,6 @@ Item {
   return false
  }
 
- MediaPlayer {
-  id: player
-  source: root.live ? "" : (root.win.url || "")
-  // A teaching stream of the set-up is a file: it plays round and round.
-  loops: String(root.win.url || "").indexOf("file:") === 0 ? MediaPlayer.Infinite : 1
-  videoOutput: out
-  onSourceChanged: if (source.toString() !== "") play(); else stop()
-  onPlayingChanged: if (playing) { retry.stop(); extraWindows.markPlaying(root.slot) }
-  onMediaStatusChanged: if (mediaStatus === MediaPlayer.BufferedMedia) root.demoSync()
-  onErrorOccurred: function(error, errorString) { extraWindows.playbackError(root.slot, errorString); retry.restart() }
- }
  LowLatencyPlayer {
   id: livePlayer
   source: root.live ? (root.win.url || "") : ""
@@ -81,32 +70,16 @@ Item {
  property int frames: 0
  Connections { target: out.videoSink; ignoreUnknownSignals: true; function onVideoFrameChanged() { root.frames++ } }
  Timer { interval: 1000; repeat: true; running: root.win.open === true && !root.isMap; onTriggered: { extraWindows.reportFps(root.slot, root.frames); root.frames = 0 } }
- // A teaching stream keeps to the same moment of the flight as the others (three cameras, one drone).
- // «Польотний екран з симуляцією»: the teaching stream misbehaves like the simulated link.
+ // «Налаштування польотного екрана»: «Показати попередження» puts a bad link on the still picture too.
  readonly property var simEffect: extraWindows.demo && typeof setupSim !== "undefined" && setupSim
                                   ? Object.assign({}, setupSim.videoEffect, {soft: (setupSim.videoEffect.softs || {})[String(win.channel)] || 0}) : ({})
- readonly property bool simHold: extraWindows.demo && typeof setupSim !== "undefined" && setupSim !== null && (setupSim.paused || simEffect.frozen === true)
- onSimHoldChanged: if (root.win.url) { if (simHold) player.pause(); else { player.play(); root.demoSync() } }
- Timer { // lost packets: the picture sticks for a moment now and then
-  interval: 400 + Math.random() * 700; repeat: true
-  running: root.simEffect.stutter === true && !root.simHold && root.win.open === true
-  onTriggered: { interval = 400 + Math.random() * 700; player.pause(); simResume.restart() }
- }
- Timer { id: simResume; interval: 160; onTriggered: if (!root.simHold && root.win.url) player.play() }
- function demoSync() {
-  if ((typeof setupSim !== "undefined" && setupSim && setupSim.paused) || !extraWindows.demo || extraWindows.demoClock <= 0 || player.duration <= 0) return
-  var want = (Date.now() - extraWindows.demoClock) % player.duration
-  var off = Math.abs(player.position - want)
-  if (off > 400 && off < player.duration - 400) player.position = want
- }
- Timer { interval: 3000; repeat: true; running: extraWindows.demo && root.playing; onTriggered: root.demoSync() }
  Timer {
   id: retry
   interval: 1500
-  onTriggered: if (root.win.open && extraWindows.reconnect(root.slot)) { var p = root.live ? livePlayer : player; p.stop(); p.play() } else if (root.win.open) restart()
+  onTriggered: if (root.win.open && extraWindows.reconnect(root.slot)) { livePlayer.stop(); livePlayer.play() } else if (root.win.open) restart()
  }
  // Moving the picture to another display: the player is re-opened there once.
- onDetachedChanged: { var p = root.live ? livePlayer : player; p.stop(); p.videoOutput = detached ? detachedOut : out; if (root.win.url) p.play() }
+ onDetachedChanged: { livePlayer.stop(); livePlayer.videoOutput = detached ? detachedOut : out; if (root.live && root.win.url) livePlayer.play() }
 
  Rectangle { // backdrop behind the small picture
   visible: !root.detached && !root.fullscreen && !root.shownAsMain
@@ -157,7 +130,18 @@ Item {
   // The mouse wheel zooms this window's picture, towards the cursor (owner, 2026-12-03).
   VideoZoom { id: outZoom; objectName: "extraVideoZoom" + root.slot; visible: !root.isMap }
  }
- Rectangle { // the simulated link is lost: the window goes black
+ Image { // setting up the flight screen: the still picture in place of the stream
+  objectName: "extraSetupPicture" + root.slot
+  parent: out.parent
+  visible: extraWindows.demo && !root.isMap && !root.detached && root.win.open === true
+  x: out.x; y: out.y; width: out.width; height: out.height; z: out.z
+  source: visible ? (root.win.streamKind === "thermal" ? "setup-field-thermal.jpg" : "setup-field.jpg") : ""
+  asynchronous: true
+  fillMode: (root.win.display || {}).fill ? Image.PreserveAspectCrop : Image.PreserveAspectFit
+  layer.enabled: visible && ((root.win.display || {}).adjusted === true || Number(root.simEffect.blocks) > 0 || Number(root.simEffect.noise) > 0 || Number(root.simEffect.soft) > 0)
+  layer.effect: PictureEffect { settings: root.win.display || ({}); signal: root.simEffect }
+ }
+ Rectangle { // «Показати попередження» → «Обрив відео»: the window goes black
   visible: root.simEffect.lost === true && !root.isMap && !root.detached && root.win.open === true
   x: root.fullscreen || root.shownAsMain ? 0 : frame.x
   y: root.fullscreen || root.shownAsMain ? 0 : frame.y

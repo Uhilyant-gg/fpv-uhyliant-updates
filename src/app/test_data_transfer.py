@@ -86,7 +86,7 @@ def test_saving_needs_no_password_and_checks_the_file(tmp_path):
     (server / 'video-presets.json').write_text(json.dumps({'camera': {'a': 1}}), encoding='utf-8')
     (server / 'connections.json').write_text(json.dumps({'camera': {}}), encoding='utf-8')
     (personal / 'extra-windows.json').write_text('{"w": [1, 2]}', encoding='utf-8')
-    assert transfer.summary == ['Пресети дрона: 1', 'OSD і попередження', 'Відеопресети камер', 'Розташування вікон']
+    assert transfer.summary == ['Пресети дрона: 1', 'OSD і попередження', 'Відеопресети станції', 'Розташування вікон']
     assert transfer.lockedSummary == ['🔒 Пристрої: 1']
     transfer.save()
     assert transfer.ok, transfer.message

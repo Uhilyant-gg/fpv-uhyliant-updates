@@ -554,6 +554,12 @@ def main():
     from fc_port_bridge import FcPortBridge
 
     fc_port_bridge = FcPortBridge(fc_link)
+    from virtual_camera_link import VirtualCameraRuntime
+
+    # The virtual camera (tools/virtual_camera): its «Сценарії» on the flight screen; a real camera never answers.
+    virtual_camera = VirtualCameraRuntime(active_camera_host)
+    if not x.first_run_acceptance_smoke:
+        virtual_camera.start()
     from camera_agent import CameraAgent
 
     # Our agent on the camera: status always, the drone's controls over IP only when the pilot turns them on.
@@ -586,7 +592,6 @@ def main():
         streams,
         PERSONAL_DATA / 'extra-windows.json',
         host_resolver=connections.host_for,
-        demo_dir=Path(here) / 'demo',
     )
     video_preset_runtime = video_presets.VideoPresetsRuntime(
         video_presets.VideoPresetStore(ACCOUNT_DATA / 'video-presets.json'),
@@ -601,6 +606,16 @@ def main():
         usb_info=lambda: camera_features.features.get('usb') or {},
         api=lambda host, changes, _api=video_presets.CameraApi(): _api.apply(host, http_logins_for(host), changes),
     )
+    # «Архів пристроїв» → «Видалити» forgets the camera completely (owner, 2026-12-05, option «Б»).
+    for forget in (
+        camera_passwords.forget,
+        video_preset_runtime.forget,
+        osd_presets.forget,
+        connections.forget,
+        fc_link.forget,
+        extra_windows.forget,
+    ):
+        d.deviceForgotten.connect(forget)
     from key_frame import KeyFrameRequester
 
     # A lost packet spoils the picture until the next full frame: the station asks the camera for one at once.
@@ -866,6 +881,7 @@ def main():
         ('radioSetup', radio_setup),
         ('videoDelay', video_delay),
         ('fcPortBridge', fc_port_bridge),
+        ('virtualCamera', virtual_camera),
         ('cameraGuard', camera_guard),
         ('cameraMetrics', camera_metrics),
         ('cameraAgent', camera_agent),
@@ -892,9 +908,7 @@ def main():
     # simulated values that follow the teaching video, moment by moment.
     import simulation
 
-    setup_sim.set_flight_clock(lambda: extra_windows.demoClock)
     setup_sim.set_presets(video_preset_runtime.sim_choice)
-    setup_sim.resumed.connect(extra_windows.shiftDemo)
     simulation.wire(
         setup_sim,
         {
@@ -936,6 +950,7 @@ def main():
         black_box.setActive(False)
         map_tiles.shutdown()
         fc_link.setActive(False)
+        virtual_camera.stop()
         inspector.close_all()
         video.stopAll()
         links.clear()

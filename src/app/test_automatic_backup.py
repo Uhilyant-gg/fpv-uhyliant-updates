@@ -114,6 +114,52 @@ class AutomaticBackupTests(unittest.TestCase):
         self.assertFalse(self.backup.inspectAutomatic())
         self.assertEqual(self.devices.count, 1)
 
+    def _prepared_archived_camera(self):
+        """Like the owner's (2026-12-05): one OpenIPC camera, prepared by the station, archived once already."""
+        identity = {
+            'verified': True,
+            'platform': 'ssc30kq',
+            'soc': 'SSC30KQ',
+            'sensor': 'imx335',
+            'firmware': 'OpenIPC 2.5 fpv',
+            'majestic': '2.5',
+            'evidence': ['Majestic', 'vendor=OpenIPC'],
+            'onboardingState': 'ready',
+            'groupAddedBy': '',
+        }
+        self.devices._save_identity(self.did, identity)
+        self.devices.mark_prepared(self.did, {'v': 1, 'password': True, 'agent': True, 'guard': True})
+        self.devices.note_camera_identity(self.did, 'aa:bb:cc:dd:ee:01', ['aa:bb:cc:dd:ee:01'], {'id': True})
+        self.assertTrue(self.devices.archive(self.did))
+        self.assertTrue(self.devices.restoreDevice(self.did))
+        self.assertTrue(self.devices.archive(self.did, 'lost', {'position': {'mgrs': '36U'}}))
+
+    def test_a_prepared_archived_camera_round_trips_through_the_automatic_copy(self):
+        self._prepared_archived_camera()
+        before = self.devices.exportSnapshot()
+        identity = before['openipcIdentities'][0]
+        self.assertTrue({'prepared', 'mac', 'macs', 'archive', 'archiveHistory', 'onboardingState'} <= set(identity))
+        self.assertTrue(self.auto.create(), self.auto.error)
+        saved = self.auto.latest()
+        self.assertEqual(saved['devices'], before)
+        self.assertTrue(self.devices.deleteArchived(self.did))
+        self.assertEqual(self.devices.count, 0)
+        self.assertTrue(self.devices.restoreSnapshot(saved['devices']))
+        after = self.devices.exportSnapshot()
+        self.assertEqual(after['openipcIdentities'], before['openipcIdentities'])
+        self.assertEqual(after['archivedDeviceIds'], [self.did])
+
+    def test_archive_restore_and_delete_need_no_automatic_copy(self):
+        self._prepared_archived_camera()
+        with patch.object(self.auto, 'create', return_value=False) as create:
+            self.assertTrue(self.devices.restoreDevice(self.did))
+            self.assertTrue(self.devices.archive(self.did))
+            self.assertTrue(self.devices.deleteArchived(self.did))
+        create.assert_not_called()
+        self.assertEqual(self.devices.count, 0)
+        other = self.devices.addDevice('Live', 'Camera', '192.168.1.50', 80, 'Network', '')
+        self.assertFalse(self.devices.deleteArchived(other), 'only an archived camera')
+
     def test_invalid_live_state_does_not_create_snapshot(self):
         with patch.object(self.devices, 'exportSnapshot', return_value={'devices': []}):
             self.assertFalse(self.auto.create())

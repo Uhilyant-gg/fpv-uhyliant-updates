@@ -182,3 +182,22 @@ def test_search_reads_the_mac_once_from_the_neighbour_table():
 
     route_discovery.attach_macs(items, read)
     assert [x["mac"] for x in items] == [A, ""] and calls == [1]
+
+
+def test_a_camera_deleted_from_the_archive_is_found_again_as_a_new_one(station):
+    """Owner, 2026-12-05, option «Б»: «Видалити» in «Архів пристроїв» forgets the camera completely."""
+    station._on_done([found("192.168.1.10", A)], False, "")
+    old = station.items[0]["id"]
+    station.mark_prepared(old, {"v": 1, "id": True})
+    station.note_camera_identity(old, A, [A], {"id": True})
+    station.archive(old, "lost")
+    forgotten = []
+    station.deviceForgotten.connect(forgotten.append)
+    assert station.deleteArchived(old) and forgotten == [old] and station.items == []
+    station._on_done([found("192.168.1.10", A)], False, "")
+    assert len(station.items) == 1
+    new = station.items[0]
+    assert new["id"] != old and not new["archived"], "no list of deleted cameras: a new record"
+    assert "prepared" not in new["openipcIdentity"] and "archiveHistory" not in new["openipcIdentity"]
+    # Preparation then reads the old id off the camera: no record knows it, no own password, not prepared here.
+    assert ci.decide(new["id"], old, station.items) == ("adopt", old)
