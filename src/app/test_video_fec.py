@@ -243,8 +243,6 @@ class FakeAgent:
 
 
 class FakePresets:
-    simulating = False
-
     def __init__(self):
         self.fecMode = "auto"
         self.reserve = None

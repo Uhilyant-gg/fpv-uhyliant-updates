@@ -34,7 +34,6 @@ Rectangle {
  property bool linkWarning: false
  // How the main video comes (LowLatencyPlayer.transport): "udp", "tcp" = the spare way (owner, 2026-12-04), "".
  property string mainTransport: ""
- property string starlinkText: ""
  // Narrow screens keep the dots and values, without captions.
  readonly property bool compact: width < 1100
  property color fg: theme.text
@@ -80,6 +79,8 @@ Rectangle {
  }
  // What is missing, said in words (nothing when everything works).
  function sentence() {
+  // Setting up the flight screen there is no drone on purpose: nothing to reconnect (the corner note says so).
+  if (typeof setupScreen !== "undefined" && setupScreen !== null && setupScreen.active) return ""
   var videoOk = !linkLost && video.state === "playing"
   var fcOk = root.fcLive
   if (!videoOk && fcOk) return "Відео немає, дані польотника є · чекаю відео"
@@ -96,14 +97,11 @@ Rectangle {
   var known = typeof extraWindows !== "undefined" && extraWindows
   var wins = known ? extraWindows.windows : []
   var sources = known ? extraWindows.sources : []
-  // In the simulation each window's frames and bitrate follow its preset and the scenarios (not the teaching file).
-  var sim = typeof setupSim !== "undefined" && setupSim !== null && setupSim.active ? setupSim.streams : null
   for (var i = 0; i < wins.length; i++) {
    var win = wins[i]
    if (!win.open || win.kind !== "video") continue
    var channel = win.channel === undefined ? -1 : win.channel
-   var s = sim ? sim[String(channel)] : null
-   rows.push({number: win.number || (i + 2), channel: channel, name: win.name || "", fps: s ? s.fps : (win.fps || 0), kbps: s ? s.kbps : (win.kbps || 0), main: false, transport: win.transport || ""})
+   rows.push({number: win.number || (i + 2), channel: channel, name: win.name || "", fps: win.fps || 0, kbps: win.kbps || 0, main: false, transport: win.transport || ""})
   }
   return rows
  }
@@ -289,7 +287,7 @@ Rectangle {
       }
       Button {
        objectName: "flightBarBitrateDown" + modelData.number
-       visible: row.camera && !row.auto && !setupSim.active  // in the simulation the presets only
+       visible: row.camera && !row.auto
        enabled: !videoPresets.busy
        Layout.preferredWidth: 18; Layout.preferredHeight: 14; padding: 0
        text: "−"; font.pixelSize: 11
@@ -298,7 +296,7 @@ Rectangle {
       }
       Button {
        objectName: "flightBarBitrateUp" + modelData.number
-       visible: row.camera && !row.auto && !setupSim.active  // in the simulation the presets only
+       visible: row.camera && !row.auto
        enabled: !videoPresets.busy
        Layout.preferredWidth: 18; Layout.preferredHeight: 14; padding: 0
        text: "+"; font.pixelSize: 11
@@ -364,7 +362,7 @@ Rectangle {
     onObjectRemoved: function(index, object) { presetMenu.removeItem(object) }
    }
    MenuSeparator { visible: presetMenu.channel >= 0 }
-   // At the bottom, after «0», also in the simulation (owner, 2026-12-02): the presets and the «Авто» limits.
+   // At the bottom, after «0» (owner, 2026-12-02): the presets and the «Авто» limits.
    MenuItem { objectName: "flightBarPresetSettings"; visible: presetMenu.channel >= 0; height: visible ? implicitHeight : 0; text: "⚙  Налаштування"; onTriggered: root.openPresets(presetMenu.channel, presetMenu.streamName) }
   }
   Rectangle { Layout.preferredWidth: 1; Layout.preferredHeight: 26; color: theme.hover }
@@ -395,10 +393,10 @@ Rectangle {
    visible: known && (root.dishShown || starlinkDish.available || safety.blocked === true)
    caption: "Starlink"
    value: safety.blocked === true ? safety.text
-     : (root.starlinkText !== "" ? root.starlinkText : (known && starlinkDish.available ? (starlinkDish.status.stateText || "стан невідомий") : "антена не відповідає"))
+     : (known && starlinkDish.available ? (starlinkDish.status.stateText || "стан невідомий") : "антена не відповідає")
        + (known && starlinkDish.available && safety.blocked !== true && (starlinkDish.quality || {}).pct !== undefined ? " · " + starlinkDish.quality.pct + "%" : "")
    level: safety.blocked === true ? "problem"
-     : (root.starlinkText !== "" ? (root.starlinkText === "на зв’язку" ? "ready" : "attention") : (known && starlinkDish.available ? (starlinkDish.status.stateText === "на зв’язку" ? "ready" : "attention") : "unknown"))
+     : (known && starlinkDish.available ? (starlinkDish.status.stateText === "на зв’язку" ? "ready" : "attention") : "unknown")
    onClicked: root.openStarlink()
    HoverHint { text: "Стан антени Starlink і якість зв’язку за останню хвилину (100% — без втрат). Натисніть, щоб побачити графік і подробиці." }
   }
@@ -430,8 +428,7 @@ Rectangle {
    enabled: dvrRuntime.recording || dvrRuntime.canStart
    text: dvrRuntime.recording ? "■ " + dvrRuntime.elapsedText : "● REC"
    font.bold: true
-   // In the simulation REC is shown only: nothing is written.
-   onClicked: setupSim.active ? setupSim.toggleRecording() : dvrRuntime.toggle()
+   onClicked: dvrRuntime.toggle()
    contentItem: Text { text: parent.text; font: parent.font; color: dvrRuntime.recording ? "white" : (parent.enabled ? root.red : root.sub); horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
    background: Rectangle { radius: 7; color: dvrRuntime.recording ? theme.bad : (parent.hovered ? theme.hover : theme.surface2); border.color: dvrRuntime.recording ? root.red : theme.line }
    HoverHint { text: "Почати або зупинити запис відео (F9). " + dvrRuntime.freeSpaceText }
@@ -444,7 +441,7 @@ Rectangle {
    enabled: !ready || broadcastRuntime.active || broadcastRuntime.canStart
    text: broadcastRuntime.streaming ? "◉ LIVE " + broadcastRuntime.elapsedText : (broadcastRuntime.active ? "◉ …" : "◉ LIVE")
    font.bold: true
-   onClicked: !ready ? root.openBroadcastSettings() : (setupSim.active ? setupSim.toggleBroadcast() : broadcastRuntime.toggle())
+   onClicked: !ready ? root.openBroadcastSettings() : broadcastRuntime.toggle()
    contentItem: Text { text: parent.text; font: parent.font; color: broadcastRuntime.streaming ? "white" : (broadcastRuntime.active ? root.amber : (parent.enabled && parent.ready ? root.green : root.sub)); horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
    background: Rectangle { radius: 7; color: broadcastRuntime.streaming ? theme.ok : (parent.hovered ? theme.hover : theme.surface2); border.color: broadcastRuntime.streaming ? root.green : (broadcastRuntime.active ? root.amber : theme.line) }
    HoverHint { text: !parent.ready ? "Трансляцію ще не налаштовано. Натисніть — відкриються «Налаштування станції» → «Трансляція»: вставте адресу сервера (наприклад, rtmp://… з YouTube або Facebook). Решту станція підбере сама." : (broadcastRuntime.status !== "" ? broadcastRuntime.status + " " : "") + (broadcastRuntime.active ? "Бітрейт " + broadcastRuntime.bitrateText + ". Натисніть, щоб зупинити трансляцію." : "Почати трансляцію (" + broadcastRuntime.contentLabel + ") на " + broadcastRuntime.destinationMasked + ". Налаштування — «Налаштування станції» → «Трансляція».") }
@@ -462,7 +459,7 @@ Rectangle {
   // where «⚠ Втрачено» is in a flight (there is no drone to lose).
   BarButton {
    objectName: "setupOsd"
-   visible: typeof setupSim !== "undefined" && setupSim !== null && setupSim.active
+   visible: typeof setupScreen !== "undefined" && setupScreen !== null && setupScreen.active
    text: root.compact ? "OSD" : "OSD, пресети, пороги"
    onClicked: root.openOsdSettings()
    HoverHint { text: "Розставити OSD, вибрати пресет, задати пороги попереджень." }
@@ -471,7 +468,7 @@ Rectangle {
   // the same confirmation. Not while setting up the flight screen: there is no drone (owner, 2026-12-05).
   BarButton {
    objectName: "flightBarLost"
-   visible: !(typeof setupSim !== "undefined" && setupSim !== null && setupSim.active)
+   visible: !(typeof setupScreen !== "undefined" && setupScreen !== null && setupScreen.active)
    text: root.compact ? "⚠" : "⚠ Втрачено"
    font.bold: true
    onClicked: root.lostRequested()
@@ -482,7 +479,7 @@ Rectangle {
   // No flight-screen menu (owner, 2026-12-02): everything it held is on the screen; leaving is one button.
   BarButton {
    objectName: "flightBarLeave"
-   readonly property bool sim: typeof setupSim !== "undefined" && setupSim !== null && setupSim.active
+   readonly property bool sim: typeof setupScreen !== "undefined" && setupScreen !== null && setupScreen.active
    text: root.compact ? "⏏" : "⏏ Вийти"
    onClicked: root.leaveFlight()
    contentItem: Text { text: parent.text; font: parent.font; color: theme.bad; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }

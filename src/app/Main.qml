@@ -51,13 +51,15 @@ ApplicationWindow {
     property string selectedStreamId: streamWorkspace.state.primaryId || ""
     property string secondaryStreamId: streamWorkspace.state.secondaryId || ""
     readonly property bool pipEnabled: videoWorkspaceRuntime.pipEnabled
-    property bool setupMode: setupSim.active
+    property bool setupMode: setupScreen.active
     onSetupModeChanged: {
         w.mainSource = -1;
         extraWindows.setDemo(setupMode);
     }
-    property var t: setupMode ? setupSim.telemetry : telemetryRuntime.telemetry
-    property var vd: setupMode ? setupSim.video : videoRuntime.diagnostics
+    // Setting up the flight screen: only the OSD gets still sample numbers (setup_screen.py); everything else
+    // (the flight bar, «Зв’язок», «Обладнання», the map) shows what the station really has (owner, 2026-12-05).
+    property var t: setupMode ? setupScreen.telemetry : telemetryRuntime.telemetry
+    property var vd: setupMode ? setupScreen.video : videoRuntime.diagnostics
     property var sd: secondaryVideoRuntime.diagnostics
     property var ext: linkDiagnostics.externalNavigation
     property var net: linkDiagnostics.network
@@ -272,8 +274,8 @@ ApplicationWindow {
         videoDelay.setVideoSink(sink);
     }
     property bool linkWatchActive: connected
-    // The drone's way on the map is kept for the whole time on the flight screen (real or simulated).
-    property bool trackActive: (connected) || setupMode
+    // The drone's way on the map is kept for the whole time on the flight screen.
+    property bool trackActive: connected
     onTrackActiveChanged: flightTrack.setActive(trackActive)
     onLinkWatchActiveChanged: {
         linkMonitor.setActive(linkWatchActive);
@@ -342,10 +344,7 @@ ApplicationWindow {
         } else if (key === "rec") {
             var on = dvrRuntime.recording;
             if ((pos === 2) !== on && (pos === 2 || pos === 0)) {
-                if (setupMode)
-                    setupSim.toggleRecording();
-                else
-                    dvrRuntime.toggle();
+                dvrRuntime.toggle();
             }
         }
     }
@@ -661,8 +660,7 @@ ApplicationWindow {
     Shortcut {
         sequence: "M"
         enabled: pages.currentIndex === 1
-        // In the simulation the sound panel's controls only look real: M flips them, nothing reaches the camera.
-        onActivated: setupMode ? setupSim.setAudio("muted", !setupSim.audio.muted) : cameraAudio.toggleMute()
+        onActivated: cameraAudio.toggleMute()
     }
     Shortcut {
         sequence: "1"
@@ -735,8 +733,8 @@ ApplicationWindow {
     }
     Shortcut {
         sequence: "F9"
-        enabled: (connected) || setupMode
-        onActivated: setupMode ? setupSim.toggleRecording() : dvrRuntime.toggle()
+        enabled: connected
+        onActivated: dvrRuntime.toggle()
     }
     // Ctrl+Shift+D opens «Зв’язок» (the station's state and the file for the developer; owner, 2.0.46 tests).
     Shortcut {
@@ -762,7 +760,7 @@ ApplicationWindow {
             onOpenWhatsNew: whatsNewPopup.open()
             onOpenCameraFlash: flashPopup.open()
             onOpenInstructions: w.openInstructions("")
-            onOpenFlightScreenSettings: setupSim.start()
+            onOpenFlightScreenSettings: setupScreen.start()
             onOpenAccount: w.openAccount("profile")
             onOpenServerSettings: w.openAccount("server")
             onAddServer: firstRunWizard.beginServer()
@@ -801,7 +799,7 @@ ApplicationWindow {
             onConnectDevice: function (deviceId) {
                 if (groupServer.flights[deviceId] || updater.updateRequired || !canFly(deviceId))
                     return;
-                setupSim.stop();
+                setupScreen.stop();
                 w.connectDevice(deviceId);
                 if (connected)
                     preflightCheck.start();
@@ -846,13 +844,12 @@ ApplicationWindow {
                 anchors.right: parent.right
                 anchors.top: parent.top
                 height: visible ? implicitHeight : 0
-                telemetry: t
-                video: vd
+                telemetry: telemetryRuntime.telemetry
+                video: videoRuntime.diagnostics
                 keysChannel: w.keysChannel
                 cameraName: w.setupMode ? "Налаштування екрана" : devicesModel.activeName
                 presetName: videoPresets.label
-                // In the simulation the simulated camera (its id is "") and its simulated link.
-                linkKind: connectionsRuntime.selected[w.setupMode ? "" : devicesModel.activeId] || ""
+                linkKind: connectionsRuntime.selected[devicesModel.activeId] || ""
                 linkKindLabel: {
                     var k = linkKind;
                     var types = connectionsRuntime.types;
@@ -861,13 +858,12 @@ ApplicationWindow {
                             return types[i].label;
                     return "";
                 }
-                linkStatus: (connectionsRuntime.statuses[w.setupMode ? "" : devicesModel.activeId] || {})[linkKind] || ({})
-                linkHistory: w.setupMode ? setupSim.linkHistory : linkMonitor.history
-                starlinkText: w.setupMode ? setupSim.starlinkText : ""
-                linkLost: w.setupMode ? setupSim.linkLost : linkMonitor.lost
-                linkLostSeconds: w.setupMode ? setupSim.linkLostSeconds : linkMonitor.lostSeconds
-                linkFps: w.setupMode ? setupSim.linkFps : linkMonitor.fps
-                linkWarning: w.setupMode ? setupSim.linkWarning : linkDoctor.level === "warning"
+                linkStatus: (connectionsRuntime.statuses[devicesModel.activeId] || {})[linkKind] || ({})
+                linkHistory: linkMonitor.history
+                linkLost: linkMonitor.lost
+                linkLostSeconds: linkMonitor.lostSeconds
+                linkFps: linkMonitor.fps
+                linkWarning: linkDoctor.level === "warning"
                 onOpenPresets: videoPresetsPopup.open()  // one list for all the cameras: the window has no streams
                 onOpenHardware: hardwarePopup.open()
                 onOpenConnection: connectionPopup.open()
@@ -879,7 +875,7 @@ ApplicationWindow {
                     lostConfirm.open()
                 onLeaveFlight: {
                     if (w.setupMode)
-                        setupSim.stop();
+                        setupScreen.stop();
                     else if (t.armed !== false && t.connected === true)
                         leaveFlightConfirm.open();
                     else
@@ -976,25 +972,21 @@ ApplicationWindow {
                 Image {
                     id: setupPicture
                     objectName: "setupVideo"
-                    visible: w.setupMode && (setupSim.videoEffect.lost !== true || setupSim.videoEffect.lastFrame === true)
+                    visible: w.setupMode
                     source: "setup-field.jpg"
                     fillMode: Image.PreserveAspectCrop
                     asynchronous: true
                     // Swapped with a window (the map on the big screen): the picture takes that window's place, like the video.
                     readonly property var box: videoOut.box
-                    readonly property var effect: Object.assign({}, setupSim.videoEffect, {
-                        soft: (setupSim.videoEffect.softs || {})["0"] || 0
-                    })
                     clip: box !== null
                     x: box ? box.x : 0
                     y: box ? box.y : 0
                     width: box ? box.width : parent.width
                     height: box ? box.height : parent.height
                     z: box ? videoOut.z : -1
-                    layer.enabled: w.setupMode && (extraWindows.mainDisplay.adjusted === true || Number(effect.blocks) > 0 || Number(effect.noise) > 0 || Number(effect.soft) > 0)
+                    layer.enabled: w.setupMode && extraWindows.mainDisplay.adjusted === true
                     layer.effect: PictureEffect {
                         settings: extraWindows.mainDisplay
-                        signal: setupPicture.effect
                     }
                 }
                 // Not mistaken for a real flight (owner, 2026-12-05, option «А»): a small note in a corner, nothing
@@ -1199,8 +1191,8 @@ ApplicationWindow {
                         settings: extraWindows.mainDisplay
                         zoom: mainZoom.rect
                     }
-                    // In the simulation the teaching video lies under this output: the wheel must reach its own zoom
-                    // (owner, 2026-12-04: the main video did not zoom while the separate windows did).
+                    // The wheel must reach its own zoom (owner, 2026-12-04: the main video did not zoom while the
+                    // separate windows did); not over the setup photo.
                     VideoZoom {
                         id: mainZoom
                         objectName: "mainVideoZoom"
@@ -1962,7 +1954,7 @@ ApplicationWindow {
                     onArrangeOnScreen: {
                         osdSettingsPopup.close();
                         if (!w.connected && !w.setupMode)
-                            setupSim.start();
+                            setupScreen.start();
                         w.startOsdMove();
                     }
                 }
@@ -1998,8 +1990,8 @@ ApplicationWindow {
                     linkKind: flightBar.linkKind
                     linkLabel: flightBar.linkKindLabel
                     linkStatus: flightBar.linkStatus
-                    video: vd
-                    telemetry: t
+                    video: videoRuntime.diagnostics
+                    telemetry: telemetryRuntime.telemetry
                     network: net
                     navigation: ext
                     nextAction: homeDashboard.nextAction
@@ -2303,8 +2295,8 @@ ApplicationWindow {
                 HardwarePanel {
                     anchors.fill: parent
                     anchors.margins: 16
-                    video: vd
-                    telemetry: t
+                    video: videoRuntime.diagnostics
+                    telemetry: telemetryRuntime.telemetry
                     onCloseRequested: hardwarePopup.close()
                     onOpenFirmwareFor: function (deviceId) {
                         hardwarePopup.close();

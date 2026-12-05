@@ -535,15 +535,6 @@ def test_osd_control_link_age_and_loss(tmp_path):
     assert not agent.link["answering"] and agent.link["ageMs"] is None, "an old answer is not shown as fresh"
 
 
-def test_simulation_switches_nothing_on_the_camera(tmp_path):
-    agent, shell, *_ = make(tmp_path)
-    agent.simulate(lambda: {"enabled": True, "link": {"on": True, "answering": True, "ageMs": 15}})
-    assert agent.enabled and agent.link["ageMs"] == 15
-    agent.setEnabled(True)
-    agent.setEnabled(False)
-    assert not shell.files and not shell.ran
-
-
 class Feed:
     def __init__(self):
         self.reports = []
@@ -602,13 +593,6 @@ def test_a_silent_agent_is_started_again(tmp_path):
     shell.ran.clear()
     agent._ensure()
     assert any("start-stop-daemon" in c for c in shell.ran), "no answer for long: the camera may have restarted"
-
-
-def test_simulation_starts_nothing(tmp_path):
-    agent, shell, *_ = make(tmp_path)
-    agent.simulate(lambda: {})
-    agent._ensure()
-    assert not shell.ran and not shell.files
 
 
 def test_a_copy_of_a_control_frame_is_dropped_quietly_and_never_applied_twice(tmp_path, agent_binary):

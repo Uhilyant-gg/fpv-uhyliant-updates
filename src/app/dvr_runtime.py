@@ -38,7 +38,6 @@ from PySide6.QtMultimedia import (
 
 import dvr
 from local_path import local_path
-from simulation import NOT_SIMULATED, Simulated
 
 FOLDER_KEY = "recording/folder"
 DISK_CHECK_EVERY_TICKS = 10
@@ -181,7 +180,7 @@ class QtRecorderPipeline:
             self._on_finished(self._failed)
 
 
-class DvrRuntime(Simulated, QObject):
+class DvrRuntime(QObject):
     changed = Signal()
     recordingChanged = Signal()
     recordingsChanged = Signal()
@@ -305,14 +304,10 @@ class DvrRuntime(Simulated, QObject):
     # --- properties -----------------------------------------------------
     @Property(bool, notify=changed)
     def recording(self):
-        if (v := self.simulated('recording')) is not NOT_SIMULATED:
-            return v
         return self._recording
 
     @Property(bool, notify=changed)
     def canStart(self):
-        if (v := self.simulated('canStart')) is not NOT_SIMULATED:
-            return v
         return self._video_available and not self._recording and not self._finishing
 
     @Property(str, notify=changed)
@@ -329,8 +324,6 @@ class DvrRuntime(Simulated, QObject):
 
     @Property(str, notify=changed)
     def elapsedText(self):
-        if (v := self.simulated('elapsedText')) is not NOT_SIMULATED:
-            return v
         return dvr.format_duration(self._elapsed)
 
     def _free(self):
@@ -341,28 +334,20 @@ class DvrRuntime(Simulated, QObject):
 
     @Property(str, notify=changed)
     def freeSpaceText(self):
-        if (v := self.simulated('freeSpaceText')) is not NOT_SIMULATED:
-            return v
         return dvr.format_free_space(self._free())
 
     @Property(bool, notify=changed)
     def lowSpace(self):
         """Less than about half an hour of recording left: shown on the flight bar only then."""
-        if (v := self.simulated('lowSpace')) is not NOT_SIMULATED:
-            return v
         free = self._free()
         return free is not None and free < LOW_SPACE_BYTES
 
     @Property(str, notify=changed)
     def status(self):
-        if (v := self.simulated('status')) is not NOT_SIMULATED:
-            return v
         return self._status
 
     @Property(str, notify=changed)
     def statusLevel(self):
-        if (v := self.simulated('statusLevel')) is not NOT_SIMULATED:
-            return v
         return self._status_level
 
     @Property(str, notify=changed)
@@ -386,8 +371,6 @@ class DvrRuntime(Simulated, QObject):
     @Property(bool, notify=changed)
     def composed(self):
         """True when the recording is the composed flight screen (OSD and/or windows over the video)."""
-        if (v := self.simulated('composed')) is not NOT_SIMULATED:
-            return v
         return any(layers(self.options))
 
     @Property(bool, notify=changed)

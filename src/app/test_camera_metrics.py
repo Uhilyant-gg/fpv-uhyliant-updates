@@ -42,13 +42,6 @@ def test_polls_the_active_camera_and_forgets_after_silence():
     assert metrics.sent == {}
 
 
-def test_simulation_gives_its_own():
-    metrics = CameraMetrics(_Devices(), _Connections(), fetcher=lambda h: {"0": 1}, run_async=False)
-    metrics.simulate(lambda: {"sent": {"0": 2048}})
-    metrics.poll()
-    assert metrics.sent == {"0": 2048}
-
-
 def test_another_camera_starts_afresh_and_late_answers_are_dropped():
     class Conn:
         host = "10.0.0.5"

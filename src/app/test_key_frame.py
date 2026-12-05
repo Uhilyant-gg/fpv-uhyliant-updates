@@ -3,12 +3,11 @@
 from key_frame import KeyFrameRequester
 
 
-def make(host="10.0.0.2", simulating=False):
+def make(host="10.0.0.2"):
     calls, now = [], [100.0]
     req = KeyFrameRequester(
         lambda h, path: calls.append((h, path)) or {"state": "applied"},
         lambda: host,
-        simulating=lambda: simulating,
         clock=lambda: now[0],
         run_async=False,
     )
@@ -25,9 +24,9 @@ def test_losses_ask_for_a_full_frame_at_most_every_min_gap():
     assert req.observe(1.0) and len(calls) == 2
 
 
-def test_nothing_is_asked_without_a_camera_or_in_the_simulation():
-    for req, calls, _ in (make(host=""), make(simulating=True)):
-        assert not req.observe(10) and not req.damaged() and calls == []
+def test_nothing_is_asked_without_a_camera():
+    req, calls, _ = make(host="")
+    assert not req.observe(10) and not req.damaged() and calls == []
 
 
 def test_a_failing_camera_never_breaks_the_station():

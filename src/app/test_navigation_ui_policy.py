@@ -186,7 +186,7 @@ class NavigationUiPolicyTests(unittest.TestCase):
         self.assertIn('dvrRuntime.setFolder', settings)
 
     def test_flight_screen_settings_open_the_setup_mode(self):
-        self.assertIn('onOpenFlightScreenSettings:setupSim.start()', self.main)
+        self.assertIn('onOpenFlightScreenSettings:setupScreen.start()', self.main)
         self.assertIn('currentIndex:!connected&&!setupMode?0', self.main)
         for gone in (
             'НАЛАШТУВАННЯ ЕКРАНА',
@@ -206,7 +206,7 @@ class NavigationUiPolicyTests(unittest.TestCase):
         for gone in ('setupPause', 'setupTour', 'setupDemoVideo', 'СИМУЛЯЦІЯ'):
             self.assertNotIn(gone, self.main, 'no fake flight (owner, 2026-12-05)')
         self.assertIn('source: "setup-field.jpg"', self.main)
-        self.assertIn('property var t:setupMode?setupSim.telemetry:telemetryRuntime.telemetry', self.main)
+        self.assertIn('property var t:setupMode?setupScreen.telemetry:telemetryRuntime.telemetry', self.main)
 
     def test_home_is_my_cameras_with_one_action_per_card(self):
         self.assertEqual(self.home.count('PrimaryButton {'), 1, 'one "what to do now" button: Політ on each card')
@@ -219,7 +219,7 @@ class NavigationUiPolicyTests(unittest.TestCase):
         self.assertIn('model: root.onlineCameras', self.home)
         self.assertIn('model: root.showOffline ? root.offlineCameras : []', self.home)
         self.assertIn(
-            'if(groupServer.flights[deviceId]||updater.updateRequired||!canFly(deviceId))return;setupSim.stop();w.connectDevice(deviceId);if(connected)preflightCheck.start()',
+            'if(groupServer.flights[deviceId]||updater.updateRequired||!canFly(deviceId))return;setupScreen.stop();w.connectDevice(deviceId);if(connected)preflightCheck.start()',
             self.main,
         )
 
@@ -243,8 +243,7 @@ class NavigationUiPolicyTests(unittest.TestCase):
         self.assertIn('{key:"video",label:"Відео"', self.main, 'the records live in the flight log')
         self.assertIn('if(key==="osd"){openOsdSettings();return}', self.main)
 
-    def test_the_wheel_zooms_the_teaching_video_in_the_simulation(self):
-        # The main output lies over the teaching video: its zoom steps aside while simulating.
+    def test_the_wheel_does_not_zoom_over_the_setup_photo(self):
         self.assertIn('VideoZoom { id: mainZoom; objectName: "mainVideoZoom"; enabled: !w.setupMode }', self.main)
 
     def test_compact_home_keeps_delayed_help_on_primary_action(self):

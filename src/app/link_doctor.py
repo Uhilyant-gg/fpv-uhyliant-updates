@@ -17,7 +17,6 @@ import time
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 import link_advice
-from simulation import NOT_SIMULATED, Simulated
 
 LOSS_WARN_PCT = 3.0
 JITTER_WARN_MS = 30.0
@@ -101,7 +100,7 @@ def diagnose(kind, lost, stream=None, internet=None, camera_reachable=None) -> d
     return {"code": "ok", "level": "ok", "text": ""}
 
 
-class LinkDoctor(Simulated, QObject):
+class LinkDoctor(QObject):
     changed = Signal()
     retryNeeded = Signal()
     outageRecorded = Signal(str)  # for the flight log: one line per outage
@@ -159,26 +158,18 @@ class LinkDoctor(Simulated, QObject):
 
     @Property(str, notify=changed)
     def code(self):
-        if (v := self.simulated('code')) is not NOT_SIMULATED:
-            return v
         return self._verdict["code"]
 
     @Property(str, notify=changed)
     def level(self):
-        if (v := self.simulated('level')) is not NOT_SIMULATED:
-            return v
         return self._verdict["level"]
 
     @Property(str, notify=changed)
     def text(self):
-        if (v := self.simulated('text')) is not NOT_SIMULATED:
-            return v
         return self._verdict["text"]
 
     @Property("QVariantMap", notify=changed)
     def details(self):
-        if (v := self.simulated('details')) is not NOT_SIMULATED:
-            return v
         stream = self._stream or {}
         return {
             "internet": self._internet,
@@ -197,22 +188,16 @@ class LinkDoctor(Simulated, QObject):
     @Property("QVariantMap", notify=changed)
     def delaySplit(self):
         """The video delay in two parts: {channel, pc, total, measured, words}; {} while unknown."""
-        if (v := self.simulated('delaySplit')) is not NOT_SIMULATED:
-            return v
         return dict(self._split or {})
 
     @Property("QVariantList", notify=changed)
     def advice(self):
         """Short tips «що бачимо → що зробити» for «Зв’язок» (most useful first)."""
-        if (v := self.simulated('advice')) is not NOT_SIMULATED:
-            return v
         return list(self._advice)
 
     @Property("QVariantList", notify=changed)
     def outages(self):
         """This flight's outages, newest last: {time, seconds, side, cause}."""
-        if (v := self.simulated('outages')) is not NOT_SIMULATED:
-            return v
         return list(self._outages)
 
     def _track_outage(self, lost, now, kind):
