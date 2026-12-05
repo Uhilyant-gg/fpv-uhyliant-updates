@@ -19,6 +19,9 @@ TEXT = {
     'missing': 'Брандмауер Windows може не пропускати відео по UDP. Натисніть «Дозволити UDP» — Windows спитає один раз.',
     'busy': 'Windows питає дозвіл — натисніть «Так»…',
     'declined': 'Windows не дала дозволу. Натисніть «Дозволити UDP» ще раз і погодьтеся («Так»).',
+    # A real test (udp_check, ★8): the camera sent one UDP packet to this PC and it did not arrive.
+    'blocked': 'Брандмауер Windows не пропускає відео по UDP: пробний пакет від камери не дійшов. Натисніть «Дозволити UDP» — Windows спитає один раз.',
+    'blocked-again': 'Дозвіл у Windows є, але пробний пакет від камери все одно не доходить: ймовірно, його блокує антивірус або інший брандмауер. Дозвольте цій програмі вхідний UDP у ньому.',
 }
 
 
@@ -33,6 +36,7 @@ class VideoFirewall(QObject):
         self._platform = platform or sys.platform
         self._run_async = run_async
         self._state = 'ok' if self._platform != 'win32' else ''
+        self._allowed_after_block = False
         self._done.connect(self._finish)
         if self._platform == 'win32':
             self._start(lambda: self._check(platform=self._platform))
@@ -57,13 +61,21 @@ class VideoFirewall(QObject):
 
     @Property(str, notify=changed)
     def state(self):
-        """'' (checking), 'ok', 'missing', 'busy', 'declined'."""
+        """'' (checking), 'ok', 'missing', 'busy', 'declined', 'blocked', 'blocked-again'."""
         return self._state
 
     @Property(bool, notify=changed)
     def needed(self):
         """The «Дозволити UDP» button is shown."""
-        return self._state in ('missing', 'declined')
+        return self._state in ('missing', 'declined', 'blocked', 'blocked-again')
+
+    def tested(self, result):
+        """The real test's answer (udp_check): it outranks the rule read from Windows."""
+        if result == 'ok':
+            self._allowed_after_block = False
+            self._finish('ok')
+        elif result == 'blocked' and self._state != 'busy':
+            self._finish('blocked-again' if self._allowed_after_block else 'blocked')
 
     @Property(str, notify=changed)
     def text(self):
@@ -73,5 +85,10 @@ class VideoFirewall(QObject):
     def allow(self):
         if self._state == 'busy' or self._platform != 'win32':
             return
+        force = self._state in ('blocked', 'blocked-again')
+        self._allowed_after_block = self._allowed_after_block or force
         self._finish('busy')
-        self._start(lambda: self._allow(platform=self._platform))
+        # After a real block the rule is written again (a disabled one is switched on), not only added when missing.
+        self._start(
+            lambda: self._allow(platform=self._platform, force=True) if force else self._allow(platform=self._platform)
+        )

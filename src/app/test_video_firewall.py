@@ -65,3 +65,35 @@ def test_a_no_keeps_the_button():
 def test_elsewhere_nothing_is_offered():
     fw = VideoFirewall(platform="linux", run_async=False)
     assert fw.state == "ok" and not fw.needed
+
+
+def test_a_real_block_outranks_the_rule_and_writes_it_again():
+    # ★8 (owner, 2026-12-05): the camera's test packet did not arrive although the rule reads «ok».
+    asked = []
+    fw = VideoFirewall(
+        check=lambda platform: "ok",
+        allow=lambda platform, force=False: asked.append(force) or "ok",
+        platform="win32",
+        run_async=False,
+    )
+    assert fw.state == "ok" and not fw.needed
+    fw.tested("unknown")
+    assert fw.state == "ok", "the camera could not send: nothing is known"
+    fw.tested("blocked")
+    assert fw.state == "blocked" and fw.needed and "пробний пакет" in fw.text
+    fw.allow()
+    assert asked == [True], "written again (a switched-off rule is switched on)"
+    fw.tested("blocked")
+    assert fw.state == "blocked-again" and "антивірус" in fw.text
+    fw.tested("ok")
+    assert fw.state == "ok" and not fw.needed
+
+
+def test_force_rewrites_an_existing_rule():
+    run = Run(present=True)
+    assert fr.allow_video_udp("x.exe", run, platform="win32") == "ok"
+    assert not any(c[0][0] == "powershell" for c in run.calls), "present: nothing to do"
+    assert fr.allow_video_udp("x.exe", run, platform="win32", force=True) == "ok"
+    argv, kw = next(c for c in run.calls if c[0][0] == "powershell")
+    args = json.loads(kw["env"]["FPV_FW_ARGS"])
+    assert args[:3] == ["advfirewall", "firewall", "set"] and "enable=yes" in args

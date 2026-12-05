@@ -552,6 +552,26 @@ def main():
 
     video_firewall = VideoFirewall()
     app._runtime_refs = app._runtime_refs + (video_firewall,)
+    # A real test of the camera's UDP to this PC, on the ground (owner, 2026-12-05, ★8).
+    import udp_check
+
+    def send_udp_probe(host, address, port, nonce):
+        def apply(session):
+            code, out = session.run(udp_check.probe_command(address, port, nonce))
+            return {'state': 'sent' if code == 0 and out.strip() == '0' else 'no-nc'}
+
+        result = camera_setup.with_camera(
+            host,
+            logins_for(host),
+            lambda h, u, p: camera_setup.CameraShell(h, u, p, ACCOUNT_DATA / 'camera_known_hosts'),
+            apply,
+        )
+        return result.get('state') == 'sent'
+
+    udp_test = udp_check.UdpCheck(d, connections, send_udp_probe, firewall=video_firewall)
+    if not x.first_run_acceptance_smoke:
+        udp_test.start()
+    app._runtime_refs = app._runtime_refs + (udp_test,)
     from fc_link import FcLinkRuntime
 
     fc_link = FcLinkRuntime(
@@ -902,6 +922,7 @@ def main():
         ('linkMonitor', link_monitor),
         ('linkDoctor', link_doctor),
         ('cameraFollow', camera_follow),
+        ('udpCheck', udp_test),
         ('pcNetwork', pc_network),
         ('videoFirewall', video_firewall),
         ('extraWindows', extra_windows),

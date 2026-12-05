@@ -90,13 +90,14 @@ def video_rule_state(program=None, run=subprocess.run, platform=None):
     return "ok" if rule_state(program or sys.executable, run, VIDEO_RULE) is True else "missing"
 
 
-def allow_video_udp(program=None, run=subprocess.run, platform=None):
-    """Adds the video rule (one Windows «Так»): 'ok' or 'declined'."""
+def allow_video_udp(program=None, run=subprocess.run, platform=None, force=False):
+    """Adds the video rule (one Windows «Так»): 'ok' or 'declined'. ``force``: a real test found UDP blocked
+    although the rule is there (switched off, say): it is written again, enabled."""
     if not _windows(platform):
         return "ok"
     program = program or sys.executable
     state = rule_state(program, run, VIDEO_RULE)
-    if state is True:
+    if state is True and not force:
         return "ok"
-    added = add_rule_elevated(program, run, update=state is False, name=VIDEO_RULE, remote="any")
+    added = add_rule_elevated(program, run, update=state is not None, name=VIDEO_RULE, remote="any")
     return "ok" if added else "declined"

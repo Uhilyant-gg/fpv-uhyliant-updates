@@ -824,6 +824,28 @@ Item {
             wrapMode: Text.WordWrap; Layout.fillWidth: true
             HoverHint { text: "Станція ще не знайшла польотник цієї камери. Летіти можна, але без батареї, GPS і висоти на екрані. Якщо польотник підключений — ⚙ → «Перевірити UART» або «Задати порт вручну…»." }
            }
+           // ★8 (owner, 2026-12-05): the camera's test UDP packet did not reach this PC — allowed here, on the ground.
+           RowLayout {
+            objectName: "cameraUdpBlocked"
+            readonly property bool known: typeof videoFirewall !== "undefined" && videoFirewall !== null && typeof udpCheck !== "undefined" && udpCheck !== null
+            visible: known && cameraCell.cameraId === devicesModel.activeId && (videoFirewall.state === "blocked" || videoFirewall.state === "blocked-again" || (videoFirewall.state === "busy" && udpCheck.state === "blocked"))
+            Layout.fillWidth: true
+            spacing: 6
+            Text {
+             text: "⚠ Брандмауер не пропускає відео по UDP"
+             color: theme.bad; font.pixelSize: 11; font.bold: true
+             wrapMode: Text.WordWrap; Layout.fillWidth: true
+             HoverHint { text: parent.parent.known ? videoFirewall.text : "" }
+            }
+            Button {
+             objectName: "cameraUdpAllow"
+             text: videoFirewall && videoFirewall.state === "busy" ? "Чекаю «Так»…" : "Дозволити"
+             enabled: videoFirewall && videoFirewall.state !== "busy"
+             font.pixelSize: 11; implicitHeight: 26
+             onClicked: videoFirewall.allow()
+             HoverHint { text: "Станція сама дозволить цій програмі вхідний UDP у брандмауері Windows. Windows спитає один раз — натисніть «Так». Потім станція знову перевірить пробним пакетом." }
+            }
+           }
            // «Підготовка камери» before the flight: «Готую камеру…» or, in red, why it did not work.
            Text {
             objectName: "cameraPrepareState"

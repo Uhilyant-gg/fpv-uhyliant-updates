@@ -38,6 +38,7 @@ Fc = make('Fc', {'streaming': bool, 'text': str})
 Alerts = make('Alerts', {'telemetrySeen': bool})
 Setup = make('Setup', {'active': bool})
 Follow = make('Follow', {'notes': 'QVariantMap'})
+Firewall = make('Firewall', {'state': str})
 
 dns_ok = [{'name': 'Cloudflare', 'host': '1.1.1.1', 'ms': 23, 'answered': 3, 'tries': 3},
           {'name': 'Google', 'host': '8.8.8.8', 'ms': 31, 'answered': 3, 'tries': 3}]
@@ -58,6 +59,7 @@ props = dict(
     flightAlerts=Alerts(telemetrySeen=True),
     setupScreen=Setup(active=False),
     cameraFollow=Follow(notes={}),
+    videoFirewall=Firewall(state='ok'),
 )
 engine = QQmlEngine()
 for name, obj in props.items():
@@ -192,6 +194,10 @@ assert 'IP ПК змінилась (93.170.12.5 → 93.170.99.1): перенал
 put('connectionsRuntime', addressNotes={'c1': {'state': 'failed', 'text': 'IP ПК змінилась, а камеру не вдалося переналаштувати: вона шле на стару адресу'}})
 assert state('channel') == ('bad', 'IP ПК змінилась, а камеру не вдалося переналаштувати: вона шле на стару адресу'), state('channel')
 put('connectionsRuntime', addressNotes={})
+# ★8: the camera's test UDP packet did not reach this PC: the firewall is the broken link.
+put('videoFirewall', state='blocked')
+assert state('channel') == ('bad', 'брандмауер Windows не пропускає відео по UDP'), state('channel')
+put('videoFirewall', state='ok')
 # Packets come but no picture: this PC is the broken link.
 put('linkDoctor', code='no-picture')
 assert state('pc') == ('bad', 'відео приходить, але не показується: чекаю повного кадру')

@@ -189,7 +189,7 @@ Item {
       spacing: 6
       Button {
        objectName: "connectionAllowUdp"
-       visible: root.openKey === "channel" && root.transport === "tcp" && typeof videoFirewall !== "undefined" && videoFirewall !== null && videoFirewall.needed
+       visible: root.openKey === "channel" && (root.transport === "tcp" || check.udpBlocked) && typeof videoFirewall !== "undefined" && videoFirewall !== null && videoFirewall.needed
        height: 28; font.pixelSize: 12; text: "Дозволити UDP"
        onClicked: videoFirewall.allow()
        HoverHint { text: "Станція сама дозволить відео по UDP у брандмауері Windows. Windows один раз спитає дозвіл — натисніть «Так»." }
