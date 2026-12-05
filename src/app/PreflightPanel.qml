@@ -148,6 +148,29 @@ Item {
    Item { Layout.fillWidth: true }
    Button { text: "Закрити"; flat: true; Layout.preferredHeight: theme.target; onClicked: root.closeRequested() }
   }
+  // What the silent check at «Почати політ» found (owner, 2026-12-05: this window opens only on a problem).
+  Rectangle {
+   id: problemsBox
+   objectName: "preflightProblems"
+   readonly property var problems: typeof preflightCheck !== "undefined" && preflightCheck !== null ? preflightCheck.problems : []
+   visible: problems.length > 0
+   Layout.fillWidth: true
+   implicitHeight: problemsColumn.implicitHeight + 24
+   radius: theme.radius
+   color: theme.stateTint("bad")
+   border.color: root.red
+   ColumnLayout {
+    id: problemsColumn
+    anchors.fill: parent
+    anchors.margins: 12
+    spacing: 4
+    Text { text: "Станція знайшла проблему перед польотом"; color: root.red; font.pixelSize: 16; font.bold: true }
+    Repeater {
+     model: problemsBox.problems
+     Text { required property var modelData; text: "• " + modelData.label + ": " + modelData.text; color: theme.text; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true }
+    }
+   }
+  }
   Rectangle {
    objectName: "linkTestBox"
    Layout.fillWidth: true

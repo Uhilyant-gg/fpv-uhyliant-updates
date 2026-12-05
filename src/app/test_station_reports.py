@@ -1,0 +1,176 @@
+"""«Польотні логи» → «Звіти»: the station writes its reports by itself (owner, 2026-12-05, «менше кнопок»)."""
+
+import json
+
+from PySide6.QtCore import QCoreApplication, QObject, Signal
+
+import preflight_check as pc
+from station_reports import StationReports
+
+APP = QCoreApplication.instance() or QCoreApplication([])
+
+
+class Diagnostics:
+    def build(self):
+        return {"network": {"ok": True}, "password": "secret-value"}
+
+
+def reports(tmp_path, **kw):
+    return StationReports(
+        tmp_path / "reports", tmp_path / "crash-reports", diagnostics=Diagnostics(), version="2.0.49", **kw
+    )
+
+
+def test_crash_reports_are_listed_with_the_station_reports(tmp_path):
+    crashes = tmp_path / "crash-reports"
+    crashes.mkdir()
+    (crashes / "20261205-101010-00-error.json").write_text(
+        json.dumps(
+            {"kind": "error", "version": "2.0.48", "time": "2026-12-05 10:10:10", "text": "Traceback\nValueError: x"}
+        ),
+        encoding="utf-8",
+    )
+    (crashes / "running.json").write_text("{}", encoding="utf-8")
+    r = reports(tmp_path)
+    r.write("link-problems", "Проблем: 1", {"lines": ["Обрив зв’язку 3 с"]}, problem=True)
+    kinds = [item["kind"] for item in r.items]
+    assert kinds == ["link-problems", "crash"], "newest first, running.json is not a report"
+    crash = r.items[1]
+    assert (
+        crash["title"] == "Збій програми"
+        and "помилка в програмі" in crash["detail"]
+        and "ValueError" in crash["detail"]
+    )
+    saved = json.loads(open(r.items[0]["path"], encoding="utf-8").read())
+    assert saved["diagnostics"]["network"] == {"ok": True}
+    assert "secret-value" not in json.dumps(saved), "passwords never go in"
+
+
+class Session(QObject):
+    changed = Signal()
+
+    def __init__(self):
+        super().__init__()
+        self.result = {"state": "ready"}
+
+    def go(self, state, **kw):
+        self.result = dict({"state": state, "transaction": {"deviceId": "c1", "host": "192.168.1.10"}}, **kw)
+        self.changed.emit()
+
+
+def test_the_camera_before_and_after_a_network_update(tmp_path):
+    r = reports(tmp_path)
+    session = Session()
+    r.watch_firmware_session(session)
+    session.go("executing")
+    session.go("executing")
+    session.go("reboot-pending")
+    session.go("verified", observedFirmware="2.6.03")
+    kinds = [item["kind"] for item in r.items]
+    assert sorted(kinds) == ["camera-after-flash", "camera-before-flash"]
+    after = next(i for i in r.items if i["kind"] == "camera-after-flash")
+    assert "2.6.03" in after["detail"] and not after["problem"]
+    session.go("ready")
+    session.go("executing")
+    session.go("error")
+    assert sum(i["kind"] == "camera-after-flash" and i["problem"] for i in r.items) == 1
+
+
+class Flash(QObject):
+    changed = Signal()
+    way = "uart"
+    message = ""
+    log = "U-Boot> sf write"
+    backupPath = "C:/backup.bin"
+
+    def __init__(self):
+        super().__init__()
+        self.steps = [{"key": "backup"}, {"key": "flash"}, {"key": "done"}]
+        self.step, self.busy = 0, False
+
+    def go(self, step, busy, message=""):
+        self.step, self.busy, self.message = step, busy, message
+        self.changed.emit()
+
+
+def test_the_camera_before_and_after_flashing_through_an_adapter(tmp_path):
+    r = reports(tmp_path)
+    flash = Flash()
+    r.watch_camera_flash(flash)
+    flash.go(0, True)
+    flash.go(1, False)
+    assert r.items == [], "nothing until it writes"
+    flash.go(1, True)
+    flash.go(2, False, "Готово")
+    kinds = sorted(i["kind"] for i in r.items)
+    assert kinds == ["camera-after-flash", "camera-before-flash"]
+    assert "записана" in next(i for i in r.items if i["kind"] == "camera-after-flash")["detail"]
+
+
+class Box(QObject):
+    changed = Signal()
+    active = False
+
+
+class Doctor(QObject):
+    outageRecorded = Signal(str)
+
+
+def test_a_link_report_only_after_a_flight_with_problems(tmp_path):
+    r = reports(tmp_path)
+    box, doctor = Box(), Doctor()
+    r.watch_flight(box, doctor)
+    for lines in ([], ["Обрив зв’язку 4 с · бік: дрон"]):
+        box.active = True
+        box.changed.emit()
+        for line in lines:
+            doctor.outageRecorded.emit(line)
+        box.active = False
+        box.changed.emit()
+    assert [i["kind"] for i in r.items] == ["link-problems"]
+    assert "Обрив" in r.items[0]["detail"]
+
+
+class LinkTest(QObject):
+    changed = Signal()
+
+    def __init__(self):
+        super().__init__()
+        self.running, self.result = False, {}
+
+    def start(self):
+        self.running, self.result = True, {}
+        self.changed.emit()
+
+    def stop(self):
+        self.running = False
+
+    def finish(self, level):
+        self.running, self.result = False, {"level": level, "title": "Зв’язок " + level}
+        self.changed.emit()
+
+
+def test_silent_check_opens_the_window_only_on_a_problem(tmp_path):
+    r = reports(tmp_path)
+    link = LinkTest()
+    state = {"telemetry": {}, "starlink": {}}
+    check = pc.PreflightCheck(link, telemetry=lambda: state["telemetry"], starlink=lambda: state["starlink"], reports=r)
+    opened = []
+    check.problemFound.connect(lambda: opened.append(1))
+    check.start()
+    assert check.running and link.running
+    link.finish("ok")
+    assert opened == [] and check.problems == [], "no flight controller is not a problem (owner)"
+    check.start()
+    state["starlink"] = {"blocked": True, "text": "антена оновлюється"}
+    link.finish("bad")
+    assert opened == [1] and [p["label"] for p in check.problems] == ["Зв’язок", "Starlink"]
+
+
+def test_battery_and_gps_only_when_the_flight_controller_sends_them():
+    fc = {"connected": True, "cellVoltage": 3.4, "gpsFix": 1, "provider": "MSP"}
+    assert [p["label"] for p in pc.problems({}, fc, {})] == ["Батарея", "GPS"]
+    assert pc.problems({}, dict(fc, health="stale"), {}) == []
+    assert pc.problems({}, {"connected": True, "batteryRemaining": 55, "gpsFix": 3}, {}) == []
+    assert [p["label"] for p in pc.problems({}, {"connected": True, "batteryRemaining": 12}, {})] == ["Батарея"]
+    assert pc.problems({"level": "warning"}, {"connected": False, "cellVoltage": 3.0}, {}) == []

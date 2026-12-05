@@ -14,6 +14,9 @@ ColumnLayout {
  property color dot: theme.textDim
  property bool expanded: false
  property int titleWidth: 110
+ // A line that opens its own window (owner, 2026-12-05: «Пульт» in «Обладнання»): ▸ at the end, a click opens.
+ property bool opens: false
+ signal openRequested()
  default property alias extra: tail.data
  property alias below: under.data
  Layout.fillWidth: true
@@ -25,10 +28,10 @@ ColumnLayout {
   Text { text: line.title; color: theme.textDim; font.pixelSize: 13; Layout.preferredWidth: line.titleWidth; elide: Text.ElideRight }
   // A long value wraps (owner, 2.0.45 tests: nothing cut with «…»); the ▸ stays in one column at the right.
   Text { text: line.value; color: theme.text; font.pixelSize: 14; font.bold: true; wrapMode: Text.Wrap; Layout.fillWidth: true }
-  Text { text: line.detail === "" ? "" : (line.expanded ? "▾" : "▸"); color: theme.textDim; font.pixelSize: 13; Layout.preferredWidth: 14; Layout.alignment: Qt.AlignTop; horizontalAlignment: Text.AlignHCenter }
+  Text { text: line.opens ? "▸" : (line.detail === "" ? "" : (line.expanded ? "▾" : "▸")); color: theme.textDim; font.pixelSize: 13; Layout.preferredWidth: 14; Layout.alignment: Qt.AlignTop; horizontalAlignment: Text.AlignHCenter }
   Row { id: tail; spacing: 4 }
  }
  Text { objectName: "compactLineDetail"; visible: line.expanded && line.detail !== ""; text: line.detail; color: theme.textDim; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true; Layout.leftMargin: 18 }
  ColumnLayout { id: under; Layout.fillWidth: true; Layout.leftMargin: 18; visible: children.length > 0; spacing: 4 }
- TapHandler { enabled: line.detail !== ""; onTapped: line.expanded = !line.expanded }
+ TapHandler { enabled: line.opens || line.detail !== ""; onTapped: line.opens ? line.openRequested() : (line.expanded = !line.expanded) }
 }

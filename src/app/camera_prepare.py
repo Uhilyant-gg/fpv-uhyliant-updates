@@ -126,6 +126,21 @@ class CameraPreparation(QObject):
         item = next((x for x in self._devices.items if x.get("id") == device_id), {})
         return dict((item.get("openipcIdentity") or {}).get("prepared") or {})
 
+    @Slot(str, result="QVariantMap")
+    def blockFor(self, device_id):
+        """Why «Почати політ» waits for this camera (owner, 2026-12-05 «менше кнопок»: the flight screen only gets
+        a prepared camera). {} = nothing to wait for: prepared, or a camera the station does not prepare (not in
+        its own network, no agent in this build). Otherwise {state: "working" / "failed" / "no-video" /
+        "no-access", text, problem}. A flight controller is never needed for this."""
+        device_id = str(device_id or "")
+        item = next((x for x in self._devices.items if x.get("id") == device_id), None)
+        if item is None or not self.needs(item) or not _private(self._host(item)) or not self._binary.is_file():
+            return {}
+        state = self._states.get(device_id, "") or "working"
+        if state == "working":
+            return {"state": state, "text": "Готую камеру…", "problem": False}
+        return {"state": state, "text": TEXT.get(state, TEXT["failed"]), "problem": True}
+
     @Slot(str)
     def again(self, device_id):
         """«Підготувати ще раз»."""

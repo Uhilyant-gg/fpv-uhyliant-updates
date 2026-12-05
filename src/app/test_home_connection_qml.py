@@ -18,7 +18,7 @@ db.parent.mkdir(parents=True)
 c = sqlite3.connect(db)
 c.execute('CREATE TABLE devices(id TEXT PRIMARY KEY,name TEXT NOT NULL,type TEXT NOT NULL,host TEXT NOT NULL,port INTEGER NOT NULL,connection TEXT NOT NULL,notes TEXT NOT NULL,active INTEGER NOT NULL DEFAULT 0,identity_json TEXT NOT NULL DEFAULT "{}",last_observed_at INTEGER NOT NULL DEFAULT 0)')
 c.execute('CREATE TABLE streams(id TEXT PRIMARY KEY,device_id TEXT NOT NULL,name TEXT NOT NULL,kind TEXT NOT NULL,port INTEGER NOT NULL,path TEXT NOT NULL,protocol TEXT NOT NULL,enabled INTEGER NOT NULL DEFAULT 1)')
-c.execute('INSERT INTO devices VALUES(?,?,?,?,?,?,?,?,?,?)', ('c1', 'Квадрик', 'OpenIPC', '192.168.1.10', 80, 'Network', '', 0, json.dumps({'onboardingState': 'ready'}), 0))
+c.execute('INSERT INTO devices VALUES(?,?,?,?,?,?,?,?,?,?)', ('c1', 'Квадрик', 'OpenIPC', '192.168.1.10', 80, 'Network', '', 0, json.dumps({'onboardingState': 'ready', 'prepared': {'v': 1, 'password': 'own', 'agent': True, 'guard': True, 'video': True}}), 0))
 c.execute('INSERT INTO streams VALUES(?,?,?,?,?,?,?,?)', ('s1', 'c1', 'Основний', 'main', 554, '/stream=0', 'rtsp', 1))
 c.commit(); c.close()
 
@@ -170,6 +170,14 @@ def single_shot(delay, callback):
         one(window, 'cameraSettings').clicked.emit()
         app.processEvents()
         assert dialog.property('visible')
+        # «Обслуговування» (owner, 2026-12-05 «менше кнопок»): what is rarely needed, in the camera's ⚙.
+        visible = lambda name: window.findChild(QObject, name).property('visible')
+        assert visible('cameraCheck') and visible('cameraReboot'), 'check and restart are here'
+        assert not visible('cameraPrepareAgain'), 'only when «Підготовка» has ✗'
+        assert visible('fcUartAudit') and visible('fcLinkManualToggle'), 'no flight controller found for this camera yet'
+        window.findChild(QObject, 'cameraReboot').clicked.emit()
+        app.processEvents()
+        assert visible('cameraRebootRow'), 'it asks first'
         window.findChild(QObject, 'cameraArchive').clicked.emit()
         app.processEvents()
         assert not dialog.property('visible')

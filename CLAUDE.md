@@ -107,17 +107,26 @@
 - 2.0.48 (2026-12-05): RELEASED to the test channel on «випускай» (PR #268, run 47506564298 green; public
   manifest = 2.0.48; check list page «Тести 2.0.48»): crash reports, agent always on + OSD «Керування по IP»,
   «Втрачено», own camera passwords, forget at power-off, «Підготовка камери». Next: the owner's result.
-- FEWER BUTTONS (owner, 2026-12-05; agreed, NOT started — do it in a NEW session): the flight bar stays as it is
-  (owner: «це не чіпай»). «Обладнання» on the flight screen = state only, no action buttons; «Пульт» moves into
-  it as a line (▸ opens the sticks/switches) and leaves the bar. Everything not needed in flight goes to the
-  camera's ⚙ on the home card, section «Обслуговування»: «Перевірити камеру», «Підготувати ще раз» (only when the
-  «Підготовка» line has ✗), «Перезавантажити камеру», «Перевірити UART» and «Задати порт вручну…» (only when the
-  station found no FC). «Почати політ» waits for «Підготовка камери» («Готую камеру…» / red reason), but a camera
-  WITHOUT a flight controller must still be allowed onto the flight screen (owner). «Підготовка до польоту» button
-  leaves «Обладнання»; the owner: preparation happens during/after flashing; the daily checks (link test,
-  battery, GPS, Starlink) run silently at «Почати політ», the window opens only on a problem (owner chose А). Reports (owner chose А): no «Звіт…» buttons anywhere; home menu «Польотні
-  логи» gets a tab «Звіти» the station fills by itself (camera report before/after every flashing, crash
-  reports, link report when there were problems); «Зв’язок» → «Звіт» and «Звіт до й після прошивки» go.
+- FEWER BUTTONS (owner, 2026-12-05; DONE, NOT released, goes with the next release; NOT verified on hardware): the
+  flight bar unchanged except «Пульт» left it. «Обладнання» (HardwarePanel) = state only, no buttons; «Пульт» is a
+  line whose ▸ opens ControllerPanel (CompactLine.opens). The camera's ⚙ on the home card (CameraSettingsDialog,
+  now scrolls) has «Обслуговування»: «Перевірити камеру» (cameraGuard.checkFor), «Підготувати ще раз» (only when
+  «Підготовка» has ✗ or preparation failed), «⟳ Перезавантажити камеру» (asks first; cameraGuard.rebootFor: on
+  the home screen «no FC data at all» counts as the ground, the UART audit's rule `not_armed`; the flight screen's
+  reboot rule unchanged), «Перевірити UART» / «Задати порт вручну…» (fcLink.auditUartsFor / setManualFor, only
+  while fcLink.hasFcFor(id) is false); results shown only for that camera (reportFor / uartAuditFor); nothing
+  while someone in the group flies it. «Почати політ» / «▶ Політ» wait for «Підготовка камери»
+  (cameraPrepare.blockFor: «Готую камеру…» amber / red reason under the card's name; no wait for a camera outside
+  the station's network, a build without the agent, and never for a flight controller). At «Почати політ» the
+  station runs the daily checks silently (preflight_check.py: 20 s link test, then link «bad», battery <3,5 В/банку
+  or <20 %, no GPS fix (not CRSF), Starlink blocked; no FC = no battery/GPS problem); «Передпольотна перевірка»
+  opens only on a problem, with a red box of what was found. «✓ Підготовка до польоту» and every «Звіт…» button
+  are gone («Зв’язок» keeps only a «Виправлення» line when a safe fix exists; HardwareE2EPanel deleted, the runtime
+  stays for FirmwareCenter). «Польотні логи» → tab «Звіти» (ReportsPanel, station_reports.py, DATA/reports, newest
+  100): the camera before/after every flashing (network update: firmware_update_session states; adapter/
+  programmer: camera_flash «flash» step) with the station's diagnostics, crash reports (DATA/crash-reports), a link
+  report after a flight with outages or a silent-check problem. A click opens the file.
+  Follow-ups to offer the owner: «Обладнання» → «Польотник» stays red for a camera without an FC.
 - NEXT TOPIC (owner, 2026-12-05: «переходимо до прошивки камери, агента, безпеки при втраті дрона і тому
   подібне»): start in a NEW session. Camera firmware (flashing verified on the real SSC30KQ), the camera agent
   (P0.12: step 1 status stream + the age of the last control frame on the OSD; step 4 FEC / packet repeat — both

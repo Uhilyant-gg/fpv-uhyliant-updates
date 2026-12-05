@@ -187,3 +187,17 @@ def test_msp_answers_reach_the_msp_reader_and_questions_are_asked(tmp_path):
     rt.setManual("/dev/ttyS2", 115200, "MSP")
     rt.setActive(True)
     assert msp.telemetry["link"]["fcVariant"] == "INAV"
+
+
+def test_one_camera_from_its_settings_on_the_home_screen(tmp_path):
+    """«Менше кнопок» (owner, 2026-12-05): «Задати порт вручну…» and «Перевірити UART» moved to the camera's ⚙,
+    shown only while the station found no flight controller for that camera."""
+    rt = fl.FcLinkRuntime(Devices(), Connections(), lambda h: None, tmp_path / "fc.json", run_async=False)
+    assert rt.hasFcFor("other") is False
+    rt.setManualFor("other", "/dev/ttyS2", 115200, "MSP")
+    assert rt.hasFcFor("other") is True and rt.manualFor("other")["protocol"] == "MSP"
+    assert rt.manual == {}, "the flying camera's settings are its own"
+    rt.setManualFor("other", "", 0, "")
+    assert rt.hasFcFor("other") is False
+    rt._store["found-one"] = {"found": {"port": "/dev/ttyS2", "baud": 57600, "protocol": "MAVLink"}}
+    assert rt.hasFcFor("found-one") is True

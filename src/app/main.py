@@ -486,7 +486,9 @@ def main():
     from camera_guard import CameraGuard
 
     # Our small guard on the camera: network watchdog, Wi-Fi off after ARM, integrity check.
-    camera_guard = CameraGuard(d, connections, dish_shell, armed=lambda: (telemetry.telemetry or {}).get('armed'))
+    camera_guard = CameraGuard(
+        d, connections, dish_shell, armed=lambda: (telemetry.telemetry or {}).get('armed'), on_ground=not_armed
+    )
     if not x.first_run_acceptance_smoke:
         camera_features.start()
         camera_guard.start()
@@ -740,12 +742,28 @@ def main():
 
     dns_ping = DnsPingRuntime()
     link_test = LinkTestRuntime(link_test_sample, probe=lambda: connections.probeSelected(d.activeId))
+    # «Польотні логи» → «Звіти» and the silent check at «Почати політ» (owner, 2026-12-05, «менше кнопок»).
+    from preflight_check import PreflightCheck
+    from station_reports import StationReports
+
+    station_reports = StationReports(DATA / 'reports', DATA / 'crash-reports', diagnostics=diag, version=VERSION)
+    station_reports.watch_firmware_session(fwsession)
+    station_reports.watch_camera_flash(camera_flash)
+    station_reports.watch_flight(black_box, link_doctor)
+    preflight_check = PreflightCheck(
+        link_test,
+        telemetry=lambda: telemetry.telemetry or {},
+        starlink=lambda: starlink_dish.safety,
+        reports=station_reports,
+    )
     app._runtime_refs = app._runtime_refs + (
         starlink_dish,
         camera_features,
         camera_audio,
         black_box,
         link_test,
+        station_reports,
+        preflight_check,
         map_marks,
         wind_runtime,
         map_tiles,
@@ -801,6 +819,8 @@ def main():
         ('cameraAudio', camera_audio),
         ('blackBox', black_box),
         ('linkTest', link_test),
+        ('stationReports', station_reports),
+        ('preflightCheck', preflight_check),
         ('dnsPing', dns_ping),
         ('mapMarks', map_marks),
         ('windRuntime', wind_runtime),
