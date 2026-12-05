@@ -131,7 +131,7 @@ def test_the_key_never_goes_on_the_wire_and_old_frames_never_come_back(tmp_path,
         sock.sendto(ca.build_frame(4, [], KEY, kind=2), addr)  # a replayed status request: no answer
         with pytest.raises(socket.timeout):
             sock.recv(64)
-        assert ca.parse_status(b"UH\x03\x82" + bytes(28 + ca.MAC_LEN), KEY) is None  # untagged answer
+        assert ca.parse_status(b"UH\x04\x82" + bytes(42 + ca.MAC_LEN), KEY) is None  # untagged answer
     finally:
         proc.kill()
 
@@ -328,6 +328,17 @@ def test_station_installs_sends_and_checks(tmp_path):
     assert again.failsafe == "values" and again.failsafeValues == [1500, 1600, 1000, 1400, 1000] and not again.enabled
 
 
+def test_every_control_frame_goes_twice(tmp_path):
+    agent, shell, sock, telemetry, actions = make(tmp_path)
+    agent.setEnabled(True)
+    agent._send()
+    assert len(sock.sent) == 1 and agent._copy_timer.isActive() and agent._copy_timer.interval() == ca.COPY_MS
+    agent._send_copy()
+    assert len(sock.sent) == 2 and sock.sent[0] == sock.sent[1], "the same frame, same seq: the camera drops the copy"
+    agent._send_copy()
+    assert len(sock.sent) == 2, "one copy only"
+
+
 def test_nothing_sent_without_the_radio(tmp_path):
     agent, shell, sock, telemetry, actions = make(tmp_path)
     agent.setEnabled(True)
@@ -393,9 +404,29 @@ def test_close_stops_the_agent_on_the_ground_and_forgets_it_in_the_air(tmp_path)
     assert shell.ran == [ca.FORGET] and "killall" not in ca.FORGET
 
 
-def status_bytes(seq, state=1, frames=0, age=12, control=1, temp=0x7FFF, load=0xFFFF, metrics=b"", key=KEY):
-    head = b"UH\x03\x82" + struct.pack(
-        "<IBIIHBBhHIBH", seq, state, frames, 0, age, 0, control, temp, load, 3600, 1 if metrics else 0, len(metrics)
+def status_bytes(
+    seq, state=1, frames=0, age=12, control=1, temp=0x7FFF, load=0xFFFF, metrics=b"", key=KEY, fec=(0, 0, 0, 0, 0, 0)
+):
+    pct, flags, flows, data, spares, copies = fec
+    head = b"UH\x04\x82" + struct.pack(
+        "<IBIIHBBhHIBBBIIIH",
+        seq,
+        state,
+        frames,
+        0,
+        age,
+        0,
+        control,
+        temp,
+        load,
+        3600,
+        (1 if metrics else 0) | flags,
+        pct,
+        flows,
+        data,
+        spares,
+        copies,
+        len(metrics),
     )
     body = head + metrics
     return body + ca.mac(key, body)
@@ -417,7 +448,12 @@ def test_status_parse_roundtrip():
         "uptimeS": 3600,
         "metricsOk": True,
         "sent": {"0": 4012},
+        "fec": {"pct": 0, "watching": False, "samePort": False, "flows": 0, "data": 0, "spares": 0},
+        "copies": 0,
     }
+    fec = ca.parse_status(status_bytes(2, fec=(18, 6, 1, 900, 120, 77)), KEY)
+    assert fec["fec"] == {"pct": 18, "watching": True, "samePort": True, "flows": 1, "data": 900, "spares": 120}
+    assert fec["copies"] == 77
     unknown = ca.parse_status(status_bytes(1, control=0), KEY)
     assert unknown["tempC"] is None and unknown["load"] is None and unknown["sent"] == {} and not unknown["control"]
     assert ca.parse_status(b"junk", KEY) is None
@@ -573,3 +609,67 @@ def test_simulation_starts_nothing(tmp_path):
     agent.simulate(lambda: {})
     agent._ensure()
     assert not shell.ran and not shell.files
+
+
+def test_a_copy_of_a_control_frame_is_dropped_quietly_and_never_applied_twice(tmp_path, agent_binary):
+    proc, sock, addr, out = start(tmp_path, agent_binary)
+    try:
+        first = ca.build_frame(1, [1500] * 4, KEY)
+        sock.sendto(first, addr)
+        sock.sendto(first, addr)  # the station's copy, 5 ms later
+        second = ca.build_frame(2, [1600] * 4, KEY)
+        sock.sendto(second, addr)
+        sock.sendto(first, addr)  # a late copy of an older frame: refused, it never goes back
+        sock.sendto(second, addr)
+        time.sleep(0.1)
+        st = status(sock, addr, 3)
+        assert st["frames"] == 2 and st["copies"] == 2 and st["rejected"] == 1
+        assert msp_frames(out.read_bytes())[-1] == [1600] * 4
+    finally:
+        proc.kill()
+
+
+def rtp_packet(seq, ts, marker=False, size=300, ssrc=0x1234):
+    import random
+
+    header = struct.pack("!BBHII", 0x80, (0x80 if marker else 0) | 97, seq & 0xFFFF, ts, ssrc)
+    return header + bytes(random.getrandbits(8) for _ in range(size))
+
+
+def test_spares_for_the_video_match_the_station_and_rebuild_lost_packets(tmp_path, agent_binary):
+    import video_fec as vf
+
+    station = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    station.bind(("127.0.0.1", 0))
+    station.settimeout(1)
+    video_port = free_port()
+    extra = f"fec_test={video_port}\nfec_to=127.0.0.1:{station.getsockname()[1]}\n"
+    proc, sock, addr, out = start(tmp_path, agent_binary, control=False, extra=extra)
+    camera = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        sock.sendto(ca.build_status_request(1, 25, KEY), addr)
+        assert ca.parse_status(sock.recv(2048), KEY)["fec"]["pct"] == 25
+        frame = [rtp_packet(65530 + i, 9000, marker=i == 9, size=200 + 37 * i) for i in range(10)]
+        for packet in frame:
+            camera.sendto(packet, ("127.0.0.1", video_port))
+        spares = [station.recv(4096) for _ in range(3)]  # 25 % of 10 packets = 3 spares
+        assert spares == vf.encode([p for p in frame], 3), "the camera's spares are the station's own math"
+        receiver = vf.FecReceiver()
+        passed = []
+        for i, packet in enumerate(frame):
+            if i not in (2, 3, 7):  # lost on the way
+                passed += receiver.feed(packet, 0.0)
+        for spare in spares:
+            passed += receiver.spare(spare, 0.001)
+        assert [p for p, _ in passed] == frame, "every lost packet rebuilt, the order kept"
+        # Off: no spares any more.
+        sock.sendto(ca.build_status_request(2, 0, KEY), addr)
+        st = ca.parse_status(sock.recv(2048), KEY)
+        assert st["fec"]["pct"] == 0 and st["fec"]["data"] == 10 and st["fec"]["spares"] == 3
+        camera.sendto(rtp_packet(1, 10000, marker=True), ("127.0.0.1", video_port))
+        with pytest.raises(socket.timeout):
+            station.recv(4096)
+    finally:
+        proc.kill()
+        camera.close()
+        station.close()

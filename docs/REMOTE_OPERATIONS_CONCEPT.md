@@ -173,6 +173,10 @@ To try on a camera: whether an IDR request exists in the installed build.
   then the bitrate. The presets window shows «AUTO» (sliders) and «ЗАРАЗ» (each camera: mode, what it
   is set to, why, what comes in). With the camera agent (P0.12) «Авто» also gets FEC and packet repeat
   («weak link modes»): RTSP from majestic has neither. No AV1: the SSC30KQ encodes H.264/H.265 only.
+  «Захист від втрат» (owner, 2026-12-05): spare packets per frame from the camera agent, inside the
+  preset's bitrate (never on top of it), none while nothing is lost; per preset Авто (only scattered losses,
+  default) / Увімкнено / Вимкнено; nothing re-requested, no queue, a packet waits ≤15 ms. Every control
+  frame goes twice, 5 ms apart.
 - PC keyboard: key 1 turns on "Auto"; keys 2…0 switch the camera presets, 2 is the weakest link,
   up to 0. Choosing a preset by hand turns Auto off.
 - A controller channel swaps the streams (main ↔ additional).

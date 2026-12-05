@@ -20,11 +20,25 @@
  * old frame can never be played again. Status answers (type 2) tell the station the agent's state and the
  * camera's health and are tagged the same way.
  *
+ * The station sends every control frame twice, ≈5 ms apart (owner, 2026-12-05, «К1»): the copy carries the same
+ * sequence number and tag, so it is dropped quietly here (counted as a copy, never as an error) and a frame is
+ * never applied twice or late.
+ *
+ * Spare packets for the video (FEC, owner, 2026-12-05, «В1»): the agent watches the RTP video majestic sends
+ * out (a packet socket, outgoing UDP that looks like RTP video) and after each frame sends a few Reed–Solomon
+ * parity packets to the same address and port, from the same source port (a raw socket), so they pass the same
+ * routers and firewalls as the video. The video itself is never touched or delayed. How many: the percent the
+ * station asks for in every status request (0 = none, the packet socket is closed then). Format and math:
+ * the station's video_fec.py.
+ *
  * Config, one key=value per line:
  *   key=<32 hex>  udp=5770  control=0|1
  *   port=/dev/ttyS2  baud=115200  protocol=msp|mavlink   (needed only with control=1)
  *   failsafe=stop|hold|values  timeout_ms=500  hold_ms=1000  fs=1500,1500,1000,1500,...
  *   metrics=127.0.0.1:80  temp_cmd=ipcinfo --temp      (tests point them elsewhere)
+ *   fec=0                     (spares in %, until the station asks otherwise)
+ *   fec_test=<udp port>  fec_to=<ipv4>:<port>   (tests only: the video comes to this port instead of being
+ *                                                 watched, the spares go to fec_to over plain UDP)
  *
  * Build: zig cc -target arm-linux-musleabihf -Os -static (tools/build_agent.py). Tests run it natively.
  */
@@ -32,6 +46,9 @@
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/filter.h>
+#include <linux/if_ether.h>
+#include <linux/if_packet.h>
 #include <netinet/in.h>
 #include <pthread.h>
 #include <signal.h>
@@ -46,7 +63,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define VERSION 3
+#define VERSION 4
 #define METRICS_MAX 700 /* bytes of /metrics lines in one status answer */
 #define MAX_CH 16
 #define KEY_LEN 16
@@ -67,12 +84,16 @@ static int control = 0;
 static char metrics_host[64] = "127.0.0.1";
 static int metrics_port = 80;
 static char temp_cmd[128] = "ipcinfo --temp";
+static int fec_pct = 0, fec_test_port = 0;
+static char fec_to_host[64] = "";
+static int fec_to_port = 0;
 
 static uint16_t ch[MAX_CH];
 static int ch_count = 0;
 static uint32_t last_seq = 0;
 static int64_t last_frame_ms = -1;
-static uint32_t frames = 0, rejected = 0, sent = 0;
+static uint32_t frames = 0, rejected = 0, sent = 0, copies = 0;
+static uint8_t last_tag[MAC_LEN];
 static uint8_t mav_seq = 0;
 
 static int64_t now_ms(void) {
@@ -105,6 +126,13 @@ static void load_config(const char *path) {
             if (colon) { *colon = 0; metrics_port = atoi(colon + 1); }
             snprintf(metrics_host, sizeof metrics_host, "%s", v);
         }
+        else if (!strcmp(line, "fec")) fec_pct = atoi(v);
+        else if (!strcmp(line, "fec_test")) fec_test_port = atoi(v);
+        else if (!strcmp(line, "fec_to")) {
+            char *colon = strrchr(v, ':');
+            if (colon) { *colon = 0; fec_to_port = atoi(colon + 1); }
+            snprintf(fec_to_host, sizeof fec_to_host, "%s", v);
+        }
         else if (!strcmp(line, "baud")) baud = atoi(v);
         else if (!strcmp(line, "protocol")) mavlink = !strcmp(v, "mavlink");
         else if (!strcmp(line, "udp")) udp_port = atoi(v);
@@ -128,6 +156,8 @@ static void load_config(const char *path) {
     if (timeout_ms < 100) timeout_ms = 100;
     if (hold_ms < 0) hold_ms = 0;
     if (hold_ms > 5000) hold_ms = 5000;
+    if (fec_pct < 0) fec_pct = 0;
+    if (fec_pct > 50) fec_pct = 50;
     if (!have_key || (control && !port[0])) { fprintf(stderr, "uhagent: config needs a key (and a port for control)\n"); exit(2); }
 }
 
@@ -367,6 +397,284 @@ static void *health_loop(void *unused) {
     return NULL;
 }
 
+
+/* ---- spare packets for the video (FEC) ------------------------------------------------------------------ */
+#define FEC_MAX_K 48    /* data packets in one group (a big key frame is cut into several) */
+#define FEC_MAX_M 16    /* spares in one group */
+#define FEC_Y 16        /* Cauchy matrix: x_j = j, y_i = FEC_Y + i */
+#define FEC_SYM 1504    /* a symbol: the packet's length (2 bytes) and up to 1502 bytes of it */
+#define FEC_FLOWS 4
+#define FEC_GROUP_MS 40 /* a group with no new packet this long is closed (its spares go out) */
+#define ZT_PORT 9993    /* ZeroTier's own UDP: never taken for video */
+
+static uint8_t gf_exp[512], gf_log[256], gf_mul[256][256];
+static uint32_t fec_data = 0, fec_spares = 0;
+static int fec_sock = -1, raw4 = -1, raw6 = -1, plain4 = -1, plain6 = -1, fec_raw_ok = 0;
+
+typedef struct {
+    int used, open, rows, k, maxlen;
+    int64_t last_ms;
+    int v6;
+    uint8_t src[16], dst[16];
+    uint16_t sport, dport, first, next;
+    uint32_t ssrc, ts;
+    uint8_t acc[FEC_MAX_M][FEC_SYM];
+} fec_flow;
+static fec_flow flows[FEC_FLOWS];
+
+static void gf_init(void) {
+    int x = 1;
+    for (int i = 0; i < 255; i++) {
+        gf_exp[i] = (uint8_t)x;
+        gf_log[x] = (uint8_t)i;
+        x <<= 1;
+        if (x & 0x100) x ^= 0x11D;
+    }
+    for (int i = 255; i < 512; i++) gf_exp[i] = gf_exp[i - 255];
+    for (int a = 0; a < 256; a++)
+        for (int b = 0; b < 256; b++) gf_mul[a][b] = (a && b) ? gf_exp[gf_log[a] + gf_log[b]] : 0;
+}
+
+static uint8_t coef(int j, int i) { return gf_exp[255 - gf_log[j ^ (FEC_Y + i)]]; }
+
+static int spares_for(int k) {
+    if (fec_pct <= 0 || k <= 0) return 0;
+    int m = (k * fec_pct + 99) / 100;
+    return m < 1 ? 1 : m > FEC_MAX_M ? FEC_MAX_M : m;
+}
+
+static uint16_t csum_add(uint32_t sum, const uint8_t *p, size_t n) {
+    for (size_t i = 0; i + 1 < n; i += 2) sum += (uint32_t)(p[i] << 8 | p[i + 1]);
+    if (n & 1) sum += (uint32_t)(p[n - 1] << 8);
+    while (sum >> 16) sum = (sum & 0xFFFF) + (sum >> 16);
+    return (uint16_t)sum;
+}
+
+/* One spare: UDP from the video's own source port when the raw socket works, else plain UDP. */
+static void fec_send(fec_flow *f, const uint8_t *body, size_t n) {
+    uint8_t pkt[8 + 12 + FEC_SYM];
+    size_t len = 8 + n;
+    pkt[0] = f->sport >> 8; pkt[1] = f->sport & 0xff; pkt[2] = f->dport >> 8; pkt[3] = f->dport & 0xff;
+    pkt[4] = (uint8_t)(len >> 8); pkt[5] = (uint8_t)len; pkt[6] = 0; pkt[7] = 0;
+    memcpy(pkt + 8, body, n);
+    uint8_t pseudo[40];
+    int alen = f->v6 ? 16 : 4;
+    memcpy(pseudo, f->src, alen);
+    memcpy(pseudo + alen, f->dst, alen);
+    uint32_t sum = csum_add(0, pseudo, 2 * alen) + 17 + (uint32_t)len;
+    uint16_t c = (uint16_t)~csum_add(sum, pkt, len);
+    if (!c) c = 0xFFFF;
+    pkt[6] = c >> 8; pkt[7] = c & 0xff;
+    int sent_ok = 0;
+    if (f->v6) {
+        struct sockaddr_in6 a = {0};
+        a.sin6_family = AF_INET6;
+        memcpy(&a.sin6_addr, f->dst, 16);
+        if (raw6 >= 0 && sendto(raw6, pkt, len, 0, (struct sockaddr *)&a, sizeof a) == (ssize_t)len) sent_ok = 1;
+        a.sin6_port = htons(f->dport);
+        if (!sent_ok && plain6 >= 0) sendto(plain6, body, n, 0, (struct sockaddr *)&a, sizeof a);
+    } else {
+        struct sockaddr_in a = {0};
+        a.sin_family = AF_INET;
+        memcpy(&a.sin_addr, f->dst, 4);
+        if (raw4 >= 0 && sendto(raw4, pkt, len, 0, (struct sockaddr *)&a, sizeof a) == (ssize_t)len) sent_ok = 1;
+        a.sin_port = htons(f->dport);
+        if (!sent_ok && plain4 >= 0) sendto(plain4, body, n, 0, (struct sockaddr *)&a, sizeof a);
+    }
+    fec_raw_ok = sent_ok;
+    fec_spares++;
+}
+
+static void fec_close(fec_flow *f) {
+    if (!f->open) return;
+    f->open = 0;
+    int m = spares_for(f->k);
+    if (m > f->rows) m = f->rows;
+    size_t l = (size_t)f->maxlen + 2;
+    uint8_t body[12 + FEC_SYM];
+    for (int j = 0; j < m; j++) {
+        body[0] = 'U'; body[1] = 'F'; body[2] = 1; body[3] = (uint8_t)j;
+        body[4] = f->first >> 8; body[5] = f->first & 0xff; body[6] = (uint8_t)f->k; body[7] = (uint8_t)m;
+        body[8] = f->ssrc >> 24; body[9] = (f->ssrc >> 16) & 0xff; body[10] = (f->ssrc >> 8) & 0xff;
+        body[11] = f->ssrc & 0xff;
+        memcpy(body + 12, f->acc[j], l);
+        fec_send(f, body, 12 + l);
+    }
+}
+
+/* One RTP packet on its way to the station: into its flow's group; the group's spares after its last packet. */
+static void fec_packet(int v6, const uint8_t *src, const uint8_t *dst, uint16_t sport, uint16_t dport,
+                       const uint8_t *rtp, int n, int64_t now) {
+    if (n < 12 || n > FEC_SYM - 2 || (rtp[0] & 0xC0) != 0x80 || (rtp[1] & 0x7F) < 96) return;
+    int alen = v6 ? 16 : 4;
+    uint16_t seq = (uint16_t)(rtp[2] << 8 | rtp[3]);
+    uint32_t ts = (uint32_t)rtp[4] << 24 | rtp[5] << 16 | rtp[6] << 8 | rtp[7];
+    uint32_t ssrc = (uint32_t)rtp[8] << 24 | rtp[9] << 16 | rtp[10] << 8 | rtp[11];
+    fec_flow *f = NULL, *spare = &flows[0];
+    for (int i = 0; i < FEC_FLOWS; i++) {
+        fec_flow *g = &flows[i];
+        if (g->used && g->v6 == v6 && g->ssrc == ssrc && g->dport == dport && !memcmp(g->dst, dst, alen)) { f = g; break; }
+        if (!g->used || g->last_ms < spare->last_ms) spare = g;
+    }
+    if (!f) {
+        f = spare;
+        fec_close(f);
+        memset(f, 0, sizeof *f - sizeof f->acc);
+        f->used = 1; f->v6 = v6; f->ssrc = ssrc; f->dport = dport;
+        memcpy(f->dst, dst, alen);
+    }
+    memcpy(f->src, src, alen);
+    f->sport = sport;
+    f->last_ms = now;
+    fec_data++;
+    if (f->open && (ts != f->ts || seq != f->next || f->k >= FEC_MAX_K)) fec_close(f);
+    if (!f->open) {
+        f->open = 1; f->k = 0; f->maxlen = 0; f->first = seq; f->ts = ts;
+        f->rows = spares_for(FEC_MAX_K);
+        for (int j = 0; j < f->rows; j++) memset(f->acc[j], 0, FEC_SYM);
+    }
+    uint8_t lenb[2] = {(uint8_t)(n >> 8), (uint8_t)n};
+    for (int j = 0; j < f->rows; j++) {
+        const uint8_t *t = gf_mul[coef(j, f->k)];
+        uint8_t *a = f->acc[j];
+        a[0] ^= t[lenb[0]]; a[1] ^= t[lenb[1]];
+        for (int b = 0; b < n; b++) a[2 + b] ^= t[rtp[b]];
+    }
+    if (n > f->maxlen) f->maxlen = n;
+    f->k++;
+    f->next = (uint16_t)(seq + 1);
+    if (rtp[1] & 0x80) fec_close(f);  /* the marker: the frame's last packet */
+}
+
+static void fec_tick(int64_t now) {
+    for (int i = 0; i < FEC_FLOWS; i++)
+        if (flows[i].open && now - flows[i].last_ms >= FEC_GROUP_MS) fec_close(&flows[i]);
+}
+
+static int fec_flows_live(int64_t now) {
+    int n = 0;
+    for (int i = 0; i < FEC_FLOWS; i++) n += flows[i].used && now - flows[i].last_ms < 2000;
+    return n;
+}
+
+/* Only outgoing UDP that looks like RTP video (version 2, a dynamic payload type), never ZeroTier's own. */
+static int fec_open_watch(void) {
+    static struct sock_filter code[] = {
+        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, SKF_AD_OFF + SKF_AD_PKTTYPE),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, PACKET_OUTGOING, 0, 31),
+        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, SKF_AD_OFF + SKF_AD_PROTOCOL),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, ETH_P_IP, 1, 0),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, ETH_P_IPV6, 15, 28),
+        /* IPv4 (4) */
+        BPF_STMT(BPF_LD | BPF_B | BPF_ABS, 9),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 17, 0, 26),
+        BPF_STMT(BPF_LD | BPF_H | BPF_ABS, 6),
+        BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, 0x1FFF, 24, 0),
+        BPF_STMT(BPF_LDX | BPF_B | BPF_MSH, 0),
+        BPF_STMT(BPF_LD | BPF_H | BPF_IND, 0),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, ZT_PORT, 21, 0),
+        BPF_STMT(BPF_LD | BPF_H | BPF_IND, 2),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, ZT_PORT, 19, 0),
+        BPF_STMT(BPF_LD | BPF_B | BPF_IND, 8),
+        BPF_STMT(BPF_ALU | BPF_AND | BPF_K, 0xC0),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0x80, 0, 16),
+        BPF_STMT(BPF_LD | BPF_B | BPF_IND, 9),
+        BPF_STMT(BPF_ALU | BPF_AND | BPF_K, 0x7F),
+        BPF_JUMP(BPF_JMP | BPF_JGE | BPF_K, 96, 12, 13),
+        /* IPv6 (20) */
+        BPF_STMT(BPF_LD | BPF_B | BPF_ABS, 6),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 17, 0, 11),
+        BPF_STMT(BPF_LD | BPF_H | BPF_ABS, 40),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, ZT_PORT, 9, 0),
+        BPF_STMT(BPF_LD | BPF_H | BPF_ABS, 42),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, ZT_PORT, 7, 0),
+        BPF_STMT(BPF_LD | BPF_B | BPF_ABS, 48),
+        BPF_STMT(BPF_ALU | BPF_AND | BPF_K, 0xC0),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0x80, 0, 4),
+        BPF_STMT(BPF_LD | BPF_B | BPF_ABS, 49),
+        BPF_STMT(BPF_ALU | BPF_AND | BPF_K, 0x7F),
+        BPF_JUMP(BPF_JMP | BPF_JGE | BPF_K, 96, 0, 1),
+        BPF_STMT(BPF_RET | BPF_K, 2048), /* 32: accept */
+        BPF_STMT(BPF_RET | BPF_K, 0),    /* 33: drop */
+    };
+    struct sock_fprog prog = {sizeof code / sizeof code[0], code};
+    int s = socket(AF_PACKET, SOCK_DGRAM | SOCK_NONBLOCK, htons(ETH_P_ALL));
+    if (s < 0) return -1;
+    if (setsockopt(s, SOL_SOCKET, SO_ATTACH_FILTER, &prog, sizeof prog) < 0) { close(s); return -1; }
+    return s;
+}
+
+static void fec_open_senders(void) {
+    if (raw4 < 0) raw4 = socket(AF_INET, SOCK_RAW, IPPROTO_UDP);
+    if (raw6 < 0) raw6 = socket(AF_INET6, SOCK_RAW, IPPROTO_UDP);
+    if (plain4 < 0) plain4 = socket(AF_INET, SOCK_DGRAM, 0);
+    if (plain6 < 0) plain6 = socket(AF_INET6, SOCK_DGRAM, 0);
+}
+
+/* The station's percent: the watch opens when spares are wanted and closes (no cost at all) at 0. */
+static void fec_set(int pct) {
+    if (pct < 0) pct = 0;
+    if (pct > 50) pct = 50;
+    if (pct == fec_pct && (pct == 0) == (fec_sock < 0)) return;
+    for (int i = 0; i < FEC_FLOWS; i++) fec_close(&flows[i]);
+    fec_pct = pct;
+    if (fec_test_port) return;  /* tests: the test socket stays open */
+    if (pct > 0 && fec_sock < 0) {
+        fec_sock = fec_open_watch();
+        fec_open_senders();
+    } else if (pct == 0 && fec_sock >= 0) {
+        close(fec_sock);
+        fec_sock = -1;
+    }
+}
+
+static void fec_read(int64_t now) {
+    uint8_t b[2048];
+    for (int burst = 0; burst < 64; burst++) {
+        if (fec_test_port) {
+            int n = (int)recv(fec_sock, b, sizeof b, MSG_DONTWAIT);
+            if (n <= 0) return;
+            if (!fec_pct) continue;
+            uint8_t src[16] = {127, 0, 0, 1}, dst[16] = {0};
+            inet_pton(AF_INET, fec_to_host, dst);
+            fec_packet(0, src, dst, (uint16_t)fec_test_port, (uint16_t)fec_to_port, b, n, now);
+            continue;
+        }
+        struct sockaddr_ll from;
+        socklen_t fl = sizeof from;
+        int n = (int)recvfrom(fec_sock, b, sizeof b, MSG_DONTWAIT, (struct sockaddr *)&from, &fl);
+        if (n <= 0) return;
+        if (from.sll_pkttype != PACKET_OUTGOING) continue;
+        if (ntohs(from.sll_protocol) == ETH_P_IP && n >= 20 && (b[0] >> 4) == 4 && b[9] == 17) {
+            int ihl = (b[0] & 0x0F) * 4;
+            if (n < ihl + 8) continue;
+            const uint8_t *u = b + ihl;
+            fec_packet(0, b + 12, b + 16, (uint16_t)(u[0] << 8 | u[1]), (uint16_t)(u[2] << 8 | u[3]), u + 8, n - ihl - 8, now);
+        } else if (ntohs(from.sll_protocol) == ETH_P_IPV6 && n >= 48 && (b[0] >> 4) == 6 && b[6] == 17) {
+            const uint8_t *u = b + 40;
+            fec_packet(1, b + 8, b + 24, (uint16_t)(u[0] << 8 | u[1]), (uint16_t)(u[2] << 8 | u[3]), u + 8, n - 48, now);
+        }
+    }
+}
+
+static int fec_start(void) {
+    gf_init();
+    if (fec_test_port) {
+        struct sockaddr_in a = {0};
+        a.sin_family = AF_INET;
+        a.sin_port = htons((uint16_t)fec_test_port);
+        a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        fec_sock = socket(AF_INET, SOCK_DGRAM, 0);
+        if (fec_sock < 0 || bind(fec_sock, (struct sockaddr *)&a, sizeof a) < 0) return -1;
+        plain4 = socket(AF_INET, SOCK_DGRAM, 0);
+        return 0;
+    }
+    int pct = fec_pct;
+    fec_pct = -1;
+    fec_set(pct);
+    return 0;
+}
+
 static int state_at(int64_t now) {
     if (last_frame_ms < 0) return ST_IDLE;
     int64_t age = now - last_frame_ms;
@@ -376,7 +684,8 @@ static int state_at(int64_t now) {
 }
 
 /* Packet: "UH" version type(1 = channels, 2 = status) seq(u32 LE) count(u8) count*u16 LE, then
- * HMAC-SHA256(key, everything before) cut to 16 bytes. */
+ * HMAC-SHA256(key, everything before) cut to 16 bytes. A status request carries one value: the spares for the
+ * video in % (0 = none). */
 static void handle(int sock, const uint8_t *b, int n, struct sockaddr_storage *from, socklen_t fromlen) {
     if (n < 9 + MAC_LEN || b[0] != 'U' || b[1] != 'H' || b[2] != VERSION) { rejected++; return; }
     int count = b[8];
@@ -387,9 +696,15 @@ static void handle(int sock, const uint8_t *b, int n, struct sockaddr_storage *f
     uint32_t seq = b[4] | b[5] << 8 | b[6] << 16 | (uint32_t)b[7] << 24;
     int64_t now = now_ms();
     /* Only newer than anything seen with this key (channels and status share the count): no replay. */
-    if (seq <= last_seq) { rejected++; return; }
+    if (seq <= last_seq) {
+        /* The station's copy of the frame just taken (same number, same tag): dropped quietly, never applied. */
+        if (seq == last_seq && !memcmp(b + n - MAC_LEN, last_tag, MAC_LEN)) { copies++; return; }
+        rejected++;
+        return;
+    }
     if (b[3] != 1 && b[3] != 2) { rejected++; return; }
     last_seq = seq;
+    memcpy(last_tag, b + n - MAC_LEN, MAC_LEN);
     if (b[3] == 1) {
         ch_count = count > MAX_CH ? MAX_CH : count;
         for (int i = 0; i < ch_count; i++) {
@@ -399,10 +714,12 @@ static void handle(int sock, const uint8_t *b, int n, struct sockaddr_storage *f
         last_frame_ms = now;
         frames++;
     } else if (b[3] == 2) {
+        if (count >= 1) fec_set(b[9] | b[10] << 8);
         /* Status (little endian): "UH" version 0x82 seq state frames(u32) rejected(u32) age_ms(u16) failsafe
-         * control temp(i16, 0.1 °C) load(u16, ×100) uptime(u32 s) flags(bit 0: /metrics read) mlen(u16)
-         * then mlen bytes of /metrics lines, then the tag. */
-        uint8_t r[32 + METRICS_MAX + MAC_LEN], tag[32];
+         * control temp(i16, 0.1 °C) load(u16, ×100) uptime(u32 s) flags(bit 0: /metrics read, bit 1: the video
+         * is watched for spares, bit 2: spares go from the video's own port) fec_pct(u8) flows(u8)
+         * fec_data(u32) fec_spares(u32) copies(u32) mlen(u16) then mlen bytes of /metrics lines, then the tag. */
+        uint8_t r[46 + METRICS_MAX + MAC_LEN], tag[32];
         int64_t age = last_frame_ms < 0 ? 0xFFFF : now - last_frame_ms;
         r[0] = 'U'; r[1] = 'H'; r[2] = VERSION; r[3] = 0x82;
         memcpy(r + 4, b + 4, 4);
@@ -414,13 +731,15 @@ static void handle(int sock, const uint8_t *b, int n, struct sockaddr_storage *f
         uint16_t t = (uint16_t)temp_dc, mlen = (uint16_t)strlen(metrics_text);
         r[21] = t & 0xff; r[22] = t >> 8; r[23] = load_c & 0xff; r[24] = load_c >> 8;
         memcpy(r + 25, &uptime_s, 4);
-        r[29] = (uint8_t)(metrics_ok ? 1 : 0);
-        r[30] = mlen & 0xff; r[31] = mlen >> 8;
-        memcpy(r + 32, metrics_text, mlen);
+        r[29] = (uint8_t)((metrics_ok ? 1 : 0) | (fec_sock >= 0 ? 2 : 0) | (fec_raw_ok ? 4 : 0));
+        r[30] = (uint8_t)fec_pct; r[31] = (uint8_t)fec_flows_live(now);
+        memcpy(r + 32, &fec_data, 4); memcpy(r + 36, &fec_spares, 4); memcpy(r + 40, &copies, 4);
+        r[44] = mlen & 0xff; r[45] = mlen >> 8;
+        memcpy(r + 46, metrics_text, mlen);
         pthread_mutex_unlock(&health_lock);
-        hmac_sha256(r, 32 + mlen, tag);
-        memcpy(r + 32 + mlen, tag, MAC_LEN);
-        sendto(sock, r, 32 + mlen + MAC_LEN, 0, (struct sockaddr *)from, fromlen);
+        hmac_sha256(r, 46 + mlen, tag);
+        memcpy(r + 46 + mlen, tag, MAC_LEN);
+        sendto(sock, r, 46 + mlen + MAC_LEN, 0, (struct sockaddr *)from, fromlen);
         (void)sent;
     }
 }
@@ -449,6 +768,7 @@ int main(int argc, char **argv) {
         addr4.sin_addr.s_addr = htonl(INADDR_ANY);
         if (sock < 0 || bind(sock, (struct sockaddr *)&addr4, sizeof addr4) < 0) { perror("uhagent: udp"); return 3; }
     }
+    if (fec_start() < 0) { perror("uhagent: fec"); return 3; }
     int fd = -1;
     int64_t next = now_ms();
     for (;;) {
@@ -459,14 +779,23 @@ int main(int argc, char **argv) {
         fd_set rd;
         FD_ZERO(&rd);
         FD_SET(sock, &rd);
-        if (select(sock + 1, &rd, NULL, NULL, &tv) > 0) {
-            uint8_t b[128];
-            struct sockaddr_storage from;
-            socklen_t fl = sizeof from;
-            int n = (int)recvfrom(sock, b, sizeof b, 0, (struct sockaddr *)&from, &fl);
-            if (n > 0) handle(sock, b, n, &from, fl);
+        int top = sock;
+        if (fec_sock >= 0) {
+            FD_SET(fec_sock, &rd);
+            if (fec_sock > top) top = fec_sock;
+        }
+        if (select(top + 1, &rd, NULL, NULL, &tv) > 0) {
+            if (FD_ISSET(sock, &rd)) {
+                uint8_t b[128];
+                struct sockaddr_storage from;
+                socklen_t fl = sizeof from;
+                int n = (int)recvfrom(sock, b, sizeof b, 0, (struct sockaddr *)&from, &fl);
+                if (n > 0) handle(sock, b, n, &from, fl);
+            }
+            if (fec_sock >= 0 && FD_ISSET(fec_sock, &rd)) fec_read(now_ms());
         }
         now = now_ms();
+        fec_tick(now);
         if (now < next) continue;
         next += TICK_MS;
         if (next < now) next = now + TICK_MS;

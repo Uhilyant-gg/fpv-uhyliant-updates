@@ -30,7 +30,13 @@ Safety, decided here and kept simple:
   the agent's failsafe takes over;
 * an unknown arm state (no telemetry) counts as armed: nothing is switched then;
 * the station checks that the flight controller really takes the channels (its own RC read-back) and
-  says what to change in the flight controller when it does not.
+  says what to change in the flight controller when it does not;
+* every control frame goes twice, the copy COPY_MS later (owner, 2026-12-05, «К1»): a lost frame still
+  arrives, 5 ms late instead of 20; the copy has the same number and tag, so the agent drops it quietly and
+  never applies a frame twice or an old one.
+
+Spare packets for the video (owner, 2026-12-05, «В1», video_fec.py): every status request carries the spares
+in % the station wants; the agent then watches the video majestic sends and adds the spares after each frame.
 """
 
 from __future__ import annotations
@@ -45,13 +51,16 @@ import time
 from pathlib import Path
 
 import camera_metrics
-from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
+from PySide6.QtCore import Property, QObject, Qt, QTimer, Signal, Slot
 from simulation import NOT_SIMULATED, Simulated
 
 UDP_PORT = 5770
-VERSION = 3  # 2: HMAC-SHA256 tag instead of the key; 3: status with the camera's health and /metrics
+# 2: HMAC-SHA256 tag instead of the key; 3: status with the camera's health and /metrics; 4: copies of control
+# frames, spares for the video (the percent in the status request, their counts in the answer)
+VERSION = 4
 MAC_LEN = 16
 SEND_MS = 20
+COPY_MS = 5  # the copy of each control frame goes this much later (a short break takes only one of them)
 CHANNELS_MAX_AGE = 0.2  # s: older radio channels are not sent to the drone
 STATUS_MS = 500  # the camera's status 2×/s (P0.12 step 1)
 ANSWER_MAX_AGE = 1.5  # s: an older status = «камера не відповідає» on the OSD
@@ -61,7 +70,7 @@ ENSURE_MS = 5000  # how often the station checks that the agent runs on the conn
 SILENT_S = 20.0  # no status answer this long: the station looks whether the agent still runs
 RETRY_FAILED_S = 60.0  # the agent could not be put on the camera: next try after this
 RETRY_RUNNING_S = 30.0  # another agent runs and the drone may be flying: look again after this
-STATUS_HEAD = 32
+STATUS_HEAD = 46
 CHANNELS = 16
 AGENT = "/usr/bin/uhagent"
 CONF = "/etc/uhagent.conf"
@@ -94,10 +103,16 @@ def build_frame(seq: int, channels, key: bytes, kind: int = 1) -> bytes:
     return body + mac(key, body)
 
 
+def build_status_request(seq: int, fec_pct: int, key: bytes) -> bytes:
+    """A status request; its one value is the spares for the video in % (0 = none)."""
+    body = b"UH" + bytes([VERSION, 2]) + struct.pack("<IBH", seq & 0xFFFFFFFF, 1, max(0, min(50, int(fec_pct))))
+    return body + mac(key, body)
+
+
 def parse_status(data: bytes, key: bytes) -> dict | None:
     if len(data) < STATUS_HEAD + MAC_LEN or data[:2] != b"UH" or data[2] != VERSION or data[3] != 0x82:
         return None
-    mlen = struct.unpack_from("<H", data, 30)[0]
+    mlen = struct.unpack_from("<H", data, STATUS_HEAD - 2)[0]
     if len(data) != STATUS_HEAD + mlen + MAC_LEN:
         return None
     if not key or not hmac.compare_digest(mac(key, data[:-MAC_LEN]), data[-MAC_LEN:]):
@@ -105,6 +120,7 @@ def parse_status(data: bytes, key: bytes) -> dict | None:
     seq, state, frames, rejected, age, failsafe, control, temp, load, uptime, flags = struct.unpack_from(
         "<IBIIHBBhHIB", data, 4
     )
+    fec_pct, flows, fec_data, fec_spares, copies = struct.unpack_from("<BBIII", data, 30)
     metrics = data[STATUS_HEAD : STATUS_HEAD + mlen].decode("utf-8", "replace")
     return {
         "seq": seq,
@@ -119,6 +135,15 @@ def parse_status(data: bytes, key: bytes) -> dict | None:
         "uptimeS": uptime,
         "metricsOk": bool(flags & 1),
         "sent": camera_metrics.parse_sent(metrics) if flags & 1 else {},
+        "fec": {
+            "pct": fec_pct,
+            "watching": bool(flags & 2),
+            "samePort": bool(flags & 4),
+            "flows": flows,
+            "data": fec_data,
+            "spares": fec_spares,
+        },
+        "copies": copies,
     }
 
 
@@ -205,12 +230,19 @@ class CameraAgent(Simulated, QObject):
         self._sent: list = []
         self._sent_count = 0  # control frames sent this session
         self._counts: list = []  # (frames sent when asked, frames the camera had taken) per status answer
+        self._fec_pct = 0  # spares for the video the station wants (VideoFec sets it)
         self._message = ""
         self._failsafe, self._values = self._load()
         self._done.connect(self._finish)
         self._send_timer = QTimer(self)
         self._send_timer.setInterval(SEND_MS)
         self._send_timer.timeout.connect(self._send)
+        self._copy = None
+        self._copy_timer = QTimer(self)
+        self._copy_timer.setSingleShot(True)
+        self._copy_timer.setTimerType(Qt.TimerType.PreciseTimer)
+        self._copy_timer.setInterval(COPY_MS)
+        self._copy_timer.timeout.connect(self._send_copy)
         self._status_timer = QTimer(self)
         self._status_timer.setInterval(STATUS_MS)
         self._status_timer.timeout.connect(self._ask_status)
@@ -595,6 +627,8 @@ class CameraAgent(Simulated, QObject):
         if callable(feed) and self._enabled:
             feed(False)
         self._send_timer.stop()
+        self._copy_timer.stop()
+        self._copy = None
         self._status_timer.stop()
         self._close_socket()
         self._enabled = False
@@ -620,9 +654,25 @@ class CameraAgent(Simulated, QObject):
             return
         self._seq += 1
         self._sent = [int(round(v)) for v in channels]
+        frame = build_frame(self._seq, self._sent, self._key)
         try:
-            self._sock.sendto(build_frame(self._seq, self._sent, self._key), (self._host, UDP_PORT))
+            self._sock.sendto(frame, (self._host, UDP_PORT))
             self._sent_count += 1
+        except OSError:
+            pass
+        self._copy = (self._sock, self._host, frame)
+        self._copy_timer.start()
+
+    def _send_copy(self):
+        """The same frame again (same number and tag): the agent takes whichever comes first."""
+        pending, self._copy = self._copy, None
+        if pending is None:
+            return
+        sock, host, frame = pending
+        if sock is None or sock is not self._sock or host != self._host:
+            return  # the session or the address changed meanwhile
+        try:
+            sock.sendto(frame, (host, UDP_PORT))
         except OSError:
             pass
 
@@ -651,7 +701,7 @@ class CameraAgent(Simulated, QObject):
         self._seq += 1
         self._pings[self._seq] = (time.monotonic(), self._sent_count)
         try:
-            self._sock.sendto(build_frame(self._seq, [], self._key, kind=2), (self._host, UDP_PORT))
+            self._sock.sendto(build_status_request(self._seq, self._fec_pct, self._key), (self._host, UDP_PORT))
         except OSError:
             pass
         self.changed.emit()
@@ -682,6 +732,18 @@ class CameraAgent(Simulated, QObject):
                     pass
         cutoff = time.monotonic() - 10
         self._pings = {k: v for k, v in self._pings.items() if v[0] > cutoff}
+
+    # --- spare packets for the video ---------------------------------------------------------
+    def set_fec(self, pct: int):
+        """The spares for the video in % (0 = none): goes to the camera with the next status request."""
+        self._fec_pct = max(0, min(50, int(pct)))
+
+    def fec_state(self) -> dict | None:
+        """What the camera's agent does for the video's spares now; None while it does not answer."""
+        st = self._status
+        if not self._session or not st or time.monotonic() - self._status_at > ANSWER_MAX_AGE:
+            return None
+        return dict(st.get("fec") or {})
 
     def lost(self):
         """«Втрачено»: nothing more goes to the drone and the station forgets this agent's key at once. No SSH:

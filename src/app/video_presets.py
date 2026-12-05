@@ -12,6 +12,11 @@ A preset goes into the camera without a pause in the picture (owner, 2026-12-02)
 In flight this goes through a connection the station can log in to the camera on (local or
 ZeroTier); over a static IP or Starlink's public address the camera sends video only.
 Only fixed, validated values ever go into the commands.
+
+«Захист від втрат» (owner, 2026-12-05): every preset says whether the camera adds spare packets to the video
+(video_fec: «Авто», «Увімкнено», «Вимкнено»; «Авто» in the «Авто» mode too). The spares take part of the
+bitrate the pilot chose, never more: while they go, the main stream's encoder gets the bitrate minus their
+share (setReserve), and everything shown here (presets, «ЗАРАЗ», the flight bar) stays the pilot's figure.
 """
 
 from __future__ import annotations
@@ -19,12 +24,14 @@ from __future__ import annotations
 import base64
 import http.client
 import json
+import re
 import threading
 from pathlib import Path
 
 from PySide6.QtCore import Property, QObject, Signal, Slot
 
 import camera_setup as cs
+import video_fec
 from simulation import NOT_SIMULATED, Simulated
 
 AUTO_KEY = "1"
@@ -106,6 +113,7 @@ def build_ladder() -> dict:
             "fps": 30 if kbps < 3072 else 60,
             "bitrateKbps": kbps,
             "gopS": SAVER_GOP_S if kbps == SAVER_KBPS else (0.5 if kbps <= 2048 else 1),
+            "fec": "auto",
             "auto": True,
         }
     return ladder
@@ -193,6 +201,7 @@ def validate(preset, usb: bool = False) -> dict:
     ):
         raise ValueError("preset")
     clean = {"name": name, "size": size, "fps": fps, "bitrateKbps": kbps, "gopS": int(gop) if gop == int(gop) else gop}
+    clean["fec"] = preset.get("fec") if preset.get("fec") in video_fec.MODES else "auto"
     if preset.get("auto"):
         clean["auto"] = True
     return clean
@@ -253,6 +262,36 @@ def bitrate_commands(kbps: int, channel: int = 0) -> list[str]:
 
 
 API_FIELDS = (("size", "size"), ("fps", "fps"), ("bitrateKbps", "bitrate"), ("gopS", "gopSize"))
+
+
+RESERVE_MAX = 0.35  # the spares never take more of the bitrate than this
+RESERVE_STEP = 0.03  # a smaller change of their share is not worth a request to the camera
+
+
+def scaled_kbps(kbps, reserve) -> int:
+    """The encoder's bitrate when the spares take ``reserve`` of the pilot's bitrate."""
+    return max(MIN_KBPS, int(round(int(kbps) * (1.0 - float(reserve)))))
+
+
+def scaled_changes(changes: dict, reserve: float) -> tuple[dict, bool]:
+    """The main stream's bitrate in an API request made room for the spares; (changes, bitrate was in them)."""
+    section = changes.get("video0")
+    if not reserve or not isinstance(section, dict) or "bitrate" not in section:
+        return changes, isinstance(section, dict) and "bitrate" in section
+    return {**changes, "video0": {**section, "bitrate": scaled_kbps(section["bitrate"], reserve)}}, True
+
+
+def scaled_lines(lines, reserve) -> tuple[list, bool]:
+    """The same for the SSH way (cli -s .video0.bitrate N)."""
+    out, found = [], False
+    for line in lines:
+        match = re.fullmatch(r"cli -s \.video0\.bitrate (\d+)", line)
+        if match:
+            found = True
+            if reserve:
+                line = f"cli -s .video0.bitrate {scaled_kbps(match.group(1), reserve)}"
+        out.append(line)
+    return out, found
 
 
 def api_changes(preset: dict, channel: int = 0, now=None, rc_set: bool = False) -> dict:
@@ -471,6 +510,8 @@ class VideoPresetsRuntime(Simulated, QObject):
         self._auto_read = {}  # device id -> when «Авто» last read the stream back over SSH
         self._sim_regs = {}  # «Польотний екран з симуляцією»: «Авто» of each stream on the simulated link
         self._sim_now = {}  # «Польотний екран з симуляцією»: a stream set by hand, for show only
+        self._reserve = 0.0  # the spares' share of the main stream's bitrate wanted now (video_fec)
+        self._reserve_sent = {}  # device id -> the share the camera's encoder was last given
         self._done.connect(self._finish)
         if hasattr(devices, "changed"):
             devices.changed.connect(self.changed)
@@ -878,9 +919,20 @@ class VideoPresetsRuntime(Simulated, QObject):
             self._say(MESSAGES["unreachable"], False)
             return False
         self._busy = True
-        self._say(text, True)
+        if not what.get("reserve"):
+            self._say(text, True)
+        reserve = self._reserve if self._channel == 0 else 0.0
+        if self._channel == 0:
+            # The spares take part of the main stream's bitrate: the encoder gets the rest (never more in all).
+            lines, sent_lines = scaled_lines(lines, reserve)
+            sent_api = False
+            if changes:
+                changes, sent_api = scaled_changes(changes, reserve)
+            if sent_lines or sent_api:
+                what = {**what, "reserveUsed": reserve}
         api = self._api if changes and self._channel != USB_CHANNEL else None
         read_lines = read_commands(self._channel)
+        unscale = self._unscale_read
 
         def work():
             try:
@@ -899,6 +951,8 @@ class VideoPresetsRuntime(Simulated, QObject):
                         result = {"state": "failed", "message": "Ця прошивка камери не дає змінювати потік на льоту"}
             except Exception:
                 result = {"state": "failed", "message": cs.MESSAGES["failed"]}
+            if isinstance(result.get("read"), dict):
+                result = {**result, "read": unscale(device_id, what, result["read"])}
             self._done.emit(device_id, what, result)
 
         if self._run_async:
@@ -906,6 +960,67 @@ class VideoPresetsRuntime(Simulated, QObject):
         else:
             work()
         return True
+
+    def _unscale_read(self, device_id, what, read):
+        """What the camera's main stream holds, as the pilot's bitrate (the spares' share given back)."""
+        if device_id != self._camera_id() or not read.get("bitrateKbps"):
+            return read
+        reserve = what.get("reserveUsed", self._reserve_sent.get(device_id, 0.0))
+        if not reserve:
+            return read
+        held = int(read["bitrateKbps"])
+        want = what.get("bitrateKbps")
+        if want and held == scaled_kbps(want, reserve):
+            return {**read, "bitrateKbps": int(want)}
+        return {**read, "bitrateKbps": int(round(held / (1.0 - reserve)))}
+
+    # --- the spares' share of the bitrate (video_fec) ----------------------------------------
+    @Property(str, notify=changed)
+    def fecMode(self):
+        """«Захист від втрат» of the main stream now: the active preset's, «auto» in the «Авто» mode."""
+        return self._main(self._fec_mode)
+
+    def _fec_mode(self):
+        if self.auto:
+            return "auto"
+        key = self.activeKey
+        preset = self._preset(key) if key else None
+        return (preset or {}).get("fec", "auto")
+
+    @Property("QVariantList", constant=True)
+    def fecChoices(self):
+        return [{"value": m, "label": video_fec.MODE_LABELS[m]} for m in video_fec.MODES]
+
+    def setReserve(self, fraction):
+        """Once a second from video_fec: the spares' share of the main stream's bitrate. The encoder is given
+        the pilot's bitrate minus it, so the total never grows; a small change is not sent."""
+        try:
+            fraction = round(max(0.0, min(RESERVE_MAX, float(fraction))), 2)
+        except (TypeError, ValueError):
+            return
+        self._reserve = fraction
+        if self.simulating:
+            return
+        device_id = self._camera_id()
+        if not device_id or self._busy:
+            return  # tried again with the next second
+        if abs(self._reserve_sent.get(device_id, 0.0) - fraction) < RESERVE_STEP and not (
+            fraction == 0.0 and self._reserve_sent.get(device_id, 0.0) > 0.0
+        ):
+            return
+        kbps = self._main(lambda: self.cameraNow.get("bitrateKbps") or self.bitrateKbps)
+        if not kbps:
+            return
+        self._main(
+            lambda: self._start(
+                {"reserve": True, "bitrateKbps": int(kbps)},
+                bitrate_commands(int(kbps), 0),
+                "",
+                {"video0": {"bitrate": int(kbps)}},
+                read_back=False,
+                fallback=False,
+            )
+        )
 
     @Slot(str, result=bool)
     def choose(self, key):
@@ -1211,6 +1326,11 @@ class VideoPresetsRuntime(Simulated, QObject):
 
     def _finish(self, device_id, what, result):
         self._busy = False
+        if result.get("state") == "applied" and "reserveUsed" in what:
+            self._reserve_sent[device_id] = what["reserveUsed"]
+        if what.get("reserve"):
+            self.changed.emit()  # quiet: the pilot's own messages stay; a failure is tried again next second
+            return
         if result.get("state") != "applied":
             self._auto_read.pop(device_id, None)  # read it back with the next step
             if what.get("auto") and what.get("undo") is not None:

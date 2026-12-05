@@ -4,6 +4,14 @@ Passing the packets through costs well under a millisecond on the same PC, and i
 return the station sees what the player cannot tell: whether packets arrive at all,
 how many are lost, how unevenly they come, the real bitrate, and when the camera
 restarted its stream (a new source id), so the video can be re-opened at once.
+
+Spare packets (video_fec, owner 2026-12-05): the camera's agent sends them beside the video to the same port;
+they never go to the player: the relay rebuilds lost packets from them first. Without spares every packet goes
+on at once, as before; with them a packet behind a gap waits at most video_fec.WAIT_S.
+
+Pulled video (owner, 2026-12-05: spares in every way of connecting): the station's own RTSP client
+(rtsp_udp) gets the camera's RTP on its own socket and hands it here the same way; the main player's relay is
+kept in PULLED so the link figures and the spares work for it too.
 """
 
 from __future__ import annotations
@@ -13,6 +21,8 @@ import socket
 import struct
 import threading
 import time
+
+import video_fec
 
 CLOCK_HZ = 90_000  # RTP video clock
 
@@ -205,19 +215,29 @@ class _PacedSender:
 class RtpRelay:
     """Listens on the camera's push port and forwards every packet to the player."""
 
-    def __init__(self, listen_port: int, forward_port: int, codec: str = "h265", clock=time.monotonic):
+    def __init__(
+        self, listen_port: int, forward_port: int, codec: str = "h265", clock=time.monotonic, sock=None, smoothing=True
+    ):
         self.listen_port = listen_port
+        self._given_sock = sock  # already bound (the RTSP client's port): used as it is
         self.forward_port = forward_port
         # Optional: whoever needs the same packets (a broadcast of clean camera video).
         self.on_packet = None
         self._clock = clock
         self._stats = RtpStats(codec)
-        self._smoother = Smoother()
+        # Pulled video had no smoothing before the station's own RTSP client: it keeps none (no added delay).
+        self._smoother = Smoother() if smoothing else Smoother(max_ms=0.0)
+        self._fec = video_fec.FecReceiver()
         self._lock = threading.Lock()
         self._sock = None
         self._thread = None
 
     def start(self) -> bool:
+        if self._given_sock is not None:
+            self._sock, self._given_sock = self._given_sock, None
+            self._thread = threading.Thread(target=self._run, name="rtp-relay", daemon=True)
+            self._thread.start()
+            return True
         # All interfaces on purpose: the camera pushes from the internet to this PC's public
         # address (the router forwards the port here), exactly like the pre-flight listener.
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -248,35 +268,56 @@ class RtpRelay:
 
         pacer = _PacedSender(send, self._clock)
         last_at = 0.0
+        fec = self._fec
         try:
             while True:
+                deadline = fec.next_deadline()
                 try:
+                    sock.settimeout(None if deadline is None else max(0.001, deadline - self._clock()))
                     data = sock.recv(65536)
+                except TimeoutError:
+                    data = None
                 except OSError:
                     break
-                header = parse_rtp(data)
-                if header is None:
-                    continue  # the port is open to the internet: only RTP video goes on to the player
-                listener = self.on_packet
-                if listener is not None:
-                    try:
-                        listener(data)
-                    except Exception:
-                        # A broadcast listener must never break the player's video.
-                        self.on_packet = None
                 now = self._clock()
                 with self._lock:
-                    self._stats.feed(data, now)
-                    # Never earlier than the packet before it: the order the camera sent is kept.
-                    at = max(self._smoother.release_at(now, header[1], header[2]), last_at)
-                last_at = at
-                if at <= now and not pacer.busy():
-                    send(data)
-                else:
-                    pacer.schedule(at, data)
+                    if data is None:
+                        ready = fec.poll(now)
+                    elif data[:2] == video_fec.MAGIC:
+                        ready = fec.spare(data, now)
+                    elif parse_rtp(data) is None:
+                        continue  # the port is open to the internet: only RTP video goes on to the player
+                    else:
+                        ready = fec.feed(data, now)
+                for packet, arrival in ready:
+                    last_at = self._pass_on(packet, arrival, now, last_at, pacer, send)
         finally:
             pacer.stop()
             out.close()
+
+    def _pass_on(self, data, arrival, now, last_at, pacer, send):
+        header = parse_rtp(data)
+        listener = self.on_packet
+        if listener is not None:
+            try:
+                listener(data)
+            except Exception:
+                # A broadcast listener must never break the player's video.
+                self.on_packet = None
+        with self._lock:
+            self._stats.feed(data, arrival)
+            # Never earlier than the packet before it: the order the camera sent is kept.
+            at = max(self._smoother.release_at(arrival, header[1], header[2]), last_at)
+        if at <= now and not pacer.busy():
+            send(data)
+        else:
+            pacer.schedule(at, data)
+        return at
+
+    def fec_window(self) -> dict:
+        """The spares' counters since the last call: what came, what was lost on the way, what was rebuilt."""
+        with self._lock:
+            return self._fec.window()
 
     def window(self) -> dict:
         with self._lock:
@@ -297,3 +338,11 @@ class RtpRelay:
         if self._thread is not None:
             self._thread.join(timeout=1)
             self._thread = None
+
+
+# The main player's pulled video (rtsp_udp): its relay, for the link figures and the spares.
+PULLED = {"relay": None}
+
+
+def pulled_relay():
+    return PULLED["relay"]

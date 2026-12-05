@@ -101,9 +101,15 @@ rows[7].clicked.emit()
 app.processEvents()
 assert len(all_named('videoPresetEditor')) == 1, 'one preset open at a time'
 all_named('videoPresetName')[0].setProperty('text', 'Ніч')
+fec = all_named('videoPresetFec')[0]
+assert fec.property('currentValue') == 'auto', '«Захист від втрат»: «Авто» by default'
+fec.setProperty('currentIndex', 2)
+app.processEvents()
+assert fec.property('currentValue') == 'off'
 all_named('videoPresetSave')[0].clicked.emit()
 app.processEvents()
 assert runtime.slots[7]['name'] == 'Ніч' and runtime.slots[7]['size'] == '1280x720'
+assert runtime.slots[7]['fec'] == 'off', 'the choice is kept in the preset'
 assert not all_named('videoPresetEditor'), 'closed after saving'
 assert not sent, 'nothing sent to the camera from this window'
 print('ok')

@@ -19,7 +19,17 @@ Item {
 
  function mbps(kbps) { return (Math.round(kbps / 102.4) / 10).toString().replace(".", ",") }
  function describe(slot) {
-  return slot.empty ? "порожній" : slot.size.replace("x", "×") + " · " + slot.fps + " к/с · " + mbps(slot.bitrateKbps) + " Мбіт/с"
+  return slot.empty ? "порожній" : slot.size.replace("x", "×") + " · " + slot.fps + " к/с · " + mbps(slot.bitrateKbps) + " Мбіт/с" + (slot.fec && slot.fec !== "auto" ? " · захист: " + fecLabel(slot.fec).toLowerCase() : "")
+ }
+ // «Захист від втрат» (owner, 2026-12-05): spare packets for the video, in every preset.
+ readonly property var fecList: videoPresets.fecChoices
+ function fecLabel(value) {
+  for (var i = 0; i < fecList.length; i++) if (fecList[i].value === value) return fecList[i].label
+  return "Авто"
+ }
+ function fecIndex(value) {
+  for (var i = 0; i < fecList.length; i++) if (fecList[i].value === value) return i
+  return 0
  }
  property var editSlot: ({})
  function startEdit(slot) { editSlot = slot; editKey = slot.key }
@@ -315,6 +325,7 @@ Item {
     fpsBox.currentIndex = Math.max(0, root.fpsList.indexOf(slot.empty ? 30 : slot.fps))
     bitrateBox.value = slot.empty ? 2048 : slot.bitrateKbps
     gopBox.currentIndex = Math.max(0, videoPresets.gopChoices.indexOf(slot.empty ? 1 : slot.gopS))
+    fecBox.currentIndex = root.fecIndex(slot.empty ? "auto" : (slot.fec || "auto"))
    }
    implicitHeight: editor.implicitHeight + 20
    radius: 8
@@ -334,6 +345,16 @@ Item {
      ComboBox { id: fpsBox; objectName: "videoPresetFps"; model: root.fpsList; displayText: currentText + " к/с"; Layout.fillWidth: true }
      SpinBox { id: bitrateBox; objectName: "videoPresetBitrate"; from: 256; to: 20000; stepSize: 256; editable: true; textFromValue: function(v) { return v + " кбіт/с" }; valueFromText: function(t) { return parseInt(t) }; Layout.fillWidth: true }
      ComboBox { id: gopBox; objectName: "videoPresetGop"; model: videoPresets.gopChoices; displayText: "кадр кожні " + currentText.replace(".", ",") + " с"; Layout.fillWidth: true }
+     ComboBox {
+      id: fecBox
+      objectName: "videoPresetFec"
+      model: root.fecList
+      textRole: "label"
+      valueRole: "value"
+      displayText: "Захист від втрат: " + currentText
+      Layout.fillWidth: true
+      HoverHint { text: "Запасні пакети для відео: камера додає їх після кожного кадру, станція відновлює з них загублені пакети, і картинка не сиплеться. Загальний бітрейт не росте: на запас іде частина бітрейту пресета. «Авто» (радимо): запас лише при поодиноких втратах. «Увімкнено»: при будь-яких втратах. «Вимкнено»: без запасу." }
+     }
     }
     Text {
      text: "1280×720 — стандарт, до 120 к/с; 1920×1080 — до 60 к/с. Пресет з іншим розміром, ніж зараз у камері, при перемиканні дає коротку паузу картинки (⚠ у меню). USB-камері (тепловізор): якщо розмір у пресеті більший, ніж вона дає, — найбільший, який дає; бітрейт до 3 Мбіт/с."
@@ -350,7 +371,7 @@ Item {
      Button {
       objectName: "videoPresetSave"
       text: "Зберегти"
-      onClicked: if (videoPresets.saveSlot(root.editKey, {name: nameField.text, size: sizeBox.currentText, fps: Number(fpsBox.currentText), bitrateKbps: bitrateBox.value, gopS: Number(gopBox.currentText)})) root.editKey = ""
+      onClicked: if (videoPresets.saveSlot(root.editKey, {name: nameField.text, size: sizeBox.currentText, fps: Number(fpsBox.currentText), bitrateKbps: bitrateBox.value, gopS: Number(gopBox.currentText), fec: fecBox.currentValue})) root.editKey = ""
      }
      Button { objectName: "videoPresetClear"; flat: true; text: "Очистити"; onClicked: { videoPresets.clearSlot(root.editKey); root.editKey = "" } }
      Button { flat: true; text: "Скасувати"; onClicked: root.editKey = "" }
