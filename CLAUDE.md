@@ -169,6 +169,12 @@
   `docs/archive/RELEASE_HISTORY.md`; read it only when a question needs it. Still open from there: the map
   arrow vs trail mismatch in the simulation (2.0.45, not reproduced; maybe ask the owner for a screen
   recording); unchecked items of earlier check lists carry over into each new «Тести» page.
+- 2.0.52 (2026-12-05): RELEASED to the test channel on «випускай» (PR #290, run 47552043491 green; public
+  manifest = 2.0.52; check list page «Тести 2.0.52»: https://claude.ai/artifact/7qfogRK7CsR3Gx11SaGayL):
+  #283 «Захист від втрат» in «Авто», #284 «Вказати IP», #285 station-wide video presets + archive copy fix +
+  delete forgets the camera, #286 trusted only when flashed by us/our group, #287 clean picture under loss,
+  #288 «Налаштування польотного екрана», #289 «Сценарії» with the virtual camera. Project plan (owner doc):
+  https://claude.ai/artifact/ErTtEUwqamjPJ1xw82mXV4. Next: the owner's result of «Тести 2.0.52».
 - 2.0.48 (2026-12-05): RELEASED to the test channel on «випускай» (PR #268, run 47506564298 green; public
   manifest = 2.0.48; check list page «Тести 2.0.48»): crash reports, agent always on + OSD «Керування по IP»,
   «Втрачено», own camera passwords, forget at power-off, «Підготовка камери». Next: the owner's result.
