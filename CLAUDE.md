@@ -195,6 +195,11 @@
   «Мережа» keeps «Далі» disabled while groupServer.status is creating/joining/moving (joining is set at once
   when a join starts). The next «Тести 2.0.51» page carries the unchecked items of «Тести 2.0.50»: 7–11, 14,
   15, 17–24.
+- «Вказати IP» (owner, 2026-12-05, option «Б» after a screen recording; NOT released): «Пристрої» → «Додати
+  вручну» shows one action button at a time, never a disabled one: «Перевірити» (Enter too; «Перевіряю…» while
+  checking) → after a good check «Додати» with the result once («✓ OpenIPC · платформа · сенсор · прошивка»;
+  editing the address goes back) → «✓ Камеру додано на головний екран» once + «Готово» («Підготовка камери» runs
+  by itself); an error = red reason + «Спробувати ще раз»; login needed = «Ввести логін». «Закрити» always.
 - Group creation fix (owner, 2026-12-05, «ZeroTier не дав створити мережу групи» at «Мережа»; NOT released):
   the station waited 2 s for ZeroTier while Windows made the adapter of the first network, so the lobby step
   failed and every retry made a new pair (12 networks «Протидія»/«лобі» found on the owner's PC). Now:
