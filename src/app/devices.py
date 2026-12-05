@@ -200,8 +200,10 @@ class Devices(QObject):
 
     @Property('QVariantList', notify=changed)
     def archivedItems(self):
+        # Newest first (owner, 2026-12-05: the archive holds many cameras); the archiving time, then the date.
         return sorted(
-            (item for item in self._items if item.get('archived')), key=lambda item: -int(item.get('archivedAt') or 0)
+            (item for item in self._items if item.get('archived')),
+            key=lambda item: -int((item.get('archiveInfo') or {}).get('at') or item.get('archivedAt') or 0),
         )
 
     @Property(int, notify=changed)
@@ -373,24 +375,32 @@ class Devices(QObject):
     @Slot(str, result=bool)
     def restoreDevice(self, did):
         """Back from «Архів пристроїв»: the dialog's confirmation is enough, no automatic copy (owner, 2026-12-05)."""
-        if not any(x['id'] == did and x.get('archived') for x in self._items):
-            return False
+        return self.restoreMany([did]) == 1
+
+    @Slot('QVariantList', result=int)
+    def restoreMany(self, ids):
+        """«Повернути вибрані (N)»: one write and one reload for any number of cameras (the archive holds hundreds)."""
+        archived = {x['id'] for x in self._items if x.get('archived')}
+        wanted = [str(did) for did in dict.fromkeys(ids or []) if str(did) in archived]
+        if not wanted:
+            return 0
+        back = dict(self._author(), at=int(time.time()))
         with self._connect() as d:
-            identity = self._identity(d, did)
-            old = identity.pop('archive', None)
-            if old:
-                back = dict(self._author(), at=int(time.time()))
-                history = list(identity.get('archiveHistory') or [])
-                history.append(dict(old, restoredBy=back['by'], restoredPc=back['pc'], restoredAt=back['at']))
-                identity['archiveHistory'] = history[-10:]
-            d.execute(
-                'UPDATE devices SET archived_at=0,identity_json=? WHERE id=?',
-                (json.dumps(identity, ensure_ascii=False), did),
-            )
+            for did in wanted:
+                identity = self._identity(d, did)
+                old = identity.pop('archive', None)
+                if old:
+                    history = list(identity.get('archiveHistory') or [])
+                    history.append(dict(old, restoredBy=back['by'], restoredPc=back['pc'], restoredAt=back['at']))
+                    identity['archiveHistory'] = history[-10:]
+                d.execute(
+                    'UPDATE devices SET archived_at=0,identity_json=? WHERE id=?',
+                    (json.dumps(identity, ensure_ascii=False), did),
+                )
         self._load()
         self.changed.emit()
         self.streamsChanged.emit()
-        return True
+        return len(wanted)
 
     @Property('QVariantList', notify=streamsChanged)
     def streams(self):
@@ -482,17 +492,26 @@ class Devices(QObject):
         """«Архів пристроїв» → «Видалити»: the dialog's confirmation is enough, no automatic copy (owner,
         2026-12-05); only an archived camera. Forgotten completely (option «Б»): no list of deleted cameras, no
         id/MAC kept; found again by a search, it is a new camera."""
-        if not any(x.get('id') == did and x.get('archived') for x in self._items):
-            return False
+        return self.deleteManyArchived([did]) == 1
+
+    @Slot('QVariantList', result=int)
+    def deleteManyArchived(self, ids):
+        """«Видалити вибрані (N)»: only archived cameras, one write and one reload; each one forgotten as above."""
+        archived = {x['id'] for x in self._items if x.get('archived')}
+        wanted = [str(did) for did in dict.fromkeys(ids or []) if str(did) in archived]
+        if not wanted:
+            return 0
         with self._connect() as d:
-            d.execute('DELETE FROM streams WHERE device_id=?', (did,))
-            d.execute('DELETE FROM devices WHERE id=?', (did,))
+            for did in wanted:
+                d.execute('DELETE FROM streams WHERE device_id=?', (did,))
+                d.execute('DELETE FROM devices WHERE id=?', (did,))
         self._load()
         self.changed.emit()
         self.streamsChanged.emit()
         self.deviceRemoved.emit()
-        self.deviceForgotten.emit(did)
-        return True
+        for did in wanted:
+            self.deviceForgotten.emit(did)
+        return len(wanted)
 
     @Slot(str)
     def removeDevice(self, did):
