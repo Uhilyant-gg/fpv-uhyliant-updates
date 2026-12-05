@@ -16,6 +16,9 @@ ColumnLayout {
  property int titleWidth: 110
  // A line that opens its own window (owner, 2026-12-05: «Пульт» in «Обладнання»): ▸ at the end, a click opens.
  property bool opens: false
+ // A line whose ▸ unfolds what is put in `below` (owner, «Тести 2.0.50» test 1: «Пульт»'s ▸ shows more,
+ // «Налаштувати» opens the window); a second click folds it.
+ property bool foldable: false
  signal openRequested()
  default property alias extra: tail.data
  // Buttons before the ▸, so the ▸ stays in one column with the other lines (owner, 2026-12-05: «Пульт»).
@@ -31,10 +34,10 @@ ColumnLayout {
   // A long value wraps (owner, 2.0.45 tests: nothing cut with «…»); the ▸ stays in one column at the right.
   Text { text: line.value; color: theme.text; font.pixelSize: 14; font.bold: true; wrapMode: Text.Wrap; Layout.fillWidth: true }
   Row { id: lead; spacing: 4; visible: children.length > 0; Layout.alignment: Qt.AlignVCenter }
-  Text { text: line.opens ? "▸" : (line.detail === "" ? "" : (line.expanded ? "▾" : "▸")); color: theme.textDim; font.pixelSize: 13; Layout.preferredWidth: 14; Layout.alignment: Qt.AlignTop; horizontalAlignment: Text.AlignHCenter }
+  Text { text: line.opens ? "▸" : (line.detail === "" && !line.foldable ? "" : (line.expanded ? "▾" : "▸")); color: theme.textDim; font.pixelSize: 13; Layout.preferredWidth: 14; Layout.alignment: Qt.AlignTop; horizontalAlignment: Text.AlignHCenter }
   Row { id: tail; spacing: 4 }
  }
  Text { objectName: "compactLineDetail"; visible: line.expanded && line.detail !== ""; text: line.detail; color: theme.textDim; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true; Layout.leftMargin: 18 }
  ColumnLayout { id: under; Layout.fillWidth: true; Layout.leftMargin: 18; visible: children.length > 0; spacing: 4 }
- TapHandler { enabled: line.opens || line.detail !== ""; onTapped: line.opens ? line.openRequested() : (line.expanded = !line.expanded) }
+ TapHandler { enabled: line.opens || line.foldable || line.detail !== ""; onTapped: line.opens ? line.openRequested() : (line.expanded = !line.expanded) }
 }

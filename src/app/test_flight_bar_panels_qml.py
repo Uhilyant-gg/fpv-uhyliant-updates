@@ -42,6 +42,9 @@ Link = make('Link', {'history': 'QVariantList', 'fps': int, 'lost': bool, 'lostS
 Dvr = make('Dvr', {'recording': bool, 'canStart': bool, 'elapsedText': str, 'freeSpaceText': str, 'lowSpace': bool},
            {'toggle': ((), None, lambda self: None)})
 Ctl = make('Ctl', {'health': str, 'summary': str})
+watching = []
+Actions = make('Actions', {'via': str, 'channels': 'QVariantList', 'actions': 'QVariantList'},
+               {'setWatching': ((bool,), None, lambda self, v: watching.append(v))})
 Broadcast = make('Broadcast', {'streaming': bool, 'active': bool, 'canStart': bool, 'elapsedText': str, 'status': str,
                                'statusLevel': str, 'destinationSet': bool, 'destinationMasked': str, 'contentLabel': str, 'bitrateText': str},
                  {'toggle': ((), None, lambda self: broadcast_toggles.append(1))})
@@ -104,6 +107,9 @@ props = dict(
     broadcastRuntime=Broadcast(streaming=False, active=False, canStart=False, elapsedText='', status='', statusLevel='',
                                destinationSet=False, destinationMasked='', contentLabel='чисте відео камери', bitrateText='2,5 Мбіт/с'),
     controllerRuntime=Ctl(health='ready', summary='Пульт готовий'),
+    controllerActions=Actions(via='script', channels=[1500] * 16,
+                              actions=[{'name': 'Запис', 'assigned': True, 'channel': 7},
+                                       {'name': 'Зум основного відео', 'assigned': False, 'channel': -1}]),
     station=Station(osdEnabled=True),
     setupSim=SetupSim(active=False, audio={'muted': False, 'volume': 70, 'mic': True, 'micVolume': 60, 'rate': 8000},
                       streams={'2': {'fps': 17, 'kbps': 1500}}, audioText='звук вимкнено на станції', audioPlaying=False),
@@ -304,17 +310,26 @@ for gone in ('hardwareShowOk', 'hardwareCheckNow', 'fcLinkSearch'):
     assert hw.findChild(QObject, gone) is None, gone
 assert child(hw, 'hardwareCamera').property('visible'), 'everything shows, problems first in their group'
 assert hw.findChild(QObject, 'fcLinkMore') is None and hw.findChild(QObject, 'cameraHealthMore') is None, 'no hidden «⋯» menus'
-# «Пульт» left the flight bar: a line in «Обладнання» whose ▸ opens the sticks and switches.
+# «Пульт» left the flight bar: a line in «Обладнання»; «Налаштувати» opens the sticks and switches.
 assert bar.findChild(QObject, 'flightBarController') is None, '«Пульт» is not on the bar'
 opened = []
 hw.openController.connect(lambda: opened.append(1))
-child(hw, 'hardwareController').openRequested.emit()
-assert opened == [1] and child(hw, 'hardwareController').property('opens')
-# «Тести 2.0.49» test 2: the ▸ was not noticed, a visible «Налаштувати» only in the «Пульт» line.
+line = child(hw, 'hardwareController')
 setup_btn = child(hw, 'hardwareControllerSetup')
 assert setup_btn.property('text') == 'Налаштувати'
 setup_btn.clicked.emit()
-assert opened == [1, 1]
+assert opened == [1]
+# «Тести 2.0.50» test 1 (owner chose «А»): the ▸ unfolds how the radio is connected, its channels and switches.
+info = child(hw, 'hardwareControllerInfo')
+assert not line.property('opens') and line.property('foldable') and not info.property('visible')
+line.setProperty('expanded', True)
+app.processEvents()
+assert info.property('visible') and watching == [True], watching
+assert info.property('text').split('\n') == ['Підключення: наш скрипт uhpult (USB Serial), станція бачить усі канали',
+                                             'Каналів: 16', 'Перемикачі: Запис — канал 8'], info.property('text')
+line.setProperty('expanded', False)
+app.processEvents()
+assert not info.property('visible') and watching == [True, False] and opened == [1], 'folds; never opens the window'
 # R2 idea 6: the camera's software, the firmware updated by one press.
 sw = child(hw, 'hardwareCameraSoftware')
 assert sw.property('value') == 'OpenIPC fpv 2.6.11.25', sw.property('value')

@@ -26,6 +26,9 @@ Popup {
    : (server ? ["kind", "zerotier", "details", "network", "done"] : ["kind", "done"])
  readonly property var titles: ({welcome: "Вітання", account: "Акаунт", kind: "Сервер", zerotier: "ZeroTier", details: "Дані", network: "Мережа", done: "Готово"})
  readonly property int index: pages.indexOf(page)
+ // «Мережа»: the group is still being created or joined (owner, «Тести 2.0.50» test 5: «Далі» went on mid-step);
+ // «Далі» waits until the step has finished, with success or an error.
+ readonly property bool groupBusy: page === "network" && ["creating", "joining", "moving"].indexOf(groupServer.status) >= 0
  modal: true
  closePolicy: Popup.NoAutoClose
  anchors.centerIn: Overlay.overlay
@@ -64,7 +67,7 @@ Popup {
   else if (page === "kind") { if (server) page = zerotierReady ? "details" : "zerotier"; else createServer() }
   else if (page === "zerotier") page = "details"
   else if (page === "details") createServer()
-  else if (page === "network") page = "done"
+  else if (page === "network") { if (!groupBusy) page = "done" }
   else finish()
  }
  function finish() {
@@ -274,6 +277,12 @@ Popup {
     font.pixelSize: 16; font.bold: true; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }
    Text {
+    objectName: "wizardGroupWait"
+    visible: root.groupBusy
+    text: "Зачекайте: «Далі» стане доступною, щойно цей крок закінчиться."
+    color: theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
+   }
+   Text {
     visible: root.choice === "owner" && groupServer.status === "ready"
     text: "Код запрошення для інших пілотів буде в «Сервери» після переходу на новий сервер."
     color: theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
@@ -321,7 +330,7 @@ Popup {
    PrimaryButton {
     objectName: "wizardNext"
     big: false
-    enabled: root.page !== "zerotier" || root.zerotierReady
+    enabled: (root.page !== "zerotier" || root.zerotierReady) && !root.groupBusy
     text: root.page === "welcome" ? "Почати"
       : (root.page === "account" ? "Створити акаунт"
       : (root.page === "details" || (root.page === "kind" && !root.server) ? "Додати сервер"

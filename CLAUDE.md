@@ -134,12 +134,19 @@
   card says «⚠ Польотник не видно: політ без телеметрії» while fcLink.hasFcFor(id) is false; «Обладнання» →
   «Польотник» is amber «польотник не видно · політ без телеметрії» until its data were seen in this flight (red
   only when seen and then lost, flightAlerts.telemetrySeen). The silent preflight does not open for it.
-- «Тести 2.0.49» remarks (owner, 2026-12-05; 3 of 24 «так»; fixed, NOT released): «Обладнання» → «Пульт» has a
+- «Тести 2.0.49» remarks (owner, 2026-12-05; 3 of 24 «так»; released in 2.0.50): «Обладнання» → «Пульт» has a
   visible «Налаштувати» before its ▸ (only this line; CompactLine.beforeArrow keeps the ▸ in one column); every
   OSD element in the OSD settings has a hover hint (what it shows, amber/red, where the data come from);
   «⚠ Дрон втрачено…» left the preset menu: a red «⚠ Втрачено» beside «⏏ Вийти» on the flight bar, same
-  confirmation; in the simulation the dialog only demonstrates (no «Так, втрачено», nothing archived). The next
-  «Тести 2.0.50» page carries the unchecked items of «Тести 2.0.49»: 3–7, 9–12, 15, 17–24.
+  confirmation.
+- «Тести 2.0.50» remarks (owner, 2026-12-05; 6 of 24 «так»; fixed, NOT released): «Обладнання» → «Пульт»:
+  «Налаштувати» opens ControllerPanel, the ▸ / a click on the line unfolds (CompactLine.foldable) how the radio
+  is connected (uhpult script / joystick / not seen), how many channels and the assigned switches (the channels
+  are read only while unfolded, controllerActions.setWatching); the simulation's «⚠ Втрачено» asks the same
+  «Дрон втрачено?» first, the demonstration only after «Так, втрачено», nothing archived; the group wizard's
+  «Мережа» keeps «Далі» disabled while groupServer.status is creating/joining/moving (joining is set at once
+  when a join starts). The next «Тести 2.0.51» page carries the unchecked items of «Тести 2.0.50»: 7–11, 14,
+  15, 17–24.
 - Group creation fix (owner, 2026-12-05, «ZeroTier не дав створити мережу групи» at «Мережа»; NOT released):
   the station waited 2 s for ZeroTier while Windows made the adapter of the first network, so the lobby step
   failed and every retry made a new pair (12 networks «Протидія»/«лобі» found on the owner's PC). Now:

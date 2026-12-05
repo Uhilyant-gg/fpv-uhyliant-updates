@@ -2277,24 +2277,32 @@ ApplicationWindow {
         modal: true
         anchors.centerIn: Overlay.overlay
         // In the simulation (owner, «Тести 2.0.49» test 16, option А) the same dialog only demonstrates.
+        // It asks the same question first (owner, «Тести 2.0.50» test 4); the demonstration only after «Так, втрачено».
         readonly property bool demo: w.setupMode
-        title: demo ? "Показ: дрон втрачено" : "Дрон втрачено?"
-        standardButtons: Dialog.Cancel
+        property bool demoShown: false
+        onAboutToShow: demoShown = false
+        title: demoShown ? "Показ: дрон втрачено" : "Дрон втрачено?"
+        standardButtons: demoShown ? Dialog.Close : Dialog.Cancel
         readonly property string deviceId: devicesModel.activeId
         Column {
             spacing: 14
             width: 420
             Text {
+                objectName: "lostConfirmText"
                 width: parent.width
-                text: (lostConfirm.demo ? "Це симуляція: нічого не архівується і не вимикається. У справжньому польоті камера" : "Камера «" + (devicesModel.activeName || "") + "»") + " піде в архів як втрачена. Станція сама:\n• зупинить керування дроном через станцію;\n• запише останню точку дрона, хто й коли натиснув;\n• прибере камеру з мережі групи й перестане приймати її відео;\n• більше не підключатиметься до неї.\nПовернути камеру можна з архіву (її варто перепрошити)."
+                text: (lostConfirm.demoShown ? "Це симуляція: нічого не архівується і не вимикається. У справжньому польоті камера" : "Камера «" + (lostConfirm.demo ? "Симуляція" : (devicesModel.activeName || "")) + "»") + " піде в архів як втрачена. Станція сама:\n• зупинить керування дроном через станцію;\n• запише останню точку дрона, хто й коли натиснув;\n• прибере камеру з мережі групи й перестане приймати її відео;\n• більше не підключатиметься до неї.\nПовернути камеру можна з архіву (її варто перепрошити)."
                 color: fg
                 wrapMode: Text.Wrap
             }
             Button {
                 objectName: "lostConfirmYes"
-                visible: !lostConfirm.demo
+                visible: !lostConfirm.demoShown
                 text: "Так, втрачено"
                 onClicked: {
+                    if (lostConfirm.demo) {  // the simulation: show what would happen, archive nothing
+                        lostConfirm.demoShown = true;
+                        return;
+                    }
                     var id = lostConfirm.deviceId;
                     lostConfirm.close();
                     cameraLost.markLost(id);  // first: the drone's last position is still on the track
