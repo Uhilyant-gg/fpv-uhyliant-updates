@@ -114,9 +114,8 @@
   «Підготовка» line has ✗), «Перезавантажити камеру», «Перевірити UART» and «Задати порт вручну…» (only when the
   station found no FC). «Почати політ» waits for «Підготовка камери» («Готую камеру…» / red reason), but a camera
   WITHOUT a flight controller must still be allowed onto the flight screen (owner). «Підготовка до польоту» button
-  leaves «Обладнання»; the owner: preparation happens during/after flashing — OPEN question to the owner: the
-  daily checks (link test, battery, GPS, Starlink) silently at «Почати політ», window only on a problem
-  (recommended А) or none at all (Б). Reports (owner chose А): no «Звіт…» buttons anywhere; home menu «Польотні
+  leaves «Обладнання»; the owner: preparation happens during/after flashing; the daily checks (link test,
+  battery, GPS, Starlink) run silently at «Почати політ», the window opens only on a problem (owner chose А). Reports (owner chose А): no «Звіт…» buttons anywhere; home menu «Польотні
   логи» gets a tab «Звіти» the station fills by itself (camera report before/after every flashing, crash
   reports, link report when there were problems); «Зв’язок» → «Звіт» and «Звіт до й після прошивки» go.
 - NEXT TOPIC (owner, 2026-12-05: «переходимо до прошивки камери, агента, безпеки при втраті дрона і тому
