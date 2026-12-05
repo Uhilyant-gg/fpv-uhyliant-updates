@@ -541,6 +541,11 @@ def main():
     def active_camera_host():
         return next((str(x.get('host') or '') for x in getattr(d, '_items', []) if x.get('id') == d.activeId), '')
 
+    # A camera with a new address on the local network is found by its MAC (owner, 2026-12-05, ★3).
+    from camera_follow import CameraFollow
+
+    camera_follow = CameraFollow(d, connections)
+    camera_follow.start()
     pc_network = PcNetwork(camera_host=active_camera_host, rediscover=getattr(d, 'discoverOpenIPC', None))
     app._runtime_refs = app._runtime_refs + (pc_network,)
     from video_firewall import VideoFirewall
@@ -896,6 +901,7 @@ def main():
         ('broadcastRuntime', broadcast),
         ('linkMonitor', link_monitor),
         ('linkDoctor', link_doctor),
+        ('cameraFollow', camera_follow),
         ('pcNetwork', pc_network),
         ('videoFirewall', video_firewall),
         ('extraWindows', extra_windows),
