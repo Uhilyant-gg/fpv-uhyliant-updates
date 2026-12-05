@@ -121,12 +121,12 @@ class ZeroTierLocal:
         self._installed = installed or service_installed
         self._port = port
 
-    def _http(self, method: str, path: str, token: str, body: bytes | None):
+    def _http(self, method: str, path: str, token: str, body: bytes | None, timeout: float = 2):
         req = urllib.request.Request(
             f"http://127.0.0.1:{self._port}{path}", data=body, method=method, headers={"X-ZT1-Auth": token}
         )
         # Never through the Windows system proxy: the service is on this PC and the token must stay here.
-        with _DIRECT.open(req, timeout=2) as response:
+        with _DIRECT.open(req, timeout=timeout) as response:
             return json.loads(response.read().decode("utf-8") or "null")
 
     def _token(self) -> str:
@@ -163,12 +163,16 @@ class ZeroTierLocal:
                 result["peers"][str(peer["address"]).lower()] = {"latency": latency, "direct": direct}
         return result
 
-    def call(self, method: str, path: str, body: dict | None = None):
-        """One request to the local service (also its network controller). Raises OSError/ValueError."""
+    def call(self, method: str, path: str, body: dict | None = None, timeout: float = 2):
+        """One request to the local service (also its network controller). Raises OSError/ValueError.
+
+        timeout: longer for creating and joining networks (Windows makes a network adapter meanwhile)."""
         token = self._token()
         if not token:
             raise OSError("zerotier-no-token")
         data = json.dumps(body).encode("utf-8") if body is not None else (b"{}" if method == "POST" else None)
+        if timeout != 2 and self._request == self._http:
+            return self._http(method, path, token, data, timeout)
         return self._request(method, path, token, data)
 
     def leave(self, network_id: str) -> bool:

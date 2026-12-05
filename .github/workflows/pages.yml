@@ -1,9 +1,0 @@
-name: legacy-pages-disabled
-on:
-  workflow_dispatch:
-permissions: {}  # a disabled stub: it needs no access (CodeQL «workflow does not contain permissions»)
-jobs:
-  notice:
-    runs-on: ubuntu-latest
-    steps:
-      - run: echo "Pages deployment is handled by automated-ota.yml unified release pipeline."

@@ -18,6 +18,8 @@ ColumnLayout {
  property bool opens: false
  signal openRequested()
  default property alias extra: tail.data
+ // Buttons before the ▸, so the ▸ stays in one column with the other lines (owner, 2026-12-05: «Пульт»).
+ property alias beforeArrow: lead.data
  property alias below: under.data
  Layout.fillWidth: true
  spacing: 2
@@ -28,6 +30,7 @@ ColumnLayout {
   Text { text: line.title; color: theme.textDim; font.pixelSize: 13; Layout.preferredWidth: line.titleWidth; elide: Text.ElideRight }
   // A long value wraps (owner, 2.0.45 tests: nothing cut with «…»); the ▸ stays in one column at the right.
   Text { text: line.value; color: theme.text; font.pixelSize: 14; font.bold: true; wrapMode: Text.Wrap; Layout.fillWidth: true }
+  Row { id: lead; spacing: 4; visible: children.length > 0; Layout.alignment: Qt.AlignVCenter }
   Text { text: line.opens ? "▸" : (line.detail === "" ? "" : (line.expanded ? "▾" : "▸")); color: theme.textDim; font.pixelSize: 13; Layout.preferredWidth: 14; Layout.alignment: Qt.AlignTop; horizontalAlignment: Text.AlignHCenter }
   Row { id: tail; spacing: 4 }
  }

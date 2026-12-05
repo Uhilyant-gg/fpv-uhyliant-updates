@@ -32,9 +32,11 @@ def make(cls_name, fields, slots=None):
 
 Devices = make('Devices', {'activeId': str, 'activeName': str})
 refreshed = []
+ipv6_asked = []
 Connections = make('Connections', {'selected': 'QVariantMap', 'statuses': 'QVariantMap', 'cameraFacts': 'QVariantMap',
-                                   'types': 'QVariantList', 'zerotierText': str, 'zerotierState': str},
+                                   'types': 'QVariantList', 'zerotierText': str, 'zerotierState': str, 'ipv6': 'QVariantMap'},
                    {'addressFor': ((str, str), str, lambda self, d, k: '2001:db8::10'),
+                    'checkIpv6': ((str,), None, lambda self, d: ipv6_asked.append(d)),
                     'refresh': ((), None, lambda self: refreshed.append(1))})
 Link = make('Link', {'history': 'QVariantList', 'fps': int, 'lost': bool, 'lostSeconds': int, 'frameSize': str})
 Dvr = make('Dvr', {'recording': bool, 'canStart': bool, 'elapsedText': str, 'freeSpaceText': str, 'lowSpace': bool},
@@ -95,7 +97,8 @@ props = dict(
     devicesModel=Devices(activeId='c1', activeName='Квадрик'),
     connectionsRuntime=Connections(selected={'c1': 'local'}, statuses=statuses,
                                    cameraFacts={'c1': {'summary': 'OpenIPC fpv', 'firmware': 'OpenIPC', 'variant': 'fpv', 'version': '2.6.11.25', 'starlinkFromCamera': True, 'video': {'codec': 'h265', 'size': '1920x1080', 'fps': 60, 'bitrateKbps': 4096, 'gopS': 1}}},
-                                   types=types, zerotierText='', zerotierState='ok'),
+                                   types=types, zerotierText='', zerotierState='ok',
+                                   ipv6={'c1': {'state': 'attention', 'text': 'є на ПК і на камері · прямий шлях закритий (роутер або оператор)'}}),
     linkMonitor=Link(history=[30, 30, 0, 12, 30], fps=30, lost=False, lostSeconds=0, frameSize='1280×720'),
     dvrRuntime=Dvr(recording=False, canStart=True, elapsedText='', freeSpaceText='вільно 3,1 ГБ', lowSpace=False),
     broadcastRuntime=Broadcast(streaming=False, active=False, canStart=False, elapsedText='', status='', statusLevel='',
@@ -267,6 +270,13 @@ assert link.property('value') == 'немає відео 4 с'
 # Owner (2026-12-02): no flight-screen menu; leaving is one button on the bar.
 assert bar.findChild(QObject, 'flightMenuToggle') is None, 'no ☰ menu'
 assert child(bar, 'flightBarLeave').property('text').startswith('⏏')
+# «Тести 2.0.49» test 16: «⚠ Втрачено» is a red button beside «⏏ Вийти», no longer in the preset menu.
+lost_btn = child(bar, 'flightBarLost')
+assert lost_btn.property('text') == '⚠ Втрачено' and lost_btn.property('visible')
+lost_asked = []
+bar.lostRequested.connect(lambda: lost_asked.append(1))
+lost_btn.clicked.emit()
+assert lost_asked == [1]
 
 hw = load('HardwarePanel.qml', video={'streamId': 's1', 'state': 'playing', 'width': 1280, 'height': 720},
           telemetry={'connected': True, 'batteryVoltage': 16.4, 'satellites': 12})
@@ -300,6 +310,11 @@ opened = []
 hw.openController.connect(lambda: opened.append(1))
 child(hw, 'hardwareController').openRequested.emit()
 assert opened == [1] and child(hw, 'hardwareController').property('opens')
+# «Тести 2.0.49» test 2: the ▸ was not noticed, a visible «Налаштувати» only in the «Пульт» line.
+setup_btn = child(hw, 'hardwareControllerSetup')
+assert setup_btn.property('text') == 'Налаштувати'
+setup_btn.clicked.emit()
+assert opened == [1, 1]
 # R2 idea 6: the camera's software, the firmware updated by one press.
 sw = child(hw, 'hardwareCameraSoftware')
 assert sw.property('value') == 'OpenIPC fpv 2.6.11.25', sw.property('value')
@@ -310,6 +325,9 @@ assert 'затримка 3 мс' in ctexts, ctexts
 assert 'втрачено 2,5% пакетів · нерівність 4 мс · 3,2 Мбіт/с' in ctexts, ctexts
 assert not child(cp, 'connectionZeroTier').property('visible'), 'ZeroTier line only for a ZeroTier connection'
 assert not child(cp, 'connectionInternet').property('visible'), 'a local flight does not need the internet'
+# «IPv6» (owner, 2026-12-05): only shows; asked when the window opens.
+assert child(cp, 'connectionIpv6').property('visible') and ipv6_asked and ipv6_asked[0] == 'c1'
+assert 'є на ПК і на камері · прямий шлях закритий (роутер або оператор)' in value_texts(cp), value_texts(cp)
 assert cp.findChild(QObject, 'connectionNetworkToggle') is None and child(cp, 'connectionNetwork').property('visible'), 'one line, no «детально»'
 props['connectionsRuntime']._v['selected'] = {'c1': 'starlink'}
 props['connectionsRuntime'].changed.emit()
@@ -362,6 +380,7 @@ assert 'FPV' in child(audio, 'audioState').property('text') and child(audio, 'au
 # Setting up the flight screen: the panel is always there and only looks real.
 props['setupSim']._v['active'] = True
 props['setupSim'].changed.emit(); app.processEvents()
+assert child(bar, 'flightBarLost').property('visible'), 'shown in the simulation too (demonstration)'
 assert child(audio, 'audioPlay').property('visible') and not child(audio, 'audioState').property('visible')
 child(audio, 'audioPlay').clicked.emit(); child(audio, 'audioRate48000').clicked.emit()
 assert demo_audio == [('muted', True), ('rate', 48000)], demo_audio

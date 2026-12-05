@@ -235,6 +235,13 @@ class GroupRuntime(Simulated, QObject):
         if self._server is not None:
             self._server.shutdown()
             self._server = None
+        if self._account.mode == 'owner':
+            # The group is deleted: its networks go from ZeroTier too (owner, 2026-12-05).
+            try:
+                self._state.delete_networks()
+                main = ''
+            except Exception:
+                pass
         if main:
             try:
                 self._local.leave(main)
@@ -259,6 +266,18 @@ class GroupRuntime(Simulated, QObject):
                 )
             elif s['mode'] == 'owner':
                 network = self._state.data.get('mainNetwork', '')
+            if s['mode'] == 'owner':
+                # An own group goes away: its networks go from ZeroTier too (owner, 2026-12-05).
+                try:
+                    state = (
+                        self._state
+                        if s['id'] == self._account.activeId
+                        else GroupServerState(self._path_for(s['id']), self._local, vault=self._vault)
+                    )
+                    state.delete_networks()
+                    network = ''
+                except Exception:
+                    pass
             if network:
                 try:
                     self._local.leave(network)
@@ -365,6 +384,9 @@ class GroupRuntime(Simulated, QObject):
             return
         if error:
             self._status, self._message = 'failed', error
+            reports = getattr(self, 'reports', None)  # «Звіти»: the real reason (owner, «Тести 2.0.49»)
+            if reports is not None:
+                reports.write('group-create', error, {'detail': getattr(self._made, 'last_problem', '')}, problem=True)
         else:
             self._status, self._message = 'ready', STATE_TEXT['ready']
             if account_id == self._account.activeId:

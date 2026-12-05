@@ -225,6 +225,24 @@ Item {
      HoverHint { text: "Станція ще раз пошукає камеру в мережах цього ПК (у фоні, відео не зупиняється)." }
     }
    }
+   // «IPv6» (owner, 2026-12-05 «включи»): only shows whether the provider gives IPv6 and a direct path works:
+   // the first step towards our own link without ZeroTier. Looked at when the window opens and every 30 s.
+   CompactLine {
+    id: ipv6Line
+    objectName: "connectionIpv6"
+    readonly property bool known: typeof connectionsRuntime !== "undefined" && connectionsRuntime !== null
+    readonly property var r: known && root.deviceId !== "" ? (connectionsRuntime.ipv6[root.deviceId] || ({})) : ({})
+    visible: root.deviceId !== ""
+    title: "IPv6"
+    value: r.text || "перевіряю…"
+    detail: "Лише показ, нічого не змінює. IPv6 дає провайдер (Starlink дає завжди, мобільні оператори — не всі). З ним відео в майбутньому зможе йти з камери на станцію напряму, без ZeroTier, з меншою затримкою. «Прямий шлях закритий» — IPv6 є, але роутер або оператор не пускає з’єднання."
+    dot: r.state === "ready" ? theme.ok : (r.state === "attention" ? theme.warn : theme.textDim)
+    Timer {
+     interval: 30000; repeat: true; triggeredOnStart: true
+     running: ipv6Line.known && ipv6Line.visible && root.visible
+     onTriggered: connectionsRuntime.checkIpv6(root.deviceId)
+    }
+   }
    CompactLine {
     objectName: "connectionZeroTier"
     visible: root.kind === "cloud"

@@ -734,3 +734,19 @@ def test_a_camera_that_forgot_the_station_is_set_up_again_through_zerotier(tmp_p
     clock.now += 5
     rt.refresh()
     assert setups == [CAMERA_ZT, CAMERA_ZT], "written again at once"
+
+
+def test_ipv6_line_uses_the_cameras_addresses_read_by_inspect(tmp_path):
+    seen = []
+    rt = ConnectionsRuntime(
+        FakeDevices(),
+        cp.ConnectionStore(tmp_path / "c.json"),
+        prober=Prober(),
+        run_async=False,
+        ipv6_check=lambda camera: seen.append(camera) or {"state": "ready", "text": "ok"},
+    )
+    rt.checkIpv6("c1")
+    assert seen == [None], "not read yet"
+    rt._addresses.setdefault("c1", {})["facts"] = {"ipv6": ["2a0d::5"]}
+    rt.checkIpv6("c1")
+    assert seen[-1] == ["2a0d::5"] and rt.ipv6["c1"]["text"] == "ok"
