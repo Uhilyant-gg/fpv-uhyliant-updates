@@ -147,6 +147,14 @@
   empty networks of failed tries (same name, nobody but this PC, not another saved group's) are deleted; the
   real reason goes to «Звіти» («Не вдалося створити групу»). Deleting the own group (leaveServer /
   leaveAllServers, owner) deletes its networks in ZeroTier too (this PC leaves, the controller deletes).
+- ZeroTier licence / alternatives (owner, 2026-12-05: «поки залишаємо як є»): stay on ZeroTier 1.14.2 as now.
+  Found: 1.14.2 is BSL 1.1 (forbade SaaS, closed commercial products, rebranding, GOVERNMENT/MILITARY use) with
+  Change Date 2026-01-01 → Apache 2.0 (the file still names «1.4.4»: a lawyer must confirm before selling);
+  1.16+: agent MPL-2.0, but the controller (our group server) is non-commercial only (no company/government/
+  military use) → never move to 1.16+ without a ZeroTier commercial licence; libzt needs a commercial licence.
+  Options offered for later (recommended: own root servers for 1.14.2 now, direct IPv6 with a fallback later;
+  own WireGuard only if 1.14.2 is ruled out). Keep ZeroTier's notice and licence text in the app (TODO with
+  «Про програму»). Integration option «А» (station installs and hides ZeroTier) proposed, not chosen yet.
 - NEXT TOPIC (owner, 2026-12-05: «переходимо до прошивки камери, агента, безпеки при втраті дрона і тому
   подібне»): start in a NEW session. Camera firmware (flashing verified on the real SSC30KQ), the camera agent
   (P0.12: step 1 status stream + the age of the last control frame on the OSD; step 4 FEC / packet repeat — both
