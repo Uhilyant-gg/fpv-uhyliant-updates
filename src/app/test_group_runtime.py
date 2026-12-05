@@ -209,3 +209,51 @@ def test_zerotier_without_the_controller_is_replaced_and_the_group_created_again
     ctl.no_controller = False  # 1.14.2 is in place
     group.setUp(account.lastCreatedId, 'sokil-pass')  # what the timer does after «done»
     assert group.status == 'ready'
+
+
+def test_an_own_group_is_never_added_twice_and_a_second_record_never_cuts_it_off(tmp_path, monkeypatch):
+    """Owner, 2026-12-05: the own group joined again with its own code, then that duplicate removed,
+    took the whole station out of the group's ZeroTier network."""
+    import app_paths
+    import invite_code
+
+    monkeypatch.setattr(app_paths, 'BASE', tmp_path)
+    path = tmp_path / 'accounts.json'
+    account = AccountRuntime(path)
+    ctl = FakeController()
+    group = GroupRuntime(account, ctl, tmp_path / 'group-server.json', serve=False, run_async=False)
+    group.start()
+    account.createAccount('owner', 'Сокіл', 's@x.com', '', 'Протидія')
+    owner_id = account.lastCreatedId
+    group.setUp(owner_id, 'sokil-pass')
+    assert group.status == 'ready'
+    main, lobby = group._state.data['mainNetwork'], group._state.data['lobbyNetwork']
+    assert main in ctl.joined
+    # Its own code is refused: the group is already on this station.
+    assert account.setPassword('', 'sokil-pass') == ''
+    reason = account.createServer('member', group.inviteCode)
+    assert 'вашої власної групи «Протидія»' in reason
+    # A second record made before this fix: removing it leaves the network to the own group.
+    other = invite_code.make('1122334455000003', 'K3M9QP')
+    assert account.createServer('member', other) == ''
+    dup = account.lastCreatedId
+    account.update_server_for(dup, status='approved', name='Протидія', mainNetwork=main, serverNode=NODE)
+    assert account.createServer('member', other) == 'Ця станція вже в цій групі «Протидія».'
+    assert account.switchTo(dup)  # the station restarts on it
+    account = AccountRuntime(path)
+    assert account.activeId == dup
+    group = GroupRuntime(account, ctl, None, serve=False, run_async=False)
+    assert group.leaveServer()
+    assert main in ctl.joined and set(ctl.networks) == {main, lobby}, 'the own group is untouched'
+    # Left by hand in ZeroTier: the group's own station joins its network again by itself.
+    account2 = AccountRuntime(path)
+    # The group's records lost on this PC: a code of a network this PC made is still refused.
+    assert 'Цей комп’ютер — сервер цієї групи' in account.createServer(
+        'member', invite_code.make(NODE + '0000aa', 'K3M9QP')
+    )
+    assert account2.activeId == owner_id
+    group2 = GroupRuntime(account2, ctl, None, serve=False, run_async=False)
+    group2.start()
+    ctl.leave(main)
+    group2._tick()
+    assert main in ctl.joined
