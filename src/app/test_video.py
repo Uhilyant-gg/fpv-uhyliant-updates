@@ -296,10 +296,28 @@ class VideoRuntimeTests(unittest.TestCase):
         d = FakeDevices()
         r = VideoRuntime(d)
         self.assertTrue(r.prepare('main'))
-        d.items[0]['host'] = '192.168.1.11'
+        d.streams[0]['path'] = '/stream=9'
         self.assertFalse(r.reconnect())
         self.assertEqual(r.streamId, '')
         self.assertIsNone(r.diagnostics['host'])
+
+    @patch('video.socket.create_connection')
+    def test_reconnect_follows_the_same_camera_at_a_new_address(self, c):
+        # ★3 (owner, 2026-12-05): the camera's DHCP lease changed and the station found it by its MAC.
+        c.return_value.__enter__.return_value = object()
+        d = FakeDevices()
+        r = VideoRuntime(d)
+        self.assertTrue(r.prepare('main'))
+        d.items[0] = dict(d.items[0], host='192.168.1.57', lastObservedAt=123)
+        self.assertTrue(r.reconnect())
+        self.assertEqual(r.streamId, 'main')
+        self.assertEqual(r.url, 'rtsp://192.168.1.57:554/stream=0')
+        r.invalidateIfSourceChanged()
+        self.assertEqual(r.streamId, 'main')
+        # Anything else about the camera changed: chosen again, as before.
+        d.items[0] = dict(d.items[0], name='Інша')
+        self.assertFalse(r.reconnect())
+        self.assertEqual(r.streamId, '')
 
     def test_playback_events_do_not_resurrect_stopped_runtime(self):
         r = VideoRuntime(FakeDevices())

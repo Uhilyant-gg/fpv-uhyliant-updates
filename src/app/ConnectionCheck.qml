@@ -67,6 +67,8 @@ QtObject {
  }
  // What happened to the PC's address for pushed video (★2): working / done go to «Станція: …», failed is the break.
  readonly property var addressNote: rtKnown && deviceId !== "" && connectionsRuntime.addressNotes ? (connectionsRuntime.addressNotes[deviceId] || ({})) : ({})
+ // The camera looked for by its MAC after its address changed (★3).
+ readonly property var followNote: typeof cameraFollow !== "undefined" && cameraFollow !== null && deviceId !== "" ? (cameraFollow.notes[deviceId] || ({})) : ({})
  readonly property bool fcLive: typeof fcLink !== "undefined" && fcLink !== null && fcLink.streaming === true
  readonly property bool fcSeen: typeof flightAlerts !== "undefined" && flightAlerts !== null && flightAlerts.telemetrySeen === true
 
@@ -93,6 +95,7 @@ QtObject {
   if (ztBad) return line("bad", "ZeroTier: " + ztText)
   if (kind === "static" && addressNote.state === "failed") return line(lost || !playing ? "bad" : "warn", addressNote.text)
   if (lost) {
+   if (code === "camera-unreachable" && lan && followNote.state === "failed") return line("bad", followNote.text)
    if (code === "camera-unreachable") {
     if (kind === "starlink" || dish) {
      var cause = dishWarning || (dishKnown ? (starlinkDish.lastOutageCause || "") : "")
@@ -197,6 +200,7 @@ QtObject {
   var out = []
   if (none) return out
   if (lost) out.push(lan || kind === "cloud" || kind === "starlink" ? "шукаю камеру кожні 2 с і перепідключаю відео" : "чекаю відео від камери й перепідключаю його")
+  if (followNote.state === "done" || (lost && followNote.state === "working")) out.push(followNote.text)
   if (kind === "static" && (addressNote.state === "working" || addressNote.state === "done")) out.push(addressNote.text)
   if (transport === "tcp") out.push("показую відео по TCP, кожні 30 с пробую UDP")
   var m = /запас (\d+) %/.exec(fecStatus.text || "")

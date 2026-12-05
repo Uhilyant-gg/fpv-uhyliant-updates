@@ -37,6 +37,7 @@ Fec = make('Fec', {'status': 'QVariantMap'})
 Fc = make('Fc', {'streaming': bool, 'text': str})
 Alerts = make('Alerts', {'telemetrySeen': bool})
 Setup = make('Setup', {'active': bool})
+Follow = make('Follow', {'notes': 'QVariantMap'})
 
 dns_ok = [{'name': 'Cloudflare', 'host': '1.1.1.1', 'ms': 23, 'answered': 3, 'tries': 3},
           {'name': 'Google', 'host': '8.8.8.8', 'ms': 31, 'answered': 3, 'tries': 3}]
@@ -56,6 +57,7 @@ props = dict(
     fcLink=Fc(streaming=True, text='дані надходять · MAVLink'),
     flightAlerts=Alerts(telemetrySeen=True),
     setupScreen=Setup(active=False),
+    cameraFollow=Follow(notes={}),
 )
 engine = QQmlEngine()
 for name, obj in props.items():
@@ -122,6 +124,12 @@ assert state('channel') == ('bad', 'камера не відповідає в л
 assert state('camera') == ('unknown', 'невідомо')
 assert actions() == ['шукаю камеру кожні 2 с і перепідключаю відео'], actions()
 assert check.property('reason') == 'немає відео 4 с · камера не відповідає в локальній мережі', check.property('reason')
+# ★3: the station looks for the camera by its MAC; not found is the reason, found is said.
+put('cameraFollow', notes={'c1': {'state': 'working', 'text': 'камера не відповідає за адресою 192.168.1.10: шукаю її за MAC у мережі ПК'}})
+assert 'камера не відповідає за адресою 192.168.1.10: шукаю її за MAC у мережі ПК' in actions(), actions()
+put('cameraFollow', notes={'c1': {'state': 'failed', 'text': 'камера не відповідає за адресою 192.168.1.10 і в мережі ПК її не видно'}})
+assert state('channel') == ('bad', 'камера не відповідає за адресою 192.168.1.10 і в мережі ПК її не видно'), state('channel')
+put('cameraFollow', notes={})
 # The camera answers but sends nothing: the camera is the red link.
 put('linkDoctor', code='camera-silent')
 assert state('camera') == ('bad', 'камера на зв’язку, але не надсилає відео') and state('channel')[0] == 'unknown'

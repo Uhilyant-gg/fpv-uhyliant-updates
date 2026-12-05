@@ -147,8 +147,33 @@ class VideoRuntime(QObject):
             and dict(profile) == self._profile
         )
 
+    # What changes when the station finds the camera at a new address (★3, camera_follow): not a new source.
+    _FOLLOWED = ('host', 'lastObservedAt', 'lastSeenAddress')
+
+    def _follow_new_host(self):
+        """The same camera at a new address (its DHCP lease changed): the video goes on there, not «оберіть ще раз»."""
+        if not self._stream_id or self._push:
+            return False
+        stream, device, profile = self._current_source(self._stream_id)
+        if stream is None or device is None or profile is None:
+            return False
+        if self._canonical_stream(stream) != self._stream or dict(profile) != self._profile:
+            return False
+        same = lambda d: {k: v for k, v in dict(d).items() if k not in self._FOLLOWED}  # noqa: E731
+        if same(device) != same(self._device):
+            return False
+        host = str(self.host_resolver(device) if self.host_resolver else device.get('host', '')).strip()
+        if not host:
+            return False
+        self._device = dict(device)
+        if host != self._host:
+            self._host = host
+            self._url = f'rtsp://{url_host(host)}:{self._port}{self._stream.get("path", "")}'
+            self.changed.emit()
+        return True
+
     def invalidateIfSourceChanged(self):
-        if self._stream_id and not self._source_unchanged():
+        if self._stream_id and not self._source_unchanged() and not self._follow_new_host():
             self._clear_selection()
             self._set(
                 'error', 'Налаштування відеопотоку змінилися або пристрій більше не активний. Оберіть потік ще раз.'
@@ -253,7 +278,7 @@ class VideoRuntime(QObject):
         if not self._url or not self._host or not self._port:
             self._set('error', 'Немає відеопотоку для повторного підключення. Оберіть потік ще раз.')
             return False
-        if not self._source_unchanged():
+        if not self._source_unchanged() and not self._follow_new_host():
             self._clear_selection()
             self._set('error', 'Дані відеопотоку змінилися. Оберіть його ще раз.')
             return False
@@ -267,7 +292,11 @@ class VideoRuntime(QObject):
 
     @Slot()
     def markPlaying(self):
-        if self._url and self._source_unchanged() and self._state in ('ready', 'reconnecting', 'error'):
+        if (
+            self._url
+            and (self._source_unchanged() or self._follow_new_host())
+            and self._state in ('ready', 'reconnecting', 'error')
+        ):
             self._set('playing')
         elif self._stream_id and not self._source_unchanged():
             self.invalidateIfSourceChanged()
