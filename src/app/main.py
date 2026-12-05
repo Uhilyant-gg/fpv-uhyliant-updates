@@ -560,6 +560,20 @@ def main():
     virtual_camera = VirtualCameraRuntime(active_camera_host)
     if not x.first_run_acceptance_smoke:
         virtual_camera.start()
+    from virtual_camera_launch import VirtualCameraLauncher
+
+    # «Камера-симулятор → Запустити» (only from the project folder): the station starts it, the pilot adds it.
+    simulator_launcher = VirtualCameraLauncher()
+    d.simulator_host = simulator_launcher.running_host
+
+    def _mark_simulator():
+        if simulator_launcher.running_host():
+            d.mark_simulator(simulator_launcher.running_host())
+
+    simulator_launcher.changed.connect(_mark_simulator)
+    d.changed.connect(_mark_simulator)
+    if not x.first_run_acceptance_smoke:
+        simulator_launcher.start()
     from camera_agent import CameraAgent
 
     # Our agent on the camera: status always, the drone's controls over IP only when the pilot turns them on.
@@ -896,6 +910,7 @@ def main():
         ('videoDelay', video_delay),
         ('fcPortBridge', fc_port_bridge),
         ('virtualCamera', virtual_camera),
+        ('simulatorLauncher', simulator_launcher),
         ('cameraGuard', camera_guard),
         ('cameraMetrics', camera_metrics),
         ('cameraAgent', camera_agent),
