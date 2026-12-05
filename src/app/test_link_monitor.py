@@ -215,3 +215,37 @@ def test_the_last_frame_stays_under_the_osd_when_the_link_is_lost(tmp_path):
     assert saved.width() == 1280, "the very last frame, full size (owner, 2026-12-05)"
     sink.videoFrameChanged.emit(Frame())
     assert monitor.lastFrameUrl == "", "the video is back"
+
+
+def test_a_held_picture_waiting_for_a_key_frame_is_not_a_lost_link_and_is_marked():
+    monitor, sink, clock = make()
+    retries = []
+    monitor.retryNeeded.connect(lambda: retries.append(1))
+    monitor.setActive(True)
+    sink.videoFrameChanged.emit(object())
+    state = {"held": True, "recent": True}
+    monitor.paused = lambda: (state["held"], state["recent"])
+    clock.now += LOST_AFTER_S + 0.4
+    monitor.evaluate()
+    assert not monitor.lost and monitor.held and retries == [], "the relay holds the last clean frame"
+    state["held"] = False
+    sink.videoFrameChanged.emit(object())
+    monitor.evaluate()
+    assert monitor.held, "the mark stays a moment after"
+    state["recent"] = False
+    monitor.evaluate()
+    assert not monitor.held
+
+
+def test_a_broken_pause_question_never_stops_the_monitor():
+    monitor, sink, clock = make()
+    monitor.setActive(True)
+    sink.videoFrameChanged.emit(object())
+
+    def broken():
+        raise RuntimeError("relay gone")
+
+    monitor.paused = broken
+    clock.now += LOST_AFTER_S + 0.2
+    monitor.evaluate()
+    assert monitor.lost and not monitor.held

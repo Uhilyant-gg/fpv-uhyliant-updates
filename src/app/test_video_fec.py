@@ -69,19 +69,30 @@ def stream(frames=40, per_frame=6, size=500):
     return out
 
 
-def test_without_spares_every_packet_goes_on_at_once_even_after_a_gap():
+def test_without_spares_a_late_packet_is_put_back_in_place_and_a_gap_waits_only_reorder_s():
+    """Owner, 2026-12-05 («А + Г»): a frame's last packet often overtakes the others; the player drops late
+    packets, so the station puts them back in order. A real gap holds what is behind it only REORDER_S."""
     r = vf.FecReceiver()
     frames = stream(3)
-    flat = [p for g in frames for p in g]
-    out = []
-    for i, p in enumerate(flat):
-        if i == 4:
-            continue
-        got = r.feed(p, 0.0)
-        assert got == [(p, 0.0)], "no spares seen: nothing is held"
-        out += got
+    first = frames[0]
+    out = r.feed(first[0], 0.0)
+    out += r.feed(first[5], 0.0005)  # the marker packet overtakes 1..4
+    assert [seq_of(p) for p, _ in out] == [seq_of(first[0])], "held behind the gap"
+    for p in first[1:5]:
+        out += r.feed(p, 0.001)
+    assert [p for p, _ in out] == first, "in the camera's order, nothing waited for the deadline"
+    second = frames[1]
+    for i, p in enumerate(second):
+        if i != 2:
+            out += r.feed(p, 0.050)
+    assert [seq_of(p) for p, _ in out[6:]] == [seq_of(p) for p in second[:2]]
+    deadline = r.next_deadline(0.050)
+    assert deadline == pytest.approx(0.050 + vf.REORDER_S)
+    released = r.poll(deadline)
+    assert [seq_of(p) for p, _ in released] == [seq_of(p) for p in second[3:]], "the gap given up"
     counts = r.window()
-    assert counts["lost"] == 1 and counts["scattered"] == 1 and counts["recovered"] == 0
+    assert counts["lost"] == 1 and counts["unrecovered"] == 1 and counts["recovered"] == 0
+    assert r.feed(second[2], deadline + 0.001) == [], "too late: never back into the picture"
 
 
 def test_a_gap_is_held_only_until_its_spares_come_then_everything_in_order():
@@ -165,9 +176,7 @@ def test_no_build_up_over_minutes_of_losses_and_a_long_ping():
                 released_seqs.append(seq_of(packet))
         t += 1 / 30
     assert worst <= vf.WAIT_S + 0.005, f"a packet waited {worst * 1000:.0f} ms"
-    # Before the first spare arrives the station does not know spares come: packets go on as they arrive (as
-    # before); from then on the order is the camera's.
-    after = released_seqs[6:]
+    after = released_seqs
     assert all(b > a for a, b in zip(after, after[1:])), "order kept, nothing twice"
     counts = r.window()
     assert counts["recovered"] > 0.8 * counts["scattered"], counts
@@ -199,6 +208,12 @@ def test_the_policy_turns_on_at_once_comes_down_slowly_and_off_after_quiet():
     assert 12 in levels and levels[-1] == 0, "a step down, then off after the quiet time"
     assert levels.index(0) - levels.index(12) == vf.OFF_AFTER_S - vf.DOWN_AFTER_S
     assert quiet_from == 0
+
+
+def test_the_first_lost_packet_turns_the_spares_on():
+    p = vf.ReservePolicy()
+    assert p.update("auto", window(expected=3000)) == 0
+    assert p.update("auto", window(expected=3000, scattered=1)) == 12, "one packet in 3000 is enough (owner «Г»)"
 
 
 def test_the_policy_by_mode():

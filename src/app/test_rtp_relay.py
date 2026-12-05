@@ -7,8 +7,9 @@ import pytest
 from rtp_relay import RtpRelay, RtpStats, parse_rtp
 
 
-def packet(seq, ts=0, ssrc=0x1234, payload=97, size=1200):
-    header = struct.pack("!BBHII", 0x80, payload, seq & 0xFFFF, ts & 0xFFFFFFFF, ssrc)
+def packet(seq, ts=0, ssrc=0x1234, payload=97, size=1200, marker=True):
+    """Marker on by default: each test packet is a whole frame (the relay passes on whole frames only)."""
+    header = struct.pack("!BBHII", 0x80, (0x80 if marker else 0) | payload, seq & 0xFFFF, ts & 0xFFFFFFFF, ssrc)
     return header + b"\0" * (size - 12)
 
 
@@ -247,8 +248,8 @@ def test_relay_taps_the_same_packets_and_survives_a_broken_listener():
             raise RuntimeError("a listener must never stop the player's video")
 
         relay.on_packet = broken
-        camera.sendto(packet(9), ("127.0.0.1", listen))
-        assert parse_rtp(player.recv(2048))[0] == 9, "video still reaches the player"
+        camera.sendto(packet(5), ("127.0.0.1", listen))
+        assert parse_rtp(player.recv(2048))[0] == 5, "video still reaches the player"
         assert relay.on_packet is None, "a broken listener is dropped"
     finally:
         relay.stop()
@@ -276,3 +277,114 @@ def test_a_packet_due_now_never_overtakes_one_still_waiting():
         assert not pacer.busy()
     finally:
         pacer.stop()
+
+
+# --- whole frames only, nothing broken on the screen (owner, 2026-12-05, «А + Г») -----------------------------
+def nal_packet(seq, ts, nal=1, marker=False):
+    """An RTP packet whose payload begins with an H.265 NAL header of this type (19 = key frame slice)."""
+    header = struct.pack("!BBHII", 0x80, (0x80 if marker else 0) | 97, seq & 0xFFFF, ts, 0x1234)
+    return header + bytes([nal << 1, 1]) + b"\0" * 100
+
+
+def frame(first_seq, ts, count=4, key=False):
+    out = []
+    if key:
+        out.append(nal_packet(first_seq, ts, nal=32))  # VPS before the key frame's slice
+    for i in range(len(out), count):
+        out.append(nal_packet(first_seq + i, ts, nal=19 if key else 1, marker=i == count - 1))
+    return out
+
+
+def test_the_gate_passes_whole_frames_and_hides_everything_after_a_gap_until_a_key_frame():
+    from rtp_relay import FrameGate
+
+    gate = FrameGate(clock=lambda: 0.0)
+    passed = []
+
+    def feed(packets, now=0.0, drop=()):
+        hidden = False
+        for i, p in enumerate(packets):
+            if i in drop:
+                continue
+            got, h = gate.feed(p, now, now)
+            passed.extend(parse_rtp(g)[0] for g, _ in got)
+            hidden = hidden or h
+        return hidden
+
+    first = frame(100, 0, key=True)
+    assert not feed(first[:-1]) and passed == [], "a frame goes on only with its last packet"
+    feed(first[-1:])
+    assert passed == [100, 101, 102, 103]
+    assert feed(frame(104, 3000), now=0.1, drop={1}), "a frame with a hole is hidden"
+    assert gate.frozen
+    assert feed(frame(108, 6000), now=0.13), "whole, but it needs the hidden one: hidden too"
+    assert passed == [100, 101, 102, 103]
+    feed(frame(112, 9000, key=True), now=0.2)
+    assert passed[-4:] == [112, 113, 114, 115] and not gate.frozen, "a whole key frame: the picture goes on"
+    window = gate.window(0.3)
+    assert window["hiddenFrames"] == 2 and window["freezes"] == 1 and window["frozenMs"] == 100
+
+
+def test_a_lost_last_packet_ends_the_frame_at_the_next_one_and_hides_it():
+    from rtp_relay import FrameGate
+
+    gate = FrameGate(clock=lambda: 0.0)
+    key = frame(0, 0, key=True)
+    for p in key:
+        gate.feed(p, 0.0, 0.0)
+    broken = frame(4, 3000)[:-1]  # its marker packet lost
+    for p in broken:
+        assert gate.feed(p, 0.0, 0.0) == ([], False)
+    got, hidden = gate.feed(frame(8, 6000)[0], 0.05, 0.05)
+    assert got == [] and hidden and gate.frozen
+
+
+def test_without_a_key_frame_the_pause_ends_after_freeze_max():
+    from rtp_relay import FREEZE_MAX_S, FrameGate
+
+    gate = FrameGate(clock=lambda: 0.0)
+    for p in frame(0, 0, key=True):
+        gate.feed(p, 0.0, 0.0)
+    for p in frame(4, 3000)[1:]:
+        gate.feed(p, 0.1, 0.1)
+    assert gate.frozen
+    late = FREEZE_MAX_S + 0.2
+    out = []
+    for p in frame(8, 6000):
+        out += gate.feed(p, late, late)[0]
+    assert len(out) == 4 and not gate.frozen, "the player must never time out on a pause"
+
+
+def test_the_relay_hides_a_broken_frame_and_asks_for_a_key_frame():
+    import rtp_relay
+
+    listen, forward = free_udp_port(), free_udp_port()
+    player = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    player.bind(("127.0.0.1", forward))
+    player.settimeout(0.5)
+    asked = []
+    rtp_relay.DAMAGE["listener"] = asked.append
+    relay = RtpRelay(listen, forward, smoothing=False)
+    assert relay.start()
+    camera = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        packets = frame(0, 0, key=True) + frame(4, 3000) + frame(8, 6000, key=True)
+        for i, p in enumerate(packets):
+            if i != 5:  # one packet of the second frame lost
+                camera.sendto(p, ("127.0.0.1", listen))
+                time.sleep(0.002)
+        got = []
+        try:
+            while True:
+                got.append(parse_rtp(player.recv(2048))[0])
+        except TimeoutError:
+            pass
+        assert got == [0, 1, 2, 3, 8, 9, 10, 11], "the broken frame never reaches the player"
+        assert asked == [relay], "the station asks for a key frame"
+        window = relay.window()
+        assert window["hiddenFrames"] == 1 and window["lossPct"] > 0
+    finally:
+        rtp_relay.DAMAGE["listener"] = None
+        relay.stop()
+        player.close()
+        camera.close()

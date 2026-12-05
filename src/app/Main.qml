@@ -1404,6 +1404,33 @@ ApplicationWindow {
                         }
                     }
                 }
+                // Owner, 2026-12-05 («А + Г»): after lost packets the screen keeps the last clean frame until a full
+                // one comes (never smearing); a small mark says so while it lasts and a moment after.
+                Rectangle {
+                    objectName: "videoHeldMark"
+                    visible: linkMonitor.held === true && !linkBanner.visible
+                    z: 70
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    anchors.top: parent.top
+                    anchors.topMargin: flightAlerts.active ? 72 : 16
+                    width: videoHeldText.implicitWidth + 24
+                    height: videoHeldText.implicitHeight + 10
+                    radius: 8
+                    color: "#cc000000"
+                    border.color: theme.overlayWarn
+                    border.width: 1
+                    Text {
+                        id: videoHeldText
+                        anchors.centerIn: parent
+                        text: "⏸ втрати"
+                        color: "white"
+                        font.pixelSize: 15
+                        font.bold: true
+                    }
+                    HoverHint {
+                        text: "Частина пакетів загубилась: на екрані останній чистий кадр, станція вже попросила в камери повний кадр."
+                    }
+                }
                 Rectangle {
                     id: linkBanner
                     objectName: "linkBanner"

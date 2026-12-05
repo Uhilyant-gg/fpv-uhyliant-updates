@@ -4,7 +4,7 @@ The camera sends a full picture only every so often (the presets' full-frame int
 the frames in between carry only what changed. A lost packet spoils the picture until the next full one.
 So when the station sees packets lost on the way, it asks the camera for a full frame at once (majestic's
 GET /request/idr): the picture heals in a frame instead of seconds, and the presets may keep a long interval,
-which leaves more bits for the picture. At most once a second; not in the simulation; never raises.
+which leaves more bits for the picture. At most every MIN_GAP_S; not in the simulation; never raises.
 """
 
 from __future__ import annotations
@@ -15,7 +15,10 @@ import time
 from PySide6.QtCore import QObject, Slot
 
 LOSS_PCT = 0.5  # the station's loss over the last seconds that counts as damage
-MIN_GAP_S = 1.0  # a full frame costs bits: not more often than this
+# A full frame costs bits: not more often than this. Owner, 2026-12-05 («А + Г»): the relay hides every broken
+# frame until a key frame comes, so it asks at once on a hidden frame (rtp_relay.DAMAGE) and again while the
+# picture still waits (the request or the key frame itself may be lost).
+MIN_GAP_S = 0.4
 
 
 class KeyFrameRequester(QObject):

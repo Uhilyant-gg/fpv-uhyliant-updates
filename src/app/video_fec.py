@@ -9,8 +9,11 @@ beside it, to the same address and port.
 
 Rules the owner asked for (no build-up of delay on losses and a high ping):
 * nothing is asked again: the spares come with the video, a ping never delays anything;
-* only while spares come, and only after a gap, the station holds the packets behind the gap, each at most
-  WAIT_S after it arrived; then the gap is skipped and the picture goes on (the key frame request heals it);
+* only after a gap the station holds the packets behind it: while spares come each at most WAIT_S after it
+  arrived (or after the gap last got smaller: a long frame still coming), without spares at most REORDER_S (owner, 2026-12-05, «А + Г»: a packet that only came late, e.g.
+  a frame's last packet overtaking the others, is put back in its place; the player drops late packets, which
+  spoiled every frame at 0 % loss); then the gap is skipped (the relay hides the broken frame and asks for a
+  key frame);
 * no queues: a late packet behind what was released is dropped, a big jump starts again from there.
 
 Format of a spare packet (all big endian): "UF" version(1) index first_seq(u16) count(u8) spares(u8)
@@ -29,7 +32,8 @@ MAX_K = 48  # data packets in one group: a big key frame is cut into several gro
 MAX_M = 16  # spares in one group
 Y_BASE = 16  # Cauchy matrix: x_j = j (< MAX_M), y_i = Y_BASE + i, never equal
 WAIT_S = 0.015  # the longest a packet waits behind a gap for its frame's spares (≈ one frame)
-ACTIVE_S = 2.0  # spares seen this recently: gaps are held for them; else every packet goes on at once
+REORDER_S = 0.010  # without spares: the longest a packet waits behind a gap for a late (reordered) one
+ACTIVE_S = 2.0  # spares seen this recently: gaps are held WAIT_S for them, else REORDER_S
 KEEP = 1024  # recent data packets kept for rebuilding (by sequence number)
 JUMP = 512  # a jump of the sequence this big: the stream started again, nothing is held for it
 BURST_RUN = 3  # this many packets lost in a row and more = a break (the spares do not cover it)
@@ -178,15 +182,19 @@ def _after(a: int, b: int) -> int:
 
 class FecReceiver:
     """Between the network and the player: rebuilds lost packets from the spares and keeps the order, never
-    holding a packet longer than WAIT_S. feed() / spare() / poll() return [(packet, arrival)] to pass on now."""
+    holding a packet longer than WAIT_S (REORDER_S without spares). feed() / spare() / poll() return [(packet, arrival)] to pass on now."""
 
-    def __init__(self, wait_s: float = WAIT_S):
+    def __init__(self, wait_s: float = WAIT_S, reorder_s: float = REORDER_S):
         self.wait_s = wait_s
+        self.reorder_s = reorder_s
         self._recent: dict[int, bytes] = {}
         self._order: list[int] = []
         self._groups: dict[tuple[int, int], dict] = {}
         self._held: dict[int, tuple[bytes, float]] = {}
         self._next = None  # the sequence number the player gets next
+        # When the gap last got smaller (a packet before the held ones came in order): a long frame whose last
+        # packet overtook the others is still arriving, so the wait counts from here, not from the held packet.
+        self._progress_at = None
         self._active_until = -1.0
         self._max_seq = None  # the newest that arrived (for the loss pattern)
         self._reset_window()
@@ -212,10 +220,18 @@ class FecReceiver:
     def active(self, now: float) -> bool:
         return now < self._active_until
 
-    def next_deadline(self) -> float | None:
+    def _hold_s(self, now: float) -> float:
+        return self.wait_s if self.active(now) else self.reorder_s
+
+    def next_deadline(self, now: float | None = None) -> float | None:
         if not self._held:
             return None
-        return min(at for _, at in self._held.values()) + self.wait_s
+        hold = self.wait_s if now is None else self._hold_s(now)
+        return self._waiting_since() + hold
+
+    def _waiting_since(self) -> float:
+        oldest = min(at for _, at in self._held.values())
+        return oldest if self._progress_at is None else max(oldest, self._progress_at)
 
     # --- data packets -----------------------------------------------------------------------------------
     def feed(self, packet: bytes, now: float) -> list[tuple[bytes, float]]:
@@ -262,12 +278,14 @@ class FecReceiver:
 
     def _take(self, seq, packet, arrival, now) -> list[tuple[bytes, float]]:
         """One packet towards the player, in order."""
-        if self._next is None or (not self.active(now) and not self._held):
+        if self._next is None:
             self._next = (seq + 1) & 0xFFFF
             return [(packet, arrival)]
         d = _after(seq, self._next)
         if d == 0:
             self._next = (seq + 1) & 0xFFFF
+            if self._held:
+                self._progress_at = now
             return [(packet, arrival)] + self._release_run()
         if d < 0:
             if d <= -JUMP:  # the camera's stream started again
@@ -275,11 +293,6 @@ class FecReceiver:
             return []  # already skipped: a late packet never goes back into the picture
         if d >= JUMP:
             return self._restart(seq, packet, arrival)
-        if not self.active(now):
-            # No spares come: nothing can fill the gap, so nothing waits for it.
-            self.counts["unrecovered"] += d
-            self._next = (seq + 1) & 0xFFFF
-            return self._flush() + [(packet, arrival)]
         self._held[seq] = (packet, arrival)
         return []
 
@@ -304,17 +317,18 @@ class FecReceiver:
         return out
 
     def poll(self, now: float) -> list[tuple[bytes, float]]:
-        """Packets that waited WAIT_S behind a gap go on now; the gap before them is given up."""
+        """Packets that waited WAIT_S (REORDER_S) behind a gap go on now; the gap before them is given up."""
         out = []
+        hold = self._hold_s(now)
         while self._held:
-            oldest = min(at for _, at in self._held.values())
-            if now < oldest + self.wait_s - 1e-9:  # the same sum as next_deadline(): no float edge
+            if now < self._waiting_since() + hold - 1e-9:  # the same sum as next_deadline(): no float edge
                 break
             first = min(self._held, key=lambda s: _after(s, self._next))
             skipped = _after(first, self._next)
             if skipped > 0:
                 self.counts["unrecovered"] += skipped
             self._next = first
+            self._progress_at = None
             out += self._release_run()
         return out
 
@@ -375,7 +389,9 @@ class FecReceiver:
 # --- how many spares: «Захист від втрат» of the active preset ---------------------------------------------
 MODES = ("auto", "on", "off")
 MODE_LABELS = {"auto": "Авто", "on": "Увімкнено", "off": "Вимкнено"}
-LEVELS = ((0.2, 12), (1.0, 18), (3.0, 25))  # loss % from which the spares are this % of the packets
+# Loss % from which the spares are this % of the packets. Owner, 2026-12-05 («Г»): the first level from the
+# very first lost packet (a single one spoils the picture until a key frame), the higher ones by the loss.
+LEVELS = ((0.0, 12), (1.0, 18), (3.0, 25))
 ON_WINDOW_S = 5  # seconds of losses that turn the spares on (at once)
 DOWN_AFTER_S = 10  # a lower level only after this many quiet seconds
 OFF_AFTER_S = 30  # no losses this long: no spares
@@ -383,6 +399,8 @@ OFF_AFTER_S = 30  # no losses this long: no spares
 
 def level_for(loss_pct: float) -> int:
     pct = 0
+    if loss_pct <= 0:
+        return 0
     for limit, level in LEVELS:
         if loss_pct >= limit:
             pct = level

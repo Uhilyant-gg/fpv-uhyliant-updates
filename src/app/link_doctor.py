@@ -189,6 +189,9 @@ class LinkDoctor(Simulated, QObject):
             "codec": stream.get("codec", ""),
             "keyframeS": stream.get("keyframeS"),
             "smoothingMs": stream.get("smoothingMs", 0),
+            # Broken frames the relay hid in the last second and how long the picture waited («⏸ втрати»).
+            "hiddenFrames": stream.get("hiddenFrames", 0),
+            "frozenMs": stream.get("frozenMs", 0),
         }
 
     @Property("QVariantMap", notify=changed)
