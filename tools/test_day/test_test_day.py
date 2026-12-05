@@ -1,0 +1,167 @@
+"""The test-day kit without hardware: secrets never reach a file, the camera's answers are read right."""
+
+from __future__ import annotations
+
+import json
+
+from test_day import camera, collect, sanitize
+
+SECRET = "Kq7vT9mWx2LpR4sZbN8c"
+
+
+def test_clean_masks_secret_values_and_known_passwords():
+    text = (
+        f"password: hunter22\nwifi_psk=abcd1234\n\"token\": \"t0k3n-value\"\nAuthorization: Basic Zm9vOmJhcg==\n"
+        f"rtsp://root:{SECRET}@192.168.1.10/stream=0\nlogin worked with {SECRET}\nenabled: true\n"
+        "-----BEGIN OPENSSH PRIVATE KEY-----\nAAAA\n-----END OPENSSH PRIVATE KEY-----\nhost 192.168.1.10\n"
+    )
+    out = sanitize.clean(text, [SECRET])
+    for gone in ("hunter22", "abcd1234", "t0k3n-value", "Zm9vOmJhcg", SECRET, "AAAA"):
+        assert gone not in out
+    assert "enabled: true" in out and "host 192.168.1.10" in out
+    assert sanitize.leaks(out, [SECRET]) == []
+
+
+def test_clean_obj_masks_secret_keys():
+    data = {"password": "x1y2z3", "nested": [{"authtoken": "abc"}], "note": f"pw {SECRET}", "count": 3}
+    out = sanitize.clean_obj(data, [SECRET])
+    assert out["password"] == sanitize.MASK and out["nested"][0]["authtoken"] == sanitize.MASK
+    assert SECRET not in json.dumps(out) and out["count"] == 3
+
+
+SAMPLES = """T 100.00
+S cpu  1000 0 500 8000 100 0 0 0 0 0
+P 10 majestic 300 100
+P 20 uhagent 10 5
+L 0.50 0.40 0.30 1/50 99
+M MemFree: 20000 kB MemAvailable: 30000 kB
+C 55.5
+T 110.00
+S cpu  1400 0 600 8800 100 0 0 0 0 0
+P 10 majestic 500 150
+P 20 uhagent 14 6
+L 0.70 0.40 0.30 1/50 99
+M MemFree: 19000 kB MemAvailable: 29000 kB
+C 57.0
+"""
+
+
+def test_parse_samples_counts_cpu_per_process():
+    out = camera.parse_samples(SAMPLES)
+    assert out["samples"] == 2 and out["seconds"] == 10.0
+    assert out["cpu_busy_pct"] == round(100 * 500 / 1300, 1)
+    assert out["process_cpu_pct"] == {"majestic": 25.0, "uhagent": 0.5}
+    assert out["temp_c"] == {"min": 55.5, "max": 57.0, "last": 57.0}
+    assert out["load_max"] == 0.7 and out["mem_free_kb_min"] == 29000
+
+
+def test_judge_reads_the_camera_facts():
+    facts = {
+        "chip": "ssc30kq",
+        "sensor": "imx335",
+        "os_release": 'OPENIPC_VERSION="2.6.12.05"\nBUILD_OPTION=lite',
+        "temp": "52.1",
+        "metrics_local": "# HELP x\nvenc0_bitrate_kbps 4012\nisp_again 1024\n",
+        "kernel_packet": "/proc/net/packet\n/proc/net/raw\nCONFIG_PACKET=y",
+        "mtd": 'dev:    size   erasesize  name\nmtd0: 00050000 00010000 "boot"\nmtd1: 00fb0000 00010000 "rest"\n',
+        "majestic_on_flash": "ls: /overlay/upper/etc/majestic.yaml: No such file or directory\n-rw-r--r-- 1 root /etc/majestic.yaml",
+        "df": "Filesystem 1K-blocks Used Available Use% Mounted on\ntmpfs 30000 100 29900 0% /tmp",
+        "station_files": "/etc/uhyliant-id abc 9\n/etc/uhyliant-flash -\n/usr/bin/uhagent def 100\n/etc/init.d/S01uhforget x 1\n/usr/bin/uhguard y 2",
+        "processes": "  12 root  /usr/bin/uhagent /etc/uhagent.conf",
+        "macs": "eth0 00:11:22:33:44:55\nlo 00:00:00:00:00:00",
+        "fw_printenv": "ethaddr=00:11:22:33:44:55",
+    }
+    checks = {
+        name: ok
+        for name, ok, _value in camera.judge(facts, {"cpu_busy_pct": 40.0, "process_cpu_pct": {"uhagent": 0.5}})
+    }
+    assert checks["Чип SSC30KQ"] and checks["Сенсор IMX335"] and checks["Прошивка OpenIPC"]
+    assert checks["ipcinfo --temp дає число"] and checks["/metrics має бітрейт venc"]
+    assert checks["AF_PACKET у ядрі (/proc/net/packet)"] and checks["Флеш 16 МБ (для «lite»)"]
+    assert checks["majestic.yaml лише в RAM"] and checks["Місце в /tmp ≥ 12 МБ (прошивка по мережі)"]
+    assert checks["Мітка «прошито нами»"] is False and checks["Агент працює"]
+    assert checks["MAC eth0 = ethaddr з U-Boot"] and checks["Агент бере < 10 % процесора"]
+
+
+class FakeShell:
+    def __init__(self, host, user, password, known_hosts=None):
+        if password != SECRET:
+            error = type("AuthenticationException", (Exception,), {})
+            raise error()
+        self.password = password
+
+    def run(self, command, timeout=10):
+        if command.startswith("i=0"):
+            return 0, SAMPLES
+        if "fw_printenv" in command:
+            return 0, f"ethaddr=00:11:22:33:44:55\nwifi_password={SECRET}"
+        return 0, f"answer to {command[:20]} {SECRET}"
+
+    def close(self):
+        pass
+
+
+class Vault:
+    available = True
+
+    def get(self, key):
+        return json.dumps({"current": SECRET}).encode() if key == "camera/cam1" else None
+
+
+def test_collect_uses_own_password_only_for_a_known_camera_and_never_saves_it(tmp_path, monkeypatch):
+    import sqlite3
+
+    data = tmp_path / "data"
+    data.mkdir()
+    with sqlite3.connect(data / "station.db") as db:
+        db.execute("CREATE TABLE devices(id TEXT, name TEXT, host TEXT, identity_json TEXT)")
+        db.execute("INSERT INTO devices VALUES('cam1','Дрон 1','10.0.0.5','{}')")
+    monkeypatch.setattr(camera, "http_metrics", lambda host: "venc0_bitrate_kbps 100")
+    monkeypatch.setattr(camera, "rtsp_describe", lambda host: {"ok": True, "status": "RTSP/1.0 200 OK"})
+    monkeypatch.setattr(camera, "tcp_time", lambda host, port: 1.0)
+
+    cam, used = camera.collect(
+        "10.0.0.5", seconds=1, vault=Vault(), data_dir=data, shell=FakeShell, log=lambda *_: None
+    )
+    assert cam["login"] == {"state": "no-access", "kind": ""}  # key unknown: the own password is not offered
+
+    (data / "camera_known_hosts").write_text("10.0.0.5 ssh-ed25519 AAAAC3Nza\n", encoding="utf-8")
+    cam, used = camera.collect(
+        "10.0.0.5", seconds=1, vault=Vault(), data_dir=data, shell=FakeShell, log=lambda *_: None
+    )
+    assert cam["login"] == {"state": "ok", "kind": "own"} and used == [SECRET]
+    assert cam["record"]["id"] == "cam1" and cam["samples"]["process_cpu_pct"]["majestic"] == 25.0
+
+    out = tmp_path / "out"
+    facts = cam.pop("facts")
+    for name, text in facts.items():
+        collect.write(out, f"camera/{name}.txt", text, used)
+    collect.write(out, "camera/camera.json", cam, used)
+    (out / "leak.txt").write_text("oops " + SECRET, encoding="utf-8")
+    assert collect.final_check(out, used) == ["leak.txt"]
+    assert not (out / "leak.txt").exists()
+    for path in out.rglob("*"):
+        if path.is_file():
+            assert SECRET not in path.read_text(encoding="utf-8")
+
+
+def test_summary_renders_checks():
+    cam = {
+        "host": "10.0.0.5",
+        "record": {"id": "cam1", "name": "Дрон 1"},
+        "login": {"state": "ok", "kind": "factory"},
+        "from_pc": {
+            "rtsp": {"ok": True, "status": "RTSP/1.0 200 OK", "codec": "H265", "ms": 4},
+            "tcp_ms": {22: 1.0, 554: None},
+        },
+        "samples": {
+            "cpu_busy_pct": 30,
+            "process_cpu_pct": {"majestic": 20},
+            "seconds": 10,
+            "temp_c": {"min": 50, "max": 52, "last": 52},
+        },
+        "checks": [("Чип SSC30KQ", True, ["ssc30kq"]), ("x", None, None)],
+    }
+    meta = {"label": "bench", "started": "now", "folder": "F", "repo_version": "2.0.53"}
+    text = collect.summary(meta, {"installed": {"p": {"current": "2.0.53"}}}, {}, cam)
+    assert "| Чип SSC30KQ | ✓ | ssc30kq |" in text and "| x | ? |  |" in text and "554: —" in text

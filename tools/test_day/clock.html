@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<title>Годинник затримки</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; color: #fff; font-family: Consolas, monospace; }
+  body { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2vh; }
+  #ms { font-size: 16vw; font-weight: 700; letter-spacing: .02em; }
+  #bar { display: grid; grid-template-columns: repeat(10, 6vw); gap: .5vw; }
+  #bar div { height: 6vw; background: #222; }
+  #bar div.on { background: #0f0; }
+  p { color: #888; font-size: 1.6vw; margin: 0; text-align: center; }
+</style>
+</head>
+<body>
+<!-- Glass-to-glass delay: the camera films this clock, the station shows its video beside it; one screenshot of
+     both. Delay = the clock's time − the time seen in the video. The squares (one per 100 ms) help to read a
+     blurred frame. -->
+<div id="ms">00.000</div>
+<div id="bar"></div>
+<p>Наведіть камеру на цей годинник. Поруч — відео станції. Один знімок екрана: різниця чисел = затримка.</p>
+<script>
+  const ms = document.getElementById('ms'), bar = document.getElementById('bar');
+  for (let i = 0; i < 10; i++) bar.appendChild(document.createElement('div'));
+  const cells = bar.children;
+  function tick() {
+    const t = performance.timeOrigin + performance.now();
+    const s = Math.floor(t / 1000) % 60, m = Math.floor(t) % 1000;
+    ms.textContent = String(s).padStart(2, '0') + '.' + String(m).padStart(3, '0');
+    const tenth = Math.floor(m / 100);
+    for (let i = 0; i < 10; i++) cells[i].className = i === tenth ? 'on' : '';
+    requestAnimationFrame(tick);
+  }
+  tick();
+</script>
+</body>
+</html>

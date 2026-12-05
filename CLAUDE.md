@@ -36,6 +36,11 @@
   GStreamer; GStreamer compared on the owner's PC with the FEC work (not chosen earlier only because of Windows
   packaging); Windows sleep/update reboot during a flight (only the broadcast keeps it awake); a unique strong
   password per camera set by the station; FC compatibility across Betaflight/INAV/ArduPilot versions.
+- TEST DAY (2026-12-05; plan + kit ready, date NOT set — waiting for the owner's answer on the page): plan
+  docs/TEST_DAY_PLAN_UA.md, owner page https://claude.ai/artifact/4VnsSWA1XQVssdKKXTFkfu (2 days ≈ 12 h: day 1 LAN
+  bench → video/latency → Windows; day 2 FC + controls over IP without props → SIM/Starlink/ZeroTier/IPv6/broadcast →
+  UART/CH341A flashing last; flight with props later). Kit tools/test_day (collect.py, read-only, no secrets in files,
+  CI step on the virtual camera; clock.html for glass-to-glass): run `collect.py --label <step> --host <ip>` at every step.
 - VIRTUAL CAMERA (owner chose option «А», 2026-12-05; a developer tool in tools/virtual_camera, NOT in the
   station; how-to for the owner: docs/VIRTUAL_CAMERA_UA.md). A fake OpenIPC SSC30KQ in WSL/Linux (root: ports 22,
   80, 554, chroot): Ubuntu's ordinary busybox in a chroot runs the station's SSH commands for real (NOT
