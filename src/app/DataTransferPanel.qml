@@ -26,7 +26,7 @@ Item {
   ScrollBar.vertical: ScrollBar { policy: scroll.contentHeight > scroll.height ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded }
   ColumnLayout {
    id: body
-   width: scroll.width - 14
+   width: scroll.width - theme.scrollGutter
    spacing: 14
    Text { text: "Перенесення даних"; color: theme.text; font.pixelSize: theme.title; font.bold: true }
    Text { text: "Щоб перенести станцію на інший комп’ютер: тут натисніть «Зберегти у файл», там — «Перенести з файлу»."; color: theme.textDim; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true }

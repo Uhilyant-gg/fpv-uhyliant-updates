@@ -20,7 +20,7 @@ Item {
   ScrollBar.vertical: ScrollBar { policy: scroll.contentHeight > scroll.height ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded }
  ColumnLayout {
   id: body
-  width: scroll.width - 14
+  width: scroll.width - theme.scrollGutter
   spacing: 12
   RowLayout {
    Layout.fillWidth: true

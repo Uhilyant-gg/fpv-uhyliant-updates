@@ -95,7 +95,7 @@ Item {
    contentWidth: availableWidth
 
    ColumnLayout {
-    width: scroll.availableWidth
+    width: scroll.availableWidth - theme.scrollGutter
     spacing: 14
 
     Text { text: "Натисніть на інструкцію, щоб її розгорнути."; color: theme.textDim; font.pixelSize: 12; Layout.fillWidth: true }

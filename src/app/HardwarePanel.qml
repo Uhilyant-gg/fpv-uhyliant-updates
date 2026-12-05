@@ -173,7 +173,7 @@ Item {
   ScrollBar.vertical: ScrollBar { policy: hwScroll.contentHeight > hwScroll.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
  ColumnLayout {
   id: hwColumn
-  width: hwScroll.width - 12
+  width: hwScroll.width - theme.scrollGutter
   spacing: 6
 
   RowLayout {

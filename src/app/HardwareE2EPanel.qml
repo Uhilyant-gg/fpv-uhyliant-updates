@@ -6,7 +6,7 @@ Item {
  signal closeRequested();property var ready:hardwareE2ERuntime.readiness;property var captures:hardwareE2ERuntime.captures;property var evidenceReady:hardwareE2ERuntime.evidenceReadiness
  function mark(v){return v?"✓":"○"}
  ScrollView{id:e2eScroll;anchors.fill:parent;contentWidth:availableWidth;ScrollBar.horizontal.policy:ScrollBar.AlwaysOff
- ColumnLayout{width:e2eScroll.availableWidth;spacing:8
+ ColumnLayout{width:e2eScroll.availableWidth-theme.scrollGutter;spacing:8
   RowLayout{Layout.fillWidth:true;Text{text:"ПЕРЕВІРКА КАМЕРИ НА ОБЛАДНАННІ";color:theme.text;font.pixelSize:18;font.bold:true;Layout.fillWidth:true}Button{text:"Закрити";onClicked:closeRequested()}}
   Text{text:ready.ready?"Передумови підтверджені":"Потрібно підтвердити всі передумови";color:ready.ready?theme.ok:theme.warn;font.bold:true}
   Text{text:mark(ready.checks.deviceSelected)+" Вибрано пристрій";color:theme.textDim}

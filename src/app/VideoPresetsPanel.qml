@@ -147,7 +147,7 @@ Item {
   contentWidth: availableWidth
   ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
  ColumnLayout {
-  width: scroll.availableWidth
+  width: scroll.availableWidth - theme.scrollGutter
   spacing: 10
 
   RowLayout {
