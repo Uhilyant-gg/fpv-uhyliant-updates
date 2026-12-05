@@ -11,6 +11,12 @@ or any camera the station saved but has not prepared yet — the station prepare
 5. checks that the camera's video answers (RTSP), then each part, and puts the camera on the home screen (owner: «пристрої з агентом автоматично додаються на
    головний екран»). The group's ZeroTier network is joined by the group's own flow once it is there.
 
+Only a camera this station flashed from scratch (or, in a group, a station of the group did) is prepared (owner,
+2026-12-05; flash_mark): step 0 reads the camera's signed mark; a camera without a mark this station trusts gets
+nothing installed and says «Камеру треба прошити цією станцією» (camera_reflash flashes it over the network, else
+the adapter/programmer panel). Right after the station's own flash the camera comes back wiped and the mark is
+written onto it here, before anything else.
+
 Never while the drone is known armed; an agent already running on the camera (it may fly the drone) is left alone.
 A camera reflashed later is prepared again: devices drops «prepared» when its firmware build changes, and every
 5 minutes the station checks that a prepared camera still takes its own password (a camera reset to the factory
@@ -31,6 +37,7 @@ import camera_agent
 import camera_guard
 import camera_identity
 import camera_setup
+import flash_mark
 
 VERSION = 1
 CHECK_MS = 10_000
@@ -45,6 +52,15 @@ TEXT = {
     "no-video": "Камера не віддає відео. Спробую ще раз за хвилину.",
     "no-access": "Не вдалося увійти на камеру: пароль не заводський (її підготувала інша станція або її видалено з архіву). Перепрошийте її: «Пристрої» → «Прошити через адаптер».",
     "archived-other": "На цій адресі відповідає камера з архіву. Перевірте, яка камера тут увімкнена.",
+    "needs-flash": "Камеру треба прошити цією станцією",
+}
+# Why a camera needs flashing, for the hint under «Камеру треба прошити цією станцією».
+FLASH_REASON = {
+    "none": "На камері немає мітки, що її прошила ця станція.",
+    "foreign": "Камеру прошила інша станція, не з вашої групи.",
+    "forged": "Мітка на камері пошкоджена або скопійована з іншої камери.",
+    "no-access": "Станція не може увійти на камеру: пароль не її.",
+    "unsafe": "Камера відповідає іншим ключем, ніж раніше: її перепрошили не ми.",
 }
 
 
@@ -96,6 +112,9 @@ class CameraPreparation(QObject):
         clock=time.monotonic,
         run_async=True,
         timer=True,
+        marks=None,
+        forget_host=lambda host: None,
+        busy=lambda device_id: False,
     ):
         super().__init__()
         self._devices, self._passwords, self._shell = devices, passwords, shell
@@ -103,6 +122,8 @@ class CameraPreparation(QObject):
         self._binary = binary
         self._host_for, self._video_check = host_for, video_check
         self._clock = clock
+        self._marks, self._forget_host, self._busy_for = marks, forget_host, busy
+        self._flash = {}  # device id -> {"way": "network" / "adapter", "reason": ...} while it needs flashing
         self._checked = {}  # device id -> when its own password was last checked
         self._run_async = run_async
         self._busy = ""
@@ -135,6 +156,12 @@ class CameraPreparation(QObject):
         return dict((item.get("openipcIdentity") or {}).get("prepared") or {})
 
     @Slot(str, result="QVariantMap")
+    def flashFor(self, device_id):
+        """{} or, for a camera that must be flashed by this station first: {way: "network" (the station can flash
+        it over the network) / "adapter" (only a USB-UART adapter or a programmer), reason}."""
+        return dict(self._flash.get(str(device_id or ""), {}))
+
+    @Slot(str, result="QVariantMap")
     def blockFor(self, device_id):
         """Why «Почати політ» waits for this camera (owner, 2026-12-05 «менше кнопок»: the flight screen only gets
         a prepared camera). {} = nothing to wait for: prepared, or a camera the station does not prepare (not in
@@ -147,7 +174,11 @@ class CameraPreparation(QObject):
         state = self._states.get(device_id, "") or "working"
         if state == "working":
             return {"state": state, "text": "Готую камеру…", "problem": False}
-        return {"state": state, "text": TEXT.get(state, TEXT["failed"]), "problem": True}
+        out = {"state": state, "text": TEXT.get(state, TEXT["failed"]), "problem": True}
+        if device_id in self._flash:
+            out.update(flash=self._flash[device_id]["way"], reason=self._flash[device_id]["reason"])
+            out["text"] = TEXT["needs-flash"]
+        return out
 
     @Slot(str)
     def again(self, device_id):
@@ -162,7 +193,10 @@ class CameraPreparation(QObject):
 
     def needs(self, item) -> bool:
         prepared = (item.get("openipcIdentity") or {}).get("prepared") or {}
-        return item.get("deviceGroup") == "01" and not item.get("archived") and prepared.get("v") != VERSION
+        if item.get("deviceGroup") != "01" or item.get("archived"):
+            return False
+        # Prepared before the flash mark existed (2.0.48+): one reflash by this station (owner, 2026-12-05).
+        return prepared.get("v") != VERSION or (self._marks is not None and not prepared.get("flash"))
 
     def _soon(self):
         if not self._busy:
@@ -176,6 +210,8 @@ class CameraPreparation(QObject):
         for item in self._devices.items:
             device_id, host = item.get("id", ""), self._host(item)
             if not self.needs(item) or not _private(host) or now < self._next.get(device_id, 0):
+                continue
+            if self._busy_for(device_id):
                 continue
             self._busy = device_id
             self._states[device_id] = "working"
@@ -213,10 +249,14 @@ class CameraPreparation(QObject):
             work(device_id, host)
 
     # --- the camera's id on it (camera_identity) -------------------------------------------------------
-    def _identity_logins(self, device_id, host):
+    def _identity_logins(self, device_id, host, factory=False):
         """This address's logins, then every other saved camera's own password: a camera that swapped addresses
-        with another one takes that one's password, and its id tells which record it is."""
+        with another one takes that one's password, and its id tells which record it is. factory: a camera this
+        station has just flashed from scratch (its own password went with the wipe)."""
         out = list(self._passwords.logins(host))
+        with_factory = getattr(self._passwords, "with_factory", None)
+        if factory and callable(with_factory):
+            out += [tuple(x) for x in with_factory(host) if tuple(x) not in out]
         own = getattr(self._passwords, "own", None)
         if callable(own):
             for item in self._devices.items:
@@ -300,21 +340,76 @@ class CameraPreparation(QObject):
         if state == "refused":
             self._devices.unprepare(device_id)
 
+    def _read_first(self, session, device_id):
+        info = self._stamp_session(session, device_id, write=False)
+        if self._marks is not None:
+            _, out = session.run(flash_mark.READ_COMMAND)
+            info.update(flash_mark.parse_read(out))
+        return dict(info, state="done")
+
+    def _flash_decision(self, device_id, host, first):
+        """Step 0 of a camera that must carry a trusted mark: (trust info for the record, new mark to write) or
+        None after emitting why it must be flashed."""
+        item = next((x for x in self._devices.items if x.get("id") == device_id), {})
+        state = first.get("state")
+        if state != "done":
+            if state in ("no-access", "unsafe"):
+                way = "adapter" if state == "no-access" else "network"
+                return {"needs": way, "reason": state}
+            return {"failed": True}
+        macs = first.get("macs") or []
+        mark = first.get("mark") or {}
+        trust = self._marks.trust(mark, macs)
+        if trust in ("own", "group"):
+            info = {"trust": trust, "by": flash_mark.station_id(mark.get("pub", "")), "at": int(mark.get("at") or 0)}
+            return {"flash": dict(info, grp=str(mark.get("grp", "")))}
+        pending = self._marks.pending_for(device_id, set(macs) | camera_identity.known_macs(item))
+        # Wiped: no mark, no station id, and the note written just before a network flash is gone too.
+        wiped = not first.get("raw") and first.get("action") == "write" and not first.get("flashing", True)
+        if pending and wiped:
+            new = self._marks.make(macs)
+            if new:
+                info = {"trust": "own", "by": flash_mark.station_id(new["pub"]), "at": new["at"], "grp": new["grp"]}
+                return {"flash": info, "write": new, "pending": pending}
+        return {"needs": "network", "reason": trust}
+
     def _work(self, device_id, host):
         result = {"v": VERSION, "host": host}
         try:
+            item = next((x for x in self._devices.items if x.get("id") == device_id), {})
+            pending = (
+                self._marks.pending_for(device_id, camera_identity.known_macs(item)) if self._marks is not None else {}
+            )
+            if pending:
+                # The station flashed this camera from scratch: a new SSH key and the factory password are expected.
+                self._forget_host(host)
             # 0. Which camera answers here (its id on it): another saved one, or one another station named, is
             # not prepared under this record (best effort: one not logged into yet is looked at again in step 2).
             first = camera_setup.with_camera(
                 host,
-                self._identity_logins(device_id, host),
+                self._identity_logins(device_id, host, factory=bool(pending)),
                 self._shell,
-                lambda session: dict(self._stamp_session(session, device_id, write=False), state="done"),
+                lambda session: self._read_first(session, device_id),
             )
             if first.get("state") == "done" and first.get("action") in ("other", "adopt"):
                 result.update(first, state="identity")
                 self._finished.emit(device_id, result)
                 return
+            new_mark = None
+            if self._marks is not None:
+                # 0b. Only a camera flashed by this station (or its group) is prepared: nothing is installed else.
+                decision = self._flash_decision(device_id, host, first)
+                if decision.get("failed"):
+                    result["state"] = "failed"
+                    self._finished.emit(device_id, result)
+                    return
+                if decision.get("needs"):
+                    result.update(state="needs-flash", flashWay=decision["needs"], flashReason=decision["reason"])
+                    self._finished.emit(device_id, result)
+                    return
+                result["flash"] = decision["flash"]
+                new_mark = decision.get("write")
+                pending = decision.get("pending") or {}
             # 1. The camera's own password (logs in with the factory one the first time).
             if self._group_active():
                 result["password"] = "group"
@@ -324,6 +419,14 @@ class CameraPreparation(QObject):
             binary_md5 = hashlib.md5(binary).hexdigest()
 
             def apply(session):
+                if new_mark:
+                    # 1b. The mark of the station's own flash, first of all (read back).
+                    session.run(flash_mark.write_command(new_mark))
+                    _, out = session.run(flash_mark.READ_COMMAND)
+                    if flash_mark.parse_read(out)["mark"] != new_mark:
+                        return {"state": "failed"}
+                    self._marks.marked(new_mark)
+                    self._marks.drop_pending(pending)
                 # 2. The station's id for this camera on it (read back), and its MACs.
                 ident = self._stamp_session(session, device_id)
                 if ident["action"] in ("other", "adopt"):
@@ -349,6 +452,8 @@ class CameraPreparation(QObject):
             answer = camera_setup.with_camera(host, self._passwords.logins(host), self._shell, apply)
             if answer.get("state") == "no-access":
                 result["state"] = "no-access"
+            elif answer.get("state") == "failed":
+                result["state"] = "failed"
             elif answer.get("state") == "identity":
                 result.update(answer)
             else:
@@ -376,6 +481,11 @@ class CameraPreparation(QObject):
             self.changed.emit()
             self._soon()
             return
+        way, reason = result.pop("flashWay", ""), result.pop("flashReason", "")
+        if state == "needs-flash":
+            self._flash[device_id] = {"way": way or "network", "reason": FLASH_REASON.get(reason, FLASH_REASON["none"])}
+        else:
+            self._flash.pop(device_id, None)
         if state == "ready":
             result["at"] = int(time.time())
             self._devices.mark_prepared(device_id, result)

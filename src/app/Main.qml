@@ -760,6 +760,7 @@ ApplicationWindow {
         HomePanel {
             id: homePanel
             onOpenWhatsNew: whatsNewPopup.open()
+            onOpenCameraFlash: flashPopup.open()
             onOpenInstructions: w.openInstructions("")
             onOpenFlightScreenSettings: setupSim.start()
             onOpenAccount: w.openAccount("profile")

@@ -186,9 +186,12 @@ def compose_image(original: bytes, kernel: bytes, rootfs: bytes) -> bytes:
 
 
 # --- the console (UART + TFTP) ------------------------------------------------------------------------------
-def install_commands(layout: Layout, kernel_name: str, kernel: bytes, rootfs_name: str, rootfs: bytes) -> list:
+def install_commands(
+    layout: Layout, kernel_name: str, kernel: bytes, rootfs_name: str, rootfs: bytes, flash_size: int = 0
+) -> list:
     """What U-Boot runs, step by step: each file is received, checked by its CRC32 in RAM, written, read back
-    and checked again. Entries are (command, expected crc or None)."""
+    and checked again; then the data partition (the old overlay: settings, passwords, keys) is erased, so the
+    camera starts as flashed from scratch (owner, 2026-12-05). Entries are (command, expected crc or None)."""
     check_fits(layout, kernel, rootfs)
     steps = []
     for name, data, addr, size in (
@@ -205,4 +208,8 @@ def install_commands(layout: Layout, kernel_name: str, kernel: bytes, rootfs_nam
             (f"sf read {LOAD_ADDR:#x} {addr:#x} {len(data):#x}", None),
             (f"crc32 {LOAD_ADDR:#x} {len(data):#x}", crc),
         ]
+    data_addr = layout.rootfs_addr + layout.rootfs_size
+    end = max(int(flash_size or 0), layout.flash)
+    if end > data_addr:
+        steps.append((f"sf erase {data_addr:#x} {end - data_addr:#x}", None))
     return steps

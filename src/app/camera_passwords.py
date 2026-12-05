@@ -187,6 +187,12 @@ class CameraPasswords(QObject):
             self._write(device_id, {"previous": record["current"]})
             self.changed.emit()
 
+    def with_factory(self, host) -> list:
+        """A camera this station has just flashed from scratch: its own password is gone with the wipe, so the
+        factory login is tried too (after the own ones)."""
+        out = self.own(self.device_for(host))
+        return out + [tuple(x) for x in self._fallback() if tuple(x) not in out]
+
     # --- setting it on the camera ---------------------------------------------------------------------
     def _try(self, host, password) -> str:
         """'ok', 'refused' (a wrong password) or 'unreachable'."""
