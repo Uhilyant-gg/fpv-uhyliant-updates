@@ -608,10 +608,9 @@ class ConnectionsRuntime(Simulated, QObject):
         address, port = addresses.get("static"), addresses.get("pushPort")
         if self._camera_setup is None or not address or not port or self._listening_paused:
             return
-        if (
-            device_id in self._setup_busy
-            or self._statuses.get(device_id, {}).get("local", {}).get("state") != "available"
-        ):
+        # Through the station's own networks: the LAN or ZeroTier (the camera in the field).
+        host = self.control_host(device_id)
+        if device_id in self._setup_busy or not host:
             return
         target = f"udp://{address}:{port}"
         if addresses.get("pushConfigured") == target:
@@ -619,7 +618,6 @@ class ConnectionsRuntime(Simulated, QObject):
         last = self._setup.get(device_id, {})
         if last.get("target") == target and self._clock() - last.get("at", -1e9) < SETUP_RETRY_S:
             return
-        host = self._host(device_id, "local")
         self._setup_busy.add(device_id)
         self._setup[device_id] = {
             "state": "working",
@@ -694,12 +692,20 @@ class ConnectionsRuntime(Simulated, QObject):
             if addresses.get("starlink") != result["ipv6"][0] or addresses.get("starlinkSource") != "camera":
                 addresses.update(starlink=result["ipv6"][0], starlinkSource="camera")
                 zt_changed = True
+        push = result.get("push")
+        forgot = push is not None and bool(addresses.get("pushConfigured")) and push != addresses["pushConfigured"]
+        if forgot:
+            # The camera forgot the station's address (power-off, camera_guard) or it was changed: write it again.
+            addresses.pop("pushConfigured", None)
+            self._setup.pop(device_id, None)
         self._store.save(self._addresses)
         if zt_changed:
             self._rebuild()
             self.refresh()
         else:
             self.changed.emit()
+        if forgot:
+            self._auto_setup(device_id)
 
     def _apply_setup(self, device_id, result):
         self._setup_busy.discard(device_id)

@@ -701,3 +701,36 @@ def test_store_keeps_the_cameras_video_facts_and_group_sources(tmp_path):
     loaded = store.load()["c1"]
     assert loaded["facts"] == {"video": video, "version": "2.5"}
     assert loaded["starlinkSource"] == "group" and loaded["ztSource"] == "group"
+
+
+def test_a_camera_that_forgot_the_station_is_set_up_again_through_zerotier(tmp_path):
+    """camera_guard makes the camera forget the station's address at power-on; the station writes it again,
+    in the field through ZeroTier."""
+    clock, prober, setups = Clock(), Prober(), []
+    rt = ConnectionsRuntime(
+        FakeDevices(),
+        cp.ConnectionStore(tmp_path / "c.json"),
+        prober=prober,
+        run_async=False,
+        listen=False,
+        sdp_folder=tmp_path / "sdp",
+        clock=clock,
+        zerotier=FakeZeroTier(),
+        camera_inspect=lambda host: rt.facts,
+        camera_setup=lambda host, address, port: setups.append(host) or {"state": "configured", "codec": "h265"},
+    )
+    rt.facts = dict(FACTS, push="")
+    prober.reachable = {CAMERA_ZT: 45}  # only through ZeroTier: in the field
+    rt.setZeroTier("c1", "8056c2e21c000001", "89e92ceee5")
+    rt.setAddress("c1", "static", "93.170.12.5")
+    rt.refresh()
+    assert setups == [CAMERA_ZT], "set up through ZeroTier, no local network needed"
+    rt.facts = dict(FACTS, push="udp://93.170.12.5:5600")
+    clock.now += 5
+    rt.refresh()
+    assert setups == [CAMERA_ZT], "the camera holds it: nothing to do"
+
+    rt.facts = dict(FACTS, push="")  # the camera was switched off and on
+    clock.now += 5
+    rt.refresh()
+    assert setups == [CAMERA_ZT, CAMERA_ZT], "written again at once"

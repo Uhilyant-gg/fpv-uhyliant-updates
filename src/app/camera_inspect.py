@@ -26,6 +26,9 @@ READ_ONLY_COMMANDS = {
     "videoFps": "cli -g .video0.fps",
     "videoBitrate": "cli -g .video0.bitrate",
     "videoGop": "cli -g .video0.gopSize",
+    # Where the camera sends its video by itself (the station's static IP): it forgets it at power-on (camera_guard).
+    "pushEnabled": "cli -g .outgoing.enabled",
+    "pushServer": "cli -g .outgoing.server",
     # The camera's chip and sensor, so the station knows the hardware without asking anyone.
     "chip": "ipcinfo --chip-name",
     "sensor": "ipcinfo --short-sensor",
@@ -137,6 +140,10 @@ def read_facts(session) -> dict:
     facts["platform"] = parse_token(run("chip"))
     facts["sensor"] = parse_token(run("sensor"))
     facts["video"] = parse_video(*(run(k) for k in ("videoCodec", "videoSize", "videoFps", "videoBitrate", "videoGop")))
+    enabled = run("pushEnabled").strip().strip('"')
+    if enabled:
+        # "" = the camera sends to nobody; unread (an old firmware) = not said at all.
+        facts["push"] = run("pushServer").strip().strip('"') if enabled == "true" else ""
     return facts
 
 

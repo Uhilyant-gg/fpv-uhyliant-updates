@@ -76,6 +76,17 @@
   «…-автокопія.fub» by itself (flash drive or Documents); without the account key the home screen shows
   «Нові паролі камер є лише на цьому ПК». To verify on the SSC30KQ: chpasswd/passwd, majestic HTTP login after
   the change. Ideas left: key wipe on the camera after long silence.
+- The camera forgets the operator at power-off (owner chose option «А», 2026-12-05; NOT released, goes with 2.0.48;
+  NOT verified on the SSC30KQ): camera_guard also installs /etc/init.d/S01uhforget (before the network,
+  ZeroTier and majestic): outgoing.enabled false + the station's address deleted, ZeroTier peers.d (the other
+  side's internet addresses) on a tmpfs. What stays: ZeroTier identity + network, the camera's own password. The
+  inspector reads .outgoing.* every 5 s; when the camera forgot it the station writes it again at once, through
+  the LAN or ZeroTier (control_host; was LAN only). So «Адреса станції» video starts only after ZeroTier is up.
+  «Перевірити камеру» has the line «Забування після вимкнення». Left risk (told the owner): the ZeroTier network
+  ID holds the group server station's node address, which can be looked for through ZeroTier; only a group
+  server on a rented server removes it (later, with cloud accounts). Gap until checked on hardware: while
+  powered the address is in /etc/majestic.yaml on flash (a RAM-only majestic.yaml = test-day check). Video
+  choice stays manual before the flight (owner, 2026-12-05); the router is never touched by «Втрачено».
 - NEXT TOPIC (owner, 2026-12-05: «переходимо до прошивки камери, агента, безпеки при втраті дрона і тому
   подібне»): start in a NEW session. Camera firmware (flashing verified on the real SSC30KQ), the camera agent
   (P0.12: step 1 status stream + the age of the last control frame on the OSD; step 4 FEC / packet repeat — both

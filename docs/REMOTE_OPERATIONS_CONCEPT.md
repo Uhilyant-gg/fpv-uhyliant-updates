@@ -27,6 +27,10 @@ This records decisions agreed with the product owner, so later work builds on th
 - Every camera has its own password set by the station (Windows Credential Manager, the 🔒 part of copies,
   an encrypted copy made by itself when a password changes). Group cameras keep theirs until sharing passwords
   in the group is decided.
+- The camera forgets the operator at power-off (owner, 2026-12-05): only its ZeroTier identity and network and
+  its own password stay; the station's address for the video and ZeroTier's memory of the other side are gone
+  after every power-off, and the station writes the address again through ZeroTier after each connection. The
+  group server's ZeroTier address stays in the network ID: a group server on a rented server (later) removes it.
 
 ## Connections
 - Names and order (owner, 2026-12-04, option 3 after the R2 Defense «routes»; no automatic choice): «Локальна

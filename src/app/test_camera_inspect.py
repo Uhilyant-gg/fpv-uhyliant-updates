@@ -44,6 +44,8 @@ def full():
         "cli -g .video0.gopSize": "1\n",
         "ipcinfo --chip-name": "gk7205v300\n",
         "ipcinfo --short-sensor": "imx307\n",
+        "cli -g .outgoing.enabled": "true\n",
+        "cli -g .outgoing.server": "udp://93.170.12.5:5600\n",
     }
 
 
@@ -63,10 +65,16 @@ def test_reads_every_fact():
         "platform": "gk7205v300",
         "sensor": "imx307",
         "video": {"codec": "h265", "size": "1920x1080", "fps": 60, "bitrateKbps": 4096, "gopS": 1},
+        "push": "udp://93.170.12.5:5600",
     }
     assert set(session.commands) == set(ci.READ_ONLY_COMMANDS.values()), "only the read-only commands"
     assert ci.summary(facts) == "OpenIPC fpv 2.5.06.12 · флеш 16 МБ · вільно 7,0 МБ · ZeroTier є"
     assert ci.valid_zt(facts) == ("8056c2e21c000001", "89e92ceee5")
+    answers = full()
+    answers["cli -g .outgoing.enabled"] = "false\n"
+    assert ci.read_facts(Session(answers))["push"] == "", "after power-on the camera sends to nobody"
+    del answers["cli -g .outgoing.enabled"]
+    assert "push" not in ci.read_facts(Session(answers)), "not read = not said"
 
 
 def test_camera_without_zerotier_and_unknown_answers():
