@@ -100,3 +100,61 @@ def test_active_camera_cannot_be_archived_in_a_snapshot(devices):
     devices.setActive(did)
     snapshot = dict(devices.exportSnapshot(), archivedDeviceIds=[did])
     assert not validate_snapshot(snapshot)
+
+
+NAMES = ("Квадрик", "Крило", "Розвідник", "Бомбер", "Нічний", "Тренувальний")
+
+
+def fill_archive(model, count=200, lost_every=7, now=1_780_000_000):
+    """~200 archived cameras in one write (owner, 2026-12-05: the archive must stay fast with many devices).
+    Every `lost_every`-th one is «Втрачено» with a last point; the rest were moved by hand. Newest = index 0."""
+    import json
+    import uuid
+
+    rows = []
+    for i in range(count):
+        lost = i % lost_every == 0
+        info = {
+            "by": f"Оператор {i % 5 + 1}",
+            "pc": f"ПК-{i % 3 + 1}",
+            "reason": "lost" if lost else "",
+            "at": now - i * 3600,
+        }
+        if lost:
+            info["position"] = {"mgrs": f"37U DQ {10000 + i} {20000 + i}", "ageS": i % 30}
+        identity = {"archive": info, "onboardingState": "ready"}
+        name = f"{NAMES[i % len(NAMES)]} {i + 1:03d}"
+        host = f"10.{i // 250}.{i % 250}.10"
+        rows.append((uuid.uuid4().hex, name, "OpenIPC", host, 80, "Network", "", json.dumps(identity), now - i * 3600))
+    with model._connect() as d:
+        d.executemany(
+            "INSERT INTO devices(id,name,type,host,port,connection,notes,identity_json,archived_at) VALUES(?,?,?,?,?,?,?,?,?)",
+            rows,
+        )
+    model._load()
+    model.changed.emit()
+    return [r[0] for r in rows]
+
+
+def test_many_archived_restore_and_delete_in_one_go(devices):
+    import time
+
+    ids = fill_archive(devices, 200)
+    assert len(devices.archivedItems) == 200
+    assert [d["id"] for d in devices.archivedItems[:3]] == ids[:3], "newest first"
+    assert sum(d["lost"] for d in devices.archivedItems) == 29
+    forgotten, changes = [], []
+    devices.deviceForgotten.connect(forgotten.append)
+    devices.changed.connect(lambda: changes.append(1))
+
+    start = time.perf_counter()
+    assert devices.restoreMany(ids[:50] + ids[:5] + ["unknown"]) == 50
+    assert devices.deleteManyArchived(ids[50:150] + ["unknown"]) == 100
+    took = time.perf_counter() - start
+    assert took < 2.0, took
+    assert len(changes) == 2, "one reload per action, not one per camera"
+    assert len(devices.archivedItems) == 50 and len(devices.homeItems) == 50
+    assert forgotten == ids[50:150], "every deleted camera is forgotten everywhere"
+    assert devices.deleteManyArchived(ids[:50]) == 0, "only archived cameras are deleted"
+    back = next(d for d in devices.items if d["id"] == ids[0])
+    assert back["openipcIdentity"]["archiveHistory"][-1]["reason"] == "lost"
