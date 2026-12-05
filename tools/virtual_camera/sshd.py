@@ -4,6 +4,7 @@ has none either)."""
 
 from __future__ import annotations
 
+import signal
 import socket
 import subprocess
 import threading
@@ -35,6 +36,13 @@ def host_key(path: Path) -> paramiko.PKey:
     return key
 
 
+def _camera_signals():
+    """A camera program starts with every signal at its default, even when this tool was started under nohup
+    (an ignored HUP would be inherited, and majestic's «killall -1» reload could never be trapped)."""
+    for number in (signal.SIGHUP, signal.SIGINT, signal.SIGQUIT):
+        signal.signal(number, signal.SIG_DFL)
+
+
 def run_in_camera(camera, command: str, peer=("0.0.0.0", 0)) -> subprocess.Popen:
     env = dict(ENV, SSH_CLIENT=f"{peer[0]} {peer[1]} 22", SSH_CONNECTION=f"{peer[0]} {peer[1]} {camera.ip} 22")
     return subprocess.Popen(
@@ -45,6 +53,7 @@ def run_in_camera(camera, command: str, peer=("0.0.0.0", 0)) -> subprocess.Popen
         env=env,
         cwd="/",
         start_new_session=True,
+        preexec_fn=_camera_signals,
     )
 
 

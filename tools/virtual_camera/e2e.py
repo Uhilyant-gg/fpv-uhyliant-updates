@@ -405,6 +405,12 @@ def run(host, log=print) -> bool:
     t.admin.cmd("керування втрати 20")
     agent._counts = []
     fly(6)
+
+    def answered():  # the last status answers may be lost too: keep flying until one comes back
+        fly(0.3, status_every=5)
+        return agent.link.get("lossPct") is not None
+
+    t.wait(answered, 5, 0)
     loss = agent.link.get("lossPct")
     t.check("втрати на каналі керування видно (≈20 %)", loss is not None and 8 <= loss <= 35, agent.link)
     t.admin.cmd("керування втрати 0")

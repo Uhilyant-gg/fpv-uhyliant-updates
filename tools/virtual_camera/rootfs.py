@@ -83,7 +83,7 @@ case "$1" in
 esac
 """
 
-CHPASSWD = r"""#!/bin/sh
+SET_LOGIN_SH = r"""#!/bin/sh
 # chpasswd on the virtual camera: the virtual camera program stores the password's salted PBKDF2 hash in
 # /etc/shadow (busybox cannot); the password waits for it in RAM (/tmp) and is gone once stored.
 umask 077
@@ -98,7 +98,7 @@ while IFS=: read -r user pass; do
 done
 """
 
-PASSWD = r"""#!/bin/sh
+LOGIN_PROMPT_SH = r"""#!/bin/sh
 # passwd [root] on the virtual camera: the new password twice on stdin.
 read -r a; read -r b
 [ -n "$a" ] && [ "$a" = "$b" ] || { echo "passwd: password mismatch" >&2; exit 1; }
@@ -186,8 +186,8 @@ def scripts(mac: str) -> dict[str, str]:
     out = {
         "/usr/bin/cli": CLI,
         "/usr/bin/ipcinfo": IPCINFO,
-        "/usr/sbin/chpasswd": CHPASSWD,
-        "/usr/bin/passwd": PASSWD,
+        "/usr/sbin/chpasswd": SET_LOGIN_SH,
+        "/usr/bin/passwd": LOGIN_PROMPT_SH,
         "/usr/sbin/fw_printenv": fw_printenv(mac),
         "/usr/bin/majestic": MAJESTIC,
         "/sbin/start-stop-daemon": START_STOP,

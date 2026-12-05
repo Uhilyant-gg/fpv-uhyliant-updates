@@ -382,7 +382,7 @@ class VirtualCamera:
         self._unmount_all()
 
     def _watch_password(self):
-        """chpasswd on the camera hands a new password over (rootfs.CHPASSWD): stored as a salted hash at once."""
+        """chpasswd on the camera hands a new password over (rootfs.SET_LOGIN_SH): stored as a salted hash at once."""
         handed = rootfs.inside(self.root, rootfs.NEW_PASSWORD)
         while not self._watch_stop.wait(0.05):
             try:
