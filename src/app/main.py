@@ -799,6 +799,8 @@ def main():
             'videoPresets': video_preset_runtime,
             'dvr': dvr_runtime,
             'broadcast': broadcast,
+            'pcNetwork': pc_network,
+            'dnsPing': dns_ping,
         },
     )
     ctx.setContextProperty('mapTilesDir', str(DATA / 'map-cache'))

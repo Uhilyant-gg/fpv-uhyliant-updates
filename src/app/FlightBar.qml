@@ -72,13 +72,15 @@ Rectangle {
  }
  // A drone without a flight-controller link is not a fault until its data has been seen in this flight.
  readonly property bool fcSeen: typeof flightAlerts !== "undefined" && flightAlerts !== null && flightAlerts.telemetrySeen === true
+ // The flight controller's data arrive now; only the old ones kept (marked stale) are not data.
+ readonly property bool fcLive: telemetry.connected === true && telemetry.health !== "stale"
  function fcLevel() {
-  return telemetry.connected === true ? "ready" : (fcSeen ? "problem" : "unknown")
+  return fcLive ? "ready" : (fcSeen ? "problem" : "unknown")
  }
  // What is missing, said in words (nothing when everything works).
  function sentence() {
   var videoOk = !linkLost && video.state === "playing"
-  var fcOk = telemetry.connected === true
+  var fcOk = root.fcLive
   if (!videoOk && fcOk) return "Відео немає, дані польотника є · чекаю відео"
   if (!videoOk && !fcOk) return fcSeen ? "Немає ні відео, ні даних польотника · відновлюю зв’язок" : "Відео немає · відновлюю зв’язок"
   if (videoOk && !fcOk && fcSeen) return "Відео є, даних польотника немає"
@@ -137,7 +139,7 @@ Rectangle {
  function hardwareLevel() {
   var bad = false, warn = false
   if (linkLost || video.state === "error") bad = true
-  if (telemetry.connected !== true && fcSeen) bad = true
+  if (!fcLive && fcSeen) bad = true
   if (typeof controllerRuntime !== "undefined" && controllerRuntime && controllerRuntime.health === "problem") bad = true
   var health = typeof cameraFeatures !== "undefined" && cameraFeatures ? ((cameraFeatures.features || {}).health || {}) : {}
   if (health.videoService === false) bad = true
@@ -159,9 +161,10 @@ Rectangle {
  readonly property real bitrateKbps: typeof linkDoctor !== "undefined" && linkDoctor && linkDoctor.details ? Number(linkDoctor.details.kbps || 0) : 0
  readonly property bool dishShown: linkKind === "starlink" && typeof starlinkDish !== "undefined" && starlinkDish !== null
  function fcColor() {
-  return telemetry.connected === true ? green : (fcSeen ? red : theme.unknown)
+  return fcLive ? green : (fcSeen ? red : theme.unknown)
  }
  function fcValue() {
+  if (telemetry.connected === true && !fcLive) return "дані не оновлюються"
   if (telemetry.connected !== true) return root.fcSeen ? "немає даних" : "не підключено"
   if (fresh("batteryVoltage")) return "АКБ " + Number(telemetry.batteryVoltage).toFixed(1).replace(".", ",") + " В"
   return "дані є"

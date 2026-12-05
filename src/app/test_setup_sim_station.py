@@ -137,7 +137,7 @@ def test_a_hot_camera_shows_one_temperature_everywhere(tmp_path):
     assert sim.linkWarning, 'as with a real camera: its warning turns the link amber'
     # A link problem is said first, as link_doctor does.
     sim.toggleScenario('dropout')
-    assert sim.values('linkDoctor')['code'] == 'no-picture'
+    assert sim.values('linkDoctor')['code'] == 'camera-unreachable'
     sim.toggleScenario('dropout')
     # The check button shows the simulated check; nothing reaches a camera (no_shell would fail).
     guard.check()

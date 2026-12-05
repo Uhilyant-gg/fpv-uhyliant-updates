@@ -99,7 +99,16 @@ class LinkMonitor(Simulated, QObject):
     @Property(str, notify=changed)
     def lastFrameUrl(self):
         """The last frame before the link was lost (a file), shown under the OSD; "" while the video plays."""
+        if (v := self.simulated('lastFrameUrl')) is not NOT_SIMULATED:
+            return v
         return self._snapshot_url if self._lost_since is not None else ""
+
+    @Property(bool, notify=changed)
+    def lastFrameShown(self):
+        """The last frame before the loss is on the screen (the banner says so)."""
+        if (v := self.simulated('lastFrameShown')) is not NOT_SIMULATED:
+            return v
+        return self.lastFrameUrl != ""
 
     def _keep_snapshot(self, frame):
         self._snapshot = frame  # the newest frame; made into a picture only when the link is lost

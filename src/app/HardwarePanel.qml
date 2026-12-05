@@ -27,7 +27,7 @@ Item {
  property color red: theme.bad
  property color grey: theme.textDim
 
- readonly property string deviceId: devicesModel.activeId
+ readonly property string deviceId: sim ? "" : devicesModel.activeId  // the simulated camera's id is ""
  readonly property string kind: connectionsRuntime.selected[deviceId] || ""
  readonly property var link: (connectionsRuntime.statuses[deviceId] || {})[kind] || ({})
  readonly property var facts: connectionsRuntime.cameraFacts[deviceId] || ({})
@@ -45,7 +45,10 @@ Item {
   var size = video.width && video.height ? video.width + "×" + video.height : ""
   return [size, linkMonitor.fps + " к/с"].filter(function(p) { return p !== "" }).join(" · ")
  }
+ // The flight controller's data arrive now (not only the old ones kept: «Обрив телеметрії» in the simulation).
+ readonly property bool fcLive: telemetry.connected === true && telemetry.health !== "stale"
  function fcValue() {
+  if (telemetry.connected === true && telemetry.health === "stale") return "дані не оновлюються"
   if (telemetry.connected !== true) return "немає даних від польотника"
   return "дані надходять" + (telemetry.provider && telemetry.provider !== "setup" ? " · " + telemetry.provider : "")
  }
@@ -390,13 +393,13 @@ Item {
     objectName: "hardwareFlightController"
     title: "Польотник"
     value: root.fcValue()
-    dot: root.telemetry.connected === true ? root.green : root.red
+    dot: root.fcLive ? root.green : root.red
    }
    Line_ {
     id: powerLine
     order: 2
     objectName: "hardwarePower"
-    visible: root.telemetry.connected === true
+    visible: root.fcLive
     title: "Живлення"
     value: root.powerValue()
     detail: "Банка: до 3,5 В — добре, 3,3–3,5 В — жовтий, нижче 3,3 В — червоний. Що польотник не надсилає, не показується."
@@ -406,7 +409,7 @@ Item {
     id: gpsLine
     order: 3
     objectName: "hardwareGps"
-    visible: root.telemetry.connected === true
+    visible: root.fcLive
     title: "GPS дрона"
     value: root.gpsValue()
     dot: root.telemetry.gpsFix === undefined || root.telemetry.gpsFix === null ? root.grey : (Number(root.telemetry.gpsFix) >= 3 ? root.green : root.amber)
