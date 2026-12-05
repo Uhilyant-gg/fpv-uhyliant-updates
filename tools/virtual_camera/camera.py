@@ -153,7 +153,7 @@ class VirtualCamera:
     def password_ok(self, password: str) -> bool:
         return rootfs.password_ok(self.root, password)
 
-    def factory_password(self) -> bool:
+    def on_factory_login(self) -> bool:
         return self.password_ok(rootfs.FACTORY_PASSWORD)
 
     def camera_id(self) -> str:
@@ -187,7 +187,7 @@ class VirtualCamera:
             "powered": self.powered,
             "ip": self.ip,
             "mac": self.mac,
-            "factoryPassword": self.factory_password(),
+            "factoryLogin": self.on_factory_login(),
             "cameraId": self.camera_id(),
             "boots": self.boots,
             "agentRunning": self._agent_pid() is not None,

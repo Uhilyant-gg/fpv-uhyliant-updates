@@ -182,7 +182,7 @@ def main(argv=None) -> int:
     admin(camera)
     print(
         f"Віртуальна камера працює: {camera.ip} (MAC {camera.mac}), "
-        + ("пароль заводський" if camera.factory_password() else "пароль власний (станції)")
+        + ("пароль заводський" if camera.on_factory_login() else "пароль власний (станції)")
     )
     print(f"У станції: «Пристрої» → додати вручну → {camera.ip}. Керування: http://{camera.ip}:{ADMIN_PORT}")
     sys.stdout.flush()

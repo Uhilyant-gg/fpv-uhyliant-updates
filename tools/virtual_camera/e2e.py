@@ -251,7 +251,7 @@ def run(host, log=print) -> bool:
     t.admin.cmd("керування втрати 0 затримка 0 тремтіння 0")
     t.admin.cmd("скинути")
     state = t.admin.state()
-    t.check("заводський пароль, без ID", state["factoryPassword"] and not state["cameraId"], state)
+    t.check("заводський пароль, без ID", state["factoryLogin"] and not state["cameraId"], state)
 
     log("1. Пошук")
     import threading
@@ -284,7 +284,7 @@ def run(host, log=print) -> bool:
     own = passwords.own(DEVICE_ID)
     t.check(
         "на камері власний пароль станції",
-        bool(own) and not state["factoryPassword"] and passwords._try(host, own[0][1]) == "ok",
+        bool(own) and not state["factoryLogin"] and passwords._try(host, own[0][1]) == "ok",
     )
     t.check("ID станції записано на камеру", state["cameraId"] == DEVICE_ID and prepared.get("id"), state["cameraId"])
     t.check("MAC камери запам’ятовано", devices.items[0]["openipcIdentity"].get("mac") == state["mac"])
