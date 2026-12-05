@@ -130,6 +130,22 @@
   card says «⚠ Польотник не видно: політ без телеметрії» while fcLink.hasFcFor(id) is false; «Обладнання» →
   «Польотник» is amber «польотник не видно · політ без телеметрії» until its data were seen in this flight (red
   only when seen and then lost, flightAlerts.telemetrySeen). The silent preflight does not open for it.
+- ONE CAMERA = ONE ID (owner chose option 1, 2026-12-05; NOT released, goes with the next release; NOT verified
+  on hardware): camera_identity.py. «Підготовка камери» writes the station's device id onto the camera
+  (/etc/uhyliant-id, overlay: kept across reboots, gone after a reflash; read back → prepared['id']) and notes
+  every interface's MAC (identity['mac'] = eth0, ['macs'] = all; replaces what a search saw); cameras prepared
+  before (2.0.48) get only the id + MAC (no VERSION bump, not prepared again); an id not written never keeps a
+  camera off the home screen (tried again in 60 s). A search reads each camera's MAC from this PC's neighbour
+  table (`arp -a` / /proc/net/arp, no login, its own thread) and matches a saved camera by id → MAC → IP (IP
+  only when the MAC belongs to no other saved camera and the record's known MACs do not contradict it): a new DHCP
+  address keeps the record (host updated), swapped addresses are not mixed up, an archived camera is found but
+  never changed. Preparation reads the id first (own logins + every saved camera's own password): another saved
+  camera's id = the two records swap addresses (devices.take_host), nothing written; an id from another station
+  (outside a group) on a record not prepared here and without its own password = this record takes that id
+  (devices.adopt_id: devices + streams); a short-code clash is said on the ⚙ («⚠ Такий самий ID має камера…»),
+  never renamed. To verify on the SSC30KQ: /etc writable and kept, /sys/class/net MACs, whether a UART/programmer
+  reflash keeps ethaddr (else the MAC changes at every boot and only the id/IP match). Not done: a camera behind a
+  router / over ZeroTier has no neighbour entry (matched by IP, then fixed by preparation's id check).
 - NEXT TOPIC (owner, 2026-12-05: «переходимо до прошивки камери, агента, безпеки при втраті дрона і тому
   подібне»): start in a NEW session. Camera firmware (flashing verified on the real SSC30KQ), the camera agent
   (P0.12: step 1 status stream + the age of the last control frame on the OSD; step 4 FEC / packet repeat — both

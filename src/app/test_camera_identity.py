@@ -1,0 +1,184 @@
+"""One camera = one ID whatever its address (owner, 2026-12-05, option 1): id on the camera, then MAC, then IP."""
+
+import tempfile
+from pathlib import Path
+
+import pytest
+
+import camera_identity as ci
+import devices as devices_module
+import devices_routeaware
+
+A, B = "00:11:22:33:44:55", "00:11:22:33:44:66"
+
+
+def cam(did, host, macs=(), archived=False):
+    identity = {"macs": list(macs)} if macs else {}
+    return {"id": did, "host": host, "deviceGroup": "01", "archived": archived, "openipcIdentity": identity}
+
+
+def test_neighbour_table_windows_any_language_and_linux():
+    windows = (
+        "\nІнтерфейс: 192.168.1.2 --- 0x7\n  Адреса в Інтернеті   Фізична адреса     Тип\n"
+        "  192.168.1.10          00-11-22-33-44-55     динамічний\n"
+        "  192.168.1.255         ff-ff-ff-ff-ff-ff     статичний\n"
+        "  224.0.0.22            01-00-5e-00-00-16     статичний\n"
+    )
+    assert ci.parse_neighbours(windows) == {"192.168.1.10": A}
+    linux = (
+        "IP address       HW type     Flags       HW address            Mask     Device\n"
+        "192.168.1.11     0x1         0x2         00:11:22:33:44:66     *        eth0\n"
+        "192.168.1.12     0x1         0x0         00:00:00:00:00:00     *        eth0\n"
+    )
+    assert ci.parse_neighbours(linux) == {"192.168.1.11": B}
+    assert ci.neighbour_macs(run=lambda *a, **k: 1 / 0, proc=Path("/no/such")) == {}
+
+
+def test_read_answer_gives_id_and_every_mac_eth0_first():
+    text = "id 0123456789abcdef0123456789abcdef\nmac wlan0 00:11:22:33:44:77\nmac eth0 00:11:22:33:44:55\n"
+    assert ci.parse_read(text) == {
+        "cameraId": "0123456789abcdef0123456789abcdef",
+        "mac": A,
+        "macs": ["00:11:22:33:44:77", A],
+    }
+    assert ci.parse_read("id \nmac eth0 \n") == {"cameraId": "", "mac": "", "macs": []}
+    with pytest.raises(ValueError):
+        ci.write_command("x; reboot")
+
+
+def test_a_camera_with_a_new_address_keeps_its_record():
+    items = [cam("c1", "192.168.1.10", [A])]
+    assert ci.match_saved(items, "192.168.1.77", A)["id"] == "c1"
+
+
+def test_two_cameras_that_swapped_addresses_are_not_mixed_up():
+    items = [cam("c1", "192.168.1.10", [A]), cam("c2", "192.168.1.11", [B])]
+    assert ci.match_saved(items, "192.168.1.10", B)["id"] == "c2"
+    assert ci.match_saved(items, "192.168.1.11", A)["id"] == "c1"
+    # A new camera on a saved camera's old address is not given that camera's record.
+    assert ci.match_saved(items, "192.168.1.10", "00:11:22:33:44:99") is None
+
+
+def test_id_first_then_mac_then_address_and_an_archived_one_is_still_found():
+    items = [cam("c1", "192.168.1.10"), cam("c2", "192.168.1.11", [A], archived=True)]
+    assert ci.match_saved(items, "192.168.1.11", A, camera_id="c1")["id"] == "c1"
+    assert ci.match_saved(items, "192.168.1.50", A)["id"] == "c2", "a search never re-adds an archived camera"
+    assert ci.match_saved(items, "192.168.1.10")["id"] == "c1", "no MAC, no id: the address, as before"
+    assert ci.match_saved(items, "192.168.1.10", B)["id"] == "c1", "a record that knows no MAC yet"
+
+
+def test_what_preparation_does_with_the_id_on_the_camera():
+    items = [cam("c1", "192.168.1.10"), cam("c2", "192.168.1.11")]
+    assert ci.decide("c1", "", items) == ("write", "")
+    assert ci.decide("c1", "c1", items) == ("ok", "")
+    assert ci.decide("c1", "c2", items) == ("other", "c2")
+    assert ci.decide("c1", "farid", items) == ("adopt", "farid")
+    assert ci.decide("c1", "farid", items, has_own=True) == ("write", "")
+    assert ci.decide("c1", "farid", items, prepared=True) == ("write", "")
+
+
+@pytest.fixture
+def station(monkeypatch):
+    temp = tempfile.TemporaryDirectory()
+    monkeypatch.setattr(devices_module, "DATA", Path(temp.name))
+    monkeypatch.setattr(devices_module, "DB", Path(temp.name) / "devices.sqlite3")
+    monkeypatch.setattr(devices_module, "interfaces", lambda: [])
+    yield devices_routeaware.Devices()
+    temp.cleanup()
+
+
+def found(host, mac="", firmware="v1"):
+    identity = {
+        "verified": True,
+        "platform": "ssc30kq",
+        "soc": "ssc338q",
+        "sensor": "imx335",
+        "firmware": firmware,
+        "majestic": "",
+        "evidence": ["observed"],
+    }
+    streams = [{"name": "Основний", "port": 554, "path": "/", "protocol": "rtsp"}]
+    item = {"host": host, "camera": True, "openipc": True, "identityVerified": True, "identity": identity}
+    return dict(item, evidence=["observed"], streams=streams, mac=mac)
+
+
+def test_search_keeps_the_record_when_the_address_changes(station):
+    station._on_done([found("192.168.1.10", A)], False, "")
+    first = station.items[0]
+    assert first["openipcIdentity"]["macs"] == [A]
+    station._on_done([found("192.168.1.77", A)], False, "")
+    assert [(x["id"], x["host"]) for x in station.items] == [(first["id"], "192.168.1.77")]
+
+
+def test_search_after_a_swap_gives_each_record_its_camera(station):
+    station._on_done([found("192.168.1.10", A), found("192.168.1.11", B)], False, "")
+    ids = {x["openipcIdentity"]["macs"][0]: x["id"] for x in station.items}
+    station._on_done([found("192.168.1.10", B), found("192.168.1.11", A)], False, "")
+    hosts = {x["id"]: x["host"] for x in station.items}
+    assert len(station.items) == 2
+    assert hosts == {ids[A]: "192.168.1.11", ids[B]: "192.168.1.10"}
+
+
+def test_reflashed_camera_is_known_by_its_mac_and_prepared_again(station):
+    station._on_done([found("192.168.1.10", A)], False, "")
+    did = station.items[0]["id"]
+    station.mark_prepared(did, {"v": 1, "id": True})
+    station._on_done([found("192.168.1.20", A, firmware="v2")], False, "")
+    item = station.items[0]
+    assert (item["id"], item["host"]) == (did, "192.168.1.20")
+    assert "prepared" not in item["openipcIdentity"], "another build: the id is written again by preparation"
+
+
+def test_no_mac_falls_back_to_the_address(station):
+    station._on_done([found("192.168.1.10")], False, "")
+    did = station.items[0]["id"]
+    station._on_done([found("192.168.1.10")], False, "")
+    assert [x["id"] for x in station.items] == [did]
+
+
+def test_archived_camera_is_never_changed_by_a_search(station):
+    station._on_done([found("192.168.1.10", A)], False, "")
+    did = station.items[0]["id"]
+    station.archive(did, "lost")
+    station._on_done([found("192.168.1.30", A)], False, "")
+    assert [(x["id"], x["host"], x["archived"]) for x in station.items] == [(did, "192.168.1.10", True)]
+
+
+def test_the_cameras_own_macs_replace_what_a_search_saw_and_hosts_swap(station):
+    station._on_done([found("192.168.1.10", A), found("192.168.1.11", B)], False, "")
+    one, two = sorted(station.items, key=lambda x: x["host"])
+    station.mark_prepared(one["id"], {"v": 1})
+    station.note_camera_identity(one["id"], A, [A, "00:11:22:33:44:77"], {"id": True})
+    item = next(x for x in station.items if x["id"] == one["id"])
+    assert item["openipcIdentity"]["mac"] == A and item["openipcIdentity"]["prepared"]["id"] is True
+    # The camera at .10 said it is «two»: «two» takes .10, «one» takes .11.
+    assert station.take_host(two["id"], "192.168.1.10", one["id"])
+    assert {x["id"]: x["host"] for x in station.items} == {one["id"]: "192.168.1.11", two["id"]: "192.168.1.10"}
+
+
+def test_one_drone_one_id_and_a_short_code_clash_is_said(station):
+    station._on_done([found("192.168.1.10", A)], False, "")
+    did = station.items[0]["id"]
+    other = did[:6] + "f" * 26 if did[6] != "f" else did[:6] + "e" * 26
+    station._on_done([found("192.168.1.11", B)], False, "")
+    second = next(x["id"] for x in station.items if x["id"] != did)
+    assert station.adopt_id(second, other)
+    assert {x["id"] for x in station.items} == {did, other}
+    clash = {x["id"]: x["codeClash"] for x in station.items}
+    assert clash[did] and clash[other], "same short code: said on the ⚙, not renamed"
+    station.mark_prepared(other, {"v": 1})
+    assert not station.adopt_id(other, "zzzzzz"), "a camera prepared here keeps its id"
+
+
+def test_search_reads_the_mac_once_from_the_neighbour_table():
+    import route_discovery
+
+    calls = []
+    items = [{"host": "192.168.1.10"}, {"host": "10.0.0.5"}]
+
+    def read():
+        calls.append(1)
+        return {"192.168.1.10": A}
+
+    route_discovery.attach_macs(items, read)
+    assert [x["mac"] for x in items] == [A, ""] and calls == [1]

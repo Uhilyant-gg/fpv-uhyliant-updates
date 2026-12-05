@@ -1,6 +1,7 @@
 import json, sqlite3, time, uuid
 from contextlib import closing, contextmanager
 from PySide6.QtCore import QObject, Property, Signal, Slot
+from camera_identity import normalize_mac
 from device_center import device_center_fields
 
 
@@ -151,6 +152,14 @@ class Devices(QObject):
             if item['active']:
                 self._active = item['id']
         self._items.sort(key=lambda item: (item['deviceGroup'], item['displayName'].casefold()))
+        # A camera named first by another station keeps that station's id (one drone = one ID): its short code may
+        # then match one already here. Said on the ⚙, never renamed silently.
+        for item in self._items:
+            twin = next(
+                (x for x in self._items if x is not item and x['code'] == item['code'] and x['deviceGroup'] == '01'),
+                None,
+            )
+            item['codeClash'] = twin['displayName'] if twin and item['deviceGroup'] == '01' else ''
         self._streams = [
             {
                 'id': r[0],
@@ -246,6 +255,56 @@ class Devices(QObject):
             d.execute('UPDATE devices SET identity_json=? WHERE id=?', (json.dumps(identity, ensure_ascii=False), did))
         self._load()
         self.changed.emit()
+        return True
+
+    def note_camera_identity(self, did, mac='', macs=(), prepared=None):
+        """What the camera itself said (camera_prepare): its MAC addresses, and that its id is on it."""
+        with self._connect() as d:
+            if not d.execute('SELECT 1 FROM devices WHERE id=?', (did,)).fetchone():
+                return False
+            identity = self._identity(d, did)
+            macs = [m for m in (normalize_mac(x) for x in macs or ()) if m]
+            if macs:
+                identity['macs'] = macs
+                identity['mac'] = normalize_mac(mac) or macs[0]
+            if prepared and isinstance(identity.get('prepared'), dict):
+                identity['prepared'] = dict(identity['prepared'], **prepared)
+            d.execute('UPDATE devices SET identity_json=? WHERE id=?', (json.dumps(identity, ensure_ascii=False), did))
+        self._load()
+        self.changed.emit()
+        return True
+
+    def take_host(self, did, host, other_id):
+        """The camera at ``host`` said it is ``did`` (its id on it): ``did`` takes that address and the record that
+        held it (``other_id``) takes ``did``'s old one — two cameras that swapped addresses. An archived camera is
+        never changed."""
+        with self._connect() as d:
+            rows = dict(d.execute('SELECT id,host FROM devices WHERE id IN (?,?) AND archived_at=0', (did, other_id)))
+            if did not in rows:
+                return False
+            d.execute("UPDATE devices SET host=?,last_observed_at=strftime('%s','now') WHERE id=?", (host, did))
+            if other_id in rows and other_id != did and rows[other_id] == host:
+                d.execute('UPDATE devices SET host=?,last_observed_at=0 WHERE id=?', (rows[did], other_id))
+        self._load()
+        self.changed.emit()
+        self.streamsChanged.emit()
+        return True
+
+    def adopt_id(self, did, new_id):
+        """A camera another station named first (its id on the camera, the station not in that group): this record
+        takes that id, so the drone has one ID everywhere. Only for a record not prepared here yet."""
+        if not new_id or new_id == did or any(x['id'] == new_id for x in self._items):
+            return False
+        with self._connect() as d:
+            identity = self._identity(d, did)
+            if identity.get('prepared') or not d.execute('SELECT 1 FROM devices WHERE id=?', (did,)).fetchone():
+                return False
+            d.execute('UPDATE devices SET id=? WHERE id=?', (new_id, did))
+            d.execute('UPDATE streams SET device_id=? WHERE device_id=?', (new_id, did))
+        self._load()
+        self.changed.emit()
+        self.streamsChanged.emit()
+        self.deviceUpdated.emit()
         return True
 
     def update_archive_info(self, did, **values):
@@ -429,7 +488,7 @@ class Devices(QObject):
             d.execute('UPDATE devices SET identity_json=? WHERE id=?', (json.dumps(identity, ensure_ascii=False), did))
 
     # What the station itself wrote into a camera's record: a camera found again keeps it.
-    STATION_KEYS = ('archive', 'archiveHistory', 'prepared', 'groupAddedBy')
+    STATION_KEYS = ('archive', 'archiveHistory', 'prepared', 'groupAddedBy', 'mac', 'macs')
     FIRMWARE_KEYS = ('firmware', 'version', 'build', 'variant')
 
     def saveDiscoveredCamera(self, name, host, identity, streams, onboarding_state, existing_id=''):
@@ -437,6 +496,9 @@ class Devices(QObject):
             return ''
         did = ''
         identity = dict(identity)
+        seen = normalize_mac(identity.pop('seenMac', ''))
+        identity.pop('mac', None)
+        identity.pop('macs', None)
         identity['onboardingState'] = onboarding_state
         name = '' if auto_name(name, host) else str(name).strip()[:80]
         with self._connect() as d:
@@ -447,6 +509,9 @@ class Devices(QObject):
                 for key in self.STATION_KEYS:
                     if key in old:
                         identity[key] = old[key]
+                # The MAC a search saw counts only until the camera itself told its own (camera_prepare).
+                if seen and not old.get('macs'):
+                    identity['macs'] = [seen]
                 # Reflashed (another firmware build): prepared again (its own password, agent, guard).
                 if any(str(old.get(k) or '') != str(identity.get(k) or '') for k in self.FIRMWARE_KEYS):
                     identity.pop('prepared', None)
@@ -469,6 +534,8 @@ class Devices(QObject):
                 )
             else:
                 did = self.new_device_id()
+                if seen:
+                    identity['macs'] = [seen]
                 d.execute(
                     "INSERT INTO devices(id,name,type,host,port,connection,notes,active,identity_json,last_observed_at) VALUES(?,?,?,?,?,?,?,?,?,strftime('%s','now'))",
                     (did, name, 'OpenIPC', host, 80, 'Network', '', 0, json.dumps(identity, ensure_ascii=False)),

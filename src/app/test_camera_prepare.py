@@ -8,6 +8,7 @@ from PySide6.QtCore import QCoreApplication, QObject, Signal
 
 import camera_agent
 import camera_guard
+import camera_identity
 import camera_setup
 import devices as devices_module
 from camera_prepare import VERSION, CameraPreparation
@@ -27,6 +28,16 @@ class Devices(QObject):
 
     def mark_prepared(self, did, info):
         self.prepared[did] = info
+
+    def note_camera_identity(self, did, mac="", macs=(), prepared=None):
+        self.macs = getattr(self, "macs", {})
+        self.macs[did] = (mac, list(macs), prepared)
+
+    def take_host(self, did, host, other_id):
+        self.took = (did, host, other_id)
+
+    def adopt_id(self, did, new_id):
+        self.adopted = (did, new_id)
 
     def unprepare(self, did):
         self.prepared.pop(did, None)
@@ -55,8 +66,10 @@ class Passwords:
 
 
 class Camera:
-    def __init__(self, agent_running=False, refuse=False):
+    def __init__(self, agent_running=False, refuse=False, camera_id="", macs=("00:11:22:33:44:55",)):
         self.files = {}
+        self.camera_id = camera_id
+        self.macs = list(macs)
         self.ran = []
         self.agent_running = agent_running
         self.refuse = refuse
@@ -78,6 +91,12 @@ class Camera:
 
             def run(self, command):
                 camera.ran.append(command)
+                if command == camera_identity.READ_COMMAND:
+                    lines = [f"id {camera.camera_id}"] + [f"mac eth{i} {m}" for i, m in enumerate(camera.macs)]
+                    return 0, "\n".join(lines)
+                if command.startswith("printf '%s\\n' "):
+                    camera.camera_id = command.split()[2]
+                    return 0, ""
                 if command.startswith("pidof uhagent"):
                     return (0, "77") if camera.agent_running else (1, "")
                 if command.startswith(f"cat > {camera_guard.GUARD}"):
@@ -274,3 +293,43 @@ def test_start_flight_waits_only_for_a_camera_the_station_prepares(binary, tmp_p
 
     prep, _ = make(tmp_path / "no-agent-in-this-build", Camera())
     assert prep.blockFor("c1") == {}, "a build without the agent never prepares: nothing to wait for"
+
+
+def test_preparation_writes_the_id_on_the_camera_and_notes_its_mac(binary):
+    camera = Camera()
+    prep, devices = make(binary, camera)
+    prep.check()
+    assert camera.camera_id == "c1", "read back after writing"
+    assert devices.prepared["c1"]["id"] is True
+    assert devices.macs["c1"] == ("00:11:22:33:44:55", ["00:11:22:33:44:55"], None)
+
+
+def test_a_camera_prepared_before_gets_only_its_id(binary):
+    """2.0.48 cameras are not prepared again: only the id goes on them (and their MAC is noted)."""
+    camera = Camera()
+    item = camera_item(openipcIdentity={"prepared": {"v": VERSION}})
+    prep, devices = make(binary, camera, items=[item], passwords=Passwords())
+    prep._checked["c1"] = prep._clock()  # the password check was just done
+    prep.check()
+    assert camera.camera_id == "c1" and camera_agent.AGENT not in camera.files
+    assert devices.macs["c1"][2] == {"id": True}
+
+
+def test_a_camera_that_says_it_is_another_saved_one_swaps_the_addresses(binary):
+    camera = Camera(camera_id="c2")
+    items = [camera_item(), camera_item(id="c2", host="192.168.1.11", openipcIdentity={"prepared": {"v": VERSION}})]
+    prep, devices = make(binary, camera, items=items)
+    prep.check()
+    assert devices.took == ("c2", "192.168.1.10", "c1")
+    assert camera.camera_id == "c2" and camera_agent.AGENT not in camera.files, "nothing written on it"
+    assert devices.prepared == {}
+
+
+def test_a_camera_named_by_another_station_keeps_its_id(binary):
+    camera = Camera(camera_id="0123456789abcdef0123456789abcdef")
+    passwords = Passwords()
+    passwords.has_own = lambda did: False
+    prep, devices = make(binary, camera, passwords=passwords)
+    prep.check()
+    assert devices.adopted == ("c1", "0123456789abcdef0123456789abcdef")
+    assert camera.camera_id == "0123456789abcdef0123456789abcdef" and devices.prepared == {}
