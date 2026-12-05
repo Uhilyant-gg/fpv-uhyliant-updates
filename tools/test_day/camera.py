@@ -7,6 +7,7 @@ then the factory root/12345. Which one worked is noted («own» / «factory»), 
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import re
 import socket
@@ -144,6 +145,24 @@ def known_key(known_hosts, host) -> bool:
 
 
 # --- SSH -------------------------------------------------------------------------------------------------
+def _session_only_policy(paramiko):
+    """An unknown key is accepted only for a camera on a private network, for this session only (never saved).
+    A key that differs from the station's note never reaches here: paramiko refuses it (BadHostKeyException)."""
+
+    class SessionOnly(paramiko.MissingHostKeyPolicy):
+        def missing_host_key(self, client, hostname, key):
+            host = hostname[1:].split("]:", 1)[0] if hostname.startswith("[") else hostname
+            try:
+                private = ipaddress.ip_address(host).is_private
+            except ValueError:
+                private = False
+            if not private:
+                raise paramiko.SSHException("unknown host key")
+            client.get_host_keys().add(hostname, key.get_name(), key)
+
+    return SessionOnly()
+
+
 class Shell:
     """One SSH session. Host keys: the station's known_hosts is read; an unknown camera is accepted for this
     session only (nothing saved); a camera whose key differs from the station's note is refused («unsafe»)."""
@@ -154,7 +173,7 @@ class Shell:
         self.client = paramiko.SSHClient()
         if known_hosts and Path(known_hosts).exists():
             self.client.load_host_keys(str(known_hosts))
-        self.client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+        self.client.set_missing_host_key_policy(_session_only_policy(paramiko))
         self.client.connect(
             host,
             port=port,
