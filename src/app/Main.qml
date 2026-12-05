@@ -296,6 +296,9 @@ ApplicationWindow {
         if (linkWatchActive) {
             flightAlerts.resetSession();
             flightSummaryPopup.close();
+        } else {
+            preflightCheck.stop();
+            preflightPopup.close();
         }
     }
     Connections {
@@ -800,13 +803,15 @@ ApplicationWindow {
             onOpenTimeline: w.openService("timeline")
             onOpenOsdSettings: w.openVehicleSettings("osd")
             onOpenBackup: w.openStationSettings("backup")
+            // The daily checks run silently (owner, 2026-12-05 «менше кнопок», option А): the window
+            // «Передпольотна перевірка» opens only when the station finds a problem.
             onConnectDevice: function (deviceId) {
                 if (groupServer.flights[deviceId] || updater.updateRequired || !canFly(deviceId))
                     return;
                 setupSim.stop();
                 w.connectDevice(deviceId);
                 if (connected)
-                    preflightPopup.open();
+                    preflightCheck.start();
             }
             onRunNextAction: function (action) {
                 if (action === "calibrate-controller") {
@@ -872,7 +877,6 @@ ApplicationWindow {
                 linkWarning: w.setupMode ? setupSim.linkWarning : linkDoctor.level === "warning"
                 onOpenPresets: videoPresetsPopup.open()  // one list for all the cameras: the window has no streams
                 onOpenHardware: hardwarePopup.open()
-                onOpenController: controllerSidePopup.open()
                 onOpenConnection: connectionPopup.open()
                 onOpenStarlink: starlinkPopup.open()
                 onOpenBroadcastSettings: w.openStationSettings("broadcast")
@@ -1956,11 +1960,17 @@ ApplicationWindow {
                             key: "video",
                             label: "Відео",
                             detail: "Записи польотів"
+                        },
+                        {
+                            key: "reports",
+                            label: "Звіти",
+                            detail: "Станція робить їх сама"
                         }
                     ]
                     pages: ({
                             flights: flightsPage,
-                            video: videoRecordingPage
+                            video: videoRecordingPage,
+                            reports: reportsPage
                         })
                     onCloseRequested: flightsPopup.close()
                     Component {
@@ -1968,6 +1978,10 @@ ApplicationWindow {
                         FlightLogPanel {
                             onCloseRequested: flightsPopup.close()
                         }
+                    }
+                    Component {
+                        id: reportsPage
+                        ReportsPanel {}
                     }
                     Component {
                         id: videoRecordingPage
@@ -2100,11 +2114,13 @@ ApplicationWindow {
         onAboutToShow: {
             preflightContent.active = true;
             controllerRuntime.observe();
-            if (devicesModel.activeId !== "" && !linkTest.running)
+            // Opened by the silent check on a problem: its result stays on screen, the test is not run again.
+            if (devicesModel.activeId !== "" && !linkTest.running && !preflightCheck.running && !linkTest.result.level)
                 linkTest.start();
         }
         onClosed: {
-            linkTest.stop();
+            if (!preflightCheck.running)
+                linkTest.stop();
         }
         contentItem: Loader {
             id: preflightContent
@@ -2335,6 +2351,13 @@ ApplicationWindow {
             flightSummaryPopup.open();
         }
     }
+    Connections {
+        target: preflightCheck
+        function onProblemFound() {
+            if (connected && !w.setupMode)
+                preflightPopup.open();
+        }
+    }
     Popup {
         id: flightSummaryPopup
         objectName: "flightSummaryPopup"
@@ -2423,13 +2446,10 @@ ApplicationWindow {
                         hardwarePopup.close();
                         w.openFirmwareFor(deviceId);
                     }
-                    onOpenCameraReport: {
+                    // «Пульт» is a line here (owner, 2026-12-05 «менше кнопок»): its ▸ opens the sticks and switches.
+                    onOpenController: {
                         hardwarePopup.close();
-                        hardwareE2EPopup.open();
-                    }
-                    onOpenPreflight: {
-                        hardwarePopup.close();
-                        preflightPopup.open();
+                        controllerSidePopup.open();
                     }
                 }
             }
@@ -2574,28 +2594,6 @@ ApplicationWindow {
                     anchors.fill: parent
                     anchors.margins: 18
                     onCloseRequested: firmwarePopup.close()
-                }
-            }
-        }
-    }
-    CenterPopup {
-        id: hardwareE2EPopup
-        objectName: "hardwareE2EPopup"
-        maxWidth: 760
-        maxHeight: 600
-        onOpened: hardwareE2ERuntime.reset()
-        onAboutToShow: hardwareE2EContent.active = true
-        edge: theme.warn
-        contentItem: Loader {
-            id: hardwareE2EContent
-            objectName: "hardwareE2EContent"
-            anchors.fill: parent
-            active: false
-            sourceComponent: Component {
-                HardwareE2EPanel {
-                    anchors.fill: parent
-                    anchors.margins: 18
-                    onCloseRequested: hardwareE2EPopup.close()
                 }
             }
         }

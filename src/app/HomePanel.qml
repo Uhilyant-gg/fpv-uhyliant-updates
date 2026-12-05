@@ -109,10 +109,15 @@ Item {
  }
  // A camera whose firmware is older than this station was checked with does not fly (owner, 2.0.45 tests).
  function cameraOutdated(deviceId) { return firmwareRow(deviceId).state === "required" }
- function canFly(deviceId) { return !updater.updateRequired && !cameraOutdated(deviceId) && canEnterFpv(deviceId) && connectionReady(deviceId) }
+ // The flight screen gets only a prepared camera (owner, 2026-12-05 «менше кнопок»): «Почати політ» waits for
+ // «Підготовка камери». {} = nothing to wait for. A flight controller is never needed for it (owner).
+ readonly property bool prepareKnown: typeof cameraPrepare !== "undefined" && cameraPrepare !== null
+ function prepareBlock(deviceId) { return prepareKnown && deviceId ? (cameraPrepare.states, devicesModel.items, cameraPrepare.blockFor(deviceId)) : ({}) }
+ function canFly(deviceId) { return !updater.updateRequired && !cameraOutdated(deviceId) && !prepareBlock(deviceId).state && canEnterFpv(deviceId) && connectionReady(deviceId) }
  function flyHint(deviceId) {
   if (updater.updateRequired) return "Ця версія станції застаріла й небезпечна: спершу оновіть її до " + updater.requiredVersion + "."
   if (cameraOutdated(deviceId)) return firmwareRow(deviceId).text + "."
+  if (prepareBlock(deviceId).state) return prepareBlock(deviceId).text
   if (!canEnterFpv(deviceId)) return "Для камери ще не налаштовано відеопотік."
   if (!(connectionsRuntime.selected[deviceId] || "")) return "Спершу виберіть тип підключення."
   if (!connectionReady(deviceId)) return "Вибране підключення зараз недоступне."
@@ -182,6 +187,8 @@ Item {
   // A version the owner marked unsafe does not fly until it is updated (signed manifest: minVersion).
   if (updater.updateRequired) return {text: "⬆  Спершу оновіть станцію до " + updater.requiredVersion, action: "update", enabled: true}
   if (root.cameraOutdated(root.focusId)) return {text: "⬆  Спершу оновіть камеру", action: "camera-update", enabled: true}
+  var prep = root.prepareBlock(root.focusId)
+  if (prep.state) return {text: prep.problem ? "Камеру не підготовлено" : "Готую камеру…", action: "fly", enabled: false}
   if (root.canFly(root.focusId)) return {text: "▶  Почати політ", action: "fly", enabled: true}
   var next = homeDashboard.nextAction
   if (next.available && next.action !== "show-video" && next.action !== "connect-camera" && next.action !== "find-camera")
@@ -805,6 +812,27 @@ Item {
             color: cameraCell.flyingBy ? theme.warn : theme.textFaint
             font.pixelSize: 11; font.bold: cameraCell.flyingBy !== ""
             elide: Text.ElideRight; Layout.fillWidth: true
+           }
+           // No flight controller found for this camera: a warning only, the camera still flies (owner, 2026-12-05).
+           Text {
+            objectName: "cameraNoFc"
+            readonly property bool known: typeof fcLink !== "undefined" && fcLink !== null
+            visible: known && !root.prepareBlock(cameraCell.cameraId).state && !(fcLink.text, fcLink.manual, fcLink.hasFcFor(cameraCell.cameraId))
+            text: "⚠ Польотник не видно: політ без телеметрії"
+            color: theme.warn
+            font.pixelSize: 11
+            wrapMode: Text.WordWrap; Layout.fillWidth: true
+            HoverHint { text: "Станція ще не знайшла польотник цієї камери. Летіти можна, але без батареї, GPS і висоти на екрані. Якщо польотник підключений — ⚙ → «Перевірити UART» або «Задати порт вручну…»." }
+           }
+           // «Підготовка камери» before the flight: «Готую камеру…» or, in red, why it did not work.
+           Text {
+            objectName: "cameraPrepareState"
+            readonly property var block: root.prepareBlock(cameraCell.cameraId)
+            visible: !!block.state
+            text: block.text || ""
+            color: block.problem ? theme.bad : theme.warn
+            font.pixelSize: 11
+            wrapMode: Text.WordWrap; Layout.fillWidth: true
            }
           }
           // Every kind of connection is always shown; only the ones that answer are lit (green),

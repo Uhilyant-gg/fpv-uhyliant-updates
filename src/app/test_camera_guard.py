@@ -215,3 +215,34 @@ def test_reboot_only_on_the_ground():
     guard.reboot()
     assert "reboot" in shell.ran[-1] and guard.message.startswith("Камера перезавантажується")
     assert not guard.busy
+
+
+def test_check_and_reboot_one_camera_from_its_settings_on_the_home_screen():
+    """«Менше кнопок» (owner, 2026-12-05): the camera's ⚙ checks / restarts that camera, not the flying one; there
+    the station has no flight-controller link, so «no FC data at all» counts as the ground (the UART audit's rule)."""
+
+    class Hosts:
+        def control_host(self, device):
+            return {"cam": "192.168.1.10", "other": "192.168.1.20"}.get(device, "")
+
+    hosts = []
+    ground = {"ok": False}
+
+    def shell_for(host):
+        hosts.append(host)
+        return Shell()
+
+    guard = g.CameraGuard(
+        Devices(), Hosts(), shell_for, armed=lambda: None, run_async=False, on_ground=lambda: ground["ok"]
+    )
+    guard.checkFor("other")
+    assert hosts == ["192.168.1.20"] and guard.reportFor == "other" and guard.report
+    guard.rebootFor("other")
+    assert hosts == ["192.168.1.20"] and "не знає" in guard.message, "FC data that say nothing = maybe armed"
+    ground["ok"] = True
+    guard.rebootFor("other")
+    assert hosts[-1] == "192.168.1.20" and guard.message.startswith("Камера перезавантажується")
+    guard.reboot()
+    assert "не знає" in guard.message, "the flight screen's rule is unchanged"
+    guard.checkFor("nope")
+    assert guard.message == "Камера не підключена"

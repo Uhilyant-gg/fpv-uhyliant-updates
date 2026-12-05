@@ -255,3 +255,22 @@ def test_unprepare_keeps_the_camera_on_the_home_screen(real_devices):
     assert d.unprepare(did) and not d.unprepare(did)
     item = next(x for x in d.items if x["id"] == did)
     assert "prepared" not in item["openipcIdentity"] and [x["id"] for x in d.homeItems] == [did]
+
+
+def test_start_flight_waits_only_for_a_camera_the_station_prepares(binary, tmp_path):
+    """«Менше кнопок» (owner, 2026-12-05): «Почати політ» waits for «Підготовка камери»; never for a flight
+    controller, never for a camera the station does not prepare."""
+    items = [
+        camera_item(),
+        camera_item(id="ready", openipcIdentity={"prepared": {"v": VERSION}}),
+        camera_item(id="far", host="8.8.8.8"),
+    ]
+    prep, devices = make(binary, Camera(refuse=True), items=items)
+    assert prep.blockFor("c1") == {"state": "working", "text": "Готую камеру…", "problem": False}
+    assert prep.blockFor("ready") == {} and prep.blockFor("far") == {} and prep.blockFor("nope") == {}
+    prep.check()
+    block = prep.blockFor("c1")
+    assert block["problem"] and "пароль не заводський" in block["text"]
+
+    prep, _ = make(tmp_path / "no-agent-in-this-build", Camera())
+    assert prep.blockFor("c1") == {}, "a build without the agent never prepares: nothing to wait for"

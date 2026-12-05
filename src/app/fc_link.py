@@ -207,6 +207,7 @@ class FcLinkRuntime(Simulated, QObject):
         self._audit_busy = False
         self._audit_text = ""
         self._audit_report: dict = {}
+        self._audit_for = ""  # the camera the last UART audit was about
         self._external = False
 
     # --- saved per camera: what was found, and what the pilot set by hand ------------------
@@ -226,8 +227,8 @@ class FcLinkRuntime(Simulated, QObject):
     def _device(self):
         return getattr(self._devices, "activeId", "") or ""
 
-    def _entry(self) -> dict:
-        return dict(self._store.get(self._device(), {}))
+    def _entry(self, device=None) -> dict:
+        return dict(self._store.get(self._device() if device is None else device, {}))
 
     def _link(self) -> dict:
         """The port, speed and protocol to use: by hand where set, else what was found."""
@@ -295,6 +296,27 @@ class FcLinkRuntime(Simulated, QObject):
     def uartAudit(self):
         return dict(self._audit_report)
 
+    @Property(str, notify=changed)
+    def uartAuditFor(self):
+        """The camera the last UART audit was about (the camera's ⚙ shows only its own)."""
+        return self._audit_for
+
+    # --- one camera from its ⚙ on the home screen (owner, 2026-12-05 «менше кнопок») ----------------
+    @Slot(str, result=bool)
+    def hasFcFor(self, device_id):
+        """The station found this camera's flight controller (or the pilot set its port by hand)."""
+        entry = self._entry(str(device_id or ""))
+        manual = entry.get("manual") or {}
+        return bool(entry.get("found")) or bool(manual.get("port") or manual.get("protocol"))
+
+    @Slot(str, result="QVariantMap")
+    def manualFor(self, device_id):
+        return dict(self._entry(str(device_id or "")).get("manual") or {})
+
+    @Slot(str, result="QVariantList")
+    def portsFor(self, device_id):
+        return list(self._entry(str(device_id or "")).get("ports") or [])
+
     # --- control -------------------------------------------------------------------------------
     @Slot(bool)
     def setActive(self, active):
@@ -309,6 +331,13 @@ class FcLinkRuntime(Simulated, QObject):
     @Slot(str, int, str)
     def setManual(self, port, baud, protocol):
         """By hand: an empty port / 0 speed / empty protocol means "auto"."""
+        self.setManualFor(self._device(), port, baud, protocol)
+
+    @Slot(str, str, int, str)
+    def setManualFor(self, device_id, port, baud, protocol):
+        device_id = str(device_id or "")
+        if not device_id:
+            return
         manual = {}
         if port:
             manual["port"] = check_port(port)
@@ -318,11 +347,14 @@ class FcLinkRuntime(Simulated, QObject):
             if protocol not in PROTOCOLS:
                 raise ValueError("protocol")
             manual["protocol"] = protocol
-        entry = self._entry()
+        entry = self._entry(device_id)
         entry["manual"] = manual
-        self._store[self._device()] = entry
+        self._store[device_id] = entry
         self._save()
-        self._restart()
+        if device_id == self._device():
+            self._restart()
+        else:
+            self.changed.emit()
 
     @Slot()
     def search(self):
@@ -337,15 +369,22 @@ class FcLinkRuntime(Simulated, QObject):
     @Slot()
     def auditUarts(self):
         """Read-only report of every camera UART (the stream pauses while it listens)."""
+        self.auditUartsFor(self._device())
+
+    @Slot(str)
+    def auditUartsFor(self, device_id):
+        """«Перевірити UART» for one camera (its ⚙ on the home screen)."""
         import uart_audit
 
-        if self._audit_busy or self._state == "searching":
+        device_id = str(device_id or "")
+        if self._audit_busy or (self._state == "searching" and device_id == self._device()):
             return
+        self._audit_for = device_id
         if not self._may_probe():
             self._audit_text = "Аудит заборонено, поки дрон заармлено"
             self.changed.emit()
             return
-        host = self._host()
+        host = self._connections.control_host(device_id) if device_id else ""
         if not host:
             self._audit_text = "Камера не підключена: нічого перевіряти"
             self.changed.emit()
@@ -353,7 +392,8 @@ class FcLinkRuntime(Simulated, QObject):
         self._audit_busy = True
         self._audit_text = "Перевіряю UART камери…"
         self.changed.emit()
-        self._stop()
+        if device_id == self._device():
+            self._stop()
 
         def work():
             report = None
@@ -374,7 +414,7 @@ class FcLinkRuntime(Simulated, QObject):
         else:
             self._audit_text = "Не вдалося перевірити UART: камера не відповідає"
         self.changed.emit()
-        if self._active:
+        if self._active and self._audit_for == self._device():
             self._restart()
 
     def _restart(self):

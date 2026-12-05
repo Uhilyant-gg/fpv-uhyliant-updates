@@ -9,6 +9,7 @@ class UiLanguagePolicyTests(unittest.TestCase):
         self.sources = {
             name: (here / name).read_text(encoding="utf-8")
             for name in (
+                "ReportsPanel.qml",
                 "DataTransferPanel.qml",
                 "FirmwareCenter.qml",
                 "UpdatePanel.qml",
@@ -56,16 +57,13 @@ class UiLanguagePolicyTests(unittest.TestCase):
         ):
             self.assertNotIn(obsolete, visible)
 
-    def test_developer_report_lives_in_connection(self):
-        # Owner, 2.0.46 tests: no «Діагностика» tab; the file for the developer is a line in «Зв’язок».
+    def test_no_report_buttons_the_station_writes_reports_itself(self):
+        # Owner, 2026-12-05 «менше кнопок»: no «Звіт…» buttons; «Польотні логи» → «Звіти» is filled by the station.
         source = self.sources["ConnectionPanel.qml"]
-        for expected in (
-            '"Звіт"',
-            "файл для розробника, коли щось не працює",
-            '"Зберегти"',
-            "diagnosticsRuntime.export()",
-        ):
-            self.assertIn(expected, source)
+        self.assertNotIn("diagnosticsRuntime.export()", source)
+        self.assertNotIn('"Зберегти"', source)
+        self.assertIn("Станція робить їх сама", self.sources["Main.qml"])
+        self.assertIn("stationReports.items", self.sources["ReportsPanel.qml"])
         self.assertNotIn('label: "Діагностика"', self.sources["Main.qml"])
 
     def test_backup_surface_explains_encryption_and_requires_confirmed_restore(self):

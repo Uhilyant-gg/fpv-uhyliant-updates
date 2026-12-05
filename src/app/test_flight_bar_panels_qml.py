@@ -271,7 +271,10 @@ assert child(bar, 'flightBarLeave').property('text').startswith('⏏')
 hw = load('HardwarePanel.qml', video={'streamId': 's1', 'state': 'playing', 'width': 1280, 'height': 720},
           telemetry={'connected': True, 'batteryVoltage': 16.4, 'satellites': 12})
 app.processEvents()
-assert not child(hw, 'hardwareReboot').property('enabled'), 'arm state unknown: maybe in the air, no reboot'
+# Owner (2026-12-05, «менше кнопок»): «Обладнання» is state only; the actions are in the camera's ⚙ on the home screen.
+for gone in ('hardwareReboot', 'hardwareRebootYes', 'cameraCheck', 'hardwareCameraReport', 'hardwarePrepareAgain',
+             'fcUartAudit', 'fcLinkManualToggle', 'fcLinkApply', 'hardwarePreflight'):
+    assert hw.findChild(QObject, gone) is None, gone
 hw.setProperty('telemetry', {'connected': True, 'batteryVoltage': 16.4, 'satellites': 12, 'armed': False})
 app.processEvents()
 assert hw.findChild(QObject, 'hardwareCameraUpdate') is None, 'the camera update lives on its home card and in the preflight check'
@@ -290,13 +293,13 @@ for gone in ('hardwareLink', 'hardwareInternet', 'hardwareZeroTier', 'hardwareSt
 for gone in ('hardwareShowOk', 'hardwareCheckNow', 'fcLinkSearch'):
     assert hw.findChild(QObject, gone) is None, gone
 assert child(hw, 'hardwareCamera').property('visible'), 'everything shows, problems first in their group'
-assert child(hw, 'fcUartAudit').property('visible') and child(hw, 'fcLinkManualToggle').property('visible'), 'the drone actions are plain buttons'
 assert hw.findChild(QObject, 'fcLinkMore') is None and hw.findChild(QObject, 'cameraHealthMore') is None, 'no hidden «⋯» menus'
-assert '⚠ Пам’ять камери: помилок: 3 · Перевірено о 12:00' in texts, texts
-assert child(hw, 'hardwareReboot').property('visible'), 'the camera restarts from a button under its group'
-child(hw, 'hardwareReboot').clicked.emit()
-app.processEvents()
-assert child(hw, 'hardwareRebootYes').property('visible'), 'it asks first'
+# «Пульт» left the flight bar: a line in «Обладнання» whose ▸ opens the sticks and switches.
+assert bar.findChild(QObject, 'flightBarController') is None, '«Пульт» is not on the bar'
+opened = []
+hw.openController.connect(lambda: opened.append(1))
+child(hw, 'hardwareController').openRequested.emit()
+assert opened == [1] and child(hw, 'hardwareController').property('opens')
 # R2 idea 6: the camera's software, the firmware updated by one press.
 sw = child(hw, 'hardwareCameraSoftware')
 assert sw.property('value') == 'OpenIPC fpv 2.6.11.25', sw.property('value')
@@ -341,11 +344,7 @@ assert child(sl, 'starlinkSkyMap').property('visible') is True, 'the sky map fro
 assert child(sl, 'starlinkLastOutage').property('text') == 'Останній обрив: перешкода в небі (дерева, будівлі, корпус дрона)'
 assert 'відеосервіс працює · чип 61 °C · навантаження 0,4' in value_texts(hw)
 assert 'дані надходять · MAVLink · порт ttyS2 · 57600 · ArduPilot' in value_texts(hw)
-hw.findChild(QObject, 'fcLinkPort').setProperty('currentIndex', 1)
-hw.findChild(QObject, 'fcLinkBaud').setProperty('currentIndex', 2)
-hw.findChild(QObject, 'fcLinkProtocol').setProperty('currentIndex', 1)
-hw.findChild(QObject, 'fcLinkApply').clicked.emit()
-assert manual_set == [('/dev/ttyS2', 57600, 'MAVLink')], manual_set
+assert hw.findChild(QObject, 'fcLinkPort') is None, 'the port by hand is in the camera settings on the home screen'
 assert 'P2 Pro: камера кодує, потік на бічній панелі' in value_texts(hw) and 'звук грає' in value_texts(hw)
 
 audio = load('AudioPanel.qml')

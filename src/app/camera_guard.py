@@ -221,10 +221,23 @@ class CameraGuard(Simulated, QObject):
     changed = Signal()
     _done = Signal(str, object)
 
-    def __init__(self, devices, connections, shell_for, armed=lambda: None, run_async=True, every_ms=NOTE_EVERY_MS):
+    def __init__(
+        self,
+        devices,
+        connections,
+        shell_for,
+        armed=lambda: None,
+        run_async=True,
+        every_ms=NOTE_EVERY_MS,
+        on_ground=None,
+    ):
         super().__init__()
         self._devices, self._connections, self._shell_for = devices, connections, shell_for
         self._armed = armed
+        # The camera's ⚙ on the home screen (owner, 2026-12-05 «менше кнопок»): there the station is not flying it
+        # and has no flight-controller link at all; on_ground() says so (the UART audit's rule). None = armed only.
+        self._on_ground = on_ground
+        self._report_for = ""  # the camera the last check / reboot was about
         self._run_async = run_async
         self._busy = False
         self._installed_on = ""
@@ -253,6 +266,11 @@ class CameraGuard(Simulated, QObject):
     @Property(bool, notify=changed)
     def busy(self):
         return self._busy
+
+    @Property(str, notify=changed)
+    def reportFor(self):
+        """The camera the last check or reboot was about (the camera's ⚙ shows only its own)."""
+        return self._report_for
 
     @Property(str, notify=changed)
     def message(self):
@@ -324,7 +342,15 @@ class CameraGuard(Simulated, QObject):
 
     @Slot()
     def check(self):
-        host, _ = self._host()
+        self._check(*self._host())
+
+    @Slot(str)
+    def checkFor(self, device_id):
+        """«Перевірити камеру» in the camera's ⚙ on the home screen: that camera, not the flying one."""
+        device_id = str(device_id or "")
+        self._check(self._connections.control_host(device_id) if device_id else "", device_id)
+
+    def _check(self, host, device):
         if self._busy:
             return
         if self.simulating:
@@ -336,6 +362,8 @@ class CameraGuard(Simulated, QObject):
             self.changed.emit()
             return
         self._busy = True
+        self._report_for = device
+        self._report = []
         self._message = "Перевіряю камеру…"
         self.changed.emit()
 
@@ -352,16 +380,26 @@ class CameraGuard(Simulated, QObject):
 
     @Slot()
     def reboot(self):
-        """«Перезавантажити камеру» at the bottom of «Обладнання» (owner, 2026-12-03; later the Raspberry Pi
-        too): never while the drone is armed, the pilot confirms first in the window."""
-        host, _ = self._host()
+        """«Перезавантажити камеру» (owner, 2026-12-03; later the Raspberry Pi too): never while the drone is
+        armed, the pilot confirms first in the window."""
+        self._reboot(*self._host(), ground=False)
+
+    @Slot(str)
+    def rebootFor(self, device_id):
+        """From the camera's ⚙ on the home screen (owner, 2026-12-05): the station is not flying that camera."""
+        device_id = str(device_id or "")
+        self._reboot(self._connections.control_host(device_id) if device_id else "", device_id, ground=True)
+
+    def _reboot(self, host, device, ground):
         if self._busy:
             return
+        self._report_for = device
+        on_ground = ground and self._on_ground is not None and bool(self._on_ground())
         if self.simulating:
             self._message = "Симуляція: камеру не перезавантажено"
-        elif self._armed_now() is None:
+        elif self._armed_now() is None and not on_ground:
             self._message = "Станція не знає, чи дрон заармлено (немає телеметрії): камеру не перезавантажую"
-        elif self._armed_now():
+        elif self._armed_now() is True:
             self._message = "Дрон заармлено: камеру не перезавантажую"
         elif not host:
             self._message = "Камера не підключена"

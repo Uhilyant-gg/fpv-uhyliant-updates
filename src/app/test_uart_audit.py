@@ -159,3 +159,38 @@ def test_the_station_shows_the_audit_report(tmp_path):
     assert "RC-вхід" in runtime.uartAuditText
     assert runtime.uartAudit["verdict"]["control"] is True
     assert {row["port"] for row in runtime.uartAudit["rows"]} == {"/dev/ttyS2", "/dev/ttyS3"}
+
+
+def test_audit_of_another_camera_from_its_settings(tmp_path):
+    import fc_link as fl
+
+    class Shell:
+        def __init__(self, session):
+            self.session = session
+
+        def __enter__(self):
+            return self.session
+
+        def __exit__(self, *exc):
+            return False
+
+    hosts = []
+
+    class Devices:
+        activeId = ""
+
+    class Connections:
+        def control_host(self, device_id):
+            return {"other": "192.168.1.20"}.get(device_id, "")
+
+    session = Session({("/dev/ttyS2", 57600): mavlink_hex()})
+
+    def shell(host):
+        hosts.append(host)
+        return Shell(session)
+
+    runtime = fl.FcLinkRuntime(
+        Devices(), Connections(), shell, tmp_path / "fc.json", may_probe=lambda: True, run_async=False
+    )
+    runtime.auditUartsFor("other")
+    assert hosts == ["192.168.1.20"] and runtime.uartAuditFor == "other" and runtime.uartAudit["rows"]

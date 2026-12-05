@@ -5,21 +5,17 @@ import QtQuick.Layouts
 // The hardware only (owner, 2026-12-02; the network and the link are in «Зв’язок»): the camera, the
 // drone, the station, one line each, what does not work first in its group, in plain words.
 // Values come from live data only; what is not known is said so, never guessed.
+// State only, no action buttons (owner, 2026-12-05 «менше кнопок»): checking, preparing, restarting the camera
+// and the flight controller's port are in the camera's ⚙ on the home screen («Обслуговування»).
 Item {
  Theme { id: theme }
  id: root
  signal closeRequested()
- signal openPreflight()
  signal openFirmwareFor(string deviceId)
- // The camera check report before / after a firmware update (was under «Діагностика», owner 2.0.46 tests).
- signal openCameraReport()
+ signal openController()  // «Пульт» is a line here; its ▸ opens the sticks and switches
  property var video: ({})
  property var telemetry: ({})
- property bool confirmReboot: false
- // Owner, 2.0.43 tests: in the simulation the buttons answer with a plain line instead of staying dead.
  readonly property bool sim: typeof setupSim !== "undefined" && setupSim !== null && setupSim.active
- property string simNote: ""
- onSimChanged: simNote = ""
  property color fg: theme.text
  property color sub: theme.textDim
  property color green: theme.ok
@@ -47,9 +43,12 @@ Item {
  }
  // The flight controller's data arrive now (not only the old ones kept: «Обрив телеметрії» in the simulation).
  readonly property bool fcLive: telemetry.connected === true && telemetry.health !== "stale"
+ // Seen in this flight and then lost = a fault (red); never seen = a warning only (owner, 2026-12-05: a camera
+ // without a flight controller flies, «якщо польотника не бачить то попередження»).
+ readonly property bool fcSeen: typeof flightAlerts !== "undefined" && flightAlerts !== null && flightAlerts.telemetrySeen === true
  function fcValue() {
   if (telemetry.connected === true && telemetry.health === "stale") return "дані не оновлюються"
-  if (telemetry.connected !== true) return "немає даних від польотника"
+  if (telemetry.connected !== true) return root.fcSeen ? "немає даних від польотника" : "польотник не видно · політ без телеметрії"
   return "дані надходять" + (telemetry.provider && telemetry.provider !== "setup" ? " · " + telemetry.provider : "")
  }
  function streamText() {
@@ -131,7 +130,6 @@ Item {
  // A dot is a problem when it is red or amber; green and grey are fine or simply not used.
  function bad(c) { return Qt.colorEqual(c, root.red) || Qt.colorEqual(c, root.amber) }
  readonly property var health: cameraFeatures.features.health || ({})
- readonly property bool guardKnown: typeof cameraGuard !== "undefined" && cameraGuard !== null
  function tempColor() {
   if (root.health.videoService === false) return root.red
   var t = root.health.tempC
@@ -154,15 +152,10 @@ Item {
  component Group: ColumnLayout {
   property string name: ""
   default property alias lines: grid.data
-  // The group's actions as plain buttons under its lines (owner, 2.0.45 tests: no hidden «⋯»).
-  property alias actions: actionRow.data
-  property alias afterActions: afterRow.data
   Layout.fillWidth: true
   spacing: 4
   Text { text: parent.name; color: root.sub; font.pixelSize: 12; font.bold: true; font.capitalization: Font.AllUppercase; Layout.topMargin: 6 }
   GridLayout { id: grid; Layout.fillWidth: true; columns: 1; rowSpacing: 6 }
-  Flow { id: actionRow; Layout.fillWidth: true; Layout.topMargin: 4; Layout.leftMargin: 18; spacing: 8; visible: children.length > 0 }
-  ColumnLayout { id: afterRow; Layout.fillWidth: true; Layout.leftMargin: 18; spacing: 4; visible: children.length > 0 }
  }
  component Line_: CompactLine {
   property int order: 0
@@ -185,8 +178,6 @@ Item {
   RowLayout {
    Layout.fillWidth: true
    Text { text: "ОБЛАДНАННЯ"; color: root.fg; font.pixelSize: 20; font.bold: true; Layout.fillWidth: true }
-   // «Підготовка до польоту» lives here since the flight-screen menu is gone (owner, 2026-12-02).
-   Button { objectName: "hardwarePreflight"; text: "✓ Підготовка до польоту"; onClicked: root.openPreflight() }
    Button { objectName: "closeHardware"; flat: true; text: "Закрити"; onClicked: root.closeRequested() }
   }
   Text {
@@ -232,25 +223,6 @@ Item {
     value: cameraFeatures.healthText
     detail: root.health.tempC !== undefined && root.health.tempC !== null ? "Чип до 75 °C — добре, 75–90 °C — гарячий, від 90 °C — перегрів: камера може пригальмовувати або перезапуститися." : ""
     dot: root.tempColor()
-    below: [
-     Text {
-      objectName: "cameraCheckResult"
-      visible: root.guardKnown && (cameraGuard.reportText !== "" || cameraGuard.message !== "")
-      text: !root.guardKnown ? "" : [cameraGuard.reportText, cameraGuard.message].filter(function (t) { return t !== "" }).join(" · ")
-      color: root.guardKnown && cameraGuard.reportText.indexOf("⚠") === 0 ? root.amber : root.sub
-      font.pixelSize: 12; wrapMode: Text.WordWrap
-      Layout.fillWidth: true
-     },
-     Repeater {
-      model: root.guardKnown ? cameraGuard.report : []
-      Text {
-       objectName: "cameraCheckLine"
-       text: (modelData.ok === false ? "⚠ " : (modelData.ok ? "✓ " : "? ")) + modelData.name + ": " + modelData.text
-       color: modelData.ok === false ? root.amber : root.sub
-       font.pixelSize: 12
-      }
-     }
-    ]
    }
    Line_ {
     id: usbLine
@@ -271,7 +243,7 @@ Item {
     readonly property string firmware: [root.facts.firmware, root.facts.variant, root.facts.version].filter(function(p) { return p }).join(" ")
     title: "ПЗ камери"
     value: firmware || "версію ще не прочитано"
-    detail: "Наші доповнення на камері (сторож, агент) станція оновлює сама до своєї версії — лише на землі. Застарілу прошивку OpenIPC станція не пускає в політ і пропонує оновити в «Підготовці до польоту»; новішу — кнопкою «Оновити» на картці камери на головному екрані."
+    detail: "Наші доповнення на камері (сторож, агент) станція оновлює сама до своєї версії — лише на землі. Застарілу прошивку OpenIPC станція не пускає в політ; новішу ставить кнопка «Оновити» на картці камери на головному екрані."
     dot: firmware ? root.green : root.grey
    }
    // Our agent on the camera (P0.12 step 1): it sends the camera's status 2×/s; the station starts it by itself.
@@ -297,7 +269,7 @@ Item {
     visible: known
     title: "Підготовка"
     value: busyText !== "" ? busyText : (p.v ? ["пароль " + (p.password === "group" ? "групи" : mark(p.password === "own")), "агент " + mark(p.agent), "сторож " + mark(p.guard), "забування " + mark(p.guard), "відео " + mark(p.video)].join(" · ") : "ще не підготовлено")
-    detail: "Після прошивки станція сама ставить на камеру власний пароль, агента, сторожа й «забування після вимкнення», перевіряє відео й додає камеру на головний екран. «Підготувати ще раз» робить це знову."
+    detail: "Після прошивки станція сама ставить на камеру власний пароль, агента, сторожа й «забування після вимкнення», перевіряє відео й додає камеру на головний екран. Якщо щось не вдалося — «Підготувати ще раз» у ⚙ камери на головному екрані."
     dot: busyText !== "" ? root.amber : (p.v ? root.green : root.grey)
    }
    Line_ {
@@ -310,54 +282,6 @@ Item {
     dot: root.sim ? (setupSim.audioPlaying ? root.green : (setupSim.audio.mic === true ? root.amber : root.grey)) : (cameraAudio.playing ? root.green : (cameraFeatures.micEnabled ? root.amber : root.grey))
    }
 
-   actions: [
-    Button {
-     objectName: "cameraCheck"
-     visible: root.guardKnown
-     text: root.guardKnown && cameraGuard.busy ? "Перевіряю…" : "Перевірити камеру"
-     enabled: root.guardKnown && !cameraGuard.busy
-     onClicked: cameraGuard.check()
-     HoverHint { text: "Прочитати з камери прошивку, вільне місце, відеосервіс, сторожа, пам’ять і температуру. Нічого не змінює." }
-    },
-    Button {
-     objectName: "hardwareCameraReport"
-     visible: !root.sim
-     text: "Звіт до й після прошивки"
-     onClicked: root.openCameraReport()
-     HoverHint { text: "Зберегти звіт про камеру до прошивки й після неї (для перевірки оновлення на справжньому обладнанні)." }
-    },
-    Button {
-     objectName: "hardwarePrepareAgain"
-     visible: !root.sim && typeof cameraPrepare !== "undefined" && cameraPrepare !== null && root.deviceId !== ""
-     enabled: root.telemetry.armed !== true
-     text: "Підготувати ще раз"
-     onClicked: cameraPrepare.again(root.deviceId)
-     HoverHint { text: "Знову поставити на камеру пароль, агента й сторожа та перевірити відео. Лише на землі." }
-    },
-    // Restart the device (owner, 2026-12-03): now the camera, later the Raspberry Pi too. Asks first;
-    // never while the drone is armed or its state is unknown.
-    Button {
-     objectName: "hardwareReboot"
-     readonly property bool armed: root.telemetry.armed !== false  // unknown = maybe in the air
-     visible: !root.confirmReboot
-     text: "⟳ Перезавантажити камеру"
-     enabled: root.sim || (root.guardKnown && !cameraGuard.busy && !armed)
-     onClicked: { root.simNote = ""; root.confirmReboot = true }
-     HoverHint { text: root.sim ? "У симуляції камера не перезавантажується: кнопка лише показує, як це буде." : parent.armed ? (root.telemetry.armed === true ? "Дрон заармлено: перезавантаження лише на землі." : "Станція не знає, чи дрон заармлено (немає телеметрії польотника): перезавантаження лише на землі.") : "Камера перезапуститься; відео й телеметрія зникнуть приблизно на хвилину." }
-    }
-   ]
-   afterActions: [
-    RowLayout {
-     objectName: "hardwareRebootRow"
-     visible: root.confirmReboot
-     Layout.fillWidth: true
-     spacing: 8
-     Text { text: "Відео зникне приблизно на хвилину. Перезавантажити?"; color: root.amber; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true }
-     Button { objectName: "hardwareRebootYes"; text: "Так"; highlighted: true; onClicked: { root.confirmReboot = false; if (root.sim) root.simNote = "У симуляції камера не перезавантажується: це лише показ."; else cameraGuard.reboot() } }
-     Button { text: "Скасувати"; flat: true; onClicked: root.confirmReboot = false }
-    },
-    Text { objectName: "hardwareSimNote"; visible: root.simNote !== ""; text: root.simNote; color: root.amber; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true }
-   ]
   }
 
   Group {
@@ -368,7 +292,7 @@ Item {
     objectName: "hardwareFcLink"
     title: "Порт польотника"
     value: fcLink.text
-    detail: "Станція сама знаходить порт, протокол і швидкість і шукає знову, поки не знайде (лише коли дрон не заармлено)."
+    detail: "Станція сама знаходить порт, протокол і швидкість і шукає знову, поки не знайде (лише коли дрон не заармлено). Не знайшла — у ⚙ камери на головному екрані є «Перевірити UART» і «Задати порт вручну…». Без польотника камера теж летить."
     dot: fcLink.streaming ? root.green : (fcLink.text.indexOf("не знайдено") >= 0 ? root.amber : root.grey)
     below: [
      // The flight controller as a port on this PC (owner, 2026-12-03): configurators connect here.
@@ -378,46 +302,6 @@ Item {
       text: visible ? "На цьому ПК: " + fcPortBridge.text + " (налаштовуйте лише на землі)" : ""
       color: root.sub; font.pixelSize: 12; wrapMode: Text.WordWrap
       Layout.fillWidth: true
-     },
-     Text {
-      objectName: "fcUartAuditResult"
-      visible: fcLink.uartAuditText !== ""
-      text: fcLink.uartAuditText
-      color: root.sub; font.pixelSize: 12; wrapMode: Text.WordWrap
-      Layout.fillWidth: true
-     },
-     RowLayout {
-      id: manualBox
-      visible: false
-      spacing: 6
-      ComboBox {
-       id: fcPort
-       objectName: "fcLinkPort"
-       model: ["Авто"].concat(fcLink.ports.map(function(p) { return p.replace("/dev/", "") }))
-       currentIndex: Math.max(0, model.indexOf((fcLink.manual.port || "").replace("/dev/", "")))
-       Layout.preferredWidth: 120
-      }
-      ComboBox {
-       id: fcBaud
-       objectName: "fcLinkBaud"
-       model: ["Авто"].concat(fcLink.bauds.map(function(b) { return String(b) }))
-       currentIndex: Math.max(0, model.indexOf(String(fcLink.manual.baud || "")))
-       Layout.preferredWidth: 110
-      }
-      ComboBox {
-       id: fcProtocol
-       objectName: "fcLinkProtocol"
-       model: ["Авто", "MAVLink", "MSP", "CRSF"]
-       currentIndex: Math.max(0, model.indexOf(fcLink.manual.protocol || ""))
-       Layout.preferredWidth: 110
-      }
-      Button {
-       objectName: "fcLinkApply"
-       text: "Застосувати"
-       onClicked: fcLink.setManual(fcPort.currentIndex > 0 ? "/dev/" + fcPort.currentText : "",
-                                   fcBaud.currentIndex > 0 ? Number(fcBaud.currentText) : 0,
-                                   fcProtocol.currentIndex > 0 ? fcProtocol.currentText : "")
-      }
      }
     ]
    }
@@ -427,7 +311,8 @@ Item {
     objectName: "hardwareFlightController"
     title: "Польотник"
     value: root.fcValue()
-    dot: root.fcLive ? root.green : root.red
+    detail: root.fcLive || root.fcSeen ? "" : "Камера летить і без польотника, але без телеметрії: немає батареї, GPS, висоти й «додому». Якщо польотник підключений — у ⚙ камери на головному екрані є «Перевірити UART»."
+    dot: root.fcLive ? root.green : (root.fcSeen ? root.red : root.amber)
    }
    Line_ {
     id: powerLine
@@ -449,21 +334,6 @@ Item {
     dot: root.telemetry.gpsFix === undefined || root.telemetry.gpsFix === null ? root.grey : (Number(root.telemetry.gpsFix) >= 3 ? root.green : root.amber)
    }
 
-   actions: [
-    Button {
-     objectName: "fcUartAudit"
-     text: fcLink.auditBusy ? "Перевіряю UART…" : "Перевірити UART"
-     enabled: !fcLink.auditBusy
-     onClicked: fcLink.auditUarts()
-     HoverHint { text: "Подивитися, що підключено до кожного порту камери (лише читає, лише на землі)." }
-    },
-    Button {
-     objectName: "fcLinkManualToggle"
-     text: manualBox.visible ? "Сховати ручне налаштування" : "Задати порт вручну…"
-     onClicked: manualBox.visible = !manualBox.visible
-     HoverHint { text: "Потрібно рідко: станція знаходить порт сама. Тут можна задати порт, швидкість і протокол самому." }
-    }
-   ]
   }
 
   Group {
@@ -473,6 +343,8 @@ Item {
     order: 0
     objectName: "hardwareController"
     title: "Пульт"
+    opens: true
+    onOpenRequested: root.openController()
     value: controllerRuntime.summary || "немає даних"
     dot: root.controllerColor(controllerRuntime.health)
    }
