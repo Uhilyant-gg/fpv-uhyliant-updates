@@ -8,23 +8,23 @@ Item {
  signal closeRequested()
  signal arrangeOnScreen()
  property var elementOptions: [
-  {name:"link", label:"Радіолінк пульта (LQ, RSSI)", shortLabel:"Радіолінк"},
-  {name:"ipLink", label:"Зв’язок по IP: пінг і втрати (⇄ — керування по IP)", shortLabel:"Зв’язок IP"},
-  {name:"ipControl", label:"Керування по IP: скільки мс тому камера отримала команду пульта, втрати", shortLabel:"Керування IP"},
-  {name:"arm", label:"Стан ARM", shortLabel:"ARM"},
-  {name:"mode", label:"Режим польоту", shortLabel:"Режим"},
-  {name:"battery", label:"Акумулятор"},
-  {name:"gps", label:"GPS і супутники", shortLabel:"GPS"},
-  {name:"altitude", label:"Висота"},
-  {name:"speed", label:"Швидкість"},
-  {name:"heading", label:"Напрямок"},
-  {name:"video", label:"Стан відео", shortLabel:"Відео"},
-  {name:"starlink", label:"Starlink: стан", shortLabel:"Starlink"},
-  {name:"starlinkQuality", label:"Starlink: якість", shortLabel:"Starlink якість"},
-  {name:"starlinkSignal", label:"Starlink: сигнал і GPS антени", shortLabel:"Starlink сигнал"},
-  {name:"homeDistance", label:"Відстань до точки повернення", shortLabel:"Відстань додому"},
-  {name:"reticle", label:"Приціл"},
-  {name:"horizon", label:"Лінія горизонту", shortLabel:"Горизонт"}
+  {name:"link", label:"Радіолінк пульта (LQ, RSSI)", shortLabel:"Радіолінк", hint:"Якість радіолінку між пультом і дроном: LQ — скільки відсотків пакетів дійшло, RSSI — сила сигналу. Жовтий — LQ близько до порогу з картки 6 (менше ніж на 15 вище), червоний — нижче порогу «Якість лінку (LQ)». Дані — з польотника."},
+  {name:"ipLink", label:"Зв’язок по IP: пінг і втрати (⇄ — керування по IP)", shortLabel:"Зв’язок IP", hint:"Зв’язок станції з камерою через мережу: пінг (за скільки мс камера відповідає) і втрати відео. «IP⇄» — дроном керують через станцію. Жовтий — пінг від 120 мс або втрати від 1 %, червоний — пінг від 250 мс або втрати від 5 %. Дані — станція міряє сама."},
+  {name:"ipControl", label:"Керування по IP: скільки мс тому камера отримала команду пульта, втрати", shortLabel:"Керування IP", hint:"Видно лише коли ввімкнено «Керування дроном через станцію». Скільки мс тому камера отримала останню команду пульта і скільки команд загубилося. Жовтий — від 100 мс або від 1 % втрат, червоний — від 300 мс, від 5 % втрат, «FAILSAFE», «зв’язку немає» або «камера не відповідає». Дані — від агента на камері, двічі на секунду."},
+  {name:"arm", label:"Стан ARM", shortLabel:"ARM", hint:"Чи заармлено дрон: «активний» — мотори можуть крутитися, «вимкнений» — ні, «застаріло» — польотник давно не надсилав цих даних. Дані — з польотника."},
+  {name:"mode", label:"Режим польоту", shortLabel:"Режим", hint:"Режим польоту, увімкнений зараз на польотнику (наприклад, ANGLE, ACRO, RTH). Дані — з польотника."},
+  {name:"battery", label:"Акумулятор", hint:"Напруга акумулятора і скільки заряду лишилося. Жовтий — близько до порогів з картки 6 (менше ніж на 10 % або на 0,15 В на банку вище), червоний — нижче порогу «Заряд батареї» або «Напруга на банку». Дані — з польотника."},
+  {name:"gps", label:"GPS і супутники", shortLabel:"GPS", hint:"Чи є GPS-фікс (дрон знає, де він) і скільки супутників видно. Дані — з польотника."},
+  {name:"altitude", label:"Висота", hint:"Висота над точкою зльоту, у метрах. Дані — з польотника."},
+  {name:"speed", label:"Швидкість", hint:"Швидкість над землею за GPS, км/год. Дані — з польотника."},
+  {name:"heading", label:"Напрямок", hint:"Куди дивиться ніс дрона, у градусах: 0° — північ, 90° — схід. Дані — з польотника."},
+  {name:"video", label:"Стан відео", shortLabel:"Відео", hint:"Чи йде відео з камери: «активне», «перевіряється» (станція чекає кадрів) або «немає». Дані — відеоплеєр станції."},
+  {name:"starlink", label:"Starlink: стан", shortLabel:"Starlink", hint:"Стан антени Starlink і затримка до інтернету. Видно, коли станція бачить антену. Дані — від антени Starlink."},
+  {name:"starlinkQuality", label:"Starlink: якість", shortLabel:"Starlink якість", hint:"Яку частку неба закривають перешкоди, втрати пакетів і швидкість: ↓ отримання, ↑ відправлення, Мбіт/с. Дані — від антени Starlink."},
+  {name:"starlinkSignal", label:"Starlink: сигнал і GPS антени", shortLabel:"Starlink сигнал", hint:"Сила сигналу супутника («добрий», «слабкий», «довго слабкий») і скільки GPS-супутників бачить сама антена. Дані — від антени Starlink."},
+  {name:"homeDistance", label:"Відстань до точки повернення", shortLabel:"Відстань додому", hint:"Скільки метрів до точки повернення (звідки злетів дрон) і стрілка — у який бік до неї летіти. Дані — з польотника."},
+  {name:"reticle", label:"Приціл", hint:"Позначка в центрі картинки: туди дивиться камера. Вигляд — у картці 5. Даних не потребує."},
+  {name:"horizon", label:"Лінія горизонту", shortLabel:"Горизонт", hint:"Лінія штучного горизонту: нахиляється разом із дроном, показує крен і тангаж. Вигляд — у картці 5. Дані — з польотника."}
  ]
  property var layoutOptions: [
   {value:"corners", label:"По кутах (рекомендовано)"},
@@ -245,6 +245,8 @@ Item {
           text: modelData.shortLabel || modelData.label
           checked: station.osdEnabledElements[modelData.name] === true
           onToggled: station.setOSDElementEnabled(modelData.name, checked)
+          // What it shows, amber/red, where the data come from (owner, «Тести 2.0.49» test 14: every element).
+          HoverHint { objectName: "osd-hint-" + modelData.name; delay: 600; text: modelData.hint }
          }
         }
        }

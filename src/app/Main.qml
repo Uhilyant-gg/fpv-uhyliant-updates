@@ -2276,7 +2276,9 @@ ApplicationWindow {
         objectName: "lostConfirm"
         modal: true
         anchors.centerIn: Overlay.overlay
-        title: "Дрон втрачено?"
+        // In the simulation (owner, «Тести 2.0.49» test 16, option А) the same dialog only demonstrates.
+        readonly property bool demo: w.setupMode
+        title: demo ? "Показ: дрон втрачено" : "Дрон втрачено?"
         standardButtons: Dialog.Cancel
         readonly property string deviceId: devicesModel.activeId
         Column {
@@ -2284,12 +2286,13 @@ ApplicationWindow {
             width: 420
             Text {
                 width: parent.width
-                text: "Камера «" + (devicesModel.activeName || "") + "» піде в архів як втрачена. Станція сама:\n• зупинить керування дроном через станцію;\n• запише останню точку дрона, хто й коли натиснув;\n• прибере камеру з мережі групи й перестане приймати її відео;\n• більше не підключатиметься до неї.\nПовернути камеру можна з архіву (її варто перепрошити)."
+                text: (lostConfirm.demo ? "Це симуляція: нічого не архівується і не вимикається. У справжньому польоті камера" : "Камера «" + (devicesModel.activeName || "") + "»") + " піде в архів як втрачена. Станція сама:\n• зупинить керування дроном через станцію;\n• запише останню точку дрона, хто й коли натиснув;\n• прибере камеру з мережі групи й перестане приймати її відео;\n• більше не підключатиметься до неї.\nПовернути камеру можна з архіву (її варто перепрошити)."
                 color: fg
                 wrapMode: Text.Wrap
             }
             Button {
                 objectName: "lostConfirmYes"
+                visible: !lostConfirm.demo
                 text: "Так, втрачено"
                 onClicked: {
                     var id = lostConfirm.deviceId;

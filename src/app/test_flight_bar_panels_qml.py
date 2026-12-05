@@ -267,6 +267,13 @@ assert link.property('value') == 'немає відео 4 с'
 # Owner (2026-12-02): no flight-screen menu; leaving is one button on the bar.
 assert bar.findChild(QObject, 'flightMenuToggle') is None, 'no ☰ menu'
 assert child(bar, 'flightBarLeave').property('text').startswith('⏏')
+# «Тести 2.0.49» test 16: «⚠ Втрачено» is a red button beside «⏏ Вийти», no longer in the preset menu.
+lost_btn = child(bar, 'flightBarLost')
+assert lost_btn.property('text') == '⚠ Втрачено' and lost_btn.property('visible')
+lost_asked = []
+bar.lostRequested.connect(lambda: lost_asked.append(1))
+lost_btn.clicked.emit()
+assert lost_asked == [1]
 
 hw = load('HardwarePanel.qml', video={'streamId': 's1', 'state': 'playing', 'width': 1280, 'height': 720},
           telemetry={'connected': True, 'batteryVoltage': 16.4, 'satellites': 12})
@@ -300,6 +307,11 @@ opened = []
 hw.openController.connect(lambda: opened.append(1))
 child(hw, 'hardwareController').openRequested.emit()
 assert opened == [1] and child(hw, 'hardwareController').property('opens')
+# «Тести 2.0.49» test 2: the ▸ was not noticed, a visible «Налаштувати» only in the «Пульт» line.
+setup_btn = child(hw, 'hardwareControllerSetup')
+assert setup_btn.property('text') == 'Налаштувати'
+setup_btn.clicked.emit()
+assert opened == [1, 1]
 # R2 idea 6: the camera's software, the firmware updated by one press.
 sw = child(hw, 'hardwareCameraSoftware')
 assert sw.property('value') == 'OpenIPC fpv 2.6.11.25', sw.property('value')
@@ -362,6 +374,7 @@ assert 'FPV' in child(audio, 'audioState').property('text') and child(audio, 'au
 # Setting up the flight screen: the panel is always there and only looks real.
 props['setupSim']._v['active'] = True
 props['setupSim'].changed.emit(); app.processEvents()
+assert child(bar, 'flightBarLost').property('visible'), 'shown in the simulation too (demonstration)'
 assert child(audio, 'audioPlay').property('visible') and not child(audio, 'audioState').property('visible')
 child(audio, 'audioPlay').clicked.emit(); child(audio, 'audioRate48000').clicked.emit()
 assert demo_audio == [('muted', True), ('rate', 48000)], demo_audio

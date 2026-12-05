@@ -202,6 +202,16 @@ def single_shot(delay, callback):
         archive.close()
         devices.setActive('c1')
         lost_dialog = window.findChild(QObject, 'lostConfirm')
+        # In the simulation the dialog only demonstrates: no «Так, втрачено», nothing archived.
+        window.setProperty('setupMode', True)
+        lost_dialog.open()
+        app.processEvents()
+        assert lost_dialog.property('title') == 'Показ: дрон втрачено'
+        assert not window.findChild(QObject, 'lostConfirmYes').property('visible')
+        lost_dialog.close()
+        window.setProperty('setupMode', False)
+        app.processEvents()
+        assert lost_dialog.property('title') == 'Дрон втрачено?'
         lost_dialog.open()
         app.processEvents()
         window.findChild(QObject, 'lostConfirmYes').clicked.emit()
