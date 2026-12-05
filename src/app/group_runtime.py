@@ -8,6 +8,7 @@ so the password typed in the wizard is used at once and never stored.
 
 from __future__ import annotations
 
+import json
 import threading
 import time
 
@@ -103,6 +104,9 @@ class GroupRuntime(QObject):
         self._join = None
         self._state_path = state_path
         self._state = GroupServerState(self._path_for(account.activeId), local, vault=vault)
+        self._state_id = account.activeId  # the server self._state belongs to
+        account.own_group_networks = self._own_group_networks
+        account.this_node = lambda: self._local.snapshot().get('nodeId', '')
         self._status = ''
         self._message = ''
         self._devices = None
@@ -240,7 +244,9 @@ class GroupRuntime(QObject):
                 main = ''
             except Exception:
                 pass
-        if main:
+        # Another saved server of this station using the same network (a second record of the same
+        # group) keeps it: leaving it would cut that group off too (owner, 2026-12-05).
+        if main and self._account.server_using_network(main, skip_id=self._account.activeId) is None:
             try:
                 self._local.leave(main)
             except Exception:
@@ -282,6 +288,28 @@ class GroupRuntime(QObject):
                 except Exception:
                     pass
         return self._account.leave_all()
+
+    def _rejoin_own_network(self):
+        """The group's own station is always in its main network: left by mistake (owner, 2026-12-05)
+        or by hand in ZeroTier, it joins again by itself."""
+        main = self._state.data.get('mainNetwork', '')
+        if not main:
+            return
+        snap = self._local.snapshot()
+        if snap.get('service') in ('ok', 'offline') and main.lower() not in snap.get('networks', {}):
+            self._local.join(main)
+
+    def _own_group_networks(self, server_id):
+        if server_id == self._state_id:
+            data = self._state.data
+        else:
+            try:
+                data = json.loads(self._path_for(server_id).read_text(encoding='utf-8'))
+            except (OSError, ValueError):
+                return set()
+        if not isinstance(data, dict):
+            return set()
+        return {str(data.get(k) or '').lower() for k in ('mainNetwork', 'lobbyNetwork')} - {''}
 
     def _path_for(self, account_id):
         if self._state_path is not None and account_id == self._account.activeId:
@@ -390,6 +418,7 @@ class GroupRuntime(QObject):
             if account_id == self._account.activeId:
                 # The same state object: its secrets are in memory even where no vault keeps them.
                 self._state = self._made
+                self._state_id = account_id
                 self._start_server()
         self.changed.emit()
 
@@ -436,6 +465,9 @@ class GroupRuntime(QObject):
     def _tick(self):
         if self._account.mode == 'owner' and self._state.ready:
             self._work(self._state.admit_lobby)
+            if time.monotonic() - getattr(self, '_rejoin_at', -1e9) >= 30:
+                self._rejoin_at = time.monotonic()
+                self._work(self._rejoin_own_network)
             seen = (tuple(r['requestId'] for r in self._state.pending()), len(self._state.members()))
             if seen != getattr(self, '_seen', None):
                 self._seen = seen
@@ -788,6 +820,7 @@ class GroupRuntime(QObject):
         else:
             self._account.update_server_for(self._account.activeId, mode='owner', status='approved')
             self._state = self._made
+            self._state_id = self._account.activeId
             self._status, self._message = 'ready', 'Сервер групи тепер на цій станції.'
             self._transfer_offered = False
             self._start_server()

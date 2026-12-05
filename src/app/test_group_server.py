@@ -79,6 +79,17 @@ class FakeController:
             return {}
         raise OSError(path)
 
+    def snapshot(self):
+        return {'service': 'ok', 'nodeId': NODE, 'networks': {n: {'status': 'OK'} for n in self.joined}}
+
+    def join(self, network):
+        self.joined.add(network)
+        return True
+
+    def leave(self, network):
+        self.joined.discard(network)
+        return True
+
 
 def test_a_slow_zerotier_is_waited_for_and_a_failed_try_is_finished_not_repeated(tmp_path):
     # Owner, «Тести 2.0.49»: every try broke on the lobby (2 s limit) and left a new pair of networks.
