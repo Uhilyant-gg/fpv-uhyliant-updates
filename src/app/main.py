@@ -197,6 +197,10 @@ def main():
     app.setFont(QFont('Segoe UI'))
     app.setApplicationName('FPV-Uhyliant')
     app.setApplicationVersion(VERSION)
+    # Crash reports in DATA/crash-reports, read by the developer on the pilot's PC (no button, no window).
+    import crash_report
+
+    crashes = crash_report.install(app, DATA / 'crash-reports', VERSION)
     harness.mark('qgui-application-complete')
     harness.mark('protocol-runtimes-begin')
     m = MavlinkRuntime(auto_start=False)
@@ -209,6 +213,7 @@ def main():
         QTimer.singleShot(0, m.start)
         QTimer.singleShot(350, app.quit)
         rc = app.exec()
+        crashes.finish()
         m.shutdown()
         msp_serial.stop()
         crsf_serial.stop()
@@ -942,6 +947,7 @@ def main():
     QTimer.singleShot(1200, lambda: harness.mark('startup-ready'))
     harness.mark('event-loop-begin')
     code = app.exec()
+    crashes.finish()
     # Destroy QML before the Python objects it binds to; otherwise bindings re-evaluate against
     # already-deleted context objects during interpreter teardown ("Cannot read property of null").
     from PySide6.QtCore import QEvent
