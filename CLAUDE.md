@@ -25,6 +25,20 @@
 
 ## Open items (keep current)
 
+- TESTING (owner, 2026-12-05: «ти сам проводитимеш всі тести»; «день тестів я призначу сам»): the owner gives
+  access to his PC (Remote Control: Claude app → Settings → Claude Code → Remote Control, a folder there; then
+  list_computer_folders + request_computer_folder) and Claude runs the tests itself: the station, its logs, the
+  network/firewall/ZeroTier, the camera, delay and CPU; the owner only connects the hardware. The owner sets the
+  test day. Crash reports (owner chose this over a «send» button): crash_report.py writes DATA/crash-reports
+  (errors incl. background threads, hard crashes via faulthandler reported at the next start, abnormal exit,
+  QML errors once each, a frozen screen ≥5 s with every thread's stack; sanitised; newest 50) — read them there.
+  Possibly missed (2026-12-05, to check with PC access): hardware decoding through PyAV (D3D11VA) without
+  GStreamer; GStreamer compared on the owner's PC with the FEC work (not chosen earlier only because of Windows
+  packaging); Windows sleep/update reboot during a flight (only the broadcast keeps it awake); a unique strong
+  password per camera set by the station; FC compatibility across Betaflight/INAV/ArduPilot versions.
+- Security when a camera is lost (owner, 2026-12-05, part of the NEXT TOPIC): first ideas — one «Камеру
+  втрачено» action (remove it from ZeroTier, change shared keys/passwords, refuse it), minimal secrets on the
+  camera (its own key only), optional key wipe on the camera after a long time without the station. Ask first.
 - NEXT TOPIC (owner, 2026-12-05: «переходимо до прошивки камери, агента, безпеки при втраті дрона і тому
   подібне»): start in a NEW session. Camera firmware (flashing verified on the real SSC30KQ), the camera agent
   (P0.12: step 1 status stream + the age of the last control frame on the OSD; step 4 FEC / packet repeat — both
@@ -36,7 +50,8 @@
   shows); the bar's Mbit/s hint says «втрат немає» at 6 % loss (counts only <90 % arriving); «Обладнання»'s
   dot ignores battery/GPS; «Живлення» uses fixed limits, not the OSD preset's; opening «Трансляція» settings in
   the simulation could clear the real saved address.
-- 2.0.47 (2026-12-05): released on the owner's «запускай збірку» (PR #264). owner's «Тести 2.0.46» result: 6 of 15 «так» (1–4, 6, 7);
+- 2.0.47 (2026-12-05): RELEASED to the test channel on the owner's «запускай збірку» (PR #264, run 47456557527 green;
+  public manifest = 2.0.47; check list page «Тести 2.0.47»). Crash reports (crash_report.py) come after it, in 2.0.48. owner's «Тести 2.0.46» result: 6 of 15 «так» (1–4, 6, 7);
   not checked yet 9–15 (camera «ПЗ камери» text, flight with the camera, «Зберегти скрипт…», transfer, «Оновити» on the
   card, flashing to the end, recording). Fixed: 8 ZeroTier «не встановлює» (owner's video: «Файл не підписаний
   ZeroTier»): Windows gives the signer in capitals (O="ZEROTIER, INC."), the check wanted «O=ZeroTier» with case →
