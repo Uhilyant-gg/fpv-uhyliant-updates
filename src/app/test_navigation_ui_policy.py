@@ -80,11 +80,18 @@ class NavigationUiPolicyTests(unittest.TestCase):
         self.assertIn('enabled === true', self.home)
         self.assertIn('root.connectDevice(cameraCell.cameraId)', self.home)
 
-    def test_devices_activation_uses_unified_fpv_handoff(self):
-        self.assertIn('signal activateDevice(string deviceId)', self.devices)
-        self.assertIn('root.activateDevice(selectedSaved.id)', self.devices)
-        self.assertNotIn('onClicked:devicesModel.setActive(selectedSaved.id)', self.devices)
-        self.assertIn('onActivateDevice:function(deviceId){devices.close();connectDevice(deviceId)}', self.main)
+    def test_devices_window_keeps_only_search_and_found_devices(self):
+        # Owner, 2026-12-05 (option «А»): saved devices live only on the home screen (▶ / ⚙ on a card).
+        for gone in (
+            'signal activateDevice',
+            'savedCard',
+            'savedDetails',
+            'Зробити активною',
+            'МОЇ ПРИСТРОЇ',
+            'НОВІ ПРИСТРОЇ',
+        ):
+            self.assertNotIn(gone, self.devices)
+        self.assertNotIn('onActivateDevice', self.main)
 
     def test_playback_rebuild_preserves_requested_pip(self):
         self.assertIn('var keepPip=pipEnabled&&streamWorkspace.state.pipAvailable', self.main)
