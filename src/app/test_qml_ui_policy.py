@@ -45,6 +45,8 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "FirmwareCenter.qml",
                 "FirstRunWizard.qml",
                 "HardwarePanel.qml",
+                "HardwareCheck.qml",
+                "ConnectionCheck.qml",
                 "CameraFlashPanel.qml",
                 "StarlinkPanel.qml",
                 "HomePanel.qml",

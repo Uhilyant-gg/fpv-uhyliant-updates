@@ -1,0 +1,192 @@
+"""The flight bar's «Обладнання» and «Зв’язок» say the worst of what their panels show (owner, 2026-12-05);
+both panels can be open side by side, the last one opened at the right edge."""
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+from test_flight_bar_panels_qml import SCRIPT as PANELS_SCRIPT
+
+# The mocked station (everything up to the first flight bar) is shared with test_flight_bar_panels_qml.
+MOCKS = PANELS_SCRIPT[: PANELS_SCRIPT.index("bar = load(")]
+
+SCRIPT = (
+    MOCKS
+    + r"""
+from PySide6.QtCore import QObject
+def emit(name, **values):
+    props[name]._v.update(values)
+    props[name].changed.emit()
+    app.processEvents()
+
+Diag = make('Diag', {'snapshot': 'QVariantMap'})
+props['diagnosticsRuntime'] = Diag(snapshot={})
+ctx.setContextProperty('diagnosticsRuntime', props['diagnosticsRuntime'])
+video = {'streamId': 's1', 'state': 'playing', 'width': 1280, 'height': 720}
+tele = {'connected': True, 'batteryVoltage': 16.4, 'freshness': {}}
+emit('starlinkDish', status=dict(props['starlinkDish']._v['status'], alerts=[]))
+emit('extraWindows', sources=[{'id': 'thermal', 'kind': 'thermal', 'name': 'Кам 2', 'number': 2, 'slot': 0}])
+bar = load('FlightBar.qml', linkKind='local', linkKindLabel='Локальна мережа', linkStatus=statuses['c1']['local'],
+           linkFps=30, video=video, telemetry=tele)
+bar.setProperty('width', 1600)
+hw = load('HardwarePanel.qml', video=video, telemetry=tele)
+cp = load('ConnectionPanel.qml')
+app.processEvents()
+block = child(bar, 'flightBarHardware')
+link = child(bar, 'flightBarLink')
+def dot(name):
+    return child(hw, name).property('dot').name()
+red, amber, green, grey = (bar.property(n).name() for n in ('red', 'amber', 'green', 'sub'))
+
+# Everything the panel shows is fine: the bar says so.
+assert block.property('level') == 'ready' and block.property('value') == 'усе працює', block.property('value')
+assert child(hw, 'hardwareSummary').property('text').startswith('Усе працює')
+assert dot('hardwareCamera') == green
+
+# A red line in the panel = red «Обладнання» with the reason (owner's screenshot: «усе працює» over a red line).
+bar.setProperty('video', {})
+hw.setProperty('video', {})
+app.processEvents()
+assert dot('hardwareCamera') == red
+assert block.property('level') == 'problem' and block.property('value') == 'камера: немає відео', block.property('value')
+
+# Battery and GPS count too (CLAUDE.md: «the dot ignores battery/GPS»).
+bar.setProperty('video', video); hw.setProperty('video', video)
+low = dict(tele, cellVoltage=3.42, cellCount=4, gpsFix=1)
+bar.setProperty('telemetry', low); hw.setProperty('telemetry', low)
+app.processEvents()
+assert dot('hardwarePower') == amber and dot('hardwareGps') == amber
+assert block.property('level') == 'attention' and block.property('value') == 'батарея низька: 3,42 В/банку (+1)', block.property('value')
+empty = dict(low, cellVoltage=3.2)
+bar.setProperty('telemetry', empty); hw.setProperty('telemetry', empty)
+app.processEvents()
+assert dot('hardwarePower') == red and block.property('value') == 'батарея розряджена: 3,20 В/банку', block.property('value')
+bar.setProperty('telemetry', tele); hw.setProperty('telemetry', tele)
+app.processEvents()
+
+# A grey «ще не перевірено» is not «усе працює».
+emit('cameraFeatures', features={'usb': {'device': 'P2 Pro', 'enabled': True}, 'health': {}}, healthText='ще не перевірено')
+assert dot('hardwareCameraHealth') == grey
+assert block.property('level') == 'unknown' and block.property('value') == 'ще перевіряю', block.property('value')
+assert 'ще не все перевірено' in child(hw, 'hardwareSummary').property('text')
+emit('cameraFeatures', features={'usb': {'device': 'P2 Pro', 'enabled': True}, 'health': {'videoService': True, 'tempC': 61}})
+assert block.property('level') == 'ready'
+
+# «Зв’язок»: an amber or red line of its panel shows on the bar instead of the delays.
+assert link.property('level') == 'ready' and link.property('value').startswith('дрон 3 мс'), link.property('value')
+emit('linkDoctor', delaySplit={'channel': 290, 'pc': 100, 'total': 390, 'measured': False, 'words': ''})
+assert child(cp, 'connectionVideoDelay').property('dot').name() == red
+assert link.property('level') == 'problem' and link.property('value') == 'затримка відео 390 мс', link.property('value')
+emit('linkDoctor', delaySplit={'channel': 29, 'pc': 100, 'total': 129, 'measured': False, 'words': ''})
+assert link.property('level') == 'ready'
+
+# Setting up the flight screen: no drone, and both the panel and the bar say just that (nothing red).
+emit('setupScreen', active=True)
+bar.setProperty('video', {}); hw.setProperty('video', {}); bar.setProperty('telemetry', {}); hw.setProperty('telemetry', {})
+app.processEvents()
+assert dot('hardwareCamera') == grey and dot('hardwareFlightController') == grey
+assert child(hw, 'hardwareCamera').property('value') == 'дрона немає · налаштування екрана'
+assert block.property('level') == 'unknown' and block.property('value') == 'дрона немає', block.property('value')
+assert link.property('level') == 'unknown' and link.property('value') == 'дрона немає', link.property('value')
+assert child(cp, 'connectionChannel').property('dot').name() == grey
+# What is real on this PC still shows there: a fix the station can make is amber with its reason.
+emit('diagnosticsRuntime', snapshot={'networkHealth': {'remediation': {'title': 'Оновити стан мережі'}}})
+assert link.property('level') == 'attention' and link.property('value') == 'станція може виправити: Оновити стан мережі', link.property('value')
+emit('setupScreen', active=False)
+print('ok')
+"""
+)
+
+SHEETS = r"""
+import sys
+from pathlib import Path
+from PySide6.QtCore import QObject, QUrl
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtQml import QQmlComponent, QQmlEngine
+
+app = QGuiApplication(sys.argv)
+engine = QQmlEngine()
+qml = '''
+import QtQuick
+import QtQuick.Controls
+ApplicationWindow {
+    id: w
+    width: WIDTH; height: 900; visible: true
+    Theme { id: theme }
+    Item { id: flightBar; height: 44; visible: true }
+    property var sideSheets: []
+''' + MAIN_FUNCTIONS + '''
+    SideSheet { id: a; objectName: "a"; stays: true }
+    SideSheet { id: b; objectName: "b"; stays: true }
+    SideSheet { id: c; objectName: "c" }
+}
+'''
+def window(width):
+    component = QQmlComponent(engine)
+    component.setData(qml.replace('WIDTH', str(width)).encode(), QUrl.fromLocalFile(str(Path('Main.qml').resolve())))
+    win = component.create()
+    assert win is not None, [e.toString() for e in component.errors()]
+    return component, win
+
+def sheets(win):
+    return [win.findChild(QObject, n) for n in 'abc']
+
+def call(item, name):
+    from PySide6.QtCore import QMetaObject
+    QMetaObject.invokeMethod(item, name)
+    app.processEvents()
+
+keep = window(1920)
+a, b, c = sheets(keep[1])
+call(a, 'open')
+assert a.property('x') == 1920 - 12 - 640, a.property('x')
+call(b, 'open')
+# The one opened last is at the right edge, the other to its left, both whole, no overlap.
+assert b.property('x') == 1920 - 12 - 640 and a.property('x') == 1920 - 12 - 640 - 8 - 640, (a.property('x'), b.property('x'))
+assert a.property('opened') and b.property('opened')
+call(b, 'close')
+assert a.property('x') == 1920 - 12 - 640, 'closing one moves the other back to the edge'
+call(b, 'open'); call(c, 'open')
+assert not a.property('opened') and b.property('opened') and c.property('opened'), 'at most two: the oldest closes'
+# A smaller window: two still fit, each narrower.
+small = window(1280)
+a, b, c = sheets(small[1])
+call(a, 'open'); call(b, 'open')
+assert a.property('width') == b.property('width') == (1280 - 32) // 2, a.property('width')
+assert a.property('x') + a.property('width') + 8 == b.property('x') and a.property('x') >= 0
+# Too narrow for two: the new one replaces the old one.
+tiny = window(800)
+a, b, c = sheets(tiny[1])
+call(a, 'open'); call(b, 'open')
+assert not a.property('opened') and b.property('opened')
+print('ok')
+"""
+
+
+def run(script):
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
+    return subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=Path(__file__).resolve().parent,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+
+def test_bar_says_the_worst_of_its_panel():
+    result = run(SCRIPT)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "ok" in result.stdout
+
+
+def test_two_side_windows_side_by_side():
+    main = (Path(__file__).resolve().parent / "Main.qml").read_text(encoding="utf-8")
+    start = main.index("    function sideSheetOpened(")
+    end = main.index("    // A block on the flight bar opens its window")
+    script = "MAIN_FUNCTIONS = " + repr(main[start:end]) + "\n" + SHEETS
+    result = run(script)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "ok" in result.stdout
