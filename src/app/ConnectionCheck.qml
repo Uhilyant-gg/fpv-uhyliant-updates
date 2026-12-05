@@ -69,6 +69,8 @@ QtObject {
  readonly property var addressNote: rtKnown && deviceId !== "" && connectionsRuntime.addressNotes ? (connectionsRuntime.addressNotes[deviceId] || ({})) : ({})
  // The camera looked for by its MAC after its address changed (★3).
  readonly property var followNote: typeof cameraFollow !== "undefined" && cameraFollow !== null && deviceId !== "" ? (cameraFollow.notes[deviceId] || ({})) : ({})
+ // The camera's test UDP packet did not reach this PC (★8, udp_check): the firewall is the break.
+ readonly property bool udpBlocked: typeof videoFirewall !== "undefined" && videoFirewall !== null && (videoFirewall.state === "blocked" || videoFirewall.state === "blocked-again")
  readonly property bool fcLive: typeof fcLink !== "undefined" && fcLink !== null && fcLink.streaming === true
  readonly property bool fcSeen: typeof flightAlerts !== "undefined" && flightAlerts !== null && flightAlerts.telemetrySeen === true
 
@@ -93,6 +95,7 @@ QtObject {
  readonly property var channel: {
   if (none) return line("off")
   if (ztBad) return line("bad", "ZeroTier: " + ztText)
+  if (udpBlocked && (kind === "static" || transport === "tcp" || lost)) return line(lost || !playing ? "bad" : "warn", "брандмауер Windows не пропускає відео по UDP")
   if (kind === "static" && addressNote.state === "failed") return line(lost || !playing ? "bad" : "warn", addressNote.text)
   if (lost) {
    if (code === "camera-unreachable" && lan && followNote.state === "failed") return line("bad", followNote.text)
