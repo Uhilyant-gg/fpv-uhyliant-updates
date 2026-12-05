@@ -50,7 +50,8 @@
   shows); the bar's Mbit/s hint says «втрат немає» at 6 % loss (counts only <90 % arriving); «Обладнання»'s
   dot ignores battery/GPS; «Живлення» uses fixed limits, not the OSD preset's; opening «Трансляція» settings in
   the simulation could clear the real saved address.
-- 2.0.47 (2026-12-05): released on the owner's «запускай збірку» (PR #264). owner's «Тести 2.0.46» result: 6 of 15 «так» (1–4, 6, 7);
+- 2.0.47 (2026-12-05): RELEASED to the test channel on the owner's «запускай збірку» (PR #264, run 47456557527 green;
+  public manifest = 2.0.47; check list page «Тести 2.0.47»). Crash reports (crash_report.py) come after it, in 2.0.48. owner's «Тести 2.0.46» result: 6 of 15 «так» (1–4, 6, 7);
   not checked yet 9–15 (camera «ПЗ камери» text, flight with the camera, «Зберегти скрипт…», transfer, «Оновити» on the
   card, flashing to the end, recording). Fixed: 8 ZeroTier «не встановлює» (owner's video: «Файл не підписаний
   ZeroTier»): Windows gives the signer in capitals (O="ZEROTIER, INC."), the check wanted «O=ZeroTier» with case →
