@@ -36,7 +36,6 @@ from PySide6.QtCore import Property, QObject, Signal, Slot
 
 import camera_setup as cs
 import video_fec
-from simulation import NOT_SIMULATED, Simulated
 
 AUTO_KEY = "1"
 KEYS = ("2", "3", "4", "5", "6", "7", "8", "9", "0")
@@ -146,10 +145,6 @@ MESSAGES = {
 # A thermal camera through a USB capture card: an analog picture, its modes from the card.
 USB_SIZES = ("352x288", "640x480", "720x480", "720x576")
 USB_FPS = (25, 50)
-
-
-# The simulated capture card (an AV2USB adapter with a PAL thermal camera).
-SIM_USB_MODES = ({"size": "352x288", "fps": 25}, {"size": "640x480", "fps": 25}, {"size": "720x576", "fps": 25})
 
 
 USB_MAX_KBPS = 3072  # an analog picture through a capture card: more gives nothing
@@ -481,7 +476,7 @@ class VideoPresetStore:
         tmp.replace(self._path)
 
 
-class VideoPresetsRuntime(Simulated, QObject):
+class VideoPresetsRuntime(QObject):
     changed = Signal()
     _done = Signal(str, object, object)  # device id, what was applied, result
 
@@ -493,8 +488,6 @@ class VideoPresetsRuntime(Simulated, QObject):
         # What the camera told about the USB device (camera_features «usb»): what the firmware lets the
         # station set (controls) and the capture card's modes (size × frames).
         self._usb_info = usb_info or (lambda: {"controls": list(USB_CONTROLS), "modes": []})
-        # «Польотний екран з симуляцією»: the presets only look real (per stream; "1" = «Авто»).
-        self._sim_keys = {}
         import time
 
         self._clock = clock or time.monotonic
@@ -521,8 +514,6 @@ class VideoPresetsRuntime(Simulated, QObject):
         self._now = {}
         self._read_tries = {}  # device id -> when the station last read the stream by itself
         self._auto_read = {}  # device id -> when «Авто» last read the stream back over SSH
-        self._sim_regs = {}  # «Польотний екран з симуляцією»: «Авто» of each stream on the simulated link
-        self._sim_now = {}  # «Польотний екран з симуляцією»: a stream set by hand, for show only
         self._reserve = 0.0  # the spares' share of the main stream's bitrate wanted now (video_fec)
         self._reserve_sent = {}  # device id -> the share the camera's encoder was last given
         self._done.connect(self._finish)
@@ -590,7 +581,7 @@ class VideoPresetsRuntime(Simulated, QObject):
         """A camera connected: each of its streams gets its last preset again, once per station run (another
         station or a reflash may have changed the camera, the preset itself may have been edited meanwhile).
         Only what differs from what the camera holds is sent; «Авто» starts by itself with the first second."""
-        if self.simulating or self._busy:
+        if self._busy:
             return
         camera = self._camera_id()
         if not camera or not self._connections.control_host(camera):
@@ -688,7 +679,7 @@ class VideoPresetsRuntime(Simulated, QObject):
         return for_usb(preset, self._usb_modes())
 
     def _usb_modes(self):
-        return self._usb().get("modes") or (SIM_USB_MODES if self.simulating else [])
+        return self._usb().get("modes") or []
 
     def _unavailable(self, key):
         """Why this stream cannot take a filled preset, in words; empty when it can."""
@@ -707,9 +698,6 @@ class VideoPresetsRuntime(Simulated, QObject):
 
     @Property(str, notify=changed)
     def activeKey(self):
-        if self.simulating:
-            c = self.sim_choice(self._channel)
-            return "" if c["auto"] else c["key"]
         return self._camera().get("active", "") if self._device_id() else ""
 
     @Property(int, notify=changed)
@@ -719,8 +707,6 @@ class VideoPresetsRuntime(Simulated, QObject):
     @Property(str, notify=changed)
     def label(self):
         """For the flight bar (the main stream): "3 · Баланс · 4 Мбіт/с", * after a change by hand."""
-        if (v := self.simulated('label')) is not NOT_SIMULATED:
-            return v
         return self._main(self._label_now)
 
     @Property(str, notify=changed)
@@ -729,7 +715,7 @@ class VideoPresetsRuntime(Simulated, QObject):
         return self._label_now()
 
     def _label_now(self):
-        if self.auto and not self.simulating and self._reg().kbps:
+        if self.auto and self._reg().kbps:
             return "Авто · " + self._reg().brief()
         key = self.activeKey
         preset = self._slot(key) if key else None
@@ -742,19 +728,11 @@ class VideoPresetsRuntime(Simulated, QObject):
 
     @Property(bool, notify=changed)
     def auto(self):
-        if self.simulating:
-            return self.sim_choice(self._channel)["auto"]
         return bool(self._camera().get("auto")) if self._device_id() else False
 
     @Slot(bool)
     def setAuto(self, on):
         """The "Auto" preset: the station moves between this camera's own presets by itself."""
-        if self.simulating:
-            c = self.sim_choice(self._channel)
-            self._sim_keys[self._channel] = AUTO_KEY if on else c["key"]
-            self._sim_now.pop(self._channel, None)
-            self.changed.emit()
-            return
         device_id = self._device_id()
         if not device_id:
             return
@@ -774,8 +752,7 @@ class VideoPresetsRuntime(Simulated, QObject):
         return self._limits()
 
     def _limits(self):
-        # Station-wide since 2.0.40 (the same limits for every camera, kept even with no camera picked,
-        # as in the simulation); a camera's own record from 2.0.39 moved here (_migrate).
+        # Station-wide since 2.0.40 (the same limits for every camera, kept even with no camera picked); a camera's own record from 2.0.39 moved here (_migrate).
         saved = self._data.get(STATION_LIMITS)
         out = dict(AUTO_LIMIT_DEFAULTS)
         for key, value in (saved or {}).items():
@@ -842,8 +819,6 @@ class VideoPresetsRuntime(Simulated, QObject):
         return USB_MAX_KBPS if self._channel == USB_CHANNEL else AUTO_KBPS_RANGE[1]
 
     def _observe(self, sample):
-        if self.simulating:
-            return self._observe_sim(sample)
         if not self._device_id() or not self.auto or self._busy:
             return
         reg = self._reg()
@@ -858,33 +833,6 @@ class VideoPresetsRuntime(Simulated, QObject):
             stream = {0: "основний потік", 1: "другий потік"}.get(self._channel, "USB-камера")
             self._auto_reason = f"{stream}: {'нижче' if step < 0 else 'вище'}, {reg.brief()} — {reg.reason}"
             self._auto_send(reg, undo)
-
-    def _sim_reg(self, channel):
-        """«Авто» of a stream in the simulation: starts from the station's «Високий» preset."""
-        reg = self._sim_regs.get(channel)
-        if reg is None:
-            reg = self._sim_regs[channel] = AutoRegulator()
-            usb = channel == USB_CHANNEL
-            start = DEFAULTS["8"]
-            reg.start(
-                self._limits(),
-                start["bitrateKbps"],
-                None if usb else start["fps"],
-                None if usb else FPS[-1],
-                USB_MAX_KBPS if usb else AUTO_KBPS_RANGE[1],
-            )
-        return reg
-
-    def _observe_sim(self, sample):
-        """The simulation: «Авто» regulates on the simulated link, nothing goes to a camera."""
-        channel = self._channel
-        if self._sim_keys.get(channel, AUTO_KEY) != AUTO_KEY:
-            return
-        reg = self._sim_reg(channel)
-        usb = channel == USB_CHANNEL
-        caps = (None, USB_MAX_KBPS) if usb else (FPS[-1], AUTO_KBPS_RANGE[1])
-        if reg.update(dict(sample), self._clock(), self._limits(), *caps):
-            self.changed.emit()
 
     def _auto_send(self, reg, undo=None):
         """What «Авто» decided, into the camera: only what differs from what it holds, the size kept.
@@ -929,17 +877,6 @@ class VideoPresetsRuntime(Simulated, QObject):
     @Slot(int, result="QVariantMap")
     def autoStateFor(self, channel):
         """For «ЗАРАЗ»: what «Авто» holds for one stream and why («auto» false when the stream is not in it)."""
-        if self.simulating:
-            c = self.sim_choice(channel)
-            reg = self._sim_regs.get(channel_of(channel))
-            reason = (reg.reason if reg else "") or "канал добрий"
-            return {
-                "auto": c["auto"],
-                "kbps": c["kbps"],
-                "fps": c["fps"],
-                "reason": reason,
-                "trend": reg.trend if reg else "",
-            }
 
         def state():
             if not self.auto:
@@ -1067,8 +1004,6 @@ class VideoPresetsRuntime(Simulated, QObject):
         except (TypeError, ValueError):
             return
         self._reserve = fraction
-        if self.simulating:
-            return
         device_id = self._camera_id()
         if not device_id or self._busy:
             return  # tried again with the next second
@@ -1093,9 +1028,6 @@ class VideoPresetsRuntime(Simulated, QObject):
     @Slot(str, result=bool)
     def choose(self, key):
         """A key or a click by the pilot. 1 turns Auto on; any preset key turns it off."""
-        if self.simulating:
-            self._sim_now.pop(self._channel, None)
-            return self.chooseFor(self._channel, key)
         if key == AUTO_KEY:
             self.setAuto(True)
             reg = self._reg()
@@ -1147,13 +1079,6 @@ class VideoPresetsRuntime(Simulated, QObject):
     @Property("QVariantMap", notify=changed)
     def cameraNow(self):
         """{size, fps, bitrateKbps, gopS, codec, at, known}: what the camera holds for this stream."""
-        if self.simulating:
-            c = self.sim_choice(self._channel)
-            video = {"size": c["size"], "fps": c["fps"], "bitrateKbps": c["kbps"], "gopS": 1}
-            if self._channel != USB_CHANNEL:
-                video["codec"] = "h265"
-            video.update(self._sim_now.get(self._channel, {}))
-            return {**video, "at": "приклад", "known": True}
         device_id = self._device_id()
         now = self._now.get(device_id)
         if now:
@@ -1168,9 +1093,6 @@ class VideoPresetsRuntime(Simulated, QObject):
     @Slot(result=bool)
     def readNow(self):
         """Read the stream's settings from the camera (when the window opens or a stream is picked)."""
-        if self.simulating:
-            self.changed.emit()
-            return True
         return self._start({"read": True}, read_commands(self._channel), "Читаю налаштування з камери…")
 
     @Slot(str, "QVariant", result=bool)
@@ -1199,12 +1121,6 @@ class VideoPresetsRuntime(Simulated, QObject):
         except (ValueError, TypeError):
             self._say(MESSAGES["invalid"], False)
             return False
-        if self.simulating:
-            c = self.sim_choice(self._channel)
-            self._sim_keys[self._channel] = c["key"]  # by hand: «Авто» off
-            self._sim_now[self._channel] = {k: preset[k] for k in ("size", "fps", "bitrateKbps", "gopS")}
-            self._say("Налаштування екрана: лише для вигляду, у камеру нічого не записано", True)
-            return True
         if self.auto:
             self.setAuto(False)
         return self._start(
@@ -1217,9 +1133,6 @@ class VideoPresetsRuntime(Simulated, QObject):
     @Slot(int, result=str)
     def shortLabelFor(self, channel):
         """«Авто», a preset's name, or «Як у камері», for the stream's row on the flight bar."""
-        if self.simulating:
-            c = self.sim_choice(channel)
-            return "Авто" if c["auto"] else c["name"]
         return self._on(channel, self._short_label)
 
     def _short_label(self):
@@ -1232,30 +1145,12 @@ class VideoPresetsRuntime(Simulated, QObject):
 
     @Slot(int, result=bool)
     def autoFor(self, channel):
-        if self.simulating:
-            return self.sim_choice(channel)["auto"]
         return bool(self._on(channel, lambda: self.auto))
 
     @Slot(int, result="QVariantList")
     def presetsFor(self, channel):
         """Every filled preset for one stream's menu, as the stream takes it; one it cannot take is greyed
         with ⚠ and why («unavailable»)."""
-        if self.simulating:
-            c = self.sim_choice(channel)
-            usb = channel_of(channel) == USB_CHANNEL
-            out = []
-            for k in KEYS:
-                preset = for_usb(DEFAULTS[k], SIM_USB_MODES) if usb else DEFAULTS[k]
-                out.append(
-                    {
-                        **_brief(preset or DEFAULTS[k]),
-                        "key": k,
-                        "active": k == c["key"] and not c["auto"],
-                        "heavy": bool(preset) and preset["size"] != c["size"],
-                        "unavailable": "" if preset else USB_UNAVAILABLE,
-                    }
-                )
-            return out
 
         def rows():
             out = []
@@ -1284,9 +1179,6 @@ class VideoPresetsRuntime(Simulated, QObject):
     @Slot(int, result="QVariantMap")
     def wantFor(self, channel):
         """The preset the stream should hold (empty when none): what differs from it is marked on the bar."""
-        if self.simulating:
-            c = self.sim_choice(channel)
-            return {"size": c["size"], "fps": c["fps"], "bitrateKbps": c["kbps"]}
 
         def want():
             preset = self._slot(self.activeKey) if self._device_id() and self.activeKey else None
@@ -1304,7 +1196,7 @@ class VideoPresetsRuntime(Simulated, QObject):
     def readFor(self, channel):
         """The station reads a stream's settings by itself when it does not know them yet (once a minute
         at most per stream), so the flight bar shows what is really in the camera."""
-        if self.simulating or self._busy:
+        if self._busy:
             return False
 
         def read():
@@ -1321,56 +1213,10 @@ class VideoPresetsRuntime(Simulated, QObject):
 
     @Slot(int, str, result=bool)
     def chooseFor(self, channel, key):
-        if self.simulating:
-            usb = channel_of(channel) == USB_CHANNEL
-            if key == AUTO_KEY or (key in DEFAULTS and (not usb or for_usb(DEFAULTS[key], SIM_USB_MODES))):
-                self._sim_keys[channel_of(channel)] = key
-                self._sim_regs.pop(channel_of(channel), None)  # «Авто» starts afresh
-                self.changed.emit()
-                return True
-            return False
         return bool(self._on(channel, lambda: self.choose(key)))
-
-    # --- «Польотний екран з симуляцією» ---------------------------------------------
-    def simulate(self, values):
-        if values is None:
-            self._sim_keys = {}
-            self._sim_regs = {}
-        super().simulate(values)
-
-    def sim_choice(self, channel):
-        """The simulated preset of one stream; in «Авто» what it holds on the simulated link."""
-        channel = channel_of(channel)
-        if self._sim_keys.get(channel, AUTO_KEY) == AUTO_KEY:
-            reg = self._sim_reg(channel)
-            mode = usb_mode(SIM_USB_MODES) if channel == USB_CHANNEL else {"size": FLIGHT_SIZE, "fps": reg.fps}
-            return {
-                "auto": True,
-                "key": "",
-                "name": "Авто",
-                "kbps": reg.kbps,
-                "fps": reg.fps or mode["fps"],
-                "size": mode["size"],
-            }
-        if channel == USB_CHANNEL:
-            ladder = {k: p for k, p in ((k, for_usb(v, SIM_USB_MODES)) for k, v in DEFAULTS.items()) if p}
-        else:
-            ladder = DEFAULTS
-        key = self._sim_keys[channel]
-        preset = ladder[key]
-        return {
-            "auto": False,
-            "key": key,
-            "name": preset["name"],
-            "kbps": preset["bitrateKbps"],
-            "fps": preset["fps"],
-            "size": preset["size"],
-        }
 
     @Slot(int, int, result=bool)
     def stepBitrateFor(self, channel, direction):
-        if self.simulating:
-            return False
         return bool(self._on(channel, lambda: self.stepBitrate(direction)))
 
     @Slot(int, result=bool)

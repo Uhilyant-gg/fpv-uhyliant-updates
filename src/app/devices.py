@@ -5,6 +5,9 @@ from camera_identity import normalize_mac
 from device_center import device_center_fields
 
 
+SIMULATOR_PREFIX = 'СИМУЛЯТОР · '
+
+
 def camera_code(did):
     """The camera's ID for people: set when the camera is added, the same on every station of a
     group (it comes from the stored id) and never changed."""
@@ -149,7 +152,12 @@ class Devices(QObject):
                 'addedBy': str(identity.get('groupAddedBy') or ''),
                 'code': camera_code(r[0]),
                 'displayName': display_name(r[1], r[0]),
+                # The camera-simulator (virtual_camera_launch): said wherever its name shows, so a pilot never takes it
+                # for a real camera.
+                'simulator': bool(identity.get('simulator')),
             }
+            if item['simulator']:
+                item['displayName'] = SIMULATOR_PREFIX + item['displayName']
             item.update(device_center_fields(item))
             self._items.append(item)
             if item['active']:
@@ -267,6 +275,22 @@ class Devices(QObject):
                 f'UPDATE devices SET identity_json=?{active} WHERE id=?',
                 (json.dumps(identity, ensure_ascii=False), did),
             )
+        self._load()
+        self.changed.emit()
+        return True
+
+    def mark_simulator(self, host):
+        """Saved cameras at the running simulator's address are the simulator (kept in their record)."""
+        host = str(host or '').strip()
+        targets = [i['id'] for i in self._items if host and i.get('host') == host and not i.get('simulator')]
+        if not targets:
+            return False
+        with self._connect() as d:
+            for did in targets:
+                identity = dict(self._identity(d, did), simulator=True)
+                d.execute(
+                    'UPDATE devices SET identity_json=? WHERE id=?', (json.dumps(identity, ensure_ascii=False), did)
+                )
         self._load()
         self.changed.emit()
         return True
@@ -533,7 +557,7 @@ class Devices(QObject):
             d.execute('UPDATE devices SET identity_json=? WHERE id=?', (json.dumps(identity, ensure_ascii=False), did))
 
     # What the station itself wrote into a camera's record: a camera found again keeps it.
-    STATION_KEYS = ('archive', 'archiveHistory', 'prepared', 'groupAddedBy', 'mac', 'macs')
+    STATION_KEYS = ('archive', 'archiveHistory', 'prepared', 'groupAddedBy', 'mac', 'macs', 'simulator')
     FIRMWARE_KEYS = ('firmware', 'version', 'build', 'variant')
 
     def saveDiscoveredCamera(self, name, host, identity, streams, onboarding_state, existing_id=''):

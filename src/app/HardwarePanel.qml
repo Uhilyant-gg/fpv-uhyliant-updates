@@ -15,7 +15,6 @@ Item {
  signal openController()  // «Пульт» is a line here; its «Налаштувати» opens the sticks and switches
  property var video: ({})
  property var telemetry: ({})
- readonly property bool sim: typeof setupSim !== "undefined" && setupSim !== null && setupSim.active
  property color fg: theme.text
  property color sub: theme.textDim
  property color green: theme.ok
@@ -23,7 +22,7 @@ Item {
  property color red: theme.bad
  property color grey: theme.textDim
 
- readonly property string deviceId: sim ? "" : devicesModel.activeId  // the simulated camera's id is ""
+ readonly property string deviceId: devicesModel.activeId
  readonly property string kind: connectionsRuntime.selected[deviceId] || ""
  readonly property var link: (connectionsRuntime.statuses[deviceId] || {})[kind] || ({})
  readonly property var facts: connectionsRuntime.cameraFacts[deviceId] || ({})
@@ -65,7 +64,7 @@ Item {
   var size = video.width && video.height ? video.width + "×" + video.height : ""
   return [size, linkMonitor.fps + " к/с"].filter(function(p) { return p !== "" }).join(" · ")
  }
- // The flight controller's data arrive now (not only the old ones kept: «Обрив телеметрії» in the simulation).
+ // The flight controller's data arrive now (not only the old ones kept).
  readonly property bool fcLive: telemetry.connected === true && telemetry.health !== "stale"
  // Seen in this flight and then lost = a fault (red); never seen = a warning only (owner, 2026-12-05: a camera
  // without a flight controller flies, «якщо польотника не бачить то попередження»).
@@ -127,14 +126,11 @@ Item {
   if (typeof extraWindows === "undefined" || !extraWindows) return []
   var wins = extraWindows.windows || [], out = []
   var list = extraWindows.sources || []
-  // In the simulation the frames follow the stream's preset and the scenarios, as on the flight bar.
-  var sim = root.sim ? setupSim.streams : null
   for (var i = 0; i < list.length; i++) {
    var s = list[i]
    if (s.kind === "map") continue
    var w = s.slot >= 0 ? (wins[s.slot] || {}) : {}
-   var simmed = sim && s.slot >= 0 ? sim[String(s.channel)] : null
-   out.push({name: s.name, kind: s.kind, number: s.number, slot: s.slot, fps: simmed ? simmed.fps : (w.fps || 0)})
+   out.push({name: s.name, kind: s.kind, number: s.number, slot: s.slot, fps: w.fps || 0})
   }
   return out
  }
@@ -219,7 +215,7 @@ Item {
     objectName: "hardwareCamera"
     title: "Кам 1"
     value: linkMonitor.lost ? "немає кадрів " + linkMonitor.lostSeconds + " с · відновлюю" : root.videoValue2()
-    detail: [root.facts.summary || devicesModel.activeName || (typeof setupSim !== "undefined" && setupSim && setupSim.active ? "налаштування екрана" : ""), root.videoDetail()].filter(function(p) { return p }).join(" · ")
+    detail: [root.facts.summary || devicesModel.activeName || "", root.videoDetail()].filter(function(p) { return p }).join(" · ")
     dot: root.video.streamId && !linkMonitor.lost && root.video.state === "playing" ? root.green : root.red
    }
    // Every other stream of the camera (Кам 2: the thermal camera on its USB capture card...).
@@ -286,7 +282,7 @@ Item {
    Line_ {
     objectName: "hardwareCameraPrepare"
     order: 25
-    readonly property bool known: !root.sim && typeof cameraPrepare !== "undefined" && cameraPrepare !== null && root.deviceId !== ""
+    readonly property bool known: typeof cameraPrepare !== "undefined" && cameraPrepare !== null && root.deviceId !== ""
     readonly property var p: known ? (cameraPrepare.states, cameraPrepare.preparedFor(root.deviceId)) : ({})
     readonly property string busyText: known ? (cameraPrepare.states, cameraPrepare.stateText(root.deviceId)) : ""
     function mark(ok) { return ok ? "✓" : "✗" }
@@ -301,9 +297,8 @@ Item {
     order: 22
     objectName: "hardwareAudio"
     title: "Звук"
-    // In the simulation: the sound panel's simulated controls (nothing plays).
-    value: root.sim ? setupSim.audioText : cameraAudio.text
-    dot: root.sim ? (setupSim.audioPlaying ? root.green : (setupSim.audio.mic === true ? root.amber : root.grey)) : (cameraAudio.playing ? root.green : (cameraFeatures.micEnabled ? root.amber : root.grey))
+    value: cameraAudio.text
+    dot: cameraAudio.playing ? root.green : (cameraFeatures.micEnabled ? root.amber : root.grey)
    }
 
   }

@@ -388,7 +388,7 @@ def test_auto_keeps_to_the_limits_shared_by_all_streams(tmp_path):
 def test_auto_limits_are_kept_with_no_camera_picked(tmp_path):
     rt, _sent, store = make(tmp_path)
     rt._devices.activeId = ""
-    assert rt.setAutoLimit("maxKbps", 3072), "the simulation has no camera: the limits are still kept"
+    assert rt.setAutoLimit("maxKbps", 3072), "no camera: the limits are still kept"
     assert store.load()[vp.STATION_LIMITS]["maxKbps"] == 3072
     assert rt.autoLimits["maxKbps"] == 3072
 
@@ -405,31 +405,6 @@ def test_the_thermal_camera_on_usb_takes_presets_on_the_same_camera():
     ], "only what the firmware answers"
     assert commands(preset, 0)[1].startswith("cli -s .video0.size")
     assert channel_of(2) == 2 and channel_of(5) == 0
-
-
-def test_the_presets_only_look_real_in_the_simulation(tmp_path):
-    from video_presets import VideoPresetStore, VideoPresetsRuntime
-
-    class Dev:
-        activeId = ""
-
-    rt = VideoPresetsRuntime(
-        VideoPresetStore(tmp_path / "p.json"), Dev(), None, lambda h, l: {"state": "applied"}, run_async=False
-    )
-    rt.simulate(lambda: {})
-    assert rt.autoFor(0) and rt.shortLabelFor(0) == "Авто" and rt.sim_choice(0)["kbps"] == 3072
-    clock = [0.0]
-    rt._clock = lambda: clock[0]
-    for _ in range(2):
-        clock[0] += 1
-        rt.observe({"lossPct": 0, "jitterMs": 4, "latencyMs": 160})
-    assert rt.sim_choice(0)["kbps"] == 2304, "«Авто» regulates on the simulated link"
-    assert rt.autoStateFor(0)["reason"] == "пінг 160 мс" and rt.autoStateFor(0)["trend"] == "down"
-    assert rt.chooseFor(2, "7") and rt.shortLabelFor(2) == "Добрий канал" and not rt.autoFor(2)
-    assert [r["key"] for r in rt.presetsFor(2) if r["active"]] == ["7"], "one ✓"
-    assert rt.sim_choice(0)["auto"], "each stream on its own"
-    rt.simulate(None)
-    assert rt._sim_keys == {}, "leaving the simulation forgets them"
 
 
 def test_the_thermal_camera_takes_the_shared_presets_in_the_cards_own_mode(tmp_path):

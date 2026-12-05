@@ -14,7 +14,6 @@ import time
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
-from simulation import NOT_SIMULATED, Simulated
 
 POLL_MS = 2000
 STALE_S = 8.0
@@ -59,7 +58,7 @@ def fetch(host, timeout=1.5):
         connection.close()
 
 
-class CameraMetrics(QObject, Simulated):
+class CameraMetrics(QObject):
     """The active camera's sent bitrate per channel, polled in the background every 2 s."""
 
     changed = Signal()
@@ -104,7 +103,7 @@ class CameraMetrics(QObject, Simulated):
 
     @Slot()
     def poll(self):
-        if self.simulating or self._busy:
+        if self._busy:
             return
         if self._clock() - self._agent_at < AGENT_FRESH_S:
             return  # the agent gives the numbers
@@ -147,6 +146,4 @@ class CameraMetrics(QObject, Simulated):
     @Property("QVariantMap", notify=changed)
     def sent(self):
         """{channel: kbps the camera sends}; empty when unknown."""
-        if (v := self.simulated("sent")) is not NOT_SIMULATED:
-            return v
         return dict(self._sent)

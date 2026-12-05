@@ -29,7 +29,6 @@ from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
 from crsf_runtime import CrsfParser
 from msp_runtime import MSP_FC_VARIANT, MspParser, build_request
-from simulation import NOT_SIMULATED, Simulated
 
 
 def _write_atomic(path: Path, text: str) -> None:
@@ -150,7 +149,7 @@ def link_text(link: dict) -> str:
     return f"{link['protocol']} · порт {port} · {link['baud']}{detail}"
 
 
-class FcLinkRuntime(Simulated, QObject):
+class FcLinkRuntime(QObject):
     """Finds the flight controller on the camera and brings its data to the station's readers."""
 
     changed = Signal()
@@ -252,8 +251,6 @@ class FcLinkRuntime(Simulated, QObject):
     # --- what QML shows ---------------------------------------------------------------------
     @Property(str, notify=changed)
     def text(self):
-        if (v := self.simulated('text')) is not NOT_SIMULATED:
-            return v
         link = self._link()
         if self._state == "searching":
             return "шукаю польотник на портах камери…"
@@ -273,8 +270,6 @@ class FcLinkRuntime(Simulated, QObject):
 
     @Property(bool, notify=changed)
     def streaming(self):
-        if (v := self.simulated('streaming')) is not NOT_SIMULATED:
-            return v
         return self._state == "streaming"
 
     @Property("QVariantMap", notify=changed)

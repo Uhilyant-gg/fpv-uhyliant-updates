@@ -70,7 +70,13 @@ Item {
   }
  }
  function savedLevel(item) { return item.onboardingState === "ready" && item.health === "ready" ? "ready" : (item.health === "problem" ? "problem" : "attention") }
- function foundName(item) { return item.name && item.name !== item.host && item.name.indexOf(item.host) < 0 ? item.name : (item.openipc ? "Нова камера OpenIPC" : "Пристрій у мережі") }
+ // The camera-simulator the station started (virtual_camera_launch): never taken for a real camera.
+ readonly property bool simulatorKnown: typeof simulatorLauncher !== "undefined" && simulatorLauncher !== null
+ property bool simulatorOpen: false
+ readonly property bool simulatorShown: simulatorKnown && simulatorLauncher.available && (simulatorOpen || simulatorLauncher.busy || simulatorLauncher.state === "running")
+ readonly property string simulatorHost: typeof simulatorLauncher !== "undefined" && simulatorLauncher !== null ? simulatorLauncher.host : ""
+ function foundName(item) { return (root.simulatorHost !== "" && item.host === root.simulatorHost ? "СИМУЛЯТОР · " : "") + root.plainFoundName(item) }
+ function plainFoundName(item) { return item.name && item.name !== item.host && item.name.indexOf(item.host) < 0 ? item.name : (item.openipc ? "Нова камера OpenIPC" : "Пристрій у мережі") }
 
  Rectangle { anchors.fill: parent; color: theme.surface }
  ColumnLayout {
@@ -105,10 +111,19 @@ Item {
      Button { objectName: "devicesSearchAgain"; text: devicesModel.scanning ? "Скасувати" : "Шукати ще раз"; Layout.preferredHeight: theme.target; onClicked: devicesModel.scanning ? devicesModel.cancelDiscovery() : devicesModel.discoverOpenIPC(); HoverHint { text: devicesModel.scanning ? "Зупинити поточний пошук." : "Автоматично перевірити доступні безпечні приватні мережі." } }
      Button { text: "Додати вручну"; flat: true; Layout.preferredHeight: theme.target; onClicked: manualPopup.open(); HoverHint { text: "Перевірити камеру безпосередньо за приватною IPv4-адресою." } }
      // Owner, 2.0.45 tests: flashing over an adapter beside the search, easy to see.
+     // «Камера-симулятор» (owner, 2026-12-05, option «А»): a separate item here, only when the station runs from the
+     // project folder; launched here, then added right here the normal way.
+     Button { objectName: "devicesSimulator"; visible: root.simulatorKnown && simulatorLauncher.available; text: "◈ Камера-симулятор"; flat: !root.simulatorShown; Layout.preferredHeight: theme.target; onClicked: root.simulatorOpen = !root.simulatorShown; HoverHint { delay: 400; text: "Несправжня камера для перевірки станції без дрона (лише на ПК розробника)." } }
      Button { objectName: "devicesFlash"; text: "Прошити через адаптер"; Layout.preferredHeight: theme.target; onClicked: root.flashRequested(); HoverHint { delay: 400; text: "Камера нова, із заводською прошивкою чи не запускається: прошити її через USB-UART адаптер або програматор. Станція веде крок за кроком." } }
     }
     ProgressBar { visible: devicesModel.scanning; Layout.fillWidth: true; from: 0; to: Math.max(1, devicesModel.scanTotal); value: devicesModel.scanDone }
    }
+  }
+
+  SimulatorLauncherBox {
+   visible: root.simulatorShown
+   onSearchRequested: devicesModel.discoverOpenIPC()
+   onManualRequested: manualPopup.open()
   }
 
   Flickable {
@@ -251,13 +266,14 @@ Item {
    if (devicesModel.manualStatus === "found") { close(); root.startAdding(id) }
   }
   function primary() { if (step === "check" || step === "retry") check(); else if (step === "ready") add(); else if (step === "auth") { root.authHost = manualIp.text.trim(); root.authName = "OpenIPC " + root.authHost; authPopup.open() } else if (step === "done") close() }
-  onOpened: { manualIp.text = ""; invalidateEvidence(""); manualIp.forceActiveFocus() }
+  onOpened: { manualIp.text = root.simulatorHost; invalidateEvidence(manualIp.text); manualIp.forceActiveFocus() }
   background: Rectangle { color: theme.surface; radius: 18; border.color: theme.lineStrong }
   ColumnLayout {
    width: parent.width; spacing: 13
    Text { text: "Вказати IP"; color: fg; font.pixelSize: 22; font.bold: true }
    Text { text: "Введіть адресу пристрою. Решту програма перевірить автоматично."; color: muted; wrapMode: Text.WordWrap; Layout.fillWidth: true }
    TextField { id: manualIp; Layout.fillWidth: true; placeholderText: "192.168.1.50"; inputMethodHints: Qt.ImhFormattedNumbersOnly; readOnly: manualPopup.step === "busy" || manualPopup.step === "done"; onTextEdited: manualPopup.invalidateEvidence(text); onAccepted: manualPopup.primary(); HoverHint { text: "Приватна IPv4-адреса пристрою. Enter — те саме, що кнопка нижче." } }
+   Text { objectName: "manualSimulatorHint"; visible: root.simulatorHost !== "" && manualIp.text.trim() === root.simulatorHost; text: "Це адреса камери-симулятора, яку запустила станція."; color: "#b48cff"; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
    Connections { target: devicesModel; function onManualChanged() { if (devicesModel.manualStatus === "verified") manualPopup.verifiedHost = devicesModel.manualResult.host || ""; if (devicesModel.manualStatus === "added") manualPopup.addedHost = devicesModel.manualResult.host || "" } }
    Text { visible: manualPopup.step === "busy"; text: "Перевіряю…"; color: blue; font.bold: true }
    // The check's result, shown once.

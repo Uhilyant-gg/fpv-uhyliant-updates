@@ -4,7 +4,7 @@ The camera sends a full picture only every so often (the presets' full-frame int
 the frames in between carry only what changed. A lost packet spoils the picture until the next full one.
 So when the station sees packets lost on the way, it asks the camera for a full frame at once (majestic's
 GET /request/idr): the picture heals in a frame instead of seconds, and the presets may keep a long interval,
-which leaves more bits for the picture. At most every MIN_GAP_S; not in the simulation; never raises.
+which leaves more bits for the picture. At most every MIN_GAP_S; never raises.
 """
 
 from __future__ import annotations
@@ -22,11 +22,10 @@ MIN_GAP_S = 0.4
 
 
 class KeyFrameRequester(QObject):
-    def __init__(self, call, host, simulating=lambda: False, clock=time.monotonic, run_async=True):
+    def __init__(self, call, host, clock=time.monotonic, run_async=True):
         super().__init__()
         self._call = call  # (host, path) -> {"state": ...}
         self._host = host  # () -> the active camera's address for control, "" when none
-        self._simulating = simulating
         self._clock = clock
         self._run_async = run_async
         self._last = None
@@ -44,7 +43,7 @@ class KeyFrameRequester(QObject):
     @Slot(result=bool)
     def damaged(self):
         """The video is damaged now (lost packets or a broken frame): ask for a full frame."""
-        if self._simulating() or self._busy:
+        if self._busy:
             return False
         now = self._clock()
         if self._last is not None and now - self._last < MIN_GAP_S:

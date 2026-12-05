@@ -3,7 +3,7 @@ main video (the relay's counters: lost on the way, scattered or a break, rebuilt
 spares in % (video_fec.ReservePolicy, by the active preset's «Авто» / «Увімкнено» / «Вимкнено»), tells the
 camera's agent, and gives the presets the spares' share of the bitrate so the total stays the pilot's.
 
-«Зв’язок» → line «Захист від втрат» shows it in words. Nothing is sent in the simulation.
+«Зв’язок» → line «Захист від втрат» shows it in words.
 """
 
 from __future__ import annotations
@@ -45,9 +45,6 @@ class VideoFec(QObject):
             self._device = device
             self._policy = video_fec.ReservePolicy()
             self._history, self._camera_last, self._ratio = [], None, None
-        if getattr(self._presets, "simulating", False):
-            self._show({"state": "idle", "text": "налаштування екрана: камери немає"})
-            return
         relay = self._connections.relay_for(device) if device and hasattr(self._connections, "relay_for") else None
         window = relay.fec_window() if relay is not None and hasattr(relay, "fec_window") else {}
         mode = getattr(self._presets, "fecMode", "auto") or "auto"

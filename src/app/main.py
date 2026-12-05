@@ -252,9 +252,9 @@ def main():
     from zerotier_setup import ZeroTierSetup
 
     zerotier_setup = ZeroTierSetup()
-    from setup_sim import SetupSimRuntime
+    from setup_screen import SetupScreen
 
-    setup_sim = SetupSimRuntime()
+    setup_screen = SetupScreen()
     from group_runtime import GroupRuntime
 
     group = GroupRuntime(
@@ -567,6 +567,20 @@ def main():
     virtual_camera = VirtualCameraRuntime(active_camera_host)
     if not x.first_run_acceptance_smoke:
         virtual_camera.start()
+    from virtual_camera_launch import VirtualCameraLauncher
+
+    # «Камера-симулятор → Запустити» (only from the project folder): the station starts it, the pilot adds it.
+    simulator_launcher = VirtualCameraLauncher()
+    d.simulator_host = simulator_launcher.running_host
+
+    def _mark_simulator():
+        if simulator_launcher.running_host():
+            d.mark_simulator(simulator_launcher.running_host())
+
+    simulator_launcher.changed.connect(_mark_simulator)
+    d.changed.connect(_mark_simulator)
+    if not x.first_run_acceptance_smoke:
+        simulator_launcher.start()
     from camera_agent import CameraAgent
 
     # Our agent on the camera: status always, the drone's controls over IP only when the pilot turns them on.
@@ -629,7 +643,6 @@ def main():
     key_frame = KeyFrameRequester(
         lambda host, path, _api=video_presets.CameraApi(): _api.call(host, http_logins_for(host), path),
         lambda: connections.control_host(d.activeId) if d.activeId else '',
-        simulating=lambda: bool(video_preset_runtime.simulating),
     )
     app._runtime_refs = app._runtime_refs + (key_frame,)
     import rtp_relay
@@ -669,7 +682,6 @@ def main():
 
     decode_probe = DecodeProbe(DATA / 'decode-probe.json', VERSION, busy=lambda: bool(link_monitor.fps))
     link_doctor._decode_probe = decode_probe
-    setup_sim.decode_ms = lambda: decode_probe.resultMs
     if not x.first_run_acceptance_smoke:
         decode_probe.start()
 
@@ -903,6 +915,7 @@ def main():
         ('videoDelay', video_delay),
         ('fcPortBridge', fc_port_bridge),
         ('virtualCamera', virtual_camera),
+        ('simulatorLauncher', simulator_launcher),
         ('cameraGuard', camera_guard),
         ('cameraMetrics', camera_metrics),
         ('cameraAgent', camera_agent),
@@ -921,38 +934,11 @@ def main():
         ('changelog', changelog),
         ('groupServer', group),
         ('zerotierSetup', zerotier_setup),
-        ('setupSim', setup_sim),
+        ('setupScreen', setup_screen),
         ('flightTrack', flight_track),
     ]:
         ctx.setContextProperty(name, obj)
     ctx.setContextProperty('appWindowTitle', WINDOW_TITLE)
-    # «Польотний екран з симуляцією»: while it is on, every data source of the flight screen shows the
-    # simulated values that follow the teaching video, moment by moment.
-    import simulation
-
-    setup_sim.set_presets(video_preset_runtime.sim_choice)
-    simulation.wire(
-        setup_sim,
-        {
-            'telemetry': telemetry,
-            'linkMonitor': link_monitor,
-            'linkDoctor': link_doctor,
-            'starlinkDish': starlink_dish,
-            'connections': connections,
-            'cameraFeatures': camera_features,
-            'cameraGuard': camera_guard,
-            'cameraMetrics': camera_metrics,
-            'cameraAgent': camera_agent,
-            'fcLink': fc_link,
-            'controller': controller,
-            'groupServer': group,
-            'videoPresets': video_preset_runtime,
-            'dvr': dvr_runtime,
-            'broadcast': broadcast,
-            'pcNetwork': pc_network,
-            'dnsPing': dns_ping,
-        },
-    )
     ctx.setContextProperty('mapTilesDir', str(DATA / 'map-cache'))
     harness.mark('qml-load-begin')
     e.load(QUrl.fromLocalFile(str(here / 'Main.qml')))

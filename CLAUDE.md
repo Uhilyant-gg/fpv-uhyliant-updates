@@ -56,6 +56,16 @@
   controls incl. 20 % loss → «Втрачено» → power off/on → reset); CI job «virtual-camera-e2e» (sudo on ubuntu) runs
   it on every PR. Run it before each release. Found while building it (check on the real SSC30KQ): the search's
   RTSP probe lists the stream only when the camera closes the connection after «Connection: close».
+- «Камера-симулятор» in the station (owner, 2026-12-05: 1 «А» = «＋ Додати пристрій» → «◈ Камера-симулятор», 2 «Б» =
+  only when run from the project folder, never packaged, 3 «А» = own WSL distro «Uhyliant-Camera»; NOT released):
+  virtual_camera_launch.py — WSL check (missing → «Встановити WSL», one UAC, restart), ubuntu-base 24.04.5 (SHA-256
+  pinned) → `wsl --import` into %LOCALAPPDATA%\FPV-Uhyliant\virtual-camera, apt packages, agent builds, camera detached
+  (`--no-console`, log camera.log, address from it, survives the station); ports already taken (a camera from
+  start.ps1 in another distro: all WSL distros share one network) → said before starting; «Зупинити» (pkill),
+  «Скинути до заводського». The station never adds it: the search asks its address (_known_hosts), «Вказати IP» has it
+  filled in; saved records at its address get identity['simulator'] → displayName «СИМУЛЯТОР · …» everywhere.
+  Checked live on the owner's PC: download/import/apt in ~25 s; a full start there waits for the old camera in
+  Ubuntu-26.04 to be stopped.
 - Agent step 1 (owner chose it first in the NEXT TOPIC session, 2026-12-05; released in 2.0.48): the
   station asks the agent's status 2×/s (was 1×/s) and counts the control frames the camera took against those it
   sent (camera_agent.control_loss, ≈5 s window); new OSD element «ipControl» «Керування по IP» (on by default,
@@ -153,8 +163,13 @@
 - «Налаштування польотного екрана» replaces the simulation (owner, 2026-12-05, option «А»: plan «так»,
   Starlink = fake dish on the virtual camera, background = a real drone photo «Поле з дрона», public domain USDA,
   tools/build_setup_background.py → setup-field*.jpg; NOT released): PR 1 done — sample values stand still (no
-  flight, no tour/pause, no teaching video; the mp4s are no longer packaged), «Показати попередження» shows one
-  warning for 6 s, «OSD, пресети, пороги» opens the OSD settings, no «⚠ Втрачено» there. PR 2 done (owner chose
+  flight, no tour/pause, no teaching video; the mp4s are no longer packaged); no panel over the video (owner,
+  option «А»): the normal flight bar with «OSD, пресети, пороги» (in place of «⚠ Втрачено») and «⏏ Вийти», a small
+  note «Налаштування екрана — дрона немає» in the bottom-right corner; the warning buttons are gone. ALL simulation
+  removed (owner «також повністю прибрати всі симуляції звідси», PR #292): setup_sim.py, simulation.py (the
+  Simulated mixin of 17 data sources), demo_track.py gone; setup_screen.py gives only still OSD sample numbers (no
+  position: no map/track); the bar, «Зв’язок», «Обладнання», sound, REC/LIVE show the real state. Kept: the photo
+  and the layout windows (extraWindows demo: Кам 1 / тепловізор as still photos). PR 2 done (owner chose
   «Віртуальний на MAVLink»): the virtual camera's flight controller (fakefc.py) speaks MAVLink 2 like ArduCopter
   (heartbeat/mode, battery, GPS, position, attitude, home, RC; takes the agent's RC_CHANNELS_OVERRIDE) and flies;
   12 scenarios (scenarios.py; console `сценарій <key> [вимк]`, /vcam/state «scenarios», «virtual»: true):
