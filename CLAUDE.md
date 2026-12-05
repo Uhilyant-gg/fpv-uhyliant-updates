@@ -136,6 +136,14 @@
   забування/відео ✓) + «Підготувати ще раз». LATER (owner, own session): camera passwords shared in the group
   through the group server, so cameras in a group get their own password too.
   Passwords are skipped only while the station is in a group.
+- «Налаштування польотного екрана» replaces the simulation (owner, 2026-12-05, option «А»: plan «так»,
+  Starlink = fake dish on the virtual camera, background = a real drone photo «Поле з дрона», public domain USDA,
+  tools/build_setup_background.py → setup-field*.jpg; NOT released): PR 1 done — sample values stand still (no
+  flight, no tour/pause, no teaching video; the mp4s are no longer packaged), «Показати попередження» shows one
+  warning for 6 s, «OSD, пресети, пороги» opens the OSD settings, no «⚠ Втрачено» there. Next: PR 2 «Сценарії»
+  panel on the flight screen when the camera is virtual + fakefc GPS/attitude/battery/failsafe (MSP 106/108/109/
+  130/STATUS flags); PR 3 fake Starlink dish in the virtual camera (station must find a dish not only at
+  192.168.100.1). The OSD horizon (pitch 0, centre) does not lie on the photo's horizon (≈28 % from the top).
 - Release history 2.0.34…2.0.47 (what each release contained, the owner's test results) is in
   `docs/archive/RELEASE_HISTORY.md`; read it only when a question needs it. Still open from there: the map
   arrow vs trail mismatch in the simulation (2.0.45, not reproduced; maybe ask the owner for a screen

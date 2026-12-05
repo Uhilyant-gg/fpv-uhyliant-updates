@@ -74,15 +74,6 @@ ApplicationWindow {
         if (keysChannel >= 0)
             videoPresets.chooseFor(keysChannel, key);
     }
-    function demoSync(p) {
-        // The teaching streams are three cameras of one flight: each player keeps to the shared clock.
-        if (setupSim.paused || !extraWindows.demo || extraWindows.demoClock <= 0 || p.duration <= 0)
-            return;
-        var want = (Date.now() - extraWindows.demoClock) % p.duration;
-        var off = Math.abs(p.position - want);
-        if (off > 400 && off < p.duration - 400)
-            p.position = want;
-    }
     function val(v, suffix, digits) {
         return v === undefined || v === null ? "--" : Number(v).toFixed(digits === undefined ? 0 : digits) + (suffix || "");
     }
@@ -857,7 +848,7 @@ ApplicationWindow {
                 telemetry: t
                 video: vd
                 keysChannel: w.keysChannel
-                cameraName: w.setupMode ? "Симуляція" : devicesModel.activeName
+                cameraName: w.setupMode ? "Налаштування екрана" : devicesModel.activeName
                 presetName: videoPresets.label
                 // In the simulation the simulated camera (its id is "") and its simulated link.
                 linkKind: connectionsRuntime.selected[w.setupMode ? "" : devicesModel.activeId] || ""
@@ -882,7 +873,8 @@ ApplicationWindow {
                 onOpenStarlink: starlinkPopup.open()
                 onOpenBroadcastSettings: w.openStationSettings("broadcast")
                 onHideRequested: w.flightBarHidden = true
-                onLostRequested: lostConfirm.open()
+                onLostRequested: if (!w.setupMode)
+                    lostConfirm.open()
                 onLeaveFlight: {
                     if (w.setupMode)
                         setupSim.stop();
@@ -977,134 +969,34 @@ ApplicationWindow {
                     color: "black"
                     z: -2
                 }
-                // Setting up the flight screen: a picture that moves stands in for the camera's video.
+                // Setting up the flight screen (owner, 2026-12-05): a still photo stands in for the camera's video (a
+                // field from a drone, tools/build_setup_background.py). «Показати попередження» puts a bad link on it.
                 Image {
+                    id: setupPicture
                     objectName: "setupVideo"
-                    visible: w.setupMode && (!setupSim.videoEffect.lost || setupSim.videoEffect.lastFrame === true)
-                    source: "setup-view.jpg"
+                    visible: w.setupMode && (setupSim.videoEffect.lost !== true || setupSim.videoEffect.lastFrame === true)
+                    source: "setup-field.jpg"
                     fillMode: Image.PreserveAspectCrop
+                    asynchronous: true
                     // Swapped with a window (the map on the big screen): the picture takes that window's place, like the video.
                     readonly property var box: videoOut.box
-                    clip: box !== null
-                    width: box ? box.width : parent.width * 1.12
-                    height: box ? box.height : parent.height * 1.12
-                    z: box ? videoOut.z : -1
-                    property real phase: 0
-                    x: box ? box.x : -parent.width * 0.06 + Math.sin(phase) * parent.width * 0.05
-                    y: box ? box.y : -parent.height * 0.06 + Math.cos(phase * 0.7) * parent.height * 0.04
-                    NumberAnimation on phase {
-                        running: w.setupMode && !setupSim.paused && setupSim.videoEffect.frozen !== true
-                        from: 0
-                        to: Math.PI * 2
-                        duration: 24000
-                        loops: Animation.Infinite
-                    }
-                }
-                // The main teaching stream: a real FPV flight that loops, over the picture (which stays if the file is missing).
-                Item {
-                    id: setupDemo
-                    objectName: "setupDemoVideo"
-                    readonly property string url: w.setupMode ? extraWindows.demoUrl("demo-main") : ""
-                    // A bad simulated link: the picture holds its last frame (as linkMonitor.lastFrameUrl); lost packets make it stutter.
-                    // The simulated link and this stream's simulated preset (a weak one: a softer picture).
                     readonly property var effect: Object.assign({}, setupSim.videoEffect, {
                         soft: (setupSim.videoEffect.softs || {})["0"] || 0
                     })
-                    readonly property bool hold: setupSim.paused || effect.frozen === true
-                    onHoldChanged: if (url !== "") {
-                        if (hold)
-                            setupDemoPlayer.pause();
-                        else {
-                            setupDemoPlayer.play();
-                            w.demoSync(setupDemoPlayer);
-                        }
-                    }
-                    visible: url !== "" && (effect.lost !== true || effect.lastFrame === true)
-                    readonly property var box: videoOut.box
+                    clip: box !== null
                     x: box ? box.x : 0
                     y: box ? box.y : 0
                     width: box ? box.width : parent.width
                     height: box ? box.height : parent.height
-                    z: box ? videoOut.z : -0.5
-                    clip: true
-                    Rectangle {
-                        anchors.fill: parent
-                        color: "black"
-                    }
-                    MediaPlayer {
-                        id: setupDemoPlayer
-                        source: setupDemo.url
-                        loops: MediaPlayer.Infinite
-                        videoOutput: setupDemoOut
-                        onSourceChanged: if (source.toString() !== "")
-                            play()
-                        else
-                            stop()
-                        onMediaStatusChanged: if (mediaStatus === MediaPlayer.BufferedMedia)
-                            w.demoSync(setupDemoPlayer)
-                    }
-                    Timer {
-                        interval: 3000
-                        repeat: true
-                        running: setupDemoPlayer.playing
-                        onTriggered: w.demoSync(setupDemoPlayer)
-                    }
-                    Timer {
-                        // lost packets: the picture sticks for a moment now and then
-                        interval: 350 + Math.random() * 700
-                        repeat: true
-                        running: setupDemo.effect.stutter === true && !setupDemo.hold
-                        onTriggered: {
-                            interval = 350 + Math.random() * 700;
-                            setupDemoPlayer.pause();
-                            stutterResume.restart();
-                        }
-                        onRunningChanged: if (!running && !setupDemo.hold && setupDemo.url !== "")
-                            setupDemoPlayer.play()
-                    }
-                    Timer {
-                        id: stutterResume
-                        interval: 160
-                        onTriggered: if (!setupDemo.hold)
-                            setupDemoPlayer.play()
-                    }
-                    VideoOutput {
-                        id: setupDemoOut
-                        anchors.fill: parent
-                        fillMode: VideoOutput.PreserveAspectCrop
-                        layer.enabled: extraWindows.mainDisplay.adjusted === true || Number(setupDemo.effect.blocks) > 0 || Number(setupDemo.effect.noise) > 0 || Number(setupDemo.effect.soft) > 0 || demoZoom.zoomed
-                        layer.textureSize: demoZoom.textureSize(width, height)
-                        layer.smooth: true
-                        layer.effect: PictureEffect {
-                            settings: extraWindows.mainDisplay
-                            signal: setupDemo.effect
-                            zoom: demoZoom.rect
-                        }
-                        VideoZoom {
-                            id: demoZoom
-                            objectName: "demoVideoZoom"
-                        }
-                    }
-                    // The link is lost: the last picture stays as it was (owner: not darkened), like the real «lastFrame».
-                    Item {
-                        objectName: "setupLastFrame"
-                        anchors.fill: parent
-                        visible: setupDemo.effect.lastFrame === true
-                    }
-                    // The licence of the teaching video asks to name its author.
-                    Text {
-                        anchors.left: parent.left
-                        anchors.bottom: parent.bottom
-                        anchors.margins: 6
-                        text: "Навчальне відео: Chauncy Earl, CC BY 3.0"
-                        color: "#ccf4f7fb"
-                        font.pixelSize: 10
-                        style: Text.Outline
-                        styleColor: "#99000000"
+                    z: box ? videoOut.z : -1
+                    layer.enabled: w.setupMode && (extraWindows.mainDisplay.adjusted === true || Number(effect.blocks) > 0 || Number(effect.noise) > 0 || Number(effect.soft) > 0)
+                    layer.effect: PictureEffect {
+                        settings: extraWindows.mainDisplay
+                        signal: setupPicture.effect
                     }
                 }
-                // Clearly not a real flight: the banner, the scenarios to see every warning, and leaving. «▾»
-                // slides it down out of the way; a small tab at the bottom brings it back.
+                // Clearly not a flight: the banner, «Показати попередження» (each one for a few seconds, then all is
+                // well again), and leaving. «▾» slides it down out of the way; a small tab at the bottom brings it back.
                 Rectangle {
                     id: setupBanner
                     objectName: "setupBanner"
@@ -1135,32 +1027,18 @@ ApplicationWindow {
                             spacing: 8
                             Layout.alignment: Qt.AlignHCenter
                             Text {
-                                text: "СИМУЛЯЦІЯ — дані не справжні"
+                                text: "НАЛАШТУВАННЯ ЕКРАНА — дрона немає, числа-приклади"
                                 color: "white"
                                 font.pixelSize: 15
                                 font.bold: true
                             }
+                            // OSD elements, presets and warning limits: the station's own OSD settings, over this screen.
                             SimButton {
-                                objectName: "setupPause"
-                                text: setupSim.paused ? "▶ Далі" : "❚❚ Пауза"
-                                on: setupSim.paused
-                                onClicked: setupSim.togglePause()
+                                objectName: "setupOsd"
+                                text: "OSD, пресети, пороги"
+                                onClicked: w.openOsdSettings()
                                 ToolTip.visible: hovered
-                                ToolTip.text: setupSim.paused ? "Продовжити політ" : "Зупинити політ (пауза)"
-                            }
-                            SimButton {
-                                objectName: "setupTour"
-                                text: "Показати все по черзі"
-                                on: setupSim.touring
-                                onClicked: setupSim.toggleTour()
-                                ToolTip.visible: hovered
-                                ToolTip.text: "Сценарії змінюються самі кожні 15 с"
-                            }
-                            SimButton {
-                                objectName: "setupClear"
-                                text: "Усе добре"
-                                on: setupSim.activeScenarios.length === 0
-                                onClicked: setupSim.clearScenarios()
+                                ToolTip.text: "Розставити OSD, вибрати пресет, задати пороги попереджень"
                             }
                             SimButton {
                                 objectName: "setupDone"
@@ -1177,7 +1055,13 @@ ApplicationWindow {
                                 onClicked: setupBanner.hidden = true
                             }
                         }
-                        // The scenarios in groups; each is switched on and off by itself, so they combine.
+                        Text {
+                            text: "Показати попередження (кожне на кілька секунд):"
+                            color: "#ffd88a"
+                            font.pixelSize: 12
+                            Layout.alignment: Qt.AlignHCenter
+                        }
+                        // The warnings in groups: a press shows that one for a few seconds (PREVIEW_S in setup_sim.py).
                         GridLayout {
                             columns: 2
                             columnSpacing: 8
@@ -1222,7 +1106,7 @@ ApplicationWindow {
                                             objectName: "setupScenario-" + modelData.key
                                             on: setupSim.activeScenarios.indexOf(modelData.key) >= 0
                                             text: modelData.label
-                                            onClicked: setupSim.toggleScenario(modelData.key)
+                                            onClicked: setupSim.showWarning(modelData.key)
                                         }
                                     }
                                 }
@@ -1256,7 +1140,7 @@ ApplicationWindow {
                     Text {
                         id: tabText
                         anchors.centerIn: parent
-                        text: "Симуляція ▴"
+                        text: "Налаштування екрана ▴"
                         color: "white"
                         font.pixelSize: 13
                         font.bold: true
@@ -2277,13 +2161,8 @@ ApplicationWindow {
         objectName: "lostConfirm"
         modal: true
         anchors.centerIn: Overlay.overlay
-        // In the simulation (owner, «Тести 2.0.49» test 16, option А) the same dialog only demonstrates.
-        // It asks the same question first (owner, «Тести 2.0.50» test 4); the demonstration only after «Так, втрачено».
-        readonly property bool demo: w.setupMode
-        property bool demoShown: false
-        onAboutToShow: demoShown = false
-        title: demoShown ? "Показ: дрон втрачено" : "Дрон втрачено?"
-        standardButtons: demoShown ? Dialog.Close : Dialog.Cancel
+        title: "Дрон втрачено?"
+        standardButtons: Dialog.Cancel
         readonly property string deviceId: devicesModel.activeId
         Column {
             spacing: 14
@@ -2291,19 +2170,14 @@ ApplicationWindow {
             Text {
                 objectName: "lostConfirmText"
                 width: parent.width
-                text: (lostConfirm.demoShown ? "Це симуляція: нічого не архівується і не вимикається. У справжньому польоті камера" : "Камера «" + (lostConfirm.demo ? "Симуляція" : (devicesModel.activeName || "")) + "»") + " піде в архів як втрачена. Станція сама:\n• зупинить керування дроном через станцію;\n• запише останню точку дрона, хто й коли натиснув;\n• прибере камеру з мережі групи й перестане приймати її відео;\n• більше не підключатиметься до неї.\nПовернути камеру можна з архіву (її варто перепрошити)."
+                text: "Камера «" + (devicesModel.activeName || "") + "» піде в архів як втрачена. Станція сама:\n• зупинить керування дроном через станцію;\n• запише останню точку дрона, хто й коли натиснув;\n• прибере камеру з мережі групи й перестане приймати її відео;\n• більше не підключатиметься до неї.\nПовернути камеру можна з архіву (її варто перепрошити)."
                 color: fg
                 wrapMode: Text.Wrap
             }
             Button {
                 objectName: "lostConfirmYes"
-                visible: !lostConfirm.demoShown
                 text: "Так, втрачено"
                 onClicked: {
-                    if (lostConfirm.demo) {  // the simulation: show what would happen, archive nothing
-                        lostConfirm.demoShown = true;
-                        return;
-                    }
                     var id = lostConfirm.deviceId;
                     lostConfirm.close();
                     cameraLost.markLost(id);  // first: the drone's last position is still on the track

@@ -559,7 +559,6 @@ def main():
         streams,
         PERSONAL_DATA / 'extra-windows.json',
         host_resolver=connections.host_for,
-        demo_dir=Path(here) / 'demo',
     )
     video_preset_runtime = video_presets.VideoPresetsRuntime(
         video_presets.VideoPresetStore(ACCOUNT_DATA / 'video-presets.json'),
@@ -864,9 +863,7 @@ def main():
     # simulated values that follow the teaching video, moment by moment.
     import simulation
 
-    setup_sim.set_flight_clock(lambda: extra_windows.demoClock)
     setup_sim.set_presets(video_preset_runtime.sim_choice)
-    setup_sim.resumed.connect(extra_windows.shiftDemo)
     simulation.wire(
         setup_sim,
         {

@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import json
 import os
-import time
 from pathlib import Path
 
 from PySide6.QtCore import Property, QObject, Signal, Slot
@@ -50,17 +49,16 @@ DISPLAY_DEFAULT = {
 }
 PICTURE_KEYS = ("brightness", "contrast", "saturation", "gamma", "sharpness", "antifog")
 
-# Setting up the flight screen without a camera: three teaching streams cut from one real FPV flight
-# (the main camera and a thermal look), played from files that ship with the station.
+# «Налаштування польотного екрана» (no drone): the streams a camera would have; their windows show a still
+# picture (ExtraVideoWindow.qml), nothing plays.
 DEMO_STREAMS = (
     # Two streams, as on the station's camera (owner, 2026-12-02): the SSC30KQ's own and the thermal
     # camera on its USB capture card, both encoded by the SSC30KQ.
-    {"id": "demo-main", "name": "Кам 1", "kind": "main", "file": "demo-main.mp4"},
+    {"id": "demo-main", "name": "Кам 1", "kind": "main"},
     {
         "id": "demo-thermal",
         "name": "Кам 2",
         "kind": "thermal",
-        "file": "demo-thermal.mp4",
         "path": "/stream=3",
         "controls": ["bitrate", "size", "fps", "gopSize"],
     },
@@ -87,13 +85,11 @@ def _clamp(value, low, high):
 class ExtraWindowsRuntime(QObject):
     changed = Signal()
 
-    def __init__(self, devices, workspace, store_path: Path, host_resolver=None, runtime_factory=None, demo_dir=None):
+    def __init__(self, devices, workspace, store_path: Path, host_resolver=None, runtime_factory=None):
         super().__init__()
         self._demo = False
-        self._demo_started = 0
         self._fps = {}  # window index -> frames shown in the last second (for the flight bar)
         self._transport = {}  # window index -> "udp" / "tcp" (the spare way) / "" (for the flight bar)
-        self._demo_dir = Path(demo_dir) if demo_dir else None
         self._devices = devices
         self._workspace = workspace
         self._path = Path(store_path)
@@ -140,45 +136,19 @@ class ExtraWindowsRuntime(QObject):
     def _camera_key(self):
         return DEMO_KEY if self._demo else getattr(self._devices, "activeId", "")
 
-    # --- the teaching streams of the flight screen set-up --------------------------
-    @Slot(str, result=str)
-    def demoUrl(self, stream_id):
-        """The file of a teaching stream as a URL, or "" when it is not there."""
-        from PySide6.QtCore import QUrl
-
-        item = next((s for s in DEMO_STREAMS if s["id"] == stream_id), None)
-        if item is None or self._demo_dir is None:
-            return ""
-        path = self._demo_dir / item["file"]
-        return QUrl.fromLocalFile(str(path)).toString() if path.is_file() else ""
-
     @Property(bool, notify=changed)
     def demo(self):
         return self._demo
 
     @Slot(bool)
     def setDemo(self, on):
-        """Setting up the flight screen: the windows show the teaching streams instead of a camera's."""
+        """Setting up the flight screen: the windows offer the sample streams instead of a camera's."""
         on = bool(on)
         if on == self._demo:
             return
         self.closeAll()
         self._demo = on
-        self._demo_started = int(time.time() * 1000) if on else 0
         self.changed.emit()
-
-    @Slot(float)
-    def shiftDemo(self, ms):
-        """The simulation stood still for `ms`: the teaching flight goes on from where it stopped."""
-        if self._demo_started:
-            self._demo_started += int(ms)
-            self.changed.emit()
-
-    @Property(float, notify=changed)
-    def demoClock(self):
-        """When the teaching flight started (ms since 1970): every teaching player plays the same
-        moment of it, as three cameras of one drone filming at once."""
-        return float(self._demo_started)
 
     @staticmethod
     def _cam(number):
@@ -219,7 +189,7 @@ class ExtraWindowsRuntime(QObject):
     def _url(self, slot, runtime):
         if not slot["open"] or slot["streamId"] == MAP_ID:
             return ""
-        return self.demoUrl(slot["streamId"]) if self._demo else runtime.url
+        return "" if self._demo else runtime.url
 
     def _state(self, slot, runtime):
         if not slot["open"] or slot["streamId"] == MAP_ID:

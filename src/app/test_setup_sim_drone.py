@@ -1,6 +1,6 @@
-"""The simulation's drone scenarios: every place that shows the drone tells the same story.
+"""«Налаштування польотного екрана»: the drone's sample values and warnings, every place tells the same story.
 
-Owner (2026-12-05): in «Польотний екран з симуляцією» every indicator follows the scenario(s) switched on. The
+Owner (2026-12-05): every indicator follows the warning shown (the sample stands still: no fake flight). The
 OSD, «Обладнання», the preflight check, the warnings, the map (flightTrack) and the landing area all read the
 same simulated telemetry; these tests check that what they compute from it agrees.
 """
@@ -10,7 +10,7 @@ import math
 import landing_area
 from flight_alerts import DEFAULT_THRESHOLDS, evaluate_alerts
 from flight_track import STALE_S, FlightTrackRuntime
-from setup_sim import RTL_SPEED, SetupSimRuntime
+from setup_sim import SetupSimRuntime
 
 
 class Router:
@@ -76,7 +76,7 @@ def _trail_reaches_the_arrow(flight, blind=False):
     last = points[-1]
     assert _metres(last['lat'], last['lon'], flight.track.latitude, flight.track.longitude) < 3
     steps = [_metres(a['lat'], a['lon'], b['lat'], b['lon']) for a, b in zip(points, points[1:])]
-    assert blind or max(steps) < 0.5 * 30 + 3, 'one sample apart: never a jump'
+    assert blind or max(steps, default=0) < 0.5 * 30 + 3, 'one sample apart: never a jump'
 
 
 def _battery_agrees(tel):
@@ -161,35 +161,27 @@ def test_far_from_home_moves_the_pilot_not_the_drone():
     _trail_reaches_the_arrow(flight)
 
 
-def test_failsafe_flies_home_and_lands():
+def test_failsafe_says_rtl_and_the_drone_stays_where_it_is():
     flight = Flight()
-    start = flight.fly(10)['homeDistance']
+    start = flight.fly(5)
     flight.sim.toggleScenario('failsafe')
     tel = flight.fly(10)
     assert tel['flightMode'] == 'RTL' and 'failsafe' in _codes(tel)
-    assert abs(tel['homeDistance'] - (start - 10 * RTL_SPEED)) < 2 * RTL_SPEED, 'straight home'
-    assert _angle(tel['heading'], tel['homeBearing']) <= 1, 'nose home: the OSD home arrow points ahead'
-    assert tel['groundSpeed'] == RTL_SPEED and tel['altitude'] >= 30
-    assert landing_area.estimate(dict(tel))['available']
-    _trail_reaches_the_arrow(flight)
-    tel = flight.fly(start / RTL_SPEED + 30)
-    assert tel['homeDistance'] <= 1 and tel['altitude'] == 0 and tel['groundSpeed'] == 0, 'home and down'
+    assert tel['homeDistance'] == start['homeDistance'], 'no fake flight home: try that on the virtual camera'
     _trail_reaches_the_arrow(flight)
 
 
-def test_failsafe_far_from_home_heads_for_the_far_home():
+def test_failsafe_far_from_home_shows_both_warnings():
     flight = Flight()
     flight.fly(5)
     flight.sim.toggleScenario('far')
     flight.sim.toggleScenario('failsafe')
-    before = flight.fly(1)['homeDistance']
-    tel = flight.fly(10)
-    assert before - tel['homeDistance'] > 8 * RTL_SPEED
+    tel = flight.fly(2)
     assert set(_codes(tel)) == {'failsafe', 'far-from-home'}
     _trail_reaches_the_arrow(flight)
 
 
-def test_disarmed_in_the_air_falls_and_the_warning_shows():
+def test_disarmed_in_the_air_shows_the_warning():
     from PySide6.QtCore import QObject, Signal
 
     from flight_alerts_runtime import FlightAlertsRuntime
@@ -219,15 +211,7 @@ def test_disarmed_in_the_air_falls_and_the_warning_shows():
     tel = flight.fly(0.5)
     assert tel['armed'] is False and tel['current'] == 0.0
     assert [a['code'] for a in alerts.alerts] == ['disarmed'], 'motors off in the air: the warning'
-    tel = flight.fly(6)
-    assert tel['altitude'] == 0 and tel['groundSpeed'] == 0, 'nothing holds it up: it is on the ground'
-    lat = tel['latitude']
-    tel = flight.fly(3)
-    assert tel['latitude'] == lat, 'and lies still'
-    assert landing_area.estimate(dict(tel))['reason'] == 'on-ground'
     _trail_reaches_the_arrow(flight)
-    flight.fly(10)
-    assert alerts.alerts == [], 'the warning goes after 15 s, the drone on the ground'
 
 
 def test_lost_telemetry_ages_grow():

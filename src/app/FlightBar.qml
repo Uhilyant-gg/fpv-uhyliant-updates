@@ -458,16 +458,16 @@ Rectangle {
    Layout.maximumWidth: 240
   }
   // «⚠ Втрачено» beside «⏏ Вийти» (owner, «Тести 2.0.49» test 16, option А): out of the preset menu, red,
-  // the same confirmation; in the simulation it only demonstrates (Main says what would happen, nothing archived).
+  // the same confirmation. Not while setting up the flight screen: there is no drone (owner, 2026-12-05).
   BarButton {
    objectName: "flightBarLost"
-   readonly property bool sim: typeof setupSim !== "undefined" && setupSim !== null && setupSim.active
+   visible: !(typeof setupSim !== "undefined" && setupSim !== null && setupSim.active)
    text: root.compact ? "⚠" : "⚠ Втрачено"
    font.bold: true
    onClicked: root.lostRequested()
    contentItem: Text { text: parent.text; font: parent.font; color: "white"; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
    background: Rectangle { radius: 7; color: parent.hovered ? Qt.darker(theme.bad, 1.2) : theme.bad; border.color: root.red }
-   HoverHint { text: parent.sim ? "Показ: що станція зробить, якщо дрон втрачено. У симуляції нічого не архівується." : "Дрон втрачено: станція спершу перепитає, потім зупинить керування через станцію, запише останню точку, відправить камеру в архів і закриє їй доступ." }
+   HoverHint { text: "Дрон втрачено: станція спершу перепитає, потім зупинить керування через станцію, запише останню точку, відправить камеру в архів і закриє їй доступ." }
   }
   // No flight-screen menu (owner, 2026-12-02): everything it held is on the screen; leaving is one button.
   BarButton {
@@ -476,7 +476,7 @@ Rectangle {
    text: root.compact ? "⏏" : "⏏ Вийти"
    onClicked: root.leaveFlight()
    contentItem: Text { text: parent.text; font: parent.font; color: theme.bad; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-   HoverHint { text: parent.sim ? "Вийти з симуляції на головний екран." : "Відключити дрон і повернутися на головний екран. Якщо дрон заармлено — станція перепитає." }
+   HoverHint { text: parent.sim ? "Вийти з налаштувань екрана на головний екран." : "Відключити дрон і повернутися на головний екран. Якщо дрон заармлено — станція перепитає." }
   }
   BarButton {
    objectName: "flightBarHide"
