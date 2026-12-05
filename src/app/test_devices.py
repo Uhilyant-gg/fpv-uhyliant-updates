@@ -121,6 +121,53 @@ class Tests(unittest.TestCase):
         self.assertTrue(d.restoreSnapshot(snapshot))
         self.assertEqual(d.items[0]['lastObservedAt'], 0)
 
+    def test_last_seen_is_kept_with_its_address_and_written_at_most_once_a_minute(self):
+        d = devices_module.Devices()
+        did = d.addDevice('Camera', 'OpenIPC', '192.168.1.40', 80, 'Network', '')
+        d._load()
+        self.assertEqual(d.lastSeenText(did), 'Не в мережі · ще не бачили')
+        self.assertTrue(d.noteSeen(did, '10.0.0.5', now=1_000_000))
+        self.assertTrue(d.noteSeen(did, '', now=1_000_030), 'the push says nothing about the address')
+        self.assertEqual(d.items[0]['lastObservedAt'], 0, 'the record is not touched: no rebuilt home cards')
+        self.assertTrue(d.lastSeenText(did).endswith(' за адресою 10.0.0.5'))
+        self.assertEqual(d._seen[did], (1_000_030, '10.0.0.5'))
+        d._load()
+        self.assertEqual((d.items[0]['lastObservedAt'], d.items[0]['lastSeenAddress']), (1_000_000, '10.0.0.5'))
+        d.noteSeen(did, '10.0.0.5', now=1_000_100)
+        d._load()
+        self.assertEqual(d.items[0]['lastObservedAt'], 1_000_100)
+        self.assertFalse(d.noteSeen('nope', '1.2.3.4'))
+        self.assertTrue(d.markObserved('192.168.1.40'))
+        self.assertEqual(d.items[0]['lastSeenAddress'], '192.168.1.40')
+
+    def test_seen_text_says_the_date_only_when_not_today(self):
+        import time
+
+        now = time.mktime((2026, 12, 5, 18, 0, 0, 0, 0, -1))
+        today = time.mktime((2026, 12, 5, 14, 32, 0, 0, 0, -1))
+        earlier = time.mktime((2026, 12, 3, 9, 5, 0, 0, 0, -1))
+        last_year = time.mktime((2025, 12, 3, 9, 5, 0, 0, 0, -1))
+        seen = devices_module.seen_text
+        self.assertEqual(
+            seen(today, '192.168.1.10', now), 'Не в мережі · востаннє бачили 14:32 за адресою 192.168.1.10'
+        )
+        self.assertEqual(seen(earlier, '', now), 'Не в мережі · востаннє бачили 03.12 09:05')
+        self.assertEqual(seen(last_year, 'a', now), 'Не в мережі · востаннє бачили 03.12.2025 09:05 за адресою a')
+        self.assertEqual(seen(0, 'a', now), 'Не в мережі · ще не бачили')
+
+    def test_forget_device_deletes_a_home_camera_completely(self):
+        d = devices_module.Devices()
+        forgotten = []
+        d.deviceForgotten.connect(forgotten.append)
+        did = d.addDevice('Camera', 'OpenIPC', '192.168.1.40', 80, 'Network', '')
+        other = d.addDevice('Other', 'OpenIPC', '192.168.1.41', 80, 'Network', '')
+        d.archiveDevice(other)
+        self.assertFalse(d.forgetDevice(other), 'an archived camera is deleted from the archive')
+        self.assertFalse(d.forgetDevice('nope'))
+        self.assertTrue(d.forgetDevice(did))
+        self.assertEqual(forgotten, [did])
+        self.assertEqual([x['id'] for x in d.items], [other])
+
     def test_existing_database_adds_observation_column_without_losing_devices(self):
         with closing(sqlite3.connect(devices_module.DB)) as db:
             with db:

@@ -608,6 +608,8 @@ class ConnectionsRuntime(QObject):
                 if fresh
                 else cp.status_entry("unavailable", None, waiting)
             )
+            if fresh:
+                self._note_seen(device_id, "")
         if emit:
             self.changed.emit()
 
@@ -763,6 +765,15 @@ class ConnectionsRuntime(QObject):
             self._store.save(self._addresses)
         self._update_push_statuses()
 
+    def _note_seen(self, device_id, address):
+        # When and where the camera answered last: the ⚙ of a camera that is not online says it.
+        note = getattr(self._devices, "noteSeen", None)
+        if note is not None:
+            try:
+                note(device_id, address)
+            except Exception:
+                pass
+
     def _probe(self, device_id, kind):
         host = self._host(device_id, kind)
         if not host or (device_id, kind) in self._in_flight:
@@ -791,6 +802,8 @@ class ConnectionsRuntime(QObject):
         if kind == "cloud" and latency is not None:
             label = zt.path_label(self._zt, self._addresses[device_id]["ztNode"], latency)
         self._statuses[device_id][kind] = cp.status_entry(state, latency, label)
+        if state == "available":
+            self._note_seen(device_id, host)
         if state == "available" and not self._selected.get(device_id):
             # Nothing chosen yet: the first connection that answers is chosen by itself; the pilot can
             # pick another on the camera's card.

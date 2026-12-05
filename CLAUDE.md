@@ -43,7 +43,8 @@
   the camera then); stand-ins for cli (2-level /etc/majestic.yaml), ipcinfo, fw_printenv, chpasswd/passwd (the
   password's salted PBKDF2 hash in /etc/shadow, stored by the tool), majestic (killall -1 = reload), reboot/poweroff, ifconfig/ifup/ifdown; majestic web API
   (config.json, POST config with 400 for bad values, /request/idr, /night/*, /metrics, status.cgi); RTSP (UDP/TCP)
-  + outgoing push from src/app/probe/decode-probe.h265; our agent's x86-64 build (tools/build_agent.py --x86 →
+  + outgoing push from its own clip tools/virtual_camera/flight.h265 (build_clip.py; NEVER the decode probe: its
+  timing square flashed white on the simulator's screen, 2026-12-05); our agent's x86-64 build (tools/build_agent.py --x86 →
   build/uhagent-x86_64) runs in place of the ARM build the station puts there (start-stop-daemon stand-in), UDP
   5770 passes through a lossy link to it on 15770; a Betaflight MSP responder on a pty bound as /dev/ttyS2; loss/
   delay/jitter for video and control; power off/on runs the init scripts (S01uhforget), factory reset (12345, id
@@ -280,6 +281,10 @@
   «Мережа» keeps «Далі» disabled while groupServer.status is creating/joining/moving (joining is set at once
   when a join starts). The next «Тести 2.0.51» page carries the unchecked items of «Тести 2.0.50»: 7–11, 14,
   15, 17–24.
+- The ⚙ of a camera that is not online (owner, 2026-12-05; NOT released): only «Не в мережі · востаннє бачили HH:MM
+  за адресою X» (date when not today; «ще не бачили»), the name, «В архів», «Видалити» (asks; devices.forgetDevice =
+  forgotten completely, as from the archive); the rest returns live when it answers. Last seen = every connection
+  that answers (connections_runtime → devices.noteSeen: in memory, on disk ≤1×/min, column last_seen_address).
 - «Вказати IP» (owner, 2026-12-05, option «Б» after a screen recording; NOT released): «Пристрої» → «Додати
   вручну» shows one action button at a time, never a disabled one: «Перевірити» (Enter too; «Перевіряю…» while
   checking) → after a good check «Додати» with the result once («✓ OpenIPC · платформа · сенсор · прошивка»;
@@ -349,8 +354,13 @@
   docs/REMOTE_OPERATIONS_CONCEPT.md («Herelink as an IP bridge»). Two air units 1.1 (owner has them), one in
   the ground role; a new connection kind; check the HDMI streams and bandwidth on the units first.
 - Raspberry Pi (owner, 2026-12-04): NOT now. Later the same way as cameras (option 1): one «Пристрої» list,
-  the station tells a camera from a Pi by itself, installs our agent, checks what is attached. Also to fix:
-  «НОВІ КАМЕРИ» / «МОЇ КАМЕРИ» in DevicesPanel.qml → «пристрої» (owner's words rule).
+  the station tells a camera from a Pi by itself, installs our agent, checks what is attached.
+- «Пристрої» window = search + found devices only (owner, 2026-12-05, option «А»; NOT released): the «МОЇ
+  ПРИСТРОЇ» section (saved devices, «Відомості», «Зробити активною») left it — saved devices live only on the home
+  screen (▶ / ⚙ on the card). Then (owner «А»): only recognised cameras get a card (only «Додати», no «Відомості»);
+  routers/PCs fold into «Є ще N пристроїв, не схожих на камеру ▸»; the search frame = one line («Шукаю…» /
+  «Знайдено камер: N») + «Шукати ще раз»; no subtitle; «Вказати IP вручну», «Прошити через адаптер» and the
+  camera-simulator are small links at the bottom.
 - Camera flashing beyond the network (owner, 2026-12-04: BOTH ways, for first-timers; any adapter, the
   instructions use the most common; SSC30KQ only): BUILT, NOT verified on hardware. «Сервіс» → «Прошивка
   камери» → «Прошити через адаптер або програматор» (CameraFlashPanel.qml, camera_flash.py): one step at a

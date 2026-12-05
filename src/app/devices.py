@@ -24,6 +24,26 @@ def display_name(name, did):
     return str(name or '').strip() or camera_code(did)
 
 
+def seen_text(at, address='', now=None):
+    """«Не в мережі · востаннє бачили 14:32 за адресою 192.168.1.10»; the date only when not today."""
+    at = int(at or 0)
+    if at <= 0:
+        return 'Не в мережі · ще не бачили'
+    seen = time.localtime(at)
+    today = time.localtime(time.time() if now is None else now)
+    when = time.strftime('%H:%M', seen)
+    if seen.tm_year != today.tm_year:
+        when = time.strftime('%d.%m.%Y %H:%M', seen)
+    elif seen.tm_yday != today.tm_yday:
+        when = time.strftime('%d.%m %H:%M', seen)
+    address = str(address or '').strip()
+    return 'Не в мережі · востаннє бачили ' + when + (' за адресою ' + address if address else '')
+
+
+# A camera seen again within this time is not written to disk again (the probes run every few seconds).
+SEEN_WRITE_S = 60
+
+
 from app_paths import ACCOUNT_DATA as DATA  # noqa: E402
 
 DB = DATA / 'station.db'
@@ -72,6 +92,8 @@ class Devices(QObject):
         self._streams = []
         self._active = ''
         self._discovered = []
+        self._seen = {}
+        self._seen_stored = {}
         # Who moves a camera to the archive (owner, 2026-12-05): {'by': the pilot's name, 'pc': this PC's name}.
         self.archive_author = lambda: {}
         self._scanning = False
@@ -111,6 +133,8 @@ class Devices(QObject):
                 d.execute('ALTER TABLE devices ADD COLUMN last_observed_at INTEGER NOT NULL DEFAULT 0')
             if 'archived_at' not in cols:
                 d.execute('ALTER TABLE devices ADD COLUMN archived_at INTEGER NOT NULL DEFAULT 0')
+            if 'last_seen_address' not in cols:
+                d.execute("ALTER TABLE devices ADD COLUMN last_seen_address TEXT NOT NULL DEFAULT ''")
             d.execute(
                 'CREATE TABLE IF NOT EXISTS streams(id TEXT PRIMARY KEY,device_id TEXT NOT NULL,name TEXT NOT NULL,kind TEXT NOT NULL,port INTEGER NOT NULL,path TEXT NOT NULL,protocol TEXT NOT NULL,enabled INTEGER NOT NULL DEFAULT 1)'
             )
@@ -120,7 +144,7 @@ class Devices(QObject):
             # Names the station made up are not names: such cameras show their ID.
             d.execute("UPDATE devices SET name='' WHERE name='OpenIPC '||host OR name='Камера '||host")
             rows = d.execute(
-                'SELECT id,name,type,host,port,connection,notes,active,identity_json,last_observed_at,archived_at FROM devices ORDER BY name'
+                'SELECT id,name,type,host,port,connection,notes,active,identity_json,last_observed_at,archived_at,last_seen_address FROM devices ORDER BY name'
             ).fetchall()
             srows = d.execute(
                 'SELECT id,device_id,name,kind,port,path,protocol,enabled FROM streams ORDER BY name'
@@ -145,6 +169,7 @@ class Devices(QObject):
                 'openipcIdentity': identity,
                 'onboardingState': onboarding_state,
                 'lastObservedAt': r[9],
+                'lastSeenAddress': r[11],
                 'archived': bool(r[10]),
                 'archivedAt': r[10],
                 'archiveInfo': dict(identity.get('archive') or {}) if r[10] else {},
@@ -498,20 +523,34 @@ class Devices(QObject):
     def deleteManyArchived(self, ids):
         """«Видалити вибрані (N)»: only archived cameras, one write and one reload; each one forgotten as above."""
         archived = {x['id'] for x in self._items if x.get('archived')}
-        wanted = [str(did) for did in dict.fromkeys(ids or []) if str(did) in archived]
-        if not wanted:
+        return self._forget([str(did) for did in dict.fromkeys(ids or []) if str(did) in archived])
+
+    @Slot(str, result=bool)
+    def forgetDevice(self, did):
+        """The ⚙ of a camera that is not online → «Видалити» (owner, 2026-12-05): after the dialog's confirmation the
+        camera is forgotten completely, as «Видалити» from the archive does."""
+        if not any(x.get('id') == did and not x.get('archived') for x in self._items):
+            return False
+        return self._forget([did]) == 1
+
+    def _forget(self, ids):
+        """Forgets these cameras completely: one write and one reload for any number of them."""
+        if not ids:
             return 0
         with self._connect() as d:
-            for did in wanted:
+            for did in ids:
                 d.execute('DELETE FROM streams WHERE device_id=?', (did,))
                 d.execute('DELETE FROM devices WHERE id=?', (did,))
+        for did in ids:
+            self._seen.pop(did, None)
+            self._seen_stored.pop(did, None)
         self._load()
         self.changed.emit()
         self.streamsChanged.emit()
         self.deviceRemoved.emit()
-        for did in wanted:
+        for did in ids:
             self.deviceForgotten.emit(did)
-        return len(wanted)
+        return len(ids)
 
     @Slot(str)
     def removeDevice(self, did):
@@ -768,12 +807,40 @@ class Devices(QObject):
             return False
         with self._connect() as d:
             changed = d.execute(
-                "UPDATE devices SET last_observed_at=strftime('%s','now') WHERE host=?", (address,)
+                "UPDATE devices SET last_observed_at=strftime('%s','now'),last_seen_address=host WHERE host=?",
+                (address,),
             ).rowcount
         if changed:
             self._load()
             self.changed.emit()
         return changed > 0
+
+    def noteSeen(self, did, address='', now=None):
+        """A connection of the camera answers (connections_runtime): when and at which address it was seen last, for
+        the ⚙ of a camera that is not online (owner, 2026-12-05). In memory at once, on disk at most once a minute
+        (or when the address changes); nothing is announced and the camera's record is not touched (a changed record
+        would rebuild the home cards at every probe): the probe's own change refreshes the screen."""
+        now = int(time.time() if now is None else now)
+        item = next((x for x in self._items if x.get('id') == did), None)
+        if item is None:
+            return False
+        address = str(address or '').strip() or self._seen.get(did, (0, ''))[1] or item.get('lastSeenAddress') or ''
+        self._seen[did] = (now, address)
+        stored = self._seen_stored.get(did, (0, None))
+        if now - stored[0] < SEEN_WRITE_S and stored[1] == address:
+            return True
+        self._seen_stored[did] = (now, address)
+        with self._connect() as d:
+            d.execute('UPDATE devices SET last_observed_at=?,last_seen_address=? WHERE id=?', (now, address, did))
+        return True
+
+    @Slot(str, result=str)
+    def lastSeenText(self, did):
+        item = next((x for x in self._items if x.get('id') == did), {})
+        at, address = self._seen.get(did, (0, ''))
+        if int(item.get('lastObservedAt') or 0) > at:  # a search saw it later
+            at, address = item.get('lastObservedAt'), item.get('lastSeenAddress')
+        return seen_text(at, address)
 
     @Slot(str, str, str, int, str, str, result=str)
     def addStream(self, did, name, kind, port, path, protocol):

@@ -29,6 +29,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 APP = ROOT / "src" / "app"
+CLIP = Path(__file__).with_name("flight.h265")  # what the camera sends (video.DEFAULT_CLIP)
 ADMIN_PORT = 8099
 DEVICE_ID = "vcam01"
 
@@ -185,7 +186,8 @@ class Run:
 
 def clean_picture(t, host, logins, api, loss, seconds=8.0):
     """The station's own flight video path (RTSP over UDP → relay → FFmpeg) with loss on the way (owner,
-    2026-12-05, «А + Г»): (frames shown, of them not one of the clip's clean frames, key frames asked)."""
+    2026-12-05, «А + Г»): (frames shown, of them not one of the clip's clean frames, key frames asked, of them
+    a flat white middle — the decode probe's timing square that once flashed on the simulator's screen)."""
     import hashlib
     import threading
 
@@ -197,7 +199,7 @@ def clean_picture(t, host, logins, api, loss, seconds=8.0):
         plane = frame.planes[0]
         return hashlib.sha1(bytes(plane)[: plane.line_size * frame.height]).hexdigest()
 
-    with av.open(str(APP / "probe" / "decode-probe.h265")) as container:
+    with av.open(str(CLIP), format="hevc") as container:
         clean = {digest(f) for f in container.decode(video=0)}
     asked = []
 
@@ -212,10 +214,10 @@ def clean_picture(t, host, logins, api, loss, seconds=8.0):
     pulled = low_latency_player.open_pulled(
         f"rtsp://{user}:{password}@{host}:554/stream=0", dict(low_latency_player.DEMUX_OPTIONS)
     )
-    shown = broken = 0
+    shown = broken = white = 0
     try:
         if pulled is None:
-            return 0, 0, 0
+            return 0, 0, 0, 0
         stream = pulled.streams.video[0]
         stream.codec_context.thread_type = "NONE"
         end = time.monotonic() + seconds
@@ -223,6 +225,7 @@ def clean_picture(t, host, logins, api, loss, seconds=8.0):
             for frame in packet.decode():
                 shown += 1
                 broken += digest(frame) not in clean
+                white += flat_white_middle(frame)
             if time.monotonic() > end:
                 break
     finally:
@@ -230,7 +233,18 @@ def clean_picture(t, host, logins, api, loss, seconds=8.0):
         if pulled is not None:
             pulled.close()
         t.admin.cmd("відео втрати 0")
-    return shown, broken, len(asked)
+    return shown, broken, len(asked), white
+
+
+def flat_white_middle(frame) -> bool:
+    """The middle half of the picture is one flat white (luma > 230 at every sampled point)."""
+    plane = frame.planes[0]
+    data, stride, w, h = bytes(plane), plane.line_size, frame.width, frame.height
+    return all(
+        data[y * stride + x] > 230
+        for y in range(h // 4 + 8, 3 * h // 4 - 8, 16)
+        for x in range(w // 4 + 8, 3 * w // 4 - 8, 16)
+    )
 
 
 def rtp_packets(host, seconds=2.0, path="/stream=0") -> int:
@@ -478,7 +492,8 @@ def run(host, log=print) -> bool:
     lossy = rtp_packets(host)
     t.admin.cmd("відео втрати 0")
     t.check("втрати на відео працюють (≈30 % менше пакетів)", 0.5 * clean < lossy < 0.85 * clean, (clean, lossy))
-    shown, broken, asked = clean_picture(t, host, passwords.http_logins(host), api, loss=2)
+    shown, broken, asked, white = clean_picture(t, host, passwords.http_logins(host), api, loss=2)
+    t.check("у відео камери немає білого прямокутника посередині", shown > 10 and white == 0, (shown, white))
     t.check("при 2 % втрат на екран не потрапив жоден битий кадр", shown > 10 and broken == 0, (shown, broken))
     t.check("після схованого кадру станція просить у камери повний кадр", asked > 0, asked)
 
