@@ -14,7 +14,7 @@ ZeroTier); over a static IP or Starlink's public address the camera sends video 
 Only fixed, validated values ever go into the commands.
 
 «Захист від втрат» (owner, 2026-12-05): every preset says whether the camera adds spare packets to the video
-(video_fec: «Авто», «Увімкнено», «Вимкнено»; «Авто» in the «Авто» mode too). The spares take part of the
+(video_fec: «Авто», «Увімкнено», «Вимкнено»; the «Авто» mode has its own, kept with its limits). The spares take part of the
 bitrate the pilot chose, never more: while they go, the main stream's encoder gets the bitrate minus their
 share (setReserve), and everything shown here (presets, «ЗАРАЗ», the flight bar) stays the pilot's figure.
 """
@@ -79,6 +79,8 @@ AUTO_LIMIT_DEFAULTS = {
     "minFps": 15,
     "maxDelayMs": 150,
     "reaction": "normal",
+    # «Захист від втрат» in the «Авто» mode (owner, «Тести 2.0.51»): the same choice as in every preset.
+    "fec": "auto",
 }
 AUTO_KBPS_RANGE = (100, 12288)  # owner, 2026-12-03: the lowest bitrate may be 100 kbit/s
 AUTO_FPS_RANGE = (5, 120)
@@ -96,6 +98,8 @@ def validate_limit(key, value):
     if key == "maxDelayMs" and AUTO_DELAY_RANGE[0] <= int(value) <= AUTO_DELAY_RANGE[1]:
         return int(value)
     if key == "reaction" and value in REACTIONS:
+        return value
+    if key == "fec" and value in video_fec.MODES:
         return value
     raise ValueError("limit")
 
@@ -982,7 +986,7 @@ class VideoPresetsRuntime(Simulated, QObject):
 
     def _fec_mode(self):
         if self.auto:
-            return "auto"
+            return self._limits()["fec"]  # «Авто»: its own choice, kept with its limits
         key = self.activeKey
         preset = self._preset(key) if key else None
         return (preset or {}).get("fec", "auto")

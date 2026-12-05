@@ -836,7 +836,12 @@ def test_every_preset_has_its_loss_protection_and_auto_is_the_default(tmp_path):
     rt.apply("5")
     assert rt.fecMode == "off", "the active preset's choice"
     rt.setAuto(True)
-    assert rt.fecMode == "auto", "«Авто» mode: «Авто»"
+    assert rt.fecMode == "auto", "«Авто» mode: its own choice, «Авто» by default"
+    assert rt.setAutoLimit("fec", "on") and rt.fecMode == "on", "«Авто» mode: kept with its limits"
+    assert not rt.setAutoLimit("fec", "??") and rt.autoLimits["fec"] == "on"
+    assert make(tmp_path)[0].autoLimits["fec"] == "on", "saved in the presets file"
+    rt.setAuto(False)
+    assert rt.fecMode == "off", "a preset again: the preset's own choice"
     assert (
         vp.validate({"name": "x", "size": "1280x720", "fps": 30, "bitrateKbps": 1024, "gopS": 1, "fec": "??"})["fec"]
         == "auto"

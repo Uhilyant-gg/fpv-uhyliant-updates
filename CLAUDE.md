@@ -86,7 +86,8 @@
   asks again, holds a packet ≤15 ms. The station sends the percent in each status request: 0 with no losses,
   12/18/25 % by the loss (5 s window), down after 10 quiet s, off after 30; the spares come out of the preset's
   bitrate (VideoPresetsRuntime.setReserve), never on top. Per preset «Захист від втрат»: Авто (default, only
-  scattered losses) / Увімкнено / Вимкнено. «Зв’язок» → line «Захист від втрат». Pulled UDP video now goes
+  scattered losses) / Увімкнено / Вимкнено. «Авто» (row 1) has the same switch since «Тести 2.0.51» (owner's remark; NOT released): kept with
+  the shared limits (_autoLimits["fec"], default Авто), fecMode follows it while «Авто» drives the camera. «Зв’язок» → line «Захист від втрат». Pulled UDP video now goes
   through the station's own RTSP client (rtsp_udp.py, FFmpeg's way only as a fallback), so all four kinds get
   spares and loss figures (link_doctor now sees losses in pull modes too). Checked: WSL (x86 build) copies,
   spares from the same port, CPU 0.5 % at 2 Mbit/s; real H.265 decode with losses. Test day: CPU on the
