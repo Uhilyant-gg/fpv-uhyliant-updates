@@ -725,6 +725,24 @@ class SetupSimRuntime(QObject):
             'usbText': camera_features.usb_text(features),
         }
 
+    def _camera_agent(self, lost):
+        """«Керування дроном через станцію» for show (P0.12 step 1): the OSD «Керування по IP» follows the same
+        link as the video. The control frames go 50×/s, so the camera's last one is a few ms old; lost packets
+        lose control frames too; «Обрив відео» = the camera does not answer. Nothing is switched on the camera."""
+        t = self._elapsed()
+        if lost:
+            link = {'on': True, 'answering': False, 'state': '', 'ageMs': None, 'lossPct': None, 'rttMs': None}
+            text = 'камера не відповідає'
+        else:
+            age = 8 + round(9 * abs(math.sin(t * 3.1)))
+            if self._has('weak') and int(t * 1.7) % 4 == 0:
+                age += 110  # a few control frames in a row lost: the camera's last one is older
+            loss = self._loss_pct() if (self._has('loss') or self._has('weak')) else 0.0
+            rtt = self._drone_ms()
+            link = {'on': True, 'answering': True, 'state': 'active', 'ageMs': age, 'lossPct': loss, 'rttMs': rtt}
+            text = f'керування йде · затримка {rtt} мс · польотник приймає канали ✓'
+        return {'enabled': True, 'text': text, 'link': link}
+
     def _camera_guard(self):
         """«Перевірити камеру»: the camera's answers for show, read by the station's own check."""
         answers = {
@@ -854,6 +872,7 @@ class SetupSimRuntime(QObject):
                 'zerotierText': '',
             },
             'cameraGuard': self._camera_guard(),
+            'cameraAgent': self._camera_agent(lost),
             'cameraFeatures': self._camera_features(),
             'fcLink': {
                 'text': ('даних немає · ' if self._has('telemetry') or lost else 'дані надходять · ')

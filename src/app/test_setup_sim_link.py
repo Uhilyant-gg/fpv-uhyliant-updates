@@ -132,3 +132,17 @@ def test_this_pcs_network_and_dns_are_simulated_and_nothing_is_reached():
     assert not measured and not dns.running, 'the simulation pings no server'
     sim.stop()
     assert dns.results == [] and pc.state['state'] == 'unknown'
+
+
+def test_control_over_ip_follows_the_link():
+    """OSD «Керування по IP» (P0.12 step 1) in the simulation: fresh and lossless when the link is good, the
+    same loss as the video when packets are lost, the camera silent when the video is lost."""
+    sim, _ = _sim()
+    agent = sim.values('cameraAgent')
+    assert agent['enabled'] and agent['link']['answering'] and agent['link']['state'] == 'active'
+    assert agent['link']['ageMs'] < 100 and agent['link']['lossPct'] == 0.0
+    sim.setScenario('loss')
+    assert sim.values('cameraAgent')['link']['lossPct'] == LOSS_PCT
+    sim.setScenario('dropout')
+    link = sim.values('cameraAgent')['link']
+    assert not link['answering'] and link['ageMs'] is None

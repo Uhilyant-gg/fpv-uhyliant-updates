@@ -385,3 +385,70 @@ def test_disconnecting_the_camera_switches_control_off_on_the_ground_only(tmp_pa
     shell.ran.clear()
     agent._ask_status()
     assert not agent.enabled and shell.ran == [ca.STOP] and actions.feeding is False
+
+
+def test_control_loss_from_the_counts():
+    assert ca.control_loss([]) is None and ca.control_loss([(10, 10)]) is None
+    assert ca.control_loss([(0, 0), (20, 20)]) is None, "too few frames sent to tell"
+    assert ca.control_loss([(0, 0), (100, 100)]) == 0.0
+    assert ca.control_loss([(0, 0), (50, 48), (200, 194)]) == 3.0
+    assert ca.control_loss([(0, 0), (100, 105)]) == 0.0, "never below zero"
+
+
+class AnswerSock(Sock):
+    """Answers each status request the way the agent does: its state, the frames taken, the age."""
+
+    def __init__(self):
+        super().__init__()
+        self.answers = []
+        self.taken = 0
+        self.frames = 0
+        self.age = 12
+        self.state = 1
+
+    def sendto(self, data, addr):
+        super().sendto(data, addr)
+        if data[3] == 1:
+            self.frames += 1
+            self.taken += 1 if self.frames % 50 else 0  # one frame in 50 lost on the way
+        if data[3] == 2:
+            body = b"UH\x02\x82" + data[4:8] + struct.pack("<BIIHB", self.state, self.taken, 0, self.age, 0)
+            self.answers.append(body + ca.mac(b"k" * 16, body))
+
+    def recv(self, n):
+        if not self.answers:
+            raise BlockingIOError
+        return self.answers.pop(0)
+
+
+def test_osd_control_link_age_and_loss(tmp_path):
+    agent, shell, _, telemetry, actions = make(tmp_path)
+    sock = AnswerSock()
+    agent._socket_factory = lambda h: sock
+    assert agent.link == {"on": False}
+    agent.setEnabled(True)
+    link = agent.link
+    assert link["on"] and not link["answering"] and link["ageMs"] is None, "no answer yet"
+    for _ in range(4):
+        for _ in range(25):
+            agent._send()
+        agent._ask_status()
+        agent._read_answers()
+    link = agent.link
+    assert link["answering"] and link["state"] == "active" and link["ageMs"] == 12
+    assert link["lossPct"] == 2.7 and link["rttMs"] is not None
+    sock.state, sock.age = 3, 900
+    agent._ask_status()
+    agent._read_answers()
+    assert agent.link["state"] == "failsafe" and agent.link["ageMs"] == 900
+    agent._status_at -= ca.ANSWER_MAX_AGE + 0.1
+    assert not agent.link["answering"] and agent.link["ageMs"] is None, "an old answer is not shown as fresh"
+
+
+def test_simulation_switches_nothing_on_the_camera(tmp_path):
+    agent, shell, *_ = make(tmp_path)
+    agent.simulate(lambda: {"enabled": True, "link": {"on": True, "answering": True, "ageMs": 15}})
+    assert agent.enabled and agent.link["ageMs"] == 15
+    agent.setEnabled(True)
+    agent.setEnabled(False)
+    assert not shell.files and not shell.ran
