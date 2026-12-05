@@ -52,7 +52,6 @@ from pathlib import Path
 
 import camera_metrics
 from PySide6.QtCore import Property, QObject, Qt, QTimer, Signal, Slot
-from simulation import NOT_SIMULATED, Simulated
 
 UDP_PORT = 5770
 # 2: HMAC-SHA256 tag instead of the key; 3: status with the camera's health and /metrics; 4: copies of control
@@ -186,7 +185,7 @@ def takes_channels(sent, read) -> bool | None:
     return all(abs(int(a) - int(b)) <= 15 for a, b in zip(sent[:n], read[:n]))
 
 
-class CameraAgent(Simulated, QObject):
+class CameraAgent(QObject):
     changed = Signal()
     _done = Signal(str, object)
 
@@ -283,8 +282,6 @@ class CameraAgent(Simulated, QObject):
     # --- what QML shows ------------------------------------------------------------------
     @Property(bool, notify=changed)
     def enabled(self):
-        if (v := self.simulated("enabled")) is not NOT_SIMULATED:
-            return v
         return self._enabled
 
     @Property(bool, notify=changed)
@@ -305,14 +302,10 @@ class CameraAgent(Simulated, QObject):
 
     @Property(str, notify=changed)
     def message(self):
-        if (v := self.simulated("message")) is not NOT_SIMULATED:
-            return v
         return self._message
 
     @Property(str, notify=changed)
     def text(self):
-        if (v := self.simulated("text")) is not NOT_SIMULATED:
-            return v
         if not self._enabled:
             return "вимкнено"
         if self._busy:
@@ -339,8 +332,6 @@ class CameraAgent(Simulated, QObject):
     @Property("QVariantMap", notify=changed)
     def report(self):
         """The camera's health from the agent: {} while the agent does not run or does not answer."""
-        if (v := self.simulated("report")) is not NOT_SIMULATED:
-            return v
         return self._report()
 
     def _report(self):
@@ -359,8 +350,6 @@ class CameraAgent(Simulated, QObject):
     @Property(str, notify=changed)
     def agentText(self):
         """«Обладнання» → «Камера»: is our agent on the camera and answering."""
-        if (v := self.simulated("agentText")) is not NOT_SIMULATED:
-            return v
         if not self._binary.is_file():
             return ""
         if self._busy:
@@ -381,8 +370,6 @@ class CameraAgent(Simulated, QObject):
     def link(self):
         """The control link as the camera sees it, for the OSD «Керування по IP» (P0.12 step 1): how long ago the
         camera got the last control frame, how many frames were lost on the way, and the agent's state."""
-        if (v := self.simulated("link")) is not NOT_SIMULATED:
-            return v
         if not self._enabled:
             return {"on": False}
         st = self._status
@@ -425,8 +412,6 @@ class CameraAgent(Simulated, QObject):
     @Slot(bool)
     def setEnabled(self, on):
         on = bool(on)
-        if self.simulating:
-            return  # the simulation only shows the control; nothing is switched on the camera
         if on == self._enabled or self._busy:
             return
         if self._armed():
@@ -529,7 +514,7 @@ class CameraAgent(Simulated, QObject):
 
     def _ensure(self):
         """Every few seconds: the connected camera has our agent answering; start it (status only) if not."""
-        if self.simulating or self._busy or self._enabled or not self._binary.is_file():
+        if self._busy or self._enabled or not self._binary.is_file():
             return
         device = getattr(self._devices, "activeId", "") or ""
         if not device or time.monotonic() < self._next_try:
@@ -754,8 +739,7 @@ class CameraAgent(Simulated, QObject):
         self._stop_sending()
         self._device = ""
         self.changed.emit()
-        if not self.simulating:
-            self._ensure_timer.start()
+        self._ensure_timer.start()
 
     def close(self):
         """The station quits: the agent must not stay on the camera. On the ground it is stopped; maybe in

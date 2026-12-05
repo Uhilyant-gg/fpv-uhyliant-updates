@@ -3,8 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 // Sound from the camera, minimal (owner, 2026-12-02): loudness on this PC (🔊 turns it on/off), the
-// camera's microphone and its sensitivity, the sound quality. While the flight screen is being set up
-// (setupSim.active) the controls only look real: nothing goes to a camera, nothing plays.
+// camera's microphone and its sensitivity, the sound quality.
 Item {
  Theme { id: theme }
  id: root
@@ -15,19 +14,17 @@ Item {
  implicitWidth: 330
  implicitHeight: column.implicitHeight + 24
 
- readonly property bool demo: typeof setupSim !== "undefined" && setupSim !== null && setupSim.active
- readonly property var sim: demo ? setupSim.audio : ({})
- readonly property bool supported: demo || cameraFeatures.audioSupported
- readonly property bool muted: demo ? sim.muted === true : cameraAudio.muted
- readonly property int volume: demo ? Number(sim.volume || 0) : cameraAudio.volume
- readonly property bool mic: demo ? sim.mic === true : cameraFeatures.micEnabled
- readonly property int micVolume: demo ? Number(sim.micVolume || 0) : cameraFeatures.micVolume
- readonly property int rate: demo ? Number(sim.rate || 8000) : cameraFeatures.micRate
- function setMuted(v) { if (demo) setupSim.setAudio("muted", v); else cameraAudio.setMuted(v) }
- function setVolume(v) { if (demo) setupSim.setAudio("volume", v); else cameraAudio.setVolume(v) }
- function setMic(v) { if (demo) setupSim.setAudio("mic", v); else cameraFeatures.setMicEnabled(v) }
- function setMicVolume(v) { if (demo) setupSim.setAudio("micVolume", v); else cameraFeatures.setMicVolume(v) }
- function setRate(v) { if (demo) setupSim.setAudio("rate", v); else cameraFeatures.setMicRate(v) }
+ readonly property bool supported: cameraFeatures.audioSupported
+ readonly property bool muted: cameraAudio.muted
+ readonly property int volume: cameraAudio.volume
+ readonly property bool mic: cameraFeatures.micEnabled
+ readonly property int micVolume: cameraFeatures.micVolume
+ readonly property int rate: cameraFeatures.micRate
+ function setMuted(v) { cameraAudio.setMuted(v) }
+ function setVolume(v) { cameraAudio.setVolume(v) }
+ function setMic(v) { cameraFeatures.setMicEnabled(v) }
+ function setMicVolume(v) { cameraFeatures.setMicVolume(v) }
+ function setRate(v) { cameraFeatures.setMicRate(v) }
 
  component IconButton: Button {
   property string glyph: ""
@@ -57,7 +54,7 @@ Item {
    IconButton { glyph: "✕"; onClicked: root.closeRequested() }
   }
   // Only what goes wrong is said: no sound in the firmware, the camera not answering...
-  Text { objectName: "audioState"; visible: !root.demo && !cameraAudio.playing; text: cameraAudio.text; color: root.sub; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true }
+  Text { objectName: "audioState"; visible: !cameraAudio.playing; text: cameraAudio.text; color: root.sub; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true }
 
   RowLayout { // loudness on this PC; 🔊 turns the sound on and off (M)
    visible: root.supported
@@ -102,6 +99,6 @@ Item {
    text: "Зміни мікрофона на мить перезапускають відео камери."
    color: root.sub; font.pixelSize: 11; wrapMode: Text.Wrap; Layout.fillWidth: true
   }
-  Text { objectName: "audioMessage"; visible: !root.demo && cameraFeatures.message !== ""; text: cameraFeatures.message; color: root.green; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true }
+  Text { objectName: "audioMessage"; visible: cameraFeatures.message !== ""; text: cameraFeatures.message; color: root.green; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true }
  }
 }

@@ -24,7 +24,6 @@ import threading
 import time
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
-from simulation import NOT_SIMULATED, Simulated
 
 POLL_MS = 15000
 
@@ -285,7 +284,7 @@ def audio_text(features: dict) -> str:
     return f"мікрофон увімкнено · {audio.get('rate', 8000) // 1000} кГц"
 
 
-class CameraFeaturesRuntime(Simulated, QObject):
+class CameraFeaturesRuntime(QObject):
     changed = Signal()
     _read = Signal(str, object)
     _applied = Signal(str, object)
@@ -329,14 +328,10 @@ class CameraFeaturesRuntime(Simulated, QObject):
     # --- what QML shows -------------------------------------------------------
     @Property("QVariantMap", notify=changed)
     def features(self):
-        if (v := self.simulated('features')) is not NOT_SIMULATED:
-            return v
         return dict(self._features)
 
     @Property(str, notify=changed)
     def usbText(self):
-        if (v := self.simulated('usbText')) is not NOT_SIMULATED:
-            return v
         return usb_text(self._features)
 
     @Property(str, notify=changed)
@@ -362,8 +357,6 @@ class CameraFeaturesRuntime(Simulated, QObject):
 
     @Property(str, notify=changed)
     def healthText(self):
-        if (v := self.simulated('healthText')) is not NOT_SIMULATED:
-            return v
         return health_text(self._features)
 
     def warning(self) -> str:

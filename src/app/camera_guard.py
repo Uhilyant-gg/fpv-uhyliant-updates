@@ -30,7 +30,6 @@ import threading
 import time
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
-from simulation import NOT_SIMULATED, Simulated
 
 NOTE_EVERY_MS = 20000
 WATCH_ARMED_MS = 500  # a changed arm state is noted on the camera at once, not at the next 20 s note
@@ -217,7 +216,7 @@ def report_text(lines: list[dict]) -> str:
     return "✓ Камера в порядку" if not bad else "⚠ " + "; ".join(f"{b['name']}: {b['text']}" for b in bad)
 
 
-class CameraGuard(Simulated, QObject):
+class CameraGuard(QObject):
     changed = Signal()
     _done = Signal(str, object)
 
@@ -255,8 +254,6 @@ class CameraGuard(Simulated, QObject):
 
     @Property("QVariantList", notify=changed)
     def report(self):
-        if (v := self.simulated("report")) is not NOT_SIMULATED:
-            return v
         return self._report
 
     @Property(str, notify=changed)
@@ -274,8 +271,6 @@ class CameraGuard(Simulated, QObject):
 
     @Property(str, notify=changed)
     def message(self):
-        if (v := self.simulated("message")) is not NOT_SIMULATED:
-            return v
         return self._message
 
     def start(self):
@@ -299,10 +294,6 @@ class CameraGuard(Simulated, QObject):
 
     def _armed_now(self) -> bool | None:
         """True / False as the flight controller says; None = unknown (no fresh telemetry)."""
-        if self.simulating:
-            # The telemetry is the simulation's: a real camera is told «unknown», so its guard neither turns
-            # Wi-Fi off nor restarts the network because of a simulated flight.
-            return None
         try:
             value = self._armed()
         except Exception:  # noqa: BLE001 - unknown
@@ -353,10 +344,6 @@ class CameraGuard(Simulated, QObject):
     def _check(self, host, device):
         if self._busy:
             return
-        if self.simulating:
-            # The simulation shows its own camera check; nothing reaches a real camera.
-            self.changed.emit()
-            return
         if not host:
             self._message = "Камера не підключена"
             self.changed.emit()
@@ -395,9 +382,7 @@ class CameraGuard(Simulated, QObject):
             return
         self._report_for = device
         on_ground = ground and self._on_ground is not None and bool(self._on_ground())
-        if self.simulating:
-            self._message = "Налаштування екрана: камеру не перезавантажено"
-        elif self._armed_now() is None and not on_ground:
+        if self._armed_now() is None and not on_ground:
             self._message = "Станція не знає, чи дрон заармлено (немає телеметрії): камеру не перезавантажую"
         elif self._armed_now() is True:
             self._message = "Дрон заармлено: камеру не перезавантажую"

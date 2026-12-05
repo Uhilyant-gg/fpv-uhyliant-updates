@@ -16,7 +16,6 @@ from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 import starlink_dish as sd
 import starlink_mount as sm
 from starlink_safety import StarlinkUpdateGate
-from simulation import NOT_SIMULATED, Simulated
 
 POLL_MS = 3000
 LOCATION_EVERY_S = 30  # while the dish gives its position
@@ -25,7 +24,7 @@ SKY_MAP_EVERY_S = 30  # the sky map changes slowly (the dish fills it as satelli
 HISTORY_EVERY_S = 10  # the dish's quality: its per-second history, 5 minutes of it
 
 
-class StarlinkRuntime(Simulated, QObject):
+class StarlinkRuntime(QObject):
     changed = Signal()
     _status = Signal(object)
     _cause = Signal(str)
@@ -89,36 +88,26 @@ class StarlinkRuntime(Simulated, QObject):
     # --- properties ------------------------------------------------------------
     @Property(bool, notify=changed)
     def available(self):
-        if (v := self.simulated('available')) is not NOT_SIMULATED:
-            return v
         return self._available
 
     @Property("QVariantMap", notify=changed)
     def status(self):
-        if (v := self.simulated('status')) is not NOT_SIMULATED:
-            return v
         return dict(self._data)
 
     @Property(str, notify=changed)
     def reason(self):
         """Why there is no dish data, in plain words."""
-        if (v := self.simulated('reason')) is not NOT_SIMULATED:
-            return v
         return self._reason
 
     @Property("QVariantMap", notify=changed)
     def position(self):
         """The dish's (the drone's) position when Starlink gives it: {lat, lon, alt}; else empty."""
-        if (v := self.simulated('position')) is not NOT_SIMULATED:
-            return v
         return dict(self._position)
 
     @Property("QVariantMap", notify=changed)
     def mount(self):
         """How the dish is turned to the drone's nose: {angle (-1 unknown), source manual|auto|"", autoAngle,
         samples, needed}."""
-        if (v := self.simulated('mount')) is not NOT_SIMULATED:
-            return v
         saved = self._mount_store.get(self._device_id())
         angle, source = (saved['manual'], 'manual') if saved['manual'] is not None else (saved['auto'], 'auto')
         return {
@@ -132,8 +121,6 @@ class StarlinkRuntime(Simulated, QObject):
     @Property(float, notify=changed)
     def droneHeading(self):
         """The drone's heading from the dish (its heading less the mount angle); -1 when not known."""
-        if (v := self.simulated('droneHeading')) is not NOT_SIMULATED:
-            return v
         angle = self.mount['angle']
         if not self._available or angle < 0:
             return -1.0
@@ -146,8 +133,6 @@ class StarlinkRuntime(Simulated, QObject):
     @Property(float, notify=changed)
     def dishHeading(self):
         """The dish's own heading (the reading the station trusts), degrees; -1 when not known."""
-        if (v := self.simulated('dishHeading')) is not NOT_SIMULATED:
-            return v
         if not self._available:
             return -1.0
         source = sm.preferred_source(self._data, self._mount_store.get(self._device_id())['autoSource'])
@@ -172,21 +157,15 @@ class StarlinkRuntime(Simulated, QObject):
     @Property("QVariantMap", notify=changed)
     def skyMap(self):
         """The dish's sky map: {rows, cols, snr: [-1 not seen yet | 0…1 how clear]}; empty until it sends one."""
-        if (v := self.simulated('skyMap')) is not NOT_SIMULATED:
-            return v
         return dict(self._sky_map)
 
     @Property("QVariantMap", notify=changed)
     def safety(self):
-        if (v := self.simulated('safety')) is not NOT_SIMULATED:
-            return v
         return dict(self._safety)
 
     @Property("QVariantMap", notify=changed)
     def quality(self):
         """The link quality: pct (last minute), series (5 min), traffic; empty until the dish answers."""
-        if (v := self.simulated('quality')) is not NOT_SIMULATED:
-            return v
         if not self._quality:
             return {}
         return {**self._quality, "flightMb": round(self._flight_bytes / 1e6, 1)}
@@ -221,8 +200,6 @@ class StarlinkRuntime(Simulated, QObject):
 
     @Property(str, notify=changed)
     def lastOutageCause(self):
-        if (v := self.simulated('lastOutageCause')) is not NOT_SIMULATED:
-            return v
         return self._last_cause
 
     def warning(self) -> str:

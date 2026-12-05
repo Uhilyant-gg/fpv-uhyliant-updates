@@ -51,13 +51,15 @@ ApplicationWindow {
     property string selectedStreamId: streamWorkspace.state.primaryId || ""
     property string secondaryStreamId: streamWorkspace.state.secondaryId || ""
     readonly property bool pipEnabled: videoWorkspaceRuntime.pipEnabled
-    property bool setupMode: setupSim.active
+    property bool setupMode: setupScreen.active
     onSetupModeChanged: {
         w.mainSource = -1;
         extraWindows.setDemo(setupMode);
     }
-    property var t: setupMode ? setupSim.telemetry : telemetryRuntime.telemetry
-    property var vd: setupMode ? setupSim.video : videoRuntime.diagnostics
+    // Setting up the flight screen: only the OSD gets still sample numbers (setup_screen.py); everything else
+    // (the flight bar, «Зв’язок», «Обладнання», the map) shows what the station really has (owner, 2026-12-05).
+    property var t: setupMode ? setupScreen.telemetry : telemetryRuntime.telemetry
+    property var vd: setupMode ? setupScreen.video : videoRuntime.diagnostics
     property var sd: secondaryVideoRuntime.diagnostics
     property var ext: linkDiagnostics.externalNavigation
     property var net: linkDiagnostics.network
@@ -272,8 +274,8 @@ ApplicationWindow {
         videoDelay.setVideoSink(sink);
     }
     property bool linkWatchActive: connected
-    // The drone's way on the map is kept for the whole time on the flight screen (real or simulated).
-    property bool trackActive: (connected) || setupMode
+    // The drone's way on the map is kept for the whole time on the flight screen.
+    property bool trackActive: connected
     onTrackActiveChanged: flightTrack.setActive(trackActive)
     onLinkWatchActiveChanged: {
         linkMonitor.setActive(linkWatchActive);
@@ -342,10 +344,7 @@ ApplicationWindow {
         } else if (key === "rec") {
             var on = dvrRuntime.recording;
             if ((pos === 2) !== on && (pos === 2 || pos === 0)) {
-                if (setupMode)
-                    setupSim.toggleRecording();
-                else
-                    dvrRuntime.toggle();
+                dvrRuntime.toggle();
             }
         }
     }
@@ -661,8 +660,7 @@ ApplicationWindow {
     Shortcut {
         sequence: "M"
         enabled: pages.currentIndex === 1
-        // In the simulation the sound panel's controls only look real: M flips them, nothing reaches the camera.
-        onActivated: setupMode ? setupSim.setAudio("muted", !setupSim.audio.muted) : cameraAudio.toggleMute()
+        onActivated: cameraAudio.toggleMute()
     }
     Shortcut {
         sequence: "1"
@@ -735,8 +733,8 @@ ApplicationWindow {
     }
     Shortcut {
         sequence: "F9"
-        enabled: (connected) || setupMode
-        onActivated: setupMode ? setupSim.toggleRecording() : dvrRuntime.toggle()
+        enabled: connected
+        onActivated: dvrRuntime.toggle()
     }
     // Ctrl+Shift+D opens «Зв’язок» (the station's state and the file for the developer; owner, 2.0.46 tests).
     Shortcut {
@@ -762,7 +760,7 @@ ApplicationWindow {
             onOpenWhatsNew: whatsNewPopup.open()
             onOpenCameraFlash: flashPopup.open()
             onOpenInstructions: w.openInstructions("")
-            onOpenFlightScreenSettings: setupSim.start()
+            onOpenFlightScreenSettings: setupScreen.start()
             onOpenAccount: w.openAccount("profile")
             onOpenServerSettings: w.openAccount("server")
             onAddServer: firstRunWizard.beginServer()
@@ -801,7 +799,7 @@ ApplicationWindow {
             onConnectDevice: function (deviceId) {
                 if (groupServer.flights[deviceId] || updater.updateRequired || !canFly(deviceId))
                     return;
-                setupSim.stop();
+                setupScreen.stop();
                 w.connectDevice(deviceId);
                 if (connected)
                     preflightCheck.start();
@@ -846,13 +844,12 @@ ApplicationWindow {
                 anchors.right: parent.right
                 anchors.top: parent.top
                 height: visible ? implicitHeight : 0
-                telemetry: t
-                video: vd
+                telemetry: telemetryRuntime.telemetry
+                video: videoRuntime.diagnostics
                 keysChannel: w.keysChannel
                 cameraName: w.setupMode ? "Налаштування екрана" : devicesModel.activeName
                 presetName: videoPresets.label
-                // In the simulation the simulated camera (its id is "") and its simulated link.
-                linkKind: connectionsRuntime.selected[w.setupMode ? "" : devicesModel.activeId] || ""
+                linkKind: connectionsRuntime.selected[devicesModel.activeId] || ""
                 linkKindLabel: {
                     var k = linkKind;
                     var types = connectionsRuntime.types;
@@ -861,24 +858,24 @@ ApplicationWindow {
                             return types[i].label;
                     return "";
                 }
-                linkStatus: (connectionsRuntime.statuses[w.setupMode ? "" : devicesModel.activeId] || {})[linkKind] || ({})
-                linkHistory: w.setupMode ? setupSim.linkHistory : linkMonitor.history
-                starlinkText: w.setupMode ? setupSim.starlinkText : ""
-                linkLost: w.setupMode ? setupSim.linkLost : linkMonitor.lost
-                linkLostSeconds: w.setupMode ? setupSim.linkLostSeconds : linkMonitor.lostSeconds
-                linkFps: w.setupMode ? setupSim.linkFps : linkMonitor.fps
-                linkWarning: w.setupMode ? setupSim.linkWarning : linkDoctor.level === "warning"
+                linkStatus: (connectionsRuntime.statuses[devicesModel.activeId] || {})[linkKind] || ({})
+                linkHistory: linkMonitor.history
+                linkLost: linkMonitor.lost
+                linkLostSeconds: linkMonitor.lostSeconds
+                linkFps: linkMonitor.fps
+                linkWarning: linkDoctor.level === "warning"
                 onOpenPresets: videoPresetsPopup.open()  // one list for all the cameras: the window has no streams
                 onOpenHardware: hardwarePopup.open()
                 onOpenConnection: connectionPopup.open()
                 onOpenStarlink: starlinkPopup.open()
                 onOpenBroadcastSettings: w.openStationSettings("broadcast")
                 onHideRequested: w.flightBarHidden = true
+                onOpenOsdSettings: w.openOsdSettings()
                 onLostRequested: if (!w.setupMode)
                     lostConfirm.open()
                 onLeaveFlight: {
                     if (w.setupMode)
-                        setupSim.stop();
+                        setupScreen.stop();
                     else if (t.armed !== false && t.connected === true)
                         leaveFlightConfirm.open();
                     else
@@ -971,158 +968,46 @@ ApplicationWindow {
                     z: -2
                 }
                 // Setting up the flight screen (owner, 2026-12-05): a still photo stands in for the camera's video (a
-                // field from a drone, tools/build_setup_background.py). «Показати попередження» puts a bad link on it.
+                // field from a drone, tools/build_setup_background.py).
                 Image {
                     id: setupPicture
                     objectName: "setupVideo"
-                    visible: w.setupMode && (setupSim.videoEffect.lost !== true || setupSim.videoEffect.lastFrame === true)
+                    visible: w.setupMode
                     source: "setup-field.jpg"
                     fillMode: Image.PreserveAspectCrop
                     asynchronous: true
                     // Swapped with a window (the map on the big screen): the picture takes that window's place, like the video.
                     readonly property var box: videoOut.box
-                    readonly property var effect: Object.assign({}, setupSim.videoEffect, {
-                        soft: (setupSim.videoEffect.softs || {})["0"] || 0
-                    })
                     clip: box !== null
                     x: box ? box.x : 0
                     y: box ? box.y : 0
                     width: box ? box.width : parent.width
                     height: box ? box.height : parent.height
                     z: box ? videoOut.z : -1
-                    layer.enabled: w.setupMode && (extraWindows.mainDisplay.adjusted === true || Number(effect.blocks) > 0 || Number(effect.noise) > 0 || Number(effect.soft) > 0)
+                    layer.enabled: w.setupMode && extraWindows.mainDisplay.adjusted === true
                     layer.effect: PictureEffect {
                         settings: extraWindows.mainDisplay
-                        signal: setupPicture.effect
                     }
                 }
-                // Clearly not a flight: the banner, «Показати попередження» (each one for a few seconds, then all is
-                // well again), and leaving. «▾» slides it down out of the way; a small tab at the bottom brings it back.
+                // Not mistaken for a real flight (owner, 2026-12-05, option «А»): a small note in a corner, nothing
+                // else over the video; «Вийти» and «OSD, пресети, пороги» are on the flight bar.
                 Rectangle {
-                    id: setupBanner
-                    objectName: "setupBanner"
+                    objectName: "setupNote"
                     visible: w.setupMode
-                    property bool hidden: false
-                    onVisibleChanged: if (!visible)
-                        hidden = false  // every new setup starts with the banner shown
                     z: 76
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    y: hidden ? parent.height + 4 : parent.height - height - 14
-                    Behavior on y {
-                        NumberAnimation {
-                            duration: 200
-                            easing.type: Easing.OutCubic
-                        }
-                    }
-                    width: Math.min(parent.width - 24, setupColumn.implicitWidth + 28)
-                    height: setupColumn.implicitHeight + 18
-                    radius: 10
-                    color: "#c43a2a05"  // half see-through, like everything over the video
-                    border.color: theme.overlayWarn
-                    border.width: 2
-                    ColumnLayout {
-                        id: setupColumn
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    anchors.margins: 10
+                    width: setupNoteText.implicitWidth + 16
+                    height: setupNoteText.implicitHeight + 8
+                    radius: 6
+                    color: "#99000000"
+                    Text {
+                        id: setupNoteText
                         anchors.centerIn: parent
-                        spacing: 6
-                        RowLayout {
-                            spacing: 8
-                            Layout.alignment: Qt.AlignHCenter
-                            Text {
-                                text: "НАЛАШТУВАННЯ ЕКРАНА — дрона немає, числа-приклади"
-                                color: "white"
-                                font.pixelSize: 15
-                                font.bold: true
-                            }
-                            // OSD elements, presets and warning limits: the station's own OSD settings, over this screen.
-                            SimButton {
-                                objectName: "setupOsd"
-                                text: "OSD, пресети, пороги"
-                                onClicked: w.openOsdSettings()
-                                ToolTip.visible: hovered
-                                ToolTip.text: "Розставити OSD, вибрати пресет, задати пороги попереджень"
-                            }
-                            SimButton {
-                                objectName: "setupDone"
-                                text: "Вийти"
-                                onClicked: setupSim.stop()
-                            }
-                            SimButton {
-                                objectName: "setupHide"
-                                text: "▾"
-                                font.pixelSize: 15
-                                Accessible.name: "Сховати вниз"
-                                ToolTip.visible: hovered
-                                ToolTip.text: "Сховати вниз, щоб не заважала"
-                                onClicked: setupBanner.hidden = true
-                            }
-                        }
-                        Text {
-                            text: "Показати попередження (кожне на кілька секунд):"
-                            color: "#ffd88a"
-                            font.pixelSize: 12
-                            Layout.alignment: Qt.AlignHCenter
-                        }
-                        // The warnings in groups: a press shows that one for a few seconds (PREVIEW_S in setup_sim.py).
-                        GridLayout {
-                            columns: 2
-                            columnSpacing: 8
-                            rowSpacing: 4
-                            Layout.alignment: Qt.AlignHCenter
-                            Repeater {
-                                model: setupSim.groups
-                                delegate: Item {
-                                    id: groupItem
-                                    required property var modelData
-                                    required property int index
-                                    Layout.row: index
-                                    Layout.column: 0
-                                    implicitWidth: groupLabel.implicitWidth
-                                    implicitHeight: 26
-                                    Text {
-                                        id: groupLabel
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        text: groupItem.modelData.label
-                                        color: "#ffd88a"
-                                        font.pixelSize: 12
-                                        font.bold: true
-                                    }
-                                }
-                            }
-                            Repeater {
-                                model: setupSim.groups
-                                delegate: Flow {
-                                    id: groupFlow
-                                    required property var modelData
-                                    required property int index
-                                    Layout.row: index
-                                    Layout.column: 1
-                                    Layout.preferredWidth: Math.min(640, setupBanner.parent.width - 140)
-                                    spacing: 4
-                                    Repeater {
-                                        model: setupSim.scenarios.filter(function (x) {
-                                            return x.group === groupFlow.modelData.key;
-                                        })
-                                        delegate: SimButton {
-                                            required property var modelData
-                                            objectName: "setupScenario-" + modelData.key
-                                            on: setupSim.activeScenarios.indexOf(modelData.key) >= 0
-                                            text: modelData.label
-                                            onClicked: setupSim.showWarning(modelData.key)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        Text {
-                            visible: setupSim.alertText !== ""
-                            text: setupSim.alertText
-                            color: "#ffd88a"
-                            font.pixelSize: 13
-                            wrapMode: Text.Wrap
-                            horizontalAlignment: Text.AlignHCenter
-                            Layout.maximumWidth: 760
-                            Layout.alignment: Qt.AlignHCenter
-                        }
+                        text: "Налаштування екрана — дрона немає"
+                        color: "#ffd88a"
+                        font.pixelSize: 12
                     }
                 }
                 // «Сценарії»: only while the active camera is the virtual one (tools/virtual_camera, a developer tool).
@@ -1207,33 +1092,6 @@ ApplicationWindow {
                             Layout.maximumWidth: 330
                             wrapMode: Text.Wrap
                         }
-                    }
-                }
-                // The hidden banner's tab: still clearly the setup mode; a press brings the banner back.
-                Rectangle {
-                    objectName: "setupTab"
-                    visible: w.setupMode && setupBanner.hidden
-                    z: 76
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    anchors.bottom: parent.bottom
-                    width: tabText.implicitWidth + 28
-                    height: 30
-                    radius: 8
-                    color: "#ee3a2a05"
-                    border.color: theme.overlayWarn
-                    border.width: 2
-                    Text {
-                        id: tabText
-                        anchors.centerIn: parent
-                        text: "Налаштування екрана ▴"
-                        color: "white"
-                        font.pixelSize: 13
-                        font.bold: true
-                    }
-                    MouseArea {
-                        anchors.fill: parent
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: setupBanner.hidden = false
                     }
                 }
                 // What a recording of the flight screen shows: the video, and if chosen the station's OSD and the
@@ -1333,8 +1191,8 @@ ApplicationWindow {
                         settings: extraWindows.mainDisplay
                         zoom: mainZoom.rect
                     }
-                    // In the simulation the teaching video lies under this output: the wheel must reach its own zoom
-                    // (owner, 2026-12-04: the main video did not zoom while the separate windows did).
+                    // The wheel must reach its own zoom (owner, 2026-12-04: the main video did not zoom while the
+                    // separate windows did); not over the setup photo.
                     VideoZoom {
                         id: mainZoom
                         objectName: "mainVideoZoom"
@@ -2096,7 +1954,7 @@ ApplicationWindow {
                     onArrangeOnScreen: {
                         osdSettingsPopup.close();
                         if (!w.connected && !w.setupMode)
-                            setupSim.start();
+                            setupScreen.start();
                         w.startOsdMove();
                     }
                 }
@@ -2132,8 +1990,8 @@ ApplicationWindow {
                     linkKind: flightBar.linkKind
                     linkLabel: flightBar.linkKindLabel
                     linkStatus: flightBar.linkStatus
-                    video: vd
-                    telemetry: t
+                    video: videoRuntime.diagnostics
+                    telemetry: telemetryRuntime.telemetry
                     network: net
                     navigation: ext
                     nextAction: homeDashboard.nextAction
@@ -2437,8 +2295,8 @@ ApplicationWindow {
                 HardwarePanel {
                     anchors.fill: parent
                     anchors.margins: 16
-                    video: vd
-                    telemetry: t
+                    video: videoRuntime.diagnostics
+                    telemetry: telemetryRuntime.telemetry
                     onCloseRequested: hardwarePopup.close()
                     onOpenFirmwareFor: function (deviceId) {
                         hardwarePopup.close();

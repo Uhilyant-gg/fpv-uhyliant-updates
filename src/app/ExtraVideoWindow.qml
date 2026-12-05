@@ -70,9 +70,6 @@ Item {
  property int frames: 0
  Connections { target: out.videoSink; ignoreUnknownSignals: true; function onVideoFrameChanged() { root.frames++ } }
  Timer { interval: 1000; repeat: true; running: root.win.open === true && !root.isMap; onTriggered: { extraWindows.reportFps(root.slot, root.frames); root.frames = 0 } }
- // «Налаштування польотного екрана»: «Показати попередження» puts a bad link on the still picture too.
- readonly property var simEffect: extraWindows.demo && typeof setupSim !== "undefined" && setupSim
-                                  ? Object.assign({}, setupSim.videoEffect, {soft: (setupSim.videoEffect.softs || {})[String(win.channel)] || 0}) : ({})
  Timer {
   id: retry
   interval: 1500
@@ -122,10 +119,10 @@ Item {
   // How the pilot wants this stream shown: fit or fill (the button by the number), and its picture
   // settings (brightness, contrast...: the stream's ⚙), drawn on the graphics card.
   fillMode: (root.win.display || {}).fill ? VideoOutput.PreserveAspectCrop : VideoOutput.PreserveAspectFit
-  layer.enabled: (root.win.display || {}).adjusted === true || Number(root.simEffect.blocks) > 0 || Number(root.simEffect.noise) > 0 || Number(root.simEffect.soft) > 0 || outZoom.zoomed
+  layer.enabled: (root.win.display || {}).adjusted === true || outZoom.zoomed
   layer.textureSize: outZoom.textureSize(width, height)
   layer.smooth: true
-  layer.effect: PictureEffect { settings: root.win.display || ({}); signal: root.simEffect; zoom: outZoom.rect }
+  layer.effect: PictureEffect { settings: root.win.display || ({}); zoom: outZoom.rect }
   clip: true
   // The mouse wheel zooms this window's picture, towards the cursor (owner, 2026-12-03).
   VideoZoom { id: outZoom; objectName: "extraVideoZoom" + root.slot; visible: !root.isMap }
@@ -138,18 +135,8 @@ Item {
   source: visible ? (root.win.streamKind === "thermal" ? "setup-field-thermal.jpg" : "setup-field.jpg") : ""
   asynchronous: true
   fillMode: (root.win.display || {}).fill ? Image.PreserveAspectCrop : Image.PreserveAspectFit
-  layer.enabled: visible && ((root.win.display || {}).adjusted === true || Number(root.simEffect.blocks) > 0 || Number(root.simEffect.noise) > 0 || Number(root.simEffect.soft) > 0)
-  layer.effect: PictureEffect { settings: root.win.display || ({}); signal: root.simEffect }
- }
- Rectangle { // «Показати попередження» → «Обрив відео»: the window goes black
-  visible: root.simEffect.lost === true && !root.isMap && !root.detached && root.win.open === true
-  x: root.fullscreen || root.shownAsMain ? 0 : frame.x
-  y: root.fullscreen || root.shownAsMain ? 0 : frame.y
-  width: root.fullscreen || root.shownAsMain ? root.width : frame.width
-  height: root.fullscreen || root.shownAsMain ? root.height : frame.height
-  z: root.fullscreen ? 61 : root.baseZ + 2
-  color: "black"
-  Text { anchors.centerIn: parent; text: "немає сигналу · відновлюю"; color: root.fg; font.bold: true }
+  layer.enabled: visible && (root.win.display || {}).adjusted === true
+  layer.effect: PictureEffect { settings: root.win.display || ({}) }
  }
  Text {
   visible: !root.isMap && !root.playing && !root.detached

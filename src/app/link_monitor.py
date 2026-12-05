@@ -14,7 +14,6 @@ from pathlib import Path
 
 from PySide6.QtCore import Property, QObject, QTimer, QUrl, Signal, Slot
 from PySide6.QtMultimedia import QVideoSink
-from simulation import NOT_SIMULATED, Simulated
 
 LOST_AFTER_S = 1.0
 # The first frame after entering the flight screen may take a few seconds.
@@ -37,7 +36,7 @@ HISTORY_SECONDS = 60
 # the picture says «⏸ втрати» while it lasts and a moment after.
 
 
-class LinkMonitor(Simulated, QObject):
+class LinkMonitor(QObject):
     changed = Signal()
     retryNeeded = Signal()
 
@@ -69,53 +68,37 @@ class LinkMonitor(Simulated, QObject):
 
     @Property(bool, notify=changed)
     def lost(self):
-        if (v := self.simulated('lost')) is not NOT_SIMULATED:
-            return v
         return self._lost_since is not None
 
     @Property(int, notify=changed)
     def lostSeconds(self):
-        if (v := self.simulated('lostSeconds')) is not NOT_SIMULATED:
-            return v
         return int(self._clock() - self._lost_since) if self._lost_since is not None else 0
 
     @Property(bool, notify=changed)
     def justRestored(self):
-        if (v := self.simulated('justRestored')) is not NOT_SIMULATED:
-            return v
         return self._restored_at is not None and self._clock() - self._restored_at < RESTORED_SHOWN_S
 
     @Property("QVariantList", notify=changed)
     def history(self):
-        if (v := self.simulated('history')) is not NOT_SIMULATED:
-            return v
         return list(self._history)
 
     @Property(str, notify=changed)
     def frameSize(self):
         """Width × height of the frames actually shown."""
-        if (v := self.simulated('frameSize')) is not NOT_SIMULATED:
-            return v
         return self._size
 
     @Property(int, notify=changed)
     def fps(self):
-        if (v := self.simulated('fps')) is not NOT_SIMULATED:
-            return v
         return self._history[-1] if self._history else 0
 
     @Property(str, notify=changed)
     def lastFrameUrl(self):
         """The last frame before the link was lost (a file), shown under the OSD; "" while the video plays."""
-        if (v := self.simulated('lastFrameUrl')) is not NOT_SIMULATED:
-            return v
         return self._snapshot_url if self._lost_since is not None else ""
 
     @Property(bool, notify=changed)
     def lastFrameShown(self):
         """The last frame before the loss is on the screen (the banner says so)."""
-        if (v := self.simulated('lastFrameShown')) is not NOT_SIMULATED:
-            return v
         return self.lastFrameUrl != ""
 
     def _keep_snapshot(self, frame):
@@ -143,8 +126,6 @@ class LinkMonitor(Simulated, QObject):
     @Property(bool, notify=changed)
     def held(self):
         """The screen keeps the last clean frame after lost packets (or did a moment ago): «⏸ втрати»."""
-        if (v := self.simulated('held')) is not NOT_SIMULATED:
-            return v
         return self._held and not self.lost
 
     def _pause(self):
@@ -156,8 +137,6 @@ class LinkMonitor(Simulated, QObject):
 
     @Property(str, notify=changed)
     def text(self):
-        if (v := self.simulated('text')) is not NOT_SIMULATED:
-            return v
         if self.lost:
             return f"Зв’язок із камерою втрачено · {self.lostSeconds} с · відновлюю автоматично"
         if self.justRestored:
