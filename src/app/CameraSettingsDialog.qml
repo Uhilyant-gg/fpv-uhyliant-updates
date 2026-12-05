@@ -5,6 +5,8 @@ import QtQuick.Layouts
 // Settings of one camera from the home screen: name, addresses for every
 // connection type, firmware and moving to the archive, and «Обслуговування»: what is rarely needed and never in
 // flight (owner, 2026-12-05 «менше кнопок»; was in «Обладнання» on the flight screen).
+// A camera that is not online (owner, 2026-12-05): only when and where it was seen last, its name, «В архів» and
+// «Видалити»; the rest comes back by itself as soon as it answers again (also while the window is open).
 Popup {
  Theme { id: theme }
  id: root
@@ -15,6 +17,14 @@ Popup {
  property string error: ""
  property bool confirmReboot: false
  property bool manualOpen: false
+ property bool confirmDelete: false
+ // Online = the home screen's rule: any of its connections answers or is being checked.
+ readonly property bool online: {
+  var st = connectionsRuntime.statuses[deviceId] || {}
+  for (var k in st) if (st[k].state === "available" || st[k].state === "checking") return true
+  return false
+ }
+ readonly property string seenText: !online && deviceId !== "" ? (connectionsRuntime.statuses, devicesModel.lastSeenText(deviceId)) : ""
  // Someone in the group flies this camera now: nothing is done to it from here.
  readonly property string flyingBy: typeof groupServer !== "undefined" && groupServer ? (groupServer.flights[deviceId] || "") : ""
  readonly property bool guardKnown: typeof cameraGuard !== "undefined" && cameraGuard !== null
@@ -62,12 +72,19 @@ Popup {
   ztNodeField.text = connectionsRuntime.zerotierNodeFor(device.id)
   error = ""
   confirmReboot = false
+  confirmDelete = false
   manualOpen = false
   open()
   if (focusKind === "cloud") ztNetworkField.forceActiveFocus()
   else if (focusKind === "starlink") starlinkField.forceActiveFocus()
   else if (focusKind === "static") staticField.forceActiveFocus()
   else nameField.forceActiveFocus()
+ }
+
+ function forget() {
+  confirmDelete = false
+  if (devicesModel.forgetDevice(deviceId)) close()
+  else error = "Не вдалося видалити камеру."
  }
 
  function saveAddress(kind, text) {
@@ -78,6 +95,15 @@ Popup {
  }
 
  function save() {
+  if (!online) {
+   // Not online: only the name is shown, so only the name is saved.
+   if (nameField.text.trim() !== camera.name && !devicesModel.updateDevice(deviceId, nameField.text, camera.host, camera.port || 80, camera.notes || "")) {
+    error = "Не вдалося зберегти назву."
+    return
+   }
+   close()
+   return
+  }
   if (nameField.text.trim() !== camera.name || hostField.text.trim() !== camera.host) {
    if (!devicesModel.updateDevice(deviceId, nameField.text, hostField.text, camera.port || 80, camera.notes || "")) {
     error = "Не вдалося зберегти назву чи локальну адресу. Перевірте адресу камери."
@@ -112,10 +138,21 @@ Popup {
    Button { text: "✕"; flat: true; onClicked: root.close() }
   }
 
+  Text {
+   objectName: "cameraOfflineState"
+   visible: !root.online
+   text: root.seenText
+   color: theme.warn
+   font.pixelSize: 13
+   font.bold: true
+   wrapMode: Text.WordWrap
+   Layout.fillWidth: true
+  }
+
   readonly property var facts: connectionsRuntime.cameraFacts[root.deviceId] || ({})
   Text {
    objectName: "cameraFactsSummary"
-   visible: text !== ""
+   visible: root.online && text !== ""
    text: parent.facts.summary ? "Камера: " + parent.facts.summary : ""
    color: root.sub
    font.pixelSize: 12
@@ -124,6 +161,7 @@ Popup {
   }
   // The camera's ID is given when it is added and never changes; the name is the pilot's choice.
   RowLayout {
+   visible: root.online
    Layout.fillWidth: true
    spacing: 8
    Text { text: "ID камери"; color: root.sub; font.pixelSize: 12 }
@@ -133,7 +171,7 @@ Popup {
   // A camera named first by another station keeps its ID (one drone = one ID); its short code may match another here.
   Text {
    objectName: "cameraCodeClash"
-   visible: text !== ""
+   visible: root.online && text !== ""
    text: root.camera.codeClash ? "⚠ Такий самий ID має камера «" + root.camera.codeClash + "». Розрізняйте їх за назвою." : ""
    color: theme.caution
    font.pixelSize: 11
@@ -142,6 +180,48 @@ Popup {
   }
   Text { text: "Назва (необов’язково)"; color: root.sub; font.pixelSize: 12 }
   TextField { id: nameField; objectName: "cameraNameField"; Layout.fillWidth: true; maximumLength: 80; placeholderText: "Без назви — на головному екрані буде ID " + (root.camera.code || "") }
+  Text { objectName: "cameraOfflineError"; visible: !root.online && text !== ""; text: root.error; color: root.red; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+
+  // Without the camera: to the archive or forgotten completely (owner, 2026-12-05).
+  RowLayout {
+   objectName: "cameraOfflineActions"
+   visible: !root.online && !root.confirmDelete
+   Layout.fillWidth: true
+   Layout.topMargin: 6
+   spacing: 8
+   Button {
+    objectName: "cameraOfflineArchive"
+    text: "В архів"
+    onClicked: { if (devicesModel.archiveDevice(root.deviceId)) root.close() }
+    HoverHint { text: "Камера зникне з головного екрана. Повернути або остаточно видалити її можна в архіві." }
+   }
+   Button {
+    objectName: "cameraDelete"
+    text: "Видалити"
+    onClicked: root.confirmDelete = true
+    HoverHint { text: "Станція повністю забуде камеру: назву, пароль, пресети, адреси. Знайдена знову, вона буде новою." }
+   }
+   Item { Layout.fillWidth: true }
+  }
+  RowLayout {
+   objectName: "cameraDeleteRow"
+   visible: !root.online && root.confirmDelete
+   Layout.fillWidth: true
+   Layout.topMargin: 6
+   spacing: 8
+   Text { text: "Станція повністю забуде цю камеру: назву, пароль, пресети, адреси. Видалити?"; color: theme.warn; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true }
+   Button { objectName: "cameraDeleteYes"; text: "Так, видалити"; highlighted: true; onClicked: root.forget() }
+   Button { text: "Скасувати"; flat: true; onClicked: root.confirmDelete = false }
+  }
+
+  // Everything below needs the camera: shown only while it is online.
+  ColumnLayout {
+   id: onlineBox
+   objectName: "cameraOnlineSettings"
+   visible: root.online
+   Layout.fillWidth: true
+   spacing: 8
+   readonly property var facts: settingsColumn.facts
 
   Text { text: "Локальна мережа — адреса камери в мережі станції"; color: root.sub; font.pixelSize: 12; Layout.topMargin: 4 }
   TextField { id: hostField; objectName: "cameraHostField"; Layout.fillWidth: true; placeholderText: "192.168.1.10" }
@@ -369,6 +449,8 @@ Popup {
                                    fcBaud.currentIndex > 0 ? Number(fcBaud.currentText) : 0,
                                    fcProtocol.currentIndex > 0 ? fcProtocol.currentText : "")
    }
+  }
+
   }
 
   RowLayout {
