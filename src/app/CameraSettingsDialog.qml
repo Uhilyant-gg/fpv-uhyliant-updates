@@ -130,6 +130,16 @@ Popup {
    Text { objectName: "cameraCode"; text: root.camera.code || ""; color: root.fg; font.bold: true; font.pixelSize: 15; font.family: "Consolas"; font.letterSpacing: 1 }
    Text { text: "не змінюється"; color: theme.textFaint; font.pixelSize: 11; Layout.fillWidth: true }
   }
+  // A camera named first by another station keeps its ID (one drone = one ID); its short code may match another here.
+  Text {
+   objectName: "cameraCodeClash"
+   visible: text !== ""
+   text: root.camera.codeClash ? "⚠ Такий самий ID має камера «" + root.camera.codeClash + "». Розрізняйте їх за назвою." : ""
+   color: theme.caution
+   font.pixelSize: 11
+   wrapMode: Text.WordWrap
+   Layout.fillWidth: true
+  }
   Text { text: "Назва (необов’язково)"; color: root.sub; font.pixelSize: 12 }
   TextField { id: nameField; objectName: "cameraNameField"; Layout.fillWidth: true; maximumLength: 80; placeholderText: "Без назви — на головному екрані буде ID " + (root.camera.code || "") }
 
