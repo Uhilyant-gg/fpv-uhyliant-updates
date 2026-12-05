@@ -12,7 +12,7 @@ Item {
  id: root
  signal closeRequested()
  signal openFirmwareFor(string deviceId)
- signal openController()  // «Пульт» is a line here; its ▸ opens the sticks and switches
+ signal openController()  // «Пульт» is a line here; its «Налаштувати» opens the sticks and switches
  property var video: ({})
  property var telemetry: ({})
  readonly property bool sim: typeof setupSim !== "undefined" && setupSim !== null && setupSim.active
@@ -28,6 +28,30 @@ Item {
  readonly property var link: (connectionsRuntime.statuses[deviceId] || {})[kind] || ({})
  readonly property var facts: connectionsRuntime.cameraFacts[deviceId] || ({})
 
+ // «Пульт» unfolded: the radio's channels are read only while it is open (as in the «Пульт» window).
+ readonly property bool hasActions: typeof controllerActions !== "undefined" && controllerActions !== null
+ property bool controllerWatched: false
+ function watchController(on) {
+  if (!hasActions || on === controllerWatched) return
+  controllerWatched = on
+  controllerActions.setWatching(on)
+ }
+ Component.onDestruction: watchController(false)
+ function controllerInfo() {
+  if (!hasActions) return ["немає даних"]
+  var via = controllerActions.via || ""
+  var count = (controllerActions.channels || []).length
+  var lines = [via === "script" ? "Підключення: наш скрипт uhpult (USB Serial), станція бачить усі канали"
+                : via === "joystick" ? "Підключення: як джойстик (видно лише частину каналів)"
+                : "Підключення: пульт не видно"]
+  lines.push("Каналів: " + (via === "" ? "—" : count))
+  var acts = controllerActions.actions || []
+  var set = []
+  for (var i = 0; i < acts.length; i++)
+   if (acts[i].assigned) set.push(acts[i].name + " — канал " + (acts[i].channel + 1))
+  lines.push(set.length ? "Перемикачі: " + set.join("; ") : "Перемикачі: жоден не призначено")
+  return lines
+ }
  function kindLabel(key) {
   var types = connectionsRuntime.types
   for (var i = 0; i < types.length; i++) if (types[i].key === key) return types[i].label
@@ -343,8 +367,10 @@ Item {
     order: 0
     objectName: "hardwareController"
     title: "Пульт"
-    opens: true
-    onOpenRequested: root.openController()
+    // «Тести 2.0.50» test 1 (owner chose «А»): the ▸ and «Налаштувати» did the same; now «Налаштувати» opens the
+    // window and the ▸ (or a click on the line) unfolds how the radio is connected, its channels and switches.
+    foldable: true
+    onExpandedChanged: root.watchController(expanded)
     value: controllerRuntime.summary || "немає даних"
     dot: root.controllerColor(controllerRuntime.health)
     // The ▸ alone was not noticed (owner, «Тести 2.0.49» test 2): a visible button, only in this line.
@@ -353,6 +379,12 @@ Item {
      height: 28; font.pixelSize: 12; text: "Налаштувати"
      onClicked: root.openController()
      HoverHint { text: "Стіки, перемикачі й керування дроном через станцію."; delay: 600 }
+    }
+    below: Text {
+     objectName: "hardwareControllerInfo"
+     visible: controllerLine.expanded
+     text: root.controllerInfo().join("\n")
+     color: root.sub; font.pixelSize: 12; lineHeight: 1.2; wrapMode: Text.Wrap; Layout.fillWidth: true
     }
    }
    Line_ {

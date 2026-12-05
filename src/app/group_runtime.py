@@ -447,6 +447,9 @@ class GroupRuntime(Simulated, QObject):
     def _start_join(self, account_id, server, password):
         if not server.get('code'):
             return
+        # At once, not at the worker's first report: the wizard's «Далі» waits while this runs («Тести 2.0.50»).
+        self._status, self._message = 'joining', STATE_TEXT['joining']
+        self.changed.emit()
         self._join = GroupJoin(self._local)
         entry = self._account.entry(account_id)
         profile = {
