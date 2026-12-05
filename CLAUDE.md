@@ -53,6 +53,13 @@
   newest frame and makes the picture only at the loss, full size (was a 960 px copy up to 1 s old), JPG 92; not
   darkened; the banner adds «· N с тому». Not saved as a photo (owner). Scroll bars (owner: «полоска прокручування
   закриває деталі», done by an agent): theme.scrollGutter 14 taken off every scrolling content's width.
+  Owner's answers to the next ideas (2026-12-05: «1. ТАК 2. ТАК 3. ТАК 4. UDP максимальний приорітет 5. буде пізніше»):
+  1 DONE: «Дозволити UDP» (video_firewall.py, firewall_rule.VIDEO_RULE «FPV Uhyliant - camera video (UDP)», inbound
+  UDP, this program only, any address): the station reads the rule at start (no rights needed); the button is in
+  «Зв’язок» → «Спосіб відео» while on TCP and in the UDP instruction step 3 (ticked when the rule is there); one
+  UAC «Так»; never asked by itself. NOT verified on Windows. 4: the UDP retry stays every 30 s, no back-off (UDP
+  has the top priority). 2 FEC / packet repeat (agent step 4) and 3 the control link's status on the OSD (age of
+  the last control frame, agent step 1): agreed, NEXT in a new session (camera agent work). 5 hardware test day: later.
 - CLEANUP (owner, 2026-12-04: «починаємо з прибирання», plan of 3 steps agreed, behaviour must not change):
   step 1 DONE (unused code: 40 Python modules nothing imported + their tests, 6 QML panels nothing opened,
   Main.qml service-mode page and the unused «ВІДЕО» streams popup); step 3 DONE (docs no longer point at

@@ -13,6 +13,7 @@ from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlComponent, QQmlEngine
 from PySide6.QtQuick import QQuickItem
 from radio_setup import RadioSetup
+from video_firewall import VideoFirewall
 
 app = QGuiApplication(sys.argv)
 tmp = Path(tempfile.mkdtemp())
@@ -21,6 +22,10 @@ card = tmp / "card"
 setup = RadioSetup(find=lambda: [card])
 engine = QQmlEngine()
 engine.rootContext().setContextProperty("radioSetup", setup)
+asked = []
+firewall = VideoFirewall(check=lambda platform: "missing", allow=lambda platform: asked.append(1) or "ok",
+                         platform="win32", run_async=False)
+engine.rootContext().setContextProperty("videoFirewall", firewall)
 component = QQmlComponent(engine, QUrl.fromLocalFile(str(Path("InstructionsPanel.qml").resolve())))
 panel = component.create()
 assert panel is not None, [e.toString() for e in component.errors()]
@@ -54,6 +59,12 @@ assert "TCP" in find("instructionsUdpNow").property("text") and not find("instru
 panel.setProperty("transport", "udp")
 app.processEvents()
 assert find("instructionsUdpNow").property("text") == "✓ Зараз: UDP" and find("instructionsUdpStep6").property("done")
+# Step 3: the station adds the firewall rule itself on one press (owner, 2026-12-05).
+assert find("instructionsAllowUdp").property("visible") and not find("instructionsUdpStep3").property("done")
+find("instructionsAllowUdp").clicked.emit()
+app.processEvents()
+assert asked == [1] and find("instructionsUdpStep3").property("done")
+assert not find("instructionsAllowUdp").property("visible")
 print("ok")
 """
 

@@ -184,9 +184,25 @@ Item {
      body: "Коли станція і камера в одній локальній мережі (один роутер чи точка доступу), UDP проходить завжди. Через інтернет виберіть на картці камери «Через ZeroTier»: відео йде всередині захищеного каналу, і роутери чи провайдер UDP не блокують. Канал ще й зашифрований (зелений замок)."
     }
     Step {
+     objectName: "instructionsUdpStep3"
      number: 3
+     readonly property bool fwKnown: typeof videoFirewall !== "undefined" && videoFirewall !== null
+     done: fwKnown && videoFirewall.state === "ok"
      title: "Дозвольте станції UDP у брандмауері Windows"
-     body: "Коли Windows уперше питає «Дозволити доступ?» для FPV Uhyliant — натисніть <b>«Дозволити»</b> і поставте обидві галочки: «Приватні» і «Загальнодоступні» мережі. Якщо колись натиснули «Скасувати»: Пуск → «Брандмауер Захисника Windows» → «Дозволити взаємодію з програмою через брандмауер» → «Змінити параметри» → знайдіть <b>FPV-Uhyliant</b> (немає в списку — «Дозволити іншу програму…» і виберіть FPV-Uhyliant.exe у папці станції) → обидві галочки → OK. Антивірус зі своїм брандмауером: так само дозвольте йому FPV-Uhyliant.exe."
+     body: "Найпростіше: натисніть <b>«Дозволити UDP»</b> нижче — станція сама додасть правило для себе (Windows один раз спитає дозвіл, натисніть «Так»). Вручну: коли Windows уперше питає «Дозволити доступ?» для FPV Uhyliant — натисніть <b>«Дозволити»</b> і поставте обидві галочки: «Приватні» і «Загальнодоступні» мережі. Якщо колись натиснули «Скасувати»: Пуск → «Брандмауер Захисника Windows» → «Дозволити взаємодію з програмою через брандмауер» → «Змінити параметри» → знайдіть <b>FPV-Uhyliant</b> (немає в списку — «Дозволити іншу програму…» і виберіть FPV-Uhyliant.exe у папці станції) → обидві галочки → OK. Антивірус зі своїм брандмауером: так само дозвольте йому FPV-Uhyliant.exe."
+     Text {
+      objectName: "instructionsUdpFirewall"
+      visible: parent.parent.fwKnown && text !== ""
+      text: parent.parent.fwKnown ? videoFirewall.text : ""
+      color: parent.parent.fwKnown && videoFirewall.state === "ok" ? theme.ok : theme.text
+      font.pixelSize: 13; font.bold: true; wrapMode: Text.WordWrap; Layout.fillWidth: true
+     }
+     Button {
+      objectName: "instructionsAllowUdp"
+      visible: parent.parent.fwKnown && videoFirewall.needed
+      text: "Дозволити UDP"
+      onClicked: videoFirewall.allow()
+     }
     }
     Step {
      number: 4

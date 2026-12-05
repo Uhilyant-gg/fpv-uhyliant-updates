@@ -455,6 +455,10 @@ def main():
 
     pc_network = PcNetwork(camera_host=active_camera_host, rediscover=getattr(d, 'discoverOpenIPC', None))
     app._runtime_refs = app._runtime_refs + (pc_network,)
+    from video_firewall import VideoFirewall
+
+    video_firewall = VideoFirewall()
+    app._runtime_refs = app._runtime_refs + (video_firewall,)
     from fc_link import FcLinkRuntime
 
     fc_link = FcLinkRuntime(
@@ -725,6 +729,7 @@ def main():
         ('linkMonitor', link_monitor),
         ('linkDoctor', link_doctor),
         ('pcNetwork', pc_network),
+        ('videoFirewall', video_firewall),
         ('extraWindows', extra_windows),
         ('starlinkDish', starlink_dish),
         ('cameraFeatures', camera_features),
