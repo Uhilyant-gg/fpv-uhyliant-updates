@@ -184,6 +184,12 @@
   `docs/archive/RELEASE_HISTORY.md`; read it only when a question needs it. Still open from there: the map
   arrow vs trail mismatch in the simulation (2.0.45, not reproduced; maybe ask the owner for a screen
   recording); unchecked items of earlier check lists carry over into each new «Тести» page.
+- 2.0.53 (2026-12-05): RELEASED to the test channel on «випускай» (PR #295, run 47562091636 green; public
+  manifest = 2.0.53; check list page «Тести 2.0.53»: https://claude.ai/artifact/Qm7HN1ywJkkAvxWh6tBoFD,
+  carries every unchecked item of 2.0.52 and 2.0.51): #294 «Додавання камери» one window, #292 setup screen
+  without the panel and any simulation; #293 «Камера-симулятор» (developer PC only, not in the package).
+  The old hand-started virtual camera in Ubuntu-26.04 (172.20.131.76) was stopped and its state deleted
+  (owner, 2026-12-05); the simulator now lives in the WSL distro «Uhyliant-Camera».
 - 2.0.52 (2026-12-05): RELEASED to the test channel on «випускай» (PR #290, run 47552043491 green; public
   manifest = 2.0.52; check list page «Тести 2.0.52»: https://claude.ai/artifact/7qfogRK7CsR3Gx11SaGayL):
   #283 «Захист від втрат» in «Авто», #284 «Вказати IP», #285 station-wide video presets + archive copy fix +
