@@ -763,6 +763,7 @@ ApplicationWindow {
         currentIndex: !connected && !setupMode ? 0 : 1
         anchors.fill: parent
         HomePanel {
+            id: homePanel
             onOpenWhatsNew: whatsNewPopup.open()
             onOpenInstructions: w.openInstructions("")
             onOpenFlightScreenSettings: setupSim.start()
@@ -876,6 +877,7 @@ ApplicationWindow {
                 onOpenStarlink: starlinkPopup.open()
                 onOpenBroadcastSettings: w.openStationSettings("broadcast")
                 onHideRequested: w.flightBarHidden = true
+                onLostRequested: lostConfirm.open()
                 onLeaveFlight: {
                     if (w.setupMode)
                         setupSim.stop();
@@ -2248,6 +2250,48 @@ ApplicationWindow {
                         color: parent.hovered ? theme.badTint : theme.surface2
                         border.color: theme.bad
                     }
+                }
+            }
+        }
+    }
+    // «Втрачено» (owner, 2026-12-05): one confirmation, then the station archives the camera and closes its access.
+    Dialog {
+        id: lostConfirm
+        objectName: "lostConfirm"
+        modal: true
+        anchors.centerIn: Overlay.overlay
+        title: "Дрон втрачено?"
+        standardButtons: Dialog.Cancel
+        readonly property string deviceId: devicesModel.activeId
+        Column {
+            spacing: 14
+            width: 420
+            Text {
+                width: parent.width
+                text: "Камера «" + (devicesModel.activeName || "") + "» піде в архів як втрачена. Станція сама:\n• зупинить керування дроном через станцію;\n• запише останню точку дрона, хто й коли натиснув;\n• прибере камеру з мережі групи й закриє її порт відео;\n• більше не підключатиметься до неї.\nПовернути камеру можна з архіву (її варто перепрошити)."
+                color: fg
+                wrapMode: Text.Wrap
+            }
+            Button {
+                objectName: "lostConfirmYes"
+                text: "Так, втрачено"
+                onClicked: {
+                    var id = lostConfirm.deviceId;
+                    lostConfirm.close();
+                    cameraLost.markLost(id);  // first: the drone's last position is still on the track
+                    disconnectDevice();
+                    homePanel.openArchive();  // the archive card says what was done
+                }
+                contentItem: Text {
+                    text: parent.text
+                    font: parent.font
+                    color: "white"
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
+                }
+                background: Rectangle {
+                    radius: 7
+                    color: theme.bad
                 }
             }
         }

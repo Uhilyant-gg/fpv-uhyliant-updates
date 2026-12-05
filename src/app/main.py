@@ -494,6 +494,13 @@ def main():
         settings_path=ACCOUNT_DATA / 'camera-agent.json',
     )
     fc_port_bridge.agent_on = lambda: camera_agent.enabled
+    from camera_lost import CameraLost
+
+    # «Втрачено» on the flight screen: archive with who/when/where, the camera's access closed.
+    camera_lost = CameraLost(d, connections, group, camera_agent, None, telemetry)  # the track is set below
+    import platform as _platform
+
+    d.archive_author = lambda: {'by': account.displayName, 'pc': _platform.node()}
     # The agent runs on every connected camera (status 2×/s): its bitrate and temperature feed these.
     camera_agent.attach(camera_metrics, camera_features)
     if not x.first_run_acceptance_smoke:
@@ -660,6 +667,7 @@ def main():
     from flight_track import FlightTrackRuntime
 
     flight_track = FlightTrackRuntime(telemetry)
+    camera_lost._track = flight_track  # «Втрачено» notes the drone's last position from it
     from wind import WindRuntime
 
     wind_runtime = WindRuntime(telemetry, fallback=lambda: starlink_dish.position)
@@ -769,6 +777,7 @@ def main():
         ('cameraGuard', camera_guard),
         ('cameraMetrics', camera_metrics),
         ('cameraAgent', camera_agent),
+        ('cameraLost', camera_lost),
         ('videoPresets', video_preset_runtime),
         ('connectionsRuntime', connections),
         ('uiPreferences', ui_preferences),

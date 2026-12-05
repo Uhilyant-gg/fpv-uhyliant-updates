@@ -512,6 +512,17 @@ class ConnectionsRuntime(Simulated, QObject):
         self.changed.emit()
 
     # --- video pushed by the camera to this PC ("Static IP") ------------------------
+    def forget_push_port(self, device_id):
+        """«Втрачено»: the camera's own port on this PC is given up (a restored camera gets a new one and is set
+        up again). Returns the port to close on the router, 0 when it had none."""
+        addresses = self._addresses.get(device_id) or {}
+        port = int(addresses.pop("pushPort", 0) or 0)
+        if port:
+            addresses.pop("pushPayload", None)
+            self._store.save(self._addresses)
+            self._sync_listeners()
+        return port
+
     def _ensure_push_port(self, device_id):
         addresses = self._addresses.setdefault(device_id, {})
         if not addresses.get("pushPort"):

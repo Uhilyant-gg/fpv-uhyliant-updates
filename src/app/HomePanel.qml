@@ -45,6 +45,8 @@ Item {
  Theme { id: theme }
  property bool menuOpen: false
  property bool showOffline: false
+ // «Втрачено» on the flight screen shows what was done on the archive card.
+ function openArchive() { archiveDialog.open() }
  // A camera is "in the network" while any of its connections answers or is being checked.
  function cameraOnline(id) {
   var st = connectionsRuntime.statuses[id] || {}

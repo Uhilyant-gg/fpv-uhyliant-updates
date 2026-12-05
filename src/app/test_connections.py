@@ -369,6 +369,15 @@ def test_push_ports_are_unique_and_saved(push_runtime, tmp_path):
     assert cp.ConnectionStore(tmp_path / "c.json").load()["c1"]["pushPort"] == 5602
 
 
+def test_a_lost_camera_gives_up_its_push_port(push_runtime, tmp_path):
+    rt = push_runtime
+    rt.setAddress("c1", "static", "93.170.12.5")
+    assert rt.pushPortFor("c1") == 5600
+    assert rt.forget_push_port("c1") == 5600
+    assert "pushPort" not in cp.ConnectionStore(tmp_path / "c.json").load()["c1"]
+    assert rt.forget_push_port("c1") == 0
+
+
 def test_bind_this_network_fills_the_static_address(push_runtime):
     rt = push_runtime
     rt.bindThisNetwork("c1")

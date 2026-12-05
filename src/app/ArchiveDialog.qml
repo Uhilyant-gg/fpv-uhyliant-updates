@@ -8,6 +8,8 @@ Popup {
  id: root
  objectName: "archiveDialog"
  property string confirmId: ""
+ // A lost camera is taken back only after a question (owner, 2026-12-05): it may have been changed.
+ property string restoreId: ""
  property color fg: theme.text
  property color sub: theme.textDim
  property color red: theme.bad
@@ -17,12 +19,29 @@ Popup {
  height: Math.min(520, parent ? parent.height - 48 : 520)
  anchors.centerIn: parent
  background: Rectangle { color: theme.surface; border.color: theme.accent; radius: 12 }
- onClosed: confirmId = ""
+ onClosed: { confirmId = ""; restoreId = "" }
 
  function archivedText(seconds) {
   if (!seconds) return ""
   var date = new Date(seconds * 1000)
   return "В архіві з " + date.toLocaleDateString(Qt.locale("uk_UA"), "d MMMM yyyy")
+ }
+ // Who moved it, from which PC and when (owner, 2026-12-05).
+ function whoText(item) {
+  var info = item.archiveInfo || {}
+  var when = info.at ? new Date(info.at * 1000).toLocaleString(Qt.locale("uk_UA"), "d MMMM yyyy, HH:mm") : ""
+  var parts = [(item.lost ? "Втрачено" : "В архіві") + (when ? " " + when : (item.archivedAt ? " · " + root.archivedText(item.archivedAt).toLowerCase() : ""))]
+  if (info.by) parts.push(info.by)
+  if (info.pc) parts.push("ПК «" + info.pc + "»")
+  return parts.join(" · ")
+ }
+ function positionText(item) {
+  var p = (item.archiveInfo || {}).position || {}
+  if (!p.mgrs) return item.lost ? "Остання точка дрона невідома (не було GPS)" : ""
+  return "Остання точка: " + p.mgrs + (p.ageS > 0 ? " (за " + p.ageS + " с до натискання)" : "")
+ }
+ function accessText(item) {
+  return item.lost && typeof cameraLost !== "undefined" && cameraLost !== null ? cameraLost.accessText(item.id) : ""
  }
 
  contentItem: ColumnLayout {
@@ -70,10 +89,38 @@ Popup {
        Layout.fillWidth: true
        spacing: 1
        Text { text: modelData.displayName; color: root.fg; font.bold: true; font.pixelSize: 15; elide: Text.ElideRight; Layout.fillWidth: true }
-       Text { text: modelData.host + "  ·  " + root.archivedText(modelData.archivedAt); color: root.sub; font.pixelSize: 12; elide: Text.ElideRight; Layout.fillWidth: true }
+       Text { objectName: "archiveWho"; text: root.whoText(modelData); color: modelData.lost ? root.red : root.sub; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+       Text { text: modelData.host; color: root.sub; font.pixelSize: 12; elide: Text.ElideRight; Layout.fillWidth: true }
+       Text {
+        objectName: "archivePosition"
+        visible: text !== ""
+        text: root.positionText(modelData)
+        color: root.fg; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true
+        MouseArea {
+         anchors.fill: parent
+         enabled: !!((modelData.archiveInfo || {}).position || {}).mgrs
+         cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+         onClicked: if (typeof mapMarks !== "undefined" && mapMarks !== null) mapMarks.copyText(((modelData.archiveInfo || {}).position || {}).mgrs)
+         HoverHint { text: "Натисніть, щоб скопіювати MGRS." }
+        }
+       }
+       Text { objectName: "archiveAccess"; visible: text !== ""; text: root.accessText(modelData); color: text.indexOf("не вдалося") >= 0 || text.indexOf("вручну") >= 0 ? theme.warn : root.sub; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
       }
-      Button { objectName: "archiveRestore"; text: "Відновити"; visible: root.confirmId !== modelData.id; onClicked: devicesModel.restoreDevice(modelData.id) }
-      Button { objectName: "archiveDelete"; text: "Видалити"; visible: root.confirmId !== modelData.id; onClicked: root.confirmId = modelData.id }
+      Button {
+       objectName: "archiveCloseAccess"
+       visible: root.confirmId !== modelData.id && root.restoreId !== modelData.id && root.accessText(modelData).indexOf("не вдалося") >= 0
+       text: "Закрити доступ"
+       onClicked: cameraLost.closeAccess(modelData.id)
+      }
+      Button { objectName: "archiveRestore"; text: "Відновити"; visible: root.confirmId !== modelData.id && root.restoreId !== modelData.id; onClicked: modelData.lost ? root.restoreId = modelData.id : devicesModel.restoreDevice(modelData.id) }
+      Button { objectName: "archiveDelete"; text: "Видалити"; visible: root.confirmId !== modelData.id && root.restoreId !== modelData.id; onClicked: root.confirmId = modelData.id }
+     }
+     RowLayout {
+      visible: root.restoreId === modelData.id
+      Layout.fillWidth: true
+      Text { text: "Камеру було втрачено: її могли змінити чужі люди. Перш ніж літати, перепрошийте її («Пристрої» → «Прошити через адаптер»). Повернути на головний екран?"; color: theme.warn; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+      Button { text: "Ні"; onClicked: root.restoreId = "" }
+      Button { objectName: "archiveRestoreLostConfirm"; text: "Так, повернути"; onClicked: { devicesModel.restoreDevice(modelData.id); root.restoreId = "" } }
      }
      RowLayout {
       visible: root.confirmId === modelData.id

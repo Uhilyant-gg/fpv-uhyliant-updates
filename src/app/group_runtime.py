@@ -680,6 +680,22 @@ class GroupRuntime(Simulated, QObject):
         if ok:
             self._connections.set_group_zerotier(device_id, network, node)
 
+    def remove_camera(self, device_id):
+        """«Втрачено»: the camera leaves the group's network (it can no longer reach the stations or the server).
+        Returns 'closed', 'failed' or 'no-group' (the camera is not in a group network). Blocking: call it in
+        a thread."""
+        main = self._main_network()
+        node = self._connections.zerotierNodeFor(device_id) if self._connections is not None else ''
+        if not main or not node:
+            return 'no-group'
+        try:
+            if self._account.mode == 'owner':
+                return 'closed' if self._state.remove_camera(self._state.node_id, node)[0] == 200 else 'failed'
+            status, _ = http_json('POST', self._server_url('/v1/camera-node/remove'), {'node': node})
+            return 'closed' if status == 200 else 'failed'
+        except (OSError, ValueError, KeyError):
+            return 'failed'
+
     # --- moving the server -------------------------------------------------------------------------
     @Slot(str)
     def offerTransfer(self, node):

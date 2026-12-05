@@ -15,6 +15,7 @@ Rectangle {
  signal openStarlink()
  signal openBroadcastSettings()
  signal leaveFlight()
+ signal lostRequested()  // «Втрачено» (owner, 2026-12-05): Main asks first
  signal hideRequested()
  property var telemetry: ({})
  property var video: ({})
@@ -365,6 +366,14 @@ Rectangle {
    MenuSeparator { visible: presetMenu.channel >= 0 }
    // At the bottom, after «0», also in the simulation (owner, 2026-12-02): the presets and the «Авто» limits.
    MenuItem { objectName: "flightBarPresetSettings"; visible: presetMenu.channel >= 0; height: visible ? implicitHeight : 0; text: "⚙  Налаштування"; onTriggered: root.openPresets(presetMenu.channel, presetMenu.streamName) }
+   MenuSeparator { visible: presetMenu.channel >= 0 && !setupSim.active }
+   MenuItem {
+    objectName: "flightBarLost"
+    visible: presetMenu.channel >= 0 && !setupSim.active
+    height: visible ? implicitHeight : 0
+    text: "⚠  Дрон втрачено…"
+    onTriggered: root.lostRequested()
+   }
   }
   Rectangle { Layout.preferredWidth: 1; Layout.preferredHeight: 26; color: theme.hover }
   Info {

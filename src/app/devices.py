@@ -65,6 +65,8 @@ class Devices(QObject):
         self._streams = []
         self._active = ''
         self._discovered = []
+        # Who moves a camera to the archive (owner, 2026-12-05): {'by': the pilot's name, 'pc': this PC's name}.
+        self.archive_author = lambda: {}
         self._scanning = False
         self._stage = ''
         self._status = ''
@@ -138,6 +140,8 @@ class Devices(QObject):
                 'lastObservedAt': r[9],
                 'archived': bool(r[10]),
                 'archivedAt': r[10],
+                'archiveInfo': dict(identity.get('archive') or {}) if r[10] else {},
+                'lost': bool(r[10]) and (identity.get('archive') or {}).get('reason') == 'lost',
                 'addedBy': str(identity.get('groupAddedBy') or ''),
                 'code': camera_code(r[0]),
                 'displayName': display_name(r[1], r[0]),
@@ -179,16 +183,52 @@ class Devices(QObject):
     def pendingCount(self):
         return sum(item.get('onboardingState') != 'ready' and not item.get('archived') for item in self._items)
 
+    def _author(self):
+        try:
+            author = dict(self.archive_author() or {})
+        except Exception:  # noqa: BLE001 - the archive works without a name
+            author = {}
+        return {'by': str(author.get('by') or '')[:60], 'pc': str(author.get('pc') or '')[:60]}
+
+    def _identity(self, d, did):
+        row = d.execute('SELECT identity_json FROM devices WHERE id=?', (did,)).fetchone()
+        try:
+            return json.loads(row[0]) if row and row[0] else {}
+        except ValueError:
+            return {}
+
     @Slot(str, result=bool)
     def archiveDevice(self, did):
         """Hide a camera from the home screen and stop using it; it can be restored or deleted later."""
+        return self.archive(did)
+
+    def archive(self, did, reason='', details=None):
+        """To the archive with who, from which PC and when (owner, 2026-12-05); reason 'lost' = «Втрачено»."""
         if not any(x['id'] == did and not x.get('archived') for x in self._items):
             return False
+        info = dict(self._author(), reason=reason, at=int(time.time()))
+        info.update(details or {})
         with self._connect() as d:
-            d.execute("UPDATE devices SET archived_at=strftime('%s','now'),active=0 WHERE id=?", (did,))
+            identity = dict(self._identity(d, did), archive=info)
+            d.execute(
+                "UPDATE devices SET archived_at=strftime('%s','now'),active=0,identity_json=? WHERE id=?",
+                (json.dumps(identity, ensure_ascii=False), did),
+            )
         self._load()
         self.changed.emit()
         self.streamsChanged.emit()
+        return True
+
+    def update_archive_info(self, did, **values):
+        """Adds what was done after the archiving (e.g. whether the camera's access is closed)."""
+        with self._connect() as d:
+            identity = self._identity(d, did)
+            if not identity.get('archive'):
+                return False
+            identity['archive'] = dict(identity['archive'], **values)
+            d.execute('UPDATE devices SET identity_json=? WHERE id=?', (json.dumps(identity, ensure_ascii=False), did))
+        self._load()
+        self.changed.emit()
         return True
 
     @Slot(str, result=bool)
@@ -196,7 +236,17 @@ class Devices(QObject):
         if not any(x['id'] == did and x.get('archived') for x in self._items):
             return False
         with self._connect() as d:
-            d.execute('UPDATE devices SET archived_at=0 WHERE id=?', (did,))
+            identity = self._identity(d, did)
+            old = identity.pop('archive', None)
+            if old:
+                back = dict(self._author(), at=int(time.time()))
+                history = list(identity.get('archiveHistory') or [])
+                history.append(dict(old, restoredBy=back['by'], restoredPc=back['pc'], restoredAt=back['at']))
+                identity['archiveHistory'] = history[-10:]
+            d.execute(
+                'UPDATE devices SET archived_at=0,identity_json=? WHERE id=?',
+                (json.dumps(identity, ensure_ascii=False), did),
+            )
         self._load()
         self.changed.emit()
         self.streamsChanged.emit()
