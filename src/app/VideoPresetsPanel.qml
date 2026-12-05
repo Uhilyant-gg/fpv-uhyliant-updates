@@ -40,7 +40,7 @@ Item {
  function rate(kbps) { return kbps >= 1024 ? mbps(kbps) + " Мбіт/с" : kbps + " кбіт/с" }
  readonly property string autoSummary: {
   var l = videoPresets.autoLimits
-  return rate(l.minKbps) + "…" + rate(l.maxKbps) + " · " + l.minFps + "…" + l.maxFps + " к/с · пінг ≤ " + l.maxDelayMs + " мс"
+  return rate(l.minKbps) + "…" + rate(l.maxKbps) + " · " + l.minFps + "…" + l.maxFps + " к/с · пінг ≤ " + l.maxDelayMs + " мс" + (l.fec && l.fec !== "auto" ? " · захист: " + fecLabel(l.fec).toLowerCase() : "")
  }
  // The bitrate grid: 10 kbit/s below 1 Mbit/s, 64 above.
  function roundKbps(v) { return v < 1024 ? Math.round(v / 10) * 10 : Math.round(v / 64) * 64 }
@@ -165,7 +165,7 @@ Item {
    Text { text: "ПРЕСЕТИ ВІДЕО"; color: root.fg; font.pixelSize: 20; font.bold: true }
    Text {
     text: "ⓘ"; color: root.sub; font.pixelSize: 16
-    HoverHint { delay: 300; text: "Пресети будує станція: для кожного бітрейту — найбільша картинка без «квадратів». «Авто» сам підбирає бітрейт, кадри/с, розмір і повні кадри в межах, які ви задали (однакові для всіх камер); станція сама згладжує відео. Тут пресети лише налаштовують; вмикають їх на верхній панелі біля номера камери або клавішами 1…0 (діють на потік, що на великому екрані)." }
+    HoverHint { delay: 300; text: "Пресети будує станція: для кожного бітрейту — найбільша картинка без «квадратів». «Авто» сам підбирає бітрейт, кадри/с, розмір і повні кадри в межах, які ви задали (однакові для всіх камер); станція сама згладжує відео. Пресети однакові для всіх камер; станція пам’ятає, який пресет кожна камера мала останнім. Тут пресети лише налаштовують; вмикають їх на верхній панелі біля номера камери або клавішами 1…0 (діють на потік, що на великому екрані)." }
    }
    Item { Layout.fillWidth: true }
    Button { objectName: "closeVideoPresets"; flat: true; text: "Закрити"; onClicked: root.closeRequested() }
@@ -209,7 +209,10 @@ Item {
   // The presets: a click opens that preset's settings under it; they are switched on the flight bar.
   RowLayout {
    Layout.fillWidth: true
-   Text { text: "Пресети · клік — змінити"; color: root.sub; font.pixelSize: 12; font.bold: true; Layout.fillWidth: true }
+   Text {
+    text: "Пресети станції · однакові для всіх камер · клік — змінити"; color: root.sub; font.pixelSize: 12; font.bold: true; Layout.fillWidth: true
+    HoverHint { text: "Пресети належать станції, а не камері: будь-яку камеру можна перемкнути на будь-який пресет. Станція пам’ятає, який пресет кожна камера мала останнім, і після підключення сама повертає його в камеру." }
+   }
    Button {
     id: presetsMore
     flat: true; text: "⋯"
@@ -278,6 +281,30 @@ Item {
       flat: true
       onClicked: videoPresets.setAutoLimit("reaction", modelData[0])
       background: Rectangle { radius: 6; color: parent.current ? theme.surface2 : "transparent"; border.color: parent.current ? root.green : root.line }
+     }
+    }
+    Item { Layout.fillWidth: true }
+   }
+   // «Захист від втрат» in «Авто» too (owner, «Тести 2.0.51»): the same three choices as in every preset.
+   RowLayout {
+    Layout.fillWidth: true
+    spacing: 10
+    ColumnLayout {
+     spacing: 0; Layout.preferredWidth: 190
+     Text { text: "Захист від втрат"; color: root.fg; font.pixelSize: 13; font.bold: true }
+     Text { text: "Запасні пакети для відео"; color: root.sub; font.pixelSize: 11; elide: Text.ElideRight; Layout.fillWidth: true }
+    }
+    Repeater {
+     model: root.fecList
+     Button {
+      required property var modelData
+      objectName: "autoFec_" + modelData.value
+      readonly property bool current: (videoPresets.autoLimits.fec || "auto") === modelData.value
+      text: modelData.label
+      flat: true
+      onClicked: videoPresets.setAutoLimit("fec", modelData.value)
+      background: Rectangle { radius: 6; color: parent.current ? theme.surface2 : "transparent"; border.color: parent.current ? root.green : root.line }
+      HoverHint { text: "Запасні пакети для відео: камера додає їх після кожного кадру, станція відновлює з них загублені пакети, і картинка не сиплеться. Загальний бітрейт не росте: на запас іде частина бітрейту. «Авто» (радимо): запас лише при поодиноких втратах. «Увімкнено»: при будь-яких втратах. «Вимкнено»: без запасу." }
      }
     }
     Item { Layout.fillWidth: true }

@@ -1,4 +1,4 @@
-"""«Польотний екран з симуляцією»: every data source of the flight screen can show simulated values.
+"""«Налаштування польотного екрана»: every data source of the flight screen can show simulated values.
 
 While the simulation is on, setup_sim.SetupSimRuntime gives each source (telemetry, link, Starlink,
 group server, presets...) its simulated values; the source returns them instead of its own, so the

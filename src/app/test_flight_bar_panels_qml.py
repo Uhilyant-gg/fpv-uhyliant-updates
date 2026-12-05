@@ -399,7 +399,7 @@ assert 'FPV' in child(audio, 'audioState').property('text') and child(audio, 'au
 # Setting up the flight screen: the panel is always there and only looks real.
 props['setupSim']._v['active'] = True
 props['setupSim'].changed.emit(); app.processEvents()
-assert child(bar, 'flightBarLost').property('visible'), 'shown in the simulation too (demonstration)'
+assert not child(bar, 'flightBarLost').property('visible'), 'setting up the screen: no drone to lose'
 assert child(audio, 'audioPlay').property('visible') and not child(audio, 'audioState').property('visible')
 child(audio, 'audioPlay').clicked.emit(); child(audio, 'audioRate48000').clicked.emit()
 assert demo_audio == [('muted', True), ('rate', 48000)], demo_audio

@@ -1,4 +1,5 @@
-Teaching videos of «Симуляція польотних показників» (demo-main.mp4, demo-thermal.mp4)
+demo-track.json (the sample values of «Налаштування польотного екрана») and the source videos here
+(demo-main.mp4, demo-thermal.mp4: kept in the repository for tools/build_decode_probe.py, not shipped)
 
 Cut from "DJI FPV DRONE flight 3-19-21 Idaho" by Chauncy Earl, licensed under CC BY 3.0
 (https://creativecommons.org/licenses/by/3.0/).

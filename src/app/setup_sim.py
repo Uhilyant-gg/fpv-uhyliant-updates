@@ -1,10 +1,11 @@
-"""«Польотний екран з симуляцією»: the flight screen without a camera, every value simulated.
+"""«Налаштування польотного екрана»: the flight screen without a drone, sample values standing still.
 
-Owner decisions (2026-12-01/02): the flight screen with the teaching video (a real FPV flight, a seamless
-loop) and data read from that very video (demo_track), marked «СИМУЛЯЦІЯ — дані не справжні», so the OSD,
-windows, sound, map, recording and broadcast buttons can be arranged and every warning seen. Scenarios
-(link, Starlink, drone, station) are switched on one by one and can be combined; ⏸ stops the flight;
-«Показати все по черзі» goes through them by itself.
+Owner decision (2026-12-05, option «А», replacing «Польотний екран з симуляцією»): no fake flights. The
+flight screen over a still photo (a field seen from a drone, tools/build_setup_background.py) with sample
+values of one moment (SAMPLE_T of the teaching track, level: roll and pitch 0), so the OSD, presets, warning
+limits, windows and buttons can be arranged.
+«Показати попередження» shows one warning (link, Starlink, drone, station) for PREVIEW_S, then all is well
+again. Flights with trouble are tried on the virtual camera (tools/virtual_camera), not here.
 
 Every data source of the flight screen takes its values from values(name) while the simulation is on
 (see simulation.py), so all of it agrees. Nothing here reaches a camera, a server or the flight log.
@@ -52,15 +53,10 @@ SCENARIO_LIST = (
 SCENARIOS = {key: label for _, key, label, _ in SCENARIO_LIST}
 GROUPS = (('link', 'Зв’язок'), ('starlink', 'Starlink'), ('drone', 'Дрон'), ('station', 'Станція'))
 ALERTS = {key: alert for _, key, _, alert in SCENARIO_LIST}
-TOUR_S = 15  # «Показати все по черзі»: each scenario this long
-LATENCY_AHEAD_S = 0.8  # «Висока затримка»: the data run ahead of the picture by this much
-FAR_OFFSET_M = 1700.0  # «Далеко від дому»: the pilot this far south and west (≈ 2,4 km from the flight)
-RTL_SPEED = 15.0  # «Повернення додому»: m/s straight home, then down
-RTL_MIN_ALT = 30.0  # it climbs to at least this first
-RTL_DESCENT = 2.5  # m/s down over home
-FALL_DRAG_S = 1.5  # «Дрон вимкнено»: the forward speed fades with this time constant while it falls
-FALL_MAX = 25.0  # m/s, the fastest fall
-STEP_MAX_S = 2.0  # one data step moves the drone at most this long (a jumped clock never teleports it)
+PREVIEW_S = 6  # «Показати попередження»: one warning is shown this long, then all is well again
+SAMPLE_T = 73.25  # the moment of the teaching track the sample values are taken from (≈ 870 m from home)
+SAMPLE_BATTERY = 78  # %
+FAR_OFFSET_M = 1700.0  # «Далеко від дому»: the pilot this far south and west (≈ 2,4 km from the drone)
 # How old each group of flight-controller data is (s), as a real flight controller gives it: the preflight
 # check's GPS line reads it.
 AGES = {'heartbeat': 0.2, 'battery': 0.5, 'gps': 0.2, 'position': 0.1, 'attitude': 0.05, 'radio': 0.2, 'home': 1.0}
@@ -117,7 +113,6 @@ def _sim_sky_map(obstructed, size=61):
 
 class SetupSimRuntime(QObject):
     changed = Signal()
-    resumed = Signal(float)  # ms the flight stood still: the teaching videos move on by as much
 
     def __init__(self, interval_ms=200, clock=time.monotonic, wall=time.time, track=None, parent=None):
         super().__init__(parent)
@@ -126,21 +121,15 @@ class SetupSimRuntime(QObject):
         self._track = track or DemoTrack(TRACK)
         self._active = False
         self._on = []  # scenario keys, in the order switched on
+        self._preview = False  # shown by «Показати попередження»: ends by itself after PREVIEW_S
         self._since = {}  # key -> when it was switched on (clock)
         self._t0 = 0.0
         self._history = []
-        self._flight_start = None  # when the teaching video started (ms since 1970), see set_flight_clock
         self._presets = None  # channel -> the simulated preset of that stream, see set_presets
-        self._paused_at = None  # wall time of the pause
-        self._paused_clock = None
-        self._paused_total = 0.0  # seconds stood still (when no video clock is given)
-        self._tour = False
-        self._tour_at = 0.0
         self._rec_at = None
         self._live_at = None
         self._audio = dict(AUDIO_DEFAULT)
         self._snap = {}
-        self._pose = None  # where the drone is (see _move): the teaching flight, or flying home / falling
         self._outages = []  # «Обрив відео» switched off: recorded like link_doctor records a real outage
         self._outage_from = None  # (clock, wall-clock text) while «Обрив відео» is on
         self._outage_code, self._outage_text = '', ''
@@ -154,16 +143,11 @@ class SetupSimRuntime(QObject):
     @Slot()
     def start(self):
         self._active = True
-        self._on, self._since = [], {}
+        self._on, self._since, self._preview = [], {}, False
         self._t0 = self._clock()
         self._history = [30] * 60
-        self._paused_at = self._paused_clock = None
-        self._paused_total = 0.0
-        self._tour = False
         self._rec_at = self._live_at = None
-        self._data_t = None
         self._last_fresh = None
-        self._pose = None
         self._outages, self._outage_from, self._restored_at = [], None, None
         self._timer.start()
         self._refresh()
@@ -173,14 +157,13 @@ class SetupSimRuntime(QObject):
         self._active = False
         self._timer.stop()
         self._snap = {}
-        self._paused_at = self._paused_clock = None
-        self._tour = False
         self._rec_at = self._live_at = None
         self.changed.emit()
 
     @Slot(str)
     def setScenario(self, name):
         """Exactly this one scenario ('good': none)."""
+        self._preview = False
         if name == 'good':
             self.clearScenarios()
         elif name in SCENARIOS:
@@ -192,41 +175,26 @@ class SetupSimRuntime(QObject):
     def toggleScenario(self, name):
         if name not in SCENARIOS:
             return
+        self._preview = False
         if name in self._on:
             self._on.remove(name)
             self._since.pop(name, None)
         else:
             self._on.append(name)
             self._since[name] = self._clock()
-        self._tour = False
         self._refresh()
 
     @Slot()
     def clearScenarios(self):
-        self._on, self._since = [], {}
-        self._tour = False
+        self._on, self._since, self._preview = [], {}, False
         self._refresh()
 
-    @Slot()
-    def togglePause(self):
-        if self._paused_at is None:
-            self._paused_at, self._paused_clock = self._wall(), self._clock()
-        else:
-            stood = (self._wall() - self._paused_at) * 1000
-            self._paused_total += self._clock() - self._paused_clock
-            self._paused_at = self._paused_clock = None
-            self.resumed.emit(stood)
-        self._refresh()
-
-    @Slot()
-    def toggleTour(self):
-        self._tour = not self._tour
-        self._tour_at = self._clock()
-        if self._tour:
-            self._on, self._since = [SCENARIO_LIST[0][1]], {SCENARIO_LIST[0][1]: self._clock()}
-        else:
-            self._on, self._since = [], {}
-        self._refresh()
+    @Slot(str)
+    def showWarning(self, name):
+        """«Показати попередження»: this one warning for PREVIEW_S, then all is well again."""
+        if name in SCENARIOS:
+            self.setScenario(name)
+            self._preview = True
 
     @Slot()
     def toggleRecording(self):
@@ -240,11 +208,6 @@ class SetupSimRuntime(QObject):
         self._live_at = None if self._live_at is not None else self._clock()
         self._refresh()
 
-    def set_flight_clock(self, started_ms):
-        """The teaching video's start (a function giving ms since 1970): the data follow the very
-        moment of the lap the video shows."""
-        self._flight_start = started_ms
-
     def set_presets(self, choice):
         """The simulated presets (video_presets.VideoPresetsRuntime.sim_choice): bitrate, frames and
         sharpness of each stream follow the preset the pilot (or «Авто») picked."""
@@ -257,12 +220,8 @@ class SetupSimRuntime(QObject):
             return None
 
     def _tick(self):
-        if self._tour and self._clock() - self._tour_at >= TOUR_S:
-            keys = [k for _, k, _, _ in SCENARIO_LIST]
-            now = self._on[0] if self._on else keys[-1]
-            nxt = keys[(keys.index(now) + 1) % len(keys)]
-            self._on, self._since = [nxt], {nxt: self._clock()}
-            self._tour_at = self._clock()
+        if self._preview and self._on and all(self._since_on(k) >= PREVIEW_S for k in self._on):
+            self._on, self._since, self._preview = [], {}, False
         second = int(self._clock() - self._t0)
         if second != self._last_second:
             self._last_second = second
@@ -280,14 +239,6 @@ class SetupSimRuntime(QObject):
     def _since_on(self, key):
         return max(0.0, self._clock() - self._since.get(key, self._clock()))
 
-    def _flight_time(self):
-        now = self._paused_at if self._paused_at is not None else self._wall()
-        started = self._flight_start() if self._flight_start else 0
-        if started and started > 0:
-            return max(0.0, now - started / 1000.0)
-        clock = self._paused_clock if self._paused_clock is not None else self._clock()
-        return max(0.0, clock - self._t0 - self._paused_total)
-
     def _has(self, key):
         return key in self._on
 
@@ -304,26 +255,17 @@ class SetupSimRuntime(QObject):
 
     # --- what the screen shows ----------------------------------------------------
     def _telemetry(self):
-        t = self._flight_time() + (LATENCY_AHEAD_S if self._has('latency') else 0.0)
-        # The drone never flies backwards: when «Висока затримка» ends, the data wait for the picture to
-        # catch up instead of jumping 0.8 s back (the trail ran past the arrow on the map, owner 2026-12-02).
-        last = getattr(self, '_data_t', None)
-        if last is not None and last - LATENCY_AHEAD_S - 0.5 <= t < last:
-            t = last
-        self._data_t = t
-        f = self._track.state(t)
-        s = self._elapsed()
+        p = self._sample()
         if self._has('batteryCritical'):
             battery, voltage = 8, 13.9
         elif self._has('battery'):
             battery, voltage = 18, 14.6  # under the default 20 % warning
         else:
-            battery = max(35, 95 - int(s / 10))
+            battery = SAMPLE_BATTERY
             voltage = round(14.0 + 2.8 * battery / 100, 2)
-        # Home in the teaching track's metres: the pilot, or with «Далеко від дому» 2.4 km away (the same flight).
+        # Home in the teaching track's metres: the pilot, or with «Далеко від дому» 2.4 km away (the same drone).
         home_e, home_n = (-FAR_OFFSET_M, -FAR_OFFSET_M) if self._has('far') else (0.0, 0.0)
         home_lat, home_lon = self._track.latlon(home_e, home_n)
-        p = self._move(t, f, home_e, home_n)
         lat, lon = self._track.latlon(p['east'], p['north'])
         east, north = p['east'] - home_e, p['north'] - home_n  # from home
         distance = math.hypot(east, north)
@@ -333,9 +275,7 @@ class SetupSimRuntime(QObject):
         # The flight controller's data come through the camera: «Обрив відео» (the camera does not answer) stops them too.
         stale = self._has('telemetry') or lost
         mode = 'RTL' if self._has('failsafe') else 'ACRO'
-        current = (
-            0.0 if self._has('disarmed') else round(16 + 0.7 * (p['groundSpeed'] - 15) + 3 * max(0.0, p['climb']), 1)
-        )
+        current = 0.0 if self._has('disarmed') else round(16 + 0.7 * (p['groundSpeed'] - 15), 1)
         fields = (
             'batteryVoltage',
             'batteryRemaining',
@@ -399,70 +339,12 @@ class SetupSimRuntime(QObject):
             self._last_fresh = tel
         return tel
 
-    def _move(self, t, f, home_e, home_n):
-        """Where the drone is at data second t (track metres from the pilot, as DemoTrack gives them).
-
-        The teaching flight as the video shows it; with «Повернення додому» it leaves the loop and flies
-        straight home (climbing to at least RTL_MIN_ALT first), then comes down over home; with «Дрон вимкнено»
-        the motors are off, so it falls from where it was. Both go on from where the drone is, so the map's
-        arrow and trail stay one line, and the OSD, map, landing area and warnings show the same moment.
-        """
-        track = {k: f[k] for k in ('east', 'north', 'up', 'heading', 'roll', 'pitch', 'groundSpeed', 'climb')}
-        track.update(velocityNorth=f['velocityNorth'], velocityEast=f['velocityEast'], t=t)
-        prev = self._pose
-        if prev is None or not (self._has('failsafe') or self._has('disarmed')):
-            self._pose = track
-            return track
-        dt = max(0.0, min(STEP_MAX_S, t - prev['t']))
-        pose = dict(prev, t=t)
-        if self._has('disarmed'):
-            # Motors off: nothing holds it up; the forward speed fades, the fall speeds up, then it lies still.
-            fade = math.exp(-dt / FALL_DRAG_S)
-            vn, ve = prev['velocityNorth'] * fade, prev['velocityEast'] * fade
-            climb = max(-FALL_MAX, min(0.0, prev['climb']) - 9.8 * dt)
-            up = prev['up'] + climb * dt
-            if up <= 0 or prev['up'] <= 0:
-                up, climb, vn, ve = 0.0, 0.0, 0.0, 0.0
-            pose.update(
-                east=prev['east'] + ve * dt,
-                north=prev['north'] + vn * dt,
-                up=up,
-                climb=climb,
-                velocityNorth=vn,
-                velocityEast=ve,
-                groundSpeed=math.hypot(vn, ve),
-            )
-        else:
-            # Failsafe: straight home at RTL_SPEED, nose home, then down over home and landed.
-            de, dn = home_e - prev['east'], home_n - prev['north']
-            away = math.hypot(de, dn)
-            target_up = max(RTL_MIN_ALT, prev.get('rtlAlt', prev['up']))
-            pose['rtlAlt'] = target_up
-            climb = 0.0
-            if prev['up'] < target_up and away > 1:
-                climb = min(5.0, (target_up - prev['up']) / dt) if dt > 0 else 0.0
-            step = min(away, RTL_SPEED * dt)
-            if away > 1:
-                ue, un = de / away, dn / away
-                pose['heading'] = math.degrees(math.atan2(ue, un)) % 360
-                speed = RTL_SPEED if away > step else (step / dt if dt > 0 else 0.0)
-            else:
-                ue = un = 0.0
-                speed = 0.0
-                climb = -RTL_DESCENT if prev['up'] > 0 else 0.0
-            up = max(0.0, prev['up'] + climb * dt)
-            pose.update(
-                east=prev['east'] + ue * step,
-                north=prev['north'] + un * step,
-                up=up,
-                climb=climb if up > 0 else 0.0,
-                velocityNorth=un * speed,
-                velocityEast=ue * speed,
-                groundSpeed=speed,
-                roll=0.0,
-                pitch=-8.0 if speed > 0 else 0.0,
-            )
-        self._pose = pose
+    def _sample(self):
+        """Where the drone is in the sample: one moment of the teaching track, flying level (roll and pitch 0,
+        no climb); nothing moves."""
+        f = self._track.state(SAMPLE_T)
+        pose = {k: f[k] for k in ('east', 'north', 'up', 'heading', 'groundSpeed')}
+        pose.update(velocityNorth=f['velocityNorth'], velocityEast=f['velocityEast'], roll=0.0, pitch=0.0, climb=0.0)
         return pose
 
     def _ages(self, tel):
@@ -579,10 +461,9 @@ class SetupSimRuntime(QObject):
         base = 160 if self._has('latency') else 38
         latency = base + int(4 * math.sin(self._elapsed()))
         drop = 6.0 if self._has('loss') else (3.5 if obstructed else 0.4)
-        # The dish moves with the drone: its place, heading and tilt are the drone's at this moment of the
-        # teaching flight (also while the flight controller's GPS or telemetry is lost: the dish has its own).
-        t = getattr(self, '_data_t', None)
-        f = self._track.state(self._flight_time() if t is None else t)
+        # The dish is on the drone: its place, heading and tilt are the drone's in the sample (also while the
+        # flight controller's GPS or telemetry is lost: the dish has its own).
+        f = self._sample()
         heading = f['heading'] % 360
         dish = (heading + DISH_MOUNT_DEG) % 360
         a = math.radians(DISH_MOUNT_DEG)
@@ -607,7 +488,7 @@ class SetupSimRuntime(QObject):
             'softwareUpdateProgress': progress,
             'updateRequiresReboot': False,
             'uptimeS': 3600 + int(self._elapsed()),
-            'software': 'симуляція',
+            'software': 'приклад',
             'snrAboveNoise': not obstructed,
             'snrPersistentlyLow': False,
             'gpsValid': True,
@@ -649,7 +530,7 @@ class SetupSimRuntime(QObject):
         }
 
     def _dish_position(self):
-        pose = self._pose or {'east': 0.0, 'north': 0.0, 'up': 0.0}
+        pose = self._sample()
         lat, lon = self._track.latlon(pose['east'], pose['north'])
         return {'lat': round(lat, 7), 'lon': round(lon, 7), 'alt': round(150 + pose['up'])}
 
@@ -755,7 +636,7 @@ class SetupSimRuntime(QObject):
             'temp': str(self._camera_health()['tempC']),
             'uptime': str(3600 + int(self._elapsed())),
         }
-        return {'message': 'Перевірено о 12:00 (симуляція)', 'report': camera_guard.check_report(answers)}
+        return {'message': 'Перевірено о 12:00 (приклад)', 'report': camera_guard.check_report(answers)}
 
     @staticmethod
     def _camera_verdict(doctor, health):
@@ -794,9 +675,9 @@ class SetupSimRuntime(QObject):
         live = self._live_at is not None
         status, level = '', ''
         if live:
-            status, level = 'Трансляція йде (симуляція: нічого не надсилається).', 'ok'
+            status, level = 'Трансляція йде (приклад: нічого не надсилається).', 'ok'
             if self._has('dropout'):
-                status, level = BROADCAST_TEXT['video-lost'] + ' (Симуляція: нічого не надсилається.)', 'info'
+                status, level = BROADCAST_TEXT['video-lost'] + ' (Приклад: нічого не надсилається.)', 'info'
         return {
             'destinationSet': True,
             'destinationMasked': 'rtmp://a.rtmp.youtube.com/live2/•••',
@@ -834,7 +715,7 @@ class SetupSimRuntime(QObject):
                 'history': list(self._history),
                 'frameSize': '1280×720',
                 'fps': self._fps(),
-                # The teaching video itself holds its last picture (videoEffect.lastFrame): no file of a frame.
+                # The still picture stays as the last frame (videoEffect.lastFrame): no file of a frame.
                 'lastFrameUrl': '',
                 'lastFrameShown': lost,
             },
@@ -862,7 +743,7 @@ class SetupSimRuntime(QObject):
                 },
                 'cameraFacts': {
                     '': {
-                        'summary': 'OpenIPC fpv · SSC30KQ (симуляція)',
+                        'summary': 'OpenIPC fpv · SSC30KQ (приклад)',
                         'starlinkFromCamera': True,
                         **SIM_FIRMWARE,
                         # «у камері задано» in «Обладнання»: the preset picked for Кам 1.
@@ -994,14 +875,6 @@ class SetupSimRuntime(QObject):
     def active(self):
         return self._active
 
-    @Property(bool, notify=changed)
-    def paused(self):
-        return self._paused_at is not None
-
-    @Property(bool, notify=changed)
-    def touring(self):
-        return self._tour
-
     @Property(str, notify=changed)
     def scenario(self):
         return self._on[0] if self._on else 'good'
@@ -1028,7 +901,7 @@ class SetupSimRuntime(QObject):
 
     @Property('QVariantMap', notify=changed)
     def videoEffect(self):
-        """How the teaching videos misbehave: blocks (packet loss), noise (weak signal), hold (stutter)."""
+        """How the picture looks with a bad link: blocks (packet loss), noise (weak signal)."""
         softs = {}
         for channel in (0, 2):  # a weak preset: a softer picture
             preset = self._preset(channel)
@@ -1039,7 +912,7 @@ class SetupSimRuntime(QObject):
             'blocks': 1.0 if self._has('loss') else 0.0,
             'noise': 1.0 if self._has('weak') else 0.0,
             'stutter': self._has('loss'),
-            # No frames come: every teaching video stands still (no frames are counted on the flight bar)...
+            # No frames come (none are counted on the flight bar)...
             'frozen': self._has('dropout'),
             # ...the other streams' windows go black after a moment...
             'lost': self._has('dropout') and self._since_on('dropout') >= 1.5,
@@ -1094,7 +967,7 @@ class SetupSimRuntime(QObject):
             return 'звук вимкнено на станції'
         if self._has('dropout'):
             return 'чекаю звук від камери'
-        return f"звук грає · {self._audio['rate'] // 1000} кГц (симуляція: лише для вигляду)"
+        return f"звук грає · {self._audio['rate'] // 1000} кГц (приклад: нічого не грає)"
 
     @Property(bool, notify=changed)
     def audioPlaying(self):

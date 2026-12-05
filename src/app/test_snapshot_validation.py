@@ -86,6 +86,51 @@ class Tests(unittest.TestCase):
         v['openipcIdentities'][0]['verified'] = False
         self.assertFalse(validate_snapshot(v))
 
+    def test_accepts_what_the_station_itself_notes_on_a_camera(self):
+        v = base()
+        v['openipcIdentities'][0].update(
+            onboardingState='ready',
+            prepared={'v': 1, 'password': True, 'id': True},
+            mac='aa:bb:cc:dd:ee:ff',
+            macs=['aa:bb:cc:dd:ee:ff', '11:22:33:44:55:66'],
+            archive={'by': 'Pilot', 'pc': 'PC', 'reason': 'lost', 'at': 1},
+            archiveHistory=[{'by': 'Pilot', 'reason': '', 'restoredAt': 2}],
+            groupAddedBy='Other pilot',
+            build='2026-11-01',
+        )
+        self.assertTrue(validate_snapshot(v))
+
+    def test_known_extra_identity_keys_must_have_their_type(self):
+        for key, bad in (
+            ('prepared', 'yes'),
+            ('macs', 'aa:bb'),
+            ('macs', [1]),
+            ('mac', 5),
+            ('archive', []),
+            ('archiveHistory', ['x']),
+            ('onboardingState', None),
+            ('groupAddedBy', {}),
+        ):
+            v = base()
+            v['openipcIdentities'][0][key] = bad
+            self.assertFalse(validate_snapshot(v), key)
+
+    def test_unknown_identity_keys_only_as_plain_small_json(self):
+        v = base()
+        v['openipcIdentities'][0]['newNote'] = {'a': [1, 2.5, None, True]}
+        self.assertTrue(validate_snapshot(v))
+        for key, bad in (('bad key', 1), ('x', object()), ('big', 'x' * 20000), ('', 1)):
+            v = base()
+            v['openipcIdentities'][0][key] = bad
+            self.assertFalse(validate_snapshot(v), key)
+
+    def test_an_archived_camera_may_keep_the_address_of_the_one_there_now(self):
+        v = base()
+        v['devices'].append({**v['devices'][0], 'id': 'old'})
+        self.assertFalse(validate_snapshot(v))
+        v['archivedDeviceIds'] = ['old']
+        self.assertTrue(validate_snapshot(v))
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -22,6 +22,9 @@ class Vault:
     def get(self, key):
         return self.items.get(key)
 
+    def delete(self, key):
+        self.items.pop(key, None)
+
 
 class Camera:
     """The camera's SSH: one root password; a change may be cut off before it is checked."""
@@ -183,3 +186,12 @@ def test_without_credential_manager_nothing_changes():
     vault.available = False
     assert not runtime.ensure_now("c1", HOST)
     assert camera.password == "12345" and runtime.logins(HOST) == [("root", "12345")]
+
+
+def test_a_camera_deleted_from_the_archive_leaves_no_password_behind():
+    runtime, vault, _ = make(Camera())
+    vault.put(PREFIX + "c1", json.dumps({"current": "a" * 20, "pending": "b" * 20}).encode())
+    vault.put(PREFIX + "c2", json.dumps({"current": "c" * 20}).encode())
+    runtime.forget("c1")
+    assert record(vault) == {} and record(vault, "c2")["current"] == "c" * 20
+    assert runtime.logins(HOST) == [("root", "12345")], "found again: only the factory login is tried"

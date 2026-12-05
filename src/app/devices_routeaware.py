@@ -362,7 +362,7 @@ class RouteAwareDevices(LegacyDevices):
         if existing and existing.get("onboardingState") == "ready" and not assessed["ready"]:
             self.markObserved(address)
             self._manual_result = candidate
-            self._set_manual("added", "Камера вже додана")
+            self._set_manual("added", "✓ Камера вже на головному екрані")
             return existing["id"]
         if existing and existing.get("onboardingState") == assessed["state"] and assessed["state"] != "ready":
             self.markObserved(address)
@@ -383,7 +383,7 @@ class RouteAwareDevices(LegacyDevices):
             return ""
         self._manual_result = candidate
         if assessed["state"] == "ready":
-            self._set_manual("added", "Камеру додано до головного екрана")
+            self._set_manual("added", "✓ Камеру додано на головний екран")
         else:
             self._set_manual("staged", assessed["reason"])
             if assessed["state"] == "pending-firmware":

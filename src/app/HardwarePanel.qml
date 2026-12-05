@@ -219,7 +219,7 @@ Item {
     objectName: "hardwareCamera"
     title: "Кам 1"
     value: linkMonitor.lost ? "немає кадрів " + linkMonitor.lostSeconds + " с · відновлюю" : root.videoValue2()
-    detail: [root.facts.summary || devicesModel.activeName || (typeof setupSim !== "undefined" && setupSim && setupSim.active ? "симуляція" : ""), root.videoDetail()].filter(function(p) { return p }).join(" · ")
+    detail: [root.facts.summary || devicesModel.activeName || (typeof setupSim !== "undefined" && setupSim && setupSim.active ? "налаштування екрана" : ""), root.videoDetail()].filter(function(p) { return p }).join(" · ")
     dot: root.video.streamId && !linkMonitor.lost && root.video.state === "playing" ? root.green : root.red
    }
    // Every other stream of the camera (Кам 2: the thermal camera on its USB capture card...).

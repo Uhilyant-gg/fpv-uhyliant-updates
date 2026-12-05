@@ -46,7 +46,7 @@ class VideoFec(QObject):
             self._policy = video_fec.ReservePolicy()
             self._history, self._camera_last, self._ratio = [], None, None
         if getattr(self._presets, "simulating", False):
-            self._show({"state": "idle", "text": "у симуляції камера нічого не надсилає"})
+            self._show({"state": "idle", "text": "налаштування екрана: камери немає"})
             return
         relay = self._connections.relay_for(device) if device and hasattr(self._connections, "relay_for") else None
         window = relay.fec_window() if relay is not None and hasattr(relay, "fec_window") else {}

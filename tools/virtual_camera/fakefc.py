@@ -1,98 +1,398 @@
 """A flight controller on the camera's UART (/dev/ttyS2 inside the camera): a pseudo-terminal whose other end
-answers MSP like Betaflight. It tells the station what it is (MSP_FC_VARIANT «BTFL»), that it is not armed, and
-keeps the channels our agent sends (MSP_SET_RAW_RC), so a test sees what reached the drone."""
+speaks MAVLink 2 like ArduCopter (owner, 2026-12-05: «Віртуальний на MAVLink»). It sends its telemetry by itself
+(heartbeat with the mode, battery, GPS, position, attitude, home), keeps the channels our agent sends
+(RC_CHANNELS_OVERRIDE) so a test sees what reached the drone, and flies the scenarios the station's «Сценарії»
+panel switches on: a circle round home, the battery draining, no GPS, far from home, failsafe (RTL home and
+land), motors off in the air (it falls).
+
+No pymavlink here (the WSL camera has only python3-paramiko): the few messages are packed by hand, checked
+against pymavlink in tools/virtual_camera/test_virtual_camera.py.
+"""
 
 from __future__ import annotations
 
+import math
 import os
 import struct
 import threading
 import time
-import tty
 
-MSP_API_VERSION, MSP_FC_VARIANT, MSP_FC_VERSION, MSP_BOARD_INFO = 1, 2, 3, 4
-MSP_STATUS, MSP_RC, MSP_ANALOG, MSP_SET_RAW_RC = 101, 105, 110, 200
+HOME = (50.4105, 30.1210)  # fields west of Kyiv, as the station's sample values
+EARTH_M = 6371000.0
+CIRCLE_M = 300.0  # «Політ»: a circle this big round home
+FAR_M = 2400.0  # «Далеко від дому»: the circle's centre this far north-east
+ALTITUDE_M = 60.0
+SPEED = 15.0  # m/s
+RTL_SPEED = 12.0
+RTL_ALT = 30.0
+DESCENT = 3.0
+CELLS = 4
+FULL_CELL, EMPTY_CELL = 4.15, 3.30
+DRAIN_S = 120.0  # «Батарея сідає»: full to empty in this long
+CAPACITY_MAH = 1800
+
+# ArduCopter's modes (custom_mode) the station reads through pymavlink's mode_string_v10.
+STABILIZE, RTL, LAND = 0, 6, 9
+SYSTEM, COMPONENT = 1, 1
+
+# (crc_extra, struct format of the base fields in wire order) — the MAVLink common message set.
+MESSAGES = {
+    0: (50, "<IBBBBB"),  # HEARTBEAT
+    1: (124, "<IIIHHhHHHHHHb"),  # SYS_STATUS
+    24: (24, "<QiiiHHHHBB"),  # GPS_RAW_INT
+    30: (39, "<Iffffff"),  # ATTITUDE
+    33: (104, "<IiiiihhhH"),  # GLOBAL_POSITION_INT
+    65: (118, "<IHHHHHHHHHHHHHHHHHHBB"),  # RC_CHANNELS
+    70: (124, "<HHHHHHHHBBHHHHHHHHHH"),  # RC_CHANNELS_OVERRIDE (what the agent sends)
+    74: (20, "<ffffhH"),  # VFR_HUD
+    147: (154, "<iih10HhBBBb"),  # BATTERY_STATUS
+    242: (104, "<iiifff4ffff"),  # HOME_POSITION
+}
+RC_OVERRIDE = 70
+
+# What the station's «Сценарії» switch on the flight controller (key -> words); the others are in scenarios.py.
+FLIGHT_KEYS = ("flight", "battery", "noGps", "far", "failsafe", "disarm")
 
 
-def msp_frame(command: int, payload: bytes = b"", direction=b">") -> bytes:
-    body = bytes([len(payload), command]) + payload
-    crc = 0
-    for b in body:
-        crc ^= b
-    return b"$M" + direction + body + bytes([crc])
+def crc_x25(data: bytes, crc: int = 0xFFFF) -> int:
+    for b in data:
+        tmp = b ^ (crc & 0xFF)
+        tmp = (tmp ^ (tmp << 4)) & 0xFF
+        crc = ((crc >> 8) ^ (tmp << 8) ^ (tmp << 3) ^ (tmp >> 4)) & 0xFFFF
+    return crc
+
+
+def frame(msgid: int, values, seq: int = 0) -> bytes:
+    """One MAVLink 2 packet (the payload's trailing zeros trimmed, as MAVLink 2 does)."""
+    extra, fmt = MESSAGES[msgid]
+    payload = struct.pack(fmt, *values).rstrip(b"\0") or b"\0"
+    header = bytes([len(payload), 0, 0, seq & 0xFF, SYSTEM, COMPONENT]) + struct.pack("<I", msgid)[:3]
+    crc = crc_x25(header + payload)
+    crc = crc_x25(bytes([extra]), crc)
+    return b"\xfd" + header + payload + struct.pack("<H", crc)
+
+
+def parse(buffer: bytes):
+    """(packets [(msgid, payload)], rest): MAVLink 2 packets with a correct checksum; junk skipped."""
+    out = []
+    while True:
+        start = buffer.find(b"\xfd")
+        if start < 0:
+            return out, b""
+        buffer = buffer[start:]
+        if len(buffer) < 12:
+            return out, buffer
+        size = buffer[1]
+        if len(buffer) < 12 + size:
+            return out, buffer
+        msgid = int.from_bytes(buffer[7:10], "little")
+        body, crc = buffer[1 : 10 + size], struct.unpack_from("<H", buffer, 10 + size)[0]
+        packet_end = 12 + size + (13 if buffer[2] & 1 else 0)  # a signed packet has 13 more bytes
+        known = MESSAGES.get(msgid)
+        if known and crc_x25(bytes([known[0]]), crc_x25(body)) == crc:
+            out.append((msgid, buffer[10 : 10 + size]))
+            buffer = buffer[packet_end:]
+        else:
+            buffer = buffer[1:]
+
+
+def _offset(lat, lon, north, east):
+    return (
+        lat + math.degrees(north / EARTH_M),
+        lon + math.degrees(east / (EARTH_M * math.cos(math.radians(lat)))),
+    )
+
+
+class Drone:
+    """The flying part: where it is, how it moves, what is left in the battery. step(dt) moves it on."""
+
+    def __init__(self):
+        self.on: set[str] = set()
+        self.north = self.east = self.up = 0.0
+        self.vn = self.ve = self.vd = 0.0
+        self.heading = 0.0
+        self.roll = self.pitch = 0.0
+        self.armed = False
+        self.mode = STABILIZE
+        self.angle = 0.0  # on the circle
+        self.battery = 1.0  # 0…1 of the usable charge
+        self.consumed = 0.0  # mAh
+        self.current = 0.0
+        self.started = time.monotonic()
+
+    def set(self, key: str, on: bool):
+        if key not in FLIGHT_KEYS:
+            raise ValueError(key)
+        if on:
+            self.on.add(key)
+        else:
+            self.on.discard(key)
+        if key == "flight" and on:
+            self.armed, self.mode = True, STABILIZE
+        if key == "flight" and not on:
+            self.on -= {"failsafe", "disarm"}
+            self.armed, self.mode = False, STABILIZE
+            self.north = self.east = self.up = self.vn = self.ve = self.vd = 0.0
+        if key == "failsafe":
+            self.mode = RTL if on else STABILIZE
+            self.armed = on or ("flight" in self.on and "disarm" not in self.on)
+        if key == "disarm":
+            self.armed = not on and "flight" in self.on
+            if not on and "failsafe" not in self.on:
+                self.mode = STABILIZE
+        if key == "battery" and not on:
+            self.battery, self.consumed = 1.0, 0.0
+
+    def centre(self):
+        return (FAR_M, FAR_M) if "far" in self.on else (0.0, 0.0)
+
+    def step(self, dt: float):
+        flying = "flight" in self.on
+        if "battery" in self.on and self.armed:
+            self.battery = max(0.0, self.battery - dt / DRAIN_S)
+        if self.armed and self.mode == RTL:
+            self._home(dt)
+        elif self.armed and flying:
+            self._circle(dt)
+        elif not self.armed and self.up > 0:
+            self._fall(dt)
+        else:
+            self.vn = self.ve = self.vd = self.roll = self.pitch = 0.0
+        if self.armed and self.up > 0:
+            self.current = 18.0 + 4.0 * math.hypot(self.vn, self.ve) / SPEED
+        else:
+            self.current = 0.4
+        self.consumed += self.current * dt / 3.6
+
+    def _circle(self, dt):
+        cn, ce = self.centre()
+        climb = max(-3.0, min(3.0, ALTITUDE_M - self.up))
+        self.up = max(0.0, self.up + climb * dt)
+        self.angle = (self.angle + SPEED / CIRCLE_M * dt) % (2 * math.pi)
+        north, east = cn + CIRCLE_M * math.cos(self.angle), ce + CIRCLE_M * math.sin(self.angle)
+        self.vn, self.ve = (north - self.north) / dt, (east - self.east) / dt
+        if math.hypot(self.vn, self.ve) > 3 * SPEED:  # far from the circle (just switched): fly to it
+            self.vn, self.ve = self._towards(north, east, SPEED)
+            north, east = self.north + self.vn * dt, self.east + self.ve * dt
+        self.north, self.east, self.vd = north, east, -climb
+        self.heading = math.degrees(math.atan2(self.ve, self.vn)) % 360
+        self.roll, self.pitch = 17.0, -12.0  # a steady turn, nose down
+
+    def _home(self, dt):
+        away = math.hypot(self.north, self.east)
+        if self.up < RTL_ALT and away > 2:
+            climb = min(3.0, RTL_ALT - self.up)
+        elif away <= 2:
+            climb = -DESCENT
+        else:
+            climb = 0.0
+        if away > 2:
+            self.vn, self.ve = self._towards(0.0, 0.0, min(RTL_SPEED, away / dt))
+            self.heading = math.degrees(math.atan2(self.ve, self.vn)) % 360
+            self.roll, self.pitch = 0.0, -10.0
+        else:
+            self.vn = self.ve = self.roll = self.pitch = 0.0
+        self.north += self.vn * dt
+        self.east += self.ve * dt
+        self.up = max(0.0, self.up + climb * dt)
+        self.vd = -climb if self.up > 0 else 0.0
+        if self.up == 0 and away <= 2:
+            self.armed, self.mode = False, LAND  # landed at home: motors off by themselves
+
+    def _fall(self, dt):
+        fade = math.exp(-dt / 1.5)
+        self.vn, self.ve = self.vn * fade, self.ve * fade
+        self.vd = min(25.0, self.vd + 9.8 * dt)
+        self.north += self.vn * dt
+        self.east += self.ve * dt
+        self.up = max(0.0, self.up - self.vd * dt)
+        self.roll, self.pitch = 35.0, -40.0
+        if self.up == 0:
+            self.vn = self.ve = self.vd = 0.0
+
+    def _towards(self, north, east, speed):
+        dn, de = north - self.north, east - self.east
+        d = math.hypot(dn, de) or 1.0
+        return dn / d * speed, de / d * speed
+
+    # --- what the flight controller reports ----------------------------------------------------
+    def cell(self):
+        return EMPTY_CELL + (FULL_CELL - EMPTY_CELL) * self.battery
+
+    def position(self):
+        return _offset(*HOME, self.north, self.east)
+
+    def gps_ok(self):
+        return "noGps" not in self.on
+
+    def describe(self):
+        lat, lon = self.position()
+        return {
+            "on": sorted(self.on),
+            "armed": self.armed,
+            "mode": {STABILIZE: "STABILIZE", RTL: "RTL", LAND: "LAND"}.get(self.mode, str(self.mode)),
+            "lat": round(lat, 7),
+            "lon": round(lon, 7),
+            "altM": round(self.up, 1),
+            "homeM": round(math.hypot(self.north, self.east)),
+            "cellV": round(self.cell(), 2),
+            "batteryPct": round(self.battery * 100),
+        }
 
 
 class FakeFc:
-    def __init__(self):
+    def __init__(self, rate_hz: float = 10.0):
+        import tty  # POSIX only: the rest of this file is also used (and tested) on Windows
+
         self.master, self.slave = os.openpty()
         tty.setraw(self.slave)
+        os.set_blocking(self.master, False)  # nobody reading the port: telemetry is dropped, never waited on
         self.slave_path = os.ttyname(self.slave)
+        self.drone = Drone()
         self.channels: list[int] = []
         self.frames = 0
         self.last_at = 0.0
-        self.armed = False
+        self._seq = 0
+        self._tick = 0
+        self._rate = rate_hz
+        self._lock = threading.Lock()
         self._stop = threading.Event()
-        threading.Thread(target=self._run, name="fake-fc", daemon=True).start()
+        threading.Thread(target=self._read, name="fake-fc-read", daemon=True).start()
+        threading.Thread(target=self._send_loop, name="fake-fc-send", daemon=True).start()
+
+    @property
+    def armed(self):
+        return self.drone.armed
+
+    def set(self, key: str, on: bool):
+        with self._lock:
+            self.drone.set(key, on)
 
     def state(self) -> dict:
         age = round(time.monotonic() - self.last_at, 2) if self.last_at else None
-        return {"frames": self.frames, "channels": list(self.channels), "lastFrameAgeS": age, "armed": self.armed}
+        with self._lock:
+            drone = self.drone.describe()
+        return {
+            "frames": self.frames,
+            "channels": list(self.channels),
+            "lastFrameAgeS": age,
+            "armed": drone["armed"],
+            "protocol": "MAVLink",
+            "drone": drone,
+        }
 
-    def _answer(self, command: int, payload: bytes) -> bytes:
-        if command == MSP_API_VERSION:
-            return msp_frame(command, bytes([0, 1, 46]))
-        if command == MSP_FC_VARIANT:
-            return msp_frame(command, b"BTFL")
-        if command == MSP_FC_VERSION:
-            return msp_frame(command, bytes([4, 5, 1]))
-        if command == MSP_BOARD_INFO:
-            return msp_frame(command, b"VCAM" + bytes([0, 0]))
-        if command == MSP_STATUS:
-            flags = 1 if self.armed else 0
-            return msp_frame(command, struct.pack("<HHHIB", 125, 0, 0x23, flags, 0))
-        if command == MSP_RC:
-            values = self.channels or [1500] * 8
-            return msp_frame(command, struct.pack(f"<{len(values)}H", *values))
-        if command == MSP_ANALOG:
-            return msp_frame(command, struct.pack("<BHHh", 168, 0, 0, 0))  # 16.8 V
-        if command == MSP_SET_RAW_RC:
-            count = len(payload) // 2
-            self.channels = list(struct.unpack(f"<{count}H", payload[: 2 * count]))
-            self.frames += 1
-            self.last_at = time.monotonic()
-            return msp_frame(command)
-        return msp_frame(command, direction=b"!")
+    # --- the telemetry it sends ------------------------------------------------------------------
+    def packets(self, now_ms: int) -> list[bytes]:
+        """What one tick sends (10 per second): position and attitude each tick, the rest less often."""
+        d = self.drone
+        tick = self._tick
+        self._tick += 1
+        lat, lon = d.position()
+        gps = d.gps_ok()
+        out = []
 
-    def _run(self):
+        def add(msgid, values):
+            out.append(frame(msgid, values, self._seq))
+            self._seq = (self._seq + 1) & 0xFF
+
+        if tick % 10 == 0:
+            base_mode = 1 | 128 if d.armed else 1  # CUSTOM_MODE_ENABLED, SAFETY_ARMED
+            add(0, (d.mode, 2, 3, base_mode, 4 if d.armed else 3, 3))  # QUADROTOR, ArduPilot, ACTIVE/STANDBY
+            hlat, hlon = HOME
+            add(242, (int(hlat * 1e7), int(hlon * 1e7), 150000, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0))
+            cells = [int(d.cell() * 1000)] * CELLS + [65535] * (10 - CELLS)
+            add(147, (int(d.consumed), -1, 2500, *cells, int(d.current * 100), 0, 0, 1, round(d.battery * 100)))
+        if tick % 5 == 0:
+            volts = int(d.cell() * CELLS * 1000)
+            add(1, (0, 0, 0, 200, volts, int(d.current * 100), 0, 0, 0, 0, 0, 0, round(d.battery * 100)))
+            values = list(self.channels[:18]) + [0] * (18 - len(self.channels[:18]))
+            add(65, (now_ms, *values, len(self.channels) or 0, 255))
+        if tick % 2 == 0:
+            speed = math.hypot(d.vn, d.ve)
+            add(
+                24,
+                (
+                    now_ms * 1000,
+                    int(lat * 1e7) if gps else 0,
+                    int(lon * 1e7) if gps else 0,
+                    int((150 + d.up) * 1000),
+                    80 if gps else 9999,
+                    120 if gps else 9999,
+                    int(speed * 100) if gps else 0,
+                    int(d.heading * 100),
+                    3 if gps else 1,
+                    16 if gps else 3,
+                ),
+            )
+            add(74, (speed, speed if gps else 0.0, d.up, -d.vd, int(d.heading), 45 if d.armed else 0))
+        if gps:
+            add(
+                33,
+                (
+                    now_ms,
+                    int(lat * 1e7),
+                    int(lon * 1e7),
+                    int((150 + d.up) * 1000),
+                    int(d.up * 1000),
+                    int(d.vn * 100),
+                    int(d.ve * 100),
+                    int(d.vd * 100),
+                    int(d.heading * 100),
+                ),
+            )
+        add(30, (now_ms, math.radians(d.roll), math.radians(d.pitch), math.radians(d.heading), 0.0, 0.0, 0.0))
+        return out
+
+    def _send_loop(self):
+        period = 1.0 / self._rate
+        last = time.monotonic()
+        while not self._stop.is_set():
+            time.sleep(period)
+            now = time.monotonic()
+            with self._lock:
+                self.drone.step(min(1.0, now - last))
+                data = b"".join(self.packets(int((now - self.drone.started) * 1000)))
+            last = now
+            self._keep_fresh()
+            try:
+                os.write(self.master, data)
+            except OSError:
+                pass
+
+    def _keep_fresh(self):
+        """A real UART keeps no old telemetry: while nobody reads the port, what waits there is thrown away
+        (else the next reader would get seconds-old positions first)."""
+        import fcntl
+        import termios
+
+        try:
+            waiting = struct.unpack("i", fcntl.ioctl(self.slave, termios.FIONREAD, bytes(4)))[0]
+            if waiting > 1024:
+                termios.tcflush(self.slave, termios.TCIFLUSH)
+        except OSError:
+            pass
+
+    # --- what the agent sends ----------------------------------------------------------------------
+    def take(self, msgid: int, payload: bytes):
+        if msgid != RC_OVERRIDE:
+            return
+        payload = payload + bytes(42 - len(payload)) if len(payload) < 42 else payload
+        values = struct.unpack_from(MESSAGES[RC_OVERRIDE][1], payload)
+        channels = list(values[:8]) + list(values[10:])
+        while channels and channels[-1] in (0, 0xFFFF):  # 0 = released (1–8), UINT16_MAX = not used (9–18)
+            channels.pop()
+        self.channels = channels
+        self.frames += 1
+        self.last_at = time.monotonic()
+
+    def _read(self):
         buffer = b""
         while not self._stop.is_set():
             try:
                 data = os.read(self.master, 4096)
             except OSError:
-                time.sleep(0.05)
+                time.sleep(0.02)
                 continue
-            buffer += data
-            while True:
-                start = buffer.find(b"$M<")
-                if start < 0:
-                    buffer = buffer[-2:]
-                    break
-                buffer = buffer[start:]
-                if len(buffer) < 6:
-                    break
-                size, command = buffer[3], buffer[4]
-                if len(buffer) < 6 + size:
-                    break
-                payload, crc = buffer[5 : 5 + size], buffer[5 + size]
-                check = 0
-                for b in buffer[3 : 5 + size]:
-                    check ^= b
-                buffer = buffer[6 + size :]
-                if check != crc:
-                    continue
-                answer = self._answer(command, payload)
-                if command != MSP_SET_RAW_RC:  # the agent writes only; an answer would just fill the port
-                    try:
-                        os.write(self.master, answer)
-                    except OSError:
-                        pass
+            packets, buffer = parse(buffer + data)
+            for msgid, payload in packets:
+                self.take(msgid, payload)

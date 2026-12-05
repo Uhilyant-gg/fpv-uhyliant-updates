@@ -119,3 +119,124 @@ def test_console_commands_change_the_links():
     command(camera, "керування втрати 2,5")
     assert camera.control_link.loss == 2.5
     assert "Команди" in command(camera, "допомога")
+
+
+def _drone_packets(drone, ticks=10):
+    from virtual_camera import fakefc
+
+    fc = fakefc.FakeFc.__new__(fakefc.FakeFc)  # no pty: only the packing
+    fc.drone, fc.channels, fc._seq, fc._tick = drone, [1500, 1500, 1000, 1500, 2000], 0, 0
+    return b"".join(b"".join(fc.packets(1000 + i * 100)) for i in range(ticks))
+
+
+def test_fake_flight_controller_speaks_mavlink_that_pymavlink_reads():
+    mavlink = pytest.importorskip("pymavlink.dialects.v20.ardupilotmega")
+    from virtual_camera import fakefc
+
+    drone = fakefc.Drone()
+    drone.set("flight", True)
+    for _ in range(200):
+        drone.step(0.1)
+    parser = mavlink.MAVLink(None)
+    parser.robust_parsing = True
+    got = {}
+    for message in parser.parse_buffer(_drone_packets(drone)) or []:
+        got[message.get_type()] = message
+    for name in ("HEARTBEAT", "SYS_STATUS", "BATTERY_STATUS", "GPS_RAW_INT", "GLOBAL_POSITION_INT"):
+        assert name in got, name
+    for name in ("ATTITUDE", "VFR_HUD", "HOME_POSITION", "RC_CHANNELS"):
+        assert name in got, name
+    assert got["HEARTBEAT"].base_mode & 128 and got["HEARTBEAT"].autopilot == 3
+    assert got["GPS_RAW_INT"].fix_type == 3 and got["GLOBAL_POSITION_INT"].relative_alt > 10000
+    assert got["BATTERY_STATUS"].voltages[:5] == [got["BATTERY_STATUS"].voltages[0]] * 4 + [65535]
+    assert got["HOME_POSITION"].latitude == int(fakefc.HOME[0] * 1e7)
+    assert got["RC_CHANNELS"].chan5_raw == 2000
+
+
+def test_fake_flight_controller_reads_the_agents_rc_override():
+    from virtual_camera import fakefc
+
+    mavlink = pytest.importorskip("pymavlink.dialects.v20.ardupilotmega")
+    out = mavlink.MAVLink(None, srcSystem=255, srcComponent=190)
+    data = b"junk" + out.rc_channels_override_encode(1, 1, 1500, 1600, 1000, 1500, 1800, 0, 0, 0, 1700).pack(out)
+    packets, rest = fakefc.parse(data)
+    assert rest == b"" and [p[0] for p in packets] == [fakefc.RC_OVERRIDE]
+    fc = fakefc.FakeFc.__new__(fakefc.FakeFc)
+    fc.channels, fc.frames, fc.last_at = [], 0, 0.0
+    fc.take(*packets[0])
+    assert fc.channels == [1500, 1600, 1000, 1500, 1800, 0, 0, 0, 1700] and fc.frames == 1
+
+
+def test_fake_drone_scenarios():
+    from virtual_camera import fakefc
+
+    drone = fakefc.Drone()
+    drone.set("flight", True)
+    drone.set("battery", True)
+    for _ in range(300):
+        drone.step(0.1)
+    assert drone.armed and drone.up > 50 and drone.cell() < fakefc.FULL_CELL - 0.1
+    drone.set("far", True)
+    for _ in range(3000):
+        drone.step(0.1)
+    assert drone.describe()["homeM"] > 2000
+    drone.set("failsafe", True)
+    assert drone.describe()["mode"] == "RTL"
+    for _ in range(6000):
+        drone.step(0.1)
+        if not drone.armed:
+            break
+    assert not drone.armed and drone.up == 0 and drone.describe()["homeM"] <= 2
+    drone.set("failsafe", False)
+    drone.set("far", False)
+    assert drone.armed
+    for _ in range(300):
+        drone.step(0.1)
+    drone.set("disarm", True)
+    for _ in range(200):
+        drone.step(0.1)
+    assert not drone.armed and drone.up == 0
+    drone.set("noGps", True)
+    assert not drone.gps_ok()
+
+
+def test_scenarios_change_the_links_and_the_flight_controller(tmp_path):
+    from virtual_camera import scenarios
+    from virtual_camera.__main__ import command
+
+    class Fc:
+        def __init__(self):
+            self.on = {}
+
+        def set(self, key, on):
+            self.on[key] = on
+
+    class Camera:
+        root = tmp_path
+        video_link = impair.Link("відео")
+        control_link = impair.Link("керування")
+        fc = Fc()
+        events = []
+
+        def _event(self, kind, text):
+            self.events.append(text)
+
+    camera = Camera()
+    camera.scenarios = scenarios.Scenarios(camera)
+    assert "увімкнено" in command(camera, "сценарій flight")
+    assert camera.fc.on == {"flight": True}
+    command(camera, "сценарій videoLoss")
+    command(camera, "сценарій delay")
+    assert (camera.video_link.loss, camera.video_link.delay_ms, camera.control_link.delay_ms) == (5, 300, 300)
+    command(camera, "сценарій outage")
+    assert camera.video_link.loss == 100 and camera.control_link.loss == 100
+    command(camera, "сценарій outage вимк")
+    assert camera.video_link.loss == 5 and camera.control_link.loss == 0
+    command(camera, "сценарій hot")
+    assert rootfs.inside(tmp_path, rootfs.TEMP_FILE).read_text().strip() == "90"
+    on = {s["key"] for s in camera.scenarios.describe() if s["on"]}
+    assert on == {"flight", "videoLoss", "delay", "hot"}
+    assert "вимкнено" in command(camera, "сценарій усі вимк")
+    assert camera.video_link.loss == 0 and camera.fc.on["flight"] is False
+    with pytest.raises(ValueError):
+        command(camera, "сценарій немає")

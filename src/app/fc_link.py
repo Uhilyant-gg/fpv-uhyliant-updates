@@ -218,6 +218,11 @@ class FcLinkRuntime(Simulated, QObject):
             return {}
         return data if isinstance(data, dict) else {}
 
+    def forget(self, device_id):
+        """A camera deleted from the archive: what was found on its UART and set by hand goes."""
+        if self._store.pop(device_id, None) is not None:
+            self._save()
+
     def _save(self):
         try:
             _write_atomic(self._path, json.dumps(self._store, ensure_ascii=False))

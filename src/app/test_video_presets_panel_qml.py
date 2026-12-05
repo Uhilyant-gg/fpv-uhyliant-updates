@@ -71,6 +71,10 @@ assert len(all_named('autoMaxKbpsSlider')) == 1 and len(all_named('autoMaxDelayS
 all_named('autoReaction_fast')[0].clicked.emit()
 app.processEvents()
 assert runtime.autoLimits['reaction'] == 'fast'
+assert [b.property('current') for b in (all_named('autoFec_auto')[0], all_named('autoFec_on')[0], all_named('autoFec_off')[0])] == [True, False, False], 'AUTO: «Захист від втрат», «Авто» by default'
+all_named('autoFec_off')[0].clicked.emit()
+app.processEvents()
+assert runtime.autoLimits['fec'] == 'off' and all_named('autoFec_off')[0].property('current'), 'AUTO: the choice kept with its limits'
 limits = all_named('videoPresetsAutoLimits')[0]
 assert not limits.property('visible'), 'AUTO folds like the presets'
 all_named('videoPresetsAutoTitle')[0].clicked.emit()

@@ -281,16 +281,10 @@ def test_free_placement_keeps_windows_where_the_pilot_put_them(tmp_path):
     assert rt._free(0, a["x"], a["y"], a["w"]), "off again: the station moves them apart"
 
 
-def test_setting_up_the_screen_shows_the_teaching_streams_from_files(tmp_path):
-    demo = tmp_path / "demo"
-    demo.mkdir()
-    for name in ("demo-main.mp4", "demo-thermal.mp4"):
-        (demo / name).write_bytes(b"x")
+def test_setting_up_the_screen_offers_the_sample_streams_with_no_files(tmp_path):
     devices = Devices()
     devices.activeId = ""
-    rt = ExtraWindowsRuntime(
-        devices, Workspace(), tmp_path / "windows.json", runtime_factory=lambda: Runtime(False), demo_dir=demo
-    )
+    rt = ExtraWindowsRuntime(devices, Workspace(), tmp_path / "windows.json", runtime_factory=lambda: Runtime(False))
     rt.setDemo(True)
     assert [s["id"] for s in rt.sources] == [
         "demo-thermal",
@@ -299,14 +293,14 @@ def test_setting_up_the_screen_shows_the_teaching_streams_from_files(tmp_path):
     assert (
         rt.sources[0]["name"] == "Кам 2" and rt.sources[0]["channel"] == 2
     ), "the thermal camera's presets: USB on the camera"
-    assert rt.demoUrl("demo-main").startswith("file:") and rt.demoUrl("demo-main").endswith("demo-main.mp4")
     index = rt.open("demo-thermal")
-    assert index >= 0, "a teaching stream opens without a camera"
+    assert index >= 0, "a sample stream opens without a camera"
     win = rt.windows[index]
-    assert win["url"].endswith("demo-thermal.mp4") and win["state"] == "playing" and win["streamKind"] == "thermal"
+    assert (
+        win["url"] == "" and win["state"] == "playing" and win["streamKind"] == "thermal"
+    ), "a still picture, nothing plays"
     rt.setDemo(False)
     assert rt.openCount == 0 and "demo-thermal" not in [s["id"] for s in rt.sources], "leaving the set-up closes them"
-    assert rt.demoUrl("nothing") == ""
 
 
 def test_new_windows_go_top_right_then_each_right_under_the_one_before(tmp_path):
