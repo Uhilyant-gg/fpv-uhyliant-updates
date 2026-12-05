@@ -305,18 +305,15 @@ class CameraGuard(Simulated, QObject):
             return
         self._busy = True
         armed = self._armed_now()
-        # Not while the drone is known armed; unknown is fine (the scripts act only from the next power-on).
-        install = self._installed_on != device and armed is not True
+        # The scripts are put on the camera only by «Підготовка камери» (camera_prepare); here, once per camera,
+        # a guard that is there but stopped is started again.
+        install = self._installed_on != device
 
         def work():
             try:
                 with self._shell_for(host) as shell:
                     if install:
-                        code, out = shell.run(f"md5sum {GUARD} 2>/dev/null | cut -d' ' -f1; pidof uhguard")
-                        rows = str(out).split()
-                        if not rows or rows[0] != SCRIPT_MD5 or len(rows) < 2:
-                            for line in install_commands():
-                                shell.run(line)
+                        shell.run(f"pidof uhguard >/dev/null || {{ [ -x {INIT} ] && {INIT} start; }}; true")
                     shell.run(note_command(armed))
                 result = ("note", device if install else "", armed)
             except Exception:

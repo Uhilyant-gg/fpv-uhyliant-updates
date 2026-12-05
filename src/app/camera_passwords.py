@@ -21,13 +21,12 @@ import secrets
 import threading
 import time
 
-from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
+from PySide6.QtCore import Property, QObject, Signal, Slot
 
 import camera_setup
 
 USER = "root"
 PREFIX = "camera/"
-CHECK_MS = 60_000
 # Letters and digits only: nothing a shell or a web form could take apart.
 ALPHABET = "abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
@@ -46,8 +45,10 @@ def change_command(password: str) -> str:
 
 
 class CameraPasswords(QObject):
+    """The camera's own passwords. Set only by «Підготовка камери» (camera_prepare), never on a timer of its own."""
+
     changed = Signal()
-    _finished = Signal(str, bool)
+    _set = Signal(str)
 
     def __init__(
         self,
@@ -56,29 +57,16 @@ class CameraPasswords(QObject):
         connections,
         shell,
         fallback=lambda: list(camera_setup.DEFAULT_CREDENTIALS),
-        may_change=lambda: False,
-        in_group=lambda device_id: False,
         on_change=None,
         clock=time.time,
-        run_async=True,
-        timer=True,
     ):
         super().__init__()
         self._vault, self._devices, self._connections = vault, devices, connections
         self._shell, self._fallback = shell, fallback
-        self._may_change, self._in_group = may_change, in_group
         self._on_change = on_change
         self._clock = clock
-        self._run_async = run_async
-        self._busy = ""
         self._lock = threading.Lock()
-        self._finished.connect(self._done)
-        self._timer = QTimer(self)
-        self._timer.setInterval(CHECK_MS)
-        self._timer.timeout.connect(self.check)
-        if timer:
-            self._timer.start()
-            QTimer.singleShot(20_000, self.check)
+        self._set.connect(self._done)
 
     # --- Credential Manager --------------------------------------------------------------------------
     @property
@@ -124,9 +112,23 @@ class CameraPasswords(QObject):
         return [(USER, record[k]) for k in ("current", "pending", "previous") if record.get(k)]
 
     def logins(self, host) -> list:
-        """The camera's own passwords first, then the station's old logins (factory password included)."""
+        """SSH: a camera with its own password is logged into only with it (no factory password tried; a camera
+        reflashed meanwhile is found by «Підготовка камери» and prepared again). Otherwise the station's old
+        logins, the factory one included."""
+        device_id = self.device_for(host)
+        out = self.own(device_id)
+        if self._read(device_id).get("current"):
+            return out
+        return out + [tuple(x) for x in self._fallback() if tuple(x) not in out]
+
+    def http_logins(self, host) -> list:
+        """The camera's web API (majestic): own passwords first, the old ones after (whether majestic's login
+        follows the system password on the SSC30KQ is checked on the test day)."""
         out = self.own(self.device_for(host))
         return out + [tuple(x) for x in self._fallback() if tuple(x) not in out]
+
+    def has_own(self, device_id) -> bool:
+        return bool(self._read(device_id).get("current"))
 
     def first_login(self, host):
         """One login for the tools that log in once (the camera's own password when it is set)."""
@@ -176,35 +178,24 @@ class CameraPasswords(QObject):
             self.changed.emit()
 
     # --- setting it on the camera ---------------------------------------------------------------------
-    def needs(self, device_id) -> bool:
-        record = self._read(device_id)
-        return bool(record.get("pending")) or not record.get("current")
-
-    @Slot()
-    def check(self):
-        if not self.available or self._busy or not self._may_change():
-            return
-        for item in self._devices.homeItems:
-            device_id = item.get("id", "")
-            if item.get("archived") or self._in_group(device_id) or not self.needs(device_id):
-                continue
-            host = self._connections.control_host(device_id) if self._connections is not None else ""
-            if not host:
-                continue
-            self._busy = device_id
-            if self._run_async:
-                threading.Thread(target=self._work, args=(device_id, host), name="camera-password", daemon=True).start()
-            else:
-                self._work(device_id, host)
-            return
-
-    def _login_works(self, host, password) -> bool:
+    def _try(self, host, password) -> str:
+        """'ok', 'refused' (a wrong password) or 'unreachable'."""
         try:
             with self._shell(host, USER, password) as session:
                 code, _ = session.run("true")
-                return code == 0
-        except Exception:  # noqa: BLE001 - refused or unreachable
-            return False
+                return "ok" if code == 0 else "unreachable"
+        except camera_setup.SetupError as error:
+            return "refused" if error.state == "no-access" else "unreachable"
+        except Exception:  # noqa: BLE001 - no answer
+            return "unreachable"
+
+    def _login_works(self, host, password) -> bool:
+        return self._try(host, password) == "ok"
+
+    def own_state(self, device_id, host) -> str:
+        """Does the camera still take its own password? 'ok', 'refused' (reflashed or reset) or 'unreachable'."""
+        record = self._read(device_id)
+        return self._try(host, record["current"]) if record.get("current") else "ok"
 
     def ensure_now(self, device_id, host) -> bool:
         """«Підготовка камери» (blocking, in a thread): the camera's own password works on it afterwards. A camera
@@ -218,7 +209,7 @@ class CameraPasswords(QObject):
             self._write(device_id, {"previous": record["current"]})
         ok = self._change(device_id, host)
         if ok:
-            self.changed.emit()
+            self._set.emit(device_id)
         return ok
 
     def _change(self, device_id, host) -> bool:
@@ -243,19 +234,10 @@ class CameraPasswords(QObject):
                     return False
             return self._write(device_id, {"current": new, "changedAt": int(self._clock())})
 
-    def _work(self, device_id, host):
-        ok = False
-        try:
-            ok = self._change(device_id, host)
-        finally:
-            self._finished.emit(device_id, ok)
-
-    def _done(self, device_id, ok):
-        self._busy = ""
-        if ok:
-            self.changed.emit()
-            if self._on_change is not None:
-                self._on_change(device_id)
+    def _done(self, device_id):
+        self.changed.emit()
+        if self._on_change is not None:
+            self._on_change(device_id)
 
     @Property(int, notify=changed)
     def count(self):

@@ -87,11 +87,12 @@ class Connections:
         return "192.168.1.10"
 
 
-def test_station_installs_once_then_only_notes():
+def test_a_stopped_guard_is_started_once_then_only_notes():
     shell = Shell()
     guard = g.CameraGuard(Devices(), Connections(), lambda host: shell, armed=lambda: False, run_async=False)
     guard.tick()
-    assert any(g.GUARD in c and "cat >" in c for c in shell.ran)
+    assert not any("cat >" in c for c in shell.ran), "installed only by «Підготовка камери»"
+    assert any("pidof uhguard" in c and f"{g.INIT} start" in c for c in shell.ran)
     shell.ran.clear()
     guard.tick()
     assert len(shell.ran) == 1 and "armed=0" in shell.ran[0]
@@ -103,11 +104,9 @@ def test_never_installs_while_armed_and_notes_unknown():
     guard = g.CameraGuard(Devices(), Connections(), lambda host: shell, armed=lambda: state["armed"], run_async=False)
     guard.tick()
     assert not any("cat >" in c for c in shell.ran) and "armed=1" in shell.ran[-1]
-    # Unknown (no flight controller, e.g. on the bench): installed (owner, 2026-12-05) - the scripts act only
-    # from the next power-on, and the guard restarts nothing without a «not armed» note.
     state["armed"] = None
     guard.tick()
-    assert "armed=u" in shell.ran[-1] and any("cat >" in c for c in shell.ran)
+    assert "armed=u" in shell.ran[-1] and not any("cat >" in c for c in shell.ran), "only «Підготовка камери» installs"
 
 
 def test_a_changed_arm_state_is_noted_at_once():

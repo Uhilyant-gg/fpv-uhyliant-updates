@@ -286,6 +286,20 @@ Item {
     detail: "Наша маленька програма на камері: двічі на секунду шле станції температуру, навантаження й бітрейт. Станція ставить і запускає її сама. Дроном вона керує лише тоді, коли ви ввімкнули «Керування дроном через станцію» в «Пульті»."
     dot: state.indexOf("працює") === 0 ? root.green : (state === "не відповідає" ? root.amber : root.grey)
    }
+   // «Підготовка камери» (camera_prepare): what the station put on this camera after flashing.
+   Line_ {
+    objectName: "hardwareCameraPrepare"
+    order: 25
+    readonly property bool known: !root.sim && typeof cameraPrepare !== "undefined" && cameraPrepare !== null && root.deviceId !== ""
+    readonly property var p: known ? (cameraPrepare.states, cameraPrepare.preparedFor(root.deviceId)) : ({})
+    readonly property string busyText: known ? (cameraPrepare.states, cameraPrepare.stateText(root.deviceId)) : ""
+    function mark(ok) { return ok ? "✓" : "✗" }
+    visible: known
+    title: "Підготовка"
+    value: busyText !== "" ? busyText : (p.v ? ["пароль " + (p.password === "group" ? "групи" : mark(p.password === "own")), "агент " + mark(p.agent), "сторож " + mark(p.guard), "забування " + mark(p.guard), "відео " + mark(p.video)].join(" · ") : "ще не підготовлено")
+    detail: "Після прошивки станція сама ставить на камеру власний пароль, агента, сторожа й «забування після вимкнення», перевіряє відео й додає камеру на головний екран. «Підготувати ще раз» робить це знову."
+    dot: busyText !== "" ? root.amber : (p.v ? root.green : root.grey)
+   }
    Line_ {
     id: audioLine
     order: 22
@@ -311,6 +325,14 @@ Item {
      text: "Звіт до й після прошивки"
      onClicked: root.openCameraReport()
      HoverHint { text: "Зберегти звіт про камеру до прошивки й після неї (для перевірки оновлення на справжньому обладнанні)." }
+    },
+    Button {
+     objectName: "hardwarePrepareAgain"
+     visible: !root.sim && typeof cameraPrepare !== "undefined" && cameraPrepare !== null && root.deviceId !== ""
+     enabled: root.telemetry.armed !== true
+     text: "Підготувати ще раз"
+     onClicked: cameraPrepare.again(root.deviceId)
+     HoverHint { text: "Знову поставити на камеру пароль, агента й сторожа та перевірити відео. Лише на землі." }
     },
     // Restart the device (owner, 2026-12-03): now the camera, later the Raspberry Pi too. Asks first;
     // never while the drone is armed or its state is unknown.

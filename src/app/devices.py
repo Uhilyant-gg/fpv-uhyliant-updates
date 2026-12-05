@@ -235,6 +235,19 @@ class Devices(QObject):
         self.streamsChanged.emit()
         return True
 
+    def unprepare(self, did):
+        """«Підготувати ще раз» or a camera reset to its factory password: camera_prepare prepares it again; it
+        stays on the home screen meanwhile."""
+        with self._connect() as d:
+            identity = self._identity(d, did)
+            if 'prepared' not in identity:
+                return False
+            identity.pop('prepared')
+            d.execute('UPDATE devices SET identity_json=? WHERE id=?', (json.dumps(identity, ensure_ascii=False), did))
+        self._load()
+        self.changed.emit()
+        return True
+
     def update_archive_info(self, did, **values):
         """Adds what was done after the archiving (e.g. whether the camera's access is closed)."""
         with self._connect() as d:

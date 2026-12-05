@@ -380,8 +380,12 @@ def main():
         return [(credentials.username or 'root', credentials.secret())] + list(camera_setup.DEFAULT_CREDENTIALS)
 
     def logins_for(host):
-        # The camera's own password first (camera_passwords), then the station's old logins.
+        # SSH: the camera's own password only once it has one (camera_passwords), else the station's old logins.
         return camera_passwords.logins(host)
+
+    def http_logins_for(host):
+        # The camera's web API: its own password first, the old ones after.
+        return camera_passwords.http_logins(host)
 
     def configure_camera(host, address, port):
         return camera_setup.configure_push(
@@ -439,10 +443,7 @@ def main():
         connections,
         lambda h, u, p: camera_setup.CameraShell(h, u, p, ACCOUNT_DATA / 'camera_known_hosts'),
         fallback=station_logins,
-        may_change=lambda: not_armed() and not x.first_run_acceptance_smoke,
-        in_group=camera_in_group,
         on_change=password_changed,
-        timer=not x.first_run_acceptance_smoke,
     )
     backup.camera_secrets = camera_passwords
     from camera_prepare import CameraPreparation
@@ -454,6 +455,7 @@ def main():
         lambda h, u, p: camera_setup.CameraShell(h, u, p, ACCOUNT_DATA / 'camera_known_hosts'),
         armed=lambda: (telemetry.telemetry or {}).get('armed'),
         group_active=camera_in_group,
+        host_for=connections.control_host,
         timer=not x.first_run_acceptance_smoke,
     )
     transfer.camera_passwords = camera_passwords
@@ -479,7 +481,7 @@ def main():
 
     camera_features = CameraFeaturesRuntime(d, connections, dish_shell, may_restart_video=not_armed)
     camera_audio = AudioRuntime(
-        d, connections, camera_features, logins=logins_for, store_path=ACCOUNT_DATA / 'camera-audio.json'
+        d, connections, camera_features, logins=http_logins_for, store_path=ACCOUNT_DATA / 'camera-audio.json'
     )
     from camera_guard import CameraGuard
 
@@ -568,13 +570,13 @@ def main():
             lines,
         ),
         usb_info=lambda: camera_features.features.get('usb') or {},
-        api=lambda host, changes, _api=video_presets.CameraApi(): _api.apply(host, logins_for(host), changes),
+        api=lambda host, changes, _api=video_presets.CameraApi(): _api.apply(host, http_logins_for(host), changes),
     )
     from key_frame import KeyFrameRequester
 
     # A lost packet spoils the picture until the next full frame: the station asks the camera for one at once.
     key_frame = KeyFrameRequester(
-        lambda host, path, _api=video_presets.CameraApi(): _api.call(host, logins_for(host), path),
+        lambda host, path, _api=video_presets.CameraApi(): _api.call(host, http_logins_for(host), path),
         lambda: connections.control_host(d.activeId) if d.activeId else '',
         simulating=lambda: bool(video_preset_runtime.simulating),
     )
@@ -584,7 +586,7 @@ def main():
     camera_night = CameraNight(
         d,
         connections,
-        lambda host, path, _api=video_presets.CameraApi(): _api.call(host, logins_for(host), path),
+        lambda host, path, _api=video_presets.CameraApi(): _api.call(host, http_logins_for(host), path),
     )
     from radio_setup import RadioSetup
     from video_delay import VideoDelayMeter

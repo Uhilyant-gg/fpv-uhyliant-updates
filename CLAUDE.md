@@ -96,8 +96,14 @@
   when no stream. Failure → «Пристрої» says it, retry in 60 s. A search keeps the station's notes (archive,
   archiveHistory, prepared, groupAddedBy) and never changes an archived camera; another firmware build drops
   «prepared» (prepared again, new password through the factory login). The flash panel says «✓ Камеру знайдено:
-  X · підготовлено, камера на головному екрані». camera_guard also installs while the arm state is unknown
-  (only «armed» stops it). Passwords now skipped only while the station is in a group (not for any ZeroTier).
+  X · підготовлено, камера на головному екрані». Simplified (owner «+так», 2026-12-05): only «Підготовка» installs anything (camera_passwords has no
+  timer of its own; camera_guard only starts a stopped guard and notes station/arm state); a camera with its own
+  password is never tried with the factory 12345; every 5 min a prepared camera is checked with its own password
+  (refused = reset/reflashed → prepared again); preparation checks the video (RTSP DESCRIBE /stream=0) before the
+  home screen («Камера не віддає відео»); «Обладнання» → «Камера» → line «Підготовка» (пароль/агент/сторож/
+  забування/відео ✓) + «Підготувати ще раз». LATER (owner, own session): camera passwords shared in the group
+  through the group server, so cameras in a group get their own password too.
+  Passwords are skipped only while the station is in a group.
 - NEXT TOPIC (owner, 2026-12-05: «переходимо до прошивки камери, агента, безпеки при втраті дрона і тому
   подібне»): start in a NEW session. Camera firmware (flashing verified on the real SSC30KQ), the camera agent
   (P0.12: step 1 status stream + the age of the last control frame on the OSD; step 4 FEC / packet repeat — both

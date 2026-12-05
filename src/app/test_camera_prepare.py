@@ -28,11 +28,23 @@ class Devices(QObject):
     def mark_prepared(self, did, info):
         self.prepared[did] = info
 
+    def unprepare(self, did):
+        self.prepared.pop(did, None)
+        for item in self.items:
+            if item["id"] == did:
+                item["openipcIdentity"] = {}
+
 
 class Passwords:
-    def __init__(self, ok=True):
-        self.ok = ok
+    def __init__(self, ok=True, own="ok"):
+        self.ok, self.own = ok, own
         self.calls = []
+
+    def has_own(self, did):
+        return True
+
+    def own_state(self, did, host):
+        return self.own
 
     def ensure_now(self, did, host):
         self.calls.append((did, host))
@@ -94,6 +106,7 @@ def camera_item(**kw):
 
 def make(binary, camera, items=None, passwords=None, **kw):
     devices = Devices(items or [camera_item()])
+    kw.setdefault("video_check", lambda host: True)
     prep = CameraPreparation(
         devices, passwords or Passwords(), camera.shell, binary=binary, run_async=False, timer=False, **kw
     )
@@ -109,7 +122,7 @@ def test_a_flashed_camera_gets_everything_and_goes_to_the_home_screen(binary):
     assert camera.files[camera_agent.AGENT] == BINARY
     assert camera_guard.FORGET in camera.files and camera_guard.GUARD in camera.files
     info = devices.prepared["c1"]
-    assert info["v"] == VERSION and info["password"] == "own" and info["agent"] and info["guard"]
+    assert info["v"] == VERSION and info["password"] == "own" and info["agent"] and info["guard"] and info["video"]
     assert prep.stateText("c1") == ""
 
 
@@ -180,3 +193,65 @@ def test_prepared_goes_to_the_home_screen_and_a_search_keeps_the_station_s_notes
     d.saveDiscoveredCamera("", "192.168.1.10", identity, [], "ready", did)
     item = next(x for x in d.items if x["id"] == did)
     assert item["lost"] and item["archiveInfo"]["reason"] == "lost", "the archive note survives a search"
+
+
+def test_no_video_no_home_screen_and_a_reset_camera_is_prepared_again(binary):
+    prep, devices = make(binary, Camera(), video_check=lambda host: False)
+    prep.check()
+    assert devices.prepared == {} and "не віддає відео" in prep.stateText("c1")
+
+    passwords = Passwords(own="refused")
+    item = camera_item(openipcIdentity={"prepared": {"v": VERSION}})
+    prep, devices = make(binary, Camera(), items=[item], passwords=passwords)
+    prep.check()  # the 5-minute check: the camera no longer takes its own password
+    assert item["openipcIdentity"] == {}, "prepared again"
+    prep.check()
+    assert devices.prepared["c1"]["v"] == VERSION
+
+
+def test_prepare_again_by_hand(binary):
+    item = camera_item(openipcIdentity={"prepared": {"v": VERSION, "agent": True}})
+    prep, devices = make(binary, Camera(), items=[item])
+    assert prep.preparedFor("c1")["agent"]
+    prep.again("c1")
+    prep.check()
+    assert devices.prepared["c1"]["v"] == VERSION
+
+
+def test_rtsp_answers_reads_the_video_description():
+    import socket
+    import threading
+
+    server = socket.socket()
+    server.bind(("127.0.0.1", 0))
+    server.listen(1)
+    port = server.getsockname()[1]
+
+    def answer(reply):
+        conn, _ = server.accept()
+        conn.recv(1024)
+        conn.sendall(reply)
+        conn.close()
+
+    from camera_prepare import rtsp_answers
+
+    for reply, ok in (
+        (b"RTSP/1.0 200 OK\r\nCSeq: 1\r\n\r\nv=0\r\nm=video 0 RTP/AVP 96\r\n", True),
+        (b"RTSP/1.0 401 Unauthorized\r\nCSeq: 1\r\n\r\n", True),
+        (b"RTSP/1.0 404 Not Found\r\nCSeq: 1\r\n\r\n", False),
+    ):
+        t = threading.Thread(target=answer, args=(reply,))
+        t.start()
+        assert rtsp_answers("127.0.0.1", port) is ok
+        t.join()
+    server.close()
+    assert not rtsp_answers("127.0.0.1", port, timeout=0.5), "nothing there"
+
+
+def test_unprepare_keeps_the_camera_on_the_home_screen(real_devices):
+    d = real_devices
+    did = d.addDevice("Квадрик", "OpenIPC", "192.168.1.10", 80, "Network", "")
+    d.mark_prepared(did, {"v": VERSION})
+    assert d.unprepare(did) and not d.unprepare(did)
+    item = next(x for x in d.items if x["id"] == did)
+    assert "prepared" not in item["openipcIdentity"] and [x["id"] for x in d.homeItems] == [did]
