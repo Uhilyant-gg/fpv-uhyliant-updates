@@ -214,6 +214,22 @@ assert check.property('level') == 'ready', 'the flight controller is «Обла�
 put('flightAlerts', telemetrySeen=False)
 assert state('drone') == ('off', 'польотника не видно')
 
+# ★1: the PC's own Wi-Fi gone while the video is lost: «ПК» is the break, the channel beyond it unknown.
+put('connectionsRuntime', selected={'c1': 'local'}, statuses={'c1': {'local': {'state': 'unavailable', 'latencyMs': None, 'label': 'недоступно'}}})
+put('linkMonitor', lost=True, lostSeconds=3, fps=0)
+put('linkDoctor', code='camera-unreachable', level='lost')
+put('pcNetwork', state={'state': 'problem', 'text': 'Wi-Fi ПК відключився (був 192.168.31.15)', 'detail': ''})
+assert state('pc') == ('bad', 'Мережа ПК: Wi-Fi ПК відключився (був 192.168.31.15)') and state('channel')[0] == 'unknown'
+assert check.property('reason') == 'немає відео 3 с · Мережа ПК: Wi-Fi ПК відключився (був 192.168.31.15)', check.property('reason')
+put('pcNetwork', state={'state': 'ready', 'text': 'Wi-Fi 192.168.31.15', 'detail': ''})
+# ★4: ZeroTier's own reason for this camera; a lost network is joined again by the station.
+put('connectionsRuntime', selected={'c1': 'cloud'}, statuses={'c1': {'cloud': {'state': 'unavailable', 'latencyMs': None, 'label': 'станцію не пускають у мережу групи'}}})
+assert state('channel') == ('bad', 'ZeroTier: станцію не пускають у мережу групи'), state('channel')
+put('connectionsRuntime', statuses={'c1': {'cloud': {'state': 'unavailable', 'latencyMs': None, 'label': 'ПК не в мережі камери: входжу знову'}}})
+assert 'повертаю ПК у мережу ZeroTier камери' in actions(), actions()
+put('linkMonitor', lost=False, lostSeconds=0, fps=30)
+put('linkDoctor', code='ok')
+
 # 9. No drone (setting up the flight screen): the whole chain grey «не підключено», nothing to do.
 put('setupScreen', active=True)
 assert all(l['level'] == 'off' and l['value'] == 'не підключено' for l in links().values()), links()

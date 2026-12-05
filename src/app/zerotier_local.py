@@ -210,7 +210,10 @@ def cloud_status(snapshot: dict, network_id: str, node_id: str) -> tuple[str, st
     network = snapshot.get("networks", {}).get(network_id)
     if network is None:
         return "unavailable", "не в мережі"
-    if network["status"] in ("ACCESS_DENIED", "REQUESTING_CONFIGURATION"):
+    if network["status"] == "ACCESS_DENIED":
+        # Owner, 2026-12-05 (★4): said as it is — the group's server removed this PC (or never let it in).
+        return "unavailable", "станцію не пускають у мережу групи"
+    if network["status"] == "REQUESTING_CONFIGURATION":
         return "unavailable", "чекає дозволу"
     if network["status"] != "OK":
         return "unavailable", "помилка мережі"

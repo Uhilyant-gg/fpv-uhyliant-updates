@@ -34,6 +34,7 @@ BIND_LABELS = {"grey": "сіра адреса", "no-internet": "немає ін�
 # The PC's own address for «Адреса станції» (owner, 2026-12-05, ★2): the LAN address is looked at on every
 # check (5 s, no packet sent), the public one every minute; a change the station can mend it mends by itself.
 PUBLIC_EVERY_S = 60.0
+REJOIN_EVERY_S = 30.0
 NOTE_KEEP_S = 600.0
 
 PROBE_INTERVAL_MS = 5000
@@ -91,6 +92,7 @@ class ConnectionsRuntime(QObject):
         self._rebinding: dict[str, dict] = {}
         self._force_setup: set[str] = set()
         self._publicRead.connect(self._apply_public)
+        self._rejoin_at: dict[str, float] = {}
         # «IPv6» in «Зв’язок» (owner, 2026-12-05): only shows whether a direct path could work.
         import ipv6_check as _ipv6
 
@@ -994,6 +996,13 @@ class ConnectionsRuntime(QObject):
             if "cloud" not in statuses or not addresses.get("ztNetwork"):
                 continue
             state, label = zt.cloud_status(snapshot, addresses["ztNetwork"], addresses["ztNode"])
+            if label == "не в мережі" and self._selected.get(device_id) == "cloud":
+                # The PC left the camera's network (ZeroTier reset, the network forgotten): it joins again by
+                # itself, at most every 30 s (owner, 2026-12-05, ★4).
+                if self._clock() - self._rejoin_at.get(device_id, -1e9) >= REJOIN_EVERY_S:
+                    self._rejoin_at[device_id] = self._clock()
+                    self._join_camera_network(device_id)
+                label = "ПК не в мережі камери: входжу знову"
             if state == "ready":
                 self._probe(device_id, "cloud")
             else:

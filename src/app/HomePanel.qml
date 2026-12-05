@@ -824,6 +824,30 @@ Item {
             wrapMode: Text.WordWrap; Layout.fillWidth: true
             HoverHint { text: "Станція ще не знайшла польотник цієї камери. Летіти можна, але без батареї, GPS і висоти на екрані. Якщо польотник підключений — ⚙ → «Перевірити UART» або «Задати порт вручну…»." }
            }
+           // ★4 (owner, 2026-12-05): ZeroTier on this PC is off while this camera flies through it — switched on
+           // here, on the ground (Windows asks once), never by itself over the flight.
+           RowLayout {
+            objectName: "cameraZeroTierOff"
+            readonly property bool known: typeof connectionsRuntime !== "undefined" && connectionsRuntime !== null && typeof zerotierSetup !== "undefined" && zerotierSetup !== null
+            readonly property string service: known ? connectionsRuntime.zerotierState : ""
+            visible: known && connectionsRuntime.selected[cameraCell.cameraId] === "cloud" && (service === "stopped" || service === "missing")
+            Layout.fillWidth: true
+            spacing: 6
+            Text {
+             text: "⚠ " + (parent.known ? connectionsRuntime.zerotierText : "") + ": камера через ZeroTier не з’єднається"
+             color: theme.bad; font.pixelSize: 11; font.bold: true
+             wrapMode: Text.WordWrap; Layout.fillWidth: true
+            }
+            Button {
+             objectName: "cameraZeroTierFix"
+             readonly property bool busy: zerotierSetup && (zerotierSetup.state === "downloading" || zerotierSetup.state === "installing")
+             text: busy ? "Чекаю «Так»…" : (parent.service === "missing" ? "Встановити" : "Увімкнути")
+             enabled: !busy
+             font.pixelSize: 11; implicitHeight: 26
+             onClicked: zerotierSetup.fix(parent.service)
+             HoverHint { text: "Станція сама запустить ZeroTier на цьому ПК (або встановить з офіційного сайту). Windows спитає дозвіл один раз — натисніть «Так»." }
+            }
+           }
            // ★8 (owner, 2026-12-05): the camera's test UDP packet did not reach this PC — allowed here, on the ground.
            RowLayout {
             objectName: "cameraUdpBlocked"
