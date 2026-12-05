@@ -104,6 +104,21 @@
   забування/відео ✓) + «Підготувати ще раз». LATER (owner, own session): camera passwords shared in the group
   through the group server, so cameras in a group get their own password too.
   Passwords are skipped only while the station is in a group.
+- 2.0.48 (2026-12-05): RELEASED to the test channel on «випускай» (PR #268, run 47506564298 green; public
+  manifest = 2.0.48; check list page «Тести 2.0.48»): crash reports, agent always on + OSD «Керування по IP»,
+  «Втрачено», own camera passwords, forget at power-off, «Підготовка камери». Next: the owner's result.
+- FEWER BUTTONS (owner, 2026-12-05; agreed, NOT started — do it in a NEW session): the flight bar stays as it is
+  (owner: «це не чіпай»). «Обладнання» on the flight screen = state only, no action buttons; «Пульт» moves into
+  it as a line (▸ opens the sticks/switches) and leaves the bar. Everything not needed in flight goes to the
+  camera's ⚙ on the home card, section «Обслуговування»: «Перевірити камеру», «Підготувати ще раз» (only when the
+  «Підготовка» line has ✗), «Перезавантажити камеру», «Перевірити UART» and «Задати порт вручну…» (only when the
+  station found no FC). «Почати політ» waits for «Підготовка камери» («Готую камеру…» / red reason), but a camera
+  WITHOUT a flight controller must still be allowed onto the flight screen (owner). «Підготовка до польоту» button
+  leaves «Обладнання»; the owner: preparation happens during/after flashing — OPEN question to the owner: the
+  daily checks (link test, battery, GPS, Starlink) silently at «Почати політ», window only on a problem
+  (recommended А) or none at all (Б). Reports (owner chose А): no «Звіт…» buttons anywhere; home menu «Польотні
+  логи» gets a tab «Звіти» the station fills by itself (camera report before/after every flashing, crash
+  reports, link report when there were problems); «Зв’язок» → «Звіт» and «Звіт до й після прошивки» go.
 - NEXT TOPIC (owner, 2026-12-05: «переходимо до прошивки камери, агента, безпеки при втраті дрона і тому
   подібне»): start in a NEW session. Camera firmware (flashing verified on the real SSC30KQ), the camera agent
   (P0.12: step 1 status stream + the age of the last control frame on the OSD; step 4 FEC / packet repeat — both
