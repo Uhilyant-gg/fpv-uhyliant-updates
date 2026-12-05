@@ -140,6 +140,8 @@ class DataTransfer(QObject):
         self._locked_email = ''
         self._locked = False
         self._needs_password = False
+        # Every camera's own password (camera_passwords.CameraPasswords), set by main.
+        self.camera_passwords = None
 
     # --- what QML sees -----------------------------------------------------------------------
     @Property(str, notify=changed)
@@ -192,7 +194,47 @@ class DataTransfer(QObject):
         names = [x['name'] for x in self._servers_for_copy()]
         if names:
             out.append('🔒 Сервери: ' + ', '.join(names))
+        passwords = self.camera_passwords.count if self.camera_passwords is not None else 0
+        if passwords:
+            out.append('🔒 Паролі камер: %d' % passwords)
         return out
+
+    # --- camera passwords: a copy outside this PC --------------------------------------------
+    def _state_path(self):
+        return self._server_dir / 'copy-state.json'
+
+    def _locked_saved_at(self):
+        try:
+            return int(json.loads(self._state_path().read_text(encoding='utf-8')).get('lockedSavedAt') or 0)
+        except (OSError, ValueError, TypeError, AttributeError):
+            return 0
+
+    def _note_locked_copy(self):
+        try:
+            self._server_dir.mkdir(parents=True, exist_ok=True)
+            temp = self._state_path().with_suffix('.tmp')
+            temp.write_text(json.dumps({'lockedSavedAt': int(self._clock())}), encoding='utf-8')
+            os.replace(temp, self._state_path())
+        except OSError:
+            pass
+
+    @Property(bool, notify=changed)
+    def passwordsUnsaved(self):
+        """A camera has a password no encrypted copy holds yet: the home screen reminds to save one."""
+        cp = self.camera_passwords
+        return cp is not None and cp.newest_change() > self._locked_saved_at()
+
+    def passwords_changed(self):
+        """A camera got a new password: an encrypted copy is made by itself where «Зберегти у файл» puts it (a
+        flash drive when one is plugged in, otherwise Documents), one file kept up to date. Without the account's
+        key on this PC the home screen asks for a copy instead."""
+        key = self._account.backup_key()
+        if key:
+            name = 'FPV-Uhyliant-%s-автокопія%s' % (_safe(self._account.stationName) or 'станція', SUFFIX)
+            path = self._target_folder() / name
+            if self._backup.write_file(str(path), self._meta(), key, self._servers_for_copy()):
+                self._note_locked_copy()
+        self.changed.emit()
 
     @Property(str, notify=changed)
     def overview(self):
@@ -328,6 +370,7 @@ class DataTransfer(QObject):
             self._say(False, 'Файл записано, але він не читається. Спробуйте ще раз або іншу флешку.')
             return
         self._saved = str(path)
+        self._note_locked_copy()
         self._say(True, '✓ Збережено: %s' % path)
 
     @Slot(str)

@@ -159,7 +159,7 @@ class CountingShell:
 
 def test_pool_logs_in_once_and_reuses_the_session():
     camera = CountingShell()
-    pool = ci.InspectorPool(lambda: [("root", "12345")], camera)
+    pool = ci.InspectorPool(lambda _host: [("root", "12345")], camera)
     for _ in range(5):
         assert pool.inspect("192.168.1.10")["ztNode"] == "89e92ceee5"
     assert camera.logins == 1, "one login for many reads"
@@ -168,7 +168,7 @@ def test_pool_logs_in_once_and_reuses_the_session():
 
 def test_pool_logs_in_again_after_the_connection_drops():
     camera = CountingShell()
-    pool = ci.InspectorPool(lambda: [("root", "12345")], camera)
+    pool = ci.InspectorPool(lambda _host: [("root", "12345")], camera)
     pool.inspect("192.168.1.10")
     camera.broken = True
     assert pool.inspect("192.168.1.10")["state"] == "failed"
@@ -180,7 +180,7 @@ def test_pool_logs_in_again_after_the_connection_drops():
 
 def test_pool_close_all_before_a_flight():
     camera = CountingShell()
-    pool = ci.InspectorPool(lambda: [("root", "12345")], camera)
+    pool = ci.InspectorPool(lambda _host: [("root", "12345")], camera)
     pool.inspect("192.168.1.10")
     pool.inspect("192.168.1.11")
     pool.close_all()
@@ -190,7 +190,7 @@ def test_pool_close_all_before_a_flight():
 def test_pool_reports_a_wrong_password():
     camera = CountingShell()
     camera.password = "other"
-    pool = ci.InspectorPool(lambda: [("root", "a"), ("root", "12345")], camera)
+    pool = ci.InspectorPool(lambda _host: [("root", "a"), ("root", "12345")], camera)
     assert pool.inspect("192.168.1.10")["state"] == "no-access"
     assert pool.open_sessions == 0
 

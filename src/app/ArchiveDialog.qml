@@ -120,7 +120,7 @@ Popup {
       Layout.fillWidth: true
       Text { text: "Камеру було втрачено: її могли змінити чужі люди. Перш ніж літати, перепрошийте її («Пристрої» → «Прошити через адаптер»). Повернути на головний екран?"; color: theme.warn; wrapMode: Text.WordWrap; Layout.fillWidth: true }
       Button { text: "Ні"; onClicked: root.restoreId = "" }
-      Button { objectName: "archiveRestoreLostConfirm"; text: "Так, повернути"; onClicked: { devicesModel.restoreDevice(modelData.id); root.restoreId = "" } }
+      Button { objectName: "archiveRestoreLostConfirm"; text: "Так, повернути"; onClicked: { var id = modelData.id; devicesModel.restoreDevice(id); if (typeof cameraPasswords !== "undefined" && cameraPasswords !== null) cameraPasswords.rotate(id); root.restoreId = "" } }
      }
      RowLayout {
       visible: root.confirmId === modelData.id

@@ -270,6 +270,8 @@ class StationBackup(QObject):
         self.presets = presets
         self._result = {'ready': False, 'reason': 'Резервну копію ще не створено.', 'manifest': {}}
         self._pending = None
+        # Every camera's own password (camera_passwords): only in the encrypted part of a copy.
+        self.camera_secrets = None
         if automatic is not None:
             devices.setBackupGuard(self._protect_change)
 
@@ -358,6 +360,8 @@ class StationBackup(QObject):
                 'servers': [dict(x) for x in servers],
                 'covered': [n for n in covered if n in LOCKED_SERVER_FILES],
             }
+            if key and self.camera_secrets is not None:
+                locked['cameraPasswords'] = self.camera_secrets.export()
             wrapper = {
                 'schema': SCHEMA,
                 'version': VERSION,
@@ -419,6 +423,11 @@ class StationBackup(QObject):
         pending = self._pending_from(payload)
         if pending is None or (locked is not None and pending['devices'] is None):
             return {}
+        passwords = (locked or {}).get('cameraPasswords')
+        if isinstance(passwords, dict):
+            pending['cameraPasswords'] = {
+                k: v for k, v in passwords.items() if isinstance(k, str) and isinstance(v, str) and v
+            }
         self._pending = pending
         files = pending['files'] or {}
         return {
@@ -533,6 +542,9 @@ class StationBackup(QObject):
                 ),
             )
             return False
+        if pending.get('cameraPasswords') and self.camera_secrets is not None:
+            # Kept beside the station's own passwords, never in their place.
+            self.camera_secrets.restore(pending['cameraPasswords'])
         try:
             if pending['presets'] is not None and self.presets is not None:
                 self.presets.replace_state(pending['presets'])

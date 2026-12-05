@@ -117,7 +117,7 @@ class AudioRuntime(QObject):
         devices,
         connections,
         features,
-        logins=lambda: [],
+        logins=lambda host: [],
         store_path=None,
         opener=open_stream,
         sink_factory=qt_sink,
@@ -268,7 +268,7 @@ class AudioRuntime(QObject):
             return
         self._generation += 1
         generation = self._generation
-        logins = [None] + [tuple(x) for x in self._logins() if x and x[1]]
+        logins = [None] + [tuple(x) for x in self._logins(host) if x and x[1]]
 
         def work():
             reason = "failed"

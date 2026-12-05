@@ -348,3 +348,67 @@ def test_saving_while_a_plan_is_shown_clears_the_plan(tmp_path):
     assert transfer.plan
     transfer.save()
     assert transfer.ok and not transfer.plan
+
+
+class Passwords:
+    """camera_passwords.CameraPasswords as the copy sees it."""
+
+    def __init__(self):
+        self.own = {'camera': 'Own23456'}
+        self.restored = []
+        self.changed_at = 0
+
+    @property
+    def count(self):
+        return len(self.own)
+
+    def export(self):
+        return dict(self.own)
+
+    def restore(self, passwords):
+        self.restored.append(dict(passwords))
+        return len(passwords)
+
+    def newest_change(self):
+        return self.changed_at
+
+
+def test_camera_passwords_only_in_the_locked_part_and_back_from_it(tmp_path):
+    transfer, _, server, _, clock = make(tmp_path)
+    passwords = Passwords()
+    transfer.camera_passwords = transfer._backup.camera_secrets = passwords
+    assert transfer.lockedSummary == ['🔒 Пристрої: 1', '🔒 Паролі камер: 1']
+
+    transfer.make_automatic('daily')
+    copy = next((server / 'automatic-backups' / 'full').glob('*.fub')).read_text(encoding='utf-8')
+    assert 'Own23456' not in copy, 'a copy without the key never holds a password'
+
+    transfer.save()
+    path = next((tmp_path / 'docs' / 'FPV-Uhyliant').glob('*.fub'))
+    assert 'Own23456' not in path.read_text(encoding='utf-8'), 'encrypted'
+    transfer.chooseFile(path.as_uri())
+    transfer.restore()
+    APP.processEvents()
+    assert passwords.restored == [{'camera': 'Own23456'}]
+
+
+def test_a_new_password_makes_an_encrypted_copy_by_itself_or_a_reminder(tmp_path):
+    transfer, _, _, _, clock = make(tmp_path)
+    passwords = Passwords()
+    transfer.camera_passwords = transfer._backup.camera_secrets = passwords
+    assert not transfer.passwordsUnsaved
+    passwords.changed_at = clock.now
+    clock.now += 5
+    transfer.passwords_changed()
+    copies = list((tmp_path / 'docs' / 'FPV-Uhyliant').glob('*автокопія.fub'))
+    assert len(copies) == 1 and 'Own23456' not in copies[0].read_text(encoding='utf-8')
+    assert not transfer.passwordsUnsaved
+
+    passwords.changed_at = clock.now + 10
+    clock.now += 20
+    transfer._account.key = ''
+    transfer.passwords_changed()
+    assert transfer.passwordsUnsaved, 'no key on this PC: the home screen asks for a copy'
+    transfer._account.key = transfer._account.server_key() and account_module.backup_key('sokil-pass', 's@x.com')
+    transfer.save()
+    assert transfer.ok and not transfer.passwordsUnsaved

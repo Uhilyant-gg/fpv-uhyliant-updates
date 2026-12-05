@@ -59,9 +59,23 @@
   Left of step 1: presets by number, key login. Local Python 3.15 breaks 4 firmware_rediscovery tests (lazy
   import in concurrent.futures) — not our code; CI runs 3.11. Local agent check: zig cc -target
   x86_64-linux-musl, run in WSL Ubuntu (no gcc there).
-- Security when a camera is lost (owner, 2026-12-05, part of the NEXT TOPIC): first ideas — one «Камеру
-  втрачено» action (remove it from ZeroTier, change shared keys/passwords, refuse it), minimal secrets on the
-  camera (its own key only), optional key wipe on the camera after a long time without the station. Ask first.
+- «Втрачено» + own camera passwords (owner, 2026-12-05: «роби як радиш»; NOT released, goes with 2.0.48; NOT
+  verified on hardware). Flight bar → the camera's preset menu → «⚠ Дрон втрачено…» (confirm): camera_lost.py
+  stops the controls over IP (CameraAgent.lost, no SSH), notes the last point (flight_track, else FC lat/lon:
+  MGRS + seconds old), archives it (devices.archive: identity['archive'] = by/pc/reason «lost»/at/position/access,
+  syncs with the group through identity), closes access in a thread: group network member authorized=false
+  (owner directly, member via /v1/camera-node/remove) + the push port forgotten and DeletePortMapping on the
+  router (UPnP; else «закрийте вручну»); the archive card shows who/PC/when, MGRS (click copies), access,
+  «Закрити доступ» on failure; restoring a lost camera asks first (reflash advice) and gives it a new password;
+  «Пристрої» warns when a lost camera answers again. Own passwords (camera_passwords.py): the station sets a
+  random 20-char password per camera on the ground (pending stored in Credential Manager key camera/<id> first,
+  chpasswd over SSH, new login checked, then current); every login list = own passwords first, then the old
+  ones (factory 12345 kept as fallback); cameras with ZeroTier are skipped for now (the group's other stations
+  could not log in: sharing passwords in the group = later, ask the owner). Passwords go only into the
+  encrypted 🔒 part of a copy (restore adds them beside, never replaces); a new password makes an encrypted
+  «…-автокопія.fub» by itself (flash drive or Documents); without the account key the home screen shows
+  «Нові паролі камер є лише на цьому ПК». To verify on the SSC30KQ: chpasswd/passwd, majestic HTTP login after
+  the change. Ideas left: key wipe on the camera after long silence.
 - NEXT TOPIC (owner, 2026-12-05: «переходимо до прошивки камери, агента, безпеки при втраті дрона і тому
   подібне»): start in a NEW session. Camera firmware (flashing verified on the real SSC30KQ), the camera agent
   (P0.12: step 1 status stream + the age of the last control frame on the OSD; step 4 FEC / packet repeat — both

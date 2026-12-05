@@ -177,7 +177,7 @@ class InspectorPool:
 
     def _login_and_read(self, host: str) -> dict:
         last = "no-access"
-        for username, password in self._credentials():
+        for username, password in self._credentials(host):
             if not password:
                 continue
             shell = self._shell(host, username, password)
