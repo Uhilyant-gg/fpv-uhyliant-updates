@@ -52,6 +52,32 @@ ApplicationWindow {
     property string secondaryStreamId: streamWorkspace.state.secondaryId || ""
     readonly property bool pipEnabled: videoWorkspaceRuntime.pipEnabled
     property bool setupMode: setupScreen.active
+    // The side windows open now, oldest first (SideSheet.qml): the last one is at the right edge, the one before
+    // it to its left (owner, 2026-12-05). At most two, and one when two would be narrower than 420 px each.
+    property var sideSheets: []
+    function sideSheetOpened(sheet) {
+        var order = sideSheets.filter(function (s) {
+            return s !== sheet;
+        });
+        order.push(sheet);
+        var fits = Math.floor((w.width - 32) / 2) >= 420 ? 2 : 1;
+        var older = order.slice(0, Math.max(0, order.length - fits));
+        sideSheets = order.slice(order.length - Math.min(order.length, fits));
+        for (var i = 0; i < older.length; i++)
+            older[i].close();
+    }
+    function sideSheetClosed(sheet) {
+        sideSheets = sideSheets.filter(function (s) {
+            return s !== sheet;
+        });
+    }
+    // A block on the flight bar opens its window and closes it again on a second click.
+    function toggleSheet(sheet) {
+        if (sheet.opened)
+            sheet.close();
+        else
+            sheet.open();
+    }
     onSetupModeChanged: {
         w.mainSource = -1;
         extraWindows.setDemo(setupMode);
@@ -864,9 +890,9 @@ ApplicationWindow {
                 linkFps: linkMonitor.fps
                 linkWarning: linkDoctor.level === "warning"
                 onOpenPresets: videoPresetsPopup.open()  // one list for all the cameras: the window has no streams
-                onOpenHardware: hardwarePopup.open()
-                onOpenConnection: connectionPopup.open()
-                onOpenStarlink: starlinkPopup.open()
+                onOpenHardware: w.toggleSheet(hardwarePopup)
+                onOpenConnection: w.toggleSheet(connectionPopup)
+                onOpenStarlink: w.toggleSheet(starlinkPopup)
                 onOpenBroadcastSettings: w.openStationSettings("broadcast")
                 onHideRequested: w.flightBarHidden = true
                 onOpenOsdSettings: w.openOsdSettings()
@@ -2304,6 +2330,7 @@ ApplicationWindow {
     SideSheet {
         id: hardwarePopup
         objectName: "hardwarePopup"
+        stays: true
         onAboutToShow: hardwareContent.active = true
         contentItem: Loader {
             id: hardwareContent
@@ -2397,6 +2424,7 @@ ApplicationWindow {
     SideSheet {
         id: connectionPopup
         objectName: "connectionPopup"
+        stays: true
         onAboutToShow: connectionContent.active = true
         onClosed: connectionContent.active = false
         contentItem: Loader {
@@ -2435,6 +2463,7 @@ ApplicationWindow {
     SideSheet {
         id: starlinkPopup
         objectName: "starlinkPopup"
+        stays: true
         onAboutToShow: starlinkContent.active = true
         contentItem: Loader {
             id: starlinkContent

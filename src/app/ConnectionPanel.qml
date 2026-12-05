@@ -38,6 +38,13 @@ Item {
  property bool starlink: false
  // How the main video comes: "udp", "tcp" (the spare way when UDP does not get through) or "" (owner, 2026-12-04).
  property string transport: ""
+ // The same verdicts as the flight bar's «Зв’язок» (owner, 2026-12-05).
+ ConnectionCheck {
+  id: check
+  transport: root.transport
+  video: typeof videoRuntime !== "undefined" && videoRuntime !== null ? videoRuntime.diagnostics : ({})
+ }
+ function dotOf(l) { return check.color(l.level, theme) }
 
  function last(name) { var v = root.history[name] || []; return v.length ? v[v.length - 1] : null }
  function num(v, digits) { return v === null || v === undefined || v < 0 ? "—" : Number(v).toFixed(digits || 0).replace(".", ",") }
@@ -152,9 +159,9 @@ Item {
     // A camera pushing to a static IP is not pinged: the video arriving is its answer.
     readonly property bool pushing: root.kind === "static" && root.doctor.hasStream === true && !(typeof linkMonitor !== "undefined" && linkMonitor && linkMonitor.lost)
     title: "Канал"
-    value: pushing ? "камера надсилає відео" : (root.link.state === "available" && root.link.latencyMs !== null && root.link.latencyMs !== undefined ? "затримка " + root.link.label : (root.link.label || "немає даних"))
+    value: check.setup ? "дрона немає · налаштування екрана" : pushing ? "камера надсилає відео" : (root.link.state === "available" && root.link.latencyMs !== null && root.link.latencyMs !== undefined ? "затримка " + root.link.label : (root.link.label || "немає даних"))
     detail: root.streamText()
-    dot: pushing ? theme.ok : root.stateColor(root.link.state)
+    dot: root.dotOf(check.channel)
    }
    // The whole delay, lens to screen (owner, 2026-12-03): measured on request with a flashing square.
    CompactLine {
@@ -165,7 +172,7 @@ Item {
     detail: root.transport === "tcp"
      ? "Відео має йти по UDP: так втрачений пакет не затримує наступні кадри. Зараз UDP від камери не доходить, і станція показує відео по TCP — затримка більша. Причина зазвичай у роутері, брандмауері або мережі провайдера. Що зробити: підключіться «Через ZeroTier» або в тій самій локальній мережі; дозвольте програмі станції вхідний UDP у брандмауері Windows (кнопка «Дозволити UDP», якщо вона є). Станція раз на 30 секунд сама перевіряє UDP і, щойно він проходить, повертає відео на нього без перерви."
      : "Відео йде по UDP: без очікування втрачених пакетів, найменша затримка."
-    dot: root.transport === "tcp" ? theme.warn : theme.ok
+    dot: root.dotOf(check.transportLine)
     Button {
      objectName: "connectionAllowUdp"
      visible: root.transport === "tcp" && typeof videoFirewall !== "undefined" && videoFirewall !== null && videoFirewall.needed
@@ -193,7 +200,7 @@ Item {
       + (known && videoDelay.resultMs > 0 ? "Виміряно о " + videoDelay.resultAt + "."
         : (root.split.pcTimed ? "Частку цього ПК станція виміряла сама, без монітора; «Виміряти» — повністю, разом з монітором: станція блимає квадратом, ви наводите на нього камеру, пів хвилини."
           : "Оцінка; «Виміряти» — точно, від об’єктива до екрана: станція блимає квадратом, ви наводите на нього камеру, пів хвилини."))
-    dot: total <= 0 ? theme.textDim : (total <= 150 ? theme.ok : (total <= 300 ? theme.warn : theme.bad))
+    dot: root.dotOf(check.delay)
     Button { objectName: "connectionMeasureDelay"; text: "Виміряти"; flat: true; font.pixelSize: 12; onClicked: root.measureDelay() }
    }
    CompactLine {
@@ -201,7 +208,7 @@ Item {
     visible: root.kind !== "" && root.kind !== "local"
     title: "Інтернет ПК"
     value: root.doctor.internet === true ? "є" : (root.doctor.internet === false ? "немає · перевірте роутер або провайдера" : "перевіряю…")
-    dot: root.doctor.internet === true ? theme.ok : (root.doctor.internet === false ? theme.bad : theme.warn)
+    dot: root.dotOf(check.internet)
    }
    // The PC network (owner, 2026-12-04: no «Мережа ПК детально»): one line, «Виправити» only when the
    // station has a fix that can help. Read in the background (owner, 2.0.43 tests: it had no data and the
@@ -250,21 +257,21 @@ Item {
     title: "Захист від втрат"
     value: st.text || "чекаю відео"
     detail: "Камера після кожного кадру додає запасні пакети, і станція відновлює з них загублені пакети до показу, тому картинка не сиплеться. Загальний бітрейт не росте: на запас іде частина бітрейту пресета. Довгі обриви запас не рятує: тоді станція одразу просить у камери повний кадр. Перемикач — у кожному пресеті відео."
-    dot: st.state === "ready" || st.state === "ok" ? theme.ok : (st.state === "attention" ? theme.warn : theme.textDim)
+    dot: root.dotOf(check.fec)
    }
    CompactLine {
     objectName: "connectionZeroTier"
     visible: root.kind === "cloud"
     title: "ZeroTier"
     value: connectionsRuntime.zerotierText || "немає даних"
-    dot: connectionsRuntime.zerotierState === "ok" ? theme.ok : theme.bad
+    dot: root.dotOf(check.zerotier)
    }
    CompactLine {
     objectName: "connectionStarlink"
     visible: root.dishKnown && (root.starlink || starlinkDish.available)
     title: "Starlink"
     value: root.dishKnown && starlinkDish.available ? starlinkDish.status.stateText + " · " + starlinkDish.status.latencyMs + " мс · небо закрите " + String(starlinkDish.status.obstructedPct).replace(".", ",") + "%" : (root.dishKnown ? (starlinkDish.reason || "дані ще не отримано") : "")
-    dot: !root.dishKnown || !starlinkDish.available ? theme.textDim : ((starlinkDish.status.alerts || []).length || starlinkDish.status.currentlyObstructed ? theme.warn : theme.ok)
+    dot: root.dotOf(check.starlink)
     Button { objectName: "connectionOpenStarlink"; text: "▸"; flat: true; width: 32; height: 28; padding: 0; onClicked: root.openStarlink(); HoverHint { text: "Відкрити панель Starlink: усі дані антени й карта неба." } }
    }
    // A quick check of the internet from this PC: well-known DNS servers (owner, 2026-12-02).

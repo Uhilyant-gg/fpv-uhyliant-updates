@@ -21,6 +21,9 @@ Item {
  property color amber: theme.warn
  property color red: theme.bad
  property color grey: theme.textDim
+ // The same verdicts as the flight bar's «Обладнання» (owner, 2026-12-05: the bar said «усе працює» over a red line).
+ HardwareCheck { id: check; video: root.video; telemetry: root.telemetry }
+ function dotOf(l) { return check.color(l.level, theme) }
 
  readonly property string deviceId: devicesModel.activeId
  readonly property string kind: connectionsRuntime.selected[deviceId] || ""
@@ -145,28 +148,9 @@ Item {
   }
   return usb.device + (best ? " · до " + best.text : "")
  }
- function controllerColor(health) { return health === "ready" ? green : (health === "problem" ? red : (health === "attention" ? amber : grey)) }
-
  // A dot is a problem when it is red or amber; green and grey are fine or simply not used.
  function bad(c) { return Qt.colorEqual(c, root.red) || Qt.colorEqual(c, root.amber) }
  readonly property var health: cameraFeatures.features.health || ({})
- function tempColor() {
-  if (root.health.videoService === false) return root.red
-  var t = root.health.tempC
-  if (t === undefined || t === null) return root.health.videoService ? root.green : root.grey
-  return t >= 90 ? root.red : (t >= 75 ? root.amber : root.green)
- }
- function powerColor() {
-  var t = root.telemetry
-  if (!known(t.batteryVoltage) || Number(t.batteryVoltage) <= 0) return root.grey
-  var cell = known(t.cellVoltage) ? Number(t.cellVoltage) : -1, left = known(t.batteryRemaining) ? Number(t.batteryRemaining) : -1
-  if ((cell > 0 && cell < 3.3) || (left >= 0 && left < 10)) return root.red
-  if ((cell > 0 && cell < 3.5) || (left >= 0 && left < 20)) return root.amber
-  return root.green
- }
- readonly property int problems: [camLine.dot, healthLine.dot, usbLine.visible ? usbLine.dot : root.grey, audioLine.dot, fcLinkLine.dot, fcLine.dot,
-   powerLine.visible ? powerLine.dot : root.grey, gpsLine.visible ? gpsLine.dot : root.grey, controllerLine.dot, recLine.dot].filter(bad).length
-   + streamRepeater.badCount
 
  // One group: its name, then its lines, what does not work first.
  component Group: ColumnLayout {
@@ -202,8 +186,10 @@ Item {
   }
   Text {
    objectName: "hardwareSummary"
-   text: root.problems === 0 ? "Усе працює. Станція перевіряє обладнання сама, постійно."
-     : "Що не працює — зверху в своїй групі. Станція вже пробує відновити сама."
+   text: check.setup ? "Налаштування екрана: дрона немає, тому камера й польотник не перевіряються."
+     : (check.level === "ready" ? "Усе працює. Станція перевіряє обладнання сама, постійно."
+     : (check.level === "unknown" ? "Проблем не видно, але ще не все перевірено (сірі рядки)."
+     : "Що не працює — зверху в своїй групі. Станція вже пробує відновити сама."))
    color: root.sub; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true
   }
 
@@ -214,15 +200,14 @@ Item {
     order: 0
     objectName: "hardwareCamera"
     title: "Кам 1"
-    value: linkMonitor.lost ? "немає кадрів " + linkMonitor.lostSeconds + " с · відновлюю" : root.videoValue2()
+    value: check.setup ? "дрона немає · налаштування екрана" : (linkMonitor.lost ? "немає кадрів " + linkMonitor.lostSeconds + " с · відновлюю" : root.videoValue2())
     detail: [root.facts.summary || devicesModel.activeName || "", root.videoDetail()].filter(function(p) { return p }).join(" · ")
-    dot: root.video.streamId && !linkMonitor.lost && root.video.state === "playing" ? root.green : root.red
+    dot: root.dotOf(check.camera)
    }
    // Every other stream of the camera (Кам 2: the thermal camera on its USB capture card...).
    Repeater {
     id: streamRepeater
     model: root.otherStreams()
-    readonly property int badCount: { var n = 0; for (var i = 0; i < count; i++) { var it = itemAt(i); if (it && root.bad(it.dot)) n++ } return n }
     Line_ {
      required property var modelData
      required property int index
@@ -232,7 +217,7 @@ Item {
      title: modelData.name + (modelData.kind === "thermal" ? " · тепловізор" : "")
      value: (modelData.slot < 0 ? "на паузі" : (modelData.fps > 0 ? modelData.fps + " к/с" : "підключення…")) + (usb ? " · " + usb : "")
      detail: modelData.kind === "thermal" ? cameraFeatures.usbText : ""
-     dot: modelData.slot < 0 ? root.grey : (modelData.fps > 0 ? root.green : root.amber)
+     dot: root.dotOf(check.streams[index] || {level: "off"})
     }
    }
    Line_ {
@@ -242,7 +227,7 @@ Item {
     title: "Стан камери"
     value: cameraFeatures.healthText
     detail: root.health.tempC !== undefined && root.health.tempC !== null ? "Чип до 75 °C — добре, 75–90 °C — гарячий, від 90 °C — перегрів: камера може пригальмовувати або перезапуститися." : ""
-    dot: root.tempColor()
+    dot: root.dotOf(check.cameraHealth)
    }
    Line_ {
     id: usbLine
@@ -252,7 +237,7 @@ Item {
     visible: !(cameraFeatures.features.usb || {}).enabled && !!(cameraFeatures.features.usb || {}).device
     title: "USB-відео"
     value: cameraFeatures.usbText
-    dot: root.amber
+    dot: root.dotOf(check.usb)
    }
    // R2 idea 6 (owner, 2026-12-04): the camera's software follows the station. Our add-ons on the camera are
    // brought up to the station's version by the station itself on the ground; the OpenIPC firmware by one press.
@@ -264,7 +249,7 @@ Item {
     title: "ПЗ камери"
     value: firmware || "версію ще не прочитано"
     detail: "Наші доповнення на камері (сторож, агент) станція оновлює сама до своєї версії — лише на землі. Застарілу прошивку OpenIPC станція не пускає в політ; новішу ставить кнопка «Оновити» на картці камери на головному екрані."
-    dot: firmware ? root.green : root.grey
+    dot: root.dotOf(check.software)
    }
    // Our agent on the camera (P0.12 step 1): it sends the camera's status 2×/s; the station starts it by itself.
    Line_ {
@@ -276,7 +261,7 @@ Item {
     title: "Агент камери"
     value: state
     detail: "Наша маленька програма на камері: двічі на секунду шле станції температуру, навантаження й бітрейт. Станція ставить і запускає її сама. Дроном вона керує лише тоді, коли ви ввімкнули «Керування дроном через станцію» в «Пульті»."
-    dot: state.indexOf("працює") === 0 ? root.green : (state === "не відповідає" ? root.amber : root.grey)
+    dot: root.dotOf(check.agent)
    }
    // «Підготовка камери» (camera_prepare): what the station put on this camera after flashing.
    Line_ {
@@ -290,7 +275,7 @@ Item {
     title: "Підготовка"
     value: busyText !== "" ? busyText : (p.v ? ["пароль " + (p.password === "group" ? "групи" : mark(p.password === "own")), "агент " + mark(p.agent), "сторож " + mark(p.guard), "забування " + mark(p.guard), "відео " + mark(p.video)].join(" · ") : "ще не підготовлено")
     detail: "Після прошивки станція сама ставить на камеру власний пароль, агента, сторожа й «забування після вимкнення», перевіряє відео й додає камеру на головний екран. Якщо щось не вдалося — «Підготувати ще раз» у ⚙ камери на головному екрані."
-    dot: busyText !== "" ? root.amber : (p.v ? root.green : root.grey)
+    dot: root.dotOf(check.prepare)
    }
    Line_ {
     id: audioLine
@@ -298,7 +283,7 @@ Item {
     objectName: "hardwareAudio"
     title: "Звук"
     value: cameraAudio.text
-    dot: cameraAudio.playing ? root.green : (cameraFeatures.micEnabled ? root.amber : root.grey)
+    dot: root.dotOf(check.audio)
    }
 
   }
@@ -312,7 +297,7 @@ Item {
     title: "Порт польотника"
     value: fcLink.text
     detail: "Станція сама знаходить порт, протокол і швидкість і шукає знову, поки не знайде (лише коли дрон не заармлено). Не знайшла — у ⚙ камери на головному екрані є «Перевірити UART» і «Задати порт вручну…». Без польотника камера теж летить."
-    dot: fcLink.streaming ? root.green : (fcLink.text.indexOf("не знайдено") >= 0 ? root.amber : root.grey)
+    dot: root.dotOf(check.fcLinkState)
     below: [
      // The flight controller as a port on this PC (owner, 2026-12-03): configurators connect here.
      Text {
@@ -329,9 +314,9 @@ Item {
     order: 1
     objectName: "hardwareFlightController"
     title: "Польотник"
-    value: root.fcValue()
+    value: check.setup ? "дрона немає · налаштування екрана" : root.fcValue()
     detail: root.fcLive || root.fcSeen ? "" : "Камера летить і без польотника, але без телеметрії: немає батареї, GPS, висоти й «додому». Якщо польотник підключений — у ⚙ камери на головному екрані є «Перевірити UART»."
-    dot: root.fcLive ? root.green : (root.fcSeen ? root.red : root.amber)
+    dot: root.dotOf(check.fc)
    }
    Line_ {
     id: powerLine
@@ -341,7 +326,7 @@ Item {
     title: "Живлення"
     value: root.powerValue()
     detail: "Банка: до 3,5 В — добре, 3,3–3,5 В — жовтий, нижче 3,3 В — червоний. Що польотник не надсилає, не показується."
-    dot: root.powerColor()
+    dot: root.dotOf(check.power)
    }
    Line_ {
     id: gpsLine
@@ -350,7 +335,7 @@ Item {
     visible: root.fcLive
     title: "GPS дрона"
     value: root.gpsValue()
-    dot: root.telemetry.gpsFix === undefined || root.telemetry.gpsFix === null ? root.grey : (Number(root.telemetry.gpsFix) >= 3 ? root.green : root.amber)
+    dot: root.dotOf(check.gps)
    }
 
   }
@@ -367,7 +352,7 @@ Item {
     foldable: true
     onExpandedChanged: root.watchController(expanded)
     value: controllerRuntime.summary || "немає даних"
-    dot: root.controllerColor(controllerRuntime.health)
+    dot: root.dotOf(check.controller)
     // The ▸ alone was not noticed (owner, «Тести 2.0.49» test 2): a visible button, only in this line.
     beforeArrow: Button {
      objectName: "hardwareControllerSetup"
@@ -388,7 +373,7 @@ Item {
     objectName: "hardwareRecording"
     title: "Запис на ПК"
     value: (dvrRuntime.recording ? "йде запис " + dvrRuntime.elapsedText : "запис вимкнено") + (dvrRuntime.freeSpaceText ? " · " + dvrRuntime.freeSpaceText : "")
-    dot: dvrRuntime.lowSpace ? root.amber : (dvrRuntime.recording ? root.green : root.grey)
+    dot: root.dotOf(check.recording)
    }
   }
 

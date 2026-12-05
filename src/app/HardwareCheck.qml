@@ -1,0 +1,140 @@
+import QtQuick
+
+// One verdict for every line of «Обладнання» (owner, 2026-12-05): the panel colours its dots from here and the
+// flight bar's «Обладнання» shows the worst of the same lines, so the two never disagree.
+// Levels: "bad" (red), "warn" (amber), "ok" (green), "off" (grey: not used / nothing to check) and
+// "unknown" (grey: not known yet). Only ok/off everywhere is «усе працює».
+QtObject {
+ id: check
+ property var video: ({})
+ property var telemetry: ({})
+
+ // Setting up the flight screen there is no drone on purpose: its lines say so, nothing is red.
+ readonly property bool setup: typeof setupScreen !== "undefined" && setupScreen !== null && setupScreen.active === true
+ readonly property bool lost: typeof linkMonitor !== "undefined" && linkMonitor !== null && linkMonitor.lost === true
+ readonly property bool fcLive: telemetry.connected === true && telemetry.health !== "stale" && telemetry.provider !== "setup"
+ readonly property bool fcSeen: typeof flightAlerts !== "undefined" && flightAlerts !== null && flightAlerts.telemetrySeen === true
+ readonly property var health: typeof cameraFeatures !== "undefined" && cameraFeatures !== null ? ((cameraFeatures.features || {}).health || {}) : ({})
+
+ function known(v) { return v !== undefined && v !== null && v !== "" && isFinite(Number(v)) && Number(v) >= 0 }
+ function line(level, reason) { return {level: level, reason: reason || ""} }
+ function deg(v) { return String(Math.round(Number(v))) + " °C" }
+
+ readonly property var camera: {
+  if (setup) return line("off")
+  if (!video.streamId) return line("bad", "камера: немає відео")
+  if (lost) return line("bad", "камера: немає кадрів")
+  if (video.state === "error") return line("bad", "камера: помилка відео")
+  if (video.state !== "playing") return line("warn", "камера: підключення…")
+  return line("ok")
+ }
+ readonly property var cameraHealth: {
+  if (health.videoService === false) return line("bad", "камера: відеосервіс не працює")
+  var t = health.tempC
+  if (t === undefined || t === null) return health.videoService ? line("ok") : line(setup ? "off" : "unknown", "стан камери ще не перевірено")
+  if (t >= 90) return line("bad", "камера: перегрів " + deg(t))
+  if (t >= 75) return line("warn", "камера гаряча " + deg(t))
+  return line("ok")
+ }
+ readonly property var usb: {
+  var u = typeof cameraFeatures !== "undefined" && cameraFeatures !== null ? ((cameraFeatures.features || {}).usb || {}) : {}
+  return !u.enabled && !!u.device ? line("warn", "USB-відео не працює") : line("off")
+ }
+ readonly property var software: {
+  var f = typeof connectionsRuntime !== "undefined" && connectionsRuntime !== null && typeof devicesModel !== "undefined" && devicesModel !== null
+    ? (connectionsRuntime.cameraFacts[devicesModel.activeId] || {}) : {}
+  return f.firmware || f.variant || f.version ? line("ok") : line(setup ? "off" : "unknown", "версію ПЗ камери ще не прочитано")
+ }
+ readonly property var agent: {
+  var s = typeof cameraAgent !== "undefined" && cameraAgent !== null ? cameraAgent.agentText : ""
+  if (s === "") return line("off")
+  if (s.indexOf("працює") === 0) return line("ok")
+  if (s === "не відповідає") return line("warn", "агент камери не відповідає")
+  return line("unknown", "агент камери: " + s)
+ }
+ readonly property var prepare: {
+  var id = typeof devicesModel !== "undefined" && devicesModel !== null ? devicesModel.activeId : ""
+  if (typeof cameraPrepare === "undefined" || cameraPrepare === null || id === "") return line("off")
+  var busy = (cameraPrepare.states, cameraPrepare.stateText(id))
+  if (busy !== "") return line("warn", "камеру ще готую")
+  return (cameraPrepare.states, cameraPrepare.preparedFor(id)).v ? line("ok") : line(setup ? "off" : "unknown", "камеру ще не підготовлено")
+ }
+ readonly property var audio: {
+  if (typeof cameraAudio !== "undefined" && cameraAudio !== null && cameraAudio.playing) return line("ok")
+  return typeof cameraFeatures !== "undefined" && cameraFeatures !== null && cameraFeatures.micEnabled && !setup ? line("warn", "звук не грає") : line("off")
+ }
+ readonly property var fcLinkState: {
+  if (typeof fcLink === "undefined" || fcLink === null) return line("off")
+  if (fcLink.streaming) return line("ok")
+  if (setup) return line("off")
+  return fcLink.text.indexOf("не знайдено") >= 0 ? line("warn", "польотник на портах камери не знайдено") : line("unknown", "порт польотника: " + fcLink.text)
+ }
+ readonly property var fc: {
+  if (setup) return line("off")
+  if (fcLive) return line("ok")
+  return fcSeen ? line("bad", "польотник: немає даних") : line("warn", "польотник не видно")
+ }
+ readonly property var power: {
+  var t = telemetry
+  if (!fcLive || !known(t.batteryVoltage) || Number(t.batteryVoltage) <= 0) return line("off")
+  var cell = known(t.cellVoltage) ? Number(t.cellVoltage) : -1, left = known(t.batteryRemaining) ? Number(t.batteryRemaining) : -1
+  var words = cell > 0 ? String(cell.toFixed(2)).replace(".", ",") + " В/банку" : Math.round(left) + "%"
+  if ((cell > 0 && cell < 3.3) || (left >= 0 && left < 10)) return line("bad", "батарея розряджена: " + words)
+  if ((cell > 0 && cell < 3.5) || (left >= 0 && left < 20)) return line("warn", "батарея низька: " + words)
+  return line("ok")
+ }
+ readonly property var gps: {
+  var fix = telemetry.gpsFix
+  if (!fcLive || fix === undefined || fix === null) return line("off")
+  return Number(fix) >= 3 ? line("ok") : line("warn", Number(fix) === 2 ? "GPS: лише 2D" : "GPS: немає фіксу")
+ }
+ readonly property var controller: {
+  var h = typeof controllerRuntime !== "undefined" && controllerRuntime !== null ? controllerRuntime.health : ""
+  var why = typeof controllerRuntime !== "undefined" && controllerRuntime !== null ? controllerRuntime.summary : ""
+  if (h === "ready") return line("ok")
+  if (h === "problem") return line("bad", "пульт: " + (why || "не працює"))
+  if (h === "attention") return line("warn", "пульт: " + (why || "потребує уваги"))
+  return line("off")  // no radio on this PC: the drone flies from its own radio
+ }
+ readonly property var recording: {
+  if (typeof dvrRuntime === "undefined" || dvrRuntime === null) return line("off")
+  if (dvrRuntime.lowSpace) return line("warn", "мало місця для запису")
+  return dvrRuntime.recording ? line("ok") : line("off")
+ }
+ // The camera's other streams (their windows): a window with no frames is amber.
+ readonly property var streams: {
+  var out = []
+  if (typeof extraWindows === "undefined" || extraWindows === null) return out
+  var wins = extraWindows.windows || [], list = extraWindows.sources || []
+  for (var i = 0; i < list.length; i++) {
+   var s = list[i]
+   if (s.kind === "map") continue
+   var w = s.slot >= 0 ? (wins[s.slot] || {}) : {}
+   out.push(s.slot < 0 || setup ? line("off") : ((w.fps || 0) > 0 ? line("ok") : line("warn", (s.name || "потік") + ": немає кадрів")))
+  }
+  return out
+ }
+
+ // In the panel's order: the camera, the drone, the station.
+ readonly property var all: [camera].concat(streams, [cameraHealth, usb, audio, software, agent, prepare, fcLinkState, fc, power, gps, controller, recording])
+ function first(level) { for (var i = 0; i < all.length; i++) if (all[i].level === level) return all[i]; return null }
+ function count(level) { var n = 0; for (var i = 0; i < all.length; i++) if (all[i].level === level) n++; return n }
+ // For the flight bar: "problem" / "attention" / "unknown" / "ready" and a short reason.
+ readonly property string level: count("bad") ? "problem" : (count("warn") ? "attention" : (count("unknown") || setup ? "unknown" : "ready"))
+ readonly property string reason: {
+  var lv = level === "problem" ? "bad" : (level === "attention" ? "warn" : (level === "unknown" ? "unknown" : ""))
+  if (lv === "") return "усе працює"
+  if (lv === "unknown") return setup ? "дрона немає" : "ще перевіряю"
+  var n = count(lv), f = first(lv)
+  return f.reason + (n > 1 ? " (+" + (n - 1) + ")" : "")
+ }
+ readonly property var reasons: {
+  var out = []
+  for (var i = 0; i < all.length; i++) if (all[i].reason && all[i].level !== "ok" && all[i].level !== "off") out.push(all[i].reason)
+  return out
+ }
+ // A dot's colour for a level (the panel's lines).
+ function color(level, theme) {
+  return level === "bad" ? theme.bad : (level === "warn" ? theme.warn : (level === "ok" ? theme.ok : theme.textDim))
+ }
+}

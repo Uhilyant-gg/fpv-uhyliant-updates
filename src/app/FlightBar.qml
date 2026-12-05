@@ -49,13 +49,10 @@ Rectangle {
   return telemetry.connected === true && (telemetry.freshness || {})[field] !== false &&
     telemetry[field] !== undefined && telemetry[field] !== null && telemetry[field] !== ""
  }
- function linkColor() {
-  if (linkLost) return red
-  if (linkWarning || video.state !== "playing") return amber
-  return green
- }
+ // «Зв’язок»: the worst of the link's lines in its panel (owner, 2026-12-05); the delays when all is well.
+ ConnectionCheck { id: connectionCheck; video: root.video; transport: root.mainTransport; lost: root.linkLost; lostSeconds: root.linkLostSeconds }
  function linkValue() {
-  if (linkLost) return "немає відео " + linkLostSeconds + " с"
+  if (connectionCheck.level !== "ready") return connectionCheck.reason
   var parts = []
   parts.push("дрон " + (root.droneMs >= 0 ? root.droneMs + " мс" : "—"))
   if (root.compact) return parts[0]  // narrow: the drone only, the server in «Зв’язок»
@@ -65,11 +62,7 @@ Rectangle {
   else if (server === -2) parts.push("сервер не відповідає")
   return parts.join(" · ")
  }
- function linkLevel() {
-  if (linkLost) return "problem"
-  if (linkWarning || video.state !== "playing") return "attention"
-  return "ready"
- }
+ function linkLevel() { return connectionCheck.level }
  // A drone without a flight-controller link is not a fault until its data has been seen in this flight.
  readonly property bool fcSeen: typeof flightAlerts !== "undefined" && flightAlerts !== null && flightAlerts.telemetrySeen === true
  // The flight controller's data arrive now; only the old ones kept (marked stale) are not data.
@@ -134,21 +127,8 @@ Rectangle {
    }
   }
  }
- // The 🔧 dot: the worst of what the «Обладнання» panel checks.
- function hardwareLevel() {
-  var bad = false, warn = false
-  if (linkLost || video.state === "error") bad = true
-  if (!fcLive && fcSeen) bad = true
-  if (typeof controllerRuntime !== "undefined" && controllerRuntime && controllerRuntime.health === "problem") bad = true
-  var health = typeof cameraFeatures !== "undefined" && cameraFeatures ? ((cameraFeatures.features || {}).health || {}) : {}
-  if (health.videoService === false) bad = true
-  // The hardware only: the network and the dish are in «Зв’язок» and Starlink beside it.
-  if ((health.tempC || 0) >= 90) bad = true
-  else if ((health.tempC || 0) >= 75) warn = true
-  if (typeof dvrRuntime !== "undefined" && dvrRuntime && dvrRuntime.lowSpace) warn = true
-  if (linkWarning) warn = true
-  return bad ? "problem" : (warn ? "attention" : "ready")
- }
+ // «Обладнання»: the worst of the very lines the panel shows (owner, 2026-12-05: «усе працює» over a red line).
+ HardwareCheck { id: hardwareCheck; video: root.video; telemetry: root.telemetry }
  // The station reads each stream's settings from the camera by itself when it does not know them yet.
  Timer {
   interval: 5000; repeat: true; triggeredOnStart: true
@@ -374,16 +354,16 @@ Rectangle {
    level: root.linkLevel()
    onClicked: root.openConnection()
    PingGraph { objectName: "flightBarPingGraph"; visible: !root.compact; width: 96; height: 18; values: root.history.drone || [] }
-   HoverHint { text: "Тип зв’язку, пінг до дрона і до сервера групи. Графік — пінг за останню хвилину: зелений до 100 мс, жовтий до 200 мс, червоний — більше або немає відповіді. Натисніть — графіки зв’язку." }
+   HoverHint { text: (connectionCheck.reasons.length ? "Зараз: " + connectionCheck.reasons.join("; ") + ". " : "") + "Тип зв’язку, пінг до дрона і до сервера групи. Графік — пінг за останню хвилину: зелений до 100 мс, жовтий до 200 мс, червоний — більше або немає відповіді. Натисніть — графіки зв’язку." }
   }
   // «Обладнання» between «Зв’язок» and Starlink, in their style (owner, 2026-12-02): the hardware's state in a word.
   Info {
    objectName: "flightBarHardware"
    caption: "Обладнання"
-   level: root.hardwareLevel()
-   value: level === "problem" ? "не працює" : (level === "attention" ? "потребує уваги" : "усе працює")
+   level: hardwareCheck.level
+   value: hardwareCheck.reason
    onClicked: root.openHardware()
-   HoverHint { text: parent.level === "problem" ? "Обладнання: щось не працює. Натисніть, щоб побачити що." : (parent.level === "attention" ? "Обладнання: щось потребує уваги." : "Обладнання: усе працює. Натисніть, щоб побачити подробиці.") }
+   HoverHint { text: (parent.level === "ready" ? "Обладнання: усе працює." : "Обладнання: " + (hardwareCheck.reasons.length ? hardwareCheck.reasons.join("; ") : hardwareCheck.reason) + ".") + " Натисніть, щоб побачити подробиці." }
   }
   // «Пульт» is a line in «Обладнання» (owner, 2026-12-05 «менше кнопок»), no block of its own here.
   Info {

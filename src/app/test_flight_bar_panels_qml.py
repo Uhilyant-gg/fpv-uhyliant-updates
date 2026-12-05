@@ -164,7 +164,15 @@ bar = load('FlightBar.qml', linkKind='starlink', linkKindLabel='Starlink IPv6', 
 bar.setProperty('width', 1366)
 app.processEvents()
 link = child(bar, 'flightBarLink')
+# The bar's «Зв’язок» is the worst of the panel's link lines (owner, 2026-12-05): the dish's alert is amber there.
+assert link.property('level') == 'attention' and link.property('value') == 'Starlink: антена перегріта, швидкість знижена', link.property('value')
+_alerts = props['starlinkDish']._v['status']
+props['starlinkDish']._v['status'] = dict(_alerts, alerts=[])
+props['starlinkDish'].changed.emit(); app.processEvents()
 assert link.property('caption') == 'Зв’язок · Starlink IPv6' and link.property('value') == 'дрон 58 мс · сервер 41 мс', link.property('value')
+assert link.property('level') == 'ready'
+props['starlinkDish']._v['status'] = _alerts
+props['starlinkDish'].changed.emit(); app.processEvents()
 assert pings, 'the group server delay is measured'
 assert bar.findChild(QObject, 'flightBarFc') is None, 'the battery lives in the OSD'
 # One row per stream: the main one and the thermal window.
@@ -188,7 +196,6 @@ assert child(bar, 'flightBarStreamCodec1').property('text') == 'H.265'
 assert child(bar, 'flightBarStreamSize1').property('color') != child(bar, 'flightBarStreamCodec1').property('color'), 'not the preset size: yellow'
 assert 0 in reads, 'the station reads the stream by itself'
 assert child(bar, 'flightBarHardware').property('caption') == 'Обладнання', 'the hardware block in the style of «Зв’язок» (owner)'
-assert child(bar, 'flightBarHardware').property('value') in ('усе працює', 'потребує уваги', 'не працює')
 for gone in ('flightBarPreflight', 'flightBarOsd', 'flightBarVideo', 'flightBarStarlink', 'flightBarVehicle'):
     assert bar.findChild(QObject, gone) is None, gone + ' moved to the menu'
 assert not child(bar, 'flightBarLowSpace').property('visible'), 'free space only when it runs low'
