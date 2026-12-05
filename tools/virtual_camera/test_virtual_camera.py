@@ -21,6 +21,23 @@ def test_clip_splits_into_frames_starting_with_a_key_frame():
     assert 500 < clip.kbps < 10000
 
 
+def test_the_camera_sends_a_plain_picture_not_the_decode_probe():
+    """Owner, 2026-12-05: a white rectangle flashed in the middle of the simulator's video every 0.5 s. The camera
+    sent the station's decode-probe clip, whose timing square is on every 15th frame; it has its own clip now."""
+    av = pytest.importorskip("av")
+    from virtual_camera import e2e
+
+    assert video.DEFAULT_CLIP.name == "flight.h265" and video.DEFAULT_CLIP == e2e.CLIP
+    with av.open(str(video.DEFAULT_CLIP), format="hevc") as container:
+        frames = list(container.decode(video=0))
+    assert len(frames) >= 90
+    assert not [i for i, f in enumerate(frames) if e2e.flat_white_middle(f)]
+    # The check itself: the decode probe's square is found.
+    with av.open(str(e2e.APP / "probe" / "decode-probe.h265"), format="hevc") as container:
+        probe = [i for i, f in enumerate(container.decode(video=0)) if e2e.flat_white_middle(f)]
+    assert probe[:2] == [7, 22]
+
+
 def test_big_nal_units_become_fragments_that_join_back():
     nal = bytes([0x26, 0x01]) + bytes(range(256)) * 20  # an IDR slice (type 19)
     pieces = video.payload_pieces(nal, "h265", mtu=1000)

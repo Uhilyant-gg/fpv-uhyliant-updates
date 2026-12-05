@@ -1,7 +1,9 @@
 """The test recording as RTP packets, like majestic sends them (H.265 RFC 7798 / H.264 RFC 6184).
 
-The recording is an Annex B file (start codes); by default the station's own decode-probe clip (1280×720, 30 fps,
-H.265 at about 2 Mbit/s). It loops for ever; the timestamps keep growing across the loops.
+The recording is an Annex B file (start codes); by default the camera's own clip flight.h265 (1280×720, 30 fps,
+H.265 at about 2 Mbit/s; build_clip.py). It loops for ever; the timestamps keep growing across the loops.
+Never the station's decode-probe clip: that one has a white square every 15th frame for timing (owner, 2026-12-05:
+it flashed in the middle of the simulator's picture).
 """
 
 from __future__ import annotations
@@ -10,7 +12,7 @@ import struct
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_CLIP = ROOT / "src" / "app" / "probe" / "decode-probe.h265"
+DEFAULT_CLIP = Path(__file__).with_name("flight.h265")
 MTU_PAYLOAD = 1400
 CLOCK = 90000
 
