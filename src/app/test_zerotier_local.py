@@ -103,7 +103,10 @@ def test_join_posts_to_the_local_service_only_for_valid_ids():
 def test_cloud_status_explains_every_blocker():
     snapshot = make(RESPONSES).snapshot()
     assert zt.cloud_status(snapshot, "8056c2e21c000001", "89e92ceee5") == ("ready", "")
-    assert zt.cloud_status(snapshot, "1111111111111111", "89e92ceee5") == ("unavailable", "чекає дозволу")
+    assert zt.cloud_status(snapshot, "1111111111111111", "89e92ceee5") == (
+        "unavailable",
+        "станцію не пускають у мережу групи",
+    )
     assert zt.cloud_status(snapshot, "2222222222222222", "89e92ceee5") == ("unavailable", "не в мережі")
     assert zt.cloud_status(snapshot, "8056c2e21c000001", "aaaaaaaaaa") == ("unavailable", "камера не в мережі")
     assert zt.cloud_status({"service": "missing"}, "8056c2e21c000001", "89e92ceee5")[1] == "встановіть ZeroTier"

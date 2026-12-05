@@ -885,3 +885,31 @@ def test_nothing_is_watched_without_the_watch(setup_runtime):
     rt.setAddress("c1", "static", "93.170.12.5")
     rt.refresh()
     assert rt.addressNotes == {}
+
+
+def test_a_lost_zerotier_network_is_joined_again_by_itself(zt_runtime):
+    # ★4 (owner, 2026-12-05): the PC left the camera's network (ZeroTier reset): it joins again, at most every 30 s.
+    zt_runtime.prober.reachable[CAMERA_ZT] = 44
+    zt_runtime.setZeroTier("c1", "8056c2e21c000001", "89e92ceee5")
+    zt_runtime.select("c1", "cloud")
+    zt_runtime.zerotier.joined.clear()
+    clock = Clock()
+    zt_runtime._clock = clock
+    zt_runtime.zerotier.join = lambda network: zt_runtime.zerotier.joined.append(network) or True  # still gone
+    zt_runtime.zerotier.state["networks"] = {}
+    zt_runtime.refresh()
+    assert zt_runtime.zerotier.joined == ["8056c2e21c000001"]
+    assert zt_runtime.statuses["c1"]["cloud"]["label"] == "ПК не в мережі камери: входжу знову"
+    clock.now += 10
+    zt_runtime.refresh()
+    assert zt_runtime.zerotier.joined == ["8056c2e21c000001"], "not more often than every 30 s"
+    clock.now += 21
+    zt_runtime.refresh()
+    assert zt_runtime.zerotier.joined == ["8056c2e21c000001"] * 2
+
+
+def test_removed_from_the_group_network_is_said(zt_runtime):
+    zt_runtime.setZeroTier("c1", "8056c2e21c000001", "89e92ceee5")
+    zt_runtime.zerotier.state["networks"]["8056c2e21c000001"]["status"] = "ACCESS_DENIED"
+    zt_runtime.refresh()
+    assert zt_runtime.statuses["c1"]["cloud"]["label"] == "станцію не пускають у мережу групи"

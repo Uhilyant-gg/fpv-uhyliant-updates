@@ -61,8 +61,24 @@ def read_adapters():
     return out
 
 
-def describe(adapters, camera_host=""):
-    """The «Мережа ПК» line: {state, text, detail, fix} from the adapters and the camera's address."""
+def gone_words(item):
+    """The PC's own network that reached the camera is gone (owner, 2026-12-05, ★1): said as it is."""
+    if item.get("wifi"):
+        return f"Wi-Fi ПК відключився (був {item['address']})"
+    return f"кабель від’єднано або мережу вимкнено: {item['name']} (був {item['address']})"
+
+
+def describe(adapters, camera_host="", reached=None):
+    """The «Мережа ПК» line: {state, text, detail, fix, reaching} from the adapters and the camera's address.
+    ``reached``: the adapter that reached the camera at the last look — gone now = the PC lost that network."""
+    if reached and not any(a["name"] == reached["name"] for a in adapters or []):
+        return {
+            "state": "problem",
+            "text": gone_words(reached),
+            "detail": "Під’єднайте кабель або Wi-Fi знову: відео продовжиться само.",
+            "fix": False,
+            "reaching": reached,
+        }
     if not adapters:
         return {
             "state": "problem",
@@ -96,6 +112,7 @@ def describe(adapters, camera_host=""):
             "text": f"до камери через {label(reaching)}",
             "detail": "Усі мережі ПК: " + "; ".join(parts),
             "fix": False,
+            "reaching": {k: reaching[k] for k in ("name", "address", "wifi")},
         }
     # The camera is in another network: fine through ZeroTier or a router, but then no local line reaches it.
     return {
@@ -116,6 +133,7 @@ class PcNetwork(QObject):
         self._rediscover = rediscover
         self._reader = reader
         self._state = {"state": "unknown", "text": "перевіряю…", "detail": "", "fix": False}
+        self._reached, self._reached_for = None, ""
         self._busy = False
         self._ready.connect(self._take)
         self._timer = QTimer(self)
@@ -136,10 +154,12 @@ class PcNetwork(QObject):
             return
         self._busy = True
         host = str(self._camera_host() or "")
+        # The adapter that reached this camera last time; forgotten when the camera changes.
+        reached = self._reached if self._reached_for == host else None
 
         def work():
             try:
-                result = describe(self._reader(), host)
+                result = describe(self._reader(), host, reached)
             except Exception:  # noqa: BLE001 - never let a reading error kill the thread silently
                 result = {"state": "unknown", "text": "не вдалося прочитати", "detail": "", "fix": False}
             self._ready.emit(result)
@@ -148,6 +168,12 @@ class PcNetwork(QObject):
 
     def _take(self, result):
         self._busy = False
+        host = str(self._camera_host() or "")
+        if result.get("reaching"):
+            self._reached, self._reached_for = result["reaching"], host
+        elif self._reached_for != host:
+            self._reached, self._reached_for = None, ""
+        result = {k: v for k, v in result.items() if k != "reaching"}
         if result != self._state:
             self._state = result
             self.changed.emit()

@@ -71,6 +71,9 @@ QtObject {
  readonly property var followNote: typeof cameraFollow !== "undefined" && cameraFollow !== null && deviceId !== "" ? (cameraFollow.notes[deviceId] || ({})) : ({})
  // The camera's test UDP packet did not reach this PC (★8, udp_check): the firewall is the break.
  readonly property bool udpBlocked: typeof videoFirewall !== "undefined" && videoFirewall !== null && (videoFirewall.state === "blocked" || videoFirewall.state === "blocked-again")
+ // ZeroTier's own reason for one camera (zerotier_local.cloud_status), not a delay or «недоступно» (★4).
+ readonly property string ztReason: kind === "cloud" && link.state === "unavailable" && link.label && !known(link.latencyMs)
+   && ["недоступно", "перевірка…", "доступно"].indexOf(link.label) < 0 ? "ZeroTier: " + link.label : ""
  readonly property bool fcLive: typeof fcLink !== "undefined" && fcLink !== null && fcLink.streaming === true
  readonly property bool fcSeen: typeof flightAlerts !== "undefined" && flightAlerts !== null && flightAlerts.telemetrySeen === true
 
@@ -98,6 +101,8 @@ QtObject {
   if (udpBlocked && (kind === "static" || transport === "tcp" || lost)) return line(lost || !playing ? "bad" : "warn", "брандмауер Windows не пропускає відео по UDP")
   if (kind === "static" && addressNote.state === "failed") return line(lost || !playing ? "bad" : "warn", addressNote.text)
   if (lost) {
+   if (pc.state === "problem") return line("unknown")  // the PC's own network is gone: that is the break (★1)
+   if (code === "camera-unreachable" && ztReason !== "") return line("bad", ztReason)
    if (code === "camera-unreachable" && lan && followNote.state === "failed") return line("bad", followNote.text)
    if (code === "camera-unreachable") {
     if (kind === "starlink" || dish) {
@@ -110,7 +115,7 @@ QtObject {
    if (code === "pc-offline" || code === "no-picture") return line("unknown")
    return line("unknown")
   }
-  if (!pushing && link.state === "unavailable" && !playing) return line("bad", "канал: " + (link.label || "недоступний"))
+  if (!pushing && link.state === "unavailable" && !playing) return line("bad", ztReason || "канал: " + (link.label || "недоступний"))
   var loss = Number(doctor.lossPct || 0)
   if (loss >= 3) return line(loss >= 10 ? "bad" : "warn", "втрати " + pct(loss))
   if (dishWarning !== "") return line("warn", dishWarning)
@@ -205,6 +210,7 @@ QtObject {
   if (lost) out.push(lan || kind === "cloud" || kind === "starlink" ? "шукаю камеру кожні 2 с і перепідключаю відео" : "чекаю відео від камери й перепідключаю його")
   if (followNote.state === "done" || (lost && followNote.state === "working")) out.push(followNote.text)
   if (kind === "static" && (addressNote.state === "working" || addressNote.state === "done")) out.push(addressNote.text)
+  if (kind === "cloud" && link.label === "ПК не в мережі камери: входжу знову") out.push("повертаю ПК у мережу ZeroTier камери")
   if (transport === "tcp") out.push("показую відео по TCP, кожні 30 с пробую UDP")
   var m = /запас (\d+) %/.exec(fecStatus.text || "")
   if (fecStatus.state === "ready" && m) out.push("захист від втрат " + m[1] + " %")

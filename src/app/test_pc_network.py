@@ -39,3 +39,37 @@ def test_runtime_reads_in_the_background_and_fix_searches():
     assert runtime.state["fix"] is True
     runtime.fix()
     assert searched == [1]
+
+
+def _settle(runtime):
+    import time
+
+    app = QCoreApplication.instance() or QCoreApplication([])
+    runtime.refresh()
+    for _ in range(300):
+        app.processEvents()
+        if not runtime._busy:
+            return runtime.state
+        time.sleep(0.01)
+    raise AssertionError("no answer")
+
+
+def test_the_network_that_reached_the_camera_is_said_when_it_goes():
+    # ★1 (owner, 2026-12-05): «Wi-Fi ПК вимкнувся / кабель від’єднано», not just «камера не відповідає».
+    adapters = [ETH, WIFI]
+    runtime = PcNetwork(camera_host=lambda: "192.168.1.50", reader=lambda: list(adapters))
+    assert _settle(runtime)["state"] == "ready"
+    assert "reaching" not in runtime.state
+    adapters.remove(ETH)
+    line = _settle(runtime)
+    assert (
+        line["state"] == "problem"
+        and line["text"] == "кабель від’єднано або мережу вимкнено: Ethernet (був 192.168.1.10)"
+    )
+    adapters.append(ETH)
+    assert _settle(runtime)["state"] == "ready", "back: fine again"
+
+
+def test_wifi_gone_is_named():
+    line = describe([], "10.0.0.9", reached={"name": "Wi-Fi", "address": "10.0.0.5", "wifi": True})
+    assert line["state"] == "problem" and line["text"] == "Wi-Fi ПК відключився (був 10.0.0.5)"
