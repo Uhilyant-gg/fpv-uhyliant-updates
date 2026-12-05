@@ -44,6 +44,16 @@ GROUPS = (('link', 'Зв’язок'), ('starlink', 'Starlink'), ('drone', 'Др
 ALERTS = {key: alert for _, key, _, alert in SCENARIO_LIST}
 TOUR_S = 15  # «Показати все по черзі»: each scenario this long
 LATENCY_AHEAD_S = 0.8  # «Висока затримка»: the data run ahead of the picture by this much
+FAR_OFFSET_M = 1700.0  # «Далеко від дому»: the pilot this far south and west (≈ 2,4 km from the flight)
+RTL_SPEED = 15.0  # «Повернення додому»: m/s straight home, then down
+RTL_MIN_ALT = 30.0  # it climbs to at least this first
+RTL_DESCENT = 2.5  # m/s down over home
+FALL_DRAG_S = 1.5  # «Дрон вимкнено»: the forward speed fades with this time constant while it falls
+FALL_MAX = 25.0  # m/s, the fastest fall
+STEP_MAX_S = 2.0  # one data step moves the drone at most this long (a jumped clock never teleports it)
+# How old each group of flight-controller data is (s), as a real flight controller gives it: the preflight
+# check's GPS line reads it.
+AGES = {'heartbeat': 0.2, 'battery': 0.5, 'gps': 0.2, 'position': 0.1, 'attitude': 0.05, 'radio': 0.2, 'home': 1.0}
 
 AUDIO_DEFAULT = {'muted': False, 'volume': 70, 'mic': True, 'micVolume': 60, 'rate': 8000}
 TRACK = Path(__file__).resolve().parent / 'demo' / 'demo-track.json'
@@ -102,6 +112,7 @@ class SetupSimRuntime(QObject):
         self._live_at = None
         self._audio = dict(AUDIO_DEFAULT)
         self._snap = {}
+        self._pose = None  # where the drone is (see _move): the teaching flight, or flying home / falling
         self._timer = QTimer(self)
         self._timer.setInterval(interval_ms)
         self._timer.timeout.connect(self._tick)
@@ -120,6 +131,7 @@ class SetupSimRuntime(QObject):
         self._rec_at = self._live_at = None
         self._data_t = None
         self._last_fresh = None
+        self._pose = None
         self._timer.start()
         self._refresh()
 
@@ -275,12 +287,12 @@ class SetupSimRuntime(QObject):
         else:
             battery = max(35, 95 - int(s / 10))
             voltage = round(14.0 + 2.8 * battery / 100, 2)
-        home_lat, home_lon = f['homeLatitude'], f['homeLongitude']
-        lat, lon = f['latitude'], f['longitude']
-        east, north = f['east'], f['north']  # from home
-        if self._has('far'):  # the same flight, the pilot 2.4 km away
-            home_lat, home_lon = self._track.latlon(-1700, -1700)
-            east, north = east + 1700, north + 1700
+        # Home in the teaching track's metres: the pilot, or with «Далеко від дому» 2.4 km away (the same flight).
+        home_e, home_n = (-FAR_OFFSET_M, -FAR_OFFSET_M) if self._has('far') else (0.0, 0.0)
+        home_lat, home_lon = self._track.latlon(home_e, home_n)
+        p = self._move(t, f, home_e, home_n)
+        lat, lon = self._track.latlon(p['east'], p['north'])
+        east, north = p['east'] - home_e, p['north'] - home_n  # from home
         distance = math.hypot(east, north)
         bearing = math.degrees(math.atan2(-east, -north)) % 360
         gps = not self._has('gpsLost')
@@ -288,7 +300,7 @@ class SetupSimRuntime(QObject):
         stale = self._has('telemetry')
         mode = 'RTL' if self._has('failsafe') else 'ACRO'
         current = (
-            0.0 if self._has('disarmed') else round(16 + 0.7 * (f['groundSpeed'] - 15) + 3 * max(0.0, f['climb']), 1)
+            0.0 if self._has('disarmed') else round(16 + 0.7 * (p['groundSpeed'] - 15) + 3 * max(0.0, p['climb']), 1)
         )
         fields = (
             'batteryVoltage',
@@ -325,23 +337,24 @@ class SetupSimRuntime(QObject):
             'gpsFix': 3 if gps else 1,
             'satellites': 16 if gps else 4,
             'hdop': 0.8 if gps else 9.9,
-            'altitude': round(f['up'], 1),
-            'relativeAltitude': round(f['up'], 1),
-            'groundSpeed': round(f['groundSpeed'], 1),
-            'velocityNorth': round(f['velocityNorth'], 2),
-            'velocityEast': round(f['velocityEast'], 2),
-            'velocityDown': round(-f['climb'], 2),
-            'climb': round(f['climb'], 2),
-            'heading': int(f['heading']) % 360,
-            'yaw': int(f['yaw']) % 360,
+            'altitude': round(p['up'], 1),
+            'relativeAltitude': round(p['up'], 1),
+            # Speed over the ground comes from the GPS: without it the flight controller does not know it.
+            'groundSpeed': round(p['groundSpeed'], 1) if gps else None,
+            'velocityNorth': round(p['velocityNorth'], 2) if gps else None,
+            'velocityEast': round(p['velocityEast'], 2) if gps else None,
+            'velocityDown': round(-p['climb'], 2),
+            'climb': round(p['climb'], 2),
+            'heading': int(p['heading']) % 360,
+            'yaw': int(p['heading']) % 360,
             'homeDistance': int(distance) if gps else None,
             'homeBearing': int(bearing) if gps else None,
             'latitude': round(lat, 7) if gps else None,
             'longitude': round(lon, 7) if gps else None,
             'homeLatitude': round(home_lat, 7),
             'homeLongitude': round(home_lon, 7),
-            'roll': round(f['roll'], 1),
-            'pitch': round(f['pitch'], 1),
+            'roll': round(p['roll'], 1),
+            'pitch': round(p['pitch'], 1),
             'rssi': 28 if self._has('weak') else (40 if lost else 80),
             'rssiDbm': -104 if self._has('weak') else (-98 if lost else -62),
             'linkQuality': 42 if self._has('weak') else (35 if lost else (76 if self._has('loss') else 98)),
@@ -351,6 +364,80 @@ class SetupSimRuntime(QObject):
         if not stale:
             self._last_fresh = tel
         return tel
+
+    def _move(self, t, f, home_e, home_n):
+        """Where the drone is at data second t (track metres from the pilot, as DemoTrack gives them).
+
+        The teaching flight as the video shows it; with «Повернення додому» it leaves the loop and flies
+        straight home (climbing to at least RTL_MIN_ALT first), then comes down over home; with «Дрон вимкнено»
+        the motors are off, so it falls from where it was. Both go on from where the drone is, so the map's
+        arrow and trail stay one line, and the OSD, map, landing area and warnings show the same moment.
+        """
+        track = {k: f[k] for k in ('east', 'north', 'up', 'heading', 'roll', 'pitch', 'groundSpeed', 'climb')}
+        track.update(velocityNorth=f['velocityNorth'], velocityEast=f['velocityEast'], t=t)
+        prev = self._pose
+        if prev is None or not (self._has('failsafe') or self._has('disarmed')):
+            self._pose = track
+            return track
+        dt = max(0.0, min(STEP_MAX_S, t - prev['t']))
+        pose = dict(prev, t=t)
+        if self._has('disarmed'):
+            # Motors off: nothing holds it up; the forward speed fades, the fall speeds up, then it lies still.
+            fade = math.exp(-dt / FALL_DRAG_S)
+            vn, ve = prev['velocityNorth'] * fade, prev['velocityEast'] * fade
+            climb = max(-FALL_MAX, min(0.0, prev['climb']) - 9.8 * dt)
+            up = prev['up'] + climb * dt
+            if up <= 0 or prev['up'] <= 0:
+                up, climb, vn, ve = 0.0, 0.0, 0.0, 0.0
+            pose.update(
+                east=prev['east'] + ve * dt,
+                north=prev['north'] + vn * dt,
+                up=up,
+                climb=climb,
+                velocityNorth=vn,
+                velocityEast=ve,
+                groundSpeed=math.hypot(vn, ve),
+            )
+        else:
+            # Failsafe: straight home at RTL_SPEED, nose home, then down over home and landed.
+            de, dn = home_e - prev['east'], home_n - prev['north']
+            away = math.hypot(de, dn)
+            target_up = max(RTL_MIN_ALT, prev.get('rtlAlt', prev['up']))
+            pose['rtlAlt'] = target_up
+            climb = 0.0
+            if prev['up'] < target_up and away > 1:
+                climb = min(5.0, (target_up - prev['up']) / dt) if dt > 0 else 0.0
+            step = min(away, RTL_SPEED * dt)
+            if away > 1:
+                ue, un = de / away, dn / away
+                pose['heading'] = math.degrees(math.atan2(ue, un)) % 360
+                speed = RTL_SPEED if away > step else (step / dt if dt > 0 else 0.0)
+            else:
+                ue = un = 0.0
+                speed = 0.0
+                climb = -RTL_DESCENT if prev['up'] > 0 else 0.0
+            up = max(0.0, prev['up'] + climb * dt)
+            pose.update(
+                east=prev['east'] + ue * step,
+                north=prev['north'] + un * step,
+                up=up,
+                climb=climb if up > 0 else 0.0,
+                velocityNorth=un * speed,
+                velocityEast=ue * speed,
+                groundSpeed=speed,
+                roll=0.0,
+                pitch=-8.0 if speed > 0 else 0.0,
+            )
+        self._pose = pose
+        return pose
+
+    def _ages(self, tel):
+        """How old each group of data is: fresh ones as a flight controller sends them; with lost telemetry
+        they grow from the moment it stopped (the preflight check's GPS line reads them)."""
+        if tel.get('health') == 'stale':
+            gone = self._since_on('telemetry')
+            return {k: round(v + gone, 1) for k, v in AGES.items()}
+        return dict(AGES)
 
     def _kbps(self):
         preset = self._preset(0)
@@ -431,7 +518,9 @@ class SetupSimRuntime(QObject):
             'available': True,
             'status': status,
             'reason': '',
-            'position': {'lat': self._track.home_lat, 'lon': self._track.home_lon, 'alt': 150},
+            # The dish flies on the drone: its own GPS is where the drone is (also with «Втрата GPS» on the
+            # flight controller; the map falls back to it only when it never had the drone's position).
+            'position': self._dish_position(),
             'safety': safety,
             'lastOutageCause': 'перешкода в небі (дерева, будівлі, корпус дрона)' if obstructed else '',
             'skyMap': _sim_sky_map(obstructed),
@@ -440,6 +529,11 @@ class SetupSimRuntime(QObject):
             'dishHeading': 181.4,
             'quality': self._starlink_quality(obstructed, latency),
         }
+
+    def _dish_position(self):
+        pose = self._pose or {'east': 0.0, 'north': 0.0, 'up': 0.0}
+        lat, lon = self._track.latlon(pose['east'], pose['north'])
+        return {'lat': round(lat, 7), 'lon': round(lon, 7), 'alt': round(150 + pose['up'])}
 
     def _starlink_quality(self, obstructed, latency):
         # 5 minutes in 5-second points: a dip now and then; an obstruction or loss pulls it down.
@@ -475,6 +569,7 @@ class SetupSimRuntime(QObject):
         live = self._live_at is not None
         hot = self._has('hot')
         tel = self._telemetry()
+        tel['ages'] = self._ages(tel)
         doctor = self._link_doctor()
         return {
             'telemetry': {'telemetry': tel, 'available': not self._has('telemetry'), 'error': ''},
