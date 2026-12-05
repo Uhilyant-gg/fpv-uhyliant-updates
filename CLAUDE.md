@@ -140,6 +140,13 @@
   «⚠ Дрон втрачено…» left the preset menu: a red «⚠ Втрачено» beside «⏏ Вийти» on the flight bar, same
   confirmation; in the simulation the dialog only demonstrates (no «Так, втрачено», nothing archived). The next
   «Тести 2.0.50» page carries the unchecked items of «Тести 2.0.49»: 3–7, 9–12, 15, 17–24.
+- Group creation fix (owner, 2026-12-05, «ZeroTier не дав створити мережу групи» at «Мережа»; NOT released):
+  the station waited 2 s for ZeroTier while Windows made the adapter of the first network, so the lobby step
+  failed and every retry made a new pair (12 networks «Протидія»/«лобі» found on the owner's PC). Now:
+  creation/join requests wait 15 s, 3 tries; a failed try's pair is kept («pending») and finished next time;
+  empty networks of failed tries (same name, nobody but this PC, not another saved group's) are deleted; the
+  real reason goes to «Звіти» («Не вдалося створити групу»). Deleting the own group (leaveServer /
+  leaveAllServers, owner) deletes its networks in ZeroTier too (this PC leaves, the controller deletes).
 - NEXT TOPIC (owner, 2026-12-05: «переходимо до прошивки камери, агента, безпеки при втраті дрона і тому
   подібне»): start in a NEW session. Camera firmware (flashing verified on the real SSC30KQ), the camera agent
   (P0.12: step 1 status stream + the age of the last control frame on the OSD; step 4 FEC / packet repeat — both

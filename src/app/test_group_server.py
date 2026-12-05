@@ -36,8 +36,26 @@ class FakeController:
         self.joined = set()
         self.counter = 0
 
-    def call(self, method, path, body=None):
+    def call(self, method, path, body=None, timeout=2):
         parts = path.strip('/').split('/')
+        self.timeouts = getattr(self, 'timeouts', []) + [timeout]
+        fail = getattr(self, 'fail', None)  # (path part, times): ZeroTier too slow to answer
+        hit = fail and (path.startswith(fail[0][1:]) if fail[0].startswith('^') else fail[0] in path)
+        if hit and fail[1] > 0:
+            self.fail = (fail[0], fail[1] - 1)
+            raise OSError('timed out')
+        if parts[0] == 'controller' and len(parts) == 2 and method == 'GET':
+            return list(self.networks)
+        if parts[0] == 'controller' and len(parts) == 3 and method == 'GET':
+            if parts[2] not in self.networks:
+                raise OSError('404')
+            return {'id': parts[2], 'name': self.networks[parts[2]]['config']['name']}
+        if parts[0] == 'controller' and len(parts) == 3 and method == 'DELETE':
+            self.networks.pop(parts[2])
+            return {}
+        if parts[0] == 'network' and method == 'DELETE':
+            self.joined.discard(parts[1])
+            return {}
         if path == '/status':
             return {'address': NODE, 'online': True}
         if path == '/controller':
@@ -60,6 +78,59 @@ class FakeController:
             self.joined.add(parts[1])
             return {}
         raise OSError(path)
+
+
+def test_a_slow_zerotier_is_waited_for_and_a_failed_try_is_finished_not_repeated(tmp_path):
+    # Owner, «Тести 2.0.49»: every try broke on the lobby (2 s limit) and left a new pair of networks.
+    ctl = FakeController()
+    naps = []
+    state = GroupServerState(tmp_path / 'g.json', ctl, vault=FakeVault(), sleep=naps.append)
+    ctl.fail = ('/member/', 2)  # two slow answers: waited for, tried again
+    assert state.create('Протидія', {'email': 'a@x.com'}) == ''
+    assert naps == [1, 2] and 15 in ctl.timeouts and len(ctl.networks) == 2
+    # A try that still fails keeps its pair; the next try finishes that pair.
+    ctl2 = FakeController()
+    state2 = GroupServerState(tmp_path / 'g2.json', ctl2, vault=FakeVault(), sleep=naps.append)
+    ctl2.fail = ('^/network/', 9)
+    assert state2.create('Протидія', {'email': 'a@x.com'}) != ''
+    assert 'join' in state2.last_problem and len(ctl2.networks) == 2
+    ctl2.fail = None
+    assert state2.create('Протидія', {'email': 'a@x.com'}) == ''
+    assert len(ctl2.networks) == 2 and set(ctl2.networks) == {state2.data['mainNetwork'], state2.data['lobbyNetwork']}
+    assert 'pending' not in state2.data
+
+
+def test_empty_networks_of_failed_tries_are_taken_away(tmp_path):
+    ctl = FakeController()
+    for name in ('Протидія', 'протидія лобі', 'Протидія лобі', 'Інша'):
+        ctl.counter += 1
+        ctl.networks[NODE + f'{ctl.counter:06x}'] = {'config': {'name': name}, 'members': {NODE: {}}}
+    ctl.counter += 1
+    busy = NODE + f'{ctl.counter:06x}'
+    ctl.networks[busy] = {'config': {'name': 'Протидія'}, 'members': {NODE: {}, '1122334455': {}}}
+    ctl.counter += 1
+    saved = NODE + f'{ctl.counter:06x}'
+    ctl.networks[saved] = {'config': {'name': 'Протидія лобі'}, 'members': {}}
+    (tmp_path / 'other-group.json').write_text('{"mainNetwork": "%s"}' % saved, encoding='utf-8')
+    state = GroupServerState(tmp_path / 'g.json', ctl, vault=FakeVault(), sleep=lambda s: None)
+    assert state.create('Протидія', {'email': 'a@x.com'}) == ''
+    names = sorted(n['config']['name'] for n in ctl.networks.values())
+    assert names == ['Інша', 'Протидія', 'Протидія', 'Протидія лобі', 'Протидія лобі'], names
+    assert busy in ctl.networks and saved in ctl.networks, 'someone else in it / another saved group: kept'
+
+
+def test_deleting_the_group_deletes_its_networks_in_zerotier(tmp_path):
+    ctl = FakeController()
+    state = GroupServerState(tmp_path / 'g.json', ctl, vault=FakeVault(), sleep=lambda s: None)
+    assert state.create('Протидія', {'email': 'a@x.com'}) == ''
+    ctl.counter += 1
+    foreign = 'aaaaaaaaaa' + f'{ctl.counter:06x}'
+    state.data['pending'] = {'main': foreign}  # never another controller's network
+    ctl.networks[foreign] = {'config': {'name': 'x'}, 'members': {}}
+    ctl.joined.add(foreign)
+    assert len(state.delete_networks()) == 3
+    assert list(ctl.networks) == [foreign] and ctl.joined == set()
+    assert not state.ready and 'mainNetwork' not in json.loads((tmp_path / 'g.json').read_text(encoding='utf-8'))
 
 
 def test_sender_is_known_only_inside_the_group_networks():

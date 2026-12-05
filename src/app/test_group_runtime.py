@@ -29,6 +29,10 @@ def test_owner_account_creates_its_server_and_shows_requests(tmp_path):
     old = group.inviteCode
     group.newInviteCode()
     assert group.inviteCode != old
+    # Deleting the own group deletes its networks in ZeroTier too (owner, 2026-12-05).
+    assert len(ctl.networks) == 2
+    assert group.leaveServer()
+    assert ctl.networks == {} and ctl.joined == set()
 
 
 def test_member_account_keeps_the_code_and_a_bad_code_is_refused(tmp_path):
