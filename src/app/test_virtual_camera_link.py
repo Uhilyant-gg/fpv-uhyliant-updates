@@ -74,3 +74,35 @@ class Tests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_the_test_firmware_comes_only_from_the_virtual_camera_itself(tmp_path):
+    """«Додавання камери» testable end to end: the virtual camera's own package, checked, for it only."""
+    import hashlib
+
+    package = b"virtual firmware"
+    offer = {"path": "/vcam/firmware.tgz", "size": len(package), "sha256": hashlib.sha256(package).hexdigest()}
+    asked = []
+
+    def opener(url, timeout):
+        asked.append(url)
+        if url.endswith("/vcam/state"):
+            return io.BytesIO(json.dumps({"virtual": True, "testFirmware": offer}).encode())
+        return io.BytesIO(package)
+
+    path = v.test_package("192.168.1.10", tmp_path, opener)
+    assert open(path, "rb").read() == package
+    assert asked == ["http://192.168.1.10:8099/vcam/state", "http://192.168.1.10:8099/vcam/firmware.tgz"]
+
+    def real(url, timeout):  # a real camera: nothing on port 8099
+        raise OSError("refused")
+
+    assert v.test_package("192.168.1.10", tmp_path, real) == ""
+    assert v.test_package("8.8.8.8", tmp_path, opener) == "", "never outside a private network"
+
+    def tampered(url, timeout):
+        if url.endswith("/vcam/state"):
+            return io.BytesIO(json.dumps({"virtual": True, "testFirmware": offer}).encode())
+        return io.BytesIO(b"something else!!")
+
+    assert v.test_package("192.168.1.10", tmp_path, tampered) == ""

@@ -47,7 +47,10 @@ Item {
   for (var i = 0; i < items.length; i++) {
    var d = items[i]
    if (d.archived || idsBefore[d.id] === deviceKey(d)) continue
-   foundName = d.displayName || d.name || d.host; foundId = d.id; searchTimer.stop(); return true
+   foundName = d.displayName || d.name || d.host; foundId = d.id; searchTimer.stop()
+   // «Додавання камери» goes on by itself: preparation, video, the home screen (owner, 2026-12-05).
+   if (typeof cameraAdd !== "undefined" && cameraAdd !== null) cameraAdd.adapterFlashed(d.id)
+   return true
   }
   return false
  }

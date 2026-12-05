@@ -170,44 +170,60 @@ class Tests(unittest.TestCase):
         self.assertEqual(d.manualResult, {})
         self.assertIn('поточній адресі', d.manualError)
 
-    def test_verified_manual_candidate_is_staged_until_video_is_verified(self):
+    def test_verified_manual_candidate_waits_for_the_add_window(self):
+        # «Додавання камери» (owner, 2026-12-05): saved as «found», never straight on the home screen.
         d = module.Devices()
         d._manual_result = self.verified()
         did = d.addDiscovered('192.168.1.50', 'Camera', True)
         self.assertTrue(did)
         self.assertEqual(d.count, 1)
-        self.assertEqual(d.manualStatus, 'staged')
+        self.assertEqual(d.manualStatus, 'found')
         saved = d.items[0]
         self.assertTrue(saved['openipcIdentity']['verified'])
         self.assertEqual(saved['openipcIdentity']['sensor'], 'imx335')
-        self.assertEqual(saved['onboardingState'], 'pending-video')
+        self.assertEqual(saved['onboardingState'], 'found')
         self.assertEqual(d.homeItems, [])
 
-    def test_scan_automatically_stages_supported_camera_without_showing_it_on_home(self):
+    def test_scan_saves_a_new_camera_as_found_without_showing_it_on_home(self):
         d = module.Devices()
         d._on_done([self.verified()], False, '')
         self.assertEqual(d.count, 1)
-        self.assertEqual(d.items[0]['onboardingState'], 'pending-video')
+        self.assertEqual(d.items[0]['onboardingState'], 'found')
         self.assertEqual(d.homeItems, [])
 
-    def test_missing_firmware_opens_the_guarded_firmware_step(self):
+    def test_missing_firmware_of_a_new_camera_is_left_to_the_add_window(self):
         d = module.Devices()
         candidate = self.verified()
         candidate['identity']['firmware'] = ''
         requested = []
         d.firmwarePreparationRequested.connect(requested.append)
         d._on_done([candidate], False, '')
-        self.assertEqual(d.items[0]['onboardingState'], 'pending-firmware')
-        self.assertEqual(requested, [d.items[0]['id']])
+        self.assertEqual(d.items[0]['onboardingState'], 'found')
+        self.assertEqual(requested, [])
 
-    def test_scan_automatically_adds_only_camera_with_verified_video(self):
+    def test_scan_never_puts_a_new_camera_on_home_even_with_verified_video(self):
         d = module.Devices()
         candidate = self.verified()
         candidate['streams'] = [{'name': 'Основний', 'port': 554, 'path': '/', 'protocol': 'rtsp'}]
         d._on_done([candidate], False, '')
-        self.assertEqual(len(d.homeItems), 1)
-        self.assertEqual(d.homeItems[0]['onboardingState'], 'ready')
+        self.assertEqual(d.homeItems, [])
+        self.assertEqual(d.items[0]['onboardingState'], 'found')
         self.assertEqual(len(d.streams), 1)
+
+    def test_an_added_camera_found_again_stays_on_home(self):
+        d = module.Devices()
+        candidate = self.verified()
+        candidate['streams'] = [{'name': 'Основний', 'port': 554, 'path': '/', 'protocol': 'rtsp'}]
+        d._on_done([candidate], False, '')
+        did = d.items[0]['id']
+        d.mark_prepared(did, {'v': 1})
+        self.assertEqual([x['id'] for x in d.homeItems], [did])
+        d._on_done([candidate], False, '')
+        self.assertEqual([x['id'] for x in d.homeItems], [did])
+        self.assertTrue(d.set_onboarding(did, 'found'))  # lost the station's trust
+        d._on_done([candidate], False, '')
+        self.assertEqual(d.homeItems, [])
+        self.assertEqual(d.items[0]['onboardingState'], 'found')
 
     def test_scan_does_not_stage_unsupported_sensor(self):
         d = module.Devices()
@@ -241,12 +257,13 @@ class Tests(unittest.TestCase):
             'streams': [],
         }
         self.assertTrue(d.completeFirmwareOnboarding(did, verification))
-        self.assertEqual(d.items[0]['onboardingState'], 'pending-video')
+        self.assertEqual(d.items[0]['onboardingState'], 'found')
         self.assertEqual(d.homeItems, [])
         verification['streams'] = [{'name': 'Основний', 'port': 554, 'path': '/', 'protocol': 'rtsp'}]
         self.assertTrue(d.completeFirmwareOnboarding(did, verification))
-        self.assertEqual(d.homeItems[0]['host'], '192.168.1.60')
-        self.assertEqual(d.homeItems[0]['onboardingState'], 'ready')
+        # Not added yet: the add window puts it on the home screen, never the firmware check alone.
+        self.assertEqual(d.items[0]['host'], '192.168.1.60')
+        self.assertEqual(d.homeItems, [])
         self.assertEqual(len(d.streams), 1)
 
     def test_device_update_emits_change_event_only_for_existing_device(self):
@@ -269,7 +286,7 @@ class Tests(unittest.TestCase):
         second = d.addDiscovered('192.168.1.50', 'Camera', True)
         self.assertEqual(second, first)
         self.assertEqual(d.count, 1)
-        self.assertEqual(d.manualStatus, 'staged')
+        self.assertEqual(d.manualStatus, 'found')
 
     def test_unverified_candidate_fails_closed_with_visible_error(self):
         d = module.Devices()
@@ -295,7 +312,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(probe.call_args.args[2:4], ('root', 'session-secret'))
         self.assertNotIn('session-secret', repr(d.manualResult))
         self.assertNotIn('session-secret', repr(d.items))
-        self.assertEqual(d.manualStatus, 'staged')
+        self.assertEqual(d.manualStatus, 'found')
 
 
 if __name__ == '__main__':

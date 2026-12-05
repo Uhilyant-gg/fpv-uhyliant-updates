@@ -34,9 +34,12 @@ def newest_build(catalog, platform, sensor, variant="fpv"):
         x
         for x in catalog or []
         if x.get("platform") == str(platform or "").lower()
-        and x.get("sensor") == str(sensor or "").lower()
+        and x.get("sensor") in (str(sensor or "").lower(), "*")
         and (not variant or x.get("variant") == variant)
     ]
+    if not matches and variant == "fpv":
+        # OpenIPC's real catalog (2026-12) has no «fpv» build: the station installs «lite» then.
+        return newest_build(catalog, platform, sensor, "lite")
     if not matches:
         return None
     stable = [x for x in matches if str(x.get("channel") or "").lower() in STABLE_CHANNELS]

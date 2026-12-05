@@ -17,7 +17,7 @@ import time
 from collections import deque
 from pathlib import Path
 
-from . import fakefc, impair, majestic, rootfs, rtsp, scenarios, sshd, video
+from . import fakefc, firmware, impair, majestic, rootfs, rtsp, scenarios, sshd, video
 
 AGENT_UDP = 5770
 
@@ -193,6 +193,7 @@ class VirtualCamera:
         target = self._outgoing()
         return {
             "virtual": True,  # the station shows its «Сценарії» panel for this camera
+            "testFirmware": firmware.info(),  # flashed by the station onto this camera only (firmware.py)
             "powered": self.powered,
             "ip": self.ip,
             "mac": self.mac,

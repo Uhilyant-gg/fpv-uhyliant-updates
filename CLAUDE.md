@@ -223,10 +223,21 @@
   --kernel --rootfs -n --force_ver`; camera_flash UART/programmer, the UART path now also erases rootfs_data) is noted
   as pending (MAC); the wiped camera then gets a signed mark /etc/uhyliant-flash (pub, group, time, MACs) before
   anything else. camera_prepare prepares only own/group marks (cameras prepared in 2.0.48+ without a mark: one
-  reflash); otherwise «Камеру треба прошити цією станцією» + one button (FlashNeededBox: network, else adapter).
+  reflash); otherwise the camera goes to «Пристрої» → «Додати» («Додавання камери», below).
   Group: /v1/flash shares public keys + registered marks (removed member: key out, its marks stay). To verify on the
   SSC30KQ: sysupgrade's --kernel/--rootfs/-n/--force_ver, /tmp space for ~10 MB, the wipe removing /etc/*. Later:
   the station key in the encrypted copy («Перенесення даних»), else a new PC must reflash every camera.
+- «ДОДАВАННЯ КАМЕРИ» (owner chose «А» + «Б», 2026-12-05; NOT released, NOT verified on hardware): a search never
+  puts a camera on the home screen: new / deleted / lost-trust cameras are «found» in «Пристрої» → «Знайдено нову
+  камеру» + «Додати» (also «Вказати IP»). camera_add.py + CameraAddDialog.qml: check → ONE question «Камеру буде
+  прошито з нуля…» only when not trusted → network flash (no network way: CameraFlashPanel in the same window, it
+  goes on when the camera is found) → preparation (home shows it «adding», «Готую камеру…») → video → home; failure
+  = reason + ONE action, camera back to «found». camera_prepare prepares by itself only ready/adding cameras
+  (drive() for the window). FlashNeededBox deleted. Option «Б» (real catalog): OpenIPC's real manifest (schema 1:
+  builds → «chip_variant», no sensor/SHA-256, files on GitHub) is now read: newest build, SHA-256 from GitHub's
+  release API; SSC30KQ gets «lite» (no «fpv» build there; the «split» firmware.bin is cut into kernel + rootfs).
+  Test day: «lite» on the SSC30KQ (16 MB NOR; rootfs 5.9 MB does not fit an 8 MB chip), sysupgrade with it. The
+  virtual camera offers its own test firmware (/vcam/firmware.tgz; station takes it only from that camera).
 - Video presets are the station's (owner, option «А», 2026-12-05; NOT released): one list (9 slots + «Авто» limits)
   in video-presets.json `_slots`/`_autoLimits`; a camera/stream keeps only its last preset, bitrate, «Авто» and gets
   that preset again on connect (once per run); old per-camera lists migrated (camera seen last). Archive copy fixed:

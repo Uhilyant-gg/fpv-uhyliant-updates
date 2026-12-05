@@ -231,7 +231,7 @@ class RouteAwareDevices(LegacyDevices):
                         readiness["state"],
                         existing.get("id", "") if existing else "",
                     )
-                    if did and readiness["state"] == "pending-firmware" and not firmware_device:
+                    if did and readiness["state"] == "pending-firmware" and not firmware_device and self._added(did):
                         firmware_device = did
         self._discovered = items
         self._scanning = False
@@ -382,6 +382,10 @@ class RouteAwareDevices(LegacyDevices):
             self._set_manual("error", "", "Не вдалося зберегти камеру")
             return ""
         self._manual_result = candidate
+        if not self._added(did):
+            # «Додавання камери» (owner, 2026-12-05): the window takes it from here (QML opens it for this id).
+            self._set_manual("found", "Знайдено нову камеру")
+            return did
         if assessed["state"] == "ready":
             self._set_manual("added", "✓ Камеру додано на головний екран")
         else:
@@ -428,8 +432,13 @@ class RouteAwareDevices(LegacyDevices):
             assessed["state"],
             existing.get("id", "") if existing else "",
         )
-        if did and assessed["state"] == "pending-firmware":
+        if did and assessed["state"] == "pending-firmware" and self._added(did):
             self.firmwarePreparationRequested.emit(did)
+
+    def _added(self, did):
+        """The camera is on the home screen (or being added); a 'found' one waits for «Додавання камери»."""
+        item = next((x for x in self._items if x.get("id") == did), {})
+        return item.get("onboardingState") in ("ready", "adding", "pending-firmware", "pending-video")
 
     @Slot(str, "QVariantMap", result=bool)
     def completeFirmwareOnboarding(self, device_id, verification):

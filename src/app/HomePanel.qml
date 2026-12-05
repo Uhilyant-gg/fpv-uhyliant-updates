@@ -9,7 +9,6 @@ Item {
  id: root
  property bool restartLater: false
  signal openDevices()
- signal openCameraFlash()  // the adapter/programmer flashing panel (a camera that must be flashed by this station)
  signal openFirmware()
  signal openUpdate()
  signal openDiagnostics()
@@ -829,15 +828,11 @@ Item {
            Text {
             objectName: "cameraPrepareState"
             readonly property var block: root.prepareBlock(cameraCell.cameraId)
-            visible: !!block.state && !block.flash
+            visible: !!block.state
             text: block.text || ""
             color: block.problem ? theme.bad : theme.warn
             font.pixelSize: 11
             wrapMode: Text.WordWrap; Layout.fillWidth: true
-           }
-           FlashNeededBox {
-            deviceId: cameraCell.cameraId
-            onAdapterRequested: root.openCameraFlash()
            }
           }
           // Every kind of connection is always shown; only the ones that answer are lit (green),

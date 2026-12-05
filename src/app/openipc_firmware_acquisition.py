@@ -10,6 +10,14 @@ from firmware_updates import device_rows
 
 OFFICIAL_MANIFEST_URL = ''.join(('https://', 'openipc.github.io', '/firmware/manifest.json'))
 OFFICIAL_DOWNLOAD_HOSTS = ('openipc.org', 'openipc.github.io')
+# OpenIPC's real catalog (schema 1, 2026-12) points at its GitHub releases; GitHub sends the file itself from its
+# release storage. The SHA-256 of each file comes from GitHub's release API (OpenIPC/firmware only).
+GITHUB_RELEASES = '/OpenIPC/firmware/releases/download/'
+GITHUB_ASSET_HOSTS = ('release-assets.githubusercontent.com', 'objects.githubusercontent.com')
+RELEASE_API = 'https://api.github.com/repos/OpenIPC/firmware/releases/tags/'
+ANY_SENSOR = '*'  # OpenIPC builds one image per chip: the sensor is found by the camera itself
+# The flash layout the station knows per image kind (nor_layout): NOR only.
+IMAGE_KINDS = ('nor', 'nor_split')
 MAX_MANIFEST_BYTES = 4 * 1024 * 1024
 MAX_FIRMWARE_BYTES = 64 * 1024 * 1024
 NETWORK_TIMEOUT = 15
@@ -24,18 +32,26 @@ def _sha(value):
     return value if len(value) == 64 and all(c in '0123456789abcdef' for c in value) else ''
 
 
-def _official_url(value):
+def _official_url(value, final=False):
+    """An address on OpenIPC's own hosts or OpenIPC/firmware's GitHub releases; final: where a download ended
+    after redirects (GitHub's release storage is allowed there, the file's SHA-256 is checked anyway)."""
     try:
         p = urlparse(_text(value))
-        return (
-            p.scheme == 'https'
-            and p.hostname in OFFICIAL_DOWNLOAD_HOSTS
-            and not p.username
-            and not p.password
-            and bool(p.path)
-        )
+        if p.scheme != 'https' or p.username or p.password or not p.path:
+            return False
+        if p.hostname in OFFICIAL_DOWNLOAD_HOSTS:
+            return True
+        if p.hostname == 'github.com' and p.path.startswith(GITHUB_RELEASES):
+            return True
+        if p.hostname == 'api.github.com' and p.path.startswith('/repos/OpenIPC/firmware/releases/'):
+            return True
+        return final and p.hostname in GITHUB_ASSET_HOSTS
     except ValueError:
         return False
+
+
+def sensor_matches(item, sensor):
+    return item.get('sensor') in (_text(sensor).lower(), ANY_SENSOR)
 
 
 def _entries(payload):
@@ -66,6 +82,8 @@ def parse_catalog(raw):
         payload = json.loads(bytes(raw).decode('utf-8'))
     except (UnicodeError, json.JSONDecodeError):
         return []
+    if isinstance(payload, dict) and payload.get('schema') == 1 and isinstance(payload.get('builds'), list):
+        return _parse_schema1(payload)
     result = []
     for item in _entries(payload):
         if not isinstance(item, dict):
@@ -106,6 +124,67 @@ def parse_catalog(raw):
     return result
 
 
+def _parse_schema1(payload):
+    """OpenIPC's real catalog: builds (newest first), each with platforms «<chip>_<variant>» → image kind → url,
+    size. Only the newest build is kept (one choice per chip and variant); the SHA-256 is not in it and comes from
+    GitHub's release API (fill_digests) — an entry without one is never downloaded."""
+    builds = [b for b in payload['builds'] if isinstance(b, dict) and isinstance(b.get('platforms'), dict)]
+    if not builds:
+        return []
+    build = max(builds, key=lambda b: _text(b.get('built_at')))
+    build_id = _text(build.get('id'))
+    channel = 'nightly' if build_id.startswith('nightly') else 'stable'
+    result = []
+    for key, images in build['platforms'].items():
+        chip, sep, variant = _text(key).lower().partition('_')
+        if not sep or not chip or not variant or not isinstance(images, dict):
+            continue
+        for kind in IMAGE_KINDS:
+            image = images.get(kind)
+            if not isinstance(image, dict):
+                continue
+            url = _text(image.get('url'))
+            try:
+                size = int(image.get('size') or 0)
+            except (TypeError, ValueError):
+                size = 0
+            if build_id and _official_url(url) and 0 < size <= MAX_FIRMWARE_BYTES:
+                result.append(
+                    {
+                        'platform': chip,
+                        'sensor': ANY_SENSOR,
+                        'variant': variant,
+                        'channel': channel,
+                        'build': build_id,
+                        'url': url,
+                        'sha256': '',
+                        'size': size,
+                    }
+                )
+                break
+    return result
+
+
+def fill_digests(catalog, release):
+    """The SHA-256 of each GitHub-hosted entry from GitHub's release answer (assets: name, size, digest
+    «sha256:…»); entries GitHub does not vouch for (no digest, other size) are dropped."""
+    assets = {}
+    for asset in (release or {}).get('assets') or []:
+        if isinstance(asset, dict):
+            assets[_text(asset.get('name'))] = asset
+    out = []
+    for item in catalog:
+        if _sha(item.get('sha256')):
+            out.append(item)
+            continue
+        asset = assets.get(_text(item.get('url')).rsplit('/', 1)[-1]) or {}
+        digest = _text(asset.get('digest'))
+        sha = _sha(digest.partition('sha256:')[2]) if digest.startswith('sha256:') else ''
+        if sha and asset.get('size') == item.get('size'):
+            out.append(dict(item, sha256=sha))
+    return out
+
+
 STABLE_CHANNELS = ('stable', 'release')
 
 
@@ -123,7 +202,7 @@ def resolve(catalog, platform, sensor, channel='', build='', variant=''):
     variant = _text(variant).lower()
     if not platform or not sensor:
         return {'ready': False, 'reason': 'Платформу або сенсор не підтверджено'}
-    matches = [x for x in catalog if x.get('platform') == platform and x.get('sensor') == sensor]
+    matches = [x for x in catalog if x.get('platform') == platform and sensor_matches(x, sensor)]
     if channel:
         matches = [x for x in matches if x.get('channel') == channel]
     if build:
@@ -168,7 +247,7 @@ def verify_download(path, artifact):
 
 def _read_response(response, limit):
     final = response.geturl()
-    if not _official_url(final):
+    if not _official_url(final, final=True):
         raise ValueError('redirected outside official OpenIPC hosts')
     declared = response.headers.get('Content-Length')
     if declared:
@@ -234,6 +313,26 @@ class OpenIPCFirmwareAcquisition(QObject):
         self._rows_catalog = []  # the background check's catalog, for the camera cards only
         self._catalogFetched.connect(self._on_catalog_fetched)
 
+    def _get_json(self, url, accept='application/json'):
+        request = urllib.request.Request(
+            url, headers={'Accept': accept, 'User-Agent': 'FPV-Uhyliant/firmware-acquisition'}
+        )
+        with self.opener(request, timeout=NETWORK_TIMEOUT) as response:
+            return _read_response(response, MAX_MANIFEST_BYTES)
+
+    def _load_catalog(self):
+        """The official catalog with every entry's SHA-256 (from GitHub's release API when the catalog has none)."""
+        catalog = parse_catalog(self._get_json(OFFICIAL_MANIFEST_URL))
+        missing = sorted({x['build'] for x in catalog if not _sha(x.get('sha256'))})
+        for build in missing:
+            try:
+                release = json.loads(self._get_json(RELEASE_API + build, 'application/vnd.github+json'))
+            except (OSError, urllib.error.URLError, ValueError, TypeError):
+                release = {}
+            done = fill_digests([x for x in catalog if x['build'] == build], release)
+            catalog = [x for x in catalog if x['build'] != build] + done
+        return catalog
+
     @Property('QVariantMap', notify=changed)
     def status(self):
         return deepcopy(self._status)
@@ -253,7 +352,7 @@ class OpenIPCFirmwareAcquisition(QObject):
                 x['variant']
                 for x in self._catalog
                 if x['platform'] == _text(platform).lower()
-                and x['sensor'] == _text(sensor).lower()
+                and sensor_matches(x, sensor)
                 and (not channel or x['channel'] == channel)
             }
         )
@@ -265,7 +364,7 @@ class OpenIPCFirmwareAcquisition(QObject):
                 x['build']
                 for x in self._catalog
                 if x['platform'] == _text(platform).lower()
-                and x['sensor'] == _text(sensor).lower()
+                and sensor_matches(x, sensor)
                 and (not channel or x['channel'] == channel)
                 and (not variant or x['variant'] == _text(variant).lower())
             }
@@ -309,13 +408,7 @@ class OpenIPCFirmwareAcquisition(QObject):
         self._catalog = []
         self._set('loading')
         try:
-            request = urllib.request.Request(
-                OFFICIAL_MANIFEST_URL,
-                headers={'Accept': 'application/json', 'User-Agent': 'FPV-Uhyliant/firmware-acquisition'},
-            )
-            with self.opener(request, timeout=NETWORK_TIMEOUT) as response:
-                raw = _read_response(response, MAX_MANIFEST_BYTES)
-            catalog = parse_catalog(raw)
+            catalog = self._load_catalog()
             if not catalog:
                 raise ValueError('Каталог OpenIPC не містить придатних образів')
         except (OSError, urllib.error.URLError, ValueError, TypeError) as exc:
@@ -341,12 +434,7 @@ class OpenIPCFirmwareAcquisition(QObject):
 
         def work():
             try:
-                request = urllib.request.Request(
-                    OFFICIAL_MANIFEST_URL,
-                    headers={'Accept': 'application/json', 'User-Agent': 'FPV-Uhyliant/firmware-acquisition'},
-                )
-                with self.opener(request, timeout=NETWORK_TIMEOUT) as response:
-                    catalog = parse_catalog(_read_response(response, MAX_MANIFEST_BYTES))
+                catalog = self._load_catalog()
                 if not catalog:
                     raise ValueError('Каталог OpenIPC не містить придатних образів')
                 self._catalogFetched.emit(catalog, '')
@@ -496,21 +584,28 @@ class OpenIPCFirmwareAcquisition(QObject):
         self._set('verified', selection=selection)
         return True
 
-    def fetch_package(self, platform, sensor, variant='fpv'):
+    def fetch_package(self, platform, sensor, variant=('fpv', 'lite')):
         """The verified official package for a camera that is not on the network yet (flashing over the UART
         or with a programmer, owner 2026-12-04): the newest build of the variant, downloaded and checked by
         its SHA-256 like any other. Returns the path; raises ValueError with a plain reason."""
         if not self._catalog and not self.refresh():
             raise ValueError(self._status.get('reason') or 'Каталог OpenIPC недоступний')
-        matches = [
-            x
-            for x in self._catalog
-            if x.get('platform') == _text(platform).lower()
-            and x.get('sensor') == _text(sensor).lower()
-            and x.get('variant') == variant
-        ]
+        # OpenIPC's FPV build when the catalog has one, else «lite» (fits the camera's flash; the real catalog of
+        # 2026-12 has lite / ultimate / neo only).
+        wanted = (variant,) if isinstance(variant, str) else tuple(variant)
+        matches = []
+        for name in wanted:
+            matches = [
+                x
+                for x in self._catalog
+                if x.get('platform') == _text(platform).lower()
+                and sensor_matches(x, sensor)
+                and x.get('variant') == name
+            ]
+            if matches:
+                break
         if not matches:
-            raise ValueError(f'В офіційному каталозі OpenIPC немає прошивки {variant} для {platform}/{sensor}')
+            raise ValueError(f'В офіційному каталозі OpenIPC немає прошивки {"/".join(wanted)} для {platform}/{sensor}')
         # The stable channel when the catalog has one (never a nightly over it), then the newest build
         # compared by its numbers ("2.6.10" < "2.6.9" as text, not as a version).
         stable = [x for x in matches if _text(x.get('channel')).lower() in STABLE_CHANNELS]

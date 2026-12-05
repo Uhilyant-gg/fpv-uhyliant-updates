@@ -124,3 +124,86 @@ def test_the_background_check_never_breaks_a_verified_package(tmp_path):
     acq._set('ready')
     acq._on_catalog_fetched([{'build': 'newer'}], '')
     assert acq._generation == 4 and acq._catalog == [{'build': 'newer'}]
+
+
+# --- OpenIPC's real catalog (schema 1, 2026-12): builds → platforms, SHA-256 from GitHub's release API ----------
+GH = "https://github.com/OpenIPC/firmware/releases/download/"
+REAL = {
+    "schema": 1,
+    "builds": [
+        {
+            "id": "nightly-20261201-aaaaaaa",
+            "built_at": "2026-12-01T10:00:00Z",
+            "platforms": {"ssc30kq_lite": {"nor_split": {"url": GH + "old/a.tgz", "size": 5}}},
+        },
+        {
+            "id": "nightly-20261203-c53672f",
+            "built_at": "2026-12-03T18:15:58Z",
+            "platforms": {
+                "ssc30kq_lite": {"nor_split": {"url": GH + "n/lite.tgz", "size": 7}},
+                "ssc30kq_ultimate": {"nor_split": {"url": "https://example.com/u.tgz", "size": 9}},
+                "hi3516ev300_lite": {"sd": {"url": GH + "n/sd.tgz", "size": 3}},
+            },
+        },
+    ],
+}
+
+
+def test_the_real_catalog_keeps_the_newest_build_and_any_sensor():
+    from openipc_firmware_acquisition import ANY_SENSOR, fill_digests, sensor_matches
+
+    catalog = parse_catalog(json.dumps(REAL))
+    assert [(x["platform"], x["variant"], x["build"]) for x in catalog] == [
+        ("ssc30kq", "lite", "nightly-20261203-c53672f")
+    ], "newest build only, NOR images only, official addresses only"
+    assert catalog[0]["sensor"] == ANY_SENSOR and sensor_matches(catalog[0], "imx335")
+    release = {"assets": [{"name": "lite.tgz", "size": 7, "digest": "sha256:" + "b" * 64}]}
+    assert fill_digests(catalog, release)[0]["sha256"] == "b" * 64
+    assert fill_digests(catalog, {"assets": [{"name": "lite.tgz", "size": 8, "digest": "sha256:" + "b" * 64}]}) == []
+    assert fill_digests(catalog, {}) == [], "never downloaded without a SHA-256"
+    assert resolve(fill_digests(catalog, release), "ssc30kq", "imx335", variant="lite")["ready"]
+
+
+def test_github_release_storage_is_allowed_only_as_where_a_download_ended():
+    from openipc_firmware_acquisition import _official_url
+
+    assert _official_url("https://github.com/OpenIPC/firmware/releases/download/n/a.tgz")
+    assert not _official_url("https://github.com/someone/firmware/releases/download/n/a.tgz")
+    assert not _official_url("https://release-assets.githubusercontent.com/x")
+    assert _official_url("https://release-assets.githubusercontent.com/x", final=True)
+
+
+def test_fetch_package_takes_lite_when_there_is_no_fpv_build(tmp_path):
+    import io
+
+    from openipc_firmware_acquisition import OpenIPCFirmwareAcquisition
+
+    data = b"lite"
+    url = "https://github.com/OpenIPC/firmware/releases/download/n/lite.tgz"
+
+    class Response(io.BytesIO):
+        headers = {}
+
+        def geturl(self):
+            return "https://release-assets.githubusercontent.com/x"
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    acq = OpenIPCFirmwareAcquisition(None, tmp_path, opener=lambda req, timeout=None: Response(data))
+    acq._catalog = [
+        {
+            "platform": "ssc30kq",
+            "sensor": "*",
+            "variant": "lite",
+            "channel": "nightly",
+            "build": "n",
+            "url": url,
+            "sha256": hashlib.sha256(data).hexdigest(),
+            "size": len(data),
+        }
+    ]
+    assert Path(acq.fetch_package("ssc30kq", "imx335")).read_bytes() == data
