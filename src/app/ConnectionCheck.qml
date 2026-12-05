@@ -1,8 +1,9 @@
 import QtQuick
 
-// One verdict for the lines of «Зв’язок» about the link in flight (owner, 2026-12-05): the panel colours its dots
-// from here and the flight bar's «Зв’язок» shows the worst of them. Lines the panel refreshes only while it is
-// open (Мережа ПК, IPv6, DNS-пінг) are a look, not the link: they never colour the bar.
+// «Зв’язок» as a chain (owner, 2026-12-05, option «В»): Дрон → Камера → канал → Інтернет → ПК. Each link is
+// green / amber / red / grey with the reason in plain words when it is not fine, and its numbers for the
+// panel; the flight bar's «Зв’язок» shows the worst link (the drone's own link is «Обладнання»'s, not counted
+// here). Under the chain: what the station is doing about it, or nothing when all is well.
 // Levels as in HardwareCheck: "bad", "warn", "ok", "off", "unknown".
 QtObject {
  property var video: ({})
@@ -10,78 +11,210 @@ QtObject {
 
  readonly property bool setup: typeof setupScreen !== "undefined" && setupScreen !== null && setupScreen.active === true
  readonly property string deviceId: typeof devicesModel !== "undefined" && devicesModel !== null ? devicesModel.activeId : ""
- readonly property string kind: typeof connectionsRuntime !== "undefined" && connectionsRuntime !== null ? (connectionsRuntime.selected[deviceId] || "") : ""
- readonly property var link: typeof connectionsRuntime !== "undefined" && connectionsRuntime !== null ? ((connectionsRuntime.statuses[deviceId] || {})[kind] || ({})) : ({})
- readonly property var doctor: typeof linkDoctor !== "undefined" && linkDoctor !== null ? (linkDoctor.details || ({})) : ({})
+ readonly property bool rtKnown: typeof connectionsRuntime !== "undefined" && connectionsRuntime !== null
+ readonly property string kind: rtKnown ? (connectionsRuntime.selected[deviceId] || "") : ""
+ readonly property var link: rtKnown ? ((connectionsRuntime.statuses[deviceId] || {})[kind] || ({})) : ({})
+ readonly property bool doctorKnown: typeof linkDoctor !== "undefined" && linkDoctor !== null
+ readonly property var doctor: doctorKnown ? (linkDoctor.details || ({})) : ({})
+ readonly property string code: doctorKnown ? (linkDoctor.code || "") : ""
  property bool lost: typeof linkMonitor !== "undefined" && linkMonitor !== null && linkMonitor.lost === true
  property int lostSeconds: typeof linkMonitor !== "undefined" && linkMonitor !== null ? linkMonitor.lostSeconds : 0
  readonly property bool dishKnown: typeof starlinkDish !== "undefined" && starlinkDish !== null
-
- function line(level, reason) { return {level: level, reason: reason || ""} }
-
- readonly property var videoLine: {
-  if (setup) return line("off")
-  if (lost) return line("bad", "немає відео " + lostSeconds + " с")
-  if (video.state !== "playing") return line("warn", "чекаю відео")
-  return line("ok")
- }
+ readonly property bool dish: dishKnown && starlinkDish.available === true
+ readonly property var dishStatus: dish ? (starlinkDish.status || ({})) : ({})
+ // No drone to look at: the whole chain is grey «не підключено», nothing amber or red.
+ readonly property bool none: setup || deviceId === ""
  // A camera pushing to a static IP is not pinged: the video arriving is its answer.
  readonly property bool pushing: kind === "static" && doctor.hasStream === true && !lost
+ readonly property bool playing: !lost && (video.state === "playing" || pushing || (typeof linkMonitor !== "undefined" && linkMonitor !== null && linkMonitor.fps > 0))
+ readonly property bool lan: kind === "" || kind === "local"
+
+ function line(level, reason) { return {level: level, reason: reason || ""} }
+ function pct(v) { return String(Math.round(Number(v) * 10) / 10).replace(".", ",") + " %" }
+ function mbps(kbps) { return (Number(kbps) / 1000).toFixed(1).replace(".", ",") + " Мбіт/с" }
+ function known(v) { return v !== null && v !== undefined }
+
+ // What the channel is, named by the station itself (never «не вибрано»).
+ readonly property string channelName: {
+  if (lan) return "Локальна мережа"
+  if (kind === "cloud") return dish ? "Starlink · ZeroTier" : "ZeroTier"
+  if (dish) return "Starlink"
+  return "SIM / інтернет"
+ }
+ readonly property string kindLabel: {
+  var types = rtKnown ? (connectionsRuntime.types || []) : []
+  for (var i = 0; i < types.length; i++) if (types[i].key === (kind || "local")) return types[i].label
+  return ""
+ }
+ readonly property var dns: typeof dnsPing !== "undefined" && dnsPing !== null ? (dnsPing.results || []) : []
+ readonly property int dnsBest: {
+  var best = -1
+  for (var i = 0; i < dns.length; i++) if (known(dns[i].ms) && (best < 0 || dns[i].ms < best)) best = dns[i].ms
+  return best
+ }
+ readonly property var pc: typeof pcNetwork !== "undefined" && pcNetwork !== null ? (pcNetwork.state || ({})) : ({})
+ readonly property var fecStatus: typeof videoFec !== "undefined" && videoFec !== null ? (videoFec.status || ({})) : ({})
+ readonly property var ipv6: rtKnown && deviceId !== "" && connectionsRuntime.ipv6 ? (connectionsRuntime.ipv6[deviceId] || ({})) : ({})
+ readonly property var split: doctorKnown ? (linkDoctor.delaySplit || ({})) : ({})
+ readonly property bool delayKnown: typeof videoDelay !== "undefined" && videoDelay !== null
+ readonly property int delayMs: split.total !== undefined ? Number(split.total) : (delayKnown ? Number(videoDelay.resultMs || 0) : 0)
+ readonly property bool ztBad: kind === "cloud" && !(rtKnown && connectionsRuntime.zerotierState === "ok")
+ readonly property string ztText: rtKnown ? (connectionsRuntime.zerotierText || "немає даних") : ""
+ readonly property string dishWarning: {
+  if (!dish || lan) return ""
+  if ((dishStatus.alerts || []).length) return "Starlink: " + dishStatus.alerts[0]
+  return dishStatus.currentlyObstructed ? "Starlink: перешкода в небі" : ""
+ }
+ readonly property bool fcLive: typeof fcLink !== "undefined" && fcLink !== null && fcLink.streaming === true
+ readonly property bool fcSeen: typeof flightAlerts !== "undefined" && flightAlerts !== null && flightAlerts.telemetrySeen === true
+
+ // --- the links -----------------------------------------------------------------------------------------------
+ readonly property var drone: {
+  if (none) return line("off")
+  if (fcLive) return line("ok")
+  return fcSeen ? line("bad", "польотник: немає даних") : line("off")
+ }
+ readonly property var camera: {
+  if (none) return line("off")
+  if (lost) {
+   if (code === "camera-silent") return line("bad", "камера на зв’язку, але не надсилає відео")
+   if (code === "camera-service") return line("bad", "відеосервіс камери не працює, камера перезапускає його")
+   if (code === "video-only") return line("bad", "дані польотника є, а відео немає")
+   if (code === "checking" || code === "" || code === "ok") return line("bad", "немає відео " + lostSeconds + " с")
+   return line("unknown")  // the break is further along: the camera cannot be seen from here
+  }
+  if (code === "camera-health" && doctorKnown) return line("warn", linkDoctor.text)
+  return playing ? line("ok") : line("warn", "чекаю відео")
+ }
  readonly property var channel: {
-  if (setup) return line("off")
-  if (pushing || link.state === "available") return line("ok")
-  if (kind === "") return line("warn", "тип зв’язку не вибрано")
-  if (link.state === "unavailable") return line("bad", "канал: " + (link.label || "недоступний"))
-  return line("warn", "канал: " + (link.label || "немає даних"))
+  if (none) return line("off")
+  if (ztBad) return line("bad", "ZeroTier: " + ztText)
+  if (lost) {
+   if (code === "camera-unreachable") {
+    if (kind === "starlink" || dish) {
+     var cause = dishWarning || (dishKnown ? (starlinkDish.lastOutageCause || "") : "")
+     return line("bad", cause ? (cause.indexOf("Starlink") === 0 ? cause : "Starlink: " + cause) : "камера не відповідає: ймовірно, зник зв’язок Starlink на дроні")
+    }
+    return line("bad", kind === "cloud" ? "камера не відповідає через ZeroTier" : (lan ? "камера не відповідає в локальній мережі" : "камера не відповідає"))
+   }
+   if (code === "no-packets") return line("bad", "від камери не приходить жодного пакета відео")
+   if (code === "pc-offline" || code === "no-picture") return line("unknown")
+   return line("unknown")
+  }
+  if (!pushing && link.state === "unavailable" && !playing) return line("bad", "канал: " + (link.label || "недоступний"))
+  var loss = Number(doctor.lossPct || 0)
+  if (loss >= 3) return line(loss >= 10 ? "bad" : "warn", "втрати " + pct(loss))
+  if (dishWarning !== "") return line("warn", dishWarning)
+  if (Number(doctor.jitterMs || 0) >= 30) return line("warn", "відео приходить нерівно: " + Math.round(doctor.jitterMs) + " мс")
+  if (transport === "tcp") return line("warn", "відео по TCP: UDP не проходить")
+  if (fecStatus.state === "attention") return line("warn", "захист від втрат: " + (fecStatus.text || "не працює"))
+  if (pushing || link.state === "available" || playing) return line("ok")
+  return line("unknown", "перевіряю канал")
  }
- readonly property var doctorLine: typeof linkDoctor !== "undefined" && linkDoctor !== null && linkDoctor.level === "warning" && !setup
-   ? line("warn", "зв’язок нестабільний") : line("off")
- readonly property var transportLine: transport === "tcp" ? line("warn", "відео по TCP: UDP не проходить") : (transport !== "" ? line("ok") : line("off"))
- readonly property int delayMs: {
-  var split = typeof linkDoctor !== "undefined" && linkDoctor !== null ? (linkDoctor.delaySplit || {}) : {}
-  if (split.total !== undefined) return Number(split.total)
-  return typeof videoDelay !== "undefined" && videoDelay !== null ? Number(videoDelay.resultMs || 0) : 0
- }
- readonly property var delay: delayMs <= 0 || setup ? line("off")
-   : (delayMs <= 150 ? line("ok") : (delayMs <= 300 ? line("warn", "затримка відео " + delayMs + " мс") : line("bad", "затримка відео " + delayMs + " мс")))
  readonly property var internet: {
-  if (kind === "" || kind === "local" || setup) return line("off")
-  if (doctor.internet === true) return line("ok")
-  return doctor.internet === false ? line("bad", "немає інтернету на ПК") : line("unknown", "перевіряю інтернет")
+  if (none || lan) return line("off")
+  if (doctor.internet === false || code === "pc-offline") return line("bad", "Інтернет ПК: немає")
+  if (dns.length && dnsBest < 0) return line("bad", "Інтернет ПК: немає (жоден DNS-сервер не відповів)")
+  if (dnsBest > 150) return line("warn", "Інтернет ПК повільний: " + dnsBest + " мс")
+  if (doctor.internet === true || dnsBest >= 0) return line("ok")
+  return line("unknown", "перевіряю інтернет")
  }
- readonly property var fec: {
-  var st = typeof videoFec !== "undefined" && videoFec !== null ? (videoFec.status || {}) : {}
-  if (deviceId === "" || setup) return line("off")
-  if (st.state === "ready" || st.state === "ok") return line("ok")
-  return st.state === "attention" ? line("warn", "захист від втрат: " + (st.text || "потребує уваги")) : line("off")
- }
- readonly property var zerotier: {
-  if (kind !== "cloud") return line("off")
-  var rt = typeof connectionsRuntime !== "undefined" && connectionsRuntime !== null ? connectionsRuntime : null
-  return rt && rt.zerotierState === "ok" ? line("ok") : line("bad", "ZeroTier: " + ((rt ? rt.zerotierText : "") || "немає даних"))
- }
- readonly property var starlink: {
-  if (!dishKnown || !starlinkDish.available) return line("off")
-  var st = starlinkDish.status || {}
-  if ((st.alerts || []).length) return line("warn", "Starlink: " + st.alerts[0])
-  return st.currentlyObstructed ? line("warn", "Starlink: небо закрите") : line("ok")
- }
- readonly property var fix: {
-  var known = typeof diagnosticsRuntime !== "undefined" && diagnosticsRuntime !== null
-  var f = known ? ((diagnosticsRuntime.snapshot.networkHealth || {}).remediation || null) : null
-  return f ? line("warn", "станція може виправити: " + f.title) : line("off")
+ readonly property var pcLink: {
+  if (none) return line("off")
+  if (lost && code === "no-picture") return line("bad", "відео приходить, але не показується: чекаю повного кадру")
+  if (pc.state === "problem") return line("bad", "Мережа ПК: " + (pc.text || "немає"))
+  if (delayMs > 300) return line("bad", "затримка відео " + delayMs + " мс")
+  if (delayMs > 150) return line("warn", "затримка відео " + delayMs + " мс")
+  return lost ? line("unknown") : line("ok")
  }
 
- readonly property var all: [videoLine, channel, doctorLine, transportLine, delay, internet, zerotier, starlink, fec, fix]
+ // Short words on each link (its reason when not fine) and the numbers that unfold under it.
+ function value(l, okText) {
+  if (none) return "не підключено"
+  if (l.level === "unknown" && !l.reason) return "невідомо"
+  if (l.level === "off") return l === drone ? "польотника не видно" : "не потрібен"
+  return l.reason || okText
+ }
+ readonly property var links: [
+  {key: "drone", name: "Дрон", level: drone.level, reason: drone.reason, value: value(drone, "польотник на зв’язку")},
+  {key: "camera", name: "Камера", level: camera.level, reason: camera.reason,
+   value: value(camera, typeof linkMonitor !== "undefined" && linkMonitor !== null && linkMonitor.fps > 0 ? linkMonitor.fps + " к/с" : "відео є")},
+  {key: "channel", name: channelName, level: channel.level, reason: channel.reason,
+   value: value(channel, link.state === "available" && known(link.latencyMs) ? link.latencyMs + " мс" : (pushing ? "відео надходить" : "працює"))},
+  {key: "internet", name: "Інтернет", level: internet.level, reason: internet.reason, hidden: lan,
+   value: value(internet, dnsBest >= 0 ? "✓ " + dnsBest + " мс" : "є")},
+  {key: "pc", name: "ПК", level: pcLink.level, reason: pcLink.reason,
+   value: value(pcLink, delayMs > 0 ? "≈ " + delayMs + " мс до екрана" : "працює")}
+ ]
+
+ function row(k, v) { return {k: k, v: String(v)} }
+ function numbersFor(key) {
+  var out = []
+  if (key === "drone") {
+   out.push(row("Польотник", fcLive ? "дані надходять" : (fcSeen ? "дані були, зараз немає" : "не видно · політ без телеметрії")))
+   if (typeof fcLink !== "undefined" && fcLink !== null && fcLink.text) out.push(row("Порт", fcLink.text))
+  } else if (key === "camera") {
+   var lm = typeof linkMonitor !== "undefined" && linkMonitor !== null ? linkMonitor : null
+   if (lm) out.push(row("Кадри", lm.fps + " к/с" + (lm.frameSize ? " · " + lm.frameSize : "")))
+   if (doctor.codec) out.push(row("Кодек", doctor.codec + (known(doctor.keyframeS) ? " · повний кадр кожні " + String(doctor.keyframeS).replace(".", ",") + " с" : "")))
+   if (lost) out.push(row("Відео", "немає " + lostSeconds + " с"))
+  } else if (key === "channel") {
+   out.push(row("Шлях", kindLabel || channelName))
+   if (link.label && !pushing) out.push(row("Затримка до камери", link.label))
+   if (doctor.hasStream) {
+    out.push(row("Втрати", pct(doctor.lossPct || 0)))
+    out.push(row("Нерівність", Math.round(doctor.jitterMs || 0) + " мс"))
+    out.push(row("Бітрейт", mbps(doctor.kbps || 0)))
+    if (doctor.smoothingMs) out.push(row("Згладжування", doctor.smoothingMs + " мс"))
+    if (doctor.hiddenFrames) out.push(row("Сховано битих кадрів", doctor.hiddenFrames + " (пауза " + Math.round(doctor.frozenMs || 0) + " мс)"))
+   }
+   if (transport !== "") out.push(row("Спосіб відео", transport === "tcp" ? "TCP (запасний) · UDP не проходить" : "UDP"))
+   if (fecStatus.text) out.push(row("Захист від втрат", fecStatus.text))
+   if (dish) out.push(row("Starlink", (dishStatus.stateText || "") + " · " + dishStatus.latencyMs + " мс · небо закрите " + String(dishStatus.obstructedPct || 0).replace(".", ",") + " %"))
+   else if (dishKnown && (kind === "starlink") && starlinkDish.reason) out.push(row("Starlink", starlinkDish.reason))
+   if (kind === "cloud") out.push(row("ZeroTier", ztText))
+   if (ipv6.text) out.push(row("IPv6", ipv6.text))
+  } else if (key === "internet" || (key === "pc" && lan)) {
+   if (key === "internet") out.push(row("Інтернет ПК", doctor.internet === true ? "є" : (doctor.internet === false ? "немає · перевірте роутер або провайдера" : "перевіряю…")))
+   for (var i = 0; i < dns.length; i++)
+    out.push(row("DNS " + dns[i].name, known(dns[i].ms) ? dns[i].ms + " мс" + (dns[i].answered < dns[i].tries ? " (відповів " + dns[i].answered + " з " + dns[i].tries + ")" : "") : "не відповідає"))
+   if (!dns.length) out.push(row("DNS", "перевіряю…"))
+  }
+  if (key === "pc") {
+   out.unshift(row("Мережа ПК", pc.text || "перевіряю…"))
+   if (pc.detail) out.splice(1, 0, row("", pc.detail))
+   if (split.total !== undefined) out.push(row("Затримка відео", (split.measured ? "" : "≈ ") + split.total + " мс: канал " + split.channel + " · цей ПК " + split.pc))
+   if (delayKnown && videoDelay.resultMs > 0) out.push(row("Виміряно точно", videoDelay.resultMs + " мс о " + videoDelay.resultAt))
+  }
+  return out
+ }
+
+ // What the station is doing about it, in its own words; nothing when all is well.
+ readonly property var actions: {
+  var out = []
+  if (none) return out
+  if (lost) out.push(lan || kind === "cloud" || kind === "starlink" ? "шукаю камеру кожні 2 с і перепідключаю відео" : "чекаю відео від камери й перепідключаю його")
+  if (transport === "tcp") out.push("показую відео по TCP, кожні 30 с пробую UDP")
+  var m = /запас (\d+) %/.exec(fecStatus.text || "")
+  if (fecStatus.state === "ready" && m) out.push("захист від втрат " + m[1] + " %")
+  var held = typeof linkMonitor !== "undefined" && linkMonitor !== null && linkMonitor.held === true
+  if (held) out.push("тримаю останній чистий кадр і попросила в камери новий")
+  else if (Number(doctor.hiddenFrames || 0) > 0) out.push("сховала битих кадрів: " + doctor.hiddenFrames)
+  return out
+ }
+
+ // --- for the flight bar --------------------------------------------------------------------------------------
+ readonly property var all: [camera, channel, internet, pcLink]
  function first(level) { for (var i = 0; i < all.length; i++) if (all[i].level === level) return all[i]; return null }
  function count(level) { var n = 0; for (var i = 0; i < all.length; i++) if (all[i].level === level) n++; return n }
- // For the flight bar: "problem" / "attention" / "unknown" / "ready" and a short reason ("" when fine).
- readonly property string level: count("bad") ? "problem" : (count("warn") ? "attention" : (count("unknown") || setup ? "unknown" : "ready"))
+ // "problem" / "attention" / "unknown" / "ready" and a short reason ("" when fine).
+ readonly property string level: count("bad") ? "problem" : (count("warn") ? "attention" : (setup ? "unknown" : (count("unknown") && first("unknown").reason ? "unknown" : "ready")))
  readonly property string reason: {
   if (level === "ready") return ""
-  if (setup && level === "unknown") return "дрона немає"
+  if (setup) return "дрона немає"
   var lv = level === "problem" ? "bad" : (level === "attention" ? "warn" : "unknown")
   var n = count(lv), f = first(lv)
+  if (lost && level === "problem" && f !== camera) return "немає відео " + lostSeconds + " с · " + f.reason
   return f.reason + (n > 1 ? " (+" + (n - 1) + ")" : "")
  }
  readonly property var reasons: {

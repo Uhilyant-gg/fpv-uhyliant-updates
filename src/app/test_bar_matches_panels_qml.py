@@ -37,6 +37,16 @@ block = child(bar, 'flightBarHardware')
 link = child(bar, 'flightBarLink')
 def dot(name):
     return child(hw, name).property('dot').name()
+def chain_link(key):
+    from PySide6.QtQuick import QQuickItem
+    stack = [cp.findChild(QQuickItem, 'connectionChain')]
+    while stack:
+        it = stack.pop()
+        if it.objectName() == 'chainLink_' + key:
+            keep.append(it)
+            return it
+        stack.extend(it.childItems())
+    raise AssertionError(key)
 red, amber, green, grey = (bar.property(n).name() for n in ('red', 'amber', 'green', 'sub'))
 
 # Everything the panel shows is fine: the bar says so.
@@ -76,7 +86,7 @@ assert block.property('level') == 'ready'
 # «Зв’язок»: an amber or red line of its panel shows on the bar instead of the delays.
 assert link.property('level') == 'ready' and link.property('value').startswith('дрон 3 мс'), link.property('value')
 emit('linkDoctor', delaySplit={'channel': 290, 'pc': 100, 'total': 390, 'measured': False, 'words': ''})
-assert child(cp, 'connectionVideoDelay').property('dot').name() == red
+assert chain_link('pc').property('dot').name() == red and chain_link('pc').property('value') == 'затримка відео 390 мс'
 assert link.property('level') == 'problem' and link.property('value') == 'затримка відео 390 мс', link.property('value')
 emit('linkDoctor', delaySplit={'channel': 29, 'pc': 100, 'total': 129, 'measured': False, 'words': ''})
 assert link.property('level') == 'ready'
@@ -89,10 +99,11 @@ assert dot('hardwareCamera') == grey and dot('hardwareFlightController') == grey
 assert child(hw, 'hardwareCamera').property('value') == 'дрона немає · налаштування екрана'
 assert block.property('level') == 'unknown' and block.property('value') == 'дрона немає', block.property('value')
 assert link.property('level') == 'unknown' and link.property('value') == 'дрона немає', link.property('value')
-assert child(cp, 'connectionChannel').property('dot').name() == grey
-# What is real on this PC still shows there: a fix the station can make is amber with its reason.
+assert chain_link('channel').property('dot').name() == grey and chain_link('channel').property('value') == 'не підключено'
+assert chain_link('camera').property('dot').name() == grey and chain_link('pc').property('value') == 'не підключено'
+# «Виправлення» left the flight screen (owner, 2026-12-05): a fix the diagnostics know changes nothing here.
 emit('diagnosticsRuntime', snapshot={'networkHealth': {'remediation': {'title': 'Оновити стан мережі'}}})
-assert link.property('level') == 'attention' and link.property('value') == 'станція може виправити: Оновити стан мережі', link.property('value')
+assert link.property('level') == 'unknown' and link.property('value') == 'дрона немає', link.property('value')
 emit('setupScreen', active=False)
 print('ok')
 """

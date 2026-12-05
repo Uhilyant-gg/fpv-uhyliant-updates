@@ -165,6 +165,11 @@ bar.setProperty('width', 1366)
 app.processEvents()
 link = child(bar, 'flightBarLink')
 # The bar's «Зв’язок» is the worst of the panel's link lines (owner, 2026-12-05): the dish's alert is amber there.
+# (the dish is on the way only over the internet: not for a local connection)
+props['connectionsRuntime']._v['selected'] = {'c1': 'starlink'}
+_doc = props['linkDoctor']._v['details']
+props['linkDoctor']._v['details'] = dict(_doc, internet=True)
+props['connectionsRuntime'].changed.emit(); props['linkDoctor'].changed.emit(); app.processEvents()
 assert link.property('level') == 'attention' and link.property('value') == 'Starlink: антена перегріта, швидкість знижена', link.property('value')
 _alerts = props['starlinkDish']._v['status']
 props['starlinkDish']._v['status'] = dict(_alerts, alerts=[])
@@ -173,6 +178,9 @@ assert link.property('caption') == 'Зв’язок · Starlink IPv6' and link.p
 assert link.property('level') == 'ready'
 props['starlinkDish']._v['status'] = _alerts
 props['starlinkDish'].changed.emit(); app.processEvents()
+props['connectionsRuntime']._v['selected'] = {'c1': 'local'}
+props['linkDoctor']._v['details'] = _doc
+props['connectionsRuntime'].changed.emit(); props['linkDoctor'].changed.emit(); app.processEvents()
 assert pings, 'the group server delay is measured'
 assert bar.findChild(QObject, 'flightBarFc') is None, 'the battery lives in the OSD'
 # One row per stream: the main one and the thermal window.
@@ -242,11 +250,39 @@ hist = bar.property('history').toVariant()
 assert hist['drone'][-1] == 58 and hist['fps'][-1] == 30 and hist['server'][-1] == 41, hist
 assert hist['loss'][-1] == 2.5 and hist['kbps'][-1] == 3200, hist
 cp = load('ConnectionPanel.qml', history=hist, outages=2, linkLabel='Starlink IPv6', lastCause='перешкода в небі', starlink=True)
-assert child(cp, 'connectionSummary').property('text') == 'Starlink IPv6 · обривів за політ: 2 · останній: перешкода в небі'
+assert child(cp, 'connectionSummary').property('text') == 'Обривів за політ: 2 · останній: перешкода в небі'
 assert child(cp, 'chartPing').property('current') == 'дрон 58 · сервер 41'
 assert child(cp, 'chartStarlink').property('visible')
-# R2 ideas 1 and 8: the delay in two parts and the advice.
-assert child(cp, 'connectionVideoDelay').property('value') == '≈ 129 мс: канал 29 · цей ПК 100'
+def chain_link(panel, key, missing=False):
+    from PySide6.QtQuick import QQuickItem
+    stack = [panel.findChild(QQuickItem, 'connectionChain')]
+    while stack:
+        it = stack.pop()
+        if it.objectName() == 'chainLink_' + key:
+            keep.append(it)
+            return it
+        stack.extend(it.childItems())
+    if missing:
+        return None
+    raise AssertionError(key)
+def unfold(panel, key):
+    panel.setProperty('openKey', key)
+    app.processEvents()
+    from PySide6.QtQuick import QQuickItem
+    out, stack = [], [panel.findChild(QQuickItem, 'connectionNumbers')]
+    while stack:
+        it = stack.pop()
+        if it.objectName() == 'connectionNumber':
+            out.append((it.property('label'), it.property('text')))
+        stack.extend(it.childItems())
+    keep.append(out)
+    return dict(out)
+# «Зв’язок» as a chain (owner, 2026-12-05, option «В»): the channel is named by the station, each link coloured.
+assert chain_link(cp, 'camera').property('level') == 'ok' and chain_link(cp, 'camera').property('value') == '30 к/с'
+# R2 ideas 1 and 8: the delay in two parts (under «ПК») and the advice.
+assert unfold(cp, 'pc')['Затримка відео'] == '≈ 129 мс: канал 29 · цей ПК 100'
+assert child(cp, 'connectionMeasureDelay').property('visible'), '«Виміряти точно» stays inside «ПК»'
+cp.setProperty('openKey', '')
 assert child(cp, 'connectionAdvice').property('visible')
 def _items(it):
     out = [it]
@@ -341,28 +377,39 @@ assert not info.property('visible') and watching == [True, False] and opened == 
 sw = child(hw, 'hardwareCameraSoftware')
 assert sw.property('value') == 'OpenIPC fpv 2.6.11.25', sw.property('value')
 
-# «Зв’язок»: the channel, the internet on this PC, ZeroTier, the dish and the PC network.
-ctexts = value_texts(cp)
-assert 'затримка 3 мс' in ctexts, ctexts
-assert 'втрачено 2,5% пакетів · нерівність 4 мс · 3,2 Мбіт/с' in ctexts, ctexts
-assert not child(cp, 'connectionZeroTier').property('visible'), 'ZeroTier line only for a ZeroTier connection'
+# «Зв’язок»: a local flight — no «Інтернет» link; the channel's numbers unfold under it.
+assert chain_link(cp, 'channel').property('value') == '3 мс' and chain_link(cp, 'channel').property('level') == 'ok'
+assert chain_link(cp, 'internet', missing=True) is None, 'a local flight does not need the internet'
+nums = unfold(cp, 'channel')
+assert nums['Втрати'] == '2,5 %' and nums['Нерівність'] == '4 мс' and nums['Бітрейт'] == '3,2 Мбіт/с', nums
+assert 'ZeroTier' not in nums, 'ZeroTier only for a ZeroTier connection'
 # «Захист від втрат» (owner, 2026-12-05): only shows what the station decided and what was rebuilt.
-assert child(cp, 'connectionFec').property('visible') and 'Авто · запас 12 % бітрейту · відновлено 37 пак.' in ctexts, ctexts
-assert not child(cp, 'connectionInternet').property('visible'), 'a local flight does not need the internet'
+assert nums['Захист від втрат'] == 'Авто · запас 12 % бітрейту · відновлено 37 пак.', nums
 # «IPv6» (owner, 2026-12-05): only shows; asked when the window opens.
-assert child(cp, 'connectionIpv6').property('visible') and ipv6_asked and ipv6_asked[0] == 'c1'
-assert 'є на ПК і на камері · прямий шлях закритий (роутер або оператор)' in value_texts(cp), value_texts(cp)
-assert cp.findChild(QObject, 'connectionNetworkToggle') is None and child(cp, 'connectionNetwork').property('visible'), 'one line, no «детально»'
+assert nums['IPv6'] == 'є на ПК і на камері · прямий шлях закритий (роутер або оператор)' and ipv6_asked and ipv6_asked[0] == 'c1'
+# No lines with buttons for what the station does by itself (owner, 2026-12-05).
+for gone in ('connectionVideoDelay', 'connectionDnsPing', 'connectionDnsPingRun', 'connectionFix', 'connectionReportFix', 'connectionNetworkFix'):
+    assert cp.findChild(QObject, gone) is None, gone
+# The DNS ping (every 30 s by itself) is in «ПК» for a local flight.
+nums = unfold(cp, 'pc')
+assert 'Мережа ПК' in nums and 'DNS' in nums, nums
+assert child(cp, 'connectionActions').property('text') == 'Станція: захист від втрат 12 %'
+cp.setProperty('openKey', '')
 props['connectionsRuntime']._v['selected'] = {'c1': 'starlink'}
 props['connectionsRuntime'].changed.emit()
 app.processEvents()
-assert child(cp, 'connectionInternet').property('visible')
-assert 'немає · перевірте роутер або провайдера' in value_texts(cp)
+# Over the internet: the dish's alert is on the channel, the PC without internet is the red link.
+assert chain_link(cp, 'channel').property('value') == 'Starlink: антена перегріта, швидкість знижена'
+assert chain_link(cp, 'channel').property('level') == 'warn'
+assert chain_link(cp, 'internet').property('level') == 'bad' and chain_link(cp, 'internet').property('value') == 'Інтернет ПК: немає'
+assert unfold(cp, 'internet')['Інтернет ПК'] == 'немає · перевірте роутер або провайдера'
 props['connectionsRuntime']._v['selected'] = {'c1': 'static'}
 props['connectionsRuntime']._v['statuses'] = {'c1': {'static': {'state': 'available', 'latencyMs': None, 'label': 'камера надсилає'}}}
 props['connectionsRuntime'].changed.emit()
 app.processEvents()
-assert 'камера надсилає відео' in value_texts(cp), 'a static IP has no latency to show: the video arriving is the answer'
+assert chain_link(cp, 'channel').property('level') in ('ok', 'warn')
+assert 'Затримка до камери' not in unfold(cp, 'channel'), 'a static IP has no latency to show: the video arriving is the answer'
+cp.setProperty('openKey', '')
 props['connectionsRuntime']._v['selected'] = {'c1': 'starlink'}
 props['connectionsRuntime']._v['statuses'] = statuses
 props['connectionsRuntime'].changed.emit()

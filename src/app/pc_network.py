@@ -101,7 +101,7 @@ def describe(adapters, camera_host=""):
     return {
         "state": "attention",
         "text": "камера не в мережі цього ПК (" + "; ".join(parts) + ")",
-        "detail": "Нормально, якщо зв’язок іде через інтернет або ZeroTier. Для прямого зв’язку станція може пошукати камеру знову.",
+        "detail": "Нормально, якщо зв’язок іде через інтернет або ZeroTier.",
         "fix": True,
     }
 
