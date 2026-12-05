@@ -369,6 +369,15 @@ def test_push_ports_are_unique_and_saved(push_runtime, tmp_path):
     assert cp.ConnectionStore(tmp_path / "c.json").load()["c1"]["pushPort"] == 5602
 
 
+def test_a_lost_camera_gives_up_its_push_port(push_runtime, tmp_path):
+    rt = push_runtime
+    rt.setAddress("c1", "static", "93.170.12.5")
+    assert rt.pushPortFor("c1") == 5600
+    assert rt.forget_push_port("c1") == 5600
+    assert "pushPort" not in cp.ConnectionStore(tmp_path / "c.json").load()["c1"]
+    assert rt.forget_push_port("c1") == 0
+
+
 def test_bind_this_network_fills_the_static_address(push_runtime):
     rt = push_runtime
     rt.bindThisNetwork("c1")
@@ -692,3 +701,36 @@ def test_store_keeps_the_cameras_video_facts_and_group_sources(tmp_path):
     loaded = store.load()["c1"]
     assert loaded["facts"] == {"video": video, "version": "2.5"}
     assert loaded["starlinkSource"] == "group" and loaded["ztSource"] == "group"
+
+
+def test_a_camera_that_forgot_the_station_is_set_up_again_through_zerotier(tmp_path):
+    """camera_guard makes the camera forget the station's address at power-on; the station writes it again,
+    in the field through ZeroTier."""
+    clock, prober, setups = Clock(), Prober(), []
+    rt = ConnectionsRuntime(
+        FakeDevices(),
+        cp.ConnectionStore(tmp_path / "c.json"),
+        prober=prober,
+        run_async=False,
+        listen=False,
+        sdp_folder=tmp_path / "sdp",
+        clock=clock,
+        zerotier=FakeZeroTier(),
+        camera_inspect=lambda host: rt.facts,
+        camera_setup=lambda host, address, port: setups.append(host) or {"state": "configured", "codec": "h265"},
+    )
+    rt.facts = dict(FACTS, push="")
+    prober.reachable = {CAMERA_ZT: 45}  # only through ZeroTier: in the field
+    rt.setZeroTier("c1", "8056c2e21c000001", "89e92ceee5")
+    rt.setAddress("c1", "static", "93.170.12.5")
+    rt.refresh()
+    assert setups == [CAMERA_ZT], "set up through ZeroTier, no local network needed"
+    rt.facts = dict(FACTS, push="udp://93.170.12.5:5600")
+    clock.now += 5
+    rt.refresh()
+    assert setups == [CAMERA_ZT], "the camera holds it: nothing to do"
+
+    rt.facts = dict(FACTS, push="")  # the camera was switched off and on
+    clock.now += 5
+    rt.refresh()
+    assert setups == [CAMERA_ZT, CAMERA_ZT], "written again at once"

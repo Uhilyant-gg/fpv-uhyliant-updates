@@ -31,7 +31,13 @@ Item {
   for (var i = 0; i < devicesModel.items.length; i++) if (devicesModel.items[i].host === found.host) return false
   return true
  })
- function savedStateText(item) { return item.onboardingState === "pending-firmware" ? "Потрібна перевірка прошивки" : (item.onboardingState === "pending-video" ? "Потрібна перевірка відео" : item.healthLabel) }
+ // A camera marked «Втрачено» that answers again (owner, 2026-12-05): the station does not connect to it.
+ readonly property var lostFound: devicesModel.items.filter(function(item) {
+  if (!item.lost) return false
+  for (var i = 0; i < devicesModel.discovered.length; i++) if (devicesModel.discovered[i].host === item.host) return true
+  return false
+ })
+ function savedStateText(item) { var prep = typeof cameraPrepare !== "undefined" && cameraPrepare !== null ? cameraPrepare.stateText(item.id) : ""; if (prep !== "") return prep; return item.onboardingState === "pending-firmware" ? "Потрібна перевірка прошивки" : (item.onboardingState === "pending-video" ? "Потрібна перевірка відео" : item.healthLabel) }
 
  function foundStatus(item) {
   var r = root.readiness(item)
@@ -108,6 +114,23 @@ Item {
     id: listColumn
     width: devicesScroll.width - theme.scrollGutter; spacing: 8
 
+    Repeater {
+     model: root.lostFound
+     delegate: Rectangle {
+      objectName: "lostCameraSeen"
+      Layout.fillWidth: true
+      implicitHeight: lostText.implicitHeight + 20
+      radius: theme.radius
+      color: theme.badTint
+      border.color: theme.bad
+      Text {
+       id: lostText
+       anchors.fill: parent; anchors.margins: 10
+       text: "⚠ Втрачена камера «" + (modelData.displayName || modelData.name) + "» знову в мережі (" + modelData.host + "). Станція до неї не підключається. Якщо камеру повернули, перепрошийте її («Прошити через адаптер») і лише тоді поверніть з архіву."
+       color: fg; wrapMode: Text.Wrap; font.pixelSize: 13
+      }
+     }
+    }
     // New cameras: each with its own button, nothing to select first.
     Text { visible: root.newFound.length > 0 || devicesModel.scanning; text: "НОВІ ПРИСТРОЇ"; color: muted; font.bold: true; font.pixelSize: 12; Layout.topMargin: 4 }
     Text { visible: devicesModel.scanning && root.newFound.length === 0; text: "Знайдені пристрої з’являться тут одразу, щойно відповідатимуть."; color: muted; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true }

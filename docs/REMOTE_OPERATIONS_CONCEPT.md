@@ -19,6 +19,22 @@ This records decisions agreed with the product owner, so later work builds on th
 - Archive: anyone with access can archive and restore. Not while someone is flying the camera.
   Who archived or restored and when is logged. An archived camera fully loses access to the server.
   *Done locally:* archive, restore, delete only from the archive (with confirmation), kept in backups.
+- «Втрачено» (owner, 2026-12-05): one press with a confirmation in the camera's menu on the flight bar. The
+  controls over IP stop, the last point (MGRS) is noted, the camera goes to the archive with «втрачено», who,
+  which PC and when (the group sees it), it is taken out of the group’s network and its video port
+  stops being listened to (the router is not touched); the station never logs into it again. Taking it back asks first and advises reflashing; it gets a
+  new password. A lost camera that answers again is shown in «Пристрої» as a warning.
+- Every camera has its own password set by the station (Windows Credential Manager, the 🔒 part of copies,
+  an encrypted copy made by itself when a password changes). Group cameras keep theirs until sharing passwords
+  in the group is decided.
+- The camera forgets the operator at power-off (owner, 2026-12-05): only its ZeroTier identity and network and
+  its own password stay; the station's address for the video and ZeroTier's memory of the other side are gone
+  after every power-off, and the station writes the address again through ZeroTier after each connection. The
+  group server's ZeroTier address stays in the network ID: a group server on a rented server (later) removes it.
+- «Підготовка камери» (owner, 2026-12-05): right after flashing (any way) the station prepares the camera by
+  itself — its own password, our agent's program, the guard and «forget at power-off» — checks them and puts the
+  camera on the home screen. Official OpenIPC stays; cameras flashed elsewhere are prepared the same way when the
+  station finds them; a reflashed camera is prepared again.
 
 ## Connections
 - Names and order (owner, 2026-12-04, option 3 after the R2 Defense «routes»; no automatic choice): «Локальна

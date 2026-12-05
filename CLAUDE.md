@@ -59,9 +59,51 @@
   Left of step 1: presets by number, key login. Local Python 3.15 breaks 4 firmware_rediscovery tests (lazy
   import in concurrent.futures) — not our code; CI runs 3.11. Local agent check: zig cc -target
   x86_64-linux-musl, run in WSL Ubuntu (no gcc there).
-- Security when a camera is lost (owner, 2026-12-05, part of the NEXT TOPIC): first ideas — one «Камеру
-  втрачено» action (remove it from ZeroTier, change shared keys/passwords, refuse it), minimal secrets on the
-  camera (its own key only), optional key wipe on the camera after a long time without the station. Ask first.
+- «Втрачено» + own camera passwords (owner, 2026-12-05: «роби як радиш»; NOT released, goes with 2.0.48; NOT
+  verified on hardware). Flight bar → the camera's preset menu → «⚠ Дрон втрачено…» (confirm): camera_lost.py
+  stops the controls over IP (CameraAgent.lost, no SSH), notes the last point (flight_track, else FC lat/lon:
+  MGRS + seconds old), archives it (devices.archive: identity['archive'] = by/pc/reason «lost»/at/position/access,
+  syncs with the group through identity), closes access in a thread: group network member authorized=false
+  (owner directly, member via /v1/camera-node/remove) + the push port forgotten (the router is NOT touched,
+  owner 2026-12-05); the archive card shows who/PC/when, MGRS (click copies), access,
+  «Закрити доступ» on failure; restoring a lost camera asks first (reflash advice) and gives it a new password;
+  «Пристрої» warns when a lost camera answers again. Own passwords (camera_passwords.py): the station sets a
+  random 20-char password per camera on the ground (pending stored in Credential Manager key camera/<id> first,
+  chpasswd over SSH, new login checked, then current); every login list = own passwords first, then the old
+  ones (factory 12345 kept as fallback); cameras with ZeroTier are skipped for now (the group's other stations
+  could not log in: sharing passwords in the group = later, ask the owner). Passwords go only into the
+  encrypted 🔒 part of a copy (restore adds them beside, never replaces); a new password makes an encrypted
+  «…-автокопія.fub» by itself (flash drive or Documents); without the account key the home screen shows
+  «Нові паролі камер є лише на цьому ПК». To verify on the SSC30KQ: chpasswd/passwd, majestic HTTP login after
+  the change. Ideas left: key wipe on the camera after long silence.
+- The camera forgets the operator at power-off (owner chose option «А», 2026-12-05; NOT released, goes with 2.0.48;
+  NOT verified on the SSC30KQ): camera_guard also installs /etc/init.d/S01uhforget (before the network,
+  ZeroTier and majestic): outgoing.enabled false + the station's address deleted, ZeroTier peers.d (the other
+  side's internet addresses) on a tmpfs. What stays: ZeroTier identity + network, the camera's own password. The
+  inspector reads .outgoing.* every 5 s; when the camera forgot it the station writes it again at once, through
+  the LAN or ZeroTier (control_host; was LAN only). So «Адреса станції» video starts only after ZeroTier is up.
+  «Перевірити камеру» has the line «Забування після вимкнення». Left risk (told the owner): the ZeroTier network
+  ID holds the group server station's node address, which can be looked for through ZeroTier; only a group
+  server on a rented server removes it (later, with cloud accounts). Gap until checked on hardware: while
+  powered the address is in /etc/majestic.yaml on flash (a RAM-only majestic.yaml = test-day check). Video
+  choice stays manual before the flight (owner, 2026-12-05); the router is never touched by «Втрачено».
+- «Підготовка камери» (owner chose «А», then «пристрої з агентом автоматично додаються на головний екран»,
+  2026-12-05; NOT released, goes with 2.0.48; NOT verified on hardware): camera_prepare.py, every 10 s and on
+  devices.changed, for every saved camera (deviceGroup 01, not archived, private host) without
+  identity['prepared'].v == 1, never while known armed: own password (camera_passwords.ensure_now; skipped while
+  the station is in a group: password = «group»), the agent's program (left alone while an agent runs), guard +
+  S01uhforget; checks md5s; devices.mark_prepared → onboardingState ready (home screen) + rtsp 554 /stream=0
+  when no stream. Failure → «Пристрої» says it, retry in 60 s. A search keeps the station's notes (archive,
+  archiveHistory, prepared, groupAddedBy) and never changes an archived camera; another firmware build drops
+  «prepared» (prepared again, new password through the factory login). The flash panel says «✓ Камеру знайдено:
+  X · підготовлено, камера на головному екрані». Simplified (owner «+так», 2026-12-05): only «Підготовка» installs anything (camera_passwords has no
+  timer of its own; camera_guard only starts a stopped guard and notes station/arm state); a camera with its own
+  password is never tried with the factory 12345; every 5 min a prepared camera is checked with its own password
+  (refused = reset/reflashed → prepared again); preparation checks the video (RTSP DESCRIBE /stream=0) before the
+  home screen («Камера не віддає відео»); «Обладнання» → «Камера» → line «Підготовка» (пароль/агент/сторож/
+  забування/відео ✓) + «Підготувати ще раз». LATER (owner, own session): camera passwords shared in the group
+  through the group server, so cameras in a group get their own password too.
+  Passwords are skipped only while the station is in a group.
 - NEXT TOPIC (owner, 2026-12-05: «переходимо до прошивки камери, агента, безпеки при втраті дрона і тому
   подібне»): start in a NEW session. Camera firmware (flashing verified on the real SSC30KQ), the camera agent
   (P0.12: step 1 status stream + the age of the last control frame on the OSD; step 4 FEC / packet repeat — both

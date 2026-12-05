@@ -153,7 +153,7 @@ def test_real_ssh_pool_keeps_one_session_for_frequent_reads(camera, tmp_path):
     import camera_inspect as ci
 
     camera["answers"] = {"zerotier-cli info": "200 info 89e92ceee5 1.12.2 ONLINE"}
-    pool = ci.InspectorPool(lambda: list(cs.DEFAULT_CREDENTIALS), shell_for(camera, tmp_path / "known"))
+    pool = ci.InspectorPool(lambda _host: list(cs.DEFAULT_CREDENTIALS), shell_for(camera, tmp_path / "known"))
     try:
         for _ in range(4):
             assert pool.inspect("127.0.0.1")["ztNode"] == "89e92ceee5"

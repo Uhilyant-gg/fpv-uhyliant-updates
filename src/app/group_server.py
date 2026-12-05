@@ -735,6 +735,22 @@ class GroupServerState:
                 return 400, {'error': 'camera'}
             return 200, {'ok': True}
 
+    def remove_camera(self, node, camera_node):
+        """«Втрачено» (owner, 2026-12-05): a member takes a lost camera out of the group's network at once."""
+        with self.lock:
+            if self.member(node) is None:
+                return 403, {'error': 'member'}
+            try:
+                camera_node = zt.validate_node_id(camera_node)
+                self.zt.call(
+                    'POST',
+                    f"/controller/network/{self.data['mainNetwork']}/member/{camera_node}",
+                    {'authorized': False, 'name': 'camera (lost)'},
+                )
+            except (OSError, ValueError):
+                return 400, {'error': 'camera'}
+            return 200, {'ok': True}
+
     def pending(self):
         return [dict(r, requestId=k) for k, r in self.data['requests'].items() if r['status'] == 'pending']
 
@@ -804,6 +820,8 @@ def make_handler(state, node_of, member_of=None):
                 return self._answer(*state.flight(member, clean(body.get('cameraId'), 64), bool(body.get('active'))))
             if self.path == '/v1/camera-node':
                 return self._answer(*state.authorize_camera(member, body.get('node')))
+            if self.path == '/v1/camera-node/remove':
+                return self._answer(*state.remove_camera(member, body.get('node')))
             if self.path in ('/v1/me/settings', '/v1/group/settings'):
                 scope = 'group' if self.path.startswith('/v1/group') else 'me'
                 return self._answer(*state.put_settings(member, scope, body))

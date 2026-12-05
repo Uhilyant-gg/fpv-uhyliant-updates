@@ -78,7 +78,7 @@ class Tests(unittest.TestCase):
             Devices(),
             Connections(),
             self.features,
-            logins=lambda: [("root", "12345")],
+            logins=lambda host: [("root", "12345")],
             store_path=Path(self.temp.name) / "audio.json",
             opener=opener,
             sink_factory=sink_factory,

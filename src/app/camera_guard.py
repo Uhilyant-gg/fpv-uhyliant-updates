@@ -12,6 +12,10 @@ our add-ons, nothing for the pilot to do), started at boot:
 * 16 — Wi-Fi off after ARM: the camera's Wi-Fi is switched off while armed (less heat and radio noise near
   the video), unless the station or the camera's default route (ZeroTier over Wi-Fi) goes through that
   Wi-Fi; back on after disarm.
+* the camera forgets the operator at power-on (owner, 2026-12-05, option «А»): an early boot script clears the
+  station's address from the video settings (the station writes it again after every connection, through
+  ZeroTier) and keeps ZeroTier's memory of the other side's internet addresses in RAM only. What stays on the
+  camera: its ZeroTier identity and network (to find the station again) and its own password.
 * 15 — a read-only integrity check on request («Обладнання» → «Камера» → «⋯» → «Перевірити камеру»):
   firmware, free space, video service, our guard, file system errors, temperature.
 
@@ -34,11 +38,13 @@ RESTART_NET_S = 180
 REBOOT_S = 900
 GUARD = "/usr/bin/uhguard"
 INIT = "/etc/init.d/S99uhguard"
+FORGET = "/etc/init.d/S01uhforget"
 NOTE = "/tmp/uh_station"
 UPTIME = "/proc/uptime"  # seconds since boot: never jumps, unlike `date +%s`
 
 SCRIPT = f"""#!/bin/sh
 # FPV Uhyliant camera guard (installed by the station; do not edit, the station rewrites it).
+# with {FORGET} v1
 NOTE={NOTE}
 net_done=0
 wifi_off=0
@@ -87,6 +93,30 @@ case "$1" in
 esac
 """
 
+# Before the network, ZeroTier and the video start: nothing that leads to the operator survives a power-off.
+FORGET_SCRIPT = f"""#!/bin/sh
+# FPV Uhyliant: the camera forgets where the station is (installed by the station; do not edit).
+case "$1" in
+  start)
+    # The station's address for the video: the station writes it again after every connection.
+    if command -v cli >/dev/null 2>&1; then
+      cli -s .outgoing.enabled false >/dev/null 2>&1
+      cli -d .outgoing.server >/dev/null 2>&1 || cli -s .outgoing.server udp://127.0.0.1:5600 >/dev/null 2>&1
+    fi
+    # ZeroTier's memory of the other side's internet addresses: in RAM only.
+    for d in /var/lib/zerotier-one /etc/zerotier-one /root/.zerotier-one; do
+      [ -d "$d" ] || continue
+      grep -q " $d/peers.d tmpfs" /proc/mounts && continue
+      rm -rf "$d/peers.d"
+      mkdir -p "$d/peers.d"
+      mount -t tmpfs -o size=512k tmpfs "$d/peers.d"
+    done
+    rm -f {NOTE}
+    ;;
+esac
+"""
+FORGET_MD5 = hashlib.md5(FORGET_SCRIPT.encode()).hexdigest()
+
 SCRIPT_MD5 = hashlib.md5(SCRIPT.encode()).hexdigest()
 
 
@@ -105,6 +135,8 @@ def install_commands() -> list[str]:
         f"chmod 755 {GUARD}",
         f"cat > {INIT} <<'UHGUARD_EOF'\n{INIT_SCRIPT}UHGUARD_EOF",
         f"chmod 755 {INIT}",
+        f"cat > {FORGET} <<'UHGUARD_EOF'\n{FORGET_SCRIPT}UHGUARD_EOF",
+        f"chmod 755 {FORGET}",
         f"{INIT} restart",
     ]
 
@@ -117,6 +149,7 @@ CHECK_COMMANDS = {
     "fsErrors": "dmesg 2>/dev/null | grep -ciE 'squashfs error|jffs2.*(error|crc)|ubifs.*error|I/O error'",
     "temp": "ipcinfo --temp 2>/dev/null",
     "uptime": "cut -d. -f1 /proc/uptime",
+    "forget": f"md5sum {FORGET} 2>/dev/null | cut -d' ' -f1",
 }
 
 
@@ -149,6 +182,15 @@ def check_report(answers: dict) -> list[dict]:
     guard_ok = bool(rows) and rows[0] == SCRIPT_MD5 and len(rows) > 1
     lines.append(
         {"name": "Сторож камери", "ok": guard_ok, "text": "працює" if guard_ok else "не встановлено або зупинено"}
+    )
+    _, forget = _ok(answers.get("forget"))
+    forget_ok = forget == FORGET_MD5
+    lines.append(
+        {
+            "name": "Забування після вимкнення",
+            "ok": forget_ok,
+            "text": "увімкнено" if forget_ok else "не встановлено (станція поставить сама на землі)",
+        }
     )
     _, errors = _ok(answers.get("fsErrors"))
     if errors.isdigit():
@@ -263,17 +305,15 @@ class CameraGuard(Simulated, QObject):
             return
         self._busy = True
         armed = self._armed_now()
-        install = self._installed_on != device and armed is False
+        # The scripts are put on the camera only by «Підготовка камери» (camera_prepare); here, once per camera,
+        # a guard that is there but stopped is started again.
+        install = self._installed_on != device
 
         def work():
             try:
                 with self._shell_for(host) as shell:
                     if install:
-                        code, out = shell.run(f"md5sum {GUARD} 2>/dev/null | cut -d' ' -f1; pidof uhguard")
-                        rows = str(out).split()
-                        if not rows or rows[0] != SCRIPT_MD5 or len(rows) < 2:
-                            for line in install_commands():
-                                shell.run(line)
+                        shell.run(f"pidof uhguard >/dev/null || {{ [ -x {INIT} ] && {INIT} start; }}; true")
                     shell.run(note_command(armed))
                 result = ("note", device if install else "", armed)
             except Exception:

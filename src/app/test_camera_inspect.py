@@ -44,6 +44,8 @@ def full():
         "cli -g .video0.gopSize": "1\n",
         "ipcinfo --chip-name": "gk7205v300\n",
         "ipcinfo --short-sensor": "imx307\n",
+        "cli -g .outgoing.enabled": "true\n",
+        "cli -g .outgoing.server": "udp://93.170.12.5:5600\n",
     }
 
 
@@ -63,10 +65,16 @@ def test_reads_every_fact():
         "platform": "gk7205v300",
         "sensor": "imx307",
         "video": {"codec": "h265", "size": "1920x1080", "fps": 60, "bitrateKbps": 4096, "gopS": 1},
+        "push": "udp://93.170.12.5:5600",
     }
     assert set(session.commands) == set(ci.READ_ONLY_COMMANDS.values()), "only the read-only commands"
     assert ci.summary(facts) == "OpenIPC fpv 2.5.06.12 · флеш 16 МБ · вільно 7,0 МБ · ZeroTier є"
     assert ci.valid_zt(facts) == ("8056c2e21c000001", "89e92ceee5")
+    answers = full()
+    answers["cli -g .outgoing.enabled"] = "false\n"
+    assert ci.read_facts(Session(answers))["push"] == "", "after power-on the camera sends to nobody"
+    del answers["cli -g .outgoing.enabled"]
+    assert "push" not in ci.read_facts(Session(answers)), "not read = not said"
 
 
 def test_camera_without_zerotier_and_unknown_answers():
@@ -159,7 +167,7 @@ class CountingShell:
 
 def test_pool_logs_in_once_and_reuses_the_session():
     camera = CountingShell()
-    pool = ci.InspectorPool(lambda: [("root", "12345")], camera)
+    pool = ci.InspectorPool(lambda _host: [("root", "12345")], camera)
     for _ in range(5):
         assert pool.inspect("192.168.1.10")["ztNode"] == "89e92ceee5"
     assert camera.logins == 1, "one login for many reads"
@@ -168,7 +176,7 @@ def test_pool_logs_in_once_and_reuses_the_session():
 
 def test_pool_logs_in_again_after_the_connection_drops():
     camera = CountingShell()
-    pool = ci.InspectorPool(lambda: [("root", "12345")], camera)
+    pool = ci.InspectorPool(lambda _host: [("root", "12345")], camera)
     pool.inspect("192.168.1.10")
     camera.broken = True
     assert pool.inspect("192.168.1.10")["state"] == "failed"
@@ -180,7 +188,7 @@ def test_pool_logs_in_again_after_the_connection_drops():
 
 def test_pool_close_all_before_a_flight():
     camera = CountingShell()
-    pool = ci.InspectorPool(lambda: [("root", "12345")], camera)
+    pool = ci.InspectorPool(lambda _host: [("root", "12345")], camera)
     pool.inspect("192.168.1.10")
     pool.inspect("192.168.1.11")
     pool.close_all()
@@ -190,7 +198,7 @@ def test_pool_close_all_before_a_flight():
 def test_pool_reports_a_wrong_password():
     camera = CountingShell()
     camera.password = "other"
-    pool = ci.InspectorPool(lambda: [("root", "a"), ("root", "12345")], camera)
+    pool = ci.InspectorPool(lambda _host: [("root", "a"), ("root", "12345")], camera)
     assert pool.inspect("192.168.1.10")["state"] == "no-access"
     assert pool.open_sessions == 0
 

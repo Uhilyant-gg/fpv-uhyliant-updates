@@ -375,18 +375,29 @@ def main():
     broadcast = BroadcastRuntime(vault=WindowsCredentialSecretStore())
     link_monitor = LinkMonitor()
 
+    def station_logins():
+        # The station's old logins: the typed one, then the factory password.
+        return [(credentials.username or 'root', credentials.secret())] + list(camera_setup.DEFAULT_CREDENTIALS)
+
+    def logins_for(host):
+        # SSH: the camera's own password only once it has one (camera_passwords), else the station's old logins.
+        return camera_passwords.logins(host)
+
+    def http_logins_for(host):
+        # The camera's web API: its own password first, the old ones after.
+        return camera_passwords.http_logins(host)
+
     def configure_camera(host, address, port):
-        session = [(credentials.username or 'root', credentials.secret())]
         return camera_setup.configure_push(
             host,
             address,
             port,
-            session + list(camera_setup.DEFAULT_CREDENTIALS),
+            logins_for(host),
             lambda h, u, p: camera_setup.CameraShell(h, u, p, ACCOUNT_DATA / 'camera_known_hosts'),
         )
 
     inspector = camera_inspect.InspectorPool(
-        lambda: [(credentials.username or 'root', credentials.secret())] + list(camera_setup.DEFAULT_CREDENTIALS),
+        logins_for,
         lambda h, u, p: camera_setup.CameraShell(h, u, p, ACCOUNT_DATA / 'camera_known_hosts'),
     )
 
@@ -410,16 +421,49 @@ def main():
         return camera_setup.join_zerotier(
             host,
             network,
-            [(credentials.username or 'root', credentials.secret())] + list(camera_setup.DEFAULT_CREDENTIALS),
+            logins_for(host),
             lambda h, u, p: camera_setup.CameraShell(h, u, p, ACCOUNT_DATA / 'camera_known_hosts'),
         )
 
     group.attach(d, connections, join_camera_network)
+    from camera_passwords import CameraPasswords
+
+    def camera_in_group(_device_id=''):
+        # While the station is in a group the cameras keep their password for now: the group's other stations
+        # could not log in (sharing passwords in the group is a later step).
+        return bool(group._main_network())
+
+    def password_changed(_device_id):
+        # A new camera password exists only on this PC: an encrypted copy is made by itself (data_transfer).
+        transfer.passwords_changed()
+
+    camera_passwords = CameraPasswords(
+        WindowsCredentialSecretStore(),
+        d,
+        connections,
+        lambda h, u, p: camera_setup.CameraShell(h, u, p, ACCOUNT_DATA / 'camera_known_hosts'),
+        fallback=station_logins,
+        on_change=password_changed,
+    )
+    backup.camera_secrets = camera_passwords
+    from camera_prepare import CameraPreparation
+
+    # «Підготовка камери» right after flashing: own password, agent, guard, then on the home screen by itself.
+    camera_prepare = CameraPreparation(
+        d,
+        camera_passwords,
+        lambda h, u, p: camera_setup.CameraShell(h, u, p, ACCOUNT_DATA / 'camera_known_hosts'),
+        armed=lambda: (telemetry.telemetry or {}).get('armed'),
+        group_active=camera_in_group,
+        host_for=connections.control_host,
+        timer=not x.first_run_acceptance_smoke,
+    )
+    transfer.camera_passwords = camera_passwords
+    camera_passwords.changed.connect(transfer.changed)
     from starlink_runtime import StarlinkRuntime
 
     def dish_shell(host):
-        logins = [(u, p) for u, p in [(credentials.username or 'root', credentials.secret())] if p]
-        username, password = (logins + list(camera_setup.DEFAULT_CREDENTIALS))[0]
+        username, password = camera_passwords.first_login(host)
         return camera_setup.CameraShell(host, username, password, ACCOUNT_DATA / 'camera_known_hosts')
 
     starlink_dish = StarlinkRuntime(
@@ -437,7 +481,7 @@ def main():
 
     camera_features = CameraFeaturesRuntime(d, connections, dish_shell, may_restart_video=not_armed)
     camera_audio = AudioRuntime(
-        d, connections, camera_features, logins=lambda: camera_logins(), store_path=ACCOUNT_DATA / 'camera-audio.json'
+        d, connections, camera_features, logins=http_logins_for, store_path=ACCOUNT_DATA / 'camera-audio.json'
     )
     from camera_guard import CameraGuard
 
@@ -494,6 +538,13 @@ def main():
         settings_path=ACCOUNT_DATA / 'camera-agent.json',
     )
     fc_port_bridge.agent_on = lambda: camera_agent.enabled
+    from camera_lost import CameraLost
+
+    # «Втрачено» on the flight screen: archive with who/when/where, the camera's access closed.
+    camera_lost = CameraLost(d, connections, group, camera_agent, None, telemetry)  # the track is set below
+    import platform as _platform
+
+    d.archive_author = lambda: {'by': account.displayName, 'pc': _platform.node()}
     # The agent runs on every connected camera (status 2×/s): its bitrate and temperature feed these.
     camera_agent.attach(camera_metrics, camera_features)
     if not x.first_run_acceptance_smoke:
@@ -508,30 +559,24 @@ def main():
         host_resolver=connections.host_for,
         demo_dir=Path(here) / 'demo',
     )
-    camera_logins = lambda: (
-        [(credentials.username or 'root', credentials.secret())]
-        + list(  # noqa: E731
-            camera_setup.DEFAULT_CREDENTIALS
-        )
-    )
     video_preset_runtime = video_presets.VideoPresetsRuntime(
         video_presets.VideoPresetStore(ACCOUNT_DATA / 'video-presets.json'),
         d,
         connections,
         lambda host, lines: video_presets.run_on_camera(
             host,
-            camera_logins(),
+            logins_for(host),
             lambda h, u, p: camera_setup.CameraShell(h, u, p, ACCOUNT_DATA / 'camera_known_hosts'),
             lines,
         ),
         usb_info=lambda: camera_features.features.get('usb') or {},
-        api=lambda host, changes, _api=video_presets.CameraApi(): _api.apply(host, camera_logins(), changes),
+        api=lambda host, changes, _api=video_presets.CameraApi(): _api.apply(host, http_logins_for(host), changes),
     )
     from key_frame import KeyFrameRequester
 
     # A lost packet spoils the picture until the next full frame: the station asks the camera for one at once.
     key_frame = KeyFrameRequester(
-        lambda host, path, _api=video_presets.CameraApi(): _api.call(host, camera_logins(), path),
+        lambda host, path, _api=video_presets.CameraApi(): _api.call(host, http_logins_for(host), path),
         lambda: connections.control_host(d.activeId) if d.activeId else '',
         simulating=lambda: bool(video_preset_runtime.simulating),
     )
@@ -541,7 +586,7 @@ def main():
     camera_night = CameraNight(
         d,
         connections,
-        lambda host, path, _api=video_presets.CameraApi(): _api.call(host, camera_logins(), path),
+        lambda host, path, _api=video_presets.CameraApi(): _api.call(host, http_logins_for(host), path),
     )
     from radio_setup import RadioSetup
     from video_delay import VideoDelayMeter
@@ -660,6 +705,7 @@ def main():
     from flight_track import FlightTrackRuntime
 
     flight_track = FlightTrackRuntime(telemetry)
+    camera_lost._track = flight_track  # «Втрачено» notes the drone's last position from it
     from wind import WindRuntime
 
     wind_runtime = WindRuntime(telemetry, fallback=lambda: starlink_dish.position)
@@ -769,6 +815,9 @@ def main():
         ('cameraGuard', camera_guard),
         ('cameraMetrics', camera_metrics),
         ('cameraAgent', camera_agent),
+        ('cameraLost', camera_lost),
+        ('cameraPasswords', camera_passwords),
+        ('cameraPrepare', camera_prepare),
         ('videoPresets', video_preset_runtime),
         ('connectionsRuntime', connections),
         ('uiPreferences', ui_preferences),

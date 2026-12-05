@@ -188,6 +188,25 @@ def single_shot(delay, callback):
         assert [d['id'] for d in devices.homeItems] == ['c1'] and devices.archivedItems == []
         assert len(find_all(window.contentItem(), 'cameraCard', [])) == 1
 
+        # «Втрачено»: one confirmation, the archive opens with who/when; taking it back asks first.
+        archive.close()
+        devices.setActive('c1')
+        lost_dialog = window.findChild(QObject, 'lostConfirm')
+        lost_dialog.open()
+        app.processEvents()
+        window.findChild(QObject, 'lostConfirmYes').clicked.emit()
+        app.processEvents()
+        assert [d['id'] for d in devices.archivedItems] == ['c1'] and devices.archivedItems[0]['lost']
+        assert archive.property('visible'), 'the archive shows what was done'
+        who = find_all(archive.property('contentItem'), 'archiveWho', [])[0].property('text')
+        assert who.startswith('Втрачено'), who
+        find_all(archive.property('contentItem'), 'archiveRestore', [])[0].clicked.emit()
+        app.processEvents()
+        assert devices.archivedItems != [], 'a lost camera is taken back only after a question'
+        find_all(archive.property('contentItem'), 'archiveRestoreLostConfirm', [])[0].clicked.emit()
+        app.processEvents()
+        assert devices.archivedItems == []
+
         devices.archiveDevice('c1')
         app.processEvents()
         find_all(archive.property('contentItem'), 'archiveDelete', [])[0].clicked.emit()

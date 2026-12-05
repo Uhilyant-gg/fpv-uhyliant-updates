@@ -683,6 +683,18 @@ class CameraAgent(Simulated, QObject):
         cutoff = time.monotonic() - 10
         self._pings = {k: v for k, v in self._pings.items() if v[0] > cutoff}
 
+    def lost(self):
+        """«Втрачено»: nothing more goes to the drone and the station forgets this agent's key at once. No SSH:
+        the camera is not to be logged into any more; the agent itself keeps only its failsafe."""
+        if self._enabled:
+            self._message = "Керування через станцію зупинено: камеру втрачено."
+        self._ensure_timer.stop()
+        self._stop_sending()
+        self._device = ""
+        self.changed.emit()
+        if not self.simulating:
+            self._ensure_timer.start()
+
     def close(self):
         """The station quits: the agent must not stay on the camera. On the ground it is stopped; maybe in
         the air it keeps its failsafe (the station's frames stop anyway) and nothing starts it again."""

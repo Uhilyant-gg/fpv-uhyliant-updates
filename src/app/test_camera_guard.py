@@ -47,6 +47,19 @@ def test_install_writes_the_same_script(tmp_path):
     assert (tmp_path / "uhguard").read_text() == g.SCRIPT
 
 
+def test_the_camera_forgets_the_station_at_power_on():
+    """The early boot script clears the station's address and keeps ZeroTier's peer cache in RAM only."""
+    assert "S01" in g.FORGET, "before the network (S40), ZeroTier and the video"
+    assert "cli -s .outgoing.enabled false" in g.FORGET_SCRIPT and "cli -d .outgoing.server" in g.FORGET_SCRIPT
+    assert "mount -t tmpfs" in g.FORGET_SCRIPT and "peers.d" in g.FORGET_SCRIPT
+    lines = g.install_commands()
+    assert any(g.FORGET in line and g.FORGET_SCRIPT in line for line in lines)
+    assert f"chmod 755 {g.FORGET}" in lines
+    report = {line["name"]: line["ok"] for line in g.check_report({"forget": (0, g.FORGET_MD5)})}
+    assert report["Забування після вимкнення"] is True
+    assert {line["name"]: line["ok"] for line in g.check_report({})}["Забування після вимкнення"] is False
+
+
 class Shell:
     def __init__(self, answers=None):
         self.ran, self.answers = [], answers or {}
@@ -74,25 +87,26 @@ class Connections:
         return "192.168.1.10"
 
 
-def test_station_installs_once_then_only_notes():
+def test_a_stopped_guard_is_started_once_then_only_notes():
     shell = Shell()
     guard = g.CameraGuard(Devices(), Connections(), lambda host: shell, armed=lambda: False, run_async=False)
     guard.tick()
-    assert any(g.GUARD in c and "cat >" in c for c in shell.ran)
+    assert not any("cat >" in c for c in shell.ran), "installed only by «Підготовка камери»"
+    assert any("pidof uhguard" in c and f"{g.INIT} start" in c for c in shell.ran)
     shell.ran.clear()
     guard.tick()
     assert len(shell.ran) == 1 and "armed=0" in shell.ran[0]
 
 
-def test_never_installs_while_armed_or_unknown_and_notes_unknown():
+def test_never_installs_while_armed_and_notes_unknown():
     shell = Shell()
     state = {"armed": True}
     guard = g.CameraGuard(Devices(), Connections(), lambda host: shell, armed=lambda: state["armed"], run_async=False)
     guard.tick()
     assert not any("cat >" in c for c in shell.ran) and "armed=1" in shell.ran[-1]
-    state["armed"] = None  # telemetry gone: unknown, the camera treats it as maybe armed
+    state["armed"] = None
     guard.tick()
-    assert "armed=u" in shell.ran[-1] and not any("cat >" in c for c in shell.ran)
+    assert "armed=u" in shell.ran[-1] and not any("cat >" in c for c in shell.ran), "only «Підготовка камери» installs"
 
 
 def test_a_changed_arm_state_is_noted_at_once():
@@ -113,6 +127,7 @@ def test_check_report():
         "os-release": (0, "2.6.03.01"),
         "/overlay": (0, "/dev/mtdblock5 5120 3000 2120 59% /overlay"),
         "pidof majestic": (0, "812"),
+        "uhforget": (0, g.FORGET_MD5),
         "md5sum": (0, f"{g.SCRIPT_MD5}\n933"),
         "dmesg": (1, "0"),
         "ipcinfo": (0, "61.5"),

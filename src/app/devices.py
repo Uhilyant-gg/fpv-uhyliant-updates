@@ -65,6 +65,8 @@ class Devices(QObject):
         self._streams = []
         self._active = ''
         self._discovered = []
+        # Who moves a camera to the archive (owner, 2026-12-05): {'by': the pilot's name, 'pc': this PC's name}.
+        self.archive_author = lambda: {}
         self._scanning = False
         self._stage = ''
         self._status = ''
@@ -138,6 +140,8 @@ class Devices(QObject):
                 'lastObservedAt': r[9],
                 'archived': bool(r[10]),
                 'archivedAt': r[10],
+                'archiveInfo': dict(identity.get('archive') or {}) if r[10] else {},
+                'lost': bool(r[10]) and (identity.get('archive') or {}).get('reason') == 'lost',
                 'addedBy': str(identity.get('groupAddedBy') or ''),
                 'code': camera_code(r[0]),
                 'displayName': display_name(r[1], r[0]),
@@ -179,16 +183,81 @@ class Devices(QObject):
     def pendingCount(self):
         return sum(item.get('onboardingState') != 'ready' and not item.get('archived') for item in self._items)
 
+    def _author(self):
+        try:
+            author = dict(self.archive_author() or {})
+        except Exception:  # noqa: BLE001 - the archive works without a name
+            author = {}
+        return {'by': str(author.get('by') or '')[:60], 'pc': str(author.get('pc') or '')[:60]}
+
+    def _identity(self, d, did):
+        row = d.execute('SELECT identity_json FROM devices WHERE id=?', (did,)).fetchone()
+        try:
+            return json.loads(row[0]) if row and row[0] else {}
+        except ValueError:
+            return {}
+
     @Slot(str, result=bool)
     def archiveDevice(self, did):
         """Hide a camera from the home screen and stop using it; it can be restored or deleted later."""
+        return self.archive(did)
+
+    def archive(self, did, reason='', details=None):
+        """To the archive with who, from which PC and when (owner, 2026-12-05); reason 'lost' = «Втрачено»."""
         if not any(x['id'] == did and not x.get('archived') for x in self._items):
             return False
+        info = dict(self._author(), reason=reason, at=int(time.time()))
+        info.update(details or {})
         with self._connect() as d:
-            d.execute("UPDATE devices SET archived_at=strftime('%s','now'),active=0 WHERE id=?", (did,))
+            identity = dict(self._identity(d, did), archive=info)
+            d.execute(
+                "UPDATE devices SET archived_at=strftime('%s','now'),active=0,identity_json=? WHERE id=?",
+                (json.dumps(identity, ensure_ascii=False), did),
+            )
         self._load()
         self.changed.emit()
         self.streamsChanged.emit()
+        return True
+
+    def mark_prepared(self, did, info):
+        """«Підготовка камери» done (camera_prepare): the camera goes to the home screen, with OpenIPC's main
+        video stream when no stream was confirmed yet."""
+        with self._connect() as d:
+            identity = dict(self._identity(d, did), prepared=dict(info), onboardingState='ready')
+            d.execute('UPDATE devices SET identity_json=? WHERE id=?', (json.dumps(identity, ensure_ascii=False), did))
+            if not d.execute('SELECT 1 FROM streams WHERE device_id=?', (did,)).fetchone():
+                d.execute(
+                    'INSERT INTO streams(id,device_id,name,kind,port,path,protocol,enabled) VALUES(?,?,?,?,?,?,?,1)',
+                    (uuid.uuid4().hex, did, 'Відео', 'main', 554, '/stream=0', 'rtsp'),
+                )
+        self._load()
+        self.changed.emit()
+        self.streamsChanged.emit()
+        return True
+
+    def unprepare(self, did):
+        """«Підготувати ще раз» or a camera reset to its factory password: camera_prepare prepares it again; it
+        stays on the home screen meanwhile."""
+        with self._connect() as d:
+            identity = self._identity(d, did)
+            if 'prepared' not in identity:
+                return False
+            identity.pop('prepared')
+            d.execute('UPDATE devices SET identity_json=? WHERE id=?', (json.dumps(identity, ensure_ascii=False), did))
+        self._load()
+        self.changed.emit()
+        return True
+
+    def update_archive_info(self, did, **values):
+        """Adds what was done after the archiving (e.g. whether the camera's access is closed)."""
+        with self._connect() as d:
+            identity = self._identity(d, did)
+            if not identity.get('archive'):
+                return False
+            identity['archive'] = dict(identity['archive'], **values)
+            d.execute('UPDATE devices SET identity_json=? WHERE id=?', (json.dumps(identity, ensure_ascii=False), did))
+        self._load()
+        self.changed.emit()
         return True
 
     @Slot(str, result=bool)
@@ -196,7 +265,17 @@ class Devices(QObject):
         if not any(x['id'] == did and x.get('archived') for x in self._items):
             return False
         with self._connect() as d:
-            d.execute('UPDATE devices SET archived_at=0 WHERE id=?', (did,))
+            identity = self._identity(d, did)
+            old = identity.pop('archive', None)
+            if old:
+                back = dict(self._author(), at=int(time.time()))
+                history = list(identity.get('archiveHistory') or [])
+                history.append(dict(old, restoredBy=back['by'], restoredPc=back['pc'], restoredAt=back['at']))
+                identity['archiveHistory'] = history[-10:]
+            d.execute(
+                'UPDATE devices SET archived_at=0,identity_json=? WHERE id=?',
+                (json.dumps(identity, ensure_ascii=False), did),
+            )
         self._load()
         self.changed.emit()
         self.streamsChanged.emit()
@@ -349,6 +428,10 @@ class Devices(QObject):
         with self._connect() as d:
             d.execute('UPDATE devices SET identity_json=? WHERE id=?', (json.dumps(identity, ensure_ascii=False), did))
 
+    # What the station itself wrote into a camera's record: a camera found again keeps it.
+    STATION_KEYS = ('archive', 'archiveHistory', 'prepared', 'groupAddedBy')
+    FIRMWARE_KEYS = ('firmware', 'version', 'build', 'variant')
+
     def saveDiscoveredCamera(self, name, host, identity, streams, onboarding_state, existing_id=''):
         if onboarding_state not in ('ready', 'pending-firmware', 'pending-video') or not isinstance(identity, dict):
             return ''
@@ -360,6 +443,17 @@ class Devices(QObject):
             row = d.execute('SELECT id FROM devices WHERE id=?', (existing_id,)).fetchone() if existing_id else None
             if row:
                 did = row[0]
+                old = self._identity(d, did)
+                for key in self.STATION_KEYS:
+                    if key in old:
+                        identity[key] = old[key]
+                # Reflashed (another firmware build): prepared again (its own password, agent, guard).
+                if any(str(old.get(k) or '') != str(identity.get(k) or '') for k in self.FIRMWARE_KEYS):
+                    identity.pop('prepared', None)
+                elif identity.get('prepared'):
+                    # A prepared camera stays on the home screen whatever a search confirmed this time.
+                    onboarding_state = 'ready'
+                    identity['onboardingState'] = 'ready'
                 d.execute(
                     "UPDATE devices SET name=CASE WHEN ?='' THEN name ELSE ? END,type=?,host=?,port=80,connection=?,active=CASE WHEN ?='ready' THEN active ELSE 0 END,identity_json=?,last_observed_at=strftime('%s','now') WHERE id=?",
                     (
