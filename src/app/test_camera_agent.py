@@ -649,23 +649,32 @@ def test_spares_for_the_video_match_the_station_and_rebuild_lost_packets(tmp_pat
     try:
         sock.sendto(ca.build_status_request(1, 25, KEY), addr)
         assert ca.parse_status(sock.recv(2048), KEY)["fec"]["pct"] == 25
+        # A first frame whole: until the station has seen spares it holds nothing back (no wait without them).
+        first = [rtp_packet(65520 + i, 8000, marker=i == 9, size=300) for i in range(10)]
         frame = [rtp_packet(65530 + i, 9000, marker=i == 9, size=200 + 37 * i) for i in range(10)]
-        for packet in frame:
+        for packet in first + frame:
             camera.sendto(packet, ("127.0.0.1", video_port))
-        spares = [station.recv(4096) for _ in range(3)]  # 25 % of 10 packets = 3 spares
-        assert spares == vf.encode([p for p in frame], 3), "the camera's spares are the station's own math"
+        got = [station.recv(4096) for _ in range(6)]  # 25 % of 10 packets = 3 spares a frame
+        assert got == vf.encode(first, 3) + vf.encode(frame, 3), "the camera's spares are the station's own math"
+        spares = got[3:]
         receiver = vf.FecReceiver()
+        passed = []
+        for packet in first:
+            passed += receiver.feed(packet, 0.0)
+        for spare in got[:3]:
+            passed += receiver.spare(spare, 0.0)
+        assert [p for p, _ in passed] == first
         passed = []
         for i, packet in enumerate(frame):
             if i not in (2, 3, 7):  # lost on the way
-                passed += receiver.feed(packet, 0.0)
+                passed += receiver.feed(packet, 0.001)
         for spare in spares:
-            passed += receiver.spare(spare, 0.001)
+            passed += receiver.spare(spare, 0.002)
         assert [p for p, _ in passed] == frame, "every lost packet rebuilt, the order kept"
         # Off: no spares any more.
         sock.sendto(ca.build_status_request(2, 0, KEY), addr)
         st = ca.parse_status(sock.recv(2048), KEY)
-        assert st["fec"]["pct"] == 0 and st["fec"]["data"] == 10 and st["fec"]["spares"] == 3
+        assert st["fec"]["pct"] == 0 and st["fec"]["data"] == 20 and st["fec"]["spares"] == 6
         camera.sendto(rtp_packet(1, 10000, marker=True), ("127.0.0.1", video_port))
         with pytest.raises(socket.timeout):
             station.recv(4096)

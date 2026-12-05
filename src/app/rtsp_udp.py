@@ -105,13 +105,19 @@ def parse_transport(value: str) -> dict:
     return out
 
 
-def bind_pair(family: int):
-    """Two UDP sockets on an even port and the next one (RTP, RTCP), on every interface."""
-    any_host = "::" if family == socket.AF_INET6 else "0.0.0.0"
+def bind_pair(local: tuple):
+    """Two UDP sockets on an even port and the next one (RTP, RTCP), on the station's address that talks to the
+    camera (``local`` = the RTSP connection's own end, as getsockname gives it): only that network card
+    receives them, not every one."""
+    family = socket.AF_INET6 if len(local) == 4 else socket.AF_INET
+
+    def at(port):
+        return (local[0], port, local[2], local[3]) if family == socket.AF_INET6 else (local[0], port)
+
     for _ in range(30):
         probe = socket.socket(family, socket.SOCK_DGRAM)
         try:
-            probe.bind((any_host, 0))
+            probe.bind(at(0))
             port = probe.getsockname()[1] & ~1
         finally:
             probe.close()
@@ -125,14 +131,12 @@ def bind_pair(family: int):
                     # Windows would let us share a port another program holds on one address (its packets
                     # would then go there, not here): only a port nobody uses.
                     s.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-                if family == socket.AF_INET6:
-                    s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
             try:
                 rtp.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4 * 1024 * 1024)
             except OSError:
                 pass
-            rtp.bind((any_host, port))
-            rtcp.bind((any_host, port + 1))
+            rtp.bind(at(port))
+            rtcp.bind(at(port + 1))
             return rtp, rtcp, port
         except OSError:
             rtp.close()
@@ -253,8 +257,7 @@ class Session:
                 raise RtspError(f"DESCRIBE {status}")
             base = headers.get("content-base") or headers.get("content-location") or self.url
             self.media = parse_sdp(body, base)
-            family = socket.AF_INET6 if ":" in self.host else socket.AF_INET
-            self.sock, self.rtcp, self.port = bind_pair(family)
+            self.sock, self.rtcp, self.port = bind_pair(self._tcp.getsockname())
             status, headers, _ = self.request(
                 "SETUP",
                 self.media["control"],

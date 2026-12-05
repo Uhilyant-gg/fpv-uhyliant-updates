@@ -30,7 +30,7 @@ class FakeCamera:
         self.server.listen(4)
         self.port = self.server.getsockname()[1]
         # Like a real camera: its RTP and RTCP ports, both open (a punch to a closed port would come back).
-        self.udp, self.udp_rtcp, _ = rtsp_udp.bind_pair(socket.AF_INET)
+        self.udp, self.udp_rtcp, _ = rtsp_udp.bind_pair(("127.0.0.1", 0))
         self.packets, self.auth, self.lose, self.spares = list(packets), auth, set(lose), spares
         self.group = group
         self.delay = delay
@@ -187,13 +187,22 @@ def test_spares_rebuild_lost_packets_on_the_way_through_the_relay():
     # One or two in a frame: 18 % spares (2 per 6) mend them all. Not in the first frame: until the first spare
     # arrives the station does not know spares come, so it holds nothing (no wait for a camera without them).
     lose = {9, 14, 15, 40, 77, 101}
-    camera = FakeCamera(packets, lose=lose, spares=18, group=lambda _: frames, delay=0.001)
+    # No pause between packets: a Windows sleep can last over 15 ms, longer than the station waits for a frame.
+    camera = FakeCamera(packets, lose=lose, spares=18, group=lambda _: frames)
     out = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     out.bind(("127.0.0.1", 0))
     out.settimeout(1)
     session = rtsp_udp.Session(f"rtsp://127.0.0.1:{camera.port}/stream=0")
     session.open()
-    relay = RtpRelay(session.port, out.getsockname()[1], sock=session.hand_over(), smoothing=False)
+    # A clock 10× slower: the station's 15 ms wait becomes 150 ms, so a busy test machine pausing this thread
+    # does not count as the network being late.
+    relay = RtpRelay(
+        session.port,
+        out.getsockname()[1],
+        sock=session.hand_over(),
+        smoothing=False,
+        clock=lambda: time.monotonic() / 10,
+    )
     relay.start()
     try:
         got = []
