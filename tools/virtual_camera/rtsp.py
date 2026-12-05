@@ -90,16 +90,16 @@ class Streamer:
                 nxt = time.monotonic()
 
 
-def _udp_pair():
+def _udp_pair(host):
     """An even RTP port with the RTCP port after it, both bound (a closed RTCP port upsets some players)."""
     for _ in range(50):
         rtp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        rtp.bind(("", 0))
+        rtp.bind((host, 0))
         port = rtp.getsockname()[1]
         if port % 2 == 0:
             rtcp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             try:
-                rtcp.bind(("", port + 1))
+                rtcp.bind((host, port + 1))
                 return rtp, rtcp
             except OSError:
                 rtcp.close()
@@ -111,9 +111,9 @@ class RtspServer(socketserver.ThreadingTCPServer):
     allow_reuse_address = True
     daemon_threads = True
 
-    def __init__(self, camera, host="", port=554):
+    def __init__(self, camera, host, port=554):
         self.camera = camera
-        self.rtp, self.rtcp = _udp_pair()
+        self.rtp, self.rtcp = _udp_pair(host)
         threading.Thread(target=self._drain_rtcp, daemon=True).start()
         super().__init__((host, port), RtspHandler)
 
@@ -260,7 +260,7 @@ class RtspHandler(socketserver.BaseRequestHandler):
         return self._reply(cseq, "501 Not Implemented")
 
 
-def serve(camera, host="", port=554) -> RtspServer:
+def serve(camera, host, port=554) -> RtspServer:
     server = RtspServer(camera, host, port)
     threading.Thread(target=server.serve_forever, name="rtsp", daemon=True).start()
     return server

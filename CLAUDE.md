@@ -40,8 +40,8 @@
   station; how-to for the owner: docs/VIRTUAL_CAMERA_UA.md). A fake OpenIPC SSC30KQ in WSL/Linux (root: ports 22,
   80, 554, chroot): Ubuntu's ordinary busybox in a chroot runs the station's SSH commands for real (NOT
   busybox-static: it is «standalone» and would run its own reboot/chpasswd instead of the stand-ins — a guard stops
-  the camera then); stand-ins for cli (2-level /etc/majestic.yaml), ipcinfo, fw_printenv, chpasswd/passwd (plain
-  password in /etc/shadow), majestic (killall -1 = reload), reboot/poweroff, ifconfig/ifup/ifdown; majestic web API
+  the camera then); stand-ins for cli (2-level /etc/majestic.yaml), ipcinfo, fw_printenv, chpasswd/passwd (the
+  password's SHA-256 in /etc/shadow), majestic (killall -1 = reload), reboot/poweroff, ifconfig/ifup/ifdown; majestic web API
   (config.json, POST config with 400 for bad values, /request/idr, /night/*, /metrics, status.cgi); RTSP (UDP/TCP)
   + outgoing push from src/app/probe/decode-probe.h265; our agent's x86-64 build (tools/build_agent.py --x86 →
   build/uhagent-x86_64) runs in place of the ARM build the station puts there (start-stop-daemon stand-in), UDP

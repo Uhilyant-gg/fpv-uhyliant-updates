@@ -210,7 +210,7 @@ def handler(camera):
                 user, _, password = base64.b64decode(header[6:]).decode("utf-8").partition(":")
             except ValueError:
                 return False
-            return user == "root" and password == camera.password()
+            return user == "root" and camera.password_ok(password)
 
         def do_GET(self):
             path = self.path.split("?", 1)[0]
@@ -256,7 +256,7 @@ def handler(camera):
     return Majestic
 
 
-def serve(camera, host="", port=80) -> ThreadingHTTPServer:
+def serve(camera, host, port=80) -> ThreadingHTTPServer:
     server = ThreadingHTTPServer((host, port), handler(camera))
     server.daemon_threads = True
     threading.Thread(target=server.serve_forever, name="majestic-http", daemon=True).start()

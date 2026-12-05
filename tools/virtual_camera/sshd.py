@@ -109,7 +109,7 @@ class CameraServer(paramiko.ServerInterface):
         return "password"
 
     def check_auth_password(self, username, password):
-        ok = username == "root" and password == self.camera.password()
+        ok = username == "root" and self.camera.password_ok(password)
         self.camera.note_login(username, ok)
         return paramiko.AUTH_SUCCESSFUL if ok else paramiko.AUTH_FAILED
 
@@ -133,7 +133,7 @@ class CameraServer(paramiko.ServerInterface):
 
 
 class SshServer:
-    def __init__(self, camera, key: paramiko.PKey, host="", port=22):
+    def __init__(self, camera, key: paramiko.PKey, host, port=22):
         self.camera, self.key = camera, key
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)

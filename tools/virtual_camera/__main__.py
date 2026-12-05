@@ -120,7 +120,7 @@ def admin(camera, port=ADMIN_PORT):
             except Exception as error:  # noqa: BLE001 - said to the caller
                 return self._send(500, f"{type(error).__name__}: {error}", "text/plain")
 
-    server = ThreadingHTTPServer(("", port), Admin)
+    server = ThreadingHTTPServer((camera.ip, port), Admin)  # the camera's address only
     server.daemon_threads = True
     threading.Thread(target=server.serve_forever, name="admin", daemon=True).start()
     return server
@@ -180,7 +180,10 @@ def main(argv=None) -> int:
     camera.build(fresh=args.fresh)
     camera.power_on()
     admin(camera)
-    print(f"Віртуальна камера працює: {camera.ip} (MAC {camera.mac}), пароль зараз: {camera.password()}")
+    print(
+        f"Віртуальна камера працює: {camera.ip} (MAC {camera.mac}), "
+        + ("пароль заводський" if camera.factory_password() else "пароль власний (станції)")
+    )
     print(f"У станції: «Пристрої» → додати вручну → {camera.ip}. Керування: http://{camera.ip}:{ADMIN_PORT}")
     sys.stdout.flush()
     try:

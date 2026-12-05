@@ -111,11 +111,12 @@ jobs:
       - name: Start the virtual camera
         run: |
           sudo systemctl stop ssh.socket ssh 2>/dev/null || true
+          host=$(ip -4 route get 10.255.255.255 | awk '{for (i = 1; i < NF; i++) if ($i == "src") print $(i + 1)}')
+          echo "VCAM_HOST=$host" >> "$GITHUB_ENV"
           cd tools
-          sudo "$(which python)" -m virtual_camera --state "$RUNNER_TEMP/vcam" --no-console --boot-seconds 0 > "$RUNNER_TEMP/vcam.log" 2>&1 &
-          for i in $(seq 1 90); do curl -sf http://127.0.0.1:8099/vcam/state >/dev/null && break; sleep 1; done
+          sudo "$(which python)" -m virtual_camera --state "$RUNNER_TEMP/vcam" --ip "$host" --no-console --boot-seconds 0 > "$RUNNER_TEMP/vcam.log" 2>&1 &
+          for i in $(seq 1 90); do curl -sf "http://$host:8099/vcam/state" >/dev/null && break; sleep 1; done
           cat "$RUNNER_TEMP/vcam.log"
-          echo "VCAM_HOST=$(hostname -I | awk '{print $1}')" >> "$GITHUB_ENV"
       - name: Station against the virtual camera
         working-directory: tools
         run: python -m pytest -v -s -p no:cacheprovider virtual_camera/test_e2e.py
@@ -123,7 +124,7 @@ jobs:
         if: always()
         run: |
           cat "$RUNNER_TEMP/vcam.log" || true
-          curl -s http://127.0.0.1:8099/vcam/events | python -m json.tool | tail -80 || true
+          curl -s "http://$VCAM_HOST:8099/vcam/events" | python -m json.tool | tail -80 || true
   windows-pairing-secret-store:
     runs-on: windows-latest
     steps:

@@ -56,11 +56,11 @@ class ControlPath:
     """The station's control frames to the agent and its answers back, through the control link (UDP 5770 → the
     agent inside on 15770)."""
 
-    def __init__(self, link, port=AGENT_UDP, inside=rootfs.AGENT_UDP_INSIDE):
+    def __init__(self, link, host, port=AGENT_UDP, inside=rootfs.AGENT_UDP_INSIDE):
         self.link, self.inside = link, inside
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        self.sock.bind(("", port))
+        self.sock.bind((host, port))
         self.peers: dict[tuple, socket.socket] = {}
         self.frames_in = 0
         threading.Thread(target=self._run, name="control-path", daemon=True).start()
@@ -150,8 +150,11 @@ class VirtualCamera:
         self._event("rtsp", f"{method} {path}")
 
     # --- state --------------------------------------------------------------------------------------
-    def password(self) -> str:
-        return rootfs.password(self.root)
+    def password_ok(self, password: str) -> bool:
+        return rootfs.password_ok(self.root, password)
+
+    def factory_password(self) -> bool:
+        return self.password_ok(rootfs.FACTORY_PASSWORD)
 
     def camera_id(self) -> str:
         try:
@@ -184,7 +187,8 @@ class VirtualCamera:
             "powered": self.powered,
             "ip": self.ip,
             "mac": self.mac,
-            "password": self.password(),
+            "factoryPassword": self.factory_password(),
+            "passwordSha256": rootfs.stored_hash(self.root),
             "cameraId": self.camera_id(),
             "boots": self.boots,
             "agentRunning": self._agent_pid() is not None,
@@ -317,10 +321,13 @@ class VirtualCamera:
         self.streamer = rtsp.Streamer(self.clip, self.video_link, self._outgoing)
         self.streamer.start()
         self._servers = []
-        self._servers.append(majestic.serve(self, "", 80))
-        self._servers.append(rtsp.serve(self, "", 554))
-        self._servers.append(sshd.SshServer(self, key, "", 22))
-        self.control = ControlPath(self.control_link)
+        # Only the camera's own address (and loopback for majestic: our agent reads /metrics there).
+        self._servers.append(majestic.serve(self, self.ip, 80))
+        if self.ip != "127.0.0.1":
+            self._servers.append(majestic.serve(self, "127.0.0.1", 80))
+        self._servers.append(rtsp.serve(self, self.ip, 554))
+        self._servers.append(sshd.SshServer(self, key, self.ip, 22))
+        self.control = ControlPath(self.control_link, self.ip)
         self.powered = True
         self.boots += 1
         self._watch_stop.clear()

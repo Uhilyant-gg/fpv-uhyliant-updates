@@ -10,6 +10,8 @@ What the station writes stays on disk between runs, like the camera's overlay; Â
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import os
 import shutil
 import subprocess
@@ -18,7 +20,7 @@ from pathlib import Path
 from . import majestic
 
 FACTORY_PASSWORD = "12345"
-SHADOW_PREFIX = "vcam$"
+SHADOW_PREFIX = "vcam-sha256$"  # SHA-256 of the password (no salt: a test camera)
 AGENT_PATH = "/opt/vcam/uhagent"  # the agent's x86-64 build: runs in place of the station's ARM build
 AGENT_UDP_INSIDE = 15770  # the agent listens here; the control-path link passes 5770 to it
 FC_PORT = "/dev/ttyS2"
@@ -80,11 +82,12 @@ esac
 """
 
 CHPASSWD = r"""#!/bin/sh
-# chpasswd on the virtual camera: the password is kept plain in /etc/shadow (a test camera, nothing to hide).
+# chpasswd on the virtual camera: /etc/shadow keeps the password's SHA-256 (the virtual camera checks logins by it).
 while IFS=: read -r user pass; do
   [ "$user" = root ] && [ -n "$pass" ] || continue
+  hash=$(printf '%s' "$pass" | sha256sum | cut -d' ' -f1)
   grep -v '^root:' /etc/shadow > /etc/shadow.new
-  printf 'root:vcam$%s:19000:0:99999:7:::\n' "$pass" >> /etc/shadow.new
+  printf 'root:vcam-sha256$%s:19000:0:99999:7:::\n' "$hash" >> /etc/shadow.new
   mv /etc/shadow.new /etc/shadow
 done
 """
@@ -292,7 +295,7 @@ def build(root: Path, mac: str, busybox: Path):
         "/etc/hostname": "openipc-ssc30kq\n",
         "/etc/passwd": "root:x:0:0:root:/root:/bin/sh\n",
         "/etc/group": "root:x:0:\n",
-        "/etc/shadow": f"root:{SHADOW_PREFIX}{FACTORY_PASSWORD}:19000:0:99999:7:::\n",
+        "/etc/shadow": f"root:{SHADOW_PREFIX}{password_hash(FACTORY_PASSWORD)}:19000:0:99999:7:::\n",
         "/etc/majestic.yaml": majestic.dump(majestic.default_config()),
         TEMP_FILE: "48.5\n",
         "/sys/class/net/eth0/address": mac + "\n",
@@ -315,8 +318,17 @@ def install_scripts(root: Path, mac: str):
         os.chmod(target, 0o755)
 
 
-def password(root: Path) -> str:
-    """The root password on the camera now ('' when unreadable)."""
+def password_hash(password: str) -> str:
+    return hashlib.sha256(password.encode("utf-8")).hexdigest()
+
+
+def password_ok(root: Path, password: str) -> bool:
+    stored = stored_hash(root)
+    return bool(stored) and hmac.compare_digest(stored, password_hash(password))
+
+
+def stored_hash(root: Path) -> str:
+    """The SHA-256 of root's password on the camera now ('' when unreadable)."""
     try:
         text = inside(root, "/etc/shadow").read_text(encoding="utf-8")
     except OSError:
