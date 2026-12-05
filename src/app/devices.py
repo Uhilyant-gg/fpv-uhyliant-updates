@@ -321,6 +321,7 @@ class Devices(QObject):
 
     @Slot(str, result=bool)
     def restoreDevice(self, did):
+        """Back from «Архів пристроїв»: the dialog's confirmation is enough, no automatic copy (owner, 2026-12-05)."""
         if not any(x['id'] == did and x.get('archived') for x in self._items):
             return False
         with self._connect() as d:
@@ -424,6 +425,21 @@ class Devices(QObject):
         self.changed.emit()
         self.deviceAdded.emit()
         return did
+
+    @Slot(str, result=bool)
+    def deleteArchived(self, did):
+        """«Архів пристроїв» → «Видалити»: the dialog's confirmation is enough, no automatic copy (owner,
+        2026-12-05); only an archived camera."""
+        if not any(x.get('id') == did and x.get('archived') for x in self._items):
+            return False
+        with self._connect() as d:
+            d.execute('DELETE FROM streams WHERE device_id=?', (did,))
+            d.execute('DELETE FROM devices WHERE id=?', (did,))
+        self._load()
+        self.changed.emit()
+        self.streamsChanged.emit()
+        self.deviceRemoved.emit()
+        return True
 
     @Slot(str)
     def removeDevice(self, did):

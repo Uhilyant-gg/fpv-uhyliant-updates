@@ -130,7 +130,7 @@ Popup {
       Button {
        objectName: "archiveDeleteConfirm"
        text: "Так, видалити"
-       onClicked: { devicesModel.removeDevice(modelData.id); root.confirmId = "" }
+       onClicked: { devicesModel.deleteArchived(modelData.id); root.confirmId = "" }
        contentItem: Text { text: parent.text; font: parent.font; color: "white"; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
        background: Rectangle { radius: 7; color: theme.bad }
       }

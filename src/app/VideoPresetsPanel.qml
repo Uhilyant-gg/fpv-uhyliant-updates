@@ -165,7 +165,7 @@ Item {
    Text { text: "ПРЕСЕТИ ВІДЕО"; color: root.fg; font.pixelSize: 20; font.bold: true }
    Text {
     text: "ⓘ"; color: root.sub; font.pixelSize: 16
-    HoverHint { delay: 300; text: "Пресети будує станція: для кожного бітрейту — найбільша картинка без «квадратів». «Авто» сам підбирає бітрейт, кадри/с, розмір і повні кадри в межах, які ви задали (однакові для всіх камер); станція сама згладжує відео. Тут пресети лише налаштовують; вмикають їх на верхній панелі біля номера камери або клавішами 1…0 (діють на потік, що на великому екрані)." }
+    HoverHint { delay: 300; text: "Пресети будує станція: для кожного бітрейту — найбільша картинка без «квадратів». «Авто» сам підбирає бітрейт, кадри/с, розмір і повні кадри в межах, які ви задали (однакові для всіх камер); станція сама згладжує відео. Пресети однакові для всіх камер; станція пам’ятає, який пресет кожна камера мала останнім. Тут пресети лише налаштовують; вмикають їх на верхній панелі біля номера камери або клавішами 1…0 (діють на потік, що на великому екрані)." }
    }
    Item { Layout.fillWidth: true }
    Button { objectName: "closeVideoPresets"; flat: true; text: "Закрити"; onClicked: root.closeRequested() }
@@ -209,7 +209,10 @@ Item {
   // The presets: a click opens that preset's settings under it; they are switched on the flight bar.
   RowLayout {
    Layout.fillWidth: true
-   Text { text: "Пресети · клік — змінити"; color: root.sub; font.pixelSize: 12; font.bold: true; Layout.fillWidth: true }
+   Text {
+    text: "Пресети станції · однакові для всіх камер · клік — змінити"; color: root.sub; font.pixelSize: 12; font.bold: true; Layout.fillWidth: true
+    HoverHint { text: "Пресети належать станції, а не камері: будь-яку камеру можна перемкнути на будь-який пресет. Станція пам’ятає, який пресет кожна камера мала останнім, і після підключення сама повертає його в камеру." }
+   }
    Button {
     id: presetsMore
     flat: true; text: "⋯"

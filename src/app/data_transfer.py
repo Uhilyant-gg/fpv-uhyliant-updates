@@ -29,7 +29,7 @@ DAY = 24 * 3600
 UNDO_DAYS = 7
 SUFFIX = '.fub'
 FILE_LABELS = {
-    'video-presets.json': 'Відеопресети камер',
+    'video-presets.json': 'Відеопресети станції',
     'connections.json': 'Зв’язок пристроїв',
     'camera-audio.json': 'Звук камер',
     'fc-link.json': 'Порт польотного контролера',
