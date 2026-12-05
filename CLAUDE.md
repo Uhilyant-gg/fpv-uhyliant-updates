@@ -140,10 +140,17 @@
   Starlink = fake dish on the virtual camera, background = a real drone photo «Поле з дрона», public domain USDA,
   tools/build_setup_background.py → setup-field*.jpg; NOT released): PR 1 done — sample values stand still (no
   flight, no tour/pause, no teaching video; the mp4s are no longer packaged), «Показати попередження» shows one
-  warning for 6 s, «OSD, пресети, пороги» opens the OSD settings, no «⚠ Втрачено» there. Next: PR 2 «Сценарії»
-  panel on the flight screen when the camera is virtual + fakefc GPS/attitude/battery/failsafe (MSP 106/108/109/
-  130/STATUS flags); PR 3 fake Starlink dish in the virtual camera (station must find a dish not only at
-  192.168.100.1). The OSD horizon (pitch 0, centre) does not lie on the photo's horizon (≈28 % from the top).
+  warning for 6 s, «OSD, пресети, пороги» opens the OSD settings, no «⚠ Втрачено» there. PR 2 done (owner chose
+  «Віртуальний на MAVLink»): the virtual camera's flight controller (fakefc.py) speaks MAVLink 2 like ArduCopter
+  (heartbeat/mode, battery, GPS, position, attitude, home, RC; takes the agent's RC_CHANNELS_OVERRIDE) and flies;
+  12 scenarios (scenarios.py; console `сценарій <key> [вимк]`, /vcam/state «scenarios», «virtual»: true):
+  політ, втрати відео 5 %, обрив 10 с, затримка 300 мс, втрати керування 20 %, батарея, без GPS, далеко,
+  failsafe (RTL home, lands), дисарм (falls), перегрів 90 °C, камера вимкнулась 20 с; «Втрачено» = the real
+  button. The station (virtual_camera_link.py) asks only the active camera on a private IPv4, port 8099, every
+  2 s / 30 s; a purple «ВІРТУАЛЬНА КАМЕРА · Сценарії» panel on the flight screen only then. e2e 43 checks.
+  LATER: Betaflight over MSP lacks home distance, battery %/cells and FAILSAFE in the station (MSP 106/108/
+  109/130/STATUS flags). Next: PR 3 fake Starlink dish in the virtual camera (station must find a dish not only
+  at 192.168.100.1). The OSD horizon (pitch 0, centre) does not lie on the photo's horizon (≈28 % from the top).
 - Release history 2.0.34…2.0.47 (what each release contained, the owner's test results) is in
   `docs/archive/RELEASE_HISTORY.md`; read it only when a question needs it. Still open from there: the map
   arrow vs trail mismatch in the simulation (2.0.45, not reproduced; maybe ask the owner for a screen

@@ -527,6 +527,12 @@ def main():
     from fc_port_bridge import FcPortBridge
 
     fc_port_bridge = FcPortBridge(fc_link)
+    from virtual_camera_link import VirtualCameraRuntime
+
+    # The virtual camera (tools/virtual_camera): its «Сценарії» on the flight screen; a real camera never answers.
+    virtual_camera = VirtualCameraRuntime(active_camera_host)
+    if not x.first_run_acceptance_smoke:
+        virtual_camera.start()
     from camera_agent import CameraAgent
 
     # Our agent on the camera: status always, the drone's controls over IP only when the pilot turns them on.
@@ -838,6 +844,7 @@ def main():
         ('radioSetup', radio_setup),
         ('videoDelay', video_delay),
         ('fcPortBridge', fc_port_bridge),
+        ('virtualCamera', virtual_camera),
         ('cameraGuard', camera_guard),
         ('cameraMetrics', camera_metrics),
         ('cameraAgent', camera_agent),
@@ -905,6 +912,7 @@ def main():
         black_box.setActive(False)
         map_tiles.shutdown()
         fc_link.setActive(False)
+        virtual_camera.stop()
         inspector.close_all()
         video.stopAll()
         links.clear()
