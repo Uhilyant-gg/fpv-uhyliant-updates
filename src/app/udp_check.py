@@ -53,7 +53,7 @@ def run_check(host, send, source=route_source, wait_s=WAIT_S):
         return "unknown"
     nonce = secrets.token_hex(6)
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-        sock.bind(("0.0.0.0", 0))
+        sock.bind((address, 0))  # only the address the camera is told to send to, not every network of the PC
         sock.settimeout(0.2)
         port = sock.getsockname()[1]
         try:
