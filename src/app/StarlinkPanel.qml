@@ -84,7 +84,7 @@ Item {
   ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
  ColumnLayout {
   // Room for the scroll bar on the right (owner, 2026-12-04: the values stood at the window's edge).
-  width: scroll.availableWidth - 14
+  width: scroll.availableWidth - theme.scrollGutter
   spacing: 12
 
   RowLayout {

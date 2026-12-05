@@ -12,19 +12,22 @@ import subprocess
 import sys
 
 RULE = "FPV Uhyliant - camera flashing (TFTP)"
+# Owner, 2026-12-05: the camera's video over UDP (RTP from the camera, or pushed to this PC). From any address:
+# the camera may come over ZeroTier, IPv6 or the internet; only this program, only UDP, only inbound.
+VIDEO_RULE = "FPV Uhyliant - camera video (UDP)"
 
 
 def _windows(platform=None):
     return (platform or sys.platform) == "win32"
 
 
-def rule_state(program, run=subprocess.run):
+def rule_state(program, run=subprocess.run, name=RULE):
     """None: no rule; True: the rule allows this program; False: it names another one (an older install).
 
     Reading needs no administrator rights."""
     try:
         result = run(
-            ["netsh", "advfirewall", "firewall", "show", "rule", f"name={RULE}", "verbose"],
+            ["netsh", "advfirewall", "firewall", "show", "rule", f"name={name}", "verbose"],
             capture_output=True,
             text=True,
             timeout=15,
@@ -36,16 +39,16 @@ def rule_state(program, run=subprocess.run):
     return str(program).lower() in str(result.stdout or "").lower()
 
 
-def add_rule_elevated(program, run=subprocess.run, update=False):
+def add_rule_elevated(program, run=subprocess.run, update=False, name=RULE, remote="localsubnet"):
     """Asks Windows once for administrator rights and adds the rule (or points the old one at this program);
     True when it allows this program afterwards."""
-    head = ["advfirewall", "firewall", "set", "rule", f"name={RULE}", "new"] if update else None
-    args = (head or ["advfirewall", "firewall", "add", "rule", f"name={RULE}"]) + [
+    head = ["advfirewall", "firewall", "set", "rule", f"name={name}", "new"] if update else None
+    args = (head or ["advfirewall", "firewall", "add", "rule", f"name={name}"]) + [
         "dir=in",
         "action=allow",
         "protocol=UDP",
         f"program={program}",
-        "remoteip=localsubnet",
+        f"remoteip={remote}",
         "profile=any",
         "enable=yes",
     ]
@@ -66,7 +69,7 @@ def add_rule_elevated(program, run=subprocess.run, update=False):
         )
     except (OSError, subprocess.SubprocessError):
         return False
-    return rule_state(program, run) is True
+    return rule_state(program, run, name) is True
 
 
 def ensure_tftp_allowed(program=None, run=subprocess.run, platform=None):
@@ -78,3 +81,22 @@ def ensure_tftp_allowed(program=None, run=subprocess.run, platform=None):
     if state is True:
         return "ok"
     return "ok" if add_rule_elevated(program, run, update=state is False) else "declined"
+
+
+def video_rule_state(program=None, run=subprocess.run, platform=None):
+    """'ok' (allowed, or not Windows), 'missing' (no rule for this program yet)."""
+    if not _windows(platform):
+        return "ok"
+    return "ok" if rule_state(program or sys.executable, run, VIDEO_RULE) is True else "missing"
+
+
+def allow_video_udp(program=None, run=subprocess.run, platform=None):
+    """Adds the video rule (one Windows «Так»): 'ok' or 'declined'."""
+    if not _windows(platform):
+        return "ok"
+    program = program or sys.executable
+    state = rule_state(program, run, VIDEO_RULE)
+    if state is True:
+        return "ok"
+    added = add_rule_elevated(program, run, update=state is False, name=VIDEO_RULE, remote="any")
+    return "ok" if added else "declined"

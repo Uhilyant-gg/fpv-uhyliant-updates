@@ -25,6 +25,59 @@
 
 ## Open items (keep current)
 
+- NEXT TOPIC (owner, 2026-12-05: «переходимо до прошивки камери, агента, безпеки при втраті дрона і тому
+  подібне»): start in a NEW session. Camera firmware (flashing verified on the real SSC30KQ), the camera agent
+  (P0.12: step 1 status stream + the age of the last control frame on the OSD; step 4 FEC / packet repeat — both
+  agreed 2026-12-05), safety when the drone is lost (failsafe over IP, the camera guard). Ask the owner first.
+  Left from the simulation agents (changing them changes the real station, owner's OK needed): the Starlink row
+  in «Зв’язок» stays green during a dish update; the real dish says «на зв’язку» during an obstruction/update so
+  the OSD tile and «Зв’язок» row show nothing wrong; Main.qml `Connections { target: dvrRuntime;
+  onStatusChanged }` listens for a signal the recorder does not have (the recording notice probably never
+  shows); the bar's Mbit/s hint says «втрат немає» at 6 % loss (counts only <90 % arriving); «Обладнання»'s
+  dot ignores battery/GPS; «Живлення» uses fixed limits, not the OSD preset's; opening «Трансляція» settings in
+  the simulation could clear the real saved address.
+- 2.0.47 (2026-12-05): released on the owner's «запускай збірку» (PR #264). owner's «Тести 2.0.46» result: 6 of 15 «так» (1–4, 6, 7);
+  not checked yet 9–15 (camera «ПЗ камери» text, flight with the camera, «Зберегти скрипт…», transfer, «Оновити» on the
+  card, flashing to the end, recording). Fixed: 8 ZeroTier «не встановлює» (owner's video: «Файл не підписаний
+  ZeroTier»): Windows gives the signer in capitals (O="ZEROTIER, INC."), the check wanted «O=ZeroTier» with case →
+  zerotier_setup.signer_organisation compares the O= field without case (the real 1.14.2 MSI's certificate checked
+  here: valid to 2027, timestamped). NOT verified on Windows. 5 «Діагностика» (owner chose: remove the tab): no tab;
+  «Зв’язок» has a last line «Звіт» (Зберегти = diagnosticsRuntime.export(), Виправити = the station's safe fix);
+  the camera check report = «Обладнання» → «Камера» → «Звіт до й після прошивки»; Ctrl+Shift+D, home «Діагностика»
+  actions and preflight «Діагностика мережі» open «Зв’язок»; DiagnosticsPanel.qml deleted. Also: «Знайти камеру» in
+  «Зв’язок» was always shown (`parent.pc` was the button row) → only when the PC network has a fix.
+  Video over UDP (owner, 2026-12-04: «потрібно щоб завжди було udp»; chose «UDP, а TCP лише як запасний»;
+  broadcast RTMP/RTSP stays TCP, SRT is the UDP way): LowLatencyPlayer opens an rtsp:// camera with
+  rtsp_transport=udp (4 s to open), FFmpeg's own silent switch off; no picture over UDP → the same stream over TCP,
+  player.transport = "tcp": amber «TCP» in the camera row of the flight bar (main + extra windows through
+  extraWindows.reportTransport) and the line «Спосіб відео» in «Зв’язок» with the cause and what to do; every
+  new open tries UDP first again. Pushed video (SDP) and files unchanged. NOT verified with the real camera.
+  Then (owner chose option 1 for «UDP lost in flight»): a picture that stopped by itself → the next open races
+  UDP and TCP at once (first picture wins, UDP when within 0.3 s; ≈3–4 s without video instead of ≈8); while on
+  TCP the player tries UDP in the background every 30 s (a second RTSP session up to 4 s: the camera sends
+  twice meanwhile) and moves the picture to it without a gap, closing TCP.
+  «Інструкції» → «Відео по UDP: найменша затримка» (owner, 2026-12-04): 6 steps (check now — ticked from
+  player.transport; one network or ZeroTier; Windows firewall for FPV-Uhyliant.exe; «Адреса станції» port 5600+
+  UDP on the router / «Адреса камери»; networks that block UDP; nothing to restart — the 30 s UDP retry);
+  «Зв’язок» → «Спосіб відео» TCP has «Як увімкнути UDP ›» opening it; the instructions window is glassDense.
+  Last frame on video loss (owner chose «Лише показувати», 2026-12-05): link_monitor keeps a reference to the
+  newest frame and makes the picture only at the loss, full size (was a 960 px copy up to 1 s old), JPG 92; not
+  darkened; the banner adds «· N с тому». Not saved as a photo (owner). Scroll bars (owner: «полоска прокручування
+  закриває деталі», done by an agent): theme.scrollGutter 14 taken off every scrolling content's width.
+  Owner's answers to the next ideas (2026-12-05: «1. ТАК 2. ТАК 3. ТАК 4. UDP максимальний приорітет 5. буде пізніше»):
+  1 DONE: «Дозволити UDP» (video_firewall.py, firewall_rule.VIDEO_RULE «FPV Uhyliant - camera video (UDP)», inbound
+  UDP, this program only, any address): the station reads the rule at start (no rights needed); the button is in
+  «Зв’язок» → «Спосіб відео» while on TCP and in the UDP instruction step 3 (ticked when the rule is there); one
+  UAC «Так»; never asked by itself. NOT verified on Windows. 4: the UDP retry stays every 30 s, no back-off (UDP
+  has the top priority). 2 FEC / packet repeat (agent step 4) and 3 the control link's status on the OSD (age of
+  the last control frame, agent step 1): agreed, NEXT in a new session (camera agent work). 5 hardware test day: later.
+  Low bitrate, best picture (owner, 2026-12-05: «1 і 2», then «Обидва: А і Б»): the ladder's 1024 rung is
+  «Ощадливий» (720p, 30 fps, 1 Mbit/s, full frame every 2 s; station-built presets follow by themselves). Camera
+  noise reduction/sharpening: NOT possible on the SSC30KQ (OpenIPC: isp.nr/isp.sharpen only on HiSilicon/Goke, and
+  they restart the video). Instead A) the first preset per camera reads /api/v1/config.json and raises
+  video<N>.maxQp under 42 to 42 (MIN_MAX_QP; a lower ceiling makes the camera overshoot its bitrate, OpenIPC
+  measured 4×); B) key_frame.py: loss ≥ 0.5 % → GET /request/idr, at most once a second, not in the simulation.
+  NOT verified on the real camera (maxQp key on SigmaStar, IDR answer).
 - CLEANUP (owner, 2026-12-04: «починаємо з прибирання», plan of 3 steps agreed, behaviour must not change):
   step 1 DONE (unused code: 40 Python modules nothing imported + their tests, 6 QML panels nothing opened,
   Main.qml service-mode page and the unused «ВІДЕО» streams popup); step 3 DONE (docs no longer point at

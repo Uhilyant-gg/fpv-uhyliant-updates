@@ -13,8 +13,8 @@ Item {
  function stateText(){if(sessionResult.state==="verified"){var streams=sessionResult.verification.streams||[];return streams.length?"Камеру оновлено до "+sessionResult.observedFirmware+". Відеопотік перевірено, камера додана на головний екран.":"Прошивку оновлено до "+sessionResult.observedFirmware+", але відеопотік не підтверджено. Камера залишиться поза головним екраном до повторної перевірки."}if(sessionResult.state==="error"||sessionResult.state==="blocked")return sessionResult.reason||"Оновлення не завершено";if(firmwareAcquisition.status.reason)return firmwareAcquisition.status.reason;if(selectedFirmware.reason)return selectedFirmware.reason;if(firmwareCenter.executionPlan.ready)return "Все готово. Оновлення запуститься лише після вашого підтвердження.";if(!hw.ready)return "Потрібна камера з OpenIPC, у якої станція прочитала чип і сенсор.";if(automaticProfile==="")return "Для чипа й сенсора цієї камери немає однозначно підтримуваної прошивки.";return "Перевірте доступне оновлення."}
  Component.onCompleted:activeDevice()
  property bool flashOpen:false
- ScrollView{anchors.fill:parent;clip:true
-  ColumnLayout{width:root.width;spacing:12
+ ScrollView{id:fwScroll;anchors.fill:parent;clip:true;contentWidth:availableWidth
+  ColumnLayout{width:fwScroll.availableWidth-theme.scrollGutter;spacing:12
    RowLayout{Layout.fillWidth:true;Text{text:"Прошивка камери";color:fg;font.pixelSize:theme.title;font.bold:true}Item{Layout.fillWidth:true}Button{visible:!root.inHub;text:"Закрити";enabled:!firmwareExecutor.busy;onClicked:root.closePanel()}}
    Text{text:"Безпечне автоматичне оновлення OpenIPC-камери";color:sub;Layout.fillWidth:true;wrapMode:Text.WordWrap}
    Rectangle{Layout.fillWidth:true;implicitHeight:cameraCard.implicitHeight+24;radius:10;color:theme.surface2;border.color:hw.ready?green:line

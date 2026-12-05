@@ -212,6 +212,6 @@ def test_the_last_frame_stays_under_the_osd_when_the_link_is_lost(tmp_path):
     monitor.evaluate()
     assert monitor.lost and monitor.lastFrameUrl.startswith("file://")
     saved = QImage(str(next(tmp_path.glob("fpv-last-frame-*.jpg"))))
-    assert saved.width() == 960, "a small copy"
+    assert saved.width() == 1280, "the very last frame, full size (owner, 2026-12-05)"
     sink.videoFrameChanged.emit(Frame())
     assert monitor.lastFrameUrl == "", "the video is back"

@@ -947,7 +947,7 @@ Item {
 
    ColumnLayout {
     id: drawerContent
-    width: drawerScroll.width
+    width: drawerScroll.width - theme.scrollGutter
     spacing: 6
     Text { text: "МЕНЮ"; color: theme.textDim; font.pixelSize: 12; font.bold: true; font.letterSpacing: 1; Layout.bottomMargin: 2 }
     Repeater {

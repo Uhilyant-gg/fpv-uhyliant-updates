@@ -16,6 +16,15 @@ def test_only_a_valid_zerotier_signature_passes():
     assert not signed_by_zerotier('x.msi', Run('INVALID'))
     assert not signed_by_zerotier('x.msi', Run('CN=Someone Else, O=Evil Corp'))
     assert not signed_by_zerotier('x.msi', Run('O=ZeroTier', code=1))
+    # The real 1.14.2 installer, as Windows gives its signer (owner's 2.0.46 test: refused before).
+    real = (
+        'E=contact@zerotier.com, CN="ZEROTIER, INC.", O="ZEROTIER, INC.", L=Irvine, S=California, C=US, '
+        'SERIALNUMBER=5682807, OID.1.3.6.1.4.1.311.60.2.1.2=Delaware, OID.1.3.6.1.4.1.311.60.2.1.3=US, '
+        'OID.2.5.4.15=Private Organization'
+    )
+    assert signed_by_zerotier('x.msi', Run(real))
+    assert not signed_by_zerotier('x.msi', Run('CN="ZEROTIER, INC. FAKE", O="ZEROTIER, INC. FAKE", C=US'))
+    assert not signed_by_zerotier('x.msi', Run('CN=x, OU="O=ZEROTIER, INC.", O=Evil'))
 
 
 def make(verify=True, code=0, download=None):

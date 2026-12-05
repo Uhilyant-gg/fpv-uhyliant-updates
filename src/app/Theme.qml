@@ -66,6 +66,7 @@ QtObject {
  readonly property int radius: 10
  readonly property int target: 44        // smallest click/touch target (gloves)
  readonly property int sideSheet: 640    // one width for the side windows over the flight video (owner, 2026-12-02)
+ readonly property int scrollGutter: 14  // room kept on the right for a vertical scroll bar (10 px) so it covers nothing
  readonly property int bigTarget: 56     // the primary action
 
  // ready / attention / problem / unknown, plus the older internal states mapped onto them.

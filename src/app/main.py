@@ -455,6 +455,10 @@ def main():
 
     pc_network = PcNetwork(camera_host=active_camera_host, rediscover=getattr(d, 'discoverOpenIPC', None))
     app._runtime_refs = app._runtime_refs + (pc_network,)
+    from video_firewall import VideoFirewall
+
+    video_firewall = VideoFirewall()
+    app._runtime_refs = app._runtime_refs + (video_firewall,)
     from fc_link import FcLinkRuntime
 
     fc_link = FcLinkRuntime(
@@ -514,6 +518,15 @@ def main():
         usb_info=lambda: camera_features.features.get('usb') or {},
         api=lambda host, changes, _api=video_presets.CameraApi(): _api.apply(host, camera_logins(), changes),
     )
+    from key_frame import KeyFrameRequester
+
+    # A lost packet spoils the picture until the next full frame: the station asks the camera for one at once.
+    key_frame = KeyFrameRequester(
+        lambda host, path, _api=video_presets.CameraApi(): _api.call(host, camera_logins(), path),
+        lambda: connections.control_host(d.activeId) if d.activeId else '',
+        simulating=lambda: bool(video_preset_runtime.simulating),
+    )
+    app._runtime_refs = app._runtime_refs + (key_frame,)
     from camera_night import CameraNight
 
     camera_night = CameraNight(
@@ -566,6 +579,7 @@ def main():
                 'smoothingMs': details.get('smoothingMs', 0),
             }
         )
+        key_frame.observe(0 if link_monitor.lost else details.get('lossPct', 0))
 
     link_doctor.changed.connect(feed_auto)
     from flight_log import BlackBoxRuntime
@@ -725,6 +739,7 @@ def main():
         ('linkMonitor', link_monitor),
         ('linkDoctor', link_doctor),
         ('pcNetwork', pc_network),
+        ('videoFirewall', video_firewall),
         ('extraWindows', extra_windows),
         ('starlinkDish', starlink_dish),
         ('cameraFeatures', camera_features),
@@ -784,6 +799,8 @@ def main():
             'videoPresets': video_preset_runtime,
             'dvr': dvr_runtime,
             'broadcast': broadcast,
+            'pcNetwork': pc_network,
+            'dnsPing': dns_ping,
         },
     )
     ctx.setContextProperty('mapTilesDir', str(DATA / 'map-cache'))

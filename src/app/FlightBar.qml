@@ -31,6 +31,8 @@ Rectangle {
  property int linkLostSeconds: 0
  property int linkFps: 0
  property bool linkWarning: false
+ // How the main video comes (LowLatencyPlayer.transport): "udp", "tcp" = the spare way (owner, 2026-12-04), "".
+ property string mainTransport: ""
  property string starlinkText: ""
  // Narrow screens keep the dots and values, without captions.
  readonly property bool compact: width < 1100
@@ -70,13 +72,15 @@ Rectangle {
  }
  // A drone without a flight-controller link is not a fault until its data has been seen in this flight.
  readonly property bool fcSeen: typeof flightAlerts !== "undefined" && flightAlerts !== null && flightAlerts.telemetrySeen === true
+ // The flight controller's data arrive now; only the old ones kept (marked stale) are not data.
+ readonly property bool fcLive: telemetry.connected === true && telemetry.health !== "stale"
  function fcLevel() {
-  return telemetry.connected === true ? "ready" : (fcSeen ? "problem" : "unknown")
+  return fcLive ? "ready" : (fcSeen ? "problem" : "unknown")
  }
  // What is missing, said in words (nothing when everything works).
  function sentence() {
   var videoOk = !linkLost && video.state === "playing"
-  var fcOk = telemetry.connected === true
+  var fcOk = root.fcLive
   if (!videoOk && fcOk) return "Відео немає, дані польотника є · чекаю відео"
   if (!videoOk && !fcOk) return fcSeen ? "Немає ні відео, ні даних польотника · відновлюю зв’язок" : "Відео немає · відновлюю зв’язок"
   if (videoOk && !fcOk && fcSeen) return "Відео є, даних польотника немає"
@@ -87,15 +91,18 @@ Rectangle {
    : (linkStatus.label && /^(\d+) мс/.test(linkStatus.label) ? Number(/^(\d+)/.exec(linkStatus.label)[1]) : -1)
  // The main stream and every stream open in a window: one row each.
  readonly property var streamRows: {
-  var rows = [{number: 1, channel: 0, name: "Кам 1", fps: linkFps, kbps: bitrateKbps, main: true}]
+  var rows = [{number: 1, channel: 0, name: "Кам 1", fps: linkFps, kbps: bitrateKbps, main: true, transport: mainTransport}]
   var known = typeof extraWindows !== "undefined" && extraWindows
   var wins = known ? extraWindows.windows : []
   var sources = known ? extraWindows.sources : []
+  // In the simulation each window's frames and bitrate follow its preset and the scenarios (not the teaching file).
+  var sim = typeof setupSim !== "undefined" && setupSim !== null && setupSim.active ? setupSim.streams : null
   for (var i = 0; i < wins.length; i++) {
    var win = wins[i]
    if (!win.open || win.kind !== "video") continue
    var channel = win.channel === undefined ? -1 : win.channel
-   rows.push({number: win.number || (i + 2), channel: channel, name: win.name || "", fps: win.fps || 0, kbps: win.kbps || 0, main: false})
+   var s = sim ? sim[String(channel)] : null
+   rows.push({number: win.number || (i + 2), channel: channel, name: win.name || "", fps: s ? s.fps : (win.fps || 0), kbps: s ? s.kbps : (win.kbps || 0), main: false, transport: win.transport || ""})
   }
   return rows
  }
@@ -132,7 +139,7 @@ Rectangle {
  function hardwareLevel() {
   var bad = false, warn = false
   if (linkLost || video.state === "error") bad = true
-  if (telemetry.connected !== true && fcSeen) bad = true
+  if (!fcLive && fcSeen) bad = true
   if (typeof controllerRuntime !== "undefined" && controllerRuntime && controllerRuntime.health === "problem") bad = true
   var health = typeof cameraFeatures !== "undefined" && cameraFeatures ? ((cameraFeatures.features || {}).health || {}) : {}
   if (health.videoService === false) bad = true
@@ -154,9 +161,10 @@ Rectangle {
  readonly property real bitrateKbps: typeof linkDoctor !== "undefined" && linkDoctor && linkDoctor.details ? Number(linkDoctor.details.kbps || 0) : 0
  readonly property bool dishShown: linkKind === "starlink" && typeof starlinkDish !== "undefined" && starlinkDish !== null
  function fcColor() {
-  return telemetry.connected === true ? green : (fcSeen ? red : theme.unknown)
+  return fcLive ? green : (fcSeen ? red : theme.unknown)
  }
  function fcValue() {
+  if (telemetry.connected === true && !fcLive) return "дані не оновлюються"
   if (telemetry.connected !== true) return root.fcSeen ? "немає даних" : "не підключено"
   if (fresh("batteryVoltage")) return "АКБ " + Number(telemetry.batteryVoltage).toFixed(1).replace(".", ",") + " В"
   return "дані є"
@@ -270,6 +278,13 @@ Rectangle {
        color: encrypted ? theme.ok : theme.warn
        // Its own short-delay hint (owner, 2.0.43 tests: the row's 5 s hint was not seen).
        HoverHint { delay: 400; text: parent.encrypted ? "Канал зашифровано: зв’язок іде «Через ZeroTier»." : "Канал не зашифровано. Зашифрований зв’язок — «Через ZeroTier»." }
+      }
+      // Video always over UDP; «TCP» only when UDP does not get through and the spare way plays (owner, 2026-12-04).
+      Text {
+       objectName: "flightBarTcp" + modelData.number
+       visible: modelData.transport === "tcp"
+       text: "TCP"; color: theme.warn; font.pixelSize: 11; font.bold: true; font.family: theme.mono
+       HoverHint { delay: 400; text: "UDP не проходить, тому відео йде запасним способом, по TCP: затримка більша, при втратах картинка може зависати. Що робити — у «Зв’язок»." }
       }
       Button {
        objectName: "flightBarBitrateDown" + modelData.number

@@ -1,0 +1,67 @@
+"""A full frame from the camera when the video is damaged (owner, 2026-12-05).
+
+The camera sends a full picture only every so often (the presets' full-frame interval, 2 s in «Ощадливий»);
+the frames in between carry only what changed. A lost packet spoils the picture until the next full one.
+So when the station sees packets lost on the way, it asks the camera for a full frame at once (majestic's
+GET /request/idr): the picture heals in a frame instead of seconds, and the presets may keep a long interval,
+which leaves more bits for the picture. At most once a second; not in the simulation; never raises.
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+
+from PySide6.QtCore import QObject, Slot
+
+LOSS_PCT = 0.5  # the station's loss over the last seconds that counts as damage
+MIN_GAP_S = 1.0  # a full frame costs bits: not more often than this
+
+
+class KeyFrameRequester(QObject):
+    def __init__(self, call, host, simulating=lambda: False, clock=time.monotonic, run_async=True):
+        super().__init__()
+        self._call = call  # (host, path) -> {"state": ...}
+        self._host = host  # () -> the active camera's address for control, "" when none
+        self._simulating = simulating
+        self._clock = clock
+        self._run_async = run_async
+        self._last = None
+        self._busy = False
+        self.asked = 0  # how many times the camera was asked (for tests and the flight log)
+
+    def observe(self, loss_pct):
+        """Once a second: the loss the station measured on the video."""
+        try:
+            loss = float(loss_pct or 0)
+        except (TypeError, ValueError):
+            return False
+        return self.damaged() if loss >= LOSS_PCT else False
+
+    @Slot(result=bool)
+    def damaged(self):
+        """The video is damaged now (lost packets or a broken frame): ask for a full frame."""
+        if self._simulating() or self._busy:
+            return False
+        now = self._clock()
+        if self._last is not None and now - self._last < MIN_GAP_S:
+            return False
+        host = self._host()
+        if not host:
+            return False
+        self._last, self._busy = now, True
+        self.asked += 1
+
+        def work():
+            try:
+                self._call(host, "/request/idr")
+            except Exception:  # noqa: BLE001 - a full frame is a help, never a failure
+                pass
+            finally:
+                self._busy = False
+
+        if self._run_async:
+            threading.Thread(target=work, name="key-frame", daemon=True).start()
+        else:
+            work()
+        return True

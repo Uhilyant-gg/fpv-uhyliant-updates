@@ -13,8 +13,8 @@ class UiLanguagePolicyTests(unittest.TestCase):
                 "FirmwareCenter.qml",
                 "UpdatePanel.qml",
                 "DevicesPanel.qml",
-                "DiagnosticsPanel.qml",
                 "Main.qml",
+                "ConnectionPanel.qml",
             )
         }
 
@@ -56,12 +56,17 @@ class UiLanguagePolicyTests(unittest.TestCase):
         ):
             self.assertNotIn(obsolete, visible)
 
-    def test_diagnostics_surface_core_copy_is_ukrainian(self):
-        visible = self.visible(self.sources["DiagnosticsPanel.qml"])
-        for expected in ("Діагностика", "Телеметрія: ", "Мережа: ", "Експортувати діагностику", "Закрити", "Для чого"):
-            self.assertIn(expected, visible)
-        for obsolete in ("Diagnostics", "Telemetry: ", "Network: ", "Export", "Close"):
-            self.assertNotIn(obsolete, visible)
+    def test_developer_report_lives_in_connection(self):
+        # Owner, 2.0.46 tests: no «Діагностика» tab; the file for the developer is a line in «Зв’язок».
+        source = self.sources["ConnectionPanel.qml"]
+        for expected in (
+            '"Звіт"',
+            "файл для розробника, коли щось не працює",
+            '"Зберегти"',
+            "diagnosticsRuntime.export()",
+        ):
+            self.assertIn(expected, source)
+        self.assertNotIn('label: "Діагностика"', self.sources["Main.qml"])
 
     def test_backup_surface_explains_encryption_and_requires_confirmed_restore(self):
         source = self.sources["DataTransferPanel.qml"]

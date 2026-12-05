@@ -82,7 +82,7 @@ def make_frame(t):
 
 def test_frames_go_into_the_sink_and_the_end_is_reported_like_a_player_error():
     container = FakeContainer([make_frame(0.0), make_frame(1 / 30)])
-    player = llp.LowLatencyPlayer(opener=lambda source: (container, None))
+    player = llp.LowLatencyPlayer(opener=lambda source, transport: (container, None))
     sink = QVideoSink()
     shown, errors = [], []
     sink.videoFrameChanged.connect(lambda f: shown.append(f.startTime()))
@@ -100,7 +100,7 @@ def test_frames_go_into_the_sink_and_the_end_is_reported_like_a_player_error():
 def test_stop_ends_the_decoder_without_an_error_and_drops_its_frames():
     gate = threading.Event()
     container = FakeContainer([make_frame(0.0), make_frame(0.1)], gate=gate)
-    player = llp.LowLatencyPlayer(opener=lambda source: (container, None))
+    player = llp.LowLatencyPlayer(opener=lambda source, transport: (container, None))
     sink = QVideoSink()
     shown, errors = [], []
     sink.videoFrameChanged.connect(lambda f: shown.append(1))
@@ -116,7 +116,7 @@ def test_stop_ends_the_decoder_without_an_error_and_drops_its_frames():
 
 
 def test_an_open_failure_is_reported():
-    def fail(_source):
+    def fail(_source, _transport):
         raise OSError("Connection refused")
 
     player = llp.LowLatencyPlayer(opener=fail)
@@ -128,6 +128,146 @@ def test_an_open_failure_is_reported():
 
 
 def test_without_a_source_nothing_starts():
-    player = llp.LowLatencyPlayer(opener=lambda s: pytest.fail("must not open"))
+    player = llp.LowLatencyPlayer(opener=lambda s, t: pytest.fail("must not open"))
     player.play()
     assert player.playbackState == llp.STOPPED
+
+
+def test_a_camera_goes_over_udp_first():
+    tried = []
+    container = FakeContainer([make_frame(0.0)])
+
+    def opener(source, transport):
+        tried.append(transport)
+        return container, None
+
+    player = llp.LowLatencyPlayer(opener=opener)
+    seen = []
+    player.transportChanged.connect(lambda: seen.append(player.transport))
+    errors = []
+    player.errorOccurred.connect(lambda code, text: errors.append(text))
+    player.videoSink = QVideoSink()
+    player.source = "rtsp://camera/stream"
+    player.play()
+    assert pump(lambda: errors)
+    # A picture came over UDP: TCP is never tried; the end is the station's recovery's business.
+    assert tried == ["udp"] and seen[0] == "udp" and player.transport == ""
+
+
+def test_tcp_is_the_spare_way_when_udp_brings_nothing():
+    tried = []
+    good = FakeContainer([make_frame(0.0), make_frame(0.1)])
+
+    def opener(source, transport):
+        tried.append(transport)
+        if transport == "udp":
+            raise OSError("timed out")  # a router drops UDP: no packet in time
+        return good, None
+
+    player = llp.LowLatencyPlayer(opener=opener)
+    seen = []
+    player.transportChanged.connect(lambda: seen.append(player.transport))
+    errors = []
+    player.errorOccurred.connect(lambda code, text: errors.append(text))
+    player.videoSink = QVideoSink()
+    player.source = "rtsp://camera/stream"
+    player.play()
+    assert pump(lambda: errors)
+    assert tried == ["udp", "tcp"] and "tcp" in seen
+    assert errors == ["Відеопотік закінчився."]
+
+
+def test_files_and_pushed_video_are_opened_as_they_are():
+    assert llp.transports_for("rtsp://192.168.1.10/stream=0") == ["udp", "tcp"]
+    assert llp.transports_for("file:///tmp/push.sdp") == [""]
+    assert llp.transports_for("/tmp/video.mp4") == [""]
+
+
+class Stream:
+    """A live stream: a frame every 10 ms until closed or `count` frames."""
+
+    def __init__(self, count=400):
+        self.count, self.closed = count, False
+
+    def demux(self, _stream):
+        import time
+
+        for i in range(self.count):
+            if self.closed:
+                return
+            time.sleep(0.01)
+            yield FakePacket(make_frame(i / 100))
+
+    def close(self):
+        self.closed = True
+
+
+def run_player(opener, retry_s=None):
+    player = llp.LowLatencyPlayer(opener=opener)
+    if retry_s is not None:
+        player.udp_retry_s = retry_s
+    seen, errors = [], []
+    player.transportChanged.connect(lambda: seen.append(player.transport))
+    player.errorOccurred.connect(lambda code, text: errors.append(text))
+    player.videoSink = QVideoSink()
+    player.source = "rtsp://camera/stream"
+    return player, seen, errors
+
+
+def test_after_the_video_stopped_in_flight_udp_and_tcp_race_and_udp_wins_when_both_come():
+    tried = []
+
+    def opener(source, transport):
+        tried.append(transport)
+        return (FakeContainer([make_frame(0.0)]) if len(tried) == 1 else Stream(30)), None
+
+    player, seen, errors = run_player(opener)
+    player.play()
+    assert pump(lambda: errors)  # the picture came and stopped by itself: next time both at once
+    player.stop()
+    player.play()
+    assert pump(lambda: len(errors) == 2)
+    assert sorted(tried[1:]) == ["tcp", "udp"]
+    assert seen[-2] == "udp", seen  # both come at once: UDP is taken
+
+
+def test_in_the_race_tcp_wins_when_udp_brings_nothing():
+    calls = []
+
+    def opener(source, transport):
+        calls.append(transport)
+        if len(calls) == 1:
+            return FakeContainer([make_frame(0.0)]), None
+        if transport == "udp":
+            import time
+
+            time.sleep(0.2)
+            raise OSError("timed out")
+        return Stream(30), None
+
+    player, seen, errors = run_player(opener)
+    player.play()
+    assert pump(lambda: errors)
+    player.stop()
+    player.play()
+    assert pump(lambda: "tcp" in seen)
+
+
+def test_on_tcp_the_picture_moves_back_to_udp_when_it_gets_through():
+    opened = []
+
+    def opener(source, transport):
+        stream = Stream()
+        opened.append((transport, stream))
+        if transport == "udp" and len([t for t, _ in opened if t == "udp"]) == 1:
+            raise OSError("timed out")  # blocked at first
+        return stream, None
+
+    player, seen, errors = run_player(opener, retry_s=0.1)
+    player.play()
+    assert pump(lambda: "tcp" in seen)
+    assert pump(lambda: seen[-1] == "udp" and player.playing), seen
+    tcp_stream = [s for t, s in opened if t == "tcp"][0]
+    assert tcp_stream.closed, "the TCP session is closed once UDP plays"
+    assert errors == []
+    player.stop()

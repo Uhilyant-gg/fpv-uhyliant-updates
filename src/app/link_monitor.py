@@ -27,10 +27,9 @@ RESTORED_SHOWN_S = 3.0
 RETRY_EVERY_S = 10.0
 # The link graph on the flight bar: frames received in each of the last seconds.
 HISTORY_SECONDS = 60
-# While the video plays, a small copy of a frame is kept this often: when the link is lost the picture
-# stays under the OSD (owner, 2026-12-03), marked as the last frame, instead of going black.
-SNAPSHOT_EVERY_S = 1.0
-SNAPSHOT_WIDTH = 960
+# When the link is lost the picture stays under the OSD (owner, 2026-12-03), marked as the last frame, instead
+# of going black. Owner, 2026-12-05: the very last frame the camera sent, full size and not darkened — the newest
+# frame is only kept (a reference, no copy) and turned into a picture once, at the moment of the loss.
 
 
 class LinkMonitor(Simulated, QObject):
@@ -100,32 +99,35 @@ class LinkMonitor(Simulated, QObject):
     @Property(str, notify=changed)
     def lastFrameUrl(self):
         """The last frame before the link was lost (a file), shown under the OSD; "" while the video plays."""
+        if (v := self.simulated('lastFrameUrl')) is not NOT_SIMULATED:
+            return v
         return self._snapshot_url if self._lost_since is not None else ""
 
+    @Property(bool, notify=changed)
+    def lastFrameShown(self):
+        """The last frame before the loss is on the screen (the banner says so)."""
+        if (v := self.simulated('lastFrameShown')) is not NOT_SIMULATED:
+            return v
+        return self.lastFrameUrl != ""
+
     def _keep_snapshot(self, frame):
-        now = self._clock()
-        if self._snapshot_at is not None and now - self._snapshot_at < SNAPSHOT_EVERY_S:
+        self._snapshot = frame  # the newest frame; made into a picture only when the link is lost
+
+    def _write_snapshot(self):
+        """At the moment of the loss: the very last frame, full size, into a file for QML (a new name each time)."""
+        self._snapshot_url = ""
+        if self._snapshot is None:
             return
-        self._snapshot_at = now
         try:
-            image = frame.toImage()
+            image = self._snapshot.toImage()
         except (AttributeError, RuntimeError):
             return
         if image is None or image.isNull():
             return
-        if image.width() > SNAPSHOT_WIDTH:
-            image = image.scaledToWidth(SNAPSHOT_WIDTH)
-        self._snapshot = image
-
-    def _write_snapshot(self):
-        """At the moment of the loss: the kept frame into a file for QML (a new name each time)."""
-        self._snapshot_url = ""
-        if self._snapshot is None:
-            return
         self._snapshot_n += 1
         path = self._snapshot_dir / f"fpv-last-frame-{self._snapshot_n % 2}.jpg"
         try:
-            if self._snapshot.save(str(path), "JPG", 85):
+            if image.save(str(path), "JPG", 92):
                 self._snapshot_url = QUrl.fromLocalFile(str(path)).toString() + f"?n={self._snapshot_n}"
         except (OSError, RuntimeError):
             pass

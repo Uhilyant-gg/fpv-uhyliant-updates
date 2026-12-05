@@ -87,7 +87,7 @@ Item {
      id: card
      required property var modelData
      objectName: "recordingItem"
-     width: list.width - 14
+     width: list.width - theme.scrollGutter
      height: 56
      radius: 8
      color: cardHover.hovered ? theme.hover : theme.surface

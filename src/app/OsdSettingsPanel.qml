@@ -86,7 +86,7 @@ Item {
     // think of it — the preset, what is shown, how text looks, which elements, the centre marks, warnings.
     GridLayout {
      id: cards
-     width: settingsScroll.availableWidth - 12
+     width: settingsScroll.availableWidth - theme.scrollGutter
      columns: width > 880 ? 2 : 1
      columnSpacing: 14; rowSpacing: 14
 

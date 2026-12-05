@@ -11,6 +11,8 @@ Item {
  signal closeRequested()
  signal openPreflight()
  signal openFirmwareFor(string deviceId)
+ // The camera check report before / after a firmware update (was under «Діагностика», owner 2.0.46 tests).
+ signal openCameraReport()
  property var video: ({})
  property var telemetry: ({})
  property bool confirmReboot: false
@@ -25,7 +27,7 @@ Item {
  property color red: theme.bad
  property color grey: theme.textDim
 
- readonly property string deviceId: devicesModel.activeId
+ readonly property string deviceId: sim ? "" : devicesModel.activeId  // the simulated camera's id is ""
  readonly property string kind: connectionsRuntime.selected[deviceId] || ""
  readonly property var link: (connectionsRuntime.statuses[deviceId] || {})[kind] || ({})
  readonly property var facts: connectionsRuntime.cameraFacts[deviceId] || ({})
@@ -43,7 +45,10 @@ Item {
   var size = video.width && video.height ? video.width + "×" + video.height : ""
   return [size, linkMonitor.fps + " к/с"].filter(function(p) { return p !== "" }).join(" · ")
  }
+ // The flight controller's data arrive now (not only the old ones kept: «Обрив телеметрії» in the simulation).
+ readonly property bool fcLive: telemetry.connected === true && telemetry.health !== "stale"
  function fcValue() {
+  if (telemetry.connected === true && telemetry.health === "stale") return "дані не оновлюються"
   if (telemetry.connected !== true) return "немає даних від польотника"
   return "дані надходять" + (telemetry.provider && telemetry.provider !== "setup" ? " · " + telemetry.provider : "")
  }
@@ -99,11 +104,14 @@ Item {
   if (typeof extraWindows === "undefined" || !extraWindows) return []
   var wins = extraWindows.windows || [], out = []
   var list = extraWindows.sources || []
+  // In the simulation the frames follow the stream's preset and the scenarios, as on the flight bar.
+  var sim = root.sim ? setupSim.streams : null
   for (var i = 0; i < list.length; i++) {
    var s = list[i]
    if (s.kind === "map") continue
    var w = s.slot >= 0 ? (wins[s.slot] || {}) : {}
-   out.push({name: s.name, kind: s.kind, number: s.number, slot: s.slot, fps: w.fps || 0})
+   var simmed = sim && s.slot >= 0 ? sim[String(s.channel)] : null
+   out.push({name: s.name, kind: s.kind, number: s.number, slot: s.slot, fps: simmed ? simmed.fps : (w.fps || 0)})
   }
   return out
  }
@@ -171,7 +179,7 @@ Item {
   ScrollBar.vertical: ScrollBar { policy: hwScroll.contentHeight > hwScroll.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
  ColumnLayout {
   id: hwColumn
-  width: hwScroll.width - 12
+  width: hwScroll.width - theme.scrollGutter
   spacing: 6
 
   RowLayout {
@@ -271,8 +279,9 @@ Item {
     order: 22
     objectName: "hardwareAudio"
     title: "Звук"
-    value: cameraAudio.text
-    dot: cameraAudio.playing ? root.green : (cameraFeatures.micEnabled ? root.amber : root.grey)
+    // In the simulation: the sound panel's simulated controls (nothing plays).
+    value: root.sim ? setupSim.audioText : cameraAudio.text
+    dot: root.sim ? (setupSim.audioPlaying ? root.green : (setupSim.audio.mic === true ? root.amber : root.grey)) : (cameraAudio.playing ? root.green : (cameraFeatures.micEnabled ? root.amber : root.grey))
    }
 
    actions: [
@@ -283,6 +292,13 @@ Item {
      enabled: root.guardKnown && !cameraGuard.busy
      onClicked: cameraGuard.check()
      HoverHint { text: "Прочитати з камери прошивку, вільне місце, відеосервіс, сторожа, пам’ять і температуру. Нічого не змінює." }
+    },
+    Button {
+     objectName: "hardwareCameraReport"
+     visible: !root.sim
+     text: "Звіт до й після прошивки"
+     onClicked: root.openCameraReport()
+     HoverHint { text: "Зберегти звіт про камеру до прошивки й після неї (для перевірки оновлення на справжньому обладнанні)." }
     },
     // Restart the device (owner, 2026-12-03): now the camera, later the Raspberry Pi too. Asks first;
     // never while the drone is armed or its state is unknown.
@@ -377,13 +393,13 @@ Item {
     objectName: "hardwareFlightController"
     title: "Польотник"
     value: root.fcValue()
-    dot: root.telemetry.connected === true ? root.green : root.red
+    dot: root.fcLive ? root.green : root.red
    }
    Line_ {
     id: powerLine
     order: 2
     objectName: "hardwarePower"
-    visible: root.telemetry.connected === true
+    visible: root.fcLive
     title: "Живлення"
     value: root.powerValue()
     detail: "Банка: до 3,5 В — добре, 3,3–3,5 В — жовтий, нижче 3,3 В — червоний. Що польотник не надсилає, не показується."
@@ -393,7 +409,7 @@ Item {
     id: gpsLine
     order: 3
     objectName: "hardwareGps"
-    visible: root.telemetry.connected === true
+    visible: root.fcLive
     title: "GPS дрона"
     value: root.gpsValue()
     dot: root.telemetry.gpsFix === undefined || root.telemetry.gpsFix === null ? root.grey : (Number(root.telemetry.gpsFix) >= 3 ? root.green : root.amber)

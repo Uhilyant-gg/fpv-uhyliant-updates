@@ -666,7 +666,8 @@ ApplicationWindow {
     Shortcut {
         sequence: "M"
         enabled: pages.currentIndex === 1
-        onActivated: cameraAudio.toggleMute()
+        // In the simulation the sound panel's controls only look real: M flips them, nothing reaches the camera.
+        onActivated: setupMode ? setupSim.setAudio("muted", !setupSim.audio.muted) : cameraAudio.toggleMute()
     }
     Shortcut {
         sequence: "1"
@@ -742,7 +743,7 @@ ApplicationWindow {
         enabled: (connected) || setupMode
         onActivated: setupMode ? setupSim.toggleRecording() : dvrRuntime.toggle()
     }
-    // Service tools (diagnostics, camera firmware, hardware check) are not in the menu: Ctrl+Shift+D.
+    // Ctrl+Shift+D opens «Зв’язок» (the station's state and the file for the developer; owner, 2.0.46 tests).
     Shortcut {
         sequence: "Ctrl+Shift+D"
         onActivated: w.openService("")
@@ -840,6 +841,7 @@ ApplicationWindow {
             FlightBar {
                 id: flightBar
                 objectName: "flightBar"
+                mainTransport: player.transport
                 visible: !w.flightBarHidden
                 anchors.left: parent.left
                 anchors.right: parent.right
@@ -850,7 +852,8 @@ ApplicationWindow {
                 keysChannel: w.keysChannel
                 cameraName: w.setupMode ? "Симуляція" : devicesModel.activeName
                 presetName: videoPresets.label
-                linkKind: w.setupMode ? "starlink" : (connectionsRuntime.selected[devicesModel.activeId] || "")
+                // In the simulation the simulated camera (its id is "") and its simulated link.
+                linkKind: connectionsRuntime.selected[w.setupMode ? "" : devicesModel.activeId] || ""
                 linkKindLabel: {
                     var k = linkKind;
                     var types = connectionsRuntime.types;
@@ -859,10 +862,7 @@ ApplicationWindow {
                             return types[i].label;
                     return "";
                 }
-                linkStatus: w.setupMode ? ({
-                        state: "available",
-                        label: "48 мс"
-                    }) : ((connectionsRuntime.statuses[devicesModel.activeId] || {})[linkKind] || ({}))
+                linkStatus: (connectionsRuntime.statuses[w.setupMode ? "" : devicesModel.activeId] || {})[linkKind] || ({})
                 linkHistory: w.setupMode ? setupSim.linkHistory : linkMonitor.history
                 starlinkText: w.setupMode ? setupSim.starlinkText : ""
                 linkLost: w.setupMode ? setupSim.linkLost : linkMonitor.lost
@@ -973,7 +973,7 @@ ApplicationWindow {
                 // Setting up the flight screen: a picture that moves stands in for the camera's video.
                 Image {
                     objectName: "setupVideo"
-                    visible: w.setupMode && !setupSim.videoEffect.lost
+                    visible: w.setupMode && (!setupSim.videoEffect.lost || setupSim.videoEffect.lastFrame === true)
                     source: "setup-view.jpg"
                     fillMode: Image.PreserveAspectCrop
                     // Swapped with a window (the map on the big screen): the picture takes that window's place, like the video.
@@ -986,7 +986,7 @@ ApplicationWindow {
                     x: box ? box.x : -parent.width * 0.06 + Math.sin(phase) * parent.width * 0.05
                     y: box ? box.y : -parent.height * 0.06 + Math.cos(phase * 0.7) * parent.height * 0.04
                     NumberAnimation on phase {
-                        running: w.setupMode && !setupSim.paused
+                        running: w.setupMode && !setupSim.paused && setupSim.videoEffect.frozen !== true
                         from: 0
                         to: Math.PI * 2
                         duration: 24000
@@ -998,7 +998,7 @@ ApplicationWindow {
                     id: setupDemo
                     objectName: "setupDemoVideo"
                     readonly property string url: w.setupMode ? extraWindows.demoUrl("demo-main") : ""
-                    // A bad simulated link: the picture holds, then goes; lost packets make it stutter.
+                    // A bad simulated link: the picture holds its last frame (as linkMonitor.lastFrameUrl); lost packets make it stutter.
                     // The simulated link and this stream's simulated preset (a weak one: a softer picture).
                     readonly property var effect: Object.assign({}, setupSim.videoEffect, {
                         soft: (setupSim.videoEffect.softs || {})["0"] || 0
@@ -1012,7 +1012,7 @@ ApplicationWindow {
                             w.demoSync(setupDemoPlayer);
                         }
                     }
-                    visible: url !== "" && effect.lost !== true
+                    visible: url !== "" && (effect.lost !== true || effect.lastFrame === true)
                     readonly property var box: videoOut.box
                     x: box ? box.x : 0
                     y: box ? box.y : 0
@@ -1077,6 +1077,12 @@ ApplicationWindow {
                             id: demoZoom
                             objectName: "demoVideoZoom"
                         }
+                    }
+                    // The link is lost: the last picture stays as it was (owner: not darkened), like the real «lastFrame».
+                    Item {
+                        objectName: "setupLastFrame"
+                        anchors.fill: parent
+                        visible: setupDemo.effect.lastFrame === true
                     }
                     // The licence of the teaching video asks to name its author.
                     Text {
@@ -1358,7 +1364,7 @@ ApplicationWindow {
                         objectName: "mainVideoZoom"
                         enabled: !w.setupMode
                     }
-                    // The link is lost: the last frame stays under the OSD instead of black (the banner says so).
+                    // The link is lost: the very last frame stays under the OSD instead of black (the banner says so).
                     Image {
                         objectName: "lastFrame"
                         anchors.fill: parent
@@ -1367,10 +1373,7 @@ ApplicationWindow {
                         fillMode: Image.PreserveAspectFit
                         cache: false
                         asynchronous: true
-                        Rectangle {
-                            anchors.fill: parent
-                            color: "#40000000"
-                        }
+                        // Not darkened (owner, 2026-12-05): the last frame as the camera saw it.
                     }
                 }
                 // The older single second stream keeps an output; its window is replaced by the windows below.
@@ -1426,8 +1429,8 @@ ApplicationWindow {
                         Text {
                             objectName: "linkBannerFrozen"
                             anchors.horizontalCenter: parent.horizontalCenter
-                            visible: linkMonitor.lost && linkMonitor.lastFrameUrl !== ""
-                            text: "На екрані — останній кадр перед втратою"
+                            visible: linkMonitor.lost && linkMonitor.lastFrameShown
+                            text: "На екрані — останній кадр перед втратою" + (flightBar.linkLostSeconds > 0 ? " · " + flightBar.linkLostSeconds + " с тому" : "")
                             color: "white"
                             font.pixelSize: 14
                         }
@@ -1813,13 +1816,14 @@ ApplicationWindow {
     function openVehicleSettings(key) {
         openStationSettings(key || "controller");
     }
-    // No «Сервіс» any more (owner, 2.0.44 tests): firmware = the camera card button, diagnostics in the station settings.
+    // No «Сервіс» any more (owner, 2.0.44 tests): firmware = the camera card button; no «Діагностика» (2.0.46
+    // tests): its file for the developer is the «Звіт» line in «Зв’язок».
     function openService(key) {
         if (key === "firmware") {
             firmwarePopup.open();
             return;
         }
-        openStationSettings("diagnostics");
+        connectionPopup.open();
     }
     CenterPopup {
         id: stationSettingsPopup
@@ -1862,19 +1866,13 @@ ApplicationWindow {
                             key: "station",
                             label: "Перенесення даних",
                             detail: "Копія у файл і відновлення"
-                        },
-                        {
-                            key: "diagnostics",
-                            label: "Діагностика",
-                            detail: "Стан і файл для пошуку проблем"
                         }
                     ]
                     pages: ({
                             controller: controllerPage,
                             recording: recordingSettingsPage,
                             broadcast: broadcastPage,
-                            station: stationPage,
-                            diagnostics: diagnosticsPage
+                            station: stationPage
                         })
                     onCloseRequested: stationSettingsPopup.close()
 
@@ -1899,28 +1897,6 @@ ApplicationWindow {
                         id: stationPage
                         DataTransferPanel {
                             onCloseRequested: stationSettingsPopup.close()
-                        }
-                    }
-                    // The camera check report (before / after an update) is one button under the diagnostics.
-                    Component {
-                        id: diagnosticsPage
-                        ColumnLayout {
-                            spacing: 10
-                            property bool inHub: true
-                            DiagnosticsPanel {
-                                inHub: true
-                                Layout.fillWidth: true
-                                Layout.fillHeight: true
-                            }
-                            Button {
-                                objectName: "serviceHardwareE2E"
-                                text: "Перевірка камери на обладнанні (звіт до й після прошивки)"
-                                Layout.preferredHeight: theme.target
-                                onClicked: {
-                                    stationSettingsPopup.close();
-                                    hardwareE2EPopup.open();
-                                }
-                            }
                         }
                     }
                 }
@@ -2018,6 +1994,8 @@ ApplicationWindow {
         objectName: "instructionsPopup"
         maxWidth: 760
         maxHeight: 820
+        // Long texts: a dense background, nothing of the screen behind shows through the words.
+        fill: theme.glassDense
         onAboutToShow: instructionsContent.active = true
         onClosed: instructionsContent.active = false
         contentItem: Loader {
@@ -2028,6 +2006,7 @@ ApplicationWindow {
                 InstructionsPanel {
                     anchors.fill: parent
                     anchors.margins: 16
+                    transport: player.transport
                     openKey: w.instructionsGuide
                     onCloseRequested: instructionsPopup.close()
                 }
@@ -2152,7 +2131,7 @@ ApplicationWindow {
                     }
                     onOpenDiagnostics: function () {
                         preflightPopup.close();
-                        diagnostics.open();
+                        connectionPopup.open();
                     }
                     onOpenFirmwareFor: function (deviceId) {
                         preflightPopup.close();
@@ -2399,6 +2378,10 @@ ApplicationWindow {
                         hardwarePopup.close();
                         w.openFirmwareFor(deviceId);
                     }
+                    onOpenCameraReport: {
+                        hardwarePopup.close();
+                        hardwareE2EPopup.open();
+                    }
                     onOpenPreflight: {
                         hardwarePopup.close();
                         preflightPopup.open();
@@ -2484,6 +2467,7 @@ ApplicationWindow {
                 ConnectionPanel {
                     anchors.fill: parent
                     anchors.margins: 16
+                    transport: player.transport
                     history: flightBar.history
                     outages: flightBar.outages
                     linkLabel: flightBar.linkKindLabel
@@ -2491,6 +2475,10 @@ ApplicationWindow {
                     lastCause: typeof starlinkDish !== "undefined" && starlinkDish ? starlinkDish.lastOutageCause : ""
                     outageList: linkDoctor.outages
                     onCloseRequested: connectionPopup.close()
+                    onOpenUdpGuide: {
+                        connectionPopup.close();
+                        w.openInstructions("udp");
+                    }
                     onMeasureDelay: {
                         connectionPopup.close();
                         delayPopup.open();
@@ -2518,26 +2506,6 @@ ApplicationWindow {
                     anchors.fill: parent
                     anchors.margins: 16
                     onCloseRequested: starlinkPopup.close()
-                }
-            }
-        }
-    }
-    CenterPopup {
-        id: diagnostics
-        objectName: "diagnostics"
-        maxWidth: 860
-        maxHeight: 640
-        onAboutToShow: diagnosticsContent.active = true
-        contentItem: Loader {
-            id: diagnosticsContent
-            objectName: "diagnosticsContent"
-            anchors.fill: parent
-            active: false
-            sourceComponent: Component {
-                DiagnosticsPanel {
-                    anchors.fill: parent
-                    anchors.margins: 16
-                    onCloseRequested: diagnostics.close()
                 }
             }
         }

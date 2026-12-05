@@ -12,6 +12,7 @@ import threading
 import time
 
 from PySide6.QtCore import Property, QObject, Signal, Slot
+from simulation import NOT_SIMULATED, Simulated
 
 SERVERS = (
     ("Cloudflare", "1.1.1.1"),
@@ -64,7 +65,7 @@ def summary(results: list[dict]) -> str:
     return f"Інтернет працює · найкраще {best} мс"
 
 
-class DnsPingRuntime(QObject):
+class DnsPingRuntime(Simulated, QObject):
     changed = Signal()
     _done = Signal(list)
 
@@ -78,23 +79,31 @@ class DnsPingRuntime(QObject):
 
     @Property(bool, notify=changed)
     def running(self):
+        if (v := self.simulated('running')) is not NOT_SIMULATED:
+            return v
         return self._running
 
     @Property("QVariantList", notify=changed)
     def results(self):
+        if (v := self.simulated('results')) is not NOT_SIMULATED:
+            return v
         return self._results
 
     @Property(str, notify=changed)
     def summary(self):
+        if (v := self.simulated('summary')) is not NOT_SIMULATED:
+            return v
         return summary(self._results)
 
     @Property(str, notify=changed)
     def checkedAt(self):
+        if (v := self.simulated('checkedAt')) is not NOT_SIMULATED:
+            return v
         return self._at
 
     @Slot()
     def run(self):
-        if self._running:
+        if self._running or self.simulating:  # the simulation reaches no server: its answer is shown
             return
         self._running = True
         self.changed.emit()

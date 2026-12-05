@@ -208,7 +208,7 @@ Item {
    visible: root.logOpen && root.known && cameraFlash.way === "uart"
    Layout.fillWidth: true
    Layout.preferredHeight: 160
-   TextArea { readOnly: true; text: cameraFlash.log; font.family: theme.mono; font.pixelSize: 11; wrapMode: TextEdit.WrapAnywhere }
+   TextArea { readOnly: true; rightPadding: theme.scrollGutter; text: cameraFlash.log; font.family: theme.mono; font.pixelSize: 11; wrapMode: TextEdit.WrapAnywhere }
   }
   Item { Layout.fillHeight: true }
  }

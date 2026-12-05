@@ -65,7 +65,7 @@ Item {
    ScrollBar.vertical: ScrollBar { policy: history.contentHeight > history.height ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded }
    delegate: ColumnLayout {
     required property var modelData
-    width: history.width - 14
+    width: history.width - theme.scrollGutter
     spacing: 4
     RowLayout {
      spacing: 8

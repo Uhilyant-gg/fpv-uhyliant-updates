@@ -84,7 +84,7 @@ Item {
    contentWidth: availableWidth
 
    ColumnLayout {
-    width: scroll.availableWidth
+    width: scroll.availableWidth - theme.scrollGutter
     spacing: 12
 
     Rectangle {

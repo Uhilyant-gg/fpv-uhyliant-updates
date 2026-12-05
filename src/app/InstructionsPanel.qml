@@ -10,6 +10,8 @@ Item {
  id: root
  signal closeRequested()
  readonly property bool known: typeof radioSetup !== "undefined" && radioSetup !== null
+ // How the main video comes now (LowLatencyPlayer.transport): "udp", "tcp" or "" (no video) — for the UDP guide.
+ property string transport: ""
 
  Component.onCompleted: if (known) radioSetup.setWatching(true)
  Component.onDestruction: if (known) radioSetup.setWatching(false)
@@ -93,7 +95,7 @@ Item {
    contentWidth: availableWidth
 
    ColumnLayout {
-    width: scroll.availableWidth
+    width: scroll.availableWidth - theme.scrollGutter
     spacing: 14
 
     Text { text: "Натисніть на інструкцію, щоб її розгорнути."; color: theme.textDim; font.pixelSize: 12; Layout.fillWidth: true }
@@ -152,6 +154,73 @@ Item {
      body: "Поворушіть стіки й тумблери — кожен канал рухається так само, як у моніторі каналів пульта. Далі там же призначте тумблери (шторка, потоки, пресет, запис, зум) і один раз налаштуйте стіки."
     }
 
+    }
+
+    // Owner, 2026-12-04: a detailed instruction for UDP (video always over UDP, TCP only the spare way).
+    Guide {
+    key: "udp"
+    title: "Відео по UDP: найменша затримка"
+    summary: root.transport === "udp" ? "✓ Зараз відео йде по UDP" : (root.transport === "tcp" ? "⚠ Зараз відео йде по TCP — дивіться кроки нижче" : "Що робити, якщо в рядку камери жовте «TCP»")
+    Text {
+     text: "Станція завжди бере відео з камери по <b>UDP</b>: втрачений пакет просто пропадає, а наступні кадри не чекають на нього. Тому затримка найменша, а при поганому зв’язку картинка лише на мить «сиплеться», а не зависає. Якщо UDP не доходить, станція сама вмикає запасний спосіб — <b>TCP</b>: відео є, але затримка більша, а при втратах воно може зависати. Тоді в рядку камери на польотній панелі видно жовте <b>«TCP»</b>."
+     color: theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true; textFormat: Text.StyledText
+    }
+    Step {
+     objectName: "instructionsUdpStep1"
+     number: 1
+     done: root.transport === "udp"
+     title: "Перевірте, як іде відео зараз"
+     body: "Польотна панель: біля «Кам 1» немає жовтого «TCP» — усе добре. Або «Зв’язок» → рядок «Спосіб відео»: «UDP» (зелена крапка) чи «TCP (запасний)» (жовта)."
+     Text {
+      objectName: "instructionsUdpNow"
+      text: root.transport === "udp" ? "✓ Зараз: UDP" : (root.transport === "tcp" ? "Зараз: TCP (запасний) — UDP не доходить" : "Зараз відео немає — перевірте після підключення до камери")
+      color: root.transport === "udp" ? theme.ok : (root.transport === "tcp" ? theme.warn : theme.textDim)
+      font.pixelSize: 13; font.bold: true; wrapMode: Text.WordWrap; Layout.fillWidth: true
+     }
+    }
+    Step {
+     number: 2
+     title: "Найнадійніше: одна мережа або «Через ZeroTier»"
+     body: "Коли станція і камера в одній локальній мережі (один роутер чи точка доступу), UDP проходить завжди. Через інтернет виберіть на картці камери «Через ZeroTier»: відео йде всередині захищеного каналу, і роутери чи провайдер UDP не блокують. Канал ще й зашифрований (зелений замок)."
+    }
+    Step {
+     objectName: "instructionsUdpStep3"
+     number: 3
+     readonly property bool fwKnown: typeof videoFirewall !== "undefined" && videoFirewall !== null
+     done: fwKnown && videoFirewall.state === "ok"
+     title: "Дозвольте станції UDP у брандмауері Windows"
+     body: "Найпростіше: натисніть <b>«Дозволити UDP»</b> нижче — станція сама додасть правило для себе (Windows один раз спитає дозвіл, натисніть «Так»). Вручну: коли Windows уперше питає «Дозволити доступ?» для FPV Uhyliant — натисніть <b>«Дозволити»</b> і поставте обидві галочки: «Приватні» і «Загальнодоступні» мережі. Якщо колись натиснули «Скасувати»: Пуск → «Брандмауер Захисника Windows» → «Дозволити взаємодію з програмою через брандмауер» → «Змінити параметри» → знайдіть <b>FPV-Uhyliant</b> (немає в списку — «Дозволити іншу програму…» і виберіть FPV-Uhyliant.exe у папці станції) → обидві галочки → OK. Антивірус зі своїм брандмауером: так само дозвольте йому FPV-Uhyliant.exe."
+     Text {
+      objectName: "instructionsUdpFirewall"
+      visible: parent.parent.fwKnown && text !== ""
+      text: parent.parent.fwKnown ? videoFirewall.text : ""
+      color: parent.parent.fwKnown && videoFirewall.state === "ok" ? theme.ok : theme.text
+      font.pixelSize: 13; font.bold: true; wrapMode: Text.WordWrap; Layout.fillWidth: true
+     }
+     Button {
+      objectName: "instructionsAllowUdp"
+      visible: parent.parent.fwKnown && videoFirewall.needed
+      text: "Дозволити UDP"
+      onClicked: videoFirewall.allow()
+     }
+    }
+    Step {
+     number: 4
+     title: "Прямо через інтернет: «Адреса станції» або «Адреса камери»"
+     body: "«Адреса станції»: камера сама шле відео на цей ПК по UDP. У налаштуваннях камери натисніть «Прив’язати до цієї мережі» — станція відкриє порт на роутері сама; там же видно номер порту (5600, 5602…). Якщо роутер не дає відкрити його автоматично, відкрийте цей порт <b>UDP</b> на роутері вручну і направте на цей ПК. «Адреса камери» (наприклад, IPv6 від Starlink): якщо роутер станції блокує вхідний UDP, увімкніть ZeroTier (крок 2)."
+    }
+    Step {
+     number: 5
+     title: "Мережі, які блокують UDP"
+     body: "Деякі мережі не пропускають UDP взагалі: готельний чи офісний Wi-Fi, частина мобільних операторів, VPN. У таких мережах вмикайте «Через ZeroTier» — він сам знаходить шлях, навіть через ретранслятор."
+    }
+    Step {
+     objectName: "instructionsUdpStep6"
+     number: 6
+     done: root.transport === "udp"
+     title: "Нічого перезапускати не треба"
+     body: "Поки відео йде по TCP, станція раз на 30 секунд сама перевіряє UDP і, щойно він проходить, переводить відео на нього без перерви. Якщо відео обірветься в польоті, станція одночасно пробує UDP і TCP і бере те, що першим дасть картинку."
+    }
     }
 
     Text { objectName: "instructionsMessage"; visible: text !== ""; text: root.known ? radioSetup.message : ""; color: theme.warn; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }

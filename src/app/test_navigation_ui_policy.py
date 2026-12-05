@@ -31,9 +31,11 @@ class NavigationUiPolicyTests(unittest.TestCase):
         for removed in ('label: "Політ"', 'label: "Пристрої"'):
             self.assertNotIn(removed, self.home)
         # Owner (2.0.44 tests, option 1): no «Сервіс» in the menu: the firmware update is the camera card's
-        # «Оновити», flashing without a network is in «+ Додати пристрій», the diagnostics in the station settings.
+        # «Оновити», flashing without a network is in «+ Додати пристрій». No «Діагностика» tab (2.0.46 tests):
+        # the old diagnostics entry points open «Зв’язок», where the file for the developer is.
         self.assertNotIn('action: "service"', self.home)
-        self.assertIn('diagnostics:diagnosticsPage', self.main)
+        self.assertNotIn('diagnosticsPage', self.main)
+        self.assertIn('return}connectionPopup.open()}', self.main)
         self.assertIn('onFlashRequested:{devices.close();flashPopup.open()}', self.main)
         # Owner (2026-12-02): the flight-screen setup is «Польотний екран з симуляцією» now.
         self.assertEqual(self.home.count('симуляцією'), 1, 'one entry, the flight-screen simulation')

@@ -227,12 +227,7 @@ class StarlinkRuntime(Simulated, QObject):
 
     def warning(self) -> str:
         """A problem the dish reports while the video still plays (for the link doctor)."""
-        if not self._available:
-            return ""
-        if self._data.get("currentlyObstructed"):
-            return "Starlink: перешкода в небі зараз"
-        alerts = self._data.get("alerts") or []
-        return f"Starlink: {alerts[0]}" if alerts else ""
+        return sd.warning(self._data) if self._available else ""
 
     # --- control ---------------------------------------------------------------
     @Slot(bool)

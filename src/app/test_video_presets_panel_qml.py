@@ -96,7 +96,7 @@ app.processEvents()
 assert runtime.activeKey == '' and not sent, 'a click here opens the settings, it does not switch'
 editors = all_named('videoPresetEditor')
 assert len(editors) == 1 and editors[0].property('visible')
-assert all_named('videoPresetName')[0].property('text') == 'Слабкий канал'
+assert all_named('videoPresetName')[0].property('text') == 'Ощадливий'
 rows[7].clicked.emit()
 app.processEvents()
 assert len(all_named('videoPresetEditor')) == 1, 'one preset open at a time'

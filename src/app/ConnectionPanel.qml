@@ -10,9 +10,12 @@ Item {
  signal closeRequested()
  signal openStarlink()
  signal measureDelay()
+ signal openUdpGuide()
  // Everything about the network and the link lives here (owner, 2026-12-02): the channel, the
  // internet on this PC, ZeroTier, the dish in short, the charts and the PC network in detail.
- readonly property string deviceId: typeof devicesModel !== "undefined" && devicesModel ? devicesModel.activeId : ""
+ // In the simulation: the simulated camera (its id is "") and its simulated link.
+ readonly property bool sim: typeof setupSim !== "undefined" && setupSim !== null && setupSim.active
+ readonly property string deviceId: !sim && typeof devicesModel !== "undefined" && devicesModel ? devicesModel.activeId : ""
  readonly property string kind: typeof connectionsRuntime !== "undefined" && connectionsRuntime ? (connectionsRuntime.selected[deviceId] || "") : ""
  readonly property var link: typeof connectionsRuntime !== "undefined" && connectionsRuntime ? ((connectionsRuntime.statuses[deviceId] || {})[kind] || ({})) : ({})
  readonly property var doctor: typeof linkDoctor !== "undefined" && linkDoctor ? (linkDoctor.details || ({})) : ({})
@@ -35,6 +38,8 @@ Item {
  property string lastCause: ""
  property var outageList: []  // this flight's outages: {time, seconds, side, cause}
  property bool starlink: false
+ // How the main video comes: "udp", "tcp" (the spare way when UDP does not get through) or "" (owner, 2026-12-04).
+ property string transport: ""
 
  function last(name) { var v = root.history[name] || []; return v.length ? v[v.length - 1] : null }
  function num(v, digits) { return v === null || v === undefined || v < 0 ? "—" : Number(v).toFixed(digits || 0).replace(".", ",") }
@@ -91,7 +96,7 @@ Item {
   contentWidth: availableWidth
   ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
   ColumnLayout {
-   width: scroll.availableWidth
+   width: scroll.availableWidth - theme.scrollGutter
    spacing: 10
    RowLayout {
     Layout.fillWidth: true
@@ -155,6 +160,30 @@ Item {
    }
    // The whole delay, lens to screen (owner, 2026-12-03): measured on request with a flashing square.
    CompactLine {
+    objectName: "connectionTransport"
+    visible: root.transport !== ""
+    title: "Спосіб відео"
+    value: root.transport === "tcp" ? "TCP (запасний) · UDP не проходить" : "UDP"
+    detail: root.transport === "tcp"
+     ? "Відео має йти по UDP: так втрачений пакет не затримує наступні кадри. Зараз UDP від камери не доходить, і станція показує відео по TCP — затримка більша. Причина зазвичай у роутері, брандмауері або мережі провайдера. Що зробити: підключіться «Через ZeroTier» або в тій самій локальній мережі; дозвольте програмі станції вхідний UDP у брандмауері Windows (кнопка «Дозволити UDP», якщо вона є). Станція раз на 30 секунд сама перевіряє UDP і, щойно він проходить, повертає відео на нього без перерви."
+     : "Відео йде по UDP: без очікування втрачених пакетів, найменша затримка."
+    dot: root.transport === "tcp" ? theme.warn : theme.ok
+    Button {
+     objectName: "connectionAllowUdp"
+     visible: root.transport === "tcp" && typeof videoFirewall !== "undefined" && videoFirewall !== null && videoFirewall.needed
+     height: 28; font.pixelSize: 12; text: "Дозволити UDP"
+     onClicked: videoFirewall.allow()
+     HoverHint { text: "Станція сама дозволить відео по UDP у брандмауері Windows. Windows один раз спитає дозвіл — натисніть «Так»." }
+    }
+    Button {
+     objectName: "connectionUdpGuide"
+     visible: root.transport === "tcp"
+     height: 28; font.pixelSize: 12; flat: true; text: "Як увімкнути UDP ›"
+     onClicked: root.openUdpGuide()
+     HoverHint { text: "Відкрити інструкцію «Відео по UDP»: що перевірити й що зробити." }
+    }
+   }
+   CompactLine {
     objectName: "connectionVideoDelay"
     readonly property bool known: typeof videoDelay !== "undefined" && videoDelay !== null
     readonly property bool parts: root.split.total !== undefined
@@ -178,8 +207,9 @@ Item {
    }
    // The PC network (owner, 2026-12-04: no «Мережа ПК детально»): one line, «Виправити» only when the
    // station has a fix that can help. Read in the background (owner, 2.0.43 tests: it had no data and the
-   // old «Виправити» stalled the video); the diagnostics file is in «Сервіс» → «Діагностика».
+   // old «Виправити» stalled the video); the file for the developer is the last line here.
    CompactLine {
+    id: pcLine
     objectName: "connectionNetwork"
     readonly property var pc: root.pcKnown ? pcNetwork.state : ({})
     title: "Мережа ПК"
@@ -188,7 +218,8 @@ Item {
     dot: pc.state === "ready" ? theme.ok : (pc.state === "problem" ? theme.bad : (pc.state === "attention" ? theme.warn : theme.textDim))
     Button {
      objectName: "connectionNetworkFix"
-     visible: parent.pc.fix === true
+     // By id: the button sits in the line's button row, which has no `pc` (it was always shown).
+     visible: pcLine.pc.fix === true
      text: "Знайти камеру"; flat: true; font.pixelSize: 12
      onClicked: pcNetwork.fix()
      HoverHint { text: "Станція ще раз пошукає камеру в мережах цього ПК (у фоні, відео не зупиняється)." }
@@ -226,6 +257,36 @@ Item {
      enabled: typeof dnsPing !== "undefined" && dnsPing !== null && !dnsPing.running
      onClicked: dnsPing.run()
      HoverHint { text: "Станція тричі звертається до Cloudflare 1.1.1.1, Google 8.8.8.8 і Quad9 9.9.9.9 і показує найкращий час відповіді, мс. Займає кілька секунд." }
+    }
+   }
+   // The file for the developer (owner, 2.0.46 tests: no separate «Діагностика» tab; its state lines were
+   // already here). A safe fix the station knows is offered on the same line.
+   CompactLine {
+    id: reportRow
+    objectName: "connectionReport"
+    readonly property bool known: typeof diagnosticsRuntime !== "undefined" && diagnosticsRuntime !== null
+    readonly property var fix: known ? ((diagnosticsRuntime.snapshot.networkHealth || {}).remediation || null) : null
+    property string saved: ""
+    title: "Звіт"
+    value: saved !== "" ? "збережено" : (fix ? "станція може виправити: " + fix.title : "файл для розробника, коли щось не працює")
+    detail: saved !== "" ? saved : "Без паролів і ключів."
+    dot: saved !== "" ? theme.ok : (fix ? theme.warn : theme.textDim)
+    Row {
+     spacing: 4
+     Button {
+      objectName: "connectionReportFix"
+      visible: reportRow.fix !== null
+      height: 28; font.pixelSize: 12; flat: true; text: "Виправити"
+      onClicked: diagnosticsRuntime.applyRemediation(reportRow.fix.action)
+      HoverHint { text: "Виконати лише цю безпечну дію станції й знову перевірити стан." }
+     }
+     Button {
+      objectName: "connectionReportSave"
+      enabled: reportRow.known
+      height: 28; font.pixelSize: 12; flat: true; text: "Зберегти"
+      onClicked: reportRow.saved = diagnosticsRuntime.export()
+      HoverHint { text: "Зберегти файл зі станом станції для розробника (без паролів і ключів)." }
+     }
     }
    }
    }

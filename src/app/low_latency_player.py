@@ -15,6 +15,7 @@ dropped, never queued): the picture is never late because the screen was busy.
 from __future__ import annotations
 
 import threading
+import time
 from urllib.parse import urlparse
 from urllib.request import url2pathname
 
@@ -27,6 +28,29 @@ QML_IMPORT_MAJOR_VERSION = 1
 
 STOPPED, PLAYING = 0, 1  # MediaPlayer.StoppedState, MediaPlayer.PlayingState
 OPEN_TIMEOUT_S = 8.0
+# Camera video always goes over UDP first (owner, 2026-12-04: no waiting for lost packets). When nothing comes
+# over UDP this long (a router or firewall drops it), the same stream is opened over TCP as the spare way:
+# the video plays with a bigger delay and the station says so (transport = "tcp").
+UDP_OPEN_TIMEOUT_S = 4.0
+# Owner, 2026-12-04 (option 1): when the video stops in flight, the next open tries UDP and TCP at once and
+# takes the first picture (UDP when both come within PREFER_UDP_S); while on TCP, UDP is tried again in the
+# background every UDP_RETRY_S and the picture moves back to it without a gap.
+PREFER_UDP_S = 0.3
+UDP_RETRY_S = 30.0
+
+
+class _Cancelled(Exception):
+    pass
+
+
+def _close(container):
+    if container is not None:
+        try:
+            container.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
 READ_TIMEOUT_S = 2.0  # no packet this long: the stream is gone, the station's recovery opens it again
 # FFmpeg's own buffers off: no probing beyond the first packets, no reordering queue, frames out at once.
 DEMUX_OPTIONS = {
@@ -50,6 +74,12 @@ def media_target(source: str) -> tuple[str, str | None]:
     if source.lower().endswith(".sdp"):
         return source, "sdp"
     return source, None
+
+
+def transports_for(source: str) -> list[str]:
+    """How a stream is tried: an RTSP camera over UDP, then TCP; anything else as it is."""
+    target, _fmt = media_target(source)
+    return ["udp", "tcp"] if target.lower().startswith(("rtsp://", "rtsps://")) else [""]
 
 
 def frame_to_qt(frame) -> QVideoFrame | None:
@@ -88,8 +118,10 @@ class LowLatencyPlayer(QObject):
     playingChanged = Signal()
     playbackStateChanged = Signal()
     errorOccurred = Signal(int, str)
+    transportChanged = Signal()
     _frameReady = Signal(int)
-    _ended = Signal(int, str)
+    _ended = Signal(int, str, bool)
+    _opened = Signal(int, str)
 
     def __init__(self, parent=None, opener=None):
         super().__init__(parent)
@@ -102,8 +134,13 @@ class LowLatencyPlayer(QObject):
         self._lock = threading.Lock()
         self._pending = None  # (generation, QVideoFrame): only the newest waits for the screen
         self._opener = opener or self._open
+        self._transport = ""
+        # The last run that showed a picture ended by itself (the video stopped in flight): race next time.
+        self._race_next = False
+        self.udp_retry_s = UDP_RETRY_S
         self._frameReady.connect(self._show)
         self._ended.connect(self._on_ended)
+        self._opened.connect(self._on_opened)
 
     # --- like MediaPlayer ---------------------------------------------------------------------------------
     def _get_source(self):
@@ -158,6 +195,11 @@ class LowLatencyPlayer(QObject):
     def playbackState(self):
         return self._state
 
+    @Property(str, notify=transportChanged)
+    def transport(self):
+        """How the video comes now: "udp", "tcp" (the spare way, bigger delay) or "" (not playing / a file)."""
+        return self._transport
+
     @Slot()
     def play(self):
         if not self._source:
@@ -174,10 +216,11 @@ class LowLatencyPlayer(QObject):
             self._pending = None
         self._set_playing(False)
         self._set_state(STOPPED)
+        self._set_transport("")
 
     # --- the decoder thread ---------------------------------------------------------------------------------
     @staticmethod
-    def _open(source):
+    def _open(source, transport=""):
         import av
 
         target, fmt = media_target(source)
@@ -186,7 +229,13 @@ class LowLatencyPlayer(QObject):
             # A recorded file: «nobuffer» would drop what was read while probing (a live stream only loses
             # the packets before its next key frame).
             options.pop("fflags")
-        container = av.open(target, format=fmt, options=options, timeout=(OPEN_TIMEOUT_S, READ_TIMEOUT_S))
+        open_timeout = OPEN_TIMEOUT_S
+        if transport:
+            # Only this way: FFmpeg's own silent switch from UDP to TCP is off, the station decides.
+            options["rtsp_transport"] = transport
+            if transport == "udp":
+                open_timeout = UDP_OPEN_TIMEOUT_S
+        container = av.open(target, format=fmt, options=options, timeout=(open_timeout, READ_TIMEOUT_S))
         stream = container.streams.video[0]
         # One decoding thread: FFmpeg's frame threads hold one frame each, so more threads = more delay.
         stream.codec_context.thread_type = "NONE"
@@ -194,37 +243,150 @@ class LowLatencyPlayer(QObject):
         return container, stream
 
     def _run(self, generation, source):
+        ways = transports_for(source)
+        shown, error = False, ""
+        if ways == [""]:
+            session, error = self._start(generation, source, "")
+        elif self._race_next:
+            session, error = self._race(generation, source)
+        else:
+            session, error = self._start(generation, source, "udp")
+            if session is None and generation == self._generation:
+                session, error = self._start(generation, source, "tcp")
+        if session is not None:
+            shown, error = self._pump(generation, source, session, ways != [""])
+        self._ended.emit(generation, error, shown)
+
+    def _start(self, generation, source, transport, cancel=None):
+        """Opens one way and decodes up to its first picture: ((container, packets, transport, frame), "") or
+        (None, error)."""
         container = None
-        error = ""
         try:
-            container, stream = self._opener(source)
-            for packet in container.demux(stream):
+            container, stream = self._opener(source, transport)
+            packets = iter(container.demux(stream))
+            for packet in packets:
+                if generation != self._generation or (cancel is not None and cancel.is_set()):
+                    raise _Cancelled()
+                for frame in packet.decode():
+                    return (container, packets, transport, frame), ""
+            raise EOFError("Відеопотік закінчився.")
+        except _Cancelled:
+            _close(container)
+            return None, ""
+        except Exception as exc:  # noqa: BLE001 - whatever FFmpeg says, the station's recovery takes over
+            _close(container)
+            return None, str(exc) or exc.__class__.__name__
+
+    def _race(self, generation, source):
+        """UDP and TCP at once; the first picture wins (UDP when both come within PREFER_UDP_S)."""
+        done = threading.Condition()
+        results = {}  # transport -> (when, session or None, error)
+        cancel = {"udp": threading.Event(), "tcp": threading.Event()}
+
+        def attempt(transport):
+            session, error = self._start(generation, source, transport, cancel[transport])
+            with done:
+                if session is not None and cancel[transport].is_set():
+                    _close(session[0])  # the other way won meanwhile
+                    session = None
+                results[transport] = (time.monotonic(), session, error)
+                done.notify_all()
+
+        for transport in ("udp", "tcp"):
+            threading.Thread(target=attempt, args=(transport,), name="video-" + transport, daemon=True).start()
+        winner, deadline = None, None
+        with done:
+            while generation == self._generation:
+                udp, tcp = results.get("udp"), results.get("tcp")
+                if udp is not None and udp[1] is not None:
+                    winner = "udp"
+                    break
+                if tcp is not None and tcp[1] is not None:
+                    if udp is not None:  # UDP brought nothing
+                        winner = "tcp"
+                        break
+                    deadline = deadline or tcp[0] + PREFER_UDP_S
+                    if time.monotonic() >= deadline:
+                        winner = "tcp"
+                        break
+                    done.wait(max(0.0, deadline - time.monotonic()))
+                    continue
+                if len(results) == 2:
+                    break
+                done.wait(0.1)
+            for transport in ("udp", "tcp"):
+                if transport != winner:
+                    cancel[transport].set()
+                    if transport in results and results[transport][1] is not None:
+                        _close(results[transport][1][0])
+            if winner is not None:
+                return results[winner][1], ""
+            errors = [results[t][2] for t in ("udp", "tcp") if t in results and results[t][2]]
+            return None, errors[-1] if errors else ""
+
+    def _pump(self, generation, source, session, retry_udp):
+        """Plays a started session to its end; while on TCP, moves back to UDP when it gets through."""
+        shown, error = False, ""
+        container, packets, transport, frame = session
+        probe = None  # {"cancel": Event, "result": session or None, "done": Event}
+        next_try = time.monotonic() + self.udp_retry_s
+        self._opened.emit(generation, transport)
+        try:
+            while True:
+                if frame is not None:
+                    shown = self._put(generation, frame) or shown
+                    frame = None
+                if retry_udp and transport == "tcp":
+                    if probe is None and time.monotonic() >= next_try:
+                        probe = {"cancel": threading.Event(), "done": threading.Event(), "result": None}
+
+                        def try_udp(p=probe):
+                            p["result"] = self._start(generation, source, "udp", p["cancel"])[0]
+                            p["done"].set()
+
+                        threading.Thread(target=try_udp, name="video-udp-retry", daemon=True).start()
+                    elif probe is not None and probe["done"].is_set():
+                        if probe["result"] is not None:  # UDP gets through again: the picture moves to it
+                            _close(container)
+                            container, packets, transport, frame = probe["result"]
+                            self._opened.emit(generation, transport)
+                            probe = None
+                            continue
+                        probe, next_try = None, time.monotonic() + self.udp_retry_s
+                packet = next(packets, None)
+                if packet is None:
+                    if generation == self._generation:
+                        error = "Відеопотік закінчився."
+                    break
                 if generation != self._generation:
                     break
-                for frame in packet.decode():
+                for frame_out in packet.decode():
                     if generation != self._generation:
                         break
-                    qt_frame = frame_to_qt(frame)
-                    if qt_frame is None:
-                        continue
-                    if frame.time is not None:  # the frame's own time: which frame it is (the decode probe)
-                        qt_frame.setStartTime(int(frame.time * 1_000_000))
-                    with self._lock:
-                        first = self._pending is None
-                        self._pending = (generation, qt_frame)
-                    if first:
-                        self._frameReady.emit(generation)
-            if generation == self._generation:
-                error = "Відеопотік закінчився."
+                    shown = self._put(generation, frame_out) or shown
         except Exception as exc:  # noqa: BLE001 - whatever FFmpeg says, the station's recovery takes over
             error = str(exc) or exc.__class__.__name__
         finally:
-            if container is not None:
-                try:
-                    container.close()
-                except Exception:  # noqa: BLE001
-                    pass
-        self._ended.emit(generation, error)
+            if probe is not None:
+                probe["cancel"].set()
+                if probe["done"].wait(0) and probe["result"] is not None:
+                    _close(probe["result"][0])
+            _close(container)
+        return shown, error
+
+    def _put(self, generation, frame):
+        """The newest decoded frame waits for the screen; True when it was a picture."""
+        qt_frame = frame_to_qt(frame)
+        if qt_frame is None:
+            return False
+        if frame.time is not None:  # the frame's own time: which frame it is (the decode probe)
+            qt_frame.setStartTime(int(frame.time * 1_000_000))
+        with self._lock:
+            first = self._pending is None
+            self._pending = (generation, qt_frame)
+        if first:
+            self._frameReady.emit(generation)
+        return True
 
     # --- on the GUI thread ----------------------------------------------------------------------------------
     def _show(self, _generation):
@@ -237,11 +399,19 @@ class LowLatencyPlayer(QObject):
             sink.setVideoFrame(pending[1])
         self._set_playing(True)
 
-    def _on_ended(self, generation, error):
+    def _on_opened(self, generation, transport):
+        if generation == self._generation:
+            self._set_transport(transport)
+
+    def _on_ended(self, generation, error, shown):
+        if shown:
+            # A picture that stopped by itself (in flight): the next open races UDP and TCP.
+            self._race_next = bool(error)
         if generation != self._generation:
             return  # stopped or started again meanwhile
         self._set_playing(False)
         self._set_state(STOPPED)
+        self._set_transport("")
         if error:
             self.errorOccurred.emit(1, error)
 
@@ -249,6 +419,11 @@ class LowLatencyPlayer(QObject):
         if value != self._playing:
             self._playing = value
             self.playingChanged.emit()
+
+    def _set_transport(self, value):
+        if value != self._transport:
+            self._transport = value
+            self.transportChanged.emit()
 
     def _set_state(self, value):
         if value != self._state:

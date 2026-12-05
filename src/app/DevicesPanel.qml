@@ -106,7 +106,7 @@ Item {
    ScrollBar.vertical: ScrollBar { policy: devicesScroll.contentHeight > devicesScroll.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
    ColumnLayout {
     id: listColumn
-    width: devicesScroll.width - 14; spacing: 8
+    width: devicesScroll.width - theme.scrollGutter; spacing: 8
 
     // New cameras: each with its own button, nothing to select first.
     Text { visible: root.newFound.length > 0 || devicesModel.scanning; text: "НОВІ ПРИСТРОЇ"; color: muted; font.bold: true; font.pixelSize: 12; Layout.topMargin: 4 }
