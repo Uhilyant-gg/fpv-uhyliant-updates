@@ -6,7 +6,6 @@ Item {
  Theme { id: theme }
  id: root
  signal closeRequested()
- signal activateDevice(string deviceId)
  signal flashRequested()  // a camera that does not show up: flash it over an adapter or a programmer
  property color fg: theme.text
  property color muted: theme.textDim
@@ -18,15 +17,13 @@ Item {
  property color line: theme.line
  property color danger: theme.bad
  property var selectedFound: null
- property var selectedSaved: null
  property string authHost: ""
  property string authName: ""
  function value(v) { return v === undefined || v === null || v === "" ? "Не визначено" : v }
- function lastActivity(timestamp) { return !timestamp ? "Ще не спостерігалася" : Qt.formatDateTime(new Date(Number(timestamp) * 1000), "dd.MM.yyyy hh:mm") }
  function selectFound(item) { selectedFound = item }
  function readiness(item) { return item ? devicesModel.onboardingReadiness(item.host) : ({ready:false,stageable:false,reason:""}) }
  function readySaved(item) { if (!item) return false; for (var i = 0; i < devicesModel.homeItems.length; i++) if (devicesModel.homeItems[i].host === item.host) return true; return false }
- // Found cameras that are not saved yet: the saved ones are already on the left.
+ // Found cameras that are not saved yet: the saved ones are on the home screen.
  readonly property var newFound: devicesModel.discovered.filter(function(found) {
   for (var i = 0; i < devicesModel.items.length; i++) if (devicesModel.items[i].host === found.host) return false
   return true
@@ -35,7 +32,6 @@ Item {
  // again, or one that lost the station's trust) waits here with one «Додати»; the window does the rest.
  readonly property bool addKnown: typeof cameraAdd !== "undefined" && cameraAdd !== null
  readonly property var foundCameras: devicesModel.items.filter(function(item) { return item.onboardingState === "found" && !item.archived })
- readonly property var savedCameras: devicesModel.items.filter(function(item) { return item.onboardingState !== "found" || item.archived })
  function startAdding(id) { if (id !== "" && root.addKnown) cameraAdd.start(id) }
  // A camera marked «Втрачено» that answers again (owner, 2026-12-05): the station does not connect to it.
  readonly property var lostFound: devicesModel.items.filter(function(item) {
@@ -43,8 +39,6 @@ Item {
   for (var i = 0; i < devicesModel.discovered.length; i++) if (devicesModel.discovered[i].host === item.host) return true
   return false
  })
- function savedStateText(item) { var prep = typeof cameraPrepare !== "undefined" && cameraPrepare !== null ? cameraPrepare.stateText(item.id) : ""; if (prep !== "") return prep; return item.onboardingState === "pending-firmware" ? "Потрібна перевірка прошивки" : (item.onboardingState === "pending-video" ? "Потрібна перевірка відео" : item.healthLabel) }
-
  function foundStatus(item) {
   var r = root.readiness(item)
   if (r.ready) return root.readySaved(item) ? "Вже на головному екрані" : "Готова до додавання"
@@ -62,14 +56,13 @@ Item {
   var state = root.readiness(item)
   if (state.ready) {
    var id = devicesModel.addDiscovered(item.host, item.name, true)
-   if (id !== "") { selectedSaved = null; selectedFound = null; root.startAdding(id) }
+   if (id !== "") { selectedFound = null; root.startAdding(id) }
   } else if (state.stageable) {
    devicesModel.stageDiscovered(item.host)
   } else {
    root.authHost = item.host; root.authName = item.name; authPopup.open()
   }
  }
- function savedLevel(item) { return item.onboardingState === "ready" && item.health === "ready" ? "ready" : (item.health === "problem" ? "problem" : "attention") }
  // The camera-simulator the station started (virtual_camera_launch): never taken for a real camera.
  readonly property bool simulatorKnown: typeof simulatorLauncher !== "undefined" && simulatorLauncher !== null
  property bool simulatorOpen: false
@@ -85,7 +78,7 @@ Item {
   spacing: 14
   RowLayout {
    Layout.fillWidth: true
-   ColumnLayout { spacing: 3; Text { text: "Пристрої"; color: fg; font.pixelSize: 26; font.bold: true } Text { text: "Станція сама шукає пристрої в мережах цього ПК і перевіряє збережені."; color: muted; font.pixelSize: 13 } }
+   ColumnLayout { spacing: 3; Text { text: "Пристрої"; color: fg; font.pixelSize: 26; font.bold: true } Text { text: "Станція сама шукає пристрої в мережах цього ПК. Додані пристрої — на головному екрані."; color: muted; font.pixelSize: 13 } }
    Item { Layout.fillWidth: true }
    Button { text: "Закрити"; flat: true; onClicked: root.closeRequested(); HoverHint { text: "Повернутися до попереднього екрана." } }
   }
@@ -178,7 +171,7 @@ Item {
      }
     }
     // New cameras: each with its own button, nothing to select first.
-    Text { visible: root.newFound.length > 0 || devicesModel.scanning; text: "НОВІ ПРИСТРОЇ"; color: muted; font.bold: true; font.pixelSize: 12; Layout.topMargin: 4 }
+    Text { visible: root.newFound.length > 0 || devicesModel.scanning; text: "Знайдені пристрої"; color: muted; font.bold: true; font.pixelSize: 12; Layout.topMargin: 4 }
     Text { visible: devicesModel.scanning && root.newFound.length === 0; text: "Знайдені пристрої з’являться тут одразу, щойно відповідатимуть."; color: muted; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true }
     Repeater {
      model: root.newFound
@@ -215,27 +208,6 @@ Item {
      }
     }
 
-    // Saved cameras.
-    RowLayout { Layout.fillWidth: true; Layout.topMargin: 10; Text { text: "МОЇ ПРИСТРОЇ"; color: muted; font.bold: true; font.pixelSize: 12 } Text { text: root.savedCameras.length > 0 ? root.savedCameras.length : ""; color: muted; font.pixelSize: 12 } }
-    Text { visible: root.savedCameras.length === 0; text: devicesModel.scanning ? "Збережених пристроїв ще немає. Перевірений пристрій станція збереже сама." : "Збережених пристроїв ще немає. Увімкніть пристрій у тій самій мережі й натисніть «Шукати ще раз»."; color: muted; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true }
-    Repeater {
-     model: root.savedCameras
-     delegate: Rectangle {
-      objectName: "savedCard"
-      required property var modelData
-      Layout.fillWidth: true; implicitHeight: 72; radius: theme.radius; color: theme.surface2
-      border.color: modelData.active ? accent : theme.line; border.width: modelData.active ? 2 : 1
-      RowLayout {
-       anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top; height: 72; anchors.leftMargin: 12; anchors.rightMargin: 12; spacing: 12
-       ColumnLayout { Layout.fillWidth: true; spacing: 2
-        Text { text: modelData.displayName; color: fg; font.pixelSize: 15; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
-        Text { text: modelData.deviceTypeLabel + (modelData.versionLabel && modelData.versionLabel !== "Не спостерігалася" ? " · " + modelData.versionLabel : "") + " · " + root.lastActivity(modelData.lastObservedAt); color: muted; font.pixelSize: 12; elide: Text.ElideRight; Layout.fillWidth: true } }
-       StatusChip { compact: true; level: modelData.active ? "ready" : root.savedLevel(modelData); label: modelData.active ? "Активна" : root.savedStateText(modelData) }
-       Button { text: "Відомості"; flat: true; onClicked: { selectedSaved = modelData; savedDetails.open() } HoverHint { text: "Показати збережені відомості про пристрій." } }
-       Button { visible: !modelData.active && modelData.onboardingState === "ready"; text: "Зробити активною"; onClicked: { selectedSaved = modelData; root.activateDevice(selectedSaved.id) } HoverHint { text: "Вибрати лише перевірений пристрій як активний для FPV." } }
-      }
-     }
-    }
     Item { implicitHeight: 6 }
    }
   }
@@ -261,7 +233,7 @@ Item {
   function add() {
    var id = devicesModel.addDiscovered(verifiedHost, "OpenIPC " + verifiedHost, true)
    if (id === "") return
-   selectedSaved = null; addedHost = verifiedHost
+   addedHost = verifiedHost
    // A camera not added yet: «Додавання камери» takes it from here (owner, 2026-12-05).
    if (devicesModel.manualStatus === "found") { close(); root.startAdding(id) }
   }
@@ -337,22 +309,6 @@ Item {
    Text { text: "Сенсор  " + value(selectedFound ? selectedFound.identity.sensor : ""); color: fg }
    Text { text: "Прошивка  " + value(selectedFound ? selectedFound.identity.firmware : ""); color: fg }
    Button { text: "Закрити"; Layout.alignment: Qt.AlignRight; onClicked: detailsPopup.close() }
-  }
- }
-
- Popup {
-  id: savedDetails
-  anchors.centerIn: parent; width: Math.min(500, root.width - 40); modal: true; padding: 20
-  background: Rectangle { color: theme.surface; radius: 18; border.color: theme.lineStrong }
-  ColumnLayout {
-   width: parent.width; spacing: 9
-   Text { text: selectedSaved ? selectedSaved.displayName : "Камера"; color: fg; font.pixelSize: 21; font.bold: true }
-   Text { text: selectedSaved ? selectedSaved.host : ""; color: muted }
-   Text { visible: selectedSaved && selectedSaved.onboardingState !== "ready"; text: selectedSaved ? root.savedStateText(selectedSaved) : ""; color: amber; wrapMode: Text.WordWrap; Layout.fillWidth: true }
-   Text { text: selectedSaved && selectedSaved.openipcIdentity.verified ? "OpenIPC підтверджено" : "OpenIPC не підтверджено"; color: selectedSaved && selectedSaved.openipcIdentity.verified ? accent : muted }
-   Text { visible: selectedSaved && selectedSaved.openipcIdentity.verified; text: "Платформа / SoC  " + value(selectedSaved ? selectedSaved.openipcIdentity.platform : "") + " / " + value(selectedSaved ? selectedSaved.openipcIdentity.soc : ""); color: fg }
-   Text { visible: selectedSaved && selectedSaved.openipcIdentity.verified; text: "Сенсор  " + value(selectedSaved ? selectedSaved.openipcIdentity.sensor : ""); color: fg }
-   Button { text: "Закрити"; Layout.alignment: Qt.AlignRight; onClicked: savedDetails.close() }
   }
  }
 }

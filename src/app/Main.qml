@@ -2520,10 +2520,6 @@ ApplicationWindow {
                     anchors.fill: parent
                     anchors.margins: 18
                     onCloseRequested: devices.close()
-                    onActivateDevice: function (deviceId) {
-                        devices.close();
-                        connectDevice(deviceId);
-                    }
                     onFlashRequested: {
                         devices.close();
                         flashPopup.open();

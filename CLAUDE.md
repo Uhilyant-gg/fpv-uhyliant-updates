@@ -349,8 +349,10 @@
   docs/REMOTE_OPERATIONS_CONCEPT.md («Herelink as an IP bridge»). Two air units 1.1 (owner has them), one in
   the ground role; a new connection kind; check the HDMI streams and bandwidth on the units first.
 - Raspberry Pi (owner, 2026-12-04): NOT now. Later the same way as cameras (option 1): one «Пристрої» list,
-  the station tells a camera from a Pi by itself, installs our agent, checks what is attached. Also to fix:
-  «НОВІ КАМЕРИ» / «МОЇ КАМЕРИ» in DevicesPanel.qml → «пристрої» (owner's words rule).
+  the station tells a camera from a Pi by itself, installs our agent, checks what is attached.
+- «Пристрої» window = search + found devices only (owner, 2026-12-05, option «А»; NOT released): the «МОЇ
+  ПРИСТРОЇ» section (saved devices, «Відомості», «Зробити активною») left it — saved devices live only on the home
+  screen (▶ / ⚙ on the card); «НОВІ ПРИСТРОЇ» → «Знайдені пристрої».
 - Camera flashing beyond the network (owner, 2026-12-04: BOTH ways, for first-timers; any adapter, the
   instructions use the most common; SSC30KQ only): BUILT, NOT verified on hardware. «Сервіс» → «Прошивка
   камери» → «Прошити через адаптер або програматор» (CameraFlashPanel.qml, camera_flash.py): one step at a
