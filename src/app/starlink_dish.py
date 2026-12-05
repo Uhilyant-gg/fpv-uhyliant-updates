@@ -423,6 +423,14 @@ def quality(hist: dict, seconds: int = 300, step: int = 5) -> dict:
     }
 
 
+def warning(status: dict) -> str:
+    """A problem the dish reports while the video still plays (for the link doctor)."""
+    if status.get("currentlyObstructed"):
+        return "Starlink: перешкода в небі зараз"
+    alerts = status.get("alerts") or []
+    return f"Starlink: {alerts[0]}" if alerts else ""
+
+
 def outage_cause(hist: dict, seconds: int) -> str:
     """Why the link dropped during the last ``seconds``, from the dish's own history."""
     seconds = max(1, int(seconds))

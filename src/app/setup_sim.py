@@ -14,12 +14,15 @@ from __future__ import annotations
 
 import link_advice
 import math
+import starlink_dish
 import time
 from pathlib import Path
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
 from demo_track import DemoTrack
+from link_doctor import SIDE_BY_STARLINK
+from starlink_safety import StarlinkUpdateGate
 
 # (group, key, label, what the banner says)
 SCENARIO_LIST = (
@@ -54,6 +57,12 @@ STEP_MAX_S = 2.0  # one data step moves the drone at most this long (a jumped cl
 # How old each group of flight-controller data is (s), as a real flight controller gives it: the preflight
 # check's GPS line reads it.
 AGES = {'heartbeat': 0.2, 'battery': 0.5, 'gps': 0.2, 'position': 0.1, 'attitude': 0.05, 'radio': 0.2, 'home': 1.0}
+
+# The teaching Starlink dish sits on the drone turned this far from its nose (the angle «learned» in flight):
+# its heading, pitch and roll follow the drone's, so the Starlink panel, the sky map and the map agree.
+DISH_MOUNT_DEG = 35
+DISH_UPDATE_S = 60  # «Оновлення антени»: the dish writes its new software in this long (0…100 %)
+OBSTRUCTED_CAUSE = 'перешкода в небі (дерева, будівлі, корпус дрона)'  # as starlink_dish.outage_cause names it
 
 AUDIO_DEFAULT = {'muted': False, 'volume': 70, 'mic': True, 'micVolume': 60, 'rate': 8000}
 TRACK = Path(__file__).resolve().parent / 'demo' / 'demo-track.json'
@@ -465,26 +474,48 @@ class SetupSimRuntime(QObject):
             base.update(jitterMs=45.0)
             verdict = {'code': 'jitter', 'level': 'warning', 'text': 'Відео приходить нерівно · можливі посмикування'}
         elif self._has('obstruction'):
-            verdict = {'code': 'starlink', 'level': 'warning', 'text': 'Starlink: перешкода в небі'}
+            # The station's own words for it (starlink_dish.warning), as the real dish would give them.
+            verdict = {
+                'code': 'starlink',
+                'level': 'warning',
+                'text': starlink_dish.warning({'currentlyObstructed': True}),
+            }
         return dict(verdict, details=base)
 
     def _starlink(self):
+        """The dish on the drone, one moment of it: every Starlink place (panel, sky map, OSD tiles, flight
+        bar, «Зв’язок», the take-off ban) reads these very values, so they agree with each other."""
         obstructed = self._has('obstruction')
         update = self._has('dishUpdate')
-        progress = min(100, int(self._since_on('dishUpdate') * 100 / 60)) if update else 0
-        latency = 160 if self._has('latency') else 38
+        progress = min(100, int(self._since_on('dishUpdate') * 100 / DISH_UPDATE_S)) if update else 0
+        base = 160 if self._has('latency') else 38
+        latency = base + int(4 * math.sin(self._elapsed()))
+        drop = 6.0 if self._has('loss') else (3.5 if obstructed else 0.4)
+        # The dish moves with the drone: its place, heading and tilt are the drone's at this moment of the
+        # teaching flight (also while the flight controller's GPS or telemetry is lost: the dish has its own).
+        t = getattr(self, '_data_t', None)
+        f = self._track.state(self._flight_time() if t is None else t)
+        heading = f['heading'] % 360
+        dish = (heading + DISH_MOUNT_DEG) % 360
+        a = math.radians(DISH_MOUNT_DEG)
+        pitch, roll = f['pitch'], f['roll']
+        tilt = math.hypot(pitch, roll)
+        # What the dish moves: the video up to the satellite (the camera's bitrate), a little down.
+        down = 0.3
+        up = 0.1 if self._has('dropout') else round(self._kbps() * 1.05 / 1000, 1)
+        update_state = 4 if update else 1  # WRITING / IDLE, as the dish reports them
         status = {
             'state': 1,
             'stateText': 'оновлення ПЗ' if update else ('перешкода в небі' if obstructed else 'на зв’язку'),
-            'latencyMs': latency + int(4 * math.sin(self._elapsed())),
-            'dropPct': 6.0 if self._has('loss') else (3.5 if obstructed else 0.4),
-            'downMbps': 142.3,
-            'upMbps': 17.8,
+            'latencyMs': latency,
+            'dropPct': drop,
+            'downMbps': down,
+            'upMbps': up,
             'obstructedPct': 14.0 if obstructed else 1.2,
             'currentlyObstructed': obstructed,
             'alerts': [],
-            'softwareUpdateState': 2 if update else 1,
-            'softwareUpdateText': 'встановлюється' if update else 'встановлено',
+            'softwareUpdateState': update_state,
+            'softwareUpdateText': starlink_dish.SOFTWARE_UPDATE_TEXT[update_state],
             'softwareUpdateProgress': progress,
             'updateRequiresReboot': False,
             'uptimeS': 3600 + int(self._elapsed()),
@@ -493,27 +524,20 @@ class SetupSimRuntime(QObject):
             'snrPersistentlyLow': False,
             'gpsValid': True,
             'gpsSats': 14,
-            'azimuthDeg': 181.4,
-            'elevationDeg': 64.0,
-            'tiltDeg': 3.2,
-            'dishYawDeg': 181.4,
-            'dishYawAltDeg': 178.6,
-            'dishPitchDeg': -2.1,
-            'dishRollDeg': 1.4,
+            'azimuthDeg': round(dish, 1),
+            'elevationDeg': round(90 - tilt),
+            'tiltDeg': round(tilt, 1),
+            'dishYawDeg': round(dish, 1),
+            'dishYawAltDeg': round((360 - dish) % 360, 1),  # the other way of reading the attitude
+            'dishPitchDeg': round(pitch * math.cos(a) + roll * math.sin(a), 1),
+            'dishRollDeg': round(roll * math.cos(a) - pitch * math.sin(a), 1),
             'attitudeConverged': True,
             'attitudeText': 'впевнена',
             'attitudeUncertaintyDeg': 1.2,
             'ethSpeedMbps': 100,
         }
-        safety = {
-            'blocked': update,
-            'reason': 'updating' if update else '',
-            'text': f'Оновлення Starlink {progress}%' if update else '',
-            'progress': progress,
-            'rebootRequired': False,
-            'updating': update,
-            'stableSeconds': 60,
-        }
+        # The take-off ban by the station's own rule (a fresh gate: the scenario switched off ends it at once).
+        safety = StarlinkUpdateGate(self._clock).observe(True, status)
         return {
             'available': True,
             'status': status,
@@ -522,12 +546,18 @@ class SetupSimRuntime(QObject):
             # flight controller; the map falls back to it only when it never had the drone's position).
             'position': self._dish_position(),
             'safety': safety,
-            'lastOutageCause': 'перешкода в небі (дерева, будівлі, корпус дрона)' if obstructed else '',
+            'lastOutageCause': OBSTRUCTED_CAUSE if obstructed else '',
             'skyMap': _sim_sky_map(obstructed),
-            'mount': {'angle': 35, 'source': 'auto', 'autoAngle': 35, 'samples': 40, 'needed': 40},
-            'droneHeading': -1.0,  # the teaching flight has the flight controller's heading
-            'dishHeading': 181.4,
-            'quality': self._starlink_quality(obstructed, latency),
+            'mount': {
+                'angle': DISH_MOUNT_DEG,
+                'source': 'auto',
+                'autoAngle': DISH_MOUNT_DEG,
+                'samples': 40,
+                'needed': 40,
+            },
+            'droneHeading': float(round(heading, 1)),  # the dish's heading less the mount angle
+            'dishHeading': round(dish, 1),
+            'quality': self._starlink_quality(obstructed, base, latency, drop, down, up),
         }
 
     def _dish_position(self):
@@ -535,31 +565,32 @@ class SetupSimRuntime(QObject):
         lat, lon = self._track.latlon(pose['east'], pose['north'])
         return {'lat': round(lat, 7), 'lon': round(lon, 7), 'alt': round(150 + pose['up'])}
 
-    def _starlink_quality(self, obstructed, latency):
-        # 5 minutes in 5-second points: a dip now and then; an obstruction or loss pulls it down.
+    def _starlink_quality(self, obstructed, base, latency, drop, down, up):
+        # 5 minutes in 5-second points, newest last: a dip now and then; «Втрати» pulls the last ones down;
+        # «Перешкода в небі» blocks the sky from the moment it was switched on (one second of each five).
         t = int(self._elapsed())
+        on_at = self._elapsed() - self._since_on('obstruction') if obstructed else None
         series = []
         for k in range(60):
             moment = t - (59 - k) * 5
             dip = (moment // 5) % 23 == 0
-            bad = (obstructed or self._has('loss')) and k >= 50
-            q = 55 if bad else (80 if dip else 97 + (moment % 3))
+            q, point_drop = (80, 20.0) if dip else (97 + (moment % 3), float(3 - moment % 3))
+            blocked = obstructed and (k == 59 or moment > on_at)
+            if blocked:
+                q, point_drop = round(4 * (100 - drop) / 5), drop
+            if self._has('loss') and k >= 50:
+                q, point_drop = min(q, 55), max(point_drop, 45.0)
             series.append(
-                {
-                    'q': min(100, q),
-                    'drop': round(100 - min(100, q), 1),
-                    'ms': latency,
-                    'blocked': obstructed and k >= 50,
-                }
+                {'q': min(100, q), 'drop': point_drop, 'ms': latency if k == 59 else base, 'blocked': blocked}
             )
         last = series[-12:]
         return {
             'pct': round(sum(p['q'] for p in last) / len(last)),
             'series': series,
-            'downMbps': 3.1,
-            'upMbps': 0.4,
-            'mb': 131.3,
-            'flightMb': round(0.44 * self._elapsed(), 1),
+            'downMbps': down,
+            'upMbps': up,
+            'mb': round((down + up) * 300 / 8, 1),
+            'flightMb': round((down + up) / 8 * self._elapsed(), 1),
         }
 
     def _compute(self):
@@ -571,7 +602,7 @@ class SetupSimRuntime(QObject):
         tel = self._telemetry()
         tel['ages'] = self._ages(tel)
         doctor = self._link_doctor()
-        return {
+        snap = {
             'telemetry': {'telemetry': tel, 'available': not self._has('telemetry'), 'error': ''},
             'linkMonitor': {
                 'lost': lost,
@@ -706,6 +737,31 @@ class SetupSimRuntime(QObject):
                 'bitrateText': '2,5 Мбіт/с',
             },
         }
+        self._starlink_outage(snap)
+        return snap
+
+    def _starlink_outage(self, snap):
+        """«Перешкода в небі»: the outage it caused is the newest in «Зв’язок» (side «тарілка»), and the dish's
+        «Останній обрив» names the cause of the newest outage, as the station learns it from the dish."""
+        doctor = snap['linkDoctor']
+        outages = list(doctor['outages'])
+        if self._has('obstruction'):
+            began = self._wall() - self._since_on('obstruction')
+            outages.append(
+                {
+                    'time': time.strftime('%H:%M:%S', time.localtime(began)),
+                    'seconds': 3,
+                    'side': SIDE_BY_STARLINK[OBSTRUCTED_CAUSE],
+                    'cause': OBSTRUCTED_CAUSE,
+                }
+            )
+            doctor['outages'] = outages
+            # The advice counts every outage of the flight, as the station's own does.
+            doctor['advice'] = link_advice.advice(
+                doctor['code'], doctor['details'], outages, 'starlink', doctor.get('delaySplit') or None
+            )
+        cause = outages[-1].get('cause', '') if outages else ''
+        snap['starlinkDish']['lastOutageCause'] = cause if cause in SIDE_BY_STARLINK else ''
 
     # This PC's own share of the video delay, timed by the station (decode_probe): the simulation shows the real one.
     decode_ms = staticmethod(lambda: 0)
@@ -789,9 +845,8 @@ class SetupSimRuntime(QObject):
 
     @Property(str, notify=changed)
     def starlinkText(self):
-        if self._has('dishUpdate'):
-            return 'оновлюється'
-        return 'перешкода в небі' if self._has('obstruction') else 'на зв’язку'
+        """The flight bar's Starlink word: the very state the dish reports in the simulation."""
+        return ((self._snap.get('starlinkDish') or {}).get('status') or {}).get('stateText', '')
 
     @Property(str, notify=changed)
     def alertText(self):
