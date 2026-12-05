@@ -84,6 +84,10 @@ def norm_email(value):
     return str(value or '').strip().lower()[:120]
 
 
+CREATE_TIMEOUT = 15  # s: see GroupServerState._slow
+CREATE_TRIES = 3
+
+
 def network_body(name):
     return {
         'name': name[:60],
@@ -175,10 +179,12 @@ class SealedKeys:
 class GroupServerState:
     """The server's networks, members, requests and cameras (JSON); its secrets sealed apart."""
 
-    def __init__(self, path, controller, clock=time.time, vault=None):
+    def __init__(self, path, controller, clock=time.time, vault=None, sleep=time.sleep):
         self.path = Path(path)
         self.zt = controller
         self.clock = clock
+        self.sleep = sleep
+        self.last_problem = ''  # the real reason of the last failed creation, for «Звіти»
         self.lock = threading.RLock()
         try:
             self.data = json.loads(self.path.read_text(encoding='utf-8'))
@@ -241,17 +247,19 @@ class GroupServerState:
             except (OSError, ValueError):
                 # ZeroTier 1.16+ builds have no network controller (owner, 2.0.45 tests).
                 return NO_CONTROLLER
+            self.last_problem = ''
+            step = 'networks'
             try:
-                main = self.zt.call('POST', f'/controller/network/{node}______', network_body(name or 'FPV Uhyliant'))
-                lobby = self.zt.call(
-                    'POST', f'/controller/network/{node}______', network_body((name or 'FPV') + ' лобі')
-                )
-                main_id, lobby_id = zt.validate_network_id(main.get('id')), zt.validate_network_id(lobby.get('id'))
+                main_id, lobby_id = self._group_networks(node, name)
                 for network in (main_id, lobby_id):
-                    self.zt.call('POST', f'/controller/network/{network}/member/{node}', {'authorized': True})
-                    self.zt.call('POST', f'/network/{network}', {})
-            except (OSError, ValueError, AttributeError):
+                    step = f'authorize {network}'
+                    self._slow('POST', f'/controller/network/{network}/member/{node}', {'authorized': True})
+                    step = f'join {network}'
+                    self._slow('POST', f'/network/{network}', {})
+            except (OSError, ValueError, AttributeError) as error:
+                self.last_problem = f'{step}: {error!r}'
                 return 'ZeroTier не дав створити мережу групи. Спробуйте ще раз.'
+            self.data.pop('pending', None)
             self.keys['secret'] = invite_code.new_secret()
             self.data.update(
                 name=clean(name) or 'FPV Uhyliant',
@@ -289,6 +297,111 @@ class GroupServerState:
             self.data['members'][node] = dict(owner, email=email, nodeId=node, role='owner', since=int(self.clock()))
             self.save()
             return ''
+
+    def _slow(self, method, path, body=None):
+        """A controller or join request that may wait: while Windows makes the network adapter for a network just
+        joined, the service answers late (owner, «Тести 2.0.49»: the 2 s limit broke every creation). 3 tries."""
+        for attempt in range(CREATE_TRIES):
+            try:
+                return self.zt.call(method, path, body, timeout=CREATE_TIMEOUT)
+            except (OSError, ValueError):
+                if attempt == CREATE_TRIES - 1:
+                    raise
+                self.sleep(1 + attempt)
+        return None
+
+    def _group_networks(self, node, name):
+        """(main, lobby) of this creation: the pair a failed try already made, else a new pair, made after the
+        empty pairs of earlier failed tries are taken away. Every new network is remembered at once."""
+        names = {
+            'main': network_body(name or 'FPV Uhyliant')['name'],
+            'lobby': network_body((name or 'FPV') + ' лобі')['name'],
+        }
+        pending = self.data.get('pending') if isinstance(self.data.get('pending'), dict) else {}
+        kept = {}
+        for role in ('main', 'lobby'):
+            try:
+                network = zt.validate_network_id(pending.get(role))
+                info = self._slow('GET', f'/controller/network/{network}') or {}
+            except (OSError, ValueError):
+                continue
+            if info.get('name') == names[role]:
+                kept[role] = network
+        self._remove_failed_tries(node, names, set(kept.values()))
+        for role in ('main', 'lobby'):
+            if role not in kept:
+                made = self._slow('POST', f'/controller/network/{node}______', network_body(names[role]))
+                kept[role] = zt.validate_network_id((made or {}).get('id'))
+                self.data['pending'] = dict(kept)
+                self.save()
+        return kept['main'], kept['lobby']
+
+    def _remove_failed_tries(self, node, names, keep):
+        """Delete this controller's networks named like this group with nobody but this PC in them (left by
+        failed tries; owner chose to take them away, 2026-12-05). A network of another saved group stays."""
+        wanted = {n.casefold() for n in names.values()}
+        keep = set(keep) | self._networks_of_saved_groups()
+        try:
+            networks = self._slow('GET', '/controller/network') or []
+        except (OSError, ValueError):
+            return
+        for network in networks if isinstance(networks, list) else []:
+            try:
+                network = zt.validate_network_id(network)
+                if network in keep or not network.startswith(node):
+                    continue
+                info = self._slow('GET', f'/controller/network/{network}') or {}
+                if str(info.get('name') or '').casefold() not in wanted:
+                    continue
+                members = self._slow('GET', f'/controller/network/{network}/member') or {}
+                if set(members) - {node}:
+                    continue
+                try:
+                    self.zt.call('DELETE', f'/network/{network}', timeout=CREATE_TIMEOUT)  # this PC leaves it
+                except (OSError, ValueError):
+                    pass
+                self._slow('DELETE', f'/controller/network/{network}')
+            except (OSError, ValueError):
+                continue
+
+    def delete_networks(self):
+        """The owner deleted the group (owner, 2026-12-05): its networks go from this PC's ZeroTier as well
+        (this PC leaves them, the controller deletes them), also a pair of an unfinished creation."""
+        with self.lock:
+            node = self.data.get('nodeId', '')
+            pending = self.data.get('pending') if isinstance(self.data.get('pending'), dict) else {}
+            networks = [self.data.get('mainNetwork'), self.data.get('lobbyNetwork'), *pending.values()]
+            gone = []
+            for network in networks:
+                try:
+                    network = zt.validate_network_id(network)
+                except ValueError:
+                    continue
+                for path in (f'/network/{network}', f'/controller/network/{network}'):
+                    if path.startswith('/controller') and node and not network.startswith(node):
+                        continue  # never another controller's network
+                    try:
+                        self.zt.call('DELETE', path)
+                    except (OSError, ValueError):
+                        pass
+                gone.append(network)
+            for key in ('mainNetwork', 'lobbyNetwork', 'pending'):
+                self.data.pop(key, None)
+            self.save()
+            return gone
+
+    def _networks_of_saved_groups(self):
+        found = set()
+        for path in self.path.parent.glob('*.json'):
+            if path == self.path:
+                continue
+            try:
+                other = json.loads(path.read_text(encoding='utf-8'))
+            except (OSError, ValueError):
+                continue
+            if isinstance(other, dict):
+                found |= {str(other.get(k) or '').lower() for k in ('mainNetwork', 'lobbyNetwork')} - {''}
+        return found
 
     def new_code(self):
         with self.lock:

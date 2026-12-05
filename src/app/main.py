@@ -750,6 +750,7 @@ def main():
     station_reports.watch_firmware_session(fwsession)
     station_reports.watch_camera_flash(camera_flash)
     station_reports.watch_flight(black_box, link_doctor)
+    group.reports = station_reports  # a failed group creation leaves its real reason there
     preflight_check = PreflightCheck(
         link_test,
         telemetry=lambda: telemetry.telemetry or {},

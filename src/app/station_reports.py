@@ -27,6 +27,7 @@ TITLES = {
     "camera-after-flash": "Камера після прошивки",
     "link-problems": "Проблеми зі зв’язком у польоті",
     "crash": "Збій програми",
+    "group-create": "Не вдалося створити групу",
 }
 CRASH_KINDS = {
     "error": "помилка в програмі",
