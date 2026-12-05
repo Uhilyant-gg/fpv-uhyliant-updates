@@ -424,9 +424,10 @@ def main():
     group.attach(d, connections, join_camera_network)
     from camera_passwords import CameraPasswords
 
-    def camera_in_group(device_id):
-        # A camera in the group's network keeps its password for now: the other stations could not log in.
-        return bool(connections.zerotierNetworkFor(device_id))
+    def camera_in_group(_device_id=''):
+        # While the station is in a group the cameras keep their password for now: the group's other stations
+        # could not log in (sharing passwords in the group is a later step).
+        return bool(group._main_network())
 
     def password_changed(_device_id):
         # A new camera password exists only on this PC: an encrypted copy is made by itself (data_transfer).
@@ -444,6 +445,17 @@ def main():
         timer=not x.first_run_acceptance_smoke,
     )
     backup.camera_secrets = camera_passwords
+    from camera_prepare import CameraPreparation
+
+    # «Підготовка камери» right after flashing: own password, agent, guard, then on the home screen by itself.
+    camera_prepare = CameraPreparation(
+        d,
+        camera_passwords,
+        lambda h, u, p: camera_setup.CameraShell(h, u, p, ACCOUNT_DATA / 'camera_known_hosts'),
+        armed=lambda: (telemetry.telemetry or {}).get('armed'),
+        group_active=camera_in_group,
+        timer=not x.first_run_acceptance_smoke,
+    )
     transfer.camera_passwords = camera_passwords
     camera_passwords.changed.connect(transfer.changed)
     from starlink_runtime import StarlinkRuntime
@@ -803,6 +815,7 @@ def main():
         ('cameraAgent', camera_agent),
         ('cameraLost', camera_lost),
         ('cameraPasswords', camera_passwords),
+        ('cameraPrepare', camera_prepare),
         ('videoPresets', video_preset_runtime),
         ('connectionsRuntime', connections),
         ('uiPreferences', ui_preferences),

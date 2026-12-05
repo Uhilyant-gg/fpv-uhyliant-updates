@@ -37,7 +37,7 @@ Item {
   for (var i = 0; i < devicesModel.discovered.length; i++) if (devicesModel.discovered[i].host === item.host) return true
   return false
  })
- function savedStateText(item) { return item.onboardingState === "pending-firmware" ? "Потрібна перевірка прошивки" : (item.onboardingState === "pending-video" ? "Потрібна перевірка відео" : item.healthLabel) }
+ function savedStateText(item) { var prep = typeof cameraPrepare !== "undefined" && cameraPrepare !== null ? cameraPrepare.stateText(item.id) : ""; if (prep !== "") return prep; return item.onboardingState === "pending-firmware" ? "Потрібна перевірка прошивки" : (item.onboardingState === "pending-video" ? "Потрібна перевірка відео" : item.healthLabel) }
 
  function foundStatus(item) {
   var r = root.readiness(item)

@@ -212,8 +212,11 @@ class RouteAwareDevices(LegacyDevices):
                     ),
                     None,
                 )
-                if readiness["stageable"] and (
-                    readiness["ready"] or not (existing and existing.get("onboardingState") == "ready")
+                # An archived camera (a lost one too) is never changed by a search: it stays as the archive says.
+                if (
+                    readiness["stageable"]
+                    and not (existing and existing.get("archived"))
+                    and (readiness["ready"] or not (existing and existing.get("onboardingState") == "ready"))
                 ):
                     did = self.saveDiscoveredCamera(
                         "",

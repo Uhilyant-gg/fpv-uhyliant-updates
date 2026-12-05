@@ -104,11 +104,14 @@ class CameraPasswords(QObject):
 
     # --- logins ---------------------------------------------------------------------------------------
     def device_for(self, host) -> str:
-        """The saved camera this address belongs to (its own LAN address or its ZeroTier address)."""
+        """The saved camera this address belongs to (its own LAN address or its ZeroTier address); a camera
+        still being prepared counts too, an archived one never."""
         host = str(host or "").strip()
         if not host:
             return ""
-        for item in self._devices.homeItems:
+        for item in self._devices.items:
+            if item.get("archived"):
+                continue
             device_id = item.get("id", "")
             if host == str(item.get("host", "")).strip():
                 return device_id
@@ -203,29 +206,47 @@ class CameraPasswords(QObject):
         except Exception:  # noqa: BLE001 - refused or unreachable
             return False
 
+    def ensure_now(self, device_id, host) -> bool:
+        """«Підготовка камери» (blocking, in a thread): the camera's own password works on it afterwards. A camera
+        reflashed meanwhile (its own password refused) gets a new one through the factory login."""
+        if not self.available:
+            return False
+        record = self._read(device_id)
+        if record.get("current") and not record.get("pending"):
+            if self._login_works(host, record["current"]):
+                return True
+            self._write(device_id, {"previous": record["current"]})
+        ok = self._change(device_id, host)
+        if ok:
+            self.changed.emit()
+        return ok
+
+    def _change(self, device_id, host) -> bool:
+        with self._lock:
+            record = self._read(device_id)
+            new = record.get("pending") or new_password()
+            if not record.get("pending"):
+                record["pending"] = new
+                if not self._write(device_id, record):
+                    return False
+            # A change made earlier whose check was cut off: the new password may already work.
+            if not self._login_works(host, new):
+                old = [(USER, record[k]) for k in ("current", "previous") if record.get(k)]
+                old += [tuple(x) for x in self._fallback() if tuple(x) not in old]
+
+                def apply(session):
+                    code, _ = session.run(change_command(new))
+                    return {"state": "changed" if code == 0 else "failed"}
+
+                result = camera_setup.with_camera(host, old, self._shell, apply)
+                if result.get("state") != "changed" or not self._login_works(host, new):
+                    return False
+            return self._write(device_id, {"current": new, "changedAt": int(self._clock())})
+
     def _work(self, device_id, host):
         ok = False
         try:
-            with self._lock:
-                record = self._read(device_id)
-                new = record.get("pending") or new_password()
-                if not record.get("pending"):
-                    record["pending"] = new
-                    if not self._write(device_id, record):
-                        return
-                # A change made earlier whose check was cut off: the new password may already work.
-                if not self._login_works(host, new):
-                    old = [(USER, record[k]) for k in ("current", "previous") if record.get(k)]
-                    old += [tuple(x) for x in self._fallback() if tuple(x) not in old]
-
-                    def apply(session):
-                        code, _ = session.run(change_command(new))
-                        return {"state": "changed" if code == 0 else "failed"}
-
-                    result = camera_setup.with_camera(host, old, self._shell, apply)
-                    if result.get("state") != "changed" or not self._login_works(host, new):
-                        return
-                ok = self._write(device_id, {"current": new, "changedAt": int(self._clock())})
+            ok = self._change(device_id, host)
         finally:
             self._finished.emit(device_id, ok)
 

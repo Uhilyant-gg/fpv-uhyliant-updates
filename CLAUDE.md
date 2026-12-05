@@ -87,6 +87,17 @@
   server on a rented server removes it (later, with cloud accounts). Gap until checked on hardware: while
   powered the address is in /etc/majestic.yaml on flash (a RAM-only majestic.yaml = test-day check). Video
   choice stays manual before the flight (owner, 2026-12-05); the router is never touched by «Втрачено».
+- «Підготовка камери» (owner chose «А», then «пристрої з агентом автоматично додаються на головний екран»,
+  2026-12-05; NOT released, goes with 2.0.48; NOT verified on hardware): camera_prepare.py, every 10 s and on
+  devices.changed, for every saved camera (deviceGroup 01, not archived, private host) without
+  identity['prepared'].v == 1, never while known armed: own password (camera_passwords.ensure_now; skipped while
+  the station is in a group: password = «group»), the agent's program (left alone while an agent runs), guard +
+  S01uhforget; checks md5s; devices.mark_prepared → onboardingState ready (home screen) + rtsp 554 /stream=0
+  when no stream. Failure → «Пристрої» says it, retry in 60 s. A search keeps the station's notes (archive,
+  archiveHistory, prepared, groupAddedBy) and never changes an archived camera; another firmware build drops
+  «prepared» (prepared again, new password through the factory login). The flash panel says «✓ Камеру знайдено:
+  X · підготовлено, камера на головному екрані». camera_guard also installs while the arm state is unknown
+  (only «armed» stops it). Passwords now skipped only while the station is in a group (not for any ZeroTier).
 - NEXT TOPIC (owner, 2026-12-05: «переходимо до прошивки камери, агента, безпеки при втраті дрона і тому
   подібне»): start in a NEW session. Camera firmware (flashing verified on the real SSC30KQ), the camera agent
   (P0.12: step 1 status stream + the age of the last control frame on the OSD; step 4 FEC / packet repeat — both

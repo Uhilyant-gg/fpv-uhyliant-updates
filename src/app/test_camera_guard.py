@@ -97,15 +97,17 @@ def test_station_installs_once_then_only_notes():
     assert len(shell.ran) == 1 and "armed=0" in shell.ran[0]
 
 
-def test_never_installs_while_armed_or_unknown_and_notes_unknown():
+def test_never_installs_while_armed_and_notes_unknown():
     shell = Shell()
     state = {"armed": True}
     guard = g.CameraGuard(Devices(), Connections(), lambda host: shell, armed=lambda: state["armed"], run_async=False)
     guard.tick()
     assert not any("cat >" in c for c in shell.ran) and "armed=1" in shell.ran[-1]
-    state["armed"] = None  # telemetry gone: unknown, the camera treats it as maybe armed
+    # Unknown (no flight controller, e.g. on the bench): installed (owner, 2026-12-05) - the scripts act only
+    # from the next power-on, and the guard restarts nothing without a «not armed» note.
+    state["armed"] = None
     guard.tick()
-    assert "armed=u" in shell.ran[-1] and not any("cat >" in c for c in shell.ran)
+    assert "armed=u" in shell.ran[-1] and any("cat >" in c for c in shell.ran)
 
 
 def test_a_changed_arm_state_is_noted_at_once():

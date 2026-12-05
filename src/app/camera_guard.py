@@ -305,7 +305,8 @@ class CameraGuard(Simulated, QObject):
             return
         self._busy = True
         armed = self._armed_now()
-        install = self._installed_on != device and armed is False
+        # Not while the drone is known armed; unknown is fine (the scripts act only from the next power-on).
+        install = self._installed_on != device and armed is not True
 
         def work():
             try:

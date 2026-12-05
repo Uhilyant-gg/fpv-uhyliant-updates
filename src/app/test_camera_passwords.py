@@ -179,3 +179,16 @@ def test_without_credential_manager_nothing_changes():
     vault.available = False
     runtime.check()
     assert camera.password == "12345" and runtime.logins("192.168.1.10") == [("root", "12345")]
+
+
+def test_preparation_sets_it_now_and_a_reflashed_camera_gets_a_new_one():
+    camera = Camera()
+    runtime, vault, _ = make(camera)
+    assert runtime.ensure_now("c2", "192.168.1.11"), "a camera still being prepared (not on the home screen)"
+    first = record(vault, "c2")["current"]
+    assert camera.password == first
+    assert runtime.ensure_now("c2", "192.168.1.11") and record(vault, "c2")["current"] == first, "works: kept"
+
+    camera.password = "12345"  # reflashed: the factory password again
+    assert runtime.ensure_now("c2", "192.168.1.11")
+    assert record(vault, "c2")["current"] not in (first, "12345") and camera.password == record(vault, "c2")["current"]

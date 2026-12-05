@@ -31,6 +31,10 @@ This records decisions agreed with the product owner, so later work builds on th
   its own password stay; the station's address for the video and ZeroTier's memory of the other side are gone
   after every power-off, and the station writes the address again through ZeroTier after each connection. The
   group server's ZeroTier address stays in the network ID: a group server on a rented server (later) removes it.
+- «Підготовка камери» (owner, 2026-12-05): right after flashing (any way) the station prepares the camera by
+  itself — its own password, our agent's program, the guard and «forget at power-off» — checks them and puts the
+  camera on the home screen. Official OpenIPC stays; cameras flashed elsewhere are prepared the same way when the
+  station finds them; a reflashed camera is prepared again.
 
 ## Connections
 - Names and order (owner, 2026-12-04, option 3 after the R2 Defense «routes»; no automatic choice): «Локальна

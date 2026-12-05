@@ -20,6 +20,15 @@ Item {
  property int tries: 0
  readonly property int maxTries: 12
  property string foundName: ""
+ property string foundId: ""
+ // After it is found the station prepares it by itself (camera_prepare): own password, agent, guard.
+ function prepText() {
+  var t = typeof cameraPrepare !== "undefined" && cameraPrepare !== null ? cameraPrepare.stateText(foundId) : ""
+  if (t !== "") return t
+  var home = devicesModel.homeItems || []
+  for (var i = 0; i < home.length; i++) if (home[i].id === foundId) return "підготовлено, камера на головному екрані."
+  return "готую камеру…"
+ }
  readonly property bool searching: cur.key === "done" && foundName === "" && tries < maxTries
  function startSearch() {
   if (!devicesKnown) return
@@ -38,7 +47,7 @@ Item {
   for (var i = 0; i < items.length; i++) {
    var d = items[i]
    if (d.archived || idsBefore[d.id] === deviceKey(d)) continue
-   foundName = d.displayName || d.name || d.host; searchTimer.stop(); return true
+   foundName = d.displayName || d.name || d.host; foundId = d.id; searchTimer.stop(); return true
   }
   return false
  }
@@ -170,7 +179,7 @@ Item {
     Text {
      objectName: "flashSearch"
      visible: root.cur.key === "done"
-     text: root.foundName !== "" ? "✓ Камеру знайдено й додано: " + root.foundName
+     text: root.foundName !== "" ? "✓ Камеру знайдено: " + root.foundName + " · " + root.prepText()
           : (root.searching ? "Шукаю камеру в мережі… (спроба " + (root.tries + 1) + " з " + root.maxTries + ")"
           : "Камеру не знайдено. Перевірте, що вона ввімкнена й у тій самій мережі, що й комп’ютер, і натисніть «Шукати ще раз».")
      color: root.foundName !== "" ? theme.ok : (root.searching ? theme.textDim : theme.warn)

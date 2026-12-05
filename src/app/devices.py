@@ -219,6 +219,22 @@ class Devices(QObject):
         self.streamsChanged.emit()
         return True
 
+    def mark_prepared(self, did, info):
+        """«Підготовка камери» done (camera_prepare): the camera goes to the home screen, with OpenIPC's main
+        video stream when no stream was confirmed yet."""
+        with self._connect() as d:
+            identity = dict(self._identity(d, did), prepared=dict(info), onboardingState='ready')
+            d.execute('UPDATE devices SET identity_json=? WHERE id=?', (json.dumps(identity, ensure_ascii=False), did))
+            if not d.execute('SELECT 1 FROM streams WHERE device_id=?', (did,)).fetchone():
+                d.execute(
+                    'INSERT INTO streams(id,device_id,name,kind,port,path,protocol,enabled) VALUES(?,?,?,?,?,?,?,1)',
+                    (uuid.uuid4().hex, did, 'Відео', 'main', 554, '/stream=0', 'rtsp'),
+                )
+        self._load()
+        self.changed.emit()
+        self.streamsChanged.emit()
+        return True
+
     def update_archive_info(self, did, **values):
         """Adds what was done after the archiving (e.g. whether the camera's access is closed)."""
         with self._connect() as d:
@@ -399,6 +415,10 @@ class Devices(QObject):
         with self._connect() as d:
             d.execute('UPDATE devices SET identity_json=? WHERE id=?', (json.dumps(identity, ensure_ascii=False), did))
 
+    # What the station itself wrote into a camera's record: a camera found again keeps it.
+    STATION_KEYS = ('archive', 'archiveHistory', 'prepared', 'groupAddedBy')
+    FIRMWARE_KEYS = ('firmware', 'version', 'build', 'variant')
+
     def saveDiscoveredCamera(self, name, host, identity, streams, onboarding_state, existing_id=''):
         if onboarding_state not in ('ready', 'pending-firmware', 'pending-video') or not isinstance(identity, dict):
             return ''
@@ -410,6 +430,17 @@ class Devices(QObject):
             row = d.execute('SELECT id FROM devices WHERE id=?', (existing_id,)).fetchone() if existing_id else None
             if row:
                 did = row[0]
+                old = self._identity(d, did)
+                for key in self.STATION_KEYS:
+                    if key in old:
+                        identity[key] = old[key]
+                # Reflashed (another firmware build): prepared again (its own password, agent, guard).
+                if any(str(old.get(k) or '') != str(identity.get(k) or '') for k in self.FIRMWARE_KEYS):
+                    identity.pop('prepared', None)
+                elif identity.get('prepared'):
+                    # A prepared camera stays on the home screen whatever a search confirmed this time.
+                    onboarding_state = 'ready'
+                    identity['onboardingState'] = 'ready'
                 d.execute(
                     "UPDATE devices SET name=CASE WHEN ?='' THEN name ELSE ? END,type=?,host=?,port=80,connection=?,active=CASE WHEN ?='ready' THEN active ELSE 0 END,identity_json=?,last_observed_at=strftime('%s','now') WHERE id=?",
                     (
