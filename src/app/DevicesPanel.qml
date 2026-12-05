@@ -177,10 +177,10 @@ Item {
      delegate: Rectangle {
       objectName: "savedCard"
       required property var modelData
-      Layout.fillWidth: true; implicitHeight: 72; radius: theme.radius; color: theme.surface2
+      Layout.fillWidth: true; implicitHeight: 72 + (flashBox.visible ? flashBox.implicitHeight + 4 : 0); radius: theme.radius; color: theme.surface2
       border.color: modelData.active ? accent : theme.line; border.width: modelData.active ? 2 : 1
       RowLayout {
-       anchors.fill: parent; anchors.margins: 12; spacing: 12
+       anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top; height: 72; anchors.leftMargin: 12; anchors.rightMargin: 12; spacing: 12
        ColumnLayout { Layout.fillWidth: true; spacing: 2
         Text { text: modelData.displayName; color: fg; font.pixelSize: 15; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
         Text { text: modelData.deviceTypeLabel + (modelData.versionLabel && modelData.versionLabel !== "Не спостерігалася" ? " · " + modelData.versionLabel : "") + " · " + root.lastActivity(modelData.lastObservedAt); color: muted; font.pixelSize: 12; elide: Text.ElideRight; Layout.fillWidth: true } }
@@ -188,6 +188,8 @@ Item {
        Button { text: "Відомості"; flat: true; onClicked: { selectedSaved = modelData; savedDetails.open() } HoverHint { text: "Показати збережені відомості про пристрій." } }
        Button { visible: !modelData.active && modelData.onboardingState === "ready"; text: "Зробити активною"; onClicked: { selectedSaved = modelData; root.activateDevice(selectedSaved.id) } HoverHint { text: "Вибрати лише перевірений пристрій як активний для FPV." } }
       }
+      // «Камеру треба прошити цією станцією»: the one way forward, under the camera's row.
+      FlashNeededBox { id: flashBox; deviceId: modelData.id; anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.leftMargin: 12; anchors.rightMargin: 12; anchors.bottomMargin: 12; onAdapterRequested: root.flashRequested() }
      }
     }
     Item { implicitHeight: 6 }

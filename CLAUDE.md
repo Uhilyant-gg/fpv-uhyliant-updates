@@ -51,7 +51,8 @@
   tools\virtual_camera\start.ps1 [-Fresh]` (WSL Ubuntu, python3-paramiko; state in /var/lib/uh-virtual-camera;
   control console in the window, also http://<ip>:8099/vcam/state|cmd). The WSL subnet is never swept by a search:
   the camera is added by hand by the address it prints. End-to-end check: `python tools/virtual_camera/e2e.py
-  --host <ip>` (39 checks: search → «Підготовка камери» → presets → video incl. loss and push → agent → FC found →
+  --host <ip>` (45 checks: search → «треба прошити» → «Прошити по мережі» (sysupgrade -n stand-in: wiped like
+  -Fresh, new SSH key, same MAC) → «Підготовка камери» with the station's mark → presets → video incl. loss and push → agent → FC found →
   controls incl. 20 % loss → «Втрачено» → power off/on → reset); CI job «virtual-camera-e2e» (sudo on ubuntu) runs
   it on every PR. Run it before each release. Found while building it (check on the real SSC30KQ): the search's
   RTSP probe lists the stream only when the camera closes the connection after «Connection: close».
@@ -182,6 +183,16 @@
   never renamed. To verify on the SSC30KQ: /etc writable and kept, /sys/class/net MACs, whether a UART/programmer
   reflash keeps ethaddr (else the MAC changes at every boot and only the id/IP match). Not done: a camera behind a
   router / over ZeroTier has no neighbour entry (matched by IP, then fixed by preparation's id check).
+- CAMERA MUST BE FLASHED BY US (owner, 2026-12-05: «ключ кожної станції», «станція передає прошивку», a removed
+  station's cameras stay in the group; NOT released, NOT verified on hardware): flash_mark.py. Every station has an
+  Ed25519 key (Credential Manager station/flash-key); a full flash (camera_reflash: firmware sent to /tmp, `sysupgrade
+  --kernel --rootfs -n --force_ver`; camera_flash UART/programmer, the UART path now also erases rootfs_data) is noted
+  as pending (MAC); the wiped camera then gets a signed mark /etc/uhyliant-flash (pub, group, time, MACs) before
+  anything else. camera_prepare prepares only own/group marks (cameras prepared in 2.0.48+ without a mark: one
+  reflash); otherwise «Камеру треба прошити цією станцією» + one button (FlashNeededBox: network, else adapter).
+  Group: /v1/flash shares public keys + registered marks (removed member: key out, its marks stay). To verify on the
+  SSC30KQ: sysupgrade's --kernel/--rootfs/-n/--force_ver, /tmp space for ~10 MB, the wipe removing /etc/*. Later:
+  the station key in the encrypted copy («Перенесення даних»), else a new PC must reflash every camera.
 - «Тести 2.0.49» remarks (owner, 2026-12-05; 3 of 24 «так»; released in 2.0.50): «Обладнання» → «Пульт» has a
   visible «Налаштувати» before its ▸ (only this line; CompactLine.beforeArrow keeps the ▸ in one column); every
   OSD element in the OSD settings has a hover hint (what it shows, amber/red, where the data come from);

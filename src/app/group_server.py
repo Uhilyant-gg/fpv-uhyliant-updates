@@ -270,7 +270,7 @@ class GroupServerState:
             )
             email = norm_email(owner.get('email'))
             if imported:
-                for key in ('pilots', 'members', 'cameras', 'groupSettings'):
+                for key in ('pilots', 'members', 'cameras', 'groupSettings', 'flashKeys', 'flashMarks'):
                     if isinstance(imported.get(key), dict):
                         self.data[key] = imported[key]
                 for mail, pair in (imported.get('passwords') or {}).items():
@@ -734,6 +734,8 @@ class GroupServerState:
                 'members': self.data.get('members', {}),
                 'cameras': self.data.get('cameras', {}),
                 'groupSettings': self.data.get('groupSettings', {}),
+                'flashKeys': self.data.get('flashKeys', {}),
+                'flashMarks': self.data.get('flashMarks', {}),
                 'cameraNodes': camera_nodes,
                 'passwords': dict(self.keys['pilots']),
             }
@@ -775,6 +777,39 @@ class GroupServerState:
             del self.data['members'][node]
             self.save()
             return True
+
+    # --- who may vouch for a camera (flash_mark) ---------------------------------------
+    def flash_trust(self):
+        """The current members' public flash keys and every mark a member registered. A removed station's key
+        is left out (its new marks are refused), the marks it registered stay (owner, 2026-12-05: the cameras it
+        flashed stay in the group)."""
+        with self.lock:
+            members = self.data.get('members', {})
+            keys = [v['pub'] for n, v in self.data.get('flashKeys', {}).items() if n in members and v.get('pub')]
+            return {'keys': sorted(keys), 'marks': sorted(self.data.get('flashMarks', {}))}
+
+    def put_flash(self, node, body):
+        """A member's station sends its public key and the marks it wrote onto cameras."""
+        import flash_mark
+
+        with self.lock:
+            if self.member(node) is None or not isinstance(body, dict):
+                return 403, {'error': 'member'}
+            keys = self.data.setdefault('flashKeys', {})
+            pub = str(body.get('pub') or '')
+            if 40 <= len(pub) <= 64 and all(c.isalnum() or c in '-_' for c in pub):
+                if (keys.get(node) or {}).get('pub') != pub:
+                    keys[node] = {'pub': pub, 'since': int(self.clock())}
+            mine = (keys.get(node) or {}).get('pub', '')
+            marks = self.data.setdefault('flashMarks', {})
+            for mark in (body.get('marks') or [])[:50] if isinstance(body.get('marks'), list) else []:
+                if isinstance(mark, dict) and mine and mark.get('pub') == mine and flash_mark.signature_ok(mark):
+                    marks.setdefault(flash_mark.digest(mark), {'node': node, 'at': int(self.clock())})
+            if len(marks) > 20000:
+                for old in sorted(marks, key=lambda d: marks[d].get('at', 0))[: len(marks) - 20000]:
+                    del marks[old]
+            self.save()
+        return 200, self.flash_trust()
 
     # --- the group's cameras and who flies them ----------------------------------------
     def member(self, node):
@@ -929,6 +964,8 @@ def make_handler(state, node_of, member_of=None):
                 return self._answer(400, {'error': 'body'})
             if self.path == '/v1/cameras':
                 return self._answer(*state.put_camera(member, body.get('camera')))
+            if self.path == '/v1/flash':
+                return self._answer(*state.put_flash(member, body))
             if self.path == '/v1/flight':
                 return self._answer(*state.flight(member, clean(body.get('cameraId'), 64), bool(body.get('active'))))
             if self.path == '/v1/camera-node':

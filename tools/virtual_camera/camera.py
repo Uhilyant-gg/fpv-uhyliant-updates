@@ -132,6 +132,7 @@ class VirtualCamera:
         self.streamer = None
         self.control = None
         self.boots = 0
+        self.flashes = 0
 
     # --- what happened (for the log and the tests) ---------------------------------------------------
     def _event(self, kind, text):
@@ -159,6 +160,12 @@ class VirtualCamera:
     def camera_id(self) -> str:
         try:
             return rootfs.inside(self.root, "/etc/uhyliant-id").read_text().strip()
+        except OSError:
+            return ""
+
+    def flash_mark(self) -> str:
+        try:
+            return rootfs.inside(self.root, "/etc/uhyliant-flash").read_text().strip()
         except OSError:
             return ""
 
@@ -190,6 +197,8 @@ class VirtualCamera:
             "factoryLogin": self.on_factory_login(),
             "cameraId": self.camera_id(),
             "boots": self.boots,
+            "flashes": self.flashes,
+            "flashMark": self.flash_mark(),
             "agentRunning": self._agent_pid() is not None,
             "outgoing": f"udp://{target[0]}:{target[1]}" if target else "",
             "video": {
@@ -377,6 +386,13 @@ class VirtualCamera:
         if was_on:
             self.power_on()
 
+    def flash(self):
+        """The station's network flash (sysupgrade with its files and -n): everything on the overlay is gone (the
+        station's id, mark, password, agent, guard and scripts), a new SSH key; the MAC stays (U-Boot's ethaddr)."""
+        self.flashes += 1
+        self._event("flash", "sysupgrade -n")
+        self.factory_reset(new_key=True)
+
     def close(self):
         self.power_off()
         self._unmount_all()
@@ -416,5 +432,9 @@ class VirtualCamera:
                 continue
             flag.unlink(missing_ok=True)
             self.log(f"Камера сама: {what}")
-            threading.Thread(target=self.reboot if what == "reboot" else self.power_off, daemon=True).start()
+            if what == "flash":  # sysupgrade -n: flashed from scratch (rootfs.SYSUPGRADE)
+                target = self.flash
+            else:
+                target = self.reboot if what == "reboot" else self.power_off
+            threading.Thread(target=target, daemon=True).start()
             return

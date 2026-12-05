@@ -276,7 +276,14 @@ def main():
     from camera_flash import CameraFlash
 
     # Flashing a camera without the network: a USB-UART adapter or a CH341A programmer (owner, 2026-12-04).
-    camera_flash = CameraFlash(acquisition, DATA / 'camera-backups')
+    from flash_mark import FlashRegistry
+
+    # Only cameras flashed from scratch by this station (or its group) are prepared (owner, 2026-12-05).
+    flash_marks = FlashRegistry(
+        WindowsCredentialSecretStore(), ACCOUNT_DATA / 'flash-marks.json', group_id=lambda: group._main_network()
+    )
+    group.flash_marks = flash_marks
+    camera_flash = CameraFlash(acquisition, DATA / 'camera-backups', marks=flash_marks)
     fwexec = FirmwareExecutor(fw)
     credentials = CameraCredentials()
     presets = CameraPresets(d)
@@ -447,6 +454,23 @@ def main():
     )
     backup.camera_secrets = camera_passwords
     from camera_prepare import CameraPreparation
+    from camera_reflash import CameraReflash
+
+    def forget_camera_key(host):
+        return camera_setup.forget_host(ACCOUNT_DATA / 'camera_known_hosts', host)
+
+    # «Прошити цією станцією» over the network: the whole firmware, old settings wiped (owner, 2026-12-05).
+    camera_reflash = CameraReflash(
+        d,
+        camera_passwords,
+        lambda h, u, p: camera_setup.CameraShell(h, u, p, ACCOUNT_DATA / 'camera_known_hosts'),
+        acquisition,
+        flash_marks,
+        forget_host=forget_camera_key,
+        armed=lambda: (telemetry.telemetry or {}).get('armed'),
+        host_for=connections.control_host,
+        prepare_again=lambda device_id: camera_prepare.again(device_id),
+    )
 
     # «Підготовка камери» right after flashing: own password, agent, guard, then on the home screen by itself.
     camera_prepare = CameraPreparation(
@@ -457,6 +481,9 @@ def main():
         group_active=camera_in_group,
         host_for=connections.control_host,
         timer=not x.first_run_acceptance_smoke,
+        marks=flash_marks,
+        forget_host=forget_camera_key,
+        busy=camera_reflash.busy,
     )
     transfer.camera_passwords = camera_passwords
     camera_passwords.changed.connect(transfer.changed)
@@ -845,6 +872,7 @@ def main():
         ('cameraLost', camera_lost),
         ('cameraPasswords', camera_passwords),
         ('cameraPrepare', camera_prepare),
+        ('cameraReflash', camera_reflash),
         ('videoPresets', video_preset_runtime),
         ('videoFec', video_fec),
         ('connectionsRuntime', connections),

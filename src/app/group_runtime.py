@@ -95,6 +95,7 @@ class GroupRuntime(Simulated, QObject):
         if zerotier_setup is not None:
             zerotier_setup.changed.connect(self._on_zt_setup)
         self._vault = vault
+        self.flash_marks = None  # flash_mark.FlashRegistry, set by main
         self._account = account
         self._local = local
         self._serve = serve
@@ -546,6 +547,9 @@ class GroupRuntime(Simulated, QObject):
         release = self._flying if self._flying and self._flying != active else ''
         self._flying = active
         changes = self._sync.changes()
+        # The station's public flash key and its new marks (flash_mark): the group trusts cameras its stations flashed.
+        marks = getattr(self, 'flash_marks', None)
+        flash_out = marks.outgoing() if marks is not None else None
         # The group's settings are the owner's: a member's station only receives them.
         outgoing = [
             (scope, fs.outgoing() if scope != 'group' or self._account.mode == 'owner' else None)
@@ -568,6 +572,10 @@ class GroupRuntime(Simulated, QObject):
                 code, body = self._state.put_camera(node, record)
                 if code == 200:
                     result['sent'].append(body['camera'])
+            if flash_out is not None:
+                code, body = self._state.put_flash(node, flash_out)
+                if code == 200:
+                    result['flash'] = (flash_out['marks'], body)
             for scope, blob in outgoing:
                 if blob and self._state.put_settings(node, scope, blob)[0] == 200:
                     result['settingsSent'].append((scope, blob))
@@ -600,6 +608,10 @@ class GroupRuntime(Simulated, QObject):
                     code, body = http_json('POST', self._server_url('/v1/cameras'), {'camera': record})
                     if code == 200:
                         result['sent'].append(body.get('camera') or record)
+                if flash_out is not None:
+                    code, body = http_json('POST', self._server_url('/v1/flash'), flash_out)
+                    if code == 200 and isinstance(body, dict):
+                        result['flash'] = (flash_out['marks'], body)
                 for scope, blob in outgoing:
                     if blob and http_json('POST', self._server_url(f'/v1/{scope}/settings'), blob)[0] == 200:
                         result['settingsSent'].append((scope, blob))
@@ -630,6 +642,10 @@ class GroupRuntime(Simulated, QObject):
     def _on_synced(self, result):
         self._sync_busy = False
         self._my_node = result.get('me') or self._my_node
+        marks = getattr(self, 'flash_marks', None)
+        if result.get('flash') and marks is not None:
+            sent, trust = result['flash']
+            marks.synced(self._main_network(), sent, trust)
         for record in result.get('sent') or []:
             self._sync.sent(record)
         files = dict(self._files)
