@@ -169,11 +169,43 @@ def single_shot(delay, callback):
         assert runtime.selected == {'c1': 'starlink'}
         assert one(window, 'cameraFly').property('enabled'), 'the renamed card is rebuilt; look it up again'
 
+        # The ⚙ of a camera that is not online (owner, 2026-12-05): when/where it was seen, the name, «В архів»,
+        # «Видалити»; the rest comes back by itself when the camera answers again, also while the window is open.
+        one(window, 'cameraSettings').clicked.emit()
+        app.processEvents()
+        visible = lambda name: window.findChild(QObject, name).property('visible')
+        assert visible('cameraOnlineSettings') and not visible('cameraOfflineState')
+        saved_reachable = dict(reachable)
+        reachable.clear()
+        runtime.refresh()
+        app.processEvents()
+        assert dialog.property('visible') and not visible('cameraOnlineSettings'), 'addresses, firmware, maintenance hidden'
+        state = window.findChild(QObject, 'cameraOfflineState').property('text')
+        assert state.startswith('Не в мережі · востаннє бачили ') and ' за адресою ' in state, state
+        assert visible('cameraOfflineActions') and visible('cameraNameField')
+        window.findChild(QObject, 'cameraDelete').clicked.emit()
+        app.processEvents()
+        assert visible('cameraDeleteRow') and not visible('cameraOfflineActions'), 'delete asks first'
+        dialog.setProperty('confirmDelete', False)
+        reachable.update(saved_reachable)
+        runtime.refresh()
+        app.processEvents()
+        assert visible('cameraOnlineSettings') and not visible('cameraOfflineState'), 'back online: everything again'
+        reachable.clear()
+        runtime.refresh()
+        app.processEvents()
+        window.findChild(QObject, 'cameraNameField').setProperty('text', 'Квадрик 8')
+        window.findChild(QObject, 'cameraSettingsSave').clicked.emit()
+        app.processEvents()
+        assert not dialog.property('visible') and [d['name'] for d in runtime._devices.items] == ['Квадрик 8']
+        reachable.update(saved_reachable)
+        runtime.refresh()
+        app.processEvents()
+
         one(window, 'cameraSettings').clicked.emit()
         app.processEvents()
         assert dialog.property('visible')
         # «Обслуговування» (owner, 2026-12-05 «менше кнопок»): what is rarely needed, in the camera's ⚙.
-        visible = lambda name: window.findChild(QObject, name).property('visible')
         assert visible('cameraCheck') and visible('cameraReboot'), 'check and restart are here'
         assert not visible('cameraPrepareAgain'), 'only when «Підготовка» has ✗'
         assert visible('fcUartAudit') and visible('fcLinkManualToggle'), 'no flight controller found for this camera yet'

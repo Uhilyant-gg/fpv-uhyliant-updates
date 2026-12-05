@@ -281,6 +281,10 @@
   «Мережа» keeps «Далі» disabled while groupServer.status is creating/joining/moving (joining is set at once
   when a join starts). The next «Тести 2.0.51» page carries the unchecked items of «Тести 2.0.50»: 7–11, 14,
   15, 17–24.
+- The ⚙ of a camera that is not online (owner, 2026-12-05; NOT released): only «Не в мережі · востаннє бачили HH:MM
+  за адресою X» (date when not today; «ще не бачили»), the name, «В архів», «Видалити» (asks; devices.forgetDevice =
+  forgotten completely, as from the archive); the rest returns live when it answers. Last seen = every connection
+  that answers (connections_runtime → devices.noteSeen: in memory, on disk ≤1×/min, column last_seen_address).
 - «Вказати IP» (owner, 2026-12-05, option «Б» after a screen recording; NOT released): «Пристрої» → «Додати
   вручну» shows one action button at a time, never a disabled one: «Перевірити» (Enter too; «Перевіряю…» while
   checking) → after a good check «Додати» with the result once («✓ OpenIPC · платформа · сенсор · прошивка»;
