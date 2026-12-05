@@ -1359,7 +1359,7 @@ ApplicationWindow {
                         objectName: "mainVideoZoom"
                         enabled: !w.setupMode
                     }
-                    // The link is lost: the last frame stays under the OSD instead of black (the banner says so).
+                    // The link is lost: the very last frame stays under the OSD instead of black (the banner says so).
                     Image {
                         objectName: "lastFrame"
                         anchors.fill: parent
@@ -1368,10 +1368,7 @@ ApplicationWindow {
                         fillMode: Image.PreserveAspectFit
                         cache: false
                         asynchronous: true
-                        Rectangle {
-                            anchors.fill: parent
-                            color: "#40000000"
-                        }
+                        // Not darkened (owner, 2026-12-05): the last frame as the camera saw it.
                     }
                 }
                 // The older single second stream keeps an output; its window is replaced by the windows below.
@@ -1428,7 +1425,7 @@ ApplicationWindow {
                             objectName: "linkBannerFrozen"
                             anchors.horizontalCenter: parent.horizontalCenter
                             visible: linkMonitor.lost && linkMonitor.lastFrameUrl !== ""
-                            text: "На екрані — останній кадр перед втратою"
+                            text: "На екрані — останній кадр перед втратою" + (flightBar.linkLostSeconds > 0 ? " · " + flightBar.linkLostSeconds + " с тому" : "")
                             color: "white"
                             font.pixelSize: 14
                         }

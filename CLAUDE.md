@@ -49,6 +49,10 @@
   player.transport; one network or ZeroTier; Windows firewall for FPV-Uhyliant.exe; «Адреса станції» port 5600+
   UDP on the router / «Адреса камери»; networks that block UDP; nothing to restart — the 30 s UDP retry);
   «Зв’язок» → «Спосіб відео» TCP has «Як увімкнути UDP ›» opening it; the instructions window is glassDense.
+  Last frame on video loss (owner chose «Лише показувати», 2026-12-05): link_monitor keeps a reference to the
+  newest frame and makes the picture only at the loss, full size (was a 960 px copy up to 1 s old), JPG 92; not
+  darkened; the banner adds «· N с тому». Not saved as a photo (owner). Scroll bars (owner: «полоска прокручування
+  закриває деталі», done by an agent): theme.scrollGutter 14 taken off every scrolling content's width.
 - CLEANUP (owner, 2026-12-04: «починаємо з прибирання», plan of 3 steps agreed, behaviour must not change):
   step 1 DONE (unused code: 40 Python modules nothing imported + their tests, 6 QML panels nothing opened,
   Main.qml service-mode page and the unused «ВІДЕО» streams popup); step 3 DONE (docs no longer point at
