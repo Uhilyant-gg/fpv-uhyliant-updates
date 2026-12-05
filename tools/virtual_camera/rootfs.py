@@ -1,0 +1,366 @@
+"""The virtual camera's file system: a small Linux tree with busybox, like OpenIPC's.
+
+The station's SSH commands run there with a real busybox shell (chroot), so pipes, here-documents, md5sum, sed,
+pidof, killall and start-stop-daemon behave as on the camera. A few programs that only a real SSC30KQ has are
+small scripts here (cli, ipcinfo, fw_printenv, majestic) and a few that would touch this computer instead of a
+camera are harmless here (reboot, ifconfig up/down, ifup/ifdown, the network restart).
+
+What the station writes stays on disk between runs, like the camera's overlay; «factory reset» rebuilds the tree.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+from . import majestic
+
+FACTORY_PASSWORD = "12345"
+SHADOW_PREFIX = "vcam-pbkdf2$"  # PBKDF2-SHA256 with a salt: <salt hex>$<hash hex>
+NEW_PASSWORD = "/tmp/.vcam-newpass"  # chpasswd hands a new password to the virtual camera program here
+PBKDF2_ROUNDS = 100_000
+AGENT_PATH = "/opt/vcam/uhagent"  # the agent's x86-64 build: runs in place of the station's ARM build
+AGENT_UDP_INSIDE = 15770  # the agent listens here; the control-path link passes 5770 to it
+FC_PORT = "/dev/ttyS2"
+POWER_FLAG = "/tmp/.vcam-power"
+RELOAD_FLAG = "/tmp/.majestic-reload"
+TEMP_FILE = "/etc/vcam/temp"
+DEVICES = ("null", "zero", "random", "urandom", "tty")
+
+OS_RELEASE = """NAME="OpenIPC"
+ID=openipc
+VERSION_ID=2.6
+OPENIPC_VERSION=2.6.virtual
+BUILD_ID=virtual-ssc30kq-fpv
+BUILD_OPTION=fpv
+GITHUB_VERSION="virtual camera (FPV Uhyliant tools)"
+PRETTY_NAME="OpenIPC 2.6 (virtual SSC30KQ)"
+"""
+
+CLI = r"""#!/bin/sh
+# OpenIPC cli on the virtual camera: .section.key in /etc/majestic.yaml (get -g, set -s, delete -d).
+F=/etc/majestic.yaml
+op=$1; key=${2#.}; sec=${key%%.*}; name=${key#*.}
+[ -n "$sec" ] && [ "$sec" != "$key" ] || { echo "Usage: cli -g|-s|-d .section.key [value]" >&2; exit 1; }
+touch $F
+case "$op" in
+  -g|--get)
+    awk -v s="$sec" -v k="$name" '
+      /^[^ #][^:]*:/ { cur = substr($0, 1, index($0, ":") - 1); next }
+      cur == s && index($0, "  " k ":") == 1 { v = substr($0, length(k) + 4); sub(/^ /, "", v); print v; found = 1; exit }
+      END { exit !found }' $F ;;
+  -s|--set)
+    shift 2
+    awk -v s="$sec" -v k="$name" -v val="$*" '
+      function flush() { if (cur == s && !done) { print "  " k ": " val; done = 1 } }
+      /^[^ #][^:]*:/ { flush(); cur = substr($0, 1, index($0, ":") - 1); print; next }
+      cur == s && index($0, "  " k ":") == 1 { if (!done) print "  " k ": " val; done = 1; next }
+      { print }
+      END { flush(); if (!done) { print s ":"; print "  " k ": " val } }' $F > $F.cli && mv $F.cli $F ;;
+  -d|--delete)
+    awk -v s="$sec" -v k="$name" '
+      /^[^ #][^:]*:/ { cur = substr($0, 1, index($0, ":") - 1); print; next }
+      cur == s && index($0, "  " k ":") == 1 { next }
+      { print }' $F > $F.cli && mv $F.cli $F ;;
+  *) echo "Usage: cli -g|-s|-d .section.key [value]" >&2; exit 1 ;;
+esac
+"""
+
+IPCINFO = f"""#!/bin/sh
+# ipcinfo on the virtual camera (an SSC30KQ with an IMX335 sensor).
+case "$1" in
+  --temp|-t) cat {TEMP_FILE} 2>/dev/null || echo 48.5 ;;
+  --chip-name|-c) echo ssc30kq ;;
+  --short-sensor|-s) echo imx335 ;;
+  --long-sensor|-l) echo imx335_fpv ;;
+  --family|-f) echo infinity6e ;;
+  --vendor|-v) echo SigmaStar ;;
+  *) echo "ipcinfo (virtual camera): --temp --chip-name --short-sensor --family --vendor" ;;
+esac
+"""
+
+SET_LOGIN_SH = r"""#!/bin/sh
+# chpasswd on the virtual camera: the virtual camera program stores the password's salted PBKDF2 hash in
+# /etc/shadow (busybox cannot); the password waits for it in RAM (/tmp) and is gone once stored.
+umask 077
+while IFS=: read -r user pass; do
+  [ "$user" = root ] && [ -n "$pass" ] || continue
+  printf '%s' "$pass" > /tmp/.vcam-newpass.tmp && mv /tmp/.vcam-newpass.tmp /tmp/.vcam-newpass
+  i=0
+  while [ -e /tmp/.vcam-newpass ]; do
+    i=$((i + 1)); [ $i -gt 100 ] && { rm -f /tmp/.vcam-newpass; echo "chpasswd: no answer" >&2; exit 1; }
+    sleep 0.1
+  done
+done
+"""
+
+LOGIN_PROMPT_SH = r"""#!/bin/sh
+# passwd [root] on the virtual camera: the new password twice on stdin.
+read -r a; read -r b
+[ -n "$a" ] && [ "$a" = "$b" ] || { echo "passwd: password mismatch" >&2; exit 1; }
+printf 'root:%s\n' "$a" | chpasswd
+"""
+
+MAJESTIC = f"""#!/bin/sh
+# Stands for majestic on the virtual camera: the video itself comes from the virtual camera program.
+# killall -1 majestic = reload the settings, as on the camera.
+trap 'date +%s > {RELOAD_FLAG}' HUP
+trap 'exit 0' TERM INT
+while :; do sleep 1; done
+"""
+
+S95MAJESTIC = """#!/bin/sh
+case "$1" in
+  start) start-stop-daemon -S -b -q -x /usr/bin/majestic ;;
+  stop) killall majestic 2>/dev/null ;;
+  restart) killall majestic 2>/dev/null; sleep 1; start-stop-daemon -S -b -q -x /usr/bin/majestic ;;
+esac
+"""
+
+S40NETWORK = """#!/bin/sh
+# The camera's network (virtual camera: only noted, this computer's network is never touched).
+echo "$(date) network $1" >> /tmp/.vcam-net.log
+"""
+
+POWER = f"""#!/bin/sh
+# reboot / poweroff / halt on the virtual camera: the virtual camera program switches the power.
+case "${{0##*/}}" in
+  reboot) echo reboot > {POWER_FLAG} ;;
+  *) echo off > {POWER_FLAG} ;;
+esac
+"""
+
+NETNOTE = """#!/bin/sh
+# Would change this computer's network: only noted on the virtual camera. Reading is passed to busybox.
+case " $* " in
+  *" up "*|*" down "*|*" -a "*|*" add "*|*" del "*) echo "$(date) ${0##*/} $*" >> /tmp/.vcam-net.log ;;
+  *) [ "${0##*/}" = ifconfig ] && exec /bin/busybox ifconfig "$@"; echo "$(date) ${0##*/} $*" >> /tmp/.vcam-net.log ;;
+esac
+"""
+
+START_STOP = f"""#!/bin/sh
+# start-stop-daemon on the virtual camera. Our agent's ARM build (what the station put at /usr/bin/uhagent) cannot
+# run on this computer: its x86-64 build with the same name runs in its place, with the same config; it listens on
+# {AGENT_UDP_INSIDE} and the virtual camera passes the station's port 5770 to it through the control-path link.
+case " $* " in
+  *" -S "*"-x /usr/bin/uhagent"*)
+    conf=/etc/uhagent.conf; next=0
+    for a in "$@"; do [ $next = 1 ] && conf=$a; [ "$a" = "--" ] && next=1; done
+    [ -f "$conf" ] || exit 1
+    umask 077
+    sed 's/^udp=.*/udp={AGENT_UDP_INSIDE}/' "$conf" > /tmp/.vcam-agent.conf
+    grep -q '^udp=' /tmp/.vcam-agent.conf || echo udp={AGENT_UDP_INSIDE} >> /tmp/.vcam-agent.conf
+    /bin/busybox start-stop-daemon -S -b -q -x {AGENT_PATH} -- /tmp/.vcam-agent.conf
+    rc=$?
+    (sleep 2; rm -f /tmp/.vcam-agent.conf) >/dev/null 2>&1 &
+    exit $rc ;;
+esac
+exec /bin/busybox start-stop-daemon "$@"
+"""
+
+
+def fw_printenv(mac: str) -> str:
+    return f"""#!/bin/sh
+# fw_printenv on the virtual camera (U-Boot's environment of an SSC30KQ, 16 MiB NOR).
+env() {{ cat <<'EOF'
+baudrate=115200
+bootcmd=sf probe 0; sf read 0x21000000 0x50000 0x300000; bootm 0x21000000
+bootargs=console=ttyS0,115200 panic=20 root=/dev/mtdblock3 init=/init mtdparts=NOR_FLASH:256k(boot),64k(env),3072k(kernel),10240k(rootfs),-(rootfs_data) LX_MEM=0x7f00000 mma_heap=mma_heap_name0,miu=0,sz=0x1c00000
+ethaddr={mac}
+soc=ssc30kq
+sensor=imx335
+osmem=127M
+totalmem=128M
+EOF
+}}
+if [ -n "$1" ]; then env | grep "^$1=" || {{ echo "## Error: \\"$1\\" not defined" >&2; exit 1; }}; else env; fi
+"""
+
+
+def scripts(mac: str) -> dict[str, str]:
+    """Path in the tree → script."""
+    out = {
+        "/usr/bin/cli": CLI,
+        "/usr/bin/ipcinfo": IPCINFO,
+        "/usr/sbin/chpasswd": SET_LOGIN_SH,
+        "/usr/bin/passwd": LOGIN_PROMPT_SH,
+        "/usr/sbin/fw_printenv": fw_printenv(mac),
+        "/usr/bin/majestic": MAJESTIC,
+        "/sbin/start-stop-daemon": START_STOP,
+        "/etc/init.d/S40network": S40NETWORK,
+        "/etc/init.d/S95majestic": S95MAJESTIC,
+    }
+    for name in ("reboot", "poweroff", "halt"):
+        out[f"/sbin/{name}"] = POWER
+    for name in ("ifconfig", "ifup", "ifdown"):
+        out[f"/sbin/{name}"] = NETNOTE
+    return out
+
+
+def busybox_path(cache: Path) -> Path:
+    """Ubuntu's ordinary busybox (from the «busybox» package, kept in ``cache``). Not busybox-static: that one is
+    built «standalone» — its shell runs its own reboot, chpasswd, ifconfig… even where this camera has harmless
+    stand-ins, so «reboot» on the camera would restart this computer's Linux. OpenIPC's busybox is not standalone."""
+    target = cache / "busybox"
+    if target.is_file():
+        return target
+    for candidate in ("/usr/bin/busybox", "/bin/busybox"):
+        path = Path(candidate)
+        if path.is_file() and _dynamic(path):
+            cache.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(path, target)
+            return target
+    work = cache / "download"
+    shutil.rmtree(work, ignore_errors=True)
+    work.mkdir(parents=True)
+    try:
+        subprocess.run(["apt-get", "download", "busybox"], cwd=work, check=True, capture_output=True, timeout=300)
+        deb = next(work.glob("busybox_*.deb"))
+        subprocess.run(["dpkg-deb", "-x", str(deb), str(work / "x")], check=True, timeout=60)
+        found = next(p for p in (work / "x" / "usr/bin/busybox", work / "x" / "bin/busybox") if p.is_file())
+    except (OSError, subprocess.SubprocessError, StopIteration) as error:
+        raise SystemExit(f"Не вдалося взяти busybox (apt-get download busybox): {error}") from None
+    shutil.copy2(found, target)
+    shutil.rmtree(work, ignore_errors=True)
+    return target
+
+
+def _dynamic(path: Path) -> bool:
+    return b"ld-linux" in path.read_bytes()[:65536]
+
+
+def copy_libraries(root: Path, program: Path):
+    """The shared libraries a dynamic program needs, into the camera's /lib (and its loader where it asks)."""
+    out = subprocess.run(["ldd", str(program)], capture_output=True, text=True, check=True).stdout
+    for line in out.splitlines():
+        parts = line.split()
+        path = next((x for x in parts if x.startswith("/")), "")
+        if not path:
+            continue
+        source = Path(path)
+        if "=>" in parts:  # a library: /lib is searched by the loader without any cache
+            target = inside(root, "/lib") / source.name
+        else:  # the loader itself, at the path written in the program
+            target = inside(root, path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source.resolve(), target)
+
+
+def check_not_standalone(root: Path):
+    """Never run the camera with a busybox whose shell ignores the stand-ins (see busybox_path)."""
+    done = subprocess.run(
+        ["chroot", str(root), "/bin/sh", "-c", "type reboot"],
+        capture_output=True,
+        text=True,
+        env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin"},
+    )
+    if "/sbin/reboot" not in done.stdout:
+        raise SystemExit(f"busybox камери виконує власні програми замість підмінених: {done.stdout.strip()}")
+
+
+def inside(root: Path, path: str) -> Path:
+    return root / path.lstrip("/")
+
+
+def build(root: Path, mac: str, busybox: Path):
+    """A fresh tree (the camera as after flashing): the factory password, no station files."""
+    for d in (
+        "bin",
+        "sbin",
+        "usr/bin",
+        "usr/sbin",
+        "etc/init.d",
+        "etc/vcam",
+        "tmp",
+        "proc",
+        "dev",
+        "root",
+        "overlay",
+        "var/run",
+        "opt/vcam",
+        "sys/class/net/eth0",
+    ):
+        inside(root, d).mkdir(parents=True, exist_ok=True)
+    shutil.copy2(busybox, inside(root, "/bin/busybox"))
+    os.chmod(inside(root, "/bin/busybox"), 0o755)
+    copy_libraries(root, busybox)
+    applets = subprocess.run([str(busybox), "--list-full"], capture_output=True, text=True, check=True).stdout
+    for line in applets.split():
+        link = inside(root, line)
+        if link.name == "busybox" or link.exists() or link.is_symlink():
+            continue
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.symlink_to("/bin/busybox")
+    install_scripts(root, mac)
+    files = {
+        "/etc/os-release": OS_RELEASE,
+        "/etc/hostname": "openipc-ssc30kq\n",
+        "/etc/passwd": "root:x:0:0:root:/root:/bin/sh\n",
+        "/etc/group": "root:x:0:\n",
+        "/etc/shadow": shadow_line(FACTORY_PASSWORD),
+        "/etc/majestic.yaml": majestic.dump(majestic.default_config()),
+        TEMP_FILE: "48.5\n",
+        "/sys/class/net/eth0/address": mac + "\n",
+    }
+    for path, text in files.items():
+        inside(root, path).write_text(text, encoding="utf-8", newline="\n")
+    os.chmod(inside(root, "/etc/shadow"), 0o600)
+
+
+def install_scripts(root: Path, mac: str):
+    """This tool's stand-ins for the camera's own programs (the «firmware» part, rewritten at every start)."""
+    for path, text in scripts(mac).items():
+        target = inside(root, path)
+        for d in ("bin", "sbin", "usr/bin", "usr/sbin"):  # one program of that name only
+            other = inside(root, f"/{d}/{target.name}")
+            if other.is_symlink():
+                other.unlink()
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8", newline="\n")
+        os.chmod(target, 0o755)
+
+
+def _pbkdf2(password: str, salt: bytes) -> str:
+    return hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, PBKDF2_ROUNDS).hex()
+
+
+def shadow_line(password: str) -> str:
+    salt = os.urandom(16)
+    return f"root:{SHADOW_PREFIX}{salt.hex()}${_pbkdf2(password, salt)}:19000:0:99999:7:::\n"
+
+
+def set_password(root: Path, password: str):
+    shadow = inside(root, "/etc/shadow")
+    try:
+        others = [x for x in shadow.read_text(encoding="utf-8").splitlines() if not x.startswith("root:")]
+    except OSError:
+        others = []
+    tmp = shadow.with_name("shadow.vcam")
+    tmp.write_text("".join(x + "\n" for x in others) + shadow_line(password), encoding="utf-8", newline="\n")
+    os.chmod(tmp, 0o600)
+    tmp.replace(shadow)
+
+
+def login_matches(root: Path, password: str) -> bool:
+    salt, _, stored = stored_hash(root).partition("$")
+    try:
+        return bool(stored) and hmac.compare_digest(stored, _pbkdf2(password, bytes.fromhex(salt)))
+    except ValueError:
+        return False
+
+
+def stored_hash(root: Path) -> str:
+    """<salt>$<hash> of root's password on the camera now ('' when unreadable)."""
+    try:
+        text = inside(root, "/etc/shadow").read_text(encoding="utf-8")
+    except OSError:
+        return ""
+    for line in text.splitlines():
+        parts = line.split(":")
+        if parts[0] == "root" and len(parts) > 1 and parts[1].startswith(SHADOW_PREFIX):
+            return parts[1][len(SHADOW_PREFIX) :]
+    return ""
