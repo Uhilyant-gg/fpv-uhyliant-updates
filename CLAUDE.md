@@ -25,7 +25,18 @@
 
 ## Open items (keep current)
 
-- 2.0.47 (in work, not released; release only on «випускай»): owner's «Тести 2.0.46» result: 6 of 15 «так» (1–4, 6, 7);
+- NEXT TOPIC (owner, 2026-12-05: «переходимо до прошивки камери, агента, безпеки при втраті дрона і тому
+  подібне»): start in a NEW session. Camera firmware (flashing verified on the real SSC30KQ), the camera agent
+  (P0.12: step 1 status stream + the age of the last control frame on the OSD; step 4 FEC / packet repeat — both
+  agreed 2026-12-05), safety when the drone is lost (failsafe over IP, the camera guard). Ask the owner first.
+  Left from the simulation agents (changing them changes the real station, owner's OK needed): the Starlink row
+  in «Зв’язок» stays green during a dish update; the real dish says «на зв’язку» during an obstruction/update so
+  the OSD tile and «Зв’язок» row show nothing wrong; Main.qml `Connections { target: dvrRuntime;
+  onStatusChanged }` listens for a signal the recorder does not have (the recording notice probably never
+  shows); the bar's Mbit/s hint says «втрат немає» at 6 % loss (counts only <90 % arriving); «Обладнання»'s
+  dot ignores battery/GPS; «Живлення» uses fixed limits, not the OSD preset's; opening «Трансляція» settings in
+  the simulation could clear the real saved address.
+- 2.0.47 (2026-12-05): released on the owner's «запускай збірку» (PR #264). owner's «Тести 2.0.46» result: 6 of 15 «так» (1–4, 6, 7);
   not checked yet 9–15 (camera «ПЗ камери» text, flight with the camera, «Зберегти скрипт…», transfer, «Оновити» on the
   card, flashing to the end, recording). Fixed: 8 ZeroTier «не встановлює» (owner's video: «Файл не підписаний
   ZeroTier»): Windows gives the signer in capitals (O="ZEROTIER, INC."), the check wanted «O=ZeroTier» with case →
