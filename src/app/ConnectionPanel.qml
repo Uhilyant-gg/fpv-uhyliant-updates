@@ -243,6 +243,17 @@ Item {
      onTriggered: connectionsRuntime.checkIpv6(root.deviceId)
     }
    }
+   // «Захист від втрат» (owner, 2026-12-05): spare packets for the video; how many, what the losses are, what
+   // they mended. Set in each video preset (Авто / Увімкнено / Вимкнено).
+   CompactLine {
+    objectName: "connectionFec"
+    readonly property var st: typeof videoFec !== "undefined" && videoFec !== null ? videoFec.status : ({})
+    visible: root.deviceId !== ""
+    title: "Захист від втрат"
+    value: st.text || "чекаю відео"
+    detail: "Камера після кожного кадру додає запасні пакети, і станція відновлює з них загублені пакети до показу, тому картинка не сиплеться. Загальний бітрейт не росте: на запас іде частина бітрейту пресета. Довгі обриви запас не рятує: тоді станція одразу просить у камери повний кадр. Перемикач — у кожному пресеті відео."
+    dot: st.state === "ready" || st.state === "ok" ? theme.ok : (st.state === "attention" ? theme.warn : theme.textDim)
+   }
    CompactLine {
     objectName: "connectionZeroTier"
     visible: root.kind === "cloud"

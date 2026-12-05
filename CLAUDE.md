@@ -59,6 +59,19 @@
   Left of step 1: presets by number, key login. Local Python 3.15 breaks 4 firmware_rediscovery tests (lazy
   import in concurrent.futures) — not our code; CI runs 3.11. Local agent check: zig cc -target
   x86_64-linux-musl, run in WSL Ubuntu (no gcc there).
+- «Захист від втрат» = agent step 4 (owner, 2026-12-05: К1 + В1, «Одразу всі способи»; NOT released, goes with
+  the next release; NOT verified on hardware): every control frame goes twice, 5 ms apart (the agent drops the
+  copy, counts it). Video: majestic still sends; the agent (protocol v4) watches its outgoing RTP (AF_PACKET +
+  BPF, not ZeroTier's port 9993) and sends Reed–Solomon spares per frame from the video's own source port (raw
+  socket, plain UDP fallback); the station rebuilds lost packets in rtp_relay (video_fec.FecReceiver), never
+  asks again, holds a packet ≤15 ms. The station sends the percent in each status request: 0 with no losses,
+  12/18/25 % by the loss (5 s window), down after 10 quiet s, off after 30; the spares come out of the preset's
+  bitrate (VideoPresetsRuntime.setReserve), never on top. Per preset «Захист від втрат»: Авто (default, only
+  scattered losses) / Увімкнено / Вимкнено. «Зв’язок» → line «Захист від втрат». Pulled UDP video now goes
+  through the station's own RTSP client (rtsp_udp.py, FFmpeg's way only as a fallback), so all four kinds get
+  spares and loss figures (link_doctor now sees losses in pull modes too). Checked: WSL (x86 build) copies,
+  spares from the same port, CPU 0.5 % at 2 Mbit/s; real H.265 decode with losses. Test day: CPU on the
+  SSC30KQ, AF_PACKET/raw sockets in the OpenIPC kernel, majestic's RTSP with our client, real Starlink loss.
 - «Втрачено» + own camera passwords (owner, 2026-12-05: «роби як радиш»; released in 2.0.48; NOT
   verified on hardware). Flight bar → the camera's preset menu → «⚠ Дрон втрачено…» (confirm): camera_lost.py
   stops the controls over IP (CameraAgent.lost, no SSH), notes the last point (flight_track, else FC lat/lon:

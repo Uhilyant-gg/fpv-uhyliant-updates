@@ -189,6 +189,13 @@ Order of work:
    temperature, the load and majestic's encoder metrics read on the camera.
 4. Our own video sender on the camera with FEC and packet repeat (owner, 2026-12-03), regulated by «Авто»
    together with the bitrate and frames («weak link modes»); RTSP from majestic has neither.
+   Built (2026-12-05, not verified on the SSC30KQ): majestic keeps sending the video; the agent watches its
+   outgoing RTP (packet socket + BPF) and adds Reed–Solomon spares per frame from the video's own port
+   (src/agent/uhagent.c, protocol v4; station: video_fec.py, rtp_relay.py, video_fec_runtime.py). Nothing is
+   re-requested and nothing queues: a packet waits behind a gap at most 15 ms. The spares come out of the
+   preset's bitrate (0 with no losses, 12–25 % with losses). Each preset has «Захист від втрат» Авто /
+   Увімкнено / Вимкнено; «Зв’язок» shows it. Pulled UDP video goes through the station's own RTSP client
+   (rtsp_udp.py) so all four connection kinds get it. Every control frame goes twice, 5 ms apart.
 
 Constraints: unknown values stay unknown; the key is a session/pairing secret (never synchronized as device metadata, never logged); the SSH path stays as the fallback while a camera has no agent; nothing is claimed for hardware without evidence from a real SSC30KQ.
 

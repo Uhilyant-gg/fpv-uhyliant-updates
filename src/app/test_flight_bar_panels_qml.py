@@ -86,6 +86,7 @@ manual_set = []
 SetupSim = make('SetupSim', {'active': bool, 'audio': 'QVariantMap', 'streams': 'QVariantMap', 'audioText': str, 'audioPlaying': bool}, {'setAudio': ((str, 'QVariant'), None, lambda self, k, v: demo_audio.append((k, v)))})
 demo_audio = []
 Guard = make('Guard', {'report': 'QVariantList', 'reportText': str, 'message': str, 'busy': bool}, {'check': ((), None, lambda self: None), 'reboot': ((), None, lambda self: None)})
+Fec = make('Fec', {'status': 'QVariantMap'})
 Station = make('Station', {'osdEnabled': bool}, {'setOSDEnabled': ((bool,), None, lambda self, v: None)})
 
 types = [{'key': 'local', 'label': 'Локальна мережа'}, {'key': 'starlink', 'label': 'Starlink IPv6'}]
@@ -105,6 +106,7 @@ props = dict(
                                destinationSet=False, destinationMasked='', contentLabel='чисте відео камери', bitrateText='2,5 Мбіт/с'),
     controllerRuntime=Ctl(health='ready', summary='Пульт готовий'),
     station=Station(osdEnabled=True),
+    videoFec=Fec(status={'state': 'ready', 'text': 'Авто · запас 12 % бітрейту · відновлено 37 пак.'}),
     setupSim=SetupSim(active=False, audio={'muted': False, 'volume': 70, 'mic': True, 'micVolume': 60, 'rate': 8000},
                       streams={'2': {'fps': 17, 'kbps': 1500}}, audioText='звук вимкнено на станції', audioPlaying=False),
     videoPresets=VP(busy=False, label='6'),
@@ -324,6 +326,8 @@ ctexts = value_texts(cp)
 assert 'затримка 3 мс' in ctexts, ctexts
 assert 'втрачено 2,5% пакетів · нерівність 4 мс · 3,2 Мбіт/с' in ctexts, ctexts
 assert not child(cp, 'connectionZeroTier').property('visible'), 'ZeroTier line only for a ZeroTier connection'
+# «Захист від втрат» (owner, 2026-12-05): only shows what the station decided and what was rebuilt.
+assert child(cp, 'connectionFec').property('visible') and 'Авто · запас 12 % бітрейту · відновлено 37 пак.' in ctexts, ctexts
 assert not child(cp, 'connectionInternet').property('visible'), 'a local flight does not need the internet'
 # «IPv6» (owner, 2026-12-05): only shows; asked when the window opens.
 assert child(cp, 'connectionIpv6').property('visible') and ipv6_asked and ipv6_asked[0] == 'c1'

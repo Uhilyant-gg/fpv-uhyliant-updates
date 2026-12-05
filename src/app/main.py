@@ -583,6 +583,12 @@ def main():
         simulating=lambda: bool(video_preset_runtime.simulating),
     )
     app._runtime_refs = app._runtime_refs + (key_frame,)
+    from video_fec_runtime import VideoFec
+
+    # «Захист від втрат» (owner, 2026-12-05): spare packets for the video, by the active preset, every second.
+    video_fec = VideoFec(d, connections, camera_agent, video_preset_runtime)
+    video_fec.start()
+    app._runtime_refs = app._runtime_refs + (video_fec,)
     from camera_night import CameraNight
 
     camera_night = CameraNight(
@@ -840,6 +846,7 @@ def main():
         ('cameraPasswords', camera_passwords),
         ('cameraPrepare', camera_prepare),
         ('videoPresets', video_preset_runtime),
+        ('videoFec', video_fec),
         ('connectionsRuntime', connections),
         ('uiPreferences', ui_preferences),
         ('osdPresets', osd_presets),

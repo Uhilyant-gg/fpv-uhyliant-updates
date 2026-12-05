@@ -239,6 +239,7 @@ ApplicationWindow {
     }
     LowLatencyPlayer {
         id: player
+        primary: true  // its pulled video gives the link figures and the spares for the video
         videoOutput: primaryDetached ? detachedPrimaryVideoOut : videoOut
         onPlayingChanged: {
             timelineRuntime.observe("primary-video", player.playing ? "playing" : "stopped");

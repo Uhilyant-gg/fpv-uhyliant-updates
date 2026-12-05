@@ -259,9 +259,19 @@ class ConnectionsRuntime(Simulated, QObject):
         self._relays.clear()
 
     def relay_window(self, device_id):
-        """Stream counters of the last window for pushed video, or None without a relay."""
-        relay = self._relays.get(device_id)
+        """Stream counters of the last window for pushed video, or the main player's pulled video (the station's
+        own RTSP client, 2026-12-05); None without either."""
+        relay = self.relay_for(device_id)
         return relay.window() if relay is not None else None
+
+    def relay_for(self, device_id):
+        """The relay the main video of this camera goes through now: pushed, else pulled; None without one."""
+        relay = self._relays.get(device_id)
+        if relay is None and device_id:
+            import rtp_relay
+
+            relay = rtp_relay.pulled_relay()
+        return relay
 
     def pushCodecFor(self, device_id) -> str:
         """The codec of the camera's pushed video (h264/h265), or '' when it is not known."""

@@ -823,3 +823,50 @@ def test_a_ceiling_that_is_high_enough_or_unknown_is_left_alone():
         )
         sent = json.loads(next(r[2] for r in requests if r[1] == "/api/v1/config"))
         assert "maxQp" not in sent["video0"], held
+
+
+def test_every_preset_has_its_loss_protection_and_auto_is_the_default(tmp_path):
+    rt, _, _ = make(tmp_path)
+    assert all(s["fec"] == "auto" for s in rt.slots)
+    assert rt.fecMode == "auto" and [c["value"] for c in rt.fecChoices] == ["auto", "on", "off"]
+    assert rt.saveSlot(
+        "5", {"name": "Без запасу", "size": "1280x720", "fps": 30, "bitrateKbps": 1536, "gopS": 1, "fec": "off"}
+    )
+    assert next(s for s in rt.slots if s["key"] == "5")["fec"] == "off"
+    rt.apply("5")
+    assert rt.fecMode == "off", "the active preset's choice"
+    rt.setAuto(True)
+    assert rt.fecMode == "auto", "«Авто» mode: «Авто»"
+    assert (
+        vp.validate({"name": "x", "size": "1280x720", "fps": 30, "bitrateKbps": 1024, "gopS": 1, "fec": "??"})["fec"]
+        == "auto"
+    )
+
+
+def test_the_spares_take_part_of_the_bitrate_never_more_and_the_pilot_still_sees_his_own(tmp_path):
+    read = {"codec": "h265", "size": "1280x720", "fps": 30, "bitrateKbps": 1700, "gopS": 0.5}
+    calls = []
+    rt, sent, _ = make(tmp_path, result={"state": "applied", "read": read})
+    rt._api = lambda host, changes: calls.append(changes) or {"state": "applied"}
+    rt.setReserve(0.17)  # no preset yet: nothing known to scale
+    assert calls == []
+    rt.apply("6")  # 2048 kbit/s
+    assert calls[-1]["video0"]["bitrate"] == 1700, "2048 minus the spares' 17 %"
+    assert rt.nowFor(0)["bitrateKbps"] == 2048, "shown as the pilot's bitrate"
+    assert rt.label == "6 · Середній · 2 Мбіт/с", "no «changed» mark"
+    rt.setReserve(0.18)
+    assert len(calls) == 1, "a small change is not sent"
+    rt.setReserve(0.25)
+    assert calls[-1] == {"video0": {"bitrate": 1536}} and rt.message == "Пресет 6 «Середній» застосовано в камері"
+    rt.setReserve(0.0)
+    assert calls[-1] == {"video0": {"bitrate": 2048}}, "no spares: the whole bitrate back to the picture"
+    rt.setReserve(0.0)
+    assert len(calls) == 3
+
+
+def test_scaling_helpers():
+    assert vp.scaled_kbps(2048, 0.25) == 1536 and vp.scaled_kbps(300, 0.35) == vp.MIN_KBPS
+    lines, found = vp.scaled_lines(["cli -s .video0.bitrate 2000", "cli -s .video1.bitrate 900"], 0.1)
+    assert found and lines == ["cli -s .video0.bitrate 1800", "cli -s .video1.bitrate 900"]
+    changes, found = vp.scaled_changes({"video0": {"fps": 30}}, 0.2)
+    assert not found and changes == {"video0": {"fps": 30}}
