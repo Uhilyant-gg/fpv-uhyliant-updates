@@ -54,6 +54,7 @@ class ConnectionsRuntime(Simulated, QObject):
     _bound = Signal(str, object)
     _setupDone = Signal(str, object)
     _inspected = Signal(str, str, object)
+    _ipv6Checked = Signal(str, object)
 
     def __init__(
         self,
@@ -71,8 +72,16 @@ class ConnectionsRuntime(Simulated, QObject):
         camera_inspect=None,
         camera_inspect_close=None,
         relay=None,
+        ipv6_check=None,
     ):
         super().__init__()
+        # «IPv6» in «Зв’язок» (owner, 2026-12-05): only shows whether a direct path could work.
+        import ipv6_check as _ipv6
+
+        self._ipv6_check = ipv6_check or _ipv6.check
+        self._ipv6: dict[str, dict] = {}
+        self._ipv6_busy: set[str] = set()
+        self._ipv6Checked.connect(self._apply_ipv6)
         # Pushed video passes through the station on its way to the player (see rtp_relay).
         self._relay_factory = relay
         self._relays: dict[str, object] = {}
@@ -162,6 +171,36 @@ class ConnectionsRuntime(Simulated, QObject):
                     "video": dict(facts.get("video") or {}),
                 }
         return result
+
+    @Property("QVariantMap", notify=changed)
+    def ipv6(self):
+        return {k: dict(v) for k, v in self._ipv6.items()}
+
+    @Slot(str)
+    def checkIpv6(self, device_id):
+        """Look whether the PC and this camera have IPv6 and a direct path works; in the background."""
+        if not device_id or device_id in self._ipv6_busy:
+            return
+        facts = self._addresses.get(device_id, {}).get("facts") or {}
+        camera = list(facts.get("ipv6") or []) if "ipv6" in facts else None
+        self._ipv6_busy.add(device_id)
+
+        def work():
+            try:
+                result = self._ipv6_check(camera)
+            except Exception:  # noqa: BLE001
+                result = {"state": "unknown", "text": "не вдалося перевірити"}
+            self._ipv6Checked.emit(device_id, result)
+
+        if self._run_async:
+            threading.Thread(target=work, name="ipv6-check", daemon=True).start()
+        else:
+            work()
+
+    def _apply_ipv6(self, device_id, result):
+        self._ipv6_busy.discard(device_id)
+        self._ipv6[device_id] = dict(result or {})
+        self.changed.emit()
 
     @Property("QVariantMap", notify=changed)
     def cameraSetup(self):

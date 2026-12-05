@@ -155,6 +155,14 @@
   Options offered for later (recommended: own root servers for 1.14.2 now, direct IPv6 with a fallback later;
   own WireGuard only if 1.14.2 is ruled out). Keep ZeroTier's notice and licence text in the app (TODO with
   «Про програму»). Integration option «А» (station installs and hides ZeroTier) proposed, not chosen yet.
+- «IPv6» check (owner, 2026-12-05 «включи»; NOT released): «Зв’язок» has a line «IPv6» (only shows):
+  ipv6_check.py — the PC's public IPv6 (UDP route trick, nothing sent), internet over IPv6 (the same public
+  resolvers as «Інтернет ПК»), the camera's public IPv6 (camera_inspect facts) and a direct TCP path to it
+  (554/22/80); every 30 s while the window is open. Green «прямий шлях працює», amber «закритий (роутер або
+  оператор)». On the owner's PC on 2026-12-05: no IPv6. For the test day: look at it on the owner's SIM cards
+  and routers. Own link without ZeroTier (owner asked, 2026-12-05): idea recorded, not decided: a rendezvous
+  server + direct IPv6/hole punching through the camera agent + relay fallback + proven crypto (WireGuard/Noise);
+  first step = this check, then direct IPv6 camera↔station.
 - NEXT TOPIC (owner, 2026-12-05: «переходимо до прошивки камери, агента, безпеки при втраті дрона і тому
   подібне»): start in a NEW session. Camera firmware (flashing verified on the real SSC30KQ), the camera agent
   (P0.12: step 1 status stream + the age of the last control frame on the OSD; step 4 FEC / packet repeat — both
