@@ -219,8 +219,12 @@
   fresh new-firmware camera = 2 claims (before the flash, then after it: the wipe removes the password; same station
   password both times). Later updates: openipc_upgrade `sysupgrade -k -r` (no -n, settings kept). Preparation
   VERSION 2 adds camera_fpv over `cli` (only keys the camera has; missing ones noted in prepared.fpv): video0 1280x720,
-  gopSize 1, isp.slowShutter disabled, off: system.telemetry, onvif, jpeg, hls, video1, netip, webrtc STUN; watchdog
-  on. Virtual camera = the new firmware (no 12345, /setup.html stand-in, nodename, fw_setenv/U-Boot env kept across
+  gopSize 1, fpv.enabled true, isp.slowShutter disabled; off (owner «так» to the whole list on the page «Камера
+  SSC30KQ: можливості й рішення», 2026-12-06): telemetry, OpenWall, P2P/NETIP, Telegram, Ntfy, MQTT, webrtc STUN,
+  ONVIF, JPEG/MJPEG, HLS, video1, auto-update, NTP (the station sets the clock: `date -u -s`); kept: watchdog, mDNS,
+  system.unsafe false. NEXT PR (owner decisions, same page): outgoing.servers[] (a list now) for «Адреса станції» +
+  S01uhforget; presets with intra refresh (video0.intraLine/intraQp) + sliceUnits on by default (bench first);
+  overheat from /metrics node_hwmon_temp_celsius: amber ≥80 °C, red ≥90 °C (OSD + «Обладнання»). Virtual camera = the new firmware (no 12345, /setup.html stand-in, nodename, fw_setenv/U-Boot env kept across
   flash/reset; console `налаштувати <пароль>`); e2e does both claims as «the person». NOT done: SSH key login (the
   station's key onto the camera) — later. Test day: majestic key names vs /api/v1/config.schema.json, `cli` on the
   new firmware, fw_setenv there, the claim with the real page, the owner's camera: reset on its page → claim → flash

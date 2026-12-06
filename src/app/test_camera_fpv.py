@@ -37,6 +37,9 @@ SURVEILLANCE = {
     ".hls.enabled": "true",
     ".video1.enabled": "true",
     ".watchdog.enabled": "true",
+    ".fpv.enabled": "false",
+    ".mdns.enabled": "true",
+    ".system.unsafe": "false",
     ".webrtc.iceServers": "stun:stun.cloudflare.com:3478",
 }
 
@@ -49,10 +52,17 @@ def test_surveillance_defaults_become_fpv_settings():
     for key in (".system.telemetry", ".onvif.enabled", ".jpeg.enabled", ".hls.enabled", ".video1.enabled"):
         assert camera.config[key] == "false", key
     assert camera.config[".watchdog.enabled"] == "true", "the watchdog stays on"
+    assert camera.config[".fpv.enabled"] == "true" and camera.config[".mdns.enabled"] == "true"
     assert ".webrtc.iceServers" not in camera.config, "no public STUN server"
-    assert result["missing"] == [".netip.enabled"] and not result["failed"]
-    assert camera.ran[-1].startswith("killall -1 majestic"), "majestic reloads its settings once"
-    assert camera_fpv.summary(result) == {"ok": True, "missing": [".netip.enabled"]}
+    assert ".netip.enabled" in result["missing"] and not result["failed"]
+    assert sum(c.startswith("killall -1 majestic") for c in camera.ran) == 1, "majestic reloads its settings once"
+    assert camera_fpv.summary(result)["ok"]
+
+
+def test_the_station_sets_the_camera_s_clock():
+    camera = Majestic({})
+    camera_fpv.apply(camera, clock=lambda: 1_800_000_000)
+    assert camera.ran[-1].startswith('date -u -s "2027-01-15 08:00:00"')
 
 
 def test_nothing_changed_nothing_reloaded_and_unknown_keys_left_alone():

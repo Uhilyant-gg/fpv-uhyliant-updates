@@ -495,7 +495,7 @@ class CameraPreparation(QObject):
                 guard = rows == [camera_guard.SCRIPT_MD5, camera_guard.FORGET_MD5]
                 # 4b. FPV settings in place of the surveillance defaults (never blocks the rest).
                 try:
-                    fpv = camera_fpv.summary(camera_fpv.apply(session))
+                    fpv = camera_fpv.summary(camera_fpv.apply(session, clock=time.time))
                 except Exception:  # noqa: BLE001 - noted, the camera still works with its own settings
                     fpv = {"ok": False, "missing": []}
                 return dict(ident, state="done", agent=agent, guard=guard, fpv=fpv)

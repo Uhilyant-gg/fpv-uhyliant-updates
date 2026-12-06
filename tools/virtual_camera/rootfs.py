@@ -160,6 +160,15 @@ echo "Update complete, rebooting"
 if [ $wipe = 1 ]; then echo flash > {POWER_FLAG}; else echo reboot > {POWER_FLAG}; fi
 """
 
+DATE = """#!/bin/sh
+# date on the virtual camera: setting the clock (-s, from «Підготовка камери») would set this computer's clock: only
+# noted. Reading is passed to busybox.
+case " $* " in
+  *" -s "*) echo "$(/bin/busybox date) date $*" >> /tmp/.vcam-net.log ;;
+  *) exec /bin/busybox date "$@" ;;
+esac
+"""
+
 NETNOTE = """#!/bin/sh
 # Would change this computer's network: only noted on the virtual camera. Reading is passed to busybox.
 case " $* " in
@@ -235,6 +244,7 @@ def scripts(mac: str) -> dict[str, str]:
         "/usr/bin/passwd": LOGIN_PROMPT_SH,
         "/usr/sbin/fw_printenv": FW_PRINTENV,
         "/usr/sbin/fw_setenv": FW_SETENV,
+        "/bin/date": DATE,
         "/usr/sbin/sysupgrade": SYSUPGRADE,
         "/usr/bin/majestic": MAJESTIC,
         "/sbin/start-stop-daemon": START_STOP,
