@@ -137,3 +137,26 @@ def test_measure_against_a_local_pusher(monkeypatch, tmp_path):
     assert commands[-1].startswith("[ -f /tmp/uh-compare.saved ]")
     result = compare.json.loads(out.read_text(encoding="utf-8"))
     assert result["video"]["packets"] == len(packets) and result["release"] == {"BUILD_OPTION": "lite"}
+
+
+def test_our_firmware_logs_in_with_the_station_key_and_never_makes_one():
+    import station_ssh_key
+
+    class Vault:
+        available = True
+
+        def __init__(self):
+            self.data = {}
+
+        def get(self, key):
+            return self.data.get(key)
+
+        def put(self, key, value):
+            self.data[key] = bytes(value)
+
+    empty = Vault()
+    assert compare.station_key(empty) is None and empty.data == {}, "a new key would open no camera"
+    vault = Vault()
+    line = station_ssh_key.StationSshKey(vault).public_line()
+    key = compare.station_key(vault)
+    assert key is not None and line.split()[1] == key.get_base64()
