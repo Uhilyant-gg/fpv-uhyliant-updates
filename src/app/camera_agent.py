@@ -180,8 +180,43 @@ def parse_status(data: bytes, key: bytes) -> dict | None:
     }
 
 
-def config_text(link: dict | None, key: bytes, failsafe: str, values, control: bool = True) -> str:
-    """The agent's config. Without control (status only) it gets no flight-controller port at all."""
+# Our own firmware (own_firmware): the Waybeam encoder's HTTP API is on the camera itself only; the agent passes the
+# station's requests to it (type 3) and counts the video's bitrate itself (Waybeam has no venc /metrics).
+OWN_ENCODER = "127.0.0.1:80"
+ENCODER_WAIT_S = 1.5  # an answer from the camera's encoder through the agent
+# A station preset (video_presets.api_changes, majestic's names) in Waybeam's keys. Each goes alone: Waybeam takes
+# several in one request only when all are live, and a size change rebuilds its pipeline. rcMode is not sent: our
+# image already runs cbr, and a change would rebuild the pipeline at every connect.
+WAYBEAM_KEYS = {
+    "bitrate": "video0.bitrate",
+    "fps": "video0.fps",
+    "gopSize": "video0.gop_size",
+    "size": "video0.size",
+    "maxQp": "video0.max_qp",
+    "minQp": "video0.min_qp",
+}
+
+
+def waybeam_paths(changes: dict) -> list[str]:
+    """Waybeam API requests (/api/v1/set?key=value) for a station preset; only the main stream (video0)."""
+    section = (changes or {}).get("video0") or {}
+    out = []
+    for field, key in WAYBEAM_KEYS.items():
+        value = section.get(field)
+        if value is None or isinstance(value, bool):
+            continue
+        if isinstance(value, float) and value.is_integer() and field != "gopSize":
+            value = int(value)
+        text = str(value)
+        if not text or any(c in text for c in "&?= #%/"):
+            continue
+        out.append(f"/api/v1/set?{key}={text}")
+    return out
+
+
+def config_text(link: dict | None, key: bytes, failsafe: str, values, control: bool = True, ours: bool = False) -> str:
+    """The agent's config. Without control (status only) it gets no flight-controller port at all. ours: a camera
+    with our own firmware (the bridge to its encoder, the bitrate counted by the agent)."""
     lines = [f"udp={UDP_PORT}", f"key={key.hex()}", f"control={1 if control and link else 0}"]
     if control and link:
         lines += [
@@ -195,6 +230,8 @@ def config_text(link: dict | None, key: bytes, failsafe: str, values, control: b
         "timeout_ms=500",
         "hold_ms=1000",
     ]
+    if ours:
+        lines += [f"encoder={OWN_ENCODER}", "watch=1"]
     if values:
         lines.append("fs=" + ",".join(str(max(800, min(2200, int(v)))) for v in list(values)[:CHANNELS]))
     return "\n".join(lines) + "\n"
@@ -223,6 +260,8 @@ def takes_channels(sent, read) -> bool | None:
 class CameraAgent(QObject):
     changed = Signal()
     _done = Signal(str, object)
+
+    _encoder_out = Signal(str, object)  # (path, waiter) from any thread: sent on the station's own thread
 
     def __init__(
         self,
@@ -267,6 +306,8 @@ class CameraAgent(QObject):
         self._fec_pct = 0  # spares for the video the station wants (VideoFec sets it)
         self._message = ""
         self._failsafe, self._values = self._load()
+        self._encoder_waits: dict[int, dict] = {}  # seq -> {"event", "status", "host"}
+        self._encoder_out.connect(self._send_encoder)
         self._done.connect(self._finish)
         self._send_timer = QTimer(self)
         self._send_timer.setInterval(SEND_MS)
@@ -509,6 +550,10 @@ class CameraAgent(QObject):
         else:
             work()
 
+    def _runs_ours(self, device) -> bool:
+        item = next((x for x in getattr(self._devices, "items", []) if x.get("id") == device), {})
+        return bool(((item.get("openipcIdentity") or {}).get("prepared") or {}).get("ours"))
+
     def _install(self, link, control, kill):
         """Puts the agent (if it differs) and a fresh config on the camera and starts it. kill=False: an agent
         already running there is left alone (it may be flying the drone) and nothing is changed."""
@@ -519,7 +564,7 @@ class CameraAgent(QObject):
             return
         self._device = device
         key = self._random(16)
-        conf = config_text(link, key, self._failsafe, self._values, control=control)
+        conf = config_text(link, key, self._failsafe, self._values, control=control, ours=self._runs_ours(device))
         binary = self._binary.read_bytes()
         self._busy = True
         if control or kill:
@@ -732,6 +777,13 @@ class CameraAgent(QObject):
                 data = self._sock.recv(2048)
             except (BlockingIOError, OSError):
                 break
+            answer = parse_encoder_answer(data, self._key)
+            if answer is not None:
+                wait = self._encoder_waits.pop(answer["seq"], None)
+                if wait is not None:
+                    wait["status"] = answer["status"]
+                    wait["event"].set()
+                continue
             status = parse_status(data, self._key)
             if status is None:
                 continue
@@ -752,6 +804,67 @@ class CameraAgent(QObject):
                     pass
         cutoff = time.monotonic() - 10
         self._pings = {k: v for k, v in self._pings.items() if v[0] > cutoff}
+
+    # --- the camera's encoder through the agent (our own firmware) ---------------------------
+    def runs_ours_at(self, host) -> bool:
+        """The agent answers from this address on a camera with our firmware (its encoder only through the agent)."""
+        return bool(
+            host
+            and self._session
+            and host == self._host
+            and self._runs_ours(self._device)
+            and self._status.get("encoderBridge")
+        )
+
+    def _send_encoder(self, path, wait):
+        if self._sock is None or not self._key or wait.get("host") != self._host:
+            wait["event"].set()
+            return
+        self._seq += 1
+        self._encoder_waits[self._seq] = wait
+        try:
+            self._sock.sendto(build_encoder_request(self._seq, path, self._key), (self._host, UDP_PORT))
+        except (OSError, ValueError):
+            self._encoder_waits.pop(self._seq, None)
+            wait["event"].set()
+        cutoff = time.monotonic() - 10
+        self._encoder_waits = {k: v for k, v in self._encoder_waits.items() if v["at"] > cutoff}
+
+    def encoder(self, host, path, wait_s: float = ENCODER_WAIT_S) -> int | None:
+        """One request to the camera's encoder through the agent: its HTTP status (0 = no answer), or None when this
+        camera is not ours / the agent does not run there. From the station's own thread it does not wait (None
+        back after sending: the answer is not needed there)."""
+        if not self.runs_ours_at(host):
+            return None
+        wait = {"event": threading.Event(), "status": 0, "host": host, "at": time.monotonic()}
+        if threading.current_thread() is threading.main_thread():
+            self._send_encoder(path, wait)
+            return None
+        self._encoder_out.emit(path, wait)
+        wait["event"].wait(wait_s)
+        return wait["status"]
+
+    def encoder_call(self, host, path) -> dict | None:
+        """KeyFrameRequester / CameraApi.call on our firmware: {"state": ...}, or None = not ours (the old way)."""
+        status = self.encoder(host, path)
+        if status is None and not self.runs_ours_at(host):
+            return None
+        if status is None or 200 <= status < 300:
+            return {"state": "applied"}
+        return {"state": "failed", "message": "Камера не відповіла. Спробуйте ще раз"}
+
+    def encoder_apply(self, host, changes) -> dict | None:
+        """A station preset on our firmware (Waybeam through the agent), or None = not ours (majestic's API)."""
+        if not self.runs_ours_at(host):
+            return None
+        for path in waybeam_paths(changes):
+            status = self.encoder(host, path)
+            if status is not None and status in (400, 409):
+                return {"state": "failed", "message": "Камера не прийняла це значення"}
+            if status is not None and not 200 <= status < 300:
+                return {"state": "failed", "message": "Камера не відповіла. Спробуйте ще раз"}
+        self.encoder(host, "/request/idr")
+        return {"state": "applied"}
 
     # --- spare packets for the video ---------------------------------------------------------
     def set_fec(self, pct: int):
