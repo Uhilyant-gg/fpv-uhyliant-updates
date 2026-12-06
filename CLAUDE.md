@@ -263,8 +263,10 @@
   U-Boot change, adapter recovery documented (6Б); 16 MB only (7А); FEC ours vs Waybeam's on the bench (8А); NO rented
   relay for now: group PC behind CGNAT without IPv6 = no internet flights, the station says so (9); NO ZeroTier in our
   build, WireGuard only, group PC = hub, drone dials out (10Б). Waybeam lacks RTSP/temp/bitrate metric/night: push
-  only, the agent bridges its 127.0.0.1 HTTP API. OPEN: «Пароль до камери має знати тільки розробник» — the owner is
-  asked what it means (placeholder in «Безпека»). Phases Ф0…Ф3 + ФW ≈ 3–4 months to internet flights.
+  only, the agent bridges its 127.0.0.1 HTTP API. Login (owner, same day): keys only, password login OFF, no shared
+  camera password: each station's own SSH key (private in Credential Manager, public to the camera via U-Boot env,
+  group keys via the group server) + the owner's developer key (public part only in firmware/station; a small tool
+  to create it comes with phase 1; lost → new key with a station update, camera recovered by adapter). Phases Ф0…Ф3 + ФW ≈ 3–4 months to internet flights.
 - Release history 2.0.34…2.0.47 (what each release contained, the owner's test results) is in
   `docs/archive/RELEASE_HISTORY.md`; read it only when a question needs it. Still open from there: the map
   arrow vs trail mismatch in the simulation (2.0.45, not reproduced; maybe ask the owner for a screen
