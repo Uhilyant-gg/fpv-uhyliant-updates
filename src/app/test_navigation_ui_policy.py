@@ -143,6 +143,11 @@ class NavigationUiPolicyTests(unittest.TestCase):
         self.assertIn('onOpenServerSettings:w.openAccount("server")', self.main)
         self.assertIn('account.switchTo(serverSwitch.target.id)', self.home, 'switching asks first')
         self.assertIn('enabled: !account.inFlight', servers, 'never switched in flight')
+        # Owner (2026-12-06, «А»): a server the station is not on is deleted from the list, without moving to it.
+        self.assertIn('objectName: "serverRemove"', servers)
+        self.assertIn('visible: !serverRow.modelData.active', servers)
+        self.assertIn('groupServer.removeServer(serverRemove.target.id)', self.home)
+        self.assertEqual(self.main.count('onMoveToScreenRequested:w.moveToNextScreen()'), 2, 'home and flight bar')
         self.assertIn('onAboutToShow: groupServer.probeServers()', servers)
         self.assertIn('objectName: "serverState"', servers)
         self.assertIn('objectName: "serverInviteCopy"', servers)

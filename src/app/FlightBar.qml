@@ -16,6 +16,8 @@ Rectangle {
  signal leaveFlight()
  signal lostRequested()  // «Втрачено» (owner, 2026-12-05): Main asks first
  signal hideRequested()
+ signal moveToScreenRequested()  // the window to the next display (owner, 2026-12-06), as on the home screen
+ property int screenCount: 1
  signal openOsdSettings()  // setting up the flight screen: the station's OSD settings, over this screen
  property var telemetry: ({})
  property var video: ({})
@@ -464,6 +466,15 @@ Rectangle {
    onClicked: root.leaveFlight()
    contentItem: Text { text: parent.text; font: parent.font; color: theme.bad; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
    HoverHint { text: parent.sim ? "Вийти з налаштувань екрана на головний екран." : "Відключити дрон і повернутися на головний екран. Якщо дрон заармлено — станція перепитає." }
+  }
+  BarButton {
+   objectName: "flightBarScreen"
+   visible: root.screenCount > 1
+   Layout.preferredWidth: 34
+   onClicked: root.moveToScreenRequested()
+   Accessible.name: "Перемістити на інший дисплей"
+   contentItem: Item { SidebarIcon { anchors.centerIn: parent; width: 20; height: 20; kind: "display"; color: theme.text } }
+   HoverHint { text: "Перемістити вікно на інший дисплей. Політ і відео не перериваються." }
   }
   BarButton {
    objectName: "flightBarHide"
