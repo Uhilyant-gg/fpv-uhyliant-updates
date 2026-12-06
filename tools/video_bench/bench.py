@@ -49,9 +49,11 @@ BITRATES = (500, 1000, 2000, 3000)  # kbit/s
 SIZES = ("640x360", "960x540", "1280x720")
 FRAME_RATES = (30, 60)
 # How low the frames may go on the worst links (owner, 2026-12-05: «можна пожертвувати фпс аж до 10»): 720p,
-# the low bitrates, each scored twice — as shown (every moment of the 60 fps original against the frame on the
-# screen then: the choppiness counts) and per frame (each frame sent against the original at its own moment:
-# how clean the picture itself is).
+# the low bitrates, scored per frame (each frame sent against the original at its own moment: how clean the
+# picture itself is). Scoring them as shown (every 60th of a second against the frame then on the screen) was
+# tried and dropped: VMAF punishes any one-frame shift in time, so 20 fps came out worse than 10 — it does not
+# measure choppiness fairly. The cost of few frames is given in physical terms instead: how long a frame stays,
+# how far the picture jumps on a fast yaw.
 LOW_FRAME_RATES = (10, 15, 20, 30)
 LOW_BITRATES = (500, 1000, 2000)
 # A fast yaw for the «how far the picture jumps» table, and the camera's field of view (SSC30KQ + IMX335 lens).
@@ -261,8 +263,7 @@ def one(work: Path, ffmpeg, ffprobe, scene, ref: Path, rate, kbps, size, fps, op
     # Per frame: the original at the frames sent (the same moments the encoder took), not every 60th of a second.
     original = (f"fps={fps}," if per_frame else "") + "setpts=PTS-STARTPTS"
     graph = (
-        f"[0:v]{','.join(show)}[d];[1:v]{original}[r];"
-        f"[d][r]libvmaf=log_fmt=json:log_path={log}:n_threads={threads}"
+        f"[0:v]{','.join(show)}[d];[1:v]{original}[r];" f"[d][r]libvmaf=log_fmt=json:log_path={log}:n_threads={threads}"
     )
     run([ffmpeg, "-v", "error", "-r", str(fps), "-f", "hevc", "-i", str(stream), "-i", str(ref),
          "-lavfi", graph, "-f", "null", "-"])  # fmt: skip
@@ -299,8 +300,7 @@ def plan(stage, work, bitrates=BITRATES, top=2, variants=None):
             for kbps in LOW_BITRATES:
                 for fps in LOW_FRAME_RATES:
                     if fps <= rate:
-                        for score in ("shown", "frames"):
-                            jobs.append((scene, ref, rate, kbps, "1280x720", fps, {**BASE, "score": score}))
+                        jobs.append((scene, ref, rate, kbps, "1280x720", fps, {**BASE, "score": "frames"}))
         else:
             # Each variant on the two best size/frame-rate choices of every bitrate (from the base stage).
             best = best_choices(results, BASE, rate)
@@ -371,22 +371,17 @@ def execute(stage, work, ffmpeg, ffprobe, jobs_at_once, **narrow):
 
 # --- the report ------------------------------------------------------------------------------------------------
 def low_fps_section(results, rate):
-    shown = table(results, BASE, rate, LOW_FRAME_RATES)
     frames = table(results, {**BASE, "score": "frames"}, rate, LOW_FRAME_RATES)
     rows = [(k, f) for k in LOW_BITRATES for f in LOW_FRAME_RATES if (k, "1280x720", f) in frames]
     if not rows:
         return []
     lines = ["", f"### Мало кадрів: 10–30 к/с, 720p (відео {rate} к/с)", ""]
-    lines += ["«На екрані» — кожна мить оригіналу проти кадру, що тоді на екрані (ривки рахуються); «сам кадр» —",
-              "кожен надісланий кадр проти оригіналу в ту саму мить (наскільки чиста картинка).", ""]  # fmt: skip
-    lines += ["| Мбіт/с | к/с | кадр тримається, мс | на екрані у русі (p5) | сам кадр у русі (p5) |", "|---|---|---|---|---|"]
+    lines += ["VMAF кожного надісланого кадру проти оригіналу в ту саму мить (наскільки чиста сама картинка); ривків",
+              "VMAF чесно не міряє — їх видно з того, скільки тримається кадр, і з таблиці стрибків нижче.", ""]  # fmt: skip
+    lines += ["| Мбіт/с | к/с | кадр тримається, мс | кадр у русі (p5) |", "|---|---|---|---|"]
     for kbps, fps in rows:
-        a, b = shown.get((kbps, "1280x720", fps)), frames[(kbps, "1280x720", fps)]
-        lines.append(
-            f"| {kbps / 1000:g} | {fps} | {1000 / fps:.0f} |"
-            + (f" {a['motionVmaf']} ({a['motionP5']}) |" if a else " |")
-            + f" {b['motionVmaf']} ({b['motionP5']}) |"
-        )
+        b = frames[(kbps, "1280x720", fps)]
+        lines.append(f"| {kbps / 1000:g} | {fps} | {1000 / fps:.0f} | {b['motionVmaf']} ({b['motionP5']}) |")
     return lines + ["", yaw_table()]
 
 

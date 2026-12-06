@@ -46,4 +46,4 @@ def test_low_frame_rates_are_scored_both_ways_and_kept_out_of_the_usual_tables()
     assert set(bench.table(rows, bench.BASE, 60)) == {(500, "1280x720", 30)}, "10 fps stays in its own table"
     assert bench.table(rows, {**bench.BASE, "score": "frames"}, 60, bench.LOW_FRAME_RATES)[(500, "1280x720", 10)]
     text = "\n".join(bench.low_fps_section(rows, 60))
-    assert "| 0.5 | 10 | 100 | 60.0 (60.0) | 70.0 (60.0) |" in text and "15% ширини" in text
+    assert "| 0.5 | 10 | 100 | 70.0 (60.0) |" in text and "15% ширини" in text
