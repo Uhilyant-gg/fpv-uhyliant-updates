@@ -715,7 +715,9 @@ def main():
             lines,
         ),
         usb_info=lambda: camera_features.features.get('usb') or {},
-        api=lambda host, changes, _api=video_presets.CameraApi(): _api.apply(host, http_logins_for(host), changes),
+        # Our own firmware: Waybeam's API only on the camera itself, through the agent (camera_agent.encoder_apply).
+        api=lambda host, changes, _api=video_presets.CameraApi(): camera_agent.encoder_apply(host, changes)
+        or _api.apply(host, http_logins_for(host), changes),
     )
     # «Архів пристроїв» → «Видалити» forgets the camera completely (owner, 2026-12-05, option «Б»).
     for forget in (
@@ -731,7 +733,8 @@ def main():
 
     # A lost packet spoils the picture until the next full frame: the station asks the camera for one at once.
     key_frame = KeyFrameRequester(
-        lambda host, path, _api=video_presets.CameraApi(): _api.call(host, http_logins_for(host), path),
+        lambda host, path, _api=video_presets.CameraApi(): camera_agent.encoder_call(host, path)
+        or _api.call(host, http_logins_for(host), path),
         lambda: connections.control_host(d.activeId) if d.activeId else '',
     )
     app._runtime_refs = app._runtime_refs + (key_frame,)
@@ -760,7 +763,8 @@ def main():
     camera_night = CameraNight(
         d,
         connections,
-        lambda host, path, _api=video_presets.CameraApi(): _api.call(host, http_logins_for(host), path),
+        lambda host, path, _api=video_presets.CameraApi(): camera_agent.encoder_call(host, path)
+        or _api.call(host, http_logins_for(host), path),
     )
     from radio_setup import RadioSetup
     from video_delay import VideoDelayMeter
