@@ -206,7 +206,7 @@
   arrow vs trail mismatch in the simulation (2.0.45, not reproduced; maybe ask the owner for a screen
   recording); unchecked items of earlier check lists carry over into each new «Тести» page.
 - 2.0.54 (2026-12-06): RELEASED to the test channel (owner: «автоматично продовжуй роботу аж до випуску і випусти»;
-  PR #309, run 47621676450; check list page «Тести 2.0.54»: https://claude.ai/artifact/C6s6zVHCYkpLyMTtQNra4j, carries every item of 2.0.53 — the
+  PR #309, run 47670637330 green after #317 (first run failed: D3D11VA open error on GitHub's Windows without a video card, now falls back to software at once); check list page «Тести 2.0.54»: https://claude.ai/artifact/C6s6zVHCYkpLyMTtQNra4j, carries every item of 2.0.53 — the
   owner's results of 2.0.52/2.0.53 never came): «Зв’язок» chain #303, station address follows the PC #304, camera by
   MAC #305, real UDP test + «Дозволити» #306, real Wi-Fi/cable/ZeroTier reason + ZeroTier rejoins #308, «Пристрої»
   #298, offline ⚙ #300, archive #301, panels side by side #302, group fix #307 (own invite code refused; leaving a
