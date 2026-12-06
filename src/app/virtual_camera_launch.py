@@ -32,10 +32,8 @@ import virtual_camera_link
 DISTRO = "Uhyliant-Camera"
 BASE_URL = "https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/ubuntu-base-24.04.5-base-amd64.tar.gz"
 BASE_SHA256 = "e77b6f10c2590cef872b33ee9f635a0e3fd1f57fb074c0e52b5c7f56147a0c86"
-PACKAGES = "python3 python3-paramiko iproute2 busybox procps"
-READY_CHECK = (
-    "command -v python3 && python3 -c 'import paramiko' && command -v ip && command -v busybox && command -v pkill"
-)
+PACKAGES = "python3 python3-paramiko iproute2 busybox procps qemu-user-static"  # qemu: the station's ARM ZeroTier
+READY_CHECK = "command -v python3 && python3 -c 'import paramiko' && command -v ip && command -v busybox && command -v pkill && command -v qemu-arm-static"
 STATE_DIR = "/var/lib/uh-virtual-camera"
 STARTED_RE = re.compile(r"Віртуальна камера працює: (\d+\.\d+\.\d+\.\d+)")
 WATCH_MS = 3000  # the camera's state while it runs (or is starting)
@@ -363,7 +361,8 @@ class VirtualCameraLauncher(QObject):
         """The agent the station puts on the camera (ARM) and the one the virtual camera runs in its place (x86-64)."""
         arm = REPO / "src" / "app" / "agent" / "uhagent-armv7"
         x86 = REPO / "build" / "uhagent-x86_64"
-        if arm.is_file() and x86.is_file():
+        zerotier = REPO / "src" / "app" / "agent" / "zerotier-one-armv7"  # the station installs it on the camera
+        if arm.is_file() and x86.is_file() and zerotier.is_file():
             return
         self._step.emit("preparing", "Збираю агента камери…", -1.0)
         flags = {"capture_output": True, "creationflags": NO_WINDOW, "cwd": str(REPO)}
@@ -373,6 +372,11 @@ class VirtualCameraLauncher(QObject):
             done = subprocess.run([sys.executable, str(self._tools / "build_agent.py"), *extra], timeout=600, **flags)
             if done.returncode != 0:
                 raise RuntimeError("не вдалося зібрати агента камери")
+        if not zerotier.is_file():
+            self._step.emit("preparing", "Збираю ZeroTier для камери (кілька хвилин, один раз)…", -1.0)
+            done = subprocess.run([sys.executable, str(self._tools / "build_zerotier.py")], timeout=1800, **flags)
+            if done.returncode != 0:
+                raise RuntimeError("не вдалося зібрати ZeroTier для камери")
 
     def _spawn(self, fresh):
         self._data.mkdir(parents=True, exist_ok=True)

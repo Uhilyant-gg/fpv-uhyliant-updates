@@ -26,3 +26,7 @@ src/app/agent/
 
 # The virtual camera's agent build (tools/build_agent.py --x86)
 build/uhagent-x86_64
+# ZeroTier for the camera (tools/build_zerotier.py): source, objects, the virtual camera's x86-64 build
+build/zerotier/
+build/zerotier-one-x86_64
+build/zerotier-LICENSE.txt

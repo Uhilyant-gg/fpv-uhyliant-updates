@@ -36,6 +36,33 @@ POWER_FLAG = "/tmp/.vcam-power"
 RELOAD_FLAG = "/tmp/.majestic-reload"
 TEMP_FILE = "/etc/vcam/temp"
 DEVICES = ("null", "zero", "random", "urandom", "tty")
+QEMU_ARM = "/usr/bin/qemu-arm-static"
+# binfmt_misc: 32-bit little-endian ARM programs (what the station puts on the camera: our ZeroTier build) run here
+# through qemu. «F»: the interpreter is opened now, so it works inside the camera's chroot too.
+ARM_MAGIC = r"\x7fELF\x01\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x28\x00"
+ARM_MASK = r"\xff\xff\xff\xff\xff\xff\xff\x00\xff\xff\xff\xff\xff\xff\xff\xff\xfe\xff\xff\xff"
+BINFMT = Path("/proc/sys/fs/binfmt_misc")
+
+
+def arm_programs(root: Path) -> bool:
+    """ARM programs the station installs (ZeroTier) run on this x86-64 computer, as on the camera (qemu-user-static).
+    Also puts qemu at the same path inside the camera, for an entry registered without «F»."""
+    if not Path(QEMU_ARM).is_file():
+        return False
+    inner = inside(root, QEMU_ARM)
+    if not inner.is_file():
+        inner.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(QEMU_ARM, inner)
+    if not (BINFMT / "register").exists():
+        subprocess.run(["mount", "-t", "binfmt_misc", "binfmt_misc", str(BINFMT)], capture_output=True)
+    if any((BINFMT / name).exists() for name in ("qemu-arm", "qemu-arm-static")):
+        return True
+    try:
+        (BINFMT / "register").write_text(f":qemu-arm:M::{ARM_MAGIC}:{ARM_MASK}:{QEMU_ARM}:F")
+    except OSError:
+        return False
+    return (BINFMT / "qemu-arm").exists()
+
 
 OS_RELEASE = """NAME="OpenIPC"
 ID=openipc

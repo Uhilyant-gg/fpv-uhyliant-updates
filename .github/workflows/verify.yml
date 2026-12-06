@@ -103,12 +103,21 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libegl1 libgl1 libglib2.0-0 libdbus-1-3 libxkbcommon0 libfontconfig1 libpulse0
+          # The station's ARM programs (ZeroTier) run on the virtual camera through qemu.
+          sudo apt-get install -y --no-install-recommends qemu-user-static
       - name: Install dependencies
         run: pip install -r src/requirements-dev.txt ziglang
       - name: Build the camera agent (ARM for the station, x86-64 for the virtual camera)
         run: |
           python tools/build_agent.py
           python tools/build_agent.py --x86
+      - name: Cache the ZeroTier build
+        uses: actions/cache@v4
+        with:
+          path: build/zerotier
+          key: zerotier-${{ runner.os }}-${{ hashFiles('tools/build_zerotier.py') }}
+      - name: Build ZeroTier 1.14.2 for the camera (the station installs it)
+        run: python tools/build_zerotier.py
       - name: Start the virtual camera
         run: |
           sudo systemctl stop ssh.socket ssh 2>/dev/null || true

@@ -15,7 +15,7 @@ import camera_setup
 import firmware_pin
 import flash_mark
 import nor_layout as nl
-from camera_prepare import CameraPreparation
+from camera_prepare import VERSION, CameraPreparation
 from camera_reflash import KERNEL, ROOTFS, CameraReflash
 from group_server import GroupServerState
 
@@ -561,7 +561,7 @@ def test_the_virtual_cameras_build_counts_only_for_a_virtual_camera(tmp_path, bi
 
 def test_a_camera_checked_against_another_pin_is_checked_again(tmp_path, binary):
     marks = registry(tmp_path)
-    prepared = {"v": 2, "flash": {"trust": "own"}, "fw": "ssc30kq:2.6.11.20-lite"}
+    prepared = {"v": VERSION, "flash": {"trust": "own"}, "fw": "ssc30kq:2.6.11.20-lite"}
     item = {"id": "c1", "host": "192.168.1.10", "deviceGroup": "01", "openipcIdentity": {"prepared": prepared}}
     prep, _, _ = prepare(binary, Camera(), marks, items=[item])
     assert prep.needs(item)

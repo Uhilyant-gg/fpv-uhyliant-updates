@@ -333,6 +333,7 @@ def run(host, log=print) -> bool:
     import camera_reflash
     import camera_refind
     import camera_setup
+    import camera_zerotier
     import flash_mark
     import fc_link
     import route_discovery
@@ -549,6 +550,13 @@ def run(host, log=print) -> bool:
         t.check("сторож працює", code == 0)
         code, out = session.run(camera_identity.READ_COMMAND)
         t.check("ID читається назад", camera_identity.parse_read(out)["cameraId"] == DEVICE_ID, out)
+        _, zt_info = session.run("zerotier-cli info")
+        zt_node = camera_zerotier.node_of(zt_info)
+        t.check(
+            f"станція встановила ZeroTier {camera_zerotier.VERSION} і він працює",
+            prepared.get("zerotier") == "ours" and zt_node and camera_zerotier.VERSION in zt_info,
+            (prepared.get("zerotier"), zt_info),
+        )
     t.check("чужий пароль не підходить", passwords._try(host, "12345") == "refused")
     t.check("перевірка власного пароля: ok", passwords.own_state(DEVICE_ID, host) == "ok")
 
@@ -727,6 +735,18 @@ def run(host, log=print) -> bool:
     with shell(host, *login) as session:
         _, after = session.run(camera_outgoing.READ_COMMAND)
         code, _ = session.run("pidof uhagent")
+        zt_after = ""
+        for _ in range(45):  # started by its own script at boot
+            _, zt_after = session.run("zerotier-cli info")
+            if camera_zerotier.node_of(zt_after):
+                break
+            time.sleep(2)
+        _, peers = session.run(f"grep '{camera_zerotier.HOME}/peers.d tmpfs' /proc/mounts")
+    t.check(
+        "ZeroTier після вмикання сам запустився з тим самим ID, peers.d лише в RAM",
+        camera_zerotier.node_of(zt_after) == zt_node and bool(str(peers).strip()),
+        (zt_node, zt_after, peers),
+    )
     t.check(
         "після вмикання камера забула адресу станції (outgoing.servers)",
         camera_outgoing.parse(before)["target"] == "udp://10.9.8.7:5600"
