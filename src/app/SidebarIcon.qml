@@ -191,6 +191,11 @@ Canvas {
    ctx.beginPath(); ctx.ellipse(0.5 * s, 0.66 * s, 0.36 * s, 0.17 * s, 0, 0, Math.PI * 2); ctx.stroke()
    ctx.beginPath(); ctx.moveTo(0.5 * s, 0.14 * s); ctx.lineTo(0.5 * s, 0.56 * s); ctx.stroke()
    ctx.beginPath(); ctx.moveTo(0.4 * s, 0.45 * s); ctx.lineTo(0.5 * s, 0.57 * s); ctx.lineTo(0.6 * s, 0.45 * s); ctx.stroke()
+  } else if (kind === "zone") {
+   // A magnifier over a small frame: a part of the video, enlarged (the zone window).
+   ctx.beginPath(); ctx.arc(0.42 * s, 0.42 * s, 0.24 * s, 0, Math.PI * 2); ctx.stroke()
+   ctx.beginPath(); ctx.moveTo(0.6 * s, 0.6 * s); ctx.lineTo(0.86 * s, 0.86 * s); ctx.stroke()
+   ctx.beginPath(); ctx.moveTo(0.32 * s, 0.42 * s); ctx.lineTo(0.52 * s, 0.42 * s); ctx.moveTo(0.42 * s, 0.32 * s); ctx.lineTo(0.42 * s, 0.52 * s); ctx.stroke()
   } else if (kind === "layouts") {
    // A screen with two windows.
    ctx.beginPath(); ctx.roundedRect(0.08 * s, 0.2 * s, 0.84 * s, 0.6 * s, 0.07 * s, 0.07 * s); ctx.stroke()
