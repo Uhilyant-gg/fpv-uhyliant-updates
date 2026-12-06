@@ -33,7 +33,7 @@ QtObject {
   var t = health.tempC
   if (t === undefined || t === null) return health.videoService ? line("ok") : line(setup ? "off" : "unknown", "стан камери ще не перевірено")
   if (t >= 90) return line("bad", "камера: перегрів " + deg(t))
-  if (t >= 75) return line("warn", "камера гаряча " + deg(t))
+  if (t >= 80) return line("warn", "камера гаряча " + deg(t))
   return line("ok")
  }
  readonly property var usb: {

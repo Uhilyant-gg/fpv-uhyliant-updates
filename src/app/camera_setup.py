@@ -16,6 +16,7 @@ import time
 from pathlib import Path
 from typing import Callable, Iterable
 
+import camera_outgoing
 import connection_profiles as cp
 
 DEFAULT_CREDENTIALS = (("root", "12345"),)  # OpenIPC factory password
@@ -47,18 +48,14 @@ def push_target(address: str, port: int) -> str:
 
 
 def setup_commands(target: str) -> list[str]:
+    """majestic's outgoing.servers = [the station's address], then a reload (camera_outgoing)."""
     if not re.fullmatch(r"udp://[A-Za-z0-9.-]+:\d{4,5}", target):
         raise ValueError("target-invalid")
-    return [
-        "cli -s .outgoing.enabled true",
-        f"cli -s .outgoing.server {target}",
-        "killall -1 majestic",
-    ]
+    return [camera_outgoing.set_command(target), "killall -1 majestic"]
 
 
 READ_COMMANDS = {
-    "server": "cli -g .outgoing.server",
-    "enabled": "cli -g .outgoing.enabled",
+    "outgoing": camera_outgoing.READ_COMMAND,
     "codec": "cli -g .video0.codec",
 }
 
@@ -234,9 +231,8 @@ def configure_push(
     def apply(session):
         code, codec = session.run(READ_COMMANDS["codec"])
         codec = CODEC_FROM_CAMERA.get(codec.strip().strip('"').lower(), "") if code == 0 else ""
-        _, server = session.run(READ_COMMANDS["server"])
-        _, enabled = session.run(READ_COMMANDS["enabled"])
-        if server.strip().strip('"') == target and enabled.strip().strip('"') == "true":
+        _, outgoing = session.run(READ_COMMANDS["outgoing"])
+        if camera_outgoing.parse(outgoing)["servers"] == [target]:
             return {"state": "already", "message": MESSAGES["already"], "codec": codec, "target": target}
         for command in setup_commands(target):
             code, _ = session.run(command)

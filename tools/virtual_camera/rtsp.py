@@ -1,5 +1,5 @@
 """The camera's video: RTSP on 554 (/stream=0, also /, /stream=1) over UDP or TCP, and majestic's «outgoing»
-stream (RTP over UDP to the station's address, when .outgoing.enabled is true). Every packet goes through the
+stream (RTP over UDP to the station's address, the first udp entry of outgoing.servers). Every packet goes through the
 video link (loss, delay, jitter)."""
 
 from __future__ import annotations

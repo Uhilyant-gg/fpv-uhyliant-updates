@@ -332,3 +332,12 @@ def test_u_boot_settings_survive_like_the_camera_s():
     assert rootfs.UBOOT_ENV in script and '"$1" = -n' in rootfs.FW_PRINTENV
     assert "ethaddr=02:00:00:00:00:01" in rootfs.uboot_env("02:00:00:00:00:01")
     assert "/usr/sbin/fw_setenv" in rootfs.scripts("02:00:00:00:00:01")
+
+
+def test_majestic_keeps_outgoing_servers_as_a_list():
+    # majestic 2026-08+: every destination is an entry of outgoing.servers; no section = publishes nowhere.
+    assert "outgoing" not in majestic.default_config()
+    text = "system:\n  webAdmin: enabled\noutgoing:\n  servers:\n    - udp://10.0.0.5:5600\n"
+    config = majestic.parse(text)
+    assert config["outgoing"]["servers"] == ["udp://10.0.0.5:5600"]
+    assert majestic.parse(majestic.dump(config)) == config

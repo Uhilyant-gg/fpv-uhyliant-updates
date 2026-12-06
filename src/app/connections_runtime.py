@@ -178,6 +178,9 @@ class ConnectionsRuntime(QObject):
                     "starlinkFromCamera": addresses.get("starlinkSource") == "camera",
                     "video": dict(facts.get("video") or {}),
                 }
+                if "ztInstalled" in facts:
+                    # False = the camera's firmware has no ZeroTier (said on its home card).
+                    result[device_id]["ztInstalled"] = bool(facts["ztInstalled"])
         return result
 
     @Property("QVariantMap", notify=changed)

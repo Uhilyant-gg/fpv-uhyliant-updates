@@ -96,6 +96,15 @@ def single_shot(delay, callback):
         acquisition.changed.emit()
         app.processEvents()
         assert update.property('visible') and update.property('text') == 'Оновити', 'a newer firmware lights the card'
+        no_zt = one(window, 'cameraNoZeroTier')
+        assert not no_zt.property('visible'), 'nothing said while the camera was not looked at'
+        runtime._addresses.setdefault('c1', {})['facts'] = {'ztInstalled': False}
+        runtime.changed.emit()
+        app.processEvents()
+        assert no_zt.property('visible') and 'немає ZeroTier' in no_zt.property('text'), 'said, never a silent failure'
+        runtime._addresses['c1'].pop('facts')
+        runtime.changed.emit()
+        app.processEvents()
         no_fc = one(window, 'cameraNoFc')
         assert no_fc.property('visible') and no_fc.property('text').startswith('⚠ Польотник не видно'), 'a warning, not a block'
         firmware_rows.clear()

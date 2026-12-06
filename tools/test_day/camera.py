@@ -64,7 +64,7 @@ FACTS = {
     "routes": "ip route 2>/dev/null || route -n",
     "majestic_yaml": "cat /etc/majestic.yaml",
     "majestic_on_flash": "ls -la /overlay/upper/etc/majestic.yaml /overlay/root/etc/majestic.yaml 2>&1; ls -la /etc/majestic.yaml",
-    "outgoing": "cli -g .outgoing.enabled 2>&1; cli -g .outgoing.server 2>&1",
+    "outgoing": "sed -n '/^outgoing:/,/^[^ #]/p' /etc/majestic.yaml 2>&1",
     "station_files": (
         "for f in /etc/uhyliant-id /etc/uhyliant-flash /etc/uhyliant-flashing /usr/bin/uhagent /usr/bin/uhguard "
         "/etc/init.d/S01uhforget /etc/init.d/S99uhguard /etc/init.d/S98uhagent /etc/uhagent.conf; do "

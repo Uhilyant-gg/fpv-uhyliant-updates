@@ -52,6 +52,7 @@ from pathlib import Path
 
 import camera_metrics
 from PySide6.QtCore import Property, QObject, Qt, QTimer, Signal, Slot
+import camera_temp
 
 UDP_PORT = 5770
 # 2: HMAC-SHA256 tag instead of the key; 3: status with the camera's health and /metrics; 4: copies of control
@@ -157,6 +158,7 @@ def config_text(link: dict | None, key: bytes, failsafe: str, values, control: b
         ]
     lines += [
         f"failsafe={failsafe if failsafe in FAILSAFE_MODES else 'stop'}",
+        f"temp_cmd={camera_temp.COMMAND}",
         "timeout_ms=500",
         "hold_ms=1000",
     ]
