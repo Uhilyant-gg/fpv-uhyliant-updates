@@ -30,7 +30,21 @@ PINNED = {
 }
 # Our own firmware (fpv-uhyliant-firmware, docs/OWN_FIRMWARE_PLAN_UA.md) per chip, from that repository's Releases;
 # accepted next to the official pin (owner, 2026-12-06: the choice «Наша / Офіційна» is only for comparing them).
-OWN: dict = {}
+OWN = {
+    # v0.1.0 (2026-12-07): the first test image, NOT verified on a real camera yet (test day).
+    "ssc30kq": {
+        "platform": "ssc30kq",
+        "sensor": "imx335",
+        "variant": "uhyliant",
+        "channel": "pinned",
+        "build": "v0.1.0",
+        "version": "0.1.0-8a30714",
+        "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/v0.1.0/"
+        "openipc.ssc30kq-nor-uhyliant-split.tgz",
+        "sha256": "e9e6f026bb793b57332a402a3f36458d91b72e6d632df62f6bdb8244cc99ef6c",
+        "size": 6703161,
+    },
+}
 OWN_RELEASES = "/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/"
 VARIANTS = ("lite", "ultimate", "neo", "fpv")
 # The virtual camera's own test firmware (tools/virtual_camera): accepted only from a camera that answers as virtual.
