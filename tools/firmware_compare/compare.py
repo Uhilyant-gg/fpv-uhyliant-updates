@@ -2,7 +2,7 @@
 прошивки й інструмент порівняння»). A developer tool: never packaged with the station.
 
     python tools/firmware_compare/compare.py measure --host 192.168.1.10 --kind official --label офіційна --out a.json
-    python tools/firmware_compare/compare.py measure --host 192.168.1.11 --kind uhyliant --key E:\\station.key \\
+    python tools/firmware_compare/compare.py measure --host 192.168.1.11 --kind uhyliant \\
         --label наша --out b.json [--latency-ms 82] [--reboot] [--tunnel 10.147.17.5]
     python tools/firmware_compare/compare.py report a.json b.json --out порівняння.html
 
@@ -15,8 +15,8 @@ SSH and to a running encoder. --tunnel: the delay through ZeroTier / WireGuard a
 The glass-to-glass delay comes from tools/test_day/clock.html (a photo of both screens): --latency-ms.
 
 Passwords: the camera's (official firmware) the way the test-day kit finds them (UH_TEST_CAMERA_PASSWORD or the
-station's Credential Manager), never on the command line; our firmware: an SSH key file (--key). Nothing secret is
-written into the result.
+station's Credential Manager), never on the command line; our firmware: the station's own key from Credential Manager
+(station/ssh-key, in memory only), or an SSH key file (--key). Nothing secret is written into the result.
 """
 
 from __future__ import annotations
@@ -65,21 +65,22 @@ _HOST = re.compile(r"[A-Za-z0-9.:-]+")
 class KeyShell:
     """SSH with a key file (our firmware has no password login)."""
 
-    def __init__(self, host, key_path, port=22):
+    def __init__(self, host, key_path=None, port=22, pkey=None):
         import paramiko
 
         from test_day import camera
 
         self.client = paramiko.SSHClient()
         self.client.set_missing_host_key_policy(camera._session_only_policy(paramiko))
+        login = {"pkey": pkey} if pkey is not None else {"key_filename": str(key_path)}
         self.client.connect(
             host,
             port=port,
             username="root",
-            key_filename=str(key_path),
             timeout=8,
             allow_agent=False,
             look_for_keys=False,
+            **login,
         )
 
     def run(self, command, timeout=15):
@@ -91,13 +92,31 @@ class KeyShell:
         self.client.close()
 
 
+def station_key(vault=None):
+    """The station's own SSH key (Credential Manager station/ssh-key, the one our firmware was flashed with), from
+    memory only; None when this PC has no station key. Never makes a new one: a new key would open no camera."""
+    try:
+        import station_ssh_key
+
+        if vault is None:
+            from windows_secret_store import WindowsCredentialSecretStore
+
+            vault = WindowsCredentialSecretStore()
+        if not getattr(vault, "available", False) or not vault.get(station_ssh_key.KEY_NAME):
+            return None
+        return station_ssh_key.StationSshKey(vault).login().pkey
+    except Exception:  # noqa: BLE001 - no store, no key
+        return None
+
+
 def connect(host, kind, key=None):
     """(session, password or ''). Raises RuntimeError with a plain reason."""
     if kind == "uhyliant":
-        if not key:
-            raise RuntimeError("Наша прошивка: потрібен --key (вхід лише ключем)")
+        pkey = None if key else station_key()
+        if not key and pkey is None:
+            raise RuntimeError("Наша прошивка: немає ключа станції на цьому ПК — потрібен --key (вхід лише ключем)")
         try:
-            return KeyShell(host, key), ""
+            return KeyShell(host, key, pkey=pkey), ""
         except Exception as error:  # noqa: BLE001
             raise RuntimeError(f"Не вдалося увійти ключем: {type(error).__name__}") from error
     from test_day import camera
@@ -535,7 +554,7 @@ def main(argv=None) -> int:
     m.add_argument("--host", required=True)
     m.add_argument("--kind", choices=KINDS, required=True)
     m.add_argument("--label", default="")
-    m.add_argument("--key", type=Path, help="SSH-ключ (наша прошивка)")
+    m.add_argument("--key", type=Path, help="файл SSH-ключа (наша прошивка; без нього — ключ станції з Windows)")
     m.add_argument("--seconds", type=int, default=60)
     m.add_argument("--port", type=int, default=5640)
     m.add_argument("--latency-ms", type=float, default=0, help="затримка з clock.html (фото обох екранів)")
