@@ -2,6 +2,7 @@
 
 import shutil
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -32,6 +33,68 @@ def test_the_station_owns_the_outgoing_section(tmp_path):
     assert "outgoing" not in config.read_text() and co.parse(sh(co.READ_COMMAND))["servers"] == []
     sh(co.CLEAR_COMMAND)  # nothing to forget: nothing changes
     assert "video0:" in config.read_text()
+
+
+JSON_CLI = """
+import json, sys
+args = sys.argv[1:]
+path = args[args.index("-i") + 1]
+data = json.load(open(path))
+if args[0] == "-g":
+    node = data
+    for part in args[1].strip(".").split("."):
+        node = node[part]
+    print(json.dumps(node))
+else:
+    try:
+        value = json.loads(args[2])
+    except ValueError:
+        value = args[2]
+    *head, last = args[1].strip(".").split(".")
+    node = data
+    for part in head:
+        node = node[part]
+    node[last] = value
+    json.dump(data, open(path, "w"))
+"""
+
+
+@pytest.mark.skipif(shutil.which("sh") is None, reason="needs sh")
+def test_our_firmware_keeps_the_address_in_waybeam_json(tmp_path):
+    """Our image: Waybeam's outgoing.server (its S01uhforget empties it at power-on); the same commands as majestic."""
+    import json
+    import sys
+
+    config = tmp_path / "waybeam.json"
+    config.write_text(json.dumps({"outgoing": {"enabled": False, "server": ""}, "video0": {"bitrate": 4096}}))
+    bin_dir, init = tmp_path / "bin", tmp_path / "init.d"
+    bin_dir.mkdir()
+    init.mkdir()
+    (tmp_path / "json_cli.py").write_text(JSON_CLI)
+    cli = bin_dir / "json_cli"
+    cli.write_text(
+        f'#!/bin/sh\nexec "{Path(sys.executable).as_posix()}" "{(tmp_path / "json_cli.py").as_posix()}" "$@"\n'
+    )
+    restarts = tmp_path / "restarts"
+    script = init / "S95waybeam"
+    script.write_text(f'#!/bin/sh\necho "$1" >> "{restarts.as_posix()}"\n')
+    for f in (cli, script):
+        f.chmod(0o755)
+
+    def sh(command):
+        command = command.replace(co.OWN_CONFIG, config.as_posix()).replace("/etc/init.d/", init.as_posix() + "/")
+        env = {"PATH": bin_dir.as_posix() + ":" + __import__("os").environ.get("PATH", "")}
+        return subprocess.run(["sh", "-c", command], capture_output=True, text=True, check=True, env=env).stdout
+
+    assert co.parse(sh(co.READ_COMMAND)) == {"servers": [], "target": ""}, "forgotten at power-on: no destination"
+    sh(co.set_command("udp://10.0.0.9:5601"))
+    data = json.loads(config.read_text())
+    assert data["outgoing"] == {"enabled": True, "server": "udp://10.0.0.9:5601"} and data["video0"]["bitrate"] == 4096
+    assert restarts.read_text().split() == ["restart"], "Waybeam restarts to take it"
+    assert co.parse(sh(co.READ_COMMAND)) == {"servers": ["udp://10.0.0.9:5601"], "target": "udp://10.0.0.9:5601"}
+    data["outgoing"]["enabled"] = False
+    config.write_text(json.dumps(data))
+    assert co.parse(sh(co.READ_COMMAND))["target"] == "", "switched off = sends nowhere"
 
 
 def test_only_a_plain_udp_target_reaches_the_shell():

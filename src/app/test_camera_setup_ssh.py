@@ -32,9 +32,9 @@ class FakeCameraServer(paramiko.ServerInterface):
         output, code = "", 0
         if command == "cli -g .video0.codec":
             output = "h265"
-        elif command.startswith("awk '/^outgoing:/"):
+        elif "awk '/^outgoing:/{s=1;print" in command:
             output = "outgoing:\n  servers:\n    - " + config["server"] + "\n" if config.get("server") else ""
-        elif command.startswith("touch /etc/majestic.yaml"):
+        elif "touch /etc/majestic.yaml" in command:
             config["server"] = command.split("'")[-2]
         elif command in self.camera.get("answers", {}):
             output = self.camera["answers"][command]
