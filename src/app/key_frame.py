@@ -1,6 +1,6 @@
 """A full frame from the camera when the video is damaged (owner, 2026-12-05).
 
-The camera sends a full picture only every so often (the presets' full-frame interval, 2 s in «Ощадливий»);
+The camera sends a full picture only every so often (the presets' full-frame interval, 1 s);
 the frames in between carry only what changed. A lost packet spoils the picture until the next full one.
 So when the station sees packets lost on the way, it asks the camera for a full frame at once (majestic's
 GET /request/idr): the picture heals in a frame instead of seconds, and the presets may keep a long interval,
