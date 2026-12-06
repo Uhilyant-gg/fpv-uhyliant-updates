@@ -197,8 +197,23 @@ def _status_value(text, labels):
     return ""
 
 
+def _sensor_from_config(data):
+    """The sensor from majestic's own setting (isp.sensorConfig: "/etc/sensors/imx335_fpv.bin" → "imx335")."""
+    isp = data.get("isp") if isinstance(data.get("isp"), dict) else {}
+    path = str(isp.get("sensorConfig") or "")
+    match = re.match(r"([a-z]+\d+[a-z0-9]*?)(?:[_.-]|$)", path.rsplit("/", 1)[-1].lower())
+    return match.group(1) if match else ""
+
+
+def _metrics_chip(text):
+    """The chip from the camera's /metrics (no login): node_uname_info nodename="openipc-ssc30kq" → "ssc30kq"."""
+    match = re.search(r'node_uname_info\{[^}]*nodename="openipc-([a-z0-9]+)"', text)
+    return match.group(1) if match else ""
+
+
 def _config_identity(data, identity):
     _walk_identity(data, identity)
+    identity["sensor"] = identity["sensor"] or _sensor_from_config(data)
     system = data.get("system") if isinstance(data.get("system"), dict) else {}
     top_version = data.get("version")
     majestic_version = data.get("majestic")
@@ -288,6 +303,13 @@ def fingerprint(host, cancel, username="", password=""):
         if "r2d2" in lower and result["openipc"]:
             result["r2d2"] = True
             result["evidence"].append("R2D2 marker in status.cgi")
+    if result["openipc"] and not identity["platform"]:
+        # A real OpenIPC camera names its chip neither in config.json nor in status.cgi (found on the owner's
+        # SSC30KQ, 2026-12-06): /metrics (no login) has it in the host name.
+        metrics, _code = _fetch(_http_url(host, "/metrics"), "text/plain", 65536, cancel)
+        chip = _metrics_chip(metrics.decode("utf-8", "ignore")) if metrics else ""
+        identity["soc"] = identity["soc"] or chip
+        identity["platform"] = identity["platform"] or identity["soc"]
     if result["openipc"]:
         identity["verified"] = True
         identity["evidence"] = list(result["evidence"])

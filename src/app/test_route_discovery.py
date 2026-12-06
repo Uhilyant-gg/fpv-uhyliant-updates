@@ -181,6 +181,28 @@ class RouteDiscoveryTests(unittest.TestCase):
         self.assertFalse(r["openipc"])
         self.assertFalse(r["identity"]["verified"])
 
+    @patch("route_discovery._tcp_open", return_value=False)
+    @patch("route_discovery._fetch")
+    def test_a_real_openipc_camera_is_known_by_its_metrics_and_sensor_setting(self, fetch, tcp_open):
+        """The owner's SSC30KQ (2026-12-06): no chip/sensor in config.json or status.cgi; /metrics (no login)
+        names the chip, majestic's isp.sensorConfig the sensor."""
+        metrics = (
+            b'node_uname_info{domainname="(null)",machine="armv7l",nodename="openipc-ssc30kq",release="4.9.84"} 1\n'
+            b"isp_fps 24\n"
+        )
+        fetch.side_effect = lambda url, *args: {
+            "config.json": (b'{"isp":{"sensorConfig":"/etc/sensors/imx335_fpv.bin"},"video0":{"codec":"h265"}}', 200),
+            "status.cgi": (b"<html>OpenIPC</html>", 200),
+            "/metrics": (metrics, 200),
+        }[next(k for k in ("config.json", "status.cgi", "/metrics") if url.endswith(k))]
+        r = fingerprint("192.168.1.50", threading.Event(), "root", "x")
+        self.assertEqual(
+            (r["identity"]["platform"], r["identity"]["soc"], r["identity"]["sensor"]), ("ssc30kq", "ssc30kq", "imx335")
+        )
+        from camera_onboarding import camera_onboarding
+
+        self.assertTrue(camera_onboarding({**r, "identity": {**r["identity"], "firmware": "v1"}})["stageable"])
+
 
 if __name__ == "__main__":
     unittest.main()
