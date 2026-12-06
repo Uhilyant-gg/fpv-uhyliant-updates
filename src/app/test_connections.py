@@ -921,3 +921,38 @@ def test_known_ircut_pins_survive_a_read_without_them(runtime):
     runtime._apply_inspect("c1", "local", {"state": "read", "ircutPins": [78, 79]})
     runtime._apply_inspect("c1", "local", {"state": "read", "ircutPins": []})
     assert runtime.factsFor("c1")["ircutPins"] == [78, 79]
+
+
+def test_our_firmware_on_the_lan_pushes_its_video_to_this_pc(tmp_path):
+    """Our own firmware has no RTSP: on the LAN the station points the camera at its own address toward it."""
+    calls, prober = [], Prober()
+    devices = FakeDevices()
+    devices.items[0]["openipcIdentity"] = {"prepared": {"ours": True}}
+    rt = ConnectionsRuntime(
+        devices,
+        cp.ConnectionStore(tmp_path / "c.json"),
+        prober=prober,
+        run_async=False,
+        listen=False,
+        sdp_folder=tmp_path / "sdp",
+        clock=Clock(),
+        camera_setup=lambda host, address, port: calls.append((host, address, port))
+        or {"state": "configured", "target": f"udp://{address}:{port}", "codec": ""},
+        lan_for=lambda host: "192.168.1.5" if host == "192.168.1.10" else "",
+    )
+    statuses = rt.statuses["c1"]
+    assert statuses["starlink"]["state"] == "unsupported" and statuses["cloud"]["state"] == "unsupported"
+    rt.refresh()
+    assert prober.calls == [("192.168.1.10", 22)], "reachable = its SSH answers (no RTSP)"
+    port = rt.pushPortFor("c1")
+    assert port and calls == [("192.168.1.10", "192.168.1.5", port)]
+    assert rt.push_url_for(devices.items[0]).endswith(".sdp"), "the player opens the pushed video"
+    rt.refresh()
+    assert len(calls) == 1, "configured once"
+
+
+def test_lan_toward_names_this_pc_or_nothing():
+    from connections_runtime import lan_toward
+
+    assert lan_toward("127.0.0.1") == "127.0.0.1"
+    assert lan_toward("not a host") == ""

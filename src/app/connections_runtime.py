@@ -52,6 +52,20 @@ def tcp_probe(host: str, port: int, timeout: float = PROBE_TIMEOUT_S) -> int | N
     return max(1, round((time.monotonic() - started) * 1000))
 
 
+OURS_PROBE_PORT = 22  # our own firmware: SSH (key only) answers, there is no RTSP
+
+
+def lan_toward(host: str) -> str:
+    """This PC's own address on the way to ``host`` (a UDP 'connect' sends nothing), or "" when there is none."""
+    try:
+        family = socket.AF_INET6 if ":" in host else socket.AF_INET
+        with socket.socket(family, socket.SOCK_DGRAM) as sock:
+            sock.connect((host, 9))
+            return str(sock.getsockname()[0])
+    except OSError:
+        return ""
+
+
 class ConnectionsRuntime(QObject):
     changed = Signal()
     _probed = Signal(str, str, str, object)  # device id, type, host, latency ms or None
@@ -81,8 +95,11 @@ class ConnectionsRuntime(QObject):
         ipv6_check=None,
         address_watch=None,
         wall_clock=None,
+        lan_for=None,
     ):
         super().__init__()
+        # Our own firmware (own_firmware) has no RTSP: on the LAN the camera pushes to this PC's address toward it.
+        self._lan_for = lan_for or lan_toward
         # (lan_address(), public_ip()) of this PC, or None: nothing watched (tests, the first-run smoke).
         self._address_watch = address_watch
         self._wall = wall_clock or (lambda: time.strftime("%H:%M"))
@@ -499,6 +516,16 @@ class ConnectionsRuntime(QObject):
         self._refresh_zerotier()
 
     # --- used by the video runtime ---------------------------------------------
+    def _ours(self, device_id) -> bool:
+        """The camera runs our own firmware (Waybeam: video only pushed, no RTSP)."""
+        device = next((d for d in getattr(self._devices, "items", []) if d.get("id") == device_id), {})
+        return bool(((device.get("openipcIdentity") or {}).get("prepared") or {}).get("ours"))
+
+    def _pushes(self, device_id) -> bool:
+        """The camera's video comes pushed to this PC: «Адреса станції», or our firmware on the LAN."""
+        selected = self._selected.get(device_id)
+        return selected == "static" or (self._ours(device_id) and selected in (None, "local"))
+
     def host_for(self, device) -> str:
         """Address the video should use for this camera, by the selected connection type."""
         device_id = device.get("id", "")
@@ -511,7 +538,7 @@ class ConnectionsRuntime(QObject):
         """For "Static IP" the camera sends RTP here; the player opens it through an SDP file."""
         device_id = device.get("id", "")
         port = self.pushPortFor(device_id)
-        if self._selected.get(device_id) != "static" or not port or self._sdp_folder is None:
+        if not self._pushes(device_id) or not port or self._sdp_folder is None:
             return ""
         addresses = self._addresses[device_id]
         player_port = port
@@ -535,6 +562,8 @@ class ConnectionsRuntime(QObject):
         self._rebuild()
 
     def _port(self, device_id):
+        if self._ours(device_id):
+            return OURS_PROBE_PORT  # no RTSP on our firmware: the camera is reachable when its SSH answers
         for stream in getattr(self._devices, "streams", []):
             if stream.get("device_id") == device_id and stream.get("enabled"):
                 try:
@@ -561,8 +590,14 @@ class ConnectionsRuntime(QObject):
             device_id = device.get("id", "")
             old = self._statuses.get(device_id, {})
             entry = {}
+            ours = self._ours(device_id)
+            if ours:
+                self._ensure_push_port(device_id)
             for kind in cp.TYPES:
-                if kind == "cloud" and self._zerotier is None:
+                if ours and kind in ("starlink", "cloud"):
+                    # No RTSP to pull from its address and no ZeroTier in our firmware (WireGuard comes later).
+                    entry[kind] = cp.status_entry("unsupported", None, "не для нашої прошивки")
+                elif kind == "cloud" and self._zerotier is None:
                     entry[kind] = cp.status_entry("unsupported")
                 elif not self._host(device_id, kind):
                     entry[kind] = cp.status_entry("unconfigured", None, "вказати мережу" if kind == "cloud" else None)
@@ -798,6 +833,10 @@ class ConnectionsRuntime(QObject):
         """Point the camera at the pilot's static IP as soon as that is possible and safe."""
         addresses = self._addresses.get(device_id, {})
         address, port = addresses.get("static"), addresses.get("pushPort")
+        if self._ours(device_id) and self._selected.get(device_id) in (None, "local"):
+            # Our firmware on the LAN: the camera pushes to this PC's own address toward it.
+            camera = self._host(device_id, "local")
+            address, port = (self._lan_for(camera) if camera else ""), self._ensure_push_port(device_id)
         paused = self._listening_paused and device_id not in self._force_setup
         if self._camera_setup is None or not address or not port or paused:
             return
