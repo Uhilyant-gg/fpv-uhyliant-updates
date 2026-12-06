@@ -458,6 +458,7 @@ def main():
     backup.camera_secrets = camera_passwords
     from camera_prepare import CameraPreparation
     from camera_reflash import CameraReflash
+    import route_discovery
     import virtual_camera_link
 
     def forget_camera_key(host):
@@ -490,11 +491,51 @@ def main():
         marks=flash_marks,
         forget_host=forget_camera_key,
         busy=camera_reflash.busy,
+        setup_check=route_discovery.setup_pending,
     )
     # «Додавання камери»: one window from «found» to «on the home screen» (owner, 2026-12-05).
     from camera_add import CameraAdd
 
-    camera_add = CameraAdd(d, camera_prepare, camera_reflash, timer=not x.first_run_acceptance_smoke)
+    import camera_refind
+    from PySide6.QtGui import QDesktopServices
+
+    def camera_shell(h, u, p):
+        return camera_setup.CameraShell(h, u, p, ACCOUNT_DATA / 'camera_known_hosts')
+
+    def refind_camera(device_id, token, cancel):
+        # After the station's own flash: the camera wherever it came back (this PC's networks, its mDNS name).
+        from devices_routeaware import interfaces
+
+        targets = route_discovery.plan_targets(
+            interfaces(), route_discovery.system_routes(), camera_refind.mdns_hosts()
+        )
+
+        def logins(h):
+            return list(camera_passwords.own(device_id)) + list(camera_passwords.with_factory(h))
+
+        return camera_refind.find(
+            token,
+            targets,
+            logins,
+            camera_shell,
+            route_discovery._tcp_open,
+            cancel,
+            setup_check=route_discovery.setup_pending,
+        )
+
+    camera_add = CameraAdd(
+        d,
+        camera_prepare,
+        camera_reflash,
+        timer=not x.first_run_acceptance_smoke,
+        passwords=camera_passwords,
+        shell=camera_shell,
+        marks=flash_marks,
+        setup_check=route_discovery.setup_pending,
+        refind=refind_camera,
+        open_url=QDesktopServices.openUrl,
+        copy_text=lambda text: QGuiApplication.clipboard().setText(text),
+    )
     transfer.camera_passwords = camera_passwords
     camera_passwords.changed.connect(transfer.changed)
     from starlink_runtime import StarlinkRuntime

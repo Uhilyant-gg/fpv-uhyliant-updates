@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import os
 import re
 import socket
 import sqlite3
@@ -158,8 +159,13 @@ def own_passwords(device_id: str, vault=None) -> list:
 
 
 def logins(device_id: str, vault=None) -> list:
-    """[(kind, user, password)] in the station's order."""
+    """[(kind, user, password)] in the station's order. UH_TEST_CAMERA_PASSWORD (environment, never a command-line
+    argument): a camera set up by hand on its first-setup page (the official firmware since 2026-12 has no factory
+    password; CI sets the virtual camera up so)."""
     out = [("own", "root", p) for p in own_passwords(device_id, vault)]
+    given = os.environ.get("UH_TEST_CAMERA_PASSWORD", "")
+    if given:
+        out.append(("given", "root", given))
     return out + [("factory", *FACTORY)]
 
 
@@ -473,7 +479,7 @@ def collect(host, seconds=30, vault=None, data_dir=None, shell=Shell, log=print)
     candidates = logins(record.get("id", ""), vault)
     if not known_key(known_hosts, host):
         # An own password goes only to the camera whose key the station already knows (never to a stranger).
-        candidates = [c for c in candidates if c[0] == "factory"]
+        candidates = [c for c in candidates if c[0] in ("factory", "given")]  # «given»: set by the person
     used = [p for kind, _u, p in candidates if kind != "factory"]
     session, kind, _password, state = connect(host, candidates, known_hosts, shell)
     evidence["login"] = {"state": state, "kind": kind}

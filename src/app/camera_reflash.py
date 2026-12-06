@@ -3,7 +3,8 @@
 A camera this station does not trust (flash_mark) is flashed from scratch with one button: the station downloads
 the official OpenIPC fpv package for the camera's chip itself (checked by its SHA-256, the same as the adapter
 path), sends the kernel and the root file system to the camera's RAM (/tmp) over SSH, checks them there by MD5,
-notes the flash as pending (the camera's MACs) and runs OpenIPC's own `sysupgrade` with the files and `-n` (the
+writes a token into U-Boot's settings (camera_refind: the camera is found by it wherever it comes back), notes
+the flash as pending (the camera's MACs, the token) and runs OpenIPC's own `sysupgrade` with the files and `-n` (the
 camera's overlay — every old setting, password, key and script — is wiped). The camera needs no internet.
 
 The camera reboots by itself; the station forgets its old SSH key and its own password (both went with the wipe)
@@ -23,6 +24,7 @@ import time
 from PySide6.QtCore import Property, QObject, Signal, Slot
 
 import camera_identity
+import camera_refind
 import camera_setup
 import flash_mark
 import nor_layout as nl
@@ -153,7 +155,7 @@ class CameraReflash(QObject):
                 host,
                 self._passwords.with_factory(host),
                 self._shell,
-                lambda s: self._flash(s, device_id, kernel, rootfs),
+                lambda s: self._flash(s, device_id, kernel, rootfs, host),
             )
             state = answer.get("state")
             if state == "rebooting":
@@ -169,9 +171,10 @@ class CameraReflash(QObject):
             result = {"state": "failed", "text": TEXT["failed"]}
         self._done.emit(device_id, result)
 
-    def _flash(self, session, device_id, kernel, rootfs):
+    def _flash(self, session, device_id, kernel, rootfs, host=""):
         _, out = session.run(camera_identity.READ_COMMAND)
-        macs = camera_identity.parse_read(out)["macs"]
+        seen = camera_identity.parse_read(out)
+        macs = seen["macs"]
         session.run("echo 3 > /proc/sys/vm/drop_caches 2>/dev/null; true")
         for target, data in ((KERNEL, kernel), (ROOTFS, rootfs)):
             session.put(target, data, 0o644)
@@ -179,8 +182,12 @@ class CameraReflash(QObject):
             if str(out).strip() != _md5(data):
                 session.run(f"rm -f {KERNEL} {ROOTFS}")
                 return {"state": "failed", "text": "Прошивка дійшла до камери пошкодженою. Спробуйте ще раз."}
+        # A token in U-Boot's settings (the wipe keeps them) finds the camera wherever it comes back, and U-Boot
+        # keeps its MAC when it has none of its own (camera_refind).
+        token = camera_refind.new_token()
+        kept = camera_refind.write(session, token, seen["mac"])
         # From here the camera's own password and SSH key go with the wipe: noted before the flash starts.
-        self._marks.add_pending(device_id, macs, "network")
+        self._marks.add_pending(device_id, macs, "network", token=token if kept else "", host=host)
         # On the overlay: the wipe removes it, so a flash that did not wipe is never taken for one.
         session.run(flash_mark.FLASHING_COMMAND)
         self._say.emit(device_id, "write")

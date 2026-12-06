@@ -195,3 +195,19 @@ def test_a_camera_deleted_from_the_archive_leaves_no_password_behind():
     runtime.forget("c1")
     assert record(vault) == {} and record(vault, "c2")["current"] == "c" * 20
     assert runtime.logins(HOST) == [("root", "12345")], "found again: only the factory login is tried"
+
+
+def test_a_new_camera_s_first_setup_password_is_stored_before_it_is_shown_and_becomes_current():
+    """Official OpenIPC 2026-12+: no factory password; a person types the station's password on the camera's page."""
+    camera = Camera()
+    runtime, vault, changes = make(camera)
+    first = runtime.claim_password("c1")
+    assert len(first) == 20 and record(vault) == {"pending": first}
+    assert runtime.claim_password("c1") == first, "the same one until the camera takes it"
+    assert runtime.logins(HOST)[0] == ("root", first)
+    camera.password = first  # the person saved it on the camera's page
+    assert runtime.ensure_now("c1", HOST)
+    assert record(vault)["current"] == first and not any("chpasswd" in c for c in camera.commands)
+    # Wiped again later (a new flash): a new one, the old kept beside.
+    again = runtime.claim_password("c1")
+    assert again != first and record(vault) == {"pending": again, "previous": first}

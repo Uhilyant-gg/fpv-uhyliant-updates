@@ -213,10 +213,58 @@ def _sensor_from_config(data):
     return match.group(1) if match else ""
 
 
+_PART = r"[a-z]+\d+[a-z0-9]*"
+
+
+def _metrics_identity(text):
+    """(chip, sensor) from the camera's /metrics (no login), node_uname_info's nodename: the older OpenIPC builds
+    say "openipc-ssc30kq" (chip only), the official builds since 2026-12 "ssc30kq-imx335" (chip and sensor; found on
+    the owner's SSC30KQ, 2026-12-06)."""
+    match = re.search(r'node_uname_info\{[^}]*nodename="([^"]*)"', text or "")
+    name = match.group(1).strip().lower() if match else ""
+    old = re.fullmatch(rf"openipc-({_PART})", name)
+    if old:
+        return old.group(1), ""
+    new = re.fullmatch(rf"({_PART})-({_PART})", name)
+    if new:
+        return new.group(1), new.group(2)
+    return "", ""
+
+
 def _metrics_chip(text):
-    """The chip from the camera's /metrics (no login): node_uname_info nodename="openipc-ssc30kq" → "ssc30kq"."""
-    match = re.search(r'node_uname_info\{[^}]*nodename="openipc-([a-z0-9]+)"', text)
-    return match.group(1) if match else ""
+    """The chip from the camera's /metrics: "openipc-ssc30kq" or "ssc30kq-imx335" → "ssc30kq"."""
+    return _metrics_identity(text)[0]
+
+
+def _majestic_metrics(text) -> bool:
+    """majestic's own /metrics (its encoder counters): an OpenIPC camera even before any login."""
+    return bool(re.search(r"(?m)^(?:# HELP )?venc0_", text or ""))
+
+
+_NO_REDIRECT = urllib.request.build_opener(
+    urllib.request.ProxyHandler({}),
+    type("_Stay", (urllib.request.HTTPRedirectHandler,), {"redirect_request": lambda *a, **k: None}),
+)
+
+
+def setup_pending(host, timeout=PROBE_TIMEOUT):
+    """The official OpenIPC firmware (2026-12+) has no factory password: until a person accepts its licence and
+    sets a password on its own page, every page sends to /setup.html. True = waits for that first setup, False =
+    set up (or another firmware), None = no answer. The station never fills that page in itself."""
+    try:
+        url = _http_url(host, "/")
+    except ValueError:
+        return None
+    request = urllib.request.Request(url, headers={"User-Agent": "FPV-Uhyliant/route-discovery"})
+    try:
+        with _NO_REDIRECT.open(request, timeout=timeout) as response:
+            return False if int(response.status) < 300 else None
+    except urllib.error.HTTPError as exc:
+        if 300 <= int(exc.code) < 400:
+            return "setup" in str(exc.headers.get("Location") or "").lower()
+        return False
+    except (urllib.error.URLError, TimeoutError, socket.timeout, OSError, ValueError):
+        return None
 
 
 def _config_identity(data, identity):
@@ -235,6 +283,21 @@ def _config_identity(data, identity):
         version = system.get("version")
         if isinstance(version, (str, int)):
             identity["firmware"] = str(version).strip()
+
+
+def _metrics_into(host, identity, result, cancel):
+    """Chip and sensor from /metrics (no login). majestic's own counters there also say OpenIPC when every other
+    page asks for a login (the official firmware since 2026-12: login on every page)."""
+    metrics, _code = _fetch(_http_url(host, "/metrics"), "text/plain", 65536, cancel)
+    text = metrics.decode("utf-8", "ignore") if metrics else ""
+    chip, sensor = _metrics_identity(text)
+    identity["soc"] = identity["soc"] or chip
+    identity["platform"] = identity["platform"] or identity["soc"]
+    identity["sensor"] = identity["sensor"] or sensor
+    if chip and _majestic_metrics(text) and not result["openipc"]:
+        result["openipc"] = True
+        result["services"].append("Majestic /metrics")
+        result["evidence"].append("Majestic /metrics: " + chip + (" · " + sensor if sensor else ""))
 
 
 def fingerprint(host, cancel, username="", password=""):
@@ -271,6 +334,19 @@ def fingerprint(host, cancel, username="", password=""):
         result["camera"] = any(port in open_ports for port in (80, 443, 554))
         result["services"].extend(f"TCP {port}" for port in open_ports)
         result["evidence"].append("reachable camera services: " + ", ".join(map(str, open_ports)))
+    if 80 in open_ports and not cancel.is_set() and setup_pending(host):
+        # Waits for its first setup: every page would send to /setup.html, so only /metrics is read.
+        result["camera"] = result["openipc"] = True
+        result["setupRequired"] = True
+        result["evidence"].append("OpenIPC чекає першого налаштування (/setup.html)")
+        _metrics_into(host, identity, result, cancel)
+        identity["verified"] = True
+        identity["evidence"] = list(result["evidence"])
+        result["identityVerified"] = bool(identity["platform"])
+        result["name"] = "OpenIPC " + host
+        result["hostname"] = host
+        result["confidence"] = "OpenIPC підтверджено"
+        return result
     config, config_status = _fetch(config_url, "application/json", 524288, cancel, username, password)
     if config_status in (401, 403):
         result["authRequired"] = True
@@ -311,19 +387,17 @@ def fingerprint(host, cancel, username="", password=""):
         if "r2d2" in lower and result["openipc"]:
             result["r2d2"] = True
             result["evidence"].append("R2D2 marker in status.cgi")
-    if (result["openipc"] or result["authRequired"]) and not identity["platform"]:
+    if (result["openipc"] or result["authRequired"]) and not (identity["platform"] and identity["sensor"]):
         # A real OpenIPC camera names its chip neither in config.json nor in status.cgi (found on the owner's
         # SSC30KQ, 2026-12-06): /metrics (no login) has it in the host name — also before the login, for the
         # found camera's description (owner, «А»).
-        metrics, _code = _fetch(_http_url(host, "/metrics"), "text/plain", 65536, cancel)
-        chip = _metrics_chip(metrics.decode("utf-8", "ignore")) if metrics else ""
-        identity["soc"] = identity["soc"] or chip
-        identity["platform"] = identity["platform"] or identity["soc"]
+        _metrics_into(host, identity, result, cancel)
     if result["openipc"]:
         identity["verified"] = True
         identity["evidence"] = list(result["evidence"])
         result["identityVerified"] = any(identity[k] for k in ("platform", "soc", "sensor", "firmware", "majestic"))
-        result["authRequired"] = False
+        if "Majestic /metrics" not in result["services"]:  # a login is still needed when only /metrics told
+            result["authRequired"] = False
         if 554 in open_ports and _rtsp_describe(host, 554, cancel):
             result["streams"].append({"name": "Основний", "port": 554, "path": "/", "protocol": "rtsp"})
             result["services"].append("RTSP відеопотік")

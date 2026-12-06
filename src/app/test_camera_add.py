@@ -37,6 +37,7 @@ class Prepare(QObject):
 
     def drive(self, did):
         self.driven.append(did)
+        self.states.pop(did, None)  # as camera_prepare: an old answer is not this one
 
     def release(self, did):
         pass
@@ -96,7 +97,14 @@ def test_untrusted_camera_one_question_then_flash_prepare_video_home():
     assert devices.items[0]["onboardingState"] == "found", "not on the home screen while only looked at"
     prepare.say("c1", "needs-flash")
     assert add.asking and add.question.startswith("Камеру буде прошито з нуля")
-    assert states(add) == {"check": "ok", "flash": "ask", "prepare": "wait", "video": "wait", "home": "wait"}
+    assert states(add) == {
+        "check": "ok",
+        "flash": "ask",
+        "claim": "wait",
+        "prepare": "wait",
+        "video": "wait",
+        "home": "wait",
+    }
     assert reflash.started == [], "nothing is wiped before the answer"
     add.confirm()
     assert add.phase == "flash" and reflash.started == ["c1"] and "Передаю" in add.text
@@ -111,7 +119,8 @@ def test_untrusted_camera_one_question_then_flash_prepare_video_home():
     prepare.progress.emit("c1", "video")
     assert add.phase == "video"
     devices.prepared()
-    assert add.phase == "done" and set(states(add).values()) == {"ok"} and add.text.startswith("✓")
+    assert add.phase == "done" and add.text.startswith("✓")
+    assert set(states(add).values()) == {"ok", "skip"} and states(add)["claim"] == "skip", "an old firmware: no setup"
 
 
 def test_trusted_camera_is_never_flashed_or_asked():
@@ -133,15 +142,27 @@ def test_cancel_at_the_question_leaves_the_camera_in_devices():
     assert not add.shown and reflash.started == [] and devices.items[0]["onboardingState"] == "found"
 
 
-def test_no_network_flash_switches_the_window_to_the_adapter():
+def test_a_camera_with_an_unknown_password_asks_for_a_reset_or_the_adapter():
     add, devices, prepare, reflash, now = make()
     add.start("c1")
     prepare.say("c1", "no-access")
-    assert add.asking
-    add.confirm()
+    assert add.phase == "reset" and "Скиньте" in add.text and not add.asking
+    assert states(add)["check"] == "ask"
+    add.adapter()
     assert add.phase == "adapter" and reflash.started == []
     add.adapterFlashed("c1")
     assert add.phase == "prepare" and devices.items[0]["onboardingState"] == "adding"
+
+
+def test_reset_on_its_page_goes_on_by_itself():
+    add, devices, prepare, reflash, now = make()
+    add.start("c1")
+    prepare.say("c1", "no-access")
+    now[0] = camera_add.RESET_EVERY_S + 1
+    add.tick()
+    assert prepare.driven == ["c1", "c1"], "looked at again while waiting for the reset"
+    prepare.say("c1", "needs-flash")  # reset to an old build's factory login: as a first look
+    assert add.asking
 
 
 def test_a_network_flash_that_needs_the_adapter_switches_by_itself():
@@ -203,3 +224,160 @@ def test_the_adapter_panel_alone_also_finishes_the_add():
     assert prepare.driven == ["c1"] and devices.items[0]["onboardingState"] == "adding"
     devices.prepared()
     assert add.phase == "done"
+
+
+# --- the official OpenIPC firmware (2026-12+): no factory password, a person sets it on the camera's page -------
+class Passwords:
+    def __init__(self):
+        self.pending = {}
+
+    def claim_password(self, did):
+        return self.pending.setdefault(did, "Abcdefghij2345678901")
+
+    def own(self, did):
+        return [("root", self.pending[did])] if did in self.pending else []
+
+
+class Marks:
+    def __init__(self, token=""):
+        self.token = token
+
+    def pending_for(self, did, macs=()):
+        return {"device": did, "token": self.token} if self.token else {}
+
+
+class DevicesWithHosts(Devices):
+    def __init__(self):
+        super().__init__()
+        self.forgotten = []
+
+    def take_host(self, did, host, other):
+        self.items[0]["host"] = host
+        self.changed.emit()
+        return True
+
+    def forgetDevice(self, did):
+        self.forgotten.append(did)
+        self.items = [x for x in self.items if x["id"] != did]
+        return True
+
+
+def make_new(token="", setup=None, read=None, refind=None):
+    now = [0.0]
+    devices, prepare, reflash = DevicesWithHosts(), Prepare(), Reflash()
+    setup = setup if setup is not None else {"192.168.1.10": True}
+    read = read if read is not None else {}
+    opened, copied = [], []
+    add = camera_add.CameraAdd(
+        devices,
+        prepare,
+        reflash,
+        clock=lambda: now[0],
+        timer=False,
+        passwords=Passwords(),
+        shell=object(),
+        marks=Marks(token),
+        setup_check=lambda host: setup.get(host),
+        refind=refind,
+        open_url=lambda url: opened.append(url.toString()),
+        copy_text=copied.append,
+        run_async=False,
+    )
+    camera_add.camera_refind.read = lambda host, creds, shell: dict(read.get(host) or {"state": "unreachable"})
+    return add, devices, prepare, reflash, now, setup, read, opened, copied
+
+
+@pytest.fixture(autouse=True)
+def keep_refind_read():
+    original = camera_add.camera_refind.read
+    yield
+    camera_add.camera_refind.read = original
+
+
+def test_new_camera_first_setup_by_a_person_then_the_station_goes_on():
+    add, devices, prepare, reflash, now, setup, read, opened, copied = make_new()
+    add.start("c1")
+    prepare.say("c1", "needs-claim")
+    assert add.phase == "claim" and "ліцензію" in add.text and states(add)["check"] == "ask"
+    assert add.claimPassword == "Abcdefghij2345678901" and add.pageHost == "192.168.1.10"
+    add.copyPassword()
+    add.openPage()
+    assert copied == ["Abcdefghij2345678901"] and add.copied and opened == ["http://192.168.1.10/"]
+    add.tick()
+    assert add.phase == "claim", "still on its page"
+    setup["192.168.1.10"] = False
+    read["192.168.1.10"] = {"state": "ok", "token": ""}
+    add.tick()
+    assert add.phase == "check" and prepare.driven[-1] == "c1", "logged in: on as a first look (flash or not)"
+    assert devices.items[0]["onboardingState"] == "found"
+    prepare.say("c1", "needs-flash")
+    assert add.asking
+
+
+def test_another_password_typed_on_the_page_asks_for_a_reset_and_the_same_password_again():
+    add, devices, prepare, reflash, now, setup, read, opened, copied = make_new()
+    add.start("c1")
+    prepare.say("c1", "needs-claim")
+    setup["192.168.1.10"] = False
+    read["192.168.1.10"] = {"state": "no-access"}
+    add.tick()
+    assert add.phase == "reset" and "інший" in add.text
+    prepare.say("c1", "needs-claim")  # reset there: waits for its first setup again
+    assert add.phase == "claim" and add.claimPassword == "Abcdefghij2345678901"
+
+
+def test_after_the_flash_the_camera_waits_for_setup_and_its_token_proves_it():
+    add, devices, prepare, reflash, now, setup, read, opened, copied = make_new(token="00112233aabbccdd")
+    add.start("c1")
+    prepare.say("c1", "needs-flash")
+    add.confirm()
+    reflash.finish(state="done")
+    prepare.say("c1", "needs-claim")
+    assert add.phase == "claim" and states(add)["flash"] == "ok" and states(add)["claim"] == "ask"
+    setup["192.168.1.10"] = False
+    read["192.168.1.10"] = {"state": "ok", "token": "00112233aabbccdd"}
+    add.tick()
+    assert add.phase == "prepare" and devices.items[0]["onboardingState"] == "adding"
+    devices.prepared()
+    assert add.phase == "done" and states(add)["claim"] == "ok"
+
+
+def test_a_camera_with_another_token_is_not_taken_for_the_flashed_one():
+    add, devices, prepare, reflash, now, setup, read, opened, copied = make_new(token="00112233aabbccdd")
+    add.start("c1")
+    prepare.say("c1", "needs-flash")
+    add.confirm()
+    reflash.finish(state="done")
+    prepare.say("c1", "needs-claim")
+    setup["192.168.1.10"] = False
+    read["192.168.1.10"] = {"state": "ok", "token": "ffffffffffffffff"}
+    add.tick()
+    assert add.phase == "failed" and add.text == camera_add.FAIL["other-camera"]
+
+
+def test_the_flashed_camera_is_found_at_another_address():
+    asked = []
+
+    def refind(did, token, cancel):
+        asked.append(token)
+        return {"host": "192.168.0.2", "setup": True}
+
+    add, devices, prepare, reflash, now, setup, read, opened, copied = make_new(
+        token="00112233aabbccdd", setup={"192.168.1.10": None, "192.168.0.2": True}, refind=refind
+    )
+    devices.items.append({"id": "dup", "host": "192.168.0.2", "onboardingState": "found"})
+    add.start("c1")
+    prepare.say("c1", "needs-flash")
+    add.confirm()
+    reflash.finish(state="done")
+    prepare.say("c1", "failed")  # nothing at the old address
+    add.tick()
+    assert asked == [], "not before the camera had time to boot"
+    now[0] = camera_add.REFIND_AFTER_S + 1
+    add.tick()
+    assert asked == ["00112233aabbccdd"] and add.phase == "claim" and add.pageHost == "192.168.0.2"
+    setup["192.168.0.2"] = False
+    read["192.168.0.2"] = {"state": "ok", "token": "00112233aabbccdd"}
+    add.tick()
+    assert add.phase == "prepare" and devices.items[0]["host"] == "192.168.0.2"
+    assert devices.forgotten == ["dup"], "the «found» record a search made there is forgotten"

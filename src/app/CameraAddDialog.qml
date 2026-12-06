@@ -57,7 +57,7 @@ Item {
       Text {
        width: stepsColumn.width - 34
        wrapMode: Text.WordWrap
-       text: modelData.title + (modelData.state === "skip" ? " — не потрібна, камеру прошила ваша станція" : "")
+       text: modelData.title + (modelData.state === "skip" && modelData.note ? " — " + modelData.note : "")
        color: modelData.state === "wait" ? theme.textFaint : theme.text
        font.pixelSize: 15; font.bold: modelData.state === "work" || modelData.state === "ask" || modelData.state === "fail"
       }
@@ -96,6 +96,56 @@ Item {
      Button { text: "Скасувати"; flat: true; onClicked: cameraAdd.close() }
     }
    }
+  }
+
+  // The first setup on the camera's own page (official OpenIPC since 2026-12, owner «А», 2026-12-06): a PERSON
+  // accepts its licence and pastes the station's password; the station waits and logs in by itself afterwards.
+  Rectangle {
+   objectName: "cameraAddClaim"
+   visible: root.phase === "claim"
+   Layout.fillWidth: true
+   implicitHeight: claimColumn.implicitHeight + 28
+   radius: theme.radius; color: theme.surface2; border.color: theme.accent
+   ColumnLayout {
+    id: claimColumn
+    anchors.left: parent.left; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; anchors.margins: 14
+    spacing: 10
+    Text { text: "Пароль станції для цієї камери"; color: theme.textDim; font.pixelSize: 13 }
+    RowLayout {
+     spacing: 12
+     TextEdit {
+      objectName: "cameraAddPassword"
+      readOnly: true; selectByMouse: true
+      text: root.known ? cameraAdd.claimPassword : ""
+      color: theme.text; font.family: "Consolas"; font.pixelSize: 20; font.bold: true
+     }
+     Button {
+      objectName: "cameraAddCopy"
+      text: root.known && cameraAdd.copied ? "✓ Скопійовано" : "Скопіювати пароль"
+      onClicked: cameraAdd.copyPassword()
+      HoverHint { text: "Пароль зберігається лише в сховищі паролів Windows на цьому ПК. Вставте його на сторінці камери в обидва поля." }
+     }
+    }
+    RowLayout {
+     spacing: 12
+     PrimaryButton { objectName: "cameraAddOpenPage"; big: false; text: "Відкрити сторінку камери"; onClicked: cameraAdd.openPage() }
+     Text { text: root.known ? cameraAdd.pageHost : ""; color: theme.textDim; font.pixelSize: 13 }
+    }
+    RowLayout {
+     spacing: 8
+     BusyIndicator { running: root.phase === "claim"; Layout.preferredHeight: 22; Layout.preferredWidth: 22 }
+     Text { text: "Чекаю, поки на сторінці камери буде збережено пароль…"; color: theme.textDim; font.pixelSize: 13 }
+    }
+   }
+  }
+
+  // A camera set up with a password the station does not know: reset on its page, or the adapter.
+  RowLayout {
+   objectName: "cameraAddReset"
+   visible: root.phase === "reset"
+   spacing: 12
+   PrimaryButton { objectName: "cameraAddResetPage"; big: false; text: "Відкрити сторінку камери"; onClicked: cameraAdd.openPage() }
+   Button { objectName: "cameraAddResetAdapter"; flat: true; text: "Прошити через адаптер"; onClicked: cameraAdd.adapter() }
   }
 
   // The ONE action of a failure.

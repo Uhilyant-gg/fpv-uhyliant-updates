@@ -179,6 +179,22 @@ class CameraPasswords(QObject):
             return
         self.changed.emit()
 
+    def claim_password(self, device_id) -> str:
+        """The password a person types on a new camera's own first-setup page (the official OpenIPC firmware since
+        2026-12 has no factory password, and only a person may accept its licence). Stored as «pending» BEFORE it
+        is shown; «Підготовка камери» logs in with it once the page is done and makes it «current». The same one
+        is shown again until then ('' without Credential Manager)."""
+        if not self.available or not device_id:
+            return ""
+        with self._lock:
+            record = self._read(device_id)
+            if record.get("pending"):
+                return record["pending"]
+            new = {"pending": new_password()}
+            if record.get("current"):
+                new["previous"] = record["current"]  # the camera was wiped: kept beside, tried after the new one
+            return new["pending"] if self._write(device_id, new) else ""
+
     @Slot(str)
     def rotate(self, device_id):
         """A lost camera taken back from the archive gets a new password at the next check."""

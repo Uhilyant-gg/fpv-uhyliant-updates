@@ -411,7 +411,8 @@ class VirtualCameraLauncher(QObject):
 
     @Slot()
     def factoryReset(self):
-        """«Скинути до заводського»: password 12345, no id, agent or guard (as a new camera)."""
+        """«Скинути до заводського»: no password (waits for its first setup, as the official OpenIPC firmware), no id,
+        agent or guard (as a new camera)."""
         if self._state != "running":
             return
         host = self._host

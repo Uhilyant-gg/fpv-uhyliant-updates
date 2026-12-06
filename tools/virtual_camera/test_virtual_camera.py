@@ -257,3 +257,78 @@ def test_scenarios_change_the_links_and_the_flight_controller(tmp_path):
     assert camera.video_link.loss == 0 and camera.fc.on["flight"] is False
     with pytest.raises(ValueError):
         command(camera, "сценарій немає")
+
+
+def test_first_setup_page_like_the_official_firmware(tmp_path):
+    """No factory password (official OpenIPC 2026-12+): every page but /metrics sends to /setup.html until a person
+    saves a password there; /metrics names chip and sensor."""
+    import urllib.error
+    import urllib.parse
+    import urllib.request
+
+    class Camera:
+        http_auth = "writes"
+        night = False
+
+        def __init__(self):
+            self.password = ""
+            self.store = majestic.Store(tmp_path / "majestic.yaml")
+            self.store.apply(majestic.default_config())
+
+        def claimed(self):
+            return bool(self.password)
+
+        def claim(self, password, ssh_key=""):
+            if self.password:
+                return False
+            self.password = password
+            return True
+
+        def login_matches(self, password):
+            return password == self.password
+
+        def note_http(self, *a):
+            pass
+
+        def video_running(self):
+            return False
+
+    camera = Camera()
+    server = majestic.serve(camera, "127.0.0.1", 0)
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+
+    class Stay(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *a, **k):
+            return None
+
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), Stay)
+
+    def status(path, form=None):
+        data = urllib.parse.urlencode(form).encode() if form is not None else None
+        try:
+            with opener.open(urllib.request.Request(base + path, data=data), timeout=5) as r:
+                return r.status, r.headers.get("Location"), r.read().decode()
+        except urllib.error.HTTPError as e:
+            return e.code, e.headers.get("Location"), ""
+
+    try:
+        assert status("/")[:2] == (302, "/setup.html")
+        assert status("/api/v1/config.json")[:2] == (302, "/setup.html")
+        assert status("/setup.html")[0] == 200
+        code, _, text = status("/metrics")
+        assert code == 200 and 'nodename="ssc30kq-imx335"' in text
+        assert status("/setup", {"password": "abcdefgh", "password2": "abcdefgh"})[0] == 400, "licence not accepted"
+        assert status("/setup", {"accept": "1", "password": "short", "password2": "short"})[0] == 400
+        assert status("/setup", {"accept": "1", "password": "abcdefgh", "password2": "abcdefgh"})[:2] == (302, "/")
+        assert camera.password == "abcdefgh"
+        assert status("/")[0] == 200 and status("/setup.html")[0] == 404
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_u_boot_settings_survive_like_the_camera_s():
+    script = rootfs.FW_PRINTENV + rootfs.FW_SETENV
+    assert rootfs.UBOOT_ENV in script and '"$1" = -n' in rootfs.FW_PRINTENV
+    assert "ethaddr=02:00:00:00:00:01" in rootfs.uboot_env("02:00:00:00:00:01")
+    assert "/usr/sbin/fw_setenv" in rootfs.scripts("02:00:00:00:00:01")

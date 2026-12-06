@@ -2,10 +2,12 @@
 
 The station's SSH commands run there with a real busybox shell (chroot), so pipes, here-documents, md5sum, sed,
 pidof, killall and start-stop-daemon behave as on the camera. A few programs that only a real SSC30KQ has are
-small scripts here (cli, ipcinfo, fw_printenv, majestic) and a few that would touch this computer instead of a
+small scripts here (cli, ipcinfo, fw_printenv/fw_setenv, majestic) and a few that would touch this computer instead of a
 camera are harmless here (reboot, ifconfig up/down, ifup/ifdown, the network restart).
 
-What the station writes stays on disk between runs, like the camera's overlay; «factory reset» rebuilds the tree.
+What the station writes stays on disk between runs, like the camera's overlay; «factory reset» rebuilds the tree
+(U-Boot's settings stay). Like the official OpenIPC firmware since 2026-12 there is no factory password: until a
+person sets one on the camera's page (majestic.py: /setup.html) nobody can log in.
 """
 
 from __future__ import annotations
@@ -19,7 +21,11 @@ from pathlib import Path
 
 from . import majestic
 
-FACTORY_PASSWORD = "12345"
+# The official OpenIPC firmware since 2026-12 (the owner's SSC30KQ after «Прошивка з нуля», 2026-12-06): no
+# factory password; a person sets one on the camera's page (/setup.html) first. Its host name is <chip>-<sensor>.
+NODENAME = "ssc30kq-imx335"
+UNCLAIMED_SHADOW = "root:*:19000:0:99999:7:::\n"  # no password: no login at all until the first setup
+UBOOT_ENV = "/etc/vcam/uboot.env"  # U-Boot's settings: kept across a flash and a reset (camera.build)
 SHADOW_PREFIX = "vcam-pbkdf2$"  # PBKDF2-SHA256 with a salt: <salt hex>$<hash hex>
 NEW_PASSWORD = "/tmp/.vcam-newpass"  # chpasswd hands a new password to the virtual camera program here
 PBKDF2_ROUNDS = 100_000
@@ -154,6 +160,15 @@ echo "Update complete, rebooting"
 if [ $wipe = 1 ]; then echo flash > {POWER_FLAG}; else echo reboot > {POWER_FLAG}; fi
 """
 
+DATE = """#!/bin/sh
+# date on the virtual camera: setting the clock (-s, from «Підготовка камери») would set this computer's clock: only
+# noted. Reading is passed to busybox.
+case " $* " in
+  *" -s "*) echo "$(/bin/busybox date) date $*" >> /tmp/.vcam-net.log ;;
+  *) exec /bin/busybox date "$@" ;;
+esac
+"""
+
 NETNOTE = """#!/bin/sh
 # Would change this computer's network: only noted on the virtual camera. Reading is passed to busybox.
 case " $* " in
@@ -183,11 +198,9 @@ exec /bin/busybox start-stop-daemon "$@"
 """
 
 
-def fw_printenv(mac: str) -> str:
-    return f"""#!/bin/sh
-# fw_printenv on the virtual camera (U-Boot's environment of an SSC30KQ, 16 MiB NOR).
-env() {{ cat <<'EOF'
-baudrate=115200
+def uboot_env(mac: str) -> str:
+    """U-Boot's environment of an SSC30KQ (16 MiB NOR) as the camera leaves the factory."""
+    return f"""baudrate=115200
 bootcmd=sf probe 0; sf read 0x21000000 0x50000 0x300000; bootm 0x21000000
 bootargs=console=ttyS0,115200 panic=20 root=/dev/mtdblock3 init=/init mtdparts=NOR_FLASH:256k(boot),64k(env),3072k(kernel),10240k(rootfs),-(rootfs_data) LX_MEM=0x7f00000 mma_heap=mma_heap_name0,miu=0,sz=0x1c00000
 ethaddr={mac}
@@ -195,9 +208,30 @@ soc=ssc30kq
 sensor=imx335
 osmem=127M
 totalmem=128M
-EOF
-}}
-if [ -n "$1" ]; then env | grep "^$1=" || {{ echo "## Error: \\"$1\\" not defined" >&2; exit 1; }}; else env; fi
+"""
+
+
+FW_PRINTENV = f"""#!/bin/sh
+# fw_printenv on the virtual camera: U-Boot's settings in {UBOOT_ENV} (a flash or a reset keeps them).
+env={UBOOT_ENV}
+if [ "$1" = -n ]; then
+  line=$(grep "^$2=" $env) || {{ echo "## Error: \\"$2\\" not defined" >&2; exit 1; }}
+  echo "${{line#*=}}"
+elif [ -n "$1" ]; then
+  grep "^$1=" $env || {{ echo "## Error: \\"$1\\" not defined" >&2; exit 1; }}
+else
+  cat $env
+fi
+"""
+
+FW_SETENV = f"""#!/bin/sh
+# fw_setenv NAME [VALUE] on the virtual camera (no value = removed).
+env={UBOOT_ENV}
+[ -n "$1" ] || {{ echo "Usage: fw_setenv name [value]" >&2; exit 1; }}
+name=$1; shift
+grep -v "^$name=" $env > $env.new
+[ $# -gt 0 ] && echo "$name=$*" >> $env.new
+mv $env.new $env
 """
 
 
@@ -208,7 +242,9 @@ def scripts(mac: str) -> dict[str, str]:
         "/usr/bin/ipcinfo": IPCINFO,
         "/usr/sbin/chpasswd": SET_LOGIN_SH,
         "/usr/bin/passwd": LOGIN_PROMPT_SH,
-        "/usr/sbin/fw_printenv": fw_printenv(mac),
+        "/usr/sbin/fw_printenv": FW_PRINTENV,
+        "/usr/sbin/fw_setenv": FW_SETENV,
+        "/bin/date": DATE,
         "/usr/sbin/sysupgrade": SYSUPGRADE,
         "/usr/bin/majestic": MAJESTIC,
         "/sbin/start-stop-daemon": START_STOP,
@@ -288,13 +324,14 @@ def inside(root: Path, path: str) -> Path:
 
 
 def build(root: Path, mac: str, busybox: Path):
-    """A fresh tree (the camera as after flashing): the factory password, no station files."""
+    """A fresh tree (the camera as after flashing): no password (waits for its first setup), no station files."""
     for d in (
         "bin",
         "sbin",
         "usr/bin",
         "usr/sbin",
         "etc/init.d",
+        "etc/crontabs",
         "etc/vcam",
         "tmp",
         "proc",
@@ -319,10 +356,13 @@ def build(root: Path, mac: str, busybox: Path):
     install_scripts(root, mac)
     files = {
         "/etc/os-release": OS_RELEASE,
-        "/etc/hostname": "openipc-ssc30kq\n",
+        "/etc/hostname": NODENAME + "\n",
         "/etc/passwd": "root:x:0:0:root:/root:/bin/sh\n",
         "/etc/group": "root:x:0:\n",
-        "/etc/shadow": shadow_line(FACTORY_PASSWORD),
+        "/etc/shadow": UNCLAIMED_SHADOW,
+        # As the official firmware: OpenWall in root's crontab, NTP to pool.ntp.org («Підготовка» switches them off).
+        "/etc/crontabs/root": "*/5 * * * * /usr/sbin/openwall >/dev/null 2>&1\n",
+        "/etc/ntp.conf": "".join(f"server {i}.pool.ntp.org iburst\n" for i in range(4)),
         "/etc/majestic.yaml": majestic.dump(majestic.default_config()),
         TEMP_FILE: "48.5\n",
         "/sys/class/net/eth0/address": mac + "\n",
@@ -364,6 +404,11 @@ def set_password(root: Path, password: str):
     tmp.write_text("".join(x + "\n" for x in others) + shadow_line(password), encoding="utf-8", newline="\n")
     os.chmod(tmp, 0o600)
     tmp.replace(shadow)
+
+
+def claimed(root: Path) -> bool:
+    """A password was set on the camera's first-setup page (or by the station later)."""
+    return bool(stored_hash(root))
 
 
 def login_matches(root: Path, password: str) -> bool:
