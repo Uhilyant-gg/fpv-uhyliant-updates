@@ -31,12 +31,21 @@
  * station asks for in every status request (0 = none, the packet socket is closed then). Format and math:
  * the station's video_fec.py.
  *
+ * The video encoder's own controls (protocol type 3, «міст до енкодера»): on our own firmware the encoder (Waybeam)
+ * has a local HTTP API without a login that listens on the camera itself only. The station sends the path of one
+ * request ("/api/v1/set?video0.bitrate=4096", "/request/idr"; nothing else is passed), tagged like every frame; the
+ * agent makes the request on the camera in its own thread and answers with the HTTP status and the start of the body.
+ * With watch=1 the agent also counts the bytes of the video it watches and reports that bitrate when the encoder
+ * has no /metrics of its own (Waybeam).
+ *
  * Config, one key=value per line:
  *   key=<32 hex>  udp=5770  control=0|1
  *   port=/dev/ttyS2  baud=115200  protocol=msp|mavlink   (needed only with control=1)
  *   failsafe=stop|hold|values  timeout_ms=500  hold_ms=1000  fs=1500,1500,1000,1500,...
  *   metrics=127.0.0.1:80  temp_cmd=ipcinfo --temp      (tests point them elsewhere)
  *   fec=0                     (spares in %, until the station asks otherwise)
+ *   encoder=127.0.0.1:80      (the encoder's local HTTP API for type 3; empty = none)
+ *   watch=0|1                 (1: watch the outgoing video even without spares, to count its bitrate)
  *   fec_test=<udp port>  fec_to=<ipv4>:<port>   (tests only: the video comes to this port instead of being
  *                                                 watched, the spares go to fec_to over plain UDP)
  *
@@ -65,6 +74,8 @@
 
 #define VERSION 4
 #define METRICS_MAX 700 /* bytes of /metrics lines in one status answer */
+#define ENC_PATH_MAX 64  /* bytes of an encoder request's path */
+#define ENC_BODY_MAX 600 /* bytes of the encoder's answer passed back */
 #define MAX_CH 16
 #define KEY_LEN 16
 #define MAC_LEN 16
@@ -85,6 +96,8 @@ static char metrics_host[64] = "127.0.0.1";
 static int metrics_port = 80;
 static char temp_cmd[128] = "ipcinfo --temp";
 static int fec_pct = 0, fec_test_port = 0;
+static char enc_host[64] = "";
+static int enc_port = 80, watch_always = 0;
 static char fec_to_host[64] = "";
 static int fec_to_port = 0;
 
@@ -127,6 +140,12 @@ static void load_config(const char *path) {
             snprintf(metrics_host, sizeof metrics_host, "%s", v);
         }
         else if (!strcmp(line, "fec")) fec_pct = atoi(v);
+        else if (!strcmp(line, "watch")) watch_always = atoi(v) == 1;
+        else if (!strcmp(line, "encoder")) {
+            char *colon = strrchr(v, ':');
+            if (colon) { *colon = 0; enc_port = atoi(colon + 1); }
+            snprintf(enc_host, sizeof enc_host, "%s", v);
+        }
         else if (!strcmp(line, "fec_test")) fec_test_port = atoi(v);
         else if (!strcmp(line, "fec_to")) {
             char *colon = strrchr(v, ':');
@@ -344,34 +363,69 @@ static void read_proc(void) {
     pthread_mutex_unlock(&health_lock);
 }
 
-/* majestic's /metrics (no login): only the lines about the video encoder go to the station. */
-static void read_metrics(void) {
-    static char body[65536];
-    char kept[METRICS_MAX + 1] = "";
-    size_t used = 0, got = 0;
-    int ok = 0, s = socket(AF_INET, SOCK_STREAM, 0);
-    if (s >= 0) {
-        struct timeval tv = {0, 400000};
-        setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
-        setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
-        struct sockaddr_in a = {0};
-        a.sin_family = AF_INET;
-        a.sin_port = htons((uint16_t)metrics_port);
-        if (inet_pton(AF_INET, metrics_host, &a.sin_addr) == 1 && connect(s, (struct sockaddr *)&a, sizeof a) == 0) {
-            const char req[] = "GET /metrics HTTP/1.0\r\nHost: localhost\r\nConnection: close\r\n\r\n";
-            if (write(s, req, sizeof req - 1) == (ssize_t)(sizeof req - 1)) {
-                ssize_t n;
-                while (got < sizeof body - 1 && (n = read(s, body + got, sizeof body - 1 - got)) > 0) got += (size_t)n;
-            }
+/* One HTTP/1.0 GET on the camera itself: the status code (0 = no answer) and the body (NUL-terminated). */
+static int http_get(const char *host, int port, const char *path, char *buf, size_t cap, int timeout_ms, char **body) {
+    size_t got = 0;
+    int status = 0, s = socket(AF_INET, SOCK_STREAM, 0);
+    *body = buf;
+    buf[0] = 0;
+    if (s < 0) return 0;
+    struct timeval tv = {timeout_ms / 1000, (timeout_ms % 1000) * 1000};
+    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+    setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+    struct sockaddr_in a = {0};
+    a.sin_family = AF_INET;
+    a.sin_port = htons((uint16_t)port);
+    if (inet_pton(AF_INET, host, &a.sin_addr) == 1 && connect(s, (struct sockaddr *)&a, sizeof a) == 0) {
+        char req[ENC_PATH_MAX + 96];
+        int len = snprintf(req, sizeof req, "GET %s HTTP/1.0\r\nHost: localhost\r\nConnection: close\r\n\r\n", path);
+        if (len > 0 && len < (int)sizeof req && write(s, req, (size_t)len) == len) {
+            ssize_t n;
+            while (got < cap - 1 && (n = read(s, buf + got, cap - 1 - got)) > 0) got += (size_t)n;
         }
-        close(s);
     }
-    body[got] = 0;
-    char *text = strstr(body, "\r\n\r\n");
-    if (got > 12 && !strncmp(body, "HTTP/1.", 7) && !strncmp(body + 9, "200", 3) && text) {
-        ok = 1;
+    close(s);
+    buf[got] = 0;
+    char *text = strstr(buf, "\r\n\r\n");
+    if (got > 12 && !strncmp(buf, "HTTP/1.", 7)) status = atoi(buf + 9);
+    *body = text ? text + 4 : buf + got;
+    return status;
+}
+
+/* What the agent counted itself of the video it watches (bytes, ever) and the bitrate made of it each second. */
+static int fec_sock;  /* defined with the spares below */
+static pthread_mutex_t video_lock = PTHREAD_MUTEX_INITIALIZER;
+static uint64_t video_bytes = 0;
+static int video_kbps = -1;
+
+static void count_video(int n) {
+    pthread_mutex_lock(&video_lock);
+    video_bytes += (uint64_t)n;
+    pthread_mutex_unlock(&video_lock);
+}
+
+static void update_video_kbps(void) {
+    static uint64_t last = 0;
+    static int64_t last_ms = -1;
+    int64_t now = now_ms();
+    pthread_mutex_lock(&video_lock);
+    uint64_t bytes = video_bytes;
+    pthread_mutex_unlock(&video_lock);
+    if (last_ms >= 0 && now > last_ms) video_kbps = (int)((bytes - last) * 8 / (uint64_t)(now - last_ms));
+    last = bytes;
+    last_ms = now;
+}
+
+/* majestic's /metrics (no login): only the lines about the video encoder go to the station. An encoder without
+ * /metrics (Waybeam): the bitrate the agent counted itself, when it watches the video. */
+static void read_metrics(void) {
+    static char buf[65536];
+    char kept[METRICS_MAX + 1] = "", *text;
+    size_t used = 0;
+    int ok = 0;
+    if (http_get(metrics_host, metrics_port, "/metrics", buf, sizeof buf, 400, &text) == 200) {
         char *save = NULL;
-        for (char *line = strtok_r(text + 4, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
+        for (char *line = strtok_r(text, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
             size_t len = strcspn(line, "\r");
             if (line[0] == '#' || !strstr(line, "venc") || used + len + 1 > METRICS_MAX) continue;
             memcpy(kept + used, line, len);
@@ -379,11 +433,77 @@ static void read_metrics(void) {
             kept[used++] = '\n';
         }
         kept[used] = 0;
+        ok = used > 0;
+    }
+    update_video_kbps();
+    if (!ok && fec_sock >= 0 && video_kbps >= 0) {
+        used = (size_t)snprintf(kept, sizeof kept, "venc0_bitrate_kbps %d\n", video_kbps);
+        ok = 1;
     }
     pthread_mutex_lock(&health_lock);
     metrics_ok = ok;
     memcpy(metrics_text, kept, used + 1);
     pthread_mutex_unlock(&health_lock);
+}
+
+/* The encoder bridge: one request at a time, made in its own thread (the 50 Hz loop never waits). */
+static pthread_mutex_t enc_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t enc_cond = PTHREAD_COND_INITIALIZER;
+static int enc_pending = 0, enc_sock = -1;
+static char enc_path[ENC_PATH_MAX + 1];
+static uint8_t enc_seq[4];
+static struct sockaddr_storage enc_from;
+static socklen_t enc_fromlen;
+static uint32_t enc_done = 0;
+
+/* Answer (little endian): "UH" version 0x83 seq status(u16) blen(u16) then blen bytes of the body, then the tag. */
+static void enc_answer(int sock, const uint8_t *seq, int status, const char *body, struct sockaddr_storage *to,
+                       socklen_t tolen) {
+    uint8_t r[12 + ENC_BODY_MAX + MAC_LEN], tag[32];
+    size_t blen = body ? strlen(body) : 0;
+    if (blen > ENC_BODY_MAX) blen = ENC_BODY_MAX;
+    r[0] = 'U'; r[1] = 'H'; r[2] = VERSION; r[3] = 0x83;
+    memcpy(r + 4, seq, 4);
+    r[8] = (uint8_t)(status & 0xff); r[9] = (uint8_t)(status >> 8);
+    r[10] = (uint8_t)(blen & 0xff); r[11] = (uint8_t)(blen >> 8);
+    if (blen) memcpy(r + 12, body, blen);
+    hmac_sha256(r, 12 + blen, tag);
+    memcpy(r + 12 + blen, tag, MAC_LEN);
+    sendto(sock, r, 12 + blen + MAC_LEN, 0, (struct sockaddr *)to, tolen);
+}
+
+static void *enc_loop(void *unused) {
+    (void)unused;
+    static char buf[8192];
+    for (;;) {
+        char path[ENC_PATH_MAX + 1];
+        uint8_t seq[4];
+        struct sockaddr_storage to;
+        socklen_t tolen;
+        pthread_mutex_lock(&enc_lock);
+        while (!enc_pending) pthread_cond_wait(&enc_cond, &enc_lock);
+        memcpy(path, enc_path, sizeof path);
+        memcpy(seq, enc_seq, 4);
+        to = enc_from;
+        tolen = enc_fromlen;
+        pthread_mutex_unlock(&enc_lock);
+        char *body;
+        int status = http_get(enc_host, enc_port, path, buf, sizeof buf, 3000, &body);
+        enc_answer(enc_sock, seq, status, body, &to, tolen);
+        pthread_mutex_lock(&enc_lock);
+        enc_pending = 0;
+        enc_done++;
+        pthread_mutex_unlock(&enc_lock);
+    }
+    return NULL;
+}
+
+/* Only the encoder's own API and its key-frame request; printable, no spaces. */
+static int enc_path_ok(const char *p) {
+    if (strncmp(p, "/api/v1/", 8) && strcmp(p, "/request/idr")) return 0;
+    for (; *p; p++)
+        if (*p <= ' ' || *p > '~') return 0;
+    return 1;
 }
 
 static void *health_loop(void *unused) {
@@ -622,7 +742,7 @@ static void fec_set(int pct) {
     if (pct > 0 && fec_sock < 0) {
         fec_sock = fec_open_watch();
         fec_open_senders();
-    } else if (pct == 0 && fec_sock >= 0) {
+    } else if (pct == 0 && fec_sock >= 0 && !watch_always) {
         close(fec_sock);
         fec_sock = -1;
     }
@@ -634,6 +754,7 @@ static void fec_read(int64_t now) {
         if (fec_test_port) {
             int n = (int)recv(fec_sock, b, sizeof b, MSG_DONTWAIT);
             if (n <= 0) return;
+            count_video(n);
             if (!fec_pct) continue;
             uint8_t src[16] = {127, 0, 0, 1}, dst[16] = {0};
             inet_pton(AF_INET, fec_to_host, dst);
@@ -649,9 +770,13 @@ static void fec_read(int64_t now) {
             int ihl = (b[0] & 0x0F) * 4;
             if (n < ihl + 8) continue;
             const uint8_t *u = b + ihl;
+            count_video(n - ihl - 8);
+            if (!fec_pct) continue;
             fec_packet(0, b + 12, b + 16, (uint16_t)(u[0] << 8 | u[1]), (uint16_t)(u[2] << 8 | u[3]), u + 8, n - ihl - 8, now);
         } else if (ntohs(from.sll_protocol) == ETH_P_IPV6 && n >= 48 && (b[0] >> 4) == 6 && b[6] == 17) {
             const uint8_t *u = b + 40;
+            count_video(n - 48);
+            if (!fec_pct) continue;
             fec_packet(1, b + 8, b + 24, (uint16_t)(u[0] << 8 | u[1]), (uint16_t)(u[2] << 8 | u[3]), u + 8, n - 48, now);
         }
     }
@@ -672,6 +797,7 @@ static int fec_start(void) {
     int pct = fec_pct;
     fec_pct = -1;
     fec_set(pct);
+    if (watch_always && fec_sock < 0) fec_sock = fec_open_watch();
     return 0;
 }
 
@@ -683,9 +809,9 @@ static int state_at(int64_t now) {
     return ST_FAILSAFE;
 }
 
-/* Packet: "UH" version type(1 = channels, 2 = status) seq(u32 LE) count(u8) count*u16 LE, then
+/* Packet: "UH" version type(1 = channels, 2 = status, 3 = encoder request) seq(u32 LE) count(u8) count*u16 LE, then
  * HMAC-SHA256(key, everything before) cut to 16 bytes. A status request carries one value: the spares for the
- * video in % (0 = none). */
+ * video in % (0 = none). An encoder request carries its path as bytes (two per value, NUL-padded). */
 static void handle(int sock, const uint8_t *b, int n, struct sockaddr_storage *from, socklen_t fromlen) {
     if (n < 9 + MAC_LEN || b[0] != 'U' || b[1] != 'H' || b[2] != VERSION) { rejected++; return; }
     int count = b[8];
@@ -702,9 +828,30 @@ static void handle(int sock, const uint8_t *b, int n, struct sockaddr_storage *f
         rejected++;
         return;
     }
-    if (b[3] != 1 && b[3] != 2) { rejected++; return; }
+    if (b[3] != 1 && b[3] != 2 && b[3] != 3) { rejected++; return; }
     last_seq = seq;
     memcpy(last_tag, b + n - MAC_LEN, MAC_LEN);
+    if (b[3] == 3) {
+        char path[ENC_PATH_MAX + 1] = "";
+        size_t len = (size_t)count * 2 > ENC_PATH_MAX ? ENC_PATH_MAX : (size_t)count * 2;
+        memcpy(path, b + 9, len);
+        path[len] = 0;
+        if (!enc_host[0] || !enc_path_ok(path)) { enc_answer(sock, b + 4, 400, "refused", from, fromlen); return; }
+        pthread_mutex_lock(&enc_lock);
+        int busy = enc_pending;
+        if (!busy) {
+            memcpy(enc_path, path, sizeof enc_path);
+            memcpy(enc_seq, b + 4, 4);
+            enc_from = *from;
+            enc_fromlen = fromlen;
+            enc_sock = sock;
+            enc_pending = 1;
+            pthread_cond_signal(&enc_cond);
+        }
+        pthread_mutex_unlock(&enc_lock);
+        if (busy) enc_answer(sock, b + 4, 503, "busy", from, fromlen);
+        return;
+    }
     if (b[3] == 1) {
         ch_count = count > MAX_CH ? MAX_CH : count;
         for (int i = 0; i < ch_count; i++) {
@@ -717,7 +864,7 @@ static void handle(int sock, const uint8_t *b, int n, struct sockaddr_storage *f
         if (count >= 1) fec_set(b[9] | b[10] << 8);
         /* Status (little endian): "UH" version 0x82 seq state frames(u32) rejected(u32) age_ms(u16) failsafe
          * control temp(i16, 0.1 °C) load(u16, ×100) uptime(u32 s) flags(bit 0: /metrics read, bit 1: the video
-         * is watched for spares, bit 2: spares go from the video's own port) fec_pct(u8) flows(u8)
+         * is watched, bit 2: spares go from the video's own port, bit 3: the encoder bridge is there) fec_pct(u8) flows(u8)
          * fec_data(u32) fec_spares(u32) copies(u32) mlen(u16) then mlen bytes of /metrics lines, then the tag. */
         uint8_t r[46 + METRICS_MAX + MAC_LEN], tag[32];
         int64_t age = last_frame_ms < 0 ? 0xFFFF : now - last_frame_ms;
@@ -731,7 +878,7 @@ static void handle(int sock, const uint8_t *b, int n, struct sockaddr_storage *f
         uint16_t t = (uint16_t)temp_dc, mlen = (uint16_t)strlen(metrics_text);
         r[21] = t & 0xff; r[22] = t >> 8; r[23] = load_c & 0xff; r[24] = load_c >> 8;
         memcpy(r + 25, &uptime_s, 4);
-        r[29] = (uint8_t)((metrics_ok ? 1 : 0) | (fec_sock >= 0 ? 2 : 0) | (fec_raw_ok ? 4 : 0));
+        r[29] = (uint8_t)((metrics_ok ? 1 : 0) | (fec_sock >= 0 ? 2 : 0) | (fec_raw_ok ? 4 : 0) | (enc_host[0] ? 8 : 0));
         r[30] = (uint8_t)fec_pct; r[31] = (uint8_t)fec_flows_live(now);
         memcpy(r + 32, &fec_data, 4); memcpy(r + 36, &fec_spares, 4); memcpy(r + 40, &copies, 4);
         r[44] = mlen & 0xff; r[45] = mlen >> 8;
@@ -749,6 +896,8 @@ int main(int argc, char **argv) {
     signal(SIGPIPE, SIG_IGN);
     pthread_t health;
     pthread_create(&health, NULL, health_loop, NULL);
+    pthread_t encoder;
+    pthread_create(&encoder, NULL, enc_loop, NULL);
     /* IPv6 and IPv4 on one socket (ZeroTier gives IPv6); plain IPv4 where the kernel has no IPv6. */
     int sock = socket(AF_INET6, SOCK_DGRAM, 0);
     if (sock >= 0) {

@@ -447,6 +447,7 @@ def test_status_parse_roundtrip():
         "load": 0.87,
         "uptimeS": 3600,
         "metricsOk": True,
+        "encoderBridge": False,
         "sent": {"0": 4012},
         "fec": {"pct": 0, "watching": False, "samePort": False, "flows": 0, "data": 0, "spares": 0},
         "copies": 0,
@@ -666,3 +667,79 @@ def test_spares_for_the_video_match_the_station_and_rebuild_lost_packets(tmp_pat
         proc.kill()
         camera.close()
         station.close()
+
+
+def test_encoder_request_roundtrip_and_refusals():
+    raw = ca.build_encoder_request(7, "/request/idr", KEY)
+    assert raw[3] == 3 and raw[8] == 6 and raw[9:21] == b"/request/idr"
+    for bad in ("/metrics", "/api/v1/set?a=1 b", "/api/v1/" + "x" * 60, "http://x/api/v1/"):
+        with pytest.raises(ValueError):
+            ca.build_encoder_request(1, bad, KEY)
+    body = b"UH" + bytes([ca.VERSION, 0x83]) + struct.pack("<IHH", 7, 200, 2) + b"ok"
+    answer = body + ca.mac(KEY, body)
+    assert ca.parse_encoder_answer(answer, KEY) == {"seq": 7, "status": 200, "body": "ok"}
+    assert ca.parse_encoder_answer(answer, b"x" * 16) is None, "another key"
+    assert ca.parse_encoder_answer(answer[:-1], KEY) is None
+
+
+def test_the_agent_passes_encoder_requests_and_counts_the_video(tmp_path, agent_binary):
+    """Our firmware: Waybeam's API only on the camera itself; the station reaches it through the agent, and the
+    agent counts the video's bitrate itself (Waybeam has no /metrics)."""
+    import http.server
+    import threading
+
+    seen = []
+
+    class Encoder(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802 - the http.server name
+            if self.path != "/metrics":  # the agent's own once-a-second /metrics poll
+                seen.append(self.path)
+            ok = self.path.startswith("/api/v1/set") or self.path == "/request/idr"
+            self.send_response(200 if ok else 404)
+            self.end_headers()
+            self.wfile.write(b'{"ok":true}' if ok else b"no")
+
+        def log_message(self, *a):
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Encoder)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    video_port = free_port()
+    extra = (
+        f"encoder=127.0.0.1:{server.server_address[1]}\nmetrics=127.0.0.1:{server.server_address[1]}\n"
+        f"watch=1\nfec_test={video_port}\nfec_to=127.0.0.1:9\n"
+    )
+    proc, sock, addr, out = start(tmp_path, agent_binary, control=False, extra=extra)
+    camera = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        sock.sendto(ca.build_encoder_request(1, "/api/v1/set?video0.bitrate=4096", KEY), addr)
+        answer = ca.parse_encoder_answer(sock.recv(2048), KEY)
+        assert answer == {"seq": 1, "status": 200, "body": '{"ok":true}'}
+        sock.sendto(ca.build_encoder_request(2, "/request/idr", KEY), addr)
+        assert ca.parse_encoder_answer(sock.recv(2048), KEY)["status"] == 200
+        assert seen == ["/api/v1/set?video0.bitrate=4096", "/request/idr"]
+        # A path the station's helper would never build is refused by the agent too.
+        body = b"UH" + bytes([ca.VERSION, 3]) + struct.pack("<IB", 3, 4) + b"/metrics"
+        sock.sendto(body + ca.mac(KEY, body), addr)
+        assert ca.parse_encoder_answer(sock.recv(2048), KEY)["status"] == 400
+        assert len(seen) == 2
+        # ≈1 Mbit/s of video: the agent reports the bitrate it counted (the encoder has no /metrics).
+        stop = threading.Event()
+
+        def video():
+            while not stop.is_set():
+                camera.sendto(rtp_packet(1, 1000, size=1000), ("127.0.0.1", video_port))
+                time.sleep(0.008)
+
+        sender = threading.Thread(target=video, daemon=True)
+        sender.start()
+        time.sleep(2.5)
+        st = status(sock, addr, 10)
+        stop.set()
+        sender.join()
+        assert st["encoderBridge"] and st["metricsOk"]
+        assert 300 <= st["sent"]["0"] <= 3000, st["sent"]
+    finally:
+        proc.kill()
+        camera.close()
+        server.shutdown()
