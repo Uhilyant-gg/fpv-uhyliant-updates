@@ -263,10 +263,8 @@
   U-Boot change, adapter recovery documented (6Б); 16 MB only (7А); FEC ours vs Waybeam's on the bench (8А); NO rented
   relay for now: group PC behind CGNAT without IPv6 = no internet flights, the station says so (9); NO ZeroTier in our
   build, WireGuard only, group PC = hub, drone dials out (10Б). Waybeam lacks RTSP/temp/bitrate metric/night: push
-  only, the agent bridges its 127.0.0.1 HTTP API. Login (owner, same day): keys only, password login OFF, no shared
-  camera password: each station's own SSH key (private in Credential Manager, public to the camera via U-Boot env,
-  group keys via the group server) + the owner's developer key (public part only in firmware/station; a small tool
-  to create it comes with phase 1; lost → new key with a station update, camera recovered by adapter). Phases Ф0…Ф3 + ФW ≈ 3–4 months to internet flights.
+  only, the agent bridges its 127.0.0.1 HTTP API. OPEN: «Пароль до камери має знати тільки розробник» — the owner is
+  asked what it means (placeholder in «Безпека»). Phases Ф0…Ф3 + ФW ≈ 3–4 months to internet flights.
 - ZEROTIER ON THE CAMERA (owner chose «А», 2026-12-06; NOT released, NOT verified on hardware; only until our own
   firmware, which has WireGuard only, 10Б): the official SSC30KQ
   lite/ultimate builds have no ZeroTier, so «Підготовка камери» (VERSION 3) installs ours like the agent:
