@@ -255,6 +255,7 @@ def prepare(binary, camera, marks, items=None, **kw):
         passwords,
         camera.shell,
         binary=binary,
+        zerotier_binary=None,
         run_async=False,
         timer=False,
         video_check=lambda host: True,

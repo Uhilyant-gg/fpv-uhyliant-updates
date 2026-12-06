@@ -79,19 +79,24 @@ def install(session, binary: bytes, clock=time.monotonic, sleep=time.sleep, star
     wanted = hashlib.md5(binary).hexdigest()
     if _md5(session, PROGRAM) != wanted:
         # Room on the camera's flash for it (the old copy goes away).
+        # Room on the camera's flash for it (the old copy goes away). An unreadable df never stops it: the write
+        # itself then tells.
         _, out = session.run(
-            f"df -k {PROGRAM.rsplit('/', 1)[0]} | awk 'NR>1{{a=$(NF-2)}} END{{print a}}'; "
-            f"ls -l {PROGRAM} 2>/dev/null | awk '{{print $5}}'"
+            f"echo free=$(df -k {PROGRAM.rsplit('/', 1)[0]} 2>/dev/null | awk 'NR>1{{a=$(NF-2)}} END{{print a}}'); "
+            f"echo size=$(ls -l {PROGRAM} 2>/dev/null | awk '{{print $5}}')"
         )
-        numbers = [int(x) for x in str(out).split() if x.isdigit()]
-        free_kb = (numbers[0] if numbers else 0) + (numbers[1] // 1024 if len(numbers) > 1 else 0)
-        if free_kb < len(binary) // 1024 + 128:
-            return {"state": "no-space", "node": ""}
+        found = dict(line.split("=", 1) for line in str(out).splitlines() if "=" in line)
+        free, size = found.get("free", "").strip(), found.get("size", "").strip()
+        if free.isdigit():
+            free_kb = int(free) + (int(size) // 1024 if size.isdigit() else 0)
+            if free_kb < len(binary) // 1024 + 128:
+                return {"state": "no-space", "node": ""}
         session.run(f"{INIT} stop 2>/dev/null; killall zerotier-one 2>/dev/null; true")
         try:
             session.put(PROGRAM, binary, 0o755)
         except OSError:
-            return {"state": "failed", "node": ""}
+            session.run(f"rm -f {PROGRAM}.new")
+            return {"state": "no-space" if not free.isdigit() else "failed", "node": ""}
         if _md5(session, PROGRAM) != wanted:
             return {"state": "failed", "node": ""}
     session.run("ln -sf zerotier-one /usr/sbin/zerotier-cli; ln -sf zerotier-one /usr/sbin/zerotier-idtool")

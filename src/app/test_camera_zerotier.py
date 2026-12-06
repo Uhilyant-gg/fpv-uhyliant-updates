@@ -31,9 +31,10 @@ class Session:
         if command.startswith("md5sum"):
             path = command.split()[1]
             return 0, hashlib.md5(self.files[path]).hexdigest() if path in self.files else ""
-        if command.startswith("df -k"):
+        if command.startswith("echo free="):
             size = str(len(self.files[cz.PROGRAM])) if cz.PROGRAM in self.files else ""
-            return 0, f"{self.free_kb}\n{size}"
+            free = "" if self.free_kb is None else str(self.free_kb)
+            return 0, f"free={free}\nsize={size}"
         if command == f"{cz.INIT} start":
             self.running = self.starts and cz.PROGRAM in self.files
         if command.startswith("zerotier-cli info"):
@@ -112,3 +113,19 @@ def test_the_build_is_pinned_to_1_14_2():
     # Never 1.16+ (licence, CLAUDE.md): the pinned source and the station agree.
     assert build.VERSION == cz.VERSION == "1.14.2" and len(build.SHA256) == 64
     assert build.TARGETS["arm"][0] == cz.BINARY
+
+
+def test_an_unreadable_df_never_stops_it():
+    # The virtual camera's chroot (and maybe a camera) answers df with nothing: the write itself tells.
+    session = Session(free_kb=None)
+    assert cz.install(session, BIN, sleep=lambda s: None)["state"] == "ours"
+
+
+def test_a_write_that_fails_with_no_df_is_no_space():
+    session = Session(free_kb=None)
+
+    def full(*a):
+        raise OSError("no space")
+
+    session.put = full
+    assert cz.install(session, BIN)["state"] == "no-space"

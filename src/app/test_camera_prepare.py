@@ -97,8 +97,8 @@ class Camera:
                 if command.startswith("printf '%s\\n' "):
                     camera.camera_id = command.split()[2]
                     return 0, ""
-                if command.startswith("df -k"):
-                    return 0, "50000"
+                if command.startswith("echo free="):
+                    return 0, "free=50000"
                 if command.startswith("zerotier-cli info"):
                     return (
                         (0, "200 info 89e92ceee5 1.14.2 ONLINE")
