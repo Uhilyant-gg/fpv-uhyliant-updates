@@ -109,6 +109,38 @@ def build_status_request(seq: int, fec_pct: int, key: bytes) -> bytes:
     return body + mac(key, body)
 
 
+ENCODER_PATH_MAX = 64
+ENCODER_ANSWER_HEAD = 12
+
+
+def build_encoder_request(seq: int, path: str, key: bytes) -> bytes:
+    """A request to the camera's own video encoder through the agent (our firmware: Waybeam's local API), e.g.
+    "/api/v1/set?video0.bitrate=4096" or "/request/idr". The agent passes nothing else."""
+    raw = path.encode("ascii")
+    if len(raw) > ENCODER_PATH_MAX or not (raw.startswith(b"/api/v1/") or raw == b"/request/idr"):
+        raise ValueError(f"not an encoder request: {path!r}")
+    if any(b <= 32 or b > 126 for b in raw):
+        raise ValueError(f"not an encoder request: {path!r}")
+    if len(raw) % 2:
+        raw += b"\0"
+    body = b"UH" + bytes([VERSION, 3]) + struct.pack("<IB", seq & 0xFFFFFFFF, len(raw) // 2) + raw
+    return body + mac(key, body)
+
+
+def parse_encoder_answer(data: bytes, key: bytes) -> dict | None:
+    """The agent's answer to an encoder request: its HTTP status (0 = the encoder did not answer, 400 = refused,
+    503 = another request still running) and the start of the body."""
+    if len(data) < ENCODER_ANSWER_HEAD + MAC_LEN or data[:2] != b"UH" or data[2] != VERSION or data[3] != 0x83:
+        return None
+    seq, status, blen = struct.unpack_from("<IHH", data, 4)
+    if len(data) != ENCODER_ANSWER_HEAD + blen + MAC_LEN:
+        return None
+    if not key or not hmac.compare_digest(mac(key, data[:-MAC_LEN]), data[-MAC_LEN:]):
+        return None
+    body = data[ENCODER_ANSWER_HEAD : ENCODER_ANSWER_HEAD + blen].decode("utf-8", "replace")
+    return {"seq": seq, "status": status, "body": body}
+
+
 def parse_status(data: bytes, key: bytes) -> dict | None:
     if len(data) < STATUS_HEAD + MAC_LEN or data[:2] != b"UH" or data[2] != VERSION or data[3] != 0x82:
         return None
@@ -134,6 +166,7 @@ def parse_status(data: bytes, key: bytes) -> dict | None:
         "load": None if load == 0xFFFF else round(load / 100, 2),
         "uptimeS": uptime,
         "metricsOk": bool(flags & 1),
+        "encoderBridge": bool(flags & 8),
         "sent": camera_metrics.parse_sent(metrics) if flags & 1 else {},
         "fec": {
             "pct": fec_pct,
