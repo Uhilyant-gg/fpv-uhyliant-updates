@@ -2,7 +2,8 @@
 or any camera the station saved but has not prepared yet — the station prepares it by itself, in one go:
 
 1. the cameras' one password (camera_passwords, owner 2026-12-06 «Б»: the station's, in a group the group's);
-2. our agent's program on the camera (started per session by camera_agent, never at boot: its key lives in RAM);
+2. our agent's program on the camera (started per session by camera_agent, never at boot: its key lives in RAM),
+   and ZeroTier when the camera has none (camera_zerotier: our 1.14.2 build, started at boot; never blocks the rest);
 3. the guard and the «forget at power-off» script (camera_guard), then the FPV settings (camera_fpv);
 4. writes the station's id for the camera onto it (camera_identity: /etc/uhyliant-id, read back) and notes its MAC
    addresses, so a search knows it whatever its address; a camera that answers with another saved camera's id
@@ -46,10 +47,11 @@ import camera_guard
 import camera_identity
 import camera_refind
 import camera_setup
+import camera_zerotier
 import firmware_pin
 import flash_mark
 
-VERSION = 2  # 2: the FPV settings (camera_fpv)
+VERSION = 3  # 2: the FPV settings (camera_fpv); 3: ZeroTier installed by the station (camera_zerotier)
 CHECK_MS = 10_000
 RETRY_S = 60.0
 RECHECK_S = 300.0
@@ -121,6 +123,7 @@ class CameraPreparation(QObject):
         armed=lambda: None,
         group_active=lambda: False,
         binary=camera_agent.BINARY,
+        zerotier_binary=camera_zerotier.BINARY,
         host_for=None,
         video_check=rtsp_answers,
         clock=time.monotonic,
@@ -136,6 +139,7 @@ class CameraPreparation(QObject):
         self._devices, self._passwords, self._shell = devices, passwords, shell
         self._armed, self._group_active = armed, group_active
         self._binary = binary
+        self._zerotier_binary = zerotier_binary
         self._host_for, self._video_check = host_for, video_check
         self._clock = clock
         self._marks, self._forget_host, self._busy_for = marks, forget_host, busy
@@ -505,6 +509,8 @@ class CameraPreparation(QObject):
             result["password"] = "own" if self._passwords.ensure_now(device_id, host) else "failed"
             binary = self._binary.read_bytes()
             binary_md5 = hashlib.md5(binary).hexdigest()
+            zt_path = self._zerotier_binary
+            zt_binary = zt_path.read_bytes() if zt_path is not None and zt_path.is_file() else b""
 
             def apply(session):
                 if new_mark:
@@ -529,6 +535,11 @@ class CameraPreparation(QObject):
                 _, out = session.run(f"md5sum {camera_agent.AGENT} 2>/dev/null | cut -d' ' -f1")
                 # A running agent is there; camera_agent brings it to this version when it restarts it.
                 agent = running or str(out).strip() == binary_md5
+                # 3b. ZeroTier (owner, 2026-12-06 «А»): ours when the camera has none; never blocks the rest.
+                try:
+                    zt = camera_zerotier.install(session, zt_binary) if zt_binary else {"state": "no-build"}
+                except Exception:  # noqa: BLE001 - the card says the camera has no ZeroTier; tried at the next preparation
+                    zt = {"state": "failed"}
                 # 4. The guard and the «forget at power-off» script.
                 for line in camera_guard.install_commands():
                     session.run(line)
@@ -540,7 +551,7 @@ class CameraPreparation(QObject):
                     fpv = camera_fpv.summary(camera_fpv.apply(session, clock=time.time))
                 except Exception:  # noqa: BLE001 - noted, the camera still works with its own settings
                     fpv = {"ok": False, "missing": []}
-                return dict(ident, state="done", agent=agent, guard=guard, fpv=fpv)
+                return dict(ident, state="done", agent=agent, guard=guard, fpv=fpv, zerotier=zt.get("state", "failed"))
 
             answer = camera_setup.with_camera(host, self._passwords.logins(host), self._shell, apply)
             if answer.get("state") == "no-access":
@@ -552,6 +563,7 @@ class CameraPreparation(QObject):
             else:
                 result.update(agent=bool(answer.get("agent")), guard=bool(answer.get("guard")))
                 result["fpv"] = answer.get("fpv") or {"ok": False, "missing": []}
+                result["zerotier"] = answer.get("zerotier") or "failed"
                 result.update(id=bool(answer.get("id")), mac=answer.get("mac", ""), macs=answer.get("macs") or [])
                 # 5. The video answers.
                 self.progress.emit(device_id, "video")

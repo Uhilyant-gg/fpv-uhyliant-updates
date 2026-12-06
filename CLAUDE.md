@@ -267,6 +267,22 @@
   camera password: each station's own SSH key (private in Credential Manager, public to the camera via U-Boot env,
   group keys via the group server) + the owner's developer key (public part only in firmware/station; a small tool
   to create it comes with phase 1; lost → new key with a station update, camera recovered by adapter). Phases Ф0…Ф3 + ФW ≈ 3–4 months to internet flights.
+- ZEROTIER ON THE CAMERA (owner chose «А», 2026-12-06; NOT released, NOT verified on hardware; only until our own
+  firmware, which has WireGuard only, 10Б): the official SSC30KQ
+  lite/ultimate builds have no ZeroTier, so «Підготовка камери» (VERSION 3) installs ours like the agent:
+  tools/build_zerotier.py builds ZeroTier One 1.14.2 (source tarball pinned by SHA-256; never 1.16+, licence below)
+  with zig, static musl ARMv7 (2.4 MB; ~1 MB gzip) → src/app/agent/zerotier-one-armv7 + zerotier-LICENSE.txt (the
+  package carries src/app/agent; release CI builds it and checks it is there). camera_zerotier.install: a firmware's
+  own ZeroTier is left alone («firmware»); else /usr/sbin/zerotier-one (+ zerotier-cli/idtool links) when the md5
+  differs and the flash has room («no-space» otherwise), /etc/init.d/S90uhzerotier (home /etc/zerotier-one kept
+  across reboots, /var/lib/zerotier-one → it, peers.d on a tmpfs, modprobe tun / mknod), started, `zerotier-cli
+  info` must answer within 90 s; never blocks the rest; the group's network is joined by the usual flow. prepared
+  ["zerotier"] = ours/firmware/no-space/failed/no-build; «Обладнання» → «Підготовка» has «ZeroTier ✓/✗»; the home
+  card's «⚠ На камері немає ZeroTier» stays only when installing failed, with the reason. Virtual camera: ARM
+  programs run through qemu-user-static (binfmt «F», registered by the camera itself; launcher/start.ps1/CI install
+  it); e2e checks ZeroTier installed + answering and, after power off/on, started again with the same node id and
+  peers.d in RAM. Checked: the ARM build answers under qemu in WSL («200 info … 1.14.2»). Test day: free space on
+  the SSC30KQ overlay (df), tun in the OpenIPC kernel, CPU/RAM of zerotier-one, joining the group network.
 - Release history 2.0.34…2.0.47 (what each release contained, the owner's test results) is in
   `docs/archive/RELEASE_HISTORY.md`; read it only when a question needs it. Still open from there: the map
   arrow vs trail mismatch in the simulation (2.0.45, not reproduced; maybe ask the owner for a screen

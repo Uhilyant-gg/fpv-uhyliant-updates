@@ -79,6 +79,7 @@ jobs:
         run: |
           $qmlArgs = Get-ChildItem src\app\*.qml | Sort-Object Name | ForEach-Object { @('--add-data', "$($_.FullName);.") }
           python -m pip install ziglang; python tools/build_agent.py; if ($LASTEXITCODE -ne 0) { throw 'Camera agent build failed' }
+          python tools/build_zerotier.py; if ($LASTEXITCODE -ne 0) { throw 'ZeroTier build for the camera failed' }
           & pyinstaller --noconfirm --clean --onedir --windowed --name FPV-Uhyliant --icon assets/fpv-uhyliant.ico --paths src/app @qmlArgs --add-data "src/app/preview.jpg;." --add-data "src/app/setup-field.jpg;." --add-data "src/app/setup-field-thermal.jpg;." --add-data "src/app/fpv-uhyliant.png;." --add-data "src/app/fpv-uhyliant.ico;." --add-data "src/app/security;security" --add-data "src/app/demo/demo-track.json;demo" --add-data "src/app/demo/LICENSE.txt;demo" --add-data "src/app/probe;probe" --add-data "src/app/shaders;shaders" --add-data "src/app/radio;radio" --add-data "src/app/flashart;flashart" --add-data "src/app/agent;agent" --hidden-import PySide6.QtQml --hidden-import PySide6.QtQuick --hidden-import PySide6.QtQuickControls2 --hidden-import PySide6.QtLocation --hidden-import PySide6.QtPositioning --hidden-import PySide6.QtMultimedia --hidden-import PySide6.QtSerialPort --hidden-import pymavlink --hidden-import pymavlink.mavutil --hidden-import paramiko --hidden-import serial --hidden-import serial.tools.list_ports --hidden-import usb --hidden-import usb.backend.libusb1 --collect-all libusb_package --collect-all PySide6.QtMultimedia --collect-all pymavlink --collect-all paramiko --hidden-import av --collect-all av --add-binary "third_party\ffmpeg\bin\ffmpeg.exe;ffmpeg" --add-data "third_party\ffmpeg\LICENSE.txt;ffmpeg" src/app/main.py
           # The launcher and the update helper as folders (exe + its own files), never one-file: a one-file program
           # unpacks itself into a temporary folder and runs from there, which antiviruses guess at.
@@ -109,6 +110,7 @@ jobs:
           # The radio's script that the station copies onto the radio (the «Пульт» instructions).
           if (-not (Test-Path 'dist\FPV-Uhyliant\_internal\radio\uhpult.lua')) { throw 'Radio script missing from package' }
           if (-not (Test-Path 'dist\FPV-Uhyliant\_internal\agent\uhagent-armv7')) { throw 'Camera agent missing from package' }
+          if (-not (Test-Path 'dist\FPV-Uhyliant\_internal\agent\zerotier-one-armv7')) { throw 'ZeroTier for the camera missing from package' }
           if (-not (Get-ChildItem dist\FPV-Uhyliant -Recurse -File -Filter 'qtgeoservices_osm*.dll')) { throw 'Map plugin (geoservices osm) missing from package' }
       - name: Packaged application tests
         shell: pwsh
