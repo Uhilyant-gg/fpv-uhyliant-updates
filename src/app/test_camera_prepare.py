@@ -158,11 +158,12 @@ def test_a_running_agent_is_left_alone_and_nothing_while_armed(binary):
     assert devices.prepared["c1"]["agent"], "it is there; camera_agent updates it when it restarts it"
 
 
-def test_in_a_group_the_password_is_kept_and_an_unknown_password_is_said(binary):
+def test_in_a_group_the_groups_password_is_set_and_an_unknown_password_is_said(binary):
+    # Owner, 2026-12-06 («Б»): the group's one password goes onto group cameras too (camera_passwords picks it).
     passwords = Passwords()
     prep, devices = make(binary, Camera(), passwords=passwords, group_active=lambda: True)
     prep.check()
-    assert passwords.calls == [] and devices.prepared["c1"]["password"] == "group"
+    assert passwords.calls == [("c1", "192.168.1.10")] and devices.prepared["c1"]["password"] == "own"
 
     prep, devices = make(binary, Camera(refuse=True))
     prep.check()

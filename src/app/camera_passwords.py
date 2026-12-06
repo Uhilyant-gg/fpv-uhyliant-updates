@@ -1,17 +1,20 @@
-"""A password of its own for every camera (owner, 2026-12-05: «роби як радиш»).
+"""ONE strong password for all of the owner's cameras (owner, 2026-12-06: option «Б»; was one per camera).
 
-The station sets it by itself on the ground: a long random password replaces the factory one (root/12345), so a
-lost camera tells nothing about the others. The password lives only in Windows Credential Manager on this PC
-(key ``camera/<device id>``) and in the 🔒 part of «Перенесення даних»; never in a plain file or a log.
+The station keeps one random password and puts it on every camera it prepares, on the ground. In a group it is the
+group's password: the group server station keeps it (sealed, group_server) and gives it to the group's stations, so
+every station of the group logs into every camera of the group.
 
-Nothing can lock the station out:
-- the new password is stored as «pending» BEFORE the camera is changed;
-- the camera is changed with a login that works today, then the new one is tried; only a login that worked
-  makes it «current»;
-- every login list holds current, pending and previous passwords first, then the station's old ones.
+Where it lives: Windows Credential Manager on this PC only (``camera/station``: the station's passwords, newest last;
+``camera/group``: the group's, with its network) and the 🔒 part of «Перенесення даних»; never a plain file or a log.
+Per camera ``camera/<device id>`` notes which password is on that camera now (``on``): a camera that missed a
+change is known and changed when it next answers.
 
-Cameras in a group network keep their password for now: the other stations of the group could not log in
-(sharing the passwords in the group is a later step).
+«Втрачено» (lost): a new password at once (the lost camera knows the old one); every other camera gets the new one
+at its next check on the ground (camera_prepare, every 5 minutes, never while armed); the older passwords stay as
+logins, so no camera is ever locked out.
+
+Nothing can lock the station out: the password is stored BEFORE any camera is changed, a camera is changed with a
+login that works today, and only a login that worked with the new one is noted as «on».
 """
 
 from __future__ import annotations
@@ -27,12 +30,28 @@ import camera_setup
 
 USER = "root"
 PREFIX = "camera/"
+STATION = PREFIX + "station"
+GROUP = PREFIX + "group"
+KEEP = 8  # older passwords kept as logins (cameras that missed a change)
 # Letters and digits only: nothing a shell or a web form could take apart.
 ALPHABET = "abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
 
 def new_password(length=20) -> str:
     return "".join(secrets.choice(ALPHABET) for _ in range(length))
+
+
+def valid(password) -> bool:
+    return isinstance(password, str) and 8 <= len(password) <= 64 and all(c in ALPHABET for c in password)
+
+
+def clean_gens(gens) -> list:
+    """[{'p': password, 'at': when}], oldest first, valid only, ≤ KEEP."""
+    out = []
+    for gen in gens if isinstance(gens, list) else []:
+        if isinstance(gen, dict) and valid(gen.get("p")) and gen["p"] not in [x["p"] for x in out]:
+            out.append({"p": gen["p"], "at": int(gen.get("at") or 0)})
+    return out[-KEEP:]
 
 
 def change_command(password: str) -> str:
@@ -45,7 +64,7 @@ def change_command(password: str) -> str:
 
 
 class CameraPasswords(QObject):
-    """The camera's own passwords. Set only by «Підготовка камери» (camera_prepare), never on a timer of its own."""
+    """The cameras' password. Put on a camera only by «Підготовка камери» (camera_prepare), on the ground."""
 
     changed = Signal()
     _set = Signal(str)
@@ -59,12 +78,14 @@ class CameraPasswords(QObject):
         fallback=lambda: list(camera_setup.DEFAULT_CREDENTIALS),
         on_change=None,
         clock=time.time,
+        group_network=lambda: "",
     ):
         super().__init__()
         self._vault, self._devices, self._connections = vault, devices, connections
         self._shell, self._fallback = shell, fallback
         self._on_change = on_change
         self._clock = clock
+        self._group_network = group_network  # the group's main network while the station is in one, else ''
         self._lock = threading.Lock()
         self._set.connect(self._done)
 
@@ -73,22 +94,84 @@ class CameraPasswords(QObject):
     def available(self):
         return bool(getattr(self._vault, "available", False))
 
-    def _read(self, device_id) -> dict:
-        if not self.available or not device_id:
+    def _get(self, key) -> dict:
+        if not self.available:
             return {}
         try:
-            raw = self._vault.get(PREFIX + device_id)
-            record = json.loads(bytes(raw).decode("utf-8")) if raw else {}
-        except Exception:  # noqa: BLE001 - an unreadable record = no own password; the old logins still work
+            raw = self._vault.get(key)
+            value = json.loads(bytes(raw).decode("utf-8")) if raw else {}
+        except Exception:  # noqa: BLE001 - unreadable = nothing stored; the old logins still work
             return {}
-        return {k: v for k, v in record.items() if k in ("current", "pending", "previous", "changedAt")}
+        return value if isinstance(value, dict) else {}
 
-    def _write(self, device_id, record) -> bool:
+    def _put(self, key, value) -> bool:
         try:
-            self._vault.put(PREFIX + device_id, json.dumps(record).encode("utf-8"))
-        except Exception:  # noqa: BLE001 - not stored = not changed on the camera either
+            self._vault.put(key, json.dumps(value).encode("utf-8"))
+        except Exception:  # noqa: BLE001 - not stored = not changed on any camera either
             return False
         return True
+
+    def _station_gens(self) -> list:
+        return clean_gens(self._get(STATION).get("gens"))
+
+    def _group_gens(self) -> list:
+        network = self._group_network() or ""
+        record = self._get(GROUP)
+        return clean_gens(record.get("gens")) if network and record.get("net") == network else []
+
+    def _gens(self) -> list:
+        """Every known password, newest first: the group's (while in that group), then the station's."""
+        out = []
+        for gen in reversed(self._group_gens()):
+            out.append(gen["p"])
+        for gen in reversed(self._station_gens()):
+            if gen["p"] not in out:
+                out.append(gen["p"])
+        return out
+
+    def current(self, create=True) -> str:
+        """The password every camera should have now: the group's in a group, else the station's (made and stored
+        first when there is none; '' without Credential Manager)."""
+        group = self._group_gens()
+        if group:
+            return group[-1]["p"]
+        # Outside a group, or in one whose password has not arrived yet: the station's own until it does.
+        with self._lock:
+            gens = self._station_gens()
+            if gens:
+                return gens[-1]["p"]
+            if not create or not self.available:
+                return ""
+            gen = {"p": new_password(), "at": int(self._clock())}
+            return gen["p"] if self._put(STATION, {"gens": [gen]}) else ""
+
+    def set_group(self, network, gens) -> bool:
+        """The group's passwords from the group server (group_runtime). True when they changed."""
+        gens = clean_gens(gens)
+        if not network or not gens or not self.available:
+            return False
+        record = self._get(GROUP)
+        if record.get("net") == network and clean_gens(record.get("gens")) == gens:
+            return False
+        if not self._put(GROUP, {"net": network, "gens": gens}):
+            return False
+        self.changed.emit()
+        return True
+
+    def new_station_password(self) -> bool:
+        """«Втрачено» outside a group: a new password at once (stored before any camera is changed)."""
+        if not self.available:
+            return False
+        with self._lock:
+            gens = self._station_gens() + [{"p": new_password(), "at": int(self._clock())}]
+            if not self._put(STATION, {"gens": gens[-KEEP:]}):
+                return False
+        self.changed.emit()
+        return True
+
+    def _camera(self, device_id) -> dict:
+        record = self._get(PREFIX + device_id) if device_id else {}
+        return {k: v for k, v in record.items() if k in ("on", "at")}
 
     # --- logins ---------------------------------------------------------------------------------------
     def device_for(self, host) -> str:
@@ -108,70 +191,76 @@ class CameraPasswords(QObject):
         return ""
 
     def own(self, device_id) -> list:
-        record = self._read(device_id)
-        return [(USER, record[k]) for k in ("current", "pending", "previous") if record.get(k)]
+        """The camera's password as noted, then every password of the station / group, newest first."""
+        out = []
+        on = self._camera(device_id).get("on")
+        for password in ([on] if valid(on) else []) + self._gens():
+            if (USER, password) not in out:
+                out.append((USER, password))
+        return out
 
     def logins(self, host) -> list:
-        """SSH: a camera with its own password is logged into only with it (no factory password tried; a camera
-        reflashed meanwhile is found by «Підготовка камери» and prepared again). Otherwise the station's old
-        logins, the factory one included."""
+        """SSH: a camera that has the station's password is logged into only with the station's passwords (no
+        factory password tried). Otherwise the station's old logins too, the factory one included."""
         device_id = self.device_for(host)
         out = self.own(device_id)
-        if self._read(device_id).get("current"):
+        if self.has_own(device_id):
             return out
         return out + [tuple(x) for x in self._fallback() if tuple(x) not in out]
 
     def http_logins(self, host) -> list:
-        """The camera's web API (majestic): own passwords first, the old ones after (whether majestic's login
-        follows the system password on the SSC30KQ is checked on the test day)."""
         out = self.own(self.device_for(host))
         return out + [tuple(x) for x in self._fallback() if tuple(x) not in out]
 
     def has_own(self, device_id) -> bool:
-        return bool(self._read(device_id).get("current"))
+        return valid(self._camera(device_id).get("on"))
+
+    @Slot(str, result=bool)
+    def staleFor(self, device_id) -> bool:
+        """The camera missed a change (after «Втрачено»): it gets the new password when it next answers."""
+        on = self._camera(device_id).get("on")
+        return valid(on) and on != self.current(create=False)
 
     def first_login(self, host):
-        """One login for the tools that log in once (the camera's own password when it is set)."""
-        record = self._read(self.device_for(host))
-        if record.get("current"):
-            return (USER, record["current"])
+        """One login for the tools that log in once."""
+        own = self.own(self.device_for(host))
+        if own:
+            return own[0]
         return ([tuple(x) for x in self._fallback() if x and x[1]] + [(USER, "")])[0]
 
     def export(self) -> dict:
-        """For the 🔒 part of a copy: every camera's working password."""
-        out = {}
+        """For the 🔒 part of a copy: the station's passwords and which one each camera has."""
+        cameras = {}
         for item in self._devices.items:
-            record = self._read(item.get("id", ""))
-            if record.get("current") or record.get("pending"):
-                out[item["id"]] = record.get("current") or record.get("pending")
-        return out
+            on = self._camera(item.get("id", "")).get("on")
+            if valid(on):
+                cameras[item["id"]] = on
+        gens = self._station_gens()
+        return {"station": gens, "cameras": cameras} if gens or cameras else {}
 
     def restore(self, passwords) -> int:
-        """From a copy: a password the station does not hold yet is kept beside its own (never replaces it)."""
+        """From a copy: passwords the station does not hold yet are kept as older ones (never replace its own)."""
         if not self.available or not isinstance(passwords, dict):
             return 0
         added = 0
-        for device_id, password in passwords.items():
-            if not isinstance(device_id, str) or not isinstance(password, str) or not password:
-                continue
-            if any(c not in ALPHABET for c in password):
-                continue
-            record = self._read(device_id)
-            if password in (record.get("current"), record.get("pending"), record.get("previous")):
-                continue
-            if record.get("current"):
-                record["previous"] = password
-            else:
-                record["current"] = password
-            if self._write(device_id, record):
-                added += 1
+        with self._lock:
+            gens = self._station_gens()
+            known = [x["p"] for x in gens]
+            extra = [g for g in clean_gens(passwords.get("station")) if g["p"] not in known]
+            if extra and self._put(STATION, {"gens": (extra + gens)[-KEEP:] if gens else extra[-KEEP:]}):
+                added += len(extra)
+        cameras = passwords.get("cameras") if isinstance(passwords.get("cameras"), dict) else {}
+        for device_id, on in cameras.items():
+            if isinstance(device_id, str) and valid(on) and not self.has_own(device_id):
+                if self._put(PREFIX + device_id, {"on": on, "at": int(self._clock())}):
+                    added += 1
         if added:
             self.changed.emit()
         return added
 
     def forget(self, device_id):
-        """A camera deleted from the archive: its own passwords (current, pending, previous) leave this PC."""
-        if not device_id or not self.available:
+        """A camera deleted from the archive: what this PC noted about it leaves (the shared password stays)."""
+        if not device_id or not self.available or PREFIX + device_id in (STATION, GROUP):
             return
         try:
             self._vault.delete(PREFIX + device_id)
@@ -181,35 +270,23 @@ class CameraPasswords(QObject):
 
     def claim_password(self, device_id) -> str:
         """The password a person types on a new camera's own first-setup page (the official OpenIPC firmware since
-        2026-12 has no factory password, and only a person may accept its licence). Stored as «pending» BEFORE it
-        is shown; «Підготовка камери» logs in with it once the page is done and makes it «current». The same one
-        is shown again until then ('' without Credential Manager)."""
-        if not self.available or not device_id:
-            return ""
-        with self._lock:
-            record = self._read(device_id)
-            if record.get("pending"):
-                return record["pending"]
-            new = {"pending": new_password()}
-            if record.get("current"):
-                new["previous"] = record["current"]  # the camera was wiped: kept beside, tried after the new one
-            return new["pending"] if self._write(device_id, new) else ""
+        2026-12 has no factory password, and only a person may accept its licence): the current one, stored before
+        it is shown ('' without Credential Manager)."""
+        return self.current() if device_id else ""
 
     @Slot(str)
     def rotate(self, device_id):
-        """A lost camera taken back from the archive gets a new password at the next check."""
-        record = self._read(device_id)
-        if record.get("current"):
-            self._write(device_id, {"previous": record["current"]})
-            self.changed.emit()
+        """A lost camera taken back from the archive: the password was changed when it was lost; it gets the
+        current one at its next check (its note is dropped, so the station logs in with any of its passwords)."""
+        if device_id and self._camera(device_id):
+            self.forget(device_id)
 
     def with_factory(self, host) -> list:
-        """A camera this station has just flashed from scratch: its own password is gone with the wipe, so the
-        factory login is tried too (after the own ones)."""
+        """A camera this station has just flashed from scratch: the factory login is tried too (after the own)."""
         out = self.own(self.device_for(host))
         return out + [tuple(x) for x in self._fallback() if tuple(x) not in out]
 
-    # --- setting it on the camera ---------------------------------------------------------------------
+    # --- putting it on the camera ---------------------------------------------------------------------
     def _try(self, host, password) -> str:
         """'ok', 'refused' (a wrong password) or 'unreachable'."""
         try:
@@ -221,50 +298,41 @@ class CameraPasswords(QObject):
         except Exception:  # noqa: BLE001 - no answer
             return "unreachable"
 
-    def _login_works(self, host, password) -> bool:
-        return self._try(host, password) == "ok"
-
     def own_state(self, device_id, host) -> str:
-        """Does the camera still take its own password? 'ok', 'refused' (reflashed or reset) or 'unreachable'."""
-        record = self._read(device_id)
-        return self._try(host, record["current"]) if record.get("current") else "ok"
+        """'ok', 'stale' (takes an older password of ours: change it), 'refused' (reflashed or reset) or
+        'unreachable'."""
+        on = self._camera(device_id).get("on")
+        if not valid(on):
+            return "ok"
+        state = self._try(host, on)
+        if state == "ok" and on != self.current(create=False):
+            return "stale"
+        return state
 
     def ensure_now(self, device_id, host) -> bool:
-        """«Підготовка камери» (blocking, in a thread): the camera's own password works on it afterwards. A camera
-        reflashed meanwhile (its own password refused) gets a new one through the factory login."""
+        """«Підготовка камери» and the 5-minute check (blocking, in a thread, on the ground): the current password
+        works on the camera afterwards."""
         if not self.available:
             return False
-        record = self._read(device_id)
-        if record.get("current") and not record.get("pending"):
-            if self._login_works(host, record["current"]):
-                return True
-            self._write(device_id, {"previous": record["current"]})
-        ok = self._change(device_id, host)
-        if ok:
+        new = self.current()
+        if not new:
+            return False
+        if self._try(host, new) != "ok":
+            old = [x for x in self.own(device_id) if x[1] != new]
+            old += [tuple(x) for x in self._fallback() if tuple(x) not in old]
+
+            def apply(session):
+                code, _ = session.run(change_command(new))
+                return {"state": "changed" if code == 0 else "failed"}
+
+            result = camera_setup.with_camera(host, old, self._shell, apply)
+            if result.get("state") != "changed" or self._try(host, new) != "ok":
+                return False
+        if self._camera(device_id).get("on") != new:
+            if not self._put(PREFIX + device_id, {"on": new, "at": int(self._clock())}):
+                return False
             self._set.emit(device_id)
-        return ok
-
-    def _change(self, device_id, host) -> bool:
-        with self._lock:
-            record = self._read(device_id)
-            new = record.get("pending") or new_password()
-            if not record.get("pending"):
-                record["pending"] = new
-                if not self._write(device_id, record):
-                    return False
-            # A change made earlier whose check was cut off: the new password may already work.
-            if not self._login_works(host, new):
-                old = [(USER, record[k]) for k in ("current", "previous") if record.get(k)]
-                old += [tuple(x) for x in self._fallback() if tuple(x) not in old]
-
-                def apply(session):
-                    code, _ = session.run(change_command(new))
-                    return {"state": "changed" if code == 0 else "failed"}
-
-                result = camera_setup.with_camera(host, old, self._shell, apply)
-                if result.get("state") != "changed" or not self._login_works(host, new):
-                    return False
-            return self._write(device_id, {"current": new, "changedAt": int(self._clock())})
+        return True
 
     def _done(self, device_id):
         self.changed.emit()
@@ -273,7 +341,7 @@ class CameraPasswords(QObject):
 
     @Property(int, notify=changed)
     def count(self):
-        return len(self.export())
+        return len((self.export() or {}).get("cameras") or {})
 
     def newest_change(self) -> int:
-        return max((int(self._read(x.get("id", "")).get("changedAt") or 0) for x in self._devices.items), default=0)
+        return max((g["at"] for g in self._station_gens()), default=0)

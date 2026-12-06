@@ -425,8 +425,10 @@ class StationBackup(QObject):
             return {}
         passwords = (locked or {}).get('cameraPasswords')
         if isinstance(passwords, dict):
+            # The cameras' one password (camera_passwords, «Б»): the station's passwords and which one each camera
+            # has; checked again by camera_passwords.restore.
             pending['cameraPasswords'] = {
-                k: v for k, v in passwords.items() if isinstance(k, str) and isinstance(v, str) and v
+                k: passwords[k] for k in ('station', 'cameras') if isinstance(passwords.get(k), (list, dict))
             }
         self._pending = pending
         files = pending['files'] or {}

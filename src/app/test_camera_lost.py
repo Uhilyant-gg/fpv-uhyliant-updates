@@ -146,3 +146,41 @@ def test_group_server_takes_a_lost_camera_out_of_the_network(tmp_path):
     assert not ctl.networks[main]["members"]["abcdef0123"]["authorized"]
     assert state.remove_camera("9999999999", "abcdef0123")[0] == 403, "only a member of the group"
     assert state.remove_camera(NODE, "not-a-node")[0] == 400
+
+
+class PasswordsSpy:
+    def __init__(self):
+        self.new = 0
+
+    def new_station_password(self):
+        self.new += 1
+        return True
+
+
+@pytest.mark.parametrize("in_group", [False, True])
+def test_lost_gives_the_cameras_a_new_password_and_looks_at_every_other_camera_again(devices, in_group):
+    # Owner, 2026-12-06 («Б»): the lost camera knows the one password — a new one at once (the group's in a group).
+    did = devices.addDevice("Квадрик", "OpenIPC", "192.168.1.10", 80, "Network", "")
+    group, passwords, rechecks = Group(), PasswordsSpy(), []
+    group._main_network = lambda: "net1" if in_group else ""
+    group.rotated = 0
+
+    def rotate():
+        group.rotated += 1
+        return True
+
+    group.rotate_camera_password = rotate
+    runtime = CameraLost(
+        devices,
+        Connections(),
+        group,
+        Agent(),
+        None,
+        None,
+        run_async=False,
+        passwords=passwords,
+        recheck=lambda: rechecks.append(1),
+    )
+    assert runtime.markLost(did)
+    assert (group.rotated, passwords.new) == ((1, 0) if in_group else (0, 1))
+    assert rechecks == [1], "the other cameras get it at their next check, on the ground"

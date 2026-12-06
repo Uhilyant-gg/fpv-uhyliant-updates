@@ -60,9 +60,13 @@ class CameraLost(QObject):
     changed = Signal()
     _closed = Signal(str, str)
 
-    def __init__(self, devices, connections, group, agent, track, telemetry, run_async=True):
+    def __init__(
+        self, devices, connections, group, agent, track, telemetry, run_async=True, passwords=None, recheck=None
+    ):
         super().__init__()
         self._devices, self._connections, self._group = devices, connections, group
+        # The cameras' one password (camera_passwords): a new one at once; the other cameras get it on the ground.
+        self._passwords, self._recheck = passwords, recheck
         self._agent, self._track, self._telemetry = agent, track, telemetry
         self._run_async = run_async
         self._message = ""
@@ -90,7 +94,29 @@ class CameraLost(QObject):
         self._message = f"«{name}» в архіві як втрачена. Закриваю їй доступ…"
         self.changed.emit()
         self._close_access(device_id)
+        self._new_password()
         return True
+
+    def _new_password(self):
+        """The lost camera knows the cameras' password: a new one now (the group's in a group), then every other
+        camera is looked at again (camera_prepare changes it there, never while armed; one that misses it is
+        changed when it next answers)."""
+        if self._passwords is None:
+            return
+
+        def work():
+            try:
+                in_group = self._group is not None and bool(self._group._main_network())
+                ok = self._group.rotate_camera_password() if in_group else self._passwords.new_station_password()
+            except Exception:  # noqa: BLE001 - the 5-minute check still changes it once a new one exists
+                ok = False
+            if ok and self._recheck is not None:
+                self._recheck()
+
+        if self._run_async:
+            threading.Thread(target=work, name="camera-lost-password", daemon=True).start()
+        else:
+            work()
 
     @Slot(str)
     def closeAccess(self, device_id):

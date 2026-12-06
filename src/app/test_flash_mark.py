@@ -601,3 +601,20 @@ def test_a_prepared_camera_updated_by_hand_leaves_the_home_screen_at_the_5_minut
     item["openipcIdentity"] = {}
     prep.check()
     assert moved == [("c1", "found")] and prep.states["c1"] == "needs-flash"
+
+
+def test_the_group_server_keeps_one_sealed_camera_password_for_its_stations(tmp_path):
+    # Owner, 2026-12-06 («Б»): the group's one camera password, given only to the group's stations.
+    state = group_state(tmp_path)
+    code, body = state.camera_password("bb")
+    assert code == 200 and len(body["gens"]) == 1 and len(body["gens"][0]["p"]) == 20
+    first = body["gens"][0]["p"]
+    assert state.camera_password("aa")[1]["gens"][-1]["p"] == first, "the same for every station"
+    assert state.camera_password("zz")[0] == 403, "not a member"
+    state.save()
+    assert first not in (tmp_path / "group.json").read_text(encoding="utf-8"), "never in the plain file"
+    code, body = state.camera_password("bb", rotate=True)  # «Втрачено» on a member's station
+    assert code == 200 and [g["p"] for g in body["gens"]][0] == first and body["gens"][-1]["p"] != first
+    again = GroupServerState(tmp_path / "group.json", Controller(), vault=state.sealed.vault)
+    again.data["members"] = state.data["members"]
+    assert again.camera_password("aa")[1]["gens"] == body["gens"], "sealed and read back"

@@ -363,7 +363,7 @@ class Passwords:
         return len(self.own)
 
     def export(self):
-        return dict(self.own)
+        return {'station': [{'p': 'Own23456', 'at': 1}], 'cameras': dict(self.own)}
 
     def restore(self, passwords):
         self.restored.append(dict(passwords))
@@ -389,7 +389,7 @@ def test_camera_passwords_only_in_the_locked_part_and_back_from_it(tmp_path):
     transfer.chooseFile(path.as_uri())
     transfer.restore()
     APP.processEvents()
-    assert passwords.restored == [{'camera': 'Own23456'}]
+    assert passwords.restored == [{'station': [{'p': 'Own23456', 'at': 1}], 'cameras': {'camera': 'Own23456'}}]
 
 
 def test_a_new_password_makes_an_encrypted_copy_by_itself_or_a_reminder(tmp_path):

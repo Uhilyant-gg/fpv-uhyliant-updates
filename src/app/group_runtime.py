@@ -635,6 +635,9 @@ class GroupRuntime(QObject):
                     result['settingsSent'].append((scope, blob))
             for scope, _ in self._files:
                 result['settings'][scope] = self._state.settings(node, scope)[1]
+            code, body = self._state.camera_password(node)
+            if code == 200:
+                result['cameraPassword'] = body.get('gens')
             if release:
                 self._state.flight(node, release, False)
             if active:
@@ -673,6 +676,10 @@ class GroupRuntime(QObject):
                     code, body = http_json('GET', self._server_url(f'/v1/{scope}/settings'))
                     if code == 200:
                         result['settings'][scope] = body
+                # The group's one camera password (owner, 2026-12-06: «Б»): every station logs into every camera.
+                code, body = http_json('GET', self._server_url('/v1/camera-password'))
+                if code == 200 and isinstance(body, dict):
+                    result['cameraPassword'] = body.get('gens')
                 if release:
                     http_json('POST', self._server_url('/v1/flight'), {'cameraId': release, 'active': False})
                 if active:
@@ -700,6 +707,9 @@ class GroupRuntime(QObject):
         if result.get('flash') and marks is not None:
             sent, trust = result['flash']
             marks.synced(self._main_network(), sent, trust)
+        passwords = getattr(self, 'camera_passwords', None)
+        if result.get('cameraPassword') and passwords is not None:
+            passwords.set_group(self._main_network(), result['cameraPassword'])
         for record in result.get('sent') or []:
             self._sync.sent(record)
         files = dict(self._files)
@@ -774,6 +784,25 @@ class GroupRuntime(QObject):
             ok = True
         if ok:
             self._connections.set_group_zerotier(device_id, network, node)
+
+    def rotate_camera_password(self):
+        """«Втрачено» in a group: a new group password at once (the lost camera knows the old one); the other stations
+        get it at their next sync. Blocking: call it in a thread. True when the new one is here."""
+        main = self._main_network()
+        passwords = getattr(self, 'camera_passwords', None)
+        if not main or passwords is None:
+            return False
+        try:
+            if self._account.mode == 'owner':
+                code, body = self._state.camera_password(self._state.node_id, rotate=True)
+            else:
+                code, body = http_json('POST', self._server_url('/v1/camera-password/rotate'), {'rotate': True})
+        except (OSError, ValueError, KeyError):
+            return False
+        if code != 200 or not isinstance(body, dict):
+            return False
+        passwords.set_group(main, body.get('gens'))
+        return True
 
     def remove_camera(self, device_id):
         """«Втрачено»: the camera leaves the group's network (it can no longer reach the stations or the server).

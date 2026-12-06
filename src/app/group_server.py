@@ -811,6 +811,23 @@ class GroupServerState:
             self.save()
         return 200, self.flash_trust()
 
+    # --- the group's one camera password (owner, 2026-12-06: option «Б») ------------------
+    def camera_password(self, node, rotate=False):
+        """The group's camera passwords (newest last) for a station of the group; sealed with the other secrets,
+        made on first use. rotate: «Втрачено» on any station of the group — a new one at once."""
+        import camera_passwords as cp
+
+        with self.lock:
+            if self.member(node) is None:
+                return 403, {'error': 'member'}
+            gens = cp.clean_gens((self.keys.get('cameraPassword') or {}).get('gens'))
+            if rotate or not gens:
+                gens = (gens + [{'p': cp.new_password(), 'at': int(self.clock())}])[-cp.KEEP :]
+                self.keys['cameraPassword'] = {'gens': gens}
+                if not self.sealed.save(self.keys) and self.sealed.persistent:
+                    return 503, {'error': 'vault'}  # never a password that is lost at the next start
+            return 200, {'gens': gens}
+
     # --- the group's cameras and who flies them ----------------------------------------
     def member(self, node):
         return self.data['members'].get(node)
@@ -979,6 +996,8 @@ def make_handler(state, node_of, member_of=None):
                 return self._answer(*state.change_password(member, body.get('old'), body.get('new')))
             if self.path == '/v1/transfer/done':
                 return self._answer(*state.transfer_done(member, body))
+            if self.path == '/v1/camera-password/rotate':
+                return self._answer(*state.camera_password(member, rotate=True))
             self._answer(404, {'error': 'path'})
 
         def do_GET(self):
@@ -1010,6 +1029,11 @@ def make_handler(state, node_of, member_of=None):
                 if parts[1] == 'transfer':
                     return self._answer(*state.transfer_state(member))
                 return self._answer(*state.settings(member, 'group' if parts[1] == 'group' else 'me'))
+            if parts == ['v1', 'camera-password']:
+                member = member_of(self.client_address[0])
+                if not member:
+                    return self._answer(403, {'error': 'member'})
+                return self._answer(*state.camera_password(member))
             if parts == ['v1', 'hello']:
                 return self._answer(200, {'name': state.data.get('name', ''), 'server': state.node_id})
             self._answer(404, {'error': 'path'})

@@ -1,8 +1,7 @@
 """«Підготовка камери» (owner, 2026-12-05: option «А»): right after a camera with OpenIPC is found — after flashing,
 or any camera the station saved but has not prepared yet — the station prepares it by itself, in one go:
 
-1. its own password (camera_passwords; skipped while the station is in a group: the group's other stations
-   could not log in);
+1. the cameras' one password (camera_passwords, owner 2026-12-06 «Б»: the station's, in a group the group's);
 2. our agent's program on the camera (started per session by camera_agent, never at boot: its key lives in RAM);
 3. the guard and the «forget at power-off» script (camera_guard), then the FPV settings (camera_fpv);
 4. writes the station's id for the camera onto it (camera_identity: /etc/uhyliant-id, read back) and notes its MAC
@@ -381,6 +380,9 @@ class CameraPreparation(QObject):
         state = "unreachable"
         try:
             state = self._passwords.own_state(device_id, host) if self._passwords.has_own(device_id) else "ok"
+            if state == "stale":
+                # Missed a change of the cameras' password («Втрачено»): the current one now, on the ground.
+                state = "ok" if self._passwords.ensure_now(device_id, host) else "unreachable"
             if state == "ok" and self._marks is not None:
                 answer = camera_setup.with_camera(
                     host,
@@ -396,6 +398,10 @@ class CameraPreparation(QObject):
             state = "unreachable"
         finally:
             self._rechecked.emit(device_id, state)
+
+    def recheck_soon(self):
+        """Every camera on the home screen is looked at again at the next check (any thread)."""
+        self._checked = {}
 
     def _recheck_done(self, device_id, state):
         self._busy = ""
@@ -495,10 +501,8 @@ class CameraPreparation(QObject):
                 pending = decision.get("pending") or {}
             self.progress.emit(device_id, "checked")
             # 1. The camera's own password (logs in with the factory one the first time).
-            if self._group_active():
-                result["password"] = "group"
-            else:
-                result["password"] = "own" if self._passwords.ensure_now(device_id, host) else "failed"
+            # The station's (in a group: the group's) one password (owner, 2026-12-06: «Б»).
+            result["password"] = "own" if self._passwords.ensure_now(device_id, host) else "failed"
             binary = self._binary.read_bytes()
             binary_md5 = hashlib.md5(binary).hexdigest()
 
