@@ -256,7 +256,7 @@ class NavigationUiPolicyTests(unittest.TestCase):
         self.assertIn('if(key==="osd"){openOsdSettings();return}', self.main)
 
     def test_the_wheel_does_not_zoom_over_the_setup_photo(self):
-        self.assertIn('VideoZoom { id: mainZoom; objectName: "mainVideoZoom"; enabled: !w.setupMode }', self.main)
+        self.assertIn('VideoZoom { id: mainZoom; objectName: "mainVideoZoom"; enabled: !w.setupMode', self.main)
 
     def test_compact_home_keeps_delayed_help_on_primary_action(self):
         self.assertIn('"Політ. " + root.flyHint(cameraCell.cameraId)', self.home)

@@ -29,6 +29,12 @@ def _write_atomic(path: Path, text: str) -> None:
 MAX_WINDOWS = 3
 # The map is a window like a video stream, but it spends no bitrate of the link.
 MAP_ID = "map"
+# The zone window (owner, 2026-12-07): a part of the main video, cut by the station from the picture it already
+# has (no stream, no bitrate). A right click on the main video says where; nothing is drawn on the main video.
+ZONE_ID = "zone"
+ZONE_MIN, ZONE_MAX, ZONE_DEFAULT = 2.0, 8.0, 3.0
+# Pseudo-streams: windows of the station's own, nothing to play for them.
+OWN_IDS = (MAP_ID, ZONE_ID)
 DEFAULT_WIDTH = 0.3
 MIN_WIDTH, MAX_WIDTH = 0.12, 0.7
 # Windows never lie over each other (owner's rule): this gap stays between them.
@@ -123,6 +129,10 @@ class ExtraWindowsRuntime(QObject):
         }
 
     # --- what QML shows -------------------------------------------------------
+    @staticmethod
+    def _label(stream_id):
+        return {MAP_ID: "Карта", ZONE_ID: "Зона"}.get(stream_id, "")
+
     def _streams(self):
         if self._demo:
             return [dict(s) for s in DEMO_STREAMS]
@@ -172,9 +182,9 @@ class ExtraWindowsRuntime(QObject):
                 {
                     **slot,
                     "index": index,
-                    "name": "Карта" if slot["streamId"] == MAP_ID else self._cam(numbers.get(slot["streamId"], 0)),
-                    "kind": "map" if slot["streamId"] == MAP_ID else "video",
-                    "streamKind": "map" if slot["streamId"] == MAP_ID else kinds.get(slot["streamId"], ""),
+                    "name": self._label(slot["streamId"]) or self._cam(numbers.get(slot["streamId"], 0)),
+                    "kind": slot["streamId"] if slot["streamId"] in OWN_IDS else "video",
+                    "streamKind": slot["streamId"] if slot["streamId"] in OWN_IDS else kinds.get(slot["streamId"], ""),
                     "number": numbers.get(slot["streamId"], 0),
                     "channel": channels.get(slot["streamId"], -1),
                     "url": self._url(slot, runtime),
@@ -187,12 +197,12 @@ class ExtraWindowsRuntime(QObject):
         return out
 
     def _url(self, slot, runtime):
-        if not slot["open"] or slot["streamId"] == MAP_ID:
+        if not slot["open"] or slot["streamId"] in OWN_IDS:
             return ""
         return "" if self._demo else runtime.url
 
     def _state(self, slot, runtime):
-        if not slot["open"] or slot["streamId"] == MAP_ID:
+        if not slot["open"] or slot["streamId"] in OWN_IDS:
             return "stopped"
         return "playing" if self._demo else runtime.state
 
@@ -215,13 +225,14 @@ class ExtraWindowsRuntime(QObject):
             if s.get("id") != primary
         ] + [
             {
-                "id": MAP_ID,
-                "name": "Карта",
-                "kind": "map",
-                "slot": open_by_stream.get(MAP_ID, -1),
+                "id": own,
+                "name": self._label(own),
+                "kind": own,
+                "slot": open_by_stream.get(own, -1),
                 "channel": -1,
                 "number": 0,
             }
+            for own in (ZONE_ID, MAP_ID)
         ]
 
     @Property(str, notify=changed)
@@ -282,6 +293,41 @@ class ExtraWindowsRuntime(QObject):
         self._write_camera(entry)
         self.changed.emit()
 
+    # --- the zone window ---------------------------------------------------------------
+    @Property("QVariantMap", notify=changed)
+    def zone(self):
+        """The zone: its middle as fractions of the main video's frame (x, y) and the zoom (f, 2…8×)."""
+        saved = self._camera_data().get("zone")
+        saved = saved if isinstance(saved, dict) else {}
+        try:
+            x, y = _clamp(saved.get("x", 0.5), 0.0, 1.0), _clamp(saved.get("y", 0.5), 0.0, 1.0)
+            f = _clamp(saved.get("f", ZONE_DEFAULT), ZONE_MIN, ZONE_MAX)
+        except (TypeError, ValueError):
+            x, y, f = 0.5, 0.5, ZONE_DEFAULT
+        return {"x": x, "y": y, "f": f}
+
+    def _write_zone(self, **values):
+        entry = self._camera_data()
+        entry["zone"] = {**self.zone, **values}
+        self._write_camera(entry)
+
+    @Slot(float, float, result=int)
+    def setZone(self, x, y):
+        """A right click on the main video: the zone's middle there. Its window opens when it is closed (the
+        zone itself is never drawn on the main video, so the window is how the pilot sees it)."""
+        self._write_zone(x=_clamp(x, 0.0, 1.0), y=_clamp(y, 0.0, 1.0))
+        self.changed.emit()
+        index = next((i for i, s in enumerate(self._slots) if s["open"] and s["streamId"] == ZONE_ID), -1)
+        return index if index >= 0 else self.open(ZONE_ID)
+
+    @Slot(float)
+    def setZoneFactor(self, f):
+        """The wheel in the zone window: 2…8×."""
+        f = _clamp(f, ZONE_MIN, ZONE_MAX)
+        if abs(f - self.zone["f"]) > 1e-3:
+            self._write_zone(f=round(f, 3))
+            self.changed.emit()
+
     @Property(int, notify=changed)
     def openCount(self):
         return sum(1 for s in self._slots if s["open"])
@@ -308,10 +354,10 @@ class ExtraWindowsRuntime(QObject):
         free = next((i for i, s in enumerate(self._slots) if not s["open"]), -1)
         if free < 0:
             return -1
-        if stream_id != MAP_ID and not self._demo and not self._runtimes[free].prepare(stream_id):
+        if stream_id not in OWN_IDS and not self._demo and not self._runtimes[free].prepare(stream_id):
             self.changed.emit()
             return -1
-        x, y, w = place if place else self._next_spot(free, DEFAULT_WIDTH)
+        x, y, w = place if place else self._next_spot(free, DEFAULT_WIDTH, from_bottom=stream_id == ZONE_ID)
         self._slots[free] = {**self._empty(), "open": True, "streamId": stream_id}
         self._place(free, x, y, w)
         self._last_used = free
@@ -324,7 +370,7 @@ class ExtraWindowsRuntime(QObject):
         if not 0 <= index < MAX_WINDOWS or not self._slots[index]["open"]:
             return
         self._save()  # the arrangement before closing is what "as last time" brings back
-        if self._slots[index]["streamId"] != MAP_ID:
+        if self._slots[index]["streamId"] not in OWN_IDS:
             self._runtimes[index].stop()
         self._slots[index] = self._empty()
         if self._last_used == index:
@@ -353,12 +399,23 @@ class ExtraWindowsRuntime(QObject):
             if j != index and s["open"] and not s["detached"]
         ]
 
-    def _next_spot(self, index, w):
+    def _next_spot(self, index, w, from_bottom=False):
         """Where a newly opened window goes (owner decision): the first in the top-right corner, each next
         one right under the one before; when the column is full, a new column to its left. Never over
-        another window, whether or not the pilot places the windows freely."""
+        another window, whether or not the pilot places the windows freely. The zone window starts in the
+        bottom-right corner: the video's top-right corner is kept for the USB camera the camera itself will put
+        there later (owner, 2026-12-07)."""
         h = self._height(w)
         margin = 0.01
+        if from_bottom:
+            x = 1 - w - margin
+            while x >= 0:
+                y = 1 - h - margin
+                while y >= 0:
+                    if self._free(index, x, y, w):
+                        return x, y, w
+                    y -= 0.02
+                x -= w + GAP
         x = 1 - w - margin
         while x >= 0:
             y = margin
@@ -697,7 +754,7 @@ class ExtraWindowsRuntime(QObject):
             self._camera = camera
             self.closeAll()
         else:
-            known = {s.get("id") for s in self._streams()} | {MAP_ID}
+            known = {s.get("id") for s in self._streams()} | set(OWN_IDS)
             for index, slot in enumerate(self._slots):
                 if slot["open"] and slot["streamId"] not in known:
                     self.close(index)

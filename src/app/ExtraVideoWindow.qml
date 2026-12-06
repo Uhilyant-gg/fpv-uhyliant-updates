@@ -30,6 +30,13 @@ Item {
  // A map window: the mouse pans and zooms the map; the window moves by its top strip.
  readonly property bool isMap: win.kind === "map"
  readonly property bool detached: win.detached === true
+ // The zone window (owner, 2026-12-07): a part of the main video, cut by the station from the picture it already
+ // shows (no stream, no bitrate). A right click on the main video sets its middle; the wheel here: 2…8×.
+ readonly property bool isZone: win.kind === "zone"
+ property var mainSink: null  // the main video's frames (Main.qml: the main player's videoSink)
+ readonly property var zone: extraWindows.zone || ({})
+ // The picture settings: the zone shows the main stream's own (brightness, contrast...).
+ readonly property var picture: isZone ? (extraWindows.mainDisplay || ({})) : (win.display || ({}))
  readonly property real boxX: (win.x || 0) * width
  readonly property real boxY: (win.y || 0) * height
  readonly property real boxW: (win.w || 0.3) * width
@@ -37,7 +44,7 @@ Item {
  // A camera's stream goes through the station's own low-delay player. Setting up the flight screen there is no
  // stream: the window shows a still picture (setup-field.jpg, the thermal look for a thermal stream).
  readonly property bool live: !extraWindows.demo
- readonly property bool playing: live ? livePlayer.playbackState === MediaPlayer.PlayingState : true
+ readonly property bool playing: isZone ? true : (live ? livePlayer.playbackState === MediaPlayer.PlayingState : true)
  // Where the main video goes when it changes places with this window.
  // The window's place as it is on screen now, also while it is being dragged or resized: what is
  // inside it (the map, the video, the main video swapped in) moves together with its frame.
@@ -57,6 +64,25 @@ Item {
   return false
  }
 
+ // The zone: the main video's own frames, into this window's output (here or in its own Windows window).
+ FrameMirror {
+  source: root.mainSink
+  target: root.detached ? detachedOut : out
+  active: root.isZone && root.live && root.win.open === true
+ }
+ // Where the zone's middle lies in each output, and its zoom: the shown part follows them.
+ function aimZone() {
+  if (!isZone) return
+  var targets = [outZoom, detachedZoom, setupZoom]
+  for (var i = 0; i < targets.length; i++) {
+   var z = targets[i]
+   var p = z.frameToItem(Number(zone.x === undefined ? 0.5 : zone.x), Number(zone.y === undefined ? 0.5 : zone.y))
+   if (Math.abs(z.targetFactor - Number(zone.f || 3)) > 0.001 && !z.animating) { z.targetFactor = Number(zone.f || 3); z.jump() }
+   z.focusOn(p.x, p.y)
+  }
+ }
+ onZoneChanged: aimZone()
+ onIsZoneChanged: aimZone()
  LowLatencyPlayer {
   id: livePlayer
   source: root.live ? (root.win.url || "") : ""
@@ -69,14 +95,14 @@ Item {
  // Frames shown each second, for this stream's row on the flight bar.
  property int frames: 0
  Connections { target: out.videoSink; ignoreUnknownSignals: true; function onVideoFrameChanged() { root.frames++ } }
- Timer { interval: 1000; repeat: true; running: root.win.open === true && !root.isMap; onTriggered: { extraWindows.reportFps(root.slot, root.frames); root.frames = 0 } }
+ Timer { interval: 1000; repeat: true; running: root.win.open === true && !root.isMap && !root.isZone; onTriggered: { extraWindows.reportFps(root.slot, root.frames); root.frames = 0 } }
  Timer {
   id: retry
   interval: 1500
   onTriggered: if (root.win.open && extraWindows.reconnect(root.slot)) { livePlayer.stop(); livePlayer.play() } else if (root.win.open) restart()
  }
  // Moving the picture to another display: the player is re-opened there once.
- onDetachedChanged: { livePlayer.stop(); livePlayer.videoOutput = detached ? detachedOut : out; if (root.live && root.win.url) livePlayer.play() }
+ onDetachedChanged: { livePlayer.stop(); livePlayer.videoOutput = detached ? detachedOut : out; if (root.live && root.win.url) livePlayer.play(); aimZone() }
 
  Rectangle { // backdrop behind the small picture
   visible: !root.detached && !root.fullscreen && !root.shownAsMain
@@ -118,14 +144,19 @@ Item {
   z: root.fullscreen ? 60 : (root.shownAsMain ? 1 : root.baseZ + 1)
   // How the pilot wants this stream shown: fit or fill (the button by the number), and its picture
   // settings (brightness, contrast...: the stream's ⚙), drawn on the graphics card.
-  fillMode: (root.win.display || {}).fill ? VideoOutput.PreserveAspectCrop : VideoOutput.PreserveAspectFit
-  layer.enabled: (root.win.display || {}).adjusted === true || outZoom.zoomed || (station.videoSharpen === true && !root.isMap)
+  fillMode: (root.win.display || {}).fill && !root.isZone ? VideoOutput.PreserveAspectCrop : VideoOutput.PreserveAspectFit
+  layer.enabled: root.picture.adjusted === true || outZoom.zoomed || (station.videoSharpen === true && !root.isMap)
   layer.textureSize: outZoom.layerSize
   layer.smooth: true
-  layer.effect: PictureEffect { settings: root.win.display || ({}); zoom: outZoom.rect; sourceSize: outZoom.layerSize }
+  layer.effect: PictureEffect { settings: root.picture; zoom: outZoom.rect; sourceSize: outZoom.layerSize }
   clip: true
-  // The mouse wheel zooms this window's picture, towards the cursor (owner, 2026-12-03).
-  VideoZoom { id: outZoom; objectName: "extraVideoZoom" + root.slot; visible: !root.isMap }
+  onContentRectChanged: root.aimZone()
+  // The mouse wheel zooms this window's picture, towards the cursor (owner, 2026-12-03); the zone's around its middle.
+  VideoZoom {
+   id: outZoom; objectName: "extraVideoZoom" + root.slot; visible: !root.isMap
+   centred: root.isZone; minFactor: root.isZone ? 2 : 1
+   onWheeled: if (root.isZone) extraWindows.setZoneFactor(targetFactor)
+  }
  }
  Image { // setting up the flight screen: the still picture in place of the stream
   objectName: "extraSetupPicture" + root.slot
@@ -134,12 +165,21 @@ Item {
   x: out.x; y: out.y; width: out.width; height: out.height; z: out.z
   source: visible ? (root.win.streamKind === "thermal" ? "setup-field-thermal.jpg" : "setup-field.jpg") : ""
   asynchronous: true
-  fillMode: (root.win.display || {}).fill ? Image.PreserveAspectCrop : Image.PreserveAspectFit
-  layer.enabled: visible && (root.win.display || {}).adjusted === true
-  layer.effect: PictureEffect { settings: root.win.display || ({}) }
+  fillMode: (root.win.display || {}).fill && !root.isZone ? Image.PreserveAspectCrop : Image.PreserveAspectFit
+  layer.enabled: visible && (root.picture.adjusted === true || root.isZone)
+  layer.textureSize: setupZoom.layerSize
+  layer.smooth: true
+  layer.effect: PictureEffect { settings: root.picture; zoom: setupZoom.rect; sourceSize: setupZoom.layerSize }
+  onPaintedWidthChanged: root.aimZone()
+  onPaintedHeightChanged: root.aimZone()
+  VideoZoom {
+   id: setupZoom; visible: root.isZone; enabled: root.isZone
+   centred: true; minFactor: 2
+   onWheeled: extraWindows.setZoneFactor(targetFactor)
+  }
  }
  Text {
-  visible: !root.isMap && !root.playing && !root.detached
+  visible: !root.isMap && !root.isZone && !root.playing && !root.detached
   x: root.fullscreen || root.shownAsMain ? (root.width - width) / 2 : frame.x + (frame.width - width) / 2
   y: root.fullscreen || root.shownAsMain ? (root.height - height) / 2 : frame.y + (frame.height - height) / 2
   z: root.fullscreen ? 61 : root.baseZ + 2
@@ -150,7 +190,7 @@ Item {
  // The probable landing ring over this stream (never over the map).
  LandingAreaMarker {
   objectName: "extraLandingMarker" + root.slot
-  visible: !root.isMap && !root.detached && root.win.open === true
+  visible: !root.isMap && !root.isZone && !root.detached && root.win.open === true
   x: root.fullscreen || root.shownAsMain ? 0 : frame.x
   y: root.fullscreen || root.shownAsMain ? 0 : frame.y
   width: root.fullscreen || root.shownAsMain ? root.width : frame.width
@@ -165,7 +205,7 @@ Item {
  // The OSD in this window, when the pilot turned it on here (same look as on the main video).
  OsdOverlay {
   objectName: "extraOsd" + root.slot + "Overlay"
-  visible: !root.isMap && !root.detached && (root.win.display || {}).osd === true && station.osdSourceMode !== "video"
+  visible: !root.isMap && !root.isZone && !root.detached && (root.win.display || {}).osd === true && station.osdSourceMode !== "video"
   x: (root.fullscreen || root.shownAsMain ? 0 : frame.x) + 6
   y: (root.fullscreen || root.shownAsMain ? 0 : frame.y) + 6
   width: (root.fullscreen || root.shownAsMain ? root.width : frame.width) - 12
@@ -241,7 +281,7 @@ Item {
    enabled: !root.fullscreen && (!root.isMap || root.shownAsMain)
    onPressed: function(mouse) { frame.beginMove(drag, mouse) }
    onPositionChanged: function(mouse) { frame.moveTo(drag, mouse) }
-   onReleased: { if (!frame.moved) root.swapRequested(root.slot); else frame.endMove() }
+   onReleased: { if (!frame.moved) { if (!root.isZone) root.swapRequested(root.slot) } else frame.endMove() }
   }
 
   Rectangle { // the map window's handle: a strip along the top, only under the mouse (owner, 2026-12-02)
@@ -305,14 +345,15 @@ Item {
     spacing: 3
     SidebarIcon {
      width: 14; height: 14
-     kind: root.win.streamKind === "map" ? "map" : "main"  // every video: the camera icon (as in the sidebar)
+     kind: root.isMap || root.isZone ? root.win.streamKind : "main"  // every video: the camera icon (as in the sidebar)
      color: root.fg
     }
+    Text { visible: root.isZone; text: "Зона " + (Math.round(Number(root.zone.f || 3) * 10) / 10).toString().replace(".", ",") + "×"; color: root.fg; font.pixelSize: 11; font.bold: true; anchors.verticalCenter: parent.verticalCenter }
     Text { visible: (root.win.number || 0) > 0; text: root.win.number || ""; color: root.fg; font.pixelSize: 11; font.bold: true; anchors.verticalCenter: parent.verticalCenter }
     Button { // fit or fill: one button by the number (owner, 2026-12-02), under the mouse like the others
      objectName: "extraFit" + root.slot
      readonly property bool fill: (root.win.display || {}).fill === true
-     visible: !root.isMap && tools.running
+     visible: !root.isMap && !root.isZone && tools.running
      width: 22; height: 16; padding: 0; font.pixelSize: 11
      anchors.verticalCenter: parent.verticalCenter
      text: fill ? "▣" : "▭"
@@ -331,13 +372,13 @@ Item {
     width: 28; height: 24; padding: 0; font.pixelSize: 13
     background: Rectangle { radius: 5; color: parent.hovered ? "#e040566e" : "#cc132235"; border.color: "#5f7f9e" }
    }
-   Tool { objectName: "extraSwap" + root.slot; visible: !root.fullscreen; text: "⇄"; onClicked: root.swapRequested(root.slot); HoverHint { text: "Поміняти з основним відео (Tab)." } }
+   Tool { objectName: "extraSwap" + root.slot; visible: !root.fullscreen && !root.isZone; text: "⇄"; onClicked: root.swapRequested(root.slot); HoverHint { text: "Поміняти з основним відео (Tab)." } }
    Tool { objectName: "extraFullscreen" + root.slot; text: "⤢"; onClicked: extraWindows.setFullscreen(root.slot, !root.fullscreen); HoverHint { text: root.fullscreen ? "Повернути у вікно (Esc)." : "На весь екран." } }
    // A separate Windows window, also with one display (owner, 2026-12-02): move it anywhere, any size.
    Tool { objectName: "extraDetach" + root.slot; visible: !root.fullscreen; text: "⧉"; onClicked: extraWindows.setDetached(root.slot, true); HoverHint { text: "Відкрити в окремому вікні Windows: його можна перенести куди завгодно, зокрема на інший дисплей." } }
-   Tool { objectName: "extraOsd" + root.slot; width: 40; visible: !root.isMap && station.osdSourceMode !== "video"; text: "OSD"; checkable: true; checked: (root.win.display || {}).osd === true
+   Tool { objectName: "extraOsd" + root.slot; width: 40; visible: !root.isMap && !root.isZone && station.osdSourceMode !== "video"; text: "OSD"; checkable: true; checked: (root.win.display || {}).osd === true
     onClicked: extraWindows.setDisplay(root.win.streamId || "", "osd", !((root.win.display || {}).osd === true)); HoverHint { text: (root.win.display || {}).osd === true ? "Сховати OSD у цьому вікні." : "Показати OSD у цьому вікні." } }
-   Tool { objectName: "extraClose" + root.slot; text: "✕"; onClicked: extraWindows.close(root.slot); HoverHint { text: "Закрити. Потік стане на паузу і не витрачатиме бітрейт." } }
+   Tool { objectName: "extraClose" + root.slot; text: "✕"; onClicked: extraWindows.close(root.slot); HoverHint { text: root.isZone ? "Закрити зону. Правий клік на відео відкриє її знову." : "Закрити. Потік стане на паузу і не витрачатиме бітрейт." } }
   }
  }
 
@@ -346,24 +387,30 @@ Item {
   visible: root.detached && root.win.open === true
   width: 960; height: 540
   minimumWidth: 240; minimumHeight: 135
-  title: (root.win.number ? root.win.number + " · " : "") + (root.win.name || (root.isMap ? "Карта" : "Відео")) + " · FPV Uhyliant"
+  title: (root.win.number ? root.win.number + " · " : "") + (root.win.name || (root.isMap ? "Карта" : "Відео")) + (root.isZone ? " " + (Math.round(Number(root.zone.f || 3) * 10) / 10).toString().replace(".", ",") + "×" : "") + " · FPV Uhyliant"
   color: "black"
   // Closing the Windows window (✕) puts the picture back into the flight screen.
   onClosing: extraWindows.setDetached(root.slot, false)
   HoverHandler { id: detachedHover }
   VideoOutput {
    id: detachedOut; anchors.fill: parent
-   fillMode: (root.win.display || {}).fill ? VideoOutput.PreserveAspectCrop : VideoOutput.PreserveAspectFit
-   layer.enabled: (root.win.display || {}).adjusted === true || detachedZoom.zoomed || (station.videoSharpen === true && !root.isMap)
+   fillMode: (root.win.display || {}).fill && !root.isZone ? VideoOutput.PreserveAspectCrop : VideoOutput.PreserveAspectFit
+   layer.enabled: root.picture.adjusted === true || detachedZoom.zoomed || (station.videoSharpen === true && !root.isMap)
    layer.textureSize: detachedZoom.layerSize
    layer.smooth: true
-   layer.effect: PictureEffect { settings: root.win.display || ({}); zoom: detachedZoom.rect; sourceSize: detachedZoom.layerSize }
-   VideoZoom { id: detachedZoom; visible: !root.isMap }
+   layer.effect: PictureEffect { settings: root.picture; zoom: detachedZoom.rect; sourceSize: detachedZoom.layerSize }
+   onContentRectChanged: root.aimZone()
+   VideoZoom {
+    id: detachedZoom; visible: !root.isMap
+    centred: root.isZone; minFactor: root.isZone ? 2 : 1
+    onWheeled: if (root.isZone) extraWindows.setZoneFactor(targetFactor)
+   }
   }
   LandingAreaMarker {
    objectName: "extraDetachedLandingMarker" + root.slot
    anchors.fill: parent
-   active: !root.isMap && root.win.open === true
+   visible: !root.isZone
+   active: !root.isMap && !root.isZone && root.win.open === true
    prediction: typeof landingZoneRuntime !== "undefined" && landingZoneRuntime ? landingZoneRuntime.prediction : ({})
    heading: typeof telemetryRuntime !== "undefined" && telemetryRuntime ? Number(telemetryRuntime.telemetry.heading) : NaN
    scaleFactor: 1.2
@@ -372,7 +419,7 @@ Item {
   // mouse and hidden after 6 s of a still mouse.
   OsdOverlay {
    objectName: "extraDetachedOsd" + root.slot
-   visible: !root.isMap && (root.win.display || {}).osd === true && station.osdSourceMode !== "video"
+   visible: !root.isMap && !root.isZone && (root.win.display || {}).osd === true && station.osdSourceMode !== "video"
    anchors.fill: parent; anchors.margins: 12
    z: 3
    source: station.osdSourceMode; fontColor: station.osdFontColor; outline: station.osdOutline || station.osdFontColor === "auto"
@@ -392,11 +439,11 @@ Item {
   DetachedWindowControls {
    window: detachedWindow
    objectPrefix: "extraDetached" + root.slot
-   iconKind: root.isMap ? "map" : "main"
+   iconKind: root.isMap || root.isZone ? root.win.streamKind : "main"
    number: root.win.number || 0
-   showFit: !root.isMap
+   showFit: !root.isMap && !root.isZone
    fill: (root.win.display || {}).fill === true
-   showOsd: !root.isMap && station.osdSourceMode !== "video"
+   showOsd: !root.isMap && !root.isZone && station.osdSourceMode !== "video"
    osdOn: (root.win.display || {}).osd === true
    fg: root.fg
    onFitToggled: extraWindows.setDisplay(root.win.streamId || "", "fill", !fill)

@@ -653,3 +653,90 @@ class LowLatencyPlayer(QObject):
         if value != self._state:
             self._state = value
             self.playbackStateChanged.emit()
+
+
+@QmlElement
+class FrameMirror(QObject):
+    """The main video's frames shown in one more video output too (the zone window, owner 2026-12-07).
+
+    Nothing is decoded or received again: the same decoded frame (shared, not copied) goes into the other output,
+    which may be in another Windows window (a second display). `source` and `target` are a VideoOutput or its
+    QVideoSink.
+    """
+
+    sourceChanged = Signal()
+    targetChanged = Signal()
+    activeChanged = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._source = None
+        self._target = None
+        self._watched = None
+        self._active = True
+
+    @staticmethod
+    def _sink_of(value):
+        if isinstance(value, QVideoSink):
+            return value
+        if value is not None and hasattr(value, "property"):
+            sink = value.property("videoSink")
+            return sink if isinstance(sink, QVideoSink) else None
+        return None
+
+    def _rewire(self):
+        sink = self._sink_of(self._source) if self._active else None
+        if sink is self._watched:
+            return
+        if self._watched is not None:
+            try:
+                self._watched.videoFrameChanged.disconnect(self._mirror)
+            except (RuntimeError, TypeError):
+                pass
+        self._watched = sink
+        if sink is not None:
+            sink.videoFrameChanged.connect(self._mirror)
+            frame = sink.videoFrame()
+            if frame.isValid():
+                self._mirror(frame)
+
+    @Slot(QVideoFrame)
+    def _mirror(self, frame):
+        target = self._sink_of(self._target)
+        if target is not None and target is not self._watched:
+            target.setVideoFrame(frame)
+
+    def _get_source(self):
+        return self._source
+
+    def _set_source(self, value):
+        if value is not self._source:
+            self._source = value
+            self._rewire()
+            self.sourceChanged.emit()
+
+    source = Property(QObject, _get_source, _set_source, notify=sourceChanged)
+
+    def _get_target(self):
+        return self._target
+
+    def _set_target(self, value):
+        if value is not self._target:
+            self._target = value
+            frame = self._watched.videoFrame() if self._watched is not None else None
+            if frame is not None and frame.isValid():
+                self._mirror(frame)
+            self.targetChanged.emit()
+
+    target = Property(QObject, _get_target, _set_target, notify=targetChanged)
+
+    def _get_active(self):
+        return self._active
+
+    def _set_active(self, value):
+        if bool(value) != self._active:
+            self._active = bool(value)
+            self._rewire()
+            self.activeChanged.emit()
+
+    active = Property(bool, _get_active, _set_active, notify=activeChanged)
