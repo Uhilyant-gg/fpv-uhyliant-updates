@@ -189,12 +189,20 @@ def _walk_identity(value, result):
             _walk_identity(child, result)
 
 
-def _status_value(text, labels):
+def _status_value(text, labels, looks=None):
+    """A labelled value on the status page. The label must stand alone («chip-temp» is not «chip»: found on the
+    owner's SSC30KQ, 2026-12-06, the chip read as «-temp»), the value starts with a letter or digit and, with
+    ``looks``, must match it; otherwise the next match is tried."""
     for label in labels:
-        match = re.search(rf"(?is){label}\s*(?:</[^>]+>\s*)*[:=]?\s*(?:<[^>]+>\s*)*([\w.+-]+)", text)
-        if match:
-            return unescape(match.group(1)).strip()
+        pattern = rf"(?is)(?<![\w-]){label}(?![\w-])\s*(?:</[^>]+>\s*)*[:=]?\s*(?:<[^>]+>\s*)*([A-Za-z0-9][\w.+-]*)"
+        for match in re.finditer(pattern, text):
+            value = unescape(match.group(1)).strip()
+            if looks is None or re.search(looks, value):
+                return value
     return ""
+
+
+CHIP_LOOKS = r"(?i)^[a-z]{2,}\d"  # ssc30kq, hi3516ev300, gk7205v300
 
 
 def _sensor_from_config(data):
@@ -295,11 +303,11 @@ def fingerprint(host, cancel, username="", password=""):
             result["camera"] = result["openipc"] = True
             result["services"].append("OpenIPC WebUI")
             result["evidence"].append("OpenIPC status.cgi")
-            identity["platform"] = identity["platform"] or _status_value(text, ("platform", "board"))
-            identity["soc"] = identity["soc"] or _status_value(text, ("soc", "chip"))
-            identity["sensor"] = identity["sensor"] or _status_value(text, ("sensor",))
-            identity["firmware"] = identity["firmware"] or _status_value(text, ("firmware", "release"))
-            identity["majestic"] = identity["majestic"] or _status_value(text, ("majestic",))
+            identity["platform"] = identity["platform"] or _status_value(text, ("platform", "board"), CHIP_LOOKS)
+            identity["soc"] = identity["soc"] or _status_value(text, ("soc", "chip"), CHIP_LOOKS)
+            identity["sensor"] = identity["sensor"] or _status_value(text, ("sensor",), CHIP_LOOKS)
+            identity["firmware"] = identity["firmware"] or _status_value(text, ("firmware", "release"), r"\d")
+            identity["majestic"] = identity["majestic"] or _status_value(text, ("majestic",), r"\d")
         if "r2d2" in lower and result["openipc"]:
             result["r2d2"] = True
             result["evidence"].append("R2D2 marker in status.cgi")

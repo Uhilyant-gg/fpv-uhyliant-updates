@@ -35,12 +35,29 @@ def needs_refresh(root, tool, version) -> bool:
     return not (r / exe).is_file() or not (r / lib).is_dir() or _stamp(r / lib) != str(version)
 
 
+def remove_leftovers(root, tool) -> None:
+    """The exe and folder an earlier copy put aside (``.old``: it was running then) are deleted at the next start.
+
+    An old one-file launcher left as FPV-Uhyliant-Launcher.exe.old was named a trojan by Windows Defender
+    (owner, «Тести 2.0.55»): the same false alarm as on 2.0.54, it must not stay in the install folder."""
+    exe, lib = tool
+    r = Path(root)
+    try:
+        (r / (exe + '.old')).unlink(missing_ok=True)
+    except OSError:
+        pass  # still running: deleted next time
+    shutil.rmtree(r / (lib + '.old'), ignore_errors=True)
+
+
 def refresh_tool(root, tool, version, attempts=1, wait=0.5, sleep=time.sleep) -> bool:
     """Copy the tool (its exe and its folder) from app/current into the install folder when needed.
 
     The old exe and folder are renamed aside first (a running exe can be renamed, never overwritten), so a
     failure part-way puts them back. True when copied."""
-    if root is None or not needs_refresh(root, tool, version):
+    if root is None:
+        return False
+    remove_leftovers(root, tool)
+    if not needs_refresh(root, tool, version):
         return False
     exe, lib = tool
     r = Path(root)
