@@ -48,6 +48,14 @@ REF_W, REF_H = 1280, 720
 BITRATES = (500, 1000, 2000, 3000)  # kbit/s
 SIZES = ("640x360", "960x540", "1280x720")
 FRAME_RATES = (30, 60)
+# How low the frames may go on the worst links (owner, 2026-12-05: «можна пожертвувати фпс аж до 10»): 720p,
+# the low bitrates, each scored twice — as shown (every moment of the 60 fps original against the frame on the
+# screen then: the choppiness counts) and per frame (each frame sent against the original at its own moment:
+# how clean the picture itself is).
+LOW_FRAME_RATES = (10, 15, 20, 30)
+LOW_BITRATES = (500, 1000, 2000)
+# A fast yaw for the «how far the picture jumps» table, and the camera's field of view (SSC30KQ + IMX335 lens).
+YAW_DEG_S, FOV_DEG = (90, 180, 360), 120
 BASE = {"gop": 1.0, "vbv": 0.5, "pre": "", "refresh": False, "scale": "bicubic", "post": ""}
 # What the camera can change besides size/frames/bitrate, and what the station can do on its side.
 VARIANTS = {
@@ -248,15 +256,18 @@ def one(work: Path, ffmpeg, ffprobe, scene, ref: Path, rate, kbps, size, fps, op
          "-c:v", "libx265", "-preset", "superfast", "-tune", "zerolatency", "-b:v", f"{kbps}k",
          "-x265-params", x265_params(kbps, fps, opts), "-f", "hevc", str(stream)])  # fmt: skip
     show = [f"scale={REF_W}:{REF_H}:flags={opts['scale']}"] + ([opts["post"]] if opts["post"] else [])
-    show += [f"fps={rate}", "setpts=PTS-STARTPTS"]
+    per_frame = opts.get("score") == "frames"
+    show += ([] if per_frame else [f"fps={rate}"]) + ["setpts=PTS-STARTPTS"]
+    # Per frame: the original at the frames sent (the same moments the encoder took), not every 60th of a second.
+    original = (f"fps={fps}," if per_frame else "") + "setpts=PTS-STARTPTS"
     graph = (
-        f"[0:v]{','.join(show)}[d];[1:v]setpts=PTS-STARTPTS[r];"
+        f"[0:v]{','.join(show)}[d];[1:v]{original}[r];"
         f"[d][r]libvmaf=log_fmt=json:log_path={log}:n_threads={threads}"
     )
     run([ffmpeg, "-v", "error", "-r", str(fps), "-f", "hevc", "-i", str(stream), "-i", str(ref),
          "-lavfi", graph, "-f", "null", "-"])  # fmt: skip
     result = {"id": name, "scene": scene, "refFps": rate, "kbps": kbps, "size": size, "fps": fps, **opts}
-    result.update(summarize(vmaf_frames(log), rate))
+    result.update(summarize(vmaf_frames(log), fps if per_frame else rate))
     result.update(frame_sizes(ffprobe, stream, fps))
     keep = work / "streams"
     keep.mkdir(exist_ok=True)
@@ -284,6 +295,12 @@ def plan(stage, work, bitrates=BITRATES, top=2, variants=None):
             for kbps, (size, fps, gop) in CURRENT.items():
                 if fps <= rate:
                     jobs.append((scene, ref, rate, kbps, size, fps, {**BASE, "gop": gop}))
+        elif stage == "lowfps":
+            for kbps in LOW_BITRATES:
+                for fps in LOW_FRAME_RATES:
+                    if fps <= rate:
+                        for score in ("shown", "frames"):
+                            jobs.append((scene, ref, rate, kbps, "1280x720", fps, {**BASE, "score": score}))
         else:
             # Each variant on the two best size/frame-rate choices of every bitrate (from the base stage).
             best = best_choices(results, BASE, rate)
@@ -304,15 +321,18 @@ def load_results(work: Path):
 
 
 def matches(result, opts):
-    return all(result.get(k) == v for k, v in opts.items())
+    # A per-frame score is another measure of the same encoding: never mixed with the usual (as shown) one.
+    if result.get("score", "shown") != opts.get("score", "shown"):
+        return False
+    return all(result.get(k) == v for k, v in opts.items() if k != "score")
 
 
-def table(results, opts, rate=None):
+def table(results, opts, rate=None, frame_rates=FRAME_RATES):
     """(kbps, size, fps) → mean over scenes of every figure, for the results made with ``opts`` (on footage of
-    frame rate ``rate`` only, when given)."""
+    frame rate ``rate`` only, when given; of the frame rates ``frame_rates`` only)."""
     groups = {}
     for r in results:
-        if matches(r, opts) and (rate is None or r.get("refFps") == rate):
+        if matches(r, opts) and (rate is None or r.get("refFps") == rate) and r["fps"] in frame_rates:
             groups.setdefault((r["kbps"], r["size"], r["fps"]), []).append(r)
     out = {}
     for key, rows in groups.items():
@@ -350,6 +370,34 @@ def execute(stage, work, ffmpeg, ffprobe, jobs_at_once, **narrow):
 
 
 # --- the report ------------------------------------------------------------------------------------------------
+def low_fps_section(results, rate):
+    shown = table(results, BASE, rate, LOW_FRAME_RATES)
+    frames = table(results, {**BASE, "score": "frames"}, rate, LOW_FRAME_RATES)
+    rows = [(k, f) for k in LOW_BITRATES for f in LOW_FRAME_RATES if (k, "1280x720", f) in frames]
+    if not rows:
+        return []
+    lines = ["", f"### Мало кадрів: 10–30 к/с, 720p (відео {rate} к/с)", ""]
+    lines += ["«На екрані» — кожна мить оригіналу проти кадру, що тоді на екрані (ривки рахуються); «сам кадр» —",
+              "кожен надісланий кадр проти оригіналу в ту саму мить (наскільки чиста картинка).", ""]  # fmt: skip
+    lines += ["| Мбіт/с | к/с | кадр тримається, мс | на екрані у русі (p5) | сам кадр у русі (p5) |", "|---|---|---|---|---|"]
+    for kbps, fps in rows:
+        a, b = shown.get((kbps, "1280x720", fps)), frames[(kbps, "1280x720", fps)]
+        lines.append(
+            f"| {kbps / 1000:g} | {fps} | {1000 / fps:.0f} |"
+            + (f" {a['motionVmaf']} ({a['motionP5']}) |" if a else " |")
+            + f" {b['motionVmaf']} ({b['motionP5']}) |"
+        )
+    return lines + ["", yaw_table()]
+
+
+def yaw_table() -> str:
+    """How far the picture jumps between two frames on a fast yaw, in parts of the screen's width."""
+    rows = ["| к/с | " + " | ".join(f"поворот {d}°/с" for d in YAW_DEG_S) + " |", "|---|" + "---|" * len(YAW_DEG_S)]
+    for fps in (10, 15, 20, 30, 60):
+        rows.append(f"| {fps} | " + " | ".join(f"{d / fps / FOV_DEG:.0%} ширини" for d in YAW_DEG_S) + " |")
+    return "Стрибок картинки між кадрами на швидкому повороті (поле зору 120°):\n\n" + "\n".join(rows)
+
+
 def report(work: Path) -> str:
     results = load_results(work)
     rates = sorted({r["refFps"] for r in results}, reverse=True)
@@ -408,6 +456,7 @@ def report(work: Path) -> str:
                         f" {row['motionVmaf'] - ref['motionVmaf']:+.1f} | {row['motionP5'] - ref['motionP5']:+.1f} |"
                         f" {row['worstSecond'] - ref['worstSecond']:+.1f} | {row.get('peakToMean', '')} |"
                     )
+        lines += low_fps_section(results, rate)
         lines += ["", f"### Сцени окремо (відео {rate} к/с; найкращий вибір бітрейту: у русі, p5)", ""]
         lines += ["| сцена | " + " | ".join(f"{k / 1000:g} Мбіт/с" for k in BITRATES) + " |"]
         lines += ["|---|" + "---|" * len(BITRATES)]
@@ -430,7 +479,7 @@ def main(argv=None):
     sub = parser.add_subparsers(dest="cmd", required=True)
     sub.add_parser("prepare")
     run_p = sub.add_parser("run")
-    run_p.add_argument("--stage", choices=("base", "variants"), default="base")
+    run_p.add_argument("--stage", choices=("base", "variants", "lowfps"), default="base")
     run_p.add_argument("--jobs", type=int, default=3)
     run_p.add_argument("--bitrates", default="", help="variants on these kbit/s only, e.g. 1000,2000")
     run_p.add_argument("--top", type=int, default=2, help="variants on this many best size/frame-rate choices")
