@@ -16,10 +16,22 @@ Item {
  readonly property bool zoomed: factor > 1.001
  readonly property vector4d rect: Qt.vector4d(rx, ry, 1 / factor, 1 / factor)
 
- // The layer is drawn this much bigger, so a zoomed picture keeps the stream's detail.
+ // The video's own pixels per pixel of this item (its VideoOutput's sourceRect / contentRect), 0 when unknown.
+ readonly property real videoScale: {
+  var p = parent
+  if (!p || !p.sourceRect || !p.contentRect || p.sourceRect.height <= 0 || p.contentRect.height <= 0) return 0
+  return p.sourceRect.height / p.contentRect.height
+ }
+ // «Чіткість відео» on a video smaller than its window (720p on a 1080p screen, owner chose «Б», 2026-12-06):
+ // the layer keeps the stream's own pixels and the shader enlarges them (Catmull-Rom + sharpening, PictureEffect)
+ // instead of the plain bilinear stretch of the video output.
+ readonly property bool upscale: typeof station !== "undefined" && station !== null && station.videoSharpen === true
+                                 && videoScale > 0 && videoScale < 0.98
+ // The layer's size: the stream's own pixels while enlarging, bigger while zoomed (the stream's detail kept).
+ readonly property size layerSize: textureSize(width, height)
  function textureSize(w, h) {
-  var k = Math.min(factor, 4096 / Math.max(w, h, 1))
-  return Qt.size(Math.max(1, Math.round(w * Math.max(1, k))), Math.max(1, Math.round(h * Math.max(1, k))))
+  var k = upscale ? videoScale : Math.max(1, Math.min(factor, 4096 / Math.max(w, h, 1)))
+  return Qt.size(Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k)))
  }
  // Steps of the wheel at a point of this item (pixels): the point under the cursor stays where it is.
  function zoomAt(steps, px, py) {

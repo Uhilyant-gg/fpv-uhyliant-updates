@@ -25,6 +25,9 @@ ShaderEffect {
  // sharpening of the whole picture on the graphics card, on by default, a switch in the OSD settings. It
  // sharpens flat detail more than strong edges, so no halos; the pilot's own «Різкість» adds on top.
  property real cas: (typeof station !== "undefined" && station && station.videoSharpen === true) ? 1 : 0
+ // The layer's own size (VideoZoom.layerSize): smaller than the item while the shader enlarges the video.
+ property size sourceSize: Qt.size(width, height)
+ property vector2d srcTexel: Qt.vector2d(1 / Math.max(sourceSize.width, 1), 1 / Math.max(sourceSize.height, 1))
  // The mouse-wheel zoom (VideoZoom.rect): the part of the picture shown, x, y, width, height.
  property vector4d zoom: Qt.vector4d(0, 0, 1, 1)
  readonly property real time: 0

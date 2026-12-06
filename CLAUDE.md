@@ -194,7 +194,11 @@
   once, ping 60–500 ms adds nothing) + D3D11VA decoding through PyAV (software fallback). Presets (PR #312, owner
   «А»): 30 fps below 4 Mbit/s, 60 from 4, a full frame every 1 s; «Авто» drops 60→30 with the bitrate under 4
   Mbit/s and goes back to 60 only from 4. «Чіткість відео» (PR #313): CAS sharpening in picture.frag on the GPU,
-  switch in the OSD settings, on by default. Test day: tools/test_day/motion.py (exposure cap, anti-flicker, 3DNR,
+  switch in the OSD settings, on by default. GPU upscale (owner «Б», PR #314): with «Чіткість відео» a video
+  smaller than its window is enlarged by the shader (Catmull-Rom + CAS on the stream's own pixels; VideoZoom.layerSize):
+  540p→720p VMAF +8…+11 vs plain stretching; no frame interpolation or painting-in anywhere (owner). «Обладнання» →
+  camera line «відеокарта · чіткість ↑» / «процесор» (LowLatencyPlayer.decoder; 1080p60: CPU 5.2 vs 14.5 ms a frame).
+  «Авто» default lowest frames 10 (owner: «аж до 10»); bench stage «lowfps» shows the cost (PR #315). Test day: tools/test_day/motion.py (exposure cap, anti-flicker, 3DNR,
   intra-refresh, GOP, 60 fps on the real SSC30KQ; plan section «Відео в русі»); D3D11VA on other video cards;
   CAS GPU cost on a weak laptop. Majestic keys: shared notes video-quality-majestic-keys.md.
 - Release history 2.0.34…2.0.47 (what each release contained, the owner's test results) is in

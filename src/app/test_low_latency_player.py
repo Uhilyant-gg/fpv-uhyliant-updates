@@ -309,3 +309,16 @@ def test_live_video_is_paced_and_a_recorded_file_is_not():
         assert (player._presenter is not None) == paced
         player.stop()
         assert player._presenter is None
+
+
+def test_the_player_says_who_decodes_the_video():
+    # «Обладнання» → the video line: «відеокарта» / «процесор» (owner, 2026-12-06).
+    player = llp.LowLatencyPlayer()
+    changes = []
+    player.decoderChanged.connect(lambda: changes.append(player.decoder))
+    assert player.decoder == ""
+    player._put(player._generation, av.VideoFrame(64, 48, "nv12"))
+    player._put(player._generation, av.VideoFrame(64, 48, "nv12"))
+    assert player.decoder == "gpu"
+    player._put(player._generation, av.VideoFrame(64, 48, "yuv420p"))
+    assert player.decoder == "cpu" and changes == ["gpu", "cpu"], "told only when it changes"

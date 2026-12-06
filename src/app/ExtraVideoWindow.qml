@@ -120,9 +120,9 @@ Item {
   // settings (brightness, contrast...: the stream's ⚙), drawn on the graphics card.
   fillMode: (root.win.display || {}).fill ? VideoOutput.PreserveAspectCrop : VideoOutput.PreserveAspectFit
   layer.enabled: (root.win.display || {}).adjusted === true || outZoom.zoomed || (station.videoSharpen === true && !root.isMap)
-  layer.textureSize: outZoom.textureSize(width, height)
+  layer.textureSize: outZoom.layerSize
   layer.smooth: true
-  layer.effect: PictureEffect { settings: root.win.display || ({}); zoom: outZoom.rect }
+  layer.effect: PictureEffect { settings: root.win.display || ({}); zoom: outZoom.rect; sourceSize: outZoom.layerSize }
   clip: true
   // The mouse wheel zooms this window's picture, towards the cursor (owner, 2026-12-03).
   VideoZoom { id: outZoom; objectName: "extraVideoZoom" + root.slot; visible: !root.isMap }
@@ -355,9 +355,9 @@ Item {
    id: detachedOut; anchors.fill: parent
    fillMode: (root.win.display || {}).fill ? VideoOutput.PreserveAspectCrop : VideoOutput.PreserveAspectFit
    layer.enabled: (root.win.display || {}).adjusted === true || detachedZoom.zoomed || (station.videoSharpen === true && !root.isMap)
-   layer.textureSize: detachedZoom.textureSize(width, height)
+   layer.textureSize: detachedZoom.layerSize
    layer.smooth: true
-   layer.effect: PictureEffect { settings: root.win.display || ({}); zoom: detachedZoom.rect }
+   layer.effect: PictureEffect { settings: root.win.display || ({}); zoom: detachedZoom.rect; sourceSize: detachedZoom.layerSize }
    VideoZoom { id: detachedZoom; visible: !root.isMap }
   }
   LandingAreaMarker {

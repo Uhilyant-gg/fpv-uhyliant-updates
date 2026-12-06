@@ -14,6 +14,7 @@ Item {
  signal openFirmwareFor(string deviceId)
  signal openController()  // «Пульт» is a line here; its «Налаштувати» opens the sticks and switches
  property var video: ({})
+ property string decoder: ""  // who decodes the main video: "gpu" / "cpu" (LowLatencyPlayer.decoder)
  property var telemetry: ({})
  property color fg: theme.text
  property color sub: theme.textDim
@@ -91,7 +92,15 @@ Item {
   else if (linkMonitor.frameSize) parts.push(linkMonitor.frameSize)
   if (linkMonitor.fps) parts.push(linkMonitor.fps + " к/с")
   if (d.hasStream) parts.push((d.kbps / 1000).toFixed(1).replace(".", ",") + " Мбіт/с")
+  var how = root.decodeText()
+  if (how && parts.length) parts.push(how)
   return parts.length ? parts.join(" · ") : "немає даних"
+ }
+ // Who decodes the video and whether «Чіткість відео» enlarges/sharpens it (owner, 2026-12-06).
+ function decodeText() {
+  if (!root.decoder) return ""
+  var sharp = typeof station !== "undefined" && station && station.videoSharpen === true
+  return (root.decoder === "gpu" ? "відеокарта" : "процесор") + (sharp ? " · чіткість ↑" : "")
  }
  function videoDetail() {
   var d = linkDoctor.details

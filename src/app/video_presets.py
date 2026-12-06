@@ -84,7 +84,8 @@ AUTO_LIMIT_DEFAULTS = {
     "maxKbps": 6144,
     "minKbps": 512,
     "maxFps": 60,
-    "minFps": 15,
+    # Owner, 2026-12-05: «за потреби можна пожертвувати фпс аж до 10» — the worst links may go down to 10.
+    "minFps": 10,
     "maxDelayMs": 150,
     "reaction": "normal",
     # «Захист від втрат» in the «Авто» mode (owner, «Тести 2.0.51»): the same choice as in every preset.
