@@ -141,7 +141,8 @@ def saved_camera(db: Path, host: str) -> dict:
 
 
 def own_passwords(device_id: str, vault=None) -> list:
-    """The camera's own passwords from Credential Manager: current, pending, previous (never printed)."""
+    """The station's camera passwords from Credential Manager (never printed): the one noted on this camera, then the
+    group's and the station's, newest first (camera_passwords, owner 2026-12-06 «Б»: one password for all)."""
     if not device_id:
         return []
     try:
@@ -151,11 +152,22 @@ def own_passwords(device_id: str, vault=None) -> list:
             vault = WindowsCredentialSecretStore()
         if not getattr(vault, "available", False):
             return []
-        raw = vault.get("camera/" + device_id)
-        record = json.loads(bytes(raw).decode("utf-8")) if raw else {}
+
+        def read(key):
+            raw = vault.get(key)
+            value = json.loads(bytes(raw).decode("utf-8")) if raw else {}
+            return value if isinstance(value, dict) else {}
+
+        out = [read("camera/" + device_id).get("on")]
+        for key in ("camera/group", "camera/station"):
+            out += [g.get("p") for g in reversed(read(key).get("gens") or []) if isinstance(g, dict)]
     except Exception:  # noqa: BLE001 - no own password readable: the factory login is still tried
         return []
-    return [record[k] for k in ("current", "pending", "previous") if isinstance(record.get(k), str) and record[k]]
+    seen = []
+    for password in out:
+        if isinstance(password, str) and password and password not in seen:
+            seen.append(password)
+    return seen
 
 
 def logins(device_id: str, vault=None) -> list:

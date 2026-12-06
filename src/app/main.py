@@ -439,8 +439,6 @@ def main():
     from camera_passwords import CameraPasswords
 
     def camera_in_group(_device_id=''):
-        # While the station is in a group the cameras keep their password for now: the group's other stations
-        # could not log in (sharing passwords in the group is a later step).
         return bool(group._main_network())
 
     def password_changed(_device_id):
@@ -454,7 +452,10 @@ def main():
         lambda h, u, p: camera_setup.CameraShell(h, u, p, ACCOUNT_DATA / 'camera_known_hosts'),
         fallback=station_logins,
         on_change=password_changed,
+        # In a group: the group's one password, from the group server (owner, 2026-12-06: «Б»).
+        group_network=lambda: group._main_network() or '',
     )
+    group.camera_passwords = camera_passwords
     backup.camera_secrets = camera_passwords
     from camera_prepare import CameraPreparation
     from camera_reflash import CameraReflash
@@ -667,7 +668,16 @@ def main():
     from camera_lost import CameraLost
 
     # «Втрачено» on the flight screen: archive with who/when/where, the camera's access closed.
-    camera_lost = CameraLost(d, connections, group, camera_agent, None, telemetry)  # the track is set below
+    camera_lost = CameraLost(
+        d,
+        connections,
+        group,
+        camera_agent,
+        None,  # the track is set below
+        telemetry,
+        passwords=camera_passwords,
+        recheck=camera_prepare.recheck_soon,
+    )
     import platform as _platform
 
     d.archive_author = lambda: {'by': account.displayName, 'pc': _platform.node()}

@@ -129,12 +129,17 @@
   (owner directly, member via /v1/camera-node/remove) + the push port forgotten (the router is NOT touched,
   owner 2026-12-05); the archive card shows who/PC/when, MGRS (click copies), access,
   «Закрити доступ» on failure; restoring a lost camera asks first (reflash advice) and gives it a new password;
-  «Пристрої» warns when a lost camera answers again. Own passwords (camera_passwords.py): the station sets a
-  random 20-char password per camera on the ground (pending stored in Credential Manager key camera/<id> first,
-  chpasswd over SSH, new login checked, then current); every login list = own passwords first, then the old
-  ones (factory 12345 kept as fallback); cameras with ZeroTier are skipped for now (the group's other stations
-  could not log in: sharing passwords in the group = later, ask the owner). Passwords go only into the
-  encrypted 🔒 part of a copy (restore adds them beside, never replaces); a new password makes an encrypted
+  «Пристрої» warns when a lost camera answers again. Camera passwords (camera_passwords.py; owner 2026-12-06
+  option «Б», replaced «one per camera»; NOT released, NOT verified on hardware): ONE random 20-char password for
+  all the owner's cameras, set on the ground — the station's (Credential Manager camera/station: gens, newest
+  last, ≤8 kept as logins), in a group the group's (the group server station keeps it sealed in its .keys,
+  GET /v1/camera-password for members, synced into camera/group with the network; group cameras get it too);
+  camera/<id> = {on: the password on that camera}. Stored before any camera is changed; chpasswd with a login that
+  works, then checked. «Втрачено» (camera_lost) = a new password at once (group: POST /v1/camera-password/rotate)
+  + every other camera looked at again (camera_prepare 5-minute check: «stale» → changed, never while armed;
+  missed = «Обладнання» → «Підготовка» «пароль старий ⟳», changed when it next answers). First setup (claim)
+  shows the same shared password. No migration of old per-camera records (owner: dev only). Passwords go only
+  into the encrypted 🔒 part of a copy ({station: gens, cameras: on}; restore adds older ones, never replaces); a new password makes an encrypted
   «…-автокопія.fub» by itself (flash drive or Documents); without the account key the home screen shows
   «Нові паролі камер є лише на цьому ПК». To verify on the SSC30KQ: chpasswd/passwd, majestic HTTP login after
   the change. Ideas left: key wipe on the camera after long silence.
@@ -163,9 +168,7 @@
   password is never tried with the factory 12345; every 5 min a prepared camera is checked with its own password
   (refused = reset/reflashed → prepared again); preparation checks the video (RTSP DESCRIBE /stream=0) before the
   home screen («Камера не віддає відео»); «Обладнання» → «Камера» → line «Підготовка» (пароль/агент/сторож/
-  забування/відео ✓) + «Підготувати ще раз». LATER (owner, own session): camera passwords shared in the group
-  through the group server, so cameras in a group get their own password too.
-  Passwords are skipped only while the station is in a group.
+  забування/відео ✓) + «Підготувати ще раз». Group cameras get the group's password (see camera passwords).
 - «Налаштування польотного екрана» replaces the simulation (owner, 2026-12-05, option «А»: plan «так»,
   Starlink = fake dish on the virtual camera, background = a real drone photo «Поле з дрона», public domain USDA,
   tools/build_setup_background.py → setup-field*.jpg; NOT released): PR 1 done — sample values stand still (no

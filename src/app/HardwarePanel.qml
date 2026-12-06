@@ -279,11 +279,13 @@ Item {
     readonly property bool known: typeof cameraPrepare !== "undefined" && cameraPrepare !== null && root.deviceId !== ""
     readonly property var p: known ? (cameraPrepare.states, cameraPrepare.preparedFor(root.deviceId)) : ({})
     readonly property string busyText: known ? (cameraPrepare.states, cameraPrepare.stateText(root.deviceId)) : ""
+    // Missed a change of the cameras' one password (after «Втрачено»): changed when it next answers, on the ground.
+    readonly property bool stale: typeof cameraPasswords !== "undefined" && cameraPasswords !== null && root.deviceId !== "" ? (cameraPasswords.count, cameraPasswords.staleFor(root.deviceId)) : false
     function mark(ok) { return ok ? "✓" : "✗" }
     visible: known
     title: "Підготовка"
-    value: busyText !== "" ? busyText : (p.v ? ["пароль " + (p.password === "group" ? "групи" : mark(p.password === "own")), "агент " + mark(p.agent), "сторож " + mark(p.guard), "забування " + mark(p.guard), "відео " + mark(p.video)].join(" · ") : "ще не підготовлено")
-    detail: "Після прошивки станція сама ставить на камеру власний пароль, агента, сторожа й «забування після вимкнення», перевіряє відео й додає камеру на головний екран. Якщо щось не вдалося — «Підготувати ще раз» у ⚙ камери на головному екрані. Увага: FPV-режим камери (fpv.enabled) на цьому чипі вимикає автоекспозицію й баланс білого — при перельоті з сонця в тінь картинка може бути темною або пересвіченою."
+    value: busyText !== "" ? busyText : (p.v ? ["пароль " + (stale ? "старий ⟳" : mark(p.password === "own")), "агент " + mark(p.agent), "сторож " + mark(p.guard), "забування " + mark(p.guard), "відео " + mark(p.video)].join(" · ") : "ще не підготовлено")
+    detail: "Після прошивки станція сама ставить на камеру спільний пароль своїх камер (у групі — пароль групи), агента, сторожа й «забування після вимкнення», перевіряє відео й додає камеру на головний екран. Якщо щось не вдалося — «Підготувати ще раз» у ⚙ камери на головному екрані. Увага: FPV-режим камери (fpv.enabled) на цьому чипі вимикає автоекспозицію й баланс білого — при перельоті з сонця в тінь картинка може бути темною або пересвіченою."
     dot: root.dotOf(check.prepare)
    }
    Line_ {

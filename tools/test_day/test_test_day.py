@@ -105,7 +105,7 @@ class Vault:
     available = True
 
     def get(self, key):
-        return json.dumps({"current": SECRET}).encode() if key == "camera/cam1" else None
+        return json.dumps({"on": SECRET}).encode() if key == "camera/cam1" else None
 
 
 def test_collect_uses_own_password_only_for_a_known_camera_and_never_saves_it(tmp_path, monkeypatch):
