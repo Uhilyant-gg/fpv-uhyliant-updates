@@ -123,11 +123,14 @@ class CameraShell:
                 client.load_host_keys(str(self.known_hosts))
             client.set_missing_host_key_policy(trust_on_first_use_policy())
         try:
+            # A station_ssh_key.KeyLogin in place of the password: our firmware takes keys only.
+            pkey = getattr(self.password, "pkey", None)
             client.connect(
                 self.host,
                 port=self.port,
                 username=self.username,
-                password=self.password,
+                password=None if pkey is not None else self.password,
+                pkey=pkey,
                 timeout=self.timeout,
                 auth_timeout=self.timeout,
                 banner_timeout=self.timeout,
