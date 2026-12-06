@@ -230,7 +230,8 @@
   /metrics node_hwmon_temp_celsius; flight alerts, «Обладнання», the agent's temp_cmd). LATER: presets with intra
   refresh (video0.intraLine/intraQp) + slices (bench first). Found (wiki majestic-encoder-tuning, 2026-12-06): on
   SigmaStar intraLine/intraQp/noiseLevel/refEnhance/refPred need fpv.enabled true, which ALSO turns off auto exposure
-  and white balance (userspace 3A) — asked the owner whether «Підготовка» should keep fpv.enabled true; rtsp.naluSize
+  and white balance (userspace 3A); owner 2026-12-06 «Б»: KEEP fpv.enabled true — test day: sun→shade exposure on
+  the SSC30KQ (too dark / blown out = revisit); rtsp.naluSize
   (1200) also sizes udp:// destinations; rtsp.keyframeOnSkip is TCP only. Virtual camera = the new firmware (no 12345, /setup.html stand-in, nodename, fw_setenv/U-Boot env kept across
   flash/reset; console `налаштувати <пароль>`); e2e does both claims as «the person». NOT done: SSH key login (the
   station's key onto the camera) — later. Test day: majestic key names vs /api/v1/config.schema.json, `cli` on the
