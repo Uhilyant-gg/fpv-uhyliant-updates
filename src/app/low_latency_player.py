@@ -254,6 +254,7 @@ class LowLatencyPlayer(QObject):
     errorOccurred = Signal(int, str)
     transportChanged = Signal()
     primaryChanged = Signal()
+    decoderChanged = Signal()
     _frameReady = Signal(int)
     _ended = Signal(int, str, bool)
     _opened = Signal(int, str)
@@ -278,6 +279,7 @@ class LowLatencyPlayer(QObject):
         self._pacer = FramePacer()
         self._presenter = None  # the pacing thread, while a live stream plays
         self._direct_sink = None
+        self._decoder = ""  # "gpu" / "cpu": who decoded the last frame («Обладнання»)
         self._frameReady.connect(self._show)
         self._ended.connect(self._on_ended)
         self._opened.connect(self._on_opened)
@@ -344,6 +346,11 @@ class LowLatencyPlayer(QObject):
         self._primary = bool(value)
 
     primary = Property(bool, _get_primary, _set_primary, notify=primaryChanged)
+
+    @Property(str, notify=decoderChanged)
+    def decoder(self):
+        """Who decodes the video now: "gpu" (the video card: its frames come as NV12), "cpu" or "" (none yet)."""
+        return self._decoder
 
     @Property(str, notify=transportChanged)
     def transport(self):
@@ -547,6 +554,10 @@ class LowLatencyPlayer(QObject):
 
     def _put(self, generation, frame):
         """The newest decoded frame waits for the screen; True when it was a picture."""
+        decoder = "gpu" if frame.format.name == "nv12" else "cpu"
+        if decoder != self._decoder:
+            self._decoder = decoder
+            self.decoderChanged.emit()
         qt_frame = frame_to_qt(frame)
         if qt_frame is None:
             return False
