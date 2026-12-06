@@ -72,3 +72,13 @@ def test_the_package_carries_the_launcher_and_the_update_helper():
         assert f'Copy-Item dist\\{name}\\* dist\\FPV-Uhyliant\\ -Recurse -Force' in workflow
     assert '--contents-directory _launcher' in workflow and '--contents-directory _update' in workflow
     assert '--onefile' not in workflow, 'one-file builds are what antiviruses guess at'
+
+
+def test_an_old_launcher_left_aside_is_deleted_at_the_next_start(tmp_path):
+    """«Тести 2.0.55»: Defender named FPV-Uhyliant-Launcher.exe.old (the 2.0.54 one-file build) a trojan."""
+    root = layout(tmp_path)
+    assert refresh_update_helper(root)
+    (root / 'FPV-Uhyliant-Launcher.exe.old').write_bytes(b'old one-file')
+    (root / '_launcher.old').mkdir()
+    refresh_update_helper(root)
+    assert not (root / 'FPV-Uhyliant-Launcher.exe.old').exists() and not (root / '_launcher.old').exists()

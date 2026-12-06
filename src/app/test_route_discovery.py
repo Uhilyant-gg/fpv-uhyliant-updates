@@ -183,6 +183,24 @@ class RouteDiscoveryTests(unittest.TestCase):
 
     @patch("route_discovery._tcp_open", return_value=False)
     @patch("route_discovery._fetch")
+    def test_status_page_words_are_never_taken_for_the_chip_or_firmware(self, fetch, tcp_open):
+        """«Тести 2.0.55» (owner's SSC30KQ): the chip read as «-temp» and the firmware as «Network» from the page."""
+        page = (
+            b'<html>OpenIPC <span id="chip-temp">79</span> <h3>Firmware</h3> <p>Network</p>'
+            b"<dt>Chip</dt><dd>temperature</dd></html>"
+        )
+        metrics = b'node_uname_info{machine="armv7l",nodename="openipc-ssc30kq"} 1\n'
+        fetch.side_effect = lambda url, *args: {
+            "config.json": (b'{"isp":{"sensorConfig":"/etc/sensors/imx335_fpv.bin"}}', 200),
+            "status.cgi": (page, 200),
+            "/metrics": (metrics, 200),
+        }[next(k for k in ("config.json", "status.cgi", "/metrics") if url.endswith(k))]
+        identity = fingerprint("192.168.1.50", threading.Event(), "root", "x")["identity"]
+        self.assertEqual((identity["platform"], identity["soc"], identity["sensor"]), ("ssc30kq", "ssc30kq", "imx335"))
+        self.assertEqual(identity["firmware"], "")
+
+    @patch("route_discovery._tcp_open", return_value=False)
+    @patch("route_discovery._fetch")
     def test_a_real_openipc_camera_is_known_by_its_metrics_and_sensor_setting(self, fetch, tcp_open):
         """The owner's SSC30KQ (2026-12-06): no chip/sensor in config.json or status.cgi; /metrics (no login)
         names the chip, majestic's isp.sensorConfig the sensor."""
