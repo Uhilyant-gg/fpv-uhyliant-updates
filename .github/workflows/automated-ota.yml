@@ -23,7 +23,8 @@ jobs:
       - uses: actions/checkout@v4
         with: {ref: "${{ github.sha }}", fetch-depth: 0}
       - uses: actions/setup-python@v5
-        with: {python-version: '3.11'}
+        # pip's cache keeps the PyInstaller built here with its own boot loader (≈1 min saved).
+        with: {python-version: '3.11', cache: pip, cache-dependency-path: 'src/requirements*.txt'}
       - name: Validate immutable source and release inputs
         shell: pwsh
         env: {PRERELEASE: "${{ inputs.prerelease }}"}
@@ -125,9 +126,14 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force release-output,installer-output | Out-Null
           $pkg = "FPV-Uhyliant-v$env:VERSION-$env:CHANNEL-UA-Windows.zip"
-          Compress-Archive -Path dist\FPV-Uhyliant\* -DestinationPath "release-output\$pkg" -CompressionLevel Optimal
+          # 7-Zip packs on every core (Compress-Archive took ≈2 min); the names inside are checked as the station checks them.
+          7z a -tzip -mx=5 -mmt=on "release-output\$pkg" .\dist\FPV-Uhyliant\* | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'Packing the ZIP failed' }
+          python -c "import sys, zipfile; sys.path.insert(0,'src'); from app.update_package import safe_members; from pathlib import Path; z=zipfile.ZipFile(sys.argv[1]); safe_members(z.infolist(), Path('x').resolve()); names=z.namelist(); assert 'FPV-Uhyliant.exe' in names, names[:5]" "release-output\$pkg"
+          if ($LASTEXITCODE -ne 0) { throw 'The ZIP does not open the way the station opens it' }
           python -c "import sys; sys.path.insert(0,'tools'); from release_policy import sha256_file; from pathlib import Path; p=next(Path('release-output').glob('*.zip')); Path('release-output/package.sha256').write_text(sha256_file(p),encoding='ascii')"
-          choco install innosetup --no-progress -y
+          # Inno Setup comes with GitHub's Windows image; installed only when missing.
+          if (-not (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) { choco install innosetup --no-progress -y }
           & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DMyAppVersion=$env:VERSION" packaging\FPV-Uhyliant.iss
           if (-not (Test-Path "installer-output\FPV-Uhyliant-Setup-$env:VERSION.exe")) { throw 'Installer not found' }
       - name: Validate installed launcher layout and startup

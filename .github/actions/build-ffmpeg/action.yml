@@ -14,7 +14,14 @@ inputs:
 runs:
   using: composite
   steps:
-    - uses: msys2/setup-msys2@v2
+    # The built ffmpeg is kept between runs: built again only when the FFmpeg tag or this file changes (≈5 min saved).
+    - id: cache
+      uses: actions/cache@v4
+      with:
+        path: ${{ inputs.output }}
+        key: ffmpeg-narrow-${{ inputs.version }}-${{ hashFiles('.github/actions/build-ffmpeg/action.yml') }}
+    - if: steps.cache.outputs.cache-hit != 'true'
+      uses: msys2/setup-msys2@v2
       with:
         msystem: MINGW64
         update: true
@@ -28,11 +35,13 @@ runs:
           mingw-w64-x86_64-srt
           mingw-w64-x86_64-pkgconf
     - name: Fetch FFmpeg source
+      if: steps.cache.outputs.cache-hit != 'true'
       shell: msys2 {0}
       run: |
         rm -rf "$GITHUB_WORKSPACE/ffmpeg-src"
         git clone --depth 1 --branch "${{ inputs.version }}" https://github.com/FFmpeg/FFmpeg.git "$GITHUB_WORKSPACE/ffmpeg-src"
     - name: Configure the narrow build
+      if: steps.cache.outputs.cache-hit != 'true'
       shell: msys2 {0}
       working-directory: ${{ github.workspace }}/ffmpeg-src
       run: |
@@ -64,10 +73,12 @@ runs:
           --enable-filter=scale,format,null,buffersink,buffersrc,abuffersink,abuffersrc,aresample,anull,anullsrc,aformat \
           --enable-swscale --enable-swresample
     - name: Compile
+      if: steps.cache.outputs.cache-hit != 'true'
       shell: msys2 {0}
       working-directory: ${{ github.workspace }}/ffmpeg-src
       run: make -j"$(nproc)"
     - name: Install the executable
+      if: steps.cache.outputs.cache-hit != 'true'
       shell: msys2 {0}
       working-directory: ${{ github.workspace }}/ffmpeg-src
       run: |
