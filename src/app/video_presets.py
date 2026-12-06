@@ -48,12 +48,17 @@ MIN_KBPS, MAX_KBPS = 256, 20000
 BITRATE_STEPS = (512, 768, 1024, 1536, 2048, 2560, 3072, 4096, 6144)
 
 # The automatic ladder: nine bitrates for the keys 2…0, all at 1280×720 (owner, 2026-12-02: the
-# picture size does not change in flight, so switching presets never pauses the video); 30 fps on a
-# weak link, 60 from 3 Mbit/s; the pilot may set 1920×1080 in a preset by hand.
+# picture size does not change in flight, so switching presets never pauses the video); 30 fps below
+# 4 Mbit/s, 60 from 4 Mbit/s, a full frame every second (owner chose «А», 2026-12-06, from the quality bench
+# tools/video_bench: below 4 Mbit/s 30 fps gives each frame more bits and wins in motion, a 0.5 s interval
+# loses detail, 2 s gains nothing — a loss heals at once anyway, the station asks for a full frame then);
+# the pilot may set 1920×1080 in a preset by hand.
 # Starlink on the drone carries at most ~6 Mbit/s and works reliably up to ~2.5 Mbit/s
 # (owner's measurements), so the ladder is dense below 2.5 and stops at 6.
 LADDER_KBPS = (512, 768, 1024, 1536, 2048, 2560, 3072, 4096, 6144)
-SAVER_KBPS, SAVER_GOP_S = 1024, 2
+# Below this bitrate 30 frames a second look better than 60 (the bench), in the presets and in «Авто».
+FPS_HIGH_FROM_KBPS = 4096
+LOW_LINK_FPS = 30
 # The hardest the encoder may compress (majestic video<N>.maxQp; OpenIPC's default since 2026-09). Lower, a
 # camera cannot keep to a low bitrate and sends several times more than set (OpenIPC measured 4× at 30),
 # which chokes a weak link. The station raises a lower ceiling to it, once per camera, with its first preset.
@@ -113,15 +118,12 @@ def build_ladder() -> dict:
     """The camera's presets built by the station: no manual filling needed."""
     ladder = {}
     for key, kbps, name in zip(KEYS, LADDER_KBPS, LADDER_NAMES):
-        # Short full-frame interval on weak links: a dropout heals faster there. «Ощадливий» (owner,
-        # 2026-12-05: the best picture for the fewest bits): a full frame every 2 s leaves more bits for the
-        # picture; a loss still heals at once, because the station asks the camera for a full frame then.
         ladder[key] = {
             "name": name,
             "size": FLIGHT_SIZE,
-            "fps": 30 if kbps < 3072 else 60,
+            "fps": LOW_LINK_FPS if kbps < FPS_HIGH_FROM_KBPS else 60,
             "bitrateKbps": kbps,
-            "gopS": SAVER_GOP_S if kbps == SAVER_KBPS else (0.5 if kbps <= 2048 else 1),
+            "gopS": 1,
             "fec": "auto",
             "auto": True,
         }
@@ -1391,8 +1393,9 @@ class AutoRegulator:
     """«Авто» of one stream: holds the ping to the drone under the pilot's target.
 
     A bad link (ping over the target, losses or uneven arrival) for a few seconds: the bitrate goes down in
-    a step, and once it is at the pilot's lowest, the frames. A good link for a while: back up, the frames
-    first, then the bitrate. Full frames come every 0.5 s while packets are lost (the picture heals faster),
+    a step, and once it is at the pilot's lowest, the frames; below 4 Mbit/s the frames drop to 30 in the same
+    step (owner, 2026-12-06: 30 frames look better than 60 there). A good link for a while: back up, the frames
+    first while the bitrate allows them, then the bitrate (60 frames again only from 4 Mbit/s). Full frames come every 0.5 s while packets are lost (the picture heals faster),
     every second otherwise. Never while the video is lost (the cause is elsewhere then)."""
 
     def __init__(self):
@@ -1403,6 +1406,13 @@ class AutoRegulator:
         self.trend = ""  # "down", "up" or "" (holding)
         self._bad = 0
         self._good = 0
+
+    @staticmethod
+    def _fps_ceiling(kbps, fps_low, fps_high):
+        """The most frames worth sending at this bitrate (None: the camera's frames are not known)."""
+        if fps_high is None or kbps >= FPS_HIGH_FROM_KBPS:
+            return fps_high
+        return min(fps_high, max(LOW_LINK_FPS, fps_low))
 
     @staticmethod
     def _round(kbps):
@@ -1421,7 +1431,10 @@ class AutoRegulator:
         self.fps = (
             None
             if fps_cap is None
-            else min(max(int(fps or limits["maxFps"]), limits["minFps"]), limits["maxFps"], fps_cap)
+            else min(
+                max(int(fps or limits["maxFps"]), limits["minFps"]),
+                self._fps_ceiling(self.kbps, limits["minFps"], min(limits["maxFps"], fps_cap)),
+            )
         )
         self.gop = 1
         self.reason, self.trend = "увімкнено", ""
@@ -1476,6 +1489,9 @@ class AutoRegulator:
             stepped = max(low, stepped) if self.kbps > low else self.kbps
             if stepped < self.kbps:
                 self.kbps = stepped
+                ceiling = self._fps_ceiling(self.kbps, fps_low, fps_high)
+                if self.fps and ceiling and self.fps > ceiling:
+                    self.fps = ceiling
             elif self.fps and self.fps > fps_low:
                 self.fps = max([f for f in FPS_STEPS if f < self.fps and f >= fps_low] or [fps_low])
             if lossy:
@@ -1488,8 +1504,9 @@ class AutoRegulator:
         if self._good >= good_for:
             self._good = 0
             before = (self.kbps, self.fps, self.gop)
-            if self.fps and fps_high and self.fps < fps_high:
-                self.fps = min([f for f in FPS_STEPS if f > self.fps and f <= fps_high] or [fps_high])
+            ceiling = self._fps_ceiling(self.kbps, fps_low, fps_high)
+            if self.fps and ceiling and self.fps < ceiling:
+                self.fps = min([f for f in FPS_STEPS if f > self.fps and f <= ceiling] or [ceiling])
             elif self.kbps < high:
                 stepped = self._round(self.kbps * up)
                 if stepped <= self.kbps:  # the same rounding trap on the way up

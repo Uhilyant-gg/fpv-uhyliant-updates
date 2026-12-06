@@ -53,7 +53,7 @@ def test_applying_a_preset_writes_it_into_the_camera(tmp_path):
                 "cli -s .video0.size 1280x720",
                 "cli -s .video0.fps 30",
                 "cli -s .video0.bitrate 2048",
-                "cli -s .video0.gopSize 0.5",
+                "cli -s .video0.gopSize 1",
                 "killall -1 majestic",
                 # then read back, to see what the camera really holds (owner, 2026-12-02)
                 "cli -g .video0.codec",
@@ -249,11 +249,14 @@ LIMITS = dict(vp.AUTO_LIMIT_DEFAULTS, maxKbps=4096, minKbps=512, maxFps=60, minF
 def test_auto_lowers_the_bitrate_first_then_the_frames_and_comes_back_up():
     r = vp.AutoRegulator()
     r.start(LIMITS, 2048, 60, 120, 12288)
-    assert (r.kbps, r.fps) == (2048, 60)
+    assert (r.kbps, r.fps) == (2048, 30), "below 4 Mbit/s 30 frames look better than 60 (owner, 2026-12-06)"
+    r.start(LIMITS, 4096, 60, 120, 12288)
+    assert (r.kbps, r.fps) == (4096, 60)
     bad = {"lossPct": 0, "jitterMs": 3, "latencyMs": 180}
     good = {"lossPct": 0, "jitterMs": 3, "latencyMs": 40}
     assert [r.update(bad, t, LIMITS, 120, 12288) for t in range(2)] == [0, -1], "2 bad seconds (normal)"
-    assert r.kbps == 1536 and r.fps == 60 and r.reason == "пінг 180 мс" and r.trend == "down"
+    assert r.kbps == 3072 and r.fps == 30, "under 4 Mbit/s: 60 → 30 frames in the same step"
+    assert r.reason == "пінг 180 мс" and r.trend == "down"
     for t in range(2, 40):
         r.update(bad, t, LIMITS, 120, 12288)
     assert r.kbps == 512, "never under the pilot's lowest bitrate"
@@ -264,7 +267,7 @@ def test_auto_lowers_the_bitrate_first_then_the_frames_and_comes_back_up():
     assert steps == [0] * 9 + [1] and r.fps == 20 and r.kbps == 512, "10 good seconds: the frames first"
     for t in range(52, 400):
         r.update(good, t, LIMITS, 120, 12288)
-    assert (r.kbps, r.fps) == (4096, 60), "back up to the pilot's highest"
+    assert (r.kbps, r.fps) == (4096, 60), "back up to the pilot's highest, 60 frames only from 4 Mbit/s"
     r.update({"lossPct": 5, "latencyMs": 40}, 401, LIMITS, 120, 12288)
     r.update({"lossPct": 5, "latencyMs": 40}, 402, LIMITS, 120, 12288)
     assert r.gop == 0.5 and "втрати 5%" in r.reason, "full frames more often while packets are lost"
@@ -306,7 +309,8 @@ def test_key_1_turns_auto_on_and_it_keeps_the_size(tmp_path):
 
 def test_the_ladder_keeps_720p_so_switching_never_pauses_the_picture():
     assert {p["size"] for p in vp.DEFAULTS.values()} == {"1280x720"}, "one size in flight (owner, 2026-12-02)"
-    assert vp.DEFAULTS["2"]["fps"] == 30 and vp.DEFAULTS["8"]["fps"] == 60
+    assert vp.DEFAULTS["2"]["fps"] == 30 and vp.DEFAULTS["8"]["fps"] == 30
+    assert vp.DEFAULTS["9"]["fps"] == 60 and vp.DEFAULTS["0"]["fps"] == 60, "60 frames only from 4 Mbit/s"
     assert max(vp.LADDER_KBPS) <= 6144, "Starlink on the drone carries at most ~6 Mbit/s"
     assert sum(k <= 2560 for k in vp.LADDER_KBPS) >= 6, "most steps where Starlink works reliably"
 
@@ -563,12 +567,12 @@ def test_a_preset_goes_through_the_cameras_api_without_a_pause(tmp_path):
     assert rt.apply("6")
     assert calls[-1] == (
         "10.147.17.5",
-        {"video0": {"rcMode": "cbr", "size": "1280x720", "fps": 30, "bitrate": 2048, "gopSize": 0.5}},
+        {"video0": {"rcMode": "cbr", "size": "1280x720", "fps": 30, "bitrate": 2048, "gopSize": 1}},
     )
     assert sent[-1][1] == vp.read_commands(0), "over SSH only the read-back"
     assert rt.nowFor(0)["size"] == "1280x720"
-    rt.apply("8")
-    assert calls[-1][1] == {"video0": {"fps": 60, "bitrate": 3072, "gopSize": 1}}, "only what differs: the size stays"
+    rt.apply("9")
+    assert calls[-1][1] == {"video0": {"fps": 60, "bitrate": 4096, "gopSize": 1}}, "only what differs: the size stays"
     rt.setBitrate(1024)
     assert calls[-1][1] == {"video0": {"bitrate": 1024}}
 
@@ -835,10 +839,11 @@ def test_auto_near_the_lowest_limit_does_not_get_stuck():
     assert r.kbps > 128, "the way up does not stick on the rounding either"
 
 
-def test_the_saver_preset_keeps_more_bits_for_the_picture():
-    # Owner, 2026-12-05: «Ощадливий» = 720p, 30 fps, 1 Mbit/s, a full frame every 2 s.
+def test_every_station_preset_has_a_full_frame_every_second():
+    # Owner chose «А» (2026-12-06, the quality bench): 0.5 s loses detail in motion, 2 s gains nothing.
+    assert {p["gopS"] for p in vp.DEFAULTS.values()} == {1}
     saver = next(p for p in vp.DEFAULTS.values() if p["name"] == "Ощадливий")
-    assert (saver["size"], saver["fps"], saver["bitrateKbps"], saver["gopS"]) == ("1280x720", 30, 1024, 2)
+    assert (saver["size"], saver["fps"], saver["bitrateKbps"]) == ("1280x720", 30, 1024)
 
 
 def _ceiling_api(max_qp, requests):
