@@ -253,6 +253,31 @@ class GroupRuntime(QObject):
                 pass
         return self._account.leaveCurrent()
 
+    @Slot(str, result=bool)
+    def removeServer(self, server_id):
+        """Delete a saved server from the list without moving to it (owner, 2026-12-06, «А»): an own group is
+        deleted with its ZeroTier networks, another's group is left; a network another saved server of this
+        station uses is never touched (owner, 2026-12-05)."""
+        if self._flying or self._account.inFlight or not server_id or server_id == self._account.activeId:
+            return False
+        s = next((x for x in self._account.all_servers() if x.get('id') == server_id), None)
+        if s is None:
+            return False
+        networks = self._account.networks_of(s)
+        shared = any(self._account.server_using_network(n, skip_id=server_id) is not None for n in networks)
+        if not shared:
+            if s.get('mode') == 'owner':
+                try:
+                    GroupServerState(self._path_for(server_id), self._local, vault=self._vault).delete_networks()
+                except Exception:
+                    pass
+            for network in networks:
+                try:
+                    self._local.leave(network)
+                except Exception:
+                    pass
+        return self._account.remove_other(server_id)
+
     @Slot(result=bool)
     def leaveAllServers(self):
         """Leave every server of the account (the account stays): the station leaves each group's

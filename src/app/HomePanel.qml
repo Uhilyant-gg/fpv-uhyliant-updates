@@ -526,6 +526,18 @@ Item {
           contentItem: Item { SidebarIcon { anchors.centerIn: parent; width: 18; height: 18; kind: "gear"; color: theme.textDim } }
           HoverHint { text: serverRow.modelData.active ? "Налаштування сервера" : "Щоб налаштувати цей сервер, станція перейде на нього" }
          }
+         // Deleting a server the station is not on, without moving to it (owner, 2026-12-06, «А»).
+         Button {
+          objectName: "serverRemove"
+          visible: !serverRow.modelData.active
+          flat: true
+          Layout.preferredWidth: 36; Layout.preferredHeight: 36
+          Layout.alignment: Qt.AlignTop; Layout.topMargin: 10
+          Accessible.name: serverRow.modelData.mode === "member" ? "Вийти з групи" : "Видалити сервер"
+          onClicked: serverRemove.ask(serverRow.modelData)
+          contentItem: Text { text: "✕"; color: parent.hovered ? theme.bad : theme.textDim; font.pixelSize: 15; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+          HoverHint { text: serverRow.modelData.mode === "member" ? "Вийти з цієї групи — без переходу на неї" : "Видалити цей сервер — без переходу на нього" }
+         }
         }
        }
       }
@@ -1146,6 +1158,51 @@ Item {
     spacing: 8
     Button { text: "Скасувати"; flat: true; onClicked: serverSwitch.close() }
     Button { objectName: "serverSwitchConfirm"; text: "Перейти"; onClicked: { serverSwitch.close(); account.switchTo(serverSwitch.target.id) } }
+   }
+  }
+ }
+ // Deleting a server from the list; the station stays where it is (no restart).
+ Popup {
+  id: serverRemove
+  objectName: "serverRemovePopup"
+  property var target: ({})
+  property string error: ""
+  function ask(server) { target = server; error = ""; serversPopup.close(); open() }
+  readonly property string mode: target.mode || ""
+  modal: true
+  anchors.centerIn: Overlay.overlay
+  width: Math.min(460, root.width - 40)
+  padding: 20
+  background: Rectangle { color: theme.surface; border.color: theme.lineStrong; radius: theme.radius }
+  contentItem: ColumnLayout {
+   spacing: 12
+   Text {
+    text: (serverRemove.mode === "member" ? "Вийти з групи «" : (serverRemove.mode === "owner" ? "Видалити групу «" : "Видалити сервер «")) + (serverRemove.target.name || "") + "»?"
+    color: theme.text; font.bold: true; font.pixelSize: 17; wrapMode: Text.WordWrap; Layout.fillWidth: true
+   }
+   Text {
+    text: serverRemove.mode === "owner"
+          ? "Група зникне для всіх її пілотів, її мережі буде видалено з ZeroTier. Пристрої й налаштування цього сервера станція прибере. Ви лишаєтесь на поточному сервері."
+          : (serverRemove.mode === "member"
+             ? "Станція вийде з мережі групи й прибере цей сервер зі списку. Повернутися можна лише з новим кодом запрошення. Ви лишаєтесь на поточному сервері."
+             : "Пристрої й налаштування цього сервера станція прибере. Ви лишаєтесь на поточному сервері.")
+    color: theme.textDim; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true
+   }
+   Text { visible: serverRemove.error !== ""; text: serverRemove.error; color: theme.bad; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+   RowLayout {
+    Layout.alignment: Qt.AlignRight
+    spacing: 8
+    Button { text: "Скасувати"; flat: true; onClicked: serverRemove.close() }
+    Button {
+     objectName: "serverRemoveConfirm"
+     text: serverRemove.mode === "member" ? "Вийти з групи" : "Видалити"
+     onClicked: {
+      if (groupServer.removeServer(serverRemove.target.id)) serverRemove.close()
+      else serverRemove.error = "Не вдалося. Під час польоту сервери не видаляються; спробуйте ще раз."
+     }
+     background: Rectangle { radius: theme.radius; color: parent.hovered ? Qt.darker(theme.bad, 1.1) : theme.bad }
+     contentItem: Text { text: parent.text; font.bold: true; color: "white"; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+    }
    }
   }
  }

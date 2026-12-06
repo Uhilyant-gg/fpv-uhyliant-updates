@@ -257,3 +257,48 @@ def test_an_own_group_is_never_added_twice_and_a_second_record_never_cuts_it_off
     ctl.leave(main)
     group2._tick()
     assert main in ctl.joined
+
+
+def test_a_server_is_deleted_from_the_list_without_moving_to_it(tmp_path, monkeypatch):
+    """Owner, 2026-12-06 («А»): «✕» beside a server the station is not on; no restart."""
+    import app_paths
+    import invite_code
+
+    monkeypatch.setattr(app_paths, 'BASE', tmp_path)
+    path = tmp_path / 'accounts.json'
+    account = AccountRuntime(path)
+    ctl = FakeController()
+    group = GroupRuntime(account, ctl, tmp_path / 'group-server.json', serve=False, run_async=False)
+    group.start()
+    account.createAccount('owner', 'Сокіл', 's@x.com', '', 'Протидія')
+    owner_id = account.lastCreatedId
+    group.setUp(owner_id, 'sokil-pass')
+    main = group._state.data['mainNetwork']
+    assert account.setPassword('', 'sokil-pass') == ''
+    # Another's group, joined and approved; the station stays on its own group.
+    other_net = '1122334455000003'
+    assert account.createServer('member', invite_code.make(other_net, 'K3M9QP')) == ''
+    member_id = account.lastCreatedId
+    account.update_server_for(
+        member_id, status='approved', name='Схід', mainNetwork='5566778899000001', serverNode=NODE
+    )
+    assert account.switchTo(owner_id) or account.activeId == owner_id
+    account = AccountRuntime(path)
+    group = GroupRuntime(account, ctl, None, serve=False, run_async=False)
+    group.start()
+    ctl.join('5566778899000001')
+    restarts = []
+    account.restartRequested.connect(lambda: restarts.append(1))
+    assert not group.removeServer(owner_id), 'the server the station is on: only through its settings'
+    assert group.removeServer(member_id)
+    assert [s['id'] for s in account.servers] == [owner_id] and restarts == []
+    assert '5566778899000001' not in ctl.joined and main in ctl.joined, 'only that group is left'
+    # The own group deleted from another server: its networks go from ZeroTier.
+    account.createLocal('Сокіл', 's@x.com', '')
+    local_id = account.lastCreatedId
+    assert account.switchTo(local_id)
+    account = AccountRuntime(path)
+    group = GroupRuntime(account, ctl, None, serve=False, run_async=False)
+    assert group.removeServer(owner_id)
+    assert ctl.networks == {} and main not in ctl.joined
+    assert [s['id'] for s in AccountRuntime(path).servers] == [local_id]
