@@ -10,7 +10,8 @@ station's signed mark, own password, agent, guard, «forget», id) → video →
 and SSH) →
 no broken frame on the screen at 2 % video loss →
 the agent's status → the flight controller found on the camera's UART → controls over IP (also with loss on the
-control path) → «Втрачено» → power off/on (the camera forgets the station's address) → factory reset.
+control path) → «Втрачено» → power off/on (the camera forgets the station's address) → factory reset → the same with
+OUR own firmware (run_ours: keys only, Waybeam's push, the agent's bridge).
 
     python tools/virtual_camera/e2e.py --host 172.20.131.76      (the camera already runs: start.ps1 / sudo)
 
@@ -779,10 +780,243 @@ def run(host, log=print) -> bool:
         not after["flashMark"] and marks.trust(flash_mark.parse(after["flashMark"]), [after["mac"]]) == "none",
         after["flashMark"],
     )
+    run_ours(t, host)
     log(f"\nПройдено: {t.passed}, не пройдено: {len(t.failed)}")
     for name in t.failed:
         log(f"  ✗ {name}")
     return not t.failed
+
+
+def run_ours(t, host):
+    """10. OUR own firmware (own_firmware) on the same camera: chosen «Наша (тестова)» in «Додавання камери» →
+    the station writes its SSH key and the camera's id into U-Boot, flashes the camera's image of ours → the camera
+    comes back with keys only (no password, no web page, no RTSP) → prepared as ours → the station's address lands
+    in waybeam.json → video arrives; the agent bridges Waybeam's local API."""
+    import threading
+
+    from PySide6.QtCore import QCoreApplication
+
+    import camera_add
+    import camera_agent
+    import camera_outgoing
+    import camera_passwords
+    import camera_prepare
+    import camera_reflash
+    import camera_refind
+    import camera_setup
+    import firmware_pin
+    import flash_mark
+    import route_discovery
+    import station_ssh_key
+    import virtual_camera_link
+
+    log = t.log
+    Devices, Vault, Connections, FcLink, Actions, Telemetry = make_fakes()
+    log("10. Наша прошивка: камера знову в заводському стані (офіційна)")
+    t.admin.cmd("скинути")
+    state = t.admin.state()
+    t.check("камера на офіційній прошивці, без пароля", state["firmware"] == "official" and not state["claimed"], state)
+    offer = state.get("testFirmwareOwn") or {}
+    t.check("віртуальна камера пропонує й образ нашої прошивки", len(offer.get("sha256", "")) == 64, offer)
+
+    work = Path(tempfile.mkdtemp(prefix="vcam-e2e-ours-"))
+    known = work / "known_hosts"
+
+    def shell(h, user, password):
+        return camera_setup.CameraShell(h, user, password, known, timeout=20)
+
+    def forget(h):
+        return camera_setup.forget_host(known, h)
+
+    devices = Devices(host)
+    vault = Vault()
+    key = station_ssh_key.StationSshKey(vault)
+    passwords = camera_passwords.CameraPasswords(vault, devices, None, shell)
+    passwords.ssh_key = key
+    marks = flash_mark.FlashRegistry(vault, work / "flash-marks.json")
+
+    def is_virtual(h):
+        return virtual_camera_link.fetch_state(h) is not None
+
+    prep = camera_prepare.CameraPreparation(
+        devices,
+        passwords,
+        shell,
+        run_async=False,
+        timer=False,
+        marks=marks,
+        forget_host=forget,
+        setup_check=route_discovery.setup_pending,
+        is_virtual=is_virtual,
+    )
+    reflash = camera_reflash.CameraReflash(
+        devices,
+        passwords,
+        shell,
+        None,  # never a real release: the virtual camera's own images
+        marks,
+        forget_host=forget,
+        prepare_again=prep.again,
+        test_package=lambda h, ours=False: virtual_camera_link.test_package(h, work, ours=ours),
+        ssh_key=key,
+        run_async=False,
+    )
+
+    def refind(device_id, token, cancel):
+        def logins(h):
+            return list(passwords.own(device_id)) + list(passwords.with_factory(h))
+
+        return camera_refind.find(
+            token, [host], logins, shell, route_discovery._tcp_open, cancel, setup_check=route_discovery.setup_pending
+        )
+
+    add = camera_add.CameraAdd(
+        devices,
+        prep,
+        reflash,
+        timer=False,
+        passwords=passwords,
+        shell=shell,
+        marks=marks,
+        setup_check=route_discovery.setup_pending,
+        refind=refind,
+        run_async=False,
+    )
+    app = QCoreApplication.instance()
+
+    def pump(until, timeout):
+        end = time.monotonic() + timeout
+        last = 0.0
+        while time.monotonic() < end and not until():
+            app.processEvents()
+            if time.monotonic() - last > 3:
+                last = time.monotonic()
+                add.tick()
+            time.sleep(0.1)
+        return until()
+
+    add.start(DEVICE_ID)
+    pump(lambda: add.phase != "check", 60)
+    t.check("спершу «Перше налаштування камери» (офіційна прошивка)", add.phase == "claim", (add.phase, add.text))
+    t.check("людина зберегла пароль станції", claim_as_person(host, add.claimPassword))
+    pump(lambda: add.phase not in ("claim", "check"), 60)
+    t.check("питання «Якою прошивкою прошити камеру?»", add.asking and "Якою прошивкою" in add.question, add.phase)
+    boots = t.admin.state()["boots"]
+    add.confirm("uhyliant")
+    t.check(
+        "камера прийняла нашу прошивку й перезапускається", add.phase in ("reboot", "prepare"), (add.phase, add.text)
+    )
+    back = t.wait(lambda: (lambda s: s["powered"] and s["boots"] > boots and s)(t.admin.state()), timeout=180, every=1)
+    t.check("камера повернулась з нашою прошивкою", bool(back) and back.get("firmware") == "uhyliant", back)
+
+    log("10a. Перший старт нашої прошивки: ключ станції й ID з U-Boot")
+    back = t.admin.state()
+    t.check(
+        "ключ станції в authorized_keys, ID камери на місці",
+        back.get("authorizedKeys") == 1 and back.get("cameraId") == DEVICE_ID,
+        (back.get("authorizedKeys"), back.get("cameraId")),
+    )
+    login = ("root", key.login())
+    forget(host)  # a new SSH key after the flash (the station forgets the old one, as «Підготовка» does)
+    with shell(host, *login) as session:
+        _, env = session.run("fw_printenv uh_keys uh_id 2>/dev/null; true")
+        _, release = session.run(firmware_pin.RELEASE_COMMAND)
+    t.check("вхід ключем станції працює", True)
+    t.check("uh_keys / uh_id видалено з U-Boot", "uh_keys=" not in env and "uh_id=" not in env, env)
+    t.check(
+        "os-release нашої прошивки (лише з віртуальної камери)",
+        firmware_pin.release_ok(release, virtual=True) and not firmware_pin.release_ok(release),
+        release,
+    )
+    t.check("пароль не підходить (лише ключі)", passwords._try(host, add.claimPassword) == "refused")
+
+    def port_open(port):
+        try:
+            socket.create_connection((host, port), timeout=2).close()
+            return True
+        except OSError:
+            return False
+
+    t.check("немає веб-сторінки й RTSP (порти 80 і 554 закриті)", not port_open(80) and not port_open(554))
+
+    log("10b. Вікно саме готує камеру як нашу")
+    pump(lambda: add.phase in ("done", "failed"), 240)
+    t.check("«✓ Камера на головному екрані»", add.phase == "done", (add.phase, add.text, add.steps))
+    prepared = devices.items[0]["openipcIdentity"].get("prepared") or {}
+    t.check(
+        "підготовлено як нашу: вхід ключем, агент і сторож у прошивці, Waybeam працює",
+        prepared.get("ours") and prepared.get("password") == "key" and prepared.get("agent") and prepared.get("video"),
+        prepared or prep.states,
+    )
+    mark = flash_mark.parse(t.admin.state()["flashMark"])
+    t.check("на камері підписана мітка цієї станції", marks.trust(mark, [back["mac"]]) == "own", mark)
+
+    log("10c. Відео на «Адресу станції» (waybeam.json)")
+    probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    probe.connect((host, 9))
+    own_ip = probe.getsockname()[0]
+    probe.close()
+    receiver = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    receiver.bind((own_ip, 0))
+    receiver.settimeout(5)
+    port = receiver.getsockname()[1]
+    result = camera_setup.configure_push(host, own_ip, port, passwords.logins(host), shell)
+    t.check("станція налаштувала надсилання відео", result.get("state") == "configured", result)
+    with shell(host, *login) as session:
+        _, out = session.run(camera_outgoing.READ_COMMAND)
+    t.check(
+        "адреса станції в waybeam.json",
+        camera_outgoing.parse(out)["target"] == f"udp://{own_ip}:{port}",
+        out,
+    )
+    try:
+        data, _ = receiver.recvfrom(2048)
+        got = len(data) > 12 and data[0] >> 6 == 2
+    except OSError as error:
+        got, data = False, error
+    t.check("RTP приходить на адресу станції", got, f"{own_ip}:{port} {data!r:.80}")
+
+    log("10d. Агент: міст до Waybeam")
+    connections = Connections(host)
+    agent = camera_agent.CameraAgent(
+        devices, connections, lambda h: shell(h, *login), FcLink(), Actions(), Telemetry(), run_async=False
+    )
+    devices.activeId = DEVICE_ID
+    agent._ensure()
+    t.check("станція запустила агента", agent._session and t.admin.state()["agentRunning"], agent.message)
+
+    def bridged():
+        agent._ask_status()
+        time.sleep(0.1)
+        agent._read_answers()
+        return agent.runs_ours_at(host)
+
+    t.check("агент відповідає й має міст до енкодера", t.wait(bridged, 10, 0.3))
+
+    def encoder(path):
+        wait = {"event": threading.Event(), "status": 0, "host": host, "at": time.monotonic()}
+        agent._send_encoder(path, wait)
+        end = time.monotonic() + 3
+        while not wait["event"].is_set() and time.monotonic() < end:
+            time.sleep(0.05)
+            agent._read_answers()
+        return wait["status"]
+
+    t.check("бітрейт через агента: Waybeam прийняв", encoder("/api/v1/set?video0.bitrate=3000") == 200)
+    t.check(
+        "Waybeam працює з новим бітрейтом",
+        (t.admin.state().get("encoder") or {}).get("video0", {}).get("bitrate") == 3000,
+    )
+    t.check("неправильне значення Waybeam не бере", encoder("/api/v1/set?video0.bitrate=999999") == 409)
+    receiver.close()
+
+    log("10e. Вимкнути й увімкнути: камера забула адресу станції")
+    t.admin.cmd("перезавантажити")
+    with shell(host, *login) as session:
+        _, after = session.run(camera_outgoing.READ_COMMAND)
+    t.check("після вмикання outgoing порожній", camera_outgoing.parse(after)["target"] == "", after)
+    t.admin.cmd("скинути")
+    t.check("скидання повертає офіційну прошивку", t.admin.state()["firmware"] == "official")
 
 
 if __name__ == "__main__":
