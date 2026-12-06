@@ -2,10 +2,19 @@
 
 A camera this station does not trust (flash_mark) is flashed from scratch with one button: the station downloads
 the official OpenIPC fpv package for the camera's chip itself (checked by its SHA-256, the same as the adapter
-path), sends the kernel and the root file system to the camera's RAM (/tmp) over SSH, checks them there by MD5,
-writes a token into U-Boot's settings (camera_refind: the camera is found by it wherever it comes back), notes
-the flash as pending (the camera's MACs, the token) and runs OpenIPC's own `sysupgrade` with the files and `-n` (the
-camera's overlay — every old setting, password, key and script — is wiped). The camera needs no internet.
+path), checks the package's kernel and root file system on the PC, sends the whole package to the camera's RAM
+(/tmp) over SSH, checks it there by MD5, writes a token into U-Boot's settings (camera_refind: the camera is found by
+it wherever it comes back), notes the flash as pending (the camera's MACs, the token) and runs OpenIPC's own
+`sysupgrade --archive=<package> -n` (the camera's overlay — every old setting, password, key and script — is wiped).
+The camera needs no internet (-z: sysupgrade does not update itself).
+
+The whole package, never the kernel and the root file system apart: the official builds since 2026-12 run the «split»
+NOR layout and refuse `--kernel/--rootfs` there («upgrades from firmware.bin … Nothing was written», found on the
+owner's SSC30KQ on 2026-12-07). A sysupgrade that ends while the camera still answers did not flash: the station says
+so with the camera's own words, never «rebooting».
+
+Which firmware: the person chooses in «Додавання камери» every time (owner, 2026-12-07): the official pinned build or
+ours (own_firmware), start(device_id, firmware).
 
 The camera reboots by itself; the station forgets its old SSH key and its own password (both went with the wipe)
 and «Підготовка камери» finds it wiped, writes this station's signed mark onto it and prepares it as usual.
@@ -18,6 +27,7 @@ from __future__ import annotations
 
 import hashlib
 import ipaddress
+import re
 import threading
 import time
 
@@ -32,12 +42,14 @@ import own_firmware
 
 PLATFORM = "ssc30kq"
 SENSOR = "imx335"
-KERNEL = f"/tmp/uImage.{PLATFORM}"
-ROOTFS = f"/tmp/rootfs.squashfs.{PLATFORM}"
+PACKAGE = "/tmp/uh-firmware.tgz"
 LOG = "/tmp/uh-sysupgrade.log"
-UPGRADE = f"sysupgrade --kernel={KERNEL} --rootfs={ROOTFS} -n --force_ver"
+UPGRADE = f"sysupgrade --archive={PACKAGE} -n --force_ver -z"
 WAIT_S = 300  # writing the flash takes a minute or two on the camera
 POLL_S = 3.0
+GONE_S = 20.0  # sysupgrade has ended: a camera still answering this long after it did not reboot = not flashed
+# What OpenIPC's sysupgrade says when it writes nothing (its own words; checked in lower case).
+REFUSED = ("error", "failed", "not found", "usage", "nothing was written", "aborting", "invalid", "cannot")
 
 TEXT = {
     "download": "Завантажую офіційну прошивку OpenIPC…",
@@ -52,11 +64,22 @@ TEXT = {
     "unreachable": "Камера не відповідає по мережі.",
     "chip": "Ця камера не SSC30KQ: прошивка по мережі для неї не підтримується. Скористайтеся адаптером.",
     "failed": "Не вдалося прошити камеру по мережі. Спробуйте ще раз або через адаптер.",
+    "refused": "Камера відмовилась записати прошивку, нічого не змінено: ",
+    "corrupt": "Прошивка дійшла до камери пошкодженою. Спробуйте ще раз.",
 }
+OFFICIAL, OURS = own_firmware.OFFICIAL, own_firmware.OURS
 
 
 def _md5(data: bytes) -> str:
     return hashlib.md5(data).hexdigest()
+
+
+def _reason(log: str) -> str:
+    """The line of sysupgrade's log that says why (colour codes removed), at most 200 characters."""
+    lines = [re.sub(r"\x1b\[[0-9;]*m", "", x).strip() for x in str(log or "").splitlines()]
+    lines = [x for x in lines if x]
+    why = next((x for x in reversed(lines) if any(w in x.lower() for w in REFUSED)), lines[-1] if lines else "")
+    return why[:200] or "без пояснення"
 
 
 class CameraReflash(QObject):
@@ -76,7 +99,6 @@ class CameraReflash(QObject):
         host_for=None,
         prepare_again=lambda device_id: None,
         test_package=lambda host: "",
-        firmware_choice=None,
         ssh_key=None,
         run_async=True,
         sleep=time.sleep,
@@ -88,8 +110,7 @@ class CameraReflash(QObject):
         self._forget_host, self._armed, self._host_for = forget_host, armed, host_for
         self._prepare_again = prepare_again
         self._test_package = test_package  # the virtual camera's own test firmware (virtual_camera_link)
-        # «Наша / Офіційна» (own_firmware, owner 2026-12-06: only for comparing) and the station's SSH key for ours.
-        self._choice, self._ssh_key = firmware_choice, ssh_key
+        self._ssh_key = ssh_key  # the station's SSH key: our firmware takes keys only (own_firmware)
         self._run_async, self._sleep, self._clock = run_async, sleep, clock
         self._states = {}  # device id -> {"state": working/done/failed, "text"}
         self._done.connect(self._finish)
@@ -111,7 +132,10 @@ class CameraReflash(QObject):
         return host or str(item.get("host", "")).strip()
 
     @Slot(str)
-    def start(self, device_id):
+    @Slot(str, str)
+    def start(self, device_id, firmware=OFFICIAL):
+        """Flash this camera from scratch with the firmware the person chose: OFFICIAL (the pinned official build) or
+        OURS (our pinned image; the official one where the chip has none of ours)."""
         device_id = str(device_id or "")
         item = next((x for x in self._devices.items if x.get("id") == device_id), None)
         if item is None or self.busy(device_id):
@@ -136,36 +160,34 @@ class CameraReflash(QObject):
             self.changed.emit()
             return
         sensor = str(identity.get("sensor") or SENSOR).lower()
-        ours = self._ours()
+        ours = firmware == OURS and own_firmware.pinned(PLATFORM) is not None
         self._states[device_id] = {"state": "working", "text": TEXT["download-own" if ours else "download"]}
         self.changed.emit()
         if self._run_async:
             threading.Thread(
-                target=self._work, args=(device_id, host, sensor), name="camera-reflash", daemon=True
+                target=self._work, args=(device_id, host, sensor, ours), name="camera-reflash", daemon=True
             ).start()
         else:
-            self._work(device_id, host, sensor)
-
-    def _ours(self) -> bool:
-        return self._choice is not None and self._choice.installs_ours(PLATFORM)
+            self._work(device_id, host, sensor, ours)
 
     def _progress(self, device_id, key):
         if self.busy(device_id):
             self._states[device_id] = {"state": "working", "text": TEXT[key]}
             self.changed.emit()
 
-    def _work(self, device_id, host, sensor):
+    def _work(self, device_id, host, sensor, ours=False):
         result = {"state": "failed", "text": TEXT["failed"]}
         try:
             test = self._test_package(host)
-            ours = not test and self._ours()
+            ours = bool(ours) and not test
             key_line = self._ssh_key.public_line() if ours and self._ssh_key is not None else ""
             if ours and not key_line:
                 self._done.emit(device_id, {"state": "failed", "text": TEXT["no-key"]})
                 return
             path = test or (self._acq.fetch_own(PLATFORM) if ours else self._acq.fetch_package(PLATFORM, sensor))
             with open(path, "rb") as f:
-                kernel, rootfs = nl.unpack_firmware(f.read(), PLATFORM)
+                package = f.read()
+            nl.unpack_firmware(package, PLATFORM)  # the kernel and the file system are there and whole
             self._say.emit(device_id, "send")
             # The person asked for it: a camera that answers with a new SSH key is flashed too (it is wiped anyway).
             self._forget_host(host)
@@ -173,7 +195,7 @@ class CameraReflash(QObject):
                 host,
                 self._passwords.with_factory(host),
                 self._shell,
-                lambda s: self._flash(s, device_id, kernel, rootfs, host, key_line),
+                lambda s: self._flash(s, device_id, package, host, key_line),
             )
             state = answer.get("state")
             if state == "rebooting":
@@ -189,24 +211,23 @@ class CameraReflash(QObject):
             result = {"state": "failed", "text": TEXT["failed"]}
         self._done.emit(device_id, result)
 
-    def _flash(self, session, device_id, kernel, rootfs, host="", key_line=""):
+    def _flash(self, session, device_id, package, host="", key_line=""):
         _, out = session.run(camera_identity.READ_COMMAND)
         seen = camera_identity.parse_read(out)
         macs = seen["macs"]
         session.run("echo 3 > /proc/sys/vm/drop_caches 2>/dev/null; true")
-        for target, data in ((KERNEL, kernel), (ROOTFS, rootfs)):
-            session.put(target, data, 0o644)
-            _, out = session.run(f"md5sum {target} 2>/dev/null | cut -d' ' -f1")
-            if str(out).strip() != _md5(data):
-                session.run(f"rm -f {KERNEL} {ROOTFS}")
-                return {"state": "failed", "text": "Прошивка дійшла до камери пошкодженою. Спробуйте ще раз."}
+        session.put(PACKAGE, package, 0o644)
+        _, out = session.run(f"md5sum {PACKAGE} 2>/dev/null | cut -d' ' -f1")
+        if str(out).strip() != _md5(package):
+            session.run(f"rm -f {PACKAGE}")
+            return {"state": "failed", "text": TEXT["corrupt"]}
         # A token in U-Boot's settings (the wipe keeps them) finds the camera wherever it comes back, and U-Boot
         # keeps its MAC when it has none of its own (camera_refind).
         if key_line:
             # Our image has no password: its first start takes the station's key and the id from U-Boot's settings.
             code, _ = session.run(own_firmware.env_command([key_line], device_id))
             if code != 0:
-                session.run(f"rm -f {KERNEL} {ROOTFS}")
+                session.run(f"rm -f {PACKAGE}")
                 return {"state": "failed", "text": TEXT["env"]}
         token = camera_refind.new_token()
         kept = camera_refind.write(session, token, seen["mac"])
@@ -217,20 +238,33 @@ class CameraReflash(QObject):
         self._say.emit(device_id, "write")
         session.run(f"rm -f {LOG}; ( {UPGRADE} > {LOG} 2>&1 & ) >/dev/null 2>&1; true")
         started = self._clock()
+        ended = None  # since when sysupgrade has been gone while the camera still answers
         while self._clock() - started < WAIT_S:
             self._sleep(POLL_S)
             try:
-                code, out = session.run(f"cat {LOG} 2>/dev/null | tail -n 5; pidof sysupgrade >/dev/null")
+                code, out = session.run(f"cat {LOG} 2>/dev/null | tail -n 8; pidof sysupgrade >/dev/null")
             except Exception:  # noqa: BLE001 - the camera went away: it reboots into the new firmware
                 return {"state": "rebooting"}
-            if code != 0:
-                text = str(out).lower()
-                if any(w in text for w in ("error", "failed", "not found", "usage")):
-                    self._marks.drop_pending(self._marks.pending_for(device_id))
-                    session.run(f"rm -f {flash_mark.FLASHING_FILE}")
-                    return {"state": "failed", "text": "Камера відмовилась записати прошивку: " + str(out)[-160:]}
-                return {"state": "rebooting"}
+            if code == 0:
+                ended = None
+                continue
+            text = str(out)
+            if any(w in text.lower() for w in REFUSED):
+                return self._refused(session, device_id, text)
+            ended = self._clock() if ended is None else ended
+            if self._clock() - ended >= GONE_S:
+                # sysupgrade ended and the camera never went away: nothing was flashed, whatever it said.
+                return self._refused(session, device_id, text)
         return {"state": "rebooting"}
+
+    def _refused(self, session, device_id, log):
+        """sysupgrade wrote nothing: the pending flash is dropped and the camera's own reason is said."""
+        self._marks.drop_pending(self._marks.pending_for(device_id))
+        try:
+            session.run(f"rm -f {flash_mark.FLASHING_FILE} {PACKAGE}")
+        except Exception:  # noqa: BLE001 - the reason is what matters
+            pass
+        return {"state": "failed", "text": TEXT["refused"] + _reason(log)}
 
     def _finish(self, device_id, result):
         self._states[device_id] = dict(result)

@@ -467,20 +467,22 @@ def run(host, log=print) -> bool:
     t.check("людина зберегла пароль на сторінці камери", claim_as_person(host, first))
     pump(lambda: add.phase not in ("claim", "check"), 60)
     state = t.admin.state()
-    t.check("одне питання: «Камеру буде прошито з нуля…»", add.asking and "з нуля" in add.question, add.phase)
+    t.check(
+        "одне питання: «Якою прошивкою прошити камеру?»", add.asking and "Якою прошивкою" in add.question, add.phase
+    )
     t.check(
         "до відповіді нічого не встановлено, камери немає на головному екрані",
         not state["cameraId"] and devices.items[0]["onboardingState"] == "found",
         (state, devices.items[0]["onboardingState"]),
     )
 
-    log("2b. «Так, прошити»: тестова прошивка камери, sysupgrade -n")
+    log("2b. «Офіційна OpenIPC»: тестова прошивка камери, sysupgrade --archive -n")
     boots = state["boots"]
-    add.confirm()
+    add.confirm("official")
     t.check("камера прийняла прошивку й перезапускається", add.phase in ("reboot", "prepare"), (add.phase, add.text))
     t.check(
-        "під час підготовки камера на головному екрані («Готую камеру…»)",
-        devices.items[0]["onboardingState"] == "adding",
+        "під час прошивки й підготовки камери ще немає на головному екрані",
+        devices.items[0]["onboardingState"] == "adding",  # devices.homeItems shows only «ready»
     )
     back = t.wait(lambda: (lambda s: s["powered"] and s["boots"] > boots and s)(t.admin.state()), timeout=180, every=1)
     t.check(

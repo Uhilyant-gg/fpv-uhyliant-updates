@@ -33,7 +33,7 @@ Item {
     flat: true
     text: root.phase === "done" ? "Готово" : "Закрити"
     onClicked: cameraAdd.close()
-    HoverHint { text: root.phase === "flash" || root.phase === "reboot" || root.phase === "prepare" || root.phase === "video" ? "Сховати вікно. Станція продовжить сама; на головному екрані буде «Готую камеру…»." : "Закрити вікно." }
+    HoverHint { text: root.phase === "flash" || root.phase === "reboot" || root.phase === "prepare" || root.phase === "video" ? "Сховати вікно. Станція продовжить сама; камера з’явиться на головному екрані, коли буде готова." : "Закрити вікно." }
    }
   }
 
@@ -90,9 +90,23 @@ Item {
     anchors.left: parent.left; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; anchors.margins: 14
     spacing: 12
     Text { Layout.fillWidth: true; text: root.known ? cameraAdd.question : ""; color: theme.text; font.pixelSize: 16; font.bold: true; wrapMode: Text.WordWrap }
+    // Which firmware (owner, 2026-12-07): asked every time, nothing remembered; ours only where an image is pinned.
     RowLayout {
      spacing: 12
-     PrimaryButton { objectName: "cameraAddConfirm"; big: false; text: "Так, прошити"; onClicked: cameraAdd.confirm() }
+     PrimaryButton {
+      objectName: "cameraAddOurs"
+      visible: root.known && cameraAdd.choosesFirmware
+      big: false; text: "Наша (тестова)"
+      onClicked: cameraAdd.confirm("uhyliant")
+      HoverHint { text: "Наша прошивка (Waybeam). Тестова: на справжній камері ще не перевірена. Пароля немає — станція входить ключем, записаним під час прошивки." }
+     }
+     PrimaryButton {
+      objectName: "cameraAddConfirm"
+      big: false
+      text: root.known && cameraAdd.choosesFirmware ? "Офіційна OpenIPC" : "Так, прошити"
+      onClicked: cameraAdd.confirm("official")
+      HoverHint { text: "Перевірена станцією офіційна прошивка OpenIPC (2.6.12.05-lite). Після прошивки камера попросить перше налаштування на своїй сторінці." }
+     }
      Button { text: "Скасувати"; flat: true; onClicked: cameraAdd.close() }
     }
    }

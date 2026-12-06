@@ -216,12 +216,9 @@ class Devices(QObject):
 
     @Property('QVariantList', notify=changed)
     def homeItems(self):
-        # «Додавання камери» (owner, 2026-12-05): ready cameras, plus one being prepared right now («Готую камеру…»).
-        return [
-            item
-            for item in self._items
-            if item.get('onboardingState') in ('ready', 'adding') and not item.get('archived')
-        ]
+        # Only ready cameras (owner, 2026-12-07: «на головний екран камера попадає тільки після того як вона вже
+        # повністю прошита та готова до роботи»): one being added stays in «Пристрої» / «Додавання камери».
+        return [item for item in self._items if item.get('onboardingState') == 'ready' and not item.get('archived')]
 
     @Property('QVariantList', notify=changed)
     def archivedItems(self):
@@ -289,7 +286,7 @@ class Devices(QObject):
 
     def set_onboarding(self, did, state):
         """«Додавання камери»: 'found' (in «Пристрої» with «Додати»: new, or a camera that lost the station's trust),
-        'adding' (on the home screen with «Готую камеру…» while the window adds it), 'ready'."""
+        'adding' (being flashed / prepared by the window; still in «Пристрої», never on the home screen), 'ready'."""
         if state not in ('found', 'adding', 'ready'):
             return False
         with self._connect() as d:

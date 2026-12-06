@@ -16,7 +16,7 @@ import firmware_pin
 import flash_mark
 import nor_layout as nl
 from camera_prepare import VERSION, CameraPreparation
-from camera_reflash import KERNEL, ROOTFS, CameraReflash
+from camera_reflash import PACKAGE, CameraReflash
 from group_server import GroupServerState
 
 APP = QCoreApplication.instance() or QCoreApplication([])
@@ -178,12 +178,14 @@ PINNED_RELEASE = 'NAME="OpenIPC"\nOPENIPC_VERSION=2.6.12.05\nBUILD_OPTION=lite\n
 class Camera:
     """A camera's shell: its id, MACs, flash mark, «flashing» note and files."""
 
-    def __init__(self, mark=None, camera_id="", flashing=False, macs=(MAC,), release=PINNED_RELEASE):
+    def __init__(self, mark=None, camera_id="", flashing=False, macs=(MAC,), release=PINNED_RELEASE, upgrade_log=None):
         self.mark = flash_mark.text_of(mark) if mark else ""
         self.release = release  # /etc/os-release: the station's pinned build unless a test says otherwise
         self.camera_id, self.flashing, self.macs = camera_id, flashing, list(macs)
         self.files, self.ran = {}, []
         self.env = {}  # U-Boot's settings (fw_printenv / fw_setenv): a flash never wipes them
+        # sysupgrade: None = it flashes and the camera reboots (the session drops); a text = it refuses with it
+        self.upgrade_log = upgrade_log
 
     def shell(self, host, user, password):
         camera = self
@@ -227,7 +229,9 @@ class Camera:
                     camera.env.setdefault("ethaddr", command.split("fw_setenv ethaddr ")[1].split()[0])
                     return 0, ""
                 if "pidof sysupgrade" in command:
-                    return 1, "Update complete, rebooting"
+                    if camera.upgrade_log is None:
+                        raise ConnectionError("the camera reboots into the new firmware")
+                    return 1, camera.upgrade_log
                 if command.startswith(f"cat > {camera_guard.GUARD}"):
                     camera.files[camera_guard.GUARD] = camera_guard.SCRIPT.encode()
                 if command.startswith(f"cat > {camera_guard.FORGET}"):
@@ -394,11 +398,71 @@ def test_network_reflash_sends_the_firmware_wipes_and_notes_the_flash(tmp_path):
         sleep=lambda s: None,
     )
     reflash.start("c1")
-    assert camera.files[KERNEL] == b"K" * 1000 and camera.files[ROOTFS] == b"R" * 2000
+    assert camera.files[PACKAGE] == package(tmp_path).read_bytes(), "the whole package, as OpenIPC's split layout needs"
     upgrade = next(c for c in camera.ran if "sysupgrade" in c)
-    assert f"--kernel={KERNEL}" in upgrade and f"--rootfs={ROOTFS}" in upgrade and " -n" in upgrade
+    assert f"--archive={PACKAGE}" in upgrade and " -n" in upgrade and " -z" in upgrade and "--kernel" not in upgrade
     assert marks.pending_for("c1", [MAC])["way"] == "network" and camera.flashing
     assert reflash.stateFor("c1")["state"] == "done" and again == ["c1"] and forgot == ["192.168.1.10"]
+
+
+ESC = chr(27)
+SPLIT_REFUSAL = (
+    f"{ESC}[1;31mThis camera runs the split NOR layout and upgrades from firmware.bin "
+    f"(openipc.ssc30kq-nor-lite-split.tgz), not a separate kernel and rootfs. Nothing was written. Aborting.{ESC}[0m"
+    + chr(10)
+    + f"{ESC}[1;37mRestarting the services stopped for the upgrade{ESC}[0m"
+    + chr(10)
+    + "majestic restarted its video"
+    + chr(10)
+)
+
+
+def test_network_reflash_says_why_the_camera_refused(tmp_path):
+    """Found on the owner's SSC30KQ (2026-12-07): sysupgrade refused and the station waited for a reboot."""
+    marks = registry(tmp_path)
+    camera = Camera(upgrade_log=SPLIT_REFUSAL)
+    devices = Devices([{"id": "c1", "host": "192.168.1.10", "deviceGroup": "01", "openipcIdentity": {}}])
+    again = []
+    reflash = CameraReflash(
+        devices,
+        Passwords(),
+        camera.shell,
+        Acquisition(package(tmp_path)),
+        marks,
+        prepare_again=again.append,
+        run_async=False,
+        sleep=lambda s: None,
+    )
+    reflash.start("c1")
+    state = reflash.stateFor("c1")
+    assert state["state"] == "failed" and "Nothing was written" in state["text"] and ESC not in state["text"]
+    assert not marks.pending_for("c1") and again == []
+    assert any(c.startswith(f"rm -f {flash_mark.FLASHING_FILE}") for c in camera.ran)
+
+
+def test_network_reflash_that_ends_while_the_camera_answers_did_not_flash(tmp_path):
+    marks = registry(tmp_path)
+    camera = Camera(upgrade_log="Stopping crond: OK" + chr(10) + "majestic restarted its video" + chr(10))
+    devices = Devices([{"id": "c1", "host": "192.168.1.10", "deviceGroup": "01", "openipcIdentity": {}}])
+    now = [0.0]
+
+    def sleep(s):
+        now[0] += s
+
+    reflash = CameraReflash(
+        devices,
+        Passwords(),
+        camera.shell,
+        Acquisition(package(tmp_path)),
+        marks,
+        run_async=False,
+        sleep=sleep,
+        clock=lambda: now[0],
+    )
+    reflash.start("c1")
+    state = reflash.stateFor("c1")
+    assert state["state"] == "failed" and "majestic restarted its video" in state["text"]
+    assert now[0] < 60, "said within a minute, not after five"
 
 
 def test_network_reflash_refuses_while_armed_and_other_chips(tmp_path):

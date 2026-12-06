@@ -19,25 +19,10 @@ class Vault:
         self.data[key] = bytes(value)
 
 
-def test_choice_defaults_to_official_and_is_remembered(tmp_path):
-    path = tmp_path / "firmware-choice.json"
-    choice = own_firmware.FirmwareChoice(path)
-    assert choice.choice == "official" and choice.label == "Офіційна OpenIPC"
-    assert choice.setChoice("uhyliant") and own_firmware.FirmwareChoice(path).choice == "uhyliant"
-    assert not choice.setChoice("divinus") and choice.choice == "uhyliant"
-    path.write_text("{broken", encoding="utf-8")
-    assert own_firmware.FirmwareChoice(path).choice == "official"
-
-
-def test_ours_is_installed_only_when_chosen_and_pinned(tmp_path, monkeypatch):
-    choice = own_firmware.FirmwareChoice(tmp_path / "c.json")
-    choice.setChoice("uhyliant")
-    monkeypatch.setattr(own_firmware.firmware_pin, "OWN", {})
-    assert not choice.installs_ours("ssc30kq")
-    monkeypatch.setattr(own_firmware.firmware_pin, "OWN", {"ssc30kq": {"variant": "uhyliant"}})
-    assert choice.installs_ours("SSC30KQ") and not choice.installs_ours("ssc338q")
-    choice.setChoice("official")
-    assert not choice.installs_ours("ssc30kq")
+def test_labels_name_both_choices():
+    assert own_firmware.CHOICES == ("official", "uhyliant")
+    assert own_firmware.LABELS["uhyliant"] == "Наша (тестова)"
+    assert not hasattr(own_firmware, "FirmwareChoice"), "asked every time, never remembered (owner, 2026-12-07)"
 
 
 def test_is_ours_reads_the_release_mark():
@@ -73,8 +58,6 @@ def test_reflash_with_ours_writes_the_station_key_and_id_before_the_flash(tmp_pa
     from camera_reflash import CameraReflash
 
     monkeypatch.setattr(own_firmware.firmware_pin, "OWN", {"ssc30kq": {"version": "0.1.0-x"}})
-    choice = own_firmware.FirmwareChoice(tmp_path / "choice.json")
-    choice.setChoice("uhyliant")
     key = station_ssh_key.StationSshKey(Vault())
     fetched = []
 
@@ -100,12 +83,11 @@ def test_reflash_with_ours_writes_the_station_key_and_id_before_the_flash(tmp_pa
         shell,
         Acquisition(tfm.package(tmp_path)),
         tfm.registry(tmp_path),
-        firmware_choice=choice,
         ssh_key=key,
         run_async=False,
         sleep=lambda s: None,
     )
-    reflash.start("c1")
+    reflash.start("c1", "uhyliant")
     assert fetched == ["ssc30kq"] and reflash.stateFor("c1")["state"] == "done"
     env = next(c for c in camera.ran if c.startswith("fw_setenv uh_keys"))
     assert key.public_line() in env and "uh_id 'c1'" in env
@@ -118,8 +100,6 @@ def test_reflash_with_ours_stops_without_a_station_key(tmp_path, monkeypatch):
     from camera_reflash import CameraReflash
 
     monkeypatch.setattr(own_firmware.firmware_pin, "OWN", {"ssc30kq": {"version": "0.1.0-x"}})
-    choice = own_firmware.FirmwareChoice(tmp_path / "choice.json")
-    choice.setChoice("uhyliant")
 
     class Off:
         available = False
@@ -132,11 +112,10 @@ def test_reflash_with_ours_stops_without_a_station_key(tmp_path, monkeypatch):
         camera.shell,
         tfm.Acquisition(tfm.package(tmp_path)),
         tfm.registry(tmp_path),
-        firmware_choice=choice,
         ssh_key=station_ssh_key.StationSshKey(Off()),
         run_async=False,
     )
-    reflash.start("c1")
+    reflash.start("c1", "uhyliant")
     assert reflash.stateFor("c1")["state"] == "failed" and "ключа" in reflash.stateFor("c1")["text"]
     assert not any("sysupgrade" in c for c in camera.ran)
 

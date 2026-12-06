@@ -186,7 +186,7 @@ class CameraPreparation(QObject):
     @Slot(str, result="QVariantMap")
     def flashFor(self, device_id):
         """{} or, for a camera that must be flashed by this station first: {way: "network" (the station can flash
-        it over the network) / "adapter" (only a USB-UART adapter or a programmer), reason}."""
+        it over the network) / "adapter" (only a USB-UART adapter or a programmer), reason (text), code}."""
         return dict(self._flash.get(str(device_id or ""), {}))
 
     @Slot(str, result="QVariantMap")
@@ -637,7 +637,11 @@ class CameraPreparation(QObject):
             if callable(set_onboarding):
                 set_onboarding(device_id, "found")  # back to «Пристрої»: «Додати» shows the first-setup step
         if state == "needs-flash":
-            self._flash[device_id] = {"way": way or "network", "reason": FLASH_REASON.get(reason, FLASH_REASON["none"])}
+            self._flash[device_id] = {
+                "way": way or "network",
+                "reason": FLASH_REASON.get(reason, FLASH_REASON["none"]),
+                "code": reason if reason in FLASH_REASON else "none",
+            }
             if device_id not in self._driven:
                 # Lost the station's trust: back to «Пристрої» with «Додати» (owner, 2026-12-05).
                 set_onboarding = getattr(self._devices, "set_onboarding", None)
