@@ -303,9 +303,10 @@ def fingerprint(host, cancel, username="", password=""):
         if "r2d2" in lower and result["openipc"]:
             result["r2d2"] = True
             result["evidence"].append("R2D2 marker in status.cgi")
-    if result["openipc"] and not identity["platform"]:
+    if (result["openipc"] or result["authRequired"]) and not identity["platform"]:
         # A real OpenIPC camera names its chip neither in config.json nor in status.cgi (found on the owner's
-        # SSC30KQ, 2026-12-06): /metrics (no login) has it in the host name.
+        # SSC30KQ, 2026-12-06): /metrics (no login) has it in the host name — also before the login, for the
+        # found camera's description (owner, «А»).
         metrics, _code = _fetch(_http_url(host, "/metrics"), "text/plain", 65536, cancel)
         chip = _metrics_chip(metrics.decode("utf-8", "ignore")) if metrics else ""
         identity["soc"] = identity["soc"] or chip

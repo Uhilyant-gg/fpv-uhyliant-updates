@@ -50,12 +50,24 @@ Item {
   for (var i = 0; i < devicesModel.discovered.length; i++) if (devicesModel.discovered[i].host === item.host) return true
   return false
  })
- function foundStatus(item) {
-  var r = root.readiness(item)
-  if (r.ready) return root.readySaved(item) ? "Вже на головному екрані" : "Готова до додавання"
-  if (r.stageable) return r.reason
-  return item.authRequired ? "Потрібен логін" : (item.openipc ? "Перевіряю доступ" : "Пристрій у мережі, не схожий на камеру")
+ // The found device described (owner, 2026-12-06, «А»): what it is, then what the station will do with it.
+ // Anything the station could not learn is said so («сенсор невідомий»), never left out.
+ function describe(identity, host, mac) {
+  var id = identity || {}
+  var chip = String(id.platform || id.soc || "").toUpperCase()
+  var parts = [chip !== "" ? chip : "чип невідомий", id.sensor ? "сенсор " + String(id.sensor).toUpperCase() : "сенсор невідомий",
+               id.firmware ? "прошивка " + id.firmware : "прошивка невідома", host]
+  if (mac) parts.push("MAC " + String(mac).toUpperCase())
+  return parts.join(" · ")
  }
+ function newPlan(item) {
+  var r = root.readiness(item)
+  if (r.ready) return root.readySaved(item) ? "Вже на головному екрані." : "Готова: після «Додати» з’явиться на головному екрані."
+  if (item.authRequired && !item.identityVerified) return "Потрібен пароль камери: «Увійти», далі станція все зробить сама."
+  if (r.reason) return r.reason
+  return "Станція перевіряє, що це за пристрій."
+ }
+ readonly property string foundPlan: "Після «Додати» станція перевірить, чи прошивала її сама; якщо ні — один раз спитає й перепрошиє з нуля, потім підготує й перевірить відео."
  function foundActionText(item) {
   var r = root.readiness(item)
   if (r.ready) return root.readySaved(item) ? "" : "Додати"
@@ -79,7 +91,7 @@ Item {
  readonly property bool simulatorShown: simulatorKnown && simulatorLauncher.available && (simulatorOpen || simulatorLauncher.busy || simulatorLauncher.state === "running")
  readonly property string simulatorHost: typeof simulatorLauncher !== "undefined" && simulatorLauncher !== null ? simulatorLauncher.host : ""
  function foundName(item) { return (root.simulatorHost !== "" && item.host === root.simulatorHost ? "СИМУЛЯТОР · " : "") + root.plainFoundName(item) }
- function plainFoundName(item) { return item.name && item.name !== item.host && item.name.indexOf(item.host) < 0 ? item.name : (item.openipc ? "Нова камера OpenIPC" : "Пристрій у мережі") }
+ function plainFoundName(item) { return item.name && item.name !== item.host && item.name.indexOf(item.host) < 0 ? item.name : ((item.openipc || (item.identity && item.identity.platform)) ? "Нова камера OpenIPC" : "Пристрій у мережі") }
 
  Rectangle { anchors.fill: parent; color: theme.surface }
  ColumnLayout {
@@ -154,13 +166,14 @@ Item {
       objectName: "foundCamera"
       required property var modelData
       readonly property bool adding: root.addKnown && cameraAdd.deviceId === modelData.id && ["check", "confirm", "flash", "reboot", "prepare", "video", "adapter"].indexOf(cameraAdd.phase) >= 0
-      Layout.fillWidth: true; implicitHeight: 76; radius: theme.radius; color: theme.surface2; border.color: blue; border.width: 2
+      Layout.fillWidth: true; implicitHeight: foundColumn.implicitHeight + 24; radius: theme.radius; color: theme.surface2; border.color: blue; border.width: 2
       RowLayout {
        anchors.fill: parent; anchors.margins: 12; spacing: 12
        Text { text: "◉"; color: blue; font.pixelSize: 22 }
-       ColumnLayout { Layout.fillWidth: true; spacing: 2
-        Text { text: "Знайдено нову камеру"; color: fg; font.pixelSize: 15; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
-        Text { text: modelData.displayName + " · " + modelData.host + (modelData.openipcIdentity.platform ? " · " + String(modelData.openipcIdentity.platform).toUpperCase() : ""); color: muted; font.pixelSize: 12; elide: Text.ElideRight; Layout.fillWidth: true } }
+       ColumnLayout { id: foundColumn; Layout.fillWidth: true; spacing: 2
+        Text { text: "Знайдено нову камеру · " + modelData.displayName; color: fg; font.pixelSize: 15; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
+        Text { objectName: "foundCameraWhat"; text: root.describe(modelData.openipcIdentity, modelData.host, (modelData.openipcIdentity || {}).mac || (modelData.openipcIdentity || {}).seenMac); color: muted; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true }
+        Text { objectName: "foundCameraPlan"; text: root.foundPlan; color: muted; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true } }
        PrimaryButton {
         objectName: "foundCameraAdd"
         big: false
@@ -178,13 +191,14 @@ Item {
      delegate: Rectangle {
       objectName: "foundCard"
       required property var modelData
-      Layout.fillWidth: true; implicitHeight: 72; radius: theme.radius; color: theme.surface2; border.color: theme.line
+      Layout.fillWidth: true; implicitHeight: newColumn.implicitHeight + 24; radius: theme.radius; color: theme.surface2; border.color: theme.line
       RowLayout {
        anchors.fill: parent; anchors.margins: 12; spacing: 12
        Text { text: "◉"; color: blue; font.pixelSize: 22 }
-       ColumnLayout { Layout.fillWidth: true; spacing: 2
+       ColumnLayout { id: newColumn; Layout.fillWidth: true; spacing: 2
         Text { text: root.foundName(modelData); color: fg; font.pixelSize: 15; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
-        Text { text: root.foundStatus(modelData) + " · " + modelData.host; color: root.readiness(modelData).ready ? accent : muted; font.pixelSize: 12; elide: Text.ElideRight; Layout.fillWidth: true } }
+        Text { objectName: "foundCardWhat"; text: root.describe(modelData.identity, modelData.host, modelData.mac); color: muted; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true }
+        Text { objectName: "foundCardPlan"; text: root.newPlan(modelData); color: root.readiness(modelData).ready ? accent : muted; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true } }
        PrimaryButton { objectName: "foundAdd"; big: false; visible: root.foundActionText(modelData) !== ""; text: root.foundActionText(modelData); onClicked: root.foundAction(modelData); HoverHint { text: "Станція сама перевірить камеру, підготує її й перевірить відео. Потім камера з’явиться на головному екрані." } }
       }
      }

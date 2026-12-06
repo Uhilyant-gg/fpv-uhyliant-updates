@@ -174,7 +174,7 @@ class RouteDiscoveryTests(unittest.TestCase):
     @patch("route_discovery._tcp_open", return_value=False)
     @patch("route_discovery._fetch")
     def test_auth_required_is_preserved_without_openipc_claim(self, fetch, tcp_open):
-        fetch.side_effect = [(None, 401), (None, 403)]
+        fetch.side_effect = [(None, 401), (None, 403), (None, 0)]
         r = fingerprint("192.168.1.50", threading.Event())
         self.assertTrue(r["camera"])
         self.assertTrue(r["authRequired"])

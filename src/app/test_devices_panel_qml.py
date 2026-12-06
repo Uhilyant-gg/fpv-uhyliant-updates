@@ -15,9 +15,10 @@ from PySide6.QtQuick import QQuickView
 SAVED = {"id": "s1", "host": "192.168.1.20", "name": "Камера 1", "displayName": "Камера 1", "onboardingState": "ready",
          "archived": False, "lost": False, "active": True, "openipcIdentity": {"platform": "ssc30kq"}}
 FOUND = {"id": "f1", "host": "192.168.1.21", "name": "OpenIPC 192.168.1.21", "displayName": "Камера · 852560",
-         "onboardingState": "found", "archived": False, "lost": False, "openipcIdentity": {"platform": "ssc30kq"}}
-NEW = {"host": "192.168.1.30", "name": "192.168.1.30", "openipc": True, "identityVerified": True, "authRequired": False,
-       "identity": {}}
+         "onboardingState": "found", "archived": False, "lost": False,
+         "openipcIdentity": {"platform": "ssc30kq", "sensor": "imx335", "firmware": "2.6.06.17", "mac": "00:11:22:aa:bb:cc"}}
+NEW = {"host": "192.168.1.50", "name": "192.168.1.50", "openipc": False, "identityVerified": False, "authRequired": True,
+       "identity": {"platform": "ssc30kq"}, "mac": "02:aa:bb:cc:dd:ee"}
 ROUTER = {"host": "192.168.1.1", "name": "192.168.1.1", "openipc": False, "identityVerified": False, "authRequired": False,
           "identity": {}}
 
@@ -38,7 +39,7 @@ class Devices(QObject):
     manualResult = Property("QVariant", lambda self: {}, notify=manualChanged)
     @Slot(str, result="QVariant")
     def onboardingReadiness(self, host):
-        return {"ready": True, "stageable": False, "reason": ""}
+        return {"ready": host != "192.168.1.50", "stageable": False, "reason": ""}
 
 app = QGuiApplication(sys.argv)
 devices = Devices()
@@ -67,6 +68,13 @@ other = find(root, "devicesOther")[0]
 assert other.property("visible") and other.property("text").startswith("Є ще 2 пристрої, не схожих на камеру"), other.property("text")
 assert find(root, "devicesSearchText")[0].property("text") == "Знайдено камер: 2"
 assert not find(root, "savedCard"), "saved devices are on the home screen only"
+# The found device described (owner, 2026-12-06, «А»): what it is, what the station will do; unknown said so.
+what = find(root, "foundCameraWhat")[0].property("text")
+assert what == "SSC30KQ · сенсор IMX335 · прошивка 2.6.06.17 · 192.168.1.21 · MAC 00:11:22:AA:BB:CC", what
+assert "перепрошиє з нуля" in find(root, "foundCameraPlan")[0].property("text")
+what = find(root, "foundCardWhat")[0].property("text")
+assert what == "SSC30KQ · сенсор невідомий · прошивка невідома · 192.168.1.50 · MAC 02:AA:BB:CC:DD:EE", what
+assert find(root, "foundCardPlan")[0].property("text").startswith("Потрібен пароль камери"), find(root, "foundCardPlan")[0].property("text")
 shown = texts(root)
 for gone in ("Камера 1", "Зробити активною", "Відомості", "Додати вручну"):
     assert gone not in shown, (gone, shown)
