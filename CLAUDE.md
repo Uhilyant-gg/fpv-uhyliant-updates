@@ -258,7 +258,9 @@
   ssc30kq_lite (split layout, Buildroot 2024.02.10, kernel 4.9.84) with agent/guard/forget/ZeroTier inside; video in
   stages: 1 Majestic unchanged, 2 Waybeam (no RTSP/temp/bitrate metric/night: push only, agent bridges its local
   HTTP API), 3 no Majestic = no first-setup page. Password + station key via U-Boot env at flash, never in the image.
-  8 owner decisions open on the page (recommended «А» each). Research notes: OpenIPC ZeroTier package is 1.14.1.
+  Own link on WireGuard (owner, 2026-12-06; in OpenIPC already): group server PC = hub, drone always dials out,
+  UPnP/IPv6 reachability check, rented relay only as fallback; ZeroTier 1.14.2 on the camera until then; ≈6–10 weeks.
+  10 owner decisions open on the page (recommended «А» each).
 - Release history 2.0.34…2.0.47 (what each release contained, the owner's test results) is in
   `docs/archive/RELEASE_HISTORY.md`; read it only when a question needs it. Still open from there: the map
   arrow vs trail mismatch in the simulation (2.0.45, not reproduced; maybe ask the owner for a screen
