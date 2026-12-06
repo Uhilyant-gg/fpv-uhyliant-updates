@@ -186,6 +186,17 @@
   LATER: Betaflight over MSP lacks home distance, battery %/cells and FAILSAFE in the station (MSP 106/108/
   109/130/STATUS flags). Next: PR 3 fake Starlink dish in the virtual camera (station must find a dish not only
   at 192.168.100.1). The OSD horizon (pitch 0, centre) does not lie on the photo's horizon (≈28 % from the top).
+- VIDEO QUALITY IN MOTION (owner chose «А», 2026-12-06; NOT released; NOT verified on hardware): bench
+  tools/video_bench (PR #311, developer tool, never packaged; real CC BY 3.0 FPV clips, x265 like the camera, VMAF
+  incl. worst moments; report tools/video_bench/REPORT_UA.md: 720p best from 1 Mbit/s, 30 fps beats 60 below 3–4
+  Mbit/s, GOP 0.5 s worse, 1 s ≈ 2 s, intra-refresh halves the peaks, long shutter is the biggest loss, display
+  sharpening +1.5…2.5). Display (PR #310): frame pacing frame_pacing.py (buffer 10–30 ms, a late frame shown at
+  once, ping 60–500 ms adds nothing) + D3D11VA decoding through PyAV (software fallback). Presets (PR #312, owner
+  «А»): 30 fps below 4 Mbit/s, 60 from 4, a full frame every 1 s; «Авто» drops 60→30 with the bitrate under 4
+  Mbit/s and goes back to 60 only from 4. «Чіткість відео» (PR #313): CAS sharpening in picture.frag on the GPU,
+  switch in the OSD settings, on by default. Test day: tools/test_day/motion.py (exposure cap, anti-flicker, 3DNR,
+  intra-refresh, GOP, 60 fps on the real SSC30KQ; plan section «Відео в русі»); D3D11VA on other video cards;
+  CAS GPU cost on a weak laptop. Majestic keys: shared notes video-quality-majestic-keys.md.
 - Release history 2.0.34…2.0.47 (what each release contained, the owner's test results) is in
   `docs/archive/RELEASE_HISTORY.md`; read it only when a question needs it. Still open from there: the map
   arrow vs trail mismatch in the simulation (2.0.45, not reproduced; maybe ask the owner for a screen
