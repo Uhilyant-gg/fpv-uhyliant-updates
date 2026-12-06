@@ -142,6 +142,17 @@ jobs:
           echo "::add-mask::$pw"
           curl -s -X POST --data-binary "налаштувати $pw" "http://$VCAM_HOST:8099/vcam/cmd"
           UH_TEST_CAMERA_PASSWORD="$pw" python test_day/collect.py --label ci-vcam --host "$VCAM_HOST" --seconds 5 --no-pc --out "$RUNNER_TEMP/test-day"
+          # Firmware comparison tool (tools/firmware_compare): the whole «measure» path on the virtual camera, one page.
+          UH_TEST_CAMERA_PASSWORD="$pw" python firmware_compare/compare.py measure --host "$VCAM_HOST" --kind official --label віртуальна --seconds 12 --out "$RUNNER_TEMP/compare/vcam.json"
+          python firmware_compare/compare.py report "$RUNNER_TEMP/compare/vcam.json" --out "$RUNNER_TEMP/compare/порівняння.html"
+          python -c "import json,sys; r=json.load(open(sys.argv[1])); v=r['video']; assert v['packets'] > 100 and v['fps'], v; print(json.dumps(r, ensure_ascii=False, indent=1))" "$RUNNER_TEMP/compare/vcam.json"
+      - name: Firmware comparison page
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: firmware-compare-vcam
+          path: ${{ runner.temp }}/compare
+          if-no-files-found: ignore
       - name: Virtual camera log
         if: always()
         run: |
