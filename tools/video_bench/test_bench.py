@@ -36,3 +36,14 @@ def test_stutter_counts_a_frame_held_one_refresh_too_long_as_a_jerk():
     shaky = [t + (0.012 if i % 10 == 0 else 0) for i, t in enumerate(even)]
     out = stutter.figures(shaky, even)
     assert out["screenJerksPct"] > 5 and out["maxOffMs"] >= 11.9
+
+
+def test_low_frame_rates_are_scored_both_ways_and_kept_out_of_the_usual_tables():
+    jobs = [(kbps, fps, opts) for kbps in (500,) for fps in (10, 30) for opts in ({}, {"score": "frames"})]
+    rows = [{**bench.BASE, **o, "scene": "a", "refFps": 60, "kbps": k, "size": "1280x720", "fps": f,
+             "vmaf": 80, "motionVmaf": 70 - (10 if f == 10 and not o else 0), "motionP5": 60, "worstSecond": 60}
+            for k, f, o in jobs]  # fmt: skip
+    assert set(bench.table(rows, bench.BASE, 60)) == {(500, "1280x720", 30)}, "10 fps stays in its own table"
+    assert bench.table(rows, {**bench.BASE, "score": "frames"}, 60, bench.LOW_FRAME_RATES)[(500, "1280x720", 10)]
+    text = "\n".join(bench.low_fps_section(rows, 60))
+    assert "| 0.5 | 10 | 100 | 70.0 (60.0) |" in text and "15% ширини" in text
