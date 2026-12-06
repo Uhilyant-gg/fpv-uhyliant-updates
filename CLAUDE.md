@@ -205,6 +205,15 @@
   `docs/archive/RELEASE_HISTORY.md`; read it only when a question needs it. Still open from there: the map
   arrow vs trail mismatch in the simulation (2.0.45, not reproduced; maybe ask the owner for a screen
   recording); unchecked items of earlier check lists carry over into each new «Тести» page.
+- 2.0.56 (2026-12-06): RELEASED to the test channel on «випускай» (PR #326, run 47684522621 green, 12.5 min with
+  the ffmpeg cache still empty on main; next releases ≈8 min: ffmpeg/pip cached, 7-Zip, LZMA threads, #324; check list
+  page «Тести 2.0.56»: https://claude.ai/artifact/NdswNtnutTBsbMWpJe5zLC, carries 2.0.55 items 2 and 6–55; owner's
+  2.0.55 result: 4 «так», «ні» = FPV-Uhyliant-Launcher.exe.old flagged as a trojan): the real SSC30KQ read as «-TEMP»
+  (status page «chip-temp»/«Network» taken as chip/firmware) → labels must stand alone and look like a chip/version,
+  else /metrics (#323); the .old launcher deleted at every start (#323); «✕» deletes a server not active without
+  moving to it (own group: networks deleted; shared network kept; no restart) + «other display» on the flight bar (#325).
+  ZeroTier: the owner thought it was off (only the tray UI was closed; the service runs from boot) — maybe say so in
+  the status line. NOT verified: the camera's add/flash on the real SSC30KQ, ✕ with several groups, two monitors.
 - 2.0.55 (2026-12-06): RELEASED to the test channel on «випускай» (PR #321, run 47678942332 green; check list page
   «Тести 2.0.55»: https://claude.ai/artifact/LZkppmW25XDAER4pgiKypm, carries every item of 2.0.54): Windows Defender
   quarantined the one-file launcher after 2.0.54 (false alarm) → launcher/helper now onedir with a bootloader compiled
