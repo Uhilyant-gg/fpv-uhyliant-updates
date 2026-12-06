@@ -567,12 +567,13 @@ ApplicationWindow {
             id: detachedPrimaryVideoOut
             anchors.fill: parent
             fillMode: extraWindows.mainDisplay.fill === true ? VideoOutput.PreserveAspectCrop : VideoOutput.PreserveAspectFit
-            layer.enabled: extraWindows.mainDisplay.adjusted === true || detachedPrimaryZoom.zoomed
-            layer.textureSize: detachedPrimaryZoom.textureSize(width, height)
+            layer.enabled: extraWindows.mainDisplay.adjusted === true || detachedPrimaryZoom.zoomed || station.videoSharpen === true
+            layer.textureSize: detachedPrimaryZoom.layerSize
             layer.smooth: true
             layer.effect: PictureEffect {
                 settings: extraWindows.mainDisplay
                 zoom: detachedPrimaryZoom.rect
+                sourceSize: detachedPrimaryZoom.layerSize
             }
             VideoZoom {
                 id: detachedPrimaryZoom
@@ -1164,7 +1165,7 @@ ApplicationWindow {
                         width: videoOut.width
                         height: videoOut.height
                         z: videoOut.z
-                        layer.enabled: extraWindows.mainDisplay.adjusted === true
+                        layer.enabled: extraWindows.mainDisplay.adjusted === true || station.videoSharpen === true
                         layer.effect: PictureEffect {
                             settings: extraWindows.mainDisplay
                         }
@@ -1224,12 +1225,13 @@ ApplicationWindow {
                     z: box ? extraRepeater.itemAt(w.mainSource).contentZ : 0
                     fillMode: VideoOutput.PreserveAspectFit
                     // The main stream's picture settings (its ⚙): brightness, contrast... on the graphics card; the wheel zoom.
-                    layer.enabled: extraWindows.mainDisplay.adjusted === true || mainZoom.zoomed
-                    layer.textureSize: mainZoom.textureSize(width, height)
+                    layer.enabled: extraWindows.mainDisplay.adjusted === true || mainZoom.zoomed || station.videoSharpen === true
+                    layer.textureSize: mainZoom.layerSize
                     layer.smooth: true
                     layer.effect: PictureEffect {
                         settings: extraWindows.mainDisplay
                         zoom: mainZoom.rect
+                        sourceSize: mainZoom.layerSize
                     }
                     // The wheel must reach its own zoom (owner, 2026-12-04: the main video did not zoom while the
                     // separate windows did); not over the setup photo.
@@ -2357,6 +2359,7 @@ ApplicationWindow {
                     anchors.fill: parent
                     anchors.margins: 16
                     video: videoRuntime.diagnostics
+                    decoder: player.decoder
                     telemetry: telemetryRuntime.telemetry
                     onCloseRequested: hardwarePopup.close()
                     onOpenFirmwareFor: function (deviceId) {

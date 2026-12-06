@@ -20,6 +20,8 @@ layout(std140, binding = 0) uniform buf {
     float grain;      // 0..1: a weak signal adds grain, rolling and torn lines ("noise" is reserved)
     float aspect;     // width / height
     float soft;       // 0..1: a weak preset in the simulation, a softer picture
+    float cas;        // 0 or 1: «Чіткість відео»: Catmull-Rom enlarging + contrast-adaptive sharpening (as AMD's CAS)
+    vec2 srcTexel;    // one pixel of the layer: the stream's own pixel while the shader enlarges the video
     vec4 zoom;        // the part of the picture shown: x, y, width, height (0,0,1,1 = all; the mouse wheel)
 };
 layout(binding = 1) uniform sampler2D source;
@@ -29,13 +31,40 @@ vec3 blurAt(vec2 uv, vec2 d) {
           + texture(source, uv + vec2(0.0, d.y)).rgb + texture(source, uv - vec2(0.0, d.y)).rgb) * 0.25;
 }
 
+// Catmull-Rom (bicubic) enlarging in 9 bilinear reads (the layer is sampled with linear filtering): sharper
+// than the video output's bilinear stretch, exact at the stream's own pixels.
+vec3 catmullRom(vec2 uv) {
+    vec2 size = 1.0 / srcTexel;
+    vec2 pos = uv * size;
+    vec2 p1 = floor(pos - 0.5) + 0.5;
+    vec2 f = pos - p1;
+    vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
+    vec2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+    vec2 w2 = f * (0.5 + f * (2.0 - 1.5 * f));
+    vec2 w3 = f * f * (-0.5 + 0.5 * f);
+    vec2 w12 = w1 + w2;
+    vec2 t0 = (p1 - 1.0) * srcTexel;
+    vec2 t3 = (p1 + 2.0) * srcTexel;
+    vec2 t12 = (p1 + w2 / w12) * srcTexel;
+    vec3 r = texture(source, vec2(t0.x, t0.y)).rgb * w0.x * w0.y
+           + texture(source, vec2(t12.x, t0.y)).rgb * w12.x * w0.y
+           + texture(source, vec2(t3.x, t0.y)).rgb * w3.x * w0.y
+           + texture(source, vec2(t0.x, t12.y)).rgb * w0.x * w12.y
+           + texture(source, vec2(t12.x, t12.y)).rgb * w12.x * w12.y
+           + texture(source, vec2(t3.x, t12.y)).rgb * w3.x * w12.y
+           + texture(source, vec2(t0.x, t3.y)).rgb * w0.x * w3.y
+           + texture(source, vec2(t12.x, t3.y)).rgb * w12.x * w3.y
+           + texture(source, vec2(t3.x, t3.y)).rgb * w3.x * w3.y;
+    return clamp(r, 0.0, 1.0);
+}
+
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 
 void main() {
     vec2 uv = zoom.xy + qt_TexCoord0 * zoom.zw;
     vec2 tx = texel * zoom.zw;  // one pixel of the zoomed picture
     vec4 px = texture(source, uv);
-    vec3 c = px.rgb;
+    vec3 c = cas > 0.0 ? catmullRom(uv) : px.rgb;
     if (blocks > 0.0) {
         float tick = floor(time * 7.0);
         vec2 grid = vec2(27.0 * aspect, 27.0);
@@ -57,6 +86,20 @@ void main() {
         c = mix(c, c * 0.55 + 0.25, grain * (1.0 - roll) * 0.6);
         float tear = step(0.985, hash(vec2(floor(uv.y * 60.0), floor(time * 12.0))));
         c = mix(c, texture(source, uv + vec2(0.04 * grain, 0.0)).rgb, tear);
+    }
+    if (cas > 0.0) {
+        // Contrast-adaptive sharpening: the weaker the local contrast, the more it sharpens; strong edges
+        // and the darkest/brightest spots are left almost alone (no halos, no clipping).
+        // The neighbours one stream pixel away: sharpening at the stream's own detail, not the screen's.
+        vec3 n = texture(source, uv - vec2(0.0, srcTexel.y)).rgb;
+        vec3 w = texture(source, uv - vec2(srcTexel.x, 0.0)).rgb;
+        vec3 e = texture(source, uv + vec2(srcTexel.x, 0.0)).rgb;
+        vec3 s = texture(source, uv + vec2(0.0, srcTexel.y)).rgb;
+        vec3 mn = min(c, min(min(n, w), min(e, s)));
+        vec3 mx = max(c, max(max(n, w), max(e, s)));
+        vec3 amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, vec3(1e-4)), 0.0, 1.0));
+        vec3 k = amp * (-1.0 / mix(8.0, 5.0, 0.6));
+        c = clamp((c + (n + w + e + s) * k) / (1.0 + 4.0 * k), 0.0, 1.0);
     }
     if (sharpness > 0.0)
         c += (c - blurAt(uv, tx)) * sharpness * 1.8;

@@ -19,6 +19,30 @@ from pathlib import Path
 FACTORY = ("root", "12345")
 TIMEOUT = 10
 
+# majestic's keys that decide blur and smoothness in motion (OpenIPC wiki: majestic-config.md, majestic-streamer.md,
+# majestic-encoder-tuning.md). On SigmaStar: isp.exposure = the LONGEST shutter auto-exposure may use, ms;
+# antiFlicker 50/60 holds the shutter to ≥10/8.3 ms; video0.noiseLevel = 3D noise reduction (0 off);
+# video0.intraLine = cyclic intra refresh; isp.sharpen/nr are HiSilicon/Goke only.
+MOTION_KEYS = (
+    ".isp.exposure",
+    ".isp.antiFlicker",
+    ".isp.aGain",
+    ".isp.sensorConfig",
+    ".isp.dis",
+    ".fpv.enabled",
+    ".video0.noiseLevel",
+    ".video0.intraLine",
+    ".video0.intraQp",
+    ".video0.sliceUnits",
+    ".video0.rcMode",
+    ".video0.gopSize",
+    ".video0.minQp",
+    ".video0.maxQp",
+    ".video0.fps",
+    ".video0.size",
+    ".video0.bitrate",
+)
+
 # name → command. Everything here only reads.
 FACTS = {
     "uname": "uname -a",
@@ -60,6 +84,10 @@ FACTS = {
     "modules": "lsmod 2>/dev/null | head -40",
     "dmesg_tail": "dmesg 2>/dev/null | tail -60",
     "metrics_local": "wget -q -T 3 -O - http://127.0.0.1/metrics 2>&1 | head -80",
+    # Video in motion (2026-12-05, tools/test_day/motion.py): what majestic holds for the shutter, flicker, noise
+    # reduction, intra refresh and rate control, and which of these keys this build knows (an empty answer: none).
+    "motion_settings": "for k in " + " ".join(MOTION_KEYS) + "; do echo \"$k=$(cli -g $k 2>&1)\"; done",
+    "majestic_schema": "wget -q -T 3 -O - http://127.0.0.1/api/v1/config.schema.json 2>&1 | head -c 60000",
 }
 
 # Once a second for N seconds: uptime, the whole CPU, each interesting process' ticks, load, memory, temperature.

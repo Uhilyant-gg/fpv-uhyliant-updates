@@ -9,7 +9,9 @@ QVideoSink: the recording, the broadcast, the link monitor, the zoom and the OSD
 Kept like Qt's MediaPlayer for the QML around it: source, videoOutput (or videoSink), play(), stop(),
 playing, playbackState (MediaPlayer's numbers), errorOccurred(error, errorString).
 The decoder runs in its own thread; only the newest decoded frame waits for the screen (an old one is
-dropped, never queued): the picture is never late because the screen was busy.
+dropped, never queued): the picture is never late because the screen was busy. A live stream's frames are paced
+(frame_pacing.py, 2026-12-05): each is shown at its own time in the stream plus a 10–30 ms buffer that follows how
+unevenly the frames come, so the picture moves evenly instead of in jerks.
 """
 
 from __future__ import annotations
@@ -25,6 +27,8 @@ from PySide6.QtCore import Property, QObject, QSize, QUrl, Signal, Slot
 from PySide6.QtMultimedia import QVideoFrame, QVideoFrameFormat, QVideoSink
 from PySide6.QtQml import QmlElement
 
+from frame_pacing import FramePacer, Presenter
+
 QML_IMPORT_NAME = "Uhyliant.Video"
 QML_IMPORT_MAJOR_VERSION = 1
 
@@ -39,6 +43,16 @@ UDP_OPEN_TIMEOUT_S = 4.0
 # background every UDP_RETRY_S and the picture moves back to it without a gap.
 PREFER_UDP_S = 0.3
 UDP_RETRY_S = 30.0
+
+
+def _decode(packet):
+    """The packet's frames; an error while the video card decodes turns hardware decoding off for this run."""
+    try:
+        return packet.decode()
+    except Exception:
+        if HW_DECODE["on"] and not HW_DECODE["failed"]:
+            HW_DECODE["failed"] = True  # software from the next open (the station's recovery opens it again)
+        raise
 
 
 class _Cancelled(Exception):
@@ -63,6 +77,34 @@ DEMUX_OPTIONS = {
     "reorder_queue_size": "0",
     "protocol_whitelist": "file,crypto,data,rtsp,rtp,udp,tcp",
 }
+
+
+# Hardware decoding (2026-12-05): on Windows the video card decodes (D3D11VA) and the frame comes back as NV12, which
+# the video output takes as it is. Measured on the owner's PC at 720p: 5.9 ms a frame and steady (software: 7.1 ms,
+# 11 ms at the 95th percentile), no frame held back. Where it cannot start, FFmpeg decodes in software by itself; a
+# decoding error with it on turns it off for this run (the station's recovery opens the video again in software).
+HW_DECODE = {"on": os.name == "nt", "failed": False}
+
+
+def hwaccel():
+    """FFmpeg's hardware decoding for av.open, or None (software)."""
+    if not HW_DECODE["on"] or HW_DECODE["failed"]:
+        return None
+    try:
+        from av.codec.hwaccel import HWAccel
+
+        return HWAccel(device_type="d3d11va", allow_software_fallback=True)
+    except Exception:  # noqa: BLE001 - an FFmpeg without it: software
+        return None
+
+
+def av_open(target, **kwargs):
+    import av
+
+    accel = hwaccel()
+    if accel is not None:
+        kwargs["hwaccel"] = accel
+    return av.open(target, **kwargs)
 
 
 def media_target(source: str) -> tuple[str, str | None]:
@@ -145,12 +187,10 @@ def open_pulled(target: str, options: dict):
         path = os.path.join(folder, f"pull-{forward}.sdp")
         with open(path, "w", encoding="ascii") as f:
             f.write(rtsp_udp.loopback_sdp(forward, session.media))
-        import av
-
         opts = {k: v for k, v in options.items() if k != "rtsp_transport"}
         # PLAY once FFmpeg listens on the relay's port: the camera's first packets (often a full frame) arrive.
         threading.Timer(PLAY_AFTER_S, session.play).start()
-        container = av.open(path, format="sdp", options=opts, timeout=(UDP_OPEN_TIMEOUT_S, READ_TIMEOUT_S))
+        container = av_open(path, format="sdp", options=opts, timeout=(UDP_OPEN_TIMEOUT_S, READ_TIMEOUT_S))
     except Exception:
         if relay is not None:
             relay.stop()
@@ -164,19 +204,31 @@ def open_pulled(target: str, options: dict):
     return _Pulled(container, session, relay, path)
 
 
+QT_FORMATS = {
+    "yuv420p": QVideoFrameFormat.PixelFormat.Format_YUV420P,
+    "yuvj420p": QVideoFrameFormat.PixelFormat.Format_YUV420P,
+    "nv12": QVideoFrameFormat.PixelFormat.Format_NV12,  # hardware decoding
+}
+
+
 def frame_to_qt(frame) -> QVideoFrame | None:
-    """A decoded PyAV frame as a QVideoFrame (YUV 4:2:0), copying each plane row by row only when the
-    line lengths differ."""
-    if frame.format.name not in ("yuv420p", "yuvj420p"):
-        frame = frame.reformat(format="yuv420p")
+    """A decoded PyAV frame as a QVideoFrame (YUV 4:2:0 or NV12 as it comes), copying each plane row by row only
+    when the line lengths differ."""
+    name = frame.format.name
+    if name not in QT_FORMATS:
+        frame, name = frame.reformat(format="yuv420p"), "yuv420p"
     width, height = frame.width, frame.height
-    out = QVideoFrame(QVideoFrameFormat(QSize(width, height), QVideoFrameFormat.PixelFormat.Format_YUV420P))
+    out = QVideoFrame(QVideoFrameFormat(QSize(width, height), QT_FORMATS[name]))
     if not out.map(QVideoFrame.MapMode.WriteOnly):
         return None
+    chroma_rows = (height + 1) // 2
+    if name == "nv12":  # Y, then U and V side by side: a full-width half-height plane
+        shapes = ((height, width), (chroma_rows, (width + 1) // 2 * 2))
+    else:
+        shapes = ((height, width), (chroma_rows, (width + 1) // 2), (chroma_rows, (width + 1) // 2))
     try:
-        for index, plane in enumerate(frame.planes[:3]):
-            rows = height if index == 0 else (height + 1) // 2
-            row_bytes = width if index == 0 else (width + 1) // 2
+        for index, (rows, row_bytes) in enumerate(shapes):
+            plane = frame.planes[index]
             src = memoryview(plane)
             dst = out.bits(index)
             src_line, dst_line = plane.line_size, out.bytesPerLine(index)
@@ -202,6 +254,7 @@ class LowLatencyPlayer(QObject):
     errorOccurred = Signal(int, str)
     transportChanged = Signal()
     primaryChanged = Signal()
+    decoderChanged = Signal()
     _frameReady = Signal(int)
     _ended = Signal(int, str, bool)
     _opened = Signal(int, str)
@@ -222,6 +275,11 @@ class LowLatencyPlayer(QObject):
         self._race_next = False
         self._primary = False  # the main flight video (Main.qml): its pulled relay feeds the link figures
         self.udp_retry_s = UDP_RETRY_S
+        self.pacing = True  # even frame pacing for live streams (off: each frame shown the moment it is decoded)
+        self._pacer = FramePacer()
+        self._presenter = None  # the pacing thread, while a live stream plays
+        self._direct_sink = None
+        self._decoder = ""  # "gpu" / "cpu": who decoded the last frame («Обладнання»)
         self._frameReady.connect(self._show)
         self._ended.connect(self._on_ended)
         self._opened.connect(self._on_opened)
@@ -251,6 +309,7 @@ class LowLatencyPlayer(QObject):
         if value is not self._output:
             self._output = value
             self._sink = None
+            self._direct_sink = None  # paced frames go the screen thread's way until the next play()
             self.videoOutputChanged.emit()
 
     videoOutput = Property(QObject, _get_output, _set_output, notify=videoOutputChanged)
@@ -261,6 +320,7 @@ class LowLatencyPlayer(QObject):
     def _set_sink(self, value):
         self._sink = value
         self._output = None
+        self._direct_sink = None  # paced frames go the screen thread's way until the next play()
         self.videoOutputChanged.emit()
 
     videoSink = Property(QObject, _get_sink, _set_sink, notify=videoOutputChanged)
@@ -287,6 +347,11 @@ class LowLatencyPlayer(QObject):
 
     primary = Property(bool, _get_primary, _set_primary, notify=primaryChanged)
 
+    @Property(str, notify=decoderChanged)
+    def decoder(self):
+        """Who decodes the video now: "gpu" (the video card: its frames come as NV12), "cpu" or "" (none yet)."""
+        return self._decoder
+
     @Property(str, notify=transportChanged)
     def transport(self):
         """How the video comes now: "udp", "tcp" (the spare way, bigger delay) or "" (not playing / a file)."""
@@ -298,12 +363,21 @@ class LowLatencyPlayer(QObject):
             return
         self._generation += 1
         generation = self._generation
+        self._stop_presenter()
+        target, fmt = media_target(self._source)
+        if self.pacing and (fmt == "sdp" or "://" in target):  # live video; a recorded file plays as before
+            self._pacer = FramePacer()
+            # The paced frame goes into the video output from the pacing thread itself, as Qt's own players do:
+            # a busy screen thread would otherwise shift it again. The sink is looked up here, on this thread.
+            self._direct_sink = self.sink()
+            self._presenter = Presenter(self._present_paced)
         self._set_state(PLAYING)
         threading.Thread(target=self._run, args=(generation, self._source), name="video-decoder", daemon=True).start()
 
     @Slot()
     def stop(self):
         self._generation += 1  # the running decoder sees it and ends; its frames are not shown any more
+        self._stop_presenter()
         with self._lock:
             self._pending = None
         self._set_playing(False)
@@ -313,8 +387,6 @@ class LowLatencyPlayer(QObject):
     # --- the decoder thread ---------------------------------------------------------------------------------
     @staticmethod
     def _open(source, transport=""):
-        import av
-
         target, fmt = media_target(source)
         options = dict(DEMUX_OPTIONS)
         if fmt is None and "://" not in target:
@@ -334,7 +406,7 @@ class LowLatencyPlayer(QObject):
             options["rtsp_transport"] = transport
             if transport == "udp":
                 open_timeout = UDP_OPEN_TIMEOUT_S
-        container = av.open(target, format=fmt, options=options, timeout=(open_timeout, READ_TIMEOUT_S))
+        container = av_open(target, format=fmt, options=options, timeout=(open_timeout, READ_TIMEOUT_S))
         stream = container.streams.video[0]
         # One decoding thread: FFmpeg's frame threads hold one frame each, so more threads = more delay.
         stream.codec_context.thread_type = "NONE"
@@ -354,6 +426,9 @@ class LowLatencyPlayer(QObject):
                 session, error = self._start(generation, source, "tcp")
         if session is not None:
             shown, error = self._pump(generation, source, session, ways != [""])
+        presenter = self._presenter
+        if presenter is not None and generation == self._generation:
+            presenter.flush()  # the last frame before the end is shown, then the end is reported
         self._ended.emit(generation, error, shown)
 
     def _start(self, generation, source, transport, cancel=None):
@@ -431,6 +506,7 @@ class LowLatencyPlayer(QObject):
         container, packets, transport, frame = session
         probe = None  # {"cancel": Event, "result": session or None, "done": Event}
         next_try = time.monotonic() + self.udp_retry_s
+        self._pacer.reset()  # a new stream: its clock starts anew
         self._opened.emit(generation, transport)
         try:
             while True:
@@ -450,6 +526,7 @@ class LowLatencyPlayer(QObject):
                         if probe["result"] is not None:  # UDP gets through again: the picture moves to it
                             _close(container)
                             container, packets, transport, frame = probe["result"]
+                            self._pacer.reset()
                             self._opened.emit(generation, transport)
                             probe = None
                             continue
@@ -461,7 +538,7 @@ class LowLatencyPlayer(QObject):
                     break
                 if generation != self._generation:
                     break
-                for frame_out in packet.decode():
+                for frame_out in _decode(packet):
                     if generation != self._generation:
                         break
                     shown = self._put(generation, frame_out) or shown
@@ -477,17 +554,50 @@ class LowLatencyPlayer(QObject):
 
     def _put(self, generation, frame):
         """The newest decoded frame waits for the screen; True when it was a picture."""
+        decoder = "gpu" if frame.format.name == "nv12" else "cpu"
+        if decoder != self._decoder:
+            self._decoder = decoder
+            self.decoderChanged.emit()
         qt_frame = frame_to_qt(frame)
         if qt_frame is None:
             return False
         if frame.time is not None:  # the frame's own time: which frame it is (the decode probe)
             qt_frame.setStartTime(int(frame.time * 1_000_000))
+        presenter = self._presenter
+        if presenter is not None:
+            presenter.push(self._pacer.due(frame.time), (generation, qt_frame))
+            return True
+        self._present((generation, qt_frame))
+        return True
+
+    def _present(self, item):
+        """The frame's moment came (the pacing thread) or it is shown at once (the decoder thread)."""
         with self._lock:
             first = self._pending is None
-            self._pending = (generation, qt_frame)
+            self._pending = item
         if first:
-            self._frameReady.emit(generation)
-        return True
+            self._frameReady.emit(item[0])
+
+    def _present_paced(self, item):
+        """The frame's moment came (the pacing thread): straight into the video output."""
+        sink = self._direct_sink
+        if sink is None:
+            self._present(item)
+            return
+        if item[0] != self._generation:
+            return
+        try:
+            sink.setVideoFrame(item[1])
+        except RuntimeError:  # the video output was deleted meanwhile (the window closed)
+            self._direct_sink = None
+            return
+        if not self._playing:
+            self._present((item[0], None))  # the screen thread notes that the picture plays
+
+    def _stop_presenter(self):
+        presenter, self._presenter = self._presenter, None
+        if presenter is not None:
+            presenter.stop()
 
     # --- on the GUI thread ----------------------------------------------------------------------------------
     def _show(self, _generation):
@@ -496,7 +606,7 @@ class LowLatencyPlayer(QObject):
         if pending is None or pending[0] != self._generation:
             return
         sink = self.sink()
-        if sink is not None:
+        if sink is not None and pending[1] is not None:
             sink.setVideoFrame(pending[1])
         self._set_playing(True)
 

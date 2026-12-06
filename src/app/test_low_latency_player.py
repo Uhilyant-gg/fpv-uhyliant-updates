@@ -92,7 +92,8 @@ def test_frames_go_into_the_sink_and_the_end_is_reported_like_a_player_error():
     player.play()
     assert player.playbackState == llp.PLAYING
     assert pump(lambda: errors)
-    assert shown and shown[-1] == 33333  # the newest frame, with its own time
+    # The newest frame, with its own time (paced: it may come a few ms after the end is known).
+    assert pump(lambda: shown and shown[-1] == 33333)
     assert errors == ["Відеопотік закінчився."] and container.closed
     assert player.playbackState == llp.STOPPED and not player.playing
 
@@ -271,3 +272,53 @@ def test_on_tcp_the_picture_moves_back_to_udp_when_it_gets_through():
     assert tcp_stream.closed, "the TCP session is closed once UDP plays"
     assert errors == []
     player.stop()
+
+
+@pytest.mark.parametrize("width,height", [(64, 48), (66, 38)])
+def test_a_hardware_decoded_nv12_frame_is_handed_on_as_nv12(width, height):
+    frame = av.VideoFrame(width, height, "nv12")
+    frame.planes[0].update(bytes([30]) * frame.planes[0].buffer_size)
+    frame.planes[1].update(bytes([90, 150]) * (frame.planes[1].buffer_size // 2))
+    out = llp.frame_to_qt(frame)
+    assert out is not None and out.pixelFormat() == llp.QT_FORMATS["nv12"]
+    assert out.map(QVideoFrame.MapMode.ReadOnly)
+    try:
+        assert out.bits(0)[0] == 30 and out.bits(1)[0] == 90 and out.bits(1)[1] == 150
+    finally:
+        out.unmap()
+
+
+def test_a_decoding_error_turns_hardware_decoding_off_for_the_run(monkeypatch):
+    monkeypatch.setitem(llp.HW_DECODE, "on", True)
+    monkeypatch.setitem(llp.HW_DECODE, "failed", False)
+
+    class Broken:
+        def decode(self):
+            raise ValueError("bad data")
+
+    with pytest.raises(ValueError):
+        llp._decode(Broken())
+    assert llp.HW_DECODE["failed"] and llp.hwaccel() is None
+
+
+def test_live_video_is_paced_and_a_recorded_file_is_not():
+    player = llp.LowLatencyPlayer(opener=lambda source, transport: (FakeContainer([]), None))
+    for source, paced in (("rtsp://camera/stream", True), ("file:///tmp/cam.sdp", True), ("file:///tmp/f.mp4", False)):
+        player.source = source
+        player.play()
+        assert (player._presenter is not None) == paced
+        player.stop()
+        assert player._presenter is None
+
+
+def test_the_player_says_who_decodes_the_video():
+    # «Обладнання» → the video line: «відеокарта» / «процесор» (owner, 2026-12-06).
+    player = llp.LowLatencyPlayer()
+    changes = []
+    player.decoderChanged.connect(lambda: changes.append(player.decoder))
+    assert player.decoder == ""
+    player._put(player._generation, av.VideoFrame(64, 48, "nv12"))
+    player._put(player._generation, av.VideoFrame(64, 48, "nv12"))
+    assert player.decoder == "gpu"
+    player._put(player._generation, av.VideoFrame(64, 48, "yuv420p"))
+    assert player.decoder == "cpu" and changes == ["gpu", "cpu"], "told only when it changes"

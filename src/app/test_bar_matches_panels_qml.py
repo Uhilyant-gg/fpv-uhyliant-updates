@@ -53,6 +53,13 @@ red, amber, green, grey = (bar.property(n).name() for n in ('red', 'amber', 'gre
 assert block.property('level') == 'ready' and block.property('value') == 'усе працює', block.property('value')
 assert child(hw, 'hardwareSummary').property('text').startswith('Усе працює')
 assert dot('hardwareCamera') == green
+# Who decodes the video (owner, 2026-12-06): the video card or the processor, on the camera's line.
+hw.setProperty('decoder', 'gpu')
+app.processEvents()
+assert 'відеокарта' in child(hw, 'hardwareCamera').property('value'), child(hw, 'hardwareCamera').property('value')
+hw.setProperty('decoder', 'cpu')
+app.processEvents()
+assert 'процесор' in child(hw, 'hardwareCamera').property('value')
 
 # A red line in the panel = red «Обладнання» with the reason (owner's screenshot: «усе працює» over a red line).
 bar.setProperty('video', {})
