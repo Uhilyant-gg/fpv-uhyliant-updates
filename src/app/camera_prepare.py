@@ -4,12 +4,15 @@ or any camera the station saved but has not prepared yet — the station prepare
 1. its own password (camera_passwords; skipped while the station is in a group: the group's other stations
    could not log in);
 2. our agent's program on the camera (started per session by camera_agent, never at boot: its key lives in RAM);
-3. the guard and the «forget at power-off» script (camera_guard);
+3. the guard and the «forget at power-off» script (camera_guard), then the FPV settings (camera_fpv);
 4. writes the station's id for the camera onto it (camera_identity: /etc/uhyliant-id, read back) and notes its MAC
    addresses, so a search knows it whatever its address; a camera that answers with another saved camera's id
    gives the two records their right addresses, one named first by another station keeps that id;
 5. checks that the camera's video answers (RTSP), then each part, and puts the camera on the home screen (owner: «пристрої з агентом автоматично додаються на
    головний екран»). The group's ZeroTier network is joined by the group's own flow once it is there.
+
+A camera with the official OpenIPC firmware (2026-12+) that has no password yet («needs-claim»: its page sends to
+/setup.html) gets nothing: a person sets the station's password there first («Додавання камери», camera_claim).
 
 Only a camera this station flashed from scratch (or, in a group, a station of the group did) is prepared (owner,
 2026-12-05; flash_mark): step 0 reads the camera's signed mark; a camera without a mark this station trusts gets
@@ -39,12 +42,14 @@ import time
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
 import camera_agent
+import camera_fpv
 import camera_guard
 import camera_identity
+import camera_refind
 import camera_setup
 import flash_mark
 
-VERSION = 1
+VERSION = 2  # 2: the FPV settings (camera_fpv)
 CHECK_MS = 10_000
 RETRY_S = 60.0
 RECHECK_S = 300.0
@@ -58,6 +63,7 @@ TEXT = {
     "no-access": "Не вдалося увійти на камеру: пароль не заводський (її підготувала інша станція або її видалено з архіву). Перепрошийте її: «Пристрої» → «Прошити через адаптер».",
     "archived-other": "На цій адресі відповідає камера з архіву. Перевірте, яка камера тут увімкнена.",
     "needs-flash": "Камеру треба прошити цією станцією",
+    "needs-claim": "Камера чекає першого налаштування: «Пристрої» → «Додати»",
 }
 # Why a camera needs flashing, for the hint under «Камеру треба прошити цією станцією».
 FLASH_REASON = {
@@ -122,6 +128,7 @@ class CameraPreparation(QObject):
         marks=None,
         forget_host=lambda host: None,
         busy=lambda device_id: False,
+        setup_check=lambda host: None,
     ):
         super().__init__()
         self._devices, self._passwords, self._shell = devices, passwords, shell
@@ -130,6 +137,8 @@ class CameraPreparation(QObject):
         self._host_for, self._video_check = host_for, video_check
         self._clock = clock
         self._marks, self._forget_host, self._busy_for = marks, forget_host, busy
+        # The official OpenIPC firmware (2026-12+) waits for a person on its own page first (route_discovery).
+        self._setup_check = setup_check
         self._flash = {}  # device id -> {"way": "network" / "adapter", "reason": ...} while it needs flashing
         self._checked = {}  # device id -> when its own password was last checked
         self._run_async = run_async
@@ -370,6 +379,9 @@ class CameraPreparation(QObject):
         if self._marks is not None:
             _, out = session.run(flash_mark.READ_COMMAND)
             info.update(flash_mark.parse_read(out))
+            # The token the station wrote into U-Boot before its own network flash (camera_refind).
+            _, out = session.run(camera_refind.READ_COMMAND)
+            info["token"] = str(out or "").strip()
         return dict(info, state="done")
 
     def _flash_decision(self, device_id, host, first):
@@ -391,7 +403,9 @@ class CameraPreparation(QObject):
         pending = self._marks.pending_for(device_id, set(macs) | camera_identity.known_macs(item))
         # Wiped: no mark, no station id, and the note written just before a network flash is gone too.
         wiped = not first.get("raw") and first.get("action") == "write" and not first.get("flashing", True)
-        if pending and wiped:
+        # A flash with a token: only the camera holding it is the one flashed (another wiped camera is not).
+        same = not pending.get("token") or first.get("token") == pending.get("token")
+        if pending and wiped and same:
             new = self._marks.make(macs)
             if new:
                 info = {"trust": "own", "by": flash_mark.station_id(new["pub"]), "at": new["at"], "grp": new["grp"]}
@@ -408,6 +422,12 @@ class CameraPreparation(QObject):
             if pending:
                 # The station flashed this camera from scratch: a new SSH key and the factory password are expected.
                 self._forget_host(host)
+            if self._setup_check(host) is True:
+                # No password yet (official OpenIPC since 2026-12): a person sets it on the camera's page, the
+                # station gives it (camera_claim through «Додавання камери»). Nothing can be done before.
+                result["state"] = "needs-claim"
+                self._finished.emit(device_id, result)
+                return
             # 0. Which camera answers here (its id on it): another saved one, or one another station named, is
             # not prepared under this record (best effort: one not logged into yet is looked at again in step 2).
             first = camera_setup.with_camera(
@@ -473,7 +493,12 @@ class CameraPreparation(QObject):
                 _, out = session.run(f"md5sum {camera_guard.GUARD} {camera_guard.FORGET} 2>/dev/null | cut -d' ' -f1")
                 rows = str(out).split()
                 guard = rows == [camera_guard.SCRIPT_MD5, camera_guard.FORGET_MD5]
-                return dict(ident, state="done", agent=agent, guard=guard)
+                # 4b. FPV settings in place of the surveillance defaults (never blocks the rest).
+                try:
+                    fpv = camera_fpv.summary(camera_fpv.apply(session))
+                except Exception:  # noqa: BLE001 - noted, the camera still works with its own settings
+                    fpv = {"ok": False, "missing": []}
+                return dict(ident, state="done", agent=agent, guard=guard, fpv=fpv)
 
             answer = camera_setup.with_camera(host, self._passwords.logins(host), self._shell, apply)
             if answer.get("state") == "no-access":
@@ -484,6 +509,7 @@ class CameraPreparation(QObject):
                 result.update(answer)
             else:
                 result.update(agent=bool(answer.get("agent")), guard=bool(answer.get("guard")))
+                result["fpv"] = answer.get("fpv") or {"ok": False, "missing": []}
                 result.update(id=bool(answer.get("id")), mac=answer.get("mac", ""), macs=answer.get("macs") or [])
                 # 5. The video answers.
                 self.progress.emit(device_id, "video")
@@ -509,6 +535,10 @@ class CameraPreparation(QObject):
             self._soon()
             return
         way, reason = result.pop("flashWay", ""), result.pop("flashReason", "")
+        if state == "needs-claim" and device_id not in self._driven:
+            set_onboarding = getattr(self._devices, "set_onboarding", None)
+            if callable(set_onboarding):
+                set_onboarding(device_id, "found")  # back to «Пристрої»: «Додати» shows the first-setup step
         if state == "needs-flash":
             self._flash[device_id] = {"way": way or "network", "reason": FLASH_REASON.get(reason, FLASH_REASON["none"])}
             if device_id not in self._driven:

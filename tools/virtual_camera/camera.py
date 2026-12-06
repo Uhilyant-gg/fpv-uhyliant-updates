@@ -155,8 +155,29 @@ class VirtualCamera:
     def login_matches(self, password: str) -> bool:
         return rootfs.login_matches(self.root, password)
 
-    def on_factory_login(self) -> bool:
-        return self.login_matches(rootfs.FACTORY_PASSWORD)
+    def claimed(self) -> bool:
+        """A password was set (official OpenIPC 2026-12+: no factory password, the first setup on /setup.html)."""
+        return rootfs.claimed(self.root)
+
+    def claim(self, password: str, ssh_key: str = "") -> bool:
+        """The camera's first-setup page saved (majestic.py POST /setup): a PERSON did it on the real camera."""
+        if self.claimed() or len(password) < 8:
+            return False
+        rootfs.set_password(self.root, password)
+        if ssh_key.strip():
+            keys = rootfs.inside(self.root, "/root/.ssh/authorized_keys")
+            keys.parent.mkdir(parents=True, exist_ok=True)
+            keys.write_text(ssh_key.strip() + "\n", encoding="utf-8")
+        self._event("setup", "first setup saved")
+        return True
+
+    def uboot(self) -> dict:
+        """U-Boot's settings (fw_printenv)."""
+        try:
+            text = rootfs.inside(self.root, rootfs.UBOOT_ENV).read_text(encoding="utf-8")
+        except OSError:
+            return {}
+        return dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
 
     def camera_id(self) -> str:
         try:
@@ -197,7 +218,8 @@ class VirtualCamera:
             "powered": self.powered,
             "ip": self.ip,
             "mac": self.mac,
-            "factoryLogin": self.on_factory_login(),
+            "claimed": self.claimed(),  # False = waits for its first setup (/setup.html)
+            "flashToken": self.uboot().get("uh_flash", ""),
             "cameraId": self.camera_id(),
             "boots": self.boots,
             "flashes": self.flashes,
@@ -257,12 +279,19 @@ class VirtualCamera:
             raise RuntimeError(f"still mounted under the camera: {left}")
 
     def build(self, fresh=False):
+        uboot = None
         if fresh and self.root.exists():
+            try:  # U-Boot's settings are not on the overlay: a flash or a reset keeps them
+                uboot = rootfs.inside(self.root, rootfs.UBOOT_ENV).read_text(encoding="utf-8")
+            except OSError:
+                uboot = None
             self._unmount_all()
             shutil.rmtree(self.root)
         if not rootfs.inside(self.root, "/bin/busybox").is_file():
             self.log("Будую файлову систему камери (як після прошивки)…")
             rootfs.build(self.root, self.mac, rootfs.busybox_path(self.state / "busybox"))
+            if uboot is not None:
+                rootfs.inside(self.root, rootfs.UBOOT_ENV).write_text(uboot, encoding="utf-8", newline="\n")
         else:
             rootfs.install_scripts(self.root, self.mac)  # the «firmware» part: always this tool's version
         rootfs.check_not_standalone(self.root)
@@ -379,7 +408,8 @@ class VirtualCamera:
         self.power_on()
 
     def factory_reset(self, new_key=False):
-        """Back to the camera as flashed: factory password 12345, no station id, no agent, guard or scripts.
+        """Back to the camera as flashed: no password (waits for its first setup), no station id, agent, guard or
+        scripts; U-Boot's settings stay.
         new_key=True also gives it a new SSH key (as a full reflash does: the station then refuses it as unsafe)."""
         was_on = self.powered
         self.power_off()

@@ -201,6 +201,30 @@
   «Авто» default lowest frames 10 (owner: «аж до 10»); bench stage «lowfps» shows the cost (PR #315). Test day: tools/test_day/motion.py (exposure cap, anti-flicker, 3DNR,
   intra-refresh, GOP, 60 fps on the real SSC30KQ; plan section «Відео в русі»); D3D11VA on other video cards;
   CAS GPU cost on a weak laptop. Majestic keys: shared notes video-quality-majestic-keys.md.
+- NEW OFFICIAL OPENIPC FIRMWARE (owner chose «А», 2026-12-06; NOT released; NOT verified on hardware except the
+  read-only /metrics + redirect check): the owner's SSC30KQ came back from «Прошивка з нуля» as OpenIPC 2.6.12.05-lite
+  at 192.168.0.2 (DHCP, new MAC 02:37:f2:b2:ee:0d) with NO factory password: every page → /setup.html until a PERSON
+  accepts the Majestic EULA and sets the root password (never automated: the station never posts /setup). Now:
+  route_discovery reads chip AND sensor from /metrics nodename «ssc30kq-imx335» (old «openipc-ssc30kq»), majestic's
+  /metrics counters count as OpenIPC, setup_pending() = `/` 302 → setup.html (search: setupRequired); camera_prepare
+  state «needs-claim» (nothing installed; outside the window → «Пристрої»); «Додавання камери» step «Перше
+  налаштування камери» (camera_add phase claim): the station's password (camera_passwords.claim_password, pending in
+  Credential Manager BEFORE it is shown), «Скопіювати пароль», «Відкрити сторінку камери», polls, logs in by itself;
+  another password typed / a camera set up by someone else (no-access) → phase «reset»: reset it on its page (or
+  «Прошити через адаптер»), the station goes on by itself. Network flash: camera_refind writes a token
+  `fw_setenv uh_flash` (+ `ethaddr` only when U-Boot has none) before sysupgrade -n, pending flash keeps token+host;
+  after the flash, if the old address is silent ≥40 s the window looks in this PC's networks + mDNS
+  ssc30kq-imx335.local (unclaimed → claim there; old builds → token over SSH), the token read after login proves the
+  camera (another token → «інша камера»); the record takes the address, a «found» duplicate there is forgotten. A
+  fresh new-firmware camera = 2 claims (before the flash, then after it: the wipe removes the password; same station
+  password both times). Later updates: openipc_upgrade `sysupgrade -k -r` (no -n, settings kept). Preparation
+  VERSION 2 adds camera_fpv over `cli` (only keys the camera has; missing ones noted in prepared.fpv): video0 1280x720,
+  gopSize 1, isp.slowShutter disabled, off: system.telemetry, onvif, jpeg, hls, video1, netip, webrtc STUN; watchdog
+  on. Virtual camera = the new firmware (no 12345, /setup.html stand-in, nodename, fw_setenv/U-Boot env kept across
+  flash/reset; console `налаштувати <пароль>`); e2e does both claims as «the person». NOT done: SSH key login (the
+  station's key onto the camera) — later. Test day: majestic key names vs /api/v1/config.schema.json, `cli` on the
+  new firmware, fw_setenv there, the claim with the real page, the owner's camera: reset on its page → claim → flash
+  with token → claim again.
 - Release history 2.0.34…2.0.47 (what each release contained, the owner's test results) is in
   `docs/archive/RELEASE_HISTORY.md`; read it only when a question needs it. Still open from there: the map
   arrow vs trail mismatch in the simulation (2.0.45, not reproduced; maybe ask the owner for a screen

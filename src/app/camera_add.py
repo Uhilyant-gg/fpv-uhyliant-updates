@@ -13,19 +13,31 @@ with one «Додати». The window then runs by itself, step after step:
   4. «Перевірка відео»;
   5. «Камера на головному екрані».
 
+The official OpenIPC firmware (2026-12+) has no factory password (owner, 2026-12-06, option «А»): it waits until
+a PERSON accepts its licence and sets a password on its own page (the page itself says no automation may accept
+it). The window then shows «Перше налаштування камери»: the password the station made for this camera (copied
+with one click), «Відкрити сторінку камери», and waits; once the page is done the station logs in with that
+password by itself. After the station's own flash (token in U-Boot: camera_refind) the camera is looked for in
+this PC's networks wherever it came back. A camera set up with a password the station does not know: the window
+asks to reset it on its page (or the adapter), and goes on by itself.
+
 A failure says a short reason and offers ONE action (try again / flash with the adapter / close); the camera goes
 back to «Пристрої». Nothing is asked that the station can find out itself.
 """
 
 from __future__ import annotations
 
+import threading
 import time
 
-from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
+from PySide6.QtCore import Property, QObject, QTimer, QUrl, Signal, Slot
+
+import camera_refind
 
 STEPS = (
     ("check", "Перевірка камери"),
     ("flash", "Прошивка з нуля"),
+    ("claim", "Перше налаштування камери"),
     ("prepare", "Підготовка: пароль, агент, сторож, ID"),
     ("video", "Перевірка відео"),
     ("home", "Камера на головному екрані"),
@@ -34,6 +46,9 @@ QUESTION = "Камеру буде прошито з нуля, все на ній
 WAIT_S = 360.0  # after a flash: the camera writes it (1–3 min) and boots again
 CHECK_S = 90.0  # the first look at the camera
 TICK_MS = 3000
+REFIND_AFTER_S = 40.0  # after a flash: the camera is looked for elsewhere when its address does not answer
+REFIND_EVERY_S = 15.0
+RESET_EVERY_S = 10.0  # waiting for a reset on the camera's page: looked at again so often
 
 TEXT = {
     "check": "Перевіряю камеру…",
@@ -44,6 +59,13 @@ TEXT = {
     "video": "Перевіряю відео…",
     "done": "✓ Камера на головному екрані",
     "adapter": "Прошийте камеру через адаптер або програматор. Після прошивки станція знайде її й продовжить сама.",
+    "claim": "Камера з новою прошивкою OpenIPC чекає першого налаштування. Його робить людина на сторінці камери: "
+    "прочитайте й прийміть ліцензію, вставте пароль станції в обидва поля й збережіть. Далі станція продовжить сама.",
+    "reset": "Камеру вже налаштовано з паролем, якого станція не знає. Скиньте її до заводських налаштувань на її "
+    "сторінці — станція побачить це й продовжить сама. Або прошийте її через адаптер.",
+    "reset-claim": "Камера не приймає пароль станції: на її сторінці, мабуть, вписано інший. Скиньте її до заводських "
+    "налаштувань на її сторінці й вставте пароль станції ще раз — далі станція продовжить сама.",
+    "refind": "Шукаю камеру в мережі: після прошивки вона могла отримати іншу адресу…",
 }
 FAIL = {
     "unreachable": "Камера не відповідає. Перевірте живлення й мережу.",
@@ -53,6 +75,8 @@ FAIL = {
     "archived-other": "На цій адресі відповідає камера з архіву.",
     "gone": "Камеру більше не видно в списку пристроїв.",
     "failed": "Не вдалося підготувати камеру.",
+    "other-camera": "На цій адресі інша камера, не та, що прошивалась.",
+    "no-vault": "Немає сховища паролів Windows: станції ніде зберегти пароль камери.",
 }
 ACTION = {"retry": "Спробувати ще раз", "adapter": "Прошити через адаптер", "close": "Закрити"}
 
@@ -60,9 +84,42 @@ ACTION = {"retry": "Спробувати ще раз", "adapter": "Прошит�
 class CameraAdd(QObject):
     changed = Signal()
 
-    def __init__(self, devices, prepare, reflash, clock=time.monotonic, timer=True, wait_s=WAIT_S):
+    _checked = Signal(str, "QVariantMap")  # (kind, answer) from a background look at the camera
+
+    def __init__(
+        self,
+        devices,
+        prepare,
+        reflash,
+        clock=time.monotonic,
+        timer=True,
+        wait_s=WAIT_S,
+        passwords=None,
+        shell=None,
+        marks=None,
+        setup_check=lambda host: None,
+        refind=None,
+        open_url=None,
+        copy_text=None,
+        run_async=True,
+    ):
         super().__init__()
         self._devices, self._prepare, self._reflash = devices, prepare, reflash
+        self._passwords, self._shell, self._marks = passwords, shell, marks
+        self._setup_check = setup_check  # route_discovery.setup_pending: True = waits for its first setup
+        self._refind = refind  # (device id, token, cancel) -> {'host', 'setup'} or {} (camera_refind.find)
+        self._open_url, self._copy_text = open_url, copy_text
+        self._run_async = run_async
+        self._claim_host = ""
+        self._claim_why = "claim"  # claim / reset / reset-claim: the text of the person's step
+        self._claimed = False  # a first setup was done in this add
+        self._copied = False
+        self._looking = False  # a background look at the camera runs
+        self._looked_at = -1e9
+        self._flashed_at = 0.0
+        self._refound = False
+        self._cancel = threading.Event()
+        self._checked.connect(self._on_checked)
         self._clock, self._wait_s = clock, wait_s
         self._shown = False
         self._id = ""
@@ -123,7 +180,29 @@ class CameraAdd(QObject):
             return TEXT["confirm-adapter" if self._adapter_way else "confirm"]
         if self._phase == "flash":
             return str((self._reflash.stateFor(self._id) or {}).get("text") or "Прошиваю камеру…")
+        if self._phase == "claim":
+            return TEXT["claim"]
+        if self._phase == "reset":
+            return TEXT[self._claim_why if self._claim_why in ("reset", "reset-claim") else "reset"]
+        if self._phase == "reboot" and self._refound is False and self._looking:
+            return TEXT["refind"]
         return TEXT.get(self._phase, "")
+
+    @Property(str, notify=changed)
+    def claimPassword(self):
+        """The password the person types on the camera's first-setup page (made and stored by the station)."""
+        if self._phase != "claim" or self._passwords is None:
+            return ""
+        return self._passwords.claim_password(self._id)
+
+    @Property(str, notify=changed)
+    def pageHost(self):
+        """The camera's address for «Відкрити сторінку камери» (where it waits for its first setup)."""
+        return self._claim_host or self._host
+
+    @Property(bool, notify=changed)
+    def copied(self):
+        return self._copied
 
     @Property(str, notify=changed)
     def action(self):
@@ -142,6 +221,8 @@ class CameraAdd(QObject):
             "flash": "flash",
             "reboot": "flash",
             "adapter": "flash",
+            "claim": "claim" if self._flashed else "check",
+            "reset": "check" if not self._flashed else "claim",
             "prepare": "prepare",
             "video": "video",
             "done": "home",
@@ -153,12 +234,16 @@ class CameraAdd(QObject):
             if self._phase == "done" or index < at:
                 state = "ok"
             elif index == at:
-                state = "fail" if self._phase == "failed" else ("ask" if self._phase == "confirm" else "work")
+                asking = self._phase in ("confirm", "claim", "reset")
+                state = "fail" if self._phase == "failed" else ("ask" if asking else "work")
             else:
                 state = "wait"
+            note = ""
             if key == "flash" and self._skipped_flash and state == "ok":
-                state = "skip"
-            out.append({"key": key, "title": title, "state": state})
+                state, note = "skip", "не потрібна, камеру прошила ваша станція"
+            if key == "claim" and not self._claimed and state == "ok":
+                state, note = "skip", "не потрібне"
+            out.append({"key": key, "title": title, "state": state, "note": note})
         return out
 
     # --- the person's buttons ---------------------------------------------------------------------------
@@ -171,6 +256,8 @@ class CameraAdd(QObject):
             return
         self._id, self._host, self._shown = device_id, str(item.get("host") or ""), True
         self._skipped_flash = self._flashed = self._adapter_way = False
+        self._claimed = self._copied = self._refound = False
+        self._claim_host, self._claim_why = "", "claim"
         if self._added(item):
             self._set("done")
             return
@@ -187,6 +274,28 @@ class CameraAdd(QObject):
             self._set("adapter")
             return
         self._flash()
+
+    @Slot()
+    def copyPassword(self):
+        """«Скопіювати пароль»: the station's password for this camera to the clipboard."""
+        password = self.claimPassword
+        if password and self._copy_text is not None:
+            self._copy_text(password)
+            self._copied = True
+            self.changed.emit()
+
+    @Slot()
+    def openPage(self):
+        """«Відкрити сторінку камери» in the system browser (its first-setup page, or its reset)."""
+        host = self.pageHost
+        if host and self._open_url is not None:
+            self._open_url(QUrl(f"http://{'[' + host + ']' if ':' in host else host}/"))
+
+    @Slot()
+    def adapter(self):
+        """«Прошити через адаптер» beside the reset advice."""
+        if self._phase == "reset":
+            self._set("adapter")
 
     @Slot()
     def act(self):
@@ -206,7 +315,7 @@ class CameraAdd(QObject):
     def close(self):
         """Hides the window. While the camera is being flashed or prepared that goes on (the home screen says
         «Готую камеру…»); before or after, the camera stays in «Пристрої»."""
-        if self._phase in ("check", "confirm", "adapter", "failed"):
+        if self._phase in ("check", "confirm", "adapter", "failed", "claim", "reset"):
             self._give_back()
             self._phase = ""
         self._shown = False
@@ -260,6 +369,8 @@ class CameraAdd(QObject):
 
     def _prepare_now(self):
         self._deadline = self._clock() + self._wait_s
+        if self._flashed:
+            self._flashed_at = self._clock()
         self._set("prepare" if not self._flashed else "reboot")  # first: set_onboarding below calls _update
         self._devices.set_onboarding(self._id, "adding")
         self._prepare.drive(self._id)
@@ -279,10 +390,22 @@ class CameraAdd(QObject):
     @Slot()
     def tick(self):
         """After a flash the camera is away for a while: preparation is tried again until it answers."""
+        if self._phase == "claim":
+            self._look("claim", self._claim_host)
+            return
+        if self._phase == "reset":
+            if self._claim_host and self._clock() - self._looked_at >= RESET_EVERY_S:
+                self._look("claim", self._claim_host)  # found elsewhere after the flash: looked at there
+            elif not self._prepare.busy_with(self._id) and self._clock() - self._looked_at >= RESET_EVERY_S:
+                self._looked_at = self._clock()
+                self._prepare.drive(self._id)  # reset on its page: waits for its first setup, or the old login
+            return
         if self._phase not in ("check", "reboot", "prepare", "video") or not self._id:
             return
         if self._prepare.busy_with(self._id) or self._reflash.busy(self._id):
             return
+        if self._phase == "reboot" and self._flashed and self._should_refind():
+            self._look("refind", "")
         if self._phase == "check":
             if self._clock() >= self._deadline:  # never looked at (not in this PC's networks, no agent build)
                 self._fail("check", FAIL["unreachable"], "retry")
@@ -294,7 +417,11 @@ class CameraAdd(QObject):
             self._update()
 
     def _update(self):
-        if not self._id or self._phase in ("", "done", "failed", "confirm", "adapter"):
+        if self._phase == "reset" and self._id and not self._prepare.busy_with(self._id):
+            state = (self._prepare.states or {}).get(self._id, "")
+            if state and state not in ("no-access", "failed"):
+                self._phase = "check"  # reset (or set up) on its page: on as a first look
+        if not self._id or self._phase in ("", "done", "failed", "confirm", "adapter", "claim", "reset"):
             return
         item = self._item()
         if not item:
@@ -327,10 +454,17 @@ class CameraAdd(QObject):
             return
         state = (self._prepare.states or {}).get(self._id, "")
         late = self._clock() >= self._deadline
+        if state == "needs-claim":
+            self._claim(str(item.get("host") or self._host))
+            return
         if self._phase == "check":
-            if state == "needs-flash" or state == "no-access":
+            if state == "no-access":
+                self._claim_why = "reset"
+                self._looked_at = self._clock()
+                self._set("reset")
+            elif state == "needs-flash":
                 way = (self._prepare.flashFor(self._id) or {}).get("way", "network")
-                self._adapter_way = state == "no-access" or way == "adapter"
+                self._adapter_way = way == "adapter"
                 self._set("confirm")
             elif state == "failed":
                 self._fail("check", FAIL["unreachable"], "retry")
@@ -349,3 +483,106 @@ class CameraAdd(QObject):
                 self._fail("prepare", FAIL["failed"], "retry")
             else:
                 self._fail("flash", FAIL["not-flashed"], "adapter")
+
+    # --- the first setup (official OpenIPC 2026-12+) and the camera found again after a flash ----------------
+    def _token(self) -> str:
+        if self._marks is None:
+            return ""
+        return str((self._marks.pending_for(self._id) or {}).get("token") or "")
+
+    def _claim(self, host):
+        if self._passwords is None or not self._passwords.claim_password(self._id):
+            self._fail("claim" if self._flashed else "check", FAIL["no-vault"], "close")
+            return
+        self._claim_host, self._claim_why, self._copied = host, "claim", False
+        self._set("claim")
+
+    def _should_refind(self) -> bool:
+        if self._refind is None or self._looking or not self._token():
+            return False
+        state = (self._prepare.states or {}).get(self._id, "")
+        now = self._clock()
+        late = now - self._flashed_at >= REFIND_AFTER_S and now - self._looked_at >= REFIND_EVERY_S
+        return state in ("failed", "") and late
+
+    def _look(self, kind, host):
+        """A look at the camera in the background (SSH and HTTP block): its answer comes back to _on_checked."""
+        if self._looking:
+            return
+        self._looking, self._looked_at = True, self._clock()
+        device_id, token = self._id, self._token()
+
+        def work():
+            answer = {}
+            try:
+                if kind == "claim":
+                    answer = {"setup": self._setup_check(host)}
+                    if answer["setup"] is False and self._passwords is not None and self._shell is not None:
+                        answer.update(camera_refind.read(host, self._passwords.own(device_id), self._shell))
+                else:
+                    answer = dict(self._refind(device_id, token, self._cancel) or {})
+            except Exception:  # noqa: BLE001 - looked at again at the next tick
+                answer = {}
+            self._checked.emit(kind, dict(answer, device=device_id, host=answer.get("host") or host))
+
+        if self._run_async:
+            threading.Thread(target=work, name="camera-add-look", daemon=True).start()
+        else:
+            work()
+
+    def _on_checked(self, kind, answer):
+        self._looking = False
+        if answer.get("device") != self._id:
+            return
+        host = str(answer.get("host") or "")
+        if kind == "refind":
+            if self._phase != "reboot" or not host:
+                self.changed.emit()
+                return
+            self._refound = True
+            if answer.get("setup"):
+                self._claim(host)  # its token is read once the person has set it up
+            else:
+                self._take(host)
+            return
+        if self._phase == "reset" and answer.get("setup") is True:
+            self._claim(host)  # reset on its page: the station's password once more
+            return
+        if self._phase != "claim" or answer.get("setup") is not False:
+            return  # still on its first-setup page (or no answer yet)
+        state = answer.get("state")
+        if state == "ok":
+            token = self._token()
+            if token and answer.get("token") != token:
+                self._fail("claim", FAIL["other-camera"], "retry")
+                return
+            self._claimed = True
+            self._take(host)
+        elif state == "no-access":
+            # Set up with another password than the station's: reset there and paste the station's again.
+            self._claim_why = "reset-claim"
+            self._set("reset")
+
+    def _take(self, host):
+        """The camera answers at ``host``: this record takes the address (a «found» record a search made for it
+        there meanwhile is forgotten) and preparation goes on at once."""
+        item = self._item()
+        if host and host != str(item.get("host") or ""):
+            for other in list(self._devices.items):
+                if other.get("id") != self._id and other.get("host") == host and not other.get("archived"):
+                    if other.get("onboardingState") == "found" and callable(
+                        getattr(self._devices, "forgetDevice", None)
+                    ):
+                        self._devices.forgetDevice(other["id"])
+            self._devices.take_host(self._id, host, "")
+            self._host = host
+        self._claim_host = ""
+        self._prepare.drive(self._id)  # first: its answer from before the setup is dropped
+        if not self._flashed:
+            # Set up before any flash: a first look (is it flashed by this station?) as at «Додати».
+            self._deadline = self._clock() + CHECK_S
+            self._set("check")
+        else:
+            self._deadline = self._clock() + self._wait_s
+            self._set("prepare")
+            self._devices.set_onboarding(self._id, "adding")

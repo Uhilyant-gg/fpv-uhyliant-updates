@@ -141,7 +141,11 @@ class RouteDiscoveryTests(unittest.TestCase):
     @patch("route_discovery._tcp_open", return_value=False)
     @patch("route_discovery._fetch")
     def test_config_does_not_invent_stream_urls(self, fetch, tcp_open):
-        fetch.side_effect = [(b'{"video0":{"codec":"h264"},"system":{"platform":"ssc30kq"}}', 200), (None, 0)]
+        fetch.side_effect = [
+            (b'{"video0":{"codec":"h264"},"system":{"platform":"ssc30kq"}}', 200),
+            (None, 0),
+            (None, 0),
+        ]
         r = fingerprint("192.168.1.50", threading.Event())
         self.assertTrue(r["openipc"])
         self.assertEqual(r["streams"], [])
@@ -159,7 +163,11 @@ class RouteDiscoveryTests(unittest.TestCase):
     @patch("route_discovery._tcp_open", return_value=False)
     @patch("route_discovery._fetch")
     def test_nested_generic_version_is_not_majestic_version(self, fetch, tcp_open):
-        fetch.side_effect = [(b'{"video0":{"version":"99"},"system":{"platform":"ssc30kq"}}', 200), (None, 0)]
+        fetch.side_effect = [
+            (b'{"video0":{"version":"99"},"system":{"platform":"ssc30kq"}}', 200),
+            (None, 0),
+            (None, 0),
+        ]
         self.assertEqual(fingerprint("192.168.1.50", threading.Event())["identity"]["majestic"], "")
 
     @patch("route_discovery._tcp_open", return_value=False)
@@ -220,6 +228,63 @@ class RouteDiscoveryTests(unittest.TestCase):
         from camera_onboarding import camera_onboarding
 
         self.assertTrue(camera_onboarding({**r, "identity": {**r["identity"], "firmware": "v1"}})["stageable"])
+
+
+NEW_METRICS = (
+    b'node_uname_info{domainname="(null)",machine="armv7l",nodename="ssc30kq-imx335",release="4.9.84"} 1\n'
+    b"# HELP venc0_bitrate_kbps Bitrate the first venc channel was given, kbit/s\nvenc0_bitrate_kbps 4096\n"
+)
+
+
+class NewOfficialFirmwareTests(unittest.TestCase):
+    """The official OpenIPC firmware since 2026-12 (the owner's SSC30KQ after «Прошивка з нуля», 2026-12-06)."""
+
+    def test_nodename_gives_chip_and_sensor(self):
+        from route_discovery import _metrics_identity
+
+        self.assertEqual(_metrics_identity(NEW_METRICS.decode()), ("ssc30kq", "imx335"))
+        self.assertEqual(_metrics_identity('node_uname_info{nodename="openipc-ssc30kq"} 1'), ("ssc30kq", ""))
+        self.assertEqual(_metrics_identity('node_uname_info{nodename="my-camera"} 1'), ("", ""))
+
+    @patch("route_discovery.setup_pending", return_value=False)
+    @patch("route_discovery._tcp_open", return_value=False)
+    @patch("route_discovery._fetch")
+    def test_login_on_every_page_still_recognised_from_metrics(self, fetch, tcp_open, setup):
+        fetch.side_effect = [(None, 401), (None, 401), (NEW_METRICS, 200)]
+        r = fingerprint("192.168.0.2", threading.Event())
+        self.assertTrue(r["openipc"] and r["identityVerified"])
+        self.assertTrue(r["authRequired"], "a login is still needed")
+        self.assertEqual((r["identity"]["platform"], r["identity"]["sensor"]), ("ssc30kq", "imx335"))
+
+    @patch("route_discovery.setup_pending", return_value=True)
+    @patch("route_discovery._tcp_open", side_effect=lambda host, port, cancel: port == 80)
+    @patch("route_discovery._fetch")
+    def test_camera_waiting_for_its_first_setup(self, fetch, tcp_open, setup):
+        fetch.side_effect = [(NEW_METRICS, 200)]
+        r = fingerprint("192.168.0.2", threading.Event())
+        self.assertTrue(r["setupRequired"] and r["openipc"] and r["identityVerified"])
+        self.assertFalse(r["authRequired"])
+        self.assertEqual(r["identity"]["sensor"], "imx335")
+        self.assertEqual(fetch.call_count, 1, "only /metrics: every other page sends to /setup.html")
+
+    def test_setup_pending_reads_the_redirect_without_following_it(self):
+        import urllib.error
+
+        import route_discovery
+
+        def answer(location, code=302):
+            def opener(request, timeout):
+                raise urllib.error.HTTPError(request.full_url, code, "x", {"Location": location}, None)
+
+            return opener
+
+        with patch.object(route_discovery._NO_REDIRECT, "open", side_effect=answer("/setup.html")):
+            self.assertIs(route_discovery.setup_pending("192.168.0.2"), True)
+        with patch.object(route_discovery._NO_REDIRECT, "open", side_effect=answer("/cgi-bin/live.cgi")):
+            self.assertIs(route_discovery.setup_pending("192.168.0.2"), False)
+        with patch.object(route_discovery._NO_REDIRECT, "open", side_effect=OSError("down")):
+            self.assertIsNone(route_discovery.setup_pending("192.168.0.2"))
+        self.assertIsNone(route_discovery.setup_pending("8.8.8.8"), "never outside the private network")
 
 
 if __name__ == "__main__":

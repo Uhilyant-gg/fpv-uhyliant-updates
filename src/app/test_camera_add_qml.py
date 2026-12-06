@@ -31,7 +31,7 @@ add.start("c1")
 prepare.say("c1", "needs-flash")
 settle()
 root = v.rootObject()
-assert len(find(root, "cameraAddStep")) == 5
+assert len(find(root, "cameraAddStep")) == 6
 assert find(root, "cameraAddQuestion")[0].property("visible")
 assert not find(root, "cameraAddAction")[0].property("visible"), "no action while asking"
 shot = os.environ.get("CAMERA_ADD_SHOT")
@@ -43,6 +43,25 @@ settle()
 assert not find(root, "cameraAddQuestion")[0].property("visible")
 action = find(root, "cameraAddAction")[0]
 assert action.property("visible") and action.property("text") == "Спробувати ще раз"
+# The first setup on the camera's page (official OpenIPC 2026-12+): the station's password, copy, open the page.
+add2, devices2, prepare2, reflash2, now2, setup2, read2, opened2, copied2 = t.make_new()
+v.rootContext().setContextProperty("cameraAdd", add2)
+add2.start("c1")
+prepare2.say("c1", "needs-claim")
+settle()
+claim = find(root, "cameraAddClaim")[0]
+assert claim.property("visible") and not find(root, "cameraAddQuestion")[0].property("visible")
+assert find(root, "cameraAddPassword")[0].property("text") == "Abcdefghij2345678901"
+shot = os.environ.get("CAMERA_CLAIM_SHOT")
+if shot:
+    v.grabWindow().save(shot)
+copy = find(root, "cameraAddCopy")[0]
+add2.copyPassword(); settle()
+assert copied2 == ["Abcdefghij2345678901"] and copy.property("text") == "✓ Скопійовано"
+prepare2.say("c1", "no-access")
+add2.close()
+add2.start("c1"); prepare2.say("c1", "no-access"); settle()
+assert find(root, "cameraAddReset")[0].property("visible") and not claim.property("visible")
 print("ok")
 """
 

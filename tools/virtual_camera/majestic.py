@@ -7,24 +7,52 @@ GET  /night/on|off|toggle  night mode
 GET  /metrics              Prometheus text, no login (venc bitrate, isp, load)
 GET  /cgi-bin/status.cgi   the OpenIPC web page's status (chip, sensor, firmware)
 
+Like the official OpenIPC firmware since 2026-12 the camera has no factory password: until its first setup every page
+but /metrics sends to /setup.html (302), where a PERSON accepts the licence and sets the root password (this stand-in
+page: POST /setup with accept=1, password and password2 of ≥ 8 characters, an optional SSH key; the station itself
+never posts it).
+
 /etc/majestic.yaml keeps two levels («section:» then «  key: value»), which is all ``cli`` and the station need.
 """
 
 from __future__ import annotations
 
 import base64
+import html
 import json
 import random
 import re
 import threading
+import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+
+SETUP_PAGE = """<!DOCTYPE html><html><head><meta charset="utf-8"><title>OpenIPC: first setup</title></head><body>
+<h1>Virtual camera: first setup</h1>
+<p>A stand-in for the official firmware's page. On a real camera a person reads and accepts the Majestic licence
+there; the station never fills that page in.</p>
+<form method="post" action="/setup">
+<label><input type="checkbox" name="accept" value="1"> I accept the licence</label><br>
+<label>Root password <input type="password" name="password" minlength="8"></label><br>
+<label>Again <input type="password" name="password2" minlength="8"></label><br>
+<label>SSH public key (optional) <textarea name="sshkey"></textarea></label><br>
+<button type="submit">Save</button>
+</form>{note}</body></html>"""
 
 
 def default_config() -> dict:
     return {
-        "system": {"webPort": 80, "httpsPort": 443, "logLevel": "error", "buffer": 1024},
-        "isp": {"sensorConfig": "/etc/sensors/imx335_fpv.bin", "exposure": 7, "antiFlicker": "disabled"},
+        # The official firmware's surveillance defaults that «Підготовка камери» turns off (camera_fpv).
+        "system": {"webPort": 80, "httpsPort": 443, "logLevel": "error", "buffer": 1024, "telemetry": True},
+        "isp": {
+            "sensorConfig": "/etc/sensors/imx335_fpv.bin",
+            "exposure": 7,
+            "antiFlicker": "disabled",
+            "slowShutter": "medium",
+        },
+        "onvif": {"enabled": True},
+        "jpeg": {"enabled": True},
+        "hls": {"enabled": True},
         "video0": {
             "enabled": True,
             "codec": "h265",
@@ -152,7 +180,7 @@ def status_page() -> str:
         "<tr><td>Platform:</td><td>ssc30kq</td></tr>"
         "<tr><td>SoC:</td><td>ssc30kq</td></tr>"
         "<tr><td>Sensor:</td><td>imx335</td></tr>"
-        "<tr><td>Firmware:</td><td>2.6.virtual</td></tr>"
+        "<tr><td>Firmware:</td><td>2.6.12.05-lite (virtual)</td></tr>"
         "<tr><td>Majestic:</td><td>virtual</td></tr>"
         "</table></body></html>"
     )
@@ -169,7 +197,13 @@ def metrics_text(camera) -> str:
     except OSError:
         pass
     one, five, fifteen = (load.split() + ["0", "0", "0"])[:3]
+    from . import rootfs
+
     return (
+        "# HELP node_uname_info Labeled system information as provided by the uname system call.\n"
+        "# TYPE node_uname_info gauge\n"
+        'node_uname_info{domainname="(null)",machine="armv7l",'
+        f'nodename="{rootfs.NODENAME}",release="4.9.84",sysname="Linux",version="#2 SMP PREEMPT"}} 1\n'
         "# HELP venc0_bitrate_kbps Bitrate of the main stream\n"
         "# TYPE venc0_bitrate_kbps gauge\n"
         f"venc0_bitrate_kbps {sent}\n"
@@ -212,11 +246,23 @@ def handler(camera):
                 return False
             return user == "root" and camera.login_matches(password)
 
+        def _redirect(self, where):
+            self.send_response(302)
+            self.send_header("Location", where)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
         def do_GET(self):
             path = self.path.split("?", 1)[0]
             camera.note_http(self.command, path)
             if path == "/metrics":
                 return self._send(200, metrics_text(camera), "text/plain; version=0.0.4")
+            if not camera.claimed():
+                if path == "/setup.html":
+                    return self._send(200, SETUP_PAGE.format(note=""), "text/html; charset=utf-8")
+                return self._redirect("/setup.html")
+            if path == "/setup.html":
+                return self._send(404, b"Not Found", "text/html")
             change = path.startswith(("/request/", "/night/"))
             if not self._authorized(change):
                 return self._send(401, b'{"error":"unauthorized"}')
@@ -239,6 +285,22 @@ def handler(camera):
             camera.note_http(self.command, path)
             length = int(self.headers.get("Content-Length") or 0)
             body = self.rfile.read(length) if length else b""
+            if not camera.claimed():
+                if path != "/setup":
+                    return self._redirect("/setup.html")
+                form = {
+                    k: (v[0] if v else "") for k, v in urllib.parse.parse_qs(body.decode("utf-8", "replace")).items()
+                }
+                password = form.get("password", "")
+                problem = ""
+                if form.get("accept") != "1":
+                    problem = "Accept the licence first."
+                elif len(password) < 8 or password != form.get("password2"):
+                    problem = "The password must be at least 8 characters, the same twice."
+                if problem or not camera.claim(password, form.get("sshkey", "")):
+                    note = "<p><b>" + html.escape(problem or "Not saved.") + "</b></p>"
+                    return self._send(400, SETUP_PAGE.format(note=note), "text/html; charset=utf-8")
+                return self._redirect("/")
             if not self._authorized(True):
                 return self._send(401, b'{"error":"unauthorized"}')
             if path != "/api/v1/config":

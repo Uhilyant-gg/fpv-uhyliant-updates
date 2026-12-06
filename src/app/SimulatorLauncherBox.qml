@@ -100,7 +100,7 @@ Rectangle {
     visible: root.phase === "running"
     text: "Скинути до заводського"
     onClicked: simulatorLauncher.factoryReset()
-    HoverHint { text: "Камера як нова: пароль 12345, без ID, агента й сторожа станції." }
+    HoverHint { text: "Камера як нова: без пароля (чекає першого налаштування), без ID, агента й сторожа станції." }
    }
   }
  }

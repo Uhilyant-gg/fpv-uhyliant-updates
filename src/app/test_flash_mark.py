@@ -10,6 +10,7 @@ from PySide6.QtCore import QCoreApplication, QObject, Signal
 import camera_agent
 import camera_guard
 import camera_identity
+import camera_refind
 import camera_setup
 import flash_mark
 import nor_layout as nl
@@ -177,6 +178,7 @@ class Camera:
         self.mark = flash_mark.text_of(mark) if mark else ""
         self.camera_id, self.flashing, self.macs = camera_id, flashing, list(macs)
         self.files, self.ran = {}, []
+        self.env = {}  # U-Boot's settings (fw_printenv / fw_setenv): a flash never wipes them
 
     def shell(self, host, user, password):
         camera = self
@@ -209,6 +211,14 @@ class Camera:
                     return 0, ""
                 if command.startswith("pidof uhagent"):
                     return 1, ""
+                if command.startswith(f"fw_setenv {camera_refind.VAR} "):
+                    camera.env[camera_refind.VAR] = command.split()[2]
+                    return 0, camera.env[camera_refind.VAR]
+                if command == camera_refind.READ_COMMAND:
+                    return 0, camera.env.get(camera_refind.VAR, "")
+                if command.startswith("fw_printenv -n ethaddr"):
+                    camera.env.setdefault("ethaddr", command.split("fw_setenv ethaddr ")[1].split()[0])
+                    return 0, ""
                 if "pidof sysupgrade" in command:
                     return 1, "Update complete, rebooting"
                 if command.startswith(f"cat > {camera_guard.GUARD}"):
@@ -455,3 +465,56 @@ def test_a_driven_camera_is_never_retried_by_itself(tmp_path, binary):
     clock.now += 10_000
     prep.check()
     assert prep.states["c1"] == "needs-flash"
+
+
+# --- the camera found again after a network flash (owner, 2026-12-06): a token in U-Boot ----------------------
+def test_network_reflash_writes_a_token_and_keeps_the_mac_in_u_boot(tmp_path):
+    marks = registry(tmp_path)
+    camera = Camera()
+    devices = Devices([{"id": "c1", "host": "192.168.1.10", "deviceGroup": "01", "openipcIdentity": {}}])
+    reflash = CameraReflash(
+        devices, Passwords(), camera.shell, Acquisition(package(tmp_path)), marks, run_async=False, sleep=lambda s: None
+    )
+    reflash.start("c1")
+    token = camera.env.get(camera_refind.VAR, "")
+    pending = marks.pending_for("c1")
+    assert len(token) == 16 and pending["token"] == token and pending["host"] == "192.168.1.10"
+    assert camera.env["ethaddr"] == MAC, "the same MAC after the flash: the router gives the same address"
+    order = [i for i, c in enumerate(camera.ran) if c.startswith("fw_setenv") or "sysupgrade" in c]
+    assert "sysupgrade" in camera.ran[order[-1]], "the token is written before the flash"
+
+
+def test_ethaddr_already_in_u_boot_is_never_overwritten():
+    command = camera_refind.keep_mac_command("00:11:22:33:44:55")
+    assert command.startswith("fw_printenv -n ethaddr >/dev/null 2>&1 || fw_setenv ethaddr 00:11:22:33:44:55")
+    for bad in ("", "01:00:5e:00:00:01", "zz"):
+        with pytest.raises(ValueError):
+            camera_refind.keep_mac_command(bad)
+    with pytest.raises(ValueError):
+        camera_refind.set_command("1; reboot")
+
+
+@pytest.mark.parametrize("token,marked", [("00112233aabbccdd", True), ("ffffffffffffffff", False)])
+def test_only_the_camera_holding_the_token_is_taken_for_the_flashed_one(tmp_path, binary, token, marked):
+    marks = registry(tmp_path)
+    marks.add_pending("c1", [MAC], "network", token="00112233aabbccdd", host="192.168.1.10")
+    camera = Camera(macs=(OTHER_MAC,))  # wiped, and a new MAC after the flash (the owner's SSC30KQ, 2026-12-06)
+    camera.env[camera_refind.VAR] = token
+    prep, devices, _ = prepare(binary, camera, marks)
+    prep.check()
+    assert bool(camera.mark) is marked and ("c1" in devices.prepared) is marked
+    assert bool(prep.flashFor("c1")) is not marked
+
+
+def test_a_camera_waiting_for_its_first_setup_gets_nothing(tmp_path, binary):
+    marks = registry(tmp_path)
+    camera = Camera()
+    items = [
+        {"id": "c1", "host": "192.168.1.10", "deviceGroup": "01", "openipcIdentity": {}, "onboardingState": "ready"}
+    ]
+    states = []
+    prep, devices, _ = prepare(binary, camera, marks, items=items, setup_check=lambda host: True)
+    devices.set_onboarding = lambda did, state: states.append(state)
+    prep.check()
+    assert camera.ran == [] and prep.states == {"c1": "needs-claim"}
+    assert states == ["found"], "back to «Пристрої»: «Додати» shows the first setup"

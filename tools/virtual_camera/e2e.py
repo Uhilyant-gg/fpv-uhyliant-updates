@@ -1,8 +1,11 @@
 """The station's own modules against the virtual camera, end to end (no station window, no hardware):
 
-search → «Додавання камери» (owner, 2026-12-05, option «А»): the window checks the camera (not flashed by this
-station: nothing installed, ONE question), «Так, прошити» → the camera's own test firmware (virtual_camera_link,
-never offered for real hardware) over the network (sysupgrade -n: the camera comes back wiped) → preparation (the
+search → «Додавання камери» (owner, 2026-12-05, option «А»): the camera has the official OpenIPC firmware's
+behaviour (2026-12+: no factory password; «Перше налаштування камери»: a person — here this script — saves the
+station's password on its page) → the window checks the camera (not flashed by this station: nothing installed, ONE
+question), «Так, прошити» → the camera's own test firmware (virtual_camera_link,
+never offered for real hardware) over the network (a token in U-Boot first; sysupgrade -n: the camera comes back
+wiped and waits for its first setup again, the token proves it is the same camera) → preparation (the
 station's signed mark, own password, agent, guard, «forget», id) → video → on the home screen → a preset (web API
 and SSH) →
 no broken frame on the screen at 2 % video loss →
@@ -247,6 +250,21 @@ def flat_white_middle(frame) -> bool:
     )
 
 
+def claim_as_person(host, password) -> bool:
+    """What a PERSON does on the camera's first-setup page (here: the virtual camera's stand-in page; the station
+    itself never posts it): accepts the licence and saves the station's password."""
+    import urllib.parse
+
+    body = urllib.parse.urlencode({"accept": "1", "password": password, "password2": password}).encode()
+    request = urllib.request.Request(f"http://{host}/setup", data=body, method="POST")
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(request, timeout=10) as answer:
+            return answer.status < 400
+    except OSError:
+        return False
+
+
 def rtp_packets(host, seconds=2.0, path="/stream=0") -> int:
     """A plain RTSP viewer over TCP: how many RTP packets arrive in ``seconds``."""
     s = socket.create_connection((host, 554), timeout=5)
@@ -313,6 +331,7 @@ def run(host, log=print) -> bool:
     import camera_passwords
     import camera_prepare
     import camera_reflash
+    import camera_refind
     import camera_setup
     import flash_mark
     import fc_link
@@ -326,12 +345,12 @@ def run(host, log=print) -> bool:
         return False
     Devices, Vault, Connections, FcLink, Actions, Telemetry = make_fakes()
 
-    log("0. Камера в заводському стані")
+    log("0. Камера в заводському стані (офіційна прошивка OpenIPC 2026-12: без заводського пароля)")
     t.admin.cmd("відео втрати 0 затримка 0 тремтіння 0")
     t.admin.cmd("керування втрати 0 затримка 0 тремтіння 0")
     t.admin.cmd("скинути")
     state = t.admin.state()
-    t.check("заводський пароль, без ID", state["factoryLogin"] and not state["cameraId"], state)
+    t.check("без пароля (чекає першого налаштування), без ID", not state["claimed"] and not state["cameraId"], state)
 
     log("1. Пошук")
     import threading
@@ -352,8 +371,10 @@ def run(host, log=print) -> bool:
 
     found = route_discovery.attach_macs([route_discovery.fingerprint(host, threading.Event())])[0]
     t.check("станція впізнає OpenIPC", found["openipc"] and found["identityVerified"], found["evidence"])
-    t.check("RTSP DESCRIBE підтверджує відео", bool(found["streams"]), found["services"])
-    t.check("чип і сенсор", found["identity"]["soc"] == "ssc30kq" and found["identity"]["sensor"] == "imx335")
+    t.check("«чекає першого налаштування» (сторінка /setup.html)", found.get("setupRequired"), found["evidence"])
+    t.check(
+        "чип і сенсор з /metrics", found["identity"]["soc"] == "ssc30kq" and found["identity"]["sensor"] == "imx335"
+    )
 
     work = Path(tempfile.mkdtemp(prefix="vcam-e2e-"))
     known = work / "known_hosts"
@@ -372,7 +393,14 @@ def run(host, log=print) -> bool:
         return camera_setup.forget_host(known, h)
 
     prep = camera_prepare.CameraPreparation(
-        devices, passwords, shell, run_async=False, timer=False, marks=marks, forget_host=forget
+        devices,
+        passwords,
+        shell,
+        run_async=False,
+        timer=False,
+        marks=marks,
+        forget_host=forget,
+        setup_check=route_discovery.setup_pending,
     )
     prep.check()
     t.check("знайдена камера сама не готується", not t.admin.state()["cameraId"] and prep.states == {}, prep.states)
@@ -387,7 +415,27 @@ def run(host, log=print) -> bool:
         test_package=lambda h: virtual_camera_link.test_package(h, work),
         run_async=False,
     )
-    add = camera_add.CameraAdd(devices, prep, reflash, timer=False)
+
+    def refind(device_id, token, cancel):
+        def logins(h):
+            return list(passwords.own(device_id)) + list(passwords.with_factory(h))
+
+        return camera_refind.find(
+            token, [host], logins, shell, route_discovery._tcp_open, cancel, setup_check=route_discovery.setup_pending
+        )
+
+    add = camera_add.CameraAdd(
+        devices,
+        prep,
+        reflash,
+        timer=False,
+        passwords=passwords,
+        shell=shell,
+        marks=marks,
+        setup_check=route_discovery.setup_pending,
+        refind=refind,
+        run_async=False,
+    )
     app = QCoreApplication.instance()
 
     def pump(until, timeout):
@@ -405,11 +453,21 @@ def run(host, log=print) -> bool:
     t.check("віртуальна камера пропонує тестову прошивку", len(offer.get("sha256", "")) == 64, offer)
     add.start(DEVICE_ID)
     pump(lambda: add.phase != "check", 60)
+    first = add.claimPassword
+    t.check(
+        "«Перше налаштування камери»: пароль станції, людина задає його на сторінці камери",
+        add.phase == "claim" and len(first) == 20 and add.pageHost == host,
+        (add.phase, add.text),
+    )
+    pump(lambda: add.phase != "claim", 4)
+    t.check("станція сама сторінку не заповнює", add.phase == "claim" and not t.admin.state()["claimed"])
+    t.check("людина зберегла пароль на сторінці камери", claim_as_person(host, first), first)
+    pump(lambda: add.phase not in ("claim", "check"), 60)
     state = t.admin.state()
     t.check("одне питання: «Камеру буде прошито з нуля…»", add.asking and "з нуля" in add.question, add.phase)
     t.check(
         "до відповіді нічого не встановлено, камери немає на головному екрані",
-        state["factoryLogin"] and not state["cameraId"] and devices.items[0]["onboardingState"] == "found",
+        not state["cameraId"] and devices.items[0]["onboardingState"] == "found",
         (state, devices.items[0]["onboardingState"]),
     )
 
@@ -428,7 +486,24 @@ def run(host, log=print) -> bool:
         back,
     )
 
-    log("2c. Вікно саме готує камеру й перевіряє відео")
+    log("2c. Після прошивки камера знову чекає першого налаштування; токен з U-Boot доводить, що це вона")
+    pump(lambda: add.phase in ("claim", "done", "failed"), 120)
+    second = add.claimPassword
+    token = (marks.pending_for(DEVICE_ID) or {}).get("token", "")
+    after = t.admin.state()
+    t.check(
+        "токен прошивки лишився в U-Boot камери",
+        len(token) == 16 and after.get("flashToken") == token,
+        (token, after.get("flashToken")),
+    )
+    t.check(
+        "знову «Перше налаштування камери» (пароль станції той самий: камера його ще не прийняла)",
+        add.phase == "claim" and second == first,
+        (add.phase, add.text),
+    )
+    t.check("людина зберегла новий пароль", claim_as_person(host, second))
+
+    log("2d. Вікно саме готує камеру й перевіряє відео")
     t.wait(lambda: rtp_packets(host, 0.5) > 0, timeout=30, every=1)
     pump(lambda: add.phase in ("done", "failed"), 240)
     t.check(
@@ -453,18 +528,19 @@ def run(host, log=print) -> bool:
     own = passwords.own(DEVICE_ID)
     t.check(
         "на камері власний пароль станції",
-        bool(own) and not state["factoryLogin"] and passwords._try(host, own[0][1]) == "ok",
+        bool(own) and state["claimed"] and own[0][1] == second and passwords._try(host, own[0][1]) == "ok",
     )
     t.check("ID станції записано на камеру", state["cameraId"] == DEVICE_ID and prepared.get("id"), state["cameraId"])
     t.check("MAC камери запам’ятовано", devices.items[0]["openipcIdentity"].get("mac") == state["mac"])
     t.check("сторож і «забування» встановлено", all(state["files"].values()), state["files"])
+    t.check("FPV-налаштування: жодне не відмовлено", (prepared.get("fpv") or {}).get("ok"), prepared.get("fpv"))
     login = own[0]
     with shell(host, *login) as session:
         code, _ = session.run("pidof uhguard")
         t.check("сторож працює", code == 0)
         code, out = session.run(camera_identity.READ_COMMAND)
         t.check("ID читається назад", camera_identity.parse_read(out)["cameraId"] == DEVICE_ID, out)
-    t.check("заводський пароль більше не підходить", passwords._try(host, "12345") == "refused")
+    t.check("чужий пароль не підходить", passwords._try(host, "12345") == "refused")
     t.check("перевірка власного пароля: ok", passwords.own_state(DEVICE_ID, host) == "ok")
 
     log("3. Пресет")

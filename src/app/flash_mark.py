@@ -234,7 +234,10 @@ class FlashRegistry:
             self._save()
 
     # --- pending flashes ----------------------------------------------------------------------------
-    def add_pending(self, device_id="", macs=(), way="network"):
+    def add_pending(self, device_id="", macs=(), way="network", token="", host=""):
+        """token: the random word written into the camera's boot-loader settings before a network flash
+        (camera_refind; the wipe never touches it), host: where it was. The flashed camera is found by it wherever
+        it comes back."""
         macs = sorted({str(x).lower() for x in macs or () if x})
         with self._lock:
             now = self._clock()
@@ -243,7 +246,12 @@ class FlashRegistry:
                 for p in self._data["pending"]
                 if now - float(p.get("at") or 0) < PENDING_S and not (device_id and p.get("device") == device_id)
             ]
-            keep.append({"device": str(device_id or ""), "macs": macs, "at": now, "way": way})
+            entry = {"device": str(device_id or ""), "macs": macs, "at": now, "way": way}
+            if token:
+                entry["token"] = str(token)
+            if host:
+                entry["host"] = str(host)
+            keep.append(entry)
             self._data["pending"] = keep[-MAX_PENDING:]
             self._save()
 
