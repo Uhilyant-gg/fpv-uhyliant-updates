@@ -37,6 +37,7 @@ def _seen(identity, found):
 class DiscoveryWorker(QThread):
     progress = Signal(str, int, int, int)
     live = Signal(object)
+    found_one = Signal(object)  # each camera the moment it answers
     done = Signal(object, bool, str)
 
     def __init__(self, targets):
@@ -55,7 +56,7 @@ class DiscoveryWorker(QThread):
             def update(done, total, found):
                 self.progress.emit("Пошук камер", done, total, found)
 
-            items = discover_targets(self.targets, self.cancel, update)
+            items = discover_targets(self.targets, self.cancel, update, self.found_one.emit)
             self.live.emit(items)
             self.done.emit(items, self.cancel.is_set(), "")
         except Exception:
@@ -191,6 +192,7 @@ class RouteAwareDevices(LegacyDevices):
         self._worker = worker
         worker.progress.connect(self._on_progress)
         worker.live.connect(self._on_live)
+        worker.found_one.connect(self._on_found_one)
         worker.done.connect(self._on_done)
         worker.start()
 
@@ -211,33 +213,51 @@ class RouteAwareDevices(LegacyDevices):
         self._found = len(items)
         self.discoveryChanged.emit()
 
+    def _on_found_one(self, item):
+        """A camera answered during the sweep: it is in «Пристрої» at once (saved again with its MAC at the end)."""
+        if not self._scanning or not isinstance(item, dict):
+            return
+        self._take(item)
+        if not any(x.get("host") == item.get("host") for x in self._discovered):
+            self._discovered = self._discovered + [item]
+            self._found = len(self._discovered)
+            self.discoveryChanged.emit()
+
+    def _take(self, item):
+        """Saves one found camera (a «found» record, or the saved one updated); its id when the firmware must be
+        prepared, else ''."""
+        self._remember_host(item.get("host", ""), item.get("openipc", False))
+        if item.get("camera") is True:
+            self.markObserved(item.get("host", ""))
+        if not (item.get("openipc") and item.get("identityVerified")):
+            return ""
+        identity = normalize_openipc_identity(item.get("identity", {}), item.get("evidence", []))
+        item["identity"] = identity
+        readiness = camera_onboarding({**item, "identity": identity})
+        existing = self._saved_for(item)
+        # An archived camera (a lost one too) is never changed by a search: it stays as the archive says.
+        if (
+            readiness["stageable"]
+            and not (existing and existing.get("archived"))
+            and (readiness["ready"] or not (existing and existing.get("onboardingState") == "ready"))
+        ):
+            did = self.saveDiscoveredCamera(
+                "",
+                item["host"],
+                _seen(identity, item),
+                item.get("streams", []),
+                readiness["state"],
+                existing.get("id", "") if existing else "",
+            )
+            if did and readiness["state"] == "pending-firmware" and self._added(did):
+                return did
+        return ""
+
     def _on_done(self, items, cancelled, error):
         firmware_device = ""
         for item in items:
-            self._remember_host(item.get("host", ""), item.get("openipc", False))
-            if item.get("camera") is True:
-                self.markObserved(item.get("host", ""))
-            if item.get("openipc") and item.get("identityVerified"):
-                identity = normalize_openipc_identity(item.get("identity", {}), item.get("evidence", []))
-                item["identity"] = identity
-                readiness = camera_onboarding({**item, "identity": identity})
-                existing = self._saved_for(item)
-                # An archived camera (a lost one too) is never changed by a search: it stays as the archive says.
-                if (
-                    readiness["stageable"]
-                    and not (existing and existing.get("archived"))
-                    and (readiness["ready"] or not (existing and existing.get("onboardingState") == "ready"))
-                ):
-                    did = self.saveDiscoveredCamera(
-                        "",
-                        item["host"],
-                        _seen(identity, item),
-                        item.get("streams", []),
-                        readiness["state"],
-                        existing.get("id", "") if existing else "",
-                    )
-                    if did and readiness["state"] == "pending-firmware" and not firmware_device and self._added(did):
-                        firmware_device = did
+            did = self._take(item)
+            firmware_device = firmware_device or did
         self._discovered = items
         self._scanning = False
         self._worker = None

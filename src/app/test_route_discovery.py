@@ -43,6 +43,19 @@ class RouteDiscoveryTests(unittest.TestCase):
         self.assertEqual(plan_targets([], routes), [])
         self.assertFalse(route_is_sweepable("10.0.0.0/8", "Wi-Fi"))
 
+    def test_a_virtual_adapter_named_only_by_its_address_is_not_swept(self):
+        """The owner's PC (2026-12-07): Windows names WSL's adapter in routes only as «172.20.128.1»."""
+        interfaces = [
+            {"name": "192.168.0.13", "address": "192.168.0.13", "network": "192.168.0.0/24"},
+            {"name": "172.20.128.1", "address": "172.20.128.1", "network": "172.20.128.0/24"},
+        ]
+        routes = [{"network": "172.20.128.0/24", "interface": "172.20.128.1", "name": "172.20.128.1"}]
+        names = {"192.168.0.13": "Wi-Fi", "172.20.128.1": "vEthernet (WSL (Hyper-V firewall))"}
+        targets = plan_targets(interfaces, routes, names=names)
+        self.assertIn("192.168.0.2", targets)
+        self.assertFalse(any(t.startswith("172.20.") for t in targets))
+        self.assertEqual(len(targets), 254)
+
     def test_windows_host_routes_are_not_swept(self):
         routes = [
             {"name": "192.168.1.10", "network": "192.168.1.0/24"},
@@ -289,3 +302,21 @@ class NewOfficialFirmwareTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_each_camera_is_reported_the_moment_it_answers(monkeypatch):
+    """Owner's test 2026-12-07: the camera appeared only after the whole sweep (~1.5 min)."""
+    import threading
+
+    import route_discovery
+
+    def fingerprint(host, cancel):
+        return {"host": host, "camera": host.endswith(".2"), "openipc": True}
+
+    monkeypatch.setattr(route_discovery, "fingerprint", fingerprint)
+    monkeypatch.setattr(route_discovery, "attach_macs", lambda items: items)
+    seen = []
+    found = route_discovery.discover_targets(
+        ["192.168.0.1", "192.168.0.2", "192.168.0.3"], threading.Event(), on_found=seen.append
+    )
+    assert [x["host"] for x in seen] == ["192.168.0.2"] == [x["host"] for x in found]

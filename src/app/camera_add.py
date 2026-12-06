@@ -4,12 +4,13 @@ A camera a search finds (new, deleted and found again, or one that lost the stat
 with one «Додати». The window then runs by itself, step after step:
 
   1. «Перевірка камери»  — camera_prepare reads the camera (the station's signed mark, its id);
-  2. «Прошивка з нуля»   — only when the camera is not flashed by this station / its group: ONE question first
-                          («Камеру буде прошито з нуля, все на ній зітреться. Продовжити?»), then camera_reflash over
+  2. «Прошивка з нуля»   — only when the camera is not flashed by this station / its group: ONE question first,
+                          which firmware («Якою прошивкою прошити камеру?»: «Наша (тестова)» / «Офіційна OpenIPC»,
+                          asked every time, nothing remembered: owner, 2026-12-07), then camera_reflash over
                           the network; when that cannot work the window itself shows the adapter / programmer steps
                           (CameraFlashPanel) and goes on when the flashed camera is found;
-  3. «Підготовка»       — camera_prepare: mark, own password, agent, guard, «forget», id (the camera is on the home
-                          screen meanwhile with «Готую камеру…»);
+  3. «Підготовка»       — camera_prepare: mark, own password, agent, guard, «forget», id (the camera reaches the home
+                          screen only when all of it is done: owner, 2026-12-07);
   4. «Перевірка відео»;
   5. «Камера на головному екрані».
 
@@ -33,6 +34,7 @@ import time
 from PySide6.QtCore import Property, QObject, QTimer, QUrl, Signal, Slot
 
 import camera_refind
+import own_firmware
 
 STEPS = (
     ("check", "Перевірка камери"),
@@ -42,7 +44,9 @@ STEPS = (
     ("video", "Перевірка відео"),
     ("home", "Камера на головному екрані"),
 )
-QUESTION = "Камеру буде прошито з нуля, все на ній зітреться. Продовжити?"
+QUESTION = "Якою прошивкою прошити камеру? Усе на ній зітреться."
+QUESTION_ADAPTER = "Камеру буде прошито з нуля, все на ній зітреться. Продовжити?"
+PLATFORM = "ssc30kq"
 WAIT_S = 360.0  # after a flash: the camera writes it (1–3 min) and boots again
 CHECK_S = 90.0  # the first look at the camera
 TICK_MS = 3000
@@ -126,6 +130,7 @@ class CameraAdd(QObject):
         self._host = ""
         self._phase = ""  # check / confirm / flash / reboot / prepare / video / done / failed / adapter
         self._adapter_way = False  # the question leads to the adapter, not to the network flash
+        self._firmware = own_firmware.OFFICIAL  # what the person chose in this add (for «Спробувати ще раз»)
         self._skipped_flash = False
         self._flashed = False
         self._failed_at = ""  # the step that failed
@@ -170,7 +175,12 @@ class CameraAdd(QObject):
 
     @Property(str, notify=changed)
     def question(self):
-        return QUESTION
+        return QUESTION_ADAPTER if self._adapter_way else QUESTION
+
+    @Property(bool, notify=changed)
+    def choosesFirmware(self):
+        """The question offers «Наша (тестова)» beside «Офіційна OpenIPC» (network flash, our image pinned)."""
+        return self._phase == "confirm" and not self._adapter_way and own_firmware.pinned(PLATFORM) is not None
 
     @Property(str, notify=changed)
     def text(self):
@@ -221,8 +231,8 @@ class CameraAdd(QObject):
             "flash": "flash",
             "reboot": "flash",
             "adapter": "flash",
-            "claim": "claim" if self._flashed else "check",
-            "reset": "check" if not self._flashed else "claim",
+            "claim": "claim",
+            "reset": "claim",
             "prepare": "prepare",
             "video": "video",
             "done": "home",
@@ -239,6 +249,8 @@ class CameraAdd(QObject):
             else:
                 state = "wait"
             note = ""
+            if key == "flash" and current == "claim" and not self._flashed and self._phase != "done":
+                state = "wait"  # its first setup comes before any flash of ours
             if key == "flash" and self._skipped_flash and state == "ok":
                 state, note = "skip", "не потрібна, камеру прошила ваша станція"
             if key == "claim" and not self._claimed and state == "ok":
@@ -256,6 +268,7 @@ class CameraAdd(QObject):
             return
         self._id, self._host, self._shown = device_id, str(item.get("host") or ""), True
         self._skipped_flash = self._flashed = self._adapter_way = False
+        self._firmware = own_firmware.OFFICIAL
         self._claimed = self._copied = self._refound = False
         self._claim_host, self._claim_why = "", "claim"
         if self._added(item):
@@ -266,13 +279,15 @@ class CameraAdd(QObject):
         self._prepare.drive(device_id)
 
     @Slot()
-    def confirm(self):
-        """«Так, прошити»."""
+    @Slot(str)
+    def confirm(self, firmware=own_firmware.OFFICIAL):
+        """«Наша (тестова)» / «Офіційна OpenIPC» (or «Так, прошити» on the adapter's way, always the official one)."""
         if self._phase != "confirm":
             return
         if self._adapter_way:
             self._set("adapter")
             return
+        self._firmware = firmware if firmware in own_firmware.CHOICES else own_firmware.OFFICIAL
         self._flash()
 
     @Slot()
@@ -364,7 +379,7 @@ class CameraAdd(QObject):
     def _flash(self):
         self._flashed = False
         self._set("flash")
-        self._reflash.start(self._id)
+        self._reflash.start(self._id, self._firmware)
         self._update()
 
     def _prepare_now(self):
@@ -459,6 +474,12 @@ class CameraAdd(QObject):
             return
         if self._phase == "check":
             if state == "no-access":
+                self._claim_why = "reset"
+                self._looked_at = self._clock()
+                self._set("reset")
+            elif state == "needs-flash" and (self._prepare.flashFor(self._id) or {}).get("code") == "no-access":
+                # Set up with a password the station does not know (found on the owner's SSC30KQ, 2026-12-07):
+                # reset on its page first (it then waits for its first setup), the adapter only beside that.
                 self._claim_why = "reset"
                 self._looked_at = self._clock()
                 self._set("reset")

@@ -116,7 +116,7 @@ def main():
         return 0
     harness.mark('qt-imports-begin')
     from PySide6.QtCore import QUrl, QTimer
-    from PySide6.QtGui import QFont, QGuiApplication, QIcon
+    from PySide6.QtGui import QFont, QGuiApplication, QIcon, QWindow
     from PySide6.QtQml import QQmlApplicationEngine
     from PySide6.QtQuickControls2 import QQuickStyle
 
@@ -198,6 +198,15 @@ def main():
     app.setFont(QFont('Segoe UI'))
     app.setApplicationName('FPV-Uhyliant')
     app.setApplicationVersion(VERSION)
+    # One station per Windows user (owner's PC, 2026-12-07: two ran at once and both logged into the camera while one
+    # flashed it): a second start brings the running window to the front and quits.
+    from single_instance import SingleInstance
+
+    one_station = SingleInstance(DATA)
+    if not one_station.acquire():
+        harness.mark('already-running')
+        signal_ok(x.startup_token)  # the launcher's start check: the station runs (the earlier one)
+        return 0
     # Crash reports in DATA/crash-reports, read by the developer on the pilot's PC (no button, no window).
     import crash_report
 
@@ -456,14 +465,12 @@ def main():
         group_network=lambda: group._main_network() or '',
     )
     group.camera_passwords = camera_passwords
-    # Our own camera firmware (own_firmware): the station's SSH key (cameras with ours take keys only) and the
-    # temporary «Наша / Офіційна» choice, only for comparing them (owner, 2026-12-06), «Офіційна» by default.
-    from own_firmware import FirmwareChoice
+    # Our own camera firmware (own_firmware): the station's SSH key (cameras with ours take keys only). Which firmware
+    # a camera gets is asked in «Додавання камери» every time (owner, 2026-12-07).
     from station_ssh_key import StationSshKey
 
     station_ssh = StationSshKey(WindowsCredentialSecretStore())
     camera_passwords.ssh_key = station_ssh
-    firmware_choice = FirmwareChoice(DATA / 'firmware-choice.json')
     backup.camera_secrets = camera_passwords
     from camera_prepare import CameraPreparation
     from camera_reflash import CameraReflash
@@ -486,7 +493,6 @@ def main():
         prepare_again=lambda device_id: camera_prepare.again(device_id),
         # The virtual camera's own test firmware, for it only (tools/virtual_camera/firmware.py).
         test_package=lambda host: virtual_camera_link.test_package(host, DATA / 'firmware-cache'),
-        firmware_choice=firmware_choice,
         ssh_key=station_ssh,
     )
 
@@ -1019,7 +1025,6 @@ def main():
         ('cameraPasswords', camera_passwords),
         ('cameraPrepare', camera_prepare),
         ('cameraReflash', camera_reflash),
-        ('firmwareChoice', firmware_choice),
         ('cameraAdd', camera_add),
         ('videoPresets', video_preset_runtime),
         ('videoFec', video_fec),
@@ -1088,6 +1093,16 @@ def main():
     account.restartRequested.connect(restart_for_account)
     group.restartRequested.connect(restart_for_account)
     root = e.rootObjects()[0]
+
+    def come_to_front():
+        if root is None:
+            return
+        if root.visibility() in (QWindow.Visibility.Minimized, QWindow.Visibility.Hidden):
+            root.showNormal()
+        root.raise_()
+        root.requestActivate()
+
+    one_station.show.connect(come_to_front)
     # The taskbar icon, handed to Windows for every station window (Qt's own did not reach the taskbar).
     from windows_icon import WindowIcons
 
@@ -1191,6 +1206,7 @@ def main():
     if restart_args:
         from PySide6.QtCore import QProcess
 
+        one_station.release()  # the new process must find no station running
         QProcess.startDetached(sys.executable, restart_args[0])
     if not u.stopped():
         # An update check still blocked in the network: Python must not destroy its running QThread
