@@ -456,6 +456,14 @@ def main():
         group_network=lambda: group._main_network() or '',
     )
     group.camera_passwords = camera_passwords
+    # Our own camera firmware (own_firmware): the station's SSH key (cameras with ours take keys only) and the
+    # temporary «Наша / Офіційна» choice, only for comparing them (owner, 2026-12-06), «Офіційна» by default.
+    from own_firmware import FirmwareChoice
+    from station_ssh_key import StationSshKey
+
+    station_ssh = StationSshKey(WindowsCredentialSecretStore())
+    camera_passwords.ssh_key = station_ssh
+    firmware_choice = FirmwareChoice(DATA / 'firmware-choice.json')
     backup.camera_secrets = camera_passwords
     from camera_prepare import CameraPreparation
     from camera_reflash import CameraReflash
@@ -478,6 +486,8 @@ def main():
         prepare_again=lambda device_id: camera_prepare.again(device_id),
         # The virtual camera's own test firmware, for it only (tools/virtual_camera/firmware.py).
         test_package=lambda host: virtual_camera_link.test_package(host, DATA / 'firmware-cache'),
+        firmware_choice=firmware_choice,
+        ssh_key=station_ssh,
     )
 
     # «Підготовка камери» right after flashing: own password, agent, guard, then on the home screen by itself.
@@ -1005,6 +1015,7 @@ def main():
         ('cameraPasswords', camera_passwords),
         ('cameraPrepare', camera_prepare),
         ('cameraReflash', camera_reflash),
+        ('firmwareChoice', firmware_choice),
         ('cameraAdd', camera_add),
         ('videoPresets', video_preset_runtime),
         ('videoFec', video_fec),

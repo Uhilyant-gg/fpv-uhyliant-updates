@@ -49,8 +49,11 @@ import camera_refind
 import camera_setup
 import camera_zerotier
 import firmware_pin
+import own_firmware
 import flash_mark
 
+# Our firmware's own parts (fpv-uhyliant-firmware): the agent, the guard and «forget at power-off» in the image.
+OURS_CHECK = "[ -x /usr/bin/uhagent ] && [ -x /usr/bin/uhguard ] && [ -x /etc/init.d/S01uhforget ]"
 VERSION = 3  # 2: the FPV settings (camera_fpv); 3: ZeroTier installed by the station (camera_zerotier)
 CHECK_MS = 10_000
 RETRY_S = 60.0
@@ -504,6 +507,12 @@ class CameraPreparation(QObject):
                 new_mark = decision.get("write")
                 pending = decision.get("pending") or {}
             self.progress.emit(device_id, "checked")
+            # Our own firmware (own_firmware): no password at all (the station's key), and the agent, the guard and
+            # «forget at power-off» are in the image; nothing is installed on it, only checked.
+            ours = own_firmware.is_ours(firmware_pin.parse_release(first.get("release", "")))
+            if ours:
+                self._work_ours(device_id, host, result, new_mark, pending)
+                return
             # 1. The camera's own password (logs in with the factory one the first time).
             # The station's (in a group: the group's) one password (owner, 2026-12-06: «Б»).
             result["password"] = "own" if self._passwords.ensure_now(device_id, host) else "failed"
@@ -573,6 +582,40 @@ class CameraPreparation(QObject):
                 result["state"] = ("ready" if result["video"] else "no-video") if ok else "failed"
         except Exception:  # noqa: BLE001 - said in «Пристрої», tried again in a minute
             result["state"] = "failed"
+        self._finished.emit(device_id, result)
+
+    def _work_ours(self, device_id, host, result, new_mark, pending):
+        """Preparation of a camera with our firmware: the mark and the id written, the image's own parts checked."""
+
+        def apply(session):
+            if new_mark:
+                session.run(flash_mark.write_command(new_mark))
+                _, out = session.run(flash_mark.READ_COMMAND)
+                if flash_mark.parse_read(out)["mark"] != new_mark:
+                    return {"state": "failed"}
+                self._marks.marked(new_mark)
+                self._marks.drop_pending(pending)
+            ident = self._stamp_session(session, device_id)
+            if ident["action"] in ("other", "adopt"):
+                return dict(ident, state="identity")
+            code, _ = session.run(OURS_CHECK)
+            encoder, _ = session.run("pidof waybeam >/dev/null")
+            return dict(ident, state="done", parts=code == 0, encoder=encoder == 0)
+
+        answer = camera_setup.with_camera(host, self._passwords.logins(host), self._shell, apply)
+        state = answer.get("state")
+        if state in ("no-access", "failed"):
+            result["state"] = state
+        elif state == "identity":
+            result.update(answer)
+        else:
+            parts = bool(answer.get("parts"))
+            result.update(ours=True, password="key", agent=parts, guard=parts, zerotier="none")
+            result["fpv"] = {"ok": True, "missing": []}  # the image's own Waybeam defaults
+            result.update(id=bool(answer.get("id")), mac=answer.get("mac", ""), macs=answer.get("macs") or [])
+            # No RTSP on our image (the camera only sends): the encoder running is the video check.
+            result["video"] = bool(answer.get("encoder"))
+            result["state"] = ("ready" if result["video"] else "no-video") if parts else "failed"
         self._finished.emit(device_id, result)
 
     def _done(self, device_id, result):

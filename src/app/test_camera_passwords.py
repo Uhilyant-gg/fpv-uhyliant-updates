@@ -222,3 +222,26 @@ def test_a_new_camera_s_first_setup_password_is_the_shared_one_stored_before_it_
     camera.password = first  # the person saved it on the camera's page
     assert runtime.ensure_now("c1", HOST)
     assert record(vault)["on"] == first and not any("chpasswd" in c for c in camera.commands)
+
+
+def test_the_station_key_comes_first_only_for_a_camera_with_our_firmware():
+    import station_ssh_key
+
+    runtime, _vault, _ = make(Camera())
+    assert all(not isinstance(p, station_ssh_key.KeyLogin) for _, p in runtime.logins(HOST))
+
+    class KeyStore:
+        available, data = True, {}
+
+        def get(self, key):
+            return self.data.get(key)
+
+        def put(self, key, value):
+            self.data[key] = bytes(value)
+
+    runtime.ssh_key = station_ssh_key.StationSshKey(KeyStore())
+    assert isinstance(runtime.logins(HOST)[-1][1], station_ssh_key.KeyLogin)
+    assert isinstance(runtime.with_factory(HOST)[-1][1], station_ssh_key.KeyLogin)
+    runtime._devices.items[0]["openipcIdentity"] = {"prepared": {"ours": True}}
+    assert isinstance(runtime.logins(HOST)[0][1], station_ssh_key.KeyLogin)
+    assert isinstance(runtime.with_factory(HOST)[0][1], station_ssh_key.KeyLogin)

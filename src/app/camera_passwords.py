@@ -82,6 +82,9 @@ class CameraPasswords(QObject):
     ):
         super().__init__()
         self._vault, self._devices, self._connections = vault, devices, connections
+        # The station's SSH key (station_ssh_key) for cameras with our firmware, set by main: first for a camera known
+        # to run ours, last for the others (one extra login try only when nothing else worked).
+        self.ssh_key = None
         self._shell, self._fallback = shell, fallback
         self._on_change = on_change
         self._clock = clock
@@ -204,9 +207,19 @@ class CameraPasswords(QObject):
         factory password tried). Otherwise the station's old logins too, the factory one included."""
         device_id = self.device_for(host)
         out = self.own(device_id)
-        if self.has_own(device_id):
+        if not self.has_own(device_id):
+            out = out + [tuple(x) for x in self._fallback() if tuple(x) not in out]
+        return self._with_key(device_id, out)
+
+    def _runs_ours(self, device_id) -> bool:
+        item = next((x for x in self._devices.items if x.get("id") == device_id), {}) if device_id else {}
+        return bool(((item.get("openipcIdentity") or {}).get("prepared") or {}).get("ours"))
+
+    def _with_key(self, device_id, out) -> list:
+        key = self.ssh_key.login() if self.ssh_key is not None else None
+        if not key:
             return out
-        return out + [tuple(x) for x in self._fallback() if tuple(x) not in out]
+        return [("root", key), *out] if self._runs_ours(device_id) else [*out, ("root", key)]
 
     def http_logins(self, host) -> list:
         out = self.own(self.device_for(host))
@@ -283,8 +296,9 @@ class CameraPasswords(QObject):
 
     def with_factory(self, host) -> list:
         """A camera this station has just flashed from scratch: the factory login is tried too (after the own)."""
-        out = self.own(self.device_for(host))
-        return out + [tuple(x) for x in self._fallback() if tuple(x) not in out]
+        device_id = self.device_for(host)
+        out = self.own(device_id)
+        return self._with_key(device_id, out + [tuple(x) for x in self._fallback() if tuple(x) not in out])
 
     # --- putting it on the camera ---------------------------------------------------------------------
     def _try(self, host, password) -> str:

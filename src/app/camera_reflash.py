@@ -28,6 +28,7 @@ import camera_refind
 import camera_setup
 import flash_mark
 import nor_layout as nl
+import own_firmware
 
 PLATFORM = "ssc30kq"
 SENSOR = "imx335"
@@ -40,6 +41,9 @@ POLL_S = 3.0
 
 TEXT = {
     "download": "Завантажую офіційну прошивку OpenIPC…",
+    "download-own": "Завантажую нашу прошивку…",
+    "no-key": "У станції немає ключа для входу на камеру (сховище Windows недоступне): нашу прошивку не ставлю.",
+    "env": "Камера не прийняла ключ станції для нашої прошивки. Спробуйте ще раз.",
     "send": "Передаю прошивку на камеру…",
     "write": "Камера записує прошивку. Не вимикайте її (1–3 хв)…",
     "reboot": "Камеру прошито, вона перезапускається. Далі станція підготує її сама.",
@@ -72,6 +76,8 @@ class CameraReflash(QObject):
         host_for=None,
         prepare_again=lambda device_id: None,
         test_package=lambda host: "",
+        firmware_choice=None,
+        ssh_key=None,
         run_async=True,
         sleep=time.sleep,
         clock=time.monotonic,
@@ -82,6 +88,8 @@ class CameraReflash(QObject):
         self._forget_host, self._armed, self._host_for = forget_host, armed, host_for
         self._prepare_again = prepare_again
         self._test_package = test_package  # the virtual camera's own test firmware (virtual_camera_link)
+        # «Наша / Офіційна» (own_firmware, owner 2026-12-06: only for comparing) and the station's SSH key for ours.
+        self._choice, self._ssh_key = firmware_choice, ssh_key
         self._run_async, self._sleep, self._clock = run_async, sleep, clock
         self._states = {}  # device id -> {"state": working/done/failed, "text"}
         self._done.connect(self._finish)
@@ -128,7 +136,8 @@ class CameraReflash(QObject):
             self.changed.emit()
             return
         sensor = str(identity.get("sensor") or SENSOR).lower()
-        self._states[device_id] = {"state": "working", "text": TEXT["download"]}
+        ours = self._ours()
+        self._states[device_id] = {"state": "working", "text": TEXT["download-own" if ours else "download"]}
         self.changed.emit()
         if self._run_async:
             threading.Thread(
@@ -136,6 +145,9 @@ class CameraReflash(QObject):
             ).start()
         else:
             self._work(device_id, host, sensor)
+
+    def _ours(self) -> bool:
+        return self._choice is not None and self._choice.installs_ours(PLATFORM)
 
     def _progress(self, device_id, key):
         if self.busy(device_id):
@@ -145,7 +157,13 @@ class CameraReflash(QObject):
     def _work(self, device_id, host, sensor):
         result = {"state": "failed", "text": TEXT["failed"]}
         try:
-            path = self._test_package(host) or self._acq.fetch_package(PLATFORM, sensor)
+            test = self._test_package(host)
+            ours = not test and self._ours()
+            key_line = self._ssh_key.public_line() if ours and self._ssh_key is not None else ""
+            if ours and not key_line:
+                self._done.emit(device_id, {"state": "failed", "text": TEXT["no-key"]})
+                return
+            path = test or (self._acq.fetch_own(PLATFORM) if ours else self._acq.fetch_package(PLATFORM, sensor))
             with open(path, "rb") as f:
                 kernel, rootfs = nl.unpack_firmware(f.read(), PLATFORM)
             self._say.emit(device_id, "send")
@@ -155,7 +173,7 @@ class CameraReflash(QObject):
                 host,
                 self._passwords.with_factory(host),
                 self._shell,
-                lambda s: self._flash(s, device_id, kernel, rootfs, host),
+                lambda s: self._flash(s, device_id, kernel, rootfs, host, key_line),
             )
             state = answer.get("state")
             if state == "rebooting":
@@ -171,7 +189,7 @@ class CameraReflash(QObject):
             result = {"state": "failed", "text": TEXT["failed"]}
         self._done.emit(device_id, result)
 
-    def _flash(self, session, device_id, kernel, rootfs, host=""):
+    def _flash(self, session, device_id, kernel, rootfs, host="", key_line=""):
         _, out = session.run(camera_identity.READ_COMMAND)
         seen = camera_identity.parse_read(out)
         macs = seen["macs"]
@@ -184,6 +202,12 @@ class CameraReflash(QObject):
                 return {"state": "failed", "text": "Прошивка дійшла до камери пошкодженою. Спробуйте ще раз."}
         # A token in U-Boot's settings (the wipe keeps them) finds the camera wherever it comes back, and U-Boot
         # keeps its MAC when it has none of its own (camera_refind).
+        if key_line:
+            # Our image has no password: its first start takes the station's key and the id from U-Boot's settings.
+            code, _ = session.run(own_firmware.env_command([key_line], device_id))
+            if code != 0:
+                session.run(f"rm -f {KERNEL} {ROOTFS}")
+                return {"state": "failed", "text": TEXT["env"]}
         token = camera_refind.new_token()
         kept = camera_refind.write(session, token, seen["mac"])
         # From here the camera's own password and SSH key go with the wipe: noted before the flash starts.

@@ -42,7 +42,7 @@ def _official_url(value, final=False):
             return False
         if p.hostname in OFFICIAL_DOWNLOAD_HOSTS:
             return True
-        if p.hostname == 'github.com' and p.path.startswith(GITHUB_RELEASES):
+        if p.hostname == 'github.com' and p.path.startswith((GITHUB_RELEASES, firmware_pin.OWN_RELEASES)):
             return True
         if p.hostname == 'api.github.com' and p.path.startswith('/repos/OpenIPC/firmware/releases/'):
             return True
@@ -619,6 +619,13 @@ class OpenIPCFirmwareAcquisition(QObject):
         stable = [x for x in matches if _text(x.get('channel')).lower() in STABLE_CHANNELS]
         artifact = max(stable or matches, key=lambda x: _build_key(x.get('build', '')))
         return self._download_package(artifact)
+
+    def fetch_own(self, platform):
+        """Our own pinned image (firmware_pin.OWN, fpv-uhyliant-firmware's Releases), checked by its SHA-256."""
+        pin = firmware_pin.own(platform)
+        if pin is None:
+            raise ValueError(f'Нашої прошивки для {platform} ще немає')
+        return self._download_package(pin, pinned=True)
 
     def _download_package(self, artifact, pinned=False):
         expected = _sha(artifact.get('sha256'))

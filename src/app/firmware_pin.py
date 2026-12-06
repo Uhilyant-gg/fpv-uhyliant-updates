@@ -28,17 +28,27 @@ PINNED = {
         "size": 8055478,
     },
 }
+# Our own firmware (fpv-uhyliant-firmware, docs/OWN_FIRMWARE_PLAN_UA.md) per chip, from that repository's Releases;
+# accepted next to the official pin (owner, 2026-12-06: the choice «Наша / Офіційна» is only for comparing them).
+OWN: dict = {}
+OWN_RELEASES = "/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/"
 VARIANTS = ("lite", "ultimate", "neo", "fpv")
 # The virtual camera's own test firmware (tools/virtual_camera): accepted only from a camera that answers as virtual.
 VIRTUAL = {"version": "2.6.virtual", "variant": "fpv", "build": "virtual-ssc30kq-fpv"}
 # Saved in «Підготовка» (prepared["fw"]): a station with another pin checks every camera again.
-TAG = ",".join(sorted(f"{chip}:{pin['version']}-{pin['variant']}" for chip, pin in PINNED.items()))
+TAG = ",".join(sorted(f"{chip}:{pin['version']}-{pin['variant']}" for chip, pin in [*PINNED.items(), *OWN.items()]))
 RELEASE_COMMAND = "cat /etc/os-release 2>/dev/null"
 
 
 def pinned(platform) -> dict | None:
     """The pinned build of this chip (a copy), or None when the station has none for it."""
     pin = PINNED.get(str(platform or "").strip().lower())
+    return dict(pin) if pin else None
+
+
+def own(platform) -> dict | None:
+    """Our pinned image of this chip (a copy), or None."""
+    pin = OWN.get(str(platform or "").strip().lower())
     return dict(pin) if pin else None
 
 
@@ -90,6 +100,9 @@ def release_ok(text, virtual=False) -> bool:
     values = parse_release(text)
     if not values:
         return False
+    if values.get("BUILD_OPTION", "").lower() == "uhyliant":
+        # Ours: the exact version of a pinned image of ours (its os-release names it, UHYLIANT_VERSION).
+        return any(values.get("UHYLIANT_VERSION") == pin["version"] for pin in OWN.values())
     option = values.get("BUILD_OPTION", "").lower()
     every = " ".join(values.get(k, "") for k in ("OPENIPC_VERSION", "BUILD_ID", "GITHUB_VERSION")).lower()
     builds = list(PINNED.values()) + ([VIRTUAL] if virtual else [])
