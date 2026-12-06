@@ -229,6 +229,22 @@
   station's key onto the camera) — later. Test day: majestic key names vs /api/v1/config.schema.json, `cli` on the
   new firmware, fw_setenv there, the claim with the real page, the owner's camera: reset on its page → claim → flash
   with token → claim again.
+- CAMERA FIRMWARE IS PINNED (owner, 2026-12-06: «оберемо версію, яка нам підходе і будемо її ставити»; NOT
+  released): firmware_pin.PINNED per chip — SSC30KQ = OpenIPC 2.6.12.05-lite, release nightly-20261205-2ec49d0,
+  openipc.ssc30kq-nor-lite-split.tgz, SHA-256 c8a047ad… (from GitHub's release API). Network flash and UART/programmer
+  (fetch_package) take only it, straight from OpenIPC's release, refused on another SHA-256; the catalog's entries for a
+  pinned chip are replaced by the pin (a newer build only noted in acquisition.newer, never offered). Owner (same
+  day): «завжди ставиться наша перевірена версія, інші не приймаються» — «Підготовка камери» reads /etc/os-release
+  (firmware_pin.release_ok: OPENIPC_VERSION/BUILD_ID/GITHUB_VERSION + BUILD_OPTION) after the flash mark; another build
+  (even with our mark) = needs-flash, reason «Прошивка не перевірена…», the record leaves the home screen for
+  «Пристрої» («found», kept), «Додати» reflashes it with the pinned build (asks first, ground only, never by itself);
+  prepared["fw"] = firmware_pin.TAG (another pin → every camera checked again); the 5-minute check of a camera on the
+  home screen also reads os-release (updated by hand → off the home screen; never while armed, then after landing).
+  Owner: the program is only on his PC, in development — no migration of old records (delete and add again). The virtual camera's build
+  (2.6.virtual) counts only for a camera answering as virtual (port 8099). Camera rows: «Перевірена версія
+  2.6.12.05-lite» / «Прошивка не перевірена — перепрошийте». Test day: the real os-release fields on 2.6.12.05-lite.
+  Only cameras exist as device kinds now (a Pi etc. gets the same rule when added). A newer build = change the pin
+  after the virtual camera e2e + a test day on the real camera, released with the station.
 - Release history 2.0.34…2.0.47 (what each release contained, the owner's test results) is in
   `docs/archive/RELEASE_HISTORY.md`; read it only when a question needs it. Still open from there: the map
   arrow vs trail mismatch in the simulation (2.0.45, not reproduced; maybe ask the owner for a screen

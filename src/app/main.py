@@ -492,6 +492,7 @@ def main():
         forget_host=forget_camera_key,
         busy=camera_reflash.busy,
         setup_check=route_discovery.setup_pending,
+        is_virtual=lambda host: virtual_camera_link.fetch_state(host) is not None,
     )
     # «Додавання камери»: one window from «found» to «on the home screen» (owner, 2026-12-05).
     from camera_add import CameraAdd

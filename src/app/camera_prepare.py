@@ -47,6 +47,7 @@ import camera_guard
 import camera_identity
 import camera_refind
 import camera_setup
+import firmware_pin
 import flash_mark
 
 VERSION = 2  # 2: the FPV settings (camera_fpv)
@@ -72,6 +73,7 @@ FLASH_REASON = {
     "forged": "Мітка на камері пошкоджена або скопійована з іншої камери.",
     "no-access": "Станція не може увійти на камеру: пароль не її.",
     "unsafe": "Камера відповідає іншим ключем, ніж раніше: її перепрошили не ми.",
+    "firmware": "Прошивка не перевірена: на камері не та версія, яку ставить станція.",
 }
 
 
@@ -129,6 +131,7 @@ class CameraPreparation(QObject):
         forget_host=lambda host: None,
         busy=lambda device_id: False,
         setup_check=lambda host: None,
+        is_virtual=lambda host: False,
     ):
         super().__init__()
         self._devices, self._passwords, self._shell = devices, passwords, shell
@@ -139,6 +142,8 @@ class CameraPreparation(QObject):
         self._marks, self._forget_host, self._busy_for = marks, forget_host, busy
         # The official OpenIPC firmware (2026-12+) waits for a person on its own page first (route_discovery).
         self._setup_check = setup_check
+        # The virtual camera's own test build counts as pinned only for a camera that answers as virtual.
+        self._is_virtual = is_virtual
         self._flash = {}  # device id -> {"way": "network" / "adapter", "reason": ...} while it needs flashing
         self._checked = {}  # device id -> when its own password was last checked
         self._run_async = run_async
@@ -230,7 +235,10 @@ class CameraPreparation(QObject):
         if item.get("onboardingState", "ready") not in ("ready", "adding") and item.get("id") not in self._driven:
             return False
         # Prepared before the flash mark existed (2.0.48+): one reflash by this station (owner, 2026-12-05).
-        return prepared.get("v") != VERSION or (self._marks is not None and not prepared.get("flash"))
+        if prepared.get("v") != VERSION or (self._marks is not None and not prepared.get("flash")):
+            return True
+        # Checked against the station's pinned firmware (owner, 2026-12-06): another pin = checked again.
+        return self._marks is not None and prepared.get("fw") != firmware_pin.TAG
 
     def _soon(self):
         if not self._busy:
@@ -252,12 +260,19 @@ class CameraPreparation(QObject):
             self.changed.emit()
             self._start(self._work, device_id, host)
             return
-        # Prepared cameras: does each still take its own password? (reset or reflashed = prepared again)
+        # Prepared cameras every 5 min: does each still take its own password (reset or reflashed = prepared again),
+        # and is it still on the pinned build (updated by hand = off the home screen)? Never while armed (above).
         for item in self._devices.items:
             device_id, host = item.get("id", ""), self._host(item)
             if item.get("archived") or self.needs(item) or not _private(host):
                 continue
-            if not self._passwords.has_own(device_id) or now - self._checked.get(device_id, -1e9) < RECHECK_S:
+            if not (self._passwords.has_own(device_id) or self._marks is not None):
+                continue
+            if item.get("onboardingState", "ready") != "ready" or not (item.get("openipcIdentity") or {}).get(
+                "prepared"
+            ):
+                continue  # only cameras on the home screen
+            if now - self._checked.get(device_id, -1e9) < RECHECK_S:
                 continue
             self._busy = device_id
             self._checked[device_id] = now
@@ -365,14 +380,30 @@ class CameraPreparation(QObject):
     def _recheck(self, device_id, host):
         state = "unreachable"
         try:
-            state = self._passwords.own_state(device_id, host)
+            state = self._passwords.own_state(device_id, host) if self._passwords.has_own(device_id) else "ok"
+            if state == "ok" and self._marks is not None:
+                answer = camera_setup.with_camera(
+                    host,
+                    self._passwords.logins(host),
+                    self._shell,
+                    lambda session: {"state": "done", "release": session.run(firmware_pin.RELEASE_COMMAND)[1]},
+                )
+                if answer.get("state") == "done" and not firmware_pin.release_ok(
+                    answer.get("release", ""), virtual=bool(self._is_virtual(host))
+                ):
+                    state = "firmware"
+        except Exception:  # noqa: BLE001 - looked at again in 5 minutes
+            state = "unreachable"
         finally:
             self._rechecked.emit(device_id, state)
 
     def _recheck_done(self, device_id, state):
         self._busy = ""
-        if state == "refused":
+        if state in ("refused", "firmware") and self._armed() is not True:
+            # Prepared again: «firmware» ends in «needs-flash» → «Пристрої» (owner, 2026-12-06).
             self._devices.unprepare(device_id)
+        elif state in ("refused", "firmware"):
+            self._checked.pop(device_id, None)  # armed meanwhile: looked at again after landing
 
     def _read_first(self, session, device_id):
         info = self._stamp_session(session, device_id, write=False)
@@ -382,6 +413,8 @@ class CameraPreparation(QObject):
             # The token the station wrote into U-Boot before its own network flash (camera_refind).
             _, out = session.run(camera_refind.READ_COMMAND)
             info["token"] = str(out or "").strip()
+            _, out = session.run(firmware_pin.RELEASE_COMMAND)
+            info["release"] = str(out or "")
         return dict(info, state="done")
 
     def _flash_decision(self, device_id, host, first):
@@ -397,6 +430,10 @@ class CameraPreparation(QObject):
         macs = first.get("macs") or []
         mark = first.get("mark") or {}
         trust = self._marks.trust(mark, macs)
+        # Only the station's pinned firmware build is accepted (owner, 2026-12-06), whoever flashed the camera.
+        pinned = firmware_pin.release_ok(first.get("release", ""), virtual=bool(self._is_virtual(host)))
+        if trust in ("own", "group") and not pinned:
+            return {"needs": "network", "reason": "firmware"}
         if trust in ("own", "group"):
             info = {"trust": trust, "by": flash_mark.station_id(mark.get("pub", "")), "at": int(mark.get("at") or 0)}
             return {"flash": dict(info, grp=str(mark.get("grp", "")))}
@@ -405,7 +442,7 @@ class CameraPreparation(QObject):
         wiped = not first.get("raw") and first.get("action") == "write" and not first.get("flashing", True)
         # A flash with a token: only the camera holding it is the one flashed (another wiped camera is not).
         same = not pending.get("token") or first.get("token") == pending.get("token")
-        if pending and wiped and same:
+        if pending and wiped and same and pinned:
             new = self._marks.make(macs)
             if new:
                 info = {"trust": "own", "by": flash_mark.station_id(new["pub"]), "at": new["at"], "grp": new["grp"]}
@@ -453,6 +490,7 @@ class CameraPreparation(QObject):
                     self._finished.emit(device_id, result)
                     return
                 result["flash"] = decision["flash"]
+                result["fw"] = firmware_pin.TAG
                 new_mark = decision.get("write")
                 pending = decision.get("pending") or {}
             self.progress.emit(device_id, "checked")

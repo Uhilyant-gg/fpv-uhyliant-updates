@@ -401,6 +401,8 @@ def run(host, log=print) -> bool:
         marks=marks,
         forget_host=forget,
         setup_check=route_discovery.setup_pending,
+        # Only the station's pinned build is accepted; the virtual camera's own build only from a virtual camera.
+        is_virtual=lambda h: virtual_camera_link.fetch_state(h) is not None,
     )
     prep.check()
     t.check("знайдена камера сама не готується", not t.admin.state()["cameraId"] and prep.states == {}, prep.states)
@@ -523,6 +525,13 @@ def run(host, log=print) -> bool:
         "підготовлено: пароль, агент, сторож, ID, відео",
         prepared.get("password") == "own" and prepared.get("agent") and prepared.get("guard") and prepared.get("video"),
         prepared or prep.states,
+    )
+    import firmware_pin
+
+    t.check(
+        "прошивка звірена з перевіреною версією станції",
+        prepared.get("fw") == firmware_pin.TAG,
+        prepared.get("fw"),
     )
     state = t.admin.state()
     own = passwords.own(DEVICE_ID)

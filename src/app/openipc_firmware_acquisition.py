@@ -6,6 +6,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 from PySide6.QtCore import QObject, Property, Signal, Slot
 
+import firmware_pin
 from firmware_updates import device_rows
 
 OFFICIAL_MANIFEST_URL = ''.join(('https://', 'openipc.github.io', '/firmware/manifest.json'))
@@ -311,6 +312,7 @@ class OpenIPCFirmwareAcquisition(QObject):
         self._status = {'state': 'idle', 'reason': '', 'count': 0, 'selection': {}}
         self._checking = False
         self._rows_catalog = []  # the background check's catalog, for the camera cards only
+        self.newer = {}  # chip → a build in OpenIPC's catalog other than the pinned one (noted, never installed)
         self._catalogFetched.connect(self._on_catalog_fetched)
 
     def _get_json(self, url, accept='application/json'):
@@ -331,6 +333,8 @@ class OpenIPCFirmwareAcquisition(QObject):
                 release = {}
             done = fill_digests([x for x in catalog if x['build'] == build], release)
             catalog = [x for x in catalog if x['build'] != build] + done
+        # A pinned chip gets only its pinned build (owner, 2026-12-06); a newer one in the catalog is only noted.
+        catalog, self.newer = firmware_pin.apply(catalog)
         return catalog
 
     @Property('QVariantMap', notify=changed)
@@ -586,8 +590,12 @@ class OpenIPCFirmwareAcquisition(QObject):
 
     def fetch_package(self, platform, sensor, variant=('fpv', 'lite')):
         """The verified official package for a camera that is not on the network yet (flashing over the UART
-        or with a programmer, owner 2026-12-04): the newest build of the variant, downloaded and checked by
-        its SHA-256 like any other. Returns the path; raises ValueError with a plain reason."""
+        or with a programmer, owner 2026-12-04) or flashed from scratch over the network: the chip's pinned build
+        (firmware_pin, owner 2026-12-06) straight from OpenIPC's release, checked against the pinned SHA-256; a chip
+        without a pin takes the newest build of the catalog. Returns the path; raises ValueError with a plain reason."""
+        pin = firmware_pin.pinned(platform)
+        if pin is not None:
+            return self._download_package(pin, pinned=True)
         if not self._catalog and not self.refresh():
             raise ValueError(self._status.get('reason') or 'Каталог OpenIPC недоступний')
         # OpenIPC's FPV build when the catalog has one, else «lite» (fits the camera's flash; the real catalog of
@@ -610,6 +618,9 @@ class OpenIPCFirmwareAcquisition(QObject):
         # compared by its numbers ("2.6.10" < "2.6.9" as text, not as a version).
         stable = [x for x in matches if _text(x.get('channel')).lower() in STABLE_CHANNELS]
         artifact = max(stable or matches, key=lambda x: _build_key(x.get('build', '')))
+        return self._download_package(artifact)
+
+    def _download_package(self, artifact, pinned=False):
         expected = _sha(artifact.get('sha256'))
         try:
             size = int(artifact.get('size'))
@@ -632,6 +643,12 @@ class OpenIPCFirmwareAcquisition(QObject):
         try:
             Path(tmp).write_bytes(data)
             if not verify_download(tmp, artifact):
+                if pinned:
+                    raise ValueError(
+                        'Файл прошивки з сервера OpenIPC не збігається з перевіреною версією '
+                        + firmware_pin.label(artifact)
+                        + ' (SHA-256): прошивку не встановлено'
+                    )
                 raise ValueError('SHA-256 або розмір завантаження не збігається')
             os.replace(tmp, target)
         finally:
