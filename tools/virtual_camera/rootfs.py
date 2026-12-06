@@ -331,6 +331,7 @@ def build(root: Path, mac: str, busybox: Path):
         "usr/bin",
         "usr/sbin",
         "etc/init.d",
+        "etc/crontabs",
         "etc/vcam",
         "tmp",
         "proc",
@@ -359,6 +360,9 @@ def build(root: Path, mac: str, busybox: Path):
         "/etc/passwd": "root:x:0:0:root:/root:/bin/sh\n",
         "/etc/group": "root:x:0:\n",
         "/etc/shadow": UNCLAIMED_SHADOW,
+        # As the official firmware: OpenWall in root's crontab, NTP to pool.ntp.org («Підготовка» switches them off).
+        "/etc/crontabs/root": "*/5 * * * * /usr/sbin/openwall >/dev/null 2>&1\n",
+        "/etc/ntp.conf": "".join(f"server {i}.pool.ntp.org iburst\n" for i in range(4)),
         "/etc/majestic.yaml": majestic.dump(majestic.default_config()),
         TEMP_FILE: "48.5\n",
         "/sys/class/net/eth0/address": mac + "\n",

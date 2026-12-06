@@ -73,3 +73,11 @@ def test_nothing_changed_nothing_reloaded_and_unknown_keys_left_alone():
     result = camera_fpv.apply(camera)
     assert len(result["missing"]) == len(camera_fpv.SETTINGS)
     assert not any(c.startswith(("cli -s", "cli -d")) for c in camera.ran)
+
+
+def test_crontab_services_and_ntp_are_switched_off():
+    camera = Majestic({})
+    camera_fpv.apply(camera)
+    assert camera_fpv.OFF_COMMAND in camera.ran and camera_fpv.OFF_CHECK in camera.ran
+    for word in ("openwall", "telegram", "ntfy", "sysupgrade"):
+        assert word in camera_fpv.CRON_PATTERN

@@ -7,7 +7,8 @@ sets, over SSH with majestic's own ``cli``:
 - the main stream 1280x720 with a full frame every second (the frame rate and bitrate come from the video preset),
   the FPV pipeline on (``fpv.enabled``: majestic's low-latency encoder knobs);
 - no slow shutter (motion blur);
-- off (owner, 2026-12-06: «так» to the whole list): anonymous telemetry, OpenWall, P2P / NETIP, Telegram, Ntfy, MQTT,
+- off (owner, 2026-12-06: «так» to the whole list): anonymous telemetry, OpenWall, P2P / NETIP, Telegram, Ntfy, MQTT
+  (OpenWall, Telegram, Ntfy and scheduled updates are crontab lines, NTP is /etc/ntp.conf on that firmware),
   WebRTC's public STUN server (Cloudflare), ONVIF, JPEG / MJPEG, HLS, the second stream, automatic updates (never a
   reboot in flight), NTP to pool.ntp.org (the station sets the camera's clock itself);
 - kept: the watchdog, mDNS (the station finds the camera by it after an address change), ``system.unsafe`` off.
@@ -42,6 +43,20 @@ SETTINGS = (
     (".ntp.enabled", "false"),
     (".mdns.enabled", "true"),
     (".watchdog.enabled", "true"),
+)
+# Not majestic's settings on the 2026-12 firmware (found on the owner's camera, 2026-12-06): OpenWall, Telegram, Ntfy
+# and the scheduled firmware install are lines in root's crontab; NTP is /etc/ntp.conf (pool.ntp.org).
+CRON_PATTERN = "openwall|telegram|ntfy|sysupgrade|upgrade"
+OFF_COMMAND = (
+    "f=/etc/crontabs/root; if [ -f $f ] && grep -qiE '" + CRON_PATTERN + "' $f; then"
+    " grep -viE '" + CRON_PATTERN + "' $f > /tmp/uh.cron; cat /tmp/uh.cron > $f; rm -f /tmp/uh.cron;"
+    " killall -HUP crond 2>/dev/null; fi;"
+    " [ -f /etc/ntp.conf ] && sed -i 's/^server /#server /' /etc/ntp.conf; killall ntpd 2>/dev/null; true"
+)
+OFF_CHECK = (
+    "grep -ciE '"
+    + CRON_PATTERN
+    + "' /etc/crontabs/root 2>/dev/null; grep -c '^server ' /etc/ntp.conf 2>/dev/null; true"
 )
 # WebRTC's STUN server (stun.cloudflare.com by default): removed, never replaced by another public one.
 STUN_KEYS = (".webrtc.iceServers", ".webrtc.stunServer", ".webrtc.stun")
@@ -83,6 +98,10 @@ def apply(session, clock=None) -> dict:
         if current is not None and "stun" in current.lower():
             code, _ = session.run(f"cli -d {key}")
             out["set" if code == 0 and _get(session, key) is None else "failed"].append(key)
+    session.run(OFF_COMMAND)
+    _, left = session.run(OFF_CHECK)
+    if any(x.isdigit() and int(x) > 0 for x in str(left or "").split()):
+        out["failed"].append("crontab/ntp")
     if out["set"]:
         session.run(RELOAD)
     if clock is not None:
