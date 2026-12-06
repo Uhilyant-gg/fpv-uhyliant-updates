@@ -743,3 +743,97 @@ def test_the_agent_passes_encoder_requests_and_counts_the_video(tmp_path, agent_
         proc.kill()
         camera.close()
         server.shutdown()
+
+
+def test_config_on_our_firmware_bridges_the_encoder():
+    conf = ca.config_text(None, KEY, "stop", [], control=False, ours=True)
+    assert "encoder=127.0.0.1:80" in conf and "watch=1" in conf
+    assert "encoder=" not in ca.config_text(None, KEY, "stop", [], control=False)
+
+
+def test_station_presets_in_waybeam_keys():
+    paths = ca.waybeam_paths(
+        {"video0": {"rcMode": "cbr", "bitrate": 4096, "fps": 30.0, "gopSize": 1, "size": "1280x720"}}
+    )
+    assert paths == [
+        "/api/v1/set?video0.bitrate=4096",
+        "/api/v1/set?video0.fps=30",
+        "/api/v1/set?video0.gop_size=1",
+        "/api/v1/set?video0.size=1280x720",
+    ], "rcMode is not sent: it would rebuild Waybeam's pipeline"
+    assert ca.waybeam_paths({"video1": {"bitrate": 1}}) == [] and ca.waybeam_paths({"video0": {"size": "a&b"}}) == []
+
+
+class EncoderSock(AnswerSock):
+    """Status answers with the encoder bridge on, and the agent's answers to encoder requests."""
+
+    def __init__(self, refuse=()):
+        super().__init__()
+        self.paths, self.refuse = [], refuse
+
+    def sendto(self, data, addr):
+        if data[3] == 2:
+            seq = struct.unpack_from("<I", data, 4)[0]
+            Sock.sendto(self, data, addr)
+            self.answers.append(status_bytes(seq, control=0, key=b"k" * 16, fec=(0, 8, 0, 0, 0, 0)))
+            return
+        if data[3] == 3:
+            Sock.sendto(self, data, addr)
+            seq, count = struct.unpack_from("<IB", data, 4)
+            path = data[9 : 9 + 2 * count].rstrip(b"\0").decode()
+            self.paths.append(path)
+            status = 409 if any(r in path for r in self.refuse) else 200
+            body = b"{}"
+            head = b"UH\x04\x83" + struct.pack("<IHH", seq, status, len(body))
+            self.answers.append(head + body + ca.mac(b"k" * 16, head + body))
+            return
+        super().sendto(data, addr)
+
+
+def ours_agent(tmp_path, sock):
+    agent, shell, *_ = make(tmp_path)
+    agent._socket_factory = lambda h: sock
+    agent._devices.items = [{"id": "cam", "openipcIdentity": {"prepared": {"ours": True}}}]
+    agent._ensure()
+    assert "encoder=127.0.0.1:80" in shell.files[ca.CONF][0].decode()
+    agent._ask_status()
+    agent._read_answers()
+    return agent
+
+
+def test_presets_and_key_frames_go_to_our_firmware_through_the_agent(tmp_path):
+    import threading as th
+
+    sock = EncoderSock(refuse=("video0.size",))
+    agent = ours_agent(tmp_path, sock)
+    assert agent.runs_ours_at("10.1.1.2") and not agent.runs_ours_at("10.1.1.9")
+    assert agent.encoder_call("10.1.1.9", "/request/idr") is None, "another camera: the old way"
+    result = {}
+
+    def worker():  # the station applies presets from its own threads
+        result["ok"] = agent.encoder_apply("10.1.1.2", {"video0": {"bitrate": 3000, "fps": 30}})
+        result["bad"] = agent.encoder_apply("10.1.1.2", {"video0": {"size": "1920x1080"}})
+
+    t = th.Thread(target=worker)
+    t.start()
+    while t.is_alive():  # the station's own thread: sends the queued requests and reads the answers
+        from PySide6.QtCore import QCoreApplication
+
+        QCoreApplication.processEvents()
+        agent._read_answers()
+        t.join(0.01)
+    assert result["ok"] == {"state": "applied"} and result["bad"]["state"] == "failed"
+    assert sock.paths[:3] == ["/api/v1/set?video0.bitrate=3000", "/api/v1/set?video0.fps=30", "/request/idr"]
+    assert agent.encoder_call("10.1.1.2", "/request/idr") == {"state": "applied"}, "main thread: sent, not waited"
+    assert sock.paths[-1] == "/request/idr"
+
+
+def test_official_firmware_keeps_majestic_api(tmp_path):
+    sock = EncoderSock()
+    agent, shell, *_ = make(tmp_path)
+    agent._socket_factory = lambda h: sock
+    agent._devices.items = [{"id": "cam", "openipcIdentity": {"prepared": {}}}]
+    agent._ensure()
+    agent._ask_status()
+    agent._read_answers()
+    assert agent.encoder_apply("10.1.1.2", {"video0": {"bitrate": 1}}) is None and not sock.paths
