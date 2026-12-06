@@ -285,6 +285,12 @@
   `docs/archive/RELEASE_HISTORY.md`; read it only when a question needs it. Still open from there: the map
   arrow vs trail mismatch in the simulation (2.0.45, not reproduced; maybe ask the owner for a screen
   recording); unchecked items of earlier check lists carry over into each new «Тести» page.
+- 2.0.57 (2026-12-07): RELEASED to the test channel (owner, 2026-12-06: «після внесення змін випускаємо нову версію»;
+  PR #338, run 47708731068 green; check list page «Тести 2.0.57»: https://claude.ai/artifact/2ZNuRWZvb6jw2tTCUxEZ3g,
+  carries every item of 2.0.56 except the old-firmware ones): new OpenIPC firmware + «Перше налаштування камери» #328,
+  only the pinned 2.6.12.05-lite (other builds leave home) #329, outgoing.servers[] + overheat 80/90 °C #330, one
+  password for all cameras «Б» #331, station-installed ZeroTier 1.14.2 on the camera #334. The owner's camera must be
+  deleted and added again (reset on its page if the password is unknown). NOT verified on hardware.
 - 2.0.56 (2026-12-06): RELEASED to the test channel on «випускай» (PR #326, run 47684522621 green, 12.5 min with
   the ffmpeg cache still empty on main; next releases ≈8 min: ffmpeg/pip cached, 7-Zip, LZMA threads, #324; check list
   page «Тести 2.0.56»: https://claude.ai/artifact/NdswNtnutTBsbMWpJe5zLC, carries 2.0.55 items 2 and 6–55; owner's
