@@ -461,7 +461,7 @@ def run(host, log=print) -> bool:
     )
     pump(lambda: add.phase != "claim", 4)
     t.check("станція сама сторінку не заповнює", add.phase == "claim" and not t.admin.state()["claimed"])
-    t.check("людина зберегла пароль на сторінці камери", claim_as_person(host, first), first)
+    t.check("людина зберегла пароль на сторінці камери", claim_as_person(host, first))
     pump(lambda: add.phase not in ("claim", "check"), 60)
     state = t.admin.state()
     t.check("одне питання: «Камеру буде прошито з нуля…»", add.asking and "з нуля" in add.question, add.phase)

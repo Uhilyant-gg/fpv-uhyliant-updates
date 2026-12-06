@@ -126,7 +126,12 @@ jobs:
         run: python -m pytest -v -s -p no:cacheprovider virtual_camera/test_e2e.py
       - name: Test-day kit against the virtual camera (evidence without secrets)
         working-directory: tools
-        run: python test_day/collect.py --label ci-vcam --host "$VCAM_HOST" --seconds 5 --no-pc --out "$RUNNER_TEMP/test-day"
+        # The camera has no factory password (official OpenIPC since 2026-12): set up here as a person would.
+        run: |
+          pw=$(python -c "import secrets; print(secrets.token_hex(10))")
+          echo "::add-mask::$pw"
+          curl -s -X POST --data-binary "налаштувати $pw" "http://$VCAM_HOST:8099/vcam/cmd"
+          UH_TEST_CAMERA_PASSWORD="$pw" python test_day/collect.py --label ci-vcam --host "$VCAM_HOST" --seconds 5 --no-pc --out "$RUNNER_TEMP/test-day"
       - name: Virtual camera log
         if: always()
         run: |
