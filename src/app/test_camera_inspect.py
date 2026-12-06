@@ -45,6 +45,7 @@ def full():
         "cli -g .video0.gopSize": "1\n",
         "ipcinfo --chip-name": "gk7205v300\n",
         "ipcinfo --short-sensor": "imx307\n",
+        ci.READ_ONLY_COMMANDS["ircut"]: "78\n79\n",
         camera_outgoing.READ_COMMAND: "outgoing:\n  servers:\n    - udp://93.170.12.5:5600\n",
     }
 
@@ -66,6 +67,7 @@ def test_reads_every_fact():
         "sensor": "imx307",
         "video": {"codec": "h265", "size": "1920x1080", "fps": 60, "bitrateKbps": 4096, "gopS": 1},
         "push": "udp://93.170.12.5:5600",
+        "ircutPins": [78, 79],
     }
     assert set(session.commands) == set(ci.READ_ONLY_COMMANDS.values()), "only the read-only commands"
     assert ci.summary(facts) == "OpenIPC fpv 2.5.06.12 · флеш 16 МБ · вільно 7,0 МБ · ZeroTier є"
@@ -220,3 +222,10 @@ def test_hardware_names_are_checked():
     assert ci.parse_token("gk7205v300\n") == "gk7205v300"
     assert ci.parse_token("rm -rf /; echo") == ""
     assert ci.parse_token("") == ""
+
+
+def test_ircut_pins_are_read_from_majestic():
+    assert ci.parse_ircut("78\n79\n") == [78, 79]
+    assert ci.parse_ircut('"78"\n"79"') == [78, 79]
+    for bad in ("", "78\n", "78\n78", "sh: cli: not found\n", "78\n9999"):
+        assert ci.parse_ircut(bad) == []
