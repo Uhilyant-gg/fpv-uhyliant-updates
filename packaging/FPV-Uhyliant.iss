@@ -35,8 +35,8 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "Створити ярлик на робочому столі"; GroupDescription: "Додаткові ярлики:"
 
 [Files]
-Source: "..\dist\FPV-Uhyliant-Launcher.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\dist\FPV-Uhyliant-Update.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\dist\FPV-Uhyliant-Launcher\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\dist\FPV-Uhyliant-Update\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\dist\FPV-Uhyliant\*"; DestDir: "{app}\app\current"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]

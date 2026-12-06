@@ -1,5 +1,6 @@
 import argparse, json, os, shutil, subprocess, sys, time
 from pathlib import Path
+from app.tool_refresh import LAUNCHER, refresh_tool
 from app.update_package import extract_verified_zip, verify_package
 from updater_handoff import valid_handoff
 from process_wait import alive, terminate, wait_exit
@@ -53,6 +54,55 @@ def installed_version(exe):
         return json.loads(test.stdout.strip()).get('version')
     except (OSError, ValueError, AttributeError, subprocess.SubprocessError):
         return None
+
+
+BLOCKED_TEXT = (
+    'Антивірус (Windows Defender) не дав запустити FPV-Uhyliant-Launcher.exe — це хибна тривога.\n\n'
+    'Станцію запущено напряму, вона працює як звичайно.\n\n'
+    'Щоб повернути лаунчер: «Безпека Windows» → «Захист від вірусів і загроз» → «Журнал захисту» → '
+    'запис про FPV-Uhyliant-Launcher.exe → «Дії» → «Відновити».'
+)
+
+
+def message(text):
+    """A plain message window (never a traceback); nothing when Windows cannot show one."""
+    try:
+        import ctypes
+
+        ctypes.windll.user32.MessageBoxW(None, text, 'FPV Uhyliant', 0x40)
+    except Exception:  # noqa: BLE001 - not Windows / no desktop
+        pass
+
+
+def detached(args, cwd):
+    return subprocess.Popen(args, cwd=cwd, creationflags=getattr(subprocess, 'DETACHED_PROCESS', 0))
+
+
+def start_station():
+    """The launcher, or — when it is gone or an antivirus blocks it (owner, 2026-12-06) — the station itself."""
+    launcher = r / LAUNCHER[0]
+    blocked = None
+    if launcher.is_file():
+        try:
+            detached([str(launcher)], r)
+            return 'launcher'
+        except OSError as e:
+            blocked = e
+            note('launcher did not start ' + repr(e))
+    else:
+        note('launcher missing')
+    try:
+        detached([str(cur / 'FPV-Uhyliant.exe'), '--install-root', str(r)], cur)
+    except OSError as e:
+        note('station did not start ' + repr(e))
+        message(
+            'Не вдалося запустити станцію після оновлення: ' + (str(e.strerror or e)) + '\n\nЗапустіть її ще раз '
+            'з меню «Пуск». Якщо не запускається — «Безпека Windows» → «Журнал захисту» → «Відновити».'
+        )
+        return ''
+    if blocked is not None and getattr(blocked, 'winerror', None) in (225, 1260, 5):
+        message(BLOCKED_TEXT)
+    return 'station'
 
 
 def save_state(v):
@@ -124,16 +174,21 @@ try:
     for p in stage_root.iterdir():
         if p != stage and p.name != 'failed':
             shutil.rmtree(p, ignore_errors=True)
+    # The new version's launcher beside the program (the old one may still be closing: tried for 10 s).
+    try:
+        if refresh_tool(r, LAUNCHER, x.version, attempts=20, wait=0.5):
+            note('launcher refreshed')
+    except Exception as e:  # noqa: BLE001 - the old launcher stays
+        note('launcher refresh failed ' + repr(e))
     note('switch complete; starting launcher')
-    subprocess.Popen(
-        [str(r / 'FPV-Uhyliant-Launcher.exe')], cwd=r, creationflags=getattr(subprocess, 'DETACHED_PROCESS', 0)
-    )
+    start_station()
 except Exception as e:
     # Never an error window with a traceback: the reason goes to updater.log and the pilot gets
     # the program back (the version that was there, if the switch did not happen).
     note('failed ' + repr(e))
-    if not alive(x.wait_pid):
-        subprocess.Popen(
-            [str(r / 'FPV-Uhyliant-Launcher.exe')], cwd=r, creationflags=getattr(subprocess, 'DETACHED_PROCESS', 0)
-        )
+    try:
+        if not alive(x.wait_pid):
+            start_station()
+    except Exception as e2:  # noqa: BLE001 - nothing more can be done here; the log says why
+        note('restart failed ' + repr(e2))
     sys.exit(1)

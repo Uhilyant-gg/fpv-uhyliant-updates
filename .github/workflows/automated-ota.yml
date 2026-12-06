@@ -42,7 +42,11 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r src/requirements-dev.txt
-          python -m pip install pyinstaller pillow
+          # PyInstaller's boot loader compiled here from its source, not the prebuilt one every PyInstaller program
+          # shares: antiviruses guess at that one (Windows Defender took the launcher away after 2.0.54, 2026-12-06).
+          $env:PYINSTALLER_COMPILE_BOOTLOADER = '1'
+          python -m pip install --no-binary pyinstaller pyinstaller pillow
+          if ($LASTEXITCODE -ne 0) { throw 'PyInstaller with its own boot loader did not install' }
       - name: Build the shipped ffmpeg (composed broadcast encoder)
         uses: ./.github/actions/build-ffmpeg
       - name: Source checks
@@ -75,10 +79,16 @@ jobs:
           $qmlArgs = Get-ChildItem src\app\*.qml | Sort-Object Name | ForEach-Object { @('--add-data', "$($_.FullName);.") }
           python -m pip install ziglang; python tools/build_agent.py; if ($LASTEXITCODE -ne 0) { throw 'Camera agent build failed' }
           & pyinstaller --noconfirm --clean --onedir --windowed --name FPV-Uhyliant --icon assets/fpv-uhyliant.ico --paths src/app @qmlArgs --add-data "src/app/preview.jpg;." --add-data "src/app/setup-field.jpg;." --add-data "src/app/setup-field-thermal.jpg;." --add-data "src/app/fpv-uhyliant.png;." --add-data "src/app/fpv-uhyliant.ico;." --add-data "src/app/security;security" --add-data "src/app/demo/demo-track.json;demo" --add-data "src/app/demo/LICENSE.txt;demo" --add-data "src/app/probe;probe" --add-data "src/app/shaders;shaders" --add-data "src/app/radio;radio" --add-data "src/app/flashart;flashart" --add-data "src/app/agent;agent" --hidden-import PySide6.QtQml --hidden-import PySide6.QtQuick --hidden-import PySide6.QtQuickControls2 --hidden-import PySide6.QtLocation --hidden-import PySide6.QtPositioning --hidden-import PySide6.QtMultimedia --hidden-import PySide6.QtSerialPort --hidden-import pymavlink --hidden-import pymavlink.mavutil --hidden-import paramiko --hidden-import serial --hidden-import serial.tools.list_ports --hidden-import usb --hidden-import usb.backend.libusb1 --collect-all libusb_package --collect-all PySide6.QtMultimedia --collect-all pymavlink --collect-all paramiko --hidden-import av --collect-all av --add-binary "third_party\ffmpeg\bin\ffmpeg.exe;ffmpeg" --add-data "third_party\ffmpeg\LICENSE.txt;ffmpeg" src/app/main.py
-          pyinstaller --noconfirm --clean --onefile --windowed --name FPV-Uhyliant-Launcher --icon assets/fpv-uhyliant.ico src/launcher.py
-          pyinstaller --noconfirm --clean --onefile --windowed --name FPV-Uhyliant-Update --icon assets/fpv-uhyliant.ico src/update_helper.py
-          # Each package carries its own update helper; the running version puts it beside the launcher.
-          Copy-Item dist\FPV-Uhyliant-Update.exe dist\FPV-Uhyliant\ -Force
+          # The launcher and the update helper as folders (exe + its own files), never one-file: a one-file program
+          # unpacks itself into a temporary folder and runs from there, which antiviruses guess at.
+          pyinstaller --noconfirm --clean --onedir --windowed --contents-directory _launcher --name FPV-Uhyliant-Launcher --icon assets/fpv-uhyliant.ico src/launcher.py
+          pyinstaller --noconfirm --clean --onedir --windowed --contents-directory _update --name FPV-Uhyliant-Update --icon assets/fpv-uhyliant.ico src/update_helper.py
+          Set-Content dist\FPV-Uhyliant-Launcher\_launcher\uh-version.txt $env:VERSION -NoNewline
+          Set-Content dist\FPV-Uhyliant-Update\_update\uh-version.txt $env:VERSION -NoNewline
+          # Each package carries both; the running version puts them beside the program (tool_refresh.py), so a
+          # launcher an antivirus took away comes back by itself.
+          Copy-Item dist\FPV-Uhyliant-Launcher\* dist\FPV-Uhyliant\ -Recurse -Force
+          Copy-Item dist\FPV-Uhyliant-Update\* dist\FPV-Uhyliant\ -Recurse -Force
       - name: Verify packaged application QML inventory
         shell: pwsh
         run: |
@@ -127,7 +137,7 @@ jobs:
           $installer = Resolve-Path "installer-output\FPV-Uhyliant-Setup-$env:VERSION.exe"
           $process = Start-Process -FilePath $installer -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=$installRoot" -PassThru -Wait
           if ($process.ExitCode -ne 0) { throw "Installer failed: $($process.ExitCode)" }
-          foreach ($required in @('FPV-Uhyliant-Launcher.exe','FPV-Uhyliant-Update.exe','app\current\FPV-Uhyliant.exe')) {
+          foreach ($required in @('FPV-Uhyliant-Launcher.exe','FPV-Uhyliant-Update.exe','app\current\FPV-Uhyliant.exe','app\current\FPV-Uhyliant-Launcher.exe','app\current\FPV-Uhyliant-Update.exe','_launcher\uh-version.txt','_update\uh-version.txt')) {
             if (-not (Test-Path (Join-Path $installRoot $required) -PathType Leaf)) { throw "Installed layout missing: $required" }
           }
           $installedExe = Join-Path $installRoot 'app\current\FPV-Uhyliant.exe'
