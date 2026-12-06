@@ -32,7 +32,17 @@ READ_ONLY_COMMANDS = {
     # The camera's chip and sensor, so the station knows the hardware without asking anyone.
     "chip": "ipcinfo --chip-name",
     "sensor": "ipcinfo --short-sensor",
+    # The IR-cut filter's two pins (majestic's nightMode): kept by the station for our firmware, which has no
+    # majestic (camera_agent passes them to the agent).
+    "ircut": "cli -g .nightMode.irCutPin1; cli -g .nightMode.irCutPin2",
 }
+
+
+def parse_ircut(text: str) -> list:
+    """[pin1, pin2] from majestic's nightMode, or [] (none, unknown, or our firmware: no majestic)."""
+    values = [line.strip().strip('"') for line in str(text or "").splitlines() if line.strip()]
+    pins = [int(v) for v in values if v.isdigit() and int(v) < 512]
+    return pins if len(pins) == 2 and pins[0] != pins[1] else []
 
 
 def parse_token(text: str) -> str:
@@ -137,6 +147,7 @@ def read_facts(session) -> dict:
         "freeKb": parse_free_kb(run("overlay")),
     }
     facts.update(parse_release(run("release")))
+    facts["ircutPins"] = parse_ircut(run("ircut"))
     facts["platform"] = parse_token(run("chip"))
     facts["sensor"] = parse_token(run("sensor"))
     facts["video"] = parse_video(*(run(k) for k in ("videoCodec", "videoSize", "videoFps", "videoBitrate", "videoGop")))

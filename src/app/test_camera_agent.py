@@ -837,3 +837,35 @@ def test_official_firmware_keeps_majestic_api(tmp_path):
     agent._ask_status()
     agent._read_answers()
     assert agent.encoder_apply("10.1.1.2", {"video0": {"bitrate": 1}}) is None and not sock.paths
+
+
+def test_ircut_pins_go_to_our_agent_only_when_known():
+    conf = ca.config_text(None, KEY, "stop", [], control=False, ours=True, ircut_pins=[78, 79])
+    assert "ircut=78,79" in conf
+    for bad in ([], [78], [78, 78], [78, "79"], [True, 79], [78, 900]):
+        assert "ircut=" not in ca.config_text(None, KEY, "stop", [], control=False, ours=True, ircut_pins=bad)
+    assert "ircut=" not in ca.config_text(
+        None, KEY, "stop", [], control=False, ircut_pins=[78, 79]
+    ), "official: majestic"
+    for path in ("/night/on", "/night/off"):
+        assert ca.parse_encoder_answer(b"", KEY) is None and ca.build_encoder_request(1, path, KEY)
+    with pytest.raises(ValueError):
+        ca.build_encoder_request(1, "/night/blink", KEY)
+
+
+def test_the_agent_switches_the_ircut_filter_itself(tmp_path, agent_binary):
+    """Our firmware has no majestic: /night/on|off is answered by the agent (a pulse on the filter's pins)."""
+    proc, sock, addr, out = start(tmp_path, agent_binary, control=False, extra="ircut=500,501\n")
+    try:
+        sock.sendto(ca.build_encoder_request(1, "/night/on", KEY), addr)
+        assert ca.parse_encoder_answer(sock.recv(2048), KEY)["status"] == 200
+        sock.sendto(ca.build_encoder_request(2, "/night/off", KEY), addr)
+        assert ca.parse_encoder_answer(sock.recv(2048), KEY)["status"] == 200
+    finally:
+        proc.kill()
+    proc, sock, addr, out = start(tmp_path, agent_binary, control=False)
+    try:
+        sock.sendto(ca.build_encoder_request(1, "/night/on", KEY), addr)
+        assert ca.parse_encoder_answer(sock.recv(2048), KEY)["status"] == 404, "pins unknown: no night mode"
+    finally:
+        proc.kill()
