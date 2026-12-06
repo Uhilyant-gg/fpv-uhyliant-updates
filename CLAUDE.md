@@ -256,14 +256,15 @@
   2.6.12.05-lite» / «Прошивка не перевірена — перепрошийте». Test day: the real os-release fields on 2.6.12.05-lite.
   Only cameras exist as device kinds now (a Pi etc. gets the same rule when added). A newer build = change the pin
   after the virtual camera e2e + a test day on the real camera, released with the station.
-- OWN FIRMWARE (owner, 2026-12-06: plan first; built only after the current PRs → release → test day): plan
-  docs/OWN_FIRMWARE_PLAN_UA.md, owner page https://claude.ai/artifact/NpFy5pjnGXFJHKRfngd27s. Our build of OpenIPC
-  ssc30kq_lite (split layout, Buildroot 2024.02.10, kernel 4.9.84) with agent/guard/forget/ZeroTier inside; video in
-  stages: 1 Majestic unchanged, 2 Waybeam (no RTSP/temp/bitrate metric/night: push only, agent bridges its local
-  HTTP API), 3 no Majestic = no first-setup page. Password + station key via U-Boot env at flash, never in the image.
-  Own link on WireGuard (owner, 2026-12-06; in OpenIPC already): group server PC = hub, drone always dials out,
-  UPnP/IPv6 reachability check, rented relay only as fallback; ZeroTier 1.14.2 on the camera until then; ≈6–10 weeks.
-  10 owner decisions open on the page (recommended «А» each).
+- OWN FIRMWARE (owner, 2026-12-06; decisions taken; built only after the current PRs → release → test day): plan
+  docs/OWN_FIRMWARE_PLAN_UA.md, owner page https://claude.ai/artifact/NpFy5pjnGXFJHKRfngd27s. Owner chose: straight
+  to Waybeam, NO Majestic stage (1Б); password + station key + WireGuard via U-Boot env at flash, no person (3А);
+  separate repo fpv-uhyliant-firmware (4А), images in public fpv-uhyliant-releases (5А); A/B two firmware copies with a
+  U-Boot change, adapter recovery documented (6Б); 16 MB only (7А); FEC ours vs Waybeam's on the bench (8А); NO rented
+  relay for now: group PC behind CGNAT without IPv6 = no internet flights, the station says so (9); NO ZeroTier in our
+  build, WireGuard only, group PC = hub, drone dials out (10Б). Waybeam lacks RTSP/temp/bitrate metric/night: push
+  only, the agent bridges its 127.0.0.1 HTTP API. OPEN: «Пароль до камери має знати тільки розробник» — the owner is
+  asked what it means (placeholder in «Безпека»). Phases Ф0…Ф3 + ФW ≈ 3–4 months to internet flights.
 - Release history 2.0.34…2.0.47 (what each release contained, the owner's test results) is in
   `docs/archive/RELEASE_HISTORY.md`; read it only when a question needs it. Still open from there: the map
   arrow vs trail mismatch in the simulation (2.0.45, not reproduced; maybe ask the owner for a screen
