@@ -567,7 +567,7 @@ ApplicationWindow {
             id: detachedPrimaryVideoOut
             anchors.fill: parent
             fillMode: extraWindows.mainDisplay.fill === true ? VideoOutput.PreserveAspectCrop : VideoOutput.PreserveAspectFit
-            layer.enabled: extraWindows.mainDisplay.adjusted === true || detachedPrimaryZoom.zoomed
+            layer.enabled: extraWindows.mainDisplay.adjusted === true || detachedPrimaryZoom.zoomed || station.videoSharpen === true
             layer.textureSize: detachedPrimaryZoom.textureSize(width, height)
             layer.smooth: true
             layer.effect: PictureEffect {
@@ -1164,7 +1164,7 @@ ApplicationWindow {
                         width: videoOut.width
                         height: videoOut.height
                         z: videoOut.z
-                        layer.enabled: extraWindows.mainDisplay.adjusted === true
+                        layer.enabled: extraWindows.mainDisplay.adjusted === true || station.videoSharpen === true
                         layer.effect: PictureEffect {
                             settings: extraWindows.mainDisplay
                         }
@@ -1224,7 +1224,7 @@ ApplicationWindow {
                     z: box ? extraRepeater.itemAt(w.mainSource).contentZ : 0
                     fillMode: VideoOutput.PreserveAspectFit
                     // The main stream's picture settings (its ⚙): brightness, contrast... on the graphics card; the wheel zoom.
-                    layer.enabled: extraWindows.mainDisplay.adjusted === true || mainZoom.zoomed
+                    layer.enabled: extraWindows.mainDisplay.adjusted === true || mainZoom.zoomed || station.videoSharpen === true
                     layer.textureSize: mainZoom.textureSize(width, height)
                     layer.smooth: true
                     layer.effect: PictureEffect {

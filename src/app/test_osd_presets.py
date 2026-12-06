@@ -167,3 +167,15 @@ def test_an_old_preset_takes_the_warnings_the_station_holds(tmp_path):
     (tmp_path / "osd-presets.json").write_text(json.dumps(data), encoding="utf-8")
     rt = OsdPresetsRuntime(station, tmp_path / "osd-presets.json")
     assert rt._find(rt.activeId)["alerts"]["cellCount"] == 3, "nothing changes for the pilot"
+
+
+def test_video_sharpening_is_on_by_default_and_the_choice_stays():
+    # «Чіткість відео» (owner, 2026-12-06): on by default, a switch in the OSD settings.
+    settings = Settings()
+    station = Station(settings)
+    assert station.videoSharpen
+    station.setVideoSharpen(False)
+    assert not station.videoSharpen and settings[Station.VIDEO_SHARPEN_KEY] is False
+    assert not Station(settings).videoSharpen, "kept after a restart"
+    settings[Station.VIDEO_SHARPEN_KEY] = "false"  # how QSettings gives it back from the registry
+    assert not Station(settings).videoSharpen

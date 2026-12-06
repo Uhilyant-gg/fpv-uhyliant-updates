@@ -69,6 +69,12 @@ for option in panel.property("elementOptions").toVariant():
     assert "Дані" in text or "Даних не потребує" in text, (option["name"], text)
     if option["name"] == "ipControl":
         assert "300 мс" in text, text
+# «Чіткість відео» (owner, 2026-12-06): on by default, a switch here.
+sharpen = item(panel, "videoSharpen")
+assert sharpen is not None and sharpen.property("checked") is True
+sharpen.setProperty("checked", False); sharpen.toggled.emit()
+app.processEvents()
+assert station.videoSharpen is False
 panel.findChild(QObject, "osdPresetNew").clicked.emit()
 app.processEvents()
 panel.findChild(QObject, "osdPresetName").setProperty("text", "Нічний")

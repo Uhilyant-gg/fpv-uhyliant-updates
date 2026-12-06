@@ -201,6 +201,14 @@ Item {
         }
         Item { Layout.fillWidth: true }
        }
+       Switch {
+        objectName: "videoSharpen"
+        text: "Чіткість відео (на відеокарті ПК)"
+        Layout.fillWidth: true
+        checked: station.videoSharpen === true
+        onToggled: station.setVideoSharpen(checked)
+        HoverHint { text: "Станція підкреслює дрібні деталі відео на відеокарті: затримки не додає, камеру не змінює. На запису «усе як на екрані» теж." }
+       }
        Switch { objectName: "osdOutline"; text: "Обведення літер (краще видно на сонці)"; Layout.fillWidth: true; checked: station.osdOutline || station.osdFontColor === "auto"; enabled: station.osdFontColor !== "auto"; onToggled: station.setOSDOutline(checked) }
        RowLayout {
         Layout.fillWidth: true; spacing: 10

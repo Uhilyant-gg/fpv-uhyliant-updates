@@ -119,7 +119,7 @@ Item {
   // How the pilot wants this stream shown: fit or fill (the button by the number), and its picture
   // settings (brightness, contrast...: the stream's ⚙), drawn on the graphics card.
   fillMode: (root.win.display || {}).fill ? VideoOutput.PreserveAspectCrop : VideoOutput.PreserveAspectFit
-  layer.enabled: (root.win.display || {}).adjusted === true || outZoom.zoomed
+  layer.enabled: (root.win.display || {}).adjusted === true || outZoom.zoomed || (station.videoSharpen === true && !root.isMap)
   layer.textureSize: outZoom.textureSize(width, height)
   layer.smooth: true
   layer.effect: PictureEffect { settings: root.win.display || ({}); zoom: outZoom.rect }
@@ -354,7 +354,7 @@ Item {
   VideoOutput {
    id: detachedOut; anchors.fill: parent
    fillMode: (root.win.display || {}).fill ? VideoOutput.PreserveAspectCrop : VideoOutput.PreserveAspectFit
-   layer.enabled: (root.win.display || {}).adjusted === true || detachedZoom.zoomed
+   layer.enabled: (root.win.display || {}).adjusted === true || detachedZoom.zoomed || (station.videoSharpen === true && !root.isMap)
    layer.textureSize: detachedZoom.textureSize(width, height)
    layer.smooth: true
    layer.effect: PictureEffect { settings: root.win.display || ({}); zoom: detachedZoom.rect }
