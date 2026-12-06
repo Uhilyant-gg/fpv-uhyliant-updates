@@ -9,6 +9,8 @@ cannot compare instead of guessing.
 import re
 from datetime import date
 
+import firmware_pin
+
 STABLE_CHANNELS = {"stable", "release"}
 
 # The oldest camera firmware this station release was checked with (owner, 2.0.45 tests: the station does not
@@ -75,6 +77,20 @@ def device_rows(devices, catalog, catalog_ready):
                 + MIN_FIRMWARE_DATE.strftime("%d.%m.%Y")
                 + ")",
             )
+        elif firmware_pin.pinned(identity.get("platform")):
+            # The station installs only its pinned build (owner, 2026-12-06): no catalog needed, newer builds
+            # in OpenIPC's catalog are never offered.
+            pin = firmware_pin.pinned(identity.get("platform"))
+            same = firmware_pin.matches(firmware, pin)
+            if same is None:
+                row.update(state="unknown", text="Версію прошивки ще не прочитано")
+            elif same:
+                row.update(state="current", text="Перевірена версія " + firmware_pin.label(pin))
+            else:
+                row.update(
+                    state="needed",
+                    text="Інша версія прошивки: оновіть на землі до " + firmware_pin.label(pin),
+                )
         elif not catalog_ready:
             row.update(state="unknown", text="Нові версії ще не перевірено")
         else:

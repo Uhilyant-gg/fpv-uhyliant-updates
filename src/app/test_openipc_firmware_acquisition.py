@@ -80,7 +80,7 @@ def test_fetch_package_takes_the_newest_stable_build_by_number(tmp_path):
         url = f'https://github.com/OpenIPC/firmware/releases/download/{channel}/{build}.tgz'
         blobs[url] = data
         return {
-            'platform': 'ssc30kq',
+            'platform': 'hi3516ev300',
             'sensor': 'imx335',
             'variant': 'fpv',
             'channel': channel,
@@ -105,9 +105,9 @@ def test_fetch_package_takes_the_newest_stable_build_by_number(tmp_path):
     acq = OpenIPCFirmwareAcquisition(None, tmp_path, opener=lambda req, timeout=None: Response(blobs[req.full_url]))
     with patch('openipc_firmware_acquisition._official_url', return_value=True):
         acq._catalog = [item('stable', '2.6.9'), item('stable', '2.6.10'), item('nightly', '2.7.1')]
-        assert Path(acq.fetch_package('ssc30kq', 'imx335')).read_bytes() == b'stable-2.6.10'
+        assert Path(acq.fetch_package('hi3516ev300', 'imx335')).read_bytes() == b'stable-2.6.10'
         acq._catalog = [item('nightly', '2.6.9'), item('nightly', '2.6.10')]  # no stable channel at all
-        assert Path(acq.fetch_package('ssc30kq', 'imx335')).read_bytes() == b'nightly-2.6.10'
+        assert Path(acq.fetch_package('hi3516ev300', 'imx335')).read_bytes() == b'nightly-2.6.10'
 
 
 def test_the_background_check_never_breaks_a_verified_package(tmp_path):
@@ -196,7 +196,7 @@ def test_fetch_package_takes_lite_when_there_is_no_fpv_build(tmp_path):
     acq = OpenIPCFirmwareAcquisition(None, tmp_path, opener=lambda req, timeout=None: Response(data))
     acq._catalog = [
         {
-            "platform": "ssc30kq",
+            "platform": "hi3516ev300",
             "sensor": "*",
             "variant": "lite",
             "channel": "nightly",
@@ -206,4 +206,49 @@ def test_fetch_package_takes_lite_when_there_is_no_fpv_build(tmp_path):
             "size": len(data),
         }
     ]
-    assert Path(acq.fetch_package("ssc30kq", "imx335")).read_bytes() == data
+    assert Path(acq.fetch_package("hi3516ev300", "imx335")).read_bytes() == data
+
+
+def test_a_pinned_chip_gets_only_its_pinned_build_and_a_wrong_file_is_refused(tmp_path):
+    # Owner (2026-12-06): the station installs only the checked build, straight from OpenIPC's release, checked
+    # against the pinned SHA-256; the newest catalog build is never taken.
+    import io
+
+    import firmware_pin
+    from openipc_firmware_acquisition import OpenIPCFirmwareAcquisition
+
+    data = b"the pinned build"
+    asked = []
+
+    class Response(io.BytesIO):
+        headers = {}
+
+        def geturl(self):
+            return "https://release-assets.githubusercontent.com/x"
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def opener(req, timeout=None):
+        asked.append(req.full_url)
+        return Response(data)
+
+    pin = dict(firmware_pin.PINNED["ssc30kq"], sha256=hashlib.sha256(data).hexdigest(), size=len(data))
+    acq = OpenIPCFirmwareAcquisition(None, tmp_path, opener=opener)
+    acq._catalog = [dict(pin, build="nightly-20270101-aaaaaaa", url=GH + "newer/x.tgz", channel="stable")]
+    with patch.dict(firmware_pin.PINNED, {"ssc30kq": pin}):
+        assert Path(acq.fetch_package("ssc30kq", "imx335")).read_bytes() == data
+    assert asked == [pin["url"]], "the pinned file, never the catalog's newer one"
+
+    wrong = dict(pin, sha256="0" * 64)
+    with patch.dict(firmware_pin.PINNED, {"ssc30kq": wrong}):
+        try:
+            acq.fetch_package("ssc30kq", "imx335")
+        except ValueError as exc:
+            assert "не збігається з перевіреною версією 2.6.12.05-lite" in str(exc)
+        else:
+            raise AssertionError("a file with another SHA-256 must be refused")
+    assert not list(tmp_path.glob("*.part"))

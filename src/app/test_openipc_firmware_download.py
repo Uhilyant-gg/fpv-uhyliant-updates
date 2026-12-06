@@ -31,7 +31,7 @@ class Devices:
             {
                 'id': 'cam',
                 'host': '192.168.1.50',
-                'openipcIdentity': {'verified': True, 'platform': 'ssc30kq', 'sensor': 'imx335'},
+                'openipcIdentity': {'verified': True, 'platform': 'hi3516ev300', 'sensor': 'imx335'},
             }
         ]
 
@@ -50,7 +50,7 @@ class Center:
 class Tests(unittest.TestCase):
     def entry(self, data):
         return {
-            'platform': 'ssc30kq',
+            'platform': 'hi3516ev300',
             'sensor': 'imx335',
             'variant': 'lite',
             'channel': 'nightly',
