@@ -325,6 +325,10 @@ class ConnectionsRuntime(QObject):
         if kind in ("local", "starlink", "cloud") and device_id in self._statuses:
             self._probe(device_id, kind)
 
+    def factsFor(self, device_id) -> dict:
+        """What the station read on the camera last (camera_inspect facts)."""
+        return dict(self._addresses.get(device_id, {}).get("facts") or {})
+
     @Slot(str, result=int)
     def pushPortFor(self, device_id):
         return int(self._addresses.get(device_id, {}).get("pushPort", 0))
@@ -874,7 +878,10 @@ class ConnectionsRuntime(QObject):
             return
         self._inspect_at[device_id] = (self._clock(), True)
         addresses = self._addresses.setdefault(device_id, {})
+        old_pins = (addresses.get("facts") or {}).get("ircutPins") or []
         addresses["facts"] = {k: result[k] for k in cp.FACT_KEYS if k in result}
+        if not addresses["facts"].get("ircutPins") and old_pins:
+            addresses["facts"]["ircutPins"] = old_pins  # our firmware has no majestic to read them from
         fill = getattr(self._devices, "fillIdentity", None)
         if fill is not None:
             fill(device_id, {k: result.get(k) for k in ("platform", "sensor")})
