@@ -576,3 +576,28 @@ def test_only_a_pinned_build_is_accepted_from_os_release():
     assert not firmware_pin.release_ok("")
     assert not firmware_pin.release_ok(VIRTUAL_RELEASE)
     assert firmware_pin.release_ok(VIRTUAL_RELEASE, virtual=True)
+
+
+def test_a_prepared_camera_updated_by_hand_leaves_the_home_screen_at_the_5_minute_check(tmp_path, binary):
+    marks = registry(tmp_path)
+    clock = Clock()
+    camera = Camera(mark=marks.make([MAC]), camera_id="c1")
+    item = {"id": "c1", "host": "192.168.1.10", "deviceGroup": "01", "onboardingState": "ready", "openipcIdentity": {}}
+    armed = [False]
+    prep, devices, _ = prepare(binary, camera, marks, items=[item], clock=clock, armed=lambda: armed[0])
+    moved = []
+    devices.set_onboarding = lambda did, state: moved.append((did, state))
+    prep.check()
+    assert devices.prepared["c1"]["fw"] == firmware_pin.TAG
+    item["openipcIdentity"] = {"prepared": devices.prepared["c1"]}
+    camera.release = OTHER_RELEASE  # the client updated it by hand
+    armed[0] = True
+    clock.now += 400
+    prep.check()
+    assert "c1" in devices.prepared and moved == [], "never while armed"
+    armed[0] = False
+    prep.check()
+    assert "c1" not in devices.prepared, "checked again at the 5-minute check"
+    item["openipcIdentity"] = {}
+    prep.check()
+    assert moved == [("c1", "found")] and prep.states["c1"] == "needs-flash"

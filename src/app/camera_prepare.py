@@ -260,12 +260,19 @@ class CameraPreparation(QObject):
             self.changed.emit()
             self._start(self._work, device_id, host)
             return
-        # Prepared cameras: does each still take its own password? (reset or reflashed = prepared again)
+        # Prepared cameras every 5 min: does each still take its own password (reset or reflashed = prepared again),
+        # and is it still on the pinned build (updated by hand = off the home screen)? Never while armed (above).
         for item in self._devices.items:
             device_id, host = item.get("id", ""), self._host(item)
             if item.get("archived") or self.needs(item) or not _private(host):
                 continue
-            if not self._passwords.has_own(device_id) or now - self._checked.get(device_id, -1e9) < RECHECK_S:
+            if not (self._passwords.has_own(device_id) or self._marks is not None):
+                continue
+            if item.get("onboardingState", "ready") != "ready" or not (item.get("openipcIdentity") or {}).get(
+                "prepared"
+            ):
+                continue  # only cameras on the home screen
+            if now - self._checked.get(device_id, -1e9) < RECHECK_S:
                 continue
             self._busy = device_id
             self._checked[device_id] = now
@@ -373,14 +380,30 @@ class CameraPreparation(QObject):
     def _recheck(self, device_id, host):
         state = "unreachable"
         try:
-            state = self._passwords.own_state(device_id, host)
+            state = self._passwords.own_state(device_id, host) if self._passwords.has_own(device_id) else "ok"
+            if state == "ok" and self._marks is not None:
+                answer = camera_setup.with_camera(
+                    host,
+                    self._passwords.logins(host),
+                    self._shell,
+                    lambda session: {"state": "done", "release": session.run(firmware_pin.RELEASE_COMMAND)[1]},
+                )
+                if answer.get("state") == "done" and not firmware_pin.release_ok(
+                    answer.get("release", ""), virtual=bool(self._is_virtual(host))
+                ):
+                    state = "firmware"
+        except Exception:  # noqa: BLE001 - looked at again in 5 minutes
+            state = "unreachable"
         finally:
             self._rechecked.emit(device_id, state)
 
     def _recheck_done(self, device_id, state):
         self._busy = ""
-        if state == "refused":
+        if state in ("refused", "firmware") and self._armed() is not True:
+            # Prepared again: «firmware» ends in «needs-flash» → «Пристрої» (owner, 2026-12-06).
             self._devices.unprepare(device_id)
+        elif state in ("refused", "firmware"):
+            self._checked.pop(device_id, None)  # armed meanwhile: looked at again after landing
 
     def _read_first(self, session, device_id):
         info = self._stamp_session(session, device_id, write=False)

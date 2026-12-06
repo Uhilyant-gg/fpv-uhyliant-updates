@@ -238,7 +238,9 @@
   (firmware_pin.release_ok: OPENIPC_VERSION/BUILD_ID/GITHUB_VERSION + BUILD_OPTION) after the flash mark; another build
   (even with our mark) = needs-flash, reason «Прошивка не перевірена…», the record leaves the home screen for
   «Пристрої» («found», kept), «Додати» reflashes it with the pinned build (asks first, ground only, never by itself);
-  prepared["fw"] = firmware_pin.TAG (another pin → every camera checked again). The virtual camera's build
+  prepared["fw"] = firmware_pin.TAG (another pin → every camera checked again); the 5-minute check of a camera on the
+  home screen also reads os-release (updated by hand → off the home screen; never while armed, then after landing).
+  Owner: the program is only on his PC, in development — no migration of old records (delete and add again). The virtual camera's build
   (2.6.virtual) counts only for a camera answering as virtual (port 8099). Camera rows: «Перевірена версія
   2.6.12.05-lite» / «Прошивка не перевірена — перепрошийте». Test day: the real os-release fields on 2.6.12.05-lite.
   Only cameras exist as device kinds now (a Pi etc. gets the same rule when added). A newer build = change the pin
