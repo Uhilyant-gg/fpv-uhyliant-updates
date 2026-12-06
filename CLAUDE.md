@@ -253,6 +253,12 @@
   2.6.12.05-lite» / «Прошивка не перевірена — перепрошийте». Test day: the real os-release fields on 2.6.12.05-lite.
   Only cameras exist as device kinds now (a Pi etc. gets the same rule when added). A newer build = change the pin
   after the virtual camera e2e + a test day on the real camera, released with the station.
+- OWN FIRMWARE (owner, 2026-12-06: plan first; built only after the current PRs → release → test day): plan
+  docs/OWN_FIRMWARE_PLAN_UA.md, owner page https://claude.ai/artifact/NpFy5pjnGXFJHKRfngd27s. Our build of OpenIPC
+  ssc30kq_lite (split layout, Buildroot 2024.02.10, kernel 4.9.84) with agent/guard/forget/ZeroTier inside; video in
+  stages: 1 Majestic unchanged, 2 Waybeam (no RTSP/temp/bitrate metric/night: push only, agent bridges its local
+  HTTP API), 3 no Majestic = no first-setup page. Password + station key via U-Boot env at flash, never in the image.
+  8 owner decisions open on the page (recommended «А» each). Research notes: OpenIPC ZeroTier package is 1.14.1.
 - Release history 2.0.34…2.0.47 (what each release contained, the owner's test results) is in
   `docs/archive/RELEASE_HISTORY.md`; read it only when a question needs it. Still open from there: the map
   arrow vs trail mismatch in the simulation (2.0.45, not reproduced; maybe ask the owner for a screen
