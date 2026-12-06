@@ -322,3 +322,42 @@ def test_the_player_says_who_decodes_the_video():
     assert player.decoder == "gpu"
     player._put(player._generation, av.VideoFrame(64, 48, "yuv420p"))
     assert player.decoder == "cpu" and changes == ["gpu", "cpu"], "told only when it changes"
+
+
+def test_a_video_card_that_cannot_start_falls_back_to_software_at_once(monkeypatch):
+    """A PC whose video card cannot decode (GitHub's Windows machines, a remote desktop, an old driver): the video
+    still opens, in software (2.0.54's release run found it never opened)."""
+    import av
+
+    monkeypatch.setitem(llp.HW_DECODE, "on", True)
+    monkeypatch.setitem(llp.HW_DECODE, "failed", False)
+    monkeypatch.setattr(llp, "hwaccel", lambda: None if llp.HW_DECODE["failed"] else object())
+    calls = []
+
+    def fake_open(target, **kwargs):
+        calls.append("hwaccel" in kwargs)
+        if "hwaccel" in kwargs:
+            code = compile("raise OSError('no device')", "av/codec/hwaccel.py", "exec")
+            exec(code)
+        return "container"
+
+    monkeypatch.setattr(av, "open", fake_open)
+    assert llp.av_open("rtsp://camera") == "container"
+    assert calls == [True, False] and llp.HW_DECODE["failed"]
+    assert llp.av_open("rtsp://camera") == "container" and calls[-1] is False, "software for the rest of the run"
+
+
+def test_a_network_failure_is_not_blamed_on_the_video_card(monkeypatch):
+    import av
+
+    monkeypatch.setitem(llp.HW_DECODE, "on", True)
+    monkeypatch.setitem(llp.HW_DECODE, "failed", False)
+    monkeypatch.setattr(llp, "hwaccel", lambda: object())
+
+    def fake_open(target, **kwargs):
+        raise OSError("camera does not answer")
+
+    monkeypatch.setattr(av, "open", fake_open)
+    with pytest.raises(OSError):
+        llp.av_open("rtsp://camera")
+    assert not llp.HW_DECODE["failed"]
