@@ -36,7 +36,7 @@ class FakeCamera:
                     if not camera.servers:
                         return 0, ""
                     return 0, "outgoing:\n  servers:\n" + "".join(f"    - {x}\n" for x in camera.servers)
-                if command.startswith("touch /etc/majestic.yaml"):
+                if "touch /etc/majestic.yaml" in command:
                     camera.servers = [re.search(r"'(udp://[^']+)'", command).group(1)]
                     return 0, ""
                 if command == "killall -1 majestic":
@@ -96,7 +96,7 @@ def test_camera_refusing_the_setting_is_reported():
     def shell(*args):
         session = original(*args)
         run = session.run
-        session.run = lambda command: (1, "") if command.startswith("touch") else run(command)
+        session.run = lambda command: (1, "") if "touch /etc/majestic.yaml" in command else run(command)
         return session
 
     assert cs.configure_push("192.168.1.10", "93.170.12.5", 5600, cs.DEFAULT_CREDENTIALS, shell)["state"] == "failed"

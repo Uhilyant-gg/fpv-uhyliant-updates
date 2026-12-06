@@ -7,6 +7,11 @@ the station's own udp address, and the «forget at power-off» script (camera_gu
 
 The section is rewritten in /etc/majestic.yaml directly (awk, then majestic reloads), so it never depends on which
 ``cli`` build the camera has (sequence support in yaml-cli came in 2026-07, and it cannot start a new list).
+
+Our own firmware (own_firmware; Waybeam instead of majestic) keeps one destination, ``outgoing.server`` with
+``outgoing.enabled``, in /etc/waybeam.json; its S01uhforget empties them at every power-on. The same commands work on
+both: on a camera with /etc/waybeam.json they set it with json_cli and restart Waybeam, and the read answers in the
+same «outgoing:» form, so every caller stays as it is.
 """
 
 from __future__ import annotations
@@ -14,12 +19,23 @@ from __future__ import annotations
 import re
 
 CONFIG = "/etc/majestic.yaml"
+OWN_CONFIG = "/etc/waybeam.json"  # our own firmware
+OWN = f"[ -f {OWN_CONFIG} ]"
+OWN_RESTART = "for s in /etc/init.d/S*waybeam*; do [ -x \"$s\" ] && \"$s\" restart >/dev/null 2>&1; done; true"
 _TARGET = re.compile(r"udp://[A-Za-z0-9.-]+:\d{4,5}")
 
 # The majestic.yaml without its top-level «outgoing:» section (until the next top-level line).
 _DROP = "awk '/^outgoing:/{s=1;next} s&&/^[^ #]/{s=0} !s' " + CONFIG
 
-READ_COMMAND = "awk '/^outgoing:/{s=1;print;next} s&&/^[^ #]/{s=0} s' " + CONFIG + " 2>/dev/null; true"
+_READ_OWN = (
+    f"u=$(json_cli -g .outgoing.server -i {OWN_CONFIG} 2>/dev/null | tr -d '\"');"
+    f" e=$(json_cli -g .outgoing.enabled -i {OWN_CONFIG} 2>/dev/null);"
+    " [ -n \"$u\" ] && printf 'outgoing:\\n  servers:\\n    - url: %s\\n      enabled: %s\\n' \"$u\" \"${e:-false}\""
+)
+READ_COMMAND = (
+    f"if {OWN}; then {_READ_OWN}; else"
+    " awk '/^outgoing:/{s=1;print;next} s&&/^[^ #]/{s=0} s' " + CONFIG + " 2>/dev/null; fi; true"
+)
 CLEAR_COMMAND = (
     f"[ -f {CONFIG} ] && grep -q '^outgoing:' {CONFIG} && {_DROP} > {CONFIG}.uh && cat {CONFIG}.uh > {CONFIG};"
     f" rm -f {CONFIG}.uh; true"
@@ -28,13 +44,18 @@ RELOAD = "killall -1 majestic 2>/dev/null; true"
 
 
 def set_command(target: str) -> str:
-    """majestic.yaml with one destination: the station's udp address (validated: never a shell word)."""
+    """majestic.yaml with one destination: the station's udp address (validated: never a shell word). On our own
+    firmware: Waybeam's outgoing.server, then Waybeam restarts."""
     if not _TARGET.fullmatch(str(target or "")):
         raise ValueError("target-invalid")
+    own = (
+        f"json_cli -s .outgoing.server '{target}' -i {OWN_CONFIG}"
+        f" && json_cli -s .outgoing.enabled true -i {OWN_CONFIG} && {OWN_RESTART}"
+    )
     return (
-        f"touch {CONFIG} && {_DROP} > {CONFIG}.uh"
+        f"if {OWN}; then {own}; else touch {CONFIG} && {_DROP} > {CONFIG}.uh"
         f" && printf 'outgoing:\\n  servers:\\n    - %s\\n' '{target}' >> {CONFIG}.uh"
-        f" && cat {CONFIG}.uh > {CONFIG}; rm -f {CONFIG}.uh"
+        f" && cat {CONFIG}.uh > {CONFIG}; rm -f {CONFIG}.uh; fi"
     )
 
 
