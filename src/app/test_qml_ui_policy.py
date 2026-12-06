@@ -198,12 +198,12 @@ def test_the_station_opens_on_the_whole_screen_and_remembers_a_window():
 
 def test_every_video_stream_has_the_same_camera_icon():
     """Owner decision (2026-12-02): thermal included, every video shows the camera icon, in the
-    sidebar and on the extra video windows alike; only the map and the sound have their own."""
+    sidebar and on the extra video windows alike; only the map, the zone (2026-12-07) and the sound have their own."""
     here = Path(__file__).resolve().parent
     sidebar = (here / 'StreamsSidebar.qml').read_text(encoding='utf-8')
     window = (here / 'ExtraVideoWindow.qml').read_text(encoding='utf-8')
-    assert 'return kind === "map" || kind === "sound" ? kind : "main"' in sidebar
-    assert 'kind: root.win.streamKind === "map" ? "map" : "main"' in window
+    assert 'return kind === "map" || kind === "sound" || kind === "zone" ? kind : "main"' in sidebar
+    assert 'kind: root.isMap || root.isZone ? root.win.streamKind : "main"' in window
 
 
 def test_stream_picture_settings_replace_turn_and_mirror():

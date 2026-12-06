@@ -7,6 +7,7 @@ from pathlib import Path
 
 SCRIPT = r"""
 import sys
+import time
 from pathlib import Path
 from PySide6.QtCore import QPoint, QPointF, Qt, QUrl
 from PySide6.QtGui import QGuiApplication, QWheelEvent
@@ -25,6 +26,10 @@ Item {
   layer.textureSize: zoom.textureSize(width, height)
   layer.effect: PictureEffect { zoom: zoom.rect }
   VideoZoom { id: zoom; objectName: "zoom" }
+ }
+ Rectangle {
+  width: 400; height: 225; visible: false
+  VideoZoom { objectName: "zone2"; centred: true; minFactor: 2 }
  }
 }
 '''
@@ -45,20 +50,59 @@ try:
         QGuiApplication.sendEvent(view, event)
         app.processEvents()
 
+    def settle():
+        deadline = time.monotonic() + 3
+        while zoom.property('animating') and time.monotonic() < deadline:
+            app.processEvents()
+            time.sleep(0.005)
+        assert not zoom.property('animating'), 'the glide ends'
+
     assert not zoom.property('zoomed')
     wheel(600, 300, 4)
+    assert zoom.property('zoomed') and zoom.property('animating'), 'it glides, not jumps'
+    assert zoom.property('factor') < 1.25 ** 4 - 1e-3
+    samples = []
+    while zoom.property('animating'):
+        f = zoom.property('factor')
+        # All the way through the glide the point under the cursor stays where it is.
+        if f > 1.001:
+            rx, ry = zoom.property('rx'), zoom.property('ry')
+            samples.append(abs(rx + 0.75 / f - 0.75) + abs(ry + (300 / 450) / f - 300 / 450))
+        app.processEvents()
+        time.sleep(0.005)
     f = zoom.property('factor')
     assert abs(f - 1.25 ** 4) < 1e-6, f
-    # The point under the cursor stays: (600/800, 300/450) maps to the same picture point.
     rx, ry = zoom.property('rx'), zoom.property('ry')
     assert abs(rx + 0.75 / f - 0.75) < 1e-6 and abs(ry + (300 / 450) / f - 300 / 450) < 1e-6, (rx, ry)
-    assert view.rootObject().findChild(QQuickItem, 'videoZoomReset').property('visible')
+    assert samples and max(samples) < 1e-6, samples
+    mark = view.rootObject().findChild(QQuickItem, 'videoZoomMark')
+    assert mark.property('visible')
+    assert view.rootObject().findChild(QQuickItem, 'videoZoomReset') is None, 'the wheel only: no button'
     wheel(600, 300, 40)
+    settle()
     assert zoom.property('factor') == 8, 'at most 8×'
     wheel(100, 100, -60)
-    assert zoom.property('factor') == 1 and zoom.property('rx') == 0, 'back to the whole picture'
+    settle()
+    assert zoom.property('factor') == 1 and zoom.property('rx') == 0, 'all the way out: the whole picture'
+    assert not mark.property('visible')
     wheel(0, 0, 2)
+    settle()
     assert zoom.property('rx') == 0 and zoom.property('ry') == 0, 'a corner stays inside the picture'
+
+    # The zone window: held on one point, 2…8×, the wheel around that point.
+    zone = view.rootObject().findChild(QQuickItem, 'zone2')
+    zone.setProperty('targetFactor', 3)
+    zone.jump()
+    zone.focusOn(0.9, 0.2)
+    assert abs(zone.property('rx') - (1 - 1 / 3)) < 1e-6, 'kept inside the picture near its edge'
+    zone.focusOn(0.5, 0.5)
+    zone.zoomAt(-20, 10, 10)
+    deadline = time.monotonic() + 3
+    while zone.property('animating') and time.monotonic() < deadline:
+        app.processEvents()
+        time.sleep(0.005)
+    assert zone.property('factor') == 2, 'never below 2×'
+    assert abs(zone.property('rx') - 0.25) < 1e-6 and abs(zone.property('ry') - 0.25) < 1e-6, 'its middle stays'
     print('ok')
 finally:
     path.unlink()

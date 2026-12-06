@@ -577,6 +577,11 @@ ApplicationWindow {
             }
             VideoZoom {
                 id: detachedPrimaryZoom
+                // A right click sets the zone (owner, 2026-12-07): nothing is drawn here, its window shows it.
+                pickEnabled: true
+                onPicked: function (fx, fy) {
+                    extraWindows.setZone(fx, fy);
+                }
             }
         }
         OsdOverlay {
@@ -1027,6 +1032,15 @@ ApplicationWindow {
                     width: box ? box.width : parent.width
                     height: box ? box.height : parent.height
                     z: box ? videoOut.z : -1
+                    // The zone window on the photo too: a right click sets the zone's middle.
+                    TapHandler {
+                        acceptedButtons: Qt.RightButton
+                        enabled: w.setupMode && !setupPicture.box
+                        onTapped: function (eventPoint) {
+                            var pw = Math.max(setupPicture.paintedWidth, 1), ph = Math.max(setupPicture.paintedHeight, 1);
+                            extraWindows.setZone((eventPoint.position.x - (setupPicture.width - pw) / 2) / pw, (eventPoint.position.y - (setupPicture.height - ph) / 2) / ph);
+                        }
+                    }
                     layer.enabled: w.setupMode && extraWindows.mainDisplay.adjusted === true
                     layer.effect: PictureEffect {
                         settings: extraWindows.mainDisplay
@@ -1241,6 +1255,12 @@ ApplicationWindow {
                         id: mainZoom
                         objectName: "mainVideoZoom"
                         enabled: !w.setupMode
+                        // A right click sets the zone (owner, 2026-12-07): nothing is drawn on the main video, the
+                        // zone shows in its own window (the side panel's «Зона»). Not while swapped into a window.
+                        pickEnabled: !videoOut.box
+                        onPicked: function (fx, fy) {
+                            extraWindows.setZone(fx, fy);
+                        }
                     }
                     // The link is lost: the very last frame stays under the OSD instead of black (the banner says so).
                     Image {
@@ -1268,6 +1288,7 @@ ApplicationWindow {
                         slot: index
                         win: extraWindows.windows[index] || ({})
                         shownAsMain: w.mainSource === index
+                        mainSink: player.videoSink
                         baseZ: 30 + (extraWindows.lastUsed === index ? 12 : index * 4)
                         visible: win.open === true
                         onSwapRequested: function (s) {
