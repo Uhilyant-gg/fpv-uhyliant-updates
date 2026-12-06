@@ -36,6 +36,52 @@ POWER_FLAG = "/tmp/.vcam-power"
 RELOAD_FLAG = "/tmp/.majestic-reload"
 TEMP_FILE = "/etc/vcam/temp"
 DEVICES = ("null", "zero", "random", "urandom", "tty")
+# qemu-user-static (Ubuntu 24.04) or qemu-user, static itself since Ubuntu 25.04 (qemu-user-binfmt registers it).
+QEMU_ARM_PATHS = ("/usr/bin/qemu-arm-static", "/usr/bin/qemu-arm")
+# binfmt_misc: 32-bit little-endian ARM programs (what the station puts on the camera: our ZeroTier build) run here
+# through qemu. «F»: the interpreter is opened now, so it works inside the camera's chroot too.
+ARM_MAGIC = r"\x7fELF\x01\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x28\x00"
+ARM_MASK = r"\xff\xff\xff\xff\xff\xff\xff\x00\xff\xff\xff\xff\xff\xff\xff\xff\xfe\xff\xff\xff"
+BINFMT = Path("/proc/sys/fs/binfmt_misc")
+
+
+def _interpreter(entry: Path) -> str:
+    try:
+        lines = entry.read_text().splitlines()
+    except OSError:
+        return ""
+    if "enabled" not in lines:
+        return ""
+    return next((line.split(None, 1)[1] for line in lines if line.startswith("interpreter ")), "")
+
+
+def _into_camera(root: Path, path: str):
+    """The interpreter at the same path inside the camera, for an entry registered without «F»."""
+    inner = inside(root, path)
+    if Path(path).is_file() and not inner.is_file():
+        inner.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(Path(path).resolve(), inner)
+
+
+def arm_programs(root: Path) -> bool:
+    """ARM programs the station installs (ZeroTier) run on this x86-64 computer, as on the camera (qemu)."""
+    if not (BINFMT / "register").exists():
+        subprocess.run(["mount", "-t", "binfmt_misc", "binfmt_misc", str(BINFMT)], capture_output=True)
+    for name in ("qemu-arm", "qemu-arm-static"):
+        interpreter = _interpreter(BINFMT / name)
+        if interpreter:
+            _into_camera(root, interpreter)
+            return True
+    qemu = next((p for p in QEMU_ARM_PATHS if Path(p).is_file()), "")
+    if not qemu:
+        return False
+    _into_camera(root, qemu)
+    try:
+        (BINFMT / "register").write_text(f":qemu-arm:M::{ARM_MAGIC}:{ARM_MASK}:{qemu}:F")
+    except OSError:
+        return False
+    return bool(_interpreter(BINFMT / "qemu-arm"))
+
 
 OS_RELEASE = """NAME="OpenIPC"
 ID=openipc

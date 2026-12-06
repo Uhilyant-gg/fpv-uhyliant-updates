@@ -268,11 +268,21 @@ class VirtualCamera:
         self._mount(self.fc.slave_path, port, "--bind")
         self._mount("proc", rootfs.inside(self.root, "/proc"), "-t", "proc")
 
+    def _unmount_camera_own(self):
+        """What the camera mounted itself (ZeroTier's peers.d in RAM): gone with the power, as on the camera."""
+        root = str(self.root.resolve())
+        ours = {str(Path(target).resolve()) for target in self._mounts}
+        with open("/proc/self/mounts", encoding="utf-8") as f:
+            theirs = [line.split()[1] for line in f if line.split()[1].startswith(root + "/")]
+        for target in sorted(set(theirs) - ours, key=len, reverse=True):
+            subprocess.run(["umount", "-l", target], capture_output=True)
+
     def _unmount_all(self):
         for target in reversed(self._mounts):
             subprocess.run(["umount", "-l", str(target)], capture_output=True)
         self._mounts.clear()
         root = str(self.root.resolve())
+        self._unmount_camera_own()
         with open("/proc/self/mounts", encoding="utf-8") as f:
             left = [line.split()[1] for line in f if line.split()[1].startswith(root + "/")]
         if left:
@@ -351,6 +361,8 @@ class VirtualCamera:
             os.chmod(agent, 0o755)
         elif not agent.is_file():
             self.log("⚠ Немає x86-64 збірки агента (--agent): агент на камері не запуститься.")
+        if not rootfs.arm_programs(self.root):
+            self.log("⚠ Немає qemu-user-static: ZeroTier, який ставить станція, на камері не запуститься.")
         if self.boot_s:
             time.sleep(self.boot_s)
         # Boot: every /etc/init.d/S??* start in order, as OpenIPC's rcS (the station's S01uhforget first).
@@ -400,6 +412,8 @@ class VirtualCamera:
                     os.kill(pid, signal.SIGKILL)
                 except OSError:
                     pass
+            time.sleep(0.2)  # killed processes let go of their files first
+            self._unmount_camera_own()
             self._event("power", "off")
 
     def reboot(self):

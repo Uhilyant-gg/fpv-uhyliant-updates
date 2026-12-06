@@ -837,12 +837,14 @@ Item {
             HoverHint { text: "Станція ще не знайшла польотник цієї камери. Летіти можна, але без батареї, GPS і висоти на екрані. Якщо польотник підключений — ⚙ → «Перевірити UART» або «Задати порт вручну…»." }
            }
            // The camera's own firmware has no ZeroTier (official OpenIPC SSC30KQ lite/ultimate builds, 2026-12): said,
-           // never a silent failure; how to bring it there is the owner's decision (pending).
+           // never a silent failure. «Підготовка камери» installs ours (camera_zerotier, owner 2026-12-06 «А»): this
+           // stays only when that failed (with the reason when known).
            Text {
             objectName: "cameraNoZeroTier"
             readonly property var facts: typeof connectionsRuntime !== "undefined" && connectionsRuntime !== null ? (connectionsRuntime.cameraFacts[cameraCell.cameraId] || {}) : {}
+            readonly property string why: typeof cameraPrepare !== "undefined" && cameraPrepare !== null ? ((cameraPrepare.states, cameraPrepare.preparedFor(cameraCell.cameraId)).zerotier || "") : ""
             visible: facts.ztInstalled === false
-            text: "⚠ На камері немає ZeroTier: «Через ZeroTier» і мережа групи з нею не працюють, лише локальна мережа"
+            text: "⚠ На камері немає ZeroTier" + (why === "no-space" ? " (не вистачило місця, щоб встановити)" : why === "failed" ? " (не вдалося встановити, спробую при наступній підготовці)" : "") + ": «Через ZeroTier» і мережа групи з нею не працюють, лише локальна мережа"
             color: theme.warn; font.pixelSize: 11; font.bold: true
             wrapMode: Text.WordWrap; Layout.fillWidth: true
            }
