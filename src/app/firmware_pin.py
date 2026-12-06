@@ -29,6 +29,11 @@ PINNED = {
     },
 }
 VARIANTS = ("lite", "ultimate", "neo", "fpv")
+# The virtual camera's own test firmware (tools/virtual_camera): accepted only from a camera that answers as virtual.
+VIRTUAL = {"version": "2.6.virtual", "variant": "fpv", "build": "virtual-ssc30kq-fpv"}
+# Saved in «Підготовка» (prepared["fw"]): a station with another pin checks every camera again.
+TAG = ",".join(sorted(f"{chip}:{pin['version']}-{pin['variant']}" for chip, pin in PINNED.items()))
+RELEASE_COMMAND = "cat /etc/os-release 2>/dev/null"
 
 
 def pinned(platform) -> dict | None:
@@ -67,3 +72,30 @@ def matches(firmware, pin: dict) -> bool | None:
         return False
     other = [v for v in VARIANTS if v != pin["variant"] and re.search(rf"\b{v}\b", text)]
     return not other
+
+
+def parse_release(text) -> dict:
+    """/etc/os-release as {KEY: value} (quotes removed)."""
+    out = {}
+    for line in str(text or "").splitlines():
+        key, sep, value = line.strip().partition("=")
+        if sep and key:
+            out[key.strip().upper()] = value.strip().strip('"').strip("'")
+    return out
+
+
+def release_ok(text, virtual=False) -> bool:
+    """Whether the camera's /etc/os-release is a build the station accepts (owner, 2026-12-06: «завжди ставиться наша
+    перевірена версія, інші не приймаються»): a pinned build, or the virtual camera's own build when it is one."""
+    values = parse_release(text)
+    if not values:
+        return False
+    option = values.get("BUILD_OPTION", "").lower()
+    every = " ".join(values.get(k, "") for k in ("OPENIPC_VERSION", "BUILD_ID", "GITHUB_VERSION")).lower()
+    builds = list(PINNED.values()) + ([VIRTUAL] if virtual else [])
+    for pin in builds:
+        if option and option != pin["variant"]:
+            continue
+        if matches(every, pin):
+            return True
+    return False

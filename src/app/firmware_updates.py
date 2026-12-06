@@ -89,7 +89,7 @@ def device_rows(devices, catalog, catalog_ready):
             else:
                 row.update(
                     state="needed",
-                    text="Інша версія прошивки: оновіть на землі до " + firmware_pin.label(pin),
+                    text="Прошивка не перевірена — перепрошийте (потрібна " + firmware_pin.label(pin) + ")",
                 )
         elif not catalog_ready:
             row.update(state="unknown", text="Нові версії ще не перевірено")

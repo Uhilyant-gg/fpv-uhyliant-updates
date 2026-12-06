@@ -73,7 +73,7 @@ def test_a_pinned_chip_is_compared_only_with_its_pinned_build():
     states = {r["id"]: (r["state"], r["text"]) for r in rows}
     assert states["1"] == ("current", "Перевірена версія 2.6.12.05-lite")
     assert states["2"][0] == "current"
-    assert states["3"] == ("needed", "Інша версія прошивки: оновіть на землі до 2.6.12.05-lite")
+    assert states["3"] == ("needed", "Прошивка не перевірена — перепрошийте (потрібна 2.6.12.05-lite)")
     assert states["4"][0] == "needed", "another variant of the same day is another build"
     assert states["5"] == ("unknown", "Версію прошивки ще не прочитано")
     assert states["6"][0] == "needed"

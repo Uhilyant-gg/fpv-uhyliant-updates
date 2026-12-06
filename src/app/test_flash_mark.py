@@ -12,6 +12,7 @@ import camera_guard
 import camera_identity
 import camera_refind
 import camera_setup
+import firmware_pin
 import flash_mark
 import nor_layout as nl
 from camera_prepare import CameraPreparation
@@ -171,11 +172,15 @@ class Passwords:
         return [("root", "own"), ("root", "12345")]
 
 
+PINNED_RELEASE = 'NAME="OpenIPC"\nOPENIPC_VERSION=2.6.12.05\nBUILD_OPTION=lite\n'
+
+
 class Camera:
     """A camera's shell: its id, MACs, flash mark, «flashing» note and files."""
 
-    def __init__(self, mark=None, camera_id="", flashing=False, macs=(MAC,)):
+    def __init__(self, mark=None, camera_id="", flashing=False, macs=(MAC,), release=PINNED_RELEASE):
         self.mark = flash_mark.text_of(mark) if mark else ""
+        self.release = release  # /etc/os-release: the station's pinned build unless a test says otherwise
         self.camera_id, self.flashing, self.macs = camera_id, flashing, list(macs)
         self.files, self.ran = {}, []
         self.env = {}  # U-Boot's settings (fw_printenv / fw_setenv): a flash never wipes them
@@ -216,6 +221,8 @@ class Camera:
                     return 0, camera.env[camera_refind.VAR]
                 if command == camera_refind.READ_COMMAND:
                     return 0, camera.env.get(camera_refind.VAR, "")
+                if command == firmware_pin.RELEASE_COMMAND:
+                    return 0, camera.release
                 if command.startswith("fw_printenv -n ethaddr"):
                     camera.env.setdefault("ethaddr", command.split("fw_setenv ethaddr ")[1].split()[0])
                     return 0, ""
@@ -518,3 +525,54 @@ def test_a_camera_waiting_for_its_first_setup_gets_nothing(tmp_path, binary):
     prep.check()
     assert camera.ran == [] and prep.states == {"c1": "needs-claim"}
     assert states == ["found"], "back to «Пристрої»: «Додати» shows the first setup"
+
+
+# --- only the station's pinned firmware build (owner, 2026-12-06: «інші не приймаються») ------------------------
+OTHER_RELEASE = 'NAME="OpenIPC"\nOPENIPC_VERSION=2.6.12.06\nBUILD_OPTION=lite\n'
+VIRTUAL_RELEASE = 'NAME="OpenIPC"\nOPENIPC_VERSION=2.6.virtual\nBUILD_ID=virtual-ssc30kq-fpv\nBUILD_OPTION=fpv\n'
+
+
+def test_a_saved_camera_on_another_build_leaves_the_home_screen_and_is_never_flashed_by_itself(tmp_path, binary):
+    marks = registry(tmp_path)
+    camera = Camera(mark=marks.make([MAC]), camera_id="c1", release=OTHER_RELEASE)
+    item = {"id": "c1", "host": "192.168.1.10", "deviceGroup": "01", "onboardingState": "ready", "openipcIdentity": {}}
+    prep, devices, passwords = prepare(binary, camera, marks, items=[item])
+    moved = []
+    devices.set_onboarding = lambda did, state: moved.append((did, state))
+    prep.check()
+    assert moved == [("c1", "found")], "back to «Пристрої», the record kept"
+    assert prep.states["c1"] == "needs-flash" and devices.prepared == {}
+    assert prep.flashFor("c1")["reason"].startswith("Прошивка не перевірена")
+    assert passwords.calls == [] and not installed(camera)
+    assert not any("sysupgrade" in c for c in camera.ran), "never flashed by itself"
+
+
+def test_the_virtual_cameras_build_counts_only_for_a_virtual_camera(tmp_path, binary):
+    marks = registry(tmp_path)
+    camera = Camera(mark=marks.make([MAC]), camera_id="c1", release=VIRTUAL_RELEASE)
+    prep, devices, _ = prepare(binary, camera, marks)
+    prep.check()
+    assert prep.states["c1"] == "needs-flash", "a real camera with that build is not accepted"
+    camera = Camera(mark=marks.make([MAC]), camera_id="c1", release=VIRTUAL_RELEASE)
+    prep, devices, _ = prepare(binary, camera, marks, is_virtual=lambda host: True)
+    prep.check()
+    assert devices.prepared["c1"]["fw"] == firmware_pin.TAG
+
+
+def test_a_camera_checked_against_another_pin_is_checked_again(tmp_path, binary):
+    marks = registry(tmp_path)
+    prepared = {"v": 2, "flash": {"trust": "own"}, "fw": "ssc30kq:2.6.11.20-lite"}
+    item = {"id": "c1", "host": "192.168.1.10", "deviceGroup": "01", "openipcIdentity": {"prepared": prepared}}
+    prep, _, _ = prepare(binary, Camera(), marks, items=[item])
+    assert prep.needs(item)
+    assert not prep.needs(dict(item, openipcIdentity={"prepared": dict(prepared, fw=firmware_pin.TAG)}))
+
+
+def test_only_a_pinned_build_is_accepted_from_os_release():
+    assert firmware_pin.release_ok(PINNED_RELEASE)
+    assert firmware_pin.release_ok('OPENIPC_VERSION="2.6.12.05-lite"\n')
+    assert not firmware_pin.release_ok(OTHER_RELEASE)
+    assert not firmware_pin.release_ok('OPENIPC_VERSION=2.6.12.05\nBUILD_OPTION=ultimate\n')
+    assert not firmware_pin.release_ok("")
+    assert not firmware_pin.release_ok(VIRTUAL_RELEASE)
+    assert firmware_pin.release_ok(VIRTUAL_RELEASE, virtual=True)
