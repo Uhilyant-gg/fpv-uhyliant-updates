@@ -205,6 +205,13 @@
   `docs/archive/RELEASE_HISTORY.md`; read it only when a question needs it. Still open from there: the map
   arrow vs trail mismatch in the simulation (2.0.45, not reproduced; maybe ask the owner for a screen
   recording); unchecked items of earlier check lists carry over into each new «Тести» page.
+- 2.0.55 (2026-12-06): RELEASED to the test channel on «випускай» (PR #321, run 47678942332 green; check list page
+  «Тести 2.0.55»: https://claude.ai/artifact/LZkppmW25XDAER4pgiKypm, carries every item of 2.0.54): Windows Defender
+  quarantined the one-file launcher after 2.0.54 (false alarm) → launcher/helper now onedir with a bootloader compiled
+  from source, copied back from app\current by tool_refresh (comes back by itself), the helper starts the station
+  directly when the launcher is blocked (#318); the real camera recognised (chip from /metrics «openipc-ssc30kq», sensor
+  from isp.sensorConfig, #319); found-device description in «Пристрої» (#320). The owner may still submit the launcher
+  to Microsoft as a false positive. NOT verified: the sensor read under the camera's login on the real SSC30KQ.
 - 2.0.54 (2026-12-06): RELEASED to the test channel (owner: «автоматично продовжуй роботу аж до випуску і випусти»;
   PR #309, run 47670637330 green after #317 (first run failed: D3D11VA open error on GitHub's Windows without a video card, now falls back to software at once); check list page «Тести 2.0.54»: https://claude.ai/artifact/C6s6zVHCYkpLyMTtQNra4j, carries every item of 2.0.53 — the
   owner's results of 2.0.52/2.0.53 never came): «Зв’язок» chain #303, station address follows the PC #304, camera by
