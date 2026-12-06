@@ -98,12 +98,25 @@ def hwaccel():
         return None
 
 
+def _hw_failure(error):
+    """True when an open failed in FFmpeg's hardware decoding itself (no video card, remote desktop, old driver)."""
+    import traceback
+
+    return any("hwaccel" in (frame.filename or "") for frame in traceback.extract_tb(error.__traceback__))
+
+
 def av_open(target, **kwargs):
     import av
 
     accel = hwaccel()
-    if accel is not None:
-        kwargs["hwaccel"] = accel
+    if accel is None:
+        return av.open(target, **kwargs)
+    try:
+        return av.open(target, hwaccel=accel, **kwargs)
+    except Exception as error:  # noqa: BLE001 - the video card could not start: software for this run, at once
+        if not _hw_failure(error):
+            raise
+        HW_DECODE["failed"] = True
     return av.open(target, **kwargs)
 
 
