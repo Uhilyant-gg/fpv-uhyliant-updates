@@ -40,14 +40,6 @@ Popup {
   var p = cameraPrepare.preparedFor(deviceId)
   return !!p.v && (!p.agent || !p.guard || !p.video || (p.password !== "own" && p.password !== "group" && p.password !== "key"))
  }
- // «Перепрошити на …» (own_firmware, temporary for comparing): when the camera has the other of the two builds.
- readonly property bool choiceKnown: typeof firmwareChoice !== "undefined" && firmwareChoice !== null && typeof cameraReflash !== "undefined"
- readonly property bool runsOurs: prepareKnown && deviceId !== "" ? (cameraPrepare.states, cameraPrepare.preparedFor(deviceId).ours === true) : false
- readonly property bool canSwitchFirmware: choiceKnown && online && prepareKnown && !!cameraPrepare.preparedFor(deviceId).v
-                                          && (firmwareChoice.choice === "uhyliant") !== runsOurs
-                                          && (firmwareChoice.choice !== "uhyliant" || firmwareChoice.oursReady)
- property bool confirmSwitch: false
- readonly property var switchState: choiceKnown && deviceId !== "" ? (cameraReflash.states, cameraReflash.stateFor(deviceId)) : ({})
  readonly property bool bindForThis: connectionsRuntime.bindStatus.deviceId === deviceId
  readonly property bool binding: bindForThis && connectionsRuntime.bindStatus.busy === true
  Connections {
@@ -372,14 +364,6 @@ Popup {
     HoverHint { text: "Камера перезапуститься; відео зникне приблизно на хвилину. Лише на землі." }
    }
    Button {
-    objectName: "cameraSwitchFirmware"
-    visible: root.canSwitchFirmware && !root.confirmSwitch
-    enabled: root.flyingBy === "" && root.switchState.state !== "working"
-    text: "Перепрошити на " + (root.choiceKnown ? (firmwareChoice.choice === "uhyliant" ? "нашу" : "офіційну") : "")
-    onClicked: root.confirmSwitch = true
-    HoverHint { text: "Поставити прошивку, вибрану в «Прошивка камери» (тимчасово, для порівняння). Камеру буде прошито з нуля; далі станція підготує її сама. Лише на землі." }
-   }
-   Button {
     objectName: "fcUartAudit"
     visible: root.fcKnown && !root.hasFc
     text: root.fcKnown && fcLink.auditBusy ? "Перевіряю UART…" : "Перевірити UART"
@@ -403,23 +387,6 @@ Popup {
    Text { text: "Відео зникне приблизно на хвилину. Перезавантажити?"; color: theme.warn; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true }
    Button { objectName: "cameraRebootYes"; text: "Так"; highlighted: true; onClicked: { root.confirmReboot = false; cameraGuard.rebootFor(root.deviceId) } }
    Button { text: "Скасувати"; flat: true; onClicked: root.confirmReboot = false }
-  }
-  RowLayout {
-   objectName: "cameraSwitchRow"
-   visible: root.confirmSwitch
-   Layout.fillWidth: true
-   spacing: 8
-   Text { text: "Камеру буде прошито з нуля, усе на ній зітреться. Продовжити?"; color: theme.warn; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true }
-   Button { objectName: "cameraSwitchYes"; text: "Так"; highlighted: true; onClicked: { root.confirmSwitch = false; cameraReflash.start(root.deviceId) } }
-   Button { text: "Скасувати"; flat: true; onClicked: root.confirmSwitch = false }
-  }
-  Text {
-   objectName: "cameraSwitchState"
-   visible: root.choiceKnown && (root.switchState.text || "") !== ""
-   text: root.switchState.text || ""
-   color: root.switchState.state === "failed" ? theme.warn : root.sub
-   font.pixelSize: 12; wrapMode: Text.WordWrap
-   Layout.fillWidth: true
   }
   // What the camera check or the restart said, for this camera only.
   Text {

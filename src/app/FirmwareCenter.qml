@@ -65,19 +65,6 @@ Item {
     Text{text:"Варіант вибирається явно, якщо офіційний каталог не дає однозначної рекомендації. Збірка вибирається явно лише в цьому ручному режимі.";color:sub;Layout.fillWidth:true;wrapMode:Text.WordWrap}
     Button{text:"Скинути сеанс";enabled:!firmwareExecutor.busy;onClicked:{clearSensitive();firmwareUpdateSession.disableTransport();hardwareE2ERuntime.reset();cameraCredentials.reset();firmwareAcquisition.reset();firmwareCenter.reset();firmwareUpdateSession.reset()}}
    }
-   // «Наша / Офіційна» (own_firmware; owner 2026-12-06: temporary, only for comparing them), «Офіційна» by default.
-   Rectangle{objectName:"firmwareChoiceCard";visible:typeof firmwareChoice!=="undefined";Layout.fillWidth:true;implicitHeight:choiceCol.implicitHeight+24;radius:10;color:theme.surface2;border.color:line
-    ColumnLayout{id:choiceCol;anchors.fill:parent;anchors.margins:12;spacing:6
-     Text{text:"ЯКУ ПРОШИВКУ СТАВИТИ НА КАМЕРИ";color:sub;font.bold:true}
-     Text{text:"Тимчасово, лише для порівняння. Діє на «Додати» і «Перепрошити» в ⚙ камери; обидві прошивки перевірені за SHA-256.";color:sub;wrapMode:Text.WordWrap;Layout.fillWidth:true}
-     RowLayout{spacing:16
-      RadioButton{objectName:"firmwareOfficial";text:"Офіційна OpenIPC (2.6.12.05-lite)";checked:typeof firmwareChoice!=="undefined"&&firmwareChoice.choice==="official";onClicked:firmwareChoice.setChoice("official")}
-      RadioButton{objectName:"firmwareOurs";text:"Наша прошивка";enabled:typeof firmwareChoice!=="undefined"&&firmwareChoice.oursReady;checked:typeof firmwareChoice!=="undefined"&&firmwareChoice.choice==="uhyliant";onClicked:firmwareChoice.setChoice("uhyliant")}
-     }
-     Text{visible:typeof firmwareChoice!=="undefined"&&!firmwareChoice.oursReady;text:"Нашої прошивки ще немає в станції.";color:sub;font.pixelSize:12}
-     Text{visible:typeof firmwareChoice!=="undefined"&&firmwareChoice.choice==="uhyliant";text:"Наша прошивка тестова: на справжній камері ще не перевірена. Прошивка через адаптер поки ставить офіційну.";color:amber;wrapMode:Text.WordWrap;Layout.fillWidth:true;font.pixelSize:12}
-    }
-   }
    // A camera not on the network yet, with factory firmware or not starting (owner, 2026-12-04).
    Rectangle{objectName:"flashOfflineCard";Layout.fillWidth:true;implicitHeight:offCol.implicitHeight+24;radius:10;color:theme.surface2;border.color:line
     ColumnLayout{id:offCol;anchors.fill:parent;anchors.margins:12;spacing:6

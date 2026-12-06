@@ -187,20 +187,27 @@ esac
 """
 
 SYSUPGRADE = f"""#!/bin/sh
-# sysupgrade on the virtual camera: the station's way only (owner, 2026-12-05 «прошити цією станцією»): the kernel
-# and the root file system it sent to /tmp, and -n (the overlay wiped). The virtual camera program then rebuilds
-# the camera as flashed (like -Fresh: factory password, nothing of the station's, a new SSH key; the MAC stays).
-kernel=; rootfs=; wipe=0
+# sysupgrade on the virtual camera, like OpenIPC's own on the official builds since 2026-12 (the «split» NOR layout,
+# found on the owner's SSC30KQ on 2026-12-07): the whole package (--archive=<.tgz>) and -n (the overlay wiped); a
+# separate kernel and rootfs are refused there with the real camera's words and nothing is written. The virtual camera
+# program then rebuilds the camera as flashed (like -Fresh: factory state, nothing of the station's, a new SSH key; the
+# MAC stays).
+archive=; kernel=; rootfs=; wipe=0
 for a in "$@"; do
   case "$a" in
+    --archive=*) archive=${{a#--archive=}} ;;
     --kernel=*) kernel=${{a#--kernel=}} ;;
     --rootfs=*) rootfs=${{a#--rootfs=}} ;;
     -n) wipe=1 ;;
   esac
 done
-if [ ! -s "$kernel" ] || [ ! -s "$rootfs" ]; then echo "sysupgrade: error: firmware file not found"; exit 1; fi
-echo "Kernel: $kernel"
-echo "RootFS: $rootfs"
+if [ -n "$kernel" ] || [ -n "$rootfs" ]; then
+  echo "This camera runs the split NOR layout and upgrades from firmware.bin (openipc.ssc30kq-nor-lite-split.tgz), not a separate kernel and rootfs. Nothing was written. Aborting."
+  echo "Restarting the services stopped for the upgrade"
+  exit 0
+fi
+if [ ! -s "$archive" ] || ! tar tzf "$archive" >/dev/null 2>&1; then echo "sysupgrade: error: firmware archive not found"; exit 1; fi
+echo "Archive: $archive"
 sleep 2
 echo "Update complete, rebooting"
 if [ $wipe = 1 ]; then echo flash > {POWER_FLAG}; else echo reboot > {POWER_FLAG}; fi

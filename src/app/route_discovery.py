@@ -52,12 +52,31 @@ def route_is_sweepable(network, interface=""):
     )
 
 
-def plan_targets(interfaces, routes, known_hosts=()):
+def adapter_names() -> dict:
+    """{this PC's IPv4 address: its adapter's name} («Wi-Fi», «vEthernet (WSL (Hyper-V firewall))»…), {} when unknown.
+    Routes and interfaces name an adapter only by its address, so a virtual one (WSL, Hyper-V, ZeroTier, VPN) would be
+    swept like a real network: found on the owner's PC on 2026-12-07 (WSL's 254 addresses = half of every search)."""
+    try:
+        import psutil
+
+        return {
+            a.address: str(name)
+            for name, addrs in psutil.net_if_addrs().items()
+            for a in addrs
+            if a.family == socket.AF_INET
+        }
+    except Exception:  # noqa: BLE001 - unnamed adapters are judged by their address only
+        return {}
+
+
+def plan_targets(interfaces, routes, known_hosts=(), names=None):
     direct = {str(ipaddress.ip_address(h)) for h in known_hosts if _private_ipv4(h)}
+    names = adapter_names() if names is None else names
     networks = {}
     for item in list(interfaces) + list(routes):
         network = item.get("network", "")
         name = item.get("name", item.get("interface", ""))
+        name = names.get(item.get("interface") or item.get("address") or name, name)
         if route_is_sweepable(network, name):
             p = ipaddress.ip_network(network, strict=False)
             networks[str(p)] = p
@@ -412,7 +431,9 @@ def fingerprint(host, cancel, username="", password=""):
     return result
 
 
-def discover_targets(targets, cancel, progress=None):
+def discover_targets(targets, cancel, progress=None, on_found=None):
+    """Every camera among ``targets``; ``on_found(item)`` gets each one the moment it answers (the window shows it at
+    once instead of after the whole sweep, owner's test 2026-12-07)."""
     found = []
     total = len(targets)
     with concurrent.futures.ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
@@ -431,6 +452,8 @@ def discover_targets(targets, cancel, progress=None):
                 item["hostname"] = item["host"]
                 item["confidence"] = "OpenIPC підтверджено" if item["openipc"] else "Кандидат камери"
                 found.append(item)
+                if on_found:
+                    on_found(dict(item))
             if progress:
                 progress(done, total, len(found))
     attach_macs(found)

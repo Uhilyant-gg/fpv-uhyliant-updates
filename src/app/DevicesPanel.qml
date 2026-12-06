@@ -42,7 +42,8 @@ Item {
   HoverHint { id: linkHint; delay: 400 }
  }
  readonly property bool addKnown: typeof cameraAdd !== "undefined" && cameraAdd !== null
- readonly property var foundCameras: devicesModel.items.filter(function(item) { return item.onboardingState === "found" && !item.archived })
+ // «adding» too: a camera being flashed / prepared is never on the home screen before it is ready (owner, 2026-12-07).
+ readonly property var foundCameras: devicesModel.items.filter(function(item) { return (item.onboardingState === "found" || item.onboardingState === "adding") && !item.archived })
  function startAdding(id) { if (id !== "" && root.addKnown) cameraAdd.start(id) }
  // A camera marked «Втрачено» that answers again (owner, 2026-12-05): the station does not connect to it.
  readonly property var lostFound: devicesModel.items.filter(function(item) {
@@ -165,7 +166,7 @@ Item {
       id: foundRect
       objectName: "foundCamera"
       required property var modelData
-      readonly property bool adding: root.addKnown && cameraAdd.deviceId === modelData.id && ["check", "confirm", "flash", "reboot", "prepare", "video", "adapter"].indexOf(cameraAdd.phase) >= 0
+      readonly property bool adding: root.addKnown && cameraAdd.deviceId === modelData.id && (["check", "confirm", "flash", "reboot", "prepare", "video", "adapter", "claim", "reset"].indexOf(cameraAdd.phase) >= 0 || modelData.onboardingState === "adding")
       Layout.fillWidth: true; implicitHeight: foundColumn.implicitHeight + 24; radius: theme.radius; color: theme.surface2; border.color: blue; border.width: 2
       RowLayout {
        anchors.fill: parent; anchors.margins: 12; spacing: 12

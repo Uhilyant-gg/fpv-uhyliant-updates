@@ -158,3 +158,21 @@ def test_many_archived_restore_and_delete_in_one_go(devices):
     assert devices.deleteManyArchived(ids[:50]) == 0, "only archived cameras are deleted"
     back = next(d for d in devices.items if d["id"] == ids[0])
     assert back["openipcIdentity"]["archiveHistory"][-1]["reason"] == "lost"
+
+
+def test_a_camera_reaches_the_home_screen_only_when_ready(devices):
+    """Owner, 2026-12-07: «на головний екран камера попадає тільки після того як вона вже повністю прошита та
+    готова до роботи»."""
+    import json
+
+    first = add(devices, "Квадрик", "192.168.1.10")
+    with devices._connect() as d:
+        d.execute("UPDATE devices SET identity_json=? WHERE id=?", (json.dumps({"onboardingState": "found"}), first))
+    devices._load()
+    assert devices.homeItems == []
+    devices.set_onboarding(first, "adding")
+    assert devices.homeItems == []
+    devices.set_onboarding(first, "found")
+    assert devices.homeItems == []
+    devices.set_onboarding(first, "ready")
+    assert [d["id"] for d in devices.homeItems] == [first]

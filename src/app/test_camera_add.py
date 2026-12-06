@@ -33,7 +33,7 @@ class Prepare(QObject):
 
     def __init__(self):
         super().__init__()
-        self.states, self.driven, self.agains, self.way = {}, [], [], "network"
+        self.states, self.driven, self.agains, self.way, self.code = {}, [], [], "network", "none"
 
     def drive(self, did):
         self.driven.append(did)
@@ -49,7 +49,7 @@ class Prepare(QObject):
         self.agains.append(did)
 
     def flashFor(self, did):
-        return {"way": self.way} if self.states.get(did) == "needs-flash" else {}
+        return {"way": self.way, "code": self.code} if self.states.get(did) == "needs-flash" else {}
 
     def say(self, did, state):
         self.states = {did: state}
@@ -61,10 +61,11 @@ class Reflash(QObject):
 
     def __init__(self):
         super().__init__()
-        self.job, self.started = {}, []
+        self.job, self.started, self.firmware = {}, [], []
 
-    def start(self, did):
+    def start(self, did, firmware="official"):
         self.started.append(did)
+        self.firmware.append(firmware)
         self.job = {"state": "working", "text": "Передаю прошивку на камеру…"}
         self.changed.emit()
 
@@ -96,7 +97,7 @@ def test_untrusted_camera_one_question_then_flash_prepare_video_home():
     assert add.shown and add.phase == "check" and prepare.driven == ["c1"]
     assert devices.items[0]["onboardingState"] == "found", "not on the home screen while only looked at"
     prepare.say("c1", "needs-flash")
-    assert add.asking and add.question.startswith("Камеру буде прошито з нуля")
+    assert add.asking and add.question.startswith("Якою прошивкою прошити камеру?")
     assert states(add) == {
         "check": "ok",
         "flash": "ask",
@@ -106,8 +107,9 @@ def test_untrusted_camera_one_question_then_flash_prepare_video_home():
         "home": "wait",
     }
     assert reflash.started == [], "nothing is wiped before the answer"
-    add.confirm()
-    assert add.phase == "flash" and reflash.started == ["c1"] and "Передаю" in add.text
+    add.confirm("official")
+    assert add.phase == "flash" and reflash.started == ["c1"] and reflash.firmware == ["official"]
+    assert "Передаю" in add.text
     reflash.finish(state="done", text="Камеру прошито")
     assert add.phase == "reboot" and devices.items[0]["onboardingState"] == "adding"
     # The camera is away while it writes the firmware: tried again until it answers.
@@ -147,11 +149,50 @@ def test_a_camera_with_an_unknown_password_asks_for_a_reset_or_the_adapter():
     add.start("c1")
     prepare.say("c1", "no-access")
     assert add.phase == "reset" and "Скиньте" in add.text and not add.asking
-    assert states(add)["check"] == "ask"
+    assert states(add)["check"] == "ok" and states(add)["claim"] == "ask" and states(add)["flash"] == "wait"
     add.adapter()
     assert add.phase == "adapter" and reflash.started == []
     add.adapterFlashed("c1")
     assert add.phase == "prepare" and devices.items[0]["onboardingState"] == "adding"
+
+
+def test_the_person_chooses_the_firmware_every_time(monkeypatch):
+    """Owner, 2026-12-07: «вибір прошивки має бути в "додати пристрій"», «поки кожного разу питає»."""
+    monkeypatch.setattr(camera_add.own_firmware, "pinned", lambda platform: {"version": "0.1.0-x"})
+    add, devices, prepare, reflash, now = make()
+    add.start("c1")
+    prepare.say("c1", "needs-flash")
+    assert add.choosesFirmware
+    add.confirm("uhyliant")
+    assert reflash.firmware == ["uhyliant"]
+    reflash.finish(state="failed", text="Камера відмовилась записати прошивку, нічого не змінено: …")
+    assert add.phase == "failed" and add.action == "retry" and "нічого не змінено" in add.text
+    add.act()
+    assert reflash.firmware == ["uhyliant", "uhyliant"], "«Спробувати ще раз» keeps this add's choice"
+    add.close()
+    add.start("c1")
+    prepare.say("c1", "needs-flash")
+    assert add.choosesFirmware, "asked again: nothing remembered"
+    add.confirm()
+    assert reflash.firmware[-1] == "official"
+
+
+def test_without_an_image_of_ours_only_the_official_firmware_is_offered(monkeypatch):
+    monkeypatch.setattr(camera_add.own_firmware, "pinned", lambda platform: None)
+    add, devices, prepare, reflash, now = make()
+    add.start("c1")
+    prepare.say("c1", "needs-flash")
+    assert add.asking and not add.choosesFirmware
+
+
+def test_a_camera_set_up_with_a_password_the_station_does_not_know_asks_for_a_reset():
+    """The owner's SSC30KQ (2026-12-07): preparation says «needs-flash» by the adapter (no-access); the window asks
+    for a reset on its page, never only the adapter."""
+    add, devices, prepare, reflash, now = make()
+    prepare.way, prepare.code = "adapter", "no-access"
+    add.start("c1")
+    prepare.say("c1", "needs-flash")
+    assert add.phase == "reset" and "Скиньте" in add.text and not add.asking and reflash.started == []
 
 
 def test_reset_on_its_page_goes_on_by_itself():
@@ -298,7 +339,8 @@ def test_new_camera_first_setup_by_a_person_then_the_station_goes_on():
     add, devices, prepare, reflash, now, setup, read, opened, copied = make_new()
     add.start("c1")
     prepare.say("c1", "needs-claim")
-    assert add.phase == "claim" and "ліцензію" in add.text and states(add)["check"] == "ask"
+    assert add.phase == "claim" and "ліцензію" in add.text and states(add)["claim"] == "ask"
+    assert states(add)["check"] == "ok" and states(add)["flash"] == "wait", "its first setup comes before any flash"
     assert add.claimPassword == "Abcdefghij2345678901" and add.pageHost == "192.168.1.10"
     add.copyPassword()
     add.openPage()
