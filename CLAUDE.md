@@ -285,6 +285,18 @@
   `docs/archive/RELEASE_HISTORY.md`; read it only when a question needs it. Still open from there: the map
   arrow vs trail mismatch in the simulation (2.0.45, not reproduced; maybe ask the owner for a screen
   recording); unchecked items of earlier check lists carry over into each new «Тести» page.
+- 2.0.58 (2026-12-07): RELEASED to the test channel (PR #348, run 47716129000 green; check list page «Тести 2.0.58»:
+  https://claude.ai/artifact/YVGGXAwTtZAa81nUDXrA2W, carries the unchecked 2.0.57 items): network flash on the real
+  SSC30KQ fixed (#347: 2.6.12.05-lite refuses --kernel/--rootfs in its split layout → `sysupgrade --archive=<tgz> -n
+  --force_ver -z`, a refusal shown at once with the camera's reason); «Додати» asks EVERY time «Наша (тестова)» /
+  «Офіційна OpenIPC» (owner: never remembered; the only place to choose firmware); home screen only for a ready camera;
+  unknown password → reset on the camera's page; search skips WSL adapters by name and shows a camera at once; one
+  station per user (single_instance.py). Owner 2026-12-07: «працюй автономно поки не доробиться наша прошивка, а тоді
+  випускай нову версію з нашою прошивкою» — «доробилась» = the WHOLE own-firmware plan (WireGuard, picture-in-picture
+  with a USB/UVC camera: one stream, small picture top-right, swap/on-off/SIZE from the station, IR-cut «шторка», wheel
+  zoom = station enlarges the received video, area window = cut by the station, invisible frame, toggled on the side
+  panel), then release to the TEST channel after the virtual camera passes (real camera = test day). The own-firmware
+  session (queue in its shared note own-firmware-roadmap.md) says when all is merged with green CI.
 - 2.0.56 (2026-12-06): RELEASED to the test channel on «випускай» (PR #326, run 47684522621 green, 12.5 min with
   the ffmpeg cache still empty on main; next releases ≈8 min: ffmpeg/pip cached, 7-Zip, LZMA threads, #324; check list
   page «Тести 2.0.56»: https://claude.ai/artifact/NdswNtnutTBsbMWpJe5zLC, carries 2.0.55 items 2 and 6–55; owner's
