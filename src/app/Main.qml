@@ -911,6 +911,8 @@ ApplicationWindow {
                 onOpenStarlink: w.toggleSheet(starlinkPopup)
                 onOpenBroadcastSettings: w.openStationSettings("broadcast")
                 onHideRequested: w.flightBarHidden = true
+                screenCount: Qt.application.screens.length
+                onMoveToScreenRequested: w.moveToNextScreen()
                 onOpenOsdSettings: w.openOsdSettings()
                 onLostRequested: if (!w.setupMode)
                     lostConfirm.open()

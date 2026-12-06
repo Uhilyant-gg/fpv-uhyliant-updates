@@ -326,6 +326,16 @@ lost_asked = []
 bar.lostRequested.connect(lambda: lost_asked.append(1))
 lost_btn.clicked.emit()
 assert lost_asked == [1]
+# Owner (2026-12-06): the window moves to another display from the flight screen too, only with two displays.
+screen_btn = child(bar, 'flightBarScreen')
+assert not screen_btn.property('visible'), 'one display: no button'
+bar.setProperty('screenCount', 2)
+app.processEvents()
+moved = []
+bar.moveToScreenRequested.connect(lambda: moved.append(1))
+assert screen_btn.property('visible')
+screen_btn.clicked.emit()
+assert moved == [1]
 
 hw = load('HardwarePanel.qml', video={'streamId': 's1', 'state': 'playing', 'width': 1280, 'height': 720},
           telemetry={'connected': True, 'batteryVoltage': 16.4, 'satellites': 12})

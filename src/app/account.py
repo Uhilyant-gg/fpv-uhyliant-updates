@@ -776,6 +776,24 @@ class AccountRuntime(QObject):
         self.restartRequested.emit()
         return True
 
+    def remove_other(self, server_id):
+        """Remove a server of the current account that the station is not on (owner, 2026-12-06: deleting a
+        server without moving to it first). No restart: the station stays where it is; the server's data are
+        put aside at the next start."""
+        person = self._person()
+        if person is None or self._in_flight or not server_id or server_id == self._active:
+            return False
+        if not any(x['id'] == server_id for x in person['servers']):
+            return False
+        person['servers'] = [x for x in person['servers'] if x['id'] != server_id]
+        self._retire(server_id)
+        if person.get('activeServer') == server_id:
+            person['activeServer'] = self._active
+        if not self._save():
+            return False
+        self.changed.emit()
+        return True
+
     def leave_all(self):
         """Remove every server of the current account (the account stays); restarts."""
         person = self._person()
