@@ -53,9 +53,16 @@ def make(tmp_path, ok=True):
 
 def test_sources_are_the_cameras_other_streams(tmp_path):
     rt, _ = make(tmp_path)
-    assert [s["id"] for s in rt.sources] == ["sub", "thermal", "cam2", "cam3", "map"], "not the main one; the map too"
+    assert [s["id"] for s in rt.sources] == [
+        "sub",
+        "thermal",
+        "cam2",
+        "cam3",
+        "zone",
+        "map",
+    ], "not the main one; the zone and the map too"
     assert all(s["slot"] == -1 for s in rt.sources)
-    assert [s["number"] for s in rt.sources] == [2, 3, 4, 5, 0], "told apart by number; the map has none"
+    assert [s["number"] for s in rt.sources] == [2, 3, 4, 5, 0, 0], "told apart by number; the zone and map have none"
 
 
 def test_windows_carry_the_stream_number_and_kind(tmp_path):
@@ -77,7 +84,7 @@ def test_plus_opens_up_to_three_windows_and_minus_stops_the_stream(tmp_path):
     assert rt.open("main") == -1, "the main stream is on the big screen already"
     rt.close(1)
     assert rt.openCount == 2 and rt._runtimes[1].stopped == 1, "a closed stream is stopped: no bitrate"
-    assert [s["slot"] for s in rt.sources] == [-1, 0, 2, -1, -1]
+    assert [s["slot"] for s in rt.sources] == [-1, 0, 2, -1, -1, -1]
 
 
 def test_new_windows_do_not_cover_each_other(tmp_path):
@@ -288,6 +295,7 @@ def test_setting_up_the_screen_offers_the_sample_streams_with_no_files(tmp_path)
     rt.setDemo(True)
     assert [s["id"] for s in rt.sources] == [
         "demo-thermal",
+        "zone",
         "map",
     ], "two streams, as on the camera; the main one is big"
     assert (
@@ -324,3 +332,32 @@ def test_the_ready_column_puts_everything_top_right_one_under_another(tmp_path):
     for upper, lower in zip(wins, wins[1:]):
         assert lower["y"] >= upper["y"] + h - 1e-6, "no window over another"
     assert wins[-1]["y"] + h <= 1.0 + 1e-6, "all on screen"
+
+
+def test_the_zone_is_cut_from_the_main_video_and_spends_no_bitrate(tmp_path):
+    rt, _ = make(tmp_path)
+    assert rt.zone == {"x": 0.5, "y": 0.5, "f": 3.0}, "the middle of the video, 3× until the pilot chooses"
+    index = rt.setZone(0.2, 0.7)
+    assert index == 0, "a right click on the video opens the zone window"
+    win = rt.windows[index]
+    assert (win["kind"], win["streamKind"], win["name"], win["url"]) == ("zone", "zone", "Зона", "")
+    assert rt._runtimes[index].url == "", "nothing is received for it: the station cuts it from the main video"
+    assert rt.setZone(0.9, 0.1) == index, "a second right click moves the zone, the same window"
+    assert (rt.zone["x"], rt.zone["y"]) == (0.9, 0.1)
+    rt.setZoneFactor(20)
+    assert rt.zone["f"] == 8.0, "at most 8×"
+    rt.setZoneFactor(1)
+    assert rt.zone["f"] == 2.0, "at least 2×"
+    rt.close(index)
+    assert rt._runtimes[index].stopped == 0, "no stream to stop"
+    again = ExtraWindowsRuntime(Devices(), Workspace(), tmp_path / "windows.json", runtime_factory=Runtime)
+    assert again.zone == {"x": 0.9, "y": 0.1, "f": 2.0}, "kept for the camera"
+
+
+def test_the_zone_window_keeps_the_top_right_corner_free(tmp_path):
+    rt, _ = make(tmp_path)
+    index = rt.open("zone")
+    win = rt.windows[index]
+    height = win["w"] * 9 / 16 * rt._aspect
+    assert win["x"] + win["w"] > 0.9 and win["y"] + height > 0.95, "bottom right: the top right is for the USB camera"
+    assert rt.open("thermal") >= 0 and rt.windows[1]["y"] < 0.05, "other windows still start top right"

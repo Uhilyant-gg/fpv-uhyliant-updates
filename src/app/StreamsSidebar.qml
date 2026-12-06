@@ -35,14 +35,14 @@ Rectangle {
  function dotFor(stream, slot) {
   if (stream.kind === "main") return linkMonitor.lost ? root.amber : root.green
   if (slot < 0) return "transparent"
-  if (stream.kind === "map") return root.green
+  if (stream.kind === "map" || stream.kind === "zone") return root.green
   var win = extraWindows.windows[slot] || {}
   return win.state === "playing" ? root.green : root.amber
  }
  function iconFor(kind) {
   // Owner decision (2026-12-02): every video stream, thermal included, has the same camera icon; the
-  // number on the tile tells them apart. Only the map and the sound have their own icons.
-  return kind === "map" || kind === "sound" ? kind : "main"
+  // number on the tile tells them apart. Only the map, the zone and the sound have their own icons.
+  return kind === "map" || kind === "sound" || kind === "zone" ? kind : "main"
  }
 
  component Tile: Button {
@@ -124,8 +124,11 @@ Rectangle {
   on: source.slot >= 0
   enabled: on || extraWindows.openCount < 3
   dot: root.dotFor(source, source.slot)
-  settings: source.kind !== "map"
-  hint: (source.number ? source.number + " · " : "") + (source.name || "") + " — "
+  settings: source.kind !== "map" && source.kind !== "zone"
+  hint: source.kind === "zone"
+        ? "Зона — збільшена частина основного відео, без додаткового трафіку. Правий клік на відео вибирає місце, коліщатко у вікні — 2…8×. "
+          + (source.slot >= 0 ? "Клік закриває." : (enabled ? "Клік показує у вікні." : "Вже відкрито три вікна."))
+        : (source.number ? source.number + " · " : "") + (source.name || "") + " — "
         + (source.slot >= 0 ? "клік закриває" + (source.kind !== "map" ? ", потік стане на паузу." : ".")
                             : (enabled ? "клік показує у вікні." : "вже відкрито три вікна."))
   onClicked: source.slot >= 0 ? extraWindows.close(source.slot) : extraWindows.open(source.id)
