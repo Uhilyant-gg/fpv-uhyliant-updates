@@ -176,9 +176,9 @@ def validate_install_root(root):
         return None
     r = Path(root).resolve()
     helper = r / 'FPV-Uhyliant-Update.exe'
-    launcher = r / 'FPV-Uhyliant-Launcher.exe'
     current = r / 'app' / 'current' / 'FPV-Uhyliant.exe'
-    return r if helper.is_file() and launcher.is_file() and current.is_file() else None
+    # The launcher is not required: one an antivirus took away is put back from the package (refresh_update_helper).
+    return r if helper.is_file() and current.is_file() else None
 
 
 UPDATE_VALIDATION_MESSAGES = {
@@ -277,29 +277,20 @@ class W(QThread):
 
 
 def refresh_update_helper(root):
-    """Put the update helper shipped inside this version next to the launcher.
+    """Put the update helper and the launcher shipped inside this version next to the installed program.
 
-    The installer puts FPV-Uhyliant-Update.exe beside the launcher; an update replaces only
-    app/current, so without this the helper of the first installed version would run forever,
-    with its old faults. Each package carries its own helper; the running version copies it out
-    (the helper is not running now) so the next update uses the new one.
+    The installer puts them beside app/current; an update replaces only app/current, so without this the tools
+    of the first installed version would run forever. Each package carries both (exe + its folder); the running
+    version copies them out: the helper is not running now; a running launcher is renamed aside (the next
+    update finishes it). A launcher an antivirus took away comes back (owner, 2026-12-06).
     """
     if root is None:
         return False
-    try:
-        r = Path(root)
-        shipped = r / 'app' / 'current' / 'FPV-Uhyliant-Update.exe'
-        target = r / 'FPV-Uhyliant-Update.exe'
-        if not shipped.is_file():
-            return False
-        if target.is_file() and target.read_bytes() == shipped.read_bytes():
-            return False
-        tmp = target.with_name(target.name + '.new')
-        tmp.write_bytes(shipped.read_bytes())
-        os.replace(tmp, target)
-        return True
-    except OSError:
-        return False
+    import tool_refresh
+
+    helper = tool_refresh.refresh_tool(root, tool_refresh.HELPER, VERSION)
+    launcher = tool_refresh.refresh_tool(root, tool_refresh.LAUNCHER, VERSION)
+    return helper or launcher
 
 
 def exit_for_update(delay=8.0, sleep=time.sleep, end=os._exit):
