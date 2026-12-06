@@ -205,6 +205,17 @@
   `docs/archive/RELEASE_HISTORY.md`; read it only when a question needs it. Still open from there: the map
   arrow vs trail mismatch in the simulation (2.0.45, not reproduced; maybe ask the owner for a screen
   recording); unchecked items of earlier check lists carry over into each new «Тести» page.
+- 2.0.54 (2026-12-06): RELEASED to the test channel (owner: «автоматично продовжуй роботу аж до випуску і випусти»;
+  PR #309, run 47670637330 green after #317 (first run failed: D3D11VA open error on GitHub's Windows without a video card, now falls back to software at once); check list page «Тести 2.0.54»: https://claude.ai/artifact/C6s6zVHCYkpLyMTtQNra4j, carries every item of 2.0.53 — the
+  owner's results of 2.0.52/2.0.53 never came): «Зв’язок» chain #303, station address follows the PC #304, camera by
+  MAC #305, real UDP test + «Дозволити» #306, real Wi-Fi/cable/ZeroTier reason + ZeroTier rejoins #308, «Пристрої»
+  #298, offline ⚙ #300, archive #301, panels side by side #302, group fix #307 (own invite code refused; leaving a
+  server never leaves a network another saved server uses; the group's own station rejoins its main network every
+  30 s — the owner's whole ZeroTier config was lost on 2026-12-05 by deleting a duplicate, all servers then deleted
+  by the owner), video: even frame pacing + D3D11VA decoding with CPU fallback #310, quality bench + test-day
+  motion.py #311/#315, presets 30 fps ≤4 Mbit/s / 60 above, key frame every 1 s, «Авто» down to 10 fps #312/#314,
+  «Чіткість відео» GPU sharpen/upscale on by default (no interpolation, owner «Б») #313/#314. NOT verified on
+  hardware: all of it (D3D11VA on Intel/AMD laptops, upscale load, presets on the SSC30KQ, busybox nc, UPnP).
 - 2.0.53 (2026-12-05): RELEASED to the test channel on «випускай» (PR #295, run 47562091636 green; public
   manifest = 2.0.53; check list page «Тести 2.0.53»: https://claude.ai/artifact/Qm7HN1ywJkkAvxWh6tBoFD,
   carries every unchecked item of 2.0.52 and 2.0.51): #294 «Додавання камери» one window, #292 setup screen
