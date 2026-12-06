@@ -43,7 +43,7 @@ case "$1" in
     fi
     modprobe tun 2>/dev/null
     [ -e /dev/net/tun ] || {{ mkdir -p /dev/net; mknod /dev/net/tun c 10 200; }} 2>/dev/null
-    pidof zerotier-one >/dev/null || {PROGRAM} -d $D
+    pidof zerotier-one >/dev/null || {PROGRAM} -d $D </dev/null >/dev/null 2>&1
     ;;
   stop) killall zerotier-one 2>/dev/null ;;
   restart) $0 stop; sleep 1; $0 start ;;
