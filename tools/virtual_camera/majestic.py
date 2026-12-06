@@ -12,7 +12,8 @@ but /metrics sends to /setup.html (302), where a PERSON accepts the licence and 
 page: POST /setup with accept=1, password and password2 of ≥ 8 characters, an optional SSH key; the station itself
 never posts it).
 
-/etc/majestic.yaml keeps two levels («section:» then «  key: value»), which is all ``cli`` and the station need.
+/etc/majestic.yaml keeps two levels («section:» then «  key: value»), plus plain lists («  servers:» then
+«    - udp://…», majestic's outgoing.servers since 2026-08), which is all ``cli`` and the station need.
 """
 
 from __future__ import annotations
@@ -66,7 +67,6 @@ def default_config() -> dict:
         "video1": {"enabled": False, "codec": "h264", "size": "704x576", "fps": 15},
         "audio": {"enabled": False, "volume": 30, "srate": 8000},
         "rtsp": {"enabled": True, "port": 554},
-        "outgoing": {"enabled": False, "server": "udp://127.0.0.1:5600"},
         "fpv": {"enabled": True, "noiseLevel": 0},
         "night": {"enabled": False},
         "watchdog": {"enabled": True, "timeout": 10},
@@ -100,9 +100,16 @@ def parse(text: str) -> dict:
             continue
         if not line.startswith(" ") and line.rstrip().endswith(":"):
             section = config.setdefault(line.rstrip()[:-1], {})
-        elif section is not None and line.startswith("  ") and ":" in line:
+            key = None
+        elif section is not None and line.startswith("    - ") and key is not None:
+            # A list under a key («outgoing: servers:», majestic 2026-08+): plain items only.
+            if not isinstance(section.get(key), list):
+                section[key] = []
+            section[key].append(value_of(line.strip()[2:]))
+        elif section is not None and line.startswith("  ") and not line.startswith("   ") and ":" in line:
             key, _, value = line.strip().partition(":")
-            section[key.strip()] = value_of(value)
+            key = key.strip()
+            section[key] = value_of(value)
     return config
 
 
@@ -111,7 +118,11 @@ def dump(config: dict) -> str:
     for section, values in config.items():
         lines.append(f"{section}:")
         for key, value in (values or {}).items():
-            lines.append(f"  {key}: {text_of(value)}")
+            if isinstance(value, list):
+                lines.append(f"  {key}:")
+                lines.extend(f"    - {text_of(item)}" for item in value)
+            else:
+                lines.append(f"  {key}: {text_of(value)}")
     return "\n".join(lines) + "\n"
 
 

@@ -222,9 +222,16 @@
   gopSize 1, fpv.enabled true, isp.slowShutter disabled; off (owner «так» to the whole list on the page «Камера
   SSC30KQ: можливості й рішення», 2026-12-06): telemetry, OpenWall, P2P/NETIP, Telegram, Ntfy, MQTT, webrtc STUN,
   ONVIF, JPEG/MJPEG, HLS, video1, auto-update, NTP (the station sets the clock: `date -u -s`); kept: watchdog, mDNS,
-  system.unsafe false. NEXT PR (owner decisions, same page): outgoing.servers[] (a list now) for «Адреса станції» +
-  S01uhforget; presets with intra refresh (video0.intraLine/intraQp) + sliceUnits on by default (bench first);
-  overheat from /metrics node_hwmon_temp_celsius: amber ≥80 °C, red ≥90 °C (OSD + «Обладнання»). Virtual camera = the new firmware (no 12345, /setup.html stand-in, nodename, fw_setenv/U-Boot env kept across
+  system.unsafe false. DONE next (NOT released, NOT verified on hardware): «Адреса станції» = majestic's
+  outgoing.servers (2026-08+; outgoing.enabled/server gone): camera_outgoing rewrites the whole «outgoing:» section of
+  /etc/majestic.yaml with awk (one udp entry, the station's; never depends on the camera's yaml-cli, which got list
+  support only in 2026-07 and cannot start a list), S01uhforget deletes the section (= publishes nowhere), the
+  inspector reads it (first enabled udp entry); overheat amber ≥80 °C / red ≥90 °C (camera_temp: ipcinfo --temp, else
+  /metrics node_hwmon_temp_celsius; flight alerts, «Обладнання», the agent's temp_cmd). LATER: presets with intra
+  refresh (video0.intraLine/intraQp) + slices (bench first). Found (wiki majestic-encoder-tuning, 2026-12-06): on
+  SigmaStar intraLine/intraQp/noiseLevel/refEnhance/refPred need fpv.enabled true, which ALSO turns off auto exposure
+  and white balance (userspace 3A) — asked the owner whether «Підготовка» should keep fpv.enabled true; rtsp.naluSize
+  (1200) also sizes udp:// destinations; rtsp.keyframeOnSkip is TCP only. Virtual camera = the new firmware (no 12345, /setup.html stand-in, nodename, fw_setenv/U-Boot env kept across
   flash/reset; console `налаштувати <пароль>`); e2e does both claims as «the person». NOT done: SSH key login (the
   station's key onto the camera) — later. Test day: majestic key names vs /api/v1/config.schema.json, `cli` on the
   new firmware, fw_setenv there, the claim with the real page, the owner's camera: reset on its page → claim → flash

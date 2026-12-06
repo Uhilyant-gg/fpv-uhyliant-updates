@@ -235,7 +235,7 @@ Item {
     objectName: "hardwareCameraHealth"
     title: "Стан камери"
     value: cameraFeatures.healthText
-    detail: root.health.tempC !== undefined && root.health.tempC !== null ? "Чип до 75 °C — добре, 75–90 °C — гарячий, від 90 °C — перегрів: камера може пригальмовувати або перезапуститися." : ""
+    detail: root.health.tempC !== undefined && root.health.tempC !== null ? "Чип до 80 °C — добре, 80–90 °C — гарячий, від 90 °C — перегрів: камера може пригальмовувати або перезапуститися." : ""
     dot: root.dotOf(check.cameraHealth)
    }
    Line_ {

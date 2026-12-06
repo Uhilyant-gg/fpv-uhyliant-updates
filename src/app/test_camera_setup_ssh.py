@@ -32,11 +32,10 @@ class FakeCameraServer(paramiko.ServerInterface):
         output, code = "", 0
         if command == "cli -g .video0.codec":
             output = "h265"
-        elif command.startswith("cli -g .outgoing."):
-            output = config.get(command.split(".")[-1], "")
-        elif command.startswith("cli -s .outgoing."):
-            _, _, key, value = command.split(" ", 3)
-            config[key.split(".")[-1]] = value
+        elif command.startswith("awk '/^outgoing:/"):
+            output = "outgoing:\n  servers:\n    - " + config["server"] + "\n" if config.get("server") else ""
+        elif command.startswith("touch /etc/majestic.yaml"):
+            config["server"] = command.split("'")[-2]
         elif command in self.camera.get("answers", {}):
             output = self.camera["answers"][command]
         elif command != "killall -1 majestic":
@@ -77,7 +76,7 @@ def serve(camera, host_key):
 
 @pytest.fixture
 def camera():
-    data = {"password": "12345", "config": {"server": "udp://127.0.0.1:5600", "enabled": "false"}, "commands": []}
+    data = {"password": "12345", "config": {"server": ""}, "commands": []}
     key = paramiko.RSAKey.generate(2048)
     listener = serve(data, key)
     data["port"] = listener.getsockname()[1]
@@ -95,7 +94,7 @@ def test_real_ssh_configures_the_camera_and_remembers_its_key(camera, tmp_path):
     result = cs.configure_push("127.0.0.1", "93.170.12.5", 5602, cs.DEFAULT_CREDENTIALS, shell_for(camera, known))
     assert result["state"] == "configured", result
     assert result["codec"] == "h265"
-    assert camera["config"] == {"server": "udp://93.170.12.5:5602", "enabled": "true"}
+    assert camera["config"] == {"server": "udp://93.170.12.5:5602"}
     assert "killall -1 majestic" in camera["commands"]
     assert known.exists() and known.read_text().strip(), "the camera's key is remembered"
 
@@ -109,7 +108,7 @@ def test_real_ssh_wrong_password(camera, tmp_path):
         "127.0.0.1", "93.170.12.5", 5600, cs.DEFAULT_CREDENTIALS, shell_for(camera, tmp_path / "known")
     )
     assert result["state"] == "no-access"
-    assert camera["config"]["enabled"] == "false"
+    assert camera["config"]["server"] == ""
 
 
 def test_real_ssh_refuses_a_camera_whose_key_changed(camera, tmp_path):
@@ -118,7 +117,7 @@ def test_real_ssh_refuses_a_camera_whose_key_changed(camera, tmp_path):
         cs.configure_push("127.0.0.1", "93.170.12.5", 5600, cs.DEFAULT_CREDENTIALS, shell_for(camera, known))["state"]
         == "configured"
     )
-    impostor = {"password": "12345", "config": {"server": "", "enabled": "false"}, "commands": []}
+    impostor = {"password": "12345", "config": {"server": ""}, "commands": []}
     other = serve(impostor, paramiko.RSAKey.generate(2048))
     try:
         # same host and port as remembered, different key

@@ -199,10 +199,10 @@ class VirtualCamera:
             self.streamer.idr()
 
     def _outgoing(self):
-        if not self.store or not self.store.get("outgoing", "enabled", False):
-            return None
-        server = str(self.store.get("outgoing", "server", "") or "")
-        if not server.startswith("udp://"):
+        # majestic 2026-08+: every destination is an entry of outgoing.servers; none = the camera sends nowhere.
+        servers = self.store.get("outgoing", "servers", []) if self.store else []
+        server = next((str(x) for x in servers or [] if str(x).startswith("udp://")), "")
+        if not server:
             return None
         host, _, port = server[6:].rpartition(":")
         try:

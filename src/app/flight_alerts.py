@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import math
 from typing import Any, Mapping
+import camera_temp
 
 # name -> (default, minimum, maximum, integer)
 THRESHOLD_SPEC = {
@@ -54,8 +55,8 @@ SWITCH_FOR = {
     "camera-hot": "showCameraHot",
 }
 FAILSAFE_MODES = {"RTL", "SMART_RTL", "FAILSAFE", "!FS!", "FS", "RTH", "GPS RESCUE", "GPS_RESCUE"}
-CAMERA_WARM_C = 75
-CAMERA_HOT_C = 90
+CAMERA_WARM_C = camera_temp.WARM_C  # owner, 2026-12-06: amber from 80 °C
+CAMERA_HOT_C = camera_temp.HOT_C  # red from 90 °C
 DEFAULT_THRESHOLDS = {name: spec[0] for name, spec in THRESHOLD_SPEC.items()}
 
 

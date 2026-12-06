@@ -718,18 +718,20 @@ def run(host, log=print) -> bool:
     t.check("польотнику більше нічого не йде (failsafe)", t.admin.state()["fc"]["frames"] == before)
 
     log("8. Живлення: вимкнути й увімкнути")
+    import camera_outgoing
+
     with shell(host, *login) as session:
-        session.run("cli -s .outgoing.enabled true")
-        session.run("cli -s .outgoing.server udp://10.9.8.7:5600")
+        session.run(camera_outgoing.set_command("udp://10.9.8.7:5600"))
+        _, before = session.run(camera_outgoing.READ_COMMAND)
     t.admin.cmd("перезавантажити")
     with shell(host, *login) as session:
-        _, enabled = session.run("cli -g .outgoing.enabled")
-        _, server = session.run("cli -g .outgoing.server")
+        _, after = session.run(camera_outgoing.READ_COMMAND)
         code, _ = session.run("pidof uhagent")
     t.check(
-        "після вмикання камера забула адресу станції",
-        enabled == "false" and "10.9.8.7" not in server,
-        (enabled, server),
+        "після вмикання камера забула адресу станції (outgoing.servers)",
+        camera_outgoing.parse(before)["target"] == "udp://10.9.8.7:5600"
+        and camera_outgoing.parse(after)["servers"] == [],
+        (before, after),
     )
     t.check("агента після вмикання немає (ключ лише в RAM)", code != 0)
     t.check(

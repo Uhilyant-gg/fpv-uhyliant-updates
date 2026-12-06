@@ -24,6 +24,7 @@ import threading
 import time
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
+import camera_temp
 
 POLL_MS = 15000
 
@@ -45,13 +46,13 @@ READ_COMMANDS = {
     "audioRate": "cli -g .audio.srate",
     "audioVolume": "cli -g .audio.volume",
     # The camera's own health: chip temperature, CPU load, is the video service running.
-    "temp": "ipcinfo --temp",
+    "temp": camera_temp.COMMAND,
     "load": "cat /proc/loadavg",
     "videoService": "pidof majestic",
 }
 
-TEMP_WARN_C = 90  # the SoC slows down or resets near 100 °C
-TEMP_HOT_C = 75  # hot but working: said on the flight screen too (owner, 2026-12-02)
+TEMP_WARN_C = camera_temp.HOT_C  # the SoC slows down or resets near 100 °C
+TEMP_HOT_C = camera_temp.WARM_C  # hot but working: said on the flight screen too (owner, 2026-12-06: 80 °C)
 LOAD_WARN = 2.0  # on a one- or two-core camera chip
 
 # RTSP paths of majestic: the second stream, and the USB camera encoded by the camera.

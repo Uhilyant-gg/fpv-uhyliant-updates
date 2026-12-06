@@ -1,3 +1,4 @@
+import camera_outgoing
 import camera_inspect as ci
 import camera_setup as cs
 
@@ -44,8 +45,7 @@ def full():
         "cli -g .video0.gopSize": "1\n",
         "ipcinfo --chip-name": "gk7205v300\n",
         "ipcinfo --short-sensor": "imx307\n",
-        "cli -g .outgoing.enabled": "true\n",
-        "cli -g .outgoing.server": "udp://93.170.12.5:5600\n",
+        camera_outgoing.READ_COMMAND: "outgoing:\n  servers:\n    - udp://93.170.12.5:5600\n",
     }
 
 
@@ -71,10 +71,12 @@ def test_reads_every_fact():
     assert ci.summary(facts) == "OpenIPC fpv 2.5.06.12 · флеш 16 МБ · вільно 7,0 МБ · ZeroTier є"
     assert ci.valid_zt(facts) == ("8056c2e21c000001", "89e92ceee5")
     answers = full()
-    answers["cli -g .outgoing.enabled"] = "false\n"
+    answers[camera_outgoing.READ_COMMAND] = ""
     assert ci.read_facts(Session(answers))["push"] == "", "after power-on the camera sends to nobody"
-    del answers["cli -g .outgoing.enabled"]
-    assert "push" not in ci.read_facts(Session(answers)), "not read = not said"
+    answers[camera_outgoing.READ_COMMAND] = (
+        "outgoing:\n  servers:\n    - url: udp://1.2.3.4:5600\n      enabled: false\n"
+    )
+    assert ci.read_facts(Session(answers))["push"] == "", "a switched-off entry sends nothing"
 
 
 def test_camera_without_zerotier_and_unknown_answers():

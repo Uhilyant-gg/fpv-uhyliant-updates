@@ -31,6 +31,9 @@ import time
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
+import camera_outgoing
+import camera_temp
+
 NOTE_EVERY_MS = 20000
 WATCH_ARMED_MS = 500  # a changed arm state is noted on the camera at once, not at the next 20 s note
 RESTART_NET_S = 180
@@ -92,16 +95,15 @@ case "$1" in
 esac
 """
 
+OUTGOING_CLEAR = camera_outgoing.CLEAR_COMMAND
 # Before the network, ZeroTier and the video start: nothing that leads to the operator survives a power-off.
 FORGET_SCRIPT = f"""#!/bin/sh
 # FPV Uhyliant: the camera forgets where the station is (installed by the station; do not edit).
 case "$1" in
   start)
     # The station's address for the video: the station writes it again after every connection.
-    if command -v cli >/dev/null 2>&1; then
-      cli -s .outgoing.enabled false >/dev/null 2>&1
-      cli -d .outgoing.server >/dev/null 2>&1 || cli -s .outgoing.server udp://127.0.0.1:5600 >/dev/null 2>&1
-    fi
+    # majestic's outgoing.servers (2026-08+): no «outgoing:» section = the camera publishes nowhere.
+    {OUTGOING_CLEAR}
     # ZeroTier's memory of the other side's internet addresses: in RAM only.
     for d in /var/lib/zerotier-one /etc/zerotier-one /root/.zerotier-one; do
       [ -d "$d" ] || continue
@@ -146,7 +148,7 @@ CHECK_COMMANDS = {
     "majestic": "pidof majestic",
     "guard": f"md5sum {GUARD} 2>/dev/null | cut -d' ' -f1; pidof uhguard",
     "fsErrors": "dmesg 2>/dev/null | grep -ciE 'squashfs error|jffs2.*(error|crc)|ubifs.*error|I/O error'",
-    "temp": "ipcinfo --temp 2>/dev/null",
+    "temp": camera_temp.COMMAND,
     "uptime": "cut -d. -f1 /proc/uptime",
     "forget": f"md5sum {FORGET} 2>/dev/null | cut -d' ' -f1",
 }
