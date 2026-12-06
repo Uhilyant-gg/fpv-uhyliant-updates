@@ -20,6 +20,7 @@ layout(std140, binding = 0) uniform buf {
     float grain;      // 0..1: a weak signal adds grain, rolling and torn lines ("noise" is reserved)
     float aspect;     // width / height
     float soft;       // 0..1: a weak preset in the simulation, a softer picture
+    float cas;        // 0 or 1: «Чіткість відео», contrast-adaptive sharpening (as AMD's CAS)
     vec4 zoom;        // the part of the picture shown: x, y, width, height (0,0,1,1 = all; the mouse wheel)
 };
 layout(binding = 1) uniform sampler2D source;
@@ -57,6 +58,19 @@ void main() {
         c = mix(c, c * 0.55 + 0.25, grain * (1.0 - roll) * 0.6);
         float tear = step(0.985, hash(vec2(floor(uv.y * 60.0), floor(time * 12.0))));
         c = mix(c, texture(source, uv + vec2(0.04 * grain, 0.0)).rgb, tear);
+    }
+    if (cas > 0.0) {
+        // Contrast-adaptive sharpening: the weaker the local contrast, the more it sharpens; strong edges
+        // and the darkest/brightest spots are left almost alone (no halos, no clipping).
+        vec3 n = texture(source, uv - vec2(0.0, tx.y)).rgb;
+        vec3 w = texture(source, uv - vec2(tx.x, 0.0)).rgb;
+        vec3 e = texture(source, uv + vec2(tx.x, 0.0)).rgb;
+        vec3 s = texture(source, uv + vec2(0.0, tx.y)).rgb;
+        vec3 mn = min(c, min(min(n, w), min(e, s)));
+        vec3 mx = max(c, max(max(n, w), max(e, s)));
+        vec3 amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, vec3(1e-4)), 0.0, 1.0));
+        vec3 k = amp * (-1.0 / mix(8.0, 5.0, 0.6));
+        c = clamp((c + (n + w + e + s) * k) / (1.0 + 4.0 * k), 0.0, 1.0);
     }
     if (sharpness > 0.0)
         c += (c - blurAt(uv, tx)) * sharpness * 1.8;

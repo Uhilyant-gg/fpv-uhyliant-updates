@@ -76,6 +76,8 @@ class Station(QObject):
     notice = Signal(str)
     osdSettingsSaved = Signal()
     OSD_ENABLED_KEY = "osd/station-enabled"
+    # «Чіткість відео» (owner, 2026-12-06): the station sharpens the picture on the graphics card; on by default.
+    VIDEO_SHARPEN_KEY = "video/display-sharpen"
     OSD_OPACITY_KEY = "osd/station-opacity"
     OSD_SCALE_KEY = "osd/station-scale"
     OSD_POSITION_KEY = "osd/station-position"
@@ -100,6 +102,12 @@ class Station(QObject):
         self._video = False
         self._osd = 'station'
         self._osd_enabled = self._read_osd_enabled()
+        self._video_sharpen = str(self._settings.value(self.VIDEO_SHARPEN_KEY, True)).strip().lower() not in (
+            "0",
+            "false",
+            "no",
+            "off",
+        )
         self._edit = False
         self._opacity = self._read_osd_number(self.OSD_OPACITY_KEY, self.OSD_DEFAULT_OPACITY, 0, 1)
         self._scale = self._read_osd_number(
@@ -346,6 +354,18 @@ class Station(QObject):
     @Property(bool, notify=changed)
     def osdEnabled(self):
         return self._osd_enabled
+
+    @Property(bool, notify=changed)
+    def videoSharpen(self):
+        """«Чіткість відео»: contrast-adaptive sharpening on screen (PictureEffect.qml)."""
+        return self._video_sharpen
+
+    @Slot(bool)
+    def setVideoSharpen(self, value):
+        if bool(value) != self._video_sharpen:
+            self._video_sharpen = bool(value)
+            self._settings.setValue(self.VIDEO_SHARPEN_KEY, self._video_sharpen)
+            self.changed.emit()
 
     @Property(bool, notify=changed)
     def osdEdit(self):
