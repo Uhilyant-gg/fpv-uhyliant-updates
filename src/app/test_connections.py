@@ -915,6 +915,14 @@ def test_removed_from_the_group_network_is_said(zt_runtime):
     assert zt_runtime.statuses["c1"]["cloud"]["label"] == "станцію не пускають у мережу групи"
 
 
+def test_known_ircut_pins_survive_a_read_without_them(runtime):
+    """Read on the official firmware, kept after the camera got ours (no majestic to read them from)."""
+    runtime._statuses["c1"] = runtime._statuses.get("c1", {})
+    runtime._apply_inspect("c1", "local", {"state": "read", "ircutPins": [78, 79]})
+    runtime._apply_inspect("c1", "local", {"state": "read", "ircutPins": []})
+    assert runtime.factsFor("c1")["ircutPins"] == [78, 79]
+
+
 def test_our_firmware_on_the_lan_pushes_its_video_to_this_pc(tmp_path):
     """Our own firmware has no RTSP: on the LAN the station points the camera at its own address toward it."""
     calls, prober = [], Prober()

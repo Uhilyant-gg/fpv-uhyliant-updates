@@ -110,6 +110,8 @@ def build_status_request(seq: int, fec_pct: int, key: bytes) -> bytes:
 
 
 ENCODER_PATH_MAX = 64
+# Answered by the agent itself on our firmware (/night/*: the IR-cut filter's pins; Waybeam has no night mode).
+AGENT_PATHS = (b"/request/idr", b"/night/on", b"/night/off")
 ENCODER_ANSWER_HEAD = 12
 
 
@@ -117,7 +119,7 @@ def build_encoder_request(seq: int, path: str, key: bytes) -> bytes:
     """A request to the camera's own video encoder through the agent (our firmware: Waybeam's local API), e.g.
     "/api/v1/set?video0.bitrate=4096" or "/request/idr". The agent passes nothing else."""
     raw = path.encode("ascii")
-    if len(raw) > ENCODER_PATH_MAX or not (raw.startswith(b"/api/v1/") or raw == b"/request/idr"):
+    if len(raw) > ENCODER_PATH_MAX or not (raw.startswith(b"/api/v1/") or raw in AGENT_PATHS):
         raise ValueError(f"not an encoder request: {path!r}")
     if any(b <= 32 or b > 126 for b in raw):
         raise ValueError(f"not an encoder request: {path!r}")
@@ -214,7 +216,15 @@ def waybeam_paths(changes: dict) -> list[str]:
     return out
 
 
-def config_text(link: dict | None, key: bytes, failsafe: str, values, control: bool = True, ours: bool = False) -> str:
+def config_text(
+    link: dict | None,
+    key: bytes,
+    failsafe: str,
+    values,
+    control: bool = True,
+    ours: bool = False,
+    ircut_pins=None,
+) -> str:
     """The agent's config. Without control (status only) it gets no flight-controller port at all. ours: a camera
     with our own firmware (the bridge to its encoder, the bitrate counted by the agent)."""
     lines = [f"udp={UDP_PORT}", f"key={key.hex()}", f"control={1 if control and link else 0}"]
@@ -232,6 +242,9 @@ def config_text(link: dict | None, key: bytes, failsafe: str, values, control: b
     ]
     if ours:
         lines += [f"encoder={OWN_ENCODER}", "watch=1"]
+        pins = [x for x in (ircut_pins or []) if isinstance(x, int) and not isinstance(x, bool) and 0 <= x < 512]
+        if len(pins) == 2 and pins[0] != pins[1]:
+            lines.append(f"ircut={pins[0]},{pins[1]}")
     if values:
         lines.append("fs=" + ",".join(str(max(800, min(2200, int(v)))) for v in list(values)[:CHANNELS]))
     return "\n".join(lines) + "\n"
@@ -550,6 +563,14 @@ class CameraAgent(QObject):
         else:
             work()
 
+    def _ircut_pins(self, device):
+        """The IR-cut filter's pins, read from the official firmware before ours was flashed (camera_inspect)."""
+        facts = getattr(self._connections, "factsFor", None)
+        try:
+            return list((facts(device) if callable(facts) else {}).get("ircutPins") or [])
+        except Exception:  # noqa: BLE001 - no pins = no night mode on our firmware
+            return []
+
     def _runs_ours(self, device) -> bool:
         item = next((x for x in getattr(self._devices, "items", []) if x.get("id") == device), {})
         return bool(((item.get("openipcIdentity") or {}).get("prepared") or {}).get("ours"))
@@ -564,7 +585,15 @@ class CameraAgent(QObject):
             return
         self._device = device
         key = self._random(16)
-        conf = config_text(link, key, self._failsafe, self._values, control=control, ours=self._runs_ours(device))
+        conf = config_text(
+            link,
+            key,
+            self._failsafe,
+            self._values,
+            control=control,
+            ours=self._runs_ours(device),
+            ircut_pins=self._ircut_pins(device),
+        )
         binary = self._binary.read_bytes()
         self._busy = True
         if control or kill:
