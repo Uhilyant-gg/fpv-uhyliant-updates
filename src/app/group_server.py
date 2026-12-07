@@ -60,6 +60,9 @@ CAMERA_KEYS = (
 # The station's WireGuard hub (wireguard_hub.WireGuardHub.remove), set by main: a member's «Втрачено» takes the
 # lost camera's key off the hub on this PC.
 WIREGUARD_REMOVE = None
+# The group's WireGuard hub on this PC (wireguard_hub.WireGuardHub, set by the station): members' stations and their
+# cameras with our firmware join it (station_join / camera_join / info).
+WIREGUARD_HUB = None
 
 PBKDF2_ROUNDS = 200_000
 MIN_PASSWORD = 8
@@ -934,6 +937,34 @@ class GroupServerState:
             return 500, {'error': 'hub'}
         return 200, {'ok': True}
 
+    def wireguard_station(self, node, key):
+        """A member's station joins the group's WireGuard hub (this PC) as a client: its address there and the hub's
+        key and public addresses. Blocks until the hub took it (the SYSTEM task, up to ~30 s)."""
+        if self.member(node) is None:
+            return 403, {'error': 'member'}
+        if WIREGUARD_HUB is None:
+            return 503, {'error': 'hub'}
+        try:
+            answer = WIREGUARD_HUB.station_join(node, clean(key, 64))
+        except (OSError, ValueError):
+            answer = None
+        return (200, answer) if answer else (503, {'error': 'hub', 'hub': str(getattr(WIREGUARD_HUB, 'state', ''))})
+
+    def wireguard_camera(self, node, camera_id, key):
+        """A member's camera with our firmware: its key onto the hub, its address and the hub's details back."""
+        if self.member(node) is None:
+            return 403, {'error': 'member'}
+        camera_id = clean(camera_id, 64)
+        if not camera_id:
+            return 400, {'error': 'camera'}
+        if WIREGUARD_HUB is None:
+            return 503, {'error': 'hub'}
+        try:
+            answer = WIREGUARD_HUB.camera_join(camera_id, clean(key, 64))
+        except (OSError, ValueError):
+            answer = None
+        return (200, answer) if answer else (503, {'error': 'hub'})
+
     def pending(self):
         return [dict(r, requestId=k) for k, r in self.data['requests'].items() if r['status'] == 'pending']
 
@@ -1007,6 +1038,10 @@ def make_handler(state, node_of, member_of=None):
                 return self._answer(*state.authorize_camera(member, body.get('node')))
             if self.path == '/v1/camera-node/remove':
                 return self._answer(*state.remove_camera(member, body.get('node')))
+            if self.path == '/v1/wg/station':
+                return self._answer(*state.wireguard_station(member, body.get('key')))
+            if self.path == '/v1/camera-wg':
+                return self._answer(*state.wireguard_camera(member, body.get('camera'), body.get('key')))
             if self.path == '/v1/camera-wg/remove':
                 return self._answer(*state.remove_camera_wireguard(member, body.get('camera')))
             if self.path in ('/v1/me/settings', '/v1/group/settings'):

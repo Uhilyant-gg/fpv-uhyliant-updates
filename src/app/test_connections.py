@@ -959,12 +959,16 @@ def test_lan_toward_names_this_pc_or_nothing():
 
 
 class FakeHub:
-    def __init__(self, addresses):
+    def __init__(self, addresses, own="10.47.0.1"):
         self.addresses = addresses
         self.state = "ready"
+        self.own = own
 
     def address_of(self, device_id):
         return self.addresses.get(device_id, "")
+
+    def own_address(self):
+        return self.own
 
 
 def test_our_firmware_over_wireguard_reaches_the_camera_in_the_tunnel(tmp_path):
@@ -998,6 +1002,33 @@ def test_our_firmware_over_wireguard_reaches_the_camera_in_the_tunnel(tmp_path):
     port = rt.pushPortFor("c1")
     assert calls == [("10.47.1.0", "10.47.0.1", port)], "the camera sends to the hub's tunnel address"
     assert rt.push_url_for(devices.items[0]).endswith(".sdp")
+
+
+def test_member_station_gets_its_cameras_video_at_its_own_tunnel_address(tmp_path):
+    """A group member's station: the camera (on the group server's hub) sends to the member's own tunnel address."""
+    calls, prober = [], Prober()
+    prober.reachable = {"10.47.1.4": 40}
+    devices = FakeDevices()
+    devices.items[0]["openipcIdentity"] = {"prepared": {"ours": True}}
+    hub = FakeHub({"c1": "10.47.1.4"}, own="10.47.0.2")
+    rt = ConnectionsRuntime(
+        devices,
+        cp.ConnectionStore(tmp_path / "c.json"),
+        prober=prober,
+        run_async=False,
+        listen=False,
+        sdp_folder=tmp_path / "sdp",
+        clock=Clock(),
+        camera_setup=lambda host, address, port: calls.append((host, address, port))
+        or {"state": "configured", "target": f"udp://{address}:{port}", "codec": ""},
+        lan_for=lambda host: "",
+        wireguard=hub,
+    )
+    assert rt.select("c1", "cloud")
+    assert calls == [("10.47.1.4", "10.47.0.2", rt.pushPortFor("c1"))]
+    hub.state, hub.addresses = "joining", {}
+    rt._rebuild()
+    assert rt.statuses["c1"]["cloud"]["label"] == "WireGuard: підключаюся до хаба групи"
 
 
 def test_official_firmware_keeps_zerotier_with_a_hub(tmp_path):

@@ -11,8 +11,9 @@ or any camera the station saved but has not prepared yet — the station prepare
 5. checks that the camera's video answers (RTSP), then each part, and puts the camera on the home screen (owner: «пристрої з агентом автоматично додаються на
    головний екран»). The group's ZeroTier network is joined by the group's own flow once it is there.
 
-Our own firmware (own_firmware) has all of it in its image: only checked; its WireGuard key goes onto the group's hub
-on this PC and the hub's key and addresses onto the camera (wireguard_hub), told again when the hub's addresses change.
+Our own firmware (own_firmware) has all of it in its image: only checked; its WireGuard key goes
+onto the group's hub (this PC, or the group server's PC for a member's station) and the hub's key and addresses onto the
+camera (wireguard_hub), told again when the hub's addresses change.
 
 A camera with the official OpenIPC firmware (2026-12+) that has no password yet («needs-claim»: its page sends to
 /setup.html) gets nothing: a person sets the station's password there first («Додавання камери», camera_claim).
@@ -653,14 +654,11 @@ class CameraPreparation(QObject):
     # --- WireGuard (our firmware only) -----------------------------------------------------------------
     def _wireguard_step(self, session, device_id) -> dict:
         """The camera's key on the hub, the hub's key and addresses on the camera. Never blocks preparation:
-        {state: ok / no-hub / member / failed, address, sig}. The camera's link restarts only when its config
-        changes (it may be the link this session runs over)."""
+        {state: ok / no-hub / failed, address, sig}. The camera's link restarts only when its config changes (it may
+        be the link this session runs over). On a member's station the hub is the group server's PC (asked over the
+        group's network)."""
         hub = self._wireguard
-        if hub is None:
-            return {"state": "no-hub"}
-        if hub.state == "member":
-            return {"state": "member"}
-        if not hub.ready():
+        if hub is None or not hub.ready():
             return {"state": "no-hub"}
         code, out = session.run(wireguard_hub.PUBKEY_COMMAND)
         camera_key = (out or "").strip().splitlines()[-1:] or [""]

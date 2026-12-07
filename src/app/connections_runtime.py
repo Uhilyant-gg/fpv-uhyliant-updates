@@ -612,8 +612,8 @@ class ConnectionsRuntime(QObject):
 
     def _wg_hint(self) -> str:
         state = getattr(self._wireguard, "state", "")
-        if state == "member":
-            return "через хаб групи — пізніше"
+        if state == "joining":
+            return "підключаюся до хаба групи"
         if state != "ready":
             return "не налаштовано"
         return "камеру ще не підготовлено"
@@ -874,10 +874,9 @@ class ConnectionsRuntime(QObject):
             camera = self._host(device_id, "local")
             address, port = (self._lan_for(camera) if camera else ""), self._ensure_push_port(device_id)
         elif self._wg(device_id) and self._selected.get(device_id) == "cloud":
-            # Over WireGuard: to the hub's own tunnel address (this PC), whatever its public address does.
-            import wireguard_hub
-
-            address, port = wireguard_hub.HUB_IP, self._ensure_push_port(device_id)
+            # Over WireGuard: to this station's own tunnel address (the hub's, or a member's on the group's hub),
+            # whatever its public address does.
+            address, port = self._wireguard.own_address(), self._ensure_push_port(device_id)
         paused = self._listening_paused and device_id not in self._force_setup
         if self._camera_setup is None or not address or not port or paused:
             return

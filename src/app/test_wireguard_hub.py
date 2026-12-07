@@ -6,6 +6,7 @@ import sys
 from types import SimpleNamespace
 
 import pytest
+from PySide6.QtCore import QCoreApplication
 
 import wireguard_hub as wh
 
@@ -173,7 +174,7 @@ def test_runtime_without_a_hub_gives_nothing(tmp_path):
     assert runtime.state == "absent" and "лише в локальній мережі" in runtime.message
     assert runtime.camera_config("cam-a", key(1)) == ""
     member = hub(tmp_path, FakeBackend(), member=True)
-    assert member.state == "member" and member.camera_config("cam-a", key(1)) == ""
+    assert member.state == "joining" and member.camera_config("cam-a", key(1)) == ""
     refused = hub(tmp_path, FakeBackend(ok=False))
     refused.checkReach()
     assert refused.camera_config("cam-b", key(2)) == ""
@@ -235,3 +236,100 @@ def test_apply_script_takes_only_peer_lines():
     # the SYSTEM side checks the same shapes the station writes
     assert r"'^peer ([A-Za-z0-9+/]{43}=) 10\.47\.(\d{1,3})\.(\d{1,3})$'" in wh.APPLY_SCRIPT
     assert "PrivateKey" not in wh.PeerBook(None).request_text()
+
+
+class Server:
+    """group_runtime's wireguard_* calls, answered by a real hub (the group's server station)."""
+
+    def __init__(self, owner):
+        self.owner, self.removed = owner, []
+
+    def wireguard_station(self, key):
+        return self.owner.station_join("abcdef0123", key)
+
+    def wireguard_camera(self, camera_id, key):
+        return self.owner.camera_join(camera_id, key)
+
+    def wireguard_hub_endpoint(self):
+        return "[fd00::1]:51847"
+
+    def remove_camera_wireguard(self, camera_id):
+        self.removed.append(camera_id)
+        return "closed" if self.owner.remove(camera_id) else "failed"
+
+
+class MemberBackend(FakeBackend):
+    def public_key(self):
+        return key(150)
+
+
+def test_member_station_flies_its_cameras_through_the_groups_hub(tmp_path):
+    owner_backend = FakeBackend()
+    (tmp_path / "o").mkdir()
+    owner = hub(tmp_path / "o", owner_backend)
+    owner.checkReach()
+    member_backend = MemberBackend()
+    server = Server(owner)
+    member = hub(tmp_path, member_backend, member=True, server=server)
+    assert member.state == "joining" and member.own_address() == ""
+    member.checkReach()  # joins the hub: a client tunnel to the server's ZeroTier address
+    assert member.state == "ready"
+    address = member.own_address()
+    assert wh.station_address(address) and address != wh.HUB_IP
+    assert member_backend.requests[-1] == f"hub {HUB} [fd00::1]:51847 {address}\n"
+    assert f"peer {key(150)} {address}\n" in owner_backend.requests[-1]
+    assert member.reach["state"] == "upnp" and member.reach["ok"]  # the hub PC's own reach is what counts
+    # its camera: address on the hub, the hub's key and public addresses in the camera's config
+    config = member.camera_config("cam-m", key(7))
+    camera = member.address_of("cam-m")
+    assert camera == owner.address_of("cam-m") and camera.startswith("10.47.1.")
+    assert f"hub_key={HUB}" in config and "endpoint=203.0.113.5:51847" in config
+    assert member.signature() == owner.signature() and member.hub_key() == HUB
+    assert f"peer {key(7)} {camera}\n" in owner_backend.requests[-1]
+    # joining again changes nothing on the PC (no second SYSTEM task run)
+    count = len(member_backend.requests)
+    member.checkReach()
+    assert len(member_backend.requests) == count
+    # «Втрачено» on the member's station: the server takes the camera off its hub
+    assert member.remove("cam-m") and server.removed == ["cam-m"] and owner.address_of("cam-m") == ""
+    # remembered across a restart
+    again = hub(tmp_path, MemberBackend(), member=True, server=server)
+    assert again.state == "ready" and again.own_address() == address
+
+
+def test_member_without_its_server_says_so(tmp_path):
+    class Silent(Server):
+        def wireguard_station(self, key):
+            return None
+
+    member = hub(tmp_path, MemberBackend(), member=True, server=Silent(None))
+    member.checkReach()
+    assert member.state == "joining" and "Сервер групи не відповідає" in member.reach["message"]
+
+    class NotSetUp(Server):
+        def wireguard_station(self, key):
+            return {"error": "hub", "hub": "absent"}
+
+    member = hub(tmp_path, MemberBackend(), member=True, server=NotSetUp(None))
+    member.checkReach()
+    assert member.reach["state"] == "server-setup" and "(«Так»)" in member.reach["message"]
+
+
+def test_a_member_asking_starts_the_hub_setup_on_the_server_pc(tmp_path):
+    app = QCoreApplication.instance() or QCoreApplication([])
+    owner = hub(tmp_path, FakeBackend(installed=False), download=lambda u, t: t.write_bytes(b"x"), verify=lambda p: 1)
+    assert owner.state == "absent" and owner.station_join("n1", key(3)) is None
+    app.processEvents()
+    assert owner.state == "ready", "installed on the member's request (the queued install ran)"
+
+
+def test_hub_refuses_odd_member_requests(tmp_path):
+    owner = hub(tmp_path, FakeBackend())
+    assert owner.station_join("n1", "not a key") is None
+    assert owner.camera_join(wh.STATION_PREFIX + "n1", key(3)) is None
+    first = owner.station_join("n1", key(3))["address"]
+    assert first == "10.47.0.2" and owner.station_join("n1", key(3))["address"] == first
+    with pytest.raises(ValueError):
+        wh.client_request(HUB, "x:1", first)
+    with pytest.raises(ValueError):
+        wh.client_request(HUB, "1.2.3.4:5", "10.47.1.0")
