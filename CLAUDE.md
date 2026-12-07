@@ -346,6 +346,12 @@
   characters keep their shape centred in a cell. «Що показувати» = exactly three (owner): «OSD як на польотнику» (fc) /
   «OSD польотника + OSD станції» (both) / «Тільки OSD станції» (station); the old «Лише OSD у відео» (video) becomes fc.
   In «both» the station's corner tiles can lie over the FC's corner elements (both now reach the edges).
+- WINDOWS NEVER OVERLAP (owner, 2026-12-07, screenshot: the map over the zone; NOT released): the cause was «Вільне
+  розміщення» (freePlacement) on his PC — removed (its saved key ignored). window_layout.py places every flight-screen
+  window (zone, map, camera streams): new = top-right then down (zone bottom-right); a drop stays (snaps to edges and
+  neighbours, also while dragging), covered windows move aside (dropped right onto one = swap), no room = the drop goes
+  to the nearest free place; resize stops at a neighbour (maxWidth); area change / saved overlaps / no room = all
+  smaller together, then tiled; a window back from its own Windows window gets a free place.
 - 2.0.63 (2026-12-07): released to the test channel on the owner's «працюй автономно» (PRs #379–#390; firmware v0.2.1
   pinned: pstore last-boot log + watchdog): FC parsing off the GUI thread + per-value signals (#387), memory leak of
   queued video frames fixed (#383), safe multi-baud FC search (#386: ttyS0 never, streaming ports only listened to,

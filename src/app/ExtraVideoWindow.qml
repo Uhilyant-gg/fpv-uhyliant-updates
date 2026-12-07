@@ -49,21 +49,6 @@ Item {
  // The window's place as it is on screen now, also while it is being dragged or resized: what is
  // inside it (the map, the video, the main video swapped in) moves together with its frame.
  readonly property rect windowRect: Qt.rect(frame.x, frame.y, frame.width, frame.height)
- // This window lies over (or under) another open window of the flight screen.
- readonly property bool overOther: {
-  if (fullscreen || detached || width <= 0 || height <= 0) return false
-  var list = extraWindows.windows || []
-  var aspect = width / height
-  var ax = win.x || 0, ay = win.y || 0, aw = win.w || 0.3, ah = aw * 9 / 16 * aspect
-  for (var i = 0; i < list.length; i++) {
-   var o = list[i] || {}
-   if (i === slot || o.open !== true || o.detached === true || o.fullscreen === true) continue
-   var bx = o.x || 0, by = o.y || 0, bw = o.w || 0.3, bh = bw * 9 / 16 * aspect
-   if (ax < bx + bw && bx < ax + aw && ay < by + bh && by < ay + ah) return true
-  }
-  return false
- }
-
  // The zone: the main video's own frames, into this window's output (here or in its own Windows window).
  FrameMirror {
   source: root.mainSink
@@ -259,17 +244,17 @@ Item {
    var dx = p.x - grab.x, dy = p.y - grab.y
    if (!moved && Math.abs(dx) + Math.abs(dy) < 10) return
    moved = true
-   frame.x = Math.max(0, Math.min(root.width - root.boxW, startX + dx))
-   frame.y = Math.max(0, Math.min(root.height - root.boxH, startY + dy))
+   var fx = Math.max(0, Math.min(root.width - root.boxW, startX + dx))
+   var fy = Math.max(0, Math.min(root.height - root.boxH, startY + dy))
+   // It sticks to the edges and to the other windows already while it is dragged.
+   var p2 = extraWindows.snapped(root.slot, fx / root.width, fy / root.height, root.boxW / root.width)
+   frame.x = p2.x * root.width
+   frame.y = p2.y * root.height
   }
+  // The station decides where it lands (window_layout.py): snapped to the edges and the neighbours, and the windows
+  // it would cover move aside: never one over another (owner, 2026-12-07).
   function endMove() {
-   var snap = 16
-   var x = frame.x, y = frame.y
-   if (x < snap) x = 0
-   if (root.width - root.boxW - x < snap) x = root.width - root.boxW
-   if (y < snap) y = 0
-   if (root.height - root.boxH - y < snap) y = root.height - root.boxH
-   extraWindows.place(root.slot, x / root.width, y / root.height, root.boxW / root.width)
+   extraWindows.place(root.slot, frame.x / root.width, frame.y / root.height, root.boxW / root.width)
    frame.x = Qt.binding(function() { return root.fullscreen ? 0 : root.boxX })
    frame.y = Qt.binding(function() { return root.fullscreen ? 0 : root.boxY })
   }
@@ -321,9 +306,14 @@ Item {
     property real startW
     property real startX
     property real rightEdge
-    onPressed: function(mouse) { startW = root.boxW; startX = mapToItem(root, mouse.x, mouse.y).x; rightEdge = root.boxX + root.boxW }
+    property real limit
+    onPressed: function(mouse) {
+     startW = root.boxW; startX = mapToItem(root, mouse.x, mouse.y).x; rightEdge = root.boxX + root.boxW
+     limit = extraWindows.maxWidth(root.slot, rightEdge / root.width, root.boxY / root.height) * root.width
+    }
     onPositionChanged: function(mouse) {
-     var w = Math.max(root.width * 0.12, Math.min(root.width * 0.7, rightEdge, startW - (mapToItem(root, mouse.x, mouse.y).x - startX)))
+     // Never past a neighbour or the area's edge (the station knows where the others stand).
+     var w = Math.max(Math.min(root.width * 0.12, limit), Math.min(limit, startW - (mapToItem(root, mouse.x, mouse.y).x - startX)))
      frame.width = w; frame.height = w * 9 / 16; frame.x = rightEdge - w
     }
     onReleased: {
