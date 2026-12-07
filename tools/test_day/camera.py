@@ -135,7 +135,6 @@ def saved_camera(db: Path, host: str) -> dict:
             "prepared": identity.get("prepared"),
             "mac": identity.get("mac"),
             "macs": identity.get("macs"),
-            "simulator": bool(identity.get("simulator")),
         }
     return {}
 

@@ -1067,90 +1067,6 @@ ApplicationWindow {
                         font.pixelSize: 12
                     }
                 }
-                // «Сценарії»: only while the active camera is the virtual one (tools/virtual_camera, a developer tool).
-                // A press changes the camera itself (its link, its flight controller): map, OSD and alerts react
-                // as in a real flight. «▸» folds it to its title.
-                Rectangle {
-                    id: vcamPanel
-                    objectName: "vcamPanel"
-                    readonly property bool shown: !w.setupMode && typeof virtualCamera !== "undefined" && virtualCamera !== null && virtualCamera.available
-                    property bool folded: false
-                    visible: shown
-                    z: 77
-                    anchors.right: parent.right
-                    anchors.rightMargin: 12
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: vcamColumn.implicitWidth + 20
-                    height: vcamColumn.implicitHeight + 16
-                    radius: 10
-                    color: "#cc1a1030"
-                    border.color: "#b28cff"
-                    border.width: 2
-                    ColumnLayout {
-                        id: vcamColumn
-                        anchors.centerIn: parent
-                        spacing: 5
-                        RowLayout {
-                            spacing: 6
-                            Text {
-                                text: "ВІРТУАЛЬНА КАМЕРА · Сценарії" + (vcamPanel.shown && virtualCamera.activeCount > 0 ? " (" + virtualCamera.activeCount + ")" : "")
-                                color: "white"
-                                font.pixelSize: 13
-                                font.bold: true
-                            }
-                            SimButton {
-                                objectName: "vcamFold"
-                                text: vcamPanel.folded ? "◂" : "▸"
-                                Accessible.name: vcamPanel.folded ? "Розгорнути" : "Згорнути"
-                                ToolTip.visible: hovered
-                                ToolTip.text: vcamPanel.folded ? "Показати сценарії" : "Згорнути, щоб не заважала"
-                                onClicked: vcamPanel.folded = !vcamPanel.folded
-                            }
-                        }
-                        GridLayout {
-                            visible: !vcamPanel.folded
-                            columns: 2
-                            columnSpacing: 4
-                            rowSpacing: 4
-                            Repeater {
-                                model: vcamPanel.shown ? virtualCamera.scenarios : []
-                                delegate: SimButton {
-                                    required property var modelData
-                                    objectName: "vcamScenario-" + modelData.key
-                                    Layout.fillWidth: true
-                                    on: modelData.on === true
-                                    text: modelData.label
-                                    ToolTip.visible: hovered
-                                    ToolTip.text: modelData.hint
-                                    onClicked: virtualCamera.toggle(modelData.key)
-                                }
-                            }
-                        }
-                        SimButton {
-                            objectName: "vcamClear"
-                            visible: !vcamPanel.folded && vcamPanel.shown && virtualCamera.activeCount > 0
-                            Layout.alignment: Qt.AlignHCenter
-                            text: "Вимкнути всі"
-                            onClicked: virtualCamera.clearAll()
-                        }
-                        Text {
-                            visible: !vcamPanel.folded && text !== ""
-                            text: vcamPanel.shown ? virtualCamera.summary : ""
-                            color: "#d9c8ff"
-                            font.pixelSize: 11
-                            Layout.maximumWidth: 330
-                            wrapMode: Text.Wrap
-                        }
-                        Text {
-                            visible: !vcamPanel.folded
-                            text: "«Втрачено» — червона кнопка внизу, як у справжньому польоті"
-                            color: "#d9c8ff"
-                            font.pixelSize: 11
-                            Layout.maximumWidth: 330
-                            wrapMode: Text.Wrap
-                        }
-                    }
-                }
                 // What a recording of the flight screen shows: the video, and if chosen the station's OSD and the
                 // additional windows. It lies under everything (never seen) and is grabbed at the chosen rate;
                 // banners, menus and buttons are not in it.
@@ -1663,25 +1579,6 @@ ApplicationWindow {
                     }
                 }
             }
-        }
-    }
-    component SimButton: Button {
-        property bool on: false
-        font.pixelSize: 12
-        font.bold: on
-        background: Rectangle {
-            radius: 7
-            color: parent.on ? "#55ffffff" : (parent.hovered ? "#33ffffff" : "#1fffffff")
-            border.color: parent.on ? "white" : "transparent"
-        }
-        contentItem: Text {
-            text: parent.text
-            font: parent.font
-            color: "white"
-            leftPadding: 8
-            rightPadding: 8
-            verticalAlignment: Text.AlignVCenter
-            horizontalAlignment: Text.AlignHCenter
         }
     }
     // Calm colours on the dark panel: dark buttons with a thin frame, «Готово» in the panel's green.
