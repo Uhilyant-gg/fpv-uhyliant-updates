@@ -339,6 +339,17 @@
   no change), old speed back; every change logged before it is made in /etc/uhyliant-fc-probe.log (boot id), a
   change the camera hung on is saved («avoid») and never sent again. Virtual camera: speed-aware lines, a quiet
   Betaflight on ttyS3 at 57600. Plan for the controlled bench test: shared note fc-multibaud-safe.md.
+- FC DATA THROUGH THE AGENT (owner «запускай», 2026-12-07; NOT released, NOT verified on hardware): agent protocol
+  v5. The agent's config carries the found FC port/speed/protocol also in status-only mode (the station's START runs
+  `stty` at the found speed first; the agent NEVER changes a speed and does not read a port at another speed). While
+  fc_link asks (status request value 2, bit 0) the agent reads the UART and sends tagged numbered pieces (type 0x84,
+  ≤1200 B, flushed every 10 ms) to the station; camera_agent.FcOrder puts them in order (holds 50 ms) and feeds
+  fc_link's parsers in an «fc-agent» thread. MSP polls go as type 4 (command ids; agent and station keep the same
+  read-only list, the agent builds the frame); MAVLink/CRSF only read. The port is let go 3 s after the station stops
+  asking. Fallback to the SSH `cat` reader: older agent / none / agent silent 8 s / a configurator on the PC (port
+  bridge writes). A FC found later → agent restarted with the port, only when disarmed. «Обладнання» FC line ends
+  «· через агента камери». WSL bench at 11.5 KB/s: SSH (dropbear+cat) 2.6 % vs agent +0.9 % of one x86 core. Test
+  day: CPU on the SSC30KQ with Betaflight's OSD stream, OSD smoothness, MSP polls answered.
 - 2.0.63 (2026-12-07): released to the test channel on the owner's «працюй автономно» (PRs #379–#390; firmware v0.2.1
   pinned: pstore last-boot log + watchdog): FC parsing off the GUI thread + per-value signals (#387), memory leak of
   queued video frames fixed (#383), safe multi-baud FC search (#386: ttyS0 never, streaming ports only listened to,

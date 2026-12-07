@@ -37,6 +37,12 @@ Safety, decided here and kept simple:
 
 Spare packets for the video (owner, 2026-12-05, «В1», video_fec.py): every status request carries the spares
 in % the station wants; the agent then watches the video majestic sends and adds the spares after each frame.
+
+The flight controller's data (protocol v5, owner, 2026-12-07, «запускай»): the agent's config names the port and speed
+the station found; while fc_link asks (fc_start), every status request says so and the agent sends the port's bytes
+back in numbered tagged pieces, put in order here (FcOrder) and handed to fc_link's parsers in a thread of their own
+(never on the GUI thread). MSP questions go to the agent as command ids (fc_ask); it writes only read-only ones. No SSH
+session reads the port then (that cost the camera ≈10 % CPU in dropbear).
 """
 
 from __future__ import annotations
@@ -45,6 +51,7 @@ import hashlib
 import hmac
 import json
 import os
+import queue
 import socket
 import struct
 import threading
@@ -55,11 +62,13 @@ import camera_journal
 import camera_metrics
 from PySide6.QtCore import Property, QObject, Qt, QTimer, Signal, Slot
 import camera_temp
+import fc_link as fc_link_mod
 
 UDP_PORT = 5770
 # 2: HMAC-SHA256 tag instead of the key; 3: status with the camera's health and /metrics; 4: copies of control
-# frames, spares for the video (the percent in the status request, their counts in the answer)
-VERSION = 4
+# frames, spares for the video (the percent in the status request, their counts in the answer); 5: the flight
+# controller's data through the agent (type 0x84), MSP questions (type 4)
+VERSION = 5
 MAC_LEN = 16
 SEND_MS = 20
 COPY_MS = 5  # the copy of each control frame goes this much later (a short break takes only one of them)
@@ -72,7 +81,13 @@ ENSURE_MS = 5000  # how often the station checks that the agent runs on the conn
 SILENT_S = 20.0  # no status answer this long: the station looks whether the agent still runs
 RETRY_FAILED_S = 60.0  # the agent could not be put on the camera: next try after this
 RETRY_RUNNING_S = 30.0  # another agent runs and the drone may be flying: look again after this
-STATUS_HEAD = 46
+STATUS_HEAD = 63
+FC_DATA_HEAD = 10
+FC_HOLD_S = 0.05  # a piece of the FC's data that overtook a lost one waits this long for it, then goes on
+FC_HOLD_MAX = 64  # pieces held at most
+FC_FRESH_S = 3.0  # fc_ready: the agent answered this recently, saying it reads the port
+# MSP commands that only read the flight controller (the agent keeps the same list: it writes no other).
+MSP_READS = frozenset({1, 2, 3, 4, 5, 10, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 130, 134, 150})
 CHANNELS = 16
 AGENT = "/usr/bin/uhagent"
 CONF = "/etc/uhagent.conf"
@@ -105,10 +120,75 @@ def build_frame(seq: int, channels, key: bytes, kind: int = 1) -> bytes:
     return body + mac(key, body)
 
 
-def build_status_request(seq: int, fec_pct: int, key: bytes) -> bytes:
-    """A status request; its one value is the spares for the video in % (0 = none)."""
-    body = b"UH" + bytes([VERSION, 2]) + struct.pack("<IBH", seq & 0xFFFFFFFF, 1, max(0, min(50, int(fec_pct))))
+def build_status_request(seq: int, fec_pct: int, key: bytes, fc_data: bool = False) -> bytes:
+    """A status request: the spares for the video in % (0 = none) and whether the flight controller's data are wanted."""
+    pct = max(0, min(50, int(fec_pct)))
+    body = b"UH" + bytes([VERSION, 2]) + struct.pack("<IBHH", seq & 0xFFFFFFFF, 2, pct, 1 if fc_data else 0)
     return body + mac(key, body)
+
+
+def build_msp_ask(seq: int, commands, key: bytes) -> bytes:
+    """MSP questions for the flight controller: command ids only, each one a read (the agent builds the frame)."""
+    ids = [int(c) for c in list(commands)[:8]]
+    if not ids or any(c not in MSP_READS for c in ids):
+        raise ValueError(f"not an MSP read: {ids!r}")
+    body = b"UH" + bytes([VERSION, 4]) + struct.pack(f"<IB{len(ids)}H", seq & 0xFFFFFFFF, len(ids), *ids)
+    return body + mac(key, body)
+
+
+def parse_fc_data(data: bytes, key: bytes):
+    """A piece of the flight controller's data from the agent: (seq, bytes), else None."""
+    if len(data) < FC_DATA_HEAD + MAC_LEN or data[:2] != b"UH" or data[2] != VERSION or data[3] != 0x84:
+        return None
+    seq, length = struct.unpack_from("<IH", data, 4)
+    if len(data) != FC_DATA_HEAD + length + MAC_LEN:
+        return None
+    if not key or not hmac.compare_digest(mac(key, data[:-MAC_LEN]), data[-MAC_LEN:]):
+        return None
+    return seq, bytes(data[FC_DATA_HEAD : FC_DATA_HEAD + length])
+
+
+class FcOrder:
+    """The agent's pieces back in their order. A piece that overtook a lost one waits FC_HOLD_S for it; after that
+    the gap is skipped (the parsers find the next whole packet by themselves). An old or repeated piece is dropped."""
+
+    def __init__(self, hold_s: float = FC_HOLD_S, clock=time.monotonic):
+        self._hold, self._clock = hold_s, clock
+        self.reset()
+
+    def reset(self):
+        self._next = None
+        self._held: dict[int, tuple[float, bytes]] = {}
+        self.lost = 0
+
+    def push(self, seq: int, data: bytes) -> list[bytes]:
+        if self._next is None or (seq < self._next and self._next - seq > 1000):
+            self._next, self._held = seq, {}  # the first piece, or the agent started again (its count from 1)
+        if seq < self._next or seq in self._held:
+            return []
+        self._held[seq] = (self._clock(), data)
+        if len(self._held) > FC_HOLD_MAX:
+            return self._skip()
+        return self._release()
+
+    def flush(self) -> list[bytes]:
+        """Gaps older than the hold are given up on."""
+        if self._held and self._clock() - min(at for at, _ in self._held.values()) >= self._hold:
+            return self._skip()
+        return []
+
+    def _skip(self):
+        first = min(self._held)
+        self.lost += first - self._next
+        self._next = first
+        return self._release()
+
+    def _release(self) -> list[bytes]:
+        out = []
+        while self._next in self._held:
+            out.append(self._held.pop(self._next)[1])
+            self._next += 1
+        return out
 
 
 ENCODER_PATH_MAX = 64
@@ -157,6 +237,7 @@ def parse_status(data: bytes, key: bytes) -> dict | None:
         "<IBIIHBBhHIB", data, 4
     )
     fec_pct, flows, fec_data, fec_spares, copies = struct.unpack_from("<BBIII", data, 30)
+    fc_flags, fc_bytes, fc_packets, fc_asks, fc_refused = struct.unpack_from("<BIIII", data, 44)
     metrics = data[STATUS_HEAD : STATUS_HEAD + mlen].decode("utf-8", "replace")
     return {
         "seq": seq,
@@ -181,6 +262,17 @@ def parse_status(data: bytes, key: bytes) -> dict | None:
             "spares": fec_spares,
         },
         "copies": copies,
+        "fc": {
+            "configured": bool(fc_flags & 1),
+            "reading": bool(fc_flags & 2),
+            "speedBad": bool(fc_flags & 4),
+            "openFailed": bool(fc_flags & 8),
+            "protocol": "MSP" if fc_flags & 16 else "MAVLink" if fc_flags & 32 else "CRSF" if fc_flags & 64 else "",
+            "bytes": fc_bytes,
+            "packets": fc_packets,
+            "asks": fc_asks,
+            "refused": fc_refused,
+        },
     }
 
 
@@ -227,14 +319,17 @@ def config_text(
     ours: bool = False,
     ircut_pins=None,
 ) -> str:
-    """The agent's config. Without control (status only) it gets no flight-controller port at all. ours: a camera
-    with our own firmware (the bridge to its encoder, the bitrate counted by the agent)."""
-    lines = [f"udp={UDP_PORT}", f"key={key.hex()}", f"control={1 if control and link else 0}"]
-    if control and link:
+    """The agent's config. link: the flight controller's port (read on the station's request; written only with
+    control, and MSP read questions). control needs an MSP or MAVLink link. ours: a camera with our own firmware (the
+    bridge to its encoder, the bitrate counted by the agent)."""
+    link = fc_conf(link)
+    control = bool(control and link and link["protocol"] in ("MSP", "MAVLink"))
+    lines = [f"udp={UDP_PORT}", f"key={key.hex()}", f"control={1 if control else 0}"]
+    if link:
         lines += [
             f"port={link['port']}",
             f"baud={int(link['baud'])}",
-            f"protocol={'mavlink' if link['protocol'] == 'MAVLink' else 'msp'}",
+            f"protocol={link['protocol'].lower()}",
         ]
     lines += [
         f"failsafe={failsafe if failsafe in FAILSAFE_MODES else 'stop'}",
@@ -250,6 +345,30 @@ def config_text(
     if values:
         lines.append("fs=" + ",".join(str(max(800, min(2200, int(v)))) for v in list(values)[:CHANNELS]))
     return "\n".join(lines) + "\n"
+
+
+def fc_conf(link) -> dict | None:
+    """The part of fc_link's link the agent needs (fc_link checked the port's name; here only that it is one path
+    on one line, and a speed from the fixed list), or None."""
+    port = str((link or {}).get("port") or "")
+    if not port.startswith("/") or any(c.isspace() for c in port) or len(port) > 120:
+        return None
+    try:
+        baud = fc_link_mod.check_baud((link or {}).get("baud"))
+    except (TypeError, ValueError):
+        return None
+    protocol = (link or {}).get("protocol")
+    return {"port": port, "baud": baud, "protocol": protocol} if protocol in fc_link_mod.PROTOCOLS else None
+
+
+def start_command(link) -> str:
+    """START, with the flight controller's port first set to the speed the station's search found (as fc_link's SSH
+    reader always did: no change when it has it already). The agent itself never changes a port's speed."""
+    link = fc_conf(link)
+    try:
+        return f"{fc_link_mod.stty(link['port'], link['baud'])}; {START}"
+    except (TypeError, ValueError):  # no link, or not a camera port name
+        return START
 
 
 def control_loss(counts) -> float | None:
@@ -322,6 +441,14 @@ class CameraAgent(QObject):
         self._message = ""
         self._failsafe, self._values = self._load()
         self._encoder_waits: dict[int, dict] = {}  # seq -> {"event", "status", "host"}
+        self._fc_conf = None  # the flight controller's port the running agent has in its config
+        self._fc_on = False  # fc_link wants the flight controller's data through the agent
+        self._fc_sink = None  # where they go (fc_link's parsers), called in the FC thread
+        self._fc_gen = 0  # a new fc_start or agent session: pieces of the old one are not mixed in
+        self._fc_order = FcOrder()
+        self._fc_queue: queue.Queue = queue.Queue()
+        self._fc_thread = None
+        self._fc_heard_at = 0.0  # the last piece of the flight controller's data
         self._encoder_out.connect(self._send_encoder)
         self._done.connect(self._finish)
         self._send_timer = QTimer(self)
@@ -590,9 +717,19 @@ class CameraAgent(QObject):
         item = next((x for x in getattr(self._devices, "items", []) if x.get("id") == device), {})
         return bool(((item.get("openipcIdentity") or {}).get("prepared") or {}).get("ours"))
 
+    def _fc_link_now(self):
+        """The flight controller's port fc_link uses for the connected camera (found or set by hand), or None."""
+        get = getattr(self._fc_link, "_link", None)
+        try:
+            return fc_conf(get() if callable(get) else None)
+        except Exception:  # noqa: BLE001 - no flight controller known
+            return None
+
     def _install(self, link, control, kill):
         """Puts the agent (if it differs) and a fresh config on the camera and starts it. kill=False: an agent
-        already running there is left alone (it may be flying the drone) and nothing is changed."""
+        already running there is left alone (it may be flying the drone) and nothing is changed. link: the flight
+        controller's port (status only too: its data are read through the agent on fc_link's request)."""
+        link = fc_conf(link) or self._fc_link_now()
         device = getattr(self._devices, "activeId", "") or ""
         host = self._control_host(device)
         if not host:
@@ -629,8 +766,8 @@ class CameraAgent(QObject):
                         shell.run("killall uhagent 2>/dev/null; true")
                         shell.put(AGENT, binary, 0o755)
                     shell.put(CONF, conf.encode(), 0o600)
-                    code, _ = shell.run(START)
-                result = ("start", (host, key, control) if code == 0 else ("failed", control))
+                    code, _ = shell.run(start_command(link))
+                result = ("start", (host, key, link, control) if code == 0 else ("failed", control))
             except Exception:
                 result = ("start", ("failed", control))
             camera_journal.note(
@@ -657,6 +794,11 @@ class CameraAgent(QObject):
         if self._session and device == self._device:
             heard = max(self._status_at, self._started_at)
             if time.monotonic() - heard < SILENT_S:
+                link = self._fc_link_now()
+                if link and link != self._fc_conf and not self._armed():
+                    # The flight controller was found (or set by hand) after the agent started: its port goes into a
+                    # fresh config, so its data come through the agent. Only on the ground.
+                    self._install(link, control=False, kill=True)
                 return
             if self._status_at < self._started_at and time.monotonic() - self._started_at < SILENT_S + RETRY_FAILED_S:
                 return  # started and never answered: restarting it every 20 s only loads the camera
@@ -697,7 +839,8 @@ class CameraAgent(QObject):
                 if control:
                     self._message = "Не вдалося встановити програму на камеру."
             else:
-                self._host, self._key = result[0], result[1]
+                self._host, self._key, self._fc_conf = result[0], result[1], result[2]
+                self._fc_restart()
                 self._session = True
                 self._started_at = time.monotonic()
                 self._next_try = 0.0
@@ -727,6 +870,10 @@ class CameraAgent(QObject):
         family = socket.AF_INET6 if ":" in host else socket.AF_INET
         sock = socket.socket(family, socket.SOCK_DGRAM)
         sock.setblocking(False)
+        try:  # the flight controller's data wait here while the GUI thread is busy
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1 << 20)
+        except OSError:
+            pass
         return sock
 
     def _open_socket(self):
@@ -824,8 +971,9 @@ class CameraAgent(QObject):
             return
         self._seq += 1
         self._pings[self._seq] = (time.monotonic(), self._sent_count)
+        request = build_status_request(self._seq, self._fec_pct, self._key, fc_data=self._fc_on)
         try:
-            self._sock.sendto(build_status_request(self._seq, self._fec_pct, self._key), (self._host, UDP_PORT))
+            self._sock.sendto(request, (self._host, UDP_PORT))
         except OSError:
             pass
         self.changed.emit()
@@ -836,6 +984,10 @@ class CameraAgent(QObject):
                 data = self._sock.recv(2048)
             except (BlockingIOError, OSError):
                 break
+            piece = parse_fc_data(data, self._key)
+            if piece is not None:
+                self._fc_take(*piece)
+                continue
             answer = parse_encoder_answer(data, self._key)
             if answer is not None:
                 wait = self._encoder_waits.pop(answer["seq"], None)
@@ -984,6 +1136,101 @@ class CameraAgent(QObject):
                 return {"state": "failed", "message": "Камера не відповіла. Спробуйте ще раз"}
         self.encoder(host, "/request/idr")
         return {"state": "applied"}
+
+    # --- the flight controller's data through the agent (protocol v5) -----------------------------
+    def fc_ready(self, link) -> bool:
+        """The agent on the connected camera has this port in its config and can read it: fc_link may take the data
+        from it instead of its own SSH reader."""
+        st = self._status
+        fc = st.get("fc") or {}
+        return bool(
+            self._session
+            and self._sock is not None
+            and self._device == (getattr(self._devices, "activeId", "") or "")
+            and st
+            and time.monotonic() - self._status_at <= FC_FRESH_S
+            and fc.get("configured")
+            and not fc.get("speedBad")
+            and not fc.get("openFailed")
+            and self._fc_conf is not None
+            and self._fc_conf == fc_conf(link)
+        )
+
+    def fc_flowing(self) -> bool:
+        """The agent says it sends the data now (or a piece came in the last seconds)."""
+        fc = self._status.get("fc") or {}
+        fresh = time.monotonic() - self._status_at <= FC_FRESH_S
+        return bool(fresh and fc.get("reading")) or time.monotonic() - self._fc_heard_at <= FC_FRESH_S
+
+    def fc_start(self, sink):
+        """Ask the agent for the flight controller's data; sink(bytes) gets them in order, in a thread of its own."""
+        self._fc_sink = sink
+        self._fc_on = True
+        self._fc_restart()
+        if self._run_async and (self._fc_thread is None or not self._fc_thread.is_alive()):
+            self._fc_thread = threading.Thread(target=self._fc_loop, name="fc-agent", daemon=True)
+            self._fc_thread.start()
+        if self._session and not self._busy:
+            self._ask_status()  # at once, not at the next half second
+
+    def fc_stop(self):
+        """No more data: the agent lets the port go at the next status request (or by itself after 3 s)."""
+        self._fc_on = False
+        self._fc_sink = None
+        self._fc_restart()
+
+    def fc_ask(self, command) -> bool:
+        """One MSP read question to the flight controller through the agent."""
+        if not self._fc_on or self._sock is None or not self._key or int(command) not in MSP_READS:
+            return False
+        self._seq += 1
+        try:
+            self._sock.sendto(build_msp_ask(self._seq, [command], self._key), (self._host, UDP_PORT))
+            return True
+        except (OSError, ValueError):
+            return False
+
+    def _fc_restart(self):
+        self._fc_gen += 1
+        if self._run_async:
+            self._fc_queue.put((self._fc_gen, None, None))
+        else:
+            self._fc_order.reset()
+
+    def _fc_take(self, seq, data):
+        self._fc_heard_at = time.monotonic()
+        if not self._fc_on:
+            return
+        if self._run_async:
+            self._fc_queue.put((self._fc_gen, seq, data))
+            return
+        self._fc_deliver(self._fc_order.push(seq, data) + self._fc_order.flush())
+
+    def _fc_deliver(self, pieces):
+        sink = self._fc_sink
+        for piece in pieces:
+            if sink is None:
+                return
+            try:
+                sink(piece)
+            except Exception:  # noqa: BLE001 - one bad piece never stops the data
+                pass
+
+    def _fc_loop(self):
+        """The FC thread: pieces in order, then fc_link's parsers (never on the GUI thread)."""
+        gen = None
+        while True:
+            try:
+                item_gen, seq, data = self._fc_queue.get(timeout=0.02)
+            except queue.Empty:
+                item_gen = None
+            if item_gen is not None and item_gen != gen:
+                gen = item_gen
+                self._fc_order.reset()
+            if item_gen is not None and seq is not None and item_gen == self._fc_gen:
+                self._fc_deliver(self._fc_order.push(seq, data))
+            if gen == self._fc_gen:
+                self._fc_deliver(self._fc_order.flush())
 
     # --- spare packets for the video ---------------------------------------------------------
     def set_fec(self, pct: int):

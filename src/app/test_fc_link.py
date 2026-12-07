@@ -271,3 +271,91 @@ def test_ground_search_finds_the_betaflight_by_itself(tmp_path):
     armed[0] = False
     rt.surveyOnce()
     assert len(cameras["far"].commands) > before
+
+
+class FakeAgent:
+    """camera_agent.CameraAgent's side for fc_link: the data through it once it can."""
+
+    def __init__(self, ready=True):
+        self.ready, self.flowing = ready, True
+        self.sink = None
+        self.asked, self.started, self.stopped = [], 0, 0
+
+    def fc_ready(self, link):
+        return self.ready and link.get("port") == "/dev/ttyS2"
+
+    def fc_flowing(self):
+        return self.flowing
+
+    def fc_start(self, sink):
+        self.sink, self.started = sink, self.started + 1
+
+    def fc_stop(self):
+        self.sink, self.stopped = None, self.stopped + 1
+
+    def fc_ask(self, command):
+        self.asked.append(command)
+        return True
+
+
+def test_the_data_come_through_the_agent_without_ssh_when_it_can(tmp_path):
+    msp = MspRuntime()
+    shells = []
+
+    def shell(host):
+        shells.append(host)
+        return Shell(Session(), Channel([]))
+
+    rt = fl.FcLinkRuntime(Devices(), Connections(), shell, tmp_path / "fc.json", msp=msp, run_async=False)
+    agent = FakeAgent()
+    rt.use_agent(agent)
+    rt.setManual("/dev/ttyS2", 115200, "MSP")
+    shells.clear()
+    rt.setActive(True)
+    assert shells == [] and rt.route == "agent", "no SSH session reads the port"
+    agent.sink(msp_variant_reply(b"INAV"))
+    APP.processEvents()
+    assert msp.telemetry["link"]["fcVariant"] == "INAV" and rt.streaming
+    assert rt.text.endswith("через агента камери")
+    rt._ask_msp()
+    assert agent.asked == [1], "the station's MSP questions go to the agent"
+    assert rt.write(b"$M<\x00\xc8\xc8") is False, "the agent writes nothing but read questions"
+    # A configurator on the PC must write anything: the SSH reader takes over.
+    rt.setExternal(True)
+    assert agent.stopped == 1 and not rt._via_agent and shells, "SSH reader started"
+    rt.setExternal(False)
+    rt._check_route()
+    assert rt.route == "agent" and agent.started == 2, "back to the agent when nothing writes"
+    rt.setActive(False)
+    assert agent.stopped == 2 and rt.route == ""
+
+
+def test_the_ssh_reader_stays_while_the_agent_cannot_and_takes_over_when_it_stops(tmp_path):
+    clock = [100.0]
+    rt = fl.FcLinkRuntime(
+        Devices(),
+        Connections(),
+        lambda h: Shell(Session(), Channel([])),
+        tmp_path / "fc.json",
+        run_async=False,
+        clock=lambda: clock[0],
+    )
+    agent = FakeAgent(ready=False)
+    rt.use_agent(agent)
+    rt.setManual("/dev/ttyS2", 115200, "MAVLink")
+    channel = Channel([])
+    rt._shell_for = lambda h: Shell(Session(), channel)
+    rt.setActive(True)
+    assert "exec cat /dev/ttyS2" in channel.command and agent.started == 0, "an older agent or none: SSH as before"
+    channel.command = ""
+    agent.ready = True
+    rt._check_route()
+    assert rt.route == "agent" and agent.started == 1
+    agent.ready = agent.flowing = False
+    clock[0] += 3
+    rt._check_route()
+    assert rt.route == "agent", "a short silence is waited out"
+    clock[0] += fl.AGENT_GRACE_S
+    rt._check_route()
+    assert not rt._via_agent and agent.stopped == 1, "the agent stopped giving the data: SSH again"
+    assert channel.command.count("exec cat") == 1 and agent.started == 1

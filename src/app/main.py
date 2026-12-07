@@ -701,6 +701,8 @@ def main():
         settings_path=ACCOUNT_DATA / 'camera-agent.json',
     )
     fc_port_bridge.agent_on = lambda: camera_agent.enabled
+    # The flight controller's data through the agent when it can (no SSH `cat` on the camera); SSH otherwise.
+    fc_link.use_agent(camera_agent)
     from camera_lost import CameraLost
 
     # «Втрачено» on the flight screen: archive with who/when/where, the camera's access closed.
