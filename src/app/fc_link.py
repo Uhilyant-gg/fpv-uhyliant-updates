@@ -7,6 +7,13 @@ with a correct checksum names the protocol:
 - MSP (Betaflight, INAV) - it answers a short "which flight controller are you?" question;
 - CRSF - its own frames.
 The pilot can also set the port, speed and protocol by hand; "auto" is the default.
+Every speed is tried on all ports before the next speed (115200 first: a Betaflight's MSP port), so a port that
+already answered is never switched to another speed while its flight controller streams to it.
+
+On the ground the station also looks by itself (owner, 2026-12-07: our firmware has no msposd, the station must
+find the Betaflight itself): every camera on the home screen whose flight controller is not known yet, not more
+than once in 10 minutes, never while armed, and never while another reader (another station) uses its ports.
+Only "which flight controller are you?" is ever asked; nothing is written to the flight controller's settings.
 
 Bringing the data: the station reads that port through its own SSH session to the camera
 (encrypted, on the station's networks only). Nothing is installed on the camera and no port is
@@ -49,6 +56,10 @@ MAVLINK_LOCAL_PORT = 14550
 # The readers the station left on the camera last time (a dropped SSH session may leave them running).
 PID_FILE = "/tmp/fpv-uhyliant-fc.pid"
 STOP_OLD = f"[ -f {PID_FILE} ] && kill $(cat {PID_FILE}) 2>/dev/null; rm -f {PID_FILE}"
+# Someone (this or another station) reads a port of this camera now: the ground search leaves it alone.
+READER_BUSY = f"[ -f {PID_FILE} ] && kill -0 $(head -n1 {PID_FILE}) 2>/dev/null && echo busy"
+SURVEY_EVERY_S = 600  # a camera whose flight controller was not found is looked at again after 10 minutes
+SURVEY_TICK_MS = 30000
 VARIANTS = {"BTFL": "Betaflight", "INAV": "INAV", "ARDU": "ArduPilot", "EMUF": "EmuFlight"}
 AUTOPILOTS = {3: "ArduPilot", 12: "PX4"}
 
@@ -110,7 +121,13 @@ def identify(data: bytes) -> dict | None:
 
         parser = mavlink.MAVLink(None)
         parser.robust_parsing = True
-        messages = [m for m in (parser.parse_buffer(data) or []) if m.get_type() != "BAD_DATA"]
+        # Only messages the dialect knows: pymavlink returns an unknown message id without checking its CRC, so
+        # line noise (a receiver on another port, measured on the real camera 2026-12-07) looked like MAVLink.
+        messages = [
+            m
+            for m in (parser.parse_buffer(data) or [])
+            if m.get_type() != "BAD_DATA" and not m.get_type().startswith("UNKNOWN")
+        ]
     except Exception:
         messages = []
     if len(messages) >= 2:
@@ -130,8 +147,8 @@ def detect(session, ports=None, bauds=BAUDS, wanted_protocol="") -> dict | None:
     if ports is None:
         _code, text = session.run(LIST_COMMAND)
         ports = parse_ports(text)
-    for port in ports:
-        for baud in bauds:
+    for baud in bauds:
+        for port in ports:
             code, text = session.run(sample_command(port, baud))
             if code == 3:
                 continue  # this speed cannot be set on this port
@@ -208,6 +225,10 @@ class FcLinkRuntime(QObject):
         self._audit_report: dict = {}
         self._audit_for = ""  # the camera the last UART audit was about
         self._external = False
+        self._surveying = ""  # the camera the ground search is listening on now
+        self._survey = QTimer(self)
+        self._survey.setInterval(SURVEY_TICK_MS)
+        self._survey.timeout.connect(self.surveyOnce)
 
     # --- saved per camera: what was found, and what the pilot set by hand ------------------
     def _load(self) -> dict:
@@ -377,7 +398,7 @@ class FcLinkRuntime(QObject):
         import uart_audit
 
         device_id = str(device_id or "")
-        if self._audit_busy or (self._state == "searching" and device_id == self._device()):
+        if self._audit_busy or self._surveying or (self._state == "searching" and device_id == self._device()):
             return
         self._audit_for = device_id
         if not self._may_probe():
@@ -417,6 +438,55 @@ class FcLinkRuntime(QObject):
         if self._active and self._audit_for == self._device():
             self._restart()
 
+    # --- on the ground, by itself: cameras on the home screen ------------------------------------
+    def startSurvey(self):
+        self._survey.start()
+        QTimer.singleShot(5000, self.surveyOnce)
+
+    def _wants_survey(self, item) -> bool:
+        device = item.get("id", "")
+        if not device or item.get("archived") or item.get("onboardingState", "ready") != "ready":
+            return False
+        if not (item.get("openipcIdentity") or {}).get("prepared"):
+            return False  # only cameras on the home screen
+        if self.hasFcFor(device) or self._clock() - self._searched_at.get(device, -1e9) < SURVEY_EVERY_S:
+            return False
+        # The flying camera looks for itself (setActive); the ground search never touches it then.
+        return not (self._active and device == self._device())
+
+    @Slot()
+    def surveyOnce(self):
+        if self._surveying or self._audit_busy or self._state == "searching" or not self._may_probe():
+            return
+        for item in list(getattr(self._devices, "items", []) or []):
+            if not self._wants_survey(item):
+                continue
+            device = item["id"]
+            host = self._connections.control_host(device)
+            if not host:
+                continue
+            self._surveying = device
+            self._searched_at[device] = self._clock()
+            if device == self._device():
+                self._state = "searching"
+                self.changed.emit()
+
+            def work(device=device, host=host):
+                result = None
+                try:
+                    with self._shell_for(host) as session:
+                        _code, busy = session.run(READER_BUSY)
+                        if "busy" not in busy:
+                            _code, text = session.run(LIST_COMMAND)
+                            ports = parse_ports(text)
+                            result = {"ports": ports, "found": detect(session, ports)}
+                except Exception:
+                    result = None
+                self._detected.emit(device, result)
+
+            self._run(work)
+            return
+
     def _restart(self):
         self._stop()
         self.changed.emit()
@@ -435,6 +505,9 @@ class FcLinkRuntime(QObject):
 
     def _start(self):
         if not self._active or self._channel is not None or self._state == "searching":
+            return
+        if self._surveying:
+            self._retry.start()  # the ground search is listening on a camera's ports: wait for it
             return
         host = self._host()
         if not host:
@@ -472,6 +545,8 @@ class FcLinkRuntime(QObject):
         self._run(work)
 
     def _apply_detected(self, device, result):
+        if device == self._surveying:
+            self._surveying = ""
         entry = dict(self._store.get(device, {}))
         if result is not None:
             entry["ports"] = result["ports"]
@@ -479,7 +554,8 @@ class FcLinkRuntime(QObject):
                 entry["found"] = result["found"]
         self._store[device] = entry
         self._save()
-        self._state = "idle" if (result and result["found"]) else "none"
+        if device == self._device():
+            self._state = "idle" if (result and result["found"]) else "none"
         self.changed.emit()
         if self._active and device == self._device() and self._link():
             self._start()

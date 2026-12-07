@@ -680,6 +680,8 @@ def main():
         may_probe=not_armed,
     )
     link_doctor._fc_link = fc_link
+    if not x.first_run_acceptance_smoke:
+        fc_link.startSurvey()  # on the ground: finds each home-screen camera's flight controller by itself
     from fc_port_bridge import FcPortBridge
 
     fc_port_bridge = FcPortBridge(fc_link)
