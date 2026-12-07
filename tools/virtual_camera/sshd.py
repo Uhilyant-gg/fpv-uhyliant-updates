@@ -1,4 +1,4 @@
-"""SSH on port 22 (paramiko): root with the camera's password; every command runs in the camera's file system with
+"""SSH on port 22 (paramiko): root with the camera's password (our image: with a key in authorized_keys only); every command runs in the camera's file system with
 its busybox shell (chroot), stdin, stdout, stderr and the exit code passed through as dropbear does. No SFTP (OpenIPC
 has none either)."""
 
@@ -115,11 +115,17 @@ class CameraServer(paramiko.ServerInterface):
         self.camera, self.peer = camera, peer
 
     def get_allowed_auths(self, username):
-        return "password"
+        # Our image (camera.ours): SSH keys only, no password login at all.
+        return "publickey" if getattr(self.camera, "ours", False) else "password"
 
     def check_auth_password(self, username, password):
         ok = username == "root" and self.camera.login_matches(password)
         self.camera.note_login(username, ok)
+        return paramiko.AUTH_SUCCESSFUL if ok else paramiko.AUTH_FAILED
+
+    def check_auth_publickey(self, username, key):
+        ok = username == "root" and getattr(self.camera, "ours", False) and self.camera.key_allowed(key)
+        self.camera.note_login(f"{username} (key)", ok)
         return paramiko.AUTH_SUCCESSFUL if ok else paramiko.AUTH_FAILED
 
     def check_channel_request(self, kind, chanid):
