@@ -240,14 +240,71 @@ class Drone:
         }
 
 
-class FakeFc:
-    def __init__(self, rate_hz: float = 10.0):
+SPEEDS = (9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600)
+
+
+def garbled(data: bytes) -> bytes:
+    """What a UART at the wrong speed makes of bytes: framing errors, never a valid packet."""
+    return bytes((b * 37 + 11) & 0xFF for b in data)
+
+
+class Line:
+    """The flight controller's end of the camera's UART (a pseudo-terminal). Like a wire, it carries the bytes only
+    when the camera's side is at the flight controller's speed (what stty set there); else garbage. It counts the
+    camera's speed changes away from the flight controller's own speed while it streams (the owner's SSC30KQ hung on
+    exactly that, 2026-12-07)."""
+
+    def __init__(self, baud: int):
         import tty  # POSIX only: the rest of this file is also used (and tested) on Windows
 
+        self.baud = baud
         self.master, self.slave = os.openpty()
         tty.setraw(self.slave)
         os.set_blocking(self.master, False)  # nobody reading the port: telemetry is dropped, never waited on
         self.slave_path = os.ttyname(self.slave)
+        self.switched_under_stream = 0
+        self.speed_changes = 0
+        self._last_speed = None
+
+    def speed(self) -> int:
+        import termios
+
+        try:
+            code = termios.tcgetattr(self.slave)[5]
+        except (OSError, termios.error):
+            return 0
+        return next((b for b in SPEEDS if getattr(termios, f"B{b}", None) == code), 0)
+
+    def matches(self) -> bool:
+        return self.speed() == self.baud
+
+    def note_speed(self, streaming: bool):
+        speed = self.speed()
+        if self._last_speed is not None and speed != self._last_speed:
+            self.speed_changes += 1
+            if streaming and self._last_speed == self.baud:
+                self.switched_under_stream += 1
+        self._last_speed = speed
+
+    def send(self, data: bytes):
+        try:
+            os.write(self.master, data if self.matches() else garbled(data))
+        except OSError:
+            pass
+
+    def state(self) -> dict:
+        return {
+            "baud": self.baud,
+            "lineBaud": self.speed(),
+            "speedChanges": self.speed_changes,
+            "switchedUnderStream": self.switched_under_stream,
+        }
+
+
+class FakeFc:
+    def __init__(self, rate_hz: float = 10.0, baud: int = 115200):
+        self.line = Line(baud)
+        self.master, self.slave, self.slave_path = self.line.master, self.line.slave, self.line.slave_path
         self.drone = Drone()
         self.channels: list[int] = []
         self.frames = 0
@@ -279,6 +336,7 @@ class FakeFc:
             "armed": drone["armed"],
             "protocol": "MAVLink",
             "drone": drone,
+            **self.line.state(),
         }
 
     # --- the telemetry it sends ------------------------------------------------------------------
@@ -354,10 +412,8 @@ class FakeFc:
                 data = b"".join(self.packets(int((now - self.drone.started) * 1000)))
             last = now
             self._keep_fresh()
-            try:
-                os.write(self.master, data)
-            except OSError:
-                pass
+            self.line.note_speed(streaming=True)
+            self.line.send(data)
 
     def _keep_fresh(self):
         """A real UART keeps no old telemetry: while nobody reads the port, what waits there is thrown away
@@ -393,6 +449,66 @@ class FakeFc:
             except OSError:
                 time.sleep(0.02)
                 continue
+            if not self.line.matches():
+                buffer = b""
+                continue  # bytes at the wrong speed are garbage to it
             packets, buffer = parse(buffer + data)
             for msgid, payload in packets:
                 self.take(msgid, payload)
+
+
+def msp_frame(command: int, payload: bytes) -> bytes:
+    checksum = len(payload) ^ command
+    for b in payload:
+        checksum ^= b
+    return b"$M>" + bytes((len(payload), command)) + payload + bytes((checksum & 0xFF,))
+
+
+class FakeBetaflight:
+    """A Betaflight on another UART (/dev/ttyS3 inside the camera) at 57600 that sends nothing by itself and answers
+    only MSP's identity questions (API version, «BTFL», its version, board) when asked at its speed."""
+
+    ANSWERS = {1: bytes((0, 1, 46)), 2: b"BTFL", 3: bytes((4, 5, 1)), 4: b"S7X2"}
+
+    def __init__(self, baud: int = 57600):
+        self.line = Line(baud)
+        self.slave_path = self.line.slave_path
+        self.asked = 0
+        self._stop = threading.Event()
+        threading.Thread(target=self._read, name="fake-betaflight", daemon=True).start()
+        threading.Thread(target=self._watch, name="fake-betaflight-speed", daemon=True).start()
+
+    def state(self) -> dict:
+        return {"protocol": "MSP", "asked": self.asked, **self.line.state()}
+
+    def answer(self, data: bytes) -> bytes:
+        """MSP v1 questions in, answers out (only the identity ones)."""
+        out = b""
+        i = data.find(b"$M<")
+        while i >= 0 and len(data) >= i + 6:
+            size, command = data[i + 3], data[i + 4]
+            if len(data) < i + 6 + size:
+                break
+            if command in self.ANSWERS:
+                self.asked += 1
+                out += msp_frame(command, self.ANSWERS[command])
+            data = data[i + 6 + size :]
+            i = data.find(b"$M<")
+        return out
+
+    def _watch(self):
+        while not self._stop.is_set():
+            self.line.note_speed(streaming=False)
+            time.sleep(0.05)
+
+    def _read(self):
+        while not self._stop.is_set():
+            try:
+                data = os.read(self.line.master, 4096)
+            except OSError:
+                time.sleep(0.02)
+                continue
+            if self.line.matches():
+                reply = self.answer(data)
+                if reply:
+                    self.line.send(reply)

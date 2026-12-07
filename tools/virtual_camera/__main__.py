@@ -45,6 +45,7 @@ HELP = """Команди:
   usb yuyv | mjpg | вимк       USB-камера в роз’ємі камери (наша прошивка: картинка в картинці); mjpg — непідходяща
   сценарій                     список сценаріїв (політ, втрати, failsafe…; їх вмикає й панель «Сценарії» станції)
   сценарій flight [вимк]       увімкнути / вимкнути сценарій; «сценарій усі вимк» — вимкнути всі
+  польотник швидкість 57600    швидкість польотника MAVLink на ttyS2 (на ttyS3 — тихий Betaflight на 57600)
   команда <shell>              виконати команду на камері (як по SSH)
   журнал                       останні дії станції на камері
   вихід                        вимкнути камеру й вийти"""
@@ -108,9 +109,23 @@ def command(camera, line: str) -> str:
     if head in ("команда", "run", "cmd"):
         code, out = camera.run(line.strip().split(None, 1)[1] if len(words) > 1 else "true")
         return f"{out.rstrip()}\n(код {code})"
+    if head in ("польотник", "fc") and len(words) > 2 and words[1] in ("швидкість", "baud") and words[2].isdigit():
+        from . import fakefc
+
+        baud = int(words[2])
+        if baud not in fakefc.SPEEDS:
+            return "Швидкості: " + ", ".join(map(str, fakefc.SPEEDS))
+        camera.fc.line.baud = baud
+        return f"Польотник MAVLink на {rootfs_fc()} тепер на {baud}."
     if head in ("журнал", "log"):
         return "\n".join(f"{e['kind']:8} {e['text'][:150]}" for e in list(camera.events)[-40:])
     return HELP
+
+
+def rootfs_fc():
+    from . import rootfs
+
+    return rootfs.FC_PORT
 
 
 def admin(camera, port=ADMIN_PORT):
