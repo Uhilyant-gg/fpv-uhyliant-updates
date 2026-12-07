@@ -78,7 +78,7 @@ class Session:
 
 def test_detect_tries_ports_and_speeds_until_one_speaks():
     session = Session()
-    found = fl.detect(session)
+    found = fl.detect(session, pause=lambda s: None)
     assert found == {"port": "/dev/ttyS2", "baud": 57600, "protocol": "MAVLink", "detail": "ArduPilot"}
     assert not any("/dev/ttyAMA0" in c and "stty" in c for c in session.commands), "the console is never touched"
     assert fl.link_text(found) == "MAVLink · порт ttyS2 · 57600 · ArduPilot"
@@ -201,3 +201,119 @@ def test_one_camera_from_its_settings_on_the_home_screen(tmp_path):
     assert rt.hasFcFor("other") is False
     rt._store["found-one"] = {"found": {"port": "/dev/ttyS2", "baud": 57600, "protocol": "MAVLink"}}
     assert rt.hasFcFor("found-one") is True
+
+
+def unknown_mavlink(n=3):
+    """MAVLink v2 frames with a message id no dialect has: pymavlink passes them without a CRC check."""
+    out = b""
+    for i in range(n):
+        payload = bytes((i, 1, 2))
+        out += bytes((0xFD, len(payload), 0, 0, i, 1, 1, 0x34, 0x12, 0x00)) + payload + b"\x00\x00"
+    return out
+
+
+def test_line_noise_is_not_mavlink():
+    """Measured on the real camera (2026-12-07): noise on ttyS2 at 460800 gave two «unknown» MAVLink messages."""
+    assert fl.identify(unknown_mavlink()) is None
+    assert fl.identify(unknown_mavlink() + mavlink_bytes()) == {"protocol": "MAVLink", "detail": "ArduPilot"}
+
+
+class BetaflightCamera:
+    """Our firmware on the owner's drone: noise on ttyS2, Betaflight MSP on ttyS3 at 115200."""
+
+    def __init__(self, busy=False):
+        self.commands = []
+        self.busy = busy
+
+    def run(self, command):
+        self.commands.append(command)
+        if command == fl.READER_BUSY:
+            return 0, "busy" if self.busy else ""
+        if command == fl.LIST_COMMAND:
+            return 0, "/dev/ttyS0\n/dev/ttyS1\n/dev/ttyS2\n/dev/ttyS3\n---\nconsole=ttyS0,115200"
+        if "/dev/ttyS3 115200" in command:
+            return 0, " ".join(f"{b:02x}" for b in msp_variant_reply())
+        if "/dev/ttyS2" in command:
+            return 0, " ".join(f"{b:02x}" for b in unknown_mavlink())
+        return 0, "00"
+
+
+def test_each_speed_on_all_ports_first():
+    camera = BetaflightCamera()
+    found = fl.detect(camera, pause=lambda s: None)
+    assert found == {"port": "/dev/ttyS3", "baud": 115200, "protocol": "MSP", "detail": "Betaflight"}
+    sampled = [c for c in camera.commands if "stty" in c]
+    assert len(sampled) == 3 and all(" 115200 " in c for c in sampled), "the port that answered keeps its speed"
+
+
+class HomeDevices:
+    activeId = "cam"
+
+    def __init__(self, items):
+        self.items = items
+
+
+def ready(device_id, **extra):
+    return {"id": device_id, "onboardingState": "ready", "openipcIdentity": {"prepared": {"v": 1}}, **extra}
+
+
+def test_ground_search_finds_the_betaflight_by_itself(tmp_path):
+    """Our firmware has no msposd (owner's drone, 2026-12-07): the station finds the flight controller on the
+    ground, without a flight being started, and remembers it for the camera."""
+    clock = [1000.0]
+    armed = [False]
+    cameras = {"cam": BetaflightCamera(), "far": BetaflightCamera(busy=True)}
+    hosts = {"cam": "192.168.0.9", "far": "192.168.0.7"}
+    by_host = {h: cameras[d] for d, h in hosts.items()}
+    devices = HomeDevices(
+        [ready("far"), ready("cam"), ready("old", archived=True), {"id": "new", "onboardingState": "found"}]
+    )
+    conn = type("C", (), {"control_host": lambda _s, d: hosts.get(d, "")})()
+    rt = fl.FcLinkRuntime(
+        devices,
+        conn,
+        lambda host: Shell(by_host[host], Channel([])),
+        tmp_path / "fc.json",
+        may_probe=lambda: not armed[0],
+        run_async=False,
+        clock=lambda: clock[0],
+    )
+    rt.surveyOnce()
+    assert not any("stty" in c for c in cameras["far"].commands), "another reader uses its ports: left alone"
+    assert rt.hasFcFor("far") is False
+    rt.surveyOnce()
+    assert rt.hasFcFor("cam") is True
+    assert rt.text == "MSP · порт ttyS3 · 115200 · Betaflight"
+    written = [c for c in cameras["cam"].commands if "printf" in c]
+    assert written and all(c.count("printf") == 1 and fl.MSP_ASK in c for c in written), "only «which FC are you?»"
+    before = len(cameras["far"].commands)
+    rt.surveyOnce()
+    assert len(cameras["far"].commands) == before, "not again within 10 minutes"
+    clock[0] += fl.SURVEY_EVERY_S + 1
+    armed[0] = True
+    rt.surveyOnce()
+    assert len(cameras["far"].commands) == before, "never while armed"
+    armed[0] = False
+    rt.surveyOnce()
+    assert len(cameras["far"].commands) > before
+
+
+def test_a_port_with_a_stream_never_gets_another_speed():
+    """The real camera hung when its Betaflight port (streaming at 115200) was switched to 57600 (2026-12-07)."""
+
+    class Streaming:
+        def __init__(self):
+            self.commands = []
+
+        def run(self, command):
+            self.commands.append(command)
+            if "/dev/ttyS3 115200" in command:
+                return 0, " ".join("5a" for _ in range(600))  # a stream the station does not know
+            return 0, "00"
+
+    camera = Streaming()
+    pauses = []
+    assert fl.detect(camera, ["/dev/ttyS2", "/dev/ttyS3"], pause=pauses.append) is None
+    assert [c for c in camera.commands if "stty -F /dev/ttyS3" in c] == [camera.commands[1]], "ttyS3 only at 115200"
+    assert any("stty -F /dev/ttyS2 57600" in c for c in camera.commands), "a quiet port is tried at every speed"
+    assert pauses and all(p == fl.PROBE_PAUSE_S for p in pauses)

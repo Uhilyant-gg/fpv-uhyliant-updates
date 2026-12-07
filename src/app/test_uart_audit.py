@@ -65,7 +65,7 @@ class Session:
 
 def test_a_telemetry_port_and_an_rc_input_are_told_apart():
     session = Session({("/dev/ttyS2", 57600): mavlink_hex(), ("/dev/ttyS3", 420000): crsf_hex()})
-    report = ua.audit(session)
+    report = ua.audit(session, pause=lambda s: None)
     protocols = {row["port"]: row["protocol"] for row in report["rows"]}
     assert protocols == {"/dev/ttyS2": "MAVLink", "/dev/ttyS3": "CRSF"}
     assert report["verdict"]["control"] is True and report["verdict"]["telemetry"] is True
@@ -76,7 +76,7 @@ def test_a_telemetry_port_and_an_rc_input_are_told_apart():
 
 def test_betaflight_gives_msp_and_its_name():
     session = Session({("/dev/ttyS2", 115200): msp_hex(b"BTFL")})
-    report = ua.audit(session)
+    report = ua.audit(session, pause=lambda s: None)
     row = next(r for r in report["rows"] if r["protocol"])
     assert row["protocol"] == "MSP" and row["detail"] == "Betaflight"
     assert report["verdict"]["control"] is False
@@ -85,7 +85,7 @@ def test_betaflight_gives_msp_and_its_name():
 
 def test_silence_is_reported_as_silence_not_as_a_guess():
     session = Session({})
-    report = ua.audit(session)
+    report = ua.audit(session, pause=lambda s: None)
     assert all(row["protocol"] == "" for row in report["rows"])
     assert "тихо" in report["text"]
 
@@ -97,7 +97,7 @@ def test_closed_ports_are_reported_as_no_access():
                 return 0, INFO
             return 3, ""
 
-    report = ua.audit(Closed({}))
+    report = ua.audit(Closed({}), pause=lambda s: None)
     assert all(row["denied"] for row in report["rows"])
     assert "недоступні" in report["verdict"]["text"]
 
@@ -106,7 +106,7 @@ def test_the_audit_sends_no_control_frames():
     from fc_link import MSP_ASK
 
     session = Session({("/dev/ttyS2", 57600): mavlink_hex()})
-    ua.audit(session)
+    ua.audit(session, pause=lambda s: None)
     for command in session.commands:
         if command == ua.INFO_COMMAND:
             continue

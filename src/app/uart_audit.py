@@ -10,7 +10,9 @@ them is telemetry/OSD and which looks like the RC input for CRSF control.
 
 from __future__ import annotations
 
-from fc_link import BAUDS, identify, parse_hex, parse_ports, sample_command
+import time
+
+from fc_link import BAUDS, FLOW_BYTES, PROBE_PAUSE_S, identify, parse_hex, parse_ports, sample_command
 
 INFO_COMMAND = (
     "echo MODEL:$(cat /proc/device-tree/model 2>/dev/null); "
@@ -72,7 +74,7 @@ def _row(port: str, baud: int, found: dict | None, denied: bool) -> dict:
     }
 
 
-def audit(session, ports=None, bauds=BAUDS) -> dict:
+def audit(session, ports=None, bauds=BAUDS, pause=time.sleep) -> dict:
     """One row per port: its protocol at the first speed that answers, or silence."""
     info = parse_info(session.run(INFO_COMMAND)[1])
     if ports is None:
@@ -82,14 +84,19 @@ def audit(session, ports=None, bauds=BAUDS) -> dict:
         best = None
         denied = True
         for baud in bauds:
+            if rows or baud != bauds[0]:
+                pause(PROBE_PAUSE_S)  # one try at a time, with a pause
             code, text = session.run(sample_command(port, baud))
             if code == 3:
                 continue
             denied = False
-            found = identify(parse_hex(text))
+            data = parse_hex(text)
+            found = identify(data)
             if found and (best is None or PRIORITY.get(found["protocol"], 0) > PRIORITY.get(best["protocol"], 0)):
                 best = _row(port, baud, found, False)
                 break
+            if baud == bauds[0] and len(data) >= FLOW_BYTES:
+                break  # a stream at the first speed: never another speed under it (fc_link.detect)
         rows.append(best or _row(port, 0, None, denied))
     return {"info": info, "rows": rows, "verdict": verdict(rows), "text": report_text(info, rows)}
 
