@@ -1215,143 +1215,141 @@ ApplicationWindow {
                         }
                     }
                 }
-                // Owner, 2026-12-05 («А + Г»): after lost packets the screen keeps the last clean frame until a full
-                // one comes (never smearing); a small mark says so while it lasts and a moment after.
-                Rectangle {
-                    objectName: "videoHeldMark"
-                    visible: linkMonitor.held === true && !linkBanner.visible
-                    z: 70
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    anchors.top: parent.top
-                    anchors.topMargin: flightAlerts.active ? 72 : 16
-                    width: videoHeldText.implicitWidth + 24
-                    height: videoHeldText.implicitHeight + 10
-                    radius: 8
-                    color: "#cc000000"
-                    border.color: theme.overlayWarn
-                    border.width: 1
-                    Text {
-                        id: videoHeldText
-                        anchors.centerIn: parent
-                        text: "⏸ втрати"
-                        color: "white"
-                        font.pixelSize: 15
-                        font.bold: true
-                    }
-                    HoverHint {
-                        text: "Частина пакетів загубилась: на екрані останній чистий кадр, станція вже попросила в камери повний кадр."
-                    }
-                }
-                Rectangle {
-                    id: linkBanner
-                    objectName: "linkBanner"
-                    // Red: lost, with the cause below. Amber: the video plays but the link is getting worse.
-                    // Green: back again.
-                    readonly property bool warning: !linkMonitor.lost && !linkMonitor.justRestored && linkDoctor.level === "warning" && station.alertThresholds.showLink !== 0
-                    visible: (linkMonitor.text !== "" || warning)
-                    z: 71
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    anchors.top: parent.top
-                    anchors.topMargin: flightAlerts.active ? 72 : 16
-                    width: Math.min(parent.width - 32, linkBannerColumn.implicitWidth + 40)
-                    height: linkBannerColumn.implicitHeight + 22
-                    radius: 10
-                    color: linkMonitor.lost ? "#e6731c25" : (warning ? "#e66b4e08" : "#e60f4a32")
-                    border.color: linkMonitor.lost ? theme.overlayBad : (warning ? theme.overlayWarn : theme.overlayOk)
-                    border.width: 2
-                    Column {
-                        id: linkBannerColumn
-                        anchors.centerIn: parent
-                        spacing: 3
-                        Text {
-                            objectName: "linkBannerText"
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            text: (linkMonitor.lost ? "✕  " : (linkBanner.warning ? "!  " : "✓  ")) + (linkBanner.warning ? linkDoctor.text : linkMonitor.text)
-                            color: "white"
-                            font.pixelSize: 19
-                            font.bold: true
-                        }
-                        Text {
-                            objectName: "linkBannerFrozen"
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            visible: linkMonitor.lost && linkMonitor.lastFrameShown
-                            text: "На екрані — останній кадр перед втратою" + (flightBar.linkLostSeconds > 0 ? " · " + flightBar.linkLostSeconds + " с тому" : "")
-                            color: "white"
-                            font.pixelSize: 14
-                        }
-                        Text {
-                            objectName: "linkBannerCause"
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            visible: text !== ""
-                            text: linkMonitor.lost ? linkDoctor.text : (linkMonitor.justRestored && starlinkDish.lastOutageCause !== "" ? "Причина за даними Starlink: " + starlinkDish.lastOutageCause : "")
-                            color: "white"
-                            font.pixelSize: 15
-                        }
-                    }
-                }
-                Rectangle {
-                    objectName: "starlinkSafetyBanner"
-                    visible: typeof starlinkDish !== "undefined" && starlinkDish !== null && starlinkDish.safety !== undefined && starlinkDish.safety.blocked === true
+                // Every top-centre note in one column (owner, 2026-12-07: a banner hid «Прогноз недоступний»):
+                // the safety ban first, the flight alert, the link, then the smaller notes; the OSD's landing card
+                // goes under the column (flightOsd.topInset), so nothing is ever drawn over another.
+                Column {
+                    id: topNotes
+                    objectName: "topNotes"
                     z: 72
                     anchors.top: parent.top
-                    anchors.horizontalCenter: parent.horizontalCenter
                     anchors.topMargin: 16
-                    width: Math.min(parent.width - 32, starlinkSafetyText.implicitWidth + 44)
-                    height: 38
-                    radius: 9
-                    color: "#c0281f"
-                    border.color: "#ff8a80"
-                    Text {
-                        id: starlinkSafetyText
-                        objectName: "starlinkSafetyText"
-                        anchors.centerIn: parent
-                        text: "ЗЛІТ ЗАБОРОНЕНО: " + ((starlinkDish.safety && starlinkDish.safety.text) || "Starlink оновлюється")
-                        color: "white"
-                        font.pixelSize: 15
-                        font.bold: true
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    spacing: 8
+                    Rectangle {
+                        objectName: "starlinkSafetyBanner"
+                        visible: typeof starlinkDish !== "undefined" && starlinkDish !== null && starlinkDish.safety !== undefined && starlinkDish.safety.blocked === true
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        width: Math.min(parent.width - 32, starlinkSafetyText.implicitWidth + 44)
+                        height: 38
+                        radius: 9
+                        color: "#c0281f"
+                        border.color: "#ff8a80"
+                        Text {
+                            id: starlinkSafetyText
+                            objectName: "starlinkSafetyText"
+                            anchors.centerIn: parent
+                            text: "ЗЛІТ ЗАБОРОНЕНО: " + ((starlinkDish.safety && starlinkDish.safety.text) || "Starlink оновлюється")
+                            color: "white"
+                            font.pixelSize: 15
+                            font.bold: true
+                        }
                     }
-                }
-                Rectangle {
-                    objectName: "flightAlertBanner"
-                    visible: flightAlerts.active && !(typeof starlinkDish !== "undefined" && starlinkDish !== null && starlinkDish.safety !== undefined && starlinkDish.safety.blocked === true)
-                    z: 70
-                    anchors.top: parent.top
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    anchors.topMargin: 16
-                    width: Math.min(parent.width - 32, flightAlertText.implicitWidth + 40)
-                    height: 48
-                    radius: 10
-                    color: flightAlerts.level === "critical" ? "#e6731c25" : "#e66b4e08"
-                    border.color: flightAlerts.level === "critical" ? theme.overlayBad : theme.overlayWarn
-                    border.width: 2
-                    Text {
-                        id: flightAlertText
-                        anchors.centerIn: parent
-                        text: (flightAlerts.level === "critical" ? "✕  " : "!  ") + flightAlerts.text
-                        color: "white"
-                        font.pixelSize: 18
-                        font.bold: true
+                    Rectangle {
+                        objectName: "flightAlertBanner"
+                        visible: flightAlerts.active && !(typeof starlinkDish !== "undefined" && starlinkDish !== null && starlinkDish.safety !== undefined && starlinkDish.safety.blocked === true)
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        width: Math.min(parent.width - 32, flightAlertText.implicitWidth + 40)
+                        height: 48
+                        radius: 10
+                        color: flightAlerts.level === "critical" ? "#e6731c25" : "#e66b4e08"
+                        border.color: flightAlerts.level === "critical" ? theme.overlayBad : theme.overlayWarn
+                        border.width: 2
+                        Text {
+                            id: flightAlertText
+                            anchors.centerIn: parent
+                            text: (flightAlerts.level === "critical" ? "✕  " : "!  ") + flightAlerts.text
+                            color: "white"
+                            font.pixelSize: 18
+                            font.bold: true
+                        }
                     }
-                }
-                Rectangle {
-                    visible: w.displayFallbackNotice !== ""
-                    z: 20
-                    anchors.top: parent.top
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    anchors.topMargin: 16
-                    width: Math.min(parent.width - 32, 620)
-                    height: 48
-                    radius: 10
-                    color: theme.overlay
-                    border.color: theme.overlayWarn
-                    Text {
-                        anchors.fill: parent
-                        anchors.margins: 10
-                        text: w.displayFallbackNotice
-                        color: theme.overlayText
-                        horizontalAlignment: Text.AlignHCenter
-                        verticalAlignment: Text.AlignVCenter
-                        wrapMode: Text.WordWrap
+                    Rectangle {
+                        id: linkBanner
+                        objectName: "linkBanner"
+                        // Red: lost, with the cause below. Amber: the video plays but the link is getting worse.
+                        // Green: back again.
+                        readonly property bool warning: !linkMonitor.lost && !linkMonitor.justRestored && linkDoctor.level === "warning" && station.alertThresholds.showLink !== 0
+                        visible: (linkMonitor.text !== "" || warning)
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        width: Math.min(parent.width - 32, linkBannerColumn.implicitWidth + 40)
+                        height: linkBannerColumn.implicitHeight + 22
+                        radius: 10
+                        color: linkMonitor.lost ? "#e6731c25" : (warning ? "#e66b4e08" : "#e60f4a32")
+                        border.color: linkMonitor.lost ? theme.overlayBad : (warning ? theme.overlayWarn : theme.overlayOk)
+                        border.width: 2
+                        Column {
+                            id: linkBannerColumn
+                            anchors.centerIn: parent
+                            spacing: 3
+                            Text {
+                                objectName: "linkBannerText"
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                text: (linkMonitor.lost ? "✕  " : (linkBanner.warning ? "!  " : "✓  ")) + (linkBanner.warning ? linkDoctor.text : linkMonitor.text)
+                                color: "white"
+                                font.pixelSize: 19
+                                font.bold: true
+                            }
+                            Text {
+                                objectName: "linkBannerFrozen"
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                visible: linkMonitor.lost && linkMonitor.lastFrameShown
+                                text: "На екрані — останній кадр перед втратою" + (flightBar.linkLostSeconds > 0 ? " · " + flightBar.linkLostSeconds + " с тому" : "")
+                                color: "white"
+                                font.pixelSize: 14
+                            }
+                            Text {
+                                objectName: "linkBannerCause"
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                visible: text !== ""
+                                text: linkMonitor.lost ? linkDoctor.text : (linkMonitor.justRestored && starlinkDish.lastOutageCause !== "" ? "Причина за даними Starlink: " + starlinkDish.lastOutageCause : "")
+                                color: "white"
+                                font.pixelSize: 15
+                            }
+                        }
+                    }
+                    // Owner, 2026-12-05 («А + Г»): after lost packets the screen keeps the last clean frame until a full
+                    // one comes (never smearing); a small mark says so while it lasts and a moment after.
+                    Rectangle {
+                        objectName: "videoHeldMark"
+                        visible: linkMonitor.held === true && !linkBanner.visible
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        width: videoHeldText.implicitWidth + 24
+                        height: videoHeldText.implicitHeight + 10
+                        radius: 8
+                        color: "#cc000000"
+                        border.color: theme.overlayWarn
+                        border.width: 1
+                        Text {
+                            id: videoHeldText
+                            anchors.centerIn: parent
+                            text: "⏸ втрати"
+                            color: "white"
+                            font.pixelSize: 15
+                            font.bold: true
+                        }
+                        HoverHint {
+                            text: "Частина пакетів загубилась: на екрані останній чистий кадр, станція вже попросила в камери повний кадр."
+                        }
+                    }
+                    Rectangle {
+                        visible: w.displayFallbackNotice !== ""
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        width: Math.min(parent.width - 32, 620)
+                        height: 48
+                        radius: 10
+                        color: theme.overlay
+                        border.color: theme.overlayWarn
+                        Text {
+                            anchors.fill: parent
+                            anchors.margins: 10
+                            text: w.displayFallbackNotice
+                            color: theme.overlayText
+                            horizontalAlignment: Text.AlignHCenter
+                            verticalAlignment: Text.AlignVCenter
+                            wrapMode: Text.WordWrap
+                        }
                     }
                 }
                 Column {
@@ -1405,6 +1403,7 @@ ApplicationWindow {
                 OsdOverlay {
                     id: flightOsd
                     objectName: "flightOsdOverlay"
+                    topInset: topNotes.height > 0 ? topNotes.y + topNotes.height : 0
                     // Above whatever is on the big screen (the main video or a swapped-in window), under the windows;
                     // above the windows while it is being arranged.
                     z: w.osdMoving ? 70 : 2

@@ -55,8 +55,6 @@ READ_COMMANDS = {
     "videoService": "pidof majestic waybeam",
 }
 
-TEMP_WARN_C = camera_temp.HOT_C  # the SoC slows down or resets near 100 °C
-TEMP_HOT_C = camera_temp.WARM_C  # hot but working: said on the flight screen too (owner, 2026-12-06: 80 °C)
 # Real CPU busy % (from the agent) held this long at or above CPU_WARN_PCT = the camera is overloaded.
 CPU_WARN_PCT = 90
 CPU_WARN_S = 5.0
@@ -274,12 +272,12 @@ def health_text(features: dict) -> str:
 
 
 def health_warning(features: dict) -> str:
-    """A camera problem worth a banner while the video still plays, or empty."""
+    """A camera problem that spoils the video while it still plays (for «Зв’язок»), or empty.
+
+    Not the temperature (owner, 2026-12-07: it was said three times): that is one flight alert
+    («camera-hot», flight_alerts) and a line in «Обладнання», never the link's problem.
+    """
     health = (features or {}).get("health") or {}
-    if (health.get("tempC") or 0) >= TEMP_WARN_C:
-        return f"Камера перегрівається: {health['tempC']:g} °C".replace(".", ",")
-    if (health.get("tempC") or 0) >= TEMP_HOT_C:
-        return f"Камера гаряча: {health['tempC']:g} °C · стежте, від 90 °C вона пригальмовує".replace(".", ",")
     if health.get("cpuOverloaded"):
         return "Камера перевантажена · можливі посмикування відео"
     return ""

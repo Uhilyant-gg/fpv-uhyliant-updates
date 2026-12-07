@@ -241,7 +241,10 @@ def test_camera_health_is_read_and_told():
     assert cf.health_warning(features) == ""
     hot = cf.parse_features(answers(temp=(0, "93"), videoService=(1, "")))
     assert hot["health"]["videoService"] is False
-    assert cf.health_warning(hot) == "Камера перегрівається: 93 °C"
+    assert cf.health_warning(hot) == "", "the temperature is a flight alert and «Обладнання», never «Зв’язок»"
+    assert cf.health_warning({"health": {"tempC": 85}}) == ""
+    assert cf.health_warning({"health": {"load": 13.03}}) == "", "the SSC30KQ's load average is no overload"
+    assert cf.health_warning({"health": {"cpuOverloaded": True}}).startswith("Камера перевантажена")
     assert cf.health_text(hot).startswith("відеосервіс не працює")
     unknown = cf.parse_features(answers(temp=(127, ""), load=(0, "garbage"), videoService=(127, "")))
     assert unknown["health"] == {"tempC": None, "load": None, "videoService": None}
