@@ -4,6 +4,7 @@ Without this a stuck test keeps CI "in progress" for hours with no log.
 """
 
 import faulthandler
+import gc
 import sys
 
 import pytest
@@ -21,3 +22,13 @@ def _hang_watchdog(request):
         yield
     finally:
         faulthandler.cancel_dump_traceback_later()
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _free_qt_objects_on_the_main_thread():
+    # Qt objects a test file left in reference cycles are freed here, on the main thread. Otherwise Python collects them
+    # in whichever thread allocates next (a later test's worker), Qt cannot stop their running timers from there, and
+    # the next event loop delivers a timer to a deleted object: a segfault on Linux (2026-12-07). Once per file: after
+    # every test it would double the run time.
+    yield
+    gc.collect()
