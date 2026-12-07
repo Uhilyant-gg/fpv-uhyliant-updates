@@ -61,7 +61,13 @@ assert copied2 == ["Abcdefghij2345678901"] and copy.property("text") == "✓ С�
 prepare2.say("c1", "no-access")
 add2.close()
 add2.start("c1"); prepare2.say("c1", "no-access"); settle()
-assert find(root, "cameraAddReset")[0].property("visible") and not claim.property("visible")
+assert find(root, "cameraAddLogin")[0].property("visible") and not claim.property("visible")
+assert not find(root, "cameraAddReset")[0].property("visible")
+shot = os.environ.get("CAMERA_LOGIN_SHOT")
+if shot:
+    v.grabWindow().save(shot)
+add2.knowsNot(); settle()
+assert find(root, "cameraAddReset")[0].property("visible") and not find(root, "cameraAddLogin")[0].property("visible")
 print("ok")
 """
 

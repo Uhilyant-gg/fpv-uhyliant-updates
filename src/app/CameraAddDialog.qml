@@ -153,13 +153,55 @@ Item {
    }
   }
 
-  // A camera set up with a password the station does not know: reset on its page, or the adapter.
+  // A camera set up with a password the station does not know (owner, 2026-12-07): the person types it (only to log
+  // in: «Підготовка» then puts the station's / owner's password on it); «Не знаю пароль» = reset or the adapter.
+  ColumnLayout {
+   objectName: "cameraAddLogin"
+   visible: root.phase === "reset" && root.known && cameraAdd.asksLogin
+   Layout.fillWidth: true
+   spacing: 8
+   RowLayout {
+    Layout.fillWidth: true
+    spacing: 6
+    TextField {
+     id: loginField; objectName: "cameraAddLoginField"
+     property bool show: false
+     echoMode: show ? TextInput.Normal : TextInput.Password
+     placeholderText: "Пароль камери"; maximumLength: 128
+     enabled: !(root.known && cameraAdd.loggingIn)
+     Layout.fillWidth: true
+     onAccepted: cameraAdd.login(text)
+     onVisibleChanged: if (visible) forceActiveFocus()
+    }
+    Button {
+     Layout.preferredWidth: 40; Layout.preferredHeight: 40
+     Accessible.name: loginField.show ? "Сховати пароль" : "Показати пароль"
+     ToolTip.visible: hovered; ToolTip.text: Accessible.name
+     onClicked: loginField.show = !loginField.show
+     contentItem: Item { SidebarIcon { anchors.centerIn: parent; width: 20; height: 20; kind: loginField.show ? "eye-off" : "eye"; color: theme.text } }
+    }
+    PrimaryButton {
+     objectName: "cameraAddLoginGo"; big: false
+     text: root.known && cameraAdd.loggingIn ? "Входжу…" : "Увійти"
+     enabled: !(root.known && cameraAdd.loggingIn)
+     onClicked: cameraAdd.login(loginField.text)
+    }
+   }
+   Text {
+    objectName: "cameraAddLoginError"
+    visible: text !== ""
+    text: root.known ? cameraAdd.loginError : ""
+    color: theme.bad; font.pixelSize: 13
+   }
+   Button { objectName: "cameraAddKnowsNot"; flat: true; text: "Не знаю пароль"; onClicked: { loginField.text = ""; cameraAdd.knowsNot() } }
+  }
   RowLayout {
    objectName: "cameraAddReset"
-   visible: root.phase === "reset"
+   visible: root.phase === "reset" && root.known && !cameraAdd.asksLogin
    spacing: 12
    PrimaryButton { objectName: "cameraAddResetPage"; big: false; text: "Відкрити сторінку камери"; onClicked: cameraAdd.openPage() }
    Button { objectName: "cameraAddResetAdapter"; flat: true; text: "Прошити через адаптер"; onClicked: cameraAdd.adapter() }
+   Button { objectName: "cameraAddBackToLogin"; flat: true; text: "Ввести пароль"; onClicked: cameraAdd.backToLogin() }
   }
 
   // The ONE action of a failure.

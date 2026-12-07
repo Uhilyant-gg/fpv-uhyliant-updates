@@ -148,7 +148,9 @@ def test_a_camera_with_an_unknown_password_asks_for_a_reset_or_the_adapter():
     add, devices, prepare, reflash, now = make()
     add.start("c1")
     prepare.say("c1", "no-access")
-    assert add.phase == "reset" and "Скиньте" in add.text and not add.asking
+    assert add.phase == "reset" and add.asksLogin and "Введіть пароль" in add.text and not add.asking
+    add.knowsNot()
+    assert add.phase == "reset" and not add.asksLogin and "Скиньте" in add.text
     assert states(add)["check"] == "ok" and states(add)["claim"] == "ask" and states(add)["flash"] == "wait"
     add.adapter()
     assert add.phase == "adapter" and reflash.started == []
@@ -192,7 +194,9 @@ def test_a_camera_set_up_with_a_password_the_station_does_not_know_asks_for_a_re
     prepare.way, prepare.code = "adapter", "no-access"
     add.start("c1")
     prepare.say("c1", "needs-flash")
-    assert add.phase == "reset" and "Скиньте" in add.text and not add.asking and reflash.started == []
+    assert add.phase == "reset" and add.asksLogin and not add.asking and reflash.started == []
+    add.knowsNot()
+    assert "Скиньте" in add.text
 
 
 def test_reset_on_its_page_goes_on_by_itself():
@@ -363,7 +367,9 @@ def test_another_password_typed_on_the_page_asks_for_a_reset_and_the_same_passwo
     setup["192.168.1.10"] = False
     read["192.168.1.10"] = {"state": "no-access"}
     add.tick()
-    assert add.phase == "reset" and "інший" in add.text
+    assert add.phase == "reset" and add.asksLogin
+    add.knowsNot()
+    assert "інший" in add.text
     prepare.say("c1", "needs-claim")  # reset there: waits for its first setup again
     assert add.phase == "claim" and add.claimPassword == "Abcdefghij2345678901"
 
@@ -423,3 +429,39 @@ def test_the_flashed_camera_is_found_at_another_address():
     add.tick()
     assert add.phase == "prepare" and devices.items[0]["host"] == "192.168.0.2"
     assert devices.forgotten == ["dup"], "the «found» record a search made there is forgotten"
+
+
+class LoginPasswords(Passwords):
+    def __init__(self, works):
+        super().__init__()
+        self.works, self.tried = works, []
+
+    def try_login(self, did, host, password):
+        self.tried.append((did, host, password))
+        return "ok" if password == self.works else "refused"
+
+
+def test_a_password_the_person_knows_lets_the_add_go_on():
+    """Owner, 2026-12-07: the station tries what it knows; a camera that refuses asks for its password, «Не знаю
+    пароль» gives the reset / adapter advice."""
+    add, devices, prepare, reflash, now = make()
+    add._passwords, add._run_async = LoginPasswords("Знаю123"), False
+    add.start("c1")
+    prepare.say("c1", "no-access")
+    assert add.asksLogin
+    add.login("")
+    assert add.loginError == "Введіть пароль." and add._passwords.tried == []
+    add.login("невірний")
+    assert add.phase == "reset" and add.loginError == "Пароль не підійшов." and not add.loggingIn
+    add.login("Знаю123")
+    assert add._passwords.tried[-1] == ("c1", "192.168.1.10", "Знаю123")
+    assert add.phase == "check" and add.loginError == "" and prepare.driven[-1] == "c1"
+    prepare.say("c1", "needs-flash")
+    assert add.asking, "on as a first look: flash or not"
+    add.close()
+    add.start("c1")
+    prepare.say("c1", "no-access")
+    add.knowsNot()
+    assert not add.asksLogin
+    add.backToLogin()
+    assert add.asksLogin

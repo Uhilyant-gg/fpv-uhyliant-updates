@@ -69,6 +69,8 @@ TEXT = {
     "сторінці — станція побачить це й продовжить сама. Або прошийте її через адаптер.",
     "reset-claim": "Камера не приймає пароль станції: на її сторінці, мабуть, вписано інший. Скиньте її до заводських "
     "налаштувань на її сторінці й вставте пароль станції ще раз — далі станція продовжить сама.",
+    "login": "Камеру вже налаштовано з паролем, якого станція не знає. Введіть пароль камери — станція увійде й "
+    "продовжить сама.",
     "refind": "Шукаю камеру в мережі: після прошивки вона могла отримати іншу адресу…",
 }
 FAIL = {
@@ -80,6 +82,11 @@ FAIL = {
     "gone": "Камеру більше не видно в списку пристроїв.",
     "failed": "Не вдалося підготувати камеру.",
     "other-camera": "На цій адресі інша камера, не та, що прошивалась.",
+    "no-vault": "Немає сховища паролів Windows: станції ніде зберегти пароль камери.",
+}
+LOGIN = {
+    "refused": "Пароль не підійшов.",
+    "unreachable": "Камера не відповідає. Перевірте живлення й мережу.",
     "no-vault": "Немає сховища паролів Windows: станції ніде зберегти пароль камери.",
 }
 ACTION = {"retry": "Спробувати ще раз", "adapter": "Прошити через адаптер", "close": "Закрити"}
@@ -123,6 +130,9 @@ class CameraAdd(QObject):
         self._claimed = False  # a first setup was done in this add
         self._copied = False
         self._looking = False  # a background look at the camera runs
+        self._logging_in = False  # «Увійти»: the typed password is tried in the background
+        self._login_error = ""
+        self._knows_not = False  # «Не знаю пароль»: the reset / adapter advice instead of the field
         self._looked_at = -1e9
         self._flashed_at = 0.0
         self._refound = False
@@ -197,6 +207,8 @@ class CameraAdd(QObject):
         if self._phase == "claim":
             return TEXT["claim"]
         if self._phase == "reset":
+            if not self._knows_not:
+                return TEXT["login"]
             return TEXT[self._claim_why if self._claim_why in ("reset", "reset-claim") else "reset"]
         if self._phase == "reboot" and self._refound is False and self._looking:
             return TEXT["refind"]
@@ -208,6 +220,19 @@ class CameraAdd(QObject):
         if self._phase != "claim" or self._passwords is None:
             return ""
         return self._passwords.claim_password(self._id)
+
+    @Property(bool, notify=changed)
+    def asksLogin(self):
+        """The camera refused every password the station knows: «Введіть пароль камери» + «Не знаю пароль»."""
+        return self._phase == "reset" and not self._knows_not
+
+    @Property(bool, notify=changed)
+    def loggingIn(self):
+        return self._logging_in
+
+    @Property(str, notify=changed)
+    def loginError(self):
+        return self._login_error
 
     @Property(str, notify=changed)
     def pageHost(self):
@@ -275,6 +300,7 @@ class CameraAdd(QObject):
         self._firmware = own_firmware.OFFICIAL
         self._claimed = self._copied = self._refound = False
         self._claim_host, self._claim_why = "", "claim"
+        self._knows_not, self._login_error = False, ""
         if self._added(item):
             self._set("done")
             return
@@ -311,6 +337,46 @@ class CameraAdd(QObject):
         host = self.pageHost
         if host and self._open_url is not None:
             self._open_url(QUrl(f"http://{'[' + host + ']' if ':' in host else host}/"))
+
+    @Slot(str)
+    def login(self, password):
+        """«Увійти»: the password the person knows is tried on the camera; it works = the add goes on."""
+        password = str(password or "")
+        if self._phase != "reset" or self._logging_in or self._passwords is None:
+            return
+        if not password:
+            self._login_error = "Введіть пароль."
+            self.changed.emit()
+            return
+        self._logging_in, self._login_error = True, ""
+        self.changed.emit()
+        device_id, host = self._id, self._claim_host or self._host
+
+        def work():
+            try:
+                state = self._passwords.try_login(device_id, host, password)
+            except Exception:  # noqa: BLE001 - no answer
+                state = "unreachable"
+            self._checked.emit("login", {"device": device_id, "state": state})
+
+        if self._run_async:
+            threading.Thread(target=work, name="camera-add-login", daemon=True).start()
+        else:
+            work()
+
+    @Slot()
+    def knowsNot(self):
+        """«Не знаю пароль»: how to go on without it (reset on its page, or the adapter)."""
+        if self._phase == "reset":
+            self._knows_not, self._login_error = True, ""
+            self.changed.emit()
+
+    @Slot()
+    def backToLogin(self):
+        """«Ввести пароль» from the reset advice."""
+        if self._phase == "reset":
+            self._knows_not = False
+            self.changed.emit()
 
     @Slot()
     def adapter(self):
@@ -415,6 +481,8 @@ class CameraAdd(QObject):
             self._look("claim", self._claim_host)
             return
         if self._phase == "reset":
+            if self._logging_in:
+                return
             if self._claim_host and self._clock() - self._looked_at >= RESET_EVERY_S:
                 self._look("claim", self._claim_host)  # found elsewhere after the flash: looked at there
             elif not self._prepare.busy_with(self._id) and self._clock() - self._looked_at >= RESET_EVERY_S:
@@ -558,6 +626,25 @@ class CameraAdd(QObject):
             work()
 
     def _on_checked(self, kind, answer):
+        if kind == "login":
+            self._logging_in = False
+            if answer.get("device") != self._id or self._phase != "reset":
+                self.changed.emit()
+                return
+            state = str(answer.get("state") or "")
+            if state == "ok":
+                host = self._claim_host
+                self._login_error, self._claim_why = "", "claim"
+                if host:
+                    self._take(host)  # found elsewhere after a flash: this record takes that address
+                    return
+                self._deadline = self._clock() + CHECK_S
+                self._set("check")
+                self._prepare.drive(self._id)
+            else:
+                self._login_error = LOGIN.get(state, LOGIN["unreachable"])
+                self.changed.emit()
+            return
         self._looking = False
         if answer.get("device") != self._id:
             return
