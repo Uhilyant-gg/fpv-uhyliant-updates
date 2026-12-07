@@ -339,6 +339,13 @@
   no change), old speed back; every change logged before it is made in /etc/uhyliant-fc-probe.log (boot id), a
   change the camera hung on is saved («avoid») and never sent again. Virtual camera: speed-aware lines, a quiet
   Betaflight on ttyS3 at 57600. Plan for the controlled bench test: shared note fc-multibaud-safe.md.
+- FC OSD ON THE WHOLE VIDEO (owner, 2026-12-07: «завжди осд на ввесь екран», no switch; NOT released, NOT verified on
+  hardware): OsdOverlay.fcArea = the visible picture of its videoItem (VideoOutput contentRect / Image painted box, mapped;
+  the whole overlay without video); the DisplayPort grid (any canvas) covers it edge to edge, the picture is drawn with
+  cells of the video's shape («image://fcosd/<frame>/<colour>/<outline>/<cell shape ‰>», osd_displayport.cell_width),
+  characters keep their shape centred in a cell. «Що показувати» = exactly three (owner): «OSD як на польотнику» (fc) /
+  «OSD польотника + OSD станції» (both) / «Тільки OSD станції» (station); the old «Лише OSD у відео» (video) becomes fc.
+  In «both» the station's corner tiles can lie over the FC's corner elements (both now reach the edges).
 - 2.0.63 (2026-12-07): released to the test channel on the owner's «працюй автономно» (PRs #379–#390; firmware v0.2.1
   pinned: pstore last-boot log + watchdog): FC parsing off the GUI thread + per-value signals (#387), memory leak of
   queued video frames fixed (#383), safe multi-baud FC search (#386: ttyS0 never, streaming ports only listened to,

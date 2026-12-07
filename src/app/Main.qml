@@ -718,6 +718,21 @@ ApplicationWindow {
         enabled: pages.currentIndex === 1
         onActivated: cameraAudio.toggleMute()
     }
+    // − / + step the bitrate of the stream on the big screen (the flight bar's buttons left it, owner 2026-12-07).
+    function stepBitrate(direction) {
+        if (keysChannel >= 0 && !videoPresets.busy && !videoPresets.autoFor(keysChannel))
+            videoPresets.stepBitrateFor(keysChannel, direction);
+    }
+    Shortcut {
+        sequence: "-"
+        enabled: pages.currentIndex === 1
+        onActivated: w.stepBitrate(-1)
+    }
+    Shortcut {
+        sequences: ["+", "="]
+        enabled: pages.currentIndex === 1
+        onActivated: w.stepBitrate(1)
+    }
     Shortcut {
         sequence: "1"
         enabled: pages.currentIndex === 1
@@ -1419,6 +1434,9 @@ ApplicationWindow {
                     fcFrame: fcOsd.frame
                     fcColumns: fcOsd.columns
                     fcRows: fcOsd.rows
+                    // The controller's OSD covers the main video's picture (a window swapped onto the big screen:
+                    // the whole area).
+                    videoItem: videoOut.box ? null : (w.setupMode ? setupPicture : videoOut)
                     positions: station.osdElements
                     enabledElements: station.osdEnabledElements
                     corner: station.osdPosition

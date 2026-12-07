@@ -53,13 +53,14 @@ Dish = make('Dish', {'available': bool, 'status': 'QVariantMap', 'reason': str, 
                     'position': 'QVariantMap', 'skyMap': 'QVariantMap'},
             {'poll': ((), None, lambda self: polled.append(1)), 'refreshSkyMap': ((), None, lambda self: polled.append('sky'))})
 polled = []
+NOW0 = {'size': '1280x720', 'fps': 30, 'bitrateKbps': 2048, 'codec': 'h265', 'known': True}
 VP = make('VP', {'busy': bool, 'label': str},
           {'stepBitrateMain': ((int,), bool, lambda self, d: steps.append(d) or True),
            'stepBitrateFor': ((int, int), bool, lambda self, c, d: steps.append((c, d)) or True),
            'autoFor': ((int,), bool, lambda self, c: False),
            'shortLabelFor': ((int,), str, lambda self, c: 'Середній' if c == 0 else ''),
            'presetsFor': ((int,), 'QVariantList', lambda self, c: [{'key': '6', 'name': 'Середній', 'active': True, 'size': '1280x720', 'fps': 30, 'bitrateKbps': 2048}]),
-           'nowFor': ((int,), 'QVariantMap', lambda self, c: {'size': '1280x720', 'fps': 30, 'bitrateKbps': 2048, 'codec': 'h265', 'known': True} if c == 0 else {}),
+           'nowFor': ((int,), 'QVariantMap', lambda self, c: dict(NOW0) if c == 0 else {}),
            'wantFor': ((int,), 'QVariantMap', lambda self, c: {'name': 'Середній', 'size': '1920x1080', 'fps': 30, 'bitrateKbps': 2048} if c == 0 else {}),
            'autoLimitsFor': ((int,), 'QVariantMap', lambda self, c: {'maxKbps': 6144, 'minKbps': 512, 'maxFps': 60, 'minFps': 15, 'maxDelayMs': 150, 'reaction': 'normal'}),
            'readFor': ((int,), bool, lambda self, c: reads.append(c) or False),
@@ -121,7 +122,7 @@ props = dict(
     groupServer=Group(serverPingMs=41),
     starlinkDish=Dish(available=True, status={'stateText': 'на зв’язку', 'latencyMs': 42, 'dropPct': 0.5, 'obstructedPct': 3.1, 'currentlyObstructed': False, 'downMbps': 85.3, 'upMbps': 12.4, 'alerts': ['антена перегріта, швидкість знижена']}, reason='', lastOutageCause='перешкода в небі (дерева, будівлі, корпус дрона)', safety={'blocked': False, 'text': '', 'progress': 0},
                      position={}, skyMap={'rows': 2, 'cols': 2, 'snr': [1.0, 0.1, -1.0, 0.8]}),
-    cameraFeatures=Features(features={'usb': {'device': 'P2 Pro', 'enabled': True}, 'health': {'videoService': True, 'tempC': 61}}, healthText='відеосервіс працює · чип 61 °C · навантаження 0,4', usbText='P2 Pro: камера кодує, потік на бічній панелі',
+    cameraFeatures=Features(features={'usb': {'device': 'P2 Pro', 'enabled': True}, 'health': {'videoService': True, 'tempC': 61}}, healthText='відеосервіс працює · чип 61 °C · процесор 40 %', usbText='P2 Pro: камера кодує, потік на бічній панелі',
                             audioText='мікрофон увімкнено · 8 кГц', audioSupported=True, micEnabled=True, micRate=8000, micVolume=60, message='',
                             softwareText='', softwareUpdate=False),
     fcLink=FcLink(text='дані надходять · MAVLink · порт ttyS2 · 57600 · ArduPilot', streaming=True, manual={}, bauds=[115200, 57600], ports=['/dev/ttyS2'], auditBusy=False, uartAuditText=''),
@@ -189,10 +190,15 @@ assert bar.findChild(QObject, 'flightBarFc') is None, 'the battery lives in the 
 rows = bar.property('streamRows').toVariant()
 assert [r['number'] for r in rows] == [1, 2] and rows[1]['fps'] == 25 and rows[1]['channel'] == -1, rows
 from PySide6.QtCore import QMetaObject
-QMetaObject.invokeMethod(child(bar, 'flightBarBitrateDown1'), 'clicked')
-QMetaObject.invokeMethod(child(bar, 'flightBarBitrateUp1'), 'clicked')
-assert steps == [(0, -1), (0, 1)], steps
-assert not child(bar, 'flightBarBitrateDown2').property('visible'), 'a thermal camera has no bitrate in the camera'
+# Owner (2026-12-07): the row is only «Кодек · кадри · бітрейт · затримка»; − / + are keys (Main.qml), not buttons.
+for gone in ('flightBarBitrateDown1', 'flightBarBitrateUp1', 'flightBarLock1', 'flightBarStreamSize1'):
+    assert bar.findChild(QObject, gone) is None, gone
+cells = [child(bar, n + '1').property('text') for n in ('flightBarStreamCodec', 'flightBarStreamFps', 'flightBarStreamKbps', 'flightBarStreamDelay')]
+assert cells[0] == 'H.265' and cells[1] == '30 к/с' and cells[2].endswith('Мбіт/с') and cells[3].endswith('мс'), cells
+assert child(bar, 'flightBarStreamBadge1').property('visible'), 'two streams: numbered'
+assert not child(bar, 'flightBarTcp1').property('visible'), 'TCP only when the video really goes over TCP'
+hint1 = child(bar, 'flightBarStreamHint1').property('text')
+assert 'пресет «Середній»' in hint1 and 'розмір 1280×720' in hint1 and 'не зашифровано' in hint1, hint1
 # The presets menu marks only the preset in use, from the station's state (not from clicks).
 menu = child(bar, 'flightBarPresetMenu')
 menu.setProperty('channel', 0)
@@ -201,9 +207,18 @@ items = menu.property('items')
 items = items.toVariant() if hasattr(items, 'toVariant') else items
 assert [i['key'] for i in items if i['active']] == ['6'] and not menu.property('auto'), items
 assert child(bar, 'flightBarPresetAuto').property('text') == '     1 · Авто  —  0,5…6 Мбіт/с · 15…60 к/с · пінг до 150 мс', 'the key that picks it: 1, with its limits'
-assert child(bar, 'flightBarStreamSize1').property('text') == '1280×720', 'what the camera holds'
 assert child(bar, 'flightBarStreamCodec1').property('text') == 'H.265'
-assert child(bar, 'flightBarStreamSize1').property('color') != child(bar, 'flightBarStreamCodec1').property('color'), 'not the preset size: yellow'
+assert 'жовте камера тримає інакше' in child(bar, 'flightBarStreamHint1').property('text'), 'not the preset size: said in the hint'
+# The camera's codec unknown (our firmware): the decoder's, never «—» while the video plays.
+assert child(bar, 'flightBarStreamCodec2').property('text') == '—', 'the thermal window: nothing known'
+_had = props['linkDoctor']._v['details']; props['linkDoctor']._v['details'] = dict(_had, codec='')
+NOW0.pop('codec'); props['linkDoctor'].changed.emit(); props['videoPresets'].changed.emit(); app.processEvents()
+assert child(bar, 'flightBarStreamCodec1').property('text') == '—'
+props['linkDoctor']._v['details'] = dict(props['linkDoctor']._v['details'], codec='H.265')
+props['linkDoctor'].changed.emit(); props['videoPresets'].changed.emit(); app.processEvents()
+assert child(bar, 'flightBarStreamCodec1').property('text') == 'H.265', 'what the decoder sees'
+NOW0['codec'] = 'h265'; props['linkDoctor']._v['details'] = _had
+props['linkDoctor'].changed.emit(); props['videoPresets'].changed.emit(); app.processEvents()
 assert 0 in reads, 'the station reads the stream by itself'
 assert child(bar, 'flightBarHardware').property('caption') == 'Обладнання', 'the hardware block in the style of «Зв’язок» (owner)'
 for gone in ('flightBarPreflight', 'flightBarOsd', 'flightBarVideo', 'flightBarStarlink', 'flightBarVehicle'):
@@ -295,11 +310,9 @@ _advice = [i for i in _items(child(cp, 'connectionAdvice')) if i.objectName() ==
 keep.append(_advice)
 assert len(_advice) == 1 and _advice[0].property('text').startswith('Втрачається 2,5%')
 # R2 idea 7: the lock beside the camera, open over Starlink.
-lock = child(bar, 'flightBarLock1')
-assert lock.property('visible') and lock.property('kind') == 'lock-open'
-bar.setProperty('linkKind', 'cloud')
+bar.setProperty('linkKind', 'cloud'); bar.setProperty('linkKindLabel', 'Через WireGuard')
 app.processEvents()
-assert lock.property('kind') == 'lock' and not child(bar, 'flightBarLock2').property('visible'), 'only camera streams'
+assert 'канал зашифровано (WireGuard)' in child(bar, 'flightBarStreamHint1').property('text'), 'the real tunnel, no lock icon'
 # 2.0.45: the camera sends 4,0 Mbit/s, 3,2 arrive → the received number turns amber.
 kbps = child(bar, 'flightBarStreamKbps1')
 assert kbps.property('text') == '3,2 Мбіт/с'
@@ -449,7 +462,7 @@ assert child(sl, 'starlinkDishAlerts').property('text') == 'Увага: анте
 assert child(sl, 'starlinkFacts').property('visible') is True, 'every reading the dish gives, «—» for the rest'
 assert child(sl, 'starlinkSkyMap').property('visible') is True, 'the sky map from the dish'
 assert child(sl, 'starlinkLastOutage').property('text') == 'Останній обрив: перешкода в небі (дерева, будівлі, корпус дрона)'
-assert 'відеосервіс працює · чип 61 °C · навантаження 0,4' in value_texts(hw)
+assert 'відеосервіс працює · чип 61 °C · процесор 40 %' in value_texts(hw)
 assert 'дані надходять · MAVLink · порт ttyS2 · 57600 · ArduPilot' in value_texts(hw)
 assert hw.findChild(QObject, 'fcLinkPort') is None, 'the port by hand is in the camera settings on the home screen'
 assert 'P2 Pro: камера кодує, потік на бічній панелі' in value_texts(hw) and 'звук грає' in value_texts(hw)
@@ -490,7 +503,9 @@ print('ok')
 def test_flight_bar_link_graph_and_panels():
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
     result = subprocess.run(
-        [sys.executable, "-c", SCRIPT],
+        # Through stdin: the script is longer than a Windows command line takes.
+        [sys.executable, "-"],
+        input=SCRIPT,
         cwd=Path(__file__).resolve().parent,
         env=env,
         capture_output=True,
@@ -509,7 +524,7 @@ import time
 win = QQuickWindow(); win.resize(1366, 60)
 bar.setProperty("parent", win.contentItem()); win.show()
 for _ in range(30): app.processEvents()
-for name, start in (('flightBarLock1', 'Канал не зашифровано'), ('flightBarStreamKbps1', 'До станції доходить 3,2')):
+for name, start in (('flightBarStreamKbps1', 'До станції доходить 3,2'),):
     it = child(bar, name)
     p = it.mapToScene(QPointF(it.property('width') / 2, it.property('height') / 2))
     QTest.mouseMove(win, QPoint(5, 55)); QTest.mouseMove(win, QPoint(int(p.x()), int(p.y())))
@@ -521,12 +536,14 @@ print('ok')
 """
 
 
-def test_the_lock_and_the_bitrate_show_their_own_hints():
+def test_the_bitrate_shows_its_own_hint():
     # Owner, 2.0.45 tests: the row's hint lay on top and took the mouse from them.
     script = SCRIPT[: SCRIPT.index("link = child(bar, 'flightBarLink')")] + HOVER
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
     result = subprocess.run(
-        [sys.executable, "-c", script],
+        # Through stdin: the script is longer than a Windows command line takes.
+        [sys.executable, "-"],
+        input=script,
         cwd=Path(__file__).resolve().parent,
         env=env,
         capture_output=True,

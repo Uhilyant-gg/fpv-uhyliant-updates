@@ -156,14 +156,43 @@ class RuntimeTests(unittest.TestCase):
         return sorted(s["path"] for s in self.devices.activeStreams)
 
     def test_the_agent_keeps_the_temperature_live(self):
-        self.runtime.take_agent_report({"tempC": 80.0, "load": 0.5})
+        self.runtime.take_agent_report({"tempC": 80.0, "cpuBusy": 30})
         self.assertEqual(self.runtime.features, {}, "nothing before the first reading")
         self.runtime.poll()
-        self.runtime.take_agent_report({"tempC": 81.5, "load": 0.7})
+        self.runtime.take_agent_report({"tempC": 81.5, "cpuBusy": 42})
         health = self.runtime.features["health"]
-        self.assertEqual((health["tempC"], health["load"]), (81.5, 0.7))
+        self.assertEqual((health["tempC"], health["cpuBusy"]), (81.5, 42))
+        self.assertIn("процесор 42 %", self.runtime.healthText)
         self.runtime.take_agent_report({})
         self.assertEqual(self.runtime.features["health"]["tempC"], 81.5)
+
+    def test_overloaded_only_on_real_cpu_held_for_seconds(self):
+        """The SSC30KQ's load average sits at 12–13 with the CPU 40 % idle (vendor kernel threads in D state):
+        no banner from it; the banner only after the real CPU busy % stays ≥ 90 % for 5 s."""
+        now = [100.0]
+        self.runtime._clock = lambda: now[0]
+        self.runtime.poll()
+        self.runtime._features = dict(self.runtime._features, health={"tempC": 47.0, "load": 13.03})
+        self.runtime._fresh = lambda: True  # the SSH reading's age is another test
+        self.runtime.take_agent_report({"tempC": 47.0, "load": 13.03})  # an older agent: no CPU figure
+        self.assertEqual(self.runtime.warning(), "")
+        self.assertNotIn("навантаження", self.runtime.healthText)
+        self.runtime.take_agent_report({"tempC": 47.0, "cpuBusy": 95})
+        now[0] += 3
+        self.runtime.take_agent_report({"tempC": 47.0, "cpuBusy": 96})
+        self.assertEqual(self.runtime.warning(), "", "a short peak is no overload")
+        now[0] += 1
+        self.runtime.take_agent_report({"tempC": 47.0, "cpuBusy": 60})
+        now[0] += 1
+        self.runtime.take_agent_report({"tempC": 47.0, "cpuBusy": 92})
+        now[0] += 4
+        self.runtime.take_agent_report({"tempC": 47.0, "cpuBusy": 93})
+        self.assertEqual(self.runtime.warning(), "", "the dip started the count again")
+        now[0] += 1.5
+        self.runtime.take_agent_report({"tempC": 47.0, "cpuBusy": 94})
+        self.assertEqual(self.runtime.warning(), "Камера перевантажена · можливі посмикування відео")
+        self.runtime.take_agent_report({"tempC": 47.0, "cpuBusy": 50})
+        self.assertEqual(self.runtime.warning(), "")
 
     def test_streams_come_and_go_by_themselves(self):
         self.runtime.poll()
@@ -208,13 +237,14 @@ def test_camera_health_is_read_and_told():
         answers(temp=(0, "61.4\n"), load=(0, "0.42 0.30 0.25 1/50 123"), videoService=(0, "812"))
     )
     assert features["health"] == {"tempC": 61.4, "load": 0.42, "videoService": True}
-    assert cf.health_text(features) == "відеосервіс працює · чип 61,4 °C · навантаження 0,42"
+    assert cf.health_text(features) == "відеосервіс працює · чип 61,4 °C", "the load average is never shown"
     assert cf.health_warning(features) == ""
     hot = cf.parse_features(answers(temp=(0, "93"), videoService=(1, "")))
     assert hot["health"]["videoService"] is False
     assert cf.health_warning(hot) == "", "the temperature is a flight alert and «Обладнання», never «Зв’язок»"
     assert cf.health_warning({"health": {"tempC": 85}}) == ""
-    assert cf.health_warning({"health": {"load": 9.0}}).startswith("Камера перевантажена")
+    assert cf.health_warning({"health": {"load": 13.03}}) == "", "the SSC30KQ's load average is no overload"
+    assert cf.health_warning({"health": {"cpuOverloaded": True}}).startswith("Камера перевантажена")
     assert cf.health_text(hot).startswith("відеосервіс не працює")
     unknown = cf.parse_features(answers(temp=(127, ""), load=(0, "garbage"), videoService=(127, "")))
     assert unknown["health"] == {"tempC": None, "load": None, "videoService": None}
