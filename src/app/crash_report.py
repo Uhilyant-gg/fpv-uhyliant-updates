@@ -38,7 +38,9 @@ class CrashReporter:
         self._wall = wall
         self._log = deque(maxlen=200)  # the newest messages of this run, for the context of a report
         self._qml_seen = set()
-        self._beat = clock()
+        # None until the screen's first beat: loading the screen (QML compiled afresh after an update, ≈5 s)
+        # happens before the event loop runs and is not a freeze.
+        self._beat = None
         self._frozen = False
         self._lock = threading.Lock()
         self._fatal = None
@@ -187,6 +189,8 @@ class CrashReporter:
 
     def check_freeze(self, main_thread_id=None):
         """From the watching thread: a report once per freeze, with what every thread was doing."""
+        if self._beat is None:
+            return False
         idle = self._clock() - self._beat
         if idle < FREEZE_S or self._frozen:
             return False

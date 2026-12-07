@@ -90,3 +90,13 @@ def test_a_background_thread_error_is_caught(tmp_path):
         threading.excepthook, __import__('sys').excepthook = saved
     data = json.loads(reports(tmp_path)[0].read_text(encoding='utf-8'))
     assert data['kind'] == 'thread-error' and 'video-preset' in data['text'] and 'ZeroDivisionError' in data['text']
+
+
+def test_loading_the_screen_before_its_first_beat_is_not_a_freeze(tmp_path):
+    now = [0.0]
+    rep = cr.CrashReporter(tmp_path, '9.9.9', clock=lambda: now[0])
+    now[0] = 30.0
+    assert not rep.check_freeze(), 'the screen is still loading: nothing to report'
+    rep.beat()
+    now[0] = 36.0
+    assert rep.check_freeze()
