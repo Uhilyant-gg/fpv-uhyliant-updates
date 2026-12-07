@@ -140,6 +140,10 @@ class GroupRuntime(QObject):
         self._wg_timer = QTimer(self)
         self._wg_timer.setInterval(WG_PING_EVERY_MS)
         self._wg_timer.timeout.connect(self._wg_check)
+        # One-shot timers are the runtime's own children (never QTimer.singleShot with a callable): they die with it, so
+        # nothing is left queued for an object that is gone (a crash at the next event loop on Linux, 2026-12-07).
+        self._wg_soon = self._one_shot(0, self._update_wg_timer)
+        self._wg_first = self._one_shot(2000, self._wg_check)
         self._report.connect(self._on_report)
         self._switched.connect(self._on_switched)
         self._netMoved.connect(self._on_net_moved)
@@ -379,6 +383,13 @@ class GroupRuntime(QObject):
             return self._state_path
         return app_paths.account_data(account_id) / 'group-server.json'
 
+    def _one_shot(self, ms, slot):
+        timer = QTimer(self)
+        timer.setSingleShot(True)
+        timer.setInterval(ms)
+        timer.timeout.connect(slot)
+        return timer
+
     def _work(self, fn):
         if self._run_async:
             threading.Thread(target=fn, daemon=True).start()
@@ -392,7 +403,7 @@ class GroupRuntime(QObject):
 
     def _account_changed(self):
         mode = self._account.mode
-        QTimer.singleShot(0, self, self._update_wg_timer)
+        self._wg_soon.start()
         if self._sync is not None and not self._sync_timer.isActive():
             self._sync_timer.start()
         if mode == 'owner':
@@ -718,7 +729,7 @@ class GroupRuntime(QObject):
         wanted = self.network_kind() == WIREGUARD and self._in_group_any()
         if wanted and not self._wg_timer.isActive():
             self._wg_timer.start()
-            QTimer.singleShot(2000, self, self._wg_check)
+            self._wg_first.start()
         elif not wanted and self._wg_timer.isActive():
             self._wg_timer.stop()
 
