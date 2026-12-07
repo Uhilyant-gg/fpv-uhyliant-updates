@@ -120,6 +120,7 @@ def test_reflash_with_ours_stops_without_a_station_key(tmp_path, monkeypatch):
     assert not any("sysupgrade" in c for c in camera.ran)
 
 
+OFFICIAL_RELEASE = 'OPENIPC_VERSION="2.6.12.05-lite"\nBUILD_OPTION=lite\n'
 OURS_RELEASE = "OPENIPC_VERSION=2.6.12.06\nBUILD_OPTION=uhyliant\nUHYLIANT_VERSION=0.1.0-x\n"
 
 
@@ -139,6 +140,30 @@ def test_a_camera_with_ours_is_marked_and_checked_but_nothing_is_installed(tmp_p
     assert prepared["video"] and prepared["agent"] and prepared["guard"] and prepared["zerotier"] == "none"
     assert passwords.calls == [], "no password is set on our firmware"
     assert not tfm.installed(camera) and own_firmware_check_ran(camera)
+
+
+def test_our_image_with_the_id_from_its_first_start_is_still_taken_as_wiped(tmp_path, monkeypatch):
+    """Our image's S02uhfirstboot writes uh_id (put in U-Boot by this station before its flash) into
+    /etc/uhyliant-id: the flashed camera already carries this record's id, and is still marked and prepared."""
+    import test_flash_mark as tfm
+
+    monkeypatch.setattr(own_firmware.firmware_pin, "OWN", {"ssc30kq": {"version": "0.1.0-x"}})
+    binary = tmp_path / "uhagent-armv7"
+    binary.write_bytes(b"ELF uhagent")
+    marks = tfm.registry(tmp_path)
+    marks.add_pending("c1", [tfm.MAC], "network")
+    camera = tfm.Camera(camera_id="c1", release=OURS_RELEASE)
+    prep, devices, _ = tfm.prepare(binary, camera, marks)
+    prep.check()
+    prepared = devices.prepared.get("c1") or {}
+    assert prepared.get("ours") and prepared["flash"]["trust"] == "own", prep.states
+    # The official firmware with an id already there is not a wiped camera (no mark, no pending match).
+    marks2 = tfm.registry(tmp_path / "b")
+    marks2.add_pending("c1", [tfm.MAC], "network")
+    official = tfm.Camera(camera_id="c1", release=OFFICIAL_RELEASE)
+    prep2, devices2, _ = tfm.prepare(binary, official, marks2)
+    prep2.check()
+    assert devices2.prepared == {}
 
 
 def own_firmware_check_ran(camera):

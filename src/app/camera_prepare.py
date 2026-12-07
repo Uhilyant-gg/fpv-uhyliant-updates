@@ -478,7 +478,11 @@ class CameraPreparation(QObject):
             return {"flash": dict(info, grp=str(mark.get("grp", "")))}
         pending = self._marks.pending_for(device_id, set(macs) | camera_identity.known_macs(item))
         # Wiped: no mark, no station id, and the note written just before a network flash is gone too.
-        wiped = not first.get("raw") and first.get("action") == "write" and not first.get("flashing", True)
+        # Our image's first start (S02uhfirstboot) already put this record's id there, from U-Boot's uh_id that only
+        # this station wrote before its flash: that id counts as «no id» here.
+        ours = own_firmware.is_ours(firmware_pin.parse_release(first.get("release", "")))
+        fresh = first.get("action") == "write" or (ours and first.get("action") == "ok")
+        wiped = not first.get("raw") and fresh and not first.get("flashing", True)
         # A flash with a token: only the camera holding it is the one flashed (another wiped camera is not).
         same = not pending.get("token") or first.get("token") == pending.get("token")
         if pending and wiped and same and pinned:
