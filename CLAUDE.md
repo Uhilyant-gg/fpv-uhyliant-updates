@@ -304,6 +304,15 @@
   station moved (switch_cleanup, «ще не перейшли станцій: N»). Not done: moving a WireGuard group's server, a member
   offline while the group PC's public address changed (needs a new code). Test day: the lobby and
   the join between two PCs over the internet, Windows firewall for TCP 47600 on the tunnel.
+- «ЧОРНА СКРИНЬКА» КАМЕРИ (owner «А + Б», 2026-12-07, after the SSC30KQ hung 3× with no ping until a power cycle; NOT
+  released, NOT verified on hardware): camera_journal.py = per-camera ring (50) of every station action (CameraShell
+  login/run/put incl. UART probes with port+baud, the agent's start, live video settings through the agent; a repeated
+  action keeps one line with its count; secrets hidden); camera_blackbox.py: an agent that answered goes silent 10 s
+  → TCP knock on port 22 (no login) → «Камера зникла» in «Звіти» (last 20 actions, seconds before the loss, last
+  state from the agent); when it answers: «повернулась через N с, uptime M с» + /tmp/uh-lastboot.log after a restart
+  (our firmware, fpv-uhyliant-firmware PR #6: pstore/ramoops at 0x25000000 + reset reason + pmsg log + flash copy
+  1×/min, and the hardware WATCHDOG armed 15 s — it was inactive: nobody held it without Majestic), else logread.
+  Not in the ring yet: fc_link's MSP/MAVLink reader start (its own exec_command; PR #380 was open there).
 - 2.0.62 (2026-12-07): released to the test channel (PRs #373–#377): reminder button «Задати пароль»; «Додавання
   камери» asks the camera's password when none known works (option «Б»: typed one only to log in, kept as
   camera/<id> login, then replaced by the station's/owner's; «Не знаю пароль» = reset/adapter advice); our firmware:
