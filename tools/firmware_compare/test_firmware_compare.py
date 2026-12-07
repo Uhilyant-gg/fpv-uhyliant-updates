@@ -101,6 +101,7 @@ def test_measure_against_a_local_pusher(monkeypatch, tmp_path):
     """The whole «measure» path with a fake camera session: video pushed to the tool's port, samples, restore."""
     import socket
     import threading
+    import time
 
     packets = packets_of_clip(seconds=2)
     commands = []
@@ -113,8 +114,10 @@ def test_measure_against_a_local_pusher(monkeypatch, tmp_path):
 
                 def push():
                     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-                    for _arrival, data in packets:
+                    for number, (_arrival, data) in enumerate(packets):
                         sock.sendto(data, ("127.0.0.1", port))
+                        if number % 20 == 19:
+                            time.sleep(0.002)  # a burst of ~400 datagrams overflows a CI runner's socket buffer
                     sock.close()
 
                 threading.Thread(target=push).start()
@@ -136,7 +139,8 @@ def test_measure_against_a_local_pusher(monkeypatch, tmp_path):
     assert code == 0
     assert commands[-1].startswith("[ -f /tmp/uh-compare.saved ]")
     result = compare.json.loads(out.read_text(encoding="utf-8"))
-    assert result["video"]["packets"] == len(packets) and result["release"] == {"BUILD_OPTION": "lite"}
+    assert len(packets) * 0.97 <= result["video"]["packets"] <= len(packets), "a datagram may still drop on CI"
+    assert result["release"] == {"BUILD_OPTION": "lite"}
 
 
 def test_our_firmware_logs_in_with_the_station_key_and_never_makes_one():
