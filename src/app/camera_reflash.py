@@ -37,6 +37,7 @@ from PySide6.QtCore import Property, QObject, Signal, Slot
 import camera_identity
 import camera_refind
 import camera_setup
+import firmware_pin
 import flash_mark
 import nor_layout as nl
 import own_firmware
@@ -51,6 +52,7 @@ UPGRADE = f"sysupgrade --archive={PACKAGE} -n --force_ver -z"
 # the camera comes back and is taken by itself. When image + settings do not fit, sysupgrade refuses before writing
 # anything; the station then flashes once more with -n (our image takes the station's key from U-Boot again).
 UPGRADE_KEEP = f"sysupgrade --archive={PACKAGE} --force_ver -z"
+UPDATE = UPGRADE_KEEP  # the name main used (#388)
 WAIT_S = 300  # writing the flash takes a minute or two on the camera
 POLL_S = 3.0
 GONE_S = 20.0  # sysupgrade has ended: a camera still answering this long after it did not reboot = not flashed
@@ -279,6 +281,10 @@ class CameraReflash(QObject):
         _, out = session.run(camera_identity.READ_COMMAND)
         seen = camera_identity.parse_read(out)
         macs = seen["macs"]
+        # Our image already on the camera and ours again (#388), or «Оновити» of either family: an update that keeps the
+        # overlay (no wipe). Its token is still noted, so a camera back at another address is found by it.
+        _, release = session.run(firmware_pin.RELEASE_COMMAND)
+        keep = keep or (bool(key_line) and own_firmware.is_ours(firmware_pin.parse_release(release)))
         session.run("echo 3 > /proc/sys/vm/drop_caches 2>/dev/null; true")
         session.put(PACKAGE, package, 0o644)
         _, out = session.run(f"md5sum {PACKAGE} 2>/dev/null | cut -d' ' -f1")

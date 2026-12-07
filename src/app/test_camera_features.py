@@ -216,3 +216,21 @@ def test_camera_health_is_read_and_told():
     assert cf.health_text(hot).startswith("відеосервіс не працює")
     unknown = cf.parse_features(answers(temp=(127, ""), load=(0, "garbage"), videoService=(127, "")))
     assert unknown["health"] == {"tempC": None, "load": None, "videoService": None}
+
+
+def test_video_service_is_majestic_or_our_firmwares_waybeam():
+    """2.0.62 on our firmware: «відеосервіс не працює» while Waybeam sent the video (no majestic there)."""
+    assert "majestic" in cf.READ_COMMANDS["videoService"] and "waybeam" in cf.READ_COMMANDS["videoService"]
+
+
+def test_our_firmwares_release_names_our_version():
+    import camera_inspect as ci
+
+    release = (
+        'NAME="Buildroot"\nOPENIPC_VERSION="2.6.12.05"\nBUILD_OPTION="uhyliant"\nUHYLIANT_VERSION="0.2.0-a1261e7"\n'
+    )
+    facts = ci.parse_release(release)
+    assert facts == {"firmware": "Наша прошивка", "variant": "uhyliant", "version": "0.2.0-a1261e7"}
+    assert ci.summary(facts).startswith("Наша прошивка 0.2.0-a1261e7")
+    official = ci.parse_release('NAME="Buildroot"\nOPENIPC_VERSION="2.6.12.05"\nBUILD_OPTION="lite"\n')
+    assert official == {"firmware": "OpenIPC", "variant": "lite", "version": "2.6.12.05"}

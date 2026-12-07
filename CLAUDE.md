@@ -316,6 +316,13 @@
   station moved (switch_cleanup, «ще не перейшли станцій: N»). Not done: moving a WireGuard group's server, a member
   offline while the group PC's public address changed (needs a new code). Test day: the lobby and
   the join between two PCs over the internet, Windows firewall for TCP 47600 on the tunnel.
+- FC SEARCH ON EVERY SPEED (for 2.0.63; NOT verified on hardware): the camera's UART driver (OpenIPC ms_uart.c)
+  reprograms clock/divisor/DMA only when a port's speed CHANGES, unguarded against RX — the suspected hang. fc_link.survey:
+  never ttyS0; listen first without writing (own speed, then 115200); an unknown stream is never switched (the line
+  says «задайте швидкість вручну»); quiet ports asked at every speed, a 1 s listen right before each change (data →
+  no change), old speed back; every change logged before it is made in /etc/uhyliant-fc-probe.log (boot id), a
+  change the camera hung on is saved («avoid») and never sent again. Virtual camera: speed-aware lines, a quiet
+  Betaflight on ttyS3 at 57600. Plan for the controlled bench test: shared note fc-multibaud-safe.md.
 - 2.0.62 (2026-12-07): released to the test channel (PRs #373–#377): reminder button «Задати пароль»; «Додавання
   камери» asks the camera's password when none known works (option «Б»: typed one only to log in, kept as
   camera/<id> login, then replaced by the station's/owner's; «Не знаю пароль» = reset/adapter advice); our firmware:

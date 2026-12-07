@@ -38,6 +38,7 @@ from PySide6.QtMultimedia import (
 
 import dvr
 from local_path import local_path
+from frame_tap import LatestFrame
 
 FOLDER_KEY = "recording/folder"
 DISK_CHECK_EVERY_TICKS = 10
@@ -203,6 +204,7 @@ class DvrRuntime(QObject):
         self._open_url = open_url
         self._folder = str(self._settings.value(FOLDER_KEY, "") or "").strip()
         self._sink = None
+        self._frame_tap = LatestFrame(self._sink_frame, self)
         self._video_available = False
         self._camera_name = ""
         self._pipeline = None
@@ -357,16 +359,8 @@ class DvrRuntime(QObject):
     # --- wiring from QML -------------------------------------------------
     @Slot(QVideoSink)
     def setVideoSink(self, sink):
-        if sink is self._sink:
-            return
-        if self._sink is not None:
-            try:
-                self._sink.videoFrameChanged.disconnect(self._sink_frame)
-            except (RuntimeError, TypeError):
-                pass
         self._sink = sink
-        if sink is not None:
-            sink.videoFrameChanged.connect(self._sink_frame)
+        self._frame_tap.watch(sink)  # only the newest frame waits (frame_tap)
 
     @Property(bool, notify=changed)
     def composed(self):

@@ -95,6 +95,42 @@ def test_reflash_with_ours_writes_the_station_key_and_id_before_the_flash(tmp_pa
     assert camera.ran.index(env) < upgrade, "the key is in U-Boot before the flash"
 
 
+def test_an_update_of_ours_to_ours_keeps_the_overlay(tmp_path, monkeypatch):
+    """Owner, 2026-12-07: an update never wipes (no -n): the key, the id, the network and WireGuard stay on the camera,
+    it comes back by itself; nothing is noted as a pending wiped flash."""
+    import test_flash_mark as tfm
+    from camera_reflash import UPDATE, UPGRADE, CameraReflash
+
+    monkeypatch.setattr(own_firmware.firmware_pin, "OWN", {"ssc30kq": {"version": "0.2.1-x"}})
+    marks = tfm.registry(tmp_path)
+
+    def flash(release):
+        camera = tfm.Camera(mark=marks.make([tfm.MAC]), camera_id="c1", release=release)
+        devices = tfm.Devices([{"id": "c1", "host": "192.168.1.10", "deviceGroup": "01", "openipcIdentity": {}}])
+        reflash = CameraReflash(
+            devices,
+            tfm.Passwords(),
+            camera.shell,
+            tfm.Acquisition(tfm.package(tmp_path)),
+            marks,
+            ssh_key=station_ssh_key.StationSshKey(Vault()),
+            run_async=False,
+            sleep=lambda s: None,
+        )
+        reflash._acq.fetch_own = lambda platform: str(reflash._acq.path)
+        reflash.start("c1", "uhyliant")
+        assert reflash.stateFor("c1")["state"] == "done"
+        return camera
+
+    updated = flash(OURS_RELEASE.replace("0.1.0-x", "0.2.0-y"))
+    assert any(UPDATE in c for c in updated.ran) and not any(UPGRADE in c for c in updated.ran)
+    # Not noted as a wipe; only its token, so a camera back at another address is found (camera_add refind).
+    assert not updated.flashing and marks.pending_for("c1", [tfm.MAC]).get("token")
+    # From the official firmware it is still a flash from scratch (-n).
+    wiped = flash(OFFICIAL_RELEASE)
+    assert any(UPGRADE in c for c in wiped.ran) and wiped.flashing
+
+
 def test_reflash_with_ours_stops_without_a_station_key(tmp_path, monkeypatch):
     import test_flash_mark as tfm
     from camera_reflash import CameraReflash

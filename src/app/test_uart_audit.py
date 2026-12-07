@@ -115,13 +115,30 @@ def test_the_audit_sends_no_control_frames():
     session = Session({("/dev/ttyS2", 57600): mavlink_hex()})
     ua.audit(session, pause=lambda s: None)
     for command in session.commands:
-        if command == ua.INFO_COMMAND:
+        if "printf" not in command:
             continue
-        assert "stty -F /dev/tty" in command, command
-        assert "cat /dev/tty" in command, command
         # The only bytes written are the short MSP "who are you?" question, never an RC frame.
-        assert command.count("printf") == 1, command
-        assert f"printf '{MSP_ASK}'" in command, command
+        assert command.count("printf") == 1 and f"printf '{MSP_ASK}' >&4" in command, command
+
+
+def test_an_unknown_stream_is_reported_and_never_switched():
+    import fc_link
+    from test_fc_probe_safety import Camera, Uart, mavlink_bytes
+
+    camera = Camera({"/dev/ttyS2": Uart(57600, stream=mavlink_bytes(), speed=115200), "/dev/ttyS3": Uart()})
+    camera.run_info = camera.run
+
+    def run(command):
+        if command == ua.INFO_COMMAND:
+            return 0, INFO
+        return camera.run_info(command)
+
+    camera.run = run
+    report = ua.audit(camera, bauds=fc_link.AUTO_BAUDS, pause=lambda s: None)
+    row = next(r for r in report["rows"] if r["port"] == "/dev/ttyS2")
+    assert row["stream"] and not row["protocol"]
+    assert camera.under_stream == []
+    assert "невідомий потік" in report["text"] and "вручну" in report["verdict"]["text"]
 
 
 def test_info_is_parsed_without_guessing():

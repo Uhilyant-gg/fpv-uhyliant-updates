@@ -44,7 +44,8 @@ NEW_PASSWORD = "/tmp/.vcam-newpass"  # chpasswd hands a new password to the virt
 PBKDF2_ROUNDS = 100_000
 AGENT_PATH = "/opt/vcam/uhagent"  # the agent's x86-64 build: runs in place of the station's ARM build
 AGENT_UDP_INSIDE = 15770  # the agent listens here; the control-path link passes 5770 to it
-FC_PORT = "/dev/ttyS2"
+FC_PORT = "/dev/ttyS2"  # the MAVLink flight controller (115200, streams)
+MSP_PORT = "/dev/ttyS3"  # a quiet Betaflight (57600, answers only when asked)
 POWER_FLAG = "/tmp/.vcam-power"
 RELOAD_FLAG = "/tmp/.majestic-reload"
 TEMP_FILE = "/etc/vcam/temp"
@@ -336,8 +337,9 @@ esac
 echo "Archive: $archive"
 sleep 2
 echo "Update complete, rebooting"
-# -n: the virtual camera program looks at the package (its own test image of the official firmware or of ours).
-if [ $wipe = 1 ]; then echo "flash $archive" > {POWER_FLAG}; else echo reboot > {POWER_FLAG}; fi
+# The virtual camera program looks at the package (its own test image of the official firmware or of ours): -n = flashed
+# from scratch; without it the new firmware with the overlay kept (an update: settings, keys, id and network stay).
+if [ $wipe = 1 ]; then echo "flash $archive" > {POWER_FLAG}; else echo "update $archive" > {POWER_FLAG}; fi
 """
 
 DATE = """#!/bin/sh
