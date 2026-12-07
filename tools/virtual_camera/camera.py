@@ -319,6 +319,12 @@ class VirtualCamera:
         port.touch()
         self._mount(self.fc.slave_path, port, "--bind")
         self._mount("proc", rootfs.inside(self.root, "/proc"), "-t", "proc")
+        # The kernel command line the real camera's U-Boot gives (the layout sized): the station compares it with
+        # U-Boot's saved bootargs before a flash (camera_reflash.spell_out_layout).
+        line = rootfs.inside(self.root, rootfs.CMDLINE_FILE)
+        line.parent.mkdir(parents=True, exist_ok=True)
+        line.write_text(rootfs.CMDLINE + "\n", encoding="utf-8")
+        self._mount(line, rootfs.inside(self.root, "/proc/cmdline"), "--bind")
 
     def _unmount_camera_own(self):
         """What the camera mounted itself (ZeroTier's peers.d in RAM): gone with the power, as on the camera."""

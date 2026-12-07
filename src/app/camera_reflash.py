@@ -28,6 +28,7 @@ from __future__ import annotations
 import hashlib
 import ipaddress
 import re
+import shlex
 import threading
 import time
 
@@ -66,12 +67,60 @@ TEXT = {
     "failed": "Не вдалося прошити камеру по мережі. Спробуйте ще раз або через адаптер.",
     "refused": "Камера відмовилась записати прошивку, нічого не змінено: ",
     "corrupt": "Прошивка дійшла до камери пошкодженою. Спробуйте ще раз.",
+    "layout": "Камера відмовилась записати прошивку, нічого не змінено: не вдалося прочитати розмітку флешки камери. "
+    "Прошийте її через адаптер.",
 }
 OFFICIAL, OURS = own_firmware.OFFICIAL, own_firmware.OURS
 
 
 def _md5(data: bytes) -> str:
     return hashlib.md5(data).hexdigest()
+
+
+MTDPARTS = re.compile(r"mtdparts=(\S+)")
+SIZE = re.compile(r"(?:0x[0-9a-fA-F]+|[0-9]+[kKmM]?)")
+
+
+class LayoutError(Exception):
+    """The flash layout in U-Boot's settings cannot be made readable for sysupgrade: nothing was changed."""
+
+
+def spell_out_layout(session):
+    """U-Boot's bootargs with the flash layout written out, for OpenIPC's sysupgrade; the old value, or "" if unchanged.
+
+    The owner's SSC30KQ (official 2.6.12.05-lite, 2026-12-07) keeps `mtdparts=…2048k(kernel),${rootmtd}(rootfs),…` in
+    bootargs: U-Boot fills the size in at boot, but sysupgrade v1.0.91 reads the saved text, cannot size «${rootmtd}»
+    and refuses («a flash layout this upgrade cannot turn into the split one … Nothing was written»). The station puts
+    the sizes in, only when the result is exactly the layout the running kernel was given (/proc/cmdline), and reads it
+    back; sysupgrade then rewrites the layout for the new firmware itself. A whole-variable layout (mtdparts=${mtdparts})
+    is left as it is: sysupgrade follows that one.
+    """
+    code, out = session.run("fw_printenv -n bootargs 2>/dev/null")
+    args = str(out or "").strip()
+    found = MTDPARTS.search(args) if code == 0 else None
+    if not found or "$" not in found.group(1) or re.fullmatch(r"\$\{?\w+\}?", found.group(1)):
+        return ""
+    layout = found.group(1)
+    if re.search(r"\$(?!\{\w+\})", layout):
+        raise LayoutError(layout)
+    spelled = layout
+    for name in sorted(set(re.findall(r"\$\{(\w+)\}", layout))):
+        code, value = session.run(f"fw_printenv -n {name} 2>/dev/null")
+        value = str(value or "").strip()
+        if code != 0 or not SIZE.fullmatch(value):
+            raise LayoutError(layout)
+        spelled = spelled.replace("${" + name + "}", value)
+    _, line = session.run("cat /proc/cmdline")
+    running = MTDPARTS.search(str(line or ""))
+    if not running or running.group(1) != spelled:
+        raise LayoutError(layout)
+    new = args[: found.start(1)] + spelled + args[found.end(1) :]
+    session.run(f"fw_setenv bootargs {shlex.quote(new)}")
+    _, back = session.run("fw_printenv -n bootargs 2>/dev/null")
+    if str(back or "").strip() != new:
+        session.run(f"fw_setenv bootargs {shlex.quote(args)}")
+        raise LayoutError(layout)
+    return args
 
 
 def _reason(log: str) -> str:
@@ -114,6 +163,7 @@ class CameraReflash(QObject):
         self._ssh_key = ssh_key  # the station's SSH key: our firmware takes keys only (own_firmware)
         self._run_async, self._sleep, self._clock = run_async, sleep, clock
         self._states = {}  # device id -> {"state": working/done/failed, "text"}
+        self._old_bootargs = ""  # U-Boot's bootargs before spell_out_layout, put back when sysupgrade refuses
         self._done.connect(self._finish)
         self._say.connect(self._progress)
 
@@ -222,6 +272,11 @@ class CameraReflash(QObject):
         if str(out).strip() != _md5(package):
             session.run(f"rm -f {PACKAGE}")
             return {"state": "failed", "text": TEXT["corrupt"]}
+        try:
+            self._old_bootargs = spell_out_layout(session)
+        except LayoutError:
+            session.run(f"rm -f {PACKAGE}")
+            return {"state": "failed", "text": TEXT["layout"]}
         # A token in U-Boot's settings (the wipe keeps them) finds the camera wherever it comes back, and U-Boot
         # keeps its MAC when it has none of its own (camera_refind).
         if key_line:
@@ -262,6 +317,8 @@ class CameraReflash(QObject):
         """sysupgrade wrote nothing: the pending flash is dropped and the camera's own reason is said."""
         self._marks.drop_pending(self._marks.pending_for(device_id))
         try:
+            if self._old_bootargs:  # nothing was written: U-Boot's settings as they were
+                session.run(f"fw_setenv bootargs {shlex.quote(self._old_bootargs)}")
             session.run(f"rm -f {flash_mark.FLASHING_FILE} {PACKAGE}")
         except Exception:  # noqa: BLE001 - the reason is what matters
             pass
