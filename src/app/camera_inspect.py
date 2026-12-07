@@ -119,11 +119,12 @@ def parse_release(text: str) -> dict:
     name = values.get("NAME", "")
     if values.get("OPENIPC_VERSION") and name.lower() in ("", "buildroot"):
         name = "OpenIPC"
-    return {
-        "firmware": name,
-        "variant": values.get("BUILD_OPTION", ""),
-        "version": values.get("OPENIPC_VERSION") or values.get("VERSION_ID", ""),
-    }
+    variant = values.get("BUILD_OPTION", "")
+    version = values.get("OPENIPC_VERSION") or values.get("VERSION_ID", "")
+    if variant.lower() == "uhyliant" and values.get("UHYLIANT_VERSION"):
+        # Our own image (own_firmware): its own version, not the OpenIPC base it was built from.
+        name, version = "Наша прошивка", values["UHYLIANT_VERSION"]
+    return {"firmware": name, "variant": variant, "version": version}
 
 
 def parse_flash_mb(text: str) -> int:
@@ -257,7 +258,8 @@ def summary(facts: dict) -> str:
     if not facts:
         return ""
     parts = []
-    name = " ".join(x for x in (facts.get("firmware"), facts.get("variant"), facts.get("version")) if x)
+    variant = "" if str(facts.get("variant", "")).lower() == "uhyliant" else facts.get("variant")
+    name = " ".join(x for x in (facts.get("firmware"), variant, facts.get("version")) if x)
     if name:
         parts.append(name)
     if facts.get("flashMb"):

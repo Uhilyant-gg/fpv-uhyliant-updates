@@ -921,7 +921,15 @@ class ConnectionsRuntime(QObject):
     # --- read facts from the camera itself ------------------------------------------
     def _auto_inspect(self, device_id):
         """Read the camera's IDs and facts whenever it is reachable, so nobody types them."""
-        if self._camera_inspect is None or self._listening_paused or device_id in self._inspect_busy:
+        if self._camera_inspect is None or device_id in self._inspect_busy:
+            return
+        # While the video plays the station leaves the camera alone (pauseListening) — but our firmware's video is
+        # always pushed, so it plays from the start: what was never read (firmware version, video settings) is read
+        # once even then (2.0.62: «ПЗ камери: версію ще не прочитано» on our firmware).
+        facts = (self._addresses.get(device_id) or {}).get("facts") or {}
+        # Facts kept from the official firmware before the camera was flashed with ours do not count.
+        known = bool(facts) and (not self._ours(device_id) or str(facts.get("variant", "")).lower() == "uhyliant")
+        if self._listening_paused and (known or not self._ours(device_id)):
             return
         statuses = self._statuses.get(device_id, {})
         if statuses.get("local", {}).get("state") == "available":
@@ -953,6 +961,8 @@ class ConnectionsRuntime(QObject):
         import camera_inspect as ci
 
         self._inspect_busy.discard(device_id)
+        if self._listening_paused and self._camera_inspect_close is not None:
+            self._camera_inspect_close()  # a read while the video plays: the session does not stay open
         if result.get("state") != "read" or device_id not in self._statuses:
             return
         self._inspect_at[device_id] = (self._clock(), True)

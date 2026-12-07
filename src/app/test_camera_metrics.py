@@ -91,3 +91,14 @@ def test_our_firmware_is_never_polled_over_the_network():
     metrics = cm.CameraMetrics(devices, connections, fetcher=lambda h: asked.append(h) or {}, run_async=False)
     metrics.poll()
     assert asked == []
+
+
+def test_our_agents_own_count_and_other_encoder_names_are_kbit_per_second():
+    """Our firmware: Waybeam has no /metrics, the agent sends «venc0_bitrate_kbps N» it counted itself (bytes × 8 /
+    ms = kbit/s). A byte counter or a bits-per-second line never shows as kbit/s ×8 or ×1000."""
+    from camera_metrics import parse_sent
+
+    assert parse_sent("venc0_bitrate_kbps 4012\n") == {"0": 4012}
+    assert parse_sent("venc_bitrate_bps{chn=\"0\"} 4096000\n") == {"0": 4096}
+    assert parse_sent("venc0_bitrate_mbps 4.1\n") == {"0": 4100}
+    assert parse_sent("venc0_bytes_total 26100000\nvenc0_frames_total 9000\n") == {}, "counters are not a bitrate"

@@ -611,6 +611,28 @@ def test_flight_closes_camera_sessions_and_stops_reading(inspect_runtime):
     assert len(rt.calls) == 2
 
 
+def test_our_firmware_is_read_once_while_its_video_plays(inspect_runtime):
+    """Our firmware's video is always pushed (paused from the start): its version is still read, once."""
+    rt = inspect_runtime
+    closed = []
+    rt._camera_inspect_close = lambda: closed.append(True)
+    rt._devices.items[0]["openipcIdentity"] = {"prepared": {"ours": True}}
+    rt.prober.reachable = {"192.168.1.10": 4}
+    rt.facts = dict(FACTS, variant="OpenIPC-old")  # kept from the official firmware: not ours, read again
+    rt._apply_inspect("c1", "local", {"state": "read", **rt.facts})
+    rt._rebuild()
+    rt.pauseListening()
+    closed.clear()
+    rt.clock.now += 5
+    rt.facts = dict(FACTS, firmware="Наша прошивка", variant="uhyliant", version="0.2.0-a1261e7")
+    rt.refresh()
+    assert len(rt.calls) == 1 and closed == [True], "read once, the session closed after it"
+    assert rt.cameraFacts["c1"]["summary"].startswith("Наша прошивка 0.2.0-a1261e7")
+    rt.clock.now += 5
+    rt.refresh()
+    assert len(rt.calls) == 1, "known now: left alone while the video plays"
+
+
 class FakeRelay:
     made = []
 
