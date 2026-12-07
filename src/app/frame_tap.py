@@ -11,7 +11,7 @@ one. So at most one frame per watcher waits, however long the screen's thread is
 
 import threading
 
-from PySide6.QtCore import QObject, QThread, Qt, Signal
+from PySide6.QtCore import QObject, Qt, Signal
 
 
 class LatestFrame(QObject):
@@ -20,6 +20,9 @@ class LatestFrame(QObject):
     def __init__(self, handler, parent=None):
         super().__init__(parent)
         self._handler = handler
+        # Made on the screen's thread. A plain Python check: QThread.currentThread() in the pacing thread would
+        # make Qt wrap a foreign thread for every watcher (a CI test hung on such a wrapper).
+        self._owner = threading.get_ident()
         self._lock = threading.Lock()
         self._frame = None
         self._waiting = False
@@ -48,7 +51,7 @@ class LatestFrame(QObject):
 
     def _take(self, frame):
         """In the thread that put the frame into the sink."""
-        if QThread.currentThread() == self.thread():
+        if threading.get_ident() == self._owner:
             self._handler(frame)  # already on the screen's thread: at once, as before
             return
         with self._lock:
