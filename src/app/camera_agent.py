@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import os
 import socket
 import struct
@@ -811,6 +812,7 @@ class CameraAgent(QObject):
                 wait = self._encoder_waits.pop(answer["seq"], None)
                 if wait is not None:
                     wait["status"] = answer["status"]
+                    wait["body"] = answer["body"]
                     wait["event"].set()
                 continue
             status = parse_status(data, self._key)
@@ -872,6 +874,25 @@ class CameraAgent(QObject):
         self._encoder_out.emit(path, wait)
         wait["event"].wait(wait_s)
         return wait["status"]
+
+    def encoder_json(self, host, path, wait_s: float = ENCODER_WAIT_S) -> dict | None:
+        """One request to the camera's encoder through the agent and its JSON answer (the agent passes ≤600 bytes).
+        Only from a worker thread (it waits). None = not ours / no answer / not JSON; {"httpStatus": N, ...} else."""
+        if not self.runs_ours_at(host) or threading.current_thread() is threading.main_thread():
+            return None
+        wait = {"event": threading.Event(), "status": 0, "body": "", "host": host, "at": time.monotonic()}
+        self._encoder_out.emit(path, wait)
+        wait["event"].wait(wait_s)
+        if not wait["status"]:
+            return None
+        try:
+            data = json.loads(wait["body"] or "{}")
+        except ValueError:
+            return None
+        if not isinstance(data, dict):
+            return None
+        data["httpStatus"] = wait["status"]
+        return data
 
     def encoder_call(self, host, path) -> dict | None:
         """KeyFrameRequester / CameraApi.call on our firmware: {"state": ...}, or None = not ours (the old way)."""

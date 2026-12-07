@@ -135,6 +135,8 @@ class VirtualCamera:
         self._watch_stop = threading.Event()
         self.store = None
         self.encoder = None  # Waybeam (our image)
+        self.pip = None  # its picture-in-picture module (our image)
+        self.usb_camera = ""  # what is plugged into the camera's USB: "", "yuyv", "mjpg" (console `usb`)
         self.firmware = self._load_firmware()
         self.streamer = None
         self.control = None
@@ -285,6 +287,7 @@ class VirtualCamera:
             },
             "encoder": self.encoder.snapshot() if self.ours and self.encoder else None,
             "night": self.night,
+            "pip": self.pip.status() if self.ours and self.pip else None,
             "fc": self.fc.state(),
             "scenarios": self.scenarios.describe(),
             "files": {
@@ -356,6 +359,9 @@ class VirtualCamera:
         rootfs.check_not_standalone(self.root)
         self.store = majestic.Store(rootfs.inside(self.root, "/etc/majestic.yaml"))
         self.encoder = waybeam.Encoder(rootfs.inside(self.root, waybeam.CONFIG)) if self.ours else None
+        self.pip = (
+            waybeam.Pip(rootfs.inside(self.root, waybeam.PIP_CONFIG), lambda: self.usb_camera) if self.ours else None
+        )
 
     # --- processes in the camera --------------------------------------------------------------------
     def _camera_pids(self) -> list[int]:

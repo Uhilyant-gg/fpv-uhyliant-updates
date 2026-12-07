@@ -754,6 +754,10 @@ def main():
         lambda host, path, _api=video_presets.CameraApi(): camera_agent.encoder_call(host, path)
         or _api.call(host, http_logins_for(host), path),
     )
+    from camera_pip import CameraPip
+
+    # Picture-in-picture from a USB camera on our own firmware (owner, 2026-12-07): composed on the camera.
+    camera_pip = CameraPip(d, connections, camera_agent)
     from radio_setup import RadioSetup
     from video_delay import VideoDelayMeter
 
@@ -768,7 +772,7 @@ def main():
         decode_probe.start()
 
     radio_setup = RadioSetup()
-    app._runtime_refs = app._runtime_refs + (camera_night, radio_setup, video_delay, decode_probe)
+    app._runtime_refs = app._runtime_refs + (camera_night, camera_pip, radio_setup, video_delay, decode_probe)
     v.host_resolver = connections.host_for
     secondary.host_resolver = connections.host_for
     v.push_resolver = connections.push_url_for
@@ -995,6 +999,7 @@ def main():
         ('fcLink', fc_link),
         ('controllerActions', controller_actions),
         ('cameraNight', camera_night),
+        ('cameraPip', camera_pip),
         ('radioSetup', radio_setup),
         ('videoDelay', video_delay),
         ('fcPortBridge', fc_port_bridge),

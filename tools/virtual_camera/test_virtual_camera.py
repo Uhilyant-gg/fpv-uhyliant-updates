@@ -509,3 +509,32 @@ def test_waybeam_api_sets_live_values_and_refuses_bad_ones(tmp_path):
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_pip_stand_in_keeps_settings_and_reports_the_usb_camera(tmp_path):
+    from virtual_camera import waybeam
+
+    usb = {"kind": ""}
+    path = tmp_path / "uhpip.conf"
+    pip = waybeam.Pip(path, lambda: usb["kind"])
+    status = pip.status()
+    assert (status["enabled"], status["swap"], status["size"]) == (True, False, 30)
+    assert status["usb"]["present"] is False and status["error"] == "no-usb" and status["active"] is False
+
+    assert pip.apply("enabled=0&size=45")[0] == 200
+    again = waybeam.Pip(path, lambda: usb["kind"]).status()
+    assert (again["enabled"], again["size"]) == (False, 45)
+
+    assert pip.apply("swap=toggle")[1]["swap"] is True
+    assert pip.apply("size=99")[0] == 400
+    assert pip.status()["size"] == 45
+
+    usb["kind"] = "yuyv"
+    pip.apply("enabled=1")
+    status = pip.status()
+    assert status["active"] is True and status["fps"] == 10.0 and status["usb"]["supported"] is True
+
+    usb["kind"] = "mjpg"
+    status = pip.status()
+    assert status["usb"]["present"] is True and status["usb"]["supported"] is False
+    assert status["error"] == "format" and status["active"] is False

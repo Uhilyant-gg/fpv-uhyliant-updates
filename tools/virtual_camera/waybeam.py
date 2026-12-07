@@ -7,6 +7,9 @@ push to ``outgoing.server`` while ``outgoing.enabled`` is true. Its HTTP API is 
 GET /api/v1/set?video0.bitrate=3000   applied live ({"ok": true, ...}; 409 for a bad value or an unknown key)
 GET /api/v1/get?video0.bitrate        {"ok": true, "key": ..., "value": ...}
 GET /request/idr                      a full frame now
+GET /api/v1/pip?enabled=1&swap=0&size=30   picture-in-picture with a USB camera (our module in Waybeam): state, and
+                                      changes (400 for a bad key/value); the USB camera is «plugged in» from the
+                                      console (`usb yuyv|mjpg|вимк`). The picture itself is not composed here.
 
 The file keeps the layout of ``json.dumps(indent=2)`` with two levels («section» → «key: value»), which is what the
 ``json_cli`` stand-in (rootfs.JSON_CLI) reads and writes.
@@ -132,6 +135,78 @@ class Encoder:
             return target(self.live)
 
 
+PIP_CONFIG = "/etc/uhpip.conf"
+PIP_USB = {
+    "yuyv": {"name": "USB 2.0 Video Capture", "format": "YUYV", "width": 720, "height": 576, "fps": 25, "ok": True},
+    "mjpg": {"name": "HD Webcam", "format": "MJPG", "width": 0, "height": 0, "fps": 0, "ok": False},
+}
+
+
+class Pip:
+    """The camera's picture-in-picture module (uh_pip.c), as the station sees it through the agent: the same
+    answers, settings kept in /etc/uhpip.conf (default: on, not swapped, 30 %)."""
+
+    def __init__(self, path: Path, usb=lambda: ""):
+        self.path = Path(path)
+        self.usb = usb  # → "", "yuyv" or "mjpg": what is plugged into the camera's USB now
+        self._lock = threading.Lock()
+        self.settings = {"enabled": True, "swap": False, "size": 30}
+        try:
+            for line in self.path.read_text(encoding="utf-8").splitlines():
+                key, _, value = line.partition("=")
+                if key in ("enabled", "swap"):
+                    self.settings[key] = value.strip() == "1"
+                elif key == "size" and value.strip().isdigit():
+                    self.settings["size"] = max(15, min(50, int(value)))
+        except OSError:
+            pass
+
+    def _save(self):
+        s = self.settings
+        text = f"enabled={int(s['enabled'])}\nswap={int(s['swap'])}\nsize={s['size']}\n"
+        self.path.write_text(text, encoding="utf-8")
+
+    def apply(self, query: str) -> tuple[int, dict]:
+        with self._lock:
+            new = dict(self.settings)
+            for key, value in urllib.parse.parse_qsl(query, keep_blank_values=True):
+                if key == "enabled" and value in ("0", "1", "true", "false", "on", "off"):
+                    new["enabled"] = value in ("1", "true", "on")
+                elif key == "swap" and value in ("0", "1", "true", "false", "on", "off", "toggle"):
+                    new["swap"] = (not new["swap"]) if value == "toggle" else value in ("1", "true", "on")
+                elif key == "size" and value.isdigit() and 15 <= int(value) <= 50:
+                    new["size"] = int(value)
+                else:
+                    return 400, {"ok": False, "error": f"bad {key}"}
+            if new != self.settings:
+                self.settings = new
+                self._save()
+        return 200, self.status()
+
+    def status(self) -> dict:
+        kind = self.usb()
+        usb = PIP_USB.get(kind)
+        with self._lock:
+            s = dict(self.settings)
+        active = bool(usb and usb["ok"] and s["enabled"])
+        error = "no-usb" if not usb else ("format" if not usb["ok"] else "")
+        return {
+            "ok": True,
+            **s,
+            "usb": {
+                "present": bool(usb),
+                "supported": bool(usb and usb["ok"]),
+                **{
+                    k: (usb or {}).get(k, "" if k in ("name", "format") else 0)
+                    for k in ("name", "format", "width", "height", "fps")
+                },
+            },
+            "active": active,
+            "fps": (10.0 if s["swap"] else 15.0) if active else 0.0,
+            "error": error,
+        }
+
+
 def handler(camera):
     class Waybeam(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -165,6 +240,8 @@ def handler(camera):
                     if status != 200:
                         return self._send(status, answer)
                 return self._send(200, answer)
+            if path == "/api/v1/pip" and camera.pip is not None:
+                return self._send(*camera.pip.apply(query))
             if path == "/api/v1/get":
                 return self._send(*encoder.get(urllib.parse.unquote(query.split("=", 1)[0])))
             return self._send(404, {"ok": False, "error": "not found"})
