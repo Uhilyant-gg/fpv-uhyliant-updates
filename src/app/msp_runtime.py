@@ -5,7 +5,7 @@ import struct, threading, time
 from dataclasses import dataclass
 from PySide6.QtCore import QCoreApplication, QObject, Property, Qt, QTimer, Signal, Slot
 
-from osd_displayport import MSP_DISPLAYPORT, DisplayPortScreen
+from osd_displayport import MSP_DISPLAYPORT, MSP_OSD_CANVAS, DisplayPortScreen
 
 MSP_API_VERSION = 1
 MSP_FC_VARIANT = 2
@@ -273,6 +273,9 @@ class MspRuntime(QObject):
             self._api_version = f'{payload[1]}.{payload[2]}'
         elif command == MSP_FC_VARIANT and len(payload) >= 4:
             self._fc_variant = payload[:4].decode('ascii', 'replace')
+            self.displayport.set_variant(self._fc_variant)  # its OSD font and canvas numbering
+        elif command == MSP_OSD_CANVAS and len(payload) >= 2:
+            self.displayport.set_canvas(payload[0], payload[1])
         elif command == MSP_FC_VERSION and len(payload) >= 3:
             self._fc_version = '.'.join(str(v) for v in payload[:3])
         elif command in (MSP_STATUS, MSP_STATUS_EX) and len(payload) >= 10:
