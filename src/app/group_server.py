@@ -1129,7 +1129,7 @@ class GroupServerState:
         return 200, self.flash_trust()
 
     # --- the group's one camera password (owner, 2026-12-06: option «Б») ------------------
-    def camera_password(self, node, rotate=False):
+    def camera_password(self, node, rotate=False, password=''):
         """The group's camera passwords (newest last) for a station of the group; sealed with the other secrets,
         made on first use. rotate: «Втрачено» on any station of the group — a new one at once."""
         import camera_passwords as cp
@@ -1138,7 +1138,14 @@ class GroupServerState:
             if self.member(node) is None:
                 return 403, {'error': 'member'}
             gens = cp.clean_gens((self.keys.get('cameraPassword') or {}).get('gens'))
-            if rotate or not gens:
+            if password and cp.valid(password) and (not gens or gens[-1]['p'] != password):
+                # The owner's own password (camera_passwords, set on the server's own station only).
+                gens = [g for g in gens if g['p'] != password] + [{'p': password, 'at': int(self.clock())}]
+                gens = gens[-cp.KEEP :]
+                self.keys['cameraPassword'] = {'gens': gens}
+                if not self.sealed.save(self.keys) and self.sealed.persistent:
+                    return 503, {'error': 'vault'}
+            elif rotate or not gens:
                 gens = (gens + [{'p': cp.new_password(), 'at': int(self.clock())}])[-cp.KEEP :]
                 self.keys['cameraPassword'] = {'gens': gens}
                 if not self.sealed.save(self.keys) and self.sealed.persistent:

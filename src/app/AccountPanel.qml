@@ -117,6 +117,73 @@ Item {
   }
 
   Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.line; Layout.topMargin: 8 }
+  // The owner's own password for all cameras (owner, 2026-12-07): kept in Windows' vault, put on every camera.
+  ColumnLayout {
+   id: cameraPassword
+   objectName: "accountCameraPassword"
+   visible: typeof cameraPasswords !== "undefined" && cameraPasswords !== null
+   readonly property bool isSet: visible && cameraPasswords.ownPassword
+   property bool editing: false
+   property bool show: false
+   property string message: ""
+   Layout.fillWidth: true
+   spacing: 8
+   Text { text: "Пароль камер"; color: theme.text; font.pixelSize: 16; font.bold: true }
+   RowLayout {
+    visible: !cameraPassword.editing
+    Layout.fillWidth: true
+    Text {
+     objectName: "accountCameraPasswordState"
+     text: cameraPassword.isSet ? "Свій пароль задано ✓ — станція ставить його на всі камери." : "Станція ставить на камери свій випадковий пароль."
+     color: theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
+    }
+    Text { visible: cameraPassword.message !== ""; text: cameraPassword.message; color: theme.ok; font.pixelSize: 13 }
+    Button {
+     objectName: "accountCameraPasswordChange"
+     text: cameraPassword.isSet ? "Змінити" : "Задати свій"
+     Layout.preferredHeight: theme.target
+     onClicked: { cameraPassword.message = ""; cameraPassword.editing = true }
+    }
+   }
+   RowLayout {
+    visible: cameraPassword.editing
+    Layout.fillWidth: true
+    spacing: 6
+    TextField {
+     id: cameraPasswordField; objectName: "accountCameraPasswordField"
+     echoMode: cameraPassword.show ? TextInput.Normal : TextInput.Password
+     placeholderText: "8–64 латинські літери й цифри"; maximumLength: 64; Layout.fillWidth: true
+    }
+    Button {
+     Layout.preferredWidth: 40; Layout.preferredHeight: 40
+     Accessible.name: cameraPassword.show ? "Сховати пароль" : "Показати пароль"
+     ToolTip.visible: hovered; ToolTip.text: Accessible.name
+     onClicked: cameraPassword.show = !cameraPassword.show
+     contentItem: Item { SidebarIcon { anchors.centerIn: parent; width: 20; height: 20; kind: cameraPassword.show ? "eye-off" : "eye"; color: theme.text } }
+    }
+    Button { text: "Скасувати"; flat: true; onClicked: { cameraPasswordField.text = ""; cameraPassword.show = false; cameraPassword.message = ""; cameraPassword.editing = false } }
+    Button {
+     objectName: "accountCameraPasswordSave"
+     text: "Зберегти"
+     Layout.preferredHeight: theme.target
+     onClicked: {
+      var e = cameraPasswords.setOwnPassword(cameraPasswordField.text)
+      if (e !== "") { cameraPassword.message = ""; cameraPasswordError.text = e; return }
+      cameraPasswordField.text = ""; cameraPassword.show = false; cameraPasswordError.text = ""
+      cameraPassword.message = "Збережено."
+      cameraPassword.editing = false
+     }
+    }
+   }
+   Text { id: cameraPasswordError; visible: cameraPassword.editing && text !== ""; color: theme.bad; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+   Text {
+    visible: cameraPassword.editing
+    text: "Станція збереже його в сховищі паролів Windows і сама поставить на всі камери, коли вони на землі."
+    color: theme.textFaint; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true
+   }
+  }
+
+  Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.line; Layout.topMargin: 8 }
   // Deleting the account from this station (asked with its password).
   ColumnLayout {
    id: danger

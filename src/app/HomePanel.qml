@@ -490,26 +490,17 @@ Item {
            color: serverRow.modelData.status === "declined" ? theme.bad : theme.textDim
            font.pixelSize: 12; elide: Text.ElideRight; Layout.fillWidth: true
           }
-          // The own server's invitation code, ready to copy.
-          RowLayout {
+          // The own server's invitation code: only a copy button (owner, 2026-12-07: never shown).
+          Button {
            id: inviteRow
-           objectName: "serverInvite"
+           objectName: "serverInviteCopy"
            visible: serverRow.showCode
-           spacing: 6
            Layout.topMargin: 4
            property bool copied: false
-           Text { text: "Код:"; color: theme.textDim; font.pixelSize: 12 }
-           Text { text: groupServer.inviteCode; color: theme.text; font.pixelSize: 13; font.bold: true; font.family: "Consolas"; font.letterSpacing: 1 }
-           Button {
-            objectName: "serverInviteCopy"
-            flat: true
-            Layout.preferredWidth: 30; Layout.preferredHeight: 26
-            Accessible.name: "Копіювати код"
-            onClicked: { groupServer.copyInviteCode(); inviteRow.copied = true; inviteCopied.restart() }
-            contentItem: Text { text: inviteRow.copied ? "✓" : "⧉"; color: inviteRow.copied ? theme.ok : theme.text; font.pixelSize: 15; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-            ToolTip.visible: hovered; ToolTip.text: inviteRow.copied ? "Скопійовано" : "Копіювати код запрошення"
-            Timer { id: inviteCopied; interval: 2000; onTriggered: inviteRow.copied = false }
-           }
+           text: copied ? "✓ Скопійовано" : "⧉ Копіювати код запрошення"
+           Accessible.name: "Копіювати код запрошення"
+           onClicked: { groupServer.copyInviteCode(); inviteRow.copied = true; inviteCopied.restart() }
+           Timer { id: inviteCopied; interval: 2000; onTriggered: inviteRow.copied = false }
           }
          }
          Text { visible: serverRow.modelData.active; text: "✓"; color: theme.accent; font.pixelSize: 16; font.bold: true; Layout.alignment: Qt.AlignTop; Layout.topMargin: 14 }
