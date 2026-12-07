@@ -3,7 +3,7 @@
     cd tools && sudo python3 -m virtual_camera [--state DIR] [--agent build/uhagent-x86_64]
 
 На ПК власника — через tools/virtual_camera/start.ps1 (WSL). Команди в консолі (і через POST /vcam/cmd на 8099):
-    стан | вимкнути | увімкнути | перезавантажити | скинути [повністю]
+    стан | вимкнути | увімкнути | перезавантажити | скинути [повністю] | прошити наша|офіційна
     відео втрати 5 затримка 50 тремтіння 10 | керування втрати 5 затримка 50 тремтіння 10
     температура 85 | ніч | сценарій [<назва> [вимк]] | команда <shell> | журнал | вихід
 """
@@ -37,6 +37,7 @@ HELP = """Команди:
   скинути                      заводський стан: без пароля (чекає першого налаштування), без ID, агента, сторожа
   налаштувати <пароль>         «перше налаштування» на сторінці камери (робить людина; ≥8 символів)
   скинути повністю             те саме + новий SSH-ключ (як після перепрошивки: станція скаже «небезпечно»)
+  прошити наша | офіційна      перепрошити з нуля (наша: без пароля, вхід лише ключем з U-Boot uh_keys)
   відео втрати 5 затримка 50 тремтіння 10      погіршити відео (%, мс, ±мс; 0 = без погіршення)
   керування втрати 5 затримка 50 тремтіння 10  погіршити канал керування (агент)
   температура 85               температура чипа, яку бачить станція
@@ -68,6 +69,12 @@ def command(camera, line: str) -> str:
     if head in ("налаштувати", "setup"):
         password = " ".join(words[1:]).strip()
         return "Пароль задано." if camera.claim(password) else "Не вийшло: пароль вже задано або коротший за 8."
+    if head in ("прошити", "flash"):
+        kind = firmware.OURS if len(words) > 1 and words[1].lower() in ("наша", "ours", "uhyliant") else None
+        if kind is None and not (len(words) > 1 and words[1].lower() in ("офіційна", "official")):
+            return "прошити наша | прошити офіційна"
+        camera.flash(kind or firmware.OFFICIAL)
+        return "Прошито: " + ("наша прошивка (вхід лише ключем станції)." if kind else "офіційна OpenIPC.")
     if head in ("скинути", "reset"):
         full = len(words) > 1 and words[1].lower() in ("повністю", "full")
         camera.factory_reset(new_key=full)
@@ -121,12 +128,13 @@ def admin(camera, port=ADMIN_PORT):
                 return self._send(200, json.dumps(camera.status(), ensure_ascii=False))
             if self.path == "/vcam/events":
                 return self._send(200, json.dumps(list(camera.events), ensure_ascii=False))
-            if self.path == firmware.PATH:  # the test firmware for the station's «прошити з нуля» (firmware.py)
+            package = firmware.PACKAGES.get(self.path)
+            if package is not None:  # the test firmware for the station's «прошити з нуля» (firmware.py)
                 self.send_response(200)
                 self.send_header("Content-Type", "application/octet-stream")
-                self.send_header("Content-Length", str(len(firmware.PACKAGE)))
+                self.send_header("Content-Length", str(len(package)))
                 self.end_headers()
-                self.wfile.write(firmware.PACKAGE)
+                self.wfile.write(package)
                 return None
             return self._send(404, "{}")
 
@@ -201,7 +209,11 @@ def main(argv=None) -> int:
     admin(camera)
     print(
         f"Віртуальна камера працює: {camera.ip} (MAC {camera.mac}), "
-        + ("пароль задано" if camera.claimed() else "чекає першого налаштування (/setup.html)")
+        + (
+            "наша прошивка (вхід лише ключем)"
+            if camera.ours
+            else ("пароль задано" if camera.claimed() else "чекає першого налаштування (/setup.html)")
+        )
     )
     print(f"У станції: «Пристрої» → додати вручну → {camera.ip}. Керування: http://{camera.ip}:{ADMIN_PORT}")
     sys.stdout.flush()

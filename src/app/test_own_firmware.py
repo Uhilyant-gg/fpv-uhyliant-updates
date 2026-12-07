@@ -149,7 +149,7 @@ def test_our_image_with_the_id_from_its_first_start_is_still_taken_as_wiped(tmp_
 
     monkeypatch.setattr(own_firmware.firmware_pin, "OWN", {"ssc30kq": {"version": "0.1.0-x"}})
     binary = tmp_path / "uhagent-armv7"
-    binary.write_bytes(b"ELF uhagent")
+    binary.write_bytes(b"\x7fELF uhagent")
     marks = tfm.registry(tmp_path)
     marks.add_pending("c1", [tfm.MAC], "network")
     camera = tfm.Camera(camera_id="c1", release=OURS_RELEASE)
@@ -183,3 +183,51 @@ def test_a_camera_with_another_build_of_ours_needs_a_flash(tmp_path, monkeypatch
     prep, devices, _ = tfm.prepare(binary, camera, marks)
     prep.check()
     assert devices.prepared == {} and prep.flashFor("c1")["way"] == "network"
+
+
+def test_release_ok_takes_the_virtual_image_of_ours_only_from_a_virtual_camera():
+    virtual = "BUILD_OPTION=uhyliant\nUHYLIANT_VERSION=0.0-virtual\n"
+    assert own_firmware.firmware_pin.VIRTUAL_OWN == {"version": "0.0-virtual"}
+    assert own_firmware.firmware_pin.release_ok(virtual, virtual=True)
+    assert not own_firmware.firmware_pin.release_ok(virtual), "never from a real camera"
+    assert not own_firmware.firmware_pin.release_ok(virtual.replace("0.0-virtual", "0.0-other"), virtual=True)
+
+
+def test_reflash_with_ours_takes_the_virtual_camera_s_image_of_ours(tmp_path, monkeypatch):
+    """The virtual camera offers an image of ours too: chosen «Наша», the station sends that one (with the key in
+    U-Boot), never our real release or the official one."""
+    import test_flash_mark as tfm
+    from camera_reflash import CameraReflash
+
+    monkeypatch.setattr(own_firmware.firmware_pin, "OWN", {"ssc30kq": {"version": "0.1.0-x"}})
+    key = station_ssh_key.StationSshKey(Vault())
+    asked = []
+    test = str(tfm.package(tmp_path))
+
+    class Acquisition(tfm.Acquisition):
+        def fetch_own(self, platform):
+            raise AssertionError("the virtual camera's own image is used")
+
+        def fetch_package(self, platform, sensor):
+            raise AssertionError("the official firmware must not be fetched")
+
+    def test_package(host, ours=False):
+        asked.append((host, ours))
+        return test
+
+    camera = tfm.Camera()
+    devices = tfm.Devices([{"id": "c1", "host": "192.168.1.10", "deviceGroup": "01", "openipcIdentity": {}}])
+    reflash = CameraReflash(
+        devices,
+        tfm.Passwords(),
+        camera.shell,
+        Acquisition(tfm.package(tmp_path)),
+        tfm.registry(tmp_path),
+        test_package=test_package,
+        ssh_key=key,
+        run_async=False,
+        sleep=lambda s: None,
+    )
+    reflash.start("c1", "uhyliant")
+    assert asked == [("192.168.1.10", True)] and reflash.stateFor("c1")["state"] == "done"
+    assert any(c.startswith("fw_setenv uh_keys") for c in camera.ran), "our image still gets the station's key"

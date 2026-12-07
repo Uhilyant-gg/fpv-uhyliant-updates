@@ -49,6 +49,8 @@ OWN_RELEASES = "/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/"
 VARIANTS = ("lite", "ultimate", "neo", "fpv")
 # The virtual camera's own test firmware (tools/virtual_camera): accepted only from a camera that answers as virtual.
 VIRTUAL = {"version": "2.6.virtual", "variant": "fpv", "build": "virtual-ssc30kq-fpv"}
+# The virtual camera's image of ours (tools/virtual_camera, «our firmware» mode): only from a virtual camera too.
+VIRTUAL_OWN = {"version": "0.0-virtual"}
 # Saved in «Підготовка» (prepared["fw"]): a station with another pin checks every camera again.
 TAG = ",".join(sorted(f"{chip}:{pin['version']}-{pin['variant']}" for chip, pin in [*PINNED.items(), *OWN.items()]))
 RELEASE_COMMAND = "cat /etc/os-release 2>/dev/null"
@@ -116,7 +118,8 @@ def release_ok(text, virtual=False) -> bool:
         return False
     if values.get("BUILD_OPTION", "").lower() == "uhyliant":
         # Ours: the exact version of a pinned image of ours (its os-release names it, UHYLIANT_VERSION).
-        return any(values.get("UHYLIANT_VERSION") == pin["version"] for pin in OWN.values())
+        own = list(OWN.values()) + ([VIRTUAL_OWN] if virtual else [])
+        return any(values.get("UHYLIANT_VERSION") == pin["version"] for pin in own)
     option = values.get("BUILD_OPTION", "").lower()
     every = " ".join(values.get(k, "") for k in ("OPENIPC_VERSION", "BUILD_ID", "GITHUB_VERSION")).lower()
     builds = list(PINNED.values()) + ([VIRTUAL] if virtual else [])
