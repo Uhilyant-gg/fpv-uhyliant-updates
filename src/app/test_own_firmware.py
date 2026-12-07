@@ -124,7 +124,8 @@ def test_an_update_of_ours_to_ours_keeps_the_overlay(tmp_path, monkeypatch):
 
     updated = flash(OURS_RELEASE.replace("0.1.0-x", "0.2.0-y"))
     assert any(UPDATE in c for c in updated.ran) and not any(UPGRADE in c for c in updated.ran)
-    assert not updated.flashing and marks.pending_for("c1", [tfm.MAC]) in (None, {})
+    # Not noted as a wipe; only its token, so a camera back at another address is found (camera_add refind).
+    assert not updated.flashing and marks.pending_for("c1", [tfm.MAC]).get("token")
     # From the official firmware it is still a flash from scratch (-n).
     wiped = flash(OFFICIAL_RELEASE)
     assert any(UPGRADE in c for c in wiped.ran) and wiped.flashing
@@ -318,11 +319,11 @@ def test_our_camera_without_a_hub_is_still_ready(tmp_path, monkeypatch):
 
 
 def test_release_ok_takes_the_virtual_image_of_ours_only_from_a_virtual_camera():
-    virtual = "BUILD_OPTION=uhyliant\nUHYLIANT_VERSION=0.0-virtual\n"
-    assert own_firmware.firmware_pin.VIRTUAL_OWN == {"version": "0.0-virtual"}
+    virtual = "BUILD_OPTION=uhyliant\nUHYLIANT_VERSION=0.1-virtual\n"
+    assert own_firmware.firmware_pin.VIRTUAL_OWN == {"version": "0.1-virtual"}
     assert own_firmware.firmware_pin.release_ok(virtual, virtual=True)
     assert not own_firmware.firmware_pin.release_ok(virtual), "never from a real camera"
-    assert not own_firmware.firmware_pin.release_ok(virtual.replace("0.0-virtual", "0.0-other"), virtual=True)
+    assert not own_firmware.firmware_pin.release_ok(virtual.replace("0.1-virtual", "0.0-other"), virtual=True)
 
 
 def test_reflash_with_ours_takes_the_virtual_camera_s_image_of_ours(tmp_path, monkeypatch):

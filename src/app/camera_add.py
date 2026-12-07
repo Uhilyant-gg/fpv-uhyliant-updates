@@ -22,6 +22,12 @@ password by itself. After the station's own flash (token in U-Boot: camera_refin
 this PC's networks wherever it came back. A camera set up with a password the station does not know: the window
 asks to reset it on its page (or the adapter), and goes on by itself.
 
+«Оновити» (owner, 2026-12-07 «Б»): a camera of ours (flashed by this station or its group) on an OLDER build of the
+pinned family stays on the home screen with «Є нова прошивка · Оновити»; one press opens this window for it with ONE
+question (what happens, ~3 min, props off), then the same network flash with the pinned build of the SAME family (the
+token, the station's mark, «Підготовка» afterwards); the camera never leaves the home screen. Only on the ground,
+never by itself.
+
 A failure says a short reason and offers ONE action (try again / flash with the adapter / close); the camera goes
 back to «Пристрої». Nothing is asked that the station can find out itself.
 """
@@ -89,6 +95,18 @@ LOGIN = {
     "unreachable": "Камера не відповідає. Перевірте живлення й мережу.",
     "no-vault": "Немає сховища паролів Windows: станції ніде зберегти пароль камери.",
 }
+UPDATE_QUESTION = "Оновити прошивку камери до {label}?"
+UPDATE_TEXT = (
+    "Станція сама запише нову прошивку по мережі й підготує камеру знову (≈3 хв). Камера перезапуститься, налаштування "
+    "на ній буде записано заново. Дрон має стояти на землі: зніміть пропелери й не вимикайте живлення."
+)
+UPDATE_STEPS = {"flash": "Оновлення прошивки", "home": "Камера готова до польоту"}
+UPDATE_WAIT_S = 240.0  # after the update's flash: back and prepared within ~4 min, else said with one action
+NOT_BACK = (
+    "Камера не повернулась після оновлення за 4 хв. Перевірте живлення камери й мережу — станція шукає її й на інших "
+    "адресах."
+)
+ARMED = "Дрон може бути в польоті: оновлювати прошивку можна лише на землі."
 ACTION = {"retry": "Спробувати ще раз", "adapter": "Прошити через адаптер", "close": "Закрити"}
 
 
@@ -147,6 +165,8 @@ class CameraAdd(QObject):
         self._firmware = own_firmware.OFFICIAL  # what the person chose in this add (for «Спробувати ще раз»)
         self._skipped_flash = False
         self._flashed = False
+        self._updating = False  # «Оновити»: a camera on the home screen gets the pinned build of its family
+        self._update_label = ""
         self._failed_at = ""  # the step that failed
         self._reason = ""
         self._action = ""
@@ -184,16 +204,25 @@ class CameraAdd(QObject):
         return self._phase
 
     @Property(bool, notify=changed)
+    def updating(self):
+        """This window updates a camera on the home screen («Оновити»), not adding a found one."""
+        return self._updating
+
+    @Property(bool, notify=changed)
     def asking(self):
         return self._phase == "confirm"
 
     @Property(str, notify=changed)
     def question(self):
+        if self._updating and not self._adapter_way:
+            return UPDATE_QUESTION.format(label=self._update_label or "нової версії")
         return QUESTION_ADAPTER if self._adapter_way else QUESTION
 
     @Property(bool, notify=changed)
     def choosesFirmware(self):
         """The question offers «Наша (тестова)» beside «Офіційна OpenIPC» (network flash, our image pinned)."""
+        if self._updating:
+            return False  # the same family as on the camera: nothing to choose
         return self._phase == "confirm" and not self._adapter_way and own_firmware.pinned(PLATFORM) is not None
 
     @Property(str, notify=changed)
@@ -201,6 +230,8 @@ class CameraAdd(QObject):
         if self._phase == "failed":
             return self._reason
         if self._phase == "confirm":
+            if self._updating and not self._adapter_way:
+                return UPDATE_TEXT
             return TEXT["confirm-adapter" if self._adapter_way else "confirm"]
         if self._phase == "flash":
             return str((self._reflash.stateFor(self._id) or {}).get("text") or "Прошиваю камеру…")
@@ -212,6 +243,8 @@ class CameraAdd(QObject):
             return TEXT[self._claim_why if self._claim_why in ("reset", "reset-claim") else "reset"]
         if self._phase == "reboot" and self._refound is False and self._looking:
             return TEXT["refind"]
+        if self._phase == "done" and self._updating:
+            return f"✓ Прошивку оновлено{' до ' + self._update_label if self._update_label else ''}: камера готова до польоту"
         return TEXT.get(self._phase, "")
 
     @Property(str, notify=changed)
@@ -270,6 +303,10 @@ class CameraAdd(QObject):
         at = order.index(current)
         out = []
         for index, (key, title) in enumerate(STEPS):
+            if self._updating:
+                if key == "check":
+                    continue  # the camera is known: the update starts at its question
+                title = UPDATE_STEPS.get(key, title)
             if self._phase == "done" or index < at:
                 state = "ok"
             elif index == at:
@@ -296,6 +333,7 @@ class CameraAdd(QObject):
         if item is None:
             return
         self._id, self._host, self._shown = device_id, str(item.get("host") or ""), True
+        self._updating, self._update_label = False, ""
         self._skipped_flash = self._flashed = self._adapter_way = False
         self._firmware = own_firmware.OFFICIAL
         self._claimed = self._copied = self._refound = False
@@ -308,6 +346,34 @@ class CameraAdd(QObject):
         self._set("check")
         self._prepare.drive(device_id)
 
+    @Slot(str)
+    def update(self, device_id):
+        """«Оновити» on the home card (owner, 2026-12-07 «Б»): opens the window with ONE question; the flash starts only
+        on «Оновити» there. A camera with no update waiting is added / checked as by «Додати»."""
+        device_id = str(device_id or "")
+        item = next((x for x in self._devices.items if x.get("id") == device_id), None)
+        if item is None:
+            return
+        update = self._prepare.updateFor(device_id) or {}
+        if not update:
+            self.start(device_id)
+            return
+        self._id, self._host, self._shown = device_id, str(item.get("host") or ""), True
+        self._updating, self._update_label = True, str(update.get("label") or "")
+        self._firmware = own_firmware.OURS if update.get("family") == own_firmware.OURS else own_firmware.OFFICIAL
+        self._skipped_flash = self._flashed = self._adapter_way = False
+        self._claimed = self._copied = self._refound = False
+        self._claim_host, self._claim_why = "", "claim"
+        self._knows_not, self._login_error = False, ""
+        if self._armed():
+            self._fail("flash", ARMED, "close")
+            return
+        self._set("confirm")
+
+    def _armed(self) -> bool:
+        armed_now = getattr(self._prepare, "armed_now", None)
+        return bool(armed_now()) if callable(armed_now) else False
+
     @Slot()
     @Slot(str)
     def confirm(self, firmware=own_firmware.OFFICIAL):
@@ -316,6 +382,13 @@ class CameraAdd(QObject):
             return
         if self._adapter_way:
             self._set("adapter")
+            return
+        if self._updating:
+            # The family already on the camera; never while the drone may be flying (checked again here).
+            if self._armed():
+                self._fail("flash", ARMED, "close")
+                return
+            self._flash()
             return
         self._firmware = firmware if firmware in own_firmware.CHOICES else own_firmware.OFFICIAL
         if self._firmware == own_firmware.OURS and self._on_ours is not None:
@@ -390,7 +463,15 @@ class CameraAdd(QObject):
         action = self.action
         if action == "retry":
             if self._failed_at == "flash" and not self._flashed:
+                if self._updating and self._armed():
+                    self._fail("flash", ARMED, "close")
+                    return
                 self._flash()
+            elif self._updating and self._flashed:
+                self._prepare.again(self._id)
+                self._prepare_now()  # flashed already: looked for again (any address), never flashed twice
+            elif self._updating:
+                self.update(self._id)
             else:
                 self.start(self._id)
         elif action == "adapter":
@@ -428,10 +509,12 @@ class CameraAdd(QObject):
     def _item(self):
         return next((x for x in self._devices.items if x.get("id") == self._id), {})
 
-    @staticmethod
-    def _added(item) -> bool:
+    def _added(self, item) -> bool:
         prepared = (item.get("openipcIdentity") or {}).get("prepared") or {}
-        return item.get("onboardingState") == "ready" and bool(prepared) and not item.get("archived")
+        ready = item.get("onboardingState") == "ready" and bool(prepared) and not item.get("archived")
+        if ready and self._updating:
+            return not self._prepare.updateFor(str(item.get("id") or ""))  # updated and prepared again
+        return ready
 
     def _set(self, phase):
         self._phase = phase
@@ -443,23 +526,30 @@ class CameraAdd(QObject):
         self._set("failed")
 
     def _give_back(self):
-        """Back to «Пристрої» with «Додати»: nothing half-added stays on the home screen."""
+        """Back to «Пристрої» with «Додати»: nothing half-added stays on the home screen. A camera being updated
+        stays where it is (on the home screen, «Оновити» again)."""
         self._prepare.release(self._id)
+        if self._updating:
+            return
         if self._item().get("onboardingState") == "adding":
             self._devices.set_onboarding(self._id, "found")
 
     def _flash(self):
         self._flashed = False
         self._set("flash")
-        self._reflash.start(self._id, self._firmware)
+        if self._updating:  # the camera's settings kept: its keys, id, mark come back with it (camera_reflash)
+            self._reflash.start(self._id, self._firmware, True)
+        else:
+            self._reflash.start(self._id, self._firmware)
         self._update()
 
     def _prepare_now(self):
-        self._deadline = self._clock() + self._wait_s
+        self._deadline = self._clock() + (min(self._wait_s, UPDATE_WAIT_S) if self._updating else self._wait_s)
         if self._flashed:
             self._flashed_at = self._clock()
         self._set("prepare" if not self._flashed else "reboot")  # first: set_onboarding below calls _update
-        self._devices.set_onboarding(self._id, "adding")
+        if not self._updating:  # an update keeps the camera on the home screen
+            self._devices.set_onboarding(self._id, "adding")
         self._prepare.drive(self._id)
 
     def _progress(self, device_id, what):
@@ -470,7 +560,8 @@ class CameraAdd(QObject):
                 self._skipped_flash = True
             if self._phase in ("check", "reboot", "prepare"):
                 self._set("prepare")
-                self._devices.set_onboarding(self._id, "adding")
+                if not self._updating:
+                    self._devices.set_onboarding(self._id, "adding")
         elif what == "video":
             self._set("video")
 
@@ -573,6 +664,8 @@ class CameraAdd(QObject):
             self._fail("video", FAIL["no-video"], "retry")
         elif state == "archived-other":
             self._fail("prepare", FAIL["archived-other"], "close")
+        elif self._updating and self._flashed and late and state in ("", "failed", "no-access"):
+            self._fail("prepare", NOT_BACK, "retry")  # never «зникла» silently: said, with one action
         elif state in ("failed", "needs-flash", "no-access") and late:
             if state == "failed":
                 self._fail("prepare", FAIL["failed"], "retry")
@@ -699,4 +792,5 @@ class CameraAdd(QObject):
         else:
             self._deadline = self._clock() + self._wait_s
             self._set("prepare")
-            self._devices.set_onboarding(self._id, "adding")
+            if not self._updating:
+                self._devices.set_onboarding(self._id, "adding")

@@ -100,8 +100,11 @@ def make_fakes():
         def adopt_id(self, did, other):
             raise AssertionError("adopt_id: the virtual camera had another station's id")
 
-        def take_host(self, *args):
-            raise AssertionError("take_host: the virtual camera had another saved camera's id")
+        def take_host(self, did, host, other=""):
+            if other:
+                raise AssertionError("take_host: the virtual camera had another saved camera's id")
+            self._item(did)["host"] = host  # found again at another address after a flash (camera_add._take)
+            self.changed.emit()
 
         def archive(self, did, reason, details):
             self._item(did).update(archived=True, archiveInfo=dict(details, reason=reason))
@@ -1072,8 +1075,110 @@ def run_ours(t, host):
     with shell(host, *login) as session:
         _, after = session.run(camera_outgoing.READ_COMMAND)
     t.check("після вмикання outgoing порожній", camera_outgoing.parse(after)["target"] == "", after)
+    run_ours_update(t, host, devices, prep, add, marks, shell, login, forget, pump)
     t.admin.cmd("скинути")
     t.check("скидання повертає офіційну прошивку", t.admin.state()["firmware"] == "official")
+
+
+def run_ours_update(t, host, devices, prep, add, marks, shell, login, forget, pump):
+    """10f. «Оновити» (owner, 2026-12-07 «Б»): our firmware on an OLDER version of ours stays on the home screen
+    («Є нова прошивка · Оновити», flight waits); one press → one question → the network flash with our pinned image
+    (here: the virtual camera's own), the camera's settings KEPT (no -n) → it comes back at ANOTHER address (the record
+    still has the old one) → found by its token → «Підготовка» → ready with video and the agent; the record, its name
+    and its place on the home screen kept, nothing asked of the person."""
+    import camera_agent
+    import camera_setup
+    import firmware_pin
+    import flash_mark
+
+    t.log("10f. Старіша версія нашої прошивки → «Оновити» → камера сама повернулась")
+    old = "0.0-virtual"
+    with shell(host, *login) as session:
+        session.run(
+            "v=$(sed 's/^UHYLIANT_VERSION=.*/UHYLIANT_VERSION=" + old + "/' /etc/os-release); "
+            'rm -f /etc/os-release; printf "%s\n" "$v" > /etc/os-release'
+        )
+        _, release = session.run(firmware_pin.RELEASE_COMMAND)
+    t.check("на камері старіша версія нашої прошивки", f"UHYLIANT_VERSION={old}" in release, release)
+    prep.recheck_soon()
+    prep.check()  # the 5-minute check, now
+    block = prep.blockFor(DEVICE_ID)
+    t.check(
+        "картка: «Є нова прошивка … · Оновити», політ чекає",
+        block.get("state") == "update" and "Є нова прошивка" in block.get("text", ""),
+        (block, prep.states),
+    )
+    t.check("камера лишилась на головному екрані", devices.items[0].get("onboardingState") == "ready", devices.items[0])
+    name = devices.items[0].get("displayName")
+    add.update(DEVICE_ID)
+    t.check(
+        "одне питання перед оновленням",
+        add.phase == "confirm" and add.updating and "Оновити прошивку камери" in add.question,
+        (add.phase, add.question),
+    )
+    before = t.admin.state()
+    boots, mark_before = before["boots"], before["flashMark"]
+    add.confirm()
+    t.check("камера прийняла оновлення й перезапускається", add.phase in ("reboot", "prepare"), (add.phase, add.text))
+    # The router gave the camera another address meanwhile: the record still points at the old one.
+    gone = "10.255.255.1"
+    devices.items[0]["host"] = gone
+    back = t.wait(lambda: (lambda s: s["powered"] and s["boots"] > boots and s)(t.admin.state()), timeout=180, every=1)
+    t.check("камера повернулась з нашою прошивкою", bool(back) and back.get("firmware") == "uhyliant", back)
+    t.check(
+        "налаштування камери не стерто (sysupgrade без -n): мітка й ID на місці",
+        bool(back) and back.get("flashMark") == mark_before and back.get("cameraId") == DEVICE_ID,
+        back,
+    )
+    pump(lambda: add.phase in ("done", "failed"), 300)
+    t.check("«✓ Прошивку оновлено»", add.phase == "done" and "Прошивку оновлено" in add.text, (add.phase, add.text))
+    t.check("станція сама знайшла камеру на новій адресі", devices.items[0].get("host") == host, devices.items[0])
+    with shell(host, *login) as session:
+        _, release = session.run(firmware_pin.RELEASE_COMMAND)
+    t.check(
+        "ключ станції працює після оновлення; на камері закріплена версія",
+        firmware_pin.release_ok(release, virtual=True),
+        release,
+    )
+    prepared = devices.items[0]["openipcIdentity"].get("prepared") or {}
+    t.check(
+        "підготовлено знову, оновлення більше не пропонується, політ дозволено",
+        prepared.get("ours") and prep.updateFor(DEVICE_ID) == {} and prep.blockFor(DEVICE_ID) == {},
+        (prepared, prep.blockFor(DEVICE_ID)),
+    )
+    item = devices.items[0]
+    t.check(
+        "той самий запис, назва й місце на головному екрані",
+        item["id"] == DEVICE_ID and item.get("displayName") == name and item.get("onboardingState") == "ready",
+        item,
+    )
+    mark = flash_mark.parse(t.admin.state()["flashMark"])
+    t.check("мітка цієї станції на камері лишилась", marks.trust(mark, [t.admin.state()["mac"]]) == "own", mark)
+    t.check("незавершених прошивок немає", marks.pending_for(DEVICE_ID) == {}, marks.pending_for(DEVICE_ID))
+
+    # Video to the station's address and the agent: set again by the station after the update.
+    probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    probe.connect((host, 9))
+    own_ip = probe.getsockname()[0]
+    probe.close()
+    receiver = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    receiver.bind((own_ip, 0))
+    receiver.settimeout(5)
+    result = camera_setup.configure_push(host, own_ip, receiver.getsockname()[1], prep._passwords.logins(host), shell)
+    try:
+        data, _ = receiver.recvfrom(2048)
+        got = result.get("state") == "configured" and len(data) > 12 and data[0] >> 6 == 2
+    except OSError as error:
+        got, data = False, error
+    receiver.close()
+    t.check("після оновлення відео знову приходить на станцію", got, (result, f"{data!r:.80}"))
+    Devices_, Vault_, Connections, FcLink, Actions, Telemetry = make_fakes()
+    agent = camera_agent.CameraAgent(
+        devices, Connections(host), lambda h: shell(h, *login), FcLink(), Actions(), Telemetry(), run_async=False
+    )
+    devices.activeId = DEVICE_ID
+    agent._ensure()
+    t.check("агент камери знову працює", bool(agent._session) and t.admin.state()["agentRunning"], agent.message)
 
 
 if __name__ == "__main__":

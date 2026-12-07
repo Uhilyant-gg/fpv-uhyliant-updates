@@ -26,7 +26,7 @@ from pathlib import Path
 from . import majestic, waybeam
 
 OFFICIAL, OURS = "official", "uhyliant"  # firmware.OFFICIAL / OURS
-OWN_VERSION = "0.0-virtual"  # firmware_pin.VIRTUAL_OWN
+OWN_VERSION = "0.1-virtual"  # firmware_pin.VIRTUAL_OWN
 
 # The official OpenIPC firmware since 2026-12 (the owner's SSC30KQ after «Прошивка з нуля», 2026-12-06): no
 # factory password; a person sets one on the camera's page (/setup.html) first. Its host name is <chip>-<sensor>.

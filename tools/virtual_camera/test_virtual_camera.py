@@ -537,7 +537,7 @@ def test_our_image_s_os_release_is_taken_only_from_a_virtual_camera():
     import own_firmware
 
     text = rootfs.os_release(rootfs.OURS)
-    assert "BUILD_OPTION=uhyliant" in text and "UHYLIANT_VERSION=0.0-virtual" in text
+    assert "BUILD_OPTION=uhyliant" in text and "UHYLIANT_VERSION=0.1-virtual" in text
     assert own_firmware.is_ours(firmware_pin.parse_release(text))
     assert firmware_pin.release_ok(text, virtual=True) and not firmware_pin.release_ok(text)
     assert not own_firmware.is_ours(firmware_pin.parse_release(rootfs.os_release()))

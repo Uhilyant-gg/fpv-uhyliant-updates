@@ -63,9 +63,10 @@ class Reflash(QObject):
         super().__init__()
         self.job, self.started, self.firmware = {}, [], []
 
-    def start(self, did, firmware="official"):
+    def start(self, did, firmware="official", keep=False):
         self.started.append(did)
         self.firmware.append(firmware)
+        self.keep = keep
         self.job = {"state": "working", "text": "Передаю прошивку на камеру…"}
         self.changed.emit()
 
@@ -465,3 +466,96 @@ def test_a_password_the_person_knows_lets_the_add_go_on():
     assert not add.asksLogin
     add.backToLogin()
     assert add.asksLogin
+
+
+# --- «Оновити» (owner, 2026-12-07 «Б»): an older build of the pinned family, from the home screen -------------------
+class UpdatePrepare(Prepare):
+    def __init__(self, update, armed=False):
+        super().__init__()
+        self.update, self.armed = dict(update), armed
+
+    def updateFor(self, did):
+        return dict(self.update)
+
+    def armed_now(self):
+        return self.armed
+
+
+def make_update(update=None, armed=False):
+    now = [0.0]
+    devices, reflash = Devices(), Reflash()
+    prepare = UpdatePrepare(update or {"family": "uhyliant", "label": "v0.2.1", "to": "0.2.1-x"}, armed)
+    devices.items[0].update(onboardingState="ready", openipcIdentity={"prepared": {"v": 3}})
+    add = camera_add.CameraAdd(devices, prepare, reflash, clock=lambda: now[0], timer=False)
+    return add, devices, prepare, reflash, now
+
+
+def test_update_asks_once_then_flashes_the_same_family_and_keeps_the_camera_on_the_home_screen():
+    add, devices, prepare, reflash, now = make_update()
+    add.update("c1")
+    assert add.shown and add.updating and add.phase == "confirm"
+    assert add.question == "Оновити прошивку камери до v0.2.1?" and "пропелери" in add.text
+    assert not add.choosesFirmware and reflash.started == []  # never by itself
+    assert "check" not in states(add) and add.steps[0]["title"] == "Оновлення прошивки"
+    add.confirm("official")  # whatever the button says: the family on the camera (ours)
+    assert reflash.firmware == ["uhyliant"] and reflash.keep and add.phase == "flash"
+    reflash.finish(state="done", text="Камеру прошито")
+    assert add.phase == "reboot" and prepare.driven == ["c1"]
+    assert devices.items[0]["onboardingState"] == "ready"  # never «adding»: it stays on the home screen
+    prepare.update = {}
+    devices.prepared()
+    assert add.phase == "done" and "Прошивку оновлено до v0.2.1" in add.text
+
+
+def test_update_of_the_official_family_flashes_the_official_build():
+    add, devices, prepare, reflash, now = make_update({"family": "official", "label": "2.6.12.05-lite"})
+    add.update("c1")
+    add.confirm("uhyliant")
+    assert reflash.firmware == ["official"]
+
+
+def test_update_never_starts_while_the_drone_may_fly():
+    add, devices, prepare, reflash, now = make_update(armed=True)
+    add.update("c1")
+    assert add.phase == "failed" and "на землі" in add.text and reflash.started == []
+    prepare.armed = False
+    add.update("c1")
+    prepare.armed = True  # armed between the question and the press
+    add.confirm()
+    assert add.phase == "failed" and reflash.started == []
+
+
+def test_a_failed_update_says_why_offers_try_again_and_the_camera_stays_on_the_home_screen():
+    add, devices, prepare, reflash, now = make_update()
+    add.update("c1")
+    add.confirm()
+    reflash.finish(state="failed", text="Камера не відповідає по мережі.")
+    assert add.phase == "failed" and add.actionText == "Спробувати ще раз"
+    assert devices.items[0]["onboardingState"] == "ready"
+    add.act()
+    assert add.phase == "flash" and len(reflash.started) == 2
+
+
+def test_cancel_at_the_update_question_changes_nothing():
+    add, devices, prepare, reflash, now = make_update()
+    add.update("c1")
+    add.close()
+    assert not add.shown and reflash.started == [] and devices.items[0]["onboardingState"] == "ready"
+
+
+def test_an_update_not_back_in_4_minutes_says_why_with_one_action_and_looks_again():
+    add, devices, prepare, reflash, now = make_update()
+    add.update("c1")
+    add.confirm()
+    reflash.finish(state="done", text="Камеру прошито")
+    prepare.say("c1", "failed")
+    now[0] = 100.0
+    add.tick()
+    assert add.phase == "reboot" and prepare.agains == ["c1"], "still waiting: looked at again"
+    now[0] = camera_add.UPDATE_WAIT_S + 1
+    prepare.say("c1", "failed")
+    add.tick()
+    assert add.phase == "failed" and add.text == camera_add.NOT_BACK and add.actionText == "Спробувати ще раз"
+    assert devices.items[0]["onboardingState"] == "ready"
+    add.act()
+    assert add.phase == "reboot" and len(reflash.started) == 1, "looked for again, never flashed twice"

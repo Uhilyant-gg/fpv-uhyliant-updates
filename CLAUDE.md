@@ -255,6 +255,18 @@
   Owner: the program is only on his PC, in development — no migration of old records (delete and add again). The virtual camera's build
   (2.6.virtual) counts only for a camera answering as virtual (port 8099). Camera rows: «Перевірена версія
   2.6.12.05-lite» / «Прошивка не перевірена — перепрошийте». Test day: the real os-release fields on 2.6.12.05-lite.
+  UPDATE BY ONE PRESS (owner 2026-12-07 «Б»; NOT released, goes with 2.0.63; NOT verified on hardware): a trusted camera
+  (own/group mark) on an OLDER build of the pinned family (firmware_pin.update_for: ours by UHYLIANT_VERSION, official by
+  OPENIPC_VERSION + variant; a newer/foreign one = «Пристрої» as before) stays on the home screen: «Є нова прошивка vX ·
+  Оновити» (camera_prepare.blockFor state «update», flight blocked), red «Оновити» on the card / «⬆ Спершу оновіть
+  прошивку камери» → camera_add.update: ONE question (≈3 хв, без пропелерів), then sysupgrade WITHOUT -n (settings
+  kept: station keys, SSH host key, id, flash mark, WireGuard; camera_reflash.UPGRADE_KEEP; refused for room → once
+  with -n, uh_keys in U-Boot first), token in U-Boot → found at a new address (camera_refind) → «Підготовка» (pending
+  dropped when its own mark is back); never «adding»/«found», never while armed; not back in 4 min = «Камера не
+  повернулась…» + «Спробувати ще раз» on the card (looks again, never flashes twice). Video target + agent are set by
+  the station as at every start (S01uhforget clears them at boot anyway). Waybeam.json on the overlay shadows new image
+  defaults (black-box session). VIRTUAL_OWN = 0.1-virtual; e2e 10f: 0.0-virtual → «Оновити» → new address → ready,
+  video, agent.
   Only cameras exist as device kinds now (a Pi etc. gets the same rule when added). A newer build = change the pin
   after the virtual camera e2e + a test day on the real camera, released with the station.
 - OWN FIRMWARE (owner, 2026-12-06; decisions taken; built only after the current PRs → release → test day): plan
