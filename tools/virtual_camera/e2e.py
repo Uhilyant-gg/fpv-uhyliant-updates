@@ -744,6 +744,62 @@ def run(host, log=print) -> bool:
     t.check("«Failsafe»: польотник у режимі RTL (станція покаже FAILSAFE)", t.wait(rtl, 5, 0.3))
     t.admin.cmd("сценарій усі вимк")
 
+    log("5в. Дані польотника через агента (без SSH `cat` на камері)")
+    agent._ensure()  # the flight controller is known now: its port goes into the agent's config (on the ground)
+    t.check(
+        "агент перезапущено з портом польотника (лише читання)",
+        agent._fc_conf == {"port": "/dev/ttyS2", "baud": 115200, "protocol": "MAVLink"} and not agent.enabled,
+        agent._fc_conf,
+    )
+    t.wait(lambda: ask_status() and agent.fc_ready(fc.link), 10, 0.3)
+    t.check("агент може читати порт польотника", agent.fc_ready(fc.link), agent._status.get("fc"))
+    fc_bytes = bytearray()
+    written_before = t.admin.state()["fc"].get("bytesIn", 0)
+    agent.fc_start(fc_bytes.extend)
+
+    def fc_via_agent():
+        from pymavlink.dialects.v20 import ardupilotmega as mavlink
+
+        ask_status()
+        parser = mavlink.MAVLink(None)
+        parser.robust_parsing = True
+        kinds = {m.get_type() for m in parser.parse_buffer(bytes(fc_bytes)) or []}
+        return {"HEARTBEAT", "ATTITUDE"} <= kinds and kinds
+
+    t.check("MAVLink від польотника приходить через агента", t.wait(fc_via_agent, 10, 0.3), len(fc_bytes))
+    with shell(host, *login) as session:
+        _, readers = session.run("pidof cat; ls /tmp/fpv-uhyliant-fc.pid 2>/dev/null; true")
+    t.check("на камері немає SSH-читача `cat`", not readers.strip(), readers)
+    st = t.admin.state()["fc"]
+    t.check(
+        "у порт MAVLink агент нічого не писав, швидкість та сама",
+        st.get("bytesIn", 0) == written_before and st["lineBaud"] == 115200 and st["switchedUnderStream"] == 0,
+        st,
+    )
+    agent.fc_stop()
+    ask_status()
+    fc.link = {"port": "/dev/ttyS3", "baud": 57600, "protocol": "MSP"}
+    agent._ensure()
+    t.wait(lambda: ask_status() and agent.fc_ready(fc.link), 10, 0.3)
+    msp_bytes = bytearray()
+    agent.fc_start(msp_bytes.extend)
+    asked_before = t.admin.state()["betaflight"]["asked"]
+
+    def betaflight_named():
+        agent.fc_ask(2)  # MSP_FC_VARIANT
+        ask_status()
+        return b"$M>BTFL" in bytes(msp_bytes)
+
+    t.check(
+        "MSP-запит через агента: Betaflight відповів «BTFL»", t.wait(betaflight_named, 10, 0.3), bytes(msp_bytes)[:80]
+    )
+    t.check("Betaflight отримав лише запити читання", t.admin.state()["betaflight"]["asked"] > asked_before)
+    agent.fc_stop()
+    ask_status()
+    fc.link = {"port": "/dev/ttyS2", "baud": 115200, "protocol": "MAVLink"}
+    agent._ensure()
+    t.wait(lambda: ask_status() and agent.fc_ready(fc.link), 10, 0.3)
+
     log("6. Керування по IP")
     agent.setEnabled(True)
     t.check("керування ввімкнено", agent.enabled, agent.message)

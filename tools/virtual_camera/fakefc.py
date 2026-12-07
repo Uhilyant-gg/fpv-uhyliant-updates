@@ -319,6 +319,7 @@ class FakeFc:
         self.drone = Drone()
         self.channels: list[int] = []
         self.frames = 0
+        self.bytes_in = 0  # everything the camera wrote to this port (status only: nothing at all)
         self.last_at = 0.0
         self._seq = 0
         self._tick = 0
@@ -342,6 +343,7 @@ class FakeFc:
             drone = self.drone.describe()
         return {
             "frames": self.frames,
+            "bytesIn": self.bytes_in,
             "channels": list(self.channels),
             "lastFrameAgeS": age,
             "armed": drone["armed"],
@@ -460,6 +462,7 @@ class FakeFc:
             except OSError:
                 time.sleep(0.02)
                 continue
+            self.bytes_in += len(data)
             if not self.line.matches():
                 buffer = b""
                 continue  # bytes at the wrong speed are garbage to it

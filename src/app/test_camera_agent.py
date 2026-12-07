@@ -131,7 +131,7 @@ def test_the_key_never_goes_on_the_wire_and_old_frames_never_come_back(tmp_path,
         sock.sendto(ca.build_frame(4, [], KEY, kind=2), addr)  # a replayed status request: no answer
         with pytest.raises(socket.timeout):
             sock.recv(64)
-        assert ca.parse_status(b"UH\x04\x82" + bytes(42 + ca.MAC_LEN), KEY) is None  # untagged answer
+        assert ca.parse_status(b"UH" + bytes([ca.VERSION, 0x82]) + bytes(59 + ca.MAC_LEN), KEY) is None  # untagged
     finally:
         proc.kill()
 
@@ -416,28 +416,34 @@ def status_bytes(
     metrics=b"",
     key=KEY,
     fec=(0, 0, 0, 0, 0, 0),
+    fc=(0, 0, 0, 0, 0),
     metrics_ok=None,
 ):
     pct, flags, flows, data, spares, copies = fec
-    head = b"UH\x04\x82" + struct.pack(
-        "<IBIIHBBhHIBBBIIIH",
-        seq,
-        state,
-        frames,
-        0,
-        age,
-        0,
-        control,
-        temp,
-        load,
-        3600,
-        (int(bool(metrics)) if metrics_ok is None else int(metrics_ok)) | flags,
-        pct,
-        flows,
-        data,
-        spares,
-        copies,
-        len(metrics),
+    head = (
+        b"UH"
+        + bytes([ca.VERSION, 0x82])
+        + struct.pack(
+            "<IBIIHBBhHIBBBIIIBIIIIH",
+            seq,
+            state,
+            frames,
+            0,
+            age,
+            0,
+            control,
+            temp,
+            load,
+            3600,
+            (int(bool(metrics)) if metrics_ok is None else int(metrics_ok)) | flags,
+            pct,
+            flows,
+            data,
+            spares,
+            copies,
+            *fc,
+            len(metrics),
+        )
     )
     body = head + metrics
     return body + ca.mac(key, body)
@@ -463,6 +469,17 @@ def test_status_parse_roundtrip():
         "sent": {"0": 4012},
         "fec": {"pct": 0, "watching": False, "samePort": False, "flows": 0, "data": 0, "spares": 0},
         "copies": 0,
+        "fc": {
+            "configured": False,
+            "reading": False,
+            "speedBad": False,
+            "openFailed": False,
+            "protocol": "",
+            "bytes": 0,
+            "packets": 0,
+            "asks": 0,
+            "refused": 0,
+        },
     }
     fec = ca.parse_status(status_bytes(2, fec=(18, 6, 1, 900, 120, 77)), KEY)
     assert fec["fec"] == {"pct": 18, "watching": True, "samePort": True, "flows": 1, "data": 900, "spares": 120}
@@ -569,7 +586,8 @@ def test_the_agent_runs_on_every_connected_camera_with_status_only(tmp_path):
     agent.attach(feed)
     agent._ensure()
     conf = shell.files[ca.CONF][0].decode()
-    assert "control=0" in conf and "port=" not in conf, "no flight-controller port without control"
+    assert "control=0" in conf and "port=/dev/ttyS2" in conf, "status only: the FC's port to read, never to steer"
+    assert any(c.startswith("stty -F /dev/ttyS2 115200 raw") for c in shell.ran), "the found speed, set by the station"
     assert any("start-stop-daemon" in c for c in shell.ran) and not agent.enabled
     assert actions.feeding is None, "the radio is not read for the status alone"
     agent._ask_status()
@@ -824,7 +842,7 @@ class EncoderSock(AnswerSock):
             self.paths.append(path)
             status = 409 if any(r in path for r in self.refuse) else 200
             body = b"{}"
-            head = b"UH\x04\x83" + struct.pack("<IHH", seq, status, len(body))
+            head = b"UH" + bytes([ca.VERSION, 0x83]) + struct.pack("<IHH", seq, status, len(body))
             self.answers.append(head + body + ca.mac(b"k" * 16, head + body))
             return
         super().sendto(data, addr)
@@ -941,3 +959,211 @@ def test_status_only_answers_are_read_without_any_control_frame(tmp_path):
     assert agent.report.get("tempC") == 48.0 and agent.agentText.startswith("працює")
     agent.close()
     assert not agent._read_timer.isActive()
+
+
+def fc_piece(seq, data, key=KEY):
+    head = b"UH" + bytes([ca.VERSION, 0x84]) + struct.pack("<IH", seq, len(data))
+    return head + data + ca.mac(key, head + data)
+
+
+def test_flight_controller_pieces_are_checked_and_put_in_order():
+    assert ca.parse_fc_data(fc_piece(3, b"abc"), KEY) == (3, b"abc")
+    assert ca.parse_fc_data(fc_piece(3, b"abc"), bytes(16)) is None, "not tagged with our key"
+    assert ca.parse_fc_data(fc_piece(3, b"abc")[:-1], KEY) is None
+    clock = [0.0]
+    order = ca.FcOrder(hold_s=0.05, clock=lambda: clock[0])
+    assert order.push(5, b"a") == [b"a"]
+    assert order.push(7, b"c") == [], "waits for the one it overtook"
+    assert order.push(6, b"b") == [b"b", b"c"]
+    assert order.push(6, b"b") == [] and order.push(2, b"x") == [], "repeated or old"
+    assert order.push(9, b"e") == []
+    clock[0] = 0.06
+    assert order.flush() == [b"e"] and order.lost == 1, "a lost piece is given up on"
+    order.reset()
+    assert order.push(1, b"new") == [b"new"], "a new session: its count from 1"
+
+
+def test_msp_questions_are_read_only():
+    frame = ca.build_msp_ask(4, [110, 108], KEY)
+    assert frame[3] == 4 and struct.unpack_from("<IB2H", frame, 4) == (4, 2, 110, 108)
+    for bad in ([200], [], [1, 250]):
+        with pytest.raises(ValueError):
+            ca.build_msp_ask(5, bad, KEY)
+
+
+class FcSock(AnswerSock):
+    """Status answers saying the agent reads the FC port, and its pieces of the data."""
+
+    def __init__(self):
+        super().__init__()
+        self.wanted = []
+
+    def sendto(self, data, addr):
+        if data[3] == 2:
+            seq, count = struct.unpack_from("<IB", data, 4)
+            want = count >= 2 and struct.unpack_from("<H", data, 11)[0] & 1
+            self.wanted.append(bool(want))
+            Sock.sendto(self, data, addr)
+            self.answers.append(
+                status_bytes(seq, control=0, key=b"k" * 16, fc=(1 | (2 if want else 0) | 16, 0, 0, 0, 0))
+            )
+            return
+        super().sendto(data, addr)
+
+
+def test_the_flight_controller_data_through_the_agent(tmp_path):
+    agent, shell, *_ = make(tmp_path)
+    sock = FcSock()
+    agent._socket_factory = lambda h: sock
+    agent._ensure()
+    link = {"port": "/dev/ttyS2", "baud": 115200, "protocol": "MSP"}
+    agent._ask_status()
+    agent._read_answers()
+    assert agent.fc_ready(link) and not agent.fc_ready({**link, "port": "/dev/ttyS3"})
+    got = []
+    agent.fc_start(got.append)
+    assert sock.wanted[-1] is True, "asked at once, not at the next half second"
+    sock.answers += [fc_piece(1, b"hello", b"k" * 16), fc_piece(3, b"world", b"k" * 16), fc_piece(2, b" ", b"k" * 16)]
+    agent._read_answers()
+    assert b"".join(got) == b"hello world"
+    assert agent.fc_ask(110) and sock.sent[-1][0][3] == 4
+    assert not agent.fc_ask(200), "never a write command"
+    agent.fc_stop()
+    agent._ask_status()
+    assert sock.wanted[-1] is False
+    sock.answers.append(fc_piece(4, b"late", b"k" * 16))
+    agent._read_answers()
+    assert b"".join(got) == b"hello world", "nothing after the stop"
+
+
+def test_a_flight_controller_found_later_goes_into_the_agents_config_on_the_ground(tmp_path):
+    agent, shell, _, telemetry, _ = make(tmp_path)
+    agent._fc_link.protocol = ""  # not found yet
+    sock = AnswerSock()
+    agent._socket_factory = lambda h: sock
+    agent._ensure()
+    assert "port=" not in shell.files[ca.CONF][0].decode()
+    agent._ask_status()
+    agent._read_answers()
+    agent._fc_link.protocol = "MAVLink"
+    telemetry.telemetry = {"armed": True}
+    shell.ran.clear()
+    agent._ensure()
+    assert not shell.ran, "maybe flying: the agent is not restarted"
+    telemetry.telemetry = {"armed": False}
+    agent._ensure()
+    conf = shell.files[ca.CONF][0].decode()
+    assert "port=/dev/ttyS2" in conf and "protocol=mavlink" in conf and "control=0" in conf
+    assert agent._fc_conf == {"port": "/dev/ttyS2", "baud": 115200, "protocol": "MAVLink"}
+
+
+def open_pty(baud=None):
+    import termios
+    import tty
+
+    master, slave = os.openpty()
+    tty.setraw(slave)
+    if baud is not None:
+        attrs = termios.tcgetattr(slave)
+        attrs[4] = attrs[5] = baud
+        termios.tcsetattr(slave, termios.TCSANOW, attrs)
+    os.set_blocking(master, False)
+    return master, slave, os.ttyname(slave)
+
+
+def read_all(fd, wait=0.3):
+    time.sleep(wait)
+    out = b""
+    while True:
+        try:
+            chunk = os.read(fd, 4096)
+        except (BlockingIOError, OSError):
+            return out
+        if not chunk:
+            return out
+        out += chunk
+
+
+def fc_ask_raw(seq, ids, key=KEY):
+    """An MSP question frame as anyone could build it (the station's builder refuses writes)."""
+    body = b"UH" + bytes([ca.VERSION, 4]) + struct.pack(f"<IB{len(ids)}H", seq, len(ids), *ids)
+    return body + ca.mac(key, body)
+
+
+def fc_status(sock, addr, seq, want):
+    sock.sendto(ca.build_status_request(seq, 0, KEY, fc_data=want), addr)
+    while True:
+        data = sock.recv(4096)
+        st = ca.parse_status(data, KEY)
+        if st is not None:
+            return st
+
+
+def test_the_agent_reads_the_flight_controller_and_asks_only_msp_reads(tmp_path, agent_binary):
+    import termios
+
+    master, slave, path = open_pty(termios.B115200)
+    port = free_port()
+    link = {"port": path, "baud": 115200, "protocol": "MSP"}
+    conf = ca.config_text(link, KEY, "stop", [], control=False).replace(f"udp={ca.UDP_PORT}", f"udp={port}")
+    (tmp_path / "conf").write_text(conf)
+    proc = subprocess.Popen([str(agent_binary), str(tmp_path / "conf")])
+    time.sleep(0.2)
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.settimeout(1)
+    addr = ("127.0.0.1", port)
+    try:
+        st = fc_status(sock, addr, 1, False)
+        assert st["fc"]["configured"] and st["fc"]["protocol"] == "MSP" and not st["fc"]["reading"]
+        os.write(master, b"before")  # not asked for yet: never sent
+        st = fc_status(sock, addr, 2, True)
+        assert st["fc"]["reading"] and not st["fc"]["speedBad"]
+        blob = bytes(range(256)) * 12  # 3 KB: more than one piece
+        os.write(master, blob)
+        got, deadline = {}, time.monotonic() + 2
+        while sum(map(len, got.values())) < len(blob) and time.monotonic() < deadline:
+            piece = ca.parse_fc_data(sock.recv(4096), KEY)
+            if piece:
+                got[piece[0]] = piece[1]
+        assert b"".join(got[k] for k in sorted(got)) == blob, "every byte, in order, nothing old"
+        assert max(map(len, got.values())) <= 1200 and len(got) >= 3
+        # MSP questions: read-only ids only, the frame built by the agent.
+        sock.sendto(fc_ask_raw(3, [110, 200, 108]), addr)
+        assert read_all(master) == b"$M<\x00\x6e\x6e" + b"$M<\x00\x6c\x6c", "MSP_SET_RAW_RC (200) is never written"
+        st = fc_status(sock, addr, 4, True)
+        assert st["fc"]["asks"] == 2 and st["fc"]["refused"] == 1
+        st = fc_status(sock, addr, 5, False)
+        assert not st["fc"]["reading"]
+        sock.sendto(fc_ask_raw(6, [110]), addr)
+        assert read_all(master) == b"", "not asked for the data: the port is let go, nothing written"
+    finally:
+        proc.kill()
+        os.close(master)
+        os.close(slave)
+
+
+def test_the_agent_never_writes_to_mavlink_and_never_reads_a_port_at_another_speed(tmp_path, agent_binary):
+    import termios
+
+    for protocol, speed, bad in (("MAVLink", termios.B115200, False), ("MSP", termios.B57600, True)):
+        master, slave, path = open_pty(speed)
+        port = free_port()
+        link = {"port": path, "baud": 115200, "protocol": protocol}
+        conf = ca.config_text(link, KEY, "stop", [], control=False).replace(f"udp={ca.UDP_PORT}", f"udp={port}")
+        (tmp_path / "conf").write_text(conf)
+        proc = subprocess.Popen([str(agent_binary), str(tmp_path / "conf")])
+        time.sleep(0.2)
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.settimeout(1)
+        addr = ("127.0.0.1", port)
+        try:
+            st = fc_status(sock, addr, 1, True)
+            assert st["fc"]["speedBad"] is bad and st["fc"]["reading"] is not bad
+            sock.sendto(fc_ask_raw(2, [110]), addr)
+            assert read_all(master) == b"", "MAVLink is only read; a port at another speed is not used"
+            attrs = termios.tcgetattr(slave)
+            assert attrs[4] == speed, "the agent never changes the port's speed"
+        finally:
+            proc.kill()
+            os.close(master)
+            os.close(slave)

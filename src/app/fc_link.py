@@ -16,11 +16,14 @@ find the Betaflight itself): every camera on the home screen whose flight contro
 than once in 10 minutes, never while armed, and never while another reader (another station) uses its ports.
 Only "which flight controller are you?" is ever asked; nothing is written to the flight controller's settings.
 
-Bringing the data: the station reads that port through its own SSH session to the camera
-(encrypted, on the station's networks only). Nothing is installed on the camera and no port is
-opened on it, so nobody else can reach the flight controller or the camera through it. MAVLink
-goes to the station's MAVLink reader on this PC (UDP 127.0.0.1), MSP and CRSF straight to theirs.
-Only fixed commands built from a checked port name and a speed from a fixed list are sent.
+Bringing the data: through our agent on the camera when it runs there with this port in its config (protocol v5,
+owner 2026-12-07: an SSH session running `cat` cost the camera ≈10 % CPU in dropbear): the agent reads the port and
+sends its bytes over its tagged UDP link (camera_agent.fc_start); MSP questions go to it as read-only command ids.
+Otherwise (an older agent, a camera without it, the agent not answering, a configurator on the PC that must write
+anything) the station reads the port through its own SSH session to the camera, as before (encrypted, on the
+station's networks only). It switches to the agent by itself once the agent can, and back when it stops. MAVLink
+goes to the station's MAVLink reader on this PC (UDP 127.0.0.1), MSP and CRSF straight to theirs. Only fixed
+commands built from a checked port name and a speed from a fixed list are sent.
 """
 
 from __future__ import annotations
@@ -72,6 +75,8 @@ STOP_OLD = f"[ -f {PID_FILE} ] && kill $(cat {PID_FILE}) 2>/dev/null; rm -f {PID
 READER_BUSY = f"[ -f {PID_FILE} ] && kill -0 $(head -n1 {PID_FILE}) 2>/dev/null && echo busy"
 SURVEY_EVERY_S = 600  # a camera whose flight controller was not found is looked at again after 10 minutes
 SURVEY_TICK_MS = 30000
+ROUTE_TICK_MS = 1000  # how often the station looks whether the data should come through the agent or SSH
+AGENT_GRACE_S = 6.0  # through the agent and it cannot give the data this long: the SSH reader instead
 VARIANTS = {"BTFL": "Betaflight", "INAV": "INAV", "ARDU": "ArduPilot", "EMUF": "EmuFlight"}
 AUTOPILOTS = {3: "ArduPilot", 12: "PX4"}
 
@@ -427,6 +432,16 @@ class FcLinkRuntime(QObject):
         self._survey = QTimer(self)
         self._survey.setInterval(SURVEY_TICK_MS)
         self._survey.timeout.connect(self.surveyOnce)
+        self._agent = None  # camera_agent.CameraAgent: the data through it when it can (use_agent)
+        self._via_agent = False
+        self._agent_bad_since = None
+        self._route_timer = QTimer(self)
+        self._route_timer.setInterval(ROUTE_TICK_MS)
+        self._route_timer.timeout.connect(self._check_route)
+
+    def use_agent(self, agent):
+        """The camera agent (protocol v5) brings the flight controller's data when it can; SSH otherwise."""
+        self._agent = agent
 
     # --- saved per camera: what was found, and what the pilot set by hand ------------------
     def _load(self) -> dict:
@@ -474,7 +489,7 @@ class FcLinkRuntime(QObject):
         if self._state == "searching":
             return "шукаю польотник на портах камери…"
         if self._state == "streaming" and link:
-            return "дані надходять · " + link_text(link)
+            return "дані надходять · " + link_text(link) + (" · через агента камери" if self._via_agent else "")
         if self._state == "waiting" and link:
             return "чекаю дані · " + link_text(link)
         if link:
@@ -791,7 +806,48 @@ class FcLinkRuntime(QObject):
             self._retry.start()
 
     # --- bringing the data -------------------------------------------------------------------------
+    @Property(str, notify=changed)
+    def route(self):
+        """How the data come now: "agent", "ssh" or ""."""
+        if self._via_agent:
+            return "agent"
+        return "ssh" if self._channel is not None else ""
+
+    def _agent_can(self, link) -> bool:
+        agent = self._agent
+        if agent is None or self._external or not link:
+            return False
+        try:
+            return bool(agent.fc_ready(link))
+        except Exception:  # noqa: BLE001 - the SSH reader then
+            return False
+
+    def _check_route(self):
+        """Every second while the data come: to the agent once it can, back to SSH when it stops giving them."""
+        if not self._active or self._state == "searching":
+            return
+        link = self._link()
+        if self._via_agent:
+            agent = self._agent
+            try:
+                ok = bool(agent.fc_ready(link) and agent.fc_flowing())
+            except Exception:  # noqa: BLE001
+                ok = False
+            if ok or self._clock() - self._data_at <= 2.0:
+                self._agent_bad_since = None
+                return
+            if self._agent_bad_since is None:
+                self._agent_bad_since = self._clock()
+            elif self._clock() - self._agent_bad_since >= AGENT_GRACE_S:
+                self._agent_bad_since = None
+                self._restart()
+        elif self._agent_can(link):
+            self._restart()  # the SSH reader (or its retry) stops; the agent reads the port from now on
+
     def _open_stream(self, host, link):
+        if self._agent_can(link):
+            self._open_agent(link)
+            return
         self._generation += 1
         generation = self._generation
         self._state = "waiting"
@@ -822,6 +878,26 @@ class FcLinkRuntime(QObject):
         self._run(work)
         if link["protocol"] == "MSP" and not self._external:
             self._poll.start()
+        self._route_timer.start()
+
+    def _open_agent(self, link):
+        """The agent reads the port and sends its bytes; the same parsers as the SSH reader's take them."""
+        self._generation += 1
+        generation = self._generation
+        self._state = "waiting"
+        self._via_agent = True
+        self._agent_bad_since = None
+        self._data_at = self._clock()  # the grace starts now
+        if self._router is not None:
+            self._router.select(link["protocol"])
+        if link["protocol"] == "MAVLink":
+            self._ensure_mavlink_listens()
+        self.changed.emit()
+        protocol = link["protocol"]
+        self._agent.fc_start(lambda data: self._take(generation, protocol, bytes(data)))
+        if protocol == "MSP" and not self._external:
+            self._poll.start()
+        self._route_timer.start()
 
     def _ensure_mavlink_listens(self):
         """The station's MAVLink reader must listen where the bridge sends (UDP 14550 on this PC)."""
@@ -835,7 +911,8 @@ class FcLinkRuntime(QObject):
             m.configure(f"udpin:127.0.0.1:{MAVLINK_LOCAL_PORT}", 57600, True)
 
     def write(self, data: bytes) -> bool:
-        """Bytes to the flight controller (from the PC's configurator through the port bridge)."""
+        """Bytes to the flight controller (from the PC's configurator through the port bridge). Only the SSH reader
+        writes anything: the agent passes read questions only (setExternal moves the data to SSH)."""
         channel = self._channel
         if channel is None:
             return False
@@ -851,7 +928,9 @@ class FcLinkRuntime(QObject):
         self._external = bool(on)
         if on:
             self._poll.stop()
-        elif self._channel is not None and (self._link() or {}).get("protocol") == "MSP":
+            if self._via_agent:
+                self._restart()  # the configurator writes: through SSH only
+        elif (self._channel is not None or self._via_agent) and (self._link() or {}).get("protocol") == "MSP":
             self._poll.start()
 
     def _take(self, generation, protocol, data):
@@ -902,6 +981,12 @@ class FcLinkRuntime(QObject):
         commands = (1, 2, 3, 101, 105, 106, 108, 109, 110)
         command = commands[self._poll_index % len(commands)]
         self._poll_index += 1
+        if self._via_agent:
+            try:
+                self._agent.fc_ask(command)
+            except Exception:  # noqa: BLE001
+                pass
+            return
         channel = self._channel
         if channel is not None:
             try:
@@ -920,6 +1005,13 @@ class FcLinkRuntime(QObject):
 
     def _close(self):
         self._poll.stop()
+        self._route_timer.stop()
+        if self._via_agent:
+            self._via_agent = False
+            try:
+                self._agent.fc_stop()
+            except Exception:  # noqa: BLE001
+                pass
         channel, shell = self._channel, self._shell
         self._channel = self._shell = None
         for closer in (lambda: channel and channel.close(), lambda: shell and shell.__exit__(None, None, None)):
