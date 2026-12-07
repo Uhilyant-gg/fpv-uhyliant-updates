@@ -416,7 +416,7 @@ def run(host, log=print) -> bool:
         marks,
         forget_host=forget,
         prepare_again=prep.again,
-        test_package=lambda h: virtual_camera_link.test_package(h, work),
+        test_package=lambda h, ours=False: virtual_camera_link.test_package(h, work, ours=ours),
         run_async=False,
     )
 
