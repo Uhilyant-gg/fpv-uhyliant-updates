@@ -245,3 +245,22 @@ def test_the_station_key_comes_first_only_for_a_camera_with_our_firmware():
     runtime._devices.items[0]["openipcIdentity"] = {"prepared": {"ours": True}}
     assert isinstance(runtime.logins(HOST)[0][1], station_ssh_key.KeyLogin)
     assert isinstance(runtime.with_factory(HOST)[0][1], station_ssh_key.KeyLogin)
+
+
+def test_the_owners_own_password_goes_on_every_camera_and_no_copy_is_asked():
+    # Owner, 2026-12-07: one password of his own for all cameras for now (typed in «Акаунт», never in the code).
+    camera = Camera()
+    runtime, vault, changes = make(camera)
+    runtime.ensure_now("c1", HOST)
+    random_one = station(vault)[-1]
+    told = []
+    runtime.on_own = told.append
+    assert runtime.setOwnPassword("short1") != "" and not runtime.ownPassword
+    assert runtime.setOwnPassword("with space1") != ""
+    assert runtime.setOwnPassword("Owner01234") == "" and runtime.ownPassword and told == ["Owner01234"]
+    assert runtime.current() == "Owner01234" and runtime.staleFor("c1"), "the camera is changed at its next check"
+    assert runtime.ensure_now("c1", HOST) and camera.password == "Owner01234"
+    assert runtime.logins(HOST)[0] == ("root", "Owner01234") and ("root", random_one) in runtime.logins(HOST)
+    assert runtime.new_station_password() and runtime.current() == "Owner01234", "«Втрачено» keeps the owner's"
+    runtime.may_set_own = lambda: False
+    assert "власник групи" in runtime.setOwnPassword("Other01234") and runtime.current() == "Owner01234"

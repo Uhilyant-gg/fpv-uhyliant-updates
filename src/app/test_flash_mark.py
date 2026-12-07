@@ -690,3 +690,8 @@ def test_the_group_server_keeps_one_sealed_camera_password_for_its_stations(tmp_
     again = GroupServerState(tmp_path / "group.json", Controller(), vault=state.sealed.vault)
     again.data["members"] = state.data["members"]
     assert again.camera_password("aa")[1]["gens"] == body["gens"], "sealed and read back"
+    # The owner's own password (camera_passwords.setOwnPassword on the server's own station): the newest one.
+    code, body = again.camera_password("aa", password="Owner01234")
+    assert code == 200 and body["gens"][-1]["p"] == "Owner01234"
+    assert again.camera_password("bb")[1]["gens"][-1]["p"] == "Owner01234", "every station gets it"
+    assert again.camera_password("aa", password="bad pass;")[1]["gens"][-1]["p"] == "Owner01234"
