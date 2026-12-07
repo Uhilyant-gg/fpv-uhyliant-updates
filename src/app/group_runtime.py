@@ -21,6 +21,7 @@ from group_server import MIN_PASSWORD, NO_CONTROLLER, PORT, GroupServerState, st
 from group_sync import GroupSync
 from settings_sync import GROUP, PERSONAL, FileSet
 
+WG_TIMEOUT_S = 45  # the hub applies a key through its SYSTEM task (up to ~30 s)
 CAMERA_JOIN_RETRY_S = 600
 STATE_TEXT = {
     '': '',
@@ -830,6 +831,38 @@ class GroupRuntime(QObject):
         except (OSError, ValueError, KeyError):
             return 'failed'
         return 'closed' if status == 200 else 'failed'
+
+    # --- the group's WireGuard hub (on the server's PC), for this member station -----------------------------
+    def _member_post(self, path, body):
+        if self._account.mode != 'member' or not self._main_network():
+            return None
+        try:
+            status, answer = http_json('POST', self._server_url(path), body, timeout=WG_TIMEOUT_S)
+        except (OSError, ValueError, KeyError):
+            return None
+        if not isinstance(answer, dict):
+            return None
+        return answer if status == 200 else {'error': str(answer.get('error', '')), 'hub': str(answer.get('hub', ''))}
+
+    def wireguard_station(self, key):
+        """This station's place on the group's hub ({address, hubKey, endpoints, sig, reach}), {error, hub: the hub's
+        state there} when it is not set up yet, or None. Blocking."""
+        return self._member_post('/v1/wg/station', {'key': str(key)})
+
+    def wireguard_camera(self, device_id, key):
+        """A camera of this station onto the group's hub ({address, hubKey, endpoints, sig}) or None. Blocking."""
+        return self._member_post('/v1/camera-wg', {'camera': str(device_id), 'key': str(key)})
+
+    def wireguard_hub_endpoint(self):
+        """Where this station dials the hub: the server's address on the group's ZeroTier network."""
+        try:
+            info = self._account.server_info()
+            address = zt.rfc4193_address(info['mainNetwork'], info['serverNode'])
+        except (OSError, ValueError, KeyError, TypeError):
+            return ''
+        import wireguard_hub
+
+        return f'[{address}]:{wireguard_hub.PORT}' if address else ''
 
     # --- moving the server -------------------------------------------------------------------------
     @Slot(str)

@@ -419,7 +419,7 @@ def main():
     )
 
     # The group's WireGuard hub on this PC (wireguard_hub): cameras with our own firmware fly over the internet
-    # through it (no ZeroTier on our image, owner 2026-12-06 10Б). A member station's hub is the server's PC.
+    # through it (no ZeroTier on our image, owner 2026-12-06 10Б). A member station joins the server PC's hub.
     import group_server as _group_server
     from wireguard_hub import WireGuardHub
 
@@ -427,8 +427,10 @@ def main():
         peers_path=ACCOUNT_DATA / 'wireguard-peers.json',
         member=lambda: group.role == 'member',
         timer=not x.first_run_acceptance_smoke,
+        server=group,
     )
     _group_server.WIREGUARD_REMOVE = wireguard_hub.remove
+    _group_server.WIREGUARD_HUB = wireguard_hub
 
     connections = ConnectionsRuntime(
         d,

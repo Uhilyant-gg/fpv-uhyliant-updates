@@ -17,8 +17,11 @@ How it works:
 - the camera is then reachable at its tunnel address like on the LAN (SSH, the agent, its video sent to the hub's
   tunnel address), so the rest of the station works unchanged («Зв’язок»: channel «WireGuard»).
 
-Stations of a group other than the hub keep reaching the group's cameras as before (station-to-station stays on
-ZeroTier for now); a member station reaching our cameras through the hub comes later.
+A group member's station flies our cameras through the same hub (the group's server PC): it sets up WireGuard the
+same way (its own key, made by SYSTEM) and joins the hub as a client (10.47.0.2…255, asked from the server over the
+group's ZeroTier, the hub dialled at the server's ZeroTier address); its cameras get their addresses and the hub's
+key/addresses from the server; the hub forwards between its peers, so camera ↔ member station goes camera → hub PC →
+member station. Station-to-station traffic itself stays on ZeroTier.
 """
 
 from __future__ import annotations
@@ -35,14 +38,16 @@ import threading
 import time
 from pathlib import Path
 
-from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
+from PySide6.QtCore import Property, QMetaObject, QObject, Qt, QTimer, Signal, Slot
 
 NETWORK = ipaddress.ip_network("10.47.0.0/16")
 HUB_IP = "10.47.0.1"
+STATION_PREFIX = "station:"  # the hub's peers that are member stations (not cameras)
 PORT = 51847
 TUNNEL = "uhhub"
 KEEPALIVE_S = 15
 KEY = re.compile(r"^[A-Za-z0-9+/]{43}=$")
+ENDPOINT = re.compile(r"(\d{1,3}(\.\d{1,3}){3}|\[[0-9A-Fa-f:.]+\]):\d{1,5}")
 REACH_EVERY_S = 600
 TASK = "FPV Uhyliant WireGuard"
 APPLY_WAIT_S = 30
@@ -102,9 +107,10 @@ class PeerBook:
         with self._lock:
             return (self._peers.get(str(camera_id)) or {}).get("ip", "")
 
-    def put(self, camera_id, key) -> str:
+    def put(self, camera_id, key, station=False) -> str:
         """The camera's tunnel address (a new one only the first time); its key replaces an older one. A key another
-        camera already has is refused (ValueError): two records of one camera are sorted out elsewhere."""
+        camera already has is refused (ValueError): two records of one camera are sorted out elsewhere. Member
+        stations get 10.47.0.2…255, cameras 10.47.1.0 on."""
         key = str(key or "").strip()
         if not valid_key(key):
             raise ValueError("bad key")
@@ -116,15 +122,24 @@ class PeerBook:
             peer = self._peers.get(camera_id)
             if peer is None:
                 used = {p["ip"] for p in self._peers.values()}
+                span = range(2, 256) if station else range(256, NETWORK.num_addresses - 1)
                 ip = next(
-                    str(NETWORK.network_address + n)
-                    for n in range(256, NETWORK.num_addresses - 1)
-                    if str(NETWORK.network_address + n) not in used
+                    (str(NETWORK.network_address + n) for n in span if str(NETWORK.network_address + n) not in used), ""
                 )
+                if not ip:
+                    raise ValueError("no free address")
                 peer = self._peers[camera_id] = {"key": key, "ip": ip}
             peer["key"] = key
             self._save()
             return peer["ip"]
+
+    def set(self, camera_id, key, ip):
+        """A member station's note of its camera's address on the group's hub (the server gave it)."""
+        if not valid_key(key) or not self._ours(ip):
+            raise ValueError("bad peer")
+        with self._lock:
+            self._peers[str(camera_id)] = {"key": str(key).strip(), "ip": str(ip)}
+            self._save()
 
     def remove(self, camera_id) -> bool:
         with self._lock:
@@ -148,13 +163,29 @@ def camera_config(address: str, hub_key: str, endpoints) -> str:
         raise ValueError("bad address")
     lines = [f"address={address}/{NETWORK.prefixlen}", f"allowed={NETWORK}", f"hub_key={hub_key}"]
     for endpoint in endpoints or ():
-        if not re.fullmatch(r"(\d{1,3}(\.\d{1,3}){3}|\[[0-9A-Fa-f:.]+\]):\d{1,5}", str(endpoint)):
+        if not ENDPOINT.fullmatch(str(endpoint)):
             raise ValueError("bad endpoint")
         lines.append(f"endpoint={endpoint}")
     if len(lines) == 3:
         raise ValueError("no endpoint")
     lines.append(f"keepalive={KEEPALIVE_S}")
     return "\n".join(lines) + "\n"
+
+
+def station_address(ip) -> bool:
+    """A member station's address on the hub: 10.47.0.2…255."""
+    try:
+        address = ipaddress.ip_address(str(ip))
+    except ValueError:
+        return False
+    return address in ipaddress.ip_network("10.47.0.0/24") and int(address) & 0xFF >= 2
+
+
+def client_request(hub_key, endpoint, address) -> str:
+    """A member station's request to its SYSTEM task: one «hub <hub key> <endpoint> <own address>» line."""
+    if not valid_key(hub_key) or not ENDPOINT.fullmatch(str(endpoint)) or not station_address(address):
+        raise ValueError("bad hub")
+    return f"hub {hub_key} {endpoint} {address}\n"
 
 
 def set_command(config: str) -> str:
@@ -284,7 +315,9 @@ if ($state -notlike 'ok*') { exit 12 }
 exit 0
 """
 
-# Runs as SYSTEM (the task). Reads only «peer <key> <10.47.x.y>» lines; anything else stops it.
+# Runs as SYSTEM (the task). Reads only «peer <key> <10.47.x.y>» lines (the hub) or one «hub <key> <endpoint>
+# <10.47.0.n>» line (a member station: a client of the group's hub); anything else stops it. A changed own address
+# (hub ↔ member) re-creates the tunnel; the hub forwards between its peers (camera ↔ member station).
 APPLY_SCRIPT = r"""
 $ErrorActionPreference = 'Stop'
 $base = Join-Path $env:ProgramData 'FPV-Uhyliant\wireguard'
@@ -295,28 +328,55 @@ try {
   $key = (Get-Content -Raw -LiteralPath (Join-Path $hub 'hub.key')).Trim()
   $peers = @()
   $seen = @{}
+  $client = $null
   $file = Join-Path $req 'peers.txt'
   if (Test-Path -LiteralPath $file) {
     foreach ($line in (Get-Content -LiteralPath $file -TotalCount 2000)) {
       if (-not $line.Trim()) { continue }
+      if ($line -match '^hub (?<k>[A-Za-z0-9+/]{43}=) (?<e>(\d{1,3}(\.\d{1,3}){3}|\[[0-9A-Fa-f:]+\]):\d{1,5}) 10\.47\.0\.(?<c>\d{1,3})$') {
+        if ($client -or $peers.Count) { throw 'mixed lines' }
+        $c = [int]$Matches['c']
+        if ($c -lt 2 -or $c -gt 255) { throw 'bad address' }
+        $client = @($Matches['k'], $Matches['e'], "10.47.0.$c")
+        continue
+      }
+      if ($client) { throw 'mixed lines' }
       if ($line -notmatch '^peer ([A-Za-z0-9+/]{43}=) 10\.47\.(\d{1,3})\.(\d{1,3})$') { throw 'bad line' }
       $a = [int]$Matches[2]; $b = [int]$Matches[3]
-      if ($a -gt 255 -or $b -gt 255 -or $a -eq 0) { throw 'bad address' }
+      if ($a -gt 255 -or $b -gt 255 -or ($a -eq 0 -and $b -lt 2)) { throw 'bad address' }
       if ($seen.ContainsKey($Matches[1])) { throw 'same key twice' }
       $seen[$Matches[1]] = 1
       $peers += , @($Matches[1], "10.47.$a.$b")
     }
   }
-  $wgconf = "[Interface]`r`nPrivateKey = $key`r`nListenPort = 51847`r`n"
-  foreach ($p in $peers) { $wgconf += "`r`n[Peer]`r`nPublicKey = $($p[0])`r`nAllowedIPs = $($p[1])/32`r`n" }
-  $full = $wgconf.Replace("ListenPort = 51847`r`n", "ListenPort = 51847`r`nAddress = 10.47.0.1/16`r`n")
+  if ($client) {
+    $address = $client[2]
+    $wgconf = "[Interface]`r`nPrivateKey = $key`r`n`r`n[Peer]`r`nPublicKey = $($client[0])`r`nEndpoint = $($client[1])`r`nAllowedIPs = 10.47.0.0/16`r`nPersistentKeepalive = 25`r`n"
+  } else {
+    $address = '10.47.0.1'
+    $wgconf = "[Interface]`r`nPrivateKey = $key`r`nListenPort = 51847`r`n"
+    foreach ($p in $peers) { $wgconf += "`r`n[Peer]`r`nPublicKey = $($p[0])`r`nAllowedIPs = $($p[1])/32`r`n" }
+  }
+  $full = $wgconf.Replace("PrivateKey = $key`r`n", "PrivateKey = $key`r`nAddress = $address/16`r`n")
   $conf = Join-Path $hub 'uhhub.conf'
   $strip = Join-Path $hub 'uhhub.wg'
   Set-Content -Encoding ascii -LiteralPath $conf -Value $full
   Set-Content -Encoding ascii -LiteralPath $strip -Value $wgconf
   $exe = Join-Path $env:ProgramFiles 'WireGuard\wireguard.exe'
   $wg = Join-Path $env:ProgramFiles 'WireGuard\wg.exe'
-  if (-not (Get-Service -Name 'WireGuardTunnel$uhhub' -ErrorAction SilentlyContinue)) {
+  $mark = Join-Path $hub 'address.txt'
+  $old = '10.47.0.1'
+  if (Test-Path -LiteralPath $mark) { $old = (Get-Content -Raw -LiteralPath $mark).Trim() }
+  $svc = Get-Service -Name 'WireGuardTunnel$uhhub' -ErrorAction SilentlyContinue
+  if ($svc -and $old -ne $address) {
+    & $exe /uninstalltunnelservice uhhub
+    for ($i = 0; $i -lt 40; $i++) {
+      if (-not (Get-Service -Name 'WireGuardTunnel$uhhub' -ErrorAction SilentlyContinue)) { break }
+      Start-Sleep -Milliseconds 500
+    }
+    $svc = $null
+  }
+  if (-not $svc) {
     & $exe /installtunnelservice $conf
     for ($i = 0; $i -lt 40; $i++) {
       $s = Get-Service -Name 'WireGuardTunnel$uhhub' -ErrorAction SilentlyContinue
@@ -324,16 +384,28 @@ try {
       Start-Sleep -Milliseconds 500
     }
   } else {
-    $s = Get-Service -Name 'WireGuardTunnel$uhhub'
-    if ($s.Status -ne 'Running') { Start-Service -Name 'WireGuardTunnel$uhhub' }
+    if ($svc.Status -ne 'Running') { Start-Service -Name 'WireGuardTunnel$uhhub' }
     & $wg syncconf uhhub $strip
     if ($LASTEXITCODE -ne 0) { throw 'syncconf failed' }
+  }
+  Set-Content -Encoding ascii -LiteralPath $mark -Value $address
+  if (-not $client) {
+    for ($i = 0; $i -lt 20; $i++) {
+      if (Get-NetIPInterface -InterfaceAlias uhhub -AddressFamily IPv4 -ErrorAction SilentlyContinue) { break }
+      Start-Sleep -Milliseconds 500
+    }
+    Set-NetIPInterface -InterfaceAlias uhhub -AddressFamily IPv4 -Forwarding Enabled
   }
   "ok $($peers.Count)" | Set-Content -Encoding ascii -LiteralPath $state
 } catch {
   ('error ' + ($_.Exception.Message -replace '\s+', ' ')) | Set-Content -Encoding ascii -LiteralPath $state
 }
 """
+
+SERVER_SETUP_TEXT = (
+    "На ПК сервера групи WireGuard ще не налаштовано: там з’явився запит Windows — його треба один раз погодити"
+    " («Так»). Далі дрони цієї станції літатимуть через інтернет самі."
+)
 
 SETUP_RESULTS = {
     0: ("ready", "WireGuard налаштовано: дрони з нашою прошивкою можуть літати через інтернет."),
@@ -479,8 +551,9 @@ def signed_by_wireguard(path, run=subprocess.run) -> bool:
 # --- the station's runtime ----------------------------------------------------------------------------------------
 class WireGuardHub(QObject):
     """What the rest of the station uses: the hub's state for «Зв’язок», camera configs for «Підготовка камери»,
-    «Втрачено». state: "absent" (WireGuard not set up), "installing", "ready", "failed", "member" (this station is a
-    group member: the group's server station is the hub), "unsupported"."""
+    «Втрачено». state: "absent" (WireGuard not set up), "installing", "ready", "failed", "joining" (a group member's
+    station with WireGuard set up, not yet a client of the group's hub), "unsupported". On a member's station «ready»
+    means joined: the group's server PC is the hub (``server``: group_runtime's wireguard_* calls)."""
 
     changed = Signal()
     _done = Signal(str, str)
@@ -497,8 +570,14 @@ class WireGuardHub(QObject):
         run_async=True,
         timer=True,
         platform=None,
+        server=None,
     ):
         super().__init__()
+        self._server = server
+        self._group_book = PeerBook(Path(peers_path).with_name("wireguard-group-peers.json") if peers_path else None)
+        self._joined_path = Path(peers_path).with_name("wireguard-group.json") if peers_path else None
+        self._joined = self._load_joined()
+        self._client_text = ""
         self._platform = platform or sys.platform
         self._backend = backend if backend is not None else (WindowsHub() if self._platform == "win32" else None)
         self._book = PeerBook(peers_path)
@@ -525,20 +604,22 @@ class WireGuardHub(QObject):
     # --- QML ---
     @Property(str, notify=changed)
     def state(self):
-        if self._member():
-            return "member"
         if self._state in ("installing", "failed"):
             return self._state
         if self._backend is None:
             return "unsupported"
-        return "ready" if self._backend.installed() else "absent"
+        if not self._backend.installed():
+            return "absent"
+        if self._member():
+            return "ready" if self._joined.get("address") else "joining"
+        return "ready"
 
     @Property(str, notify=changed)
     def message(self):
         if self._message:
             return self._message
         return {
-            "member": "Хаб WireGuard — ПК сервера групи.",
+            "joining": "Підключаюся до хаба WireGuard на ПК сервера групи…",
             "absent": "WireGuard ще не налаштовано: дрони з нашою прошивкою літають лише в локальній мережі.",
             "unsupported": "Хаб WireGuard працює лише на Windows.",
         }.get(self.state, "")
@@ -551,26 +632,38 @@ class WireGuardHub(QObject):
     def canInstall(self):
         return self._platform == "win32"
 
-    @Property(str, constant=True)
+    @Property(str, notify=changed)
     def hubAddress(self):
-        return HUB_IP
+        return self.own_address()
 
     @Slot(str, result=str)
     def addressFor(self, camera_id):
-        return self._book.address_of(camera_id)
+        return self.address_of(camera_id)
 
     # --- the station ---
     def ready(self) -> bool:
         return self.state == "ready"
 
+    def own_address(self) -> str:
+        """This station's tunnel address: where our cameras send their video over WireGuard."""
+        if self._member():
+            return self._joined.get("address", "")
+        return HUB_IP
+
     def address_of(self, camera_id) -> str:
-        return self._book.address_of(camera_id)
+        return (self._group_book if self._member() else self._book).address_of(camera_id)
 
     def hub_key(self) -> str:
-        return self._backend.public_key() if self._backend is not None and self.ready() else ""
+        if not self.ready():
+            return ""
+        if self._member():
+            return self._joined.get("hubKey", "")
+        return self._backend.public_key() if self._backend is not None else ""
 
     def endpoints(self) -> list:
         """The hub's addresses for the cameras; before the first reach check only this PC's LAN address."""
+        if self._member():
+            return list(self._joined.get("endpoints") or [])
         points = list(self._reach.get("endpoints") or [])
         if not points:
             import push_video as pv
@@ -581,12 +674,16 @@ class WireGuardHub(QObject):
 
     def signature(self) -> str:
         """What a camera's config depends on (the hub's key and addresses): a change = cameras told again."""
+        if self._member():
+            return self._joined.get("sig", "") if self.ready() else ""
         text = self.hub_key() + "|" + ",".join(self.endpoints())
         return hashlib.sha256(text.encode()).hexdigest()[:16]
 
     def camera_config(self, camera_id, camera_key, endpoints=None) -> str:
         """Add the camera to the hub (any thread; blocks until the hub took it) and return its uhwg config; "" when
         the hub is not ready or did not take it."""
+        if self._member():
+            return self._member_camera(camera_id, camera_key)
         hub = self.hub_key()
         points = list(endpoints if endpoints is not None else self.endpoints())
         if not hub or not points:
@@ -600,7 +697,12 @@ class WireGuardHub(QObject):
         return config if ok else ""
 
     def remove(self, camera_id) -> bool:
-        """«Втрачено» / a camera forgotten: its key off the hub (any thread)."""
+        """«Втрачено» / a camera forgotten: its key off the hub (any thread; a member asks the group's server)."""
+        if self._member():
+            known = self._group_book.remove(camera_id)
+            if not known or self._server is None:
+                return False
+            return self._server.remove_camera_wireguard(camera_id) == "closed"
         if not self._book.remove(camera_id):
             return False
         if self._backend is not None and self._backend.installed():
@@ -611,12 +713,131 @@ class WireGuardHub(QObject):
         with self._apply_lock:
             if self._backend is None:
                 return False, "no hub"
+            self._client_text = ""
             return self._backend.apply(self._book.request_text())
+
+    # --- the group's hub, answering its members (the group's server station; any thread) ---
+    def info(self) -> dict:
+        return {
+            "hubKey": self.hub_key(),
+            "endpoints": self.endpoints(),
+            "sig": self.signature(),
+            "reach": {k: self._reach.get(k) for k in ("state", "ok", "message") if k in self._reach},
+        }
+
+    def station_join(self, node, key) -> dict | None:
+        """A member station joins this hub as a client: its address here (10.47.0.n) and the hub's details."""
+        if self._member():
+            return None
+        if not self.ready():
+            if self.state == "absent" and self.canInstall:  # a member needs the hub: one «Так» on this PC
+                QMetaObject.invokeMethod(self, "install", Qt.QueuedConnection)
+            return None
+        try:
+            address = self._book.put(STATION_PREFIX + str(node), key, station=True)
+        except ValueError:
+            return None
+        if not self._apply()[0]:
+            return None
+        return dict(self.info(), address=address)
+
+    def camera_join(self, camera_id, key) -> dict | None:
+        """A member station's camera: its address here and the hub's details for its config."""
+        camera_id = str(camera_id or "")
+        if self._member() or not camera_id or camera_id.startswith(STATION_PREFIX):
+            return None
+        if not self.camera_config(camera_id, key):
+            return None
+        return dict(self.info(), address=self._book.address_of(camera_id))
+
+    # --- a member station: a client of the group's hub ---
+    def _load_joined(self) -> dict:
+        try:
+            data = json.loads(self._joined_path.read_text(encoding="utf-8")) if self._joined_path else {}
+        except (OSError, ValueError):
+            data = {}
+        if not isinstance(data, dict) or not station_address(data.get("address")) or not valid_key(data.get("hubKey")):
+            return {}
+        return {k: data.get(k) for k in ("address", "hubKey", "endpoints", "sig", "endpoint")}
+
+    def _save_joined(self):
+        if self._joined_path is None:
+            return
+        try:
+            self._joined_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self._joined_path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(self._joined, ensure_ascii=False), encoding="utf-8")
+            os.replace(tmp, self._joined_path)
+        except OSError:
+            pass
+
+    @staticmethod
+    def _clean_info(info) -> dict:
+        if not isinstance(info, dict) or not valid_key(info.get("hubKey")):
+            return {}
+        points = [str(p) for p in info.get("endpoints") or () if ENDPOINT.fullmatch(str(p))]
+        reach = info.get("reach") if isinstance(info.get("reach"), dict) else {}
+        return {
+            "hubKey": info["hubKey"],
+            "endpoints": points[:8],
+            "sig": re.sub(r"[^0-9a-f]", "", str(info.get("sig") or ""))[:32],
+            "reach": {
+                "state": str(reach.get("state") or "")[:20],
+                "ok": reach.get("ok") is True,
+                "message": str(reach.get("message") or "")[:400],
+            },
+            "address": str(info.get("address") or ""),
+        }
+
+    def _join(self) -> dict:
+        """Ask the group's server for this station's place on its hub and point the tunnel there; the hub PC's own
+        reach (CGNAT, port) is what «Зв’язок» shows here."""
+        unreachable = {
+            "state": "no-group",
+            "ok": False,
+            "message": "Сервер групи не відповідає — хаб WireGuard на ньому зараз недоступний.",
+        }
+        if self._server is None or self._backend is None:
+            return unreachable
+        key = self._backend.public_key()
+        raw = self._server.wireguard_station(key) if valid_key(key) else None
+        info = self._clean_info(raw)
+        endpoint = self._server.wireguard_hub_endpoint()
+        if isinstance(raw, dict) and raw.get("hub") in ("absent", "installing", "failed"):
+            return dict(unreachable, state="server-setup", message=SERVER_SETUP_TEXT)
+        if not info or not station_address(info["address"]) or not endpoint:
+            return unreachable
+        try:
+            text = client_request(info["hubKey"], endpoint, info["address"])
+        except ValueError:
+            return unreachable
+        with self._apply_lock:
+            ok = text == self._client_text or self._backend.apply(text)[0]
+            self._client_text = text if ok else ""
+        if not ok:
+            return dict(unreachable, message="Хаб WireGuard групи не вдалося підключити на цьому ПК. Спробую ще раз.")
+        self._joined = {k: info[k] for k in ("address", "hubKey", "endpoints", "sig")}
+        self._joined["endpoint"] = endpoint
+        self._save_joined()
+        return dict(info["reach"], endpoints=info["endpoints"])
+
+    def _member_camera(self, camera_id, camera_key) -> str:
+        if self._server is None or not self.ready():
+            return ""
+        info = self._clean_info(self._server.wireguard_camera(camera_id, camera_key))
+        if not info or not info["endpoints"]:
+            return ""
+        try:
+            config = camera_config(info["address"], info["hubKey"], info["endpoints"])
+            self._group_book.set(camera_id, camera_key, info["address"])
+        except ValueError:
+            return ""
+        return config
 
     @Slot()
     def install(self):
         """One «Так» from Windows: WireGuard for Windows (signed by WireGuard LLC) and the hub."""
-        if self._busy or self._backend is None or self._member():
+        if self._busy or self._backend is None:
             return
         self._busy = True
         self._state, self._message = "installing", "Завантажую WireGuard з офіційного сайту…"
@@ -637,7 +858,7 @@ class WireGuardHub(QObject):
                         return
                 self._done.emit("installing", "Налаштовую хаб WireGuard. Windows попросить дозвіл — натисніть «Так».")
                 code = self._backend.setup(target)
-                if code == 0 and self._book.items():
+                if code == 0 and self._book.items() and not self._member():
                     self._apply()
                 self._done.emit(*SETUP_RESULTS.get(code, SETUP_RESULTS[None]))
             finally:
@@ -660,14 +881,23 @@ class WireGuardHub(QObject):
 
     @Slot()
     def checkReach(self):
-        """Is this hub reachable from the internet (and the router's port open)? Only once the hub is set up."""
-        if self._reach_busy or not self.ready():
+        """Is this hub reachable from the internet (and the router's port open)? Only once the hub is set up. On a
+        member's station: join the group's hub (again), its reach is the hub PC's."""
+        member = self._member()
+        if self._reach_busy or self._backend is None or not self._backend.installed() or self._state == "installing":
             return
         self._reach_busy = True
 
         def work():
             try:
-                result = self._reach_fn()
+                if member:
+                    result = self._join()
+                else:
+                    if self._joined:  # was a member: this PC is a hub again
+                        self._joined = {}
+                        self._save_joined()
+                        self._apply()
+                    result = self._reach_fn()
             except Exception:  # noqa: BLE001 - shown as «no internet», checked again later
                 result = {"state": "no-internet", "ok": False, "message": REACH_TEXT["no-internet"], "endpoints": []}
             self._reached.emit(result)

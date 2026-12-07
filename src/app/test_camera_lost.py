@@ -218,3 +218,31 @@ def test_group_server_takes_a_members_lost_camera_off_its_wireguard_hub(tmp_path
     assert state.remove_camera_wireguard(NODE, "cam-1")[0] == 200 and removed == ["cam-1"]
     assert state.remove_camera_wireguard("9999999999", "cam-1")[0] == 403
     assert state.remove_camera_wireguard(NODE, "")[0] == 400
+
+
+def test_group_server_puts_a_members_station_and_cameras_on_its_wireguard_hub(tmp_path, monkeypatch):
+    import group_server
+
+    class Hub:
+        def __init__(self):
+            self.calls = []
+
+        def station_join(self, node, key):
+            self.calls.append(("station", node, key))
+            return {"address": "10.47.0.2", "hubKey": "K"} if key == "good" else None
+
+        def camera_join(self, camera_id, key):
+            self.calls.append(("camera", camera_id, key))
+            return {"address": "10.47.1.0", "hubKey": "K"}
+
+    hub = Hub()
+    state = GroupServerState(tmp_path / "g.json", FakeController(), clock=lambda: 100, vault=FakeVault())
+    assert state.create("Група", {"callsign": "Сокіл", "email": "s@x.com"}) == ""
+    assert state.wireguard_station(NODE, "good")[0] == 503, "no hub on this PC yet"
+    monkeypatch.setattr(group_server, "WIREGUARD_HUB", hub)
+    assert state.wireguard_station(NODE, "good") == (200, {"address": "10.47.0.2", "hubKey": "K"})
+    assert state.wireguard_station(NODE, "bad")[0] == 503
+    assert state.wireguard_station("9999999999", "good")[0] == 403
+    assert state.wireguard_camera(NODE, "cam-1", "ck")[1]["address"] == "10.47.1.0"
+    assert state.wireguard_camera(NODE, "", "ck")[0] == 400
+    assert hub.calls == [("station", NODE, "good"), ("station", NODE, "bad"), ("camera", "cam-1", "ck")]
