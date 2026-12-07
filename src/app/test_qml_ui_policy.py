@@ -244,3 +244,14 @@ def test_the_horizon_is_not_cut_by_a_box():
     assert "markPainter.horizon(ctx" in osd
     assert "clip()" not in painter, "only the screen's edges cut it, never the centre box"
     assert "for (var deg = -90; deg <= 90; deg += 10)" in painter
+
+
+def test_the_zone_follows_the_tracked_ground_and_says_when_it_lost_it():
+    """Owner (2026-12-07): «зона має слідкувати за точкою, на якій був клік правої кнопки мишки»."""
+    window = (Path(__file__).parent / "ExtraVideoWindow.qml").read_text(encoding="utf-8")
+    assert "var p = z.frameToItem(zoneX, zoneY)" in window, "the zone's middle comes from the tracker while it follows"
+    assert "tracked ? tracker.x" in window and "tracked ? tracker.y" in window
+    assert "onZoneXChanged: aimZone()" in window and "onZoneYChanged: aimZone()" in window
+    assert window.count('text: "ціль втрачено"') == 2, "in the window and in its second-display copy"
+    player = (Path(__file__).parent / "low_latency_player.py").read_text(encoding="utf-8")
+    assert "if self._primary:" in player and "zone_tracker.offer(frame)" in player, "fed by the main video only"

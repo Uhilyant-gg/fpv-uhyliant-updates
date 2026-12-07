@@ -29,6 +29,7 @@ from PySide6.QtQml import QmlElement
 
 from frame_pacing import FramePacer, Presenter
 from frame_tap import LatestFrame
+import zone_tracker
 
 QML_IMPORT_NAME = "Uhyliant.Video"
 QML_IMPORT_MAJOR_VERSION = 1
@@ -572,6 +573,8 @@ class LowLatencyPlayer(QObject):
         if decoder != self._decoder:
             self._decoder = decoder
             self.decoderChanged.emit()
+        if self._primary:  # the zone window follows the ground in the main video (zone_tracker, its own thread)
+            zone_tracker.offer(frame)
         qt_frame = frame_to_qt(frame)
         if qt_frame is None:
             return False

@@ -24,7 +24,7 @@ put('connectionsRuntime', Connections(
     selected={'c1': 'local'}, statuses=statuses, types=types, zerotierText='', zerotierState='ok', ipv6={},
     cameraFacts={'c1': {'firmware': 'Наша прошивка', 'variant': 'uhyliant', 'version': '0.2.0-a1261e7'}}))
 put('cameraFeatures', Features(
-    features={'health': {'videoService': True, 'tempC': 58}}, healthText='відеосервіс працює · чип 58 °C · навантаження 0,9',
+    features={'health': {'videoService': True, 'tempC': 58}}, healthText='відеосервіс працює · чип 58 °C · процесор 45 %',
     usbText='', audioText='', audioSupported=False, micEnabled=False, micRate=8000, micVolume=-1, message=''))
 hw = load('HardwarePanel.qml', video={'streamId': 's1', 'state': 'playing', 'width': 1280, 'height': 720},
           telemetry={'connected': True, 'batteryVoltage': 16.4, 'satellites': 12})

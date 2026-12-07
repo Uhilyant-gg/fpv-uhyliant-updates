@@ -35,6 +35,13 @@ Item {
  readonly property bool isZone: win.kind === "zone"
  property var mainSink: null  // the main video's frames (Main.qml: the main player's videoSink)
  readonly property var zone: extraWindows.zone || ({})
+ // The zone follows the ground the pilot right-clicked (zone_tracker.py): its middle moves with that ground; when
+ // the ground is out of sight it stands on the last good spot and says so.
+ readonly property var tracker: typeof zoneTracker !== "undefined" && zoneTracker ? zoneTracker : null
+ readonly property bool tracked: isZone && live && tracker !== null && (tracker.following || tracker.lost)
+ readonly property bool targetLost: isZone && live && tracker !== null && tracker.lost
+ readonly property real zoneX: tracked ? tracker.x : Number(zone.x === undefined ? 0.5 : zone.x)
+ readonly property real zoneY: tracked ? tracker.y : Number(zone.y === undefined ? 0.5 : zone.y)
  // The picture settings: the zone shows the main stream's own (brightness, contrast...).
  readonly property var picture: isZone ? (extraWindows.mainDisplay || ({})) : (win.display || ({}))
  readonly property real boxX: (win.x || 0) * width
@@ -76,12 +83,14 @@ Item {
   var targets = [outZoom, detachedZoom, setupZoom]
   for (var i = 0; i < targets.length; i++) {
    var z = targets[i]
-   var p = z.frameToItem(Number(zone.x === undefined ? 0.5 : zone.x), Number(zone.y === undefined ? 0.5 : zone.y))
+   var p = z.frameToItem(zoneX, zoneY)
    if (Math.abs(z.targetFactor - Number(zone.f || 3)) > 0.001 && !z.animating) { z.targetFactor = Number(zone.f || 3); z.jump() }
    z.focusOn(p.x, p.y)
   }
  }
  onZoneChanged: aimZone()
+ onZoneXChanged: aimZone()
+ onZoneYChanged: aimZone()
  onIsZoneChanged: aimZone()
  LowLatencyPlayer {
   id: livePlayer
@@ -158,6 +167,17 @@ Item {
    onWheeled: if (root.isZone) extraWindows.setZoneFactor(targetFactor)
   }
  }
+ // The followed ground is out of sight: the zone stands still (a new right click aims anew).
+ Rectangle {
+  objectName: "extraZoneLost" + root.slot
+  parent: out.parent
+  visible: root.targetLost && !root.detached && root.win.open === true
+  x: out.x + 6; y: out.y + out.height - height - 6; z: out.z + 1
+  width: zoneLostText.implicitWidth + 12; height: zoneLostText.implicitHeight + 6; radius: 4
+  color: "#cc000000"; border.color: "#f5a524"
+  Text { id: zoneLostText; anchors.centerIn: parent; text: "ціль втрачено"; color: "#f5a524"; font.pixelSize: 11; font.bold: true }
+  HoverHint { text: "Зона не бачить місцевість, за якою стежила: стоїть на останньому місці. Правий клік на відео — нова ціль." }
+ }
  Image { // setting up the flight screen: the still picture in place of the stream
   objectName: "extraSetupPicture" + root.slot
   parent: out.parent
@@ -217,6 +237,7 @@ Item {
   fcFrame: typeof fcOsd !== "undefined" && fcOsd ? fcOsd.frame : 0
   fcColumns: typeof fcOsd !== "undefined" && fcOsd ? fcOsd.columns : 30
   fcRows: typeof fcOsd !== "undefined" && fcOsd ? fcOsd.rows : 16
+  videoItem: extraWindows.demo ? null : out  // the controller's OSD covers this stream's picture
   positions: station.osdElements; enabledElements: station.osdEnabledElements; corner: station.osdPosition
   marks: station.osdMarks
   opacityValue: station.osdOpacity
@@ -407,6 +428,16 @@ Item {
     onWheeled: if (root.isZone) extraWindows.setZoneFactor(targetFactor)
    }
   }
+  // The followed ground is out of sight: the zone stands still (a new right click aims anew).
+  Rectangle {
+   objectName: "extraDetachedZoneLost" + root.slot
+   visible: root.targetLost
+   x: detachedOut.x + 6; y: detachedOut.y + detachedOut.height - height - 6; z: detachedOut.z + 1
+   width: detachedZoneLostText.implicitWidth + 12; height: detachedZoneLostText.implicitHeight + 6; radius: 4
+   color: "#cc000000"; border.color: "#f5a524"
+   Text { id: detachedZoneLostText; anchors.centerIn: parent; text: "ціль втрачено"; color: "#f5a524"; font.pixelSize: 11; font.bold: true }
+   HoverHint { text: "Зона не бачить місцевість, за якою стежила: стоїть на останньому місці. Правий клік на відео — нова ціль." }
+  }
   LandingAreaMarker {
    objectName: "extraDetachedLandingMarker" + root.slot
    anchors.fill: parent
@@ -429,6 +460,7 @@ Item {
   fcFrame: typeof fcOsd !== "undefined" && fcOsd ? fcOsd.frame : 0
    fcColumns: typeof fcOsd !== "undefined" && fcOsd ? fcOsd.columns : 30
    fcRows: typeof fcOsd !== "undefined" && fcOsd ? fcOsd.rows : 16
+   videoItem: detachedOut
    positions: station.osdElements; enabledElements: station.osdEnabledElements; corner: station.osdPosition
    marks: station.osdMarks
    opacityValue: station.osdOpacity

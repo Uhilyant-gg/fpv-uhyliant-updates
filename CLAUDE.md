@@ -332,6 +332,12 @@
   (our firmware, fpv-uhyliant-firmware PR #6: pstore/ramoops at 0x25000000 + reset reason + pmsg log + flash copy
   1×/min, and the hardware WATCHDOG armed 15 s — it was inactive: nobody held it without Majestic), else logread.
   Not in the ring yet: fc_link's MSP/MAVLink reader start (its own exec_command; PR #380 was open there).
+- «ЗОНА» СТЕЖИТЬ ЗА ЗЕМЛЕЮ (owner 2026-12-07; NOT released, NOT verified on hardware): zone_tracker.py follows the
+  right-clicked ground in the main video (gray 320 px wide, a 40 px patch, FFT normalised correlation near the
+  predicted spot, the patch learns slowly while sure; ≈1.3 ms a frame, own thread, fed by the primary
+  LowLatencyPlayer only while the zone window is open; numpy added to requirements). Point leaves the frame / poor
+  match → the zone stands on the last good spot, «ціль втрачено», looked for over the whole frame every 3rd frame
+  (found again only when ≥0.85 sure). Test day: real flight footage, CPU on a weak laptop, plain fields/water.
 - FC SEARCH ON EVERY SPEED (for 2.0.63; NOT verified on hardware): the camera's UART driver (OpenIPC ms_uart.c)
   reprograms clock/divisor/DMA only when a port's speed CHANGES, unguarded against RX — the suspected hang. fc_link.survey:
   never ttyS0; listen first without writing (own speed, then 115200); an unknown stream is never switched (the line
@@ -350,6 +356,13 @@
   bridge writes). A FC found later → agent restarted with the port, only when disarmed. «Обладнання» FC line ends
   «· через агента камери». WSL bench at 11.5 KB/s: SSH (dropbear+cat) 2.6 % vs agent +0.9 % of one x86 core. Test
   day: CPU on the SSC30KQ with Betaflight's OSD stream, OSD smoothness, MSP polls answered.
+- FC OSD ON THE WHOLE VIDEO (owner, 2026-12-07: «завжди осд на ввесь екран», no switch; NOT released, NOT verified on
+  hardware): OsdOverlay.fcArea = the visible picture of its videoItem (VideoOutput contentRect / Image painted box, mapped;
+  the whole overlay without video); the DisplayPort grid (any canvas) covers it edge to edge, the picture is drawn with
+  cells of the video's shape («image://fcosd/<frame>/<colour>/<outline>/<cell shape ‰>», osd_displayport.cell_width),
+  characters keep their shape centred in a cell. «Що показувати» = exactly three (owner): «OSD як на польотнику» (fc) /
+  «OSD польотника + OSD станції» (both) / «Тільки OSD станції» (station); the old «Лише OSD у відео» (video) becomes fc.
+  In «both» the station's corner tiles can lie over the FC's corner elements (both now reach the edges).
 - 2.0.63 (2026-12-07): released to the test channel on the owner's «працюй автономно» (PRs #379–#390; firmware v0.2.1
   pinned: pstore last-boot log + watchdog): FC parsing off the GUI thread + per-value signals (#387), memory leak of
   queued video frames fixed (#383), safe multi-baud FC search (#386: ttyS0 never, streaming ports only listened to,

@@ -48,11 +48,14 @@ DEFAULT_ELEMENT_VISIBILITY.update(
 DEFAULT_OPACITY = 0.58
 DEFAULT_SCALE = 1.0
 DEFAULT_POSITION = "corners"
-# What the station draws over the video: the flight controller's own OSD ("fc", as in goggles;
-# data tiles when the controller sends no OSD screen), nothing ("video": only what the camera
-# already burned in), or both the controller's OSD screen and the station's tiles.
-SOURCES = ("fc", "video", "both")
+# What the station draws over the video (owner, 2026-12-07: exactly three choices): the flight controller's own
+# OSD over the whole picture ("fc", as in goggles; data tiles when the controller sends no OSD screen), the
+# controller's OSD and the station's tiles ("both"), or only the station's tiles ("station").
+SOURCES = ("fc", "both", "station")
 DEFAULT_SOURCE = "fc"
+# Choices taken away: a saved one becomes this ("video", the station drawing nothing, was dropped by the owner
+# on 2026-12-07; the controller's own OSD is the nearest to «only what the drone shows»).
+LEGACY_SOURCES = {"video": "fc"}
 FONT_COLORS = ("auto", "white", "yellow", "green", "cyan")
 DEFAULT_FONT_COLOR = "white"
 SCALE_MIN, SCALE_MAX = 0.7, 2.0
@@ -146,6 +149,8 @@ def validate_station_settings(value: Any) -> dict[str, Any]:
         if osd["position"] not in POSITIONS:
             raise ValueError("station-settings-invalid")
         out["position"] = osd["position"]
+    if osd.get("source") in LEGACY_SOURCES:
+        osd = {**osd, "source": LEGACY_SOURCES[osd["source"]]}
     for key, allowed in (("source", SOURCES), ("fontColor", FONT_COLORS)):
         if key in osd:
             if osd[key] not in allowed:

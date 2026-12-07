@@ -46,14 +46,18 @@ READ_COMMANDS = {
     "audioEnabled": "cli -g .audio.enabled",
     "audioRate": "cli -g .audio.srate",
     "audioVolume": "cli -g .audio.volume",
-    # The camera's own health: chip temperature, CPU load, is the video service running.
+    # The camera's own health: chip temperature, load average (kept, never shown or warned on: on the SSC30KQ the
+    # vendor's kernel threads in D state keep it at 12–13 with the CPU 40 % idle), is the video service running.
+    # The real CPU busy % comes from our agent (take_agent_report).
     "temp": camera_temp.COMMAND,
     "load": "cat /proc/loadavg",
     # majestic on the official firmware, Waybeam on ours (own_firmware: no majestic there).
     "videoService": "pidof majestic waybeam",
 }
 
-LOAD_WARN = 2.0  # on a one- or two-core camera chip
+# Real CPU busy % (from the agent) held this long at or above CPU_WARN_PCT = the camera is overloaded.
+CPU_WARN_PCT = 90
+CPU_WARN_S = 5.0
 
 # RTSP paths of majestic: the second stream, and the USB camera encoded by the camera.
 SECOND_PATH = "/stream=1"
@@ -262,8 +266,8 @@ def health_text(features: dict) -> str:
         parts.append("відеосервіс працює")
     if health.get("tempC") is not None:
         parts.append(f"чип {health['tempC']:g} °C".replace(".", ","))
-    if health.get("load") is not None:
-        parts.append(f"навантаження {health['load']:g}".replace(".", ","))
+    if health.get("cpuBusy") is not None:
+        parts.append(f"процесор {health['cpuBusy']} %")
     return " · ".join(parts) or "камера не повідомила свій стан"
 
 
@@ -274,7 +278,7 @@ def health_warning(features: dict) -> str:
     («camera-hot», flight_alerts) and a line in «Обладнання», never the link's problem.
     """
     health = (features or {}).get("health") or {}
-    if (health.get("load") or 0) >= LOAD_WARN:
+    if health.get("cpuOverloaded"):
         return "Камера перевантажена · можливі посмикування відео"
     return ""
 
@@ -323,6 +327,7 @@ class CameraFeaturesRuntime(QObject):
         self._message = ""
         self._usb_tried_at = -1e9
         self._read_at = -1e9
+        self._cpu_high_since = None
         self._read.connect(self._apply)
         self._applied.connect(self._apply_done)
         self._timer = QTimer(self)
@@ -456,14 +461,23 @@ class CameraFeaturesRuntime(QObject):
         self._run(work)
 
     def take_agent_report(self, report):
-        """Our agent on the camera sends the chip's temperature and the load 2×/s: «Обладнання» and the
-        temperature warnings follow them between the slower SSH readings."""
+        """Our agent on the camera sends the chip's temperature and the real CPU busy % 2×/s: «Обладнання» and
+        the warnings follow them between the slower SSH readings. «Перевантажена» only after CPU_WARN_S seconds
+        at ≥ CPU_WARN_PCT %; an agent without the CPU figure (older build) never makes it."""
         report = report or {}
-        if not self._features or (report.get("tempC") is None and report.get("load") is None):
+        if not self._features or (report.get("tempC") is None and report.get("cpuBusy") is None):
             return
         health = dict(self._features.get("health") or {})
-        changed = False
-        for key in ("tempC", "load"):
+        busy = report.get("cpuBusy")
+        now = self._clock()
+        if busy is None or busy < CPU_WARN_PCT:
+            self._cpu_high_since = None
+        elif self._cpu_high_since is None:
+            self._cpu_high_since = now
+        overloaded = self._cpu_high_since is not None and now - self._cpu_high_since >= CPU_WARN_S
+        changed = bool(health.get("cpuOverloaded")) != overloaded
+        health["cpuOverloaded"] = overloaded
+        for key in ("tempC", "cpuBusy"):
             if report.get(key) is not None and health.get(key) != report[key]:
                 health[key] = report[key]
                 changed = True

@@ -158,12 +158,13 @@ def test_status_only_never_writes_to_the_flight_controller_and_reports_the_camer
         for seq in range(1, 6):
             sock.sendto(ca.build_frame(seq, [1500] * 4, KEY), addr)
             time.sleep(0.02)
-        time.sleep(1.2)  # the health thread reads once a second
+        time.sleep(2.3)  # the health thread reads once a second; CPU busy needs two readings
         st = status(sock, addr, 10)
         assert not st["control"] and st["frames"] == 5
         assert out.read_bytes() == b"", "without control nothing goes to the flight controller"
         assert st["tempC"] == 47.5 and st["load"] is not None and st["uptimeS"] > 0
         assert st["metricsOk"] and st["sent"] == {"0": 4012, "1": 900}, "only the encoder's lines"
+        assert st["cpuBusy"] is not None and 0 <= st["cpuBusy"] <= 100, "the real CPU busy % from /proc/stat"
     finally:
         proc.kill()
         server.shutdown()
@@ -416,6 +417,7 @@ def status_bytes(
     key=KEY,
     fec=(0, 0, 0, 0, 0, 0),
     fc=(0, 0, 0, 0, 0),
+    metrics_ok=None,
 ):
     pct, flags, flows, data, spares, copies = fec
     head = (
@@ -433,7 +435,7 @@ def status_bytes(
             temp,
             load,
             3600,
-            (1 if metrics else 0) | flags,
+            (int(bool(metrics)) if metrics_ok is None else int(metrics_ok)) | flags,
             pct,
             flows,
             data,
@@ -461,6 +463,7 @@ def test_status_parse_roundtrip():
         "tempC": 62.5,
         "load": 0.87,
         "uptimeS": 3600,
+        "cpuBusy": None,
         "metricsOk": True,
         "encoderBridge": False,
         "sent": {"0": 4012},
@@ -484,6 +487,11 @@ def test_status_parse_roundtrip():
     unknown = ca.parse_status(status_bytes(1, control=0), KEY)
     assert unknown["tempC"] is None and unknown["load"] is None and unknown["sent"] == {} and not unknown["control"]
     assert ca.parse_status(b"junk", KEY) is None
+    # The agent's real CPU busy % comes as its own line after the /metrics lines, also when /metrics gave nothing.
+    cpu = ca.parse_status(status_bytes(3, load=1303, metrics=b"uh_cpu_busy_pct 58\n", metrics_ok=False), KEY)
+    assert cpu["cpuBusy"] == 58 and cpu["sent"] == {} and cpu["load"] == 13.03
+    both = ca.parse_status(status_bytes(4, metrics=b"venc0_bitrate_kbps 4012\nuh_cpu_busy_pct 97\n"), KEY)
+    assert both["cpuBusy"] == 97 and both["sent"] == {"0": 4012}, "the CPU line is no bitrate"
     assert ca.parse_status(raw[:-1], KEY) is None, "a cut answer"
 
 

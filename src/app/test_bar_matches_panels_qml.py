@@ -90,6 +90,19 @@ assert 'ще не все перевірено' in child(hw, 'hardwareSummary').p
 emit('cameraFeatures', features={'usb': {'device': 'P2 Pro', 'enabled': True}, 'health': {'videoService': True, 'tempC': 61}})
 assert block.property('level') == 'ready'
 
+# The zone window is cut by the station from the main video: no frames of its own, never «Зона: немає кадрів»
+# (owner's flight screen, 2026-12-07: «Зона: немає кадрів (+2)» while the zone showed the picture).
+thermal_win = {'open': True, 'kind': 'video', 'streamId': 'thermal', 'number': 2, 'name': 'Кам 2', 'fps': 25}
+zone_src = {'id': 'zone', 'kind': 'zone', 'name': 'Зона', 'number': 0, 'slot': 1}
+thermal_src = {'id': 'thermal', 'kind': 'thermal', 'name': 'Кам 2', 'number': 2, 'slot': 0}
+emit('extraWindows', windows=[thermal_win, {'open': True, 'kind': 'zone', 'streamId': 'zone'}], sources=[thermal_src, zone_src])
+assert block.property('level') == 'ready' and block.property('value') == 'усе працює', block.property('value')
+# A camera stream of its own without frames still says so.
+emit('extraWindows', windows=[dict(thermal_win, fps=0), {'open': True, 'kind': 'zone', 'streamId': 'zone'}])
+assert block.property('level') == 'attention' and block.property('value') == 'Кам 2: немає кадрів', block.property('value')
+emit('extraWindows', windows=[thermal_win], sources=[dict(thermal_src, slot=-1)])
+assert block.property('level') == 'ready'
+
 # «Зв’язок»: an amber or red line of its panel shows on the bar instead of the delays.
 assert link.property('level') == 'ready' and link.property('value').startswith('дрон 3 мс'), link.property('value')
 emit('linkDoctor', delaySplit={'channel': 290, 'pc': 100, 'total': 390, 'measured': False, 'words': ''})
