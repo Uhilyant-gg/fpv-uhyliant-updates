@@ -78,3 +78,12 @@ def test_a_busy_processor_is_the_first_tip():
     values = iter([0, 90, 95, 100, 20, 30])  # the first (priming) reading is left out
     average = CpuAverage(sample=lambda: next(values), keep=4)
     assert average() is None and average() == 92.5, "half of the samples first, then the average"
+
+
+def test_starved_full_frames_get_a_tip():
+    stream = {"keyframeKb": 1.7, "frameKb": 8.7, "keyframeS": 1.0}
+    tips = la.advice("ok", stream)
+    assert any("Повний кадр (1,7 КБ)" in t and "звичайний (8,7 КБ)" in t and "раз на 1 с" in t for t in tips)
+    assert not la.starved_keyframes({"keyframeKb": 30.0, "frameKb": 8.7})
+    assert not la.starved_keyframes({"keyframeKb": 0.5, "frameKb": 1.5}), "a nearly still picture"
+    assert not la.starved_keyframes({"keyframeKb": None, "frameKb": 8.7})

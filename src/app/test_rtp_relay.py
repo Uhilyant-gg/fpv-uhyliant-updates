@@ -388,3 +388,29 @@ def test_the_relay_hides_a_broken_frame_and_asks_for_a_key_frame():
         relay.stop()
         player.close()
         camera.close()
+
+
+def test_full_frame_size_against_ordinary_frames():
+    """Our firmware's Waybeam (qpDelta -12) sent 1.7 KB key frames against 8.7 KB ordinary ones: the picture
+    blurred once a second. The relay reports both sizes so «Зв’язок» shows it."""
+    stats = RtpStats(codec="h265")
+    seq = 0
+
+    def frame(ts, nal, packets, size, at):
+        nonlocal seq
+        for i in range(packets):
+            body = bytes([49 << 1, 1, (0x80 if i == 0 else 0) | nal]) + b"\0" * (size - 15)
+            stats.feed(struct.pack("!BBHII", 0x80, 97, seq & 0xFFFF, ts, 7) + body, at)
+            seq += 1
+
+    for n in range(120):
+        frame(n * 1500, 19 if n % 60 == 0 else 1, 2 if n % 60 == 0 else 7, 1012, n / 60)
+    window = stats.window(2.0)
+    assert window["keyframeKb"] == 2.0, "two 1000-byte payloads"
+    assert window["frameKb"] == 7.0
+    assert stats.window(3.0)["keyframeKb"] == 2.0, "the last key frames are kept across windows"
+
+
+def test_frame_sizes_unknown_without_frames():
+    window = RtpStats().window(1.0)
+    assert window["keyframeKb"] is None and window["frameKb"] is None
