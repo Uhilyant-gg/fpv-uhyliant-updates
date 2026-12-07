@@ -140,35 +140,24 @@ m = marks.marks[0]
 assert abs(item.property("centerLatitude") - m["lat"]) < 1e-6 and abs(item.property("centerLongitude") - m["lon"]) < 1e-6, "the map goes to the typed point"
 assert item.property("zoom") >= 15 and not item.property("follow")
 
-# A click on a flag opens its menu; the flag wins over the map's own right click (no new point).
+# A right click on a flag removes it at once (the flag wins over adding); «Скасувати» brings it back.
 from PySide6.QtTest import QTest
 from PySide6.QtCore import Qt, QPoint
 item.findChild(QObject, "flightMapMarks").clicked.emit()
 pump(0.2)
-menu = item.findChild(QObject, "flightMapMarkMenu")
-def click_flag(button):
-    p = item.markPoint(0)
-    QTest.mouseClick(window, button, Qt.NoModifier, QPoint(int(p.x()), int(p.y())))
-    pump(0.3)
-click_flag(Qt.RightButton)
-assert menu.property("visible") and len(marks.marks) == 1, "a right click on the flag: its menu, no new point"
-item.findChild(QObject, "flightMapMarkCopyMgrs").triggered.emit()
-assert QGuiApplication.clipboard().text() == marks.marks[0]["mgrs"]
-menu.close(); pump(0.2)
-item.findChild(QObject, "flightMapMarkCopyLatLon").triggered.emit()
-assert QGuiApplication.clipboard().text() == marks.decimalOf(m["lat"], m["lon"])
-click_flag(Qt.LeftButton)
-assert menu.property("visible"), "a left click on the flag opens it too"
-item.findChild(QObject, "flightMapMarkDelete").triggered.emit()
-pump(0.2)
-assert marks.marks == [] and child("flightMapUndo").isVisible(), "deleted at once, «Скасувати» offered"
+p = item.markPoint(0)
+QTest.mouseMove(window, QPoint(int(p.x()), int(p.y())))
+pump(0.3)
+assert item.property("hoveredMark") == 0, "the flag under the pointer is lit"
+QTest.mouseClick(window, Qt.RightButton, Qt.NoModifier, QPoint(int(p.x()), int(p.y())))
+pump(0.3)
+assert marks.marks == [] and child("flightMapUndo").isVisible(), "removed at once, no new point, «Скасувати» offered"
 item.findChild(QObject, "flightMapUndoButton").clicked.emit()
 pump(0.2)
 assert [x["name"] for x in marks.marks] == ["1"] and not child("flightMapUndo").isVisible()
-menu.close(); pump(0.2)
 QTest.mouseClick(window, Qt.RightButton, Qt.NoModifier, QPoint(600, 320))
 pump(0.3)
-assert len(marks.marks) == 2 and not menu.property("visible"), "a right click on the empty map still adds a point"
+assert len(marks.marks) == 2, "a right click on the empty map still adds a point"
 # «Прибрати всі (2)» asks first; «Ні» keeps them, «Так» clears, «Скасувати» brings them back.
 item.findChild(QObject, "flightMapMarks").clicked.emit()
 pump(0.2)

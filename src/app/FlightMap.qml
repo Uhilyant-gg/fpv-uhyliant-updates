@@ -210,8 +210,9 @@ Item {
      Rectangle {
       anchors.horizontalCenter: parent.horizontalCenter
       width: parent.width; height: 22; radius: 6
-      color: "#e6ff6678"; border.color: "white"; border.width: 1.5
-      Text { id: label; anchors.centerIn: parent; text: modelData.name; color: "white"; font.bold: true; font.pixelSize: 12 }
+      readonly property bool lit: modelData.index === root.hoveredMark
+      color: lit ? "#ffd93a4e" : "#e6ff6678"; border.color: lit ? "#ffd84d" : "white"; border.width: lit ? 2.5 : 1.5
+      Text { id: label; anchors.centerIn: parent; text: parent.lit ? modelData.name + " ✕" : modelData.name; color: "white"; font.bold: true; font.pixelSize: 12 }
      }
      Rectangle { anchors.horizontalCenter: parent.horizontalCenter; y: 22; width: 2; height: 12; color: "white" }
     }
@@ -285,22 +286,24 @@ Item {
   anchors.fill: parent
   z: 1
   TapHandler {
-   // A right click on a flag opens its menu (copy, delete); elsewhere it marks the place:
-   // the station names it and shows its MGRS. The flag is checked first, so it always wins.
+   // A right click on a flag removes that point (owner: «правою при наведенні прибираєш»; «Скасувати»
+   // for 5 s); elsewhere it marks the place: the station names it and shows its MGRS.
+   // The flag is checked first, so it always wins over adding.
    objectName: "flightMapRightClick"
    acceptedButtons: Qt.RightButton
    enabled: root.marksAvailable
    onTapped: function(eventPoint) {
-    if (root.openMarkMenuAt(eventPoint.position)) return
+    var i = root.markAt(eventPoint.position)
+    if (i >= 0) { mapMarks.remove(i); root.hoveredMark = -1; return }
     var c = view.map.toCoordinate(eventPoint.position, false)
     if (c.isValid && mapMarks.addAt(c.latitude, c.longitude)) root.logLastMark()
    }
   }
-  TapHandler {
-   // A left click on a flag opens the same menu; on the map itself it does nothing (dragging pans).
-   acceptedButtons: Qt.LeftButton
+  HoverHandler {
+   // The flag under the pointer is lit: a right click now removes it.
    enabled: root.marksAvailable
-   onTapped: function(eventPoint) { root.openMarkMenuAt(eventPoint.position) }
+   onPointChanged: root.hoveredMark = hovered ? root.markAt(point.position) : -1
+   onHoveredChanged: if (!hovered) root.hoveredMark = -1
   }
   WheelHandler {
    acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
@@ -334,13 +337,7 @@ Item {
   var p = view.map.fromCoordinate(QtPositioning.coordinate(m.lat, m.lon), false)
   return Qt.point(p.x, p.y - 23)
  }
- function openMarkMenuAt(position) {
-  var i = markAt(position)
-  if (i < 0) return false
-  markMenu.mark = mapMarks.marks[i]
-  markMenu.popup(root, position.x, position.y)
-  return true
- }
+ property int hoveredMark: -1
  function zoomAt(steps, position) {
   var map = view.map
   var level = Math.max(map.minimumZoomLevel, Math.min(map.maximumZoomLevel, map.zoomLevel + steps))
@@ -439,7 +436,7 @@ Item {
    text: "⚑"
    on: root.marksOpen
    onClicked: root.marksOpen = !root.marksOpen
-   HoverHint { text: "Точки на карті: додати за координатами MGRS або правим кліком по карті. Видалити — правий клік по прапорцю або ✕ у списку."; delay: 500 }
+   HoverHint { text: "Точки на карті. Правий клік по карті — додати точку, правий клік по точці — прибрати. Також: MGRS у полі, ✕ у списку, «Прибрати всі»."; delay: 500 }
   }
  }
 
@@ -558,37 +555,6 @@ Item {
       Button { objectName: "flightMapMarksClearNo"; text: "Ні"; width: 70; height: 28; onClicked: root.clearAsked = false }
      }
     }
-   }
-  }
- }
-
- // A flag's menu (a click on it on the map).
- Menu {
-  id: markMenu
-  objectName: "flightMapMarkMenu"
-  property var mark: ({})
-  padding: 4
-  background: Rectangle { implicitWidth: 270; color: "#f80b1420"; border.color: "#5f7f9e"; radius: 8 }
-  component MarkMenuItem: MenuItem {
-   id: markItem
-   property color textColor: "#f4f7fb"
-   font.pixelSize: 12
-   padding: 6; leftPadding: 10; rightPadding: 10
-   contentItem: Text { text: markItem.text; font: markItem.font; color: markItem.enabled ? markItem.textColor : "#9fb2c6"; elide: Text.ElideRight; verticalAlignment: Text.AlignVCenter }
-   background: Rectangle { implicitWidth: 262; implicitHeight: 28; radius: 4; color: markItem.highlighted ? "#22364b" : "transparent" }
-  }
-  MarkMenuItem { enabled: false; text: "Точка " + (markMenu.mark.name || "") + " · " + (markMenu.mark.mgrs || "") }
-  MarkMenuItem { objectName: "flightMapMarkCopyMgrs"; text: "Скопіювати MGRS"; onTriggered: root.copy(markMenu.mark.mgrs) }
-  MarkMenuItem { objectName: "flightMapMarkCopyLatLon"; text: "Скопіювати координати"; onTriggered: root.copy(mapMarks.decimalOf(markMenu.mark.lat, markMenu.mark.lon)) }
-  MarkMenuItem {
-   objectName: "flightMapMarkDelete"
-   text: "Видалити точку"
-   textColor: "#ff9a9a"
-   // The point by its place and name: the list may have changed while the menu was open.
-   onTriggered: {
-    var m = mapMarks.marks
-    for (var i = 0; i < m.length; i++)
-     if (m[i].name === markMenu.mark.name && m[i].lat === markMenu.mark.lat && m[i].lon === markMenu.mark.lon) { mapMarks.remove(i); return }
    }
   }
  }
