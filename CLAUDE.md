@@ -286,6 +286,19 @@
   `docs/archive/RELEASE_HISTORY.md`; read it only when a question needs it. Still open from there: the map
   arrow vs trail mismatch in the simulation (2.0.45, not reproduced; maybe ask the owner for a screen
   recording); unchecked items of earlier check lists carry over into each new «Тести» page.
+- 2.0.59 (2026-12-07): RELEASED to the test channel (PR #361, run 47727816233 green; check list page «Тести 2.0.59»:
+  https://claude.ai/artifact/MewyJDJM1Mh76DWwKsvuRX, carries every item of 2.0.58 — no owner result yet). The WHOLE
+  own-firmware plan the owner asked for before this release: our image v0.2.0 pinned (#358: IR-cut via the agent #352,
+  picture-in-picture with a UVC/capture-card camera composed on the camera #355 + firmware #4, tile «USB»: on/off, swap,
+  size 15–50 %), WireGuard (#356 hub on the group PC, key made and kept by a SYSTEM task in ProgramData — told the owner,
+  recommended to keep; #360 group members fly through the hub; station↔station stays ZeroTier), wheel zoom + area
+  window (#350), ours on the LAN (#349), virtual camera «our firmware» mode (#353). Also #359: the real camera's
+  /etc/majestic.yaml is EMPTY (majestic on built-in defaults) → «Підготовка» used to set nothing; now majestic_config
+  reads 127.0.0.1/api/v1/config.json, sets via cli or /api/v1/set; chip from `fw_printenv -n soc` (ipcinfo -c says
+  «ssc33x»). Simulator removed from the station (#357, owner «Б»: virtual camera = developer CI check only). Rule
+  (owner «Прибери чергу злиття»): never update a PR branch from main unless CONFLICTING — the ruleset is not strict.
+  NOT verified on hardware: all of 2.0.59 (v0.2.0 flash, IR-cut pins, PiP CPU, WireGuard over the internet and Windows
+  forwarding, config.json without login).
 - 2.0.58 (2026-12-07): RELEASED to the test channel (PR #348, run 47716129000 green; check list page «Тести 2.0.58»:
   https://claude.ai/artifact/YVGGXAwTtZAa81nUDXrA2W, carries the unchecked 2.0.57 items): network flash on the real
   SSC30KQ fixed (#347: 2.6.12.05-lite refuses --kernel/--rootfs in its split layout → `sysupgrade --archive=<tgz> -n
