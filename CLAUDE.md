@@ -304,6 +304,15 @@
   station moved (switch_cleanup, «ще не перейшли станцій: N»). Not done: moving a WireGuard group's server, a member
   offline while the group PC's public address changed (needs a new code). Test day: the lobby and
   the join between two PCs over the internet, Windows firewall for TCP 47600 on the tunnel.
+- 2.0.62 (2026-12-07): released to the test channel (PRs #373–#377): reminder button «Задати пароль»; «Додавання
+  камери» asks the camera's password when none known works (option «Б»: typed one only to log in, kept as
+  camera/<id> login, then replaced by the station's/owner's; «Не знаю пароль» = reset/adapter advice); our firmware:
+  key-only SSH (no password tries, refused login not retried for 15 s), agent started from /usr/bin/uhagent
+  (status only), no LAN calls to port 80, no ZeroTier warning; Betaflight found by itself (ttyS3 115200 on the
+  owner's drone; never switches speed on a port that answered). Real camera 2026-12-07 (owner's drone, v0.2.0
+  at 192.168.0.9): web UI is 127.0.0.1 only (by design); camera hung once at 15:46 during a UART probe at 57600
+  or a Waybeam live/set outgoing switch (cause unknown); video stutter = 1 Hz key frames of ~1.7 KB with
+  qpDelta -12 (session ours-video-stutter, test of qp_delta 0 waits for the owner). NOT verified on the camera.
 - 2.0.60 (2026-12-07): RELEASED to the test channel (run 47780653494 green; check list page «Тести 2.0.60»:
   https://claude.ai/artifact/1Q9bRCJDhuYV8yWvrHM3mn, carries every item of 2.0.59). #363: the real SSC30KQ refused our
   v0.2.0 over the network: U-Boot's saved bootargs say `mtdparts=…,${rootmtd}(rootfs),…` and sysupgrade v1.0.91 cannot
