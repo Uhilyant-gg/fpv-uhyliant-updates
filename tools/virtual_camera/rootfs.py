@@ -6,7 +6,11 @@ small scripts here (cli, ipcinfo, fw_printenv/fw_setenv, majestic) and a few tha
 camera are harmless here (reboot, ifconfig up/down, ifup/ifdown, the network restart).
 
 What the station writes stays on disk between runs, like the camera's overlay; «factory reset» rebuilds the tree
-(U-Boot's settings stay). Like the official OpenIPC firmware since 2026-12 there is no factory password: until a
+(U-Boot's settings stay).
+
+The tree is the official OpenIPC firmware's (OFFICIAL) or OUR own image's (OURS, own_firmware): no majestic, no web
+page, no password (SSH keys only), Waybeam with /etc/waybeam.json and json_cli, our agent, guard and S01uhforget in
+the image, and S02uhfirstboot taking the station's key and the camera's id from U-Boot's settings at the first start. Like the official OpenIPC firmware since 2026-12 there is no factory password: until a
 person sets one on the camera's page (majestic.py: /setup.html) nobody can log in.
 """
 
@@ -19,7 +23,10 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from . import majestic
+from . import majestic, waybeam
+
+OFFICIAL, OURS = "official", "uhyliant"  # firmware.OFFICIAL / OURS
+OWN_VERSION = "0.0-virtual"  # firmware_pin.VIRTUAL_OWN
 
 # The official OpenIPC firmware since 2026-12 (the owner's SSC30KQ after «Прошивка з нуля», 2026-12-06): no
 # factory password; a person sets one on the camera's page (/setup.html) first. Its host name is <chip>-<sensor>.
@@ -92,6 +99,22 @@ BUILD_OPTION=fpv
 GITHUB_VERSION="virtual camera (FPV Uhyliant tools)"
 PRETTY_NAME="OpenIPC 2.6 (virtual SSC30KQ)"
 """
+
+OS_RELEASE_OURS = """NAME="OpenIPC"
+ID=openipc
+VERSION_ID=2.6
+OPENIPC_VERSION=2.6.virtual
+BUILD_ID=virtual-ssc30kq-uhyliant
+BUILD_OPTION=uhyliant
+UHYLIANT_VERSION={version}
+GITHUB_VERSION="virtual camera, our firmware (FPV Uhyliant tools)"
+PRETTY_NAME="FPV Uhyliant {version} (virtual SSC30KQ)"
+""".format(version=OWN_VERSION)
+
+
+def os_release(kind: str = OFFICIAL) -> str:
+    return OS_RELEASE_OURS if kind == OURS else OS_RELEASE
+
 
 CLI = r"""#!/bin/sh
 # OpenIPC cli on the virtual camera: .section.key in /etc/majestic.yaml (get -g, set -s, delete -d).
@@ -210,7 +233,8 @@ if [ ! -s "$archive" ] || ! tar tzf "$archive" >/dev/null 2>&1; then echo "sysup
 echo "Archive: $archive"
 sleep 2
 echo "Update complete, rebooting"
-if [ $wipe = 1 ]; then echo flash > {POWER_FLAG}; else echo reboot > {POWER_FLAG}; fi
+# -n: the virtual camera program looks at the package (its own test image of the official firmware or of ours).
+if [ $wipe = 1 ]; then echo "flash $archive" > {POWER_FLAG}; else echo reboot > {POWER_FLAG}; fi
 """
 
 DATE = """#!/bin/sh
@@ -251,6 +275,138 @@ exec /bin/busybox start-stop-daemon "$@"
 """
 
 
+JSON_CLI = r"""#!/bin/sh
+# json_cli on the virtual camera (our image): -g .a.b -i FILE prints the JSON value; -s .a.b VALUE -i FILE sets it
+# (VALUE: a JSON value — true, false, null, a number, "a string" — else taken as a plain string). One or two levels,
+# in the layout of json.dumps(indent=2), as Waybeam's config is kept.
+op=; key=; val=; file=
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -g|--get) [ $# -ge 2 ] || break; op=get; key=$2; shift 2 ;;
+    -s|--set) [ $# -ge 3 ] || break; op=set; key=$2; val=$3; shift 3 ;;
+    -i|--input) [ $# -ge 2 ] || break; file=$2; shift 2 ;;
+    *) break ;;
+  esac
+done
+if [ $# -gt 0 ] || [ -z "$op" ] || [ -z "$file" ] || [ -z "${key#.}" ]; then
+  echo "Usage: json_cli -g .key[.key] -i FILE | json_cli -s .key[.key] VALUE -i FILE" >&2; exit 1
+fi
+case "$val" in
+  true|false|null|\"*\") ;;
+  *) if ! printf '%s' "$val" | grep -Eq '^-?[0-9]+(\.[0-9]+)?([eE][-+]?[0-9]+)?$'; then
+       val="\"$(printf '%s' "$val" | sed 's/\\/\\\\/g; s/"/\\"/g')\""
+     fi ;;
+esac
+if [ $op = get ]; then [ -f "$file" ] || exit 1; else [ -s "$file" ] || echo '{}' > "$file"; fi
+JC_OP=$op JC_KEY=${key#.} JC_VAL=$val awk '
+  function name_of(s) { sub(/^ *"/, "", s); return substr(s, 1, index(s, "\"") - 1) }
+  function value_of(s, n) { sub(/^ *"/, "", s); s = substr(s, length(n) + 4); sub(/,$/, "", s); return s }
+  function add_top(n, sec) { if (!(n in kind)) { top[++ntop] = n; kind[n] = sec } }
+  function add_key(sec, n) { if (!((sec SUBSEP n) in has)) { has[sec SUBSEP n] = 1; keys[sec SUBSEP (++cnt[sec])] = n } }
+  {
+    ind = match($0, /[^ ]/) - 1
+    if (ind < 1) next
+    if (ind == 2) {
+      if ($0 ~ /^  }/) { cur = ""; next }
+      n = name_of($0); v = value_of($0, n); cur = ""
+      if (v == "{") { cur = n; add_top(n, 1) }
+      else if (v == "{}") add_top(n, 1)
+      else { add_top(n, 0); val["" SUBSEP n] = v }
+      next
+    }
+    if (ind == 4 && cur != "") { n = name_of($0); add_key(cur, n); val[cur SUBSEP n] = value_of($0, n) }
+  }
+  END {
+    k = ENVIRON["JC_KEY"]; dot = index(k, ".")
+    sec = dot ? substr(k, 1, dot - 1) : ""; n = dot ? substr(k, dot + 1) : k
+    if (ENVIRON["JC_OP"] == "get") {
+      if ((sec SUBSEP n) in val) { print val[sec SUBSEP n]; exit 0 }
+      exit 1
+    }
+    if (sec != "") { add_top(sec, 1); if (!kind[sec]) exit 1; add_key(sec, n) }
+    else { add_top(n, 0); if (kind[n]) exit 1 }
+    val[sec SUBSEP n] = ENVIRON["JC_VAL"]
+    print "{"
+    for (i = 1; i <= ntop; i++) {
+      t = top[i]; c = (i < ntop) ? "," : ""
+      if (!kind[t]) { print "  \"" t "\": " val["" SUBSEP t] c; continue }
+      if (!cnt[t]) { print "  \"" t "\": {}" c; continue }
+      print "  \"" t "\": {"
+      for (j = 1; j <= cnt[t]; j++) {
+        m = keys[t SUBSEP j]
+        print "    \"" m "\": " val[t SUBSEP m] ((j < cnt[t]) ? "," : "")
+      }
+      print "  }" c
+    }
+    print "}"
+  }' "$file" > "$file.jc" || { rc=$?; rm -f "$file.jc"; exit $rc; }
+if [ $op = get ]; then cat "$file.jc"; rm -f "$file.jc"; else mv "$file.jc" "$file"; fi
+"""
+
+WAYBEAM = f"""#!/bin/sh
+# Stands for Waybeam (our image's encoder): the video itself comes from the virtual camera program, which takes
+# {waybeam.CONFIG} again at every start of this program.
+trap 'exit 0' TERM INT
+date +%s > {waybeam.START_FLAG}.new && mv {waybeam.START_FLAG}.new {waybeam.START_FLAG}
+while :; do sleep 1; done
+"""
+
+S95WAYBEAM = """#!/bin/sh
+case "$1" in
+  start) start-stop-daemon -S -b -q -x /usr/bin/waybeam ;;
+  stop) killall waybeam 2>/dev/null ;;
+  restart) killall waybeam 2>/dev/null; sleep 1; start-stop-daemon -S -b -q -x /usr/bin/waybeam ;;
+esac
+"""
+
+S01UHFORGET_OURS = f"""#!/bin/sh
+# Our image: the station's address is forgotten at every power-on (Waybeam then sends nowhere).
+case "$1" in
+  start|"")
+    json_cli -s .outgoing.enabled false -i {waybeam.CONFIG}
+    json_cli -s .outgoing.server '""' -i {waybeam.CONFIG} ;;
+esac
+"""
+
+S02UHFIRSTBOOT = """#!/bin/sh
+# Our image's first start: the station's SSH key(s) and the camera's id from U-Boot's settings (written by the station
+# before it flashed this image), then deleted there.
+case "$1" in start|"") ;; *) exit 0 ;; esac
+keys=$(fw_printenv -n uh_keys 2>/dev/null)
+if [ -n "$keys" ]; then
+  mkdir -p /root/.ssh && chmod 700 /root/.ssh
+  echo "$keys" | tr ';' '\\n' > /root/.ssh/authorized_keys
+  chmod 600 /root/.ssh/authorized_keys
+  fw_setenv uh_keys
+fi
+id=$(fw_printenv -n uh_id 2>/dev/null)
+if [ -n "$id" ]; then
+  echo "$id" > /etc/uhyliant-id
+  fw_setenv uh_id
+fi
+true
+"""
+
+UHGUARD_OURS = """#!/bin/sh
+# Our image's guard (a stand-in on the virtual camera: only runs).
+trap 'exit 0' TERM INT
+while :; do sleep 5; done
+"""
+
+S99UHGUARD_OURS = """#!/bin/sh
+case "$1" in
+  start) start-stop-daemon -S -b -q -x /usr/bin/uhguard ;;
+  stop) killall uhguard 2>/dev/null ;;
+esac
+"""
+
+UHAGENT_STUB = """#!/bin/sh
+# Our agent's place in the image; the virtual camera runs its x86-64 build (start-stop-daemon stand-in).
+echo "uhagent: started through start-stop-daemon on the virtual camera" >&2
+exit 1
+"""
+
+
 def uboot_env(mac: str) -> str:
     """U-Boot's environment of an SSC30KQ (16 MiB NOR) as the camera leaves the factory."""
     return f"""baudrate=115200
@@ -288,10 +444,9 @@ mv $env.new $env
 """
 
 
-def scripts(mac: str) -> dict[str, str]:
+def scripts(mac: str, kind: str = OFFICIAL) -> dict[str, str]:
     """Path in the tree → script."""
     out = {
-        "/usr/bin/cli": CLI,
         "/usr/bin/ipcinfo": IPCINFO,
         "/usr/sbin/chpasswd": SET_LOGIN_SH,
         "/usr/bin/passwd": LOGIN_PROMPT_SH,
@@ -299,11 +454,23 @@ def scripts(mac: str) -> dict[str, str]:
         "/usr/sbin/fw_setenv": FW_SETENV,
         "/bin/date": DATE,
         "/usr/sbin/sysupgrade": SYSUPGRADE,
-        "/usr/bin/majestic": MAJESTIC,
         "/sbin/start-stop-daemon": START_STOP,
         "/etc/init.d/S40network": S40NETWORK,
-        "/etc/init.d/S95majestic": S95MAJESTIC,
     }
+    if kind == OURS:
+        out.update(
+            {
+                "/usr/bin/json_cli": JSON_CLI,
+                "/usr/bin/waybeam": WAYBEAM,
+                "/usr/bin/uhguard": UHGUARD_OURS,
+                "/etc/init.d/S01uhforget": S01UHFORGET_OURS,
+                "/etc/init.d/S02uhfirstboot": S02UHFIRSTBOOT,
+                "/etc/init.d/S95waybeam": S95WAYBEAM,
+                "/etc/init.d/S99uhguard": S99UHGUARD_OURS,
+            }
+        )
+    else:
+        out.update({"/usr/bin/cli": CLI, "/usr/bin/majestic": MAJESTIC, "/etc/init.d/S95majestic": S95MAJESTIC})
     for name in ("reboot", "poweroff", "halt"):
         out[f"/sbin/{name}"] = POWER
     for name in ("ifconfig", "ifup", "ifdown"):
@@ -376,8 +543,9 @@ def inside(root: Path, path: str) -> Path:
     return root / path.lstrip("/")
 
 
-def build(root: Path, mac: str, busybox: Path):
-    """A fresh tree (the camera as after flashing): no password (waits for its first setup), no station files."""
+def build(root: Path, mac: str, busybox: Path, kind: str = OFFICIAL):
+    """A fresh tree (the camera as after flashing): no password (waits for its first setup), no station files.
+    kind OURS: our own image (no password at all; S02uhfirstboot takes the station's key at the first start)."""
     for d in (
         "bin",
         "sbin",
@@ -406,9 +574,9 @@ def build(root: Path, mac: str, busybox: Path):
             continue
         link.parent.mkdir(parents=True, exist_ok=True)
         link.symlink_to("/bin/busybox")
-    install_scripts(root, mac)
+    install_scripts(root, mac, kind)
     files = {
-        "/etc/os-release": OS_RELEASE,
+        "/etc/os-release": os_release(kind),
         "/etc/hostname": NODENAME + "\n",
         "/etc/passwd": "root:x:0:0:root:/root:/bin/sh\n",
         "/etc/group": "root:x:0:\n",
@@ -416,18 +584,25 @@ def build(root: Path, mac: str, busybox: Path):
         # As the official firmware: OpenWall in root's crontab, NTP to pool.ntp.org («Підготовка» switches them off).
         "/etc/crontabs/root": "*/5 * * * * /usr/sbin/openwall >/dev/null 2>&1\n",
         "/etc/ntp.conf": "".join(f"server {i}.pool.ntp.org iburst\n" for i in range(4)),
-        "/etc/majestic.yaml": majestic.dump(majestic.default_config()),
         TEMP_FILE: "48.5\n",
         "/sys/class/net/eth0/address": mac + "\n",
     }
+    if kind == OURS:
+        files.pop("/etc/crontabs/root")
+        files[waybeam.CONFIG] = waybeam.dump(waybeam.default_config())
+        files["/usr/bin/uhagent"] = UHAGENT_STUB
+    else:
+        files["/etc/majestic.yaml"] = majestic.dump(majestic.default_config())
     for path, text in files.items():
         inside(root, path).write_text(text, encoding="utf-8", newline="\n")
     os.chmod(inside(root, "/etc/shadow"), 0o600)
+    if kind == OURS:
+        os.chmod(inside(root, "/usr/bin/uhagent"), 0o755)
 
 
-def install_scripts(root: Path, mac: str):
+def install_scripts(root: Path, mac: str, kind: str = OFFICIAL):
     """This tool's stand-ins for the camera's own programs (the «firmware» part, rewritten at every start)."""
-    for path, text in scripts(mac).items():
+    for path, text in scripts(mac, kind).items():
         target = inside(root, path)
         for d in ("bin", "sbin", "usr/bin", "usr/sbin"):  # one program of that name only
             other = inside(root, f"/{d}/{target.name}")

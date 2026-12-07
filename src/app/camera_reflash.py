@@ -98,7 +98,7 @@ class CameraReflash(QObject):
         armed=lambda: None,
         host_for=None,
         prepare_again=lambda device_id: None,
-        test_package=lambda host: "",
+        test_package=lambda host, ours=False: "",
         ssh_key=None,
         run_async=True,
         sleep=time.sleep,
@@ -109,7 +109,8 @@ class CameraReflash(QObject):
         self._acq, self._marks = acquisition, marks
         self._forget_host, self._armed, self._host_for = forget_host, armed, host_for
         self._prepare_again = prepare_again
-        self._test_package = test_package  # the virtual camera's own test firmware (virtual_camera_link)
+        # The virtual camera's own test firmware (virtual_camera_link), official or ours: test_package(host, ours).
+        self._test_package = test_package
         self._ssh_key = ssh_key  # the station's SSH key: our firmware takes keys only (own_firmware)
         self._run_async, self._sleep, self._clock = run_async, sleep, clock
         self._states = {}  # device id -> {"state": working/done/failed, "text"}
@@ -178,8 +179,8 @@ class CameraReflash(QObject):
     def _work(self, device_id, host, sensor, ours=False):
         result = {"state": "failed", "text": TEXT["failed"]}
         try:
-            test = self._test_package(host)
-            ours = bool(ours) and not test
+            ours = bool(ours)
+            test = self._test_package(host, ours)
             key_line = self._ssh_key.public_line() if ours and self._ssh_key is not None else ""
             if ours and not key_line:
                 self._done.emit(device_id, {"state": "failed", "text": TEXT["no-key"]})

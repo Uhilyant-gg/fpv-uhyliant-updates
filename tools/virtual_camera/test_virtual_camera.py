@@ -341,3 +341,171 @@ def test_majestic_keeps_outgoing_servers_as_a_list():
     config = majestic.parse(text)
     assert config["outgoing"]["servers"] == ["udp://10.0.0.5:5600"]
     assert majestic.parse(majestic.dump(config)) == config
+
+
+# --- our own firmware («uhyliant» mode) -----------------------------------------------------------------------
+POSIX = pytest.mark.skipif(sys.platform.startswith("win") or not shutil.which("sh"), reason="needs a POSIX shell")
+
+
+def _json_cli(path):
+    def run(*args):
+        done = subprocess.run(["sh", "-c", rootfs.JSON_CLI, "json_cli", *args, "-i", str(path)], capture_output=True)
+        return done.returncode, done.stdout.decode().strip()
+
+    return run
+
+
+@POSIX
+def test_json_cli_gets_and_sets_like_our_image_s(tmp_path):
+    import json
+
+    from virtual_camera import waybeam
+
+    path = tmp_path / "waybeam.json"
+    path.write_text(waybeam.dump(waybeam.default_config()), encoding="utf-8")
+    cli = _json_cli(path)
+    assert cli("-g", ".outgoing.enabled") == (0, "false")
+    assert cli("-g", ".video0.size") == (0, '"1280x720"')
+    assert cli("-g", ".video0.nothing")[0] == 1 and cli("-g", ".nothing.at")[0] == 1
+    assert cli("-s", ".outgoing.server", "udp://192.168.1.5:5600")[0] == 0, "a plain string"
+    assert cli("-s", ".outgoing.enabled", "true")[0] == 0
+    assert cli("-s", ".video0.bitrate", "3000")[0] == 0
+    assert cli("-s", ".video0.note", 'say "hi" \\ there')[0] == 0
+    assert cli("-s", ".new.key", "1.5")[0] == 0
+    config = json.loads(path.read_text(encoding="utf-8"))
+    assert config["outgoing"] == {"enabled": True, "server": "udp://192.168.1.5:5600"}
+    assert config["video0"]["bitrate"] == 3000 and config["video0"]["note"] == 'say "hi" \\ there'
+    assert config["new"] == {"key": 1.5}
+    assert waybeam.target(config) == ("192.168.1.5", 5600)
+    # S01uhforget's own two lines: the station's address gone at every power-on.
+    assert cli("-s", ".outgoing.enabled", "false")[0] == 0 and cli("-s", ".outgoing.server", '""')[0] == 0
+    config = json.loads(path.read_text(encoding="utf-8"))
+    assert config["outgoing"] == {"enabled": False, "server": ""} and waybeam.target(config) is None
+    assert path.read_text(encoding="utf-8") == waybeam.dump(config), "the layout stays json.dumps(indent=2)"
+    assert _json_cli(tmp_path / "missing.json")("-g", ".a.b")[0] == 1
+
+
+@POSIX
+def test_first_boot_of_our_image_takes_the_key_and_id_from_u_boot(tmp_path):
+    env = tmp_path / "uboot.env"
+    env.write_text("ethaddr=02:00:00:00:00:01\nuh_keys=ssh-ed25519 AAAA one;ssh-ed25519 BBBB two\nuh_id=cam-01\n")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for name, text in (("fw_printenv", rootfs.FW_PRINTENV), ("fw_setenv", rootfs.FW_SETENV)):
+        (bin_dir / name).write_text(text.replace(rootfs.UBOOT_ENV, str(env)))
+        (bin_dir / name).chmod(0o755)
+    root = tmp_path / "root"
+    script = rootfs.S02UHFIRSTBOOT.replace("/root/.ssh", f"{root}/.ssh").replace("/etc/uhyliant-id", f"{tmp_path}/id")
+    import os
+
+    path = f"{bin_dir}:{os.environ.get('PATH', '')}"
+    done = subprocess.run(["sh", "-c", script, "S02uhfirstboot", "start"], env=dict(os.environ, PATH=path))
+    assert done.returncode == 0
+    assert (root / ".ssh/authorized_keys").read_text() == "ssh-ed25519 AAAA one\nssh-ed25519 BBBB two\n"
+    assert (tmp_path / "id").read_text().strip() == "cam-01"
+    assert env.read_text() == "ethaddr=02:00:00:00:00:01\n", "both deleted from U-Boot's settings"
+    subprocess.run(["sh", "-c", script, "S02uhfirstboot", "start"], env=dict(os.environ, PATH=path))
+    assert (root / ".ssh/authorized_keys").read_text().count("ssh-ed25519") == 2, "later starts change nothing"
+
+
+def test_the_flashed_package_says_which_firmware_the_camera_gets():
+    from virtual_camera import firmware
+
+    assert firmware.kind_of(firmware.PACKAGE) == firmware.OFFICIAL
+    assert firmware.kind_of(firmware.PACKAGE_OWN) == firmware.OURS
+    assert firmware.kind_of(b"not a package") == firmware.OFFICIAL
+    assert firmware.PACKAGE_OWN != firmware.PACKAGE and firmware.build(firmware.OURS) == firmware.PACKAGE_OWN
+    own = firmware.info(firmware.OURS)
+    assert own["path"] == "/vcam/firmware-uhyliant.tgz" and firmware.PACKAGES[own["path"]] == firmware.PACKAGE_OWN
+    assert firmware.info()["path"] == "/vcam/firmware.tgz"
+    import sys as _sys
+
+    _sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parents[2] / "src" / "app"))
+    import nor_layout
+
+    kernel, _ = nor_layout.unpack_firmware(firmware.PACKAGE_OWN, "ssc30kq")
+    assert b"Linux-virtual-uhyliant" in kernel[:64], "the station's own package check takes it"
+
+
+def test_our_image_s_os_release_is_taken_only_from_a_virtual_camera():
+    import sys as _sys
+
+    _sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parents[2] / "src" / "app"))
+    import firmware_pin
+    import own_firmware
+
+    text = rootfs.os_release(rootfs.OURS)
+    assert "BUILD_OPTION=uhyliant" in text and "UHYLIANT_VERSION=0.0-virtual" in text
+    assert own_firmware.is_ours(firmware_pin.parse_release(text))
+    assert firmware_pin.release_ok(text, virtual=True) and not firmware_pin.release_ok(text)
+    assert not own_firmware.is_ours(firmware_pin.parse_release(rootfs.os_release()))
+    assert firmware_pin.release_ok(rootfs.os_release(), virtual=True)
+
+
+def test_our_image_has_waybeam_and_our_parts_and_no_majestic():
+    ours = rootfs.scripts("02:00:00:00:00:01", rootfs.OURS)
+    for path in (
+        "/usr/bin/json_cli",
+        "/usr/bin/waybeam",
+        "/usr/bin/uhguard",
+        "/etc/init.d/S01uhforget",
+        "/etc/init.d/S02uhfirstboot",
+        "/etc/init.d/S95waybeam",
+        "/usr/sbin/fw_setenv",
+        "/usr/bin/ipcinfo",
+    ):
+        assert path in ours, path
+    assert not {"/usr/bin/majestic", "/etc/init.d/S95majestic", "/usr/bin/cli"} & set(ours)
+    assert "/usr/bin/majestic" in rootfs.scripts("02:00:00:00:00:01")
+    forget = ours["/etc/init.d/S01uhforget"]
+    assert "json_cli -s .outgoing.enabled false -i /etc/waybeam.json" in forget
+    assert "json_cli -s .outgoing.server '\"\"' -i /etc/waybeam.json" in forget
+    assert 'echo "flash $archive"' in rootfs.SYSUPGRADE
+
+
+def test_waybeam_api_sets_live_values_and_refuses_bad_ones(tmp_path):
+    import json
+    import urllib.error
+    import urllib.request
+
+    from virtual_camera import waybeam
+
+    path = tmp_path / "waybeam.json"
+    path.write_text(waybeam.dump(waybeam.default_config()), encoding="utf-8")
+
+    class Camera:
+        encoder = waybeam.Encoder(path)
+        idr = 0
+
+        def note_http(self, *a):
+            pass
+
+        def request_idr(self):
+            Camera.idr += 1
+
+    camera = Camera()
+    server = waybeam.serve(camera, "127.0.0.1", 0)
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+    def get(p):
+        try:
+            with opener.open(base + p, timeout=5) as r:
+                return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read())
+
+    try:
+        assert get("/api/v1/set?video0.bitrate=3000") == (200, {"ok": True, "key": "video0.bitrate", "value": 3000})
+        assert get("/api/v1/get?video0.bitrate")[1]["value"] == 3000
+        assert get("/api/v1/set?video0.fps=30")[0] == 200 and camera.encoder.snapshot()["video0"]["fps"] == 30
+        assert get("/api/v1/set?video0.bitrate=999999")[0] == 409
+        assert get("/api/v1/set?video0.size=big")[0] == 409
+        assert get("/api/v1/set?video0.nothing=1")[0] == 409
+        assert get("/request/idr") == (200, {"ok": True}) and Camera.idr == 1
+        assert json.loads(path.read_text())["video0"]["bitrate"] == 4096, "live only, the file as it was"
+        camera.encoder.reload()
+        assert camera.encoder.snapshot()["video0"]["bitrate"] == 4096 and camera.encoder.target() is None
+    finally:
+        server.shutdown()
+        server.server_close()

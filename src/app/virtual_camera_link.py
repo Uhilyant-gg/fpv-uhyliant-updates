@@ -51,15 +51,21 @@ def fetch_state(host: str, opener=urllib.request.urlopen) -> dict | None:
 TEST_FIRMWARE_MAX = 1024 * 1024
 
 
-def test_package(host: str, cache_dir, opener=urllib.request.urlopen) -> str:
+# The virtual camera's offers: its stand-in of the official build, and of our own image (tools/virtual_camera).
+TEST_OFFERS = {False: ("testFirmware", "/vcam/firmware.tgz"), True: ("testFirmwareOwn", "/vcam/firmware-uhyliant.tgz")}
+
+
+def test_package(host: str, cache_dir, opener=urllib.request.urlopen, ours=False) -> str:
     """The virtual camera's own test firmware for «прошити з нуля» (owner, 2026-12-05), or '' for any other camera.
+    ours: its image of our own firmware (own_firmware) in place of the official one.
 
     Taken only from the camera that answers as virtual on its own private address, checked by the size and SHA-256
     it gave, and sent by the station only back to that same camera (camera_reflash): never in the official
     catalog, never offered for real hardware (a real camera has no port 8099)."""
     state = fetch_state(host, opener)
-    offer = (state or {}).get("testFirmware")
-    if not isinstance(offer, dict) or str(offer.get("path") or "") != "/vcam/firmware.tgz":
+    key, path = TEST_OFFERS[bool(ours)]
+    offer = (state or {}).get(key)
+    if not isinstance(offer, dict) or str(offer.get("path") or "") != path:
         return ""
     expected = str(offer.get("sha256") or "").lower()
     size = offer.get("size")

@@ -106,3 +106,37 @@ def test_the_test_firmware_comes_only_from_the_virtual_camera_itself(tmp_path):
         return io.BytesIO(b"something else!!")
 
     assert v.test_package("192.168.1.10", tmp_path, tampered) == ""
+
+
+def test_the_virtual_camera_s_image_of_ours_is_taken_only_when_ours_is_chosen(tmp_path):
+    import hashlib
+
+    official, ours = b"virtual official", b"virtual ours"
+    offers = {
+        "testFirmware": {
+            "path": "/vcam/firmware.tgz",
+            "size": len(official),
+            "sha256": hashlib.sha256(official).hexdigest(),
+        },
+        "testFirmwareOwn": {
+            "path": "/vcam/firmware-uhyliant.tgz",
+            "size": len(ours),
+            "sha256": hashlib.sha256(ours).hexdigest(),
+        },
+    }
+    asked = []
+
+    def opener(url, timeout):
+        asked.append(url.rsplit("/", 1)[-1])
+        if url.endswith("/vcam/state"):
+            return io.BytesIO(json.dumps(dict(offers, virtual=True)).encode())
+        return io.BytesIO(ours if url.endswith("firmware-uhyliant.tgz") else official)
+
+    assert open(v.test_package("192.168.1.10", tmp_path, opener, ours=True), "rb").read() == ours
+    assert open(v.test_package("192.168.1.10", tmp_path, opener), "rb").read() == official
+    assert asked == ["state", "firmware-uhyliant.tgz", "state", "firmware.tgz"]
+
+    def old_camera(url, timeout):  # a virtual camera without an image of ours: nothing (never the official one)
+        return io.BytesIO(json.dumps({"virtual": True, "testFirmware": offers["testFirmware"]}).encode())
+
+    assert v.test_package("192.168.1.10", tmp_path, old_camera, ours=True) == ""

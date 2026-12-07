@@ -3,6 +3,10 @@
 Linux only, as root (WSL on the owner's PC: ``wsl -u root``; CI: sudo): the camera's own ports 22, 80 and 554, and
 the camera's file system mounted with /proc and a few devices (in a mount namespace of its own: nothing stays
 mounted on this computer when the program ends).
+
+Two firmwares (kept in the state folder, file «firmware»): the official OpenIPC one (majestic, RTSP, web page,
+password) or OUR own image (own_firmware: SSH keys only, Waybeam pushes the video, its API on 127.0.0.1:80 only). A
+network flash takes the kind of the package flashed (firmware.kind_of); a factory reset gives the official one back.
 """
 
 from __future__ import annotations
@@ -17,7 +21,7 @@ import time
 from collections import deque
 from pathlib import Path
 
-from . import fakefc, firmware, impair, majestic, rootfs, rtsp, scenarios, sshd, video
+from . import fakefc, firmware, impair, majestic, rootfs, rtsp, scenarios, sshd, video, waybeam
 
 AGENT_UDP = 5770
 
@@ -130,6 +134,8 @@ class VirtualCamera:
         self._lock = threading.RLock()
         self._watch_stop = threading.Event()
         self.store = None
+        self.encoder = None  # Waybeam (our image)
+        self.firmware = self._load_firmware()
         self.streamer = None
         self.control = None
         self.boots = 0
@@ -152,8 +158,38 @@ class VirtualCamera:
         self._event("rtsp", f"{method} {path}")
 
     # --- state --------------------------------------------------------------------------------------
+    def _load_firmware(self) -> str:
+        try:
+            kind = (self.state / "firmware").read_text(encoding="utf-8").strip()
+        except OSError:
+            kind = ""
+        return kind if kind in (firmware.OFFICIAL, firmware.OURS) else firmware.OFFICIAL
+
+    def _save_firmware(self, kind: str):
+        self.firmware = kind if kind in (firmware.OFFICIAL, firmware.OURS) else firmware.OFFICIAL
+        self.state.mkdir(parents=True, exist_ok=True)
+        (self.state / "firmware").write_text(self.firmware + "\n", encoding="utf-8")
+
+    @property
+    def ours(self) -> bool:
+        return self.firmware == firmware.OURS
+
     def login_matches(self, password: str) -> bool:
+        if self.ours:
+            return False  # our image: SSH keys only
         return rootfs.login_matches(self.root, password)
+
+    def key_allowed(self, key) -> bool:
+        """Our image: a public key in root's authorized_keys (S02uhfirstboot put the station's there)."""
+        try:
+            text = rootfs.inside(self.root, "/root/.ssh/authorized_keys").read_text(encoding="utf-8")
+        except OSError:
+            return False
+        for line in text.splitlines():
+            parts = line.split()
+            if len(parts) >= 2 and parts[0] == key.get_name() and parts[1] == key.get_base64():
+                return True
+        return False
 
     def claimed(self) -> bool:
         """A password was set (official OpenIPC 2026-12+: no factory password, the first setup on /setup.html)."""
@@ -161,7 +197,7 @@ class VirtualCamera:
 
     def claim(self, password: str, ssh_key: str = "") -> bool:
         """The camera's first-setup page saved (majestic.py POST /setup): a PERSON did it on the real camera."""
-        if self.claimed() or len(password) < 8:
+        if self.ours or self.claimed() or len(password) < 8:
             return False
         rootfs.set_password(self.root, password)
         if ssh_key.strip():
@@ -199,6 +235,8 @@ class VirtualCamera:
             self.streamer.idr()
 
     def _outgoing(self):
+        if self.ours:  # Waybeam: outgoing.server while outgoing.enabled, as taken at its last start
+            return self.encoder.target() if self.encoder else None
         # majestic 2026-08+: every destination is an entry of outgoing.servers; none = the camera sends nowhere.
         servers = self.store.get("outgoing", "servers", []) if self.store else []
         server = next((str(x) for x in servers or [] if str(x).startswith("udp://")), "")
@@ -215,6 +253,9 @@ class VirtualCamera:
         return {
             "virtual": True,  # the station shows its «Сценарії» panel for this camera
             "testFirmware": firmware.info(),  # flashed by the station onto this camera only (firmware.py)
+            "testFirmwareOwn": firmware.info(firmware.OURS),  # its image of our own firmware
+            "firmware": self.firmware,
+            "authorizedKeys": self._authorized_count(),
             "powered": self.powered,
             "ip": self.ip,
             "mac": self.mac,
@@ -242,6 +283,7 @@ class VirtualCamera:
                 "jitterMs": self.control_link.jitter_ms,
                 "dropped": self.control_link.dropped,
             },
+            "encoder": self.encoder.snapshot() if self.ours and self.encoder else None,
             "night": self.night,
             "fc": self.fc.state(),
             "scenarios": self.scenarios.describe(),
@@ -250,6 +292,13 @@ class VirtualCamera:
                 for p in ("/usr/bin/uhagent", "/usr/bin/uhguard", "/etc/init.d/S99uhguard", "/etc/init.d/S01uhforget")
             },
         }
+
+    def _authorized_count(self) -> int:
+        try:
+            text = rootfs.inside(self.root, "/root/.ssh/authorized_keys").read_text(encoding="utf-8")
+        except OSError:
+            return 0
+        return sum(1 for line in text.splitlines() if line.strip())
 
     # --- the file system and its mounts -------------------------------------------------------------
     def _mount(self, source, target: Path, *options):
@@ -299,13 +348,14 @@ class VirtualCamera:
             shutil.rmtree(self.root)
         if not rootfs.inside(self.root, "/bin/busybox").is_file():
             self.log("Будую файлову систему камери (як після прошивки)…")
-            rootfs.build(self.root, self.mac, rootfs.busybox_path(self.state / "busybox"))
+            rootfs.build(self.root, self.mac, rootfs.busybox_path(self.state / "busybox"), self.firmware)
             if uboot is not None:
                 rootfs.inside(self.root, rootfs.UBOOT_ENV).write_text(uboot, encoding="utf-8", newline="\n")
         else:
-            rootfs.install_scripts(self.root, self.mac)  # the «firmware» part: always this tool's version
+            rootfs.install_scripts(self.root, self.mac, self.firmware)  # the «firmware» part: this tool's version
         rootfs.check_not_standalone(self.root)
         self.store = majestic.Store(rootfs.inside(self.root, "/etc/majestic.yaml"))
+        self.encoder = waybeam.Encoder(rootfs.inside(self.root, waybeam.CONFIG)) if self.ours else None
 
     # --- processes in the camera --------------------------------------------------------------------
     def _camera_pids(self) -> list[int]:
@@ -361,6 +411,9 @@ class VirtualCamera:
             os.chmod(agent, 0o755)
         elif not agent.is_file():
             self.log("⚠ Немає x86-64 збірки агента (--agent): агент на камері не запуститься.")
+        if self.ours and agent.is_file():  # our image has the agent in it
+            shutil.copy2(agent, rootfs.inside(self.root, "/usr/bin/uhagent"))
+            os.chmod(rootfs.inside(self.root, "/usr/bin/uhagent"), 0o755)
         if not rootfs.arm_programs(self.root):
             self.log("⚠ Немає qemu-user-static: ZeroTier, який ставить станція, на камері не запуститься.")
         if self.boot_s:
@@ -370,15 +423,21 @@ class VirtualCamera:
         if out.strip():
             self.log(out.strip())
         self.store.reload()
+        if self.encoder:
+            self.encoder.reload()
         key = sshd.host_key(self.state / "ssh_host_rsa_key")
         self.streamer = rtsp.Streamer(self.clip, self.video_link, self._outgoing)
         self.streamer.start()
         self._servers = []
-        # Only the camera's own address (and loopback for majestic: our agent reads /metrics there).
-        self._servers.append(majestic.serve(self, self.ip, 80))
-        if self.ip != "127.0.0.1":
-            self._servers.append(majestic.serve(self, "127.0.0.1", 80))
-        self._servers.append(rtsp.serve(self, self.ip, 554))
+        if self.ours:
+            # Our image: no web page, no RTSP; Waybeam's API on the camera itself only (our agent bridges it).
+            self._servers.append(waybeam.serve(self, "127.0.0.1", 80))
+        else:
+            # Only the camera's own address (and loopback for majestic: our agent reads /metrics there).
+            self._servers.append(majestic.serve(self, self.ip, 80))
+            if self.ip != "127.0.0.1":
+                self._servers.append(majestic.serve(self, "127.0.0.1", 80))
+            self._servers.append(rtsp.serve(self, self.ip, 554))
         self._servers.append(sshd.SshServer(self, key, self.ip, 22))
         self.control = ControlPath(self.control_link, self.ip)
         self.powered = True
@@ -421,12 +480,13 @@ class VirtualCamera:
         time.sleep(0.5)
         self.power_on()
 
-    def factory_reset(self, new_key=False):
+    def factory_reset(self, new_key=False, kind=firmware.OFFICIAL):
         """Back to the camera as flashed: no password (waits for its first setup), no station id, agent, guard or
-        scripts; U-Boot's settings stay.
+        scripts; U-Boot's settings stay. The official firmware again unless ``kind`` says otherwise (a flash).
         new_key=True also gives it a new SSH key (as a full reflash does: the station then refuses it as unsafe)."""
         was_on = self.powered
         self.power_off()
+        self._save_firmware(kind)
         self.build(fresh=True)
         if new_key:
             (self.state / "ssh_host_rsa_key").unlink(missing_ok=True)
@@ -434,12 +494,23 @@ class VirtualCamera:
         if was_on:
             self.power_on()
 
-    def flash(self):
+    def flash(self, kind=firmware.OFFICIAL):
         """The station's network flash (sysupgrade with its files and -n): everything on the overlay is gone (the
-        station's id, mark, password, agent, guard and scripts), a new SSH key; the MAC stays (U-Boot's ethaddr)."""
+        station's id, mark, password, agent, guard and scripts), a new SSH key; the MAC stays (U-Boot's ethaddr).
+        ``kind``: the firmware the flashed package is (firmware.kind_of); the camera comes back with it."""
         self.flashes += 1
-        self._event("flash", "sysupgrade -n")
-        self.factory_reset(new_key=True)
+        self._event("flash", f"sysupgrade -n ({kind})")
+        self.factory_reset(new_key=True, kind=kind)
+
+    def _flashed_kind(self, what: str) -> str:
+        """The kind of the package sysupgrade was given («flash <archive>» from rootfs.SYSUPGRADE)."""
+        path = what[len("flash") :].strip()
+        if not path.startswith("/"):
+            return firmware.OFFICIAL
+        try:
+            return firmware.kind_of(rootfs.inside(self.root, path).read_bytes())
+        except OSError:
+            return firmware.OFFICIAL
 
     def close(self):
         self.power_off()
@@ -459,11 +530,25 @@ class VirtualCamera:
             handed.unlink(missing_ok=True)
 
     def _watch(self):
-        """The camera's own power commands (reboot, poweroff) and majestic's reloads (killall -1 majestic)."""
+        """The camera's own power commands (reboot, poweroff) and majestic's reloads (killall -1 majestic); on our
+        image Waybeam's starts (it takes /etc/waybeam.json again)."""
         flag = rootfs.inside(self.root, rootfs.POWER_FLAG)
         reload = rootfs.inside(self.root, rootfs.RELOAD_FLAG)
+        started = rootfs.inside(self.root, waybeam.START_FLAG)
         seen = None
+        seen_start = None
         while not self._watch_stop.wait(0.3):
+            if self.encoder:
+                try:
+                    stamp = started.stat().st_mtime_ns
+                except OSError:
+                    stamp = None
+                if stamp != seen_start:
+                    seen_start = stamp
+                    if stamp is not None:
+                        self.encoder.reload()
+                        self.request_idr()
+                        self._event("waybeam", "start")
             try:
                 stamp = reload.stat().st_mtime_ns
             except OSError:
@@ -480,8 +565,12 @@ class VirtualCamera:
                 continue
             flag.unlink(missing_ok=True)
             self.log(f"Камера сама: {what}")
-            if what == "flash":  # sysupgrade -n: flashed from scratch (rootfs.SYSUPGRADE)
-                target = self.flash
+            if what.split(" ", 1)[0] == "flash":  # sysupgrade -n: flashed from scratch (rootfs.SYSUPGRADE)
+                kind = self._flashed_kind(what)
+                self.log(f"Прошивка: {kind}")
+
+                def target(kind=kind):
+                    self.flash(kind)
             else:
                 target = self.reboot if what == "reboot" else self.power_off
             threading.Thread(target=target, daemon=True).start()
