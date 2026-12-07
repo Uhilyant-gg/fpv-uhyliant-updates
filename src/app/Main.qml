@@ -345,7 +345,11 @@ ApplicationWindow {
     Connections {
         target: controllerActions
         function onSwapRequested() {
-            w.swapWindows();
+            // A USB camera's small picture on the drone's camera (our firmware): the camera swaps the two.
+            if (typeof cameraPip !== "undefined" && cameraPip !== null && cameraPip.supported && cameraPip.enabled)
+                cameraPip.swap();
+            else
+                w.swapWindows();
         }
         function onActionRequested(key, pos) {
             w.controllerAction(key, pos);
@@ -358,6 +362,11 @@ ApplicationWindow {
     // The controller's switches in flight (the «Пульт» panel): what each one does.
     function controllerAction(key, pos) {
         if (key === "pip") {
+            // A USB camera on the drone's camera (our firmware): the switch shows/hides its small picture.
+            if (typeof cameraPip !== "undefined" && cameraPip !== null && cameraPip.supported) {
+                cameraPip.setEnabled(pos > 0);
+                return;
+            }
             var src = (extraWindows.sources || []).filter(function (s) {
                 return s.kind !== "map";
             })[0];
