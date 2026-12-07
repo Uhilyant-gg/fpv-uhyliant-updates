@@ -210,8 +210,9 @@ Item {
      Rectangle {
       anchors.horizontalCenter: parent.horizontalCenter
       width: parent.width; height: 22; radius: 6
-      color: "#e6ff6678"; border.color: "white"; border.width: 1.5
-      Text { id: label; anchors.centerIn: parent; text: modelData.name; color: "white"; font.bold: true; font.pixelSize: 12 }
+      readonly property bool lit: modelData.index === root.hoveredMark
+      color: lit ? "#ffd93a4e" : "#e6ff6678"; border.color: lit ? "#ffd84d" : "white"; border.width: lit ? 2.5 : 1.5
+      Text { id: label; anchors.centerIn: parent; text: parent.lit ? modelData.name + " ✕" : modelData.name; color: "white"; font.bold: true; font.pixelSize: 12 }
      }
      Rectangle { anchors.horizontalCenter: parent.horizontalCenter; y: 22; width: 2; height: 12; color: "white" }
     }
@@ -285,13 +286,24 @@ Item {
   anchors.fill: parent
   z: 1
   TapHandler {
-   // A right click marks the place: the station names it and shows its MGRS.
+   // A right click on a flag removes that point (owner: «правою при наведенні прибираєш»; «Скасувати»
+   // for 5 s); elsewhere it marks the place: the station names it and shows its MGRS.
+   // The flag is checked first, so it always wins over adding.
+   objectName: "flightMapRightClick"
    acceptedButtons: Qt.RightButton
    enabled: root.marksAvailable
    onTapped: function(eventPoint) {
+    var i = root.markAt(eventPoint.position)
+    if (i >= 0) { mapMarks.remove(i); root.hoveredMark = -1; return }
     var c = view.map.toCoordinate(eventPoint.position, false)
     if (c.isValid && mapMarks.addAt(c.latitude, c.longitude)) root.logLastMark()
    }
+  }
+  HoverHandler {
+   // The flag under the pointer is lit: a right click now removes it.
+   enabled: root.marksAvailable
+   onPointChanged: root.hoveredMark = hovered ? root.markAt(point.position) : -1
+   onHoveredChanged: if (!hovered) root.hoveredMark = -1
   }
   WheelHandler {
    acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
@@ -304,6 +316,28 @@ Item {
    }
   }
  }
+ // The flag under a point of the map (its label and its pole, as drawn), the closest when they overlap; -1 if none.
+ function markAt(position) {
+  if (!marksAvailable) return -1
+  var m = mapMarks.marks, best = -1, bestDistance = 1e9
+  for (var i = 0; i < m.length; i++) {
+   var p = view.map.fromCoordinate(QtPositioning.coordinate(m[i].lat, m[i].lon), false)
+   if (!isFinite(p.x) || !isFinite(p.y)) continue
+   var half = Math.max(12, String(m[i].name).length * 4 + 5) + 4
+   var dx = position.x - p.x, dy = position.y - p.y
+   if (Math.abs(dx) > half || dy < -38 || dy > 4) continue
+   var d = dx * dx + (dy + 17) * (dy + 17)
+   if (d < bestDistance) { bestDistance = d; best = i }
+  }
+  return best
+ }
+ // For checks: where a flag's label is drawn on the screen.
+ function markPoint(index) {
+  var m = mapMarks.marks[index]
+  var p = view.map.fromCoordinate(QtPositioning.coordinate(m.lat, m.lon), false)
+  return Qt.point(p.x, p.y - 23)
+ }
+ property int hoveredMark: -1
  function zoomAt(steps, position) {
   var map = view.map
   var level = Math.max(map.minimumZoomLevel, Math.min(map.maximumZoomLevel, map.zoomLevel + steps))
@@ -402,7 +436,7 @@ Item {
    text: "⚑"
    on: root.marksOpen
    onClicked: root.marksOpen = !root.marksOpen
-   HoverHint { text: "Точки на карті: додати за координатами MGRS. Правий клік по карті теж ставить точку."; delay: 500 }
+   HoverHint { text: "Точки на карті. Правий клік по карті — додати точку, правий клік по точці — прибрати. Також: MGRS у полі, ✕ у списку, «Прибрати всі»."; delay: 500 }
   }
  }
 
@@ -461,7 +495,20 @@ Item {
     }
     Button { id: addButton; objectName: "flightMapMgrsAdd"; text: "＋"; width: 34; onClicked: if (mapMarks.addMgrs(mgrsField.text, "")) { mgrsField.text = ""; root.showLastMark(); root.logLastMark() } }
    }
-   Text { visible: root.marksAvailable && mapMarks.message !== ""; text: root.marksAvailable ? mapMarks.message : ""; color: "#b7c8da"; font.pixelSize: 11; wrapMode: Text.Wrap; width: marksColumn.width }
+   Text { id: marksMessage; visible: root.marksAvailable && mapMarks.message !== ""; text: root.marksAvailable ? mapMarks.message : ""; color: "#b7c8da"; font.pixelSize: 11; wrapMode: Text.Wrap; width: marksColumn.width }
+   // The list scrolls; «Прибрати всі» under it is always in sight.
+   Flickable {
+    id: marksList
+    width: marksColumn.width
+    height: Math.max(0, Math.min(marksListColumn.implicitHeight,
+                                 root.height - 56 - mgrsField.height - (marksMessage.visible ? marksMessage.height + 6 : 0) - clearArea.height - 12))
+    contentHeight: marksListColumn.implicitHeight
+    clip: true
+    boundsBehavior: Flickable.StopAtBounds
+    ScrollBar.vertical: ScrollBar { policy: marksList.contentHeight > marksList.height ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded }
+    Column {
+     id: marksListColumn
+     spacing: 6
    Repeater {
     model: root.marksAvailable ? mapMarks.marks : []
     delegate: Row {
@@ -479,6 +526,58 @@ Item {
      Button { width: 28; height: 26; text: "✕"; onClicked: mapMarks.remove(modelData.index) }
     }
    }
+    }
+   }
+   Item {
+    id: clearArea
+    readonly property int count: root.marksAvailable ? mapMarks.marks.length : 0
+    visible: count > 0
+    width: marksColumn.width
+    height: visible ? (root.clearAsked ? clearAsk.implicitHeight : clearButton.height) : 0
+    Button {
+     id: clearButton
+     objectName: "flightMapMarksClear"
+     visible: !root.clearAsked
+     width: parent.width; height: 28
+     text: "Прибрати всі (" + clearArea.count + ")"
+     font.pixelSize: 12
+     onClicked: root.clearAsked = true
+    }
+    Column {
+     id: clearAsk
+     visible: root.clearAsked
+     width: parent.width
+     spacing: 4
+     Text { text: "Прибрати всі " + clearArea.count + " точок з карти?"; color: "#f4f7fb"; font.pixelSize: 12; font.bold: true; wrapMode: Text.Wrap; width: parent.width }
+     Row {
+      spacing: 6
+      Button { objectName: "flightMapMarksClearYes"; text: "Так"; width: 70; height: 28; onClicked: { root.clearAsked = false; mapMarks.clear() } }
+      Button { objectName: "flightMapMarksClearNo"; text: "Ні"; width: 70; height: 28; onClicked: root.clearAsked = false }
+     }
+    }
+   }
+  }
+ }
+
+ // «Точку 3 видалено · Скасувати» for 5 s after a removal.
+ property bool clearAsked: false
+ onMarksOpenChanged: clearAsked = false
+ Timer { id: undoTimer; interval: 5000; onTriggered: if (root.marksAvailable) mapMarks.dropUndo() }
+ Connections { target: root.marksAvailable ? mapMarks : null; function onChanged() { if (mapMarks.undoText !== "") undoTimer.restart() } }
+ Rectangle {
+  objectName: "flightMapUndo"
+  visible: root.marksAvailable && mapMarks.undoText !== ""
+  z: 4
+  anchors.horizontalCenter: parent.horizontalCenter
+  anchors.bottom: parent.bottom; anchors.bottomMargin: 56
+  width: undoRow.implicitWidth + 16; height: undoRow.implicitHeight + 10; radius: 6
+  color: "#ee0b1420"; border.color: "#5f7f9e"
+  Row {
+   id: undoRow
+   anchors.centerIn: parent
+   spacing: 10
+   Text { anchors.verticalCenter: parent.verticalCenter; text: root.marksAvailable ? mapMarks.undoText : ""; color: "#f4f7fb"; font.pixelSize: 12 }
+   Button { objectName: "flightMapUndoButton"; text: "Скасувати"; height: 26; font.pixelSize: 12; onClicked: { undoTimer.stop(); mapMarks.undoRemove() } }
   }
  }
 
