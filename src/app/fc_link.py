@@ -130,7 +130,7 @@ def parse_speed(text: str) -> int | None:
     return int(found.group(1)) if found else None
 
 
-def probe_command(port: str, baud: int, current, ask: bool, guard: bool) -> str:
+def probe_command(port: str, baud: int, current, ask: bool, guard: bool, limit: int = 2048) -> str:
     """One look at a port, holding it open the whole time (one open = the port is set up once).
     baud != current: the speed changes. With guard, first listen at the current speed: anything arriving = exit 4,
     nothing changed. The change is noted in the camera's log before it is made. ask: one MSP "which flight controller
@@ -145,7 +145,7 @@ def probe_command(port: str, baud: int, current, ask: bool, guard: bool) -> str:
         parts.append(f"stty -F {port} {baud} {STTY_FLAGS} 2>/dev/null || {{ {_note('end', port, baud)}; exit 3; }}")
     else:
         parts.append(f"stty -F {port} {STTY_FLAGS} 2>/dev/null || exit 3")
-    read = f"{READ_1S} | head -c 2048 | od -An -v -tx1"
+    read = f"{READ_1S} | head -c {int(limit)} | od -An -v -tx1"
     parts.append(f"(sleep 0.3; printf '{MSP_ASK}' >&4) & {read}" if ask else read)
     if change:
         parts.append(_note("end", port, baud))
@@ -229,8 +229,8 @@ def identify(data: bytes) -> dict | None:
 PROBE_PAUSE_S = 0.5  # one look at a time, with a pause between them
 
 
-def _sample(session, port, baud, current, ask=False, guard=False):
-    code, text = session.run(probe_command(port, baud, current, ask=ask, guard=guard))
+def _sample(session, port, baud, current, ask=False, guard=False, limit=2048):
+    code, text = session.run(probe_command(port, baud, current, ask=ask, guard=guard, limit=limit))
     return code, parse_hex(text)
 
 
@@ -326,12 +326,30 @@ def survey(session, ports, bauds=AUTO_BAUDS, wanted_protocol="", pause=time.slee
     return done(found)
 
 
+NAME_LOOKS = 2  # MAVLink names its autopilot once a second (HEARTBEAT); 2048 bytes of a fast stream may miss it
+
+
+def _name_mavlink(session, found, pause=time.sleep):
+    """A MAVLink find without the autopilot's name: listen again at the same speed (nothing written, no change),
+    longer, until a HEARTBEAT says who it is."""
+    if not found or found.get("protocol") != "MAVLink" or found.get("detail"):
+        return found
+    for _ in range(NAME_LOOKS):
+        pause(PROBE_PAUSE_S)
+        code, data = _sample(session, found["port"], found["baud"], found["baud"], limit=65536)
+        named = identify(data) if code == 0 else None
+        if named and named.get("protocol") == "MAVLink" and named.get("detail"):
+            return {**found, "detail": named["detail"]}
+    return found
+
+
 def detect(session, ports=None, bauds=AUTO_BAUDS, wanted_protocol="", pause=time.sleep, avoid=(), report=None):
     """The first port and speed that speak a known protocol, else None. report (a dict) gets the survey."""
     if ports is None:
         _code, text = session.run(LIST_COMMAND)
         ports = parse_ports(text)
     result = survey(session, ports, bauds, wanted_protocol, pause, avoid)
+    result["found"] = _name_mavlink(session, result.get("found"), pause)
     if report is not None:
         report.update(result)
     return result["found"]

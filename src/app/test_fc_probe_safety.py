@@ -249,3 +249,28 @@ def test_the_stream_hint_on_the_flight_controller_line(tmp_path):
     )
     rt.setActive(True)
     assert "ttyS2" in rt.text and "вручну" in rt.text
+
+
+def test_a_fast_mavlink_stream_without_a_heartbeat_in_the_first_look_is_still_named():
+    """2048 bytes of a fast ArduPilot stream may miss its once-a-second HEARTBEAT (e2e on CI, 2026-12-07)."""
+    from pymavlink.dialects.v20 import ardupilotmega as mavlink
+
+    m = mavlink.MAVLink(None, srcSystem=1, srcComponent=1)
+    no_beat = b"".join(m.attitude_encode(0, 0.1, 0.2, 0.3, 0, 0, 0).pack(m) for _ in range(5))
+
+    class FastMavlink(Uart):
+        def output(self, ask):
+            return mavlink_bytes() if self.long_look else no_beat
+
+    uart = FastMavlink(115200, stream=no_beat, speed=115200)
+    camera = Camera({"/dev/ttyS2": uart})
+    original_run = camera.run
+
+    def run(command):
+        uart.long_look = "head -c 65536" in command
+        return original_run(command)
+
+    camera.run = run
+    found = fl.detect(camera, bauds=(115200,), pause=no_pause)
+    assert found["protocol"] == "MAVLink" and found["detail"] == "ArduPilot"
+    assert camera.changes == [], "the second look changes no speed"
