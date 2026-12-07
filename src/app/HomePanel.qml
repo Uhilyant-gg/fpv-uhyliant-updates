@@ -490,7 +490,7 @@ Item {
            color: serverRow.modelData.status === "declined" ? theme.bad : theme.textDim
            font.pixelSize: 12; elide: Text.ElideRight; Layout.fillWidth: true
           }
-          // The own server's invitation code: only a copy button (owner, 2026-12-07: a WireGuard code is too long to show).
+          // The own server's invitation code: only a copy button (owner, 2026-12-07: never shown).
           Button {
            id: inviteRow
            objectName: "serverInviteCopy"
