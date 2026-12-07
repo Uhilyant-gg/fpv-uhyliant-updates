@@ -31,21 +31,22 @@ PINNED = {
 # Our own firmware (fpv-uhyliant-firmware, docs/OWN_FIRMWARE_PLAN_UA.md) per chip, from that repository's Releases;
 # accepted next to the official pin (owner, 2026-12-06: the choice «Наша / Офіційна» is only for comparing them).
 OWN = {
-    # v0.2.2 (2026-12-07): v0.2.0 (IR-cut through the agent, picture-in-picture with a USB camera, WireGuard) + a log
+    # v0.2.3 (2026-12-07): v0.2.0 (IR-cut through the agent, picture-in-picture with a USB camera, WireGuard) + a log
     # kept over a restart (pstore/ramoops), a watchdog (v0.2.1) + AE anti-flicker at 50 Hz (owner's bench: bands under
-    # mains lamps; GET /api/v1/flicker?hz=off|50|60 on the camera); a test image,
+    # mains lamps; GET /api/v1/flicker?hz=off|50|60 on the camera, v0.2.2) + intra refresh in place of a full frame
+    # every second (resilience «uhyliant») and the agent of cd102b2 (uh_cpu_busy_pct); a test image,
     # NOT verified on a real camera yet (test day).
     "ssc30kq": {
         "platform": "ssc30kq",
         "sensor": "imx335",
         "variant": "uhyliant",
         "channel": "pinned",
-        "build": "v0.2.2",
-        "version": "0.2.2-745a027",
-        "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/v0.2.2/"
+        "build": "v0.2.3",
+        "version": "0.2.3-723c87b",
+        "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/v0.2.3/"
         "openipc.ssc30kq-nor-uhyliant-split.tgz",
-        "sha256": "d7ef6046e80cfe4b9f07147e4d8d4392188e9269da2f6e17d327b140d93fcdee",
-        "size": 6827154,
+        "sha256": "536ac441ab4d756e86af1ad645faf4eb4026eac83d2f643108ea34795bbd1c90",
+        "size": 6827705,
     },
 }
 OWN_RELEASES = "/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/"
