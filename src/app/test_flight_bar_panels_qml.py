@@ -501,7 +501,7 @@ print('ok')
 
 
 def test_flight_bar_link_graph_and_panels():
-    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software", PYTHONIOENCODING="utf-8")
     result = subprocess.run(
         # Through stdin: the script is longer than a Windows command line takes.
         [sys.executable, "-"],
@@ -510,6 +510,8 @@ def test_flight_bar_link_graph_and_panels():
         env=env,
         capture_output=True,
         text=True,
+        # Windows: the script holds Ukrainian text; the default code page cannot carry it (2.0.64 release).
+        encoding="utf-8",
         timeout=60,
     )
     assert result.returncode == 0, result.stdout + result.stderr
@@ -539,7 +541,7 @@ print('ok')
 def test_the_bitrate_shows_its_own_hint():
     # Owner, 2.0.45 tests: the row's hint lay on top and took the mouse from them.
     script = SCRIPT[: SCRIPT.index("link = child(bar, 'flightBarLink')")] + HOVER
-    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software", PYTHONIOENCODING="utf-8")
     result = subprocess.run(
         # Through stdin: the script is longer than a Windows command line takes.
         [sys.executable, "-"],
@@ -548,6 +550,8 @@ def test_the_bitrate_shows_its_own_hint():
         env=env,
         capture_output=True,
         text=True,
+        # Windows: the script holds Ukrainian text; the default code page cannot carry it (2.0.64 release).
+        encoding="utf-8",
         timeout=60,
     )
     assert result.returncode == 0, result.stdout + result.stderr
