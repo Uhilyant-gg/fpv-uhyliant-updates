@@ -69,6 +69,7 @@ WIREGUARD_HUB = None
 ZEROTIER = 'zerotier'
 WIREGUARD = 'wireguard'
 NETWORKS = (ZEROTIER, WIREGUARD)
+STATION_PREFIX = 'station:'  # wireguard_hub's peers that are member stations
 LOBBY = 'lobby'  # the sender of a join request in a WireGuard group's lobby (no station yet)
 
 
@@ -387,7 +388,13 @@ class GroupServerState:
 
         self.keys['wgSecret'] = secret
         self.data.pop('creating', None)
-        self.data.update(name=clean(name) or 'FPV Uhyliant', nodeId=node, network=WIREGUARD, created=int(self.clock()))
+        self.data.update(
+            name=clean(name) or 'FPV Uhyliant',
+            nodeId=node,
+            network=WIREGUARD,
+            created=int(self.clock()),
+            createdOn=WIREGUARD,
+        )
         email = norm_email(owner.get('email'))
         pilots = self.data.setdefault('pilots', {})
         if email and email not in pilots:
@@ -471,18 +478,28 @@ class GroupServerState:
         (this PC leaves them, the controller deletes them), also a pair of an unfinished creation. A WireGuard group:
         its lobby and its member stations come off the hub (this PC's own cameras stay)."""
         with self.lock:
+            if self.wireguard or self.data.get('wgOld'):
+                self._drop_wireguard()
             if self.wireguard:
-                hub = WIREGUARD_HUB
-                if hub is not None:
-                    for node in list(self.data['members']):
-                        hub.remove_station(node)
-                    hub.set_lobby('')
                 for key in ('created', 'network', 'creating'):
                     self.data.pop(key, None)
-                self.keys.pop('wgSecret', None)
-                self.save()
-                return []
-            node = self.data.get('nodeId', '')
+            gone = self._drop_zerotier()
+            self.save()
+            return gone
+
+    def _drop_wireguard(self):
+        """The group's lobby and its member stations off the hub (this PC's own cameras stay)."""
+        hub = WIREGUARD_HUB
+        if hub is not None:
+            for node in list(self.data['members']):
+                hub.remove_station(node)
+            hub.set_lobby('')
+        self.keys.pop('wgSecret', None)
+        self.data.pop('wgOld', None)
+
+    def _drop_zerotier(self):
+        with self.lock:
+            node = self.zt_server_node()
             pending = self.data.get('pending') if isinstance(self.data.get('pending'), dict) else {}
             networks = [self.data.get('mainNetwork'), self.data.get('lobbyNetwork'), *pending.values()]
             gone = []
@@ -499,10 +516,149 @@ class GroupServerState:
                     except (OSError, ValueError):
                         pass
                 gone.append(network)
-            for key in ('mainNetwork', 'lobbyNetwork', 'pending'):
+            for key in ('mainNetwork', 'lobbyNetwork', 'pending', 'ztOld'):
                 self.data.pop(key, None)
-            self.save()
             return gone
+
+    # --- switching the network of a group that exists (owner, 2026-12-07, point 5) -------------
+    def zt_server_node(self):
+        """This PC's ZeroTier node as the group's server (a group made on WireGuard keeps its own id apart)."""
+        return self.data.get('ztNode') or (
+            '' if self.data.get('createdOn') == WIREGUARD else self.data.get('nodeId', '')
+        )
+
+    def switch_to_wireguard(self):
+        """A ZeroTier group moves to WireGuard: the hub on this PC takes the group (a new lobby and code); its ZeroTier
+        networks stay until every station of the group has moved (switch_cleanup). '' or a reason."""
+        with self.lock:
+            if not self.ready:
+                return 'Групу ще не створено.'
+            if self.wireguard:
+                return ''
+            hub = WIREGUARD_HUB
+            key = hub.hub_key() if hub is not None else ''
+            if not key:
+                return 'Хаб WireGuard на цьому ПК не працює. Спробуйте ще раз.'
+            secret = invite_code.new_wireguard_secret()
+            if not hub.set_lobby(invite_code.lobby_keys(secret)[1]):
+                return 'Хаб WireGuard не прийняв мережу групи. Спробуйте ще раз.'
+            import wireguard_hub
+
+            self.keys['wgSecret'] = secret
+            self.data['network'] = WIREGUARD
+            self.data['ztOld'] = True
+            self.data.setdefault('created', int(self.clock()))
+            owner = self.data['members'].get(self.node_id)
+            if owner is not None:
+                owner['wgAddress'] = wireguard_hub.HUB_IP
+            self.save()
+            return ''
+
+    def switch_to_zerotier(self):
+        """A WireGuard group moves to ZeroTier: its two networks made on this PC (ZeroTier must work here); the hub
+        keeps the stations until each one is in the ZeroTier network (switch_cleanup). '' or a reason."""
+        with self.lock:
+            if not self.ready:
+                return 'Групу ще не створено.'
+            if not self.wireguard:
+                return ''
+            try:
+                status = self.zt.call('GET', '/status') or {}
+                node = zt.validate_node_id(status.get('address'))
+            except (OSError, ValueError):
+                return 'ZeroTier не працює на цьому комп’ютері. Встановіть і запустіть ZeroTier.'
+            try:
+                self.zt.call('GET', '/controller')
+            except (OSError, ValueError):
+                return NO_CONTROLLER
+            step = 'networks'
+            try:
+                main_id, lobby_id = self._group_networks(node, self.data.get('name', ''))
+                for network in (main_id, lobby_id):
+                    step = f'authorize {network}'
+                    self._slow('POST', f'/controller/network/{network}/member/{node}', {'authorized': True})
+                    step = f'join {network}'
+                    self._slow('POST', f'/network/{network}', {})
+            except (OSError, ValueError, AttributeError) as error:
+                self.last_problem = f'{step}: {error!r}'
+                return 'ZeroTier не дав створити мережу групи. Спробуйте ще раз.'
+            self.data.pop('pending', None)
+            self.keys['secret'] = invite_code.new_secret()
+            if self.data.get('nodeId') != node:
+                self.data.setdefault('createdOn', WIREGUARD)
+            self.data.update(mainNetwork=main_id, lobbyNetwork=lobby_id, ztNode=node, network=ZEROTIER, wgOld=True)
+            for member_node, member in self.data['members'].items():
+                member.pop('ztNode', None)  # every station tells its node again (zt_member): the networks are new
+            owner = self.data['members'].get(self.node_id)
+            if owner is not None:
+                owner['ztNode'] = node
+            self.save()
+            return ''
+
+    def unmoved(self):
+        """The stations of the group not yet on its current network (the owner's station never counts)."""
+        hub = WIREGUARD_HUB
+        out = []
+        for node, member in self.data['members'].items():
+            if member.get('role') == 'owner':
+                continue
+            if self.wireguard:
+                if not (hub is not None and hub.address_of(STATION_PREFIX + node)):
+                    out.append(node)
+            elif not member.get('ztNode'):
+                out.append(node)
+        return out
+
+    def switch_cleanup(self):
+        """Every station moved: the old network goes (owner: «no ZeroTier at all» for a WireGuard group)."""
+        with self.lock:
+            if not self.ready or self.unmoved():
+                return False
+            if self.wireguard and self.data.get('ztOld'):
+                self._drop_zerotier()
+                self.save()
+                return True
+            if not self.wireguard and self.data.get('wgOld'):
+                self._drop_wireguard()
+                self.save()
+                return True
+            return False
+
+    def zt_member(self, node, zt_node):
+        """A station of a group moving to ZeroTier tells its ZeroTier node (asked over the hub): let it in."""
+        with self.lock:
+            member = self.member(node)
+            if member is None or self.wireguard or not self.data.get('mainNetwork'):
+                return 403, {'error': 'member'}
+            try:
+                zt_node = zt.validate_node_id(zt_node)
+                self.zt.call(
+                    'POST',
+                    f"/controller/network/{self.data['mainNetwork']}/member/{zt_node}",
+                    {'authorized': True, 'name': member.get('callsign', '')},
+                )
+            except (OSError, ValueError):
+                return 400, {'error': 'node'}
+            member['ztNode'] = zt_node
+            self.save()
+            return 200, {'mainNetwork': self.data['mainNetwork'], 'serverNode': self.zt_server_node()}
+
+    def by_zt_node(self, zt_node):
+        """The member known by this ZeroTier node: itself, or a station of a group made on WireGuard."""
+        if zt_node in self.data['members']:
+            return zt_node
+        return next((n for n, m in self.data['members'].items() if m.get('ztNode') == zt_node), '')
+
+    def network_answer(self):
+        """What GET /v1/cameras tells every station about the group's network (a switch reaches them this way)."""
+        if self.wireguard:
+            hub = WIREGUARD_HUB
+            return {'network': WIREGUARD, 'wg': hub.info() if hub is not None else {}}
+        return {
+            'network': ZEROTIER,
+            'mainNetwork': self.data.get('mainNetwork', ''),
+            'serverNode': self.zt_server_node(),
+        }
 
     def _networks_of_saved_groups(self):
         found = set()
@@ -925,10 +1081,16 @@ class GroupServerState:
             else:
                 try:
                     self.zt.call(
-                        'POST', f"/controller/network/{self.data['mainNetwork']}/member/{node}", {'authorized': False}
+                        'POST',
+                        f"/controller/network/{self.data['mainNetwork']}/member/{member.get('ztNode') or node}",
+                        {'authorized': False},
                     )
                 except (OSError, ValueError):
                     return False
+            if self.data.get('wgOld') or self.data.get('ztOld'):
+                hub = WIREGUARD_HUB
+                if hub is not None:
+                    hub.remove_station(node)  # still on the old network while the group moves
             del self.data['members'][node]
             self.save()
             return True
@@ -1207,6 +1369,8 @@ def make_handler(state, node_of, member_of=None):
                 return self._answer(*state.wireguard_station(member, body.get('key')))
             if self.path == '/v1/camera-wg':
                 return self._answer(*state.wireguard_camera(member, body.get('camera'), body.get('key')))
+            if self.path == '/v1/zt/member':
+                return self._answer(*state.zt_member(member, body.get('node')))
             if self.path == '/v1/camera-wg/remove':
                 return self._answer(*state.remove_camera_wireguard(member, body.get('camera')))
             if self.path in ('/v1/me/settings', '/v1/group/settings'):
@@ -1240,6 +1404,7 @@ def make_handler(state, node_of, member_of=None):
                         'transferOffered': transfer.get('state') == 'offered' and transfer.get('to') == member,
                         'serverName': state.data.get('name', ''),
                         'serverOwner': state.owner_callsign(),
+                        **state.network_answer(),
                     },
                 )
             if parts in (['v1', 'me', 'settings'], ['v1', 'group', 'settings'], ['v1', 'transfer', 'state']):
@@ -1288,10 +1453,10 @@ def _wireguard_node(state, address):
     address = str(address or '').split('%')[0]
     if address.startswith('::ffff:'):
         address = address[7:]
-    if not state.wireguard or WIREGUARD_HUB is None:
+    if not (state.wireguard or state.data.get('wgOld')) or WIREGUARD_HUB is None:
         return ''
     if address == wireguard_hub.LOBBY_IP:
-        return LOBBY
+        return LOBBY if state.wireguard else ''
     return WIREGUARD_HUB.station_of(address) if address.startswith('10.47.') else ''
 
 
@@ -1304,7 +1469,7 @@ def node_resolver(state):
             if network:
                 node = sender_node(address, network)
                 if node:
-                    return node
+                    return state.by_zt_node(node) or node
         return ''
 
     return node_of
@@ -1317,6 +1482,7 @@ def member_resolver(state):
             return wg if wg != LOBBY and state.member(wg) else ''
         network = state.data.get('mainNetwork')
         node = sender_node(address, network) if network else ''
+        node = state.by_zt_node(node) if node else ''
         return node if node and state.member(node) else ''
 
     return member_of
@@ -1338,7 +1504,7 @@ def start_http(state, port=PORT, host='::', node_of=None, wireguard_host='0.0.0.
     The lobby reaches only the join requests; the group's data only approved stations of the group."""
     handler = make_handler(state, node_of or node_resolver(state), member_resolver(state))
     servers = [DualStackServer((host, port), handler)]
-    if state.wireguard and wireguard_host:
+    if (state.wireguard or state.data.get('wgOld')) and wireguard_host:
         try:
             v4 = ThreadingHTTPServer((wireguard_host, port), handler)
             v4.daemon_threads = True

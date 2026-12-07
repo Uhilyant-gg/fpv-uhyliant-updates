@@ -682,6 +682,7 @@ like an Ethernet cable without the wire. The owner already has two air units.
   it reaches only the group server's join request); the joining station sends its own WireGuard public key and, once
   approved, gets 10.47.0.n. The member does nothing by hand (one Windows «Так» to set WireGuard up the first time).
 - Visible: «Зв’язок» (line «WireGuard групи») and the group card in «Налаштування сервера» say «працює / не відповідає».
-- An existing group keeps its network. Not yet: moving the server of a WireGuard group to another station, a group
+- An existing group keeps its network; the owner can switch it in «Налаштування сервера» («Змінити на …»): every
+  station follows by itself at its next sync, the old network stays until all have moved. Not yet: moving the server of a WireGuard group to another station, a group
   PC whose public address changes while a member is offline (that member needs a new code).
 

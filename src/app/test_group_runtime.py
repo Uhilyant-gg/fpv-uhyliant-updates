@@ -381,3 +381,73 @@ def test_a_wireguard_group_member_talks_to_the_hub(tmp_path):
     for _ in range(3):
         group._on_pinged(-2)
     assert asked == [1] and group.wireguard_hub_endpoint() == '192.168.1.10:51847'
+
+
+def test_a_member_station_follows_its_groups_new_network(tmp_path, monkeypatch):
+    import group_client
+    import group_runtime
+    import invite_code
+    import test_wireguard_hub as twh
+
+    account = AccountRuntime(tmp_path / 'accounts.json')
+    code = invite_code.make(NODE + '000002', 'K3M9QP')
+    account.createAccount('member', 'Орел', 'o@x.com', '', code)
+    account.update_server(status='approved', mainNetwork=NODE + '000002', serverNode=NODE)
+    local = FakeController()
+    local.join(NODE + '000002')
+    group = GroupRuntime(account, local, tmp_path / 'g.json', serve=False, run_async=False)
+    backend = twh.MemberBackend()
+    group.wireguard_hub = twh.hub(tmp_path, backend, member=True)
+    calls = []
+
+    def http(method, url, body=None, timeout=5):
+        calls.append((method, url, body))
+        if url.endswith('/v1/wg/station'):
+            return 200, {'address': '10.47.0.3', 'hubKey': twh.HUB, 'endpoints': ['203.0.113.5:51847']}
+        if url.endswith('/v1/zt/member'):
+            return 200, {'mainNetwork': NODE + '000009', 'serverNode': NODE}
+        return 404, {}
+
+    monkeypatch.setattr(group_runtime, 'http_json', http)
+    monkeypatch.setattr(group_client.WireGuardJoin, '_answers', lambda self: True)
+    group._follow_network({'network': 'wireguard'})
+    assert calls[0][1].startswith('http://[fd') and calls[0][2] == {'key': twh.key(150)}, 'asked over ZeroTier'
+    info = account.server_info()
+    assert info['network'] == 'wireguard' and info['wg']['address'] == '10.47.0.3' and info['mainNetwork'] == ''
+    assert NODE + '000002' not in local.joined, 'no ZeroTier left for the group'
+    assert backend.requests[-1] == f'hub {twh.HUB} 203.0.113.5:51847 10.47.0.3\n'
+    assert group._server_url('/x') == 'http://10.47.0.1:47600/x'
+    # nothing again while it is on the right network
+    group._follow_network({'network': 'wireguard'})
+    assert len(calls) == 1
+    # and back: ZeroTier, its node told over the hub
+    group._follow_network({'network': 'zerotier', 'mainNetwork': NODE + '000009', 'serverNode': NODE})
+    assert calls[-1][1] == 'http://10.47.0.1:47600/v1/zt/member' and calls[-1][2] == {'node': NODE}
+    info = account.server_info()
+    assert info['network'] == 'zerotier' and info['mainNetwork'] == NODE + '000009'
+    assert NODE + '000009' in local.joined and group.networkKind == 'zerotier'
+    assert group.wireguard_hub.own_address() == '', 'the hub is no longer the way to the group'
+
+
+def test_the_owner_switches_the_groups_network(tmp_path, monkeypatch):
+    import group_server
+    import invite_code
+    import test_wireguard_hub as twh
+
+    hub = twh.hub(tmp_path, twh.FakeBackend())
+    hub.checkReach()
+    monkeypatch.setattr(group_server, 'WIREGUARD_HUB', hub)
+    account = AccountRuntime(tmp_path / 'accounts.json')
+    account.createAccount('owner', 'Сокіл', 's@x.com', '', 'Схід')
+    group = GroupRuntime(account, FakeController(), tmp_path / 'g.json', serve=False, run_async=False)
+    group.wireguard_hub = hub
+    group.start()
+    group.setUp(account.lastCreatedId, 'sokil-pass')
+    assert group.networkKind == 'zerotier'
+    account.setInFlight(True)
+    assert group.switchNetwork('wireguard') != ''
+    account.setInFlight(False)
+    assert group.switchNetwork('wireguard') == ''
+    assert group.networkKind == 'wireguard' and invite_code.is_wireguard(group.inviteCode)
+    assert group.stationsMoving == 0 and 'змінено' in group.message
+    assert group.switchNetwork('zerotier') == '' and group.networkKind == 'zerotier'
