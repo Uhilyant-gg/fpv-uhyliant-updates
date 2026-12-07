@@ -948,3 +948,57 @@ def test_lan_toward_names_this_pc_or_nothing():
 
     assert lan_toward("127.0.0.1") == "127.0.0.1"
     assert lan_toward("not a host") == ""
+
+
+class FakeHub:
+    def __init__(self, addresses):
+        self.addresses = addresses
+        self.state = "ready"
+
+    def address_of(self, device_id):
+        return self.addresses.get(device_id, "")
+
+
+def test_our_firmware_over_wireguard_reaches_the_camera_in_the_tunnel(tmp_path):
+    """No ZeroTier on our image: «Через WireGuard» = the camera's tunnel address; its video goes to the hub's."""
+    calls, prober = [], Prober()
+    prober.reachable = {"10.47.1.0": 40}
+    devices = FakeDevices()
+    devices.items[0]["openipcIdentity"] = {"prepared": {"ours": True}}
+    hub = FakeHub({})
+    rt = ConnectionsRuntime(
+        devices,
+        cp.ConnectionStore(tmp_path / "c.json"),
+        prober=prober,
+        run_async=False,
+        listen=False,
+        sdp_folder=tmp_path / "sdp",
+        clock=Clock(),
+        camera_setup=lambda host, address, port: calls.append((host, address, port))
+        or {"state": "configured", "target": f"udp://{address}:{port}", "codec": ""},
+        lan_for=lambda host: "",
+        wireguard=hub,
+    )
+    assert rt.statuses["c1"]["cloud"]["state"] == "unconfigured"
+    assert rt.statuses["c1"]["cloud"]["label"] == "WireGuard: камеру ще не підготовлено"
+    assert rt.labelFor("c1", "cloud") == "Через WireGuard" and rt.wireguardFor("c1")
+    hub.addresses["c1"] = "10.47.1.0"
+    rt._rebuild()
+    assert rt.select("c1", "cloud")
+    assert ("10.47.1.0", 22) in prober.calls and rt.statuses["c1"]["cloud"]["state"] == "available"
+    assert rt.control_host("c1") == "10.47.1.0"
+    port = rt.pushPortFor("c1")
+    assert calls == [("10.47.1.0", "10.47.0.1", port)], "the camera sends to the hub's tunnel address"
+    assert rt.push_url_for(devices.items[0]).endswith(".sdp")
+
+
+def test_official_firmware_keeps_zerotier_with_a_hub(tmp_path):
+    rt = ConnectionsRuntime(
+        FakeDevices(),
+        cp.ConnectionStore(tmp_path / "c.json"),
+        prober=Prober(),
+        run_async=False,
+        wireguard=FakeHub({"c1": "10.47.1.0"}),
+    )
+    assert not rt.wireguardFor("c1") and rt.labelFor("c1", "cloud") == "Через ZeroTier"
+    assert rt._host("c1", "cloud") == ""

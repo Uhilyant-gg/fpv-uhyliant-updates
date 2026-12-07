@@ -896,14 +896,7 @@ ApplicationWindow {
                 cameraName: w.setupMode ? "Налаштування екрана" : devicesModel.activeName
                 presetName: videoPresets.label
                 linkKind: connectionsRuntime.selected[devicesModel.activeId] || ""
-                linkKindLabel: {
-                    var k = linkKind;
-                    var types = connectionsRuntime.types;
-                    for (var i = 0; i < types.length; i++)
-                        if (types[i].key === k)
-                            return types[i].label;
-                    return "";
-                }
+                linkKindLabel: linkKind ? connectionsRuntime.labelFor(devicesModel.activeId, linkKind) : ""
                 linkStatus: (connectionsRuntime.statuses[devicesModel.activeId] || {})[linkKind] || ({})
                 linkHistory: linkMonitor.history
                 linkLost: linkMonitor.lost

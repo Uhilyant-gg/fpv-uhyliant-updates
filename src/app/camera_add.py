@@ -106,8 +106,12 @@ class CameraAdd(QObject):
         open_url=None,
         copy_text=None,
         run_async=True,
+        on_ours=None,
     ):
         super().__init__()
+        # «Наша (тестова)» chosen: the group's WireGuard hub is set up meanwhile (one «Так» from Windows, the person
+        # is at the PC now), so the camera can fly over the internet once it is added (wireguard_hub).
+        self._on_ours = on_ours
         self._devices, self._prepare, self._reflash = devices, prepare, reflash
         self._passwords, self._shell, self._marks = passwords, shell, marks
         self._setup_check = setup_check  # route_discovery.setup_pending: True = waits for its first setup
@@ -288,6 +292,8 @@ class CameraAdd(QObject):
             self._set("adapter")
             return
         self._firmware = firmware if firmware in own_firmware.CHOICES else own_firmware.OFFICIAL
+        if self._firmware == own_firmware.OURS and self._on_ours is not None:
+            self._on_ours()
         self._flash()
 
     @Slot()

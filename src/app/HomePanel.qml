@@ -918,9 +918,14 @@ Item {
             objectName: "connection-" + modelData.key
             Layout.preferredWidth: 30; Layout.preferredHeight: 32
             enabled: status.state !== "unsupported"
-            Accessible.name: modelData.label
+            readonly property string label: connectionsRuntime.labelFor(cameraCell.cameraId, modelData.key) || modelData.label
+            Accessible.name: label
             onClicked: {
-             if (modelData.key === "static" && status.state === "unconfigured") {
+             if (modelData.key === "cloud" && connectionsRuntime.wireguardFor(cameraCell.cameraId)) {
+              // Our firmware: the group's WireGuard hub on this PC (one «Так» from Windows the first time).
+              if (typeof wireguardHub !== "undefined" && wireguardHub !== null && wireguardHub.state === "absent" && wireguardHub.canInstall) wireguardHub.install()
+              connectionsRuntime.select(cameraCell.cameraId, "cloud")
+             } else if (modelData.key === "static" && status.state === "unconfigured") {
               // The station finds the pilot's white address and opens the port itself.
               connectionsRuntime.bindThisNetwork(cameraCell.cameraId)
               connectionsRuntime.select(cameraCell.cameraId, "static")
@@ -928,7 +933,7 @@ Item {
              else connectionsRuntime.select(cameraCell.cameraId, modelData.key)
             }
             ToolTip.visible: hovered; ToolTip.delay: 400
-            ToolTip.text: modelData.label + (status.label ? ": " + status.label : "") + (chosen ? " — вибрано для польоту" : (answers ? " — натисніть, щоб летіти через це з’єднання" : "")) + (modelData.hint ? "\n" + modelData.hint : "")
+            ToolTip.text: chip.label + (status.label ? ": " + status.label : "") + (chosen ? " — вибрано для польоту" : (answers ? " — натисніть, щоб летіти через це з’єднання" : "")) + (modelData.hint ? "\n" + modelData.hint : "")
             background: Rectangle {
              radius: 8
              color: chip.answers ? theme.okTint : (chip.hovered ? theme.hover : "transparent")
