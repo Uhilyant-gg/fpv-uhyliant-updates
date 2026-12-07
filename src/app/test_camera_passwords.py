@@ -264,3 +264,15 @@ def test_the_owners_own_password_goes_on_every_camera_and_no_copy_is_asked():
     assert runtime.new_station_password() and runtime.current() == "Owner01234", "«Втрачено» keeps the owner's"
     runtime.may_set_own = lambda: False
     assert "власник групи" in runtime.setOwnPassword("Other01234") and runtime.current() == "Owner01234"
+
+
+def test_a_password_the_person_knows_logs_in_once_and_the_camera_then_gets_the_station_s():
+    # Owner, 2026-12-07 («б»): the typed password is only for logging in; «Підготовка» puts the station's on it.
+    camera = Camera("my pass!7")
+    runtime, vault, changes = make(camera)
+    assert runtime.try_login("c1", HOST, "wrong") == "refused" and "login" not in record(vault)
+    assert runtime.try_login("c1", "192.168.1.250", "my pass!7") == "unreachable"
+    assert runtime.try_login("c1", HOST, "my pass!7") == "ok" and record(vault)["login"] == "my pass!7"
+    assert ("root", "my pass!7") in runtime.logins(HOST)
+    assert runtime.ensure_now("c1", HOST)
+    assert camera.password == station(vault)[-1] and "login" not in record(vault), "used once, then forgotten"

@@ -54,6 +54,11 @@ def valid(password) -> bool:
     return isinstance(password, str) and 8 <= len(password) <= 64 and all(c in ALLOWED for c in password)
 
 
+def known_login(password) -> bool:
+    """A password the person typed for a camera that has one the station does not know (any characters)."""
+    return isinstance(password, str) and 0 < len(password) <= 128 and "\x00" not in password
+
+
 def clean_gens(gens) -> list:
     """[{'p': password, 'at': when}], oldest first, valid only, ≤ KEEP."""
     out = []
@@ -215,7 +220,7 @@ class CameraPasswords(QObject):
 
     def _camera(self, device_id) -> dict:
         record = self._get(PREFIX + device_id) if device_id else {}
-        return {k: v for k, v in record.items() if k in ("on", "at")}
+        return {k: v for k, v in record.items() if k in ("on", "at", "login")}
 
     # --- logins ---------------------------------------------------------------------------------------
     def device_for(self, host) -> str:
@@ -235,10 +240,12 @@ class CameraPasswords(QObject):
         return ""
 
     def own(self, device_id) -> list:
-        """The camera's password as noted, then every password of the station / group, newest first."""
+        """The camera's password as noted, the one the person typed for it in «Додавання камери», then every
+        password of the station / group, newest first."""
         out = []
-        on = self._camera(device_id).get("on")
-        for password in ([on] if valid(on) else []) + self._gens():
+        record = self._camera(device_id)
+        on, login = record.get("on"), record.get("login")
+        for password in ([on] if valid(on) else []) + ([login] if known_login(login) else []) + self._gens():
             if (USER, password) not in out:
                 out.append((USER, password))
         return out
@@ -352,6 +359,22 @@ class CameraPasswords(QObject):
             return "refused" if error.state == "no-access" else "unreachable"
         except Exception:  # noqa: BLE001 - no answer
             return "unreachable"
+
+    def try_login(self, device_id, host, password) -> str:
+        """«Додавання камери» → «Введіть пароль камери» (blocking, in a thread): 'ok' = it works and is kept for
+        this camera only to log in («Підготовка» then puts the station's / owner's password on it), 'refused',
+        'unreachable' or 'no-vault'."""
+        if not device_id or not known_login(password):
+            return "refused"
+        if not self.available:
+            return "no-vault"
+        state = self._try(host, password)
+        if state == "ok":
+            record = self._get(PREFIX + device_id)
+            record["login"] = password
+            if not self._put(PREFIX + device_id, record):
+                return "no-vault"
+        return state
 
     def own_state(self, device_id, host) -> str:
         """'ok', 'stale' (takes an older password of ours: change it), 'refused' (reflashed or reset) or
