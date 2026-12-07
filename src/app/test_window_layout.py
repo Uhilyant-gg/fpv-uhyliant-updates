@@ -129,3 +129,24 @@ def test_random_drops_never_leave_an_overlap():
             )
             assert wl.no_overlaps(out, aspect), (aspect, rects, out)
             rects = out
+
+
+def test_free_drop_stays_exactly_or_stops_next_to_the_neighbour_which_never_moves():
+    a = (0.6, 0.1, 0.3)
+    out = wl.free_drop(1, (0.1234, 0.4321, 0.2), [a, (0.0, 0.7, 0.2)], WIDE)
+    assert out[1] == pytest.approx((0.1234, 0.4321, 0.2)) and out[0] == a
+    out = wl.free_drop(1, (0.45, 0.15, 0.2), [a, (0.0, 0.7, 0.2)], WIDE)
+    assert out[0] == a and wl.no_overlaps(out, WIDE)
+    assert out[1][0] + 0.2 + wl.GAP == pytest.approx(0.6) and out[1][1] == pytest.approx(0.15), "against its left side"
+
+
+def test_random_free_drops_never_overlap_and_never_move_the_others():
+    rng = random.Random(11)
+    for aspect in (1.0, WIDE, 2.6):
+        rects = open_windows(3, aspect)
+        for _ in range(300):
+            i = rng.randrange(3)
+            out = wl.free_drop(i, (rng.uniform(-0.1, 1), rng.uniform(-0.1, 1), rng.uniform(0.05, 0.8)), rects, aspect)
+            assert wl.no_overlaps(out, aspect)
+            assert all(out[j] == rects[j] for j in range(3) if j != i), "the others never move"
+            rects = out

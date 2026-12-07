@@ -38,7 +38,9 @@ ZONE_MIN, ZONE_MAX, ZONE_DEFAULT = 2.0, 8.0, 3.0
 # Pseudo-streams: windows of the station's own, nothing to play for them.
 OWN_IDS = (MAP_ID, ZONE_ID)
 # Windows never lie over each other (owner's rule, 2026-12-07: «вікна ніколи не накладаються»): window_layout.py
-# places them; the old «Вільне розміщення» (windows over each other) is gone, its saved key is ignored.
+# places them. «Вільне розміщення» (owner, 2026-12-07: «не прибирати, просто прибрати накладання»): a window stays
+# exactly where the pilot drops it, only never over another one (it stops right next to it, the others stay).
+FREE_KEY = "freePlacement"  # a setting of the pilot, next to the cameras' arrangements
 
 
 DISPLAY_DEFAULT = {
@@ -440,20 +442,27 @@ class ExtraWindowsRuntime(QObject):
 
     @Slot(int, float, float, float)
     def place(self, index, x, y, w):
-        """The pilot dropped or resized a window (fractions of the flight area): it stays there, the windows it would
-        cover move aside (window_layout.drop)."""
+        """The pilot dropped or resized a window (fractions of the flight area): it stays there and the windows it would
+        cover move aside (window_layout.drop); with «Вільне розміщення» it stops right next to them instead and nothing
+        else moves (window_layout.free_drop)."""
         if 0 <= index < MAX_WINDOWS and self._slots[index]["open"]:
             rects = self._rects()
             if rects[index] is None:
                 return
-            self._apply(layout.drop(index, (x, y, w), rects, self._aspect, old=rects[index]))
+            if self.freePlacement:
+                self._apply(layout.free_drop(index, (x, y, w), rects, self._aspect))
+            else:
+                self._apply(layout.drop(index, (x, y, w), rects, self._aspect, old=rects[index]))
             self._last_used = index
             self._save()
             self.changed.emit()
 
     @Slot(int, float, float, float, result="QVariantMap")
     def snapped(self, index, x, y, w):
-        """While the pilot drags a window: where it would stick (the area's edges, the other windows' sides)."""
+        """While the pilot drags a window: where it would stick (the area's edges, the other windows' sides); with
+        «Вільне розміщення» exactly under the mouse."""
+        if self.freePlacement:
+            return {"x": float(x), "y": float(y)}
         rects = self._rects()
         if 0 <= index < MAX_WINDOWS:
             rects[index] = None
@@ -545,6 +554,19 @@ class ExtraWindowsRuntime(QObject):
         data = self._load()
         data[self._camera_key()] = entry
         _write_atomic(self._path, json.dumps(data, ensure_ascii=False))
+
+    @Property(bool, notify=changed)
+    def freePlacement(self):
+        """The pilot places the windows exactly where they want them (never over each other); off: the station snaps
+        them and moves the others aside."""
+        return bool(self._load().get(FREE_KEY))
+
+    @Slot(bool)
+    def setFreePlacement(self, value):
+        data = self._load()
+        data[FREE_KEY] = bool(value)
+        _write_atomic(self._path, json.dumps(data, ensure_ascii=False))
+        self.changed.emit()
 
     def _current(self):
         return [{"streamId": s["streamId"], "x": s["x"], "y": s["y"], "w": s["w"]} for s in self._slots if s["open"]]
