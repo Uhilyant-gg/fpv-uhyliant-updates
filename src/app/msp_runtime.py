@@ -293,12 +293,17 @@ class MspRuntime(QObject):
             self._set({'altitude': struct.unpack_from('<i', payload)[0] / 100})
         elif command == MSP_ANALOG and len(payload) >= 7:
             voltage, mah, rssi, current = struct.unpack_from('<BHHH', payload)
-            self._set({'batteryVoltage': voltage / 10, 'current': current / 100, 'rssi': rssi, 'consumedMah': mah})
+            # The first byte holds only up to 25.5 V (a 12S pack showed 25,5 В); Betaflight 4+ adds the real
+            # voltage in 0.01 V after the current.
+            volts = struct.unpack_from('<H', payload, 7)[0] / 100 if len(payload) >= 9 else voltage / 10
+            self._set({'batteryVoltage': volts, 'current': current / 100, 'rssi': rssi, 'consumedMah': mah})
         elif command == MSP_BATTERY_STATE and len(payload) >= 9:
-            # cells, capacity (mAh), voltage (0.1 V), drawn (mAh), amperage (0.01 A); newer: voltage (0.01 V)
+            # cells, capacity (mAh), voltage (0.1 V), drawn (mAh), amperage (0.01 A), state; newer: voltage (0.01 V) at 9
             cells, _capacity, volt_dv, drawn, _amps = struct.unpack_from('<BHBHH', payload)
-            volts = struct.unpack_from('<H', payload, 10)[0] / 100 if len(payload) >= 12 else volt_dv / 10
+            volts = struct.unpack_from('<H', payload, 9)[0] / 100 if len(payload) >= 11 else volt_dv / 10
             values = {'consumedMah': drawn}
+            if volts > 0:
+                values['batteryVoltage'] = volts
             if cells > 0 and volts > 0:
                 values.update({'cellCount': cells, 'cellVoltage': round(volts / cells, 2)})
             self._set(values)

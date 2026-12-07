@@ -112,6 +112,17 @@ class MspBatteryTests(unittest.TestCase):
         telemetry = runtime.telemetry
         self.assertEqual((telemetry['cellCount'], telemetry['cellVoltage'], telemetry['consumedMah']), (4, 4.1, 700))
 
+    def test_a_12s_pack_over_25_5_volts_is_not_cut(self):
+        # The owner's drone: the OSD said 50.2V, the station «25,5 В» (the old one-byte field is full at 25.5 V).
+        runtime = MspRuntime(clock=lambda: 5.0)
+        runtime.feed(response_v1(MSP_ANALOG, struct.pack('<BHHHH', 255, 1743, 0, 40, 5020)))
+        self.assertEqual(runtime.telemetry['batteryVoltage'], 50.2)
+        runtime.feed(response_v1(MSP_BATTERY_STATE, struct.pack('<BHBHHBH', 12, 5000, 255, 1743, 40, 0, 5010)))
+        telemetry = runtime.telemetry
+        self.assertEqual(
+            (telemetry['batteryVoltage'], telemetry['cellCount'], telemetry['cellVoltage']), (50.1, 12, 4.17)
+        )
+
 
 def test_a_streaming_osd_does_not_flood_the_screen():
     """The owner's station froze for 6 s at a time under a Betaflight's MSP DisplayPort stream (2026-12-07)."""
