@@ -90,6 +90,7 @@ def _clamp(value, low, high):
 
 class ExtraWindowsRuntime(QObject):
     changed = Signal()
+    zoneAimed = Signal(float, float)  # a right click set the zone: the tracker follows the ground there
 
     def __init__(self, devices, workspace, store_path: Path, host_resolver=None, runtime_factory=None):
         super().__init__()
@@ -317,6 +318,7 @@ class ExtraWindowsRuntime(QObject):
         zone itself is never drawn on the main video, so the window is how the pilot sees it)."""
         self._write_zone(x=_clamp(x, 0.0, 1.0), y=_clamp(y, 0.0, 1.0))
         self.changed.emit()
+        self.zoneAimed.emit(self.zone["x"], self.zone["y"])  # the zone follows the ground there (zone_tracker)
         index = next((i for i, s in enumerate(self._slots) if s["open"] and s["streamId"] == ZONE_ID), -1)
         return index if index >= 0 else self.open(ZONE_ID)
 
@@ -327,6 +329,11 @@ class ExtraWindowsRuntime(QObject):
         if abs(f - self.zone["f"]) > 1e-3:
             self._write_zone(f=round(f, 3))
             self.changed.emit()
+
+    @Property(bool, notify=changed)
+    def zoneOpen(self):
+        """The zone's window is open (its tracker runs only then)."""
+        return any(s["open"] and s["streamId"] == ZONE_ID for s in self._slots)
 
     @Property(int, notify=changed)
     def openCount(self):

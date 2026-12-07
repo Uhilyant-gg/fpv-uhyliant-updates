@@ -332,6 +332,12 @@
   (our firmware, fpv-uhyliant-firmware PR #6: pstore/ramoops at 0x25000000 + reset reason + pmsg log + flash copy
   1×/min, and the hardware WATCHDOG armed 15 s — it was inactive: nobody held it without Majestic), else logread.
   Not in the ring yet: fc_link's MSP/MAVLink reader start (its own exec_command; PR #380 was open there).
+- «ЗОНА» СТЕЖИТЬ ЗА ЗЕМЛЕЮ (owner 2026-12-07; NOT released, NOT verified on hardware): zone_tracker.py follows the
+  right-clicked ground in the main video (gray 320 px wide, a 40 px patch, FFT normalised correlation near the
+  predicted spot, the patch learns slowly while sure; ≈1.3 ms a frame, own thread, fed by the primary
+  LowLatencyPlayer only while the zone window is open; numpy added to requirements). Point leaves the frame / poor
+  match → the zone stands on the last good spot, «ціль втрачено», looked for over the whole frame every 3rd frame
+  (found again only when ≥0.85 sure). Test day: real flight footage, CPU on a weak laptop, plain fields/water.
 - FC SEARCH ON EVERY SPEED (for 2.0.63; NOT verified on hardware): the camera's UART driver (OpenIPC ms_uart.c)
   reprograms clock/divisor/DMA only when a port's speed CHANGES, unguarded against RX — the suspected hang. fc_link.survey:
   never ttyS0; listen first without writing (own speed, then 115200); an unknown stream is never switched (the line

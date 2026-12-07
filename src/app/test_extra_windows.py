@@ -354,6 +354,20 @@ def test_the_zone_is_cut_from_the_main_video_and_spends_no_bitrate(tmp_path):
     assert again.zone == {"x": 0.9, "y": 0.1, "f": 2.0}, "kept for the camera"
 
 
+def test_a_right_click_aims_the_zone_tracker_and_it_runs_only_while_the_zone_is_open(tmp_path):
+    """Owner (2026-12-07): the zone follows the ground the pilot right-clicked (zone_tracker.py)."""
+    rt, _ = make(tmp_path)
+    aimed = []
+    rt.zoneAimed.connect(lambda x, y: aimed.append((round(x, 3), round(y, 3))))
+    assert rt.zoneOpen is False
+    index = rt.setZone(0.25, 0.75)
+    assert aimed == [(0.25, 0.75)] and rt.zoneOpen is True
+    rt.setZone(0.6, 0.4)
+    assert aimed[-1] == (0.6, 0.4), "a new right click aims anew"
+    rt.close(index)
+    assert rt.zoneOpen is False
+
+
 def test_the_zone_window_keeps_the_top_right_corner_free(tmp_path):
     rt, _ = make(tmp_path)
     index = rt.open("zone")
