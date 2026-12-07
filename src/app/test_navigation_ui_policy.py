@@ -175,6 +175,16 @@ class NavigationUiPolicyTests(unittest.TestCase):
         self.assertIn('Popup{id:serverSettingsPopup;', self.main)
         self.assertNotIn('id:accountPopup', self.main)
 
+    def test_password_reminder_opens_camera_password_ready_for_typing(self):
+        # Owner (2026-12-07, «А»): the reminder leads to «Пароль камер», not only to a copy.
+        banner = self.home.split('objectName: "homePasswordsUnsaved"', 1)[1].split('Rectangle {', 1)[0]
+        self.assertIn('objectName: "homePasswordsSetOwn"', banner)
+        self.assertIn('root.openCameraPassword()', banner)
+        self.assertIn('onOpenCameraPassword:w.openAccount("cameraPassword")', self.main)
+        self.assertIn('startCameraPassword:w.accountCameraPassword', self.main)
+        panel = (Path(__file__).parent / 'AccountPanel.qml').read_text(encoding='utf-8')
+        self.assertIn('property bool editing: root.startCameraPassword && !isSet', panel)
+
     def test_home_screen_has_compact_window_buttons(self):
         header = self.home.split('НАЗЕМНА СТАНЦІЯ', 1)[1].split('МОЇ ПРИСТРОЇ', 1)[0]
         self.assertIn('objectName: "windowButtons"', header, 'on the home screen itself, not in the menu')

@@ -849,6 +849,7 @@ ApplicationWindow {
             onOpenTimeline: w.openService("timeline")
             onOpenOsdSettings: w.openVehicleSettings("osd")
             onOpenBackup: w.openStationSettings("backup")
+            onOpenCameraPassword: w.openAccount("cameraPassword")
             // The daily checks run silently (owner, 2026-12-05 «менше кнопок», option А): the window
             // «Передпольотна перевірка» opens only when the station finds a problem.
             onConnectDevice: function (deviceId) {
@@ -1623,11 +1624,14 @@ ApplicationWindow {
         }
         openHub(stationSettingsPopup, stationSettingsContent, key === "appearance" ? "" : key);
     }
+    property bool accountCameraPassword: false
     function openAccount(key) {
         if (key === "server") {
             serverSettingsContent.active = true;
             serverSettingsPopup.open();
         } else {
+            // From the home screen's reminder: «Пароль камер» opens ready for typing.
+            accountCameraPassword = key === "cameraPassword";
             accountSettingsContent.active = true;
             accountSettingsPopup.open();
         }
@@ -1895,6 +1899,7 @@ ApplicationWindow {
             sourceComponent: Component {
                 AccountPanel {
                     anchors.fill: parent
+                    startCameraPassword: w.accountCameraPassword
                     onCloseRequested: accountSettingsPopup.close()
                 }
             }
