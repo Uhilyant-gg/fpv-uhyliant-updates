@@ -153,11 +153,17 @@ class PeerBook:
                 self._save()
             return gone
 
-    def request_text(self, lobby="") -> str:
-        """What the SYSTEM task reads: one «peer <public key> <address>» line per camera (and member station), and the
-        group's lobby key (a WireGuard group) last."""
+    def request_text(self, lobby="", hints=None) -> str:
+        """What the SYSTEM task reads: one «peer <public key> <address> [<endpoint>]» line per camera (and member
+        station), and the group's lobby key (a WireGuard group) last. An endpoint (camera id -> address from the
+        rendezvous, meet.py) makes the hub send toward a camera that does not answer, so both NATs open at once."""
+        hints = hints or {}
         with self._lock:
-            text = "".join(f"peer {p['key']} {p['ip']}\n" for p in self._peers.values())
+            lines = []
+            for camera_id, p in self._peers.items():
+                hint = str(hints.get(camera_id) or "")
+                lines.append(f"peer {p['key']} {p['ip']}" + (f" {hint}" if ENDPOINT.fullmatch(hint) else "") + "\n")
+            text = "".join(lines)
             keys = {p["key"] for p in self._peers.values()}
         if valid_key(lobby) and lobby not in keys:
             text += f"lobby {lobby}\n"
@@ -165,8 +171,13 @@ class PeerBook:
 
 
 # --- what the camera is told (uhwg set on our firmware) ----------------------------------------------------------
-def camera_config(address: str, hub_key: str, endpoints) -> str:
-    """The camera's uhwg config. Raises ValueError for anything that is not a plain address/key."""
+MEET_KEYS = ("listen=", "meet=", "meet_hub=")
+
+
+def camera_config(address: str, hub_key: str, endpoints, meet_url: str = "") -> str:
+    """The camera's uhwg config. Raises ValueError for anything that is not a plain address/key. With the rendezvous
+    (meet.py) the camera gets its fixed port and where to look for the hub (uhwg in our firmware since v0.2.4; an
+    older uhwg refuses these keys: ``plain_config`` is written there instead)."""
     if not valid_key(hub_key):
         raise ValueError("bad hub key")
     if not PeerBook._ours(address):
@@ -179,7 +190,18 @@ def camera_config(address: str, hub_key: str, endpoints) -> str:
     if len(lines) == 3:
         raise ValueError("no endpoint")
     lines.append(f"keepalive={KEEPALIVE_S}")
+    if meet_url:
+        import meet
+
+        if not meet.URL.fullmatch(meet_url):
+            raise ValueError("bad meet")
+        lines += [f"listen={meet.CAMERA_PORT}", f"meet={meet_url}", f"meet_hub={meet.id_for(hub_key)}"]
     return "\n".join(lines) + "\n"
+
+
+def plain_config(config: str) -> str:
+    """The same config without the rendezvous keys (for a camera whose uhwg does not know them)."""
+    return "".join(line + "\n" for line in str(config).splitlines() if line and not line.startswith(MEET_KEYS))
 
 
 def station_address(ip) -> bool:
@@ -248,6 +270,11 @@ REACH_TEXT = {
     "no-internet": "На цьому ПК немає інтернету — польоти лише в локальній мережі.",
 }
 REACH_OK = ("public", "upnp", "ipv6")
+# With the rendezvous (meet.py) a CGNAT hub may still meet its cameras directly when both NATs let it (no relay yet).
+CGNAT_MEET_TEXT = (
+    "ПК за сірою адресою (Starlink/SIM): камери знаходять його через довідник, але пряме з’єднання вдається не"
+    " завжди. Надійніше — інтернет з білою IPv4 або з IPv6. Польоти в локальній мережі працюють."
+)
 
 
 def reachability(port, upnp, public_ip, lan_ip, ipv6=lambda: "") -> dict:
@@ -375,12 +402,12 @@ try {
         continue
       }
       if ($client) { throw 'mixed lines' }
-      if ($line -notmatch '^peer ([A-Za-z0-9+/]{43}=) 10\.47\.(\d{1,3})\.(\d{1,3})$') { throw 'bad line' }
+      if ($line -notmatch '^peer ([A-Za-z0-9+/]{43}=) 10\.47\.(\d{1,3})\.(\d{1,3})( (?<e>(\d{1,3}(\.\d{1,3}){3}|\[[0-9A-Fa-f:]+\]):\d{1,5}))?$') { throw 'bad line' }
       $a = [int]$Matches[2]; $b = [int]$Matches[3]
       if ($a -gt 255 -or $b -gt 255 -or ($a -eq 0 -and $b -lt 2)) { throw 'bad address' }
       if ($seen.ContainsKey($Matches[1])) { throw 'same key twice' }
       $seen[$Matches[1]] = 1
-      $peers += , @($Matches[1], "10.47.$a.$b")
+      $peers += , @($Matches[1], "10.47.$a.$b", $Matches['e'])
     }
   }
   $bits = 16
@@ -392,7 +419,11 @@ try {
   } else {
     $address = '10.47.0.1'
     $wgconf = "[Interface]`r`nPrivateKey = $key`r`nListenPort = 51847`r`n"
-    foreach ($p in $peers) { $wgconf += "`r`n[Peer]`r`nPublicKey = $($p[0])`r`nAllowedIPs = $($p[1])/32`r`n" }
+    foreach ($p in $peers) {
+      $wgconf += "`r`n[Peer]`r`nPublicKey = $($p[0])`r`nAllowedIPs = $($p[1])/32`r`n"
+      # The rendezvous' address of a camera that does not answer: the hub sends toward it (punching both NATs).
+      if ($p[2]) { $wgconf += "Endpoint = $($p[2])`r`nPersistentKeepalive = 15`r`n" }
+    }
     if ($lobby) {
       if ($seen.ContainsKey($lobby)) { throw 'same key twice' }
       $wgconf += "`r`n[Peer]`r`nPublicKey = $lobby`r`nAllowedIPs = 10.46.0.2/32`r`n"
@@ -613,6 +644,7 @@ class WireGuardHub(QObject):
     _done = Signal(str, str)
     _reached = Signal("QVariantMap")
     _groupReached = Signal("QVariantMap")
+    _met = Signal(bool)
 
     def __init__(
         self,
@@ -626,9 +658,28 @@ class WireGuardHub(QObject):
         timer=True,
         platform=None,
         server=None,
+        meet_url=None,
+        meet_client=None,
+        vault=None,
+        alive=None,
+        gather=None,
+        clock=time.monotonic,
     ):
         super().__init__()
         self._server = server
+        # The rendezvous (meet.py): where this hub and its cameras are now, so a PC that changed network is found.
+        import meet as _meet
+
+        self._meet_url = _meet.base_url() if meet_url is None else meet_url
+        client = meet_client or (_meet.Client(self._meet_url) if self._meet_url else None)
+        self._publisher = (
+            _meet.HubPublisher(client, _meet.HubToken(vault), gather or _gather, clock) if client else None
+        )
+        self._finder = _meet.CameraFinder(client, clock) if client else None
+        self._alive = alive or _alive
+        self._hints: dict[str, str] = {}  # camera id -> the camera's address the hub sends toward (rendezvous)
+        self._silent: set[str] = set()  # cameras that did not answer at the last look
+        self._meet_busy = False
         self._group_book = PeerBook(Path(peers_path).with_name("wireguard-group-peers.json") if peers_path else None)
         self._joined_path = Path(peers_path).with_name("wireguard-group.json") if peers_path else None
         self._joined = self._load_joined()
@@ -654,12 +705,19 @@ class WireGuardHub(QObject):
         self._done.connect(self._finish)
         self._reached.connect(self._reach_done)
         self._groupReached.connect(self._group_reach_done)
+        self._met.connect(self._meet_done)
         self._timer = QTimer(self)
         self._timer.setInterval(REACH_EVERY_S * 1000)
         self._timer.timeout.connect(self.checkReach)
+        self._meet_timer = QTimer(self)
+        self._meet_timer.setInterval(_meet.EVERY_S * 1000)
+        self._meet_timer.timeout.connect(self.meetTick)
         if timer:
             self._timer.start()
             QTimer.singleShot(5000, self.checkReach)
+            if self._publisher is not None:
+                self._meet_timer.start()
+                QTimer.singleShot(15000, self.meetTick)
 
     # --- QML ---
     @Property(str, notify=changed)
@@ -736,7 +794,7 @@ class WireGuardHub(QObject):
         """What a camera's config depends on (the hub's key and addresses): a change = cameras told again."""
         if self._member():
             return self._joined.get("sig", "") if self.ready() else ""
-        text = self.hub_key() + "|" + ",".join(self.endpoints())
+        text = self.hub_key() + "|" + ",".join(self.endpoints()) + ("|" + self._meet_url if self._meet_url else "")
         return hashlib.sha256(text.encode()).hexdigest()[:16]
 
     def camera_config(self, camera_id, camera_key, endpoints=None) -> str:
@@ -750,7 +808,7 @@ class WireGuardHub(QObject):
             return ""
         try:
             address = self._book.put(camera_id, camera_key)
-            config = camera_config(address, hub, points)
+            config = camera_config(address, hub, points, self._meet_url)
         except ValueError:
             return ""
         ok, _ = self._apply()
@@ -763,6 +821,8 @@ class WireGuardHub(QObject):
             if not known or self._server is None:
                 return False
             return self._server.remove_camera_wireguard(camera_id) == "closed"
+        self._hints.pop(str(camera_id), None)
+        self._silent.discard(str(camera_id))
         if not self._book.remove(camera_id):
             return False
         if self._backend is not None and self._backend.installed():
@@ -774,7 +834,7 @@ class WireGuardHub(QObject):
             if self._backend is None:
                 return False, "no hub"
             self._client_text = ""
-            return self._backend.apply(self._book.request_text(self._lobby))
+            return self._backend.apply(self._book.request_text(self._lobby, dict(self._hints)))
 
     # --- the group's hub, answering its members (the group's server station; any thread) ---
     def info(self) -> dict:
@@ -1062,7 +1122,7 @@ class WireGuardHub(QObject):
         if not info or not info["endpoints"]:
             return ""
         try:
-            config = camera_config(info["address"], info["hubKey"], info["endpoints"])
+            config = camera_config(info["address"], info["hubKey"], info["endpoints"], self._meet_url)
             self._group_book.set(camera_id, camera_key, info["address"])
         except ValueError:
             return ""
@@ -1144,7 +1204,111 @@ class WireGuardHub(QObject):
     def _reach_done(self, result):
         self._reach_busy = False
         self._reach = dict(result)
+        if self._publisher is not None and self._reach.get("state") == "cgnat":
+            self._reach["message"] = CGNAT_MEET_TEXT
         self.changed.emit()
+
+    # --- the rendezvous (meet.py) ---------------------------------------------------------------------------------
+    @Property(bool, constant=True)
+    def meetOn(self):
+        return self._publisher is not None
+
+    @Slot()
+    def meetTick(self):
+        """Once a minute: publish where this hub is (a change, else every 6 h) and, for each camera that does not
+        answer, point the hub at the camera's place from the rendezvous. The hub only (a member's cameras use the
+        group server PC's hub)."""
+        if self._publisher is None or self._meet_busy or self._member() or not self.ready():
+            return
+        self._meet_busy = True
+
+        def work():
+            moved = False
+            try:
+                moved = self._meet_work()
+            except Exception:  # noqa: BLE001 - looked at again in a minute
+                moved = False
+            self._met.emit(moved)
+
+        if self._run_async:
+            threading.Thread(target=work, name="wireguard-meet", daemon=True).start()
+        else:
+            work()
+
+    def _meet_work(self) -> bool:
+        moved = self._publisher.tick(self.hub_key(), PORT)
+        ipv6_here = bool(self._reach.get("ipv6")) or any(e.startswith("[") for e in self.endpoints())
+        apply = False
+        silent = set()
+        for camera_id, peer in self._book.items().items():
+            if camera_id.startswith(STATION_PREFIX):
+                continue
+            if self._alive(peer["ip"]):
+                self._hints.pop(camera_id, None)  # the camera's own handshakes keep its address on the hub
+                self._finder.forget(camera_id)
+                continue
+            silent.add(camera_id)
+            point = self._finder.next_endpoint(camera_id, peer["key"], ipv6_here)
+            if point and point != self._hints.get(camera_id):
+                self._hints[camera_id] = point
+                apply = True
+        for gone in set(self._hints) - set(self._book.items()):
+            self._hints.pop(gone, None)
+        self._silent = silent
+        if apply:
+            self._apply()
+        return moved
+
+    def _meet_done(self, moved):
+        self._meet_busy = False
+        if moved:  # this PC's place changed: the cameras' configs get the new addresses (camera_prepare resyncs)
+            self.checkReach()
+        self.changed.emit()
+
+    @Slot(str, result=str)
+    def meetReason(self, camera_id):
+        """Why a camera over WireGuard does not answer, in plain words, or "" (nothing known / it answers)."""
+        if self._publisher is None or self._member() or camera_id not in self._silent:
+            return ""
+        if self._publisher.state == "unreachable":
+            return "Довідник недоступний: камера не дізнається нову адресу ПК. Перевірте інтернет на ПК."
+        if self._publisher.state == "taken":
+            return "Довідник не прийняв адресу ПК (інший ключ). Повідомте розробника."
+        note = self._finder.notes.get(camera_id, "") if self._finder else ""
+        if note == "unknown":
+            return "Камера не повідомила довіднику, де вона: на дроні немає інтернету або стара прошивка камери."
+        if note == "unreachable":
+            return "Довідник недоступний: не знаю, де зараз камера."
+        if note == "found":
+            if self._reach.get("ok") is False and self._reach.get("state") in ("cgnat", "manual"):
+                return "ПК за сірою адресою (Starlink/SIM): пряме з’єднання з камерою не вдалося."
+            return "Камеру знайдено через довідник, з’єднуюся… (якщо довго — обидві сторони за сірими адресами)"
+        return ""
+
+
+def _gather():
+    """(LAN IPv4, global IPv6) of this PC; blocking, cheap (no packet sent)."""
+    import ipv6_check
+    import push_video as pv
+
+    try:
+        v6 = ipv6_check.pc_address() or ""
+    except OSError:
+        v6 = ""
+    return pv.lan_address() or "", v6
+
+
+def _alive(host, port=22, timeout=2.0) -> bool:
+    """Does the camera answer over the tunnel? Its SSH port answering (or refusing) is enough; nothing is sent."""
+    import socket
+
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except ConnectionRefusedError:
+        return True
+    except OSError:
+        return False
 
 
 def _default_reach():

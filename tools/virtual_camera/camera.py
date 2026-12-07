@@ -269,6 +269,7 @@ class VirtualCamera:
             "flashes": self.flashes,
             "flashMark": self.flash_mark(),
             "agentRunning": self._agent_pid() is not None,
+            "wireguard": bool(getattr(self, "wireguard", False)),
             "outgoing": f"udp://{target[0]}:{target[1]}" if target else "",
             "video": {
                 "codec": self.clip.codec,
@@ -368,6 +369,8 @@ class VirtualCamera:
         else:
             rootfs.install_scripts(self.root, self.mac, self.firmware)  # the «firmware» part: this tool's version
         rootfs.check_not_standalone(self.root)
+        if self.ours:  # uhwg (our firmware's own script) and its stand-ins: the rendezvous e2e (step 10g)
+            self.wireguard = rootfs.install_wireguard(self.root, self.state / "busybox")
         self.store = majestic.Store(rootfs.inside(self.root, "/etc/majestic.yaml"))
         self.encoder = waybeam.Encoder(rootfs.inside(self.root, waybeam.CONFIG)) if self.ours else None
         self.pip = (

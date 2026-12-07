@@ -1,0 +1,299 @@
+"""The rendezvous uh-meet (meet.py) and the hub's use of it (wireguard_hub): a PC that changed network is found."""
+
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+import pytest
+from PySide6.QtCore import QCoreApplication
+
+import meet
+import wireguard_hub as wh
+from test_wireguard_hub import FakeBackend, HUB, key
+
+app = QCoreApplication.instance() or QCoreApplication([])
+URL = "https://meet.example.test"
+
+
+class FakeMeet:
+    """The worker (tools/meet_worker/worker.js): first token pins an id; records hold the writer's address."""
+
+    def __init__(self):
+        self.records, self.tokens, self.writes, self.puts = {}, {}, 0, 0
+        self.ip = "198.51.100.7"
+        self.up = True
+
+    def my_ip(self):
+        return self.ip if self.up else ""
+
+    def get(self, record_id):
+        if not self.up:
+            return 0, None
+        if record_id not in self.records:
+            return 404, None
+        rec, ip = self.records[record_id]
+        return 200, {"rec": rec, "ip": ip, "at": 1}
+
+    def put(self, record_id, token, record, ip=None):
+        if not self.up:
+            return 0
+        self.puts += 1
+        if self.tokens.setdefault(record_id, token) != token:
+            return 403
+        value = (record, ip or self.ip)
+        if self.records.get(record_id) != value:
+            self.writes += 1
+        self.records[record_id] = value
+        return 200
+
+
+class Vault:
+    def __init__(self):
+        self.data = {}
+
+    def get(self, k):
+        return self.data.get(k)
+
+    def put(self, k, v):
+        self.data[k] = bytes(v)
+
+
+class Clock:
+    def __init__(self):
+        self.now = 1000.0
+
+    def __call__(self):
+        return self.now
+
+
+def make_hub(tmp_path, server, alive, reach=None, clock=None, gather=None, vault=None):
+    reach = reach or (lambda: {"state": "upnp", "ok": True, "endpoints": ["198.51.100.7:51847", "192.168.1.10:51847"]})
+    backend = FakeBackend()
+    h = wh.WireGuardHub(
+        peers_path=tmp_path / "wg-peers.json",
+        backend=backend,
+        reach=reach,
+        run_async=False,
+        timer=False,
+        platform="win32",
+        meet_url=URL,
+        meet_client=server,
+        vault=vault or Vault(),
+        alive=alive,
+        gather=gather or (lambda: ("192.168.1.10", "")),
+        clock=clock or Clock(),
+    )
+    h.checkReach()
+    return h, backend
+
+
+def test_base_url_comes_from_the_build_not_the_source(tmp_path):
+    path = tmp_path / "meet.url"
+    assert meet.base_url({}, path) == ""
+    path.write_text("https://uh-meet.example.workers.dev/\n")
+    assert meet.base_url({}, path) == "https://uh-meet.example.workers.dev"
+    assert meet.base_url({"FPV_MEET_URL": "http://127.0.0.1:8787"}, path) == "http://127.0.0.1:8787"
+    path.write_text("https://x.test/a b")
+    assert meet.base_url({}, path) == ""
+    # nothing in the repository names the worker (the owner's account)
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    for folder in ("src/app",):
+        for name in os.listdir(os.path.join(root, folder)):
+            if name.endswith((".py", ".qml")) and name != "test_meet.py":
+                with open(os.path.join(root, folder, name), encoding="utf-8", errors="ignore") as f:
+                    assert ".workers.dev" not in f.read().replace("uh-meet.example.workers.dev", ""), name
+
+
+def test_ids_match_the_camera_side():
+    # uhwg: wg pubkey | tr -d '\n' | sha256sum | cut -c1-32
+    assert meet.id_for(HUB) == __import__("hashlib").sha256(HUB.encode()).hexdigest()[:32]
+    assert re.fullmatch(r"[0-9a-f]{32}", meet.id_for(key(1)))
+
+
+def test_records_carry_only_plain_addresses():
+    assert meet.hub_record(51847, ["2001:db8::1", "bad"], ["192.168.1.10", "x;y"]) == {
+        "v": 1,
+        "port": 51847,
+        "v6": ["2001:db8::1"],
+        "lan": ["192.168.1.10"],
+    }
+    answer = {"rec": {"v": 1, "port": 51848, "v6": ["2001:db8::9", "$(reboot)"]}, "ip": "203.0.113.9"}
+    assert meet.camera_endpoints(answer) == ["203.0.113.9:51848"]
+    assert meet.camera_endpoints(answer, ipv6_here=True) == ["203.0.113.9:51848", "[2001:db8::9]:51848"]
+    for bad in ({"rec": {"port": 0}, "ip": "1.2.3.4"}, {"rec": {"port": "1"}, "ip": "1.2.3.4"}, {"rec": []}, None):
+        assert meet.camera_endpoints(bad) == []
+
+
+def test_hub_publishes_on_a_change_and_every_six_hours_only(tmp_path):
+    server, clock = FakeMeet(), Clock()
+    vault = Vault()
+    h, _ = make_hub(tmp_path, server, alive=lambda ip: True, clock=clock, vault=vault)
+    h.meetTick()
+    hub_id = meet.id_for(HUB)
+    assert server.records[hub_id] == ({"v": 1, "port": 51847, "lan": ["192.168.1.10"]}, "198.51.100.7")
+    token = vault.data[meet.TOKEN_KEY].decode()
+    assert len(token) == 48 and token not in repr(h.__dict__.get("_reach"))
+    puts = server.puts
+    for _ in range(30):  # half an hour, nothing changed: not even sent
+        h.meetTick()
+    assert server.puts == puts
+    server.ip = "203.0.113.50"  # the PC moved to Starlink
+    h.meetTick()
+    assert server.records[hub_id][1] == "203.0.113.50" and server.writes == 2
+    h._publisher._clock = lambda: clock.now + meet.REFRESH_S + 1
+    h.meetTick()
+    assert server.puts == puts + 2  # the 6-hour refresh
+    # the same token after a restart (Credential Manager), so the id stays ours
+    h2, _ = make_hub(tmp_path, server, alive=lambda ip: True, vault=vault)
+    h2.meetTick()
+    assert h2._publisher.state == "ok"
+
+
+def test_hub_points_at_a_silent_camera_and_lets_go_when_it_answers(tmp_path):
+    server, clock = FakeMeet(), Clock()
+    answering = {"on": False}
+    h, backend = make_hub(tmp_path, server, alive=lambda ip: answering["on"], clock=clock)
+    camera_key = key(7)
+    config = h.camera_config("cam-1", camera_key)
+    assert f"meet={URL}" in config and f"meet_hub={meet.id_for(HUB)}" in config and "listen=51848" in config
+    assert wh.plain_config(config) == wh.camera_config(h.address_of("cam-1"), HUB, h.endpoints())
+    # the camera has not published yet: «Зв’язок» says why
+    h.meetTick()
+    assert "не повідомила довіднику" in h.meetReason("cam-1")
+    # it published from a SIM card
+    server.records[meet.id_for(camera_key)] = ({"v": 1, "port": 51848}, "100.64.20.3")
+    clock.now += meet.CAMERA_EVERY_S
+    h.meetTick()
+    assert backend.requests[-1].splitlines()[0] == f"peer {camera_key} {h.address_of('cam-1')} 100.64.20.3:51848"
+    assert "з’єднуюся" in h.meetReason("cam-1")
+    applied = len(backend.requests)
+    clock.now += meet.CAMERA_EVERY_S
+    h.meetTick()
+    assert len(backend.requests) == applied  # the same place: nothing applied again
+    answering["on"] = True
+    h.meetTick()
+    assert h.meetReason("cam-1") == ""
+    h.remove("cam-1")
+    assert "cam-1" not in h._hints
+
+
+def test_cgnat_pc_says_so_in_plain_words(tmp_path):
+    server, clock = FakeMeet(), Clock()
+    h, _ = make_hub(
+        tmp_path,
+        server,
+        alive=lambda ip: False,
+        clock=clock,
+        reach=lambda: {"state": "cgnat", "ok": False, "message": wh.REACH_TEXT["cgnat"], "endpoints": []},
+    )
+    assert h.reach["message"] == wh.CGNAT_MEET_TEXT
+    camera_key = key(8)
+    h._book.put("cam-2", camera_key)
+    server.records[meet.id_for(camera_key)] = ({"v": 1, "port": 51848}, "100.64.20.3")
+    h.meetTick()
+    assert h.meetReason("cam-2") == "ПК за сірою адресою (Starlink/SIM): пряме з’єднання з камерою не вдалося."
+    server.up = False
+    h._publisher._sent = None
+    h.meetTick()
+    assert h.meetReason("cam-2").startswith("Довідник недоступний")
+
+
+def test_without_the_rendezvous_nothing_changes(tmp_path):
+    h = wh.WireGuardHub(
+        peers_path=tmp_path / "p.json",
+        backend=FakeBackend(),
+        reach=lambda: {"state": "public", "ok": True, "endpoints": ["198.51.100.7:51847"]},
+        run_async=False,
+        timer=False,
+        platform="win32",
+        meet_url="",
+    )
+    h.checkReach()
+    config = h.camera_config("cam-1", key(9))
+    assert "meet" not in config and "listen" not in config
+    assert not h.meetOn
+    h.meetTick()
+    assert h.meetReason("cam-1") == ""
+
+
+def test_member_station_does_not_publish(tmp_path):
+    server = FakeMeet()
+    h = wh.WireGuardHub(
+        peers_path=tmp_path / "p.json",
+        backend=FakeBackend(),
+        member=lambda: True,
+        run_async=False,
+        timer=False,
+        platform="win32",
+        meet_url=URL,
+        meet_client=server,
+        vault=Vault(),
+    )
+    h.meetTick()
+    assert server.puts == 0
+
+
+@pytest.mark.skipif(sys.platform != "win32" or not shutil.which("powershell"), reason="Windows PowerShell")
+def test_apply_script_takes_an_endpoint_on_a_peer_line_and_nothing_else():
+    pattern = re.search(r"\$line -notmatch '([^']+)'", wh.APPLY_SCRIPT).group(1)
+    lines = {
+        f"peer {key(1)} 10.47.1.0": True,
+        f"peer {key(1)} 10.47.1.0 100.64.20.3:51848": True,
+        f"peer {key(1)} 10.47.1.0 [2001:db8::9]:51848": True,
+        f"peer {key(1)} 10.47.1.0 1.2.3.4:51848; calc": False,
+        f"peer {key(1)} 10.47.1.0 host.example:51848": False,
+    }
+    for line, ok in lines.items():
+        done = subprocess.run(
+            [
+                "powershell",
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "if ($env:L -match $env:P) { 'yes' } else { 'no' }",
+            ],
+            capture_output=True,
+            text=True,
+            env={**os.environ, "L": line, "P": pattern},
+            timeout=60,
+        )
+        assert done.stdout.strip() == ("yes" if ok else "no"), line
+
+
+class Session:
+    """The camera over SSH: an old uhwg (before the rendezvous) refuses the new keys."""
+
+    def __init__(self, knows_meet):
+        self.knows_meet, self.conf, self.sets = knows_meet, "", 0
+
+    def run(self, command):
+        if command == wh.PUBKEY_COMMAND:
+            return 0, key(11) + "\n"
+        if command.startswith("cat "):
+            return 0, self.conf
+        if "uhwg set" in command:
+            self.sets += 1
+            lines = re.findall(r"'([^']*)'", command)[1:]  # after printf's format
+            if any(line.startswith(wh.MEET_KEYS) for line in lines) and not self.knows_meet:
+                return 2, "bad config"
+            self.conf = "\n".join(lines) + "\n"
+            return 0, ""
+        return 1, ""
+
+
+@pytest.mark.parametrize("knows_meet", [True, False])
+def test_preparation_writes_the_rendezvous_only_where_uhwg_knows_it(tmp_path, knows_meet):
+    import camera_prepare
+    from types import SimpleNamespace
+
+    h, _ = make_hub(tmp_path, FakeMeet(), alive=lambda ip: True)
+    session = Session(knows_meet)
+    step = camera_prepare.CameraPreparation._wireguard_step
+    out = step(SimpleNamespace(_wireguard=h), session, "cam-1")
+    assert out["state"] == "ok"
+    assert ("meet_hub=" in session.conf) == knows_meet and "endpoint=" in session.conf
+    sets = session.sets
+    step(SimpleNamespace(_wireguard=h), session, "cam-1")  # nothing new: an old camera is not rewritten
+    assert session.sets - sets == (0 if knows_meet else 1)

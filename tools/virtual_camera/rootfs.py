@@ -806,3 +806,110 @@ def stored_hash(root: Path) -> str:
         if parts[0] == "root" and len(parts) > 1 and parts[1].startswith(SHADOW_PREFIX):
             return parts[1][len(SHADOW_PREFIX) :]
     return ""
+
+
+# --- WireGuard (our image): the real uhwg, with stand-ins for the kernel's link ------------------------------------
+# uhwg comes from our firmware's repository at a pinned commit (checked by SHA-256), so the e2e runs the camera's own
+# script. `wg` and `ip link` are stand-ins: the «hub» answers a handshake only while the camera points at the hub's
+# current address (/etc/vcam/hub_at, written by the e2e acting as the hub PC), which is what matters when the PC
+# changes network. curl is this computer's, as on the camera (the rendezvous over HTTP to the e2e's stand-in).
+UHWG_COMMIT = "d05300ba5cb9015a622bbdec07eee110d40a7745"
+UHWG_SHA256 = "e5b1d5e570feabbc05dcb0267ff08e679f60b9c2a09d98c589b09531acc23f62"
+UHWG_URL = (
+    "https://raw.githubusercontent.com/Uhilyant-gg/fpv-uhyliant-firmware/"
+    f"{UHWG_COMMIT}/uhyliant/package/uhyliant-base/overlay/usr/bin/uhwg"
+)
+HUB_AT = "/etc/vcam/hub_at"
+
+WG_STAND_IN = r"""#!/bin/sh
+# The virtual camera's `wg`: remembers the peer and its endpoint; a handshake happens only while the endpoint is the
+# hub's current address (/etc/vcam/hub_at).
+S=/var/run/vcam-wg
+mkdir -p "$S"
+case "$1" in
+genkey) head -c 32 /dev/urandom | base64 ;;
+pubkey) k=$(cat); printf '%s' "$k" | sha256sum | head -c 43 | tr 'abcdef' 'ABCDEF'; echo "=" ;;
+set)
+	shift 2
+	while [ $# -gt 0 ]; do
+		case "$1" in
+		listen-port) echo "$2" >"$S/listen"; shift 2 ;;
+		private-key | allowed-ips | persistent-keepalive) shift 2 ;;
+		peer) echo "$2" >"$S/peer"; shift 2 ;;
+		endpoint) echo "$2" >"$S/endpoint"; shift 2 ;;
+		*) shift ;;
+		esac
+	done ;;
+show)
+	ep=$(cat "$S/endpoint" 2>/dev/null)
+	case "$3" in
+	latest-handshakes)
+		if [ -n "$ep" ] && [ "$ep" = "$(cat /etc/vcam/hub_at 2>/dev/null)" ]; then t=$(date +%s); else t=0; fi
+		echo "$(cat "$S/peer" 2>/dev/null) $t" ;;
+	endpoints) echo "$(cat "$S/peer" 2>/dev/null) $ep" ;;
+	transfer) echo "$(cat "$S/peer" 2>/dev/null) 0 0" ;;
+	esac ;;
+esac
+"""
+
+IP_STAND_IN = r"""#!/bin/sh
+# The virtual camera's `ip`: the WireGuard link is a folder in /sys/class/net; the rest is busybox's own.
+case "$*" in
+"link add dev wg0 type wireguard") mkdir -p /sys/class/net/wg0; rm -rf /var/run/vcam-wg ;;
+"link del dev wg0") [ -d /sys/class/net/wg0 ] || exit 1; rm -rf /sys/class/net/wg0 /var/run/vcam-wg ;;
+"address add "*" dev wg0" | "link set up dev wg0") ;;
+"-6 -o address show scope global") ;;
+*) exec /bin/busybox ip "$@" ;;
+esac
+"""
+
+
+def uhwg_text(cache: Path) -> str:
+    """The pinned uhwg (downloaded once into ``cache``)."""
+    import urllib.request
+
+    target = cache / f"uhwg-{UHWG_COMMIT[:12]}"
+    if not target.is_file():
+        with urllib.request.urlopen(UHWG_URL, timeout=60) as response:
+            data = response.read()
+        if hashlib.sha256(data).hexdigest() != UHWG_SHA256:
+            raise SystemExit("uhwg: SHA-256 не збігається")
+        cache.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+    data = target.read_bytes()
+    if hashlib.sha256(data).hexdigest() != UHWG_SHA256:
+        target.unlink()
+        raise SystemExit("uhwg: SHA-256 не збігається")
+    return data.decode("utf-8")
+
+
+def install_wireguard(root: Path, cache: Path) -> bool:
+    """Our image's WireGuard part (see above); False when uhwg or curl could not be had (the e2e says so)."""
+    try:
+        text = uhwg_text(cache)
+    except (OSError, SystemExit):
+        return False
+    curl = shutil.which("curl")
+    if not curl:
+        return False
+    for path, body in (("/usr/bin/uhwg", text), ("/usr/bin/wg", WG_STAND_IN), ("/sbin/ip", IP_STAND_IN)):
+        target = inside(root, path)
+        for d in ("bin", "sbin", "usr/bin", "usr/sbin"):
+            other = inside(root, f"/{d}/{target.name}")
+            if other.is_symlink():
+                other.unlink()
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(body, encoding="utf-8", newline="\n")
+        os.chmod(target, 0o755)
+    target = inside(root, "/usr/bin/curl")
+    if not target.is_file():
+        shutil.copy2(curl, target)
+        copy_libraries(root, Path(curl))
+    for name in ("sys/class/net", "var/run"):
+        inside(root, name).mkdir(parents=True, exist_ok=True)
+    key = inside(root, "/etc/uhyliant/wg.key")
+    if not key.is_file():  # S02uhfirstboot makes it on the camera
+        key.parent.mkdir(parents=True, exist_ok=True)
+        key.write_text(os.urandom(32).hex() + "\n", encoding="ascii")
+        os.chmod(key, 0o600)
+    return True

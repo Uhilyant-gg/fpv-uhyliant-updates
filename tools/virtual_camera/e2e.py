@@ -1151,9 +1151,148 @@ def run_ours(t, host):
     with shell(host, *login) as session:
         _, after = session.run(camera_outgoing.READ_COMMAND)
     t.check("після вмикання outgoing порожній", camera_outgoing.parse(after)["target"] == "", after)
+    run_ours_meet(t, host, shell, login)
     run_ours_update(t, host, devices, prep, add, marks, shell, login, forget, pump)
     t.admin.cmd("скинути")
     t.check("скидання повертає офіційну прошивку", t.admin.state()["firmware"] == "official")
+
+
+def run_ours_meet(t, host, shell, login):
+    """10g. The group's PC changed network (home Wi-Fi → Starlink): the camera knew only the old address. Through the
+    rendezvous (meet.py; a stand-in of tools/meet_worker here) the hub publishes its new place, the camera finds it
+    (our firmware's real uhwg), and the hub points at the camera's place while the camera is silent (punching both
+    NATs). The «hub» is this test: a handshake happens only while the camera points at its current address."""
+    from types import SimpleNamespace
+
+    import camera_prepare
+    import meet
+    import wireguard_hub as wh
+    from virtual_camera.meet import MeetStandIn
+
+    t.log("10g. ПК групи змінив мережу (Wi-Fi → Starlink): камера й станція знаходять одна одну через довідник")
+    present = bool(t.admin.state().get("wireguard"))
+    t.check("uhwg нашої прошивки на віртуальній камері", present)
+    if not present:
+        return
+    probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    probe.connect((host, 9))
+    own_ip = probe.getsockname()[0]
+    probe.close()
+    stand_in = MeetStandIn("0.0.0.0")
+    url = f"http://{own_ip}:{stand_in.url.rsplit(':', 1)[1]}"
+    hub_key = "H" * 42 + "A="
+    hub_id = meet.id_for(hub_key)
+    home, starlink, sim = "198.51.100.7", "203.0.113.50", "100.64.20.3"
+    place = {"pc": home, "state": "upnp"}
+
+    class Backend:
+        requests: list = []
+
+        def installed(self):
+            return True
+
+        def wireguard_present(self):
+            return True
+
+        def public_key(self):
+            return hub_key
+
+        def apply(self, text):
+            self.requests.append(text)
+            return True, "ok"
+
+    def reach():
+        state = place["state"]
+        points = [f"{place['pc']}:{wh.PORT}"] if state == "upnp" else []
+        return {"state": state, "ok": state == "upnp", "message": wh.REACH_TEXT[state], "endpoints": points}
+
+    def status():
+        with shell(host, *login) as session:
+            return wh.parse_status(session.run(wh.STATUS_COMMAND)[1])
+
+    def alive(_ip):
+        return status().get("handshake", -1) >= 0
+
+    def camera(command):
+        with shell(host, *login) as session:
+            return session.run(command)
+
+    backend = Backend()
+    work = Path(tempfile.mkdtemp(prefix="vcam-e2e-meet-"))
+    hub = wh.WireGuardHub(
+        peers_path=work / "wg-peers.json",
+        backend=backend,
+        reach=reach,
+        run_async=False,
+        timer=False,
+        platform="win32",
+        meet_url=url,
+        alive=alive,
+        gather=lambda: ("192.168.1.10", ""),
+    )
+    try:
+        stand_in.public.update(station=home, **{hub_id: home})
+        hub.checkReach()
+        camera(f"echo {home}:{wh.PORT} > {rootfs_hub_at()}")
+        with shell(host, *login) as session:
+            out = camera_prepare.CameraPreparation._wireguard_step(SimpleNamespace(_wireguard=hub), session, DEVICE_ID)
+            _, conf = session.run(f"cat {wh.CAMERA_CONFIG}")
+            _, camera_key = session.run(wh.PUBKEY_COMMAND)
+        stand_in.public[meet.id_for(camera_key.strip())] = sim
+        t.check(
+            "«Підготовка» записала на камеру довідник і її порт",
+            out.get("state") == "ok"
+            and f"meet={url}" in conf
+            and f"meet_hub={hub_id}" in conf
+            and "listen=51848" in conf,
+            (out, conf),
+        )
+        t.check("камера з’єдналася з ПК вдома", alive(""), status())
+        camera("uhwg meet-tick 0")
+        record = stand_in.records.get(meet.id_for(camera_key.strip())) or {}
+        t.check(
+            "камера повідомила довіднику свою адресу й порт 51848",
+            record.get("ip") == sim and (record.get("rec") or {}).get("port") == 51848,
+            record,
+        )
+        hub.meetTick()
+        t.check("станція повідомила довіднику адресу ПК", (stand_in.records.get(hub_id) or {}).get("ip") == home)
+
+        t.log("   ПК переїхав на Starlink (сіра адреса)")
+        place.update(pc=starlink, state="cgnat")
+        stand_in.public.update(station=starlink, **{hub_id: starlink})
+        camera(f"echo {starlink}:{wh.PORT} > {rootfs_hub_at()}")
+        t.check("камера втратила ПК (знає лише стару адресу)", not alive(""), status())
+        hub.meetTick()
+        t.check("довідник знає нову адресу ПК", (stand_in.records.get(hub_id) or {}).get("ip") == starlink)
+        t.check(
+            "хаб шле назустріч камері (її адреса з довідника)",
+            f" {sim}:51848" in (backend.requests[-1] if backend.requests else ""),
+            backend.requests[-1:],
+        )
+        t.check(
+            "«Зв’язок» пояснює: ПК за сірою адресою",
+            hub.meetReason(DEVICE_ID).startswith("ПК за сірою адресою (Starlink/SIM)"),
+            hub.meetReason(DEVICE_ID),
+        )
+        camera("uhwg meet-tick 1")
+        now = status()
+        t.check(
+            "камера знайшла ПК через довідник і з’єдналася",
+            now.get("handshake", -1) >= 0 and now.get("endpoint") == f"{starlink}:{wh.PORT}",
+            now,
+        )
+        hub.meetTick()
+        t.check("камера знову на зв’язку: пояснення зникло", hub.meetReason(DEVICE_ID) == "", hub.meetReason(DEVICE_ID))
+    finally:
+        camera("uhwg clear")
+        stand_in.close()
+
+
+def rootfs_hub_at():
+    from virtual_camera import rootfs
+
+    return rootfs.HUB_AT
 
 
 def run_ours_update(t, host, devices, prep, add, marks, shell, login, forget, pump):
