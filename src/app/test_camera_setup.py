@@ -218,3 +218,43 @@ def test_shell_put_gives_up_when_the_camera_never_finishes():
     with pytest.raises(TimeoutError):
         shell.run("true")
     assert _time.monotonic() - started < 2 and Channel.closed
+
+
+def test_a_refused_login_is_not_tried_again_at_once(monkeypatch, tmp_path):
+    """Every poller used to retry a refused password every few seconds: each try is a whole SSH handshake on the
+    single-core camera (2026-12-07, our firmware: 219 refused logins in 18 minutes)."""
+    import paramiko
+
+    import camera_setup as cs
+
+    tries = []
+
+    class Client:
+        def load_host_keys(self, _path):
+            pass
+
+        def set_missing_host_key_policy(self, _policy):
+            pass
+
+        def connect(self, host, **kwargs):
+            tries.append(kwargs.get("password"))
+            raise paramiko.AuthenticationException("no")
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(paramiko, "SSHClient", Client)
+    monkeypatch.setattr(cs, "_refused", {})
+    known = tmp_path / "known_hosts"
+    for _ in range(3):
+        with pytest.raises(cs.SetupError) as error:
+            cs.CameraShell("192.168.0.9", "root", "12345", known).__enter__()
+        assert error.value.state == "no-access"
+    assert tries == ["12345"], "one real try, then refused without connecting"
+    with pytest.raises(cs.SetupError):
+        cs.CameraShell("192.168.0.9", "root", "another", known).__enter__()
+    assert tries == ["12345", "another"], "another login is still tried"
+    monkeypatch.setattr(cs.time, "monotonic", lambda: 1e12)
+    with pytest.raises(cs.SetupError):
+        cs.CameraShell("192.168.0.9", "root", "12345", known).__enter__()
+    assert len(tries) == 3, "tried again after the pause"

@@ -32,3 +32,13 @@ def _free_qt_objects_on_the_main_thread():
     # every test it would double the run time.
     yield
     gc.collect()
+
+
+@pytest.fixture(autouse=True)
+def _forget_refused_camera_logins():
+    # camera_setup keeps refused logins for a while (one per address and secret): a test's refusal must not refuse
+    # the next test's login to the same local SSH server.
+    yield
+    camera_setup = sys.modules.get("camera_setup")
+    if camera_setup is not None and hasattr(camera_setup, "_refused"):
+        camera_setup._refused.clear()

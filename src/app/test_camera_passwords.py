@@ -245,6 +245,12 @@ def test_the_station_key_comes_first_only_for_a_camera_with_our_firmware():
     runtime._devices.items[0]["openipcIdentity"] = {"prepared": {"ours": True}}
     assert isinstance(runtime.logins(HOST)[0][1], station_ssh_key.KeyLogin)
     assert isinstance(runtime.with_factory(HOST)[0][1], station_ssh_key.KeyLogin)
+    # Our firmware takes the key only: no password is ever tried there (each refused try costs the camera).
+    assert len(runtime.logins(HOST)) == 1 and len(runtime.with_factory(HOST)) == 1
+    assert isinstance(runtime.first_login(HOST)[1], station_ssh_key.KeyLogin), "the Starlink/FC/agent shell too"
+    assert runtime.http_logins(HOST) == [], "Waybeam's API is not asked over the network"
+    runtime.ssh_key = None
+    assert runtime.logins(HOST) == [] and runtime.first_login(HOST) is None, "no key: nothing tried at all"
 
 
 def test_the_owners_own_password_goes_on_every_camera_and_no_copy_is_asked():
