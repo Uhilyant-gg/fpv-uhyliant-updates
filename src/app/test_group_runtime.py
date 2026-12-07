@@ -451,3 +451,20 @@ def test_the_owner_switches_the_groups_network(tmp_path, monkeypatch):
     assert group.networkKind == 'wireguard' and invite_code.is_wireguard(group.inviteCode)
     assert group.stationsMoving == 0 and 'змінено' in group.message
     assert group.switchNetwork('zerotier') == '' and group.networkKind == 'zerotier'
+
+
+def test_nothing_is_left_queued_for_a_runtime_that_is_gone(tmp_path):
+    """Its delayed work lives in its own child timers, which die with it: a QTimer.singleShot with a callable stayed
+    queued after the test and crashed the next event loop on Linux (2026-12-07)."""
+    import shiboken6
+    from PySide6.QtCore import QCoreApplication, QTimer
+
+    app = QCoreApplication.instance() or QCoreApplication([])
+    account = AccountRuntime(tmp_path / 'accounts.json')
+    group = GroupRuntime(account, FakeController(), tmp_path / 'g.json', serve=False, run_async=False)
+    group._account_changed()
+    pending = [t for t in group.findChildren(QTimer) if t.isActive() and t.isSingleShot()]
+    assert pending, 'the WireGuard check waits in a child timer'
+    shiboken6.delete(group)
+    account.changed.emit()  # the account outlives the runtime: nothing is called on it any more
+    app.processEvents()
