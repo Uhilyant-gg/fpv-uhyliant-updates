@@ -36,8 +36,8 @@ def state_text(state: dict) -> str:
     parts = []
     if state.get("tempC") is not None:
         parts.append(f"температура {state['tempC']} °C")
-    if state.get("load") is not None:
-        parts.append(f"навантаження {state['load']}")
+    if state.get("cpuBusy") is not None:
+        parts.append(f"процесор {state['cpuBusy']} %")
     if state.get("uptimeS") is not None:
         parts.append(f"працювала {state['uptimeS']} с")
     sent = state.get("sent") if isinstance(state.get("sent"), dict) else {}
