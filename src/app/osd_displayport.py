@@ -2,9 +2,16 @@
 
 Betaflight and INAV (and ArduPilot with an MSP DisplayPort OSD) draw their OSD into a grid of
 characters and send it to the "goggles" a few times a second: clear, write strings at row/column,
-then draw. The station keeps the same grid and shows it over the video. Characters are the
-controller's font codes; letters and digits are plain ASCII, the few symbols the station knows are
-turned into readable signs and the rest are left out rather than guessed.
+then draw. The station keeps the same grid and shows it over the video.
+
+A write is [3, row, column, attribute, codes…]; the attribute (Betaflight 4.4+, INAV, ArduPilot alike) is
+bits 0–1 the font page, bit 6 blink, bit 7 reserved (zero). In INAV's font page 1 holds codes 256–511 (other
+symbols); in Betaflight and ArduPilot the page only picks a coloured copy of the same font, so the code stays.
+Codes are turned into readable signs by the firmware's own table (osd_symbols, chosen by MSP_FC_VARIANT).
+
+The grid's size: INAV and ArduPilot announce it (OPTIONS, each with its own numbering), MSP_OSD_CANVAS (189)
+tells it when someone asks; Betaflight announces nothing, so a write past the grid grows it to the next
+standard canvas (53×20, then 60×22), keeping what is drawn.
 """
 
 from __future__ import annotations
@@ -14,42 +21,28 @@ import time
 
 from PySide6.QtCore import Property, QCoreApplication, QObject, Qt, QTimer, Signal
 
+import osd_symbols
+
 MSP_DISPLAYPORT = 182
+MSP_OSD_CANVAS = 189
 HEARTBEAT, RELEASE, CLEAR, WRITE, DRAW, OPTIONS = range(6)
-# Resolutions announced with OPTIONS: (columns, rows).
-RESOLUTIONS = {0: (30, 16), 1: (50, 18), 2: (30, 16), 3: (53, 20), 4: (60, 22)}
+ATTR_PAGE = 0x03
+ATTR_BLINK = 0x40
+# Resolutions announced with OPTIONS [5, font, resolution]: (columns, rows). INAV's numbering (also the default);
+# ArduPilot sends its own OSD_TXT_RES there.
+RESOLUTIONS = {0: (30, 16), 1: (50, 18), 2: (30, 16), 3: (60, 22), 4: (53, 20)}
+RESOLUTIONS_ARDUPILOT = {0: (30, 16), 1: (50, 18), 2: (60, 22), 3: (53, 20)}
+# Canvases a write past the edge grows the grid to, smallest first (Betaflight's HD default is 53×20).
+GROW = {"BTFL": ((53, 20), (60, 22)), "": ((53, 20), (60, 22))}
+GROW_OTHER = ((50, 18), (53, 20), (60, 22))
+SD = (30, 16)
 STALE_S = 3.0
-
-# Betaflight font codes that have a readable meaning; anything else outside ASCII is dropped.
-SYMBOLS = {
-    0x01: "▂",  # RSSI
-    0x04: "T",  # throttle
-    0x06: "V",
-    0x07: "mAh",
-    0x08: "°",
-    0x0C: "m",
-    0x11: "⌂",  # home
-    0x18: "↑",
-    0x1E: "◇",  # satellites (left half)
-    0x1F: "",
-    0x7B: "LQ",
-    0x7F: "↥",  # altitude
-    0x9A: "A",
-    0x9B: "⏻",  # on time
-    0x9C: "✈",  # fly time
-    0x9E: "km/h",
-    0xA1: "°",
-}
-for _code in range(0x60, 0x70):  # direction arrows, 16 steps clockwise from north
-    SYMBOLS[_code] = "↑↗↗→→↘↘↓↓↙↙←←↖↖↑"[_code - 0x60]
-for _code in range(0x90, 0x97):  # battery level icons
-    SYMBOLS[_code] = "▮"
+BLINK_MS = 250  # on 250 ms, off 250 ms: 2 blinks a second, like the goggles
 
 
-def char(code: int) -> str:
-    if 0x20 <= code < 0x7F and code not in SYMBOLS:
-        return chr(code)
-    return SYMBOLS.get(code, " ")
+def char(code: int, variant: str = "") -> str:
+    """The readable sign of one font code (page included) in a firmware's font."""
+    return osd_symbols.sign(code, osd_symbols.table_for(variant))
 
 
 class DisplayPortScreen(QObject):
@@ -57,7 +50,8 @@ class DisplayPortScreen(QObject):
 
     ``handle`` may be called from any thread (the flight-controller reader). The screen hears of a new OSD at most
     15 times a second and only when the text changed; QML shows it as one picture (``frame``, image provider
-    «fcosd») drawn in Qt's image-loading thread, never on the GUI thread (owner, 2026-12-07, «А»).
+    «fcosd») drawn in Qt's image-loading thread, never on the GUI thread (owner, 2026-12-07, «А»). Blinking
+    cells blink on the picture (4 pictures a second while any blinks).
     """
 
     changed = Signal()
@@ -71,9 +65,15 @@ class DisplayPortScreen(QObject):
         # The thread that made this object (the GUI's); never QThread.currentThread() from a reader thread: PySide
         # wrappers of adopted threads crashed on Linux.
         self._gui_thread = threading.get_ident()
-        self._cols, self._rows = RESOLUTIONS[0]
+        self._variant = ""
+        self._table = osd_symbols.table_for("")
+        self._cols, self._rows = SD
+        self._announced = None  # the last OPTIONS resolution byte
+        self._fixed = False  # the size was told (OPTIONS / canvas), not guessed from the writes
         self._back = self._blank()
-        self._front: list[str] = []
+        self._front: tuple = ()  # rows of cells; a cell is (text, blinks)
+        self._blinks = False
+        self._blink_on = True
         self._drawn_at = None
         self._frame = 0  # the published picture's number
         self._dirty = False
@@ -86,13 +86,79 @@ class DisplayPortScreen(QObject):
         self._publish_timer.setSingleShot(True)
         self._publish_timer.setInterval(self.PUBLISH_MS)
         self._publish_timer.timeout.connect(self._publish)
+        self._blink_timer = QTimer(self)
+        self._blink_timer.setInterval(BLINK_MS)
+        self._blink_timer.timeout.connect(self._blink)
         self._wake.connect(self._on_wake, Qt.QueuedConnection)
 
     def _blank(self):
-        return [[" "] * self._cols for _ in range(self._rows)]
+        return [[None] * self._cols for _ in range(self._rows)]
 
     def _fresh(self):
         return self._drawn_at is not None and self._clock() - self._drawn_at <= STALE_S
+
+    def _resize(self, size, fixed):
+        """A new grid size; what is already drawn stays where it was."""
+        if fixed:
+            self._fixed = True
+        if size == (self._cols, self._rows):
+            return
+        old = self._back
+        self._cols, self._rows = size
+        self._back = self._blank()
+        for r, row in enumerate(old[: self._rows]):
+            self._back[r][: min(len(row), self._cols)] = row[: self._cols]
+
+    def _grow_for(self, row, end):
+        """Betaflight never says its canvas: a write past the grid means a bigger (HD) one."""
+        if self._fixed or (row < self._rows and end <= self._cols):
+            return
+        for size in GROW.get(self._variant, GROW_OTHER):
+            if row < size[1] and end <= size[0] and size[0] >= self._cols and size[1] >= self._rows:
+                self._resize(size, False)
+                return
+        biggest = GROW_OTHER[-1]
+        if biggest[0] >= self._cols and biggest[1] >= self._rows:
+            self._resize(biggest, False)
+
+    def set_variant(self, variant):
+        """The firmware (MSP_FC_VARIANT: BTFL / INAV / ARDU …) picks the font table and OPTIONS' numbering."""
+        variant = (variant or "").strip().upper()
+        with self._lock:
+            if variant == self._variant:
+                return
+            self._variant = variant
+            self._table = osd_symbols.table_for(variant)
+            if self._announced is not None:
+                self._options(self._announced)
+
+    def set_canvas(self, columns, rows):
+        """MSP_OSD_CANVAS: the controller's own canvas size."""
+        if 20 <= columns <= 80 and 10 <= rows <= 40:
+            with self._lock:
+                self._resize((columns, rows), True)
+
+    def _options(self, resolution):
+        self._announced = resolution
+        table = RESOLUTIONS_ARDUPILOT if self._variant == "ARDU" else RESOLUTIONS
+        size = table.get(resolution)
+        if size:
+            self._resize(size, True)
+
+    def _write(self, payload):
+        row, col, attr = payload[1], payload[2], payload[3]
+        page = (attr & ATTR_PAGE) if self._variant == "INAV" else 0
+        blink = bool(attr & ATTR_BLINK)
+        codes = payload[4:]
+        self._grow_for(row, col + len(codes))
+        if row >= self._rows:
+            return
+        line = self._back[row]
+        for i, code in enumerate(codes):
+            if col + i >= self._cols:
+                break
+            text = osd_symbols.sign(page * 256 + code, self._table)
+            line[col + i] = (text, blink) if text.strip() else None
 
     def handle(self, payload: bytes):
         if not payload:
@@ -103,26 +169,18 @@ class DisplayPortScreen(QObject):
             if sub == CLEAR:
                 self._back = self._blank()
             elif sub == WRITE and len(payload) >= 4:
-                row, col = payload[1], payload[2]
-                if row < self._rows:
-                    text = "".join(char(c) for c in payload[4:])
-                    for i, ch in enumerate(text):
-                        if col + i >= self._cols:
-                            break
-                        self._back[row][col + i] = ch
+                self._write(payload)
             elif sub == DRAW:
-                front = ["".join(r).rstrip() for r in self._back]
+                front = tuple(tuple(row) for row in self._back)
                 tell = front != self._front or not self._fresh()
                 self._front = front
+                self._blinks = any(cell and cell[1] for row in front for cell in row)
                 self._drawn_at = self._clock()
             elif sub == OPTIONS and len(payload) >= 3:
-                size = RESOLUTIONS.get(payload[2])
-                if size and size != (self._cols, self._rows):
-                    self._cols, self._rows = size
-                    self._back = self._blank()
+                self._options(payload[2])
             elif sub == RELEASE:
                 tell = bool(self._front) or self._drawn_at is not None
-                self._front, self._drawn_at = [], None
+                self._front, self._drawn_at, self._blinks = (), None, False
             if tell:
                 self._dirty = True
         if tell:
@@ -143,8 +201,22 @@ class DisplayPortScreen(QObject):
     def _on_wake(self):
         with self._lock:
             self._wake_pending = False
+            blinks = self._blinks
         if not self._timer.isActive():
             self._timer.start()
+        if blinks and not self._blink_timer.isActive():
+            self._blink_timer.start()
+        if not self._publish_timer.isActive():
+            self._publish_timer.start()
+
+    def _blink(self):
+        with self._lock:
+            if not (self._blinks and self._fresh()):
+                self._blink_on = True
+                self._blink_timer.stop()
+                return
+            self._blink_on = not self._blink_on
+            self._dirty = True
         if not self._publish_timer.isActive():
             self._publish_timer.start()
 
@@ -172,8 +244,11 @@ class DisplayPortScreen(QObject):
 
     @Property("QVariantList", notify=changed)
     def lines(self):
+        """The drawn screen as text, one string per row (blinking cells included)."""
         with self._lock:
-            return list(self._front) if self._fresh() else []
+            if not self._fresh():
+                return []
+            return ["".join(osd_symbols.text(cell[0]) if cell else " " for cell in row).rstrip() for row in self._front]
 
     @Property(int, notify=changed)
     def frame(self):
@@ -187,24 +262,41 @@ class DisplayPortScreen(QObject):
     def rows(self):
         return self._rows
 
+    @Property(bool, notify=changed)
+    def blinkOn(self):
+        """Blinking cells are shown now (half of every 0.5 s)."""
+        return self._blink_on
+
     def picture(self):
-        """(columns, rows, lines) of the screen as it is now, for the picture."""
+        """(columns, rows, cells) of the screen as it is now, for the picture: rows of cell texts, a blinking
+        cell left empty in the off half of its blink."""
         with self._lock:
-            return self._cols, self._rows, (list(self._front) if self._fresh() else [])
+            if not self._fresh():
+                return self._cols, self._rows, ()
+            on = self._blink_on
+            cells = tuple(
+                tuple((cell[0] if cell and (on or not cell[1]) else "") for cell in row) for row in self._front
+            )
+            return self._cols, self._rows, cells
 
 
 # One character cell of the picture, in pixels: 0.6 of the row's height wide, like the controller's own font.
 CELL_H = 36
 CELL_W = round(CELL_H * 0.6)
+HORIZON_PX = 3  # the artificial horizon's thickness
 
 
-def render(columns, rows, lines, color="#ffffff", outline=True):
-    """The controller's OSD as a picture with a transparent background (called in Qt's image-loading thread)."""
-    from PySide6.QtGui import QColor, QFont, QImage, QPainter
+def render(columns, rows, cells, color="#ffffff", outline=True):
+    """The controller's OSD as a picture with a transparent background (called in Qt's image-loading thread).
+
+    ``cells`` are rows of cell texts (a plain string row is one character a cell); a text longer than one
+    character («mAh», «km/h») is squeezed into its cell, like the controller's font draws it."""
+    from PySide6.QtCore import QRectF
+    from PySide6.QtGui import QColor, QFont, QFontMetricsF, QImage, QPainter, QPen
 
     image = QImage(max(1, columns) * CELL_W, max(1, rows) * CELL_H, QImage.Format_ARGB32_Premultiplied)
     image.fill(0)
-    if not lines:
+    if not cells:
         return image
     painter = QPainter(image)
     try:
@@ -213,22 +305,73 @@ def render(columns, rows, lines, color="#ffffff", outline=True):
         font.setBold(True)
         font.setPixelSize(round(CELL_H * 0.9))
         painter.setFont(font)
+        metrics = QFontMetricsF(font)
         shadow, ink = QColor(0, 0, 0, 230), QColor(color)
         offsets = ((-2, 0), (2, 0), (0, -2), (0, 2), (-1, -1), (1, 1), (-1, 1), (1, -1)) if outline else ()
-        for row, line in enumerate(lines[:rows]):
-            for col, ch in enumerate(line[:columns]):
-                if ch == " ":
+        levels = _horizon_levels(cells, rows, columns)
+        marks = []
+        for row, line in enumerate(list(cells)[:rows]):
+            for col, text in enumerate(list(line)[:columns]):
+                if not text or not text.strip():
                     continue
                 x, y = col * CELL_W, row * CELL_H
+                if text.startswith(osd_symbols.HORIZON) or text.startswith(osd_symbols.VERTICAL):
+                    marks.append((text, x, y, col))
+                    continue
+                width = max(float(CELL_W), metrics.horizontalAdvance(text))
+                painter.save()
+                painter.translate(x + CELL_W / 2, y + CELL_H / 2)
+                if width > CELL_W:
+                    painter.scale(CELL_W / width, 1.0 if len(text) <= 2 else 0.8)
+                box = QRectF(-width / 2, -CELL_H / 2, width, CELL_H)
                 if offsets:
                     painter.setPen(shadow)
                     for dx, dy in offsets:
-                        painter.drawText(x + dx, y + dy, CELL_W, CELL_H, Qt.AlignCenter, ch)
+                        painter.drawText(box.translated(dx, dy), Qt.AlignCenter, text)
                 painter.setPen(ink)
-                painter.drawText(x, y, CELL_W, CELL_H, Qt.AlignCenter, ch)
+                painter.drawText(box, Qt.AlignCenter, text)
+                painter.restore()
+        # The horizon last: every dash's outline first, then the lines, so joins have no dark notch.
+        for pen in ((QPen(shadow, HORIZON_PX + 4, Qt.SolidLine, Qt.RoundCap),) if outline else ()) + (
+            QPen(ink, HORIZON_PX, Qt.SolidLine, Qt.RoundCap),
+        ):
+            painter.setPen(pen)
+            for text, x, y, col in marks:
+                for a, b in _horizon_segments(text, x, y, levels, col):
+                    painter.drawLine(a, b)
     finally:
         painter.end()
     return image
+
+
+def _horizon_levels(cells, rows, columns):
+    """Column → heights (pixels) of the artificial horizon's dashes, to join neighbours into one line."""
+    levels = {}
+    for row, line in enumerate(list(cells)[:rows]):
+        for col, text in enumerate(list(line)[:columns]):
+            if text and text.startswith(osd_symbols.HORIZON):
+                levels.setdefault(col, []).append(row * CELL_H + (int(text[2:]) + 0.5) * CELL_H / 9)
+    return levels
+
+
+def _horizon_segments(mark, x, y, levels, col):
+    """One cell of the artificial horizon as line segments. A dash sits at its height; where the next column has
+    a dash too, the two meet halfway, so a rolled horizon is one straight sloped line rather than steps. A
+    steep-roll mark is a vertical dash at its place across the cell."""
+    from PySide6.QtCore import QPointF
+
+    step = int(mark[2:])
+    if mark.startswith(osd_symbols.VERTICAL):
+        place = x + (step + 0.5) * CELL_W / 6
+        return ((QPointF(place, y), QPointF(place, y + CELL_H)),)
+    level = y + (step + 0.5) * CELL_H / 9
+
+    def meet(other):
+        near = [h for h in levels.get(other, ()) if abs(h - level) <= CELL_H * 1.2]
+        return (level + min(near, key=lambda h: abs(h - level))) / 2 if near else level
+
+    centre = QPointF(x + CELL_W / 2, level)
+    return ((QPointF(x, meet(col - 1)), centre), (centre, QPointF(x + CELL_W, meet(col + 1))))
 
 
 def image_provider(screen):
@@ -244,10 +387,10 @@ def image_provider(screen):
             parts = str(image_id).split("/")
             color = "#" + parts[1] if len(parts) > 1 and parts[1] else "#ffffff"  # no «#» in the address
             outline = len(parts) < 3 or parts[2] != "0"
-            columns, rows, lines = screen.picture()
-            key = (columns, rows, tuple(lines), color, outline)
+            columns, rows, cells = screen.picture()
+            key = (columns, rows, cells, color, outline)
             if self._cache[0] != key:
-                self._cache = (key, render(columns, rows, lines, color, outline))
+                self._cache = (key, render(columns, rows, cells, color, outline))
             image = self._cache[1]
             if size is not None:
                 try:
