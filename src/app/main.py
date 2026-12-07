@@ -816,6 +816,13 @@ def main():
 
     # Picture-in-picture from a USB camera on our own firmware (owner, 2026-12-07): composed on the camera.
     camera_pip = CameraPip(d, connections, camera_agent)
+    from camera_refresh import CameraRefresh
+
+    # Intra refresh on our firmware (owner, 2026-12-07): no periodic full frames; a lost packet is healed by the
+    # camera's wave while the screen keeps the last clean frame (the relay hides the frames, the player skips them).
+    camera_refresh = CameraRefresh(d, connections, camera_agent)
+    app._runtime_refs = app._runtime_refs + (camera_refresh,)
+    low_latency_player.HOLD['relay'] = lambda: connections.relay_for(d.activeId) if d.activeId else None
     from radio_setup import RadioSetup
     from video_delay import VideoDelayMeter
 

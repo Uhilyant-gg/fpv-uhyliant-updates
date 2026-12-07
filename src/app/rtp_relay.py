@@ -17,6 +17,15 @@ asks the camera for a key frame at once (DAMAGE listener → key_frame), and aft
 frames go on as before (the decoder's own timeout must never close the video). Holding a frame until its
 last packet costs nothing: the decoder cannot start a frame before that either.
 
+Intra refresh (owner, 2026-12-07: the best option for the 1 Hz stutter): our firmware sends no periodic full
+frames; a stripe of intra blocks sweeps the picture instead (the «wave», set_refresh: how many frames it takes),
+and a full frame comes only when the station asks. Such a camera heals a lost packet by itself within one wave,
+but only when the decoder gets every frame. So the gate then hands the player every frame, broken ones too, and
+the screen waits instead: the frames from the broken one until HEAL_WAVES waves (+ HEAL_MARGIN) of whole frames
+later are noted (hides) and the player never shows them (DisplayHold matches its frames to them; FFmpeg is told to
+hand them out at all, low_latency_player.OUTPUT_CORRUPT). A whole key frame (asked
+for at once, as before) ends the wait sooner. FREEZE_MAX_S still bounds it.
+
 Pulled video (owner, 2026-12-05: spares in every way of connecting): the station's own RTSP client
 (rtsp_udp) gets the camera's RTP on its own socket and hands it here the same way; the main player's relay is
 kept in PULLED so the link figures and the spares work for it too.
@@ -24,6 +33,7 @@ kept in PULLED so the link figures and the spares work for it too.
 
 from __future__ import annotations
 
+import collections
 import heapq
 import socket
 import struct
@@ -80,6 +90,7 @@ class RtpStats:
         self._frame_bytes = 0
         self._frame_key = False
         self._key_sizes: list[int] = []
+        self.frame_step = None  # RTP ticks from one frame to the next
         self._window_from = None  # when the current window started (the first one counts as a second)
         self._reset_window()
         self._restarted = False
@@ -130,6 +141,8 @@ class RtpStats:
                     self._key_sizes = (self._key_sizes + [self._frame_bytes])[-4:]
                 elif len(self._sizes) < 1000:
                     self._sizes.append(self._frame_bytes)
+            if self._frame_ts is not None and 0 < (ts - self._frame_ts) & TS_MASK < CLOCK_HZ:
+                self.frame_step = (ts - self._frame_ts) & TS_MASK  # one frame in RTP ticks (1500 at 60 fps)
             self._frame_ts, self._frame_bytes, self._frame_key = ts, 0, False
         self._frame_bytes += max(0, size)
         self._frame_key = self._frame_key or key
@@ -167,6 +180,13 @@ class RtpStats:
         return max(0.25, now - self._window_from)
 
 
+# How long the screen waits after a broken frame while intra refresh heals it: waves, then a few frames more. Two
+# waves: an encoder's stripes are not tight (x265's leak; measured offline: one wave leaves a visible smear); the
+# full frame asked for at once (≈0.1–0.2 s) usually ends the wait long before. Test day: the SSC30KQ's own.
+HEAL_WAVES = 2
+HEAL_MARGIN = 3
+HELD_KEEP = 512  # how many hidden frames' timestamps the player can still ask about
+TS_MASK = 0xFFFFFFFF
 FREEZE_MAX_S = 1.5  # the longest the picture waits for a clean key frame (the player gives up at 2 s)
 # Who wants to know that a frame was hidden (main.py: ask the active camera for a key frame); called with the
 # relay, from the relay's thread.
@@ -174,7 +194,8 @@ DAMAGE = {"listener": None}
 
 
 class FrameGate:
-    """Whole frames only; after a gap nothing until a whole key frame (at most FREEZE_MAX_S)."""
+    """Whole frames only; after a gap nothing until a whole key frame (at most FREEZE_MAX_S). With intra refresh
+    (refresh_frames set) every frame goes on and the broken ones until the wave healed them are only noted."""
 
     def __init__(self, codec="h265", clock=time.monotonic, max_freeze_s=FREEZE_MAX_S):
         self._codec = codec if codec in CODEC_NAMES else "h265"
@@ -187,6 +208,10 @@ class FrameGate:
         self._last_seq = None
         self.frozen_since = None
         self.thawed_at = None  # when the last pause ended (the «⏸ втрати» mark stays a moment longer)
+        self.refresh_frames = None  # intra refresh: frames one wave takes (None: the camera sends full frames)
+        self._heal_left = 0
+        self._held = collections.deque()
+        self._held_set = set()
         self._reset_window()
 
     def _reset_window(self):
@@ -233,9 +258,41 @@ class FrameGate:
             hidden = hidden or h
         return out, hidden
 
+    def hides(self, ts) -> bool:
+        """The frame with this RTP timestamp went to the decoder only (intra refresh): never on the screen."""
+        return ts in self._held_set
+
+    def _hold(self, ts):
+        self._held.append(ts)
+        self._held_set.add(ts)
+        while len(self._held) > HELD_KEEP:
+            self._held_set.discard(self._held.popleft())
+
+    def _thaw(self, now):
+        self.counts["frozenMs"] += (now - self.frozen_since) * 1000
+        self.frozen_since, self.thawed_at = None, now
+
+    def _finish_healing(self, frame, bad, key, now):
+        """Intra refresh: every frame goes on; from a broken one until the wave covered it the screen waits."""
+        if bad:
+            if self.frozen_since is None:
+                self.frozen_since = now
+                self.counts["freezes"] += 1
+            self._heal_left = self.refresh_frames * HEAL_WAVES + HEAL_MARGIN
+        elif self.frozen:
+            self._heal_left -= 1
+            if key or self._heal_left <= 0 or now - self.frozen_since > self.max_freeze_s:
+                self._thaw(now)
+        if self.frozen:
+            self.counts["hiddenFrames"] += 1
+            self._hold(parse_rtp(frame[0][0])[1])
+        return frame, bad
+
     def _finish(self, bad, now):
         frame, self._frame, self._bad = self._frame, [], False
         key = any(starts_keyframe(p[12 + 4 * (p[0] & 0x0F) :], self._codec) for p, _ in frame)
+        if self.refresh_frames:
+            return self._finish_healing(frame, bad, key, now)
         if not bad and (not self.frozen or key):
             if self.frozen:
                 self.counts["frozenMs"] += (now - self.frozen_since) * 1000
@@ -359,6 +416,7 @@ class RtpRelay:
         self._smoother = Smoother() if smoothing else Smoother(max_ms=0.0)
         self._fec = video_fec.FecReceiver()
         self._gate = FrameGate(codec, clock=clock)
+        self.sent_ts = None  # the RTP timestamp of the last frame handed to the player whole (its last packet)
         self._lock = threading.Lock()
         self._sock = None
         self._thread = None
@@ -396,6 +454,8 @@ class RtpRelay:
                 out.sendto(data, target)
             except OSError:
                 pass
+            if data[1] & 0x80:  # a frame's last packet: the player can have this frame now (DisplayHold)
+                self.sent_ts = struct.unpack_from("!I", data, 4)[0]
 
         pacer = _PacedSender(send, self._clock)
         last_at = 0.0
@@ -458,6 +518,20 @@ class RtpRelay:
             pacer.schedule(at, data)
         return at
 
+    def set_refresh(self, frames):
+        """The camera's intra refresh: frames one wave takes (None/0: it sends full frames, the old way)."""
+        frames = int(frames) if frames else None
+        with self._lock:
+            self._gate.refresh_frames = frames if frames and frames > 0 else None
+
+    @property
+    def refresh_frames(self):
+        return self._gate.refresh_frames
+
+    def hides(self, ts) -> bool:
+        """This frame (RTP timestamp) went to the decoder only, to heal the picture: the player never shows it."""
+        return self._gate.hides(ts)
+
     @property
     def frozen(self) -> bool:
         """The screen keeps the last clean frame now (a hidden broken frame, waiting for a key frame)."""
@@ -480,6 +554,10 @@ class RtpRelay:
             now = self._clock()
             result = self._stats.window(now)
             result.update(self._gate.window(now))
+            frames, step = self._gate.refresh_frames, self._stats.frame_step
+            result["refreshFrames"] = frames
+            # How long one wave of the camera's intra refresh takes («Зв’язок»: instead of «повний кадр кожні N с»).
+            result["refreshS"] = round(frames * step / CLOCK_HZ, 2) if frames and step else None
             # The hold follows the unevenness measured over the last second.
             self._smoother.set_jitter(result["jitterMs"])
             result["smoothingMs"] = round(self._smoother.delay_ms)
@@ -496,6 +574,38 @@ class RtpRelay:
         if self._thread is not None:
             self._thread.join(timeout=1)
             self._thread = None
+
+
+class DisplayHold:
+    """Which of the player's decoded frames the relay hid (intra refresh healing). FFmpeg numbers a frame by its RTP
+    timestamp minus the first one it got; the relay knows the timestamp of the last frame it handed over, which is
+    never older than the frame being decoded. So that difference is an upper bound of FFmpeg's first timestamp and its
+    smallest value over a few frames is the exact one."""
+
+    def __init__(self):
+        self.base = None
+
+    def reset(self):
+        self.base = None
+
+    def hidden(self, relay, seconds) -> bool:
+        sent = getattr(relay, "sent_ts", None)
+        if seconds is None or sent is None or not getattr(relay, "refresh_frames", None):
+            return False
+        pts = round(seconds * CLOCK_HZ)
+        guess = (sent - pts) & TS_MASK
+        if self.base is None:
+            self.base = guess
+        else:
+            ahead = _ts_after(guess, self.base)
+            if ahead < 0 or ahead > CLOCK_HZ:  # closer to the truth, or a new stream (start again)
+                self.base = guess
+        return relay.hides((self.base + pts) & TS_MASK)
+
+
+def _ts_after(a: int, b: int) -> int:
+    d = (a - b) & TS_MASK
+    return d - 0x100000000 if d >= 0x80000000 else d
 
 
 # The main player's pulled video (rtsp_udp): its relay, for the link figures and the spares.

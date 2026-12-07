@@ -73,6 +73,16 @@ VARIANTS = {
     "bilinear": {"scale": "bilinear"},
     "cas": {"post": "cas=0.5"},  # the station sharpening after decoding
 }
+# Full frames against intra refresh (owner, 2026-12-07: «ривки раз на секунду» on our firmware), at the camera's own
+# settings (720p60). «starved»: a full frame every second with its quality 12 QP below the others, as Waybeam's
+# qpDelta −12 does (x265's ipratio is the same lever: I-QP = P-QP − 6·log2(ipratio)); «gop1»: the same frame not
+# starved (qpDelta 0); «refresh»: our firmware now — intra refresh over 0.4 s (a 23-frame wave), no full frames.
+KEYFRAME_RUNS = {
+    "starved": {"gop": 1.0, "ipratio": 0.25},
+    "gop1": {"gop": 1.0},
+    "refresh": {"refresh": True, "gop": 0.4},
+}
+KEYFRAME_BITRATES = (2000, 4096)
 # The ladder in the station now (video_presets.build_ladder, 2.0.53): 720p always, 30 fps under 3 Mbit/s.
 CURRENT = {500: ("1280x720", 30, 0.5), 1000: ("1280x720", 30, 2.0), 2000: ("1280x720", 30, 0.5),
            3000: ("1280x720", 60, 1.0)}  # fmt: skip
@@ -198,10 +208,29 @@ def x265_params(kbps, fps, opts):
         params += [f"keyint={keyint}", f"min-keyint={keyint}", "intra-refresh=1", "open-gop=0"]
     else:
         params += [f"keyint={keyint}", f"min-keyint={keyint}", "open-gop=0"]
+    if opts.get("ipratio"):
+        params.append(f"ipratio={opts['ipratio']}")
     return ":".join(params)
 
 
-def frame_sizes(ffprobe, path, fps):
+def periodic_dip(scores, period):
+    """How far the picture drops once per period (the «blur once a second»): the mean score minus the worst mean
+    of one position in the period (over whole periods only)."""
+    whole = len(scores) // period * period
+    if period < 2 or whole < 2 * period:
+        return 0.0
+    phases = [statistics.fmean(scores[i:whole:period]) for i in range(period)]
+    return round(statistics.fmean(scores[:whole]) - min(phases), 2)
+
+
+def key_to_mean(sizes, keyint):
+    """The full frame's size against an ordinary one («Розмір кадру» in the station)."""
+    keys = [s for i, s in enumerate(sizes) if i % keyint == 0 and i]
+    others = [s for i, s in enumerate(sizes) if i % keyint]
+    return round(statistics.fmean(keys) / statistics.fmean(others), 2) if keys and others else None
+
+
+def frame_sizes(ffprobe, path, fps, keyint=0):
     text = run([ffprobe, "-v", "error", "-f", "hevc", "-show_entries", "packet=size", "-of", "csv=p=0", str(path)])
     sizes = [int(line) for line in text.split() if line.strip().isdigit()]
     if not sizes:
@@ -215,6 +244,7 @@ def frame_sizes(ffprobe, path, fps):
         "peakToMean": round(max(sizes) / mean, 2),
         "p99ToMean": round(sorted(sizes)[int(len(sizes) * 0.99) - 1] / mean, 2),
         "burst100msKbit": round(burst * 8 / 1000),
+        **({"keyToMean": key_to_mean(sizes, keyint)} if keyint else {}),
     }
 
 
@@ -268,8 +298,13 @@ def one(work: Path, ffmpeg, ffprobe, scene, ref: Path, rate, kbps, size, fps, op
     run([ffmpeg, "-v", "error", "-r", str(fps), "-f", "hevc", "-i", str(stream), "-i", str(ref),
          "-lavfi", graph, "-f", "null", "-"])  # fmt: skip
     result = {"id": name, "scene": scene, "refFps": rate, "kbps": kbps, "size": size, "fps": fps, **opts}
-    result.update(summarize(vmaf_frames(log), fps if per_frame else rate))
-    result.update(frame_sizes(ffprobe, stream, fps))
+    scored = vmaf_frames(log)
+    result.update(summarize(scored, fps if per_frame else rate))
+    keyint = max(1, round(opts["gop"] * fps))
+    if per_frame:
+        # Once a second (the period of a full frame; intra refresh shows none there, its wave is shorter).
+        result["periodDip"] = periodic_dip([v for v, _ in scored], fps)
+    result.update(frame_sizes(ffprobe, stream, fps, 0 if opts["refresh"] else keyint))
     keep = work / "streams"
     keep.mkdir(exist_ok=True)
     os.replace(stream, keep / stream.name)
@@ -296,6 +331,11 @@ def plan(stage, work, bitrates=BITRATES, top=2, variants=None):
             for kbps, (size, fps, gop) in CURRENT.items():
                 if fps <= rate:
                     jobs.append((scene, ref, rate, kbps, size, fps, {**BASE, "gop": gop}))
+        elif stage == "keyframes":
+            if rate >= 60:
+                for kbps in KEYFRAME_BITRATES:
+                    for change in KEYFRAME_RUNS.values():
+                        jobs.append((scene, ref, rate, kbps, "1280x720", 60, {**BASE, **change, "score": "frames"}))
         elif stage == "lowfps":
             for kbps in LOW_BITRATES:
                 for fps in LOW_FRAME_RATES:
@@ -385,6 +425,32 @@ def low_fps_section(results, rate):
     return lines + ["", yaw_table()]
 
 
+def keyframes_section(results, rate):
+    rows = []
+    for kbps in KEYFRAME_BITRATES:
+        for label, change in KEYFRAME_RUNS.items():
+            hit = [r for r in results if r.get("refFps") == rate and r["fps"] == 60 and r["kbps"] == kbps
+                   and matches(r, {**BASE, **change, "score": "frames"})]  # fmt: skip
+            if hit:
+                mean = {k: round(statistics.fmean(r.get(k) or 0 for r in hit), 2)
+                        for k in ("periodDip", "motionVmaf", "motionP5", "peakToMean", "burst100msKbit")}  # fmt: skip
+                key = [r["keyToMean"] for r in hit if r.get("keyToMean")]
+                rows.append((kbps, label, mean, round(statistics.fmean(key), 2) if key else None, len(hit)))
+    if not rows:
+        return []
+    names = {"starved": "повний кадр щосекунди, qpDelta −12 (було)", "gop1": "повний кадр щосекунди, qpDelta 0",
+             "refresh": "intra refresh, хвиля 0,4 с (тепер)"}  # fmt: skip
+    lines = ["", f"### Повні кадри проти intra refresh, 720p60 (відео {rate} к/с)", ""]
+    lines += ["«Провал раз на секунду» — наскільки VMAF кадру в найгіршому місці секунди нижчий за середній (ривок",
+              "/розмиття раз на секунду); «повний / звичайний» — розмір повного кадру проти звичайного.", ""]  # fmt: skip
+    lines += ["| Мбіт/с | як | провал раз на секунду | у русі (p5) | пік кадру / середній | макс. за 100 мс, кбіт |"
+              " повний / звичайний |", "|---|---|---|---|---|---|---|"]  # fmt: skip
+    for kbps, label, m, key, _ in rows:
+        lines.append(f"| {kbps / 1000:g} | {names[label]} | {m['periodDip']} | {m['motionVmaf']} ({m['motionP5']}) |"
+                     f" {m['peakToMean']} | {m['burst100msKbit']:g} | {key if key is not None else '—'} |")  # fmt: skip
+    return lines
+
+
 def yaw_table() -> str:
     """How far the picture jumps between two frames on a fast yaw, in parts of the screen's width."""
     rows = ["| к/с | " + " | ".join(f"поворот {d}°/с" for d in YAW_DEG_S) + " |", "|---|" + "---|" * len(YAW_DEG_S)]
@@ -452,6 +518,7 @@ def report(work: Path) -> str:
                         f" {row['worstSecond'] - ref['worstSecond']:+.1f} | {row.get('peakToMean', '')} |"
                     )
         lines += low_fps_section(results, rate)
+        lines += keyframes_section(results, rate)
         lines += ["", f"### Сцени окремо (відео {rate} к/с; найкращий вибір бітрейту: у русі, p5)", ""]
         lines += ["| сцена | " + " | ".join(f"{k / 1000:g} Мбіт/с" for k in BITRATES) + " |"]
         lines += ["|---|" + "---|" * len(BITRATES)]
@@ -474,7 +541,7 @@ def main(argv=None):
     sub = parser.add_subparsers(dest="cmd", required=True)
     sub.add_parser("prepare")
     run_p = sub.add_parser("run")
-    run_p.add_argument("--stage", choices=("base", "variants", "lowfps"), default="base")
+    run_p.add_argument("--stage", choices=("base", "variants", "lowfps", "keyframes"), default="base")
     run_p.add_argument("--jobs", type=int, default=3)
     run_p.add_argument("--bitrates", default="", help="variants on these kbit/s only, e.g. 1000,2000")
     run_p.add_argument("--top", type=int, default=2, help="variants on this many best size/frame-rate choices")

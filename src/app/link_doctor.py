@@ -181,6 +181,8 @@ class LinkDoctor(QObject):
             "kbps": stream.get("kbps", 0),
             "codec": stream.get("codec", ""),
             "keyframeS": stream.get("keyframeS"),
+            # The camera's intra refresh: one wave in seconds (no periodic full frames then), else None.
+            "refreshS": stream.get("refreshS"),
             # The full frame's size against an ordinary one (KB): a starved key frame blurs the picture.
             "keyframeKb": stream.get("keyframeKb"),
             "frameKb": stream.get("frameKb"),

@@ -364,6 +364,107 @@ def test_without_a_key_frame_the_pause_ends_after_freeze_max():
     assert len(out) == 4 and not gate.frozen, "the player must never time out on a pause"
 
 
+def healing_gate(wave=5):
+    from rtp_relay import FrameGate
+
+    gate = FrameGate(clock=lambda: 0.0)
+    gate.refresh_frames = wave
+    return gate
+
+
+def feed_frame(gate, packets, now, drop=()):
+    out, hidden = [], False
+    for i, p in enumerate(packets):
+        if i in drop:
+            continue
+        got, h = gate.feed(p, now, now)
+        out += [parse_rtp(g)[0] for g, _ in got]
+        hidden = hidden or h
+    return out, hidden
+
+
+def test_with_intra_refresh_every_frame_goes_on_and_the_screen_waits_two_waves():
+    """Owner, 2026-12-07: the camera heals a lost packet by its intra-refresh wave, but only when the decoder gets
+    every frame; the broken frame and the ones until the wave healed it are decoded, never shown."""
+    from rtp_relay import HEAL_MARGIN, HEAL_WAVES
+
+    gate, seq, ts = healing_gate(wave=5), 0, 0
+    got, _ = feed_frame(gate, frame(seq, ts, key=True), 0.0)
+    assert len(got) == 4 and not gate.hides(ts)
+    seq, ts = seq + 4, ts + 1500
+    got, hidden = feed_frame(gate, frame(seq, ts), 0.02, drop={1})
+    assert got == [seq, seq + 2, seq + 3], "the broken frame goes to the decoder too (the wave heals it)"
+    assert hidden and gate.frozen and gate.hides(ts), "…and is never shown; the station asks for a full frame"
+    hold = 5 * HEAL_WAVES + HEAL_MARGIN
+    for n in range(1, hold + 2):
+        seq, ts = seq + 4, ts + 1500
+        got, hidden = feed_frame(gate, frame(seq, ts), 0.02 + n / 60)
+        assert len(got) == 4 and not hidden
+        assert gate.hides(ts) == (n < hold), f"frame {n} after the broken one"
+    assert not gate.frozen
+    window = gate.window(1.0)
+    assert window["freezes"] == 1 and window["hiddenFrames"] == hold
+
+
+def test_with_intra_refresh_a_full_frame_asked_for_ends_the_wait_at_once():
+    gate, seq, ts = healing_gate(wave=30), 0, 0
+    feed_frame(gate, frame(seq, ts, key=True), 0.0)
+    feed_frame(gate, frame(4, 1500), 0.02, drop={2})
+    feed_frame(gate, frame(8, 3000), 0.04)
+    assert gate.hides(3000)
+    feed_frame(gate, frame(12, 4500, key=True), 0.12)
+    assert not gate.frozen and not gate.hides(4500), "the full frame is shown: the pause took 0.1 s, not a wave"
+
+
+def test_with_intra_refresh_another_loss_starts_the_wait_again_and_freeze_max_still_bounds_it():
+    from rtp_relay import FREEZE_MAX_S
+
+    gate, seq = healing_gate(wave=5), 0
+    feed_frame(gate, frame(0, 0, key=True), 0.0)
+    now, ts = 0.0, 0
+    for n in range(1, 200):  # a loss in every 4th frame: never two clean waves in a row
+        seq, ts, now = seq + 4, ts + 1500, n / 60
+        feed_frame(gate, frame(seq, ts), now, drop={1} if n % 4 == 1 else ())
+        if not gate.frozen:
+            break
+    assert FREEZE_MAX_S <= now < FREEZE_MAX_S + 0.1, "the picture is never held longer than FREEZE_MAX_S"
+
+
+def test_the_player_matches_its_frames_to_the_hidden_ones():
+    """FFmpeg numbers frames from the first timestamp it got; DisplayHold finds that from the relay's last frame."""
+    from rtp_relay import DisplayHold
+
+    class Relay:
+        refresh_frames = 20
+        sent_ts = None
+        hidden = {4_000_000_000 + 1500 * 7 & 0xFFFFFFFF}
+
+        def hides(self, ts):
+            return ts in self.hidden
+
+    relay, hold = Relay(), DisplayHold()
+    first = 4_000_000_000
+    seen = []
+    for n in range(12):
+        # The player decodes frame n while the relay may already have handed over the next one.
+        relay.sent_ts = (first + 1500 * (n + (1 if n % 3 == 0 else 0))) & 0xFFFFFFFF
+        seen.append(hold.hidden(relay, n * 1500 / 90_000))
+    assert seen.index(True) == 7 and seen.count(True) == 1, "exactly the hidden frame, across the 32-bit wrap"
+    relay.refresh_frames = None
+    assert not hold.hidden(relay, 7 * 1500 / 90_000), "a camera without intra refresh: nothing is held here"
+
+
+def test_the_relay_tells_the_wave_in_seconds():
+    relay = RtpRelay(0, 0, clock=lambda: 0.0)
+    for n in range(3):
+        relay._stats.feed(packet(n, ts=n * 1500), 0.0)
+    relay.set_refresh(23)
+    window = relay.window()
+    assert window["refreshFrames"] == 23 and window["refreshS"] == 0.38
+    relay.set_refresh(None)
+    assert relay.window()["refreshS"] is None
+
+
 def test_the_relay_hides_a_broken_frame_and_asks_for_a_key_frame():
     import rtp_relay
 

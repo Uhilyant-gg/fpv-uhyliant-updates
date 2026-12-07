@@ -12,6 +12,12 @@ Our own firmware (own_firmware; Waybeam instead of majestic) keeps one destinati
 ``outgoing.enabled``, in /etc/waybeam.json; its S01uhforget empties them at every power-on. The same commands work on
 both: on a camera with /etc/waybeam.json they set it with json_cli and restart Waybeam, and the read answers in the
 same «outgoing:» form, so every caller stays as it is.
+
+The same write keeps our firmware's video on intra refresh (owner, 2026-12-07): ``video0.resilience`` «uhyliant» (no
+periodic full frames, a wave heals losses; our image from 0.2.3 knows it, an older one falls back to «off») and
+``video0.qpDelta`` 0 (a full frame asked for after a loss is as sharp as the others, never Waybeam's starved −12). An
+update that keeps the settings (sysupgrade without -n) keeps the old waybeam.json too: this sets them on every camera
+at the next connect, with the restart the address needs anyway.
 """
 
 from __future__ import annotations
@@ -21,6 +27,8 @@ import re
 CONFIG = "/etc/majestic.yaml"
 OWN_CONFIG = "/etc/waybeam.json"  # our own firmware
 OWN = f"[ -f {OWN_CONFIG} ]"
+# Our firmware's video settings the station owns (Waybeam's keys; see above).
+OWN_VIDEO = (("video0.resilience", "uhyliant"), ("video0.qpDelta", "0"))
 OWN_RESTART = "for s in /etc/init.d/S*waybeam*; do [ -x \"$s\" ] && \"$s\" restart >/dev/null 2>&1; done; true"
 _TARGET = re.compile(r"udp://[A-Za-z0-9.-]+:\d{4,5}")
 
@@ -48,9 +56,10 @@ def set_command(target: str) -> str:
     firmware: Waybeam's outgoing.server, then Waybeam restarts."""
     if not _TARGET.fullmatch(str(target or "")):
         raise ValueError("target-invalid")
+    video = "".join(f" && json_cli -s .{key} {value} -i {OWN_CONFIG}" for key, value in OWN_VIDEO)
     own = (
         f"json_cli -s .outgoing.server '{target}' -i {OWN_CONFIG}"
-        f" && json_cli -s .outgoing.enabled true -i {OWN_CONFIG} && {OWN_RESTART}"
+        f" && json_cli -s .outgoing.enabled true -i {OWN_CONFIG}{video} && {OWN_RESTART}"
     )
     return (
         f"if {OWN}; then {own}; else touch {CONFIG} && {_DROP} > {CONFIG}.uh"
