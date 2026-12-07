@@ -53,6 +53,7 @@ LIST_COMMAND = "ls /dev/ttyAMA* /dev/ttyS* 2>/dev/null; echo ---; cat /proc/cmdl
 # "Which flight controller are you?" in MSP v1, written as octal for busybox printf.
 MSP_ASK = "\\044\\115\\074\\000\\002\\002"
 MAVLINK_LOCAL_PORT = 14550
+WAITING_MAX = 256 * 1024  # the controller's bytes waiting for the screen's thread (≈50 s of MSP OSD at 5 KB/s)
 # The readers the station left on the camera last time (a dropped SSH session may leave them running).
 PID_FILE = "/tmp/fpv-uhyliant-fc.pid"
 STOP_OLD = f"[ -f {PID_FILE} ] && kill $(cat {PID_FILE}) 2>/dev/null; rm -f {PID_FILE}"
@@ -187,7 +188,7 @@ class FcLinkRuntime(QObject):
 
     changed = Signal()
     _detected = Signal(str, object)
-    _data = Signal(int, bytes)
+    _data = Signal(int)  # «bytes are waiting» (_waiting), at most one at a time
     rawData = Signal(bytes)  # everything the flight controller sends (for the port bridge)
     _ended = Signal(int)
     _audited = Signal(object)
@@ -223,6 +224,10 @@ class FcLinkRuntime(QObject):
         self._shell = None
         self._searched_at = {}
         self._udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self._waiting_lock = threading.Lock()
+        self._waiting = bytearray()  # the controller's bytes the screen's thread has not taken yet
+        self._waiting_gen = None
+        self.dropped_bytes = 0
         self._detected.connect(self._apply_detected)
         self._data.connect(self._route)
         self._ended.connect(self._stream_ended)
@@ -601,7 +606,7 @@ class FcLinkRuntime(QObject):
                     data = channel.recv(4096)
                     if not data:
                         break
-                    self._data.emit(generation, bytes(data))
+                    self._received(generation, data)
             except Exception:
                 pass
             self._ended.emit(generation)
@@ -641,8 +646,32 @@ class FcLinkRuntime(QObject):
         elif self._channel is not None and (self._link() or {}).get("protocol") == "MSP":
             self._poll.start()
 
-    def _route(self, generation, data):
-        if generation != self._generation:
+    def _received(self, generation, data):
+        """In the reading thread: the bytes wait in one buffer and the screen's thread is woken once.
+
+        One queued event per chunk (2.0.62) kept every chunk while the screen's thread was busy; now the
+        waiting bytes are joined and bounded (the oldest dropped: the parsers find the next frame by themselves).
+        """
+        with self._waiting_lock:
+            if self._waiting_gen != generation:
+                self._waiting.clear()
+                self._waiting_gen = generation
+            first = not self._waiting
+            self._waiting += data
+            extra = len(self._waiting) - WAITING_MAX
+            if extra > 0:
+                del self._waiting[:extra]
+                self.dropped_bytes += extra
+        if first:
+            self._data.emit(generation)
+
+    def _route(self, generation):
+        with self._waiting_lock:
+            if self._waiting_gen != generation:
+                return
+            data = bytes(self._waiting)
+            self._waiting.clear()
+        if generation != self._generation or not data:
             return
         self.rawData.emit(bytes(data))
         protocol = (self._link() or {}).get("protocol")
@@ -651,10 +680,11 @@ class FcLinkRuntime(QObject):
             self._state = "streaming"
             self.changed.emit()
         if protocol == "MAVLink":
-            try:
-                self._udp.sendto(data, ("127.0.0.1", MAVLINK_LOCAL_PORT))
-            except OSError:
-                pass
+            for at in range(0, len(data), 4096):  # datagrams as the reading thread got them
+                try:
+                    self._udp.sendto(data[at : at + 4096], ("127.0.0.1", MAVLINK_LOCAL_PORT))
+                except OSError:
+                    pass
         elif protocol == "MSP" and self._msp is not None:
             self._msp.feed(data)
         elif protocol == "CRSF" and self._crsf is not None:

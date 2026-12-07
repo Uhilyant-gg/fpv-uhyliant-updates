@@ -14,6 +14,7 @@ import time
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 from PySide6.QtMultimedia import QVideoSink
+from frame_tap import LatestFrame
 
 FLASHES = 10
 MIN_MS, MAX_MS = 15, 2000
@@ -70,6 +71,7 @@ class VideoDelayMeter(QObject):
         self._clock = clock
         self._wall = wall or (lambda: time.strftime("%H:%M"))
         self._sink = None
+        self._frame_tap = LatestFrame(self._frame, self)
         self._running = False
         self._bright = False
         self._timer_state = FlashTimer()
@@ -112,16 +114,8 @@ class VideoDelayMeter(QObject):
 
     @Slot(QVideoSink)
     def setVideoSink(self, sink):
-        if sink is self._sink:
-            return
-        if self._sink is not None:
-            try:
-                self._sink.videoFrameChanged.disconnect(self._frame)
-            except (RuntimeError, TypeError):
-                pass
         self._sink = sink
-        if sink is not None and self._running:
-            sink.videoFrameChanged.connect(self._frame)
+        self._frame_tap.watch(sink if self._running else None)  # only the newest frame waits (frame_tap)
 
     @Slot()
     def start(self):
@@ -133,10 +127,7 @@ class VideoDelayMeter(QObject):
         self._timer_state = FlashTimer()
         self._started = self._clock()
         self._message = "Наведіть камеру на білий квадрат, щоб він був посередині картинки"
-        try:
-            self._sink.videoFrameChanged.connect(self._frame)
-        except (RuntimeError, TypeError):
-            pass
+        self._frame_tap.watch(self._sink)
         self._timer.start(1200)
         self.changed.emit()
 
@@ -149,10 +140,7 @@ class VideoDelayMeter(QObject):
             return
         self._running, self._bright = False, False
         self._timer.stop()
-        try:
-            self._sink.videoFrameChanged.disconnect(self._frame)
-        except (RuntimeError, TypeError, AttributeError):
-            pass
+        self._frame_tap.watch(None)
         samples = self._timer_state.samples
         if message == "" and len(samples) >= 5:
             self._result_ms = round(statistics.median(samples))
