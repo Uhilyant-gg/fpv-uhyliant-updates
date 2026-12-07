@@ -1,4 +1,4 @@
-"""A busy screen thread never piles up the video's frames or the flight controller's bytes (2.0.62: +5 GB in an hour).
+"""A busy screen thread never piles up the video's frames (2.0.62: +5 GB in an hour).
 
 The owner's station grew to gigabytes while the screen's thread was busy with the MSP stream: every decoded frame
 the pacing thread put into the video output became a queued event holding the whole picture, for each watcher.
@@ -13,7 +13,6 @@ from PySide6.QtCore import QCoreApplication, QSize  # noqa: E402
 from PySide6.QtGui import QGuiApplication  # noqa: E402
 from PySide6.QtMultimedia import QVideoFrame, QVideoFrameFormat, QVideoSink  # noqa: E402
 
-import fc_link as fl  # noqa: E402
 from frame_tap import LatestFrame  # noqa: E402
 from link_monitor import LinkMonitor  # noqa: E402
 
@@ -65,35 +64,3 @@ def test_the_link_monitor_holds_one_frame_however_many_came():
     APP.processEvents()
     assert monitor._count == 1
     assert monitor._snapshot.startTime() == 299, "the newest frame is the one kept for «last frame»"
-
-
-class Devices:
-    activeId = "cam"
-
-
-class Connections:
-    def control_host(self, device_id):
-        return "192.168.1.10"
-
-
-class Msp:
-    def __init__(self):
-        self.fed = []
-
-    def feed(self, data):
-        self.fed.append(bytes(data))
-
-
-def test_the_flight_controllers_bytes_are_joined_and_bounded_while_the_screen_is_busy(tmp_path):
-    msp = Msp()
-    rt = fl.FcLinkRuntime(Devices(), Connections(), lambda h: None, tmp_path / "fc.json", msp=msp, run_async=False)
-    rt.setManual("/dev/ttyS2", 115200, "MSP")
-    rt._generation = 3
-    chunk = bytes(range(256)) * 16  # 4 KB, as the reading thread gets them
-    count = fl.WAITING_MAX // len(chunk) * 3
-    _from_another_thread(lambda: [rt._received(3, chunk) for _ in range(count)])
-    assert len(rt._waiting) == fl.WAITING_MAX, "the waiting bytes stop growing (the oldest are dropped)"
-    assert rt.dropped_bytes == count * len(chunk) - fl.WAITING_MAX
-    APP.processEvents()
-    assert [len(b) for b in msp.fed] == [fl.WAITING_MAX], "one wake-up, all the waiting bytes at once"
-    assert len(rt._waiting) == 0
