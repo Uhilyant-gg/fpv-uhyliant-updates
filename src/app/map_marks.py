@@ -34,6 +34,9 @@ class MapMarksRuntime(QObject):
         self._path = Path(store_path)
         self._marks = self._load()
         self._message = ""
+        # What the last removal took, for «Скасувати»: [(index, mark), ...] in index order.
+        self._undo: list[tuple[int, dict]] = []
+        self._undo_text = ""
 
     def _load(self) -> list[dict]:
         try:
@@ -69,6 +72,11 @@ class MapMarksRuntime(QObject):
     def message(self):
         return self._message
 
+    @Property(str, notify=changed)
+    def undoText(self):
+        """«Точку 3 видалено» while the last removal can still be undone, else empty."""
+        return self._undo_text if self._undo else ""
+
     @Slot(str)
     def copyText(self, text):
         """Coordinates to the clipboard (a click on them on the map)."""
@@ -100,6 +108,8 @@ class MapMarksRuntime(QObject):
             self._message = f"Можна мати до {MAX_MARKS} точок: видаліть зайві."
             self.changed.emit()
             return False
+        # A new point may take a removed one's name: the removal can no longer be undone.
+        self._undo, self._undo_text = [], ""
         name = (str(name or "").strip()[:20]) or self._next_name()
         self._marks.append({"name": name, "lat": lat, "lon": lon, "mgrs": mgrs.to_mgrs(lat, lon)})
         self._message = f"Точку {name} додано"
@@ -129,7 +139,40 @@ class MapMarksRuntime(QObject):
     @Slot(int)
     def remove(self, index):
         if 0 <= index < len(self._marks):
-            del self._marks[index]
+            mark = self._marks.pop(index)
+            self._undo, self._undo_text = [(index, mark)], f"Точку {mark['name']} видалено"
             self._message = ""
             self._save()
+            self.changed.emit()
+
+    @Slot()
+    def clear(self):
+        """Every point off the map (the pilot confirmed it); «Скасувати» brings them back."""
+        if not self._marks:
+            return
+        count = len(self._marks)
+        self._undo = list(enumerate(self._marks))
+        self._undo_text = f"Прибрано точок: {count}"
+        self._marks = []
+        self._message = ""
+        self._save()
+        self.changed.emit()
+
+    @Slot()
+    def undoRemove(self):
+        """The last removal undone: the points back where they were, with their names."""
+        if not self._undo:
+            return
+        for index, mark in self._undo:
+            self._marks.insert(min(index, len(self._marks)), mark)
+        del self._marks[MAX_MARKS:]
+        self._undo, self._undo_text = [], ""
+        self._save()
+        self.changed.emit()
+
+    @Slot()
+    def dropUndo(self):
+        """The «Скасувати» moment is over."""
+        if self._undo:
+            self._undo, self._undo_text = [], ""
             self.changed.emit()
