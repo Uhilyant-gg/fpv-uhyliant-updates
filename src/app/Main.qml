@@ -593,6 +593,12 @@ ApplicationWindow {
                 }
             }
         }
+        ZoneBrackets {
+            objectName: "detachedZoneBrackets"
+            video: detachedPrimaryVideoOut
+            zoom: detachedPrimaryZoom
+            enabled: false
+        }
         OsdOverlay {
             anchors.fill: parent
             anchors.margins: 12
@@ -1207,6 +1213,15 @@ ApplicationWindow {
                         asynchronous: true
                         // Not darkened (owner, 2026-12-05): the last frame as the camera saw it.
                     }
+                }
+                // Where the zone is (owner, 2026-12-07): corner marks over the main video, never inside its layer.
+                ZoneBrackets {
+                    objectName: "mainZoneBrackets"
+                    video: w.setupMode ? setupPicture : videoOut
+                    zoom: w.setupMode ? null : mainZoom
+                    enabled: false
+                    z: (w.setupMode ? setupPicture.z : videoOut.z) + 0.5
+                    opacity: (w.setupMode ? setupPicture.box : videoOut.box) ? 0 : 1
                 }
                 // The older single second stream keeps an output; its window is replaced by the windows below.
                 VideoOutput {

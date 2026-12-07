@@ -72,7 +72,21 @@ Item {
    if (Math.abs(z.targetFactor - Number(zone.f || 3)) > 0.001 && !z.animating) { z.targetFactor = Number(zone.f || 3); z.jump() }
    z.focusOn(p.x, p.y)
   }
+  publishZone()
  }
+ // The part of the main video's frame this window shows, for the corner marks on the main video and the small
+ // overview: taken from the very zoom that cuts the picture here, so they never lag behind it.
+ readonly property Item zoneZoom: detached ? detachedZoom : (live ? outZoom : setupZoom)
+ function publishZone() {
+  if (!isZone || tracker === null) return
+  if (win.open !== true) { tracker.clearShown(); return }
+  var z = zoneZoom, f = Math.max(z.factor, 1)
+  var a = z.itemToFrame(z.rx, z.ry), b = z.itemToFrame(z.rx + 1 / f, z.ry + 1 / f)
+  tracker.setShown(a.x, a.y, b.x - a.x, b.y - a.y)
+ }
+ Connections { target: root.isZone ? root.zoneZoom : null; ignoreUnknownSignals: true; function onRectChanged() { root.publishZone() } }
+ onVisibleChanged: publishZone()
+ Component.onDestruction: if (isZone && tracker !== null) tracker.clearShown()
  onZoneChanged: aimZone()
  onZoneXChanged: aimZone()
  onZoneYChanged: aimZone()
@@ -162,6 +176,31 @@ Item {
   color: "#cc000000"; border.color: "#f5a524"
   Text { id: zoneLostText; anchors.centerIn: parent; text: "ціль втрачено"; color: "#f5a524"; font.pixelSize: 11; font.bold: true }
   HoverHint { text: "Зона не бачить місцевість, за якою стежила: стоїть на останньому місці. Правий клік на відео — нова ціль." }
+ }
+ // Full screen: a small overview of the whole frame in a corner with the zone's part on it (owner, 2026-12-07).
+ Rectangle {
+  id: zoneOverview
+  objectName: "zoneOverview" + root.slot
+  visible: root.isZone && root.fullscreen && !root.detached && root.win.open === true
+  width: Math.round(Math.min(root.width * 0.22, 360)); height: Math.round(width * 9 / 16)
+  anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.rightMargin: 16; anchors.bottomMargin: 64
+  z: 61.8; color: "black"; border.color: "#99ffffff"; border.width: 1
+  // Where the frame lies in the overview (fit): from the video output, or the still photo of the setup screen.
+  readonly property rect box: root.live ? overviewOut.contentRect
+                                        : Qt.rect(overviewPhoto.x + (overviewPhoto.width - overviewPhoto.paintedWidth) / 2,
+                                                  overviewPhoto.y + (overviewPhoto.height - overviewPhoto.paintedHeight) / 2,
+                                                  overviewPhoto.paintedWidth, overviewPhoto.paintedHeight)
+  VideoOutput { id: overviewOut; anchors.fill: parent; anchors.margins: 1; visible: root.live; fillMode: VideoOutput.PreserveAspectFit }
+  FrameMirror { source: root.mainSink; target: overviewOut; active: zoneOverview.visible && root.live }
+  Image { id: overviewPhoto; anchors.fill: parent; anchors.margins: 1; visible: !root.live; source: visible ? "setup-field.jpg" : ""; fillMode: Image.PreserveAspectFit; asynchronous: true }
+  Rectangle {
+   objectName: "zoneOverviewRect" + root.slot
+   readonly property var s: root.tracker ? root.tracker.shown : ({})
+   visible: s.valid === true && zoneOverview.box.width > 0
+   x: 1 + zoneOverview.box.x + s.x * zoneOverview.box.width; y: 1 + zoneOverview.box.y + s.y * zoneOverview.box.height
+   width: Math.max(4, s.w * zoneOverview.box.width); height: Math.max(4, s.h * zoneOverview.box.height)
+   color: "transparent"; border.width: 2; border.color: root.targetLost ? root.amber : "#9cf0b4"
+  }
  }
  Image { // setting up the flight screen: the still picture in place of the stream
   objectName: "extraSetupPicture" + root.slot
