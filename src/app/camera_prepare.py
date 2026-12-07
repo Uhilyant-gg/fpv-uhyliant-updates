@@ -29,6 +29,10 @@ home screen: «ready», or «adding» while the window adds one). A camera a sea
 «Додати»; the window (camera_add) asks for it here (drive) and decides each retry itself. An added camera that
 lost the station's trust (no mark, a foreign one) goes back to «Пристрої» («found»).
 
+A camera of ours on an OLDER build of the pinned family (firmware_pin.update_for: ours or the official one) stays on the
+home screen (owner, 2026-12-07 «Б»): «Є нова прошивка vX · Оновити», flight waits (blockFor state «update»), and one
+«Оновити» (camera_add.update) flashes the pinned build of the same family; a foreign or newer build goes to «Пристрої».
+
 Never while the drone is known armed; an agent already running on the camera (it may fly the drone) is left alone.
 A camera reflashed later is prepared again: devices drops «prepared» when its firmware build changes, and every
 5 minutes the station checks that a prepared camera still takes its own password (a camera reset to the factory
@@ -83,6 +87,7 @@ FLASH_REASON = {
     "no-access": "Станція не може увійти на камеру: пароль не її.",
     "unsafe": "Камера відповідає іншим ключем, ніж раніше: її перепрошили не ми.",
     "firmware": "Прошивка не перевірена: на камері не та версія, яку ставить станція.",
+    "update": "На камері старіша версія прошивки, ніж ставить станція.",
 }
 
 
@@ -163,6 +168,10 @@ class CameraPreparation(QObject):
         self._wg_next = {}  # device id -> not before (the hub's addresses not written yet)
         self._flash = {}  # device id -> {"way": "network" / "adapter", "reason": ...} while it needs flashing
         self._checked = {}  # device id -> when its own password was last checked
+        # Our / the official pinned family on an OLDER build (owner, 2026-12-07 «Б»): the camera stays on the home
+        # screen, flight waits, one «Оновити» (camera_add.update) flashes the pinned build of the same family.
+        self._updates = {}  # device id -> firmware_pin.update_for(...)
+        self._seen_update = {}  # device id -> what the 5-minute check found (from its thread)
         self._run_async = run_async
         self._busy = ""
         self._states = {}  # device id -> "working" / "failed" / "no-access"
@@ -202,6 +211,14 @@ class CameraPreparation(QObject):
         return dict(self._flash.get(str(device_id or ""), {}))
 
     @Slot(str, result="QVariantMap")
+    def updateFor(self, device_id):
+        """{} or, for a camera of ours on an older build of the pinned family: {family, from, to, label}."""
+        return dict(self._updates.get(str(device_id or ""), {}))
+
+    def armed_now(self) -> bool:
+        return self._armed() is True
+
+    @Slot(str, result="QVariantMap")
     def blockFor(self, device_id):
         """Why «Почати політ» waits for this camera (owner, 2026-12-05 «менше кнопок»: the flight screen only gets
         a prepared camera). {} = nothing to wait for: prepared, or a camera the station does not prepare (not in
@@ -212,6 +229,11 @@ class CameraPreparation(QObject):
         if item is None or not self.needs(item) or not _private(self._host(item)) or not self._binary.is_file():
             return {}
         state = self._states.get(device_id, "") or "working"
+        update = self._updates.get(device_id)
+        if update and device_id not in self._driven:
+            # Flight waits for the update (owner, 2026-12-07 «Б»); the card offers «Оновити».
+            text = f"Є нова прошивка {update.get('label', '')} · Оновити"
+            return {"state": "update", "text": text, "problem": False, "update": dict(update)}
         if state == "working":
             return {"state": state, "text": "Готую камеру…", "problem": False}
         out = {"state": state, "text": TEXT.get(state, TEXT["failed"]), "problem": True}
@@ -250,6 +272,8 @@ class CameraPreparation(QObject):
         prepared = (item.get("openipcIdentity") or {}).get("prepared") or {}
         if item.get("deviceGroup") != "01" or item.get("archived"):
             return False
+        if item.get("id") in self._updates:
+            return True  # looked at again until the update is done (or the camera got the pinned build anyway)
         if item.get("onboardingState", "ready") not in ("ready", "adding") and item.get("id") not in self._driven:
             return False
         # Prepared before the flash mark existed (2.0.48+): one reflash by this station (owner, 2026-12-05).
@@ -424,10 +448,12 @@ class CameraPreparation(QObject):
                     self._shell,
                     lambda session: {"state": "done", "release": session.run(firmware_pin.RELEASE_COMMAND)[1]},
                 )
-                if answer.get("state") == "done" and not firmware_pin.release_ok(
-                    answer.get("release", ""), virtual=bool(self._is_virtual(host))
-                ):
-                    state = "firmware"
+                release, virtual = answer.get("release", ""), bool(self._is_virtual(host))
+                if answer.get("state") == "done" and not firmware_pin.release_ok(release, virtual=virtual):
+                    update = firmware_pin.update_for(release, virtual=virtual)
+                    if update:
+                        self._seen_update[device_id] = update
+                    state = "update" if update else "firmware"
         except Exception:  # noqa: BLE001 - looked at again in 5 minutes
             state = "unreachable"
         finally:
@@ -439,6 +465,11 @@ class CameraPreparation(QObject):
 
     def _recheck_done(self, device_id, state):
         self._busy = ""
+        if state == "update":
+            # Stays on the home screen (owner, 2026-12-07 «Б»): «Є нова прошивка · Оновити», flight waits.
+            self._note_update(device_id, self._seen_update.pop(device_id, None) or {"label": ""})
+            self.changed.emit()
+            return
         if state in ("refused", "firmware") and self._armed() is not True:
             # Prepared again: «firmware» ends in «needs-flash» → «Пристрої» (owner, 2026-12-06).
             self._devices.unprepare(device_id)
@@ -471,8 +502,13 @@ class CameraPreparation(QObject):
         mark = first.get("mark") or {}
         trust = self._marks.trust(mark, macs)
         # Only the station's pinned firmware build is accepted (owner, 2026-12-06), whoever flashed the camera.
-        pinned = firmware_pin.release_ok(first.get("release", ""), virtual=bool(self._is_virtual(host)))
+        virtual = bool(self._is_virtual(host))
+        pinned = firmware_pin.release_ok(first.get("release", ""), virtual=virtual)
         if trust in ("own", "group") and not pinned:
+            # An older build of the pinned family: one «Оновити» on the home card (owner, 2026-12-07 «Б»).
+            update = firmware_pin.update_for(first.get("release", ""), virtual=virtual)
+            if update:
+                return {"needs": "network", "reason": "update", "update": update}
             return {"needs": "network", "reason": "firmware"}
         if trust in ("own", "group"):
             info = {"trust": trust, "by": flash_mark.station_id(mark.get("pub", "")), "at": int(mark.get("at") or 0)}
@@ -531,6 +567,8 @@ class CameraPreparation(QObject):
                     return
                 if decision.get("needs"):
                     result.update(state="needs-flash", flashWay=decision["needs"], flashReason=decision["reason"])
+                    if decision.get("update"):
+                        result["update"] = decision["update"]
                     self._finished.emit(device_id, result)
                     return
                 result["flash"] = decision["flash"]
@@ -700,6 +738,13 @@ class CameraPreparation(QObject):
         self.changed.emit()
         self._soon()
 
+    def _note_update(self, device_id, update):
+        """An older build of the pinned family: kept on the home screen, looked at again in 5 minutes."""
+        self._updates[device_id] = dict(update)
+        self._states[device_id] = "needs-flash"
+        self._flash[device_id] = {"way": "network", "reason": FLASH_REASON["update"], "code": "update"}
+        self._next[device_id] = float("inf") if device_id in self._driven else self._clock() + RECHECK_S
+
     def _done(self, device_id, result):
         self._busy = ""
         result = dict(result)
@@ -714,6 +759,12 @@ class CameraPreparation(QObject):
             self._soon()
             return
         way, reason = result.pop("flashWay", ""), result.pop("flashReason", "")
+        update = result.pop("update", None)
+        if state == "needs-flash" and reason == "update" and update:
+            self._note_update(device_id, update)
+            self.changed.emit()
+            self._soon()
+            return
         if state == "needs-claim" and device_id not in self._driven:
             set_onboarding = getattr(self._devices, "set_onboarding", None)
             if callable(set_onboarding):
@@ -732,6 +783,7 @@ class CameraPreparation(QObject):
         else:
             self._flash.pop(device_id, None)
         if state == "ready":
+            self._updates.pop(device_id, None)  # before mark_prepared: «Оновлення» sees the camera ready at once
             result["at"] = int(time.time())
             self._devices.mark_prepared(device_id, result)
             self._devices.note_camera_identity(device_id, identity["mac"] or "", identity["macs"] or ())

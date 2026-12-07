@@ -1045,8 +1045,62 @@ def run_ours(t, host):
     with shell(host, *login) as session:
         _, after = session.run(camera_outgoing.READ_COMMAND)
     t.check("після вмикання outgoing порожній", camera_outgoing.parse(after)["target"] == "", after)
+    run_ours_update(t, host, devices, prep, add, marks, shell, login, forget, pump)
     t.admin.cmd("скинути")
     t.check("скидання повертає офіційну прошивку", t.admin.state()["firmware"] == "official")
+
+
+def run_ours_update(t, host, devices, prep, add, marks, shell, login, forget, pump):
+    """10f. «Оновити» (owner, 2026-12-07 «Б»): our firmware on an OLDER version of ours stays on the home screen
+    («Є нова прошивка · Оновити», flight waits); one press → one question → the network flash with our pinned image
+    (here: the virtual camera's own) → «Підготовка» → ready, never off the home screen."""
+    import firmware_pin
+    import flash_mark
+
+    t.log("10f. Старіша версія нашої прошивки → «Оновити» → готово")
+    old = "0.0-virtual"
+    with shell(host, *login) as session:
+        session.run(
+            "v=$(sed 's/^UHYLIANT_VERSION=.*/UHYLIANT_VERSION=" + old + "/' /etc/os-release); "
+            'rm -f /etc/os-release; printf "%s\n" "$v" > /etc/os-release'
+        )
+        _, release = session.run(firmware_pin.RELEASE_COMMAND)
+    t.check("на камері старіша версія нашої прошивки", f"UHYLIANT_VERSION={old}" in release, release)
+    prep.recheck_soon()
+    prep.check()  # the 5-minute check, now
+    block = prep.blockFor(DEVICE_ID)
+    t.check(
+        "картка: «Є нова прошивка … · Оновити», політ чекає",
+        block.get("state") == "update" and "Є нова прошивка" in block.get("text", ""),
+        (block, prep.states),
+    )
+    t.check("камера лишилась на головному екрані", devices.items[0].get("onboardingState") == "ready", devices.items[0])
+    add.update(DEVICE_ID)
+    t.check(
+        "одне питання перед оновленням",
+        add.phase == "confirm" and add.updating and "Оновити прошивку камери" in add.question,
+        (add.phase, add.question),
+    )
+    boots = t.admin.state()["boots"]
+    add.confirm()
+    t.check("камера прийняла оновлення й перезапускається", add.phase in ("reboot", "prepare"), (add.phase, add.text))
+    back = t.wait(lambda: (lambda s: s["powered"] and s["boots"] > boots and s)(t.admin.state()), timeout=180, every=1)
+    t.check("камера повернулась з нашою прошивкою", bool(back) and back.get("firmware") == "uhyliant", back)
+    forget(host)
+    pump(lambda: add.phase in ("done", "failed"), 240)
+    t.check("«✓ Прошивку оновлено»", add.phase == "done" and "Прошивку оновлено" in add.text, (add.phase, add.text))
+    with shell(host, *login) as session:
+        _, release = session.run(firmware_pin.RELEASE_COMMAND)
+    t.check("на камері закріплена версія", firmware_pin.release_ok(release, virtual=True), release)
+    prepared = devices.items[0]["openipcIdentity"].get("prepared") or {}
+    t.check(
+        "підготовлено знову, оновлення більше не пропонується, політ дозволено",
+        prepared.get("ours") and prep.updateFor(DEVICE_ID) == {} and prep.blockFor(DEVICE_ID) == {},
+        (prepared, prep.blockFor(DEVICE_ID)),
+    )
+    t.check("увесь час на головному екрані", devices.items[0].get("onboardingState") == "ready", devices.items[0])
+    mark = flash_mark.parse(t.admin.state()["flashMark"])
+    t.check("нова підписана мітка цієї станції", marks.trust(mark, [t.admin.state()["mac"]]) == "own", mark)
 
 
 if __name__ == "__main__":

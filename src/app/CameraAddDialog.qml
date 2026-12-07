@@ -24,7 +24,7 @@ Item {
    Layout.fillWidth: true
    ColumnLayout {
     spacing: 2
-    Text { text: "Додавання камери"; color: theme.text; font.pixelSize: theme.title; font.bold: true }
+    Text { text: root.known && cameraAdd.updating ? "Оновлення прошивки камери" : "Додавання камери"; color: theme.text; font.pixelSize: theme.title; font.bold: true }
     Text { text: root.known ? cameraAdd.name + (cameraAdd.host ? " · " + cameraAdd.host : "") : ""; color: theme.textDim; font.pixelSize: 13 }
    }
    Item { Layout.fillWidth: true }
@@ -103,9 +103,9 @@ Item {
      PrimaryButton {
       objectName: "cameraAddConfirm"
       big: false
-      text: root.known && cameraAdd.choosesFirmware ? "Офіційна OpenIPC" : "Так, прошити"
+      text: root.known && cameraAdd.choosesFirmware ? "Офіційна OpenIPC" : (root.known && cameraAdd.updating ? "Оновити" : "Так, прошити")
       onClicked: cameraAdd.confirm("official")
-      HoverHint { text: "Перевірена станцією офіційна прошивка OpenIPC (2.6.12.05-lite). Після прошивки камера попросить перше налаштування на своїй сторінці." }
+      HoverHint { text: root.known && cameraAdd.updating ? "Станція запише нову прошивку тієї ж серії по мережі, а потім сама підготує камеру. Лише на землі." : "Перевірена станцією офіційна прошивка OpenIPC (2.6.12.05-lite). Після прошивки камера попросить перше налаштування на своїй сторінці." }
      }
      Button { text: "Скасувати"; flat: true; onClicked: cameraAdd.close() }
     }

@@ -695,3 +695,69 @@ def test_the_group_server_keeps_one_sealed_camera_password_for_its_stations(tmp_
     assert code == 200 and body["gens"][-1]["p"] == "Owner01234"
     assert again.camera_password("bb")[1]["gens"][-1]["p"] == "Owner01234", "every station gets it"
     assert again.camera_password("aa", password="bad pass;")[1]["gens"][-1]["p"] == "Owner01234"
+
+
+# --- an older build of the pinned family (owner, 2026-12-07 «Б»): «Є нова прошивка · Оновити» on the home card ----------
+OLD_RELEASE = 'NAME="OpenIPC"\nOPENIPC_VERSION=2.6.11.20\nBUILD_OPTION=lite\n'
+
+
+def test_update_for_finds_only_an_older_build_of_the_same_family(monkeypatch):
+    monkeypatch.setitem(firmware_pin.OWN, "ssc30kq", dict(firmware_pin.OWN["ssc30kq"], version="0.2.1-bbbbbbb"))
+    ours = "BUILD_OPTION=uhyliant\nUHYLIANT_VERSION={}\n"
+    update = firmware_pin.update_for(ours.format("0.2.0-a1261e7"))
+    assert update == {"family": "uhyliant", "from": "0.2.0-a1261e7", "to": "0.2.1-bbbbbbb", "label": "v0.2.1"}
+    assert firmware_pin.update_for(ours.format("0.2.1-bbbbbbb")) is None, "the pinned one itself"
+    assert firmware_pin.update_for(ours.format("0.3.0-c")) is None, "a newer one is foreign: «Пристрої»"
+    assert firmware_pin.update_for(ours.format("dev")) is None, "unknown"
+    official = firmware_pin.update_for(OLD_RELEASE)
+    assert official["family"] == "official" and official["label"] == "2.6.12.05-lite"
+    assert firmware_pin.update_for(OTHER_RELEASE) is None, "newer official"
+    assert firmware_pin.update_for(PINNED_RELEASE) is None
+    assert firmware_pin.update_for('OPENIPC_VERSION=2.6.11.20\nBUILD_OPTION=ultimate\n') is None, "another variant"
+    assert firmware_pin.update_for("") is None
+    # The virtual camera's own image of ours: an older one only for a camera answering as virtual.
+    old_virtual = ours.format("0.0-virtual")
+    assert firmware_pin.update_for(old_virtual, virtual=True)["to"] == firmware_pin.VIRTUAL_OWN["version"]
+
+
+def test_a_camera_of_ours_on_an_older_build_stays_home_and_blocks_flight(tmp_path, binary):
+    marks = registry(tmp_path)
+    clock = Clock()
+    camera = Camera(mark=marks.make([MAC]), camera_id="c1", release=OLD_RELEASE)
+    item = {"id": "c1", "host": "192.168.1.10", "deviceGroup": "01", "onboardingState": "ready", "openipcIdentity": {}}
+    prep, devices, passwords = prepare(binary, camera, marks, items=[item], clock=clock)
+    moved = []
+    devices.set_onboarding = lambda did, state: moved.append((did, state))
+    prep.check()
+    assert moved == [], "stays on the home screen"
+    assert prep.updateFor("c1")["label"] == "2.6.12.05-lite"
+    block = prep.blockFor("c1")
+    assert block["state"] == "update" and block["text"] == "Є нова прошивка 2.6.12.05-lite · Оновити"
+    assert not installed(camera) and not any("sysupgrade" in c for c in camera.ran), "never by itself"
+    camera.ran.clear()
+    clock.now += 100
+    prep.check()
+    assert camera.ran == [], "looked at again only in 5 minutes"
+    camera.release = PINNED_RELEASE  # updated (by «Оновити», or by hand to the pinned build)
+    clock.now += 400
+    prep.check()
+    assert prep.updateFor("c1") == {} and "c1" in devices.prepared
+    item["openipcIdentity"] = {"prepared": devices.prepared["c1"]}
+    assert prep.blockFor("c1") == {}, "flight is free again"
+
+
+def test_the_5_minute_check_keeps_an_older_build_on_the_home_screen(tmp_path, binary):
+    marks = registry(tmp_path)
+    clock = Clock()
+    camera = Camera(mark=marks.make([MAC]), camera_id="c1")
+    item = {"id": "c1", "host": "192.168.1.10", "deviceGroup": "01", "onboardingState": "ready", "openipcIdentity": {}}
+    prep, devices, _ = prepare(binary, camera, marks, items=[item], clock=clock)
+    moved = []
+    devices.set_onboarding = lambda did, state: moved.append((did, state))
+    prep.check()
+    item["openipcIdentity"] = {"prepared": devices.prepared["c1"]}
+    camera.release = OLD_RELEASE
+    clock.now += 400
+    prep.check()
+    assert "c1" in devices.prepared and moved == [], "never off the home screen"
+    assert prep.blockFor("c1")["state"] == "update" and prep.needs(item)

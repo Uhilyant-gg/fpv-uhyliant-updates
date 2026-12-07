@@ -52,7 +52,7 @@ VARIANTS = ("lite", "ultimate", "neo", "fpv")
 # Like the owner's camera, a Lite build (2026-12-07).
 VIRTUAL = {"version": "2.6.virtual", "variant": "lite", "build": "virtual-ssc30kq-lite"}
 # The virtual camera's image of ours (tools/virtual_camera, «our firmware» mode): only from a virtual camera too.
-VIRTUAL_OWN = {"version": "0.0-virtual"}
+VIRTUAL_OWN = {"version": "0.1-virtual"}
 # Saved in «Підготовка» (prepared["fw"]): a station with another pin checks every camera again.
 TAG = ",".join(sorted(f"{chip}:{pin['version']}-{pin['variant']}" for chip, pin in [*PINNED.items(), *OWN.items()]))
 RELEASE_COMMAND = "cat /etc/os-release 2>/dev/null"
@@ -131,3 +131,35 @@ def release_ok(text, virtual=False) -> bool:
         if matches(every, pin):
             return True
     return False
+
+
+def _numbers(version) -> tuple | None:
+    """The leading «1.2.3» of a version text as numbers (``0.2.0-a1261e7`` → (0, 2, 0)), or None."""
+    found = re.match(r"\s*v?(\d+(?:\.\d+)*)", str(version or ""))
+    return tuple(int(x) for x in found.group(1).split(".")) if found else None
+
+
+def update_for(text, virtual=False) -> dict | None:
+    """A camera on an OLDER build of a family the station pins (owner, 2026-12-07 «Б»: it stays on the home screen with
+    «Є нова прошивка · Оновити»): {family: "uhyliant" (ours) / "official", from, to, label}; None for the pinned build
+    itself, a foreign or unknown build, or a NEWER one (those keep «Пристрої» → «Додати»)."""
+    values = parse_release(text)
+    if not values or release_ok(text, virtual=virtual):
+        return None
+    option = values.get("BUILD_OPTION", "").lower()
+    if option == "uhyliant":
+        family, version = "uhyliant", values.get("UHYLIANT_VERSION", "")
+        pins = ([VIRTUAL_OWN] if virtual else []) + list(OWN.values())
+    else:
+        family, version = "official", values.get("OPENIPC_VERSION", "")
+        pins = [p for p in ([VIRTUAL] if virtual else []) + list(PINNED.values()) if option == p["variant"]]
+    have = _numbers(version)
+    for pin in pins:
+        want = _numbers(pin["version"])
+        if have is None or want is None:
+            continue
+        if have < want:
+            name = "v" + ".".join(map(str, want)) if family == "uhyliant" else label(pin)
+            return {"family": family, "from": version, "to": pin["version"], "label": name}
+        return None  # the first pin of the family decides: the same or a newer build is not an update
+    return None

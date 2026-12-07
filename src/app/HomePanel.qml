@@ -114,6 +114,15 @@ Item {
  // «Підготовка камери». {} = nothing to wait for. A flight controller is never needed for it (owner).
  readonly property bool prepareKnown: typeof cameraPrepare !== "undefined" && cameraPrepare !== null
  function prepareBlock(deviceId) { return prepareKnown && deviceId ? (cameraPrepare.states, devicesModel.items, cameraPrepare.blockFor(deviceId)) : ({}) }
+ // A camera of ours on an older build of the pinned family (owner, 2026-12-07 «Б»): stays here, flight waits,
+ // one «Оновити» (cameraAdd.update: one question, then the network flash and «Підготовка»).
+ readonly property bool addKnown: typeof cameraAdd !== "undefined" && cameraAdd !== null
+ function firmwareUpdate(deviceId) { return prepareBlock(deviceId).state === "update" }
+ function updatingNow(deviceId) {
+  return addKnown && deviceId !== "" && cameraAdd.updating && cameraAdd.deviceId === deviceId &&
+   ["confirm", "flash", "reboot", "prepare", "video", "claim", "reset", "adapter"].indexOf(cameraAdd.phase) >= 0
+ }
+ function startUpdate(deviceId) { if (addKnown && deviceId) cameraAdd.update(deviceId) }
  function canFly(deviceId) { return !updater.updateRequired && !cameraOutdated(deviceId) && !prepareBlock(deviceId).state && canEnterFpv(deviceId) && connectionReady(deviceId) }
  function flyHint(deviceId) {
   if (updater.updateRequired) return "Ця версія станції застаріла й небезпечна: спершу оновіть її до " + updater.requiredVersion + "."
@@ -189,6 +198,7 @@ Item {
   if (updater.updateRequired) return {text: "⬆  Спершу оновіть станцію до " + updater.requiredVersion, action: "update", enabled: true}
   if (root.cameraOutdated(root.focusId)) return {text: "⬆  Спершу оновіть камеру", action: "camera-update", enabled: true}
   var prep = root.prepareBlock(root.focusId)
+  if (prep.state === "update") return {text: "⬆  Спершу оновіть прошивку камери", action: "camera-fw-update", enabled: true}
   if (prep.state) return {text: prep.problem ? "Камеру не підготовлено" : "Готую камеру…", action: "fly", enabled: false}
   if (root.canFly(root.focusId)) return {text: "▶  Почати політ", action: "fly", enabled: true}
   var next = homeDashboard.nextAction
@@ -200,6 +210,7 @@ Item {
   if (primary.action === "update") { if (updater.updateState === "ready") updater.install(); else if (updater.updateState === "available") updater.download(); else root.openUpdate() }
   else if (primary.action === "fly") root.connectDevice(root.focusId)
   else if (primary.action === "camera-update") root.openFirmwareFor(root.focusId)
+  else if (primary.action === "camera-fw-update") root.startUpdate(root.focusId)
   else if (primary.action === "find-camera") root.openDevices()
   else root.runNextAction(primary.action)
  }
@@ -893,8 +904,10 @@ Item {
            Text {
             objectName: "cameraPrepareState"
             readonly property var block: root.prepareBlock(cameraCell.cameraId)
-            visible: !!block.state
-            text: block.text || ""
+            readonly property bool updating: root.updatingNow(cameraCell.cameraId)
+            visible: !!block.state || updating
+            // The update's own progress while it runs (the window may be hidden).
+            text: updating ? "Оновлення прошивки: " + (cameraAdd.phase === "failed" ? cameraAdd.text : (cameraAdd.text || "…")) : (block.text || "")
             color: block.problem ? theme.bad : theme.warn
             font.pixelSize: 11
             wrapMode: Text.WordWrap; Layout.fillWidth: true
@@ -948,16 +961,17 @@ Item {
            id: updateButton
            objectName: "cameraUpdate"
            readonly property var row: root.firmwareRow(cameraCell.cameraId)
-           visible: row.state === "needed" || row.state === "required"
+           readonly property bool pinned: root.firmwareUpdate(cameraCell.cameraId)
+           visible: (pinned && !root.updatingNow(cameraCell.cameraId)) || row.state === "needed" || row.state === "required"
            enabled: cameraCell.flyingBy === ""
            Layout.preferredHeight: 32
            text: "Оновити"
            font.bold: true
-           onClicked: root.openFirmwareFor(cameraCell.cameraId)
-           readonly property color tone: row.state === "required" ? theme.bad : theme.warn
+           onClicked: pinned ? root.startUpdate(cameraCell.cameraId) : root.openFirmwareFor(cameraCell.cameraId)
+           readonly property color tone: row.state === "required" || pinned ? theme.bad : theme.warn
            background: Rectangle { radius: 8; color: updateButton.hovered ? Qt.lighter(updateButton.tone, 1.1) : updateButton.tone }
            contentItem: Text { text: updateButton.text; color: "#101418"; font.bold: true; font.pixelSize: 13; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-           HoverHint { text: (updateButton.row.text || "Є нова прошивка") + ". Натисніть: відкриється оновлення цієї камери (лише на землі)." }
+           HoverHint { text: updateButton.pinned ? "Є нова прошивка " + (root.prepareBlock(cameraCell.cameraId).update || {}).label + ". Політ — після оновлення. Натисніть: станція спитає один раз і сама оновить камеру по мережі (≈3 хв, лише на землі, без пропелерів)." : (updateButton.row.text || "Є нова прошивка") + ". Натисніть: відкриється оновлення цієї камери (лише на землі)." }
           }
           Button {
            objectName: "cameraSettings"
