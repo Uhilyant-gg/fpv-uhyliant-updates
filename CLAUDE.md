@@ -339,6 +339,12 @@
   no change), old speed back; every change logged before it is made in /etc/uhyliant-fc-probe.log (boot id), a
   change the camera hung on is saved («avoid») and never sent again. Virtual camera: speed-aware lines, a quiet
   Betaflight on ttyS3 at 57600. Plan for the controlled bench test: shared note fc-multibaud-safe.md.
+- 2.0.63 (2026-12-07): released to the test channel on the owner's «працюй автономно» (PRs #379–#390; firmware v0.2.1
+  pinned: pstore last-boot log + watchdog): FC parsing off the GUI thread + per-value signals (#387), memory leak of
+  queued video frames fixed (#383), safe multi-baud FC search (#386: ttyS0 never, streaming ports only listened to,
+  every speed change logged on the camera first), FC OSD symbols/horizon/blink/HD (#389), «Обладнання» rows for our
+  firmware (#381), «Камера зникла» black box (#382), «Є нова прошивка · Оновити» (#385, flight blocked until updated,
+  update without -n). The owner told Claude to update his station, test it and fix bugs autonomously.
 - 2.0.62 (2026-12-07): released to the test channel (PRs #373–#377): reminder button «Задати пароль»; «Додавання
   камери» asks the camera's password when none known works (option «Б»: typed one only to log in, kept as
   camera/<id> login, then replaced by the station's/owner's; «Не знаю пароль» = reset/adapter advice); our firmware:
