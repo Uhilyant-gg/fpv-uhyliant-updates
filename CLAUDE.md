@@ -5,7 +5,7 @@
   maximum-automation checklist in `DEVELOPMENT_GUIDE.md`: the station detects, configures and verifies by itself, and asks
   the operator only for what it cannot know.
 - The product owner is not a programmer: explain results in simple Ukrainian, show screenshots of UI changes.
-- Work on branch `automation/copilot-autopilot`, open PRs to `main`; merge your own PR only when CI is fully green.
+- Work on a new branch per change (the old `automation/copilot-autopilot` is gone), open PRs to `main`; merge your own PR only when CI is fully green.
 - Checks before a PR: `ruff format src tools && ruff check src tools`, `cd src/app && python -m pytest -q -p no:cacheprovider .`,
   `python tools/project_doctor.py` (READY), and the QML smoke tests under xvfb.
 
