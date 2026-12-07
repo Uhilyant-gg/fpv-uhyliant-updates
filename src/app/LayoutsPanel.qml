@@ -123,6 +123,20 @@ Item {
    }
   }
   Tile {
+   objectName: "layoutFree"
+   badge: "✥"
+   checkable: true
+   checked: extraWindows.freePlacement
+   onClicked: extraWindows.setFreePlacement(!extraWindows.freePlacement)
+   background: Rectangle {
+    radius: 10
+    color: extraWindows.freePlacement ? theme.pressed : theme.surface2
+    border.color: extraWindows.freePlacement ? theme.accent : theme.line
+    border.width: extraWindows.freePlacement ? 2 : 1
+   }
+   HoverHint { text: extraWindows.freePlacement ? "Вільне розміщення увімкнено: вікно стоїть точно там, куди ви його поставили, і такого розміру, як ви зробили. На інше вікно не ляже — зупиниться поруч. Натисніть, щоб станція знову розставляла вікна сама." : "Вільне розміщення: ставте вікна куди завгодно й будь-якого розміру. Одне на одне вони не лягають — вікно зупиниться поруч із сусіднім." }
+  }
+  Tile {
    objectName: "layoutSave"
    dashed: true
    badge: "＋"

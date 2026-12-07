@@ -105,6 +105,24 @@ assert apart(after), after
 fb2 = [x for x in after if x[0] == b][0]
 assert abs(fb2[2] - fa[2]) < 60, ("the map lands where it was dropped", fa, fb2)
 
+# «Вільне розміщення»: the zone dragged half over the map stops right next to it; the map stays.
+rt.setFreePlacement(True); pump(0.2)
+boxes = frames()
+fz = [x for x in boxes if x[0] == a][0]; fm = [x for x in boxes if x[0] == b][0]
+start = QPoint(int(fz[1] + fz[3] / 2), int(fz[2] + fz[4] / 2))
+end = QPoint(int(fm[1] - 150 + fz[3] / 2), int(fm[2] + fm[4] / 2 + 40))
+QTest.mouseMove(window, start); pump(0.1)
+QTest.mousePress(window, Qt.LeftButton, Qt.NoModifier, start); pump(0.05)
+for k in range(1, 11):
+    QTest.mouseMove(window, QPoint(start.x() + (end.x() - start.x()) * k // 10, start.y() + (end.y() - start.y()) * k // 10)); pump(0.02)
+QTest.mouseRelease(window, Qt.LeftButton, Qt.NoModifier, end); pump(0.4)
+after = frames()
+assert apart(after), after
+fm2 = [x for x in after if x[0] == b][0]
+assert abs(fm2[1] - fm[1]) < 1 and abs(fm2[2] - fm[2]) < 1, ("the map never moves in free placement", fm, fm2)
+fz2 = [x for x in after if x[0] == a][0]
+assert abs(fz2[1] + fz2[3] - fm[1]) < 12, ("the zone stops right next to the map", fz2, fm)
+
 # A smaller flight area: still apart.
 window.setProperty("height", 380); pump(0.4)
 assert apart(frames()), frames()

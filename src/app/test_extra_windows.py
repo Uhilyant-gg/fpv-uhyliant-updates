@@ -267,15 +267,27 @@ def test_ready_layouts_come_from_what_the_device_has(tmp_path):
     assert [x["key"] for x in rt.standardLayouts] == ["map"], "with only the main video: the map alone"
 
 
-def test_there_is_no_free_placement_any_more_windows_never_overlap(tmp_path):
-    (tmp_path / "windows.json").write_text('{"freePlacement": true}', encoding="utf-8")
+def test_free_placement_keeps_the_drop_but_never_over_another_window(tmp_path):
     rt, _ = make(tmp_path)
-    assert not hasattr(rt, "setFreePlacement"), "owner 2026-12-07: «вікна ніколи не накладаються»"
-    rt.open("thermal")
-    rt.open("sub")
-    rt.place(0, 0.05, 0.05, 0.4)
-    rt.place(1, 0.06, 0.06, 0.4)
-    assert no_overlaps(rt), "an old saved «вільне розміщення» changes nothing"
+    a, b = rt.open("thermal"), rt.open("sub")
+    assert not rt.freePlacement
+    rt.setFreePlacement(True)
+    again, _ = make(tmp_path)
+    assert again.freePlacement, "remembered"
+    rt.place(b, 0.123, 0.4567, 0.21)
+    wb = rt.windows[b]
+    assert (round(wb["x"], 4), round(wb["y"], 4), wb["w"]) == (0.123, 0.4567, 0.21), "exactly there, no snapping"
+    assert rt.snapped(b, 0.0031, 0.0042, 0.21) == {"x": 0.0031, "y": 0.0042}, "follows the mouse while dragged"
+    wa = dict(rt.windows[a])
+    rt.place(b, wa["x"] - 0.05, wa["y"] + 0.02, 0.21)
+    assert no_overlaps(rt), "never over another window"
+    assert (rt.windows[a]["x"], rt.windows[a]["y"], rt.windows[a]["w"]) == (
+        wa["x"],
+        wa["y"],
+        wa["w"],
+    ), "the other stays"
+    wb = rt.windows[b]
+    assert wb["w"] == 0.21 and abs(wb["x"] + wb["w"] + 0.006 - wa["x"]) < 1e-6, "stopped right next to it, own size"
 
 
 def test_a_window_dropped_onto_another_stays_and_the_other_moves_aside(tmp_path):
