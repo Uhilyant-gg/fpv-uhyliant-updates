@@ -676,6 +676,71 @@ ApplicationWindow {
         }
     }
     property bool flightBarHidden: false
+    // The main video on the flight screen (owner, 2026-12-07): fit or fill, and on the whole screen.
+    readonly property bool videoFill: typeof uiPreferences !== "undefined" && uiPreferences !== null && uiPreferences.videoFill === true
+    readonly property bool canFillVideo: !videoOut.box && !primaryDetached
+    function setVideoFill(fill) {
+        if (typeof uiPreferences !== "undefined" && uiPreferences !== null)
+            uiPreferences.setVideoFill(fill);
+    }
+    // «На весь екран»: the window on the whole monitor it is on (no frame, over the Windows taskbar) and only the
+    // video in it (no panel); again or Esc puts back the window and the panel as they were.
+    property bool videoFull: false
+    property var videoFullBefore: null
+    function rememberVideoFull(full) {
+        if (typeof uiPreferences !== "undefined" && uiPreferences !== null)
+            uiPreferences.setVideoFullScreen(full);
+    }
+    function enterVideoFull() {
+        if (w.videoFull)
+            return;
+        w.videoFullBefore = {
+            visibility: w.visibility,
+            x: w.x,
+            y: w.y,
+            width: w.width,
+            height: w.height,
+            barHidden: w.flightBarHidden
+        };
+        w.videoFull = true;
+        w.flightBarHidden = true;
+        if (w.visibility !== Window.FullScreen)
+            w.showFullScreen();
+        w.rememberVideoFull(true);
+    }
+    function leaveVideoFull() {
+        if (!w.videoFull)
+            return;
+        var before = w.videoFullBefore || ({
+                visibility: Window.FullScreen,
+                barHidden: false
+            });
+        w.videoFull = false;  // first: the changes below are not the pilot leaving it some other way
+        w.videoFullBefore = null;
+        w.flightBarHidden = before.barHidden === true;
+        if (before.visibility === Window.Maximized)
+            w.showMaximized();
+        else if (before.visibility === Window.Windowed) {
+            w.showNormal();
+            w.x = before.x;
+            w.y = before.y;
+            w.width = before.width;
+            w.height = before.height;
+        }
+        w.rememberVideoFull(false);
+    }
+    function toggleVideoFull() {
+        if (w.videoFull)
+            w.leaveVideoFull();
+        else
+            w.enterVideoFull();
+    }
+    // Left another way (the panel shown again with F10 or «▾ Панель», the window made smaller): no longer on.
+    onFlightBarHiddenChanged: if (w.videoFull && !w.flightBarHidden) {
+        w.videoFull = false;
+        w.videoFullBefore = null;
+        w.rememberVideoFull(false);
+    }
     // Arranging the OSD on the flight screen (sidebar "OSD"): drag elements, they stick to each other.
     property bool osdMoving: false
     property var osdMoveStart: ({})
@@ -775,11 +840,18 @@ ApplicationWindow {
     }
     Shortcut {
         sequence: "Esc"
-        enabled: pages.currentIndex === 1
+        // Not while arranging the OSD: there Esc cancels the arranging (two enabled Esc would both do nothing).
+        enabled: pages.currentIndex === 1 && !w.osdMoving
         onActivated: {
+            // A window on the whole screen goes back first, then the main video.
+            var any = false;
             for (var i = 0; i < extraWindows.windows.length; i++)
-                if (extraWindows.windows[i].fullscreen)
+                if (extraWindows.windows[i].fullscreen) {
                     extraWindows.setFullscreen(i, false);
+                    any = true;
+                }
+            if (!any && w.videoFull)
+                w.leaveVideoFull();
         }
     }
     Shortcut {
@@ -804,7 +876,21 @@ ApplicationWindow {
     }
     Shortcut {
         sequence: "F11"
+        enabled: pages.currentIndex !== 1
         onActivated: w.visibility = w.visibility === Window.FullScreen ? Window.Maximized : Window.FullScreen
+    }
+    // The main video (owner, 2026-12-07): F11 = on the whole screen and back, F = «Вписати» / «Заповнити».
+    Shortcut {
+        objectName: "videoFullShortcut"
+        sequence: "F11"
+        enabled: pages.currentIndex === 1
+        onActivated: w.toggleVideoFull()
+    }
+    Shortcut {
+        objectName: "videoFillShortcut"
+        sequence: "F"
+        enabled: pages.currentIndex === 1 && w.canFillVideo && !w.osdMoving
+        onActivated: w.setVideoFill(!w.videoFill)
     }
     StackLayout {
         id: pages
@@ -1025,7 +1111,8 @@ ApplicationWindow {
                     objectName: "setupVideo"
                     visible: w.setupMode
                     source: "setup-field.jpg"
-                    fillMode: Image.PreserveAspectCrop
+                    // Fit or fill like the real video, so the screen is arranged the way it will be flown.
+                    fillMode: w.videoFill && !box ? Image.PreserveAspectCrop : Image.PreserveAspectFit
                     asynchronous: true
                     // Swapped with a window (the map on the big screen): the picture takes that window's place, like the video.
                     readonly property var box: videoOut.box
@@ -1158,7 +1245,9 @@ ApplicationWindow {
                     width: box ? box.width : parent.width
                     height: box ? box.height : parent.height
                     z: box ? extraRepeater.itemAt(w.mainSource).contentZ : 0
-                    fillMode: VideoOutput.PreserveAspectFit
+                    // «Вписати» (the whole frame, bars) or «Заповнити» (no bars, edges cut off; never stretched), owner
+                    // 2026-12-07. Swapped into a window it keeps the whole frame.
+                    fillMode: w.videoFill && !box ? VideoOutput.PreserveAspectCrop : VideoOutput.PreserveAspectFit
                     // The main stream's picture settings (its ⚙): brightness, contrast... on the graphics card; the wheel zoom.
                     layer.enabled: extraWindows.mainDisplay.adjusted === true || mainZoom.zoomed || station.videoSharpen === true
                     layer.textureSize: mainZoom.layerSize
@@ -1187,7 +1276,7 @@ ApplicationWindow {
                         anchors.fill: parent
                         visible: source.toString() !== "" && !primaryDetached
                         source: linkMonitor.lastFrameUrl
-                        fillMode: Image.PreserveAspectFit
+                        fillMode: videoOut.fillMode === VideoOutput.PreserveAspectCrop ? Image.PreserveAspectCrop : Image.PreserveAspectFit
                         cache: false
                         asynchronous: true
                         // Not darkened (owner, 2026-12-05): the last frame as the camera saw it.
@@ -1547,6 +1636,18 @@ ApplicationWindow {
                             }
                         }
                     }
+                }
+                // The main video's own buttons (owner, 2026-12-07, «Б»): top-left, only while the mouse moves over the
+                // video; under the small windows, so a window over this corner keeps its own.
+                MainVideoTools {
+                    id: mainVideoTools
+                    z: 29
+                    fill: w.videoFill
+                    canFill: w.canFillVideo
+                    full: w.videoFull
+                    hidden: w.osdMoving
+                    onFillToggled: w.setVideoFill(!w.videoFill)
+                    onFullToggled: w.toggleVideoFull()
                 }
                 Button {
                     objectName: "flightBarShow"
@@ -2035,8 +2136,24 @@ ApplicationWindow {
     onVisibilityChanged: function (v) {
         if (v === Window.FullScreen)
             windowPrefs.fullScreen = true;
-        else if (v === Window.Maximized || v === Window.Windowed)
+        else if (v === Window.Maximized || v === Window.Windowed) {
             windowPrefs.fullScreen = false;
+            // The window made smaller another way (the home menu's □): the video is no longer on the whole screen.
+            if (w.videoFull) {
+                w.videoFull = false;
+                w.videoFullBefore = null;
+                w.flightBarHidden = false;
+                w.rememberVideoFull(false);
+            }
+        }
+    }
+    // The flight screen opens the way the pilot left it: the video on the whole screen again.
+    Connections {
+        target: pages
+        function onCurrentIndexChanged() {
+            if (pages.currentIndex === 1 && !w.videoFull && typeof uiPreferences !== "undefined" && uiPreferences !== null && uiPreferences.videoFullScreen === true)
+                w.enterVideoFull();
+        }
     }
     function moveToNextScreen() {
         var list = Qt.application.screens;
