@@ -57,6 +57,10 @@ CAMERA_KEYS = (
 )
 
 
+# The station's WireGuard hub (wireguard_hub.WireGuardHub.remove), set by main: a member's «Втрачено» takes the
+# lost camera's key off the hub on this PC.
+WIREGUARD_REMOVE = None
+
 PBKDF2_ROUNDS = 200_000
 MIN_PASSWORD = 8
 
@@ -916,6 +920,20 @@ class GroupServerState:
                 return 400, {'error': 'camera'}
             return 200, {'ok': True}
 
+    def remove_camera_wireguard(self, node, camera_id):
+        """«Втрачено» from a member's station: a lost camera with our firmware leaves the group's WireGuard hub (this
+        PC) at once. The hub is set by the station (WIREGUARD_REMOVE)."""
+        if self.member(node) is None:
+            return 403, {'error': 'member'}
+        camera_id = clean(camera_id, 64)
+        if not camera_id or WIREGUARD_REMOVE is None:
+            return 400, {'error': 'camera'}
+        try:
+            WIREGUARD_REMOVE(camera_id)
+        except (OSError, ValueError):
+            return 500, {'error': 'hub'}
+        return 200, {'ok': True}
+
     def pending(self):
         return [dict(r, requestId=k) for k, r in self.data['requests'].items() if r['status'] == 'pending']
 
@@ -989,6 +1007,8 @@ def make_handler(state, node_of, member_of=None):
                 return self._answer(*state.authorize_camera(member, body.get('node')))
             if self.path == '/v1/camera-node/remove':
                 return self._answer(*state.remove_camera(member, body.get('node')))
+            if self.path == '/v1/camera-wg/remove':
+                return self._answer(*state.remove_camera_wireguard(member, body.get('camera')))
             if self.path in ('/v1/me/settings', '/v1/group/settings'):
                 scope = 'group' if self.path.startswith('/v1/group') else 'me'
                 return self._answer(*state.put_settings(member, scope, body))

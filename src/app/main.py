@@ -418,6 +418,18 @@ def main():
         lambda h, u, p: camera_setup.CameraShell(h, u, p, ACCOUNT_DATA / 'camera_known_hosts'),
     )
 
+    # The group's WireGuard hub on this PC (wireguard_hub): cameras with our own firmware fly over the internet
+    # through it (no ZeroTier on our image, owner 2026-12-06 10Б). A member station's hub is the server's PC.
+    import group_server as _group_server
+    from wireguard_hub import WireGuardHub
+
+    wireguard_hub = WireGuardHub(
+        peers_path=ACCOUNT_DATA / 'wireguard-peers.json',
+        member=lambda: group.role == 'member',
+        timer=not x.first_run_acceptance_smoke,
+    )
+    _group_server.WIREGUARD_REMOVE = wireguard_hub.remove
+
     connections = ConnectionsRuntime(
         d,
         ConnectionStore(ACCOUNT_DATA / 'connections.json'),
@@ -430,6 +442,7 @@ def main():
         relay=RtpRelay,
         # «Адреса станції» follows the PC's own address (owner, 2026-12-05, ★2).
         address_watch=None if x.first_run_acceptance_smoke else (push_video.lan_address, push_video.public_ip_https),
+        wireguard=wireguard_hub,
     )
 
     def join_camera_network(device_id, network):
@@ -512,6 +525,7 @@ def main():
         busy=camera_reflash.busy,
         setup_check=route_discovery.setup_pending,
         is_virtual=lambda host: virtual_camera_link.fetch_state(host) is not None,
+        wireguard=wireguard_hub,
     )
     # «Додавання камери»: one window from «found» to «on the home screen» (owner, 2026-12-05).
     from camera_add import CameraAdd
@@ -555,6 +569,9 @@ def main():
         refind=refind_camera,
         open_url=QDesktopServices.openUrl,
         copy_text=lambda text: QGuiApplication.clipboard().setText(text),
+        on_ours=lambda: wireguard_hub.install()
+        if wireguard_hub.state == 'absent' and wireguard_hub.canInstall
+        else None,
     )
     transfer.camera_passwords = camera_passwords
     camera_passwords.changed.connect(transfer.changed)
@@ -675,6 +692,7 @@ def main():
         telemetry,
         passwords=camera_passwords,
         recheck=camera_prepare.recheck_soon,
+        wireguard=wireguard_hub,
     )
     import platform as _platform
 
@@ -717,6 +735,12 @@ def main():
         extra_windows.forget,
     ):
         d.deviceForgotten.connect(forget)
+    # A forgotten camera's key comes off the WireGuard hub too (the hub's task may take seconds: not on this thread).
+    import threading as _threading
+
+    d.deviceForgotten.connect(
+        lambda device_id: _threading.Thread(target=wireguard_hub.remove, args=(device_id,), daemon=True).start()
+    )
     from key_frame import KeyFrameRequester
 
     # A lost packet spoils the picture until the next full frame: the station asks the camera for one at once.
@@ -1007,6 +1031,7 @@ def main():
         ('cameraMetrics', camera_metrics),
         ('cameraAgent', camera_agent),
         ('cameraLost', camera_lost),
+        ('wireguardHub', wireguard_hub),
         ('cameraPasswords', camera_passwords),
         ('cameraPrepare', camera_prepare),
         ('cameraReflash', camera_reflash),

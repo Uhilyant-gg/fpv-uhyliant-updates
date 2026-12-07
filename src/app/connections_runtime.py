@@ -96,8 +96,12 @@ class ConnectionsRuntime(QObject):
         address_watch=None,
         wall_clock=None,
         lan_for=None,
+        wireguard=None,
     ):
         super().__init__()
+        # Our own firmware flies over the internet through the group's WireGuard hub (wireguard_hub): for those
+        # cameras «Через ZeroTier» is «Через WireGuard» (the camera's tunnel address; its video to the hub's).
+        self._wireguard = wireguard
         # Our own firmware (own_firmware) has no RTSP: on the LAN the camera pushes to this PC's address toward it.
         self._lan_for = lan_for or lan_toward
         # (lan_address(), public_ip()) of this PC, or None: nothing watched (tests, the first-run smoke).
@@ -378,7 +382,10 @@ class ConnectionsRuntime(QObject):
             return False
         self._selected[device_id] = kind
         self.changed.emit()
-        if kind == "cloud":
+        if kind == "cloud" and self._wg(device_id):
+            self._probe(device_id, kind)
+            self._auto_setup(device_id)
+        elif kind == "cloud":
             self._join_camera_network(device_id)
             self.refresh()
         elif kind == "static":
@@ -506,7 +513,9 @@ class ConnectionsRuntime(QObject):
     def refresh(self):
         for device_id, statuses in self._statuses.items():
             for kind, entry in statuses.items():
-                if kind not in ("cloud", "static") and entry["state"] not in ("unconfigured", "unsupported"):
+                if entry["state"] in ("unconfigured", "unsupported"):
+                    continue
+                if kind not in ("cloud", "static") or (kind == "cloud" and self._wg(device_id)):
                     self._probe(device_id, kind)
         self._update_push_statuses()
         self._watch_addresses()
@@ -521,10 +530,25 @@ class ConnectionsRuntime(QObject):
         device = next((d for d in getattr(self._devices, "items", []) if d.get("id") == device_id), {})
         return bool(((device.get("openipcIdentity") or {}).get("prepared") or {}).get("ours"))
 
+    def _wg(self, device_id) -> bool:
+        """Our firmware: its «cloud» way is WireGuard (no ZeroTier on our image)."""
+        return self._ours(device_id) and self._wireguard is not None
+
+    @Slot(str, result=bool)
+    def wireguardFor(self, device_id):
+        return self._wg(device_id)
+
+    @Slot(str, str, result=str)
+    def labelFor(self, device_id, kind):
+        """The connection's name for this camera: «Через WireGuard» for our firmware's «cloud» way."""
+        if kind == "cloud" and self._wg(device_id):
+            return "Через WireGuard"
+        return cp.LABELS.get(kind, "")
+
     def _pushes(self, device_id) -> bool:
-        """The camera's video comes pushed to this PC: «Адреса станції», or our firmware on the LAN."""
+        """The camera's video comes pushed to this PC: «Адреса станції», or our firmware on the LAN / WireGuard."""
         selected = self._selected.get(device_id)
-        return selected == "static" or (self._ours(device_id) and selected in (None, "local"))
+        return selected == "static" or (self._ours(device_id) and selected in (None, "local", "cloud"))
 
     def host_for(self, device) -> str:
         """Address the video should use for this camera, by the selected connection type."""
@@ -578,11 +602,21 @@ class ConnectionsRuntime(QObject):
             return str(device.get("host", "")).strip()
         if kind in cp.ADDRESS_TYPES:
             return self._addresses.get(device_id, {}).get(kind, "")
+        if kind == "cloud" and self._wg(device_id):
+            return self._wireguard.address_of(device_id)
         if kind == "cloud":
             addresses = self._addresses.get(device_id, {})
             if addresses.get("ztNetwork") and addresses.get("ztNode"):
                 return zt.rfc4193_address(addresses["ztNetwork"], addresses["ztNode"])
         return ""
+
+    def _wg_hint(self) -> str:
+        state = getattr(self._wireguard, "state", "")
+        if state == "member":
+            return "через хаб групи — пізніше"
+        if state != "ready":
+            return "не налаштовано"
+        return "камеру ще не підготовлено"
 
     def _rebuild(self):
         statuses = {}
@@ -594,10 +628,12 @@ class ConnectionsRuntime(QObject):
             if ours:
                 self._ensure_push_port(device_id)
             for kind in cp.TYPES:
-                if ours and kind in ("starlink", "cloud"):
-                    # No RTSP to pull from its address and no ZeroTier in our firmware (WireGuard comes later).
+                if ours and (kind == "starlink" or (kind == "cloud" and self._wireguard is None)):
+                    # No RTSP to pull from its address; no ZeroTier in our firmware, only WireGuard.
                     entry[kind] = cp.status_entry("unsupported", None, "не для нашої прошивки")
-                elif kind == "cloud" and self._zerotier is None:
+                elif ours and kind == "cloud" and not self._host(device_id, kind):
+                    entry[kind] = cp.status_entry("unconfigured", None, "WireGuard: " + self._wg_hint())
+                elif kind == "cloud" and self._zerotier is None and not (ours and self._wireguard is not None):
                     entry[kind] = cp.status_entry("unsupported")
                 elif not self._host(device_id, kind):
                     entry[kind] = cp.status_entry("unconfigured", None, "вказати мережу" if kind == "cloud" else None)
@@ -837,6 +873,11 @@ class ConnectionsRuntime(QObject):
             # Our firmware on the LAN: the camera pushes to this PC's own address toward it.
             camera = self._host(device_id, "local")
             address, port = (self._lan_for(camera) if camera else ""), self._ensure_push_port(device_id)
+        elif self._wg(device_id) and self._selected.get(device_id) == "cloud":
+            # Over WireGuard: to the hub's own tunnel address (this PC), whatever its public address does.
+            import wireguard_hub
+
+            address, port = wireguard_hub.HUB_IP, self._ensure_push_port(device_id)
         paused = self._listening_paused and device_id not in self._force_setup
         if self._camera_setup is None or not address or not port or paused:
             return
@@ -1004,7 +1045,7 @@ class ConnectionsRuntime(QObject):
             return  # the camera or its address changed while probing
         state = "available" if latency is not None else "unavailable"
         label = None
-        if kind == "cloud" and latency is not None:
+        if kind == "cloud" and latency is not None and not self._wg(device_id):
             label = zt.path_label(self._zt, self._addresses[device_id]["ztNode"], latency)
         self._statuses[device_id][kind] = cp.status_entry(state, latency, label)
         if state == "available":
@@ -1042,7 +1083,7 @@ class ConnectionsRuntime(QObject):
         self._zt = snapshot
         for device_id, statuses in self._statuses.items():
             addresses = self._addresses.get(device_id, {})
-            if "cloud" not in statuses or not addresses.get("ztNetwork"):
+            if "cloud" not in statuses or not addresses.get("ztNetwork") or self._wg(device_id):
                 continue
             state, label = zt.cloud_status(snapshot, addresses["ztNetwork"], addresses["ztNode"])
             if label == "не в мережі" and self._selected.get(device_id) == "cloud":

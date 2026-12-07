@@ -5,7 +5,8 @@ screen, the station does the rest by itself.
 2. the drone's last known position (MGRS, how many seconds old) is noted;
 3. the camera goes to the archive with the reason «втрачено», who pressed, on which PC and when; the other
    stations of the group see the same (the archive info travels with the camera's record);
-4. its access is closed: the camera is taken out of the group's ZeroTier network and the station stops
+4. its access is closed: the camera's key comes off the group's WireGuard hub (our firmware), it is taken out of
+   the group's ZeroTier network and the station stops
    listening on its video port (the router is not touched, owner 2026-12-05: nothing reaches the station through
    that port any more); the station no longer connects to it (archived cameras are never checked or logged into);
 5. a camera taken back from the archive is asked about first (it may have been changed: reflash it).
@@ -61,7 +62,17 @@ class CameraLost(QObject):
     _closed = Signal(str, str)
 
     def __init__(
-        self, devices, connections, group, agent, track, telemetry, run_async=True, passwords=None, recheck=None
+        self,
+        devices,
+        connections,
+        group,
+        agent,
+        track,
+        telemetry,
+        run_async=True,
+        passwords=None,
+        recheck=None,
+        wireguard=None,
     ):
         super().__init__()
         self._devices, self._connections, self._group = devices, connections, group
@@ -69,6 +80,7 @@ class CameraLost(QObject):
         self._passwords, self._recheck = passwords, recheck
         self._agent, self._track, self._telemetry = agent, track, telemetry
         self._run_async = run_async
+        self._wireguard = wireguard  # our firmware: the camera's key comes off the group's WireGuard hub
         self._message = ""
         self._closed.connect(self._close_done)
 
@@ -130,16 +142,33 @@ class CameraLost(QObject):
             self._connections.forget_push_port(device_id)
 
         def work():
+            wg = "no-group"
+            try:
+                if self._wireguard is not None and self._wireguard.address_of(device_id):
+                    wg = "closed" if self._wireguard.remove(device_id) else "failed"
+                elif self._ours(device_id) and hasattr(self._group, "remove_camera_wireguard"):
+                    wg = self._group.remove_camera_wireguard(device_id)  # a member: the hub is the server's PC
+            except Exception:  # noqa: BLE001 - said on the archive card, tried again from there
+                wg = "failed"
             try:
                 access = self._group.remove_camera(device_id) if self._group is not None else "no-group"
             except Exception:  # noqa: BLE001 - said on the archive card, tried again from there
                 access = "failed"
+            # Either way out of the station's networks counts; a failure of either is said and retried.
+            if "failed" in (access, wg):
+                access = "failed"
+            elif "closed" in (access, wg):
+                access = "closed"
             self._closed.emit(device_id, access)
 
         if self._run_async:
             threading.Thread(target=work, name="camera-lost", daemon=True).start()
         else:
             work()
+
+    def _ours(self, device_id) -> bool:
+        item = next((x for x in self._devices.items if x.get("id") == device_id), {})
+        return bool(((item.get("openipcIdentity") or {}).get("prepared") or {}).get("ours"))
 
     def _archive(self, device_id):
         item = next((x for x in self._devices.items if x.get("id") == device_id), {})

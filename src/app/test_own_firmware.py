@@ -185,6 +185,103 @@ def test_a_camera_with_another_build_of_ours_needs_a_flash(tmp_path, monkeypatch
     assert devices.prepared == {} and prep.flashFor("c1")["way"] == "network"
 
 
+class FakeHub:
+    """wireguard_hub.WireGuardHub as camera_prepare uses it."""
+
+    def __init__(self, ready=True):
+        self._ready = ready
+        self.state = "ready" if ready else "absent"
+        self.points = ["93.184.216.34:51847", "192.168.1.2:51847"]
+        self.added = {}
+
+    def ready(self):
+        return self._ready
+
+    def signature(self):
+        return "sig-" + ",".join(self.points)
+
+    def address_of(self, camera_id):
+        return "10.47.1.0" if camera_id in self.added else ""
+
+    def camera_config(self, camera_id, key):
+        import wireguard_hub
+
+        self.added[camera_id] = key
+        return wireguard_hub.camera_config("10.47.1.0", "A" * 43 + "=", self.points)
+
+
+def with_uhwg(camera, key="B" * 43 + "="):
+    """The camera answers uhwg like our image: its public key, and keeps the config it is given."""
+    shell = camera.shell
+
+    def wrapped(host, user, password):
+        session = shell(host, user, password)
+        run = session.run
+
+        def uhwg_run(command):
+            if command == "/usr/bin/uhwg pubkey":
+                camera.ran.append(command)
+                return 0, key
+            if command.startswith("cat /etc/uhyliant/wg.conf"):
+                camera.ran.append(command)
+                return 0, getattr(camera, "wg_conf", "")
+            if command.endswith("| /usr/bin/uhwg set && /usr/bin/uhwg restart"):
+                camera.ran.append(command)
+                camera.wg_conf = "\n".join(p.strip("'") for p in command.split(" | ")[0].split()[2:]) + "\n"
+                return 0, ""
+            return run(command)
+
+        session.run = uhwg_run
+        return session
+
+    camera.shell = wrapped
+    return camera
+
+
+def test_our_camera_gets_the_hub_and_is_told_again_when_the_hub_moves(tmp_path, monkeypatch):
+    import test_flash_mark as tfm
+
+    monkeypatch.setattr(own_firmware.firmware_pin, "OWN", {"ssc30kq": {"version": "0.1.0-x"}})
+    binary = tmp_path / "uhagent-armv7"
+    binary.write_bytes(b"\x7fELF uhagent")
+    marks = tfm.registry(tmp_path)
+    marks.add_pending("c1", [tfm.MAC], "network")
+    camera = with_uhwg(tfm.Camera(release=OURS_RELEASE))
+    hub = FakeHub()
+    prep, devices, _ = tfm.prepare(binary, camera, marks, wireguard=hub)
+    prep.check()
+    wg = devices.prepared["c1"]["wireguard"]
+    assert wg == {"state": "ok", "address": "10.47.1.0", "sig": hub.signature()}
+    assert hub.added == {"c1": "B" * 43 + "="}
+    assert "endpoint=93.184.216.34:51847" in camera.wg_conf and "address=10.47.1.0/16" in camera.wg_conf
+    # On the home screen; the hub's public address changes: the camera is told again, the link restarts once.
+    item = devices.items[0]
+    item["openipcIdentity"] = {"prepared": devices.prepared["c1"]}
+    item["onboardingState"] = "ready"
+    restarts = sum(c.endswith("uhwg restart") for c in camera.ran)
+    hub.points = ["198.51.100.9:51847"]
+    prep.check()  # the 5-minute look at the camera comes first
+    prep.check()
+    assert devices.prepared["c1"]["wireguard"]["sig"] == hub.signature()
+    assert "endpoint=198.51.100.9:51847" in camera.wg_conf
+    assert sum(c.endswith("uhwg restart") for c in camera.ran) == restarts + 1
+
+
+def test_our_camera_without_a_hub_is_still_ready(tmp_path, monkeypatch):
+    import test_flash_mark as tfm
+
+    monkeypatch.setattr(own_firmware.firmware_pin, "OWN", {"ssc30kq": {"version": "0.1.0-x"}})
+    binary = tmp_path / "uhagent-armv7"
+    binary.write_bytes(b"\x7fELF uhagent")
+    marks = tfm.registry(tmp_path)
+    marks.add_pending("c1", [tfm.MAC], "network")
+    camera = with_uhwg(tfm.Camera(release=OURS_RELEASE))
+    prep, devices, _ = tfm.prepare(binary, camera, marks, wireguard=FakeHub(ready=False))
+    prep.check()
+    assert devices.prepared["c1"]["wireguard"] == {"state": "no-hub"} and devices.prepared["c1"]["video"]
+    assert "/usr/bin/uhwg pubkey" not in camera.ran
+
+
 def test_release_ok_takes_the_virtual_image_of_ours_only_from_a_virtual_camera():
     virtual = "BUILD_OPTION=uhyliant\nUHYLIANT_VERSION=0.0-virtual\n"
     assert own_firmware.firmware_pin.VIRTUAL_OWN == {"version": "0.0-virtual"}

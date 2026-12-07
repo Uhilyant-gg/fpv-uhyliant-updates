@@ -184,3 +184,37 @@ def test_lost_gives_the_cameras_a_new_password_and_looks_at_every_other_camera_a
     assert runtime.markLost(did)
     assert (group.rotated, passwords.new) == ((1, 0) if in_group else (0, 1))
     assert rechecks == [1], "the other cameras get it at their next check, on the ground"
+
+
+class Hub:
+    def __init__(self, address="10.47.1.0", ok=True):
+        self.address, self.ok, self.removed = address, ok, []
+
+    def address_of(self, device_id):
+        return self.address
+
+    def remove(self, device_id):
+        self.removed.append(device_id)
+        return self.ok
+
+
+@pytest.mark.parametrize(("hub_ok", "zt", "access"), [(True, "no-group", "closed"), (False, "closed", "failed")])
+def test_lost_camera_with_our_firmware_leaves_the_wireguard_hub(devices, hub_ok, zt, access):
+    did = devices.addDevice("Квадрик", "OpenIPC", "192.168.1.10", 80, "Network", "")
+    hub = Hub(ok=hub_ok)
+    runtime = CameraLost(devices, Connections(), Group(zt), Agent(), None, None, run_async=False, wireguard=hub)
+    assert runtime.markLost(did)
+    assert hub.removed == [did]
+    assert item(devices, did)["archiveInfo"]["access"] == access
+
+
+def test_group_server_takes_a_members_lost_camera_off_its_wireguard_hub(tmp_path, monkeypatch):
+    import group_server
+
+    removed = []
+    monkeypatch.setattr(group_server, "WIREGUARD_REMOVE", removed.append)
+    state = GroupServerState(tmp_path / "g.json", FakeController(), clock=lambda: 100, vault=FakeVault())
+    assert state.create("Група", {"callsign": "Сокіл", "email": "s@x.com"}) == ""
+    assert state.remove_camera_wireguard(NODE, "cam-1")[0] == 200 and removed == ["cam-1"]
+    assert state.remove_camera_wireguard("9999999999", "cam-1")[0] == 403
+    assert state.remove_camera_wireguard(NODE, "")[0] == 400

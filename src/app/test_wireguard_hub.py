@@ -1,0 +1,237 @@
+import base64
+import json
+import shutil
+import subprocess
+import sys
+from types import SimpleNamespace
+
+import pytest
+
+import wireguard_hub as wh
+
+
+def key(n: int) -> str:
+    return base64.b64encode(bytes([n]) * 32).decode()
+
+
+HUB = key(200)
+
+
+class FakeBackend:
+    def __init__(self, installed=True, ok=True):
+        self._installed, self.ok = installed, ok
+        self.requests = []
+        self.setups = []
+
+    def installed(self):
+        return self._installed
+
+    def wireguard_present(self):
+        return self._installed
+
+    def public_key(self):
+        return HUB
+
+    def apply(self, text):
+        self.requests.append(text)
+        return self.ok, "ok" if self.ok else "error"
+
+    def setup(self, msi, run=None):
+        self.setups.append(msi)
+        self._installed = True
+        return 0
+
+
+def hub(tmp_path, backend=None, member=False, reach=None, **kw):
+    reach = reach or (lambda: {"state": "upnp", "ok": True, "endpoints": ["203.0.113.5:51847", "192.168.1.10:51847"]})
+    return wh.WireGuardHub(
+        peers_path=tmp_path / "wg-peers.json",
+        backend=backend if backend is not None else FakeBackend(),
+        member=lambda: member,
+        reach=reach,
+        run_async=False,
+        timer=False,
+        platform="win32",
+        **kw,
+    )
+
+
+def test_peer_book_gives_each_camera_its_own_address_and_keeps_it(tmp_path):
+    book = wh.PeerBook(tmp_path / "p.json")
+    a = book.put("cam-a", key(1))
+    b = book.put("cam-b", key(2))
+    assert a == "10.47.1.0" or a.startswith("10.47.")
+    assert a != b and wh.HUB_IP not in (a, b)
+    assert book.put("cam-a", key(3)) == a  # a new key (reflashed camera) keeps its address
+    again = wh.PeerBook(tmp_path / "p.json")
+    assert again.address_of("cam-a") == a and again.items()["cam-a"]["key"] == key(3)
+    with pytest.raises(ValueError):
+        book.put("cam-c", key(2))  # another camera's key
+    with pytest.raises(ValueError):
+        book.put("cam-c", "not a key")
+    assert book.remove("cam-a") and not book.remove("cam-a")
+    assert book.request_text() == f"peer {key(2)} {b}\n"
+
+
+def test_peer_book_ignores_anything_odd_in_its_file(tmp_path):
+    path = tmp_path / "p.json"
+    path.write_text(
+        json.dumps({"peers": {"a": {"key": key(1), "ip": "10.47.0.1"}, "b": {"key": "x", "ip": "10.47.1.9"}}})
+    )
+    assert wh.PeerBook(path).items() == {}
+
+
+def test_camera_config_and_command_are_plain_and_checked():
+    text = wh.camera_config("10.47.1.4", HUB, ["203.0.113.5:51847", "[2001:db8::1]:51847"])
+    assert text.splitlines() == [
+        "address=10.47.1.4/16",
+        "allowed=10.47.0.0/16",
+        f"hub_key={HUB}",
+        "endpoint=203.0.113.5:51847",
+        "endpoint=[2001:db8::1]:51847",
+        "keepalive=15",
+    ]
+    command = wh.set_command(text)
+    assert command.startswith("printf '%s\\n' 'address=10.47.1.4/16'") and command.endswith(
+        "| /usr/bin/uhwg set && /usr/bin/uhwg restart"
+    )
+    for bad in (("10.47.1.4", "x", ["1.2.3.4:5"]), ("8.8.8.8", HUB, ["1.2.3.4:5"]), ("10.47.1.4", HUB, ["a;b:1"])):
+        with pytest.raises(ValueError):
+            wh.camera_config(*bad)
+    with pytest.raises(ValueError):
+        wh.camera_config("10.47.1.4", HUB, [])
+    with pytest.raises(ValueError):
+        wh.set_command("address=1'; reboot; '")
+
+
+def test_parse_status():
+    out = wh.parse_status("pub=K\naddress=10.47.1.4/16\nstate=up\nendpoint=1.2.3.4:51847\nhandshake=7\nrx=10\ntx=x\n")
+    assert out == {
+        "pub": "K",
+        "address": "10.47.1.4/16",
+        "state": "up",
+        "endpoint": "1.2.3.4:51847",
+        "handshake": 7,
+        "rx": 10,
+    }
+
+
+class Upnp:
+    def __init__(self, router="", forwards=True):
+        self.router, self.forwards, self.calls = router, forwards, []
+
+    def external_ip(self):
+        return self.router
+
+    def forward_udp(self, port, lan, description=""):
+        self.calls.append((port, lan, description))
+        return self.forwards
+
+
+def reach(seen="", router="", lan="192.168.1.10", v6="", forwards=True):
+    upnp = Upnp(router, forwards)
+    return wh.reachability(51847, upnp, lambda: seen, lambda: lan, lambda: v6), upnp
+
+
+def test_reachability_says_how_drones_reach_this_pc():
+    out, upnp = reach("93.184.216.34", "93.184.216.34")
+    assert out["state"] == "upnp" and out["ok"] and upnp.calls == [(51847, "192.168.1.10", "FPV Uhyliant WireGuard")]
+    assert out["endpoints"] == ["93.184.216.34:51847", "192.168.1.10:51847"]
+    out, _ = reach("93.184.216.34", "93.184.216.34", forwards=False)
+    assert out["state"] == "manual" and not out["ok"] and "UDP-порт 51847" in out["message"]
+    out, upnp = reach("93.184.216.34", lan="93.184.216.34")
+    assert out["state"] == "public" and not upnp.calls
+    # The router's address is not what the internet sees: CGNAT (no relay, owner's decision 9)
+    out, upnp = reach("198.51.100.7", "100.64.3.2")
+    assert out["state"] == "cgnat" and not out["ok"] and not upnp.calls
+    assert "недосяжний з інтернету" in out["message"] and out["endpoints"] == ["192.168.1.10:51847"]
+    out, _ = reach("198.51.100.7", "100.64.3.2", v6="2001:db8::5")
+    assert out["state"] == "ipv6" and out["ok"] and out["endpoints"] == ["[2001:db8::5]:51847", "192.168.1.10:51847"]
+    out, _ = reach("", "")
+    assert out["state"] == "no-internet" and out["endpoints"] == ["192.168.1.10:51847"]
+
+
+def test_runtime_gives_a_camera_its_config_and_takes_it_off_when_lost(tmp_path):
+    backend = FakeBackend()
+    runtime = hub(tmp_path, backend)
+    assert runtime.state == "ready"
+    runtime.checkReach()
+    config = runtime.camera_config("cam-a", key(1))
+    address = runtime.address_of("cam-a")
+    assert f"address={address}/16" in config and f"hub_key={HUB}" in config
+    assert "endpoint=203.0.113.5:51847" in config
+    assert backend.requests[-1] == f"peer {key(1)} {address}\n"
+    sig = runtime.signature()
+    runtime._reach_done({"endpoints": ["198.51.100.1:51847"]})
+    assert runtime.signature() != sig  # the hub's address changed: cameras are told again
+    assert runtime.remove("cam-a") and backend.requests[-1] == ""
+    assert runtime.address_of("cam-a") == ""
+
+
+def test_runtime_without_a_hub_gives_nothing(tmp_path):
+    runtime = hub(tmp_path, FakeBackend(installed=False))
+    assert runtime.state == "absent" and "лише в локальній мережі" in runtime.message
+    assert runtime.camera_config("cam-a", key(1)) == ""
+    member = hub(tmp_path, FakeBackend(), member=True)
+    assert member.state == "member" and member.camera_config("cam-a", key(1)) == ""
+    refused = hub(tmp_path, FakeBackend(ok=False))
+    refused.checkReach()
+    assert refused.camera_config("cam-b", key(2)) == ""
+
+
+def test_install_downloads_only_a_signed_installer(tmp_path):
+    backend = FakeBackend(installed=False)
+    got = []
+    runtime = hub(
+        tmp_path, backend, download=lambda url, target: got.append(url) or target.write_bytes(b"x"), verify=lambda p: 1
+    )
+    runtime.install()
+    assert got == [wh.INSTALLER_URL] and len(backend.setups) == 1 and runtime.state == "ready"
+    unsigned = hub(
+        tmp_path, FakeBackend(installed=False), download=lambda u, t: t.write_bytes(b"x"), verify=lambda p: False
+    )
+    unsigned.install()
+    assert unsigned.state == "failed" and "не підписаний" in unsigned.message
+
+
+def test_windows_backend_writes_public_keys_and_runs_the_task(tmp_path):
+    request = tmp_path / "data" / "FPV-Uhyliant" / "wireguard" / "request"
+    request.mkdir(parents=True)
+    (request / "hub.pub").write_text(HUB + "\n")
+    (tmp_path / "pf" / "WireGuard").mkdir(parents=True)
+    (tmp_path / "pf" / "WireGuard" / "wireguard.exe").write_bytes(b"")
+    calls = []
+
+    def run(args, **kw):
+        calls.append(args)
+        (request / "state.txt").write_text("ok 1")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    backend = wh.WindowsHub(env={"ProgramFiles": str(tmp_path / "pf"), "ProgramData": str(tmp_path / "data")}, run=run)
+    assert backend.installed() and backend.public_key() == HUB
+    assert backend.apply(f"peer {key(1)} 10.47.1.0\n") == (True, "ok 1")
+    assert (request / "peers.txt").read_text() == f"peer {key(1)} 10.47.1.0\n"
+    assert calls == [["schtasks", "/run", "/tn", wh.TASK]]
+
+
+@pytest.mark.skipif(sys.platform != "win32" or not shutil.which("powershell"), reason="Windows PowerShell")
+@pytest.mark.parametrize("script", [wh.ELEVATED_SCRIPT, wh.APPLY_SCRIPT])
+def test_powershell_scripts_parse(script):
+    check = (
+        "$e = $null; [void][System.Management.Automation.Language.Parser]::ParseInput($env:S, [ref]$null, [ref]$e);"
+        " if ($e.Count) { $e | ForEach-Object { $_.Message }; exit 1 }"
+    )
+    done = subprocess.run(
+        ["powershell", "-NoProfile", "-NonInteractive", "-Command", check],
+        capture_output=True,
+        text=True,
+        env={**__import__("os").environ, "S": script},
+        timeout=60,
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
+
+
+def test_apply_script_takes_only_peer_lines():
+    # the SYSTEM side checks the same shapes the station writes
+    assert r"'^peer ([A-Za-z0-9+/]{43}=) 10\.47\.(\d{1,3})\.(\d{1,3})$'" in wh.APPLY_SCRIPT
+    assert "PrivateKey" not in wh.PeerBook(None).request_text()

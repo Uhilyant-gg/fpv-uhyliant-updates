@@ -11,6 +11,9 @@ or any camera the station saved but has not prepared yet — the station prepare
 5. checks that the camera's video answers (RTSP), then each part, and puts the camera on the home screen (owner: «пристрої з агентом автоматично додаються на
    головний екран»). The group's ZeroTier network is joined by the group's own flow once it is there.
 
+Our own firmware (own_firmware) has all of it in its image: only checked; its WireGuard key goes onto the group's hub
+on this PC and the hub's key and addresses onto the camera (wireguard_hub), told again when the hub's addresses change.
+
 A camera with the official OpenIPC firmware (2026-12+) that has no password yet («needs-claim»: its page sends to
 /setup.html) gets nothing: a person sets the station's password there first («Додавання камери», camera_claim).
 
@@ -51,6 +54,7 @@ import camera_zerotier
 import firmware_pin
 import own_firmware
 import flash_mark
+import wireguard_hub
 
 # Our firmware's own parts (fpv-uhyliant-firmware): the agent, the guard and «forget at power-off» in the image.
 OURS_CHECK = "[ -x /usr/bin/uhagent ] && [ -x /usr/bin/uhguard ] && [ -x /etc/init.d/S01uhforget ]"
@@ -115,6 +119,7 @@ class CameraPreparation(QObject):
     _finished = Signal(str, "QVariantMap")
     _rechecked = Signal(str, str)
     _stamped = Signal(str, "QVariantMap")
+    _wg_synced = Signal(str, "QVariantMap")
     # For «Додавання камери»: (device id, "checked" = the camera is trusted and preparation starts, "video").
     progress = Signal(str, str)
 
@@ -137,6 +142,7 @@ class CameraPreparation(QObject):
         busy=lambda device_id: False,
         setup_check=lambda host: None,
         is_virtual=lambda host: False,
+        wireguard=None,
     ):
         super().__init__()
         self._devices, self._passwords, self._shell = devices, passwords, shell
@@ -150,6 +156,10 @@ class CameraPreparation(QObject):
         self._setup_check = setup_check
         # The virtual camera's own test build counts as pinned only for a camera that answers as virtual.
         self._is_virtual = is_virtual
+        # Our firmware flies over the internet through the group's WireGuard hub (wireguard_hub): the camera's key
+        # is added there and the hub's addresses written onto the camera; told again when they change.
+        self._wireguard = wireguard
+        self._wg_next = {}  # device id -> not before (the hub's addresses not written yet)
         self._flash = {}  # device id -> {"way": "network" / "adapter", "reason": ...} while it needs flashing
         self._checked = {}  # device id -> when its own password was last checked
         self._run_async = run_async
@@ -159,6 +169,7 @@ class CameraPreparation(QObject):
         self._finished.connect(self._done)
         self._rechecked.connect(self._recheck_done)
         self._stamped.connect(self._stamp_done)
+        self._wg_synced.connect(self._wg_done)
         self._stamp_next = {}  # device id -> not before (a prepared camera whose id is not on it yet)
         self._driven = set()  # cameras «Додавання камери» adds right now: it decides every retry
         self._timer = QTimer(self)
@@ -295,6 +306,21 @@ class CameraPreparation(QObject):
             self._busy = device_id
             self._stamp_next[device_id] = now + RETRY_S
             self._start(self._stamp, device_id, host)
+            return
+        # Our firmware: the hub's key and addresses on the camera (a hub set up later, its public address changed).
+        signature = self._wireguard.signature() if self._wireguard is not None and self._wireguard.ready() else ""
+        for item in self._devices.items:
+            device_id, host = item.get("id", ""), self._host(item)
+            prepared = (item.get("openipcIdentity") or {}).get("prepared") or {}
+            if not signature or item.get("archived") or self.needs(item) or not prepared.get("ours"):
+                continue
+            if item.get("onboardingState", "ready") != "ready" or not _private(host):
+                continue
+            if (prepared.get("wireguard") or {}).get("sig") == signature or now < self._wg_next.get(device_id, 0):
+                continue
+            self._busy = device_id
+            self._wg_next[device_id] = now + RECHECK_S
+            self._start(self._wg_sync, device_id, host)
             return
 
     def _start(self, work, device_id, host):
@@ -604,7 +630,8 @@ class CameraPreparation(QObject):
                 return dict(ident, state="identity")
             code, _ = session.run(OURS_CHECK)
             encoder, _ = session.run("pidof waybeam >/dev/null")
-            return dict(ident, state="done", parts=code == 0, encoder=encoder == 0)
+            wireguard = self._wireguard_step(session, device_id)
+            return dict(ident, state="done", parts=code == 0, encoder=encoder == 0, wireguard=wireguard)
 
         answer = camera_setup.with_camera(host, self._passwords.logins(host), self._shell, apply)
         state = answer.get("state")
@@ -615,12 +642,65 @@ class CameraPreparation(QObject):
         else:
             parts = bool(answer.get("parts"))
             result.update(ours=True, password="key", agent=parts, guard=parts, zerotier="none")
+            result["wireguard"] = dict(answer.get("wireguard") or {"state": "no-hub"})
             result["fpv"] = {"ok": True, "missing": []}  # the image's own Waybeam defaults
             result.update(id=bool(answer.get("id")), mac=answer.get("mac", ""), macs=answer.get("macs") or [])
             # No RTSP on our image (the camera only sends): the encoder running is the video check.
             result["video"] = bool(answer.get("encoder"))
             result["state"] = ("ready" if result["video"] else "no-video") if parts else "failed"
         self._finished.emit(device_id, result)
+
+    # --- WireGuard (our firmware only) -----------------------------------------------------------------
+    def _wireguard_step(self, session, device_id) -> dict:
+        """The camera's key on the hub, the hub's key and addresses on the camera. Never blocks preparation:
+        {state: ok / no-hub / member / failed, address, sig}. The camera's link restarts only when its config
+        changes (it may be the link this session runs over)."""
+        hub = self._wireguard
+        if hub is None:
+            return {"state": "no-hub"}
+        if hub.state == "member":
+            return {"state": "member"}
+        if not hub.ready():
+            return {"state": "no-hub"}
+        code, out = session.run(wireguard_hub.PUBKEY_COMMAND)
+        camera_key = (out or "").strip().splitlines()[-1:] or [""]
+        if code != 0 or not wireguard_hub.valid_key(camera_key[0]):
+            return {"state": "failed"}
+        signature = hub.signature()
+        config = hub.camera_config(device_id, camera_key[0])
+        if not config:
+            return {"state": "failed"}
+        out = {"state": "ok", "address": hub.address_of(device_id), "sig": signature}
+        _, current = session.run(f"cat {wireguard_hub.CAMERA_CONFIG} 2>/dev/null")
+        if (current or "").strip() == config.strip():
+            return out
+        code, _ = session.run(wireguard_hub.set_command(config))
+        return out if code == 0 else {"state": "failed"}
+
+    def _wg_sync(self, device_id, host):
+        answer = {"state": "failed"}
+        try:
+            answer = camera_setup.with_camera(
+                host,
+                self._passwords.logins(host),
+                self._shell,
+                lambda session: {"state": "done", "wireguard": self._wireguard_step(session, device_id)},
+            )
+        except Exception:  # noqa: BLE001 - tried again in 5 minutes
+            pass
+        finally:
+            self._wg_synced.emit(device_id, dict(answer))
+
+    def _wg_done(self, device_id, answer):
+        self._busy = ""
+        wireguard = answer.get("wireguard") if answer.get("state") == "done" else None
+        item = next((x for x in self._devices.items if x.get("id") == device_id), None)
+        prepared = ((item or {}).get("openipcIdentity") or {}).get("prepared") or {}
+        if isinstance(wireguard, dict) and prepared and wireguard.get("state") == "ok":
+            self._devices.mark_prepared(device_id, dict(prepared, wireguard=wireguard))
+            self._wg_next.pop(device_id, None)
+        self.changed.emit()
+        self._soon()
 
     def _done(self, device_id, result):
         self._busy = ""

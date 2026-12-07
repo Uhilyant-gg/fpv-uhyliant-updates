@@ -820,6 +820,17 @@ class GroupRuntime(QObject):
         except (OSError, ValueError, KeyError):
             return 'failed'
 
+    def remove_camera_wireguard(self, device_id):
+        """«Втрачено» on a member's station: the group's server station takes the camera's key off its WireGuard hub.
+        'closed', 'failed' or 'no-group' (not a member: the hub is this PC, wireguard_hub does it). Blocking."""
+        if self._account.mode != 'member' or not self._main_network():
+            return 'no-group'
+        try:
+            status, _ = http_json('POST', self._server_url('/v1/camera-wg/remove'), {'camera': str(device_id)})
+        except (OSError, ValueError, KeyError):
+            return 'failed'
+        return 'closed' if status == 200 else 'failed'
+
     # --- moving the server -------------------------------------------------------------------------
     @Slot(str)
     def offerTransfer(self, node):
