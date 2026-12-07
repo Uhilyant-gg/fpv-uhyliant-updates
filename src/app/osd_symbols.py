@@ -18,8 +18,25 @@ def _arrow(degrees: float) -> str:
     return _ARROWS[round((degrees % 360) / 45) % 8]
 
 
-# A horizon line drawn at 9 heights inside one cell, top (0) to bottom (8).
-_BARS = "⎺⎺⎻⎻─⎼⎼⎽⎽"
+# The artificial horizon: one short dash a cell, at one of 9 heights (top 0 … bottom 8); the picture draws it
+# as a thin segment at that height, so the cells together make one sloped line, as in the goggles. Steep rolls
+# (INAV, ArduPilot) use a vertical dash at one of 6 places across the cell. These are marks, not text: the
+# picture draws them (osd_displayport.render), the text view shows the nearest sign (``text``).
+HORIZON = "h"
+VERTICAL = "v"
+_BARS = tuple(f"{HORIZON}{i}" for i in range(9))
+_VBARS = tuple(f"{VERTICAL}{i}" for i in range(6))
+_BAR_TEXT = "⎺⎺⎻⎻─⎼⎼⎽⎽"
+
+
+def text(sign_: str) -> str:
+    """A cell as plain text: the horizon marks become the nearest line sign."""
+    if sign_.startswith(HORIZON):
+        return _BAR_TEXT[int(sign_[2:])]
+    if sign_.startswith(VERTICAL):
+        return "│"
+    return sign_
+
 
 # --- Betaflight (also DJI goggles' font, INAV's DJI mode and ArduPilot with its «Betaflight symbols» option) ---
 BETAFLIGHT = {
@@ -285,8 +302,8 @@ for _i in range(16):  # direction arrows, clockwise from up
     INAV[0x13C + _i] = _arrow(_i * 22.5)
 for _i in range(9):  # artificial horizon line, 9 heights
     INAV[0x14C + _i] = _BARS[_i]
-for _code in range(0x15A, 0x160):  # vertical horizon
-    INAV[_code] = "│"
+for _i in range(6):  # vertical horizon, steep roll
+    INAV[0x15A + _i] = _VBARS[_i]
 for _base in range(0x190, 0x1A2, 3):  # crosshair styles 3–8: left, centre, right
     INAV[_base], INAV[_base + 1], INAV[_base + 2] = "─", "✛", "─"
 for _i, _name in enumerate(("N", "30", "60", "E", "120", "150", "S", "210", "240", "W", "300", "330")):
@@ -398,8 +415,8 @@ for _i in range(16):  # direction arrows, clockwise from up
     ARDUPILOT[0x60 + _i] = _arrow(_i * 22.5)
 for _i in range(9):
     ARDUPILOT[0x80 + _i] = _BARS[_i]
-for _code in range(0xCA, 0xD0):  # vertical horizon
-    ARDUPILOT[_code] = "│"
+for _i in range(6):  # vertical horizon, steep roll
+    ARDUPILOT[0xCA + _i] = _VBARS[_i]
 
 TABLES = {"BTFL": BETAFLIGHT, "INAV": INAV, "ARDU": ARDUPILOT}
 

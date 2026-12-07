@@ -245,7 +245,7 @@ class DisplayPortScreen(QObject):
         with self._lock:
             if not self._fresh():
                 return []
-            return ["".join(cell[0] if cell else " " for cell in row).rstrip() for row in self._front]
+            return ["".join(osd_symbols.text(cell[0]) if cell else " " for cell in row).rstrip() for row in self._front]
 
     @Property(int, notify=changed)
     def frame(self):
@@ -280,6 +280,7 @@ class DisplayPortScreen(QObject):
 # One character cell of the picture, in pixels: 0.6 of the row's height wide, like the controller's own font.
 CELL_H = 36
 CELL_W = round(CELL_H * 0.6)
+HORIZON_PX = 3  # the artificial horizon's thickness
 
 
 def render(columns, rows, cells, color="#ffffff", outline=True):
@@ -288,7 +289,7 @@ def render(columns, rows, cells, color="#ffffff", outline=True):
     ``cells`` are rows of cell texts (a plain string row is one character a cell); a text longer than one
     character («mAh», «km/h») is squeezed into its cell, like the controller's font draws it."""
     from PySide6.QtCore import QRectF
-    from PySide6.QtGui import QColor, QFont, QFontMetricsF, QImage, QPainter
+    from PySide6.QtGui import QColor, QFont, QFontMetricsF, QImage, QPainter, QPen
 
     image = QImage(max(1, columns) * CELL_W, max(1, rows) * CELL_H, QImage.Format_ARGB32_Premultiplied)
     image.fill(0)
@@ -304,11 +305,16 @@ def render(columns, rows, cells, color="#ffffff", outline=True):
         metrics = QFontMetricsF(font)
         shadow, ink = QColor(0, 0, 0, 230), QColor(color)
         offsets = ((-2, 0), (2, 0), (0, -2), (0, 2), (-1, -1), (1, 1), (-1, 1), (1, -1)) if outline else ()
+        levels = _horizon_levels(cells, rows, columns)
+        marks = []
         for row, line in enumerate(list(cells)[:rows]):
             for col, text in enumerate(list(line)[:columns]):
                 if not text or not text.strip():
                     continue
                 x, y = col * CELL_W, row * CELL_H
+                if text.startswith(osd_symbols.HORIZON) or text.startswith(osd_symbols.VERTICAL):
+                    marks.append((text, x, y, col))
+                    continue
                 width = max(float(CELL_W), metrics.horizontalAdvance(text))
                 painter.save()
                 painter.translate(x + CELL_W / 2, y + CELL_H / 2)
@@ -322,9 +328,47 @@ def render(columns, rows, cells, color="#ffffff", outline=True):
                 painter.setPen(ink)
                 painter.drawText(box, Qt.AlignCenter, text)
                 painter.restore()
+        # The horizon last: every dash's outline first, then the lines, so joins have no dark notch.
+        for pen in ((QPen(shadow, HORIZON_PX + 4, Qt.SolidLine, Qt.RoundCap),) if outline else ()) + (
+            QPen(ink, HORIZON_PX, Qt.SolidLine, Qt.RoundCap),
+        ):
+            painter.setPen(pen)
+            for text, x, y, col in marks:
+                for a, b in _horizon_segments(text, x, y, levels, col):
+                    painter.drawLine(a, b)
     finally:
         painter.end()
     return image
+
+
+def _horizon_levels(cells, rows, columns):
+    """Column → heights (pixels) of the artificial horizon's dashes, to join neighbours into one line."""
+    levels = {}
+    for row, line in enumerate(list(cells)[:rows]):
+        for col, text in enumerate(list(line)[:columns]):
+            if text and text.startswith(osd_symbols.HORIZON):
+                levels.setdefault(col, []).append(row * CELL_H + (int(text[2:]) + 0.5) * CELL_H / 9)
+    return levels
+
+
+def _horizon_segments(mark, x, y, levels, col):
+    """One cell of the artificial horizon as line segments. A dash sits at its height; where the next column has
+    a dash too, the two meet halfway, so a rolled horizon is one straight sloped line rather than steps. A
+    steep-roll mark is a vertical dash at its place across the cell."""
+    from PySide6.QtCore import QPointF
+
+    step = int(mark[2:])
+    if mark.startswith(osd_symbols.VERTICAL):
+        place = x + (step + 0.5) * CELL_W / 6
+        return ((QPointF(place, y), QPointF(place, y + CELL_H)),)
+    level = y + (step + 0.5) * CELL_H / 9
+
+    def meet(other):
+        near = [h for h in levels.get(other, ()) if abs(h - level) <= CELL_H * 1.2]
+        return (level + min(near, key=lambda h: abs(h - level))) / 2 if near else level
+
+    centre = QPointF(x + CELL_W / 2, level)
+    return ((QPointF(x, meet(col - 1)), centre), (centre, QPointF(x + CELL_W, meet(col + 1))))
 
 
 def image_provider(screen):

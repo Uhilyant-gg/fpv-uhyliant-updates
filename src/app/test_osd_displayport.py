@@ -90,7 +90,7 @@ def test_betaflight_symbols_take_one_cell_each_and_keep_their_columns():
     assert lines[5] == "⌂↑↓→←120m", "Betaflight's arrows start at south"
     assert lines[6] == "»45km/h" and lines[7] == "↥12m" and lines[8] == "✈01:23"
     assert lines[9] == "LAT50.4501LON30.5234"
-    assert lines[10] == "─✛─" and lines[11] == "⎺─⎽"
+    assert lines[10] == "─✛─" and lines[11] == "⎺─⎽", "the horizon as text: nearest line sign"
     assert lines[12] == ""
     _, _, cells = screen.picture()
     assert cells[1][:6] == ("1", "2", "3", "4", "mAh", "X")
@@ -202,3 +202,70 @@ def test_msp_runtime_tells_the_screen_its_firmware_and_canvas():
     assert (rt.displayport.columns, rt.displayport.rows) == (50, 18)
     rt.feed(frame(bytes([CLEAR])) + frame(write(0, 0, [0x3C], attr=1)) + frame(bytes([DRAW])))
     assert rt.displayport.lines[0] == "↑"
+
+
+def betaflight_horizon(roll_deg, pitch_deg=0.0, centre=(26, 6), max_pitch=20, max_roll=40):
+    """The writes Betaflight's osdElementArtificialHorizon makes (one bar character a column, 9 columns)."""
+    roll = max(-max_roll * 10, min(max_roll * 10, round(roll_deg * 10)))
+    pitch = max(-max_pitch * 10, min(max_pitch * 10, round(pitch_deg * 10)))
+    pitch = int(pitch * 25 / (max_pitch * 10)) - 41
+    writes = []
+    for x in range(-4, 5):
+        y = int(-roll * x / 64) - pitch  # C division: towards zero
+        if 0 <= y <= 81:
+            writes.append(write(centre[1] + y // 9, centre[0] + x, [0x80 + y % 9]))
+    return writes
+
+
+def test_betaflight_horizon_is_a_line_through_the_cells():
+    screen = DisplayPortScreen(Clock())
+    betaflight_frame(screen, betaflight_horizon(0))
+    assert screen.lines[10].strip() == "⎼" * 9, "level: 9 dashes at the same height in one row"
+    _, _, cells = screen.picture()
+    assert {cells[10][c] for c in range(22, 31)} == {"\x01h5"}
+
+
+HORIZON_SCRIPT = r"""
+import sys
+from PySide6.QtGui import QGuiApplication
+app = QGuiApplication([])
+from test_osd_displayport import Clock, DisplayPortScreen, betaflight_frame, betaflight_horizon, write
+from osd_displayport import CELL_W, render
+
+def line_heights(roll):
+    screen = DisplayPortScreen(Clock())
+    # crosshair in the centre and the sidebars, as Betaflight draws them around the horizon
+    extra = [write(10, 25, [0x72, 0x73, 0x74])] + [write(7 + i, 19, [0x13]) for i in range(7)]
+    betaflight_frame(screen, betaflight_horizon(roll) + extra)
+    cols, rows, cells = screen.picture()
+    image = render(cols, rows, cells, "#ffffff", True)
+    heights = []
+    for col in (22, 23, 24, 28, 29, 30):  # the crosshair covers 25..27
+        x = col * CELL_W + CELL_W // 2
+        ys = [y for y in range(image.height()) if image.pixelColor(x, y).red() > 200 and image.pixelColor(x, y).alpha() > 200]
+        heights.append(sum(ys) / len(ys) if ys else None)
+    return heights
+
+level = line_heights(0)
+assert None not in level, level
+assert max(level) - min(level) < 2, ("level horizon is flat", level)
+tilted = line_heights(20)
+assert None not in tilted, tilted
+assert all(b < a for a, b in zip(tilted, tilted[1:])), ("rolled right: the line rises to the right", tilted)
+slope = (tilted[0] - tilted[-1]) / ((30 - 22) * CELL_W)
+assert 0.2 < slope < 0.6, slope  # 9 heights a cell, about 3 heights a column at 20°
+print("ok", level, tilted)
+"""
+
+
+def test_the_horizon_is_drawn_as_a_sloped_line_on_the_picture():
+    import os
+    import subprocess
+    import sys
+
+    here = os.path.dirname(os.path.abspath(__file__))
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen")
+    result = subprocess.run(
+        [sys.executable, "-c", HORIZON_SCRIPT], cwd=here, capture_output=True, text=True, env=env, timeout=60
+    )
+    assert result.returncode == 0, result.stderr + result.stdout
