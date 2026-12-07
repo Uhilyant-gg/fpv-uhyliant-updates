@@ -653,7 +653,8 @@ class FcLinkRuntime(QObject):
         the readers tell the screen themselves, a few times a second."""
         if generation != self._generation:
             return
-        self.rawData.emit(data)  # the port bridge: queued to its own thread
+        if self._external:  # the port bridge, only while a configurator is attached (else no GUI event per chunk)
+            self.rawData.emit(data)
         self._data_at = self._clock()
         if protocol == "MAVLink":
             try:
