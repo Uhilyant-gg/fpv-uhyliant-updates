@@ -32,6 +32,12 @@ OWN_VERSION = "0.0-virtual"  # firmware_pin.VIRTUAL_OWN
 # factory password; a person sets one on the camera's page (/setup.html) first. Its host name is <chip>-<sensor>.
 NODENAME = "ssc30kq-imx335"
 UNCLAIMED_SHADOW = "root:*:19000:0:99999:7:::\n"  # no password: no login at all until the first setup
+CMDLINE_FILE = "/etc/vcam/cmdline"  # bound over /proc/cmdline (camera._mount_all)
+CMDLINE = (
+    "console=ttyS0,115200 panic=20 root=/dev/mtdblock3 init=/init "
+    "mtdparts=NOR_FLASH:256k(boot),64k(env),2048k(kernel),8192k(rootfs),-(rootfs_data) "
+    "LX_MEM=0xFFE0000 mma_heap=mma_heap_name0,miu=0,sz=0x9E9C000 cma=2M"
+)
 UBOOT_ENV = "/etc/vcam/uboot.env"  # U-Boot's settings: kept across a flash and a reset (camera.build)
 SHADOW_PREFIX = "vcam-pbkdf2$"  # PBKDF2-SHA256 with a salt: <salt hex>$<hash hex>
 NEW_PASSWORD = "/tmp/.vcam-newpass"  # chpasswd hands a new password to the virtual camera program here
@@ -318,6 +324,15 @@ if [ -n "$kernel" ] || [ -n "$rootfs" ]; then
   exit 0
 fi
 if [ ! -s "$archive" ] || ! tar tzf "$archive" >/dev/null 2>&1; then echo "sysupgrade: error: firmware archive not found"; exit 1; fi
+# Like the real v1.0.91: it reads the SAVED bootargs and cannot size a «${{rootmtd}}» inside the layout (the owner's
+# SSC30KQ, 2026-12-07); the station spells the sizes out first (camera_reflash.spell_out_layout).
+mp=$(fw_printenv -n bootargs 2>/dev/null | tr ' ' '\\n' | grep '^mtdparts=' | cut -d= -f2-)
+case "$mp" in
+  '${{'*'}}'|'') ;;
+  *'$'*)
+    echo "The bootloader passes the kernel a flash layout this upgrade cannot turn into the split one (mtdparts=$mp). The new kernel would look for its root in the old place and not boot. Nothing was written."
+    exit 1 ;;
+esac
 echo "Archive: $archive"
 sleep 2
 echo "Update complete, rebooting"
