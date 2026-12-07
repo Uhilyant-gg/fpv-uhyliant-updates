@@ -72,7 +72,7 @@ class CrsfRuntime(QObject):
         self._emit_timer = QTimer(self)
         self._emit_timer.setSingleShot(True)
         self._emit_timer.setInterval(100)
-        self._emit_timer.timeout.connect(self.changed)
+        self._emit_timer.timeout.connect(self._emit_changed)
         self._parser = CrsfParser()
         self._values = {}
         self._updated = {}
@@ -137,12 +137,25 @@ class CrsfRuntime(QObject):
         if not self._emit_timer.isActive():
             self._emit_timer.start()
 
+    def _freshness_state(self):
+        """Which values are fresh now: the 4-a-second check tells the screen only when this flips."""
+        now = self._clock()
+        fresh = self._last_frame is not None and now - self._last_frame <= self.STALE_SECONDS
+        return fresh, frozenset(k for k, stamp in self._updated.items() if now - stamp <= self.STALE_SECONDS)
+
+    def _emit_changed(self):
+        with self._lock:
+            self._told_freshness = self._freshness_state()
+        self.changed.emit()
+
     def _refresh_freshness(self):
         with self._lock:
             stale = self._last_frame is None or self._clock() - self._last_frame > self.STALE_SECONDS
+            flipped = self._freshness_state() != getattr(self, '_told_freshness', None)
         if stale:
             self._expiry_timer.stop()
-        self.changed.emit()
+        if flipped:
+            self._emit_changed()
 
     def _set(self, values):
         stamp = self._clock()
