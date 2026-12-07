@@ -115,7 +115,7 @@ def command(camera, line: str) -> str:
         baud = int(words[2])
         if baud not in fakefc.SPEEDS:
             return "Швидкості: " + ", ".join(map(str, fakefc.SPEEDS))
-        camera.fc.line.baud = baud
+        camera.fc.line.set_baud(baud)
         return f"Польотник MAVLink на {rootfs_fc()} тепер на {baud}."
     if head in ("журнал", "log"):
         return "\n".join(f"{e['kind']:8} {e['text'][:150]}" for e in list(camera.events)[-40:])

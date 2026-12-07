@@ -286,6 +286,17 @@ class Line:
                 self.switched_under_stream += 1
         self._last_speed = speed
 
+    def set_baud(self, baud: int):
+        """The flight controller moves to another speed: what it sent before (at the old speed) is gone from the
+        camera's side, as on a wire after the switch."""
+        import termios
+
+        self.baud = baud
+        try:
+            termios.tcflush(self.slave, termios.TCIFLUSH)
+        except (OSError, termios.error):
+            pass
+
     def send(self, data: bytes):
         try:
             os.write(self.master, data if self.matches() else garbled(data))
