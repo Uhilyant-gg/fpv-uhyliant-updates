@@ -256,7 +256,7 @@ class Station(QObject):
 
     @Property(str, notify=changed)
     def osdSourceMode(self):
-        """fc / video / both: see station_settings.SOURCES."""
+        """fc / both / station: see station_settings.SOURCES."""
         return self._osd_source
 
     @Property(str, notify=changed)

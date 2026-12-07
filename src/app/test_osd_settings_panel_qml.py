@@ -55,6 +55,13 @@ def item(node, name):
         for sub in child.childItems():
             if sub.objectName() == name:
                 return sub
+# «Що показувати»: exactly the owner's three choices (2026-12-07), «Лише OSD у відео» gone.
+assert item(panel, "osdSource-video") is None
+titles = [item(panel, "osdSource-" + v).childItems()[0] for v in ("fc", "both", "station")]
+assert all(t is not None for t in titles)
+item(panel, "osdSource-station").clicked.emit()
+app.processEvents()
+assert station.osdSourceMode == "station"
 item(panel, "osdSource-both").clicked.emit()
 item(panel, "osdColor-yellow").clicked.emit()
 app.processEvents()
