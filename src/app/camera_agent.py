@@ -51,6 +51,7 @@ import threading
 import time
 from pathlib import Path
 
+import camera_journal
 import camera_metrics
 from PySide6.QtCore import Property, QObject, Qt, QTimer, Signal, Slot
 import camera_temp
@@ -627,6 +628,14 @@ class CameraAgent(QObject):
                 result = ("start", (host, key, control) if code == 0 else ("failed", control))
             except Exception:
                 result = ("start", ("failed", control))
+            camera_journal.note(
+                host,
+                "агент: запуск ("
+                + ("керування по IP" if control else "лише стан")
+                + (", заміна" if kill else "")
+                + ")",
+                "працює" if result[1][0] == host else "не вдалося",
+            )
             self._done.emit(*result)
 
         self._run(work)
@@ -840,6 +849,15 @@ class CameraAgent(QObject):
                 self._counts = (self._counts + [(sent, status["frames"])])[-LOSS_WINDOW:]
             self._status = status
             self._status_at = time.monotonic()
+            camera_journal.heard(
+                self._host,
+                agent=True,
+                state={
+                    **{k: status.get(k) for k in ("tempC", "load", "uptimeS", "control", "state", "failsafe")},
+                    "sent": dict(status.get("sent") or {}),
+                    "rttMs": self._rtt_ms,
+                },
+            )
             report = self._report()
             for feed in self._feeds:
                 try:
@@ -883,9 +901,16 @@ class CameraAgent(QObject):
         wait = {"event": threading.Event(), "status": 0, "host": host, "at": time.monotonic()}
         if threading.current_thread() is threading.main_thread():
             self._send_encoder(path, wait)
+            camera_journal.note(host, "агент → відео " + camera_journal.describe(path), "надіслано")
             return None
         self._encoder_out.emit(path, wait)
         wait["event"].wait(wait_s)
+        camera_journal.note(
+            host,
+            "агент → відео " + camera_journal.describe(path),
+            f"HTTP {wait['status']}" if wait["status"] else "без відповіді",
+            answered=bool(wait["status"]),
+        )
         return wait["status"]
 
     def encoder_json(self, host, path, wait_s: float = ENCODER_WAIT_S) -> dict | None:
@@ -896,6 +921,12 @@ class CameraAgent(QObject):
         wait = {"event": threading.Event(), "status": 0, "body": "", "host": host, "at": time.monotonic()}
         self._encoder_out.emit(path, wait)
         wait["event"].wait(wait_s)
+        camera_journal.note(
+            host,
+            "агент → відео " + camera_journal.describe(path),
+            f"HTTP {wait['status']}" if wait["status"] else "без відповіді",
+            answered=bool(wait["status"]),
+        )
         if not wait["status"]:
             return None
         try:

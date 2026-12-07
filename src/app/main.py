@@ -963,6 +963,12 @@ def main():
     station_reports.watch_camera_flash(camera_flash)
     station_reports.watch_flight(black_box, link_doctor)
     group.reports = station_reports  # a failed group creation leaves its real reason there
+    # «Камера зникла»: the station's last actions on a camera that stopped answering (owner, 2026-12-07, «А + Б»).
+    from camera_blackbox import CameraBlackBox
+
+    camera_black_box = CameraBlackBox(station_reports, dish_shell)
+    if not x.first_run_acceptance_smoke:
+        camera_black_box.start()
     preflight_check = PreflightCheck(
         link_test,
         telemetry=lambda: telemetry.telemetry or {},
@@ -976,6 +982,7 @@ def main():
         black_box,
         link_test,
         station_reports,
+        camera_black_box,
         preflight_check,
         map_marks,
         wind_runtime,

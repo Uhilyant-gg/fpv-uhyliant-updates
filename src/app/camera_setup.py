@@ -17,6 +17,7 @@ import time
 from pathlib import Path
 from typing import Callable, Iterable
 
+import camera_journal
 import camera_outgoing
 import connection_profiles as cp
 
@@ -175,26 +176,50 @@ class CameraShell:
             client.close()
             name = type(error).__name__
             if name == "BadHostKeyException":
+                camera_journal.note(self.host, self._login_text(), "чужий ключ камери", answered=True)
                 raise SetupError("unsafe") from None
             if name in ("AuthenticationException", "BadAuthenticationType"):
+                camera_journal.note(self.host, self._login_text(), "вхід не прийнято", answered=True)
                 if not self.client_factory:
                     _note_refused(mark)
                 raise SetupError("no-access") from None
+            camera_journal.note(self.host, self._login_text(), "не відповідає: " + name)
             raise SetupError("unreachable") from None
         if not self.client_factory:
             self.known_hosts.parent.mkdir(parents=True, exist_ok=True)
             client.save_host_keys(str(self.known_hosts))
         self.client = client
+        camera_journal.note(self.host, self._login_text(), "так", answered=True)
         return self
 
+    def _login_text(self) -> str:
+        return "SSH: вхід " + ("ключем станції" if getattr(self.password, "pkey", None) is not None else "паролем")
+
     def run(self, command: str) -> tuple[int, str]:
-        _stdin, stdout, _stderr = self.client.exec_command(command, timeout=self.timeout)
-        output = stdout.read().decode("utf-8", "replace").strip()
-        return exit_status(stdout.channel, self.timeout), output
+        started = time.monotonic()
+        try:
+            _stdin, stdout, _stderr = self.client.exec_command(command, timeout=self.timeout)
+            output = stdout.read().decode("utf-8", "replace").strip()
+            code = exit_status(stdout.channel, self.timeout)
+        except Exception as error:
+            camera_journal.note(
+                self.host,
+                camera_journal.describe(command),
+                f"помилка {type(error).__name__} за {round((time.monotonic() - started) * 1000)} мс",
+            )
+            raise
+        camera_journal.note(
+            self.host,
+            camera_journal.describe(command),
+            f"код {code} за {round((time.monotonic() - started) * 1000)} мс",
+            answered=True,
+        )
+        return code, output
 
     def put(self, path: str, data: bytes, mode: int = 0o644):
         """Writes a file on the camera through the shell (OpenIPC has no SFTP): a temp file, then moved."""
         tmp = f"{path}.new"
+        camera_journal.note(self.host, f"запис файлу {path} ({len(data)} Б)", "")
         stdin, stdout, _stderr = self.client.exec_command(
             f"cat > {tmp} && chmod {mode:o} {tmp} && mv {tmp} {path}", timeout=self.timeout * 6
         )

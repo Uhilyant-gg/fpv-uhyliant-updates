@@ -5,7 +5,9 @@ writes its reports by itself and lists them here, newest first:
   programmer: camera_flash), with the station's diagnostics at that moment;
 - crash reports (crash_report.py, DATA/crash-reports);
 - a link report after a flight that had link problems (outages from link_doctor, a bad link test or another problem
-  of the silent check at «Почати політ»).
+  of the silent check at «Почати політ»);
+- «Камера зникла» (camera_journal): the station's last actions on a camera that stopped answering, completed when it
+  answers again (how long it was gone, whether it restarted, the camera's own log of what happened).
 
 Every report is a sanitised JSON file (diagnostics_bundle.export_bundle): passwords and keys never go in.
 """
@@ -28,6 +30,7 @@ TITLES = {
     "link-problems": "Проблеми зі зв’язком у польоті",
     "crash": "Збій програми",
     "group-create": "Не вдалося створити групу",
+    "camera-lost": "Камера зникла",
 }
 CRASH_KINDS = {
     "error": "помилка в програмі",
@@ -158,6 +161,24 @@ class StationReports(QObject):
             return str(path)
         except Exception:  # noqa: BLE001
             return ""
+
+    def update(self, path, summary, extra=None) -> bool:
+        """A report written earlier gets more (camera_journal: «повернулась через N с»); never raises."""
+        try:
+            target = Path(path)
+            if not path or target.parent != self.folder or not target.is_file():
+                return False
+            report = _read_json(target)
+            if not report:
+                return False
+            report.update(extra or {})
+            report["summary"] = summary
+            report["updated"] = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(self._wall()))
+            export_bundle(target, report)
+            self.refresh()
+            return True
+        except Exception:  # noqa: BLE001
+            return False
 
     def _prune(self):
         files = sorted(self.folder.glob("*.json"), reverse=True)

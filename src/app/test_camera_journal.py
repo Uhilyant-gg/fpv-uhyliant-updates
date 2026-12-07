@@ -1,0 +1,207 @@
+import json
+
+import pytest
+
+import camera_journal as cj
+from camera_blackbox import CameraBlackBox
+from station_reports import StationReports
+
+HOST = "192.168.0.9"
+
+
+@pytest.fixture(autouse=True)
+def fresh():
+    cj.clear()
+    yield
+    cj.clear()
+
+
+class Clock:
+    def __init__(self):
+        self.t = 1000.0
+
+    def __call__(self):
+        return self.t
+
+
+def test_describe_hides_secrets_and_keeps_uart_probe():
+    assert "57600" in cj.describe("stty -F /dev/ttyS3 57600 raw -echo")
+    hidden = cj.describe("echo 'root:Sup3rSecret' | chpasswd")
+    assert "Sup3rSecret" not in hidden and "приховано" in hidden
+    assert "AAAA" not in cj.describe("echo ssh-ed25519 AAAAC3Nza >> /root/.ssh/authorized_keys")
+    assert "abc" not in cj.describe("wget --password=abc http://x")
+    assert len(cj.describe("x" * 500)) <= 160
+
+
+def test_ring_keeps_one_line_per_action_and_the_last_ones():
+    clock = Clock()
+    cj.note(HOST, "stty -F /dev/ttyS3 57600", "код 0", clock=clock)
+    for i in range(3):
+        clock.t += 1
+        cj.note(HOST, "cat /proc/loadavg", f"код {i}", clock=clock)
+    rows = cj.recent(HOST)
+    assert [r["action"] for r in rows] == ["stty -F /dev/ttyS3 57600", "cat /proc/loadavg"]
+    assert rows[-1]["count"] == 3 and rows[-1]["result"] == "код 2"
+    for i in range(cj.RING + 5):
+        cj.note(HOST, f"a{i}", clock=clock)
+    assert len(cj.recent(HOST, 999)) == cj.RING
+
+
+class FakeSession:
+    def __init__(self, uptime="12.5 3.0", lastboot="", log=""):
+        self.uptime, self.lastboot, self.log, self.commands = uptime, lastboot, log, []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def run(self, command):
+        self.commands.append(command)
+        if "uptime" in command:
+            return 0, self.uptime
+        if cj.LASTBOOT in command:
+            return 0, self.lastboot
+        if "logread" in command:
+            return 0, self.log
+        return 1, ""
+
+
+def make_box(tmp_path, session, answers):
+    reports = StationReports(tmp_path / "reports", tmp_path / "crash")
+    clock = Clock()
+    box = CameraBlackBox(reports, lambda host: session, knock=lambda host: answers.pop(0), run_async=False, clock=clock)
+    return box, reports, clock
+
+
+def agent_answers(clock):
+    cj.heard(HOST, agent=True, state={"tempC": 71.5, "load": 3.2, "uptimeS": 400, "sent": {"0": 4000.0}}, clock=clock)
+
+
+def read_report(reports):
+    files = sorted((reports.folder).glob("*.json"))
+    assert len(files) == 1
+    return json.loads(files[0].read_text(encoding="utf-8"))
+
+
+def test_camera_gone_then_back_after_a_restart_with_its_log(tmp_path):
+    lastboot = "format=1\nreason=watchdog\ncrash=1\nram=1\nflash=0\n---\n== Збій ядра ==\nUnable to handle kernel"
+    session = FakeSession(uptime="20.1 5.0", lastboot=lastboot)
+    box, reports, clock = make_box(tmp_path, session, [False, False, True])
+    agent_answers(clock)
+    clock.t += 1
+    cj.note(HOST, "stty -F /dev/ttyS3 57600 raw", "код 0", answered=True, clock=clock)
+    box.tick()
+    clock.t += cj.SILENT_S + 0.5
+    box.tick()  # silent: knock → no answer → report
+    report = read_report(reports)
+    assert report["kind"] == "camera-lost" and report["problem"] is True
+    assert report["lastActions"][-1]["action"].startswith("stty -F /dev/ttyS3 57600")
+    assert report["lastState"]["tempC"] == 71.5 and "71.5 °C" in report["lastState"]["text"]
+    assert "57600" in report["summary"]
+    clock.t += cj.PROBE_EVERY_S
+    box.tick()  # still gone
+    clock.t += cj.PROBE_EVERY_S
+    box.tick()  # answers → read uptime + last boot log
+    report = read_report(reports)
+    assert "перезапускалася" in report["summary"] and "сторожовий таймер" in report["summary"]
+    assert "збою ядра" in report["summary"]
+    assert report["returned"]["restarted"] is True
+    assert report["returned"]["lastBoot"]["reason"] == "watchdog"
+    assert "Unable to handle kernel" in report["returned"]["lastBoot"]["text"]
+
+
+def test_back_without_restart_takes_the_log_since(tmp_path):
+    session = FakeSession(uptime="5000.0 1.0", log="Dec  7 15:46 kern.err ttyS3 overrun")
+    box, reports, clock = make_box(tmp_path, session, [False])
+    agent_answers(clock)
+    box.tick()
+    clock.t += cj.SILENT_S + 1
+    box.tick()
+    clock.t += 3
+    agent_answers(clock)  # the agent answers again (no knock needed)
+    box.tick()
+    report = read_report(reports)
+    assert "без перезапуску" in report["summary"]
+    assert "overrun" in report["returned"]["log"]
+
+
+def test_old_firmware_restart_says_no_log_kept(tmp_path):
+    session = FakeSession(uptime="15.0 1.0", lastboot="")
+    box, reports, clock = make_box(tmp_path, session, [False, True])
+    agent_answers(clock)
+    box.tick()
+    clock.t += cj.SILENT_S + 1
+    box.tick()
+    clock.t += cj.PROBE_EVERY_S
+    box.tick()
+    assert "ця прошивка його ще не зберігає" in read_report(reports)["summary"]
+
+
+def test_only_the_agent_went_quiet_no_report(tmp_path):
+    box, reports, clock = make_box(tmp_path, FakeSession(), [True])
+    agent_answers(clock)
+    box.tick()
+    clock.t += cj.SILENT_S + 1
+    box.tick()
+    assert not list(reports.folder.glob("*.json"))
+    clock.t += 60
+    box.tick()  # not watched again until the agent answers again: no more knocks (the list would be empty)
+    assert "агент мовчить" in cj.recent(HOST)[-1]["action"]
+
+
+def test_after_a_station_reboot_it_is_expected(tmp_path):
+    box, reports, clock = make_box(tmp_path, FakeSession(), [False])
+    agent_answers(clock)
+    cj.note(HOST, "sync; reboot", "код 0", answered=True, clock=clock)
+    box.tick()
+    clock.t += cj.SILENT_S + 1
+    box.tick()
+    report = read_report(reports)
+    assert report["expected"] is True and report["problem"] is False
+    assert report["summary"].startswith("Очікувано")
+
+
+def test_gives_up_after_an_hour(tmp_path):
+    box, reports, clock = make_box(tmp_path, FakeSession(), [False] * 5)
+    agent_answers(clock)
+    box.tick()
+    clock.t += cj.SILENT_S + 1
+    box.tick()
+    clock.t += cj.GIVE_UP_S + 10
+    box.tick()
+    assert "не повернулась за годину" in read_report(reports)["summary"]
+
+
+def test_parse_lastboot_without_header():
+    assert cj.parse_lastboot("just text") == {"text": "just text"}
+
+
+def test_camera_shell_notes_logins_and_commands(tmp_path):
+    import camera_setup
+
+    class Stream:
+        def __init__(self, data=b"ok"):
+            self.data = data
+            self.channel = type("C", (), {"exit_status_ready": lambda s: True, "recv_exit_status": lambda s: 0})()
+
+        def read(self):
+            return self.data
+
+    class Client:
+        def connect(self, *a, **k):
+            pass
+
+        def exec_command(self, command, timeout=None):
+            return None, Stream(), None
+
+        def close(self):
+            pass
+
+    with camera_setup.CameraShell(HOST, "root", "pw", tmp_path / "kh", client_factory=Client) as shell:
+        shell.run("stty -F /dev/ttyS3 115200 raw")
+    actions = [r["action"] for r in cj.recent(HOST)]
+    assert actions[0] == "SSH: вхід паролем"
+    assert actions[1].startswith("stty -F /dev/ttyS3 115200")
+    assert cj.last_heard(HOST) > 0
