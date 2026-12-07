@@ -5,7 +5,7 @@
   maximum-automation checklist in `DEVELOPMENT_GUIDE.md`: the station detects, configures and verifies by itself, and asks
   the operator only for what it cannot know.
 - The product owner is not a programmer: explain results in simple Ukrainian, show screenshots of UI changes.
-- Work on branch `automation/copilot-autopilot`, open PRs to `main`; merge your own PR only when CI is fully green.
+- Work on a new branch per change (the old `automation/copilot-autopilot` is gone), open PRs to `main`; merge your own PR only when CI is fully green.
 - Checks before a PR: `ruff format src tools && ruff check src tools`, `cd src/app && python -m pytest -q -p no:cacheprovider .`,
   `python tools/project_doctor.py` (READY), and the QML smoke tests under xvfb.
 
@@ -62,16 +62,10 @@
   controls incl. 20 % loss → «Втрачено» → power off/on → reset); CI job «virtual-camera-e2e» (sudo on ubuntu) runs
   it on every PR. Run it before each release. Found while building it (check on the real SSC30KQ): the search's
   RTSP probe lists the stream only when the camera closes the connection after «Connection: close».
-- «Камера-симулятор» in the station (owner, 2026-12-05: 1 «А» = «＋ Додати пристрій» → «◈ Камера-симулятор», 2 «Б» =
-  only when run from the project folder, never packaged, 3 «А» = own WSL distro «Uhyliant-Camera»; NOT released):
-  virtual_camera_launch.py — WSL check (missing → «Встановити WSL», one UAC, restart), ubuntu-base 24.04.5 (SHA-256
-  pinned) → `wsl --import` into %LOCALAPPDATA%\FPV-Uhyliant\virtual-camera, apt packages, agent builds, camera detached
-  (`--no-console`, log camera.log, address from it, survives the station); ports already taken (a camera from
-  start.ps1 in another distro: all WSL distros share one network) → said before starting; «Зупинити» (pkill),
-  «Скинути до заводського». The station never adds it: the search asks its address (_known_hosts), «Вказати IP» has it
-  filled in; saved records at its address get identity['simulator'] → displayName «СИМУЛЯТОР · …» everywhere.
-  Checked live on the owner's PC: download/import/apt in ~25 s; a full start there waits for the old camera in
-  Ubuntu-26.04 to be stopped.
+- «Камера-симулятор» and the «Сценарії» panel REMOVED from the station (owner, 2026-12-07, «Б»: «далі будемо тестити
+  тільки на справжньому обладнанні»): the virtual camera stays ONLY as a developer CI check (tools/virtual_camera,
+  job virtual-camera-e2e; virtual_camera_link keeps test_package/fetch_state for the e2e). New features are verified
+  on the real camera; a virtual-camera stand-in is optional.
 - Agent step 1 (owner chose it first in the NEXT TOPIC session, 2026-12-05; released in 2.0.48): the
   station asks the agent's status 2×/s (was 1×/s) and counts the control frames the camera took against those it
   sent (camera_agent.control_loss, ≈5 s window); new OSD element «ipControl» «Керування по IP» (on by default,

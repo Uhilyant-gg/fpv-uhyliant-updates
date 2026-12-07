@@ -33,7 +33,6 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "ControllerPanel.qml",
                 "DevicesPanel.qml",
                 "CameraAddDialog.qml",
-                "SimulatorLauncherBox.qml",
                 "ExtraVideoWindow.qml",
                 "DetachedWindowControls.qml",
                 "CompactLine.qml",
