@@ -423,3 +423,28 @@ def test_full_frame_size_against_ordinary_frames():
 def test_frame_sizes_unknown_without_frames():
     window = RtpStats().window(1.0)
     assert window["keyframeKb"] is None and window["frameKb"] is None
+
+
+def test_received_bitrate_counts_neither_spares_nor_duplicates():
+    """«Відео» in «Обладнання» on our firmware (2.0.62 showed 26,1 Мбіт/с at cbr 4096): the relay's own path —
+    every packet arriving twice and 25 % Reed–Solomon spares — still counts the video once, in kbit/s."""
+    import video_fec
+
+    fec, stats = video_fec.FecReceiver(), RtpStats()
+    stats.window(0.0)
+    per_frame, frames = 7, 60  # 60 fps × 7 × 1220 bytes ≈ 4,1 Mbit/s, like cbr 4096
+    seq = 0
+    for f in range(frames):
+        now = f / frames
+        group = [packet(seq + i, f * 1500, size=1220, marker=i == per_frame - 1) for i in range(per_frame)]
+        spares = video_fec.encode(group, video_fec.spares_for(per_frame, 25))
+        for p in group:
+            for out, arrival in fec.feed(p, now) + fec.feed(p, now):  # a copy of every packet
+                stats.feed(out, arrival)
+        for s in spares:
+            for out, arrival in fec.spare(s, now):
+                stats.feed(out, arrival)
+        seq += per_frame
+    window = stats.window(1.0)
+    assert window["packets"] == per_frame * frames
+    assert window["kbps"] == round(per_frame * frames * 1220 * 8 / 1000), "≈ 4,1 Mbit/s, not ×2 or with the spares"
