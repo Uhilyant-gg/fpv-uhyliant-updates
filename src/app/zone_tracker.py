@@ -18,9 +18,14 @@ from __future__ import annotations
 import threading
 import time
 
-import numpy as np
 from PySide6.QtCore import Property, QObject, Signal, Slot
 
+try:  # the station must start even when numpy cannot load (a package built without it): the zone then stands still
+    import numpy as np
+except Exception:  # noqa: BLE001 - ImportError or a broken C extension in a frozen build
+    np = None
+
+AVAILABLE = np is not None
 WORK_WIDTH = 320  # the frame is tracked at this width (720p → 4× smaller)
 PATCH = 40  # the tracked patch, working pixels (160 px of a 720p frame)
 RADIUS = 32  # how far the patch is looked for around where it should be, working pixels a frame
@@ -35,7 +40,7 @@ FLAT = 4.0  # a patch whose brightness varies less than this (0..255) has nothin
 NOTIFY_S = 1 / 30  # the screen is told at most this often
 
 
-def _ncc(image: np.ndarray, templ: np.ndarray) -> np.ndarray:
+def _ncc(image, templ):
     """Normalised cross-correlation of a zero-mean template at every place it fits in the image (-1..1)."""
     h, w = image.shape
     ph, pw = templ.shape
@@ -57,7 +62,7 @@ def _ncc(image: np.ndarray, templ: np.ndarray) -> np.ndarray:
     return np.where(norm > 1e-6, corr / np.maximum(norm, 1e-6), 0.0)
 
 
-def _peak(score: np.ndarray) -> tuple[float, float, float]:
+def _peak(score) -> tuple[float, float, float]:
     """The best place (y, x) with a sub-pixel touch, and its score."""
     iy, ix = np.unravel_index(int(np.argmax(score)), score.shape)
     best = float(score[iy, ix])
@@ -151,7 +156,7 @@ class ZoneTracker:
                 best = (px + PATCH / 2, py + PATCH / 2, score)
         return best
 
-    def update(self, frame: np.ndarray) -> tuple[float, float] | None:
+    def update(self, frame) -> tuple[float, float] | None:
         """A new gray frame (float, 0..255): the zone's middle now, fractions (or None before any aim)."""
         if self._aim is not None:
             self._start(frame)
@@ -213,7 +218,7 @@ class ZoneTracker:
         return self._shown
 
 
-def gray_of(frame) -> np.ndarray | None:
+def gray_of(frame):
     """A decoded PyAV frame as a small gray picture (float32, WORK_WIDTH wide), scaled by FFmpeg."""
     if not frame.width or not frame.height:
         return None
@@ -249,7 +254,7 @@ class ZoneTrackerRuntime(QObject):
     # --- from the decoder thread -----------------------------------------------------------------------
     def offer(self, frame):
         """A decoded frame of the main video (any thread): taken only while the zone is open."""
-        if not self._active:
+        if not self._active or not AVAILABLE:
             return
         try:
             gray = gray_of(frame)
@@ -261,9 +266,9 @@ class ZoneTrackerRuntime(QObject):
             self._frame = gray
         self._wake.set()
 
-    def offer_gray(self, gray: np.ndarray):
+    def offer_gray(self, gray):
         """The tests: a gray frame straight in."""
-        if self._active:
+        if self._active and AVAILABLE:
             with self._lock:
                 self._frame = gray.astype(np.float32)
             self._wake.set()
@@ -329,7 +334,8 @@ class ZoneTrackerRuntime(QObject):
             return
         self._active = active
         if active:
-            self._ensure_thread()
+            if AVAILABLE:
+                self._ensure_thread()
             self.aim(fx, fy)
         else:
             with self._lock:
