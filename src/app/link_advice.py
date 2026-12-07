@@ -86,6 +86,19 @@ class CpuAverage:
         return sum(self._values) / len(self._values) if len(self._values) >= self._keep // 2 else None
 
 
+STARVED_KEYFRAME = 0.5  # a full frame under half an ordinary one: the encoder starves it (Waybeam's qpDelta -12)
+
+
+def kb(value) -> str:
+    return f"{float(value):g}".replace(".", ",")
+
+
+def starved_keyframes(stream) -> bool:
+    """The camera's full frames are much smaller than its ordinary ones: the picture blurs once per full frame."""
+    key, frame = (stream or {}).get("keyframeKb"), (stream or {}).get("frameKb")
+    return bool(key and frame and frame >= 2 and key < STARVED_KEYFRAME * frame)
+
+
 def advice(code="", stream=None, outages=(), kind="", split=None, relayed=False, cpu=None) -> list[str]:
     """Up to three short tips «що бачимо → що зробити»."""
     stream = stream or {}
@@ -108,6 +121,12 @@ def advice(code="", stream=None, outages=(), kind="", split=None, relayed=False,
         )
     elif jitter >= JITTER_ADVICE_MS:
         tips.append("Відео приходить нерівно → знизьте пресет або виберіть швидший спосіб зв’язку.")
+    if starved_keyframes(stream):
+        tips.append(
+            f"Повний кадр ({kb(stream['keyframeKb'])} КБ) набагато менший за звичайний ({kb(stream['frameKb'])} КБ) "
+            f"→ раз на {kb(stream.get('keyframeS') or 1)} с картинка на мить розмивається: це стиснення в камері "
+            "(qpDelta), не зв’язок."
+        )
     if sides.count("дрон") >= 2:
         tips.append("Кілька обривів на боці дрона → знизьте пресет; на землі перевірте антену і живлення камери.")
     if sides.count("тарілка") >= 2 or code == "starlink":

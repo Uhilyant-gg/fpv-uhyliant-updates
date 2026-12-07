@@ -179,6 +179,9 @@ class LinkDoctor(QObject):
             "kbps": stream.get("kbps", 0),
             "codec": stream.get("codec", ""),
             "keyframeS": stream.get("keyframeS"),
+            # The full frame's size against an ordinary one (KB): a starved key frame blurs the picture.
+            "keyframeKb": stream.get("keyframeKb"),
+            "frameKb": stream.get("frameKb"),
             "smoothingMs": stream.get("smoothingMs", 0),
             # Broken frames the relay hid in the last second and how long the picture waited («⏸ втрати»).
             "hiddenFrames": stream.get("hiddenFrames", 0),

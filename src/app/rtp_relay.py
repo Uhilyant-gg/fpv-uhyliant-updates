@@ -74,10 +74,17 @@ class RtpStats:
         self._jitter = 0.0
         self._transit = None
         self._last_at = None
+        # Frame sizes (payload bytes by RTP timestamp): a key frame much smaller than the ordinary ones is the
+        # encoder starving it (Waybeam's qpDelta -12): the picture blurs once per key frame.
+        self._frame_ts = None
+        self._frame_bytes = 0
+        self._frame_key = False
+        self._key_sizes: list[int] = []
         self._reset_window()
         self._restarted = False
 
     def _reset_window(self):
+        self._sizes: list[int] = []
         self._packets = 0
         self._bytes = 0
         self._expected = 0
@@ -89,8 +96,10 @@ class RtpStats:
             return
         seq, ts, ssrc, _ = header
         self._last_at = arrival
-        if starts_keyframe(data[12 + 4 * (data[0] & 0x0F) :], self._codec):
+        key = starts_keyframe(data[12 + 4 * (data[0] & 0x0F) :], self._codec)
+        if key:
             self._keyframes = (self._keyframes + [arrival])[-6:]
+        self._count_frame(ts, len(data) - 12 - 4 * (data[0] & 0x0F), key)
         self._packets += 1
         self._bytes += len(data)
         if ssrc != self._ssrc:
@@ -113,6 +122,17 @@ class RtpStats:
                 self._jitter += (d - self._jitter) / 16
         self._transit = transit
 
+    def _count_frame(self, ts, size, key):
+        if ts != self._frame_ts:
+            if self._frame_ts is not None and self._frame_bytes:
+                if self._frame_key:
+                    self._key_sizes = (self._key_sizes + [self._frame_bytes])[-4:]
+                elif len(self._sizes) < 1000:
+                    self._sizes.append(self._frame_bytes)
+            self._frame_ts, self._frame_bytes, self._frame_key = ts, 0, False
+        self._frame_bytes += max(0, size)
+        self._frame_key = self._frame_key or key
+
     def _keyframe_interval(self):
         """Seconds between full frames: how long a re-opened player waits for a picture."""
         if len(self._keyframes) < 2:
@@ -131,6 +151,8 @@ class RtpStats:
             "lastPacketAge": round(now - self._last_at, 2) if self._last_at is not None else None,
             "codec": CODEC_NAMES[self._codec],
             "keyframeS": self._keyframe_interval(),
+            "keyframeKb": round(sum(self._key_sizes) / len(self._key_sizes) / 1000, 1) if self._key_sizes else None,
+            "frameKb": round(sum(self._sizes) / len(self._sizes) / 1000, 1) if self._sizes else None,
         }
         self._reset_window()
         return result
