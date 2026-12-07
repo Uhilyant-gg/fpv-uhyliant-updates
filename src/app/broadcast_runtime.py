@@ -40,6 +40,7 @@ import broadcast_destination
 from broadcast_bitrate import BitrateGovernor, mbit_text
 from broadcast_encoder import QUALITY_BITRATES
 from keep_awake import KeepAwake
+from frame_tap import LatestFrame
 
 PREFIX = 'video-broadcast/'
 OPTIONS = {
@@ -180,6 +181,7 @@ class BroadcastRuntime(QObject):
         self._status = ''
         self._status_level = ''
         self._sink = None
+        self._frame_tap = LatestFrame(self._sink_frame, self)
         self._last_sink_frame = 0.0
         for key, value in migrate_options(lambda k: self._settings.value(PREFIX + k, '')).items():
             self._settings.setValue(PREFIX + key, value)
@@ -366,16 +368,8 @@ class BroadcastRuntime(QObject):
     @Slot(QVideoSink)
     def setVideoSink(self, sink):
         """The main player's frames: the clean camera picture, no second camera connection."""
-        if sink is self._sink:
-            return
-        if self._sink is not None:
-            try:
-                self._sink.videoFrameChanged.disconnect(self._sink_frame)
-            except (RuntimeError, TypeError):
-                pass
         self._sink = sink
-        if sink is not None:
-            sink.videoFrameChanged.connect(self._sink_frame)
+        self._frame_tap.watch(sink)  # only the newest frame waits (frame_tap)
 
     def _sink_frame(self, frame):
         if self._mode != 'clean' or self._transport is None or not self._video_available:

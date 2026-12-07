@@ -28,6 +28,7 @@ from PySide6.QtMultimedia import QVideoFrame, QVideoFrameFormat, QVideoSink
 from PySide6.QtQml import QmlElement
 
 from frame_pacing import FramePacer, Presenter
+from frame_tap import LatestFrame
 
 QML_IMPORT_NAME = "Uhyliant.Video"
 QML_IMPORT_MAJOR_VERSION = 1
@@ -672,7 +673,7 @@ class FrameMirror(QObject):
         super().__init__(parent)
         self._source = None
         self._target = None
-        self._watched = None
+        self._frame_tap = LatestFrame(self._mirror, self)
         self._active = True
 
     @staticmethod
@@ -686,16 +687,10 @@ class FrameMirror(QObject):
 
     def _rewire(self):
         sink = self._sink_of(self._source) if self._active else None
-        if sink is self._watched:
+        if sink is self._frame_tap.sink:
             return
-        if self._watched is not None:
-            try:
-                self._watched.videoFrameChanged.disconnect(self._mirror)
-            except (RuntimeError, TypeError):
-                pass
-        self._watched = sink
+        self._frame_tap.watch(sink)  # only the newest frame waits (frame_tap)
         if sink is not None:
-            sink.videoFrameChanged.connect(self._mirror)
             frame = sink.videoFrame()
             if frame.isValid():
                 self._mirror(frame)
@@ -703,7 +698,7 @@ class FrameMirror(QObject):
     @Slot(QVideoFrame)
     def _mirror(self, frame):
         target = self._sink_of(self._target)
-        if target is not None and target is not self._watched:
+        if target is not None and target is not self._frame_tap.sink:
             target.setVideoFrame(frame)
 
     def _get_source(self):
@@ -723,7 +718,7 @@ class FrameMirror(QObject):
     def _set_target(self, value):
         if value is not self._target:
             self._target = value
-            frame = self._watched.videoFrame() if self._watched is not None else None
+            frame = self._frame_tap.sink.videoFrame() if self._frame_tap.sink is not None else None
             if frame is not None and frame.isValid():
                 self._mirror(frame)
             self.targetChanged.emit()
