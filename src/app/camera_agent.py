@@ -45,6 +45,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import socket
 import struct
 import threading
@@ -145,6 +146,10 @@ def parse_encoder_answer(data: bytes, key: bytes) -> dict | None:
     return {"seq": seq, "status": status, "body": body}
 
 
+# The agent's own line after the /metrics lines (old stations skip it: no «venc» in it).
+_CPU_LINE = re.compile(r"^uh_cpu_busy_pct (\d+)$", re.M)
+
+
 def parse_status(data: bytes, key: bytes) -> dict | None:
     if len(data) < STATUS_HEAD + MAC_LEN or data[:2] != b"UH" or data[2] != VERSION or data[3] != 0x82:
         return None
@@ -158,6 +163,7 @@ def parse_status(data: bytes, key: bytes) -> dict | None:
     )
     fec_pct, flows, fec_data, fec_spares, copies = struct.unpack_from("<BBIII", data, 30)
     metrics = data[STATUS_HEAD : STATUS_HEAD + mlen].decode("utf-8", "replace")
+    busy = _CPU_LINE.search(metrics)
     return {
         "seq": seq,
         "state": STATES.get(state, "idle"),
@@ -169,6 +175,9 @@ def parse_status(data: bytes, key: bytes) -> dict | None:
         "tempC": None if temp == 0x7FFF else round(temp / 10, 1),
         "load": None if load == 0xFFFF else round(load / 100, 2),
         "uptimeS": uptime,
+        # Real CPU busy % (agents from 2026-12-07; None from older ones): the load average is no measure on the
+        # SSC30KQ, whose vendor kernel threads in D state keep it at 12–13 with the CPU 40 % idle.
+        "cpuBusy": min(int(busy.group(1)), 100) if busy else None,
         "metricsOk": bool(flags & 1),
         "encoderBridge": bool(flags & 8),
         "sent": camera_metrics.parse_sent(metrics) if flags & 1 else {},
@@ -442,6 +451,7 @@ class CameraAgent(QObject):
         return {
             "tempC": st.get("tempC"),
             "load": st.get("load"),
+            "cpuBusy": st.get("cpuBusy"),
             "uptimeS": st.get("uptimeS"),
             "metricsOk": st.get("metricsOk"),
             "sent": dict(st.get("sent") or {}),
@@ -860,7 +870,7 @@ class CameraAgent(QObject):
                 self._host,
                 agent=True,
                 state={
-                    **{k: status.get(k) for k in ("tempC", "load", "uptimeS", "control", "state", "failsafe")},
+                    **{k: status.get(k) for k in ("tempC", "cpuBusy", "uptimeS", "control", "state", "failsafe")},
                     "sent": dict(status.get("sent") or {}),
                     "rttMs": self._rtt_ms,
                 },

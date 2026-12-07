@@ -108,7 +108,8 @@ QtObject {
   var wins = extraWindows.windows || [], list = extraWindows.sources || []
   for (var i = 0; i < list.length; i++) {
    var s = list[i]
-   if (s.kind === "map") continue
+   // The map and the zone have no frames of their own (the zone is cut from the main video: the camera's line).
+   if (s.kind === "map" || s.kind === "zone") continue
    var w = s.slot >= 0 ? (wins[s.slot] || {}) : {}
    out.push(s.slot < 0 || setup ? line("off") : ((w.fps || 0) > 0 ? line("ok") : line("warn", (s.name || "потік") + ": немає кадрів")))
   }
