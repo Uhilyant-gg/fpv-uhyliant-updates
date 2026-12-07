@@ -716,6 +716,8 @@ def build(root: Path, mac: str, busybox: Path, kind: str = OFFICIAL):
     else:
         # EMPTY: majestic runs on its built-in defaults and keeps here only what differs (the owner's camera: 0 bytes).
         files["/etc/majestic.yaml"] = ""
+    if not inside(root, UBOOT_ENV).is_file():  # U-Boot's own settings, as the camera has them (camera.build keeps
+        files[UBOOT_ENV] = uboot_env(mac)  # an existing one across a flash or a reset)
     for path, text in files.items():
         inside(root, path).write_text(text, encoding="utf-8", newline="\n")
     os.chmod(inside(root, "/etc/shadow"), 0o600)

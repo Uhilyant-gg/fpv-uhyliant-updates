@@ -429,7 +429,10 @@ def test_first_setup_page_like_the_official_firmware(tmp_path):
 def test_u_boot_settings_survive_like_the_camera_s():
     script = rootfs.FW_PRINTENV + rootfs.FW_SETENV
     assert rootfs.UBOOT_ENV in script and '"$1" = -n' in rootfs.FW_PRINTENV
-    assert "ethaddr=02:00:00:00:00:01" in rootfs.uboot_env("02:00:00:00:00:01")
+    env = rootfs.uboot_env("02:00:00:00:00:01")
+    assert "ethaddr=02:00:00:00:00:01" in env and "\nsoc=ssc30kq\n" in env and "\nsensor=imx335\n" in env
+    assert "kernsize=0x200000" in env and "rootmtd=8192k" in env, "the split NOR layout of the real camera"
+    assert "files[UBOOT_ENV] = uboot_env(mac)" in __import__("inspect").getsource(rootfs.build)
     assert "/usr/sbin/fw_setenv" in rootfs.scripts("02:00:00:00:00:01")
 
 
