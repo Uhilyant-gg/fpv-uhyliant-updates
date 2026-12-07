@@ -236,7 +236,7 @@ def test_powershell_scripts_parse(script):
 
 def test_apply_script_takes_only_peer_lines():
     # the SYSTEM side checks the same shapes the station writes
-    assert r"'^peer ([A-Za-z0-9+/]{43}=) 10\.47\.(\d{1,3})\.(\d{1,3})$'" in wh.APPLY_SCRIPT
+    assert r"'^peer ([A-Za-z0-9+/]{43}=) 10\.47\.(\d{1,3})\.(\d{1,3})( (?<e>" in wh.APPLY_SCRIPT
     assert "PrivateKey" not in wh.PeerBook(None).request_text()
 
 

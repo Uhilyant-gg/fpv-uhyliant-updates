@@ -428,6 +428,7 @@ def main():
         member=lambda: group.role == 'member',
         timer=not x.first_run_acceptance_smoke,
         server=group,
+        vault=WindowsCredentialSecretStore(),  # the rendezvous' write token (meet.py)
     )
     _group_server.WIREGUARD_REMOVE = wireguard_hub.remove
     _group_server.WIREGUARD_HUB = wireguard_hub

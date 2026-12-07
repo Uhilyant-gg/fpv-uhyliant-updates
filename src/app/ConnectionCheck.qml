@@ -61,6 +61,8 @@ QtObject {
  readonly property bool hubKnown: typeof wireguardHub !== "undefined" && wireguardHub !== null
  readonly property bool groupKnown: typeof groupServer !== "undefined" && groupServer !== null
  readonly property var hubReach: hubKnown ? (wireguardHub.reach || ({})) : ({})
+ // Re-read whenever the hub changes (its meet tick emits «changed»).
+ readonly property string meetReason: wg && hubKnown && wireguardHub.state === "ready" ? (hubReach, wireguardHub.meetReason(deviceId)) : ""
  // Why drones cannot reach the hub from the internet (CGNAT without IPv6: no relay, owner's decision 9), or "".
  readonly property string wgProblem: !wg ? "" : (!hubKnown || wireguardHub.state !== "ready" ? "WireGuard: " + (hubKnown ? wireguardHub.message : "не налаштовано")
    : (hubReach.state && hubReach.ok !== true && !playing ? "WireGuard: " + hubReach.message : ""))
@@ -116,6 +118,8 @@ QtObject {
      var cause = dishWarning || (dishKnown ? (starlinkDish.lastOutageCause || "") : "")
      return line("bad", cause ? (cause.indexOf("Starlink") === 0 ? cause : "Starlink: " + cause) : "камера не відповідає: ймовірно, зник зв’язок Starlink на дроні")
     }
+    // Our firmware over WireGuard: why the camera is not found (the rendezvous, wireguard_hub.meetReason).
+    if (wg && meetReason !== "") return line("bad", meetReason)
     return line("bad", kind === "cloud" ? "камера не відповідає через " + (wg ? "WireGuard" : "ZeroTier") : (lan ? "камера не відповідає в локальній мережі" : "камера не відповідає"))
    }
    if (code === "no-packets") return line("bad", "від камери не приходить жодного пакета відео")

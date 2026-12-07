@@ -316,6 +316,20 @@
   station moved (switch_cleanup, «ще не перейшли станцій: N»). Not done: moving a WireGuard group's server, a member
   offline while the group PC's public address changed (needs a new code). Test day: the lobby and
   the join between two PCs over the internet, Windows firewall for TCP 47600 on the tunnel.
+- PC CHANGES NETWORK → CAMERA FINDS IT (owner «2 зараз, 1 потім», 2026-12-07; NOT released, NOT verified on hardware):
+  rendezvous «uh-meet» = the owner's Cloudflare Worker (tools/meet_worker/worker.js, KV binding MEET; its URL names
+  his account, so it is NOT in the source: release writes src/app/agent/meet.url from the repo variable MEET_URL,
+  FPV_MEET_URL overrides; none = off). meet.py: the hub publishes id = sha256(hub WG pubkey)[:32] → {v, port 51847,
+  v6, lan} (worker adds the public IP) on a change, else every 6 h (token in Credential Manager station/meet-hub-token);
+  every minute a camera peer that does not answer (TCP knock :22 over the tunnel) gets its record read (≤30 s) and
+  its public IP:51848 written as the hub peer's Endpoint (+ keepalive) → both sides send at once. APPLY_SCRIPT takes
+  «peer <key> <ip> [endpoint]» → SCRIPT_VERSION changed: the hub PC is set up again once (one «Так»). Camera
+  (firmware PR #11, uhwg): listen=51848, meet=, meet_hub= in wg.conf (an older uhwg refuses them → «Підготовка»
+  writes the plain config), own meet.token, PUT via curl (small CA list), on a stale handshake GETs the hub's record
+  and tries it first. «Зв’язок»: wireguardHub.meetReason (e.g. «ПК за сірою адресою (Starlink/SIM): пряме з’єднання
+  з камерою не вдалося»). e2e 10g: the real uhwg (pinned commit in tools/virtual_camera/rootfs.py UHWG_COMMIT) with
+  wg/ip stand-ins + a meet stand-in. LATER: option 1 = a relay (Cloudflare TURN) for two strict NATs. Needs image
+  v0.2.4 pinned. Test: PC on Starlink, camera at home.
 - FC DATA OFF THE GUI THREAD (owner, 2026-12-07, «А» + «Б» after the station froze for 6 s under a Betaflight
   streaming its OSD; NOT released, goes into 2.0.63; NOT verified on hardware): fc_link parses MSP/CRSF in its reader
   thread (serial: serial_telemetry.BackgroundFeed), the readers tell the screen from the GUI thread ≤10×/s, MAVLink ≤20×/s;

@@ -712,9 +712,16 @@ class CameraPreparation(QObject):
             return {"state": "failed"}
         out = {"state": "ok", "address": hub.address_of(device_id), "sig": signature}
         _, current = session.run(f"cat {wireguard_hub.CAMERA_CONFIG} 2>/dev/null")
+        plain = wireguard_hub.plain_config(config)
         if (current or "").strip() == config.strip():
             return out
         code, _ = session.run(wireguard_hub.set_command(config))
+        if code != 0 and plain != config:
+            # An older uhwg (before the rendezvous, our image < v0.2.4) refuses its keys: the plain config there.
+            out["meet"] = False
+            if (current or "").strip() == plain.strip():
+                return out
+            code, _ = session.run(wireguard_hub.set_command(plain))
         return out if code == 0 else {"state": "failed"}
 
     def _wg_sync(self, device_id, host):
