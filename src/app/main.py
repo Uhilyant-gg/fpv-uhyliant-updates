@@ -594,7 +594,10 @@ def main():
     from starlink_runtime import StarlinkRuntime
 
     def dish_shell(host):
-        username, password = camera_passwords.first_login(host)
+        login = camera_passwords.first_login(host)
+        if login is None:  # our firmware without the station's key: no password is ever tried there
+            raise camera_setup.SetupError('no-access')
+        username, password = login
         return camera_setup.CameraShell(host, username, password, ACCOUNT_DATA / 'camera_known_hosts')
 
     starlink_dish = StarlinkRuntime(

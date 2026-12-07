@@ -263,14 +263,23 @@ class CameraPasswords(QObject):
         item = next((x for x in self._devices.items if x.get("id") == device_id), {}) if device_id else {}
         return bool(((item.get("openipcIdentity") or {}).get("prepared") or {}).get("ours"))
 
-    def _with_key(self, device_id, out) -> list:
+    def _key(self):
         key = self.ssh_key.login() if self.ssh_key is not None else None
-        if not key:
-            return out
-        return [("root", key), *out] if self._runs_ours(device_id) else [*out, ("root", key)]
+        return key if key else None
+
+    def _with_key(self, device_id, out) -> list:
+        """Our firmware takes the station's key only: never a password there (each refused try costs the
+        single-core camera a whole SSH handshake). Other cameras: their passwords, the key last."""
+        key = self._key()
+        if self._runs_ours(device_id):
+            return [("root", key)] if key else []
+        return [*out, ("root", key)] if key else out
 
     def http_logins(self, host) -> list:
-        out = self.own(self.device_for(host))
+        device_id = self.device_for(host)
+        if self._runs_ours(device_id):
+            return []  # Waybeam's API answers only on the camera itself (through our agent)
+        out = self.own(device_id)
         return out + [tuple(x) for x in self._fallback() if tuple(x) not in out]
 
     def has_own(self, device_id) -> bool:
@@ -283,8 +292,12 @@ class CameraPasswords(QObject):
         return valid(on) and on != self.current(create=False)
 
     def first_login(self, host):
-        """One login for the tools that log in once."""
-        own = self.own(self.device_for(host))
+        """One login for the tools that log in once. Our firmware: the station's key, or None without it."""
+        device_id = self.device_for(host)
+        if self._runs_ours(device_id):
+            key = self._key()
+            return ("root", key) if key else None
+        own = self.own(device_id)
         if own:
             return own[0]
         return ([tuple(x) for x in self._fallback() if x and x[1]] + [(USER, "")])[0]

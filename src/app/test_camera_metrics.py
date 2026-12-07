@@ -77,3 +77,17 @@ def test_the_camera_agent_gives_the_numbers_and_the_polling_waits():
     now[0] += 4
     metrics.poll()
     assert hosts == ["10.0.0.5"], "the agent stopped giving them: the station reads /metrics again"
+
+
+def test_our_firmware_is_never_polled_over_the_network():
+    """Waybeam listens on 127.0.0.1 only: the agent counts the bitrate, the station never asks port 80."""
+    import camera_metrics as cm
+
+    asked = []
+    devices = type(
+        "D", (), {"activeId": "cam", "items": [{"id": "cam", "openipcIdentity": {"prepared": {"ours": True}}}]}
+    )()
+    connections = type("C", (), {"control_host": lambda self, d: "10.1.1.2"})()
+    metrics = cm.CameraMetrics(devices, connections, fetcher=lambda h: asked.append(h) or {}, run_async=False)
+    metrics.poll()
+    assert asked == []

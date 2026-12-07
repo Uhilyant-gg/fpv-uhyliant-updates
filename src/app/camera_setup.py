@@ -10,8 +10,10 @@ remembered (trust on first use); afterwards a different key is refused.
 
 from __future__ import annotations
 
+import hashlib
 import ipaddress
 import re
+import threading
 import time
 from pathlib import Path
 from typing import Callable, Iterable
@@ -97,8 +99,38 @@ def exit_status(channel, timeout: float) -> int:
     return channel.recv_exit_status()
 
 
+REFUSED_PAUSE_S = 15.0  # a login the camera refused is not tried on it again this soon
+_refused: dict = {}
+_refused_lock = threading.Lock()
+
+
+def _login_mark(host, username, secret) -> tuple:
+    """Which login this is, without keeping the secret itself (a hash of it; the station's key by name)."""
+    if getattr(secret, "pkey", None) is not None:
+        return (host, username, "key")
+    return (host, username, hashlib.sha256(str(secret).encode("utf-8", "replace")).hexdigest())
+
+
+def _refused_recently(mark) -> bool:
+    with _refused_lock:
+        until = _refused.get(mark, 0.0)
+        if until and time.monotonic() < until:
+            return True
+        _refused.pop(mark, None)
+        return False
+
+
+def _note_refused(mark):
+    with _refused_lock:
+        if len(_refused) > 256:
+            _refused.clear()
+        _refused[mark] = time.monotonic() + REFUSED_PAUSE_S
+
+
 class CameraShell:
-    """One SSH session to a camera (paramiko), with trust-on-first-use host keys."""
+    """One SSH session to a camera (paramiko), with trust-on-first-use host keys. A login the camera refused
+    is refused here for REFUSED_PAUSE_S without connecting: every poller used to try it again every few seconds,
+    and each try costs the single-core camera a whole SSH handshake (2026-12-07, our firmware)."""
 
     def __init__(
         self, host: str, username: str, password: str, known_hosts: Path, client_factory=None, timeout=10, port=22
@@ -113,6 +145,9 @@ class CameraShell:
         # Only cameras on the station's own networks: the local LAN or ZeroTier (private IPv6).
         if not ipaddress.ip_address(self.host).is_private:
             raise SetupError("unreachable")
+        mark = _login_mark(self.host, self.username, self.password)
+        if not self.client_factory and _refused_recently(mark):
+            raise SetupError("no-access")
         if self.client_factory:
             client = self.client_factory()
         else:
@@ -143,6 +178,8 @@ class CameraShell:
             if name == "BadHostKeyException":
                 raise SetupError("unsafe") from None
             if name in ("AuthenticationException", "BadAuthenticationType"):
+                if not self.client_factory:
+                    _note_refused(mark)
                 raise SetupError("no-access") from None
             raise SetupError("unreachable") from None
         if not self.client_factory:

@@ -869,3 +869,20 @@ def test_the_agent_switches_the_ircut_filter_itself(tmp_path, agent_binary):
         assert ca.parse_encoder_answer(sock.recv(2048), KEY)["status"] == 404, "pins unknown: no night mode"
     finally:
         proc.kill()
+
+
+def test_our_firmware_starts_its_own_agent_without_a_build_and_never_falls_back_to_http(tmp_path):
+    """The owner's SSC30KQ on our firmware (2026-12-07): /usr/bin/uhagent is there; a station without its own ARM
+    build starts that one (nothing uploaded), and while it does not answer nothing goes to port 80 over the LAN."""
+    agent, shell, *_ = make(tmp_path, binary=False)
+    agent._devices.items = [{"id": "cam", "host": "10.1.1.2", "openipcIdentity": {"prepared": {}}}]
+    agent._ensure()
+    assert not shell.ran, "official firmware without a build: nothing to put there"
+    assert agent.encoder_call("10.1.1.2", "/request/idr") is None, "official firmware: majestic's API as before"
+    agent._devices.items[0]["openipcIdentity"]["prepared"]["ours"] = True
+    assert agent.available
+    assert agent.encoder_call("10.1.1.2", "/request/idr")["state"] == "failed", "ours, no agent yet: no HTTP"
+    assert agent.encoder_apply("10.1.1.2", {"video0": {"bitrate": 1}})["state"] == "failed"
+    agent._ensure()
+    assert any("start-stop-daemon" in c for c in shell.ran) and ca.AGENT not in shell.files
+    assert "control=0" in shell.files[ca.CONF][0].decode()

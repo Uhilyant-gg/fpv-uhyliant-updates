@@ -378,9 +378,14 @@ class CameraAgent(QObject):
     def busy(self):
         return self._busy
 
+    def _has_agent(self, device=None) -> bool:
+        """The station's own build to put there, or our firmware, which carries the agent already."""
+        device = device or getattr(self._devices, "activeId", "") or ""
+        return self._binary.is_file() or (bool(device) and self._runs_ours(device))
+
     @Property(bool, notify=changed)
     def available(self):
-        return self._binary.is_file()
+        return self._has_agent()
 
     @Property(str, notify=changed)
     def failsafe(self):
@@ -440,7 +445,7 @@ class CameraAgent(QObject):
     @Property(str, notify=changed)
     def agentText(self):
         """«Обладнання» → «Камера»: is our agent on the camera and answering."""
-        if not self._binary.is_file():
+        if not self._has_agent():
             return ""
         if self._busy:
             return "ставлю на камеру…"
@@ -518,7 +523,7 @@ class CameraAgent(QObject):
             self._install(None, control=False, kill=True)
             return
         link = self._fc_link._link() if hasattr(self._fc_link, "_link") else {}
-        if not self._binary.is_file():
+        if not self._has_agent():
             self._refuse("У цій збірці станції немає програми для камери.")
         elif getattr(self._actions, "via", "") != "script":
             self._refuse("Спершу пульт через наш скрипт (усі канали): «Інструкції» на головному екрані.")
@@ -595,7 +600,8 @@ class CameraAgent(QObject):
             ours=self._runs_ours(device),
             ircut_pins=self._ircut_pins(device),
         )
-        binary = self._binary.read_bytes()
+        # Our firmware carries the agent in /usr/bin: a station without its own build starts that one.
+        binary = self._binary.read_bytes() if self._binary.is_file() else None
         self._busy = True
         if control or kill:
             self._message = ""
@@ -610,7 +616,7 @@ class CameraAgent(QObject):
                             self._done.emit("start", ("running", control))
                             return
                     code, out = shell.run(f"md5sum {AGENT} 2>/dev/null | cut -d' ' -f1")
-                    if str(out).strip() != hashlib.md5(binary).hexdigest():
+                    if binary is not None and str(out).strip() != hashlib.md5(binary).hexdigest():
                         shell.run("killall uhagent 2>/dev/null; true")
                         shell.put(AGENT, binary, 0o755)
                     shell.put(CONF, conf.encode(), 0o600)
@@ -624,11 +630,13 @@ class CameraAgent(QObject):
 
     def _ensure(self):
         """Every few seconds: the connected camera has our agent answering; start it (status only) if not."""
-        if self._busy or self._enabled or not self._binary.is_file():
+        if self._busy or self._enabled:
             return
         device = getattr(self._devices, "activeId", "") or ""
         if not device or time.monotonic() < self._next_try:
             return
+        if not self._has_agent(device):
+            return  # no build to put there, and only our firmware has the agent already
         if self._session and device == self._device:
             heard = max(self._status_at, self._started_at)
             if time.monotonic() - heard < SILENT_S:
@@ -894,11 +902,29 @@ class CameraAgent(QObject):
         data["httpStatus"] = wait["status"]
         return data
 
+    def ours_host(self, host) -> bool:
+        """A saved camera at this address runs our firmware: its encoder API is never asked over the network
+        (Waybeam listens on 127.0.0.1 only), only through the agent."""
+        if not host:
+            return False
+        for item in list(getattr(self._devices, "items", []) or []):
+            device = item.get("id", "")
+            if not device or item.get("archived") or not self._runs_ours(device):
+                continue
+            try:
+                if host in (str(item.get("host") or ""), self._control_host(device)):
+                    return True
+            except Exception:  # noqa: BLE001 - no address yet
+                continue
+        return False
+
+    NO_AGENT = {"state": "failed", "message": "Агент камери ще не відповідає. Спробуйте за хвилину"}
+
     def encoder_call(self, host, path) -> dict | None:
         """KeyFrameRequester / CameraApi.call on our firmware: {"state": ...}, or None = not ours (the old way)."""
         status = self.encoder(host, path)
         if status is None and not self.runs_ours_at(host):
-            return None
+            return dict(self.NO_AGENT) if self.ours_host(host) else None
         if status is None or 200 <= status < 300:
             return {"state": "applied"}
         return {"state": "failed", "message": "Камера не відповіла. Спробуйте ще раз"}
@@ -906,7 +932,7 @@ class CameraAgent(QObject):
     def encoder_apply(self, host, changes) -> dict | None:
         """A station preset on our firmware (Waybeam through the agent), or None = not ours (majestic's API)."""
         if not self.runs_ours_at(host):
-            return None
+            return dict(self.NO_AGENT) if self.ours_host(host) else None
         for path in waybeam_paths(changes):
             status = self.encoder(host, path)
             if status is not None and status in (400, 409):

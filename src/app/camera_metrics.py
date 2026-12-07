@@ -88,6 +88,11 @@ class CameraMetrics(QObject):
         except Exception:  # noqa: BLE001 - no address yet
             return ""
 
+    def _ours(self) -> bool:
+        device = getattr(self._devices, "activeId", "") or ""
+        item = next((x for x in list(getattr(self._devices, "items", []) or []) if x.get("id") == device), {})
+        return bool(((item.get("openipcIdentity") or {}).get("prepared") or {}).get("ours"))
+
     def take_agent_report(self, report):
         """Our agent on the camera reads /metrics there and sends the numbers with its status (2×/s): while it
         does, the station does not poll /metrics over the network."""
@@ -107,7 +112,7 @@ class CameraMetrics(QObject):
             return
         if self._clock() - self._agent_at < AGENT_FRESH_S:
             return  # the agent gives the numbers
-        host = self._host()
+        host = "" if self._ours() else self._host()  # Waybeam: no /metrics from the LAN, the agent counts it
         if host != self._polled:  # another camera: its numbers start afresh
             self._polled = host
             if self._sent:
