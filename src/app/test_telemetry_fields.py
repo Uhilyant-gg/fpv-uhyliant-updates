@@ -1,6 +1,7 @@
 """Telemetry reaches the screen one value at a time, a limited number of times a second, and a flight
 controller streaming its OSD never stalls the GUI (owner, 2026-12-07: «А» + «Б»; the station froze for 6 s)."""
 
+import gc
 import os
 import struct
 import subprocess
@@ -99,6 +100,10 @@ def test_a_heavy_stream_from_the_reader_thread_never_stalls_the_gui():
     like the camera reader: the GUI's 5 ms timer never waits more than 50 ms, the screen hears of the data at
     most 20 times a second, the OSD at most 15 times, and a value that did not change never fires."""
     app = QCoreApplication.instance() or QCoreApplication([])
+    # Qt objects earlier tests left in reference cycles are freed here, on the GUI thread: the reader thread below
+    # allocates a lot, and Python would otherwise free them there (their timers then crash the event loop on Linux,
+    # see conftest._free_qt_objects_on_the_main_thread).
+    gc.collect()
     runtime = MspRuntime()
     router = TelemetryRouter([MspProvider(runtime)], active="MSP", settings=Settings())
     told = signals_of(router.fields)
