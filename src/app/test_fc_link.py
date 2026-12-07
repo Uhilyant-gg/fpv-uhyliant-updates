@@ -78,7 +78,7 @@ class Session:
 
 def test_detect_tries_ports_and_speeds_until_one_speaks():
     session = Session()
-    found = fl.detect(session)
+    found = fl.detect(session, pause=lambda s: None)
     assert found == {"port": "/dev/ttyS2", "baud": 57600, "protocol": "MAVLink", "detail": "ArduPilot"}
     assert not any("/dev/ttyAMA0" in c and "stty" in c for c in session.commands), "the console is never touched"
     assert fl.link_text(found) == "MAVLink · порт ttyS2 · 57600 · ArduPilot"
@@ -240,7 +240,7 @@ class BetaflightCamera:
 
 def test_each_speed_on_all_ports_first():
     camera = BetaflightCamera()
-    found = fl.detect(camera)
+    found = fl.detect(camera, pause=lambda s: None)
     assert found == {"port": "/dev/ttyS3", "baud": 115200, "protocol": "MSP", "detail": "Betaflight"}
     sampled = [c for c in camera.commands if "stty" in c]
     assert len(sampled) == 3 and all(" 115200 " in c for c in sampled), "the port that answered keeps its speed"
@@ -296,3 +296,24 @@ def test_ground_search_finds_the_betaflight_by_itself(tmp_path):
     armed[0] = False
     rt.surveyOnce()
     assert len(cameras["far"].commands) > before
+
+
+def test_a_port_with_a_stream_never_gets_another_speed():
+    """The real camera hung when its Betaflight port (streaming at 115200) was switched to 57600 (2026-12-07)."""
+
+    class Streaming:
+        def __init__(self):
+            self.commands = []
+
+        def run(self, command):
+            self.commands.append(command)
+            if "/dev/ttyS3 115200" in command:
+                return 0, " ".join("5a" for _ in range(600))  # a stream the station does not know
+            return 0, "00"
+
+    camera = Streaming()
+    pauses = []
+    assert fl.detect(camera, ["/dev/ttyS2", "/dev/ttyS3"], pause=pauses.append) is None
+    assert [c for c in camera.commands if "stty -F /dev/ttyS3" in c] == [camera.commands[1]], "ttyS3 only at 115200"
+    assert any("stty -F /dev/ttyS2 57600" in c for c in camera.commands), "a quiet port is tried at every speed"
+    assert pauses and all(p == fl.PROBE_PAUSE_S for p in pauses)

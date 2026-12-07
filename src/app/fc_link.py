@@ -142,19 +142,35 @@ def identify(data: bytes) -> dict | None:
     return None
 
 
-def detect(session, ports=None, bauds=BAUDS, wanted_protocol="") -> dict | None:
+PROBE_PAUSE_S = 0.5  # one port at a time, with a pause between the tries
+FLOW_BYTES = 256  # this much in one second at the first speed = a stream: no other speed on that port
+
+
+def detect(session, ports=None, bauds=BAUDS, wanted_protocol="", pause=time.sleep) -> dict | None:
     """Try each port and speed; the first that speaks a known protocol wins."""
     if ports is None:
         _code, text = session.run(LIST_COMMAND)
         ports = parse_ports(text)
+    flowing = set()
+    first = True
     for baud in bauds:
         for port in ports:
+            if port in flowing:
+                continue
+            if not first:
+                pause(PROBE_PAUSE_S)
+            first = False
             code, text = session.run(sample_command(port, baud))
             if code == 3:
                 continue  # this speed cannot be set on this port
-            found = identify(parse_hex(text))
+            data = parse_hex(text)
+            found = identify(data)
             if found and (not wanted_protocol or found["protocol"] == wanted_protocol):
                 return {"port": port, "baud": baud, **found}
+            if baud == bauds[0] and len(data) >= FLOW_BYTES:
+                # Something streams to this port at the first speed: never switch it to another speed under that
+                # stream (the real SSC30KQ hung when its Betaflight port went 115200 -> 57600, 2026-12-07).
+                flowing.add(port)
     return None
 
 
