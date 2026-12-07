@@ -16,6 +16,7 @@ Item {
  signal openTimeline()
  signal openOsdSettings()
  signal openBackup()
+ signal openCameraPassword()
  signal openController()
  signal openPresets()
  signal openRecording()
@@ -639,8 +640,9 @@ Item {
      border.color: theme.warn
      RowLayout {
       anchors.fill: parent; anchors.leftMargin: 14; anchors.rightMargin: 8
-      Text { text: "Нові паролі камер є лише на цьому ПК. Збережіть копію на флешку."; color: theme.text; font.pixelSize: 14; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
-      Button { objectName: "homePasswordsSave"; text: "Зберегти копію"; onClicked: root.openBackup() }
+      Text { text: "Задайте свій пароль камер — тоді ви його знатимете, і копія не потрібна."; color: theme.text; font.pixelSize: 14; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
+      Button { objectName: "homePasswordsSave"; text: "Зберегти копію"; flat: true; onClicked: root.openBackup() }
+      Button { objectName: "homePasswordsSetOwn"; text: "Задати пароль"; highlighted: true; onClicked: root.openCameraPassword() }
      }
     }
     // A pilot asks to join the group of this station's server: the owner decides here.

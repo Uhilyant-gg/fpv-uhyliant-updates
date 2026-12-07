@@ -11,6 +11,7 @@ Item {
  Theme { id: theme }
  signal closeRequested()
  property string message: ""
+ property bool startCameraPassword: false  // opened from the home screen's reminder
  property string passwordMessage: ""
  property bool showPassword: false
  property bool changingPassword: !account.hasPassword
@@ -123,7 +124,8 @@ Item {
    objectName: "accountCameraPassword"
    visible: typeof cameraPasswords !== "undefined" && cameraPasswords !== null
    readonly property bool isSet: visible && cameraPasswords.ownPassword
-   property bool editing: false
+   property bool editing: root.startCameraPassword && !isSet
+   Component.onCompleted: if (editing) cameraPasswordField.forceActiveFocus()
    property bool show: false
    property string message: ""
    Layout.fillWidth: true
