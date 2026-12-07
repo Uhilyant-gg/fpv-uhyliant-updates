@@ -813,7 +813,7 @@ def stored_hash(root: Path) -> str:
 # script. `wg` and `ip link` are stand-ins: the «hub» answers a handshake only while the camera points at the hub's
 # current address (/etc/vcam/hub_at, written by the e2e acting as the hub PC), which is what matters when the PC
 # changes network. curl is this computer's, as on the camera (the rendezvous over HTTP to the e2e's stand-in).
-UHWG_COMMIT = "d05300ba5cb9015a622bbdec07eee110d40a7745"
+UHWG_COMMIT = "cb2ba24d9a70c35c392ba21858e6fa566c49ccbb"
 UHWG_SHA256 = "e5b1d5e570feabbc05dcb0267ff08e679f60b9c2a09d98c589b09531acc23f62"
 UHWG_URL = (
     "https://raw.githubusercontent.com/Uhilyant-gg/fpv-uhyliant-firmware/"
