@@ -19,7 +19,7 @@ from __future__ import annotations
 import threading
 import time
 
-from PySide6.QtCore import Property, QCoreApplication, QObject, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import Property, QCoreApplication, QObject, Qt, QTimer, Signal
 
 import osd_symbols
 
@@ -62,6 +62,9 @@ class DisplayPortScreen(QObject):
         super().__init__()
         self._clock = clock
         self._lock = threading.RLock()
+        # The thread that made this object (the GUI's); never QThread.currentThread() from a reader thread: PySide
+        # wrappers of adopted threads crashed on Linux.
+        self._gui_thread = threading.get_ident()
         self._variant = ""
         self._table = osd_symbols.table_for("")
         self._cols, self._rows = SD
@@ -186,7 +189,7 @@ class DisplayPortScreen(QObject):
     def _tell(self):
         if QCoreApplication.instance() is None:
             self._publish()
-        elif QThread.currentThread() is self.thread():
+        elif threading.get_ident() == self._gui_thread:
             self._on_wake()
         else:
             with self._lock:
