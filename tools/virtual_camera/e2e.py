@@ -230,7 +230,8 @@ def clean_picture(t, host, logins, api, loss, seconds=8.0):
                 shown += 1
                 broken += digest(frame) not in clean
                 white += flat_white_middle(frame)
-            if time.monotonic() > end:
+            # A slow CI machine: at least 20 frames looked at (up to 3× the time), not just the seconds.
+            if time.monotonic() > end and (shown >= 20 or time.monotonic() > end + 2 * seconds):
                 break
     finally:
         rtp_relay.DAMAGE["listener"] = None
@@ -559,7 +560,13 @@ def run(host, log=print) -> bool:
             (size, fpv, slow),
         )
         t.check("типове значення не записано у файл (як majestic)", watchdog.strip() == "rc=1", watchdog)
-        running = majestic_config.effective(session, max_age=0)
+        # majestic reloads after `killall -1` on its own time: its running settings follow a moment later.
+        deadline = time.monotonic() + 10
+        while True:
+            running = majestic_config.effective(session, max_age=0)
+            if majestic_config.value(running, ".video0.size") == "1280x720" or time.monotonic() > deadline:
+                break
+            time.sleep(0.5)
         t.check(
             "majestic на самій камері віддає налаштування без входу",
             majestic_config.value(running, ".video0.size") == "1280x720"
