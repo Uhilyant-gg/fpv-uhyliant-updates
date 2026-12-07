@@ -151,6 +151,79 @@ Item {
      onClicked: wireguardHub.install()
     }
    }
+   // Switching the group's network (owner, 2026-12-07, point 5): every station follows by itself; the old network
+   // stays until all have moved. WireGuard only where this PC can be reached (the station checks it first).
+   ColumnLayout {
+    id: netSwitch
+    objectName: "groupNetworkSwitch"
+    visible: groupServer.role === "owner" && groupServer.status === "ready"
+    Layout.fillWidth: true
+    spacing: 6
+    property bool asking: false
+    property bool waitingZt: false
+    property string error: ""
+    readonly property string target: groupServer.networkKind === "wireguard" ? "zerotier" : "wireguard"
+    readonly property string targetName: target === "wireguard" ? "WireGuard" : "ZeroTier"
+    readonly property var reach: typeof wireguardHub !== "undefined" && wireguardHub !== null ? (wireguardHub.groupReach || ({})) : ({})
+    readonly property bool ztReady: connectionsRuntime.zerotierState === "ok" || connectionsRuntime.zerotierState === "offline"
+    function go() {
+     error = ""
+     if (target === "zerotier" && !ztReady && zerotierSetup.canInstall) {
+      waitingZt = true
+      if (zerotierSetup.state !== "downloading" && zerotierSetup.state !== "installing") zerotierSetup.fix(connectionsRuntime.zerotierState)
+      return
+     }
+     error = groupServer.switchNetwork(target)
+     asking = false
+    }
+    onZtReadyChanged: if (ztReady && waitingZt) { waitingZt = false; go() }
+    Timer { interval: 3000; repeat: true; running: netSwitch.waitingZt; onTriggered: connectionsRuntime.refresh() }
+    RowLayout {
+     visible: !netSwitch.asking
+     Layout.fillWidth: true
+     Text {
+      // The WireGuard line above already names the network; ZeroTier's own line does not.
+      text: (groupServer.networkKind === "wireguard" ? "" : "Мережа групи: ZeroTier")
+        + (groupServer.stationsMoving > 0 ? (groupServer.networkKind === "wireguard" ? "Ще" : " · ще") + " не перейшли на нову мережу станцій: " + groupServer.stationsMoving + " (стара працює, доки всі не перейдуть)" : "")
+      color: theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
+     }
+     Button {
+      objectName: "groupNetworkSwitchStart"
+      text: "Змінити на " + netSwitch.targetName
+      enabled: !account.inFlight && !groupServer.switching
+      flat: true
+      onClicked: { netSwitch.error = ""; netSwitch.asking = true; if (netSwitch.target === "wireguard" && typeof wireguardHub !== "undefined") wireguardHub.checkGroupReach() }
+     }
+    }
+    Text {
+     visible: netSwitch.asking
+     text: netSwitch.target === "wireguard"
+       ? "Група перейде на WireGuard: ZeroTier більше не потрібен. Станції пілотів перейдуть самі; через інтернет літатимуть лише камери з нашою прошивкою. Старий код запрошення перестане діяти."
+       : "Група перейде на ZeroTier: на кожному ПК групи буде ZeroTier (Windows один раз попросить дозвіл). Станції пілотів перейдуть самі. Старий код запрошення перестане діяти."
+     color: theme.text; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
+    }
+    Text {
+     objectName: "groupNetworkSwitchReach"
+     visible: netSwitch.asking && netSwitch.target === "wireguard"
+     text: !netSwitch.reach.state || netSwitch.reach.state === "checking" ? "⏳ Перевіряю, чи досяжний цей ПК з інтернету…"
+       : (netSwitch.reach.ok ? "✓ Працюватиме тут: " + netSwitch.reach.message : "✗ Тут не працюватиме: " + netSwitch.reach.message)
+     color: netSwitch.reach.ok ? theme.ok : (netSwitch.reach.state === "checking" || !netSwitch.reach.state ? theme.textDim : theme.bad)
+     font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true
+    }
+    RowLayout {
+     visible: netSwitch.asking
+     Layout.alignment: Qt.AlignRight
+     Button { text: "Скасувати"; flat: true; onClicked: { netSwitch.asking = false; netSwitch.waitingZt = false } }
+     Button {
+      objectName: "groupNetworkSwitchConfirm"
+      text: "Перейти на " + netSwitch.targetName
+      enabled: !account.inFlight && (netSwitch.target === "zerotier" ? !(netSwitch.waitingZt && zerotierSetup.state !== "failed") : netSwitch.reach.ok === true)
+      onClicked: netSwitch.go()
+     }
+    }
+    Text { visible: netSwitch.waitingZt; text: "Спершу налаштовую ZeroTier. " + zerotierSetup.message; color: zerotierSetup.state === "failed" ? theme.bad : theme.textDim; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+    Text { visible: netSwitch.error !== ""; text: netSwitch.error; color: theme.bad; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+   }
    // The server is moving to this station: the owner offered it.
    Rectangle {
     visible: groupServer.transferOffered

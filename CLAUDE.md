@@ -297,8 +297,12 @@
   key, gets 10.47.0.n (hub.add_station, async apply); member id = sha256(key)[:10]. «Зв’язок» line «WireGuard групи» +
   the group card: «працює / не відповідає» (member: TCP to 10.47.0.1 every 15 s, 3 misses → the hub's next address).
   The hub's scripts got a version mark (SCRIPT_VERSION): a PC with the older hub is set up again once (one «Так»).
-  Not done: switching an existing group's network in its settings (point 5, next PR), moving a WireGuard group's
-  server, a member offline while the group PC's public address changed (needs a new code). Test day: the lobby and
+  Switching an existing group's network (point 5): «Налаштування сервера» → «Змінити на WireGuard / ZeroTier» (owner;
+  WireGuard only where reachable, ZeroTier set up first when missing); GET /v1/cameras tells every station the network,
+  a member moves by itself (to WireGuard: /v1/wg/station over ZeroTier, then leaves the group's ZeroTier network; to
+  ZeroTier: joins the new network and tells its node over the hub, /v1/zt/member); the old network stays until every
+  station moved (switch_cleanup, «ще не перейшли станцій: N»). Not done: moving a WireGuard group's server, a member
+  offline while the group PC's public address changed (needs a new code). Test day: the lobby and
   the join between two PCs over the internet, Windows firewall for TCP 47600 on the tunnel.
 - 2.0.59 (2026-12-07): RELEASED to the test channel (PR #361, run 47727816233 green; check list page «Тести 2.0.59»:
   https://claude.ai/artifact/MewyJDJM1Mh76DWwKsvuRX, carries every item of 2.0.58 — no owner result yet). The WHOLE

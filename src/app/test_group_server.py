@@ -600,3 +600,72 @@ def test_a_silent_hub_address_is_skipped_and_a_dead_server_named(tmp_path, monke
     result = WireGuardJoin(member, http=silent, sleep=lambda s: None).run(code, {}, lambda *a: reports.append(a))
     assert result['status'] == 'failed' and 'не відповідає' in reports[-1][1]
     assert WireGuardJoin(member).run('W123', {}, lambda *a: None)['status'] == 'failed'
+
+
+def test_a_zerotier_group_moves_to_wireguard_and_back(tmp_path, monkeypatch):
+    import group_server
+    import test_wireguard_hub as twh
+
+    backend = twh.FakeBackend()
+    hub = twh.hub(tmp_path, backend)
+    hub.checkReach()
+    monkeypatch.setattr(group_server, 'WIREGUARD_HUB', hub)
+    ctl = FakeController()
+    state = GroupServerState(tmp_path / 'g.json', ctl, vault=FakeVault())
+    assert state.create('Група', {'callsign': 'Сокіл', 'email': 's@x.com'}, 'sokil-pass') == ''
+    rid = state.request(
+        '1122334455',
+        {'secret': state.keys['secret'], 'callsign': 'Орел', 'email': 'o@x.com', 'password': 'orel-pass-1'},
+    )[1]['requestId']
+    assert state.decide(rid, True)
+    old_main = state.data['mainNetwork']
+    # to WireGuard: the hub takes the group, ZeroTier stays while a station has not moved
+    assert state.switch_to_wireguard() == ''
+    assert state.wireguard and state.ready and invite_code.is_wireguard(state.invite())
+    assert state.network_answer()['network'] == 'wireguard' and state.unmoved() == ['1122334455']
+    assert not state.switch_cleanup() and state.data['mainNetwork'] == old_main
+    zt_addr = zt.rfc4193_address(old_main, '1122334455')
+    assert group_server.member_resolver(state)(zt_addr) == '1122334455', 'the old way still works meanwhile'
+    code, answer = state.wireguard_station('1122334455', twh.key(7))  # the station asks over ZeroTier
+    assert code == 200 and answer['address'] == '10.47.0.2'
+    assert group_server.member_resolver(state)('10.47.0.2') == '1122334455'
+    assert state.unmoved() == [] and state.switch_cleanup()
+    assert 'mainNetwork' not in state.data and ctl.networks == {}, 'no ZeroTier left'
+    assert group_server.member_resolver(state)('10.47.0.2') == '1122334455'
+    # and back to ZeroTier: new networks, the station tells its ZeroTier node over the hub
+    assert state.switch_to_zerotier() == ''
+    assert not state.wireguard and state.data['mainNetwork'] and len(ctl.networks) == 2
+    assert state.network_answer() == {
+        'network': 'zerotier',
+        'mainNetwork': state.data['mainNetwork'],
+        'serverNode': NODE,
+    }
+    assert group_server.member_resolver(state)('10.47.0.2') == '1122334455', 'the hub still serves it meanwhile'
+    assert state.unmoved() == ['1122334455'] and not state.switch_cleanup()
+    code, answer = state.zt_member('1122334455', '5544332211')
+    assert code == 200 and answer['serverNode'] == NODE
+    new_addr = zt.rfc4193_address(state.data['mainNetwork'], '5544332211')
+    assert group_server.member_resolver(state)(new_addr) == '1122334455'
+    assert ctl.networks[state.data['mainNetwork']]['members']['5544332211']['authorized']
+    assert state.switch_cleanup() and 'wgSecret' not in state.keys and 'lobby' not in backend.requests[-1]
+    assert group_server.member_resolver(state)('10.47.0.2') == ''
+
+
+def test_a_wireguard_group_moves_to_zerotier(tmp_path, monkeypatch):
+    import group_server
+    import test_wireguard_hub as twh
+
+    state, hub, backend, ctl = wg_group(tmp_path, monkeypatch)
+    secret = invite_code.parse_wireguard(state.invite())['secret']
+    body = {'secret': secret, 'callsign': 'Орел', 'email': 'o@x.com', 'password': 'orel-pass-1', 'wgKey': twh.key(5)}
+    state.decide(state.request(group_server.LOBBY, body)[1]['requestId'], True)
+    member = group_server.wg_node(twh.key(5))
+    assert state.switch_to_zerotier() == ''
+    assert state.zt_server_node() == NODE and state.node_id != NODE, 'the group keeps its own id'
+    assert state.unmoved() == [member]
+    assert state.zt_member(member, '5544332211')[0] == 200
+    assert state.switch_cleanup()
+    addr = zt.rfc4193_address(state.data['mainNetwork'], '5544332211')
+    assert group_server.member_resolver(state)(addr) == member
+    assert state.remove(member)
+    assert not ctl.networks[state.data['mainNetwork']]['members']['5544332211']['authorized']
