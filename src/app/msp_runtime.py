@@ -3,7 +3,7 @@
 from __future__ import annotations
 import struct, threading, time
 from dataclasses import dataclass
-from PySide6.QtCore import QCoreApplication, QObject, Property, Qt, QThread, QTimer, Signal, Slot
+from PySide6.QtCore import QCoreApplication, QObject, Property, Qt, QTimer, Signal, Slot
 
 from osd_displayport import MSP_DISPLAYPORT, DisplayPortScreen
 
@@ -146,6 +146,9 @@ class MspRuntime(QObject):
         super().__init__()
         self._clock = clock
         self._lock = threading.RLock()
+        # The thread that made this object (the GUI's); never QThread.currentThread() from a reader thread: PySide
+        # wrappers of adopted threads crashed on Linux.
+        self._gui_thread = threading.get_ident()
         self._wake_pending = False
         self._wake.connect(self._on_wake, Qt.QueuedConnection)
         self.displayport = DisplayPortScreen(clock)
@@ -221,7 +224,7 @@ class MspRuntime(QObject):
             return
         if QCoreApplication.instance() is None:
             self.changed.emit()
-        elif QThread.currentThread() is self.thread():
+        elif threading.get_ident() == self._gui_thread:
             self._on_wake()
         else:
             with self._lock:
