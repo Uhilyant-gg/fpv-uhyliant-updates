@@ -9,12 +9,13 @@ ColumnLayout {
  spacing: 6
  property bool copied: false
  Text { text: "Код запрошення для інших пілотів"; color: theme.textDim; font.pixelSize: 13 }
- // A WireGuard group's code is long (it carries the hub's key and addresses): it wraps and is copied, not typed.
+ // A WireGuard group's code is long (it carries the hub's key and addresses): not shown, only copied (owner, 2026-12-07).
  readonly property bool longCode: groupServer.inviteCode.length > 30
  RowLayout {
   spacing: 8
   Layout.fillWidth: true
   Rectangle {
+   visible: !root.longCode
    radius: 8; color: theme.surface2; border.color: theme.line
    Layout.fillWidth: root.longCode
    implicitWidth: root.longCode ? 400 : codeText.implicitWidth + 24
@@ -30,11 +31,11 @@ ColumnLayout {
   }
   Button {
    objectName: "inviteCopy"
-   Layout.preferredWidth: 44; Layout.preferredHeight: 44
+   Layout.preferredWidth: root.longCode ? implicitWidth : 44; Layout.preferredHeight: 44
    Accessible.name: "Копіювати код"
    ToolTip.visible: hovered || root.copied; ToolTip.text: root.copied ? "Скопійовано" : "Копіювати код"
    onClicked: { groupServer.copyInviteCode(); root.copied = true; copiedTimer.restart() }
-   contentItem: Text { text: root.copied ? "✓" : "⧉"; color: root.copied ? theme.ok : theme.text; font.pixelSize: 20; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+   contentItem: Text { text: root.longCode ? (root.copied ? "✓ Скопійовано" : "⧉ Копіювати код запрошення") : (root.copied ? "✓" : "⧉"); leftPadding: root.longCode ? 12 : 0; rightPadding: leftPadding; color: root.copied ? theme.ok : theme.text; font.pixelSize: root.longCode ? 14 : 20; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
    Timer { id: copiedTimer; interval: 2000; onTriggered: root.copied = false }
   }
  }
