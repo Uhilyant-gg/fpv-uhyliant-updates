@@ -120,7 +120,7 @@ Item {
  function firmwareUpdate(deviceId) { return prepareBlock(deviceId).state === "update" }
  function updatingNow(deviceId) {
   return addKnown && deviceId !== "" && cameraAdd.updating && cameraAdd.deviceId === deviceId &&
-   ["confirm", "flash", "reboot", "prepare", "video", "claim", "reset", "adapter"].indexOf(cameraAdd.phase) >= 0
+   ["confirm", "flash", "reboot", "prepare", "video", "claim", "reset", "adapter", "failed"].indexOf(cameraAdd.phase) >= 0
  }
  function startUpdate(deviceId) { if (addKnown && deviceId) cameraAdd.update(deviceId) }
  function canFly(deviceId) { return !updater.updateRequired && !cameraOutdated(deviceId) && !prepareBlock(deviceId).state && canEnterFpv(deviceId) && connectionReady(deviceId) }
@@ -962,12 +962,14 @@ Item {
            objectName: "cameraUpdate"
            readonly property var row: root.firmwareRow(cameraCell.cameraId)
            readonly property bool pinned: root.firmwareUpdate(cameraCell.cameraId)
-           visible: (pinned && !root.updatingNow(cameraCell.cameraId)) || row.state === "needed" || row.state === "required"
+           // A failed update: its ONE action right here (the window may be hidden).
+           readonly property bool failedUpdate: root.updatingNow(cameraCell.cameraId) && cameraAdd.phase === "failed" && cameraAdd.actionText !== ""
+           visible: failedUpdate || (pinned && !root.updatingNow(cameraCell.cameraId)) || row.state === "needed" || row.state === "required"
            enabled: cameraCell.flyingBy === ""
            Layout.preferredHeight: 32
-           text: "Оновити"
+           text: failedUpdate ? cameraAdd.actionText : "Оновити"
            font.bold: true
-           onClicked: pinned ? root.startUpdate(cameraCell.cameraId) : root.openFirmwareFor(cameraCell.cameraId)
+           onClicked: failedUpdate ? cameraAdd.act() : pinned ? root.startUpdate(cameraCell.cameraId) : root.openFirmwareFor(cameraCell.cameraId)
            readonly property color tone: row.state === "required" || pinned ? theme.bad : theme.warn
            background: Rectangle { radius: 8; color: updateButton.hovered ? Qt.lighter(updateButton.tone, 1.1) : updateButton.tone }
            contentItem: Text { text: updateButton.text; color: "#101418"; font.bold: true; font.pixelSize: 13; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }

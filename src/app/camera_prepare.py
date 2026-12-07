@@ -512,6 +512,10 @@ class CameraPreparation(QObject):
             return {"needs": "network", "reason": "firmware"}
         if trust in ("own", "group"):
             info = {"trust": trust, "by": flash_mark.station_id(mark.get("pub", "")), "at": int(mark.get("at") or 0)}
+            # «Оновити» kept the settings (no wipe): the camera came back with its own mark, the pending flash is done.
+            done = self._marks.pending_for(device_id, set(macs) | camera_identity.known_macs(item))
+            if done:
+                self._marks.drop_pending(done)
             return {"flash": dict(info, grp=str(mark.get("grp", "")))}
         pending = self._marks.pending_for(device_id, set(macs) | camera_identity.known_macs(item))
         # Wiped: no mark, no station id, and the note written just before a network flash is gone too.

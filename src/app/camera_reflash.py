@@ -46,6 +46,11 @@ SENSOR = "imx335"
 PACKAGE = "/tmp/uh-firmware.tgz"
 LOG = "/tmp/uh-sysupgrade.log"
 UPGRADE = f"sysupgrade --archive={PACKAGE} -n --force_ver -z"
+# «Оновити» (owner, 2026-12-07 «Б»): the same family again, the camera's settings KEPT (no -n): sysupgrade puts the
+# overlay back after the new image — the station's keys, the SSH host key, the id, the flash mark, WireGuard stay, so
+# the camera comes back and is taken by itself. When image + settings do not fit, sysupgrade refuses before writing
+# anything; the station then flashes once more with -n (our image takes the station's key from U-Boot again).
+UPGRADE_KEEP = f"sysupgrade --archive={PACKAGE} --force_ver -z"
 WAIT_S = 300  # writing the flash takes a minute or two on the camera
 POLL_S = 3.0
 GONE_S = 20.0  # sysupgrade has ended: a camera still answering this long after it did not reboot = not flashed
@@ -71,6 +76,12 @@ TEXT = {
     "Прошийте її через адаптер.",
 }
 OFFICIAL, OURS = own_firmware.OFFICIAL, own_firmware.OURS
+
+
+def _no_room(log: str) -> bool:
+    """sysupgrade refused because the image and the kept settings do not fit together (it says «-n» there)."""
+    text = str(log or "").lower()
+    return " -n" in text or "without the settings" in text or "wipe" in text
 
 
 def _md5(data: bytes) -> str:
@@ -184,9 +195,11 @@ class CameraReflash(QObject):
 
     @Slot(str)
     @Slot(str, str)
-    def start(self, device_id, firmware=OFFICIAL):
+    @Slot(str, str, bool)
+    def start(self, device_id, firmware=OFFICIAL, keep=False):
         """Flash this camera from scratch with the firmware the person chose: OFFICIAL (the pinned official build) or
-        OURS (our pinned image; the official one where the chip has none of ours)."""
+        OURS (our pinned image; the official one where the chip has none of ours). keep: «Оновити» — the same
+        family again with the camera's settings kept (UPGRADE_KEEP), the wipe only when they do not fit."""
         device_id = str(device_id or "")
         item = next((x for x in self._devices.items if x.get("id") == device_id), None)
         if item is None or self.busy(device_id):
@@ -216,17 +229,17 @@ class CameraReflash(QObject):
         self.changed.emit()
         if self._run_async:
             threading.Thread(
-                target=self._work, args=(device_id, host, sensor, ours), name="camera-reflash", daemon=True
+                target=self._work, args=(device_id, host, sensor, ours, bool(keep)), name="camera-reflash", daemon=True
             ).start()
         else:
-            self._work(device_id, host, sensor, ours)
+            self._work(device_id, host, sensor, ours, bool(keep))
 
     def _progress(self, device_id, key):
         if self.busy(device_id):
             self._states[device_id] = {"state": "working", "text": TEXT[key]}
             self.changed.emit()
 
-    def _work(self, device_id, host, sensor, ours=False):
+    def _work(self, device_id, host, sensor, ours=False, keep=False):
         result = {"state": "failed", "text": TEXT["failed"]}
         try:
             ours = bool(ours)
@@ -246,7 +259,7 @@ class CameraReflash(QObject):
                 host,
                 self._passwords.with_factory(host),
                 self._shell,
-                lambda s: self._flash(s, device_id, package, host, key_line),
+                lambda s: self._flash(s, device_id, package, host, key_line, keep),
             )
             state = answer.get("state")
             if state == "rebooting":
@@ -262,7 +275,7 @@ class CameraReflash(QObject):
             result = {"state": "failed", "text": TEXT["failed"]}
         self._done.emit(device_id, result)
 
-    def _flash(self, session, device_id, package, host="", key_line=""):
+    def _flash(self, session, device_id, package, host="", key_line="", keep=False):
         _, out = session.run(camera_identity.READ_COMMAND)
         seen = camera_identity.parse_read(out)
         macs = seen["macs"]
@@ -289,10 +302,20 @@ class CameraReflash(QObject):
         kept = camera_refind.write(session, token, seen["mac"])
         # From here the camera's own password and SSH key go with the wipe: noted before the flash starts.
         self._marks.add_pending(device_id, macs, "network", token=token if kept else "", host=host)
+        if keep:
+            answer = self._upgrade(session, device_id, UPGRADE_KEEP)
+            if answer.get("state") != "refused" or not _no_room(answer.get("log", "")):
+                return self._refused(session, device_id, answer["log"]) if answer["state"] == "refused" else answer
+            # Image + settings do not fit (sysupgrade wrote nothing): once more, wiping the settings.
         # On the overlay: the wipe removes it, so a flash that did not wipe is never taken for one.
         session.run(flash_mark.FLASHING_COMMAND)
+        answer = self._upgrade(session, device_id, UPGRADE)
+        return self._refused(session, device_id, answer["log"]) if answer["state"] == "refused" else answer
+
+    def _upgrade(self, session, device_id, command):
+        """Runs sysupgrade and watches it: {"state": "rebooting"} or {"state": "refused", "log"} (nothing written)."""
         self._say.emit(device_id, "write")
-        session.run(f"rm -f {LOG}; ( {UPGRADE} > {LOG} 2>&1 & ) >/dev/null 2>&1; true")
+        session.run(f"rm -f {LOG}; ( {command} > {LOG} 2>&1 & ) >/dev/null 2>&1; true")
         started = self._clock()
         ended = None  # since when sysupgrade has been gone while the camera still answers
         while self._clock() - started < WAIT_S:
@@ -306,11 +329,11 @@ class CameraReflash(QObject):
                 continue
             text = str(out)
             if any(w in text.lower() for w in REFUSED):
-                return self._refused(session, device_id, text)
+                return {"state": "refused", "log": text}
             ended = self._clock() if ended is None else ended
             if self._clock() - ended >= GONE_S:
                 # sysupgrade ended and the camera never went away: nothing was flashed, whatever it said.
-                return self._refused(session, device_id, text)
+                return {"state": "refused", "log": text}
         return {"state": "rebooting"}
 
     def _refused(self, session, device_id, log):

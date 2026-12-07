@@ -63,9 +63,10 @@ class Reflash(QObject):
         super().__init__()
         self.job, self.started, self.firmware = {}, [], []
 
-    def start(self, did, firmware="official"):
+    def start(self, did, firmware="official", keep=False):
         self.started.append(did)
         self.firmware.append(firmware)
+        self.keep = keep
         self.job = {"state": "working", "text": "Передаю прошивку на камеру…"}
         self.changed.emit()
 
@@ -497,7 +498,7 @@ def test_update_asks_once_then_flashes_the_same_family_and_keeps_the_camera_on_t
     assert not add.choosesFirmware and reflash.started == []  # never by itself
     assert "check" not in states(add) and add.steps[0]["title"] == "Оновлення прошивки"
     add.confirm("official")  # whatever the button says: the family on the camera (ours)
-    assert reflash.firmware == ["uhyliant"] and add.phase == "flash"
+    assert reflash.firmware == ["uhyliant"] and reflash.keep and add.phase == "flash"
     reflash.finish(state="done", text="Камеру прошито")
     assert add.phase == "reboot" and prepare.driven == ["c1"]
     assert devices.items[0]["onboardingState"] == "ready"  # never «adding»: it stays on the home screen
@@ -540,3 +541,21 @@ def test_cancel_at_the_update_question_changes_nothing():
     add.update("c1")
     add.close()
     assert not add.shown and reflash.started == [] and devices.items[0]["onboardingState"] == "ready"
+
+
+def test_an_update_not_back_in_4_minutes_says_why_with_one_action_and_looks_again():
+    add, devices, prepare, reflash, now = make_update()
+    add.update("c1")
+    add.confirm()
+    reflash.finish(state="done", text="Камеру прошито")
+    prepare.say("c1", "failed")
+    now[0] = 100.0
+    add.tick()
+    assert add.phase == "reboot" and prepare.agains == ["c1"], "still waiting: looked at again"
+    now[0] = camera_add.UPDATE_WAIT_S + 1
+    prepare.say("c1", "failed")
+    add.tick()
+    assert add.phase == "failed" and add.text == camera_add.NOT_BACK and add.actionText == "Спробувати ще раз"
+    assert devices.items[0]["onboardingState"] == "ready"
+    add.act()
+    assert add.phase == "reboot" and len(reflash.started) == 1, "looked for again, never flashed twice"

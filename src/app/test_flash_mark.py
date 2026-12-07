@@ -229,9 +229,10 @@ class Camera:
                     camera.env.setdefault("ethaddr", command.split("fw_setenv ethaddr ")[1].split()[0])
                     return 0, ""
                 if "pidof sysupgrade" in command:
-                    if camera.upgrade_log is None:
+                    log = camera.upgrade_log() if callable(camera.upgrade_log) else camera.upgrade_log
+                    if log is None:
                         raise ConnectionError("the camera reboots into the new firmware")
-                    return 1, camera.upgrade_log
+                    return 1, log
                 if command.startswith(f"cat > {camera_guard.GUARD}"):
                     camera.files[camera_guard.GUARD] = camera_guard.SCRIPT.encode()
                 if command.startswith(f"cat > {camera_guard.FORGET}"):
@@ -761,3 +762,55 @@ def test_the_5_minute_check_keeps_an_older_build_on_the_home_screen(tmp_path, bi
     prep.check()
     assert "c1" in devices.prepared and moved == [], "never off the home screen"
     assert prep.blockFor("c1")["state"] == "update" and prep.needs(item)
+
+
+# --- «Оновити»: the same family with the camera's settings kept (no -n), the wipe only when they do not fit ---------
+NO_ROOM = "The new firmware and the saved settings do not fit together. Nothing was written. Use -n to upgrade without the settings."
+
+
+def make_reflash(tmp_path, camera):
+    marks = registry(tmp_path)
+    devices = Devices([{"id": "c1", "host": "192.168.1.10", "deviceGroup": "01", "openipcIdentity": {}}])
+    reflash = CameraReflash(
+        devices, Passwords(), camera.shell, Acquisition(package(tmp_path)), marks, run_async=False, sleep=lambda s: None
+    )
+    return reflash, marks
+
+
+def test_an_update_keeps_the_cameras_settings(tmp_path):
+    camera = Camera()
+    reflash, marks = make_reflash(tmp_path, camera)
+    reflash.start("c1", "official", True)
+    upgrades = [c for c in camera.ran if "sysupgrade --archive" in c]
+    assert len(upgrades) == 1 and " -n" not in upgrades[0], "keys, host key, id, mark stay on the camera"
+    assert not camera.flashing, "not noted as a wipe"
+    assert reflash.stateFor("c1")["state"] == "done" and marks.pending_for("c1", [MAC])["token"], "found by its token"
+
+
+def test_an_update_whose_settings_do_not_fit_wipes_once(tmp_path):
+    camera = Camera()
+    camera.upgrade_log = (
+        lambda: None if any(" -n " in c for c in camera.ran if "sysupgrade --archive" in c) else NO_ROOM
+    )
+    reflash, _ = make_reflash(tmp_path, camera)
+    reflash.start("c1", "official", True)
+    upgrades = [c for c in camera.ran if "sysupgrade --archive" in c]
+    assert len(upgrades) == 2 and " -n" not in upgrades[0] and " -n " in upgrades[1]
+    assert camera.flashing and reflash.stateFor("c1")["state"] == "done"
+
+
+def test_an_update_refused_for_another_reason_is_not_retried(tmp_path):
+    camera = Camera(upgrade_log="sysupgrade: error: firmware archive not found")
+    reflash, marks = make_reflash(tmp_path, camera)
+    reflash.start("c1", "official", True)
+    assert len([c for c in camera.ran if "sysupgrade --archive" in c]) == 1
+    assert reflash.stateFor("c1")["state"] == "failed" and marks.pending_for("c1", [MAC]) == {}
+
+
+def test_a_camera_back_from_an_update_with_its_mark_is_prepared_and_the_pending_flash_ends(tmp_path, binary):
+    marks = registry(tmp_path)
+    marks.add_pending("c1", [MAC], "network", token="00112233aabbccdd", host="192.168.1.10")
+    camera = Camera(mark=marks.make([MAC]), camera_id="c1")  # settings kept: its own mark is there
+    prep, devices, _ = prepare(binary, camera, marks)
+    prep.check()
+    assert devices.prepared["c1"]["flash"]["trust"] == "own" and marks.pending_for("c1", [MAC]) == {}

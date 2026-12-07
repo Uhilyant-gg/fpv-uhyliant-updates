@@ -101,6 +101,11 @@ UPDATE_TEXT = (
     "на ній буде записано заново. Дрон має стояти на землі: зніміть пропелери й не вимикайте живлення."
 )
 UPDATE_STEPS = {"flash": "Оновлення прошивки", "home": "Камера готова до польоту"}
+UPDATE_WAIT_S = 240.0  # after the update's flash: back and prepared within ~4 min, else said with one action
+NOT_BACK = (
+    "Камера не повернулась після оновлення за 4 хв. Перевірте живлення камери й мережу — станція шукає її й на інших "
+    "адресах."
+)
 ARMED = "Дрон може бути в польоті: оновлювати прошивку можна лише на землі."
 ACTION = {"retry": "Спробувати ще раз", "adapter": "Прошити через адаптер", "close": "Закрити"}
 
@@ -462,6 +467,9 @@ class CameraAdd(QObject):
                     self._fail("flash", ARMED, "close")
                     return
                 self._flash()
+            elif self._updating and self._flashed:
+                self._prepare.again(self._id)
+                self._prepare_now()  # flashed already: looked for again (any address), never flashed twice
             elif self._updating:
                 self.update(self._id)
             else:
@@ -529,11 +537,14 @@ class CameraAdd(QObject):
     def _flash(self):
         self._flashed = False
         self._set("flash")
-        self._reflash.start(self._id, self._firmware)
+        if self._updating:  # the camera's settings kept: its keys, id, mark come back with it (camera_reflash)
+            self._reflash.start(self._id, self._firmware, True)
+        else:
+            self._reflash.start(self._id, self._firmware)
         self._update()
 
     def _prepare_now(self):
-        self._deadline = self._clock() + self._wait_s
+        self._deadline = self._clock() + (min(self._wait_s, UPDATE_WAIT_S) if self._updating else self._wait_s)
         if self._flashed:
             self._flashed_at = self._clock()
         self._set("prepare" if not self._flashed else "reboot")  # first: set_onboarding below calls _update
@@ -653,6 +664,8 @@ class CameraAdd(QObject):
             self._fail("video", FAIL["no-video"], "retry")
         elif state == "archived-other":
             self._fail("prepare", FAIL["archived-other"], "close")
+        elif self._updating and self._flashed and late and state in ("", "failed", "no-access"):
+            self._fail("prepare", NOT_BACK, "retry")  # never «зникла» silently: said, with one action
         elif state in ("failed", "needs-flash", "no-access") and late:
             if state == "failed":
                 self._fail("prepare", FAIL["failed"], "retry")
