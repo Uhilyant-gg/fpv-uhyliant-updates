@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import time
 
-from fc_link import AUTO_BAUDS, BAUDS, FLOW_BYTES, PROBE_PAUSE_S, identify, parse_hex, parse_ports, sample_command
+from fc_link import AUTO_BAUDS, FLOW_BYTES, PROBE_PAUSE_S, identify, parse_hex, parse_ports, sample_command
 
 INFO_COMMAND = (
     "echo MODEL:$(cat /proc/device-tree/model 2>/dev/null); "
