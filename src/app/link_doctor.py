@@ -44,7 +44,9 @@ def internet_reachable(hosts=INTERNET_HOSTS, timeout=1.5, connect=socket.create_
 # Where an outage happened (owner, 2026-12-03: «де обірвався зв’язок»), from the verdict while it lasted.
 SIDE_BY_CODE = {
     "pc-offline": "станція",
-    "no-picture": "станція",
+    # Packets arrive but no whole full frame comes out of them: the camera's full frames (2026-12-07, our firmware:
+    # Waybeam's starved key frames), not this PC's internet.
+    "no-picture": "камера",
     "camera-silent": "дрон",
     "camera-service": "дрон",
     "video-only": "дрон",
@@ -59,7 +61,7 @@ UNKNOWN_SIDE = "не визначено"
 
 
 def outage_side(code, kind, starlink_cause="") -> str:
-    """Which side the link broke on: дрон, тарілка, інтернет / сервер, станція, мережа, не визначено."""
+    """Which side the link broke on: дрон, камера, тарілка, інтернет / сервер, станція, мережа, не визначено."""
     if starlink_cause in SIDE_BY_STARLINK:
         return SIDE_BY_STARLINK[starlink_cause]
     if code in SIDE_BY_CODE:

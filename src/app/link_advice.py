@@ -127,6 +127,12 @@ def advice(code="", stream=None, outages=(), kind="", split=None, relayed=False,
             f"→ раз на {kb(stream.get('keyframeS') or 1)} с картинка на мить розмивається: це стиснення в камері "
             "(qpDelta), не зв’язок."
         )
+    if code == "no-picture" or sides.count("камера") >= 2:
+        # Not the PC's internet: packets arrive, the camera's full frames do not come out whole.
+        tips.append(
+            "Відео приходить, але повні кадри з камери не доходять цілими → причина на боці камери: стиснення "
+            "(qpDelta) або рідкі повні кадри, не інтернет ПК."
+        )
     if sides.count("дрон") >= 2:
         tips.append("Кілька обривів на боці дрона → знизьте пресет; на землі перевірте антену і живлення камери.")
     if sides.count("тарілка") >= 2 or code == "starlink":

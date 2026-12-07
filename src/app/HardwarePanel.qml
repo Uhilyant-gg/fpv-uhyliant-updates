@@ -256,7 +256,9 @@ Item {
     objectName: "hardwareCameraSoftware"
     readonly property string firmware: [root.facts.firmware, root.facts.variant === "uhyliant" ? "" : root.facts.variant, root.facts.version].filter(function(p) { return p }).join(" ")
     title: "ПЗ камери"
-    value: firmware || "версію ще не прочитано"
+    // Our firmware: its own version from /etc/os-release (camera_features), «наша 0.2.1 · перевірена».
+    readonly property string ours: typeof cameraFeatures !== "undefined" && cameraFeatures !== null ? cameraFeatures.softwareText : ""
+    value: ours || firmware || "версію ще не прочитано"
     detail: "Наші доповнення на камері (сторож, агент) станція оновлює сама до своєї версії — лише на землі. Застарілу прошивку OpenIPC станція не пускає в політ; новішу ставить кнопка «Оновити» на картці камери на головному екрані."
     dot: root.dotOf(check.software)
    }
@@ -301,6 +303,9 @@ Item {
     id: audioLine
     order: 22
     objectName: "hardwareAudio"
+    // A camera without sound (our firmware, the FPV build) has no line here at all.
+    visible: (typeof cameraFeatures !== "undefined" && cameraFeatures !== null && cameraFeatures.audioSupported)
+      || (typeof cameraAudio !== "undefined" && cameraAudio !== null && cameraAudio.playing)
     title: "Звук"
     value: cameraAudio.text
     dot: root.dotOf(check.audio)

@@ -87,6 +87,10 @@ Rectangle {
  readonly property int droneMs: linkStatus.state === "available" && linkStatus.latencyMs !== null && linkStatus.latencyMs !== undefined ? Number(linkStatus.latencyMs)
    : (linkStatus.label && /^(\d+) мс/.test(linkStatus.label) ? Number(/^(\d+)/.exec(linkStatus.label)[1]) : -1)
  // The main stream and every stream open in a window: one row each.
+ function codecName(c) {
+  var t = String(c || "").toLowerCase().replace(/[^a-z0-9]/g, "")
+  return t === "h265" || t === "hevc" ? "H.265" : t === "h264" || t === "avc" ? "H.264" : ""
+ }
  readonly property var streamRows: {
   var rows = [{number: 1, channel: 0, name: "Кам 1", fps: linkFps, kbps: bitrateKbps, main: true, transport: mainTransport}]
   var known = typeof extraWindows !== "undefined" && extraWindows
@@ -224,22 +228,24 @@ Rectangle {
      Connections { target: row.metricsKnown ? cameraMetrics : null; function onChanged() { row.shortReadings = row.kbpsShort ? row.shortReadings + 1 : 0 } }
      readonly property bool kbpsOff: !!row.now.bitrateKbps && !!row.want.bitrateKbps && Number(row.now.bitrateKbps) !== Number(row.want.bitrateKbps)
      background: Rectangle { radius: 4; color: row.hovered ? theme.surface2 : (row.keys ? theme.okTint : "transparent"); border.color: row.keys ? theme.ok : "transparent" }
+     // Owner (2026-12-07): only «Кодек · кадри · бітрейт · затримка»; the preset, size and tunnel are in the hint.
+     readonly property string codec: root.codecName(row.now.codec) || (modelData.main ? (root.codecName(((typeof linkDoctor !== "undefined" && linkDoctor ? linkDoctor.details : null) || {}).codec) || root.codecName((root.video || {}).codec)) : "")
+     readonly property string tunnel: root.linkKind === "cloud" ? (root.linkKindLabel.replace(/^Через\s+/, "") || "тунель") : ""
      contentItem: RowLayout {
       spacing: 6
       Rectangle {
+       // The camera's number only when there is more than one stream.
+       objectName: "flightBarStreamBadge" + modelData.number
+       visible: root.streamRows.length > 1
        Layout.preferredWidth: 15; Layout.preferredHeight: 14; radius: 4
        color: modelData.main ? theme.okTint : theme.hover
        Text { anchors.centerIn: parent; text: modelData.number; color: root.fg; font.pixelSize: 10; font.bold: true }
       }
-      Text {
-       Layout.preferredWidth: 92
-       text: row.camera ? ((videoPresets.label, videoPresets.shortLabelFor(modelData.channel)) || "Як у камері") : "—"
-       color: root.fg; font.pixelSize: 11; font.bold: true; elide: Text.ElideRight
-      }
-      Text { objectName: "flightBarStreamSize" + modelData.number; visible: !root.compact; Layout.preferredWidth: 58; text: row.now.size ? row.now.size.replace("x", "×") : "—"; color: row.sizeOff ? theme.warn : (row.now.size ? root.fg : root.sub); font.pixelSize: 11; font.family: theme.mono }
-      Text { objectName: "flightBarStreamCodec" + modelData.number; visible: !root.compact; Layout.preferredWidth: 40; text: row.now.codec ? (row.now.codec === "h265" ? "H.265" : "H.264") : "—"; color: row.now.codec ? root.fg : root.sub; font.pixelSize: 11; font.family: theme.mono }
-      Text { Layout.preferredWidth: 44; text: modelData.fps > 0 ? modelData.fps + " к/с" : "— к/с"; color: row.fpsOff ? theme.warn : (modelData.fps > 0 ? root.fg : root.sub); font.pixelSize: 11; font.family: theme.mono }
-      Text { Layout.preferredWidth: 72; objectName: "flightBarStreamKbps" + modelData.number; text: modelData.kbps > 0 ? (modelData.kbps / 1000).toFixed(1).replace(".", ",") + " Мбіт/с" : "— Мбіт/с"; color: row.kbpsOff || row.kbpsLost ? theme.warn : (modelData.kbps > 0 ? root.fg : root.sub); font.pixelSize: 11; font.family: theme.mono
+      Text { objectName: "flightBarStreamCodec" + modelData.number; text: row.codec || "—"; color: row.codec ? root.fg : root.sub; font.pixelSize: 11; font.family: theme.mono }
+      Text { text: "·"; color: root.sub; font.pixelSize: 11 }
+      Text { objectName: "flightBarStreamFps" + modelData.number; text: modelData.fps > 0 ? modelData.fps + " к/с" : "— к/с"; color: row.fpsOff ? theme.warn : (modelData.fps > 0 ? root.fg : root.sub); font.pixelSize: 11; font.family: theme.mono }
+      Text { text: "·"; color: root.sub; font.pixelSize: 11 }
+      Text { objectName: "flightBarStreamKbps" + modelData.number; text: modelData.kbps > 0 ? (modelData.kbps / 1000).toFixed(1).replace(".", ",") + " Мбіт/с" : "— Мбіт/с"; color: row.kbpsOff || row.kbpsLost ? theme.warn : (modelData.kbps > 0 ? root.fg : root.sub); font.pixelSize: 11; font.family: theme.mono
        HoverHint {
         delay: 400
         text: (modelData.kbps > 0 ? "До станції доходить " + (modelData.kbps / 1000).toFixed(1).replace(".", ",") + " Мбіт/с" : "Відео зараз не доходить")
@@ -247,19 +253,8 @@ Rectangle {
             : (row.camera && modelData.channel === 0 ? "; скільки шле камера, станція ще не прочитала (стара прошивка або камера не відповідає)." : "."))
        }
       }
-      Text { Layout.preferredWidth: 46; text: root.droneMs >= 0 ? root.droneMs + " мс" : "— мс"; color: root.sub; font.pixelSize: 11; font.family: theme.mono }
-      // R2 idea 7 (owner, 2026-12-04): a green lock when the channel is encrypted (ZeroTier), else a dim open one.
-      SidebarIcon {
-       objectName: "flightBarLock" + modelData.number
-       visible: row.camera && root.linkKind !== ""
-       readonly property bool encrypted: root.linkKind === "cloud"
-       // Owner, 2.0.44 tests: the faint 12 px lock was not seen at all → 16 px, open = amber, closed = green.
-       Layout.preferredWidth: 16; Layout.preferredHeight: 16
-       kind: encrypted ? "lock" : "lock-open"
-       color: encrypted ? theme.ok : theme.warn
-       // Its own short-delay hint (owner, 2.0.43 tests: the row's 5 s hint was not seen).
-       HoverHint { delay: 400; text: parent.encrypted ? "Канал зашифровано: зв’язок іде «Через ZeroTier»." : "Канал не зашифровано. Зашифрований зв’язок — «Через ZeroTier»." }
-      }
+      Text { text: "·"; color: root.sub; font.pixelSize: 11 }
+      Text { objectName: "flightBarStreamDelay" + modelData.number; text: root.droneMs >= 0 ? root.droneMs + " мс" : "— мс"; color: root.sub; font.pixelSize: 11; font.family: theme.mono }
       // Video always over UDP; «TCP» only when UDP does not get through and the spare way plays (owner, 2026-12-04).
       Text {
        objectName: "flightBarTcp" + modelData.number
@@ -267,31 +262,17 @@ Rectangle {
        text: "TCP"; color: theme.warn; font.pixelSize: 11; font.bold: true; font.family: theme.mono
        HoverHint { delay: 400; text: "UDP не проходить, тому відео йде запасним способом, по TCP: затримка більша, при втратах картинка може зависати. Що робити — у «Зв’язок»." }
       }
-      Button {
-       objectName: "flightBarBitrateDown" + modelData.number
-       visible: row.camera && !row.auto
-       enabled: !videoPresets.busy
-       Layout.preferredWidth: 18; Layout.preferredHeight: 14; padding: 0
-       text: "−"; font.pixelSize: 11
-       onClicked: videoPresets.stepBitrateFor(modelData.channel, -1)
-       HoverHint { text: "Зменшити бітрейт цього потоку на крок" + (modelData.main ? " (клавіша −)." : ".") }
-      }
-      Button {
-       objectName: "flightBarBitrateUp" + modelData.number
-       visible: row.camera && !row.auto
-       enabled: !videoPresets.busy
-       Layout.preferredWidth: 18; Layout.preferredHeight: 14; padding: 0
-       text: "+"; font.pixelSize: 11
-       onClicked: videoPresets.stepBitrateFor(modelData.channel, 1)
-       HoverHint { text: "Збільшити бітрейт цього потоку на крок" + (modelData.main ? " (клавіша +)." : ".") }
-      }
      }
      onClicked: { presetMenu.channel = row.camera ? modelData.channel : -1; presetMenu.streamName = modelData.name; presetMenu.popup(row, 0, row.height) }
-     // Under the lock's and the Mbit/s's own hints (owner, 2.0.45 tests: a hint on top took the mouse from them).
-     HoverHint { z: -1; delay: 800; text: "Кам " + modelData.number + (row.camera && root.linkKind !== "" ? (root.linkKind === "cloud" ? " · канал зашифровано (" + (root.linkKindLabel.replace(/^Через\s+/, "") || "тунель") + ")" : " · канал не зашифровано (зашифрований — через ZeroTier або WireGuard)") : "") + (row.camera ? ": розмір і кодек — як прочитано з камери, кадри й бітрейт — як приходять зараз"
+     // Under the Mbit/s's own hint (owner, 2.0.45 tests: a hint on top took the mouse from them).
+     HoverHint { z: -1; delay: 800; objectName: "flightBarStreamHint" + modelData.number
+      text: "Кам " + modelData.number + (row.camera ? ": пресет «" + ((videoPresets.label, videoPresets.shortLabelFor(modelData.channel)) || "Як у камері") + "»"
+        + (row.now.size ? " · розмір " + row.now.size.replace("x", "×") : "")
+        + (root.linkKind !== "" ? (row.tunnel !== "" ? " · канал зашифровано (" + row.tunnel + ")" : " · канал не зашифровано (зашифрований — через ZeroTier або WireGuard)") : "")
+        + "; кадри й бітрейт — як приходять зараз"
         + (row.sizeOff || row.fpsOff || row.kbpsOff ? "; жовте камера тримає інакше, ніж у пресеті («" + (row.want.name || "") + "»: " + (row.want.size || "").replace("x", "×") + " · " + (row.want.fps || "") + " к/с · " + ((row.want.bitrateKbps || 0) / 1024).toFixed(1).replace(".", ",") + " Мбіт/с)" : "")
         + (row.sentKbps > 0 ? "; камера шле " + (row.sentKbps / 1000).toFixed(1).replace(".", ",") + " Мбіт/с, доходить " + (modelData.kbps / 1000).toFixed(1).replace(".", ",") + (row.kbpsLost ? " (втрачається " + Math.round(100 - 100 * modelData.kbps / row.sentKbps) + "% — дивіться «Зв’язок»)" : "") : "")
-        + ". Натисніть, щоб вибрати пресет." + (row.keys ? " Клавіші 1…0 діють на цей потік (він на весь екран)." : "") : ": якість цього потоку станція змінювати не може (прошивка камери не дає).") }
+        + ". Натисніть, щоб вибрати пресет." + (row.keys ? " Клавіші 1…0 — пресети" + (row.auto ? "" : ", − / + — бітрейт на крок") + " (цей потік на весь екран)." : "") : ": якість цього потоку станція змінювати не може (прошивка камери не дає).") }
     }
    }
   }

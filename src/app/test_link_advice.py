@@ -87,3 +87,16 @@ def test_starved_full_frames_get_a_tip():
     assert not la.starved_keyframes({"keyframeKb": 30.0, "frameKb": 8.7})
     assert not la.starved_keyframes({"keyframeKb": 0.5, "frameKb": 1.5}), "a nearly still picture"
     assert not la.starved_keyframes({"keyframeKb": None, "frameKb": 8.7})
+
+
+def test_no_picture_is_the_cameras_full_frames_not_the_pcs_internet():
+    """2026-12-07: «чекаю повного кадру» outages were told «перевірте інтернет ПК»."""
+    import link_doctor
+
+    side = link_doctor.outage_side("no-picture", "local")
+    assert side == "камера"
+    tips = la.advice(outages=[{"side": side}, {"side": side}])
+    assert not any("інтернет ПК:" in t for t in tips)
+    assert any("повні кадри з камери не доходять цілими" in t for t in tips)
+    assert any("повні кадри" in t for t in la.advice("no-picture"))
+    assert any("інтернет ПК" in t for t in la.advice(outages=[{"side": "станція"}] * 2)), "real PC-side losses keep it"

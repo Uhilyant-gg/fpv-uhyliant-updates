@@ -266,3 +266,37 @@ def test_our_firmwares_release_names_our_version():
     assert ci.summary(facts).startswith("Наша прошивка 0.2.0-a1261e7")
     official = ci.parse_release('NAME="Buildroot"\nOPENIPC_VERSION="2.6.12.05"\nBUILD_OPTION="lite"\n')
     assert official == {"firmware": "OpenIPC", "variant": "lite", "version": "2.6.12.05"}
+
+
+OURS_RELEASE = 'NAME="Buildroot"\nOPENIPC_VERSION="2.6.12.05"\nBUILD_OPTION="uhyliant"\nUHYLIANT_VERSION="{v}"\n'
+
+
+def test_our_firmware_gets_no_majestic_cli_reads():
+    """2026-12-07, owner's camera on v0.2.1: `cli -g .audio.*`/`.usbcam.*` ran over SSH every 15 s, no majestic there."""
+    import firmware_pin
+
+    asked = []
+
+    class Session:
+        def run(self, command):
+            asked.append(command)
+            if command == cf.READ_COMMANDS["release"]:
+                return 0, OURS_RELEASE.format(v=firmware_pin.OWN["ssc30kq"]["version"])
+            return 1, ""
+
+    features = cf.parse_features(cf.read_answers(Session()))
+    assert not [c for c in asked if c.startswith("cli ") or "api/v1" in c], asked
+    assert "pidof majestic waybeam" in asked and cf.camera_temp.COMMAND in asked
+    assert features["ours"] and not features["audio"]["supported"] and not features["usb"]["supported"]
+    assert cf.audio_text(features) == "у нашій прошивці звуку немає"
+
+
+def test_our_firmware_version_in_software_line():
+    import firmware_pin
+
+    pinned = firmware_pin.OWN["ssc30kq"]["version"]
+    now = cf.parse_features(answers(release=(0, OURS_RELEASE.format(v=pinned))))
+    assert cf.software_text(now) == f"наша {pinned.split('-')[0]} · перевірена"
+    old = cf.parse_features(answers(release=(0, OURS_RELEASE.format(v="0.1.0-abc"))))
+    assert cf.software_text(old).startswith("наша 0.1.0 · є нова v")
+    assert cf.software_text(cf.parse_features(answers())) == "", "the official firmware: camera facts name it"
