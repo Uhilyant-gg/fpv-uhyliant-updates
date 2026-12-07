@@ -234,6 +234,7 @@ class ZoneTrackerRuntime(QObject):
     """The tracker for QML (`zoneTracker`): the zone's middle while it follows the ground, and whether it lost it."""
 
     changed = Signal()
+    shownChanged = Signal()
     _moved = Signal()
 
     def __init__(self, parent=None):
@@ -247,6 +248,7 @@ class ZoneTrackerRuntime(QObject):
         self._state = {"x": 0.5, "y": 0.5, "following": False, "lost": False}
         self._published = dict(self._state)
         self._last_notify = 0.0
+        self._shown = {"valid": False, "x": 0.0, "y": 0.0, "w": 0.0, "h": 0.0}
         self._thread = None
         self._stop = False
         self._moved.connect(self._publish)
@@ -367,6 +369,25 @@ class ZoneTrackerRuntime(QObject):
     def lost(self):
         """The followed ground is out of sight: the zone stands on the last good spot."""
         return bool(self._published["lost"])
+
+    @Property("QVariantMap", notify=shownChanged)
+    def shown(self):
+        """The part of the main video's frame the zone window shows now (fractions: x, y, w, h; valid), as the zone
+        window itself placed it: the corner marks on the main video lie exactly on it (owner, 2026-12-07)."""
+        return self._shown
+
+    @Slot(float, float, float, float)
+    def setShown(self, x, y, w, h):
+        shown = {"valid": w > 0 and h > 0, "x": float(x), "y": float(y), "w": float(w), "h": float(h)}
+        if shown != self._shown:
+            self._shown = shown
+            self.shownChanged.emit()
+
+    @Slot()
+    def clearShown(self):
+        if self._shown["valid"]:
+            self._shown = {**self._shown, "valid": False}
+            self.shownChanged.emit()
 
     @Slot(float, float)
     def aimAt(self, fx, fy):

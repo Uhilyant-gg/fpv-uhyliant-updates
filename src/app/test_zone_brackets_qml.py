@@ -1,0 +1,123 @@
+"""ZoneBrackets.qml: the corner marks on the main video lie on the zone's part of the frame (owner, 2026-12-07)."""
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+SCRIPT = r"""
+import os
+import sys
+from pathlib import Path
+from PySide6.QtCore import Property, QObject, QUrl, Signal
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtQuick import QQuickItem, QQuickView
+
+import zone_tracker
+
+app = QGuiApplication(sys.argv)
+
+
+class Windows(QObject):
+    changed = Signal()
+
+    @Property(bool, notify=changed)
+    def zoneOpen(self):
+        return True
+
+
+qml = b'''
+import QtQuick
+Item {
+ width: 800; height: 600
+ Image {
+  id: photo; objectName: "photo"
+  anchors.fill: parent; source: "setup-field.jpg"; fillMode: Image.PreserveAspectFit
+  layer.enabled: zoom.zoomed
+  layer.effect: PictureEffect { zoom: zoom.rect }
+  VideoZoom { id: zoom; objectName: "zoom" }
+ }
+ ZoneBrackets { objectName: "marks"; video: photo; zoom: zoom }
+}
+'''
+path = Path('_zone_marks_scene.qml')
+path.write_bytes(qml)
+try:
+    tracker = zone_tracker.ZoneTrackerRuntime()
+    windows = Windows()
+    view = QQuickView()
+    view.rootContext().setContextProperty('zoneTracker', tracker)
+    view.rootContext().setContextProperty('extraWindows', windows)
+    view.setSource(QUrl.fromLocalFile(str(path.resolve())))
+    assert view.status() == QQuickView.Ready, [e.toString() for e in view.errors()]
+    view.show()
+    root = view.rootObject()
+    photo = root.findChild(QQuickItem, 'photo')
+    marks = root.findChild(QQuickItem, 'marks')
+    for _ in range(50):
+        app.processEvents()
+        if photo.property('sourceSize').width() > 0:
+            break
+    assert not marks.property('visible'), 'nothing before the zone window says what it shows'
+    tracker.setShown(0.4, 0.3, 0.2, 0.2)
+    app.processEvents()
+    assert marks.property('visible')
+
+    def corner(i):
+        item = next(c for c in marks.childItems() if c.objectName() == 'zoneBracket%d' % i)
+        return item.property('x'), item.property('y'), item.property('width')
+
+    # «Вписати»: 1920×1080 in 800×600 → 800×450 from y 75.
+    x, y, _ = corner(0)
+    assert abs(x - 320) < 0.5 and abs(y - (75 + 135)) < 0.5, (x, y)
+    x, y, arm = corner(3)
+    assert abs(x + arm - 480) < 0.5 and abs(y + arm - (75 + 225)) < 0.5, (x, y, arm)
+    # «Заповнити»: 1066.7×600 from x −133.3.
+    photo.setProperty('fillMode', 2)  # Image.PreserveAspectCrop
+    app.processEvents()
+    x, y, _ = corner(0)
+    assert abs(x - (-133.333 + 0.4 * 1066.667)) < 0.5 and abs(y - 180) < 0.5, (x, y)
+    photo.setProperty('fillMode', 1)  # back to fit
+    # The main video's own wheel zoom: 2× around its middle.
+    zoom = root.findChild(QQuickItem, 'zoom')
+    zoom.setProperty('targetFactor', 2)
+    zoom.jump()
+    zoom.focusOn(0.5, 0.5)
+    app.processEvents()
+    x, y, _ = corner(0)
+    assert abs(x - (320 - 200) * 2) < 0.5 and abs(y - (210 - 150) * 2) < 0.5, (x, y)
+    zoom.setProperty('targetFactor', 1)
+    zoom.jump()
+    # The tracked ground moves: the marks move in the same event.
+    tracker.setShown(0.1, 0.5, 0.2, 0.2)
+    x, y, _ = corner(0)
+    assert abs(x - 80) < 0.5 and abs(y - (75 + 225)) < 0.5, (x, y)
+    tracker.clearShown()
+    assert not marks.property('visible')
+    out = os.environ.get('ZONE_MARKS_SHOT')
+    if out:
+        photo.setProperty('fillMode', 2)
+        view.setResizeMode(QQuickView.SizeRootObjectToView)
+        view.resize(1280, 720)
+        tracker.setShown(0.52, 0.42, 1 / 3, 1 / 3)
+        for _ in range(20):
+            app.processEvents()
+        view.grabWindow().save(out)
+    print('ok')
+finally:
+    path.unlink()
+"""
+
+
+def test_zone_brackets_follow_the_shown_part_in_fit_fill_and_zoom():
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
+    result = subprocess.run(
+        [sys.executable, "-c", SCRIPT],
+        cwd=Path(__file__).resolve().parent,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "ok" in result.stdout

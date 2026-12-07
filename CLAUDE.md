@@ -337,7 +337,10 @@
   predicted spot, the patch learns slowly while sure; ≈1.3 ms a frame, own thread, fed by the primary
   LowLatencyPlayer only while the zone window is open; numpy added to requirements). Point leaves the frame / poor
   match → the zone stands on the last good spot, «ціль втрачено», looked for over the whole frame every 3rd frame
-  (found again only when ≥0.85 sure). Test day: real flight footage, CPU on a weak laptop, plain fields/water.
+  (found again only when ≥0.85 sure). Corner marks └ ┘ ┌ ┐ on the main video (ZoneBrackets.qml, also the second-display
+  main and the setup photo; fit/fill via contentRect, the main wheel zoom applied) lie on zoneTracker.shown, which
+  the zone window publishes from its own zoom (no lag); amber when lost. Full-screen zone: a small overview of the
+  whole frame bottom-right with the zone's rectangle. Test day: real flight footage, CPU on a weak laptop, plain fields/water.
 - FC SEARCH ON EVERY SPEED (for 2.0.63; NOT verified on hardware): the camera's UART driver (OpenIPC ms_uart.c)
   reprograms clock/divisor/DMA only when a port's speed CHANGES, unguarded against RX — the suspected hang. fc_link.survey:
   never ttyS0; listen first without writing (own speed, then 115200); an unknown stream is never switched (the line

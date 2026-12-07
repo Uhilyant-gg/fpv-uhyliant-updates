@@ -64,6 +64,7 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "StreamsSidebar.qml",
                 "PictureEffect.qml",
                 "VideoZoom.qml",
+                "ZoneBrackets.qml",
                 "RecordingPanel.qml",
                 "RecordingSettingsPanel.qml",
                 "TabbedHub.qml",
@@ -255,3 +256,17 @@ def test_the_zone_follows_the_tracked_ground_and_says_when_it_lost_it():
     assert window.count('text: "ціль втрачено"') == 2, "in the window and in its second-display copy"
     player = (Path(__file__).parent / "low_latency_player.py").read_text(encoding="utf-8")
     assert "if self._primary:" in player and "zone_tracker.offer(frame)" in player, "fed by the main video only"
+
+
+def test_the_main_video_marks_where_the_zone_is():
+    """Owner (2026-12-07): four corner marks on the main video, pinned to the zone's part of the frame."""
+    here = Path(__file__).parent
+    marks = (here / "ZoneBrackets.qml").read_text(encoding="utf-8")
+    assert "model: 4" in marks and "v.contentRect" in marks, "fit or fill: the frame as the video output lays it"
+    assert "zoom.factor" in marks, "the main video's own wheel zoom moves them too"
+    assert "root.lost ? root.lostColour" in marks
+    main = (here / "Main.qml").read_text(encoding="utf-8")
+    assert 'objectName: "mainZoneBrackets"' in main and 'objectName: "detachedZoneBrackets"' in main
+    window = (here / "ExtraVideoWindow.qml").read_text(encoding="utf-8")
+    assert "tracker.setShown(a.x, a.y, b.x - a.x, b.y - a.y)" in window, "published by the zoom that cuts the zone"
+    assert 'objectName: "zoneOverview" + root.slot' in window and "root.fullscreen" in window
