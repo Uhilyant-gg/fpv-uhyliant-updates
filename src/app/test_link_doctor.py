@@ -221,9 +221,9 @@ def test_camera_health_names_its_own_causes():
         monitor, Devices(), connections, internet_check=lambda: True, run_async=False, clock=clock, camera=camera
     )
     doctor.setActive(True)
-    camera.text = "Камера перегрівається: 93 °C"
+    camera.text = "Камера перевантажена · можливі посмикування відео"
     doctor.evaluate()
-    assert (doctor.code, doctor.text) == ("camera-health", "Камера перегрівається: 93 °C")
+    assert (doctor.code, doctor.text) == ("camera-health", "Камера перевантажена · можливі посмикування відео")
     monitor.lost = True
     camera.down = True
     doctor.evaluate()
