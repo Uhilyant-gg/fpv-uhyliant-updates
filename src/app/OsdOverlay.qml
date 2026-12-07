@@ -23,8 +23,8 @@ Item {
  property real opacityValue: 0.58
  property real scaleFactor: 1.0
  property bool editing: false
- // fc: the controller's own OSD screen when it sends one (tiles otherwise); video: nothing drawn;
- // both: the controller's screen and the tiles.
+ // fc: the controller's own OSD screen when it sends one (tiles otherwise); both: the controller's screen and
+ // the tiles; station: only the station's tiles.
  property string source: "fc"
  property string fontColor: "white"
  property bool outline: true
@@ -46,8 +46,8 @@ Item {
  // Magnet guides drawn while an element is dragged (-1: none).
  property real guideX: -1
  property real guideY: -1
- readonly property bool tilesShown: editing || source === "both" || (source === "fc" && !fcActive)
- readonly property bool fcShown: !editing && source !== "video" && fcActive
+ readonly property bool tilesShown: editing || source === "both" || source === "station" || (source === "fc" && !fcActive)
+ readonly property bool fcShown: !editing && (source === "fc" || source === "both") && fcActive
  readonly property color textColor: fontColor === "yellow" ? "#ffe14d" : (fontColor === "green" ? "#5cf08f" : (fontColor === "cyan" ? "#6fe7ff" : "white"))
  property var positions: ({})
  property string corner: "corners"
@@ -634,24 +634,48 @@ Item {
   }
  }
  MarkPainter { id: markPainter }
+ // The item that shows the video under this OSD (a VideoOutput, or an Image standing in for it), null = none.
+ property Item videoItem: null
+ // Where the video's picture lies in this overlay: the controller's OSD grid covers exactly it, edge to edge
+ // (owner, 2026-12-07: «завжди осд на ввесь екран»), following the letterbox of the fit and the window; the
+ // whole overlay when there is no video (no frame yet, the item hidden).
+ readonly property rect fcArea: {
+  var v = root.videoItem
+  var mine = Qt.rect(0, 0, root.width, root.height)
+  if (!v || !v.visible || v.width <= 0 || v.height <= 0) return mine
+  var r = Qt.rect(0, 0, v.width, v.height)
+  if (v.contentRect !== undefined && v.contentRect.width > 0 && v.contentRect.height > 0) r = v.contentRect
+  else if (v.paintedWidth !== undefined && v.paintedWidth > 0 && v.paintedHeight > 0)
+   r = Qt.rect((v.width - v.paintedWidth) / 2, (v.height - v.paintedHeight) / 2, v.paintedWidth, v.paintedHeight)
+  // A cropped (filled) picture is bigger than its item: only the part that is seen.
+  var left = Math.max(0, r.x), top = Math.max(0, r.y)
+  var right = Math.min(v.width, r.x + r.width), bottom = Math.min(v.height, r.y + r.height)
+  if (right - left < 2 || bottom - top < 2) return mine
+  // Moves of either item make it count again (mapFromItem itself is not watched).
+  var moved = v.x + v.y + root.x + root.y
+  var p = root.mapFromItem(v, left, top)
+  return Qt.rect(p.x, p.y, right - left, bottom - top)
+ }
+ // A cell's shape (width / height × 1000) once the grid covers fcArea: the picture is drawn in that shape, so
+ // it is stretched evenly and the characters keep theirs (osd_displayport.cell_width).
+ readonly property int fcCellShape: Math.round(1000 * (fcArea.width / Math.max(1, root.fcColumns)) / Math.max(1, fcArea.height / Math.max(1, root.fcRows)))
  Item {
   id: fcScreen
   objectName: "osdFcScreen"
   visible: root.fcShown
-  anchors.fill: parent
-  readonly property real cell: Math.min(width / Math.max(1, root.fcColumns), height / Math.max(1, root.fcRows))
-  // A character is 0.6 of a row wide, like the controller's own font (osd_displayport.CELL_W / CELL_H).
+  x: root.fcArea.x
+  y: root.fcArea.y
+  width: root.fcArea.width
+  height: root.fcArea.height
   Image {
    objectName: "osdFcPicture"
-   anchors.centerIn: parent
-   width: fcScreen.cell * 0.6 * root.fcColumns
-   height: fcScreen.cell * root.fcRows
+   anchors.fill: parent
    asynchronous: true
    retainWhileLoading: true
    cache: false
    smooth: true
    fillMode: Image.Stretch
-   source: root.fcShown ? "image://fcosd/" + root.fcFrame + "/" + String(root.textColor).replace("#", "") + "/" + (root.outline ? 1 : 0) : ""
+   source: root.fcShown ? "image://fcosd/" + root.fcFrame + "/" + String(root.textColor).replace("#", "") + "/" + (root.outline ? 1 : 0) + "/" + root.fcCellShape : ""
   }
  }
  // The fine grid, barely visible, only while arranging.

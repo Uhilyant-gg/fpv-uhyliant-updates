@@ -284,17 +284,34 @@ class DisplayPortScreen(QObject):
 CELL_H = 36
 CELL_W = round(CELL_H * 0.6)
 HORIZON_PX = 3  # the artificial horizon's thickness
+CELL_W_MIN, CELL_W_MAX = 8, 144  # a cell stretched to the video: never thinner or wider than this
 
 
-def render(columns, rows, cells, color="#ffffff", outline=True):
+def cell_width(shape_permille):
+    """A cell's width (pixels, CELL_H high) for a cell of the given shape (width / height × 1000) (owner,
+    2026-12-07: «завжди осд на ввесь екран»: the grid covers the whole video, so its cells take the video's
+    shape; 0 or nonsense = the controller's own 0.6)."""
+    try:
+        shape = float(shape_permille) / 1000.0
+    except (TypeError, ValueError):
+        return CELL_W
+    if not shape > 0 or shape != shape or shape == float("inf"):
+        return CELL_W
+    return max(CELL_W_MIN, min(CELL_W_MAX, round(CELL_H * shape)))
+
+
+def render(columns, rows, cells, color="#ffffff", outline=True, cell_w=CELL_W):
     """The controller's OSD as a picture with a transparent background (called in Qt's image-loading thread).
 
     ``cells`` are rows of cell texts (a plain string row is one character a cell); a text longer than one
-    character («mAh», «km/h») is squeezed into its cell, like the controller's font draws it."""
+    character («mAh», «km/h») is squeezed into its cell, like the controller's font draws it. ``cell_w``: a
+    cell's width, so the picture has the video's shape (cell_width); a character keeps its own shape, centred in
+    a wider cell, made smaller as a whole in a narrower one."""
+    cell_w = max(1, int(cell_w))
     from PySide6.QtCore import QRectF
     from PySide6.QtGui import QColor, QFont, QFontMetricsF, QImage, QPainter, QPen
 
-    image = QImage(max(1, columns) * CELL_W, max(1, rows) * CELL_H, QImage.Format_ARGB32_Premultiplied)
+    image = QImage(max(1, columns) * cell_w, max(1, rows) * CELL_H, QImage.Format_ARGB32_Premultiplied)
     image.fill(0)
     if not cells:
         return image
@@ -309,20 +326,24 @@ def render(columns, rows, cells, color="#ffffff", outline=True):
         shadow, ink = QColor(0, 0, 0, 230), QColor(color)
         offsets = ((-2, 0), (2, 0), (0, -2), (0, 2), (-1, -1), (1, 1), (-1, 1), (1, -1)) if outline else ()
         levels = _horizon_levels(cells, rows, columns)
+        k = min(1.0, cell_w / CELL_W)  # a narrower cell: the character smaller as a whole, never squashed
+        room = cell_w / k  # the cell's width in the character's own pixels
         marks = []
         for row, line in enumerate(list(cells)[:rows]):
             for col, text in enumerate(list(line)[:columns]):
                 if not text or not text.strip():
                     continue
-                x, y = col * CELL_W, row * CELL_H
+                x, y = col * cell_w, row * CELL_H
                 if text.startswith(osd_symbols.HORIZON) or text.startswith(osd_symbols.VERTICAL):
                     marks.append((text, x, y, col))
                     continue
                 width = max(float(CELL_W), metrics.horizontalAdvance(text))
                 painter.save()
-                painter.translate(x + CELL_W / 2, y + CELL_H / 2)
-                if width > CELL_W:
-                    painter.scale(CELL_W / width, 1.0 if len(text) <= 2 else 0.8)
+                painter.translate(x + cell_w / 2, y + CELL_H / 2)
+                if k < 1.0:
+                    painter.scale(k, k)
+                if width > room:
+                    painter.scale(room / width, 1.0 if len(text) <= 2 else 0.8)
                 box = QRectF(-width / 2, -CELL_H / 2, width, CELL_H)
                 if offsets:
                     painter.setPen(shadow)
@@ -337,7 +358,7 @@ def render(columns, rows, cells, color="#ffffff", outline=True):
         ):
             painter.setPen(pen)
             for text, x, y, col in marks:
-                for a, b in _horizon_segments(text, x, y, levels, col):
+                for a, b in _horizon_segments(text, x, y, levels, col, cell_w):
                     painter.drawLine(a, b)
     finally:
         painter.end()
@@ -354,7 +375,7 @@ def _horizon_levels(cells, rows, columns):
     return levels
 
 
-def _horizon_segments(mark, x, y, levels, col):
+def _horizon_segments(mark, x, y, levels, col, cell_w=CELL_W):
     """One cell of the artificial horizon as line segments. A dash sits at its height; where the next column has
     a dash too, the two meet halfway, so a rolled horizon is one straight sloped line rather than steps. A
     steep-roll mark is a vertical dash at its place across the cell."""
@@ -362,7 +383,7 @@ def _horizon_segments(mark, x, y, levels, col):
 
     step = int(mark[2:])
     if mark.startswith(osd_symbols.VERTICAL):
-        place = x + (step + 0.5) * CELL_W / 6
+        place = x + (step + 0.5) * cell_w / 6
         return ((QPointF(place, y), QPointF(place, y + CELL_H)),)
     level = y + (step + 0.5) * CELL_H / 9
 
@@ -370,12 +391,13 @@ def _horizon_segments(mark, x, y, levels, col):
         near = [h for h in levels.get(other, ()) if abs(h - level) <= CELL_H * 1.2]
         return (level + min(near, key=lambda h: abs(h - level))) / 2 if near else level
 
-    centre = QPointF(x + CELL_W / 2, level)
-    return ((QPointF(x, meet(col - 1)), centre), (centre, QPointF(x + CELL_W, meet(col + 1))))
+    centre = QPointF(x + cell_w / 2, level)
+    return ((QPointF(x, meet(col - 1)), centre), (centre, QPointF(x + cell_w, meet(col + 1))))
 
 
 def image_provider(screen):
-    """QML's «image://fcosd/<frame>/<rrggbb>/<outline>»: the screen drawn off the GUI thread (Image.asynchronous)."""
+    """QML's «image://fcosd/<frame>/<rrggbb>/<outline>/<cell shape ‰>»: the screen drawn off the GUI thread
+    (Image.asynchronous), its cells shaped like the video's (cell_width)."""
     from PySide6.QtQuick import QQuickImageProvider
 
     class FcOsdImages(QQuickImageProvider):
@@ -387,10 +409,11 @@ def image_provider(screen):
             parts = str(image_id).split("/")
             color = "#" + parts[1] if len(parts) > 1 and parts[1] else "#ffffff"  # no «#» in the address
             outline = len(parts) < 3 or parts[2] != "0"
+            cell_w = cell_width(parts[3]) if len(parts) > 3 else CELL_W
             columns, rows, cells = screen.picture()
-            key = (columns, rows, cells, color, outline)
+            key = (columns, rows, cells, color, outline, cell_w)
             if self._cache[0] != key:
-                self._cache = (key, render(columns, rows, cells, color, outline))
+                self._cache = (key, render(columns, rows, cells, color, outline, cell_w))
             image = self._cache[1]
             if size is not None:
                 try:

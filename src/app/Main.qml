@@ -1420,6 +1420,9 @@ ApplicationWindow {
                     fcFrame: fcOsd.frame
                     fcColumns: fcOsd.columns
                     fcRows: fcOsd.rows
+                    // The controller's OSD covers the main video's picture (a window swapped onto the big screen:
+                    // the whole area).
+                    videoItem: videoOut.box ? null : (w.setupMode ? setupPicture : videoOut)
                     positions: station.osdElements
                     enabledElements: station.osdEnabledElements
                     corner: station.osdPosition

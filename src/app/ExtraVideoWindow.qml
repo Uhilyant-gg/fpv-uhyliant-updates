@@ -217,6 +217,7 @@ Item {
   fcFrame: typeof fcOsd !== "undefined" && fcOsd ? fcOsd.frame : 0
   fcColumns: typeof fcOsd !== "undefined" && fcOsd ? fcOsd.columns : 30
   fcRows: typeof fcOsd !== "undefined" && fcOsd ? fcOsd.rows : 16
+  videoItem: extraWindows.demo ? null : out  // the controller's OSD covers this stream's picture
   positions: station.osdElements; enabledElements: station.osdEnabledElements; corner: station.osdPosition
   marks: station.osdMarks
   opacityValue: station.osdOpacity
@@ -429,6 +430,7 @@ Item {
   fcFrame: typeof fcOsd !== "undefined" && fcOsd ? fcOsd.frame : 0
    fcColumns: typeof fcOsd !== "undefined" && fcOsd ? fcOsd.columns : 30
    fcRows: typeof fcOsd !== "undefined" && fcOsd ? fcOsd.rows : 16
+   videoItem: detachedOut
    positions: station.osdElements; enabledElements: station.osdEnabledElements; corner: station.osdPosition
    marks: station.osdMarks
    opacityValue: station.osdOpacity
