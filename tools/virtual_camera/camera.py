@@ -125,6 +125,7 @@ class VirtualCamera:
         self.video_link = impair.Link("відео")
         self.control_link = impair.Link("керування")
         self.fc = fakefc.FakeFc()
+        self.betaflight = fakefc.FakeBetaflight()
         self.scenarios = scenarios.Scenarios(self)
         self.night = False
         self.powered = False
@@ -289,6 +290,7 @@ class VirtualCamera:
             "night": self.night,
             "pip": self.pip.status() if self.ours and self.pip else None,
             "fc": self.fc.state(),
+            "betaflight": self.betaflight.state(),
             "scenarios": self.scenarios.describe(),
             "files": {
                 p: rootfs.inside(self.root, p).exists()
@@ -318,6 +320,9 @@ class VirtualCamera:
         port = rootfs.inside(self.root, rootfs.FC_PORT)
         port.touch()
         self._mount(self.fc.slave_path, port, "--bind")
+        port = rootfs.inside(self.root, rootfs.MSP_PORT)
+        port.touch()
+        self._mount(self.betaflight.slave_path, port, "--bind")
         self._mount("proc", rootfs.inside(self.root, "/proc"), "-t", "proc")
         # The kernel command line the real camera's U-Boot gives (the layout sized): the station compares it with
         # U-Boot's saved bootargs before a flash (camera_reflash.spell_out_layout).
@@ -515,9 +520,23 @@ class VirtualCamera:
         self._event("flash", f"sysupgrade -n ({kind})")
         self.factory_reset(new_key=True, kind=kind)
 
+    def update(self, kind=firmware.OFFICIAL):
+        """sysupgrade with the package and without -n: the new firmware's own files (here its /etc/os-release), the
+        overlay kept (the station's key, id, mark, network, scripts); the same SSH key; then it reboots."""
+        self.flashes += 1
+        self._event("flash", f"sysupgrade ({kind}, overlay kept)")
+        was_on = self.powered
+        self.power_off()
+        self._save_firmware(kind)
+        target = rootfs.inside(self.root, "/etc/os-release")
+        target.unlink(missing_ok=True)
+        target.write_text(rootfs.os_release(kind), encoding="utf-8", newline=chr(10))
+        if was_on:
+            self.power_on()
+
     def _flashed_kind(self, what: str) -> str:
-        """The kind of the package sysupgrade was given («flash <archive>» from rootfs.SYSUPGRADE)."""
-        path = what[len("flash") :].strip()
+        """The kind of the package sysupgrade was given («flash|update <archive>» from rootfs.SYSUPGRADE)."""
+        path = what.split(" ", 1)[1].strip() if " " in what else ""
         if not path.startswith("/"):
             return firmware.OFFICIAL
         try:
@@ -578,12 +597,13 @@ class VirtualCamera:
                 continue
             flag.unlink(missing_ok=True)
             self.log(f"Камера сама: {what}")
-            if what.split(" ", 1)[0] == "flash":  # sysupgrade -n: flashed from scratch (rootfs.SYSUPGRADE)
+            if what.split(" ", 1)[0] in ("flash", "update"):  # sysupgrade with a package (rootfs.SYSUPGRADE)
                 kind = self._flashed_kind(what)
                 self.log(f"Прошивка: {kind}")
+                wipe = what.split(" ", 1)[0] == "flash"
 
-                def target(kind=kind):
-                    self.flash(kind)
+                def target(kind=kind, wipe=wipe):
+                    (self.flash if wipe else self.update)(kind)
             else:
                 target = self.reboot if what == "reboot" else self.power_off
             threading.Thread(target=target, daemon=True).start()

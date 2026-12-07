@@ -14,6 +14,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Property, QObject, QTimer, QUrl, Signal, Slot
 from PySide6.QtMultimedia import QVideoSink
+from frame_tap import LatestFrame
 
 LOST_AFTER_S = 1.0
 # The first frame after entering the flight screen may take a few seconds.
@@ -44,6 +45,7 @@ class LinkMonitor(QObject):
         super().__init__()
         self._clock = clock
         self._sink = None
+        self._frame_tap = LatestFrame(self._frame, self)
         self._active = False
         self._last_frame = None
         self._lost_since = None
@@ -145,16 +147,8 @@ class LinkMonitor(QObject):
 
     @Slot(QVideoSink)
     def setVideoSink(self, sink):
-        if sink is self._sink:
-            return
-        if self._sink is not None:
-            try:
-                self._sink.videoFrameChanged.disconnect(self._frame)
-            except (RuntimeError, TypeError):
-                pass
         self._sink = sink
-        if sink is not None:
-            sink.videoFrameChanged.connect(self._frame)
+        self._frame_tap.watch(sink)  # only the newest frame waits (frame_tap)
 
     @property
     def watching(self):

@@ -1,14 +1,15 @@
 """The flight controller wired to the camera: found by the station, its data brought over SSH.
 
 Finding it (only while the drone is not armed): the station lists the camera's serial ports
-(not the console), and on each tries the usual speeds for about a second, listening. A packet
-with a correct checksum names the protocol:
+(never the console, never ttyS0). A packet with a correct checksum names the protocol:
 - MAVLink (ArduPilot, PX4, INAV) - the flight controller sends it by itself;
-- MSP (Betaflight, INAV) - it answers a short "which flight controller are you?" question;
+- MSP (Betaflight, INAV) - it answers a short "which flight controller are you?" question, or streams its OSD;
 - CRSF - its own frames.
-The pilot can also set the port, speed and protocol by hand; "auto" is the default.
-Every speed is tried on all ports before the next speed (115200 first: a Betaflight's MSP port), so a port that
-already answered is never switched to another speed while its flight controller streams to it.
+First every port is only listened to (nothing written) at its own speed and at 115200: a flight controller that
+streams is found with no write and no speed change. Then only the quiet ports are asked, each speed on all of them
+before the next; a speed changes only after listening again just before it (anything arriving = no change), and
+the old speed is put back after. A port with anything streaming never gets another speed (the camera's UART driver
+is what hung the owner's camera, see AUTO_BAUDS). The pilot can also set the port, speed and protocol by hand.
 
 On the ground the station also looks by itself (owner, 2026-12-07: our firmware has no msposd, the station must
 find the Betaflight itself): every camera on the home screen whose flight controller is not known yet, not more
@@ -46,7 +47,18 @@ def _write_atomic(path: Path, text: str) -> None:
     os.replace(tmp, path)
 
 
-BAUDS = (115200, 57600, 230400, 460800, 921600, 420000)
+BAUDS = (115200, 57600, 230400, 460800, 921600, 420000, 38400, 19200, 9600)
+# What the station tries by itself, in this order (115200 first: a Betaflight's MSP port). The owner's SSC30KQ (our
+# firmware, Betaflight streaming on ttyS3 at 115200) hung twice on 2026-12-07 while its UARTs were switched to other
+# speeds. The camera's UART driver (OpenIPC linux, drivers/sstar/serial/ms_uart.c) reprograms a port only when its
+# speed CHANGES: the UART clock's parent, the FIFO clear, the divisor latch (which overwrites the interrupt enable
+# register) and the DMA reset, with nothing guarding them from the receive interrupt. Opening a port at the speed it
+# already has (115200 everywhere, as #380) never hung. So other speeds are tried only on ports that stay QUIET (no
+# byte arrives), one change at a time, after listening again just before it; a port with anything streaming is never
+# switched by the station (the pilot can set its speed by hand). Each change is written to the camera's own log
+# first (PROBE_LOG): a camera that hangs on a step is not sent that step again.
+AUTO_BAUDS = (115200, 57600, 230400, 420000, 921600, 460800, 38400, 19200, 9600)
+NEVER_PORTS = ("/dev/ttyS0",)  # the camera's console, whatever the kernel command line says
 PROTOCOLS = ("MAVLink", "MSP", "CRSF")
 PORT_RE = re.compile(r"^/dev/tty(?:AMA|S)\d{1,2}$")
 LIST_COMMAND = "ls /dev/ttyAMA* /dev/ttyS* 2>/dev/null; echo ---; cat /proc/cmdline"
@@ -85,8 +97,80 @@ def parse_ports(text: str) -> list[str]:
     return sorted(set(ports), key=lambda p: (not p.startswith("/dev/ttyAMA"), p))
 
 
+STTY_FLAGS = "raw -echo -echoe -echok"
+# The camera's own log of every speed change, kept across a hang (it is on the flash): «<boot id> <time> begin|end
+# <port> <speed>». A «begin» without its «end» from an earlier boot = the camera hung on that step.
+PROBE_LOG = "/etc/uhyliant-fc-probe.log"
+BOOT_ID = "/proc/sys/kernel/random/boot_id"
+QUIET_BYTES = 8  # fewer bytes than this in a second = a quiet port (a floating wire gives a byte or two)
+READ_1S = "(timeout 1 cat <&4 2>/dev/null || timeout -t 1 cat <&4 2>/dev/null)"
+
+
 def stty(port: str, baud: int) -> str:
-    return f"stty -F {check_port(port)} {check_baud(baud)} raw -echo -echoe -echok 2>/dev/null"
+    return f"stty -F {check_port(port)} {check_baud(baud)} {STTY_FLAGS} 2>/dev/null"
+
+
+def _note(word: str, port: str, baud: int) -> str:
+    """The camera's own log line, and the same into its syslog (tag uhuart: the camera black box keeps it across
+    a watchdog reset on our firmware)."""
+    return (
+        f'echo "$(cat {BOOT_ID} 2>/dev/null) $(date +%s) {word} {port} {baud}" >> {PROBE_LOG}; '
+        f'logger -t uhuart "probe {port} {baud} {word}" 2>/dev/null; sync'
+    )
+
+
+def speed_command(port: str) -> str:
+    """The speed the port has now (stty only reads it: no change)."""
+    port = check_port(port)
+    return f"{STOP_OLD}; [ -c {port} ] || exit 3; stty -F {port} 2>/dev/null | head -n 1"
+
+
+def parse_speed(text: str) -> int | None:
+    found = re.search(r"speed\s+(\d+)", str(text or ""))
+    return int(found.group(1)) if found else None
+
+
+def probe_command(port: str, baud: int, current, ask: bool, guard: bool) -> str:
+    """One look at a port, holding it open the whole time (one open = the port is set up once).
+    baud != current: the speed changes. With guard, first listen at the current speed: anything arriving = exit 4,
+    nothing changed. The change is noted in the camera's log before it is made. ask: one MSP "which flight controller
+    are you?" in the middle of the second of listening; else nothing is written. Bytes come back as hex text."""
+    port, baud = check_port(port), check_baud(baud)
+    change = baud != current
+    parts = [STOP_OLD, f"[ -c {port} ] || exit 3", f"exec 4<>{port} || exit 3"]
+    if change and guard:
+        parts.append(f'n=$( {READ_1S} | head -c 64 | wc -c); [ "$n" -ge {QUIET_BYTES} ] && {{ echo BUSY; exit 4; }}')
+    if change:
+        parts.append(_note("begin", port, baud))
+        parts.append(f"stty -F {port} {baud} {STTY_FLAGS} 2>/dev/null || {{ {_note('end', port, baud)}; exit 3; }}")
+    else:
+        parts.append(f"stty -F {port} {STTY_FLAGS} 2>/dev/null || exit 3")
+    read = f"{READ_1S} | head -c 2048 | od -An -v -tx1"
+    parts.append(f"(sleep 0.3; printf '{MSP_ASK}' >&4) & {read}" if ask else read)
+    if change:
+        parts.append(_note("end", port, baud))
+    return "; ".join(parts)
+
+
+# Before a search: keep the log short, say whether the last speed change never ended (the camera hung on it).
+HANG_COMMAND = (
+    f"[ -f {PROBE_LOG} ] && tail -n 80 {PROBE_LOG} > {PROBE_LOG}.t && mv {PROBE_LOG}.t {PROBE_LOG}; "
+    f"echo BOOT $(cat {BOOT_ID} 2>/dev/null); tail -n 1 {PROBE_LOG} 2>/dev/null"
+)
+
+
+def parse_hang(text: str):
+    """(port, speed) of a change that began in an earlier boot and never ended, else None."""
+    boot, last = "", []
+    for line in str(text or "").splitlines():
+        words = line.split()
+        if words[:1] == ["BOOT"]:
+            boot = words[1] if len(words) > 1 else ""
+        elif words:
+            last = words
+    if len(last) == 5 and last[2] == "begin" and last[0] != boot and PORT_RE.match(last[3]) and last[4].isdigit():
+        return (last[3], int(last[4]))
+    return None
 
 
 def sample_command(port: str, baud: int) -> str:
@@ -142,36 +226,115 @@ def identify(data: bytes) -> dict | None:
     return None
 
 
-PROBE_PAUSE_S = 0.5  # one port at a time, with a pause between the tries
-FLOW_BYTES = 256  # this much in one second at the first speed = a stream: no other speed on that port
+PROBE_PAUSE_S = 0.5  # one look at a time, with a pause between them
 
 
-def detect(session, ports=None, bauds=BAUDS, wanted_protocol="", pause=time.sleep) -> dict | None:
-    """Try each port and speed; the first that speaks a known protocol wins."""
+def _sample(session, port, baud, current, ask=False, guard=False):
+    code, text = session.run(probe_command(port, baud, current, ask=ask, guard=guard))
+    return code, parse_hex(text)
+
+
+def _wanted(found, wanted_protocol):
+    return bool(found) and (not wanted_protocol or found["protocol"] == wanted_protocol)
+
+
+def _listen(session, port, bauds, wanted_protocol, avoid, wait):
+    """Listen without writing: at the port's own speed (when it is one of ours), then at the first speed.
+    {kind: found|stream|quiet|denied|avoided, found, current, original}."""
+    first = bauds[0]
+    wait()
+    code, text = session.run(speed_command(port))
+    if code in (2, 3):  # 2: the shell could not open it
+        return {"kind": "denied"}
+    original = parse_speed(text)
+    if original in bauds and original != first:
+        code, data = _sample(session, port, original, original)
+        found = identify(data)
+        if code == 0 and _wanted(found, wanted_protocol):
+            return {"kind": "found", "found": {"port": port, "baud": original, **found}, "current": original}
+        wait()
+    if original != first and (port, first) in avoid:
+        return {"kind": "avoided", "current": original, "original": original}
+    # The first speed even under a stream: every station since 2.0.34 opened the ports at 115200 without harm.
+    code, data = _sample(session, port, first, original)
+    if code in (2, 3):
+        return {"kind": "denied"}
+    found = identify(data)
+    if _wanted(found, wanted_protocol):
+        return {"kind": "found", "found": {"port": port, "baud": first, **found}, "current": first}
+    kind = "stream" if len(data) >= QUIET_BYTES or found else "quiet"
+    return {"kind": kind, "current": first, "original": original}
+
+
+def survey(session, ports, bauds=AUTO_BAUDS, wanted_protocol="", pause=time.sleep, avoid=(), first_only=True):
+    """Every port listened to first (nothing written, no speed but the first), then only the quiet ones asked,
+    each speed on all of them before the next, a speed changed only while nothing arrives, the old speed put back
+    after. {found, rows: {port: {kind, ...}}, hung}: hung = the speed change the camera hung on last time."""
+    ports = [p for p in ports if p not in NEVER_PORTS]
+    _code, text = session.run(HANG_COMMAND)
+    hung = parse_hang(text)
+    avoid = {(str(p), int(b)) for p, b in avoid} | ({hung} if hung else set())
+    started = [False]
+
+    def wait():
+        if started[0]:
+            pause(PROBE_PAUSE_S)
+        started[0] = True
+
+    def done(found):
+        return {"found": found, "rows": rows, "hung": hung}
+
+    rows, found = {}, None
+    for port in ports:
+        rows[port] = row = _listen(session, port, bauds, wanted_protocol, avoid, wait)
+        if row["kind"] == "found":
+            found = found or row["found"]
+            if first_only:
+                return done(found)
+    quiet = [p for p in ports if rows[p]["kind"] == "quiet"]
+    for baud in bauds:
+        for port in list(quiet):
+            if found and first_only:
+                break
+            row = rows[port]
+            if (port, baud) in avoid:
+                continue
+            wait()
+            code, data = _sample(session, port, baud, row["current"], ask=True, guard=True)
+            if code == 4:
+                row["kind"] = "stream"  # it came alive: never another speed under it
+            elif code in (2, 3):
+                continue  # this speed cannot be set here (busybox's stty knows only the standard ones)
+            else:
+                row["current"] = baud
+                got = identify(data)
+                if _wanted(got, wanted_protocol):
+                    row.update(kind="found", found={"port": port, "baud": baud, **got})
+                    found = found or row["found"]
+                elif len(data) >= QUIET_BYTES or got:
+                    row["kind"] = "stream"
+            if row["kind"] != "quiet":
+                quiet.remove(port)
+    for port in quiet:  # the old speed back on every port that stayed quiet
+        row = rows[port]
+        original = row.get("original")
+        if original and original != row["current"] and original in BAUDS and (port, original) not in avoid:
+            wait()
+            code, _data = _sample(session, port, original, row["current"], guard=True)
+            if code == 0:
+                row["current"] = original
+    return done(found)
+
+
+def detect(session, ports=None, bauds=AUTO_BAUDS, wanted_protocol="", pause=time.sleep, avoid=(), report=None):
+    """The first port and speed that speak a known protocol, else None. report (a dict) gets the survey."""
     if ports is None:
         _code, text = session.run(LIST_COMMAND)
         ports = parse_ports(text)
-    flowing = set()
-    first = True
-    for baud in bauds:
-        for port in ports:
-            if port in flowing:
-                continue
-            if not first:
-                pause(PROBE_PAUSE_S)
-            first = False
-            code, text = session.run(sample_command(port, baud))
-            if code == 3:
-                continue  # this speed cannot be set on this port
-            data = parse_hex(text)
-            found = identify(data)
-            if found and (not wanted_protocol or found["protocol"] == wanted_protocol):
-                return {"port": port, "baud": baud, **found}
-            if baud == bauds[0] and len(data) >= FLOW_BYTES:
-                # Something streams to this port at the first speed: never switch it to another speed under that
-                # stream (the real SSC30KQ hung when its Betaflight port went 115200 -> 57600, 2026-12-07).
-                flowing.add(port)
-    return None
+    result = survey(session, ports, bauds, wanted_protocol, pause, avoid)
+    if report is not None:
+        report.update(result)
+    return result["found"]
 
 
 def link_text(link: dict) -> str:
@@ -298,6 +461,9 @@ class FcLinkRuntime(QObject):
         if link:
             return link_text(link)
         if self._state == "none":
+            streams = [p.replace("/dev/", "") for p in self._entry().get("streams") or []]
+            if streams:
+                return f"на {', '.join(streams)} невідомий потік (інша швидкість?): задайте швидкість вручну"
             return "польотник на портах камери не знайдено"
         return "ще не шукали"
 
@@ -432,11 +598,13 @@ class FcLinkRuntime(QObject):
         if device_id == self._device():
             self._stop()
 
+        avoid = [tuple(pair) for pair in self._entry(device_id).get("avoid") or []]
+
         def work():
             report = None
             try:
                 with self._shell_for(host) as session:
-                    report = uart_audit.audit(session)
+                    report = uart_audit.audit(session, avoid=avoid)
             except Exception:
                 report = None
             self._audited.emit(report)
@@ -445,6 +613,13 @@ class FcLinkRuntime(QObject):
 
     def _apply_audit(self, report):
         self._audit_busy = False
+        if report and report.get("hung") and self._audit_for:
+            entry = self._entry(self._audit_for)
+            avoid = [list(pair) for pair in entry.get("avoid") or []]
+            if list(report["hung"]) not in avoid:
+                entry["avoid"] = avoid + [list(report["hung"])]
+                self._store[self._audit_for] = entry
+                self._save()
         if report:
             self._audit_report = {"rows": report["rows"], "verdict": report["verdict"]}
             self._audit_text = report["text"]
@@ -495,7 +670,7 @@ class FcLinkRuntime(QObject):
                         if "busy" not in busy:
                             _code, text = session.run(LIST_COMMAND)
                             ports = parse_ports(text)
-                            result = {"ports": ports, "found": detect(session, ports)}
+                            result = self._detect(session, device, ports)
                 except Exception:
                     result = None
                 self._detected.emit(device, result)
@@ -551,14 +726,26 @@ class FcLinkRuntime(QObject):
                     _code, text = session.run(LIST_COMMAND)
                     ports = parse_ports(text)
                     try_ports = [manual["port"]] if manual.get("port") else ports
-                    bauds = (manual["baud"],) if manual.get("baud") else BAUDS
-                    found = detect(session, try_ports, bauds, manual.get("protocol", ""))
-                    result = {"ports": ports, "found": found}
+                    bauds = (manual["baud"],) if manual.get("baud") else AUTO_BAUDS
+                    result = self._detect(session, device, ports, try_ports, bauds, manual.get("protocol", ""))
             except Exception:
                 result = None
             self._detected.emit(device, result)
 
         self._run(work)
+
+    def _detect(self, session, device, ports, try_ports=None, bauds=AUTO_BAUDS, protocol=""):
+        """detect() with the speed changes this camera hung on before left out; what was heard is kept."""
+        report = {}
+        avoid = [tuple(pair) for pair in self._entry(device).get("avoid") or []]
+        found = detect(session, ports if try_ports is None else try_ports, bauds, protocol, avoid=avoid, report=report)
+        rows = report.get("rows") or {}
+        return {
+            "ports": ports,
+            "found": found,
+            "hung": report.get("hung"),
+            "streams": [p for p, row in rows.items() if row.get("kind") == "stream"],
+        }
 
     def _apply_detected(self, device, result):
         if device == self._surveying:
@@ -568,6 +755,12 @@ class FcLinkRuntime(QObject):
             entry["ports"] = result["ports"]
             if result["found"]:
                 entry["found"] = result["found"]
+            entry["streams"] = list(result.get("streams") or [])
+            hung = result.get("hung")
+            avoid = [list(pair) for pair in entry.get("avoid") or []]
+            if hung and list(hung) not in avoid:
+                # The camera hung on this speed change last time (its own log says so): never again.
+                entry["avoid"] = avoid + [list(hung)]
         self._store[device] = entry
         self._save()
         if device == self._device():

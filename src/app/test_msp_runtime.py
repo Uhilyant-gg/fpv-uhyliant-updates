@@ -111,3 +111,27 @@ class MspBatteryTests(unittest.TestCase):
         runtime.feed(response_v1(MSP_BATTERY_STATE, struct.pack('<BHBHHBH', 4, 1800, 164, 700, 2050, 0, 1640)))
         telemetry = runtime.telemetry
         self.assertEqual((telemetry['cellCount'], telemetry['cellVoltage'], telemetry['consumedMah']), (4, 4.1, 700))
+
+
+def test_a_streaming_osd_does_not_flood_the_screen():
+    """The owner's station froze for 6 s at a time under a Betaflight's MSP DisplayPort stream (2026-12-07)."""
+    from PySide6.QtCore import QCoreApplication
+
+    from osd_displayport import MSP_DISPLAYPORT
+
+    app = QCoreApplication.instance() or QCoreApplication([])
+    runtime = MspRuntime()
+    told = []
+    runtime.changed.connect(lambda: told.append(1))
+    runtime.feed(response_v1(MSP_ATTITUDE, struct.pack('<hhh', 10, 0, 0)))
+    for _ in range(300):
+        runtime.feed(response_v1(MSP_DISPLAYPORT, bytes((3, 1, 1, 0)) + b'A'))
+        runtime.feed(response_v1(MSP_ATTITUDE, struct.pack('<hhh', 10, 0, 0)))
+    assert told == [], 'nothing re-evaluated per frame'
+    import time
+
+    end = time.monotonic() + 0.5
+    while time.monotonic() < end:
+        app.processEvents()
+    # one coalesced emit + the 250 ms freshness ticks; never one per frame (300 frames fed)
+    assert 1 <= len(told) <= 4 and runtime.telemetry['roll'] == 1.0

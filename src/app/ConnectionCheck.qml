@@ -178,6 +178,7 @@ QtObject {
    var lm = typeof linkMonitor !== "undefined" && linkMonitor !== null ? linkMonitor : null
    if (lm) out.push(row("Кадри", lm.fps + " к/с" + (lm.frameSize ? " · " + lm.frameSize : "")))
    if (doctor.codec) out.push(row("Кодек", doctor.codec + (known(doctor.keyframeS) ? " · повний кадр кожні " + String(doctor.keyframeS).replace(".", ",") + " с" : "")))
+   if (known(doctor.keyframeKb) && known(doctor.frameKb)) out.push(row("Розмір кадру", "повний " + String(doctor.keyframeKb).replace(".", ",") + " КБ · звичайний " + String(doctor.frameKb).replace(".", ",") + " КБ"))
    if (lost) out.push(row("Відео", "немає " + lostSeconds + " с"))
   } else if (key === "channel") {
    out.push(row("Шлях", kindLabel || channelName))

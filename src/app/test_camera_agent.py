@@ -593,7 +593,31 @@ def test_a_silent_agent_is_started_again(tmp_path):
     agent._started_at -= ca.SILENT_S + 1
     shell.ran.clear()
     agent._ensure()
+    assert not shell.ran, "never answered since it was started: not restarted every 20 s (it only loads the camera)"
+    assert agent.agentText == "не відповідає"
+    agent._started_at -= ca.RETRY_FAILED_S
+    agent._ensure()
     assert any("start-stop-daemon" in c for c in shell.ran), "no answer for long: the camera may have restarted"
+    # It answered once and then went silent: started again after SILENT_S.
+    agent._status_at = agent._started_at + 1
+    agent._started_at = agent._status_at - 1
+    agent._status_at -= ca.SILENT_S + 1
+    agent._started_at = agent._status_at - 1
+    shell.ran.clear()
+    agent._ensure()
+    assert any("start-stop-daemon" in c for c in shell.ran)
+
+
+def test_agent_line_says_starting_on_our_firmware_and_working_while_it_answers(tmp_path):
+    agent, shell, *_ = make(tmp_path)
+    agent._busy = True
+    assert agent.agentText == "ставлю на камеру…"
+    agent._runs_ours = lambda device: True
+    assert agent.agentText == "запускаю…", "our firmware carries the agent: it is started, not put on"
+    agent._session = True
+    assert agent.agentText == "не відповідає · перезапускаю…"
+    agent._status, agent._status_at = {"metricsOk": True}, time.monotonic()
+    assert agent.agentText.startswith("працює"), "a fresh answer wins over a restart in progress"
 
 
 def test_a_copy_of_a_control_frame_is_dropped_quietly_and_never_applied_twice(tmp_path, agent_binary):

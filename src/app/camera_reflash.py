@@ -37,6 +37,7 @@ from PySide6.QtCore import Property, QObject, Signal, Slot
 import camera_identity
 import camera_refind
 import camera_setup
+import firmware_pin
 import flash_mark
 import nor_layout as nl
 import own_firmware
@@ -46,6 +47,9 @@ SENSOR = "imx335"
 PACKAGE = "/tmp/uh-firmware.tgz"
 LOG = "/tmp/uh-sysupgrade.log"
 UPGRADE = f"sysupgrade --archive={PACKAGE} -n --force_ver -z"
+# Ours onto ours (an update, owner 2026-12-07): no -n, the overlay stays — the station's key, the id, the mark, the
+# network and WireGuard settings — so the camera comes back by itself at the same address, nothing to set up again.
+UPDATE = f"sysupgrade --archive={PACKAGE} --force_ver -z"
 WAIT_S = 300  # writing the flash takes a minute or two on the camera
 POLL_S = 3.0
 GONE_S = 20.0  # sysupgrade has ended: a camera still answering this long after it did not reboot = not flashed
@@ -266,6 +270,9 @@ class CameraReflash(QObject):
         _, out = session.run(camera_identity.READ_COMMAND)
         seen = camera_identity.parse_read(out)
         macs = seen["macs"]
+        # Our image already on the camera and ours again: an update that keeps the overlay (no wipe, nothing pending).
+        _, release = session.run(firmware_pin.RELEASE_COMMAND)
+        keep = bool(key_line) and own_firmware.is_ours(firmware_pin.parse_release(release))
         session.run("echo 3 > /proc/sys/vm/drop_caches 2>/dev/null; true")
         session.put(PACKAGE, package, 0o644)
         _, out = session.run(f"md5sum {PACKAGE} 2>/dev/null | cut -d' ' -f1")
@@ -287,12 +294,14 @@ class CameraReflash(QObject):
                 return {"state": "failed", "text": TEXT["env"]}
         token = camera_refind.new_token()
         kept = camera_refind.write(session, token, seen["mac"])
-        # From here the camera's own password and SSH key go with the wipe: noted before the flash starts.
-        self._marks.add_pending(device_id, macs, "network", token=token if kept else "", host=host)
-        # On the overlay: the wipe removes it, so a flash that did not wipe is never taken for one.
-        session.run(flash_mark.FLASHING_COMMAND)
+        if not keep:
+            # From here the camera's own password and SSH key go with the wipe: noted before the flash starts.
+            self._marks.add_pending(device_id, macs, "network", token=token if kept else "", host=host)
+            # On the overlay: the wipe removes it, so a flash that did not wipe is never taken for one.
+            session.run(flash_mark.FLASHING_COMMAND)
         self._say.emit(device_id, "write")
-        session.run(f"rm -f {LOG}; ( {UPGRADE} > {LOG} 2>&1 & ) >/dev/null 2>&1; true")
+        upgrade = UPDATE if keep else UPGRADE
+        session.run(f"rm -f {LOG}; ( {upgrade} > {LOG} 2>&1 & ) >/dev/null 2>&1; true")
         started = self._clock()
         ended = None  # since when sysupgrade has been gone while the camera still answers
         while self._clock() - started < WAIT_S:

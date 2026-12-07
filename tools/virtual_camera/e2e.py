@@ -680,6 +680,33 @@ def run(host, log=print) -> bool:
         bool(found_fc) and found_fc.get("protocol") == "MAVLink" and found_fc.get("detail") == "ArduPilot",
         found_fc,
     )
+    log("5б. Пошук польотника на всіх швидкостях без зміни швидкості під потоком")
+    # The MAVLink one goes to 57600 (a stream at a speed the station does not try under it); the quiet Betaflight on
+    # ttyS3 answers only at 57600. The owner's SSC30KQ hung on a speed change under a stream (2026-12-07).
+    t.admin.cmd("польотник швидкість 57600")
+    report = {}
+    with shell(host, *login) as session:
+        found_bf = fc_link.detect(session, ["/dev/ttyS2", "/dev/ttyS3"], fc_link.AUTO_BAUDS, report=report)
+    t.check(
+        "тихий Betaflight знайдено на 57600 (ttyS3)",
+        bool(found_bf)
+        and found_bf.get("port") == "/dev/ttyS3"
+        and found_bf.get("baud") == 57600
+        and found_bf.get("detail") == "Betaflight",
+        found_bf,
+    )
+    st = t.admin.state()
+    t.check(
+        "порт з потоком на іншій швидкості не перемикали",
+        st["fc"]["switchedUnderStream"] == 0
+        and st["fc"]["lineBaud"] == 115200
+        and (report.get("rows") or {}).get("/dev/ttyS2", {}).get("kind") == "stream",
+        {"fc": st["fc"], "rows": report.get("rows")},
+    )
+    with shell(host, *login) as session:
+        _, probe_log = session.run(f"cat {fc_link.PROBE_LOG}")
+    t.check("кожна зміна швидкості записана в журнал камери", "begin /dev/ttyS3 57600" in probe_log, probe_log[-400:])
+    t.admin.cmd("польотник швидкість 115200")
     fc.link = {"port": "/dev/ttyS2", "baud": 115200, "protocol": "MAVLink"}
 
     def telemetry_now():

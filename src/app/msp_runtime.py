@@ -153,6 +153,13 @@ class MspRuntime(QObject):
         self._expiry_timer = QTimer(self)
         self._expiry_timer.setInterval(250)
         self._expiry_timer.timeout.connect(self._refresh_freshness)
+        # The screen hears of new values at most 10 times a second: a Betaflight streaming its OSD (MSP DisplayPort)
+        # sends many frames a second and every «changed» re-evaluates the whole screen (the owner's station froze for
+        # 6 s at a time, 2026-12-07). The OSD itself has its own signal (DisplayPortScreen).
+        self._emit_timer = QTimer(self)
+        self._emit_timer.setSingleShot(True)
+        self._emit_timer.setInterval(100)
+        self._emit_timer.timeout.connect(self.changed)
 
     @Property('QVariantMap', notify=changed)
     def telemetry(self):
@@ -188,18 +195,24 @@ class MspRuntime(QObject):
     @Slot(bytes)
     def feed(self, data):
         changed = False
+        was_fresh = self._last_frame is not None and self._clock() - self._last_frame <= self.STALE_SECONDS
         for frame in self._parser.feed(data):
             self._last_frame = self._clock()
-            changed = True
+            if frame.command != MSP_DISPLAYPORT or not was_fresh:
+                changed = True
             if frame.direction == '!':
                 self._error = f'MSP: відповідь із помилкою для команди {frame.command}'
             else:
                 self._decode(frame.command, frame.payload)
                 self._error = ''
         if changed:
-            if QCoreApplication.instance() is not None and not self._expiry_timer.isActive():
+            if QCoreApplication.instance() is None:
+                self.changed.emit()
+                return
+            if not self._expiry_timer.isActive():
                 self._expiry_timer.start()
-            self.changed.emit()
+            if not self._emit_timer.isActive():
+                self._emit_timer.start()
 
     def _refresh_freshness(self):
         if self._last_frame is None or self._clock() - self._last_frame > self.STALE_SECONDS:

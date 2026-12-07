@@ -4,6 +4,13 @@ from PySide6.QtCore import QCoreApplication
 
 import uart_audit as ua
 
+
+def fl_bauds():
+    import fc_link
+
+    return fc_link.BAUDS
+
+
 APP = QCoreApplication.instance() or QCoreApplication([])
 
 INFO = (
@@ -65,7 +72,7 @@ class Session:
 
 def test_a_telemetry_port_and_an_rc_input_are_told_apart():
     session = Session({("/dev/ttyS2", 57600): mavlink_hex(), ("/dev/ttyS3", 420000): crsf_hex()})
-    report = ua.audit(session, pause=lambda s: None)
+    report = ua.audit(session, bauds=fl_bauds(), pause=lambda s: None)
     protocols = {row["port"]: row["protocol"] for row in report["rows"]}
     assert protocols == {"/dev/ttyS2": "MAVLink", "/dev/ttyS3": "CRSF"}
     assert report["verdict"]["control"] is True and report["verdict"]["telemetry"] is True
@@ -76,7 +83,7 @@ def test_a_telemetry_port_and_an_rc_input_are_told_apart():
 
 def test_betaflight_gives_msp_and_its_name():
     session = Session({("/dev/ttyS2", 115200): msp_hex(b"BTFL")})
-    report = ua.audit(session, pause=lambda s: None)
+    report = ua.audit(session, bauds=fl_bauds(), pause=lambda s: None)
     row = next(r for r in report["rows"] if r["protocol"])
     assert row["protocol"] == "MSP" and row["detail"] == "Betaflight"
     assert report["verdict"]["control"] is False
@@ -85,7 +92,7 @@ def test_betaflight_gives_msp_and_its_name():
 
 def test_silence_is_reported_as_silence_not_as_a_guess():
     session = Session({})
-    report = ua.audit(session, pause=lambda s: None)
+    report = ua.audit(session, bauds=fl_bauds(), pause=lambda s: None)
     assert all(row["protocol"] == "" for row in report["rows"])
     assert "тихо" in report["text"]
 
@@ -108,13 +115,30 @@ def test_the_audit_sends_no_control_frames():
     session = Session({("/dev/ttyS2", 57600): mavlink_hex()})
     ua.audit(session, pause=lambda s: None)
     for command in session.commands:
-        if command == ua.INFO_COMMAND:
+        if "printf" not in command:
             continue
-        assert "stty -F /dev/tty" in command, command
-        assert "cat /dev/tty" in command, command
         # The only bytes written are the short MSP "who are you?" question, never an RC frame.
-        assert command.count("printf") == 1, command
-        assert f"printf '{MSP_ASK}'" in command, command
+        assert command.count("printf") == 1 and f"printf '{MSP_ASK}' >&4" in command, command
+
+
+def test_an_unknown_stream_is_reported_and_never_switched():
+    import fc_link
+    from test_fc_probe_safety import Camera, Uart, mavlink_bytes
+
+    camera = Camera({"/dev/ttyS2": Uart(57600, stream=mavlink_bytes(), speed=115200), "/dev/ttyS3": Uart()})
+    camera.run_info = camera.run
+
+    def run(command):
+        if command == ua.INFO_COMMAND:
+            return 0, INFO
+        return camera.run_info(command)
+
+    camera.run = run
+    report = ua.audit(camera, bauds=fc_link.AUTO_BAUDS, pause=lambda s: None)
+    row = next(r for r in report["rows"] if r["port"] == "/dev/ttyS2")
+    assert row["stream"] and not row["protocol"]
+    assert camera.under_stream == []
+    assert "невідомий потік" in report["text"] and "вручну" in report["verdict"]["text"]
 
 
 def test_info_is_parsed_without_guessing():
@@ -145,7 +169,7 @@ def test_the_station_shows_the_audit_report(tmp_path):
         def control_host(self, device_id):
             return "192.168.1.10"
 
-    session = Session({("/dev/ttyS2", 57600): mavlink_hex(), ("/dev/ttyS3", 420000): crsf_hex()})
+    session = Session({("/dev/ttyS2", 115200): mavlink_hex(), ("/dev/ttyS3", 115200): crsf_hex()})
     runtime = fl.FcLinkRuntime(
         Devices(),
         Connections(),
