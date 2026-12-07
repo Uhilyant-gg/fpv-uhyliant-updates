@@ -13,13 +13,20 @@ sets, over SSH with majestic's own ``cli``:
   reboot in flight), NTP to pool.ntp.org (the station sets the camera's clock itself);
 - kept: the watchdog, mDNS (the station finds the camera by it after an address change), ``system.unsafe`` off.
 
-Only the keys this camera's majestic has are touched (``cli -g`` answers for them): another build with other names
-is left as it is and the missing names are noted in «Підготовка» for the test day. Never blocks preparation.
+Only the keys this camera's majestic has are touched: another build with other names is left as it is and the
+missing names are noted in «Підготовка» for the test day. Never blocks preparation.
+
+The official firmware keeps in /etc/majestic.yaml only what differs from majestic's defaults (an untouched camera:
+an EMPTY file, the owner's SSC30KQ on 2026-12-07), so ``cli -g`` knows nothing of a key at its default. A key ``cli``
+does not answer is looked up in majestic's running settings (majestic_config: its API on the camera itself); a key
+neither has is missing. A key ``cli -s`` could not write is set through that API.
 """
 
 from __future__ import annotations
 
 import re
+
+import majestic_config
 
 SETTINGS = (
     (".video0.size", "1280x720"),
@@ -78,21 +85,47 @@ def _get(session, key):
     return value
 
 
+def _same(a, b) -> bool:
+    a, b = str(a or "").strip().lower(), str(b or "").strip().lower()
+    if a == b:
+        return True
+    try:
+        return float(a) == float(b)
+    except ValueError:
+        return False
+
+
+def _set(session, key, value) -> bool:
+    """``cli -s`` (the file majestic reads at its reload), else majestic's own API on the camera; read back."""
+    code, _ = session.run(f"cli -s {key} {value}")
+    if code == 0 and _same(_get(session, key), value):
+        return True
+    session.run(majestic_config.set_command(key, value))
+    if _same(_get(session, key), value):
+        return True
+    return _same(majestic_config.value(majestic_config.effective(session, max_age=0), key), value)
+
+
 def apply(session, clock=None) -> dict:
     """Puts SETTINGS on the camera: {'set': keys changed, 'ok': keys already right, 'missing': keys this camera
     does not have, 'failed': keys refused}."""
     out = {"set": [], "ok": [], "missing": [], "failed": []}
+    running = None  # majestic's running settings: asked once, only when cli does not know a key
     for key, value in SETTINGS:
         if not _KEY.match(key) or not _VALUE.match(value):
             continue
         current = _get(session, key)
         if current is None:
+            if running is None:
+                running = majestic_config.effective(session, max_age=0)
+            current = majestic_config.value(running, key)
+        if current is None:
             out["missing"].append(key)
-        elif current.lower() == value.lower():
+        elif _same(current, value):
             out["ok"].append(key)
         else:
-            code, _ = session.run(f"cli -s {key} {value}")
-            out["set" if code == 0 and (_get(session, key) or "").lower() == value.lower() else "failed"].append(key)
+            out["set" if _set(session, key, value) else "failed"].append(key)
+    # Only what the file holds: majestic's built-in STUN server (none in the file) has nothing to delete here.
     for key in STUN_KEYS:
         current = _get(session, key)
         if current is not None and "stun" in current.lower():

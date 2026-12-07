@@ -81,3 +81,97 @@ def test_crontab_services_and_ntp_are_switched_off():
     assert camera_fpv.OFF_COMMAND in camera.ran and camera_fpv.OFF_CHECK in camera.ran
     for word in ("openwall", "telegram", "ntfy", "sysupgrade"):
         assert word in camera_fpv.CRON_PATTERN
+
+
+class EmptyYaml:
+    """The official firmware 2026-12 (the owner's SSC30KQ, 2026-12-07): /etc/majestic.yaml is EMPTY, majestic runs on
+    its built-in defaults and saves only what differs from them; ``cli -g`` answers nothing (exit 1) for a default.
+    majestic's API on the camera itself (127.0.0.1, no login) answers every key; /api/v1/set changes one."""
+
+    def __init__(self, defaults, cli_writes=True, api=True):
+        self.defaults = {k: dict(v) for k, v in defaults.items()}
+        self.file = {}  # ".section.key" -> value: what /etc/majestic.yaml holds
+        self.cli_writes = cli_writes
+        self.api = api
+        self.ran = []
+
+    def running(self):
+        out = {k: dict(v) for k, v in self.defaults.items()}
+        for key, value in self.file.items():
+            section, name = key[1:].split(".", 1)
+            out.setdefault(section, {})[name] = value
+        return out
+
+    def run(self, command):
+        import json
+        import re
+
+        self.ran.append(command)
+        parts = command.split()
+        if parts[:2] == ["cli", "-g"]:
+            value = self.file.get(parts[2])
+            return (0, str(value)) if value is not None else (1, "")
+        if parts[:2] == ["cli", "-s"]:
+            if not self.cli_writes:
+                return 1, ""
+            self.file[parts[2]] = parts[3]
+            return 0, ""
+        if parts[:2] == ["cli", "-d"]:
+            self.file.pop(parts[2], None)
+            return 0, ""
+        if "/api/v1/config.json" in command:
+            return (0, json.dumps(self.running())) if self.api else (1, "")
+        match = re.search(r"/api/v1/set\?(\w+)\.(\w+)=([\w.:x-]+)'", command)
+        if match:
+            section, name, value = match.groups()
+            if not self.api or name not in self.defaults.get(section, {}):
+                return 1, ""
+            self.file[f".{section}.{name}"] = value
+            return 0, ""
+        return 0, ""
+
+
+DEFAULTS = {
+    "system": {"telemetry": True, "unsafe": False},
+    "isp": {"slowShutter": "medium"},
+    "video0": {"enabled": True, "codec": "h264", "size": "2560x1920", "fps": 20, "gopSize": 1.0},
+    "video1": {"enabled": False},
+    "jpeg": {"enabled": True},
+    "hls": {"enabled": False},
+    "onvif": {"enabled": True},
+    "mqtt": {"enabled": False},
+    "netip": {"enabled": False},
+    "mdns": {"enabled": True},
+    "watchdog": {"enabled": True, "timeout": 300},
+    "fpv": {"enabled": False},
+}
+
+
+def test_an_empty_majestic_yaml_still_gets_the_fpv_settings():
+    """The bug found on the real camera: every key was «missing» (cli knew none of them) and nothing was set."""
+    camera = EmptyYaml(DEFAULTS)
+    result = camera_fpv.apply(camera)
+    running = camera.running()
+    assert running["video0"]["size"] == "1280x720" and running["fpv"]["enabled"] == "true"
+    assert running["isp"]["slowShutter"] == "disabled" and running["system"]["telemetry"] == "false"
+    assert running["onvif"]["enabled"] == "false" and running["jpeg"]["enabled"] == "false"
+    assert ".video0.gopSize" in result["ok"], "1.0 from the API is the same as 1"
+    assert ".watchdog.enabled" in result["ok"] and ".hls.enabled" in result["ok"]
+    assert ".video0.size" not in result["missing"] and ".p2p.enabled" in result["missing"]
+    assert ".watchdog.enabled" not in camera.file, "a default is never written into the file"
+    assert not result["failed"] and camera_fpv.summary(result)["ok"]
+    assert sum("/api/v1/config.json" in c for c in camera.ran) == 1, "majestic is asked once"
+    assert sum(c.startswith("killall -1 majestic") for c in camera.ran) == 1
+
+
+def test_a_key_cli_cannot_write_goes_through_majestic_s_api():
+    camera = EmptyYaml(DEFAULTS, cli_writes=False)
+    result = camera_fpv.apply(camera)
+    assert camera.running()["video0"]["size"] == "1280x720" and not result["failed"]
+    assert any("/api/v1/set?video0.size=1280x720" in c for c in camera.ran)
+
+
+def test_without_majestic_s_api_an_empty_yaml_is_left_as_before():
+    camera = EmptyYaml(DEFAULTS, api=False)
+    result = camera_fpv.apply(camera)
+    assert len(result["missing"]) == len(camera_fpv.SETTINGS) and not camera.file

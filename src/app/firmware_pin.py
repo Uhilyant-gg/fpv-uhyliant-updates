@@ -48,7 +48,8 @@ OWN = {
 OWN_RELEASES = "/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/"
 VARIANTS = ("lite", "ultimate", "neo", "fpv")
 # The virtual camera's own test firmware (tools/virtual_camera): accepted only from a camera that answers as virtual.
-VIRTUAL = {"version": "2.6.virtual", "variant": "fpv", "build": "virtual-ssc30kq-fpv"}
+# Like the owner's camera, a Lite build (2026-12-07).
+VIRTUAL = {"version": "2.6.virtual", "variant": "lite", "build": "virtual-ssc30kq-lite"}
 # The virtual camera's image of ours (tools/virtual_camera, «our firmware» mode): only from a virtual camera too.
 VIRTUAL_OWN = {"version": "0.0-virtual"}
 # Saved in «Підготовка» (prepared["fw"]): a station with another pin checks every camera again.

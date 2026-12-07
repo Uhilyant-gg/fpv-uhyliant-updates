@@ -79,6 +79,81 @@ def test_store_applies_saved_and_live(tmp_path):
     assert majestic.parse(path.read_text(encoding="utf-8"))["video0"]["bitrate"] == 2500
 
 
+def test_an_empty_majestic_yaml_runs_on_the_defaults_and_keeps_only_changes(tmp_path):
+    """The owner's SSC30KQ (official 2.6.12.05-lite, 2026-12-07): /etc/majestic.yaml is 0 bytes; majestic runs on its
+    built-in defaults and saves only what differs from them."""
+    path = tmp_path / "majestic.yaml"
+    path.write_text("", encoding="utf-8")
+    store = majestic.Store(path)
+    assert store.saved() == {} and store.live == majestic.default_config()
+    assert store.get("video0", "size") == "2560x1920" and store.get("fpv", "enabled") is False
+    store.apply({"video0": {"size": "1280x720", "gopSize": 1.0}, "watchdog": {"enabled": True}})
+    assert majestic.parse(path.read_text(encoding="utf-8")) == {"video0": {"size": "1280x720"}}
+    store.apply({"video0": {"size": "2560x1920"}})
+    assert path.read_text(encoding="utf-8") == "", "back at the defaults: an empty file again"
+    assert majestic.known("video0", "size") and majestic.known("outgoing", "servers")
+    assert not majestic.known("p2p", "enabled") and not majestic.known("system", "autoUpdate")
+    schema = majestic.schema()
+    assert schema["properties"]["video0"]["properties"]["size"]["default"] == "2560x1920"
+
+
+def test_majestic_api_on_the_camera_itself_needs_no_login(tmp_path):
+    """From 127.0.0.1 (the station's wget over SSH) config.json, the schema and /api/v1/set answer without a login;
+    from the network they ask for one. /api/v1/set: 404 for a key majestic lacks, 400 for a bad value."""
+    import json
+    import urllib.error
+    import urllib.request
+
+    class Camera:
+        http_auth = "all"
+        night = False
+        ip = "10.0.0.9"  # the camera's own address: 127.0.0.1 is then «on the camera»
+
+        def __init__(self):
+            (tmp_path / "majestic.yaml").write_text("", encoding="utf-8")
+            self.store = majestic.Store(tmp_path / "majestic.yaml")
+
+        def claimed(self):
+            return True
+
+        def login_matches(self, password):
+            return False
+
+        def note_http(self, *a):
+            pass
+
+        def video_running(self):
+            return False
+
+    camera = Camera()
+    server = majestic.serve(camera, "127.0.0.1", 0)
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+    def get(path):
+        try:
+            with opener.open(base + path, timeout=5) as r:
+                return r.status, r.read().decode()
+        except urllib.error.HTTPError as e:
+            return e.code, ""
+
+    try:
+        code, text = get("/api/v1/config.json")
+        assert code == 200 and json.loads(text)["video0"]["size"] == "2560x1920", "every key, the defaults too"
+        code, text = get("/api/v1/config.schema.json")
+        assert code == 200 and "properties" in json.loads(text)
+        assert get("/api/v1/set?video0.size=1280x720")[0] == 200
+        assert camera.store.get("video0", "size") == "1280x720"
+        assert "size: 1280x720" in (tmp_path / "majestic.yaml").read_text(encoding="utf-8")
+        assert get("/api/v1/set?p2p.enabled=false")[0] == 404
+        assert get("/api/v1/set?video0.bitrate=999999")[0] == 400
+        camera.ip = "127.0.0.1"  # a camera AT 127.0.0.1: these requests come from the network side
+        assert get("/api/v1/config.json")[0] == 401
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
 def test_link_drops_about_the_set_share():
     link = impair.Link("test", loss=30, rng=random.Random(1))
     got = []
@@ -121,6 +196,30 @@ def test_cli_gets_sets_and_deletes_like_openipc(tmp_path):
     assert cli("-g", ".outgoing.server")[0] == 1
     config = majestic.parse(yaml.read_text(encoding="utf-8"))
     assert config["video0"]["bitrate"] == 3000 and "server" not in config["outgoing"]
+    assert cli("-g", ".video0")[0] == 0 and "bitrate: 3000" in cli("-g", ".video0")[1]
+
+
+@pytest.mark.skipif(sys.platform.startswith("win") or not shutil.which("sh"), reason="needs a POSIX shell")
+def test_cli_on_an_empty_majestic_yaml_like_yaml_cli_0_0_4(tmp_path):
+    """The owner's SSC30KQ: /etc/majestic.yaml 0 bytes; ``cli -g .video0`` / ``.outgoing`` / ``.system`` exit 1 with
+    nothing printed."""
+    yaml = tmp_path / "majestic.yaml"
+    yaml.write_text("", encoding="utf-8")
+    script = rootfs.CLI.replace("F=/etc/majestic.yaml", f"F={yaml}")
+
+    def cli(*args):
+        done = subprocess.run(["sh", "-c", script, "cli", *args], capture_output=True, text=True)
+        return done.returncode, done.stdout.strip()
+
+    for key in (".video0", ".outgoing", ".system", ".video0.size"):
+        assert cli("-g", key) == (1, ""), key
+    code, text = cli("--help")
+    assert code == 0 and text.startswith("yaml-cli v0.0.4")
+    assert cli("-s", ".video0.size", "1280x720")[0] == 0
+    assert cli("-g", ".video0.size") == (0, "1280x720")
+    other = tmp_path / "other.yaml"
+    assert cli("-i", str(other), "-s", ".a.b", "1")[0] == 0 and "  b: 1" in other.read_text()
+    assert cli("-d", ".video0")[0] == 0 and yaml.read_text().strip() == ""
 
 
 def test_console_commands_change_the_links():

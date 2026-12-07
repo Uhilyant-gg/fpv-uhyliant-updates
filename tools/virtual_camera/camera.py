@@ -448,6 +448,7 @@ class VirtualCamera:
         self.control = ControlPath(self.control_link, self.ip)
         self.powered = True
         self.boots += 1
+        self.booted_at = time.time()  # /metrics node_boot_time_seconds
         self._watch_stop.clear()
         threading.Thread(target=self._watch, name="camera-watch", daemon=True).start()
         threading.Thread(target=self._watch_password, name="camera-chpasswd", daemon=True).start()

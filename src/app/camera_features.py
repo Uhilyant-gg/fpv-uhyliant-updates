@@ -25,6 +25,7 @@ import time
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 import camera_temp
+import majestic_config
 
 POLL_MS = 15000
 
@@ -86,6 +87,13 @@ def _number(code_text):
         return int(float(text.strip())) if code == 0 else None
     except ValueError:
         return None
+
+
+def read_answers(session) -> dict:
+    """READ_COMMANDS on the camera; a majestic key at its default (not in /etc/majestic.yaml on the official firmware
+    2026-12, so ``cli -g`` answers nothing) is answered by majestic itself (majestic_config)."""
+    answers = {k: session.run(c) for k, c in READ_COMMANDS.items()}
+    return majestic_config.fill(answers, READ_COMMANDS, session)
 
 
 def parse_features(answers: dict) -> dict:
@@ -440,7 +448,7 @@ class CameraFeaturesRuntime(QObject):
 
         def work():
             try:
-                answers = self._with_session(host, lambda s: {k: s.run(c) for k, c in READ_COMMANDS.items()})
+                answers = self._with_session(host, read_answers)
                 result = parse_features(answers)
             except Exception:
                 result = None
