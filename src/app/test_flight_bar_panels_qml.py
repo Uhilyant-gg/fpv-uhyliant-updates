@@ -74,6 +74,7 @@ Metrics = make('Metrics', {'sent': 'QVariantMap'})
 Doctor = make('Doctor', {'details': 'QVariantMap', 'text': str, 'level': str, 'delaySplit': 'QVariantMap', 'advice': 'QVariantList'})
 mic = []
 Features = make('Features', {'features': 'QVariantMap', 'usbText': str, 'healthText': str, 'audioText': str, 'audioSupported': bool, 'micEnabled': bool,
+                             'softwareText': str, 'softwareUpdate': bool,
                              'micRate': int, 'micVolume': int, 'message': str},
                 {'setMicEnabled': ((bool,), None, lambda self, v: mic.append(('on', v))),
                  'setMicVolume': ((int,), None, lambda self, v: mic.append(('volume', v))),
@@ -121,7 +122,8 @@ props = dict(
     starlinkDish=Dish(available=True, status={'stateText': 'на зв’язку', 'latencyMs': 42, 'dropPct': 0.5, 'obstructedPct': 3.1, 'currentlyObstructed': False, 'downMbps': 85.3, 'upMbps': 12.4, 'alerts': ['антена перегріта, швидкість знижена']}, reason='', lastOutageCause='перешкода в небі (дерева, будівлі, корпус дрона)', safety={'blocked': False, 'text': '', 'progress': 0},
                      position={}, skyMap={'rows': 2, 'cols': 2, 'snr': [1.0, 0.1, -1.0, 0.8]}),
     cameraFeatures=Features(features={'usb': {'device': 'P2 Pro', 'enabled': True}, 'health': {'videoService': True, 'tempC': 61}}, healthText='відеосервіс працює · чип 61 °C · навантаження 0,4', usbText='P2 Pro: камера кодує, потік на бічній панелі',
-                            audioText='мікрофон увімкнено · 8 кГц', audioSupported=True, micEnabled=True, micRate=8000, micVolume=60, message=''),
+                            audioText='мікрофон увімкнено · 8 кГц', audioSupported=True, micEnabled=True, micRate=8000, micVolume=60, message='',
+                            softwareText='', softwareUpdate=False),
     fcLink=FcLink(text='дані надходять · MAVLink · порт ttyS2 · 57600 · ArduPilot', streaming=True, manual={}, bauds=[115200, 57600], ports=['/dev/ttyS2'], auditBusy=False, uartAuditText=''),
     cameraGuard=Guard(report=[{'name': 'Відео-сервіс', 'ok': True, 'text': 'працює'}, {'name': 'Пам’ять камери', 'ok': False, 'text': 'помилок: 3'}],
                       reportText='⚠ Пам’ять камери: помилок: 3', message='Перевірено о 12:00', busy=False),
@@ -386,6 +388,12 @@ assert not info.property('visible') and watching == [True, False] and opened == 
 # R2 idea 6: the camera's software, the firmware updated by one press.
 sw = child(hw, 'hardwareCameraSoftware')
 assert sw.property('value') == 'OpenIPC fpv 2.6.11.25', sw.property('value')
+# Our firmware (2026-12-07: «версію ще не прочитано» there): its own version from /etc/os-release.
+props['cameraFeatures']._v['softwareText'] = 'наша 0.2.1 · перевірена'
+props['cameraFeatures'].changed.emit(); app.processEvents()
+assert sw.property('value') == 'наша 0.2.1 · перевірена', sw.property('value')
+props['cameraFeatures']._v['softwareText'] = ''
+props['cameraFeatures'].changed.emit(); app.processEvents()
 
 # «Зв’язок»: a local flight — no «Інтернет» link; the channel's numbers unfold under it.
 assert chain_link(cp, 'channel').property('value') == '3 мс' and chain_link(cp, 'channel').property('level') == 'ok'
@@ -445,6 +453,7 @@ assert 'відеосервіс працює · чип 61 °C · навантаж
 assert 'дані надходять · MAVLink · порт ttyS2 · 57600 · ArduPilot' in value_texts(hw)
 assert hw.findChild(QObject, 'fcLinkPort') is None, 'the port by hand is in the camera settings on the home screen'
 assert 'P2 Pro: камера кодує, потік на бічній панелі' in value_texts(hw) and 'звук грає' in value_texts(hw)
+assert child(hw, 'hardwareAudio').property('visible') is True, 'a camera with sound has the line'
 
 audio = load('AudioPanel.qml')
 child(audio, 'audioRate16000').clicked.emit()
@@ -469,6 +478,8 @@ props['extraWindows']._v.update(windows=[{'open': True, 'kind': 'video', 'stream
 props['extraWindows'].changed.emit(); app.processEvents()
 assert bar.property('streamRows').toVariant()[1]['fps'] == 25, 'only the window count, nothing made up'
 assert child(hw, 'hardwareAudio').property('value') == props['cameraAudio']._v['text']
+# A camera without sound (our firmware, FPV build): no «Звук» line at all (2026-12-07).
+assert child(hw, 'hardwareAudio').property('visible') is False
 props['setupScreen']._v['active'] = False
 props['setupScreen'].changed.emit(); app.processEvents()
 assert not child(bar, 'setupOsd').property('visible')

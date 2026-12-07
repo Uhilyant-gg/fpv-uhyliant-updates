@@ -25,7 +25,9 @@ import time
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 import camera_temp
+import firmware_pin
 import majestic_config
+import own_firmware
 
 POLL_MS = 15000
 
@@ -91,8 +93,24 @@ def _number(code_text):
 def read_answers(session) -> dict:
     """READ_COMMANDS on the camera; a majestic key at its default (not in /etc/majestic.yaml on the official firmware
     2026-12, so ``cli -g`` answers nothing) is answered by majestic itself (majestic_config)."""
-    answers = {k: session.run(c) for k, c in READ_COMMANDS.items()}
+    release = session.run(READ_COMMANDS["release"])
+    if is_ours(release):
+        # Our firmware (own_firmware): Waybeam, no majestic and no `cli` there — the majestic keys (sound, usbcam,
+        # video1) would only fail over SSH every 15 s (2026-12-07, owner's camera). The USB picture-in-picture and
+        # the health come from the agent and the plain commands below.
+        commands = {k: c for k, c in READ_COMMANDS.items() if k != "release" and not c.startswith("cli ")}
+        answers = {k: session.run(c) for k, c in commands.items()}
+        answers["release"] = release
+        return answers
+    answers = {"release": release}
+    answers.update({k: session.run(c) for k, c in READ_COMMANDS.items() if k != "release"})
     return majestic_config.fill(answers, READ_COMMANDS, session)
+
+
+def is_ours(release_answer) -> bool:
+    """The (exit code, output) of `cat /etc/os-release`: our own image (BUILD_OPTION=uhyliant + UHYLIANT_VERSION)."""
+    code, text = release_answer if isinstance(release_answer, tuple) and len(release_answer) == 2 else (1, "")
+    return code == 0 and own_firmware.is_ours(firmware_pin.parse_release(text))
 
 
 def parse_features(answers: dict) -> dict:
@@ -141,6 +159,8 @@ def parse_features(answers: dict) -> dict:
     service = bool(service_text.strip()) if service_code in (0, 1) else None
     return {
         "variant": variant,
+        "ours": is_ours(get("release")),
+        "software": software_of(get("release")),
         "health": {"tempC": temp, "load": load, "videoService": service},
         "second": _flag(get("video1")) is True,
         "usb": {
@@ -279,10 +299,34 @@ def health_warning(features: dict) -> str:
     return ""
 
 
+def software_of(release_answer) -> dict:
+    """Our image's version from /etc/os-release: {version, trusted (the pinned one), update (a newer pinned label)};
+    {} on any other firmware (connections_runtime's camera facts name those)."""
+    if not is_ours(release_answer):
+        return {}
+    text = release_answer[1]
+    version = firmware_pin.parse_release(text).get("UHYLIANT_VERSION", "")
+    update = firmware_pin.update_for(text) or {}
+    return {"version": version, "trusted": firmware_pin.release_ok(text), "update": update.get("label", "")}
+
+
+def software_text(features: dict) -> str:
+    """«Обладнання» → «ПЗ камери» on our firmware: «наша 0.2.1 · перевірена» / «… · є нова v0.2.2»; "" otherwise."""
+    soft = (features or {}).get("software") or {}
+    if not soft.get("version"):
+        return ""
+    short = soft["version"].split("-")[0]
+    if soft.get("update"):
+        return f"наша {short} · є нова {soft['update']}"
+    return f"наша {short} · " + ("перевірена" if soft.get("trusted") else "не перевірена")
+
+
 def audio_text(features: dict) -> str:
     audio = features.get("audio") or {}
     if not features:
         return "ще не перевірено"
+    if features.get("ours"):
+        return "у нашій прошивці звуку немає"
     if features.get("variant") == "fpv":
         return "у прошивці FPV звуку немає (потрібна Lite або Ultimate)"
     if not audio.get("supported"):
@@ -345,6 +389,14 @@ class CameraFeaturesRuntime(QObject):
     @Property(str, notify=changed)
     def audioText(self):
         return audio_text(self._features)
+
+    @Property(str, notify=changed)
+    def softwareText(self):
+        return software_text(self._features)
+
+    @Property(bool, notify=changed)
+    def softwareUpdate(self):
+        return bool(((self._features.get("software") or {}).get("update")))
 
     @Property(bool, notify=changed)
     def audioSupported(self):

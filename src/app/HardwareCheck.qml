@@ -43,6 +43,8 @@ QtObject {
  readonly property var software: {
   var f = typeof connectionsRuntime !== "undefined" && connectionsRuntime !== null && typeof devicesModel !== "undefined" && devicesModel !== null
     ? (connectionsRuntime.cameraFacts[devicesModel.activeId] || {}) : {}
+  var cf = typeof cameraFeatures !== "undefined" && cameraFeatures !== null ? cameraFeatures : null
+  if (cf && cf.softwareText !== "") return cf.softwareUpdate ? line("warn", "є нова прошивка камери") : line("ok")
   return f.firmware || f.variant || f.version ? line("ok") : line(setup ? "off" : "unknown", "версію ПЗ камери ще не прочитано")
  }
  readonly property var agent: {
