@@ -951,6 +951,22 @@ class GroupRuntime(QObject):
         passwords.set_group(main, body.get('gens'))
         return True
 
+    def set_camera_password(self, password):
+        """The owner's own camera password (camera_passwords.setOwnPassword) becomes the group's when this station
+        runs the group's server; the other stations get it at their next sync. True when it is the group's now."""
+        main = self._main_network()
+        passwords = getattr(self, 'camera_passwords', None)
+        if not main or passwords is None or self._account.mode != 'owner':
+            return False
+        try:
+            code, body = self._state.camera_password(self._state.node_id, password=password)
+        except (OSError, ValueError, KeyError):
+            return False
+        if code != 200 or not isinstance(body, dict):
+            return False
+        passwords.set_group(main, body.get('gens'))
+        return True
+
     def remove_camera(self, device_id):
         """«Втрачено»: the camera leaves the group's network (it can no longer reach the stations or the server).
         Returns 'closed', 'failed' or 'no-group' (the camera is not in a group network). Blocking: call it in

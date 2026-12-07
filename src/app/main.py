@@ -484,6 +484,16 @@ def main():
         group_network=lambda: group._main_network() or '',
     )
     group.camera_passwords = camera_passwords
+
+    def own_camera_password(password):
+        # The owner's own camera password becomes the group's too when this station runs the group's server.
+        import threading
+
+        threading.Thread(target=group.set_camera_password, args=(password,), daemon=True).start()
+
+    camera_passwords.on_own = own_camera_password
+    # A member of a group cannot set it: the group's server keeps the group's one password.
+    camera_passwords.may_set_own = lambda: not (group._main_network() and group._account.mode == 'member')
     # Our own camera firmware (own_firmware): the station's SSH key (cameras with ours take keys only). Which firmware
     # a camera gets is asked in «Додавання камери» every time (owner, 2026-12-07).
     from station_ssh_key import StationSshKey
@@ -992,6 +1002,7 @@ def main():
         ('linkDiagnostics', links),
         ('stationBackup', backup),
         ('dataTransfer', transfer),
+        ('cameraPasswords', camera_passwords),
         ('pairingRegistry', pairing),
         ('mavlinkRuntime', m),
         ('mspSerial', msp_serial),

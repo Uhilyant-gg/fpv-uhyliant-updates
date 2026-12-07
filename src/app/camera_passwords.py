@@ -13,6 +13,12 @@ change is known and changed when it next answers.
 at its next check on the ground (camera_prepare, every 5 minutes, never while armed); the older passwords stay as
 logins, so no camera is ever locked out.
 
+The owner's own password (owner, 2026-12-07: «поки на всіх камерах буде пароль …, потім приймемо інше рішення»):
+typed by the owner in «Акаунт» → «Пароль камер», kept in Credential Manager (``camera/own``), never in the code (the
+repo is public). While it is set it is the password every camera gets (the group's too, when this station runs the
+group's server: group_runtime.set_camera_password); the random ones stay as logins; «Втрачено» changes nothing then
+(the owner chose this password). No copy is asked for: the owner knows it.
+
 Nothing can lock the station out: the password is stored BEFORE any camera is changed, a camera is changed with a
 login that works today, and only a login that worked with the new one is noted as «on».
 """
@@ -32,9 +38,12 @@ USER = "root"
 PREFIX = "camera/"
 STATION = PREFIX + "station"
 GROUP = PREFIX + "group"
+OWN = PREFIX + "own"  # the owner's own password for all cameras, typed in «Акаунт» (owner, 2026-12-07)
 KEEP = 8  # older passwords kept as logins (cameras that missed a change)
 # Letters and digits only: nothing a shell or a web form could take apart.
-ALPHABET = "abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+ALPHABET = "abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # made by the station: no look-alikes
+# What a camera password may be made of (one the owner typed too): letters and digits only.
+ALLOWED = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
 
 
 def new_password(length=20) -> str:
@@ -42,7 +51,7 @@ def new_password(length=20) -> str:
 
 
 def valid(password) -> bool:
-    return isinstance(password, str) and 8 <= len(password) <= 64 and all(c in ALPHABET for c in password)
+    return isinstance(password, str) and 8 <= len(password) <= 64 and all(c in ALLOWED for c in password)
 
 
 def clean_gens(gens) -> list:
@@ -55,7 +64,7 @@ def clean_gens(gens) -> list:
 
 
 def change_command(password: str) -> str:
-    if not password or any(c not in ALPHABET for c in password):
+    if not password or any(c not in ALLOWED for c in password):
         raise ValueError("password")
     return (
         f"printf 'root:%s\\n' '{password}' | chpasswd 2>/dev/null"
@@ -85,6 +94,9 @@ class CameraPasswords(QObject):
         # The station's SSH key (station_ssh_key) for cameras with our firmware, set by main: first for a camera known
         # to run ours, last for the others (one extra login try only when nothing else worked).
         self.ssh_key = None
+        # Set by main: the owner's own password goes to the group's server too (this station runs it).
+        self.on_own = None
+        self.may_set_own = lambda: True
         self._shell, self._fallback = shell, fallback
         self._on_change = on_change
         self._clock = clock
@@ -122,9 +134,13 @@ class CameraPasswords(QObject):
         record = self._get(GROUP)
         return clean_gens(record.get("gens")) if network and record.get("net") == network else []
 
+    def _own(self) -> str:
+        own = self._get(OWN).get("p")
+        return own if valid(own) else ""
+
     def _gens(self) -> list:
-        """Every known password, newest first: the group's (while in that group), then the station's."""
-        out = []
+        """Every known password, newest first: the owner's own, the group's (while in that group), the station's."""
+        out = [self._own()] if self._own() else []
         for gen in reversed(self._group_gens()):
             out.append(gen["p"])
         for gen in reversed(self._station_gens()):
@@ -135,6 +151,9 @@ class CameraPasswords(QObject):
     def current(self, create=True) -> str:
         """The password every camera should have now: the group's in a group, else the station's (made and stored
         first when there is none; '' without Credential Manager)."""
+        own = self._own()
+        if own:
+            return own
         group = self._group_gens()
         if group:
             return group[-1]["p"]
@@ -160,6 +179,28 @@ class CameraPasswords(QObject):
             return False
         self.changed.emit()
         return True
+
+    # --- the owner's own password (Акаунт → Пароль камер) ------------------------------------------------
+    @Property(bool, notify=changed)
+    def ownPassword(self):
+        return bool(self._own())
+
+    @Slot(str, result=str)
+    def setOwnPassword(self, password) -> str:
+        """'' when stored (every camera gets it at its next check on the ground), else why not (Ukrainian)."""
+        password = str(password or "")
+        if not valid(password):
+            return "Від 8 до 64 знаків: лише латинські літери й цифри."
+        if not self.may_set_own():
+            return "Ви учасник групи: пароль камер задає власник групи."
+        if not self.available:
+            return "Сховище паролів Windows недоступне."
+        if not self._put(OWN, {"p": password, "at": int(self._clock())}):
+            return "Не вдалося зберегти пароль."
+        if self.on_own is not None:
+            self.on_own(password)
+        self.changed.emit()
+        return ""
 
     def new_station_password(self) -> bool:
         """«Втрачено» outside a group: a new password at once (stored before any camera is changed)."""
