@@ -10,7 +10,6 @@ remembered (trust on first use); afterwards a different key is refused.
 
 from __future__ import annotations
 
-import hashlib
 import ipaddress
 import re
 import threading
@@ -105,10 +104,10 @@ _refused_lock = threading.Lock()
 
 
 def _login_mark(host, username, secret) -> tuple:
-    """Which login this is, without keeping the secret itself (a hash of it; the station's key by name)."""
+    """Which login this is (in memory only, like the login itself; the station's key by name)."""
     if getattr(secret, "pkey", None) is not None:
         return (host, username, "key")
-    return (host, username, hashlib.sha256(str(secret).encode("utf-8", "replace")).hexdigest())
+    return (host, username, "password", secret)
 
 
 def _refused_recently(mark) -> bool:
