@@ -835,8 +835,10 @@ Item {
            Text {
             objectName: "cameraNoZeroTier"
             readonly property var facts: typeof connectionsRuntime !== "undefined" && connectionsRuntime !== null ? (connectionsRuntime.cameraFacts[cameraCell.cameraId] || {}) : {}
-            readonly property string why: typeof cameraPrepare !== "undefined" && cameraPrepare !== null ? ((cameraPrepare.states, cameraPrepare.preparedFor(cameraCell.cameraId)).zerotier || "") : ""
-            visible: facts.ztInstalled === false
+            readonly property var prepared: typeof cameraPrepare !== "undefined" && cameraPrepare !== null ? (cameraPrepare.states, cameraPrepare.preparedFor(cameraCell.cameraId)) : ({})
+            readonly property string why: prepared.zerotier || ""
+            // Our firmware has no ZeroTier on purpose (WireGuard only, owner 10Б): no warning for it.
+            visible: facts.ztInstalled === false && !prepared.ours && why !== "none"
             text: "⚠ На камері немає ZeroTier" + (why === "no-space" ? " (не вистачило місця, щоб встановити)" : why === "failed" ? " (не вдалося встановити, спробую при наступній підготовці)" : "") + ": «Через ZeroTier» і мережа групи з нею не працюють, лише локальна мережа"
             color: theme.warn; font.pixelSize: 11; font.bold: true
             wrapMode: Text.WordWrap; Layout.fillWidth: true
