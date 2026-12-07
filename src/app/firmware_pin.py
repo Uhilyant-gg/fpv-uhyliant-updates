@@ -31,18 +31,19 @@ PINNED = {
 # Our own firmware (fpv-uhyliant-firmware, docs/OWN_FIRMWARE_PLAN_UA.md) per chip, from that repository's Releases;
 # accepted next to the official pin (owner, 2026-12-06: the choice «Наша / Офіційна» is only for comparing them).
 OWN = {
-    # v0.1.0 (2026-12-07): the first test image, NOT verified on a real camera yet (test day).
+    # v0.2.0 (2026-12-07): IR-cut through the agent, picture-in-picture with a USB camera, WireGuard; a test image,
+    # NOT verified on a real camera yet (test day).
     "ssc30kq": {
         "platform": "ssc30kq",
         "sensor": "imx335",
         "variant": "uhyliant",
         "channel": "pinned",
-        "build": "v0.1.0",
-        "version": "0.1.0-8a30714",
-        "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/v0.1.0/"
+        "build": "v0.2.0",
+        "version": "0.2.0-a1261e7",
+        "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/v0.2.0/"
         "openipc.ssc30kq-nor-uhyliant-split.tgz",
-        "sha256": "e9e6f026bb793b57332a402a3f36458d91b72e6d632df62f6bdb8244cc99ef6c",
-        "size": 6703161,
+        "sha256": "ac38a3d8940268bb7554228eb1e2de78d86875c2cea7267f93d37421d4f671e5",
+        "size": 6809844,
     },
 }
 OWN_RELEASES = "/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/"
