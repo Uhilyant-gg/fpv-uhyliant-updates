@@ -731,6 +731,19 @@ def main():
         PERSONAL_DATA / 'extra-windows.json',
         host_resolver=connections.host_for,
     )
+    # The zone follows the ground the pilot right-clicked (owner, 2026-12-07): tracked in the picture itself.
+    import zone_tracker
+
+    zone_runtime = zone_tracker.ZoneTrackerRuntime(app)
+    zone_tracker.install(zone_runtime)
+    extra_windows.zoneAimed.connect(zone_runtime.aim)
+
+    def _sync_zone_tracking():
+        z = extra_windows.zone
+        zone_runtime.set_active(extra_windows.zoneOpen, z['x'], z['y'])
+
+    extra_windows.changed.connect(_sync_zone_tracking)
+    _sync_zone_tracking()
     video_preset_runtime = video_presets.VideoPresetsRuntime(
         video_presets.VideoPresetStore(ACCOUNT_DATA / 'video-presets.json'),
         d,
@@ -1037,6 +1050,7 @@ def main():
         ('pcNetwork', pc_network),
         ('videoFirewall', video_firewall),
         ('extraWindows', extra_windows),
+        ('zoneTracker', zone_runtime),
         ('starlinkDish', starlink_dish),
         ('cameraFeatures', camera_features),
         ('cameraAudio', camera_audio),
@@ -1091,6 +1105,7 @@ def main():
     harness.mark('qml-load-complete')
 
     def shutdown():
+        zone_runtime.shutdown()
         # First, while the camera's login still works: stop (on the ground) or forget the camera agent.
         camera_agent.close()
         group.shutdown()
