@@ -1,4 +1,4 @@
-"""«Сценарії» on the flight screen: only for the virtual camera, which answers on its own port 8099."""
+"""The virtual camera is recognised only on its own port 8099, and only it gives its test firmware."""
 
 from __future__ import annotations
 
@@ -6,11 +6,7 @@ import io
 import json
 import unittest
 
-from PySide6.QtCore import QCoreApplication
-
 import virtual_camera_link as v
-
-app = QCoreApplication.instance() or QCoreApplication([])
 
 STATE = {
     "virtual": True,
@@ -41,35 +37,6 @@ class Tests(unittest.TestCase):
         self.assertEqual(
             v.fetch_state("192.168.1.10", lambda u, timeout: io.BytesIO(json.dumps(STATE).encode())), STATE
         )
-
-    def test_panel_shows_scenarios_and_switches_them_on_the_camera(self):
-        host = ["192.168.1.10"]
-        sent = []
-        state = json.loads(json.dumps(STATE))
-        r = v.VirtualCameraRuntime(
-            lambda: host[0],
-            run_async=False,
-            fetch=lambda h: state if h == "192.168.1.10" else None,
-            send=lambda h, text: sent.append((h, text)) or "Сценарій «Політ»: увімкнено",
-        )
-        r.refresh()
-        self.assertTrue(r.available)
-        self.assertEqual(r.activeCount, 1)
-        self.assertIn("RTL", r.summary)
-        self.assertIn("412", r.summary)
-        r.toggle("flight")
-        r.toggle("noGps")
-        self.assertEqual(sent, [("192.168.1.10", "сценарій flight"), ("192.168.1.10", "сценарій noGps вимк")])
-        self.assertIn("Політ", r.message)
-        r.clearAll()
-        self.assertEqual(sent[-1][1], "сценарій усі вимк")
-        r.toggle("unknown")
-        self.assertEqual(len(sent), 3)
-        host[0] = "192.168.1.20"  # another camera, not a virtual one: the panel goes
-        r.refresh()
-        self.assertFalse(r.available)
-        self.assertEqual(r.scenarios, [])
-        r.stop()
 
 
 if __name__ == "__main__":

@@ -95,7 +95,6 @@ class RouteAwareDevices(LegacyDevices):
         self._manual_message = ""
         self._manual_worker = None
         self._manual_requested_host = ""
-        self.simulator_host = lambda: ""
         self.discoveryChanged.connect(self.scanStateChanged)
         self._init_discovery_history()
 
@@ -117,10 +116,6 @@ class RouteAwareDevices(LegacyDevices):
 
     def _known_hosts(self):
         hosts = {host for item in self._items if (host := _safe_private_host(item.get("host", "")))}
-        # The running camera-simulator (virtual_camera_launch): the WSL subnet is never swept, so its address is
-        # asked directly.
-        if simulator := _safe_private_host(self.simulator_host()):
-            hosts.add(simulator)
         with self._connect() as db:
             for row in db.execute("SELECT host FROM discovery_history ORDER BY last_seen DESC"):
                 host = _safe_private_host(row[0])

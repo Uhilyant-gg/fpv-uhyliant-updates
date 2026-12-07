@@ -357,19 +357,10 @@ def run(host, log=print) -> bool:
     log("1. Пошук")
     import threading
 
-    # «Камера-симулятор → Запустити» (virtual_camera_launch): the station sees the running camera by its log's
-    # address and its own answer, and the search asks that address although the WSL subnet is never swept.
-    import virtual_camera_launch
-
-    launch_data = Path(tempfile.mkdtemp(prefix="vcam-launch-"))
-    (launch_data / "camera.log").write_text(f"Віртуальна камера працює: {host} (MAC x)\n", encoding="utf-8")
-    launcher = virtual_camera_launch.VirtualCameraLauncher(
-        available=True, run=lambda *a, **k: (0, ""), data=launch_data, run_async=False
-    )
-    launcher.refresh()
-    t.check("станція бачить запущений симулятор", launcher.state == "running" and launcher.host == host, launcher.line)
-    planned = route_discovery.plan_targets([], [], [launcher.running_host()])
-    t.check("пошук питає адресу симулятора", planned == [host], planned)
+    # The WSL / CI subnet is never swept: the search asks the camera's address directly, as for a saved address
+    # or «Вказати IP».
+    planned = route_discovery.plan_targets([], [], [host])
+    t.check("пошук питає адресу камери", planned == [host], planned)
 
     found = route_discovery.attach_macs([route_discovery.fingerprint(host, threading.Event())])[0]
     t.check("станція впізнає OpenIPC", found["openipc"] and found["identityVerified"], found["evidence"])
