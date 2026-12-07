@@ -59,6 +59,7 @@ QtObject {
  // Our firmware: «cloud» is the group's WireGuard hub on this PC (wireguard_hub), not ZeroTier.
  readonly property bool wg: kind === "cloud" && rtKnown && deviceId !== "" && connectionsRuntime.wireguardFor(deviceId) === true
  readonly property bool hubKnown: typeof wireguardHub !== "undefined" && wireguardHub !== null
+ readonly property bool groupKnown: typeof groupServer !== "undefined" && groupServer !== null
  readonly property var hubReach: hubKnown ? (wireguardHub.reach || ({})) : ({})
  // Why drones cannot reach the hub from the internet (CGNAT without IPv6: no relay, owner's decision 9), or "".
  readonly property string wgProblem: !wg ? "" : (!hubKnown || wireguardHub.state !== "ready" ? "WireGuard: " + (hubKnown ? wireguardHub.message : "не налаштовано")
@@ -194,6 +195,8 @@ QtObject {
    else if (dishKnown && (kind === "starlink") && starlinkDish.reason) out.push(row("Starlink", starlinkDish.reason))
    if (kind === "cloud" && !wg) out.push(row("ZeroTier", ztText))
    if (wg) out.push(row("WireGuard", hubKnown ? (wireguardHub.state === "ready" ? (hubReach.message || "хаб працює") : wireguardHub.message) : "—"))
+   // A WireGuard group (owner, 2026-12-07): its hub (the group server) works or does not answer.
+   if (groupKnown && groupServer.networkKind === "wireguard" && groupServer.wireguardText) out.push(row("WireGuard групи", groupServer.wireguardText))
    if (ipv6.text) out.push(row("IPv6", ipv6.text))
   } else if (key === "internet" || (key === "pc" && lan)) {
    if (key === "internet") out.push(row("Інтернет ПК", doctor.internet === true ? "є" : (doctor.internet === false ? "немає · перевірте роутер або провайдера" : "перевіряю…")))

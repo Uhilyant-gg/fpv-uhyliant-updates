@@ -209,6 +209,8 @@ def test_windows_backend_writes_public_keys_and_runs_the_task(tmp_path):
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
     backend = wh.WindowsHub(env={"ProgramFiles": str(tmp_path / "pf"), "ProgramData": str(tmp_path / "data")}, run=run)
+    assert not backend.installed()  # scripts of an older station: set up again (one «Так»)
+    (request / "version.txt").write_text(wh.SCRIPT_VERSION + "\n")
     assert backend.installed() and backend.public_key() == HUB
     assert backend.apply(f"peer {key(1)} 10.47.1.0\n") == (True, "ok 1")
     assert (request / "peers.txt").read_text() == f"peer {key(1)} 10.47.1.0\n"
@@ -333,3 +335,88 @@ def test_hub_refuses_odd_member_requests(tmp_path):
         wh.client_request(HUB, "x:1", first)
     with pytest.raises(ValueError):
         wh.client_request(HUB, "1.2.3.4:5", "10.47.1.0")
+
+
+# --- a WireGuard group (owner, 2026-12-07) -------------------------------------------------------------------------
+def test_group_reach_is_checked_before_anything_is_installed(tmp_path):
+    runtime = hub(tmp_path, FakeBackend(installed=False))
+    assert runtime.groupReach == {}
+    runtime.checkGroupReach()
+    assert runtime.groupReach["ok"] and runtime.groupReach["state"] == "upnp"
+    assert runtime.endpoints() == ["203.0.113.5:51847", "192.168.1.10:51847"], "the same answer serves the cameras"
+    cgnat = hub(
+        tmp_path, reach=lambda: {"state": "cgnat", "ok": False, "message": wh.REACH_TEXT["cgnat"], "endpoints": []}
+    )
+    cgnat.checkGroupReach()
+    assert not cgnat.groupReach["ok"] and "недосяжний" in cgnat.groupReach["message"]
+
+    def broken():
+        raise OSError("no network")
+
+    offline = hub(tmp_path, reach=broken)
+    offline.checkGroupReach()
+    assert offline.groupReach["state"] == "no-internet" and not offline.groupReach["ok"]
+    linux = hub(tmp_path)
+    linux._platform, linux._backend = "linux", None
+    linux.checkGroupReach()
+    assert linux.groupReach["state"] == "unsupported" and not linux.groupReach["ok"]
+
+
+def test_hub_keeps_the_groups_lobby_and_member_stations(tmp_path):
+    backend = FakeBackend()
+    runtime = hub(tmp_path, backend)
+    runtime.camera_config("cam-a", key(1), ["203.0.113.5:51847"])
+    assert runtime.set_lobby(key(90))
+    assert backend.requests[-1] == f"peer {key(1)} 10.47.1.0\nlobby {key(90)}\n"
+    assert runtime.add_station("abcdef0123", key(2)) == "10.47.0.2"
+    assert backend.requests[-1].endswith(f"peer {key(2)} 10.47.0.2\nlobby {key(90)}\n")
+    assert runtime.station_of("10.47.0.2") == "abcdef0123" and runtime.station_of("10.47.1.0") == ""
+    assert runtime.add_station("bad", "nope") == ""
+    # kept across a restart of the station
+    again = hub(tmp_path, backend)
+    assert again.lobby() == key(90) and again.station_of("10.47.0.2") == "abcdef0123"
+    assert again.remove_station("abcdef0123") and again.station_of("10.47.0.2") == ""
+    assert again.set_lobby("") is True and "lobby" not in backend.requests[-1]
+    assert not again.set_lobby("not a key")
+
+
+def test_a_station_enters_the_lobby_and_then_its_own_place(tmp_path):
+    backend = MemberBackend()
+    runtime = hub(tmp_path, backend, member=True)
+    assert runtime.state == "joining"
+    assert runtime.enter_lobby(key(91), HUB, "203.0.113.5:51847")
+    assert backend.requests[-1] == f"join {key(91)} {HUB} 203.0.113.5:51847\n"
+    assert not runtime.enter_lobby(key(91), HUB, "nowhere")
+    wg = {"address": "10.47.0.2", "hubKey": HUB, "endpoints": ["203.0.113.5:51847"], "endpoint": "203.0.113.5:51847"}
+    assert runtime.connect_group(wg)
+    assert backend.requests[-1] == f"hub {HUB} 203.0.113.5:51847 10.47.0.2\n"
+    assert runtime.state == "ready" and runtime.own_address() == "10.47.0.2" and runtime.own_key() == key(150)
+    runtime.leave_group_tunnel()
+    assert runtime.state == "joining" and runtime.own_address() == ""
+
+
+def test_apply_script_knows_the_lobby_lines():
+    assert r"'^lobby (?<k>[A-Za-z0-9+/]{43}=)$'" in wh.APPLY_SCRIPT
+    assert "'^join (?<p>[A-Za-z0-9+/]{43}=) (?<k>[A-Za-z0-9+/]{43}=)" in wh.APPLY_SCRIPT
+    assert "AllowedIPs = 10.46.0.2/32" in wh.APPLY_SCRIPT and "$allowed = '10.47.0.1/32'" in wh.APPLY_SCRIPT
+    assert "-LocalPort 47600 -RemoteAddress 10.46.0.0/15" in wh.ELEVATED_SCRIPT
+    with pytest.raises(ValueError):
+        wh.lobby_request(key(1), HUB, "1.2.3.4")
+
+
+def test_ensure_ready_sets_the_hub_up_once(tmp_path):
+    backend = FakeBackend(installed=False)
+    runtime = hub(tmp_path, backend, download=lambda u, t: t.write_bytes(b"x"), verify=lambda p: True)
+    assert runtime.ensure_ready(sleep=lambda s: None) and len(backend.setups) == 1
+    assert runtime.ensure_ready() and len(backend.setups) == 1, "already set up: nothing asked again"
+
+    class Refused(FakeBackend):
+        def setup(self, msi, run=None):
+            return -1
+
+    refused = hub(
+        tmp_path / "r", Refused(installed=False), download=lambda u, t: t.write_bytes(b"x"), verify=lambda p: True
+    )
+    ticks = iter(range(10_000))
+    assert not refused.ensure_ready(sleep=lambda s: None, clock=lambda: next(ticks))
+    assert refused.state == "failed" and "дозволу" in refused.message

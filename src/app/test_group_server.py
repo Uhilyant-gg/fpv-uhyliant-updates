@@ -455,3 +455,148 @@ def test_a_zerotier_without_the_controller_is_named(tmp_path):
     state = GroupServerState(tmp_path / 'g.json', ctl, clock=lambda: 100, vault=FakeVault())
     assert state.create('Група', {'callsign': 'Сокіл', 'email': 's@x.com'}) == NO_CONTROLLER
     assert ctl.networks == {}
+
+
+# --- a WireGuard group (owner, 2026-12-07): no ZeroTier, this PC is the hub ------------------------------------------
+def wg_group(tmp_path, monkeypatch):
+    import group_server
+    import test_wireguard_hub as twh
+
+    backend = twh.FakeBackend()
+    hub = twh.hub(tmp_path, backend)
+    hub.checkReach()
+    monkeypatch.setattr(group_server, 'WIREGUARD_HUB', hub)
+    ctl = FakeController()
+    state = GroupServerState(tmp_path / 'g.json', ctl, vault=FakeVault())
+    assert state.create_wireguard('Група', {'callsign': 'Сокіл', 'email': 's@x.com'}, 'sokil-pass') == ''
+    return state, hub, backend, ctl
+
+
+def test_a_wireguard_group_needs_no_zerotier_and_its_code_carries_the_hub(tmp_path, monkeypatch):
+    import test_wireguard_hub as twh
+
+    state, hub, backend, ctl = wg_group(tmp_path, monkeypatch)
+    assert state.ready and state.wireguard and ctl.networks == {} and ctl.joined == set(), 'nothing of ZeroTier'
+    code = state.invite()
+    info = invite_code.parse_wireguard(code)
+    assert info['hubKey'] == twh.HUB and info['endpoints'] == ['203.0.113.5:51847', '192.168.1.10:51847']
+    lobby_public = invite_code.lobby_keys(info['secret'])[1]
+    assert backend.requests[-1].endswith(f'lobby {lobby_public}\n'), 'whoever has the code may enter the lobby'
+    assert state.members()[0]['role'] == 'owner' and state.members()[0]['wgAddress'] == '10.47.0.1'
+    # kept across a restart (the secret sealed with the vault)
+    again = GroupServerState(tmp_path / 'g.json', ctl, vault=state.sealed.vault)
+    assert again.ready and again.invite() == code
+    state.new_code()
+    assert state.invite() != code
+
+
+def test_a_station_joins_a_wireguard_group_through_the_lobby(tmp_path, monkeypatch):
+    import group_server
+    import test_wireguard_hub as twh
+
+    state, hub, backend, _ = wg_group(tmp_path, monkeypatch)
+    secret = invite_code.parse_wireguard(state.invite())['secret']
+    body = {'secret': secret, 'callsign': 'Орел', 'email': 'o@x.com', 'password': 'orel-pass-1', 'wgKey': twh.key(5)}
+    assert state.request(group_server.LOBBY, dict(body, secret='00' * 10))[0] == 403
+    assert state.request(group_server.LOBBY, dict(body, wgKey='nope'))[0] == 400
+    code, answer = state.request(group_server.LOBBY, body)
+    rid = answer['requestId']
+    assert code == 200 and answer['status'] == 'pending'
+    assert state.request_status(group_server.LOBBY, rid)[1]['status'] == 'pending'
+    assert state.decide(rid, True)
+    node = group_server.wg_node(twh.key(5))
+    status = state.request_status(group_server.LOBBY, rid)[1]
+    assert status['status'] == 'approved' and status['network'] == 'wireguard' and status['wgAddress'] == '10.47.0.2'
+    assert status['hubKey'] == twh.HUB and status['serverNode'] == state.node_id
+    assert f'peer {twh.key(5)} 10.47.0.2' in backend.requests[-1], 'the hub took the station'
+    # who is who over the tunnel: the lobby reaches only the join request
+    node_of, member_of = group_server.node_resolver(state), group_server.member_resolver(state)
+    assert node_of('10.46.0.2') == group_server.LOBBY and member_of('10.46.0.2') == ''
+    assert node_of('10.47.0.2') == node and member_of('10.47.0.2') == node
+    assert node_of('10.47.0.9') == '' and node_of('192.168.1.5') == ''
+    # the same pilot on another PC: the password is enough, a place of its own at once
+    code, other = state.request(group_server.LOBBY, dict(body, wgKey=twh.key(6), stationName='Ноутбук'))
+    assert code == 200 and other['status'] == 'approved' and other['wgAddress'] == '10.47.0.3'
+    # a removed station loses the hub at once
+    assert state.remove(node)
+    assert member_of('10.47.0.2') == '' and f'peer {twh.key(5)}' not in backend.requests[-1]
+    # the ZeroTier-only calls are refused in a WireGuard group
+    assert state.authorize_camera(state.node_id, '1122334455')[0] == 400
+    assert not state.offer_transfer(group_server.wg_node(twh.key(6)))
+    # deleting the group: the lobby and its stations come off the hub, the station's own cameras stay
+    hub.camera_config('cam-a', twh.key(1), ['203.0.113.5:51847'])
+    assert state.delete_networks() == [] and not state.ready
+    assert backend.requests[-1] == f'peer {twh.key(1)} 10.47.1.0\n'
+
+
+def test_wireguard_join_end_to_end(tmp_path, monkeypatch):
+    import group_server
+    import test_wireguard_hub as twh
+    from group_client import WireGuardJoin
+
+    state, hub, backend, _ = wg_group(tmp_path, monkeypatch)
+    handler = make_handler(state, lambda address: group_server.LOBBY if address == '127.0.0.1' else '')
+    server = ThreadingHTTPServer(('127.0.0.1', 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    port = server.server_address[1]
+    import group_client
+
+    def http(method, url, body=None, timeout=5):
+        assert url.startswith('http://10.47.0.1:47600/')
+        return group_client.http_json(method, f'http://127.0.0.1:{port}/' + url.split('/', 3)[3], body)
+
+    def sleep(seconds):
+        pending = state.pending()
+        if pending:
+            state.decide(pending[0]['requestId'], True)
+
+    member_backend = twh.MemberBackend()
+    member = twh.hub(tmp_path / 'm', member_backend, member=True)
+    reports = []
+    result = WireGuardJoin(member, http=http, sleep=sleep).run(
+        state.invite(),
+        {'callsign': 'Орел', 'email': 'o@x.com', 'password': 'orel-pass-1'},
+        lambda *a: reports.append(a[0]),
+    )
+    # the lobby reaches nothing else of the group
+    assert group_client.http_json('GET', f'http://127.0.0.1:{port}/v1/cameras')[0] == 403
+    assert group_client.http_json('GET', f'http://127.0.0.1:{port}/v1/wg/info')[0] == 403
+    server.shutdown()
+    assert result['status'] == 'approved' and result['network'] == 'wireguard', reports
+    assert result['wg']['address'] == '10.47.0.2' and result['wg']['endpoint'] == '203.0.113.5:51847'
+    assert result['serverNode'] == state.node_id and result['serverName'] == 'Група'
+    lobby_private = invite_code.lobby_keys(invite_code.parse_wireguard(state.invite())['secret'])[0]
+    assert member_backend.requests[0] == f'join {lobby_private} {twh.HUB} 203.0.113.5:51847\n'
+    assert member_backend.requests[-1] == f'hub {twh.HUB} 203.0.113.5:51847 10.47.0.2\n'
+    assert member.state == 'ready' and reports[-1] == 'approved' and 'waiting' in reports
+
+
+def test_a_silent_hub_address_is_skipped_and_a_dead_server_named(tmp_path, monkeypatch):
+    import test_wireguard_hub as twh
+    from group_client import WireGuardJoin
+
+    secret = invite_code.new_wireguard_secret()
+    code = invite_code.make_wireguard(secret, twh.HUB, ['203.0.113.5:51847', '192.168.1.10:51847'])
+    tried = []
+
+    def http(method, url, body=None, timeout=5):
+        if url.endswith('/v1/hello'):
+            tried.append(backend.requests[-1].split()[-1])
+            if tried[-1] == '192.168.1.10:51847':
+                return 200, {}
+            raise OSError('no answer')
+        return 200, {'status': 'approved', 'wgAddress': '10.47.0.4', 'hubKey': twh.HUB, 'serverName': 'Г'}
+
+    backend = twh.MemberBackend()
+    member = twh.hub(tmp_path, backend, member=True)
+    result = WireGuardJoin(member, http=http, sleep=lambda s: None).run(code, {}, lambda *a: None)
+    assert result['status'] == 'approved' and result['wg']['endpoint'] == '192.168.1.10:51847'
+    assert set(tried) == {'203.0.113.5:51847', '192.168.1.10:51847'}
+
+    def silent(method, url, body=None, timeout=5):
+        raise OSError('no answer')
+
+    reports = []
+    result = WireGuardJoin(member, http=silent, sleep=lambda s: None).run(code, {}, lambda *a: reports.append(a))
+    assert result['status'] == 'failed' and 'не відповідає' in reports[-1][1]
+    assert WireGuardJoin(member).run('W123', {}, lambda *a: None)['status'] == 'failed'

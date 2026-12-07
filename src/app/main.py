@@ -431,6 +431,10 @@ def main():
     )
     _group_server.WIREGUARD_REMOVE = wireguard_hub.remove
     _group_server.WIREGUARD_HUB = wireguard_hub
+    # A WireGuard group (owner, 2026-12-07): the group's server is this hub, its members' stations its clients.
+    group.wireguard_hub = wireguard_hub
+    wireguard_hub.changed.connect(group.changed)
+    account.this_hub_key = wireguard_hub.own_key
 
     connections = ConnectionsRuntime(
         d,

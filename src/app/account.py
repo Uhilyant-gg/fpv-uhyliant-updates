@@ -95,6 +95,7 @@ class AccountRuntime(QObject):
         # never makes a second record of it (owner, 2026-12-05: a duplicate's removal broke the group).
         self.own_group_networks = lambda server_id: set()
         self.this_node = lambda: ''  # this PC's ZeroTier node ID (set by groupServer)
+        self.this_hub_key = lambda: ''  # this PC's WireGuard public key (set by main)
         self._registry = self._load(legacy_path)
         self._active = active or app_paths.active_id(self._registry)
         self._purge_removed()
@@ -574,10 +575,30 @@ class AccountRuntime(QObject):
 
         if mode != 'member':
             return ''
+        if invite_code.is_wireguard(code):
+            try:
+                return self.own_wireguard_reason(invite_code.parse_wireguard(code)['hubKey'])
+            except ValueError:
+                return ''
         try:
             return self.own_code_reason(invite_code.parse(code)[0])
         except ValueError:
             return ''
+
+    def own_wireguard_reason(self, hub_key):
+        """'' or why a WireGuard group's code makes no sense here: this PC is that group's hub (its server)."""
+        for s in self.all_servers():
+            wg = (s.get('server') or {}).get('wg') or {}
+            if s.get('mode') == 'member' and wg.get('hubKey') == hub_key:
+                name = (s.get('server') or {}).get('name') or ''
+                return 'Ця станція вже в цій групі' + (' «' + name + '»' if name else '') + '.'
+        try:
+            own = str(self.this_hub_key() or '')
+        except Exception:
+            own = ''
+        if own and own == hub_key:
+            return 'Цей комп’ютер — сервер цієї групи. Код запрошення потрібен іншим станціям.'
+        return ''
 
     def all_servers(self):
         """Every server saved on this station, of every account."""
@@ -628,14 +649,26 @@ class AccountRuntime(QObject):
         if mode == 'owner':
             server = {'name': _clean(extra) or 'Моя група'}
         elif mode == 'member':
-            try:
-                network, _secret = invite_code.parse(extra)
-            except ValueError:
-                return None, 'Код запрошення неправильний. Перевірте його.'
-            reason = self.own_code_reason(network)
-            if reason:
-                return None, reason
-            server = {'code': str(extra).strip().upper(), 'status': 'pending'}
+            if invite_code.is_wireguard(extra):
+                # A WireGuard group (owner, 2026-12-07): the code is long and pasted, kept without spaces.
+                try:
+                    hub_key = invite_code.parse_wireguard(extra)['hubKey']
+                except ValueError:
+                    return None, 'Код запрошення неправильний. Перевірте його.'
+                reason = self.own_wireguard_reason(hub_key)
+                if reason:
+                    return None, reason
+                code = ''.join(str(extra).split()).upper()
+                server = {'code': code, 'status': 'pending', 'network': 'wireguard'}
+            else:
+                try:
+                    network, _secret = invite_code.parse(extra)
+                except ValueError:
+                    return None, 'Код запрошення неправильний. Перевірте його.'
+                reason = self.own_code_reason(network)
+                if reason:
+                    return None, reason
+                server = {'code': str(extra).strip().upper(), 'status': 'pending'}
         entry = {'id': uuid.uuid4().hex[:12], 'mode': mode, 'created': int(time.time())}
         if server:
             entry['server'] = server
@@ -668,6 +701,14 @@ class AccountRuntime(QObject):
         self._last_created = entry['id']
         self.changed.emit()
         return ''
+
+    @Slot(str, str, result=bool)
+    def setGroupNetwork(self, server_id, network):
+        """The network of a group this station creates («Мережа групи», owner 2026-12-07): 'zerotier' / 'wireguard'."""
+        s = self._server(server_id)
+        if s is None or s.get('mode') != 'owner' or network not in ('zerotier', 'wireguard'):
+            return False
+        return self.update_server_for(server_id, network=network)
 
     @Slot(str, result=str)
     def makeGroup(self, name):

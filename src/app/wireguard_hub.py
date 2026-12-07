@@ -43,6 +43,11 @@ from PySide6.QtCore import Property, QMetaObject, QObject, Qt, QTimer, Signal, S
 NETWORK = ipaddress.ip_network("10.47.0.0/16")
 HUB_IP = "10.47.0.1"
 STATION_PREFIX = "station:"  # the hub's peers that are member stations (not cameras)
+# A WireGuard group's lobby (owner, 2026-12-07): whoever has the invitation code enters the hub with the lobby's key
+# (made from the code's secret, invite_code.lobby_keys) at this address, outside 10.47.0.0/16: the cameras and the
+# member stations drop anything from it (their hub allows only 10.47.0.0/16), so it reaches only this PC, where the
+# group server answers only the join request (group_server).
+LOBBY_IP = "10.46.0.2"
 PORT = 51847
 TUNNEL = "uhhub"
 KEEPALIVE_S = 15
@@ -148,10 +153,15 @@ class PeerBook:
                 self._save()
             return gone
 
-    def request_text(self) -> str:
-        """What the SYSTEM task reads: one «peer <public key> <address>» line per camera."""
+    def request_text(self, lobby="") -> str:
+        """What the SYSTEM task reads: one «peer <public key> <address>» line per camera (and member station), and the
+        group's lobby key (a WireGuard group) last."""
         with self._lock:
-            return "".join(f"peer {p['key']} {p['ip']}\n" for p in self._peers.values())
+            text = "".join(f"peer {p['key']} {p['ip']}\n" for p in self._peers.values())
+            keys = {p["key"] for p in self._peers.values()}
+        if valid_key(lobby) and lobby not in keys:
+            text += f"lobby {lobby}\n"
+        return text
 
 
 # --- what the camera is told (uhwg set on our firmware) ----------------------------------------------------------
@@ -186,6 +196,14 @@ def client_request(hub_key, endpoint, address) -> str:
     if not valid_key(hub_key) or not ENDPOINT.fullmatch(str(endpoint)) or not station_address(address):
         raise ValueError("bad hub")
     return f"hub {hub_key} {endpoint} {address}\n"
+
+
+def lobby_request(lobby_private, hub_key, endpoint) -> str:
+    """A station entering a WireGuard group's lobby: one «join <lobby private key> <hub key> <endpoint>» line. The
+    lobby's key is no secret beyond the invitation code (whoever has the code may enter the lobby)."""
+    if not valid_key(lobby_private) or not valid_key(hub_key) or not ENDPOINT.fullmatch(str(endpoint)):
+        raise ValueError("bad lobby")
+    return f"join {lobby_private} {hub_key} {endpoint}\n"
 
 
 def set_command(config: str) -> str:
@@ -277,7 +295,7 @@ def reachability(port, upnp, public_ip, lan_ip, ipv6=lambda: "") -> dict:
 
 # --- the hub itself -----------------------------------------------------------------------------------------------
 ELEVATED_SCRIPT = r"""
-param([string]$Msi, [string]$UserSid, [string]$Apply)
+param([string]$Msi, [string]$UserSid, [string]$Apply, [string]$Version)
 $ErrorActionPreference = 'Stop'
 if ($UserSid -notmatch '^S-1-5-21-[0-9-]+$') { exit 14 }
 if ($Msi) {
@@ -302,6 +320,9 @@ New-Item -ItemType Directory -Force -Path $prog | Out-Null
 Copy-Item -LiteralPath $Apply -Destination (Join-Path $prog 'apply.ps1') -Force
 Get-NetFirewallRule -DisplayName 'FPV Uhyliant WireGuard' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
 New-NetFirewallRule -DisplayName 'FPV Uhyliant WireGuard' -Direction Inbound -Protocol UDP -LocalPort 51847 -Action Allow -Profile Any | Out-Null
+# A WireGuard group: its server answers the member stations (and the lobby) over the tunnel only.
+Get-NetFirewallRule -DisplayName 'FPV Uhyliant WireGuard group' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+New-NetFirewallRule -DisplayName 'FPV Uhyliant WireGuard group' -Direction Inbound -Protocol TCP -LocalPort 47600 -RemoteAddress 10.46.0.0/15 -Action Allow -Profile Any | Out-Null
 $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + (Join-Path $prog 'apply.ps1') + '"')
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 2)
 Register-ScheduledTask -TaskName 'FPV Uhyliant WireGuard' -Action $action -Settings $settings -User 'SYSTEM' -RunLevel Highest -Force | Out-Null
@@ -312,6 +333,7 @@ $sched.GetFolder('\').GetTask('FPV Uhyliant WireGuard').SetSecurityDescriptor("D
 & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $prog 'apply.ps1')
 $state = Get-Content -Raw -LiteralPath (Join-Path $req 'state.txt') -ErrorAction SilentlyContinue
 if ($state -notlike 'ok*') { exit 12 }
+Set-Content -Encoding ascii -LiteralPath (Join-Path $req 'version.txt') -Value $Version
 exit 0
 """
 
@@ -329,12 +351,24 @@ try {
   $peers = @()
   $seen = @{}
   $client = $null
+  $lobby = $null
   $file = Join-Path $req 'peers.txt'
   if (Test-Path -LiteralPath $file) {
     foreach ($line in (Get-Content -LiteralPath $file -TotalCount 2000)) {
       if (-not $line.Trim()) { continue }
+      if ($line -match '^join (?<p>[A-Za-z0-9+/]{43}=) (?<k>[A-Za-z0-9+/]{43}=) (?<e>(\d{1,3}(\.\d{1,3}){3}|\[[0-9A-Fa-f:]+\]):\d{1,5})$') {
+        if ($client -or $peers.Count -or $lobby) { throw 'mixed lines' }
+        $client = @($Matches['k'], $Matches['e'], '10.46.0.2')
+        $key = $Matches['p']
+        continue
+      }
+      if ($line -match '^lobby (?<k>[A-Za-z0-9+/]{43}=)$') {
+        if ($client -or $lobby) { throw 'mixed lines' }
+        $lobby = $Matches['k']
+        continue
+      }
       if ($line -match '^hub (?<k>[A-Za-z0-9+/]{43}=) (?<e>(\d{1,3}(\.\d{1,3}){3}|\[[0-9A-Fa-f:]+\]):\d{1,5}) 10\.47\.0\.(?<c>\d{1,3})$') {
-        if ($client -or $peers.Count) { throw 'mixed lines' }
+        if ($client -or $peers.Count -or $lobby) { throw 'mixed lines' }
         $c = [int]$Matches['c']
         if ($c -lt 2 -or $c -gt 255) { throw 'bad address' }
         $client = @($Matches['k'], $Matches['e'], "10.47.0.$c")
@@ -349,15 +383,22 @@ try {
       $peers += , @($Matches[1], "10.47.$a.$b")
     }
   }
+  $bits = 16
   if ($client) {
     $address = $client[2]
-    $wgconf = "[Interface]`r`nPrivateKey = $key`r`n`r`n[Peer]`r`nPublicKey = $($client[0])`r`nEndpoint = $($client[1])`r`nAllowedIPs = 10.47.0.0/16`r`nPersistentKeepalive = 25`r`n"
+    $allowed = '10.47.0.0/16'
+    if ($address -eq '10.46.0.2') { $allowed = '10.47.0.1/32'; $bits = 32 }
+    $wgconf = "[Interface]`r`nPrivateKey = $key`r`n`r`n[Peer]`r`nPublicKey = $($client[0])`r`nEndpoint = $($client[1])`r`nAllowedIPs = $allowed`r`nPersistentKeepalive = 25`r`n"
   } else {
     $address = '10.47.0.1'
     $wgconf = "[Interface]`r`nPrivateKey = $key`r`nListenPort = 51847`r`n"
     foreach ($p in $peers) { $wgconf += "`r`n[Peer]`r`nPublicKey = $($p[0])`r`nAllowedIPs = $($p[1])/32`r`n" }
+    if ($lobby) {
+      if ($seen.ContainsKey($lobby)) { throw 'same key twice' }
+      $wgconf += "`r`n[Peer]`r`nPublicKey = $lobby`r`nAllowedIPs = 10.46.0.2/32`r`n"
+    }
   }
-  $full = $wgconf.Replace("PrivateKey = $key`r`n", "PrivateKey = $key`r`nAddress = $address/16`r`n")
+  $full = $wgconf.Replace("PrivateKey = $key`r`n", "PrivateKey = $key`r`nAddress = $address/$bits`r`n")
   $conf = Join-Path $hub 'uhhub.conf'
   $strip = Join-Path $hub 'uhhub.wg'
   Set-Content -Encoding ascii -LiteralPath $conf -Value $full
@@ -402,6 +443,9 @@ try {
 }
 """
 
+# The installed scripts' version: an older install (before the group's lobby) is set up again (one «Так»).
+SCRIPT_VERSION = hashlib.sha256((ELEVATED_SCRIPT + APPLY_SCRIPT).encode("utf-8")).hexdigest()[:16]
+
 SERVER_SETUP_TEXT = (
     "На ПК сервера групи WireGuard ще не налаштовано: там з’явився запит Windows — його треба один раз погодити"
     " («Так»). Далі дрони цієї станції літатимуть через інтернет самі."
@@ -428,7 +472,17 @@ class WindowsHub:
         self._run, self._sleep, self._clock = run, sleep, clock
 
     def installed(self) -> bool:
-        return (self._program / "WireGuard" / "wireguard.exe").is_file() and (self._request / "hub.pub").is_file()
+        return (
+            (self._program / "WireGuard" / "wireguard.exe").is_file()
+            and (self._request / "hub.pub").is_file()
+            and self.version() == SCRIPT_VERSION
+        )
+
+    def version(self) -> str:
+        try:
+            return (self._request / "version.txt").read_text(encoding="ascii", errors="ignore").strip()
+        except OSError:
+            return ""
 
     def wireguard_present(self) -> bool:
         return (self._program / "WireGuard" / "wg.exe").is_file()
@@ -482,7 +536,7 @@ class WindowsHub:
         script.write_text(ELEVATED_SCRIPT, encoding="utf-8-sig")
         apply.write_text(APPLY_SCRIPT, encoding="utf-8-sig")
         args = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)]
-        args += ["-Msi", str(msi or ""), "-UserSid", sid, "-Apply", str(apply)]
+        args += ["-Msi", str(msi or ""), "-UserSid", sid, "-Apply", str(apply), "-Version", SCRIPT_VERSION]
         outer = (
             "$a = $env:FPV_WG_ARGS | ConvertFrom-Json; "
             "try { $p = Start-Process powershell -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ArgumentList $a; "
@@ -558,6 +612,7 @@ class WireGuardHub(QObject):
     changed = Signal()
     _done = Signal(str, str)
     _reached = Signal("QVariantMap")
+    _groupReached = Signal("QVariantMap")
 
     def __init__(
         self,
@@ -577,6 +632,10 @@ class WireGuardHub(QObject):
         self._group_book = PeerBook(Path(peers_path).with_name("wireguard-group-peers.json") if peers_path else None)
         self._joined_path = Path(peers_path).with_name("wireguard-group.json") if peers_path else None
         self._joined = self._load_joined()
+        self._lobby_path = Path(peers_path).with_name("wireguard-lobby.json") if peers_path else None
+        self._lobby = self._load_lobby()
+        self._group_reach: dict = {}
+        self._group_reach_busy = False
         self._client_text = ""
         self._platform = platform or sys.platform
         self._backend = backend if backend is not None else (WindowsHub() if self._platform == "win32" else None)
@@ -594,6 +653,7 @@ class WireGuardHub(QObject):
         self._apply_lock = threading.Lock()
         self._done.connect(self._finish)
         self._reached.connect(self._reach_done)
+        self._groupReached.connect(self._group_reach_done)
         self._timer = QTimer(self)
         self._timer.setInterval(REACH_EVERY_S * 1000)
         self._timer.timeout.connect(self.checkReach)
@@ -714,7 +774,7 @@ class WireGuardHub(QObject):
             if self._backend is None:
                 return False, "no hub"
             self._client_text = ""
-            return self._backend.apply(self._book.request_text())
+            return self._backend.apply(self._book.request_text(self._lobby))
 
     # --- the group's hub, answering its members (the group's server station; any thread) ---
     def info(self) -> dict:
@@ -749,6 +809,180 @@ class WireGuardHub(QObject):
         if not self.camera_config(camera_id, key):
             return None
         return dict(self.info(), address=self._book.address_of(camera_id))
+
+    # --- a WireGuard group on this PC (owner, 2026-12-07): its lobby and its member stations ---
+    def _load_lobby(self) -> str:
+        try:
+            data = json.loads(self._lobby_path.read_text(encoding="utf-8")) if self._lobby_path else {}
+        except (OSError, ValueError):
+            data = {}
+        key = data.get("key") if isinstance(data, dict) else ""
+        return key if valid_key(key) else ""
+
+    def set_lobby(self, public_key) -> bool:
+        """The group's lobby key on the hub ("" takes it off); the hub applies it (any thread, blocking)."""
+        key = str(public_key or "").strip()
+        if key and not valid_key(key):
+            return False
+        self._lobby = key
+        if self._lobby_path is not None:
+            try:
+                self._lobby_path.parent.mkdir(parents=True, exist_ok=True)
+                tmp = self._lobby_path.with_suffix(".tmp")
+                tmp.write_text(json.dumps({"key": key}), encoding="utf-8")
+                os.replace(tmp, self._lobby_path)
+            except OSError:
+                pass
+        if self._backend is None or not self._backend.installed() or self._member():
+            return False
+        return self._apply()[0]
+
+    def lobby(self) -> str:
+        return self._lobby
+
+    def add_station(self, node, key) -> str:
+        """A member station of this PC's WireGuard group: its address here (10.47.0.n), the hub told in the background
+        (the owner's «Погодити» never waits for the SYSTEM task). "" for a bad key."""
+        try:
+            address = self._book.put(STATION_PREFIX + str(node), key, station=True)
+        except ValueError:
+            return ""
+        self._apply_later()
+        return address
+
+    def remove_station(self, node) -> bool:
+        gone = self._book.remove(STATION_PREFIX + str(node))
+        if gone:
+            self._apply_later()
+        return gone
+
+    def station_of(self, address) -> str:
+        """The member station (its node) at this tunnel address, or ""."""
+        for name, peer in self._book.items().items():
+            if name.startswith(STATION_PREFIX) and peer.get("ip") == str(address):
+                return name[len(STATION_PREFIX) :]
+        return ""
+
+    def _apply_later(self):
+        if self._backend is None or not self._backend.installed():
+            return
+        if self._run_async:
+            threading.Thread(target=self._apply, name="wireguard-apply", daemon=True).start()
+        else:
+            self._apply()
+
+    def ensure_ready(self, timeout=900, sleep=time.sleep, clock=time.monotonic) -> bool:
+        """For a worker thread: the hub set up on this PC (one «Так» from Windows the first time). True when ready."""
+        if self._backend is None:
+            return False
+        if self._backend.installed() and self._state != "installing":
+            return True
+        if not self._busy:
+            QMetaObject.invokeMethod(self, "install", Qt.QueuedConnection) if self._run_async else self.install()
+        start = clock()
+        end = start + timeout
+        started = self._busy
+        while clock() < end:
+            started = started or self._busy
+            if self._backend.installed() and self._state != "installing" and not self._busy:
+                return True
+            # a failure of this setup (not of an earlier one that the queued install has not replaced yet)
+            if self._state == "failed" and not self._busy and (started or clock() - start > 10):
+                return False
+            sleep(0.5)
+        return False
+
+    @Property("QVariantMap", notify=changed)
+    def groupReach(self):
+        """Can a WireGuard group live on this PC (a drone or a member station reach it from the internet)?
+        {state: checking/public/upnp/ipv6/manual/cgnat/no-internet/unsupported, ok, message}; {} before the check."""
+        return dict(self._group_reach)
+
+    @Slot()
+    def checkGroupReach(self):
+        """Checked for «Мережа групи» before anything is installed (the router's port opened by UPnP)."""
+        if self._platform != "win32" or self._backend is None:
+            self._group_reach = {
+                "state": "unsupported",
+                "ok": False,
+                "message": "WireGuard-група можлива лише на Windows.",
+            }
+            self.changed.emit()
+            return
+        if self._group_reach_busy:
+            return
+        self._group_reach_busy = True
+        self._group_reach = {"state": "checking", "ok": False, "message": "Перевіряю, чи досяжний цей ПК з інтернету…"}
+        self.changed.emit()
+
+        def work():
+            try:
+                result = self._reach_fn()
+            except Exception:  # noqa: BLE001 - shown as «no internet»
+                result = {"state": "no-internet", "ok": False, "message": REACH_TEXT["no-internet"], "endpoints": []}
+            self._groupReached.emit(result)
+
+        if self._run_async:
+            threading.Thread(target=work, name="wireguard-group-reach", daemon=True).start()
+        else:
+            work()
+
+    def _group_reach_done(self, result):
+        self._group_reach_busy = False
+        self._group_reach = dict(result)
+        if not self._member() and result.get("endpoints"):
+            self._reach = dict(result)  # the same answer for the hub's own cameras
+        self.changed.emit()
+
+    def enter_lobby(self, lobby_private, hub_key, endpoint) -> bool:
+        """A station joining a WireGuard group: its tunnel points at the group's hub with the lobby key (blocking)."""
+        if self._backend is None or not self._backend.installed():
+            return False
+        try:
+            text = lobby_request(lobby_private, hub_key, endpoint)
+        except ValueError:
+            return False
+        with self._apply_lock:
+            self._client_text = ""
+            return self._backend.apply(text)[0]
+
+    def own_key(self) -> str:
+        """This PC's own WireGuard public key (made by SYSTEM), whatever it is used for."""
+        return self._backend.public_key() if self._backend is not None else ""
+
+    def connect_group(self, wg: dict) -> bool:
+        """Approved in a WireGuard group: a client of its hub at the given address (blocking)."""
+        try:
+            text = client_request(wg["hubKey"], wg["endpoint"], wg["address"])
+        except (KeyError, ValueError):
+            return False
+        with self._apply_lock:
+            ok = self._backend is not None and self._backend.apply(text)[0]
+            self._client_text = text if ok else ""
+        if ok:
+            self._joined = {
+                "address": wg["address"],
+                "hubKey": wg["hubKey"],
+                "endpoints": list(wg.get("endpoints") or []),
+                "sig": "",
+                "endpoint": wg["endpoint"],
+            }
+            self._save_joined()
+            QMetaObject.invokeMethod(
+                self, "_emit_changed", Qt.QueuedConnection
+            ) if self._run_async else self.changed.emit()
+        return ok
+
+    @Slot()
+    def _emit_changed(self):
+        self.changed.emit()
+
+    def leave_group_tunnel(self):
+        """This PC no longer a client of another PC's hub (a WireGuard group left): the hub is this PC's own again."""
+        self._joined = {}
+        self._save_joined()
+        if self._backend is not None and self._backend.installed():
+            self._apply()
 
     # --- a member station: a client of the group's hub ---
     def _load_joined(self) -> dict:
