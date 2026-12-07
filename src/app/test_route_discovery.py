@@ -28,7 +28,9 @@ class RouteDiscoveryTests(unittest.TestCase):
 
     def test_routed_camera_regression(self):
         targets = plan_targets(
-            [{"name": "Wi-Fi", "network": "192.168.0.0/24"}], [{"name": "192.168.0.1", "network": "192.168.1.0/24"}]
+            [{"name": "Wi-Fi", "network": "192.168.0.0/24"}],
+            [{"name": "192.168.0.1", "network": "192.168.1.0/24"}],
+            names={},  # not this machine's adapters (a WSL-like one on the build machine is skipped)
         )
         self.assertIn("192.168.1.50", targets)
         self.assertIn("192.168.0.12", targets)
