@@ -255,6 +255,18 @@
   Owner: the program is only on his PC, in development — no migration of old records (delete and add again). The virtual camera's build
   (2.6.virtual) counts only for a camera answering as virtual (port 8099). Camera rows: «Перевірена версія
   2.6.12.05-lite» / «Прошивка не перевірена — перепрошийте». Test day: the real os-release fields on 2.6.12.05-lite.
+  UPDATE BY ONE PRESS (owner 2026-12-07 «Б»; NOT released, goes with 2.0.63; NOT verified on hardware): a trusted camera
+  (own/group mark) on an OLDER build of the pinned family (firmware_pin.update_for: ours by UHYLIANT_VERSION, official by
+  OPENIPC_VERSION + variant; a newer/foreign one = «Пристрої» as before) stays on the home screen: «Є нова прошивка vX ·
+  Оновити» (camera_prepare.blockFor state «update», flight blocked), red «Оновити» on the card / «⬆ Спершу оновіть
+  прошивку камери» → camera_add.update: ONE question (≈3 хв, без пропелерів), then sysupgrade WITHOUT -n (settings
+  kept: station keys, SSH host key, id, flash mark, WireGuard; camera_reflash.UPGRADE_KEEP; refused for room → once
+  with -n, uh_keys in U-Boot first), token in U-Boot → found at a new address (camera_refind) → «Підготовка» (pending
+  dropped when its own mark is back); never «adding»/«found», never while armed; not back in 4 min = «Камера не
+  повернулась…» + «Спробувати ще раз» on the card (looks again, never flashes twice). Video target + agent are set by
+  the station as at every start (S01uhforget clears them at boot anyway). Waybeam.json on the overlay shadows new image
+  defaults (black-box session). VIRTUAL_OWN = 0.1-virtual; e2e 10f: 0.0-virtual → «Оновити» → new address → ready,
+  video, agent.
   Only cameras exist as device kinds now (a Pi etc. gets the same rule when added). A newer build = change the pin
   after the virtual camera e2e + a test day on the real camera, released with the station.
 - OWN FIRMWARE (owner, 2026-12-06; decisions taken; built only after the current PRs → release → test day): plan
@@ -311,6 +323,15 @@
   on a real change; router ≤20×/s); the FC OSD is one picture «image://fcosd/<frame>/<rrggbb>/<outline>» drawn in Qt's
   image-loading thread (Image.asynchronous), told ≤15×/s and only when its text changed. test_telemetry_fields: GUI
   never waits >50 ms under a 2 s stream (measured 8 ms). Test day: the owner's drone with its OSD stream.
+- «ЧОРНА СКРИНЬКА» КАМЕРИ (owner «А + Б», 2026-12-07, after the SSC30KQ hung 3× with no ping until a power cycle; NOT
+  released, NOT verified on hardware): camera_journal.py = per-camera ring (50) of every station action (CameraShell
+  login/run/put incl. UART probes with port+baud, the agent's start, live video settings through the agent; a repeated
+  action keeps one line with its count; secrets hidden); camera_blackbox.py: an agent that answered goes silent 10 s
+  → TCP knock on port 22 (no login) → «Камера зникла» in «Звіти» (last 20 actions, seconds before the loss, last
+  state from the agent); when it answers: «повернулась через N с, uptime M с» + /tmp/uh-lastboot.log after a restart
+  (our firmware, fpv-uhyliant-firmware PR #6: pstore/ramoops at 0x25000000 + reset reason + pmsg log + flash copy
+  1×/min, and the hardware WATCHDOG armed 15 s — it was inactive: nobody held it without Majestic), else logread.
+  Not in the ring yet: fc_link's MSP/MAVLink reader start (its own exec_command; PR #380 was open there).
 - FC SEARCH ON EVERY SPEED (for 2.0.63; NOT verified on hardware): the camera's UART driver (OpenIPC ms_uart.c)
   reprograms clock/divisor/DMA only when a port's speed CHANGES, unguarded against RX — the suspected hang. fc_link.survey:
   never ttyS0; listen first without writing (own speed, then 115200); an unknown stream is never switched (the line

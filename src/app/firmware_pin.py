@@ -31,19 +31,20 @@ PINNED = {
 # Our own firmware (fpv-uhyliant-firmware, docs/OWN_FIRMWARE_PLAN_UA.md) per chip, from that repository's Releases;
 # accepted next to the official pin (owner, 2026-12-06: the choice «Наша / Офіційна» is only for comparing them).
 OWN = {
-    # v0.2.0 (2026-12-07): IR-cut through the agent, picture-in-picture with a USB camera, WireGuard; a test image,
+    # v0.2.1 (2026-12-07): v0.2.0 (IR-cut through the agent, picture-in-picture with a USB camera, WireGuard) + a log
+    # kept over a restart (pstore/ramoops) and a watchdog; a test image,
     # NOT verified on a real camera yet (test day).
     "ssc30kq": {
         "platform": "ssc30kq",
         "sensor": "imx335",
         "variant": "uhyliant",
         "channel": "pinned",
-        "build": "v0.2.0",
-        "version": "0.2.0-a1261e7",
-        "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/v0.2.0/"
+        "build": "v0.2.1",
+        "version": "0.2.1-50c67e1",
+        "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/v0.2.1/"
         "openipc.ssc30kq-nor-uhyliant-split.tgz",
-        "sha256": "ac38a3d8940268bb7554228eb1e2de78d86875c2cea7267f93d37421d4f671e5",
-        "size": 6809844,
+        "sha256": "09c5baaaca3806241e88d0b641a3fb1b39bdf5a1c96c2ae85f802059d6e5ed2a",
+        "size": 6826253,
     },
 }
 OWN_RELEASES = "/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/"
@@ -52,7 +53,7 @@ VARIANTS = ("lite", "ultimate", "neo", "fpv")
 # Like the owner's camera, a Lite build (2026-12-07).
 VIRTUAL = {"version": "2.6.virtual", "variant": "lite", "build": "virtual-ssc30kq-lite"}
 # The virtual camera's image of ours (tools/virtual_camera, «our firmware» mode): only from a virtual camera too.
-VIRTUAL_OWN = {"version": "0.0-virtual"}
+VIRTUAL_OWN = {"version": "0.1-virtual"}
 # Saved in «Підготовка» (prepared["fw"]): a station with another pin checks every camera again.
 TAG = ",".join(sorted(f"{chip}:{pin['version']}-{pin['variant']}" for chip, pin in [*PINNED.items(), *OWN.items()]))
 RELEASE_COMMAND = "cat /etc/os-release 2>/dev/null"
@@ -131,3 +132,35 @@ def release_ok(text, virtual=False) -> bool:
         if matches(every, pin):
             return True
     return False
+
+
+def _numbers(version) -> tuple | None:
+    """The leading «1.2.3» of a version text as numbers (``0.2.0-a1261e7`` → (0, 2, 0)), or None."""
+    found = re.match(r"\s*v?(\d+(?:\.\d+)*)", str(version or ""))
+    return tuple(int(x) for x in found.group(1).split(".")) if found else None
+
+
+def update_for(text, virtual=False) -> dict | None:
+    """A camera on an OLDER build of a family the station pins (owner, 2026-12-07 «Б»: it stays on the home screen with
+    «Є нова прошивка · Оновити»): {family: "uhyliant" (ours) / "official", from, to, label}; None for the pinned build
+    itself, a foreign or unknown build, or a NEWER one (those keep «Пристрої» → «Додати»)."""
+    values = parse_release(text)
+    if not values or release_ok(text, virtual=virtual):
+        return None
+    option = values.get("BUILD_OPTION", "").lower()
+    if option == "uhyliant":
+        family, version = "uhyliant", values.get("UHYLIANT_VERSION", "")
+        pins = ([VIRTUAL_OWN] if virtual else []) + list(OWN.values())
+    else:
+        family, version = "official", values.get("OPENIPC_VERSION", "")
+        pins = [p for p in ([VIRTUAL] if virtual else []) + list(PINNED.values()) if option == p["variant"]]
+    have = _numbers(version)
+    for pin in pins:
+        want = _numbers(pin["version"])
+        if have is None or want is None:
+            continue
+        if have < want:
+            name = "v" + ".".join(map(str, want)) if family == "uhyliant" else label(pin)
+            return {"family": family, "from": version, "to": pin["version"], "label": name}
+        return None  # the first pin of the family decides: the same or a newer build is not an update
+    return None

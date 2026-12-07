@@ -1,0 +1,227 @@
+"""«Камера зникла» (owner, 2026-12-07, «А + Б»): the station watches the cameras whose agent answers; one that goes
+silent for camera_journal.SILENT_S and does not even take a TCP connection gets a report in «Польотні логи» →
+«Звіти» with the station's last actions on it (camera_journal), completed when it answers again."""
+
+from __future__ import annotations
+
+import re
+import threading
+import time
+
+from PySide6.QtCore import QObject, QTimer, Signal
+
+from camera_journal import (
+    GIVE_UP_S,
+    LASTBOOT,
+    LOG_BYTES,
+    PROBE_EVERY_S,
+    SILENT_S,
+    agent_heard_all,
+    knock,
+    last_heard,
+    last_state,
+    note,
+    parse_lastboot,
+    recent,
+)
+
+REASONS = {
+    "watchdog": "сторожовий таймер (камера зависла і перезапустилася сама)",
+    "reboot": "перезавантаження командою",
+    "power-on": "увімкнення живлення (живлення зникало)",
+}
+
+
+def state_text(state: dict) -> str:
+    parts = []
+    if state.get("tempC") is not None:
+        parts.append(f"температура {state['tempC']} °C")
+    if state.get("load") is not None:
+        parts.append(f"навантаження {state['load']}")
+    if state.get("uptimeS") is not None:
+        parts.append(f"працювала {state['uptimeS']} с")
+    sent = state.get("sent") if isinstance(state.get("sent"), dict) else {}
+    if sent:
+        parts.append("відео " + " + ".join(f"{round(float(v))} кбіт/с" for v in sent.values()))
+    if state.get("control"):
+        parts.append("керування по IP увімкнено")
+    return " · ".join(parts)
+
+
+class CameraBlackBox(QObject):
+    """Watches the cameras whose agent answers; writes «Камера зникла» when one goes silent and does not even take a
+    TCP connection, and completes that report when the camera answers again."""
+
+    _probed = Signal(str, bool)
+    _came_back = Signal(str, object)
+
+    def __init__(self, reports, shell_for, knock=knock, run_async=True, clock=time.monotonic):
+        super().__init__()
+        self._reports = reports
+        self._shell_for = shell_for
+        self._knock = knock
+        self._run_async = run_async
+        self._clock = clock
+        self._watch: dict[str, dict] = {}  # host -> {"agent": last agent answer seen, "busy": bool, lost...}
+        self._probed.connect(self._after_probe)
+        self._came_back.connect(self._finish)
+        self._timer = QTimer(self)
+        self._timer.setInterval(1000)
+        self._timer.timeout.connect(self.tick)
+
+    def start(self):
+        self._timer.start()
+
+    def _run(self, work):
+        if self._run_async:
+            threading.Thread(target=work, daemon=True, name="camera-black-box").start()
+        else:
+            work()
+
+    def _probe(self, host):
+        self._watch[host]["busy"] = True
+        self._run(lambda: self._probed.emit(host, bool(self._knock(host))))
+
+    def tick(self):
+        now = self._clock()
+        agents = agent_heard_all()
+        for host, at in agents.items():
+            w = self._watch.setdefault(host, {"agent": 0.0, "armed": False, "busy": False, "lost": None})
+            if at > w["agent"]:
+                w["agent"], w["armed"] = at, True
+        for host, w in self._watch.items():
+            if w["busy"]:
+                continue
+            lost = w["lost"]
+            if lost is None:
+                if w["armed"] and now - last_heard(host) >= SILENT_S:
+                    self._probe(host)
+            elif last_heard(host) > lost["at"]:
+                self._back(host)
+            elif now - lost["probed"] >= PROBE_EVERY_S:
+                if now - lost["at"] > GIVE_UP_S:
+                    self._give_up(host)
+                else:
+                    lost["probed"] = now
+                    self._probe(host)
+
+    def _after_probe(self, host, answered):
+        w = self._watch.get(host)
+        if w is None:
+            return
+        w["busy"] = False
+        if w["lost"] is not None:
+            if answered:
+                self._back(host)
+            return
+        if answered:
+            # Only the agent went quiet (stopped, restarted, another camera picked): watched again when it answers.
+            w["armed"] = False
+            note(host, "агент мовчить, камера відповідає (SSH-порт)", "", answered=True)
+            return
+        self._lost(host)
+
+    # --- the report ----------------------------------------------------------------------------------------------
+    def _lost(self, host):
+        now = self._clock()
+        heard_at = last_heard(host) or now
+        actions = recent(host)
+        state = last_state(host)
+        state.pop("at", None)
+        rows = [
+            {
+                "action": a["action"],
+                "result": a["result"],
+                "count": a["count"],
+                "secondsBeforeLoss": round(heard_at - a["at"], 1),
+                "time": time.strftime("%H:%M:%S", time.localtime(a["wall"])),
+            }
+            for a in actions
+        ]
+        last = rows[-1] if rows else None
+        summary = f"{host}: камера не відповідає (ні агент, ні SSH)" + (
+            f" · остання дія станції за {max(0.0, last['secondsBeforeLoss']):g} с до того: {last['action'][:80]}"
+            if last
+            else ""
+        )
+        expected = any(
+            re.search(r"\b(reboot|sysupgrade|poweroff)\b", a["action"]) and heard_at - a["at"] < 120 for a in actions
+        )
+        extra = {
+            "camera": {"host": host},
+            "silentSeconds": round(now - heard_at, 1),
+            "lastActions": rows,
+            "lastState": dict(state, text=state_text(state)) if state else {},
+            "expected": expected,
+        }
+        if expected:
+            summary = "Очікувано (станція перезапускала камеру) · " + summary
+        path = self._reports.write("camera-lost", summary, extra, problem=not expected)
+        self._watch[host].update(
+            armed=False, lost={"at": heard_at, "probed": now, "path": path, "summary": summary, "extra": extra}
+        )
+        note(host, "камера зникла", "звіт записано")
+
+    def _back(self, host):
+        w = self._watch[host]
+        lost = w["lost"]
+        if lost is None or lost.get("reading"):
+            return
+        lost["reading"] = True
+        gap = round(self._clock() - lost["at"], 1)
+        w["busy"] = True
+
+        def work():
+            found = {"gapSeconds": gap}
+            try:
+                with self._shell_for(host) as shell:
+                    _code, up = shell.run("cut -d' ' -f1 /proc/uptime")
+                    try:
+                        found["uptimeS"] = round(float(str(up).split()[0]))
+                    except (ValueError, IndexError):
+                        pass
+                    restarted = found.get("uptimeS") is not None and found["uptimeS"] < gap + 5
+                    found["restarted"] = restarted
+                    if restarted:
+                        _code, text = shell.run(f"cat {LASTBOOT} 2>/dev/null | head -c {LOG_BYTES}")
+                        found["lastBoot"] = parse_lastboot(text) if str(text).strip() else {}
+                    else:
+                        _code, text = shell.run(f"logread 2>/dev/null | tail -n 120 | tail -c {LOG_BYTES}")
+                        found["log"] = str(text or "")
+            except Exception as error:  # noqa: BLE001 - the report says what could not be read
+                found["readError"] = type(error).__name__
+            self._came_back.emit(host, found)
+
+        self._run(work)
+
+    def _finish(self, host, found):
+        w = self._watch.get(host)
+        if w is None or w["lost"] is None:
+            return
+        lost, w["lost"], w["busy"], w["armed"] = w["lost"], None, False, False
+        gap = found.get("gapSeconds")
+        uptime = found.get("uptimeS")
+        if uptime is None:
+            back = f"повернулась через {gap:g} с (uptime прочитати не вдалося)"
+        elif found.get("restarted"):
+            back = f"повернулась через {gap:g} с, uptime {uptime} с — камера перезапускалася"
+            boot = found.get("lastBoot") or {}
+            if boot.get("reason") in REASONS:
+                back += f" ({REASONS[boot['reason']]})"
+            elif not boot:
+                back += " (журналу до перезапуску на камері немає: ця прошивка його ще не зберігає)"
+            if boot.get("crash") == "1":
+                back += " · є запис збою ядра"
+        else:
+            back = f"повернулась через {gap:g} с, uptime {uptime} с — без перезапуску (зникав лише зв’язок)"
+        note(host, "камера повернулася", back[:120], answered=True)
+        self._reports.update(lost["path"], lost["summary"] + " · " + back, dict(lost["extra"], returned=dict(found)))
+
+    def _give_up(self, host):
+        w = self._watch[host]
+        lost, w["lost"], w["armed"] = w["lost"], None, False
+        self._reports.update(
+            lost["path"],
+            lost["summary"] + " · не повернулась за годину",
+            dict(lost["extra"], returned={"gapSeconds": None, "gaveUpAfterS": GIVE_UP_S}),
+        )
