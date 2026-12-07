@@ -15,7 +15,9 @@ from pathlib import Path
 
 from PySide6.QtCore import Property, QObject, Signal, Slot
 
+import window_layout as layout
 from video import VideoRuntime
+from window_layout import DEFAULT_WIDTH, GAP, MAX_WIDTH, MIN_WIDTH  # noqa: F401 (kept importable from here)
 
 
 def _write_atomic(path: Path, text: str) -> None:
@@ -35,11 +37,8 @@ ZONE_ID = "zone"
 ZONE_MIN, ZONE_MAX, ZONE_DEFAULT = 2.0, 8.0, 3.0
 # Pseudo-streams: windows of the station's own, nothing to play for them.
 OWN_IDS = (MAP_ID, ZONE_ID)
-DEFAULT_WIDTH = 0.3
-MIN_WIDTH, MAX_WIDTH = 0.12, 0.7
-# Windows never lie over each other (owner's rule): this gap stays between them.
-GAP = 0.006
-FREE_KEY = "freePlacement"  # a setting of the pilot, next to the cameras' arrangements
+# Windows never lie over each other (owner's rule, 2026-12-07: «вікна ніколи не накладаються»): window_layout.py
+# places them; the old «Вільне розміщення» (windows over each other) is gone, its saved key is ignored.
 
 
 DISPLAY_DEFAULT = {
@@ -364,9 +363,8 @@ class ExtraWindowsRuntime(QObject):
         if stream_id not in OWN_IDS and not self._demo and not self._runtimes[free].prepare(stream_id):
             self.changed.emit()
             return -1
-        x, y, w = place if place else self._next_spot(free, DEFAULT_WIDTH, from_bottom=stream_id == ZONE_ID)
         self._slots[free] = {**self._empty(), "open": True, "streamId": stream_id}
-        self._place(free, x, y, w)
+        self._settle_new(free, place, from_bottom=stream_id == ZONE_ID)
         self._last_used = free
         self._save()
         self.changed.emit()
@@ -397,108 +395,77 @@ class ExtraWindowsRuntime(QObject):
 
     def _height(self, w):
         """A 16:9 window's height as a fraction of the flight area's height."""
-        return w * 9 / 16 * self._aspect
+        return layout.height(w, self._aspect)
 
-    def _others(self, index):
-        return [
-            (s["x"], s["y"], s["w"], self._height(s["w"]))
-            for j, s in enumerate(self._slots)
-            if j != index and s["open"] and not s["detached"]
-        ]
+    def _rects(self):
+        """Every window's place on the flight screen; None: closed or in its own Windows window (takes no room)."""
+        return [(s["x"], s["y"], s["w"]) if s["open"] and not s["detached"] else None for s in self._slots]
 
-    def _next_spot(self, index, w, from_bottom=False):
-        """Where a newly opened window goes (owner decision): the first in the top-right corner, each next
-        one right under the one before; when the column is full, a new column to its left. Never over
-        another window, whether or not the pilot places the windows freely. The zone window starts in the
-        bottom-right corner: the video's top-right corner is kept for the USB camera the camera itself will put
-        there later (owner, 2026-12-07)."""
-        h = self._height(w)
-        margin = 0.01
-        if from_bottom:
-            x = 1 - w - margin
-            while x >= 0:
-                y = 1 - h - margin
-                while y >= 0:
-                    if self._free(index, x, y, w):
-                        return x, y, w
-                    y -= 0.02
-                x -= w + GAP
-        x = 1 - w - margin
-        while x >= 0:
-            y = margin
-            while y + h <= 1 + 1e-9:
-                if self._free(index, x, y, w):
-                    return x, y, w
-                # Right under the lowest window that is in the way in this column.
-                below = [
-                    oy + oh + GAP
-                    for ox, oy, ow, oh in self._others(index)
-                    if ox < x + w and x < ox + ow and oy + oh + GAP > y
-                ]
-                y = min(below) if below else y + h + GAP
-            x -= w + GAP
-        return 1 - w - margin, margin, w  # no room left: the corner, the station's own spacing applies
+    def _apply(self, rects):
+        for slot, rect in zip(self._slots, rects):
+            if rect is not None:
+                slot["x"], slot["y"], slot["w"] = (round(v, 6) for v in rect)
 
-    def _free(self, index, x, y, w):
-        h = self._height(w)
-        return all(
-            not (x < ox + ow + GAP and ox < x + w + GAP and y < oy + oh + GAP and oy < y + h + GAP)
-            for ox, oy, ow, oh in self._others(index)
-        )
+    def _order(self, last=-1):
+        """Who keeps its place first when windows must move: the one used last, then the others; `last` at the end."""
+        first = [self._last_used] if 0 <= self._last_used < MAX_WINDOWS and self._last_used != last else []
+        return first + [i for i in range(MAX_WINDOWS) if i not in first and i != last] + ([last] if last >= 0 else [])
 
-    def _fit(self, index, x, y, w):
-        """The free place nearest to where the pilot wanted it; a bit smaller if nothing is free."""
-        w = _clamp(w, MIN_WIDTH, min(MAX_WIDTH, 1 / (9 / 16 * self._aspect)))
-        while True:
-            h = self._height(w)
-            spots = [(x, y), (0, 0), (1 - w, 0), (0, 1 - h), (1 - w, 1 - h)]
-            for ox, oy, ow, oh in self._others(index):
-                for cx in (x, ox, ox + ow + GAP, ox - w - GAP):
-                    for cy in (y, oy, oy + oh + GAP, oy - h - GAP):
-                        spots.append((cx, cy))
-            spots = [(_clamp(cx, 0.0, 1.0 - w), _clamp(cy, 0.0, 1.0 - h)) for cx, cy in spots]
-            free = [p for p in spots if self._free(index, p[0], p[1], w)]
-            if free:
-                fx, fy = min(free, key=lambda p: (p[0] - x) ** 2 + (p[1] - y) ** 2)
-                return fx, fy, w
-            if w <= MIN_WIDTH + 1e-9:
-                return None
-            w = max(MIN_WIDTH, w * 0.85)
-
-    def _place(self, index, x, y, w):
-        slot = self._slots[index]
-        if self.freePlacement:
-            # Free placement: the window stays exactly where and as big as the pilot put it, even over
-            # another one; it is only kept on screen.
-            w = _clamp(w, MIN_WIDTH, min(MAX_WIDTH, 1 / (9 / 16 * self._aspect)))
-            slot["x"], slot["y"], slot["w"] = _clamp(x, 0.0, 1.0 - w), _clamp(y, 0.0, 1.0 - self._height(w)), w
-            return True
-        spot = self._fit(index, x, y, w)
+    def _settle_new(self, index, place, from_bottom=False):
+        """A window comes onto the flight screen: where it was saved (moved to the nearest free place), else the first
+        free place; no room: every window smaller together, then tiled."""
+        rects = self._rects()
+        rects[index] = None
+        if place:
+            spot = layout.fit(place, rects, self._aspect)
+        else:
+            spot = layout.next_spot(rects, DEFAULT_WIDTH, self._aspect, from_bottom=from_bottom)
         if spot is None:
-            if slot["w"] and self._free(index, slot["x"], slot["y"], slot["w"]):
-                return False  # no room there: the window stays where it was
-            spot = (_clamp(x, 0.0, 1.0 - MIN_WIDTH), _clamp(y, 0.0, 1.0), MIN_WIDTH)
-        slot["x"], slot["y"], slot["w"] = spot
-        return True
+            rects[index] = tuple(place) if place else (1 - DEFAULT_WIDTH - layout.MARGIN, layout.MARGIN, DEFAULT_WIDTH)
+            rects = layout.settle(rects, self._aspect, order=self._order(last=index))
+        else:
+            rects[index] = spot
+        self._apply(rects)
+
+    def _settle_all(self):
+        self._apply(layout.settle(self._rects(), self._aspect, order=self._order()))
 
     @Slot(float)
     def setAspect(self, aspect):
         """The flight area changed its shape: keep the windows apart and on screen."""
         if aspect > 0 and abs(aspect - self._aspect) > 1e-3:
             self._aspect = float(aspect)
-            for index, slot in enumerate(self._slots):
-                if slot["open"]:
-                    self._place(index, slot["x"], slot["y"], slot["w"])
+            self._settle_all()
             self.changed.emit()
 
     @Slot(int, float, float, float)
     def place(self, index, x, y, w):
-        """Where the pilot put the window (fractions of the flight area)."""
+        """The pilot dropped or resized a window (fractions of the flight area): it stays there, the windows it would
+        cover move aside (window_layout.drop)."""
         if 0 <= index < MAX_WINDOWS and self._slots[index]["open"]:
-            self._place(index, x, y, w)
+            rects = self._rects()
+            if rects[index] is None:
+                return
+            self._apply(layout.drop(index, (x, y, w), rects, self._aspect, old=rects[index]))
             self._last_used = index
             self._save()
             self.changed.emit()
+
+    @Slot(int, float, float, float, result="QVariantMap")
+    def snapped(self, index, x, y, w):
+        """While the pilot drags a window: where it would stick (the area's edges, the other windows' sides)."""
+        rects = self._rects()
+        if 0 <= index < MAX_WINDOWS:
+            rects[index] = None
+        sx, sy, _ = layout.snap((x, y, w), rects, self._aspect)
+        return {"x": sx, "y": sy}
+
+    @Slot(int, float, float, result=float)
+    def maxWidth(self, index, right, top):
+        """Resizing by the bottom-left corner: how wide the window may grow before it reaches a neighbour."""
+        if not 0 <= index < MAX_WINDOWS:
+            return MIN_WIDTH
+        return layout.max_width(index, right, top, self._rects(), self._aspect)
 
     @Slot(int, bool)
     def setFullscreen(self, index, on):
@@ -512,6 +479,9 @@ class ExtraWindowsRuntime(QObject):
         if 0 <= index < MAX_WINDOWS and self._slots[index]["open"]:
             self._slots[index]["detached"] = bool(on)
             self._slots[index]["fullscreen"] = False
+            if not on:  # back on the flight screen: its old place, or the nearest free one
+                slot = self._slots[index]
+                self._settle_new(index, (slot["x"], slot["y"], slot["w"]))
             self.changed.emit()
 
     @Slot(int)
@@ -575,24 +545,6 @@ class ExtraWindowsRuntime(QObject):
         data = self._load()
         data[self._camera_key()] = entry
         _write_atomic(self._path, json.dumps(data, ensure_ascii=False))
-
-    @Property(bool, notify=changed)
-    def freePlacement(self):
-        """The pilot places the windows freely (they may overlap); off: the station keeps them apart."""
-        return bool(self._load().get(FREE_KEY))
-
-    @Slot(bool)
-    def setFreePlacement(self, value):
-        data = self._load()
-        data[FREE_KEY] = bool(value)
-        _write_atomic(self._path, json.dumps(data, ensure_ascii=False))
-        if not value:
-            # Back to the station's arrangement: windows are moved apart again.
-            for index, slot in enumerate(self._slots):
-                if slot["open"]:
-                    self._place(index, slot["x"], slot["y"], slot["w"])
-            self._save()
-        self.changed.emit()
 
     def _current(self):
         return [{"streamId": s["streamId"], "x": s["x"], "y": s["y"], "w": s["w"]} for s in self._slots if s["open"]]

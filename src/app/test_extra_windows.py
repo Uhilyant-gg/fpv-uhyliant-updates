@@ -267,25 +267,67 @@ def test_ready_layouts_come_from_what_the_device_has(tmp_path):
     assert [x["key"] for x in rt.standardLayouts] == ["map"], "with only the main video: the map alone"
 
 
-def test_free_placement_keeps_windows_where_the_pilot_put_them(tmp_path):
+def test_there_is_no_free_placement_any_more_windows_never_overlap(tmp_path):
+    (tmp_path / "windows.json").write_text('{"freePlacement": true}', encoding="utf-8")
     rt, _ = make(tmp_path)
+    assert not hasattr(rt, "setFreePlacement"), "owner 2026-12-07: «вікна ніколи не накладаються»"
     rt.open("thermal")
     rt.open("sub")
-    assert not rt.freePlacement
-    rt.place(1, 0.0, 0.0, 0.4)
     rt.place(0, 0.05, 0.05, 0.4)
-    first = rt.windows[0]
-    assert (first["x"], first["y"]) != (0.05, 0.05), "the station keeps them apart"
-    rt.setFreePlacement(True)
-    rt.place(0, 0.05, 0.05, 0.4)
-    assert (rt.windows[0]["x"], rt.windows[0]["y"], rt.windows[0]["w"]) == (0.05, 0.05, 0.4), "even over another one"
-    rt.place(0, 0.95, 0.95, 0.4)
-    assert rt.windows[0]["x"] <= 0.6 and rt.windows[0]["y"] < 1.0, "only kept on screen"
-    again, _ = make(tmp_path)
-    assert again.freePlacement, "remembered"
-    rt.setFreePlacement(False)
-    a = rt.windows[0]
-    assert rt._free(0, a["x"], a["y"], a["w"]), "off again: the station moves them apart"
+    rt.place(1, 0.06, 0.06, 0.4)
+    assert no_overlaps(rt), "an old saved «вільне розміщення» changes nothing"
+
+
+def test_a_window_dropped_onto_another_stays_and_the_other_moves_aside(tmp_path):
+    rt, _ = make(tmp_path)
+    a, b = rt.open("thermal"), rt.open("sub")
+    wa = dict(rt.windows[a])
+    rt.place(b, wa["x"], wa["y"], wa["w"])
+    wb = rt.windows[b]
+    assert (round(wb["x"], 3), round(wb["y"], 3)) == (round(wa["x"], 3), round(wa["y"], 3)), "where the pilot put it"
+    assert no_overlaps(rt) and rt.lastUsed == b
+
+
+def test_a_window_back_from_its_own_windows_window_finds_a_free_place(tmp_path):
+    rt, _ = make(tmp_path)
+    a, b = rt.open("thermal"), rt.open("sub")
+    rt.setDetached(a, True)
+    rt.place(b, 0.69, 0.01, 0.3)  # the pilot moves another window where the first one stood
+    rt.setDetached(a, False)
+    assert no_overlaps(rt)
+
+
+def test_resizing_stops_at_the_neighbour(tmp_path):
+    rt, _ = make(tmp_path)
+    a, b = rt.open("thermal"), rt.open("sub")
+    wa, wb = rt.windows[a], rt.windows[b]
+    limit = rt.maxWidth(a, wa["x"] + wa["w"], wa["y"])
+    assert (
+        limit < 0.7 and wa["y"] + rt._height(limit) <= wb["y"] - 0.006 + 1e-6
+    ), "grows only down to the window under it"
+
+
+def test_a_fourth_window_on_a_small_screen_makes_them_smaller_never_over_each_other(tmp_path):
+    rt, _ = make(tmp_path)
+    rt.setAspect(1.0)  # a narrow, tall area: three 0.3-wide windows do not fit in one column
+    for stream in ("thermal", "sub", "map"):
+        rt.open(stream)
+    assert rt.openCount == 3 and no_overlaps(rt)
+    rt.setAspect(4.0)  # a very low area
+    assert no_overlaps(rt)
+
+
+def test_saved_places_that_overlap_are_moved_apart_when_opened(tmp_path):
+    rt, _ = make(tmp_path)
+    rt._write_camera(
+        {
+            "last": [
+                {"streamId": "thermal", "x": 0.1, "y": 0.1, "w": 0.3},
+                {"streamId": "zone", "x": 0.12, "y": 0.15, "w": 0.3},
+            ]
+        }
+    )
+    assert rt.restoreLast() == 2 and no_overlaps(rt)
 
 
 def test_setting_up_the_screen_offers_the_sample_streams_with_no_files(tmp_path):
@@ -313,7 +355,6 @@ def test_setting_up_the_screen_offers_the_sample_streams_with_no_files(tmp_path)
 
 def test_new_windows_go_top_right_then_each_right_under_the_one_before(tmp_path):
     rt, _ = make(tmp_path)
-    rt.setFreePlacement(True)  # even when the pilot places windows freely, a new one never lands on another
     a, b, c = rt.open("sub"), rt.open("thermal"), rt.open("cam2")
     wa, wb, wc = rt.windows[a], rt.windows[b], rt.windows[c]
     h = wa["w"] * 9 / 16 * rt._aspect
@@ -375,3 +416,11 @@ def test_the_zone_window_keeps_the_top_right_corner_free(tmp_path):
     height = win["w"] * 9 / 16 * rt._aspect
     assert win["x"] + win["w"] > 0.9 and win["y"] + height > 0.95, "bottom right: the top right is for the USB camera"
     assert rt.open("thermal") >= 0 and rt.windows[1]["y"] < 0.05, "other windows still start top right"
+
+
+def test_a_dragged_window_sticks_to_its_neighbour(tmp_path):
+    rt, _ = make(tmp_path)
+    a, b = rt.open("thermal"), rt.open("sub")
+    wa = rt.windows[a]
+    p = rt.snapped(b, wa["x"] + 0.004, wa["y"] + rt._height(wa["w"]) + 0.006 + 0.01, 0.3)
+    assert abs(p["x"] - wa["x"]) < 1e-9 and abs(p["y"] - (wa["y"] + rt._height(wa["w"]) + 0.006)) < 1e-9
