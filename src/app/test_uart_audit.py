@@ -6,7 +6,9 @@ import uart_audit as ua
 
 
 def fl_bauds():
-    return ua.BAUDS
+    import fc_link
+
+    return fc_link.BAUDS
 
 
 APP = QCoreApplication.instance() or QCoreApplication([])
