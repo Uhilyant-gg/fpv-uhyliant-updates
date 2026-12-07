@@ -49,7 +49,8 @@ READ_COMMANDS = {
     # The camera's own health: chip temperature, CPU load, is the video service running.
     "temp": camera_temp.COMMAND,
     "load": "cat /proc/loadavg",
-    "videoService": "pidof majestic",
+    # majestic on the official firmware, Waybeam on ours (own_firmware: no majestic there).
+    "videoService": "pidof majestic waybeam",
 }
 
 TEMP_WARN_C = camera_temp.HOT_C  # the SoC slows down or resets near 100 °C
@@ -138,7 +139,7 @@ def parse_features(answers: dict) -> dict:
     except ValueError:
         load = None
     service_code, service_text = get("videoService")
-    # pidof answers 1 with no output when majestic is not running.
+    # pidof answers 1 with no output when neither encoder is running.
     service = bool(service_text.strip()) if service_code in (0, 1) else None
     return {
         "variant": variant,

@@ -32,6 +32,15 @@ def test_loss_bitrate_and_window_reset():
     assert empty["packets"] == 0 and empty["lossPct"] == 0.0, "each window counts only its own second"
 
 
+def test_bitrate_is_per_second_when_the_window_is_read_late():
+    """2.0.62 on our firmware: the screen was busy for seconds, the next reading showed «26,1 Мбіт/с» at 4."""
+    stats = RtpStats()
+    stats.window(10.0)
+    for seq in range(600):  # 6 s of 100 packets/s, 1200 bytes each = 0,96 Mbit/s
+        stats.feed(packet(seq, seq * 900), 10.0 + seq * 0.01)
+    assert stats.window(16.0)["kbps"] == round(600 * 1200 * 8 / 1000 / 6)
+
+
 def test_sequence_wraps_around_without_false_loss():
     stats = RtpStats()
     for i, seq in enumerate([65533, 65534, 65535, 0, 1, 2]):

@@ -80,6 +80,7 @@ class RtpStats:
         self._frame_bytes = 0
         self._frame_key = False
         self._key_sizes: list[int] = []
+        self._window_from = None  # when the current window started (the first one counts as a second)
         self._reset_window()
         self._restarted = False
 
@@ -146,7 +147,9 @@ class RtpStats:
             "packets": self._packets,
             "lossPct": round(100.0 * lost / self._expected, 1) if self._expected else 0.0,
             "jitterMs": round(self._jitter * 1000 / CLOCK_HZ, 1),
-            "kbps": round(self._bytes * 8 / 1000),
+            # Per second of the window really counted: a late reader (the screen busy for a few seconds) must not
+            # show several seconds' bytes as one (2.0.62 on our firmware: «26,1 Мбіт/с» at 4 Mbit/s).
+            "kbps": round(self._bytes * 8 / 1000 / self._window_seconds(now)),
             "restarted": self._restarted,
             "lastPacketAge": round(now - self._last_at, 2) if self._last_at is not None else None,
             "codec": CODEC_NAMES[self._codec],
@@ -155,7 +158,13 @@ class RtpStats:
             "frameKb": round(sum(self._sizes) / len(self._sizes) / 1000, 1) if self._sizes else None,
         }
         self._reset_window()
+        self._window_from = now
         return result
+
+    def _window_seconds(self, now: float) -> float:
+        if self._window_from is None:
+            return 1.0
+        return max(0.25, now - self._window_from)
 
 
 FREEZE_MAX_S = 1.5  # the longest the picture waits for a clean key frame (the player gives up at 2 s)
