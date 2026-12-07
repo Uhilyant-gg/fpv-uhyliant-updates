@@ -133,7 +133,11 @@ def _station_alerts(station: Mapping[str, Any]) -> list[dict[str, str]]:
             {
                 "code": "camera-hot",
                 "level": "critical" if hot else "warning",
-                "text": f"Камера {'перегріта' if hot else 'гріється'}: {temp:.0f} °C",
+                "text": (
+                    f"Камера перегріта: {temp:.0f} °C · вона пригальмовує, дайте їй охолонути"
+                    if hot
+                    else f"Камера гаряча: {temp:.0f} °C · стежте, від 90 °C вона пригальмовує"
+                ),
             }
         )
     if station.get("lowSpace") is True:
