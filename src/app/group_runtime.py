@@ -16,12 +16,14 @@ from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
 import app_paths
 import zerotier_local as zt
-from group_client import GroupJoin, http_json
-from group_server import MIN_PASSWORD, NO_CONTROLLER, PORT, GroupServerState, start_http
+from group_client import GroupJoin, WireGuardJoin, http_json
+from group_server import MIN_PASSWORD, NO_CONTROLLER, PORT, WIREGUARD, ZEROTIER, GroupServerState, start_http
 from group_sync import GroupSync
 from settings_sync import GROUP, PERSONAL, FileSet
 
 WG_TIMEOUT_S = 45  # the hub applies a key through its SYSTEM task (up to ~30 s)
+WG_PING_EVERY_MS = 15000  # a WireGuard group: is the hub (the group server) answering?
+WG_SWITCH_AFTER = 3  # failed checks before the station tries the hub's next address
 CAMERA_JOIN_RETRY_S = 600
 STATE_TEXT = {
     '': '',
@@ -130,6 +132,11 @@ class GroupRuntime(QObject):
         self._server_states = {}
         self._probing = False
         self._probed.connect(self._on_probed)
+        self.wireguard_hub = None  # wireguard_hub.WireGuardHub, set by main (a WireGuard group, owner 2026-12-07)
+        self._wg_fails = 0
+        self._wg_timer = QTimer(self)
+        self._wg_timer.setInterval(WG_PING_EVERY_MS)
+        self._wg_timer.timeout.connect(self._wg_check)
         self._report.connect(self._on_report)
         self._created.connect(self._on_created)
         self._joined.connect(self._on_joined)
@@ -169,10 +176,8 @@ class GroupRuntime(QObject):
         if self._account.mode == 'owner':
             self._set_ping(0)
             return
-        try:
-            info = self._account.server_info()
-            address = zt.rfc4193_address(info['mainNetwork'], info['serverNode'])
-        except (KeyError, ValueError, TypeError):
+        address = self._server_address()
+        if not address:
             self._set_ping(-1)
             return
         self._pinging = True
@@ -186,6 +191,20 @@ class GroupRuntime(QObject):
     def _on_pinged(self, ms):
         self._pinging = False
         self._set_ping(ms)
+        if self._wireguard_member():
+            self._wg_fails = 0 if ms >= 0 else self._wg_fails + 1
+            hub = self.wireguard_hub
+            if self._wg_fails >= WG_SWITCH_AFTER and hub is not None:
+                # The hub does not answer at this address: the next one of the group's (public IPv4, IPv6, LAN).
+                self._wg_fails = 0
+                self._next_wg_endpoint()
+                hub.checkReach()
+
+    def _wg_check(self):
+        if self._wireguard_member():
+            self.measurePing()
+        elif self.network_kind() == WIREGUARD and self._account.mode == 'owner':
+            self.changed.emit()  # the hub's own state (wireguardHub) is read live
 
     def _set_ping(self, ms):
         if ms != self._ping_ms:
@@ -202,6 +221,13 @@ class GroupRuntime(QObject):
             server = entry.get('server') or {}
             if a['mode'] == 'owner':
                 states[a['id']] = 'here' if a['active'] else 'stopped'
+            elif a['mode'] == 'member' and server.get('status') == 'approved' and server.get('network') == WIREGUARD:
+                if not a['active']:
+                    continue  # this PC's tunnel points at the active group's hub only
+                import wireguard_hub
+
+                states[a['id']] = self._server_states.get(a['id']) or 'checking'
+                targets.append((a['id'], wireguard_hub.HUB_IP))
             elif a['mode'] == 'member' and server.get('status') == 'approved' and server.get('mainNetwork'):
                 try:
                     address = zt.rfc4193_address(server['mainNetwork'], server['serverNode'])
@@ -234,7 +260,9 @@ class GroupRuntime(QObject):
         another account. The station leaves the group's ZeroTier network."""
         if self._flying or self._account.inFlight:
             return False
-        main = self._main_network()
+        if self._wireguard_member() and self.wireguard_hub is not None:
+            self.wireguard_hub.leave_group_tunnel()
+        main = self._zt_network()
         if self._server is not None:
             self._server.shutdown()
             self._server = None
@@ -355,6 +383,7 @@ class GroupRuntime(QObject):
 
     def _account_changed(self):
         mode = self._account.mode
+        QTimer.singleShot(0, self, self._update_wg_timer)
         if self._sync is not None and not self._sync_timer.isActive():
             self._sync_timer.start()
         if mode == 'owner':
@@ -416,10 +445,22 @@ class GroupRuntime(QObject):
         )
         owner = {'callsign': entry.get('callsign', ''), 'email': entry.get('email', '')}
         name = (entry.get('server') or {}).get('name', '')
+        wireguard = not imported and (entry.get('server') or {}).get('network') == WIREGUARD
+        hub = self.wireguard_hub
 
         self._made = state
 
         def work():
+            if wireguard:
+                # No ZeroTier (owner, 2026-12-07): the hub on this PC first (Windows asks once, «Так»).
+                if hub is None or not hub.ensure_ready():
+                    self._created.emit(
+                        account_id,
+                        'WireGuard на цьому ПК не налаштовано. Натисніть «Спробувати ще» і погодьтеся («Так») у вікні Windows.',
+                    )
+                    return
+                self._created.emit(account_id, state.create_wireguard(name, owner, password))
+                return
             self._created.emit(account_id, state.create(name, owner, password, imported))
 
         self.changed.emit()
@@ -453,8 +494,16 @@ class GroupRuntime(QObject):
         """Turn the local server into this account's group server, keeping its cameras and presets."""
         if self._flying:
             return 'Під час польоту недоступно.'
+        return self.makeGroupWith(name, ZEROTIER)
+
+    @Slot(str, str, result=str)
+    def makeGroupWith(self, name, network):
+        """makeGroup with the group's network chosen in «Мережа групи» (owner, 2026-12-07)."""
+        if self._flying:
+            return 'Під час польоту недоступно.'
         error = self._account.makeGroup(name)
         if not error:
+            self._account.update_server(network=WIREGUARD if network == WIREGUARD else ZEROTIER)
             self.setUp(self._account.activeId, '')
         return error
 
@@ -481,6 +530,7 @@ class GroupRuntime(QObject):
             self.changed.emit()
 
     def _start_server(self):
+        self._update_wg_timer()
         if self._serve and self._server is None:
             try:
                 self._server = start_http(self._state)
@@ -506,7 +556,11 @@ class GroupRuntime(QObject):
         # At once, not at the worker's first report: the wizard's «Далі» waits while this runs («Тести 2.0.50»).
         self._status, self._message = 'joining', STATE_TEXT['joining']
         self.changed.emit()
-        self._join = GroupJoin(self._local)
+        import invite_code
+
+        self._join = (
+            WireGuardJoin(self.wireguard_hub) if invite_code.is_wireguard(server['code']) else GroupJoin(self._local)
+        )
         entry = self._account.entry(account_id)
         profile = {
             'callsign': entry.get('callsign', ''),
@@ -531,7 +585,18 @@ class GroupRuntime(QObject):
 
     def _on_joined(self, account_id, result):
         self._join = None
-        if result.get('status') == 'approved':
+        if result.get('status') == 'approved' and result.get('network') == WIREGUARD:
+            self._account.update_server_for(
+                account_id,
+                status='approved',
+                network=WIREGUARD,
+                wg=result['wg'],
+                serverNode=result.get('serverNode', ''),
+                name=result.get('serverName', ''),
+                owner=result.get('serverOwner', ''),
+            )
+            self._update_wg_timer()
+        elif result.get('status') == 'approved':
             self._account.update_server_for(
                 account_id,
                 status='approved',
@@ -584,15 +649,82 @@ class GroupRuntime(QObject):
             return self._state.ready
         return self._account.mode == 'member' and self._account.server_info().get('status') == 'approved'
 
-    def _main_network(self):
+    def network_kind(self):
+        """'zerotier' or 'wireguard': the network of the current group (owner, 2026-12-07)."""
+        if self._account.mode == 'owner':
+            return self._state.network
+        if self._account.mode == 'member':
+            info = self._account.server_info()
+            if info.get('network') == WIREGUARD:
+                return WIREGUARD
+            import invite_code
+
+            return WIREGUARD if invite_code.is_wireguard(info.get('code', '')) else ZEROTIER
+        return ''
+
+    def _wireguard_member(self):
+        return self._account.mode == 'member' and self._account.server_info().get('network') == WIREGUARD
+
+    def _zt_network(self):
+        """The group's ZeroTier network ('' for a WireGuard group)."""
         if self._account.mode == 'owner':
             return self._state.data.get('mainNetwork', '')
         return self._account.server_info().get('mainNetwork', '')
 
+    def _main_network(self):
+        """The group's id: its ZeroTier network, or «wg-<server node>» for a WireGuard group ('' outside a group)."""
+        main = self._zt_network()
+        if main:
+            return main
+        if self._account.mode == 'owner' and self._state.wireguard and self._state.ready:
+            return 'wg-' + self._state.node_id
+        if self._wireguard_member():
+            info = self._account.server_info()
+            return 'wg-' + str(info.get('serverNode') or '') if info.get('status') == 'approved' else ''
+        return ''
+
+    def _server_address(self):
+        if self._wireguard_member():
+            import wireguard_hub
+
+            return wireguard_hub.HUB_IP
+        try:
+            info = self._account.server_info()
+            return zt.rfc4193_address(info['mainNetwork'], info['serverNode'])
+        except (KeyError, ValueError, TypeError):
+            return ''
+
     def _server_url(self, path):
+        if self._wireguard_member():
+            import wireguard_hub
+
+            return f'http://{wireguard_hub.HUB_IP}:{PORT}{path}'
         info = self._account.server_info()
         address = zt.rfc4193_address(info['mainNetwork'], info['serverNode'])
         return f'http://[{address}]:{PORT}{path}'
+
+    def _update_wg_timer(self):
+        wanted = self.network_kind() == WIREGUARD and self._in_group_any()
+        if wanted and not self._wg_timer.isActive():
+            self._wg_timer.start()
+            QTimer.singleShot(2000, self, self._wg_check)
+        elif not wanted and self._wg_timer.isActive():
+            self._wg_timer.stop()
+
+    def _in_group_any(self):
+        if self._account.mode == 'owner':
+            return self._state.ready
+        return self._account.mode == 'member' and self._account.server_info().get('status') == 'approved'
+
+    def _next_wg_endpoint(self):
+        info = self._account.server_info()
+        wg = dict(info.get('wg') or {})
+        points = list(wg.get('endpoints') or [])
+        if len(points) < 2:
+            return
+        current = wg.get('endpoint') if wg.get('endpoint') in points else points[0]
+        wg['endpoint'] = points[(points.index(current) + 1) % len(points)]
+        self._account.update_server(wg=wg)
 
     @Slot()
     def syncNow(self):
@@ -750,7 +882,7 @@ class GroupRuntime(QObject):
         self.changed.emit()
 
     def _join_cameras(self):
-        main = self._main_network()
+        main = self._zt_network()  # a WireGuard group's cameras use the hub, never ZeroTier
         if not main or self._join_camera is None or self._connections is None:
             return
         now = time.monotonic()
@@ -809,7 +941,7 @@ class GroupRuntime(QObject):
         """«Втрачено»: the camera leaves the group's network (it can no longer reach the stations or the server).
         Returns 'closed', 'failed' or 'no-group' (the camera is not in a group network). Blocking: call it in
         a thread."""
-        main = self._main_network()
+        main = self._zt_network()
         node = self._connections.zerotierNodeFor(device_id) if self._connections is not None else ''
         if not main or not node:
             return 'no-group'
@@ -846,7 +978,25 @@ class GroupRuntime(QObject):
 
     def wireguard_station(self, key):
         """This station's place on the group's hub ({address, hubKey, endpoints, sig, reach}), {error, hub: the hub's
-        state there} when it is not set up yet, or None. Blocking."""
+        state there} when it is not set up yet, or None. Blocking. A WireGuard group: the place it was given when
+        it joined (the tunnel is its only way to the server), the hub's newest addresses asked over the tunnel."""
+        if self._wireguard_member():
+            wg = dict(self._account.server_info().get('wg') or {})
+            if not wg.get('address'):
+                return None
+            answer = {'address': wg['address'], 'hubKey': wg.get('hubKey', ''), 'endpoints': wg.get('endpoints') or []}
+            try:
+                status, info = http_json('GET', self._server_url('/v1/wg/info'), timeout=5)
+            except (OSError, ValueError):
+                status, info = 0, {}
+            if status == 200 and isinstance(info, dict) and info.get('hubKey') == answer['hubKey']:
+                answer.update(endpoints=info.get('endpoints') or answer['endpoints'], sig=info.get('sig', ''))
+                answer['reach'] = info.get('reach') or {}
+                fresh = [str(e) for e in answer['endpoints']][:8]
+                if fresh and fresh != wg.get('endpoints'):
+                    wg['endpoints'] = fresh
+                    self._account.update_server(wg=wg)
+            return answer
         return self._member_post('/v1/wg/station', {'key': str(key)})
 
     def wireguard_camera(self, device_id, key):
@@ -854,7 +1004,12 @@ class GroupRuntime(QObject):
         return self._member_post('/v1/camera-wg', {'camera': str(device_id), 'key': str(key)})
 
     def wireguard_hub_endpoint(self):
-        """Where this station dials the hub: the server's address on the group's ZeroTier network."""
+        """Where this station dials the hub: the server's address on the group's ZeroTier network; a WireGuard group:
+        the hub's address that answered (the next one after the hub stops answering)."""
+        if self._wireguard_member():
+            wg = self._account.server_info().get('wg') or {}
+            points = list(wg.get('endpoints') or [])
+            return wg.get('endpoint') if wg.get('endpoint') in points else (points[0] if points else '')
         try:
             info = self._account.server_info()
             address = zt.rfc4193_address(info['mainNetwork'], info['serverNode'])
@@ -998,6 +1153,40 @@ class GroupRuntime(QObject):
     @Property(bool, notify=changed)
     def inGroup(self):
         return self._in_group()
+
+    @Property(str, notify=changed)
+    def networkKind(self):
+        return self.network_kind() if self._account.mode in ('owner', 'member') else ''
+
+    @Property(str, notify=changed)
+    def wireguardState(self):
+        """A WireGuard group: 'ok' (works), 'bad' (does not answer), 'checking'; '' otherwise (owner, 2026-12-07)."""
+        return self._wireguard_status()[0]
+
+    @Property(str, notify=changed)
+    def wireguardText(self):
+        return self._wireguard_status()[1]
+
+    def _wireguard_status(self):
+        if self.network_kind() != WIREGUARD or not self._in_group_any():
+            return '', ''
+        hub = self.wireguard_hub
+        if self._account.mode == 'owner':
+            if hub is None or hub.state != 'ready':
+                return 'bad', 'не відповідає: ' + (hub.message if hub is not None else 'хаба немає')
+            reach = hub.reach or {}
+            if reach.get('state') and not reach.get('ok'):
+                return 'bad', 'станції й дрони не дістануться з інтернету: ' + str(reach.get('message') or '')
+            return 'ok', 'працює' + (' · ' + str(reach.get('message')) if reach.get('message') else '')
+        if self._ping_ms > 0:
+            return 'ok', f'працює · {self._ping_ms} мс до сервера групи'
+        if self._ping_ms == -2:
+            return 'bad', 'не відповідає: сервер групи недоступний через WireGuard'
+        return 'checking', 'перевіряю…'
+
+    @Property(bool, notify=changed)
+    def canTransfer(self):
+        return self._account.mode == 'owner' and not self._state.wireguard
 
     @Property(bool, notify=changed)
     def transferOffered(self):

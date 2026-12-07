@@ -286,6 +286,20 @@
   `docs/archive/RELEASE_HISTORY.md`; read it only when a question needs it. Still open from there: the map
   arrow vs trail mismatch in the simulation (2.0.45, not reproduced; maybe ask the owner for a screen
   recording); unchecked items of earlier check lists carry over into each new «Тести» page.
+- GROUP NETWORK CHOICE (owner, 2026-12-07, «вибір з підказкою станції», «так» to all five points; NOT released, goes
+  with the next release; NOT verified on hardware): «Створити групу» → step «Мережа групи» (GroupNetworkChoice.qml, also in
+  «Зробити сервером групи»): ZeroTier (as before) / WireGuard (no ZeroTier at all; group PC = hub, members' stations its
+  clients, server at 10.47.0.1; our-firmware cameras over the internet, official ones LAN only). wireguardHub.
+  checkGroupReach (public IPv4 / IPv6 / UPnP of UDP 51847) before anything is installed: WireGuard disabled with the reason
+  where it would not work; recommended = WireGuard when it works. WireGuard invite code «W…» (invite_code.make_wireguard:
+  hub key, ≤4 addresses, 80-bit secret; lobby key = from the secret, 10.46.0.2, reaches only /v1/join); the member's
+  station (group_client.WireGuardJoin) sets WireGuard up (one «Так»), enters the lobby trying each address, sends its own
+  key, gets 10.47.0.n (hub.add_station, async apply); member id = sha256(key)[:10]. «Зв’язок» line «WireGuard групи» +
+  the group card: «працює / не відповідає» (member: TCP to 10.47.0.1 every 15 s, 3 misses → the hub's next address).
+  The hub's scripts got a version mark (SCRIPT_VERSION): a PC with the older hub is set up again once (one «Так»).
+  Not done: switching an existing group's network in its settings (point 5, next PR), moving a WireGuard group's
+  server, a member offline while the group PC's public address changed (needs a new code). Test day: the lobby and
+  the join between two PCs over the internet, Windows firewall for TCP 47600 on the tunnel.
 - 2.0.59 (2026-12-07): RELEASED to the test channel (PR #361, run 47727816233 green; check list page «Тести 2.0.59»:
   https://claude.ai/artifact/MewyJDJM1Mh76DWwKsvuRX, carries every item of 2.0.58 — no owner result yet). The WHOLE
   own-firmware plan the owner asked for before this release: our image v0.2.0 pinned (#358: IR-cut via the agent #352,

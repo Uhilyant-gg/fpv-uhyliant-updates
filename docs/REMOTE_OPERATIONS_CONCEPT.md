@@ -667,3 +667,21 @@ like an Ethernet cable without the wire. The owner already has two air units.
   stream, switched); whether the HDMI stream works with an air unit on the ground (forum: it came up only with
   the handheld controller on); the bridge's real Mbit/s and delay; Herelink's own MAVLink (UDP 14552) when
   the FC is wired to it. Plan: first IP devices through the bridge, HDMI after the hardware check.
+
+## The group's network: ZeroTier or WireGuard (owner decision, 2026-12-07: «вибір з підказкою станції»)
+
+- «Створити групу» (wizard and «Зробити сервером групи») has a step «Мережа групи». ZeroTier: as before, works behind
+  CGNAT, cameras with any firmware fly over the internet. WireGuard: no ZeroTier on any PC of the group; the group PC
+  is the hub, the members' stations are its clients and talk to the group server through it (10.47.0.1); only
+  cameras with our firmware fly over the internet, official-firmware cameras fly on the LAN only.
+- The station checks by itself whether the group PC can be reached from the internet (public IPv4, IPv6, the router's
+  UDP port 51847 opened with UPnP) and marks what will work here; WireGuard cannot be chosen where it would not work,
+  with the reason. Recommended: WireGuard when it works here, else ZeroTier.
+- A WireGuard group's invitation code («W…», long, pasted) carries the hub's public key, its addresses and a secret.
+  The secret gives the hub's «lobby» key (10.46.0.2, outside the group's 10.47.0.0/16: cameras and stations drop it,
+  it reaches only the group server's join request); the joining station sends its own WireGuard public key and, once
+  approved, gets 10.47.0.n. The member does nothing by hand (one Windows «Так» to set WireGuard up the first time).
+- Visible: «Зв’язок» (line «WireGuard групи») and the group card in «Налаштування сервера» say «працює / не відповідає».
+- An existing group keeps its network. Not yet: moving the server of a WireGuard group to another station, a group
+  PC whose public address changes while a member is offline (that member needs a new code).
+

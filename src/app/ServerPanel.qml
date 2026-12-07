@@ -72,12 +72,17 @@ Item {
     property bool waitingZt: false
     readonly property bool ztReady: connectionsRuntime.zerotierState === "ok" || connectionsRuntime.zerotierState === "offline"
     function create() {
+     if (makeNetwork.choice === "wireguard") {  // no ZeroTier at all (owner, 2026-12-07)
+      error = groupServer.makeGroupWith(groupName.text, "wireguard")
+      if (error === "") asking = false
+      return
+     }
      if (!ztReady && zerotierSetup.canInstall) {
       waitingZt = true
       if (zerotierSetup.state !== "downloading" && zerotierSetup.state !== "installing") zerotierSetup.fix(connectionsRuntime.zerotierState)
       return
      }
-     error = groupServer.makeGroup(groupName.text)
+     error = groupServer.makeGroupWith(groupName.text, "zerotier")
      if (error === "") asking = false
     }
     onZtReadyChanged: if (ztReady && waitingZt) { waitingZt = false; create() }
@@ -98,6 +103,8 @@ Item {
      Text { text: "Ця станція стане сервером групи: інші пілоти приєднаються за кодом, пристрої й пресети залишаться."; color: theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
      Button { objectName: "makeGroupStart"; text: "Зробити сервером групи"; enabled: !account.inFlight; Layout.preferredHeight: theme.target; onClicked: { local.error = ""; local.asking = true } }
     }
+    Text { visible: local.asking; text: "Мережа групи"; color: theme.text; font.pixelSize: 14; font.bold: true }
+    GroupNetworkChoice { id: makeNetwork; objectName: "makeGroupNetwork"; visible: local.asking; Layout.fillWidth: true }
     RowLayout {
      visible: local.asking
      Layout.fillWidth: true
@@ -123,8 +130,27 @@ Item {
      onClicked: { if (groupServer.role === "owner") groupServer.retryCreate(""); else groupServer.retryJoin("") }
     }
    }
-   // The group's network: ZeroTier on this PC, with a fix when the station cannot keep it working.
-   ZeroTierStatus { objectName: "groupZerotier"; visible: groupServer.role !== ""; Layout.fillWidth: true }
+   // The group's network: ZeroTier on this PC, with a fix when the station cannot keep it working; a WireGuard group:
+   // its hub works or does not answer (owner, 2026-12-07: WireGuard visible, not silent).
+   ZeroTierStatus { objectName: "groupZerotier"; visible: groupServer.role !== "" && groupServer.networkKind !== "wireguard"; Layout.fillWidth: true }
+   RowLayout {
+    objectName: "groupWireguard"
+    visible: groupServer.role !== "" && groupServer.networkKind === "wireguard"
+    Layout.fillWidth: true
+    spacing: 8
+    Rectangle { Layout.preferredWidth: 10; Layout.preferredHeight: 10; radius: 5; color: groupServer.wireguardState === "ok" ? theme.ok : (groupServer.wireguardState === "bad" ? theme.bad : theme.textDim) }
+    Text {
+     objectName: "groupWireguardText"
+     text: "Мережа групи: WireGuard · " + (groupServer.wireguardText || "перевіряю…")
+     color: groupServer.wireguardState === "bad" ? theme.bad : theme.textDim
+     font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true
+    }
+    Button {
+     visible: groupServer.role === "owner" && typeof wireguardHub !== "undefined" && (wireguardHub.state === "absent" || wireguardHub.state === "failed") && wireguardHub.canInstall
+     text: "Налаштувати WireGuard"
+     onClicked: wireguardHub.install()
+    }
+   }
    // The server is moving to this station: the owner offered it.
    Rectangle {
     visible: groupServer.transferOffered
@@ -174,7 +200,7 @@ Item {
      required property var modelData
      Layout.fillWidth: true
      Text { text: modelData.callsign + (modelData.role === "owner" ? " · сервер" : "") + (modelData.stationName ? " · " + modelData.stationName : ""); color: theme.textDim; font.pixelSize: 13; Layout.fillWidth: true; elide: Text.ElideRight }
-     Button { visible: modelData.role !== "owner"; text: "Передати сервер"; flat: true; onClicked: groupServer.offerTransfer(modelData.nodeId)
+     Button { visible: modelData.role !== "owner" && groupServer.canTransfer; text: "Передати сервер"; flat: true; onClicked: groupServer.offerTransfer(modelData.nodeId)
       ToolTip.visible: hovered; ToolTip.text: "Сервер групи переїде на цю станцію; пілоти й пристрої перейдуть самі" }
      Button { visible: modelData.role !== "owner"; text: "Відключити станцію"; flat: true; onClicked: groupServer.removeMember(modelData.nodeId)
       ToolTip.visible: hovered; ToolTip.text: "Ця станція одразу втратить доступ до мережі групи (наприклад, якщо ноутбук загублено)" }

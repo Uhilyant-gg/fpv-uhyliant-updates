@@ -302,3 +302,82 @@ def test_a_server_is_deleted_from_the_list_without_moving_to_it(tmp_path, monkey
     assert group.removeServer(owner_id)
     assert ctl.networks == {} and main not in ctl.joined
     assert [s['id'] for s in AccountRuntime(path).servers] == [local_id]
+
+
+# --- a WireGuard group (owner, 2026-12-07) -------------------------------------------------------------------------
+def test_an_own_wireguard_group_is_made_without_zerotier(tmp_path, monkeypatch):
+    import group_server
+    import invite_code
+    import test_wireguard_hub as twh
+
+    backend = twh.FakeBackend()
+    hub = twh.hub(tmp_path, backend)
+    hub.checkReach()
+    monkeypatch.setattr(group_server, 'WIREGUARD_HUB', hub)
+    account = AccountRuntime(tmp_path / 'accounts.json')
+    account.createLocal('Сокіл', 's@x.com', '')
+    assert account.setPassword('', 'sokil-pass') == ''
+    ctl = FakeController()
+    group = GroupRuntime(account, ctl, tmp_path / 'g.json', serve=False, run_async=False)
+    group.wireguard_hub = hub
+    group.start()
+    assert group.makeGroupWith('Схід', 'wireguard') == ''
+    assert group.status == 'ready' and group.networkKind == 'wireguard' and ctl.networks == {}
+    assert invite_code.parse_wireguard(group.inviteCode)['hubKey'] == twh.HUB
+    assert group._main_network() == 'wg-' + group._state.node_id, 'the group has an id for its passwords and marks'
+    assert group.wireguardState == 'ok' and group.wireguardText.startswith('працює')
+    hub._reach = {'state': 'cgnat', 'ok': False, 'message': 'недосяжний'}
+    assert group.wireguardState == 'bad' and 'недосяжний' in group.wireguardText
+    assert not group.canTransfer
+
+
+def test_a_wireguard_group_member_talks_to_the_hub(tmp_path):
+    import invite_code
+    import test_wireguard_hub as twh
+
+    account = AccountRuntime(tmp_path / 'accounts.json')
+    code = invite_code.make_wireguard('ab' * 10, twh.HUB, ['203.0.113.5:51847', '192.168.1.10:51847'])
+    assert account.createAccount('member', 'Орел', 'o@x.com', '', code.lower()) == ''
+    assert account.server_info() == {'code': code, 'status': 'pending', 'network': 'wireguard'}
+    account.this_hub_key = lambda: twh.HUB
+    assert 'сервер цієї групи' in account.createServer('member', code)
+    group = GroupRuntime(account, FakeController(), tmp_path / 'g.json', serve=False, run_async=False)
+    assert group.networkKind == 'wireguard'
+    wg = {
+        'address': '10.47.0.2',
+        'hubKey': twh.HUB,
+        'endpoints': ['203.0.113.5:51847', '192.168.1.10:51847'],
+        'endpoint': '203.0.113.5:51847',
+    }
+    group._on_joined(
+        account.activeId,
+        {
+            'status': 'approved',
+            'network': 'wireguard',
+            'wg': wg,
+            'serverNode': 'aa11bb22cc',
+            'serverName': 'Схід',
+            'serverOwner': 'Сокіл',
+        },
+    )
+    assert account.server_info()['status'] == 'approved' and group._main_network() == 'wg-aa11bb22cc'
+    assert group._server_url('/v1/cameras') == 'http://10.47.0.1:47600/v1/cameras'
+    assert group._zt_network() == '', 'never ZeroTier for its cameras'
+    assert group.wireguard_hub_endpoint() == '203.0.113.5:51847'
+    group._next_wg_endpoint()
+    assert group.wireguard_hub_endpoint() == '192.168.1.10:51847'
+    group._next_wg_endpoint()
+    assert group.wireguard_hub_endpoint() == '203.0.113.5:51847'
+    place = group.wireguard_station(twh.key(150))  # the server is not reached here: the place it was given
+    assert place['address'] == '10.47.0.2' and place['hubKey'] == twh.HUB
+    group._set_ping(-2)
+    assert group.wireguardState == 'bad' and 'не відповідає' in group.wireguardText
+    group._set_ping(23)
+    assert group.wireguardState == 'ok' and '23 мс' in group.wireguardText
+    # three silent checks: the hub's next address is tried
+    asked = []
+    group.wireguard_hub = type('Hub', (), {'checkReach': lambda self: asked.append(1)})()
+    group._ping_ms = 23
+    for _ in range(3):
+        group._on_pinged(-2)
+    assert asked == [1] and group.wireguard_hub_endpoint() == '192.168.1.10:51847'
