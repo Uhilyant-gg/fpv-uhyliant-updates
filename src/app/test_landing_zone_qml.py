@@ -139,6 +139,14 @@ window.resize(1024, 576)
 app.processEvents()
 assert card().property("visible"), "a small screen still shows it"
 assert card().property("x") >= overlay.property("safeMarginX")
+# The station's banners above the OSD (Main.qml topNotes) push the card down: never drawn over it (owner, 2026-12-07).
+top_y = card().property("y")
+overlay.setProperty("topInset", 130)
+app.processEvents()
+assert card().property("y") >= 130, card().property("y")
+overlay.setProperty("topInset", 0)
+app.processEvents()
+assert card().property("y") == top_y
 
 overlay.setWidth(200)
 app.processEvents()
@@ -159,3 +167,19 @@ def test_landing_zone_card_qml():
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "ok" in result.stdout
+
+
+def test_top_centre_notes_share_one_column():
+    """Banners and notes at the top centre are stacked in one column, the OSD's landing card goes under it."""
+    main = Path(__file__).with_name("Main.qml").read_text(encoding="utf-8")
+    start = main.index('objectName: "topNotes"')
+    end = main.index("OsdOverlay {", start)
+    column = main[start:end]
+    order = [
+        column.index(f'objectName: "{n}"')
+        for n in ("starlinkSafetyBanner", "flightAlertBanner", "linkBanner", "videoHeldMark")
+    ]
+    assert order == sorted(order), "safety ban, flight alert, link, then the small notes"
+    assert "w.displayFallbackNotice" in column
+    assert "anchors.topMargin: flightAlerts.active" not in main, "no banner places itself by hand any more"
+    assert "topInset: topNotes.height > 0 ? topNotes.y + topNotes.height : 0" in main

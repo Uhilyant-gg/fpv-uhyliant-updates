@@ -54,6 +54,8 @@ Item {
  property var layoutIssues: []
  property var tileWidths: ({})
  readonly property real safeMarginX: Math.min(root.width * 0.04, 24 * scaleFactor)
+ // The bottom of the station's banners above the OSD (Main.qml topNotes): the landing card stays under them.
+ property real topInset: 0
  readonly property real safeMarginY: Math.min(root.height * 0.04, 24 * scaleFactor)
  signal positionChanged(string name, real x, real y)
 
@@ -439,7 +441,7 @@ Item {
   width: 250 * root.scaleFactor
   height: content.implicitHeight + 18 * root.scaleFactor
   x: Math.max(root.safeMarginX, (root.width - width) / 2)
-  y: root.safeMarginY + 4 * root.scaleFactor
+  y: Math.max(root.safeMarginY, root.topInset) + 4 * root.scaleFactor
   Rectangle {
    anchors.fill: parent
    radius: 8 * root.scaleFactor
