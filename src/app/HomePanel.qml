@@ -83,7 +83,7 @@ Item {
   return picked || active || (items.length > 0 ? items[0] : null)
  }
  readonly property string focusId: focusCamera ? focusCamera.id : ""
- readonly property var telemetry: typeof telemetryRuntime !== "undefined" && telemetryRuntime ? (telemetryRuntime.telemetry || ({})) : ({})
+ readonly property var telemetry: typeof telemetryRuntime !== "undefined" && telemetryRuntime ? (telemetryRuntime.fields || ({})) : ({})
  readonly property string controllerHealth: typeof controllerRuntime !== "undefined" && controllerRuntime ? (controllerRuntime.health || "unknown") : "unknown"
  readonly property string controllerSummary: typeof controllerRuntime !== "undefined" && controllerRuntime ? (controllerRuntime.summary || "") : ""
 

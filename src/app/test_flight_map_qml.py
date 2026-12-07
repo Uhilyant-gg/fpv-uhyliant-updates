@@ -21,11 +21,19 @@ class Telemetry(QObject):
     def __init__(self):
         super().__init__()
         self._t = {"connected": False}
+        sys.path.insert(0, str(__import__("pathlib").Path(sys.argv[1]).parent))
+        from telemetry_fields import TelemetryFields
+        self._fields = TelemetryFields(self)
+        self._fields.update(self._t)
     @Property("QVariantMap", notify=changed)
     def telemetry(self):
         return self._t
+    @Property(QObject, constant=True)
+    def fields(self):
+        return self._fields
     def set(self, **t):
         self._t = t
+        self._fields.update(t)
         self.changed.emit()
 
 tel = Telemetry()

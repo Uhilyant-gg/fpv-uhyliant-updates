@@ -3,45 +3,7 @@
 import app_paths
 from PySide6.QtCore import QObject, Property, Signal, Slot
 
-NORMALIZED_FIELDS = (
-    "connected",
-    "armed",
-    "flightMode",
-    "batteryVoltage",
-    "current",
-    "batteryRemaining",
-    "consumedMah",
-    "cellCount",
-    "cellVoltage",
-    "gpsFix",
-    "satellites",
-    "hdop",
-    "altitude",
-    "relativeAltitude",
-    "groundSpeed",
-    "velocityNorth",
-    "velocityEast",
-    "velocityDown",
-    "climb",
-    "heading",
-    "homeDistance",
-    "homeBearing",
-    "latitude",
-    "longitude",
-    "homeLatitude",
-    "homeLongitude",
-    "roll",
-    "pitch",
-    "yaw",
-    "rssi",
-    "rssiDbm",
-    "linkQuality",
-    "rcChannels",
-    "health",
-    "ages",
-    "freshness",
-    "link",
-)
+from telemetry_fields import NORMALIZED_FIELDS, TelemetryFields, Throttle  # noqa: E402
 
 
 def unavailable_telemetry(provider=""):
@@ -99,7 +61,11 @@ class CrsfProvider(TelemetryProvider):
 
 
 class TelemetryRouter(QObject):
-    """Stable QML/vehicle-facing provider that can switch read-only backends."""
+    """Stable QML/vehicle-facing provider that can switch read-only backends.
+
+    The screen hears of new data at most 20 times a second (``Throttle``), and QML reads it from ``fields``:
+    one property and one signal per value, fired only when that value changed.
+    """
 
     changed = Signal()
     SETTINGS_KEY = "telemetry/provider"
@@ -114,8 +80,16 @@ class TelemetryRouter(QObject):
             if saved in self._providers
             else (active if active in self._providers else next(iter(self._providers), ""))
         )
+        self._fields = TelemetryFields(self)
+        self._throttle = Throttle(self._publish, parent=self)
+        self.published = 0  # how many times the screen was told (tests bound it)
         for provider in self._providers.values():
             provider.changed.connect(self._provider_changed)
+        self._fields.update(self.telemetry)
+
+    @Property(QObject, constant=True)
+    def fields(self):
+        return self._fields
 
     @Property("QStringList", constant=True)
     def providerNames(self):
@@ -152,10 +126,15 @@ class TelemetryRouter(QObject):
             self._active = name
             self._settings.setValue(self.SETTINGS_KEY, name)
             self._settings.sync()
-            self.changed.emit()
+            self._throttle.flush()
         return True
 
     def _provider_changed(self):
         provider = self.sender()
-        if provider and provider.name == self._active:
-            self.changed.emit()
+        if provider is None or provider.name == self._active:
+            self._throttle.request()
+
+    def _publish(self):
+        self.published += 1
+        self._fields.update(self.telemetry)
+        self.changed.emit()

@@ -5,7 +5,7 @@ import threading
 import time
 from collections import Counter, deque
 from datetime import datetime, timezone
-from PySide6.QtCore import QObject, Property, QThread, Signal, Slot
+from PySide6.QtCore import QCoreApplication, QObject, Property, QThread, QTimer, Signal, Slot
 from pymavlink import mavutil
 
 from app_paths import ACCOUNT_DATA as DATA  # noqa: E402
@@ -409,6 +409,10 @@ class MavlinkRuntime(QObject):
         self._error = ""
         self._telemetry = {"connected": False, "heartbeat": False, "health": "disconnected", "link": {}}
         self._generation = 0
+        self._emit_timer = QTimer(self)
+        self._emit_timer.setSingleShot(True)
+        self._emit_timer.setInterval(50)
+        self._emit_timer.timeout.connect(self.changed)
         if auto_start and self._enabled:
             self.start()
 
@@ -525,7 +529,11 @@ class MavlinkRuntime(QObject):
         if generation != self._generation:
             return
         self._telemetry = dict(values)
-        self.changed.emit()
+        # A MAVLink stream brings tens of messages a second: the screen hears of them at most 20 times a second.
+        if QCoreApplication.instance() is None:
+            self.changed.emit()
+        elif not self._emit_timer.isActive():
+            self._emit_timer.start()
 
     def _on_error(self, generation, error):
         if generation != self._generation:

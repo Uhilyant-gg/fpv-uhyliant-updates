@@ -228,7 +228,7 @@ class NavigationUiPolicyTests(unittest.TestCase):
         for gone in ('setupPause', 'setupTour', 'setupDemoVideo', 'СИМУЛЯЦІЯ'):
             self.assertNotIn(gone, self.main, 'no fake flight (owner, 2026-12-05)')
         self.assertIn('source: "setup-field.jpg"', self.main)
-        self.assertIn('property var t:setupMode?setupScreen.telemetry:telemetryRuntime.telemetry', self.main)
+        self.assertIn('property var t:setupMode?setupScreen.telemetry:telemetryRuntime.fields', self.main)
 
     def test_home_is_my_cameras_with_one_action_per_card(self):
         self.assertEqual(self.home.count('PrimaryButton {'), 1, 'one "what to do now" button: Політ on each card')

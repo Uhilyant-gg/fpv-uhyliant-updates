@@ -304,6 +304,13 @@
   station moved (switch_cleanup, «ще не перейшли станцій: N»). Not done: moving a WireGuard group's server, a member
   offline while the group PC's public address changed (needs a new code). Test day: the lobby and
   the join between two PCs over the internet, Windows firewall for TCP 47600 on the tunnel.
+- FC DATA OFF THE GUI THREAD (owner, 2026-12-07, «А» + «Б» after the station froze for 6 s under a Betaflight
+  streaming its OSD; NOT released, goes into 2.0.63; NOT verified on hardware): fc_link parses MSP/CRSF in its reader
+  thread (serial: serial_telemetry.BackgroundFeed), the readers tell the screen from the GUI thread ≤10×/s, MAVLink ≤20×/s;
+  QML reads telemetryRuntime.fields (telemetry_fields.TelemetryFields: one property + signal per value, fired only
+  on a real change; router ≤20×/s); the FC OSD is one picture «image://fcosd/<frame>/<rrggbb>/<outline>» drawn in Qt's
+  image-loading thread (Image.asynchronous), told ≤15×/s and only when its text changed. test_telemetry_fields: GUI
+  never waits >50 ms under a 2 s stream (measured 8 ms). Test day: the owner's drone with its OSD stream.
 - 2.0.62 (2026-12-07): released to the test channel (PRs #373–#377): reminder button «Задати пароль»; «Додавання
   камери» asks the camera's password when none known works (option «Б»: typed one only to log in, kept as
   camera/<id> login, then replaced by the station's/owner's; «Не знаю пароль» = reset/adapter advice); our firmware:

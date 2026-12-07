@@ -244,7 +244,7 @@ overlay.setProperty('telemetry', {'connected': True, 'batteryVoltage': 14.0, 'ba
 overlay.setProperty('thresholds', {'batteryRemainingMin': 20, 'linkQualityMin': 50, 'cellCount': 0, 'cellVoltageMin': 3.5})
 assert overlay.tileLevel('battery') == 'bad' and overlay.tileLevel('link') == 'warn' and overlay.tileLevel('gps') == ''
 assert overlay.property('tilesShown') and not overlay.property('fcShown'), 'no controller screen yet: tiles'
-overlay.setProperty('fcLines', ['  14.8V', '', 'ACRO'])
+overlay.setProperty('fcActive', True)
 app.processEvents()
 assert overlay.property('fcShown') and not overlay.property('tilesShown'), 'fc: the controller screen alone'
 overlay.setProperty('source', 'both')

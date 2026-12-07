@@ -1,9 +1,9 @@
 """Read-only MSP v1/v2 parsing and telemetry runtime."""
 
 from __future__ import annotations
-import struct, time
+import struct, threading, time
 from dataclasses import dataclass
-from PySide6.QtCore import QCoreApplication, QObject, Property, QTimer, Signal, Slot
+from PySide6.QtCore import QCoreApplication, QObject, Property, Qt, QThread, QTimer, Signal, Slot
 
 from osd_displayport import MSP_DISPLAYPORT, DisplayPortScreen
 
@@ -135,12 +135,19 @@ class MspParser:
 
 
 class MspRuntime(QObject):
+    """MSP telemetry. ``feed`` may be called from any thread (the flight-controller reader parses in its own
+    thread, owner 2026-12-07 «А»); the screen is told from the GUI thread, at most 10 times a second."""
+
     changed = Signal()
+    _wake = Signal()
     STALE_SECONDS = 3.0
 
     def __init__(self, clock=time.monotonic):
         super().__init__()
         self._clock = clock
+        self._lock = threading.RLock()
+        self._wake_pending = False
+        self._wake.connect(self._on_wake, Qt.QueuedConnection)
         self.displayport = DisplayPortScreen(clock)
         self._parser = MspParser()
         self._values = {}
@@ -163,6 +170,10 @@ class MspRuntime(QObject):
 
     @Property('QVariantMap', notify=changed)
     def telemetry(self):
+        with self._lock:
+            return self._telemetry_locked()
+
+    def _telemetry_locked(self):
         now = self._clock()
         observed = self._last_frame is not None
         fresh = observed and now - self._last_frame <= self.STALE_SECONDS
@@ -195,27 +206,42 @@ class MspRuntime(QObject):
     @Slot(bytes)
     def feed(self, data):
         changed = False
-        was_fresh = self._last_frame is not None and self._clock() - self._last_frame <= self.STALE_SECONDS
-        for frame in self._parser.feed(data):
-            self._last_frame = self._clock()
-            if frame.command != MSP_DISPLAYPORT or not was_fresh:
-                changed = True
-            if frame.direction == '!':
-                self._error = f'MSP: відповідь із помилкою для команди {frame.command}'
-            else:
-                self._decode(frame.command, frame.payload)
-                self._error = ''
-        if changed:
-            if QCoreApplication.instance() is None:
-                self.changed.emit()
-                return
-            if not self._expiry_timer.isActive():
-                self._expiry_timer.start()
-            if not self._emit_timer.isActive():
-                self._emit_timer.start()
+        with self._lock:
+            was_fresh = self._last_frame is not None and self._clock() - self._last_frame <= self.STALE_SECONDS
+            for frame in self._parser.feed(data):
+                self._last_frame = self._clock()
+                if frame.command != MSP_DISPLAYPORT or not was_fresh:
+                    changed = True
+                if frame.direction == '!':
+                    self._error = f'MSP: відповідь із помилкою для команди {frame.command}'
+                else:
+                    self._decode(frame.command, frame.payload)
+                    self._error = ''
+        if not changed:
+            return
+        if QCoreApplication.instance() is None:
+            self.changed.emit()
+        elif QThread.currentThread() is self.thread():
+            self._on_wake()
+        else:
+            with self._lock:
+                if self._wake_pending:
+                    return
+                self._wake_pending = True
+            self._wake.emit()
+
+    def _on_wake(self):
+        with self._lock:
+            self._wake_pending = False
+        if not self._expiry_timer.isActive():
+            self._expiry_timer.start()
+        if not self._emit_timer.isActive():
+            self._emit_timer.start()
 
     def _refresh_freshness(self):
-        if self._last_frame is None or self._clock() - self._last_frame > self.STALE_SECONDS:
+        with self._lock:
+            stale = self._last_frame is None or self._clock() - self._last_frame > self.STALE_SECONDS
+        if stale:
             self._expiry_timer.stop()
         self.changed.emit()
 
