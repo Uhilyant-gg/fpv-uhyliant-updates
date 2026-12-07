@@ -640,3 +640,18 @@ def test_pip_stand_in_keeps_settings_and_reports_the_usb_camera(tmp_path):
     status = pip.status()
     assert status["usb"]["present"] is True and status["usb"]["supported"] is False
     assert status["error"] == "format" and status["active"] is False
+
+
+def test_fake_betaflight_answers_only_identity_questions():
+    import sys as _sys
+
+    _sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parents[2] / "src" / "app"))
+    import fc_link
+    from virtual_camera import fakefc
+
+    bf = fakefc.FakeBetaflight.__new__(fakefc.FakeBetaflight)  # no pty: only the answers
+    bf.asked = 0
+    ask = bytes(int(x, 8) for x in fc_link.MSP_ASK.split("\\")[1:])
+    reply = bf.answer(b"\x00" + ask + b"$M<\x00\x6c\x6c")  # «which FC?» + an attitude question it ignores
+    assert fc_link.identify(reply) == {"protocol": "MSP", "detail": "Betaflight"} and bf.asked == 1
+    assert fc_link.identify(fakefc.garbled(reply)) is None, "at the wrong speed it is garbage"
