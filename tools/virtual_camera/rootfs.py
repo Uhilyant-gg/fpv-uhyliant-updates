@@ -337,8 +337,9 @@ esac
 echo "Archive: $archive"
 sleep 2
 echo "Update complete, rebooting"
-# -n: the virtual camera program looks at the package (its own test image of the official firmware or of ours).
-if [ $wipe = 1 ]; then echo "flash $archive" > {POWER_FLAG}; else echo reboot > {POWER_FLAG}; fi
+# The virtual camera program looks at the package (its own test image of the official firmware or of ours): -n = flashed
+# from scratch; without it the new firmware with the overlay kept (an update: settings, keys, id and network stay).
+if [ $wipe = 1 ]; then echo "flash $archive" > {POWER_FLAG}; else echo "update $archive" > {POWER_FLAG}; fi
 """
 
 DATE = """#!/bin/sh

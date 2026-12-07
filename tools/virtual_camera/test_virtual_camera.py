@@ -563,6 +563,7 @@ def test_our_image_has_waybeam_and_our_parts_and_no_majestic():
     assert "json_cli -s .outgoing.enabled false -i /etc/waybeam.json" in forget
     assert "json_cli -s .outgoing.server '\"\"' -i /etc/waybeam.json" in forget
     assert 'echo "flash $archive"' in rootfs.SYSUPGRADE
+    assert 'echo "update $archive"' in rootfs.SYSUPGRADE, "without -n: an update, the overlay kept"
 
 
 def test_waybeam_api_sets_live_values_and_refuses_bad_ones(tmp_path):
