@@ -62,23 +62,24 @@ def test_commands_take_only_checked_ports_and_speeds():
 
 
 class Session:
-    """A camera with an ArduPilot on ttyS2 at 57600."""
+    """A camera with an ArduPilot on ttyS2 (57600 unless told otherwise)."""
 
-    def __init__(self):
+    def __init__(self, baud=57600):
         self.commands = []
+        self.baud = baud
 
     def run(self, command):
         self.commands.append(command)
         if command == fl.LIST_COMMAND:
             return 0, "/dev/ttyAMA0\n/dev/ttyS2\n---\nconsole=ttyAMA0,115200"
-        if "/dev/ttyS2 57600" in command:
+        if f"/dev/ttyS2 {self.baud}" in command:
             return 0, " ".join(f"{b:02x}" for b in mavlink_bytes())
         return 0, " ".join(f"{b:02x}" for b in bytes(range(40)))
 
 
 def test_detect_tries_ports_and_speeds_until_one_speaks():
     session = Session()
-    found = fl.detect(session, pause=lambda s: None)
+    found = fl.detect(session, bauds=fl.BAUDS, pause=lambda s: None)
     assert found == {"port": "/dev/ttyS2", "baud": 57600, "protocol": "MAVLink", "detail": "ArduPilot"}
     assert not any("/dev/ttyAMA0" in c and "stty" in c for c in session.commands), "the console is never touched"
     assert fl.link_text(found) == "MAVLink · порт ttyS2 · 57600 · ArduPilot"
@@ -146,7 +147,7 @@ def test_found_mavlink_is_brought_to_the_station_over_ssh(tmp_path, monkeypatch)
     rt = fl.FcLinkRuntime(
         Devices(),
         Connections(),
-        lambda host: Shell(Session(), channel),
+        lambda host: Shell(Session(115200), channel),
         tmp_path / "fc.json",
         router=router,
         may_probe=lambda: not armed[0],
@@ -154,10 +155,10 @@ def test_found_mavlink_is_brought_to_the_station_over_ssh(tmp_path, monkeypatch)
     )
     rt.setActive(True)
     assert router.selected == ["MAVLink"]
-    assert "exec cat /dev/ttyS2" in channel.command and "57600" in channel.command
+    assert "exec cat /dev/ttyS2" in channel.command and "115200" in channel.command
     assert listener.recv(4096) == mavlink_bytes(1)
     again = fl.FcLinkRuntime(Devices(), Connections(), lambda h: None, tmp_path / "fc.json")
-    assert again.text == "MAVLink · порт ttyS2 · 57600 · ArduPilot", "remembered for this camera"
+    assert again.text == "MAVLink · порт ttyS2 · 115200 · ArduPilot", "remembered for this camera"
 
 
 def test_no_search_while_armed_and_manual_settings(tmp_path):
@@ -313,7 +314,15 @@ def test_a_port_with_a_stream_never_gets_another_speed():
 
     camera = Streaming()
     pauses = []
-    assert fl.detect(camera, ["/dev/ttyS2", "/dev/ttyS3"], pause=pauses.append) is None
+    assert fl.detect(camera, ["/dev/ttyS2", "/dev/ttyS3"], fl.BAUDS, pause=pauses.append) is None
     assert [c for c in camera.commands if "stty -F /dev/ttyS3" in c] == [camera.commands[1]], "ttyS3 only at 115200"
     assert any("stty -F /dev/ttyS2 57600" in c for c in camera.commands), "a quiet port is tried at every speed"
     assert pauses and all(p == fl.PROBE_PAUSE_S for p in pauses)
+
+
+def test_the_station_by_itself_tries_only_115200():
+    """The owner's SSC30KQ hung twice on 2026-12-07 while its UARTs went to other speeds: by itself only 115200."""
+    session = Session()
+    assert fl.detect(session, pause=lambda s: None) is None, "the ArduPilot at 57600 needs the pilot's setting"
+    speeds = [c for c in session.commands if "stty -F" in c]
+    assert speeds and all(" 115200 " in c for c in speeds)

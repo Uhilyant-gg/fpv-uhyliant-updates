@@ -47,6 +47,10 @@ def _write_atomic(path: Path, text: str) -> None:
 
 
 BAUDS = (115200, 57600, 230400, 460800, 921600, 420000)
+# What the station tries by itself: 115200 only. The owner's SSC30KQ (our firmware, Betaflight on ttyS3) hung twice on
+# 2026-12-07 while its UARTs were switched to other speeds (once 57600 on ttyS3 by hand, once by 2.0.62's own search);
+# 115200 on every port was tried without harm. Other speeds only when the pilot sets them («Задати порт вручну»).
+AUTO_BAUDS = (115200,)
 PROTOCOLS = ("MAVLink", "MSP", "CRSF")
 PORT_RE = re.compile(r"^/dev/tty(?:AMA|S)\d{1,2}$")
 LIST_COMMAND = "ls /dev/ttyAMA* /dev/ttyS* 2>/dev/null; echo ---; cat /proc/cmdline"
@@ -146,7 +150,7 @@ PROBE_PAUSE_S = 0.5  # one port at a time, with a pause between the tries
 FLOW_BYTES = 256  # this much in one second at the first speed = a stream: no other speed on that port
 
 
-def detect(session, ports=None, bauds=BAUDS, wanted_protocol="", pause=time.sleep) -> dict | None:
+def detect(session, ports=None, bauds=AUTO_BAUDS, wanted_protocol="", pause=time.sleep) -> dict | None:
     """Try each port and speed; the first that speaks a known protocol wins."""
     if ports is None:
         _code, text = session.run(LIST_COMMAND)
@@ -551,7 +555,7 @@ class FcLinkRuntime(QObject):
                     _code, text = session.run(LIST_COMMAND)
                     ports = parse_ports(text)
                     try_ports = [manual["port"]] if manual.get("port") else ports
-                    bauds = (manual["baud"],) if manual.get("baud") else BAUDS
+                    bauds = (manual["baud"],) if manual.get("baud") else AUTO_BAUDS
                     found = detect(session, try_ports, bauds, manual.get("protocol", ""))
                     result = {"ports": ports, "found": found}
             except Exception:
