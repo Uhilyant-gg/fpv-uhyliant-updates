@@ -336,6 +336,11 @@ class CameraAgent(QObject):
         self._status_timer = QTimer(self)
         self._status_timer.setInterval(STATUS_MS)
         self._status_timer.timeout.connect(self._ask_status)
+        # The answers are read all the time, not only with the channels: status only (control off) never sends
+        # them, so nothing read them and the station took a working agent for a silent one (real camera, 2.0.63).
+        self._read_timer = QTimer(self)
+        self._read_timer.setInterval(SEND_MS)
+        self._read_timer.timeout.connect(self._read_answers)
         self._ensure_timer = QTimer(self)
         self._ensure_timer.setInterval(ENSURE_MS)
         self._ensure_timer.timeout.connect(self._ensure)
@@ -702,6 +707,7 @@ class CameraAgent(QObject):
                 self._counts = []
                 self._open_socket()
                 self._status_timer.start()
+                self._read_timer.start()
                 if control:
                     self._enabled = True
                     self._message = "Керування через станцію ввімкнено. Перевірте на землі без пропелерів."
@@ -747,6 +753,7 @@ class CameraAgent(QObject):
         self._copy_timer.stop()
         self._copy = None
         self._status_timer.stop()
+        self._read_timer.stop()
         self._close_socket()
         self._enabled = False
         self._session = False

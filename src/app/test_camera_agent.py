@@ -910,3 +910,18 @@ def test_our_firmware_starts_its_own_agent_without_a_build_and_never_falls_back_
     agent._ensure()
     assert any("start-stop-daemon" in c for c in shell.ran) and ca.AGENT not in shell.files
     assert "control=0" in shell.files[ca.CONF][0].decode()
+
+
+def test_status_only_answers_are_read_without_any_control_frame(tmp_path):
+    """Control off: no channel is ever sent, yet every answer is read (the real camera, 2.0.63: «не відповідає»)."""
+    agent, shell, *_ = make(tmp_path)
+    sock = AnswerSock()
+    agent._socket_factory = lambda h: sock
+    agent._ensure()
+    assert agent._session and not agent.enabled and not agent._send_timer.isActive()
+    assert agent._read_timer.isActive(), "the answers are read while the agent runs"
+    agent._ask_status()
+    agent._read_timer.timeout.emit()
+    assert agent.report.get("tempC") == 48.0 and agent.agentText.startswith("працює")
+    agent.close()
+    assert not agent._read_timer.isActive()
