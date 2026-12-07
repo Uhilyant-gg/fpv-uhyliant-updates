@@ -19,7 +19,7 @@ Item {
  readonly property var facts: connectionsRuntime.cameraFacts[deviceId] || ({})
  readonly property string address: deviceId !== "" ? connectionsRuntime.addressFor(deviceId, "starlink") : ""
 
- readonly property var telemetry: typeof telemetryRuntime !== "undefined" && telemetryRuntime ? (telemetryRuntime.telemetry || ({})) : ({})
+ readonly property var telemetry: typeof telemetryRuntime !== "undefined" && telemetryRuntime ? (telemetryRuntime.fields || ({})) : ({})
  readonly property string controlHealth: typeof controllerRuntime !== "undefined" && controllerRuntime ? (controllerRuntime.health || "unknown") : "unknown"
  onVisibleChanged: if (visible && typeof starlinkDish.refreshSkyMap === "function") starlinkDish.refreshSkyMap()
  // What the dish reports, as «назва — значення»; «—» when the dish does not say (never guessed).

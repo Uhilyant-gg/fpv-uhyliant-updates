@@ -1,0 +1,147 @@
+"""Telemetry for QML one value at a time, and a limit on how often the screen hears of new data.
+
+Every QML binding that read ``telemetryRuntime.telemetry.<x>`` depended on the whole map: one new
+number re-evaluated every binding of the flight screen. ``TelemetryFields`` has one property and one
+signal per value, and a signal fires only when its value really changed, so a new roll angle
+re-evaluates only what draws the horizon (owner, 2026-12-07, «Б»).
+"""
+
+from __future__ import annotations
+
+import time
+
+from PySide6.QtCore import Property, QCoreApplication, QObject, QTimer, Signal
+
+NORMALIZED_FIELDS = (
+    "connected",
+    "armed",
+    "flightMode",
+    "batteryVoltage",
+    "current",
+    "batteryRemaining",
+    "consumedMah",
+    "cellCount",
+    "cellVoltage",
+    "gpsFix",
+    "satellites",
+    "hdop",
+    "altitude",
+    "relativeAltitude",
+    "groundSpeed",
+    "velocityNorth",
+    "velocityEast",
+    "velocityDown",
+    "climb",
+    "heading",
+    "homeDistance",
+    "homeBearing",
+    "latitude",
+    "longitude",
+    "homeLatitude",
+    "homeLongitude",
+    "roll",
+    "pitch",
+    "yaw",
+    "rssi",
+    "rssiDbm",
+    "linkQuality",
+    "rcChannels",
+    "health",
+    "ages",
+    "freshness",
+    "link",
+)
+FIELDS = NORMALIZED_FIELDS + ("provider",)
+
+# The screen hears of new flight-controller data at most this often (20 times a second).
+PUBLISH_INTERVAL_MS = 50
+
+
+def _same(a, b):
+    if a is b:
+        return True
+    if type(a) is not type(b) and not (isinstance(a, (int, float)) and isinstance(b, (int, float))):
+        return False
+    if isinstance(a, bool) != isinstance(b, bool):
+        return False
+    try:
+        return bool(a == b)
+    except Exception:
+        return False
+
+
+def _make_fields_class():
+    members = {}
+    for name in FIELDS:
+        signal = Signal()
+        members[name + "Changed"] = signal
+
+        def getter(self, _name=name):
+            return self._values.get(_name)
+
+        members[name] = Property("QVariant", getter, notify=signal)
+
+    def __init__(self, parent=None):
+        QObject.__init__(self, parent)
+        self._values = {}
+
+    def update(self, values):
+        """Take a whole telemetry snapshot; each changed value tells its own bindings, nothing else."""
+        changed = []
+        for name in FIELDS:
+            value = values.get(name)
+            if name not in self._values or not _same(self._values[name], value):
+                if name not in self._values and value is None:
+                    self._values[name] = None
+                    continue
+                self._values[name] = value
+                changed.append(name)
+        for name in changed:
+            getattr(self, name + "Changed").emit()
+        return changed
+
+    def snapshot(self):
+        return {name: self._values.get(name) for name in FIELDS}
+
+    members.update({"__init__": __init__, "update": update, "snapshot": snapshot})
+    return type("TelemetryFields", (QObject,), members)
+
+
+TelemetryFields = _make_fields_class()
+
+
+class Throttle(QObject):
+    """Calls ``callback`` at once, then at most once per ``interval_ms`` while asked more often.
+
+    Without a running Qt application (plain unit tests) it calls straight away.
+    """
+
+    def __init__(self, callback, interval_ms=PUBLISH_INTERVAL_MS, clock=time.monotonic, parent=None):
+        super().__init__(parent)
+        self._callback = callback
+        self._interval = interval_ms / 1000
+        self._clock = clock
+        self._last = -1e9
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.timeout.connect(self._fire)
+
+    def request(self):
+        if QCoreApplication.instance() is None:
+            self._fire()
+            return
+        if self._timer.isActive():
+            return
+        wait = self._interval - (self._clock() - self._last)
+        if wait <= 0:
+            self._fire()
+        else:
+            self._timer.start(max(1, int(wait * 1000)))
+
+    def flush(self):
+        self._timer.stop()
+        self._fire()
+
+    def _fire(self):
+        self._last = self._clock()
+        self._callback()

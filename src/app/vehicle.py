@@ -14,6 +14,7 @@ class VehicleRuntime(QObject):
         self.video = video
         self._snapshot = {}
         self._diagnostics = {}
+        self._last_key = None
         telemetry_provider.changed.connect(self.refresh)
         video.changed.connect(self.refresh)
         self.refresh()
@@ -64,15 +65,22 @@ class VehicleRuntime(QObject):
         elif video_state == "stalled":
             issues.append({"severity": "warning", "source": "Відео", "message": "Відеопотік зупинено"})
         health = "error" if any(item["severity"] == "error" for item in issues) else ("warning" if issues else "ok")
-        self._diagnostics = {
+        diagnostics = {
             "health": health,
             "issues": issues,
-            "generatedUtc": datetime.now(timezone.utc).isoformat(),
             "telemetryProvider": provider.name,
             "telemetryConnected": connected,
             "telemetryHealth": telemetry.get("health"),
             "videoState": video_state,
         }
+        # Only a real change tells the screen (the ages in the telemetry change on every sample, the rest seldom).
+        steady = {k: v for k, v in telemetry.items() if k not in ("ages", "link")}
+        key = (steady, self._snapshot["video"], diagnostics)
+        diagnostics["generatedUtc"] = datetime.now(timezone.utc).isoformat()
+        self._diagnostics = diagnostics
+        if key == self._last_key:
+            return
+        self._last_key = key
         self.changed.emit()
 
     @Slot(result=str)

@@ -28,7 +28,9 @@ Item {
  property string source: "fc"
  property string fontColor: "white"
  property bool outline: true
- property var fcLines: []
+ // The flight controller's own OSD: shown as one picture drawn off the GUI thread («image://fcosd», fcOsd.frame).
+ property bool fcActive: false
+ property int fcFrame: 0
  property int fcColumns: 30
  property int fcRows: 16
  // Read-only landing-area prediction of the station (see landing_zone.py). An empty object keeps
@@ -44,8 +46,8 @@ Item {
  // Magnet guides drawn while an element is dragged (-1: none).
  property real guideX: -1
  property real guideY: -1
- readonly property bool tilesShown: editing || source === "both" || (source === "fc" && fcLines.length === 0)
- readonly property bool fcShown: !editing && source !== "video" && fcLines.length > 0
+ readonly property bool tilesShown: editing || source === "both" || (source === "fc" && !fcActive)
+ readonly property bool fcShown: !editing && source !== "video" && fcActive
  readonly property color textColor: fontColor === "yellow" ? "#ffe14d" : (fontColor === "green" ? "#5cf08f" : (fontColor === "cyan" ? "#6fe7ff" : "white"))
  property var positions: ({})
  property string corner: "corners"
@@ -638,25 +640,18 @@ Item {
   visible: root.fcShown
   anchors.fill: parent
   readonly property real cell: Math.min(width / Math.max(1, root.fcColumns), height / Math.max(1, root.fcRows))
-  readonly property real charPx: cell * 0.9 * Math.min(1.4, root.scaleFactor)
-  Column {
+  // A character is 0.6 of a row wide, like the controller's own font (osd_displayport.CELL_W / CELL_H).
+  Image {
+   objectName: "osdFcPicture"
    anchors.centerIn: parent
-   Repeater {
-    model: root.fcLines
-    delegate: Text {
-     required property var modelData
-     text: modelData
-     width: fcScreen.cell * root.fcColumns
-     height: fcScreen.cell
-     color: root.textColor
-     style: root.outline ? Text.Outline : Text.Normal
-     styleColor: "#e6000000"
-     font.family: "Consolas"
-     font.pixelSize: fcScreen.charPx
-     font.bold: true
-     font.letterSpacing: Math.max(0, fcScreen.cell * 0.6 - fcScreen.charPx * 0.55)
-    }
-   }
+   width: fcScreen.cell * 0.6 * root.fcColumns
+   height: fcScreen.cell * root.fcRows
+   asynchronous: true
+   retainWhileLoading: true
+   cache: false
+   smooth: true
+   fillMode: Image.Stretch
+   source: root.fcShown ? "image://fcosd/" + root.fcFrame + "/" + String(root.textColor).replace("#", "") + "/" + (root.outline ? 1 : 0) : ""
   }
  }
  // The fine grid, barely visible, only while arranging.

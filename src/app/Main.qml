@@ -84,7 +84,7 @@ ApplicationWindow {
     }
     // Setting up the flight screen: only the OSD gets still sample numbers (setup_screen.py); everything else
     // (the flight bar, «Зв’язок», «Обладнання», the map) shows what the station really has (owner, 2026-12-05).
-    property var t: setupMode ? setupScreen.telemetry : telemetryRuntime.telemetry
+    property var t: setupMode ? setupScreen.telemetry : telemetryRuntime.fields
     property var vd: setupMode ? setupScreen.video : videoRuntime.diagnostics
     property var sd: secondaryVideoRuntime.diagnostics
     property var ext: linkDiagnostics.externalNavigation
@@ -459,8 +459,8 @@ ApplicationWindow {
         }
     }
     Connections {
-        target: telemetryRuntime
-        function onChanged() {
+        target: telemetryRuntime.fields
+        function onConnectedChanged() {
             timelineRuntime.observe("telemetry", t.connected === true ? "connected" : (t.connected === false ? "lost" : "unknown"));
         }
     }
@@ -900,7 +900,7 @@ ApplicationWindow {
                 anchors.right: parent.right
                 anchors.top: parent.top
                 height: visible ? implicitHeight : 0
-                telemetry: telemetryRuntime.telemetry
+                telemetry: telemetryRuntime.fields
                 video: videoRuntime.diagnostics
                 keysChannel: w.keysChannel
                 cameraName: w.setupMode ? "Налаштування екрана" : devicesModel.activeName
@@ -1416,7 +1416,8 @@ ApplicationWindow {
                     fontColor: station.osdFontColor
                     outline: station.osdOutline || station.osdFontColor === "auto"
                     thresholds: station.alertThresholds
-                    fcLines: fcOsd.lines
+                    fcActive: fcOsd.active
+                    fcFrame: fcOsd.frame
                     fcColumns: fcOsd.columns
                     fcRows: fcOsd.rows
                     positions: station.osdElements
@@ -1980,7 +1981,7 @@ ApplicationWindow {
                     linkLabel: flightBar.linkKindLabel
                     linkStatus: flightBar.linkStatus
                     video: videoRuntime.diagnostics
-                    telemetry: telemetryRuntime.telemetry
+                    telemetry: telemetryRuntime.fields
                     network: net
                     navigation: ext
                     nextAction: homeDashboard.nextAction
@@ -2287,7 +2288,7 @@ ApplicationWindow {
                     anchors.margins: 16
                     video: videoRuntime.diagnostics
                     decoder: player.decoder
-                    telemetry: telemetryRuntime.telemetry
+                    telemetry: telemetryRuntime.fields
                     onCloseRequested: hardwarePopup.close()
                     onOpenFirmwareFor: function (deviceId) {
                         hardwarePopup.close();

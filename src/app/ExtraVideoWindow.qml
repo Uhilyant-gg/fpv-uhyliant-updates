@@ -198,7 +198,7 @@ Item {
   z: root.fullscreen ? 61.6 : root.baseZ + 2.6
   active: !root.isMap && root.win.open === true && root.playing
   prediction: typeof landingZoneRuntime !== "undefined" && landingZoneRuntime ? landingZoneRuntime.prediction : ({})
-  heading: typeof telemetryRuntime !== "undefined" && telemetryRuntime ? Number(telemetryRuntime.telemetry.heading) : NaN
+  heading: typeof telemetryRuntime !== "undefined" && telemetryRuntime ? Number(telemetryRuntime.fields.heading) : NaN
   scaleFactor: Math.max(0.6, Math.min(1.2, width / 900))
  }
 
@@ -213,14 +213,15 @@ Item {
   z: root.fullscreen ? 61.5 : root.baseZ + 2.5
   source: station.osdSourceMode; fontColor: station.osdFontColor; outline: station.osdOutline || station.osdFontColor === "auto"
   thresholds: station.alertThresholds
-  fcLines: typeof fcOsd !== "undefined" && fcOsd ? fcOsd.lines : []
+  fcActive: typeof fcOsd !== "undefined" && fcOsd ? fcOsd.active : false
+  fcFrame: typeof fcOsd !== "undefined" && fcOsd ? fcOsd.frame : 0
   fcColumns: typeof fcOsd !== "undefined" && fcOsd ? fcOsd.columns : 30
   fcRows: typeof fcOsd !== "undefined" && fcOsd ? fcOsd.rows : 16
   positions: station.osdElements; enabledElements: station.osdEnabledElements; corner: station.osdPosition
   marks: station.osdMarks
   opacityValue: station.osdOpacity
   scaleFactor: station.osdScale * Math.max(0.6, Math.min(1, width / 900))
-  telemetry: typeof telemetryRuntime !== "undefined" && telemetryRuntime ? telemetryRuntime.telemetry : ({})
+  telemetry: typeof telemetryRuntime !== "undefined" && telemetryRuntime ? telemetryRuntime.fields : ({})
   starlinkAvailable: typeof starlinkDish !== "undefined" && starlinkDish ? starlinkDish.available : false
   starlinkStatus: typeof starlinkDish !== "undefined" && starlinkDish ? starlinkDish.status : ({})
   starlinkSafety: typeof starlinkDish !== "undefined" && starlinkDish ? starlinkDish.safety : ({})
@@ -412,7 +413,7 @@ Item {
    visible: !root.isZone
    active: !root.isMap && !root.isZone && root.win.open === true
    prediction: typeof landingZoneRuntime !== "undefined" && landingZoneRuntime ? landingZoneRuntime.prediction : ({})
-   heading: typeof telemetryRuntime !== "undefined" && telemetryRuntime ? Number(telemetryRuntime.telemetry.heading) : NaN
+   heading: typeof telemetryRuntime !== "undefined" && telemetryRuntime ? Number(telemetryRuntime.fields.heading) : NaN
    scaleFactor: 1.2
   }
   // The same icons and buttons as the small window on the flight screen (owner, 2026-12-02), under the
@@ -424,14 +425,15 @@ Item {
    z: 3
    source: station.osdSourceMode; fontColor: station.osdFontColor; outline: station.osdOutline || station.osdFontColor === "auto"
    thresholds: station.alertThresholds
-   fcLines: typeof fcOsd !== "undefined" && fcOsd ? fcOsd.lines : []
+   fcActive: typeof fcOsd !== "undefined" && fcOsd ? fcOsd.active : false
+  fcFrame: typeof fcOsd !== "undefined" && fcOsd ? fcOsd.frame : 0
    fcColumns: typeof fcOsd !== "undefined" && fcOsd ? fcOsd.columns : 30
    fcRows: typeof fcOsd !== "undefined" && fcOsd ? fcOsd.rows : 16
    positions: station.osdElements; enabledElements: station.osdEnabledElements; corner: station.osdPosition
    marks: station.osdMarks
    opacityValue: station.osdOpacity
    scaleFactor: station.osdScale * Math.max(0.6, Math.min(1, width / 900))
-   telemetry: typeof telemetryRuntime !== "undefined" && telemetryRuntime ? telemetryRuntime.telemetry : ({})
+   telemetry: typeof telemetryRuntime !== "undefined" && telemetryRuntime ? telemetryRuntime.fields : ({})
    starlinkAvailable: typeof starlinkDish !== "undefined" && starlinkDish ? starlinkDish.available : false
    starlinkStatus: typeof starlinkDish !== "undefined" && starlinkDish ? starlinkDish.status : ({})
    starlinkSafety: typeof starlinkDish !== "undefined" && starlinkDish ? starlinkDish.safety : ({})

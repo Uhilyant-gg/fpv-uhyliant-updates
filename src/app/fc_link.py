@@ -399,6 +399,7 @@ class FcLinkRuntime(QObject):
         self._poll.timeout.connect(self._ask_msp)
         self._poll_index = 0
         self._data_at = -1e9
+        self._told_streaming = -1
         self._audit_busy = False
         self._audit_text = ""
         self._audit_report: dict = {}
@@ -782,6 +783,7 @@ class FcLinkRuntime(QObject):
             self._ensure_mavlink_listens()
         self.changed.emit()
         command = stream_command(link["port"], link["baud"])
+        protocol = link["protocol"]
 
         def work():
             try:
@@ -794,7 +796,7 @@ class FcLinkRuntime(QObject):
                     data = channel.recv(4096)
                     if not data:
                         break
-                    self._data.emit(generation, bytes(data))
+                    self._take(generation, protocol, bytes(data))
             except Exception:
                 pass
             self._ended.emit(generation)
@@ -834,15 +836,40 @@ class FcLinkRuntime(QObject):
         elif self._channel is not None and (self._link() or {}).get("protocol") == "MSP":
             self._poll.start()
 
+    def _take(self, generation, protocol, data):
+        """In the reader's own thread: the bytes are parsed here, never on the GUI thread (owner, 2026-12-07,
+        «А»: a Betaflight streaming its OSD froze the screen). The GUI hears only that data started to come;
+        the readers tell the screen themselves, a few times a second."""
+        if generation != self._generation:
+            return
+        if self._external:  # the port bridge, only while a configurator is attached (else no GUI event per chunk)
+            self.rawData.emit(data)
+        self._data_at = self._clock()
+        if protocol == "MAVLink":
+            try:
+                self._udp.sendto(data, ("127.0.0.1", MAVLINK_LOCAL_PORT))
+            except OSError:
+                pass
+        elif protocol == "MSP" and self._msp is not None:
+            self._msp.feed(data)
+        elif protocol == "CRSF" and self._crsf is not None:
+            self._crsf.feed(data)
+        if self._state != "streaming" and self._told_streaming != generation:
+            self._told_streaming = generation
+            self._data.emit(generation, b"")
+
     def _route(self, generation, data):
         if generation != self._generation:
             return
-        self.rawData.emit(bytes(data))
-        protocol = (self._link() or {}).get("protocol")
-        self._data_at = self._clock()
+        if data:
+            self.rawData.emit(bytes(data))
+            self._data_at = self._clock()
         if self._state != "streaming":
             self._state = "streaming"
             self.changed.emit()
+        if not data:
+            return
+        protocol = (self._link() or {}).get("protocol")
         if protocol == "MAVLink":
             try:
                 self._udp.sendto(data, ("127.0.0.1", MAVLINK_LOCAL_PORT))

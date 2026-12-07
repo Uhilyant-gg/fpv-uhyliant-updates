@@ -133,5 +133,5 @@ def test_a_streaming_osd_does_not_flood_the_screen():
     end = time.monotonic() + 0.5
     while time.monotonic() < end:
         app.processEvents()
-    # one coalesced emit + the 250 ms freshness ticks; never one per frame (300 frames fed)
-    assert 1 <= len(told) <= 4 and runtime.telemetry['roll'] == 1.0
+    # once for the new values; the 4-a-second freshness check tells only when something goes stale
+    assert len(told) == 1 and runtime.telemetry['roll'] == 1.0

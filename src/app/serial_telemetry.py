@@ -1,9 +1,45 @@
 """Serial transports for read-only MSP polling and passive CRSF telemetry."""
 
+import queue
+import threading
+
 import app_paths
 from PySide6.QtCore import QObject, Property, QTimer, Signal, Slot
 from PySide6.QtSerialPort import QSerialPort, QSerialPortInfo
 from msp_runtime import READ_ONLY_COMMANDS, build_request
+
+
+class BackgroundFeed:
+    """Hands the bytes to the reader's ``feed`` in a thread of its own: parsing never runs on the GUI thread."""
+
+    def __init__(self, feed, name):
+        self._feed = feed
+        self._name = name
+        self._queue = queue.SimpleQueue()
+        self._thread = None
+        self._lock = threading.Lock()
+
+    def put(self, data):
+        self._queue.put(data)
+        with self._lock:
+            if self._thread is None or not self._thread.is_alive():
+                self._thread = threading.Thread(target=self._run, name=self._name, daemon=True)
+                self._thread.start()
+
+    def _run(self):
+        while True:
+            try:
+                data = self._queue.get(timeout=5)
+            except queue.Empty:
+                with self._lock:
+                    if self._queue.empty():
+                        self._thread = None
+                        return
+                continue
+            try:
+                self._feed(data)
+            except Exception:
+                pass
 
 
 class SerialTelemetryTransport(QObject):
@@ -21,6 +57,7 @@ class SerialTelemetryTransport(QObject):
         self._error = ""
         self._serial = QSerialPort(self)
         self._serial.readyRead.connect(self._read)
+        self._parse = BackgroundFeed(runtime.feed, f"{protocol}-parse")
         self._serial.errorOccurred.connect(self._serial_error)
         self._poll_commands = tuple(poll_commands)
         self._poll_index = 0
@@ -103,7 +140,7 @@ class SerialTelemetryTransport(QObject):
     def _read(self):
         data = bytes(self._serial.readAll())
         if data:
-            self.runtime.feed(data)
+            self._parse.put(data)
 
     def _serial_error(self, error):
         if error != QSerialPort.NoError and self._serial.isOpen():

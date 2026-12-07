@@ -1,9 +1,9 @@
 """Read-only CRSF parser/runtime; absent observations remain unavailable."""
 
 from __future__ import annotations
-import time
+import threading, time
 from dataclasses import dataclass
-from PySide6.QtCore import QCoreApplication, QObject, Property, QTimer, Signal, Slot
+from PySide6.QtCore import QCoreApplication, QObject, Property, Qt, QTimer, Signal, Slot
 
 CRSF_FRAMETYPE_GPS = 0x02
 CRSF_FRAMETYPE_BATTERY_SENSOR = 0x08
@@ -56,12 +56,26 @@ class CrsfParser:
 
 
 class CrsfRuntime(QObject):
+    """CRSF telemetry. ``feed`` may be called from any thread; the screen is told from the GUI thread, at most
+    10 times a second (CRSF sends 50-150 frames a second)."""
+
     changed = Signal()
+    _wake = Signal()
     STALE_SECONDS = 3.0
 
     def __init__(self, clock=time.monotonic):
         super().__init__()
         self._clock = clock
+        self._lock = threading.RLock()
+        # The thread that made this object (the GUI's); never QThread.currentThread() from a reader thread: PySide
+        # wrappers of adopted threads crashed on Linux.
+        self._gui_thread = threading.get_ident()
+        self._wake_pending = False
+        self._wake.connect(self._on_wake, Qt.QueuedConnection)
+        self._emit_timer = QTimer(self)
+        self._emit_timer.setSingleShot(True)
+        self._emit_timer.setInterval(100)
+        self._emit_timer.timeout.connect(self._emit_changed)
         self._parser = CrsfParser()
         self._values = {}
         self._updated = {}
@@ -73,6 +87,10 @@ class CrsfRuntime(QObject):
 
     @Property('QVariantMap', notify=changed)
     def telemetry(self):
+        with self._lock:
+            return self._telemetry_locked()
+
+    def _telemetry_locked(self):
         now = self._clock()
         observed = self._last_frame is not None
         fresh = observed and now - self._last_frame <= self.STALE_SECONDS
@@ -96,20 +114,51 @@ class CrsfRuntime(QObject):
 
     @Slot(bytes)
     def feed(self, data):
-        frames = self._parser.feed(data)
-        if not frames:
-            return
-        for frame in frames:
-            self._last_frame = self._clock()
-            self._decode(frame.frame_type, frame.payload)
-        if QCoreApplication.instance() is not None and not self._expiry_timer.isActive():
+        with self._lock:
+            frames = self._parser.feed(data)
+            if not frames:
+                return
+            for frame in frames:
+                self._last_frame = self._clock()
+                self._decode(frame.frame_type, frame.payload)
+        if QCoreApplication.instance() is None:
+            self.changed.emit()
+        elif threading.get_ident() == self._gui_thread:
+            self._on_wake()
+        else:
+            with self._lock:
+                if self._wake_pending:
+                    return
+                self._wake_pending = True
+            self._wake.emit()
+
+    def _on_wake(self):
+        with self._lock:
+            self._wake_pending = False
+        if not self._expiry_timer.isActive():
             self._expiry_timer.start()
+        if not self._emit_timer.isActive():
+            self._emit_timer.start()
+
+    def _freshness_state(self):
+        """Which values are fresh now: the 4-a-second check tells the screen only when this flips."""
+        now = self._clock()
+        fresh = self._last_frame is not None and now - self._last_frame <= self.STALE_SECONDS
+        return fresh, frozenset(k for k, stamp in self._updated.items() if now - stamp <= self.STALE_SECONDS)
+
+    def _emit_changed(self):
+        with self._lock:
+            self._told_freshness = self._freshness_state()
         self.changed.emit()
 
     def _refresh_freshness(self):
-        if self._last_frame is None or self._clock() - self._last_frame > self.STALE_SECONDS:
+        with self._lock:
+            stale = self._last_frame is None or self._clock() - self._last_frame > self.STALE_SECONDS
+            flipped = self._freshness_state() != getattr(self, '_told_freshness', None)
+        if stale:
             self._expiry_timer.stop()
-        self.changed.emit()
+        if flipped:
+            self._emit_changed()
 
     def _set(self, values):
         stamp = self._clock()

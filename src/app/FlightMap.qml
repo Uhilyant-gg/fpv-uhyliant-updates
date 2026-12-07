@@ -13,7 +13,7 @@ import QtPositioning
 Item {
  id: root
  clip: true
- property var telemetry: (typeof telemetryRuntime !== "undefined" && telemetryRuntime) ? telemetryRuntime.telemetry : ({})
+ property var telemetry: (typeof telemetryRuntime !== "undefined" && telemetryRuntime) ? telemetryRuntime.fields : ({})
  // The drone's position: the flight controller's GPS first; the Starlink dish's own position when
  // there is no GPS (Starlink stopped giving it in May 2026; it shows up by itself if it comes back).
  readonly property bool fcHasDrone: telemetry.connected === true && isFinite(Number(telemetry.latitude)) && isFinite(Number(telemetry.longitude))
