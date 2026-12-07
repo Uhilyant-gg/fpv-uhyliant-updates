@@ -553,7 +553,11 @@ Item {
  }
  LandingAreaMarker {
   objectName: "osdLandingMarker"
-  anchors.fill: parent
+  // Over the whole frame: its lens angle counts across the frame, the part cut off by «Заповнити» included.
+  x: root.videoRect.x
+  y: root.videoRect.y
+  width: root.videoRect.width
+  height: root.videoRect.height
   z: 5
   active: root.landingShown && !root.editing && !root.mapShown
   prediction: root.landingPrediction
@@ -641,7 +645,9 @@ Item {
  // Where the video's picture lies in this overlay: the controller's OSD grid covers exactly it, edge to edge
  // (owner, 2026-12-07: «завжди осд на ввесь екран»), following the letterbox of the fit and the window; the
  // whole overlay when there is no video (no frame yet, the item hidden).
- readonly property rect fcArea: {
+ // The whole video frame in this overlay: the picture with «Вписати» (bars around it), bigger than the overlay with
+ // «Заповнити» (its edges cut off); the whole overlay when there is no video (no frame yet, the item hidden).
+ readonly property rect videoRect: {
   var v = root.videoItem
   var mine = Qt.rect(0, 0, root.width, root.height)
   if (!v || !v.visible || v.width <= 0 || v.height <= 0) return mine
@@ -649,14 +655,25 @@ Item {
   if (v.contentRect !== undefined && v.contentRect.width > 0 && v.contentRect.height > 0) r = v.contentRect
   else if (v.paintedWidth !== undefined && v.paintedWidth > 0 && v.paintedHeight > 0)
    r = Qt.rect((v.width - v.paintedWidth) / 2, (v.height - v.paintedHeight) / 2, v.paintedWidth, v.paintedHeight)
-  // A cropped (filled) picture is bigger than its item: only the part that is seen.
-  var left = Math.max(0, r.x), top = Math.max(0, r.y)
-  var right = Math.min(v.width, r.x + r.width), bottom = Math.min(v.height, r.y + r.height)
+  // Moves and resizes of either item make it count again (mapFromItem itself is not watched).
+  var moved = v.x + v.y + root.x + root.y + root.width + root.height
+  var p = root.mapFromItem(v, r.x, r.y)
+  return Qt.rect(p.x, p.y, r.width, r.height)
+ }
+ // Where the video's picture is SEEN in this overlay: the controller's OSD grid covers exactly it, edge to edge
+ // (owner, 2026-12-07: «завжди осд на ввесь екран»), following the letterbox of «Вписати», the cut edges of
+ // «Заповнити» and the window.
+ readonly property rect fcArea: {
+  var v = root.videoItem
+  var mine = Qt.rect(0, 0, root.width, root.height)
+  if (!v || !v.visible || v.width <= 0 || v.height <= 0) return mine
+  var r = root.videoRect
+  // Only the part inside the video item (a filled picture is bigger than it).
+  var box = root.mapFromItem(v, 0, 0)
+  var left = Math.max(box.x, r.x), top = Math.max(box.y, r.y)
+  var right = Math.min(box.x + v.width, r.x + r.width), bottom = Math.min(box.y + v.height, r.y + r.height)
   if (right - left < 2 || bottom - top < 2) return mine
-  // Moves of either item make it count again (mapFromItem itself is not watched).
-  var moved = v.x + v.y + root.x + root.y
-  var p = root.mapFromItem(v, left, top)
-  return Qt.rect(p.x, p.y, right - left, bottom - top)
+  return Qt.rect(left, top, right - left, bottom - top)
  }
  // A cell's shape (width / height × 1000) once the grid covers fcArea: the picture is drawn in that shape, so
  // it is stretched evenly and the characters keep theirs (osd_displayport.cell_width).
