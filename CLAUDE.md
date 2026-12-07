@@ -373,6 +373,16 @@
   stops at a neighbour (maxWidth); area change / saved overlaps / no room = all smaller together, then tiled. Owner
   then: «вільне розміщення не прибирати, просто прибрати накладання» → «Вільне розміщення» is back (free_drop): exactly
   where and as big as dropped, no snapping; over another window = stops right next to it; neighbours never move.
+- 2.0.64 (2026-12-07): released to the test channel (PRs #392–#410): firmware v0.2.3 pinned (intra refresh instead
+  of a full frame every second, 50 Hz anti-flicker), agent answers read without control (presets/«Авто» apply again),
+  FC data through the agent (protocol v5, no SSH `cat`), 12S voltage, FC OSD full frame + 3 modes, «Зона» tracks the
+  ground point + corner brackets, main video «На весь екран»/«Вписати/Заповнити», windows never overlap (free placement
+  kept), map points removed by right click, static-IP chip no longer blinks. Claude tests it on the owner's drone.
+- PC CHANGES NETWORK → CAMERA OFFLINE (owner 2026-12-07, after moving the PC to Starlink): the camera's uhwg knows
+  only the PC's old public + LAN addresses. Owner chose «2 now, 1 later»: a rendezvous on Cloudflare (owner's own
+  account, Worker; records signed by the station key, no API token) — the station publishes where it is (STUN-seen
+  endpoint, IPv6, LAN), the camera reads it when its handshake is stale, both punch at once; no relay yet (option 1 =
+  + relay, later). Starlink/SIM are CGNAT: direct only when punching works; the station must say so otherwise.
 - 2.0.63 (2026-12-07): released to the test channel on the owner's «працюй автономно» (PRs #379–#390; firmware v0.2.1
   pinned: pstore last-boot log + watchdog): FC parsing off the GUI thread + per-value signals (#387), memory leak of
   queued video frames fixed (#383), safe multi-baud FC search (#386: ttyS0 never, streaming ports only listened to,
