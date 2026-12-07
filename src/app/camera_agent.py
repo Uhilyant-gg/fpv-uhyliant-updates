@@ -199,11 +199,12 @@ OWN_ENCODER = "127.0.0.1:80"
 ENCODER_WAIT_S = 1.5  # an answer from the camera's encoder through the agent
 # A station preset (video_presets.api_changes, majestic's names) in Waybeam's keys. Each goes alone: Waybeam takes
 # several in one request only when all are live, and a size change rebuilds its pipeline. rcMode is not sent: our
-# image already runs cbr, and a change would rebuild the pipeline at every connect.
+# image already runs cbr, and a change would rebuild the pipeline at every connect. gopSize is not sent either: our
+# camera runs intra refresh (camera_outgoing.OWN_VIDEO) and asks for full frames only on a loss; a live GOP would
+# bring a full frame every second back (the 1 Hz stutter, owner 2026-12-07).
 WAYBEAM_KEYS = {
     "bitrate": "video0.bitrate",
     "fps": "video0.fps",
-    "gopSize": "video0.gop_size",
     "size": "video0.size",
     "maxQp": "video0.max_qp",
     "minQp": "video0.min_qp",
@@ -218,7 +219,7 @@ def waybeam_paths(changes: dict) -> list[str]:
         value = section.get(field)
         if value is None or isinstance(value, bool):
             continue
-        if isinstance(value, float) and value.is_integer() and field != "gopSize":
+        if isinstance(value, float) and value.is_integer():
             value = int(value)
         text = str(value)
         if not text or any(c in text for c in "&?= #%/"):

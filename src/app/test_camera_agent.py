@@ -799,9 +799,8 @@ def test_station_presets_in_waybeam_keys():
     assert paths == [
         "/api/v1/set?video0.bitrate=4096",
         "/api/v1/set?video0.fps=30",
-        "/api/v1/set?video0.gop_size=1",
         "/api/v1/set?video0.size=1280x720",
-    ], "rcMode is not sent: it would rebuild Waybeam's pipeline"
+    ], "rcMode is not sent (it would rebuild Waybeam's pipeline), nor gopSize (intra refresh: no periodic full frames)"
     assert ca.waybeam_paths({"video1": {"bitrate": 1}}) == [] and ca.waybeam_paths({"video0": {"size": "a&b"}}) == []
 
 

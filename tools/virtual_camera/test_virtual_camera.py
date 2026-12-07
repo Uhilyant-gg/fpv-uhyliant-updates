@@ -656,3 +656,21 @@ def test_fake_betaflight_answers_only_identity_questions():
     reply = bf.answer(b"\x00" + ask + b"$M<\x00\x6c\x6c")  # «which FC?» + an attitude question it ignores
     assert fc_link.identify(reply) == {"protocol": "MSP", "detail": "Betaflight"} and bf.asked == 1
     assert fc_link.identify(fakefc.garbled(reply)) is None, "at the wrong speed it is garbage"
+
+
+def test_waybeam_tells_its_intra_refresh_like_the_real_one():
+    """GET /api/v1/intra/status: off by Waybeam's default; our image's «uhyliant» = a 0.5 s wave (720p60: one row a
+    frame, 23 frames); the station's camera_refresh reads it."""
+    import sys as _sys
+
+    _sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parents[2] / "src" / "app"))
+    import camera_refresh
+
+    from virtual_camera import waybeam
+
+    config = waybeam.default_config()
+    assert camera_refresh.wave_frames(waybeam.intra_status(config)) is None
+    config["video0"]["resilience"] = "uhyliant"
+    assert camera_refresh.wave_frames(waybeam.intra_status(config)) == 23
+    config["video0"].update(fps=30, size="960x540")
+    assert camera_refresh.wave_frames(waybeam.intra_status(config)) == 9  # 17 rows, 2 a frame

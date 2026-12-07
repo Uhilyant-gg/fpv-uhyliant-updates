@@ -176,6 +176,13 @@ class _Pulled:
             pass
 
 
+# The relay of the main flight video (main.py: the active camera's), asked which decoded frames it hid while the
+# camera's intra refresh heals a lost packet (rtp_relay.DisplayHold): those are decoded, never shown. FFmpeg itself
+# drops every frame after a lost one until the next full frame (they are «corrupt»), so with such a camera the
+# decoder hands them out too (OUTPUT_CORRUPT, on only then: elsewhere the old wait for a full frame stays).
+HOLD = {"relay": None}
+OUTPUT_CORRUPT = 8  # AV_CODEC_FLAG_OUTPUT_CORRUPT
+
 PLAY_AFTER_S = 0.15  # FFmpeg is listening on the relay's port by then
 
 
@@ -291,6 +298,8 @@ class LowLatencyPlayer(QObject):
         self.udp_retry_s = UDP_RETRY_S
         self.pacing = True  # even frame pacing for live streams (off: each frame shown the moment it is decoded)
         self._pacer = FramePacer()
+        self._hold = None  # rtp_relay.DisplayHold of the main flight video
+        self._heals = False  # the decoder hands out frames FFmpeg calls corrupt (intra refresh heals them)
         self._presenter = None  # the pacing thread, while a live stream plays
         self._direct_sink = None
         self._decoder = ""  # "gpu" / "cpu": who decoded the last frame («Обладнання»)
@@ -521,6 +530,9 @@ class LowLatencyPlayer(QObject):
         probe = None  # {"cancel": Event, "result": session or None, "done": Event}
         next_try = time.monotonic() + self.udp_retry_s
         self._pacer.reset()  # a new stream: its clock starts anew
+        self._heals = False  # a new decoder: FFmpeg's default
+        if self._hold is not None:
+            self._hold.reset()
         self._opened.emit(generation, transport)
         try:
             while True:
@@ -541,6 +553,9 @@ class LowLatencyPlayer(QObject):
                             _close(container)
                             container, packets, transport, frame = probe["result"]
                             self._pacer.reset()
+                            self._heals = False
+                            if self._hold is not None:
+                                self._hold.reset()
                             self._opened.emit(generation, transport)
                             probe = None
                             continue
@@ -552,6 +567,8 @@ class LowLatencyPlayer(QObject):
                     break
                 if generation != self._generation:
                     break
+                if self._primary:
+                    self._heal_with(container)
                 for frame_out in _decode(packet):
                     if generation != self._generation:
                         break
@@ -568,6 +585,8 @@ class LowLatencyPlayer(QObject):
 
     def _put(self, generation, frame):
         """The newest decoded frame waits for the screen; True when it was a picture."""
+        if self._primary and self._held(frame):
+            return True  # decoded to heal the picture (intra refresh), the screen keeps the last clean frame
         decoder = "gpu" if frame.format.name == "nv12" else "cpu"
         if decoder != self._decoder:
             self._decoder = decoder
@@ -583,6 +602,36 @@ class LowLatencyPlayer(QObject):
             return True
         self._present((generation, qt_frame))
         return True
+
+    def _relay(self):
+        lookup = HOLD["relay"]
+        return lookup() if lookup is not None else None
+
+    def _heal_with(self, container):
+        """The decoder hands out «corrupt» frames only while the camera's intra refresh heals them."""
+        relay = self._relay()
+        want = bool(relay is not None and getattr(relay, "refresh_frames", None))
+        if want == self._heals:
+            return
+        try:
+            context = container.streams.video[0].codec_context
+            context.flags = (context.flags | OUTPUT_CORRUPT) if want else (context.flags & ~OUTPUT_CORRUPT)
+            self._heals = want
+        except Exception:  # noqa: BLE001 - the old way: FFmpeg waits for a full frame
+            pass
+
+    def _held(self, frame) -> bool:
+        relay = self._relay()
+        if relay is None:
+            return False
+        if self._hold is None:
+            import rtp_relay
+
+            self._hold = rtp_relay.DisplayHold()
+        try:
+            return self._hold.hidden(relay, frame.time)
+        except Exception:  # noqa: BLE001 - a doubt shows the frame
+            return False
 
     def _present(self, item):
         """The frame's moment came (the pacing thread) or it is shown at once (the decoder thread)."""

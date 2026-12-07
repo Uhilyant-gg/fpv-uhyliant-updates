@@ -66,7 +66,14 @@ def test_our_firmware_keeps_the_address_in_waybeam_json(tmp_path):
     import sys
 
     config = tmp_path / "waybeam.json"
-    config.write_text(json.dumps({"outgoing": {"enabled": False, "server": ""}, "video0": {"bitrate": 4096}}))
+    config.write_text(
+        json.dumps(
+            {
+                "outgoing": {"enabled": False, "server": ""},
+                "video0": {"bitrate": 4096, "resilience": "off", "qpDelta": -12},
+            }
+        )
+    )
     bin_dir, init = tmp_path / "bin", tmp_path / "init.d"
     bin_dir.mkdir()
     init.mkdir()
@@ -90,6 +97,8 @@ def test_our_firmware_keeps_the_address_in_waybeam_json(tmp_path):
     sh(co.set_command("udp://10.0.0.9:5601"))
     data = json.loads(config.read_text())
     assert data["outgoing"] == {"enabled": True, "server": "udp://10.0.0.9:5601"} and data["video0"]["bitrate"] == 4096
+    assert data["video0"]["resilience"] == "uhyliant", "intra refresh: no periodic full frames (owner, 2026-12-07)"
+    assert data["video0"]["qpDelta"] == 0, "a full frame asked for is as sharp as the others"
     assert restarts.read_text().split() == ["restart"], "Waybeam restarts to take it"
     assert co.parse(sh(co.READ_COMMAND)) == {"servers": ["udp://10.0.0.9:5601"], "target": "udp://10.0.0.9:5601"}
     data["outgoing"]["enabled"] = False

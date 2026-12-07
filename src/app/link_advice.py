@@ -96,6 +96,8 @@ def kb(value) -> str:
 def starved_keyframes(stream) -> bool:
     """The camera's full frames are much smaller than its ordinary ones: the picture blurs once per full frame."""
     key, frame = (stream or {}).get("keyframeKb"), (stream or {}).get("frameKb")
+    if (stream or {}).get("refreshS"):
+        return False  # intra refresh: no periodic full frames, so no blur once a second
     return bool(key and frame and frame >= 2 and key < STARVED_KEYFRAME * frame)
 
 

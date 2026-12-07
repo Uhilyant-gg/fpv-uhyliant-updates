@@ -7,6 +7,9 @@ push to ``outgoing.server`` while ``outgoing.enabled`` is true. Its HTTP API is 
 GET /api/v1/set?video0.bitrate=3000   applied live ({"ok": true, ...}; 409 for a bad value or an unknown key)
 GET /api/v1/get?video0.bitrate        {"ok": true, "key": ..., "value": ...}
 GET /request/idr                      a full frame now
+GET /api/v1/intra/status              the intra refresh it runs (video0.resilience at its start: «uhyliant» = the
+                                      «balanced» wave of our image 0.2.3+, else off), in Waybeam's numbers. The
+                                      clip itself keeps its full frames: only the station's side is exercised.
 GET /api/v1/pip?enabled=1&swap=0&size=30   picture-in-picture with a USB camera (our module in Waybeam): state, and
                                       changes (400 for a bad key/value); the USB camera is «plugged in» from the
                                       console (`usb yuyv|mjpg|вимк`). The picture itself is not composed here.
@@ -33,8 +36,43 @@ _SIZE = re.compile(r"\d{3,4}x\d{3,4}")
 def default_config() -> dict:
     return {
         "outgoing": {"enabled": False, "server": ""},
-        "video0": {"codec": "h265", "size": "1280x720", "fps": 60, "bitrate": 4096, "gop_size": 1.0, "rc_mode": "cbr"},
+        "video0": {
+            "codec": "h265",
+            "size": "1280x720",
+            "fps": 60,
+            "bitrate": 4096,
+            "gop_size": 1.0,
+            "rc_mode": "cbr",
+            # Waybeam's own defaults (config/waybeam.default.json); the station sets them (camera_outgoing.OWN_VIDEO).
+            "resilience": "off",
+            "qpDelta": -12,
+        },
     }
+
+
+# Our image's resilience presets with intra refresh: the wave's target in ms (Waybeam's intra_refresh.c).
+WAVE_MS = {"uhyliant": 500}
+
+
+def intra_status(config: dict) -> dict:
+    """GET /api/v1/intra/status as Waybeam computes it (rows of 32 px; lines a frame for the mode's target)."""
+    video = config.get("video0") or {}
+    target_ms = WAVE_MS.get(str(video.get("resilience") or "off"), 0)
+    if not target_ms:
+        return {"ok": True, "data": {"mode": "off", "active": False, "total_rows": 0, "lines": {"effective": 0}}}
+    height = int(str(video.get("size") or "1280x720").split("x")[1])
+    fps = int(video.get("fps") or 30)
+    rows = (height + 31) // 32
+    frames = max(1, (fps * target_ms + 500) // 1000)
+    lines = min(rows, max(1, (rows + frames - 1) // frames))
+    data = {
+        "mode": "balanced",
+        "active": True,
+        "target_ms": target_ms,
+        "total_rows": rows,
+        "lines": {"effective": lines},
+    }
+    return {"ok": True, "data": data}
 
 
 def dump(config: dict) -> str:
@@ -240,6 +278,8 @@ def handler(camera):
                     if status != 200:
                         return self._send(status, answer)
                 return self._send(200, answer)
+            if path == "/api/v1/intra/status":
+                return self._send(200, intra_status(encoder.snapshot()))
             if path == "/api/v1/pip" and camera.pip is not None:
                 return self._send(*camera.pip.apply(query))
             if path == "/api/v1/get":

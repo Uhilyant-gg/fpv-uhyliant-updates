@@ -863,6 +863,7 @@ def run_ours(t, host):
     import camera_prepare
     import camera_reflash
     import camera_refind
+    import camera_refresh
     import camera_setup
     import firmware_pin
     import flash_mark
@@ -1069,6 +1070,25 @@ def run_ours(t, host):
     )
     t.check("неправильне значення Waybeam не бере", encoder("/api/v1/set?video0.bitrate=999999") == 409)
     receiver.close()
+
+    log("10d+. Intra refresh замість повних кадрів щосекунди (власник, 2026-12-07)")
+    video0 = (t.admin.state().get("encoder") or {}).get("video0", {})
+    t.check(
+        "станція поставила режим «uhyliant» і qpDelta 0 (у waybeam.json, разом з адресою)",
+        video0.get("resilience") == "uhyliant" and video0.get("qpDelta") == 0,
+        video0,
+    )
+    wait = {"event": threading.Event(), "status": 0, "body": "", "host": host, "at": time.monotonic()}
+    agent._send_encoder(camera_refresh.PATH, wait)
+    end = time.monotonic() + 3
+    while not wait["event"].is_set() and time.monotonic() < end:
+        time.sleep(0.05)
+        agent._read_answers()
+    try:
+        wave = camera_refresh.wave_frames(json.loads(wait["body"] or "{}"))
+    except ValueError:
+        wave = None
+    t.check("станція знає хвилю камери: 23 кадри на 720p (≈0,4 с)", wave == 23, wait)
 
     log("10e. Вимкнути й увімкнути: камера забула адресу станції")
     t.admin.cmd("перезавантажити")

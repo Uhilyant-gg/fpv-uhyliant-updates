@@ -47,3 +47,15 @@ def test_low_frame_rates_are_scored_both_ways_and_kept_out_of_the_usual_tables()
     assert bench.table(rows, {**bench.BASE, "score": "frames"}, 60, bench.LOW_FRAME_RATES)[(500, "1280x720", 10)]
     text = "\n".join(bench.low_fps_section(rows, 60))
     assert "| 0.5 | 10 | 100 | 70.0 (60.0) |" in text and "15% ширини" in text
+
+
+def test_the_blur_once_a_second_and_the_full_frames_size():
+    """Owner, 2026-12-07: the 1 Hz stutter is a dip at one place in every second; the full frame's size."""
+    steady = [90.0] * 120
+    blurred = [60.0 if i % 60 in (0, 1) else 90.0 for i in range(120)]
+    assert bench.periodic_dip(steady, 60) == 0.0
+    assert bench.periodic_dip(blurred, 60) == 29.0
+    assert bench.key_to_mean([30, 10, 10, 10, 2, 10, 10, 10], 4) == 0.2, "a starved full frame (the first is skipped)"
+    assert "ipratio=0.25" in bench.x265_params(4096, 60, {**bench.BASE, **bench.KEYFRAME_RUNS["starved"]})
+    refresh = bench.x265_params(4096, 60, {**bench.BASE, **bench.KEYFRAME_RUNS["refresh"]})
+    assert "intra-refresh=1" in refresh and "keyint=24" in refresh
