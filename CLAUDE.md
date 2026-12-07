@@ -304,6 +304,14 @@
   station moved (switch_cleanup, «ще не перейшли станцій: N»). Not done: moving a WireGuard group's server, a member
   offline while the group PC's public address changed (needs a new code). Test day: the lobby and
   the join between two PCs over the internet, Windows firewall for TCP 47600 on the tunnel.
+- 2.0.60 (2026-12-07): RELEASED to the test channel (run 47780653494 green; check list page «Тести 2.0.60»:
+  https://claude.ai/artifact/1Q9bRCJDhuYV8yWvrHM3mn, carries every item of 2.0.59). #363: the real SSC30KQ refused our
+  v0.2.0 over the network: U-Boot's saved bootargs say `mtdparts=…,${rootmtd}(rootfs),…` and sysupgrade v1.0.91 cannot
+  size a variable inside the list («cannot turn into the split one … Nothing was written») → camera_reflash
+  spell_out_layout writes the sizes in (only when equal to /proc/cmdline, read back, put back if sysupgrade refuses);
+  the virtual camera refuses the same way and binds a real-like /proc/cmdline. #365/#366 (session group-net-choice):
+  «Мережа групи» ZeroTier or WireGuard when creating a group (the station checks reachability and marks what works),
+  switching an existing group in the server settings. NOT verified on hardware: the flash with the fix, WireGuard groups.
 - 2.0.59 (2026-12-07): RELEASED to the test channel (PR #361, run 47727816233 green; check list page «Тести 2.0.59»:
   https://claude.ai/artifact/MewyJDJM1Mh76DWwKsvuRX, carries every item of 2.0.58 — no owner result yet). The WHOLE
   own-firmware plan the owner asked for before this release: our image v0.2.0 pinned (#358: IR-cut via the agent #352,
