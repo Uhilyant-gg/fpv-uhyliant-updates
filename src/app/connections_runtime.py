@@ -705,6 +705,10 @@ class ConnectionsRuntime(QObject):
                 continue
             port = self.pushPortFor(device_id)
             fresh = port and now - self._push_seen.get(port, -1e9) <= PUSH_FRESH_S
+            if not fresh:
+                # In flight (or with the video open) the relay holds the push port, not the listener: its packets
+                # count too, else the chip went grey 3 s after the player opened (owner, 2026-12-07).
+                fresh = self._relay_fresh(device_id)
             setup = self._setup.get(device_id, {}).get("state")
             bind = self._bind_status.get("state") if self._bind_status.get("deviceId") == device_id else None
             waiting = SETUP_LABELS.get(setup) or BIND_LABELS.get(bind) or "чекає камеру"
@@ -717,6 +721,14 @@ class ConnectionsRuntime(QObject):
                 self._note_seen(device_id, "")
         if emit:
             self.changed.emit()
+
+    def _relay_fresh(self, device_id) -> bool:
+        relay = self._relays.get(device_id)
+        age_of = getattr(relay, "last_packet_age", None)
+        if age_of is None:
+            return False
+        age = age_of()
+        return age is not None and age <= PUSH_FRESH_S
 
     def _sync_listeners(self):
         if not self._listen or self._listening_paused:

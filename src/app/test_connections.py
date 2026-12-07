@@ -650,6 +650,11 @@ class FakeRelay:
     def window(self):
         return {"packets": 30, "lossPct": 0.0}
 
+    age = None
+
+    def last_packet_age(self):
+        return self.age
+
 
 def test_pushed_video_goes_through_the_station_relay(push_runtime, tmp_path):
     rt = push_runtime
@@ -1063,3 +1068,23 @@ def test_official_firmware_keeps_zerotier_with_a_hub(tmp_path):
     )
     assert not rt.wireguardFor("c1") and rt.labelFor("c1", "cloud") == "Через ZeroTier"
     assert rt._host("c1", "cloud") == ""
+
+
+def test_static_chip_stays_lit_while_the_relay_gets_the_video(push_runtime):
+    """In flight the relay holds the push port: its packets keep «Статична IP» green (owner, 2026-12-07)."""
+    rt = push_runtime
+    FakeRelay.made = []
+    rt._relay_factory = FakeRelay
+    rt.setAddress("c1", "static", "93.170.12.5")
+    rt.select("c1", "static")
+    rt._note_packet(5600)
+    assert rt.statuses["c1"]["static"]["state"] == "available"
+    rt.push_url_for({"id": "c1"})
+    relay = FakeRelay.made[0]
+    relay.age = 0.2
+    rt.clock.now += 10
+    rt.refresh()
+    assert rt.statuses["c1"]["static"]["state"] == "available", "the relay still gets packets"
+    relay.age = 4.0
+    rt.refresh()
+    assert rt.statuses["c1"]["static"]["state"] == "unavailable", "the camera stopped sending"

@@ -537,6 +537,12 @@ class RtpRelay:
         """The screen keeps the last clean frame now (a hidden broken frame, waiting for a key frame)."""
         return self._gate.frozen
 
+    def last_packet_age(self):
+        """Seconds since the camera's last packet (None before the first); reads nothing else, resets nothing."""
+        with self._lock:
+            last = self._stats._last_at
+            return None if last is None else self._clock() - last
+
     def paused(self, recent_s: float = 1.0) -> tuple[bool, bool]:
         """(the picture is held now, held now or within recent_s): for the link monitor and the mark."""
         gate = self._gate
