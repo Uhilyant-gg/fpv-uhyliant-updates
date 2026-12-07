@@ -29,6 +29,24 @@ def answers(**over):
 
 
 class ParseTests(unittest.TestCase):
+    def test_empty_majestic_yaml_answers_come_from_majestic_itself(self):
+        """Official firmware 2026-12: /etc/majestic.yaml empty, cli -g answers nothing; sound is still there (Lite)."""
+        import json
+
+        import majestic_config
+
+        class Session:
+            def run(self, command):
+                if command == majestic_config.COMMAND:
+                    return 0, json.dumps({"audio": {"enabled": False, "srate": 8000, "volume": 30}})
+                if command == cf.READ_COMMANDS["release"]:
+                    return 0, LITE_RELEASE
+                return 1, ""
+
+        features = cf.parse_features(cf.read_answers(Session()))
+        self.assertTrue(features["audio"]["supported"])
+        self.assertFalse(features["audio"]["enabled"])
+
     def test_second_stream_appears_when_on(self):
         self.assertEqual(cf.streams_for(cf.parse_features(answers())), [])
         streams = cf.streams_for(cf.parse_features(answers(video1=(0, "true"))))

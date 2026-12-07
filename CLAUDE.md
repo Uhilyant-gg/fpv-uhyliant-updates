@@ -62,6 +62,13 @@
   controls incl. 20 % loss → «Втрачено» → power off/on → reset); CI job «virtual-camera-e2e» (sudo on ubuntu) runs
   it on every PR. Run it before each release. Found while building it (check on the real SSC30KQ): the search's
   RTSP probe lists the stream only when the camera closes the connection after «Connection: close».
+  Matched to the owner's real camera (read-only snapshot 2026-12-07; NOT released): /etc/majestic.yaml EMPTY (majestic
+  on its defaults, saves only changes; `cli -g` exit 1 for defaults), majestic API from 127.0.0.1 without login
+  (config.json, config.schema.json, /api/v1/set), `ipcinfo -c` = «ssc33x», Buildroot os-release (VIRTUAL pin now
+  «lite»), split-layout U-Boot env, sysupgrade v1.0.91 help. STATION FIX: camera_fpv set NOTHING on an empty yaml
+  (all «missing») → majestic_config reads majestic's running settings over SSH (wget 127.0.0.1/api/v1/config.json),
+  sets via cli or /api/v1/set; camera_inspect/camera_features fill default keys the same way; the chip from
+  `fw_printenv -n soc` first. Test day: config.json/api/v1/set without login on 127.0.0.1, yaml-cli -s on an empty file.
 - «Камера-симулятор» and the «Сценарії» panel REMOVED from the station (owner, 2026-12-07, «Б»: «далі будемо тестити
   тільки на справжньому обладнанні»): the virtual camera stays ONLY as a developer CI check (tools/virtual_camera,
   job virtual-camera-e2e; virtual_camera_link keeps test_package/fetch_state for the e2e). New features are verified

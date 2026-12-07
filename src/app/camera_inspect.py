@@ -12,6 +12,7 @@ import re
 
 import camera_outgoing
 import camera_setup as cs
+import majestic_config
 import zerotier_local as zt
 
 READ_ONLY_COMMANDS = {
@@ -30,7 +31,9 @@ READ_ONLY_COMMANDS = {
     # Where the camera sends its video by itself (the station's static IP): it forgets it at power-on (camera_guard).
     "outgoing": camera_outgoing.READ_COMMAND,
     # The camera's chip and sensor, so the station knows the hardware without asking anyone.
-    "chip": "ipcinfo --chip-name",
+    # U-Boot's «soc» first: on the official firmware 2026-12 ``ipcinfo --chip-name`` names only the family
+    # («ssc33x» on the owner's SSC30KQ, 2026-12-07), which no firmware is pinned for.
+    "chip": "fw_printenv -n soc 2>/dev/null | grep . || ipcinfo --chip-name",
     "sensor": "ipcinfo --short-sensor",
     # The IR-cut filter's two pins (majestic's nightMode): kept by the station for our firmware, which has no
     # majestic (camera_agent passes them to the agent).
@@ -112,8 +115,12 @@ def parse_global_ipv6(text: str) -> list[str]:
 
 def parse_release(text: str) -> dict:
     values = dict(re.findall(r'^([A-Z_]+)="?([^"\n]*)"?$', text, re.M))
+    # The official firmware 2026-12 is a Buildroot build (NAME=Buildroot) that names itself by OPENIPC_VERSION.
+    name = values.get("NAME", "")
+    if values.get("OPENIPC_VERSION") and name.lower() in ("", "buildroot"):
+        name = "OpenIPC"
     return {
-        "firmware": values.get("NAME", ""),
+        "firmware": name,
         "variant": values.get("BUILD_OPTION", ""),
         "version": values.get("OPENIPC_VERSION") or values.get("VERSION_ID", ""),
     }
@@ -150,7 +157,15 @@ def read_facts(session) -> dict:
     facts["ircutPins"] = parse_ircut(run("ircut"))
     facts["platform"] = parse_token(run("chip"))
     facts["sensor"] = parse_token(run("sensor"))
-    facts["video"] = parse_video(*(run(k) for k in ("videoCodec", "videoSize", "videoFps", "videoBitrate", "videoGop")))
+    # A key at majestic's default is not in /etc/majestic.yaml (official firmware 2026-12): majestic says its value.
+    video_keys = ("videoCodec", "videoSize", "videoFps", "videoBitrate", "videoGop")
+    read = {k: run(k) for k in video_keys}
+    video = majestic_config.fill(
+        {k: (0, text) if text.strip() else (1, "") for k, text in read.items()},
+        {k: READ_ONLY_COMMANDS[k] for k in video_keys},
+        session,
+    )
+    facts["video"] = parse_video(*(video[k][1] for k in video_keys))
     # "" = the camera sends to nobody (no «outgoing:» section: it forgot at power-off).
     facts["push"] = camera_outgoing.parse(run("outgoing"))["target"]
     return facts

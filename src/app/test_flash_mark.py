@@ -594,7 +594,7 @@ def test_a_camera_waiting_for_its_first_setup_gets_nothing(tmp_path, binary):
 
 # --- only the station's pinned firmware build (owner, 2026-12-06: «інші не приймаються») ------------------------
 OTHER_RELEASE = 'NAME="OpenIPC"\nOPENIPC_VERSION=2.6.12.06\nBUILD_OPTION=lite\n'
-VIRTUAL_RELEASE = 'NAME="OpenIPC"\nOPENIPC_VERSION=2.6.virtual\nBUILD_ID=virtual-ssc30kq-fpv\nBUILD_OPTION=fpv\n'
+VIRTUAL_RELEASE = "NAME=Buildroot\nOPENIPC_VERSION=2.6.virtual\nBUILD_OPTION=lite\nBUILD_ID=virtual-ssc30kq-lite\n"
 
 
 def test_a_saved_camera_on_another_build_leaves_the_home_screen_and_is_never_flashed_by_itself(tmp_path, binary):
@@ -641,6 +641,13 @@ def test_only_a_pinned_build_is_accepted_from_os_release():
     assert not firmware_pin.release_ok("")
     assert not firmware_pin.release_ok(VIRTUAL_RELEASE)
     assert firmware_pin.release_ok(VIRTUAL_RELEASE, virtual=True)
+    # The owner's SSC30KQ exactly as it answers (2026-12-07): a Buildroot os-release of the pinned build.
+    real = (
+        'NAME=Buildroot\nVERSION=-g2ec49d0\nID=buildroot\nVERSION_ID=2024.02.10\nPRETTY_NAME="Buildroot 2024.02.10"\n'
+        'OPENIPC_VERSION=2.6.12.05\nGITHUB_VERSION="master+2ec49d0, 2026-12-05"\nBUILD_OPTION=lite\n'
+        "BUILD_ID=nightly-20261205-2ec49d0\nBUILD_PLATFORM=ssc30kq_lite\n"
+    )
+    assert firmware_pin.release_ok(real)
 
 
 def test_a_prepared_camera_updated_by_hand_leaves_the_home_screen_at_the_5_minute_check(tmp_path, binary):

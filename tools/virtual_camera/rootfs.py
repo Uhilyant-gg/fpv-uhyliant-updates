@@ -90,14 +90,20 @@ def arm_programs(root: Path) -> bool:
     return bool(_interpreter(BINFMT / "qemu-arm"))
 
 
-OS_RELEASE = """NAME="OpenIPC"
-ID=openipc
-VERSION_ID=2.6
+# The fields and their order as on the owner's SSC30KQ (official 2.6.12.05-lite, 2026-12-07: a Buildroot build); only
+# the version and build are the virtual camera's own (firmware_pin.VIRTUAL: accepted only from a virtual camera).
+OS_RELEASE = """NAME=Buildroot
+VERSION=-gvirtual
+ID=buildroot
+VERSION_ID=2024.02.10
+PRETTY_NAME="Buildroot 2024.02.10"
 OPENIPC_VERSION=2.6.virtual
-BUILD_ID=virtual-ssc30kq-fpv
-BUILD_OPTION=fpv
-GITHUB_VERSION="virtual camera (FPV Uhyliant tools)"
-PRETTY_NAME="OpenIPC 2.6 (virtual SSC30KQ)"
+GITHUB_VERSION="virtual camera, master+virtual"
+BUILD_OPTION=lite
+BUILD_ID=virtual-ssc30kq-lite
+BUILD_SHA=0000000000000000000000000000000000000000
+BUILD_PLATFORM=ssc30kq_lite
+TIME_STAMP=1796497220
 """
 
 OS_RELEASE_OURS = """NAME="OpenIPC"
@@ -117,44 +123,95 @@ def os_release(kind: str = OFFICIAL) -> str:
 
 
 CLI = r"""#!/bin/sh
-# OpenIPC cli on the virtual camera: .section.key in /etc/majestic.yaml (get -g, set -s, delete -d).
+# OpenIPC's cli (yaml-cli v0.0.4) on the virtual camera: .section.key in /etc/majestic.yaml (-g get, -s set,
+# -d delete; -i / -o another file). It knows only the file: majestic keeps there just what differs from its built-in
+# defaults (EMPTY on an untouched camera), so a key at its default — or a whole section — answers nothing, exit 1.
 F=/etc/majestic.yaml
-op=$1; key=${2#.}; sec=${key%%.*}; name=${key#*.}
-[ -n "$sec" ] && [ "$sec" != "$key" ] || { echo "Usage: cli -g|-s|-d .section.key [value]" >&2; exit 1; }
-touch $F
+usage() {
+  printf 'yaml-cli v0.0.4 YAML files values getter/setter/deleter\n\nOptions:\n'
+  printf -- '-s, --set\t\tset value to a key\n-g, --get\t\tget key value\n-d, --del\t\tdelete a key\n'
+  printf -- '-h, --help\t\tdisplay this help and exit\n-i, --input <file>\tuse input file\n'
+  printf -- '-o, --output <file>\tuse output file\n-c, --canonical\t\toutput in the canonical YAML format\n'
+  printf -- '-u, --unicode\t\toutput unescaped non-ASCII characters\n'
+}
+op=; key=; val=; out=
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -g|--get) [ $# -ge 2 ] || { usage >&2; exit 1; }; op=get; key=$2; shift 2 ;;
+    -s|--set) [ $# -ge 3 ] || { usage >&2; exit 1; }; op=set; key=$2; val=$3; shift 3 ;;
+    -d|--del|--delete) [ $# -ge 2 ] || { usage >&2; exit 1; }; op=del; key=$2; shift 2 ;;
+    -i|--input) [ $# -ge 2 ] || { usage >&2; exit 1; }; F=$2; shift 2 ;;
+    -o|--output) [ $# -ge 2 ] || { usage >&2; exit 1; }; out=$2; shift 2 ;;
+    -c|--canonical|-u|--unicode) shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) usage >&2; exit 1 ;;
+  esac
+done
+[ -n "$op" ] || { usage >&2; exit 1; }
+out=${out:-$F}
+key=${key#.}; sec=${key%%.*}; name=${key#*.}
+[ -n "$sec" ] || exit 1
+[ "$sec" = "$key" ] && name=
 case "$op" in
-  -g|--get)
+  get)
+    [ -f "$F" ] || exit 1
     awk -v s="$sec" -v k="$name" '
       /^[^ #][^:]*:/ { cur = substr($0, 1, index($0, ":") - 1); next }
-      cur == s && index($0, "  " k ":") == 1 { v = substr($0, length(k) + 4); sub(/^ /, "", v); print v; found = 1; exit }
-      END { exit !found }' $F ;;
-  -s|--set)
-    shift 2
-    awk -v s="$sec" -v k="$name" -v val="$*" '
+      k == "" && cur == s && /^  / { print; found = 1; next }
+      k != "" && cur == s && index($0, "  " k ":") == 1 { v = substr($0, length(k) + 4); sub(/^ /, "", v); print v; found = 1; exit }
+      END { exit !found }' "$F" ;;
+  set)
+    [ -n "$name" ] || exit 1
+    [ -f "$F" ] || : > "$F"
+    awk -v s="$sec" -v k="$name" -v val="$val" '
       function flush() { if (cur == s && !done) { print "  " k ": " val; done = 1 } }
       /^[^ #][^:]*:/ { flush(); cur = substr($0, 1, index($0, ":") - 1); print; next }
       cur == s && index($0, "  " k ":") == 1 { if (!done) print "  " k ": " val; done = 1; next }
       { print }
-      END { flush(); if (!done) { print s ":"; print "  " k ": " val } }' $F > $F.cli && mv $F.cli $F ;;
-  -d|--delete)
+      END { flush(); if (!done) { print s ":"; print "  " k ": " val } }' "$F" > "$out.cli" \
+      && cat "$out.cli" > "$out"; rc=$?; rm -f "$out.cli"; exit $rc ;;
+  del)
+    [ -f "$F" ] || exit 1
     awk -v s="$sec" -v k="$name" '
-      /^[^ #][^:]*:/ { cur = substr($0, 1, index($0, ":") - 1); print; next }
-      cur == s && index($0, "  " k ":") == 1 { next }
-      { print }' $F > $F.cli && mv $F.cli $F ;;
-  *) echo "Usage: cli -g|-s|-d .section.key [value]" >&2; exit 1 ;;
+      /^[^ #][^:]*:/ { cur = substr($0, 1, index($0, ":") - 1); if (k == "" && cur == s) next; print; next }
+      cur == s && (k == "" || index($0, "  " k ":") == 1) { next }
+      { print }' "$F" > "$out.cli" && cat "$out.cli" > "$out"; rc=$?; rm -f "$out.cli"; exit $rc ;;
 esac
 """
 
 IPCINFO = f"""#!/bin/sh
-# ipcinfo on the virtual camera (an SSC30KQ with an IMX335 sensor).
+# ipcinfo on the virtual camera, answering as on the owner's SSC30KQ + IMX335 (official 2.6.12.05-lite, 2026-12-07):
+# its chip name is only the family «ssc33x» (U-Boot's «soc» says ssc30kq), the vendor in lower case.
+usage() {{
+  echo "Usage: ipcinfo [OPTIONS]"
+  echo "Where:"
+  echo "  -c, --chip-name           read chip name"
+  echo "  -f, --family              read chip family"
+  echo "  -v, --vendor              read chip manufacturer"
+  echo "  -l, --long-sensor         read sensor model and control line"
+  echo "  -s, --short-sensor        read sensor model"
+  echo "  -F, --flash-type          read flash type (nor, nand)"
+  echo "  -t, --temp                read chip temperature (where supported)"
+  echo "  -i, --info                read chip serial (where supported)"
+  echo "  -x, --xm-mac              read MAC address (for XM chips)"
+  echo "  -S, --streamer            read streamer name"
+  echo "  -V, --version             display version"
+  echo "  -h, --help                display this help"
+}}
 case "$1" in
-  --temp|-t) cat {TEMP_FILE} 2>/dev/null || echo 48.5 ;;
-  --chip-name|-c) echo ssc30kq ;;
+  --temp|-t) v=$(cat {TEMP_FILE} 2>/dev/null || echo 48.5); printf '%.2f\\n' "$v" ;;
+  --chip-name|-c) echo ssc33x ;;
   --short-sensor|-s) echo imx335 ;;
-  --long-sensor|-l) echo imx335_fpv ;;
+  --long-sensor|-l) echo imx335_i2c ;;
   --family|-f) echo infinity6e ;;
-  --vendor|-v) echo SigmaStar ;;
-  *) echo "ipcinfo (virtual camera): --temp --chip-name --short-sensor --family --vendor" ;;
+  --vendor|-v) echo sigmastar ;;
+  --flash-type|-F) echo nor ;;
+  --info|-i) echo 000000000000 ;;
+  --streamer|-S) echo majestic ;;
+  --version|-V) echo "ipcinfo (virtual camera)" ;;
+  --xm-mac|-x) exit 1 ;;
+  -h|--help) usage ;;
+  *) echo "ipcinfo: unrecognized option '$1'"; usage; exit 1 ;;
 esac
 """
 
@@ -182,7 +239,19 @@ printf 'root:%s\n' "$a" | chpasswd
 
 MAJESTIC = f"""#!/bin/sh
 # Stands for majestic on the virtual camera: the video itself comes from the virtual camera program.
-# killall -1 majestic = reload the settings, as on the camera.
+# killall -1 majestic = reload the settings, as on the camera. -v / --help / --activation answer like majestic Lite of
+# the official firmware 2026-12.
+case "$1" in
+  -v|--version) echo "{majestic.VERSION}"; exit 0 ;;
+  -h|--help)
+    echo "{majestic.VERSION}"
+    echo "available options:"
+    printf '\\t--logfile <filepath>\\tUse specified filename for log\\n\\t--syslog\\t\\tUse syslog\\n'
+    printf '\\t--activation [code]\\tShow the device code and activation state\\n'
+    printf '\\t--version\\t\\tShow version\\n\\t--help\\t\\t\\tShow this help\\n'
+    exit 0 ;;
+  --activation) echo "Device code: VIRTUAL-0000"; echo "Not activated"; exit 1 ;;
+esac
 trap 'date +%s > {RELOAD_FLAG}' HUP
 trap 'exit 0' TERM INT
 while :; do sleep 1; done
@@ -215,9 +284,28 @@ SYSUPGRADE = f"""#!/bin/sh
 # separate kernel and rootfs are refused there with the real camera's words and nothing is written. The virtual camera
 # program then rebuilds the camera as flashed (like -Fresh: factory state, nothing of the station's, a new SSH key; the
 # MAC stays).
+printf '\\033[1;33mOpenIPC System Updater v1.0.91\\033[0m\\n\\033[1;36m\\nVendor\\tsigmastar\\nSoC\\tssc30kq\\n'
+printf 'Model\\tssc30kq\\nKernel\\tvirtual\\nRootFS\\tvirtual camera\\033[0m\\n\\n'
 archive=; kernel=; rootfs=; wipe=0
 for a in "$@"; do
   case "$a" in
+    -h|--help)
+      echo "Usage: /usr/sbin/sysupgrade [options]"
+      echo "Where:"
+      echo "  -k                    Update kernel from online repository."
+      echo "  -r                    Update rootfs from online repository."
+      echo "      --url=[URL]       Custom URL to update from (.tgz format)."
+      echo "      --archive=[FILE]  Custom archive to update from (.tgz format)."
+      echo "      --kernel=[FILE]   Update kernel from file (uImage or FIT)."
+      echo "      --rootfs=[FILE]   Update rootfs from file (squashfs; rootfs.ubifs on a"
+      echo "                        UBIFS NAND camera)."
+      echo "  -f, --force_all       Do not validate anything."
+      echo "      --force_ver       Write them even when the version is the one installed."
+      echo "  -n, --wipe_overlay    Wipe overlay partition."
+      echo "  -x, --no_reboot       Do not reboot after updating."
+      echo "  -z, --no_update       Do not update self."
+      echo "  -h, --help            Display this help and exit."
+      exit 0 ;;
     --archive=*) archive=${{a#--archive=}} ;;
     --kernel=*) kernel=${{a#--kernel=}} ;;
     --rootfs=*) rootfs=${{a#--rootfs=}} ;;
@@ -407,16 +495,49 @@ exit 1
 """
 
 
+CRONTAB_EXAMPLE = """#
+# Example of job definition:
+# .---------------- minute (0 - 59)
+# |    .------------- hour (0 - 23)
+# |    |      .---------- day of month (1 - 31)
+# |    |      |     .------- month (1 - 12) OR jan,feb,mar,apr ...
+# |    |      |     |     .---- day of week (0 - 6) (Sunday=0 or 7) OR sun,mon,tue,wed,thu,fri,sat
+# |    |      |     |     |
+# *    *      *     *     *     command to be executed
+#
+"""
+
+
 def uboot_env(mac: str) -> str:
-    """U-Boot's environment of an SSC30KQ (16 MiB NOR) as the camera leaves the factory."""
-    return f"""baudrate=115200
-bootcmd=sf probe 0; sf read 0x21000000 0x50000 0x300000; bootm 0x21000000
-bootargs=console=ttyS0,115200 panic=20 root=/dev/mtdblock3 init=/init mtdparts=NOR_FLASH:256k(boot),64k(env),3072k(kernel),10240k(rootfs),-(rootfs_data) LX_MEM=0x7f00000 mma_heap=mma_heap_name0,miu=0,sz=0x1c00000
-ethaddr={mac}
+    """U-Boot's environment of an SSC30KQ (16 MiB NOR) with the official firmware 2026-12: the names and the split
+    layout's values as on the owner's camera (2026-12-07; kernel 2 MiB at 0x50000, rootfs 8 MiB, the rest the
+    overlay)."""
+    return f"""baseaddr=0x21000000
+baudrate=115200
+bootargs=console=ttyS0,115200 panic=20 root=/dev/mtdblock3 init=/init mtdparts=NOR_FLASH:256k(boot),64k(env),2048k(kernel),${{rootmtd}}(rootfs),-(rootfs_data) LX_MEM=${{memlx}} mma_heap=mma_heap_name0,miu=0,sz=${{memsz}} cma=2M
+bootcmd=sf probe 0; setenv setargs setenv bootargs ${{bootargs}}; run setargs; sf read ${{baseaddr}} ${{kernaddr}} ${{kernsize}}; bootm ${{baseaddr}}
+bootdelay=0
+ethact=sstar_emac
+gatewayip=192.168.1.1
+ipaddr=192.168.1.10
+kernaddr=0x50000
+kernsize=0x200000
+memlx=0xFFE0000
+memsz=0x9E9C000
+netmask=255.255.255.0
+rootaddr=0x250000
+rootmtd=8192k
+rootsize=0x500000
+serverip=192.168.1.1
 soc=ssc30kq
+stderr=serial
+stdin=serial
+stdout=serial
+totalmem=256M
+updatetool=tftpboot
+ver=U-Boot 2015.01 (virtual camera)
 sensor=imx335
-osmem=127M
-totalmem=128M
+ethaddr={mac}
 """
 
 
@@ -581,8 +702,9 @@ def build(root: Path, mac: str, busybox: Path, kind: str = OFFICIAL):
         "/etc/passwd": "root:x:0:0:root:/root:/bin/sh\n",
         "/etc/group": "root:x:0:\n",
         "/etc/shadow": UNCLAIMED_SHADOW,
-        # As the official firmware: OpenWall in root's crontab, NTP to pool.ntp.org («Підготовка» switches them off).
-        "/etc/crontabs/root": "*/5 * * * * /usr/sbin/openwall >/dev/null 2>&1\n",
+        # As the official firmware 2026-12 (the owner's SSC30KQ): root's crontab only Buildroot's example comments, NTP
+        # to pool.ntp.org («Підготовка» switches it off).
+        "/etc/crontabs/root": CRONTAB_EXAMPLE,
         "/etc/ntp.conf": "".join(f"server {i}.pool.ntp.org iburst\n" for i in range(4)),
         TEMP_FILE: "48.5\n",
         "/sys/class/net/eth0/address": mac + "\n",
@@ -592,10 +714,15 @@ def build(root: Path, mac: str, busybox: Path, kind: str = OFFICIAL):
         files[waybeam.CONFIG] = waybeam.dump(waybeam.default_config())
         files["/usr/bin/uhagent"] = UHAGENT_STUB
     else:
-        files["/etc/majestic.yaml"] = majestic.dump(majestic.default_config())
+        # EMPTY: majestic runs on its built-in defaults and keeps here only what differs (the owner's camera: 0 bytes).
+        files["/etc/majestic.yaml"] = ""
+    if not inside(root, UBOOT_ENV).is_file():  # U-Boot's own settings, as the camera has them (camera.build keeps
+        files[UBOOT_ENV] = uboot_env(mac)  # an existing one across a flash or a reset)
     for path, text in files.items():
         inside(root, path).write_text(text, encoding="utf-8", newline="\n")
     os.chmod(inside(root, "/etc/shadow"), 0o600)
+    if kind != OURS:
+        os.chmod(inside(root, "/etc/majestic.yaml"), 0o600)
     if kind == OURS:
         os.chmod(inside(root, "/usr/bin/uhagent"), 0o755)
 
@@ -611,6 +738,10 @@ def install_scripts(root: Path, mac: str, kind: str = OFFICIAL):
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text, encoding="utf-8", newline="\n")
         os.chmod(target, 0o755)
+    # Read-only on the camera (/rom): the firmware's own description comes with the firmware part too.
+    target = inside(root, "/etc/os-release")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(os_release(kind), encoding="utf-8", newline="\n")
 
 
 def _pbkdf2(password: str, salt: bytes) -> str:

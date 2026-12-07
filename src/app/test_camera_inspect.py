@@ -43,7 +43,7 @@ def full():
         "cli -g .video0.fps": "60\n",
         "cli -g .video0.bitrate": "4096\n",
         "cli -g .video0.gopSize": "1\n",
-        "ipcinfo --chip-name": "gk7205v300\n",
+        ci.READ_ONLY_COMMANDS["chip"]: "gk7205v300\n",
         "ipcinfo --short-sensor": "imx307\n",
         ci.READ_ONLY_COMMANDS["ircut"]: "78\n79\n",
         camera_outgoing.READ_COMMAND: "outgoing:\n  servers:\n    - udp://93.170.12.5:5600\n",
@@ -90,6 +90,31 @@ def test_camera_without_zerotier_and_unknown_answers():
     assert "zerotier-cli listnetworks" not in session.commands
     assert ci.summary(facts) == "ZeroTier немає"
     assert ci.valid_zt(facts) == ("", "")
+
+
+def test_official_firmware_2026_12_with_an_empty_majestic_yaml():
+    """The owner's SSC30KQ (2026-12-07): /etc/majestic.yaml empty (majestic on its defaults, cli -g answers nothing),
+    ``ipcinfo --chip-name`` says only «ssc33x»; U-Boot's soc and majestic's own API say the rest."""
+    import json
+
+    import majestic_config
+
+    answers = full()
+    for key in ("videoCodec", "videoSize", "videoFps", "videoBitrate", "videoGop"):
+        answers.pop(ci.READ_ONLY_COMMANDS[key])
+    answers[majestic_config.COMMAND] = json.dumps(
+        {"video0": {"codec": "h265", "size": "2560x1920", "fps": 20, "bitrate": 4096, "gopSize": 1.0}}
+    )
+    answers[ci.READ_ONLY_COMMANDS["chip"]] = "ssc30kq\n"
+    answers["cat /etc/os-release"] = (
+        "NAME=Buildroot\nID=buildroot\nVERSION_ID=2024.02.10\nOPENIPC_VERSION=2.6.12.05\nBUILD_OPTION=lite\n"
+        "BUILD_ID=nightly-20261205-2ec49d0\n"
+    )
+    facts = ci.read_facts(Session(answers))
+    assert (facts["firmware"], facts["variant"], facts["version"]) == ("OpenIPC", "lite", "2.6.12.05")
+    assert facts["video"] == {"codec": "h265", "size": "2560x1920", "fps": 20, "bitrateKbps": 4096, "gopS": 1}
+    assert facts["platform"] == "ssc30kq"
+    assert ci.READ_ONLY_COMMANDS["chip"].startswith("fw_printenv -n soc"), "U-Boot's soc before ipcinfo's family"
 
 
 def test_several_networks_pick_the_only_one_that_is_up():

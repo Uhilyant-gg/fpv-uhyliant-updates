@@ -538,8 +538,40 @@ def run(host, log=print) -> bool:
     t.check("MAC камери запам’ятовано", devices.items[0]["openipcIdentity"].get("mac") == state["mac"])
     t.check("сторож і «забування» встановлено", all(state["files"].values()), state["files"])
     t.check("FPV-налаштування: жодне не відмовлено", (prepared.get("fpv") or {}).get("ok"), prepared.get("fpv"))
+    missing = (prepared.get("fpv") or {}).get("missing") or []
+    t.check(
+        "порожній majestic.yaml: FPV-ключі знайдено у самого majestic",
+        not {".video0.size", ".fpv.enabled", ".isp.slowShutter", ".onvif.enabled"} & set(missing),
+        missing,
+    )
     login = own[0]
     with shell(host, *login) as session:
+        import camera_inspect
+        import majestic_config
+
+        _, size = session.run("cli -g .video0.size")
+        _, fpv = session.run("cli -g .fpv.enabled")
+        _, slow = session.run("cli -g .isp.slowShutter")
+        _, watchdog = session.run("cli -g .watchdog.enabled; echo rc=$?")
+        t.check(
+            "FPV-налаштування на камері (720p, fpv, без повільного затвора)",
+            (size, fpv, slow) == ("1280x720", "true", "disabled"),
+            (size, fpv, slow),
+        )
+        t.check("типове значення не записано у файл (як majestic)", watchdog.strip() == "rc=1", watchdog)
+        running = majestic_config.effective(session, max_age=0)
+        t.check(
+            "majestic на самій камері віддає налаштування без входу",
+            majestic_config.value(running, ".video0.size") == "1280x720"
+            and majestic_config.value(running, ".watchdog.enabled") == "true",
+            running.get("video0"),
+        )
+        facts = camera_inspect.read_facts(session)
+        t.check(
+            "чип з U-Boot (ipcinfo каже лише «ssc33x»), відео з majestic",
+            facts.get("platform") == "ssc30kq" and (facts.get("video") or {}).get("codec") == "h265",
+            (facts.get("platform"), facts.get("video")),
+        )
         code, _ = session.run("pidof uhguard")
         t.check("сторож працює", code == 0)
         code, out = session.run(camera_identity.READ_COMMAND)

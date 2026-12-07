@@ -1,7 +1,9 @@
 """majestic's settings (/etc/majestic.yaml) and its web API on port 80, as the station uses them.
 
-GET  /api/v1/config.json   every setting (what the station reads, also to recognise an OpenIPC camera)
+GET  /api/v1/config.json   every setting with the value majestic runs with (what the station reads, also to recognise
+                           an OpenIPC camera); /api/v1/config.schema.json every key with its type and default
 POST /api/v1/config        {"video0": {"bitrate": 4096, ...}}: applied at once and saved (400 for a bad value)
+GET  /api/v1/set?video0.fps=10  one key applied and saved (404 for a key majestic lacks)
 GET  /request/idr          a full frame now
 GET  /night/on|off|toggle  night mode
 GET  /metrics              Prometheus text, no login (venc bitrate, isp, load)
@@ -12,6 +14,10 @@ but /metrics sends to /setup.html (302), where a PERSON accepts the licence and 
 page: POST /setup with accept=1, password and password2 of ≥ 8 characters, an optional SSH key; the station itself
 never posts it).
 
+Asked from the camera itself (127.0.0.1) nothing needs a login, as on the owner's SSC30KQ (2026-12-07). majestic
+runs on its built-in defaults and /etc/majestic.yaml holds only what differs from them: EMPTY (0 bytes) on a camera
+nobody changed, so ``cli -g`` answers nothing for a key at its default.
+
 /etc/majestic.yaml keeps two levels («section:» then «  key: value»), plus plain lists («  servers:» then
 «    - udp://…», majestic's outgoing.servers since 2026-08), which is all ``cli`` and the station need.
 """
@@ -21,9 +27,11 @@ from __future__ import annotations
 import base64
 import html
 import json
+import os
 import random
 import re
 import threading
+import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -41,36 +49,107 @@ there; the station never fills that page in.</p>
 </form>{note}</body></html>"""
 
 
+VERSION = "Lite SigmaStar (infinity6e), master+b8ab29e, 2026-12-05 17:44"  # `majestic -v` on the owner's SSC30KQ
+
+
 def default_config() -> dict:
+    """majestic's BUILT-IN defaults (majestic Lite of the official firmware 2026-12, as the OpenIPC wiki lists them):
+    /etc/majestic.yaml holds only what differs from these — on a camera nobody changed it is EMPTY (the owner's
+    SSC30KQ, 2026-12-07). The surveillance settings here are what «Підготовка камери» turns off (camera_fpv). The
+    codec is H.265 (the virtual camera's clip is)."""
     return {
-        # The official firmware's surveillance defaults that «Підготовка камери» turns off (camera_fpv).
-        "system": {"webPort": 80, "httpsPort": 443, "logLevel": "error", "buffer": 1024, "telemetry": True},
-        "isp": {
-            "sensorConfig": "/etc/sensors/imx335_fpv.bin",
-            "exposure": 7,
-            "antiFlicker": "disabled",
-            "slowShutter": "medium",
+        "system": {
+            "webPort": 80,
+            "httpsPort": 443,
+            "logLevel": "debug",
+            "buffer": 1024,
+            "plugins": False,
+            "telemetry": True,
+            "unsafe": False,
         },
-        "onvif": {"enabled": True},
-        "jpeg": {"enabled": True},
-        "hls": {"enabled": True},
+        "isp": {"exposure": 7, "antiFlicker": "disabled", "slowShutter": "medium"},
         "video0": {
             "enabled": True,
             "codec": "h265",
-            "size": "1920x1080",
-            "fps": 60,
+            "size": "2560x1920",
+            "fps": 20,
             "bitrate": 4096,
-            "rcMode": "cbr",
-            "gopSize": 1,
+            "rcMode": "vbr",
+            "gopSize": 1.0,
             "maxQp": 48,
         },
         "video1": {"enabled": False, "codec": "h264", "size": "704x576", "fps": 15},
-        "audio": {"enabled": False, "volume": 30, "srate": 8000},
+        "jpeg": {"enabled": True, "qfactor": 50, "fps": 5, "rtsp": False},
+        "audio": {"enabled": False, "volume": 30, "srate": 8000, "codec": "opus"},
         "rtsp": {"enabled": True, "port": 554},
-        "fpv": {"enabled": True, "noiseLevel": 0},
-        "night": {"enabled": False},
-        "watchdog": {"enabled": True, "timeout": 10},
+        "nightMode": {"lightMonitor": False, "irCut": "auto"},
+        "watchdog": {"enabled": True, "timeout": 300},
+        "hls": {"enabled": False},
+        "mdns": {"enabled": True},
+        "onvif": {"enabled": True},
+        "mqtt": {"enabled": False, "port": 1883},
+        "ipeye": {"enabled": False},
+        "netip": {"enabled": False},
+        "cloud": {"enabled": False},
+        "fpv": {"enabled": False},
     }
+
+
+# Keys this majestic has though they are unset by default (no value in config.json until set).
+OPTIONAL = {
+    "isp": ("sensorConfig",),
+    "nightMode": ("irCutPin1", "irCutPin2"),
+    "webrtc": ("iceServers",),
+    "outgoing": ("servers",),
+    "fpv": ("noiseLevel",),
+}
+
+
+def known(section: str, key: str) -> bool:
+    return key in default_config().get(section, {}) or key in OPTIONAL.get(section, ())
+
+
+def merged(base: dict, over: dict) -> dict:
+    out = {k: dict(v) for k, v in base.items()}
+    for section, values in over.items():
+        out.setdefault(section, {}).update(values or {})
+    return out
+
+
+def trimmed(config: dict) -> dict:
+    """What majestic saves: only the keys that differ from its built-in defaults (none = an empty file)."""
+    defaults = default_config()
+    out = {}
+    for section, values in config.items():
+        kept = {k: v for k, v in (values or {}).items() if defaults.get(section, {}).get(k, object()) != v}
+        if kept:
+            out[section] = kept
+    return out
+
+
+def schema() -> dict:
+    """/api/v1/config.schema.json: every key with its type and default (the real one is ~111 KB)."""
+
+    def kind(value):
+        if isinstance(value, bool):
+            return {"type": "boolean"}
+        if isinstance(value, int):
+            return {"type": "integer"}
+        if isinstance(value, float):
+            return {"type": "number"}
+        return {"type": "string"}
+
+    properties = {}
+    for section, values in default_config().items():
+        properties[section] = {
+            "type": "object",
+            "properties": {k: kind(v) | {"default": v} for k, v in values.items()},
+        }
+    for section, keys in OPTIONAL.items():
+        target = properties.setdefault(section, {"type": "object", "properties": {}})["properties"]
+        for key in keys:
+            target.setdefault(key, {"type": "array" if key == "servers" else "string"})
+    return {"$schema": "https://json-schema.org/draft/2020-12/schema", "type": "object", "properties": properties}
 
 
 def value_of(text: str):
@@ -153,30 +232,35 @@ def check(changes) -> str:
 
 
 class Store:
-    """/etc/majestic.yaml (saved, what ``cli`` changes) and what majestic runs with (live: taken at a reload)."""
+    """/etc/majestic.yaml (saved: only what differs from the built-in defaults, what ``cli`` changes) and what majestic
+    runs with (live: the defaults with the file over them, taken at a reload)."""
 
     def __init__(self, path: Path):
         self.path = Path(path)
         self._lock = threading.Lock()
-        self.live = self.saved()
+        self.live = self.effective()
 
     def saved(self) -> dict:
+        """The file as it is (an empty file: {})."""
         try:
             return parse(self.path.read_text(encoding="utf-8"))
         except OSError:
-            return default_config()
+            return {}
+
+    def effective(self) -> dict:
+        return merged(default_config(), self.saved())
 
     def reload(self):
-        self.live = self.saved()
+        self.live = self.effective()
 
     def apply(self, changes: dict):
-        """The web API: saved and live at once."""
+        """The web API: saved and live at once; majestic writes only what differs from its defaults."""
         with self._lock:
-            config = self.saved()
-            for section, values in changes.items():
-                config.setdefault(section, {}).update(values)
+            config = merged(self.saved(), changes)
+            text = dump(trimmed(config)) if trimmed(config) else ""
             tmp = self.path.with_name(self.path.name + ".api")
-            tmp.write_text(dump(config), encoding="utf-8", newline="\n")
+            tmp.write_text(text, encoding="utf-8", newline="\n")
+            os.chmod(tmp, 0o600)
             tmp.replace(self.path)
             for section, values in changes.items():
                 self.live.setdefault(section, {}).update(values)
@@ -208,6 +292,7 @@ def metrics_text(camera) -> str:
     except OSError:
         pass
     one, five, fifteen = (load.split() + ["0", "0", "0"])[:3]
+    booted = int(getattr(camera, "booted_at", 0) or time.time())
     from . import rootfs
 
     return (
@@ -221,7 +306,15 @@ def metrics_text(camera) -> str:
         f"venc0_fps {int(camera.store.get('video0', 'fps', 60) or 0)}\n"
         f"isp_again {1024 if not camera.night else 8192}\n"
         f"isp_exposure {camera.store.get('isp', 'exposure', 7)}\n"
+        "# HELP node_load1 1m load average.\n# TYPE node_load1 gauge\n"
         f"node_load1 {one}\nnode_load5 {five}\nnode_load15 {fifteen}\n"
+        # As the real camera's /metrics (node_exporter-like names, 2026-12-07).
+        f"node_boot_time_seconds {booted}\n"
+        f"node_time_seconds {int(time.time())}\n"
+        f"app_boot_time_seconds {booted}\n"
+        f"app_wall_time_seconds {time.time():.3f}\n"
+        "node_memory_MemTotal_bytes 94994432\n"
+        "node_memory_MemAvailable_bytes 66691072\n"
     )
 
 
@@ -244,9 +337,14 @@ def handler(camera):
             self.end_headers()
             self.wfile.write(body)
 
+        def _local(self) -> bool:
+            """Asked on the camera itself (127.0.0.1): no login there, as on the real one (the station reads
+            config.json / config.schema.json over SSH with wget)."""
+            return self.client_address[0].startswith("127.") and getattr(camera, "ip", "127.0.0.1") != "127.0.0.1"
+
         def _authorized(self, change: bool) -> bool:
             mode = camera.http_auth
-            if mode == "none" or (mode == "writes" and not change):
+            if mode == "none" or (mode == "writes" and not change) or self._local():
                 return True
             header = self.headers.get("Authorization", "")
             if not header.startswith("Basic "):
@@ -274,11 +372,26 @@ def handler(camera):
                 return self._redirect("/setup.html")
             if path == "/setup.html":
                 return self._send(404, b"Not Found", "text/html")
-            change = path.startswith(("/request/", "/night/"))
+            change = path.startswith(("/request/", "/night/", "/api/v1/set"))
             if not self._authorized(change):
                 return self._send(401, b'{"error":"unauthorized"}')
-            if path == "/api/v1/config.json":
-                return self._send(200, json.dumps(camera.store.saved()))
+            if path == "/api/v1/config.json":  # every key, with the value majestic runs with
+                return self._send(200, json.dumps(camera.store.live))
+            if path == "/api/v1/config.schema.json":
+                return self._send(200, json.dumps(schema()))
+            if path == "/api/v1/set":  # ?section.key=value: applied and saved; 404 for a key majestic lacks
+                query = urllib.parse.parse_qsl(self.path.partition("?")[2], keep_blank_values=True)
+                changes: dict = {}
+                for name, text in query:
+                    section, _, key = name.partition(".")
+                    if not key or not known(section, key):
+                        return self._send(404, json.dumps({"error": f"unknown key: {name}"}))
+                    changes.setdefault(section, {})[key] = value_of(text)
+                bad = check(changes)
+                if bad:
+                    return self._send(400, json.dumps({"error": f"bad value: {bad}"}))
+                camera.store.apply(changes)
+                return self._send(200, b'{"ok":true}')
             if path == "/request/idr":
                 camera.request_idr()
                 return self._send(200, b'{"ok":true}')
