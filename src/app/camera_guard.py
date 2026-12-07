@@ -145,7 +145,7 @@ def install_commands() -> list[str]:
 CHECK_COMMANDS = {
     "release": "sed -n 's/^OPENIPC_VERSION=//p;s/^BUILD_ID=//p' /etc/os-release | head -1",
     "overlay": "df -k /overlay 2>/dev/null | tail -1",
-    "majestic": "pidof majestic",
+    "majestic": "pidof majestic waybeam",  # Waybeam on our firmware
     "guard": f"md5sum {GUARD} 2>/dev/null | cut -d' ' -f1; pidof uhguard",
     "fsErrors": "dmesg 2>/dev/null | grep -ciE 'squashfs error|jffs2.*(error|crc)|ubifs.*error|I/O error'",
     "temp": camera_temp.COMMAND,

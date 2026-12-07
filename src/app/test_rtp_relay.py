@@ -32,6 +32,15 @@ def test_loss_bitrate_and_window_reset():
     assert empty["packets"] == 0 and empty["lossPct"] == 0.0, "each window counts only its own second"
 
 
+def test_bitrate_is_per_second_when_the_window_is_read_late():
+    """2.0.62 on our firmware: the screen was busy for seconds, the next reading showed «26,1 Мбіт/с» at 4."""
+    stats = RtpStats()
+    stats.window(10.0)
+    for seq in range(600):  # 6 s of 100 packets/s, 1200 bytes each = 0,96 Mbit/s
+        stats.feed(packet(seq, seq * 900), 10.0 + seq * 0.01)
+    assert stats.window(16.0)["kbps"] == round(600 * 1200 * 8 / 1000 / 6)
+
+
 def test_sequence_wraps_around_without_false_loss():
     stats = RtpStats()
     for i, seq in enumerate([65533, 65534, 65535, 0, 1, 2]):
@@ -414,3 +423,28 @@ def test_full_frame_size_against_ordinary_frames():
 def test_frame_sizes_unknown_without_frames():
     window = RtpStats().window(1.0)
     assert window["keyframeKb"] is None and window["frameKb"] is None
+
+
+def test_received_bitrate_counts_neither_spares_nor_duplicates():
+    """«Відео» in «Обладнання» on our firmware (2.0.62 showed 26,1 Мбіт/с at cbr 4096): the relay's own path —
+    every packet arriving twice and 25 % Reed–Solomon spares — still counts the video once, in kbit/s."""
+    import video_fec
+
+    fec, stats = video_fec.FecReceiver(), RtpStats()
+    stats.window(0.0)
+    per_frame, frames = 7, 60  # 60 fps × 7 × 1220 bytes ≈ 4,1 Mbit/s, like cbr 4096
+    seq = 0
+    for f in range(frames):
+        now = f / frames
+        group = [packet(seq + i, f * 1500, size=1220, marker=i == per_frame - 1) for i in range(per_frame)]
+        spares = video_fec.encode(group, video_fec.spares_for(per_frame, 25))
+        for p in group:
+            for out, arrival in fec.feed(p, now) + fec.feed(p, now):  # a copy of every packet
+                stats.feed(out, arrival)
+        for s in spares:
+            for out, arrival in fec.spare(s, now):
+                stats.feed(out, arrival)
+        seq += per_frame
+    window = stats.window(1.0)
+    assert window["packets"] == per_frame * frames
+    assert window["kbps"] == round(per_frame * frames * 1220 * 8 / 1000), "≈ 4,1 Mbit/s, not ×2 or with the spares"

@@ -447,11 +447,14 @@ class CameraAgent(QObject):
         """«Обладнання» → «Камера»: is our agent on the camera and answering."""
         if not self._has_agent():
             return ""
-        if self._busy:
-            return "ставлю на камеру…"
+        report = self._report()
+        if self._busy and not report:
+            # Our firmware carries the agent: it is started there, not put on (2.0.62 showed «ставлю на камеру…»).
+            if self._session:
+                return "не відповідає · перезапускаю…"
+            return "запускаю…" if self._runs_ours(getattr(self._devices, "activeId", "") or "") else "ставлю на камеру…"
         if not self._session:
             return "ще не запущено"
-        report = self._report()
         if not report:
             return "не відповідає"
         parts = ["працює"]
@@ -641,6 +644,8 @@ class CameraAgent(QObject):
             heard = max(self._status_at, self._started_at)
             if time.monotonic() - heard < SILENT_S:
                 return
+            if self._status_at < self._started_at and time.monotonic() - self._started_at < SILENT_S + RETRY_FAILED_S:
+                return  # started and never answered: restarting it every 20 s only loads the camera
         try:
             host = self._control_host(device)
         except Exception:  # noqa: BLE001 - no address yet
