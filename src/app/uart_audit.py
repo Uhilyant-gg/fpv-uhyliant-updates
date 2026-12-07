@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import time
 
-from fc_link import BAUDS, FLOW_BYTES, PROBE_PAUSE_S, identify, parse_hex, parse_ports, sample_command
+from fc_link import AUTO_BAUDS, FLOW_BYTES, PROBE_PAUSE_S, identify, parse_hex, parse_ports, sample_command
 
 INFO_COMMAND = (
     "echo MODEL:$(cat /proc/device-tree/model 2>/dev/null); "
@@ -74,7 +74,7 @@ def _row(port: str, baud: int, found: dict | None, denied: bool) -> dict:
     }
 
 
-def audit(session, ports=None, bauds=BAUDS, pause=time.sleep) -> dict:
+def audit(session, ports=None, bauds=AUTO_BAUDS, pause=time.sleep) -> dict:
     """One row per port: its protocol at the first speed that answers, or silence."""
     info = parse_info(session.run(INFO_COMMAND)[1])
     if ports is None:
