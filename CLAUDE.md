@@ -343,8 +343,9 @@
   every 2 s for 60 s (meet.FAST_*); a 1-s heartbeat UDP to each camera's tunnel address (port 9). Firmware PR #14
   (uhwg/fast-reconnect, image v0.2.5): watch every 1 s, lost = the heartbeat's bytes stop 3 s (a link that never had
   it: handshake only, as before), then the rendezvous every 2 s, each address 3 s, for 60 s. e2e 10g+/10g++ measure
-  the seconds. OPEN: Cloudflare KV shows a new record elsewhere only after ~60 s (asked the owner: Durable Object
-  recommended); IPv6 as a type for our firmware (asked: separate PR after checking Waybeam on IPv6).
+  the seconds. uh-meet moved from KV (~60 s to be seen elsewhere) to a Durable Object (owner «А»; tools/meet_worker
+  wrangler.toml, same API/address; the OWNER deploys: `cd tools\meet_worker; npx wrangler deploy`; station and
+  firmware still work with the old KV worker, only slower). LATER: IPv6 as a type (camera kernel needs CONFIG_IPV6 first).
 - FC DATA OFF THE GUI THREAD (owner, 2026-12-07, «А» + «Б» after the station froze for 6 s under a Betaflight
   streaming its OSD; NOT released, goes into 2.0.63; NOT verified on hardware): fc_link parses MSP/CRSF in its reader
   thread (serial: serial_telemetry.BackgroundFeed), the readers tell the screen from the GUI thread ≤10×/s, MAVLink ≤20×/s;
