@@ -130,6 +130,17 @@ def speed_command(port: str) -> str:
     return f"{STOP_OLD}; [ -c {port} ] || exit 3; stty -F {port} 2>/dev/null | head -n 1"
 
 
+def speed_once(port: str, baud: int) -> str:
+    """The port to this speed only when it has another one now (read first: a port at the right speed is never
+    touched again). The change is noted begin/end in the camera's log like a search's (PROBE_LOG)."""
+    port, baud = check_port(port), check_baud(baud)
+    return (
+        f'case "$(stty -F {port} 2>/dev/null | head -n 1)" in *"speed {baud} baud"*) ;; '
+        f"*) [ -c {port} ] && {{ {_note('begin', port, baud)}; stty -F {port} {baud} {STTY_FLAGS} 2>/dev/null; "
+        f"{_note('end', port, baud)}; }};; esac"
+    )
+
+
 def parse_speed(text: str) -> int | None:
     found = re.search(r"speed\s+(\d+)", str(text or ""))
     return int(found.group(1)) if found else None

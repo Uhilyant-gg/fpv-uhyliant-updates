@@ -98,6 +98,27 @@ def test_a_stopped_guard_is_started_once_then_only_notes():
     assert len(shell.ran) == 1 and "armed=0" in shell.ran[0]
 
 
+def test_while_the_agent_answers_the_same_note_goes_once_a_minute(monkeypatch):
+    # Owner's camera 2026-12-08: an SSH login every 20 s only to write the same note.
+    import camera_journal
+
+    alive = {"on": True}
+    monkeypatch.setattr(camera_journal, "agent_alive", lambda host, *a, **k: alive["on"])
+    shell = Shell()
+    state = {"armed": False}
+    guard = g.CameraGuard(Devices(), Connections(), lambda host: shell, armed=lambda: state["armed"], run_async=False)
+    guard.tick()
+    shell.ran.clear()
+    guard.tick()
+    assert shell.ran == [], "agent answers, same state, noted just now: no login"
+    state["armed"] = True
+    guard.armedChanged()
+    assert len(shell.ran) == 1 and "armed=1" in shell.ran[0], "a changed arm state still goes at once"
+    alive["on"] = False
+    guard.tick()
+    assert len(shell.ran) == 2, "agent silent: the 20 s note as before"
+
+
 def test_never_installs_while_armed_and_notes_unknown():
     shell = Shell()
     state = {"armed": True}

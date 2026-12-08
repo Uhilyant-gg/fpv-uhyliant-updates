@@ -308,10 +308,14 @@ Item {
         objectName: "agentSwitch"
         checked: root.hasAgent && cameraAgent.enabled
         enabled: root.hasAgent && !cameraAgent.busy && !root.confirmAgent && !root.confirmAgentOff
-        // Both ways only after «Так»: switching off by a stray click would hand the drone to its failsafe.
+        // Both ways only after «Так»: switching off by a stray click would hand the drone to its failsafe. The switch
+        // always shows the agent's real state (owner's recording 2026-12-08: a broken binding showed «вимкнено» and
+        // asked «Вимкнути?»): the click only asks, by what is running now, and the binding is put back.
         onToggled: {
-         if (checked) { checked = false; root.confirmAgent = true }
-         else { checked = true; root.confirmAgentOff = true }
+         var on = root.hasAgent && cameraAgent.enabled
+         checked = Qt.binding(function() { return root.hasAgent && cameraAgent.enabled })
+         if (on) root.confirmAgentOff = true
+         else root.confirmAgent = true
         }
        }
       }

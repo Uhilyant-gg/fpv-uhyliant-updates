@@ -12,12 +12,15 @@ NOT verified on the real SSC30KQ (test day: the camera's CPU, UVC cameras and ca
 from __future__ import annotations
 
 import threading
+import time
 import urllib.parse
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
 PATH = "/api/v1/pip"
 POLL_MS = 3000
+NO_USB_S = 30.0  # no USB camera plugged in: asked again only this often (plugging one in shows within it)
+NO_PIP_S = 300.0  # a firmware without picture-in-picture (404) is asked again only after this
 SIZE_MIN, SIZE_MAX = 15, 50
 
 # The camera's reason codes (uh_pip.c) → what the operator reads.
@@ -58,8 +61,11 @@ class CameraPip(QObject):
     changed = Signal()
     _got = Signal(str, object, str)  # camera id, the camera's state (or None), message
 
-    def __init__(self, devices, connections, agent, run_async=True, poll_ms=POLL_MS):
+    def __init__(self, devices, connections, agent, run_async=True, poll_ms=POLL_MS, clock=time.monotonic):
         super().__init__()
+        self._clock = clock
+        self._absent: dict[str, float] = {}
+        self._asked_at = -1e9  # camera id → when its firmware said it has no picture-in-picture
         self._devices = devices
         self._connections = connections
         self._agent = agent
@@ -150,7 +156,12 @@ class CameraPip(QObject):
         if target is None:
             return
         camera, host = target
+        if self._clock() - self._absent.get(camera, -1e9) < NO_PIP_S:
+            return
+        if self._state is not None and not self._usb().get("present") and self._clock() - self._asked_at < NO_USB_S:
+            return  # real camera 2026-12-08: a request every 3 s answered 404 by a build without it
         self._polling = True
+        self._asked_at = self._clock()
         self._run(camera, lambda: self._agent.encoder_json(host, PATH), "")
 
     # --- inside -------------------------------------------------------------------------------
@@ -192,7 +203,9 @@ class CameraPip(QObject):
                 state = call()
             except Exception:
                 state = None
-            if state is not None and state.get("httpStatus") == 400:
+            if state is not None and state.get("httpStatus") == 404:
+                self._got.emit(camera, {"httpStatus": 404}, fail_text)
+            elif state is not None and state.get("httpStatus") == 400:
                 self._got.emit(camera, None, "Камера не прийняла це значення")
             elif state is None or not state.get("ok"):
                 self._got.emit(camera, None, fail_text)
@@ -209,6 +222,14 @@ class CameraPip(QObject):
         self._busy = False
         self._polling = False
         if camera != self._camera:
+            return
+        if state is not None and state.get("httpStatus") == 404:
+            self._absent[camera] = self._clock()
+            state = None
+            self._state = None
+            if was_busy:
+                self._message = message
+            self.changed.emit()
             return
         if state is not None:
             self._state = state

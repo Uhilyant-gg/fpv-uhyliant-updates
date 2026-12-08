@@ -155,6 +155,33 @@ class RuntimeTests(unittest.TestCase):
     def paths(self):
         return sorted(s["path"] for s in self.devices.activeStreams)
 
+    def test_while_the_agent_answers_the_camera_is_read_once_a_minute(self):
+        # Owner's camera 2026-12-08: ten SSH commands every 15 s; health comes from the agent 2×/s anyway.
+        import camera_journal
+
+        now = [100.0]
+        self.runtime._clock = lambda: now[0]
+        alive = [True]
+        orig = camera_journal.agent_alive
+        camera_journal.agent_alive = lambda host, *a, **k: alive[0]
+        try:
+            self.runtime.poll()
+            first = len(self.session.sent)
+            now[0] += 15
+            self.runtime.poll()
+            self.assertEqual(len(self.session.sent), first, "agent answers: not read again after 15 s")
+            self.assertTrue(self.runtime._fresh(), "still counts as fresh for the warnings")
+            now[0] += 46
+            self.runtime.poll()
+            second = len(self.session.sent)
+            self.assertGreater(second, first, "read again after a minute")
+            alive[0] = False
+            now[0] += 15
+            self.runtime.poll()
+            self.assertGreater(len(self.session.sent), second, "agent silent: every 15 s as before")
+        finally:
+            camera_journal.agent_alive = orig
+
     def test_the_agent_keeps_the_temperature_live(self):
         self.runtime.take_agent_report({"tempC": 80.0, "cpuBusy": 30})
         self.assertEqual(self.runtime.features, {}, "nothing before the first reading")

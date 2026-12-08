@@ -52,6 +52,7 @@ class Agent:
         self.calls = []
         self.st = state()
         self.answer = True
+        self.missing = False
 
     def runs_ours_at(self, host):
         return self.ours and host == "10.0.0.2"
@@ -60,6 +61,8 @@ class Agent:
         self.calls.append(path)
         if not self.answer:
             return None
+        if self.missing:
+            return {"httpStatus": 404}
         if "size=99" in path:
             return {"ok": False, "error": "size must be 15..50", "httpStatus": 400}
         query = path.partition("?")[2]
@@ -149,6 +152,23 @@ def test_texts():
     assert usb_text({}) == ""
 
 
+def test_a_firmware_without_it_is_asked_again_only_after_five_minutes():
+    # Real camera 2026-12-08: a build without picture-in-picture answered 404 to a request every 3 s.
+    now = [0.0]
+    agent = Agent()
+    agent.missing = True
+    pip = CameraPip(Devices(), Connections("10.0.0.2"), agent, run_async=False, poll_ms=0, clock=lambda: now[0])
+    pip.refresh()
+    pip.refresh()
+    now[0] = 299.0
+    pip.refresh()
+    assert agent.calls == ["/api/v1/pip"] and not pip.available
+    now[0] = 301.0
+    agent.missing = False
+    pip.refresh()
+    assert len(agent.calls) == 2 and pip.available
+
+
 def test_encoder_json_reads_the_answer_body():
     agent = camera_agent.CameraAgent.__new__(camera_agent.CameraAgent)
     sent = []
@@ -167,5 +187,11 @@ def test_encoder_json_reads_the_answer_body():
     t.start()
     t.join(5)
     assert sent == ["/api/v1/pip"] and result == {"ok": True, "enabled": True, "httpStatus": 200}
+    # an error page that is not JSON: the status alone («not there», not «no answer»)
+    Out.emit = lambda self, path, wait: (wait.update(status=404, body="Not Found"), wait["event"].set())
+    t = threading.Thread(target=lambda: result.update(answer=agent.encoder_json("10.0.0.2", "/api/v1/pip")))
+    t.start()
+    t.join(5)
+    assert result["answer"] == {"httpStatus": 404}
     # never from the station's own thread (it would wait there)
     assert agent.encoder_json("10.0.0.2", "/api/v1/pip") is None

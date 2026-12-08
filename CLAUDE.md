@@ -475,7 +475,20 @@
   (battery, link bad, Starlink), «Підготовка» blocking the active camera, video lost; «Обладнання» red «ARM заборонено:
   …»; with control over IP the agent's frames keep channel 5 (AUX1) low while the drone is KNOWN disarmed, held until the
   pilot lowers the switch (no arm by itself when the block lifts), an armed drone never touched. NOT verified on the
-  virtual camera (fakefc) yet; an ARM on another AUX channel is not covered. RtpStats: a new sender
+  virtual camera (fakefc) yet; an ARM on another AUX channel is not covered. Then (21:11 + 21:13 on the real camera: it vanished
+  right after the agent's (re)start `stty -F /dev/ttyS3 115200 …` both times, the second at «Керування дроном через
+  станцію» on; NOT verified on hardware): the agent's start READS the FC port's speed first and changes it only when it
+  differs (fc_link.speed_once, noted begin/end in PROBE_LOG like a search); agent config control=2 (every status-only
+  start with an MSP/MAVLink port): the controls are switched on/off by bit 1 of the signed status request (status flag
+  bit 4 «switchable»), no restart, no SSH (a changed failsafe or an older agent = the old restart); the agent keeps the
+  FC port OPEN once opened (no open/close every 3 s), MSP questions only while the data are asked. Fewer camera calls
+  while the agent answers: guard note 60 s (was 20), camera_features 60 s (was 15), intra/status 60 s once known,
+  picture-in-picture 30 s without a USB camera and 5 min after a 404. The control switch always shows the agent's real
+  state (binding restored), «Камера не на зв’язку» of the IR-cut leaves after 8 s. The agent change is in this repo
+  (src/agent/uhagent.c; the station puts its own build over the firmware's /usr/bin/uhagent): the firmware image should
+  carry the new agent too (firmware repo). The video target
+  public → WireGuard → LAN at 21:11:17/21:11:38/21:12:01 matched three type choices (the code writes the public
+  address only with «Адреса станції» chosen): not a station switch, unless the owner says he did not click. RtpStats: a new sender
   address (WireGuard → LAN) or a sequence jump ≥3000 is a restart, not loss. Real camera: check the knocks in its log,
   the search finding it at a new DHCP address, the WG→LAN switch in the preflight.
 - 2.0.64 (2026-12-08): released to the test channel (PRs #392–#414, run 47983026224 green; check list page «Тести

@@ -31,10 +31,12 @@ import time
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
+import camera_journal
 import camera_outgoing
 import camera_temp
 
 NOTE_EVERY_MS = 20000
+AGENT_NOTE_S = 60.0  # while the camera's agent answers: the same note only once a minute (still 3 inside RESTART_NET_S)
 WATCH_ARMED_MS = 500  # a changed arm state is noted on the camera at once, not at the next 20 s note
 RESTART_NET_S = 180
 REBOOT_S = 900
@@ -243,6 +245,7 @@ class CameraGuard(QObject):
         self._busy = False
         self._installed_on = ""
         self._noted = "none"  # the arm state of the last note the camera got (True / False / None)
+        self._noted_at = -1e9  # when (time.monotonic) it got it
         self._quiet_until = 0.0  # after a failed note: no new try at every watch tick
         self._report: list[dict] = []
         self._message = ""
@@ -319,6 +322,16 @@ class CameraGuard(QObject):
         # The scripts are put on the camera only by «Підготовка камери» (camera_prepare); here, once per camera,
         # a guard that is there but stopped is started again.
         install = self._installed_on != device
+        if (
+            not install
+            and armed == self._noted
+            and camera_journal.agent_alive(host)
+            and time.monotonic() - self._noted_at < AGENT_NOTE_S
+        ):
+            # The agent answers 2×/s, the camera is fine: an SSH login every 20 s to write the same note was most of
+            # the station's logins on the owner's camera (2026-12-08). A changed arm state still goes at once.
+            self._busy = False
+            return
 
         def work():
             try:
@@ -416,6 +429,8 @@ class CameraGuard(QObject):
             if installed:
                 self._installed_on = installed
             self._noted = noted
+            if noted != "none":
+                self._noted_at = time.monotonic()
             if installed is None:
                 self._quiet_until = time.monotonic() + 5
             if noted != "none" and self._armed_now() != noted:
