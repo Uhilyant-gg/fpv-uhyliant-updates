@@ -1290,7 +1290,9 @@ def run_ours_meet(t, host, shell, login):
         run_ours_video_after_move(t, host, shell, login, own_ip, home)
         run_ours_fast_return(t, host, shell, login, hub, stand_in, camera, alive, place, starlink)
     finally:
-        camera("pkill -f '[u]hwg watch' 2>/dev/null; true")
+        camera(
+            "[ -s /var/run/uhwg-watch.pid ] && kill $(cat /var/run/uhwg-watch.pid) 2>/dev/null; rm -f /var/run/uhwg-watch.pid; true"
+        )
         camera("uhwg clear")
         stand_in.close()
 
@@ -1421,13 +1423,16 @@ def run_ours_fast_return(t, host, shell, login, hub, stand_in, camera, alive, pl
     new_home = "198.51.100.80"
     place.update(pc=starlink, state="upnp")
     camera(f"echo {starlink}:{wh.PORT} > {rootfs_hub_at()}")
-    camera("pkill -f '[u]hwg watch' 2>/dev/null; (nohup uhwg watch >/dev/null 2>&1 &) ; true")
+    # as S42uhwg on the camera: uhwg watch in the background
+    camera(
+        "[ -s /var/run/uhwg-watch.pid ] && kill $(cat /var/run/uhwg-watch.pid) 2>/dev/null; rm -f /var/run/uhwg-watch.pid; true; start-stop-daemon -S -b -q -m -p /var/run/uhwg-watch.pid -x /usr/bin/uhwg -- watch"
+    )
     looked = {"net": ("192.168.1.10", "", "gw-a")}
     hub._net_look = lambda: looked["net"]
     hub.netLook()
     ok = t.wait(lambda: alive(""), 15, 0.5)
     time.sleep(3)  # the heartbeat (bytes received every second) is seen by uhwg
-    _code, running = camera("pgrep -f '[u]hwg watch' || true")
+    _code, running = camera("kill -0 $(cat /var/run/uhwg-watch.pid) 2>/dev/null && echo running; true")
     t.check("камера на зв’язку з ПК через тунель, uhwg watch працює", ok and str(running).strip() != "", running)
     # The PC moves: another provider, another public address.
     start = time.monotonic()
