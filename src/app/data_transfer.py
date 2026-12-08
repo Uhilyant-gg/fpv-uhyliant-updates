@@ -13,7 +13,6 @@ last 7 are kept.
 from __future__ import annotations
 
 import json
-import os
 import string
 import sys
 import time
