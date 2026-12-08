@@ -153,6 +153,8 @@ class ConnectionStore:
                     clean[key] = addresses[key]
             if addresses.get("staticSource") in ("station", "manual"):
                 clean["staticSource"] = addresses["staticSource"]
+            if addresses.get("ours") is True:
+                clean["ours"] = True  # our firmware, remembered while it is prepared again (ConnectionsRuntime._ours)
             if is_ipv4(addresses.get("lanIp")):
                 clean["lanIp"] = str(addresses["lanIp"]).strip()
             facts = addresses.get("facts")

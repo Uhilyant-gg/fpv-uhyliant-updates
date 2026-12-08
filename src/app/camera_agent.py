@@ -725,6 +725,14 @@ class CameraAgent(QObject):
             return []
 
     def _runs_ours(self, device) -> bool:
+        # The station's connections remember our firmware while «Підготовка камери» prepares it again (its note
+        # is gone for a while after «Оновити»): the agent our image carries is started then too.
+        ours_for = getattr(self._connections, "oursFor", None)
+        if callable(ours_for):
+            try:
+                return bool(ours_for(device))
+            except Exception:  # noqa: BLE001 - fall back to the device's own note
+                pass
         item = next((x for x in getattr(self._devices, "items", []) if x.get("id") == device), {})
         return bool(((item.get("openipcIdentity") or {}).get("prepared") or {}).get("ours"))
 

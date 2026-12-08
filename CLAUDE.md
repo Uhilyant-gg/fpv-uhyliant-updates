@@ -330,6 +330,16 @@
   з камерою не вдалося»). e2e 10g: the real uhwg (pinned commit in tools/virtual_camera/rootfs.py UHWG_COMMIT) with
   wg/ip stand-ins + a meet stand-in. LATER: option 1 = a relay (Cloudflare TURN) for two strict NATs. Needs image
   v0.2.4 pinned. Test: PC on Starlink, camera at home.
+- VIDEO AFTER THE PC CHANGED NETWORK (real camera 2026-12-08, 2.0.64 + v0.2.4; NOT released, NOT verified on hardware):
+  the camera found the PC through uh-meet, WireGuard and MSP worked, but /etc/waybeam.json said udp://<PC's new public
+  IP>:5600 → no video. Cause: while «Підготовка» prepared the camera again (after «Оновити») its «prepared» note was
+  gone, so connections_runtime took it for an official camera and wrote «Адреса станції» (kept fresh by the public-IP
+  watch). Now: our firmware is remembered (connections.json «ours», oursFor; camera_agent uses it too); its target =
+  the PC's public address ONLY when «Адреса станції» is chosen (only then is that address watched/rebound), else this
+  PC's address on the way that answers (_ours_path: LAN → lan_for, tunnel → wireguard.own_address()); the choice moves
+  to «Через WireGuard» by itself when the LAN is silent and back when it answers (only if the station moved it); a
+  camera of ours whose video does not arrive is set up even in flight and re-checked once a minute (a restart forgot
+  it). Tests test_connections (5 new), e2e 10g+ («відео після переїзду ПК доходить через тунель»).
 - FC DATA OFF THE GUI THREAD (owner, 2026-12-07, «А» + «Б» after the station froze for 6 s under a Betaflight
   streaming its OSD; NOT released, goes into 2.0.63; NOT verified on hardware): fc_link parses MSP/CRSF in its reader
   thread (serial: serial_telemetry.BackgroundFeed), the readers tell the screen from the GUI thread ≤10×/s, MAVLink ≤20×/s;

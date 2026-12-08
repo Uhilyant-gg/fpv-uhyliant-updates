@@ -1284,9 +1284,82 @@ def run_ours_meet(t, host, shell, login):
         )
         hub.meetTick()
         t.check("камера знову на зв’язку: пояснення зникло", hub.meetReason(DEVICE_ID) == "", hub.meetReason(DEVICE_ID))
+        run_ours_video_after_move(t, host, shell, login, own_ip, home)
     finally:
         camera("uhwg clear")
         stand_in.close()
+
+
+def run_ours_video_after_move(t, host, shell, login, own_ip, public):
+    """10g+. Real camera, 2026-12-08: after the PC moved the camera answered only through WireGuard, yet its video
+    went to the PC's public address (no video). The station's connections must follow the tunnel: the LAN address
+    is silent, the camera answers at its tunnel address (here: the virtual camera's own address), and the video goes
+    to this station's tunnel address (here: this PC's address toward it) — never to the public one."""
+    import camera_outgoing
+    import camera_setup
+    import connection_profiles as cp
+    from connections_runtime import ConnectionsRuntime
+
+    t.log("   Відео після переїзду ПК: камера лише через WireGuard → ціль відео = адреса станції в тунелі")
+    receiver = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    receiver.bind((own_ip, 0))
+    receiver.settimeout(5)
+    port = receiver.getsockname()[1]
+
+    class Devices:
+        items = [
+            {
+                "id": DEVICE_ID,
+                "host": "192.0.2.10",
+                "onboardingState": "ready",
+                "openipcIdentity": {"prepared": {"ours": True}},
+            }
+        ]
+        homeItems = items
+        streams: list = []
+
+    class Tunnel:
+        state = "ready"
+
+        def address_of(self, _device_id):
+            return host
+
+        def own_address(self):
+            return own_ip
+
+    work = Path(tempfile.mkdtemp(prefix="vcam-e2e-move-"))
+    store = cp.ConnectionStore(work / "connections.json")
+    store.save({DEVICE_ID: {"static": public, "staticSource": "station", "pushPort": port}})
+    rt = ConnectionsRuntime(
+        Devices(),
+        store,
+        run_async=False,
+        listen=False,
+        camera_setup=lambda h, address, p: camera_setup.configure_push(h, address, p, [login], shell),
+        lan_for=lambda _h: "192.0.2.20",
+        wireguard=Tunnel(),
+    )
+    try:
+        rt.select(DEVICE_ID, "local")
+        rt.refresh()
+        t.check("станція сама перейшла на «Через WireGuard»", rt.selected.get(DEVICE_ID) == "cloud", rt.statuses)
+        with shell(host, *login) as session:
+            _, out = session.run(camera_outgoing.READ_COMMAND)
+        target = camera_outgoing.parse(out)["target"]
+        t.check(
+            "ціль відео камери = адреса станції в тунелі, не публічна IP ПК",
+            target == f"udp://{own_ip}:{port}" and public not in target,
+            out,
+        )
+        try:
+            data, _ = receiver.recvfrom(2048)
+            got = len(data) > 12 and data[0] >> 6 == 2
+        except OSError as error:
+            got, data = False, error
+        t.check("відео після переїзду ПК доходить через тунель", got, f"{own_ip}:{port} {data!r:.80}")
+    finally:
+        rt.stop()
+        receiver.close()
 
 
 def rootfs_hub_at():
