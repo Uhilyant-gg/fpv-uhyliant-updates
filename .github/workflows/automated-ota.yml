@@ -16,6 +16,39 @@ env:
   MIN_VERSION: ${{ inputs.min_version }}
   SOURCE_SHA: ${{ github.sha }}
 jobs:
+  source-checks:
+    # Every test, beside the build instead of before it (≈4 min of a release); nothing is published unless both pass.
+    permissions: {contents: read}
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: {ref: "${{ github.sha }}", fetch-depth: 0}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.11', cache: pip, cache-dependency-path: 'src/requirements*.txt'}
+      - name: Install test dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r src/requirements-dev.txt
+      - name: Build the shipped ffmpeg (composed broadcast encoder)
+        uses: ./.github/actions/build-ffmpeg
+      - name: Source checks
+        shell: pwsh
+        run: |
+          python -m compileall -q -f src tools
+          if ($LASTEXITCODE -ne 0) { throw 'Python source compilation failed' }
+          Push-Location src\app
+          try {
+            python -m pytest -v -p no:cacheprovider .
+            if ($LASTEXITCODE -ne 0) { throw 'Application unit tests failed' }
+          } finally { Pop-Location }
+          Push-Location tools
+          try {
+            python -m pytest -v -p no:cacheprovider .
+            if ($LASTEXITCODE -ne 0) { throw 'Tool unit tests failed' }
+          } finally { Pop-Location }
+          python src/app/main.py --mavlink-self-test
+          if ($LASTEXITCODE -ne 0) { throw 'MAVLink backend self-test failed' }
   windows:
     permissions: {contents: read}
     runs-on: windows-latest
@@ -50,23 +83,6 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'PyInstaller with its own boot loader did not install' }
       - name: Build the shipped ffmpeg (composed broadcast encoder)
         uses: ./.github/actions/build-ffmpeg
-      - name: Source checks
-        shell: pwsh
-        run: |
-          python -m compileall -q -f src tools
-          if ($LASTEXITCODE -ne 0) { throw 'Python source compilation failed' }
-          Push-Location src\app
-          try {
-            python -m pytest -v -p no:cacheprovider .
-            if ($LASTEXITCODE -ne 0) { throw 'Application unit tests failed' }
-          } finally { Pop-Location }
-          Push-Location tools
-          try {
-            python -m pytest -v -p no:cacheprovider .
-            if ($LASTEXITCODE -ne 0) { throw 'Tool unit tests failed' }
-          } finally { Pop-Location }
-          python src/app/main.py --mavlink-self-test
-          if ($LASTEXITCODE -ne 0) { throw 'MAVLink backend self-test failed' }
       - name: Prepare assets
         shell: pwsh
         run: |
@@ -195,7 +211,7 @@ jobs:
           retention-days: 7
   sign-publish:
     if: ${{ inputs.publish }}
-    needs: windows
+    needs: [source-checks, windows]
     permissions: {contents: write}
     runs-on: ubuntu-latest
     steps:
