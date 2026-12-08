@@ -414,19 +414,19 @@
   шрифти», «А» + «якісні цифрові шрифти»; NOT released, goes with the next release; NOT verified on the drone). Every
   cell is the glyph of its code (page × 256 + code) from a glyph sheet (osd_fonts.py; DisplayPortScreen keeps codes,
   ``lines`` still uses osd_symbols). Built in (tools/build_osd_fonts.py, pinned commits + SHA-256, fonts/LICENSES.md):
-  HD = the HDZero goggles' own BTFL/INAV/ARDU sheets 24×36 + 36×54 (MIT; BMP→PNG same pixels, grey 127 transparent);
+  HD = the HDZero goggles' own BTFL/INAV/ARDU sheets 24×36 + 36×54 (MIT; BMP→PNG same pixels, grey 127 transparent)
+  + INAV's own HD font (inav-configurator resources/osd/digital, GPL; per-glyph PNGs composed by the build tool,
+  default HD for INAV);
   analogue = Betaflight / INAV (512) / ArduPilot .mcm unchanged (GPL-3.0, GPL-3.0.txt). Checked and NOT used:
   msp-osd and ArduPilot's Walksnail packs = SNEAKY_FPV designs (permission for those projects only); Betaflight has no
-  HD font of its own; INAV's own HD default (GPL, per-glyph PNGs) not needed (HDZero has INAV). «Автоматично» (default)
+  HD font of its own. «Автоматично» (default)
   = the controller's firmware (MSP_FC_VARIANT, fcOsd.variant), HD set on a grid wider than 30 columns; the sheet
   nearest to the cell's screen height (address part 6, steps of 6 px), .mcm pixels enlarged whole. Colour «Як у
   шрифті» (default) / white…red / own = multiply tint; outline «Як у шрифті» / thicker black / shadow / dark box;
-  opacity. Card 3 has no preview; «Завантажити шрифт з окулярів…» (Walksnail font_update.ini = all its fonts, msp-osd
-  PNG pairs, HDZero BMP, .mcm) copies into ACCOUNT_DATA/osd-fonts (fonts.json), «Прибрати цей шрифт»; a font for
-  another FC than the connected one: amber «Цей шрифт для …, а польотник — …». Address «image://fcosd/<frame>/<rrggbb
-  | font>/<outline>/<cell ‰>/<font>/<cell px>». The owner's Flightory pack (ArduPilot, no redistribution) only tested
-  locally, never in the repo. Changelog line for the release: «OSD польотника малюється справжніми шрифтами OSD, як в
-  окулярах: HD-шрифти HDZero і шрифти Betaflight / INAV / ArduPilot; можна завантажити свій шрифт з окулярів.»
+  opacity. Card 3 has no preview and NO loading of own fonts (owner «не потрібно кнопку», PR #429's loader removed);
+  a built-in font for another FC than the connected one: amber «Цей шрифт для …, а польотник — …». Address
+  «image://fcosd/<frame>/<rrggbb | font>/<outline>/<cell ‰>/<font>/<cell px>». Changelog line for the release: «OSD польотника малюється справжніми шрифтами OSD, як в
+  окулярах: HD-шрифти HDZero і INAV, шрифти Betaflight / INAV / ArduPilot; шрифт підбирається під польотник сам.»
 - WINDOWS NEVER OVERLAP (owner, 2026-12-07, screenshot: the map over the zone; PR #403 merged, NOT released): the
   cause was «Вільне розміщення» allowing overlap. window_layout.py places every flight-screen window (zone, map, camera
   streams): new = top-right then down (zone bottom-right); a drop snaps to edges and neighbours (also while dragging),

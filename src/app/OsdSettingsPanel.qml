@@ -174,7 +174,6 @@ Item {
        readonly property var chosen: fonts.find(function(f) { return f.value === look.font }) || fonts[0]
        readonly property string fcVariant: typeof fcOsd !== "undefined" && fcOsd !== null ? (fcOsd.variant || "") : ""
        readonly property var fcNames: ({BTFL: "Betaflight", INAV: "INAV", ARDU: "ArduPilot"})
-       property string importText: ""
        RowLayout {
         Layout.fillWidth: true; spacing: 10
         Text { text: "Шрифт"; color: theme.text; Layout.preferredWidth: 110 }
@@ -185,7 +184,7 @@ Item {
          model: fcLookCard.fonts.map(function(o) { return o.label })
          currentIndex: Math.max(0, fcLookCard.fonts.findIndex(function(o) { return o.value === fcLookCard.look.font }))
          onActivated: function(index) { station.setOSDFcLook("font", fcLookCard.fonts[index].value) }
-         HoverHint { text: "«Автоматично» бере шрифт саме того польотника, що підключений (Betaflight, INAV чи ArduPilot), і HD-шрифт, коли польотник малює HD-сітку. Вбудовані: HD-шрифти окулярів HDZero і аналогові шрифти самих Betaflight, INAV, ArduPilot." }
+         HoverHint { text: "«Автоматично» бере шрифт саме того польотника, що підключений (Betaflight, INAV чи ArduPilot), і HD-шрифт, коли польотник малює HD-сітку. Вбудовані: HD-шрифт INAV, HD-шрифти окулярів HDZero і аналогові шрифти самих Betaflight, INAV, ArduPilot." }
         }
        }
        Text {
@@ -194,37 +193,6 @@ Item {
         visible: fontFc !== "" && fcLookCard.fcVariant !== "" && fcLookCard.fcNames[fcLookCard.fcVariant] !== undefined && fontFc !== fcLookCard.fcVariant
         text: "Цей шрифт для " + (fcLookCard.fcNames[fontFc] || fontFc) + ", а польотник — " + (fcLookCard.fcNames[fcLookCard.fcVariant] || fcLookCard.fcVariant) + ": значки можуть не збігатися."
         color: theme.warn; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true
-       }
-       RowLayout {
-        Layout.fillWidth: true; spacing: 8
-        Item { Layout.preferredWidth: 110 }
-        Button {
-         objectName: "osdFcImport"
-         text: "Завантажити шрифт з окулярів…"
-         onClicked: fcFontDialog.open()
-         HoverHint { text: "Шрифт OSD з карти пам’яті окулярів: папка userfont Walksnail (виберіть font_update.ini — додадуться всі шрифти з неї), PNG для DJI/WTFOS, BMP HDZero або аналоговий .mcm. Станція копіює його у свою папку даних." }
-        }
-        Button {
-         objectName: "osdFcRemove"
-         visible: fcLookCard.chosen !== undefined && fcLookCard.chosen.own === true
-         text: "Прибрати цей шрифт"
-         onClicked: station.removeOSDFcFont(fcLookCard.look.font)
-        }
-        Item { Layout.fillWidth: true }
-        FileDialog {
-         id: fcFontDialog
-         objectName: "osdFcFontDialog"
-         title: "Шрифт OSD з окулярів"
-         fileMode: FileDialog.OpenFiles
-         nameFilters: ["Шрифти OSD (*.ini *.png *.bmp *.mcm)", "Усі файли (*)"]
-         onAccepted: fcLookCard.importText = station.importOSDFcFonts(selectedFiles).text
-        }
-       }
-       Text {
-        objectName: "osdFcImportResult"
-        visible: fcLookCard.importText !== ""
-        text: fcLookCard.importText
-        color: theme.textDim; font.pixelSize: 11; wrapMode: Text.Wrap; Layout.fillWidth: true
        }
        RowLayout {
         Layout.fillWidth: true; spacing: 6
@@ -306,7 +274,7 @@ Item {
        }
        Text {
         objectName: "osdFcFontLicences"
-        text: "Вбудовані шрифти: HD — з прошивки окулярів HDZero (ліцензія MIT); аналогові — з Betaflight, INAV і ArduPilot (GPL-3.0). Тексти ліцензій — у папці програми fonts."
+        text: "Вбудовані шрифти: HD — з прошивки окулярів HDZero (ліцензія MIT) і власний HD-шрифт INAV (GPL-3.0); аналогові — з Betaflight, INAV і ArduPilot (GPL-3.0). Тексти ліцензій — у папці програми fonts."
         color: theme.textDim; font.pixelSize: 10; wrapMode: Text.Wrap; Layout.fillWidth: true
        }
       }
