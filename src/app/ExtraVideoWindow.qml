@@ -93,6 +93,9 @@ Item {
  // A window is reused for whatever opens in its place (owner, 2.0.64: the map opened where the zone had been showed
  // the zone's last frame zoomed 8× over the map): a new kind starts from 1× (the zone then aims its own zoom).
  onIsZoneChanged: { outZoom.reset(); detachedZoom.reset(); setupZoom.reset(); aimZone() }
+ // A window opens: a stream's remembered zoom (restoreSession), else 1×.
+ readonly property bool opened: win.open === true
+ onOpenedChanged: if (opened && !isZone && !isMap) { if (win.zoom) outZoom.showView(win.zoom); else outZoom.reset() }
  LowLatencyPlayer {
   id: livePlayer
   source: root.live ? (root.win.url || "") : ""
@@ -166,6 +169,11 @@ Item {
    id: outZoom; objectName: "extraVideoZoom" + root.slot; visible: !root.isMap
    centred: root.isZone; minFactor: root.isZone ? 2 : 1
    onWheeled: if (root.isZone) extraWindows.setZoneFactor(targetFactor)
+   // A stream's zoom is remembered with the session (owner, 2026-12-08) and comes back with the window.
+   onTargetFactorChanged: zoomSave.restart()
+   onRxChanged: zoomSave.restart()
+   onRyChanged: zoomSave.restart()
+   Timer { id: zoomSave; interval: 500; onTriggered: if (root.win.open === true && !root.isZone && !root.isMap) extraWindows.setWindowZoom(root.slot, outZoom.targetFactor, outZoom.rx, outZoom.ry) }
   }
  }
  // The followed ground is out of sight: the zone stands still (a new right click aims anew).

@@ -1215,11 +1215,13 @@ def main():
             harness.failed('discovery', exc)
 
     def show_home():
-        # The whole screen without the taskbar, unless the pilot last chose a window.
-        if root.property('startFullScreen') is False:
-            root.showMaximized()
-        else:
-            root.showFullScreen()
+        # As the pilot left it (window_memory): the display, the whole screen / maximised / a window of its size.
+        import app_paths as _window_paths
+        import window_memory
+
+        window_ini = _window_paths.BASE / 'window.ini'
+        window_memory.restore(root, window_ini)
+        window_memory.WindowMemory(root, window_ini)  # a child of the window: lives with it
         app.processEvents()
         visible = root.isVisible()
         harness.mark('window-visible', 'ok' if visible else 'error', {'windowVisible': visible})

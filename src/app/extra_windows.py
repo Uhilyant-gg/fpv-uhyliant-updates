@@ -89,6 +89,21 @@ def _clamp(value, low, high):
     return max(low, min(high, float(value)))
 
 
+def _zoom(value):
+    """A wheel zoom {f 1…8, rx, ry}; None when there is none (1×) or it is not one."""
+    try:
+        f = _clamp(value["f"], 1.0, ZONE_MAX)
+        if f <= 1.001:
+            return None
+        return {
+            "f": round(f, 4),
+            "rx": round(_clamp(value["rx"], 0.0, 1 - 1 / f), 5),
+            "ry": round(_clamp(value["ry"], 0.0, 1 - 1 / f), 5),
+        }
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
 class ExtraWindowsRuntime(QObject):
     changed = Signal()
     zoneAimed = Signal(float, float)  # a right click set the zone: the tracker follows the ground there
@@ -109,6 +124,7 @@ class ExtraWindowsRuntime(QObject):
             runtime.changed.connect(self.changed)
         self._slots = [self._empty() for _ in range(MAX_WINDOWS)]
         self._last_used = -1
+        self._restoring = False  # opening the last session's windows: nothing is written meanwhile
         self._aspect = 1366 / 724  # width / height of the flight area; QML keeps it current
         for signal_name in ("changed", "streamsChanged"):
             signal = getattr(devices, signal_name, None)
@@ -128,6 +144,7 @@ class ExtraWindowsRuntime(QObject):
             "w": DEFAULT_WIDTH,
             "fullscreen": False,
             "detached": False,
+            "zoom": None,  # a video window's wheel zoom {f, rx, ry} (remembered with the session)
         }
 
     # --- what QML shows -------------------------------------------------------
@@ -158,7 +175,7 @@ class ExtraWindowsRuntime(QObject):
         on = bool(on)
         if on == self._demo:
             return
-        self.closeAll()
+        self.suspend()
         self._demo = on
         self.changed.emit()
 
@@ -323,6 +340,38 @@ class ExtraWindowsRuntime(QObject):
         index = next((i for i, s in enumerate(self._slots) if s["open"] and s["streamId"] == ZONE_ID), -1)
         return index if index >= 0 else self.open(ZONE_ID)
 
+    @Property("QVariantMap", notify=changed)
+    def mainZoom(self):
+        """The main video's wheel zoom of this camera as the pilot left it: f (1…8×) and the shown part's corner."""
+        saved = self._camera_data().get("mainZoom")
+        try:
+            f = _clamp(saved["f"], 1.0, ZONE_MAX)
+            return {"f": f, "rx": _clamp(saved["rx"], 0.0, 1 - 1 / f), "ry": _clamp(saved["ry"], 0.0, 1 - 1 / f)}
+        except (KeyError, TypeError, ValueError):
+            return {"f": 1.0, "rx": 0.0, "ry": 0.0}
+
+    @Slot(float, float, float)
+    def setMainZoom(self, f, rx, ry):
+        if self._demo:
+            return
+        try:
+            f = _clamp(f, 1.0, ZONE_MAX)
+            value = {"f": round(f, 4), "rx": round(_clamp(rx, 0.0, 1.0), 5), "ry": round(_clamp(ry, 0.0, 1.0), 5)}
+        except (TypeError, ValueError):
+            return
+        entry = self._camera_data()
+        if entry.get("mainZoom") != value:
+            entry["mainZoom"] = value
+            self._write_camera(entry)
+
+    @Slot(int, float, float, float)
+    def setWindowZoom(self, index, f, rx, ry):
+        """A video window's wheel zoom, remembered with the session (the zone keeps its own, the map has none)."""
+        if not 0 <= index < MAX_WINDOWS or not self._slots[index]["open"] or self._slots[index]["streamId"] in OWN_IDS:
+            return
+        self._slots[index]["zoom"] = _zoom({"f": f, "rx": rx, "ry": ry})
+        self._remember()
+
     @Slot(float)
     def setZoneFactor(self, f):
         """The wheel in the zone window: 2…8×."""
@@ -369,11 +418,17 @@ class ExtraWindowsRuntime(QObject):
         self._settle_new(free, place, from_bottom=stream_id == ZONE_ID)
         self._last_used = free
         self._save()
+        self._remember()
         self.changed.emit()
         return free
 
     @Slot(int)
     def close(self, index):
+        """The pilot closed a window: the next start opens the others only."""
+        self._close(index)
+        self._remember()
+
+    def _close(self, index):
         if not 0 <= index < MAX_WINDOWS or not self._slots[index]["open"]:
             return
         self._save()  # the arrangement before closing is what "as last time" brings back
@@ -386,6 +441,14 @@ class ExtraWindowsRuntime(QObject):
 
     @Slot()
     def closeAll(self):
+        """The pilot chose «only the main video»: the next start opens no windows either."""
+        self.suspend()
+        self._remember()
+
+    @Slot()
+    def suspend(self):
+        """The windows close for a while (the drone disconnected, another camera, setting up the flight screen):
+        the session stays as it was, restoreSession() opens it again."""
         if self.openCount:
             self._save()
         for index in range(MAX_WINDOWS):
@@ -394,6 +457,58 @@ class ExtraWindowsRuntime(QObject):
                 self._slots[index] = self._empty()
         self._last_used = -1
         self.changed.emit()
+
+    # --- the last session (owner, 2026-12-08: «станція має пам'ятати, як вікна були розташовані в останній сесії») ---
+    def _remember(self):
+        """Every change the pilot makes is written at once: what is open, where, how big, full screen or in its own
+        Windows window. A crash or a power cut keeps it too."""
+        if self._restoring:
+            return
+        session = [
+            {**item, "fullscreen": bool(s["fullscreen"]), "detached": bool(s["detached"])}
+            | ({"zoom": s["zoom"]} if s.get("zoom") else {})
+            for item, s in zip(self._current(), [s for s in self._slots if s["open"]])
+        ]
+        entry = self._camera_data()
+        if entry.get("session") == session:
+            return
+        entry["session"] = session
+        self._write_camera(entry)
+
+    @Slot(result=int)
+    def restoreSession(self):
+        """The flight screen opens (the drone connected, the station started again): the windows the pilot had open
+        last time, where they stood. A place that no longer fits this screen (another display or resolution) goes to
+        the nearest free one; no room: all smaller together, then tiled (window_layout), never over each other."""
+        if self.openCount:
+            return 0
+        session = self._camera_data().get("session")
+        if not isinstance(session, list) or not session:
+            return 0
+        self._restoring = True
+        opened = 0
+        try:
+            for item in session[:MAX_WINDOWS]:
+                if not isinstance(item, dict):
+                    continue
+                try:
+                    place = (float(item["x"]), float(item["y"]), float(item["w"]))
+                except (KeyError, TypeError, ValueError):
+                    continue
+                index = self._open(str(item.get("streamId", "")), place)
+                if index < 0:
+                    continue
+                opened += 1
+                self._slots[index]["zoom"] = _zoom(item.get("zoom"))
+                if item.get("detached") is True:
+                    self._slots[index]["detached"] = True
+                elif item.get("fullscreen") is True:
+                    self._slots[index]["fullscreen"] = True
+                    self._last_used = index
+        finally:
+            self._restoring = False
+        self.changed.emit()
+        return opened
 
     def _height(self, w):
         """A 16:9 window's height as a fraction of the flight area's height."""
@@ -455,6 +570,7 @@ class ExtraWindowsRuntime(QObject):
                 self._apply(layout.drop(index, (x, y, w), rects, self._aspect, old=rects[index]))
             self._last_used = index
             self._save()
+            self._remember()
             self.changed.emit()
 
     @Slot(int, float, float, float, result="QVariantMap")
@@ -481,6 +597,7 @@ class ExtraWindowsRuntime(QObject):
         if 0 <= index < MAX_WINDOWS and self._slots[index]["open"]:
             self._slots[index]["fullscreen"] = bool(on)
             self._last_used = index
+            self._remember()
             self.changed.emit()
 
     @Slot(int, bool)
@@ -491,6 +608,7 @@ class ExtraWindowsRuntime(QObject):
             if not on:  # back on the flight screen: its old place, or the nearest free one
                 slot = self._slots[index]
                 self._settle_new(index, (slot["x"], slot["y"], slot["w"]))
+            self._remember()
             self.changed.emit()
 
     @Slot(int)
@@ -733,10 +851,12 @@ class ExtraWindowsRuntime(QObject):
         camera = getattr(self._devices, "activeId", "")
         if camera != self._camera:
             self._camera = camera
-            self.closeAll()
+            self.suspend()
+            if camera:
+                self.restoreSession()  # this camera's windows as the pilot left them
         else:
             known = {s.get("id") for s in self._streams()} | set(OWN_IDS)
             for index, slot in enumerate(self._slots):
                 if slot["open"] and slot["streamId"] not in known:
-                    self.close(index)
+                    self._close(index)  # a stream gone for now: it comes back with the next session
             self.changed.emit()

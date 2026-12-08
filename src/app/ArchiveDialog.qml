@@ -14,7 +14,8 @@ Popup {
  property string restoreId: ""
  property string openId: ""
  // "all" / "lost" / "manual"
- property string filter: "all"
+ // The filter as the pilot left it (owner, 2026-12-08); the search text is not kept.
+ property string filter: typeof uiPreferences !== "undefined" && uiPreferences && ["all", "lost", "manual"].indexOf(uiPreferences.ui.archiveFilter) >= 0 ? uiPreferences.ui.archiveFilter : "all"
  property string query: ""
  // id → true; only the rows shown count («what you see is what you act on»).
  property var selected: ({})
@@ -61,7 +62,7 @@ Popup {
   }
   contentItem: Text { leftPadding: tick.text ? 18 + tick.spacing : 18; text: tick.text; color: theme.text; font.pixelSize: 13; verticalAlignment: Text.AlignVCenter }
  }
- onFilterChanged: bulk = ""
+ onFilterChanged: { bulk = ""; if (typeof uiPreferences !== "undefined" && uiPreferences) uiPreferences.remember("archiveFilter", filter) }
  onQueryChanged: bulk = ""
 
  function toggle(id) {

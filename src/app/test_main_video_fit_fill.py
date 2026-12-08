@@ -32,7 +32,7 @@ def test_both_choices_are_remembered_and_the_theme_is_kept():
         again = UiPreferences(path)
         assert again.videoFill is True and again.videoFullScreen is True and again.theme == "light"
         again.setTheme("dark")
-        assert load(path) == {"theme": "dark", "videoFill": True, "videoFullScreen": True}
+        assert load(path) == {"theme": "dark", "videoFill": True, "videoFullScreen": True, "ui": {}}
         path.write_text(json.dumps({"theme": "dark", "videoFill": "yes", "videoFullScreen": 1}), encoding="utf-8")
         assert load(path)["videoFill"] is False and load(path)["videoFullScreen"] is False, "only true booleans"
         assert load_theme(path) == "dark"

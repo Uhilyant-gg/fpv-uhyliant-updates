@@ -45,7 +45,9 @@ Item {
 
  Theme { id: theme }
  property bool menuOpen: false
- property bool showOffline: false
+ // «Не в мережі» unfolded or not, as the pilot left it (owner, 2026-12-08).
+ property bool showOffline: typeof uiPreferences !== "undefined" && uiPreferences ? uiPreferences.ui.homeShowOffline === true : false
+ onShowOfflineChanged: if (typeof uiPreferences !== "undefined" && uiPreferences) uiPreferences.remember("homeShowOffline", showOffline)
  // «Втрачено» on the flight screen shows what was done on the archive card.
  function openArchive() { archiveDialog.open() }
  // A camera is "in the network" while any of its connections answers or is being checked.

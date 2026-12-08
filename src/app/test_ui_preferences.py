@@ -46,3 +46,28 @@ class UiPreferencesTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_the_screen_is_remembered_with_only_known_safe_values(tmp_path):
+    """Owner, 2026-12-08: the station remembers everything (UI_KEYS); nothing else gets into the file."""
+    from ui_preferences import load
+
+    path = tmp_path / "ui-preferences.json"
+    prefs = UiPreferences(path)
+    assert prefs.remember("flightBarHidden", True)
+    assert prefs.remember("openSheets", ["hardwarePopup", "connectionPopup"])
+    assert prefs.rememberTab("Налаштування станції", "video")
+    assert prefs.remember("archiveFilter", "lost")
+    assert not prefs.remember("broadcastLive", True), "an unknown key is refused"
+    assert not prefs.remember("flightBarHidden", "yes"), "a wrong type is refused"
+    again = UiPreferences(path)
+    assert again.ui == {
+        "flightBarHidden": True,
+        "openSheets": ["hardwarePopup", "connectionPopup"],
+        "hubTabs": {"Налаштування станції": "video"},
+        "archiveFilter": "lost",
+    }
+    path.write_text(
+        json.dumps({"theme": "dark", "ui": {"openSheets": "x", "controlOverIp": True, "mainDetached": True}})
+    )
+    assert load(path)["ui"] == {"mainDetached": True}, "only known keys of the right type come back"

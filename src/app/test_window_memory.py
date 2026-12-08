@@ -1,0 +1,80 @@
+"""The station's window opens as the pilot left it: display, mode, size and place (owner, 2026-12-08)."""
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import window_memory as wm
+
+
+def test_a_place_that_fits_is_kept_and_one_that_does_not_is_moved_in():
+    area = (0, 0, 1920, 1040)
+    assert wm.fit((100, 50, 1200, 700), area) == (100, 50, 1200, 700)
+    assert wm.fit((1500, 600, 1200, 700), area) == (720, 340, 1200, 700), "moved in, size kept"
+    # From a bigger display: 80 % of this one, centred.
+    assert wm.fit((0, 0, 2560, 1400), area) == (192, 104, 1536, 832)
+    # Another display left of the main one (negative coordinates).
+    assert wm.fit((-1800, 100, 1200, 700), (-1920, 0, 1920, 1040)) == (-1800, 100, 1200, 700)
+    assert wm.fit(None, area) == (192, 104, 1536, 832)
+
+
+def test_what_was_written_is_read_back(tmp_path):
+    path = tmp_path / "window.ini"
+    assert wm.read(path)["mode"] == wm.FULL, "nothing saved: the whole screen (owner decision)"
+    wm.write(path, {"mode": wm.WINDOWED, "screen": "DISPLAY2", "rect": (10, 20, 1000, 600)})
+    assert wm.read(path) == {"mode": wm.WINDOWED, "screen": "DISPLAY2", "rect": (10, 20, 1000, 600)}
+    # The station before 2.0.65 kept only «fullScreen=false»: maximised.
+    old = tmp_path / "old.ini"
+    old.write_text("[window]\nfullScreen=false\n", encoding="utf-8")
+    assert wm.read(old)["mode"] == wm.MAXIMIZED
+
+
+SCRIPT = r"""
+import sys, time
+from pathlib import Path
+from PySide6.QtCore import QRect
+from PySide6.QtGui import QGuiApplication, QWindow
+import window_memory as wm
+
+app = QGuiApplication(sys.argv)
+path = Path(sys.argv[1])
+
+def pump(s=0.3):
+    end = time.monotonic() + s
+    while time.monotonic() < end:
+        app.processEvents(); time.sleep(0.01)
+
+win = QWindow()
+assert wm.restore(win, path) == wm.FULL
+memory = wm.WindowMemory(win, path, delay_ms=50)
+win.showNormal(); pump()
+g = win.screen().availableGeometry()
+win.setGeometry(QRect(g.x() + 40, g.y() + 30, 700, 450)); pump()
+memory.save()
+saved = wm.read(path)
+assert saved["mode"] == wm.WINDOWED and saved["rect"][2:] == (700, 450), saved
+win.close()
+
+again = QWindow()  # «the station started again»
+assert wm.restore(again, path) == wm.WINDOWED
+pump()
+r = again.geometry()
+assert (r.width(), r.height()) == (700, 450), (r.width(), r.height())
+print("ok", flush=True)
+import os; os._exit(0)
+"""
+
+
+def test_the_window_comes_back_after_a_restart(tmp_path):
+    env = dict(os.environ)
+    env.setdefault("QT_QPA_PLATFORM", "offscreen")
+    result = subprocess.run(
+        [sys.executable, "-c", SCRIPT, str(tmp_path / "window.ini")],
+        cwd=Path(__file__).resolve().parent,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0 and "ok" in result.stdout, result.stdout[-3000:] + result.stderr[-3000:]

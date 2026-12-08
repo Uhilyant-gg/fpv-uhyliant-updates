@@ -128,6 +128,8 @@ pump(0.6)
 assert not item.findChild(QObject, "flightMapFollow").property("on")
 # Points by MGRS: typed in the panel, drawn on the map, the drone's own MGRS shown.
 assert child("flightMapDroneMgrs").isVisible()
+item.setProperty("marksOpen", False)  # remembered between runs (flight-map.ini): start closed
+pump(0.1)
 item.findChild(QObject, "flightMapMarks").clicked.emit()
 pump(0.2)
 assert child("flightMapMarksPanel").isVisible()
