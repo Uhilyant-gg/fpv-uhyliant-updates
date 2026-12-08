@@ -482,7 +482,7 @@ def test_json_cli_gets_and_sets_like_our_image_s(tmp_path):
     # S01uhforget's own two lines: the station's address gone at every power-on.
     assert cli("-s", ".outgoing.enabled", "false")[0] == 0 and cli("-s", ".outgoing.server", '""')[0] == 0
     config = json.loads(path.read_text(encoding="utf-8"))
-    assert config["outgoing"] == {"enabled": False, "server": ""} and waybeam.target(config) is None
+    assert config["outgoing"] == {"enabled": False, "server": "", "audioPort": 0} and waybeam.target(config) is None
     assert path.read_text(encoding="utf-8") == waybeam.dump(config), "the layout stays json.dumps(indent=2)"
     assert _json_cli(tmp_path / "missing.json")("-g", ".a.b")[0] == 1
 

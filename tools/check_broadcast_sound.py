@@ -49,7 +49,15 @@ def main(ffmpeg: str) -> int:
             encoder.push_audio(tone.tobytes())
             fed += 960
         time.sleep(0.02)
+    process = encoder._process
+    log = list(encoder._log)
     encoder.stop()
+    print("ffmpeg said:", *(log or ["(nothing)"]), sep="
+  ")
+    size = out.stat().st_size if out.exists() else 0
+    print(f"file {size} bytes, ffmpeg exit {process.poll() if process else None}")
+    if size < 1000:
+        return 1
     with av.open(str(out)) as container:
         kinds = sorted(s.type for s in container.streams)
         print("streams", kinds)
