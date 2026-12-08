@@ -217,10 +217,14 @@
   UART/CH341A (both now write uh_keys + uh_id into U-Boot with the boot settings; firmware_download.FirmwareDownload
   fetches only the pinned Uhiles image). Any non-Uhiles camera → «needs-flash» → «Пристрої» → «Додати» = ONE question
   «Камеру буде прошито прошивкою Uhiles з нуля…». Pinned + «Оновити» by one press as before (older Uhiles stays on the
-  home screen, sysupgrade without -n). Camera ⚙ = the Uhiles view only. Left for a follow-up (dead for Uhiles, still
-  in the code): video_presets' CameraApi/cli, connections_runtime static/push/bind (official «Адреса станції»),
-  camera_setup.configure_push, camera_metrics HTTP polling, camera_night/key_frame majestic fallbacks, rtsp_udp pull,
-  camera_passwords (now only for the claim). The network flash writes no «Звіти» before/after report any more (adapter
+  home screen, sysupgrade without -n). Camera ⚙ = the Uhiles view only. Leftovers removed (owner «запускай в
+  роботу», 2026-12-09, PR 3): presets only through the agent (no cli/SSH, no majestic HTTP, no USB thermal, one
+  stream; «ЗАРАЗ» = what the camera confirmed, no read-back), camera_metrics = the agent's report only, key frame/
+  IR-cut only through the agent, rtsp_udp + pulled video gone, camera_outgoing = waybeam.json only (codec read there),
+  connections_runtime treats every camera as Uhiles (SSH probe port, always pushed, no «ours» note). KEPT (owner «А»,
+  2026-12-09): «Адреса станції» for Uhiles (static/bind/UPnP). Still there: camera_passwords' password on the camera
+  (own_state/ensure_now, rotation after «Втрачено») — tied to the claim password; the IR-cut pins read with majestic's
+  cli (no source on Uhiles: the firmware session gives one). The network flash writes no «Звіти» before/after report any more (adapter
   flashing still does). Virtual camera: the official mode stays only as the factory state; e2e = claim → network flash
   to Uhiles → the rest on Uhiles. Changelog line (add with the version bump): «Станція працює лише з прошивкою Uhiles:
   камеру з іншою прошивкою (і з офіційною OpenIPC) «Додати» прошиває Uhiles — по мережі або через адаптер; вибору
