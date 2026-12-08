@@ -90,7 +90,13 @@ class Prober:
 @pytest.fixture
 def runtime(tmp_path):
     prober = Prober()
-    rt = ConnectionsRuntime(FakeDevices(), cp.ConnectionStore(tmp_path / "c.json"), prober=prober, run_async=False)
+    rt = ConnectionsRuntime(
+        FakeDevices(),
+        cp.ConnectionStore(tmp_path / "c.json"),
+        prober=prober,
+        run_async=False,
+        pc_ipv6=lambda: "2001:db8:a::5",
+    )
     rt.prober = prober
     return rt
 
@@ -100,14 +106,14 @@ def test_initial_statuses(runtime):
     assert statuses["local"]["state"] == "checking"
     assert statuses["static"]["state"] == "unconfigured"
     assert statuses["starlink"]["state"] == "unconfigured"
-    assert statuses["cloud"]["state"] == "unsupported"
+    assert statuses["cloud"] == cp.status_entry("unsupported", None, "WireGuard не запущено")
     assert not runtime.canFly("c1"), "nothing is selected yet"
 
 
-def test_refresh_probes_the_video_port_and_chooses_the_answering_connection(runtime):
+def test_refresh_knocks_on_ssh_and_chooses_the_answering_connection(runtime):
     assert not runtime.canFly("c1")
     runtime.refresh()
-    assert runtime.prober.calls == [("192.168.1.10", 8554)]
+    assert runtime.prober.calls == [("192.168.1.10", 22)], "Uhiles has no RTSP: reachable = its SSH answers"
     assert runtime.statuses["c1"]["local"] == cp.status_entry("available", 4)
     assert runtime.selected == {"c1": "local"}, "the first connection that answers is chosen by itself"
     assert runtime.canFly("c1")
@@ -136,7 +142,7 @@ def test_address_types_need_an_address(runtime, tmp_path):
     assert runtime.canFly("c1")
     assert runtime.addressFor("c1", "starlink") == "2001:db8::10"
     assert json.loads((tmp_path / "c.json").read_text()) == {
-        "c1": {"chosen": "starlink", "starlink": "2001:db8::10", "starlinkSource": "manual"}
+        "c1": {"chosen": "starlink", "starlink": "2001:db8::10", "starlinkSource": "manual", "pushPort": 5600}
     }
 
 
@@ -203,7 +209,7 @@ def test_clear_address_unselects_and_forgets(runtime, tmp_path):
     runtime.clearAddress("c1", "starlink")
     assert runtime.selected == {}
     assert runtime.statuses["c1"]["starlink"]["state"] == "unconfigured"
-    assert json.loads((tmp_path / "c.json").read_text()) == {}
+    assert json.loads((tmp_path / "c.json").read_text()) == {"c1": {"pushPort": 5600}}, "the video port stays"
     runtime.clearAddress("c1", "static")  # nothing saved: no error
 
 
@@ -262,19 +268,21 @@ def test_static_ip_waits_for_the_camera_to_send_video(push_runtime, tmp_path):
     assert not rt.canFly("c1")
 
 
-def test_push_url_only_for_the_static_choice(push_runtime):
+def test_push_url_for_every_choice(push_runtime):
+    """Uhiles only pushes its video: the player opens the pushed stream whatever way was chosen."""
     rt = push_runtime
+    assert rt.push_url_for({"id": "c1"}).endswith("push-c1.sdp"), "nothing chosen yet"
     rt.setAddress("c1", "static", "93.170.12.5")
-    assert rt.push_url_for({"id": "c1"}) == ""
     rt.select("c1", "local")
-    assert rt.push_url_for({"id": "c1"}) == ""
+    assert rt.push_url_for({"id": "c1"}).endswith("push-c1.sdp")
 
 
-def test_push_ports_are_unique_and_saved(push_runtime, tmp_path):
-    rt = push_runtime
-    rt._addresses["other"] = {"pushPort": 5600}
-    rt.setAddress("c1", "static", "93.170.12.5")
-    assert rt.pushPortFor("c1") == 5602
+def test_push_ports_are_unique_and_saved(tmp_path):
+    cp.ConnectionStore(tmp_path / "c.json").save({"other": {"pushPort": 5600}})
+    rt = ConnectionsRuntime(
+        FakeDevices(), cp.ConnectionStore(tmp_path / "c.json"), prober=Prober(), run_async=False, listen=False
+    )
+    assert rt.pushPortFor("c1") == 5602, "given at once: every camera pushes"
     assert cp.ConnectionStore(tmp_path / "c.json").load()["c1"]["pushPort"] == 5602
 
 
@@ -323,6 +331,7 @@ def setup_runtime(tmp_path):
         sdp_folder=tmp_path / "sdp",
         clock=clock,
         camera_setup=camera_setup,
+        lan_for=lambda host: "192.168.1.5",
     )
     rt.clock, rt.calls, rt.store_path, rt.prober = clock, calls, tmp_path / "c.json", prober
     rt.result = {"state": "configured", "message": "ok", "codec": "h264"}
@@ -331,26 +340,27 @@ def setup_runtime(tmp_path):
 
 def test_camera_is_configured_automatically_when_on_the_local_network(setup_runtime):
     rt = setup_runtime
-    rt.refresh()  # the camera answers on the local network
-    rt.setAddress("c1", "static", "93.170.12.5")
-    assert rt.calls == [("192.168.1.10", "93.170.12.5", 5600)]
+    rt.refresh()  # the camera answers on the local network: it sends to this PC's address toward it
+    assert rt.calls == [("192.168.1.10", "192.168.1.5", 5600)]
     assert rt.cameraSetup["c1"]["state"] == "configured"
     saved = cp.ConnectionStore(rt.store_path).load()["c1"]
-    assert saved["pushConfigured"] == "udp://93.170.12.5:5600" and saved["pushCodec"] == "h264"
+    assert saved["pushConfigured"] == "udp://192.168.1.5:5600" and saved["pushCodec"] == "h264"
+    rt.clock.now += 61
+    rt._note_packet(5600)
     rt.refresh()
-    assert len(rt.calls) == 1, "a configured camera is not configured again"
+    assert len(rt.calls) == 1, "a configured camera whose video arrives is not configured again"
 
 
 def test_camera_setup_waits_for_the_local_network_and_not_while_flying(setup_runtime):
     rt = setup_runtime
     rt.prober.reachable = {}
-    rt.setAddress("c1", "static", "93.170.12.5")
     rt.refresh()
     assert rt.calls == [], "camera not on the local network"
     rt.prober.reachable = {"192.168.1.10": 4}
     rt.pauseListening()
+    rt._note_packet(5600)  # its video plays (written before)
     rt.refresh()
-    assert rt.calls == [], "never while flying"
+    assert rt.calls == [], "never while flying with the video arriving"
     rt.resumeListening()
     rt.refresh()
     assert len(rt.calls) == 1
@@ -358,9 +368,11 @@ def test_camera_setup_waits_for_the_local_network_and_not_while_flying(setup_run
 
 def test_failed_setup_is_retried_later_and_shown_on_the_card(setup_runtime):
     rt = setup_runtime
-    rt.refresh()
     rt.result = {"state": "no-access", "message": "пароль"}
     rt.setAddress("c1", "static", "93.170.12.5")
+    rt.select("c1", "static")
+    rt.refresh()  # the camera answers on the local network: told to send to «Адреса станції»
+    assert rt.calls == [("192.168.1.10", "93.170.12.5", 5600)]
     assert rt.statuses["c1"]["static"]["label"] == "потрібен пароль камери"
     rt.refresh()
     assert len(rt.calls) == 1, "no immediate retry"
@@ -404,9 +416,9 @@ FACTS = {
     "ipv6": ["2a0d:3344:1:2::10"],
     "flashMb": 16,
     "freeKb": 7120,
-    "firmware": "OpenIPC",
-    "variant": "fpv",
-    "version": "2.5",
+    "firmware": "Uhiles",
+    "variant": "uhyliant",
+    "version": "0.2.6",
 }
 
 
@@ -437,8 +449,8 @@ def test_facts_are_read_from_the_camera_on_the_local_network(inspect_runtime):
     rt = inspect_runtime
     rt.refresh()
     assert rt.calls == ["192.168.1.10"]
-    assert rt.cameraFacts["c1"]["summary"].startswith("OpenIPC fpv 2.5 · флеш 16 МБ")
-    assert rt.addressFor("c1", "starlink") == "", "on the local network the IPv6 is not Starlink's"
+    assert rt.cameraFacts["c1"]["summary"].startswith("Uhiles 0.2.6 · флеш 16 МБ")
+    assert rt.addressFor("c1", "starlink") == "2a0d:3344:1:2::10", "the camera's own IPv6, read wherever it answers"
     rt.refresh()
     assert len(rt.calls) == 1, "not twice within the same periodic check"
     rt.clock.now += 5
@@ -452,9 +464,10 @@ def test_not_read_while_flying_or_when_unreachable(inspect_runtime):
     rt.refresh()
     assert rt.calls == []
     rt.prober.reachable = {"192.168.1.10": 4}
+    rt._addresses["c1"]["facts"] = {"firmware": "Uhiles", "variant": "uhyliant", "version": "0.2.6"}
     rt.pauseListening()
     rt.refresh()
-    assert rt.calls == []
+    assert rt.calls == [], "known already: nothing is read while flying"
 
 
 def test_failed_read_is_retried_after_a_minute(inspect_runtime):
@@ -466,7 +479,7 @@ def test_failed_read_is_retried_after_a_minute(inspect_runtime):
     rt.clock.now += 61
     rt.facts = dict(FACTS)
     rt.refresh()
-    assert len(rt.calls) == 2 and rt.cameraFacts["c1"]["summary"].startswith("OpenIPC")
+    assert len(rt.calls) == 2 and rt.cameraFacts["c1"]["summary"].startswith("Uhiles")
 
 
 def test_camera_is_read_as_soon_as_it_answers(inspect_runtime):
@@ -570,10 +583,9 @@ def test_control_host_reaches_the_camera_by_any_working_way(runtime):
     assert runtime.control_host("c1") == "", "nothing checked yet"
     runtime.refresh()
     assert runtime.control_host("c1") == "192.168.1.10"
-    runtime.prober.reachable["2001:db8::10"] = 61
-    runtime.setAddress("c1", "starlink", "2001:db8::10")
-    runtime.select("c1", "starlink")
-    assert runtime.control_host("c1") == "192.168.1.10", "never over Starlink's public address"
+    runtime.setAddress("c1", "static", "93.170.12.5")
+    runtime.select("c1", "static")
+    assert runtime.control_host("c1") == "192.168.1.10", "never over the station's public address"
 
 
 def test_pushed_video_is_not_copied_for_a_broadcast(push_runtime, tmp_path):
@@ -592,22 +604,21 @@ def test_pushed_video_is_not_copied_for_a_broadcast(push_runtime, tmp_path):
     assert rt.pushCodecFor("c2") == ""
 
 
-def test_store_keeps_the_cameras_video_facts_and_group_sources(tmp_path):
+def test_store_keeps_the_cameras_facts_and_group_sources(tmp_path):
     from connection_profiles import ConnectionStore
 
     store = ConnectionStore(tmp_path / "c.json")
-    video = {"codec": "h265", "size": "1280x720", "fps": 30, "bitrateKbps": 2048, "gopS": 0.5}
     store.save(
         {
             "c1": {
                 "starlink": "2001:db8::10",
                 "starlinkSource": "group",
-                "facts": {"video": video, "version": "2.5", "junk": 1},
+                "facts": {"variant": "uhyliant", "version": "0.2.6", "junk": 1},
             }
         }
     )
     loaded = store.load()["c1"]
-    assert loaded["facts"] == {"video": video, "version": "2.5"}
+    assert loaded["facts"] == {"variant": "uhyliant", "version": "0.2.6"}
     assert loaded["starlinkSource"] == "group" and "ztSource" not in loaded
 
 
@@ -624,19 +635,20 @@ def test_a_camera_that_forgot_the_station_is_set_up_again(tmp_path):
         clock=clock,
         camera_inspect=lambda host: rt.facts,
         camera_setup=lambda host, address, port: setups.append(host) or {"state": "configured", "codec": "h265"},
+        lan_for=lambda host: "192.168.1.5",
     )
-    rt.facts = dict(FACTS, push="")
+    rt.facts = dict(FACTS, push="udp://192.168.1.5:5600")
     prober.reachable = {"192.168.1.10": 4}
-    rt.setAddress("c1", "static", "93.170.12.5")
     rt.refresh()
     assert setups == ["192.168.1.10"]
-    rt.facts = dict(FACTS, push="udp://93.170.12.5:5600")
-    clock.now += 5
+    clock.now += 61
+    rt._note_packet(5600)
     rt.refresh()
-    assert setups == ["192.168.1.10"], "the camera holds it: nothing to do"
+    assert setups == ["192.168.1.10"], "the camera holds it and its video arrives: nothing to do"
 
     rt.facts = dict(FACTS, push="")  # the camera was switched off and on
     clock.now += 5
+    rt._note_packet(5600)
     rt.refresh()
     assert setups == ["192.168.1.10"] * 2, "written again at once"
 
@@ -686,6 +698,7 @@ def watch_runtime(tmp_path):
         camera_setup=camera_setup,
         address_watch=(lambda: net["lan"], lambda: net["public"]),
         wall_clock=lambda: "20:41",
+        lan_for=lambda host: "192.168.1.5",
     )
     rt.clock, rt.calls, rt.binds, rt.net, rt.store_path, rt.prober = (
         clock,
@@ -705,7 +718,10 @@ def test_bound_address_is_the_stations_own(watch_runtime):
     rt = watch_runtime
     saved = cp.ConnectionStore(rt.store_path).load()["c1"]
     assert saved["static"] == "93.170.12.5" and saved["staticSource"] == "station" and saved["lanIp"] == "192.168.1.20"
-    assert rt.calls == [("192.168.1.10", "93.170.12.5", 5600)]
+    assert rt.calls == [
+        ("192.168.1.10", "192.168.1.5", 5600),
+        ("192.168.1.10", "93.170.12.5", 5600),
+    ], "LAN, then chosen"
     assert rt.addressNotes == {}
 
 
@@ -714,6 +730,7 @@ def test_new_public_address_rebinds_and_rewrites_the_camera_even_in_flight(watch
     rt.pauseListening()  # flying
     rt.net["public"] = "93.170.99.1"
     rt.clock.now += 61
+    rt._note_packet(5600)  # its video still arrives: only the address change may touch the camera
     rt.refresh()
     assert len(rt.binds) == 2, "the router is set up again for the new address"
     assert rt.addressFor("c1", "static") == "93.170.99.1"
@@ -724,8 +741,9 @@ def test_new_public_address_rebinds_and_rewrites_the_camera_even_in_flight(watch
         "at": rt.clock.now,
     }
     rt.clock.now += 5
+    rt._note_packet(5600)
     rt.refresh()
-    assert len(rt.binds) == 2 and len(rt.calls) == 2, "once"
+    assert len(rt.binds) == 2 and len(rt.calls) == 3, "once"
     rt.clock.now += 601
     rt.refresh()
     assert rt.addressNotes == {}, "a done note goes after 10 minutes"
@@ -739,17 +757,21 @@ def test_public_address_is_asked_once_a_minute(watch_runtime):
     for _ in range(5):
         rt.clock.now += 5
         rt.refresh()
-    assert asked == [1]
+    assert asked == [], "asked when «Адреса станції» was chosen (the fixture), not again within the minute"
     rt.clock.now += 60
     rt.refresh()
-    assert asked == [1, 1]
+    assert asked == [1]
+    rt.clock.now += 5
+    rt.refresh()
+    assert asked == [1]
 
 
 def test_new_lan_address_only_moves_the_router_forward(watch_runtime):
     rt = watch_runtime
+    calls = len(rt.calls)
     rt.net["lan"] = "192.168.1.33"
     rt.refresh()
-    assert len(rt.binds) == 2 and len(rt.calls) == 1, "same public address: the camera is not touched"
+    assert len(rt.binds) == 2 and len(rt.calls) == calls, "same public address: the camera is not touched"
     assert cp.ConnectionStore(rt.store_path).load()["c1"]["lanIp"] == "192.168.1.33"
     note = rt.addressNotes["c1"]
     assert note["state"] == "done" and "роутер знову пересилає відео" in note["text"]
@@ -909,18 +931,6 @@ def test_member_station_gets_its_cameras_video_at_its_own_tunnel_address(tmp_pat
     assert rt.statuses["c1"]["cloud"]["label"] == "WireGuard: підключаюся до хаба групи"
 
 
-def test_official_firmware_has_no_tunnel(tmp_path):
-    rt = ConnectionsRuntime(
-        FakeDevices(),
-        cp.ConnectionStore(tmp_path / "c.json"),
-        prober=Prober(),
-        run_async=False,
-        wireguard=FakeHub({"c1": "10.47.1.0"}),
-    )
-    assert not rt.wireguardFor("c1") and rt.labelFor("c1", "cloud") == "Через WireGuard"
-    assert rt._host("c1", "cloud") == ""
-
-
 def test_static_chip_stays_lit_while_the_relay_gets_the_video(push_runtime):
     """In flight the relay holds the push port: its packets keep «Статична IP» green (owner, 2026-12-07)."""
     rt = push_runtime
@@ -1017,21 +1027,19 @@ def test_a_new_lan_address_of_this_pc_is_written_at_once_in_flight(tmp_path):
     assert calls[-1] == ("192.168.1.10", "192.168.1.77", 5600)
 
 
-def test_our_camera_prepared_again_is_still_ours(tmp_path):
-    """While «Підготовка камери» prepares it again (after «Оновити») its note is gone: never taken for an official
-    camera, whose video target is «Адреса станції»."""
+def test_a_camera_being_prepared_again_keeps_the_chosen_way(tmp_path):
+    """While «Підготовка камери» prepares it again (after «Оновити») its note is gone: the camera still sends where
+    the pilot chose, never to «Адреса станції» (real camera, 2026-12-08). Every camera is Uhiles."""
     calls, prober = [], Prober()
     prober.reachable = {"10.47.1.0": 40}
     rt, devices = _moved_pc_runtime(tmp_path, prober, calls, FakeHub({"c1": "10.47.1.0"}))
-    rt.refresh()
+    rt.select("c1", "cloud")
     devices.items[0]["openipcIdentity"] = {}
     rt._addresses["c1"].pop("pushConfigured", None)
     rt._setup.clear()
     rt.refresh()
     assert rt.oursFor("c1") and calls and calls[-1] == ("10.47.1.0", "10.47.0.1", 5600)
-    assert cp.ConnectionStore(tmp_path / "c.json").load()["c1"]["ours"] is True, "remembered across a restart"
-    devices.items[0]["openipcIdentity"] = {"prepared": {"v": 3}}  # reflashed with the official firmware
-    assert not rt.oursFor("c1") and "ours" not in cp.ConnectionStore(tmp_path / "c.json").load()["c1"]
+    assert {address for _h, address, _p in calls} == {"10.47.0.1"}
 
 
 def test_our_camera_is_pointed_at_the_tunnel_in_flight_when_its_video_is_gone(tmp_path):

@@ -42,6 +42,7 @@ def init(self, *args, **kwargs):
     kwargs['camera_inspect'] = None
     kwargs['binder'] = lambda port: {'state': 'grey', 'message': 'сіра адреса'}
     original_init(self, *args, **kwargs)
+    self._knocks._keep_s = 0  # every look knocks: the test turns the camera off and on between looks
     runtimes.append(self)
 connections_runtime.ConnectionsRuntime.__init__ = init
 
@@ -94,8 +95,7 @@ def single_shot(delay, callback):
         assert runtime.statuses['c1']['static']['label'] == 'сіра адреса'
 
         cloud = one(window, 'connection-cloud')
-        assert not cloud.property('enabled'), 'WireGuard only for a camera on Uhiles'
-        assert runtime.statuses['c1']['cloud']['label'] == 'лише для прошивки Uhiles'
+        assert runtime.statuses['c1']['cloud']['label'].startswith('WireGuard'), 'every camera is on Uhiles: its tunnel'
         fly = one(window, 'cameraFly')
         one(window, 'connection-local').clicked.emit()
         app.processEvents()
