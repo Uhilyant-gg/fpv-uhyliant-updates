@@ -436,6 +436,15 @@
   os-release NAME=Uhiles / PRETTY_NAME «Uhiles <version>», login banner, package uhiles.ssc30kq-nor-split.tgz. The
   identifiers stay: BUILD_OPTION/variant «uhyliant», UHYLIANT_VERSION, /etc/uhyliant*, U-Boot uh_* — a camera on v0.2.4
   is still ours and gets «Оновити». Changelog lines for new releases say «Uhiles» (old entries left as they were).
+- 2.0.65 (2026-12-08): released to the test channel on the owner's «при можливості випускай збірку» (PRs #416–#425):
+  our firmware named «Uhiles», v0.2.6 pinned (fw#14 uhwg finds the PC in seconds after its network changed, fw#15
+  IPv6 as a kernel module + Waybeam video over IPv6); our camera pushes video to the connection type the pilot chose
+  (LAN / WireGuard / IPv6, no automatic switching; e2e: type change 1.3–1.5 s, PC network change 3.3 s); uh-meet on
+  a SQLite Durable Object (owner deployed it with wrangler from his main Cloudflare account; a second account on
+  another e-mail exists, wrangler had logged into it first); FC OSD font/colour/outline/opacity; windows and settings
+  remembered across sessions; «Зона» steady while hovering; «Втрачено» in «Підсумок польоту»; preset name on the
+  stream row; «Мапа». NOT verified on hardware: all of it (IPv6 module + wireguard.ko symbols, router/Starlink IPv6
+  firewall for incoming UDP/SSH to the camera, ≤10 s on the real drone).
 - 2.0.64 (2026-12-08): released to the test channel (PRs #392–#414, run 47983026224 green; check list page «Тести
   2.0.64»: https://claude.ai/artifact/F4omBje37ogSXN7oJAzyLG — only what the owner alone sees: OSD, zone corners,
   flicker; Claude checks the rest on the owner's drone): firmware v0.2.4 pinned (uh-meet rendezvous; v0.2.3 intra refresh instead
