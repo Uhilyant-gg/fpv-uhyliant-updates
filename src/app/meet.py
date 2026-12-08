@@ -147,6 +147,9 @@ class Client:
         if not ID.fullmatch(record_id):
             return 404, None
         status, body = self._call("GET", f"/v1/where/{record_id}")
+        import flight_recorder
+
+        flight_recorder.event("meet", "uh-meet: запис камери прочитано" if status == 200 else "uh-meet", status=status)
         return status, (body if status == 200 and isinstance(body, dict) else None)
 
     def put(self, record_id: str, token: str, record: dict) -> int:

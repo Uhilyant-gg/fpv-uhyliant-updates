@@ -19,6 +19,7 @@ import app_paths
 import json
 import re
 import shutil
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
@@ -26,6 +27,7 @@ from pathlib import Path
 from PySide6.QtCore import Property, QObject, QStandardPaths, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices
 
+import flight_recorder
 import flight_verdict
 from local_path import local_path
 
@@ -256,6 +258,7 @@ class FlightLog:
         if data:
             entry["data"] = dict(data)
         self.events.append(entry)
+        flight_recorder.event("flight-" + str(kind), text, **({"data": dict(data)} if data else {}))
         self._events.write(json.dumps(entry, ensure_ascii=False) + "\n")
         self._events.flush()
 
@@ -274,6 +277,41 @@ class FlightLog:
             text += ["", "Події:"] + [f"{e['time']}  {e['text']}" for e in self.events]
         (self.folder / "Підсумок.txt").write_text("\n".join(text) + "\n", encoding="utf-8")
         return summary
+
+
+# Values the recorder samples once a second (kept between those samples).
+_SLOW_KEYS = frozenset(
+    (
+        "lossPct jitterMs kbps smoothingMs hiddenFrames frozenMs frameSize decoder fecLost fecRebuilt fecUnrebuilt "
+        "fecBurst fec pingMs verdict verdictText internet link preset armBlock camTempC camLoad camCpu camUptimeS "
+        "camKbps pcNet pcNetText dishMs dishDropPct dishBlocked dishState cpuPct ramMb threads gpsFix sats lat "
+        "lon alt speed heading homeM mah cells fcProto mode"
+    ).split()
+)
+
+
+def flight_log_error(folder: Path, text: str):
+    try:
+        with open(Path(folder) / "recorder-errors.txt", "a", encoding="utf-8") as handle:
+            handle.write(datetime.now().strftime("%H:%M:%S ") + text + "\n")
+    except OSError:
+        pass
+
+
+def _show_in_explorer(path: Path) -> bool:
+    import subprocess
+    import sys
+
+    if sys.platform != "win32":
+        return bool(QDesktopServices.openUrl(QUrl.fromLocalFile(str(path.parent if path.is_file() else path))))
+    try:
+        if path.is_file():
+            subprocess.Popen(["explorer", "/select,", str(path)])  # noqa: S603,S607 - Explorer with the file selected
+        else:
+            subprocess.Popen(["explorer", str(path)])  # noqa: S603,S607
+        return True
+    except OSError:
+        return False
 
 
 def prune(root: Path, keep: int = KEEP_FLIGHTS):
@@ -302,8 +340,24 @@ class BlackBoxRuntime(QObject):
         now=datetime.now,
         open_url=QDesktopServices.openUrl,
         interval_ms=1000,
+        recorder_sample=None,
+        after_flight=None,
+        run_async=True,
+        show_file=None,
     ):
         super().__init__()
+        # The full flight recorder (flight_recorder): recorder_sample(slow) -> dict, 10×/s; after_flight(folder,
+        # header) runs in a thread once the flight is written (the camera's own logs).
+        self._recorder_sample = recorder_sample
+        self._after_flight = after_flight
+        self._run_async = run_async
+        self._show_file = show_file or _show_in_explorer
+        self._slow: dict = {}
+        self._fast_n = 0
+        self._fast_at = None
+        self._fast = QTimer(self)
+        self._fast.setInterval(flight_recorder.SAMPLE_MS)
+        self._fast.timeout.connect(self.record)
         self._sample = sample  # () -> dict of what the station sees now
         self._header = header  # () -> dict about the camera and the link
         self._settings = settings or app_paths.settings()
@@ -387,6 +441,34 @@ class BlackBoxRuntime(QObject):
     def openFolder(self):
         Path(self.folder).mkdir(parents=True, exist_ok=True)
         return bool(self._open_url(QUrl.fromLocalFile(self.folder)))
+
+    @Property(bool, notify=changed)
+    def lastHasChart(self):
+        folder = self._summary.get("folder")
+        return bool(folder) and (Path(folder) / flight_recorder.FILE).exists()
+
+    @Slot(result=bool)
+    def openLastChart(self):
+        """«Відкрити графік»: the flight's timeline in the browser (made now if it is not there yet)."""
+        folder = self._summary.get("folder")
+        if not folder:
+            return False
+        chart = Path(folder) / flight_recorder.CHART
+        if not chart.exists():
+            import flight_chart
+
+            if not flight_chart.write(Path(folder)):
+                return False
+        return bool(self._open_url(QUrl.fromLocalFile(str(chart))))
+
+    @Slot(result=bool)
+    def showLastFile(self):
+        """«Показати файл»: Explorer with the recorder file selected."""
+        folder = self._summary.get("folder")
+        if not folder:
+            return False
+        path = Path(folder) / flight_recorder.FILE
+        return bool(self._show_file(path if path.exists() else Path(folder)))
 
     @Slot(result=bool)
     def openLastFlight(self):
@@ -511,9 +593,44 @@ class BlackBoxRuntime(QObject):
         if self._log is not None:
             self._timer.start()
             self.tick()
+            if self._recorder_sample is not None:
+                try:
+                    flight_recorder.start(self._log.folder, {"station": header.get("station", ""), "flight": header})
+                    self._fast_n, self._fast_at, self._slow = 0, None, {}
+                    self._fast.start()
+                    self.record()
+                except OSError:
+                    pass
+
+    @Slot()
+    def record(self):
+        """10×/s in flight: the fast values every time, the slow ones every SLOW_EVERY-th time (flight_recorder)."""
+        if self._log is None or self._recorder_sample is None or not flight_recorder.recording():
+            return
+        now = time.monotonic()
+        lag = None
+        if self._fast_at is not None:
+            lag = max(0.0, (now - self._fast_at) * 1000 - flight_recorder.SAMPLE_MS)
+        self._fast_at = now
+        slow = self._fast_n % flight_recorder.SLOW_EVERY == 0
+        self._fast_n += 1
+        try:
+            values = dict(self._recorder_sample(slow) or {})
+        except Exception as error:  # noqa: BLE001 - one bad reading never stops the recording
+            values = {}
+            flight_recorder.event("recorder-error", f"{type(error).__name__}: {error}")
+        if slow:
+            self._slow = {k: v for k, v in values.items() if k in _SLOW_KEYS}
+        if lag is not None:
+            values["guiLagMs"] = round(lag) if lag >= 20 else 0
+        recorder = flight_recorder._current
+        if recorder is not None:
+            recorder.sample({**self._slow, **values})
 
     def _end(self):
         self._timer.stop()
+        self._fast.stop()
+        recorded = flight_recorder.stop() if flight_recorder.recording() else {}
         log, self._log = self._log, None
         try:
             summary = log.close(self._now().strftime("%Y-%m-%d %H:%M:%S"))
@@ -523,11 +640,42 @@ class BlackBoxRuntime(QObject):
             # A short look at the flight screen without arming is not a flight: nothing for the journal.
             shutil.rmtree(log.folder, ignore_errors=True)
             summary = {}
+        if summary and recorded:
+            summary["recorder"] = recorded
         self._summary = summary
         self._flights = list_flights(Path(self.folder), self._now().date())
         self.changed.emit()
         if summary and summary.get("durationS", 0) >= SHORT_FLIGHT_S:
             self.finished.emit()
+        if summary and recorded:
+            self._after(log.folder, dict(log.header))
+
+    def _after(self, folder: Path, header: dict):
+        """Once the flight is written: its chart, the camera's own logs, older flights' detail trimmed."""
+        root = Path(self.folder)
+
+        def work():
+            try:
+                import flight_chart
+
+                flight_chart.write(folder)
+            except Exception as error:  # noqa: BLE001
+                flight_log_error(folder, f"chart: {type(error).__name__}: {error}")
+            try:
+                flights = [p for p in root.iterdir() if p.is_dir() and _NAME.match(p.name)]
+                flight_recorder.prune_detail(flights, skip=self._log.folder if self._log else None)
+            except OSError:
+                pass
+            if self._after_flight is not None:
+                try:
+                    self._after_flight(folder, header)
+                except Exception as error:  # noqa: BLE001
+                    flight_log_error(folder, f"camera logs: {type(error).__name__}: {error}")
+
+        if self._run_async:
+            threading.Thread(target=work, name="flight-after", daemon=True).start()
+        else:
+            work()
 
     @Slot()
     def tick(self):

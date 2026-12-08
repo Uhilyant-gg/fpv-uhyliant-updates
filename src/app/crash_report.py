@@ -51,6 +51,12 @@ class CrashReporter:
     def write(self, kind, text, extra=None):
         """One report file; never raises."""
         try:
+            import flight_recorder
+
+            flight_recorder.event("error", str(text or "")[:400], kind=kind)
+        except Exception:  # noqa: BLE001
+            pass
+        try:
             self.folder.mkdir(parents=True, exist_ok=True)
             stamp = time.strftime('%Y%m%d-%H%M%S', time.localtime(self._wall()))
             with self._lock:

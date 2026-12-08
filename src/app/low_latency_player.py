@@ -182,6 +182,43 @@ class _Pulled:
 # drops every frame after a lost one until the next full frame (they are «corrupt»), so with such a camera the
 # decoder hands them out too (OUTPUT_CORRUPT, on only then: elsewhere the old wait for a full frame stays).
 HOLD = {"relay": None}
+
+
+class DecodeStats:
+    """The main video's decoding since the last ``take()`` (the flight recorder, 10×/s): frames, time, late ones."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._reset()
+
+    def _reset(self):
+        self.frames, self.total_s, self.max_s, self.late = 0, 0.0, 0.0, 0
+
+    decoder = ""  # "gpu" / "cpu" of the last frame (kept across take())
+
+    def decoded(self, seconds: float, frames: int):
+        with self._lock:
+            self.frames += frames
+            self.total_s += seconds
+            self.max_s = max(self.max_s, seconds)
+
+    def came_late(self):
+        with self._lock:
+            self.late += 1
+
+    def take(self) -> dict:
+        with self._lock:
+            out = {
+                "decodeMs": round(1000 * self.total_s / self.frames, 2) if self.frames else None,
+                "decodeMaxMs": round(1000 * self.max_s, 2) if self.frames else None,
+                "lateFrames": self.late,
+                "decoder": self.decoder or None,
+            }
+            self._reset()
+        return out
+
+
+PRIMARY_STATS = DecodeStats()
 OUTPUT_CORRUPT = 8  # AV_CODEC_FLAG_OUTPUT_CORRUPT
 
 PLAY_AFTER_S = 0.15  # FFmpeg is listening on the relay's port by then
@@ -570,7 +607,11 @@ class LowLatencyPlayer(QObject):
                     break
                 if self._primary:
                     self._heal_with(container)
-                for frame_out in _decode(packet):
+                began = time.perf_counter()
+                decoded = list(_decode(packet))
+                if self._primary and decoded:
+                    PRIMARY_STATS.decoded(time.perf_counter() - began, len(decoded))
+                for frame_out in decoded:
                     if generation != self._generation:
                         break
                     shown = self._put(generation, frame_out) or shown
@@ -589,6 +630,8 @@ class LowLatencyPlayer(QObject):
         if self._primary and self._held(frame):
             return True  # decoded to heal the picture (intra refresh), the screen keeps the last clean frame
         decoder = "gpu" if frame.format.name == "nv12" else "cpu"
+        if self._primary:
+            PRIMARY_STATS.decoder = decoder
         if decoder != self._decoder:
             self._decoder = decoder
             self.decoderChanged.emit()
@@ -601,7 +644,10 @@ class LowLatencyPlayer(QObject):
             qt_frame.setStartTime(int(frame.time * 1_000_000))
         presenter = self._presenter
         if presenter is not None:
-            presenter.push(self._pacer.due(frame.time), (generation, qt_frame))
+            due = self._pacer.due(frame.time)
+            if self._primary and due <= time.monotonic():
+                PRIMARY_STATS.came_late()  # after its moment: shown at once (the network or decoding held it)
+            presenter.push(due, (generation, qt_frame))
             return True
         self._present((generation, qt_frame))
         return True

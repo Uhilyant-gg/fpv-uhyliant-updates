@@ -71,6 +71,9 @@ def note(host: str, action: str, result: str = "", answered: bool = False, wall=
             _rings.pop(next(iter(_rings)))
         if answered:
             _heard[host] = now
+    import flight_recorder
+
+    flight_recorder.event("camera-action", describe(action), host=host, result=str(result or "")[:120])
 
 
 def heard(host: str, agent: bool = False, state: dict | None = None, clock=time.monotonic):

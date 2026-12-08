@@ -122,6 +122,10 @@ class VideoFec(QObject):
             self._state = state
             self.changed.emit()
 
+    def last_window(self) -> dict:
+        """The spares' counters of the last second (the flight recorder): expected, lost, recovered, unrecovered…"""
+        return dict(self._history[-1]) if self._history else {}
+
     @Property("QVariantMap", notify=changed)
     def status(self):
         """{state: idle|off|ok|ready|attention, text} for «Зв’язок» → «Захист від втрат»."""

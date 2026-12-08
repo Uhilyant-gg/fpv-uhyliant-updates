@@ -962,7 +962,121 @@ def main():
         label = next((t['label'] for t in connections.types if t.get('key') == kind), kind)
         return {'camera': d.activeName, 'cameraId': device_id, 'link': label, 'station': WINDOW_TITLE}
 
-    black_box = BlackBoxRuntime(flight_sample, flight_header)
+    # The full flight recorder (owner, 2026-12-08, «А»): 10×/s, a cheap dict here, JSON + gzip in its own thread.
+    import flight_recorder
+    import low_latency_player
+    import psutil
+
+    station_process = psutil.Process()
+    station_process.cpu_percent(None)
+
+    def recorder_sample(slow):
+        device_id = d.activeId
+        link = camera_agent.link
+        tel = telemetry.telemetry or {}
+        age = controller_actions.channelsAge()
+        sample = {
+            'fps': link_monitor.fps,
+            'lost': link_monitor.lost if link_monitor.watching else None,
+            'held': link_monitor.held,
+            'ctrl': (link.get('state') or 'silent')
+            if link.get('on') and link.get('answering')
+            else ('silent' if link.get('on') else 'off'),
+            'ctrlAgeMs': link.get('ageMs'),
+            'ctrlLossPct': link.get('lossPct'),
+            'agentRttMs': link.get('rttMs'),
+            'radioAgeMs': round(age * 1000) if age is not None else None,
+            'armed': tel.get('armed'),
+            'vbat': tel.get('batteryVoltage'),
+            'cellV': tel.get('cellVoltage'),
+            'batPct': tel.get('batteryRemaining'),
+            'currentA': tel.get('current'),
+            'roll': tel.get('roll'),
+            'pitch': tel.get('pitch'),
+            'yaw': tel.get('yaw'),
+            'rssi': tel.get('rssi'),
+            'rssiDbm': tel.get('rssiDbm'),
+            'lq': tel.get('linkQuality'),
+            **low_latency_player.PRIMARY_STATS.take(),
+        }
+        if not slow:
+            return sample
+        kind = connections.selected.get(device_id, '')
+        status = connections.statuses.get(device_id, {}).get(kind, {})
+        details = link_doctor.details
+        report = camera_agent.report_for(device_id)
+        fec = video_fec.last_window()
+        dish = starlink_dish.status if starlink_dish.available else {}
+        pc = pc_network.state
+        try:
+            with station_process.oneshot():
+                cpu = station_process.cpu_percent(None)
+                ram = station_process.memory_info().rss / 1048576
+                threads = station_process.num_threads()
+        except psutil.Error:
+            cpu = ram = threads = None
+        sample.update(
+            {
+                'lossPct': details.get('lossPct'),
+                'jitterMs': details.get('jitterMs'),
+                'kbps': details.get('kbps'),
+                'smoothingMs': details.get('smoothingMs'),
+                'hiddenFrames': details.get('hiddenFrames'),
+                'frozenMs': details.get('frozenMs'),
+                'frameSize': link_monitor.frameSize,
+                'fecLost': fec.get('lost'),
+                'fecRebuilt': fec.get('recovered'),
+                'fecUnrebuilt': fec.get('unrecovered'),
+                'fecBurst': fec.get('burst'),
+                'fec': (video_fec.status or {}).get('state'),
+                'pingMs': status.get('latencyMs'),
+                'verdict': link_doctor.code,
+                'verdictText': link_doctor.text if link_doctor.level != 'ok' else '',
+                'internet': details.get('internet'),
+                'link': kind,
+                'preset': video_preset_runtime.label,
+                'armBlock': arm_block.current(),
+                'camTempC': report.get('tempC'),
+                'camLoad': report.get('load'),
+                'camCpu': report.get('cpuBusy'),
+                'camUptimeS': report.get('uptimeS'),
+                'camKbps': (report.get('sent') or {}).get('0'),
+                'pcNet': pc.get('state'),
+                'pcNetText': pc.get('text'),
+                'dishMs': dish.get('latencyMs'),
+                'dishDropPct': dish.get('dropPct'),
+                'dishBlocked': dish.get('currentlyObstructed') if dish else None,
+                'dishState': dish.get('state') if dish else None,
+                'cpuPct': cpu,
+                'ramMb': ram,
+                'threads': threads,
+                'mode': tel.get('flightMode'),
+                'mah': tel.get('consumedMah'),
+                'cells': tel.get('cellCount'),
+                'gpsFix': tel.get('gpsFix'),
+                'sats': tel.get('satellites'),
+                'lat': tel.get('latitude'),
+                'lon': tel.get('longitude'),
+                'alt': tel.get('relativeAltitude') if tel.get('relativeAltitude') is not None else tel.get('altitude'),
+                'speed': tel.get('groundSpeed'),
+                'heading': tel.get('heading'),
+                'homeM': tel.get('homeDistance'),
+                'fcProto': tel.get('provider'),
+            }
+        )
+        return sample
+
+    def pull_camera_logs(folder, header):
+        # After the flight: the camera's own logs, read-only, over the station's key login (when it answers).
+        import camera_logs
+
+        device_id = header.get('cameraId') or ''
+        camera_logs.pull(folder, lambda: connections.control_host(device_id) if device_id else '', dish_shell)
+
+    black_box = BlackBoxRuntime(
+        flight_sample, flight_header, recorder_sample=recorder_sample, after_flight=pull_camera_logs
+    )
+    wireguard_hub.networkChanged.connect(lambda: flight_recorder.event('pc-network', 'мережа ПК змінилась'))
     from map_marks import MapMarksRuntime
 
     map_marks = MapMarksRuntime(PERSONAL_DATA / 'map-marks.json')

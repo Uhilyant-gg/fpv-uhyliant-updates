@@ -640,6 +640,10 @@ class CameraAgent(QObject):
             "control": st.get("control"),
         }
 
+    def report_for(self, device_id) -> dict:
+        """The agent's report only for the camera it runs on (the flight recorder): {} for any other."""
+        return self._report() if device_id and device_id == self._device else {}
+
     @Slot(str, bool, "QVariantMap", result=str)
     def healthFor(self, device_id, online, video):
         """The camera ⚙ status line (owner «Б», 2026-12-08): link, chip temperature, CPU, uptime, bitrate + fps.
