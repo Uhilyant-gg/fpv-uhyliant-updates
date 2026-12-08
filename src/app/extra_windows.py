@@ -133,7 +133,7 @@ class ExtraWindowsRuntime(QObject):
     # --- what QML shows -------------------------------------------------------
     @staticmethod
     def _label(stream_id):
-        return {MAP_ID: "Карта", ZONE_ID: "Зона"}.get(stream_id, "")
+        return {MAP_ID: "Мапа", ZONE_ID: "Зона"}.get(stream_id, "")
 
     def _streams(self):
         if self._demo:
@@ -643,7 +643,7 @@ class ExtraWindowsRuntime(QObject):
                 }
             )
         out.append(
-            {"key": "map", "name": "Карта в куті", "windows": [{"streamId": MAP_ID, "x": 0.73, "y": 0.03, "w": 0.25}]}
+            {"key": "map", "name": "Мапа в куті", "windows": [{"streamId": MAP_ID, "x": 0.73, "y": 0.03, "w": 0.25}]}
         )
         if videos:
             row = videos[: MAX_WINDOWS - 1] + [MAP_ID]

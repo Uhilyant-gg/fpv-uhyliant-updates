@@ -90,7 +90,9 @@ Item {
  onZoneChanged: aimZone()
  onZoneXChanged: aimZone()
  onZoneYChanged: aimZone()
- onIsZoneChanged: aimZone()
+ // A window is reused for whatever opens in its place (owner, 2.0.64: the map opened where the zone had been showed
+ // the zone's last frame zoomed 8× over the map): a new kind starts from 1× (the zone then aims its own zoom).
+ onIsZoneChanged: { outZoom.reset(); detachedZoom.reset(); setupZoom.reset(); aimZone() }
  LowLatencyPlayer {
   id: livePlayer
   source: root.live ? (root.win.url || "") : ""
@@ -144,7 +146,7 @@ Item {
   parent: root.shownAsMain && !root.fullscreen ? root.parent : root
   objectName: "extraVideoOutput" + root.slot
   readonly property bool big: root.fullscreen || root.shownAsMain
-  visible: !root.detached
+  visible: !root.detached && !root.isMap  // a map window shows only the map
   x: big ? 0 : frame.x
   y: big ? 0 : frame.y
   width: big ? root.width : frame.width
@@ -336,7 +338,7 @@ Item {
    anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
    height: 22; radius: 8
    color: "#cc0b1420"
-   Text { anchors.left: parent.left; anchors.leftMargin: 30; anchors.verticalCenter: parent.verticalCenter; text: "✥ Карта"; color: root.fg; font.pixelSize: 11 }
+   Text { anchors.left: parent.left; anchors.leftMargin: 30; anchors.verticalCenter: parent.verticalCenter; text: "✥ Мапа"; color: root.fg; font.pixelSize: 11 }
    MouseArea {
     id: handleArea
     anchors.fill: parent
@@ -438,7 +440,7 @@ Item {
   visible: root.detached && root.win.open === true
   width: 960; height: 540
   minimumWidth: 240; minimumHeight: 135
-  title: (root.win.number ? root.win.number + " · " : "") + (root.win.name || (root.isMap ? "Карта" : "Відео")) + (root.isZone ? " " + (Math.round(Number(root.zone.f || 3) * 10) / 10).toString().replace(".", ",") + "×" : "") + " · FPV Uhyliant"
+  title: (root.win.number ? root.win.number + " · " : "") + (root.win.name || (root.isMap ? "Мапа" : "Відео")) + (root.isZone ? " " + (Math.round(Number(root.zone.f || 3) * 10) / 10).toString().replace(".", ",") + "×" : "") + " · FPV Uhyliant"
   color: "black"
   // Closing the Windows window (✕) puts the picture back into the flight screen.
   onClosing: extraWindows.setDetached(root.slot, false)

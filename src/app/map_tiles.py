@@ -263,8 +263,8 @@ class MapTilesRuntime(QObject):
     @Property(str, notify=changed)
     def text(self):
         if self._busy:
-            return f"Карта навколо дрона: {self._done} з {self._total}"
-        return "Карта навколо дрона збережена" if self._area else ""
+            return f"Мапа навколо дрона: {self._done} з {self._total}"
+        return "Мапа навколо дрона збережена" if self._area else ""
 
     # --- around the drone ---------------------------------------------------------------
     @Slot(bool)

@@ -138,7 +138,7 @@ def advice(code="", stream=None, outages=(), kind="", split=None, relayed=False,
     if sides.count("дрон") >= 2:
         tips.append("Кілька обривів на боці дрона → знизьте пресет; на землі перевірте антену і живлення камери.")
     if sides.count("тарілка") >= 2 or code == "starlink":
-        tips.append("Обриви на боці Starlink → антені потрібне відкрите небо (див. карту неба в панелі Starlink).")
+        tips.append("Обриви на боці Starlink → антені потрібне відкрите небо (див. мапу неба в панелі Starlink).")
     if kind == "cloud" and relayed:
         tips.append(
             "ZeroTier іде через сервер, а не напряму → затримка більша; спробуйте «Адреса камери» або «Адреса станції»."
