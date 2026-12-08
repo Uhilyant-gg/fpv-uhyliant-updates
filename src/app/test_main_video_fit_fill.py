@@ -11,7 +11,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from source_text import read_source
+from source_text import SourceText, main_qml_text, read_source
 from ui_preferences import UiPreferences, load, load_theme
 
 HERE = Path(__file__).resolve().parent
@@ -143,7 +143,7 @@ def test_fill_cuts_the_edges_and_everything_follows_what_is_seen():
 
 
 def test_main_qml_has_both_buttons_with_keys_and_follows_the_choice():
-    main = read_source(HERE / "Main.qml")
+    main = SourceText(main_qml_text(HERE))
     # The video, its last frame and the setup photo follow «Вписати» / «Заповнити»; a swapped-in window keeps the frame.
     assert "fillMode: w.videoFill && !box ? VideoOutput.PreserveAspectCrop : VideoOutput.PreserveAspectFit" in main
     assert "fillMode: w.videoFill && !box ? Image.PreserveAspectCrop : Image.PreserveAspectFit" in main

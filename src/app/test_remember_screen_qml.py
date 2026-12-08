@@ -6,7 +6,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from source_text import startup_text
+from source_text import main_qml_text, startup_text
 
 SCRIPT = r"""
 import sys, tempfile, time
@@ -75,7 +75,7 @@ def test_a_window_tab_and_the_zoom_come_back():
 
 
 def test_the_flight_screen_restores_what_the_pilot_left_and_nothing_that_acts_on_the_drone():
-    main = (Path(__file__).resolve().parent / "Main.qml").read_text(encoding="utf-8")
+    main = main_qml_text()
     start = main.index("function restoreFlightScreen()")
     body = main[start : main.index("\n    }", start)]
     for sheet in ("hardwarePopup", "connectionPopup", "videoPresetsPopup"):
@@ -109,6 +109,6 @@ def test_the_station_always_starts_on_the_home_screen(tmp_path, monkeypatch):
     start = main_py.index("    d = Devices()\n")
     assert "d.clearActive()" in main_py[start : start + 600], "cleared before anything reads the active camera"
     # The flight screen is the page shown only while a camera is active (connected = an active camera).
-    qml = (here / "Main.qml").read_text(encoding="utf-8")
+    qml = main_qml_text(here)
     assert 'property bool connected: devicesModel.activeName !== ""' in qml
     assert "currentIndex: !connected && !setupMode ? 0 : 1" in qml

@@ -5,6 +5,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from source_text import main_qml_text
+
 SCRIPT = r"""
 import sys
 from PySide6.QtCore import Property, QObject, QUrl, Signal
@@ -171,10 +173,9 @@ def test_landing_zone_card_qml():
 
 def test_top_centre_notes_share_one_column():
     """Banners and notes at the top centre are stacked in one column, the OSD's landing card goes under it."""
-    main = Path(__file__).with_name("Main.qml").read_text(encoding="utf-8")
-    start = main.index('objectName: "topNotes"')
-    end = main.index("OsdOverlay {", start)
-    column = main[start:end]
+    main = main_qml_text()
+    column = Path(__file__).with_name("TopNotes.qml").read_text(encoding="utf-8")  # the column, in its own file
+    assert column.index('objectName: "topNotes"') < column.index('objectName: "starlinkSafetyBanner"')
     order = [
         column.index(f'objectName: "{n}"')
         for n in ("starlinkSafetyBanner", "flightAlertBanner", "linkBanner", "videoHeldMark")

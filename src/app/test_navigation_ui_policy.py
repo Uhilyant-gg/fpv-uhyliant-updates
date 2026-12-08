@@ -1,14 +1,14 @@
 import re
 from pathlib import Path
 
-from source_text import SourceText, compact, read_source
+from source_text import SourceText, compact, main_qml_text
 import unittest
 
 
 class NavigationUiPolicyTests(unittest.TestCase):
     def setUp(self):
         here = Path(__file__).parent
-        self.main = read_source(here / 'Main.qml')
+        self.main = SourceText(main_qml_text(here))
         self.home = (here / 'HomePanel.qml').read_text(encoding='utf-8')
         self.devices = (here / 'DevicesPanel.qml').read_text(encoding='utf-8')
         self.update = (here / 'UpdatePanel.qml').read_text(encoding='utf-8')

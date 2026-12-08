@@ -2,12 +2,13 @@ from pathlib import Path
 import re
 import unittest
 
-from source_text import read_source, startup_text
+from source_text import SourceText, main_qml_text, startup_text
 
 
 class QmlUiPolicyAuditTests(unittest.TestCase):
     def setUp(self):
         self.qml = {path.name: path.read_text(encoding="utf-8") for path in Path(__file__).parent.glob("*.qml")}
+        self.main = main_qml_text()
 
     def visible_literals(self, source):
         return "\n".join(re.findall(r'(?:text|placeholderText|title)\s*:\s*"([^"]*)"', source))
@@ -54,6 +55,18 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "LandingAreaMarker.qml",
                 "LayoutsPanel.qml",
                 "Main.qml",
+                "PrimaryVideoWindow.qml",
+                "SecondaryVideoWindow.qml",
+                "TopNotes.qml",
+                "FlightLogsPopup.qml",
+                "QuitConfirm.qml",
+                "LostConfirmDialog.qml",
+                "FlightOkNotice.qml",
+                "FlightSummaryPopup.qml",
+                "HardwareSheet.qml",
+                "VideoDelayPopup.qml",
+                "ConnectionSheet.qml",
+                "DevicesPopup.qml",
                 "MarkPainter.qml",
                 "OsdOverlay.qml",
                 "OsdSettingsPanel.qml",
@@ -121,10 +134,10 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
         self.assertNotIn("osdPreviewOverlay", source)
         self.assertNotIn("Формат перевірки", source)
         self.assertIn('objectName: "osdArrangeOnScreen"', source)
-        self.assertIn("onArrangeOnScreen:", self.qml["Main.qml"])
+        self.assertIn("onArrangeOnScreen:", self.main)
 
     def test_osd_controls_explain_camera_pixels_cannot_be_removed(self):
-        copy = "\n".join(self.visible_literals(self.qml[name]) for name in ("Main.qml", "OsdSettingsPanel.qml"))
+        copy = self.visible_literals(self.main) + "\n" + self.visible_literals(self.qml["OsdSettingsPanel.qml"])
         self.assertIn("вбудоване в зображення", copy)
         self.assertIn("прибрати його тут неможливо", copy)
         self.assertIn("Налаштування OSD", copy)
@@ -132,7 +145,7 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
 
     def test_osd_layout_can_be_arranged_even_when_armed(self):
         # Owner decision: moving OSD elements is not blocked while the drone is armed.
-        main = re.sub(r"\s+", "", self.qml["Main.qml"])
+        main = re.sub(r"\s+", "", self.main)
         panel = self.qml["OsdSettingsPanel.qml"]
         self.assertNotIn("editingAllowed", main)
         self.assertNotIn("editingAllowed", panel)
@@ -170,7 +183,7 @@ def test_window_and_map_buttons_show_only_under_the_mouse():
 
 
 def test_osd_arranging_bar_is_compact_with_the_preset_list_and_the_osd_covers_the_whole_video():
-    main = read_source(Path(__file__).parent / "Main.qml")
+    main = SourceText(main_qml_text())
     bar = main.split('objectName: "osdMoveBar"', 1)[1].split('objectName: "flightBarShow"', 1)[0]
     assert 'objectName: "osdMovePreset"' in bar and "osdPresets.select(" in bar
     assert "height: 36" in bar and 'objectName: "osdMoveNewPreset"' in bar and "osdPresets.create(" in bar
@@ -182,7 +195,7 @@ def test_osd_arranging_bar_is_compact_with_the_preset_list_and_the_osd_covers_th
 
 def test_the_station_opens_on_the_whole_screen_and_remembers_a_window():
     here = Path(__file__).parent
-    main = read_source(here / "Main.qml")
+    main = SourceText(main_qml_text(here))
     assert (
         "property bool fullScreen:true" in main
         and "readonly property bool startFullScreen:windowPrefs.fullScreen" in main
@@ -210,7 +223,7 @@ def test_stream_picture_settings_replace_turn_and_mirror():
     here = Path(__file__).parent
     panel = (here / "StreamSettingsPanel.qml").read_text(encoding="utf-8")
     window = (here / "ExtraVideoWindow.qml").read_text(encoding="utf-8")
-    main = read_source(here / "Main.qml")
+    main = SourceText(main_qml_text(here))
     for key in ("brightness", "contrast", "saturation", "gamma", "sharpness"):
         assert f'key: "{key}"' in panel, key
     assert 'objectName: "pictureAntifog"' in panel and "resetPicture" in panel
@@ -262,7 +275,7 @@ def test_the_main_video_marks_where_the_zone_is():
     assert "model: 4" in marks and "v.contentRect" in marks, "fit or fill: the frame as the video output lays it"
     assert "zoom.factor" in marks, "the main video's own wheel zoom moves them too"
     assert "root.lost ? root.lostColour" in marks
-    main = (here / "Main.qml").read_text(encoding="utf-8")
+    main = main_qml_text(here)
     assert 'objectName: "mainZoneBrackets"' in main and 'objectName: "detachedZoneBrackets"' in main
     window = (here / "ExtraVideoWindow.qml").read_text(encoding="utf-8")
     assert "tracker.setShown(a.x, a.y, b.x - a.x, b.y - a.y)" in window, "published by the zoom that cuts the zone"
