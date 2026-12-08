@@ -195,6 +195,9 @@ for gone in ('flightBarBitrateDown1', 'flightBarBitrateUp1', 'flightBarLock1', '
     assert bar.findChild(QObject, gone) is None, gone
 cells = [child(bar, n + '1').property('text') for n in ('flightBarStreamCodec', 'flightBarStreamFps', 'flightBarStreamKbps', 'flightBarStreamDelay')]
 assert cells[0] == 'H.265' and cells[1] == '30 к/с' and cells[2].endswith('Мбіт/с') and cells[3].endswith('мс'), cells
+# Owner (2026-12-08): the preset's name first on a camera's row.
+assert child(bar, 'flightBarStreamPreset1').property('text') == 'Середній'
+assert child(bar, 'flightBarStreamPreset1').property('visible')
 assert child(bar, 'flightBarStreamBadge1').property('visible'), 'two streams: numbered'
 assert not child(bar, 'flightBarTcp1').property('visible'), 'TCP only when the video really goes over TCP'
 hint1 = child(bar, 'flightBarStreamHint1').property('text')

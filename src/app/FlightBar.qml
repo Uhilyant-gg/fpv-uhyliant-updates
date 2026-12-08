@@ -228,7 +228,8 @@ Rectangle {
      Connections { target: row.metricsKnown ? cameraMetrics : null; function onChanged() { row.shortReadings = row.kbpsShort ? row.shortReadings + 1 : 0 } }
      readonly property bool kbpsOff: !!row.now.bitrateKbps && !!row.want.bitrateKbps && Number(row.now.bitrateKbps) !== Number(row.want.bitrateKbps)
      background: Rectangle { radius: 4; color: row.hovered ? theme.surface2 : (row.keys ? theme.okTint : "transparent"); border.color: row.keys ? theme.ok : "transparent" }
-     // Owner (2026-12-07): only «Кодек · кадри · бітрейт · затримка»; the preset, size and tunnel are in the hint.
+     // Owner (2026-12-07): «Кодек · кадри · бітрейт · затримка»; 2026-12-08: + the preset's name first. Size and tunnel in the hint.
+     readonly property string presetName: row.camera ? ((videoPresets.label, videoPresets.shortLabelFor(modelData.channel)) || "") : ""
      readonly property string codec: root.codecName(row.now.codec) || (modelData.main ? (root.codecName(((typeof linkDoctor !== "undefined" && linkDoctor ? linkDoctor.details : null) || {}).codec) || root.codecName((root.video || {}).codec)) : "")
      readonly property string tunnel: root.linkKind === "cloud" ? (root.linkKindLabel.replace(/^Через\s+/, "") || "тунель") : ""
      contentItem: RowLayout {
@@ -241,6 +242,8 @@ Rectangle {
        color: modelData.main ? theme.okTint : theme.hover
        Text { anchors.centerIn: parent; text: modelData.number; color: root.fg; font.pixelSize: 10; font.bold: true }
       }
+      Text { objectName: "flightBarStreamPreset" + modelData.number; visible: row.presetName !== ""; text: row.presetName; color: root.fg; font.pixelSize: 11; font.bold: true; elide: Text.ElideRight; Layout.maximumWidth: 110 }
+      Text { visible: row.presetName !== ""; text: "·"; color: root.sub; font.pixelSize: 11 }
       Text { objectName: "flightBarStreamCodec" + modelData.number; text: row.codec || "—"; color: row.codec ? root.fg : root.sub; font.pixelSize: 11; font.family: theme.mono }
       Text { text: "·"; color: root.sub; font.pixelSize: 11 }
       Text { objectName: "flightBarStreamFps" + modelData.number; text: modelData.fps > 0 ? modelData.fps + " к/с" : "— к/с"; color: row.fpsOff ? theme.warn : (modelData.fps > 0 ? root.fg : root.sub); font.pixelSize: 11; font.family: theme.mono }
