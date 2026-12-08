@@ -1,15 +1,19 @@
 # Fonts of the flight controller's OSD
 
-All fonts here are under the **SIL Open Font License 1.1** (embedding and redistribution allowed; the licence
-text of each lies next to it). Built by `tools/build_osd_fonts.py` from pinned sources (SHA-256 checked).
-Nothing is taken from DJI's or Walksnail's own fonts: «у стилі DJI / Walksnail» are open fonts of a similar look.
+Real OSD fonts, as goggles draw them: glyph sheets where each glyph is the picture of one character code the flight
+controller sends (osd_fonts.py). Built by `tools/build_osd_fonts.py` from sources pinned to a commit (SHA-256
+checked). They are separate data files the station reads; none of them is part of the station's own code.
 
-| File | Font, authors | Source | Licence | Changes |
+| Files | What | Source (pinned commit) | Licence | Changes |
 |---|---|---|---|---|
-| Nunito-ExtraBold.ttf | Nunito, The Nunito Project Authors | google/fonts `ofl/nunito` | OFL-Nunito.txt | variable font cut to weight 800 |
-| Barlow-SemiBold.ttf | Barlow, The Barlow Project Authors | google/fonts `ofl/barlow` | OFL-Barlow.txt | none |
-| DSEG14Classic-Bold.ttf | DSEG, keshikan (Reserved Font Name «DSEG») | keshikan/DSEG v0.46 | OFL-DSEG.txt | none |
-| JetBrainsMono-ExtraBold.ttf | JetBrains Mono, The JetBrains Mono Project Authors | google/fonts `ofl/jetbrainsmono` | OFL-JetBrainsMono.txt | variable font cut to weight 800 |
-| NotoSansMath-OsdSymbols.ttf | Noto Sans Math, The Noto Project Authors | google/fonts `ofl/notosansmath` | OFL-NotoSansMath.txt | subset to symbol blocks |
-| NotoSansSymbols2-OsdSymbols.ttf | Noto Sans Symbols 2, The Noto Project Authors | google/fonts `ofl/notosanssymbols2` | OFL-NotoSansSymbols2.txt | subset to symbol blocks |
-| NotoSansSymbols-OsdSymbols.ttf | Noto Sans Symbols, The Noto Project Authors | google/fonts `ofl/notosanssymbols` | OFL-NotoSansSymbols.txt | weight 700, subset to symbol blocks |
+| `hdzero/BTFL_000.png`, `hdzero/BTFL_FHD_000.png` | Betaflight HD font, 24×36 and 36×54 | [hd-zero/hdzero-goggle](https://github.com/hd-zero/hdzero-goggle) `mkapp/app/resource/OSD/FC` @ e98fd94 | MIT, `hdzero/LICENSE-MIT.txt` (Copyright (c) 2022 The HDZero Goggle Project) | BMP stored as PNG, same pixels |
+| `hdzero/INAV_000.png`, `hdzero/INAV_FHD_000.png` | INAV HD font, 24×36 and 36×54 | same | MIT, `hdzero/LICENSE-MIT.txt` | BMP stored as PNG, same pixels |
+| `hdzero/ARDU_000.png`, `hdzero/ARDU_FHD_000.png` | ArduPilot HD font, 24×36 and 36×54 | same | MIT, `hdzero/LICENSE-MIT.txt` | BMP stored as PNG, same pixels |
+| `betaflight/*.mcm` (default, bold, large, clarity, impact, vision) | Betaflight analogue fonts (MAX7456, 12×18) | [betaflight/betaflight-app](https://github.com/betaflight/betaflight-app) (formerly betaflight-configurator) `resources/osd/2` @ 9cdacaf | GPL-3.0, `GPL-3.0.txt` | none |
+| `inav/*.mcm` (default, bold, clarity, vision) | INAV analogue fonts (MAX7456, 512 glyphs) | [iNavFlight/inav-configurator](https://github.com/iNavFlight/inav-configurator) `resources/osd/analogue` @ 923c4c4 | GPL-3.0, `GPL-3.0.txt` | none |
+| `ardupilot/*.mcm` (clarity, clarity_medium, bfstyle, bold) | ArduPilot analogue fonts (MAX7456) | [ArduPilot/ardupilot](https://github.com/ArduPilot/ardupilot) `libraries/AP_OSD/fonts` @ 4f5b0a9 | GPL-3.0, `GPL-3.0.txt` | none |
+
+The GPL-3.0 fonts are shipped unchanged; their source is the files themselves (and the projects above).
+
+Fonts the operator loads from goggles («Завантажити шрифт з окулярів») are copied into the station's data folder
+on that PC only; they are never part of the program or this repository.

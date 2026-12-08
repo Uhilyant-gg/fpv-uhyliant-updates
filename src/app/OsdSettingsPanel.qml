@@ -168,32 +168,13 @@ Item {
        id: fcLookCard
        objectName: "osdCardFcLook"
        title: "3 · OSD польотника: шрифт і колір"
-       hint: "Як станція малює екран OSD з польотника. Діє в усіх варіантах «Що показувати», на другому дисплеї і в записі з OSD."
+       hint: "Як станція малює екран OSD з польотника: справжніми шрифтами OSD, як окуляри (кожна клітинка — значок з номером, який надіслав польотник). Діє в усіх варіантах «Що показувати», на другому дисплеї і в записі з OSD."
        readonly property var look: station.osdFcLook
-       // The preview is asked for only once the panel is up (never while it is being made: the picture comes from
-       // Python in Qt's image thread).
-       property bool previewReady: false
-       Timer { interval: 0; running: true; onTriggered: fcLookCard.previewReady = true }
-       // The preview: a Betaflight screen in the chosen look, on a frame from a drone camera.
-       Item {
-        objectName: "osdFcPreview"
-        Layout.fillWidth: true
-        Layout.preferredHeight: width * 9 / 16
-        clip: true
-        Image { anchors.fill: parent; source: "setup-field.jpg"; fillMode: Image.PreserveAspectCrop; asynchronous: true }
-        Image {
-         objectName: "osdFcPreviewPicture"
-         anchors.fill: parent
-         asynchronous: true
-         retainWhileLoading: true
-         cache: false
-         smooth: true
-         fillMode: Image.Stretch
-         opacity: fcLookCard.look.opacity !== undefined ? fcLookCard.look.opacity : 1.0
-         // Cell shape of a 30×16 grid on this 16:9 box (‰), as on the flight screen.
-         source: fcLookCard.previewReady && width > 0 ? "image://fcosdsample/" + String(fcLookCard.look.ink || "#ffffff").replace("#", "") + "/" + (fcLookCard.look.outline || "black") + "/" + Math.round(1000 * (width / 30) / (height / 16)) + "/" + (fcLookCard.look.font || "betaflight") : ""
-        }
-       }
+       readonly property var fonts: station.osdFcFonts
+       readonly property var chosen: fonts.find(function(f) { return f.value === look.font }) || fonts[0]
+       readonly property string fcVariant: typeof fcOsd !== "undefined" && fcOsd !== null ? (fcOsd.variant || "") : ""
+       readonly property var fcNames: ({BTFL: "Betaflight", INAV: "INAV", ARDU: "ArduPilot"})
+       property string importText: ""
        RowLayout {
         Layout.fillWidth: true; spacing: 10
         Text { text: "Шрифт"; color: theme.text; Layout.preferredWidth: 110 }
@@ -201,22 +182,61 @@ Item {
          id: fcFontBox
          objectName: "osdFcFont"
          Layout.fillWidth: true
-         readonly property var options: [
-          {value: "betaflight", label: "Betaflight (як зараз)"},
-          {value: "walksnail", label: "У стилі Walksnail"},
-          {value: "dji", label: "У стилі DJI"},
-          {value: "segment", label: "Цифровий «табло»"},
-          {value: "mono", label: "Цифровий HD"}
-         ]
-         model: options.map(function(o) { return o.label })
-         currentIndex: Math.max(0, options.findIndex(function(o) { return o.value === fcLookCard.look.font }))
-         onActivated: function(index) { station.setOSDFcLook("font", options[index].value) }
-         HoverHint { text: "Значки польотника (батарея, супутники, стрілки, горизонт) є в кожному шрифті. Шрифти відкриті (SIL OFL), не копії шрифтів DJI чи Walksnail." }
+         model: fcLookCard.fonts.map(function(o) { return o.label })
+         currentIndex: Math.max(0, fcLookCard.fonts.findIndex(function(o) { return o.value === fcLookCard.look.font }))
+         onActivated: function(index) { station.setOSDFcLook("font", fcLookCard.fonts[index].value) }
+         HoverHint { text: "«Автоматично» бере шрифт саме того польотника, що підключений (Betaflight, INAV чи ArduPilot), і HD-шрифт, коли польотник малює HD-сітку. Вбудовані: HD-шрифти окулярів HDZero і аналогові шрифти самих Betaflight, INAV, ArduPilot." }
         }
+       }
+       Text {
+        objectName: "osdFcFontMismatch"
+        readonly property string fontFc: fcLookCard.chosen ? (fcLookCard.chosen.fc || "") : ""
+        visible: fontFc !== "" && fcLookCard.fcVariant !== "" && fcLookCard.fcNames[fcLookCard.fcVariant] !== undefined && fontFc !== fcLookCard.fcVariant
+        text: "Цей шрифт для " + (fcLookCard.fcNames[fontFc] || fontFc) + ", а польотник — " + (fcLookCard.fcNames[fcLookCard.fcVariant] || fcLookCard.fcVariant) + ": значки можуть не збігатися."
+        color: theme.warn; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true
+       }
+       RowLayout {
+        Layout.fillWidth: true; spacing: 8
+        Item { Layout.preferredWidth: 110 }
+        Button {
+         objectName: "osdFcImport"
+         text: "Завантажити шрифт з окулярів…"
+         onClicked: fcFontDialog.open()
+         HoverHint { text: "Шрифт OSD з карти пам’яті окулярів: папка userfont Walksnail (виберіть font_update.ini — додадуться всі шрифти з неї), PNG для DJI/WTFOS, BMP HDZero або аналоговий .mcm. Станція копіює його у свою папку даних." }
+        }
+        Button {
+         objectName: "osdFcRemove"
+         visible: fcLookCard.chosen !== undefined && fcLookCard.chosen.own === true
+         text: "Прибрати цей шрифт"
+         onClicked: station.removeOSDFcFont(fcLookCard.look.font)
+        }
+        Item { Layout.fillWidth: true }
+        FileDialog {
+         id: fcFontDialog
+         objectName: "osdFcFontDialog"
+         title: "Шрифт OSD з окулярів"
+         fileMode: FileDialog.OpenFiles
+         nameFilters: ["Шрифти OSD (*.ini *.png *.bmp *.mcm)", "Усі файли (*)"]
+         onAccepted: fcLookCard.importText = station.importOSDFcFonts(selectedFiles).text
+        }
+       }
+       Text {
+        objectName: "osdFcImportResult"
+        visible: fcLookCard.importText !== ""
+        text: fcLookCard.importText
+        color: theme.textDim; font.pixelSize: 11; wrapMode: Text.Wrap; Layout.fillWidth: true
        }
        RowLayout {
         Layout.fillWidth: true; spacing: 6
         Text { text: "Колір"; color: theme.text; Layout.preferredWidth: 110 }
+        Button {
+         objectName: "osdFcColor-font"
+         implicitWidth: 108; implicitHeight: 34
+         onClicked: station.setOSDFcLook("color", "font")
+         background: Rectangle { radius: 8; color: "#202a33"; border.color: fcLookCard.look.color === "font" ? theme.accent : theme.line; border.width: fcLookCard.look.color === "font" ? 3 : 1 }
+         contentItem: Text { text: "Як у шрифті"; color: theme.text; font.bold: true; font.pixelSize: 12; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+         HoverHint { text: "Кольори самого шрифту (кольорові значки батареї, GPS тощо лишаються кольоровими)." }
+        }
         Repeater {
          model: [
           {value: "white", color: "#ffffff", hint: "Білий"},
@@ -263,11 +283,10 @@ Item {
          objectName: "osdFcOutline"
          Layout.fillWidth: true
          readonly property var options: [
-          {value: "black", label: "Чорна обводка (як зараз)"},
-          {value: "thin", label: "Тонка обводка"},
+          {value: "font", label: "Як у шрифті"},
+          {value: "thick", label: "Товща чорна обводка"},
           {value: "shadow", label: "М’яка тінь"},
-          {value: "box", label: "Темна підкладка під текстом"},
-          {value: "none", label: "Без обводки"}
+          {value: "box", label: "Темна підкладка під текстом"}
          ]
          model: options.map(function(o) { return o.label })
          currentIndex: Math.max(0, options.findIndex(function(o) { return o.value === fcLookCard.look.outline }))
@@ -287,7 +306,7 @@ Item {
        }
        Text {
         objectName: "osdFcFontLicences"
-        text: "Шрифти: Nunito, Barlow, DSEG, JetBrains Mono, Noto Sans Symbols — відкрита ліцензія SIL OFL 1.1 (тексти ліцензій у папці програми fonts)."
+        text: "Вбудовані шрифти: HD — з прошивки окулярів HDZero (ліцензія MIT); аналогові — з Betaflight, INAV і ArduPilot (GPL-3.0). Тексти ліцензій — у папці програми fonts."
         color: theme.textDim; font.pixelSize: 10; wrapMode: Text.Wrap; Layout.fillWidth: true
        }
       }

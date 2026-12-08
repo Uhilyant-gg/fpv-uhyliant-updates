@@ -25,9 +25,26 @@ presets = OsdPresetsRuntime(station, tmp / "osd-presets.json")
 engine.rootContext().setContextProperty("station", station)
 engine.rootContext().setContextProperty("osdPresets", presets)
 import osd_fonts
-from osd_displayport import sample_provider
-osd_fonts.load()
-engine.addImageProvider("fcosdsample", sample_provider())
+osd_fonts.set_user_dir(tmp / "osd-fonts")
+from PySide6.QtCore import Property, Signal
+
+
+class FakeFcOsd(QObject):
+    changed = Signal()
+
+    def __init__(self):
+        super().__init__()
+        self._variant = ""
+
+    def _get(self):
+        return self._variant
+
+    variant = Property(str, _get, notify=changed)
+    active = Property(bool, lambda self: False, notify=changed)
+
+
+fc_osd = FakeFcOsd()
+engine.rootContext().setContextProperty("fcOsd", fc_osd)
 errors = []
 engine.warnings.connect(lambda ws: errors.extend(w.toString() for w in ws))
 component = QQmlComponent(engine, QUrl.fromLocalFile(str(Path("OsdSettingsPanel.qml").resolve())))
@@ -103,34 +120,60 @@ station.setOSDMark("reticle", "shape", "chevron")
 app.processEvents()
 assert item(panel, "osdMark-reticle-kind-chevron").property("chosen") is True
 assert item(panel, "osdMark-reticle-kind-cross").property("chosen") is False
-# The controller's OSD look (owner, 2026-12-08): font, colour (+ own), outline, opacity; a preview on a frame.
+# The controller's OSD look (owner, 2026-12-08): a real OSD font («Автоматично» first), colour («Як у шрифті»
+# first, + own), added outline, opacity; no preview picture any more (owner: «прибери відображення»).
+assert item(panel, "osdFcPreviewPicture") is None
 font_box = item(panel, "osdFcFont")
-assert font_box.property("currentIndex") == 0 and station.osdFcLook["font"] == "betaflight"
-font_box.activated.emit(3)
+assert font_box.property("currentIndex") == 0 and station.osdFcLook["font"] == "auto"
+assert station.osdFcLook["color"] == "font" and station.osdFcLook["ink"] == "font"
+labels = [f["label"] for f in station.osdFcFonts]
+assert labels[0].startswith("Автоматично") and any("HDZero" in label for label in labels), labels
+index = [f["value"] for f in station.osdFcFonts].index("ardu-clarity")
+font_box.activated.emit(index)
 app.processEvents()
-assert station.osdFcLook["font"] == "segment" and font_box.property("currentIndex") == 3
+assert station.osdFcLook["font"] == "ardu-clarity" and font_box.property("currentIndex") == index
 item(panel, "osdFcColor-red").clicked.emit()
 item(panel, "osdFcOutline").activated.emit(3)
 app.processEvents()
 look = station.osdFcLook
 assert (look["color"], look["ink"], look["outline"]) == ("red", "#ff4d4d", "box"), look
 assert station.setOSDFcLook("opacity", 0.1) and station.osdFcLook["opacity"] == 0.3, "never below 30 %"
-assert not station.setOSDFcLook("font", "comic") and not station.setOSDFcLook("custom", "red")
+assert not station.setOSDFcLook("font", "Comic Sans!") and not station.setOSDFcLook("custom", "red")
+assert not station.setOSDFcLook("outline", "black"), "the TTF outlines are gone"
 station.setOSDFcLook("custom", "#12AB34"); station.setOSDFcLook("color", "custom")
 assert station.osdFcLook["ink"] == "#12ab34"
-preview = item(panel, "osdFcPreviewPicture")
-from PySide6.QtCore import QEventLoop, QTimer
-loop = QEventLoop()  # the picture comes from Python in Qt's image thread: wait in an event loop (no GIL held)
-QTimer.singleShot(300, loop.quit)
-loop.exec()
-source = preview.property("source").toString()
-assert source.startswith("image://fcosdsample/12ab34/box/") and source.endswith("/segment"), source
-assert abs(preview.property("opacity") - 0.3) < 1e-6
-assert "OFL" in item(panel, "osdFcFontLicences").property("text")
+item(panel, "osdFcColor-font").clicked.emit()
+assert station.osdFcLook["ink"] == "font"
+# No controller known: no warning; an ArduPilot font with a Betaflight controller: the warning.
+mismatch = item(panel, "osdFcFontMismatch")
+station.setOSDFcLook("font", "ardu-clarity")
+app.processEvents()
+assert mismatch.property("visible") is False
+fc_osd._variant = "BTFL"; fc_osd.changed.emit()
+app.processEvents()
+assert mismatch.property("visible") is True
+assert mismatch.property("text").startswith("Цей шрифт для ArduPilot, а польотник — Betaflight"), mismatch.property("text")
+station.setOSDFcLook("font", "auto")
+app.processEvents()
+assert mismatch.property("visible") is False, "«Автоматично» always fits"
+assert "MIT" in item(panel, "osdFcFontLicences").property("text") and "GPL" in item(panel, "osdFcFontLicences").property("text")
+# «Завантажити шрифт з окулярів»: a userfont folder's ini; the first new font is chosen, «Прибрати» forgets it.
+from test_osd_fonts import write_userfont
+ini = write_userfont(tmp / "sd" / "userfont")
+result = station.importOSDFcFonts([QUrl.fromLocalFile(str(ini))])
+assert result["added"] == ["BTFL_TEST"] and not result["errors"], result
+app.processEvents()
+assert station.osdFcLook["font"] == "user-btfl-test", station.osdFcLook
+assert any(f["value"] == "user-btfl-test" and f["fc"] == "BTFL" for f in station.osdFcFonts)
+assert item(panel, "osdFcRemove").property("visible") is True
+item(panel, "osdFcRemove").clicked.emit()
+app.processEvents()
+assert station.osdFcLook["font"] == "auto" and not any(f["own"] for f in station.osdFcFonts)
+station.setOSDFcLook("font", "ardu-clarity")
 # Kept with the OSD preset, back to standard with the rest.
-assert presets.presets and station.exportSettings()["osd"]["fcLook"]["font"] == "segment"
+assert presets.presets and station.exportSettings()["osd"]["fcLook"]["font"] == "ardu-clarity"
 station.resetOSDStyle()
-assert station.osdFcLook["font"] == "betaflight" and station.osdFcLook["opacity"] == 1.0
+assert station.osdFcLook["font"] == "auto" and station.osdFcLook["opacity"] == 1.0
 assert not [e for e in errors if 'of null' not in e], errors
 print("ok")
 """

@@ -24,7 +24,9 @@ def test_cell_width_follows_the_cell_shape():
 RENDER = r"""
 from PySide6.QtGui import QGuiApplication
 app = QGuiApplication([])
-from osd_displayport import CELL_H, CELL_W, render
+from osd_displayport import CELL_H, CELL_W, cell_width, render
+
+EIGHT = 0x38  # «8» in Betaflight's analogue default font (12×18 glyphs, enlarged ×2 to a 36 px cell)
 
 def ink_columns(image, row):
     xs = set()
@@ -34,22 +36,23 @@ def ink_columns(image, row):
                 xs.add(x)
     return min(xs), max(xs)
 
-for cell_w in (CELL_W, 40, 12):
-    image = render(3, 1, (("", "8", ""),), "#ffffff", False, cell_w)
+for shape in (600, 1111, 333):
+    cell_w = cell_width(shape)
+    image = render(3, 1, ((0, EIGHT, 0),), "#ffffff", "font", shape, "bf-default", 36, "BTFL")
     assert (image.width(), image.height()) == (3 * cell_w, CELL_H), (image.width(), image.height())
     left, right = ink_columns(image, 0)
     middle = (left + right) / 2
     assert abs(middle - 1.5 * cell_w) <= 3.5, ("centred in its cell", cell_w, left, right)
     assert left >= cell_w - 2 and right <= 2 * cell_w + 1, ("inside its cell", cell_w, left, right)
-    if cell_w == 40:
+    if shape == 1111:
         native = right - left  # a wider cell: the character keeps its own width
-    if cell_w == 12:
+    if shape == 333:
         narrow = right - left
 # The narrow cell's character is smaller as a whole: its height shrinks with its width.
-image = render(1, 1, (("8",),), "#ffffff", False, 12)
+image = render(1, 1, ((EIGHT,),), "#ffffff", "font", 333, "bf-default", 36, "BTFL")
 ys = [y for y in range(CELL_H) for x in range(12) if image.pixelColor(x, y).alpha() > 200]
 tall = max(ys) - min(ys)
-image = render(1, 1, (("8",),), "#ffffff", False, 40)
+image = render(1, 1, ((EIGHT,),), "#ffffff", "font", 1111, "bf-default", 36, "BTFL")
 ys = [y for y in range(CELL_H) for x in range(40) if image.pixelColor(x, y).alpha() > 200]
 assert tall < (max(ys) - min(ys)) * 0.8, ("not squashed: smaller in height too", tall, max(ys) - min(ys))
 assert narrow < native
@@ -136,12 +139,12 @@ for _ in range(100):
         break
 assert picture.property("sourceSize").width() > 0, "the picture was drawn"
 src = picture.property("source").toString()
-assert src.endswith("/black/" + str(overlay.property("fcCellShape")) + "/betaflight"), src
+assert src.endswith("/font/font/" + str(overlay.property("fcCellShape")) + "/auto/" + str(overlay.property("fcCellPx"))), src
 # The pilot's look (owner, 2026-12-08) reaches the picture: font, ink, outline in the address, opacity on it.
-overlay.setProperty("fcLook", {"font": "dji", "ink": "#ff4d4d", "outline": "shadow", "opacity": 0.5})
+overlay.setProperty("fcLook", {"font": "bf-bold", "ink": "#ff4d4d", "outline": "shadow", "opacity": 0.5})
 wait(50)
 src = picture.property("source").toString()
-assert "/ff4d4d/shadow/" in src and src.endswith("/dji"), src
+assert "/ff4d4d/shadow/" in src and "/bf-bold/" in src, src
 assert abs(picture.property("opacity") - 0.5) < 1e-6
 overlay.setProperty("fcLook", {})
 wait(50)
