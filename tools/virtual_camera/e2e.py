@@ -1289,6 +1289,7 @@ def run_ours_meet(t, host, shell, login):
         t.check("камера знову на зв’язку: пояснення зникло", hub.meetReason(DEVICE_ID) == "", hub.meetReason(DEVICE_ID))
         run_ours_video_after_move(t, host, shell, login, own_ip, home)
         run_ours_fast_return(t, host, shell, login, hub, stand_in, camera, alive, place, starlink)
+        run_ours_cable_moved(t, stand_in, camera, alive, meet.id_for(camera_key.strip()))
         run_ours_ipv6(t, host, shell, login, own_ip)
     finally:
         camera(
@@ -1568,6 +1569,42 @@ def run_ours_fast_return(t, host, shell, login, hub, stand_in, camera, alive, pl
         f"камера знайшла ПК після зміни провайдера за {took:.1f} с (≤10 с)", back and took <= 10, camera("uhwg status")
     )
     t.log(f"   секунд від зміни мережі ПК до тунелю (а з ним відео): {took:.1f}")
+
+
+def run_ours_cable_moved(t, stand_in, camera, alive, camera_id):
+    """10g++++. The camera's cable moved from the home router to a Starlink one without a power cycle (the owner's drone,
+    2026-12-08: it kept its old address, never published itself, the tunnel never came back). Firmware v0.2.7: uhwg
+    watch sees the cable come back, asks DHCP again (rootfs' udhcpc stand-in: this computer's network is never
+    touched), and the new address makes the camera publish itself at once. uhwg watch is still running (10g++)."""
+    t.log("10g++++. Кабель камери переткнули в інший роутер без перезапуску: нова адреса, камера одразу в довіднику")
+    starlink_camera = "100.64.77.9"
+    camera(
+        "mkdir -p /etc/network/interfaces.d /sys/class/net/eth0; rm -f /var/run/vcam-udhcpc.log /etc/vcam/lease; "
+        "echo 'iface eth0 inet dhcp' > /etc/network/interfaces.d/eth0; echo 1 > /sys/class/net/eth0/carrier"
+    )
+    try:
+        time.sleep(2)  # uhwg watch has seen the cable in
+        t.check("камера на зв’язку, кабель у домашньому роутері", alive(""), camera("uhwg status"))
+        camera("echo 0 > /sys/class/net/eth0/carrier")
+        time.sleep(3)
+        stand_in.public[camera_id] = starlink_camera
+        camera("echo 192.168.100.23 > /etc/vcam/lease; echo 1 > /sys/class/net/eth0/carrier")
+        start = time.monotonic()
+        asked = t.wait(lambda: "-i eth0" in str(camera("cat /var/run/vcam-udhcpc.log 2>/dev/null; true")[1]), 5, 0.25)
+        t.check("кабель знову є: камера попросила нову адресу (DHCP)", asked, camera("cat /var/run/vcam-udhcpc.log"))
+        published = t.wait(lambda: (stand_in.records.get(camera_id) or {}).get("ip") == starlink_camera, 8, 0.25)
+        took = time.monotonic() - start
+        t.check(
+            f"камера одразу повідомила довіднику нову адресу ({took:.1f} с, ≤5 с)",
+            published and took <= 5,
+            stand_in.records.get(camera_id),
+        )
+        t.check("тунель до ПК живий", t.wait(lambda: alive(""), 10, 0.5), camera("uhwg status"))
+    finally:
+        camera(
+            "rm -rf /etc/network/interfaces.d/eth0 /sys/class/net/eth0/carrier /etc/vcam/lease /var/run/vcam-udhcpc.log "
+            "/var/run/uhwg.link /var/run/uhwg.ip; true"
+        )
 
 
 def rootfs_hub_at():

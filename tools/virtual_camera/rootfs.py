@@ -825,8 +825,8 @@ def stored_hash(root: Path) -> str:
 # script. `wg` and `ip link` are stand-ins: the «hub» answers a handshake only while the camera points at the hub's
 # current address (/etc/vcam/hub_at, written by the e2e acting as the hub PC), which is what matters when the PC
 # changes network. curl is this computer's, as on the camera (the rendezvous over HTTP to the e2e's stand-in).
-UHWG_COMMIT = "59a1ad2c5845bd593d0b4d12fbe0ae519904759e"
-UHWG_SHA256 = "80cf4a0db09f124b2c863402d7eeda5f413e124ada1d38cfa443de26ee9f76c4"
+UHWG_COMMIT = "3d6f00a457f976f137e909fcf6bceed89f99b2bc"
+UHWG_SHA256 = "f92d4cde2abead9e520493f7091f1007128e1c46e3ed3232a9a12baacc74c486"
 UHWG_URL = (
     "https://raw.githubusercontent.com/Uhilyant-gg/fpv-uhyliant-firmware/"
     f"{UHWG_COMMIT}/uhyliant/package/uhyliant-base/overlay/usr/bin/uhwg"
@@ -878,6 +878,16 @@ case "$*" in
 esac
 """
 
+# The virtual camera's `udhcpc` (firmware v0.2.7: uhwg watch asks DHCP again when the cable comes back): this computer's
+# network is never touched. It notes how it was started and «gets» the address the e2e put in /etc/vcam/lease, then
+# runs uhwg's hook as OpenIPC's udhcpc script does (default.script.d/uhwg).
+UDHCPC_STAND_IN = r"""#!/bin/sh
+echo "$*" >>/var/run/vcam-udhcpc.log
+lease=$(cat /etc/vcam/lease 2>/dev/null)
+[ -n "$lease" ] && interface=eth0 ip="$lease" /usr/bin/uhwg dhcp bound
+exit 0
+"""
+
 
 def uhwg_text(cache: Path) -> str:
     """The pinned uhwg (downloaded once into ``cache``)."""
@@ -907,7 +917,9 @@ def install_wireguard(root: Path, cache: Path) -> bool:
     curl = shutil.which("curl")
     if not curl:
         return False
-    for path, body in (("/usr/bin/uhwg", text), ("/usr/bin/wg", WG_STAND_IN), ("/sbin/ip", IP_STAND_IN)):
+    stand_ins = (("/usr/bin/uhwg", text), ("/usr/bin/wg", WG_STAND_IN), ("/sbin/ip", IP_STAND_IN),
+                 ("/sbin/udhcpc", UDHCPC_STAND_IN))
+    for path, body in stand_ins:
         target = inside(root, path)
         for d in ("bin", "sbin", "usr/bin", "usr/sbin"):
             other = inside(root, f"/{d}/{target.name}")
