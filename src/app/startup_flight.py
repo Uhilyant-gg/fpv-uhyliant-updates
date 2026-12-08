@@ -283,6 +283,22 @@ def build(rt):
         device_id = header.get('cameraId') or ''
         camera_logs.pull(folder, lambda: connections.control_host(device_id) if device_id else '', dish_shell)
 
+    def camera_photo_now():
+        # A photo from the camera itself in place of the last video frame (owner, 2026-12-09): our firmware only
+        # (the station's key login); runs in link_monitor's photo thread. None = the video frame stays.
+        import camera_photo
+
+        device_id = d.activeId
+        if not device_id or not connections.oursFor(device_id):
+            return None
+        host = connections.control_host(device_id)
+        if not host:
+            return None
+        with dish_shell(host) as shell:
+            return camera_photo.fetch(shell)
+
+    link_monitor.photo = camera_photo_now
+
     black_box = BlackBoxRuntime(
         flight_sample, flight_header, recorder_sample=recorder_sample, after_flight=pull_camera_logs
     )

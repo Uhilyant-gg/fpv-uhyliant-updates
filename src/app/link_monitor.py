@@ -9,6 +9,7 @@ says when the link is back. Recovery itself is automatic and unlimited.
 from __future__ import annotations
 
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -20,6 +21,9 @@ LOST_AFTER_S = 1.0
 # The first frame after entering the flight screen may take a few seconds.
 STARTUP_GRACE_S = 8.0
 RESTORED_SHOWN_S = 3.0
+# A photo from the camera itself replaces the last video frame (owner, 2026-12-09; camera_photo): asked at the loss
+# and again this often while the video stays lost (the camera may answer over SSH while the video does not come).
+PHOTO_EVERY_S = 10.0
 # With UDP push the player reports no error when packets stop, so while the link
 # is lost the monitor itself re-opens the video: at once, then as a safety net this
 # often. A re-opened player waits for the camera by itself and opening takes ~1.5 s,
@@ -40,6 +44,7 @@ HISTORY_SECONDS = 60
 class LinkMonitor(QObject):
     changed = Signal()
     retryNeeded = Signal()
+    _photoDone = Signal(int, str)  # (loss episode, file) from the photo thread to the GUI thread
 
     def __init__(self, clock=time.monotonic, tick_ms=500, snapshot_dir=None):
         super().__init__()
@@ -61,6 +66,15 @@ class LinkMonitor(QObject):
         self._snapshot_url = ""
         self._snapshot_dir = Path(snapshot_dir) if snapshot_dir else Path(tempfile.gettempdir())
         self._snapshot_n = 0
+        # () -> JPEG bytes or None, from the camera itself (startup: camera_photo over the station's login); slow,
+        # called only in its own thread. None = no camera photos (the last video frame stays).
+        self.photo = None
+        self._episode = 0  # counts losses: a photo that arrives after the video came back is dropped
+        self._photo_busy = False
+        self._photo_asked = None
+        self._photo_at = None  # when the shown camera photo was taken (None: the video frame is shown)
+        self._photo_n = 0
+        self._photoDone.connect(self._photo_arrived)
         # () -> (held now, held now or a moment ago): the main video's relay (main.py); never raises.
         self.paused = lambda: (False, False)
         self._held = False
@@ -97,6 +111,16 @@ class LinkMonitor(QObject):
     def lastFrameUrl(self):
         """The last frame before the link was lost (a file), shown under the OSD; "" while the video plays."""
         return self._snapshot_url if self._lost_since is not None else ""
+
+    @Property(bool, notify=changed)
+    def lastFramePhoto(self):
+        """What stays on the screen is a photo the camera made after the loss, not the last video frame."""
+        return self.lastFrameUrl != "" and self._photo_at is not None
+
+    @Property(int, notify=changed)
+    def photoSeconds(self):
+        """How long ago the camera made the photo on the screen."""
+        return int(self._clock() - self._photo_at) if self._photo_at is not None and self.lost else 0
 
     @Property(bool, notify=changed)
     def lastFrameShown(self):
@@ -171,6 +195,8 @@ class LinkMonitor(QObject):
         self._count = 0
         self._bucket_start = self._clock() if active else None
         self._snapshot, self._snapshot_at, self._snapshot_url = None, None, ""
+        self._photo_at, self._photo_asked = None, None
+        self._episode += 1
         if active:
             self._timer.start()
         else:
@@ -199,6 +225,8 @@ class LinkMonitor(QObject):
         if self._lost_since is not None:
             self._lost_since = None
             self._restored_at = self._clock()
+            self._photo_at, self._photo_asked = None, None
+            self._episode += 1
             self.changed.emit()
 
     @Slot()
@@ -220,9 +248,43 @@ class LinkMonitor(QObject):
             self._write_snapshot()
             self._last_retry = now
             self.retryNeeded.emit()
+            self._ask_photo(now)
         elif self._lost_since is not None and now - self._last_retry >= RETRY_EVERY_S:
             self._last_retry = now
             self.retryNeeded.emit()
+        if self._lost_since is not None and self._photo_asked is not None and now - self._photo_asked >= PHOTO_EVERY_S:
+            self._ask_photo(now)
         if self._restored_at is not None and now - self._restored_at >= RESTORED_SHOWN_S:
             self._restored_at = None
+        self.changed.emit()
+
+    def _ask_photo(self, now):
+        """The camera's own photo, in a thread (an SSH login may take seconds); one request at a time."""
+        self._photo_asked = now
+        if self.photo is None or self._photo_busy:
+            return
+        self._photo_busy = True
+        episode = self._episode
+        threading.Thread(target=self._take_photo, args=(episode,), name="camera-photo", daemon=True).start()
+
+    def _take_photo(self, episode):
+        path = ""
+        try:
+            data = self.photo()
+            if data:
+                self._photo_n += 1
+                target = self._snapshot_dir / f"fpv-camera-photo-{self._photo_n % 2}.jpg"
+                target.write_bytes(data)
+                path = str(target)
+        except Exception:  # noqa: BLE001 - no photo: the last video frame stays
+            path = ""
+        self._photoDone.emit(episode, path)
+
+    @Slot(int, str)
+    def _photo_arrived(self, episode, path):
+        self._photo_busy = False
+        if not path or episode != self._episode or self._lost_since is None:
+            return
+        self._photo_at = self._clock()
+        self._snapshot_url = QUrl.fromLocalFile(path).toString() + f"?p={self._photo_n}"
         self.changed.emit()
