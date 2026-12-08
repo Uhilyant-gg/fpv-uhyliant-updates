@@ -291,7 +291,8 @@ import main
 sys.argv = ['main.py', '--first-run-acceptance-smoke']
 main.main()
 assert (root / 'home-connection-tested').is_file(), 'interaction did not complete'
-print('ok')
+print('ok', flush=True)
+import os; os._exit(0)
 """
 
 

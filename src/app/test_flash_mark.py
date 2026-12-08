@@ -389,11 +389,12 @@ def test_network_reflash_sends_the_firmware_wipes_and_notes_the_flash(tmp_path):
     camera = Camera()
     devices = Devices([{"id": "c1", "host": "192.168.1.10", "deviceGroup": "01", "openipcIdentity": {}}])
     again, forgot = [], []
+    firmware = package(tmp_path)
     reflash = CameraReflash(
         devices,
         Passwords(),
         camera.shell,
-        Acquisition(package(tmp_path)),
+        Acquisition(firmware),
         marks,
         forget_host=forgot.append,
         prepare_again=again.append,
@@ -401,7 +402,7 @@ def test_network_reflash_sends_the_firmware_wipes_and_notes_the_flash(tmp_path):
         sleep=lambda s: None,
     )
     reflash.start("c1")
-    assert camera.files[PACKAGE] == package(tmp_path).read_bytes(), "the whole package, as OpenIPC's split layout needs"
+    assert camera.files[PACKAGE] == firmware.read_bytes(), "the whole package, as OpenIPC's split layout needs"
     upgrade = next(c for c in camera.ran if "sysupgrade" in c)
     assert f"--archive={PACKAGE}" in upgrade and " -n" in upgrade and " -z" in upgrade and "--kernel" not in upgrade
     assert marks.pending_for("c1", [MAC])["way"] == "network" and camera.flashing

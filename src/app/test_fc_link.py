@@ -313,6 +313,7 @@ def test_the_data_come_through_the_agent_without_ssh_when_it_can(tmp_path):
     shells.clear()
     rt.setActive(True)
     assert shells == [] and rt.route == "agent", "no SSH session reads the port"
+    rt._poll.stop()  # on a slow PC the 250 ms timer asks by itself and the count below is off
     agent.sink(msp_variant_reply(b"INAV"))
     APP.processEvents()
     assert msp.telemetry["link"]["fcVariant"] == "INAV" and rt.streaming
