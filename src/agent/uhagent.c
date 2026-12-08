@@ -119,9 +119,11 @@ static char temp_cmd[128] = "ipcinfo --temp";
 static int fec_pct = 0, fec_test_port = 0;
 static char enc_host[64] = "";
 static int enc_port = 80, watch_always = 0;
-/* Our own firmware: the IR-cut filter's two GPIO pins (config ircut=P1,P2; the station reads them from the official
- * firmware's majestic.yaml before flashing ours). -1 = unknown: «night on/off» answers 404. */
-static int ircut_pin1 = -1, ircut_pin2 = -1;
+/* Our own firmware: the IR-cut filter's two GPIO pins (config ircut=P1,P2, from the station). None given: the camera's
+ * own (`uhircut`, firmware v0.2.8: U-Boot uh_ircut or the board's pins), asked at the first «night on/off».
+ * -1 = still unknown: «night on/off» answers 404. Night mode is manual only (owner, 2026-12-09). IR LEDs: only when
+ * the camera names their pin (uhircut's «led=N»): on at night, off by day. */
+static int ircut_pin1 = -1, ircut_pin2 = -1, irled_pin = -1;
 static char fec_to_host[64] = "";
 static int fec_to_port = 0;
 
@@ -601,10 +603,30 @@ static void *ircut_pulse(void *arg) {
     usleep(150 * 1000);
     gpio_out(ircut_pin1, 0);
     gpio_out(ircut_pin2, 0);
+    if (irled_pin >= 0) gpio_out(irled_pin, night);
     return NULL;
 }
 
+static void ircut_from_camera(void) {
+    static int asked = 0;
+    if (asked) return;
+    asked = 1;
+    FILE *p = popen("uhircut 2>/dev/null", "r");
+    if (!p) return;
+    int a = -1, b = -1, led = -1;
+    if (fscanf(p, "%d %d", &a, &b) == 2 && a >= 0 && a < 512 && b >= 0 && b < 512 && a != b) {
+        if (ircut_pin1 < 0) { /* the station's pins (config) win */
+            ircut_pin1 = a;
+            ircut_pin2 = b;
+        }
+        if (fscanf(p, " led=%d", &led) == 1 && led >= 0 && led < 512 && led != ircut_pin1 && led != ircut_pin2)
+            irled_pin = led;
+    }
+    pclose(p);
+}
+
 static int ircut(int night) {
+    ircut_from_camera();
     if (ircut_pin1 < 0 || ircut_pin2 < 0) return 404;
     pthread_t t;
     if (pthread_create(&t, NULL, ircut_pulse, night ? (void *)1 : NULL)) return 503;

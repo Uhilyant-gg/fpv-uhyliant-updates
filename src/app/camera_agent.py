@@ -813,7 +813,8 @@ class CameraAgent(QObject):
             work()
 
     def _ircut_pins(self, device):
-        """The IR-cut filter's pins, read from the official firmware before ours was flashed (camera_inspect)."""
+        """The IR-cut filter's pins the station read from the camera (camera_inspect: uhircut); none = the agent asks
+        the camera itself."""
         facts = getattr(self._connections, "factsFor", None)
         try:
             return list((facts(device) if callable(facts) else {}).get("ircutPins") or [])

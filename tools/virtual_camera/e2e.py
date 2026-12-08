@@ -1131,10 +1131,29 @@ def run_ours(t, host):
     with shell(host, *login) as session:
         _, after = session.run(camera_outgoing.READ_COMMAND)
     t.check("після вмикання outgoing порожній", camera_outgoing.parse(after)["target"] == "", after)
+    run_ours_ircut(t, host, shell, login)
     run_ours_meet(t, host, shell, login)
     run_ours_update(t, host, devices, prep, add, marks, shell, login, forget, pump)
     t.admin.cmd("скинути")
     t.check("скидання повертає офіційну прошивку", t.admin.state()["firmware"] == "official")
+
+
+def run_ours_ircut(t, host, shell, login):
+    """10ж. Night mode on Uhiles (owner, 2026-12-08): there is no majestic to read the IR-cut filter's pins from; the
+    camera knows them itself (our firmware's real uhircut, v0.2.8: U-Boot uh_ircut or the board's, SSC30KQ 23/24)."""
+    import camera_inspect
+
+    t.log("10ж. Нічний режим на Uhiles: станція бере піни ІЧ-фільтра з самої камери")
+    with shell(host, *login) as session:
+        facts = camera_inspect.read_facts(session)
+        t.check("піни ІЧ-фільтра SSC30KQ з камери: 23 і 24", facts.get("ircutPins") == [23, 24], facts.get("ircutPins"))
+        session.run("uhircut set 78,79")
+        own = camera_inspect.parse_ircut(session.run(camera_inspect.READ_ONLY_COMMANDS["ircut"])[1])
+        session.run("uhircut set")
+        back = camera_inspect.parse_ircut(session.run(camera_inspect.READ_ONLY_COMMANDS["ircut"])[1])
+    t.check(
+        "свої піни для камери зберігаються (U-Boot) і скидаються", own == [78, 79] and back == [23, 24], (own, back)
+    )
 
 
 def run_ours_meet(t, host, shell, login):

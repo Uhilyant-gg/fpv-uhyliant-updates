@@ -32,14 +32,14 @@ READ_ONLY_COMMANDS = {
     # («ssc33x» on the owner's SSC30KQ, 2026-12-07), which no firmware is pinned for.
     "chip": "fw_printenv -n soc 2>/dev/null | grep . || ipcinfo --chip-name",
     "sensor": "ipcinfo --short-sensor",
-    # The IR-cut filter's two pins (majestic's nightMode): kept by the station for our firmware, which has no
-    # majestic (camera_agent passes them to the agent).
-    "ircut": "cli -g .nightMode.irCutPin1; cli -g .nightMode.irCutPin2",
+    # The IR-cut filter's two pins: Uhiles v0.2.8 knows them (uhircut: U-Boot uh_ircut or the board's own; there is
+    # no majestic to read nightMode from). camera_agent passes them to the agent.
+    "ircut": "uhircut",
 }
 
 
 def parse_ircut(text: str) -> list:
-    """[pin1, pin2] from majestic's nightMode, or [] (none, unknown, or our firmware: no majestic)."""
+    """[pin1, pin2] from uhircut (one per line), or [] (none or unknown: Uhiles before v0.2.8)."""
     values = [line.strip().strip('"') for line in str(text or "").splitlines() if line.strip()]
     pins = [int(v) for v in values if v.isdigit() and int(v) < 512]
     return pins if len(pins) == 2 and pins[0] != pins[1] else []

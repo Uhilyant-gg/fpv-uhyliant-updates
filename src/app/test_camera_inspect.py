@@ -229,7 +229,8 @@ def test_hardware_names_are_checked():
     assert ci.parse_token("") == ""
 
 
-def test_ircut_pins_are_read_from_majestic():
+def test_ircut_pins_are_read_from_the_camera_itself():
+    assert ci.READ_ONLY_COMMANDS["ircut"] == "uhircut", "Uhiles has no majestic (firmware v0.2.8)"
     assert ci.parse_ircut("78\n79\n") == [78, 79]
     assert ci.parse_ircut('"78"\n"79"') == [78, 79]
     for bad in ("", "78\n", "78\n78", "sh: cli: not found\n", "78\n9999"):
