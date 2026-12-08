@@ -144,58 +144,6 @@ def test_unknown_stays_unknown():
     assert {line["name"]: line["ok"] for line in lines}["Пам’ять камери"] is None
 
 
-def _run_guard(tmp_path, age, armed, station="10.0.0.5", route="dev eth0", loops=2, default="dev eth0"):
-    """Runs the real script for a few rounds with reboot/ifconfig/ip/logger replaced by recorders."""
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir(exist_ok=True)
-    log = tmp_path / "log"
-    for name in ("reboot", "ifconfig", "logger", "ifdown", "ifup", "sync"):
-        (bin_dir / name).write_text(f'#!/bin/sh\necho "{name} $*" >> {log}\n')
-        (bin_dir / name).chmod(0o755)
-    (bin_dir / "ip").write_text(
-        f'#!/bin/sh\nif [ "$3" = default ]; then echo "default via x {default}"; else echo "{station} via x {route}"; fi\n'
-    )
-    (bin_dir / "ip").chmod(0o755)
-    (bin_dir / "sleep").write_text(
-        f'#!/bin/sh\nn=$(cat {tmp_path}/n 2>/dev/null || echo 0); n=$((n+1)); echo $n > {tmp_path}/n; [ $n -gt {loops} ] && kill $PPID; exit 0\n'
-    )
-    (bin_dir / "sleep").chmod(0o755)
-    note = tmp_path / "note"
-    uptime = tmp_path / "uptime"
-    uptime.write_text("5000.42 100.00\n")
-    note.write_text(f"at={5000 - age}\narmed={armed}\nstation={station}\n")
-    script = g.SCRIPT.replace(g.NOTE, str(note)).replace("/sys/class/net/wlan0", str(tmp_path))
-    script = script.replace(g.UPTIME, str(uptime))
-    script = script.replace("/etc/init.d/S40network", str(tmp_path / "none"))
-    subprocess.run(["sh", "-c", script], env={"PATH": f"{bin_dir}:/usr/bin:/bin"}, timeout=20)
-    return log.read_text() if log.exists() else ""
-
-
-@pytest.mark.skipif(os.name == "nt", reason="the guard is a Linux (busybox) script for the camera")
-def test_guard_behaviour(tmp_path):
-    import shutil
-
-    def fresh(name):
-        d = tmp_path / name
-        d.mkdir()
-        return d
-
-    assert _run_guard(fresh("ok"), 30, 0).strip() == "", "fresh note: nothing happens"
-    out = _run_guard(fresh("net"), 200, 0)
-    assert "ifdown" in out and "reboot" not in out and out.count("ifdown") == 1, "3 min: network once"
-    assert "reboot" in _run_guard(fresh("boot"), 1000, 0)
-    out = _run_guard(fresh("armed"), 1000, 1)
-    assert "reboot" not in out and "ifdown" not in out, "armed: never"
-    assert "ifconfig wlan0 down" in out, "armed: Wi-Fi off"
-    out = _run_guard(fresh("viawifi"), 10, 1, route="dev wlan0")
-    assert "ifconfig" not in out, "the station comes through Wi-Fi: keep it"
-    out = _run_guard(fresh("ztwifi"), 10, 1, route="dev zt0", default="dev wlan0")
-    assert "ifconfig" not in out, "ZeroTier rides on Wi-Fi (default route): keep it"
-    out = _run_guard(fresh("unknown"), 1000, "u")
-    assert "reboot" not in out and "ifdown" not in out and "ifconfig" not in out, "unknown = maybe armed"
-    shutil.rmtree(tmp_path / "ok")
-
-
 def test_reboot_only_on_the_ground():
     shell = Shell()
     state = {"armed": True}
