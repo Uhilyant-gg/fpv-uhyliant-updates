@@ -102,7 +102,6 @@ def test_a_flash_drive_is_used_when_plugged_in(tmp_path):
     drive = tmp_path / 'usb'
     drive.mkdir()
     transfer, *_ = make(tmp_path, drives=lambda: [drive])
-    assert transfer.suggestedFolder == str(drive / 'FPV-Uhyliant')
     transfer.save()
     assert transfer.ok and list((drive / 'FPV-Uhyliant').glob('*.fub'))
 
@@ -212,7 +211,7 @@ def test_an_older_copy_with_its_own_password_still_opens(tmp_path):
     old = tmp_path / 'old.fub'
     assert StationBackup(Devices()).exportEncrypted(str(old), 'old-copy-pass')
     transfer.chooseFile(str(old))
-    assert transfer.locked and transfer.lockedEmail == ''
+    assert transfer.locked
     transfer.unlock('old-copy-pass')
     assert transfer.plan['items'][0] == 'Пристрої: 1' and transfer.plan['lock'] == 'none'
 

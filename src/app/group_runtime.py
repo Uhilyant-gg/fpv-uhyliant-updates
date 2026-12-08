@@ -848,10 +848,6 @@ class GroupRuntime(QObject):
     def flights(self):
         return plain(self._flights)
 
-    @Property(bool, notify=changed)
-    def inGroup(self):
-        return self._in_group()
-
     @Property(str, notify=changed)
     def networkKind(self):
         return self.network_kind() if self._account.mode in ('owner', 'member') else ''
@@ -902,10 +898,6 @@ class GroupRuntime(QObject):
     def removePilot(self, email):
         self._state.remove_pilot(email)
         self.changed.emit()
-
-    @Slot(str, result=str)
-    def resetPassword(self, email):
-        return self._state.reset_password(email)
 
     @Slot(str, str, result=str)
     def changePassword(self, old, new):

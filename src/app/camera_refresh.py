@@ -56,9 +56,6 @@ class CameraRefresh(QObject):
         if poll_ms > 0:
             self._timer.start()
 
-    def frames_for(self, camera) -> int | None:
-        return self._frames.get(camera)
-
     def refresh(self):
         camera = getattr(self._devices, "activeId", "") or ""
         self._apply(camera)

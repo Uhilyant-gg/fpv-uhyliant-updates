@@ -481,19 +481,6 @@ class GroupServerState:
             for p in sorted(self.data.setdefault('pilots', {}).values(), key=lambda p: p.get('callsign', ''))
         ]
 
-    def reset_password(self, email):
-        """A temporary password the owner tells the pilot (no mail is sent from a station)."""
-        import secrets as _secrets
-
-        with self.lock:
-            pilot = self.data.setdefault('pilots', {}).get(norm_email(email))
-            if pilot is None:
-                return ''
-            temporary = '-'.join(_secrets.token_hex(2) for _ in range(3))
-            self.set_password(pilot['email'], *hash_password(temporary))
-            self.save()
-            return temporary
-
     def change_password(self, node, old, new):
         with self.lock:
             pilot = self.pilot_of(node)

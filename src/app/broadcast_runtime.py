@@ -131,16 +131,6 @@ def placeholder_image(width, height, seconds=None):
     return image
 
 
-def migrate_options(read):
-    """Options from older versions: `custom` with OSD/window switches, a `source` frame rate."""
-    content = str(read('content') or '')
-    if content == 'custom':
-        if str(read('overlays') or '') == '1':
-            return {'content': 'screen'}
-        return {'content': 'osd' if str(read('osd') or '') == '1' else 'clean'}
-    return {}
-
-
 class BroadcastRuntime(QObject):
     changed = Signal()
     streamingChanged = Signal()
@@ -183,8 +173,6 @@ class BroadcastRuntime(QObject):
         self._sink = None
         self._frame_tap = LatestFrame(self._sink_frame, self)
         self._last_sink_frame = 0.0
-        for key, value in migrate_options(lambda k: self._settings.value(PREFIX + k, '')).items():
-            self._settings.setValue(PREFIX + key, value)
         self._timer = QTimer(self)
         self._timer.setInterval(1000)
         self._timer.timeout.connect(self._tick)
@@ -230,10 +218,6 @@ class BroadcastRuntime(QObject):
     def destinationMasked(self):
         """The address with its login, password and stream key hidden: safe to show."""
         return self._destination.masked()
-
-    @Property(bool, notify=changed)
-    def destinationPersistent(self):
-        return self._destination.persistent
 
     @Property(str, notify=changed)
     def protocol(self):
@@ -347,14 +331,6 @@ class BroadcastRuntime(QObject):
                 self._push_placeholder()
             elif self._streaming:
                 self._set_status(TEXT['live'], 'ok')
-        self.changed.emit()
-
-    @Slot(str)
-    def setSourceUrl(self, url):
-        """Kept for older wiring: the broadcast never opens its own connection to the camera."""
-
-    @Slot()
-    def refreshSettings(self):
         self.changed.emit()
 
     # --- pictures ------------------------------------------------------------------------

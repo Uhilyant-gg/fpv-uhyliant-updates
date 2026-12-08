@@ -67,10 +67,6 @@ class SerialTelemetryTransport(QObject):
         if self._enabled and self._port_name:
             self.start()
 
-    @Property(str, notify=changed)
-    def portName(self):
-        return self._port_name
-
     @Property(int, notify=changed)
     def baud(self):
         return self._baud
@@ -90,10 +86,6 @@ class SerialTelemetryTransport(QObject):
     @Property("QStringList", notify=changed)
     def ports(self):
         return [port.portName() for port in QSerialPortInfo.availablePorts()]
-
-    @Slot()
-    def refreshPorts(self):
-        self.changed.emit()
 
     @Slot(str, int, bool)
     def configure(self, port_name, baud, enabled):

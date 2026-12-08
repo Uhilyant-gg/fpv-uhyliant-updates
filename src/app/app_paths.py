@@ -16,7 +16,6 @@ import json
 import os
 import re
 import shutil
-import uuid
 from pathlib import Path
 
 BASE = Path(os.environ.get('LOCALAPPDATA', Path.home())) / 'FPV-Uhyliant'
@@ -51,46 +50,6 @@ def write_registry(registry, path=None):
     os.replace(tmp, path)
 
 
-SERVER_KEYS = ('mode', 'server', 'deviceCount', 'created')
-
-
-def migrate(registry):
-    """Turn the accounts of 2.0.24-2.0.26 (one entry = call sign + server) into accounts with
-    servers: entries with the same call sign and e-mail become one account. Returns True if changed."""
-    accounts = [a for a in registry.get('accounts') or [] if isinstance(a, dict) and a.get('id')]
-    if all('servers' in a for a in accounts):
-        return False
-    people, by_name = [], {}
-    old_active = str(registry.get('active') or MAIN)
-    for a in accounts:
-        if 'servers' in a:
-            people.append(a)
-            continue
-        key = (str(a.get('callsign', '')).casefold(), str(a.get('email', '')).casefold())
-        person = by_name.get(key)
-        if person is None:
-            person = {
-                'id': uuid.uuid4().hex[:12],
-                'callsign': a.get('callsign', ''),
-                'email': a.get('email', ''),
-                'kind': 'local',
-                'servers': [],
-                'activeServer': a['id'],
-                'created': a.get('created', 0),
-            }
-            by_name[key] = person
-            people.append(person)
-        person['servers'].append({'id': a['id'], **{k: a[k] for k in SERVER_KEYS if k in a}})
-        if a['id'] == old_active:
-            person['activeServer'] = a['id']
-            registry['active'] = person['id']
-    registry['accounts'] = people
-    if people and not any(p['id'] == registry.get('active') for p in people):
-        registry['active'] = people[0]['id']
-    registry['version'] = 2
-    return True
-
-
 def active_person(registry=None):
     registry = read_registry() if registry is None else registry
     people = [a for a in registry.get('accounts') or [] if isinstance(a, dict) and 'servers' in a]
@@ -100,19 +59,14 @@ def active_person(registry=None):
 def active_id(registry=None):
     """The folder (server) the station works in now."""
     registry = read_registry() if registry is None else registry
-    accounts = [a for a in registry.get('accounts') or [] if isinstance(a, dict)]
-    if accounts and all('servers' in a for a in accounts):
-        person = active_person(registry)
-        if person is None:
-            return MAIN
-        servers = {str(s.get('id')) for s in person.get('servers') or [] if isinstance(s, dict)}
-        value = str(person.get('activeServer') or '')
-        if value not in servers:
-            value = next(iter(sorted(servers)), '') if servers else str(person.get('id') or '')
-        return value if ID_RE.fullmatch(value) else MAIN
-    value = str(registry.get('active') or MAIN)
-    ids = {str(a.get('id')) for a in accounts}
-    return value if ID_RE.fullmatch(value) and (value == MAIN or value in ids) else MAIN
+    person = active_person(registry)
+    if person is None:
+        return MAIN
+    servers = {str(s.get('id')) for s in person.get('servers') or [] if isinstance(s, dict)}
+    value = str(person.get('activeServer') or '')
+    if value not in servers:
+        value = next(iter(sorted(servers)), '') if servers else str(person.get('id') or '')
+    return value if ID_RE.fullmatch(value) else MAIN
 
 
 def account_data(account=None, base=None):
@@ -139,13 +93,11 @@ def settings(account=None):
 
 
 def prepare(path=None, base=None):
-    """Bring the registry to accounts with servers and give each account its personal folder,
-    filled once from the server it worked on last (copied: the server's own files stay)."""
+    """Give each account its personal folder, filled once from the server it worked on last (copied: the
+    server's own files stay)."""
     path = Path(path or REGISTRY)
     base = Path(base) if base is not None else path.parent
     registry = read_registry(path)
-    if migrate(registry):
-        write_registry(registry, path)
     for person in registry.get('accounts') or []:
         if not isinstance(person, dict) or not ID_RE.fullmatch(str(person.get('id', ''))):
             continue

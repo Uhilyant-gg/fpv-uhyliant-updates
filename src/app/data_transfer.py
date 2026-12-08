@@ -165,10 +165,6 @@ class DataTransfer(QObject):
         """An older copy made with its own password: the whole copy needs it."""
         return self._locked
 
-    @Property(str, notify=changed)
-    def lockedEmail(self):
-        return self._locked_email
-
     @Property(bool, notify=changed)
     def needsPassword(self):
         """Saving needs the account's password once on this PC (to lock the 🔒 part)."""
@@ -255,10 +251,6 @@ class DataTransfer(QObject):
     @Property(bool, notify=changed)
     def undoAvailable(self):
         return self._undo_copy() is not None
-
-    @Property(str, notify=changed)
-    def suggestedFolder(self):
-        return str(self._target_folder())
 
     @Property(str, notify=changed)
     def suggestedFolderUrl(self):
@@ -551,12 +543,3 @@ class DataTransfer(QObject):
         self._plan, self._locked_email, self._locked, self._message = {}, '', False, ''
         self._needs_password = False
         self.changed.emit()
-
-
-def remove_stale_temp(folder):
-    """Left-over temporary files of an interrupted save."""
-    for path in Path(folder).glob('*' + SUFFIX + '.tmp'):
-        try:
-            os.remove(path)
-        except OSError:
-            pass

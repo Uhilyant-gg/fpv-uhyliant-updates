@@ -360,7 +360,3 @@ class Session:
         """The RTP socket now belongs to the relay (which closes it)."""
         self._handed = True
         return self.sock
-
-
-def is_rtsp(target: str) -> bool:
-    return str(target).lower().startswith("rtsp://")

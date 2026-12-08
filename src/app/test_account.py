@@ -26,7 +26,7 @@ def test_first_account_keeps_the_station_data_without_restart(tmp_path):
     assert a.createLocal('Сокіл', 'bad', '') == 'Пошта виглядає неправильно.'
     assert a.createLocal('  Сокіл  7 ', 'sokil@example.com', 'Станція  Схід') == ''
     assert not a.needsSetup and restarts == []
-    assert (a.activeId, a.callsign, a.stationName, a.modeLabel) == ('main', 'Сокіл 7', 'Станція Схід', 'Локально')
+    assert (a.activeId, a.callsign, a.stationName) == ('main', 'Сокіл 7', 'Станція Схід')
     saved = json.loads(path.read_text(encoding='utf-8'))
     person = saved['accounts'][0]
     assert saved['active'] == person['id'] and person['email'] == 'sokil@example.com'
@@ -93,31 +93,18 @@ def test_leaving_servers_keeps_the_account(tmp_path):
     assert AccountRuntime(path).needsSetup
 
 
-def test_accounts_of_2_0_26_become_one_account_with_servers(tmp_path):
+def test_each_account_gets_its_personal_folder_from_its_last_server(tmp_path):
     path = tmp_path / 'accounts.json'
-    path.write_text(
-        json.dumps(
-            {
-                'active': 'b1',
-                'stationName': 'Ноутбук',
-                'accounts': [
-                    {'id': 'main', 'callsign': 'Сокіл', 'email': 's@x.com', 'mode': 'local'},
-                    {'id': 'b1', 'callsign': 'Сокіл', 'email': 'S@x.com', 'mode': 'owner', 'server': {'name': 'Схід'}},
-                    {'id': 'b2', 'callsign': 'Орел', 'email': '', 'mode': 'local', 'deviceCount': 3},
-                ],
-            }
-        ),
-        encoding='utf-8',
-    )
+    sokil = {'id': 'p1', 'callsign': 'Сокіл', 'email': 's@x.com', 'kind': 'local', 'activeServer': 'b1'}
+    sokil['servers'] = [{'id': 'main', 'mode': 'local'}, {'id': 'b1', 'mode': 'owner', 'server': {'name': 'Схід'}}]
+    path.write_text(json.dumps({'active': 'p1', 'stationName': 'Ноутбук', 'accounts': [sokil]}), encoding='utf-8')
     (tmp_path / 'accounts' / 'b1').mkdir(parents=True)
     (tmp_path / 'accounts' / 'b1' / 'osd-presets.json').write_text('{"x": 1}', encoding='utf-8')
     registry = app_paths.prepare(path, tmp_path)
     assert app_paths.active_id(registry) == 'b1', 'the station opens where it was'
     a = AccountRuntime(path)
-    assert [x['callsign'] for x in a.accounts] == ['Сокіл', 'Орел']
     assert [s['id'] for s in a.servers] == ['main', 'b1'] and a.activeId == 'b1'
-    sokil = a.personId
-    assert (tmp_path / 'people' / sokil / 'osd-presets.json').read_text(encoding='utf-8') == '{"x": 1}'
+    assert (tmp_path / 'people' / 'p1' / 'osd-presets.json').read_text(encoding='utf-8') == '{"x": 1}'
     assert (tmp_path / 'accounts' / 'b1' / 'osd-presets.json').exists(), 'copied, the old file stays'
     assert a.stationName == 'Ноутбук'
 

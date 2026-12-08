@@ -504,8 +504,6 @@ class VideoPresetsRuntime(QObject):
         self._apply = apply  # (host, command lines) -> result dict
         self._run_async = run_async
         self._data = store.load()
-        if self._migrate():
-            store.save(self._data)
         self._reapplied = set()  # stream ids whose last preset was sent again since the station started
         self._busy = False
         self._message = ""
@@ -536,39 +534,6 @@ class VideoPresetsRuntime(QObject):
             self._store.save(self._data)
 
     # --- the station's presets ---------------------------------------------------
-    def _migrate(self) -> bool:
-        """Before 2.0.52 every camera had its own presets: the station keeps those of the camera worked with
-        most recently (else the active one, else its own ladder); the cameras' own copies are dropped."""
-        data, moved = self._data, False
-        if not isinstance(data.get(STATION_SLOTS), dict):
-            source = self._data.get(self._migration_source() or "") or {}
-            slots = source.get("slots") if isinstance(source.get("slots"), dict) else DEFAULTS
-            data[STATION_SLOTS] = {k: dict(v) for k, v in slots.items() if k in KEYS and isinstance(v, dict)}
-            if not isinstance(data.get(STATION_LIMITS), dict) and isinstance(source.get("autoLimits"), dict):
-                data[STATION_LIMITS] = dict(source["autoLimits"])  # the limits of 2.0.39, kept per camera then
-            moved = True
-        for key, record in list(data.items()):
-            if key in STATION_KEYS or not isinstance(record, dict):
-                continue
-            for old in ("slots", "autoLimits"):
-                if old in record:
-                    record.pop(old)
-                    moved = True
-        return moved
-
-    def _migration_source(self) -> str:
-        """The camera whose old presets become the station's: the one seen most recently, else the active one."""
-        with_slots = {k for k, v in self._data.items() if isinstance(v, dict) and isinstance(v.get("slots"), dict)}
-        items = [i for i in (getattr(self._devices, "items", None) or []) if isinstance(i, dict)]
-        seen = sorted(
-            (i for i in items if i.get("id") in with_slots and int(i.get("lastObservedAt") or 0) > 0),
-            key=lambda i: -int(i.get("lastObservedAt") or 0),
-        )
-        if seen:
-            return seen[0]["id"]
-        active = self._camera_id()
-        return active if active in with_slots else ""
-
     def _slots_map(self) -> dict:
         """The station's presets (key -> preset). Its own ladder follows the present one (1280×720 since 2.0.38);
         the pilot's presets stay as they are."""
@@ -648,7 +613,6 @@ class VideoPresetsRuntime(QObject):
         camera = self._data.get(device_id)
         if not isinstance(camera, dict):
             camera = {"active": "", "bitrateKbps": 0}
-        camera.pop("slots", None)  # before 2.0.52 a camera had its own presets
         return camera
 
     def _usb(self):
@@ -712,11 +676,6 @@ class VideoPresetsRuntime(QObject):
         """For the flight bar (the main stream): "3 · Баланс · 4 Мбіт/с", * after a change by hand."""
         return self._main(self._label_now)
 
-    @Property(str, notify=changed)
-    def streamLabel(self):
-        """The same for the stream shown in the presets window."""
-        return self._label_now()
-
     def _label_now(self):
         if self.auto and self._reg().kbps:
             return "Авто · " + self._reg().brief()
@@ -755,14 +714,14 @@ class VideoPresetsRuntime(QObject):
         return self._limits()
 
     def _limits(self):
-        # Station-wide since 2.0.40 (the same limits for every camera, kept even with no camera picked); a camera's own record from 2.0.39 moved here (_migrate).
+        # Station-wide: the same limits for every camera, kept even with no camera picked.
         saved = self._data.get(STATION_LIMITS)
         out = dict(AUTO_LIMIT_DEFAULTS)
         for key, value in (saved or {}).items():
             try:
                 out[key] = validate_limit(key, value)
             except (KeyError, ValueError, TypeError):
-                pass  # an old limit (the «priority» before 2.0.39) or a bad value
+                pass  # a bad value
         out["minKbps"] = min(out["minKbps"], out["maxKbps"])
         out["minFps"] = min(out["minFps"], out["maxFps"])
         return out
@@ -1092,11 +1051,6 @@ class VideoPresetsRuntime(QObject):
             if video:
                 return {**video, "at": "під час підключення", "known": True}
         return {"known": False, "at": ""}
-
-    @Slot(result=bool)
-    def readNow(self):
-        """Read the stream's settings from the camera (when the window opens or a stream is picked)."""
-        return self._start({"read": True}, read_commands(self._channel), "Читаю налаштування з камери…")
 
     @Slot(str, "QVariant", result=bool)
     def setNow(self, field, value):

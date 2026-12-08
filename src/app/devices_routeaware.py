@@ -179,10 +179,6 @@ class RouteAwareDevices(LegacyDevices):
         return self._manual_message
 
     @Property(str, notify=scanStateChanged)
-    def scanStage(self):
-        return self._stage
-
-    @Property(str, notify=scanStateChanged)
     def scanStatus(self):
         return self._status
 

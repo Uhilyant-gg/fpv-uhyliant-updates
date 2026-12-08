@@ -106,16 +106,6 @@ class LinkDiagnostics(QObject):
         self.changed.emit()
 
     @Slot()
-    def clearExternalNavigation(self):
-        self._external = self._empty_external()
-        self.changed.emit()
-
-    @Slot()
-    def clearNetwork(self):
-        self._network = self._empty_network()
-        self.changed.emit()
-
-    @Slot()
     def clear(self):
         self._external = self._empty_external()
         self._network = self._empty_network()

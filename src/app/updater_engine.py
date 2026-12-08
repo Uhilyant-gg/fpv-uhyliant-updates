@@ -355,10 +355,6 @@ class Updater(QObject):
         return self.min_version if self.updateRequired else ''
 
     @Property(str, notify=changed)
-    def manifestUrl(self):
-        return self.url
-
-    @Property(str, notify=changed)
     def updateState(self):
         return self.state
 

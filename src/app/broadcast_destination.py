@@ -16,7 +16,6 @@ from __future__ import annotations
 import urllib.parse
 
 SECRET_KEY = 'broadcast/destination'
-LEGACY_SETTING = 'video-broadcast/destination'
 MASK_SETTING = 'video-broadcast/destination-masked'
 SCHEMES = ('rtsp', 'rtsps', 'rtmp', 'rtmps', 'srt')
 DEFAULT_PORTS = {'rtsp': 554, 'rtsps': 322, 'rtmp': 1935, 'rtmps': 443}
@@ -115,11 +114,6 @@ def masked(url) -> str:
     return f'{scheme}://{netloc}{path}{query}'
 
 
-def can_republish_packets(url) -> bool:
-    """Whether the station's own RTSP publisher (no TLS, no login) can take the camera's packets."""
-    return scheme_of(url) == 'rtsp' and not has_credentials(url)
-
-
 class DestinationStore:
     """The one broadcast address: Credential Manager when available, else memory for this session."""
 
@@ -128,16 +122,6 @@ class DestinationStore:
         self._vault = vault
         self._memory = ''
         self.persistent = bool(vault is not None and getattr(vault, 'available', False))
-        self._migrate()
-
-    def _migrate(self):
-        """Older versions kept the whole address in plain settings: move it to the vault."""
-        legacy = str(self._settings.value(LEGACY_SETTING, '') or '').strip()
-        if not legacy:
-            return
-        if not problem(legacy):
-            self.save(legacy)
-        self._remove(LEGACY_SETTING)
 
     def _remove(self, key):
         remove = getattr(self._settings, 'remove', None)

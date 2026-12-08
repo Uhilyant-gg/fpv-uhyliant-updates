@@ -115,10 +115,6 @@ class LinkTestRuntime(QObject):
     def progress(self):
         return min(1.0, len(self._samples) / self._duration)
 
-    @Property(int, notify=changed)
-    def secondsLeft(self):
-        return max(0, self._duration - len(self._samples))
-
     @Property("QVariantMap", notify=changed)
     def result(self):
         return dict(self._result)

@@ -163,12 +163,6 @@ def parse_crc(text: str) -> int | None:
     return int(m.group(1), 16) if m else None
 
 
-def parse_filesize(text: str) -> int | None:
-    """Bytes received by tftpboot ("Bytes transferred = 2088296 (1fdd68 hex)")."""
-    m = re.search(r"Bytes transferred\s*=\s*([0-9]+)", text)
-    return int(m.group(1)) if m else None
-
-
 def quote(value: str) -> str:
     """A value for `setenv name '...'` (U-Boot's shell takes single quotes; none inside)."""
     if "'" in value:

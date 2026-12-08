@@ -428,14 +428,6 @@ class MavlinkRuntime(QObject):
     def enabled(self):
         return self._enabled
 
-    @Property(int, notify=changed)
-    def targetSystem(self):
-        return self._target_system
-
-    @Property(int, notify=changed)
-    def targetComponent(self):
-        return self._target_component
-
     @Property("QVariantList", constant=True)
     def presets(self):
         return [{"name": k, "endpoint": v} for k, v in PRESETS.items()]
@@ -475,10 +467,6 @@ class MavlinkRuntime(QObject):
         self.changed.emit()
         if self._enabled:
             self.start()
-
-    @Slot(str, result=str)
-    def applyPreset(self, name):
-        return PRESETS.get(name, self._endpoint)
 
     @Slot(result=str)
     def exportReport(self):

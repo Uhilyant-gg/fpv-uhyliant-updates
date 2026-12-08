@@ -42,11 +42,6 @@ STALE_S = 3.0
 BLINK_MS = 250  # on 250 ms, off 250 ms: 2 blinks a second, like the goggles
 
 
-def char(code: int, variant: str = "") -> str:
-    """The readable sign of one font code (page included) in a firmware's font."""
-    return osd_symbols.sign(code, osd_symbols.table_for(variant))
-
-
 class DisplayPortScreen(QObject):
     """Feed MSP payloads of command 182; `lines` is the last drawn screen.
 
@@ -278,11 +273,6 @@ class DisplayPortScreen(QObject):
         """The controller's firmware (MSP_FC_VARIANT: BTFL / INAV / ARDU, «» unknown): its font is the default."""
         with self._lock:
             return self._variant
-
-    @Property(bool, notify=changed)
-    def blinkOn(self):
-        """Blinking cells are shown now (half of every 0.5 s)."""
-        return self._blink_on
 
     def picture(self):
         """(columns, rows, cells) of the screen as it is now, for the picture: rows of font codes (page × 256 +

@@ -553,10 +553,6 @@ class ZoneTrackerRuntime(QObject):
             self._shown = {**self._shown, "valid": False}
             self.shownChanged.emit()
 
-    @Slot(float, float)
-    def aimAt(self, fx, fy):
-        self.aim(fx, fy)
-
 
 _runtime: ZoneTrackerRuntime | None = None
 

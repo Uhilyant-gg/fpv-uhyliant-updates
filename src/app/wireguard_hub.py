@@ -784,10 +784,6 @@ class WireGuardHub(QObject):
     def canInstall(self):
         return self._platform == "win32"
 
-    @Property(str, notify=changed)
-    def hubAddress(self):
-        return self.own_address()
-
     @Slot(str, result=str)
     def addressFor(self, camera_id):
         return self.address_of(camera_id)
@@ -1243,9 +1239,6 @@ class WireGuardHub(QObject):
         self.changed.emit()
 
     # --- the rendezvous (meet.py) ---------------------------------------------------------------------------------
-    @Property(bool, constant=True)
-    def meetOn(self):
-        return self._publisher is not None
 
     @Slot()
     def meetTick(self):

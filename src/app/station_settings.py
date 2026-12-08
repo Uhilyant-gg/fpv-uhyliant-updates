@@ -56,7 +56,6 @@ SOURCES = ("fc", "both", "station")
 DEFAULT_SOURCE = "fc"
 # Choices taken away: a saved one becomes this ("video", the station drawing nothing, was dropped by the owner
 # on 2026-12-07; the controller's own OSD is the nearest to «only what the drone shows»).
-LEGACY_SOURCES = {"video": "fc"}
 FONT_COLORS = ("auto", "white", "yellow", "green", "cyan")
 DEFAULT_FONT_COLOR = "white"
 SCALE_MIN, SCALE_MAX = 0.7, 2.0
@@ -151,8 +150,6 @@ def validate_station_settings(value: Any) -> dict[str, Any]:
         if osd["position"] not in POSITIONS:
             raise ValueError("station-settings-invalid")
         out["position"] = osd["position"]
-    if osd.get("source") in LEGACY_SOURCES:
-        osd = {**osd, "source": LEGACY_SOURCES[osd["source"]]}
     for key, allowed in (("source", SOURCES), ("fontColor", FONT_COLORS)):
         if key in osd:
             if osd[key] not in allowed:

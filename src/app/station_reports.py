@@ -78,10 +78,6 @@ class StationReports(QObject):
     def items(self):
         return list(self._items)
 
-    @Property(str, constant=True)
-    def folderText(self):
-        return str(self.folder)
-
     @Slot()
     def refresh(self):
         rows = []

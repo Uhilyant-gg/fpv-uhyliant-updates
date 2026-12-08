@@ -78,9 +78,7 @@ class AccountRuntime(QObject):
     restartRequested = Signal()
     keyChanged = Signal(str, str)
 
-    def __init__(
-        self, registry_path=None, devices=None, legacy_path=None, active=None, wizard=True, vault=None, parent=None
-    ):
+    def __init__(self, registry_path=None, devices=None, active=None, wizard=True, vault=None, parent=None):
         super().__init__(parent)
         self._path = Path(registry_path or app_paths.REGISTRY)
         self._devices = devices
@@ -92,33 +90,18 @@ class AccountRuntime(QObject):
         self._last_created = ''
         self._in_flight = False
         self.this_hub_key = lambda: ''  # this PC's WireGuard public key (set by main)
-        self._registry = self._load(legacy_path)
+        self._registry = self._load()
         self._active = active or app_paths.active_id(self._registry)
         self._purge_removed()
         if devices is not None and getattr(devices, 'changed', None) is not None:
             devices.changed.connect(self._devices_changed)
 
     # --- storage ---------------------------------------------------------------
-    def _load(self, legacy_path):
+    def _load(self):
         registry = app_paths.read_registry(self._path)
         registry['accounts'] = [a for a in registry.get('accounts') or [] if isinstance(a, dict) and a.get('id')]
-        if app_paths.migrate(registry):
-            try:
-                app_paths.write_registry(registry, self._path)
-            except OSError:
-                pass
         for person in registry['accounts']:
             person.setdefault('servers', [])
-        if not registry['accounts'] and legacy_path is not None:
-            # The single-account file of 2.0.24 development builds: keep its names.
-            try:
-                import json
-
-                old = json.loads(Path(legacy_path).read_text(encoding='utf-8'))
-                registry.setdefault('stationName', _clean(old.get('stationName')))
-                registry['_legacyCallsign'] = _clean(old.get('callsign'))
-            except (OSError, ValueError, AttributeError):
-                pass
         return registry
 
     def _save(self):
@@ -231,7 +214,6 @@ class AccountRuntime(QObject):
                     'owner': owner,
                     'mine': mode != 'member',
                     'mode': mode,
-                    'modeLabel': MODES.get(mode, ''),
                     'status': status,
                     'statusLabel': {'pending': 'чекає схвалення власника', 'declined': 'запит відхилено'}.get(
                         status, ''
@@ -265,7 +247,7 @@ class AccountRuntime(QObject):
     @Property(str, notify=changed)
     def callsign(self):
         p = self._person()
-        return p.get('callsign', '') if p else self._registry.get('_legacyCallsign', '')
+        return p.get('callsign', '') if p else ''
 
     @Property(str, notify=changed)
     def email(self):
@@ -276,10 +258,6 @@ class AccountRuntime(QObject):
     def mode(self):
         s = self._server()
         return s.get('mode', 'local') if s else 'local'
-
-    @Property(str, notify=changed)
-    def modeLabel(self):
-        return MODES.get(self.mode, '')
 
     @Property(str, notify=changed)
     def stationName(self):
@@ -309,14 +287,6 @@ class AccountRuntime(QObject):
             'dronePresets': len(presets) if isinstance(presets, list) else 0,
             'folder': str(folder),
         }
-
-    @Property(bool, constant=True)
-    def serverAvailable(self):
-        return True
-
-    @Slot(str, result=bool)
-    def validEmail(self, value):
-        return valid_email(value)
 
     @Property(str, notify=changed)
     def lastCreatedId(self):
@@ -380,11 +350,6 @@ class AccountRuntime(QObject):
         self._remember_key(person, password)
         self._save()
         return True
-
-    @Slot(str, str, result=bool)
-    def checkPassword(self, person_id, password):
-        person = self._person(person_id)
-        return bool(person) and check_password(password, person.get('password'))
 
     @Slot(str, str, result=str)
     def setPassword(self, old, new):

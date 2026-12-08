@@ -110,9 +110,7 @@ def test_a_pilot_signs_in_on_another_pc_with_the_password(tmp_path, monkeypatch)
     assert code == 200 and body['status'] == 'approved', 'no approval needed for a pilot of the group'
     assert body['serverOwner'] == 'Сокіл' and body['wgAddress'] == '10.47.0.2'
     assert [p['stations'] for p in state.pilots()] == [2]
-    temporary = state.reset_password('s@x.com')
-    assert temporary and ask(state, 3, email='s@x.com', password=temporary)[0] == 200
-    assert state.change_password(node(3), temporary, 'new-password')[0] == 200
+    assert state.change_password(node(2), 'sokil-pass', 'new-password')[0] == 200
     assert ask(state, 4, email='s@x.com', password='new-password')[0] == 200
 
 
