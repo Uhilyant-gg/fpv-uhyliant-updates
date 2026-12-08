@@ -1290,7 +1290,7 @@ def run_ours_meet(t, host, shell, login):
         run_ours_video_after_move(t, host, shell, login, own_ip, home)
         run_ours_fast_return(t, host, shell, login, hub, stand_in, camera, alive, place, starlink)
     finally:
-        camera("pkill -f 'uhwg watch' 2>/dev/null; true")
+        camera("pkill -f '[u]hwg watch' 2>/dev/null; true")
         camera("uhwg clear")
         stand_in.close()
 
@@ -1331,7 +1331,7 @@ def run_ours_video_after_move(t, host, shell, login, own_ip, public):
 
     work = Path(tempfile.mkdtemp(prefix="vcam-e2e-move-"))
     store = cp.ConnectionStore(work / "connections.json")
-    store.save({DEVICE_ID: {"static": public, "staticSource": "station", "pushPort": port}})
+    store.save({DEVICE_ID: {"static": nowhere, "staticSource": "manual", "pushPort": port}})
     rt = ConnectionsRuntime(
         Devices(),
         store,
@@ -1372,7 +1372,7 @@ def run_ours_video_after_move(t, host, shell, login, own_ip, public):
         rt.select(DEVICE_ID, "cloud")
         t.check(
             "«Через WireGuard»: ціль відео = адреса станції в тунелі, не публічна IP ПК",
-            target() == f"udp://{own_ip}:{port}" and public not in target(),
+            target() == f"udp://{own_ip}:{port}" and nowhere not in target() and public not in target(),
             target(),
         )
         t.check("відео доходить через тунель", video_after(time.monotonic()) is not None)
@@ -1421,13 +1421,14 @@ def run_ours_fast_return(t, host, shell, login, hub, stand_in, camera, alive, pl
     new_home = "198.51.100.80"
     place.update(pc=starlink, state="upnp")
     camera(f"echo {starlink}:{wh.PORT} > {rootfs_hub_at()}")
-    camera("pkill -f 'uhwg watch' 2>/dev/null; (nohup uhwg watch >/dev/null 2>&1 &) ; true")
+    camera("pkill -f '[u]hwg watch' 2>/dev/null; (nohup uhwg watch >/dev/null 2>&1 &) ; true")
     looked = {"net": ("192.168.1.10", "", "gw-a")}
     hub._net_look = lambda: looked["net"]
     hub.netLook()
     ok = t.wait(lambda: alive(""), 15, 0.5)
     time.sleep(3)  # the heartbeat (bytes received every second) is seen by uhwg
-    t.check("камера на зв’язку з ПК через тунель, uhwg watch працює", ok)
+    _code, running = camera("pgrep -f '[u]hwg watch' || true")
+    t.check("камера на зв’язку з ПК через тунель, uhwg watch працює", ok and str(running).strip() != "", running)
     # The PC moves: another provider, another public address.
     start = time.monotonic()
     place.update(pc=new_home, state="upnp")
