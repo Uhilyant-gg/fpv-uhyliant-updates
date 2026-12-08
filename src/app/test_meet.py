@@ -297,3 +297,50 @@ def test_preparation_writes_the_rendezvous_only_where_uhwg_knows_it(tmp_path, kn
     sets = session.sets
     step(SimpleNamespace(_wireguard=h), session, "cam-1")  # nothing new: an old camera is not rewritten
     assert session.sets - sets == (0 if knows_meet else 1)
+
+
+def test_pc_moved_is_seen_in_2_s_and_published_at_once(tmp_path):
+    """Owner, 2026-12-08: video back in under 10 s after the PC changed network. The PC's network is looked at every
+    2 s; a change publishes the new place at once (a KV write only for a real change) and looks for the cameras every
+    2 s for a minute."""
+    server, clock = FakeMeet(), Clock()
+    place = {"net": ("192.168.1.10", "", "192.168.1.1/7/aa:bb:cc:00:00:01")}
+    h, _ = make_hub(tmp_path, server, alive=lambda ip: False, clock=clock)
+    h._net_look = lambda: place["net"]
+    moved = []
+    h.networkChanged.connect(lambda: moved.append(clock.now))
+    h.meetTick()
+    writes = server.writes
+    h.netLook()
+    h.netLook()
+    assert moved == [] and server.writes == writes, "the same network: nothing"
+    # Another Wi-Fi with the same addresses: only its router's MAC differs.
+    place["net"] = ("192.168.1.10", "", "192.168.1.1/7/aa:bb:cc:00:00:02")
+    server.ip = "203.0.113.50"
+    h.netLook()
+    assert moved == [clock.now] and server.records[meet.id_for(HUB)][1] == "203.0.113.50"
+    assert server.writes == writes + 1
+    assert h._meet_timer.interval() == meet.FAST_EVERY_S * 1000
+    # a silent camera's record is read every 2 s now, not every 30 s
+    camera_key = key(7)
+    h.camera_config("cam-1", camera_key)
+    server.records[meet.id_for(camera_key)] = ({"v": 1, "port": 51848}, "100.64.20.3")
+    h.meetTick()
+    clock.now += meet.FAST_EVERY_S
+    server.records[meet.id_for(camera_key)] = ({"v": 1, "port": 51848}, "100.64.20.9")
+    h.meetTick()
+    assert h._hints["cam-1"] == "100.64.20.9:51848"
+    clock.now += meet.FAST_S
+    h.meetTick()
+    assert h._meet_timer.interval() == meet.EVERY_S * 1000, "a minute later: the usual pace"
+    assert server.writes == writes + 1, "reads only while looking"
+
+
+def test_heartbeat_goes_to_each_camera_through_the_tunnel(tmp_path):
+    sent = []
+    h, _ = make_hub(tmp_path, FakeMeet(), alive=lambda ip: True)
+    h._heartbeat_send = sent.append
+    h.camera_config("cam-1", key(7))
+    h.camera_config("cam-2", key(8))
+    h.heartbeat()
+    assert sorted(sent) == sorted([h.address_of("cam-1"), h.address_of("cam-2")])

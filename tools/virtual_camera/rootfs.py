@@ -813,8 +813,8 @@ def stored_hash(root: Path) -> str:
 # script. `wg` and `ip link` are stand-ins: the «hub» answers a handshake only while the camera points at the hub's
 # current address (/etc/vcam/hub_at, written by the e2e acting as the hub PC), which is what matters when the PC
 # changes network. curl is this computer's, as on the camera (the rendezvous over HTTP to the e2e's stand-in).
-UHWG_COMMIT = "cb2ba24d9a70c35c392ba21858e6fa566c49ccbb"
-UHWG_SHA256 = "e5b1d5e570feabbc05dcb0267ff08e679f60b9c2a09d98c589b09531acc23f62"
+UHWG_COMMIT = "43357b0ef3ed3c1aaf459c66c98ad70fed6dee75"
+UHWG_SHA256 = "80cf4a0db09f124b2c863402d7eeda5f413e124ada1d38cfa443de26ee9f76c4"
 UHWG_URL = (
     "https://raw.githubusercontent.com/Uhilyant-gg/fpv-uhyliant-firmware/"
     f"{UHWG_COMMIT}/uhyliant/package/uhyliant-base/overlay/usr/bin/uhwg"
@@ -823,7 +823,8 @@ HUB_AT = "/etc/vcam/hub_at"
 
 WG_STAND_IN = r"""#!/bin/sh
 # The virtual camera's `wg`: remembers the peer and its endpoint; a handshake happens only while the endpoint is the
-# hub's current address (/etc/vcam/hub_at).
+# hub's current address (/etc/vcam/hub_at). The bytes received grow every second while it is (the station's
+# heartbeat through the tunnel) and stand still otherwise; the last handshake's time stays, as in the kernel.
 S=/var/run/vcam-wg
 mkdir -p "$S"
 case "$1" in
@@ -844,10 +845,12 @@ show)
 	ep=$(cat "$S/endpoint" 2>/dev/null)
 	case "$3" in
 	latest-handshakes)
-		if [ -n "$ep" ] && [ "$ep" = "$(cat /etc/vcam/hub_at 2>/dev/null)" ]; then t=$(date +%s); else t=0; fi
-		echo "$(cat "$S/peer" 2>/dev/null) $t" ;;
+		if [ -n "$ep" ] && [ "$ep" = "$(cat /etc/vcam/hub_at 2>/dev/null)" ]; then date +%s >"$S/hs"; fi
+		echo "$(cat "$S/peer" 2>/dev/null) $(cat "$S/hs" 2>/dev/null || echo 0)" ;;
 	endpoints) echo "$(cat "$S/peer" 2>/dev/null) $ep" ;;
-	transfer) echo "$(cat "$S/peer" 2>/dev/null) 0 0" ;;
+	transfer)
+		if [ -n "$ep" ] && [ "$ep" = "$(cat /etc/vcam/hub_at 2>/dev/null)" ]; then date +%s >"$S/rx"; fi
+		echo "$(cat "$S/peer" 2>/dev/null) $(cat "$S/rx" 2>/dev/null || echo 0) 0" ;;
 	esac ;;
 esac
 """

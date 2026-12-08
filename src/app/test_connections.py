@@ -1117,23 +1117,53 @@ def test_pc_on_another_network_sends_our_cameras_video_through_the_tunnel(tmp_pa
     """Real camera, 2026-12-08: the PC moved to another network, the camera found it through uh-meet and answered
     only over WireGuard — but its video went to the PC's new public address, which the router never passes."""
     calls, prober = [], Prober()
-    prober.reachable = {"192.168.1.10": 4}
-    rt, devices = _moved_pc_runtime(tmp_path, prober, calls, FakeHub({"c1": "10.47.1.0"}))
-    rt.select("c1", "local")
-    assert calls == [("192.168.1.10", "192.168.1.5", 5600)]
-    # The PC is on another network now: the LAN address is silent, the tunnel answers.
     prober.reachable = {"10.47.1.0": 40}
+    rt, devices = _moved_pc_runtime(tmp_path, prober, calls, FakeHub({"c1": "10.47.1.0"}))
+    rt.select("c1", "cloud")
     rt._apply_public("198.51.100.9")
     assert rt.addressFor("c1", "static") == "203.0.113.7", "our camera does not use «Адреса станції»: not rebound"
+    rt.pcNetworkChanged()
+    assert rt.control_host("c1") == "10.47.1.0", "the agent and the camera's settings go through the tunnel"
+    assert calls and all(c == ("10.47.1.0", "10.47.0.1", 5600) for c in calls), calls
+
+
+def test_the_station_never_changes_the_chosen_type_by_itself(tmp_path):
+    """Owner, 2026-12-08: the pilot chooses the way; the LAN silent and the tunnel answering changes nothing."""
+    calls, prober = [], Prober()
+    prober.reachable = {"192.168.1.10": 4}
+    rt, _devices = _moved_pc_runtime(tmp_path, prober, calls, FakeHub({"c1": "10.47.1.0"}))
+    rt.select("c1", "local")
+    prober.reachable = {"10.47.1.0": 40}
     rt.refresh()
-    assert rt.selected["c1"] == "cloud", "the station moved to «Через WireGuard» by itself"
-    assert rt.control_host("c1") == "10.47.1.0", "the agent and the camera's settings go through the tunnel too"
-    assert calls[-1] == ("10.47.1.0", "10.47.0.1", 5600), "the video goes to this station's tunnel address"
-    assert all(address not in ("203.0.113.7", "198.51.100.9") for _host, address, _port in calls)
-    # Back home: the LAN answers again → the LAN address of this PC.
+    assert rt.selected["c1"] == "local"
+    assert {address for _h, address, _p in calls} == {"192.168.1.5"}
+
+
+def test_each_type_the_pilot_picks_points_the_camera_there_at_once_even_in_flight(tmp_path):
+    calls, prober = [], Prober()
     prober.reachable = {"192.168.1.10": 4, "10.47.1.0": 40}
-    rt.refresh()
-    assert rt.selected["c1"] == "local" and calls[-1] == ("192.168.1.10", "192.168.1.5", 5600)
+    rt, _devices = _moved_pc_runtime(tmp_path, prober, calls, FakeHub({"c1": "10.47.1.0"}))
+    rt.select("c1", "local")
+    rt.pauseListening()  # the flight screen; the video plays
+    rt._note_packet(5600)
+    for kind, address in (("cloud", "10.47.0.1"), ("static", "203.0.113.7"), ("local", "192.168.1.5")):
+        rt.select("c1", kind)
+        assert calls[-1][1:] == (address, 5600), (kind, calls)
+    assert len(calls) == 4, "once per choice, nothing more"
+
+
+def test_a_new_lan_address_of_this_pc_is_written_at_once_in_flight(tmp_path):
+    calls, prober = [], Prober()
+    prober.reachable = {"192.168.1.10": 4}
+    lan = {"pc": "192.168.1.5"}
+    rt, _devices = _moved_pc_runtime(tmp_path, prober, calls, FakeHub({"c1": "10.47.1.0"}))
+    rt._lan_for = lambda host: lan["pc"]
+    rt.select("c1", "local")
+    rt.pauseListening()
+    rt._note_packet(5600)
+    lan["pc"] = "192.168.1.77"  # DHCP gave this PC another address
+    rt.pcNetworkChanged()
+    assert calls[-1] == ("192.168.1.10", "192.168.1.77", 5600)
 
 
 def test_our_camera_prepared_again_is_still_ours(tmp_path):
@@ -1155,11 +1185,13 @@ def test_our_camera_prepared_again_is_still_ours(tmp_path):
 
 def test_our_camera_is_pointed_at_the_tunnel_in_flight_when_its_video_is_gone(tmp_path):
     calls, prober = [], Prober()
-    prober.reachable = {"192.168.1.10": 4}
-    rt, _devices = _moved_pc_runtime(tmp_path, prober, calls, FakeHub({"c1": "10.47.1.0"}))
-    rt.select("c1", "local")
-    rt.pauseListening()  # the flight screen
     prober.reachable = {"10.47.1.0": 40}
+    rt, _devices = _moved_pc_runtime(tmp_path, prober, calls, FakeHub({"c1": "10.47.1.0"}))
+    rt.select("c1", "cloud")
+    rt._urgent.clear()
+    rt.pauseListening()  # the flight screen
+    rt._addresses["c1"].pop("pushConfigured")  # the camera restarted and forgot it
+    rt._setup.clear()
     rt.refresh()
     assert calls[-1] == ("10.47.1.0", "10.47.0.1", 5600)
 

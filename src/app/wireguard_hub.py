@@ -51,6 +51,9 @@ LOBBY_IP = "10.46.0.2"
 PORT = 51847
 TUNNEL = "uhhub"
 KEEPALIVE_S = 15
+NET_EVERY_MS = 2000  # this PC's network looked at (LAN address, IPv6, gateway): a change = it moved
+HEARTBEAT_MS = 1000  # a small packet to each camera through the tunnel (uhwg: «lost» after 3 s without them)
+HEARTBEAT_PORT = 9  # discard: nothing listens on the camera, the packet only counts as received
 KEY = re.compile(r"^[A-Za-z0-9+/]{43}=$")
 ENDPOINT = re.compile(r"(\d{1,3}(\.\d{1,3}){3}|\[[0-9A-Fa-f:.]+\]):\d{1,5}")
 REACH_EVERY_S = 600
@@ -645,6 +648,9 @@ class WireGuardHub(QObject):
     _reached = Signal("QVariantMap")
     _groupReached = Signal("QVariantMap")
     _met = Signal(bool)
+    _netLooked = Signal(object)
+    # This PC changed network (another Wi-Fi / Starlink / SIM): the station's other parts follow it at once.
+    networkChanged = Signal()
 
     def __init__(
         self,
@@ -664,6 +670,8 @@ class WireGuardHub(QObject):
         alive=None,
         gather=None,
         clock=time.monotonic,
+        net_look=None,
+        heartbeat_send=None,
     ):
         super().__init__()
         self._server = server
@@ -680,6 +688,17 @@ class WireGuardHub(QObject):
         self._hints: dict[str, str] = {}  # camera id -> the camera's address the hub sends toward (rendezvous)
         self._silent: set[str] = set()  # cameras that did not answer at the last look
         self._meet_busy = False
+        self._clock = clock
+        # Fast return after this PC changed network (owner, 2026-12-08: video back in under 10 s): the PC's network
+        # is looked at every NET_EVERY_MS; a change publishes the new place at once and looks for the cameras fast.
+        self._net_look = net_look or (lambda: (*(gather or _gather)(), _gateway()))
+        self._net_seen = None
+        self._net_busy = False
+        self._fast_until = -1e18
+        # A small packet to every camera through the tunnel each second: the camera (uhwg) sees within 3 s that the
+        # hub is gone when they stop, instead of the 2-minute handshake.
+        self._heartbeat_send = heartbeat_send
+        self._beat_sock = None
         self._group_book = PeerBook(Path(peers_path).with_name("wireguard-group-peers.json") if peers_path else None)
         self._joined_path = Path(peers_path).with_name("wireguard-group.json") if peers_path else None
         self._joined = self._load_joined()
@@ -706,6 +725,13 @@ class WireGuardHub(QObject):
         self._reached.connect(self._reach_done)
         self._groupReached.connect(self._group_reach_done)
         self._met.connect(self._meet_done)
+        self._netLooked.connect(self._net_done)
+        self._net_timer = QTimer(self)
+        self._net_timer.setInterval(NET_EVERY_MS)
+        self._net_timer.timeout.connect(self.netLook)
+        self._beat_timer = QTimer(self)
+        self._beat_timer.setInterval(HEARTBEAT_MS)
+        self._beat_timer.timeout.connect(self.heartbeat)
         self._timer = QTimer(self)
         self._timer.setInterval(REACH_EVERY_S * 1000)
         self._timer.timeout.connect(self.checkReach)
@@ -715,6 +741,8 @@ class WireGuardHub(QObject):
         if timer:
             self._timer.start()
             QTimer.singleShot(5000, self.checkReach)
+            self._beat_timer.start()
+            self._net_timer.start()
             if self._publisher is not None:
                 self._meet_timer.start()
                 QTimer.singleShot(15000, self.meetTick)
@@ -1235,8 +1263,14 @@ class WireGuardHub(QObject):
         else:
             work()
 
+    def _fast(self) -> bool:
+        return self._clock() < self._fast_until
+
     def _meet_work(self) -> bool:
+        import meet as _meet
+
         moved = self._publisher.tick(self.hub_key(), PORT)
+        every = _meet.FAST_EVERY_S if self._fast() else _meet.CAMERA_EVERY_S
         ipv6_here = bool(self._reach.get("ipv6")) or any(e.startswith("[") for e in self.endpoints())
         apply = False
         silent = set()
@@ -1248,7 +1282,7 @@ class WireGuardHub(QObject):
                 self._finder.forget(camera_id)
                 continue
             silent.add(camera_id)
-            point = self._finder.next_endpoint(camera_id, peer["key"], ipv6_here)
+            point = self._finder.next_endpoint(camera_id, peer["key"], ipv6_here, every)
             if point and point != self._hints.get(camera_id):
                 self._hints[camera_id] = point
                 apply = True
@@ -1260,10 +1294,78 @@ class WireGuardHub(QObject):
         return moved
 
     def _meet_done(self, moved):
+        import meet as _meet
+
         self._meet_busy = False
+        self._meet_timer.setInterval(int((_meet.FAST_EVERY_S if self._fast() else _meet.EVERY_S) * 1000))
         if moved:  # this PC's place changed: the cameras' configs get the new addresses (camera_prepare resyncs)
             self.checkReach()
         self.changed.emit()
+
+    # --- this PC changed network: follow it within seconds ----------------------------------------------------------
+    @Slot()
+    def netLook(self):
+        """Every 2 s: this PC's LAN address, IPv6 and gateway (no packet to the internet). A change = it moved."""
+        if self._net_busy:
+            return
+        self._net_busy = True
+
+        def work():
+            try:
+                seen = tuple(self._net_look())
+            except Exception:  # noqa: BLE001 - looked at again in 2 s
+                seen = None
+            self._netLooked.emit(seen)
+
+        if self._run_async:
+            threading.Thread(target=work, name="wireguard-net", daemon=True).start()
+        else:
+            work()
+
+    def _net_done(self, seen):
+        self._net_busy = False
+        if seen is None:
+            return
+        before, self._net_seen = self._net_seen, seen
+        if before is not None and seen != before:
+            self.networkMoved()
+
+    @Slot()
+    def networkMoved(self):
+        """This PC is in another network now: its new place goes to the rendezvous at once (a KV write only when
+        it really changed), the silent cameras are looked for every 2 s for a minute, and the rest of the station
+        (connections_runtime: «Адреса станції», the LAN address) follows."""
+        import meet as _meet
+
+        self._fast_until = self._clock() + _meet.FAST_S
+        self._meet_timer.setInterval(int(_meet.FAST_EVERY_S * 1000))
+        self.meetTick()
+        self.networkChanged.emit()
+
+    @Slot()
+    def heartbeat(self):
+        """One small packet to each camera through the tunnel (the hub only: a member's cameras are on the group
+        server PC's hub, which sends them). Nothing answers it; uhwg counts the bytes received."""
+        if self._member() or not self.ready():
+            return
+        for camera_id, peer in self._book.items().items():
+            if camera_id.startswith(STATION_PREFIX) or not peer.get("ip"):
+                continue
+            try:
+                if self._heartbeat_send is not None:
+                    self._heartbeat_send(peer["ip"])
+                else:
+                    self._beat(peer["ip"])
+            except OSError:
+                pass
+
+    def _beat(self, ip):
+        import socket
+
+        if self._beat_sock is None:
+            self._beat_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            self._beat_sock.setblocking(False)
+        self._beat_sock.sendto(b"uh", (ip, HEARTBEAT_PORT))
 
     @Slot(str, result=str)
     def meetReason(self, camera_id):
@@ -1296,6 +1398,51 @@ def _gather():
     except OSError:
         v6 = ""
     return pv.lan_address() or "", v6
+
+
+def _gateway() -> str:
+    """This PC's way to the internet: «gateway/interface/gateway MAC» (Windows), "" elsewhere or when unknown. A new
+    Wi-Fi often has the same addresses as the old one; its router's MAC differs."""
+    if sys.platform != "win32":
+        return ""
+    import ctypes
+    import socket
+    import struct
+    from ctypes import wintypes
+
+    class Row(ctypes.Structure):  # MIB_IPFORWARDROW
+        _fields_ = [
+            (name, wintypes.DWORD)
+            for name in (
+                "dest",
+                "mask",
+                "policy",
+                "hop",
+                "index",
+                "type",
+                "proto",
+                "age",
+                "hop_as",
+                "m1",
+                "m2",
+                "m3",
+                "m4",
+                "m5",
+            )
+        ]
+
+    try:
+        api = ctypes.windll.iphlpapi
+        row = Row()
+        if api.GetBestRoute(struct.unpack("<I", socket.inet_aton("1.1.1.1"))[0], 0, ctypes.byref(row)) != 0:
+            return ""
+        mac, size = (ctypes.c_ubyte * 8)(), wintypes.ULONG(8)
+        text = ""
+        if row.hop and api.SendARP(row.hop, 0, mac, ctypes.byref(size)) == 0:
+            text = ":".join(f"{b:02x}" for b in mac[: size.value])
+        return f"{socket.inet_ntoa(struct.pack('<I', row.hop))}/{row.index}/{text}"
+    except (OSError, AttributeError, ValueError):
+        return ""
 
 
 def _alive(host, port=22, timeout=2.0) -> bool:

@@ -37,6 +37,10 @@ ID = re.compile(r"[0-9a-f]{32}")
 REFRESH_S = 6 * 3600  # the worker's own refresh of an unchanged record
 EVERY_S = 60  # the hub looks at its own addresses this often (a request to the worker's /v1/ip: no KV write)
 CAMERA_EVERY_S = 30  # a camera that does not answer: its record read this often
+# After this PC changed network (owner, 2026-12-08: video back in under 10 s): for FAST_S the hub looks at its own
+# place and at its silent cameras' records every FAST_EVERY_S (reads and /v1/ip only: a KV write only on a change).
+FAST_S = 60
+FAST_EVERY_S = 2
 TOKEN_KEY = "station/meet-hub-token"
 CAMERA_PORT = 51848  # the camera's fixed WireGuard port (uhwg listen=)
 TIMEOUT_S = 8
@@ -229,10 +233,10 @@ class CameraFinder:
         self._turn.pop(camera_id, None)
         self.notes.pop(camera_id, None)
 
-    def next_endpoint(self, camera_id: str, camera_key: str, ipv6_here: bool) -> str | None:
+    def next_endpoint(self, camera_id: str, camera_key: str, ipv6_here: bool, every: float = CAMERA_EVERY_S):
         """An address to point the camera's peer at now, "" for none, or None when it is not time to ask yet."""
         now = self._clock()
-        if now - self._asked.get(camera_id, -1e18) < CAMERA_EVERY_S:
+        if now - self._asked.get(camera_id, -1e18) < every - 0.01:
             return None
         self._asked[camera_id] = now
         status, answer = self._client.get(id_for(camera_key))

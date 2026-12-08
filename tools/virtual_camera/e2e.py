@@ -1211,7 +1211,10 @@ def run_ours_meet(t, host, shell, login):
             return wh.parse_status(session.run(wh.STATUS_COMMAND)[1])
 
     def alive(_ip):
-        return status().get("handshake", -1) >= 0
+        # the last handshake's time stays after the hub is gone (as in the kernel): alive = pointed at its place now
+        now = status()
+        _code, at = camera(f"cat {rootfs_hub_at()}")
+        return now.get("handshake", -1) >= 0 and now.get("endpoint") == str(at).strip()
 
     def camera(command):
         with shell(host, *login) as session:
@@ -1285,35 +1288,34 @@ def run_ours_meet(t, host, shell, login):
         hub.meetTick()
         t.check("камера знову на зв’язку: пояснення зникло", hub.meetReason(DEVICE_ID) == "", hub.meetReason(DEVICE_ID))
         run_ours_video_after_move(t, host, shell, login, own_ip, home)
+        run_ours_fast_return(t, host, shell, login, hub, stand_in, camera, alive, place, starlink)
     finally:
+        camera("pkill -f 'uhwg watch' 2>/dev/null; true")
         camera("uhwg clear")
         stand_in.close()
 
 
 def run_ours_video_after_move(t, host, shell, login, own_ip, public):
-    """10g+. Real camera, 2026-12-08: after the PC moved the camera answered only through WireGuard, yet its video
-    went to the PC's public address (no video). The station's connections must follow the tunnel: the LAN address
-    is silent, the camera answers at its tunnel address (here: the virtual camera's own address), and the video goes
-    to this station's tunnel address (here: this PC's address toward it) — never to the public one."""
+    """10g+. The pilot's connection type decides where our camera sends its video (owner, 2026-12-08), and each
+    change reaches the camera in under 10 s, in flight too. Real camera, 2026-12-08: after the PC moved, the video
+    went to the PC's public address though WireGuard was the way that worked — the public address is the target
+    ONLY for «Адреса станції». Here the LAN and the tunnel both reach the virtual camera at its own address, this
+    PC's address toward it stands for both of the station's addresses, and «Адреса станції» is a documentation
+    address nobody answers at (its video goes nowhere)."""
     import camera_outgoing
     import camera_setup
     import connection_profiles as cp
     from connections_runtime import ConnectionsRuntime
 
-    t.log("   Відео після переїзду ПК: камера лише через WireGuard → ціль відео = адреса станції в тунелі")
+    t.log("   Тип підключення вибирає пілот: камера шле відео туди за ≤10 с (і в польоті)")
     receiver = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     receiver.bind((own_ip, 0))
-    receiver.settimeout(5)
     port = receiver.getsockname()[1]
+    nowhere = "192.0.2.50"
 
     class Devices:
         items = [
-            {
-                "id": DEVICE_ID,
-                "host": "192.0.2.10",
-                "onboardingState": "ready",
-                "openipcIdentity": {"prepared": {"ours": True}},
-            }
+            {"id": DEVICE_ID, "host": host, "onboardingState": "ready", "openipcIdentity": {"prepared": {"ours": True}}}
         ]
         homeItems = items
         streams: list = []
@@ -1336,30 +1338,115 @@ def run_ours_video_after_move(t, host, shell, login, own_ip, public):
         run_async=False,
         listen=False,
         camera_setup=lambda h, address, p: camera_setup.configure_push(h, address, p, [login], shell),
-        lan_for=lambda _h: "192.0.2.20",
+        lan_for=lambda _h: own_ip,
         wireguard=Tunnel(),
     )
-    try:
-        rt.select(DEVICE_ID, "local")
-        rt.refresh()
-        t.check("станція сама перейшла на «Через WireGuard»", rt.selected.get(DEVICE_ID) == "cloud", rt.statuses)
+
+    def target():
         with shell(host, *login) as session:
             _, out = session.run(camera_outgoing.READ_COMMAND)
-        target = camera_outgoing.parse(out)["target"]
-        t.check(
-            "ціль відео камери = адреса станції в тунелі, не публічна IP ПК",
-            target == f"udp://{own_ip}:{port}" and public not in target,
-            out,
-        )
+        return camera_outgoing.parse(out)["target"]
+
+    def video_after(start, limit=10.0):
+        """Seconds from ``start`` to the first RTP packet, or None within ``limit``."""
+        receiver.settimeout(0.2)
+        while time.monotonic() - start < limit:
+            try:
+                data, _ = receiver.recvfrom(2048)
+            except OSError:
+                continue
+            if len(data) > 12 and data[0] >> 6 == 2:
+                return time.monotonic() - start
+        return None
+
+    def drain():
+        receiver.settimeout(0.05)
         try:
-            data, _ = receiver.recvfrom(2048)
-            got = len(data) > 12 and data[0] >> 6 == 2
-        except OSError as error:
-            got, data = False, error
-        t.check("відео після переїзду ПК доходить через тунель", got, f"{own_ip}:{port} {data!r:.80}")
+            while True:
+                receiver.recvfrom(2048)
+        except OSError:
+            pass
+
+    try:
+        rt.refresh()
+        rt.select(DEVICE_ID, "cloud")
+        t.check(
+            "«Через WireGuard»: ціль відео = адреса станції в тунелі, не публічна IP ПК",
+            target() == f"udp://{own_ip}:{port}" and public not in target(),
+            target(),
+        )
+        t.check("відео доходить через тунель", video_after(time.monotonic()) is not None)
+        rt.pauseListening()  # the flight screen
+        times = {}
+        for kind, label in (
+            ("static", "статична IP"),
+            ("local", "локальна мережа"),
+            ("static", ""),
+            ("cloud", "WireGuard"),
+        ):
+            start = time.monotonic()
+            rt.select(DEVICE_ID, kind)
+            if kind == "static":
+                t.check(
+                    f"«Адреса станції»: камера шле на неї ({time.monotonic() - start:.1f} с)",
+                    target() == f"udp://{nowhere}:{port}" and time.monotonic() - start <= 10,
+                    target(),
+                )
+                time.sleep(1)  # the camera restarts its video towards there: nothing more comes here
+                drain()
+                continue
+            took = video_after(start)
+            times[label] = took
+            t.check(
+                f"перемкнули на «{label}» у польоті → відео за {took if took is None else round(took, 1)} с (≤10 с)",
+                took is not None and took <= 10,
+            )
+        t.log("   секунд до відео після зміни типу: " + ", ".join(f"{k} {v:.1f}" for k, v in times.items() if v))
     finally:
         rt.stop()
         receiver.close()
+
+
+def run_ours_fast_return(t, host, shell, login, hub, stand_in, camera, alive, place, starlink):
+    """10g++. The PC changes provider while WireGuard is the chosen way (owner, 2026-12-08: video back in under 10 s).
+    uhwg watch runs on the camera as on the real one; the station looks at its network every 2 s (here: the change is
+    told to the hub 2 s after it happened, the worst case), publishes the new place, the camera notices its heartbeat
+    stopped (3 s), asks the rendezvous every 2 s and points at the new place. The video's target (the station's
+    tunnel address) never changes, so the tunnel back = the video back."""
+    import meet
+    import wireguard_hub as wh
+
+    t.log("   ПК змінив провайдера при «Через WireGuard»: відео має повернутися за ≤10 с")
+    hub_id = meet.id_for(hub.hub_key())
+    new_home = "198.51.100.80"
+    place.update(pc=starlink, state="upnp")
+    camera(f"echo {starlink}:{wh.PORT} > {rootfs_hub_at()}")
+    camera("pkill -f 'uhwg watch' 2>/dev/null; (nohup uhwg watch >/dev/null 2>&1 &) ; true")
+    looked = {"net": ("192.168.1.10", "", "gw-a")}
+    hub._net_look = lambda: looked["net"]
+    hub.netLook()
+    ok = t.wait(lambda: alive(""), 15, 0.5)
+    time.sleep(3)  # the heartbeat (bytes received every second) is seen by uhwg
+    t.check("камера на зв’язку з ПК через тунель, uhwg watch працює", ok)
+    # The PC moves: another provider, another public address.
+    start = time.monotonic()
+    place.update(pc=new_home, state="upnp")
+    stand_in.public.update(station=new_home, **{hub_id: new_home})
+    camera(f"echo {new_home}:{wh.PORT} > {rootfs_hub_at()}")
+    time.sleep(2)  # the station looks at its network every 2 s
+    looked["net"] = ("192.168.5.20", "", "gw-b")
+    hub.netLook()
+    t.check(
+        "станція одразу опублікувала нове місце ПК",
+        (stand_in.records.get(hub_id) or {}).get("ip") == new_home,
+        stand_in.records.get(hub_id),
+    )
+    back = t.wait(lambda: alive(""), 12, 0.25)
+    took = time.monotonic() - start
+    t.check(
+        f"камера знайшла ПК після зміни провайдера за {took:.1f} с (≤10 с)", back and took <= 10, camera("uhwg status")
+    )
+    t.log(f"   секунд від зміни мережі ПК до тунелю (а з ним відео): {took:.1f}")
 
 
 def rootfs_hub_at():
