@@ -275,21 +275,8 @@ class CameraPasswords(QObject):
             return [("root", key)] if key else []
         return [*out, ("root", key)] if key else out
 
-    def http_logins(self, host) -> list:
-        device_id = self.device_for(host)
-        if self._runs_ours(device_id):
-            return []  # Waybeam's API answers only on the camera itself (through our agent)
-        out = self.own(device_id)
-        return out + [tuple(x) for x in self._fallback() if tuple(x) not in out]
-
     def has_own(self, device_id) -> bool:
         return valid(self._camera(device_id).get("on"))
-
-    @Slot(str, result=bool)
-    def staleFor(self, device_id) -> bool:
-        """The camera missed a change (after «Втрачено»): it gets the new password when it next answers."""
-        on = self._camera(device_id).get("on")
-        return valid(on) and on != self.current(create=False)
 
     def first_login(self, host):
         """One login for the tools that log in once. Our firmware: the station's key, or None without it."""
