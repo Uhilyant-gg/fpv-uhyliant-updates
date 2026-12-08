@@ -271,6 +271,53 @@ class Station(QObject):
             self._look_changed()
         return True
 
+    osdFcFontsChanged = Signal()
+
+    @Property("QVariantList", notify=osdFcFontsChanged)
+    def osdFcFonts(self):
+        """The fonts the controller's OSD can be drawn with: «Автоматично», the built-in ones, the pilot's own
+        ({value, label, fc, own}; osd_fonts.catalogue)."""
+        return osd_fonts.catalogue()
+
+    @Slot("QVariantList", result="QVariantMap")
+    def importOSDFcFonts(self, urls):
+        """«Завантажити шрифт з окулярів»: the picked font files / font_update.ini copied into the station's data
+        folder; the first new font is chosen. Returns {added: [names], errors: [reasons], text}."""
+        from PySide6.QtCore import QUrl
+
+        paths = []
+        for url in urls or []:
+            text = url.toString() if isinstance(url, QUrl) else str(url)
+            paths.append(QUrl(text).toLocalFile() if text.startswith("file:") else text)
+        try:
+            added, errors = osd_fonts.import_paths(paths)
+        except OSError as exc:
+            added, errors = [], [f"не вдалося скопіювати ({exc.__class__.__name__})"]
+        if added:
+            self.osdFcFontsChanged.emit()
+            first = next(
+                (c["value"] for c in osd_fonts.catalogue() if c["own"] and c["label"] == "Свій: " + added[0]), ""
+            )
+            if first:
+                self.setOSDFcLook("font", first)
+        if added:
+            text = "Додано шрифтів: %d (%s)." % (len(added), ", ".join(added))
+        else:
+            text = "Шрифт не додано."
+        if errors:
+            text += " " + "; ".join(errors[:4])
+        return {"added": added, "errors": errors, "text": text}
+
+    @Slot(str, result=bool)
+    def removeOSDFcFont(self, font_id):
+        """Forgets one of the pilot's own fonts; the OSD goes back to «Автоматично» if it was chosen."""
+        if not osd_fonts.remove(str(font_id)):
+            return False
+        if self._fc_look.get("font") == font_id:
+            self.setOSDFcLook("font", osd_fonts.AUTO)
+        self.osdFcFontsChanged.emit()
+        return True
+
     def _write_look(self):
         self._settings.setValue(self.OSD_MARKS_KEY, json.dumps(self._marks, sort_keys=True))
         self._settings.setValue(self.OSD_FC_LOOK_KEY, json.dumps(self._fc_look, sort_keys=True))

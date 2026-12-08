@@ -93,7 +93,7 @@ def test_betaflight_symbols_take_one_cell_each_and_keep_their_columns():
     assert lines[10] == "─✛─" and lines[11] == "⎺─⎽", "the horizon as text: nearest line sign"
     assert lines[12] == ""
     _, _, cells = screen.picture()
-    assert cells[1][:6] == ("1", "2", "3", "4", "mAh", "X")
+    assert cells[1][:6] == (0x31, 0x32, 0x33, 0x34, 0x07, 0x58), "the picture keeps the codes: one glyph a cell"
 
 
 def test_inav_font_page_1_is_codes_256_to_511():
@@ -142,12 +142,12 @@ def test_blink_bit_blinks_on_the_picture_only():
     betaflight_frame(screen, [write(0, 0, list(b"BAT"), attr=0x40), write(1, 0, list(b"ACRO"))])
     assert screen.lines[:2] == ["BAT", "ACRO"]
     _, _, cells = screen.picture()
-    assert cells[0][:3] == ("B", "A", "T")
+    assert cells[0][:3] == tuple(b"BAT")
     screen._blink()  # the 250 ms tick: off half
     _, _, cells = screen.picture()
-    assert cells[0][:3] == ("", "", "") and cells[1][:4] == ("A", "C", "R", "O")
+    assert cells[0][:3] == (0, 0, 0) and cells[1][:4] == tuple(b"ACRO")
     screen._blink()
-    assert screen.picture()[2][0][:3] == ("B", "A", "T")
+    assert screen.picture()[2][0][:3] == tuple(b"BAT")
 
 
 def test_blinking_redraws_four_times_a_second_and_never_more_than_15():
@@ -222,7 +222,7 @@ def test_betaflight_horizon_is_a_line_through_the_cells():
     betaflight_frame(screen, betaflight_horizon(0))
     assert screen.lines[10].strip() == "⎼" * 9, "level: 9 dashes at the same height in one row"
     _, _, cells = screen.picture()
-    assert {cells[10][c] for c in range(22, 31)} == {"\x01h5"}
+    assert {cells[10][c] for c in range(22, 31)} == {0x85}, "the font's own horizon glyph"
 
 
 HORIZON_SCRIPT = r"""
@@ -238,7 +238,7 @@ def line_heights(roll):
     extra = [write(10, 25, [0x72, 0x73, 0x74])] + [write(7 + i, 19, [0x13]) for i in range(7)]
     betaflight_frame(screen, betaflight_horizon(roll) + extra)
     cols, rows, cells = screen.picture()
-    image = render(cols, rows, cells, "#ffffff", True)
+    image = render(cols, rows, cells, "font", "font", 600, "bf-default", 36, "BTFL")  # the font's own dashes
     heights = []
     for col in (22, 23, 24, 28, 29, 30):  # the crosshair covers 25..27
         x = col * CELL_W + CELL_W // 2

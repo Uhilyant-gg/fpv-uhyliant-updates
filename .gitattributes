@@ -8,3 +8,4 @@
 *.bat text eol=crlf
 *.zip binary
 
+*.mcm binary

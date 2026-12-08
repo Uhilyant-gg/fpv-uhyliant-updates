@@ -33,11 +33,12 @@ Item {
  property int fcFrame: 0
  property int fcColumns: 30
  property int fcRows: 16
- // Its look (station.osdFcLook, owner 2026-12-08): font, ink, outline style, opacity; empty = the tiles' colour.
+ // Its look (station.osdFcLook, owner 2026-12-08): a real OSD font (osd_fonts; «auto» = the controller's own),
+ // ink («font» = the font's own colours), added outline, opacity; empty = the font as it is.
  property var fcLook: ({})
- readonly property string fcInk: String(root.fcLook.ink || root.textColor).replace("#", "")
- readonly property string fcOutline: root.fcLook.outline || (root.outline ? "black" : "none")
- readonly property string fcFont: root.fcLook.font || "betaflight"
+ readonly property string fcInk: String(root.fcLook.ink || "font").replace("#", "")
+ readonly property string fcOutline: root.fcLook.outline || "font"
+ readonly property string fcFont: root.fcLook.font || "auto"
  // Read-only landing-area prediction of the station (see landing_zone.py). An empty object keeps
  // the overlay invisible; the card shows only when the pilot turned it on.
  property var landingZone: ({})
@@ -683,6 +684,8 @@ Item {
  // A cell's shape (width / height × 1000) once the grid covers fcArea: the picture is drawn in that shape, so
  // it is stretched evenly and the characters keep theirs (osd_displayport.cell_width).
  readonly property int fcCellShape: Math.round(1000 * (fcArea.width / Math.max(1, root.fcColumns)) / Math.max(1, fcArea.height / Math.max(1, root.fcRows)))
+ // A cell's height on the screen (in steps of 6 px, so a resize redraws seldom): the font sheet nearest to it is used.
+ readonly property int fcCellPx: Math.max(6, Math.round(fcArea.height / Math.max(1, root.fcRows) / 6) * 6)
  Item {
   id: fcScreen
   objectName: "osdFcScreen"
@@ -700,7 +703,7 @@ Item {
    smooth: true
    fillMode: Image.Stretch
    opacity: root.fcLook.opacity !== undefined ? root.fcLook.opacity : 1.0
-   source: root.fcShown ? "image://fcosd/" + root.fcFrame + "/" + root.fcInk + "/" + root.fcOutline + "/" + root.fcCellShape + "/" + root.fcFont : ""
+   source: root.fcShown ? "image://fcosd/" + root.fcFrame + "/" + root.fcInk + "/" + root.fcOutline + "/" + root.fcCellShape + "/" + root.fcFont + "/" + root.fcCellPx : ""
   }
  }
  // The fine grid, barely visible, only while arranging.

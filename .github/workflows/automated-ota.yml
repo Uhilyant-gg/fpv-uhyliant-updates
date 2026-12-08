@@ -112,7 +112,7 @@ jobs:
           # The picture settings of a stream (brightness, contrast...) need their compiled shader.
           if (-not (Test-Path 'dist\FPV-Uhyliant\_internal\shaders\picture.frag.qsb')) { throw 'Picture shader missing from package' }
           # The flight controller's OSD fonts and their licences (osd_fonts.py).
-          foreach ($f in 'Nunito-ExtraBold.ttf','DSEG14Classic-Bold.ttf','NotoSansSymbols2-OsdSymbols.ttf','OFL-DSEG.txt','LICENSES.md') { if (-not (Test-Path "dist\FPV-Uhyliant\_internal\fonts\$f")) { throw "OSD font file $f missing from package" } }
+          foreach ($f in 'hdzero\BTFL_000.png','hdzero\ARDU_FHD_000.png','betaflight\default.mcm','inav\default.mcm','ardupilot\clarity.mcm','GPL-3.0.txt','hdzero\LICENSE-MIT.txt','LICENSES.md') { if (-not (Test-Path "dist\FPV-Uhyliant\_internal\fonts\$f")) { throw "OSD font file $f missing from package" } }
           # The radio's script that the station copies onto the radio (the «Пульт» instructions).
           if (-not (Test-Path 'dist\FPV-Uhyliant\_internal\radio\uhpult.lua')) { throw 'Radio script missing from package' }
           if (-not (Test-Path 'dist\FPV-Uhyliant\_internal\agent\uhagent-armv7')) { throw 'Camera agent missing from package' }
