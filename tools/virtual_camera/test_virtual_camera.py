@@ -475,7 +475,7 @@ def test_json_cli_gets_and_sets_like_our_image_s(tmp_path):
     assert cli("-s", ".video0.note", 'say "hi" \\ there')[0] == 0
     assert cli("-s", ".new.key", "1.5")[0] == 0
     config = json.loads(path.read_text(encoding="utf-8"))
-    assert config["outgoing"] == {"enabled": True, "server": "udp://192.168.1.5:5600"}
+    assert config["outgoing"] == {"enabled": True, "server": "udp://192.168.1.5:5600", "audioPort": 0}
     assert config["video0"]["bitrate"] == 3000 and config["video0"]["note"] == 'say "hi" \\ there'
     assert config["new"] == {"key": 1.5}
     assert waybeam.target(config) == ("192.168.1.5", 5600)
