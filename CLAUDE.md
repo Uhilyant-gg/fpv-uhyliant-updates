@@ -355,6 +355,15 @@
   main and the setup photo; fit/fill via contentRect, the main wheel zoom applied) lie on zoneTracker.shown, which
   the zone window publishes from its own zoom (no lag); amber when lost. Full-screen zone: a small overview of the
   whole frame bottom-right with the zone's rectangle. Test day: real flight footage, CPU on a weak laptop, plain fields/water.
+  NO SHAKING WHILE HOVERING (owner 2026-12-08, his recording: the hanging drone sways up to 13 working px a frame
+  at «Авто» 10 fps, the zone shook and slid along a door edge by tens of px; NOT released, NOT verified on hardware):
+  the zone's cut is the place found in the very frame it shows (places kept by frame time; FrameMirror.mirrored →
+  zoneTracker.showFrame; the old 30 Hz notify throttle could drop the last place); SteadyPoint follows the found point
+  exactly and holds only within ~3× the match's own error (from the NCC peak: ERROR_K·√((1−score)/curvature) across,
+  along = how far the match slides with the same score; ≥16 px = a plain edge, nothing taken along it; among equal
+  matches the nearest one wins); the patch learns at the zone's place along an edge. Replay of the recording (points
+  without the station OSD): horizontal jerk in the zone 42–46 → 1–3 screen px. Picture: shared notes
+  zone-steady-before-after.jpg. Test day: the zone on the owner's drone hovering and in flight.
 - FC SEARCH ON EVERY SPEED (for 2.0.63; NOT verified on hardware): the camera's UART driver (OpenIPC ms_uart.c)
   reprograms clock/divisor/DMA only when a port's speed CHANGES, unguarded against RX — the suspected hang. fc_link.survey:
   never ttyS0; listen first without writing (own speed, then 115200); an unknown stream is never switched (the line

@@ -61,6 +61,8 @@ Item {
   source: root.mainSink
   target: root.detached ? detachedOut : out
   active: root.isZone && root.live && root.win.open === true
+  // its cut moves with the place found in this very frame (owner, 2026-12-08: no shaking while the drone sways)
+  onMirrored: (startTime) => { if (root.tracker !== null) root.tracker.showFrame(startTime) }
  }
  // Where the zone's middle lies in each output, and its zoom: the shown part follows them.
  function aimZone() {

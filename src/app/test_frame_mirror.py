@@ -36,3 +36,19 @@ def test_the_main_videos_frames_go_into_the_zone_window_too():
     main.setVideoFrame(_frame())
     app.processEvents()
     assert other.videoFrame().isValid()
+
+
+def test_the_zone_window_learns_which_frame_it_shows():
+    # the zone's cut follows the place found in the very frame it shows (zone_tracker.showFrame, owner 2026-12-08)
+    app = QCoreApplication.instance() or QGuiApplication([])
+    main, zone = QVideoSink(), QVideoSink()
+    mirror = FrameMirror()
+    mirror.target = zone
+    mirror.source = main
+    shown = []
+    mirror.mirrored.connect(shown.append)
+    frame = _frame()
+    frame.setStartTime(123_456)
+    main.setVideoFrame(frame)
+    app.processEvents()
+    assert shown == [123_456]
