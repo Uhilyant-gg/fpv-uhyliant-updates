@@ -445,6 +445,25 @@
   remembered across sessions; «Зона» steady while hovering; «Втрачено» in «Підсумок польоту»; preset name on the
   stream row; «Мапа». NOT verified on hardware: all of it (IPv6 module + wireguard.ko symbols, router/Starlink IPv6
   firewall for incoming UDP/SSH to the camera, ≤10 s on the real drone).
+- AFTER 2.0.65 ON THE REAL CAMERA (2026-12-08; NOT released, goes with the next release): a camera on the home screen
+  never leaves it by itself: camera_prepare turns needs-flash/needs-claim into «elsewhere» («шукаю її») unless the
+  camera is proven the same (its id, a MAC it told, or for a setup page a MAC seen at that address only), and follows
+  it to the one other address where the PC sees its MAC; a search never gives a record of our firmware to another
+  firmware family by an old MAC (attach_macs drops a MAC seen at two addresses); route_discovery recognises «Uhiles»
+  (only SSH: dropbear banner → station-key login reading os-release, /etc/uhyliant-id, soc/sensor; OURS_PROBE set in
+  main.py) in the search and «Вказати IP», its id moves the record to the new address. SSH knocks: an address where the
+  agent answers is never knocked (connections_runtime: else every 30 s, camera_journal.Knocks; wireguard_hub meet: else one knock per look;
+  sim: 24 → 4 a minute, 0 with the agent); our camera's inspector logs in every 60 s while its agent answers (was 5 s);
+  a gateway MAC that SendARP could not read is no «PC moved» (it kept the hub in 2-s mode). The station always starts
+  on the home screen (active camera cleared at start). «Передпольотна перевірка» window removed: the silent checks' problems
+  show on the bar's «Зв’язок»/«Обладнання» (preflight_check group/level, rechecked every 3 s). «Заборона арму» (owner: «при критичних
+  помилках заборона арму і червоний значок біля обладнання»): arm_block.py — critical = preflight level "problem"
+  (battery, link bad, Starlink), «Підготовка» blocking the active camera, video lost; «Обладнання» red «ARM заборонено:
+  …»; with control over IP the agent's frames keep channel 5 (AUX1) low while the drone is KNOWN disarmed, held until the
+  pilot lowers the switch (no arm by itself when the block lifts), an armed drone never touched. NOT verified on the
+  virtual camera (fakefc) yet; an ARM on another AUX channel is not covered. RtpStats: a new sender
+  address (WireGuard → LAN) or a sequence jump ≥3000 is a restart, not loss. Real camera: check the knocks in its log,
+  the search finding it at a new DHCP address, the WG→LAN switch in the preflight.
 - 2.0.64 (2026-12-08): released to the test channel (PRs #392–#414, run 47983026224 green; check list page «Тести
   2.0.64»: https://claude.ai/artifact/F4omBje37ogSXN7oJAzyLG — only what the owner alone sees: OSD, zone corners,
   flicker; Claude checks the rest on the owner's drone): firmware v0.2.4 pinned (uh-meet rendezvous; v0.2.3 intra refresh instead

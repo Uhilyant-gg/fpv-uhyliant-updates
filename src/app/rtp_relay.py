@@ -74,6 +74,9 @@ def starts_keyframe(payload: bytes, codec: str) -> bool:
     return 16 <= nal <= 21
 
 
+SEQ_JUMP = 3000  # packets: ≈6 s of 4 Mbit/s video at once is no loss but a stream started again
+
+
 class RtpStats:
     """Counts one window (normally a second) at a time; jitter follows RFC 3550."""
 
@@ -95,6 +98,13 @@ class RtpStats:
         self._window_from = None  # when the current window started (the first one counts as a second)
         self._reset_window()
         self._restarted = False
+        self._rebase = False
+
+    def path_changed(self):
+        """The video now comes from another address (our camera switched from WireGuard to the LAN, or back): the
+        packets lost at that moment are the switch, not the link (owner's camera, 2026-12-08: «втрачається до 15 %»
+        right after an update while the camera moved from the tunnel to the LAN). Counted afresh from the next one."""
+        self._rebase = True
 
     def _reset_window(self):
         self._sizes: list[int] = []
@@ -115,9 +125,12 @@ class RtpStats:
         self._count_frame(ts, len(data) - 12 - 4 * (data[0] & 0x0F), key)
         self._packets += 1
         self._bytes += len(data)
-        if ssrc != self._ssrc:
+        jump = self._max_seq is not None and SEQ_JUMP <= (seq - self._max_seq) & 0xFFFF < 0x8000
+        if ssrc != self._ssrc or self._rebase or jump:
+            # A new stream (the encoder started again), a new path or a jump no real loss makes: not counted as loss.
             if self._ssrc is not None:
                 self._restarted = True
+            self._rebase = False
             self._ssrc = ssrc
             self._keyframes = self._keyframes[-1:] if self._keyframes and self._keyframes[-1] == arrival else []
             self._max_seq = seq
@@ -485,13 +498,19 @@ class RtpRelay:
 
         pacer = _PacedSender(send, self._clock)
         last_at = 0.0
+        last_sender = None
         fec = self._fec
         try:
             while True:
                 deadline = fec.next_deadline(self._clock())
                 try:
                     sock.settimeout(None if deadline is None else max(0.001, deadline - self._clock()))
-                    data = sock.recv(65536)
+                    data, sender = sock.recvfrom(65536)
+                    if sender[0] != last_sender:
+                        if last_sender is not None:
+                            with self._lock:
+                                self._stats.path_changed()
+                        last_sender = sender[0]
                 except TimeoutError:
                     data = None
                 except OSError:

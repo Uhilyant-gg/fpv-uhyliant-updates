@@ -406,6 +406,7 @@ class CameraAgent(QObject):
     _done = Signal(str, object)
 
     _encoder_out = Signal(str, object)  # (path, waiter) from any thread: sent on the station's own thread
+    arm_hold = None  # arm_block.ArmHold: set by the station («Заборона арму»)
 
     def __init__(
         self,
@@ -942,6 +943,11 @@ class CameraAgent(QObject):
         channels = list(getattr(self._actions, "channels", []) or [])[:CHANNELS]
         if not channels:
             return
+        hold = self.arm_hold
+        if hold is not None:
+            # «Заборона арму» (arm_block): a critical problem keeps the arm switch low while the drone is known disarmed.
+            armed = (getattr(self._telemetry, "telemetry", None) or {}).get("armed")
+            channels = hold.apply(channels, armed)
         self._seq += 1
         self._sent = [int(round(v)) for v in channels]
         frame = build_frame(self._seq, self._sent, self._key)

@@ -78,6 +78,7 @@ TEXT = {
     "archived-other": "На цій адресі відповідає камера з архіву. Перевірте, яка камера тут увімкнена.",
     "needs-flash": "Камеру треба прошити цією станцією",
     "needs-claim": "Камера чекає першого налаштування: «Пристрої» → «Додати»",
+    "elsewhere": "Камера не відповідає на своїй адресі (там інший пристрій або нікого): шукаю її.",
 }
 # Why a camera needs flashing, for the hint under «Камеру треба прошити цією станцією».
 FLASH_REASON = {
@@ -149,8 +150,10 @@ class CameraPreparation(QObject):
         setup_check=lambda host: None,
         is_virtual=lambda host: False,
         wireguard=None,
+        neighbours=camera_identity.neighbour_macs,
     ):
         super().__init__()
+        self._neighbours = neighbours
         self._devices, self._passwords, self._shell = devices, passwords, shell
         self._armed, self._group_active = armed, group_active
         self._binary = binary
@@ -547,6 +550,8 @@ class CameraPreparation(QObject):
                 # No password yet (official OpenIPC since 2026-12): a person sets it on the camera's page, the
                 # station gives it (camera_claim through «Додавання камери»). Nothing can be done before.
                 result["state"] = "needs-claim"
+                if self._on_home(device_id):
+                    result.update(self._where(item, host, None))
                 self._finished.emit(device_id, result)
                 return
             # 0. Which camera answers here (its id on it): another saved one, or one another station named, is
@@ -573,6 +578,8 @@ class CameraPreparation(QObject):
                     result.update(state="needs-flash", flashWay=decision["needs"], flashReason=decision["reason"])
                     if decision.get("update"):
                         result["update"] = decision["update"]
+                    elif self._on_home(device_id):
+                        result.update(self._where(item, host, first))
                     self._finished.emit(device_id, result)
                     return
                 result["flash"] = decision["flash"]
@@ -756,11 +763,51 @@ class CameraPreparation(QObject):
         self._flash[device_id] = {"way": "network", "reason": FLASH_REASON["update"], "code": "update"}
         self._next[device_id] = float("inf") if device_id in self._driven else self._clock() + RECHECK_S
 
+    def _on_home(self, device_id) -> bool:
+        """The station added this camera (it is on the home screen) and no window drives it now: it never leaves the
+        home screen by itself (owner, 2026-12-08), only a proven other firmware on the same camera sends it back."""
+        if device_id in self._driven:
+            return False
+        item = next((x for x in self._devices.items if x.get("id") == device_id), {})
+        return bool(item) and not item.get("archived") and item.get("onboardingState", "ready") == "ready"
+
+    def _where(self, item, host, first) -> dict:
+        """Is the camera that answered at ``host`` this record's camera? {"same": True} when it is proven (its id on
+        it, or one of its MACs it told itself; without a login only the PC's neighbour table, when its MAC is there at
+        this address alone, for a camera waiting for its first setup); otherwise {"same": False, "moved": the one
+        other address where this PC sees the camera's MAC, or ""}. A refused login (key-only firmware, a camera
+        still booting, another device on a stale address) proves nothing (owner's camera, 2026-12-08)."""
+        known = camera_identity.known_macs(item)
+        if first and first.get("state") == "done":
+            if first.get("action") == "ok" or set(first.get("macs") or []) & known:
+                return {"same": True}
+        try:
+            table = camera_identity.unique_neighbours(self._neighbours())
+        except Exception:  # noqa: BLE001 - nothing proven, nothing moved
+            table = {}
+        if first is None and table.get(host) in known:
+            return {"same": True}
+        return {"same": False, "moved": camera_identity.address_of(known, table, besides=host)}
+
     def _done(self, device_id, result):
         self._busy = ""
         result = dict(result)
         state = result.pop("state", "failed")
         host = result.pop("host", "")
+        same, moved = result.pop("same", None), result.pop("moved", "")
+        update_found = state == "needs-flash" and result.get("flashReason") == "update" and result.get("update")
+        if (
+            state in ("needs-claim", "needs-flash")
+            and same is not True
+            and not update_found
+            and self._on_home(device_id)
+        ):
+            # Not proven to be this camera: it stays on the home screen and is looked for (owner, 2026-12-08).
+            for key in ("flashWay", "flashReason", "update"):
+                result.pop(key, None)
+            state = "elsewhere"
+            if moved and moved != host:
+                self._devices.take_host(device_id, moved, "")
         identity = {k: result.pop(k, None) for k in ("action", "target", "mac", "macs")}
         if state == "identity":
             if self._states.get(device_id) == "working":
@@ -804,5 +851,7 @@ class CameraPreparation(QObject):
             self._states[device_id] = state
             # A camera the window adds is tried again only when the window says so.
             self._next[device_id] = float("inf") if device_id in self._driven else self._clock() + RETRY_S
+            if state == "elsewhere" and moved and moved != host:
+                self._next.pop(device_id, None)  # seen at its new address: prepared there at once
         self.changed.emit()
         self._soon()

@@ -60,7 +60,6 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "MarkPainter.qml",
                 "OsdOverlay.qml",
                 "OsdSettingsPanel.qml",
-                "PreflightPanel.qml",
                 "StreamSettingsPanel.qml",
                 "StreamsSidebar.qml",
                 "PictureEffect.qml",
@@ -128,9 +127,7 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
         self.assertIn("onArrangeOnScreen:", self.qml["Main.qml"])
 
     def test_osd_controls_explain_camera_pixels_cannot_be_removed(self):
-        copy = "\n".join(
-            self.visible_literals(self.qml[name]) for name in ("Main.qml", "OsdSettingsPanel.qml", "PreflightPanel.qml")
-        )
+        copy = "\n".join(self.visible_literals(self.qml[name]) for name in ("Main.qml", "OsdSettingsPanel.qml"))
         self.assertIn("вбудоване в зображення", copy)
         self.assertIn("прибрати його тут неможливо", copy)
         self.assertIn("Налаштування OSD", copy)

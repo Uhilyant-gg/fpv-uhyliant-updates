@@ -322,3 +322,49 @@ def test_each_camera_is_reported_the_moment_it_answers(monkeypatch):
         ["192.168.0.1", "192.168.0.2", "192.168.0.3"], threading.Event(), on_found=seen.append
     )
     assert [x["host"] for x in seen] == ["192.168.0.2"] == [x["host"] for x in found]
+
+
+# --- our own firmware «Uhiles»: only SSH (owner's camera, 2026-12-08: «Вказати IP» did not recognise it) ------------
+OURS_ANSWER = (
+    "NAME=Uhiles\nPRETTY_NAME=\"Uhiles 0.2.6-59a1ad2\"\nBUILD_OPTION=uhyliant\nUHYLIANT_VERSION=0.2.6-59a1ad2\n"
+    "#uh-split#\nid 0123456789abcdef0123456789abcdef\nmac eth0 02:37:f2:00:00:01\n#uh-split#\nssc30kq\nimx335\n"
+)
+
+
+def test_our_firmware_is_recognised_by_its_ssh_server_and_the_stations_key(monkeypatch):
+    import route_discovery
+
+    asked = []
+    monkeypatch.setattr(route_discovery, "_tcp_open", lambda host, port, cancel: port == 22)
+    monkeypatch.setattr(route_discovery, "_ssh_banner", lambda host, cancel: "SSH-2.0-dropbear_2022.83")
+    monkeypatch.setattr(route_discovery, "OURS_PROBE", lambda host: asked.append(host) or OURS_ANSWER)
+    found = route_discovery.fingerprint("192.168.0.10", threading.Event())
+    assert asked == ["192.168.0.10"]
+    assert found["camera"] and found["openipc"] and found["ours"] and found["identityVerified"]
+    assert found["cameraId"] == "0123456789abcdef0123456789abcdef" and found["mac"] == "02:37:f2:00:00:01"
+    assert found["identity"]["soc"] == "ssc30kq" and found["identity"]["sensor"] == "imx335"
+    assert found["identity"]["firmware"] == "Uhiles 0.2.6-59a1ad2"
+    from camera_onboarding import camera_onboarding
+    from openipc_device import normalize_openipc_identity
+
+    identity = normalize_openipc_identity(found["identity"], found["evidence"])
+    assert camera_onboarding({**found, "identity": identity})["stageable"]
+    # Another SSH server (a router, a PC) is never offered the station's key; another firmware is not ours.
+    monkeypatch.setattr(route_discovery, "_ssh_banner", lambda host, cancel: "SSH-2.0-OpenSSH_9.6")
+    assert not route_discovery.fingerprint("192.168.0.11", threading.Event())["camera"] and len(asked) == 1
+    monkeypatch.setattr(route_discovery, "_ssh_banner", lambda host, cancel: "SSH-2.0-dropbear")
+    monkeypatch.setattr(route_discovery, "OURS_PROBE", lambda host: 'NAME="OpenIPC"\nBUILD_OPTION=lite\n')
+    assert not route_discovery.fingerprint("192.168.0.12", threading.Event())["camera"]
+
+
+def test_a_mac_seen_at_two_addresses_is_given_to_neither():
+    import route_discovery
+
+    table = {
+        "192.168.0.2": "02:37:f2:00:00:01",
+        "192.168.0.10": "02:37:f2:00:00:01",
+        "192.168.0.7": "a0:b3:39:00:00:02",
+    }
+    items = [{"host": "192.168.0.2"}, {"host": "192.168.0.7"}, {"host": "192.168.0.10", "mac": "02:37:f2:00:00:01"}]
+    route_discovery.attach_macs(items, read=lambda: table)
+    assert [x["mac"] for x in items] == ["", "a0:b3:39:00:00:02", "02:37:f2:00:00:01"]

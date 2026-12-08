@@ -4,7 +4,8 @@ import QtQuick.Layouts
 
 // Static strip above the flight video. Only what matters in the air lives here:
 // the vehicle, one link block, one flight-controller block, recording, menu, hide, exit.
-// Everything set once (preflight, OSD, presets, streams) is in the menu.
+// Everything set once (OSD, presets, streams) is in the menu; the silent preflight check's problems are on
+// «Зв’язок» / «Обладнання».
 Rectangle {
  Theme { id: theme }
  id: root
@@ -54,6 +55,7 @@ Rectangle {
  // «Зв’язок»: the worst of the link's lines in its panel (owner, 2026-12-05); the delays when all is well.
  ConnectionCheck { id: connectionCheck; video: root.video; transport: root.mainTransport; lost: root.linkLost; lostSeconds: root.linkLostSeconds }
  function linkValue() {
+  if (preflightLink.length && rank(problemsLevel(preflightLink)) >= rank(connectionCheck.level)) return problemText(worstProblem(preflightLink))
   if (connectionCheck.level !== "ready") return connectionCheck.reason
   var parts = []
   parts.push("дрон " + (root.droneMs >= 0 ? root.droneMs + " мс" : "—"))
@@ -64,7 +66,29 @@ Rectangle {
   else if (server === -2) parts.push("сервер не відповідає")
   return parts.join(" · ")
  }
- function linkLevel() { return connectionCheck.level }
+ function linkLevel() { return root.worse(connectionCheck.level, root.problemsLevel(root.preflightLink)) }
+ // The silent check at «Почати політ» (preflight_check.py): no window (owner, 2026-12-08), each problem it found is
+ // on «Зв’язок» (link, Starlink) or «Обладнання» (battery, GPS) with its reason until the flight ends or it clears.
+ readonly property bool preflightKnown: typeof preflightCheck !== "undefined" && preflightCheck !== null
+ readonly property var preflightLink: preflightKnown ? (preflightCheck.problems, preflightCheck.problemsFor("link")) : []
+ readonly property var preflightHardware: preflightKnown ? (preflightCheck.problems, preflightCheck.problemsFor("hardware")) : []
+ function rank(level) { return level === "problem" ? 3 : (level === "attention" ? 2 : (level === "unknown" ? 1 : 0)) }
+ function worse(a, b) { return rank(b) > rank(a) ? b : a }
+ function problemsLevel(list) { var out = "ready"; for (var i = 0; i < list.length; i++) out = worse(out, list[i].level || "attention"); return out }
+ function problemText(p) { return p.label + ": " + p.text }
+ function worstProblem(list) { var out = list[0]; for (var i = 1; i < list.length; i++) if (rank(list[i].level) > rank(out.level)) out = list[i]; return out }
+ function problemsText(list) { var out = []; for (var i = 0; i < list.length; i++) out.push(problemText(list[i])); return out.join("; ") }
+ // «Заборона арму» (arm_block.py, owner 2026-12-08): a critical problem = red «Обладнання» with «ARM заборонено: …».
+ readonly property string armBlocked: typeof armBlock !== "undefined" && armBlock !== null ? armBlock.reason : ""
+ readonly property bool armHeldByStation: typeof cameraAgent !== "undefined" && cameraAgent !== null && cameraAgent.enabled === true
+ function armText() { return "ARM заборонено: " + armBlocked }
+ function hardwareLevel() { return armBlocked !== "" ? "problem" : worse(hardwareCheck.level, problemsLevel(preflightHardware)) }
+ // The block's word: the check's own reason, or what the preflight found when that is worse.
+ function hardwareValue() {
+  if (armBlocked !== "") return armText()
+  if (preflightHardware.length && rank(problemsLevel(preflightHardware)) >= rank(hardwareCheck.level)) return problemText(worstProblem(preflightHardware))
+  return hardwareCheck.reason
+ }
  // A drone without a flight-controller link is not a fault until its data has been seen in this flight.
  readonly property bool fcSeen: typeof flightAlerts !== "undefined" && flightAlerts !== null && flightAlerts.telemetrySeen === true
  // The flight controller's data arrive now; only the old ones kept (marked stale) are not data.
@@ -340,16 +364,16 @@ Rectangle {
    level: root.linkLevel()
    onClicked: root.openConnection()
    PingGraph { objectName: "flightBarPingGraph"; visible: !root.compact; width: 96; height: 18; values: root.history.drone || [] }
-   HoverHint { text: (connectionCheck.reasons.length ? "Зараз: " + connectionCheck.reasons.join("; ") + ". " : "") + "Тип зв’язку, пінг до дрона і до сервера групи. Графік — пінг за останню хвилину: зелений до 100 мс, жовтий до 200 мс, червоний — більше або немає відповіді. Натисніть — графіки зв’язку." }
+   HoverHint { text: (connectionCheck.reasons.length ? "Зараз: " + connectionCheck.reasons.join("; ") + ". " : "") + (root.preflightLink.length ? "Перевірка перед польотом: " + root.problemsText(root.preflightLink) + ". " : "") + "Тип зв’язку, пінг до дрона і до сервера групи. Графік — пінг за останню хвилину: зелений до 100 мс, жовтий до 200 мс, червоний — більше або немає відповіді. Натисніть — графіки зв’язку." }
   }
   // «Обладнання» between «Зв’язок» and Starlink, in their style (owner, 2026-12-02): the hardware's state in a word.
   Info {
    objectName: "flightBarHardware"
    caption: "Обладнання"
-   level: hardwareCheck.level
-   value: hardwareCheck.reason
+   level: root.hardwareLevel()
+   value: root.hardwareValue()
    onClicked: root.openHardware()
-   HoverHint { text: (parent.level === "ready" ? "Обладнання: усе працює." : "Обладнання: " + (hardwareCheck.reasons.length ? hardwareCheck.reasons.join("; ") : hardwareCheck.reason) + ".") + " Натисніть, щоб побачити подробиці." }
+   HoverHint { text: (hardwareCheck.level === "ready" ? "Обладнання: усе працює." : "Обладнання: " + (hardwareCheck.reasons.length ? hardwareCheck.reasons.join("; ") : hardwareCheck.reason) + ".") + (root.armBlocked !== "" ? " " + root.armText() + (root.armHeldByStation ? " — станція тримає тумблер ARM (канал 5) вимкненим, поки проблема не зникне; заармлений дрон станція не вимикає." : " — пульт підключено до польотника напряму: станція не може заборонити, не армте.") : "") + (root.preflightHardware.length ? " Перевірка перед польотом: " + root.problemsText(root.preflightHardware) + "." : "") + " Натисніть, щоб побачити подробиці." }
   }
   // «Пульт» is a line in «Обладнання» (owner, 2026-12-05 «менше кнопок»), no block of its own here.
   Info {

@@ -4,6 +4,8 @@ import base64, concurrent.futures, ipaddress, json, os, re, socket, subprocess, 
 from html import unescape
 
 import camera_identity
+import firmware_pin
+import own_firmware
 
 MAX_SWEEP_HOSTS = 254
 # Never through the Windows system proxy: the cameras are on the local network, and an Authorization header
@@ -319,6 +321,82 @@ def _metrics_into(host, identity, result, cancel):
         result["evidence"].append("Majestic /metrics: " + chip + (" · " + sensor if sensor else ""))
 
 
+# Our own firmware «Uhiles» has no web page and no RTSP: only SSH (dropbear, the station's key only). The station sets
+# this to a function host -> the text of OURS_COMMAND read with its own key (or None): a read-only login.
+OURS_PROBE = None
+_OURS_SPLIT = "#uh-split#"
+OURS_COMMAND = (
+    f"{firmware_pin.RELEASE_COMMAND}; echo '{_OURS_SPLIT}'; {camera_identity.READ_COMMAND}; echo '{_OURS_SPLIT}'; "
+    "fw_printenv -n soc 2>/dev/null; echo; fw_printenv -n sensor 2>/dev/null"
+)
+
+
+def _ssh_banner(host, cancel) -> str:
+    """The SSH server's first line ("SSH-2.0-dropbear_2022.83"); nothing is sent."""
+    if cancel.is_set():
+        return ""
+    try:
+        with socket.create_connection((host, 22), timeout=PROBE_TIMEOUT) as sock:
+            sock.settimeout(PROBE_TIMEOUT)
+            return sock.recv(256).decode("ascii", "ignore").strip()
+    except (TimeoutError, socket.timeout, OSError, ValueError):
+        return ""
+
+
+def parse_ours(text) -> dict:
+    """OURS_COMMAND's answer → {} (not our firmware) or {cameraId, mac, macs, release, version, soc, sensor}."""
+    parts = (str(text or "").split(_OURS_SPLIT) + ["", "", ""])[:3]
+    release = firmware_pin.parse_release(parts[0])
+    if not own_firmware.is_ours(release):
+        return {}
+    seen = camera_identity.parse_read(parts[1])
+    rows = [x.strip().lower() for x in parts[2].splitlines() if x.strip()]
+    soc = rows[0] if rows and re.match(CHIP_LOOKS, rows[0]) else ""
+    sensor = rows[1] if len(rows) > 1 and re.match(CHIP_LOOKS, rows[1]) else ""
+    return {
+        "cameraId": seen["cameraId"],
+        "mac": seen["mac"],
+        "macs": list(seen["macs"]),
+        "release": parts[0],
+        "version": str(release.get("UHYLIANT_VERSION") or ""),
+        "soc": soc,
+        "sensor": sensor,
+    }
+
+
+def _ours_into(host, result, cancel):
+    """Our firmware by its SSH server and the station's key (read-only: os-release, its id, chip and sensor)."""
+    probe = OURS_PROBE
+    if probe is None or cancel.is_set() or "dropbear" not in _ssh_banner(host, cancel).lower():
+        return False
+    try:
+        ours = parse_ours(probe(host))
+    except Exception:  # noqa: BLE001 - not recognised, as before
+        ours = {}
+    if not ours:
+        return False
+    identity = result["identity"]
+    identity.update(
+        platform=ours["soc"], soc=ours["soc"], sensor=ours["sensor"], firmware=own_firmware_name(ours["version"])
+    )
+    result.update(camera=True, openipc=True, ours=True, cameraId=ours["cameraId"])
+    if ours["mac"]:
+        result["mac"] = ours["mac"]
+    result["services"].append("SSH (ключ станції)")
+    result["evidence"].append("Uhiles: /etc/os-release через SSH-ключ станції")
+    identity["verified"] = True
+    identity["evidence"] = list(result["evidence"])
+    result["identityVerified"] = bool(ours["soc"])
+    result["name"] = firmware_pin.OWN_NAME + " " + host
+    result["hostname"] = host
+    result["confidence"] = "Uhiles підтверджено"
+    return True
+
+
+def own_firmware_name(version) -> str:
+    return f"{firmware_pin.OWN_NAME} {version}".strip()
+
+
 def fingerprint(host, cancel, username="", password=""):
     identity = {
         "verified": False,
@@ -353,6 +431,8 @@ def fingerprint(host, cancel, username="", password=""):
         result["camera"] = any(port in open_ports for port in (80, 443, 554))
         result["services"].extend(f"TCP {port}" for port in open_ports)
         result["evidence"].append("reachable camera services: " + ", ".join(map(str, open_ports)))
+    if open_ports == [22] and _ours_into(host, result, cancel):
+        return result
     if 80 in open_ports and not cancel.is_set() and setup_pending(host):
         # Waits for its first setup: every page would send to /setup.html, so only /metrics is read.
         result["camera"] = result["openipc"] = True
@@ -465,7 +545,9 @@ def attach_macs(items, read=None):
     the search's thread, after the camera answered; no login and nothing more sent to the camera."""
     if not items:
         return items
-    table = (read or camera_identity.neighbour_macs)()
+    # A MAC at two addresses (an old entry left in the table) is given to neither.
+    table = camera_identity.unique_neighbours((read or camera_identity.neighbour_macs)())
     for item in items:
-        item["mac"] = table.get(str(item.get("host", "")), "")
+        # Our firmware told its own MAC after the login: that one counts over the table.
+        item["mac"] = item.get("mac") or table.get(str(item.get("host", "")), "")
     return items

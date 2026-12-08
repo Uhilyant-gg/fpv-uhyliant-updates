@@ -92,6 +92,9 @@ SetupScreen = make('SetupScreen', {'active': bool})
 Guard = make('Guard', {'report': 'QVariantList', 'reportText': str, 'message': str, 'busy': bool}, {'check': ((), None, lambda self: None), 'reboot': ((), None, lambda self: None)})
 Fec = make('Fec', {'status': 'QVariantMap'})
 Station = make('Station', {'osdEnabled': bool}, {'setOSDEnabled': ((bool,), None, lambda self, v: None)})
+ArmBlockFake = make('ArmBlockFake', {'reason': str})
+Preflight = make('Preflight', {'problems': 'QVariantList', 'running': bool},
+                 {'problemsFor': ((str,), 'QVariantList', lambda self, g: [p for p in self._v['problems'] if p['group'] == g])})
 
 types = [{'key': 'local', 'label': 'Локальна мережа'}, {'key': 'starlink', 'label': 'Starlink IPv6'}]
 statuses = {'c1': {'local': {'state': 'available', 'latencyMs': 3, 'label': '3 мс'},
@@ -113,6 +116,8 @@ props = dict(
                               actions=[{'name': 'Запис', 'assigned': True, 'channel': 7},
                                        {'name': 'Зум основного відео', 'assigned': False, 'channel': -1}]),
     station=Station(osdEnabled=True),
+    preflightCheck=Preflight(problems=[], running=False),
+    armBlock=ArmBlockFake(reason=''),
     videoFec=Fec(status={'state': 'ready', 'text': 'Авто · запас 12 % бітрейту · відновлено 37 пак.'}),
     setupScreen=SetupScreen(active=False),
     videoPresets=VP(busy=False, label='6'),
@@ -224,6 +229,26 @@ NOW0['codec'] = 'h265'; props['linkDoctor']._v['details'] = _had
 props['linkDoctor'].changed.emit(); props['videoPresets'].changed.emit(); app.processEvents()
 assert 0 in reads, 'the station reads the stream by itself'
 assert child(bar, 'flightBarHardware').property('caption') == 'Обладнання', 'the hardware block in the style of «Зв’язок» (owner)'
+# No «Передпольотна перевірка» window (owner, 2026-12-08): the silent check's problems are on the bar's blocks.
+hw, ln = child(bar, 'flightBarHardware'), child(bar, 'flightBarLink')
+before = (hw.property('level'), ln.property('level'))
+props['preflightCheck']._v['problems'] = [
+    {'label': 'GPS', 'text': 'немає фіксу', 'group': 'hardware', 'level': 'attention'},
+    {'label': 'Батарея', 'text': '3,40 В на банку — замало для польоту', 'group': 'hardware', 'level': 'problem'},
+    {'label': 'Зв’язок', 'text': 'втрати 15 %', 'group': 'link', 'level': 'problem'}]
+props['preflightCheck'].changed.emit(); app.processEvents()
+assert hw.property('level') == 'problem' and hw.property('value') == 'Батарея: 3,40 В на банку — замало для польоту', hw.property('value')
+assert ln.property('level') == 'problem' and ln.property('value') == 'Зв’язок: втрати 15 %', ln.property('value')
+props['preflightCheck']._v['problems'] = []
+props['preflightCheck'].changed.emit(); app.processEvents()
+assert (hw.property('level'), ln.property('level')) == before, 'cleared: the blocks show their own state again'
+# «Заборона арму» (owner, 2026-12-08): a critical problem = red «Обладнання» with the reason.
+props['armBlock']._v['reason'] = 'відео втрачено'
+props['armBlock'].changed.emit(); app.processEvents()
+assert hw.property('level') == 'problem' and hw.property('value') == 'ARM заборонено: відео втрачено', hw.property('value')
+props['armBlock']._v['reason'] = ''
+props['armBlock'].changed.emit(); app.processEvents()
+assert hw.property('level') == before[0]
 for gone in ('flightBarPreflight', 'flightBarOsd', 'flightBarVideo', 'flightBarStarlink', 'flightBarVehicle'):
     assert bar.findChild(QObject, gone) is None, gone + ' moved to the menu'
 assert not child(bar, 'flightBarLowSpace').property('visible'), 'free space only when it runs low'

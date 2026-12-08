@@ -549,3 +549,24 @@ def test_received_bitrate_counts_neither_spares_nor_duplicates():
     window = stats.window(1.0)
     assert window["packets"] == per_frame * frames
     assert window["kbps"] == round(per_frame * frames * 1220 * 8 / 1000), "≈ 4,1 Mbit/s, not ×2 or with the spares"
+
+
+def test_the_camera_switching_its_path_is_not_counted_as_loss():
+    """Owner's camera, 2026-12-08: right after an update it pushed through WireGuard, then the station moved it to the
+    LAN; the preflight said «втрачається до 15 % пакетів» on a plain LAN. The packets lost at the switch (and a
+    sequence jump no link makes) are the switch, not the link."""
+    stats = RtpStats()
+    for seq in range(100):
+        stats.feed(packet(seq, seq * 1500), 10.0 + seq * 0.005)
+    stats.path_changed()  # the next packets come from the camera's LAN address
+    for seq in range(130, 200):
+        stats.feed(packet(seq, seq * 1500), 10.6 + seq * 0.002)
+    window = stats.window(11.0)
+    assert window["lossPct"] == 0.0 and window["restarted"]
+    for seq in list(range(200, 250)) + list(range(9000, 9050)):  # the encoder started its count again
+        stats.feed(packet(seq, seq * 1500), 11.1)
+    assert stats.window(12.0)["lossPct"] == 0.0
+    for seq in range(9050, 9150):  # an ordinary loss is still counted
+        if seq % 10:
+            stats.feed(packet(seq, seq * 1500), 12.1)
+    assert stats.window(13.0)["lossPct"] == 10.0
