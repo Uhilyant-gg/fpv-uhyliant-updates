@@ -676,5 +676,3 @@ class DisplayHold:
 def _ts_after(a: int, b: int) -> int:
     d = (a - b) & TS_MASK
     return d - 0x100000000 if d >= 0x80000000 else d
-
-

@@ -42,7 +42,7 @@ def set_command(target: str) -> str:
         f"json_cli -s .outgoing.server '{target}' -i {OWN_CONFIG}"
         f" && json_cli -s .outgoing.enabled true -i {OWN_CONFIG}{video} && {OWN_RESTART}"
     )
-    return f"{OWN} && {own}"
+    return f"{OWN} && {{ {own}; }}"  # braces: the restart's «; true» never hides a missing file
 
 
 def parse(text) -> dict:
