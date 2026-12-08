@@ -37,7 +37,6 @@ FACT_KEYS = (
     "firmware",
     "variant",
     "version",
-    "video",  # the camera's own video settings (camera_inspect.parse_video): a small dict
     "ircutPins",  # the IR-cut filter's pins (uhircut on the camera, camera_inspect)
 )
 

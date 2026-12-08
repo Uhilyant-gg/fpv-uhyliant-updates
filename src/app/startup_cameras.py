@@ -428,16 +428,8 @@ def build(rt):
         video_presets.VideoPresetStore(ACCOUNT_DATA / 'video-presets.json'),
         d,
         connections,
-        lambda host, lines: video_presets.run_on_camera(
-            host,
-            logins_for(host),
-            lambda h, u, p: camera_setup.CameraShell(h, u, p, ACCOUNT_DATA / 'camera_known_hosts'),
-            lines,
-        ),
-        usb_info=lambda: camera_features.features.get('usb') or {},
-        # Our own firmware: Waybeam's API only on the camera itself, through the agent (camera_agent.encoder_apply).
-        api=lambda host, changes, _api=video_presets.CameraApi(): camera_agent.encoder_apply(host, changes)
-        or _api.apply(host, http_logins_for(host), changes),
+        # Uhiles: Waybeam's API only on the camera itself, through the agent.
+        camera_agent.encoder_apply,
     )
     # «Архів пристроїв» → «Видалити» forgets the camera completely (owner, 2026-12-05, option «Б»).
     for forget in (

@@ -44,29 +44,6 @@ def parse_token(text: str) -> str:
     return value if re.fullmatch(r"[A-Za-z0-9_.-]{2,32}", value) else ""
 
 
-def parse_video(codec: str, size: str, fps: str, bitrate: str, gop: str) -> dict:
-    """The camera's own video settings; a value it did not give stays out."""
-
-    def number(text):
-        try:
-            value = float(text.strip())
-        except ValueError:
-            return None
-        return int(value) if value == int(value) else value
-
-    video = {}
-    codec = codec.strip().lower()
-    if codec in ("h264", "h265"):
-        video["codec"] = codec
-    if re.fullmatch(r"\d{3,4}x\d{3,4}", size.strip()):
-        video["size"] = size.strip()
-    for key, text in (("fps", fps), ("bitrateKbps", bitrate), ("gopS", gop)):
-        value = number(text)
-        if value is not None and value > 0:
-            video[key] = value
-    return video
-
-
 def parse_global_ipv6(text: str) -> list[str]:
     """Public IPv6 addresses (not ULA, not link-local)."""
     found = []
