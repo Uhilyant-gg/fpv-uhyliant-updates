@@ -52,6 +52,9 @@ class CameraBlackBox(QObject):
     """Watches the cameras whose agent answers; writes «Камера зникла» when one goes silent and does not even take a
     TCP connection, and completes that report when the camera answers again."""
 
+    # For «Підсумок польоту» (flight_log.noteCamera): ("lost", {host}) and ("back", {host, gapSeconds, restarted,
+    # reason, uptimeS}); the flight's summary tells «камера зависла і перезапустилась сама» from them.
+    cameraEvent = Signal(str, "QVariantMap")
     _probed = Signal(str, bool)
     _came_back = Signal(str, object)
 
@@ -161,6 +164,7 @@ class CameraBlackBox(QObject):
             armed=False, lost={"at": heard_at, "probed": now, "path": path, "summary": summary, "extra": extra}
         )
         note(host, "камера зникла", "звіт записано")
+        self.cameraEvent.emit("lost", {"host": host, "expected": expected})
 
     def _back(self, host):
         w = self._watch[host]
@@ -215,6 +219,11 @@ class CameraBlackBox(QObject):
         else:
             back = f"повернулась через {gap:g} с, uptime {uptime} с — без перезапуску (зникав лише зв’язок)"
         note(host, "камера повернулася", back[:120], answered=True)
+        told = {"host": host, "gapSeconds": gap}
+        if uptime is not None:
+            told.update(restarted=bool(found.get("restarted")), uptimeS=uptime)
+            told["reason"] = str((found.get("lastBoot") or {}).get("reason") or "")
+        self.cameraEvent.emit("back", told)
         self._reports.update(lost["path"], lost["summary"] + " · " + back, dict(lost["extra"], returned=dict(found)))
 
     def _give_up(self, host):

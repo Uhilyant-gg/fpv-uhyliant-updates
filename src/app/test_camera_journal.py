@@ -89,6 +89,8 @@ def test_camera_gone_then_back_after_a_restart_with_its_log(tmp_path):
     lastboot = "format=1\nreason=watchdog\ncrash=1\nram=1\nflash=0\n---\n== Збій ядра ==\nUnable to handle kernel"
     session = FakeSession(uptime="20.1 5.0", lastboot=lastboot)
     box, reports, clock = make_box(tmp_path, session, [False, False, True])
+    told = []
+    box.cameraEvent.connect(lambda kind, data: told.append((kind, dict(data))))
     agent_answers(clock)
     clock.t += 1
     cj.note(HOST, "stty -F /dev/ttyS3 57600 raw", "код 0", answered=True, clock=clock)
@@ -110,6 +112,9 @@ def test_camera_gone_then_back_after_a_restart_with_its_log(tmp_path):
     assert report["returned"]["restarted"] is True
     assert report["returned"]["lastBoot"]["reason"] == "watchdog"
     assert "Unable to handle kernel" in report["returned"]["lastBoot"]["text"]
+    # «Підсумок польоту» hears it too: «камера зависла і перезапустилась сама».
+    assert [k for k, _ in told] == ["lost", "back"] and told[0][1] == {"host": HOST, "expected": False}
+    assert (told[1][1]["restarted"], told[1][1]["reason"], told[1][1]["host"]) == (True, "watchdog", HOST)
 
 
 def test_back_without_restart_takes_the_log_since(tmp_path):

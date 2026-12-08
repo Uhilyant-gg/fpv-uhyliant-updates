@@ -269,6 +269,52 @@ def single_shot(delay, callback):
         find_all(archive.property('contentItem'), 'archiveDeleteConfirm', [])[0].clicked.emit()
         app.processEvents()
         assert devices.items == [], 'camera deleted from the archive'
+
+        # «Підсумок польоту» (owner, 2026-12-08): verdict, causes, four tiles, «Втрачено» on the left; green = notice.
+        archive.close()
+        box = QQmlEngine.contextForObject(lost_dialog).contextProperty('blackBox')
+        summary_popup = window.findChild(QObject, 'flightSummaryPopup')
+        notice = window.findChild(QObject, 'flightOkNotice')
+        import flight_verdict
+        samples = [{'t': i, 'fps': 30, 'lost': False, 'armed': True} for i in range(60)]
+        for i in range(20, 45):
+            samples[i] = {'t': i, 'fps': 0, 'lost': True, 'armed': True, 'verdictCode': 'camera-unreachable'}
+        events = [{'t': 31, 'time': '21:11:31', 'kind': 'camera-lost', 'data': {'host': 'h'}},
+                  {'t': 50, 'time': '21:11:50', 'kind': 'camera-back', 'data': {'host': 'h', 'restarted': True, 'reason': 'watchdog'}}]
+        verdict = flight_verdict.build(samples, events, '2026-12-08 21:11:00', 60)
+        box._summary = {'camera': 'Кам', 'cameraId': 'c9', 'started': '2026-12-08 21:11:00', 'durationS': 60,
+                        'outages': 1, 'lostS': 25, 'fpsAvg': 29.7, 'fpsMin': 7, 'latencyMaxMs': 16,
+                        'verdict': {k: verdict[k] for k in ('level', 'title', 'causes', 'notice')}}
+        box.changed.emit()
+        box.finished.emit()
+        app.processEvents()
+        assert summary_popup.property('visible') and not notice.property('visible')
+        content = summary_popup.property('contentItem')
+        def item_texts(item, out):
+            if isinstance(item.property('text'), str):
+                out.append(item.property('text'))
+            for sub in item.childItems():
+                item_texts(sub, out)
+            return out
+        texts = item_texts(content, [])
+        assert '⚠ Серйозні збої' in texts, texts
+        assert '21:11 — камера зависла і перезапустилась сама (без відео 25 с)' in texts, texts
+        assert len(find_all(content, 'flightSummaryTile', [])) == 4
+        assert not any('Найбільші втрати' in t or 'Де обривався' in t for t in texts), texts
+        lost_btn, close_btn = find_all(content, 'flightSummaryLost', [])[0], find_all(content, 'flightSummaryClose', [])[0]
+        assert lost_btn.property('visible')
+        x = lambda item: item.mapToItem(content, 0, 0).x()
+        assert x(lost_btn) < x(find_all(content, 'flightSummaryOpen', [])[0]) < x(close_btn), '«Втрачено» left, «Закрити» right'
+        assert find_all(content, 'flightSummaryJournal', []), 'both log buttons stay'
+        close_btn.clicked.emit()
+        app.processEvents()
+        ok = flight_verdict.build(samples[:20], [], '2026-12-08 21:11:00', 480)
+        box._summary = dict(box._summary, verdict={k: ok[k] for k in ('level', 'title', 'causes', 'notice')})
+        box.changed.emit()
+        box.finished.emit()
+        app.processEvents()
+        assert not summary_popup.property('visible') and notice.property('visible'), 'green: no window, a notice'
+        assert window.findChild(QObject, 'flightOkNoticeText').property('text') == 'Політ 8 хв · без проблем'
         (root / 'home-connection-tested').write_text('ok')
         app.quit()
     return original_single_shot(delay, verify)

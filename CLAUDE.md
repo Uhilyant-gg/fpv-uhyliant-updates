@@ -450,6 +450,18 @@
   Official OpenIPC cameras keep their fields. Changelog line (add with the version bump): «Налаштування камери з
   прошивкою Uhiles: без полів для введення — станція показує стан камери, зв’язок, куди йде відео, польотник;
   тип підключення вибирається тут же».
+- «ПІДСУМОК ПОЛЬОТУ» REWORKED (owner chose points 1, 2, 4, 6, 7, 2026-12-08; NOT released, goes with the next release):
+  flight_verdict.py = the verdict + cause lines (thresholds there): red «Серйозні збої» = >5 s without video (one
+  outage or in total), the camera gone/restarted («Камера зникла»: camera_blackbox.cameraEvent → blackBox.noteCamera;
+  one the station itself restarted is no failure), failsafe, video never came; amber «Були збої» = any other cause
+  line; green = none → no window, a 5-s notice «Політ 8 хв · без проблем» (flightOkNotice). One line per cause with
+  its time, duplicates merged («21:11 — камера зависла і перезапустилась сама (без відео 25 с)»); packet loss only
+  when the picture really paused/hid frames (frozenMs/hiddenFrames); flight alerts (sample «alerts», far-from-home
+  skipped) and preflight problems (problemFound → notePreflight) are causes too; video lost at the very end while
+  known disarmed = not counted (no FC: amber «наприкінці»); the first seconds before any picture are no outage.
+  Tiles: тривалість · без відео · кадри · затримка; «Найбільші втрати» and «Де обривався» gone; «⚠ Втрачено» on the
+  left, both log buttons kept. Changelog line: «Підсумок польоту: одразу видно, чи все гаразд (зелений / жовтий /
+  червоний), справжні причини збоїв із часом, цифри плитками; політ без проблем — лише коротке повідомлення.»
 - 2.0.65 (2026-12-08): released to the test channel on the owner's «при можливості випускай збірку» (PRs #416–#425):
   our firmware named «Uhiles», v0.2.6 pinned (fw#14 uhwg finds the PC in seconds after its network changed, fw#15
   IPv6 as a kernel module + Waybeam video over IPv6); our camera pushes video to the connection type the pilot chose
