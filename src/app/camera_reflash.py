@@ -26,9 +26,11 @@ camera, or one the station cannot log into, is flashed with the adapter or progr
 from __future__ import annotations
 
 import hashlib
+import inspect
 import ipaddress
 import re
 import shlex
+import socket
 import threading
 import time
 
@@ -41,6 +43,7 @@ import firmware_pin
 import flash_mark
 import nor_layout as nl
 import own_firmware
+import upgrade_progress
 
 PLATFORM = "ssc30kq"
 SENSOR = "imx335"
@@ -57,6 +60,9 @@ WAIT_S = 300  # writing the flash takes a minute or two on the camera
 POLL_S = 3.0
 GONE_S = 20.0  # sysupgrade has ended: a camera still answering this long after it did not reboot = not flashed
 # What OpenIPC's sysupgrade says when it writes nothing (its own words; checked in lower case).
+FOLLOW_CONNECT_S = 20.0  # after the RAM hand-off: how long its log server may take to start listening
+FOLLOW_QUIET_S = 30.0  # no new line this long on the followed log: the camera is rebooting
+LIVE_EVERY_S = 0.5  # progress told to the window at most this often (the send's pieces come much faster)
 REFUSED = ("error", "failed", "not found", "usage", "nothing was written", "aborting", "invalid", "cannot")
 
 TEXT = {
@@ -148,6 +154,7 @@ class CameraReflash(QObject):
     changed = Signal()
     _done = Signal(str, "QVariantMap")
     _say = Signal(str, str)
+    _live = Signal(str, "QVariantMap")  # what the camera does right now: {"text", "percent", "detail"}
 
     def __init__(
         self,
@@ -179,6 +186,7 @@ class CameraReflash(QObject):
         self._old_bootargs = ""  # U-Boot's bootargs before spell_out_layout, put back when sysupgrade refuses
         self._done.connect(self._finish)
         self._say.connect(self._progress)
+        self._live.connect(self._on_live)
 
     @Property("QVariantMap", notify=changed)
     def states(self):
@@ -238,8 +246,45 @@ class CameraReflash(QObject):
 
     def _progress(self, device_id, key):
         if self.busy(device_id):
-            self._states[device_id] = {"state": "working", "text": TEXT[key]}
+            self._states[device_id] = {"state": "working", "text": TEXT[key], "percent": -1, "detail": ""}
             self.changed.emit()
+
+    def _on_live(self, device_id, live):
+        """The camera's real step (upgrade_progress): the text, a percent where known, its own last line."""
+        if self.busy(device_id):
+            state = dict(self._states[device_id])
+            state.update({k: live[k] for k in ("text", "percent", "detail") if k in live})
+            self._states[device_id] = state
+            self.changed.emit()
+
+    def _put(self, session, device_id, package):
+        """The package into the camera's RAM, «Передаю прошивку на камеру · N %» while it goes."""
+        told = [0.0]
+
+        def progress(sent, total):
+            now = self._clock()
+            if sent < total and now - told[0] < LIVE_EVERY_S:
+                return
+            told[0] = now
+            percent = int(sent * 100 / total) if total else 100
+            self._live.emit(
+                device_id,
+                {
+                    "text": TEXT["send"].rstrip("…") + f" · {upgrade_progress.megabytes(sent)} з "
+                    f"{upgrade_progress.megabytes(total)} МБ",
+                    "percent": percent,
+                    "detail": "",
+                },
+            )
+
+        try:
+            takes = "progress" in inspect.signature(session.put).parameters
+        except (TypeError, ValueError):
+            takes = False
+        if takes:
+            session.put(PACKAGE, package, 0o644, progress=progress)
+        else:
+            session.put(PACKAGE, package, 0o644)
 
     def _work(self, device_id, host, sensor, ours=False, keep=False):
         result = {"state": "failed", "text": TEXT["failed"]}
@@ -286,7 +331,7 @@ class CameraReflash(QObject):
         _, release = session.run(firmware_pin.RELEASE_COMMAND)
         keep = keep or (bool(key_line) and own_firmware.is_ours(firmware_pin.parse_release(release)))
         session.run("echo 3 > /proc/sys/vm/drop_caches 2>/dev/null; true")
-        session.put(PACKAGE, package, 0o644)
+        self._put(session, device_id, package)
         _, out = session.run(f"md5sum {PACKAGE} 2>/dev/null | cut -d' ' -f1")
         if str(out).strip() != _md5(package):
             session.run(f"rm -f {PACKAGE}")
@@ -309,31 +354,39 @@ class CameraReflash(QObject):
         # From here the camera's own password and SSH key go with the wipe: noted before the flash starts.
         self._marks.add_pending(device_id, macs, "network", token=token if kept else "", host=host)
         if keep:
-            answer = self._upgrade(session, device_id, UPGRADE_KEEP)
+            answer = self._upgrade(session, device_id, UPGRADE_KEEP, host)
             if answer.get("state") != "refused" or not _no_room(answer.get("log", "")):
                 return self._refused(session, device_id, answer["log"]) if answer["state"] == "refused" else answer
             # Image + settings do not fit (sysupgrade wrote nothing): once more, wiping the settings.
         # On the overlay: the wipe removes it, so a flash that did not wipe is never taken for one.
         session.run(flash_mark.FLASHING_COMMAND)
-        answer = self._upgrade(session, device_id, UPGRADE)
+        answer = self._upgrade(session, device_id, UPGRADE, host)
         return self._refused(session, device_id, answer["log"]) if answer["state"] == "refused" else answer
 
-    def _upgrade(self, session, device_id, command):
-        """Runs sysupgrade and watches it: {"state": "rebooting"} or {"state": "refused", "log"} (nothing written)."""
+    def _upgrade(self, session, device_id, command, host=""):
+        """Runs sysupgrade and watches it: {"state": "rebooting"} or {"state": "refused", "log"} (nothing written).
+        Every look tells the window the camera's real step (upgrade_progress); after sysupgrade's RAM hand-off (SSH
+        gone) its log is followed over HTTP where it serves it, until the camera reboots."""
         self._say.emit(device_id, "write")
         session.run(f"rm -f {LOG}; ( {command} > {LOG} 2>&1 & ) >/dev/null 2>&1; true")
         started = self._clock()
         ended = None  # since when sysupgrade has been gone while the camera still answers
+        live, log = {}, ""
         while self._clock() - started < WAIT_S:
             self._sleep(POLL_S)
             try:
-                code, out = session.run(f"cat {LOG} 2>/dev/null | tail -n 8; pidof sysupgrade >/dev/null")
+                code, out = session.run(f"cat {LOG} 2>/dev/null | tail -n 20; pidof sysupgrade >/dev/null")
             except Exception:  # noqa: BLE001 - the camera went away: it reboots into the new firmware
+                self._follow(device_id, host, log, live, started)
                 return {"state": "rebooting"}
+            log = str(out)
+            live = upgrade_progress.parse(log, live)
+            if live["text"]:
+                self._live.emit(device_id, dict(live))
             if code == 0:
                 ended = None
                 continue
-            text = str(out)
+            text = "\n".join(log.splitlines()[-8:])
             if any(w in text.lower() for w in REFUSED):
                 return {"state": "refused", "log": text}
             ended = self._clock() if ended is None else ended
@@ -341,6 +394,42 @@ class CameraReflash(QObject):
                 # sysupgrade ended and the camera never went away: nothing was flashed, whatever it said.
                 return {"state": "refused", "log": text}
         return {"state": "rebooting"}
+
+    def _follow(self, device_id, host, log, live, started):
+        """sysupgrade handed the flash to a RAM root (v1.0.92+: SSH ends there) and serves its log as a plain HTTP
+        stream at the addresses it printed: read here until the camera reboots, each new line told to the window.
+        Nothing is sent to the camera but one GET; nothing happens when it printed no address (older builds)."""
+        urls = upgrade_progress.follow_urls(log)
+        if not host or not urls:
+            return
+        port = next((int(p or 80) for addr, p in urls if addr == host), int(urls[0][1] or 80))
+        tried = self._clock()
+        conn = None
+        while conn is None:
+            try:
+                conn = socket.create_connection((host, port), timeout=5)
+            except OSError:
+                if self._clock() - tried >= FOLLOW_CONNECT_S or self._clock() - started >= WAIT_S:
+                    return
+                self._sleep(1.0)
+        told, buffer = 0.0, ""
+        try:
+            conn.sendall(f"GET / HTTP/1.0\r\nHost: {host}\r\n\r\n".encode())
+            conn.settimeout(FOLLOW_QUIET_S)
+            while self._clock() - started < WAIT_S:
+                data = conn.recv(4096)
+                if not data:
+                    break  # the camera rebooted
+                buffer = (buffer + data.decode("utf-8", "replace"))[-4000:]
+                body = buffer.split("\r\n\r\n", 1)[-1]
+                live = upgrade_progress.parse(body, live)
+                if live["text"] and (self._clock() - told >= LIVE_EVERY_S or live["stage"] == "reboot"):
+                    told = self._clock()
+                    self._live.emit(device_id, dict(live))
+        except OSError:
+            pass  # quiet too long or cut off: the camera reboots
+        finally:
+            conn.close()
 
     def _refused(self, session, device_id, log):
         """sysupgrade wrote nothing: the pending flash is dropped and the camera's own reason is said."""

@@ -100,6 +100,7 @@ def exit_status(channel, timeout: float) -> int:
 
 
 REFUSED_PAUSE_S = 15.0  # a login the camera refused is not tried on it again this soon
+PUT_PIECE = 65536  # put(): written in pieces of this size when progress is wanted
 _refused: dict = {}
 _refused_lock = threading.Lock()
 
@@ -216,14 +217,21 @@ class CameraShell:
         )
         return code, output
 
-    def put(self, path: str, data: bytes, mode: int = 0o644):
-        """Writes a file on the camera through the shell (OpenIPC has no SFTP): a temp file, then moved."""
+    def put(self, path: str, data: bytes, mode: int = 0o644, progress=None):
+        """Writes a file on the camera through the shell (OpenIPC has no SFTP): a temp file, then moved.
+        progress(sent, total) is told after every piece (the firmware's «Передаю прошивку · N %»)."""
         tmp = f"{path}.new"
         camera_journal.note(self.host, f"запис файлу {path} ({len(data)} Б)", "")
         stdin, stdout, _stderr = self.client.exec_command(
             f"cat > {tmp} && chmod {mode:o} {tmp} && mv {tmp} {path}", timeout=self.timeout * 6
         )
-        stdin.write(data)
+        if progress is None:
+            stdin.write(data)
+        else:
+            view = memoryview(data)
+            for at in range(0, len(data), PUT_PIECE):
+                stdin.write(bytes(view[at : at + PUT_PIECE]))
+                progress(min(at + PUT_PIECE, len(data)), len(data))
         stdin.flush()
         stdin.channel.shutdown_write()
         if exit_status(stdout.channel, self.timeout * 6) != 0:

@@ -1333,6 +1333,14 @@ def run_ours_update(t, host, devices, prep, add, marks, shell, login, forget, pu
     )
     before = t.admin.state()
     boots, mark_before = before["boots"], before["flashMark"]
+    t.check("кроку «Перше налаштування» в оновленні немає", "claim" not in [x["key"] for x in add.steps], add.steps)
+    shown = []  # what the window said while the camera updated (owner, 2026-12-08: «реальні дії камери»)
+
+    def note():
+        if add.text and (not shown or shown[-1][0] != add.text):
+            shown.append((add.text, add.percent, add.detail))
+
+    add.changed.connect(note)
     add.confirm()
     t.check("камера прийняла оновлення й перезапускається", add.phase in ("reboot", "prepare"), (add.phase, add.text))
     # The router gave the camera another address meanwhile: the record still points at the old one.
@@ -1346,7 +1354,17 @@ def run_ours_update(t, host, devices, prep, add, marks, shell, login, forget, pu
         back,
     )
     pump(lambda: add.phase in ("done", "failed"), 300)
+    add.changed.disconnect(note)
     t.check("«✓ Прошивку оновлено»", add.phase == "done" and "Прошивку оновлено" in add.text, (add.phase, add.text))
+    texts = [x[0] for x in shown]
+    t.check(
+        "вікно показувало реальні дії камери: передача з %, запис, перезапуск, перевірка",
+        any(x.startswith("Передаю прошивку на камеру ·") for x in texts)
+        and any(x[0].startswith("Записую прошивку") or x[1] >= 0 for x in shown if not x[0].startswith("Передаю"))
+        and any("перезапускається" in x for x in texts)
+        and any(x.startswith("Перевіряю прошивку") for x in texts),
+        texts,
+    )
     t.check("станція сама знайшла камеру на новій адресі", devices.items[0].get("host") == host, devices.items[0])
     with shell(host, *login) as session:
         _, release = session.run(firmware_pin.RELEASE_COMMAND)

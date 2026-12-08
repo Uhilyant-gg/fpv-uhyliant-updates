@@ -68,6 +68,23 @@ if shot:
     v.grabWindow().save(shot)
 add2.knowsNot(); settle()
 assert find(root, "cameraAddReset")[0].property("visible") and not find(root, "cameraAddLogin")[0].property("visible")
+# «Оновити»: the camera's real step with its percent and its own line; no «Перше налаштування» step.
+add3, devices3, prepare3, reflash3, now3 = t.make_update()
+v.rootContext().setContextProperty("cameraAdd", add3)
+add3.update("c1"); add3.confirm()
+reflash3.finish(state="working", text="Записую прошивку у флеш-пам’ять", percent=45, detail="Written: 45% (3.1 of 6.8 MB)")
+settle()
+assert len(find(root, "cameraAddStep")) == 4, "no check, no first setup"
+assert find(root, "cameraAddProgress")[0].property("visible")
+assert find(root, "cameraAddDetail")[0].property("text") == "Written: 45% (3.1 of 6.8 MB)"
+shot = os.environ.get("CAMERA_UPDATE_SHOT")
+if shot:
+    v.grabWindow().save(shot)
+now3[0] = 20.0
+reflash3.finish(state="done", text="Камеру прошито")
+now3[0] = 47.0; add3._second(); settle()
+assert not find(root, "cameraAddProgress")[0].property("visible")
+assert find(root, "cameraAddText")[0].property("text") == "Камера перезапускається з новою прошивкою · 27 с"
 print("ok")
 """
 

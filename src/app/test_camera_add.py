@@ -559,3 +559,58 @@ def test_an_update_not_back_in_4_minutes_says_why_with_one_action_and_looks_agai
     assert devices.items[0]["onboardingState"] == "ready"
     add.act()
     assert add.phase == "reboot" and len(reflash.started) == 1, "looked for again, never flashed twice"
+
+
+# --- the camera's real steps (owner, 2026-12-08: «потрібно відображати реальні дії камери») --------------------------
+def test_update_steps_have_no_first_setup_and_the_write_shows_the_cameras_step():
+    add, devices, prepare, reflash, now = make_update()
+    add.update("c1")
+    assert "claim" not in states(add), "an update keeps the settings: no first setup step"
+    add.confirm()
+    reflash.finish(
+        state="working", text="Записую прошивку у флеш-пам’ять", percent=40, detail="Written: 40% (3 of 8 MB)"
+    )
+    assert add.text == "Записую прошивку у флеш-пам’ять" and add.percent == 40
+    assert add.detail == "Written: 40% (3 of 8 MB)"
+    reflash.finish(state="working", text="Камера зупиняє відео", detail="Stop services")
+    assert add.percent == -1, "no percent: a spinner"
+
+
+def test_after_the_flash_the_seconds_go_on_then_found_then_checked():
+    add, devices, prepare, reflash, now = make_update()
+    add.update("c1")
+    add.confirm()
+    now[0] = 10.0
+    reflash.finish(state="done", text="Камеру прошито")
+    now[0] = 35.0
+    assert add.phase == "reboot" and add.text == "Камера перезапускається з новою прошивкою · 25 с"
+    assert "30–90 с" in add.detail and add.percent == -1
+    now[0] = 10.0 + camera_add.REFIND_AFTER_S + 5
+    assert add.text.startswith("Камера ще не відповідає за адресою 192.168.1.10 · 45 с")
+    prepare.progress.emit("c1", "checked")
+    assert add.phase == "prepare" and add.text.startswith("Перевіряю прошивку v0.2.1 і готую камеру")
+    assert add.detail == "Камеру знайдено за адресою 192.168.1.10"
+
+
+def test_the_camera_looked_for_elsewhere_says_so_and_where_it_was_found():
+    found = {}
+
+    def refind(did, token, cancel):
+        return dict(found)
+
+    add, devices, prepare, reflash, now, setup, read, opened, copied = make_new(
+        token="00112233aabbccdd", setup={"192.168.1.10": None}, refind=refind
+    )
+    add.start("c1")
+    prepare.say("c1", "needs-flash")
+    add.confirm()
+    reflash.finish(state="done")
+    prepare.say("c1", "failed")
+    add._looking = True
+    assert "Шукаю камеру в мережах цього ПК" in add.text and "ssc30kq-imx335.local" in add.text
+    add._looking = False
+    now[0] = camera_add.REFIND_AFTER_S + 1
+    found.update(host="192.168.0.2", setup=False)
+    read["192.168.0.2"] = {"state": "ok", "token": "00112233aabbccdd"}
+    add.tick()
+    assert add.phase == "prepare" and add.detail == "Камеру знайдено за адресою 192.168.0.2"
