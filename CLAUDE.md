@@ -345,7 +345,12 @@
   it: handshake only, as before), then the rendezvous every 2 s, each address 3 s, for 60 s. e2e 10g+/10g++ measure
   the seconds. uh-meet moved from KV (~60 s to be seen elsewhere) to a Durable Object (owner «А»; tools/meet_worker
   wrangler.toml, same API/address; the OWNER deploys: `cd tools\meet_worker; npx wrangler deploy`; station and
-  firmware still work with the old KV worker, only slower). LATER: IPv6 as a type (camera kernel needs CONFIG_IPV6 first).
+  firmware still work with the old KV worker, only slower). Image v0.2.6 pinned (uhwg fast return #14 + IPv6 #15).
+  «IPv6» TYPE (owner «Увімкни ipv6», 2026-12-08; NOT released, NOT verified on hardware): for our firmware the «Адреса
+  камери» slot is «IPv6»: video udp://[PC public IPv6]:port (re-read every 1 s, written at once in flight), agent +
+  settings to the camera's global IPv6 (ip -6 addr), greyed with a reason when a side has none; receivers dual-stack;
+  a packet from the video port to the camera every 5 s opens routers' IPv6 firewalls. e2e 10g+++. Test day: inbound
+  UDP/SSH to the camera through Starlink's/the router's IPv6 firewall.
 - FC DATA OFF THE GUI THREAD (owner, 2026-12-07, «А» + «Б» after the station froze for 6 s under a Betaflight
   streaming its OSD; NOT released, goes into 2.0.63; NOT verified on hardware): fc_link parses MSP/CRSF in its reader
   thread (serial: serial_telemetry.BackgroundFeed), the readers tell the screen from the GUI thread ≤10×/s, MAVLink ≤20×/s;
