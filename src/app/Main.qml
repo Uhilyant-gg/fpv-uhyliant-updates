@@ -1029,8 +1029,6 @@ ApplicationWindow {
                 screenCount: Qt.application.screens.length
                 onMoveToScreenRequested: w.moveToNextScreen()
                 onOpenOsdSettings: w.openOsdSettings()
-                onLostRequested: if (!w.setupMode)
-                    lostConfirm.open()
                 onLeaveFlight: {
                     if (w.setupMode)
                         setupScreen.stop();
@@ -2272,14 +2270,21 @@ ApplicationWindow {
         anchors.centerIn: Overlay.overlay
         title: "Дрон втрачено?"
         standardButtons: Dialog.Cancel
-        readonly property string deviceId: devicesModel.activeId
+        // The camera that flew (owner, 2026-12-08: «Втрачено» is in «Підсумок польоту», after the flight screen).
+        property string deviceId: ""
+        property string deviceName: ""
+        function ask(id, name) {
+            deviceId = id;
+            deviceName = name;
+            open();
+        }
         Column {
             spacing: 14
             width: 420
             Text {
                 objectName: "lostConfirmText"
                 width: parent.width
-                text: "Камера «" + (devicesModel.activeName || "") + "» піде в архів як втрачена. Станція сама:\n• зупинить керування дроном через станцію;\n• запише останню точку дрона, хто й коли натиснув;\n• прибере камеру з мережі групи й перестане приймати її відео;\n• більше не підключатиметься до неї.\nПовернути камеру можна з архіву (її варто перепрошити)."
+                text: "Камера «" + (lostConfirm.deviceName || "") + "» піде в архів як втрачена. Станція сама:\n• зупинить керування дроном через станцію;\n• запише останню точку дрона, хто й коли натиснув;\n• прибере камеру з мережі групи й перестане приймати її відео;\n• більше не підключатиметься до неї.\nПовернути камеру можна з архіву (її варто перепрошити)."
                 color: fg
                 wrapMode: Text.Wrap
             }
@@ -2289,8 +2294,9 @@ ApplicationWindow {
                 onClicked: {
                     var id = lostConfirm.deviceId;
                     lostConfirm.close();
-                    cameraLost.markLost(id);  // first: the drone's last position is still on the track
-                    disconnectDevice();
+                    cameraLost.markLost(id);  // the drone's last position: kept from the flight
+                    if (connected && devicesModel.activeId === id)
+                        disconnectDevice();
                     homePanel.openArchive();  // the archive card says what was done
                 }
                 contentItem: Text {
@@ -2412,6 +2418,32 @@ ApplicationWindow {
                 }
                 Item {
                     Layout.fillWidth: true
+                }
+                // «Втрачено» (owner, 2026-12-08): here, after the flight, not on the flight bar.
+                Button {
+                    objectName: "flightSummaryLost"
+                    readonly property string cameraId: blackBox.lastSummary.cameraId || ""
+                    visible: cameraId !== "" && !devicesModel.archivedItems.some(function (d) { return d.id === cameraId; })
+                    text: "⚠ Втрачено"
+                    font.bold: true
+                    onClicked: {
+                        flightSummaryPopup.close();
+                        lostConfirm.ask(cameraId, blackBox.lastSummary.camera || "");
+                    }
+                    contentItem: Text {
+                        text: parent.text
+                        font: parent.font
+                        color: "white"
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                    background: Rectangle {
+                        radius: 7
+                        color: parent.hovered ? Qt.darker(theme.bad, 1.2) : theme.bad
+                    }
+                    HoverHint {
+                        text: "Дрон втрачено: станція спершу перепитає, потім зупинить керування через станцію, запише останню точку польоту, відправить камеру в архів і закриє їй доступ."
+                    }
                 }
                 Button {
                     objectName: "flightSummaryClose"

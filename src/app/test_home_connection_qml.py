@@ -244,7 +244,7 @@ def single_shot(delay, callback):
         devices.setActive('c1')
         lost_dialog = window.findChild(QObject, 'lostConfirm')
         assert lost_dialog.property('title') == 'Дрон втрачено?'
-        lost_dialog.open()
+        lost_dialog.ask('c1', 'Кам')  # from «Підсумок польоту» (owner, 2026-12-08)
         app.processEvents()
         window.findChild(QObject, 'lostConfirmYes').clicked.emit()
         app.processEvents()

@@ -419,7 +419,7 @@ Rectangle {
    Layout.maximumWidth: 240
   }
   // Setting up the flight screen (owner, 2026-12-05, option «А»): no panel over the video, the OSD settings sit
-  // where «⚠ Втрачено» is in a flight (there is no drone to lose).
+  // beside «⏏ Вийти».
   BarButton {
    objectName: "setupOsd"
    visible: typeof setupScreen !== "undefined" && setupScreen !== null && setupScreen.active
@@ -427,18 +427,7 @@ Rectangle {
    onClicked: root.openOsdSettings()
    HoverHint { text: "Розставити OSD, вибрати пресет, задати пороги попереджень." }
   }
-  // «⚠ Втрачено» beside «⏏ Вийти» (owner, «Тести 2.0.49» test 16, option А): out of the preset menu, red,
-  // the same confirmation. Not while setting up the flight screen: there is no drone (owner, 2026-12-05).
-  BarButton {
-   objectName: "flightBarLost"
-   visible: !(typeof setupScreen !== "undefined" && setupScreen !== null && setupScreen.active)
-   text: root.compact ? "⚠" : "⚠ Втрачено"
-   font.bold: true
-   onClicked: root.lostRequested()
-   contentItem: Text { text: parent.text; font: parent.font; color: "white"; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-   background: Rectangle { radius: 7; color: parent.hovered ? Qt.darker(theme.bad, 1.2) : theme.bad; border.color: root.red }
-   HoverHint { text: "Дрон втрачено: станція спершу перепитає, потім зупинить керування через станцію, запише останню точку, відправить камеру в архів і закриє їй доступ." }
-  }
+  // «⚠ Втрачено» left the bar for «Підсумок польоту» (owner, 2026-12-08): Main.qml flightSummaryLost.
   // No flight-screen menu (owner, 2026-12-02): everything it held is on the screen; leaving is one button.
   BarButton {
    objectName: "flightBarLeave"

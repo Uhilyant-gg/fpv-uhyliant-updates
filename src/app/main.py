@@ -933,7 +933,7 @@ def main():
         device_id = d.activeId
         kind = connections.selected.get(device_id, '')
         label = next((t['label'] for t in connections.types if t.get('key') == kind), kind)
-        return {'camera': d.activeName, 'link': label, 'station': WINDOW_TITLE}
+        return {'camera': d.activeName, 'cameraId': device_id, 'link': label, 'station': WINDOW_TITLE}
 
     black_box = BlackBoxRuntime(flight_sample, flight_header)
     from map_marks import MapMarksRuntime
@@ -942,7 +942,7 @@ def main():
     from flight_track import FlightTrackRuntime
 
     flight_track = FlightTrackRuntime(telemetry)
-    camera_lost._track = flight_track  # «Втрачено» notes the drone's last position from it
+    camera_lost.watch(flight_track)  # «Втрачено» notes the drone's last position from it, also after the flight
     from wind import WindRuntime
 
     wind_runtime = WindRuntime(telemetry, fallback=lambda: starlink_dish.position)
