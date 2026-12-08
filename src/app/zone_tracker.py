@@ -10,13 +10,16 @@ the station keeps looking for the patch over the whole frame now and then and go
 back. A new right click aims anew.
 
 Frames come from the main video's decoder thread (LowLatencyPlayer, primary): only the newest waits, the work
-runs in this module's own thread, never on the GUI thread.
+runs in this module's own thread, never on the GUI thread. Each place found is kept with its frame's time; the zone
+window says which frame it shows (FrameMirror.mirrored → showFrame) and gets that frame's place, so its picture and
+its cut always belong to one frame (owner, 2026-12-08: the zone shook while the drone swayed on the spot).
 """
 
 from __future__ import annotations
 
 import threading
 import time
+from collections import OrderedDict
 
 from PySide6.QtCore import Property, QObject, Signal, Slot
 
@@ -35,9 +38,25 @@ LOST_AFTER = 4  # weak frames in a row before the target counts as lost
 FIND_AGAIN = 0.85  # a whole-frame match this sure brings a lost target back
 FIND_EVERY = 3  # while lost, the whole frame is searched every N-th frame
 LEARN = 0.12  # how much of the new look the patch takes in a sure frame
-SMOOTH = 0.55  # the zone's middle moves this part of the way to the found point each frame
+# Steadying the zone (owner, 2026-12-08: «при зависанні потрібно прибрати тряску зображення в вікні призумлювання»).
+# His recording: hanging on the spot the drone sways (the picture moves by up to 13 working px a frame); the zone's
+# picture stands still only when its cut follows the ground exactly, in the very frame it shows. What must NOT move
+# the zone is the match's own error: a few hundredths of a pixel on textured ground, but pixels along a long edge
+# (only the way across it is sure; the zone slid along a door's edge by tens of pixels). So the zone's middle takes in
+# a difference within the match's own error only slowly and any bigger one at once.
+STILL_GAIN = 0.03  # a difference within the match's error moves the zone by this part of it a frame
+ERROR_IN = 3.0  # differences up to this many errors of the match are its error (both directions together)
+ERROR_OUT = 5.0  # from this many on the ground really moved: the zone goes there at once
+ERROR_K = 0.08  # the match's error ≈ ERROR_K·√((1 − score) / curvature) (measured on made-up ground with noise)
+ERROR_MIN = 0.05  # working pixels
+ERROR_MAX = 3.0
+SLIDE_STEPS = (2.0, 4.0, 8.0, 16.0)  # how far along its flattest direction the match is tried (working px)
+SLIDE_DROP = 0.01  # the score falls less than this (or than twice the match's own 1 − score) = it could be there too
+RIDGE = 16.0  # the match slides this far with the same score: a plain edge, nothing known along it
+NEAR = 1e-5  # among matches as good (an edge), the one nearest where it should be wins: score − NEAR·distance²
 FLAT = 4.0  # a patch whose brightness varies less than this (0..255) has nothing to follow
-NOTIFY_S = 1 / 30  # the screen is told at most this often
+SYNCED_S = 0.5  # the zone window said which frame it shows this recently: its place follows that frame
+KEEP = 32  # places of the newest frames kept for the zone window's frame
 
 
 def _ncc(image, templ):
@@ -62,18 +81,109 @@ def _ncc(image, templ):
     return np.where(norm > 1e-6, corr / np.maximum(norm, 1e-6), 0.0)
 
 
-def _peak(score) -> tuple[float, float, float]:
-    """The best place (y, x) with a sub-pixel touch, and its score."""
-    iy, ix = np.unravel_index(int(np.argmax(score)), score.shape)
+def _peak(score, near=None):
+    """The best place (y, x) to a fraction of a pixel, its score, and its error: (error across the surest direction,
+    working px; two (unit direction (x, y), how many times bigger the error is along it)), from the peak's shape.
+    `near` (y, x): where it should be; of places that match as well (along an edge) the nearest one is taken."""
+    pick = score
+    if near is not None:
+        ys = (np.arange(score.shape[0]) - near[0]) ** 2
+        xs = (np.arange(score.shape[1]) - near[1]) ** 2
+        pick = score - NEAR * (ys[:, None] + xs[None, :])
+    iy, ix = np.unravel_index(int(np.argmax(pick)), score.shape)
     best = float(score[iy, ix])
+    error = (ERROR_MAX, [((1.0, 0.0), 1.0), ((0.0, 1.0), 1.0)])
+    if not (0 < iy < score.shape[0] - 1 and 0 < ix < score.shape[1] - 1):
+        return float(iy), float(ix), best, error
+    n = score[iy - 1 : iy + 2, ix - 1 : ix + 2].astype(np.float64)
+    gx, gy = (n[1, 2] - n[1, 0]) / 2, (n[2, 1] - n[0, 1]) / 2
+    hxx, hyy = n[1, 2] - 2 * n[1, 1] + n[1, 0], n[2, 1] - 2 * n[1, 1] + n[0, 1]
+    hxy = (n[2, 2] - n[2, 0] - n[0, 2] + n[0, 0]) / 4
+    curv = -np.array([[hxx, hxy], [hxy, hyy]])  # positive at a peak: how fast the match falls off
+    vals, vecs = np.linalg.eigh(curv)
+    if vals[1] > 1e-9:
+        across = min(max(ERROR_K * (max(1.0 - best, 1e-4) / float(vals[1])) ** 0.5, ERROR_MIN), ERROR_MAX)
+        u = (float(vecs[0, 1]), float(vecs[1, 1]))  # the surest way (across an edge)
+        v = (float(vecs[0, 0]), float(vecs[1, 0]))  # the flattest way (along an edge)
+        slide = _slide(score, iy, ix, v, best)
+        error = (across, [(u, 1.0), (v, float("inf") if slide >= RIDGE else max(1.0, slide / 2 / across))])
+    if vals[0] > 1e-9:  # a true peak: one Newton step to its top
+        dx, dy = np.linalg.solve(curv, np.array([gx, gy]))
+    else:  # a ridge (an edge): only across it, one direction at a time
+        dx = 0.0 if hxx > -1e-9 else gx / -hxx
+        dy = 0.0 if hyy > -1e-9 else gy / -hyy
+    return iy + max(-0.5, min(0.5, float(dy))), ix + max(-0.5, min(0.5, float(dx))), best, error
 
-    def refine(a, b, c):
-        d = a - 2 * b + c
-        return 0.0 if abs(d) < 1e-9 else max(-0.5, min(0.5, 0.5 * (a - c) / d))
 
-    dy = refine(score[iy - 1, ix], best, score[iy + 1, ix]) if 0 < iy < score.shape[0] - 1 else 0.0
-    dx = refine(score[iy, ix - 1], best, score[iy, ix + 1]) if 0 < ix < score.shape[1] - 1 else 0.0
-    return iy + dy, ix + dx, best
+def _slide(score, iy, ix, v, best) -> float:
+    """How far (working px) the match can slide from its peak along direction v with almost the same score."""
+    h, w = score.shape
+    drop = max(SLIDE_DROP, 2.0 * (1.0 - best))
+    slid = 0.0
+    for d in SLIDE_STEPS:
+        for sign in (1.0, -1.0):
+            y, x = iy + sign * d * v[1], ix + sign * d * v[0]
+            if not (0 <= y < h - 1 and 0 <= x < w - 1):
+                continue
+            y0, x0 = int(y), int(x)
+            fy, fx = y - y0, x - x0
+            near = (
+                score[y0, x0] * (1 - fx) * (1 - fy)
+                + score[y0, x0 + 1] * fx * (1 - fy)
+                + score[y0 + 1, x0] * (1 - fx) * fy
+                + score[y0 + 1, x0 + 1] * fx * fy
+            )
+            if best - float(near) < drop:
+                slid = d
+    return slid
+
+
+def _patch_sub(frame, cx, cy):
+    """The PATCH×PATCH patch with its middle at (cx, cy), to a fraction of a pixel (bilinear)."""
+    h, w = frame.shape
+    x0 = min(max(cx - PATCH / 2, 0.0), w - PATCH - 1.0)
+    y0 = min(max(cy - PATCH / 2, 0.0), h - PATCH - 1.0)
+    ix, iy = int(x0), int(y0)
+    fx, fy = x0 - ix, y0 - iy
+    a = frame[iy : iy + PATCH + 1, ix : ix + PATCH + 1]
+    top = a[:-1, :-1] * (1 - fx) + a[:-1, 1:] * fx
+    bottom = a[1:, :-1] * (1 - fx) + a[1:, 1:] * fx
+    return top * (1 - fy) + bottom * fy
+
+
+class SteadyPoint:
+    """The zone's middle (working pixels): follows the found point exactly, stands through the match's own error.
+
+    A difference within ERROR_IN errors of the match (measured in each direction: along an edge the error is wide)
+    is taken in by STILL_GAIN only, from ERROR_OUT errors on all of it at once (no lag behind a real move, none behind
+    a sway), smoothly between. Along a plain edge the match slides anywhere with the same score: that part of the
+    difference is not taken at all (`ridge`)."""
+
+    def __init__(self, x: float, y: float):
+        self.pos = np.array([x, y], dtype=np.float64)
+        self.error = None  # smoothed error of the match, working px (the first match's own at first)
+        self.ridge = False  # the last match was a plain edge: only the way across it counted
+
+    def update(self, x: float, y: float, error=None):
+        across, directions = error or (ERROR_MAX, [((1.0, 0.0), 1.0), ((0.0, 1.0), 1.0)])
+        self.error = across if self.error is None else self.error + 0.3 * (across - self.error)
+        diff = np.array([x, y]) - self.pos
+        parts = []
+        self.ridge = False
+        for u, k in directions:
+            u = np.asarray(u, dtype=np.float64)
+            if k == float("inf"):  # nothing known this way
+                diff = diff - float(diff @ u) * u
+                self.ridge = True
+            else:
+                parts.append(float(diff @ u) / (self.error * k))
+        # one measure for both directions: a real move is followed whole, never split into a followed part and a
+        # held part
+        r = float(np.sqrt(sum(p * p for p in parts)))
+        t = min(max((r - ERROR_IN) / (ERROR_OUT - ERROR_IN), 0.0), 1.0)
+        gain = STILL_GAIN + (1 - STILL_GAIN) * t * t * (3 - 2 * t)
+        self.pos = self.pos + gain * diff
+        return float(self.pos[0]), float(self.pos[1])
 
 
 class ZoneTracker:
@@ -85,8 +195,10 @@ class ZoneTracker:
     def reset(self):
         self._templ = None  # zero-mean float patch, the current look
         self._first = None  # the look at the click, for finding it again
-        self._pos = None  # the patch's middle, working pixels (x, y)
-        self._vel = (0.0, 0.0)
+        self._pos = None  # the patch's middle, working pixels (x, y): steadied
+        self._steady = None  # SteadyPoint of the patch's middle
+        self._found = None  # where the next search starts from (the zone's middle, working px)
+        self._vel = (0.0, 0.0)  # how the zone's middle moves a frame
         self._shown = None  # the smoothed middle, fractions of the frame
         self._shape = None
         self._weak = 0
@@ -132,6 +244,8 @@ class ZoneTracker:
         self._templ = patch - patch.mean()
         self._first = self._templ.copy()
         self._pos = (x0 + PATCH / 2, y0 + PATCH / 2)
+        self._steady = SteadyPoint(*self._pos)
+        self._found, self._vel = self._pos, (0.0, 0.0)
         self._shape = frame.shape
         self.lost = False
 
@@ -143,15 +257,15 @@ class ZoneTracker:
         x1 = min(w, int(cx + PATCH / 2 + radius) + 1)
         y1 = min(h, int(cy + PATCH / 2 + radius) + 1)
         if x1 - x0 < PATCH or y1 - y0 < PATCH:
-            return cx, cy, -1.0
-        py, px, best = _peak(_ncc(frame[y0:y1, x0:x1], self._templ))
-        return x0 + px + PATCH / 2, y0 + py + PATCH / 2, best
+            return cx, cy, -1.0, None
+        near = (cy - PATCH / 2 - y0, cx - PATCH / 2 - x0)
+        py, px, best, error = _peak(_ncc(frame[y0:y1, x0:x1], self._templ), near)
+        return x0 + px + PATCH / 2, y0 + py + PATCH / 2, best, error
 
     def _find_again(self, frame):
-        h, w = frame.shape
         best = (0.0, 0.0, -1.0)
         for templ in (self._templ, self._first):
-            py, px, score = _peak(_ncc(frame, templ))
+            py, px, score, _ = _peak(_ncc(frame, templ))
             if score > best[2]:
                 best = (px + PATCH / 2, py + PATCH / 2, score)
         return best
@@ -178,22 +292,24 @@ class ZoneTracker:
             self.score = score
             if score < FIND_AGAIN:
                 return self._shown
-            self.lost, self._weak, self._vel = False, 0, (0.0, 0.0)
-            self._pos = (x, y)
+            self.lost, self._weak = False, 0
+            self._pos = self._found = (x, y)
+            self._vel = (0.0, 0.0)
+            self._steady = SteadyPoint(x, y)
             self._shown = ((x + self._offset[0]) / w, (y + self._offset[1]) / h)
             return self._shown
-        px, py = self._pos
+        px, py = self._found
         guess_x, guess_y = px + self._vel[0], py + self._vel[1]
         if guess_x < margin or guess_y < margin or guess_x > w - margin or guess_y > h - margin:
             # the ground leaves the frame: the patch no longer fits, whatever matches at the edge is not it
             self.lost = True
             self._since_search = 0
             return self._shown
-        x, y, score = self._search(frame, guess_x, guess_y, RADIUS)
+        x, y, score, error = self._search(frame, guess_x, guess_y, RADIUS)
         if score < WEAK:  # a jolt: look wider once
-            x2, y2, score2 = self._search(frame, px, py, RADIUS * 2)
+            x2, y2, score2, error2 = self._search(frame, px, py, RADIUS * 2)
             if score2 > score:
-                x, y, score = x2, y2, score2
+                x, y, score, error = x2, y2, score2, error2
         self.score = score
         if x < margin + 0.5 or y < margin + 0.5 or x > w - margin - 0.5 or y > h - margin - 0.5:
             self.lost = True  # the patch touches the frame's edge: the ground is leaving it
@@ -206,15 +322,22 @@ class ZoneTracker:
                 self._since_search = 0
             return self._shown
         self._weak = 0
-        self._vel = (0.6 * (x - px) + 0.4 * self._vel[0], 0.6 * (y - py) + 0.4 * self._vel[1])
-        self._pos = (x, y)
+        self._pos = self._steady.update(x, y, error)
+        # the next search starts from where the zone stands, moved as it moves (never from a point slid along an edge)
+        self._vel = (0.6 * (self._pos[0] - px) + 0.4 * self._vel[0], 0.6 * (self._pos[1] - py) + 0.4 * self._vel[1])
+        self._found = self._pos
         if score >= GOOD:
-            patch, _, _ = self._patch_at(frame, x, y)
+            # the new look is taken to a fraction of a pixel: where it was found across an edge, where the zone
+            # stands along it (only the way across is sure there): the patch never creeps along an edge
+            (ux, uy), _ = error[1][0]
+            if not self._steady.ridge:  # sure every way
+                lx, ly = x, y
+            else:
+                across = (x - self._pos[0]) * ux + (y - self._pos[1]) * uy
+                lx, ly = self._pos[0] + across * ux, self._pos[1] + across * uy
+            patch = _patch_sub(frame, lx, ly)
             self._templ = (1 - LEARN) * self._templ + LEARN * (patch - patch.mean())
-        # smoothed against the jitter of the match, but moved along with the ground first (no lag behind it)
-        sx, sy = self._shown[0] + self._vel[0] / w, self._shown[1] + self._vel[1] / h
-        tx, ty = (x + self._offset[0]) / w, (y + self._offset[1]) / h
-        self._shown = (sx + SMOOTH * (tx - sx), sy + SMOOTH * (ty - sy))
+        self._shown = ((self._pos[0] + self._offset[0]) / w, (self._pos[1] + self._offset[1]) / h)
         return self._shown
 
 
@@ -247,7 +370,9 @@ class ZoneTrackerRuntime(QObject):
         self._aim = None
         self._state = {"x": 0.5, "y": 0.5, "following": False, "lost": False}
         self._published = dict(self._state)
-        self._last_notify = 0.0
+        self._places = OrderedDict()  # frame time (µs) → the zone's state found in that frame, newest last
+        self._showing = None  # the frame time the zone window shows, waiting for its place
+        self._synced_at = -1.0  # when the zone window last said which frame it shows
         self._shown = {"valid": False, "x": 0.0, "y": 0.0, "w": 0.0, "h": 0.0}
         self._thread = None
         self._stop = False
@@ -264,15 +389,16 @@ class ZoneTrackerRuntime(QObject):
             return
         if gray is None:
             return
+        when = int(frame.time * 1_000_000) if frame.time is not None else None  # as the shown QVideoFrame's startTime
         with self._lock:
-            self._frame = gray
+            self._frame = (gray, when)
         self._wake.set()
 
-    def offer_gray(self, gray):
-        """The tests: a gray frame straight in."""
+    def offer_gray(self, gray, when=None):
+        """The tests: a gray frame straight in (its time in µs, as the shown frame's startTime)."""
         if self._active and AVAILABLE:
             with self._lock:
-                self._frame = gray.astype(np.float32)
+                self._frame = (gray.astype(np.float32), when)
             self._wake.set()
 
     # --- the tracker's own thread --------------------------------------------------------------------
@@ -287,6 +413,7 @@ class ZoneTrackerRuntime(QObject):
                 self._tracker.aim(*aim)
             if frame is None or self._stop:
                 continue
+            frame, when = frame
             pos = self._tracker.update(frame)
             if pos is None:
                 continue
@@ -298,6 +425,11 @@ class ZoneTrackerRuntime(QObject):
             }
             with self._lock:
                 self._state = state
+                if when is not None:
+                    self._places[when] = state
+                    self._places.move_to_end(when)
+                    while len(self._places) > KEEP:
+                        self._places.popitem(last=False)
             self._moved.emit()
 
     def _ensure_thread(self):
@@ -308,23 +440,55 @@ class ZoneTrackerRuntime(QObject):
 
     # --- on the GUI thread ----------------------------------------------------------------------------------
     def _publish(self):
+        """A place was found. The zone window follows its own frames: only the place of the frame it shows."""
+        if time.monotonic() - self._synced_at < SYNCED_S:
+            if self._showing is not None:
+                self._show_place(self._showing)
+            return
         with self._lock:
             state = dict(self._state)
-        now = time.monotonic()
-        flags_changed = (state["following"], state["lost"]) != (self._published["following"], self._published["lost"])
-        if not flags_changed and now - self._last_notify < NOTIFY_S:
-            return
-        self._last_notify = now
+        self._tell(state)
+
+    def _tell(self, state):
         if state != self._published:
             self._published = state
             self.changed.emit()
+
+    def _show_place(self, when) -> bool:
+        """The zone takes the place found in the frame `when` (or the newest one found before it): False when none
+        is found yet (it waits for it)."""
+        with self._lock:
+            state = self._places.get(when)
+            if state is None:
+                earlier = [t for t in self._places if t <= when]
+                newer = any(t > when for t in self._places)
+                # a frame never looked at (the tracker took a newer one): the nearest place before it
+                state = self._places[max(earlier)] if earlier and newer else None
+        if state is None:
+            return False
+        self._showing = None
+        self._tell(dict(state))
+        return True
+
+    @Slot("qint64")
+    def showFrame(self, when):
+        """The zone window shows the main video's frame with this startTime (µs): its place now, or when found."""
+        when = int(when)
+        if when < 0:  # a frame without its time: the newest place, as before
+            return
+        self._synced_at = time.monotonic()
+        if not self._show_place(when):
+            self._showing = when
 
     def aim(self, fx: float, fy: float):
         """The pilot right-clicked (fractions of the main video's frame): follow the ground there."""
         with self._lock:
             self._aim = (float(fx), float(fy))
             self._frame = None
+            self._places.clear()  # places of the old aim never come back
             self._state = {"x": float(fx), "y": float(fy), "following": False, "lost": False}
+        self._showing = None
+        self._synced_at = -1.0
         self._published = dict(self._state)
         self.changed.emit()
         self._wake.set()

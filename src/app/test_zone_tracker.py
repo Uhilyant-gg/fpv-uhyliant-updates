@@ -91,6 +91,76 @@ def test_follows_through_a_slow_turn_and_a_descent():
     assert errors[-1] < 8, errors[-5:]
 
 
+def _hover(shake, steps=150, seed=3, ground=None, noise=3.0):
+    """The drone hangs on one spot: the picture sways by up to `shake` working px every frame, the camera adds grain.
+    Returns, frame by frame (working px): where the zone stands and how far the clicked ground is from it."""
+    ground = _ground() if ground is None else ground
+    rng = np.random.default_rng(seed)
+    tracker = zt.ZoneTracker()
+    tracker.aim(0.5, 0.5)
+    tracker.update(_view(ground, 600, 600))
+    places, misses = [], []
+    for _ in range(steps):
+        cx, cy = 600 + rng.uniform(-shake, shake), 600 + rng.uniform(-shake, shake)
+        pos = tracker.update(_view(ground, cx, cy, noise=noise, rng=rng))
+        truth = _where(600, 600, cx, cy)
+        places.append((pos[0] * W, pos[1] * H))
+        misses.append(((pos[0] - truth[0]) * W, (pos[1] - truth[1]) * H))
+    return tracker, np.array(places), np.array(misses)
+
+
+def test_hovering_zone_picture_stands_while_the_drone_sways():
+    # owner, 2026-12-08: «при зависанні потрібно прибрати тряску зображення в вікні призумлювання». His recording:
+    # the hanging drone sways, the zone must follow the ground exactly so its picture stands
+    tracker, _, misses = _hover(2.0)
+    assert not tracker.lost
+    settled = misses[10:]
+    jerk = np.abs(np.diff(settled, axis=0))
+    assert jerk.max() < 0.3, jerk.max()  # what moves inside the zone from frame to frame
+    assert np.abs(settled).max() < 0.3, np.abs(settled).max()
+
+
+def test_zone_stands_on_a_still_grainy_picture():
+    # a still drone, a lot of grain: the match's own error never moves the zone
+    tracker, places, _ = _hover(0.0, noise=12.0)
+    steps = np.abs(np.diff(places[10:], axis=0))
+    assert steps.max() < 0.3, steps.max()
+    assert np.ptp(places[10:], axis=0).max() < 0.3
+
+
+def test_zone_does_not_slide_along_an_edge_while_hovering():
+    # the owner's recording: a long bright edge in the zone, the zone slid along it by tens of pixels
+    ys, xs = np.mgrid[0:1200, 0:1200].astype(float)
+    rng = np.random.default_rng(5)
+    edge = np.where(ys + 0.15 * xs > 690, 200.0, 70.0) + rng.normal(0, 6, (1200, 1200))  # a slanted edge, grainy
+    for _ in range(2):
+        edge = (edge + np.roll(edge, 1, 0) + np.roll(edge, -1, 0) + np.roll(edge, 1, 1) + np.roll(edge, -1, 1)) / 5
+    tracker, places, misses = _hover(1.0, steps=200, ground=edge, noise=4.0)
+    across = np.array([0.15, 1.0]) / np.hypot(0.15, 1.0)
+    along = np.array([1.0, -0.15]) / np.hypot(1.0, 0.15)
+    settled = misses[10:]
+    # across the edge the zone follows the sway as exactly as a grainy soft edge can be matched (≈0.1 px)
+    assert (settled @ across).std() < 0.25 and np.abs(settled @ across).max() < 1.0
+    assert np.ptp(places[10:] @ along) < 1.0  # along it, where nothing tells, it stands (was: slid by tens of px)
+
+
+def test_zone_keeps_up_with_fast_motion():
+    # 20 working px a frame (a quick sideways move): the zone is never more than one frame behind
+    ground = _ground()
+    tracker = zt.ZoneTracker()
+    tracker.aim(0.85, 0.5)
+    tracker.update(_view(ground, 600, 600))
+    gx = 600 + 0.35 * W
+    for i in range(1, 12):
+        cx = 600 + 20.0 * i
+        pos = tracker.update(_view(ground, cx, 600))
+        truth = _where(gx, 600, cx, 600)
+        assert not tracker.lost, i
+        assert abs(pos[0] - truth[0]) * W <= 20.0, (i, (pos[0] - truth[0]) * W)
+        if i >= 3:
+            assert abs(pos[0] - truth[0]) * W < 2.0, (i, (pos[0] - truth[0]) * W)
+
+
 def test_point_out_of_the_frame_is_lost_and_the_zone_stands_still():
     # flies away quickly to the right: the clicked ground leaves the frame on the left
     tracker, errors = _fly(60, velocity=(5.0, 0.0), click=(0.25, 0.5))
@@ -170,6 +240,36 @@ def test_runtime_follows_off_the_gui_thread(qapp):
         assert runtime.following and not runtime.lost
         runtime.set_active(False)
         assert not runtime.following
+    finally:
+        runtime.shutdown()
+
+
+def test_zone_moves_with_the_very_frame_it_shows(qapp):
+    # the zone's picture is frame N of the main video: its place must be the one found in frame N, not in the frame
+    # decoded after it (a sway of 10 px a frame at the zone's zoom = a jerk of the whole picture)
+    runtime = zt.ZoneTrackerRuntime()
+    ground = _ground()
+    try:
+        runtime.set_active(True, 0.5, 0.5)
+        runtime.offer_gray(_view(ground, 600, 600), 0)
+        _wait(qapp, lambda: runtime.following)
+        runtime.showFrame(0)
+        start = runtime.x
+        # two frames decoded (the ground slides 10 px a frame), the screen still shows the first
+        runtime.offer_gray(_view(ground, 590, 600), 33_000)
+        _wait(qapp, lambda: False, 0.1)
+        runtime.offer_gray(_view(ground, 580, 600), 66_000)
+        _wait(qapp, lambda: False, 0.1)
+        assert runtime.x == pytest.approx(start), "the zone waits for its frame"
+        runtime.showFrame(33_000)
+        assert (runtime.x - start) * W == pytest.approx(10, abs=0.5)
+        runtime.showFrame(66_000)
+        assert (runtime.x - start) * W == pytest.approx(20, abs=0.5)
+        # a frame shown before its place is found: the zone moves the moment it is found
+        runtime.showFrame(99_000)
+        runtime.offer_gray(_view(ground, 570, 600), 99_000)
+        _wait(qapp, lambda: (runtime.x - start) * W > 29)
+        assert (runtime.x - start) * W == pytest.approx(30, abs=0.5)
     finally:
         runtime.shutdown()
 
