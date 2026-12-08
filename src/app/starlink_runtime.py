@@ -15,6 +15,7 @@ from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
 import starlink_dish as sd
 import starlink_mount as sm
+from qml_safe import plain
 from starlink_safety import StarlinkUpdateGate
 
 POLL_MS = 3000
@@ -92,7 +93,7 @@ class StarlinkRuntime(QObject):
 
     @Property("QVariantMap", notify=changed)
     def status(self):
-        return dict(self._data)
+        return plain(self._data)
 
     @Property(str, notify=changed)
     def reason(self):
@@ -102,7 +103,7 @@ class StarlinkRuntime(QObject):
     @Property("QVariantMap", notify=changed)
     def position(self):
         """The dish's (the drone's) position when Starlink gives it: {lat, lon, alt}; else empty."""
-        return dict(self._position)
+        return plain(self._position)
 
     @Property("QVariantMap", notify=changed)
     def mount(self):
@@ -110,13 +111,15 @@ class StarlinkRuntime(QObject):
         samples, needed}."""
         saved = self._mount_store.get(self._device_id())
         angle, source = (saved['manual'], 'manual') if saved['manual'] is not None else (saved['auto'], 'auto')
-        return {
-            'angle': -1 if angle is None else angle,
-            'source': source if angle is not None else '',
-            'autoAngle': -1 if saved['auto'] is None else saved['auto'],
-            'samples': max(e.samples for e in self._estimators.values()),
-            'needed': sm.MIN_SAMPLES,
-        }
+        return plain(
+            {
+                'angle': -1 if angle is None else angle,
+                'source': source if angle is not None else '',
+                'autoAngle': -1 if saved['auto'] is None else saved['auto'],
+                'samples': max(e.samples for e in self._estimators.values()),
+                'needed': sm.MIN_SAMPLES,
+            }
+        )
 
     @Property(float, notify=changed)
     def droneHeading(self):
@@ -157,18 +160,18 @@ class StarlinkRuntime(QObject):
     @Property("QVariantMap", notify=changed)
     def skyMap(self):
         """The dish's sky map: {rows, cols, snr: [-1 not seen yet | 0…1 how clear]}; empty until it sends one."""
-        return dict(self._sky_map)
+        return plain(self._sky_map)
 
     @Property("QVariantMap", notify=changed)
     def safety(self):
-        return dict(self._safety)
+        return plain(self._safety)
 
     @Property("QVariantMap", notify=changed)
     def quality(self):
         """The link quality: pct (last minute), series (5 min), traffic; empty until the dish answers."""
         if not self._quality:
             return {}
-        return {**self._quality, "flightMb": round(self._flight_bytes / 1e6, 1)}
+        return plain({**self._quality, "flightMb": round(self._flight_bytes / 1e6, 1)})
 
     def _ask_history(self, host):
         if self._hist_busy or self._clock() - self._hist_at < HISTORY_EVERY_S:

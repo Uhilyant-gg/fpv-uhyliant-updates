@@ -248,3 +248,21 @@ def test_leaving_the_flight_screen_does_not_wait_for_a_slow_login():
     release.set()
     worker.join(2)
     assert failures and rt._session is None, "a login finished after the close is not kept"
+
+
+def test_a_huge_number_from_the_dish_never_breaks_the_screen(monkeypatch):
+    import sys
+
+    errors = []
+    monkeypatch.setattr(sys, "excepthook", lambda *exc: errors.append(exc[1]))
+    rt = make()
+    Shell.answers[sd.GET_STATUS] = msg(sd.DISH_GET_STATUS, status_message() + vint(1031, 2**64 - 30))
+    rt.setActive(True)
+    rt.poll()
+    assert rt.property("status")["secondsUntilRebootPossible"] == -30
+    rt._data = {**rt._data, "odd": 2**64 + 5}  # whatever else may come: still readable by Qt
+    rt._quality = {"pct": 99, "series": [{"q": 2**70}]}
+    for name in ("status", "position", "mount", "skyMap", "safety", "quality"):
+        rt.property(name)
+    assert not errors
+    assert rt.property("status")["odd"] == float(2**64 + 5)

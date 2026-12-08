@@ -252,3 +252,10 @@ def test_quality_from_the_dishs_own_history():
     assert q["pct"] == round((50 * 100 + 8 * 50) / 60)
     assert q["downMbps"] == 2.0 and q["upMbps"] == 0.5 and q["mb"] == round(2.5e6 * 300 / 8 / 1e6, 1)
     assert quality({"current": 0, "drop": []}) == {}
+
+
+def test_negative_int64_fields_are_read_as_negative_not_as_huge_numbers():
+    # protobuf sends a negative int64/int32 as a 10-byte varint ≥ 2**63 (2.0.65 closed on such a number)
+    s = sd.status(sd.decode(msg(1026, vint(1, 0) + vint(4, 2**64 - 1)) + vint(1031, 2**64 - 30)))
+    assert s["secondsUntilRebootPossible"] == -30
+    assert s["rebootScheduledUtc"] == -1

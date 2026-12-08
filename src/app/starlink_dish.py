@@ -114,8 +114,12 @@ def _double(fields, number, default=None):
 
 
 def _int(fields, number, default=0):
+    """A varint field as protobuf's int64/int32 reads it: a negative number comes as 10 bytes ≥ 2**63."""
     raw = fields.get(number)
-    return raw[-1] if raw and isinstance(raw[-1], int) else default
+    if not raw or not isinstance(raw[-1], int):
+        return default
+    value = raw[-1] & 0xFFFFFFFFFFFFFFFF
+    return value - (1 << 64) if value >= 1 << 63 else value
 
 
 def _floats(fields, number) -> list[float]:

@@ -19,6 +19,7 @@ import zerotier_local as zt
 from group_client import GroupJoin, WireGuardJoin, http_json
 from group_server import MIN_PASSWORD, NO_CONTROLLER, PORT, WIREGUARD, ZEROTIER, GroupServerState, start_http
 from group_sync import GroupSync
+from qml_safe import plain
 from settings_sync import GROUP, PERSONAL, FileSet
 
 WG_TIMEOUT_S = 45  # the hub applies a key through its SYSTEM task (up to ~30 s)
@@ -1326,19 +1327,19 @@ class GroupRuntime(QObject):
 
     @Property('QVariantList', notify=changed)
     def requests(self):
-        return self._state.pending() if self._account.mode == 'owner' else []
+        return plain(self._state.pending()) if self._account.mode == 'owner' else []
 
     @Property('QVariantList', notify=changed)
     def members(self):
-        return self._state.members() if self._account.mode == 'owner' else []
+        return plain(self._state.members()) if self._account.mode == 'owner' else []
 
     @Property('QVariantList', notify=changed)
     def pilots(self):
-        return self._state.pilots() if self._account.mode == 'owner' else []
+        return plain(self._state.pilots()) if self._account.mode == 'owner' else []
 
     @Property('QVariantMap', notify=changed)
     def flights(self):
-        return dict(self._flights)
+        return plain(self._flights)
 
     @Property(bool, notify=changed)
     def inGroup(self):

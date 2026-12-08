@@ -5,6 +5,8 @@ from copy import deepcopy
 from pathlib import Path
 from PySide6.QtCore import QObject, Property, Signal, Slot
 
+from qml_safe import plain
+
 SECRET_STORE_UNAVAILABLE = "Захищене сховище секретів недоступне. Перевірте налаштування безпеки системи."
 SECRET_STORE_OPERATION_ERROR = "Не вдалося скористатися захищеним сховищем. Перевірте доступ і повторіть спробу."
 METADATA_LOAD_ERROR = "Не вдалося прочитати налаштування довіри. Перевірте доступ до файлів і повторіть спробу."
@@ -175,11 +177,11 @@ class PairingRegistry(QObject):
 
     @Property('QVariantList', notify=changed)
     def trusted(self):
-        return [deepcopy(v) for v in self._records.values()]
+        return plain(list(self._records.values()))
 
     @Property('QVariantList', notify=changed)
     def pending(self):
-        return [deepcopy(v['public']) for v in self._pending.values()]
+        return plain([v['public'] for v in self._pending.values()])
 
     def _fingerprint(self, secret):
         return hashlib.sha256(secret).hexdigest()
