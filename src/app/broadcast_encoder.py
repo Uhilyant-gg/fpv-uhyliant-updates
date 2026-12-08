@@ -167,7 +167,7 @@ def encode_args(ffmpeg, destination, width, height, fps, quality, codec='h264_mf
     audio = bool(audio_port) or wants_audio(destination)
     if audio_port:
         # The camera's sound: raw 48 kHz mono from the station, ffmpeg listening on this PC only.
-        args += ['-thread_queue_size', '64', '-f', 's16le', '-ar', str(AUDIO_RATE), '-ac', '1']
+        args += ['-f', 's16le', '-ar', str(AUDIO_RATE), '-ac', '1']
         args += ['-i', f'tcp://127.0.0.1:{int(audio_port)}?listen=1&listen_timeout={int(AUDIO_CONNECT_S * 1000)}']
     elif audio:
         args += ['-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=stereo']

@@ -10,6 +10,7 @@ the sound loud where the tone was, silent before it, and as long as the picture.
 from __future__ import annotations
 
 import math
+import os
 import sys
 import tempfile
 import time
@@ -27,7 +28,9 @@ SECONDS, FPS, TONE_FROM = 4.0, 25, 1.0
 
 
 def main(ffmpeg: str) -> int:
-    out = Path(tempfile.mkdtemp()) / "sound.ts"
+    folder = Path(tempfile.gettempdir()) / f"uh-broadcast-sound-{os.getpid()}"  # mkdtemp's owner-only ACL (3.13+)
+    folder.mkdir(exist_ok=True)
+    out = folder / "sound.ts"
     broadcast_encoder.output_args = lambda _destination: ["-f", "mpegts", str(out)]
     encoder = broadcast_encoder.BroadcastEncoder("srt://127.0.0.1:9", fps=FPS, target_height=180, ffmpeg=ffmpeg)
     if not encoder.start():
@@ -49,9 +52,23 @@ def main(ffmpeg: str) -> int:
             encoder.push_audio(tone.tobytes())
             fed += 960
         time.sleep(0.02)
+    # End like a finished file, not a killed one: the sound's socket closed, then the pictures' pipe, then wait.
     process = encoder._process
+    sent = encoder._sent
+    encoder._stop_requested = True
+    for thread in (encoder._writer, encoder._audio_thread):
+        if thread is not None:
+            thread.join(timeout=3)
+    try:
+        process.stdin.close()
+        process.wait(timeout=20)
+    except Exception as error:  # noqa: BLE001
+        print("ffmpeg did not finish:", error)
+    if encoder._drain is not None:
+        encoder._drain.join(timeout=3)
     log = list(encoder._log)
     encoder.stop()
+    print(f"pictures sent {sent}")
     print("ffmpeg said:", *(log or ["(nothing)"]), sep="\n  ")
     size = out.stat().st_size if out.exists() else 0
     print(f"file {size} bytes, ffmpeg exit {process.poll() if process else None}")
