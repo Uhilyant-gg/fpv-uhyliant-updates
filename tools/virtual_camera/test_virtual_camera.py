@@ -695,3 +695,35 @@ def test_picture_stand_in_keeps_settings_like_uh_picture(tmp_path):
     assert encoder.get("isp.shutterMaxUs")[1]["data"]["value"] == 0, "Waybeam's built-in: the camera's own"
     assert encoder.set("isp.shutterMaxUs", "2000")[0] == 200
     assert encoder.get("isp.shutterMaxUs")[1]["data"]["value"] == 2000
+
+
+def test_our_image_sends_the_microphone_tone_in_the_video_stream():
+    """Our image 0.2.8+ (owner, 2026-12-09): Opus every 20 ms as RTP type 98 to the video's own destination."""
+    import time
+
+    from virtual_camera import rtsp, waybeam
+
+    class Link:
+        def __init__(self):
+            self.sent = []
+
+        def send(self, send, data, *args):
+            self.sent.append((data, args))
+
+    assert waybeam.default_config()["audio"]["enabled"] is True
+    assert waybeam.default_config()["outgoing"]["audioPort"] == 0
+    packets = rtsp.tone_packets()
+    assert 90 <= len(packets) <= 110 and all(0 < len(p) < 200 for p in packets)  # 2 s of ≈24 kbit/s Opus
+    link, on = Link(), [True]
+    streamer = rtsp.AudioStreamer(link, lambda: ("127.0.0.1", 5600), lambda: on[0])
+    streamer.start()
+    time.sleep(0.25)
+    on[0] = False  # audio.mute / no audio: nothing goes out
+    time.sleep(0.1)
+    count = len(link.sent)
+    time.sleep(0.1)
+    streamer.stop()
+    assert 6 <= count == len(link.sent)
+    first, second = link.sent[0][0], link.sent[1][0]
+    assert first[1] == 98 and first[0] >> 6 == 2 and link.sent[0][1] == (("127.0.0.1", 5600),)
+    assert int.from_bytes(second[4:8], "big") - int.from_bytes(first[4:8], "big") == 960

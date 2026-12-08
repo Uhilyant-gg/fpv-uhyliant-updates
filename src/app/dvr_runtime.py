@@ -4,6 +4,11 @@ Frames come from the video sink of the primary player, so the recording is
 exactly the picture shown on screen, encoded into an MP4 file through Qt
 Multimedia (H.264 where the platform has an encoder, as on Windows).
 The recordings folder is a station setting, not part of a vehicle preset.
+
+Sound (owner, 2026-12-09): the camera's microphone (camera_audio, 48 kHz mono) goes into the same file as AAC, each
+piece at the moment it came, on the video frames' own clock. Qt's recorder waits for every input before it writes
+anything, so the sound track never stops: silence stands in wherever the camera sends none (a recording from a camera
+without sound simply has a silent track).
 """
 
 from __future__ import annotations
@@ -28,6 +33,9 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import QDesktopServices, QImage
 from PySide6.QtMultimedia import (
+    QAudioBuffer,
+    QAudioBufferInput,
+    QAudioFormat,
     QMediaCaptureSession,
     QMediaFormat,
     QMediaRecorder,
@@ -42,6 +50,11 @@ from frame_tap import LatestFrame
 
 FOLDER_KEY = "recording/folder"
 DISK_CHECK_EVERY_TICKS = 10
+AUDIO_RATE = 48000  # camera_audio.RATE
+AUDIO_PIECE_US = 20_000  # one Opus frame: it came this long after its first sample
+AUDIO_LATE_US = 150_000  # the camera's sound is waited for this long, then silence stands in
+AUDIO_OVERLAP_US = 60_000  # sound this far behind what is already written: its start is dropped (no echo, no drift)
+SILENCE_MAX_SAMPLES = AUDIO_RATE // 2  # silence goes in pieces of at most 0.5 s
 
 
 def _local_path(value) -> str:
@@ -103,6 +116,15 @@ def recording_options(read):
     return out
 
 
+def _media_format(file_format):
+    media_format = QMediaFormat(file_format)
+    if QMediaFormat.VideoCodec.H264 in media_format.supportedVideoCodecs(QMediaFormat.ConversionMode.Encode):
+        media_format.setVideoCodec(QMediaFormat.VideoCodec.H264)
+    if QMediaFormat.AudioCodec.AAC in media_format.supportedAudioCodecs(QMediaFormat.ConversionMode.Encode):
+        media_format.setAudioCodec(QMediaFormat.AudioCodec.AAC)
+    return media_format
+
+
 class QtRecorderPipeline:
     """Qt Multimedia encoder fed with QVideoFrames."""
 
@@ -113,12 +135,15 @@ class QtRecorderPipeline:
         self.input = QVideoFrameInput()
         self.session = QMediaCaptureSession()
         self.session.setVideoFrameInput(self.input)
+        self.audio = QAudioBufferInput()
+        self.session.setAudioBufferInput(self.audio)
+        self._audio_format = QAudioFormat()
+        self._audio_format.setSampleRate(AUDIO_RATE)
+        self._audio_format.setChannelCount(1)
+        self._audio_format.setSampleFormat(QAudioFormat.SampleFormat.Int16)
         self.recorder = QMediaRecorder()
         self.session.setRecorder(self.recorder)
-        media_format = QMediaFormat(QMediaFormat.FileFormat.MPEG4)
-        if QMediaFormat.VideoCodec.H264 in media_format.supportedVideoCodecs(QMediaFormat.ConversionMode.Encode):
-            media_format.setVideoCodec(QMediaFormat.VideoCodec.H264)
-        self.recorder.setMediaFormat(media_format)
+        self.recorder.setMediaFormat(_media_format(QMediaFormat.FileFormat.MPEG4))
         self.recorder.setQuality(QMediaRecorder.Quality.HighQuality)
         self.recorder.setOutputLocation(QUrl.fromLocalFile(str(path)))
         self.recorder.errorOccurred.connect(self._error)
@@ -129,10 +154,7 @@ class QtRecorderPipeline:
         file_format = (
             QMediaFormat.FileFormat.Matroska if options.get('format') == 'mkv' else QMediaFormat.FileFormat.MPEG4
         )
-        media_format = QMediaFormat(file_format)
-        if QMediaFormat.VideoCodec.H264 in media_format.supportedVideoCodecs(QMediaFormat.ConversionMode.Encode):
-            media_format.setVideoCodec(QMediaFormat.VideoCodec.H264)
-        self.recorder.setMediaFormat(media_format)
+        self.recorder.setMediaFormat(_media_format(file_format))
         quality = options.get('quality', 'high')
         self.recorder.setQuality(
             {
@@ -155,6 +177,10 @@ class QtRecorderPipeline:
 
     def send(self, frame) -> bool:
         return bool(self.input.sendVideoFrame(frame))
+
+    def send_audio(self, pcm: bytes, start_us: int) -> bool:
+        """48 kHz mono 16-bit sound that starts start_us after the first video frame."""
+        return bool(self.audio.sendAudioBuffer(QAudioBuffer(pcm, self._audio_format, int(start_us))))
 
     @property
     def done(self):
@@ -223,6 +249,7 @@ class DvrRuntime(QObject):
         self._recordings = []
         self._min_frame_us = 0
         self._last_sent_us = None
+        self._audio_samples = 0  # sound written so far (samples from the first video frame)
         self._composing = False
         self._timer = QTimer(self)
         self._timer.setInterval(1000)
@@ -470,6 +497,7 @@ class DvrRuntime(QObject):
         self._min_frame_us = 1_000_000 // int(options['fps']) - 2000 if options['fps'] != 'source' else 0
         self._composing = any(layers(options))
         self._last_sent_us = None
+        self._audio_samples = 0
         self._recording = True
         self._started = self._clock()
         self._first_frame_us = None
@@ -546,6 +574,44 @@ class DvrRuntime(QObject):
                 self._frames += 1
         except Exception:
             self._stop("recorder-failed")
+            return
+        # The sound track never waits: silence where the camera's sound is late or missing.
+        self._audio_silence_until((start_us - AUDIO_LATE_US) * AUDIO_RATE // 1_000_000)
+
+    @Slot(bytes, float)
+    def pushAudio(self, pcm, _came_at=0.0):
+        """A piece of the camera's sound (camera_audio.pcm): into the recording at the moment it came."""
+        if not self._recording or self._pipeline is None or self._first_frame_us is None or not pcm:
+            return
+        if not hasattr(self._pipeline, "send_audio"):
+            return
+        start_us = int(self._clock() * 1_000_000) - self._first_frame_us - AUDIO_PIECE_US
+        if start_us < 0:
+            return
+        at = start_us * AUDIO_RATE // 1_000_000
+        if self._audio_samples < at:
+            self._audio_silence_until(at)
+        behind = self._audio_samples - at
+        if behind > AUDIO_OVERLAP_US * AUDIO_RATE // 1_000_000:
+            pcm = bytes(pcm)[behind * 2 :]
+        self._audio_send(bytes(pcm))
+
+    def _audio_silence_until(self, samples):
+        if self._pipeline is None or not hasattr(self._pipeline, "send_audio"):
+            return
+        while self._audio_samples < samples:
+            n = min(samples - self._audio_samples, SILENCE_MAX_SAMPLES)
+            self._audio_send(bytes(2 * n))
+
+    def _audio_send(self, pcm):
+        if not pcm:
+            return
+        start_us = self._audio_samples * 1_000_000 // AUDIO_RATE
+        self._audio_samples += len(pcm) // 2
+        try:
+            self._pipeline.send_audio(pcm, start_us)
+        except Exception:  # noqa: BLE001 - the sound never stops the video's recording
+            pass
 
     def _tick(self):
         if not self._recording:

@@ -42,6 +42,8 @@ Link = make('Link', {'history': 'QVariantList', 'fps': int, 'lost': bool, 'lostS
 Dvr = make('Dvr', {'recording': bool, 'canStart': bool, 'elapsedText': str, 'freeSpaceText': str, 'lowSpace': bool},
            {'toggle': ((), None, lambda self: None)})
 Ctl = make('Ctl', {'health': str, 'summary': str})
+Audio = make('Audio', {'state': str, 'text': str, 'available': bool, 'playing': bool, 'muted': bool, 'volume': int,
+                       'level': float}, {'toggleMute': ((), None, lambda self: None)})
 watching = []
 Actions = make('Actions', {'via': str, 'channels': 'QVariantList', 'actions': 'QVariantList'},
                {'setWatching': ((bool,), None, lambda self, v: watching.append(v))})
@@ -92,6 +94,8 @@ statuses = {'c1': {'local': {'state': 'available', 'latencyMs': 3, 'label': '3 �
 engine = QQmlEngine()
 ctx = engine.rootContext()
 props = dict(
+    cameraAudio=Audio(state='playing', text='звук грає', available=True, playing=True, muted=False, volume=80,
+                      level=-12.0),
     devicesModel=Devices(activeId='c1', activeName='Квадрик'),
     connectionsRuntime=Connections(selected={'c1': 'local'}, statuses=statuses,
                                    cameraFacts={'c1': {'summary': 'OpenIPC fpv', 'firmware': 'OpenIPC', 'variant': 'fpv', 'version': '2.6.11.25', 'starlinkFromCamera': True, 'video': {'codec': 'h265', 'size': '1920x1080', 'fps': 60, 'bitrateKbps': 4096, 'gopS': 1}}},
@@ -477,7 +481,7 @@ assert 'відеосервіс працює · чип 61 °C · процесор
 assert 'дані надходять · MAVLink · порт ttyS2 · 57600 · ArduPilot' in value_texts(hw)
 assert hw.findChild(QObject, 'fcLinkPort') is None, 'the port by hand is in the camera settings on the home screen'
 assert 'P2 Pro: камера кодує, потік на бічній панелі' in value_texts(hw)
-assert hw.findChild(QObject, 'hardwareAudio') is None, 'no sound on Uhiles: no «Звук» line (2026-12-08)'
+assert 'звук грає' in value_texts(hw), 'the camera microphone (Uhiles 0.2.8+, owner 2026-12-09): the «Звук» line'
 
 # Setting up the flight screen: no simulation (owner, 2026-12-05) — the panels show the real camera's state.
 props['setupScreen']._v['active'] = True

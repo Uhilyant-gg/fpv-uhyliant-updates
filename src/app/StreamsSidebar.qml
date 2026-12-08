@@ -21,6 +21,7 @@ Rectangle {
  signal openStreamSettings(var stream)
  signal arrangeOsd()
  signal openOsdSettings()
+ signal openAudio()
  property bool osdArranging: false
  property color fg: theme.text
  property color sub: theme.textDim
@@ -236,13 +237,25 @@ Rectangle {
   }
  }
 
- // Bottom: map, OSD, layouts.
+ // Bottom: sound, map, OSD, layouts.
  ColumnLayout {
   id: bottomGroup
   anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
   anchors.bottomMargin: 8
   spacing: 7
   Rectangle { Layout.alignment: Qt.AlignHCenter; Layout.preferredWidth: 34; Layout.preferredHeight: 1; color: theme.hover }
+  // Sound from the camera's microphone: only once the camera sent some (Uhiles 0.2.8+). Click = on/off (M).
+  Tile {
+   objectName: "sideSound"
+   visible: cameraAudio.available
+   iconKind: "sound"
+   on: !cameraAudio.muted
+   muted: cameraAudio.muted
+   dot: cameraAudio.playing ? root.green : (on ? root.amber : "transparent")
+   hint: "Звук з камери: " + cameraAudio.text + ". " + (cameraAudio.muted ? "Клік — увімкнути (M)." : "Клік — вимкнути (M).") + " ⚙ — гучність."
+   onClicked: cameraAudio.toggleMute()
+   onSettingsRequested: root.openAudio()
+  }
   SourceTile { objectName: "sideMap"; source: root.mapSource }
   // OSD: shown or hidden (O); ⚙ — all the OSD settings.
   Tile {

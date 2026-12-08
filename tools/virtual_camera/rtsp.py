@@ -6,9 +6,11 @@ from __future__ import annotations
 
 import socket
 import socketserver
+import struct
 import threading
 import time
 import uuid
+from pathlib import Path
 
 from . import video
 
@@ -91,6 +93,73 @@ class Streamer:
                         self.link.send(self._sender(target), packet, target)
                 self.frames_sent += 1
             self.timestamp = (self.timestamp + tick) % (1 << 32)
+            wait = nxt - time.monotonic()
+            if wait > 0:
+                self._stop.wait(wait)
+            elif wait < -1:
+                nxt = time.monotonic()
+
+
+AUDIO_SSRC = 0x56434D41
+AUDIO_PT = 98  # Waybeam's Opus
+TONE = Path(__file__).with_name("tone.opus")  # build_tone.py: Opus packets, each after its 2-byte length
+
+
+def tone_packets(path=TONE) -> list[bytes]:
+    data = Path(path).read_bytes()
+    out, i = [], 0
+    while i + 2 <= len(data):
+        (n,) = struct.unpack_from("!H", data, i)
+        out.append(data[i + 2 : i + 2 + n])
+        i += 2 + n
+    return out
+
+
+class AudioStreamer:
+    """Our image's microphone: Opus every 20 ms (RTP type 98, its own source id) to the video's own destination, the
+    way Waybeam sends it (outgoing.audioPort 0). The sound is a looped test tone (beeps twice a second)."""
+
+    def __init__(self, link, outgoing, enabled, packets=None):
+        self.link, self.outgoing, self.enabled = link, outgoing, enabled
+        self.packets = packets if packets is not None else tone_packets()
+        self.seq = 0
+        self.timestamp = 0
+        self.sent = 0
+        self._stop = threading.Event()
+        self._thread = None
+        self._push = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self._push6 = None
+
+    def _sender(self, target):
+        if ":" not in str(target[0]):
+            return self._push.sendto
+        if self._push6 is None:
+            self._push6 = socket.socket(socket.AF_INET6, socket.SOCK_DGRAM)
+        return self._push6.sendto
+
+    def start(self):
+        if not self.packets:
+            return
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._run, name="audio", daemon=True)
+        self._thread.start()
+
+    def stop(self):
+        self._stop.set()
+
+    def _run(self):
+        nxt = time.monotonic()
+        index = 0
+        while not self._stop.is_set():
+            nxt += 0.02
+            target = self.outgoing()
+            if target and self.enabled():
+                header = struct.pack("!BBHII", 0x80, AUDIO_PT, self.seq, self.timestamp, AUDIO_SSRC)
+                self.link.send(self._sender(target), header + self.packets[index], target)
+                self.seq = (self.seq + 1) & 0xFFFF
+                self.sent += 1
+            index = (index + 1) % len(self.packets)
+            self.timestamp = (self.timestamp + 960) % (1 << 32)  # RFC 7587: 48 kHz clock, 20 ms a packet
             wait = nxt - time.monotonic()
             if wait > 0:
                 self._stop.wait(wait)

@@ -18,6 +18,7 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
             set(self.qml),
             {
                 "AccountPanel.qml",
+                "AudioPanel.qml",
                 "CenterPopup.qml",
                 "SideSheet.qml",
                 "ServerPanel.qml",

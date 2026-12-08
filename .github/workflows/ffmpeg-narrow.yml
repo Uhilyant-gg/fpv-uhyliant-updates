@@ -6,6 +6,8 @@ on:
     paths:
       - '.github/actions/build-ffmpeg/**'
       - '.github/workflows/ffmpeg-narrow.yml'
+      - 'src/app/broadcast_encoder.py'
+      - 'tools/check_broadcast_sound.py'
 permissions:
   contents: read
 jobs:
@@ -14,6 +16,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/build-ffmpeg
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - name: The broadcast with the camera's sound (real ffmpeg, a file instead of a server)
+        run: |
+          pip install -r src/requirements.txt
+          python tools/check_broadcast_sound.py third_party/ffmpeg/bin/ffmpeg.exe
       - uses: actions/upload-artifact@v4
         with:
           name: ffmpeg-narrow

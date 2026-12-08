@@ -26,6 +26,10 @@ later are noted (hides) and the player never shows them (DisplayHold matches its
 hand them out at all, low_latency_player.OUTPUT_CORRUPT). A whole key frame (asked
 for at once, as before) ends the wait sooner. FREEZE_MAX_S still bounds it.
 
+Sound (owner, 2026-12-09: the camera's microphone is mandatory): our firmware's Waybeam sends Opus (RTP type 98) in
+the video's own stream; the relay hands those packets to ``on_audio`` (camera_audio) at once and keeps them out of the
+video's figures, spares and gate.
+
 Pulled video (owner, 2026-12-05: spares in every way of connecting): the station's own RTSP client
 (rtsp_udp) gets the camera's RTP on its own socket and hands it here the same way; the main player's relay is
 kept in PULLED so the link figures and the spares work for it too.
@@ -52,6 +56,14 @@ def parse_rtp(data: bytes):
         return None
     _, marker_payload, seq, ts, ssrc = struct.unpack("!BBHII", data[:12])
     return seq, ts, ssrc, marker_payload & 0x7F
+
+
+AUDIO_PT = 98  # Opus from the camera's microphone (our firmware: Waybeam sends it in the video's own stream)
+
+
+def is_audio(data: bytes) -> bool:
+    """An RTP v2 packet of the camera's microphone (type 98), not video."""
+    return len(data) > 12 and data[0] >> 6 == 2 and data[1] & 0x7F == AUDIO_PT
 
 
 CODEC_NAMES = {"h265": "H.265", "h264": "H.264"}
@@ -424,6 +436,8 @@ class RtpRelay:
         self.forward_port = forward_port
         # Optional: whoever needs the same packets (a broadcast of clean camera video).
         self.on_packet = None
+        # Optional: the camera's microphone (Opus, RTP type 98 on the video's port; camera_audio).
+        self.on_audio = None
         self._clock = clock
         self._stats = RtpStats(codec)
         # Pulled video had no smoothing before the station's own RTSP client: it keeps none (no added delay).
@@ -521,6 +535,15 @@ class RtpRelay:
                         ready = fec.poll(now)
                     elif data[:2] == video_fec.MAGIC:
                         ready = fec.spare(data, now)
+                    elif is_audio(data):
+                        # The microphone's sound in the video's own stream: never in the video's figures or gate.
+                        hear = self.on_audio
+                        if hear is not None:
+                            try:
+                                hear(data, now)
+                            except Exception:  # noqa: BLE001 - the sound never breaks the video
+                                self.on_audio = None
+                        continue
                     elif parse_rtp(data) is None:
                         continue  # the port is open to the internet: only RTP video goes on to the player
                     else:

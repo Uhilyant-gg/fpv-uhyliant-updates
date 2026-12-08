@@ -40,7 +40,9 @@ _SIZE = re.compile(r"\d{3,4}x\d{3,4}")
 
 def default_config() -> dict:
     return {
-        "outgoing": {"enabled": False, "server": ""},
+        "outgoing": {"enabled": False, "server": "", "audioPort": 0},
+        # Our image 0.2.8+: the microphone's Opus in the video's own stream (audioPort 0; rtsp.AudioStreamer).
+        "audio": {"enabled": True, "codec": "opus", "sampleRate": 48000, "channels": 1, "mute": False},
         "video0": {
             "codec": "h265",
             "size": "1280x720",
@@ -134,6 +136,7 @@ LIVE = {
     "video0.max_qp": lambda t: _int(t, 0, 51),
     "video0.min_qp": lambda t: _int(t, 0, 51),
     "isp.shutter_max_us": lambda t: _int(t, 0, 1000000),
+    "audio.mute": lambda t: {"true": True, "false": False}[str(t).lower()],
 }
 # Waybeam's camelCase spellings of the same keys (its canonicalize_field_key).
 ALIASES = {"isp.shutterMaxUs": "isp.shutter_max_us"}
@@ -190,6 +193,13 @@ class Encoder:
     def target(self):
         with self._lock:
             return target(self.live)
+
+    def audio_on(self) -> bool:
+        """Waybeam sends the microphone's sound beside the video (audio.enabled, not muted, the video's own port)."""
+        with self._lock:
+            audio = self.live.get("audio") or {}
+            port = (self.live.get("outgoing") or {}).get("audioPort", 0)
+            return audio.get("enabled") is True and audio.get("mute") is not True and not port
 
 
 PIP_CONFIG = "/etc/uhpip.conf"

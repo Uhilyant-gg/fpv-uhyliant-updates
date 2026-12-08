@@ -62,7 +62,7 @@ runs:
           --extra-ldflags="-static -static-libgcc -static-libstdc++" \
           --extra-libs="-lstdc++ -lws2_32 -lcrypt32 -lbcrypt" \
           --enable-protocol=file,pipe,tcp,udp,tls,rtmp,rtmps,libsrt \
-          --enable-demuxer=rawvideo \
+          --enable-demuxer=rawvideo,pcm_s16le \
           --enable-decoder=rawvideo,pcm_u8,pcm_s16le,pcm_s32le,pcm_f32le,pcm_f64le \
           --enable-indev=lavfi \
           --enable-muxer=rtsp,mpegts,flv \
@@ -106,6 +106,12 @@ runs:
         foreach ($protocol in 'rtmp', 'rtmps', 'tls', 'srt') { if ($protocols -notmatch "(?m)^\s+$protocol\s*$") { throw "protocol $protocol is missing" } }
         & $ffmpeg -hide_banner -loglevel error -f rawvideo -pix_fmt rgba -s 320x180 -r 25 -i "$env:RUNNER_TEMP\frames.rgba" -f lavfi -i anullsrc=r=44100:cl=stereo -map 0:v -map 1:a -c:a aac -b:a 64k -shortest -c:v h264_mf -rate_control cbr -b:v 1000000 -g 50 -pix_fmt yuv420p -f flv "$env:RUNNER_TEMP\out.flv"
         if (-not (Test-Path "$env:RUNNER_TEMP\out.flv") -or (Get-Item "$env:RUNNER_TEMP\out.flv").Length -lt 1000) { throw 'The narrow ffmpeg could not make an RTMP (flv) stream with silent audio' }
+        # The camera's sound (raw 48 kHz mono, s16le) beside the picture: the broadcast's second input.
+        $demuxers = (& $ffmpeg -hide_banner -demuxers 2>&1 | Out-String)
+        if ($demuxers -notmatch '(?m)^\s*D\S*\s+s16le\b') { throw 'demuxer s16le is missing from the narrow ffmpeg' }
+        python -c "import math,pathlib,struct,sys; pathlib.Path(sys.argv[1]).write_bytes(b''.join(struct.pack('<h', int(9000*math.sin(i/7))) for i in range(48000)))" "$env:RUNNER_TEMP\sound.pcm"
+        & $ffmpeg -hide_banner -loglevel error -f rawvideo -pix_fmt rgba -s 320x180 -r 25 -i "$env:RUNNER_TEMP\frames.rgba" -f s16le -ar 48000 -ac 1 -i "$env:RUNNER_TEMP\sound.pcm" -map 0:v -map 1:a -c:a aac -b:a 64k -ar 48000 -ac 2 -shortest -c:v h264_mf -rate_control cbr -b:v 1000000 -g 50 -pix_fmt yuv420p -f mpegts "$env:RUNNER_TEMP\sound.ts"
+        if (-not (Test-Path "$env:RUNNER_TEMP\sound.ts") -or (Get-Item "$env:RUNNER_TEMP\sound.ts").Length -lt 1000) { throw 'The narrow ffmpeg could not broadcast the camera sound (s16le)' }
         & $ffmpeg -hide_banner -loglevel error -f rawvideo -pix_fmt rgba -s 320x180 -r 25 -i "$env:RUNNER_TEMP\frames.rgba" -c:v h264_mf -f mpegts "$env:RUNNER_TEMP\out.ts"
         if (-not (Test-Path "$env:RUNNER_TEMP\out.ts") -or (Get-Item "$env:RUNNER_TEMP\out.ts").Length -lt 1000) { throw 'The narrow ffmpeg could not encode with h264_mf' }
         $size = [math]::Round((Get-Item $ffmpeg).Length / 1MB, 1)

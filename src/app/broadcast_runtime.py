@@ -341,6 +341,18 @@ class BroadcastRuntime(QObject):
             return False
         return self._push(image)
 
+    @Slot(bytes, float)
+    def pushAudio(self, pcm, _came_at=0.0):
+        """A piece of the camera's sound (camera_audio.pcm): into the broadcast beside the picture."""
+        transport = self._transport
+        push = getattr(transport, 'push_audio', None) if transport is not None else None
+        if push is None:
+            return
+        try:
+            push(bytes(pcm))
+        except Exception:  # noqa: BLE001 - the sound never stops the broadcast
+            pass
+
     @Slot(QVideoSink)
     def setVideoSink(self, sink):
         """The main player's frames: the clean camera picture, no second camera connection."""

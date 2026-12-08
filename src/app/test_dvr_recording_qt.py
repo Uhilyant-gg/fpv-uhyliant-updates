@@ -74,3 +74,79 @@ def test_frames_from_a_video_sink_are_saved_as_mp4(tmp_path):
     output = out_path.read_text() + err_path.read_text()
     assert code == 0, output
     assert "ok" in output
+
+
+SOUND_SCRIPT = r"""
+import math, sys, tempfile
+from pathlib import Path
+import numpy as np
+from PySide6.QtCore import QSettings, QTimer
+from PySide6.QtGui import QColor, QGuiApplication, QImage
+from PySide6.QtMultimedia import QVideoFrame, QVideoSink
+from dvr_runtime import DvrRuntime
+
+app = QGuiApplication(sys.argv)
+tmp = Path(tempfile.mkdtemp())
+runtime = DvrRuntime(settings=QSettings(str(tmp / "s.ini"), QSettings.IniFormat), default_folder=str(tmp / "rec"))
+sink = QVideoSink()
+runtime.setVideoSink(sink)
+runtime.setVideoAvailable(True)
+assert runtime.start(), runtime.status
+sent = [0]
+fed = [0]
+
+def push():
+    image = QImage(320, 180, QImage.Format_RGB32)
+    image.fill(QColor(30, 90, 160))
+    sink.setVideoFrame(QVideoFrame(image))
+    sent[0] += 1
+    # the camera's sound from frame 25 (0.5 s in): a 440 Hz tone in 20 ms pieces, as camera_audio hands them
+    if sent[0] >= 25:
+        t = (fed[0] + np.arange(960)) / 48000
+        runtime.pushAudio((9000 * np.sin(2 * math.pi * 440 * t)).astype("<i2").tobytes(), 0.0)
+        fed[0] += 960
+    if sent[0] == 100:
+        timer.stop()
+        runtime.shutdown()
+        app.quit()
+
+timer = QTimer(); timer.timeout.connect(push); timer.start(20)
+QTimer.singleShot(30000, lambda: (print("timeout"), app.exit(2)))
+assert app.exec() == 0, "recording did not finish"
+import av
+path = next((tmp / "rec").glob("*.mp4"))
+with av.open(str(path)) as c:
+    kinds = sorted(s.type for s in c.streams)
+    assert kinds == ["audio", "video"], kinds
+    sound = np.concatenate([f.to_ndarray().reshape(-1) for f in c.decode(audio=0)])
+rate = len(sound) / 2.0  # ≈ 2 s recorded
+quiet = float(np.abs(sound[: int(len(sound) * 0.15)]).max())
+loud = float(np.abs(sound[int(len(sound) * 0.6) : int(len(sound) * 0.9)]).max())
+assert quiet < 0.05 and loud > 0.1, (quiet, loud)
+print("ok", kinds, round(quiet, 3), round(loud, 3))
+"""
+
+
+def test_the_cameras_sound_goes_into_the_recording(tmp_path):
+    client_conf = tmp_path / "pulse-client.conf"
+    client_conf.write_text("autospawn = no\n")
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", PULSE_CLIENTCONFIG=str(client_conf))
+    out_path, err_path = tmp_path / "out.txt", tmp_path / "err.txt"
+    with out_path.open("w") as out, err_path.open("w") as err:
+        process = subprocess.Popen(
+            [sys.executable, "-c", SOUND_SCRIPT],
+            cwd=Path(__file__).resolve().parent,
+            env=env,
+            stdout=out,
+            stderr=err,
+            start_new_session=True,
+        )
+        try:
+            code = process.wait(timeout=90)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+            code = "timeout"
+    output = out_path.read_text() + err_path.read_text()
+    assert code == 0, output
+    assert "ok" in output
