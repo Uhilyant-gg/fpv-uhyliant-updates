@@ -15,7 +15,11 @@ Item {
  property color fg: theme.text
  property color sub: theme.textDim
  property color green: theme.ok
- implicitWidth: 360
+ // A stream of an Uhiles camera: its own picture first (owner, 2026-12-09: «ці налаштування мають бути на польотному
+ // екрані в значку налаштування біля потоку»), then this PC's.
+ readonly property bool ours: (stream.id || "") !== "" && typeof connectionsRuntime !== "undefined" && connectionsRuntime !== null
+                              ? (connectionsRuntime.statuses, connectionsRuntime.oursFor(stream.id)) : false
+ implicitWidth: cameraBox.visible ? 440 : 360
  implicitHeight: column.implicitHeight + 24
 
  function value(key) { root.revision; return (extraWindows.display(stream.id || "") || {})[key] }
@@ -55,7 +59,13 @@ Item {
   anchors.margins: 12
   spacing: 6
   Text { text: stream.name || "Потік"; color: root.fg; font.pixelSize: 16; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
-  Text { text: "Картинка"; color: root.sub; font.pixelSize: 12 }
+  CameraPictureBox {
+   id: cameraBox
+   deviceId: root.ours ? (root.stream.id || "") : ""
+   watching: root.visible && root.ours
+  }
+  Rectangle { visible: cameraBox.visible; Layout.fillWidth: true; Layout.preferredHeight: 1; Layout.topMargin: 4; color: theme.line }
+  Text { text: cameraBox.visible ? "Лише на цьому ПК" : "Картинка"; color: cameraBox.visible ? root.fg : root.sub; font.pixelSize: cameraBox.visible ? 15 : 12; font.bold: cameraBox.visible }
 
   Setting { key: "brightness"; label: "Яскравість" }
   Setting { key: "contrast"; label: "Контраст" }
@@ -70,7 +80,7 @@ Item {
    contentItem: Text { leftPadding: parent.indicator.width + parent.spacing; text: parent.text; color: root.fg; font.pixelSize: 13; verticalAlignment: Text.AlignVCenter; wrapMode: Text.Wrap }
   }
   Text {
-   text: "Лише для цього потоку на цьому ПК."
+   text: cameraBox.visible ? "Відеокарта цього ПК: без затримки, камера й запис на ній не змінюються." : "Лише для цього потоку на цьому ПК."
    color: root.sub; font.pixelSize: 11; wrapMode: Text.Wrap; Layout.fillWidth: true
   }
   RowLayout {

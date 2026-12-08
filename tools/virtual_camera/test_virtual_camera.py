@@ -674,3 +674,24 @@ def test_waybeam_tells_its_intra_refresh_like_the_real_one():
     assert camera_refresh.wave_frames(waybeam.intra_status(config)) == 23
     config["video0"].update(fps=30, size="960x540")
     assert camera_refresh.wave_frames(waybeam.intra_status(config)) == 9  # 17 rows, 2 a frame
+
+
+def test_picture_stand_in_keeps_settings_like_uh_picture(tmp_path):
+    from virtual_camera import waybeam
+
+    pic = waybeam.Picture(tmp_path / "uhpicture.conf", tmp_path / "uhflicker.conf")
+    st = pic.status()
+    assert st["brightness"] == {"v": 50, "max": 100, "auto": True} and st["nr3d"] == {"on": True, "auto": True}
+    assert pic.apply("brightness=60&nr3d=off&mirror=1")[0] == 200, "unknown keys (mirror) change nothing"
+    assert pic.apply("saturation=128")[0] == 400 and pic.apply("wdr=2")[0] == 400
+    again = waybeam.Picture(tmp_path / "uhpicture.conf", tmp_path / "uhflicker.conf")
+    assert again.status()["brightness"] == {"v": 60, "max": 100, "auto": False}
+    assert again.status()["nr3d"] == {"on": False, "auto": False}
+    assert again.apply("brightness=auto")[1]["brightness"]["auto"] is True
+    assert pic.flicker("")[1]["hz"] == "50" and pic.flicker("hz=60")[1]["hz"] == "60"
+    assert pic.flicker("hz=55")[0] == 400
+    assert waybeam.Picture(tmp_path / "uhpicture.conf", tmp_path / "uhflicker.conf").flicker("")[1]["hz"] == "60"
+    encoder = waybeam.Encoder(tmp_path / "waybeam.json")
+    assert encoder.get("isp.shutterMaxUs")[1]["data"]["value"] == 0, "Waybeam's built-in: the camera's own"
+    assert encoder.set("isp.shutterMaxUs", "2000")[0] == 200
+    assert encoder.get("isp.shutterMaxUs")[1]["data"]["value"] == 2000

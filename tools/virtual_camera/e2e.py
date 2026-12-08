@@ -883,6 +883,92 @@ def run(host, log=print) -> bool:
     return not t.failed
 
 
+def run_ours_picture(t, host, devices, connections, agent, shell, login):
+    """10d++. «Картинка» (owner, 2026-12-09): the station's CameraPicture through the real agent: what the camera has,
+    live changes, kept on the camera, and the saved look sent again to a camera that lost it."""
+    import threading
+
+    import camera_picture
+
+    log = t.log
+    log("10d++. Картинка: яскравість, контраст, насиченість, витримка, мерехтіння, 3DNR, WDR")
+
+    class Bridge:
+        """camera_agent.encoder_json, but read on this thread (the e2e drives the agent by hand)."""
+
+        def runs_ours_at(self, h):
+            return agent.runs_ours_at(h)
+
+        def encoder_json(self, h, path):
+            wait = {"event": threading.Event(), "status": 0, "body": "", "host": h, "at": time.monotonic()}
+            agent._send_encoder(path, wait)
+            end = time.monotonic() + 3
+            while not wait["event"].is_set() and time.monotonic() < end:
+                time.sleep(0.05)
+                agent._read_answers()
+            if not wait["status"]:
+                return None
+            try:
+                data = json.loads(wait["body"] or "{}")
+            except ValueError:
+                return {"httpStatus": wait["status"]}
+            data["httpStatus"] = wait["status"]
+            return data
+
+    def ask(path):
+        return Bridge().encoder_json(host, path) or {}
+
+    def shutter():
+        return (ask(camera_picture.SHUTTER_GET).get("data") or {}).get("value")
+
+    def hz():
+        return ask(camera_picture.FLICKER).get("hz")
+
+    store = Path(tempfile.mkdtemp(prefix="vcam-picture-")) / "camera-picture.json"
+    pic = camera_picture.CameraPicture(devices, connections, Bridge(), store_path=store, run_async=False, poll_ms=0)
+    pic.watch(DEVICE_ID)
+    st = pic.stateFor(DEVICE_ID)
+    t.check("станція бачить усі налаштування картинки камери", st.get("keys") == list(camera_picture.KEYS), st)
+    for key, value in (("brightness", 62), ("saturation", 150), ("nr3d", 0), ("flicker", "60"), ("shutter", 2000)):
+        pic.set(DEVICE_ID, key, value)
+    st = pic.stateFor(DEVICE_ID)
+    t.check("зміни застосовано без помилок", st.get("message") == "" and not st.get("busy"), st)
+    with shell(host, *login) as session:
+        _, files = session.run("cat /etc/uhpicture.conf /etc/uhflicker.conf")
+    t.check(
+        "камера зберегла картинку (uhpicture.conf, uhflicker.conf)",
+        "brightness=62" in files and "saturation=48" in files and "nr3d=0" in files and "hz=60" in files,
+        files,
+    )
+    t.check(
+        "найдовша витримка 1/500 у Waybeam",
+        shutter() == 2000,
+    )
+    # Someone put the camera back on its own look: the station sends its saved choices again when it comes back.
+    for path in ("/api/v1/picture?brightness=auto", "/api/v1/picture?nr3d=auto", "/api/v1/flicker?hz=50"):
+        ask(path)
+    pic.unwatch()
+    again = camera_picture.CameraPicture(devices, connections, Bridge(), store_path=store, run_async=False, poll_ms=0)
+    again.tick()
+    st = ask(camera_picture.PICTURE)
+    t.check(
+        "збережену картинку повернуто на камеру",
+        st.get("brightness") == {"v": 62, "max": 100, "auto": False}
+        and (st.get("nr3d") or {}).get("on") is False
+        and hz() == "60",
+        st,
+    )
+    again.resetAll(DEVICE_ID)
+    st = ask(camera_picture.PICTURE)
+    t.check(
+        "«Як у камери»: усе знову авто, 50 Гц, витримка камери",
+        all((st.get(k) or {}).get("auto") for k in ("brightness", "contrast", "saturation", "nr3d", "wdr"))
+        and hz() == "50"
+        and shutter() == 0,
+        st,
+    )
+
+
 def run_ours(t, host):
     """10. OUR own firmware (own_firmware) on the same camera: chosen «Uhiles (тестова)» in «Додавання камери» →
     the station writes its SSH key and the camera's id into U-Boot, flashes the camera's image of ours → the camera
@@ -1125,6 +1211,7 @@ def run_ours(t, host):
     except ValueError:
         wave = None
     t.check("станція знає хвилю камери: 23 кадри на 720p (≈0,4 с)", wave == 23, wait)
+    run_ours_picture(t, host, devices, connections, agent, shell, login)
 
     log("10e. Вимкнути й увімкнути: камера забула адресу станції")
     t.admin.cmd("перезавантажити")

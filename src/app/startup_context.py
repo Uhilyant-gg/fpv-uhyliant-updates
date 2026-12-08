@@ -65,6 +65,7 @@ def expose(rt):
         ('controllerActions', rt.controller_actions),
         ('cameraNight', rt.camera_night),
         ('cameraPip', rt.camera_pip),
+        ('cameraPicture', rt.camera_picture),
         ('radioSetup', rt.radio_setup),
         ('videoDelay', rt.video_delay),
         ('fcPortBridge', rt.fc_port_bridge),

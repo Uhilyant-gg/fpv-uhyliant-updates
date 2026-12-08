@@ -502,6 +502,12 @@ def build(rt):
 
     # Picture-in-picture from a USB camera on our own firmware (owner, 2026-12-07): composed on the camera.
     camera_pip = CameraPip(d, connections, camera_agent)
+    from camera_picture import CameraPicture
+
+    # «Картинка» of an Uhiles camera (owner, 2026-12-09): brightness … WDR, kept per camera, applied live and again
+    # whenever its agent comes back.
+    camera_picture = CameraPicture(d, connections, camera_agent, store_path=ACCOUNT_DATA / 'camera-picture.json')
+    d.deviceForgotten.connect(camera_picture.forget)
     from camera_refresh import CameraRefresh
 
     # Intra refresh on our firmware (owner, 2026-12-07): no periodic full frames; a lost packet is healed by the
@@ -523,7 +529,14 @@ def build(rt):
         decode_probe.start()
 
     radio_setup = RadioSetup()
-    app._runtime_refs = app._runtime_refs + (camera_night, camera_pip, radio_setup, video_delay, decode_probe)
+    app._runtime_refs = app._runtime_refs + (
+        camera_night,
+        camera_pip,
+        camera_picture,
+        radio_setup,
+        video_delay,
+        decode_probe,
+    )
     v.host_resolver = connections.host_for
     secondary.host_resolver = connections.host_for
     v.push_resolver = connections.push_url_for

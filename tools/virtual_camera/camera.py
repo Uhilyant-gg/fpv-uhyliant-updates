@@ -141,6 +141,7 @@ class VirtualCamera:
         self.store = None
         self.encoder = None  # Waybeam (our image)
         self.pip = None  # its picture-in-picture module (our image)
+        self.picture = None  # its picture settings + anti-flicker modules (our image)
         self.usb_camera = ""  # what is plugged into the camera's USB: "", "yuyv", "mjpg" (console `usb`)
         self.firmware = self._load_firmware()
         self.streamer = None
@@ -380,6 +381,13 @@ class VirtualCamera:
         self.encoder = waybeam.Encoder(rootfs.inside(self.root, waybeam.CONFIG)) if self.ours else None
         self.pip = (
             waybeam.Pip(rootfs.inside(self.root, waybeam.PIP_CONFIG), lambda: self.usb_camera) if self.ours else None
+        )
+        self.picture = (
+            waybeam.Picture(
+                rootfs.inside(self.root, waybeam.PICTURE_CONFIG), rootfs.inside(self.root, waybeam.FLICKER_CONFIG)
+            )
+            if self.ours
+            else None
         )
 
     # --- processes in the camera --------------------------------------------------------------------
