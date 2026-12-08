@@ -1,8 +1,8 @@
 """The camera's IR-cut filter («шторка») from the station (owner, 2026-12-03).
 
 The filter is a small shutter in front of the sensor: day = in (colour), night = out (black-and-white,
-sees infrared). When it sticks, the picture stays black-and-white in daylight. majestic switches it with
-GET /night/on and /night/off; «клацнути» flips it a few times to knock it loose and ends in day mode.
+sees infrared). When it sticks, the picture stays black-and-white in daylight. The camera's agent switches it
+with /night/on and /night/off; «клацнути» flips it a few times to knock it loose and ends in day mode.
 NOT verified on the real SSC30KQ (the endpoints and the filter's wiring on that board).
 """
 
@@ -90,7 +90,7 @@ class CameraNight(QObject):
                 if result.get("state") != "applied":
                     ok = False
                     text_out = (
-                        "Ця прошивка камери не вміє перемикати шторку з станції"
+                        "Камера ще не на прошивці Uhiles: шторку не перемкнути"
                         if result.get("state") == "unsupported"
                         else "Камера не перемкнула шторку"
                     )

@@ -41,7 +41,7 @@ def test_unstick_flips_and_ends_in_day():
 def test_old_firmware_and_no_camera():
     night, calls = make("unsupported")
     night.setNight(True)
-    assert night.mode == "" and "не вміє" in night.message and not night.busy
+    assert night.mode == "" and "Uhiles" in night.message and not night.busy
     night, calls = make(host="")
     night.setNight(True)
     assert calls == [] and night.message == "Камера не на зв’язку"

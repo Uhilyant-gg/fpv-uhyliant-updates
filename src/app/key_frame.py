@@ -2,8 +2,8 @@
 
 The camera sends a full picture only every so often (the presets' full-frame interval, 1 s);
 the frames in between carry only what changed. A lost packet spoils the picture until the next full one.
-So when the station sees packets lost on the way, it asks the camera for a full frame at once (majestic's
-GET /request/idr): the picture heals in a frame instead of seconds, and the presets may keep a long interval,
+So when the station sees packets lost on the way, it asks the camera for a full frame at once (/request/idr
+to Waybeam through the camera's agent): the picture heals in a frame instead of seconds, and the presets may keep a long interval,
 which leaves more bits for the picture. At most every MIN_GAP_S; never raises.
 """
 
