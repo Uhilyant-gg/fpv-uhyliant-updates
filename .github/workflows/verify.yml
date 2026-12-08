@@ -43,7 +43,8 @@ jobs:
         working-directory: tools
         run: python -m pytest -v -p no:cacheprovider .
       - name: Run Project Doctor
-        run: python tools/project_doctor.py
+        # The tests ran in the steps above; without the flag the doctor runs them all a second time.
+        run: python tools/project_doctor.py --skip-tests
       - name: Run application self-test
         working-directory: src/app
         run: python main.py --self-test
