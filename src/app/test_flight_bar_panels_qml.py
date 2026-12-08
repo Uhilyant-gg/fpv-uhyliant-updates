@@ -337,13 +337,8 @@ assert link.property('value') == 'немає відео 4 с'
 # Owner (2026-12-02): no flight-screen menu; leaving is one button on the bar.
 assert bar.findChild(QObject, 'flightMenuToggle') is None, 'no ☰ menu'
 assert child(bar, 'flightBarLeave').property('text').startswith('⏏')
-# «Тести 2.0.49» test 16: «⚠ Втрачено» is a red button beside «⏏ Вийти», no longer in the preset menu.
-lost_btn = child(bar, 'flightBarLost')
-assert lost_btn.property('text') == '⚠ Втрачено' and lost_btn.property('visible')
-lost_asked = []
-bar.lostRequested.connect(lambda: lost_asked.append(1))
-lost_btn.clicked.emit()
-assert lost_asked == [1]
+# Owner (2026-12-08): «⚠ Втрачено» left the flight bar for «Підсумок польоту».
+assert bar.findChild(QObject, 'flightBarLost') is None
 # Owner (2026-12-06): the window moves to another display from the flight screen too, only with two displays.
 screen_btn = child(bar, 'flightBarScreen')
 assert not screen_btn.property('visible'), 'one display: no button'
@@ -486,7 +481,6 @@ assert 'FPV' in child(audio, 'audioState').property('text') and child(audio, 'au
 # Setting up the flight screen: no simulation (owner, 2026-12-05) — the panels show the real camera's state.
 props['setupScreen']._v['active'] = True
 props['setupScreen'].changed.emit(); app.processEvents()
-assert not child(bar, 'flightBarLost').property('visible'), 'setting up the screen: no drone to lose'
 assert child(bar, 'setupOsd').property('visible'), 'the OSD settings on the bar'
 assert not child(audio, 'audioPlay').property('visible'), 'no make-believe sound controls'
 props['extraWindows']._v.update(windows=[{'open': True, 'kind': 'video', 'streamId': 'thermal', 'number': 2, 'name': 'Кам 2', 'fps': 25, 'channel': 2}],
