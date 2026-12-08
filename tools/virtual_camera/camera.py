@@ -62,7 +62,7 @@ class ControlPath:
 
     def __init__(self, link, host, port=AGENT_UDP, inside=rootfs.AGENT_UDP_INSIDE):
         self.link, self.inside = link, inside
-        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.sock = socket.socket(socket.AF_INET6 if ":" in str(host) else socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self.sock.bind((host, port))
         self.peers: dict[tuple, socket.socket] = {}
@@ -116,6 +116,10 @@ class VirtualCamera:
         self.root = self.state / "rootfs"
         auto_ip, dev = default_route_ip()
         self.ip = ip if ip else auto_ip
+        # A public IPv6 address of the camera (console «ipv6 <адреса>»): SSH and the agent answer there too, as on
+        # our firmware with IPv6 (firmware #15); the e2e uses a documentation address on this computer's loopback.
+        self.ip6 = ""
+        self.control6 = None
         self.mac = (mac or interface_mac(dev)).lower()
         self.agent = Path(agent) if agent else None
         self.http_auth = http_auth
@@ -261,6 +265,7 @@ class VirtualCamera:
             "authorizedKeys": self._authorized_count(),
             "powered": self.powered,
             "ip": self.ip,
+            "ipv6": self.ip6,
             "mac": self.mac,
             "claimed": self.claimed(),  # False = waits for its first setup (/setup.html)
             "flashToken": self.uboot().get("uh_flash", ""),
@@ -460,6 +465,7 @@ class VirtualCamera:
             self._servers.append(rtsp.serve(self, self.ip, 554))
         self._servers.append(sshd.SshServer(self, key, self.ip, 22))
         self.control = ControlPath(self.control_link, self.ip)
+        self._open_ipv6(key)
         self.powered = True
         self.boots += 1
         self.booted_at = time.time()  # /metrics node_boot_time_seconds
@@ -484,6 +490,9 @@ class VirtualCamera:
             if self.control:
                 self.control.close()
                 self.control = None
+            if self.control6:
+                self.control6.close()
+                self.control6 = None
             if self.streamer:
                 self.streamer.stop()
                 self.streamer = None
@@ -495,6 +504,36 @@ class VirtualCamera:
             time.sleep(0.2)  # killed processes let go of their files first
             self._unmount_camera_own()
             self._event("power", "off")
+
+    def set_ipv6(self, address: str) -> str:
+        """Give the camera a public IPv6 address (on this computer's loopback), or take it away ('')."""
+        if self.ip6:
+            subprocess.run(["ip", "-6", "addr", "del", f"{self.ip6}/128", "dev", "lo"], capture_output=True)
+        self.ip6 = ""
+        if address:
+            subprocess.run(["ip", "-6", "addr", "add", f"{address}/128", "dev", "lo"], capture_output=True)
+            self.ip6 = address
+        if self.powered:
+            self._open_ipv6(sshd.host_key(self.state / "ssh_host_rsa_key"))
+        return self.ip6
+
+    def _open_ipv6(self, key):
+        """SSH and the agent's port on the camera's IPv6 address (the old ones closed first)."""
+        for server in [s for s in self._servers if getattr(s, "ipv6", False)]:
+            server.close()
+            self._servers.remove(server)
+        if self.control6:
+            self.control6.close()
+            self.control6 = None
+        if not self.ip6:
+            return
+        try:
+            server = sshd.SshServer(self, key, self.ip6, 22)
+            server.ipv6 = True
+            self._servers.append(server)
+            self.control6 = ControlPath(self.control_link, self.ip6)
+        except OSError as error:
+            self.log(f"IPv6 {self.ip6}: {error}")
 
     def reboot(self):
         self.power_off()

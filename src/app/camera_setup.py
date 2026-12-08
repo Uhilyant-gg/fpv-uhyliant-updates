@@ -42,7 +42,10 @@ class SetupError(Exception):
 
 def push_target(address: str, port: int) -> str:
     """udp://address:port for the camera's outgoing stream, from validated parts only."""
-    host = cp.validate_address("static", address)
+    if ":" in str(address or ""):
+        host = "[" + cp.validate_address("starlink", address) + "]"  # our firmware's «IPv6» (Waybeam, firmware #15)
+    else:
+        host = cp.validate_address("static", address)
     port = int(port)
     if not 1024 <= port <= 65535:
         raise ValueError("port-invalid")
@@ -51,7 +54,7 @@ def push_target(address: str, port: int) -> str:
 
 def setup_commands(target: str) -> list[str]:
     """majestic's outgoing.servers = [the station's address], then a reload (camera_outgoing)."""
-    if not re.fullmatch(r"udp://[A-Za-z0-9.-]+:\d{4,5}", target):
+    if not re.fullmatch(camera_outgoing.TARGET_PATTERN, target):
         raise ValueError("target-invalid")
     return [camera_outgoing.set_command(target), "killall -1 majestic"]
 
