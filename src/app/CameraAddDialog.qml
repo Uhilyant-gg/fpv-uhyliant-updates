@@ -116,9 +116,9 @@ Item {
      PrimaryButton {
       objectName: "cameraAddOurs"
       visible: root.known && cameraAdd.choosesFirmware
-      big: false; text: "Наша (тестова)"
+      big: false; text: "Uhiles (тестова)"
       onClicked: cameraAdd.confirm("uhyliant")
-      HoverHint { text: "Наша прошивка (Waybeam). Тестова: на справжній камері ще не перевірена. Пароля немає — станція входить ключем, записаним під час прошивки." }
+      HoverHint { text: "Uhiles — наша прошивка (Waybeam). Тестова: на справжній камері ще не перевірена. Пароля немає — станція входить ключем, записаним під час прошивки." }
      }
      PrimaryButton {
       objectName: "cameraAddConfirm"

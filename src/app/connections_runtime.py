@@ -630,7 +630,7 @@ class ConnectionsRuntime(QObject):
             for kind in cp.TYPES:
                 if ours and (kind == "starlink" or (kind == "cloud" and self._wireguard is None)):
                     # No RTSP to pull from its address; no ZeroTier in our firmware, only WireGuard.
-                    entry[kind] = cp.status_entry("unsupported", None, "не для нашої прошивки")
+                    entry[kind] = cp.status_entry("unsupported", None, "не для прошивки Uhiles")
                 elif ours and kind == "cloud" and not self._host(device_id, kind):
                     entry[kind] = cp.status_entry("unconfigured", None, "WireGuard: " + self._wg_hint())
                 elif kind == "cloud" and self._zerotier is None and not (ours and self._wireguard is not None):

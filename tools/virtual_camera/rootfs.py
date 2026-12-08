@@ -113,15 +113,15 @@ BUILD_PLATFORM=ssc30kq_lite
 TIME_STAMP=1796497220
 """
 
-OS_RELEASE_OURS = """NAME="OpenIPC"
+OS_RELEASE_OURS = """NAME=Uhiles
 ID=openipc
 VERSION_ID=2.6
 OPENIPC_VERSION=2.6.virtual
 BUILD_ID=virtual-ssc30kq-uhyliant
 BUILD_OPTION=uhyliant
 UHYLIANT_VERSION={version}
-GITHUB_VERSION="virtual camera, our firmware (FPV Uhyliant tools)"
-PRETTY_NAME="FPV Uhyliant {version} (virtual SSC30KQ)"
+GITHUB_VERSION="virtual camera, Uhiles (FPV Uhyliant tools)"
+PRETTY_NAME="Uhiles {version} (virtual SSC30KQ)"
 """.format(version=OWN_VERSION)
 
 
@@ -825,7 +825,7 @@ def stored_hash(root: Path) -> str:
 # script. `wg` and `ip link` are stand-ins: the «hub» answers a handshake only while the camera points at the hub's
 # current address (/etc/vcam/hub_at, written by the e2e acting as the hub PC), which is what matters when the PC
 # changes network. curl is this computer's, as on the camera (the rendezvous over HTTP to the e2e's stand-in).
-UHWG_COMMIT = "cb2ba24d9a70c35c392ba21858e6fa566c49ccbb"
+UHWG_COMMIT = "e27c78c228ea04f5e702aa5eccbe3ac1f6bed346"
 UHWG_SHA256 = "e5b1d5e570feabbc05dcb0267ff08e679f60b9c2a09d98c589b09531acc23f62"
 UHWG_URL = (
     "https://raw.githubusercontent.com/Uhilyant-gg/fpv-uhyliant-firmware/"

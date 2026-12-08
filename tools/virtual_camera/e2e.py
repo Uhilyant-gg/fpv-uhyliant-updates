@@ -904,7 +904,7 @@ def run(host, log=print) -> bool:
 
 
 def run_ours(t, host):
-    """10. OUR own firmware (own_firmware) on the same camera: chosen «Наша (тестова)» in «Додавання камери» →
+    """10. OUR own firmware (own_firmware) on the same camera: chosen «Uhiles (тестова)» in «Додавання камери» →
     the station writes its SSH key and the camera's id into U-Boot, flashes the camera's image of ours → the camera
     comes back with keys only (no password, no web page, no RTSP) → prepared as ours → the station's address lands
     in waybeam.json → video arrives; the agent bridges Waybeam's local API."""

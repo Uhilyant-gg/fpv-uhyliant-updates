@@ -19,7 +19,7 @@ import station_ssh_key
 
 OFFICIAL, OURS = "official", "uhyliant"
 CHOICES = (OFFICIAL, OURS)
-LABELS = {OFFICIAL: "Офіційна OpenIPC", OURS: "Наша (тестова)"}
+LABELS = {OFFICIAL: "Офіційна OpenIPC", OURS: "Uhiles (тестова)"}
 _ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 

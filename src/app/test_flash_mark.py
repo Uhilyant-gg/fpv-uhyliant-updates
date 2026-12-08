@@ -706,7 +706,7 @@ def test_update_for_finds_only_an_older_build_of_the_same_family(monkeypatch):
     monkeypatch.setitem(firmware_pin.OWN, "ssc30kq", dict(firmware_pin.OWN["ssc30kq"], version="0.2.1-bbbbbbb"))
     ours = "BUILD_OPTION=uhyliant\nUHYLIANT_VERSION={}\n"
     update = firmware_pin.update_for(ours.format("0.2.0-a1261e7"))
-    assert update == {"family": "uhyliant", "from": "0.2.0-a1261e7", "to": "0.2.1-bbbbbbb", "label": "v0.2.1"}
+    assert update == {"family": "uhyliant", "from": "0.2.0-a1261e7", "to": "0.2.1-bbbbbbb", "label": "Uhiles v0.2.1"}
     assert firmware_pin.update_for(ours.format("0.2.1-bbbbbbb")) is None, "the pinned one itself"
     assert firmware_pin.update_for(ours.format("0.3.0-c")) is None, "a newer one is foreign: «Пристрої»"
     assert firmware_pin.update_for(ours.format("dev")) is None, "unknown"

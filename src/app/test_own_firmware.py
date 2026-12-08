@@ -21,7 +21,7 @@ class Vault:
 
 def test_labels_name_both_choices():
     assert own_firmware.CHOICES == ("official", "uhyliant")
-    assert own_firmware.LABELS["uhyliant"] == "Наша (тестова)"
+    assert own_firmware.LABELS["uhyliant"] == "Uhiles (тестова)"
     assert not hasattr(own_firmware, "FirmwareChoice"), "asked every time, never remembered (owner, 2026-12-07)"
 
 

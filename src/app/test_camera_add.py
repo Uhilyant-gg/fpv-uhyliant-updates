@@ -484,7 +484,7 @@ class UpdatePrepare(Prepare):
 def make_update(update=None, armed=False):
     now = [0.0]
     devices, reflash = Devices(), Reflash()
-    prepare = UpdatePrepare(update or {"family": "uhyliant", "label": "v0.2.1", "to": "0.2.1-x"}, armed)
+    prepare = UpdatePrepare(update or {"family": "uhyliant", "label": "Uhiles v0.2.1", "to": "0.2.1-x"}, armed)
     devices.items[0].update(onboardingState="ready", openipcIdentity={"prepared": {"v": 3}})
     add = camera_add.CameraAdd(devices, prepare, reflash, clock=lambda: now[0], timer=False)
     return add, devices, prepare, reflash, now
@@ -494,7 +494,7 @@ def test_update_asks_once_then_flashes_the_same_family_and_keeps_the_camera_on_t
     add, devices, prepare, reflash, now = make_update()
     add.update("c1")
     assert add.shown and add.updating and add.phase == "confirm"
-    assert add.question == "Оновити прошивку камери до v0.2.1?" and "пропелери" in add.text
+    assert add.question == "Оновити прошивку камери до Uhiles v0.2.1?" and "пропелери" in add.text
     assert not add.choosesFirmware and reflash.started == []  # never by itself
     assert "check" not in states(add) and add.steps[0]["title"] == "Оновлення прошивки"
     add.confirm("official")  # whatever the button says: the family on the camera (ours)
@@ -504,7 +504,7 @@ def test_update_asks_once_then_flashes_the_same_family_and_keeps_the_camera_on_t
     assert devices.items[0]["onboardingState"] == "ready"  # never «adding»: it stays on the home screen
     prepare.update = {}
     devices.prepared()
-    assert add.phase == "done" and "Прошивку оновлено до v0.2.1" in add.text
+    assert add.phase == "done" and "Прошивку оновлено до Uhiles v0.2.1" in add.text
 
 
 def test_update_of_the_official_family_flashes_the_official_build():
@@ -588,7 +588,7 @@ def test_after_the_flash_the_seconds_go_on_then_found_then_checked():
     now[0] = 10.0 + camera_add.REFIND_AFTER_S + 5
     assert add.text.startswith("Камера ще не відповідає за адресою 192.168.1.10 · 45 с")
     prepare.progress.emit("c1", "checked")
-    assert add.phase == "prepare" and add.text.startswith("Перевіряю прошивку v0.2.1 і готую камеру")
+    assert add.phase == "prepare" and add.text.startswith("Перевіряю прошивку Uhiles v0.2.1 і готую камеру")
     assert add.detail == "Камеру знайдено за адресою 192.168.1.10"
 
 
