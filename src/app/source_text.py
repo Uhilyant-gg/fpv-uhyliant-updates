@@ -55,3 +55,27 @@ STARTUP_FILES = ('main.py', 'startup_objects.py', 'startup_cameras.py', 'startup
 def startup_text(root: Path | None = None) -> str:
     root = root or Path(__file__).resolve().parent
     return '\n'.join((root / name).read_text(encoding='utf-8') for name in STARTUP_FILES)
+
+
+# The main window: Main.qml and the parts moved out of it into their own files (code audit 2026-12-08, item 8).
+# Policy tests about the main window read them together.
+MAIN_QML_FILES = (
+    'Main.qml',
+    'PrimaryVideoWindow.qml',
+    'SecondaryVideoWindow.qml',
+    'TopNotes.qml',
+    'FlightLogsPopup.qml',
+    'QuitConfirm.qml',
+    'LostConfirmDialog.qml',
+    'FlightOkNotice.qml',
+    'FlightSummaryPopup.qml',
+    'HardwareSheet.qml',
+    'VideoDelayPopup.qml',
+    'ConnectionSheet.qml',
+    'DevicesPopup.qml',
+)
+
+
+def main_qml_text(root: Path | None = None) -> str:
+    root = root or Path(__file__).resolve().parent
+    return '\n'.join((root / name).read_text(encoding='utf-8') for name in MAIN_QML_FILES)

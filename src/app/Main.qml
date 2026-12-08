@@ -305,7 +305,7 @@ ApplicationWindow {
     LowLatencyPlayer {
         id: player
         primary: true  // its pulled video gives the link figures and the spares for the video
-        videoOutput: primaryDetached ? detachedPrimaryVideoOut : videoOut
+        videoOutput: primaryDetached ? primaryStreamWindow.videoOut : videoOut
         onPlayingChanged: {
             timelineRuntime.observe("primary-video", player.playing ? "playing" : "stopped");
             if (player.playing) {
@@ -493,7 +493,7 @@ ApplicationWindow {
     }
     LowLatencyPlayer {
         id: secondaryPlayer
-        videoOutput: secondaryDetached ? detachedSecondaryVideoOut : secondaryVideoOut
+        videoOutput: secondaryDetached ? secondaryStreamWindow.videoOut : secondaryVideoOut
         onPlayingChanged: {
             timelineRuntime.observe("secondary-video", playing ? "playing" : "stopped");
             if (playing) {
@@ -613,126 +613,11 @@ ApplicationWindow {
         repeat: false
         onTriggered: recoverSecondary()
     }
-    Window {
+    PrimaryVideoWindow {
         id: primaryStreamWindow
-        visible: connected && primaryDetached
-        x: w.x + 40
-        y: w.y + 40
-        width: Math.min(960, w.width)
-        height: Math.min(540, w.height)
-        title: "Основний відеопотік · " + devicesModel.activeName
-        color: "black"
-        onClosing: primaryDetached = false
-        onVisibleChanged: if (visible)
-            displayRuntime.trackWindow(primaryStreamWindow)
-        VideoOutput {
-            id: detachedPrimaryVideoOut
-            anchors.fill: parent
-            fillMode: extraWindows.mainDisplay.fill === true ? VideoOutput.PreserveAspectCrop : VideoOutput.PreserveAspectFit
-            layer.enabled: extraWindows.mainDisplay.adjusted === true || detachedPrimaryZoom.zoomed || station.videoSharpen === true
-            layer.textureSize: detachedPrimaryZoom.layerSize
-            layer.smooth: true
-            layer.effect: PictureEffect {
-                settings: extraWindows.mainDisplay
-                zoom: detachedPrimaryZoom.rect
-                sourceSize: detachedPrimaryZoom.layerSize
-            }
-            VideoZoom {
-                id: detachedPrimaryZoom
-                // A right click sets the zone (owner, 2026-12-07): nothing is drawn here, its window shows it.
-                pickEnabled: true
-                onPicked: function (fx, fy) {
-                    extraWindows.setZone(fx, fy);
-                }
-            }
-        }
-        ZoneBrackets {
-            objectName: "detachedZoneBrackets"
-            video: detachedPrimaryVideoOut
-            zoom: detachedPrimaryZoom
-            enabled: false
-        }
-        OsdOverlay {
-            anchors.fill: parent
-            anchors.margins: 12
-            visible: station.osdEnabled
-            positions: station.osdElements
-            enabledElements: station.osdEnabledElements
-            corner: station.osdPosition
-            marks: station.osdMarks
-            opacityValue: station.osdOpacity
-            scaleFactor: station.osdScale
-            telemetry: t
-            video: vd
-            landingZone: landingZoneRuntime
-            starlinkAvailable: starlinkDish.available
-            starlinkStatus: starlinkDish.status
-            starlinkSafety: starlinkDish.safety
-        }
-        LandingAreaMarker {
-            anchors.fill: parent
-            active: landingZoneRuntime.enabled
-            prediction: landingZoneRuntime.prediction
-            heading: Number(t.heading)
-            scaleFactor: 1.2
-            objectName: "detachedPrimaryLandingMarker"
-        }
-        // The same icons and buttons as a small window (owner, 2026-12-02); the main video is not closed from here.
-        DetachedWindowControls {
-            window: primaryStreamWindow
-            objectPrefix: "detachedPrimary"
-            number: 1
-            fill: extraWindows.mainDisplay.fill === true
-            showOsd: station.osdSourceMode !== "video"
-            osdOn: station.osdEnabled
-            showClose: false
-            onFitToggled: extraWindows.setDisplay(selectedStreamId, "fill", !fill)
-            onOsdToggled: station.setOSDEnabled(!station.osdEnabled)
-            onAttachRequested: primaryDetached = false
-        }
     }
-    Window {
+    SecondaryVideoWindow {
         id: secondaryStreamWindow
-        visible: connected && secondaryDetached
-        x: w.x + 80
-        y: w.y + 80
-        width: Math.min(960, w.width)
-        height: Math.min(540, w.height)
-        title: "Додатковий відеопотік · " + devicesModel.activeName
-        color: "black"
-        onClosing: secondaryDetached = false
-        onVisibleChanged: if (visible)
-            displayRuntime.trackWindow(secondaryStreamWindow)
-        VideoOutput {
-            id: detachedSecondaryVideoOut
-            anchors.fill: parent
-            fillMode: VideoOutput.PreserveAspectFit
-        }
-        OsdOverlay {
-            anchors.fill: parent
-            anchors.margins: 12
-            visible: station.osdEnabled
-            positions: station.osdElements
-            enabledElements: station.osdEnabledElements
-            corner: station.osdPosition
-            marks: station.osdMarks
-            opacityValue: station.osdOpacity
-            scaleFactor: station.osdScale
-            telemetry: t
-            video: sd
-            landingZone: landingZoneRuntime
-            starlinkAvailable: starlinkDish.available
-            starlinkStatus: starlinkDish.status
-            starlinkSafety: starlinkDish.safety
-        }
-        LandingAreaMarker {
-            anchors.fill: parent
-            active: landingZoneRuntime.enabled
-            prediction: landingZoneRuntime.prediction
-            heading: Number(t.heading)
-            scaleFactor: 1.2
-            objectName: "detachedSecondaryLandingMarker"
-        }
     }
     property bool flightBarHidden: false
     // The main video on the flight screen (owner, 2026-12-07): fit or fill, and on the whole screen.
@@ -1394,150 +1279,8 @@ ApplicationWindow {
                         }
                     }
                 }
-                // Every top-centre note in one column (owner, 2026-12-07: a banner hid «Прогноз недоступний»):
-                // the safety ban first, the flight alert, the link, then the smaller notes; the OSD's landing card
-                // goes under the column (flightOsd.topInset), so nothing is ever drawn over another.
-                Column {
+                TopNotes {
                     id: topNotes
-                    objectName: "topNotes"
-                    z: 72
-                    anchors.top: parent.top
-                    anchors.topMargin: 16
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    spacing: 8
-                    Rectangle {
-                        objectName: "starlinkSafetyBanner"
-                        visible: typeof starlinkDish !== "undefined" && starlinkDish !== null && starlinkDish.safety !== undefined && starlinkDish.safety.blocked === true
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        width: Math.min(parent.width - 32, starlinkSafetyText.implicitWidth + 44)
-                        height: 38
-                        radius: 9
-                        color: "#c0281f"
-                        border.color: "#ff8a80"
-                        Text {
-                            id: starlinkSafetyText
-                            objectName: "starlinkSafetyText"
-                            anchors.centerIn: parent
-                            text: "ЗЛІТ ЗАБОРОНЕНО: " + ((starlinkDish.safety && starlinkDish.safety.text) || "Starlink оновлюється")
-                            color: "white"
-                            font.pixelSize: 15
-                            font.bold: true
-                        }
-                    }
-                    Rectangle {
-                        objectName: "flightAlertBanner"
-                        visible: flightAlerts.active && !(typeof starlinkDish !== "undefined" && starlinkDish !== null && starlinkDish.safety !== undefined && starlinkDish.safety.blocked === true)
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        width: Math.min(parent.width - 32, flightAlertText.implicitWidth + 40)
-                        height: 48
-                        radius: 10
-                        color: flightAlerts.level === "critical" ? "#e6731c25" : "#e66b4e08"
-                        border.color: flightAlerts.level === "critical" ? theme.overlayBad : theme.overlayWarn
-                        border.width: 2
-                        Text {
-                            id: flightAlertText
-                            anchors.centerIn: parent
-                            text: (flightAlerts.level === "critical" ? "✕  " : "!  ") + flightAlerts.text
-                            color: "white"
-                            font.pixelSize: 18
-                            font.bold: true
-                        }
-                    }
-                    Rectangle {
-                        id: linkBanner
-                        objectName: "linkBanner"
-                        // Red: lost, with the cause below. Amber: the video plays but the link is getting worse.
-                        // Green: back again.
-                        readonly property bool warning: !linkMonitor.lost && !linkMonitor.justRestored && linkDoctor.level === "warning" && station.alertThresholds.showLink !== 0
-                        visible: (linkMonitor.text !== "" || warning)
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        width: Math.min(parent.width - 32, linkBannerColumn.implicitWidth + 40)
-                        height: linkBannerColumn.implicitHeight + 22
-                        radius: 10
-                        color: linkMonitor.lost ? "#e6731c25" : (warning ? "#e66b4e08" : "#e60f4a32")
-                        border.color: linkMonitor.lost ? theme.overlayBad : (warning ? theme.overlayWarn : theme.overlayOk)
-                        border.width: 2
-                        Column {
-                            id: linkBannerColumn
-                            anchors.centerIn: parent
-                            spacing: 3
-                            Text {
-                                objectName: "linkBannerText"
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                text: (linkMonitor.lost ? "✕  " : (linkBanner.warning ? "!  " : "✓  ")) + (linkBanner.warning ? linkDoctor.text : linkMonitor.text)
-                                color: "white"
-                                font.pixelSize: 19
-                                font.bold: true
-                            }
-                            Text {
-                                objectName: "linkBannerFrozen"
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                visible: linkMonitor.lost && linkMonitor.lastFrameShown
-                                text: "На екрані — останній кадр перед втратою" + (flightBar.linkLostSeconds > 0 ? " · " + flightBar.linkLostSeconds + " с тому" : "")
-                                color: "white"
-                                font.pixelSize: 14
-                            }
-                            Text {
-                                objectName: "linkBannerCause"
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                visible: text !== ""
-                                text: linkMonitor.lost ? linkDoctor.text : (linkMonitor.justRestored && starlinkDish.lastOutageCause !== "" ? "Причина за даними Starlink: " + starlinkDish.lastOutageCause : "")
-                                color: "white"
-                                font.pixelSize: 15
-                            }
-                        }
-                    }
-                    // Owner, 2026-12-05 («А + Г»): after lost packets the screen keeps the last clean frame until a full
-                    // one comes (never smearing). Owner, 2026-12-08 («Б»): the mark only when the picture stands for
-                    // over a second (short holds go unnoticed), small and faint, no frame.
-                    Timer {
-                        id: videoHeldTimer
-                        interval: 1000
-                        running: linkMonitor.held === true
-                        onRunningChanged: if (!running) videoHeld.longHold = false
-                        onTriggered: videoHeld.longHold = true
-                    }
-                    Rectangle {
-                        id: videoHeld
-                        objectName: "videoHeldMark"
-                        property bool longHold: false
-                        visible: longHold && linkMonitor.held === true && !linkBanner.visible
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        width: videoHeldText.implicitWidth + 14
-                        height: videoHeldText.implicitHeight + 4
-                        radius: height / 2
-                        color: "#66000000"
-                        opacity: 0.8
-                        Text {
-                            id: videoHeldText
-                            anchors.centerIn: parent
-                            text: "⏸ втрати"
-                            color: "white"
-                            font.pixelSize: 11
-                        }
-                        HoverHint {
-                            text: "Частина пакетів загубилась: на екрані останній чистий кадр, станція вже попросила в камери повний кадр."
-                        }
-                    }
-                    Rectangle {
-                        visible: w.displayFallbackNotice !== ""
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        width: Math.min(parent.width - 32, 620)
-                        height: 48
-                        radius: 10
-                        color: theme.overlay
-                        border.color: theme.overlayWarn
-                        Text {
-                            anchors.fill: parent
-                            anchors.margins: 10
-                            text: w.displayFallbackNotice
-                            color: theme.overlayText
-                            horizontalAlignment: Text.AlignHCenter
-                            verticalAlignment: Text.AlignVCenter
-                            wrapMode: Text.WordWrap
-                        }
-                    }
                 }
                 Column {
                     objectName: "videoStartOverlay"
@@ -1978,69 +1721,8 @@ ApplicationWindow {
             }
         }
     }
-    // Flight log and records: the flights with their data, and the video recording settings.
-    CenterPopup {
+    FlightLogsPopup {
         id: flightsPopup
-        objectName: "flightsPopup"
-        maxWidth: 1240
-        maxHeight: 860
-        onAboutToShow: flightsContent.active = true
-        onClosed: flightsContent.active = false
-        contentItem: Loader {
-            id: flightsContent
-            objectName: "flightsContent"
-            anchors.fill: parent
-            active: false
-            sourceComponent: Component {
-                TabbedHub {
-                    anchors.fill: parent
-                    anchors.margins: 16
-                    title: "Польотні логи"
-                    tabs: [
-                        {
-                            key: "flights",
-                            label: "Польоти",
-                            detail: "За днями, найновіші зверху"
-                        },
-                        {
-                            key: "video",
-                            label: "Відео",
-                            detail: "Записи польотів"
-                        },
-                        {
-                            key: "reports",
-                            label: "Звіти",
-                            detail: "Станція робить їх сама"
-                        }
-                    ]
-                    pages: ({
-                            flights: flightsPage,
-                            video: videoRecordingPage,
-                            reports: reportsPage
-                        })
-                    onCloseRequested: flightsPopup.close()
-                    Component {
-                        id: flightsPage
-                        FlightLogPanel {
-                            onCloseRequested: flightsPopup.close()
-                        }
-                    }
-                    Component {
-                        id: reportsPage
-                        ReportsPanel {}
-                    }
-                    Component {
-                        id: videoRecordingPage
-                        RecordingPanel {
-                            onSettingsRequested: {
-                                flightsPopup.close();
-                                w.openStationSettings("recording");
-                            }
-                        }
-                    }
-                }
-            }
-        }
     }
     // First setup of the station (account and network); shown once, until an account exists.
     FirstRunWizard {
@@ -2222,116 +1904,11 @@ ApplicationWindow {
         else if (wasMax)
             w.showMaximized();
     }
-    Popup {
+    QuitConfirm {
         id: quitConfirm
-        objectName: "quitConfirm"
-        modal: true
-        anchors.centerIn: Overlay.overlay
-        width: Math.min(460, w.width - 40)
-        padding: 22
-        background: Rectangle {
-            color: theme.glass
-            radius: 14
-            border.color: theme.lineStrong
-        }
-        readonly property bool armed: t.armed === true && t.connected === true
-        ColumnLayout {
-            width: parent.width
-            spacing: 12
-            Text {
-                text: "Вийти з FPV Uhyliant?"
-                color: fg
-                font.pixelSize: 22
-                font.bold: true
-            }
-            Text {
-                text: quitConfirm.armed ? "Дрон заармлено. Після виходу на станції зникнуть відео й телеметрія; на сам дрон це не впливає." : (connected ? "Відео й телеметрія на станції зупиняться. Запис і чорна скринька збережуться." : "Програму буде закрито.")
-                color: quitConfirm.armed ? theme.bad : sub
-                wrapMode: Text.Wrap
-                Layout.fillWidth: true
-                font.pixelSize: 14
-            }
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 10
-                Item {
-                    Layout.fillWidth: true
-                }
-                Button {
-                    objectName: "quitCancel"
-                    text: "Скасувати"
-                    Layout.preferredHeight: theme.target
-                    onClicked: quitConfirm.close()
-                }
-                Button {
-                    objectName: "quitAccept"
-                    text: "Вийти"
-                    font.bold: true
-                    Layout.preferredHeight: theme.target
-                    onClicked: {
-                        quitConfirm.close();
-                        w.closingDown = true;
-                        w.close();
-                    }
-                    background: Rectangle {
-                        radius: theme.radius
-                        color: parent.hovered ? theme.badTint : theme.surface2
-                        border.color: theme.bad
-                    }
-                }
-            }
-        }
     }
-    // «Втрачено» (owner, 2026-12-05): one confirmation, then the station archives the camera and closes its access.
-    Dialog {
+    LostConfirmDialog {
         id: lostConfirm
-        objectName: "lostConfirm"
-        modal: true
-        anchors.centerIn: Overlay.overlay
-        title: "Дрон втрачено?"
-        standardButtons: Dialog.Cancel
-        // The camera that flew (owner, 2026-12-08: «Втрачено» is in «Підсумок польоту», after the flight screen).
-        property string deviceId: ""
-        property string deviceName: ""
-        function ask(id, name) {
-            deviceId = id;
-            deviceName = name;
-            open();
-        }
-        Column {
-            spacing: 14
-            width: 420
-            Text {
-                objectName: "lostConfirmText"
-                width: parent.width
-                text: "Камера «" + (lostConfirm.deviceName || "") + "» піде в архів як втрачена. Станція сама:\n• зупинить керування дроном через станцію;\n• запише останню точку дрона, хто й коли натиснув;\n• прибере камеру з мережі групи й перестане приймати її відео;\n• більше не підключатиметься до неї.\nПовернути камеру можна з архіву (її варто перепрошити)."
-                color: fg
-                wrapMode: Text.Wrap
-            }
-            Button {
-                objectName: "lostConfirmYes"
-                text: "Так, втрачено"
-                onClicked: {
-                    var id = lostConfirm.deviceId;
-                    lostConfirm.close();
-                    cameraLost.markLost(id);  // the drone's last position: kept from the flight
-                    if (connected && devicesModel.activeId === id)
-                        disconnectDevice();
-                    homePanel.openArchive();  // the archive card says what was done
-                }
-                contentItem: Text {
-                    text: parent.text
-                    font: parent.font
-                    color: "white"
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
-                }
-                background: Rectangle {
-                    radius: 7
-                    color: theme.bad
-                }
-            }
-        }
     }
     Dialog {
         id: leaveFlightConfirm
@@ -2379,276 +1956,19 @@ ApplicationWindow {
             }
         }
     }
-    Popup {
+    FlightOkNotice {
         id: flightOkNotice
-        objectName: "flightOkNotice"
-        modal: false
-        focus: false
-        closePolicy: Popup.NoAutoClose
-        x: Math.round((w.width - width) / 2)
-        y: 24
-        padding: 0
-        background: Rectangle {
-            radius: 10
-            color: theme.glass
-            border.color: theme.ok
-        }
-        contentItem: Row {
-            leftPadding: 16
-            rightPadding: 16
-            topPadding: 10
-            bottomPadding: 10
-            spacing: 8
-            Text {
-                text: "✓"
-                color: theme.ok
-                font.pixelSize: 16
-                font.bold: true
-            }
-            Text {
-                objectName: "flightOkNoticeText"
-                text: blackBox.lastVerdict.notice || "Політ без проблем"
-                color: theme.text
-                font.pixelSize: 15
-            }
-        }
-        MouseArea {
-            anchors.fill: parent
-            onClicked: flightOkNotice.close()
-        }
     }
     Timer {
         id: flightOkTimer
         interval: 5000
         onTriggered: flightOkNotice.close()
     }
-    Popup {
+    FlightSummaryPopup {
         id: flightSummaryPopup
-        objectName: "flightSummaryPopup"
-        modal: true
-        anchors.centerIn: Overlay.overlay
-        width: Math.min(600, w.width - 40)
-        padding: 18
-        readonly property string level: blackBox.lastVerdict.level || "warn"
-        readonly property color levelColor: level === "bad" ? theme.bad : level === "ok" ? theme.ok : theme.warn
-        background: Rectangle {
-            color: theme.glass
-            border.color: theme.lineStrong
-            radius: 14
-        }
-        contentItem: ColumnLayout {
-            spacing: 10
-            RowLayout {
-                Layout.fillWidth: true
-                Text {
-                    text: "Підсумок польоту"
-                    color: theme.text
-                    font.pixelSize: 20
-                    font.bold: true
-                }
-                Item {
-                    Layout.fillWidth: true
-                }
-                Text {
-                    text: (blackBox.lastSummary.camera || "") + (blackBox.lastSummary.started ? " · " + blackBox.lastSummary.started : "")
-                    color: theme.textDim
-                    font.pixelSize: 13
-                }
-            }
-            // 1. The verdict, coloured.
-            Rectangle {
-                objectName: "flightSummaryVerdict"
-                Layout.fillWidth: true
-                implicitHeight: verdictText.implicitHeight + 20
-                radius: 9
-                color: flightSummaryPopup.level === "bad" ? theme.badTint : flightSummaryPopup.level === "ok" ? theme.okTint : theme.warnTint
-                border.color: flightSummaryPopup.levelColor
-                Text {
-                    id: verdictText
-                    anchors.verticalCenter: parent.verticalCenter
-                    x: 14
-                    text: (flightSummaryPopup.level === "ok" ? "✓ " : "⚠ ") + (blackBox.lastVerdict.title || "")
-                    color: flightSummaryPopup.levelColor
-                    font.pixelSize: 18
-                    font.bold: true
-                }
-            }
-            // 4. The numbers as tiles in one row.
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 8
-                Repeater {
-                    model: blackBox.lastTiles
-                    delegate: Rectangle {
-                        required property var modelData
-                        objectName: "flightSummaryTile"
-                        Layout.fillWidth: true
-                        Layout.preferredWidth: 1
-                        implicitHeight: tileColumn.implicitHeight + 16
-                        radius: 8
-                        color: theme.unknownTint
-                        Column {
-                            id: tileColumn
-                            anchors.centerIn: parent
-                            spacing: 2
-                            Text {
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                text: modelData.label
-                                color: theme.textDim
-                                font.pixelSize: 12
-                            }
-                            Text {
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                text: modelData.value
-                                color: theme.text
-                                font.pixelSize: 18
-                                font.bold: true
-                            }
-                            Text {
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                text: modelData.hint || " "  // a blank line keeps the tiles the same height
-                                color: theme.textFaint
-                                font.pixelSize: 11
-                            }
-                        }
-                    }
-                }
-            }
-            // 2. What went wrong: one line per real cause, with its time.
-            Text {
-                visible: (blackBox.lastVerdict.causes || []).length > 0
-                text: "Що сталося"
-                color: theme.textDim
-                font.pixelSize: 13
-                font.bold: true
-                Layout.topMargin: 2
-            }
-            Repeater {
-                model: blackBox.lastVerdict.causes || []
-                delegate: RowLayout {
-                    required property var modelData
-                    objectName: "flightSummaryCause"
-                    Layout.fillWidth: true
-                    spacing: 8
-                    Rectangle {
-                        Layout.alignment: Qt.AlignTop
-                        Layout.topMargin: 6
-                        width: 8
-                        height: 8
-                        radius: 4
-                        color: modelData.level === "bad" ? theme.bad : theme.warn
-                    }
-                    Text {
-                        text: modelData.text
-                        color: theme.text
-                        font.pixelSize: 15
-                        wrapMode: Text.Wrap
-                        Layout.fillWidth: true
-                    }
-                }
-            }
-            Text {
-                text: "Усі деталі польоту записано в польотні логи."
-                color: theme.textDim
-                font.pixelSize: 12
-                Layout.topMargin: 4
-            }
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 8
-                // 6. «Втрачено» on the left, away from «Закрити» (owner, 2026-12-08).
-                Button {
-                    objectName: "flightSummaryLost"
-                    readonly property string cameraId: blackBox.lastSummary.cameraId || ""
-                    visible: cameraId !== "" && !devicesModel.archivedItems.some(function (d) { return d.id === cameraId; })
-                    text: "⚠ Втрачено"
-                    font.bold: true
-                    onClicked: {
-                        flightSummaryPopup.close();
-                        lostConfirm.ask(cameraId, blackBox.lastSummary.camera || "");
-                    }
-                    contentItem: Text {
-                        text: parent.text
-                        font: parent.font
-                        color: "white"
-                        horizontalAlignment: Text.AlignHCenter
-                        verticalAlignment: Text.AlignVCenter
-                    }
-                    background: Rectangle {
-                        radius: 7
-                        color: parent.hovered ? Qt.darker(theme.bad, 1.2) : theme.bad
-                    }
-                    HoverHint {
-                        text: "Дрон втрачено: станція спершу перепитає, потім зупинить керування через станцію, запише останню точку польоту, відправить камеру в архів і закриє їй доступ."
-                    }
-                }
-                Item {
-                    Layout.fillWidth: true
-                }
-                // The full flight recorder (owner, 2026-12-08, «А»): the timeline and the recorded file.
-                Button {
-                    objectName: "flightSummaryChart"
-                    visible: blackBox.lastHasChart
-                    text: "Відкрити графік"
-                    onClicked: blackBox.openLastChart()
-                    HoverHint {
-                        text: "Графік польоту в браузері: кадри, втрати, затримка, керування, батарея, камера; обриви відео позначено червоним."
-                    }
-                }
-                Button {
-                    objectName: "flightSummaryOpen"
-                    text: blackBox.lastHasChart ? "Показати файл" : "Відкрити папку польоту"
-                    onClicked: blackBox.lastHasChart ? blackBox.showLastFile() : blackBox.openLastFlight()
-                    HoverHint {
-                        text: "Повний запис польоту (recorder.jsonl.gz) у папці польоту, разом із логами камери."
-                    }
-                }
-                Button {
-                    objectName: "flightSummaryJournal"
-                    text: "Польотні логи"
-                    onClicked: {
-                        flightSummaryPopup.close();
-                        flightsPopup.open();
-                    }
-                }
-                Button {
-                    objectName: "flightSummaryClose"
-                    text: "Закрити"
-                    onClicked: flightSummaryPopup.close()
-                }
-            }
-        }
     }
-    SideSheet {
+    HardwareSheet {
         id: hardwarePopup
-        objectName: "hardwarePopup"
-        stays: true
-        onAboutToShow: hardwareContent.active = true
-        contentItem: Loader {
-            id: hardwareContent
-            objectName: "hardwareContent"
-            anchors.fill: parent
-            active: false
-            sourceComponent: Component {
-                HardwarePanel {
-                    anchors.fill: parent
-                    anchors.margins: 16
-                    video: videoRuntime.diagnostics
-                    decoder: player.decoder
-                    telemetry: telemetryRuntime.fields
-                    onCloseRequested: hardwarePopup.close()
-                    onOpenFirmwareFor: function (deviceId) {
-                        hardwarePopup.close();
-                        w.openFirmwareFor(deviceId);
-                    }
-                    // «Пульт» is a line here (owner, 2026-12-05 «менше кнопок»): its ▸ opens the sticks and switches.
-                    onOpenController: {
-                        hardwarePopup.close();
-                        controllerSidePopup.open();
-                    }
-                }
-            }
-        }
     }
     // Opened from the flight bar: a side sheet on the right, never a modal over the centre of the video.
     // «Зв’язок»: the last minute of the link as charts (opened from the link block on the flight bar).
@@ -2675,83 +1995,11 @@ ApplicationWindow {
             }
         }
     }
-    // Measuring the video delay: a big square flashes; the camera looks at it.
-    Popup {
+    VideoDelayPopup {
         id: delayPopup
-        objectName: "delayPopup"
-        modal: true
-        anchors.centerIn: Overlay.overlay
-        width: Math.min(620, w.width - 40)
-        height: Math.min(620, w.height - 40)
-        closePolicy: Popup.NoAutoClose
-        background: Rectangle {
-            color: "black"
-            radius: 14
-        }
-        onClosed: videoDelay.stop()
-        contentItem: ColumnLayout {
-            spacing: 10
-            Rectangle {
-                objectName: "delaySquare"
-                Layout.alignment: Qt.AlignHCenter
-                Layout.preferredWidth: Math.min(parent.width, parent.height - 120)
-                Layout.preferredHeight: Layout.preferredWidth
-                color: videoDelay.bright ? "white" : "black"
-                border.color: "#333"
-            }
-            Text {
-                Layout.fillWidth: true
-                horizontalAlignment: Text.AlignHCenter
-                wrapMode: Text.WordWrap
-                color: "white"
-                font.pixelSize: 15
-                text: videoDelay.running ? videoDelay.message + " · " + videoDelay.count + " з " + videoDelay.needed : videoDelay.message
-            }
-            Button {
-                Layout.alignment: Qt.AlignHCenter
-                text: videoDelay.running ? "Скасувати" : "Готово"
-                onClicked: delayPopup.close()
-            }
-        }
     }
-    SideSheet {
+    ConnectionSheet {
         id: connectionPopup
-        objectName: "connectionPopup"
-        stays: true
-        onAboutToShow: connectionContent.active = true
-        onClosed: connectionContent.active = false
-        contentItem: Loader {
-            id: connectionContent
-            anchors.fill: parent
-            active: false
-            sourceComponent: Component {
-                ConnectionPanel {
-                    anchors.fill: parent
-                    anchors.margins: 16
-                    transport: player.transport
-                    history: flightBar.history
-                    outages: flightBar.outages
-                    linkLabel: flightBar.linkKindLabel
-                    starlink: flightBar.linkKind === "starlink"
-                    lastCause: typeof starlinkDish !== "undefined" && starlinkDish ? starlinkDish.lastOutageCause : ""
-                    outageList: linkDoctor.outages
-                    onCloseRequested: connectionPopup.close()
-                    onOpenUdpGuide: {
-                        connectionPopup.close();
-                        w.openInstructions("udp");
-                    }
-                    onMeasureDelay: {
-                        connectionPopup.close();
-                        delayPopup.open();
-                        videoDelay.start();
-                    }
-                    onOpenStarlink: {
-                        connectionPopup.close();
-                        starlinkPopup.open();
-                    }
-                }
-            }
-        }
     }
     SideSheet {
         id: starlinkPopup
@@ -2815,40 +2063,8 @@ ApplicationWindow {
             }
         }
     }
-    Popup {
+    DevicesPopup {
         id: devices
-        objectName: "devices"
-        modal: true
-        anchors.centerIn: Overlay.overlay
-        width: Math.min(960, w.width - 40)
-        height: Math.min(660, w.height - 60)
-        background: Rectangle {
-            color: theme.glass
-            border.color: theme.lineStrong
-            radius: 14
-        }
-        onAboutToShow: {
-            devicesContent.active = true;
-            if (!devicesModel.scanning && devicesModel.discovered.length === 0)
-                devicesModel.discoverOpenIPC();
-        }
-        contentItem: Loader {
-            id: devicesContent
-            objectName: "devicesContent"
-            anchors.fill: parent
-            active: false
-            sourceComponent: Component {
-                DevicesPanel {
-                    anchors.fill: parent
-                    anchors.margins: 18
-                    onCloseRequested: devices.close()
-                    onFlashRequested: {
-                        devices.close();
-                        flashPopup.open();
-                    }
-                }
-            }
-        }
     }
     Popup {
         id: backupFailurePopup

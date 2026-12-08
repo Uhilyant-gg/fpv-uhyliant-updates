@@ -1,4 +1,4 @@
-from source_text import SourceText, read_source, startup_text
+from source_text import SourceText, main_qml_text, startup_text
 from pathlib import Path
 import unittest
 
@@ -7,7 +7,7 @@ class Tests(unittest.TestCase):
     def setUp(self):
         root = Path(__file__).parent
         self.root = root
-        self.main = read_source(root / 'Main.qml')
+        self.main = SourceText(main_qml_text(root))
         self.bootstrap = SourceText(startup_text(root))
 
     def test_update_confirmation_does_not_claim_to_accept_connection_keys(self):

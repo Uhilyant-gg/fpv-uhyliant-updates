@@ -2,6 +2,8 @@ from pathlib import Path
 import re
 import unittest
 
+from source_text import main_qml_text
+
 
 class UiLanguagePolicyTests(unittest.TestCase):
     def setUp(self):
@@ -18,6 +20,7 @@ class UiLanguagePolicyTests(unittest.TestCase):
                 "ConnectionPanel.qml",
             )
         }
+        self.sources["Main.qml"] = main_qml_text(here)  # the main window with the parts moved out of it
 
     def visible(self, source):
         return "\n".join(re.findall(r'(?:text|placeholderText|title)\s*:\s*"([^"]*)"', source))

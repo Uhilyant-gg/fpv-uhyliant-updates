@@ -6,6 +6,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from source_text import main_qml_text
+
 from test_flight_bar_panels_qml import SCRIPT as PANELS_SCRIPT
 
 # The mocked station (everything up to the first flight bar) is shared with test_flight_bar_panels_qml.
@@ -214,7 +216,7 @@ def test_bar_says_the_worst_of_its_panel():
 
 
 def test_two_side_windows_side_by_side():
-    main = (Path(__file__).resolve().parent / "Main.qml").read_text(encoding="utf-8")
+    main = main_qml_text()
     start = main.index("    function sideSheetOpened(")
     end = main.index("    // A block on the flight bar opens its window")
     script = "MAIN_FUNCTIONS = " + repr(main[start:end]) + "\n" + SHEETS

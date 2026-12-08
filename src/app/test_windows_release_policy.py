@@ -1,5 +1,7 @@
 import pathlib, unittest
 
+from source_text import main_qml_text
+
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 
 
@@ -12,7 +14,7 @@ class WindowsReleasePolicyTests(unittest.TestCase):
         self.assertIn('PySide6==6.8.3', requirements)
 
     def test_fpv_players_do_not_attach_audio_output(self):
-        qml = (ROOT / 'src/app/Main.qml').read_text(encoding='utf-8')
+        qml = main_qml_text(ROOT / 'src/app')
         self.assertNotIn('AudioOutput{', qml)
         self.assertNotIn('audioOutput:', qml)
         self.assertNotIn('PLACEHOLDER', qml)
