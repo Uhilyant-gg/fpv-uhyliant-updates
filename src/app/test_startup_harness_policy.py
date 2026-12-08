@@ -1,11 +1,13 @@
 import pathlib, unittest
 
+from source_text import startup_text
+
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 
 
 class Tests(unittest.TestCase):
     def test_main_has_durable_startup_boundaries(self):
-        text = (ROOT / 'src/app/main.py').read_text(encoding='utf-8')
+        text = startup_text(ROOT / 'src/app')
         for value in (
             '--startup-diagnostics',
             '--acceptance-report',

@@ -1,9 +1,10 @@
 import ast
-from pathlib import Path
+
+from source_text import startup_text
 
 
 def _tree():
-    return ast.parse(Path(__file__).with_name("main.py").read_text(encoding="utf-8"))
+    return ast.parse(startup_text())
 
 
 def test_no_python_qt_message_handler_during_qml_load():

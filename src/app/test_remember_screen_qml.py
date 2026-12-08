@@ -6,6 +6,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from source_text import startup_text
+
 SCRIPT = r"""
 import sys, tempfile, time
 from pathlib import Path
@@ -103,7 +105,7 @@ def test_the_station_always_starts_on_the_home_screen(tmp_path, monkeypatch):
     assert restarted.activeName == "" and restarted.activeId == ""
 
     here = Path(__file__).resolve().parent
-    main_py = (here / "main.py").read_text(encoding="utf-8")
+    main_py = startup_text(here)
     start = main_py.index("    d = Devices()\n")
     assert "d.clearActive()" in main_py[start : start + 600], "cleared before anything reads the active camera"
     # The flight screen is the page shown only while a camera is active (connected = an active camera).

@@ -2,8 +2,11 @@ import ast
 from pathlib import Path
 
 import main
+import startup_flight
+from source_text import startup_text
 
-SOURCE = Path(__file__).with_name('main.py').read_text(encoding='utf-8')
+MAIN = Path(__file__).with_name('main.py').read_text(encoding='utf-8')
+SOURCE = startup_text()
 
 
 def test_a_restore_that_cannot_be_applied_never_stops_the_start(capsys):
@@ -17,14 +20,14 @@ def test_a_restore_that_cannot_be_applied_never_stops_the_start(capsys):
 
 
 def test_the_broadcast_shows_no_signal_when_pushed_video_stops():
-    assert main.broadcast_video_available('playing', False)
-    assert not main.broadcast_video_available('playing', True), 'a frozen frame is not live video'
-    assert not main.broadcast_video_available('stopped', False)
+    assert startup_flight.broadcast_video_available('playing', False)
+    assert not startup_flight.broadcast_video_available('playing', True), 'a frozen frame is not live video'
+    assert not startup_flight.broadcast_video_available('stopped', False)
     assert 'link_monitor.changed.connect(sync_broadcast_video)' in SOURCE
 
 
 def test_the_restart_starts_the_new_process_only_after_this_one_shut_down():
-    tree = ast.parse(SOURCE)
+    tree = ast.parse(MAIN)
     fn = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == 'restart_for_account')
     assert 'startDetached' not in ast.unparse(fn), 'never two stations at once'
     body = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'main')

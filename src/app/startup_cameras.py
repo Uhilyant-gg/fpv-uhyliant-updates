@@ -1,0 +1,531 @@
+"""The station's start, part 2: the cameras (logins and passwords, WireGuard hub, connections, preparation, flashing,
+adding, Starlink, features, guard, metrics, the flight controller link, the agent, «Втрачено», extra windows, the zone,
+video presets, key frames, «Захист від втрат», night, picture-in-picture, video delay)."""
+
+import camera_inspect
+import camera_setup
+import low_latency_player
+import push_video
+import video_presets
+from app_paths import ACCOUNT_DATA, PERSONAL_DATA
+from connection_profiles import ConnectionStore
+from connections_runtime import ConnectionsRuntime
+from link_doctor import LinkDoctor
+from PySide6.QtGui import QGuiApplication
+from rtp_relay import RtpRelay
+from startup_objects import publish
+from version import VERSION
+from windows_secret_store import WindowsCredentialSecretStore
+
+
+def build(rt):
+    (
+        DATA,
+        account,
+        acquisition,
+        app,
+        backup,
+        controller_actions,
+        credentials,
+        crsf,
+        d,
+        dvr_runtime,
+        flash_marks,
+        flight_alerts,
+        group,
+        link_monitor,
+        m,
+        msp,
+        osd_presets,
+        s,
+        secondary,
+        streams,
+        telemetry,
+        transfer,
+        v,
+        x,
+    ) = (
+        rt.DATA,
+        rt.account,
+        rt.acquisition,
+        rt.app,
+        rt.backup,
+        rt.controller_actions,
+        rt.credentials,
+        rt.crsf,
+        rt.d,
+        rt.dvr_runtime,
+        rt.flash_marks,
+        rt.flight_alerts,
+        rt.group,
+        rt.link_monitor,
+        rt.m,
+        rt.msp,
+        rt.osd_presets,
+        rt.s,
+        rt.secondary,
+        rt.streams,
+        rt.telemetry,
+        rt.transfer,
+        rt.v,
+        rt.x,
+    )
+
+    def station_logins():
+        # The station's old logins: the typed one, then the factory password.
+        return [(credentials.username or 'root', credentials.secret())] + list(camera_setup.DEFAULT_CREDENTIALS)
+
+    def logins_for(host):
+        # SSH: the camera's own password only once it has one (camera_passwords), else the station's old logins.
+        return camera_passwords.logins(host)
+
+    def http_logins_for(host):
+        # The camera's web API: its own password first, the old ones after.
+        return camera_passwords.http_logins(host)
+
+    def configure_camera(host, address, port):
+        return camera_setup.configure_push(
+            host,
+            address,
+            port,
+            logins_for(host),
+            lambda h, u, p: camera_setup.CameraShell(h, u, p, ACCOUNT_DATA / 'camera_known_hosts'),
+        )
+
+    inspector = camera_inspect.InspectorPool(
+        logins_for,
+        lambda h, u, p: camera_setup.CameraShell(h, u, p, ACCOUNT_DATA / 'camera_known_hosts'),
+    )
+
+    # The group's WireGuard hub on this PC (wireguard_hub): the group's only network (ZeroTier removed 2026-12-08);
+    # cameras with our own firmware fly over the internet through it. A member station joins the server PC's hub.
+    import group_server as _group_server
+    from wireguard_hub import WireGuardHub
+
+    wireguard_hub = WireGuardHub(
+        peers_path=ACCOUNT_DATA / 'wireguard-peers.json',
+        member=lambda: group.role == 'member',
+        timer=not x.first_run_acceptance_smoke,
+        server=group,
+        vault=WindowsCredentialSecretStore(),  # the rendezvous' write token (meet.py)
+    )
+    _group_server.WIREGUARD_REMOVE = wireguard_hub.remove
+    _group_server.WIREGUARD_HUB = wireguard_hub
+    # The group's server is this hub, its members' stations its clients.
+    group.wireguard_hub = wireguard_hub
+    wireguard_hub.changed.connect(group.changed)
+    account.this_hub_key = wireguard_hub.own_key
+
+    connections = ConnectionsRuntime(
+        d,
+        ConnectionStore(ACCOUNT_DATA / 'connections.json'),
+        camera_setup=configure_camera,
+        camera_inspect=inspector.inspect,
+        camera_inspect_close=inspector.close_all,
+        listen=not x.first_run_acceptance_smoke,
+        sdp_folder=ACCOUNT_DATA / 'push-video',
+        relay=RtpRelay,
+        # «Адреса станції» follows the PC's own address (owner, 2026-12-05, ★2).
+        address_watch=None if x.first_run_acceptance_smoke else (push_video.lan_address, push_video.public_ip_https),
+        wireguard=wireguard_hub,
+    )
+    # This PC changed network (seen within 2 s): «Адреса станції» and our cameras' video target follow at once.
+    wireguard_hub.networkChanged.connect(connections.pcNetworkChanged)
+
+    group.attach(d, connections)
+    from camera_passwords import CameraPasswords
+
+    def camera_in_group(_device_id=''):
+        return bool(group._main_network())
+
+    def password_changed(_device_id):
+        # A new camera password exists only on this PC: an encrypted copy is made by itself (data_transfer).
+        transfer.passwords_changed()
+
+    camera_passwords = CameraPasswords(
+        WindowsCredentialSecretStore(),
+        d,
+        connections,
+        lambda h, u, p: camera_setup.CameraShell(h, u, p, ACCOUNT_DATA / 'camera_known_hosts'),
+        fallback=station_logins,
+        on_change=password_changed,
+        # In a group: the group's one password, from the group server (owner, 2026-12-06: «Б»).
+        group_network=lambda: group._main_network() or '',
+    )
+    group.camera_passwords = camera_passwords
+
+    def own_camera_password(password):
+        # The owner's own camera password becomes the group's too when this station runs the group's server.
+        import threading
+
+        threading.Thread(target=group.set_camera_password, args=(password,), daemon=True).start()
+
+    camera_passwords.on_own = own_camera_password
+    # A member of a group cannot set it: the group's server keeps the group's one password.
+    camera_passwords.may_set_own = lambda: not (group._main_network() and group._account.mode == 'member')
+    # Our own camera firmware (own_firmware): the station's SSH key (cameras with ours take keys only). Which firmware
+    # a camera gets is asked in «Додавання камери» every time (owner, 2026-12-07).
+    from station_ssh_key import StationSshKey
+
+    station_ssh = StationSshKey(WindowsCredentialSecretStore())
+    camera_passwords.ssh_key = station_ssh
+    import route_discovery as _rd
+
+    def read_ours(host):
+        # The search and «Вказати IP» recognise our «Uhiles» (only SSH, the station's key): a read-only login.
+        key = station_ssh.login()
+        if not key:
+            return None
+        answer = camera_setup.with_camera(
+            host,
+            [('root', key)],
+            lambda h, u, p: camera_setup.CameraShell(h, u, p, ACCOUNT_DATA / 'camera_known_hosts'),
+            lambda session: {'state': 'done', 'text': session.run(_rd.OURS_COMMAND)[1]},
+        )
+        return answer.get('text') if answer.get('state') == 'done' else None
+
+    _rd.OURS_PROBE = read_ours
+    backup.camera_secrets = camera_passwords
+    import route_discovery
+    import virtual_camera_link
+    from camera_prepare import CameraPreparation
+    from camera_reflash import CameraReflash
+
+    def forget_camera_key(host):
+        return camera_setup.forget_host(ACCOUNT_DATA / 'camera_known_hosts', host)
+
+    # «Прошити цією станцією» over the network: the whole firmware, old settings wiped (owner, 2026-12-05).
+    camera_reflash = CameraReflash(
+        d,
+        camera_passwords,
+        lambda h, u, p: camera_setup.CameraShell(h, u, p, ACCOUNT_DATA / 'camera_known_hosts'),
+        acquisition,
+        flash_marks,
+        forget_host=forget_camera_key,
+        armed=lambda: (telemetry.telemetry or {}).get('armed'),
+        host_for=connections.control_host,
+        prepare_again=lambda device_id: camera_prepare.again(device_id),
+        # The virtual camera's own test firmware, for it only (tools/virtual_camera/firmware.py).
+        test_package=lambda host, ours=False: virtual_camera_link.test_package(
+            host, DATA / 'firmware-cache', ours=ours
+        ),
+        ssh_key=station_ssh,
+    )
+
+    # «Підготовка камери» right after flashing: own password, agent, guard, then on the home screen by itself.
+    camera_prepare = CameraPreparation(
+        d,
+        camera_passwords,
+        lambda h, u, p: camera_setup.CameraShell(h, u, p, ACCOUNT_DATA / 'camera_known_hosts'),
+        armed=lambda: (telemetry.telemetry or {}).get('armed'),
+        group_active=camera_in_group,
+        host_for=connections.control_host,
+        timer=not x.first_run_acceptance_smoke,
+        marks=flash_marks,
+        forget_host=forget_camera_key,
+        busy=camera_reflash.busy,
+        setup_check=route_discovery.setup_pending,
+        is_virtual=lambda host: virtual_camera_link.fetch_state(host) is not None,
+        wireguard=wireguard_hub,
+    )
+    # «Додавання камери»: one window from «found» to «on the home screen» (owner, 2026-12-05).
+    import camera_refind
+    from camera_add import CameraAdd
+    from PySide6.QtGui import QDesktopServices
+
+    def camera_shell(h, u, p):
+        return camera_setup.CameraShell(h, u, p, ACCOUNT_DATA / 'camera_known_hosts')
+
+    def refind_camera(device_id, token, cancel):
+        # After the station's own flash: the camera wherever it came back (this PC's networks, its mDNS name).
+        from devices_routeaware import interfaces
+
+        targets = route_discovery.plan_targets(
+            interfaces(), route_discovery.system_routes(), camera_refind.mdns_hosts()
+        )
+
+        def logins(h):
+            return list(camera_passwords.own(device_id)) + list(camera_passwords.with_factory(h))
+
+        return camera_refind.find(
+            token,
+            targets,
+            logins,
+            camera_shell,
+            route_discovery._tcp_open,
+            cancel,
+            setup_check=route_discovery.setup_pending,
+        )
+
+    camera_add = CameraAdd(
+        d,
+        camera_prepare,
+        camera_reflash,
+        timer=not x.first_run_acceptance_smoke,
+        passwords=camera_passwords,
+        shell=camera_shell,
+        marks=flash_marks,
+        setup_check=route_discovery.setup_pending,
+        refind=refind_camera,
+        open_url=QDesktopServices.openUrl,
+        copy_text=lambda text: QGuiApplication.clipboard().setText(text),
+        on_ours=lambda: wireguard_hub.install()
+        if wireguard_hub.state == 'absent' and wireguard_hub.canInstall
+        else None,
+    )
+    transfer.camera_passwords = camera_passwords
+    camera_passwords.changed.connect(transfer.changed)
+    from starlink_runtime import StarlinkRuntime
+
+    def dish_shell(host):
+        login = camera_passwords.first_login(host)
+        if login is None:  # our firmware without the station's key: no password is ever tried there
+            raise camera_setup.SetupError('no-access')
+        username, password = login
+        return camera_setup.CameraShell(host, username, password, ACCOUNT_DATA / 'camera_known_hosts')
+
+    starlink_dish = StarlinkRuntime(
+        d, connections, dish_shell, telemetry=telemetry, mount_path=ACCOUNT_DATA / 'starlink-mount.json'
+    )
+    from camera_audio import AudioRuntime
+    from camera_features import CameraFeaturesRuntime
+
+    def not_armed():
+        # Unknown while the flight controller talks counts as maybe armed (audit 2026-12-04); with no flight
+        # controller data at all the station may still look for its port and restart the camera's video.
+        tel = telemetry.telemetry or {}
+        armed = tel.get('armed')
+        return armed is False or (armed is None and tel.get('connected') is not True)
+
+    camera_features = CameraFeaturesRuntime(d, connections, dish_shell, may_restart_video=not_armed)
+    camera_audio = AudioRuntime(
+        d, connections, camera_features, logins=http_logins_for, store_path=ACCOUNT_DATA / 'camera-audio.json'
+    )
+    from camera_guard import CameraGuard
+
+    # Our small guard on the camera: network watchdog, Wi-Fi off after ARM, integrity check.
+    camera_guard = CameraGuard(
+        d, connections, dish_shell, armed=lambda: (telemetry.telemetry or {}).get('armed'), on_ground=not_armed
+    )
+    if not x.first_run_acceptance_smoke:
+        camera_features.start()
+        camera_guard.start()
+    link_doctor = LinkDoctor(link_monitor, d, connections, starlink=starlink_dish, camera=camera_features)
+    from camera_metrics import CameraMetrics
+
+    camera_metrics = CameraMetrics(d, connections)  # what the camera really sends (majestic /metrics)
+    if not x.first_run_acceptance_smoke:
+        camera_metrics.start()
+    flight_alerts.attach(dvr=dvr_runtime, camera=camera_features)
+    from pc_network import PcNetwork
+
+    def active_camera_host():
+        return next((str(x.get('host') or '') for x in getattr(d, '_items', []) if x.get('id') == d.activeId), '')
+
+    # A camera with a new address on the local network is found by its MAC (owner, 2026-12-05, ★3).
+    from camera_follow import CameraFollow
+
+    camera_follow = CameraFollow(d, connections)
+    camera_follow.start()
+    pc_network = PcNetwork(camera_host=active_camera_host, rediscover=getattr(d, 'discoverOpenIPC', None))
+    app._runtime_refs = app._runtime_refs + (pc_network,)
+    from video_firewall import VideoFirewall
+
+    video_firewall = VideoFirewall()
+    app._runtime_refs = app._runtime_refs + (video_firewall,)
+    # A real test of the camera's UDP to this PC, on the ground (owner, 2026-12-05, ★8).
+    import udp_check
+
+    def send_udp_probe(host, address, port, nonce):
+        def apply(session):
+            code, out = session.run(udp_check.probe_command(address, port, nonce))
+            return {'state': 'sent' if code == 0 and out.strip() == '0' else 'no-nc'}
+
+        result = camera_setup.with_camera(
+            host,
+            logins_for(host),
+            lambda h, u, p: camera_setup.CameraShell(h, u, p, ACCOUNT_DATA / 'camera_known_hosts'),
+            apply,
+        )
+        return result.get('state') == 'sent'
+
+    udp_test = udp_check.UdpCheck(d, connections, send_udp_probe, firewall=video_firewall)
+    if not x.first_run_acceptance_smoke:
+        udp_test.start()
+    app._runtime_refs = app._runtime_refs + (udp_test,)
+    from fc_link import FcLinkRuntime
+
+    fc_link = FcLinkRuntime(
+        d,
+        connections,
+        dish_shell,
+        ACCOUNT_DATA / 'fc-link.json',
+        mavlink=m,
+        msp=msp,
+        crsf=crsf,
+        router=telemetry,
+        may_probe=not_armed,
+    )
+    link_doctor._fc_link = fc_link
+    if not x.first_run_acceptance_smoke:
+        fc_link.startSurvey()  # on the ground: finds each home-screen camera's flight controller by itself
+    from fc_port_bridge import FcPortBridge
+
+    fc_port_bridge = FcPortBridge(fc_link)
+    from camera_agent import CameraAgent
+
+    # Our agent on the camera: status always, the drone's controls over IP only when the pilot turns them on.
+    camera_agent = CameraAgent(
+        d,
+        connections,
+        dish_shell,
+        fc_link,
+        controller_actions,
+        telemetry,
+        settings_path=ACCOUNT_DATA / 'camera-agent.json',
+    )
+    fc_port_bridge.agent_on = lambda: camera_agent.enabled
+    # The flight controller's data through the agent when it can (no SSH `cat` on the camera); SSH otherwise.
+    fc_link.use_agent(camera_agent)
+    from camera_lost import CameraLost
+
+    # «Втрачено» on the flight screen: archive with who/when/where, the camera's access closed.
+    camera_lost = CameraLost(
+        d,
+        connections,
+        group,
+        camera_agent,
+        None,  # the track is set below
+        telemetry,
+        passwords=camera_passwords,
+        recheck=camera_prepare.recheck_soon,
+        wireguard=wireguard_hub,
+    )
+    import platform as _platform
+
+    d.archive_author = lambda: {'by': account.displayName, 'pc': _platform.node()}
+    # The agent runs on every connected camera (status 2×/s): its bitrate and temperature feed these.
+    camera_agent.attach(camera_metrics, camera_features)
+    if not x.first_run_acceptance_smoke:
+        camera_agent.start()
+    app._runtime_refs = app._runtime_refs + (fc_port_bridge, camera_guard, camera_agent, camera_metrics)
+    from extra_windows import ExtraWindowsRuntime
+
+    extra_windows = ExtraWindowsRuntime(
+        d,
+        streams,
+        PERSONAL_DATA / 'extra-windows.json',
+        host_resolver=connections.host_for,
+    )
+    # The zone follows the ground the pilot right-clicked (owner, 2026-12-07): tracked in the picture itself.
+    import zone_tracker
+
+    zone_runtime = zone_tracker.ZoneTrackerRuntime(app)
+    zone_tracker.install(zone_runtime)
+    extra_windows.zoneAimed.connect(zone_runtime.aim)
+
+    def _sync_zone_tracking():
+        z = extra_windows.zone
+        zone_runtime.set_active(extra_windows.zoneOpen, z['x'], z['y'])
+
+    extra_windows.changed.connect(_sync_zone_tracking)
+    _sync_zone_tracking()
+    video_preset_runtime = video_presets.VideoPresetsRuntime(
+        video_presets.VideoPresetStore(ACCOUNT_DATA / 'video-presets.json'),
+        d,
+        connections,
+        lambda host, lines: video_presets.run_on_camera(
+            host,
+            logins_for(host),
+            lambda h, u, p: camera_setup.CameraShell(h, u, p, ACCOUNT_DATA / 'camera_known_hosts'),
+            lines,
+        ),
+        usb_info=lambda: camera_features.features.get('usb') or {},
+        # Our own firmware: Waybeam's API only on the camera itself, through the agent (camera_agent.encoder_apply).
+        api=lambda host, changes, _api=video_presets.CameraApi(): camera_agent.encoder_apply(host, changes)
+        or _api.apply(host, http_logins_for(host), changes),
+    )
+    # «Архів пристроїв» → «Видалити» forgets the camera completely (owner, 2026-12-05, option «Б»).
+    for forget in (
+        camera_passwords.forget,
+        video_preset_runtime.forget,
+        osd_presets.forget,
+        connections.forget,
+        fc_link.forget,
+        extra_windows.forget,
+    ):
+        d.deviceForgotten.connect(forget)
+    # A forgotten camera's key comes off the WireGuard hub too (the hub's task may take seconds: not on this thread).
+    import threading as _threading
+
+    d.deviceForgotten.connect(
+        lambda device_id: _threading.Thread(target=wireguard_hub.remove, args=(device_id,), daemon=True).start()
+    )
+    from key_frame import KeyFrameRequester
+
+    # A lost packet spoils the picture until the next full frame: the station asks the camera for one at once.
+    key_frame = KeyFrameRequester(
+        lambda host, path, _api=video_presets.CameraApi(): camera_agent.encoder_call(host, path)
+        or _api.call(host, http_logins_for(host), path),
+        lambda: connections.control_host(d.activeId) if d.activeId else '',
+    )
+    app._runtime_refs = app._runtime_refs + (key_frame,)
+    import rtp_relay
+
+    def video_damaged(relay):
+        # A broken frame was hidden (owner, 2026-12-05, «А + Г»): only the active camera's video asks its camera.
+        if d.activeId and connections.relay_for(d.activeId) is relay:
+            key_frame.damaged()
+
+    rtp_relay.DAMAGE['listener'] = video_damaged
+
+    def video_paused():
+        relay = connections.relay_for(d.activeId) if d.activeId else None
+        return relay.paused() if relay is not None and hasattr(relay, 'paused') else (False, False)
+
+    link_monitor.paused = video_paused
+    from video_fec_runtime import VideoFec
+
+    # «Захист від втрат» (owner, 2026-12-05): spare packets for the video, by the active preset, every second.
+    video_fec = VideoFec(d, connections, camera_agent, video_preset_runtime)
+    video_fec.start()
+    app._runtime_refs = app._runtime_refs + (video_fec,)
+    from camera_night import CameraNight
+
+    camera_night = CameraNight(
+        d,
+        connections,
+        lambda host, path, _api=video_presets.CameraApi(): camera_agent.encoder_call(host, path)
+        or _api.call(host, http_logins_for(host), path),
+    )
+    from camera_pip import CameraPip
+
+    # Picture-in-picture from a USB camera on our own firmware (owner, 2026-12-07): composed on the camera.
+    camera_pip = CameraPip(d, connections, camera_agent)
+    from camera_refresh import CameraRefresh
+
+    # Intra refresh on our firmware (owner, 2026-12-07): no periodic full frames; a lost packet is healed by the
+    # camera's wave while the screen keeps the last clean frame (the relay hides the frames, the player skips them).
+    camera_refresh = CameraRefresh(d, connections, camera_agent)
+    app._runtime_refs = app._runtime_refs + (camera_refresh,)
+    low_latency_player.HOLD['relay'] = lambda: connections.relay_for(d.activeId) if d.activeId else None
+    from radio_setup import RadioSetup
+    from video_delay import VideoDelayMeter
+
+    video_delay = VideoDelayMeter()
+    link_doctor._video_delay = video_delay
+    # This PC's own share of the video delay, timed once per station version in the background (R2 idea 1).
+    from decode_probe import DecodeProbe
+
+    decode_probe = DecodeProbe(DATA / 'decode-probe.json', VERSION, busy=lambda: bool(link_monitor.fps))
+    link_doctor._decode_probe = decode_probe
+    if not x.first_run_acceptance_smoke:
+        decode_probe.start()
+
+    radio_setup = RadioSetup()
+    app._runtime_refs = app._runtime_refs + (camera_night, camera_pip, radio_setup, video_delay, decode_probe)
+    v.host_resolver = connections.host_for
+    secondary.host_resolver = connections.host_for
+    v.push_resolver = connections.push_url_for
+    dvr_runtime.recordingChanged.connect(lambda: s.setRecordingActive(dvr_runtime.recording))
+    publish(rt, locals())
