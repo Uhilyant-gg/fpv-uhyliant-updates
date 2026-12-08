@@ -917,8 +917,12 @@ def install_wireguard(root: Path, cache: Path) -> bool:
     curl = shutil.which("curl")
     if not curl:
         return False
-    stand_ins = (("/usr/bin/uhwg", text), ("/usr/bin/wg", WG_STAND_IN), ("/sbin/ip", IP_STAND_IN),
-                 ("/sbin/udhcpc", UDHCPC_STAND_IN))
+    stand_ins = (
+        ("/usr/bin/uhwg", text),
+        ("/usr/bin/wg", WG_STAND_IN),
+        ("/sbin/ip", IP_STAND_IN),
+        ("/sbin/udhcpc", UDHCPC_STAND_IN),
+    )
     for path, body in stand_ins:
         target = inside(root, path)
         for d in ("bin", "sbin", "usr/bin", "usr/sbin"):
