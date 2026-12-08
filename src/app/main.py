@@ -1106,10 +1106,14 @@ def main():
     ctx.setContextProperty('appWindowTitle', WINDOW_TITLE)
     ctx.setContextProperty('mapTilesDir', str(DATA / 'map-cache'))
     # The flight controller's OSD as one picture, drawn in Qt's image-loading thread (owner, 2026-12-07, «А»).
-    from osd_displayport import image_provider
+    # Its look (owner, 2026-12-08): the bundled open fonts registered here, on the GUI thread, before any picture.
+    import osd_fonts
+    from osd_displayport import image_provider, sample_provider
 
+    osd_fonts.load()
     fc_osd_images = image_provider(msp.displayport)
     e.addImageProvider('fcosd', fc_osd_images)
+    e.addImageProvider('fcosdsample', sample_provider())
     harness.mark('qml-load-begin')
     e.load(QUrl.fromLocalFile(str(here / 'Main.qml')))
     harness.mark('qml-load-complete')

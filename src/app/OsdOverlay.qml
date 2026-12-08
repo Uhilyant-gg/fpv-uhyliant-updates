@@ -33,6 +33,11 @@ Item {
  property int fcFrame: 0
  property int fcColumns: 30
  property int fcRows: 16
+ // Its look (station.osdFcLook, owner 2026-12-08): font, ink, outline style, opacity; empty = the tiles' colour.
+ property var fcLook: ({})
+ readonly property string fcInk: String(root.fcLook.ink || root.textColor).replace("#", "")
+ readonly property string fcOutline: root.fcLook.outline || (root.outline ? "black" : "none")
+ readonly property string fcFont: root.fcLook.font || "betaflight"
  // Read-only landing-area prediction of the station (see landing_zone.py). An empty object keeps
  // the overlay invisible; the card shows only when the pilot turned it on.
  property var landingZone: ({})
@@ -694,7 +699,8 @@ Item {
    cache: false
    smooth: true
    fillMode: Image.Stretch
-   source: root.fcShown ? "image://fcosd/" + root.fcFrame + "/" + String(root.textColor).replace("#", "") + "/" + (root.outline ? 1 : 0) + "/" + root.fcCellShape : ""
+   opacity: root.fcLook.opacity !== undefined ? root.fcLook.opacity : 1.0
+   source: root.fcShown ? "image://fcosd/" + root.fcFrame + "/" + root.fcInk + "/" + root.fcOutline + "/" + root.fcCellShape + "/" + root.fcFont : ""
   }
  }
  // The fine grid, barely visible, only while arranging.

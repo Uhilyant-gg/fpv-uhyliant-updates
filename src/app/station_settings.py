@@ -10,6 +10,7 @@ from __future__ import annotations
 import math
 from typing import Any, Mapping
 
+import osd_fonts
 from flight_alerts import THRESHOLD_SPEC, validate_threshold
 
 ELEMENT_NAMES = (
@@ -109,6 +110,7 @@ def default_settings() -> dict[str, Any]:
             "fontColor": DEFAULT_FONT_COLOR,
             "outline": True,
             "marks": default_marks(),
+            "fcLook": dict(osd_fonts.DEFAULT_LOOK),
         },
         "alerts": {name: spec[0] for name, spec in THRESHOLD_SPEC.items()},
     }
@@ -190,6 +192,13 @@ def validate_station_settings(value: Any) -> dict[str, Any]:
                 if key in DEFAULT_MARKS[element]:
                     value = RETIRED_MARKS.get((element, key, value), value) if isinstance(value, str) else value
                     out["marks"][element][key] = validate_mark(element, key, value)
+    if "fcLook" in osd:
+        if not isinstance(osd["fcLook"], Mapping):
+            raise ValueError("station-settings-invalid")
+        try:
+            out["fcLook"] = osd_fonts.validate_look(dict(osd["fcLook"]))
+        except ValueError:
+            raise ValueError("station-settings-invalid") from None
     if "elementVisibility" in osd:
         visibility = osd["elementVisibility"]
         if not isinstance(visibility, Mapping):
