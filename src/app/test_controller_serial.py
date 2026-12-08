@@ -65,3 +65,18 @@ def test_the_joystick_is_used_when_the_script_is_silent():
             return []
 
     assert CombinedSource(Silent(), Joystick()).poll()[0]["name"] == "TX16S Joystick"
+
+
+def test_sticks_frame_from_the_newer_script():
+    from controller_serial import parse_frames
+
+    def frame(tag, values):
+        body = bytes([len(values)])
+        for v in values:
+            body += (v & 0xFFFF).to_bytes(2, "little")
+        return tag + body + bytes([sum(body) % 256])
+
+    buffer = bytearray(frame(b"UP", [0, 1024, -1024, 0]) + frame(b"US", [512, 0, -1024, 0]))
+    channels, sticks = parse_frames(buffer)
+    assert channels == [1500, 2012, 988, 1500]
+    assert sticks == [0.5, 0.0, -1.0, 0.0]

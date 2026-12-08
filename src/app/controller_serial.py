@@ -28,34 +28,44 @@ def us(value: int) -> float:
     return 1500 + value / 2
 
 
-def parse(buffer: bytearray) -> list[float] | None:
-    """Take every whole frame out of ``buffer`` (changed in place); the last good one's channels in µs."""
-    latest = None
+def parse_frames(buffer: bytearray) -> tuple[list[float] | None, list[float] | None]:
+    """Take every whole frame out of ``buffer`` (changed in place): the last good channels in µs ("UP") and the
+    last good sticks −1…1 in the order ail, ele, thr, rud ("US", newer scripts only)."""
+    latest, sticks = None, None
     while True:
-        start = buffer.find(b"UP")
-        if start < 0:
+        found = [i for i in (buffer.find(b"UP"), buffer.find(b"US")) if i >= 0]
+        if not found:
             del buffer[: max(0, len(buffer) - 1)]
-            return latest
+            return latest, sticks
+        start = min(found)
         del buffer[:start]
         if len(buffer) < 3:
-            return latest
-        count = buffer[2]
-        if not 0 < count <= MAX_COUNT:
+            return latest, sticks
+        tag, count = bytes(buffer[:2]), buffer[2]
+        if not 0 < count <= MAX_COUNT or (tag == b"US" and count != 4):
             del buffer[:2]
             continue
         size = 3 + 2 * count + 1
         if len(buffer) < size:
-            return latest
+            return latest, sticks
         body = buffer[2 : size - 1]
         if sum(body) % 256 != buffer[size - 1]:
             del buffer[:2]
             continue
-        values = []
+        raw = []
         for i in range(count):
-            raw = buffer[3 + 2 * i] | (buffer[4 + 2 * i] << 8)
-            values.append(us(raw - 65536 if raw >= 32768 else raw))
-        latest = values
+            value = buffer[3 + 2 * i] | (buffer[4 + 2 * i] << 8)
+            raw.append(value - 65536 if value >= 32768 else value)
+        if tag == b"UP":
+            latest = [us(v) for v in raw]
+        else:
+            sticks = [max(-1.0, min(1.0, v / 1024)) for v in raw]
         del buffer[:size]
+
+
+def parse(buffer: bytearray) -> list[float] | None:
+    """The last good channels in µs (see parse_frames)."""
+    return parse_frames(buffer)[0]
 
 
 class RadioSerialSource:
@@ -70,6 +80,7 @@ class RadioSerialSource:
         self._opened_at = 0.0
         self._last_frame_at = None
         self._channels = None
+        self._sticks = None  # ail, ele, thr, rud −1…1 from a newer script, else None
         self._buffer = bytearray()
         self._skip = {}
         self._next_scan = 0.0
@@ -105,7 +116,7 @@ class RadioSerialSource:
                 pass
         if skip:
             self._skip[self._name] = self._clock() + SKIP_S
-        self._port, self._channels, self._last_frame_at = None, None, None
+        self._port, self._channels, self._last_frame_at, self._sticks = None, None, None, None
         self._buffer.clear()
 
     def _scan(self, now):
@@ -141,9 +152,11 @@ class RadioSerialSource:
             self._buffer += data
             if len(self._buffer) > 4096:
                 del self._buffer[:-1024]
-            frame = parse(self._buffer)
+            frame, sticks = parse_frames(self._buffer)
             if frame is not None:
                 self._channels, self._last_frame_at = frame, now
+            if sticks is not None:
+                self._sticks = sticks
         if self._last_frame_at is None:
             if now - self._opened_at > FIRST_FRAME_S:
                 self._close(True)  # not our radio (a flight controller?): leave it alone
@@ -157,6 +170,7 @@ class RadioSerialSource:
                 "productId": PRODUCT_ID,
                 "name": NAME,
                 "channels": list(self._channels),
+                "sticks": list(self._sticks) if self._sticks is not None else None,
                 "unit": "us",
                 "via": "script",
             }
