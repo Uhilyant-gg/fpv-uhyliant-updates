@@ -85,8 +85,10 @@ def test_each_flight_gets_its_own_folder_with_seconds_events_and_summary(tmp_pat
     assert summary["fpsMin"] == 24 and summary["causes"] == ["Starlink: перешкода в небі"]
     assert finished == [1], "a summary is shown after a real flight"
     text = (folder / "Підсумок.txt").read_text(encoding="utf-8")
-    assert "Обривів відео: 1, найдовший 3 с" in text and "Тривалість: 34 с" in text
-    assert rt.lastSummaryLines[0] == "Тривалість: 34 с"
+    assert "Тривалість: 34 с" in text and "Без відео: 3 с (1 обрив)" in text
+    assert "10:00 — Starlink: перешкода в небі (без відео 3 с)" in text, text
+    assert rt.lastSummaryLines[0] == "Були збої" and rt.lastVerdict["level"] == "warn"
+    assert [t["label"] for t in rt.lastTiles] == ["Тривалість", "Без відео", "Кадри", "Затримка"]
     rt.openLastFlight()
     assert opened == [str(folder)]
 
@@ -187,4 +189,26 @@ def test_outage_sides_in_the_summary():
     ]
     summary = summarize([], events, "", "", 60)
     assert summary["outageSides"] == {"тарілка": 2, "станція": 1}
-    assert "Де обривався зв’язок: тарілка — 2, станція — 1" in summary_lines(summary)
+    # Owner (2026-12-08): «Де обривався зв’язок» left the summary; the cause lines tell it.
+    assert not any(line.startswith("Де обривався") for line in summary_lines(summary))
+
+
+def test_alerts_camera_and_preflight_become_causes_of_the_summary(tmp_path):
+    hot = {"camera-hot": {"level": "warning", "text": "Камера гаряча: 84 °C · стежте"}}
+    samples = [{"fps": 30, "lost": False, "armed": True, "alerts": {}}] * 5
+    samples += [{"fps": 30, "lost": False, "armed": True, "alerts": hot}] * 30
+    rt, clock, _ = make(tmp_path, samples)
+    rt.setActive(True)
+    rt.notePreflight([{"label": "Батарея", "text": "3,4 В на банку"}])
+    for _ in range(34):
+        clock.t += 1
+        rt.tick()
+    rt.noteCamera("lost", {"host": "10.0.0.5"})
+    rt.noteCamera("ignored", {"host": "10.0.0.5"})
+    rt.setActive(False)
+    verdict = rt.lastVerdict
+    texts = [c["text"] for c in verdict["causes"]]
+    assert verdict["level"] == "bad", "a camera that stopped answering is serious"
+    assert texts[0] == "10:00 — перед польотом: Батарея — 3,4 В на банку", texts
+    assert any(t.endswith("камера гаряча: 84 °C") for t in texts), "said once, not every second"
+    assert any(t.endswith("камера перестала відповідати") for t in texts), texts

@@ -26,6 +26,7 @@ from pathlib import Path
 from PySide6.QtCore import Property, QObject, QStandardPaths, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices
 
+import flight_verdict
 from local_path import local_path
 
 FOLDER_KEY = "blackbox/folder"
@@ -70,16 +71,8 @@ def format_duration(seconds: float) -> str:
 
 
 def summarize(samples: list[dict], events: list[dict], started: str, ended: str, duration: float) -> dict:
-    """The flight in a few numbers."""
-    outages, current = [], 0.0
-    for sample in samples:
-        if sample.get("lost"):
-            current += 1
-        elif current:
-            outages.append(current)
-            current = 0.0
-    if current:
-        outages.append(current)
+    """The flight in a few numbers, its verdict and its causes (flight_verdict)."""
+    verdict = flight_verdict.build(samples, events, started, duration)
     # Only seconds with a picture: the first moments before the video starts do not count.
     fps = [s["fps"] for s in samples if isinstance(s.get("fps"), (int, float)) and s["fps"] > 0 and not s.get("lost")]
     latency = [s["latencyMs"] for s in samples if isinstance(s.get("latencyMs"), (int, float))]
@@ -104,20 +97,30 @@ def summarize(samples: list[dict], events: list[dict], started: str, ended: str,
         "started": started,
         "ended": ended,
         "durationS": round(duration),
-        "outages": len(outages),
-        "longestOutageS": max(outages) if outages else 0,
-        "lostS": sum(outages),
+        "outages": verdict["outages"],
+        "longestOutageS": verdict["longestOutageS"],
+        "lostS": verdict["noVideoS"],
         "fpsAvg": round(sum(fps) / len(fps), 1) if fps else None,
         "fpsMin": min(fps) if fps else None,
         "latencyMaxMs": max(latency) if latency else None,
         "lossMaxPct": max(loss) if loss else None,
         "causes": causes[:5],
         "events": len(events),
+        "verdict": {key: verdict[key] for key in ("level", "title", "causes", "notice")},
     }
 
 
 def summary_lines(summary: dict) -> list[str]:
-    """The summary in plain words, a line each."""
+    """The summary in plain words, a line each (Підсумок.txt and the flights journal)."""
+    verdict = summary.get("verdict") or {}
+    if verdict:
+        lines = [verdict.get("title", "")]
+        lines += [
+            f"{t['label']}: {t['value']}" + (f" ({t['hint']})" if t["hint"] else "")
+            for t in flight_verdict.tiles(summary)
+        ]
+        lines += [str(c.get("text", "")) for c in verdict.get("causes") or []]
+        return lines
     lines = [f"Тривалість: {format_duration(summary.get('durationS', 0))}"]
     if summary.get("outages"):
         lines.append(
@@ -239,9 +242,19 @@ class FlightLog:
                 if text:
                     self.event(text, key)
             self._last[key] = new
+        # Flight alerts (flight_alerts codes): each one that appears is an event the summary tells as a cause.
+        alerts = sample.get("alerts")
+        if isinstance(alerts, dict):
+            seen = self._last.get("alerts") or {}
+            for code, alert in alerts.items():
+                if code not in seen and isinstance(alert, dict):
+                    self.event(str(alert.get("text", "")), "alert", dict(alert, code=code))
+            self._last["alerts"] = alerts
 
-    def event(self, text: str, kind: str = "note"):
+    def event(self, text: str, kind: str = "note", data: dict | None = None):
         entry = {"t": round(self.elapsed(), 1), "time": datetime.now().strftime("%H:%M:%S"), "kind": kind, "text": text}
+        if data:
+            entry["data"] = dict(data)
         self.events.append(entry)
         self._events.write(json.dumps(entry, ensure_ascii=False) + "\n")
         self._events.flush()
@@ -331,6 +344,15 @@ class BlackBoxRuntime(QObject):
     @Property("QVariantList", notify=changed)
     def lastSummaryLines(self):
         return summary_lines(self._summary) if self._summary else []
+
+    @Property("QVariantMap", notify=changed)
+    def lastVerdict(self):
+        """{level ok/warn/bad, title, causes [{time, text, level}], notice} of the flight that just ended."""
+        return dict(self._summary.get("verdict") or {})
+
+    @Property("QVariantList", notify=changed)
+    def lastTiles(self):
+        return flight_verdict.tiles(self._summary) if self._summary else []
 
     @Property(str, notify=changed)
     def error(self):
@@ -452,6 +474,24 @@ class BlackBoxRuntime(QObject):
         """One outage with the side it happened on (from the link doctor)."""
         if self._log is not None and text:
             self._log.event(str(text), "outage")
+
+    @Slot(str, "QVariantMap")
+    def noteCamera(self, kind, data):
+        """«Камера зникла» / back again (camera_blackbox): the summary's camera causes."""
+        if self._log is not None and kind in ("lost", "back"):
+            data = dict(data or {})
+            text = "Камера не відповідає" if kind == "lost" else "Камера знову відповідає"
+            self._log.event(f"{text}: {data.get('host', '')}", f"camera-{kind}", data)
+
+    @Slot("QVariantList")
+    def notePreflight(self, problems):
+        """The silent check at «Почати політ» found problems: each one a cause of the summary."""
+        if self._log is None:
+            return
+        for problem in problems or []:
+            problem = dict(problem or {})
+            text = f"Перед польотом: {problem.get('label', '')} — {problem.get('text', '')}"
+            self._log.event(text, "preflight", {"label": problem.get("label", ""), "text": problem.get("text", "")})
 
     def _begin(self):
         header = dict(self._header() or {})

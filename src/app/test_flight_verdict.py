@@ -1,0 +1,148 @@
+"""«Підсумок польоту»: the coloured verdict and one line per real cause (owner, 2026-12-08)."""
+
+import flight_verdict as fv
+
+STARTED = "2026-12-08 21:00:00"
+
+
+def flight(seconds=480, armed=True, **at):
+    """Seconds of a flight with good video; ``at`` = {second: extra fields}."""
+    samples = [{"t": i, "fps": 30, "lost": False, "armed": armed} for i in range(seconds)]
+    for i, extra in at.items():
+        samples[int(i)] = dict(samples[int(i)], **extra)
+    return samples
+
+
+def lost(samples, start, seconds, **extra):
+    for i in range(start, start + seconds):
+        samples[i] = dict(samples[i], lost=True, fps=0, **extra)
+    return samples
+
+
+def test_a_clean_flight_is_green_with_a_short_notice():
+    verdict = fv.build(flight(), [], STARTED, 480)
+    assert (verdict["level"], verdict["title"], verdict["causes"]) == ("ok", "Політ без проблем", [])
+    assert verdict["notice"] == "Політ 8 хв · без проблем"
+
+
+def test_a_watchdog_restart_of_the_camera_is_red_with_its_time_and_seconds_without_video():
+    samples = lost(flight(), 660 - 600, 25, verdictCode="camera-unreachable")
+    events = [
+        {"t": 70, "time": "21:01:10", "kind": "camera-lost", "data": {"host": "10.0.0.5"}},
+        {
+            "t": 90,
+            "time": "21:01:30",
+            "kind": "camera-back",
+            "data": {"host": "10.0.0.5", "restarted": True, "reason": "watchdog"},
+        },
+    ]
+    verdict = fv.build(samples, events, STARTED, 480)
+    assert verdict["level"] == "bad" and verdict["title"] == "Серйозні збої"
+    assert [c["text"] for c in verdict["causes"]] == ["21:01 — камера зависла і перезапустилась сама (без відео 25 с)"]
+    assert verdict["noVideoS"] == 25
+
+
+def test_a_camera_restarted_by_the_station_is_no_failure():
+    samples = flight()
+    events = [{"t": 70, "kind": "camera-lost", "data": {"host": "h", "expected": True}}]
+    assert fv.build(samples, events, STARTED, 480)["level"] == "ok"
+
+
+def test_short_outages_with_the_same_cause_merge_into_one_amber_line():
+    samples = lost(lost(flight(), 30, 2, verdictCode="no-picture"), 90, 2, verdictCode="no-picture")
+    verdict = fv.build(samples, [], STARTED, 480)
+    assert verdict["level"] == "warn" and verdict["title"] == "Були збої"
+    assert [c["text"] for c in verdict["causes"]] == [
+        "21:00 — відео приходило, але камера не давала повного кадру (2 рази, без відео усього 4 с)"
+    ]
+
+
+def test_more_than_five_seconds_without_video_in_total_is_red():
+    samples = flight()
+    for start in (30, 90, 150):
+        lost(samples, start, 2, verdictCode="pc-offline")
+    verdict = fv.build(samples, [], STARTED, 480)
+    assert verdict["level"] == "bad" and verdict["noVideoS"] == 6
+    assert verdict["causes"][0]["text"].endswith("на ПК пілота пропав інтернет (3 рази, без відео усього 6 с)")
+
+
+def test_one_long_outage_is_red_and_old_samples_are_read_by_their_text():
+    samples = lost(flight(), 100, 8, verdictText="Камера не відповідає в локальній мережі")
+    verdict = fv.build(samples, [], STARTED, 480)
+    assert verdict["level"] == "bad"
+    assert verdict["causes"][0]["text"] == "21:01 — камера не відповідала в локальній мережі (без відео 8 с)"
+
+
+def test_packet_loss_is_a_cause_only_when_the_picture_really_stopped():
+    repaired = flight(**{str(i): {"lossPct": 14.3, "verdictCode": "loss"} for i in range(40, 60)})
+    assert fv.build(repaired, [], STARTED, 480)["level"] == "ok", "loss the spares repaired is no problem"
+    spoiled = flight(**{str(i): {"lossPct": 14.3, "frozenMs": 300, "hiddenFrames": 1} for i in range(40, 45)})
+    verdict = fv.build(spoiled, [], STARTED, 480)
+    assert verdict["level"] == "warn"
+    assert (
+        verdict["causes"][0]["text"] == "21:00 — канал не встигав, картинка зупинялась (втрати до 14,3 %, пауз 1,5 с)"
+    )
+
+
+def test_the_video_gone_after_landing_is_not_counted():
+    landed = lost(flight(armed=False), 470, 10)
+    assert fv.build(landed, [], STARTED, 480)["level"] == "ok"
+    no_fc = [{k: v for k, v in s.items() if k != "armed"} for s in lost(flight(), 470, 10)]
+    verdict = fv.build(no_fc, [], STARTED, 480)
+    assert verdict["level"] == "warn" and "наприкінці" in verdict["causes"][0]["text"]
+    in_air = lost(flight(), 470, 10, verdictCode="camera-silent")
+    assert fv.build(in_air, [], STARTED, 480)["level"] == "bad"
+
+
+def test_the_video_starting_is_no_outage_but_never_coming_is_red():
+    starting = lost(flight(), 0, 4)
+    assert fv.build(starting, [], STARTED, 480)["level"] == "ok"
+    never = [{"t": i, "fps": 0, "lost": True} for i in range(30)]
+    verdict = fv.build(never, [], STARTED, 30)
+    assert verdict["level"] == "bad" and verdict["causes"][0]["text"] == "21:00 — відео так і не з’явилось"
+
+
+def test_flight_alerts_and_preflight_problems_are_causes():
+    events = [
+        {
+            "t": 200,
+            "time": "21:03:20",
+            "kind": "alert",
+            "data": {"code": "camera-hot", "text": "Камера гаряча: 84 °C · стежте"},
+        },
+        {
+            "t": 260,
+            "time": "21:04:20",
+            "kind": "alert",
+            "data": {"code": "camera-hot", "text": "Камера гаряча: 85 °C · стежте"},
+        },
+        {
+            "t": 300,
+            "time": "21:05:00",
+            "kind": "alert",
+            "data": {"code": "far-from-home", "text": "Далеко від дому: 2 км"},
+        },
+        {"t": 1, "time": "21:00:01", "kind": "preflight", "data": {"label": "Батарея", "text": "3,4 В на банку"}},
+    ]
+    verdict = fv.build(flight(), events, STARTED, 480)
+    assert verdict["level"] == "warn"
+    assert [c["text"] for c in verdict["causes"]] == [
+        "21:00 — перед польотом: Батарея — 3,4 В на банку",
+        "21:03 — камера гаряча: 84 °C (2 рази)",
+    ]
+    failsafe = [{"t": 9, "time": "21:00:09", "kind": "alert", "data": {"code": "failsafe", "text": "Failsafe"}}]
+    assert fv.build(flight(), failsafe, STARTED, 480)["level"] == "bad"
+
+
+def test_the_tiles_are_four_numbers_in_a_row():
+    tiles = fv.tiles({"durationS": 481, "lostS": 89, "outages": 2, "fpsAvg": 29.7, "fpsMin": 7, "latencyMaxMs": 16})
+    assert [(t["label"], t["value"]) for t in tiles] == [
+        ("Тривалість", "8 хв 1 с"),
+        ("Без відео", "1 хв 29 с"),
+        ("Кадри", "29,7 / 7"),
+        ("Затримка", "16 мс"),
+    ]
+    assert tiles[1]["hint"] == "2 обриви"
+    assert fv.lower_first("GPS втрачено") == "GPS втрачено" and fv.lower_first("Starlink: x") == "Starlink: x"
+    assert fv.lower_first("Камера гаряча") == "камера гаряча"
+    assert fv.times_word(1) == "1 раз" and fv.times_word(5) == "5 разів" and fv.times_word(12) == "12 разів"

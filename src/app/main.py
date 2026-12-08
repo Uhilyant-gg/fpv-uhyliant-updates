@@ -911,6 +911,7 @@ def main():
             'frameSize': link_monitor.frameSize,
             'latencyMs': status.get('latencyMs'),
             'verdictLevel': link_doctor.level,
+            'verdictCode': link_doctor.code,
             'verdictText': link_doctor.text if link_doctor.level != 'ok' else '',
             'preset': video_preset_runtime.label,
             'recording': dvr_runtime.recording,
@@ -926,7 +927,11 @@ def main():
         if wind_runtime.available:
             sample['windMs'] = wind_runtime.wind.get('speedMs')
             sample['windFromDeg'] = wind_runtime.wind.get('fromDeg')
-        for key in ('lossPct', 'jitterMs', 'kbps', 'smoothingMs', 'internet'):
+        # The flight alerts on now: each new one is a cause in «Підсумок польоту» (flight_verdict).
+        sample['alerts'] = {
+            a['code']: {'level': a.get('level', ''), 'text': a.get('text', '')} for a in flight_alerts.alerts
+        }
+        for key in ('lossPct', 'jitterMs', 'kbps', 'smoothingMs', 'internet', 'hiddenFrames', 'frozenMs'):
             if key in details:
                 sample[key] = details[key]
         for key in (
@@ -1012,6 +1017,7 @@ def main():
     from camera_blackbox import CameraBlackBox
 
     camera_black_box = CameraBlackBox(station_reports, dish_shell)
+    camera_black_box.cameraEvent.connect(black_box.noteCamera)  # «камера зависла…» in «Підсумок польоту»
     if not x.first_run_acceptance_smoke:
         camera_black_box.start()
     preflight_check = PreflightCheck(
@@ -1020,6 +1026,7 @@ def main():
         starlink=lambda: starlink_dish.safety,
         reports=station_reports,
     )
+    preflight_check.problemFound.connect(lambda: black_box.notePreflight(preflight_check.problems))
     # «Заборона арму» (owner, 2026-12-08): a critical problem = red «Обладнання» + the arm switch held low (control on).
     from arm_block import ArmBlock, ArmHold
 

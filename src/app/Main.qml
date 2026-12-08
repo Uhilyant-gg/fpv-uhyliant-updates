@@ -384,6 +384,7 @@ ApplicationWindow {
         if (linkWatchActive) {
             flightAlerts.resetSession();
             flightSummaryPopup.close();
+            flightOkNotice.close();
         } else {
             preflightCheck.stop();
         }
@@ -2357,46 +2358,185 @@ ApplicationWindow {
             }
         }
     }
+    // «Підсумок польоту» (owner, 2026-12-08, points 1, 2, 4, 6, 7): a flight without problems gets no window, only
+    // a 5-second notice; otherwise the coloured verdict, one line per real cause, four numbers (flight_verdict.py).
     Connections {
         target: blackBox
         function onFinished() {
-            flightSummaryPopup.open();
+            if ((blackBox.lastVerdict.level || "") === "ok") {
+                flightOkNotice.open();
+                flightOkTimer.restart();
+            } else {
+                flightSummaryPopup.open();
+            }
         }
+    }
+    Popup {
+        id: flightOkNotice
+        objectName: "flightOkNotice"
+        modal: false
+        focus: false
+        closePolicy: Popup.NoAutoClose
+        x: Math.round((w.width - width) / 2)
+        y: 24
+        padding: 0
+        background: Rectangle {
+            radius: 10
+            color: theme.glass
+            border.color: theme.ok
+        }
+        contentItem: Row {
+            leftPadding: 16
+            rightPadding: 16
+            topPadding: 10
+            bottomPadding: 10
+            spacing: 8
+            Text {
+                text: "✓"
+                color: theme.ok
+                font.pixelSize: 16
+                font.bold: true
+            }
+            Text {
+                objectName: "flightOkNoticeText"
+                text: blackBox.lastVerdict.notice || "Політ без проблем"
+                color: theme.text
+                font.pixelSize: 15
+            }
+        }
+        MouseArea {
+            anchors.fill: parent
+            onClicked: flightOkNotice.close()
+        }
+    }
+    Timer {
+        id: flightOkTimer
+        interval: 5000
+        onTriggered: flightOkNotice.close()
     }
     Popup {
         id: flightSummaryPopup
         objectName: "flightSummaryPopup"
         modal: true
         anchors.centerIn: Overlay.overlay
-        width: Math.min(560, w.width - 40)
+        width: Math.min(600, w.width - 40)
         padding: 18
+        readonly property string level: blackBox.lastVerdict.level || "warn"
+        readonly property color levelColor: level === "bad" ? theme.bad : level === "ok" ? theme.ok : theme.warn
         background: Rectangle {
             color: theme.glass
             border.color: theme.lineStrong
             radius: 14
         }
         contentItem: ColumnLayout {
-            spacing: 8
-            Text {
-                text: "Підсумок польоту"
-                color: theme.text
-                font.pixelSize: 20
-                font.bold: true
+            spacing: 10
+            RowLayout {
+                Layout.fillWidth: true
+                Text {
+                    text: "Підсумок польоту"
+                    color: theme.text
+                    font.pixelSize: 20
+                    font.bold: true
+                }
+                Item {
+                    Layout.fillWidth: true
+                }
+                Text {
+                    text: (blackBox.lastSummary.camera || "") + (blackBox.lastSummary.started ? " · " + blackBox.lastSummary.started : "")
+                    color: theme.textDim
+                    font.pixelSize: 13
+                }
             }
+            // 1. The verdict, coloured.
+            Rectangle {
+                objectName: "flightSummaryVerdict"
+                Layout.fillWidth: true
+                implicitHeight: verdictText.implicitHeight + 20
+                radius: 9
+                color: flightSummaryPopup.level === "bad" ? theme.badTint : flightSummaryPopup.level === "ok" ? theme.okTint : theme.warnTint
+                border.color: flightSummaryPopup.levelColor
+                Text {
+                    id: verdictText
+                    anchors.verticalCenter: parent.verticalCenter
+                    x: 14
+                    text: (flightSummaryPopup.level === "ok" ? "✓ " : "⚠ ") + (blackBox.lastVerdict.title || "")
+                    color: flightSummaryPopup.levelColor
+                    font.pixelSize: 18
+                    font.bold: true
+                }
+            }
+            // 4. The numbers as tiles in one row.
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                Repeater {
+                    model: blackBox.lastTiles
+                    delegate: Rectangle {
+                        required property var modelData
+                        objectName: "flightSummaryTile"
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: 1
+                        implicitHeight: tileColumn.implicitHeight + 16
+                        radius: 8
+                        color: theme.unknownTint
+                        Column {
+                            id: tileColumn
+                            anchors.centerIn: parent
+                            spacing: 2
+                            Text {
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                text: modelData.label
+                                color: theme.textDim
+                                font.pixelSize: 12
+                            }
+                            Text {
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                text: modelData.value
+                                color: theme.text
+                                font.pixelSize: 18
+                                font.bold: true
+                            }
+                            Text {
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                text: modelData.hint || " "  // a blank line keeps the tiles the same height
+                                color: theme.textFaint
+                                font.pixelSize: 11
+                            }
+                        }
+                    }
+                }
+            }
+            // 2. What went wrong: one line per real cause, with its time.
             Text {
-                text: (blackBox.lastSummary.camera || "") + (blackBox.lastSummary.started ? " · " + blackBox.lastSummary.started : "")
+                visible: (blackBox.lastVerdict.causes || []).length > 0
+                text: "Що сталося"
                 color: theme.textDim
                 font.pixelSize: 13
+                font.bold: true
+                Layout.topMargin: 2
             }
             Repeater {
-                model: blackBox.lastSummaryLines
-                delegate: Text {
-                    required property string modelData
-                    text: "• " + modelData
-                    color: theme.text
-                    font.pixelSize: 15
-                    wrapMode: Text.Wrap
+                model: blackBox.lastVerdict.causes || []
+                delegate: RowLayout {
+                    required property var modelData
+                    objectName: "flightSummaryCause"
                     Layout.fillWidth: true
+                    spacing: 8
+                    Rectangle {
+                        Layout.alignment: Qt.AlignTop
+                        Layout.topMargin: 6
+                        width: 8
+                        height: 8
+                        radius: 4
+                        color: modelData.level === "bad" ? theme.bad : theme.warn
+                    }
+                    Text {
+                        text: modelData.text
+                        color: theme.text
+                        font.pixelSize: 15
+                        wrapMode: Text.Wrap
+                        Layout.fillWidth: true
+                    }
                 }
             }
             Text {
@@ -2407,23 +2547,8 @@ ApplicationWindow {
             }
             RowLayout {
                 Layout.fillWidth: true
-                Button {
-                    objectName: "flightSummaryOpen"
-                    text: "Відкрити папку польоту"
-                    onClicked: blackBox.openLastFlight()
-                }
-                Button {
-                    objectName: "flightSummaryJournal"
-                    text: "Польотні логи"
-                    onClicked: {
-                        flightSummaryPopup.close();
-                        flightsPopup.open();
-                    }
-                }
-                Item {
-                    Layout.fillWidth: true
-                }
-                // «Втрачено» (owner, 2026-12-08): here, after the flight, not on the flight bar.
+                spacing: 8
+                // 6. «Втрачено» on the left, away from «Закрити» (owner, 2026-12-08).
                 Button {
                     objectName: "flightSummaryLost"
                     readonly property string cameraId: blackBox.lastSummary.cameraId || ""
@@ -2447,6 +2572,22 @@ ApplicationWindow {
                     }
                     HoverHint {
                         text: "Дрон втрачено: станція спершу перепитає, потім зупинить керування через станцію, запише останню точку польоту, відправить камеру в архів і закриє їй доступ."
+                    }
+                }
+                Item {
+                    Layout.fillWidth: true
+                }
+                Button {
+                    objectName: "flightSummaryOpen"
+                    text: "Відкрити папку польоту"
+                    onClicked: blackBox.openLastFlight()
+                }
+                Button {
+                    objectName: "flightSummaryJournal"
+                    text: "Польотні логи"
+                    onClicked: {
+                        flightSummaryPopup.close();
+                        flightsPopup.open();
                     }
                 }
                 Button {
