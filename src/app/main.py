@@ -246,6 +246,10 @@ def main():
     from osd_presets import OsdPresetsRuntime
 
     d = Devices()
+    # The station always starts on the home screen (owner's camera, 2026-12-08): a camera left active opened the flight
+    # screen at start with no video receiver started («Відео немає, дані польотника є») and past «Підготовка» /
+    # «Оновити». The flight screen opens only through «▶ Політ» / «Почати політ» (Main.qml connectDevice).
+    d.clearActive()
     osd_presets = OsdPresetsRuntime(s, PERSONAL_DATA / 'osd-presets.json', d)
     from account import AccountRuntime
     from changelog import Changelog
@@ -503,6 +507,22 @@ def main():
 
     station_ssh = StationSshKey(WindowsCredentialSecretStore())
     camera_passwords.ssh_key = station_ssh
+    import route_discovery as _rd
+
+    def read_ours(host):
+        # The search and «Вказати IP» recognise our «Uhiles» (only SSH, the station's key): a read-only login.
+        key = station_ssh.login()
+        if not key:
+            return None
+        answer = camera_setup.with_camera(
+            host,
+            [('root', key)],
+            lambda h, u, p: camera_setup.CameraShell(h, u, p, ACCOUNT_DATA / 'camera_known_hosts'),
+            lambda session: {'state': 'done', 'text': session.run(_rd.OURS_COMMAND)[1]},
+        )
+        return answer.get('text') if answer.get('state') == 'done' else None
+
+    _rd.OURS_PROBE = read_ours
     backup.camera_secrets = camera_passwords
     from camera_prepare import CameraPreparation
     from camera_reflash import CameraReflash

@@ -685,6 +685,9 @@ class WireGuardHub(QObject):
         )
         self._finder = _meet.CameraFinder(client, clock) if client else None
         self._alive = alive or _alive
+        import camera_journal
+
+        self._knocks = camera_journal.Knocks(clock=clock or time.monotonic)
         self._hints: dict[str, str] = {}  # camera id -> the camera's address the hub sends toward (rendezvous)
         self._silent: set[str] = set()  # cameras that did not answer at the last look
         self._meet_busy = False
@@ -1263,6 +1266,19 @@ class WireGuardHub(QObject):
         else:
             work()
 
+    def _peer_alive(self, ip) -> bool:
+        """A camera answers over the tunnel: its agent there just now (no packet at all), or its SSH port (a TCP
+        connect, no login) — that one at most every camera_journal.KNOCK_KEEP_S unless this PC just moved."""
+        import camera_journal
+
+        if camera_journal.agent_alive(ip):
+            return True
+        if not self._fast() and not self._knocks.needed(ip):
+            return True
+        ok = bool(self._alive(ip))
+        self._knocks.done(ip, ok)
+        return ok
+
     def _fast(self) -> bool:
         return self._clock() < self._fast_until
 
@@ -1277,7 +1293,7 @@ class WireGuardHub(QObject):
         for camera_id, peer in self._book.items().items():
             if camera_id.startswith(STATION_PREFIX):
                 continue
-            if self._alive(peer["ip"]):
+            if self._peer_alive(peer["ip"]):
                 self._hints.pop(camera_id, None)  # the camera's own handshakes keep its address on the hub
                 self._finder.forget(camera_id)
                 continue
@@ -1327,7 +1343,7 @@ class WireGuardHub(QObject):
         if seen is None:
             return
         before, self._net_seen = self._net_seen, seen
-        if before is not None and seen != before:
+        if before is not None and not same_place(before, seen):
             self.networkMoved()
 
     @Slot()
@@ -1443,6 +1459,20 @@ def _gateway() -> str:
         return f"{socket.inet_ntoa(struct.pack('<I', row.hop))}/{row.index}/{text}"
     except (OSError, AttributeError, ValueError):
         return ""
+
+
+def same_place(before, seen) -> bool:
+    """This PC is where it was: the same addresses and gateway. The gateway's MAC read now and then fails (SendARP):
+    an empty MAC on either side is no move, or the hub would look for its cameras every 2 s for ever."""
+    before, seen = tuple(before or ()), tuple(seen or ())
+    if before == seen:
+        return True
+    if len(before) != len(seen) or not before or before[:-1] != seen[:-1]:
+        return False
+    a, b = str(before[-1]).split("/"), str(seen[-1]).split("/")
+    if len(a) != 3 or len(b) != 3 or a[:2] != b[:2]:
+        return False
+    return not a[2] or not b[2]
 
 
 def _alive(host, port=22, timeout=2.0) -> bool:

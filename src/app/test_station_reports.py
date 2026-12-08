@@ -150,7 +150,7 @@ class LinkTest(QObject):
         self.changed.emit()
 
 
-def test_silent_check_opens_the_window_only_on_a_problem(tmp_path):
+def test_silent_check_puts_problems_on_the_flight_bar_blocks(tmp_path):
     r = reports(tmp_path)
     link = LinkTest()
     state = {"telemetry": {}, "starlink": {}}
@@ -165,11 +165,24 @@ def test_silent_check_opens_the_window_only_on_a_problem(tmp_path):
     state["starlink"] = {"blocked": True, "text": "антена оновлюється"}
     link.finish("bad")
     assert opened == [1] and [p["label"] for p in check.problems] == ["Зв’язок", "Starlink"]
+    # No window (owner, 2026-12-08): «Зв’язок» shows both, red; «Обладнання» nothing.
+    assert [p["level"] for p in check.problemsFor("link")] == ["problem", "problem"]
+    assert check.problemsFor("hardware") == []
+    # The dish is back: Starlink leaves the bar, the link test's verdict stays for the flight.
+    state["starlink"] = {}
+    check.recheck()
+    assert [p["label"] for p in check.problems] == ["Зв’язок"]
+    check.stop()  # the flight ended
+    assert check.problems == []
 
 
 def test_battery_and_gps_only_when_the_flight_controller_sends_them():
     fc = {"connected": True, "cellVoltage": 3.4, "gpsFix": 1, "provider": "MSP"}
     assert [p["label"] for p in pc.problems({}, fc, {})] == ["Батарея", "GPS"]
+    assert [(p["group"], p["level"]) for p in pc.problems({}, fc, {})] == [
+        ("hardware", "problem"),
+        ("hardware", "attention"),
+    ]
     assert pc.problems({}, dict(fc, health="stale"), {}) == []
     assert pc.problems({}, {"connected": True, "batteryRemaining": 55, "gpsFix": 3}, {}) == []
     assert [p["label"] for p in pc.problems({}, {"connected": True, "batteryRemaining": 12}, {})] == ["Батарея"]

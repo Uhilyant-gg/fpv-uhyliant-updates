@@ -225,6 +225,50 @@ class Tests(unittest.TestCase):
         self.assertEqual(d.homeItems, [])
         self.assertEqual(d.items[0]['onboardingState'], 'found')
 
+    def ours_found(self, host, camera_id):
+        candidate = self.verified()
+        candidate.update(host=host, ours=True, cameraId=camera_id, mac='02:37:f2:00:00:01')
+        candidate['identity'].update(soc='ssc30kq', firmware='Uhiles 0.2.6')
+        return candidate
+
+    def test_our_camera_found_by_its_id_at_a_new_address_follows_and_another_device_never_takes_it(self):
+        # Owner's camera, 2026-12-08: the camera got a new DHCP address; the official OpenIPC device at the old one,
+        # with the camera's MAC left in the PC's table, took the record (host, identity) and the camera then left
+        # the home screen. Now an official device never takes a record of our firmware by an old MAC or address,
+        # and our camera, known by its id (the station's key login), takes its record to its new address.
+        d = module.Devices()
+        d._on_done([self.ours_found('192.168.1.10', '')], False, '')
+        did = d.items[0]['id']
+        d.set_onboarding(did, 'ready')
+        d.mark_prepared(did, {'v': 3, 'ours': True})
+        d.note_camera_identity(did, '02:37:f2:00:00:01', ['02:37:f2:00:00:01'])
+        other = self.verified()
+        other.update(host='192.168.1.2', mac='02:37:f2:00:00:01')
+        other['streams'] = [{'name': 'Основний', 'port': 554, 'path': '/', 'protocol': 'rtsp'}]
+        d._on_done([other], False, '')
+        mine = next(x for x in d.items if x['id'] == did)
+        self.assertEqual((mine['host'], mine['onboardingState']), ('192.168.1.10', 'ready'))
+        self.assertEqual(mine['openipcIdentity']['firmware'], 'Uhiles 0.2.6')
+        d._on_done([self.ours_found('192.168.1.23', did)], False, '')
+        mine = next(x for x in d.items if x['id'] == did)
+        self.assertEqual((mine['host'], mine['onboardingState']), ('192.168.1.23', 'ready'))
+        self.assertEqual(mine['openipcIdentity']['prepared'], {'v': 3, 'ours': True}, 'nothing else changed')
+        self.assertEqual([x['id'] for x in d.homeItems], [did])
+
+    def test_manual_ip_of_our_camera_finds_its_record_by_id(self):
+        d = module.Devices()
+        d._on_done([self.ours_found('192.168.1.10', '')], False, '')
+        did = d.items[0]['id']
+        d.set_onboarding(did, 'ready')
+        d.mark_prepared(did, {'v': 3, 'ours': True})
+        d._manual_busy = True
+        d._manual_requested_host = '192.168.1.23'
+        d._on_manual_done(self.ours_found('192.168.1.23', did), '')
+        self.assertEqual(d.manualStatus, 'verified')
+        self.assertEqual(d.addDiscovered('192.168.1.23', '', True), did)
+        self.assertEqual(d.manualStatus, 'added')
+        self.assertEqual(d.items[0]['host'], '192.168.1.23')
+
     def test_scan_does_not_stage_unsupported_sensor(self):
         d = module.Devices()
         candidate = self.verified()

@@ -152,6 +152,12 @@ class Devices(QObject):
     def unprepare(self, did):
         self.prepared.pop(did, None)
 
+    def take_host(self, did, host, other_id):
+        self.took = (did, host, other_id)
+        for item in self.items:
+            if item["id"] == did:
+                item["host"] = host
+
 
 class Passwords:
     def __init__(self):
@@ -253,7 +259,9 @@ def binary(tmp_path):
 
 
 def prepare(binary, camera, marks, items=None, **kw):
-    devices = Devices(items or [{"id": "c1", "host": "192.168.1.10", "deviceGroup": "01", "openipcIdentity": {}}])
+    # A camera being added («Додавання камери»): one on the home screen never leaves it without a proof (below).
+    item = {"id": "c1", "host": "192.168.1.10", "deviceGroup": "01", "openipcIdentity": {}, "onboardingState": "adding"}
+    devices = Devices(items or [item])
     passwords = Passwords()
     prep = CameraPreparation(
         devices,
@@ -519,12 +527,57 @@ def test_a_found_camera_is_prepared_only_when_the_add_window_drives_it(tmp_path,
 
 def test_an_added_camera_that_lost_its_trust_goes_back_to_devices(tmp_path, binary):
     marks = registry(tmp_path)
-    item = {"id": "c1", "host": "192.168.1.10", "deviceGroup": "01", "onboardingState": "ready", "openipcIdentity": {}}
+    # The camera tells its own MAC, the one its record knows: proven to be this camera, with a foreign mark now.
+    identity = {"macs": [MAC]}
+    item = {
+        "id": "c1",
+        "host": "192.168.1.10",
+        "deviceGroup": "01",
+        "onboardingState": "ready",
+        "openipcIdentity": identity,
+    }
     prep, devices, _ = prepare(binary, Camera(mark=registry(tmp_path, "x").make([MAC])), marks, items=[item])
     moved = []
     devices.set_onboarding = lambda did, state: moved.append((did, state))
     prep.check()
     assert moved == [("c1", "found")]
+
+
+@pytest.mark.parametrize("refuse", [False, True])
+def test_a_camera_on_the_home_screen_never_leaves_it_for_another_device_on_its_old_address(tmp_path, binary, refuse):
+    # Owner's camera, 2026-12-08: a new DHCP address; at the old one another device answered (a foreign SSH key or
+    # its own login refused). The record stayed «ready» and the camera is looked for where the PC sees its MAC.
+    marks = registry(tmp_path)
+    identity = {"macs": [MAC], "prepared": {"v": 3, "ours": True}}
+    item = {
+        "id": "c1",
+        "host": "192.168.1.10",
+        "deviceGroup": "01",
+        "onboardingState": "ready",
+        "openipcIdentity": identity,
+    }
+    camera = Camera(mark=registry(tmp_path, "x").make([OTHER_MAC]), macs=(OTHER_MAC,))
+    table = {"192.168.1.10": MAC, "192.168.1.23": MAC, "192.168.1.31": OTHER_MAC}
+    prep, devices, _ = prepare(binary, camera, marks, items=[item], neighbours=lambda: table)
+    if refuse:
+
+        def no_login(host, user, password):
+            raise camera_setup.SetupError("unsafe")
+
+        prep._shell = no_login
+    moved = []
+    devices.set_onboarding = lambda did, state: moved.append((did, state))
+    prep.check()
+    assert moved == [] and prep.states["c1"] == "elsewhere" and prep.flashFor("c1") == {}
+    assert not installed(camera) and devices.prepared == {}
+    # The MAC stands at two addresses (an old entry): neither is taken for the camera.
+    assert getattr(devices, "took", None) is None
+    assert prep.blockFor("c1")["problem"] and "шукаю" in prep.blockFor("c1")["text"]
+    # Only at its new address: the record follows it and is prepared there at once.
+    del table["192.168.1.10"]
+    prep._next.clear()
+    prep.check()
+    assert devices.took == ("c1", "192.168.1.23", "")
 
 
 def test_a_driven_camera_is_never_retried_by_itself(tmp_path, binary):
@@ -586,8 +639,16 @@ def test_a_camera_waiting_for_its_first_setup_gets_nothing(tmp_path, binary):
         {"id": "c1", "host": "192.168.1.10", "deviceGroup": "01", "openipcIdentity": {}, "onboardingState": "ready"}
     ]
     states = []
-    prep, devices, _ = prepare(binary, camera, marks, items=items, setup_check=lambda host: True)
+    items[0]["openipcIdentity"] = {"macs": [MAC]}
+    table = {}
+    prep, devices, _ = prepare(
+        binary, camera, marks, items=items, setup_check=lambda host: True, neighbours=lambda: table
+    )
     devices.set_onboarding = lambda did, state: states.append(state)
+    prep.check()
+    assert camera.ran == [] and prep.states == {"c1": "elsewhere"} and states == [], "not proven to be this camera"
+    table["192.168.1.10"] = MAC  # the PC sees the camera's MAC at this address (and only there)
+    prep._next.clear()
     prep.check()
     assert camera.ran == [] and prep.states == {"c1": "needs-claim"}
     assert states == ["found"], "back to «Пристрої»: «Додати» shows the first setup"

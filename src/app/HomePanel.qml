@@ -4,7 +4,7 @@ import QtQuick.Layouts
 
 // Home before flight: my cameras. Each card shows whether the camera is ready, its connections
 // (the ones that answer are highlighted, the pilot picks one) and one action, "Політ", which opens
-// the flight screen with the preflight check. Cameras that do not answer fold into "Не в мережі".
+// the flight screen (the silent preflight check shows on the flight bar). Cameras that do not answer fold into "Не в мережі".
 Item {
  id: root
  property bool restartLater: false
@@ -12,7 +12,6 @@ Item {
  signal openFirmware()
  signal openUpdate()
  signal openDiagnostics()
- signal openPreflight()
  signal openTimeline()
  signal openOsdSettings()
  signal openBackup()
@@ -32,7 +31,6 @@ Item {
  signal addAccount()
  signal openServerSettings()
  signal connectDevice(string deviceId)
- signal openPreflightFor(string deviceId)
  signal openFirmwareFor(string deviceId)
  signal runNextAction(string action)
  signal quitRequested()
@@ -994,7 +992,7 @@ Item {
            implicitHeight: 32
            enabled: cameraCell.flyingBy === "" && root.canFly(cameraCell.cameraId)
            Accessible.name: "Політ"
-           // The flight screen opens with the preflight check on top: the link test needs live video.
+           // The flight screen opens at once; the silent check's problems show on the flight bar.
            onClicked: root.connectDevice(cameraCell.cameraId)
            contentItem: Item { SidebarIcon { anchors.centerIn: parent; width: 18; height: 18; kind: "play"; color: parent.parent.enabled ? theme.onAccent : theme.textFaint } }
            HoverHint { text: cameraCell.flyingBy ? "На цьому пристрої зараз летить " + cameraCell.flyingBy + "." : "Політ. " + root.flyHint(cameraCell.cameraId) }

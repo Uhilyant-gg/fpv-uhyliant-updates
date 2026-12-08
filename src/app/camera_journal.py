@@ -107,6 +107,43 @@ def agent_heard_all() -> dict[str, float]:
         return dict(_agent)
 
 
+AGENT_FRESH_S = 3.0  # the agent answers 2×/s: an answer this fresh means the camera is there, no knock needed
+KNOCK_KEEP_S = 30.0  # a camera that answered a knock (agent elsewhere) is knocked again only this often
+
+
+def agent_alive(host: str, within: float = AGENT_FRESH_S, clock=time.monotonic) -> bool:
+    """The camera's agent answered at this address just now: it is alive, nothing has to touch its SSH port (each
+    TCP connection there is a whole «Exit before auth» on the single-core camera: ~90 a minute on the owner's camera,
+    2026-12-08)."""
+    at = agent_heard(host)
+    return bool(at) and clock() - at <= within
+
+
+class Knocks:
+    """When to knock on a camera's SSH port (no login): never while its agent answers at that address; at once when
+    the agent just went silent there (the camera may be gone); otherwise a camera that answered the last knock is
+    knocked again only every KNOCK_KEEP_S (one that did not answer: every time, it is not in the camera's log)."""
+
+    def __init__(self, keep_s: float = KNOCK_KEEP_S, clock=time.monotonic):
+        self._keep_s, self._clock = keep_s, clock
+        self._ok: dict[str, float] = {}  # host -> when it last answered a knock
+        self.sent = 0  # knocks that went out (tests, measurements)
+
+    def needed(self, host: str) -> bool:
+        if agent_alive(host):
+            return False
+        if agent_alive(host, within=self._keep_s):
+            return True  # the agent went quiet just now: is the camera still there?
+        return self._clock() - self._ok.get(host, -1e18) >= self._keep_s
+
+    def done(self, host: str, answered: bool):
+        self.sent += 1
+        if answered:
+            self._ok[host] = self._clock()
+        else:
+            self._ok.pop(host, None)
+
+
 def last_state(host: str) -> dict:
     with _lock:
         return dict(_state.get(host) or {})

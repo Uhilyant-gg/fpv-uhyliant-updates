@@ -102,6 +102,24 @@ def neighbour_macs(run=subprocess.run, proc=Path("/proc/net/arp")) -> dict:
         return {}
 
 
+def unique_neighbours(table) -> dict:
+    """The neighbour table without MACs seen at more than one address: Windows keeps an old entry for a while, so a
+    camera that got a new DHCP address shows its MAC at both (owner's PC, 2026-12-08: the old address then took the
+    camera's record). Such a MAC proves nothing about either address."""
+    table = dict(table or {})
+    seen: dict = {}
+    for ip, mac in table.items():
+        seen[mac] = seen.get(mac, 0) + 1
+    return {ip: mac for ip, mac in table.items() if seen.get(mac) == 1}
+
+
+def address_of(macs, table, besides="") -> str:
+    """The one address where this PC sees one of these MACs (besides ``besides``), "" when none or several."""
+    macs = {normalize_mac(m) for m in macs or ()} - {""}
+    hits = sorted({ip for ip, mac in dict(table or {}).items() if mac in macs and ip != besides})
+    return hits[0] if len(hits) == 1 else ""
+
+
 def known_macs(item) -> set:
     identity = item.get("openipcIdentity") or {}
     macs = {normalize_mac(identity.get("mac"))}

@@ -14,6 +14,7 @@ import time
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
+import camera_journal
 import connection_profiles as cp
 import push_video as pv
 import zerotier_local as zt
@@ -23,6 +24,7 @@ PUSH_FRESH_S = 3.0
 # SSH session stays open between reads. After a failed login wait a minute.
 INSPECT_EVERY_S = 5.0
 INSPECT_RETRY_S = 60.0
+OURS_INSPECT_EVERY_S = 60.0  # our camera while its agent answers
 SETUP_RETRY_S = 60.0
 SETUP_LABELS = {
     "no-access": "потрібен пароль камери",
@@ -176,6 +178,7 @@ class ConnectionsRuntime(QObject):
         # everything); only noted, nothing is joined or set up until the camera is checked as usual.
         self._selected: dict[str, str] = {d: a["chosen"] for d, a in self._addresses.items() if a.get("chosen")}
         self._statuses: dict[str, dict[str, dict]] = {}
+        self._knocks = camera_journal.Knocks(clock=clock)  # our camera's SSH port knocked only when its agent is silent
         self._in_flight: set[tuple[str, str]] = set()
         self._probed.connect(self._apply_probe)
         self._timer = QTimer(self)
@@ -375,7 +378,7 @@ class ConnectionsRuntime(QObject):
         """In flight, when the video is lost: is the camera itself reachable right now?"""
         kind = self._selected.get(device_id)
         if kind in ("local", "starlink", "cloud") and device_id in self._statuses:
-            self._probe(device_id, kind)
+            self._probe(device_id, kind, force=True)
 
     def factsFor(self, device_id) -> dict:
         """What the station read on the camera last (camera_inspect facts)."""
@@ -432,7 +435,7 @@ class ConnectionsRuntime(QObject):
         if self._ours(device_id) and kind in ("local", "static", "cloud", "starlink"):
             self._urgent.add(device_id)
         if kind == "cloud" and self._wg(device_id):
-            self._probe(device_id, kind)
+            self._probe(device_id, kind, force=True)
             self._auto_setup(device_id)
         elif kind == "cloud":
             self._join_camera_network(device_id)
@@ -441,7 +444,7 @@ class ConnectionsRuntime(QObject):
             self._update_push_statuses()
             self._auto_setup(device_id)
         else:
-            self._probe(device_id, kind)
+            self._probe(device_id, kind, force=True)
             self._auto_setup(device_id)
         return True
 
@@ -487,7 +490,7 @@ class ConnectionsRuntime(QObject):
         self._store.save(self._addresses)
         self._rebuild()
         if kind != "static":
-            self._probe(device_id, kind)
+            self._probe(device_id, kind, force=True)
         else:
             self._auto_setup(device_id)
         return True
@@ -1139,9 +1142,14 @@ class ConnectionsRuntime(QObject):
         else:
             return
         at, ok = self._inspect_at.get(device_id, (-1e9, False))
-        if self._clock() - at < (INSPECT_EVERY_S if ok else INSPECT_RETRY_S) - 0.5:
-            return
         host = self._host(device_id, channel)
+        every = INSPECT_EVERY_S if ok else INSPECT_RETRY_S
+        if ok and self._ours(device_id) and camera_journal.agent_alive(host):
+            # Our camera's agent answers: it has not restarted, what was read stays true (a full SSH login every 5 s
+            # was the rest of the load on the owner's camera, 2026-12-08). Read again once a minute.
+            every = OURS_INSPECT_EVERY_S
+        if self._clock() - at < every - 0.5:
+            return
         self._inspect_busy.add(device_id)
         self._inspect_at[device_id] = (self._clock(), False)
 
@@ -1231,11 +1239,20 @@ class ConnectionsRuntime(QObject):
             except Exception:
                 pass
 
-    def _probe(self, device_id, kind):
+    def _probe(self, device_id, kind, force=False):
         host = self._host(device_id, kind)
         if not host or (device_id, kind) in self._in_flight:
             return
         port = self._port(device_id)
+        ours = port == OURS_PROBE_PORT and self._ours(device_id)
+        if ours and camera_journal.agent_alive(host):
+            # Our camera's agent answers there (2×/s): alive, its SSH port is left alone (owner's camera, 2026-12-08:
+            # a knock every 5 s per connection type was most of the ~90 «Exit before auth» a minute).
+            rtt = camera_journal.last_state(host).get("rttMs")
+            self._apply_probe(device_id, kind, host, max(1, int(rtt)) if isinstance(rtt, (int, float)) else 1)
+            return
+        if ours and not force and not self._knocks.needed(host):
+            return  # answered a knock less than KNOCK_KEEP_S ago: its status stays
         self._in_flight.add((device_id, kind))
 
         def work():
@@ -1243,6 +1260,8 @@ class ConnectionsRuntime(QObject):
                 latency = self._prober(host, port)
             except Exception:
                 latency = None
+            if ours:
+                self._knocks.done(host, latency is not None)
             self._probed.emit(device_id, kind, host, latency)
 
         if self._run_async:

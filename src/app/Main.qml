@@ -385,7 +385,6 @@ ApplicationWindow {
             flightSummaryPopup.close();
         } else {
             preflightCheck.stop();
-            preflightPopup.close();
         }
     }
     Connections {
@@ -993,11 +992,6 @@ ApplicationWindow {
             onOpenFirmwareFor: function (deviceId) {
                 w.openFirmwareFor(deviceId);
             }
-            onOpenPreflightFor: function (deviceId) {
-                devicesModel.setActive(deviceId);
-                streamWorkspace.autoSelect();
-                preflightPopup.open();
-            }
             onOpenStationSettings: w.openStationSettings("")
             onOpenVehicleSettings: w.openVehicleSettings("")
             onOpenService: w.openService("")
@@ -1009,13 +1003,12 @@ ApplicationWindow {
             onOpenFirmware: w.openService("firmware")
             onOpenUpdate: updatePopup.open()
             onOpenDiagnostics: w.openService("diagnostics")
-            onOpenPreflight: preflightPopup.open()
             onOpenTimeline: w.openService("timeline")
             onOpenOsdSettings: w.openVehicleSettings("osd")
             onOpenBackup: w.openStationSettings("backup")
             onOpenCameraPassword: w.openAccount("cameraPassword")
-            // The daily checks run silently (owner, 2026-12-05 «менше кнопок», option А): the window
-            // «Передпольотна перевірка» opens only when the station finds a problem.
+            // The daily checks run silently (owner, 2026-12-05 «менше кнопок», option А); no window (owner,
+            // 2026-12-08): a problem shows on the flight bar's «Обладнання» / «Зв’язок» with its reason.
             onConnectDevice: function (deviceId) {
                 if (groupServer.flights[deviceId] || updater.updateRequired || !canFly(deviceId))
                     return;
@@ -2150,60 +2143,6 @@ ApplicationWindow {
             }
         }
     }
-    CenterPopup {
-        id: preflightPopup
-        objectName: "preflightPopup"
-        maxWidth: 860
-        maxHeight: 640
-        onAboutToShow: {
-            preflightContent.active = true;
-            controllerRuntime.observe();
-            // Opened by the silent check on a problem: its result stays on screen, the test is not run again.
-            if (devicesModel.activeId !== "" && !linkTest.running && !preflightCheck.running && !linkTest.result.level)
-                linkTest.start();
-        }
-        onClosed: {
-            if (!preflightCheck.running)
-                linkTest.stop();
-        }
-        contentItem: Loader {
-            id: preflightContent
-            objectName: "preflightContent"
-            anchors.fill: parent
-            active: false
-            sourceComponent: Component {
-                PreflightPanel {
-                    anchors.fill: parent
-                    anchors.margins: 16
-                    cameraName: devicesModel.activeName
-                    linkKind: flightBar.linkKind
-                    linkLabel: flightBar.linkKindLabel
-                    linkStatus: flightBar.linkStatus
-                    video: videoRuntime.diagnostics
-                    telemetry: telemetryRuntime.fields
-                    network: net
-                    navigation: ext
-                    nextAction: homeDashboard.nextAction
-                    osdEnabled: station.osdEnabled
-                    controllerHealth: controllerRuntime.health
-                    controllerDetail: controllerRuntime.summary
-                    onCloseRequested: preflightPopup.close()
-                    onOpenOsdSettings: function () {
-                        preflightPopup.close();
-                        w.openOsdSettings();
-                    }
-                    onOpenDiagnostics: function () {
-                        preflightPopup.close();
-                        connectionPopup.open();
-                    }
-                    onOpenFirmwareFor: function (deviceId) {
-                        preflightPopup.close();
-                        w.openFirmwareFor(deviceId);
-                    }
-                }
-            }
-        }
-    }
     // No system title bar: leaving the program is a menu item and always asks first.
     function askQuit() {
         quitConfirm.open();
@@ -2421,13 +2360,6 @@ ApplicationWindow {
         target: blackBox
         function onFinished() {
             flightSummaryPopup.open();
-        }
-    }
-    Connections {
-        target: preflightCheck
-        function onProblemFound() {
-            if (connected && !w.setupMode)
-                preflightPopup.open();
         }
     }
     Popup {

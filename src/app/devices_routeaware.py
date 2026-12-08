@@ -126,7 +126,31 @@ class RouteAwareDevices(LegacyDevices):
     def _saved_for(self, found):
         """The saved camera a found one is: by its id, its MAC, then its address (camera_identity.match_saved)."""
         found = found or {}
-        return match_saved(self._items, found.get("host", ""), found.get("mac", ""), found.get("cameraId", ""))
+        match = match_saved(self._items, found.get("host", ""), found.get("mac", ""), found.get("cameraId", ""))
+        if match and found.get("cameraId") != match.get("id"):
+            prepared = (match.get("openipcIdentity") or {}).get("prepared") or {}
+            if prepared and bool(prepared.get("ours")) != bool(found.get("ours")):
+                # Another firmware than the saved camera runs (our «Uhiles» has no web page, the official one has):
+                # an old MAC or address proves nothing (owner's camera, 2026-12-08: a device on the camera's old
+                # address took its record and it left the home screen).
+                return None
+        return match
+
+    def _follow(self, existing, item):
+        """The camera said its id (our firmware, after the station's key login) at a new address: its record goes
+        there, whatever the record says otherwise (owner, 2026-12-08: the search showed the old address)."""
+        host = str(item.get("host") or "")
+        if (
+            existing
+            and not existing.get("archived")
+            and item.get("cameraId")
+            and item.get("cameraId") == existing.get("id")
+            and host
+            and host != str(existing.get("host") or "")
+        ):
+            self.take_host(existing["id"], host, "")
+            return True
+        return False
 
     def _set_manual(self, status, message="", error=""):
         self._manual_status = status
@@ -230,6 +254,9 @@ class RouteAwareDevices(LegacyDevices):
         item["identity"] = identity
         readiness = camera_onboarding({**item, "identity": identity})
         existing = self._saved_for(item)
+        self._follow(existing, item)
+        if existing and item.get("ours") and item.get("cameraId") == existing.get("id"):
+            return ""  # our camera, known by its id: only its address follows (its record is the station's)
         # An archived camera (a lost one too) is never changed by a search: it stays as the archive says.
         if (
             readiness["stageable"]
@@ -376,6 +403,8 @@ class RouteAwareDevices(LegacyDevices):
         if existing and existing.get("archived"):
             self._set_manual("error", "", "Ця камера в архіві. Відновіть її в «Пристрої» → «Архів».")
             return ""
+        if self._follow(existing, candidate):
+            existing = next((x for x in self._items if x.get("id") == existing.get("id")), existing)
         if not assessed["stageable"]:
             self._set_manual("error", "", assessed["reason"])
             return ""

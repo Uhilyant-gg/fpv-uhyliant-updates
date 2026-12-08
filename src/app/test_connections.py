@@ -1295,3 +1295,46 @@ def test_ipv6_target_is_written_in_brackets():
     assert "udp://[2001:db8:a::5]:5600" in camera_outgoing.set_command("udp://[2001:db8:a::5]:5600")
     with pytest.raises(ValueError):
         camera_outgoing.set_command("udp://[2001:db8::5;reboot]:5600")
+
+
+def test_our_camera_is_not_knocked_while_its_agent_answers(tmp_path):
+    """Owner's camera, 2026-12-08: ~90 TCP connections a minute to its SSH port («Exit before auth»), from the LAN and
+    from the tunnel. Our camera's agent answers 2×/s: an address where it answers is never knocked; another address
+    that answered a knock is knocked again only every 30 s; when the agent goes quiet the station knocks at once."""
+    import camera_journal
+
+    camera_journal.clear()
+    clock, prober = Clock(), Prober()
+    prober.reachable = {"192.168.1.10": 4, "10.47.1.0": 40}
+    devices = FakeDevices()
+    devices.items[0]["openipcIdentity"] = {"prepared": {"ours": True}}
+    rt = ConnectionsRuntime(
+        devices,
+        cp.ConnectionStore(tmp_path / "c.json"),
+        prober=prober,
+        run_async=False,
+        listen=False,
+        sdp_folder=tmp_path / "sdp",
+        clock=clock,
+        wireguard=FakeHub({"c1": "10.47.1.0"}),
+    )
+
+    def minute(agent_on=""):
+        prober.calls.clear()
+        for _ in range(12):  # the station's 5-second look, one minute long
+            if agent_on:
+                camera_journal.heard(agent_on, agent=True, state={"rttMs": 7})
+            rt.refresh()
+            clock.now += 5
+        return len(prober.calls)
+
+    # Before (2.0.65): every 5 s both ways = 24 knocks a minute. Now, with no agent: each way twice (0 s and 30 s).
+    assert minute() == 4
+    assert minute(agent_on="192.168.1.10") == 2, "the LAN is never knocked while the agent answers there"
+    assert rt.statuses["c1"]["local"] == cp.status_entry("available", 7), "the agent's answer time is shown"
+    camera_journal.clear()  # the agent went quiet (the camera may be gone)
+    camera_journal.heard("192.168.1.10", agent=True, clock=lambda: __import__("time").monotonic() - 5)
+    prober.calls.clear()
+    rt.refresh()
+    assert ("192.168.1.10", 22) in prober.calls, "knocked at once"
+    camera_journal.clear()

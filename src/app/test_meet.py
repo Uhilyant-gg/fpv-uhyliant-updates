@@ -344,3 +344,34 @@ def test_heartbeat_goes_to_each_camera_through_the_tunnel(tmp_path):
     h.camera_config("cam-2", key(8))
     h.heartbeat()
     assert sorted(sent) == sorted([h.address_of("cam-1"), h.address_of("cam-2")])
+
+
+def test_the_hub_knocks_on_an_answering_camera_rarely_and_never_while_its_agent_answers(tmp_path):
+    """Owner's camera, 2026-12-08: knocks on its SSH port from the hub's tunnel address too. Its agent answering there
+    = alive with no packet; one that answered a knock is knocked again only after 30 s (unless the PC just moved)."""
+    import camera_journal
+
+    camera_journal.clear()
+    knocks, clock = [], Clock()
+    h, _ = make_hub(tmp_path, FakeMeet(), alive=lambda ip: knocks.append(ip) or True, clock=clock)
+    h.camera_config("cam-1", key(7))
+    ip = h.address_of("cam-1")
+    for _ in range(6):  # every 10 s for a minute
+        h.meetTick()
+        clock.now += 10
+    assert knocks == [ip, ip]
+    knocks.clear()
+    camera_journal.heard(ip, agent=True)
+    for _ in range(6):
+        h.meetTick()
+        clock.now += 10
+    assert knocks == []
+    camera_journal.clear()
+
+
+def test_a_gateway_mac_that_could_not_be_read_is_no_move():
+    # SendARP fails now and then: «moved» every few seconds kept the hub knocking every 2 s for ever.
+    a = ("192.168.0.20", "", "192.168.0.1/19/b0:19:21:0d:f0:a0")
+    assert wh.same_place(a, ("192.168.0.20", "", "192.168.0.1/19/"))
+    assert not wh.same_place(a, ("192.168.0.20", "", "192.168.0.1/19/aa:bb:cc:dd:ee:ff"))
+    assert not wh.same_place(a, ("10.0.0.5", "", "10.0.0.1/7/"))
