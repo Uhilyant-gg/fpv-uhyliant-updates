@@ -23,6 +23,7 @@ from PySide6.QtCore import Property, QObject, QTimer, QUrl, Signal, Slot
 
 import account as account_module
 from station_backup import PERSONAL_FILES, SERVER_FILES, read_meta
+from json_store import write_json_atomic
 
 KEEP = 7
 DAY = 24 * 3600
@@ -207,10 +208,7 @@ class DataTransfer(QObject):
 
     def _note_locked_copy(self):
         try:
-            self._server_dir.mkdir(parents=True, exist_ok=True)
-            temp = self._state_path().with_suffix('.tmp')
-            temp.write_text(json.dumps({'lockedSavedAt': int(self._clock())}), encoding='utf-8')
-            os.replace(temp, self._state_path())
+            write_json_atomic(self._state_path(), {'lockedSavedAt': int(self._clock())})
         except OSError:
             pass
 

@@ -5,6 +5,7 @@ from cryptography.hazmat.primitives import serialization
 from PySide6.QtCore import QCoreApplication, QObject, Property, QThread, QTimer, Signal, Slot
 from version import VERSION
 from updater_install import helper_args, install_decision, stage_ready_package
+from json_store import write_json_atomic
 
 KEY_ID = 'fpv-uhyliant-production-v1'
 HERE = Path(__file__).resolve().parent
@@ -268,9 +269,7 @@ class W(QThread):
                 part.unlink(missing_ok=True)
                 raise
             ready = {'version': o['version'], 'package': str(t), 'sha256': digest}
-            tmp = UP / 'ready.tmp'
-            tmp.write_text(json.dumps(ready), encoding='utf-8')
-            os.replace(tmp, UP / 'ready.json')
+            write_json_atomic(UP / 'ready.json', ready)
             self.done.emit(True, ready)
         except Exception as e:
             self.done.emit(False, human_update_error(self.a, e))

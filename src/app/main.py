@@ -1,5 +1,6 @@
 import argparse, json, os, sys, time, traceback, types
 from pathlib import Path
+from json_store import write_json_atomic
 
 PROCESS_STARTED_AT = time.monotonic()
 # FFmpeg in Qt Multimedia opens only whitelisted protocols. Video pushed by the camera
@@ -10,13 +11,6 @@ from version import VERSION
 DATA = Path(os.environ.get('LOCALAPPDATA', Path.home())) / 'FPV-Uhyliant'
 # Files of the active account; the station's own files (DATA) stay where they were.
 from app_paths import ACCOUNT_DATA, PERSONAL_DATA  # noqa: E402
-
-
-def write_json_atomic(path, payload):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + '.tmp')
-    tmp.write_text(json.dumps(payload), encoding='utf-8')
-    os.replace(tmp, path)
 
 
 def apply_restored_settings(server_dir, personal_dir, apply=None):

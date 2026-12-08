@@ -9,8 +9,6 @@ flight area, so they survive a window resize.
 
 from __future__ import annotations
 
-import json
-import os
 from pathlib import Path
 
 from PySide6.QtCore import Property, QObject, Signal, Slot
@@ -18,14 +16,7 @@ from PySide6.QtCore import Property, QObject, Signal, Slot
 import window_layout as layout
 from video import VideoRuntime
 from window_layout import DEFAULT_WIDTH, GAP, MAX_WIDTH, MIN_WIDTH  # noqa: F401 (kept importable from here)
-
-
-def _write_atomic(path: Path, text: str) -> None:
-    """Whole file or the old one: a power cut never leaves half a JSON file behind."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, path)
+from json_store import read_json_dict, write_json_atomic
 
 
 MAX_WINDOWS = 3
@@ -649,11 +640,7 @@ class ExtraWindowsRuntime(QObject):
 
     # --- "open as last time" and saved layouts -----------------------------------
     def _load(self) -> dict:
-        try:
-            data = json.loads(self._path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return {}
-        return data if isinstance(data, dict) else {}
+        return read_json_dict(self._path)
 
     def _camera_data(self, data=None) -> dict:
         data = self._load() if data is None else data
@@ -666,12 +653,12 @@ class ExtraWindowsRuntime(QObject):
         """A camera deleted from the archive: its window arrangement goes."""
         data = self._load()
         if device_id and data.pop(device_id, None) is not None:
-            _write_atomic(self._path, json.dumps(data, ensure_ascii=False))
+            write_json_atomic(self._path, data, ensure_ascii=False)
 
     def _write_camera(self, entry: dict):
         data = self._load()
         data[self._camera_key()] = entry
-        _write_atomic(self._path, json.dumps(data, ensure_ascii=False))
+        write_json_atomic(self._path, data, ensure_ascii=False)
 
     @Property(bool, notify=changed)
     def freePlacement(self):
@@ -683,7 +670,7 @@ class ExtraWindowsRuntime(QObject):
     def setFreePlacement(self, value):
         data = self._load()
         data[FREE_KEY] = bool(value)
-        _write_atomic(self._path, json.dumps(data, ensure_ascii=False))
+        write_json_atomic(self._path, data, ensure_ascii=False)
         self.changed.emit()
 
     def _current(self):

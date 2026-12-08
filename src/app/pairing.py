@@ -1,11 +1,12 @@
 """Station pairing trust lifecycle with secret-store and durable metadata boundaries."""
 
-import hashlib, json, os, secrets, sys, time, uuid
+import hashlib, json, secrets, sys, time, uuid
 from copy import deepcopy
 from pathlib import Path
 from PySide6.QtCore import QObject, Property, Signal, Slot
 
 from qml_safe import plain
+from json_store import write_json_atomic
 
 SECRET_STORE_UNAVAILABLE = "Захищене сховище секретів недоступне. Перевірте налаштування безпеки системи."
 SECRET_STORE_OPERATION_ERROR = "Не вдалося скористатися захищеним сховищем. Перевірте доступ і повторіть спробу."
@@ -69,11 +70,8 @@ class JsonMetadataStore(MetadataStore):
         return [dict(r) for r in raw['records']]
 
     def save(self, records):
-        self.path.parent.mkdir(parents=True, exist_ok=True)
         payload = {'schema': 'fpv-uhyliant-pairing-metadata', 'version': 1, 'records': [dict(r) for r in records]}
-        tmp = self.path.with_suffix(self.path.suffix + '.tmp')
-        tmp.write_text(json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(',', ':')), encoding='utf-8')
-        os.replace(tmp, self.path)
+        write_json_atomic(self.path, payload, ensure_ascii=False, sort_keys=True, separators=(',', ':'))
 
 
 class PairingRegistry(QObject):

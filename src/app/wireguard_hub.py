@@ -38,6 +38,7 @@ import time
 from pathlib import Path
 
 from PySide6.QtCore import Property, QMetaObject, QObject, Qt, QTimer, Signal, Slot
+from json_store import read_json, write_json_atomic
 
 NETWORK = ipaddress.ip_network("10.47.0.0/16")
 HUB_IP = "10.47.0.1"
@@ -82,10 +83,7 @@ class PeerBook:
         self._peers: dict[str, dict] = {}
         self._lock = threading.Lock()
         if self._path is not None and self._path.is_file():
-            try:
-                data = json.loads(self._path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                data = {}
+            data = read_json(self._path, {})
             for camera_id, peer in (data.get("peers") or {}).items() if isinstance(data, dict) else ():
                 if isinstance(peer, dict) and valid_key(peer.get("key")) and self._ours(peer.get("ip")):
                     self._peers[str(camera_id)] = {"key": peer["key"], "ip": peer["ip"]}
@@ -101,10 +99,7 @@ class PeerBook:
     def _save(self):
         if self._path is None:
             return
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self._path.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"peers": self._peers}, ensure_ascii=False, indent=1), encoding="utf-8")
-        os.replace(tmp, self._path)
+        write_json_atomic(self._path, {"peers": self._peers}, ensure_ascii=False, indent=1)
 
     def items(self) -> dict:
         with self._lock:
@@ -902,10 +897,7 @@ class WireGuardHub(QObject):
 
     # --- a WireGuard group on this PC (owner, 2026-12-07): its lobby and its member stations ---
     def _load_lobby(self) -> str:
-        try:
-            data = json.loads(self._lobby_path.read_text(encoding="utf-8")) if self._lobby_path else {}
-        except (OSError, ValueError):
-            data = {}
+        data = read_json(self._lobby_path, {})
         key = data.get("key") if isinstance(data, dict) else ""
         return key if valid_key(key) else ""
 
@@ -917,10 +909,7 @@ class WireGuardHub(QObject):
         self._lobby = key
         if self._lobby_path is not None:
             try:
-                self._lobby_path.parent.mkdir(parents=True, exist_ok=True)
-                tmp = self._lobby_path.with_suffix(".tmp")
-                tmp.write_text(json.dumps({"key": key}), encoding="utf-8")
-                os.replace(tmp, self._lobby_path)
+                write_json_atomic(self._lobby_path, {"key": key})
             except OSError:
                 pass
         if self._backend is None or not self._backend.installed() or self._member():
@@ -1076,10 +1065,7 @@ class WireGuardHub(QObject):
 
     # --- a member station: a client of the group's hub ---
     def _load_joined(self) -> dict:
-        try:
-            data = json.loads(self._joined_path.read_text(encoding="utf-8")) if self._joined_path else {}
-        except (OSError, ValueError):
-            data = {}
+        data = read_json(self._joined_path, {})
         if not isinstance(data, dict) or not station_address(data.get("address")) or not valid_key(data.get("hubKey")):
             return {}
         return {k: data.get(k) for k in ("address", "hubKey", "endpoints", "sig", "endpoint")}
@@ -1088,10 +1074,7 @@ class WireGuardHub(QObject):
         if self._joined_path is None:
             return
         try:
-            self._joined_path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self._joined_path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(self._joined, ensure_ascii=False), encoding="utf-8")
-            os.replace(tmp, self._joined_path)
+            write_json_atomic(self._joined_path, self._joined, ensure_ascii=False)
         except OSError:
             pass
 

@@ -15,20 +15,11 @@ from __future__ import annotations
 import base64
 import http.client
 import ipaddress
-import json
-import os
 import threading
 from pathlib import Path
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
-
-
-def _write_atomic(path: Path, text: str) -> None:
-    """Whole file or the old one: a power cut never leaves half a JSON file behind."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, path)
+from json_store import read_json, write_json_atomic
 
 
 PATHS = (("/audio.alaw", "alaw"), ("/audio.pcm", "pcm"))
@@ -150,10 +141,7 @@ class AudioRuntime(QObject):
 
     # --- saved choices --------------------------------------------------------------
     def _load(self):
-        try:
-            data = json.loads(self._store.read_text(encoding="utf-8")) if self._store else {}
-        except (OSError, ValueError):
-            data = {}
+        data = read_json(self._store, {})
         volume = data.get("volume", 80) if isinstance(data, dict) else 80
         muted = bool(data.get("muted", False)) if isinstance(data, dict) else False
         return muted, max(0, min(100, int(volume))) if isinstance(volume, (int, float)) else 80
@@ -162,7 +150,7 @@ class AudioRuntime(QObject):
         if self._store is None:
             return
         try:
-            _write_atomic(self._store, json.dumps({"muted": self._muted, "volume": self._volume}))
+            write_json_atomic(self._store, {"muted": self._muted, "volume": self._volume})
         except OSError:
             pass
 

@@ -11,35 +11,36 @@ import camera_audio
 import controller_actions
 import extra_windows
 import fc_link
+import json_store
 import map_marks
 
 APP = QCoreApplication.instance() or QCoreApplication([])
 MODULES = (fc_link, camera_audio, controller_actions, map_marks, extra_windows)
 
 
-def cut_power(module, monkeypatch):
+def cut_power(monkeypatch):
     """The new file is written, but the power goes before it takes the old one's place."""
 
     def fail(*_):
         raise OSError("power lost")
 
-    monkeypatch.setattr(module.os, "replace", fail)
+    monkeypatch.setattr(json_store.os, "replace", fail)
 
 
-@pytest.mark.parametrize("module", MODULES, ids=lambda m: m.__name__)
-def test_the_old_file_stays_whole_when_a_write_is_cut(module, tmp_path, monkeypatch):
+def test_the_old_file_stays_whole_when_a_write_is_cut(tmp_path, monkeypatch):
     path = tmp_path / "settings.json"
     path.write_text('{"old": true}', encoding="utf-8")
-    cut_power(module, monkeypatch)
+    cut_power(monkeypatch)
     with pytest.raises(OSError):
-        module._write_atomic(path, '{"new": ' + "1" * 1000)
+        json_store.write_text_atomic(path, '{"new": ' + "1" * 1000)
     assert json.loads(path.read_text(encoding="utf-8")) == {"old": True}
 
 
 @pytest.mark.parametrize("module", MODULES, ids=lambda m: m.__name__)
 def test_every_settings_write_goes_through_the_whole_file_writer(module):
-    source = inspect.getsource(module).replace(inspect.getsource(module._write_atomic), "")
+    source = inspect.getsource(module)
     assert ".write_text(" not in source, "a settings file written in place"
+    assert "write_json_atomic" in source
 
 
 def test_map_marks_survive_a_cut_write(tmp_path, monkeypatch):
@@ -47,7 +48,7 @@ def test_map_marks_survive_a_cut_write(tmp_path, monkeypatch):
     marks = map_marks.MapMarksRuntime(path)
     assert marks.addAt(50.45, 30.52)
     before = path.read_text(encoding="utf-8")
-    cut_power(map_marks, monkeypatch)
+    cut_power(monkeypatch)
     marks.addAt(50.46, 30.53)
     assert path.read_text(encoding="utf-8") == before
     assert len(map_marks.MapMarksRuntime(path).marks) == 1

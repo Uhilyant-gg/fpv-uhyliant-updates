@@ -7,11 +7,10 @@ list so the pilot sees it, but it stays unavailable until a server is configured
 from __future__ import annotations
 
 import ipaddress
-import json
-import os
 import re
 from pathlib import Path
 from typing import Any, Mapping
+from json_store import read_json, write_json_atomic
 
 # The order and the names follow the owner's choice (2026-12-04, option 3 after the R2 Defense manual's «routes»):
 # from the shortest way to the longest, each named by what it is.
@@ -118,10 +117,7 @@ class ConnectionStore:
         self.path = Path(path)
 
     def load(self) -> dict[str, dict[str, str]]:
-        try:
-            raw = json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return {}
+        raw = read_json(self.path, {})
         result: dict[str, dict[str, str]] = {}
         if not isinstance(raw, dict):
             return result
@@ -164,7 +160,4 @@ class ConnectionStore:
         return result
 
     def save(self, data: Mapping[str, Mapping[str, str]]) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_suffix(self.path.suffix + ".tmp")
-        tmp.write_text(json.dumps(data, ensure_ascii=False, sort_keys=True), encoding="utf-8")
-        os.replace(tmp, self.path)
+        write_json_atomic(self.path, data, ensure_ascii=False, sort_keys=True)

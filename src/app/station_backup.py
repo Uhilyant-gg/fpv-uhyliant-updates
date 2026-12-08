@@ -9,6 +9,7 @@ from PySide6.QtCore import QObject, Property, Signal, Slot
 
 from settings_presets import PresetError, validate_state
 from station_settings import validate_station_settings
+from json_store import write_json_atomic
 
 SCHEMA = 'fpv-uhyliant-station-backup'
 VERSION = 6
@@ -370,11 +371,7 @@ class StationBackup(QObject):
                 'lockedEncrypted': bool(key),
                 'locked': _seal(locked, key, meta) if key else locked,
             }
-            target = Path(path)
-            target.parent.mkdir(parents=True, exist_ok=True)
-            temp = target.with_suffix(target.suffix + '.tmp')
-            temp.write_text(json.dumps(wrapper, ensure_ascii=False, indent=1), encoding='utf-8')
-            os.replace(temp, target)
+            write_json_atomic(path, wrapper, ensure_ascii=False, indent=1)
             return True
         except (OSError, TypeError, ValueError, KeyError, PresetError):
             return False
@@ -455,12 +452,8 @@ class StationBackup(QObject):
             self._set(False, 'Пароль має містити щонайменше 8 символів.')
             return False
         try:
-            target = Path(path)
-            target.parent.mkdir(parents=True, exist_ok=True)
             wrapper = _seal(self._payload(), password, meta)
-            temp = target.with_suffix(target.suffix + '.tmp')
-            temp.write_text(json.dumps(wrapper, ensure_ascii=False, indent=2), encoding='utf-8')
-            os.replace(temp, target)
+            write_json_atomic(path, wrapper, ensure_ascii=False, indent=2)
             self._set(
                 True,
                 'Створено зашифровану резервну копію.',

@@ -1,0 +1,58 @@
+"""The station's small files: read with a fallback, written whole or not at all.
+
+One place for what every settings store did by itself: a new file is written next to the old one
+(``<name>.tmp``) and then takes its place in one step (``os.replace``), so a power cut or a crash
+never leaves half a JSON file behind; reading a missing, unreadable or broken file gives the
+caller's default instead of an error.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+from typing import Any
+
+
+def temp_path(path: Path) -> Path:
+    """Where the new content waits before it takes the file's place."""
+    return path.with_name(path.name + ".tmp")
+
+
+def write_bytes_atomic(path, data: bytes, tmp=None) -> None:
+    """Whole file or the old one. ``tmp`` names another waiting file (e.g. one per thread)."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = Path(tmp) if tmp is not None else temp_path(path)
+    tmp.write_bytes(data)
+    os.replace(tmp, path)
+
+
+def write_text_atomic(path, text: str, encoding: str = "utf-8") -> None:
+    """Whole file or the old one: a power cut never leaves half a file behind."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = temp_path(path)
+    tmp.write_text(text, encoding=encoding)
+    os.replace(tmp, path)
+
+
+def write_json_atomic(path, data: Any, **dumps) -> None:
+    """``data`` as JSON, written whole; ``dumps`` go to ``json.dumps`` (indent, ensure_ascii, ...)."""
+    write_text_atomic(path, json.dumps(data, **dumps))
+
+
+def read_json(path, default: Any = None) -> Any:
+    """The parsed file, or ``default`` when there is no path, no file, or it cannot be read or parsed."""
+    if path is None:
+        return default
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return default
+
+
+def read_json_dict(path) -> dict:
+    """The parsed file when it holds a JSON object, else an empty dict."""
+    data = read_json(path)
+    return data if isinstance(data, dict) else {}

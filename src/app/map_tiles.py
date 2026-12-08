@@ -13,7 +13,6 @@ Only what the pilot flies over is fetched, at a polite pace, the way a map viewe
 from __future__ import annotations
 
 import math
-import os
 import re
 import threading
 import time
@@ -22,6 +21,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
+from json_store import write_bytes_atomic
 
 SOURCE = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
 AGENT = "FPV-Uhyliant-ground-station"
@@ -132,10 +132,7 @@ class TileStore:
 
     def write(self, z, x, y, data: bytes):
         path = self.path(z, x, y)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(f".{threading.get_ident()}.tmp")
-        tmp.write_bytes(data)
-        os.replace(tmp, path)
+        write_bytes_atomic(path, data, tmp=path.with_suffix(f".{threading.get_ident()}.tmp"))
 
     def stats(self) -> tuple[int, int]:
         count = size = 0

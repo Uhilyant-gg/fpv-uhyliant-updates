@@ -1,6 +1,7 @@
 import importlib, json, os, platform, sys, time, traceback
 from pathlib import Path
 from startup_acceptance import read_startup_acceptance  # noqa: F401 - re-exported for main.py
+from json_store import write_json_atomic
 
 PROBES = (
     ('python-runtime', None),
@@ -41,9 +42,7 @@ class StartupHarness:
             f.write(json.dumps(payload, ensure_ascii=False, sort_keys=True) + '\n')
             f.flush()
             os.fsync(f.fileno())
-        tmp = self.latest.with_suffix(self.latest.suffix + '.tmp')
-        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding='utf-8')
-        os.replace(tmp, self.latest)
+        write_json_atomic(self.latest, payload, ensure_ascii=False, indent=2)
         return payload
 
     def failed(self, stage, exc):

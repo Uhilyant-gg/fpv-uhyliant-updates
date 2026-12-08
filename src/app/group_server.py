@@ -20,6 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import invite_code
+from json_store import read_json, write_bytes_atomic, write_json_atomic
 
 PORT = 47600
 MAX_PENDING = 20
@@ -160,10 +161,7 @@ class SealedKeys:
             return False
         nonce = os.urandom(12)
         sealed = nonce + AESGCM(bytes(key)).encrypt(nonce, json.dumps(keys).encode('utf-8'), None)
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_name(self.path.name + '.tmp')
-        tmp.write_bytes(sealed)
-        os.replace(tmp, self.path)
+        write_bytes_atomic(self.path, sealed)
         return True
 
 
@@ -175,10 +173,7 @@ class GroupServerState:
         self.clock = clock
         self.last_problem = ''  # the real reason of the last failed creation, for «Звіти»
         self.lock = threading.RLock()
-        try:
-            self.data = json.loads(self.path.read_text(encoding='utf-8'))
-        except (OSError, ValueError):
-            self.data = {}
+        self.data = read_json(self.path, {})
         if not isinstance(self.data, dict):
             self.data = {}
         self.data.setdefault('members', {})
@@ -193,10 +188,7 @@ class GroupServerState:
     # --- storage --------------------------------------------------------------
     def save(self):
         with self.lock:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self.path.with_name(self.path.name + '.tmp')
-            tmp.write_text(json.dumps(self.data, ensure_ascii=False, indent=1), encoding='utf-8')
-            os.replace(tmp, self.path)
+            write_json_atomic(self.path, self.data, ensure_ascii=False, indent=1)
             self.sealed.save(self.keys)
 
     def password_of(self, email):

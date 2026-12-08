@@ -1,5 +1,6 @@
 import json, re, time, uuid
 from copy import deepcopy
+from json_store import write_text_atomic
 
 SECRET_KEYS = {
     'password',
@@ -108,8 +109,5 @@ def diagnostic_bundle(
 
 def export_bundle(path, bundle):
     text = json.dumps(_sanitize(bundle), ensure_ascii=False, sort_keys=True, indent=2)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + '.tmp')
-    tmp.write_text(text, encoding='utf-8')
-    tmp.replace(path)
+    write_text_atomic(path, text)
     return path

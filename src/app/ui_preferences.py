@@ -13,10 +13,10 @@ Plain local preferences: not secrets, carry no device evidence and survive resta
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 from PySide6.QtCore import Property, QObject, Signal, Slot
+from json_store import read_json, write_json_atomic
 
 THEMES = ("dark", "light")
 DEFAULT_THEME = "dark"
@@ -47,10 +47,7 @@ def clean_ui(value) -> dict:
 def load(path: Path) -> dict:
     """Every saved preference, the default for whatever is missing, unreadable or invalid."""
     out = dict(DEFAULTS)
-    try:
-        saved = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return out
+    saved = read_json(path)
     if not isinstance(saved, dict):
         return out
     if saved.get("theme") in THEMES:
@@ -71,10 +68,7 @@ def save(path: Path, values: dict) -> None:
     if values.get("theme") not in THEMES:
         raise ValueError("ui-theme-invalid")
     data = {key: values.get(key, DEFAULTS[key]) for key in DEFAULTS}
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data), encoding="utf-8")
-    tmp.replace(path)
+    write_json_atomic(path, data)
 
 
 def save_theme(path: Path, theme: str) -> None:
