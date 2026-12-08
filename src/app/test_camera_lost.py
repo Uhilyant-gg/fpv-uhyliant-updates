@@ -7,8 +7,7 @@ import pytest
 import devices as devices_module
 from camera_lost import CameraLost, access_text, position_of
 from devices_routeaware import Devices
-from group_server import GroupServerState
-from test_group_server import NODE, FakeController, FakeVault
+from test_group_server import wg_group
 
 
 @pytest.fixture
@@ -43,15 +42,22 @@ class Connections:
 
 
 class Group:
-    def __init__(self, answer="closed"):
-        self.answer = answer
-        self.removed = []
+    """A station outside a group: nothing of the group is asked."""
 
-    def remove_camera(self, device_id):
+    def _main_network(self):
+        return ""
+
+
+class Hub:
+    def __init__(self, address="10.47.1.0", ok=True):
+        self.address, self.ok, self.removed = address, ok, []
+
+    def address_of(self, device_id):
+        return self.address
+
+    def remove(self, device_id):
         self.removed.append(device_id)
-        if self.answer == "raise":
-            raise OSError("no server")
-        return self.answer
+        return self.ok
 
 
 class Track:
@@ -61,9 +67,16 @@ class Track:
     lostSeconds = 4
 
 
-def lost(devices, group=None, connections=None, agent=None, track=None, telemetry=None):
+def lost(devices, hub=None, connections=None, agent=None, track=None, telemetry=None):
     return CameraLost(
-        devices, connections or Connections(), group or Group(), agent or Agent(), track, telemetry, run_async=False
+        devices,
+        connections or Connections(),
+        Group(),
+        agent or Agent(),
+        track,
+        telemetry,
+        run_async=False,
+        wireguard=hub or Hub(),
     )
 
 
@@ -74,13 +87,13 @@ def item(devices, did):
 def test_lost_camera_goes_to_the_archive_with_who_where_and_access_closed(devices):
     did = devices.addDevice("Квадрик", "OpenIPC", "192.168.1.10", 80, "Network", "")
     devices.setActive(did)
-    agent, group, connections = Agent(did), Group(), Connections(5602)
-    runtime = lost(devices, group, connections, agent, Track())
+    agent, hub, connections = Agent(did), Hub(), Connections(5602)
+    runtime = lost(devices, hub, connections, agent, Track())
 
     assert runtime.markLost(did)
 
     assert agent.lost_calls == 1, "the controls over IP stop first"
-    assert group.removed == [did] and connections.forgot == [did], "the station stops listening for its video"
+    assert hub.removed == [did] and connections.forgot == [did], "the station stops listening for its video"
     entry = item(devices, did)
     assert entry["archived"] and entry["lost"]
     info = entry["archiveInfo"]
@@ -94,17 +107,17 @@ def test_lost_camera_goes_to_the_archive_with_who_where_and_access_closed(device
 
 def test_failed_access_is_said_and_tried_again_from_the_archive(devices):
     did = devices.addDevice("Крило", "OpenIPC", "192.168.1.11", 80, "Network", "")
-    group = Group("raise")
-    runtime = lost(devices, group)
+    hub = Hub(ok=False)
+    runtime = lost(devices, hub)
 
     assert runtime.markLost(did)
     info = item(devices, did)["archiveInfo"]
     assert info["access"] == "failed" and "не вдалося" in runtime.accessText(did)
     assert "position" not in info, "no GPS: no point is made up"
 
-    group.answer = "closed"
+    hub.ok = True
     runtime.closeAccess(did)
-    assert item(devices, did)["archiveInfo"]["access"] == "closed" and group.removed == [did, did]
+    assert item(devices, did)["archiveInfo"]["access"] == "closed" and hub.removed == [did, did]
 
 
 def test_restore_keeps_the_history_and_ordinary_archive_has_no_lost_mark(devices):
@@ -132,20 +145,6 @@ def test_position_from_the_flight_controller_when_there_is_no_track():
 def test_access_text():
     assert access_text({}) == ""
     assert access_text({"access": "no-group"}) == "камера не була в мережі групи"
-
-
-def test_group_server_takes_a_lost_camera_out_of_the_network(tmp_path):
-    ctl = FakeController()
-    state = GroupServerState(tmp_path / "g.json", ctl, clock=lambda: 100, vault=FakeVault())
-    assert state.create("Група", {"callsign": "Сокіл", "email": "s@x.com"}) == ""
-    main = state.data["mainNetwork"]
-    assert state.authorize_camera(NODE, "abcdef0123")[0] == 200
-    assert ctl.networks[main]["members"]["abcdef0123"]["authorized"]
-
-    assert state.remove_camera(NODE, "abcdef0123")[0] == 200
-    assert not ctl.networks[main]["members"]["abcdef0123"]["authorized"]
-    assert state.remove_camera("9999999999", "abcdef0123")[0] == 403, "only a member of the group"
-    assert state.remove_camera(NODE, "not-a-node")[0] == 400
 
 
 class PasswordsSpy:
@@ -186,23 +185,11 @@ def test_lost_gives_the_cameras_a_new_password_and_looks_at_every_other_camera_a
     assert rechecks == [1], "the other cameras get it at their next check, on the ground"
 
 
-class Hub:
-    def __init__(self, address="10.47.1.0", ok=True):
-        self.address, self.ok, self.removed = address, ok, []
-
-    def address_of(self, device_id):
-        return self.address
-
-    def remove(self, device_id):
-        self.removed.append(device_id)
-        return self.ok
-
-
-@pytest.mark.parametrize(("hub_ok", "zt", "access"), [(True, "no-group", "closed"), (False, "closed", "failed")])
-def test_lost_camera_with_our_firmware_leaves_the_wireguard_hub(devices, hub_ok, zt, access):
+@pytest.mark.parametrize(("hub_ok", "access"), [(True, "closed"), (False, "failed")])
+def test_lost_camera_with_our_firmware_leaves_the_wireguard_hub(devices, hub_ok, access):
     did = devices.addDevice("Квадрик", "OpenIPC", "192.168.1.10", 80, "Network", "")
     hub = Hub(ok=hub_ok)
-    runtime = CameraLost(devices, Connections(), Group(zt), Agent(), None, None, run_async=False, wireguard=hub)
+    runtime = CameraLost(devices, Connections(), Group(), Agent(), None, None, run_async=False, wireguard=hub)
     assert runtime.markLost(did)
     assert hub.removed == [did]
     assert item(devices, did)["archiveInfo"]["access"] == access
@@ -213,8 +200,8 @@ def test_group_server_takes_a_members_lost_camera_off_its_wireguard_hub(tmp_path
 
     removed = []
     monkeypatch.setattr(group_server, "WIREGUARD_REMOVE", removed.append)
-    state = GroupServerState(tmp_path / "g.json", FakeController(), clock=lambda: 100, vault=FakeVault())
-    assert state.create("Група", {"callsign": "Сокіл", "email": "s@x.com"}) == ""
+    state, _hub, _backend = wg_group(tmp_path, monkeypatch, clock=lambda: 100)
+    NODE = state.node_id
     assert state.remove_camera_wireguard(NODE, "cam-1")[0] == 200 and removed == ["cam-1"]
     assert state.remove_camera_wireguard("9999999999", "cam-1")[0] == 403
     assert state.remove_camera_wireguard(NODE, "")[0] == 400
@@ -236,8 +223,9 @@ def test_group_server_puts_a_members_station_and_cameras_on_its_wireguard_hub(tm
             return {"address": "10.47.1.0", "hubKey": "K"}
 
     hub = Hub()
-    state = GroupServerState(tmp_path / "g.json", FakeController(), clock=lambda: 100, vault=FakeVault())
-    assert state.create("Група", {"callsign": "Сокіл", "email": "s@x.com"}) == ""
+    state, _hub, _backend = wg_group(tmp_path, monkeypatch, clock=lambda: 100)
+    NODE = state.node_id
+    monkeypatch.setattr(group_server, "WIREGUARD_HUB", None)
     assert state.wireguard_station(NODE, "good")[0] == 503, "no hub on this PC yet"
     monkeypatch.setattr(group_server, "WIREGUARD_HUB", hub)
     assert state.wireguard_station(NODE, "good") == (200, {"address": "10.47.0.2", "hubKey": "K"})

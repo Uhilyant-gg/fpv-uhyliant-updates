@@ -34,7 +34,7 @@ Devices = make('Devices', {'activeId': str, 'activeName': str})
 refreshed = []
 ipv6_asked = []
 Connections = make('Connections', {'selected': 'QVariantMap', 'statuses': 'QVariantMap', 'cameraFacts': 'QVariantMap',
-                                   'types': 'QVariantList', 'zerotierText': str, 'zerotierState': str, 'ipv6': 'QVariantMap'},
+                                   'types': 'QVariantList', 'ipv6': 'QVariantMap'},
                    {'addressFor': ((str, str), str, lambda self, d, k: '2001:db8::10'),
                     'checkIpv6': ((str,), None, lambda self, d: ipv6_asked.append(d)),
                     'refresh': ((), None, lambda self: refreshed.append(1))})
@@ -105,7 +105,7 @@ props = dict(
     devicesModel=Devices(activeId='c1', activeName='Квадрик'),
     connectionsRuntime=Connections(selected={'c1': 'local'}, statuses=statuses,
                                    cameraFacts={'c1': {'summary': 'OpenIPC fpv', 'firmware': 'OpenIPC', 'variant': 'fpv', 'version': '2.6.11.25', 'starlinkFromCamera': True, 'video': {'codec': 'h265', 'size': '1920x1080', 'fps': 60, 'bitrateKbps': 4096, 'gopS': 1}}},
-                                   types=types, zerotierText='', zerotierState='ok',
+                                   types=types,
                                    ipv6={'c1': {'state': 'attention', 'text': 'є на ПК і на камері · прямий шлях закритий (роутер або оператор)'}}),
     linkMonitor=Link(history=[30, 30, 0, 12, 30], fps=30, lost=False, lostSeconds=0, frameSize='1280×720'),
     dvrRuntime=Dvr(recording=False, canStart=True, elapsedText='', freeSpaceText='вільно 3,1 ГБ', lowSpace=False),
@@ -436,7 +436,7 @@ assert chain_link(cp, 'channel').property('value') == '3 мс' and chain_link(cp
 assert chain_link(cp, 'internet', missing=True) is None, 'a local flight does not need the internet'
 nums = unfold(cp, 'channel')
 assert nums['Втрати'] == '2,5 %' and nums['Нерівність'] == '4 мс' and nums['Бітрейт'] == '3,2 Мбіт/с', nums
-assert 'ZeroTier' not in nums, 'ZeroTier only for a ZeroTier connection'
+assert 'ZeroTier' not in nums, 'no ZeroTier (removed 2026-12-08)'
 # «Захист від втрат» (owner, 2026-12-05): only shows what the station decided and what was rebuilt.
 assert nums['Захист від втрат'] == 'Авто · запас 12 % бітрейту · відновлено 37 пак.', nums
 # «IPv6» (owner, 2026-12-05): only shows; asked when the window opens.

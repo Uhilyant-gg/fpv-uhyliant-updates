@@ -1,7 +1,6 @@
-"""The group's WireGuard hub on this PC: cameras with our own firmware fly over the internet without ZeroTier.
+"""The group's WireGuard hub on this PC: the group's only network (ZeroTier removed from the station 2026-12-08).
 
-Owner's decisions (docs/OWN_FIRMWARE_PLAN_UA.md, section 5 and 9): our camera image has no ZeroTier, only WireGuard
-(10Б); the PC that made the group (or a station on its own) is the hub and the drone always dials out to it, so any
+Owner's decisions (docs/OWN_FIRMWARE_PLAN_UA.md, section 5 and 9): our camera image has WireGuard only (10Б); the PC that made the group (or a station on its own) is the hub and the drone always dials out to it, so any
 CGNAT on the drone's side (SIM, Starlink) is fine; there is no rented relay (9): a hub PC behind CGNAT without IPv6
 cannot be reached from the internet, and the station says so plainly (local flights still work).
 
@@ -18,10 +17,10 @@ How it works:
   tunnel address), so the rest of the station works unchanged («Зв’язок»: channel «WireGuard»).
 
 A group member's station flies our cameras through the same hub (the group's server PC): it sets up WireGuard the
-same way (its own key, made by SYSTEM) and joins the hub as a client (10.47.0.2…255, asked from the server over the
-group's ZeroTier, the hub dialled at the server's ZeroTier address); its cameras get their addresses and the hub's
-key/addresses from the server; the hub forwards between its peers, so camera ↔ member station goes camera → hub PC →
-member station. Station-to-station traffic itself stays on ZeroTier.
+same way (its own key, made by SYSTEM) and joins the hub as a client (10.47.0.2…255, given when it joined through the
+hub's lobby, group_client); its cameras get their addresses and the hub's key/addresses from the server; the hub
+forwards between its peers, so camera ↔ member station goes camera → hub PC → member station, and station ↔ group
+server goes over the same tunnel (10.47.0.1).
 """
 
 from __future__ import annotations
@@ -614,9 +613,16 @@ def current_user_sid(run=subprocess.run) -> str:
     return match.group(1) if match else ""
 
 
-def signed_by_wireguard(path, run=subprocess.run) -> bool:
-    import zerotier_setup
+def signer_organisation(subject):
+    """The O= part of a certificate subject as Windows writes it, in capitals ('' when there is none)."""
+    match = re.search(r'(?:^|,)\s*O=("([^"]*)"|[^,]*)', subject or "")
+    if not match:
+        return ""
+    value = match.group(2) if match.group(2) is not None else match.group(1)
+    return " ".join(value.split()).upper()
 
+
+def signed_by_wireguard(path, run=subprocess.run) -> bool:
     script = (
         "$s = Get-AuthenticodeSignature -LiteralPath $env:FPV_WG_MSI; "
         "if ($s.Status -eq 'Valid') { $s.SignerCertificate.Subject } else { 'INVALID' }"
@@ -633,7 +639,7 @@ def signed_by_wireguard(path, run=subprocess.run) -> bool:
     except (OSError, subprocess.SubprocessError):
         return False
     subject = (result.stdout or "").strip()
-    return result.returncode == 0 and subject != "INVALID" and zerotier_setup.signer_organisation(subject) == SIGNER
+    return result.returncode == 0 and subject != "INVALID" and signer_organisation(subject) == SIGNER
 
 
 # --- the station's runtime ----------------------------------------------------------------------------------------

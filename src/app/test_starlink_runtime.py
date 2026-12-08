@@ -106,7 +106,7 @@ def test_cause_of_the_last_dropout_from_the_dish_history():
 def test_no_camera_path_or_a_silent_dish_is_explained():
     rt = make(host="")
     rt.poll()
-    assert not rt.available and rt.reason.startswith("Антену видно лише через ZeroTier")
+    assert not rt.available and rt.reason.startswith("Антену видно лише через WireGuard")
     rt = make()
     Shell.fail = True
     rt.poll()

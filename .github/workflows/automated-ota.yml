@@ -80,7 +80,6 @@ jobs:
         run: |
           $qmlArgs = Get-ChildItem src\app\*.qml | Sort-Object Name | ForEach-Object { @('--add-data', "$($_.FullName);.") }
           python -m pip install ziglang; python tools/build_agent.py; if ($LASTEXITCODE -ne 0) { throw 'Camera agent build failed' }
-          python tools/build_zerotier.py; if ($LASTEXITCODE -ne 0) { throw 'ZeroTier build for the camera failed' }
           # The rendezvous uh-meet (meet.py): its address is the repository variable MEET_URL (it names the owner's
           # Cloudflare account, so it is not in the source); none = the station runs without it.
           if ($env:MEET_URL) { Set-Content -NoNewline -Encoding ascii -LiteralPath src/app/agent/meet.url -Value $env:MEET_URL } else { Write-Warning 'MEET_URL is not set: no rendezvous in this build' }
@@ -116,7 +115,6 @@ jobs:
           # The radio's script that the station copies onto the radio (the «Пульт» instructions).
           if (-not (Test-Path 'dist\FPV-Uhyliant\_internal\radio\uhpult.lua')) { throw 'Radio script missing from package' }
           if (-not (Test-Path 'dist\FPV-Uhyliant\_internal\agent\uhagent-armv7')) { throw 'Camera agent missing from package' }
-          if (-not (Test-Path 'dist\FPV-Uhyliant\_internal\agent\zerotier-one-armv7')) { throw 'ZeroTier for the camera missing from package' }
           if (-not (Get-ChildItem dist\FPV-Uhyliant -Recurse -File -Filter 'qtgeoservices_osm*.dll')) { throw 'Map plugin (geoservices osm) missing from package' }
       - name: Packaged application tests
         shell: pwsh

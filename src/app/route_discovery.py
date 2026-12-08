@@ -56,7 +56,7 @@ def route_is_sweepable(network, interface=""):
 
 def adapter_names() -> dict:
     """{this PC's IPv4 address: its adapter's name} («Wi-Fi», «vEthernet (WSL (Hyper-V firewall))»…), {} when unknown.
-    Routes and interfaces name an adapter only by its address, so a virtual one (WSL, Hyper-V, ZeroTier, VPN) would be
+    Routes and interfaces name an adapter only by its address, so a virtual one (WSL, Hyper-V, WireGuard, VPN) would be
     swept like a real network: found on the owner's PC on 2026-12-07 (WSL's 254 addresses = half of every search)."""
     try:
         import psutil

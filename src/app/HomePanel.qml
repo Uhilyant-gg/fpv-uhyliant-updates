@@ -625,21 +625,6 @@ Item {
     Layout.fillWidth: true
     Layout.fillHeight: true
     spacing: 12
-    // The owner hands the group's server to this station.
-    Rectangle {
-     objectName: "homeTransferOffer"
-     visible: groupServer.transferOffered
-     Layout.fillWidth: true
-     implicitHeight: 52
-     radius: 10
-     color: theme.warnTint
-     border.color: theme.warn
-     RowLayout {
-      anchors.fill: parent; anchors.leftMargin: 14; anchors.rightMargin: 8
-      Text { text: "Власник передає сервер групи на цю станцію."; color: theme.text; font.pixelSize: 14; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
-      Button { text: "Прийняти сервер"; onClicked: groupServer.acceptTransfer() }
-     }
-    }
     // A camera got a password of its own that only this PC holds (owner, 2026-12-05): save a copy.
     Rectangle {
      objectName: "homePasswordsUnsaved"
@@ -840,44 +825,6 @@ Item {
             wrapMode: Text.WordWrap; Layout.fillWidth: true
             HoverHint { text: "Станція ще не знайшла польотник цієї камери. Летіти можна, але без батареї, GPS і висоти на екрані. Якщо польотник підключений — ⚙ → «Перевірити UART» або «Задати порт вручну…»." }
            }
-           // The camera's own firmware has no ZeroTier (official OpenIPC SSC30KQ lite/ultimate builds, 2026-12): said,
-           // never a silent failure. «Підготовка камери» installs ours (camera_zerotier, owner 2026-12-06 «А»): this
-           // stays only when that failed (with the reason when known).
-           Text {
-            objectName: "cameraNoZeroTier"
-            readonly property var facts: typeof connectionsRuntime !== "undefined" && connectionsRuntime !== null ? (connectionsRuntime.cameraFacts[cameraCell.cameraId] || {}) : {}
-            readonly property var prepared: typeof cameraPrepare !== "undefined" && cameraPrepare !== null ? (cameraPrepare.states, cameraPrepare.preparedFor(cameraCell.cameraId)) : ({})
-            readonly property string why: prepared.zerotier || ""
-            // Our firmware has no ZeroTier on purpose (WireGuard only, owner 10Б): no warning for it.
-            visible: facts.ztInstalled === false && !prepared.ours && why !== "none"
-            text: "⚠ На камері немає ZeroTier" + (why === "no-space" ? " (не вистачило місця, щоб встановити)" : why === "failed" ? " (не вдалося встановити, спробую при наступній підготовці)" : "") + ": «Через ZeroTier» і мережа групи з нею не працюють, лише локальна мережа"
-            color: theme.warn; font.pixelSize: 11; font.bold: true
-            wrapMode: Text.WordWrap; Layout.fillWidth: true
-           }
-           // ★4 (owner, 2026-12-05): ZeroTier on this PC is off while this camera flies through it — switched on
-           // here, on the ground (Windows asks once), never by itself over the flight.
-           RowLayout {
-            objectName: "cameraZeroTierOff"
-            readonly property bool known: typeof connectionsRuntime !== "undefined" && connectionsRuntime !== null && typeof zerotierSetup !== "undefined" && zerotierSetup !== null
-            readonly property string service: known ? connectionsRuntime.zerotierState : ""
-            visible: known && connectionsRuntime.selected[cameraCell.cameraId] === "cloud" && (service === "stopped" || service === "missing")
-            Layout.fillWidth: true
-            spacing: 6
-            Text {
-             text: "⚠ " + (parent.known ? connectionsRuntime.zerotierText : "") + ": камера через ZeroTier не з’єднається"
-             color: theme.bad; font.pixelSize: 11; font.bold: true
-             wrapMode: Text.WordWrap; Layout.fillWidth: true
-            }
-            Button {
-             objectName: "cameraZeroTierFix"
-             readonly property bool busy: zerotierSetup && (zerotierSetup.state === "downloading" || zerotierSetup.state === "installing")
-             text: busy ? "Чекаю «Так»…" : (parent.service === "missing" ? "Встановити" : "Увімкнути")
-             enabled: !busy
-             font.pixelSize: 11; implicitHeight: 26
-             onClicked: zerotierSetup.fix(parent.service)
-             HoverHint { text: "Станція сама запустить ZeroTier на цьому ПК (або встановить з офіційного сайту). Windows спитає дозвіл один раз — натисніть «Так»." }
-            }
-           }
            // ★8 (owner, 2026-12-05): the camera's test UDP packet did not reach this PC — allowed here, on the ground.
            RowLayout {
             objectName: "cameraUdpBlocked"
@@ -998,8 +945,6 @@ Item {
            HoverHint { text: cameraCell.flyingBy ? "На цьому пристрої зараз летить " + cameraCell.flyingBy + "." : "Політ. " + root.flyHint(cameraCell.cameraId) }
           }
          }
-         // Connected over ZeroTier and ZeroTier broke: one line with the fix, only then.
-         ZeroTierStatus { objectName: "cameraZerotier"; problemsOnly: true; visible: cameraCell.selectedKind === "cloud" && !working; Layout.fillWidth: true }
         }
        }
       }
@@ -1210,7 +1155,7 @@ Item {
    }
    Text {
     text: serverRemove.mode === "owner"
-          ? "Група зникне для всіх її пілотів, її мережі буде видалено з ZeroTier. Пристрої й налаштування цього сервера станція прибере. Ви лишаєтесь на поточному сервері."
+          ? "Група зникне для всіх її пілотів, їхні станції відключаться від хаба WireGuard цього ПК. Пристрої й налаштування цього сервера станція прибере. Ви лишаєтесь на поточному сервері."
           : (serverRemove.mode === "member"
              ? "Станція вийде з мережі групи й прибере цей сервер зі списку. Повернутися можна лише з новим кодом запрошення. Ви лишаєтесь на поточному сервері."
              : "Пристрої й налаштування цього сервера станція прибере. Ви лишаєтесь на поточному сервері.")

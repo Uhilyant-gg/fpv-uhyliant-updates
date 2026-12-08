@@ -6,7 +6,7 @@ Three layers:
   auth loses its value;
 - private key blocks and HTTP auth headers are cut out.
 
-Public things stay (addresses, MACs, ZeroTier network ids, public keys): they are what the evidence is for.
+Public things stay (addresses, MACs, public keys): they are what the evidence is for.
 """
 
 from __future__ import annotations

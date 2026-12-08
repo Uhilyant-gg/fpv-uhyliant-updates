@@ -20,21 +20,18 @@ LABELS = {
     "local": "Локальна мережа",
     "starlink": "Адреса камери",
     "static": "Адреса станції",
-    "cloud": "Через ZeroTier",
+    "cloud": "Через WireGuard",
 }
 # When each one works (the tooltip on the card).
 HINTS = {
     "local": "Камера і станція в одній мережі (той самий Wi-Fi чи роутер). Найменша затримка.",
     "starlink": "Камера має свою адресу в інтернеті (IPv6, напр. через Starlink) — станція підключається до неї.",
     "static": "ПК має білу адресу в інтернеті — камера сама надсилає відео на станцію.",
-    "cloud": "Працює майже завжди, коли є інтернет; трохи більша затримка. Запасний варіант.",
+    "cloud": "Через хаб WireGuard групи (ПК групи): працює через інтернет, коли до ПК групи можна дістатися. Лише прошивка Uhiles.",
 }
 ADDRESS_TYPES = ("static", "starlink")
 DEFAULT_VIDEO_PORT = 554
 FACT_KEYS = (
-    "ztInstalled",
-    "ztNode",
-    "ztNetwork",
     "ipv6",
     "flashMb",
     "freeKb",
@@ -147,7 +144,7 @@ class ConnectionStore:
                 clean["pushPayload"] = payload
             if isinstance(addresses.get("pushConfigured"), str) and addresses["pushConfigured"].startswith("udp://"):
                 clean["pushConfigured"] = addresses["pushConfigured"]
-            for key in ("ztSource", "starlinkSource"):
+            for key in ("starlinkSource",):
                 # "group": set from the group server (ConnectionsRuntime.apply_links).
                 if addresses.get(key) in ("camera", "manual", "group"):
                     clean[key] = addresses[key]
@@ -162,16 +159,6 @@ class ConnectionStore:
             facts = addresses.get("facts")
             if isinstance(facts, dict):
                 clean["facts"] = {k: _fact(v) for k, v in facts.items() if k in FACT_KEYS and _fact(v) is not None}
-            try:
-                from zerotier_local import validate_network_id, validate_node_id
-
-                network, node = (
-                    validate_network_id(addresses.get("ztNetwork")),
-                    validate_node_id(addresses.get("ztNode")),
-                )
-                clean.update(ztNetwork=network, ztNode=node)
-            except ValueError:
-                pass
             if clean:
                 result[str(device_id)] = clean
         return result

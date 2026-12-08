@@ -48,10 +48,10 @@ def test_install_writes_the_same_script(tmp_path):
 
 
 def test_the_camera_forgets_the_station_at_power_on():
-    """The early boot script clears the station's address and keeps ZeroTier's peer cache in RAM only."""
-    assert "S01" in g.FORGET, "before the network (S40), ZeroTier and the video"
+    """The early boot script clears the station's address."""
+    assert "S01" in g.FORGET, "before the network (S40) and the video"
     assert g.OUTGOING_CLEAR in g.FORGET_SCRIPT, "majestic's whole «outgoing:» section goes (outgoing.servers)"
-    assert "mount -t tmpfs" in g.FORGET_SCRIPT and "peers.d" in g.FORGET_SCRIPT
+    assert "peers.d" not in g.FORGET_SCRIPT, "no ZeroTier (removed 2026-12-08)"
     lines = g.install_commands()
     assert any(g.FORGET in line and g.FORGET_SCRIPT in line for line in lines)
     assert f"chmod 755 {g.FORGET}" in lines

@@ -101,7 +101,7 @@ def starved_keyframes(stream) -> bool:
     return bool(key and frame and frame >= 2 and key < STARVED_KEYFRAME * frame)
 
 
-def advice(code="", stream=None, outages=(), kind="", split=None, relayed=False, cpu=None) -> list[str]:
+def advice(code="", stream=None, outages=(), kind="", split=None, cpu=None) -> list[str]:
     """Up to three short tips «що бачимо → що зробити»."""
     stream = stream or {}
     tips: list[str] = []
@@ -139,11 +139,7 @@ def advice(code="", stream=None, outages=(), kind="", split=None, relayed=False,
         tips.append("Кілька обривів на боці дрона → знизьте пресет; на землі перевірте антену і живлення камери.")
     if sides.count("тарілка") >= 2 or code == "starlink":
         tips.append("Обриви на боці Starlink → антені потрібне відкрите небо (див. мапу неба в панелі Starlink).")
-    if kind == "cloud" and relayed:
-        tips.append(
-            "ZeroTier іде через сервер, а не напряму → затримка більша; спробуйте «Адреса камери» або «Адреса станції»."
-        )
-    if split and split["channel"] >= SLOW_CHANNEL_MS and kind != "local" and not (kind == "cloud" and relayed):
+    if split and split["channel"] >= SLOW_CHANNEL_MS and kind != "local":
         tips.append("Повільний канал → якщо камера й ПК поруч, «Локальна мережа» найшвидша.")
     if split and not split["measured"] and split.get("smoothingMs", 0) >= BIG_SMOOTHING_MS:
         tips.append("Станція довго згладжує нерівне відео → знизьте пресет, щоб канал став рівнішим.")

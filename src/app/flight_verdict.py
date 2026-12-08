@@ -41,7 +41,7 @@ CAUSE_BY_CODE = {
 }
 CAUSE_BY_TEXT = {  # the doctor's own sentences (camera-unreachable says the channel only in its text)
     "Камера не відповідає · ймовірно, зник зв’язок Starlink на дроні": "зник зв’язок Starlink на дроні",
-    "Камера не відповідає через ZeroTier": "камера не відповідала через ZeroTier",
+    "Камера не відповідає через WireGuard": "камера не відповідала через WireGuard",
     "Камера не відповідає в локальній мережі": "камера не відповідала в локальній мережі",
     "Пропав інтернет на ПК пілота": CAUSE_BY_CODE["pc-offline"],
     "Відео приходить, але не показується · чекаю повного кадру": CAUSE_BY_CODE["no-picture"],
@@ -91,7 +91,7 @@ def times_word(n: int) -> str:
     return f"{n} разів"
 
 
-KEEP_CAPITAL = {"Starlink", "ZeroTier", "WireGuard", "OpenIPC", "Uhiles"}
+KEEP_CAPITAL = {"Starlink", "WireGuard", "OpenIPC", "Uhiles"}
 
 
 def lower_first(text: str) -> str:

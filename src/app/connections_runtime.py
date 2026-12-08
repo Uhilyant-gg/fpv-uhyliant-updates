@@ -17,7 +17,6 @@ from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 import camera_journal
 import connection_profiles as cp
 import push_video as pv
-import zerotier_local as zt
 
 PUSH_FRESH_S = 3.0
 # Read the camera on every periodic check (5 s); it never happens in flight, and the
@@ -36,7 +35,6 @@ BIND_LABELS = {"grey": "сіра адреса", "no-internet": "немає ін�
 # The PC's own address for «Адреса станції» (owner, 2026-12-05, ★2): the LAN address is looked at on every
 # check (5 s, no packet sent), the public one every minute; a change the station can mend it mends by itself.
 PUBLIC_EVERY_S = 60.0
-REJOIN_EVERY_S = 30.0
 NOTE_KEEP_S = 600.0
 
 PROBE_INTERVAL_MS = 5000
@@ -83,7 +81,6 @@ def lan_toward(host: str) -> str:
 class ConnectionsRuntime(QObject):
     changed = Signal()
     _probed = Signal(str, str, str, object)  # device id, type, host, latency ms or None
-    _ztSnapshot = Signal(object)
     _bound = Signal(str, object)
     _setupDone = Signal(str, object)
     _inspected = Signal(str, str, object)
@@ -97,7 +94,6 @@ class ConnectionsRuntime(QObject):
         prober=tcp_probe,
         interval_ms=PROBE_INTERVAL_MS,
         run_async=True,
-        zerotier=None,
         listen=True,
         sdp_folder=None,
         binder=None,
@@ -114,8 +110,8 @@ class ConnectionsRuntime(QObject):
         pc_ipv6=None,
     ):
         super().__init__()
-        # Our own firmware flies over the internet through the group's WireGuard hub (wireguard_hub): for those
-        # cameras «Через ZeroTier» is «Через WireGuard» (the camera's tunnel address; its video to the hub's).
+        # Our own firmware flies over the internet through the group's WireGuard hub (wireguard_hub): «Через
+        # WireGuard» (the camera's tunnel address; its video to the hub's). No ZeroTier (removed 2026-12-08).
         self._wireguard = wireguard
         # Our own firmware (own_firmware) has no RTSP: on the LAN the camera pushes to this PC's address toward it.
         self._lan_for = lan_for or lan_toward
@@ -131,7 +127,6 @@ class ConnectionsRuntime(QObject):
         # pointed at the new way at once, in flight too (owner, 2026-12-08: ≤10 s to video).
         self._urgent: set[str] = set()
         self._publicRead.connect(self._apply_public)
-        self._rejoin_at: dict[str, float] = {}
         # «IPv6» in «Зв’язок» (owner, 2026-12-05): only shows whether a direct path could work.
         import ipv6_check as _ipv6
 
@@ -165,10 +160,6 @@ class ConnectionsRuntime(QObject):
         self._binder = binder
         self._bind_status: dict = {}
         self._bound.connect(self._apply_bind)
-        self._zerotier = zerotier
-        self._zt = {"service": "missing", "nodeId": "", "networks": {}, "peers": {}}
-        self._zt_busy = False
-        self._ztSnapshot.connect(self._apply_zerotier)
         self._devices = devices
         self._store = store
         self._prober = prober
@@ -199,18 +190,6 @@ class ConnectionsRuntime(QObject):
     def selected(self):
         return dict(self._selected)
 
-    @Property(str, notify=changed)
-    def zerotierState(self):
-        return self._zt.get("service", "missing") if self._zerotier is not None else "missing"
-
-    @Property(str, notify=changed)
-    def zerotierText(self):
-        return zt.SERVICE_TEXT.get(self.zerotierState, "")
-
-    @Property(str, notify=changed)
-    def zerotierNodeId(self):
-        return self._zt.get("nodeId", "")
-
     @Property("QVariantMap", notify=changed)
     def cameraFacts(self):
         import camera_inspect as ci
@@ -221,13 +200,9 @@ class ConnectionsRuntime(QObject):
             if facts:
                 result[device_id] = {
                     "summary": ci.summary(facts),
-                    "ztFromCamera": addresses.get("ztSource") == "camera",
                     "starlinkFromCamera": addresses.get("starlinkSource") == "camera",
                     "video": dict(facts.get("video") or {}),
                 }
-                if "ztInstalled" in facts:
-                    # False = the camera's firmware has no ZeroTier (said on its home card).
-                    result[device_id]["ztInstalled"] = bool(facts["ztInstalled"])
         return result
 
     @Property("QVariantMap", notify=changed)
@@ -344,7 +319,7 @@ class ConnectionsRuntime(QObject):
         """Where the station can reach the camera to change its settings, in flight too.
 
         The selected connection if it reaches the camera, otherwise any other that does,
-        on the station's own networks only (local or ZeroTier). A static IP or Starlink's
+        on the station's own networks only (local or WireGuard). A static IP or Starlink's
         public address carry video, but the camera is not logged in to through them.
         """
         import ipaddress
@@ -367,7 +342,7 @@ class ConnectionsRuntime(QObject):
                     private = ipaddress.ip_address(host).is_private
                 except ValueError:
                     private = False
-                # The station logs in to cameras only on its own networks (LAN, ZeroTier),
+                # The station logs in to cameras only on its own networks (LAN, WireGuard),
                 # never over the open internet: Starlink's public address is for video only.
                 if private:
                     return host
@@ -437,9 +412,6 @@ class ConnectionsRuntime(QObject):
         if kind == "cloud" and self._wg(device_id):
             self._probe(device_id, kind, force=True)
             self._auto_setup(device_id)
-        elif kind == "cloud":
-            self._join_camera_network(device_id)
-            self.refresh()
         elif kind == "static":
             self._update_push_statuses()
             self._auto_setup(device_id)
@@ -495,48 +467,8 @@ class ConnectionsRuntime(QObject):
             self._auto_setup(device_id)
         return True
 
-    @Slot(str, result=str)
-    def zerotierNetworkFor(self, device_id):
-        return self._addresses.get(device_id, {}).get("ztNetwork", "")
-
-    @Slot(str, result=str)
-    def zerotierNodeFor(self, device_id):
-        return self._addresses.get(device_id, {}).get("ztNode", "")
-
-    @Slot(str, str, str, result=bool)
-    def setZeroTier(self, device_id, network_id, node_id):
-        """Camera's ZeroTier network and node IDs entered by a person; both empty removes them."""
-        return self._set_zerotier(device_id, network_id, node_id, "manual")
-
-    def _set_zerotier(self, device_id, network_id, node_id, source):
-        addresses = self._addresses.setdefault(device_id, {})
-        if (
-            addresses.get("ztNetwork") != str(network_id).strip().lower()
-            or addresses.get("ztNode") != str(node_id).strip().lower()
-        ):
-            addresses["ztSource"] = source
-        if not str(network_id).strip() and not str(node_id).strip():
-            addresses.pop("ztNetwork", None)
-            addresses.pop("ztNode", None)
-            addresses.pop("ztSource", None)
-        else:
-            try:
-                network, node = zt.validate_network_id(network_id), zt.validate_node_id(node_id)
-            except ValueError:
-                return False
-            addresses.update(ztNetwork=network, ztNode=node)
-        if not addresses:
-            self._addresses.pop(device_id, None)
-        self._store.save(self._addresses)
-        if self._selected.get(device_id) == "cloud" and "ztNetwork" not in addresses:
-            self._selected.pop(device_id)
-            self._keep_choice(device_id, None)
-        self._rebuild()
-        self.refresh()
-        return True
-
     # --- the group's shared camera addresses -------------------------------------------
-    LINK_KEYS = ("ztNetwork", "ztNode", "starlink")
+    LINK_KEYS = ("starlink",)
 
     def links_for(self, device_id):
         addresses = self._addresses.get(device_id, {})
@@ -547,10 +479,6 @@ class ConnectionsRuntime(QObject):
         if not isinstance(links, dict):
             return False
         changed = False
-        if links.get("ztNetwork") and links.get("ztNode"):
-            current = self._addresses.get(device_id, {})
-            if (current.get("ztNetwork"), current.get("ztNode")) != (links["ztNetwork"], links["ztNode"]):
-                changed = self._set_zerotier(device_id, links["ztNetwork"], links["ztNode"], "group") or changed
         if links.get("starlink") and links["starlink"] != self._addresses.get(device_id, {}).get("starlink"):
             try:
                 value = cp.validate_address("starlink", links["starlink"])
@@ -563,9 +491,6 @@ class ConnectionsRuntime(QObject):
                 self._rebuild()
                 changed = True
         return changed
-
-    def set_group_zerotier(self, device_id, network_id, node_id):
-        return self._set_zerotier(device_id, network_id, node_id, "group")
 
     @Slot(str, str)
     def clearAddress(self, device_id, kind):
@@ -600,7 +525,6 @@ class ConnectionsRuntime(QObject):
             self._punch(device_id)  # every 5 s: the routers keep the way open
             self._auto_setup(device_id)
             self._auto_inspect(device_id)
-        self._refresh_zerotier()
 
     # --- used by the video runtime ---------------------------------------------
     def _ours(self, device_id) -> bool:
@@ -661,7 +585,7 @@ class ConnectionsRuntime(QObject):
         return f"{label} → {where}{arrives}"
 
     def _wg(self, device_id) -> bool:
-        """Our firmware: its «cloud» way is WireGuard (no ZeroTier on our image)."""
+        """Our firmware: its «cloud» way is WireGuard (the group's hub)."""
         return self._ours(device_id) and self._wireguard is not None
 
     @Slot(str, result=bool)
@@ -736,10 +660,6 @@ class ConnectionsRuntime(QObject):
             return self._addresses.get(device_id, {}).get(kind, "")
         if kind == "cloud" and self._wg(device_id):
             return self._wireguard.address_of(device_id)
-        if kind == "cloud":
-            addresses = self._addresses.get(device_id, {})
-            if addresses.get("ztNetwork") and addresses.get("ztNode"):
-                return zt.rfc4193_address(addresses["ztNetwork"], addresses["ztNode"])
         return ""
 
     def _wg_hint(self) -> str:
@@ -760,9 +680,9 @@ class ConnectionsRuntime(QObject):
             if ours:
                 self._ensure_push_port(device_id)
             for kind in cp.TYPES:
-                if ours and kind == "cloud" and self._wireguard is None:
-                    # No ZeroTier in our firmware, only WireGuard.
-                    entry[kind] = cp.status_entry("unsupported", None, "не для прошивки Uhiles")
+                if kind == "cloud" and not (ours and self._wireguard is not None):
+                    # «Через WireGuard»: only our firmware has it (the group's hub).
+                    entry[kind] = cp.status_entry("unsupported", None, "лише для прошивки Uhiles")
                 elif ours and kind == "starlink" and not self._host(device_id, kind):
                     # «IPv6»: shown, not chosen until both sides have a public IPv6 address.
                     entry[kind] = cp.status_entry("unconfigured", None, "у камери немає IPv6")
@@ -770,10 +690,8 @@ class ConnectionsRuntime(QObject):
                     entry[kind] = cp.status_entry("unconfigured", None, "на ПК немає IPv6")
                 elif ours and kind == "cloud" and not self._host(device_id, kind):
                     entry[kind] = cp.status_entry("unconfigured", None, "WireGuard: " + self._wg_hint())
-                elif kind == "cloud" and self._zerotier is None and not (ours and self._wireguard is not None):
-                    entry[kind] = cp.status_entry("unsupported")
                 elif not self._host(device_id, kind):
-                    entry[kind] = cp.status_entry("unconfigured", None, "вказати мережу" if kind == "cloud" else None)
+                    entry[kind] = cp.status_entry("unconfigured")
                 elif kind == "static":
                     entry[kind] = (
                         old.get(kind)
@@ -1047,14 +965,14 @@ class ConnectionsRuntime(QObject):
         paused = self._listening_paused and not urgent and not silent
         if self._camera_setup is None or not address or not port or paused:
             return
-        # Through the station's own networks: the LAN or ZeroTier (the camera in the field).
+        # Through the station's own networks: the LAN or WireGuard (the camera in the field).
         host = self.control_host(device_id)
         if not host and device_id in self._force_setup:
             self._force_setup.discard(device_id)
             self._note(
                 device_id,
                 "failed",
-                "IP ПК змінилась, а до камери немає шляху (локальна мережа чи ZeroTier): вона шле на стару адресу",
+                "IP ПК змінилась, а до камери немає шляху (локальна мережа чи WireGuard): вона шле на стару адресу",
             )
         if device_id in self._setup_busy or not host:
             return
@@ -1199,8 +1117,6 @@ class ConnectionsRuntime(QObject):
             work()
 
     def _apply_inspect(self, device_id, channel, result):
-        import camera_inspect as ci
-
         self._inspect_busy.discard(device_id)
         if self._listening_paused and self._camera_inspect_close is not None:
             self._camera_inspect_close()  # a read while the video plays: the session does not stay open
@@ -1215,18 +1131,14 @@ class ConnectionsRuntime(QObject):
         fill = getattr(self._devices, "fillIdentity", None)
         if fill is not None:
             fill(device_id, {k: result.get(k) for k in ("platform", "sensor")})
-        network, node = ci.valid_zt(result)
-        zt_changed = False
-        if network and (not addresses.get("ztNetwork") or addresses.get("ztSource") == "camera"):
-            zt_changed = (addresses.get("ztNetwork"), addresses.get("ztNode")) != (network, node)
-            addresses.update(ztNetwork=network, ztNode=node, ztSource="camera")
+        addresses_changed = False
         camera_v6 = [a for a in result.get("ipv6") or [] if _ipv6_global(a)]
         if (channel == "cloud" or self._ours(device_id)) and camera_v6 and addresses.get("starlinkSource") != "manual":
-            # Seen through ZeroTier the camera is in the field: its public IPv6 comes from Starlink. Our firmware:
+            # Seen through the tunnel the camera is in the field: its public IPv6 comes from Starlink. Our firmware:
             # always its own (the «IPv6» way), read wherever it answers.
             if addresses.get("starlink") != camera_v6[0] or addresses.get("starlinkSource") != "camera":
                 addresses.update(starlink=camera_v6[0], starlinkSource="camera")
-                zt_changed = True
+                addresses_changed = True
         push = result.get("push")
         forgot = push is not None and bool(addresses.get("pushConfigured")) and push != addresses["pushConfigured"]
         if forgot:
@@ -1234,7 +1146,7 @@ class ConnectionsRuntime(QObject):
             addresses.pop("pushConfigured", None)
             self._setup.pop(device_id, None)
         self._store.save(self._addresses)
-        if zt_changed:
+        if addresses_changed:
             self._rebuild()
             self.refresh()
         else:
@@ -1312,10 +1224,7 @@ class ConnectionsRuntime(QObject):
         if device_id not in self._statuses or self._host(device_id, kind) != host:
             return  # the camera or its address changed while probing
         state = "available" if latency is not None else "unavailable"
-        label = None
-        if kind == "cloud" and latency is not None and not self._wg(device_id):
-            label = zt.path_label(self._zt, self._addresses[device_id]["ztNode"], latency)
-        self._statuses[device_id][kind] = cp.status_entry(state, latency, label)
+        self._statuses[device_id][kind] = cp.status_entry(state, latency, None)
         if state == "available":
             self._note_seen(device_id, host)
         if state == "available" and not self._selected.get(device_id):
@@ -1327,51 +1236,3 @@ class ConnectionsRuntime(QObject):
             # React at once: the camera just became reachable.
             self._auto_inspect(device_id)
             self._auto_setup(device_id)
-
-    # --- ZeroTier ----------------------------------------------------------------
-    def _refresh_zerotier(self):
-        if self._zerotier is None or self._zt_busy:
-            return
-        self._zt_busy = True
-
-        def work():
-            try:
-                snapshot = self._zerotier.snapshot()
-            except Exception:
-                snapshot = {"service": "stopped", "nodeId": "", "networks": {}, "peers": {}}
-            self._ztSnapshot.emit(snapshot)
-
-        if self._run_async:
-            threading.Thread(target=work, daemon=True).start()
-        else:
-            work()
-
-    def _apply_zerotier(self, snapshot):
-        self._zt_busy = False
-        self._zt = snapshot
-        for device_id, statuses in self._statuses.items():
-            addresses = self._addresses.get(device_id, {})
-            if "cloud" not in statuses or not addresses.get("ztNetwork") or self._wg(device_id):
-                continue
-            state, label = zt.cloud_status(snapshot, addresses["ztNetwork"], addresses["ztNode"])
-            if label == "не в мережі" and self._selected.get(device_id) == "cloud":
-                # The PC left the camera's network (ZeroTier reset, the network forgotten): it joins again by
-                # itself, at most every 30 s (owner, 2026-12-05, ★4).
-                if self._clock() - self._rejoin_at.get(device_id, -1e9) >= REJOIN_EVERY_S:
-                    self._rejoin_at[device_id] = self._clock()
-                    self._join_camera_network(device_id)
-                label = "ПК не в мережі камери: входжу знову"
-            if state == "ready":
-                self._probe(device_id, "cloud")
-            else:
-                statuses["cloud"] = cp.status_entry("unavailable", None, label)
-        self.changed.emit()
-
-    def _join_camera_network(self, device_id):
-        network = self._addresses.get(device_id, {}).get("ztNetwork")
-        if self._zerotier is None or not network or network in self._zt.get("networks", {}):
-            return
-        if self._run_async:
-            threading.Thread(target=self._zerotier.join, args=(network,), daemon=True).start()
-        else:
-            self._zerotier.join(network)

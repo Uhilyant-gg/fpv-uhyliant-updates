@@ -108,7 +108,7 @@ Canvas {
    ctx.beginPath(); ctx.moveTo(0.3 * s, 0.52 * s); ctx.lineTo(0.24 * s, 0.22 * s); ctx.moveTo(0.7 * s, 0.52 * s); ctx.lineTo(0.76 * s, 0.22 * s); ctx.stroke()
    ctx.beginPath(); ctx.arc(0.3 * s, 0.65 * s, 0.035 * s, 0, Math.PI * 2); ctx.arc(0.44 * s, 0.65 * s, 0.035 * s, 0, Math.PI * 2); ctx.fill()
   } else if (kind === "cloud") {
-   // ZeroTier: a private network of nodes joined by lines.
+   // WireGuard: a private network of nodes joined by lines.
    var n = [[0.5, 0.18], [0.18, 0.74], [0.82, 0.74], [0.5, 0.52]]
    ctx.beginPath()
    ctx.moveTo(n[0][0] * s, n[0][1] * s); ctx.lineTo(n[3][0] * s, n[3][1] * s)

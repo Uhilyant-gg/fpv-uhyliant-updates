@@ -2,11 +2,6 @@ import camera_outgoing
 import camera_inspect as ci
 import camera_setup as cs
 
-ZT_INFO = "200 info 89e92ceee5 1.12.2 ONLINE\n"
-ZT_NETWORKS = (
-    "200 listnetworks <nwid> <name> <mac> <status> <type> <dev> <ZT assigned ips>\n"
-    "200 listnetworks 8056c2e21c000001 drone 0a:1b:2c:3d:4e:5f OK PRIVATE ztabcdef fd80:56c2:e21c:0:199:9389:e92c:eee5/88\n"
-)
 IPV6 = (
     "2: eth0    inet6 2a0d:3344:1:2::10/64 scope global dynamic \\    valid_lft 86000sec\n"
     "3: ztabcdef    inet6 fd80:56c2:e21c:0:199:9389:e92c:eee5/88 scope global \\    valid_lft forever\n"
@@ -32,8 +27,6 @@ class Session:
 
 def full():
     return {
-        "zerotier-cli info": ZT_INFO,
-        "zerotier-cli listnetworks": ZT_NETWORKS,
         "ip -6 -o addr show scope global": IPV6,
         "cat /etc/os-release": RELEASE,
         "cat /proc/mtd": MTD,
@@ -54,9 +47,6 @@ def test_reads_every_fact():
     session = Session(full())
     facts = ci.read_facts(session)
     assert facts == {
-        "ztInstalled": True,
-        "ztNode": "89e92ceee5",
-        "ztNetwork": "8056c2e21c000001",
         "ipv6": ["2a0d:3344:1:2::10"],
         "flashMb": 16,
         "freeKb": 7120,
@@ -70,8 +60,7 @@ def test_reads_every_fact():
         "ircutPins": [78, 79],
     }
     assert set(session.commands) == set(ci.READ_ONLY_COMMANDS.values()), "only the read-only commands"
-    assert ci.summary(facts) == "OpenIPC fpv 2.5.06.12 · флеш 16 МБ · вільно 7,0 МБ · ZeroTier є"
-    assert ci.valid_zt(facts) == ("8056c2e21c000001", "89e92ceee5")
+    assert ci.summary(facts) == "OpenIPC fpv 2.5.06.12 · флеш 16 МБ · вільно 7,0 МБ"
     answers = full()
     answers[camera_outgoing.READ_COMMAND] = ""
     assert ci.read_facts(Session(answers))["push"] == "", "after power-on the camera sends to nobody"
@@ -81,15 +70,13 @@ def test_reads_every_fact():
     assert ci.read_facts(Session(answers))["push"] == "", "a switched-off entry sends nothing"
 
 
-def test_camera_without_zerotier_and_unknown_answers():
+def test_unknown_answers():
     session = Session({"cat /proc/mtd": "garbage", "df -k /overlay": "nothing"})
     facts = ci.read_facts(session)
-    assert facts["ztInstalled"] is False and facts["ztNode"] == "" and facts["ztNetwork"] == ""
     assert facts["flashMb"] == 0 and facts["freeKb"] == 0 and facts["ipv6"] == []
     assert facts["video"] == {}, "a camera without majestic's cli gives no video settings"
-    assert "zerotier-cli listnetworks" not in session.commands
-    assert ci.summary(facts) == "ZeroTier немає"
-    assert ci.valid_zt(facts) == ("", "")
+    assert not any("zerotier" in c for c in session.commands), "no ZeroTier (removed 2026-12-08)"
+    assert ci.summary(facts) == ""
 
 
 def test_official_firmware_2026_12_with_an_empty_majestic_yaml():
@@ -117,13 +104,6 @@ def test_official_firmware_2026_12_with_an_empty_majestic_yaml():
     assert ci.READ_ONLY_COMMANDS["chip"].startswith("fw_printenv -n soc"), "U-Boot's soc before ipcinfo's family"
 
 
-def test_several_networks_pick_the_only_one_that_is_up():
-    two = ZT_NETWORKS + "200 listnetworks 1111111111111111 old 0a:00:00:00:00:01 ACCESS_DENIED PRIVATE zt2 -\n"
-    assert ci.pick_network(ci.parse_zt_networks(two)) == "8056c2e21c000001"
-    both_up = two.replace("ACCESS_DENIED", "OK")
-    assert ci.pick_network(ci.parse_zt_networks(both_up)) == "", "ambiguous: nothing is guessed"
-
-
 def test_link_local_and_private_ipv6_are_ignored():
     text = "inet6 fe80::1/64 scope link\ninet6 fd00::5/64 scope global\ninet6 2001:4860::1/64 scope global\n"
     assert ci.parse_global_ipv6(text) == ["2001:4860::1"]
@@ -145,11 +125,11 @@ def test_inspect_uses_the_shared_login():
             return False
 
     result = ci.inspect_camera("192.168.1.10", [("root", "wrong"), ("root", "12345")], Shell)
-    assert result["state"] == "read" and result["ztNode"] == "89e92ceee5"
+    assert result["state"] == "read" and result["platform"] == "gk7205v300"
     assert ci.inspect_camera("192.168.1.10", [("root", "wrong")], Shell)["state"] == "no-access"
 
 
-def test_shell_accepts_zerotier_addresses(tmp_path):
+def test_shell_accepts_ipv6_addresses(tmp_path):
     class Client:
         def connect(self, host, **kwargs):
             self.host = host
@@ -198,7 +178,7 @@ def test_pool_logs_in_once_and_reuses_the_session():
     camera = CountingShell()
     pool = ci.InspectorPool(lambda _host: [("root", "12345")], camera)
     for _ in range(5):
-        assert pool.inspect("192.168.1.10")["ztNode"] == "89e92ceee5"
+        assert pool.inspect("192.168.1.10")["platform"] == "gk7205v300"
     assert camera.logins == 1, "one login for many reads"
     assert pool.open_sessions == 1
 

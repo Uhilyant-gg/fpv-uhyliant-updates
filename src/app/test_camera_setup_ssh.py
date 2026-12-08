@@ -133,17 +133,14 @@ def test_real_ssh_refuses_a_camera_whose_key_changed(camera, tmp_path):
     assert impostor["commands"] == [], "nothing is sent to an unknown device"
 
 
-def test_real_ssh_reads_the_camera_ids(camera, tmp_path):
+def test_real_ssh_reads_the_camera_facts(camera, tmp_path):
     import camera_inspect as ci
 
     camera["answers"] = {
-        "zerotier-cli info": "200 info 89e92ceee5 1.12.2 ONLINE",
-        "zerotier-cli listnetworks": "200 listnetworks 8056c2e21c000001 drone 0a:1b:2c:3d:4e:5f OK PRIVATE zt0 -",
         "cat /etc/os-release": 'NAME="OpenIPC"\nBUILD_OPTION="fpv"',
     }
     result = ci.inspect_camera("127.0.0.1", cs.DEFAULT_CREDENTIALS, shell_for(camera, tmp_path / "known"))
     assert result["state"] == "read"
-    assert (result["ztNetwork"], result["ztNode"]) == ("8056c2e21c000001", "89e92ceee5")
     assert result["variant"] == "fpv"
     assert not any(c.startswith("cli -s") or c.startswith("killall") for c in camera["commands"]), "read only"
 
@@ -151,11 +148,11 @@ def test_real_ssh_reads_the_camera_ids(camera, tmp_path):
 def test_real_ssh_pool_keeps_one_session_for_frequent_reads(camera, tmp_path):
     import camera_inspect as ci
 
-    camera["answers"] = {"zerotier-cli info": "200 info 89e92ceee5 1.12.2 ONLINE"}
+    camera["answers"] = {"cat /etc/os-release": 'NAME="OpenIPC"\nBUILD_OPTION="fpv"'}
     pool = ci.InspectorPool(lambda _host: list(cs.DEFAULT_CREDENTIALS), shell_for(camera, tmp_path / "known"))
     try:
         for _ in range(4):
-            assert pool.inspect("127.0.0.1")["ztNode"] == "89e92ceee5"
+            assert pool.inspect("127.0.0.1")["variant"] == "fpv"
     finally:
         pool.close_all()
     assert camera["logins"] == 1, "frequent reads use one SSH login"

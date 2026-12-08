@@ -173,7 +173,7 @@ def test_a_camera_with_ours_is_marked_and_checked_but_nothing_is_installed(tmp_p
     prep.check()
     prepared = devices.prepared["c1"]
     assert prepared["ours"] and prepared["password"] == "key" and prepared["flash"]["trust"] == "own"
-    assert prepared["video"] and prepared["agent"] and prepared["guard"] and prepared["zerotier"] == "none"
+    assert prepared["video"] and prepared["agent"] and prepared["guard"]
     assert passwords.calls == [], "no password is set on our firmware"
     assert not tfm.installed(camera) and own_firmware_check_ran(camera)
 

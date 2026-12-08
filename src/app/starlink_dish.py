@@ -448,5 +448,5 @@ def outage_cause(hist: dict, seconds: int) -> str:
     if drop and max(drop) >= 1.0:
         return "Starlink втратив зв’язок із мережею"
     if drop:
-        return "Starlink працював — причина між Starlink і ПК (інтернет, ZeroTier)"
+        return "Starlink працював — причина між Starlink і ПК (інтернет, WireGuard)"
     return ""

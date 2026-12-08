@@ -25,7 +25,7 @@ from link_doctor import LinkDoctor, diagnose, internet_reachable
             "camera-unreachable",
             "Камера не відповідає · ймовірно, зник зв’язок Starlink на дроні",
         ),
-        ("cloud", None, True, False, "camera-unreachable", "Камера не відповідає через ZeroTier"),
+        ("cloud", None, True, False, "camera-unreachable", "Камера не відповідає через WireGuard"),
         ("local", None, False, False, "camera-unreachable", "Камера не відповідає в локальній мережі"),
         ("static", {"packets": 0}, True, None, "no-packets", "Від камери не надходить жодного пакета відео"),
         ("starlink", None, None, None, "checking", "Визначаю причину…"),
@@ -281,7 +281,7 @@ def test_each_outage_is_recorded_with_the_side_it_happened_on():
     monitor.lost = False
     doctor.evaluate()
     assert doctor.outages[0]["side"] == "тарілка" and lines == [], "waits for the dish to say why"
-    starlink.lastOutageCause = "Starlink працював — причина між Starlink і ПК (інтернет, ZeroTier)"
+    starlink.lastOutageCause = "Starlink працював — причина між Starlink і ПК (інтернет, WireGuard)"
     clock.now += 2
     doctor.evaluate()
     last = doctor.outages[-1]
@@ -329,7 +329,6 @@ def test_the_doctor_gives_the_delay_in_parts_and_advice():
     doctor.evaluate()
     assert (doctor.delaySplit["pc"], doctor.delaySplit["pcTimed"]) == (150, True), "the timed share + smoothing"
     assert doctor.advice[0].startswith("Втрачається 4% пакетів")
-    assert any("через сервер" in t for t in doctor.advice)
     monitor.lost = True
     doctor.evaluate()
     assert doctor.delaySplit == {}, "no delay while there is no video"

@@ -42,8 +42,7 @@ def test_outages_by_side():
 
 def test_the_way_of_connecting():
     split = la.delay_split(300)
-    assert any("через сервер" in t for t in la.advice(kind="cloud", split=split, relayed=True))
-    assert not any("«Локальна мережа»" in t for t in la.advice(kind="cloud", split=split, relayed=True))
+    assert any("«Локальна мережа»" in t for t in la.advice(kind="cloud", split=split))
     assert any("«Локальна мережа»" in t for t in la.advice(kind="starlink", split=split))
     assert la.advice(kind="local", split=split) == []
     assert any("згладжує" in t for t in la.advice(split=la.delay_split(20, 40)))
@@ -57,7 +56,6 @@ def test_at_most_three_tips_without_repeats():
         [{"side": "дрон"}] * 2 + [{"side": "тарілка"}] * 2,
         "cloud",
         la.delay_split(300, 200),
-        relayed=True,
     )
     assert len(tips) == 3 and len(set(tips)) == 3
     assert la.advice() == []

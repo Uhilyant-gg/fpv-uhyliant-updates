@@ -114,11 +114,11 @@ def describe(adapters, camera_host="", reached=None):
             "fix": False,
             "reaching": {k: reaching[k] for k in ("name", "address", "wifi")},
         }
-    # The camera is in another network: fine through ZeroTier or a router, but then no local line reaches it.
+    # The camera is in another network: fine through WireGuard or a router, but then no local line reaches it.
     return {
         "state": "attention",
         "text": "камера не в мережі цього ПК (" + "; ".join(parts) + ")",
-        "detail": "Нормально, якщо зв’язок іде через інтернет або ZeroTier.",
+        "detail": "Нормально, якщо зв’язок іде через інтернет або WireGuard.",
         "fix": True,
     }
 

@@ -37,7 +37,7 @@ QtObject {
  // What the channel is, named by the station itself (never «не вибрано»).
  readonly property string channelName: {
   if (lan) return "Локальна мережа"
-  if (kind === "cloud") return (dish ? "Starlink · " : "") + (wg ? "WireGuard" : "ZeroTier")
+  if (kind === "cloud") return (dish ? "Starlink · " : "") + "WireGuard"
   if (dish) return "Starlink"
   return "SIM / інтернет"
  }
@@ -56,7 +56,7 @@ QtObject {
  readonly property var split: doctorKnown ? (linkDoctor.delaySplit || ({})) : ({})
  readonly property bool delayKnown: typeof videoDelay !== "undefined" && videoDelay !== null
  readonly property int delayMs: split.total !== undefined ? Number(split.total) : (delayKnown ? Number(videoDelay.resultMs || 0) : 0)
- // Our firmware: «cloud» is the group's WireGuard hub on this PC (wireguard_hub), not ZeroTier.
+ // «cloud» is the group's WireGuard hub (wireguard_hub): only our firmware Uhiles has it.
  readonly property bool wg: kind === "cloud" && rtKnown && deviceId !== "" && connectionsRuntime.wireguardFor(deviceId) === true
  readonly property bool hubKnown: typeof wireguardHub !== "undefined" && wireguardHub !== null
  readonly property bool groupKnown: typeof groupServer !== "undefined" && groupServer !== null
@@ -66,8 +66,6 @@ QtObject {
  // Why drones cannot reach the hub from the internet (CGNAT without IPv6: no relay, owner's decision 9), or "".
  readonly property string wgProblem: !wg ? "" : (!hubKnown || wireguardHub.state !== "ready" ? "WireGuard: " + (hubKnown ? wireguardHub.message : "не налаштовано")
    : (hubReach.state && hubReach.ok !== true && !playing ? "WireGuard: " + hubReach.message : ""))
- readonly property bool ztBad: kind === "cloud" && !wg && !(rtKnown && connectionsRuntime.zerotierState === "ok")
- readonly property string ztText: rtKnown ? (connectionsRuntime.zerotierText || "немає даних") : ""
  readonly property string dishWarning: {
   if (!dish || lan) return ""
   if ((dishStatus.alerts || []).length) return "Starlink: " + dishStatus.alerts[0]
@@ -79,9 +77,6 @@ QtObject {
  readonly property var followNote: typeof cameraFollow !== "undefined" && cameraFollow !== null && deviceId !== "" ? (cameraFollow.notes[deviceId] || ({})) : ({})
  // The camera's test UDP packet did not reach this PC (★8, udp_check): the firewall is the break.
  readonly property bool udpBlocked: typeof videoFirewall !== "undefined" && videoFirewall !== null && (videoFirewall.state === "blocked" || videoFirewall.state === "blocked-again")
- // ZeroTier's own reason for one camera (zerotier_local.cloud_status), not a delay or «недоступно» (★4).
- readonly property string ztReason: kind === "cloud" && !wg && link.state === "unavailable" && link.label && !known(link.latencyMs)
-   && ["недоступно", "перевірка…", "доступно"].indexOf(link.label) < 0 ? "ZeroTier: " + link.label : ""
  readonly property bool fcLive: typeof fcLink !== "undefined" && fcLink !== null && fcLink.streaming === true
  readonly property bool fcSeen: typeof flightAlerts !== "undefined" && flightAlerts !== null && flightAlerts.telemetrySeen === true
 
@@ -105,13 +100,11 @@ QtObject {
  }
  readonly property var channel: {
   if (none) return line("off")
-  if (ztBad) return line("bad", "ZeroTier: " + ztText)
   if (wgProblem !== "") return line(lost || !playing ? "bad" : "warn", wgProblem)
   if (udpBlocked && (kind === "static" || transport === "tcp" || lost)) return line(lost || !playing ? "bad" : "warn", "брандмауер Windows не пропускає відео по UDP")
   if (kind === "static" && addressNote.state === "failed") return line(lost || !playing ? "bad" : "warn", addressNote.text)
   if (lost) {
    if (pc.state === "problem") return line("unknown")  // the PC's own network is gone: that is the break (★1)
-   if (code === "camera-unreachable" && ztReason !== "") return line("bad", ztReason)
    if (code === "camera-unreachable" && lan && followNote.state === "failed") return line("bad", followNote.text)
    if (code === "camera-unreachable") {
     if (kind === "starlink" || dish) {
@@ -120,13 +113,13 @@ QtObject {
     }
     // Our firmware over WireGuard: why the camera is not found (the rendezvous, wireguard_hub.meetReason).
     if (wg && meetReason !== "") return line("bad", meetReason)
-    return line("bad", kind === "cloud" ? "камера не відповідає через " + (wg ? "WireGuard" : "ZeroTier") : (lan ? "камера не відповідає в локальній мережі" : "камера не відповідає"))
+    return line("bad", kind === "cloud" ? "камера не відповідає через WireGuard" : (lan ? "камера не відповідає в локальній мережі" : "камера не відповідає"))
    }
    if (code === "no-packets") return line("bad", "від камери не приходить жодного пакета відео")
    if (code === "pc-offline" || code === "no-picture") return line("unknown")
    return line("unknown")
   }
-  if (!pushing && link.state === "unavailable" && !playing) return line("bad", ztReason || "канал: " + (link.label || "недоступний"))
+  if (!pushing && link.state === "unavailable" && !playing) return line("bad", "канал: " + (link.label || "недоступний"))
   var loss = Number(doctor.lossPct || 0)
   if (loss >= 3) return line(loss >= 10 ? "bad" : "warn", "втрати " + pct(loss))
   if (dishWarning !== "") return line("warn", dishWarning)
@@ -198,10 +191,9 @@ QtObject {
    if (fecStatus.text) out.push(row("Захист від втрат", fecStatus.text))
    if (dish) out.push(row("Starlink", (dishStatus.stateText || "") + " · " + dishStatus.latencyMs + " мс · небо закрите " + String(dishStatus.obstructedPct || 0).replace(".", ",") + " %"))
    else if (dishKnown && (kind === "starlink") && starlinkDish.reason) out.push(row("Starlink", starlinkDish.reason))
-   if (kind === "cloud" && !wg) out.push(row("ZeroTier", ztText))
    if (wg) out.push(row("WireGuard", hubKnown ? (wireguardHub.state === "ready" ? (hubReach.message || "хаб працює") : wireguardHub.message) : "—"))
-   // A WireGuard group (owner, 2026-12-07): its hub (the group server) works or does not answer.
-   if (groupKnown && groupServer.networkKind === "wireguard" && groupServer.wireguardText) out.push(row("WireGuard групи", groupServer.wireguardText))
+   // The group's hub (the group server) works or does not answer.
+   if (groupKnown && groupServer.wireguardText) out.push(row("WireGuard групи", groupServer.wireguardText))
    if (ipv6.text) out.push(row("IPv6", ipv6.text))
   } else if (key === "internet" || (key === "pc" && lan)) {
    if (key === "internet") out.push(row("Інтернет ПК", doctor.internet === true ? "є" : (doctor.internet === false ? "немає · перевірте роутер або провайдера" : "перевіряю…")))
@@ -225,7 +217,6 @@ QtObject {
   if (lost) out.push(lan || kind === "cloud" || kind === "starlink" ? "шукаю камеру кожні 2 с і перепідключаю відео" : "чекаю відео від камери й перепідключаю його")
   if (followNote.state === "done" || (lost && followNote.state === "working")) out.push(followNote.text)
   if (kind === "static" && (addressNote.state === "working" || addressNote.state === "done")) out.push(addressNote.text)
-  if (kind === "cloud" && link.label === "ПК не в мережі камери: входжу знову") out.push("повертаю ПК у мережу ZeroTier камери")
   if (transport === "tcp") out.push("показую відео по TCP, кожні 30 с пробую UDP")
   var m = /запас (\d+) %/.exec(fecStatus.text || "")
   if (fecStatus.state === "ready" && m) out.push("захист від втрат " + m[1] + " %")

@@ -100,13 +100,8 @@ def test_pending_flash_matches_by_record_or_mac_and_expires(tmp_path):
 
 
 # --- the group server --------------------------------------------------------------------------------------
-class Controller:
-    def call(self, method, path, body=None):
-        return {}
-
-
 def group_state(tmp_path):
-    state = GroupServerState(tmp_path / "group.json", Controller(), clock=Clock(), vault=Vault(), sleep=lambda s: None)
+    state = GroupServerState(tmp_path / "group.json", clock=Clock(), vault=Vault())
     state.data["mainNetwork"] = "net1"
     state.data["members"] = {"aa": {"role": "owner", "callsign": "A"}, "bb": {"role": "pilot", "callsign": "B"}}
     return state
@@ -268,7 +263,6 @@ def prepare(binary, camera, marks, items=None, **kw):
         passwords,
         camera.shell,
         binary=binary,
-        zerotier_binary=None,
         run_async=False,
         timer=False,
         video_check=lambda host: True,
@@ -749,7 +743,7 @@ def test_the_group_server_keeps_one_sealed_camera_password_for_its_stations(tmp_
     assert first not in (tmp_path / "group.json").read_text(encoding="utf-8"), "never in the plain file"
     code, body = state.camera_password("bb", rotate=True)  # «Втрачено» on a member's station
     assert code == 200 and [g["p"] for g in body["gens"]][0] == first and body["gens"][-1]["p"] != first
-    again = GroupServerState(tmp_path / "group.json", Controller(), vault=state.sealed.vault)
+    again = GroupServerState(tmp_path / "group.json", vault=state.sealed.vault)
     again.data["members"] = state.data["members"]
     assert again.camera_password("aa")[1]["gens"] == body["gens"], "sealed and read back"
     # The owner's own password (camera_passwords.setOwnPassword on the server's own station): the newest one.

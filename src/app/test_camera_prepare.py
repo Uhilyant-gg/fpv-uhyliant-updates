@@ -99,12 +99,6 @@ class Camera:
                     return 0, ""
                 if command.startswith("echo free="):
                     return 0, "free=50000"
-                if command.startswith("zerotier-cli info"):
-                    return (
-                        (0, "200 info 89e92ceee5 1.14.2 ONLINE")
-                        if "/usr/sbin/zerotier-one" in camera.files
-                        else (1, "")
-                    )
                 if command.startswith("pidof uhagent"):
                     return (0, "77") if camera.agent_running else (1, "")
                 if command.startswith(f"cat > {camera_guard.GUARD}"):
@@ -134,7 +128,6 @@ def camera_item(**kw):
 def make(binary, camera, items=None, passwords=None, **kw):
     devices = Devices(items or [camera_item()])
     kw.setdefault("video_check", lambda host: True)
-    kw.setdefault("zerotier_binary", None)
     prep = CameraPreparation(
         devices, passwords or Passwords(), camera.shell, binary=binary, run_async=False, timer=False, **kw
     )
@@ -349,24 +342,3 @@ def test_an_unknown_password_points_to_flashing():
     import camera_prepare
 
     assert "Прошити через адаптер" in camera_prepare.TEXT["no-access"]
-
-
-def test_zerotier_is_installed_when_the_camera_has_none(binary, tmp_path):
-    # Owner, 2026-12-06 «А»: the station puts our ZeroTier 1.14.2 on the camera, like the agent.
-    import camera_zerotier
-
-    zt = tmp_path / "zerotier-one-armv7"
-    zt.write_bytes(b"ELF zerotier")
-    camera = Camera()
-    prep, devices = make(binary, camera, zerotier_binary=zt)
-    prep.check()
-    assert camera.files[camera_zerotier.PROGRAM] == zt.read_bytes()
-    assert camera.files[camera_zerotier.INIT] == camera_zerotier.INIT_SCRIPT.encode()
-    assert devices.prepared["c1"]["zerotier"] == "ours" and devices.prepared["c1"]["v"] == VERSION
-
-
-def test_no_zerotier_build_never_keeps_a_camera_off_the_home_screen(binary):
-    camera = Camera()
-    prep, devices = make(binary, camera)
-    prep.check()
-    assert devices.prepared["c1"]["zerotier"] == "no-build" and "c1" in devices.prepared

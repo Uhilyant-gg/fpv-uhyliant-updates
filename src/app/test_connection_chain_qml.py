@@ -27,7 +27,7 @@ def make(cls_name, fields):
 
 Devices = make('Devices', {'activeId': str})
 Connections = make('Connections', {'selected': 'QVariantMap', 'statuses': 'QVariantMap', 'types': 'QVariantList',
-                                   'zerotierText': str, 'zerotierState': str, 'ipv6': 'QVariantMap', 'addressNotes': 'QVariantMap'})
+                                   'ipv6': 'QVariantMap', 'addressNotes': 'QVariantMap'})
 Doctor = make('Doctor', {'details': 'QVariantMap', 'code': str, 'text': str, 'level': str, 'delaySplit': 'QVariantMap'})
 Monitor = make('Monitor', {'lost': bool, 'lostSeconds': int, 'fps': int, 'frameSize': str, 'held': bool})
 Dish = make('Dish', {'available': bool, 'status': 'QVariantMap', 'reason': str, 'lastOutageCause': str})
@@ -45,9 +45,9 @@ dns_ok = [{'name': 'Cloudflare', 'host': '1.1.1.1', 'ms': 23, 'answered': 3, 'tr
 props = dict(
     devicesModel=Devices(activeId='c1'),
     connectionsRuntime=Connections(selected={'c1': 'local'}, statuses={'c1': {'local': {'state': 'available', 'latencyMs': 4, 'label': '4 мс'}}},
-                                   types=[{'key': 'local', 'label': 'Локальна мережа'}, {'key': 'cloud', 'label': 'Через ZeroTier'},
+                                   types=[{'key': 'local', 'label': 'Локальна мережа'}, {'key': 'cloud', 'label': 'Через WireGuard'},
                                           {'key': 'static', 'label': 'Адреса станції'}, {'key': 'starlink', 'label': 'Адреса камери'}],
-                                   zerotierText='на зв’язку', zerotierState='ok', ipv6={}, addressNotes={}),
+                                   ipv6={}, addressNotes={}),
     linkDoctor=Doctor(details={'internet': True, 'hasStream': True, 'lossPct': 0.0, 'jitterMs': 3, 'kbps': 4000, 'codec': 'H.265'},
                       code='ok', text='', level='ok', delaySplit={'channel': 20, 'pc': 70, 'total': 90, 'measured': False, 'words': ''}),
     linkMonitor=Monitor(lost=False, lostSeconds=0, fps=30, frameSize='1280×720', held=False),
@@ -139,17 +139,13 @@ assert state('camera') == ('bad', 'камера на зв’язку, але н�
 put('linkDoctor', code='checking')
 assert state('camera') == ('bad', 'немає відео 4 с') and check.property('reason') == 'немає відео 4 с'
 
-# 5. Over ZeroTier: the PC loses its internet → «Інтернет» is red with that reason.
+# 5. Over WireGuard: the PC loses its internet → «Інтернет» is red with that reason.
 put('connectionsRuntime', selected={'c1': 'cloud'}, statuses={'c1': {'cloud': {'state': 'unavailable', 'latencyMs': None, 'label': 'недоступно'}}})
 put('linkDoctor', code='pc-offline', text='Пропав інтернет на ПК пілота')
 doctor(internet=False)
-assert links()['channel']['name'] == 'ZeroTier'
+assert links()['channel']['name'] == 'WireGuard'
 assert state('internet') == ('bad', 'Інтернет ПК: немає'), state('internet')
 assert state('channel')[0] == 'unknown'
-# ZeroTier itself down is the channel's fault.
-put('connectionsRuntime', zerotierState='off', zerotierText='ZeroTier вимкнено')
-assert state('channel') == ('bad', 'ZeroTier: ZeroTier вимкнено')
-put('connectionsRuntime', zerotierState='ok', zerotierText='на зв’язку')
 # Back: the internet is there but slow (the DNS ping every 30 s).
 put('linkMonitor', lost=False, lostSeconds=0, fps=30)
 put('linkDoctor', code='ok', text='')
@@ -222,11 +218,6 @@ put('pcNetwork', state={'state': 'problem', 'text': 'Wi-Fi ПК відключи
 assert state('pc') == ('bad', 'Мережа ПК: Wi-Fi ПК відключився (був 192.168.31.15)') and state('channel')[0] == 'unknown'
 assert check.property('reason') == 'немає відео 3 с · Мережа ПК: Wi-Fi ПК відключився (був 192.168.31.15)', check.property('reason')
 put('pcNetwork', state={'state': 'ready', 'text': 'Wi-Fi 192.168.31.15', 'detail': ''})
-# ★4: ZeroTier's own reason for this camera; a lost network is joined again by the station.
-put('connectionsRuntime', selected={'c1': 'cloud'}, statuses={'c1': {'cloud': {'state': 'unavailable', 'latencyMs': None, 'label': 'станцію не пускають у мережу групи'}}})
-assert state('channel') == ('bad', 'ZeroTier: станцію не пускають у мережу групи'), state('channel')
-put('connectionsRuntime', statuses={'c1': {'cloud': {'state': 'unavailable', 'latencyMs': None, 'label': 'ПК не в мережі камери: входжу знову'}}})
-assert 'повертаю ПК у мережу ZeroTier камери' in actions(), actions()
 put('linkMonitor', lost=False, lostSeconds=0, fps=30)
 put('linkDoctor', code='ok')
 

@@ -224,7 +224,7 @@ class CameraPasswords(QObject):
 
     # --- logins ---------------------------------------------------------------------------------------
     def device_for(self, host) -> str:
-        """The saved camera this address belongs to (its own LAN address or its ZeroTier address); a camera
+        """The saved camera this address belongs to (its own LAN address or its tunnel address); a camera
         still being prepared counts too, an archived one never."""
         host = str(host or "").strip()
         if not host:

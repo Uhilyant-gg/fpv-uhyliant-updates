@@ -1,7 +1,7 @@
 """IPv6 on the PC and the camera, and whether a direct path works (owner, 2026-12-05: «включи»).
 
 Only shows: nothing is changed. It tells, on the owner's own SIM cards and routers, how often the video could
-go straight from the camera to the station over IPv6 (the first step towards our own link, without ZeroTier).
+go straight from the camera to the station over IPv6 (the first step towards our own link).
 """
 
 from __future__ import annotations

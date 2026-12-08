@@ -65,10 +65,10 @@ def test_health_line_with_and_without_the_agent():
     ]
 
 
-def test_summary_has_no_zerotier_for_uhiles():
-    ours = {"firmware": "Uhiles", "variant": "uhyliant", "version": "0.2.6", "ztInstalled": False}
+def test_summary_has_no_zerotier():
+    ours = {"firmware": "Uhiles", "variant": "uhyliant", "version": "0.2.6"}
     assert "ZeroTier" not in camera_inspect.summary(ours)
-    assert "ZeroTier немає" in camera_inspect.summary({"firmware": "OpenIPC", "variant": "lite", "ztInstalled": False})
+    assert "ZeroTier" not in camera_inspect.summary({"firmware": "OpenIPC", "variant": "lite"})
 
 
 class _Devices:

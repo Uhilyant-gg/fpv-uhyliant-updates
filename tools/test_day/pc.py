@@ -1,5 +1,5 @@
 """The PC's side of the test day: the station (version, logs, crash reports, reports), Windows, network, firewall,
-ZeroTier, attached hardware, video decoding, and the station's CPU while the test runs. Read-only."""
+WireGuard, attached hardware, video decoding, and the station's CPU while the test runs. Read-only."""
 
 from __future__ import annotations
 
@@ -154,7 +154,7 @@ def network(camera_host="") -> dict:
         info["firewall_profiles"] = run(["netsh", "advfirewall", "show", "allprofiles", "state"])
         rules = run(["netsh", "advfirewall", "firewall", "show", "rule", "name=all", "verbose"], timeout=60)
         info["firewall_rules"] = [
-            block for block in rules.split("\n\n") if re.search(r"uhyliant|zerotier|fpv|python", block, re.I)
+            block for block in rules.split("\n\n") if re.search(r"uhyliant|wireguard|fpv|python", block, re.I)
         ]
     else:
         info["ip"] = run(["ip", "addr"])
@@ -185,20 +185,6 @@ def ping(address, count=10) -> dict:
         "avg_ms": round(sum(times) / len(times), 1) if times else None,
         "max_ms": max(times) if times else None,
     }
-
-
-def zerotier() -> dict:
-    """The station's own view of ZeroTier (its local API, the token stays on the PC) + the service state."""
-    info = {}
-    try:
-        import zerotier_local
-
-        info["snapshot"] = zerotier_local.ZeroTierLocal().snapshot()
-    except Exception as error:  # noqa: BLE001
-        info["snapshot"] = f"ERROR {type(error).__name__}"
-    if WINDOWS:
-        info["service"] = run(["sc", "query", "ZeroTierOneService"])
-    return info
 
 
 def ipv6(camera_host="") -> dict:

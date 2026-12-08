@@ -36,7 +36,6 @@ MODELS = {
     "account": ("account", "AccountRuntime"),
     "changelog": ("changelog", "Changelog"),
     "groupServer": ("group_runtime", "GroupRuntime"),
-    "zerotierSetup": ("zerotier_setup", "ZeroTierSetup"),
     "setupScreen": ("setup_screen", "SetupScreen"),
     "homeDashboard": ("backend", "HomeDashboard"),
     "devicesModel": ("devices_routeaware", "Devices"),

@@ -338,7 +338,7 @@ class VirtualCamera:
         self._mount(line, rootfs.inside(self.root, "/proc/cmdline"), "--bind")
 
     def _unmount_camera_own(self):
-        """What the camera mounted itself (ZeroTier's peers.d in RAM): gone with the power, as on the camera."""
+        """What the camera mounted itself (a tmpfs in RAM): gone with the power, as on the camera."""
         root = str(self.root.resolve())
         ours = {str(Path(target).resolve()) for target in self._mounts}
         with open("/proc/self/mounts", encoding="utf-8") as f:
@@ -439,8 +439,6 @@ class VirtualCamera:
         if self.ours and agent.is_file():  # our image has the agent in it
             shutil.copy2(agent, rootfs.inside(self.root, "/usr/bin/uhagent"))
             os.chmod(rootfs.inside(self.root, "/usr/bin/uhagent"), 0o755)
-        if not rootfs.arm_programs(self.root):
-            self.log("⚠ Немає qemu-user-static: ZeroTier, який ставить станція, на камері не запуститься.")
         if self.boot_s:
             time.sleep(self.boot_s)
         # Boot: every /etc/init.d/S??* start in order, as OpenIPC's rcS (the station's S01uhforget first).
