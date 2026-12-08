@@ -685,9 +685,6 @@ class WireGuardHub(QObject):
         )
         self._finder = _meet.CameraFinder(client, clock) if client else None
         self._alive = alive or _alive
-        import camera_journal
-
-        self._knocks = camera_journal.Knocks(clock=clock or time.monotonic)
         self._hints: dict[str, str] = {}  # camera id -> the camera's address the hub sends toward (rendezvous)
         self._silent: set[str] = set()  # cameras that did not answer at the last look
         self._meet_busy = False
@@ -1267,17 +1264,14 @@ class WireGuardHub(QObject):
             work()
 
     def _peer_alive(self, ip) -> bool:
-        """A camera answers over the tunnel: its agent there just now (no packet at all), or its SSH port (a TCP
-        connect, no login) — that one at most every camera_journal.KNOCK_KEEP_S unless this PC just moved."""
+        """A camera answers over the tunnel: its agent there just now (no packet at all), else its SSH port (a TCP
+        connect, no login: once a minute, every 2 s only for a minute after this PC moved). A knock that answered is
+        never kept: a camera gone silent must be looked for at once."""
         import camera_journal
 
         if camera_journal.agent_alive(ip):
             return True
-        if not self._fast() and not self._knocks.needed(ip):
-            return True
-        ok = bool(self._alive(ip))
-        self._knocks.done(ip, ok)
-        return ok
+        return bool(self._alive(ip))
 
     def _fast(self) -> bool:
         return self._clock() < self._fast_until

@@ -452,7 +452,7 @@
   firmware family by an old MAC (attach_macs drops a MAC seen at two addresses); route_discovery recognises «Uhiles»
   (only SSH: dropbear banner → station-key login reading os-release, /etc/uhyliant-id, soc/sensor; OURS_PROBE set in
   main.py) in the search and «Вказати IP», its id moves the record to the new address. SSH knocks: an address where the
-  agent answers is never knocked (connections_runtime, wireguard_hub meet), otherwise every 30 s (camera_journal.Knocks;
+  agent answers is never knocked (connections_runtime: else every 30 s, camera_journal.Knocks; wireguard_hub meet: else one knock per look;
   sim: 24 → 4 a minute, 0 with the agent); our camera's inspector logs in every 60 s while its agent answers (was 5 s);
   a gateway MAC that SendARP could not read is no «PC moved» (it kept the hub in 2-s mode). The station always starts
   on the home screen (active camera cleared at start). «Передпольотна перевірка» window removed: the silent checks' problems
