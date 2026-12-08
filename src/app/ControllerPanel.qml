@@ -113,9 +113,15 @@ Item {
            : "Підключіть пульт USB-кабелем і виберіть на ньому «USB Serial (VCP)». На пульті має стояти наш скрипт uhpult."
        color: root.sub; wrapMode: Text.WordWrap; Layout.fillWidth: true
       }
+      Text {
+       objectName: "controllerOldScript"
+       visible: root.via === "script" && !controllerActions.sticksKnown
+       text: "На пульті старий скрипт: станція вважає канали AETR. Запишіть новий скрипт (пульт як флешка → «Записати скрипт на пульт») — тоді станція сама побачить, який канал від якого стіка."
+       color: root.amber; wrapMode: Text.WordWrap; Layout.fillWidth: true
+      }
       Button {
        objectName: "controllerInstructions"
-       visible: root.via !== "script"
+       visible: root.via !== "script" || !controllerActions.sticksKnown
        text: "Як поставити скрипт на пульт ›"
        flat: true
        onClicked: root.instructionsRequested()

@@ -1489,24 +1489,32 @@ ApplicationWindow {
                         }
                     }
                     // Owner, 2026-12-05 («А + Г»): after lost packets the screen keeps the last clean frame until a full
-                    // one comes (never smearing); a small mark says so while it lasts and a moment after.
+                    // one comes (never smearing). Owner, 2026-12-08 («Б»): the mark only when the picture stands for
+                    // over a second (short holds go unnoticed), small and faint, no frame.
+                    Timer {
+                        id: videoHeldTimer
+                        interval: 1000
+                        running: linkMonitor.held === true
+                        onRunningChanged: if (!running) videoHeld.longHold = false
+                        onTriggered: videoHeld.longHold = true
+                    }
                     Rectangle {
+                        id: videoHeld
                         objectName: "videoHeldMark"
-                        visible: linkMonitor.held === true && !linkBanner.visible
+                        property bool longHold: false
+                        visible: longHold && linkMonitor.held === true && !linkBanner.visible
                         anchors.horizontalCenter: parent.horizontalCenter
-                        width: videoHeldText.implicitWidth + 24
-                        height: videoHeldText.implicitHeight + 10
-                        radius: 8
-                        color: "#cc000000"
-                        border.color: theme.overlayWarn
-                        border.width: 1
+                        width: videoHeldText.implicitWidth + 14
+                        height: videoHeldText.implicitHeight + 4
+                        radius: height / 2
+                        color: "#66000000"
+                        opacity: 0.8
                         Text {
                             id: videoHeldText
                             anchors.centerIn: parent
                             text: "⏸ втрати"
                             color: "white"
-                            font.pixelSize: 15
-                            font.bold: true
+                            font.pixelSize: 11
                         }
                         HoverHint {
                             text: "Частина пакетів загубилась: на екрані останній чистий кадр, станція вже попросила в камери повний кадр."

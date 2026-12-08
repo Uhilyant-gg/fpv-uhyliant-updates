@@ -20,6 +20,8 @@ import json
 import os
 from pathlib import Path
 
+from stick_order import StickOrder
+
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
 from controller_discovery import discover_controllers
@@ -129,6 +131,8 @@ class ControllerActions(QObject):
         self._clock = clock or time.monotonic
         self._sticks = sticks or (lambda controller_id: {})
         self._config = self._load()
+        self._order = StickOrder(self._load_sticks())
+        self._raw_sticks = None  # the four sticks from our newer script (None: an older script or a joystick)
         self._active = False
         self._watching = 0
         self._feeding = False  # the camera agent passes the channels to the drone: keep reading them
@@ -164,8 +168,16 @@ class ControllerActions(QObject):
                 continue
         return out
 
+    def _load_sticks(self) -> dict:
+        try:
+            data = json.loads(self._path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        found = data.get("sticks") if isinstance(data, dict) else None
+        return found if isinstance(found, dict) else {}
+
     def _save(self):
-        _write_atomic(self._path, json.dumps({"actions": self._config}))
+        _write_atomic(self._path, json.dumps({"actions": self._config, "sticks": self._order.mapping}))
 
     # -- the radio ----------------------------------------------------------------
     def _channels(self):
@@ -174,15 +186,17 @@ class ControllerActions(QObject):
             if controller.get("connected") and controller.get("channels"):
                 self._controller = controller.get("id")
                 self._unit, self._via = controller.get("unit", "raw"), controller.get("via", "joystick")
+                self._raw_sticks = controller.get("sticks")
                 return controller["channels"]
         self._controller = None
         return None
 
     def _stick_channels(self) -> dict[int, str]:
-        """Channel → stick name. Through our script: the radios' usual AETR, nothing to set up (owner,
-        2026-12-03; the panel shows which channel is which stick); as a joystick: the saved profile."""
+        """Channel → stick name. Through our script: learned from the sticks the script sends (stick_order; owner,
+        2026-12-08: his radio is RETA, no choice to make), AETR until a stick has moved; as a joystick: the saved
+        profile."""
         if self._via == "script":
-            return {ch: name for name, ch in AETR.items()}
+            return {ch: name for name, ch in self._order.channels().items()}
         try:
             mapping = self._sticks(self._controller) or {}
         except Exception:  # a broken profile file must not stop the switches
@@ -240,6 +254,11 @@ class ControllerActions(QObject):
         """Stick name → channel index (from the saved profile; AETR when there is none)."""
         found = {name: ch for ch, name in self._stick_channels().items()}
         return found or dict(AETR)
+
+    @Property(bool, notify=channelsChanged)
+    def sticksKnown(self):
+        """False while our script is an older one (it sends no sticks): the panel asks to write the new one."""
+        return self._via != "script" or self._raw_sticks is not None
 
     @Property(bool, notify=changed)
     def learning(self):
@@ -336,6 +355,10 @@ class ControllerActions(QObject):
         channels = self._channels()
         values = [float(v) for v in channels] if channels is not None else []
         self._fresh_at = self._clock() if channels is not None else None
+        if channels is not None and self._via == "script" and self._raw_sticks is not None:
+            if self._order.feed(values, self._raw_sticks):
+                self._save()
+                self.channelsChanged.emit()
         if self._watching and values != self._values:
             self._values = values
             self.channelsChanged.emit()

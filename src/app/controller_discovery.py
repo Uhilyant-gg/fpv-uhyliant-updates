@@ -65,6 +65,16 @@ def _channels(raw: Mapping[str, Any]) -> list[int | float] | None:
     return list(channels)
 
 
+def _sticks(value) -> list[float] | None:
+    if not isinstance(value, (list, tuple)) or len(value) != 4:
+        return None
+    try:
+        out = [float(v) for v in value]
+    except (TypeError, ValueError):
+        return None
+    return out if all(math.isfinite(v) for v in out) else None
+
+
 def discover_controllers(source: Any, clock: Callable[[], float] | None = None) -> dict[str, Any]:
     """Return fresh observations for all locally visible controllers.
 
@@ -98,6 +108,8 @@ def discover_controllers(source: Any, clock: Callable[[], float] | None = None) 
             # "us": µs as the radio shows them (our script); else the joystick's raw scale.
             "unit": "us" if raw.get("unit") == "us" else "raw",
             "via": "script" if raw.get("via") == "script" else "joystick",
+            # Our newer script: the four sticks (ail, ele, thr, rud, −1…1) to learn which channel each drives.
+            "sticks": _sticks(raw.get("sticks")),
         }
         if key is None:
             unidentified.append({**entry, "id": None, "reasonCode": "controller-identity-unavailable"})

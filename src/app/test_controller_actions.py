@@ -201,3 +201,40 @@ def test_channels_age_for_the_camera_agent(tmp_path):
     assert actions.channelsAge() is None
     actions.setFeeding(False)
     assert not actions._timer.isActive()
+
+
+def test_script_sticks_teach_the_channel_order(tmp_path):
+    """Owner's radio (2026-12-08): RETA. The script sends the sticks; the station learns, saves, no choice."""
+    import math as _m
+
+    class RetaRadio:
+        def __init__(self):
+            self.step = 0
+
+        def poll(self):
+            self.step += 1
+            v = _m.sin(self.step / 5.0)
+            ch = [1500.0] * 16
+            ch[3] = 1500 + v * 400  # крен on CH4
+            return [
+                {
+                    "vendorId": 0x0483,
+                    "productId": 0x5740,
+                    "name": "Пульт",
+                    "channels": ch,
+                    "sticks": [v, 0.0, -1.0, 0.0],
+                    "unit": "us",
+                    "via": "script",
+                }
+            ]
+
+    path = tmp_path / "a.json"
+    actions = ControllerActions(RetaRadio(), path, clock=Clock())
+    for _ in range(80):
+        actions.poll()
+    assert actions.sticksKnown
+    assert actions.sticks["крен"] == 3
+    assert actions.channelRoles[3] == "крен"
+    again = ControllerActions(RetaRadio(), path, clock=Clock())
+    again.poll()
+    assert again.sticks["крен"] == 3
