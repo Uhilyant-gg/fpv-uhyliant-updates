@@ -55,7 +55,7 @@ Do not commit a private Ed25519 release key. The client contains only its pinned
 ### Локальна перевірка
 
 1. Produce/sign `test/release.json` using a private key matching `test/release-public-key.pem`.
-2. Run `tools\\serve_local.bat` on Windows.
+2. Run `python -m http.server 8080` in the repository folder.
 3. Use `http://127.0.0.1:8080/test/release.json` as the station manifest URL.
 
 The checked-in `release.unsigned.json` intentionally contains `__BASE_URL__` and is not a publishable signed manifest.

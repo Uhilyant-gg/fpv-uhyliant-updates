@@ -15,9 +15,7 @@ This gate prepares the application for destructive physical validation without p
 Missing or unknown evidence blocks readiness. Generic reachability is not OpenIPC verification.
 
 ## Validated Windows test artifact
-Physical validation uses the manually dispatched `FPV Uhyliant Hardware E2E Build` workflow. It checks out the exact workflow source SHA, runs source tests, builds a Windows Hardware E2E executable, validates packaged QML plus backend/GUI smoke tests, and uploads a non-publishing artifact named `hardware-e2e-<source SHA>`.
-
-The artifact contains the Windows application archive, `package.sha256`, and `hardware-e2e-build.json`. The provenance file records the exact source SHA, application version, package name and SHA-256 and marks the build purpose as physical OpenIPC Hardware E2E. This workflow does not publish OTA/release metadata and does not require release-signing secrets.
+Physical validation uses the manually dispatched `FPV Uhyliant Release Pipeline` workflow with `publish` switched off. It builds and checks the same Windows package as a release, publishes nothing and uploads the artifact `windows-build-<version>-<source SHA>` with the application archive, `package.sha256`, the installer and `hardware-e2e-build.json` (exact source SHA, version, package names and SHA-256).
 
 Before physical testing, use an artifact produced from the exact green source SHA intended for validation. Preserve `hardware-e2e-build.json` with the staged diagnostic evidence so the tested binary remains attributable to source.
 
