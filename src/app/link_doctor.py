@@ -1,6 +1,6 @@
 """Names the cause when the flight video is lost or degraded, in plain words.
 
-The chain is camera → (Starlink / ZeroTier / internet) → the pilot's PC → decoder.
+The chain is camera → (Starlink / WireGuard / internet) → the pilot's PC → decoder.
 Each link has its own sign, and the first broken one is the cause:
 - the pilot's PC has no internet;
 - packets arrive but no picture (decoder waits for a full frame);
@@ -26,7 +26,7 @@ INTERNET_HOSTS = (("1.1.1.1", 443), ("8.8.8.8", 53), ("9.9.9.9", 443))
 
 CAMERA_UNREACHABLE = {
     "starlink": "Камера не відповідає · ймовірно, зник зв’язок Starlink на дроні",
-    "cloud": "Камера не відповідає через ZeroTier",
+    "cloud": "Камера не відповідає через WireGuard",
     "local": "Камера не відповідає в локальній мережі",
 }
 
@@ -55,7 +55,7 @@ SIDE_BY_STARLINK = {
     "перешкода в небі (дерева, будівлі, корпус дрона)": "тарілка",
     "немає супутника в розкладі Starlink": "тарілка",
     "Starlink втратив зв’язок із мережею": "тарілка",
-    "Starlink працював — причина між Starlink і ПК (інтернет, ZeroTier)": "інтернет / сервер",
+    "Starlink працював — причина між Starlink і ПК (інтернет, WireGuard)": "інтернет / сервер",
 }
 UNKNOWN_SIDE = "не визначено"
 
@@ -351,7 +351,6 @@ class LinkDoctor(QObject):
             self._outages,
             kind,
             self._split,
-            relayed="через сервер" in str(entry.get("label") or ""),
             cpu=None if lost else self._cpu(),
         )
 

@@ -295,7 +295,7 @@ Rectangle {
      HoverHint { z: -1; delay: 800; objectName: "flightBarStreamHint" + modelData.number
       text: "Кам " + modelData.number + (row.camera ? ": пресет «" + ((videoPresets.label, videoPresets.shortLabelFor(modelData.channel)) || "Як у камері") + "»"
         + (row.now.size ? " · розмір " + row.now.size.replace("x", "×") : "")
-        + (root.linkKind !== "" ? (row.tunnel !== "" ? " · канал зашифровано (" + row.tunnel + ")" : " · канал не зашифровано (зашифрований — через ZeroTier або WireGuard)") : "")
+        + (root.linkKind !== "" ? (row.tunnel !== "" ? " · канал зашифровано (" + row.tunnel + ")" : " · канал не зашифровано (зашифрований — через WireGuard)") : "")
         + "; кадри й бітрейт — як приходять зараз"
         + (row.sizeOff || row.fpsOff || row.kbpsOff ? "; жовте камера тримає інакше, ніж у пресеті («" + (row.want.name || "") + "»: " + (row.want.size || "").replace("x", "×") + " · " + (row.want.fps || "") + " к/с · " + ((row.want.bitrateKbps || 0) / 1024).toFixed(1).replace(".", ",") + " Мбіт/с)" : "")
         + (row.sentKbps > 0 ? "; камера шле " + (row.sentKbps / 1000).toFixed(1).replace(".", ",") + " Мбіт/с, доходить " + (modelData.kbps / 1000).toFixed(1).replace(".", ",") + (row.kbpsLost ? " (втрачається " + Math.round(100 - 100 * modelData.kbps / row.sentKbps) + "% — дивіться «Зв’язок»)" : "") : "")

@@ -28,7 +28,7 @@
 - TESTING (owner, 2026-12-05: «ти сам проводитимеш всі тести»; «день тестів я призначу сам»): the owner gives
   access to his PC (Remote Control: Claude app → Settings → Claude Code → Remote Control, a folder there; then
   list_computer_folders + request_computer_folder) and Claude runs the tests itself: the station, its logs, the
-  network/firewall/ZeroTier, the camera, delay and CPU; the owner only connects the hardware. The owner sets the
+  network/firewall/WireGuard, the camera, delay and CPU; the owner only connects the hardware. The owner sets the
   test day. Crash reports (owner chose this over a «send» button): crash_report.py writes DATA/crash-reports
   (errors incl. background threads, hard crashes via faulthandler reported at the next start, abnormal exit,
   QML errors once each, a frozen screen ≥5 s with every thread's stack; sanitised; newest 50) — read them there.
@@ -38,7 +38,7 @@
   password per camera set by the station; FC compatibility across Betaflight/INAV/ArduPilot versions.
 - TEST DAY (2026-12-05; plan + kit ready, date NOT set — waiting for the owner's answer on the page): plan
   docs/TEST_DAY_PLAN_UA.md, owner page https://claude.ai/artifact/4VnsSWA1XQVssdKKXTFkfu (2 days ≈ 12 h: day 1 LAN
-  bench → video/latency → Windows; day 2 FC + controls over IP without props → SIM/Starlink/ZeroTier/IPv6/broadcast →
+  bench → video/latency → Windows; day 2 FC + controls over IP without props → SIM/Starlink/WireGuard/IPv6/broadcast →
   UART/CH341A flashing last; flight with props later). Kit tools/test_day (collect.py, read-only, no secrets in files,
   CI step on the virtual camera; clock.html for glass-to-glass): run `collect.py --label <step> --host <ip>` at every step.
 - VIRTUAL CAMERA (owner chose option «А», 2026-12-05; a developer tool in tools/virtual_camera, NOT in the
@@ -145,16 +145,11 @@
   «Нові паролі камер є лише на цьому ПК». To verify on the SSC30KQ: chpasswd/passwd, majestic HTTP login after
   the change. Ideas left: key wipe on the camera after long silence.
 - The camera forgets the operator at power-off (owner chose option «А», 2026-12-05; released in 2.0.48;
-  NOT verified on the SSC30KQ): camera_guard also installs /etc/init.d/S01uhforget (before the network,
-  ZeroTier and majestic): outgoing.enabled false + the station's address deleted, ZeroTier peers.d (the other
-  side's internet addresses) on a tmpfs. What stays: ZeroTier identity + network, the camera's own password. The
-  inspector reads .outgoing.* every 5 s; when the camera forgot it the station writes it again at once, through
-  the LAN or ZeroTier (control_host; was LAN only). So «Адреса станції» video starts only after ZeroTier is up.
-  «Перевірити камеру» has the line «Забування після вимкнення». Left risk (told the owner): the ZeroTier network
-  ID holds the group server station's node address, which can be looked for through ZeroTier; only a group
-  server on a rented server removes it (later, with cloud accounts). Gap until checked on hardware: while
-  powered the address is in /etc/majestic.yaml on flash (a RAM-only majestic.yaml = test-day check). Video
-  choice stays manual before the flight (owner, 2026-12-05); the router is never touched by «Втрачено».
+  NOT verified on the SSC30KQ): camera_guard also installs /etc/init.d/S01uhforget (before the network and
+  majestic): the station's video address deleted. What stays: the camera's own password. The inspector reads it
+  every 5 s; when the camera forgot it the station writes it again at once (control_host). «Перевірити камеру» has
+  the line «Забування після вимкнення». Video choice stays manual before the flight (owner, 2026-12-05); the router
+  is never touched by «Втрачено».
 - «Підготовка камери» (owner chose «А», then «пристрої з агентом автоматично додаються на головний екран»,
   2026-12-05; released in 2.0.48; NOT verified on hardware): camera_prepare.py, every 10 s and on
   devices.changed, for every saved camera (deviceGroup 01, not archived, private host) without
@@ -278,44 +273,12 @@
   build, WireGuard only, group PC = hub, drone dials out (10Б). Waybeam lacks RTSP/temp/bitrate metric/night: push
   only, the agent bridges its 127.0.0.1 HTTP API. OPEN: «Пароль до камери має знати тільки розробник» — the owner is
   asked what it means (placeholder in «Безпека»). Phases Ф0…Ф3 + ФW ≈ 3–4 months to internet flights.
-- ZEROTIER ON THE CAMERA (owner chose «А», 2026-12-06; NOT released, NOT verified on hardware; only until our own
-  firmware, which has WireGuard only, 10Б): the official SSC30KQ
-  lite/ultimate builds have no ZeroTier, so «Підготовка камери» (VERSION 3) installs ours like the agent:
-  tools/build_zerotier.py builds ZeroTier One 1.14.2 (source tarball pinned by SHA-256; never 1.16+, licence below)
-  with zig, static musl ARMv7 (2.4 MB; ~1 MB gzip) → src/app/agent/zerotier-one-armv7 + zerotier-LICENSE.txt (the
-  package carries src/app/agent; release CI builds it and checks it is there). camera_zerotier.install: a firmware's
-  own ZeroTier is left alone («firmware»); else /usr/sbin/zerotier-one (+ zerotier-cli/idtool links) when the md5
-  differs and the flash has room («no-space» otherwise), /etc/init.d/S90uhzerotier (home /etc/zerotier-one kept
-  across reboots, /var/lib/zerotier-one → it, peers.d on a tmpfs, modprobe tun / mknod), started, `zerotier-cli
-  info` must answer within 90 s; never blocks the rest; the group's network is joined by the usual flow. prepared
-  ["zerotier"] = ours/firmware/no-space/failed/no-build; «Обладнання» → «Підготовка» has «ZeroTier ✓/✗»; the home
-  card's «⚠ На камері немає ZeroTier» stays only when installing failed, with the reason. Virtual camera: ARM
-  programs run through qemu-user-static (binfmt «F», registered by the camera itself; launcher/start.ps1/CI install
-  it); e2e checks ZeroTier installed + answering and, after power off/on, started again with the same node id and
-  peers.d in RAM. Checked: the ARM build answers under qemu in WSL («200 info … 1.14.2»). Test day: free space on
-  the SSC30KQ overlay (df), tun in the OpenIPC kernel, CPU/RAM of zerotier-one, joining the group network.
+- ZEROTIER REMOVED (owner 2026-12-08: «видаляй повністю ZeroTier зі станції»): no ZeroTier anywhere (PC install, controller, group networks, camera build, «Зв’язок»/«Обладнання» lines, the «ZeroTier» connection kind — «cloud» is now «Через WireGuard», our firmware only); groups are WireGuard only, the group PC is the hub, every station↔station call goes over it; «Передати сервер» (ZeroTier only) is gone; no migration of old groups. Changelog line (add with the version bump): «ZeroTier прибрано зі станції: група працює лише через WireGuard (ПК групи — хаб); групу, створену на ZeroTier, треба створити знову.»
 - Release history 2.0.34…2.0.47 (what each release contained, the owner's test results) is in
   `docs/archive/RELEASE_HISTORY.md`; read it only when a question needs it. Still open from there: the map
   arrow vs trail mismatch in the simulation (2.0.45, not reproduced; maybe ask the owner for a screen
   recording); unchecked items of earlier check lists carry over into each new «Тести» page.
-- GROUP NETWORK CHOICE (owner, 2026-12-07, «вибір з підказкою станції», «так» to all five points; NOT released, goes
-  with the next release; NOT verified on hardware): «Створити групу» → step «Мережа групи» (GroupNetworkChoice.qml, also in
-  «Зробити сервером групи»): ZeroTier (as before) / WireGuard (no ZeroTier at all; group PC = hub, members' stations its
-  clients, server at 10.47.0.1; our-firmware cameras over the internet, official ones LAN only). wireguardHub.
-  checkGroupReach (public IPv4 / IPv6 / UPnP of UDP 51847) before anything is installed: WireGuard disabled with the reason
-  where it would not work; recommended = WireGuard when it works. WireGuard invite code «W…» (invite_code.make_wireguard:
-  hub key, ≤4 addresses, 80-bit secret; lobby key = from the secret, 10.46.0.2, reaches only /v1/join); the member's
-  station (group_client.WireGuardJoin) sets WireGuard up (one «Так»), enters the lobby trying each address, sends its own
-  key, gets 10.47.0.n (hub.add_station, async apply); member id = sha256(key)[:10]. «Зв’язок» line «WireGuard групи» +
-  the group card: «працює / не відповідає» (member: TCP to 10.47.0.1 every 15 s, 3 misses → the hub's next address).
-  The hub's scripts got a version mark (SCRIPT_VERSION): a PC with the older hub is set up again once (one «Так»).
-  Switching an existing group's network (point 5): «Налаштування сервера» → «Змінити на WireGuard / ZeroTier» (owner;
-  WireGuard only where reachable, ZeroTier set up first when missing); GET /v1/cameras tells every station the network,
-  a member moves by itself (to WireGuard: /v1/wg/station over ZeroTier, then leaves the group's ZeroTier network; to
-  ZeroTier: joins the new network and tells its node over the hub, /v1/zt/member); the old network stays until every
-  station moved (switch_cleanup, «ще не перейшли станцій: N»). Not done: moving a WireGuard group's server, a member
-  offline while the group PC's public address changed (needs a new code). Test day: the lobby and
-  the join between two PCs over the internet, Windows firewall for TCP 47600 on the tunnel.
+- GROUP = WIREGUARD (owner 2026-12-07/08; NOT verified on hardware): «Створити групу» checks reachability (wireguardHub.checkGroupReach: public IPv4 / IPv6 / UPnP of UDP 51847; GroupReach.qml warns, never blocks); invite code «W…» (hub key, ≤4 addresses, 80-bit secret; lobby 10.46.0.2 reaches only /v1/join); a member station (group_client.WireGuardJoin) gets 10.47.0.n, member id = sha256(key)[:10]; «Зв’язок» line «WireGuard групи» (TCP to 10.47.0.1 every 15 s, 3 misses → next address). Not done: moving a WireGuard group's server, a member offline while the group PC's public address changed (needs a new code). Test day: the lobby and the join between two PCs over the internet, Windows firewall for TCP 47600 on the tunnel.
 - PC CHANGES NETWORK → CAMERA FINDS IT (owner «2 зараз, 1 потім», 2026-12-07; released in 2.0.64, NOT verified on hardware):
   rendezvous «uh-meet» = the owner's Cloudflare Worker (tools/meet_worker/worker.js, KV binding MEET; deployed at
   uh-meet.uhyliant.workers.dev — subdomain renamed from the owner's name 2026-12-08; kept out of the source anyway: release writes src/app/agent/meet.url from the repo variable MEET_URL,
@@ -695,23 +658,8 @@
   checking) → after a good check «Додати» with the result once («✓ OpenIPC · платформа · сенсор · прошивка»;
   editing the address goes back) → «✓ Камеру додано на головний екран» once + «Готово» («Підготовка камери» runs
   by itself); an error = red reason + «Спробувати ще раз»; login needed = «Ввести логін». «Закрити» always.
-- Group creation fix (owner, 2026-12-05, «ZeroTier не дав створити мережу групи» at «Мережа»; NOT released):
-  the station waited 2 s for ZeroTier while Windows made the adapter of the first network, so the lobby step
-  failed and every retry made a new pair (12 networks «Протидія»/«лобі» found on the owner's PC). Now:
-  creation/join requests wait 15 s, 3 tries; a failed try's pair is kept («pending») and finished next time;
-  empty networks of failed tries (same name, nobody but this PC, not another saved group's) are deleted; the
-  real reason goes to «Звіти» («Не вдалося створити групу»). Deleting the own group (leaveServer /
-  leaveAllServers, owner) deletes its networks in ZeroTier too (this PC leaves, the controller deletes).
-- ZeroTier licence / alternatives (owner, 2026-12-05: «поки залишаємо як є»): stay on ZeroTier 1.14.2 as now.
-  Found: 1.14.2 is BSL 1.1 (forbade SaaS, closed commercial products, rebranding, GOVERNMENT/MILITARY use) with
-  Change Date 2026-01-01 → Apache 2.0 (the file still names «1.4.4»: a lawyer must confirm before selling);
-  1.16+: agent MPL-2.0, but the controller (our group server) is non-commercial only (no company/government/
-  military use) → never move to 1.16+ without a ZeroTier commercial licence; libzt needs a commercial licence.
-  Options offered for later (recommended: own root servers for 1.14.2 now, direct IPv6 with a fallback later;
-  own WireGuard only if 1.14.2 is ruled out). Keep ZeroTier's notice and licence text in the app (TODO with
-  «Про програму»). Integration option «А» (station installs and hides ZeroTier) proposed, not chosen yet.
 - «Зв’язок» = a chain (owner chose «В», 2026-12-05; NOT released): ConnectionCheck.qml builds Дрон → Камера → channel
-  (named by the station: Локальна мережа / Starlink / ZeroTier / «SIM / інтернет», never «не вибрано») → Інтернет
+  (named by the station: Локальна мережа / Starlink / WireGuard / «SIM / інтернет», never «не вибрано») → Інтернет
   (hidden on a LAN) → ПК, each green/amber/red/grey with its reason; «Станція: …» line (what it does); a click unfolds
   the link's numbers (DNS ping, IPv6, «Захист від втрат», Starlink, delay + «Виміряти точно»); the bar = worst link
   except «Дрон» (that is «Обладнання»'s). Removed (owner «передавай»): «Виправлення» on the flight screen, «DNS-пінг»
@@ -815,6 +763,6 @@
   стан зберігається). Оцінка області за виміряним вектором швидкості, вертикальною швидкістю, висотою
   над точкою зльоту й вітром (поки прогноз). На відео — кружечок, що зсувається за напрямком зносу (припущення: камера дивиться вперед, FOV 120°; карта виключена). Лишилося: реальний terrain/AGL, виміряний вітер, модель опору.
 - Not yet verified on real hardware: «Перенесення даних» (save to a flash drive, restore on another PC, restart),
-  the station installing and setting up ZeroTier by itself (one UAC "Так"), ZeroTier controller on Windows, firewall, camera join, composed
+  firewall, composed
   recording performance, the account key in Windows Credential Manager, the video broadcast to a real
   media server, YouTube/Facebook and SRT, and the probable landing area against real flight data.

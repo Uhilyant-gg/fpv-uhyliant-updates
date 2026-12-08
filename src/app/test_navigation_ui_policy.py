@@ -254,7 +254,6 @@ class NavigationUiPolicyTests(unittest.TestCase):
         self.assertNotIn('{key:"presets"', self.main, 'owner, 2026-12-03: warnings live in the OSD preset')
         for tab in ('{key:"controller"', '{key:"recording"', '{key:"broadcast"', '{key:"station"'):
             self.assertIn(tab, settings)
-        # ZeroTier keeps itself working: its state lives in «Сервери», on the device card and in the device ⚙.
         self.assertIn(
             'label:"Пульт",detail:controllerActions.via==="script"?"Усі канали (скрипт)":'
             '(controllerRuntime.controllerName?controllerRuntime.controllerName:"Не підключено")',

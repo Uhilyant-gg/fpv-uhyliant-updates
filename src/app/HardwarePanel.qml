@@ -286,17 +286,16 @@ Item {
     function mark(ok) { return ok ? "✓" : "✗" }
     visible: known
     title: "Підготовка"
-    // Our firmware (prepared.ours): SSH by the station's key only (no password) and WireGuard instead of ZeroTier
-    // (owner 10Б): neither is a failure there.
+    // Our firmware (prepared.ours): SSH by the station's key only (no password) and WireGuard (owner 10Б).
     function parts() {
      if (p.ours) {
       var wg = (p.wireguard || {}).state
       return ["вхід ключем ✓", "агент " + mark(p.agent), "сторож " + mark(p.guard), "забування " + mark(p.guard), "WireGuard " + (wg === "ok" ? "✓" : wg === "failed" ? "✗" : "— (лише локальна мережа)"), "відео " + mark(p.video)]
      }
-     return ["пароль " + (stale ? "старий ⟳" : mark(p.password === "own")), "агент " + mark(p.agent), "сторож " + mark(p.guard), "забування " + mark(p.guard), "ZeroTier " + (p.zerotier === "ours" || p.zerotier === "firmware" ? "✓" : p.zerotier === "no-space" ? "✗ немає місця" : "✗"), "відео " + mark(p.video)]
+     return ["пароль " + (stale ? "старий ⟳" : mark(p.password === "own")), "агент " + mark(p.agent), "сторож " + mark(p.guard), "забування " + mark(p.guard), "відео " + mark(p.video)]
     }
     value: busyText !== "" ? busyText : (p.v ? parts().join(" · ") : "ще не підготовлено")
-    detail: "Після прошивки станція сама ставить на камеру спільний пароль своїх камер (у групі — пароль групи), агента, ZeroTier 1.14.2 (якщо на камері його немає), сторожа й «забування після вимкнення», перевіряє відео й додає камеру на головний екран. Якщо щось не вдалося — «Підготувати ще раз» у ⚙ камери на головному екрані. Увага: FPV-режим камери (fpv.enabled) на цьому чипі вимикає автоекспозицію й баланс білого — при перельоті з сонця в тінь картинка може бути темною або пересвіченою."
+    detail: "Після прошивки станція сама ставить на камеру спільний пароль своїх камер (у групі — пароль групи), агента, сторожа й «забування після вимкнення», перевіряє відео й додає камеру на головний екран. Якщо щось не вдалося — «Підготувати ще раз» у ⚙ камери на головному екрані. Увага: FPV-режим камери (fpv.enabled) на цьому чипі вимикає автоекспозицію й баланс білого — при перельоті з сонця в тінь картинка може бути темною або пересвіченою."
     dot: root.dotOf(check.prepare)
    }
    Line_ {

@@ -11,7 +11,7 @@ back after), key frames are asked for twice; at the same time the camera's CPU, 
 2 s. From the recording: bitrate steadiness, jitter, loss, frames, key-frame interval, how fast an asked key frame
 comes; then the same recording decoded clean and with 1 % / 5 % of its packets dropped (the same pattern for every
 camera) — how much a lost packet spoils the picture (VMAF when ffmpeg has libvmaf, else PSNR). --reboot: seconds to
-SSH and to a running encoder. --tunnel: the delay through ZeroTier / WireGuard against the LAN, and the tunnel's CPU.
+SSH and to a running encoder. --tunnel: the delay through WireGuard against the LAN, and the tunnel's CPU.
 The glass-to-glass delay comes from tools/test_day/clock.html (a photo of both screens): --latency-ms.
 
 Passwords: the camera's (official firmware) the way the test-day kit finds them (UH_TEST_CAMERA_PASSWORD or the
@@ -558,7 +558,7 @@ def main(argv=None) -> int:
     m.add_argument("--seconds", type=int, default=60)
     m.add_argument("--port", type=int, default=5640)
     m.add_argument("--latency-ms", type=float, default=0, help="затримка з clock.html (фото обох екранів)")
-    m.add_argument("--tunnel", default="", help="адреса камери в ZeroTier / WireGuard")
+    m.add_argument("--tunnel", default="", help="адреса камери в WireGuard")
     m.add_argument("--reboot", action="store_true", help="також час запуску (перезавантажує камеру)")
     m.add_argument("--ffmpeg", default="ffmpeg", help="ffmpeg з libvmaf (інакше лише PSNR)")
     m.add_argument("--out", type=Path, required=True)

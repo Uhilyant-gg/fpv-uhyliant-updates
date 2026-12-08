@@ -1,4 +1,4 @@
-"""Read from the camera what a technician would otherwise type: ZeroTier IDs, the
+"""Read from the camera what a technician would otherwise type: the
 Starlink IPv6 address, firmware variant, flash size and free space.
 
 Only a fixed set of read-only commands is sent. Every parser tolerates a missing
@@ -13,11 +13,8 @@ import re
 import camera_outgoing
 import camera_setup as cs
 import majestic_config
-import zerotier_local as zt
 
 READ_ONLY_COMMANDS = {
-    "ztInfo": "zerotier-cli info",
-    "ztNetworks": "zerotier-cli listnetworks",
     "ipv6": "ip -6 -o addr show scope global",
     "release": "cat /etc/os-release",
     "mtd": "cat /proc/mtd",
@@ -77,31 +74,8 @@ def parse_video(codec: str, size: str, fps: str, bitrate: str, gop: str) -> dict
     return video
 
 
-def parse_zt_node(text: str) -> str:
-    match = re.search(r"^200 info ([0-9a-f]{10}) ", text, re.M)
-    return match.group(1) if match else ""
-
-
-def parse_zt_networks(text: str) -> list[dict]:
-    """Joined networks; the header line ("<nwid> <name> ...") is skipped."""
-    networks = []
-    for line in text.splitlines():
-        parts = line.split()
-        if len(parts) >= 6 and parts[:2] == ["200", "listnetworks"] and re.fullmatch(r"[0-9a-f]{16}", parts[2]):
-            networks.append({"id": parts[2], "status": parts[5] if len(parts) > 5 else ""})
-    return networks
-
-
-def pick_network(networks: list[dict]) -> str:
-    """The camera's network: the only one, or the only one that is up."""
-    if len(networks) == 1:
-        return networks[0]["id"]
-    up = [n for n in networks if n["status"] == "OK"]
-    return up[0]["id"] if len(up) == 1 else ""
-
-
 def parse_global_ipv6(text: str) -> list[str]:
-    """Public IPv6 addresses (not ZeroTier/ULA, not link-local)."""
+    """Public IPv6 addresses (not ULA, not link-local)."""
     found = []
     for match in re.finditer(r"inet6 ([0-9a-fA-F:]+)/\d+", text):
         try:
@@ -145,11 +119,7 @@ def read_facts(session) -> dict:
         code, output = session.run(READ_ONLY_COMMANDS[key])
         return output if code == 0 else ""
 
-    zt_info = run("ztInfo")
     facts = {
-        "ztInstalled": bool(zt_info),
-        "ztNode": parse_zt_node(zt_info),
-        "ztNetwork": pick_network(parse_zt_networks(run("ztNetworks"))) if zt_info else "",
         "ipv6": parse_global_ipv6(run("ipv6")),
         "flashMb": parse_flash_mb(run("mtd")),
         "freeKb": parse_free_kb(run("overlay")),
@@ -266,15 +236,4 @@ def summary(facts: dict) -> str:
         parts.append(f"флеш {facts['flashMb']} МБ")
     if facts.get("freeKb"):
         parts.append(f"вільно {facts['freeKb'] / 1024:.1f} МБ".replace(".", ","))
-    if str(facts.get("variant", "")).lower() != "uhyliant":
-        # Uhiles has WireGuard only, never ZeroTier (owner 10Б): not a missing part there.
-        parts.append("ZeroTier є" if facts.get("ztInstalled") else "ZeroTier немає")
     return " · ".join(parts)
-
-
-def valid_zt(facts: dict) -> tuple[str, str]:
-    """Network and node IDs from the facts if both are well-formed, else empty strings."""
-    try:
-        return zt.validate_network_id(facts.get("ztNetwork")), zt.validate_node_id(facts.get("ztNode"))
-    except ValueError:
-        return "", ""

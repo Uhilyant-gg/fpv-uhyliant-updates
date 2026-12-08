@@ -9,7 +9,7 @@ ColumnLayout {
  spacing: 6
  property bool copied: false
  Text { text: "Код запрошення для інших пілотів"; color: theme.textDim; font.pixelSize: 13 }
- // The code is never shown, only copied (owner, 2026-12-07: a WireGuard code is too long, ZeroTier's too).
+ // The code is never shown, only copied (owner, 2026-12-07: a WireGuard code is too long).
  RowLayout {
   spacing: 8
   Layout.fillWidth: true

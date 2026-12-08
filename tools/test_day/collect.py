@@ -135,7 +135,7 @@ def repo_version() -> str:
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Докази дня тестів: ПК, станція, камера (лише читає).")
     parser.add_argument("--label", default="check", help="коротка назва кроку, напр. bench-lan, after-flash")
-    parser.add_argument("--host", default="", help="адреса камери (LAN або ZeroTier)")
+    parser.add_argument("--host", default="", help="адреса камери (LAN або WireGuard)")
     parser.add_argument("--seconds", type=int, default=30, help="скільки секунд міряти процесор/температуру")
     parser.add_argument("--out", default="", help="папка для доказів (типово %%LOCALAPPDATA%%\\FPV-Uhyliant\\test-day)")
     parser.add_argument("--no-pc", action="store_true", help="лише камера (без мережі ПК, журналів, обладнання)")
@@ -161,11 +161,10 @@ def main(argv=None) -> int:
         load.start()
     station = {}
     if not args.no_pc:
-        print("ПК: станція, журнали, Windows, мережа, ZeroTier, обладнання…")
+        print("ПК: станція, журнали, Windows, мережа, обладнання…")
         station = pc.station(pc.station_base(), folder)
         write(folder, "pc/windows.json", pc.windows(), secrets)
         write(folder, "pc/network.json", pc.network(args.host), secrets)
-        write(folder, "pc/zerotier.json", pc.zerotier(), secrets)
         write(folder, "pc/ipv6.json", pc.ipv6(args.host), secrets)
         write(folder, "pc/hardware.json", pc.hardware(), secrets)
         write(folder, "pc/video_decoding.json", pc.video_decoding(), secrets)

@@ -6,6 +6,8 @@ from account import AccountRuntime, valid_email
 from changelog import HISTORY, Changelog
 from version import VERSION
 
+HUB_KEY = 'q8EDPH4Fs00QNRRzSdlsETdFkqaL6m0c5E7Qngyr4DA='
+
 
 class Devices:
     changed = None
@@ -65,7 +67,7 @@ def test_group_servers_need_the_account_password_and_e_mail(tmp_path):
 
     a = AccountRuntime(tmp_path / 'accounts.json')
     assert a.createLocal('Сокіл', '', '') == ''  # an account of 2.0.26: no password yet
-    code = invite_code.make('8056c2e21c000001', invite_code.new_secret())
+    code = invite_code.make_wireguard(invite_code.new_wireguard_secret(), HUB_KEY, ['203.0.113.5:51847'])
     assert 'пошту' in a.createServer('member', code)
     a.save('Сокіл', 's@x.com', '')
     assert 'пароль' in a.createServer('member', code)
@@ -161,7 +163,7 @@ def test_a_joined_server_shows_its_owner_and_state(tmp_path):
     path = tmp_path / 'accounts.json'
     a = AccountRuntime(path)
     a.createLocal('Орел', 'orel@example.com', '')
-    code = invite_code.make('8056c2e21c000001', invite_code.new_secret())
+    code = invite_code.make_wireguard(invite_code.new_wireguard_secret(), HUB_KEY, ['203.0.113.5:51847'])
     assert a.createAccount('member', 'Орел', 'orel@example.com', '', code) == ''
     member = next(s for s in a.servers if s['mode'] == 'member')
     assert member['statusLabel'] == 'чекає схвалення власника' and member['owner'] == ''

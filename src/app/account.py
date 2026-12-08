@@ -91,10 +91,6 @@ class AccountRuntime(QObject):
         self._dismissed = False
         self._last_created = ''
         self._in_flight = False
-        # server id → that own group's ZeroTier networks (set by groupServer): a code of an own group
-        # never makes a second record of it (owner, 2026-12-05: a duplicate's removal broke the group).
-        self.own_group_networks = lambda server_id: set()
-        self.this_node = lambda: ''  # this PC's ZeroTier node ID (set by groupServer)
         self.this_hub_key = lambda: ''  # this PC's WireGuard public key (set by main)
         self._registry = self._load(legacy_path)
         self._active = active or app_paths.active_id(self._registry)
@@ -548,40 +544,13 @@ class AccountRuntime(QObject):
         self.changed.emit()
         return ok
 
-    def own_code_reason(self, network):
-        """'' or why an invitation to this network makes no sense here: the group is already on this
-        station, or this PC is its server (owner, 2026-12-05)."""
-        same = self.server_using_network(network)
-        if same is not None:
-            name = (same.get('server') or {}).get('name') or ''
-            if same.get('mode') == 'owner':
-                return (
-                    'Це код запрошення вашої власної групи'
-                    + (' «' + name + '»' if name else '')
-                    + ' — вона вже є на цій станції. Код потрібен іншим станціям.'
-                )
-            return 'Ця станція вже в цій групі' + (' «' + name + '»' if name else '') + '.'
-        try:
-            node = str(self.this_node() or '').lower()
-        except Exception:
-            node = ''
-        if len(node) == 10 and str(network).lower().startswith(node):
-            # The group's network was made by this PC: it is the group's server itself.
-            return 'Цей комп’ютер — сервер цієї групи. Код запрошення потрібен іншим станціям.'
-        return ''
-
     def _code_reason(self, mode, code):
         import invite_code
 
         if mode != 'member':
             return ''
-        if invite_code.is_wireguard(code):
-            try:
-                return self.own_wireguard_reason(invite_code.parse_wireguard(code)['hubKey'])
-            except ValueError:
-                return ''
         try:
-            return self.own_code_reason(invite_code.parse(code)[0])
+            return self.own_wireguard_reason(invite_code.parse_wireguard(code)['hubKey'])
         except ValueError:
             return ''
 
@@ -604,35 +573,6 @@ class AccountRuntime(QObject):
         """Every server saved on this station, of every account."""
         return [x for p in self._people() for x in p.get('servers') or [] if isinstance(x, dict)]
 
-    def networks_of(self, s):
-        """The ZeroTier networks a saved server uses on this station."""
-        import invite_code
-
-        found = set()
-        if s.get('mode') == 'owner':
-            try:
-                found |= set(self.own_group_networks(s.get('id', '')) or ())
-            except Exception:
-                pass
-        server = s.get('server') or {}
-        for key in ('mainNetwork', 'lobbyNetwork'):
-            if server.get(key):
-                found.add(str(server[key]).lower())
-        if server.get('code'):
-            try:
-                found.add(invite_code.parse(server['code'])[0])
-            except ValueError:
-                pass
-        return {n for n in found if n}
-
-    def server_using_network(self, network, skip_id=''):
-        """The saved server (other than skip_id) that uses this ZeroTier network, or None."""
-        network = str(network or '').lower()
-        for s in self.all_servers():
-            if s.get('id') != skip_id and network and network in self.networks_of(s):
-                return s
-        return None
-
     def server_info(self):
         s = self._server()
         return dict(s.get('server') or {}) if s else {}
@@ -647,28 +587,18 @@ class AccountRuntime(QObject):
             return None, 'Невідомий вид сервера.'
         server = {}
         if mode == 'owner':
-            server = {'name': _clean(extra) or 'Моя група'}
+            server = {'name': _clean(extra) or 'Моя група', 'network': 'wireguard'}
         elif mode == 'member':
-            if invite_code.is_wireguard(extra):
-                # A WireGuard group (owner, 2026-12-07): the code is long and pasted, kept without spaces.
-                try:
-                    hub_key = invite_code.parse_wireguard(extra)['hubKey']
-                except ValueError:
-                    return None, 'Код запрошення неправильний. Перевірте його.'
-                reason = self.own_wireguard_reason(hub_key)
-                if reason:
-                    return None, reason
-                code = ''.join(str(extra).split()).upper()
-                server = {'code': code, 'status': 'pending', 'network': 'wireguard'}
-            else:
-                try:
-                    network, _secret = invite_code.parse(extra)
-                except ValueError:
-                    return None, 'Код запрошення неправильний. Перевірте його.'
-                reason = self.own_code_reason(network)
-                if reason:
-                    return None, reason
-                server = {'code': str(extra).strip().upper(), 'status': 'pending'}
+            # The group's code is long and pasted, kept without spaces.
+            try:
+                hub_key = invite_code.parse_wireguard(extra)['hubKey']
+            except ValueError:
+                return None, 'Код запрошення неправильний. Перевірте його.'
+            reason = self.own_wireguard_reason(hub_key)
+            if reason:
+                return None, reason
+            code = ''.join(str(extra).split()).upper()
+            server = {'code': code, 'status': 'pending', 'network': 'wireguard'}
         entry = {'id': uuid.uuid4().hex[:12], 'mode': mode, 'created': int(time.time())}
         if server:
             entry['server'] = server
@@ -701,14 +631,6 @@ class AccountRuntime(QObject):
         self._last_created = entry['id']
         self.changed.emit()
         return ''
-
-    @Slot(str, str, result=bool)
-    def setGroupNetwork(self, server_id, network):
-        """The network of a group this station creates («Мережа групи», owner 2026-12-07): 'zerotier' / 'wireguard'."""
-        s = self._server(server_id)
-        if s is None or s.get('mode') != 'owner' or network not in ('zerotier', 'wireguard'):
-            return False
-        return self.update_server_for(server_id, network=network)
 
     @Slot(str, result=str)
     def makeGroup(self, name):

@@ -10,12 +10,10 @@ our add-ons, nothing for the pilot to do), started at boot:
   said "not armed" (0) (armed or unknown: a drone maybe in the air keeps its video whatever happens), and only after the station was seen since boot, so a camera on the bench without a station is
   never rebooted in a loop.
 * 16 — Wi-Fi off after ARM: the camera's Wi-Fi is switched off while armed (less heat and radio noise near
-  the video), unless the station or the camera's default route (ZeroTier over Wi-Fi) goes through that
-  Wi-Fi; back on after disarm.
+  the video), unless the station or the camera's default route goes through that Wi-Fi; back on after disarm.
 * the camera forgets the operator at power-on (owner, 2026-12-05, option «А»): an early boot script clears the
-  station's address from the video settings (the station writes it again after every connection, through
-  ZeroTier) and keeps ZeroTier's memory of the other side's internet addresses in RAM only. What stays on the
-  camera: its ZeroTier identity and network (to find the station again) and its own password.
+  station's address from the video settings (the station writes it again after every connection). What stays on
+  the camera: its own password.
 * 15 — a read-only integrity check on request («Обладнання» → «Камера» → «⋯» → «Перевірити камеру»):
   firmware, free space, video service, our guard, file system errors, temperature.
 
@@ -62,7 +60,7 @@ while true; do
   [ -n "$seen" ] && [ -n "$now" ] || continue
   age=$((now - seen))
   [ $age -lt 0 ] && age=0
-  # 16: Wi-Fi off while armed, unless the station or the default route (ZeroTier) comes through it.
+  # 16: Wi-Fi off while armed, unless the station or the default route comes through it.
   if [ -d /sys/class/net/wlan0 ]; then
     via_wifi=0
     [ -n "$station" ] && ip route get "$station" 2>/dev/null | grep -q "dev wlan0" && via_wifi=1
@@ -98,7 +96,7 @@ esac
 """
 
 OUTGOING_CLEAR = camera_outgoing.CLEAR_COMMAND
-# Before the network, ZeroTier and the video start: nothing that leads to the operator survives a power-off.
+# Before the network and the video start: nothing that leads to the operator survives a power-off.
 FORGET_SCRIPT = f"""#!/bin/sh
 # FPV Uhyliant: the camera forgets where the station is (installed by the station; do not edit).
 case "$1" in
@@ -106,14 +104,6 @@ case "$1" in
     # The station's address for the video: the station writes it again after every connection.
     # majestic's outgoing.servers (2026-08+): no «outgoing:» section = the camera publishes nowhere.
     {OUTGOING_CLEAR}
-    # ZeroTier's memory of the other side's internet addresses: in RAM only.
-    for d in /var/lib/zerotier-one /etc/zerotier-one /root/.zerotier-one; do
-      [ -d "$d" ] || continue
-      grep -q " $d/peers.d tmpfs" /proc/mounts && continue
-      rm -rf "$d/peers.d"
-      mkdir -p "$d/peers.d"
-      mount -t tmpfs -o size=512k tmpfs "$d/peers.d"
-    done
     rm -f {NOTE}
     ;;
 esac

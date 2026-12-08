@@ -34,19 +34,12 @@ station_backup.StationBackup._protect_change = lambda self: True
 original_station = backend.Station
 backend.Station = lambda: original_station(QSettings(str(root / 'settings.ini'), QSettings.IniFormat))
 updater_engine.Updater.check = lambda self: None
-reachable = {'192.168.1.10': 7, '2001:db8::10': 55, 'fd80:56c2:e21c:0:199:9389:e92c:eee5': 41}
-class FakeZeroTier:
-    def snapshot(self):
-        return {'service': 'ok', 'nodeId': 'a1b2c3d4e5', 'networks': {'8056c2e21c000001': {'status': 'OK', 'name': ''}},
-                'peers': {'89e92ceee5': {'latency': 41, 'direct': True}}}
-    def join(self, network):
-        return True
+reachable = {'192.168.1.10': 7, '2001:db8::10': 55}
 runtimes = []
 original_init = connections_runtime.ConnectionsRuntime.__init__
 def init(self, *args, **kwargs):
     kwargs['prober'] = lambda host, port: reachable.get(host)
     kwargs['run_async'] = False
-    kwargs['zerotier'] = FakeZeroTier()
     kwargs['listen'] = False
     kwargs['camera_setup'] = None
     kwargs['camera_inspect'] = None

@@ -68,25 +68,11 @@ Item {
     property bool asking: false
     property string error: ""
     readonly property var info: account.localSummary
-    // The group needs ZeroTier: the station sets it up first and then creates the group by itself.
-    property bool waitingZt: false
-    readonly property bool ztReady: connectionsRuntime.zerotierState === "ok" || connectionsRuntime.zerotierState === "offline"
+    // The group's network is WireGuard (this PC is its hub): the station sets it up by itself.
     function create() {
-     if (makeNetwork.choice === "wireguard") {  // no ZeroTier at all (owner, 2026-12-07)
-      error = groupServer.makeGroupWith(groupName.text, "wireguard")
-      if (error === "") asking = false
-      return
-     }
-     if (!ztReady && zerotierSetup.canInstall) {
-      waitingZt = true
-      if (zerotierSetup.state !== "downloading" && zerotierSetup.state !== "installing") zerotierSetup.fix(connectionsRuntime.zerotierState)
-      return
-     }
-     error = groupServer.makeGroupWith(groupName.text, "zerotier")
+     error = groupServer.makeGroup(groupName.text)
      if (error === "") asking = false
     }
-    onZtReadyChanged: if (ztReady && waitingZt) { waitingZt = false; create() }
-    Timer { interval: 3000; repeat: true; running: local.waitingZt; onTriggered: connectionsRuntime.refresh() }
     Text { text: "Що на цьому сервері"; color: theme.text; font.pixelSize: 14; font.bold: true; Layout.topMargin: 4 }
     Text {
      objectName: "localSummary"
@@ -103,8 +89,7 @@ Item {
      Text { text: "Ця станція стане сервером групи: інші пілоти приєднаються за кодом, пристрої й пресети залишаться."; color: theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
      Button { objectName: "makeGroupStart"; text: "Зробити сервером групи"; enabled: !account.inFlight; Layout.preferredHeight: theme.target; onClicked: { local.error = ""; local.asking = true } }
     }
-    Text { visible: local.asking; text: "Мережа групи"; color: theme.text; font.pixelSize: 14; font.bold: true }
-    GroupNetworkChoice { id: makeNetwork; objectName: "makeGroupNetwork"; visible: local.asking; Layout.fillWidth: true }
+    GroupReach { objectName: "makeGroupReach"; visible: local.asking; Layout.fillWidth: true }
     RowLayout {
      visible: local.asking
      Layout.fillWidth: true
@@ -113,12 +98,11 @@ Item {
      Button {
       objectName: "makeGroupConfirm"
       text: "Створити групу"
-      enabled: !account.inFlight && !(local.waitingZt && zerotierSetup.state !== "failed")
+      enabled: !account.inFlight
       Layout.preferredHeight: theme.target
       onClicked: local.create()
      }
     }
-    Text { visible: local.waitingZt; text: "Спершу налаштовую ZeroTier. " + zerotierSetup.message; color: zerotierSetup.state === "failed" ? theme.bad : theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
     Text { visible: local.error !== ""; text: local.error; color: theme.bad; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
    }
    RowLayout {
@@ -130,12 +114,10 @@ Item {
      onClicked: { if (groupServer.role === "owner") groupServer.retryCreate(""); else groupServer.retryJoin("") }
     }
    }
-   // The group's network: ZeroTier on this PC, with a fix when the station cannot keep it working; a WireGuard group:
-   // its hub works or does not answer (owner, 2026-12-07: WireGuard visible, not silent).
-   ZeroTierStatus { objectName: "groupZerotier"; visible: groupServer.role !== "" && groupServer.networkKind !== "wireguard"; Layout.fillWidth: true }
+   // The group's network: its WireGuard hub works or does not answer (owner, 2026-12-07: visible, not silent).
    RowLayout {
     objectName: "groupWireguard"
-    visible: groupServer.role !== "" && groupServer.networkKind === "wireguard"
+    visible: groupServer.role !== ""
     Layout.fillWidth: true
     spacing: 8
     Rectangle { Layout.preferredWidth: 10; Layout.preferredHeight: 10; radius: 5; color: groupServer.wireguardState === "ok" ? theme.ok : (groupServer.wireguardState === "bad" ? theme.bad : theme.textDim) }
@@ -149,92 +131,6 @@ Item {
      visible: groupServer.role === "owner" && typeof wireguardHub !== "undefined" && (wireguardHub.state === "absent" || wireguardHub.state === "failed") && wireguardHub.canInstall
      text: "Налаштувати WireGuard"
      onClicked: wireguardHub.install()
-    }
-   }
-   // Switching the group's network (owner, 2026-12-07, point 5): every station follows by itself; the old network
-   // stays until all have moved. WireGuard only where this PC can be reached (the station checks it first).
-   ColumnLayout {
-    id: netSwitch
-    objectName: "groupNetworkSwitch"
-    visible: groupServer.role === "owner" && groupServer.status === "ready"
-    Layout.fillWidth: true
-    spacing: 6
-    property bool asking: false
-    property bool waitingZt: false
-    property string error: ""
-    readonly property string target: groupServer.networkKind === "wireguard" ? "zerotier" : "wireguard"
-    readonly property string targetName: target === "wireguard" ? "WireGuard" : "ZeroTier"
-    readonly property var reach: typeof wireguardHub !== "undefined" && wireguardHub !== null ? (wireguardHub.groupReach || ({})) : ({})
-    readonly property bool ztReady: connectionsRuntime.zerotierState === "ok" || connectionsRuntime.zerotierState === "offline"
-    function go() {
-     error = ""
-     if (target === "zerotier" && !ztReady && zerotierSetup.canInstall) {
-      waitingZt = true
-      if (zerotierSetup.state !== "downloading" && zerotierSetup.state !== "installing") zerotierSetup.fix(connectionsRuntime.zerotierState)
-      return
-     }
-     error = groupServer.switchNetwork(target)
-     asking = false
-    }
-    onZtReadyChanged: if (ztReady && waitingZt) { waitingZt = false; go() }
-    Timer { interval: 3000; repeat: true; running: netSwitch.waitingZt; onTriggered: connectionsRuntime.refresh() }
-    RowLayout {
-     visible: !netSwitch.asking
-     Layout.fillWidth: true
-     Text {
-      // The WireGuard line above already names the network; ZeroTier's own line does not.
-      text: (groupServer.networkKind === "wireguard" ? "" : "Мережа групи: ZeroTier")
-        + (groupServer.stationsMoving > 0 ? (groupServer.networkKind === "wireguard" ? "Ще" : " · ще") + " не перейшли на нову мережу станцій: " + groupServer.stationsMoving + " (стара працює, доки всі не перейдуть)" : "")
-      color: theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
-     }
-     Button {
-      objectName: "groupNetworkSwitchStart"
-      text: "Змінити на " + netSwitch.targetName
-      enabled: !account.inFlight && !groupServer.switching
-      flat: true
-      onClicked: { netSwitch.error = ""; netSwitch.asking = true; if (netSwitch.target === "wireguard" && typeof wireguardHub !== "undefined") wireguardHub.checkGroupReach() }
-     }
-    }
-    Text {
-     visible: netSwitch.asking
-     text: netSwitch.target === "wireguard"
-       ? "Група перейде на WireGuard: ZeroTier більше не потрібен. Станції пілотів перейдуть самі; через інтернет літатимуть лише камери з прошивкою Uhiles. Старий код запрошення перестане діяти."
-       : "Група перейде на ZeroTier: на кожному ПК групи буде ZeroTier (Windows один раз попросить дозвіл). Станції пілотів перейдуть самі. Старий код запрошення перестане діяти."
-     color: theme.text; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
-    }
-    Text {
-     objectName: "groupNetworkSwitchReach"
-     visible: netSwitch.asking && netSwitch.target === "wireguard"
-     text: !netSwitch.reach.state || netSwitch.reach.state === "checking" ? "⏳ Перевіряю, чи досяжний цей ПК з інтернету…"
-       : (netSwitch.reach.ok ? "✓ Працюватиме тут: " + netSwitch.reach.message : "✗ Тут не працюватиме: " + netSwitch.reach.message)
-     color: netSwitch.reach.ok ? theme.ok : (netSwitch.reach.state === "checking" || !netSwitch.reach.state ? theme.textDim : theme.bad)
-     font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true
-    }
-    RowLayout {
-     visible: netSwitch.asking
-     Layout.alignment: Qt.AlignRight
-     Button { text: "Скасувати"; flat: true; onClicked: { netSwitch.asking = false; netSwitch.waitingZt = false } }
-     Button {
-      objectName: "groupNetworkSwitchConfirm"
-      text: "Перейти на " + netSwitch.targetName
-      enabled: !account.inFlight && (netSwitch.target === "zerotier" ? !(netSwitch.waitingZt && zerotierSetup.state !== "failed") : netSwitch.reach.ok === true)
-      onClicked: netSwitch.go()
-     }
-    }
-    Text { visible: netSwitch.waitingZt; text: "Спершу налаштовую ZeroTier. " + zerotierSetup.message; color: zerotierSetup.state === "failed" ? theme.bad : theme.textDim; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
-    Text { visible: netSwitch.error !== ""; text: netSwitch.error; color: theme.bad; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
-   }
-   // The server is moving to this station: the owner offered it.
-   Rectangle {
-    visible: groupServer.transferOffered
-    Layout.fillWidth: true
-    implicitHeight: transferRow.implicitHeight + 20
-    radius: 10; color: theme.warnTint; border.color: theme.warn
-    RowLayout {
-     id: transferRow
-     anchors.fill: parent; anchors.margins: 10
-     Text { text: "Власник передає вам сервер групи. Ця станція стане сервером; інші пілоти й пристрої перейдуть самі."; color: theme.text; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
-     Button { objectName: "transferAccept"; text: "Прийняти сервер"; onClicked: groupServer.acceptTransfer() }
     }
    }
    RowLayout {
@@ -273,16 +169,9 @@ Item {
      required property var modelData
      Layout.fillWidth: true
      Text { text: modelData.callsign + (modelData.role === "owner" ? " · сервер" : "") + (modelData.stationName ? " · " + modelData.stationName : ""); color: theme.textDim; font.pixelSize: 13; Layout.fillWidth: true; elide: Text.ElideRight }
-     Button { visible: modelData.role !== "owner" && groupServer.canTransfer; text: "Передати сервер"; flat: true; onClicked: groupServer.offerTransfer(modelData.nodeId)
-      ToolTip.visible: hovered; ToolTip.text: "Сервер групи переїде на цю станцію; пілоти й пристрої перейдуть самі" }
      Button { visible: modelData.role !== "owner"; text: "Відключити станцію"; flat: true; onClicked: groupServer.removeMember(modelData.nodeId)
       ToolTip.visible: hovered; ToolTip.text: "Ця станція одразу втратить доступ до мережі групи (наприклад, якщо ноутбук загублено)" }
     }
-   }
-   RowLayout {
-    visible: groupServer.transferTo !== ""
-    Text { text: "Чекаємо, поки " + groupServer.transferTo + " прийме сервер групи."; color: theme.warn; font.pixelSize: 13; Layout.fillWidth: true }
-    Button { text: "Скасувати"; flat: true; onClicked: groupServer.cancelTransfer() }
    }
   }
   // Leaving the current server (a member), deleting the own group (the owner) or removing the local
@@ -297,7 +186,7 @@ Item {
    property bool asking: false
    readonly property string what: account.mode === "owner" ? "Видалити сервер групи" : (account.mode === "member" ? "Вийти з сервера" : "Видалити локальний сервер")
    readonly property string consequence: account.mode === "owner"
-     ? "Група зникне: пілоти й станції групи втратять доступ до її мережі, спільні пристрої й пресети. Щоб група жила далі, спершу передайте сервер іншій станції."
+     ? "Група зникне: пілоти й станції групи втратять доступ до її мережі, спільні пристрої й пресети."
      : (account.mode === "member"
        ? "Станція вийде з мережі групи. Камери й налаштування лишаються на сервері групи — повернутися можна за кодом запрошення."
        : "Камери цього сервера зникнуть зі станції (вони збережуться окремою папкою на диску). Акаунт лишається.")

@@ -25,12 +25,9 @@ if ($LASTEXITCODE -ne 0) { python -m pip install --quiet ziglang }
 python (Join-Path $tools "build_agent.py")
 python (Join-Path $tools "build_agent.py") --x86
 if ($LASTEXITCODE -ne 0) { Write-Host "Не вдалося зібрати агента" -ForegroundColor Red; exit 1 }
-# ZeroTier 1.14.2 для камери (станція ставить його сама; один раз, кілька хвилин).
-python (Join-Path $tools "build_zerotier.py")
-if ($LASTEXITCODE -ne 0) { Write-Host "Не вдалося зібрати ZeroTier для камери" -ForegroundColor Red; exit 1 }
 
-# 2. У WSL потрібні python3-paramiko і qemu-user-static (ARM-програми станції на камері; busybox камера бере сама).
-wsl.exe -d $Distro -u root -- sh -c "python3 -c 'import paramiko' 2>/dev/null && command -v qemu-arm-static >/dev/null || (apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q python3-paramiko qemu-user-static)"
+# 2. У WSL потрібен python3-paramiko (busybox камера бере сама).
+wsl.exe -d $Distro -u root -- sh -c "python3 -c 'import paramiko' 2>/dev/null || (apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q python3-paramiko)"
 
 # 3. Камера: консоль у цьому вікні («допомога» — список команд, «вихід» — вимкнути).
 $wslTools = (wsl.exe -d $Distro wslpath -a ($tools -replace "\\", "/")).Trim()

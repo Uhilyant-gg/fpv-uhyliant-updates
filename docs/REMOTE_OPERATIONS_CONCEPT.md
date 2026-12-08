@@ -3,6 +3,10 @@
 This records decisions agreed with the product owner, so later work builds on them.
 "Done" marks what is in the station today; everything else is planned.
 
+**ZeroTier removed (owner, 2026-12-08):** the station has no ZeroTier any more. Groups are WireGuard only (the group
+PC is the hub; members and Uhiles cameras are its clients); every ZeroTier part below is history, kept for the
+reasons behind later decisions.
+
 ## Hardware path
 - OpenIPC camera (mainly SigmaStar SSC30KQ; other models possible).
 - The flight controller is wired to the camera (MAVLink or CRSF/MSP, chosen automatically or by the

@@ -314,7 +314,7 @@ class StarlinkRuntime(QObject):
             return
         host = self._host()
         if not host:
-            self._apply({"error": "Антену видно лише через ZeroTier або локальну мережу камери"})
+            self._apply({"error": "Антену видно лише через WireGuard або локальну мережу камери"})
             return
         self._busy = True
 

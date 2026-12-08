@@ -14,7 +14,7 @@ A preset goes into the camera without a pause in the picture (owner, 2026-12-02)
   bitrate, frames and full-frame interval, which the streamer changes on the fly;
 - then the station reads back what the camera holds.
 In flight this goes through a connection the station can log in to the camera on (local or
-ZeroTier); over a static IP or Starlink's public address the camera sends video only.
+WireGuard); over a static IP or Starlink's public address the camera sends video only.
 Only fixed, validated values ever go into the commands.
 
 «Захист від втрат» (owner, 2026-12-05): every preset says whether the camera adds spare packets to the video
@@ -138,7 +138,7 @@ MESSAGES = {
     "bitrate": "Бітрейт {mbps} Мбіт/с застосовано в камері",
     "busy": "Камера ще застосовує попередню зміну",
     "no-camera": "Камеру не вибрано",
-    "unreachable": "Камера недоступна для керування: потрібне підключення через локальну мережу або ZeroTier",
+    "unreachable": "Камера недоступна для керування: потрібне підключення через локальну мережу або WireGuard",
     "empty": "Цей слот порожній. Задайте пресет у налаштуваннях пресетів відео.",
     "invalid": "Перевірте значення пресета",
     "too-fast": "1920×1080 — щонайбільше 60 к/с (так уміє сенсор камери)",

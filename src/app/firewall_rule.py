@@ -13,7 +13,7 @@ import sys
 
 RULE = "FPV Uhyliant - camera flashing (TFTP)"
 # Owner, 2026-12-05: the camera's video over UDP (RTP from the camera, or pushed to this PC). From any address:
-# the camera may come over ZeroTier, IPv6 or the internet; only this program, only UDP, only inbound.
+# the camera may come over WireGuard, IPv6 or the internet; only this program, only UDP, only inbound.
 VIDEO_RULE = "FPV Uhyliant - camera video (UDP)"
 
 

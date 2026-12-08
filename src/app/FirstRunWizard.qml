@@ -6,10 +6,9 @@ import QtQuick.Layouts
 // Account (first start, or "＋ Додати акаунт"): welcome (first start only), call sign, e-mail and the
 // password twice, done. No server here: the first account of a station works locally with the data
 // the station already had; servers are added in "Сервери".
-// Server ("＋ Додати сервер"): kind (locally / own group server / join), «Мережа групи» for an own group (ZeroTier or
-// WireGuard, with the station's hint, owner 2026-12-07), ZeroTier (only when the group uses it and it is missing; the
-// station installs it), the group's name or the invitation code (its kind decides the network of a joined group),
-// starting the group, done. No password: the group servers know the pilot by the account.
+// Server ("＋ Додати сервер"): kind (locally / own group server / join), the group's name (with the station's check
+// that this PC can be reached from the internet: the group's network is WireGuard, this PC its hub) or the
+// invitation code, starting the group, done. No password: the group servers know the pilot by the account.
 Popup {
  id: root
  objectName: "firstRunWizard"
@@ -21,22 +20,14 @@ Popup {
  property string error: ""
  property string newPassword: ""
  readonly property bool server: flow === "server" && choice !== "local"
- property string netChoice: "zerotier"
- readonly property bool wgCode: /^\s*W/i.test(codeField.text)
- // ZeroTier is needed only by a ZeroTier group (an own one chosen so, or a code of one).
- readonly property bool needsZt: choice === "owner" ? netChoice === "zerotier" : (choice === "member" && !wgCode)
- readonly property bool zerotierReady: connectionsRuntime.zerotierState === "ok" || connectionsRuntime.zerotierState === "offline"
  readonly property var pages: flow === "account"
    ? (addMode ? ["account", "done"] : ["welcome", "account", "done"])
-   : (!server ? ["kind", "done"]
-      : (choice === "owner"
-         ? ["kind", "groupnet"].concat(needsZt && (!zerotierReady || page === "zerotier") ? ["zerotier"] : []).concat(["details", "network", "done"])
-         : ["kind", "details"].concat(needsZt && (!zerotierReady || page === "zerotier") ? ["zerotier"] : []).concat(["network", "done"])))
- readonly property var titles: ({welcome: "Вітання", account: "Акаунт", kind: "Сервер", groupnet: "Мережа групи", zerotier: "ZeroTier", details: "Дані", network: "Запуск", done: "Готово"})
+   : (!server ? ["kind", "done"] : ["kind", "details", "network", "done"])
+ readonly property var titles: ({welcome: "Вітання", account: "Акаунт", kind: "Сервер", details: "Дані", network: "Запуск", done: "Готово"})
  readonly property int index: pages.indexOf(page)
  // «Мережа»: the group is still being created or joined (owner, «Тести 2.0.50» test 5: «Далі» went on mid-step);
  // «Далі» waits until the step has finished, with success or an error.
- readonly property bool groupBusy: page === "network" && ["creating", "joining", "moving"].indexOf(groupServer.status) >= 0
+ readonly property bool groupBusy: page === "network" && ["creating", "joining"].indexOf(groupServer.status) >= 0
  modal: true
  closePolicy: Popup.NoAutoClose
  anchors.centerIn: Overlay.overlay
@@ -61,7 +52,7 @@ Popup {
   flow = "server"
   addMode = true
   page = "kind"
-  choice = "local"; error = ""; netChoice = "zerotier"
+  choice = "local"; error = ""
   groupField.text = ""
   codeField.text = ""
   open()
@@ -72,10 +63,8 @@ Popup {
   error = ""
   if (page === "welcome") page = "account"
   else if (page === "account") createPerson()
-  else if (page === "kind") { if (!server) createServer(); else page = choice === "owner" ? "groupnet" : "details" }
-  else if (page === "groupnet") { netChoice = groupNetChoice.choice; page = needsZt && !zerotierReady ? "zerotier" : "details" }
-  else if (page === "zerotier") { if (choice === "owner") page = "details"; else createServer() }
-  else if (page === "details") { if (needsZt && !zerotierReady) page = "zerotier"; else createServer() }
+  else if (page === "kind") { if (!server) createServer(); else page = "details" }
+  else if (page === "details") createServer()
   else if (page === "network") { if (!groupBusy) page = "done" }
   else finish()
  }
@@ -109,22 +98,11 @@ Popup {
   var extra = choice === "owner" ? groupField.text : (choice === "member" ? codeField.text : "")
   error = account.createServer(choice, extra)
   if (error !== "") return
-  if (choice === "owner") account.setGroupNetwork(account.lastCreatedId, netChoice)
   // The group is set up now; the group servers know the pilot by the account.
   if (server) groupServer.setUp(account.lastCreatedId, "")
   page = server ? "network" : "done"
  }
  onClosed: newPassword = ""
- onZerotierReadyChanged: if (zerotierReady && page === "zerotier") next()
- // While waiting for ZeroTier to be installed, look again every few seconds.
- Timer { interval: 3000; repeat: true; running: root.opened && root.page === "zerotier" && !root.zerotierReady; onTriggered: connectionsRuntime.refresh() }
- // ZeroTier is installed, started and opened to the station by itself (Windows asks once, "Так").
- function fixZeroTier() {
-  if (!zerotierReady && zerotierSetup.canInstall && zerotierSetup.state === "")
-   zerotierSetup.fix(connectionsRuntime.zerotierState)
- }
- onPageChanged: if (page === "zerotier") fixZeroTier()
-
  contentItem: ColumnLayout {
   spacing: 16
   RowLayout {
@@ -227,49 +205,6 @@ Popup {
    }
   }
 
-  // «Мережа групи»: ZeroTier or WireGuard, the station's hint (an own group only; a joined one follows its code).
-  ColumnLayout {
-   objectName: "wizardGroupNetwork"
-   visible: root.page === "groupnet"
-   spacing: 10
-   Text { text: "Мережа групи"; color: theme.text; font.pixelSize: 22; font.bold: true }
-   Text { text: "Через що станції й дрони групи з’єднуються з цим ПК через інтернет. Станція сама перевірила, що працюватиме тут."; color: theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
-   GroupNetworkChoice { id: groupNetChoice; visible: root.page === "groupnet"; Layout.fillWidth: true }
-  }
-
-  // ZeroTier: only for a group server, and only while it is missing.
-  ColumnLayout {
-   objectName: "wizardZeroTier"
-   visible: root.page === "zerotier"
-   spacing: 10
-   Text { text: "ZeroTier"; color: theme.text; font.pixelSize: 22; font.bold: true }
-   Text {
-    text: root.zerotierReady
-     ? "✓ ZeroTier працює на цьому комп’ютері. Можна продовжувати."
-     : (zerotierSetup.canInstall
-        ? "Для мережі групи потрібен ZeroTier. Станція сама встановить його, запустить і налаштує — Windows один раз попросить дозвіл, натисніть «Так»."
-        : "Для мережі групи потрібна програма ZeroTier. Встановіть її з сайту ZeroTier.")
-    color: root.zerotierReady ? theme.ok : theme.text
-    font.pixelSize: 15; wrapMode: Text.WordWrap; Layout.fillWidth: true
-   }
-   RowLayout {
-    visible: !root.zerotierReady && (zerotierSetup.state === "failed" || !zerotierSetup.canInstall)
-    spacing: 10
-    Button {
-     objectName: "wizardInstallZeroTier"
-     visible: zerotierSetup.canInstall
-     text: "Налаштувати ZeroTier"; font.bold: true
-     Layout.preferredHeight: theme.target
-     onClicked: zerotierSetup.fix(connectionsRuntime.zerotierState)
-     background: Rectangle { radius: theme.radius; color: parent.enabled ? (parent.hovered ? theme.accentHover : theme.accent) : theme.surface2 }
-     contentItem: Text { text: parent.text; font: parent.font; color: theme.onAccent; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-    }
-    Button { objectName: "wizardZeroTierSite"; text: "Відкрити сайт ZeroTier"; flat: true; Layout.preferredHeight: theme.target; onClicked: zerotierSetup.openSite() }
-   }
-   Text { visible: zerotierSetup.message !== "" && !root.zerotierReady; text: zerotierSetup.message; color: zerotierSetup.state === "failed" ? theme.bad : theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
-   Text { visible: !root.zerotierReady; text: "Станція сама перевіряє кожні кілька секунд і продовжить, щойно ZeroTier запрацює."; color: theme.textFaint; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
-  }
-
   // Server details: the group's name or the invitation code.
   ColumnLayout {
    visible: root.page === "details"
@@ -281,8 +216,9 @@ Popup {
     Text { visible: root.choice === "owner"; text: "Назва групи"; color: theme.text; font.pixelSize: 14 }
     TextField { id: groupField; visible: root.choice === "owner"; objectName: "wizardGroup"; placeholderText: "Наприклад, Група Схід"; maximumLength: 40; Layout.fillWidth: true }
     Text { visible: root.choice === "member"; text: "Код запрошення"; color: theme.text; font.pixelSize: 14 }
-    TextField { id: codeField; visible: root.choice === "member"; objectName: "wizardCode"; placeholderText: "XXXXX-XXXXX-XXXXX-XXXXX"; maximumLength: 400; font.family: "monospace"; Layout.fillWidth: true }
+    TextField { id: codeField; visible: root.choice === "member"; objectName: "wizardCode"; placeholderText: "Вставте код запрошення (W…)"; maximumLength: 400; font.family: "monospace"; Layout.fillWidth: true }
    }
+   GroupReach { objectName: "wizardGroupReach"; visible: root.page === "details" && root.choice === "owner"; Layout.fillWidth: true }
   }
 
   // Network (group server only)
@@ -341,7 +277,7 @@ Popup {
    }
    Button {
     objectName: "wizardBack"
-    visible: root.page === "account" && !root.addMode || root.page === "zerotier" || root.page === "details" || root.page === "groupnet"
+    visible: root.page === "account" && !root.addMode || root.page === "details"
     text: "‹ Назад"; flat: true
     Layout.preferredHeight: theme.target
     onClicked: root.back()
@@ -350,7 +286,7 @@ Popup {
    PrimaryButton {
     objectName: "wizardNext"
     big: false
-    enabled: (root.page !== "zerotier" || root.zerotierReady) && !root.groupBusy
+    enabled: !root.groupBusy
     text: root.page === "welcome" ? "Почати"
       : (root.page === "account" ? "Створити акаунт"
       : (root.page === "details" || (root.page === "kind" && !root.server) ? "Додати сервер"

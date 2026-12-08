@@ -172,7 +172,7 @@ def test_types_for_qml(runtime):
         "Локальна мережа",
         "Адреса камери",
         "Адреса станції",
-        "Через ZeroTier",
+        "Через WireGuard",
     ]
     assert all(t["hint"] for t in runtime.types)
     assert [t["needsAddress"] for t in runtime.types] == [False, True, True, True]
@@ -205,99 +205,6 @@ def test_clear_address_unselects_and_forgets(runtime, tmp_path):
     assert runtime.statuses["c1"]["starlink"]["state"] == "unconfigured"
     assert json.loads((tmp_path / "c.json").read_text()) == {}
     runtime.clearAddress("c1", "static")  # nothing saved: no error
-
-
-class FakeZeroTier:
-    def __init__(self):
-        self.state = {
-            "service": "ok",
-            "nodeId": "a1b2c3d4e5",
-            "networks": {"8056c2e21c000001": {"status": "OK", "name": ""}},
-            "peers": {"89e92ceee5": {"latency": 40, "direct": True}},
-        }
-        self.joined = []
-
-    def snapshot(self):
-        return self.state
-
-    def join(self, network):
-        self.joined.append(network)
-        self.state["networks"][network] = {"status": "REQUESTING_CONFIGURATION", "name": ""}
-        return True
-
-
-@pytest.fixture
-def zt_runtime(tmp_path):
-    prober = Prober()
-    zerotier = FakeZeroTier()
-    rt = ConnectionsRuntime(
-        FakeDevices(), cp.ConnectionStore(tmp_path / "c.json"), prober=prober, run_async=False, zerotier=zerotier
-    )
-    rt.prober, rt.zerotier = prober, zerotier
-    return rt
-
-
-CAMERA_ZT = "fd80:56c2:e21c:0:199:9389:e92c:eee5"
-
-
-def test_zerotier_needs_network_and_node(zt_runtime):
-    assert zt_runtime.statuses["c1"]["cloud"]["label"] == "вказати мережу"
-    assert not zt_runtime.setZeroTier("c1", "bad", "89e92ceee5")
-    assert not zt_runtime.setZeroTier("c1", "8056c2e21c000001", "")
-    assert zt_runtime.zerotierNetworkFor("c1") == ""
-
-
-def test_zerotier_camera_reachable_directly(zt_runtime, tmp_path):
-    zt_runtime.prober.reachable[CAMERA_ZT] = 44
-    assert zt_runtime.setZeroTier("c1", "8056C2E21C000001", "89E92CEEE5")
-    assert zt_runtime.statuses["c1"]["cloud"] == cp.status_entry("available", 44, "44 мс · напряму")
-    assert zt_runtime.zerotierState == "ok"
-    assert zt_runtime.zerotierNodeId == "a1b2c3d4e5"
-    zt_runtime.select("c1", "cloud")
-    assert zt_runtime.canFly("c1")
-    assert zt_runtime.host_for({"id": "c1", "host": "192.168.1.10"}) == CAMERA_ZT
-    saved = json.loads((tmp_path / "c.json").read_text())
-    assert saved == {
-        "c1": {"chosen": "cloud", "ztNetwork": "8056c2e21c000001", "ztNode": "89e92ceee5", "ztSource": "manual"}
-    }
-    assert cp.ConnectionStore(tmp_path / "c.json").load() == saved
-
-
-def test_zerotier_relayed_path_is_labelled(zt_runtime):
-    zt_runtime.zerotier.state["peers"]["89e92ceee5"]["direct"] = False
-    zt_runtime.prober.reachable[CAMERA_ZT] = 120
-    zt_runtime.setZeroTier("c1", "8056c2e21c000001", "89e92ceee5")
-    assert zt_runtime.statuses["c1"]["cloud"]["label"] == "120 мс · через сервер"
-
-
-def test_selecting_zerotier_joins_the_camera_network_and_waits_for_permission(zt_runtime):
-    zt_runtime.zerotier.state["networks"] = {}
-    zt_runtime.setZeroTier("c1", "8056c2e21c000001", "89e92ceee5")
-    assert zt_runtime.statuses["c1"]["cloud"]["label"] == "не в мережі"
-    zt_runtime.select("c1", "cloud")
-    assert zt_runtime.zerotier.joined == ["8056c2e21c000001"]
-    assert zt_runtime.statuses["c1"]["cloud"]["label"] == "чекає дозволу"
-    assert not zt_runtime.canFly("c1")
-
-
-@pytest.mark.parametrize(
-    "service,label",
-    [("missing", "встановіть ZeroTier"), ("stopped", "ZeroTier вимкнено"), ("no-access", "немає доступу")],
-)
-def test_zerotier_service_problems_are_shown_on_the_card(zt_runtime, service, label):
-    zt_runtime.zerotier.state = {"service": service, "nodeId": "", "networks": {}, "peers": {}}
-    zt_runtime.setZeroTier("c1", "8056c2e21c000001", "89e92ceee5")
-    assert zt_runtime.statuses["c1"]["cloud"]["label"] == label
-    assert zt_runtime.zerotierText
-
-
-def test_clearing_zerotier_unselects(zt_runtime):
-    zt_runtime.prober.reachable[CAMERA_ZT] = 44
-    zt_runtime.setZeroTier("c1", "8056c2e21c000001", "89e92ceee5")
-    zt_runtime.select("c1", "cloud")
-    assert zt_runtime.setZeroTier("c1", "", "")
-    assert zt_runtime.selected.get("c1") != "cloud"
-    assert zt_runtime.statuses["c1"]["cloud"]["label"] == "вказати мережу"
 
 
 class Clock:
@@ -494,9 +401,6 @@ def test_grey_address_is_shown_on_the_card(setup_runtime):
 
 FACTS = {
     "state": "read",
-    "ztInstalled": True,
-    "ztNode": "89e92ceee5",
-    "ztNetwork": "8056c2e21c000001",
     "ipv6": ["2a0d:3344:1:2::10"],
     "flashMb": 16,
     "freeKb": 7120,
@@ -511,7 +415,6 @@ def inspect_runtime(tmp_path):
     clock = Clock()
     calls = []
     prober = Prober()
-    zerotier = FakeZeroTier()
 
     def inspect(host):
         calls.append(host)
@@ -524,46 +427,23 @@ def inspect_runtime(tmp_path):
         run_async=False,
         listen=False,
         clock=clock,
-        zerotier=zerotier,
         camera_inspect=inspect,
     )
     rt.clock, rt.calls, rt.prober, rt.facts, rt.store_path = clock, calls, prober, dict(FACTS), tmp_path / "c.json"
     return rt
 
 
-def test_ids_are_read_from_the_camera_on_the_local_network(inspect_runtime):
+def test_facts_are_read_from_the_camera_on_the_local_network(inspect_runtime):
     rt = inspect_runtime
-    rt.prober.reachable[CAMERA_ZT] = 40
     rt.refresh()
     assert rt.calls == ["192.168.1.10"]
-    assert rt.zerotierNetworkFor("c1") == "8056c2e21c000001" and rt.zerotierNodeFor("c1") == "89e92ceee5"
-    assert rt.cameraFacts["c1"]["ztFromCamera"]
     assert rt.cameraFacts["c1"]["summary"].startswith("OpenIPC fpv 2.5 · флеш 16 МБ")
     assert rt.addressFor("c1", "starlink") == "", "on the local network the IPv6 is not Starlink's"
-    assert rt.statuses["c1"]["cloud"]["label"] == "40 мс · напряму", "ZeroTier works without typing anything"
     rt.refresh()
     assert len(rt.calls) == 1, "not twice within the same periodic check"
     rt.clock.now += 5
     rt.refresh()
     assert len(rt.calls) == 2, "read again on the next 5-second check"
-
-
-def test_manual_zerotier_ids_are_not_overwritten(inspect_runtime):
-    rt = inspect_runtime
-    rt.setZeroTier("c1", "2222222222222222", "1234567890")
-    rt.refresh()
-    assert rt.zerotierNetworkFor("c1") == "2222222222222222"
-    assert not rt.cameraFacts["c1"]["ztFromCamera"]
-
-
-def test_starlink_ipv6_is_taken_when_the_camera_is_seen_through_zerotier(inspect_runtime):
-    rt = inspect_runtime
-    rt.prober.reachable = {CAMERA_ZT: 45}  # not on the local network: in the field
-    rt.setZeroTier("c1", "8056c2e21c000001", "89e92ceee5")
-    rt.refresh()
-    assert rt.calls == [CAMERA_ZT]
-    assert rt.addressFor("c1", "starlink") == "2a0d:3344:1:2::10"
-    assert rt.cameraFacts["c1"]["starlinkFromCamera"]
 
 
 def test_not_read_while_flying_or_when_unreachable(inspect_runtime):
@@ -586,7 +466,7 @@ def test_failed_read_is_retried_after_a_minute(inspect_runtime):
     rt.clock.now += 61
     rt.facts = dict(FACTS)
     rt.refresh()
-    assert len(rt.calls) == 2 and rt.zerotierNodeFor("c1") == "89e92ceee5"
+    assert len(rt.calls) == 2 and rt.cameraFacts["c1"]["summary"].startswith("OpenIPC")
 
 
 def test_camera_is_read_as_soon_as_it_answers(inspect_runtime):
@@ -722,19 +602,17 @@ def test_store_keeps_the_cameras_video_facts_and_group_sources(tmp_path):
             "c1": {
                 "starlink": "2001:db8::10",
                 "starlinkSource": "group",
-                "ztSource": "group",
                 "facts": {"video": video, "version": "2.5", "junk": 1},
             }
         }
     )
     loaded = store.load()["c1"]
     assert loaded["facts"] == {"video": video, "version": "2.5"}
-    assert loaded["starlinkSource"] == "group" and loaded["ztSource"] == "group"
+    assert loaded["starlinkSource"] == "group" and "ztSource" not in loaded
 
 
-def test_a_camera_that_forgot_the_station_is_set_up_again_through_zerotier(tmp_path):
-    """camera_guard makes the camera forget the station's address at power-on; the station writes it again,
-    in the field through ZeroTier."""
+def test_a_camera_that_forgot_the_station_is_set_up_again(tmp_path):
+    """camera_guard makes the camera forget the station's address at power-on; the station writes it again."""
     clock, prober, setups = Clock(), Prober(), []
     rt = ConnectionsRuntime(
         FakeDevices(),
@@ -744,25 +622,23 @@ def test_a_camera_that_forgot_the_station_is_set_up_again_through_zerotier(tmp_p
         listen=False,
         sdp_folder=tmp_path / "sdp",
         clock=clock,
-        zerotier=FakeZeroTier(),
         camera_inspect=lambda host: rt.facts,
         camera_setup=lambda host, address, port: setups.append(host) or {"state": "configured", "codec": "h265"},
     )
     rt.facts = dict(FACTS, push="")
-    prober.reachable = {CAMERA_ZT: 45}  # only through ZeroTier: in the field
-    rt.setZeroTier("c1", "8056c2e21c000001", "89e92ceee5")
+    prober.reachable = {"192.168.1.10": 4}
     rt.setAddress("c1", "static", "93.170.12.5")
     rt.refresh()
-    assert setups == [CAMERA_ZT], "set up through ZeroTier, no local network needed"
+    assert setups == ["192.168.1.10"]
     rt.facts = dict(FACTS, push="udp://93.170.12.5:5600")
     clock.now += 5
     rt.refresh()
-    assert setups == [CAMERA_ZT], "the camera holds it: nothing to do"
+    assert setups == ["192.168.1.10"], "the camera holds it: nothing to do"
 
     rt.facts = dict(FACTS, push="")  # the camera was switched off and on
     clock.now += 5
     rt.refresh()
-    assert setups == [CAMERA_ZT, CAMERA_ZT], "written again at once"
+    assert setups == ["192.168.1.10"] * 2, "written again at once"
 
 
 def test_ipv6_line_uses_the_cameras_addresses_read_by_inspect(tmp_path):
@@ -916,34 +792,6 @@ def test_nothing_is_watched_without_the_watch(setup_runtime):
     assert rt.addressNotes == {}
 
 
-def test_a_lost_zerotier_network_is_joined_again_by_itself(zt_runtime):
-    # ★4 (owner, 2026-12-05): the PC left the camera's network (ZeroTier reset): it joins again, at most every 30 s.
-    zt_runtime.prober.reachable[CAMERA_ZT] = 44
-    zt_runtime.setZeroTier("c1", "8056c2e21c000001", "89e92ceee5")
-    zt_runtime.select("c1", "cloud")
-    zt_runtime.zerotier.joined.clear()
-    clock = Clock()
-    zt_runtime._clock = clock
-    zt_runtime.zerotier.join = lambda network: zt_runtime.zerotier.joined.append(network) or True  # still gone
-    zt_runtime.zerotier.state["networks"] = {}
-    zt_runtime.refresh()
-    assert zt_runtime.zerotier.joined == ["8056c2e21c000001"]
-    assert zt_runtime.statuses["c1"]["cloud"]["label"] == "ПК не в мережі камери: входжу знову"
-    clock.now += 10
-    zt_runtime.refresh()
-    assert zt_runtime.zerotier.joined == ["8056c2e21c000001"], "not more often than every 30 s"
-    clock.now += 21
-    zt_runtime.refresh()
-    assert zt_runtime.zerotier.joined == ["8056c2e21c000001"] * 2
-
-
-def test_removed_from_the_group_network_is_said(zt_runtime):
-    zt_runtime.setZeroTier("c1", "8056c2e21c000001", "89e92ceee5")
-    zt_runtime.zerotier.state["networks"]["8056c2e21c000001"]["status"] = "ACCESS_DENIED"
-    zt_runtime.refresh()
-    assert zt_runtime.statuses["c1"]["cloud"]["label"] == "станцію не пускають у мережу групи"
-
-
 def test_known_ircut_pins_survive_a_read_without_them(runtime):
     """Read on the official firmware, kept after the camera got ours (no majestic to read them from)."""
     runtime._statuses["c1"] = runtime._statuses.get("c1", {})
@@ -1002,7 +850,7 @@ class FakeHub:
 
 
 def test_our_firmware_over_wireguard_reaches_the_camera_in_the_tunnel(tmp_path):
-    """No ZeroTier on our image: «Через WireGuard» = the camera's tunnel address; its video goes to the hub's."""
+    """«Через WireGuard» = the camera's tunnel address; its video goes to the hub's."""
     calls, prober = [], Prober()
     prober.reachable = {"10.47.1.0": 40}
     devices = FakeDevices()
@@ -1061,7 +909,7 @@ def test_member_station_gets_its_cameras_video_at_its_own_tunnel_address(tmp_pat
     assert rt.statuses["c1"]["cloud"]["label"] == "WireGuard: підключаюся до хаба групи"
 
 
-def test_official_firmware_keeps_zerotier_with_a_hub(tmp_path):
+def test_official_firmware_has_no_tunnel(tmp_path):
     rt = ConnectionsRuntime(
         FakeDevices(),
         cp.ConnectionStore(tmp_path / "c.json"),
@@ -1069,7 +917,7 @@ def test_official_firmware_keeps_zerotier_with_a_hub(tmp_path):
         run_async=False,
         wireguard=FakeHub({"c1": "10.47.1.0"}),
     )
-    assert not rt.wireguardFor("c1") and rt.labelFor("c1", "cloud") == "Через ZeroTier"
+    assert not rt.wireguardFor("c1") and rt.labelFor("c1", "cloud") == "Через WireGuard"
     assert rt._host("c1", "cloud") == ""
 
 

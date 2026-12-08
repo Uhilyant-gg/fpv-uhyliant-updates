@@ -179,7 +179,7 @@ A small program of ours on the camera ("camera agent"), on top of official OpenI
 Order of work:
 1. One status stream from the camera to the station (≈2×/s): real bitrate, fps, size, codec, temperature, flight-controller link, USB/thermal device; presets stored on the camera and applied by number (the station sends «4», the camera applies everything at once, without a pause in the picture); login by a key agreed at pairing and kept in Windows Credential Manager instead of the root password over SSH.
 2. «Авто» on the camera: faster reaction, keeps working when the link to the station gets worse; the pilot's limits come from the station.
-3. Move to the agent what still goes over SSH: FC port/baud, UART audit, ZeroTier, Starlink relay.
+3. Move to the agent what still goes over SSH: FC port/baud, UART audit, Starlink relay.
 0. Done first (2.0.39, owner's R2D2 items 17/18): src/agent/uhagent.c takes the radio's channels from the
    station over UDP (session key) and feeds the flight controller (MSP_SET_RAW_RC / MAVLink
    RC_CHANNELS_OVERRIDE) with its own failsafe; the station side is camera_agent.py.

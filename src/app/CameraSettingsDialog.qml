@@ -5,7 +5,7 @@ import QtQuick.Layouts
 // Settings of one camera from the home screen: name, addresses for every
 // connection type, firmware and moving to the archive, and «Обслуговування»: what is rarely needed and never in
 // flight (owner, 2026-12-05 «менше кнопок»; was in «Обладнання» on the flight screen).
-// A camera on our firmware Uhiles (owner «Б», 2026-12-08): no ZeroTier, nothing typed — one status line, the
+// A camera on our firmware Uhiles (owner «Б», 2026-12-08): nothing typed — one status line, the
 // connection type (the same choice as on the home card), a read-only «Зв’язок» block, «Польотник», and
 // «Прошивка камери» only when an update exists. Official OpenIPC cameras keep their address fields.
 // A camera that is not online (owner, 2026-12-05): only when and where it was seen last, its name, «В архів» and
@@ -101,15 +101,12 @@ Popup {
   hostField.text = device.host
   staticField.text = connectionsRuntime.addressFor(device.id, "static")
   starlinkField.text = connectionsRuntime.addressFor(device.id, "starlink")
-  ztNetworkField.text = connectionsRuntime.zerotierNetworkFor(device.id)
-  ztNodeField.text = connectionsRuntime.zerotierNodeFor(device.id)
   error = ""
   confirmReboot = false
   confirmDelete = false
   manualOpen = false
   open()
   if (ours) nameField.forceActiveFocus()
-  else if (focusKind === "cloud") ztNetworkField.forceActiveFocus()
   else if (focusKind === "starlink") starlinkField.forceActiveFocus()
   else if (focusKind === "static") staticField.forceActiveFocus()
   else nameField.forceActiveFocus()
@@ -155,11 +152,6 @@ Popup {
   }
   if (!saveAddress("static", staticField.text)) { error = "Статична адреса має неправильний формат."; return }
   if (!saveAddress("starlink", starlinkField.text)) { error = "Адреса Starlink має бути IPv6-адресою, наприклад 2001:db8::10."; return }
-  if ((ztNetworkField.text.trim() !== connectionsRuntime.zerotierNetworkFor(deviceId) || ztNodeField.text.trim() !== connectionsRuntime.zerotierNodeFor(deviceId))
-    && !connectionsRuntime.setZeroTier(deviceId, ztNetworkField.text, ztNodeField.text)) {
-   error = "ZeroTier: ID мережі — 16 символів (0–9, a–f), ID вузла камери — 10 символів."
-   return
-  }
   close()
  }
 
@@ -402,34 +394,6 @@ Popup {
    color: root.sub
    font.pixelSize: 11
   }
-
-  Text { text: "Через ZeroTier — ID мережі та ID вузла камери" + (parent.facts.ztFromCamera ? " — зчитано з камери" : ""); color: root.sub; font.pixelSize: 12; Layout.topMargin: 4 }
-  RowLayout {
-   Layout.fillWidth: true
-   spacing: 8
-   TextField { id: ztNetworkField; objectName: "cameraZtNetworkField"; Layout.fillWidth: true; Layout.preferredWidth: 3; placeholderText: "8056c2e21c000001" }
-   TextField { id: ztNodeField; objectName: "cameraZtNodeField"; Layout.fillWidth: true; Layout.preferredWidth: 2; placeholderText: "89e92ceee5" }
-  }
-
-  // For joining a device by hand: its owner allows this PC in the device's ZeroTier network.
-  RowLayout {
-   visible: connectionsRuntime.zerotierNodeId !== ""
-   Layout.fillWidth: true
-   spacing: 8
-   Text { text: "Адреса цього ПК у ZeroTier:"; color: root.sub; font.pixelSize: 12 }
-   Text { objectName: "pcZerotierNode"; text: connectionsRuntime.zerotierNodeId; color: root.fg; font.pixelSize: 13; font.bold: true; font.family: "Consolas" }
-   Button {
-    objectName: "pcZerotierCopy"
-    property bool copied: false
-    text: copied ? "Скопійовано" : "Копіювати"
-    flat: true
-    onClicked: { pcNodeCopy.text = connectionsRuntime.zerotierNodeId; pcNodeCopy.selectAll(); pcNodeCopy.copy(); copied = true }
-    HoverHint { text: "Власник пристрою дозволяє цю адресу в мережі ZeroTier пристрою — і цей ПК підключиться." }
-   }
-   TextEdit { id: pcNodeCopy; visible: false }
-   Item { Layout.fillWidth: true }
-  }
-  ZeroTierStatus { problemsOnly: true; Layout.fillWidth: true }
 
   Text { text: "Порожнє поле — цей спосіб зв’язку не використовується."; color: root.sub; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true }
   Text { objectName: "cameraSettingsError"; visible: text !== ""; text: root.error; color: root.red; wrapMode: Text.WordWrap; Layout.fillWidth: true }

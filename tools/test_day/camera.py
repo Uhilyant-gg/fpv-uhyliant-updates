@@ -79,8 +79,7 @@ FACTS = {
         "(zcat /proc/config.gz 2>/dev/null | grep -E 'CONFIG_PACKET=|CONFIG_BPF|CONFIG_INET_RAW|CONFIG_FILTER') "
         "|| echo 'no /proc/config.gz'"
     ),
-    "zerotier": "zerotier-cli info 2>&1; zerotier-cli listnetworks 2>&1; ls /var/lib/zerotier-one 2>&1",
-    "zt_peers_tmpfs": "grep -E 'zerotier' /proc/mounts 2>&1",
+    "wireguard": "wg show 2>&1 | grep -v 'private key'",
     "serial": "ls -la /dev/ttyS* /dev/ttyAMA* /dev/ttyUSB* 2>/dev/null",
     "modules": "lsmod 2>/dev/null | head -40",
     "dmesg_tail": "dmesg 2>/dev/null | tail -60",
@@ -92,7 +91,7 @@ FACTS = {
 }
 
 # Once a second for N seconds: uptime, the whole CPU, each interesting process' ticks, load, memory, temperature.
-WATCH = ("majestic", "uhagent", "uhguard", "zerotier-one", "msposd", "telemetry", "wfb_tx", "dropbear")
+WATCH = ("majestic", "uhagent", "uhguard", "uhwg", "msposd", "telemetry", "wfb_tx", "dropbear")
 SAMPLE = (
     "i=0; while [ $i -lt {n} ]; do i=$((i+1)); "
     'echo "T $(cut -d" " -f1 /proc/uptime)"; echo "S $(head -1 /proc/stat)"; '

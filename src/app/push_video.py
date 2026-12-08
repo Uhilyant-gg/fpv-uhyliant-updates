@@ -219,7 +219,7 @@ def bind_this_network(port: int, upnp: Upnp, public_ip: Callable[[], str], lan_i
         result.update(
             state="grey",
             message="Провайдер дає спільну (сіру) адресу, тож камера не зможе підключитися напряму. "
-            "Попросіть у провайдера білу IP-адресу або використовуйте ZeroTier.",
+            "Попросіть у провайдера білу IP-адресу або використовуйте «Через WireGuard».",
         )
         return result
     result["forwarded"] = upnp.forward_udp(port, local)

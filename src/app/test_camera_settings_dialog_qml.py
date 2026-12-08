@@ -35,14 +35,11 @@ LINKS = {'chosen': 'local',
          'starlink': {'address': '', 'state': 'unconfigured', 'ok': False, 'reason': 'у камери немає IPv6', 'label': 'IPv6'},
          'video': 'Локальна мережа → 192.168.1.5:5600 ✓'}
 Connections = make('Connections', {'statuses': 'QVariantMap', 'selected': 'QVariantMap', 'cameraFacts': 'QVariantMap',
-                                   'cameraSetup': 'QVariantMap', 'bindStatus': 'QVariantMap', 'zerotierNodeId': str,
-                                   'zerotierState': str, 'zerotierText': str},
+                                   'cameraSetup': 'QVariantMap', 'bindStatus': 'QVariantMap'},
                    {'oursFor': ((str,), bool, lambda self, d: OURS),
                     'linksFor': ((str,), 'QVariantMap', lambda self, d: dict(LINKS)),
                     'select': ((str, str), bool, lambda self, d, k: chosen.append(k) or True),
                     'addressFor': ((str, str), str, lambda self, d, k: ''),
-                    'zerotierNetworkFor': ((str,), str, lambda self, d: ''),
-                    'zerotierNodeFor': ((str,), str, lambda self, d: ''),
                     'pushPortFor': ((str,), int, lambda self, d: 5600),
                     'refresh': ((), None, lambda self: None)})
 Devices = make('Devices', {'items': 'QVariantList'}, {'lastSeenText': ((str,), str, lambda self, d: '')})
@@ -62,19 +59,17 @@ Prepare = make('Prepare', {'states': 'QVariantMap'},
 Guard = make('Guard', {'busy': bool, 'reportFor': str, 'reportText': str, 'message': str, 'report': 'QVariantList'})
 Add = make('Add', {'phase': str}, {'update': ((str,), None, lambda self, d: updates.append(d))})
 Hub = make('Hub', {'state': str, 'canInstall': bool}, {'install': ((), None, lambda self: None)})
-ZtSetup = make('ZtSetup', {'state': str, 'message': str, 'canInstall': bool})
 
 statuses = {'c1': {'local': {'state': 'available', 'label': '4 мс'}}}
-facts = {'c1': {'summary': 'Uhiles 0.2.6 · флеш 16 МБ' if OURS else 'OpenIPC lite 2.6 · ZeroTier немає',
+facts = {'c1': {'summary': 'Uhiles 0.2.6 · флеш 16 МБ' if OURS else 'OpenIPC lite 2.6',
                 'video': {'fps': 60, 'bitrateKbps': 4096}}}
 objs = dict(
     connectionsRuntime=Connections(statuses=statuses, selected=selected, cameraFacts=facts, cameraSetup={},
-                                   bindStatus={}, zerotierNodeId='a1b2c3d4e5', zerotierState='ok', zerotierText=''),
+                                   bindStatus={}),
     devicesModel=Devices(items=[]), cameraAgent=Agent(report={}),
     fcLink=FcLink(text='', manual={}, bauds=[115200], auditBusy=False, uartAuditFor='', uartAuditText=''),
     cameraPrepare=Prepare(states={}), cameraGuard=Guard(busy=False, reportFor='', reportText='', message='', report=[]),
-    cameraAdd=Add(phase=''), wireguardHub=Hub(state='ready', canInstall=False),
-    zerotierSetup=ZtSetup(state='', message='', canInstall=False))
+    cameraAdd=Add(phase=''), wireguardHub=Hub(state='ready', canInstall=False))
 engine = QQmlEngine()
 for name, obj in objs.items():
     engine.rootContext().setContextProperty(name, obj)
@@ -105,7 +100,7 @@ texts = [t for t in texts if isinstance(t, str)]
 if OURS:
     assert visible('cameraHealth') and item('cameraHealth').property('text').startswith('На зв’язку · чип 47 °C')
     assert visible('cameraOursLinks') and not visible('cameraOfficialAddresses'), 'nothing typed for Uhiles'
-    for name in ('cameraZtNetworkField', 'cameraStarlinkField', 'cameraStaticField', 'cameraBindNetwork', 'pcZerotierNode'):
+    for name in ('cameraStarlinkField', 'cameraStaticField', 'cameraBindNetwork'):
         assert not visible(name), name
     shown = [o.property('text') for o in walk(dialog.property('contentItem'), []) if o.property('visible')]
     shown = [t for t in shown if isinstance(t, str)]

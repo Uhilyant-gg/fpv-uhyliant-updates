@@ -164,7 +164,6 @@ def main():
     from connection_profiles import ConnectionStore
     from connections_runtime import ConnectionsRuntime
     import push_video
-    from zerotier_local import ZeroTierLocal
     import camera_setup
     import camera_inspect
     from settings_presets import PresetStore
@@ -254,7 +253,6 @@ def main():
     from account import AccountRuntime
     from changelog import Changelog
 
-    zerotier_local_service = ZeroTierLocal()
     account = AccountRuntime(
         None,
         d,
@@ -263,9 +261,6 @@ def main():
         vault=WindowsCredentialSecretStore(),
     )
     changelog = Changelog()
-    from zerotier_setup import ZeroTierSetup
-
-    zerotier_setup = ZeroTierSetup()
     from setup_screen import SetupScreen
 
     setup_screen = SetupScreen()
@@ -273,11 +268,9 @@ def main():
 
     group = GroupRuntime(
         account,
-        zerotier_local_service,
         ACCOUNT_DATA / 'group-server.json',
         serve=not x.first_run_acceptance_smoke,
         vault=WindowsCredentialSecretStore(),
-        zerotier_setup=zerotier_setup,
     )
     harness.mark('restore', detail={'savedDevices': d.count})
     home = HomeDashboard(d)
@@ -422,8 +415,8 @@ def main():
         lambda h, u, p: camera_setup.CameraShell(h, u, p, ACCOUNT_DATA / 'camera_known_hosts'),
     )
 
-    # The group's WireGuard hub on this PC (wireguard_hub): cameras with our own firmware fly over the internet
-    # through it (no ZeroTier on our image, owner 2026-12-06 10Б). A member station joins the server PC's hub.
+    # The group's WireGuard hub on this PC (wireguard_hub): the group's only network (ZeroTier removed 2026-12-08);
+    # cameras with our own firmware fly over the internet through it. A member station joins the server PC's hub.
     import group_server as _group_server
     from wireguard_hub import WireGuardHub
 
@@ -436,7 +429,7 @@ def main():
     )
     _group_server.WIREGUARD_REMOVE = wireguard_hub.remove
     _group_server.WIREGUARD_HUB = wireguard_hub
-    # A WireGuard group (owner, 2026-12-07): the group's server is this hub, its members' stations its clients.
+    # The group's server is this hub, its members' stations its clients.
     group.wireguard_hub = wireguard_hub
     wireguard_hub.changed.connect(group.changed)
     account.this_hub_key = wireguard_hub.own_key
@@ -447,7 +440,6 @@ def main():
         camera_setup=configure_camera,
         camera_inspect=inspector.inspect,
         camera_inspect_close=inspector.close_all,
-        zerotier=zerotier_local_service,
         listen=not x.first_run_acceptance_smoke,
         sdp_folder=ACCOUNT_DATA / 'push-video',
         relay=RtpRelay,
@@ -458,19 +450,7 @@ def main():
     # This PC changed network (seen within 2 s): «Адреса станції» and our cameras' video target follow at once.
     wireguard_hub.networkChanged.connect(connections.pcNetworkChanged)
 
-    def join_camera_network(device_id, network):
-        # The group's network for a camera, through the station's own network only.
-        host = connections.control_host(device_id)
-        if not host:
-            return {}
-        return camera_setup.join_zerotier(
-            host,
-            network,
-            logins_for(host),
-            lambda h, u, p: camera_setup.CameraShell(h, u, p, ACCOUNT_DATA / 'camera_known_hosts'),
-        )
-
-    group.attach(d, connections, join_camera_network)
+    group.attach(d, connections)
     from camera_passwords import CameraPasswords
 
     def camera_in_group(_device_id=''):
@@ -1138,7 +1118,6 @@ def main():
         ('account', account),
         ('changelog', changelog),
         ('groupServer', group),
-        ('zerotierSetup', zerotier_setup),
         ('setupScreen', setup_screen),
         ('flightTrack', flight_track),
     ]:

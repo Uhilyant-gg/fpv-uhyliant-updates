@@ -1,5 +1,5 @@
-"""«Обладнання» for a camera on OUR firmware (2.0.62 on the owner's drone): no password (key only) and no ZeroTier
-(WireGuard only, owner 10Б) are not failures there; the firmware is named by our version; the agent line follows it."""
+"""«Обладнання» for a camera on OUR firmware (2.0.62 on the owner's drone): no password (key only) is not a failure
+there (WireGuard only); the firmware is named by our version; the agent line follows it."""
 
 import os
 import subprocess
@@ -17,11 +17,11 @@ kept = []
 def put(name, obj):
     kept.append(obj); ctx.setContextProperty(name, obj)
 put('cameraPrepare', Prepare(states={}, prepared={
-    'v': 3, 'ours': True, 'password': 'key', 'agent': True, 'guard': True, 'zerotier': 'none',
+    'v': 3, 'ours': True, 'password': 'key', 'agent': True, 'guard': True,
     'wireguard': {'state': 'no-hub'}, 'video': True}))
 put('cameraAgent', Agent(agentText='працює · відповідь 12 мс'))
 put('connectionsRuntime', Connections(
-    selected={'c1': 'local'}, statuses=statuses, types=types, zerotierText='', zerotierState='ok', ipv6={},
+    selected={'c1': 'local'}, statuses=statuses, types=types, ipv6={},
     cameraFacts={'c1': {'firmware': 'Uhiles', 'variant': 'uhyliant', 'version': '0.2.0-a1261e7'}}))
 put('cameraFeatures', Features(
     features={'health': {'videoService': True, 'tempC': 58}}, healthText='відеосервіс працює · чип 58 °C · процесор 45 %',
@@ -33,7 +33,7 @@ texts = [o.property('text') for o in hw.findChildren(QObject)]
 texts = [t for t in texts if isinstance(t, str) and t]
 prepare = 'вхід ключем ✓ · агент ✓ · сторож ✓ · забування ✓ · WireGuard — (лише локальна мережа) · відео ✓'
 assert prepare in texts, texts
-assert not any('пароль ✗' in t or 'ZeroTier ✗' in t for t in texts), texts
+assert not any('пароль ✗' in t or 'ZeroTier' in t for t in texts), texts
 assert 'Uhiles 0.2.0-a1261e7' in texts, texts
 assert 'працює · відповідь 12 мс' in texts, texts
 import os
