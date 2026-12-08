@@ -400,9 +400,9 @@ assert not info.property('visible') and watching == [True, False] and opened == 
 sw = child(hw, 'hardwareCameraSoftware')
 assert sw.property('value') == 'OpenIPC fpv 2.6.11.25', sw.property('value')
 # Our firmware (2026-12-07: «версію ще не прочитано» there): its own version from /etc/os-release.
-props['cameraFeatures']._v['softwareText'] = 'наша 0.2.1 · перевірена'
+props['cameraFeatures']._v['softwareText'] = 'Uhiles 0.2.1 · перевірена'
 props['cameraFeatures'].changed.emit(); app.processEvents()
-assert sw.property('value') == 'наша 0.2.1 · перевірена', sw.property('value')
+assert sw.property('value') == 'Uhiles 0.2.1 · перевірена', sw.property('value')
 props['cameraFeatures']._v['softwareText'] = ''
 props['cameraFeatures'].changed.emit(); app.processEvents()
 

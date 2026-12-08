@@ -315,14 +315,15 @@ def software_of(release_answer) -> dict:
 
 
 def software_text(features: dict) -> str:
-    """«Обладнання» → «ПЗ камери» on our firmware: «наша 0.2.1 · перевірена» / «… · є нова v0.2.2»; "" otherwise."""
+    """«Обладнання» → «ПЗ камери» on our firmware: «Uhiles 0.2.1 · перевірена» / «… · є нова v0.2.2»; "" otherwise."""
     soft = (features or {}).get("software") or {}
     if not soft.get("version"):
         return ""
     short = soft["version"].split("-")[0]
     if soft.get("update"):
-        return f"наша {short} · є нова {soft['update']}"
-    return f"наша {short} · " + ("перевірена" if soft.get("trusted") else "не перевірена")
+        newer = str(soft["update"]).removeprefix(firmware_pin.OWN_NAME + " ")
+        return f"{firmware_pin.OWN_NAME} {short} · є нова {newer}"
+    return f"{firmware_pin.OWN_NAME} {short} · " + ("перевірена" if soft.get("trusted") else "не перевірена")
 
 
 def audio_text(features: dict) -> str:
@@ -330,7 +331,7 @@ def audio_text(features: dict) -> str:
     if not features:
         return "ще не перевірено"
     if features.get("ours"):
-        return "у нашій прошивці звуку немає"
+        return "у прошивці Uhiles звуку немає"
     if features.get("variant") == "fpv":
         return "у прошивці FPV звуку немає (потрібна Lite або Ultimate)"
     if not audio.get("supported"):

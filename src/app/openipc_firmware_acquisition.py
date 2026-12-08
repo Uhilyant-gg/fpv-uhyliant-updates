@@ -624,7 +624,7 @@ class OpenIPCFirmwareAcquisition(QObject):
         """Our own pinned image (firmware_pin.OWN, fpv-uhyliant-firmware's Releases), checked by its SHA-256."""
         pin = firmware_pin.own(platform)
         if pin is None:
-            raise ValueError(f'Нашої прошивки для {platform} ще немає')
+            raise ValueError(f'Прошивки Uhiles для {platform} ще немає')
         return self._download_package(pin, pinned=True)
 
     def _download_package(self, artifact, pinned=False):

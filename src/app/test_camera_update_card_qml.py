@@ -96,12 +96,12 @@ def single_shot(delay, callback):
         agent = root / 'uhagent'
         agent.write_bytes(b'agent')
         prep._binary = agent  # the agent's build may be missing here: the card only needs «there is one»
-        prep._note_update('c1', {'family': 'uhyliant', 'from': '0.2.0-a1261e7', 'to': '0.2.1-b', 'label': 'v0.2.1'})
+        prep._note_update('c1', {'family': 'uhyliant', 'from': '0.2.0-a1261e7', 'to': '0.2.1-b', 'label': 'Uhiles v0.2.1'})
         prep.changed.emit()
         app.processEvents()
         update = one(window, 'cameraUpdate')
         state = one(window, 'cameraPrepareState')
-        assert state.property('visible') and state.property('text') == 'Є нова прошивка v0.2.1 · Оновити', state.property('text')
+        assert state.property('visible') and state.property('text') == 'Є нова прошивка Uhiles v0.2.1 · Оновити', state.property('text')
         assert update.property('visible'), '«Оновити» on the card'
         assert not one(window, 'cameraFly').property('enabled'), 'flight waits for the update'
         shot = os.environ.get('UH_SCREENSHOT')
@@ -113,7 +113,7 @@ def single_shot(delay, callback):
         update.clicked.emit()
         app.processEvents()
         assert add.property('updating') and add.property('phase') == 'confirm', add.property('phase')
-        assert add.property('question') == 'Оновити прошивку камери до v0.2.1?'
+        assert add.property('question') == 'Оновити прошивку камери до Uhiles v0.2.1?'
         assert window.findChild(QObject, 'cameraAddDialog') is not None
         add.close()
         app.processEvents()

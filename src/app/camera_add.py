@@ -5,7 +5,7 @@ with one «Додати». The window then runs by itself, step after step:
 
   1. «Перевірка камери»  — camera_prepare reads the camera (the station's signed mark, its id);
   2. «Прошивка з нуля»   — only when the camera is not flashed by this station / its group: ONE question first,
-                          which firmware («Якою прошивкою прошити камеру?»: «Наша (тестова)» / «Офіційна OpenIPC»,
+                          which firmware («Якою прошивкою прошити камеру?»: «Uhiles (тестова)» / «Офіційна OpenIPC»,
                           asked every time, nothing remembered: owner, 2026-12-07), then camera_reflash over
                           the network; when that cannot work the window itself shows the adapter / programmer steps
                           (CameraFlashPanel) and goes on when the flashed camera is found;
@@ -239,7 +239,7 @@ class CameraAdd(QObject):
 
     @Property(bool, notify=changed)
     def choosesFirmware(self):
-        """The question offers «Наша (тестова)» beside «Офіційна OpenIPC» (network flash, our image pinned)."""
+        """The question offers «Uhiles (тестова)» beside «Офіційна OpenIPC» (network flash, our image pinned)."""
         if self._updating:
             return False  # the same family as on the camera: nothing to choose
         return self._phase == "confirm" and not self._adapter_way and own_firmware.pinned(PLATFORM) is not None
@@ -448,7 +448,7 @@ class CameraAdd(QObject):
     @Slot()
     @Slot(str)
     def confirm(self, firmware=own_firmware.OFFICIAL):
-        """«Наша (тестова)» / «Офіційна OpenIPC» (or «Так, прошити» on the adapter's way, always the official one)."""
+        """«Uhiles (тестова)» / «Офіційна OpenIPC» (or «Так, прошити» on the adapter's way, always the official one)."""
         if self._phase != "confirm":
             return
         if self._adapter_way:

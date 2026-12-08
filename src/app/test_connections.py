@@ -624,10 +624,10 @@ def test_our_firmware_is_read_once_while_its_video_plays(inspect_runtime):
     rt.pauseListening()
     closed.clear()
     rt.clock.now += 5
-    rt.facts = dict(FACTS, firmware="Наша прошивка", variant="uhyliant", version="0.2.0-a1261e7")
+    rt.facts = dict(FACTS, firmware="Uhiles", variant="uhyliant", version="0.2.0-a1261e7")
     rt.refresh()
     assert len(rt.calls) == 1 and closed == [True], "read once, the session closed after it"
-    assert rt.cameraFacts["c1"]["summary"].startswith("Наша прошивка 0.2.0-a1261e7")
+    assert rt.cameraFacts["c1"]["summary"].startswith("Uhiles 0.2.0-a1261e7")
     rt.clock.now += 5
     rt.refresh()
     assert len(rt.calls) == 1, "known now: left alone while the video plays"
