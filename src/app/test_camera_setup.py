@@ -30,16 +30,14 @@ class FakeCamera:
 
             def run(self, command):
                 camera.commands.append(command)
-                if command == "cli -g .video0.codec":
+                if command == cs.READ_COMMANDS["codec"]:
                     return 0, camera.codec
                 if command == camera_outgoing.READ_COMMAND:
                     if not camera.servers:
                         return 0, ""
                     return 0, "outgoing:\n  servers:\n" + "".join(f"    - {x}\n" for x in camera.servers)
-                if "touch /etc/majestic.yaml" in command:
+                if "json_cli -s .outgoing.server" in command:
                     camera.servers = [re.search(r"'(udp://[^']+)'", command).group(1)]
-                    return 0, ""
-                if command == "killall -1 majestic":
                     return 0, ""
                 return 127, ""
 
@@ -52,8 +50,7 @@ def test_configures_the_outgoing_stream_with_the_factory_password():
         "192.168.1.10", "93.170.12.5", 5602, [("root", "")] + list(cs.DEFAULT_CREDENTIALS), camera.shell
     )
     assert result["state"] == "configured" and result["codec"] == "h265"
-    assert camera.servers == ["udp://93.170.12.5:5602"], "majestic's outgoing.servers: the station only"
-    assert camera.commands[-1] == "killall -1 majestic"
+    assert camera.servers == ["udp://93.170.12.5:5602"], "Waybeam's outgoing.server: the station only"
     assert camera.logins == [("192.168.1.10", "root", "12345")], "an empty session password is skipped"
 
 
@@ -70,7 +67,7 @@ def test_nothing_is_changed_when_already_configured():
     camera = FakeCamera(servers=["udp://93.170.12.5:5600"], codec="H264")
     result = cs.configure_push("192.168.1.10", "93.170.12.5", 5600, cs.DEFAULT_CREDENTIALS, camera.shell)
     assert result["state"] == "already" and result["codec"] == "h264"
-    assert not any(c.startswith("touch") or c.startswith("killall") for c in camera.commands)
+    assert not any("json_cli -s" in c for c in camera.commands)
 
 
 def test_wrong_passwords_ask_for_the_camera_password():
@@ -96,7 +93,7 @@ def test_camera_refusing_the_setting_is_reported():
     def shell(*args):
         session = original(*args)
         run = session.run
-        session.run = lambda command: (1, "") if "touch /etc/majestic.yaml" in command else run(command)
+        session.run = lambda command: (1, "") if "json_cli -s .outgoing.server" in command else run(command)
         return session
 
     assert cs.configure_push("192.168.1.10", "93.170.12.5", 5600, cs.DEFAULT_CREDENTIALS, shell)["state"] == "failed"

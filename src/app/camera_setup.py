@@ -1,6 +1,6 @@
-"""Configure an OpenIPC camera over SSH so it sends video to the pilot's static IP.
+"""Log in to a camera over SSH; point Uhiles' video (Waybeam) at the station (camera_outgoing).
 
-Runs while the camera is on the station's local network. Commands are built only
+The station logs in over its own link to the camera (LAN, WireGuard, IPv6). Commands are built only
 from validated values (an IPv4 address or host name, a port number), never from
 free text, and only a fixed set of commands is ever sent.
 
@@ -21,16 +21,16 @@ import camera_journal
 import camera_outgoing
 import connection_profiles as cp
 
-DEFAULT_CREDENTIALS = (("root", "12345"),)  # OpenIPC factory password
+DEFAULT_CREDENTIALS = (("root", "12345"),)  # OpenIPC factory password (a camera still to be flashed)
 CODEC_FROM_CAMERA = {"h264": "h264", "h265": "h265", "hevc": "h265", "avc": "h264"}
 
 MESSAGES = {
-    "configured": "Камеру налаштовано: вона надсилатиме відео на статичний IP пілота.",
-    "already": "Камера вже надсилає відео на статичний IP пілота.",
+    "configured": "Камеру налаштовано: вона надсилатиме відео на станцію.",
+    "already": "Камера вже надсилає відео на станцію.",
     "no-access": "Не вдалося увійти в камеру. Введіть пароль камери в налаштуваннях.",
     "unsafe": "Камера відповіла іншим ключем, ніж раніше. З міркувань безпеки налаштування не змінено.",
     "unreachable": "Камера недоступна в локальній мережі. Налаштування застосуються, коли вона з’явиться.",
-    "failed": "Камера не прийняла налаштування. Перевірте, що на ній прошивка OpenIPC.",
+    "failed": "Камера не прийняла налаштування. Перевірте, що на ній прошивка Uhiles.",
 }
 
 
@@ -53,15 +53,15 @@ def push_target(address: str, port: int) -> str:
 
 
 def setup_commands(target: str) -> list[str]:
-    """majestic's outgoing.servers = [the station's address], then a reload (camera_outgoing)."""
+    """Waybeam's outgoing.server = the station's address, then Waybeam restarts (camera_outgoing)."""
     if not re.fullmatch(camera_outgoing.TARGET_PATTERN, target):
         raise ValueError("target-invalid")
-    return [camera_outgoing.set_command(target), "killall -1 majestic"]
+    return [camera_outgoing.set_command(target)]
 
 
 READ_COMMANDS = {
     "outgoing": camera_outgoing.READ_COMMAND,
-    "codec": "cli -g .video0.codec",
+    "codec": f"json_cli -g .video0.codec -i {camera_outgoing.OWN_CONFIG}",
 }
 
 
@@ -311,7 +311,7 @@ def configure_push(
             return {"state": "already", "message": MESSAGES["already"], "codec": codec, "target": target}
         for command in setup_commands(target):
             code, _ = session.run(command)
-            if code != 0 and not command.startswith("killall"):
+            if code != 0:
                 return {"state": "failed", "message": MESSAGES["failed"]}
         return {"state": "configured", "message": MESSAGES["configured"], "codec": codec, "target": target}
 
