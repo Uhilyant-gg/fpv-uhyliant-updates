@@ -1,0 +1,230 @@
+import gzip
+import json
+import time
+from contextlib import contextmanager
+from datetime import datetime, timedelta
+from pathlib import Path
+
+from PySide6.QtCore import QCoreApplication, QSettings
+
+import camera_logs
+import flight_chart
+import flight_log as fl
+import flight_recorder as fr
+
+APP = QCoreApplication.instance() or QCoreApplication([])
+
+
+class Clock:
+    def __init__(self):
+        self.t = 0.0
+
+    def __call__(self):
+        return self.t
+
+
+def test_samples_keep_only_changes_and_load_gives_whole_rows(tmp_path):
+    clock = Clock()
+    rec = fr.Recorder(tmp_path, {"flight": {"camera": "K"}}, clock=clock, flush_s=0.05)
+    for i in range(30):
+        clock.t = i * 0.1
+        rec.sample({"fps": 30 if i < 20 else 0, "lost": i >= 20, "vbat": 16.81234, "camTempC": None})
+    clock.t = 5.0
+    rec.event("camera-action", "stty -F /dev/ttyS3 115200", host="10.47.0.2")
+    stats = rec.close()
+    assert stats["lines"] == 3, "the first sample whole, then one line for the change, and the event"
+    lines = fr.read_lines(tmp_path / fr.FILE)
+    assert lines[0]["format"] == fr.FORMAT and "fps" in lines[0]["fields"]
+    assert lines[1]["full"] == 1 and lines[1]["vbat"] == 16.81 and "camTempC" not in lines[1]
+    assert lines[2] == {"t": 2.0, "fps": 0, "lost": 1}
+    header, rows, events = fr.load(tmp_path / fr.FILE)
+    assert header["flight"] == {"camera": "K"}
+    assert rows[-1] == {"t": 2.0, "fps": 0, "lost": 1, "vbat": 16.81}
+    assert events[0]["ev"] == "camera-action" and events[0]["host"] == "10.47.0.2"
+
+
+def test_a_field_that_disappears_is_written_as_null_and_full_samples_repeat(tmp_path):
+    clock = Clock()
+    rec = fr.Recorder(tmp_path, clock=clock)
+    rec.sample({"a": 1, "b": 2})
+    clock.t = 1
+    rec.sample({"a": 1})
+    clock.t = fr.FULL_EVERY_S + 1
+    rec.sample({"a": 1})
+    rec.close()
+    lines = fr.read_lines(tmp_path / fr.FILE)
+    assert lines[2] == {"t": 1, "b": None} and lines[3]["full"] == 1
+    _, rows, _ = fr.load(tmp_path / fr.FILE)
+    assert rows[1] == {"t": 1, "a": 1}
+
+
+def test_events_never_carry_secrets(tmp_path):
+    fr.start(tmp_path)
+    fr.event("error", "login failed password=hunter2", token="abc123", note="ok")
+    fr.stop()
+    text = gzip.open(tmp_path / fr.FILE, "rt", encoding="utf-8").read()
+    assert "hunter2" not in text and "abc123" not in text and '"note":"ok"' in text
+
+
+def test_module_event_does_nothing_without_a_flight(tmp_path):
+    assert not fr.recording()
+    fr.event("error", "nobody listens")  # no exception, nothing written
+
+
+def test_a_file_cut_by_a_power_loss_still_reads_what_was_flushed(tmp_path):
+    rec = fr.Recorder(tmp_path, flush_s=0.02)
+    rec.sample({"fps": 30})
+    time.sleep(0.2)  # flushed by the writer
+    data = (tmp_path / fr.FILE).read_bytes()
+    rec.close()
+    cut = tmp_path / "cut.jsonl.gz"
+    cut.write_bytes(data)  # no gzip trailer: as after a power cut
+    lines = fr.read_lines(cut)
+    assert lines[0]["format"] == fr.FORMAT and lines[1]["fps"] == 30
+
+
+def _flight(root: Path, name: str, size: int) -> Path:
+    folder = root / name
+    folder.mkdir()
+    (folder / fl.HEADER).write_text("{}", encoding="utf-8")
+    (folder / fr.FILE).write_bytes(b"x" * size)
+    (folder / "summary.json").write_text("{}", encoding="utf-8")
+    return folder
+
+
+def test_rotation_keeps_the_newest_detail_by_count_and_size_and_never_the_summary(tmp_path):
+    flights = [_flight(tmp_path, f"2026-12-0{i}_10-00-00", 100) for i in range(1, 6)]
+    fr.prune_detail(flights, keep=3, cap=10_000)
+    assert [(f / fr.FILE).exists() for f in flights] == [False, False, True, True, True]
+    assert all((f / "summary.json").exists() for f in flights)
+    flights = [_flight(tmp_path, f"2026-12-1{i}_10-00-00", 100) for i in range(1, 4)]
+    fr.prune_detail(flights, keep=50, cap=250)
+    assert [(f / fr.FILE).exists() for f in flights] == [False, True, True]
+
+
+def test_rotation_never_touches_the_flight_being_written(tmp_path):
+    flights = [_flight(tmp_path, f"2026-12-0{i}_10-00-00", 100) for i in range(1, 4)]
+    fr.prune_detail(flights, keep=1, cap=10_000, skip=flights[-1])
+    assert [(f / fr.FILE).exists() for f in flights] == [False, True, True]
+
+
+def test_chart_marks_outages_and_holds_and_lists_events(tmp_path):
+    clock = Clock()
+    rec = fr.Recorder(tmp_path, {"flight": {"camera": "K", "started": "2026-12-08 10:00:00"}}, clock=clock)
+    for i in range(100):
+        clock.t = i * 0.1
+        rec.sample({"fps": 0 if 30 <= i < 50 else 30, "lost": 30 <= i < 50, "held": 70 <= i < 75, "vbat": 16 - i / 100})
+    rec.event("camera-lost", "Камера не відповідає </script><b>")
+    rec.close()
+    assert flight_chart.write(tmp_path)
+    page = (tmp_path / fr.CHART).read_text(encoding="utf-8")
+    data = json.loads(page.split("const D = ", 1)[1].split(";\n", 1)[0])
+    assert data["outages"] == [[3.0, 5.0]] and data["held"] == [[7.0, 7.5]]
+    assert [lane["key"] for lane in data["lanes"]] == ["fps", "vbat"]
+    assert data["events"][0]["kind"] == "Камера зникла"
+    assert "<script>\"" not in page.split("const D = ", 1)[1].split(";\n", 1)[0]
+
+
+def test_chart_keeps_spikes_when_thinning_long_flights():
+    rows = [{"t": i / 10, "x": 5} for i in range(20000)]
+    rows[12345]["x"] = 99
+    points = flight_chart._series(rows, "x")
+    assert len(points) <= flight_chart.MAX_POINTS + 2 and max(v for _, v in points) == 99
+
+
+class Shell:
+    def __init__(self, fail_times, calls):
+        self.fail_times, self.calls = fail_times, calls
+
+    def run(self, command):
+        self.calls.append(command)
+        return 0, "line password=secret\n" if "logread" in command else ""
+
+
+def test_camera_logs_are_read_only_and_retried_until_the_camera_answers(tmp_path):
+    calls, tries = [], []
+
+    @contextmanager
+    def shell_for(host):
+        tries.append(host)
+        if len(tries) < 3:
+            raise OSError("no route")
+        yield Shell(0, calls)
+
+    assert camera_logs.pull(tmp_path, lambda: "10.47.0.2", shell_for, tries=4, sleep=lambda s: None)
+    assert len(tries) == 3
+    text = (tmp_path / fr.CAMERA_LOGS / "logread.txt").read_text(encoding="utf-8")
+    assert "secret" not in text
+    for command in calls:
+        for word in ("rm ", "reboot", "killall", "stty", "fw_setenv", ">"):
+            assert word not in command.replace("2>/dev/null", ""), command
+
+
+def test_black_box_records_ten_times_a_second_and_offers_the_chart(tmp_path):
+    clock = Clock()
+    shown, opened = [], []
+    asked = []
+
+    def sample(slow):
+        asked.append(slow)
+        out = {"fps": 30, "lost": False, "armed": True}
+        if slow:
+            out["camTempC"] = 61
+        return out
+
+    rt = fl.BlackBoxRuntime(
+        lambda: {"fps": 30, "lost": False, "armed": True},
+        lambda: {"camera": "K", "cameraId": "abc"},
+        settings=QSettings(str(tmp_path / "s.ini"), QSettings.IniFormat),
+        default_folder=str(tmp_path / "box"),
+        clock=clock,
+        now=lambda: datetime(2026, 12, 8, 10, 0, 0) + timedelta(seconds=clock.t),
+        open_url=lambda url: opened.append(Path(url.toLocalFile()).name) or True,
+        recorder_sample=sample,
+        after_flight=lambda folder, header: shown.append(header["cameraId"]),
+        run_async=False,
+        show_file=lambda path: shown.append(path.name) or True,
+    )
+    rt.setActive(True)
+    for _ in range(25):
+        clock.t += 1
+        rt.tick()
+        for _ in range(10):
+            rt.record()
+    rt.setActive(False)
+    assert asked[:11] == [True] + [False] * 9 + [True]
+    folder = next((tmp_path / "box").iterdir())
+    _, rows, _ = fr.load(folder / fr.FILE)
+    assert rows and all(r.get("camTempC") == 61 for r in rows), "slow values stay between their samples"
+    assert rt.lastHasChart and (folder / fr.CHART).exists()
+    assert rt.openLastChart() and opened == [fr.CHART]
+    assert rt.showLastFile() and shown == ["abc", fr.FILE]
+    assert rt.lastSummary["recorder"]["bytes"] > 0
+    assert not fr.recording()
+
+
+def test_overhead_is_negligible(tmp_path):
+    """A 10-minute flight at 10 samples a second: the writer's CPU and the file size stay small."""
+    clock = Clock()
+    rec = fr.Recorder(tmp_path, clock=clock)
+    began = time.perf_counter()
+    for i in range(6000):
+        clock.t = i / 10
+        rec.sample(
+            {
+                "fps": 30 - (i % 3),
+                "ctrlAgeMs": 10 + i % 17,
+                "roll": (i % 90) - 45.5,
+                "pitch": (i % 40) - 20.25,
+                "vbat": 16.8 - i / 6000,
+                "lq": 100 - i % 5,
+                "decodeMs": 3.2 + (i % 7) / 10,
+                "lateFrames": i % 2,
+                "cpuPct": 12.5,
+            }
+        )
+    put_s = time.perf_counter() - began
+    stats = rec.close(timeout=30)
+    assert put_s / 6000 < 0.0002, "the GUI thread only queues a dict"
+    assert stats["bytes"] < 1_500_000, stats
+    assert stats["writerCpuS"] < 6, stats

@@ -462,6 +462,19 @@
   Tiles: тривалість · без відео · кадри · затримка; «Найбільші втрати» and «Де обривався» gone; «⚠ Втрачено» on the
   left, both log buttons kept. Changelog line: «Підсумок польоту: одразу видно, чи все гаразд (зелений / жовтий /
   червоний), справжні причини збоїв із часом, цифри плитками; політ без проблем — лише коротке повідомлення.»
+- FULL FLIGHT RECORDER (owner «А», 2026-12-08; NOT released, goes with the next release; NOT verified on hardware):
+  flight_recorder.py writes recorder.jsonl.gz into the flight's black box folder (flight_log, «Чорна скринька»; from
+  «Почати політ» to «Вийти»): 10×/s fast values (fps, lost, held, control age/loss/state, agent RTT, radio channel
+  age, armed, battery V/cell/%/A, attitude, RSSI/LQ, decode ms/max/late frames from low_latency_player.PRIMARY_STATS),
+  1×/s slow ones (loss/jitter/kbps/hidden/frozen, FEC lost/rebuilt from video_fec.last_window, ping, verdict, link
+  type, preset, arm block, camera temp/load/CPU/uptime/venc kbps from camera_agent.report_for, PC network, Starlink,
+  GPS, station CPU/RAM/threads via psutil, GUI lag); only changed fields per line, a whole sample every 10 s; events
+  from any thread (flight_recorder.event: camera_journal actions, crash reports, video target written, PC network
+  changed, uh-meet look-ups, every black box event). GUI thread only queues a dict; JSON+gzip in its own thread,
+  flushed every 2 s. Measured: ≈21 KB a minute, writer 0.27 s CPU per 10 min. After the flight: Графік.html
+  (flight_chart: lanes, outages red, held amber, events) + camera-logs/ (camera_logs: logread, uh-lastboot, FC probe
+  log, dmesg, state; read-only, 6 tries 30 s apart). «Підсумок польоту»: «Відкрити графік», «Показати файл».
+  Detail kept for the newest 50 flights / ≤500 MB (prune_detail), summaries as before (200).
 - 2.0.65 (2026-12-08): released to the test channel on the owner's «при можливості випускай збірку» (PRs #416–#425):
   our firmware named «Uhiles», v0.2.6 pinned (fw#14 uhwg finds the PC in seconds after its network changed, fw#15
   IPv6 as a kernel module + Waybeam video over IPv6); our camera pushes video to the connection type the pilot chose

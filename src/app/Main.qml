@@ -2585,10 +2585,23 @@ ApplicationWindow {
                 Item {
                     Layout.fillWidth: true
                 }
+                // The full flight recorder (owner, 2026-12-08, «А»): the timeline and the recorded file.
+                Button {
+                    objectName: "flightSummaryChart"
+                    visible: blackBox.lastHasChart
+                    text: "Відкрити графік"
+                    onClicked: blackBox.openLastChart()
+                    HoverHint {
+                        text: "Графік польоту в браузері: кадри, втрати, затримка, керування, батарея, камера; обриви відео позначено червоним."
+                    }
+                }
                 Button {
                     objectName: "flightSummaryOpen"
-                    text: "Відкрити папку польоту"
-                    onClicked: blackBox.openLastFlight()
+                    text: blackBox.lastHasChart ? "Показати файл" : "Відкрити папку польоту"
+                    onClicked: blackBox.lastHasChart ? blackBox.showLastFile() : blackBox.openLastFlight()
+                    HoverHint {
+                        text: "Повний запис польоту (recorder.jsonl.gz) у папці польоту, разом із логами камери."
+                    }
                 }
                 Button {
                     objectName: "flightSummaryJournal"

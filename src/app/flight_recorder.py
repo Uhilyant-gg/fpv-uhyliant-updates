@@ -1,0 +1,370 @@
+"""The full flight recorder (owner, 2026-12-08, option «А»): everything the station knows during a flight, 10 times a
+second, for a deep look at a problem afterwards (a video drop, a camera that hung, controls that did not switch on).
+
+It writes into the flight's own black box folder (flight_log: one folder per flight, from «Почати політ» to «Вийти»):
+
+``recorder.jsonl.gz`` — gzip'ed JSON lines, readable while it is written (flushed every FLUSH_S; a power cut loses
+at most that much). Line 1 is the header ``{"format": "uh-flight-recorder", "version": 1, "about": …, "fields": …}``
+(what every field means and its unit). Then two kinds of lines, each with ``t`` = seconds since the flight began:
+
+* a sample ``{"t": 12.3, "fps": 30, "ctrlAgeMs": 14, …}``: only the fields that CHANGED since the previous sample
+  (a field that disappeared is written as ``null``); every FULL_EVERY_S the whole sample again with ``"full": 1``.
+  Fast values (video, control, attitude, battery, radio link) come every SAMPLE_MS, slow ones (camera, network,
+  Starlink, the station's CPU/RAM) once a second. ``load()`` turns this back into whole rows.
+* an event ``{"t": 12.3, "ev": "camera-action", "text": "…", …}``: something that happened, from any thread
+  (camera_journal actions, crash reports, «Камера зникла», video target written, PC network changed, uh-meet look-ups).
+
+After the flight the station also writes ``Графік.html`` (flight_chart: a timeline of the key series with the outages
+marked, opens in any browser, no internet needed) and, when the camera answers, its own logs into ``camera-logs/``
+(read-only commands over the station's key login: logread, /tmp/uh-lastboot.log, the FC probe log).
+
+Never written: passwords, keys, tokens (events go through diagnostics_bundle._sanitize; samples carry only numbers
+and short states chosen here). The GUI thread only puts a small dict into a queue; comparing, JSON and gzip happen in
+the writer thread.
+
+Rotation (prune_detail): the detailed files of the newest KEEP_DETAILED flights stay, and never more than CAP_BYTES
+in all; older flights keep their summary (flight_log's own files) only.
+"""
+
+from __future__ import annotations
+
+import gzip
+import json
+import queue
+import shutil
+import threading
+import time
+from pathlib import Path
+
+FORMAT = "uh-flight-recorder"
+VERSION = 1
+FILE = "recorder.jsonl.gz"
+CHART = "Графік.html"
+CAMERA_LOGS = "camera-logs"
+SAMPLE_MS = 100  # fast values: 10 times a second
+SLOW_EVERY = 10  # slow values: every 10th sample (once a second)
+FULL_EVERY_S = 10.0
+FLUSH_S = 2.0
+KEEP_DETAILED = 50
+CAP_BYTES = 500 * 1024 * 1024
+QUEUE_MAX = 5000  # ≈ 8 minutes of samples if the disk stalls; past that the oldest pending ones are dropped
+
+# What each field is (the header says it, so a file explains itself years later).
+FIELDS = {
+    # video and link
+    "fps": "frames a second shown (link monitor)",
+    "lost": "1 = no video now (outage)",
+    "held": "1 = the picture is held on the last clean frame after a lost packet («⏸ втрати»)",
+    "lossPct": "video packets lost, % (last second)",
+    "jitterMs": "video packet arrival unevenness, ms",
+    "kbps": "video bitrate received, kbit/s",
+    "smoothingMs": "the relay's smoothing hold, ms",
+    "hiddenFrames": "broken frames hidden in the last second",
+    "frozenMs": "how long the picture waited in the last second, ms",
+    "frameSize": "video size",
+    "decodeMs": "average decode time of one frame in the last window, ms",
+    "decodeMaxMs": "longest decode of one frame in the last window, ms",
+    "lateFrames": "frames that came after their display moment in the last window",
+    "decoder": "gpu / cpu",
+    "fecLost": "packets lost on the way (last second, before the spares)",
+    "fecRebuilt": "packets rebuilt from the spares (last second)",
+    "fecUnrebuilt": "lost packets the spares could not rebuild (last second)",
+    "fecBurst": "packets lost in runs of 3 and more (last second)",
+    "fec": "«Захист від втрат» state",
+    "pingMs": "the connection's own probe round trip, ms",
+    "verdict": "the link doctor's verdict code",
+    "verdictText": "the link doctor's verdict in words (only when not ok)",
+    "internet": "the PC's internet reachable",
+    "link": "the connection type the pilot chose",
+    "preset": "video preset",
+    # control
+    "ctrl": "control over IP: off / state on the camera (active, hold, failsafe, idle) / silent",
+    "ctrlAgeMs": "how long ago the camera got the last control frame, ms",
+    "ctrlLossPct": "control frames lost on the way, % (≈5 s window)",
+    "agentRttMs": "the camera agent's answer time, ms",
+    "radioAgeMs": "age of the radio's channels at the station, ms (older than 200 ms = not sent)",
+    "armBlock": "«Заборона арму» reason, empty = none",
+    # flight controller
+    "armed": "the drone is armed",
+    "mode": "flight mode",
+    "vbat": "battery voltage, V",
+    "cellV": "voltage of one cell, V",
+    "cells": "cell count",
+    "batPct": "battery %",
+    "currentA": "current, A",
+    "mah": "consumed, mAh",
+    "gpsFix": "GPS fix type",
+    "sats": "GPS satellites",
+    "lat": "latitude",
+    "lon": "longitude",
+    "alt": "altitude, m",
+    "speed": "ground speed, m/s",
+    "heading": "heading, °",
+    "homeM": "distance from home, m",
+    "roll": "roll, °",
+    "pitch": "pitch, °",
+    "yaw": "yaw, °",
+    "rssi": "RSSI",
+    "rssiDbm": "RSSI, dBm",
+    "lq": "link quality, %",
+    "fcProto": "telemetry source",
+    # camera (from its agent)
+    "camTempC": "camera chip temperature, °C",
+    "camLoad": "camera load average",
+    "camCpu": "camera CPU busy, %",
+    "camUptimeS": "camera uptime, s (a drop = the camera restarted)",
+    "camKbps": "bitrate the camera's encoder sends, kbit/s",
+    # network
+    "pcNet": "the PC's network check state",
+    "pcNetText": "the PC's network in words",
+    "dishMs": "Starlink dish latency, ms",
+    "dishDropPct": "Starlink dish packet drop, %",
+    "dishBlocked": "Starlink sky obstructed",
+    "dishState": "Starlink dish state",
+    # station
+    "cpuPct": "the station process CPU, % of one core",
+    "ramMb": "the station process memory, MB",
+    "threads": "the station process threads",
+    "guiLagMs": "how late the GUI thread ran this sample's timer, ms (big = the screen was frozen)",
+}
+
+_current: Recorder | None = None
+_MISSING = object()
+
+
+def event(kind: str, text: str = "", **data):
+    """An event of the flight being recorded, from any thread; nothing while no flight is recorded."""
+    recorder = _current
+    if recorder is not None:
+        recorder.event(kind, text, **data)
+
+
+def recording() -> bool:
+    return _current is not None
+
+
+def _round(value):
+    if isinstance(value, bool):
+        return 1 if value else 0
+    if isinstance(value, float):
+        if value != value:  # NaN
+            return None
+        return round(value, 2) if abs(value) < 1000 else round(value)
+    return value
+
+
+class Recorder:
+    """One flight's recorder: ``sample()``/``event()`` from anywhere, the writer thread does the rest."""
+
+    def __init__(self, folder, header: dict | None = None, clock=time.monotonic, wall=time.time, flush_s=FLUSH_S):
+        self.folder = Path(folder)
+        self.folder.mkdir(parents=True, exist_ok=True)
+        self.path = self.folder / FILE
+        self._clock = clock
+        self._start = clock()
+        self._flush_s = flush_s
+        self._queue: queue.Queue = queue.Queue(QUEUE_MAX)
+        self.dropped = 0
+        self.lines = 0
+        self.writer_cpu_s = 0.0
+        self.error = ""
+        self._file = gzip.open(self.path, "wt", encoding="utf-8", compresslevel=6)
+        head = {
+            "format": FORMAT,
+            "version": VERSION,
+            "about": (
+                "FPV Uhyliant flight recorder. One JSON object per line; t = seconds since the flight began. "
+                "A sample line has only the fields that changed since the previous sample (null = gone); "
+                '"full": 1 marks a whole sample. A line with "ev" is an event. flight_recorder.load() reads it.'
+            ),
+            "startedWall": wall(),
+            "sampleMs": SAMPLE_MS,
+            "fields": FIELDS,
+            **(header or {}),
+        }
+        self._file.write(json.dumps(head, ensure_ascii=False) + "\n")
+        self._thread = threading.Thread(target=self._run, name="flight-recorder", daemon=True)
+        self._thread.start()
+
+    def elapsed(self) -> float:
+        return self._clock() - self._start
+
+    def _put(self, item):
+        try:
+            self._queue.put_nowait(item)
+        except queue.Full:
+            self.dropped += 1
+
+    def sample(self, values: dict):
+        self._put(("s", round(self.elapsed(), 2), values))
+
+    def event(self, kind: str, text: str = "", **data):
+        self._put(("e", round(self.elapsed(), 2), (str(kind), str(text or ""), data)))
+
+    def close(self, timeout: float = 5.0) -> dict:
+        self._queue.put(None)
+        self._thread.join(timeout)
+        return {"lines": self.lines, "dropped": self.dropped, "bytes": self.size(), "writerCpuS": self.writer_cpu_s}
+
+    def size(self) -> int:
+        try:
+            return self.path.stat().st_size
+        except OSError:
+            return 0
+
+    # --- the writer thread ------------------------------------------------------------------------------------------
+    def _run(self):
+        from diagnostics_bundle import _sanitize
+
+        last: dict = {}
+        full_at = -1e9
+        flushed = time.monotonic()
+        cpu0 = time.thread_time()
+        try:
+            while True:
+                try:
+                    item = self._queue.get(timeout=self._flush_s)
+                except queue.Empty:
+                    item = ()
+                if item is None:
+                    break
+                if item:
+                    kind, t, payload = item
+                    if kind == "s":
+                        now = {k: _round(v) for k, v in payload.items() if v is not None and v != ""}
+                        if t - full_at >= FULL_EVERY_S:
+                            line = {"t": t, "full": 1, **now}
+                            full_at = t
+                        else:
+                            line = {"t": t}
+                            for key, value in now.items():
+                                if last.get(key, _MISSING) != value:
+                                    line[key] = value
+                            for key in last.keys() - now.keys():
+                                line[key] = None
+                        last = now
+                        if len(line) == 1:
+                            continue  # nothing changed
+                    else:
+                        ev, text, data = payload
+                        clean = _sanitize({k: _round(v) for k, v in data.items() if v is not None})
+                        line = {"t": t, "ev": ev}
+                        if text:
+                            line["text"] = _sanitize(text)
+                        line.update({(k if k not in line else f"_{k}"): v for k, v in clean.items()})
+                    self._file.write(json.dumps(line, ensure_ascii=False, separators=(",", ":"), default=str) + "\n")
+                    self.lines += 1
+                if time.monotonic() - flushed >= self._flush_s:
+                    self._file.flush()  # Z_SYNC_FLUSH: everything so far can be read back after a power cut
+                    flushed = time.monotonic()
+        except Exception as error:  # noqa: BLE001 - the recorder must never take the station down
+            self.error = f"{type(error).__name__}: {error}"
+        finally:
+            self.writer_cpu_s = round(time.thread_time() - cpu0, 3)
+            try:
+                if self.dropped:
+                    self._file.write(
+                        json.dumps({"t": round(self.elapsed(), 2), "ev": "dropped", "n": self.dropped}) + "\n"
+                    )
+                self._file.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+
+def start(folder, header: dict | None = None, **kwargs) -> Recorder:
+    """Starts recording this flight (the module's event() goes to it)."""
+    global _current
+    stop()
+    _current = Recorder(folder, header, **kwargs)
+    return _current
+
+
+def stop() -> dict:
+    global _current
+    recorder, _current = _current, None
+    return recorder.close() if recorder is not None else {}
+
+
+# --- reading it back -------------------------------------------------------------------------------------------------
+def read_lines(path):
+    """Every JSON line of a recorder file; a file cut by a power loss gives what was flushed."""
+    out = []
+    try:
+        with gzip.open(path, "rt", encoding="utf-8") as handle:
+            while True:
+                try:
+                    line = handle.readline()
+                except (EOFError, OSError):
+                    break
+                if not line:
+                    break
+                try:
+                    out.append(json.loads(line))
+                except ValueError:
+                    break  # the last, half-written line
+    except OSError:
+        pass
+    return out
+
+
+def load(path) -> tuple[dict, list[dict], list[dict]]:
+    """(header, rows, events): rows are whole samples (every field known at that moment), events as written."""
+    lines = read_lines(path)
+    if not lines or lines[0].get("format") != FORMAT:
+        return {}, [], []
+    header, rows, events, state = lines[0], [], [], {}
+    for line in lines[1:]:
+        if "ev" in line:
+            events.append(line)
+            continue
+        if line.get("full"):
+            state = {}
+        for key, value in line.items():
+            if key == "full":
+                continue
+            if value is None:
+                state.pop(key, None)
+            else:
+                state[key] = value
+        rows.append(dict(state))
+    return header, rows, events
+
+
+# --- rotation ---------------------------------------------------------------------------------------------------------
+def _detail_paths(folder: Path) -> list[Path]:
+    return [p for p in (folder / FILE, folder / CHART, folder / CAMERA_LOGS) if p.exists()]
+
+
+def _size(path: Path) -> int:
+    try:
+        if path.is_dir():
+            return sum(f.stat().st_size for f in path.rglob("*") if f.is_file())
+        return path.stat().st_size
+    except OSError:
+        return 0
+
+
+def prune_detail(flights: list[Path], keep: int = KEEP_DETAILED, cap: int = CAP_BYTES, skip: Path | None = None):
+    """flights: the black box's flight folders. The newest ``keep`` keep their detail while it all fits in ``cap``;
+    older ones lose it (their summary stays). ``skip``: the flight being written."""
+    total = 0
+    kept = 0
+    for folder in sorted(flights, key=lambda p: p.name, reverse=True):
+        details = _detail_paths(folder)
+        if not details:
+            continue
+        if skip is not None and folder == skip:
+            continue
+        size = sum(_size(p) for p in details)
+        if kept < keep and total + size <= cap:
+            kept += 1
+            total += size
+            continue
+        for path in details:
+            if path.is_dir():
+                shutil.rmtree(path, ignore_errors=True)
+            else:
+                try:
+                    path.unlink()
+                except OSError:
+                    pass

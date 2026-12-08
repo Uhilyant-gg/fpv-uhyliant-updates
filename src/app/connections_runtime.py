@@ -1255,6 +1255,11 @@ class ConnectionsRuntime(QObject):
                     "IP ПК змінилась, а камеру не вдалося переналаштувати: вона шле на стару адресу",
                 )
         self._setup[device_id] = dict(result, at=self._clock())
+        import flight_recorder
+
+        flight_recorder.event(
+            "video-target", str(result.get("message") or ""), state=result.get("state"), target=result.get("target")
+        )
         addresses = self._addresses.setdefault(device_id, {})
         if result.get("state") in ("configured", "already"):
             addresses["pushConfigured"] = result["target"]
