@@ -335,7 +335,19 @@ case "$mp" in
     exit 1 ;;
 esac
 echo "Archive: $archive"
-sleep 2
+# Its steps as the real v1.0.9x prints them (the window shows them: upgrade_progress), slow enough to be seen.
+echo "Stop services, sync files, free up memory"
+sleep 3
+printf '[1;33m
+Firmware (split NOR image)[0m
+'
+echo "Update firmware from $archive"
+echo "Writing firmware.bin at 0x50000"
+echo "Written: 50% (3.4 of 6.8 MB)"
+sleep 3
+echo "Written: 100% (6.8 of 6.8 MB)"
+printf '[1;32mFirmware updated[0m
+'
 echo "Update complete, rebooting"
 # The virtual camera program looks at the package (its own test image of the official firmware or of ours): -n = flashed
 # from scratch; without it the new firmware with the overlay kept (an update: settings, keys, id and network stay).
