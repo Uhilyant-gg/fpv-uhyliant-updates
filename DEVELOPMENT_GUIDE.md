@@ -25,7 +25,7 @@ Normal firmware UX exposes the practical device/update decision while catalog, i
 ## Interface design system
 All screens take colours, sizes and the state vocabulary from `src/app/Theme.qml` (each QML file creates its own `Theme { id: theme }`, so panels also work when loaded alone). Dark is the default; light is chosen in Settings → Appearance or with the sun button on Home and is remembered by `ui_preferences.py`. Do not add new hard-coded colours outside live-video overlays.
 
-- A state is always colour + icon + word: `StatusChip`, `CheckRow` (ready / attention / problem / unknown via `theme.normalize`).
+- A state is always colour + icon + word (ready / attention / problem / unknown via `theme.normalize`).
 - Each screen has at most one `PrimaryButton` ("what to do now"); other buttons stay quiet (`flat` or default).
 - Problems use `ProblemCard`: what happened, what it means, likely cause, one action, hidden technical details.
 - Anything opened during flight is a side sheet or banner at the top/side, never a modal over the centre of the video. Overlays on video use the fixed `theme.overlay*` colours.

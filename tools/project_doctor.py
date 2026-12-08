@@ -45,7 +45,9 @@ def run(name, cmd, cwd=None):
     return {"name": name, "ok": result.returncode == 0, "detail": tail[-3000:]}
 
 
-def main():
+def main(argv=None):
+    # --skip-tests: for CI, which has just run the same tests as its own steps.
+    skip_tests = "--skip-tests" in (sys.argv[1:] if argv is None else argv)
     checks = []
     missing = [name for name in CANONICAL if not (ROOT / name).is_file()]
     checks.append(
@@ -80,16 +82,19 @@ def main():
     checks.append(run("compile", [sys.executable, "-m", "compileall", "-q", "-f", "src", "tools"]))
     if not checks[-1]["ok"]:
         return emit("BLOCKED", "repository", "compile", "compile-failed", "Python source compilation failed", checks)
-    checks.append(
-        run("app-tests", [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "."], ROOT / "src" / "app")
-    )
-    if not checks[-1]["ok"]:
-        return emit("BLOCKED", "application", "tests", "app-tests-failed", "Application tests failed", checks)
-    checks.append(
-        run("tool-tests", [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "."], ROOT / "tools")
-    )
-    if not checks[-1]["ok"]:
-        return emit("BLOCKED", "tooling", "tests", "tool-tests-failed", "Tool tests failed", checks)
+    if not skip_tests:
+        checks.append(
+            run(
+                "app-tests", [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "."], ROOT / "src" / "app"
+            )
+        )
+        if not checks[-1]["ok"]:
+            return emit("BLOCKED", "application", "tests", "app-tests-failed", "Application tests failed", checks)
+        checks.append(
+            run("tool-tests", [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "."], ROOT / "tools")
+        )
+        if not checks[-1]["ok"]:
+            return emit("BLOCKED", "tooling", "tests", "tool-tests-failed", "Tool tests failed", checks)
     software = project_state["softwareTrack"]
     return emit(
         software["status"],

@@ -1,10 +1,10 @@
-demo-track.json (the sample values of «Налаштування польотного екрана») and the source videos here
-(demo-main.mp4, demo-thermal.mp4: kept in the repository for tools/build_decode_probe.py, not shipped)
+demo-main.mp4 and demo-thermal.mp4: source videos for the tests and tools/build_decode_probe.py,
+not shipped with the station.
 
 Cut from "DJI FPV DRONE flight 3-19-21 Idaho" by Chauncy Earl, licensed under CC BY 3.0
 (https://creativecommons.org/licenses/by/3.0/).
 Source: https://commons.wikimedia.org/wiki/File:DJI_FPV_DRONE_flight_3-19-21_Idaho.webm
 
 Changes: one part (7.7-48.0 s) of the flight, scaled down, its last 1.5 s faded into its start so it
-loops without a seam (tools/build_demo_video.py); demo-thermal.mp4 is a grey, inverted, blurred version
-(a thermal camera look) of the same frames. demo-track.json holds flight data read from the picture (horizon, turns) by the same tool.
+loops without a seam; demo-thermal.mp4 is a grey, inverted, blurred version (a thermal camera look)
+of the same frames.
