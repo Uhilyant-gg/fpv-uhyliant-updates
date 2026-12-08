@@ -24,8 +24,6 @@ from osd_presets import OsdPresetsRuntime
 presets = OsdPresetsRuntime(station, tmp / "osd-presets.json")
 engine.rootContext().setContextProperty("station", station)
 engine.rootContext().setContextProperty("osdPresets", presets)
-import osd_fonts
-osd_fonts.set_user_dir(tmp / "osd-fonts")
 from PySide6.QtCore import Property, Signal
 
 
@@ -157,18 +155,7 @@ station.setOSDFcLook("font", "auto")
 app.processEvents()
 assert mismatch.property("visible") is False, "«Автоматично» always fits"
 assert "MIT" in item(panel, "osdFcFontLicences").property("text") and "GPL" in item(panel, "osdFcFontLicences").property("text")
-# «Завантажити шрифт з окулярів»: a userfont folder's ini; the first new font is chosen, «Прибрати» forgets it.
-from test_osd_fonts import write_userfont
-ini = write_userfont(tmp / "sd" / "userfont")
-result = station.importOSDFcFonts([QUrl.fromLocalFile(str(ini))])
-assert result["added"] == ["BTFL_TEST"] and not result["errors"], result
-app.processEvents()
-assert station.osdFcLook["font"] == "user-btfl-test", station.osdFcLook
-assert any(f["value"] == "user-btfl-test" and f["fc"] == "BTFL" for f in station.osdFcFonts)
-assert item(panel, "osdFcRemove").property("visible") is True
-item(panel, "osdFcRemove").clicked.emit()
-app.processEvents()
-assert station.osdFcLook["font"] == "auto" and not any(f["own"] for f in station.osdFcFonts)
+assert item(panel, "osdFcImport") is None and item(panel, "osdFcRemove") is None, "no own fonts (owner)"
 station.setOSDFcLook("font", "ardu-clarity")
 # Kept with the OSD preset, back to standard with the rest.
 assert presets.presets and station.exportSettings()["osd"]["fcLook"]["font"] == "ardu-clarity"

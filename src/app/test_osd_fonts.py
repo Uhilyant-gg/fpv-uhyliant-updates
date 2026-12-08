@@ -35,23 +35,17 @@ def _sheet_png(path, gw, gh, count=256, columns=1, grid=False):
     return path
 
 
-def write_userfont(folder):
-    """A Walksnail-style userfont folder with one font (BTFL_TEST, 24×36 and 36×54) and its font_update.ini."""
+def add_test_font(folder):
+    """A synthetic font (24×36 and 36×54 sheets) added to the built-in list for this process only."""
     from PySide6.QtGui import QGuiApplication
 
     QGuiApplication.instance() or QGuiApplication([])
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
-    _sheet_png(folder / "WS_BTFL_TEST_24.png", 24, 36)
-    _sheet_png(folder / "WS_BTFL_TEST_36.png", 36, 54)
-    ini = folder / "font_update.ini"
-    ini.write_text(
-        "[config]\ncount=1\n1=BTFL_TEST\n\n[BTFL_TEST]\nimgname_720=WS_BTFL_TEST_24.png\n"
-        "imgname_1080=WS_BTFL_TEST_36.png\nfont_width_720=24\nfont_height_720=36\nfont_width_1080=36\n"
-        "font_height_1080=54\n",
-        encoding="utf-8",
-    )
-    return ini
+    small = _sheet_png(folder / "test_24.png", 24, 36)
+    big = _sheet_png(folder / "test_36.png", 36, 54)
+    osd_fonts.BUILTIN["test-font"] = ("Test", "BTFL", ((str(small), 24, 36), (str(big), 36, 54)))
+    return "test-font"
 
 
 def _mcm(path, count=256):
@@ -120,19 +114,20 @@ def test_every_builtin_font_is_there_and_readable():
 def test_auto_takes_the_controllers_own_font_hd_on_an_hd_grid():
     assert osd_fonts.resolve("auto", "BTFL", 53)[0] == "hdzero-btfl"
     assert osd_fonts.resolve("auto", "BTFL", 30)[0] == "bf-default"
-    assert osd_fonts.resolve("auto", "INAV", 53)[0] == "hdzero-inav"
+    assert osd_fonts.resolve("auto", "INAV", 53)[0] == "inav-hd"
     assert osd_fonts.resolve("auto", "ARDU", 30)[0] == "ardu-clarity"
     assert osd_fonts.resolve("auto", "", 30)[0] == "bf-default", "unknown: Betaflight's"
-    assert osd_fonts.resolve("user-gone", "INAV", 30)[0] == "inav-default", "a removed own font: auto"
+    assert osd_fonts.resolve("auto", "INAV", 60)[0] == "inav-hd", "INAV's own HD font"
+    assert osd_fonts.resolve("gone", "INAV", 30)[0] == "inav-default", "an unknown id: auto"
     assert osd_fonts.resolve("bf-bold", "ARDU", 53)[0] == "bf-bold", "a chosen font is kept"
     sheets = osd_fonts.resolve("hdzero-btfl")[2]
     assert osd_fonts.pick(sheets, 30)[2] == 36 and osd_fonts.pick(sheets, 60)[2] == 54
 
 
 def test_the_look_is_checked():
-    look = osd_fonts.validate_look({"font": "user-x", "color": "font", "outline": "thick", "opacity": 2})
-    assert look == {**osd_fonts.DEFAULT_LOOK, "font": "user-x", "outline": "thick", "opacity": 1.0}
-    for bad in ({"font": "../x"}, {"color": "pink"}, {"outline": "black"}, {"opacity": True}, []):
+    look = osd_fonts.validate_look({"font": "inav-hd", "color": "font", "outline": "thick", "opacity": 2})
+    assert look == {**osd_fonts.DEFAULT_LOOK, "font": "inav-hd", "outline": "thick", "opacity": 1.0}
+    for bad in ({"font": "../x"}, {"font": "user-x"}, {"color": "pink"}, {"outline": "black"}, {"opacity": True}, []):
         try:
             osd_fonts.validate_look(bad)
             raise AssertionError(bad)
@@ -141,41 +136,13 @@ def test_the_look_is_checked():
     assert osd_fonts.color_of({"color": "font"}) == "font" and osd_fonts.color_of({"color": "red"}) == "#ff4d4d"
 
 
-def test_guess_the_firmware_of_a_font_file():
-    assert osd_fonts.guess_fc("WS_BFx4_Sphere_24") == "BTFL"
-    assert osd_fonts.guess_fc("font_inav_hd") == "INAV"
-    assert osd_fonts.guess_fc("WS_APC_Europa") == "ARDU" and osd_fonts.guess_fc("ARDU_FLY") == "ARDU"
-    assert osd_fonts.guess_fc("font_btfl") == "BTFL" and osd_fonts.guess_fc("nice") == ""
-
-
-def test_import_a_userfont_folder_files_and_remove(tmp_path):
-    osd_fonts.set_user_dir(tmp_path / "data")
-    try:
-        ini = write_userfont(tmp_path / "sd" / "userfont")
-        added, errors = osd_fonts.import_paths([ini.parent])  # the folder: through its ini
-        assert added == ["BTFL_TEST"] and errors == []
-        stored = tmp_path / "data" / "user-btfl-test"
-        assert sorted(p.name for p in stored.iterdir()) == ["WS_BTFL_TEST_24.png", "WS_BTFL_TEST_36.png"]
-        own = [f for f in osd_fonts.catalogue() if f["own"]]
-        assert own == [{"value": "user-btfl-test", "label": "Свій: BTFL_TEST", "fc": "BTFL", "own": True}]
-        font_id, fc, sheets = osd_fonts.resolve("user-btfl-test", "BTFL", 53)
-        assert (font_id, fc, [s[2] for s in sheets]) == ("user-btfl-test", "BTFL", [36, 54])
-        # loose files: msp-osd pair = one font, a .mcm, and something that is no font
-        _sheet_png(tmp_path / "font_inav.png", 36, 54, 512, columns=2)
-        _sheet_png(tmp_path / "font_inav_hd.png", 24, 36, 512, columns=2)
-        _mcm(tmp_path / "my.mcm")
-        (tmp_path / "notes.txt").write_text("x")
-        (tmp_path / "broken.png").write_bytes(b"x")
-        added, errors = osd_fonts.import_paths(
-            [tmp_path / n for n in ("font_inav.png", "font_inav_hd.png", "my.mcm", "notes.txt", "broken.png")]
-        )
-        assert sorted(added) == ["font_inav", "my"], added
-        assert any("notes.txt" in e for e in errors) and any("broken.png" in e for e in errors), errors
-        assert osd_fonts.font_fc("user-font-inav") == "INAV"
-        assert osd_fonts.remove("user-btfl-test") and not stored.exists()
-        assert not osd_fonts.remove("user-btfl-test") and not osd_fonts.remove("bf-default")
-    finally:
-        osd_fonts.set_user_dir(None)
+def test_the_list_has_only_built_in_fonts_each_with_its_firmware():
+    fonts = osd_fonts.catalogue()
+    assert fonts[0]["value"] == "auto" and all(f["fc"] in osd_fonts.FC_NAMES for f in fonts[1:])
+    assert {f["fc"] for f in fonts[1:]} == {"BTFL", "INAV", "ARDU"}
+    for fc in osd_fonts.FC_NAMES:
+        assert osd_fonts.font_fc(osd_fonts.DEFAULT_HD[fc]) == fc and osd_fonts.font_fc(osd_fonts.DEFAULT_SD[fc]) == fc
+    assert not hasattr(osd_fonts, "import_paths"), "no loading of own fonts (owner: «не потрібно кнопку»)"
 
 
 DRAW = r"""
@@ -185,42 +152,39 @@ from PySide6.QtGui import QGuiApplication
 app = QGuiApplication([])
 import osd_fonts
 from osd_displayport import render
-from test_osd_fonts import write_userfont
+from test_osd_fonts import add_test_font
 
 tmp = Path(sys.argv[1])
-osd_fonts.set_user_dir(tmp / "data")
-write_userfont(tmp / "sd")
-added, errors = osd_fonts.import_paths([tmp / "sd" / "font_update.ini"])
-assert added == ["BTFL_TEST"], (added, errors)
+add_test_font(tmp)
 
 # Each cell is the glyph of its code: code 9 = a white bar 10 px wide (24×36 sheet at a 36 px cell).
 cells = ((0x09, 0, 0x14),)
-image = render(3, 1, cells, "font", "font", 667, "user-btfl-test", 36, "BTFL")
+image = render(3, 1, cells, "font", "font", 667, "test-font", 36, "BTFL")
 assert (image.width(), image.height()) == (3 * 24, 36), (image.width(), image.height())
 def bar(img, cell, y=10, w=24):
     return [x for x in range(cell * w, (cell + 1) * w) if img.pixelColor(x, y).alpha() > 200]
 assert len(bar(image, 0)) == 10 and bar(image, 1) == [] and len(bar(image, 2)) == 21, (bar(image, 0), bar(image, 2))
 # the bigger sheet for a bigger cell on the screen
-big = render(3, 1, cells, "font", "font", 667, "user-btfl-test", 60, "BTFL")
+big = render(3, 1, cells, "font", "font", 667, "test-font", 60, "BTFL")
 assert big.height() == 54 and len(bar(big, 0, 10, 36)) == 10
 # tint: the white takes the ink, the black edge stays black
-red = render(1, 1, ((0x09,),), "#ff0000", "font", 667, "user-btfl-test", 36, "BTFL")
+red = render(1, 1, ((0x09,),), "#ff0000", "font", 667, "test-font", 36, "BTFL")
 c = red.pixelColor(6, 10)
 assert c.red() > 240 and c.green() < 15 and c.blue() < 15, c.name()
 edge = red.pixelColor(6, 2 + 18)
 assert edge.alpha() > 240 and edge.red() < 15, edge.name()
 # «thick» adds a dark surround, «box» a dark box behind a run
-plain = render(1, 1, ((0x09,),), "font", "font", 667, "user-btfl-test", 36, "BTFL")
-thick = render(1, 1, ((0x09,),), "font", "thick", 667, "user-btfl-test", 36, "BTFL")
+plain = render(1, 1, ((0x09,),), "font", "font", 667, "test-font", 36, "BTFL")
+thick = render(1, 1, ((0x09,),), "font", "thick", 667, "test-font", 36, "BTFL")
 assert plain.pixelColor(11, 10).alpha() == 0 and thick.pixelColor(11, 10).alpha() > 200
-box = render(1, 1, ((0x09,),), "font", "box", 667, "user-btfl-test", 36, "BTFL")
+box = render(1, 1, ((0x09,),), "font", "box", 667, "test-font", 36, "BTFL")
 assert box.pixelColor(20, 30).alpha() > 100 and plain.pixelColor(20, 30).alpha() == 0
 # a narrow cell: the glyph is smaller as a whole, centred
-narrow = render(1, 1, ((0x17,),), "font", "font", 250, "user-btfl-test", 36, "BTFL")
+narrow = render(1, 1, ((0x17,),), "font", "font", 250, "test-font", 36, "BTFL")
 assert narrow.width() == 9 and len(bar(narrow, 0, 14, 9)) == 9 and bar(narrow, 0, 8, 9) == [], "smaller in height too"
 # blank cells draw nothing; an INAV page-1 code takes glyph 256+ only in a 512 font, else the same code
-assert render(2, 1, ((0x20, 0),), "font", "font", 667, "user-btfl-test", 36, "BTFL").pixelColor(5, 10).alpha() == 0
-same = render(1, 1, ((0x109,),), "font", "font", 667, "user-btfl-test", 36, "BTFL")
+assert render(2, 1, ((0x20, 0),), "font", "font", 667, "test-font", 36, "BTFL").pixelColor(5, 10).alpha() == 0
+same = render(1, 1, ((0x109,),), "font", "font", 667, "test-font", 36, "BTFL")
 assert len(bar(same, 0)) == 10, "Betaflight's colour page: the same glyph in a one-page font"
 # the built-in fonts: Betaflight's analogue default at 30×16 is 12×18 pixels enlarged ×2
 sd = render(30, 16, ((0x41,) * 30,) * 16, "font", "font", 600, "auto", 36, "BTFL")
