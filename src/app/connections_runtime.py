@@ -112,6 +112,9 @@ class ConnectionsRuntime(QObject):
         self._public_busy = False
         self._rebinding: dict[str, dict] = {}
         self._force_setup: set[str] = set()
+        # The pilot changed the connection type of a camera of ours, or this PC changed network: the camera is
+        # pointed at the new way at once, in flight too (owner, 2026-12-08: ≤10 s to video).
+        self._urgent: set[str] = set()
         self._publicRead.connect(self._apply_public)
         self._rejoin_at: dict[str, float] = {}
         # «IPv6» in «Зв’язок» (owner, 2026-12-05): only shows whether a direct path could work.
@@ -378,6 +381,17 @@ class ConnectionsRuntime(QObject):
         else:
             work()
 
+    @Slot()
+    def pcNetworkChanged(self):
+        """This PC moved to another network (wireguard_hub.networkChanged, seen within 2 s): its public address is
+        read again now («Адреса станції» rebound) and every camera of ours is pointed at this PC's new address on
+        the chosen way (a new LAN address); WireGuard's own address does not change."""
+        self._public_at = -1e9
+        for device_id in self._statuses:
+            if self._ours(device_id):
+                self._urgent.add(device_id)
+        self.refresh()
+
     @Slot(str, str, result=bool)
     def select(self, device_id, kind):
         if kind not in cp.TYPES or device_id not in self._statuses:
@@ -385,6 +399,12 @@ class ConnectionsRuntime(QObject):
         self._selected[device_id] = kind
         self._keep_choice(device_id, kind)
         self.changed.emit()
+        if kind == "static" and self._ours(device_id) and self._by_station(self._addresses.get(device_id, {})):
+            # Our firmware keeps «Адреса станції» fresh only while it is chosen (_pushed): looked at again now.
+            self._public_at = -1e9
+            self._watch_addresses()
+        if self._ours(device_id) and kind in ("local", "static", "cloud"):
+            self._urgent.add(device_id)
         if kind == "cloud" and self._wg(device_id):
             self._probe(device_id, kind)
             self._auto_setup(device_id)
@@ -393,8 +413,10 @@ class ConnectionsRuntime(QObject):
             self.refresh()
         elif kind == "static":
             self._update_push_statuses()
+            self._auto_setup(device_id)
         else:
             self._probe(device_id, kind)
+            self._auto_setup(device_id)
         return True
 
     def _keep_choice(self, device_id, kind):
@@ -551,9 +573,28 @@ class ConnectionsRuntime(QObject):
 
     # --- used by the video runtime ---------------------------------------------
     def _ours(self, device_id) -> bool:
-        """The camera runs our own firmware (Waybeam: video only pushed, no RTSP)."""
+        """The camera runs our own firmware (Waybeam: video only pushed, no RTSP).
+
+        Remembered: while «Підготовка камери» prepares it again (after «Оновити», a 5-minute check) its «prepared»
+        note is gone for a while, and the camera taken for an official one got «Адреса станції» — the PC's public
+        address — as its video target (real camera, 2026-12-08: no video after the PC changed network)."""
         device = next((d for d in getattr(self._devices, "items", []) if d.get("id") == device_id), {})
-        return bool(((device.get("openipcIdentity") or {}).get("prepared") or {}).get("ours"))
+        prepared = (device.get("openipcIdentity") or {}).get("prepared") or {}
+        addresses = self._addresses.get(device_id)
+        if not prepared:
+            return bool((addresses or {}).get("ours"))
+        ours = bool(prepared.get("ours"))
+        if addresses is not None and bool(addresses.get("ours")) != ours:
+            if ours:
+                addresses["ours"] = True
+            else:
+                addresses.pop("ours", None)
+            self._store.save(self._addresses)
+        return ours
+
+    @Slot(str, result=bool)
+    def oursFor(self, device_id):
+        return self._ours(device_id)
 
     def _wg(self, device_id) -> bool:
         """Our firmware: its «cloud» way is WireGuard (no ZeroTier on our image)."""
@@ -747,6 +788,13 @@ class ConnectionsRuntime(QObject):
         if emit:
             self.changed.emit()
 
+    def _video_arrives(self, device_id) -> bool:
+        """The camera's pushed video reaches this PC now (the pre-flight listener or the flight's relay)."""
+        port = self.pushPortFor(device_id)
+        if port and self._clock() - self._push_seen.get(port, -1e9) <= PUSH_FRESH_S:
+            return True
+        return self._relay_fresh(device_id)
+
     def _relay_fresh(self, device_id) -> bool:
         relay = self._relays.get(device_id)
         age_of = getattr(relay, "last_packet_age", None)
@@ -829,8 +877,15 @@ class ConnectionsRuntime(QObject):
 
     def _pushed(self):
         """Devices whose camera sends video to this PC: (device id, its addresses)."""
+        # Our firmware sends to «Адреса станції» only when the pilot chose it: otherwise a change of the PC's public
+        # address is nothing to follow (no router to open, no camera to point there).
         return [
-            (d, a) for d, a in self._addresses.items() if d in self._statuses and a.get("static") and a.get("pushPort")
+            (d, a)
+            for d, a in self._addresses.items()
+            if d in self._statuses
+            and a.get("static")
+            and a.get("pushPort")
+            and (not self._ours(d) or self._selected.get(d) == "static")
         ]
 
     @staticmethod
@@ -878,6 +933,14 @@ class ConnectionsRuntime(QObject):
 
     def _apply_public(self, ip):
         self._public_busy = False
+        try:
+            self._follow_public(ip)
+        finally:
+            for device_id in [d for d in self._statuses if self._ours(d) and self._selected.get(d) == "static"]:
+                if device_id not in self._rebinding:
+                    self._auto_setup(device_id)  # held while the address was read (_video_target)
+
+    def _follow_public(self, ip):
         if not ip:
             return  # no internet: «Зв’язок» says that by itself
         for device_id, addresses in self._pushed():
@@ -905,16 +968,12 @@ class ConnectionsRuntime(QObject):
     def _auto_setup(self, device_id):
         """Point the camera at the pilot's static IP as soon as that is possible and safe."""
         addresses = self._addresses.get(device_id, {})
-        address, port = addresses.get("static"), addresses.get("pushPort")
-        if self._ours(device_id) and self._selected.get(device_id) in (None, "local"):
-            # Our firmware on the LAN: the camera pushes to this PC's own address toward it.
-            camera = self._host(device_id, "local")
-            address, port = (self._lan_for(camera) if camera else ""), self._ensure_push_port(device_id)
-        elif self._wg(device_id) and self._selected.get(device_id) == "cloud":
-            # Over WireGuard: to this station's own tunnel address (the hub's, or a member's on the group's hub),
-            # whatever its public address does.
-            address, port = self._wireguard.own_address(), self._ensure_push_port(device_id)
-        paused = self._listening_paused and device_id not in self._force_setup
+        address, port = self._video_target(device_id)
+        # In flight the station leaves the camera alone — unless its video is gone anyway: a camera of ours whose
+        # video does not arrive is pointed at the way it answers now (the PC moved to another network mid-flight).
+        silent = self._ours(device_id) and not self._video_arrives(device_id)
+        urgent = device_id in self._force_setup or device_id in self._urgent
+        paused = self._listening_paused and not urgent and not silent
         if self._camera_setup is None or not address or not port or paused:
             return
         # Through the station's own networks: the LAN or ZeroTier (the camera in the field).
@@ -928,9 +987,11 @@ class ConnectionsRuntime(QObject):
             )
         if device_id in self._setup_busy or not host:
             return
+        self._urgent.discard(device_id)
         target = f"udp://{address}:{port}"
-        if addresses.get("pushConfigured") == target:
+        if addresses.get("pushConfigured") == target and not silent:
             return
+        # Written already and still no video (the camera restarted and forgot it): looked at again once a minute.
         last = self._setup.get(device_id, {})
         if last.get("target") == target and self._clock() - last.get("at", -1e9) < SETUP_RETRY_S:
             return
@@ -954,6 +1015,26 @@ class ConnectionsRuntime(QObject):
             threading.Thread(target=work, daemon=True).start()
         else:
             work()
+
+    def _video_target(self, device_id):
+        """(address, port) the camera should send its video to; ('', port) when none is known yet.
+
+        The official firmware: «Адреса станції» (its RTSP is pulled otherwise). Our firmware (pushed only): the PC's
+        public address ONLY when the pilot chose «Адреса станції»; «Через WireGuard» = this station's tunnel address;
+        else this PC's address on the LAN toward the camera. Always the type the pilot chose: the station never
+        moves to another one by itself (owner, 2026-12-08). Real camera 2026-12-08: after the PC changed network its
+        video went to the PC's public address the router never passes."""
+        addresses = self._addresses.get(device_id, {})
+        if not self._ours(device_id):
+            return addresses.get("static"), addresses.get("pushPort")
+        port = self._ensure_push_port(device_id)
+        if self._selected.get(device_id) == "static":
+            # A public address not read again yet after the PC changed network is never written (_apply_public).
+            return ("" if self._public_busy else addresses.get("static")), port
+        if self._selected.get(device_id) == "cloud":
+            return (self._wireguard.own_address() if self._wg(device_id) else ""), port
+        camera = self._host(device_id, "local")
+        return (self._lan_for(camera) if camera else ""), port
 
     # --- read facts from the camera itself ------------------------------------------
     def _auto_inspect(self, device_id):

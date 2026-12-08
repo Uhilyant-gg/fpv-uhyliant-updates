@@ -6,8 +6,9 @@ Worker of the owner's (tools/meet_worker/worker.js) and find each other there; n
 behind two strict NATs (Starlink/SIM on the PC's side too) the direct link may still fail, and «Зв’язок» says so.
 
 - the hub publishes ``id = sha256(its public key)[:32]`` → ``{v: 1, port: 51847, v6: [...], lan: [...]}``; the
-  worker records the public address itself. Sent when it changed, else every 6 h (the worker's free plan has 1000
-  writes a day and writes an unchanged record only then anyway);
+  worker records the public address itself. Sent when it changed (this PC's network is looked at every 2 s), else
+  every hour; the worker writes an unchanged record only once a day (Durable Object since 2026-12-08: a new record
+  is seen at once; the older KV worker showed it elsewhere only after ~60 s and works the same, only slower);
 - each camera (uhwg in our firmware) publishes its own record the same way (its own port 51848);
 - while a camera does not answer, the hub reads the camera's record and points the camera's peer at it, so the hub
   sends toward the camera while the camera sends toward the hub: both NATs open at once.
@@ -34,9 +35,13 @@ from pathlib import Path
 URL_FILE = Path(__file__).resolve().parent / "agent" / "meet.url"
 URL = re.compile(r"https?://[A-Za-z0-9][A-Za-z0-9.-]*(:\d{1,5})?")
 ID = re.compile(r"[0-9a-f]{32}")
-REFRESH_S = 6 * 3600  # the worker's own refresh of an unchanged record
+REFRESH_S = 3600  # an unchanged record sent again (the worker writes it only when it changed: no cost)
 EVERY_S = 60  # the hub looks at its own addresses this often (a request to the worker's /v1/ip: no KV write)
 CAMERA_EVERY_S = 30  # a camera that does not answer: its record read this often
+# After this PC changed network (owner, 2026-12-08: video back in under 10 s): for FAST_S the hub looks at its own
+# place and at its silent cameras' records every FAST_EVERY_S (reads and /v1/ip only: a KV write only on a change).
+FAST_S = 60
+FAST_EVERY_S = 2
 TOKEN_KEY = "station/meet-hub-token"
 CAMERA_PORT = 51848  # the camera's fixed WireGuard port (uhwg listen=)
 TIMEOUT_S = 8
@@ -229,10 +234,10 @@ class CameraFinder:
         self._turn.pop(camera_id, None)
         self.notes.pop(camera_id, None)
 
-    def next_endpoint(self, camera_id: str, camera_key: str, ipv6_here: bool) -> str | None:
+    def next_endpoint(self, camera_id: str, camera_key: str, ipv6_here: bool, every: float = CAMERA_EVERY_S):
         """An address to point the camera's peer at now, "" for none, or None when it is not time to ask yet."""
         now = self._clock()
-        if now - self._asked.get(camera_id, -1e18) < CAMERA_EVERY_S:
+        if now - self._asked.get(camera_id, -1e18) < every - 0.01:
             return None
         self._asked[camera_id] = now
         status, answer = self._client.get(id_for(camera_key))

@@ -1092,6 +1092,134 @@ def test_static_chip_stays_lit_while_the_relay_gets_the_video(push_runtime):
     assert rt.statuses["c1"]["static"]["state"] == "unavailable", "the camera stopped sending"
 
 
+def _moved_pc_runtime(tmp_path, prober, calls, hub, clock=None):
+    """Our camera last set up on the LAN (192.168.1.10), with an old «Адреса станції» kept from earlier tests."""
+    devices = FakeDevices()
+    devices.items[0]["openipcIdentity"] = {"prepared": {"ours": True}}
+    store = cp.ConnectionStore(tmp_path / "c.json")
+    store.save({"c1": {"static": "203.0.113.7", "staticSource": "station", "pushPort": 5600}})
+    rt = ConnectionsRuntime(
+        devices,
+        store,
+        prober=prober,
+        run_async=False,
+        listen=False,
+        sdp_folder=tmp_path / "sdp",
+        clock=clock or Clock(),
+        camera_setup=lambda host, address, port: calls.append((host, address, port))
+        or {"state": "configured", "target": f"udp://{address}:{port}", "codec": ""},
+        lan_for=lambda host: "192.168.1.5" if host == "192.168.1.10" else "",
+        wireguard=hub,
+    )
+    rt._public_busy = False
+    return rt, devices
+
+
+def test_pc_on_another_network_sends_our_cameras_video_through_the_tunnel(tmp_path):
+    """Real camera, 2026-12-08: the PC moved to another network, the camera found it through uh-meet and answered
+    only over WireGuard — but its video went to the PC's new public address, which the router never passes."""
+    calls, prober = [], Prober()
+    prober.reachable = {"10.47.1.0": 40}
+    rt, devices = _moved_pc_runtime(tmp_path, prober, calls, FakeHub({"c1": "10.47.1.0"}))
+    rt.select("c1", "cloud")
+    rt._apply_public("198.51.100.9")
+    assert rt.addressFor("c1", "static") == "203.0.113.7", "our camera does not use «Адреса станції»: not rebound"
+    rt.pcNetworkChanged()
+    assert rt.control_host("c1") == "10.47.1.0", "the agent and the camera's settings go through the tunnel"
+    assert calls and all(c == ("10.47.1.0", "10.47.0.1", 5600) for c in calls), calls
+
+
+def test_the_station_never_changes_the_chosen_type_by_itself(tmp_path):
+    """Owner, 2026-12-08: the pilot chooses the way; the LAN silent and the tunnel answering changes nothing."""
+    calls, prober = [], Prober()
+    prober.reachable = {"192.168.1.10": 4}
+    rt, _devices = _moved_pc_runtime(tmp_path, prober, calls, FakeHub({"c1": "10.47.1.0"}))
+    rt.select("c1", "local")
+    prober.reachable = {"10.47.1.0": 40}
+    rt.refresh()
+    assert rt.selected["c1"] == "local"
+    assert {address for _h, address, _p in calls} == {"192.168.1.5"}
+
+
+def test_each_type_the_pilot_picks_points_the_camera_there_at_once_even_in_flight(tmp_path):
+    calls, prober = [], Prober()
+    prober.reachable = {"192.168.1.10": 4, "10.47.1.0": 40}
+    rt, _devices = _moved_pc_runtime(tmp_path, prober, calls, FakeHub({"c1": "10.47.1.0"}))
+    rt.select("c1", "local")
+    rt.pauseListening()  # the flight screen; the video plays
+    rt._note_packet(5600)
+    for kind, address in (("cloud", "10.47.0.1"), ("static", "203.0.113.7"), ("local", "192.168.1.5")):
+        rt.select("c1", kind)
+        assert calls[-1][1:] == (address, 5600), (kind, calls)
+    assert len(calls) == 4, "once per choice, nothing more"
+
+
+def test_a_new_lan_address_of_this_pc_is_written_at_once_in_flight(tmp_path):
+    calls, prober = [], Prober()
+    prober.reachable = {"192.168.1.10": 4}
+    lan = {"pc": "192.168.1.5"}
+    rt, _devices = _moved_pc_runtime(tmp_path, prober, calls, FakeHub({"c1": "10.47.1.0"}))
+    rt._lan_for = lambda host: lan["pc"]
+    rt.select("c1", "local")
+    rt.pauseListening()
+    rt._note_packet(5600)
+    lan["pc"] = "192.168.1.77"  # DHCP gave this PC another address
+    rt.pcNetworkChanged()
+    assert calls[-1] == ("192.168.1.10", "192.168.1.77", 5600)
+
+
+def test_our_camera_prepared_again_is_still_ours(tmp_path):
+    """While «Підготовка камери» prepares it again (after «Оновити») its note is gone: never taken for an official
+    camera, whose video target is «Адреса станції»."""
+    calls, prober = [], Prober()
+    prober.reachable = {"10.47.1.0": 40}
+    rt, devices = _moved_pc_runtime(tmp_path, prober, calls, FakeHub({"c1": "10.47.1.0"}))
+    rt.refresh()
+    devices.items[0]["openipcIdentity"] = {}
+    rt._addresses["c1"].pop("pushConfigured", None)
+    rt._setup.clear()
+    rt.refresh()
+    assert rt.oursFor("c1") and calls and calls[-1] == ("10.47.1.0", "10.47.0.1", 5600)
+    assert cp.ConnectionStore(tmp_path / "c.json").load()["c1"]["ours"] is True, "remembered across a restart"
+    devices.items[0]["openipcIdentity"] = {"prepared": {"v": 3}}  # reflashed with the official firmware
+    assert not rt.oursFor("c1") and "ours" not in cp.ConnectionStore(tmp_path / "c.json").load()["c1"]
+
+
+def test_our_camera_is_pointed_at_the_tunnel_in_flight_when_its_video_is_gone(tmp_path):
+    calls, prober = [], Prober()
+    prober.reachable = {"10.47.1.0": 40}
+    rt, _devices = _moved_pc_runtime(tmp_path, prober, calls, FakeHub({"c1": "10.47.1.0"}))
+    rt.select("c1", "cloud")
+    rt._urgent.clear()
+    rt.pauseListening()  # the flight screen
+    rt._addresses["c1"].pop("pushConfigured")  # the camera restarted and forgot it
+    rt._setup.clear()
+    rt.refresh()
+    assert calls[-1] == ("10.47.1.0", "10.47.0.1", 5600)
+
+
+def test_our_camera_left_alone_in_flight_while_its_video_arrives(tmp_path):
+    calls, prober, clock = [], Prober(), Clock()
+    prober.reachable = {"192.168.1.10": 4}
+    rt, _devices = _moved_pc_runtime(tmp_path, prober, calls, FakeHub({"c1": "10.47.1.0"}), clock)
+    rt.select("c1", "local")
+    rt.pauseListening()
+    rt._addresses["c1"].pop("pushConfigured")
+    rt._setup.clear()
+    rt._note_packet(5600)
+    rt.refresh()
+    assert len(calls) == 1, "the video plays: the camera is not logged in to in flight"
+
+
+def test_our_camera_uses_the_public_address_only_when_the_pilot_chose_it(tmp_path):
+    calls, prober = [], Prober()
+    prober.reachable = {"192.168.1.10": 4}
+    rt, _devices = _moved_pc_runtime(tmp_path, prober, calls, FakeHub({"c1": "10.47.1.0"}))
+    rt.select("c1", "static")
+    rt.refresh()
+    assert calls[-1] == ("192.168.1.10", "203.0.113.7", 5600)
+
+
 def test_the_connection_the_pilot_chose_comes_back_after_a_restart(runtime, tmp_path):
     """Owner, 2026-12-08: the station remembers everything; the choice is only noted at start (nothing joined)."""
     runtime.select("c1", "starlink")

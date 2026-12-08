@@ -1,0 +1,16 @@
+# «Довідник» uh-meet (worker.js). The owner deploys it from this folder with his own Cloudflare login:
+#   cd tools\meet_worker; npx wrangler deploy
+# The same name as before: the same address, nothing to change in the station or on the cameras.
+name = "uh-meet"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+# One Durable Object per id; SQLite-backed (the kind the free plan has).
+[[durable_objects.bindings]]
+name = "WHERE"
+class_name = "Where"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Where"]

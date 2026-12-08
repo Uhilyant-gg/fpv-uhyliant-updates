@@ -451,6 +451,8 @@ def main():
         address_watch=None if x.first_run_acceptance_smoke else (push_video.lan_address, push_video.public_ip_https),
         wireguard=wireguard_hub,
     )
+    # This PC changed network (seen within 2 s): «Адреса станції» and our cameras' video target follow at once.
+    wireguard_hub.networkChanged.connect(connections.pcNetworkChanged)
 
     def join_camera_network(device_id, network):
         # The group's network for a camera, through the station's own network only.

@@ -330,6 +330,22 @@
   з камерою не вдалося»). e2e 10g: the real uhwg (pinned commit in tools/virtual_camera/rootfs.py UHWG_COMMIT) with
   wg/ip stand-ins + a meet stand-in. LATER: option 1 = a relay (Cloudflare TURN) for two strict NATs. Needs image
   v0.2.4 pinned. Test: PC on Starlink, camera at home.
+- VIDEO AFTER THE PC CHANGED NETWORK (real camera 2026-12-08, 2.0.64 + v0.2.4; NOT released, NOT verified on hardware):
+  the camera found the PC through uh-meet, WireGuard and MSP worked, but /etc/waybeam.json said udp://<PC's new public
+  IP>:5600 → no video. Cause: while «Підготовка» prepared the camera again (after «Оновити») its «prepared» note was
+  gone, so connections_runtime took it for an official camera and wrote «Адреса станції». Owner (2026-12-08): the
+  PILOT chooses the type (LAN / «Адреса станції» / WireGuard), the station NEVER switches by itself; a change of type
+  or of the PC's network reaches the camera in ≤10 s, in flight too. Now: our firmware is remembered (connections.json
+  «ours», oursFor; camera_agent too); target = the chosen type only (static = public IP, cloud = own tunnel address,
+  local = lan_for); select() / pcNetworkChanged write at once even in flight (_urgent); a camera of ours without video
+  is re-checked once a minute. wireguard_hub: the PC's network (LAN IP, IPv6, gateway IP/MAC via iphlpapi) looked at
+  every 2 s → networkChanged + meet publish at once (KV write only on a real change) + silent cameras' records read
+  every 2 s for 60 s (meet.FAST_*); a 1-s heartbeat UDP to each camera's tunnel address (port 9). Firmware PR #14
+  (uhwg/fast-reconnect, image v0.2.5): watch every 1 s, lost = the heartbeat's bytes stop 3 s (a link that never had
+  it: handshake only, as before), then the rendezvous every 2 s, each address 3 s, for 60 s. e2e 10g+/10g++ measure
+  the seconds. uh-meet moved from KV (~60 s to be seen elsewhere) to a Durable Object (owner «А»; tools/meet_worker
+  wrangler.toml, same API/address; the OWNER deploys: `cd tools\meet_worker; npx wrangler deploy`; station and
+  firmware still work with the old KV worker, only slower). LATER: IPv6 as a type (camera kernel needs CONFIG_IPV6 first).
 - FC DATA OFF THE GUI THREAD (owner, 2026-12-07, «А» + «Б» after the station froze for 6 s under a Betaflight
   streaming its OSD; NOT released, goes into 2.0.63; NOT verified on hardware): fc_link parses MSP/CRSF in its reader
   thread (serial: serial_telemetry.BackgroundFeed), the readers tell the screen from the GUI thread ≤10×/s, MAVLink ≤20×/s;
