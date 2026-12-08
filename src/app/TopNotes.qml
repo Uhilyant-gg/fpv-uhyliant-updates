@@ -80,7 +80,9 @@ Column {
                 objectName: "linkBannerFrozen"
                 anchors.horizontalCenter: parent.horizontalCenter
                 visible: linkMonitor.lost && linkMonitor.lastFrameShown
-                text: "На екрані — останній кадр перед втратою" + (flightBar.linkLostSeconds > 0 ? " · " + flightBar.linkLostSeconds + " с тому" : "")
+                text: linkMonitor.lastFramePhoto
+                      ? "На екрані — фото з камери" + (linkMonitor.photoSeconds > 0 ? " · " + linkMonitor.photoSeconds + " с тому" : "")
+                      : "На екрані — останній кадр перед втратою" + (flightBar.linkLostSeconds > 0 ? " · " + flightBar.linkLostSeconds + " с тому" : "")
                 color: "white"
                 font.pixelSize: 14
             }

@@ -449,6 +449,13 @@
   (flight_chart: lanes, outages red, held amber, events) + camera-logs/ (camera_logs: logread, uh-lastboot, FC probe
   log, dmesg, state; read-only, 6 tries 30 s apart). «Підсумок польоту»: «Відкрити графік», «Показати файл».
   Detail kept for the newest 50 flights / ≤500 MB (prune_detail), summaries as before (200).
+- PHOTO FROM THE CAMERA IN PLACE OF THE LAST FRAME (owner 2026-12-09; NOT released, goes with 2.1.0; NOT verified on
+  hardware): the only place the station keeps a frame is link_monitor's last frame at a video loss. Now the video frame
+  shows at once, then camera_photo asks Waybeam's /api/v1/snapshot.jpg (MJPEG channel on the video's VPE port, encodes
+  only on request; size = the video's) on the camera's 127.0.0.1:80 through the station's key login (direct-tcpip),
+  our firmware only, in a thread; again every 10 s while lost; banner «На екрані — фото з камери · N с тому». Firmware
+  PR fw#20 turns snapshot on (q90; image v0.2.8); older images answer 503 = the video frame stays. Test day: MMA memory
+  with PiP, the photo's time on the SSC30KQ.
 - 2.0.65 (2026-12-08): released to the test channel on the owner's «при можливості випускай збірку» (PRs #416–#425):
   our firmware named «Uhiles», v0.2.6 pinned (fw#14 uhwg finds the PC in seconds after its network changed, fw#15
   IPv6 as a kernel module + Waybeam video over IPv6); our camera pushes video to the connection type the pilot chose
