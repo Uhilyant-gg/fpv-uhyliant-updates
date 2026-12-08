@@ -185,7 +185,7 @@ def _telemetry_alerts(telemetry, limits, session) -> list[dict[str, str]]:
 
     fix = _fresh(telemetry, "gpsFix")
     if session.get("gpsSeen") and fix is not None and fix < 3:
-        alerts.append({"code": "gps-lost", "level": "warning", "text": "GPS втрачено: немає позиції на карті"})
+        alerts.append({"code": "gps-lost", "level": "warning", "text": "GPS втрачено: немає позиції на мапі"})
 
     distance = _fresh(telemetry, "homeDistance")
     if limits["homeDistanceMax"] and distance is not None and distance > limits["homeDistanceMax"]:

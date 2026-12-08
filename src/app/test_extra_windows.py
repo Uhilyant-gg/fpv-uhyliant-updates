@@ -212,7 +212,7 @@ def test_the_map_is_a_window_that_spends_no_bitrate(tmp_path):
     rt, _ = make(tmp_path)
     assert rt.open("map") == 0
     w = rt.windows[0]
-    assert w["kind"] == "map" and w["name"] == "Карта" and w["url"] == ""
+    assert w["kind"] == "map" and w["name"] == "Мапа" and w["url"] == ""
     assert rt._runtimes[0].url == "", "no video stream was started for the map"
     rt.close(0)
     assert rt._runtimes[0].stopped == 0

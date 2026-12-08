@@ -38,7 +38,7 @@ def test_ahead_fetches_only_missing_tiles_and_a_new_area_when_the_drone_moves(tm
     rt.check()
     first = len(calls)
     assert first == len(mt.tiles_around(50.45, 30.52)) and not rt.downloading
-    assert rt.text == "Карта навколо дрона збережена"
+    assert rt.text == "Мапа навколо дрона збережена"
     telemetry.telemetry = {"latitude": 50.4505, "longitude": 30.5205}
     rt.check()
     assert len(calls) == first, "moved less than 1 km: nothing new"

@@ -742,6 +742,12 @@ class FrameMirror(QObject):
         if sink is self._frame_tap.sink:
             return
         self._frame_tap.watch(sink)  # only the newest frame waits (frame_tap)
+        if sink is None:
+            # Stopped: the target keeps no mirrored frame (a window reused for the map or another stream never
+            # shows the zone's last picture).
+            target = self._sink_of(self._target)
+            if target is not None:
+                target.setVideoFrame(QVideoFrame())
         if sink is not None:
             frame = sink.videoFrame()
             if frame.isValid():

@@ -99,7 +99,7 @@ Item {
  // A point the pilot put on the map goes into the flight log (its name and MGRS; not the drone's place).
  function logLastMark() {
   var m = mapMarks.marks
-  if (m.length && typeof blackBox !== "undefined" && blackBox) blackBox.note("Точка на карті: " + m[m.length - 1].name + " · " + m[m.length - 1].mgrs)
+  if (m.length && typeof blackBox !== "undefined" && blackBox) blackBox.note("Точка на мапі: " + m[m.length - 1].name + " · " + m[m.length - 1].mgrs)
  }
  // When the drone's position first comes, the map goes to it even if it was moved before.
  onHasDroneChanged: if (hasDrone) { follow = true; Qt.callLater(centreOnDrone) }
@@ -402,14 +402,14 @@ Item {
    enabled: root.hasDrone
    opacity: enabled ? 1 : 0.5
    onClicked: { root.follow = !root.follow; if (root.follow) root.centreOnDrone() }
-   HoverHint { text: root.follow ? "Карта стежить за дроном. Перетягніть карту, щоб роздивитися інше місце." : "Стежити за дроном"; delay: 500 }
+   HoverHint { text: root.follow ? "Мапа стежить за дроном. Перетягніть мапу, щоб роздивитися інше місце." : "Стежити за дроном"; delay: 500 }
   }
   MapButton {
    objectName: "flightMapCourseUp"
    text: saved.courseUp ? "↑" : "N"
    on: saved.courseUp
    onClicked: saved.courseUp = !saved.courseUp
-   HoverHint { text: saved.courseUp ? "Карта повертається за курсом дрона. Натисніть — північ угорі." : "Північ угорі. Натисніть — карта за курсом дрона."; delay: 500 }
+   HoverHint { text: saved.courseUp ? "Мапа повертається за курсом дрона. Натисніть — північ угорі." : "Північ угорі. Натисніть — мапа за курсом дрона."; delay: 500 }
   }
   MapButton {
    objectName: "flightMapShowHome"
@@ -422,13 +422,13 @@ Item {
    objectName: "flightMapZoomIn"
    text: "+"
    onClicked: root.zoomAt(1, Qt.point(view.width / 2, view.height / 2))
-   HoverHint { text: "Ближче (або колесо миші над картою)"; delay: 500 }
+   HoverHint { text: "Ближче (або колесо миші над мапою)"; delay: 500 }
   }
   MapButton {
    objectName: "flightMapZoomOut"
    text: "−"
    onClicked: root.zoomAt(-1, Qt.point(view.width / 2, view.height / 2))
-   HoverHint { text: "Далі (або колесо миші над картою)"; delay: 500 }
+   HoverHint { text: "Далі (або колесо миші над мапою)"; delay: 500 }
   }
   MapButton {
    objectName: "flightMapMarks"
@@ -436,7 +436,7 @@ Item {
    text: "⚑"
    on: root.marksOpen
    onClicked: root.marksOpen = !root.marksOpen
-   HoverHint { text: "Точки на карті. Правий клік по карті — додати точку, правий клік по точці — прибрати. Також: MGRS у полі, ✕ у списку, «Прибрати всі»."; delay: 500 }
+   HoverHint { text: "Точки на мапі. Правий клік по мапі — додати точку, правий клік по точці — прибрати. Також: MGRS у полі, ✕ у списку, «Прибрати всі»."; delay: 500 }
   }
  }
 
@@ -548,7 +548,7 @@ Item {
      visible: root.clearAsked
      width: parent.width
      spacing: 4
-     Text { text: "Прибрати всі " + clearArea.count + " точок з карти?"; color: "#f4f7fb"; font.pixelSize: 12; font.bold: true; wrapMode: Text.Wrap; width: parent.width }
+     Text { text: "Прибрати всі " + clearArea.count + " точок з мапи?"; color: "#f4f7fb"; font.pixelSize: 12; font.bold: true; wrapMode: Text.Wrap; width: parent.width }
      Row {
       spacing: 6
       Button { objectName: "flightMapMarksClearYes"; text: "Так"; width: 70; height: 28; onClicked: { root.clearAsked = false; mapMarks.clear() } }

@@ -371,9 +371,9 @@ Item {
     ColumnLayout {
      Layout.fillWidth: true
      spacing: 6
-     Text { text: "Карта неба від антени"; color: theme.text; font.pixelSize: 15; font.bold: true }
+     Text { text: "Мапа неба від антени"; color: theme.text; font.pixelSize: 15; font.bold: true }
      Text {
-      text: "Центр — небо прямо над дроном, край кола — горизонт. Антена заповнює карту сама, коли над нею пролітають супутники."
+      text: "Центр — небо прямо над дроном, край кола — горизонт. Антена заповнює мапу сама, коли над нею пролітають супутники."
       color: theme.textDim; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true
      }
      Repeater {

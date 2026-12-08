@@ -115,7 +115,7 @@ Rectangle {
  }
 
  readonly property var videoSources: extraWindows.sources.filter(function(x) { return x.kind !== "map" })
- readonly property var mapSource: extraWindows.sources.filter(function(x) { return x.kind === "map" })[0] || ({ id: "map", kind: "map", name: "Карта", slot: -1 })
+ readonly property var mapSource: extraWindows.sources.filter(function(x) { return x.kind === "map" })[0] || ({ id: "map", kind: "map", name: "Мапа", slot: -1 })
 
  component SourceTile: Tile {
   property var source: ({})
