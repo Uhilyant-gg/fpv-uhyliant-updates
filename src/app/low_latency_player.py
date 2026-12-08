@@ -17,7 +17,6 @@ unevenly the frames come, so the picture moves evenly instead of in jerks.
 from __future__ import annotations
 
 import os
-import tempfile
 import threading
 import time
 from urllib.parse import urlparse
@@ -141,42 +140,6 @@ def transports_for(source: str) -> list[str]:
     return ["udp", "tcp"] if target.lower().startswith(("rtsp://", "rtsps://")) else [""]
 
 
-class _Pulled:
-    """The camera's video over UDP through the station's own RTSP client and relay (spares rebuilt, in order),
-    opened by FFmpeg from this PC; closing it ends the RTSP session and the relay too."""
-
-    def __init__(self, container, session, relay, sdp_path):
-        self.container, self.session, self.relay, self.sdp_path = container, session, relay, sdp_path
-        self.primary = False
-
-    @property
-    def streams(self):
-        return self.container.streams
-
-    def demux(self, *args, **kwargs):
-        return self.container.demux(*args, **kwargs)
-
-    def make_primary(self):
-        """The main player's video: its relay gives the link figures and the spares (rtp_relay.PULLED)."""
-        import rtp_relay
-
-        self.primary = True
-        rtp_relay.PULLED["relay"] = self.relay
-
-    def close(self):
-        import rtp_relay
-
-        _close(self.container)
-        if rtp_relay.PULLED["relay"] is self.relay:
-            rtp_relay.PULLED["relay"] = None
-        self.relay.stop()
-        self.session.close()
-        try:
-            os.remove(self.sdp_path)
-        except OSError:
-            pass
-
-
 # The relay of the main flight video (main.py: the active camera's), asked which decoded frames it hid while the
 # camera's intra refresh heals a lost packet (rtp_relay.DisplayHold): those are decoded, never shown. FFmpeg itself
 # drops every frame after a lost one until the next full frame (they are «corrupt»), so with such a camera the
@@ -220,48 +183,6 @@ class DecodeStats:
 
 PRIMARY_STATS = DecodeStats()
 OUTPUT_CORRUPT = 8  # AV_CODEC_FLAG_OUTPUT_CORRUPT
-
-PLAY_AFTER_S = 0.15  # FFmpeg is listening on the relay's port by then
-
-
-def open_pulled(target: str, options: dict):
-    """RTSP over UDP the station's own way; None when the camera's RTSP did not go as expected (then FFmpeg's
-    own way is tried, as before). Raises when the session started but no picture came (UDP blocked)."""
-    import push_video as pv
-    import rtsp_udp
-    from rtp_relay import RtpRelay
-
-    try:
-        session = rtsp_udp.Session(target, timeout=UDP_OPEN_TIMEOUT_S).open(play=False)
-    except rtsp_udp.RtspError:
-        return None
-    relay = None
-    path = ""
-    try:
-        forward = pv.free_loopback_port()
-        relay = RtpRelay(session.port, forward, codec=session.media["codec"], sock=session.hand_over(), smoothing=False)
-        relay.start()
-        folder = os.path.join(tempfile.gettempdir(), "fpv-uhyliant")
-        os.makedirs(folder, exist_ok=True)
-        path = os.path.join(folder, f"pull-{forward}.sdp")
-        with open(path, "w", encoding="ascii") as f:
-            f.write(rtsp_udp.loopback_sdp(forward, session.media))
-        opts = {k: v for k, v in options.items() if k != "rtsp_transport"}
-        # PLAY once FFmpeg listens on the relay's port: the camera's first packets (often a full frame) arrive.
-        threading.Timer(PLAY_AFTER_S, session.play).start()
-        container = av_open(path, format="sdp", options=opts, timeout=(UDP_OPEN_TIMEOUT_S, READ_TIMEOUT_S))
-    except Exception:
-        if relay is not None:
-            relay.stop()
-        session.close()
-        if path:
-            try:
-                os.remove(path)
-            except OSError:
-                pass
-        raise
-    return _Pulled(container, session, relay, path)
-
 
 QT_FORMATS = {
     "yuv420p": QVideoFrameFormat.PixelFormat.Format_YUV420P,
@@ -332,7 +253,7 @@ class LowLatencyPlayer(QObject):
         self._transport = ""
         # The last run that showed a picture ended by itself (the video stopped in flight): race next time.
         self._race_next = False
-        self._primary = False  # the main flight video (Main.qml): its pulled relay feeds the link figures
+        self._primary = False  # the main flight video (Main.qml): its decoding feeds the flight figures
         self.udp_retry_s = UDP_RETRY_S
         self.pacing = True  # even frame pacing for live streams (off: each frame shown the moment it is decoded)
         self._pacer = FramePacer()
@@ -455,13 +376,6 @@ class LowLatencyPlayer(QObject):
             # the packets before its next key frame).
             options.pop("fflags")
         open_timeout = OPEN_TIMEOUT_S
-        if transport == "udp" and fmt is None and target.lower().startswith("rtsp://"):
-            pulled = open_pulled(target, options)
-            if pulled is not None:
-                stream = pulled.streams.video[0]
-                stream.codec_context.thread_type = "NONE"
-                stream.codec_context.thread_count = 1
-                return pulled, stream
         if transport:
             # Only this way: FFmpeg's own silent switch from UDP to TCP is off, the station decides.
             options["rtsp_transport"] = transport
@@ -498,8 +412,6 @@ class LowLatencyPlayer(QObject):
         container = None
         try:
             container, stream = self._opener(source, transport)
-            if self._primary and isinstance(container, _Pulled):
-                container.make_primary()
             packets = iter(container.demux(stream))
             for packet in packets:
                 if generation != self._generation or (cancel is not None and cancel.is_set()):

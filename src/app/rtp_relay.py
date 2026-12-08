@@ -29,10 +29,6 @@ for at once, as before) ends the wait sooner. FREEZE_MAX_S still bounds it.
 Sound (owner, 2026-12-09: the camera's microphone is mandatory): our firmware's Waybeam sends Opus (RTP type 98) in
 the video's own stream; the relay hands those packets to ``on_audio`` (camera_audio) at once and keeps them out of the
 video's figures, spares and gate.
-
-Pulled video (owner, 2026-12-05: spares in every way of connecting): the station's own RTSP client
-(rtsp_udp) gets the camera's RTP on its own socket and hands it here the same way; the main player's relay is
-kept in PULLED so the link figures and the spares work for it too.
 """
 
 from __future__ import annotations
@@ -682,9 +678,3 @@ def _ts_after(a: int, b: int) -> int:
     return d - 0x100000000 if d >= 0x80000000 else d
 
 
-# The main player's pulled video (rtsp_udp): its relay, for the link figures and the spares.
-PULLED = {"relay": None}
-
-
-def pulled_relay():
-    return PULLED["relay"]
