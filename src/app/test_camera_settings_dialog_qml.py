@@ -1,0 +1,164 @@
+"""The camera ⚙ «Налаштування камери»: Uhiles shows, never asks to type (owner «Б», 2026-12-08); official OpenIPC keeps
+its address fields."""
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+SCRIPT = r"""
+import os, sys
+from pathlib import Path
+from PySide6.QtCore import Property, QObject, QUrl, Signal, Slot
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtQml import QQmlComponent, QQmlEngine
+from PySide6.QtQuick import QQuickWindow
+
+OURS = sys.argv[1] == 'ours'
+app = QGuiApplication(sys.argv)
+
+def make(cls_name, fields, slots=None):
+    attrs = {'changed': Signal()}
+    for name, kind in fields.items():
+        attrs[name] = Property(kind, (lambda n: lambda self: self._v[n])(name), notify=attrs['changed'])
+    for name, (args, result, fn) in (slots or {}).items():
+        fn.__name__ = name
+        attrs[name] = Slot(*args, result=result)(fn)
+    attrs['__init__'] = lambda self, **v: (QObject.__init__(self), setattr(self, '_v', v))[0]
+    return type(cls_name, (QObject,), attrs)
+
+selected = {'c1': 'local'}
+chosen, updates = [], []
+LINKS = {'chosen': 'local',
+         'local': {'address': '192.168.1.10', 'state': 'available', 'ok': True, 'reason': '', 'label': 'Локальна мережа'},
+         'cloud': {'address': '10.47.1.0', 'state': 'unavailable', 'ok': False, 'reason': 'недоступно', 'label': 'Через WireGuard'},
+         'starlink': {'address': '', 'state': 'unconfigured', 'ok': False, 'reason': 'у камери немає IPv6', 'label': 'IPv6'},
+         'video': 'Локальна мережа → 192.168.1.5:5600 ✓'}
+Connections = make('Connections', {'statuses': 'QVariantMap', 'selected': 'QVariantMap', 'cameraFacts': 'QVariantMap',
+                                   'cameraSetup': 'QVariantMap', 'bindStatus': 'QVariantMap', 'zerotierNodeId': str,
+                                   'zerotierState': str, 'zerotierText': str},
+                   {'oursFor': ((str,), bool, lambda self, d: OURS),
+                    'linksFor': ((str,), 'QVariantMap', lambda self, d: dict(LINKS)),
+                    'select': ((str, str), bool, lambda self, d, k: chosen.append(k) or True),
+                    'addressFor': ((str, str), str, lambda self, d, k: ''),
+                    'zerotierNetworkFor': ((str,), str, lambda self, d: ''),
+                    'zerotierNodeFor': ((str,), str, lambda self, d: ''),
+                    'pushPortFor': ((str,), int, lambda self, d: 5600),
+                    'refresh': ((), None, lambda self: None)})
+Devices = make('Devices', {'items': 'QVariantList'}, {'lastSeenText': ((str,), str, lambda self, d: '')})
+Agent = make('Agent', {'report': 'QVariantMap'},
+             {'healthFor': ((str, bool, 'QVariantMap'), str,
+                            lambda self, d, on, v: 'На зв’язку · чип 47 °C · процесор 12 % · працює 2 год 5 хв · 3,9 Мбіт/с · 60 к/с')})
+FcLink = make('FcLink', {'text': str, 'manual': 'QVariantMap', 'bauds': 'QVariantList', 'auditBusy': bool,
+                         'uartAuditFor': str, 'uartAuditText': str},
+              {'lineFor': ((str,), 'QVariantMap', lambda self, d: {'text': 'Betaflight (MSP) · ttyS3 · 115200 ✓ · через агента камери', 'ok': True}),
+               'hasFcFor': ((str,), bool, lambda self, d: True),
+               'manualFor': ((str,), 'QVariantMap', lambda self, d: {}),
+               'portsFor': ((str,), 'QVariantList', lambda self, d: [])})
+UPDATE = {}
+Prepare = make('Prepare', {'states': 'QVariantMap'},
+               {'blockFor': ((str,), 'QVariantMap', lambda self, d: dict(UPDATE)),
+                'preparedFor': ((str,), 'QVariantMap', lambda self, d: {})})
+Guard = make('Guard', {'busy': bool, 'reportFor': str, 'reportText': str, 'message': str, 'report': 'QVariantList'})
+Add = make('Add', {'phase': str}, {'update': ((str,), None, lambda self, d: updates.append(d))})
+Hub = make('Hub', {'state': str, 'canInstall': bool}, {'install': ((), None, lambda self: None)})
+ZtSetup = make('ZtSetup', {'state': str, 'message': str, 'canInstall': bool})
+
+statuses = {'c1': {'local': {'state': 'available', 'label': '4 мс'}}}
+facts = {'c1': {'summary': 'Uhiles 0.2.6 · флеш 16 МБ' if OURS else 'OpenIPC lite 2.6 · ZeroTier немає',
+                'video': {'fps': 60, 'bitrateKbps': 4096}}}
+objs = dict(
+    connectionsRuntime=Connections(statuses=statuses, selected=selected, cameraFacts=facts, cameraSetup={},
+                                   bindStatus={}, zerotierNodeId='a1b2c3d4e5', zerotierState='ok', zerotierText=''),
+    devicesModel=Devices(items=[]), cameraAgent=Agent(report={}),
+    fcLink=FcLink(text='', manual={}, bauds=[115200], auditBusy=False, uartAuditFor='', uartAuditText=''),
+    cameraPrepare=Prepare(states={}), cameraGuard=Guard(busy=False, reportFor='', reportText='', message='', report=[]),
+    cameraAdd=Add(phase=''), wireguardHub=Hub(state='ready', canInstall=False),
+    zerotierSetup=ZtSetup(state='', message='', canInstall=False))
+engine = QQmlEngine()
+for name, obj in objs.items():
+    engine.rootContext().setContextProperty(name, obj)
+engine.rootContext().setContextProperty('groupServer', None)
+win = QQuickWindow(); win.resize(600, 900); win.setColor('#14181d')
+component = QQmlComponent(engine, QUrl.fromLocalFile(str(Path('CameraSettingsDialog.qml').resolve())))
+dialog = component.create()
+assert dialog is not None, [e.toString() for e in component.errors()]
+dialog.setParentItem(win.contentItem()) if hasattr(dialog, 'setParentItem') else dialog.setProperty('parent', win.contentItem())
+win.show()
+dialog.show({'id': 'c1', 'name': 'Квадрик', 'host': '192.168.1.10', 'code': 'K7Q2'}, '')
+for _ in range(20): app.processEvents()
+
+def walk(node, out):
+    out.append(node)
+    for child in node.childItems():
+        walk(child, out)
+    return out
+def item(name):
+    found = [o for o in walk(dialog.property('contentItem'), []) if o.objectName() == name]
+    found = found or dialog.findChildren(QObject, name)
+    assert found, name
+    return found[0]
+visible = lambda name: item(name).property('visible')
+texts = [o.property('text') for o in dialog.findChildren(QObject)]
+texts = [t for t in texts if isinstance(t, str)]
+
+if OURS:
+    assert visible('cameraHealth') and item('cameraHealth').property('text').startswith('На зв’язку · чип 47 °C')
+    assert visible('cameraOursLinks') and not visible('cameraOfficialAddresses'), 'nothing typed for Uhiles'
+    for name in ('cameraZtNetworkField', 'cameraStarlinkField', 'cameraStaticField', 'cameraBindNetwork', 'pcZerotierNode'):
+        assert not visible(name), name
+    shown = [o.property('text') for o in walk(dialog.property('contentItem'), []) if o.property('visible')]
+    shown = [t for t in shown if isinstance(t, str)]
+    assert not any('ZeroTier' in t or 'статичний IP' in t or 'Адреса станції' in t for t in shown), shown
+    assert item('cameraLink-local').property('text') == 'Локальна мережа: 192.168.1.10 ✓'
+    assert item('cameraLink-cloud').property('text') == 'WireGuard: 10.47.1.0 ✗ недоступно'
+    assert item('cameraLink-starlink').property('text') == 'IPv6: немає (у камери немає IPv6)'
+    assert '2001:db8' not in ' '.join(shown), 'no fake IPv6 example'
+    assert item('cameraVideoNow').property('text') == 'Відео зараз іде: Локальна мережа → 192.168.1.5:5600 ✓'
+    assert item('cameraFcLine').property('text') == 'Польотник: Betaflight (MSP) · ttyS3 · 115200 ✓ · через агента камери'
+    assert item('cameraLinkChoice-local').property('highlighted'), 'the pilot\'s choice is marked'
+    assert item('cameraLinkChoice-cloud').property('enabled'), 'configured WireGuard can be chosen'
+    assert not item('cameraLinkChoice-starlink').property('enabled'), 'IPv6 greyed: the camera has none'
+    item('cameraLinkChoice-cloud').clicked.emit()
+    assert chosen == ['cloud'], chosen
+    assert not visible('cameraFirmware'), '«Прошивка камери» only when an update exists'
+    assert visible('cameraArchive') and visible('cameraMaintenance') and visible('cameraNameField')
+    shot = os.environ.get('UH_SHOT')
+    if shot:
+        for _ in range(40): app.processEvents()
+        win.grabWindow().save(shot)
+    UPDATE.update(state='update', update={'label': 'Uhiles v0.2.7'})
+    objs['cameraPrepare'].changed.emit()
+    app.processEvents()
+    assert visible('cameraFirmware') and item('cameraFirmware').property('text') == 'Оновити прошивку до Uhiles v0.2.7'
+    item('cameraFirmware').clicked.emit()
+    assert updates == ['c1'], 'the same one-press update as the home card'
+else:
+    assert not visible('cameraHealth') and not visible('cameraOursLinks')
+    assert visible('cameraOfficialAddresses') and visible('cameraStarlinkField') and visible('cameraStaticField')
+    assert visible('cameraFirmware') and item('cameraFirmware').property('text') == 'Прошивка камери'
+print('ok')
+"""
+
+
+def _run(kind, extra_env=None):
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
+    env.update(extra_env or {})
+    result = subprocess.run(
+        [sys.executable, "-c", SCRIPT, kind],
+        cwd=Path(__file__).resolve().parent,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "ok" in result.stdout
+
+
+def test_uhiles_camera_settings_are_shown_not_typed():
+    _run("ours")
+
+
+def test_official_camera_keeps_its_address_fields():
+    _run("official")

@@ -266,7 +266,9 @@ def summary(facts: dict) -> str:
         parts.append(f"флеш {facts['flashMb']} МБ")
     if facts.get("freeKb"):
         parts.append(f"вільно {facts['freeKb'] / 1024:.1f} МБ".replace(".", ","))
-    parts.append("ZeroTier є" if facts.get("ztInstalled") else "ZeroTier немає")
+    if str(facts.get("variant", "")).lower() != "uhyliant":
+        # Uhiles has WireGuard only, never ZeroTier (owner 10Б): not a missing part there.
+        parts.append("ZeroTier є" if facts.get("ztInstalled") else "ZeroTier немає")
     return " · ".join(parts)
 
 

@@ -381,6 +381,42 @@ def start_command(link) -> str:
         return START
 
 
+def _uptime_text(seconds) -> str:
+    seconds = int(seconds)
+    days, rest = divmod(seconds, 86400)
+    hours, rest = divmod(rest, 3600)
+    minutes = rest // 60
+    if days:
+        return f"{days} д {hours} год"
+    if hours:
+        return f"{hours} год {minutes} хв"
+    return f"{minutes} хв"
+
+
+def health_line(online: bool, report: dict, video: dict) -> str:
+    """«На зв’язку · чип 47 °C · процесор 12 % · працює 2 год 5 хв · 3,9 Мбіт/с · 60 к/с»; «—» for what is unknown.
+
+    The bitrate is what the camera really sends (the agent's /metrics), else its setting; the frames its setting."""
+    dash = "—"
+    temp = report.get("tempC")
+    busy = report.get("cpuBusy")
+    load = report.get("load")
+    uptime = report.get("uptimeS")
+    sent = (report.get("sent") or {}).get("0")
+    kbps = sent if sent else video.get("bitrateKbps")
+    fps = video.get("fps")
+    cpu = f"{busy} %" if busy is not None else (f"{load:.2f}".replace(".", ",") if load is not None else dash)
+    parts = [
+        "На зв’язку" if online else "Не в мережі",
+        "чип " + (f"{temp:.0f} °C" if temp is not None else dash),
+        "процесор " + cpu,
+        "працює " + (_uptime_text(uptime) if uptime else dash),
+        (f"{kbps / 1000:.1f} Мбіт/с".replace(".", ",") if kbps else dash + " Мбіт/с"),
+        (f"{fps:g} к/с" if fps else dash + " к/с"),
+    ]
+    return " · ".join(parts)
+
+
 def control_loss(counts) -> float | None:
     """Control frames lost on the way, %: the frames the camera took against the frames the station sent over
     the last status answers. None while too few were sent to tell."""
@@ -585,6 +621,13 @@ class CameraAgent(QObject):
             "sent": dict(st.get("sent") or {}),
             "control": st.get("control"),
         }
+
+    @Slot(str, bool, "QVariantMap", result=str)
+    def healthFor(self, device_id, online, video):
+        """The camera ⚙ status line (owner «Б», 2026-12-08): link, chip temperature, CPU, uptime, bitrate + fps.
+        The agent runs on the camera flown now: another camera's numbers are «—» (never another camera's)."""
+        report = self._report() if device_id and device_id == self._device else {}
+        return health_line(bool(online), report, dict(video or {}))
 
     @Property(str, notify=changed)
     def agentText(self):
