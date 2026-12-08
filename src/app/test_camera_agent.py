@@ -1011,7 +1011,7 @@ def test_without_pins_from_the_station_the_agent_asks_the_camera(tmp_path, agent
     """Uhiles v0.2.8 knows its own pins (uhircut): a fresh camera the station never read them from has night mode."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    (bin_dir / "uhircut").write_text("#!/bin/sh\necho 500\necho 501\n")
+    (bin_dir / "uhircut").write_text("#!/bin/sh\necho 500\necho 501\necho led=502\n")
     (bin_dir / "uhircut").chmod(0o755)
     env = dict(os.environ, PATH=f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}")
     proc, sock, addr, out = start(tmp_path, agent_binary, control=False, env=env)
