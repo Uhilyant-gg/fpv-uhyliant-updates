@@ -281,6 +281,17 @@
   only, the agent bridges its 127.0.0.1 HTTP API. OPEN: «Пароль до камери має знати тільки розробник» — the owner is
   asked what it means (placeholder in «Безпека»). Phases Ф0…Ф3 + ФW ≈ 3–4 months to internet flights.
 - ZEROTIER REMOVED (owner 2026-12-08: «видаляй повністю ZeroTier зі станції»): no ZeroTier anywhere (PC install, controller, group networks, camera build, «Зв’язок»/«Обладнання» lines, the «ZeroTier» connection kind — «cloud» is now «Через WireGuard», our firmware only); groups are WireGuard only, the group PC is the hub, every station↔station call goes over it; «Передати сервер» (ZeroTier only) is gone; no migration of old groups. Changelog line (add with the version bump): «ZeroTier прибрано зі станції: група працює лише через WireGuard (ПК групи — хаб); групу, створену на ZeroTier, треба створити знову.»
+- «КАРТИНКА» FOR UHILES (owner 2026-12-09; NOT released, goes with 2.1.0; NOT verified on hardware): camera ⚙ section
+  «Картинка» (camera_picture.py, per camera in ACCOUNT_DATA/camera-picture.json, applied live through the agent's
+  encoder bridge, sent again whenever the camera's agent comes back; only what differs): brightness/contrast 0..100,
+  saturation 0..200 % (SDK 32 = 100 %), each with «Авто»; «Найдовша витримка» Авто/1/120/1/250/1/500/1/1000 (Waybeam
+  isp.shutterMaxUs); «Лампи мерехтять» 50/60/off (uh_flicker); 3DNR and WDR Авто/Увімк./Вимк.; «Як у камери» resets.
+  Firmware PR fpv-uhyliant-firmware#18 (uh_picture: GET /api/v1/picture, MI_ISP_IQ_* with Waybeam's struct offsets,
+  /etc/uhpicture.conf, 2-s watcher) → image v0.2.8; on older images only the shutter and anti-flicker show. Never
+  mirror/flip. e2e 10d++. Test day: each control on the SSC30KQ, «Авто» brings the bin's look back, WDR on IMX335.
+  Changelog line: «Налаштування камери Uhiles: розділ «Картинка» — яскравість, контраст, насиченість, найдовша
+  витримка, захист від мерехтіння ламп 50/60 Гц, шумозаглушення 3DNR і WDR; застосовується одразу і зберігається для
+  кожної камери.»
 - Release history 2.0.34…2.0.47 (what each release contained, the owner's test results) is in
   `docs/archive/RELEASE_HISTORY.md`; read it only when a question needs it. Still open from there: the map
   arrow vs trail mismatch in the simulation (2.0.45, not reproduced; maybe ask the owner for a screen

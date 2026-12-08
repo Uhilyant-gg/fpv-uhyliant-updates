@@ -13,6 +13,11 @@ GET /api/v1/intra/status              the intra refresh it runs (video0.resilien
 GET /api/v1/pip?enabled=1&swap=0&size=30   picture-in-picture with a USB camera (our module in Waybeam): state, and
                                       changes (400 for a bad key/value); the USB camera is «plugged in» from the
                                       console (`usb yuyv|mjpg|вимк`). The picture itself is not composed here.
+GET /api/v1/picture?brightness=60&nr3d=auto   picture settings (our uh_picture, image 0.2.8+): state, and changes
+                                      (0..100 / saturation 0..127 / nr3d, wdr 0|1|on|off; each also auto), kept in
+                                      /etc/uhpicture.conf; 400 for a bad value. Nothing is drawn differently here.
+GET /api/v1/flicker?hz=off|50|60      anti-flicker (our uh_flicker), kept in /etc/uhflicker.conf (default 50).
+GET /api/v1/get|set?isp.shutterMaxUs  the longest exposure in µs (0 = the camera's own).
 
 The file keeps the layout of ``json.dumps(indent=2)`` with two levels («section» → «key: value»), which is what the
 ``json_cli`` stand-in (rootfs.JSON_CLI) reads and writes.
@@ -128,7 +133,12 @@ LIVE = {
     "video0.size": _size,
     "video0.max_qp": lambda t: _int(t, 0, 51),
     "video0.min_qp": lambda t: _int(t, 0, 51),
+    "isp.shutter_max_us": lambda t: _int(t, 0, 1000000),
 }
+# Waybeam's camelCase spellings of the same keys (its canonicalize_field_key).
+ALIASES = {"isp.shutterMaxUs": "isp.shutter_max_us"}
+# A key Waybeam knows but the file may not have: its built-in value.
+BUILT_IN = {"isp.shutter_max_us": 0}
 
 
 class Encoder:
@@ -144,6 +154,7 @@ class Encoder:
             self.live = load(self.path)
 
     def set(self, key: str, text: str) -> tuple[int, dict]:
+        key = ALIASES.get(key, key)
         check = LIVE.get(key)
         if check is None:
             return 409, {"ok": False, "error": f"unknown key {key}"}
@@ -157,12 +168,20 @@ class Encoder:
         return 200, {"ok": True, "key": key, "value": value}
 
     def get(self, key: str) -> tuple[int, dict]:
+        key = ALIASES.get(key, key)
         section, _, name = key.partition(".")
         with self._lock:
             values = self.live.get(section)
+            if key in BUILT_IN and (not isinstance(values, dict) or name not in values):
+                return 200, {
+                    "ok": True,
+                    "key": key,
+                    "value": BUILT_IN[key],
+                    "data": {"field": key, "value": BUILT_IN[key]},
+                }
             if not name or not isinstance(values, dict) or name not in values:
                 return 404, {"ok": False, "error": f"unknown key {key}"}
-            return 200, {"ok": True, "key": key, "value": values[name]}
+            return 200, {"ok": True, "key": key, "value": values[name], "data": {"field": key, "value": values[name]}}
 
     def snapshot(self) -> dict:
         with self._lock:
@@ -245,6 +264,92 @@ class Pip:
         }
 
 
+PICTURE_CONFIG = "/etc/uhpicture.conf"
+FLICKER_CONFIG = "/etc/uhflicker.conf"
+PICTURE_LEVELS = {"brightness": 100, "contrast": 100, "saturation": 127}
+PICTURE_SWITCHES = ("nr3d", "wdr")
+
+
+class Picture:
+    """Our picture module (uh_picture.c) and anti-flicker (uh_flicker.c) as the station sees them through the agent:
+    the same answers, kept in /etc/uhpicture.conf and /etc/uhflicker.conf. The sensor bin's own: brightness/contrast
+    50, saturation 32, 3DNR on, WDR off (all «auto» until set)."""
+
+    BIN = {"brightness": 50, "contrast": 50, "saturation": 32, "nr3d": 1, "wdr": 0}
+
+    def __init__(self, path: Path, flicker_path: Path):
+        self.path = Path(path)
+        self.flicker_path = Path(flicker_path)
+        self._lock = threading.Lock()
+        self.want: dict[str, int] = {}  # only what is not auto
+        self.hz = "50"
+        try:
+            for line in self.path.read_text(encoding="utf-8").splitlines():
+                key, _, value = line.partition("=")
+                parsed = self._parse(key, value.strip())
+                if parsed not in (None, "auto"):
+                    self.want[key] = parsed
+        except OSError:
+            pass
+        try:
+            hz = self.flicker_path.read_text(encoding="utf-8").strip().partition("=")[2]
+            if hz in ("off", "50", "60"):
+                self.hz = hz
+        except OSError:
+            pass
+
+    @staticmethod
+    def _parse(key, value):
+        if value == "auto":
+            return "auto"
+        if key in PICTURE_SWITCHES:
+            return {"on": 1, "off": 0, "1": 1, "0": 0}.get(value)
+        if key in PICTURE_LEVELS and value.isdigit() and int(value) <= PICTURE_LEVELS[key]:
+            return int(value)
+        return None
+
+    def apply(self, query: str) -> tuple[int, dict]:
+        with self._lock:
+            new = dict(self.want)
+            for key, value in urllib.parse.parse_qsl(query, keep_blank_values=True):
+                if key not in PICTURE_LEVELS and key not in PICTURE_SWITCHES:
+                    continue  # never mirror/flip: unknown keys change nothing
+                parsed = self._parse(key, value)
+                if parsed is None:
+                    return 400, {"ok": False, "error": f"{key}: auto or 0..{PICTURE_LEVELS.get(key, 1)}"}
+                if parsed == "auto":
+                    new.pop(key, None)
+                else:
+                    new[key] = parsed
+            if new != self.want:
+                self.want = new
+                text = "".join(f"{k}={v}\n" for k, v in new.items())
+                self.path.write_text(text, encoding="utf-8")
+        return 200, self.status()
+
+    def status(self) -> dict:
+        with self._lock:
+            want = dict(self.want)
+        st: dict = {"ok": True}
+        for key, top in PICTURE_LEVELS.items():
+            st[key] = {"v": want.get(key, self.BIN[key]), "max": top, "auto": key not in want}
+        for key in PICTURE_SWITCHES:
+            st[key] = {"on": bool(want.get(key, self.BIN[key])), "auto": key not in want}
+        return st
+
+    def flicker(self, query: str) -> tuple[int, dict]:
+        args = dict(urllib.parse.parse_qsl(query, keep_blank_values=True))
+        if "hz" in args:
+            if args["hz"] not in ("off", "0", "50", "60"):
+                return 400, {"ok": False, "error": "hz must be off, 50 or 60"}
+            with self._lock:
+                hz = "off" if args["hz"] == "0" else args["hz"]
+                if hz != self.hz:
+                    self.hz = hz
+                    self.flicker_path.write_text(f"hz={hz}\n", encoding="utf-8")
+        return 200, {"ok": True, "hz": self.hz, "applied": self.hz}
+
+
 def handler(camera):
     class Waybeam(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -282,6 +387,10 @@ def handler(camera):
                 return self._send(200, intra_status(encoder.snapshot()))
             if path == "/api/v1/pip" and camera.pip is not None:
                 return self._send(*camera.pip.apply(query))
+            if path == "/api/v1/picture" and camera.picture is not None:
+                return self._send(*camera.picture.apply(query))
+            if path == "/api/v1/flicker" and camera.picture is not None:
+                return self._send(*camera.picture.flicker(query))
             if path == "/api/v1/get":
                 return self._send(*encoder.get(urllib.parse.unquote(query.split("=", 1)[0])))
             return self._send(404, {"ok": False, "error": "not found"})

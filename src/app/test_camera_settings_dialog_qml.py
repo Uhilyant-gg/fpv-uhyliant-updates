@@ -14,7 +14,8 @@ from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlComponent, QQmlEngine
 from PySide6.QtQuick import QQuickWindow
 
-OURS = sys.argv[1] == 'ours'
+OURS = sys.argv[1].startswith('ours')
+OLD_FIRMWARE = sys.argv[1] == 'ours-old'
 app = QGuiApplication(sys.argv)
 
 def make(cls_name, fields, slots=None):
@@ -58,6 +59,17 @@ Prepare = make('Prepare', {'states': 'QVariantMap'},
                 'preparedFor': ((str,), 'QVariantMap', lambda self, d: {})})
 Guard = make('Guard', {'busy': bool, 'reportFor': str, 'reportText': str, 'message': str, 'report': 'QVariantList'})
 Add = make('Add', {'phase': str}, {'update': ((str,), None, lambda self, d: updates.append(d))})
+PICTURE = {'known': True, 'busy': False, 'message': '',
+           'keys': ['flicker', 'shutter'] if OLD_FIRMWARE else ['brightness', 'contrast', 'saturation', 'nr3d', 'wdr', 'flicker', 'shutter'],
+           'brightness': 60, 'contrast': 'auto', 'saturation': 120, 'nr3d': 0, 'wdr': 'auto', 'wdrOn': False,
+           'flicker': '50', 'shutter': 4000}
+picture_calls = []
+Picture = make('Picture', {'revision': int},
+               {'stateFor': ((str,), 'QVariantMap', lambda self, d: dict(PICTURE)),
+                'set': ((str, str, 'QVariant'), None, lambda self, d, k, v: picture_calls.append((d, k, v))),
+                'watch': ((str,), None, lambda self, d: picture_calls.append(('watch', d))),
+                'unwatch': ((), None, lambda self: picture_calls.append(('unwatch',))),
+                'resetAll': ((str,), None, lambda self, d: picture_calls.append(('reset', d)))})
 Hub = make('Hub', {'state': str, 'canInstall': bool}, {'install': ((), None, lambda self: None)})
 
 statuses = {'c1': {'local': {'state': 'available', 'label': '4 мс'}}}
@@ -69,12 +81,12 @@ objs = dict(
     devicesModel=Devices(items=[]), cameraAgent=Agent(report={}),
     fcLink=FcLink(text='', manual={}, bauds=[115200], auditBusy=False, uartAuditFor='', uartAuditText=''),
     cameraPrepare=Prepare(states={}), cameraGuard=Guard(busy=False, reportFor='', reportText='', message='', report=[]),
-    cameraAdd=Add(phase=''), wireguardHub=Hub(state='ready', canInstall=False))
+    cameraAdd=Add(phase=''), wireguardHub=Hub(state='ready', canInstall=False), cameraPicture=Picture(revision=0))
 engine = QQmlEngine()
 for name, obj in objs.items():
     engine.rootContext().setContextProperty(name, obj)
 engine.rootContext().setContextProperty('groupServer', None)
-win = QQuickWindow(); win.resize(600, 900); win.setColor('#14181d')
+win = QQuickWindow(); win.resize(600, int(os.environ.get('UH_HEIGHT', '900'))); win.setColor('#14181d')
 component = QQmlComponent(engine, QUrl.fromLocalFile(str(Path('CameraSettingsDialog.qml').resolve())))
 dialog = component.create()
 assert dialog is not None, [e.toString() for e in component.errors()]
@@ -98,6 +110,7 @@ texts = [o.property('text') for o in dialog.findChildren(QObject)]
 texts = [t for t in texts if isinstance(t, str)]
 
 if OURS:
+    assert not dialog.findChildren(QObject, 'cameraPicture'), '«Картинка» moved to the stream ⚙ (owner, 2026-12-09)'
     assert visible('cameraHealth') and item('cameraHealth').property('text').startswith('На зв’язку · чип 47 °C')
     assert visible('cameraOursLinks') and not visible('cameraOfficialAddresses'), 'nothing typed for Uhiles'
     for name in ('cameraStarlinkField', 'cameraStaticField', 'cameraBindNetwork'):
