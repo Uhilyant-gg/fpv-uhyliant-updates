@@ -92,6 +92,7 @@ SetupScreen = make('SetupScreen', {'active': bool})
 Guard = make('Guard', {'report': 'QVariantList', 'reportText': str, 'message': str, 'busy': bool}, {'check': ((), None, lambda self: None), 'reboot': ((), None, lambda self: None)})
 Fec = make('Fec', {'status': 'QVariantMap'})
 Station = make('Station', {'osdEnabled': bool}, {'setOSDEnabled': ((bool,), None, lambda self, v: None)})
+ArmBlockFake = make('ArmBlockFake', {'reason': str})
 Preflight = make('Preflight', {'problems': 'QVariantList', 'running': bool},
                  {'problemsFor': ((str,), 'QVariantList', lambda self, g: [p for p in self._v['problems'] if p['group'] == g])})
 
@@ -116,6 +117,7 @@ props = dict(
                                        {'name': 'Зум основного відео', 'assigned': False, 'channel': -1}]),
     station=Station(osdEnabled=True),
     preflightCheck=Preflight(problems=[], running=False),
+    armBlock=ArmBlockFake(reason=''),
     videoFec=Fec(status={'state': 'ready', 'text': 'Авто · запас 12 % бітрейту · відновлено 37 пак.'}),
     setupScreen=SetupScreen(active=False),
     videoPresets=VP(busy=False, label='6'),
@@ -240,6 +242,13 @@ assert ln.property('level') == 'problem' and ln.property('value') == 'Зв’я�
 props['preflightCheck']._v['problems'] = []
 props['preflightCheck'].changed.emit(); app.processEvents()
 assert (hw.property('level'), ln.property('level')) == before, 'cleared: the blocks show their own state again'
+# «Заборона арму» (owner, 2026-12-08): a critical problem = red «Обладнання» with the reason.
+props['armBlock']._v['reason'] = 'відео втрачено'
+props['armBlock'].changed.emit(); app.processEvents()
+assert hw.property('level') == 'problem' and hw.property('value') == 'ARM заборонено: відео втрачено', hw.property('value')
+props['armBlock']._v['reason'] = ''
+props['armBlock'].changed.emit(); app.processEvents()
+assert hw.property('level') == before[0]
 for gone in ('flightBarPreflight', 'flightBarOsd', 'flightBarVideo', 'flightBarStarlink', 'flightBarVehicle'):
     assert bar.findChild(QObject, gone) is None, gone + ' moved to the menu'
 assert not child(bar, 'flightBarLowSpace').property('visible'), 'free space only when it runs low'

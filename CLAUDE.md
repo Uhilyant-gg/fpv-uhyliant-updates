@@ -456,7 +456,12 @@
   sim: 24 → 4 a minute, 0 with the agent); our camera's inspector logs in every 60 s while its agent answers (was 5 s);
   a gateway MAC that SendARP could not read is no «PC moved» (it kept the hub in 2-s mode). The station always starts
   on the home screen (active camera cleared at start). «Передпольотна перевірка» window removed: the silent checks' problems
-  show on the bar's «Зв’язок»/«Обладнання» (preflight_check group/level, rechecked every 3 s). RtpStats: a new sender
+  show on the bar's «Зв’язок»/«Обладнання» (preflight_check group/level, rechecked every 3 s). «Заборона арму» (owner: «при критичних
+  помилках заборона арму і червоний значок біля обладнання»): arm_block.py — critical = preflight level "problem"
+  (battery, link bad, Starlink), «Підготовка» blocking the active camera, video lost; «Обладнання» red «ARM заборонено:
+  …»; with control over IP the agent's frames keep channel 5 (AUX1) low while the drone is KNOWN disarmed, held until the
+  pilot lowers the switch (no arm by itself when the block lifts), an armed drone never touched. NOT verified on the
+  virtual camera (fakefc) yet; an ARM on another AUX channel is not covered. RtpStats: a new sender
   address (WireGuard → LAN) or a sequence jump ≥3000 is a restart, not loss. Real camera: check the knocks in its log,
   the search finding it at a new DHCP address, the WG→LAN switch in the preflight.
 - 2.0.64 (2026-12-08): released to the test channel (PRs #392–#414, run 47983026224 green; check list page «Тести

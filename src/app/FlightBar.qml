@@ -78,9 +78,14 @@ Rectangle {
  function problemText(p) { return p.label + ": " + p.text }
  function worstProblem(list) { var out = list[0]; for (var i = 1; i < list.length; i++) if (rank(list[i].level) > rank(out.level)) out = list[i]; return out }
  function problemsText(list) { var out = []; for (var i = 0; i < list.length; i++) out.push(problemText(list[i])); return out.join("; ") }
- function hardwareLevel() { return worse(hardwareCheck.level, problemsLevel(preflightHardware)) }
+ // «Заборона арму» (arm_block.py, owner 2026-12-08): a critical problem = red «Обладнання» with «ARM заборонено: …».
+ readonly property string armBlocked: typeof armBlock !== "undefined" && armBlock !== null ? armBlock.reason : ""
+ readonly property bool armHeldByStation: typeof cameraAgent !== "undefined" && cameraAgent !== null && cameraAgent.enabled === true
+ function armText() { return "ARM заборонено: " + armBlocked }
+ function hardwareLevel() { return armBlocked !== "" ? "problem" : worse(hardwareCheck.level, problemsLevel(preflightHardware)) }
  // The block's word: the check's own reason, or what the preflight found when that is worse.
  function hardwareValue() {
+  if (armBlocked !== "") return armText()
   if (preflightHardware.length && rank(problemsLevel(preflightHardware)) >= rank(hardwareCheck.level)) return problemText(worstProblem(preflightHardware))
   return hardwareCheck.reason
  }
@@ -368,7 +373,7 @@ Rectangle {
    level: root.hardwareLevel()
    value: root.hardwareValue()
    onClicked: root.openHardware()
-   HoverHint { text: (hardwareCheck.level === "ready" ? "Обладнання: усе працює." : "Обладнання: " + (hardwareCheck.reasons.length ? hardwareCheck.reasons.join("; ") : hardwareCheck.reason) + ".") + (root.preflightHardware.length ? " Перевірка перед польотом: " + root.problemsText(root.preflightHardware) + "." : "") + " Натисніть, щоб побачити подробиці." }
+   HoverHint { text: (hardwareCheck.level === "ready" ? "Обладнання: усе працює." : "Обладнання: " + (hardwareCheck.reasons.length ? hardwareCheck.reasons.join("; ") : hardwareCheck.reason) + ".") + (root.armBlocked !== "" ? " " + root.armText() + (root.armHeldByStation ? " — станція тримає тумблер ARM (канал 5) вимкненим, поки проблема не зникне; заармлений дрон станція не вимикає." : " — пульт підключено до польотника напряму: станція не може заборонити, не армте.") : "") + (root.preflightHardware.length ? " Перевірка перед польотом: " + root.problemsText(root.preflightHardware) + "." : "") + " Натисніть, щоб побачити подробиці." }
   }
   // «Пульт» is a line in «Обладнання» (owner, 2026-12-05 «менше кнопок»), no block of its own here.
   Info {

@@ -368,6 +368,7 @@ ApplicationWindow {
     onTrackActiveChanged: flightTrack.setActive(trackActive)
     onLinkWatchActiveChanged: {
         linkMonitor.setActive(linkWatchActive);
+        if (typeof armBlock !== "undefined" && armBlock !== null) armBlock.setActive(linkWatchActive);
         linkDoctor.setActive(linkWatchActive);
         controllerActions.setActive(linkWatchActive);
         starlinkDish.setActive(linkWatchActive);

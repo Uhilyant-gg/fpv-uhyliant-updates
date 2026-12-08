@@ -1020,9 +1020,19 @@ def main():
         starlink=lambda: starlink_dish.safety,
         reports=station_reports,
     )
+    # «Заборона арму» (owner, 2026-12-08): a critical problem = red «Обладнання» + the arm switch held low (control on).
+    from arm_block import ArmBlock, ArmHold
+
+    arm_block = ArmBlock(
+        problems=lambda: preflight_check.problems,
+        prepare_block=lambda: camera_prepare.blockFor(d.activeId) if d.activeId else {},
+        video_lost=lambda: bool(link_monitor.watching and link_monitor.lost),
+    )
+    camera_agent.arm_hold = ArmHold(arm_block.current)
     app._runtime_refs = app._runtime_refs + (
         starlink_dish,
         camera_features,
+        arm_block,
         camera_audio,
         black_box,
         link_test,
@@ -1076,6 +1086,7 @@ def main():
         ('dvrRuntime', dvr_runtime),
         ('broadcastRuntime', broadcast),
         ('linkMonitor', link_monitor),
+        ('armBlock', arm_block),
         ('linkDoctor', link_doctor),
         ('cameraFollow', camera_follow),
         ('udpCheck', udp_test),
