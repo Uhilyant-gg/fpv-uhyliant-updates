@@ -38,7 +38,9 @@ def free_port():
     return port
 
 
-def start(tmp_path, binary, protocol="MSP", failsafe="stop", values=None, control=True, extra="", switchable=False):
+def start(
+    tmp_path, binary, protocol="MSP", failsafe="stop", values=None, control=True, extra="", switchable=False, env=None
+):
     out = tmp_path / "uart"
     out.write_bytes(b"")
     port = free_port()
@@ -46,7 +48,7 @@ def start(tmp_path, binary, protocol="MSP", failsafe="stop", values=None, contro
     conf = ca.config_text(link, KEY, failsafe, values or [], control=control, switchable=switchable)
     conf = conf.replace(f"udp={ca.UDP_PORT}", f"udp={port}") + extra
     (tmp_path / "conf").write_text(conf)
-    proc = subprocess.Popen([str(binary), str(tmp_path / "conf")])
+    proc = subprocess.Popen([str(binary), str(tmp_path / "conf")], env=env)
     time.sleep(0.2)
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.settimeout(1)
@@ -1001,6 +1003,21 @@ def test_the_agent_switches_the_ircut_filter_itself(tmp_path, agent_binary):
     try:
         sock.sendto(ca.build_encoder_request(1, "/night/on", KEY), addr)
         assert ca.parse_encoder_answer(sock.recv(2048), KEY)["status"] == 404, "pins unknown: no night mode"
+    finally:
+        proc.kill()
+
+
+def test_without_pins_from_the_station_the_agent_asks_the_camera(tmp_path, agent_binary):
+    """Uhiles v0.2.8 knows its own pins (uhircut): a fresh camera the station never read them from has night mode."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "uhircut").write_text("#!/bin/sh\necho 500\necho 501\n")
+    (bin_dir / "uhircut").chmod(0o755)
+    env = dict(os.environ, PATH=f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}")
+    proc, sock, addr, out = start(tmp_path, agent_binary, control=False, env=env)
+    try:
+        sock.sendto(ca.build_encoder_request(1, "/night/on", KEY), addr)
+        assert ca.parse_encoder_answer(sock.recv(2048), KEY)["status"] == 200
     finally:
         proc.kill()
 

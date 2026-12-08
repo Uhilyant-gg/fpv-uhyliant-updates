@@ -778,8 +778,10 @@ def stored_hash(root: Path) -> str:
 # script. `wg` and `ip link` are stand-ins: the «hub» answers a handshake only while the camera points at the hub's
 # current address (/etc/vcam/hub_at, written by the e2e acting as the hub PC), which is what matters when the PC
 # changes network. curl is this computer's, as on the camera (the rendezvous over HTTP to the e2e's stand-in).
-UHWG_COMMIT = "96c7973a8bef5b689991c08805b6ced80662a235"
+UHWG_COMMIT = "ddbf0f4aa80249687081c479360db14ede074b2f"
 UHWG_SHA256 = "f92d4cde2abead9e520493f7091f1007128e1c46e3ed3232a9a12baacc74c486"
+# uhircut (firmware v0.2.8): the IR-cut filter's pins, from the same commit; fw_printenv/fw_setenv are this tool's.
+UHIRCUT_SHA256 = "dddd17849cc2ae1a4aaabd40dad8126e107bf6452563f49f88594bfffcc32c46"
 UHWG_URL = (
     "https://raw.githubusercontent.com/Uhilyant-gg/fpv-uhyliant-firmware/"
     f"{UHWG_COMMIT}/uhyliant/package/uhyliant-base/overlay/usr/bin/uhwg"
@@ -842,22 +844,24 @@ exit 0
 """
 
 
-def uhwg_text(cache: Path) -> str:
-    """The pinned uhwg (downloaded once into ``cache``)."""
+def uhwg_text(cache: Path, name: str = "uhwg", sha256: str = "") -> str:
+    """Our firmware's script /usr/bin/<name> at the pinned commit (downloaded once into ``cache``)."""
     import urllib.request
 
-    target = cache / f"uhwg-{UHWG_COMMIT[:12]}"
+    sha256 = sha256 or UHWG_SHA256
+    url = UHWG_URL.rsplit("/", 1)[0] + "/" + name
+    target = cache / f"{name}-{UHWG_COMMIT[:12]}"
     if not target.is_file():
-        with urllib.request.urlopen(UHWG_URL, timeout=60) as response:
+        with urllib.request.urlopen(url, timeout=60) as response:
             data = response.read()
-        if hashlib.sha256(data).hexdigest() != UHWG_SHA256:
-            raise SystemExit("uhwg: SHA-256 не збігається")
+        if hashlib.sha256(data).hexdigest() != sha256:
+            raise SystemExit(f"{name}: SHA-256 не збігається")
         cache.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
     data = target.read_bytes()
-    if hashlib.sha256(data).hexdigest() != UHWG_SHA256:
+    if hashlib.sha256(data).hexdigest() != sha256:
         target.unlink()
-        raise SystemExit("uhwg: SHA-256 не збігається")
+        raise SystemExit(f"{name}: SHA-256 не збігається")
     return data.decode("utf-8")
 
 
@@ -865,6 +869,7 @@ def install_wireguard(root: Path, cache: Path) -> bool:
     """Our image's WireGuard part (see above); False when uhwg or curl could not be had (the e2e says so)."""
     try:
         text = uhwg_text(cache)
+        ircut = uhwg_text(cache, "uhircut", UHIRCUT_SHA256)
     except (OSError, SystemExit):
         return False
     curl = shutil.which("curl")
@@ -875,6 +880,7 @@ def install_wireguard(root: Path, cache: Path) -> bool:
         ("/usr/bin/wg", WG_STAND_IN),
         ("/sbin/ip", IP_STAND_IN),
         ("/sbin/udhcpc", UDHCPC_STAND_IN),
+        ("/usr/bin/uhircut", ircut),
     )
     for path, body in stand_ins:
         target = inside(root, path)

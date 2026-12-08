@@ -1127,7 +1127,7 @@ class ConnectionsRuntime(QObject):
         old_pins = (addresses.get("facts") or {}).get("ircutPins") or []
         addresses["facts"] = {k: result[k] for k in cp.FACT_KEYS if k in result}
         if not addresses["facts"].get("ircutPins") and old_pins:
-            addresses["facts"]["ircutPins"] = old_pins  # our firmware has no majestic to read them from
+            addresses["facts"]["ircutPins"] = old_pins  # a camera before v0.2.8 has no uhircut to read them from
         fill = getattr(self._devices, "fillIdentity", None)
         if fill is not None:
             fill(device_id, {k: result.get(k) for k in ("platform", "sensor")})
