@@ -316,6 +316,10 @@
   the seconds. uh-meet moved from KV (~60 s to be seen elsewhere) to a Durable Object (owner «А»; tools/meet_worker
   wrangler.toml, same API/address; the OWNER deploys: `cd tools\meet_worker; npx wrangler deploy`; station and
   firmware still work with the old KV worker, only slower). Image v0.2.6 pinned (uhwg fast return #14 + IPv6 #15).
+  Image v0.2.7 pinned (fw#16, 2026-12-08, owner «А»): the camera's cable moved to another router (home → Starlink)
+  without a power cycle → uhwg watch sees carrier 0→1, udhcpc USR2+USR1 (none → a new one -b), the new lease (hook
+  default.script.d/uhwg) → PUT to uh-meet at once + keepalive; hub silent 30 s + gateway silent → DHCP again (≤2 min).
+  Static eth0 never touched. e2e 10g++++ (udhcpc stand-in in the virtual camera; this PC's network never touched).
   «IPv6» TYPE (owner «Увімкни ipv6», 2026-12-08; NOT released, NOT verified on hardware): for our firmware the «Адреса
   камери» slot is «IPv6»: video udp://[PC public IPv6]:port (re-read every 1 s, written at once in flight), agent +
   settings to the camera's global IPv6 (ip -6 addr), greyed with a reason when a side has none; receivers dual-stack;

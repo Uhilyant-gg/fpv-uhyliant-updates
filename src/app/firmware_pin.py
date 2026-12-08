@@ -31,6 +31,8 @@ PINNED = {
 # Our own firmware (fpv-uhyliant-firmware, docs/OWN_FIRMWARE_PLAN_UA.md) per chip, from that repository's Releases;
 # accepted next to the official pin (owner, 2026-12-06: the choice «Наша / Офіційна» is only for comparing them).
 OWN = {
+    # v0.2.7 (2026-12-08): v0.2.6 + the camera's cable moved to another router without a power cycle: uhwg watch sees
+    # the cable come back, asks DHCP again, publishes the new address in uh-meet at once (firmware #16).
     # v0.2.6 (2026-12-08): v0.2.5 + uhwg finds the PC again within 10 s after it changed network (heartbeat, firmware
     # #14) + IPv6 on the camera (kernel module, Waybeam's video to udp://[v6]:port, firmware #15).
     # v0.2.5 «Uhiles» (2026-12-08): v0.2.4 under our firmware's name (owner: «Uhiles»: os-release NAME/PRETTY_NAME,
@@ -45,12 +47,12 @@ OWN = {
         "sensor": "imx335",
         "variant": "uhyliant",
         "channel": "pinned",
-        "build": "v0.2.6",
-        "version": "0.2.6-59a1ad2",
-        "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/v0.2.6/"
+        "build": "v0.2.7",
+        "version": "0.2.7-96c7973",
+        "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/v0.2.7/"
         "uhiles.ssc30kq-nor-split.tgz",
-        "sha256": "5a8596e2318843a6a45eeae23861f738288bb19a077b90e36991475d5986a459",
-        "size": 6977328,
+        "sha256": "7cfa00dbc3b29275b2d4d8ae71a413ae444de4423e8deeafc809e116d76f3691",
+        "size": 6979060,
     },
 }
 OWN_RELEASES = "/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/"
