@@ -111,6 +111,15 @@ Item {
   ax = centred ? focusX : rx + 0.5 / factor; ay = centred ? focusY : ry + 0.5 / factor; au = 0.5; av = 0.5
   glideTo(next)
  }
+ // What is shown, to remember it (owner, 2026-12-08: the station remembers everything), and back at once.
+ function view() { return { f: targetFactor, rx: rx, ry: ry } }
+ function showView(v) {
+  if (!v || !(Number(v.f) > 0)) return
+  glide.stop()
+  targetFactor = clampTarget(Number(v.f)); factor = targetFactor
+  rx = Math.max(0, Math.min(1 - 1 / factor, Number(v.rx) || 0))
+  ry = Math.max(0, Math.min(1 - 1 / factor, Number(v.ry) || 0))
+ }
  // The zone window: hold this point (fractions of this item) in the middle at once.
  function focusOn(u, v) {
   focusX = u; focusY = v

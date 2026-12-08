@@ -14,7 +14,14 @@ Item {
  property string subtitle: ""   // one line under the title: what this section is for
  property var tabs: []          // [{key, label, detail}]
  property var pages: ({})       // key -> Component
- property string currentKey: tabs.length ? tabs[0].key : ""
+ // The tab chosen last time in this window (owner, 2026-12-08: the station remembers everything), else the first.
+ readonly property var prefs: typeof uiPreferences !== "undefined" && uiPreferences ? uiPreferences : null
+ property string currentKey: {
+  var saved = prefs && prefs.ui.hubTabs ? prefs.ui.hubTabs[title] : undefined
+  for (var i = 0; i < tabs.length; i++) if (tabs[i].key === saved) return saved
+  return tabs.length ? tabs[0].key : ""
+ }
+ onCurrentKeyChanged: if (prefs && title !== "" && currentKey !== "") prefs.rememberTab(title, currentKey)
  property color fg: theme.text
  property color sub: theme.textDim
 

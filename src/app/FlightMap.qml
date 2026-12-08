@@ -77,7 +77,8 @@ Item {
  // Every time the map opens it follows the drone; panning by hand turns that off until pressed again.
  property bool follow: true
  readonly property bool marksAvailable: typeof mapMarks !== "undefined" && mapMarks !== null
- property bool marksOpen: false
+ // The points list stays open or closed as the pilot left it (owner, 2026-12-08: the station remembers everything).
+ property bool marksOpen: saved.marksOpen
  // The buttons on the left show only under the mouse (set by the window; the points panel keeps them).
  property bool controlsShown: true
  // For checks: where the map looks and how it is turned.
@@ -114,6 +115,14 @@ Item {
   property real zoom: 6
   property bool courseUp: false
   property bool showHome: true
+  property bool marksOpen: false
+ }
+ // Where the map looks is written a moment after it stops moving too, not only when it closes (a crash or a
+ // power cut keeps it).
+ Timer {
+  id: viewSave
+  interval: 1500
+  onTriggered: { saved.lat = map.center.latitude; saved.lon = map.center.longitude; saved.zoom = map.zoomLevel }
  }
 
  Plugin {
@@ -156,6 +165,8 @@ Item {
    activeMapType: supportedMapTypes.length > 0 ? supportedMapTypes[supportedMapTypes.length - 1] : null
    center: QtPositioning.coordinate(saved.lat, saved.lon)
    zoomLevel: saved.zoom
+   onCenterChanged: viewSave.restart()
+   onZoomLevelChanged: viewSave.restart()
    bearing: saved.courseUp && root.hasDrone ? root.heading : 0
    copyrightsVisible: false
    DragHandler {
@@ -561,7 +572,7 @@ Item {
 
  // «Точку 3 видалено · Скасувати» for 5 s after a removal.
  property bool clearAsked: false
- onMarksOpenChanged: clearAsked = false
+ onMarksOpenChanged: { clearAsked = false; saved.marksOpen = marksOpen }
  Timer { id: undoTimer; interval: 5000; onTriggered: if (root.marksAvailable) mapMarks.dropUndo() }
  Connections { target: root.marksAvailable ? mapMarks : null; function onChanged() { if (mapMarks.undoText !== "") undoTimer.restart() } }
  Rectangle {

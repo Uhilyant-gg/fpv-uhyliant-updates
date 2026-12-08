@@ -195,7 +195,9 @@ def test_the_station_opens_on_the_whole_screen_and_remembers_a_window():
     )
     assert "else w.showFullScreen()}" in main, "□ from a window goes back to the whole screen"
     py = (here / "main.py").read_text(encoding="utf-8")
-    assert "root.showFullScreen()" in py and "root.property('startFullScreen') is False" in py
+    assert "window_memory.restore(root, window_ini)" in py, "the window as the pilot left it (window_memory)"
+    memory = (here / "window_memory.py").read_text(encoding="utf-8")
+    assert "window.showFullScreen()" in memory and "mode = FULL if" in memory, "nothing saved: the whole screen"
 
 
 def test_every_video_stream_has_the_same_camera_icon():

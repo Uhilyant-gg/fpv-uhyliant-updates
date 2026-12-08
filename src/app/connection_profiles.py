@@ -153,6 +153,8 @@ class ConnectionStore:
                     clean[key] = addresses[key]
             if addresses.get("staticSource") in ("station", "manual"):
                 clean["staticSource"] = addresses["staticSource"]
+            if addresses.get("chosen") in TYPES:  # the connection the pilot chose (kept across restarts)
+                clean["chosen"] = addresses["chosen"]
             if is_ipv4(addresses.get("lanIp")):
                 clean["lanIp"] = str(addresses["lanIp"]).strip()
             facts = addresses.get("facts")
