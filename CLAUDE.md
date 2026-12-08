@@ -25,6 +25,14 @@
 
 ## Open items (keep current)
 
+- CODE CLEANUP (owner 2026-12-08 «все приймаю» to the 10 audit points): done #436 (CI no longer runs the tests
+  twice; unused files/zeroconf gone), PRs #438 (package slimming, tools/slim_package.py: 667 → 398 MB on a copy of
+  2.0.65; check map/video/recording/broadcast after the next release), #439 (old release scripts, manual Hardware E2E
+  workflow), #440 (4 flaky tests), branch claude/cleanup-release-speed (release tests beside the build; not run until a
+  release). Merge when green. scenario-ci + tools/hardware_simulator* stay: required check in the ruleset (the owner
+  removes it there first). AFTER the ZeroTier/official-firmware removal is merged: 6) old-data migrations + unused
+  slots/properties, 7) one _write_atomic, 8) split Main.qml and main(); 10) measure start-up, memory, CPU on test day.
+  Changelog line: «Програма стала приблизно на третину меншою, оновлення швидші.»
 - TESTING (owner, 2026-12-05: «ти сам проводитимеш всі тести»; «день тестів я призначу сам»): the owner gives
   access to his PC (Remote Control: Claude app → Settings → Claude Code → Remote Control, a folder there; then
   list_computer_folders + request_computer_folder) and Claude runs the tests itself: the station, its logs, the
