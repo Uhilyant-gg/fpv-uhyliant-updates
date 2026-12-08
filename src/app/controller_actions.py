@@ -16,8 +16,6 @@ Actions (Main.qml does them):
 
 from __future__ import annotations
 
-import json
-import os
 from pathlib import Path
 
 from stick_order import StickOrder
@@ -25,14 +23,7 @@ from stick_order import StickOrder
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
 from controller_discovery import discover_controllers
-
-
-def _write_atomic(path: Path, text: str) -> None:
-    """Whole file or the old one: a power cut never leaves half a JSON file behind."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, path)
+from json_store import read_json, write_json_atomic
 
 
 POLL_MS = 50
@@ -150,10 +141,7 @@ class ControllerActions(QObject):
 
     # -- storage ----------------------------------------------------------------
     def _load(self):
-        try:
-            data = json.loads(self._path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return {}
+        data = read_json(self._path)
         if not isinstance(data, dict):
             return {}
         found = dict(data.get("actions") or {}) if isinstance(data.get("actions"), dict) else {}
@@ -169,15 +157,12 @@ class ControllerActions(QObject):
         return out
 
     def _load_sticks(self) -> dict:
-        try:
-            data = json.loads(self._path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return {}
+        data = read_json(self._path)
         found = data.get("sticks") if isinstance(data, dict) else None
         return found if isinstance(found, dict) else {}
 
     def _save(self):
-        _write_atomic(self._path, json.dumps({"actions": self._config, "sticks": self._order.mapping}))
+        write_json_atomic(self._path, {"actions": self._config, "sticks": self._order.mapping})
 
     # -- the radio ----------------------------------------------------------------
     def _channels(self):

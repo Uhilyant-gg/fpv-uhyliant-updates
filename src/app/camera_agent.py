@@ -64,6 +64,7 @@ import camera_metrics
 from PySide6.QtCore import Property, QObject, Qt, QTimer, Signal, Slot
 import camera_temp
 import fc_link as fc_link_mod
+from json_store import read_json
 
 UDP_PORT = 5770
 # 2: HMAC-SHA256 tag instead of the key; 3: status with the camera's health and /metrics; 4: copies of control
@@ -546,12 +547,7 @@ class CameraAgent(QObject):
 
     # --- settings: the failsafe stays, control itself is off at every start ------------------
     def _load(self):
-        try:
-            import json
-
-            data = json.loads(self._settings_path.read_text(encoding="utf-8")) if self._settings_path else {}
-        except (OSError, ValueError):
-            data = {}
+        data = read_json(self._settings_path, {})
         mode = data.get("failsafe") if data.get("failsafe") in FAILSAFE_MODES else "stop"
         values = [int(v) for v in data.get("values", []) if isinstance(v, (int, float))][:CHANNELS]
         return mode, values

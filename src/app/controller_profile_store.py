@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from controller_profile import validate_controller_profile
+from json_store import write_json_atomic
 
 SCHEMA = "fpv-uhyliant-controller-profiles"
 VERSION = 1
@@ -89,8 +90,5 @@ class JsonControllerProfileStore:
         return True
 
     def _write(self, records: Mapping[str, Mapping[str, Any]]) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
         payload = {"schema": SCHEMA, "version": VERSION, "records": [dict(records[k]) for k in sorted(records)]}
-        tmp = self.path.with_suffix(self.path.suffix + ".tmp")
-        tmp.write_text(json.dumps(payload, ensure_ascii=False, sort_keys=True, indent=1), encoding="utf-8")
-        os.replace(tmp, self.path)
+        write_json_atomic(self.path, payload, ensure_ascii=False, sort_keys=True, indent=1)

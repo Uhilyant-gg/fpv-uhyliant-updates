@@ -9,13 +9,13 @@ it is active is kept in it, so there is no separate "save".
 
 from __future__ import annotations
 
-import json
 import uuid
 from pathlib import Path
 
 from PySide6.QtCore import Property, QObject, Signal, Slot
 
 from station_settings import validate_station_settings
+from json_store import read_json, write_json_atomic
 
 MAX_PRESETS = 30
 MAX_NAME = 40
@@ -73,10 +73,7 @@ class OsdPresetsRuntime(QObject):
         return dict(self._station.exportSettings().get("alerts") or {})
 
     def _load(self):
-        try:
-            data = json.loads(self._path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return
+        data = read_json(self._path)
         if not isinstance(data, dict):
             return
         presets = data.get("presets")
@@ -105,17 +102,12 @@ class OsdPresetsRuntime(QObject):
 
     def _save(self):
         try:
-            self._path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self._path.with_suffix(".tmp")
-            tmp.write_text(
-                json.dumps(
-                    {"active": self._active, "presets": self._presets, "byDevice": self._by_device},
-                    ensure_ascii=False,
-                    indent=1,
-                ),
-                encoding="utf-8",
+            write_json_atomic(
+                self._path,
+                {"active": self._active, "presets": self._presets, "byDevice": self._by_device},
+                ensure_ascii=False,
+                indent=1,
             )
-            tmp.replace(self._path)
         except OSError:
             self._message = "Не вдалося зберегти пресети OSD. Перевірте доступ до папки даних."
             return False

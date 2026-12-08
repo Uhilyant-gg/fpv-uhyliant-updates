@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import math
 from pathlib import Path
+from json_store import read_json
 
 MIN_SPEED_MPS = 5.0
 MAX_TILT_DEG = 25.0  # a multirotor leans forward to fly; more than this is a turn or a dive
@@ -194,12 +195,9 @@ class MountStore:
         self._path = Path(path) if path else None
         self._data: dict = {}
         if self._path and self._path.exists():
-            try:
-                loaded = json.loads(self._path.read_text(encoding='utf-8'))
-                if isinstance(loaded, dict):
-                    self._data = {str(k): v for k, v in loaded.items() if isinstance(v, dict)}
-            except (OSError, ValueError):
-                self._data = {}
+            loaded = read_json(self._path)
+            if isinstance(loaded, dict):
+                self._data = {str(k): v for k, v in loaded.items() if isinstance(v, dict)}
 
     def get(self, device_id: str) -> dict:
         entry = self._data.get(device_id) or {}

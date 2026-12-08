@@ -28,6 +28,7 @@ import json
 import threading
 import time
 from pathlib import Path
+from json_store import read_json, write_json_atomic
 
 MARK_FILE = "/etc/uhyliant-flash"
 FLASHING_FILE = "/etc/uhyliant-flashing"  # written just before a network flash; the wipe removes it
@@ -153,10 +154,7 @@ class FlashRegistry:
 
     # --- storage ------------------------------------------------------------------------------------
     def _load(self) -> dict:
-        try:
-            data = json.loads(self._path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            data = {}
+        data = read_json(self._path)
         if not isinstance(data, dict):
             data = {}
         data.setdefault("pending", [])
@@ -166,10 +164,7 @@ class FlashRegistry:
 
     def _save(self):
         try:
-            self._path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self._path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(self._data, ensure_ascii=False), encoding="utf-8")
-            tmp.replace(self._path)
+            write_json_atomic(self._path, self._data, ensure_ascii=False)
         except OSError:
             pass
 

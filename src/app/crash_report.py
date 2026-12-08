@@ -21,6 +21,7 @@ from collections import deque
 from pathlib import Path
 
 from diagnostics_bundle import _sanitize
+from json_store import read_json, write_json_atomic
 
 KEEP = 50  # report files kept, newest first
 FREEZE_S = 5.0  # the screen not answering this long is a freeze
@@ -71,9 +72,7 @@ class CrashReporter:
                     'recent': list(self._log)[-60:],
                     **(extra or {}),
                 }
-                tmp = path.with_suffix('.tmp')
-                tmp.write_text(json.dumps(_sanitize(report), ensure_ascii=False, indent=2), encoding='utf-8')
-                tmp.replace(path)
+                write_json_atomic(path, _sanitize(report), ensure_ascii=False, indent=2)
                 self.written.append(path)
             self._prune()
             return path
@@ -102,10 +101,7 @@ class CrashReporter:
         fatal = self.folder / FATAL
         crashed = fatal.exists() and fatal.stat().st_size > 0
         if running.exists() or crashed:
-            try:
-                before = json.loads(running.read_text(encoding='utf-8')) if running.exists() else {}
-            except (OSError, ValueError):
-                before = {}
+            before = read_json(running, {}) if running.exists() else {}
             stacks = fatal.read_text(encoding='utf-8', errors='replace')[-20000:] if crashed else ''
             self.write(
                 'crash' if crashed else 'abnormal-exit',

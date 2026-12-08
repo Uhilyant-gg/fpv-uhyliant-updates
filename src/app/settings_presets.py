@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from station_settings import validate_station_settings
+from json_store import write_json_atomic
 
 STORE_SCHEMA = "fpv-uhyliant-presets"
 FILE_SCHEMA = "fpv-uhyliant-preset"
@@ -72,11 +73,8 @@ class PresetStore:
         return valid
 
     def _write(self, state: Mapping[str, Any]) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
         payload = {"schema": STORE_SCHEMA, "version": VERSION, "active": state["active"], "presets": state["presets"]}
-        tmp = self.path.with_suffix(self.path.suffix + ".tmp")
-        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")
-        os.replace(tmp, self.path)
+        write_json_atomic(self.path, payload, ensure_ascii=False, indent=1)
 
     @staticmethod
     def _find(state: Mapping[str, Any], preset_id: str) -> dict[str, Any]:
@@ -152,11 +150,8 @@ class PresetStore:
     def export(self, preset_id: str, path: str | os.PathLike[str]) -> None:
         preset = self._find(self.load(), preset_id)
         payload = {"schema": FILE_SCHEMA, "version": VERSION, "name": preset["name"], "settings": preset["settings"]}
-        target = Path(path)
-        tmp = target.with_suffix(target.suffix + ".tmp")
         try:
-            tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")
-            os.replace(tmp, target)
+            write_json_atomic(path, payload, ensure_ascii=False, indent=1)
         except OSError:
             raise PresetError("preset-export-failed") from None
 

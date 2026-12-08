@@ -11,10 +11,10 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import sys
 import time
 from pathlib import Path
+from json_store import read_json, write_json_atomic, write_text_atomic
 
 PERSONAL = (
     'osd-presets.json',
@@ -77,15 +77,9 @@ class FileSet:
             return {}
 
     def _remember(self, fp, at):
-        try:
-            data = json.loads(self.state_path.read_text(encoding='utf-8'))
-        except (OSError, ValueError):
-            data = {}
+        data = read_json(self.state_path, {})
         data[self.scope] = {'fp': fp, 'at': at}
-        self.state_path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.state_path.with_name(self.state_path.name + '.tmp')
-        tmp.write_text(json.dumps(data), encoding='utf-8')
-        os.replace(tmp, self.state_path)
+        write_json_atomic(self.state_path, data)
 
     def outgoing(self):
         """The files to send when they changed here since they were last agreed, else None."""
@@ -123,9 +117,7 @@ class FileSet:
                     continue
             except OSError:
                 pass
-            tmp = self.folder / (name + '.tmp')
-            tmp.write_text(content, encoding='utf-8')
-            os.replace(tmp, target)
+            write_text_atomic(target, content)
             changed = True
         self._remember(fp, at)
         return changed

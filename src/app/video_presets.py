@@ -36,6 +36,7 @@ from PySide6.QtCore import Property, QObject, Signal, Slot
 
 import camera_setup as cs
 import video_fec
+from json_store import read_json_dict, write_json_atomic
 
 AUTO_KEY = "1"
 KEYS = ("2", "3", "4", "5", "6", "7", "8", "9", "0")
@@ -466,17 +467,10 @@ class VideoPresetStore:
         self._path = Path(path)
 
     def load(self) -> dict:
-        try:
-            data = json.loads(self._path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return {}
-        return data if isinstance(data, dict) else {}
+        return read_json_dict(self._path)
 
     def save(self, data: dict):
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self._path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
-        tmp.replace(self._path)
+        write_json_atomic(self._path, data, ensure_ascii=False, indent=1)
 
 
 class VideoPresetsRuntime(QObject):

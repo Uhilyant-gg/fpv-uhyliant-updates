@@ -12,12 +12,12 @@ without servers works in its own empty folder until a server is added.
 The active account and server are chosen when the program starts (switching restarts it).
 """
 
-import json
 import os
 import re
 import shutil
 import uuid
 from pathlib import Path
+from json_store import read_json_dict, write_json_atomic
 
 BASE = Path(os.environ.get('LOCALAPPDATA', Path.home())) / 'FPV-Uhyliant'
 REGISTRY = BASE / 'accounts.json'
@@ -35,20 +35,13 @@ PERSONAL_FILES = (
 
 
 def read_registry(path=None):
-    try:
-        data = json.loads(Path(path or REGISTRY).read_text(encoding='utf-8'))
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
-        return {}
+    return read_json_dict(path or REGISTRY)
 
 
 def write_registry(registry, path=None):
     path = Path(path or REGISTRY)
-    path.parent.mkdir(parents=True, exist_ok=True)
     data = {k: v for k, v in registry.items() if not k.startswith('_')}
-    tmp = path.with_name(path.name + '.tmp')
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding='utf-8')
-    os.replace(tmp, path)
+    write_json_atomic(path, data, ensure_ascii=False, indent=1)
 
 
 SERVER_KEYS = ('mode', 'server', 'deviceCount', 'created')
