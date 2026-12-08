@@ -300,16 +300,48 @@ def cell_width(shape_permille):
     return max(CELL_W_MIN, min(CELL_W_MAX, round(CELL_H * shape)))
 
 
-def render(columns, rows, cells, color="#ffffff", outline=True, cell_w=CELL_W):
+# How each outline style draws a character's surround: (offsets in pixels, its colour as RGBA). «shadow» is a soft
+# shadow down-right (rings of fading copies), «box» a dark half-transparent box behind every run of text (drawn
+# separately), «none» nothing. None of them draws more copies than the black outline (the drawing cost stays).
+_SURROUND = {
+    "black": (((-2, 0), (2, 0), (0, -2), (0, 2), (-1, -1), (1, 1), (-1, 1), (1, -1)), (0, 0, 0, 230)),
+    "thin": (((-1, 0), (1, 0), (0, -1), (0, 1)), (0, 0, 0, 220)),
+    "shadow": (((3, 3), (2, 3), (3, 2), (2, 2), (1, 2), (2, 1)), (0, 0, 0, 70)),
+    "box": ((), (0, 0, 0, 0)),
+    "none": ((), (0, 0, 0, 0)),
+}
+BOX_RGBA = (0, 0, 0, 140)
+# The horizon's surround pen per style: (extra width, colour, offset).
+_HORIZON_SURROUND = {
+    "black": (4, (0, 0, 0, 230), 0),
+    "thin": (2, (0, 0, 0, 220), 0),
+    "shadow": (2, (0, 0, 0, 110), 2),
+    "box": (4, (0, 0, 0, 140), 0),
+}
+
+
+def outline_style(outline):
+    """The outline style from an address part or a flag: True/«1» = the black outline, False/«0» = none."""
+    if outline is True or outline == "1":
+        return "black"
+    if outline is False or outline == "0" or outline is None:
+        return "none"
+    return outline if outline in _SURROUND else "black"
+
+
+def render(columns, rows, cells, color="#ffffff", outline=True, cell_w=CELL_W, font="betaflight"):
     """The controller's OSD as a picture with a transparent background (called in Qt's image-loading thread).
 
     ``cells`` are rows of cell texts (a plain string row is one character a cell); a text longer than one
     character («mAh», «km/h») is squeezed into its cell, like the controller's font draws it. ``cell_w``: a
     cell's width, so the picture has the video's shape (cell_width); a character keeps its own shape, centred in
-    a wider cell, made smaller as a whole in a narrower one."""
+    a wider cell, made smaller as a whole in a narrower one. ``font``: osd_fonts.FONTS; ``outline``: a style of
+    osd_fonts.OUTLINES (True / False = black / none)."""
+    import osd_fonts
+
     cell_w = max(1, int(cell_w))
-    from PySide6.QtCore import QRectF
-    from PySide6.QtGui import QColor, QFont, QFontMetricsF, QImage, QPainter, QPen
+    style = outline_style(outline)
+    from PySide6.QtGui import QColor, QFontMetricsF, QImage, QPainter, QPen
 
     image = QImage(max(1, columns) * cell_w, max(1, rows) * CELL_H, QImage.Format_ARGB32_Premultiplied)
     image.fill(0)
@@ -318,17 +350,14 @@ def render(columns, rows, cells, color="#ffffff", outline=True, cell_w=CELL_W):
     painter = QPainter(image)
     try:
         painter.setRenderHint(QPainter.TextAntialiasing, True)
-        font = QFont("Consolas")
-        font.setBold(True)
-        font.setPixelSize(round(CELL_H * 0.9))
-        painter.setFont(font)
-        metrics = QFontMetricsF(font)
-        shadow, ink = QColor(0, 0, 0, 230), QColor(color)
-        offsets = ((-2, 0), (2, 0), (0, -2), (0, 2), (-1, -1), (1, 1), (-1, 1), (1, -1)) if outline else ()
+        qfont = osd_fonts.qfont(font, CELL_H)
+        painter.setFont(qfont)
+        metrics = QFontMetricsF(qfont)
+        ink = QColor(color)
         levels = _horizon_levels(cells, rows, columns)
         k = min(1.0, cell_w / CELL_W)  # a narrower cell: the character smaller as a whole, never squashed
         room = cell_w / k  # the cell's width in the character's own pixels
-        marks = []
+        marks, glyphs = [], []
         for row, line in enumerate(list(cells)[:rows]):
             for col, text in enumerate(list(line)[:columns]):
                 if not text or not text.strip():
@@ -336,33 +365,106 @@ def render(columns, rows, cells, color="#ffffff", outline=True, cell_w=CELL_W):
                 x, y = col * cell_w, row * CELL_H
                 if text.startswith(osd_symbols.HORIZON) or text.startswith(osd_symbols.VERTICAL):
                     marks.append((text, x, y, col))
-                    continue
-                width = max(float(CELL_W), metrics.horizontalAdvance(text))
-                painter.save()
-                painter.translate(x + cell_w / 2, y + CELL_H / 2)
-                if k < 1.0:
-                    painter.scale(k, k)
-                if width > room:
-                    painter.scale(room / width, 1.0 if len(text) <= 2 else 0.8)
-                box = QRectF(-width / 2, -CELL_H / 2, width, CELL_H)
-                if offsets:
-                    painter.setPen(shadow)
-                    for dx, dy in offsets:
-                        painter.drawText(box.translated(dx, dy), Qt.AlignCenter, text)
-                painter.setPen(ink)
-                painter.drawText(box, Qt.AlignCenter, text)
-                painter.restore()
-        # The horizon last: every dash's outline first, then the lines, so joins have no dark notch.
-        for pen in ((QPen(shadow, HORIZON_PX + 4, Qt.SolidLine, Qt.RoundCap),) if outline else ()) + (
-            QPen(ink, HORIZON_PX, Qt.SolidLine, Qt.RoundCap),
-        ):
+                else:
+                    glyphs.append((text, x, y, col, row))
+        if style == "box":
+            _draw_boxes(painter, glyphs, cell_w)
+        for text, x, y, _col, _row in glyphs:
+            tile = _glyph(text, font, qfont, metrics, style, color, cell_w, k, room)
+            painter.drawImage(x - GLYPH_PAD, y - GLYPH_PAD, tile)
+        # The horizon last: every dash's surround first, then the lines, so joins have no dark notch.
+        pens = []
+        if style in _HORIZON_SURROUND:
+            extra, rgba, shift = _HORIZON_SURROUND[style]
+            pens.append((QPen(QColor(*rgba), HORIZON_PX + extra, Qt.SolidLine, Qt.RoundCap), shift))
+        pens.append((QPen(ink, HORIZON_PX, Qt.SolidLine, Qt.RoundCap), 0))
+        for pen, shift in pens:
             painter.setPen(pen)
             for text, x, y, col in marks:
                 for a, b in _horizon_segments(text, x, y, levels, col, cell_w):
-                    painter.drawLine(a, b)
+                    painter.drawLine(a + _point(shift), b + _point(shift))
     finally:
         painter.end()
     return image
+
+
+GLYPH_PAD = 4  # room around a cell's character for its outline / shadow
+_GLYPH_CACHE: dict = {}
+_GLYPH_CACHE_MAX = 4096
+_glyph_lock = threading.Lock()
+
+
+def _glyph(text, font, qfont, metrics, style, color, cell_w, k, room):
+    """One cell's character with its outline as a small picture, made once per look (the OSD repeats the same
+    few dozen characters, so a screen is mostly copies: never slower than drawing every outline again)."""
+    key = (text, font, style, color, cell_w)
+    with _glyph_lock:
+        tile = _GLYPH_CACHE.get(key)
+    if tile is not None:
+        return tile
+    from PySide6.QtCore import QRectF
+    from PySide6.QtGui import QColor, QImage, QPainter
+
+    tile = QImage(cell_w + 2 * GLYPH_PAD, CELL_H + 2 * GLYPH_PAD, QImage.Format_ARGB32_Premultiplied)
+    tile.fill(0)
+    painter = QPainter(tile)
+    try:
+        painter.setRenderHint(QPainter.TextAntialiasing, True)
+        painter.setFont(qfont)
+        offsets, surround = _SURROUND[style]
+        width = max(float(CELL_W), metrics.horizontalAdvance(text))
+        painter.translate(GLYPH_PAD + cell_w / 2, GLYPH_PAD + CELL_H / 2)
+        if k < 1.0:
+            painter.scale(k, k)
+        if width > room:
+            painter.scale(room / width, 1.0 if len(text) <= 2 else 0.8)
+        box = QRectF(-width / 2, -CELL_H / 2, width, CELL_H)
+        if offsets:
+            painter.setPen(QColor(*surround))
+            for dx, dy in offsets:
+                painter.drawText(box.translated(dx, dy), Qt.AlignCenter, text)
+        painter.setPen(QColor(color))
+        painter.drawText(box, Qt.AlignCenter, text)
+    finally:
+        painter.end()
+    with _glyph_lock:
+        if len(_GLYPH_CACHE) >= _GLYPH_CACHE_MAX:
+            _GLYPH_CACHE.clear()
+        _GLYPH_CACHE[key] = tile
+    return tile
+
+
+def _point(shift):
+    from PySide6.QtCore import QPointF
+
+    return QPointF(shift, shift)
+
+
+def _draw_boxes(painter, glyphs, cell_w):
+    """«box»: one dark half-transparent box behind every run of neighbouring characters in a row."""
+    from PySide6.QtCore import QRectF
+    from PySide6.QtGui import QColor
+
+    runs = {}
+    for _text, _x, _y, col, row in glyphs:
+        runs.setdefault(row, []).append(col)
+    painter.save()
+    painter.setPen(Qt.NoPen)
+    painter.setBrush(QColor(*BOX_RGBA))
+    pad = max(1.0, cell_w * 0.12)
+    for row, cols in runs.items():
+        cols.sort()
+        start = prev = cols[0]
+        for col in cols[1:] + [None]:
+            if col is not None and col == prev + 1:
+                prev = col
+                continue
+            painter.drawRoundedRect(
+                QRectF(start * cell_w - pad, row * CELL_H + 1, (prev - start + 1) * cell_w + 2 * pad, CELL_H - 2), 3, 3
+            )
+            if col is not None:
+                start = prev = col
+    painter.restore()
 
 
 def _horizon_levels(cells, rows, columns):
@@ -396,8 +498,9 @@ def _horizon_segments(mark, x, y, levels, col, cell_w=CELL_W):
 
 
 def image_provider(screen):
-    """QML's «image://fcosd/<frame>/<rrggbb>/<outline>/<cell shape ‰>»: the screen drawn off the GUI thread
-    (Image.asynchronous), its cells shaped like the video's (cell_width)."""
+    """QML's «image://fcosd/<frame>/<rrggbb>/<outline>/<cell shape ‰>/<font>»: the screen drawn off the GUI thread
+    (Image.asynchronous), its cells shaped like the video's (cell_width), in the pilot's look (osd_fonts;
+    outline 1/0 = black/none, the old addresses)."""
     from PySide6.QtQuick import QQuickImageProvider
 
     class FcOsdImages(QQuickImageProvider):
@@ -406,21 +509,78 @@ def image_provider(screen):
             self._cache = (None, None)
 
         def requestImage(self, image_id, size, requested_size):
-            parts = str(image_id).split("/")
-            color = "#" + parts[1] if len(parts) > 1 and parts[1] else "#ffffff"  # no «#» in the address
-            outline = len(parts) < 3 or parts[2] != "0"
-            cell_w = cell_width(parts[3]) if len(parts) > 3 else CELL_W
+            color, outline, cell_w, font = look_from_address(str(image_id).split("/")[1:])
             columns, rows, cells = screen.picture()
-            key = (columns, rows, cells, color, outline, cell_w)
+            key = (columns, rows, cells, color, outline, cell_w, font)
             if self._cache[0] != key:
-                self._cache = (key, render(columns, rows, cells, color, outline, cell_w))
+                self._cache = (key, render(columns, rows, cells, color, outline, cell_w, font))
             image = self._cache[1]
-            if size is not None:
-                try:
-                    size.setWidth(image.width())
-                    size.setHeight(image.height())
-                except Exception:
-                    pass
+            _tell_size(size, image)
             return image
 
     return FcOsdImages()
+
+
+def look_from_address(parts):
+    """(colour, outline style, cell width, font) from «<rrggbb>/<outline>/<cell shape ‰>/<font>»."""
+    import osd_fonts
+
+    color = "#" + parts[0] if parts and parts[0] else "#ffffff"  # no «#» in the address
+    outline = outline_style(parts[1] if len(parts) > 1 else "1")
+    cell_w = cell_width(parts[2]) if len(parts) > 2 else CELL_W
+    font = parts[3] if len(parts) > 3 and parts[3] in osd_fonts.FONTS else "betaflight"
+    return color, outline, cell_w, font
+
+
+def _tell_size(size, image):
+    if size is not None:
+        try:
+            size.setWidth(image.width())
+            size.setHeight(image.height())
+        except Exception:
+            pass
+
+
+# The settings' preview: a Betaflight screen with its usual symbols, 30×16 like an analogue OSD.
+SAMPLE_CODES = (
+    (0, 1, [0x01] + list(b"99")),  # RSSI
+    (0, 12, list(b"ANGLE")),
+    (0, 23, [0x97] + list(b"16.4") + [0x06]),  # battery, volts
+    (1, 1, [0x7B] + list(b"100")),  # LQ
+    (1, 23, [0x1E] + list(b"14")),  # satellites
+    (2, 23, [0x90, 0x91, 0x92, 0x93, 0x94]),  # battery bar
+    (6, 13, [0x13, 0x73, 0x13]),  # crosshair
+    (7, 9, [0x84, 0x84, 0x84, 0x84, 0x84, 0x84, 0x84, 0x84, 0x84, 0x84, 0x84, 0x84]),  # horizon
+    (13, 1, [0x9C] + list(b"02:41")),  # flight time
+    (13, 22, [0x7F] + list(b"125") + [0x0C]),  # altitude
+    (14, 1, [0x9A] + list(b"21.5")),  # current
+    (14, 11, [0x11, 0x68] + list(b"420") + [0x0C]),  # home: arrow north, distance
+    (14, 22, [0x70] + list(b"57") + [0x9E]),  # speed
+)
+
+
+def sample_cells():
+    """The preview screen's cells (Betaflight's font table)."""
+    table = osd_symbols.table_for("BTFL")
+    grid = [[""] * SD[0] for _ in range(SD[1])]
+    for row, col, codes in SAMPLE_CODES:
+        for i, code in enumerate(codes):
+            grid[row][col + i] = osd_symbols.sign(code, table)
+    return tuple(tuple(line) for line in grid)
+
+
+def sample_provider():
+    """QML's «image://fcosdsample/<rrggbb>/<outline>/<cell shape ‰>/<font>»: the OSD settings' preview."""
+    from PySide6.QtQuick import QQuickImageProvider
+
+    class FcOsdSamples(QQuickImageProvider):
+        def __init__(self):
+            super().__init__(QQuickImageProvider.ImageType.Image)
+
+        def requestImage(self, image_id, size, requested_size):
+            color, outline, cell_w, font = look_from_address(str(image_id).split("/"))
+            image = render(SD[0], SD[1], sample_cells(), color, outline, cell_w, font)
+            _tell_size(size, image)
+            return image
+
+    return FcOsdSamples()

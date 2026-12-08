@@ -24,6 +24,10 @@ from osd_presets import OsdPresetsRuntime
 presets = OsdPresetsRuntime(station, tmp / "osd-presets.json")
 engine.rootContext().setContextProperty("station", station)
 engine.rootContext().setContextProperty("osdPresets", presets)
+import osd_fonts
+from osd_displayport import sample_provider
+osd_fonts.load()
+engine.addImageProvider("fcosdsample", sample_provider())
 errors = []
 engine.warnings.connect(lambda ws: errors.extend(w.toString() for w in ws))
 component = QQmlComponent(engine, QUrl.fromLocalFile(str(Path("OsdSettingsPanel.qml").resolve())))
@@ -99,6 +103,34 @@ station.setOSDMark("reticle", "shape", "chevron")
 app.processEvents()
 assert item(panel, "osdMark-reticle-kind-chevron").property("chosen") is True
 assert item(panel, "osdMark-reticle-kind-cross").property("chosen") is False
+# The controller's OSD look (owner, 2026-12-08): font, colour (+ own), outline, opacity; a preview on a frame.
+font_box = item(panel, "osdFcFont")
+assert font_box.property("currentIndex") == 0 and station.osdFcLook["font"] == "betaflight"
+font_box.activated.emit(3)
+app.processEvents()
+assert station.osdFcLook["font"] == "segment" and font_box.property("currentIndex") == 3
+item(panel, "osdFcColor-red").clicked.emit()
+item(panel, "osdFcOutline").activated.emit(3)
+app.processEvents()
+look = station.osdFcLook
+assert (look["color"], look["ink"], look["outline"]) == ("red", "#ff4d4d", "box"), look
+assert station.setOSDFcLook("opacity", 0.1) and station.osdFcLook["opacity"] == 0.3, "never below 30 %"
+assert not station.setOSDFcLook("font", "comic") and not station.setOSDFcLook("custom", "red")
+station.setOSDFcLook("custom", "#12AB34"); station.setOSDFcLook("color", "custom")
+assert station.osdFcLook["ink"] == "#12ab34"
+preview = item(panel, "osdFcPreviewPicture")
+from PySide6.QtCore import QEventLoop, QTimer
+loop = QEventLoop()  # the picture comes from Python in Qt's image thread: wait in an event loop (no GIL held)
+QTimer.singleShot(300, loop.quit)
+loop.exec()
+source = preview.property("source").toString()
+assert source.startswith("image://fcosdsample/12ab34/box/") and source.endswith("/segment"), source
+assert abs(preview.property("opacity") - 0.3) < 1e-6
+assert "OFL" in item(panel, "osdFcFontLicences").property("text")
+# Kept with the OSD preset, back to standard with the rest.
+assert presets.presets and station.exportSettings()["osd"]["fcLook"]["font"] == "segment"
+station.resetOSDStyle()
+assert station.osdFcLook["font"] == "betaflight" and station.osdFcLook["opacity"] == 1.0
 assert not [e for e in errors if 'of null' not in e], errors
 print("ok")
 """

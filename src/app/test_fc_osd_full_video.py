@@ -135,6 +135,16 @@ for _ in range(100):
     if picture.property("progress") >= 1.0 and picture.property("sourceSize").width() > 0:
         break
 assert picture.property("sourceSize").width() > 0, "the picture was drawn"
+src = picture.property("source").toString()
+assert src.endswith("/black/" + str(overlay.property("fcCellShape")) + "/betaflight"), src
+# The pilot's look (owner, 2026-12-08) reaches the picture: font, ink, outline in the address, opacity on it.
+overlay.setProperty("fcLook", {"font": "dji", "ink": "#ff4d4d", "outline": "shadow", "opacity": 0.5})
+wait(50)
+src = picture.property("source").toString()
+assert "/ff4d4d/shadow/" in src and src.endswith("/dji"), src
+assert abs(picture.property("opacity") - 0.5) < 1e-6
+overlay.setProperty("fcLook", {})
+wait(50)
 wait(100)
 top_left = picture.mapToItem(root, 0, 0)
 assert abs(top_left.x() - vx) < 1 and abs(top_left.y() - vy) < 1, (top_left, vx, vy)

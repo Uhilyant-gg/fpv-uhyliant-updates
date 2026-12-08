@@ -3,6 +3,7 @@ import json, math
 from PySide6.QtCore import QObject, Property, QSettings, Signal, Slot
 from flight_alerts import DEFAULT_THRESHOLDS, validate_threshold, validate_thresholds
 from home_dashboard import home_dashboard
+import osd_fonts
 import station_settings
 from station_settings import validate_station_settings
 
@@ -87,6 +88,7 @@ class Station(QObject):
     OSD_FONT_COLOR_KEY = "osd/font-color"
     OSD_OUTLINE_KEY = "osd/outline"
     OSD_MARKS_KEY = "osd/marks"
+    OSD_FC_LOOK_KEY = "osd/fc-look"
     OSD_ELEMENT_NAMES = station_settings.ELEMENT_NAMES
     OSD_POSITIONS = station_settings.POSITIONS
     OSD_DEFAULT_ELEMENT_VISIBILITY = station_settings.DEFAULT_ELEMENT_VISIBILITY
@@ -127,6 +129,7 @@ class Station(QObject):
         )
         self._position = self._read_osd_position()
         self._marks = self._read_marks()
+        self._fc_look = self._read_fc_look()
         self._elements = self._read_osd_elements()
         self._element_visibility = self._read_osd_element_visibility()
         self._osd_settings_error = ""
@@ -156,6 +159,7 @@ class Station(QObject):
                 "fontColor": self._font_color,
                 "outline": self._outline,
                 "marks": {name: dict(values) for name, values in self._marks.items()},
+                "fcLook": dict(self._fc_look),
             },
             "alerts": dict(self._alert_thresholds),
         }
@@ -175,6 +179,7 @@ class Station(QObject):
         self._element_visibility = dict(osd["elementVisibility"])
         self._osd_source, self._font_color, self._outline = osd["source"], osd["fontColor"], osd["outline"]
         self._marks = {name: dict(values) for name, values in osd["marks"].items()}
+        self._fc_look = dict(osd["fcLook"])
         self._alert_thresholds = dict(value["alerts"])
         self._settings.setValue(self.OSD_ENABLED_KEY, self._osd_enabled)
         self._settings.setValue(self.OSD_OPACITY_KEY, self._opacity)
@@ -242,8 +247,33 @@ class Station(QObject):
             self._look_changed()
         return True
 
+    def _read_fc_look(self):
+        try:
+            return osd_fonts.validate_look(json.loads(str(self._settings.value(self.OSD_FC_LOOK_KEY, "{}"))))
+        except (TypeError, ValueError):
+            return dict(osd_fonts.DEFAULT_LOOK)
+
+    @Property("QVariantMap", notify=changed)
+    def osdFcLook(self):
+        """How the flight controller's own OSD is drawn: font, color (+ custom), outline, opacity (osd_fonts)."""
+        return {**self._fc_look, "ink": osd_fonts.color_of(self._fc_look)}
+
+    @Slot(str, "QVariant", result=bool)
+    def setOSDFcLook(self, key, value):
+        if key not in osd_fonts.DEFAULT_LOOK:
+            return False
+        try:
+            look = osd_fonts.validate_look({**self._fc_look, key: value})
+        except ValueError:
+            return False
+        if look != self._fc_look:
+            self._fc_look = look
+            self._look_changed()
+        return True
+
     def _write_look(self):
         self._settings.setValue(self.OSD_MARKS_KEY, json.dumps(self._marks, sort_keys=True))
+        self._settings.setValue(self.OSD_FC_LOOK_KEY, json.dumps(self._fc_look, sort_keys=True))
         self._settings.setValue(self.OSD_SOURCE_KEY, self._osd_source)
         self._settings.setValue(self.OSD_FONT_COLOR_KEY, self._font_color)
         self._settings.setValue(self.OSD_OUTLINE_KEY, self._outline)
@@ -523,6 +553,7 @@ class Station(QObject):
         self._font_color = station_settings.DEFAULT_FONT_COLOR
         self._outline = True
         self._marks = station_settings.default_marks()
+        self._fc_look = dict(osd_fonts.DEFAULT_LOOK)
         self._write_look()
         self._settings.setValue(self.OSD_OPACITY_KEY, self._opacity)
         self._settings.setValue(self.OSD_SCALE_KEY, self._scale)

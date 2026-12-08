@@ -380,6 +380,19 @@
   characters keep their shape centred in a cell. «Що показувати» = exactly three (owner): «OSD як на польотнику» (fc) /
   «OSD польотника + OSD станції» (both) / «Тільки OSD станції» (station); the old «Лише OSD у відео» (video) becomes fc.
   In «both» the station's corner tiles can lie over the FC's corner elements (both now reach the edges).
+- FC OSD LOOK (owner, 2026-12-08; NOT released, goes with the next release; NOT verified on the drone): OSD settings card
+  «3 · OSD польотника: шрифт і колір» (station.osdFcLook, osd_fonts.py; kept in the OSD preset, «Стандартний вигляд»
+  resets it): font Betaflight (Consolas, as before) / «У стилі Walksnail» (Nunito ExtraBold) / «У стилі DJI» (Barlow
+  SemiBold) / «Цифровий «табло»» (DSEG14) / «Цифровий HD» (JetBrains Mono ExtraBold); colour white/green/yellow/cyan/red
+  + own (ColorDialog); outline black / thin / soft shadow / dark box under the text / none; opacity 30–100 % (on the
+  Image, so also the second display and the recording with OSD). Fonts: SIL OFL only, src/app/fonts (+ OFL texts,
+  LICENSES.md), built by tools/build_osd_fonts.py (pinned, SHA-256, variable fonts cut, Noto symbols subset); every
+  style falls back to the same bundled JetBrains Mono + Noto Math/Symbols/Symbols 2, so every BF/INAV/ArduPilot sign
+  draws (osd_fonts_checks.py, run by test_osd_fonts.py in its own process). Address «image://fcosd/<frame>/<rrggbb>/
+  <outline style>/<cell ‰>/<font>» (old 1/0 = black/none); preview «image://fcosdsample/…» on setup-field.jpg, asked
+  only after the panel is up (a Python provider asked during component.create() deadlocks). Drawing ≈6× faster than
+  before: each cell's character with its outline is cached as a small picture. No «Про програму» exists yet: the
+  licences are named under the card and in fonts/LICENSES.md (add them to «Про програму» when it is made).
 - WINDOWS NEVER OVERLAP (owner, 2026-12-07, screenshot: the map over the zone; PR #403 merged, NOT released): the
   cause was «Вільне розміщення» allowing overlap. window_layout.py places every flight-screen window (zone, map, camera
   streams): new = top-right then down (zone bottom-right); a drop snaps to edges and neighbours (also while dragging),
