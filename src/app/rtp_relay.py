@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import collections
 import heapq
+import errno
 import socket
 import struct
 import threading
@@ -429,20 +430,45 @@ class RtpRelay:
             return True
         # All interfaces on purpose: the camera pushes from the internet to this PC's public
         # address (the router forwards the port here), exactly like the pre-flight listener.
-        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        try:
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4 * 1024 * 1024)
-        except OSError:
-            pass
-        try:
-            sock.bind(("0.0.0.0", self.listen_port))
-        except OSError:
-            sock.close()
+        sock = self._bind()
+        if sock is None:
             return False
         self._sock = sock
         self._thread = threading.Thread(target=self._run, name="rtp-relay", daemon=True)
         self._thread.start()
         return True
+
+    def _bind(self):
+        """IPv4 and IPv6 on one socket (our firmware's «IPv6» way pushes to the PC's IPv6), else IPv4 only."""
+        for family, address in ((socket.AF_INET6, "::"), (socket.AF_INET, "0.0.0.0")):
+            try:
+                sock = socket.socket(family, socket.SOCK_DGRAM)
+            except OSError:
+                continue
+            try:
+                if family == socket.AF_INET6:
+                    sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4 * 1024 * 1024)
+            except OSError:
+                pass
+            try:
+                sock.bind((address, self.listen_port))
+                return sock
+            except OSError as error:
+                sock.close()
+                if error.errno in (errno.EADDRINUSE, 10048, 10013):
+                    return None  # another one holds the port (never taken over IPv4 beside it)
+        return None
+
+    def punch(self, host, port=9):
+        """A tiny packet from the video port toward the camera: opens the routers' IPv6 firewalls for its video."""
+        sock = self._sock
+        if sock is None or sock.family != socket.AF_INET6:
+            return
+        try:
+            sock.sendto(b"\0", (host, port))
+        except OSError:
+            pass
 
     def _run(self):
         sock = self._sock

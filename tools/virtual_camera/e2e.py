@@ -1289,12 +1289,126 @@ def run_ours_meet(t, host, shell, login):
         t.check("камера знову на зв’язку: пояснення зникло", hub.meetReason(DEVICE_ID) == "", hub.meetReason(DEVICE_ID))
         run_ours_video_after_move(t, host, shell, login, own_ip, home)
         run_ours_fast_return(t, host, shell, login, hub, stand_in, camera, alive, place, starlink)
+        run_ours_ipv6(t, host, shell, login, own_ip)
     finally:
         camera(
             "[ -s /var/run/uhwg-watch.pid ] && kill $(cat /var/run/uhwg-watch.pid) 2>/dev/null; rm -f /var/run/uhwg-watch.pid; true"
         )
         camera("uhwg clear")
         stand_in.close()
+
+
+def run_ours_ipv6(t, host, shell, login, own_ip):
+    """10g+++. «IPv6» for our firmware (owner, 2026-12-08 «Увімкни ipv6»; firmware #15): the pilot picks it, the camera
+    pushes to udp://[PC's IPv6]:port within 10 s, in flight too; the agent and the settings go to the camera's IPv6
+    address read from the camera itself. A documentation address on this computer's loopback stands for both public
+    addresses (camera and PC on one machine), so the station's «public» check is told to take it."""
+    import camera_inspect
+    import camera_outgoing
+    import camera_setup
+    import connection_profiles as cp
+    import connections_runtime
+    from connections_runtime import ConnectionsRuntime
+
+    v6 = "2001:db8:47::10"
+    t.log("   «IPv6» (наша прошивка): камера шле відео на IPv6 ПК за ≤10 с")
+    admin = Admin(host)
+    answer = admin.cmd(f"ipv6 {v6}")
+    receiver6 = receiver = None
+    rt = None
+    real_global = connections_runtime._ipv6_global
+    connections_runtime._ipv6_global = lambda a: str(a).startswith("2001:db8:47:") or real_global(a)
+    try:
+        if not t.check("камера отримала IPv6-адресу", v6 in answer, answer):
+            return
+        with shell(host, *login) as session:
+            _, out = session.run(camera_inspect.READ_ONLY_COMMANDS["ipv6"])
+        seen = camera_inspect.parse_global_ipv6(out)
+        t.check("станція читає IPv6 камери з самої камери (ip -6 addr)", v6 in seen, out)
+        receiver = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        receiver.bind((own_ip, 0))
+        port = receiver.getsockname()[1]
+        receiver6 = socket.socket(socket.AF_INET6, socket.SOCK_DGRAM)
+        receiver6.bind((v6, port))
+
+        class Devices:
+            items = [
+                {
+                    "id": DEVICE_ID,
+                    "host": host,
+                    "onboardingState": "ready",
+                    "openipcIdentity": {"prepared": {"ours": True}},
+                }
+            ]
+            homeItems = items
+            streams: list = []
+
+        work = Path(tempfile.mkdtemp(prefix="vcam-e2e-ipv6-"))
+        store = cp.ConnectionStore(work / "connections.json")
+        store.save({DEVICE_ID: {"pushPort": port, "starlink": seen[0] if seen else v6, "starlinkSource": "camera"}})
+        rt = ConnectionsRuntime(
+            Devices(),
+            store,
+            run_async=False,
+            listen=False,
+            camera_setup=lambda h, address, p: camera_setup.configure_push(h, address, p, [login], shell),
+            lan_for=lambda _h: own_ip,
+            pc_ipv6=lambda: v6,
+        )
+
+        def first_rtp(sock, start, limit=10.0):
+            sock.settimeout(0.2)
+            while time.monotonic() - start < limit:
+                try:
+                    data, _ = sock.recvfrom(2048)
+                except OSError:
+                    continue
+                if len(data) > 12 and data[0] >> 6 == 2:
+                    return time.monotonic() - start
+            return None
+
+        rt.refresh()
+        rt.select(DEVICE_ID, "local")
+        first_rtp(receiver, time.monotonic())
+        rt.pauseListening()  # the flight screen
+        t.check(
+            "тип «IPv6» доступний (IPv6 є і на ПК, і на камері)",
+            rt.statuses[DEVICE_ID]["starlink"]["state"] not in ("unconfigured", "unsupported"),
+            rt.statuses[DEVICE_ID]["starlink"],
+        )
+        start = time.monotonic()
+        rt.select(DEVICE_ID, "starlink")
+        took = first_rtp(receiver6, start)
+        with shell(host, *login) as session:
+            _, out = session.run(camera_outgoing.READ_COMMAND)
+        target = camera_outgoing.parse(out)["target"]
+        t.check("«IPv6»: ціль відео = udp://[IPv6 ПК]:порт", target == f"udp://[{v6}]:{port}", target)
+        t.check(
+            "керування й агент — на IPv6-адресу камери", rt.control_host(DEVICE_ID) == v6, rt.control_host(DEVICE_ID)
+        )
+        t.check(
+            f"перемкнули на «IPv6» у польоті → відео за {took if took is None else round(took, 1)} с (≤10 с)",
+            took is not None and took <= 10,
+        )
+        start = time.monotonic()
+        rt.select(DEVICE_ID, "local")
+        back = first_rtp(receiver, start)
+        t.check(
+            f"назад на «локальна мережа» → відео за {back if back is None else round(back, 1)} с (≤10 с)",
+            back is not None and back <= 10,
+        )
+        t.log(
+            f"   секунд до відео: IPv6 {took if took is None else round(took, 1)}, назад LAN "
+            f"{back if back is None else round(back, 1)}"
+        )
+    finally:
+        connections_runtime._ipv6_global = real_global
+        if rt is not None:
+            rt.stop()
+        for sock in (receiver, receiver6):
+            if sock is not None:
+                sock.close()
+        admin.cmd("ipv6 вимк")
 
 
 def run_ours_video_after_move(t, host, shell, login, own_ip, public):

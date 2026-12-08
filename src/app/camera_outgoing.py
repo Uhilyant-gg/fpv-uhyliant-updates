@@ -30,7 +30,8 @@ OWN = f"[ -f {OWN_CONFIG} ]"
 # Our firmware's video settings the station owns (Waybeam's keys; see above).
 OWN_VIDEO = (("video0.resilience", "uhyliant"), ("video0.qpDelta", "0"))
 OWN_RESTART = "for s in /etc/init.d/S*waybeam*; do [ -x \"$s\" ] && \"$s\" restart >/dev/null 2>&1; done; true"
-_TARGET = re.compile(r"udp://[A-Za-z0-9.-]+:\d{4,5}")
+TARGET_PATTERN = r"udp://(?:[A-Za-z0-9.-]+|\[[0-9a-fA-F:]+\]):\d{4,5}"  # never a shell word
+_TARGET = re.compile(TARGET_PATTERN)
 
 # The majestic.yaml without its top-level «outgoing:» section (until the next top-level line).
 _DROP = "awk '/^outgoing:/{s=1;next} s&&/^[^ #]/{s=0} !s' " + CONFIG

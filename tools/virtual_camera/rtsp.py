@@ -30,6 +30,14 @@ class Streamer:
         self._stop = threading.Event()
         self._thread = None
         self._push = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self._push6 = None  # our firmware's «IPv6»: Waybeam to udp://[v6]:port
+
+    def _sender(self, target):
+        if ":" not in str(target[0]):
+            return self._push.sendto
+        if self._push6 is None:
+            self._push6 = socket.socket(socket.AF_INET6, socket.SOCK_DGRAM)
+        return self._push6.sendto
 
     def start(self):
         self._stop.clear()
@@ -80,7 +88,7 @@ class Streamer:
                     for send in viewers:
                         self.link.send(send, packet)
                     if target:
-                        self.link.send(self._push.sendto, packet, target)
+                        self.link.send(self._sender(target), packet, target)
                 self.frames_sent += 1
             self.timestamp = (self.timestamp + tick) % (1 << 32)
             wait = nxt - time.monotonic()

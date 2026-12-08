@@ -970,7 +970,8 @@ def test_our_firmware_on_the_lan_pushes_its_video_to_this_pc(tmp_path):
         lan_for=lambda host: "192.168.1.5" if host == "192.168.1.10" else "",
     )
     statuses = rt.statuses["c1"]
-    assert statuses["starlink"]["state"] == "unsupported" and statuses["cloud"]["state"] == "unsupported"
+    assert statuses["cloud"]["state"] == "unsupported"
+    assert statuses["starlink"]["state"] == "unconfigured", "«IPv6»: shown, not chosen while the camera has none"
     rt.refresh()
     assert prober.calls == [("192.168.1.10", 22)], "reachable = its SSH answers (no RTSP)"
     port = rt.pushPortFor("c1")
@@ -1237,3 +1238,60 @@ def test_a_choice_whose_address_is_cleared_is_forgotten(runtime, tmp_path):
     runtime.clearAddress("c1", "static")
     again = ConnectionsRuntime(FakeDevices(), cp.ConnectionStore(tmp_path / "c.json"), prober=Prober(), run_async=False)
     assert again.selected == {}
+
+
+def _ipv6_runtime(tmp_path, prober, calls, pc):
+    """Our camera with a public IPv6 (documentation addresses: 2001:db8::/32 stands for a public one here)."""
+    rt, devices = _moved_pc_runtime(tmp_path, prober, calls, None)
+    rt._pc_ipv6_read = lambda: pc["v6"]
+    rt._addresses["c1"].update(starlink="2001:db8:c::10", starlinkSource="camera")
+    rt._rebuild()
+    return rt, devices
+
+
+def test_ipv6_type_of_our_camera_pushes_to_the_pcs_ipv6_and_is_reached_at_the_cameras(tmp_path):
+    """Owner, 2026-12-08 «Увімкни ipv6»: the pilot picks «IPv6»; video to udp://[PC]:port, settings to the camera's."""
+    calls, prober = [], Prober()
+    prober.reachable = {"192.168.1.10": 4, "2001:db8:c::10": 60}
+    pc = {"v6": "2001:db8:a::5"}
+    rt, _devices = _ipv6_runtime(tmp_path, prober, calls, pc)
+    assert rt.labelFor("c1", "starlink") == "IPv6"
+    rt.select("c1", "starlink")
+    assert rt.control_host("c1") == "2001:db8:c::10", "the agent and the settings go to the camera's IPv6"
+    assert calls[-1] == ("2001:db8:c::10", "2001:db8:a::5", 5600)
+
+
+def test_ipv6_type_waits_with_a_reason_while_a_side_has_none(tmp_path):
+    calls, prober = [], Prober()
+    pc = {"v6": ""}
+    rt, _devices = _ipv6_runtime(tmp_path, prober, calls, pc)
+    entry = rt.statuses["c1"]["starlink"]
+    assert entry["state"] == "unconfigured" and "ПК" in entry["label"]
+    pc["v6"] = "2001:db8:a::5"
+    rt._pc_v6 = ("", -1e9)
+    rt.refresh()
+    assert rt.statuses["c1"]["starlink"]["state"] not in ("unconfigured", "unsupported")
+
+
+def test_a_new_ipv6_address_of_this_pc_is_written_at_once_in_flight(tmp_path):
+    calls, prober = [], Prober()
+    prober.reachable = {"2001:db8:c::10": 60}
+    pc = {"v6": "2001:db8:a::5"}
+    rt, _devices = _ipv6_runtime(tmp_path, prober, calls, pc)
+    rt.select("c1", "starlink")
+    rt.pauseListening()
+    rt._note_packet(5600)
+    pc["v6"] = "2001:db8:b::7"  # the PC moved to another network
+    rt._pc_v6 = ("", -1e9)
+    rt.refresh()
+    assert calls[-1] == ("2001:db8:c::10", "2001:db8:b::7", 5600)
+
+
+def test_ipv6_target_is_written_in_brackets():
+    import camera_outgoing
+    import camera_setup
+
+    assert camera_setup.push_target("2001:db8:a::5", 5600) == "udp://[2001:db8:a::5]:5600"
+    assert "udp://[2001:db8:a::5]:5600" in camera_outgoing.set_command("udp://[2001:db8:a::5]:5600")
+    with pytest.raises(ValueError):
+        camera_outgoing.set_command("udp://[2001:db8::5;reboot]:5600")
