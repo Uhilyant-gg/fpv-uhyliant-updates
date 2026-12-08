@@ -8,7 +8,7 @@ APP = QCoreApplication.instance() or QCoreApplication([])
 def run(samples):
     rt = lt.LinkTestRuntime(lambda: samples[len(rt._samples) % len(samples)], duration_s=20)
     rt.start()
-    assert rt.running and rt.secondsLeft == 20
+    assert rt.running
     for _ in range(20):
         rt.tick()
     assert not rt.running and rt.progress == 1.0

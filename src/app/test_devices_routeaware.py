@@ -103,7 +103,6 @@ class Tests(unittest.TestCase):
         notifications = []
         d.scanStateChanged.connect(lambda: notifications.append(True))
         d.discoveryChanged.emit()
-        self.assertEqual(d.scanStage, 'Пошук камер')
         self.assertEqual(d.scanDone, 1)
         self.assertEqual(notifications, [True])
 

@@ -146,46 +146,6 @@ def test_presets_are_edited_with_no_camera_picked(tmp_path):
     assert rt.rebuildLadder() and rt.slots[2]["name"] == "Ощадливий"
 
 
-class SeenDevices(Devices):
-    def __init__(self, active, items):
-        super().__init__(active)
-        self.items = items
-
-
-def _old_file(store):
-    mine = {**vp.DEFAULTS["5"], "name": "Старий c2"}
-    store.save(
-        {
-            "c1": {"slots": {k: dict(v) for k, v in vp.DEFAULTS.items()}, "active": "3", "bitrateKbps": 1024},
-            "c2": {"slots": {"5": mine}, "active": "5", "autoLimits": {"maxKbps": 2048}},
-            "c2#video1": {"active": "5", "slots": {}},
-        }
-    )
-
-
-def test_the_old_presets_of_the_camera_seen_last_become_the_stations(tmp_path):
-    store = vp.VideoPresetStore(tmp_path / "video-presets.json")
-    _old_file(store)
-    devices = SeenDevices("c1", [{"id": "c1", "lastObservedAt": 100}, {"id": "c2", "lastObservedAt": 200}])
-    rt = vp.VideoPresetsRuntime(store, devices, Connections(""), lambda h, lines: {"state": "applied"}, run_async=False)
-    data = store.load()
-    assert list(data[vp.STATION_SLOTS]) == ["5"] and data[vp.STATION_SLOTS]["5"]["name"] == "Старий c2"
-    assert data[vp.STATION_LIMITS] == {"maxKbps": 2048}, "the 2.0.39 limits of that camera move along"
-    assert all("slots" not in v and "autoLimits" not in v for k, v in data.items() if not k.startswith("_"))
-    assert data["c1"]["active"] == "3" and data["c2#video1"]["active"] == "5", "the last choices stay"
-    assert rt.activeKey == "3" and [s["empty"] for s in rt.slots].count(False) == 1
-
-
-def test_without_a_seen_camera_the_active_ones_presets_are_taken_else_the_ladder(tmp_path):
-    store = vp.VideoPresetStore(tmp_path / "video-presets.json")
-    _old_file(store)
-    vp.VideoPresetsRuntime(store, Devices("c2"), Connections(""), lambda h, lines: {}, run_async=False)
-    assert store.load()[vp.STATION_SLOTS]["5"]["name"] == "Старий c2"
-    store.save({"c9": {"active": "4"}})
-    rt = vp.VideoPresetsRuntime(store, Devices(""), Connections(""), lambda h, lines: {}, run_async=False)
-    assert store.load()[vp.STATION_SLOTS] == vp.DEFAULTS and not any(s["empty"] for s in rt.slots)
-
-
 def test_a_connected_camera_gets_its_last_preset_again_once(tmp_path):
     store = vp.VideoPresetStore(tmp_path / "video-presets.json")
     store.save({"c1": {"active": "4", "bitrateKbps": 1024}, "c1#video1": {"active": "3"}, "c2": {"auto": True}})
@@ -351,7 +311,7 @@ def test_the_second_stream_has_its_own_presets_on_video1(tmp_path):
     assert rt.channel == 1 and rt.streamName == "Другий потік" and rt.activeKey == ""
     rt.apply("3")
     assert sent[-1][1][1] == "cli -s .video1.size 1280x720" and sent[-1][1][3] == "cli -s .video1.bitrate 768"
-    assert rt.streamLabel.startswith("3 · ") and rt.label.startswith("6 · "), "the flight bar shows the main stream"
+    assert rt.label.startswith("6 · "), "the flight bar shows the main stream"
     assert store.load()["c1#video1"]["active"] == "3" and store.load()["c1"]["active"] == "6"
     rt.chooseMain("4")
     assert sent[-1][1][0] == "cli -s .video0.rcMode cbr", "keys act on the main stream"
@@ -367,7 +327,7 @@ def test_auto_keeps_to_the_limits_shared_by_all_streams(tmp_path):
     assert rt.autoLimits == vp.AUTO_LIMIT_DEFAULTS
     assert rt.setAutoLimit("maxKbps", 2048) and rt.setAutoLimit("minFps", 20) and rt.setAutoLimit("maxDelayMs", 200)
     assert not rt.setAutoLimit("maxKbps", 99999) and not rt.setAutoLimit("reaction", "now")
-    assert not rt.setAutoLimit("priority", "smooth"), "gone with 2.0.39"
+    assert not rt.setAutoLimit("priority", "smooth")
     rt.editStream(1, "Другий")
     assert rt.autoLimits["maxKbps"] == 2048, "one set of limits for all the camera's streams"
     rt.editStream(0, "")
@@ -379,14 +339,6 @@ def test_auto_keeps_to_the_limits_shared_by_all_streams(tmp_path):
     ), "USB: bitrate only"
     assert int(lines[0].split()[-1]) <= vp.USB_MAX_KBPS
     assert rt.setAutoLimit("minKbps", 100) and not rt.setAutoLimit("minKbps", 99), "from 100 kbit/s (owner)"
-    data = store.load()
-    data.pop(vp.STATION_LIMITS)
-    data.pop(vp.STATION_SLOTS, None)
-    data.setdefault("c1", {})["autoLimits"] = {"maxKbps": 2048, "priority": "detail", "minFps": 30}
-    data["c1"]["slots"] = {}
-    store.save(data)
-    rt = vp.VideoPresetsRuntime(store, Devices(), Connections(), lambda h, lines: {}, run_async=False)
-    assert rt.autoLimits["minFps"] == 30 and "priority" not in rt.autoLimits, "old saved limits still load"
 
 
 def test_auto_limits_are_kept_with_no_camera_picked(tmp_path):

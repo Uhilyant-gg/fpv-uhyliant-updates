@@ -256,7 +256,6 @@ def main():
     account = AccountRuntime(
         None,
         d,
-        legacy_path=ACCOUNT_DATA / 'account.json',
         wizard=not x.first_run_acceptance_smoke,
         vault=WindowsCredentialSecretStore(),
     )

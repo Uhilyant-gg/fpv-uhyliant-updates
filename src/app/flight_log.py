@@ -395,10 +395,6 @@ class BlackBoxRuntime(QObject):
     def lastSummary(self):
         return dict(self._summary)
 
-    @Property("QVariantList", notify=changed)
-    def lastSummaryLines(self):
-        return summary_lines(self._summary) if self._summary else []
-
     @Property("QVariantMap", notify=changed)
     def lastVerdict(self):
         """{level ok/warn/bad, title, causes [{time, text, level}], notice} of the flight that just ended."""

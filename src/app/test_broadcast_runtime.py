@@ -132,13 +132,6 @@ def test_rtmp_stream_key_and_srt_options_are_hidden():
     assert runtime.destinationMasked == 'srt://srt.example:9000?•••'
 
 
-def test_old_plain_address_moves_into_the_vault():
-    runtime, _, _, vault = make(settings={'video-broadcast/destination': 'rtmp://x.example/app/KEY'}, url='')
-    assert vault.data['broadcast/destination'] == b'rtmp://x.example/app/KEY'
-    assert 'video-broadcast/destination' not in runtime._settings.values
-    assert runtime.destinationSet
-
-
 def test_without_a_vault_the_address_is_kept_for_this_session_only():
     app()
     settings = FakeSettings()
@@ -146,7 +139,6 @@ def test_without_a_vault_the_address_is_kept_for_this_session_only():
     assert runtime.saveDestination('rtmp://x.example/app/KEY')
     assert runtime.status == TEXT['saved-session']
     assert all('KEY' not in str(v) for v in settings.values.values())
-    assert not runtime.destinationPersistent
 
 
 def test_bad_addresses_are_explained():
@@ -183,18 +175,13 @@ def test_three_choices_of_what_goes_on_air():
     assert made[0][1].pushed == ['picture']
 
 
-def test_options_from_older_versions_are_mapped():
-    runtime, _, _, _ = make(settings={'video-broadcast/content': 'custom', 'video-broadcast/overlays': '1'})
-    assert runtime.options['content'] == 'screen'
-    runtime, _, _, _ = make(settings={'video-broadcast/content': 'custom', 'video-broadcast/osd': '1'})
-    assert runtime.options['content'] == 'osd'
+def test_an_unknown_frame_rate_falls_back():
     runtime, _, _, _ = make(settings={'video-broadcast/fps': 'source'})
     assert runtime.options['fps'] == '30'
 
 
 def test_clean_video_never_opens_a_second_camera_connection():
     runtime, made, _, _ = make()
-    runtime.setSourceUrl('rtsp://192.168.1.10/stream=0')  # ignored on purpose
     runtime.setVideoAvailable(True)
     runtime.start()
     settle(runtime)

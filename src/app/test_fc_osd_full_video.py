@@ -210,11 +210,13 @@ if __name__ == "__main__":  # a picture for the owner: python test_fc_osd_full_v
     print(run(OVERLAY, 1717, 1000, 30, 16, HERE / "FcOsdTest.qml", sys.argv[1]).stdout)
 
 
-def test_three_choices_and_the_dropped_one_becomes_the_controllers_osd():
+def test_three_choices():
+    import pytest
     import station_settings
 
     assert station_settings.SOURCES == ("fc", "both", "station")
-    assert station_settings.validate_station_settings({"osd": {"source": "video"}})["osd"]["source"] == "fc"
+    with pytest.raises(ValueError):
+        station_settings.validate_station_settings({"osd": {"source": "video"}})
     assert station_settings.validate_station_settings({"osd": {"source": "station"}})["osd"]["source"] == "station"
 
 

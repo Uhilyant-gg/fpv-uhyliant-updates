@@ -73,7 +73,6 @@ class DnsPingRuntime(QObject):
         self._measure = measure_fn
         self._running = False
         self._results: list[dict] = []
-        self._at = ""
         self._done.connect(self._finish)
 
     @Property(bool, notify=changed)
@@ -88,10 +87,6 @@ class DnsPingRuntime(QObject):
     def summary(self):
         return summary(self._results)
 
-    @Property(str, notify=changed)
-    def checkedAt(self):
-        return self._at
-
     @Slot()
     def run(self):
         if self._running:
@@ -102,6 +97,5 @@ class DnsPingRuntime(QObject):
 
     def _finish(self, results):
         self._results = list(results)
-        self._at = time.strftime("%H:%M:%S")
         self._running = False
         self.changed.emit()

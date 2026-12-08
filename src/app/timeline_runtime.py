@@ -1,7 +1,7 @@
 import app_paths
 from datetime import datetime
 import time
-from PySide6.QtCore import QObject, Property, QSettings, Signal, Slot
+from PySide6.QtCore import QObject, Property, Signal, Slot
 
 
 EVENTS = {
@@ -94,7 +94,6 @@ class TimelineRuntime(QObject):
         self._settings = settings or app_paths.settings()
         self._clock = clock
         self._last_states = {}
-        self._persistence_error = ""
         self._history = self._read_history()
         self.recordEvent("station-started")
 
@@ -120,10 +119,6 @@ class TimelineRuntime(QObject):
     def _save_history(self):
         self._settings.setValue(self.SETTINGS_KEY, self._history)
         self._settings.sync()
-        if self._settings.status() == QSettings.Status.NoError:
-            self._persistence_error = ""
-        else:
-            self._persistence_error = "Не вдалося зберегти історію подій. Поточна сесія залишається доступною."
         self.changed.emit()
 
     @Property("QVariantList", notify=changed)
@@ -142,10 +137,6 @@ class TimelineRuntime(QObject):
                 }
             )
         return visible
-
-    @Property(str, notify=changed)
-    def persistenceError(self):
-        return self._persistence_error
 
     @Slot(str, result=bool)
     def recordEvent(self, event_type):

@@ -100,9 +100,6 @@ class Station(QObject):
     def __init__(self, settings=None):
         super().__init__()
         self._settings = settings or app_paths.settings()
-        self._menu = False
-        self._video = False
-        self._osd = 'station'
         self._osd_enabled = self._read_osd_enabled()
         self._video_sharpen = str(self._settings.value(self.VIDEO_SHARPEN_KEY, True)).strip().lower() not in (
             "0",
@@ -110,7 +107,6 @@ class Station(QObject):
             "no",
             "off",
         )
-        self._edit = False
         self._opacity = self._read_osd_number(self.OSD_OPACITY_KEY, self.OSD_DEFAULT_OPACITY, 0, 1)
         self._scale = self._read_osd_number(
             self.OSD_SCALE_KEY, self.OSD_DEFAULT_SCALE, station_settings.SCALE_MIN, station_settings.SCALE_MAX
@@ -378,18 +374,6 @@ class Station(QObject):
         return values
 
     @Property(bool, notify=changed)
-    def menuOpen(self):
-        return self._menu
-
-    @Property(bool, notify=changed)
-    def videoRunning(self):
-        return self._video
-
-    @Property(str, notify=changed)
-    def osdSource(self):
-        return self._osd
-
-    @Property(bool, notify=changed)
     def osdEnabled(self):
         return self._osd_enabled
 
@@ -404,10 +388,6 @@ class Station(QObject):
             self._video_sharpen = bool(value)
             self._settings.setValue(self.VIDEO_SHARPEN_KEY, self._video_sharpen)
             self.changed.emit()
-
-    @Property(bool, notify=changed)
-    def osdEdit(self):
-        return self._edit
 
     @Property(float, notify=changed)
     def osdOpacity(self):
@@ -441,21 +421,6 @@ class Station(QObject):
             'position': self._position,
         }
 
-    @Slot()
-    def toggleMenu(self):
-        self._menu = not self._menu
-        self.changed.emit()
-
-    @Slot()
-    def toggleVideo(self):
-        self._video = not self._video
-        self.changed.emit()
-
-    @Slot(str)
-    def setOSDSource(self, v):
-        self._osd = v
-        self.changed.emit()
-
     @Slot(bool)
     def setOSDEnabled(self, value):
         enabled = bool(value)
@@ -465,11 +430,6 @@ class Station(QObject):
         self._settings.setValue(self.OSD_ENABLED_KEY, enabled)
         if self._save_osd_settings():
             self.osdSettingsSaved.emit()
-        self.changed.emit()
-
-    @Slot(bool)
-    def setOSDEdit(self, v):
-        self._edit = v
         self.changed.emit()
 
     @Slot(float, float, result=bool)

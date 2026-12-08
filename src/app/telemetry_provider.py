@@ -91,10 +91,6 @@ class TelemetryRouter(QObject):
     def fields(self):
         return self._fields
 
-    @Property("QStringList", constant=True)
-    def providerNames(self):
-        return list(self._providers)
-
     @Property(str, notify=changed)
     def name(self):
         return self._active

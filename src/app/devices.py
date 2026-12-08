@@ -432,22 +432,6 @@ class Devices(QObject):
     def discoveryStage(self):
         return self._stage
 
-    @Property(str, notify=discoveryChanged)
-    def discoveryStatus(self):
-        return self._status
-
-    @Property(int, notify=discoveryChanged)
-    def progressDone(self):
-        return self._pd
-
-    @Property(int, notify=discoveryChanged)
-    def progressTotal(self):
-        return self._pt
-
-    @Property(int, notify=discoveryChanged)
-    def foundCount(self):
-        return self._found
-
     @Property('QVariantList', constant=True)
     def interfaces(self):
         return interfaces()
@@ -873,13 +857,6 @@ class Devices(QObject):
             return
         with self._connect() as d:
             d.execute('DELETE FROM streams WHERE id=?', (sid,))
-        self._load()
-        self.streamsChanged.emit()
-
-    @Slot(str, bool)
-    def setStreamEnabled(self, sid, enabled):
-        with self._connect() as d:
-            d.execute('UPDATE streams SET enabled=? WHERE id=?', (int(bool(enabled)), sid))
         self._load()
         self.streamsChanged.emit()
 

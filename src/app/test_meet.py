@@ -213,7 +213,6 @@ def test_without_the_rendezvous_nothing_changes(tmp_path):
     h.checkReach()
     config = h.camera_config("cam-1", key(9))
     assert "meet" not in config and "listen" not in config
-    assert not h.meetOn
     h.meetTick()
     assert h.meetReason("cam-1") == ""
 

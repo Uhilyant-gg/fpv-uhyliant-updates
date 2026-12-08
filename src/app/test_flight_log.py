@@ -87,7 +87,7 @@ def test_each_flight_gets_its_own_folder_with_seconds_events_and_summary(tmp_pat
     text = (folder / "Підсумок.txt").read_text(encoding="utf-8")
     assert "Тривалість: 34 с" in text and "Без відео: 3 с (1 обрив)" in text
     assert "10:00 — Starlink: перешкода в небі (без відео 3 с)" in text, text
-    assert rt.lastSummaryLines[0] == "Були збої" and rt.lastVerdict["level"] == "warn"
+    assert rt.lastVerdict["level"] == "warn"
     assert [t["label"] for t in rt.lastTiles] == ["Тривалість", "Без відео", "Кадри", "Затримка"]
     rt.openLastFlight()
     assert opened == [str(folder)]

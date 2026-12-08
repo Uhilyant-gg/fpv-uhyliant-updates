@@ -41,7 +41,7 @@ class StationOsdSettingsTests(unittest.TestCase):
         station = Station(settings)
 
         self.assertFalse(station.osdEnabled)
-        self.assertEqual(station.osdSource, "station")
+        self.assertEqual(station.osdSourceMode, "fc")
 
     def test_enabling_station_overlay_does_not_change_source_osd_mode(self):
         station = Station(Settings({Station.OSD_ENABLED_KEY: False}))
@@ -49,7 +49,7 @@ class StationOsdSettingsTests(unittest.TestCase):
         station.setOSDEnabled(True)
 
         self.assertTrue(station.osdEnabled)
-        self.assertEqual(station.osdSource, "station")
+        self.assertEqual(station.osdSourceMode, "fc")
 
     def test_osd_style_and_position_persist(self):
         settings = Settings()

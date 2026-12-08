@@ -34,24 +34,6 @@ class DisplayRuntime(QObject):
     def displays(self):
         return display_inventory(self._application.screens())
 
-    @Slot(QObject, int, result=bool)
-    def moveWindow(self, window, index):
-        screens = self._application.screens()
-        if not isinstance(window, QWindow) or index < 0 or index >= len(screens):
-            return False
-        screen = screens[index]
-        available = screen.availableGeometry()
-        width = min(max(1, window.width()), available.width())
-        height = min(max(1, window.height()), available.height())
-        window.setScreen(screen)
-        window.resize(width, height)
-        window.setPosition(
-            available.x() + max(0, (available.width() - width) // 2),
-            available.y() + max(0, (available.height() - height) // 2),
-        )
-        self.trackWindow(window)
-        return True
-
     @Slot(QObject, result=bool)
     def trackWindow(self, window):
         if not isinstance(window, QWindow):

@@ -108,13 +108,3 @@ class TftpServer:
             except socket.timeout:
                 continue
         return False
-
-
-def local_address_towards(camera_ip: str) -> str:
-    """The PC's own address on the way to the camera (for U-Boot's serverip)."""
-    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    try:
-        s.connect((camera_ip, 9))
-        return s.getsockname()[0]
-    finally:
-        s.close()
