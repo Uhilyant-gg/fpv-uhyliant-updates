@@ -12,11 +12,13 @@ from __future__ import annotations
 
 import math
 import threading
+import time
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
 PATH = "/api/v1/intra/status"
 POLL_MS = 10_000
+KNOWN_S = 60.0  # a wave once known changes only with the camera's settings: asked again once a minute
 
 
 def wave_frames(answer) -> int | None:
@@ -37,8 +39,10 @@ def wave_frames(answer) -> int | None:
 class CameraRefresh(QObject):
     _got = Signal(str, object)  # camera id, frames per wave (or None)
 
-    def __init__(self, devices, connections, agent, run_async=True, poll_ms=POLL_MS):
+    def __init__(self, devices, connections, agent, run_async=True, poll_ms=POLL_MS, clock=time.monotonic):
         super().__init__()
+        self._clock = clock
+        self._asked: dict[str, tuple[float, int]] = {}
         self._devices = devices
         self._connections = connections
         self._agent = agent
@@ -65,6 +69,11 @@ class CameraRefresh(QObject):
             if self._frames.pop(camera, None) is not None:
                 self._apply(camera)
             return
+        relay = id(self._connections.relay_for(camera))  # a new video (reconnect) is asked again at once
+        at, seen = self._asked.get(camera, (-1e9, None))
+        if self._frames.get(camera) is not None and seen == relay and self._clock() - at < KNOWN_S:
+            return
+        self._asked[camera] = (self._clock(), relay)
         self._busy = True
 
         def work():

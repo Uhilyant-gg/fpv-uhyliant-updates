@@ -38,12 +38,12 @@ def free_port():
     return port
 
 
-def start(tmp_path, binary, protocol="MSP", failsafe="stop", values=None, control=True, extra=""):
+def start(tmp_path, binary, protocol="MSP", failsafe="stop", values=None, control=True, extra="", switchable=False):
     out = tmp_path / "uart"
     out.write_bytes(b"")
     port = free_port()
     link = {"port": str(out), "baud": 115200, "protocol": protocol}
-    conf = ca.config_text(link, KEY, failsafe, values or [], control=control)
+    conf = ca.config_text(link, KEY, failsafe, values or [], control=control, switchable=switchable)
     conf = conf.replace(f"udp={ca.UDP_PORT}", f"udp={port}") + extra
     (tmp_path / "conf").write_text(conf)
     proc = subprocess.Popen([str(binary), str(tmp_path / "conf")])
@@ -90,6 +90,42 @@ def test_msp_channels_then_stop_failsafe(tmp_path, agent_binary):
         size = len(out.read_bytes())
         time.sleep(0.3)
         assert len(out.read_bytes()) == size, "«Без сигналу»: nothing is sent, the FC's own failsafe"
+    finally:
+        proc.kill()
+
+
+def test_control_is_switched_by_the_status_request_without_a_restart(tmp_path, agent_binary):
+    # Real camera 2026-12-08: every restart to switch control touched the FC's UART while Betaflight streamed and the
+    # SSC30KQ hung. control=2: one agent, its port kept, the controls on/off by a signed bit of the status request.
+    proc, sock, addr, out = start(
+        tmp_path, agent_binary, control=False, switchable=True, failsafe="values", values=[1500, 1500, 988, 1500]
+    )
+
+    def ask(seq, on):
+        sock.sendto(ca.build_status_request(seq, 0, KEY, control=on), addr)
+        return ca.parse_status(sock.recv(2048), KEY)
+
+    try:
+        st = ask(1, False)
+        assert st["switchable"] and not st["control"]
+        sock.sendto(ca.build_frame(2, [1700] * 4, KEY), addr)
+        time.sleep(0.1)
+        assert out.read_bytes() == b"", "off: the channels are not taken, nothing goes to the flight controller"
+        assert ask(3, True)["control"]
+        for seq in range(4, 9):
+            sock.sendto(ca.build_frame(seq, [1600] * 4, KEY), addr)
+            time.sleep(0.02)
+        assert msp_frames(out.read_bytes())[-1] == [1600] * 4
+        st = ask(9, False)
+        assert not st["control"] and st["state"] == "idle", "off: from idle, no failsafe positions either"
+        size = len(out.read_bytes())
+        time.sleep(0.8)
+        assert len(out.read_bytes()) == size, "nothing written after it went off"
+        assert proc.poll() is None, "the same agent all along"
+        fds = Path(f"/proc/{proc.pid}/fd")
+        if fds.is_dir():
+            open_files = {os.path.realpath(fds / n) for n in os.listdir(fds)}
+            assert os.path.realpath(out) in open_files, "the flight controller's port stays open (no new open)"
     finally:
         proc.kill()
 
@@ -297,6 +333,41 @@ def test_station_refuses_unsafe_or_impossible(tmp_path):
     assert not agent.enabled and "MSP або MAVLink" in agent.message
 
 
+def test_station_switches_control_without_restarting_the_agent(tmp_path):
+    agent, shell, sock, telemetry, actions = make(tmp_path)
+    agent._ensure()  # the status-only agent every connected camera gets
+    conf = shell.files[ca.CONF][0].decode()
+    assert "control=2" in conf, "started with the controls off, switchable later"
+    agent._status = {"switchable": True}
+    shell.ran.clear()
+    agent.setEnabled(True)
+    assert agent.enabled and shell.ran == [], "no SSH, no restart, no stty: only the status request's bit"
+    data, _ = sock.sent[-1]
+    assert data[3] == 2 and struct.unpack_from("<H", data, 11)[0] & 2
+    agent._send()
+    assert sock.sent[-1][0][3] == 1 and actions.feeding is True
+    agent.setEnabled(False)
+    assert not agent.enabled and shell.ran == [] and actions.feeding is False
+    data, _ = sock.sent[-1]
+    assert data[3] == 2 and not struct.unpack_from("<H", data, 11)[0] & 2
+    assert agent._session, "the agent goes on with the status"
+    agent.setFailsafe("hold")  # the running agent has the old failsafe: switched on by a restart with the new one
+    agent._status = {"switchable": True}
+    agent.setEnabled(True)
+    assert agent.enabled and "failsafe=hold" in shell.files[ca.CONF][0].decode()
+    assert any("start-stop-daemon" in c for c in shell.ran)
+    telemetry.telemetry = {"armed": False}
+    agent.setEnabled(False)  # (that agent ran control=1: off by a restart, back to control=2)
+    agent._status = {"switchable": True}
+    shell.ran.clear()
+    agent.setEnabled(True)
+    assert agent.enabled and shell.ran == [], "the same failsafe again: no restart"
+    agent.setEnabled(False)
+    agent._status = {}  # an older agent (no control=2): switched the old way, by a restart
+    agent.setEnabled(True)
+    assert agent.enabled and any("start-stop-daemon" in c for c in shell.ran)
+
+
 def test_station_installs_sends_and_checks(tmp_path):
     agent, shell, sock, telemetry, actions = make(tmp_path)
     agent.setFailsafe("values")
@@ -466,6 +537,7 @@ def test_status_parse_roundtrip():
         "cpuBusy": None,
         "metricsOk": True,
         "encoderBridge": False,
+        "switchable": False,
         "sent": {"0": 4012},
         "fec": {"pct": 0, "watching": False, "samePort": False, "flows": 0, "data": 0, "spares": 0},
         "copies": 0,
@@ -586,8 +658,12 @@ def test_the_agent_runs_on_every_connected_camera_with_status_only(tmp_path):
     agent.attach(feed)
     agent._ensure()
     conf = shell.files[ca.CONF][0].decode()
-    assert "control=0" in conf and "port=/dev/ttyS2" in conf, "status only: the FC's port to read, never to steer"
-    assert any(c.startswith("stty -F /dev/ttyS2 115200 raw") for c in shell.ran), "the found speed, set by the station"
+    assert "control=2" in conf and "port=/dev/ttyS2" in conf, "status only: the FC's port read, steered only once on"
+    start = next(c for c in shell.ran if "start-stop-daemon" in c)
+    assert start.startswith(
+        'case "$(stty -F /dev/ttyS2 2>/dev/null | head -n 1)" in *"speed 115200 baud"*) ;;'
+    ), "the speed is read first and changed only when it differs (real camera 2026-12-08)"
+    assert "stty -F /dev/ttyS2 115200 raw" in start and "begin /dev/ttyS2 115200" in start
     assert any("start-stop-daemon" in c for c in shell.ran) and not agent.enabled
     assert actions.feeding is None, "the radio is not read for the status alone"
     agent._ask_status()
@@ -603,7 +679,7 @@ def test_the_agent_runs_on_every_connected_camera_with_status_only(tmp_path):
     agent.setEnabled(True)
     assert agent.enabled and "control=1" in shell.files[ca.CONF][0].decode()
     agent.setEnabled(False)
-    assert not agent.enabled and "control=0" in shell.files[ca.CONF][0].decode() and agent._session
+    assert not agent.enabled and "control=2" in shell.files[ca.CONF][0].decode() and agent._session
     assert actions.feeding is False
     shell.ran.clear()
     agent.close()
@@ -943,7 +1019,7 @@ def test_our_firmware_starts_its_own_agent_without_a_build_and_never_falls_back_
     assert agent.encoder_apply("10.1.1.2", {"video0": {"bitrate": 1}})["state"] == "failed"
     agent._ensure()
     assert any("start-stop-daemon" in c for c in shell.ran) and ca.AGENT not in shell.files
-    assert "control=0" in shell.files[ca.CONF][0].decode()
+    assert "control=2" in shell.files[ca.CONF][0].decode()
 
 
 def test_status_only_answers_are_read_without_any_control_frame(tmp_path):
@@ -1053,7 +1129,7 @@ def test_a_flight_controller_found_later_goes_into_the_agents_config_on_the_grou
     telemetry.telemetry = {"armed": False}
     agent._ensure()
     conf = shell.files[ca.CONF][0].decode()
-    assert "port=/dev/ttyS2" in conf and "protocol=mavlink" in conf and "control=0" in conf
+    assert "port=/dev/ttyS2" in conf and "protocol=mavlink" in conf and "control=2" in conf
     assert agent._fc_conf == {"port": "/dev/ttyS2", "baud": 115200, "protocol": "MAVLink"}
 
 
@@ -1135,7 +1211,7 @@ def test_the_agent_reads_the_flight_controller_and_asks_only_msp_reads(tmp_path,
         st = fc_status(sock, addr, 5, False)
         assert not st["fc"]["reading"]
         sock.sendto(fc_ask_raw(6, [110]), addr)
-        assert read_all(master) == b"", "not asked for the data: the port is let go, nothing written"
+        assert read_all(master) == b"", "not asked for the data: no question is written (the port stays open)"
     finally:
         proc.kill()
         os.close(master)

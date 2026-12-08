@@ -11,10 +11,13 @@ from __future__ import annotations
 import threading
 import time
 
-from PySide6.QtCore import Property, QObject, Signal, Slot
+from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
 UNSTICK = (True, False, True, False)  # night, day, night, day
 UNSTICK_GAP_S = 0.6
+
+
+MESSAGE_KEEP_MS = 8000
 
 
 class CameraNight(QObject):
@@ -45,6 +48,11 @@ class CameraNight(QObject):
     def message(self):
         return self._message
 
+    def _forget_offline(self):
+        if self._message == "Камера не на зв’язку":
+            self._message = ""
+            self.changed.emit()
+
     @Slot(bool)
     def setNight(self, night):
         self._run((bool(night),), "Ніч: шторку прибрано, картинка чорно-біла" if night else "День: шторка на місці")
@@ -61,6 +69,9 @@ class CameraNight(QObject):
         if not host:
             self._message = "Камера не на зв’язку"
             self.changed.emit()
+            # Said for this click only: it never stays under the switches once the camera answers again (owner's
+            # recording 2026-12-08: the line stayed while the video played).
+            QTimer.singleShot(MESSAGE_KEEP_MS, self._forget_offline)
             return
         self._busy = True
         self._message = "Перемикаю шторку…"

@@ -24,12 +24,15 @@ import threading
 import time
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
+
+import camera_journal
 import camera_temp
 import firmware_pin
 import majestic_config
 import own_firmware
 
 POLL_MS = 15000
+AGENT_POLL_S = 60.0  # while the camera's agent answers (temperature and CPU come from it 2×/s)
 
 READ_COMMANDS = {
     "release": "cat /etc/os-release",
@@ -434,7 +437,10 @@ class CameraFeaturesRuntime(QObject):
         return self._fresh() and ((self._features.get("health") or {}).get("videoService") is False)
 
     def _fresh(self) -> bool:
-        return self._clock() - self._read_at <= 2.5 * self._timer.interval() / 1000
+        every = self._timer.interval() / 1000
+        if camera_journal.agent_alive(self._host()):
+            every = max(every, AGENT_POLL_S)
+        return self._clock() - self._read_at <= 2.5 * every
 
     @Property(str, notify=changed)
     def message(self):
@@ -501,6 +507,8 @@ class CameraFeaturesRuntime(QObject):
         device = getattr(self._devices, "activeId", "") or ""
         if self._busy or not host or not device:
             return
+        if self._features and camera_journal.agent_alive(host) and self._clock() - self._read_at < AGENT_POLL_S - 0.5:
+            return  # the agent tells health 2×/s; the rest (USB, audio, firmware) once a minute (owner's camera, 2026-12-08)
         self._busy = True
 
         def work():

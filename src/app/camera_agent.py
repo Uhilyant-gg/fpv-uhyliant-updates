@@ -121,10 +121,12 @@ def build_frame(seq: int, channels, key: bytes, kind: int = 1) -> bytes:
     return body + mac(key, body)
 
 
-def build_status_request(seq: int, fec_pct: int, key: bytes, fc_data: bool = False) -> bytes:
-    """A status request: the spares for the video in % (0 = none) and whether the flight controller's data are wanted."""
+def build_status_request(seq: int, fec_pct: int, key: bytes, fc_data: bool = False, control: bool = False) -> bytes:
+    """A status request: the spares for the video in % (0 = none), whether the flight controller's data are wanted
+    (bit 0) and, for an agent started with control=2, whether the controls are on (bit 1)."""
     pct = max(0, min(50, int(fec_pct)))
-    body = b"UH" + bytes([VERSION, 2]) + struct.pack("<IBHH", seq & 0xFFFFFFFF, 2, pct, 1 if fc_data else 0)
+    flags = (1 if fc_data else 0) | (2 if control else 0)
+    body = b"UH" + bytes([VERSION, 2]) + struct.pack("<IBHH", seq & 0xFFFFFFFF, 2, pct, flags)
     return body + mac(key, body)
 
 
@@ -261,6 +263,8 @@ def parse_status(data: bytes, key: bytes) -> dict | None:
         "cpuBusy": min(int(busy.group(1)), 100) if busy else None,
         "metricsOk": bool(flags & 1),
         "encoderBridge": bool(flags & 8),
+        # control=2: the controls are switched by the status request, the agent is never restarted for it.
+        "switchable": bool(flags & 16),
         "sent": camera_metrics.parse_sent(metrics) if flags & 1 else {},
         "fec": {
             "pct": fec_pct,
@@ -328,13 +332,18 @@ def config_text(
     control: bool = True,
     ours: bool = False,
     ircut_pins=None,
+    switchable: bool = False,
 ) -> str:
     """The agent's config. link: the flight controller's port (read on the station's request; written only with
     control, and MSP read questions). control needs an MSP or MAVLink link. ours: a camera with our own firmware (the
     bridge to its encoder, the bitrate counted by the agent)."""
     link = fc_conf(link)
-    control = bool(control and link and link["protocol"] in ("MSP", "MAVLink"))
-    lines = [f"udp={UDP_PORT}", f"key={key.hex()}", f"control={1 if control else 0}"]
+    steer = bool(link and link["protocol"] in ("MSP", "MAVLink"))
+    control = bool(control and steer)
+    # switchable: started with the controls OFF, switched on and off by the station's signed status request (no
+    # restart: real camera 2026-12-08, every restart touched the flight controller's port and the camera hung).
+    mode = 1 if control else (2 if switchable and steer else 0)
+    lines = [f"udp={UDP_PORT}", f"key={key.hex()}", f"control={mode}"]
     if link:
         lines += [
             f"port={link['port']}",
@@ -372,13 +381,19 @@ def fc_conf(link) -> dict | None:
 
 
 def start_command(link) -> str:
-    """START, with the flight controller's port first set to the speed the station's search found (as fc_link's SSH
-    reader always did: no change when it has it already). The agent itself never changes a port's speed."""
+    """START, with the flight controller's port at the speed the station's search found. The old agent is left
+    running while the port's speed is READ (it holds the port open: no extra open of the UART), and only a different
+    speed is changed: a speed
+    change while the flight controller streams is what hung the owner's SSC30KQ (the UART driver reprograms its
+    clock/DMA, real camera 2026-12-08: the camera vanished right after `stty … 115200` at every agent restart). A
+    change is noted in the camera's own log first (fc_link.PROBE_LOG: a hang on it is found by the next search and
+    never tried again). The agent itself never changes a speed; it sets only the raw mode."""
     link = fc_conf(link)
     try:
-        return f"{fc_link_mod.stty(link['port'], link['baud'])}; {START}"
+        port, baud = fc_link_mod.check_port(link["port"]), fc_link_mod.check_baud(link["baud"])
     except (TypeError, ValueError):  # no link, or not a camera port name
         return START
+    return f"{fc_link_mod.speed_once(port, baud)}; {START}"
 
 
 def control_loss(counts) -> float | None:
@@ -431,6 +446,8 @@ class CameraAgent(QObject):
         self._socket_factory = socket_factory or self._udp
         self._random = random
         self._enabled = False  # the controls go through the agent
+        self._live = False  # on through the status request (control=2), not by a restart
+        self._installing_fs = self._running_fs = None  # the failsafe in the running agent's config
         self._session = False  # the agent runs on the camera with our key (status at least)
         self._started_at = 0.0
         self._next_try = 0.0
@@ -666,6 +683,9 @@ class CameraAgent(QObject):
             )
             return
         if not on:
+            if self._live and self._session:
+                self._control_off_live()  # the agent stays, its port stays open: only the bit goes off
+                return
             # Off on the ground: the agent goes on with the status only (a fresh key, no flight-controller port).
             self._stop_sending()
             self._install(None, control=False, kill=True)
@@ -679,8 +699,40 @@ class CameraAgent(QObject):
             self._refuse(
                 "Польотник має бути знайдений на порту камери (MSP або MAVLink): «Обладнання» → «Порт польотника»."
             )
+        elif (
+            self._session
+            and self._status.get("switchable")
+            and fc_conf(link) == self._fc_conf
+            and self._running_fs == (self._failsafe, tuple(self._values))
+        ):
+            # The agent runs with this port and control=2: switched on by the next status request, no restart.
+            self._control_on(live=True)
+            self._ask_status()
         else:
             self._install(link, control=True, kill=True)
+
+    def _control_on(self, live=False):
+        self._enabled = True
+        self._live = live
+        self._message = "Керування через станцію ввімкнено. Перевірте на землі без пропелерів."
+        feed = getattr(self._actions, "setFeeding", None)
+        if callable(feed):
+            feed(True)
+        self._send_timer.start()
+        self.changed.emit()
+
+    def _control_off_live(self):
+        feed = getattr(self._actions, "setFeeding", None)
+        if callable(feed):
+            feed(False)
+        self._send_timer.stop()
+        self._copy_timer.stop()
+        self._copy = None
+        self._enabled = False
+        self._live = False
+        self._message = "Керування через станцію вимкнено."
+        self._ask_status()  # the bit goes off at once
+        self.changed.emit()
 
     @Slot(str)
     def setFailsafe(self, mode):
@@ -757,6 +809,7 @@ class CameraAgent(QObject):
             return
         self._device = device
         key = self._random(16)
+        self._installing_fs = (self._failsafe, tuple(self._values))
         conf = config_text(
             link,
             key,
@@ -765,6 +818,7 @@ class CameraAgent(QObject):
             control=control,
             ours=self._runs_ours(device),
             ircut_pins=self._ircut_pins(device),
+            switchable=True,
         )
         # Our firmware carries the agent in /usr/bin: a station without its own build starts that one.
         binary = self._binary.read_bytes() if self._binary.is_file() else None
@@ -871,13 +925,10 @@ class CameraAgent(QObject):
                 self._open_socket()
                 self._status_timer.start()
                 self._read_timer.start()
+                self._live = False
+                self._running_fs = self._installing_fs
                 if control:
-                    self._enabled = True
-                    self._message = "Керування через станцію ввімкнено. Перевірте на землі без пропелерів."
-                    feed = getattr(self._actions, "setFeeding", None)
-                    if callable(feed):
-                        feed(True)
-                    self._send_timer.start()
+                    self._control_on()
                 elif self._message.startswith("Керування через станцію ввімкнено"):
                     self._message = "Керування через станцію вимкнено."
         elif kind == "stop":
@@ -923,6 +974,7 @@ class CameraAgent(QObject):
         self._read_timer.stop()
         self._close_socket()
         self._enabled = False
+        self._live = False
         self._session = False
         self._key = b""
         self._sent = []
@@ -996,7 +1048,9 @@ class CameraAgent(QObject):
             return
         self._seq += 1
         self._pings[self._seq] = (time.monotonic(), self._sent_count)
-        request = build_status_request(self._seq, self._fec_pct, self._key, fc_data=self._fc_on)
+        request = build_status_request(
+            self._seq, self._fec_pct, self._key, fc_data=self._fc_on, control=self._enabled and self._live
+        )
         try:
             self._sock.sendto(request, (self._host, UDP_PORT))
         except OSError:
@@ -1116,9 +1170,11 @@ class CameraAgent(QObject):
         try:
             data = json.loads(wait["body"] or "{}")
         except ValueError:
-            return None
+            data = None
         if not isinstance(data, dict):
-            return None
+            # An error page (Waybeam's 404 for a path it has not): the status alone, so the caller can tell «not
+            # there» from «no answer».
+            return {"httpStatus": wait["status"]} if wait["status"] >= 400 else None
         data["httpStatus"] = wait["status"]
         return data
 

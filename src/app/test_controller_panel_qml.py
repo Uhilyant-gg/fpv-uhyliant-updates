@@ -119,6 +119,13 @@ find("agentConfirmOffYes").clicked.emit()
 app.processEvents()
 assert calls == [False] and not find("agentConfirmOff").property("visible")
 agent._enabled = False; agent.changed.emit(); app.processEvents()
+assert not switch.property("checked"), "the switch follows the agent after a click (no broken binding)"
+agent._enabled = True; agent.changed.emit(); app.processEvents()
+assert switch.property("checked"), "control came on: the switch shows it"
+switch.setProperty("checked", False); switch.toggled.emit(); app.processEvents()
+assert find("agentConfirmOff").property("visible") and not find("agentConfirm").property("visible")
+panel.setProperty("confirmAgentOff", False)
+agent._enabled = False; agent.changed.emit(); app.processEvents()
 
 runtime.startWizard()
 app.processEvents()
