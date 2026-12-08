@@ -52,8 +52,7 @@ def main(ffmpeg: str) -> int:
     process = encoder._process
     log = list(encoder._log)
     encoder.stop()
-    print("ffmpeg said:", *(log or ["(nothing)"]), sep="
-  ")
+    print("ffmpeg said:", *(log or ["(nothing)"]), sep="\n  ")
     size = out.stat().st_size if out.exists() else 0
     print(f"file {size} bytes, ffmpeg exit {process.poll() if process else None}")
     if size < 1000:
