@@ -316,9 +316,9 @@
   station moved (switch_cleanup, «ще не перейшли станцій: N»). Not done: moving a WireGuard group's server, a member
   offline while the group PC's public address changed (needs a new code). Test day: the lobby and
   the join between two PCs over the internet, Windows firewall for TCP 47600 on the tunnel.
-- PC CHANGES NETWORK → CAMERA FINDS IT (owner «2 зараз, 1 потім», 2026-12-07; NOT released, NOT verified on hardware):
-  rendezvous «uh-meet» = the owner's Cloudflare Worker (tools/meet_worker/worker.js, KV binding MEET; its URL names
-  his account, so it is NOT in the source: release writes src/app/agent/meet.url from the repo variable MEET_URL,
+- PC CHANGES NETWORK → CAMERA FINDS IT (owner «2 зараз, 1 потім», 2026-12-07; released in 2.0.64, NOT verified on hardware):
+  rendezvous «uh-meet» = the owner's Cloudflare Worker (tools/meet_worker/worker.js, KV binding MEET; deployed at
+  uh-meet.uhyliant.workers.dev — subdomain renamed from the owner's name 2026-12-08; kept out of the source anyway: release writes src/app/agent/meet.url from the repo variable MEET_URL,
   FPV_MEET_URL overrides; none = off). meet.py: the hub publishes id = sha256(hub WG pubkey)[:32] → {v, port 51847,
   v6, lan} (worker adds the public IP) on a change, else every 6 h (token in Credential Manager station/meet-hub-token);
   every minute a camera peer that does not answer (TCP knock :22 over the tunnel) gets its record read (≤30 s) and
@@ -387,7 +387,9 @@
   stops at a neighbour (maxWidth); area change / saved overlaps / no room = all smaller together, then tiled. Owner
   then: «вільне розміщення не прибирати, просто прибрати накладання» → «Вільне розміщення» is back (free_drop): exactly
   where and as big as dropped, no snapping; over another window = stops right next to it; neighbours never move.
-- 2.0.64 (2026-12-07): released to the test channel (PRs #392–#410): firmware v0.2.3 pinned (intra refresh instead
+- 2.0.64 (2026-12-08): released to the test channel (PRs #392–#414, run 47983026224 green; check list page «Тести
+  2.0.64»: https://claude.ai/artifact/F4omBje37ogSXN7oJAzyLG — only what the owner alone sees: OSD, zone corners,
+  flicker; Claude checks the rest on the owner's drone): firmware v0.2.4 pinned (uh-meet rendezvous; v0.2.3 intra refresh instead
   of a full frame every second, 50 Hz anti-flicker), agent answers read without control (presets/«Авто» apply again),
   FC data through the agent (protocol v5, no SSH `cat`), 12S voltage, FC OSD full frame + 3 modes, «Зона» tracks the
   ground point + corner brackets, main video «На весь екран»/«Вписати/Заповнити», windows never overlap (free placement
