@@ -627,6 +627,39 @@ class ConnectionsRuntime(QObject):
     def oursFor(self, device_id):
         return self._ours(device_id)
 
+    @Slot(str, result="QVariantMap")
+    def linksFor(self, device_id):
+        """The camera ⚙ «Зв’язок» block for our firmware (owner «Б», 2026-12-08): every address the station knows,
+        shown, never typed. {local|cloud|starlink: {address, state, ok, reason, label}, video: text, chosen}."""
+        statuses = self._statuses.get(device_id, {})
+        out = {"chosen": self._selected.get(device_id, "")}
+        for kind in ("local", "cloud", "starlink"):
+            status = statuses.get(kind) or {}
+            state = status.get("state", "")
+            out[kind] = {
+                "address": self._host(device_id, kind),
+                "state": state,
+                "ok": state == "available",
+                # Why a way does not work now; "" while it answers or is being checked.
+                "reason": "" if state in ("available", "checking", "") else str(status.get("label") or ""),
+                "label": self.labelFor(device_id, kind),
+            }
+        out["video"] = self._video_text(device_id)
+        return out
+
+    def _video_text(self, device_id) -> str:
+        """«Відео зараз іде: <type> → <where>» for our firmware (the camera pushes to the chosen type only)."""
+        kind = self._selected.get(device_id, "")
+        if not kind:
+            return "Тип підключення не вибрано: відео не йде"
+        address, port = self._video_target(device_id)
+        label = self.labelFor(device_id, kind)
+        if not address:
+            return f"{label}: станція ще не знає, куди слати відео"
+        where = f"[{address}]:{port}" if ":" in str(address) else f"{address}:{port}"
+        arrives = " ✓" if self._video_arrives(device_id) else " · відео поки не надходить"
+        return f"{label} → {where}{arrives}"
+
     def _wg(self, device_id) -> bool:
         """Our firmware: its «cloud» way is WireGuard (no ZeroTier on our image)."""
         return self._ours(device_id) and self._wireguard is not None

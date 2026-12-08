@@ -468,9 +468,9 @@ class FcLinkRuntime(QObject):
     def _entry(self, device=None) -> dict:
         return dict(self._store.get(self._device() if device is None else device, {}))
 
-    def _link(self) -> dict:
+    def _link(self, device=None) -> dict:
         """The port, speed and protocol to use: by hand where set, else what was found."""
-        entry = self._entry()
+        entry = self._entry(device)
         found = entry.get("found") or {}
         manual = entry.get("manual") or {}
         link = {k: manual.get(k) or found.get(k) for k in ("port", "baud", "protocol")}
@@ -545,6 +545,34 @@ class FcLinkRuntime(QObject):
         entry = self._entry(str(device_id or ""))
         manual = entry.get("manual") or {}
         return bool(entry.get("found")) or bool(manual.get("port") or manual.get("protocol"))
+
+    @Slot(str, result="QVariantMap")
+    def lineFor(self, device_id):
+        """The camera ⚙ «Польотник» line (owner «Б», 2026-12-08): {text, ok} — «Betaflight (MSP) · ttyS3 · 115200 ✓ ·
+        через агента камери», or «не знайдено» with the reason. Live state only for the camera flown now."""
+        device_id = str(device_id or "")
+        link = self._link(device_id)
+        live = device_id == self._device()
+        if live and self._state == "searching":
+            return {"text": "шукаю на портах камери…", "ok": None}
+        if not link:
+            if live and self._state == "none":
+                streams = [p.replace("/dev/", "") for p in self._entry(device_id).get("streams") or []]
+                if streams:
+                    reason = f"на {', '.join(streams)} невідомий потік — інша швидкість? Задайте її вручну"
+                else:
+                    reason = "на портах камери нічого не відповідає"
+                return {"text": "не знайдено: " + reason, "ok": False}
+            return {"text": "не знайдено: станція ще не шукала (шукає, коли камеру вибрано для польоту)", "ok": None}
+        name = f"{link['detail']} ({link['protocol']})" if link.get("detail") else link["protocol"]
+        parts = [name, link["port"].replace("/dev/", ""), str(link["baud"])]
+        text = " · ".join(parts)
+        if live and self._state == "streaming":
+            return {"text": text + " ✓" + (" · через агента камери" if self._via_agent else ""), "ok": True}
+        if live and self._state == "waiting":
+            return {"text": text + " · чекаю дані", "ok": None}
+        manual = (self._entry(device_id).get("manual") or {}).get("port")
+        return {"text": text + (" · задано вручну" if manual else " · знайдено раніше"), "ok": True}
 
     @Slot(str, result="QVariantMap")
     def manualFor(self, device_id):

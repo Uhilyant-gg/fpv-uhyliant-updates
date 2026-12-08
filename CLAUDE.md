@@ -436,6 +436,16 @@
   os-release NAME=Uhiles / PRETTY_NAME «Uhiles <version>», login banner, package uhiles.ssc30kq-nor-split.tgz. The
   identifiers stay: BUILD_OPTION/variant «uhyliant», UHYLIANT_VERSION, /etc/uhyliant*, U-Boot uh_* — a camera on v0.2.4
   is still ours and gets «Оновити». Changelog lines for new releases say «Uhiles» (old entries left as they were).
+- CAMERA ⚙ FOR UHILES (owner «Б», 2026-12-08; NOT released, goes with the next release; NOT verified on hardware):
+  CameraSettingsDialog for our firmware = nothing typed: one status line (cameraAgent.healthFor: link, chip °C,
+  CPU, uptime, bitrate + fps; «—» unknown; numbers only for the camera the agent runs on), «Тип підключення»
+  Локальна мережа / WireGuard / IPv6 (connectionsRuntime.select, greyed with the reason), read-only «Зв’язок»
+  (connectionsRuntime.linksFor: LAN / WireGuard / IPv6 + «Відео зараз іде»), «Польотник» (fcLink.lineFor),
+  «Прошивка камери» only as «Оновити прошивку» when camera_prepare says «update» (cameraAdd.update). No ZeroTier,
+  «Адреса станції», port or bind for Uhiles; the facts summary drops «ZeroTier немає» for variant uhyliant.
+  Official OpenIPC cameras keep their fields. Changelog line (add with the version bump): «Налаштування камери з
+  прошивкою Uhiles: без полів для введення — станція показує стан камери, зв’язок, куди йде відео, польотник;
+  тип підключення вибирається тут же».
 - 2.0.65 (2026-12-08): released to the test channel on the owner's «при можливості випускай збірку» (PRs #416–#425):
   our firmware named «Uhiles», v0.2.6 pinned (fw#14 uhwg finds the PC in seconds after its network changed, fw#15
   IPv6 as a kernel module + Waybeam video over IPv6); our camera pushes video to the connection type the pilot chose
