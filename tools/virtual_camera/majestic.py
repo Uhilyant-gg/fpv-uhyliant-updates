@@ -55,7 +55,7 @@ VERSION = "Lite SigmaStar (infinity6e), master+b8ab29e, 2026-12-05 17:44"  # `ma
 def default_config() -> dict:
     """majestic's BUILT-IN defaults (majestic Lite of the official firmware 2026-12, as the OpenIPC wiki lists them):
     /etc/majestic.yaml holds only what differs from these — on a camera nobody changed it is EMPTY (the owner's
-    SSC30KQ, 2026-12-07). The surveillance settings here are what «Підготовка камери» turns off (camera_fpv). The
+    SSC30KQ, 2026-12-07). (The official firmware is only the state Uhiles is flashed from.) The
     codec is H.265 (the virtual camera's clip is)."""
     return {
         "system": {

@@ -11,7 +11,6 @@ Item {
  Theme { id: theme }
  id: root
  signal closeRequested()
- signal openFirmwareFor(string deviceId)
  signal openController()  // «Пульт» is a line here; its «Налаштувати» opens the sticks and switches
  property var video: ({})
  property string decoder: ""  // who decodes the main video: "gpu" / "cpu" (LowLatencyPlayer.decoder)
@@ -297,17 +296,6 @@ Item {
     value: busyText !== "" ? busyText : (p.v ? parts().join(" · ") : "ще не підготовлено")
     detail: "Після прошивки станція сама ставить на камеру спільний пароль своїх камер (у групі — пароль групи), агента, сторожа й «забування після вимкнення», перевіряє відео й додає камеру на головний екран. Якщо щось не вдалося — «Підготувати ще раз» у ⚙ камери на головному екрані. Увага: FPV-режим камери (fpv.enabled) на цьому чипі вимикає автоекспозицію й баланс білого — при перельоті з сонця в тінь картинка може бути темною або пересвіченою."
     dot: root.dotOf(check.prepare)
-   }
-   Line_ {
-    id: audioLine
-    order: 22
-    objectName: "hardwareAudio"
-    // A camera without sound (our firmware, the FPV build) has no line here at all.
-    visible: (typeof cameraFeatures !== "undefined" && cameraFeatures !== null && cameraFeatures.audioSupported)
-      || (typeof cameraAudio !== "undefined" && cameraAudio !== null && cameraAudio.playing)
-    title: "Звук"
-    value: cameraAudio.text
-    dot: root.dotOf(check.audio)
    }
 
   }

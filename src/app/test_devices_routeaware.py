@@ -283,32 +283,6 @@ class Tests(unittest.TestCase):
         self.assertTrue(any(device['name'] == 'Controller' and device['type'] == 'Controller' for device in d.items))
         self.assertTrue(any(device['type'] == 'OpenIPC' for device in d.items))
 
-    def test_verified_firmware_and_rtsp_stream_complete_onboarding(self):
-        d = module.Devices()
-        d._manual_result = self.verified()
-        did = d.addDiscovered('192.168.1.50', 'Camera', True)
-        verification = {
-            'ok': True,
-            'identity': {
-                'verified': True,
-                'platform': 'ssc30kq',
-                'sensor': 'imx335',
-                'firmware': 'new',
-                'evidence': ['OpenIPC status.cgi'],
-            },
-            'rediscoveredHost': '192.168.1.60',
-            'streams': [],
-        }
-        self.assertTrue(d.completeFirmwareOnboarding(did, verification))
-        self.assertEqual(d.items[0]['onboardingState'], 'found')
-        self.assertEqual(d.homeItems, [])
-        verification['streams'] = [{'name': 'Основний', 'port': 554, 'path': '/', 'protocol': 'rtsp'}]
-        self.assertTrue(d.completeFirmwareOnboarding(did, verification))
-        # Not added yet: the add window puts it on the home screen, never the firmware check alone.
-        self.assertEqual(d.items[0]['host'], '192.168.1.60')
-        self.assertEqual(d.homeItems, [])
-        self.assertEqual(len(d.streams), 1)
-
     def test_device_update_emits_change_event_only_for_existing_device(self):
         d = module.Devices()
         did = d.addDevice('Camera', 'OpenIPC', '192.168.1.40', 80, 'Network', '')

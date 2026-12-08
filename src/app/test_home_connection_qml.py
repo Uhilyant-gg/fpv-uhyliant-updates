@@ -11,6 +11,7 @@ import json, sqlite3, sys, time
 from pathlib import Path
 from PySide6.QtCore import QObject, QSettings, QTimer
 from PySide6.QtGui import QGuiApplication
+from PySide6.QtQml import QQmlEngine
 
 root = Path(sys.argv[1])
 db = root / 'FPV-Uhyliant' / 'station.db'
@@ -18,16 +19,13 @@ db.parent.mkdir(parents=True)
 c = sqlite3.connect(db)
 c.execute('CREATE TABLE devices(id TEXT PRIMARY KEY,name TEXT NOT NULL,type TEXT NOT NULL,host TEXT NOT NULL,port INTEGER NOT NULL,connection TEXT NOT NULL,notes TEXT NOT NULL,active INTEGER NOT NULL DEFAULT 0,identity_json TEXT NOT NULL DEFAULT "{}",last_observed_at INTEGER NOT NULL DEFAULT 0)')
 c.execute('CREATE TABLE streams(id TEXT PRIMARY KEY,device_id TEXT NOT NULL,name TEXT NOT NULL,kind TEXT NOT NULL,port INTEGER NOT NULL,path TEXT NOT NULL,protocol TEXT NOT NULL,enabled INTEGER NOT NULL DEFAULT 1)')
-c.execute('INSERT INTO devices VALUES(?,?,?,?,?,?,?,?,?,?)', ('c1', 'Квадрик', 'OpenIPC', '192.168.1.10', 80, 'Network', '', 0, json.dumps({'onboardingState': 'ready', 'prepared': {'v': 1, 'password': 'own', 'agent': True, 'guard': True, 'video': True}}), 0))
+import firmware_pin  # a camera on Uhiles prepared by this station: nothing to wait for
+PREPARED = {'v': 3, 'password': 'key', 'agent': True, 'guard': True, 'video': True, 'flash': {'trust': 'own'}, 'fw': firmware_pin.TAG}
+c.execute('INSERT INTO devices VALUES(?,?,?,?,?,?,?,?,?,?)', ('c1', 'Квадрик', 'OpenIPC', '192.168.1.10', 80, 'Network', '', 0, json.dumps({'onboardingState': 'ready', 'prepared': PREPARED}), 0))
 c.execute('INSERT INTO streams VALUES(?,?,?,?,?,?,?,?)', ('s1', 'c1', 'Основний', 'main', 554, '/stream=0', 'rtsp', 1))
 c.commit(); c.close()
 
 import backend, updater_engine, connections_runtime, station_backup, traceback
-# The firmware catalog is never read from the internet here; the card's «Оновити» follows the rows.
-import types, openipc_firmware_acquisition as ofa
-ofa.threading = types.SimpleNamespace(Thread=lambda **k: types.SimpleNamespace(start=lambda: None))
-firmware_rows = []
-ofa.device_rows = lambda devices, catalog, ready: list(firmware_rows)
 # Changing a camera first makes an automatic backup, which needs the Windows secret store.
 station_backup.StationBackup._protect_change = lambda self: True
 original_station = backend.Station
@@ -83,17 +81,8 @@ def single_shot(delay, callback):
         fly = one(window, 'cameraFly')
         update = one(window, 'cameraUpdate')
         assert not update.property('visible'), 'no «Оновити» while nothing newer is known'
-        firmware_rows.append({'id': 'c1', 'state': 'needed', 'text': 'Є новіша: 2026-11-20'})
-        from PySide6.QtQml import QQmlEngine
-        acquisition = QQmlEngine.contextForObject(update).contextProperty('firmwareAcquisition')
-        acquisition.changed.emit()
-        app.processEvents()
-        assert update.property('visible') and update.property('text') == 'Оновити', 'a newer firmware lights the card'
         no_fc = one(window, 'cameraNoFc')
         assert no_fc.property('visible') and no_fc.property('text').startswith('⚠ Польотник не видно'), 'a warning, not a block'
-        firmware_rows.clear()
-        acquisition.changed.emit()
-        app.processEvents()
         assert runtime.selected == {'c1': 'local'}, 'the connection that answers is chosen by itself'
         assert fly.property('enabled')
         assert one(window, 'connection-static').property('visible'), 'every kind is always shown'
@@ -122,30 +111,18 @@ def single_shot(delay, callback):
         runtime.refresh()
         app.processEvents()
 
-        one(window, 'connection-starlink').clicked.emit()
+        # Uhiles' ⚙: nothing typed but the name (owner «Б», 2026-12-08).
+        one(window, 'cameraSettings').clicked.emit()
         app.processEvents()
         dialog = window.findChild(QObject, 'cameraSettingsDialog')
-        assert dialog.property('visible'), 'an address is asked for first, in the camera settings'
-        field = window.findChild(QObject, 'cameraStarlinkField')
-        field.setProperty('text', 'not an address')
-        window.findChild(QObject, 'cameraSettingsSave').clicked.emit()
-        app.processEvents()
         assert dialog.property('visible')
-        assert window.findChild(QObject, 'cameraSettingsError').property('text') != ''
-        field.setProperty('text', '2001:db8::10')
+        assert window.findChild(QObject, 'cameraStarlinkField') is None and window.findChild(QObject, 'cameraStaticField') is None
         window.findChild(QObject, 'cameraNameField').setProperty('text', 'Квадрик 7')
         window.findChild(QObject, 'cameraSettingsSave').clicked.emit()
         app.processEvents()
         assert not dialog.property('visible')
-        saved = json.loads((root / 'FPV-Uhyliant' / 'connections.json').read_text())
-        assert saved['c1'].pop('chosen') in ('local', 'starlink'), 'the chosen connection is remembered'
-        assert saved == {'c1': {'starlink': '2001:db8::10', 'starlinkSource': 'manual', 'pushPort': 5600}}
         names = [d['name'] for d in runtime._devices.items]
         assert names == ['Квадрик 7'], names
-        assert runtime.statuses['c1']['starlink']['state'] == 'available'
-        one(window, 'connection-starlink').clicked.emit()
-        app.processEvents()
-        assert runtime.selected == {'c1': 'starlink'}
         assert one(window, 'cameraFly').property('enabled'), 'the renamed card is rebuilt; look it up again'
 
         # The ⚙ of a camera that is not online (owner, 2026-12-05): when/where it was seen, the name, «В архів»,

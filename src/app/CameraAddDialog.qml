@@ -110,22 +110,15 @@ Item {
     anchors.left: parent.left; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; anchors.margins: 14
     spacing: 12
     Text { Layout.fillWidth: true; text: root.known ? cameraAdd.question : ""; color: theme.text; font.pixelSize: 16; font.bold: true; wrapMode: Text.WordWrap }
-    // Which firmware (owner, 2026-12-07): asked every time, nothing remembered; ours only where an image is pinned.
+    // Uhiles is the only firmware the station puts on a camera (owner, 2026-12-08): one question, one button.
     RowLayout {
      spacing: 12
      PrimaryButton {
-      objectName: "cameraAddOurs"
-      visible: root.known && cameraAdd.choosesFirmware
-      big: false; text: "Uhiles (тестова)"
-      onClicked: cameraAdd.confirm("uhyliant")
-      HoverHint { text: "Uhiles — наша прошивка (Waybeam). Тестова: на справжній камері ще не перевірена. Пароля немає — станція входить ключем, записаним під час прошивки." }
-     }
-     PrimaryButton {
       objectName: "cameraAddConfirm"
       big: false
-      text: root.known && cameraAdd.choosesFirmware ? "Офіційна OpenIPC" : (root.known && cameraAdd.updating ? "Оновити" : "Так, прошити")
-      onClicked: cameraAdd.confirm("official")
-      HoverHint { text: root.known && cameraAdd.updating ? "Станція запише нову прошивку тієї ж серії по мережі, а потім сама підготує камеру. Лише на землі." : "Перевірена станцією офіційна прошивка OpenIPC (2.6.12.05-lite). Після прошивки камера попросить перше налаштування на своїй сторінці." }
+      text: root.known && cameraAdd.updating ? "Оновити" : "Так, прошити"
+      onClicked: cameraAdd.confirm()
+      HoverHint { text: root.known && cameraAdd.updating ? "Станція запише нову версію Uhiles по мережі, а потім сама підготує камеру. Лише на землі." : "Uhiles — прошивка станції. Пароля немає: станція входить ключем, записаним під час прошивки." }
      }
      Button { text: "Скасувати"; flat: true; onClicked: cameraAdd.close() }
     }

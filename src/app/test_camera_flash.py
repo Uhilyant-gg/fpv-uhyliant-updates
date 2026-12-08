@@ -297,20 +297,32 @@ def test_an_unclipped_chip_is_refused():
 
 
 # --- the wizard ---------------------------------------------------------------------------------------------------
+class Key:
+    """The station's SSH key: Uhiles takes keys only; written into U-Boot's settings with the boot settings."""
+
+    def public_line(self):
+        return "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIStation station"
+
+
 class Acq:
     def __init__(self, tmp_path):
         self.path = tmp_path / "fw.tgz"
         self.path.write_bytes(package())
 
-    def fetch_package(self, platform, sensor, variant="fpv"):
-        assert (platform, sensor) == ("ssc30kq", "imx335")
+    def fetch_own(self, platform):
+        assert platform == "ssc30kq"
         return str(self.path)
 
 
 def test_the_programmer_way_from_the_clip_to_a_written_chip(tmp_path):
     fake = FakeCh341a(factory_chip(8 * MIB), jedec=0xC84017)
     wiz = cf.CameraFlash(
-        Acq(tmp_path), tmp_path / "backups", run_async=False, spi_open=lambda: ch341a.Ch341aSpi(fake), ports=lambda: []
+        Acq(tmp_path),
+        tmp_path / "backups",
+        ssh_key=Key(),
+        run_async=False,
+        spi_open=lambda: ch341a.Ch341aSpi(fake),
+        ports=lambda: [],
     )
     wiz.begin("clip")
     wiz.next()  # what is needed
@@ -328,13 +340,14 @@ def test_the_programmer_way_from_the_clip_to_a_written_chip(tmp_path):
     assert wiz.steps[wiz.step]["key"] == "done", wiz.message
     kernel, rootfs = nl.unpack_firmware(package())
     assert bytes(fake.mem[0x50000 : 0x50000 + len(kernel)]) == kernel
+    assert b"uh_keys=" in bytes(fake.mem) and b"uh_id=" in bytes(fake.mem), "the station's key for Uhiles' first start"
 
 
 def test_the_console_way_stops_and_reads_the_camera(tmp_path):
     cam = FakeUboot()
     ports = [{"name": "COM7", "label": "USB-SERIAL CH340 (COM7)"}]
     wiz = cf.CameraFlash(
-        Acq(tmp_path), tmp_path / "b", run_async=False, serial_open=lambda name: cam, ports=lambda: ports
+        Acq(tmp_path), tmp_path / "b", ssh_key=Key(), run_async=False, serial_open=lambda name: cam, ports=lambda: ports
     )
     wiz.open()
     wiz.begin("uart")
@@ -415,7 +428,7 @@ class Port:
 
 
 def console_wizard(tmp_path, session):
-    wiz = cf.CameraFlash(Acq(tmp_path), tmp_path / "b", run_async=False, ports=lambda: [])
+    wiz = cf.CameraFlash(Acq(tmp_path), tmp_path / "b", ssh_key=Key(), run_async=False, ports=lambda: [])
     wiz._session, wiz._flash, wiz._env = session, ("gd25q128", 16 * MIB), dict(ENV)
     return wiz
 

@@ -1,22 +1,18 @@
 """The station's own modules against the virtual camera, end to end (no station window, no hardware):
 
-search → «Додавання камери» (owner, 2026-12-05, option «А»): the camera has the official OpenIPC firmware's
+search → «Додавання камери» (owner, 2026-12-05, option «А»): the camera starts with the official OpenIPC firmware's
 behaviour (2026-12+: no factory password; «Перше налаштування камери»: a person — here this script — saves the
 station's password on its page) → the window checks the camera (not flashed by this station: nothing installed, ONE
-question), «Так, прошити» → the camera's own test firmware (virtual_camera_link,
-never offered for real hardware) over the network (a token in U-Boot first; sysupgrade -n: the camera comes back
-wiped and waits for its first setup again, the token proves it is the same camera) → preparation (the
-station's signed mark, own password, agent, guard, «forget», id) → video → on the home screen → a preset (web API
-and SSH) →
-no broken frame on the screen at 2 % video loss →
-the agent's status → the flight controller found on the camera's UART → controls over IP (also with loss on the
-control path) → «Втрачено» → power off/on (the camera forgets the station's address) → factory reset → the same with
-OUR own firmware (run_ours: keys only, Waybeam's push, the agent's bridge).
+question «прошити Uhiles») → Uhiles, the only firmware the station works with (owner, 2026-12-08), from the camera's
+own test image (virtual_camera_link, never offered for real hardware) over the network (the station's key, the id
+and a token in U-Boot first) → keys only, preparation (the station's signed mark, id, the image's agent/guard/
+«forget» checked) → Waybeam's push to the station → the agent's bridge → the flight controller found on the camera's
+UART, its data through the agent → controls over IP (also with loss on the control path) → power off/on (the camera
+forgets the station's address) → the PC changes network (uh-meet) → «Оновити» → «Втрачено» → factory reset.
 
     python tools/virtual_camera/e2e.py --host 172.20.131.76      (the camera already runs: start.ps1 / sudo)
 
-The camera is reset to the factory state first. Needs the station's dependencies (PySide6, paramiko) and the
-camera agent's ARM build (python tools/build_agent.py), which the station installs on the camera.
+The camera is reset to the factory state first. Needs the station's dependencies (PySide6, paramiko).
 """
 
 from __future__ import annotations
@@ -24,7 +20,6 @@ from __future__ import annotations
 import argparse
 import json
 import socket
-import struct
 import sys
 import tempfile
 import time
@@ -191,59 +186,6 @@ class Run:
         return what()
 
 
-def clean_picture(t, host, logins, api, loss, seconds=8.0):
-    """The station's own flight video path (RTSP over UDP → relay → FFmpeg) with loss on the way (owner,
-    2026-12-05, «А + Г»): (frames shown, of them not one of the clip's clean frames, key frames asked, of them
-    a flat white middle — the decode probe's timing square that once flashed on the simulator's screen)."""
-    import hashlib
-    import threading
-
-    import av
-    import low_latency_player
-    import rtp_relay
-
-    def digest(frame):
-        plane = frame.planes[0]
-        return hashlib.sha1(bytes(plane)[: plane.line_size * frame.height]).hexdigest()
-
-    with av.open(str(CLIP), format="hevc") as container:
-        clean = {digest(f) for f in container.decode(video=0)}
-    asked = []
-
-    def damaged(relay):
-        if not asked or time.monotonic() - asked[-1] >= 0.4:
-            asked.append(time.monotonic())
-            threading.Thread(target=api.call, args=(host, logins, "/request/idr"), daemon=True).start()
-
-    user, password = logins[0] if logins else ("root", "12345")
-    t.admin.cmd(f"відео втрати {loss}")
-    rtp_relay.DAMAGE["listener"] = damaged
-    pulled = low_latency_player.open_pulled(
-        f"rtsp://{user}:{password}@{host}:554/stream=0", dict(low_latency_player.DEMUX_OPTIONS)
-    )
-    shown = broken = white = 0
-    try:
-        if pulled is None:
-            return 0, 0, 0, 0
-        stream = pulled.streams.video[0]
-        stream.codec_context.thread_type = "NONE"
-        end = time.monotonic() + seconds
-        for packet in pulled.demux(stream):
-            for frame in packet.decode():
-                shown += 1
-                broken += digest(frame) not in clean
-                white += flat_white_middle(frame)
-            # A slow CI machine: at least 20 frames looked at (up to 3× the time), not just the seconds.
-            if time.monotonic() > end and (shown >= 20 or time.monotonic() > end + 2 * seconds):
-                break
-    finally:
-        rtp_relay.DAMAGE["listener"] = None
-        if pulled is not None:
-            pulled.close()
-        t.admin.cmd("відео втрати 0")
-    return shown, broken, len(asked), white
-
-
 def flat_white_middle(frame) -> bool:
     """The middle half of the picture is one flat white (luma > 230 at every sampled point)."""
     plane = frame.planes[0]
@@ -270,51 +212,6 @@ def claim_as_person(host, password) -> bool:
         return False
 
 
-def rtp_packets(host, seconds=2.0, path="/stream=0") -> int:
-    """A plain RTSP viewer over TCP: how many RTP packets arrive in ``seconds``."""
-    s = socket.create_connection((host, 554), timeout=5)
-    url = f"rtsp://{host}:554{path}"
-
-    def ask(method, cseq, extra=""):
-        s.sendall(f"{method} {url} RTSP/1.0\r\nCSeq: {cseq}\r\n{extra}\r\n".encode())
-        data = b""
-        while b"\r\n\r\n" not in data:
-            data += s.recv(4096)
-        head, _, rest = data.partition(b"\r\n\r\n")
-        length = 0
-        for line in head.split(b"\r\n"):
-            if line.lower().startswith(b"content-length:"):
-                length = int(line.split(b":")[1])
-        while len(rest) < length:
-            rest += s.recv(4096)
-        return head.decode(), rest[length:]
-
-    ask("DESCRIBE", 1, "Accept: application/sdp\r\n")
-    head, _ = ask("SETUP", 2, "Transport: RTP/AVP/TCP;unicast;interleaved=0-1\r\n")
-    session = next(
-        line.split(":", 1)[1].strip().split(";")[0] for line in head.split("\r\n") if line.startswith("Session")
-    )
-    _, buffer = ask("PLAY", 3, f"Session: {session}\r\n")
-    count, end = 0, time.monotonic() + seconds
-    s.settimeout(0.5)
-    while time.monotonic() < end:
-        try:
-            chunk = s.recv(65536)
-        except socket.timeout:
-            continue
-        if not chunk:
-            break
-        buffer += chunk
-        while len(buffer) >= 4 and buffer[:1] == b"$":
-            size = struct.unpack("!H", buffer[2:4])[0]
-            if len(buffer) < 4 + size:
-                break
-            buffer = buffer[4 + size :]
-            count += 1
-    s.close()
-    return count
-
-
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Станція проти віртуальної камери, від пошуку до «Втрачено»")
     parser.add_argument("--host", required=True, help="адреса віртуальної камери")
@@ -328,29 +225,13 @@ def run(host, log=print) -> bool:
 
     QCoreApplication.instance() or QCoreApplication([])
 
-    import camera_add
-    import camera_agent
-    import camera_guard
-    import camera_identity
-    import camera_lost
-    import camera_passwords
-    import camera_prepare
-    import camera_reflash
-    import camera_refind
-    import camera_setup
-    import flash_mark
-    import fc_link
     import route_discovery
-    import video_presets
-    import virtual_camera_link
 
     t = Run(host, log)
-    if not camera_agent.BINARY.is_file():
-        log(f"Немає ARM-збірки агента ({camera_agent.BINARY}): python tools/build_agent.py")
-        return False
-    Devices, Vault, Connections, FcLink, Actions, Telemetry = make_fakes()
 
-    log("0. Камера в заводському стані (офіційна прошивка OpenIPC 2026-12: без заводського пароля)")
+    log(
+        "0. Камера в заводському стані (офіційна прошивка OpenIPC 2026-12: без заводського пароля) — з неї станція ставить Uhiles"
+    )
     t.admin.cmd("відео втрати 0 затримка 0 тремтіння 0")
     t.admin.cmd("керування втрати 0 затримка 0 тремтіння 0")
     t.admin.cmd("скинути")
@@ -372,510 +253,6 @@ def run(host, log=print) -> bool:
         "чип і сенсор з /metrics", found["identity"]["soc"] == "ssc30kq" and found["identity"]["sensor"] == "imx335"
     )
 
-    work = Path(tempfile.mkdtemp(prefix="vcam-e2e-"))
-    known = work / "known_hosts"
-
-    def shell(h, user, password):
-        return camera_setup.CameraShell(h, user, password, known, timeout=20)
-
-    devices = Devices(host)
-    vault = Vault()
-    passwords = camera_passwords.CameraPasswords(vault, devices, None, shell)
-
-    log("2. «Додати»: вікно «Додавання камери» перевіряє камеру, яку станція не прошивала")
-    marks = flash_mark.FlashRegistry(vault, work / "flash-marks.json")
-
-    def forget(h):
-        return camera_setup.forget_host(known, h)
-
-    prep = camera_prepare.CameraPreparation(
-        devices,
-        passwords,
-        shell,
-        run_async=False,
-        timer=False,
-        marks=marks,
-        forget_host=forget,
-        setup_check=route_discovery.setup_pending,
-        # Only the station's pinned build is accepted; the virtual camera's own build only from a virtual camera.
-        is_virtual=lambda h: virtual_camera_link.fetch_state(h) is not None,
-    )
-    prep.check()
-    t.check("знайдена камера сама не готується", not t.admin.state()["cameraId"] and prep.states == {}, prep.states)
-    reflash = camera_reflash.CameraReflash(
-        devices,
-        passwords,
-        shell,
-        None,  # never the official catalog here: the virtual camera's own test firmware
-        marks,
-        forget_host=forget,
-        prepare_again=prep.again,
-        test_package=lambda h, ours=False: virtual_camera_link.test_package(h, work, ours=ours),
-        run_async=False,
-    )
-
-    def refind(device_id, token, cancel):
-        def logins(h):
-            return list(passwords.own(device_id)) + list(passwords.with_factory(h))
-
-        return camera_refind.find(
-            token, [host], logins, shell, route_discovery._tcp_open, cancel, setup_check=route_discovery.setup_pending
-        )
-
-    add = camera_add.CameraAdd(
-        devices,
-        prep,
-        reflash,
-        timer=False,
-        passwords=passwords,
-        shell=shell,
-        marks=marks,
-        setup_check=route_discovery.setup_pending,
-        refind=refind,
-        run_async=False,
-    )
-    app = QCoreApplication.instance()
-
-    def pump(until, timeout):
-        end = time.monotonic() + timeout
-        last = 0.0
-        while time.monotonic() < end and not until():
-            app.processEvents()
-            if time.monotonic() - last > 3:
-                last = time.monotonic()
-                add.tick()
-            time.sleep(0.1)
-        return until()
-
-    offer = virtual_camera_link.fetch_state(host).get("testFirmware") or {}
-    t.check("віртуальна камера пропонує тестову прошивку", len(offer.get("sha256", "")) == 64, offer)
-    add.start(DEVICE_ID)
-    pump(lambda: add.phase != "check", 60)
-    first = add.claimPassword
-    t.check(
-        "«Перше налаштування камери»: пароль станції, людина задає його на сторінці камери",
-        add.phase == "claim" and len(first) == 20 and add.pageHost == host,
-        (add.phase, add.text),
-    )
-    pump(lambda: add.phase != "claim", 4)
-    t.check("станція сама сторінку не заповнює", add.phase == "claim" and not t.admin.state()["claimed"])
-    t.check("людина зберегла пароль на сторінці камери", claim_as_person(host, first))
-    pump(lambda: add.phase not in ("claim", "check"), 60)
-    state = t.admin.state()
-    t.check(
-        "одне питання: «Якою прошивкою прошити камеру?»", add.asking and "Якою прошивкою" in add.question, add.phase
-    )
-    t.check(
-        "до відповіді нічого не встановлено, камери немає на головному екрані",
-        not state["cameraId"] and devices.items[0]["onboardingState"] == "found",
-        (state, devices.items[0]["onboardingState"]),
-    )
-
-    log("2b. «Офіційна OpenIPC»: тестова прошивка камери, sysupgrade --archive -n")
-    boots = state["boots"]
-    add.confirm("official")
-    t.check("камера прийняла прошивку й перезапускається", add.phase in ("reboot", "prepare"), (add.phase, add.text))
-    t.check(
-        "під час прошивки й підготовки камери ще немає на головному екрані",
-        devices.items[0]["onboardingState"] == "adding",  # devices.homeItems shows only «ready»
-    )
-    back = t.wait(lambda: (lambda s: s["powered"] and s["boots"] > boots and s)(t.admin.state()), timeout=180, every=1)
-    t.check(
-        "камеру прошито з нуля (новий SSH-ключ, MAC той самий)",
-        bool(back) and back["flashes"] >= 1 and back["mac"] == state["mac"],
-        back,
-    )
-
-    log("2c. Після прошивки камера знову чекає першого налаштування; токен з U-Boot доводить, що це вона")
-    pump(lambda: add.phase in ("claim", "done", "failed"), 120)
-    second = add.claimPassword
-    token = (marks.pending_for(DEVICE_ID) or {}).get("token", "")
-    after = t.admin.state()
-    t.check(
-        "токен прошивки лишився в U-Boot камери",
-        len(token) == 16 and after.get("flashToken") == token,
-        (token, after.get("flashToken")),
-    )
-    t.check(
-        "знову «Перше налаштування камери» (пароль станції той самий: камера його ще не прийняла)",
-        add.phase == "claim" and second == first,
-        (add.phase, add.text),
-    )
-    t.check("людина зберегла новий пароль", claim_as_person(host, second))
-
-    log("2d. Вікно саме готує камеру й перевіряє відео")
-    t.wait(lambda: rtp_packets(host, 0.5) > 0, timeout=30, every=1)
-    pump(lambda: add.phase in ("done", "failed"), 240)
-    t.check(
-        "«✓ Камера на головному екрані»: усі кроки ✓",
-        add.phase == "done" and all(x["state"] == "ok" for x in add.steps),
-        (add.phase, add.text, add.steps),
-    )
-    t.check("камера на головному екрані", devices.items[0]["onboardingState"] == "ready")
-    prepared = devices.items[0]["openipcIdentity"].get("prepared") or {}
-    mark = flash_mark.parse(t.admin.state()["flashMark"])
-    t.check(
-        "на камері підписана мітка цієї станції",
-        marks.trust(mark, [state["mac"]]) == "own" and (prepared.get("flash") or {}).get("trust") == "own",
-        (mark, prepared.get("flash")),
-    )
-    t.check(
-        "підготовлено: пароль, агент, сторож, ID, відео",
-        prepared.get("password") == "own" and prepared.get("agent") and prepared.get("guard") and prepared.get("video"),
-        prepared or prep.states,
-    )
-    import firmware_pin
-
-    t.check(
-        "прошивка звірена з перевіреною версією станції",
-        prepared.get("fw") == firmware_pin.TAG,
-        prepared.get("fw"),
-    )
-    state = t.admin.state()
-    own = passwords.own(DEVICE_ID)
-    t.check(
-        "на камері власний пароль станції",
-        bool(own) and state["claimed"] and own[0][1] == second and passwords._try(host, own[0][1]) == "ok",
-    )
-    t.check("ID станції записано на камеру", state["cameraId"] == DEVICE_ID and prepared.get("id"), state["cameraId"])
-    t.check("MAC камери запам’ятовано", devices.items[0]["openipcIdentity"].get("mac") == state["mac"])
-    t.check("сторож і «забування» встановлено", all(state["files"].values()), state["files"])
-    t.check("FPV-налаштування: жодне не відмовлено", (prepared.get("fpv") or {}).get("ok"), prepared.get("fpv"))
-    missing = (prepared.get("fpv") or {}).get("missing") or []
-    t.check(
-        "порожній majestic.yaml: FPV-ключі знайдено у самого majestic",
-        not {".video0.size", ".fpv.enabled", ".isp.slowShutter", ".onvif.enabled"} & set(missing),
-        missing,
-    )
-    login = own[0]
-    with shell(host, *login) as session:
-        import camera_inspect
-        import majestic_config
-
-        _, size = session.run("cli -g .video0.size")
-        _, fpv = session.run("cli -g .fpv.enabled")
-        _, slow = session.run("cli -g .isp.slowShutter")
-        _, watchdog = session.run("cli -g .watchdog.enabled; echo rc=$?")
-        t.check(
-            "FPV-налаштування на камері (720p, fpv, без повільного затвора)",
-            (size, fpv, slow) == ("1280x720", "true", "disabled"),
-            (size, fpv, slow),
-        )
-        t.check("типове значення не записано у файл (як majestic)", watchdog.strip() == "rc=1", watchdog)
-        # majestic reloads after `killall -1` on its own time: its running settings follow a moment later.
-        deadline = time.monotonic() + 10
-        while True:
-            running = majestic_config.effective(session, max_age=0)
-            if majestic_config.value(running, ".video0.size") == "1280x720" or time.monotonic() > deadline:
-                break
-            time.sleep(0.5)
-        t.check(
-            "majestic на самій камері віддає налаштування без входу",
-            majestic_config.value(running, ".video0.size") == "1280x720"
-            and majestic_config.value(running, ".watchdog.enabled") == "true",
-            running.get("video0"),
-        )
-        facts = camera_inspect.read_facts(session)
-        t.check(
-            "чип з U-Boot (ipcinfo каже лише «ssc33x»), відео з majestic",
-            facts.get("platform") == "ssc30kq" and (facts.get("video") or {}).get("codec") == "h265",
-            (facts.get("platform"), facts.get("video")),
-        )
-        code, _ = session.run("pidof uhguard")
-        t.check("сторож працює", code == 0)
-        code, out = session.run(camera_identity.READ_COMMAND)
-        t.check("ID читається назад", camera_identity.parse_read(out)["cameraId"] == DEVICE_ID, out)
-    t.check("чужий пароль не підходить", passwords._try(host, "12345") == "refused")
-    t.check("перевірка власного пароля: ok", passwords.own_state(DEVICE_ID, host) == "ok")
-
-    log("3. Пресет")
-    preset = {"name": "Тест", "size": "1280x720", "fps": 60, "bitrateKbps": 3000, "gopS": 1}
-    api = video_presets.CameraApi()
-    result = api.apply(host, passwords.http_logins(host), video_presets.api_changes(preset))
-    t.check("веб-API majestic прийняв пресет", result.get("state") == "applied", result)
-    with shell(host, *login) as session:
-        _, bitrate = session.run("cli -g .video0.bitrate")
-        _, size = session.run("cli -g .video0.size")
-    t.check("налаштування збережено на камері", bitrate == "3000" and size == "1280x720", (bitrate, size))
-    preset2 = dict(preset, bitrateKbps=2500)
-    lines = video_presets.commands(preset2) + video_presets.read_commands()
-    result = video_presets.run_on_camera(host, passwords.logins(host), shell, lines)
-    t.check(
-        "старий шлях (SSH + killall -1 majestic)",
-        result.get("state") == "applied" and result.get("read", {}).get("bitrateKbps") == 2500,
-        result,
-    )
-    bad = api.apply(host, passwords.http_logins(host), {"video0": {"bitrate": 999999}})
-    t.check("неправильне значення камера не бере", bad.get("state") == "failed", bad)
-    clean = rtp_packets(host, seconds=6)
-    t.check("RTSP віддає відео", clean > 50, clean)
-    t.admin.cmd("відео втрати 30")
-    lossy = rtp_packets(host, seconds=6)
-    t.admin.cmd("відео втрати 0")
-    t.check("втрати на відео працюють (≈30 % менше пакетів)", 0.5 * clean < lossy < 0.85 * clean, (clean, lossy))
-    shown, broken, asked, white = clean_picture(t, host, passwords.http_logins(host), api, loss=2)
-    t.check("у відео камери немає білого прямокутника посередині", shown > 10 and white == 0, (shown, white))
-    t.check("при 2 % втрат на екран не потрапив жоден битий кадр", shown > 10 and broken == 0, (shown, broken))
-    t.check("після схованого кадру станція просить у камери повний кадр", asked > 0, asked)
-
-    log("3а. Відео на «Адресу станції» (outgoing)")
-    probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    probe.connect((host, 9))
-    own_ip = probe.getsockname()[0]
-    probe.close()
-    receiver = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    receiver.bind((own_ip, 0))
-    receiver.settimeout(3)
-    port = receiver.getsockname()[1]
-    result = camera_setup.configure_push(host, own_ip, port, passwords.logins(host), shell)
-    t.check("станція налаштувала надсилання відео", result.get("state") == "configured", result)
-    try:
-        data, _ = receiver.recvfrom(2048)
-        got = len(data) > 12 and data[0] >> 6 == 2 and data[1] & 0x7F == 97
-    except OSError as error:
-        got, data = False, error
-    t.check("RTP H.265 приходить на адресу станції", got, f"{own_ip}:{port} {data!r:.80}")
-    receiver.close()
-
-    log("4. Агент: стан камери")
-    connections = Connections(host)
-    fc = FcLink()
-    actions = Actions()
-    telemetry = Telemetry()
-
-    def agent_shell(h):
-        return shell(h, *passwords.own(DEVICE_ID)[0])
-
-    agent = camera_agent.CameraAgent(devices, connections, agent_shell, fc, actions, telemetry, run_async=False)
-    devices.activeId = DEVICE_ID
-    agent._ensure()
-    t.check("станція запустила агента на камері", agent._session and t.admin.state()["agentRunning"], agent.message)
-
-    def ask_status():
-        agent._ask_status()
-        time.sleep(0.1)
-        agent._read_answers()
-        return agent.report
-
-    report = t.wait(ask_status, 10, 0.3)
-    t.check(
-        "агент відповідає: температура, навантаження",
-        report.get("tempC") == 48.5 and report.get("load") is not None,
-        report,
-    )
-    t.check(
-        "агент читає /metrics (бітрейт)", report.get("metricsOk") and report.get("sent", {}).get("0", 0) > 0, report
-    )
-
-    log("5. Польотник на UART камери")
-    with shell(host, *login) as session:
-        found_fc = fc_link.detect(session, ports=["/dev/ttyS2"], bauds=(115200,))
-    t.check(
-        "станція знайшла польотник (MAVLink, ArduPilot)",
-        bool(found_fc) and found_fc.get("protocol") == "MAVLink" and found_fc.get("detail") == "ArduPilot",
-        found_fc,
-    )
-    log("5б. Пошук польотника на всіх швидкостях без зміни швидкості під потоком")
-    # The MAVLink one goes to 57600 (a stream at a speed the station does not try under it); the quiet Betaflight on
-    # ttyS3 answers only at 57600. The owner's SSC30KQ hung on a speed change under a stream (2026-12-07).
-    t.admin.cmd("польотник швидкість 57600")
-    report = {}
-    with shell(host, *login) as session:
-        found_bf = fc_link.detect(session, ["/dev/ttyS2", "/dev/ttyS3"], fc_link.AUTO_BAUDS, report=report)
-    t.check(
-        "тихий Betaflight знайдено на 57600 (ttyS3)",
-        bool(found_bf)
-        and found_bf.get("port") == "/dev/ttyS3"
-        and found_bf.get("baud") == 57600
-        and found_bf.get("detail") == "Betaflight",
-        found_bf,
-    )
-    st = t.admin.state()
-    t.check(
-        "порт з потоком на іншій швидкості не перемикали",
-        st["fc"]["switchedUnderStream"] == 0
-        and st["fc"]["lineBaud"] == 115200
-        and (report.get("rows") or {}).get("/dev/ttyS2", {}).get("kind") == "stream",
-        {"fc": st["fc"], "rows": report.get("rows")},
-    )
-    with shell(host, *login) as session:
-        _, probe_log = session.run(f"cat {fc_link.PROBE_LOG}")
-    t.check("кожна зміна швидкості записана в журнал камери", "begin /dev/ttyS3 57600" in probe_log, probe_log[-400:])
-    t.admin.cmd("польотник швидкість 115200")
-    fc.link = {"port": "/dev/ttyS2", "baud": 115200, "protocol": "MAVLink"}
-
-    def telemetry_now():
-        """What the flight controller sends now, read through the camera's UART as the station reads it."""
-        from pymavlink.dialects.v20 import ardupilotmega as mavlink
-
-        with shell(host, *login) as session:
-            _, text = session.run(fc_link.sample_command("/dev/ttyS2", 115200))
-        parser = mavlink.MAVLink(None)
-        parser.robust_parsing = True
-        return {m.get_type(): m for m in parser.parse_buffer(fc_link.parse_hex(text)) or []}
-
-    log("5а. Сценарії (панель «Сценарії» на польотному екрані)")
-    t.check("камера каже, що вона віртуальна, і дає сценарії", t.admin.state().get("virtual") is True)
-    t.admin.cmd("сценарій flight")
-
-    def flying():
-        got = telemetry_now().get("GLOBAL_POSITION_INT")
-        return got is not None and got.relative_alt > 20000 and got
-
-    t.check("«Політ»: польотник показує висоту й рух", t.wait(flying, 25, 0.5))
-    t.admin.cmd("сценарій noGps")
-    gps = telemetry_now().get("GPS_RAW_INT")
-    t.check("«Немає GPS»: фіксу немає", gps is not None and gps.fix_type < 3, gps)
-    t.admin.cmd("сценарій noGps вимк")
-    t.admin.cmd("сценарій failsafe")
-
-    def rtl():
-        beat = telemetry_now().get("HEARTBEAT")
-        return beat is not None and beat.custom_mode == 6 and beat
-
-    t.check("«Failsafe»: польотник у режимі RTL (станція покаже FAILSAFE)", t.wait(rtl, 5, 0.3))
-    t.admin.cmd("сценарій усі вимк")
-
-    log("5в. Дані польотника через агента (без SSH `cat` на камері)")
-    agent._ensure()  # the flight controller is known now: its port goes into the agent's config (on the ground)
-    t.check(
-        "агент перезапущено з портом польотника (лише читання)",
-        agent._fc_conf == {"port": "/dev/ttyS2", "baud": 115200, "protocol": "MAVLink"} and not agent.enabled,
-        agent._fc_conf,
-    )
-    t.wait(lambda: ask_status() and agent.fc_ready(fc.link), 10, 0.3)
-    t.check("агент може читати порт польотника", agent.fc_ready(fc.link), agent._status.get("fc"))
-    fc_bytes = bytearray()
-    written_before = t.admin.state()["fc"].get("bytesIn", 0)
-    agent.fc_start(fc_bytes.extend)
-
-    def fc_via_agent():
-        from pymavlink.dialects.v20 import ardupilotmega as mavlink
-
-        ask_status()
-        parser = mavlink.MAVLink(None)
-        parser.robust_parsing = True
-        kinds = {m.get_type() for m in parser.parse_buffer(bytes(fc_bytes)) or []}
-        return {"HEARTBEAT", "ATTITUDE"} <= kinds and kinds
-
-    t.check("MAVLink від польотника приходить через агента", t.wait(fc_via_agent, 10, 0.3), len(fc_bytes))
-    with shell(host, *login) as session:
-        _, readers = session.run("pidof cat; ls /tmp/fpv-uhyliant-fc.pid 2>/dev/null; true")
-    t.check("на камері немає SSH-читача `cat`", not readers.strip(), readers)
-    st = t.admin.state()["fc"]
-    t.check(
-        "у порт MAVLink агент нічого не писав, швидкість та сама",
-        st.get("bytesIn", 0) == written_before and st["lineBaud"] == 115200 and st["switchedUnderStream"] == 0,
-        st,
-    )
-    agent.fc_stop()
-    ask_status()
-    fc.link = {"port": "/dev/ttyS3", "baud": 57600, "protocol": "MSP"}
-    agent._ensure()
-    t.wait(lambda: ask_status() and agent.fc_ready(fc.link), 10, 0.3)
-    msp_bytes = bytearray()
-    agent.fc_start(msp_bytes.extend)
-    asked_before = t.admin.state()["betaflight"]["asked"]
-
-    def betaflight_named():
-        agent.fc_ask(2)  # MSP_FC_VARIANT
-        ask_status()
-        return b"$M>BTFL" in bytes(msp_bytes)
-
-    t.check(
-        "MSP-запит через агента: Betaflight відповів «BTFL»", t.wait(betaflight_named, 10, 0.3), bytes(msp_bytes)[:80]
-    )
-    t.check("Betaflight отримав лише запити читання", t.admin.state()["betaflight"]["asked"] > asked_before)
-    agent.fc_stop()
-    ask_status()
-    fc.link = {"port": "/dev/ttyS2", "baud": 115200, "protocol": "MAVLink"}
-    agent._ensure()
-    t.wait(lambda: ask_status() and agent.fc_ready(fc.link), 10, 0.3)
-
-    log("6. Керування по IP")
-    agent.setEnabled(True)
-    t.check("керування ввімкнено", agent.enabled, agent.message)
-
-    def fly(seconds, status_every=25):
-        n = 0
-        end = time.monotonic() + seconds
-        while time.monotonic() < end:
-            agent._send()
-            n += 1
-            if n % status_every == 0:
-                agent._ask_status()
-            time.sleep(0.02)
-            agent._read_answers()
-
-    fly(1.5)
-    st = t.admin.state()
-    t.check("кадри дійшли до польотника", st["fc"]["frames"] > 20, st["fc"])
-    t.check("канали ті самі, що з пульта", st["fc"]["channels"][:8] == actions.channels, st["fc"]["channels"])
-    link = agent.link
-    t.check("OSD «Керування по IP»: камера відповідає", link.get("answering") and link.get("state") == "active", link)
-    t.admin.cmd("керування втрати 20")
-    agent._counts = []
-    fly(6)
-
-    def answered():  # the last status answers may be lost too: keep flying until one comes back
-        fly(0.3, status_every=5)
-        return agent.link.get("lossPct") is not None
-
-    t.wait(answered, 5, 0)
-    loss = agent.link.get("lossPct")
-    t.check("втрати на каналі керування видно (≈20 %)", loss is not None and 8 <= loss <= 35, agent.link)
-    t.admin.cmd("керування втрати 0")
-
-    log("7. «Втрачено»")
-    lost = camera_lost.CameraLost(devices, connections, None, agent, None, telemetry, run_async=False)
-    t.check("камера в архіві як втрачена", lost.markLost(DEVICE_ID) and devices.items[0].get("archived"))
-    t.check("керування зупинено, ключ забуто", not agent.enabled and not agent._key)
-    t.check("станція не слухає її відео", connections.forgotten == [DEVICE_ID])
-    time.sleep(1.0)  # the agent's failsafe (500 ms): «Без сигналу» = nothing more to the flight controller
-    before = t.admin.state()["fc"]["frames"]
-    time.sleep(1.0)
-    t.check("польотнику більше нічого не йде (failsafe)", t.admin.state()["fc"]["frames"] == before)
-
-    log("8. Живлення: вимкнути й увімкнути")
-    import camera_outgoing
-
-    with shell(host, *login) as session:
-        session.run(camera_outgoing.set_command("udp://10.9.8.7:5600"))
-        _, before = session.run(camera_outgoing.READ_COMMAND)
-    t.admin.cmd("перезавантажити")
-    with shell(host, *login) as session:
-        _, after = session.run(camera_outgoing.READ_COMMAND)
-        code, _ = session.run("pidof uhagent")
-    t.check(
-        "після вмикання камера забула адресу станції (outgoing.servers)",
-        camera_outgoing.parse(before)["target"] == "udp://10.9.8.7:5600"
-        and camera_outgoing.parse(after)["servers"] == [],
-        (before, after),
-    )
-    t.check("агента після вмикання немає (ключ лише в RAM)", code != 0)
-    t.check(
-        "ID і пароль лишилися",
-        t.admin.state()["cameraId"] == DEVICE_ID and passwords.own_state(DEVICE_ID, host) == "ok",
-    )
-    with shell(host, *login) as session:
-        answers = {k: session.run(c) for k, c in camera_guard.CHECK_COMMANDS.items()}
-    lines = {line["name"]: line for line in camera_guard.check_report(answers)}
-    t.check(
-        "«Перевірити камеру»: сторож і «забування» ✓",
-        lines["Сторож камери"]["ok"] and lines["Забування після вимкнення"]["ok"],
-        lines,
-    )
-
-    log("9. Скидання до заводських")
-    t.admin.cmd("скинути")
-    t.check("власний пароль більше не підходить → підготувати знову", passwords.own_state(DEVICE_ID, host) == "refused")
-    # The record is archived by «Втрачено» above (never prepared again): the mark itself is checked here.
-    after = t.admin.state()
-    t.check(
-        "мітки після скидання немає → станція камері не довіряє",
-        not after["flashMark"] and marks.trust(flash_mark.parse(after["flashMark"]), [after["mac"]]) == "none",
-        after["flashMark"],
-    )
     run_ours(t, host)
     log(f"\nПройдено: {t.passed}, не пройдено: {len(t.failed)}")
     for name in t.failed:
@@ -970,16 +347,20 @@ def run_ours_picture(t, host, devices, connections, agent, shell, login):
 
 
 def run_ours(t, host):
-    """10. OUR own firmware (own_firmware) on the same camera: chosen «Uhiles (тестова)» in «Додавання камери» →
-    the station writes its SSH key and the camera's id into U-Boot, flashes the camera's image of ours → the camera
-    comes back with keys only (no password, no web page, no RTSP) → prepared as ours → the station's address lands
-    in waybeam.json → video arrives; the agent bridges Waybeam's local API."""
+    """10. Uhiles, the only firmware the station works with (owner, 2026-12-08), from the official one on the camera:
+    «Додавання камери» claims the official camera, asks once «прошити Uhiles» → the station writes its SSH key and
+    the camera's id into U-Boot, flashes the camera's image of ours → the camera comes back with keys only (no
+    password, no web page, no RTSP) → prepared → the station's address lands in waybeam.json → video arrives; the
+    agent bridges Waybeam's local API; the flight controller on the camera's UART, its data and the controls over IP
+    through the agent; power off/on; «Втрачено»; factory reset."""
     import threading
 
     from PySide6.QtCore import QCoreApplication
 
     import camera_add
     import camera_agent
+    import camera_guard
+    import camera_lost
     import camera_outgoing
     import camera_passwords
     import camera_prepare
@@ -987,6 +368,7 @@ def run_ours(t, host):
     import camera_refind
     import camera_refresh
     import camera_setup
+    import fc_link
     import firmware_pin
     import flash_mark
     import route_discovery
@@ -995,7 +377,7 @@ def run_ours(t, host):
 
     log = t.log
     Devices, Vault, Connections, FcLink, Actions, Telemetry = make_fakes()
-    log("10. Наша прошивка: камера знову в заводському стані (офіційна)")
+    log("10. Uhiles: камера в заводському стані (офіційна)")
     t.admin.cmd("скинути")
     state = t.admin.state()
     t.check("камера на офіційній прошивці, без пароля", state["firmware"] == "official" and not state["claimed"], state)
@@ -1083,9 +465,14 @@ def run_ours(t, host):
     t.check("спершу «Перше налаштування камери» (офіційна прошивка)", add.phase == "claim", (add.phase, add.text))
     t.check("людина зберегла пароль станції", claim_as_person(host, add.claimPassword))
     pump(lambda: add.phase not in ("claim", "check"), 60)
-    t.check("питання «Якою прошивкою прошити камеру?»", add.asking and "Якою прошивкою" in add.question, add.phase)
+    t.check("одне питання: прошити Uhiles з нуля", add.asking and "Uhiles" in add.question, add.phase)
+    t.check(
+        "до відповіді камери немає на головному екрані",
+        not t.admin.state()["cameraId"] and devices.items[0]["onboardingState"] == "found",
+        devices.items[0]["onboardingState"],
+    )
     boots = t.admin.state()["boots"]
-    add.confirm("uhyliant")
+    add.confirm()
     t.check(
         "камера прийняла нашу прошивку й перезапускається", add.phase in ("reboot", "prepare"), (add.phase, add.text)
     )
@@ -1161,8 +548,11 @@ def run_ours(t, host):
 
     log("10d. Агент: міст до Waybeam")
     connections = Connections(host)
+    fc = FcLink()
+    actions = Actions()
+    telemetry = Telemetry()
     agent = camera_agent.CameraAgent(
-        devices, connections, lambda h: shell(h, *login), FcLink(), Actions(), Telemetry(), run_async=False
+        devices, connections, lambda h: shell(h, *login), fc, actions, telemetry, run_async=False
     )
     devices.activeId = DEVICE_ID
     agent._ensure()
@@ -1175,6 +565,12 @@ def run_ours(t, host):
         return agent.runs_ours_at(host)
 
     t.check("агент відповідає й має міст до енкодера", t.wait(bridged, 10, 0.3))
+
+    def ask_status():
+        agent._ask_status()
+        time.sleep(0.1)
+        agent._read_answers()
+        return agent.report
 
     def encoder(path):
         wait = {"event": threading.Event(), "status": 0, "host": host, "at": time.monotonic()}
@@ -1213,16 +609,204 @@ def run_ours(t, host):
     t.check("станція знає хвилю камери: 23 кадри на 720p (≈0,4 с)", wave == 23, wait)
     run_ours_picture(t, host, devices, connections, agent, shell, login)
 
-    log("10e. Вимкнути й увімкнути: камера забула адресу станції")
+    log("11. Польотник на UART камери")
+    with shell(host, *login) as session:
+        found_fc = fc_link.detect(session, ports=["/dev/ttyS2"], bauds=(115200,))
+    t.check(
+        "станція знайшла польотник (MAVLink, ArduPilot)",
+        bool(found_fc) and found_fc.get("protocol") == "MAVLink" and found_fc.get("detail") == "ArduPilot",
+        found_fc,
+    )
+    log("11а. Пошук польотника на всіх швидкостях без зміни швидкості під потоком")
+    # The MAVLink one goes to 57600 (a stream at a speed the station does not try under it); the quiet Betaflight on
+    # ttyS3 answers only at 57600. The owner's SSC30KQ hung on a speed change under a stream (2026-12-07).
+    t.admin.cmd("польотник швидкість 57600")
+    report = {}
+    with shell(host, *login) as session:
+        found_bf = fc_link.detect(session, ["/dev/ttyS2", "/dev/ttyS3"], fc_link.AUTO_BAUDS, report=report)
+    t.check(
+        "тихий Betaflight знайдено на 57600 (ttyS3)",
+        bool(found_bf)
+        and found_bf.get("port") == "/dev/ttyS3"
+        and found_bf.get("baud") == 57600
+        and found_bf.get("detail") == "Betaflight",
+        found_bf,
+    )
+    st = t.admin.state()
+    t.check(
+        "порт з потоком на іншій швидкості не перемикали",
+        st["fc"]["switchedUnderStream"] == 0
+        and st["fc"]["lineBaud"] == 115200
+        and (report.get("rows") or {}).get("/dev/ttyS2", {}).get("kind") == "stream",
+        {"fc": st["fc"], "rows": report.get("rows")},
+    )
+    with shell(host, *login) as session:
+        _, probe_log = session.run(f"cat {fc_link.PROBE_LOG}")
+    t.check("кожна зміна швидкості записана в журнал камери", "begin /dev/ttyS3 57600" in probe_log, probe_log[-400:])
+    t.admin.cmd("польотник швидкість 115200")
+    fc.link = {"port": "/dev/ttyS2", "baud": 115200, "protocol": "MAVLink"}
+
+    def telemetry_now():
+        """What the flight controller sends now, read through the camera's UART as the station reads it."""
+        from pymavlink.dialects.v20 import ardupilotmega as mavlink
+
+        with shell(host, *login) as session:
+            _, text = session.run(fc_link.sample_command("/dev/ttyS2", 115200))
+        parser = mavlink.MAVLink(None)
+        parser.robust_parsing = True
+        return {m.get_type(): m for m in parser.parse_buffer(fc_link.parse_hex(text)) or []}
+
+    log("11б. Сценарії (панель «Сценарії» на польотному екрані)")
+    t.check("камера каже, що вона віртуальна, і дає сценарії", t.admin.state().get("virtual") is True)
+    t.admin.cmd("сценарій flight")
+
+    def flying():
+        got = telemetry_now().get("GLOBAL_POSITION_INT")
+        return got is not None and got.relative_alt > 20000 and got
+
+    t.check("«Політ»: польотник показує висоту й рух", t.wait(flying, 25, 0.5))
+    t.admin.cmd("сценарій noGps")
+    gps = telemetry_now().get("GPS_RAW_INT")
+    t.check("«Немає GPS»: фіксу немає", gps is not None and gps.fix_type < 3, gps)
+    t.admin.cmd("сценарій noGps вимк")
+    t.admin.cmd("сценарій failsafe")
+
+    def rtl():
+        beat = telemetry_now().get("HEARTBEAT")
+        return beat is not None and beat.custom_mode == 6 and beat
+
+    t.check("«Failsafe»: польотник у режимі RTL (станція покаже FAILSAFE)", t.wait(rtl, 5, 0.3))
+    t.admin.cmd("сценарій усі вимк")
+
+    log("11в. Дані польотника через агента (без SSH `cat` на камері)")
+    agent._ensure()  # the flight controller is known now: its port goes into the agent's config (on the ground)
+    t.check(
+        "агент перезапущено з портом польотника (лише читання)",
+        agent._fc_conf == {"port": "/dev/ttyS2", "baud": 115200, "protocol": "MAVLink"} and not agent.enabled,
+        agent._fc_conf,
+    )
+    t.wait(lambda: ask_status() and agent.fc_ready(fc.link), 10, 0.3)
+    t.check("агент може читати порт польотника", agent.fc_ready(fc.link), agent._status.get("fc"))
+    fc_bytes = bytearray()
+    written_before = t.admin.state()["fc"].get("bytesIn", 0)
+    agent.fc_start(fc_bytes.extend)
+
+    def fc_via_agent():
+        from pymavlink.dialects.v20 import ardupilotmega as mavlink
+
+        ask_status()
+        parser = mavlink.MAVLink(None)
+        parser.robust_parsing = True
+        kinds = {m.get_type() for m in parser.parse_buffer(bytes(fc_bytes)) or []}
+        return {"HEARTBEAT", "ATTITUDE"} <= kinds and kinds
+
+    t.check("MAVLink від польотника приходить через агента", t.wait(fc_via_agent, 10, 0.3), len(fc_bytes))
+    with shell(host, *login) as session:
+        _, readers = session.run("pidof cat; ls /tmp/fpv-uhyliant-fc.pid 2>/dev/null; true")
+    t.check("на камері немає SSH-читача `cat`", not readers.strip(), readers)
+    st = t.admin.state()["fc"]
+    t.check(
+        "у порт MAVLink агент нічого не писав, швидкість та сама",
+        st.get("bytesIn", 0) == written_before and st["lineBaud"] == 115200 and st["switchedUnderStream"] == 0,
+        st,
+    )
+    agent.fc_stop()
+    ask_status()
+    fc.link = {"port": "/dev/ttyS3", "baud": 57600, "protocol": "MSP"}
+    agent._ensure()
+    t.wait(lambda: ask_status() and agent.fc_ready(fc.link), 10, 0.3)
+    msp_bytes = bytearray()
+    agent.fc_start(msp_bytes.extend)
+    asked_before = t.admin.state()["betaflight"]["asked"]
+
+    def betaflight_named():
+        agent.fc_ask(2)  # MSP_FC_VARIANT
+        ask_status()
+        return b"$M>BTFL" in bytes(msp_bytes)
+
+    t.check(
+        "MSP-запит через агента: Betaflight відповів «BTFL»", t.wait(betaflight_named, 10, 0.3), bytes(msp_bytes)[:80]
+    )
+    t.check("Betaflight отримав лише запити читання", t.admin.state()["betaflight"]["asked"] > asked_before)
+    agent.fc_stop()
+    ask_status()
+    fc.link = {"port": "/dev/ttyS2", "baud": 115200, "protocol": "MAVLink"}
+    agent._ensure()
+    t.wait(lambda: ask_status() and agent.fc_ready(fc.link), 10, 0.3)
+
+    log("12. Керування по IP")
+    agent.setEnabled(True)
+    t.check("керування ввімкнено", agent.enabled, agent.message)
+
+    def fly(seconds, status_every=25):
+        n = 0
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            agent._send()
+            n += 1
+            if n % status_every == 0:
+                agent._ask_status()
+            time.sleep(0.02)
+            agent._read_answers()
+
+    fly(1.5)
+    st = t.admin.state()
+    t.check("кадри дійшли до польотника", st["fc"]["frames"] > 20, st["fc"])
+    t.check("канали ті самі, що з пульта", st["fc"]["channels"][:8] == actions.channels, st["fc"]["channels"])
+    link = agent.link
+    t.check("OSD «Керування по IP»: камера відповідає", link.get("answering") and link.get("state") == "active", link)
+    t.admin.cmd("керування втрати 20")
+    agent._counts = []
+    fly(6)
+
+    def answered():  # the last status answers may be lost too: keep flying until one comes back
+        fly(0.3, status_every=5)
+        return agent.link.get("lossPct") is not None
+
+    t.wait(answered, 5, 0)
+    loss = agent.link.get("lossPct")
+    t.check("втрати на каналі керування видно (≈20 %)", loss is not None and 8 <= loss <= 35, agent.link)
+    t.admin.cmd("керування втрати 0")
+
+    log("12а. Вимкнути й увімкнути: камера забула адресу станції")
     t.admin.cmd("перезавантажити")
     with shell(host, *login) as session:
         _, after = session.run(camera_outgoing.READ_COMMAND)
+        code, _ = session.run("pidof uhagent")
+        answers = {k: session.run(c) for k, c in camera_guard.CHECK_COMMANDS.items()}
     t.check("після вмикання outgoing порожній", camera_outgoing.parse(after)["target"] == "", after)
+    t.check("ID лишився", t.admin.state()["cameraId"] == DEVICE_ID)
+    lines = {line["name"]: line for line in camera_guard.check_report(answers)}
+    t.check(
+        "«Перевірити камеру»: сторож і «забування» ✓",
+        lines["Сторож камери"]["ok"] and lines["Забування після вимкнення"]["ok"],
+        lines,
+    )
     run_ours_ircut(t, host, shell, login)
     run_ours_meet(t, host, shell, login)
     run_ours_update(t, host, devices, prep, add, marks, shell, login, forget, pump)
+    log("13. «Втрачено»")
+    agent._ensure()  # after the update the agent runs again
+    t.wait(lambda: ask_status() and agent.runs_ours_at(host), 10, 0.3)
+    agent.setEnabled(True)
+    lost = camera_lost.CameraLost(devices, connections, None, agent, None, telemetry, run_async=False)
+    t.check("камера в архіві як втрачена", lost.markLost(DEVICE_ID) and devices.items[0].get("archived"))
+    t.check("керування зупинено, ключ забуто", not agent.enabled and not agent._key)
+    t.check("станція не слухає її відео", connections.forgotten == [DEVICE_ID])
+    time.sleep(1.0)  # the agent's failsafe (500 ms): «Без сигналу» = nothing more to the flight controller
+    before = t.admin.state()["fc"]["frames"]
+    time.sleep(1.0)
+    t.check("польотнику більше нічого не йде (failsafe)", t.admin.state()["fc"]["frames"] == before)
+
+    log("14. Скидання до заводських")
     t.admin.cmd("скинути")
-    t.check("скидання повертає офіційну прошивку", t.admin.state()["firmware"] == "official")
+    after = t.admin.state()
+    t.check("скидання повертає офіційну прошивку", after["firmware"] == "official")
+    t.check(
+        "мітки після скидання немає → станція камері не довіряє",
+        not after["flashMark"] and marks.trust(flash_mark.parse(after["flashMark"]), [after["mac"]]) == "none",
+        after["flashMark"],
+    )
 
 
 def run_ours_ircut(t, host, shell, login):

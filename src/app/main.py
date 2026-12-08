@@ -219,13 +219,11 @@ def main():
         # First, while the camera's login still works: stop (on the ground) or forget the camera agent.
         rt.camera_agent.close()
         rt.group.shutdown()
-        rt.hardware_e2e.reset()
         rt.credentials.clear()
         rt.dvr_runtime.shutdown()
         rt.broadcast.shutdown()
         rt.connections.stop()
         rt.camera_features.stop()
-        rt.camera_audio.setActive(False)
         rt.black_box.setActive(False)
         rt.map_tiles.shutdown()
         rt.fc_link.setActive(False)

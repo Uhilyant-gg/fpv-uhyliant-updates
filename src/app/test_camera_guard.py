@@ -13,22 +13,6 @@ app = QCoreApplication.instance() or QCoreApplication([])
 
 
 @pytest.mark.skipif(os.name == "nt", reason="the guard is a Linux (busybox) script for the camera")
-def test_scripts_are_valid_shell():
-    for text in (g.SCRIPT, g.INIT_SCRIPT):
-        assert subprocess.run(["sh", "-n"], input=text, text=True).returncode == 0
-
-
-def test_watchdog_rules_are_in_the_script():
-    s = g.SCRIPT
-    assert '[ "$armed" = 0 ] || continue' in s, "never restart or reboot while armed or unknown"
-    assert s.index('[ "$armed" = 0 ] || continue') > s.index("wlan0"), "Wi-Fi still follows ARM"
-    assert "date" not in s and "/proc/uptime" in s, "a wall-clock jump (NTP) never looks like silence"
-    assert "-lt 180" in s and "-ge 900" in s
-    assert '[ -f "$NOTE" ] || continue' in s, "no station since boot = nothing to do"
-    assert 'grep -q "dev wlan0"' in s, "Wi-Fi stays on when the station comes through it"
-
-
-@pytest.mark.skipif(os.name == "nt", reason="the guard is a Linux (busybox) script for the camera")
 def test_note_runs_on_a_shell(tmp_path):
     cmd = g.note_command(True).replace(g.NOTE, str(tmp_path / "note"))
     subprocess.run(["sh", "-c", cmd], check=True, env={"SSH_CLIENT": "10.0.0.5 5000 22", "PATH": "/usr/bin:/bin"})
@@ -40,22 +24,11 @@ def test_note_runs_on_a_shell(tmp_path):
     assert "armed=u" in g.note_command(None) and "armed=0" in g.note_command(False)
 
 
-@pytest.mark.skipif(os.name == "nt", reason="the guard is a Linux (busybox) script for the camera")
-def test_install_writes_the_same_script(tmp_path):
-    line = g.install_commands()[0].replace(g.GUARD, str(tmp_path / "uhguard"))
-    subprocess.run(["sh", "-c", line], check=True)
-    assert (tmp_path / "uhguard").read_text() == g.SCRIPT
-
-
-def test_the_camera_forgets_the_station_at_power_on():
-    """The early boot script clears the station's address."""
-    assert "S01" in g.FORGET, "before the network (S40) and the video"
-    assert g.OUTGOING_CLEAR in g.FORGET_SCRIPT, "majestic's whole «outgoing:» section goes (outgoing.servers)"
-    assert "peers.d" not in g.FORGET_SCRIPT, "no ZeroTier (removed 2026-12-08)"
-    lines = g.install_commands()
-    assert any(g.FORGET in line and g.FORGET_SCRIPT in line for line in lines)
-    assert f"chmod 755 {g.FORGET}" in lines
-    report = {line["name"]: line["ok"] for line in g.check_report({"forget": (0, g.FORGET_MD5)})}
+def test_the_forget_script_is_checked_never_installed():
+    """Uhiles carries uhguard and S01uhforget in its image (2026-12-08): the station only looks at them."""
+    assert "S01" in g.FORGET, "before the network and the video"
+    assert not hasattr(g, "install_commands") and not hasattr(g, "FORGET_SCRIPT")
+    report = {line["name"]: line["ok"] for line in g.check_report({"forget": (0, "yes")})}
     assert report["Забування після вимкнення"] is True
     assert {line["name"]: line["ok"] for line in g.check_report({})}["Забування після вимкнення"] is False
 
@@ -147,9 +120,9 @@ def test_check_report():
     answers = {
         "os-release": (0, "2.6.03.01"),
         "/overlay": (0, "/dev/mtdblock5 5120 3000 2120 59% /overlay"),
-        "pidof majestic": (0, "812"),
-        "uhforget": (0, g.FORGET_MD5),
-        "md5sum": (0, f"{g.SCRIPT_MD5}\n933"),
+        "pidof waybeam": (0, "812"),
+        "uhforget": (0, "yes"),
+        "pidof uhguard": (0, "933"),
         "dmesg": (1, "0"),
         "ipcinfo": (0, "61.5"),
         "/proc/uptime": (0, "7260"),
@@ -159,7 +132,7 @@ def test_check_report():
     assert guard.reportText == "✓ Камера в порядку"
     names = [line["name"] for line in guard.report]
     assert names[:4] == ["Прошивка", "Вільне місце", "Відео-сервіс", "Сторож камери"]
-    answers["pidof majestic"] = (1, "")
+    answers["pidof waybeam"] = (1, "")
     answers["dmesg"] = (0, "3")
     guard.check()
     assert guard.reportText.startswith("⚠") and "Відео-сервіс" in guard.reportText and "помилок: 3" in guard.reportText

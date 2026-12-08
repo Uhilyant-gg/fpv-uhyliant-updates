@@ -1,21 +1,18 @@
-"""«Підготовка камери» (owner, 2026-12-05: option «А»): right after a camera with OpenIPC is found — after flashing,
-or any camera the station saved but has not prepared yet — the station prepares it by itself, in one go:
-
-1. the cameras' one password (camera_passwords, owner 2026-12-06 «Б»: the station's, in a group the group's);
-2. our agent's program on the camera (started per session by camera_agent, never at boot: its key lives in RAM),
-3. the guard and the «forget at power-off» script (camera_guard), then the FPV settings (camera_fpv);
-4. writes the station's id for the camera onto it (camera_identity: /etc/uhyliant-id, read back) and notes its MAC
-   addresses, so a search knows it whatever its address; a camera that answers with another saved camera's id
-   gives the two records their right addresses, one named first by another station keeps that id;
-5. checks that the camera's video answers (RTSP), then each part, and puts the camera on the home screen (owner: «пристрої з агентом автоматично додаються на
-   головний екран»).
-
-Our own firmware (own_firmware) has all of it in its image: only checked; its WireGuard key goes
-onto the group's hub (this PC, or the group server's PC for a member's station) and the hub's key and addresses onto the
-camera (wireguard_hub), told again when the hub's addresses change.
+"""«Підготовка камери» (owner, 2026-12-05: option «А»): right after a camera is found — after flashing, or any camera
+the station saved but has not prepared yet — the station prepares it by itself, in one go. Only Uhiles, our own
+firmware (own_firmware), is prepared (owner, 2026-12-08): it has the agent, the guard and «forget at power-off» in its
+image, so they are only checked; the station writes its id for the camera onto it (camera_identity: /etc/uhyliant-id,
+read back) and notes its MAC addresses, so a search knows it whatever its address (a camera that answers with another
+saved camera's id gives the two records their right addresses, one named first by another station keeps that id);
+its WireGuard key goes onto the group's hub (this PC, or the group server's PC for a member's station) and the hub's
+key and addresses onto the camera (wireguard_hub), told again when the hub's addresses change; the video check is its
+encoder running. Then the camera is on the home screen (owner: «пристрої з агентом автоматично додаються на головний
+екран»). A camera with any other firmware (the official OpenIPC one too) is «needs-flash»: «Пристрої» → «Додати»
+flashes Uhiles.
 
 A camera with the official OpenIPC firmware (2026-12+) that has no password yet («needs-claim»: its page sends to
-/setup.html) gets nothing: a person sets the station's password there first («Додавання камери», camera_claim).
+/setup.html) gets nothing: a person sets the station's password there first, so the station can log in and flash
+Uhiles («Додавання камери», camera_claim).
 
 Only a camera this station flashed from scratch (or, in a group, a station of the group did) is prepared (owner,
 2026-12-05; flash_mark): step 0 reads the camera's signed mark; a camera without a mark this station trusts gets
@@ -28,29 +25,23 @@ home screen: «ready», or «adding» while the window adds one). A camera a sea
 «Додати»; the window (camera_add) asks for it here (drive) and decides each retry itself. An added camera that
 lost the station's trust (no mark, a foreign one) goes back to «Пристрої» («found»).
 
-A camera of ours on an OLDER build of the pinned family (firmware_pin.update_for: ours or the official one) stays on the
-home screen (owner, 2026-12-07 «Б»): «Є нова прошивка vX · Оновити», flight waits (blockFor state «update»), and one
-«Оновити» (camera_add.update) flashes the pinned build of the same family; a foreign or newer build goes to «Пристрої».
+A camera of ours on an OLDER Uhiles (firmware_pin.update_for) stays on the home screen (owner, 2026-12-07 «Б»): «Є нова
+прошивка vX · Оновити», flight waits (blockFor state «update»), and one «Оновити» (camera_add.update) flashes the pinned
+Uhiles; a foreign or newer build goes to «Пристрої».
 
 Never while the drone is known armed; an agent already running on the camera (it may fly the drone) is left alone.
 A camera reflashed later is prepared again: devices drops «prepared» when its firmware build changes, and every
-5 minutes the station checks that a prepared camera still takes its own password (a camera reset to the factory
-password is prepared again). «Обладнання» → «Камера» → «Підготувати ще раз» does it by hand.
+5 minutes the station checks that a prepared camera still takes its key and runs the pinned build. «Обладнання» → «Камера» → «Підготувати ще раз» does it by hand.
 """
 
 from __future__ import annotations
 
-import hashlib
 import ipaddress
-import socket
 import threading
 import time
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
-import camera_agent
-import camera_fpv
-import camera_guard
 import camera_identity
 import camera_refind
 import camera_setup
@@ -61,12 +52,10 @@ import wireguard_hub
 
 # Our firmware's own parts (fpv-uhyliant-firmware): the agent, the guard and «forget at power-off» in the image.
 OURS_CHECK = "[ -x /usr/bin/uhagent ] && [ -x /usr/bin/uhguard ] && [ -x /etc/init.d/S01uhforget ]"
-VERSION = 3  # 2: the FPV settings (camera_fpv); 3: ZeroTier installed (removed 2026-12-08, the number kept)
+VERSION = 3  # 2: the FPV settings; 3: ZeroTier installed (both for the official firmware, gone 2026-12-08; kept)
 CHECK_MS = 10_000
 RETRY_S = 60.0
 RECHECK_S = 300.0
-RTSP_PORT = 554
-RTSP_PATH = "/stream=0"
 
 TEXT = {
     "working": "Готую камеру: пароль, агент, сторож…",
@@ -88,28 +77,6 @@ FLASH_REASON = {
     "firmware": "Прошивка не перевірена: на камері не та версія, яку ставить станція.",
     "update": "На камері старіша версія прошивки, ніж ставить станція.",
 }
-
-
-def rtsp_answers(host, port=RTSP_PORT, path=RTSP_PATH, timeout=3.0) -> bool:
-    """The camera's video service answers for its main stream: DESCRIBE gives a video description (or asks for a
-    login, which also means the stream is there)."""
-    url = f"rtsp://{'[' + host + ']' if ':' in host else host}:{port}{path}"
-    request = f"DESCRIBE {url} RTSP/1.0\r\nCSeq: 1\r\nAccept: application/sdp\r\n\r\n".encode()
-    try:
-        with socket.create_connection((host, port), timeout=timeout) as sock:
-            sock.settimeout(timeout)
-            sock.sendall(request)
-            data = b""
-            while len(data) < 8192:
-                chunk = sock.recv(4096)
-                if not chunk:
-                    break
-                data += chunk
-                if data.startswith(b"RTSP/1.0 401") or b"m=video" in data:
-                    break
-    except OSError:
-        return False
-    return data.startswith(b"RTSP/1.0 401") or (data.startswith(b"RTSP/1.0 200") and b"m=video" in data)
 
 
 def _private(host) -> bool:
@@ -135,9 +102,7 @@ class CameraPreparation(QObject):
         shell,
         armed=lambda: None,
         group_active=lambda: False,
-        binary=camera_agent.BINARY,
         host_for=None,
-        video_check=rtsp_answers,
         clock=time.monotonic,
         run_async=True,
         timer=True,
@@ -153,8 +118,7 @@ class CameraPreparation(QObject):
         self._neighbours = neighbours
         self._devices, self._passwords, self._shell = devices, passwords, shell
         self._armed, self._group_active = armed, group_active
-        self._binary = binary
-        self._host_for, self._video_check = host_for, video_check
+        self._host_for = host_for
         self._clock = clock
         self._marks, self._forget_host, self._busy_for = marks, forget_host, busy
         # The official OpenIPC firmware (2026-12+) waits for a person on its own page first (route_discovery).
@@ -225,7 +189,7 @@ class CameraPreparation(QObject):
         "no-access", text, problem}. A flight controller is never needed for this."""
         device_id = str(device_id or "")
         item = next((x for x in self._devices.items if x.get("id") == device_id), None)
-        if item is None or not self.needs(item) or not _private(self._host(item)) or not self._binary.is_file():
+        if item is None or not self.needs(item) or not _private(self._host(item)):
             return {}
         state = self._states.get(device_id, "") or "working"
         update = self._updates.get(device_id)
@@ -287,7 +251,7 @@ class CameraPreparation(QObject):
 
     @Slot()
     def check(self):
-        if self._busy or self._armed() is True or not self._binary.is_file():
+        if self._busy or self._armed() is True:
             return
         now = self._clock()
         for item in self._devices.items:
@@ -483,8 +447,9 @@ class CameraPreparation(QObject):
             # The token the station wrote into U-Boot before its own network flash (camera_refind).
             _, out = session.run(camera_refind.READ_COMMAND)
             info["token"] = str(out or "").strip()
-            _, out = session.run(firmware_pin.RELEASE_COMMAND)
-            info["release"] = str(out or "")
+        # Which firmware: only Uhiles is prepared (owner, 2026-12-08).
+        _, out = session.run(firmware_pin.RELEASE_COMMAND)
+        info["release"] = str(out or "")
         return dict(info, state="done")
 
     def _flash_decision(self, device_id, host, first):
@@ -583,71 +548,18 @@ class CameraPreparation(QObject):
                 new_mark = decision.get("write")
                 pending = decision.get("pending") or {}
             self.progress.emit(device_id, "checked")
+            if first.get("state") != "done":
+                result["state"] = "no-access" if first.get("state") == "no-access" else "failed"
+                self._finished.emit(device_id, result)
+                return
             # Our own firmware (own_firmware): no password at all (the station's key), and the agent, the guard and
             # «forget at power-off» are in the image; nothing is installed on it, only checked.
             ours = own_firmware.is_ours(firmware_pin.parse_release(first.get("release", "")))
             if ours:
                 self._work_ours(device_id, host, result, new_mark, pending)
                 return
-            # 1. The camera's own password (logs in with the factory one the first time).
-            # The station's (in a group: the group's) one password (owner, 2026-12-06: «Б»).
-            result["password"] = "own" if self._passwords.ensure_now(device_id, host) else "failed"
-            binary = self._binary.read_bytes()
-            binary_md5 = hashlib.md5(binary).hexdigest()
-
-            def apply(session):
-                if new_mark:
-                    # 1b. The mark of the station's own flash, first of all (read back).
-                    session.run(flash_mark.write_command(new_mark))
-                    _, out = session.run(flash_mark.READ_COMMAND)
-                    if flash_mark.parse_read(out)["mark"] != new_mark:
-                        return {"state": "failed"}
-                    self._marks.marked(new_mark)
-                    self._marks.drop_pending(pending)
-                # 2. The station's id for this camera on it (read back), and its MACs.
-                ident = self._stamp_session(session, device_id)
-                if ident["action"] in ("other", "adopt"):
-                    return dict(ident, state="identity")
-                # 3. Our agent's program, unless an agent runs there now (it may be flying the drone).
-                code, _ = session.run("pidof uhagent >/dev/null")
-                running = code == 0
-                if not running:
-                    _, out = session.run(f"md5sum {camera_agent.AGENT} 2>/dev/null | cut -d' ' -f1")
-                    if str(out).strip() != binary_md5:
-                        session.put(camera_agent.AGENT, binary, 0o755)
-                _, out = session.run(f"md5sum {camera_agent.AGENT} 2>/dev/null | cut -d' ' -f1")
-                # A running agent is there; camera_agent brings it to this version when it restarts it.
-                agent = running or str(out).strip() == binary_md5
-                # 4. The guard and the «forget at power-off» script.
-                for line in camera_guard.install_commands():
-                    session.run(line)
-                _, out = session.run(f"md5sum {camera_guard.GUARD} {camera_guard.FORGET} 2>/dev/null | cut -d' ' -f1")
-                rows = str(out).split()
-                guard = rows == [camera_guard.SCRIPT_MD5, camera_guard.FORGET_MD5]
-                # 4b. FPV settings in place of the surveillance defaults (never blocks the rest).
-                try:
-                    fpv = camera_fpv.summary(camera_fpv.apply(session, clock=time.time))
-                except Exception:  # noqa: BLE001 - noted, the camera still works with its own settings
-                    fpv = {"ok": False, "missing": []}
-                return dict(ident, state="done", agent=agent, guard=guard, fpv=fpv)
-
-            answer = camera_setup.with_camera(host, self._passwords.logins(host), self._shell, apply)
-            if answer.get("state") == "no-access":
-                result["state"] = "no-access"
-            elif answer.get("state") == "failed":
-                result["state"] = "failed"
-            elif answer.get("state") == "identity":
-                result.update(answer)
-            else:
-                result.update(agent=bool(answer.get("agent")), guard=bool(answer.get("guard")))
-                result["fpv"] = answer.get("fpv") or {"ok": False, "missing": []}
-                result.update(id=bool(answer.get("id")), mac=answer.get("mac", ""), macs=answer.get("macs") or [])
-                # 5. The video answers.
-                self.progress.emit(device_id, "video")
-                result["video"] = bool(self._video_check(host))
-                # An id not written (yet) never keeps the camera off the home screen: written again later (check).
-                ok = result["agent"] and result["guard"] and result["password"] != "failed"
-                result["state"] = ("ready" if result["video"] else "no-video") if ok else "failed"
+            # Uhiles is the only firmware the station works with (owner, 2026-12-08): anything else is flashed.
+            result.update(state="needs-flash", flashWay="network", flashReason="firmware")
         except Exception:  # noqa: BLE001 - said in «Пристрої», tried again in a minute
             result["state"] = "failed"
         self._finished.emit(device_id, result)
@@ -667,6 +579,7 @@ class CameraPreparation(QObject):
             if ident["action"] in ("other", "adopt"):
                 return dict(ident, state="identity")
             code, _ = session.run(OURS_CHECK)
+            self.progress.emit(device_id, "video")
             encoder, _ = session.run("pidof waybeam >/dev/null")
             wireguard = self._wireguard_step(session, device_id)
             return dict(ident, state="done", parts=code == 0, encoder=encoder == 0, wireguard=wireguard)

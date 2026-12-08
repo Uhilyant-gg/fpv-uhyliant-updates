@@ -7,9 +7,8 @@ import json
 import pytest
 from PySide6.QtCore import QCoreApplication, QObject, Signal
 
-import camera_agent
-import camera_guard
 import camera_identity
+import camera_prepare
 import camera_refind
 import camera_setup
 import firmware_pin
@@ -173,7 +172,10 @@ class Passwords:
         return [("root", "own"), ("root", "12345")]
 
 
-PINNED_RELEASE = 'NAME="OpenIPC"\nOPENIPC_VERSION=2.6.12.05\nBUILD_OPTION=lite\n'
+PINNED_RELEASE = 'NAME=Uhiles\nBUILD_OPTION=uhyliant\nUHYLIANT_VERSION="{}"\n'.format(
+    firmware_pin.OWN["ssc30kq"]["version"]
+)
+OFFICIAL_RELEASE = 'NAME="OpenIPC"\nOPENIPC_VERSION=2.6.12.05\nBUILD_OPTION=lite\n'
 
 
 class Camera:
@@ -234,10 +236,6 @@ class Camera:
                     if log is None:
                         raise ConnectionError("the camera reboots into the new firmware")
                     return 1, log
-                if command.startswith(f"cat > {camera_guard.GUARD}"):
-                    camera.files[camera_guard.GUARD] = camera_guard.SCRIPT.encode()
-                if command.startswith(f"cat > {camera_guard.FORGET}"):
-                    camera.files[camera_guard.FORGET] = camera_guard.FORGET_SCRIPT.encode()
                 if command.startswith("md5sum"):
                     paths = command.split("2>")[0].split()[1:]
                     return 0, "\n".join(hashlib.md5(camera.files[p]).hexdigest() for p in paths if p in camera.files)
@@ -262,10 +260,8 @@ def prepare(binary, camera, marks, items=None, **kw):
         devices,
         passwords,
         camera.shell,
-        binary=binary,
         run_async=False,
         timer=False,
-        video_check=lambda host: True,
         marks=marks,
         **kw,
     )
@@ -273,7 +269,8 @@ def prepare(binary, camera, marks, items=None, **kw):
 
 
 def installed(camera):
-    return camera_agent.AGENT in camera.files or any("cat >" in c for c in camera.ran)
+    """Uhiles is only checked (its parts are in the image): the check ran = preparation went through."""
+    return camera_prepare.OURS_CHECK in camera.ran
 
 
 def test_own_mark_camera_is_prepared(tmp_path, binary):
@@ -282,7 +279,7 @@ def test_own_mark_camera_is_prepared(tmp_path, binary):
     prep, devices, passwords = prepare(binary, camera, marks)
     prep.check()
     assert devices.prepared["c1"]["flash"]["trust"] == "own"
-    assert passwords.calls == ["c1"] and installed(camera)
+    assert passwords.calls == [] and installed(camera), "Uhiles: the station's key, no password set"
     assert prep.flashFor("c1") == {}
 
 
@@ -365,8 +362,15 @@ class Acquisition:
     def __init__(self, path):
         self.path = path
 
-    def fetch_package(self, platform, sensor):
+    def fetch_own(self, platform):
         return str(self.path)
+
+
+class Key:
+    """The station's SSH key (station_ssh_key): Uhiles takes keys only."""
+
+    def public_line(self):
+        return "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIStation station"
 
 
 def package(tmp_path):
@@ -386,7 +390,7 @@ def package(tmp_path):
 
 def test_network_reflash_sends_the_firmware_wipes_and_notes_the_flash(tmp_path):
     marks = registry(tmp_path)
-    camera = Camera()
+    camera = Camera(release=OFFICIAL_RELEASE)  # any other firmware: Uhiles from scratch
     devices = Devices([{"id": "c1", "host": "192.168.1.10", "deviceGroup": "01", "openipcIdentity": {}}])
     again, forgot = [], []
     firmware = package(tmp_path)
@@ -396,6 +400,7 @@ def test_network_reflash_sends_the_firmware_wipes_and_notes_the_flash(tmp_path):
         camera.shell,
         Acquisition(firmware),
         marks,
+        ssh_key=Key(),
         forget_host=forgot.append,
         prepare_again=again.append,
         run_async=False,
@@ -433,6 +438,7 @@ def test_network_reflash_says_why_the_camera_refused(tmp_path):
         camera.shell,
         Acquisition(package(tmp_path)),
         marks,
+        ssh_key=Key(),
         prepare_again=again.append,
         run_async=False,
         sleep=lambda s: None,
@@ -459,6 +465,7 @@ def test_network_reflash_that_ends_while_the_camera_answers_did_not_flash(tmp_pa
         camera.shell,
         Acquisition(package(tmp_path)),
         marks,
+        ssh_key=Key(),
         run_async=False,
         sleep=sleep,
         clock=lambda: now[0],
@@ -594,7 +601,14 @@ def test_network_reflash_writes_a_token_and_keeps_the_mac_in_u_boot(tmp_path):
     camera = Camera()
     devices = Devices([{"id": "c1", "host": "192.168.1.10", "deviceGroup": "01", "openipcIdentity": {}}])
     reflash = CameraReflash(
-        devices, Passwords(), camera.shell, Acquisition(package(tmp_path)), marks, run_async=False, sleep=lambda s: None
+        devices,
+        Passwords(),
+        camera.shell,
+        Acquisition(package(tmp_path)),
+        marks,
+        ssh_key=Key(),
+        run_async=False,
+        sleep=lambda s: None,
     )
     reflash.start("c1")
     token = camera.env.get(camera_refind.VAR, "")
@@ -650,8 +664,10 @@ def test_a_camera_waiting_for_its_first_setup_gets_nothing(tmp_path, binary):
 
 
 # --- only the station's pinned firmware build (owner, 2026-12-06: «інші не приймаються») ------------------------
-OTHER_RELEASE = 'NAME="OpenIPC"\nOPENIPC_VERSION=2.6.12.06\nBUILD_OPTION=lite\n'
-VIRTUAL_RELEASE = "NAME=Buildroot\nOPENIPC_VERSION=2.6.virtual\nBUILD_OPTION=lite\nBUILD_ID=virtual-ssc30kq-lite\n"
+OTHER_RELEASE = "NAME=Uhiles\nBUILD_OPTION=uhyliant\nUHYLIANT_VERSION=9.9.9-newer\n"  # newer than the pin
+VIRTUAL_RELEASE = 'NAME=Uhiles\nBUILD_OPTION=uhyliant\nUHYLIANT_VERSION="{}"\n'.format(
+    firmware_pin.VIRTUAL_OWN["version"]
+)
 
 
 def test_a_saved_camera_on_another_build_leaves_the_home_screen_and_is_never_flashed_by_itself(tmp_path, binary):
@@ -692,19 +708,11 @@ def test_a_camera_checked_against_another_pin_is_checked_again(tmp_path, binary)
 
 def test_only_a_pinned_build_is_accepted_from_os_release():
     assert firmware_pin.release_ok(PINNED_RELEASE)
-    assert firmware_pin.release_ok('OPENIPC_VERSION="2.6.12.05-lite"\n')
     assert not firmware_pin.release_ok(OTHER_RELEASE)
-    assert not firmware_pin.release_ok('OPENIPC_VERSION=2.6.12.05\nBUILD_OPTION=ultimate\n')
+    assert not firmware_pin.release_ok(OFFICIAL_RELEASE), "the official OpenIPC firmware is only flashed over"
     assert not firmware_pin.release_ok("")
     assert not firmware_pin.release_ok(VIRTUAL_RELEASE)
     assert firmware_pin.release_ok(VIRTUAL_RELEASE, virtual=True)
-    # The owner's SSC30KQ exactly as it answers (2026-12-07): a Buildroot os-release of the pinned build.
-    real = (
-        'NAME=Buildroot\nVERSION=-g2ec49d0\nID=buildroot\nVERSION_ID=2024.02.10\nPRETTY_NAME="Buildroot 2024.02.10"\n'
-        'OPENIPC_VERSION=2.6.12.05\nGITHUB_VERSION="master+2ec49d0, 2026-12-05"\nBUILD_OPTION=lite\n'
-        "BUILD_ID=nightly-20261205-2ec49d0\nBUILD_PLATFORM=ssc30kq_lite\n"
-    )
-    assert firmware_pin.release_ok(real)
 
 
 def test_a_prepared_camera_updated_by_hand_leaves_the_home_screen_at_the_5_minute_check(tmp_path, binary):
@@ -755,7 +763,8 @@ def test_the_group_server_keeps_one_sealed_camera_password_for_its_stations(tmp_
 
 
 # --- an older build of the pinned family (owner, 2026-12-07 «Б»): «Є нова прошивка · Оновити» on the home card ----------
-OLD_RELEASE = 'NAME="OpenIPC"\nOPENIPC_VERSION=2.6.11.20\nBUILD_OPTION=lite\n'
+OLD_RELEASE = "NAME=Uhiles\nBUILD_OPTION=uhyliant\nUHYLIANT_VERSION=0.0.1-old\n"
+OLD_LABEL = firmware_pin.update_for(OLD_RELEASE)["label"]
 
 
 def test_update_for_finds_only_an_older_build_of_the_same_family(monkeypatch):
@@ -766,11 +775,7 @@ def test_update_for_finds_only_an_older_build_of_the_same_family(monkeypatch):
     assert firmware_pin.update_for(ours.format("0.2.1-bbbbbbb")) is None, "the pinned one itself"
     assert firmware_pin.update_for(ours.format("0.3.0-c")) is None, "a newer one is foreign: «Пристрої»"
     assert firmware_pin.update_for(ours.format("dev")) is None, "unknown"
-    official = firmware_pin.update_for(OLD_RELEASE)
-    assert official["family"] == "official" and official["label"] == "2.6.12.05-lite"
-    assert firmware_pin.update_for(OTHER_RELEASE) is None, "newer official"
-    assert firmware_pin.update_for(PINNED_RELEASE) is None
-    assert firmware_pin.update_for('OPENIPC_VERSION=2.6.11.20\nBUILD_OPTION=ultimate\n') is None, "another variant"
+    assert firmware_pin.update_for(OFFICIAL_RELEASE) is None, "the official firmware: flashed, never «Оновити»"
     assert firmware_pin.update_for("") is None
     # The virtual camera's own image of ours: an older one only for a camera answering as virtual.
     old_virtual = ours.format("0.0-virtual")
@@ -787,9 +792,9 @@ def test_a_camera_of_ours_on_an_older_build_stays_home_and_blocks_flight(tmp_pat
     devices.set_onboarding = lambda did, state: moved.append((did, state))
     prep.check()
     assert moved == [], "stays on the home screen"
-    assert prep.updateFor("c1")["label"] == "2.6.12.05-lite"
+    assert prep.updateFor("c1")["label"] == OLD_LABEL
     block = prep.blockFor("c1")
-    assert block["state"] == "update" and block["text"] == "Є нова прошивка 2.6.12.05-lite · Оновити"
+    assert block["state"] == "update" and block["text"] == f"Є нова прошивка {OLD_LABEL} · Оновити"
     assert not installed(camera) and not any("sysupgrade" in c for c in camera.ran), "never by itself"
     camera.ran.clear()
     clock.now += 100
@@ -828,7 +833,14 @@ def make_reflash(tmp_path, camera):
     marks = registry(tmp_path)
     devices = Devices([{"id": "c1", "host": "192.168.1.10", "deviceGroup": "01", "openipcIdentity": {}}])
     reflash = CameraReflash(
-        devices, Passwords(), camera.shell, Acquisition(package(tmp_path)), marks, run_async=False, sleep=lambda s: None
+        devices,
+        Passwords(),
+        camera.shell,
+        Acquisition(package(tmp_path)),
+        marks,
+        ssh_key=Key(),
+        run_async=False,
+        sleep=lambda s: None,
     )
     return reflash, marks
 
@@ -836,7 +848,7 @@ def make_reflash(tmp_path, camera):
 def test_an_update_keeps_the_cameras_settings(tmp_path):
     camera = Camera()
     reflash, marks = make_reflash(tmp_path, camera)
-    reflash.start("c1", "official", True)
+    reflash.start("c1", True)
     upgrades = [c for c in camera.ran if "sysupgrade --archive" in c]
     assert len(upgrades) == 1 and " -n" not in upgrades[0], "keys, host key, id, mark stay on the camera"
     assert not camera.flashing, "not noted as a wipe"
@@ -849,7 +861,7 @@ def test_an_update_whose_settings_do_not_fit_wipes_once(tmp_path):
         lambda: None if any(" -n " in c for c in camera.ran if "sysupgrade --archive" in c) else NO_ROOM
     )
     reflash, _ = make_reflash(tmp_path, camera)
-    reflash.start("c1", "official", True)
+    reflash.start("c1", True)
     upgrades = [c for c in camera.ran if "sysupgrade --archive" in c]
     assert len(upgrades) == 2 and " -n" not in upgrades[0] and " -n " in upgrades[1]
     assert camera.flashing and reflash.stateFor("c1")["state"] == "done"
@@ -858,7 +870,7 @@ def test_an_update_whose_settings_do_not_fit_wipes_once(tmp_path):
 def test_an_update_refused_for_another_reason_is_not_retried(tmp_path):
     camera = Camera(upgrade_log="sysupgrade: error: firmware archive not found")
     reflash, marks = make_reflash(tmp_path, camera)
-    reflash.start("c1", "official", True)
+    reflash.start("c1", True)
     assert len([c for c in camera.ran if "sysupgrade --archive" in c]) == 1
     assert reflash.stateFor("c1")["state"] == "failed" and marks.pending_for("c1", [MAC]) == {}
 

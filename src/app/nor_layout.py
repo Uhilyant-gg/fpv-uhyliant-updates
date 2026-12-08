@@ -198,9 +198,10 @@ def _arg(args: str, name: str) -> str:
 
 
 # --- the whole chip (the programmer) ----------------------------------------------------------------------
-def compose_image(original: bytes, kernel: bytes, rootfs: bytes) -> bytes:
-    """The new contents of the whole chip: the camera's own boot loader, its settings with OpenIPC's boot, the
-    kernel and the root file system; the data partition is cleared (OpenIPC's first start fills it)."""
+def compose_image(original: bytes, kernel: bytes, rootfs: bytes, extra_env: dict | None = None) -> bytes:
+    """The new contents of the whole chip: the camera's own boot loader, its settings with OpenIPC's boot (and
+    ``extra_env``: what Uhiles reads at its first start), the kernel and the root file system; the data partition is
+    cleared (the firmware's first start fills it)."""
     layout = layout_for(len(original))
     check_fits(layout, kernel, rootfs)
     env = parse_env(original[ENV_ADDR : ENV_ADDR + ENV_SIZE])
@@ -211,7 +212,7 @@ def compose_image(original: bytes, kernel: bytes, rootfs: bytes) -> bytes:
         )
     image = bytearray(b"\xff" * len(original))
     image[:BOOT_SIZE] = original[:BOOT_SIZE]
-    image[ENV_ADDR : ENV_ADDR + ENV_SIZE] = build_env(boot_settings(env, layout))
+    image[ENV_ADDR : ENV_ADDR + ENV_SIZE] = build_env(dict(boot_settings(env, layout), **(extra_env or {})))
     image[KERNEL_ADDR : KERNEL_ADDR + len(kernel)] = kernel
     image[layout.rootfs_addr : layout.rootfs_addr + len(rootfs)] = rootfs
     return bytes(image)

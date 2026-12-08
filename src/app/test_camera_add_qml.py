@@ -34,8 +34,9 @@ root = v.rootObject()
 assert len(find(root, "cameraAddStep")) == 6
 assert find(root, "cameraAddQuestion")[0].property("visible")
 assert not find(root, "cameraAddAction")[0].property("visible"), "no action while asking"
-ours = find(root, "cameraAddOurs")[0]
-assert ours.property("visible") and ours.property("text") == "Uhiles (тестова)", ours.property("text")
+assert not find(root, "cameraAddOurs"), "no choice of firmware: only Uhiles (2026-12-08)"
+confirm = find(root, "cameraAddConfirm")[0]
+assert confirm.property("visible") and confirm.property("text") == "Так, прошити", confirm.property("text")
 shot = os.environ.get("CAMERA_ADD_SHOT")
 if shot:
     v.grabWindow().save(shot)

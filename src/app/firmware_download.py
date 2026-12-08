@@ -1,0 +1,122 @@
+"""The verified download of Uhiles, our camera firmware (firmware_pin.OWN), from fpv-uhyliant-firmware's GitHub
+Releases. The only firmware the station puts on a camera (owner, 2026-12-08): network flash (camera_reflash) and
+adapter / programmer (camera_flash) both take it from here. Fail-closed: only that repository's release (GitHub's
+release storage after redirects), the pinned size and SHA-256, kept in a cache by its SHA-256."""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import tempfile
+import urllib.request
+from pathlib import Path
+from urllib.parse import urlparse
+
+import firmware_pin
+
+GITHUB_ASSET_HOSTS = ("release-assets.githubusercontent.com", "objects.githubusercontent.com")
+MAX_FIRMWARE_BYTES = 64 * 1024 * 1024
+NETWORK_TIMEOUT = 15
+
+
+def _sha(value) -> str:
+    value = str(value or "").strip().lower()
+    return value if len(value) == 64 and all(c in "0123456789abcdef" for c in value) else ""
+
+
+def allowed_url(value, final=False) -> bool:
+    """Our firmware repository's release on GitHub; final: where a download ended after redirects (GitHub's release
+    storage is allowed there, the file's SHA-256 is checked anyway)."""
+    try:
+        p = urlparse(str(value or "").strip())
+        if p.scheme != "https" or p.username or p.password or not p.path:
+            return False
+        if p.hostname == "github.com" and p.path.startswith(firmware_pin.OWN_RELEASES):
+            return True
+        return final and p.hostname in GITHUB_ASSET_HOSTS
+    except ValueError:
+        return False
+
+
+def verify_download(path, artifact) -> bool:
+    """The file has exactly the pinned size and SHA-256."""
+    if not isinstance(artifact, dict):
+        return False
+    expected = _sha(artifact.get("sha256"))
+    try:
+        expected_size = int(artifact.get("size"))
+    except (TypeError, ValueError):
+        return False
+    if not expected or expected_size <= 0 or expected_size > MAX_FIRMWARE_BYTES:
+        return False
+    h = hashlib.sha256()
+    size = 0
+    try:
+        with Path(path).open("rb") as stream:
+            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                size += len(chunk)
+                if size > expected_size:
+                    return False
+                h.update(chunk)
+    except OSError:
+        return False
+    return size == expected_size and h.hexdigest() == expected
+
+
+def _read_response(response, limit: int) -> bytes:
+    if not allowed_url(response.geturl(), final=True):
+        raise ValueError("Посилання на прошивку веде не на сервер прошивки Uhiles: завантаження зупинено")
+    declared = response.headers.get("Content-Length")
+    if declared:
+        try:
+            declared_size = int(declared)
+        except ValueError as exc:
+            raise ValueError("Не вдалося перевірити розмір прошивки") from exc
+        if declared_size < 0 or declared_size > limit:
+            raise ValueError("Файл прошивки більший, ніж має бути: завантаження зупинено")
+    data = response.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError("Файл прошивки більший, ніж має бути: завантаження зупинено")
+    return data
+
+
+class FirmwareDownload:
+    def __init__(self, cache_dir, opener=None):
+        self.cache = Path(cache_dir)
+        self.opener = opener or urllib.request.urlopen
+
+    def fetch_own(self, platform) -> str:
+        """Our pinned image for this chip, checked by its SHA-256. Returns the path; raises ValueError with a plain
+        reason."""
+        pin = firmware_pin.own(platform)
+        if pin is None:
+            raise ValueError(f"Прошивки Uhiles для {platform} ще немає")
+        expected = _sha(pin.get("sha256"))
+        try:
+            size = int(pin.get("size"))
+        except (TypeError, ValueError):
+            size = 0
+        if not allowed_url(pin.get("url")) or not expected or size <= 0 or size > MAX_FIRMWARE_BYTES:
+            raise ValueError("Невалідні дані прошивки")
+        self.cache.mkdir(parents=True, exist_ok=True)
+        target = self.cache / ("uhiles-" + expected[:16] + ".tgz")
+        if target.is_file() and verify_download(target, pin):
+            return str(target)
+        request = urllib.request.Request(
+            pin["url"], headers={"Accept": "application/octet-stream", "User-Agent": "FPV-Uhyliant/firmware"}
+        )
+        with self.opener(request, timeout=NETWORK_TIMEOUT) as response:
+            data = _read_response(response, size)
+        fd, tmp = tempfile.mkstemp(prefix="uhiles-", suffix=".part", dir=self.cache)
+        os.close(fd)
+        try:
+            Path(tmp).write_bytes(data)
+            if not verify_download(tmp, pin):
+                raise ValueError(
+                    f"Файл прошивки не збігається з перевіреною версією Uhiles {pin['version']} (SHA-256): "
+                    "прошивку не встановлено"
+                )
+            os.replace(tmp, target)
+        finally:
+            Path(tmp).unlink(missing_ok=True)
+        return str(target)

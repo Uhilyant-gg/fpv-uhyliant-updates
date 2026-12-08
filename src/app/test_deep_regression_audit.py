@@ -14,7 +14,6 @@ class Tests(unittest.TestCase):
             'route_discovery.py',
             'main.py',
             'updater_engine.py',
-            'firmware_update_session.py',
         ):
             p = self.root / name
             if '<scrubbed-url-domain>' in p.read_text(encoding='utf-8', errors='ignore'):

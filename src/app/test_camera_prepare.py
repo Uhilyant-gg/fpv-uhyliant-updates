@@ -1,21 +1,24 @@
-"""«Підготовка камери» after flashing: own password, agent, guard, then the camera is on the home screen."""
+"""«Підготовка камери» after flashing: only Uhiles (owner, 2026-12-08): its id, its own parts checked, then the camera
+is on the home screen; any other firmware is «needs-flash»."""
 
 import gc
-import hashlib
 
 import pytest
 from PySide6.QtCore import QCoreApplication, QObject, Signal
 
-import camera_agent
-import camera_guard
 import camera_identity
+import camera_prepare
 import camera_setup
 import devices as devices_module
+import firmware_pin
 from camera_prepare import VERSION, CameraPreparation
 from devices_routeaware import Devices as RealDevices
 
 APP = QCoreApplication.instance() or QCoreApplication([])
-BINARY = b"\x7fELF uhagent"
+OURS_RELEASE = 'NAME=Uhiles\nBUILD_OPTION=uhyliant\nUHYLIANT_VERSION="{}"\n'.format(
+    firmware_pin.OWN["ssc30kq"]["version"]
+)
+OFFICIAL_RELEASE = 'NAME=OpenIPC\nBUILD_OPTION=lite\nOPENIPC_VERSION="2.6.12.05"\n'
 
 
 class Devices(QObject):
@@ -66,12 +69,12 @@ class Passwords:
 
 
 class Camera:
-    def __init__(self, agent_running=False, refuse=False, camera_id="", macs=("00:11:22:33:44:55",)):
-        self.files = {}
+    def __init__(self, refuse=False, camera_id="", macs=("00:11:22:33:44:55",), release=OURS_RELEASE, encoder=True):
+        self.release = release
+        self.encoder = encoder
         self.camera_id = camera_id
         self.macs = list(macs)
         self.ran = []
-        self.agent_running = agent_running
         self.refuse = refuse
 
     def shell(self, host, user, password):
@@ -86,9 +89,6 @@ class Camera:
             def __exit__(self, *a):
                 return False
 
-            def put(self, path, data, mode):
-                camera.files[path] = bytes(data)
-
             def run(self, command):
                 camera.ran.append(command)
                 if command == camera_identity.READ_COMMAND:
@@ -99,80 +99,56 @@ class Camera:
                     return 0, ""
                 if command.startswith("echo free="):
                     return 0, "free=50000"
-                if command.startswith("pidof uhagent"):
-                    return (0, "77") if camera.agent_running else (1, "")
-                if command.startswith(f"cat > {camera_guard.GUARD}"):
-                    camera.files[camera_guard.GUARD] = camera_guard.SCRIPT.encode()
-                if command.startswith(f"cat > {camera_guard.FORGET}"):
-                    camera.files[camera_guard.FORGET] = camera_guard.FORGET_SCRIPT.encode()
-                if command.startswith("md5sum"):
-                    paths = command.split("2>")[0].split()[1:]
-                    sums = [hashlib.md5(camera.files[p]).hexdigest() for p in paths if p in camera.files]
-                    return 0, "\n".join(sums)
+                if command == firmware_pin.RELEASE_COMMAND:
+                    return 0, camera.release
+                if command.startswith("pidof waybeam"):
+                    return (0, "55") if camera.encoder else (1, "")
                 return 0, ""
 
         return Session()
-
-
-@pytest.fixture
-def binary(tmp_path):
-    path = tmp_path / "uhagent-armv7"
-    path.write_bytes(BINARY)
-    return path
 
 
 def camera_item(**kw):
     return dict({"id": "c1", "host": "192.168.1.10", "deviceGroup": "01", "openipcIdentity": {}}, **kw)
 
 
-def make(binary, camera, items=None, passwords=None, **kw):
+def make(camera, items=None, passwords=None, **kw):
     devices = Devices(items or [camera_item()])
-    kw.setdefault("video_check", lambda host: True)
-    prep = CameraPreparation(
-        devices, passwords or Passwords(), camera.shell, binary=binary, run_async=False, timer=False, **kw
-    )
+    prep = CameraPreparation(devices, passwords or Passwords(), camera.shell, run_async=False, timer=False, **kw)
     return prep, devices
 
 
-def test_a_flashed_camera_gets_everything_and_goes_to_the_home_screen(binary):
+def test_uhiles_is_checked_and_goes_to_the_home_screen():
     camera = Camera()
-    passwords = Passwords()
-    prep, devices = make(binary, camera, passwords=passwords)
+    prep, devices = make(camera)
     prep.check()
-    assert passwords.calls == [("c1", "192.168.1.10")]
-    assert camera.files[camera_agent.AGENT] == BINARY
-    assert camera_guard.FORGET in camera.files and camera_guard.GUARD in camera.files
+    assert camera_prepare.OURS_CHECK in camera.ran, "the image's agent, guard and «forget» are only checked"
     info = devices.prepared["c1"]
-    assert info["v"] == VERSION and info["password"] == "own" and info["agent"] and info["guard"] and info["video"]
+    assert info["v"] == VERSION and info["ours"] and info["password"] == "key" and info["agent"] and info["video"]
     assert prep.stateText("c1") == ""
 
 
-def test_a_running_agent_is_left_alone_and_nothing_while_armed(binary):
-    camera = Camera(agent_running=True)
-    camera.files[camera_agent.AGENT] = b"old agent"
-    prep, devices = make(binary, camera, armed=lambda: True)
+def test_nothing_while_armed_and_an_unknown_login_is_said():
+    camera = Camera()
+    prep, devices = make(camera, armed=lambda: True)
     prep.check()
     assert camera.ran == [] and devices.prepared == {}, "not while the drone is known armed"
 
-    prep, devices = make(binary, camera)
-    prep.check()
-    assert camera.files[camera_agent.AGENT] == b"old agent", "it may be flying the drone"
-    assert devices.prepared["c1"]["agent"], "it is there; camera_agent updates it when it restarts it"
-
-
-def test_in_a_group_the_groups_password_is_set_and_an_unknown_password_is_said(binary):
-    # Owner, 2026-12-06 («Б»): the group's one password goes onto group cameras too (camera_passwords picks it).
-    passwords = Passwords()
-    prep, devices = make(binary, Camera(), passwords=passwords, group_active=lambda: True)
-    prep.check()
-    assert passwords.calls == [("c1", "192.168.1.10")] and devices.prepared["c1"]["password"] == "own"
-
-    prep, devices = make(binary, Camera(refuse=True))
+    prep, devices = make(Camera(refuse=True))
     prep.check()
     assert devices.prepared == {} and "пароль не заводський" in prep.stateText("c1")
 
 
-def test_prepared_archived_and_other_devices_are_skipped(binary):
+def test_any_other_firmware_is_flashed_never_prepared():
+    """Owner, 2026-12-08: only Uhiles; the official OpenIPC firmware is only something to flash Uhiles from."""
+    camera = Camera(release=OFFICIAL_RELEASE)
+    prep, devices = make(camera, items=[camera_item(onboardingState="adding")])
+    prep.check()
+    assert devices.prepared == {} and prep.stateText("c1") == camera_prepare.TEXT["needs-flash"]
+    assert camera_prepare.OURS_CHECK not in camera.ran and not any("chpasswd" in c for c in camera.ran)
+
+
+def test_prepared_archived_and_other_devices_are_skipped():
     camera = Camera()
     items = [
         camera_item(openipcIdentity={"prepared": {"v": VERSION}}),
@@ -180,7 +156,7 @@ def test_prepared_archived_and_other_devices_are_skipped(binary):
         camera_item(id="c3", deviceGroup="02"),
         camera_item(id="c4", host="8.8.8.8"),
     ]
-    prep, devices = make(binary, camera, items=items)
+    prep, devices = make(camera, items=items)
     prep.check()
     assert camera.ran == [] and devices.prepared == {}
 
@@ -217,57 +193,27 @@ def test_prepared_goes_to_the_home_screen_and_a_search_keeps_the_station_s_notes
     assert item["lost"] and item["archiveInfo"]["reason"] == "lost", "the archive note survives a search"
 
 
-def test_no_video_no_home_screen_and_a_reset_camera_is_prepared_again(binary):
-    prep, devices = make(binary, Camera(), video_check=lambda host: False)
+def test_no_video_no_home_screen_and_a_reset_camera_is_prepared_again():
+    prep, devices = make(Camera(encoder=False))
     prep.check()
     assert devices.prepared == {} and "не віддає відео" in prep.stateText("c1")
 
     passwords = Passwords(own="refused")
     item = camera_item(openipcIdentity={"prepared": {"v": VERSION}})
-    prep, devices = make(binary, Camera(), items=[item], passwords=passwords)
+    prep, devices = make(Camera(), items=[item], passwords=passwords)
     prep.check()  # the 5-minute check: the camera no longer takes its own password
     assert item["openipcIdentity"] == {}, "prepared again"
     prep.check()
     assert devices.prepared["c1"]["v"] == VERSION
 
 
-def test_prepare_again_by_hand(binary):
+def test_prepare_again_by_hand():
     item = camera_item(openipcIdentity={"prepared": {"v": VERSION, "agent": True}})
-    prep, devices = make(binary, Camera(), items=[item])
+    prep, devices = make(Camera(), items=[item])
     assert prep.preparedFor("c1")["agent"]
     prep.again("c1")
     prep.check()
     assert devices.prepared["c1"]["v"] == VERSION
-
-
-def test_rtsp_answers_reads_the_video_description():
-    import socket
-    import threading
-
-    server = socket.socket()
-    server.bind(("127.0.0.1", 0))
-    server.listen(1)
-    port = server.getsockname()[1]
-
-    def answer(reply):
-        conn, _ = server.accept()
-        conn.recv(1024)
-        conn.sendall(reply)
-        conn.close()
-
-    from camera_prepare import rtsp_answers
-
-    for reply, ok in (
-        (b"RTSP/1.0 200 OK\r\nCSeq: 1\r\n\r\nv=0\r\nm=video 0 RTP/AVP 96\r\n", True),
-        (b"RTSP/1.0 401 Unauthorized\r\nCSeq: 1\r\n\r\n", True),
-        (b"RTSP/1.0 404 Not Found\r\nCSeq: 1\r\n\r\n", False),
-    ):
-        t = threading.Thread(target=answer, args=(reply,))
-        t.start()
-        assert rtsp_answers("127.0.0.1", port) is ok
-        t.join()
-    server.close()
-    assert not rtsp_answers("127.0.0.1", port, timeout=0.5), "nothing there"
 
 
 def test_unprepare_keeps_the_camera_on_the_home_screen(real_devices):
@@ -279,7 +225,7 @@ def test_unprepare_keeps_the_camera_on_the_home_screen(real_devices):
     assert "prepared" not in item["openipcIdentity"] and [x["id"] for x in d.homeItems] == [did]
 
 
-def test_start_flight_waits_only_for_a_camera_the_station_prepares(binary, tmp_path):
+def test_start_flight_waits_only_for_a_camera_the_station_prepares():
     """«Менше кнопок» (owner, 2026-12-05): «Почати політ» waits for «Підготовка камери»; never for a flight
     controller, never for a camera the station does not prepare."""
     items = [
@@ -287,52 +233,49 @@ def test_start_flight_waits_only_for_a_camera_the_station_prepares(binary, tmp_p
         camera_item(id="ready", openipcIdentity={"prepared": {"v": VERSION}}),
         camera_item(id="far", host="8.8.8.8"),
     ]
-    prep, devices = make(binary, Camera(refuse=True), items=items)
+    prep, devices = make(Camera(refuse=True), items=items)
     assert prep.blockFor("c1") == {"state": "working", "text": "Готую камеру…", "problem": False}
     assert prep.blockFor("ready") == {} and prep.blockFor("far") == {} and prep.blockFor("nope") == {}
     prep.check()
     block = prep.blockFor("c1")
     assert block["problem"] and "пароль не заводський" in block["text"]
 
-    prep, _ = make(tmp_path / "no-agent-in-this-build", Camera())
-    assert prep.blockFor("c1") == {}, "a build without the agent never prepares: nothing to wait for"
 
-
-def test_preparation_writes_the_id_on_the_camera_and_notes_its_mac(binary):
+def test_preparation_writes_the_id_on_the_camera_and_notes_its_mac():
     camera = Camera()
-    prep, devices = make(binary, camera)
+    prep, devices = make(camera)
     prep.check()
     assert camera.camera_id == "c1", "read back after writing"
     assert devices.prepared["c1"]["id"] is True
     assert devices.macs["c1"] == ("00:11:22:33:44:55", ["00:11:22:33:44:55"], None)
 
 
-def test_a_camera_prepared_before_gets_only_its_id(binary):
+def test_a_camera_prepared_before_gets_only_its_id():
     """2.0.48 cameras are not prepared again: only the id goes on them (and their MAC is noted)."""
     camera = Camera()
     item = camera_item(openipcIdentity={"prepared": {"v": VERSION}})
-    prep, devices = make(binary, camera, items=[item], passwords=Passwords())
+    prep, devices = make(camera, items=[item], passwords=Passwords())
     prep._checked["c1"] = prep._clock()  # the password check was just done
     prep.check()
-    assert camera.camera_id == "c1" and camera_agent.AGENT not in camera.files
+    assert camera.camera_id == "c1" and camera_prepare.OURS_CHECK not in camera.ran
     assert devices.macs["c1"][2] == {"id": True}
 
 
-def test_a_camera_that_says_it_is_another_saved_one_swaps_the_addresses(binary):
+def test_a_camera_that_says_it_is_another_saved_one_swaps_the_addresses():
     camera = Camera(camera_id="c2")
     items = [camera_item(), camera_item(id="c2", host="192.168.1.11", openipcIdentity={"prepared": {"v": VERSION}})]
-    prep, devices = make(binary, camera, items=items)
+    prep, devices = make(camera, items=items)
     prep.check()
     assert devices.took == ("c2", "192.168.1.10", "c1")
-    assert camera.camera_id == "c2" and camera_agent.AGENT not in camera.files, "nothing written on it"
+    assert camera.camera_id == "c2" and camera_prepare.OURS_CHECK not in camera.ran, "nothing done on it"
     assert devices.prepared == {}
 
 
-def test_a_camera_named_by_another_station_keeps_its_id(binary):
+def test_a_camera_named_by_another_station_keeps_its_id():
     camera = Camera(camera_id="0123456789abcdef0123456789abcdef")
     passwords = Passwords()
     passwords.has_own = lambda did: False
-    prep, devices = make(binary, camera, passwords=passwords)
+    prep, devices = make(camera, passwords=passwords)
     prep.check()
     assert devices.adopted == ("c1", "0123456789abcdef0123456789abcdef")
     assert camera.camera_id == "0123456789abcdef0123456789abcdef" and devices.prepared == {}

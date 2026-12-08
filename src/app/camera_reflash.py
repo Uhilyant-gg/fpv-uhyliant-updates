@@ -1,8 +1,7 @@
 """«Прошити цією станцією» over the network (owner, 2026-12-05: «Станція передає прошивку»).
 
 A camera this station does not trust (flash_mark) is flashed from scratch with one button: the station downloads
-the official OpenIPC fpv package for the camera's chip itself (checked by its SHA-256, the same as the adapter
-path), checks the package's kernel and root file system on the PC, sends the whole package to the camera's RAM
+Uhiles, our own firmware, for the camera's chip itself (checked by its SHA-256, the same as the adapter path), checks the package's kernel and root file system on the PC, sends the whole package to the camera's RAM
 (/tmp) over SSH, checks it there by MD5, writes a token into U-Boot's settings (camera_refind: the camera is found by
 it wherever it comes back), notes the flash as pending (the camera's MACs, the token) and runs OpenIPC's own
 `sysupgrade --archive=<package> -n` (the camera's overlay — every old setting, password, key and script — is wiped).
@@ -13,8 +12,8 @@ NOR layout and refuse `--kernel/--rootfs` there («upgrades from firmware.bin �
 owner's SSC30KQ on 2026-12-07). A sysupgrade that ends while the camera still answers did not flash: the station says
 so with the camera's own words, never «rebooting».
 
-Which firmware: the person chooses in «Додавання камери» every time (owner, 2026-12-07): the official pinned build or
-ours (own_firmware), start(device_id, firmware).
+Which firmware: always Uhiles (own_firmware), the only firmware the station puts on a camera (owner, 2026-12-08).
+The camera may run anything before (official OpenIPC, an older Uhiles): sysupgrade there writes ours.
 
 The camera reboots by itself; the station forgets its old SSH key and its own password (both went with the wipe)
 and «Підготовка камери» finds it wiped, writes this station's signed mark onto it and prepares it as usual.
@@ -66,7 +65,6 @@ LIVE_EVERY_S = 0.5  # progress told to the window at most this often (the send's
 REFUSED = ("error", "failed", "not found", "usage", "nothing was written", "aborting", "invalid", "cannot")
 
 TEXT = {
-    "download": "Завантажую офіційну прошивку OpenIPC…",
     "download-own": "Завантажую прошивку Uhiles…",
     "no-key": "У станції немає ключа для входу на камеру (сховище Windows недоступне): прошивку Uhiles не ставлю.",
     "env": "Камера не прийняла ключ станції для прошивки Uhiles. Спробуйте ще раз.",
@@ -83,7 +81,6 @@ TEXT = {
     "layout": "Камера відмовилась записати прошивку, нічого не змінено: не вдалося прочитати розмітку флешки камери. "
     "Прошийте її через адаптер.",
 }
-OFFICIAL, OURS = own_firmware.OFFICIAL, own_firmware.OURS
 
 
 def _no_room(log: str) -> bool:
@@ -204,12 +201,10 @@ class CameraReflash(QObject):
         return host or str(item.get("host", "")).strip()
 
     @Slot(str)
-    @Slot(str, str)
-    @Slot(str, str, bool)
-    def start(self, device_id, firmware=OFFICIAL, keep=False):
-        """Flash this camera from scratch with the firmware the person chose: OFFICIAL (the pinned official build) or
-        OURS (our pinned image; the official one where the chip has none of ours). keep: «Оновити» — the same
-        family again with the camera's settings kept (UPGRADE_KEEP), the wipe only when they do not fit."""
+    @Slot(str, bool)
+    def start(self, device_id, keep=False):
+        """Flash this camera from scratch with Uhiles (our pinned image). keep: «Оновити» — Uhiles again with the
+        camera's settings kept (UPGRADE_KEEP), the wipe only when they do not fit."""
         device_id = str(device_id or "")
         item = next((x for x in self._devices.items if x.get("id") == device_id), None)
         if item is None or self.busy(device_id):
@@ -234,15 +229,18 @@ class CameraReflash(QObject):
             self.changed.emit()
             return
         sensor = str(identity.get("sensor") or SENSOR).lower()
-        ours = firmware == OURS and own_firmware.pinned(PLATFORM) is not None
-        self._states[device_id] = {"state": "working", "text": TEXT["download-own" if ours else "download"]}
+        if own_firmware.pinned(PLATFORM) is None:
+            self._states[device_id] = {"state": "failed", "text": TEXT["chip"], "adapter": True}
+            self.changed.emit()
+            return
+        self._states[device_id] = {"state": "working", "text": TEXT["download-own"]}
         self.changed.emit()
         if self._run_async:
             threading.Thread(
-                target=self._work, args=(device_id, host, sensor, ours, bool(keep)), name="camera-reflash", daemon=True
+                target=self._work, args=(device_id, host, sensor, True, bool(keep)), name="camera-reflash", daemon=True
             ).start()
         else:
-            self._work(device_id, host, sensor, ours, bool(keep))
+            self._work(device_id, host, sensor, True, bool(keep))
 
     def _progress(self, device_id, key):
         if self.busy(device_id):
@@ -295,7 +293,7 @@ class CameraReflash(QObject):
             if ours and not key_line:
                 self._done.emit(device_id, {"state": "failed", "text": TEXT["no-key"]})
                 return
-            path = test or (self._acq.fetch_own(PLATFORM) if ours else self._acq.fetch_package(PLATFORM, sensor))
+            path = test or self._acq.fetch_own(PLATFORM)
             with open(path, "rb") as f:
                 package = f.read()
             nl.unpack_firmware(package, PLATFORM)  # the kernel and the file system are there and whole

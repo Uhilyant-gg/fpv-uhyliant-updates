@@ -51,7 +51,7 @@ RELOAD_FLAG = "/tmp/.majestic-reload"
 TEMP_FILE = "/etc/vcam/temp"
 DEVICES = ("null", "zero", "random", "urandom", "tty")
 # The fields and their order as on the owner's SSC30KQ (official 2.6.12.05-lite, 2026-12-07: a Buildroot build); only
-# the version and build are the virtual camera's own (firmware_pin.VIRTUAL: accepted only from a virtual camera).
+# the version and build are the virtual camera's own (the official build: only a state to flash Uhiles from).
 OS_RELEASE = """NAME=Buildroot
 VERSION=-gvirtual
 ID=buildroot

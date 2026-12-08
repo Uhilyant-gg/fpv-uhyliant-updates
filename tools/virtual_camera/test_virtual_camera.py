@@ -541,7 +541,7 @@ def test_our_image_s_os_release_is_taken_only_from_a_virtual_camera():
     assert own_firmware.is_ours(firmware_pin.parse_release(text))
     assert firmware_pin.release_ok(text, virtual=True) and not firmware_pin.release_ok(text)
     assert not own_firmware.is_ours(firmware_pin.parse_release(rootfs.os_release()))
-    assert firmware_pin.release_ok(rootfs.os_release(), virtual=True)
+    assert not firmware_pin.release_ok(rootfs.os_release(), virtual=True), "the official build: only flashed over"
 
 
 def test_our_image_has_waybeam_and_our_parts_and_no_majestic():

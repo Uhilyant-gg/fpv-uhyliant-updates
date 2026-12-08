@@ -19,7 +19,6 @@ Rectangle {
  property bool mainDetached: false
  property bool canDetachMain: false
  signal openStreamSettings(var stream)
- signal openAudio()
  signal arrangeOsd()
  signal openOsdSettings()
  property bool osdArranging: false
@@ -237,30 +236,13 @@ Rectangle {
   }
  }
 
- // Bottom: sound, map, OSD, layouts.
+ // Bottom: map, OSD, layouts.
  ColumnLayout {
   id: bottomGroup
   anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
   anchors.bottomMargin: 8
   spacing: 7
   Rectangle { Layout.alignment: Qt.AlignHCenter; Layout.preferredWidth: 34; Layout.preferredHeight: 1; color: theme.hover }
-  // Sound: only when the camera has it.
-  Tile {
-   objectName: "sideSound"
-   readonly property bool micOn: cameraFeatures.micEnabled
-   readonly property bool silent: cameraAudio.muted
-   visible: cameraFeatures.audioSupported
-   iconKind: "sound"
-   on: micOn && !silent
-   muted: silent || !micOn
-   dot: cameraAudio.playing ? root.green : (on ? root.amber : "transparent")
-   hint: "Звук з камери: " + cameraAudio.text + ". " + (micOn ? (silent ? "Клік — увімкнути (M)." : "Клік — вимкнути (M).") : "⚙ — увімкнути мікрофон.")
-   onClicked: {
-    if (!micOn) root.openAudio()
-    else cameraAudio.toggleMute()
-   }
-   onSettingsRequested: root.openAudio()
-  }
   SourceTile { objectName: "sideMap"; source: root.mapSource }
   // OSD: shown or hidden (O); ⚙ — all the OSD settings.
   Tile {

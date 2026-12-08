@@ -61,10 +61,6 @@ QtObject {
   if (busy !== "") return line("warn", "камеру ще готую")
   return (cameraPrepare.states, cameraPrepare.preparedFor(id)).v ? line("ok") : line(setup ? "off" : "unknown", "камеру ще не підготовлено")
  }
- readonly property var audio: {
-  if (typeof cameraAudio !== "undefined" && cameraAudio !== null && cameraAudio.playing) return line("ok")
-  return typeof cameraFeatures !== "undefined" && cameraFeatures !== null && cameraFeatures.micEnabled && !setup ? line("warn", "звук не грає") : line("off")
- }
  readonly property var fcLinkState: {
   if (typeof fcLink === "undefined" || fcLink === null) return line("off")
   if (fcLink.streaming) return line("ok")
@@ -119,7 +115,7 @@ QtObject {
  }
 
  // In the panel's order: the camera, the drone, the station.
- readonly property var all: [camera].concat(streams, [cameraHealth, usb, audio, software, agent, prepare, fcLinkState, fc, power, gps, controller, recording])
+ readonly property var all: [camera].concat(streams, [cameraHealth, usb, software, agent, prepare, fcLinkState, fc, power, gps, controller, recording])
  function first(level) { for (var i = 0; i < all.length; i++) if (all[i].level === level) return all[i]; return null }
  function count(level) { var n = 0; for (var i = 0; i < all.length; i++) if (all[i].level === level) n++; return n }
  // For the flight bar: "problem" / "attention" / "unknown" / "ready" and a short reason.

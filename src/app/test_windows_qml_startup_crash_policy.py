@@ -29,7 +29,7 @@ def test_qml_runtime_objects_have_process_lifetime():
     value = assignments[0].value
     assert isinstance(value, (ast.Tuple, ast.List))
     refs = {element.id for element in value.elts if isinstance(element, ast.Name)}
-    assert {"video", "streams", "telemetry", "diag", "hardware_e2e", "fwsession"} <= refs
+    assert {"video", "streams", "telemetry", "diag"} <= refs
     # Later assignments may only extend the process-lifetime tuple, never replace it.
     for later in assignments[1:]:
         extension = later.value
