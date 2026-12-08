@@ -935,7 +935,7 @@ def main():
         device_id = d.activeId
         kind = connections.selected.get(device_id, '')
         label = next((t['label'] for t in connections.types if t.get('key') == kind), kind)
-        return {'camera': d.activeName, 'link': label, 'station': WINDOW_TITLE}
+        return {'camera': d.activeName, 'cameraId': device_id, 'link': label, 'station': WINDOW_TITLE}
 
     black_box = BlackBoxRuntime(flight_sample, flight_header)
     from map_marks import MapMarksRuntime
@@ -944,7 +944,7 @@ def main():
     from flight_track import FlightTrackRuntime
 
     flight_track = FlightTrackRuntime(telemetry)
-    camera_lost._track = flight_track  # «Втрачено» notes the drone's last position from it
+    camera_lost.watch(flight_track)  # «Втрачено» notes the drone's last position from it, also after the flight
     from wind import WindRuntime
 
     wind_runtime = WindRuntime(telemetry, fallback=lambda: starlink_dish.position)
@@ -1108,10 +1108,14 @@ def main():
     ctx.setContextProperty('appWindowTitle', WINDOW_TITLE)
     ctx.setContextProperty('mapTilesDir', str(DATA / 'map-cache'))
     # The flight controller's OSD as one picture, drawn in Qt's image-loading thread (owner, 2026-12-07, «А»).
-    from osd_displayport import image_provider
+    # Its look (owner, 2026-12-08): the bundled open fonts registered here, on the GUI thread, before any picture.
+    import osd_fonts
+    from osd_displayport import image_provider, sample_provider
 
+    osd_fonts.load()
     fc_osd_images = image_provider(msp.displayport)
     e.addImageProvider('fcosd', fc_osd_images)
+    e.addImageProvider('fcosdsample', sample_provider())
     harness.mark('qml-load-begin')
     e.load(QUrl.fromLocalFile(str(here / 'Main.qml')))
     harness.mark('qml-load-complete')
@@ -1217,11 +1221,13 @@ def main():
             harness.failed('discovery', exc)
 
     def show_home():
-        # The whole screen without the taskbar, unless the pilot last chose a window.
-        if root.property('startFullScreen') is False:
-            root.showMaximized()
-        else:
-            root.showFullScreen()
+        # As the pilot left it (window_memory): the display, the whole screen / maximised / a window of its size.
+        import app_paths as _window_paths
+        import window_memory
+
+        window_ini = _window_paths.BASE / 'window.ini'
+        window_memory.restore(root, window_ini)
+        window_memory.WindowMemory(root, window_ini)  # a child of the window: lives with it
         app.processEvents()
         visible = root.isVisible()
         harness.mark('window-visible', 'ok' if visible else 'error', {'windowVisible': visible})

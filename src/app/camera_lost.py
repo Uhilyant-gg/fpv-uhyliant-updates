@@ -82,7 +82,24 @@ class CameraLost(QObject):
         self._run_async = run_async
         self._wireguard = wireguard  # our firmware: the camera's key comes off the group's WireGuard hub
         self._message = ""
+        # «Втрачено» is pressed in «Підсумок польоту» (owner, 2026-12-08), after the flight screen has closed and the
+        # track was cleared: the last position seen in the flight is kept here, per camera.
+        self._last_seen = {}
         self._closed.connect(self._close_done)
+        self.watch(track)
+
+    def watch(self, track):
+        """Follow the flight track: its last position is kept for the camera that flew."""
+        self._track = track
+        changed = getattr(track, "changed", None)
+        if changed is not None and hasattr(changed, "connect"):
+            changed.connect(self._remember)
+
+    def _remember(self):
+        device_id = getattr(self._devices, "activeId", "") or ""
+        position = position_of(self._track, None)
+        if device_id and position:
+            self._last_seen[device_id] = position
 
     @Property(str, notify=changed)
     def message(self):
@@ -96,7 +113,10 @@ class CameraLost(QObject):
             return False
         if self._agent is not None and getattr(self._agent, "_device", "") in ("", device_id):
             self._agent.lost()
-        position = position_of(self._track, self._telemetry)
+        # The track now, else the last one seen in this camera's flight, else the flight controller's numbers.
+        position = (
+            position_of(self._track, None) or self._last_seen.get(device_id) or position_of(None, self._telemetry)
+        )
         details = {"access": "pending"}
         if position:
             details["position"] = position

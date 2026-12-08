@@ -123,7 +123,7 @@ def parse_release(text: str) -> dict:
     version = values.get("OPENIPC_VERSION") or values.get("VERSION_ID", "")
     if variant.lower() == "uhyliant" and values.get("UHYLIANT_VERSION"):
         # Our own image (own_firmware): its own version, not the OpenIPC base it was built from.
-        name, version = "Наша прошивка", values["UHYLIANT_VERSION"]
+        name, version = "Uhiles", values["UHYLIANT_VERSION"]
     return {"firmware": name, "variant": variant, "version": version}
 
 

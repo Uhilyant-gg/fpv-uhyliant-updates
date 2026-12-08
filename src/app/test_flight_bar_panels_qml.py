@@ -195,6 +195,9 @@ for gone in ('flightBarBitrateDown1', 'flightBarBitrateUp1', 'flightBarLock1', '
     assert bar.findChild(QObject, gone) is None, gone
 cells = [child(bar, n + '1').property('text') for n in ('flightBarStreamCodec', 'flightBarStreamFps', 'flightBarStreamKbps', 'flightBarStreamDelay')]
 assert cells[0] == 'H.265' and cells[1] == '30 к/с' and cells[2].endswith('Мбіт/с') and cells[3].endswith('мс'), cells
+# Owner (2026-12-08): the preset's name first on a camera's row.
+assert child(bar, 'flightBarStreamPreset1').property('text') == 'Середній'
+assert child(bar, 'flightBarStreamPreset1').property('visible')
 assert child(bar, 'flightBarStreamBadge1').property('visible'), 'two streams: numbered'
 assert not child(bar, 'flightBarTcp1').property('visible'), 'TCP only when the video really goes over TCP'
 hint1 = child(bar, 'flightBarStreamHint1').property('text')
@@ -334,13 +337,8 @@ assert link.property('value') == 'немає відео 4 с'
 # Owner (2026-12-02): no flight-screen menu; leaving is one button on the bar.
 assert bar.findChild(QObject, 'flightMenuToggle') is None, 'no ☰ menu'
 assert child(bar, 'flightBarLeave').property('text').startswith('⏏')
-# «Тести 2.0.49» test 16: «⚠ Втрачено» is a red button beside «⏏ Вийти», no longer in the preset menu.
-lost_btn = child(bar, 'flightBarLost')
-assert lost_btn.property('text') == '⚠ Втрачено' and lost_btn.property('visible')
-lost_asked = []
-bar.lostRequested.connect(lambda: lost_asked.append(1))
-lost_btn.clicked.emit()
-assert lost_asked == [1]
+# Owner (2026-12-08): «⚠ Втрачено» left the flight bar for «Підсумок польоту».
+assert bar.findChild(QObject, 'flightBarLost') is None
 # Owner (2026-12-06): the window moves to another display from the flight screen too, only with two displays.
 screen_btn = child(bar, 'flightBarScreen')
 assert not screen_btn.property('visible'), 'one display: no button'
@@ -402,9 +400,9 @@ assert not info.property('visible') and watching == [True, False] and opened == 
 sw = child(hw, 'hardwareCameraSoftware')
 assert sw.property('value') == 'OpenIPC fpv 2.6.11.25', sw.property('value')
 # Our firmware (2026-12-07: «версію ще не прочитано» there): its own version from /etc/os-release.
-props['cameraFeatures']._v['softwareText'] = 'наша 0.2.1 · перевірена'
+props['cameraFeatures']._v['softwareText'] = 'Uhiles 0.2.1 · перевірена'
 props['cameraFeatures'].changed.emit(); app.processEvents()
-assert sw.property('value') == 'наша 0.2.1 · перевірена', sw.property('value')
+assert sw.property('value') == 'Uhiles 0.2.1 · перевірена', sw.property('value')
 props['cameraFeatures']._v['softwareText'] = ''
 props['cameraFeatures'].changed.emit(); app.processEvents()
 
@@ -483,7 +481,6 @@ assert 'FPV' in child(audio, 'audioState').property('text') and child(audio, 'au
 # Setting up the flight screen: no simulation (owner, 2026-12-05) — the panels show the real camera's state.
 props['setupScreen']._v['active'] = True
 props['setupScreen'].changed.emit(); app.processEvents()
-assert not child(bar, 'flightBarLost').property('visible'), 'setting up the screen: no drone to lose'
 assert child(bar, 'setupOsd').property('visible'), 'the OSD settings on the bar'
 assert not child(audio, 'audioPlay').property('visible'), 'no make-believe sound controls'
 props['extraWindows']._v.update(windows=[{'open': True, 'kind': 'video', 'streamId': 'thermal', 'number': 2, 'name': 'Кам 2', 'fps': 25, 'channel': 2}],

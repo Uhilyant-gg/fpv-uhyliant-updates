@@ -371,6 +371,15 @@
   main and the setup photo; fit/fill via contentRect, the main wheel zoom applied) lie on zoneTracker.shown, which
   the zone window publishes from its own zoom (no lag); amber when lost. Full-screen zone: a small overview of the
   whole frame bottom-right with the zone's rectangle. Test day: real flight footage, CPU on a weak laptop, plain fields/water.
+  NO SHAKING WHILE HOVERING (owner 2026-12-08, his recording: the hanging drone sways up to 13 working px a frame
+  at «Авто» 10 fps, the zone shook and slid along a door edge by tens of px; NOT released, NOT verified on hardware):
+  the zone's cut is the place found in the very frame it shows (places kept by frame time; FrameMirror.mirrored →
+  zoneTracker.showFrame; the old 30 Hz notify throttle could drop the last place); SteadyPoint follows the found point
+  exactly and holds only within ~3× the match's own error (from the NCC peak: ERROR_K·√((1−score)/curvature) across,
+  along = how far the match slides with the same score; ≥16 px = a plain edge, nothing taken along it; among equal
+  matches the nearest one wins); the patch learns at the zone's place along an edge. Replay of the recording (points
+  without the station OSD): horizontal jerk in the zone 42–46 → 1–3 screen px. Picture: shared notes
+  zone-steady-before-after.jpg. Test day: the zone on the owner's drone hovering and in flight.
 - FC SEARCH ON EVERY SPEED (for 2.0.63; NOT verified on hardware): the camera's UART driver (OpenIPC ms_uart.c)
   reprograms clock/divisor/DMA only when a port's speed CHANGES, unguarded against RX — the suspected hang. fc_link.survey:
   never ttyS0; listen first without writing (own speed, then 115200); an unknown stream is never switched (the line
@@ -396,6 +405,19 @@
   characters keep their shape centred in a cell. «Що показувати» = exactly three (owner): «OSD як на польотнику» (fc) /
   «OSD польотника + OSD станції» (both) / «Тільки OSD станції» (station); the old «Лише OSD у відео» (video) becomes fc.
   In «both» the station's corner tiles can lie over the FC's corner elements (both now reach the edges).
+- FC OSD LOOK (owner, 2026-12-08; NOT released, goes with the next release; NOT verified on the drone): OSD settings card
+  «3 · OSD польотника: шрифт і колір» (station.osdFcLook, osd_fonts.py; kept in the OSD preset, «Стандартний вигляд»
+  resets it): font Betaflight (Consolas, as before) / «У стилі Walksnail» (Nunito ExtraBold) / «У стилі DJI» (Barlow
+  SemiBold) / «Цифровий «табло»» (DSEG14) / «Цифровий HD» (JetBrains Mono ExtraBold); colour white/green/yellow/cyan/red
+  + own (ColorDialog); outline black / thin / soft shadow / dark box under the text / none; opacity 30–100 % (on the
+  Image, so also the second display and the recording with OSD). Fonts: SIL OFL only, src/app/fonts (+ OFL texts,
+  LICENSES.md), built by tools/build_osd_fonts.py (pinned, SHA-256, variable fonts cut, Noto symbols subset); every
+  style falls back to the same bundled JetBrains Mono + Noto Math/Symbols/Symbols 2, so every BF/INAV/ArduPilot sign
+  draws (osd_fonts_checks.py, run by test_osd_fonts.py in its own process). Address «image://fcosd/<frame>/<rrggbb>/
+  <outline style>/<cell ‰>/<font>» (old 1/0 = black/none); preview «image://fcosdsample/…» on setup-field.jpg, asked
+  only after the panel is up (a Python provider asked during component.create() deadlocks). Drawing ≈6× faster than
+  before: each cell's character with its outline is cached as a small picture. No «Про програму» exists yet: the
+  licences are named under the card and in fonts/LICENSES.md (add them to «Про програму» when it is made).
 - WINDOWS NEVER OVERLAP (owner, 2026-12-07, screenshot: the map over the zone; PR #403 merged, NOT released): the
   cause was «Вільне розміщення» allowing overlap. window_layout.py places every flight-screen window (zone, map, camera
   streams): new = top-right then down (zone bottom-right); a drop snaps to edges and neighbours (also while dragging),
@@ -403,6 +425,12 @@
   stops at a neighbour (maxWidth); area change / saved overlaps / no room = all smaller together, then tiled. Owner
   then: «вільне розміщення не прибирати, просто прибрати накладання» → «Вільне розміщення» is back (free_drop): exactly
   where and as big as dropped, no snapping; over another window = stops right next to it; neighbours never move.
+- OUR FIRMWARE IS «Uhiles» (owner, 2026-12-08; NOT released, goes with the next release): every text the operator
+  sees says «Uhiles» («Uhiles 0.2.5 · перевірена», «Uhiles (тестова)» / «Офіційна OpenIPC» in «Додати», «Є нова прошивка
+  Uhiles v0.2.5 · Оновити»: firmware_pin.OWN_NAME, update_for label). Firmware v0.2.5 (fpv-uhyliant-firmware #13):
+  os-release NAME=Uhiles / PRETTY_NAME «Uhiles <version>», login banner, package uhiles.ssc30kq-nor-split.tgz. The
+  identifiers stay: BUILD_OPTION/variant «uhyliant», UHYLIANT_VERSION, /etc/uhyliant*, U-Boot uh_* — a camera on v0.2.4
+  is still ours and gets «Оновити». Changelog lines for new releases say «Uhiles» (old entries left as they were).
 - 2.0.64 (2026-12-08): released to the test channel (PRs #392–#414, run 47983026224 green; check list page «Тести
   2.0.64»: https://claude.ai/artifact/F4omBje37ogSXN7oJAzyLG — only what the owner alone sees: OSD, zone corners,
   flicker; Claude checks the rest on the owner's drone): firmware v0.2.4 pinned (uh-meet rendezvous; v0.2.3 intra refresh instead

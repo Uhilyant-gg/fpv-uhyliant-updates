@@ -76,7 +76,27 @@ Item {
    font.pixelSize: 15; font.bold: root.phase === "failed" || root.phase === "done"
    wrapMode: Text.WordWrap
   }
-  BusyIndicator { visible: ["check", "flash", "reboot", "prepare", "video"].indexOf(root.phase) >= 0; running: visible; Layout.preferredHeight: 34; Layout.preferredWidth: 34 }
+  // How far the camera's current step is, where it says so (sending the file, writing the flash); else a spinner.
+  RowLayout {
+   objectName: "cameraAddProgress"
+   visible: root.known && cameraAdd.percent >= 0
+   Layout.fillWidth: true
+   spacing: 12
+   ProgressBar { Layout.fillWidth: true; from: 0; to: 100; value: root.known ? Math.max(0, cameraAdd.percent) : 0 }
+   Text { text: (root.known ? Math.max(0, cameraAdd.percent) : 0) + " %"; color: theme.text; font.pixelSize: 15; font.bold: true }
+  }
+  BusyIndicator { visible: ["check", "flash", "reboot", "prepare", "video"].indexOf(root.phase) >= 0 && !(root.known && cameraAdd.percent >= 0); running: visible; Layout.preferredHeight: 34; Layout.preferredWidth: 34 }
+  // The camera's own words (a line the station does not translate is shown as the camera said it), or a hint.
+  Text {
+   objectName: "cameraAddDetail"
+   visible: !root.adapter && text !== ""
+   Layout.fillWidth: true
+   text: root.known ? cameraAdd.detail : ""
+   color: theme.textDim
+   font.pixelSize: 13; font.family: root.phase === "flash" ? "Consolas" : Qt.application.font.family
+   wrapMode: Text.WrapAnywhere
+   maximumLineCount: 3; elide: Text.ElideRight
+  }
 
   // The one question, before the camera is wiped.
   Rectangle {
@@ -96,9 +116,9 @@ Item {
      PrimaryButton {
       objectName: "cameraAddOurs"
       visible: root.known && cameraAdd.choosesFirmware
-      big: false; text: "Наша (тестова)"
+      big: false; text: "Uhiles (тестова)"
       onClicked: cameraAdd.confirm("uhyliant")
-      HoverHint { text: "Наша прошивка (Waybeam). Тестова: на справжній камері ще не перевірена. Пароля немає — станція входить ключем, записаним під час прошивки." }
+      HoverHint { text: "Uhiles — наша прошивка (Waybeam). Тестова: на справжній камері ще не перевірена. Пароля немає — станція входить ключем, записаним під час прошивки." }
      }
      PrimaryButton {
       objectName: "cameraAddConfirm"

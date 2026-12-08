@@ -61,6 +61,8 @@ Item {
   source: root.mainSink
   target: root.detached ? detachedOut : out
   active: root.isZone && root.live && root.win.open === true
+  // its cut moves with the place found in this very frame (owner, 2026-12-08: no shaking while the drone sways)
+  onMirrored: (startTime) => { if (root.tracker !== null) root.tracker.showFrame(startTime) }
  }
  // Where the zone's middle lies in each output, and its zoom: the shown part follows them.
  function aimZone() {
@@ -90,7 +92,12 @@ Item {
  onZoneChanged: aimZone()
  onZoneXChanged: aimZone()
  onZoneYChanged: aimZone()
- onIsZoneChanged: aimZone()
+ // A window is reused for whatever opens in its place (owner, 2.0.64: the map opened where the zone had been showed
+ // the zone's last frame zoomed 8× over the map): a new kind starts from 1× (the zone then aims its own zoom).
+ onIsZoneChanged: { outZoom.reset(); detachedZoom.reset(); setupZoom.reset(); aimZone() }
+ // A window opens: a stream's remembered zoom (restoreSession), else 1×.
+ readonly property bool opened: win.open === true
+ onOpenedChanged: if (opened && !isZone && !isMap) { if (win.zoom) outZoom.showView(win.zoom); else outZoom.reset() }
  LowLatencyPlayer {
   id: livePlayer
   source: root.live ? (root.win.url || "") : ""
@@ -144,7 +151,7 @@ Item {
   parent: root.shownAsMain && !root.fullscreen ? root.parent : root
   objectName: "extraVideoOutput" + root.slot
   readonly property bool big: root.fullscreen || root.shownAsMain
-  visible: !root.detached
+  visible: !root.detached && !root.isMap  // a map window shows only the map
   x: big ? 0 : frame.x
   y: big ? 0 : frame.y
   width: big ? root.width : frame.width
@@ -164,6 +171,11 @@ Item {
    id: outZoom; objectName: "extraVideoZoom" + root.slot; visible: !root.isMap
    centred: root.isZone; minFactor: root.isZone ? 2 : 1
    onWheeled: if (root.isZone) extraWindows.setZoneFactor(targetFactor)
+   // A stream's zoom is remembered with the session (owner, 2026-12-08) and comes back with the window.
+   onTargetFactorChanged: zoomSave.restart()
+   onRxChanged: zoomSave.restart()
+   onRyChanged: zoomSave.restart()
+   Timer { id: zoomSave; interval: 500; onTriggered: if (root.win.open === true && !root.isZone && !root.isMap) extraWindows.setWindowZoom(root.slot, outZoom.targetFactor, outZoom.rx, outZoom.ry) }
   }
  }
  // The followed ground is out of sight: the zone stands still (a new right click aims anew).
@@ -261,6 +273,7 @@ Item {
   fcFrame: typeof fcOsd !== "undefined" && fcOsd ? fcOsd.frame : 0
   fcColumns: typeof fcOsd !== "undefined" && fcOsd ? fcOsd.columns : 30
   fcRows: typeof fcOsd !== "undefined" && fcOsd ? fcOsd.rows : 16
+  fcLook: station.osdFcLook
   videoItem: extraWindows.demo ? null : out  // the controller's OSD covers this stream's picture
   positions: station.osdElements; enabledElements: station.osdEnabledElements; corner: station.osdPosition
   marks: station.osdMarks
@@ -336,7 +349,7 @@ Item {
    anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
    height: 22; radius: 8
    color: "#cc0b1420"
-   Text { anchors.left: parent.left; anchors.leftMargin: 30; anchors.verticalCenter: parent.verticalCenter; text: "✥ Карта"; color: root.fg; font.pixelSize: 11 }
+   Text { anchors.left: parent.left; anchors.leftMargin: 30; anchors.verticalCenter: parent.verticalCenter; text: "✥ Мапа"; color: root.fg; font.pixelSize: 11 }
    MouseArea {
     id: handleArea
     anchors.fill: parent
@@ -438,7 +451,7 @@ Item {
   visible: root.detached && root.win.open === true
   width: 960; height: 540
   minimumWidth: 240; minimumHeight: 135
-  title: (root.win.number ? root.win.number + " · " : "") + (root.win.name || (root.isMap ? "Карта" : "Відео")) + (root.isZone ? " " + (Math.round(Number(root.zone.f || 3) * 10) / 10).toString().replace(".", ",") + "×" : "") + " · FPV Uhyliant"
+  title: (root.win.number ? root.win.number + " · " : "") + (root.win.name || (root.isMap ? "Мапа" : "Відео")) + (root.isZone ? " " + (Math.round(Number(root.zone.f || 3) * 10) / 10).toString().replace(".", ",") + "×" : "") + " · FPV Uhyliant"
   color: "black"
   // Closing the Windows window (✕) puts the picture back into the flight screen.
   onClosing: extraWindows.setDetached(root.slot, false)
@@ -489,6 +502,7 @@ Item {
   fcFrame: typeof fcOsd !== "undefined" && fcOsd ? fcOsd.frame : 0
    fcColumns: typeof fcOsd !== "undefined" && fcOsd ? fcOsd.columns : 30
    fcRows: typeof fcOsd !== "undefined" && fcOsd ? fcOsd.rows : 16
+   fcLook: station.osdFcLook
    videoItem: detachedOut
    positions: station.osdElements; enabledElements: station.osdEnabledElements; corner: station.osdPosition
    marks: station.osdMarks

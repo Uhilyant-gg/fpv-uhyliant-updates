@@ -22,7 +22,7 @@ put('cameraPrepare', Prepare(states={}, prepared={
 put('cameraAgent', Agent(agentText='працює · відповідь 12 мс'))
 put('connectionsRuntime', Connections(
     selected={'c1': 'local'}, statuses=statuses, types=types, zerotierText='', zerotierState='ok', ipv6={},
-    cameraFacts={'c1': {'firmware': 'Наша прошивка', 'variant': 'uhyliant', 'version': '0.2.0-a1261e7'}}))
+    cameraFacts={'c1': {'firmware': 'Uhiles', 'variant': 'uhyliant', 'version': '0.2.0-a1261e7'}}))
 put('cameraFeatures', Features(
     features={'health': {'videoService': True, 'tempC': 58}}, healthText='відеосервіс працює · чип 58 °C · процесор 45 %',
     usbText='', audioText='', audioSupported=False, micEnabled=False, micRate=8000, micVolume=-1, message=''))
@@ -34,7 +34,7 @@ texts = [t for t in texts if isinstance(t, str) and t]
 prepare = 'вхід ключем ✓ · агент ✓ · сторож ✓ · забування ✓ · WireGuard — (лише локальна мережа) · відео ✓'
 assert prepare in texts, texts
 assert not any('пароль ✗' in t or 'ZeroTier ✗' in t for t in texts), texts
-assert 'Наша прошивка 0.2.0-a1261e7' in texts, texts
+assert 'Uhiles 0.2.0-a1261e7' in texts, texts
 assert 'працює · відповідь 12 мс' in texts, texts
 import os
 shot = os.environ.get('UH_SHOT')

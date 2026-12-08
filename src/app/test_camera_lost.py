@@ -246,3 +246,23 @@ def test_group_server_puts_a_members_station_and_cameras_on_its_wireguard_hub(tm
     assert state.wireguard_camera(NODE, "cam-1", "ck")[1]["address"] == "10.47.1.0"
     assert state.wireguard_camera(NODE, "", "ck")[0] == 400
     assert hub.calls == [("station", NODE, "good"), ("station", NODE, "bad"), ("camera", "cam-1", "ck")]
+
+
+def test_lost_after_the_flight_keeps_the_last_position_of_that_flight(devices):
+    # Owner (2026-12-08): «Втрачено» is pressed in «Підсумок польоту», when the flight screen has cleared the track.
+    from PySide6.QtCore import QObject, Signal
+
+    class LiveTrack(QObject):
+        changed = Signal()
+        hasPosition = True
+        latitude, longitude, lostSeconds = 50.4501, 30.5234, 0
+
+    did = devices.addDevice("Квадрик", "OpenIPC", "192.168.1.10", 80, "Network", "")
+    devices.setActive(did)
+    track = LiveTrack()
+    runtime = lost(devices, track=track)
+    track.changed.emit()
+    track.hasPosition = False  # the flight ended: the track is clear and the camera disconnected
+    devices.setActive("")
+    assert runtime.markLost(did)
+    assert item(devices, did)["archiveInfo"]["position"]["mgrs"].startswith("36U")

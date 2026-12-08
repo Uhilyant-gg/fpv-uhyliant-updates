@@ -486,7 +486,7 @@ SERVER_SETUP_TEXT = (
 )
 
 SETUP_RESULTS = {
-    0: ("ready", "WireGuard налаштовано: дрони з нашою прошивкою можуть літати через інтернет."),
+    0: ("ready", "WireGuard налаштовано: дрони з прошивкою Uhiles можуть літати через інтернет."),
     -1: ("failed", "Windows не дала дозволу. Натисніть ще раз і погодьтеся («Так»)."),
     10: ("failed", "Встановлення WireGuard не завершилося. Спробуйте ще раз."),
     11: ("failed", "WireGuard не знайдено після встановлення. Спробуйте ще раз."),
@@ -766,7 +766,7 @@ class WireGuardHub(QObject):
             return self._message
         return {
             "joining": "Підключаюся до хаба WireGuard на ПК сервера групи…",
-            "absent": "WireGuard ще не налаштовано: дрони з нашою прошивкою літають лише в локальній мережі.",
+            "absent": "WireGuard ще не налаштовано: дрони з прошивкою Uhiles літають лише в локальній мережі.",
             "unsupported": "Хаб WireGuard працює лише на Windows.",
         }.get(self.state, "")
 

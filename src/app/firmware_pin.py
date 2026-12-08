@@ -31,26 +31,29 @@ PINNED = {
 # Our own firmware (fpv-uhyliant-firmware, docs/OWN_FIRMWARE_PLAN_UA.md) per chip, from that repository's Releases;
 # accepted next to the official pin (owner, 2026-12-06: the choice «Наша / Офіційна» is only for comparing them).
 OWN = {
-    # v0.2.4 (2026-12-08): v0.2.0 (IR-cut through the agent, picture-in-picture with a USB camera, WireGuard) + a log
-    # kept over a restart (pstore/ramoops), a watchdog (v0.2.1) + AE anti-flicker at 50 Hz (owner's bench: bands under
-    # mains lamps; GET /api/v1/flicker?hz=off|50|60 on the camera, v0.2.2) + intra refresh in place of a full frame
-    # every second (resilience «uhyliant», v0.2.3) + the uh-meet rendezvous in uhwg and the agent of 952ce42 (protocol
-    # v5: the flight controller's data through the agent); a test image,
-    # NOT verified on a real camera yet (test day).
+    # v0.2.5 «Uhiles» (2026-12-08): v0.2.4 under our firmware's name (owner: «Uhiles»: os-release NAME/PRETTY_NAME,
+    # login banner, package uhiles.<chip>-nor-split.tgz; BUILD_OPTION uhyliant and UHYLIANT_VERSION kept). v0.2.4 =
+    # v0.2.0 (IR-cut through the agent, picture-in-picture with a USB camera, WireGuard) + a log kept over a restart
+    # (pstore/ramoops), a watchdog (v0.2.1) + AE anti-flicker at 50 Hz (GET /api/v1/flicker?hz=off|50|60 on the
+    # camera, v0.2.2) + intra refresh in place of a full frame every second (resilience «uhyliant», v0.2.3) + the
+    # uh-meet rendezvous in uhwg and the agent of 952ce42 (protocol v5: the flight controller's data through the
+    # agent); a test image, NOT verified on a real camera yet (test day).
     "ssc30kq": {
         "platform": "ssc30kq",
         "sensor": "imx335",
         "variant": "uhyliant",
         "channel": "pinned",
-        "build": "v0.2.4",
-        "version": "0.2.4-30c7b3d",
-        "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/v0.2.4/"
-        "openipc.ssc30kq-nor-uhyliant-split.tgz",
-        "sha256": "774afa0b6109581e9236fa09bc7b02b285067fc078863931041f018d9fab4885",
-        "size": 6836939,
+        "build": "v0.2.5",
+        "version": "0.2.5-e27c78c",
+        "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/v0.2.5/"
+        "uhiles.ssc30kq-nor-split.tgz",
+        "sha256": "9ccb940135ce857aa801323a06f6861b4c1c0b770e12bda48b6a67409302b8a9",
+        "size": 6836592,
     },
 }
 OWN_RELEASES = "/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/"
+# What the operator sees for our image (owner, 2026-12-08: «Uhiles»); the camera still marks it BUILD_OPTION=uhyliant.
+OWN_NAME = "Uhiles"
 VARIANTS = ("lite", "ultimate", "neo", "fpv")
 # The virtual camera's own test firmware (tools/virtual_camera): accepted only from a camera that answers as virtual.
 # Like the owner's camera, a Lite build (2026-12-07).
@@ -163,7 +166,7 @@ def update_for(text, virtual=False) -> dict | None:
         if have is None or want is None:
             continue
         if have < want:
-            name = "v" + ".".join(map(str, want)) if family == "uhyliant" else label(pin)
+            name = OWN_NAME + " v" + ".".join(map(str, want)) if family == "uhyliant" else label(pin)
             return {"family": family, "from": version, "to": pin["version"], "label": name}
         return None  # the first pin of the family decides: the same or a newer build is not an update
     return None

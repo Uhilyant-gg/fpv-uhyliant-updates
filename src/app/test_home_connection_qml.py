@@ -167,7 +167,9 @@ def single_shot(delay, callback):
         window.findChild(QObject, 'cameraSettingsSave').clicked.emit()
         app.processEvents()
         assert not dialog.property('visible')
-        assert json.loads((root / 'FPV-Uhyliant' / 'connections.json').read_text()) == {
+        saved = json.loads((root / 'FPV-Uhyliant' / 'connections.json').read_text())
+        assert saved['c1'].pop('chosen') in ('local', 'starlink', 'cloud'), 'the chosen connection is remembered'
+        assert saved == {
             'c1': {'starlink': '2001:db8::10', 'starlinkSource': 'manual', 'ztNetwork': '8056c2e21c000001',
                    'ztNode': '89e92ceee5', 'ztSource': 'manual', 'pushPort': 5600}}
         names = [d['name'] for d in runtime._devices.items]
@@ -244,7 +246,7 @@ def single_shot(delay, callback):
         devices.setActive('c1')
         lost_dialog = window.findChild(QObject, 'lostConfirm')
         assert lost_dialog.property('title') == 'Дрон втрачено?'
-        lost_dialog.open()
+        lost_dialog.ask('c1', 'Кам')  # from «Підсумок польоту» (owner, 2026-12-08)
         app.processEvents()
         window.findChild(QObject, 'lostConfirmYes').clicked.emit()
         app.processEvents()

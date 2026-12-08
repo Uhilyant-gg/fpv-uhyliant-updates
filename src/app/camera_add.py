@@ -5,7 +5,7 @@ with one «Додати». The window then runs by itself, step after step:
 
   1. «Перевірка камери»  — camera_prepare reads the camera (the station's signed mark, its id);
   2. «Прошивка з нуля»   — only when the camera is not flashed by this station / its group: ONE question first,
-                          which firmware («Якою прошивкою прошити камеру?»: «Наша (тестова)» / «Офіційна OpenIPC»,
+                          which firmware («Якою прошивкою прошити камеру?»: «Uhiles (тестова)» / «Офіційна OpenIPC»,
                           asked every time, nothing remembered: owner, 2026-12-07), then camera_reflash over
                           the network; when that cannot work the window itself shows the adapter / programmer steps
                           (CameraFlashPanel) and goes on when the flashed camera is found;
@@ -56,6 +56,7 @@ PLATFORM = "ssc30kq"
 WAIT_S = 360.0  # after a flash: the camera writes it (1–3 min) and boots again
 CHECK_S = 90.0  # the first look at the camera
 TICK_MS = 3000
+CLOCK_MS = 1000  # the seconds in «Камера перезапускається · N с» move on so often
 REFIND_AFTER_S = 40.0  # after a flash: the camera is looked for elsewhere when its address does not answer
 REFIND_EVERY_S = 15.0
 RESET_EVERY_S = 10.0  # waiting for a reset on the camera's page: looked at again so often
@@ -78,6 +79,19 @@ TEXT = {
     "login": "Камеру вже налаштовано з паролем, якого станція не знає. Введіть пароль камери — станція увійде й "
     "продовжить сама.",
     "refind": "Шукаю камеру в мережі: після прошивки вона могла отримати іншу адресу…",
+}
+# After the flash (owner, 2026-12-08: «потрібно відображати реальні дії камери»): what happens, with the seconds.
+AFTER = {
+    "boot": "Камера перезапускається з новою прошивкою · {s} с",
+    "silent": "Камера ще не відповідає за адресою {host} · {s} с",
+    "refind": "Шукаю камеру в мережах цього ПК і за іменем {mdns} · {s} с",
+    "found": "Камеру знайдено за адресою {host}",
+    "check": "Перевіряю прошивку{label} і готую камеру: пароль, агент, сторож, ID · {s} с",
+}
+DETAIL = {
+    "boot": "Зазвичай це 30–90 с. Не вимикайте живлення камери.",
+    "refind": "Після прошивки роутер міг дати камері іншу адресу: станція впізнає її за міткою, записаною перед "
+    "прошивкою.",
 }
 FAIL = {
     "unreachable": "Камера не відповідає. Перевірте живлення й мережу.",
@@ -154,6 +168,7 @@ class CameraAdd(QObject):
         self._looked_at = -1e9
         self._flashed_at = 0.0
         self._refound = False
+        self._found_host = ""  # where the camera answered after the flash (said in the window)
         self._cancel = threading.Event()
         self._checked.connect(self._on_checked)
         self._clock, self._wait_s = clock, wait_s
@@ -178,8 +193,12 @@ class CameraAdd(QObject):
         self._timer = QTimer(self)
         self._timer.setInterval(TICK_MS)
         self._timer.timeout.connect(self.tick)
+        self._seconds = QTimer(self)
+        self._seconds.setInterval(CLOCK_MS)
+        self._seconds.timeout.connect(self._second)
         if timer:
             self._timer.start()
+            self._seconds.start()
 
     # --- what the window shows ------------------------------------------------------------------------
     @Property(bool, notify=changed)
@@ -220,7 +239,7 @@ class CameraAdd(QObject):
 
     @Property(bool, notify=changed)
     def choosesFirmware(self):
-        """The question offers «Наша (тестова)» beside «Офіційна OpenIPC» (network flash, our image pinned)."""
+        """The question offers «Uhiles (тестова)» beside «Офіційна OpenIPC» (network flash, our image pinned)."""
         if self._updating:
             return False  # the same family as on the camera: nothing to choose
         return self._phase == "confirm" and not self._adapter_way and own_firmware.pinned(PLATFORM) is not None
@@ -241,11 +260,59 @@ class CameraAdd(QObject):
             if not self._knows_not:
                 return TEXT["login"]
             return TEXT[self._claim_why if self._claim_why in ("reset", "reset-claim") else "reset"]
-        if self._phase == "reboot" and self._refound is False and self._looking:
-            return TEXT["refind"]
+        after = self._after()
+        if after:
+            return after
         if self._phase == "done" and self._updating:
             return f"✓ Прошивку оновлено{' до ' + self._update_label if self._update_label else ''}: камера готова до польоту"
         return TEXT.get(self._phase, "")
+
+    @Property(str, notify=changed)
+    def detail(self):
+        """A grey line under the text: the camera's own words while it writes, or what the station does about it."""
+        if self._phase == "flash":
+            return str((self._reflash.stateFor(self._id) or {}).get("detail") or "")
+        if self._phase == "reboot":
+            if self._found_host:
+                return ""
+            return DETAIL["refind" if self._looking or self._seconds_since_flash() >= REFIND_AFTER_S else "boot"]
+        if self._phase in ("prepare", "video") and self._flashed and self._found_host:
+            return AFTER["found"].format(host=self._found_host)
+        return ""
+
+    @Property(int, notify=changed)
+    def percent(self):
+        """How far the camera's current step is (0–100), -1 when it does not say (the window then shows a spinner)."""
+        if self._phase != "flash":
+            return -1
+        try:
+            return int((self._reflash.stateFor(self._id) or {}).get("percent", -1))
+        except (TypeError, ValueError):
+            return -1
+
+    def _seconds_since_flash(self) -> int:
+        return max(0, int(self._clock() - self._flashed_at)) if self._flashed else 0
+
+    def _after(self) -> str:
+        """After the flash: «перезапускається · N с» → «шукаю…» → «знайдено за адресою X» → «перевіряю прошивку»."""
+        if not self._flashed or self._phase not in ("reboot", "prepare"):
+            return ""
+        seconds = self._seconds_since_flash()
+        if self._phase == "prepare":
+            label = f" {self._update_label}" if self._updating and self._update_label else ""
+            return AFTER["check"].format(label=label, s=seconds)
+        if self._found_host:
+            return AFTER["found"].format(host=self._found_host)
+        if self._looking:
+            return AFTER["refind"].format(mdns=camera_refind.MDNS_NAMES[0], s=seconds)
+        if seconds >= REFIND_AFTER_S and self._host:
+            return AFTER["silent"].format(host=self._host, s=seconds)
+        return AFTER["boot"].format(s=seconds)
+
+    @Slot()
+    def _second(self):
+        if self._shown and self._phase in ("reboot", "prepare") and self._flashed:
+            self.changed.emit()  # the seconds move on
 
     @Property(str, notify=changed)
     def claimPassword(self):
@@ -306,6 +373,8 @@ class CameraAdd(QObject):
             if self._updating:
                 if key == "check":
                     continue  # the camera is known: the update starts at its question
+                if key == "claim" and not self._claimed and current != "claim":
+                    continue  # the update keeps the camera's settings: no first setup (shown only if it comes)
                 title = UPDATE_STEPS.get(key, title)
             if self._phase == "done" or index < at:
                 state = "ok"
@@ -337,6 +406,7 @@ class CameraAdd(QObject):
         self._skipped_flash = self._flashed = self._adapter_way = False
         self._firmware = own_firmware.OFFICIAL
         self._claimed = self._copied = self._refound = False
+        self._found_host = ""
         self._claim_host, self._claim_why = "", "claim"
         self._knows_not, self._login_error = False, ""
         if self._added(item):
@@ -363,6 +433,7 @@ class CameraAdd(QObject):
         self._firmware = own_firmware.OURS if update.get("family") == own_firmware.OURS else own_firmware.OFFICIAL
         self._skipped_flash = self._flashed = self._adapter_way = False
         self._claimed = self._copied = self._refound = False
+        self._found_host = ""
         self._claim_host, self._claim_why = "", "claim"
         self._knows_not, self._login_error = False, ""
         if self._armed():
@@ -377,7 +448,7 @@ class CameraAdd(QObject):
     @Slot()
     @Slot(str)
     def confirm(self, firmware=own_firmware.OFFICIAL):
-        """«Наша (тестова)» / «Офіційна OpenIPC» (or «Так, прошити» on the adapter's way, always the official one)."""
+        """«Uhiles (тестова)» / «Офіційна OpenIPC» (or «Так, прошити» on the adapter's way, always the official one)."""
         if self._phase != "confirm":
             return
         if self._adapter_way:
@@ -536,6 +607,7 @@ class CameraAdd(QObject):
 
     def _flash(self):
         self._flashed = False
+        self._found_host = ""
         self._set("flash")
         if self._updating:  # the camera's settings kept: its keys, id, mark come back with it (camera_reflash)
             self._reflash.start(self._id, self._firmware, True)
@@ -558,6 +630,8 @@ class CameraAdd(QObject):
         if what == "checked":
             if self._phase == "check":
                 self._skipped_flash = True
+            if self._phase == "reboot" and self._flashed and not self._found_host:
+                self._found_host = str(self._item().get("host") or self._host)  # answered where it was
             if self._phase in ("check", "reboot", "prepare"):
                 self._set("prepare")
                 if not self._updating:
@@ -747,6 +821,7 @@ class CameraAdd(QObject):
                 self.changed.emit()
                 return
             self._refound = True
+            self._found_host = host
             if answer.get("setup"):
                 self._claim(host)  # its token is read once the person has set it up
             else:

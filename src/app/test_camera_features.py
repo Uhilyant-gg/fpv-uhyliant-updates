@@ -262,8 +262,8 @@ def test_our_firmwares_release_names_our_version():
         'NAME="Buildroot"\nOPENIPC_VERSION="2.6.12.05"\nBUILD_OPTION="uhyliant"\nUHYLIANT_VERSION="0.2.0-a1261e7"\n'
     )
     facts = ci.parse_release(release)
-    assert facts == {"firmware": "Наша прошивка", "variant": "uhyliant", "version": "0.2.0-a1261e7"}
-    assert ci.summary(facts).startswith("Наша прошивка 0.2.0-a1261e7")
+    assert facts == {"firmware": "Uhiles", "variant": "uhyliant", "version": "0.2.0-a1261e7"}
+    assert ci.summary(facts).startswith("Uhiles 0.2.0-a1261e7")
     official = ci.parse_release('NAME="Buildroot"\nOPENIPC_VERSION="2.6.12.05"\nBUILD_OPTION="lite"\n')
     assert official == {"firmware": "OpenIPC", "variant": "lite", "version": "2.6.12.05"}
 
@@ -288,7 +288,7 @@ def test_our_firmware_gets_no_majestic_cli_reads():
     assert not [c for c in asked if c.startswith("cli ") or "api/v1" in c], asked
     assert "pidof majestic waybeam" in asked and cf.camera_temp.COMMAND in asked
     assert features["ours"] and not features["audio"]["supported"] and not features["usb"]["supported"]
-    assert cf.audio_text(features) == "у нашій прошивці звуку немає"
+    assert cf.audio_text(features) == "у прошивці Uhiles звуку немає"
 
 
 def test_our_firmware_version_in_software_line():
@@ -296,7 +296,7 @@ def test_our_firmware_version_in_software_line():
 
     pinned = firmware_pin.OWN["ssc30kq"]["version"]
     now = cf.parse_features(answers(release=(0, OURS_RELEASE.format(v=pinned))))
-    assert cf.software_text(now) == f"наша {pinned.split('-')[0]} · перевірена"
+    assert cf.software_text(now) == f"Uhiles {pinned.split('-')[0]} · перевірена"
     old = cf.parse_features(answers(release=(0, OURS_RELEASE.format(v="0.1.0-abc"))))
-    assert cf.software_text(old).startswith("наша 0.1.0 · є нова v")
+    assert cf.software_text(old).startswith("Uhiles 0.1.0 · є нова v")
     assert cf.software_text(cf.parse_features(answers())) == "", "the official firmware: camera facts name it"

@@ -72,7 +72,7 @@ def command(camera, line: str) -> str:
         password = " ".join(words[1:]).strip()
         return "Пароль задано." if camera.claim(password) else "Не вийшло: пароль вже задано або коротший за 8."
     if head in ("прошити", "flash"):
-        kind = firmware.OURS if len(words) > 1 and words[1].lower() in ("наша", "ours", "uhyliant") else None
+        kind = firmware.OURS if len(words) > 1 and words[1].lower() in ("наша", "ours", "uhyliant", "uhiles") else None
         if kind is None and not (len(words) > 1 and words[1].lower() in ("офіційна", "official")):
             return "прошити наша | прошити офіційна"
         camera.flash(kind or firmware.OFFICIAL)

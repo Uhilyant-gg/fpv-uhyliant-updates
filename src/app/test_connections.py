@@ -136,7 +136,7 @@ def test_address_types_need_an_address(runtime, tmp_path):
     assert runtime.canFly("c1")
     assert runtime.addressFor("c1", "starlink") == "2001:db8::10"
     assert json.loads((tmp_path / "c.json").read_text()) == {
-        "c1": {"starlink": "2001:db8::10", "starlinkSource": "manual"}
+        "c1": {"chosen": "starlink", "starlink": "2001:db8::10", "starlinkSource": "manual"}
     }
 
 
@@ -257,7 +257,9 @@ def test_zerotier_camera_reachable_directly(zt_runtime, tmp_path):
     assert zt_runtime.canFly("c1")
     assert zt_runtime.host_for({"id": "c1", "host": "192.168.1.10"}) == CAMERA_ZT
     saved = json.loads((tmp_path / "c.json").read_text())
-    assert saved == {"c1": {"ztNetwork": "8056c2e21c000001", "ztNode": "89e92ceee5", "ztSource": "manual"}}
+    assert saved == {
+        "c1": {"chosen": "cloud", "ztNetwork": "8056c2e21c000001", "ztNode": "89e92ceee5", "ztSource": "manual"}
+    }
     assert cp.ConnectionStore(tmp_path / "c.json").load() == saved
 
 
@@ -624,10 +626,10 @@ def test_our_firmware_is_read_once_while_its_video_plays(inspect_runtime):
     rt.pauseListening()
     closed.clear()
     rt.clock.now += 5
-    rt.facts = dict(FACTS, firmware="Наша прошивка", variant="uhyliant", version="0.2.0-a1261e7")
+    rt.facts = dict(FACTS, firmware="Uhiles", variant="uhyliant", version="0.2.0-a1261e7")
     rt.refresh()
     assert len(rt.calls) == 1 and closed == [True], "read once, the session closed after it"
-    assert rt.cameraFacts["c1"]["summary"].startswith("Наша прошивка 0.2.0-a1261e7")
+    assert rt.cameraFacts["c1"]["summary"].startswith("Uhiles 0.2.0-a1261e7")
     rt.clock.now += 5
     rt.refresh()
     assert len(rt.calls) == 1, "known now: left alone while the video plays"
@@ -1216,3 +1218,22 @@ def test_our_camera_uses_the_public_address_only_when_the_pilot_chose_it(tmp_pat
     rt.select("c1", "static")
     rt.refresh()
     assert calls[-1] == ("192.168.1.10", "203.0.113.7", 5600)
+
+
+def test_the_connection_the_pilot_chose_comes_back_after_a_restart(runtime, tmp_path):
+    """Owner, 2026-12-08: the station remembers everything; the choice is only noted at start (nothing joined)."""
+    runtime.select("c1", "starlink")
+    prober = Prober()
+    again = ConnectionsRuntime(FakeDevices(), cp.ConnectionStore(tmp_path / "c.json"), prober=prober, run_async=False)
+    assert again.selected == {"c1": "starlink"}
+    assert prober.calls == [], "nothing is checked or set up just because it was remembered"
+    again.refresh()
+    assert again.selected == {"c1": "starlink"}, "a remembered choice is not replaced by the first that answers"
+
+
+def test_a_choice_whose_address_is_cleared_is_forgotten(runtime, tmp_path):
+    runtime.setAddress("c1", "static", "93.170.12.5")
+    runtime.select("c1", "static")
+    runtime.clearAddress("c1", "static")
+    again = ConnectionsRuntime(FakeDevices(), cp.ConnectionStore(tmp_path / "c.json"), prober=Prober(), run_async=False)
+    assert again.selected == {}

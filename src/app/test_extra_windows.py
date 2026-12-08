@@ -212,7 +212,7 @@ def test_the_map_is_a_window_that_spends_no_bitrate(tmp_path):
     rt, _ = make(tmp_path)
     assert rt.open("map") == 0
     w = rt.windows[0]
-    assert w["kind"] == "map" and w["name"] == "Карта" and w["url"] == ""
+    assert w["kind"] == "map" and w["name"] == "Мапа" and w["url"] == ""
     assert rt._runtimes[0].url == "", "no video stream was started for the map"
     rt.close(0)
     assert rt._runtimes[0].stopped == 0
@@ -436,3 +436,95 @@ def test_a_dragged_window_sticks_to_its_neighbour(tmp_path):
     wa = rt.windows[a]
     p = rt.snapped(b, wa["x"] + 0.004, wa["y"] + rt._height(wa["w"]) + 0.006 + 0.01, 0.3)
     assert abs(p["x"] - wa["x"]) < 1e-9 and abs(p["y"] - (wa["y"] + rt._height(wa["w"]) + 0.006)) < 1e-9
+
+
+def restart(tmp_path, devices=None):
+    """The station started again: a new runtime on the same file."""
+    devices = devices or Devices()
+    return ExtraWindowsRuntime(devices, Workspace(), tmp_path / "windows.json", runtime_factory=lambda: Runtime(True))
+
+
+def shown(rt):
+    return sorted(
+        (w["streamId"], round(w["x"], 4), round(w["y"], 4), round(w["w"], 4), w["fullscreen"], w["detached"])
+        for w in rt.windows
+        if w["open"]
+    )
+
+
+def test_the_last_session_comes_back_after_a_restart(tmp_path):
+    """Owner, 2026-12-08: «станція має пам'ятати, як вікна були розташовані в останній сесії»."""
+    rt, _ = make(tmp_path)
+    zone, thermal, map_ = rt.open("zone"), rt.open("thermal"), rt.open("map")
+    rt.place(thermal, 0.05, 0.05, 0.25)
+    rt.setDetached(map_, True)
+    rt.setFullscreen(zone, True)
+    before = shown(rt)
+    again = restart(tmp_path)
+    assert again.openCount == 0, "nothing opens before the flight screen"
+    assert again.restoreSession() == 3
+    assert shown(again) == before
+    assert again.restoreSession() == 0, "already open: nothing twice"
+
+
+def test_a_window_the_pilot_closed_stays_closed(tmp_path):
+    rt, _ = make(tmp_path)
+    rt.open("zone")
+    rt.close(rt.open("map"))
+    again = restart(tmp_path)
+    again.restoreSession()
+    assert [w["streamId"] for w in again.windows if w["open"]] == ["zone"]
+    rt.closeAll()  # «Тільки основне відео»
+    third = restart(tmp_path)
+    assert third.restoreSession() == 0 and third.openCount == 0
+
+
+def test_a_disconnect_keeps_the_session(tmp_path):
+    rt, devices = make(tmp_path)
+    rt.open("zone")
+    rt.open("thermal")
+    before = shown(rt)
+    rt.suspend()  # the drone disconnected
+    assert rt.openCount == 0
+    assert rt.restoreSession() == 2 and shown(rt) == before
+    devices.activeId = "c2"  # another camera: its own windows (none), then back
+    devices.changed.emit()
+    assert rt.openCount == 0
+    devices.activeId = "c1"
+    devices.changed.emit()
+    assert shown(rt) == before, "back to the camera: its windows again"
+
+
+def test_a_session_from_a_bigger_screen_fits_without_overlaps(tmp_path):
+    rt, _ = make(tmp_path)
+    rt._write_camera(
+        {
+            "session": [
+                {"streamId": "thermal", "x": 0.7, "y": 0.0, "w": 0.3},
+                {"streamId": "cam2", "x": 0.7, "y": 0.6, "w": 0.3},
+                {"streamId": "zone", "x": 0.69, "y": 0.3, "w": 0.32},
+            ]
+        }
+    )
+    rt.setAspect(0.8)  # a narrow, tall screen now: the saved places no longer fit
+    assert rt.restoreSession() == 3 and no_overlaps(rt)
+    for w in rt.windows:
+        if w["open"]:
+            assert 0 <= w["x"] and w["x"] + w["w"] <= 1.0001 and w["y"] >= 0
+
+
+def test_zooms_come_back_with_the_camera(tmp_path):
+    """The main video's wheel zoom per camera and a stream window's zoom in the session (owner, 2026-12-08)."""
+    rt, _ = make(tmp_path)
+    assert rt.mainZoom == {"f": 1.0, "rx": 0.0, "ry": 0.0}
+    rt.setMainZoom(3.0, 0.2, 0.5)
+    thermal = rt.open("thermal")
+    rt.setWindowZoom(thermal, 2.5, 0.1, 0.3)
+    rt.setWindowZoom(rt.open("zone"), 4.0, 0.0, 0.0)  # the zone keeps its own zoom
+    again = restart(tmp_path)
+    assert again.mainZoom == {"f": 3.0, "rx": 0.2, "ry": 0.5}
+    again.restoreSession()
+    zooms = {w["streamId"]: w["zoom"] for w in again.windows if w["open"]}
+    assert zooms == {"thermal": {"f": 2.5, "rx": 0.1, "ry": 0.3}, "zone": None}
+    rt.setWindowZoom(thermal, 1.0, 0.0, 0.0)  # back to 1×: nothing kept
+    assert "zoom" not in restart(tmp_path)._camera_data()["session"][0]

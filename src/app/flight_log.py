@@ -251,6 +251,7 @@ class FlightLog:
         self._events.close()
         summary = summarize(self.samples, self.events, self.header.get("started", ""), ended, self.elapsed())
         summary["camera"] = self.header.get("camera", "")
+        summary["cameraId"] = self.header.get("cameraId", "")  # «Втрачено» in the summary (owner, 2026-12-08)
         summary["folder"] = str(self.folder)
         (self.folder / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=1), encoding="utf-8")
         text = [f"Політ {self.header.get('started', '')} · {self.header.get('camera', '')}", ""] + summary_lines(

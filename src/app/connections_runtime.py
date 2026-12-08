@@ -154,7 +154,9 @@ class ConnectionsRuntime(QObject):
         self._prober = prober
         self._run_async = run_async
         self._addresses = store.load()
-        self._selected: dict[str, str] = {}
+        # The connection the pilot chose last time, per camera (owner, 2026-12-08: the station remembers
+        # everything); only noted, nothing is joined or set up until the camera is checked as usual.
+        self._selected: dict[str, str] = {d: a["chosen"] for d, a in self._addresses.items() if a.get("chosen")}
         self._statuses: dict[str, dict[str, dict]] = {}
         self._in_flight: set[tuple[str, str]] = set()
         self._probed.connect(self._apply_probe)
@@ -395,6 +397,7 @@ class ConnectionsRuntime(QObject):
         if kind not in cp.TYPES or device_id not in self._statuses:
             return False
         self._selected[device_id] = kind
+        self._keep_choice(device_id, kind)
         self.changed.emit()
         if kind == "static" and self._ours(device_id) and self._by_station(self._addresses.get(device_id, {})):
             # Our firmware keeps «Адреса станції» fresh only while it is chosen (_pushed): looked at again now.
@@ -415,6 +418,26 @@ class ConnectionsRuntime(QObject):
             self._probe(device_id, kind)
             self._auto_setup(device_id)
         return True
+
+    def _keep_choice(self, device_id, kind):
+        """The pilot's chosen connection, written next to the camera's addresses (None: forgotten)."""
+        entry = self._addresses.get(device_id, {})
+        if entry.get("chosen") == kind:
+            return
+        if kind:
+            self._addresses[device_id] = {**entry, "chosen": kind}
+        elif "chosen" in entry:
+            entry = {k: v for k, v in entry.items() if k != "chosen"}
+            if entry:
+                self._addresses[device_id] = entry
+            else:
+                self._addresses.pop(device_id, None)
+        else:
+            return
+        try:
+            self._store.save(self._addresses)
+        except OSError:
+            pass  # chosen for this run; only not remembered
 
     @Slot(str, str, result=str)
     def addressFor(self, device_id, kind):
@@ -478,6 +501,7 @@ class ConnectionsRuntime(QObject):
         self._store.save(self._addresses)
         if self._selected.get(device_id) == "cloud" and "ztNetwork" not in addresses:
             self._selected.pop(device_id)
+            self._keep_choice(device_id, None)
         self._rebuild()
         self.refresh()
         return True
@@ -525,6 +549,7 @@ class ConnectionsRuntime(QObject):
             self._store.save(self._addresses)
             if self._selected.get(device_id) == kind:
                 self._selected.pop(device_id)
+                self._keep_choice(device_id, None)
             self._rebuild()
 
     @Slot(str, result=bool)
@@ -671,7 +696,7 @@ class ConnectionsRuntime(QObject):
             for kind in cp.TYPES:
                 if ours and (kind == "starlink" or (kind == "cloud" and self._wireguard is None)):
                     # No RTSP to pull from its address; no ZeroTier in our firmware, only WireGuard.
-                    entry[kind] = cp.status_entry("unsupported", None, "не для нашої прошивки")
+                    entry[kind] = cp.status_entry("unsupported", None, "не для прошивки Uhiles")
                 elif ours and kind == "cloud" and not self._host(device_id, kind):
                     entry[kind] = cp.status_entry("unconfigured", None, "WireGuard: " + self._wg_hint())
                 elif kind == "cloud" and self._zerotier is None and not (ours and self._wireguard is not None):

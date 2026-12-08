@@ -205,7 +205,7 @@ Item {
        visible: root.openKey === "channel" && typeof starlinkDish !== "undefined" && starlinkDish !== null && starlinkDish.available
        height: 28; font.pixelSize: 12; flat: true; text: "Антена Starlink ›"
        onClicked: root.openStarlink()
-       HoverHint { text: "Відкрити панель Starlink: усі дані антени й карта неба." }
+       HoverHint { text: "Відкрити панель Starlink: усі дані антени й мапа неба." }
       }
       Button {
        objectName: "connectionMeasureDelay"

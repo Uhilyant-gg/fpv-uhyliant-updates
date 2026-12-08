@@ -65,11 +65,25 @@ ApplicationWindow {
         sideSheets = order.slice(order.length - Math.min(order.length, fits));
         for (var i = 0; i < older.length; i++)
             older[i].close();
+        w.rememberSheets();
     }
     function sideSheetClosed(sheet) {
         sideSheets = sideSheets.filter(function (s) {
             return s !== sheet;
         });
+        w.rememberSheets();
+    }
+    // The station remembers the screen as the pilot left it (owner, 2026-12-08): what the flight screen had open
+    // comes back when it opens again, also after a restart. Never what the station itself closes on the way out.
+    readonly property var prefs: typeof uiPreferences !== "undefined" && uiPreferences !== null ? uiPreferences : null
+    property bool closingDown: false
+    property bool restoringScreen: false
+    function rememberSheets() {
+        if (!prefs || closingDown || restoringScreen || pages.currentIndex !== 1)
+            return;
+        prefs.remember("openSheets", sideSheets.map(function (s) {
+            return s.objectName;
+        }));
     }
     // A block on the flight bar opens its window and closes it again on a second click.
     function toggleSheet(sheet) {
@@ -78,9 +92,38 @@ ApplicationWindow {
         else
             sheet.open();
     }
+    // The flight screen opens: the side windows, the hidden flight bar and the main video's own Windows window as
+    // they were. Settings that act on the drone (control over IP, recording, LIVE) are never among them.
+    function restoreFlightScreen() {
+        if (!prefs)
+            return;
+        var ui = prefs.ui;
+        w.restoringScreen = true;
+        var sheets = {
+            "videoPresetsPopup": videoPresetsPopup,
+            "hardwarePopup": hardwarePopup,
+            "controllerSidePopup": controllerSidePopup,
+            "connectionPopup": connectionPopup,
+            "starlinkPopup": starlinkPopup
+        };
+        var names = ui.openSheets || [];
+        for (var i = 0; i < names.length; i++)
+            if (sheets[names[i]] && !sheets[names[i]].opened)
+                sheets[names[i]].open();
+        w.restoringScreen = false;
+        if (!w.videoFull && ui.flightBarHidden === true)
+            w.flightBarHidden = true;
+        if (!w.setupMode && ui.mainDetached === true && Qt.application.screens.length > 1)
+            w.primaryDetached = true;
+    }
+    onClosing: closingDown = true
+    onPrimaryDetachedChanged: if (prefs && !closingDown && !restoringScreen && pages.currentIndex === 1 && !setupMode)
+        prefs.remember("mainDetached", primaryDetached)
     onSetupModeChanged: {
         w.mainSource = -1;
         extraWindows.setDemo(setupMode);
+        if (setupMode || w.connected)
+            extraWindows.restoreSession();
     }
     // Setting up the flight screen: only the OSD gets still sample numbers (setup_screen.py); everything else
     // (the flight bar, «Зв’язок», «Обладнання», the map) shows what the station really has (owner, 2026-12-05).
@@ -165,13 +208,16 @@ ApplicationWindow {
         stopPrimary();
         setPip(false);
         devicesModel.setActive(id);
+        mainZoom.showView(extraWindows.mainZoom);  // this camera's zoom as the pilot left it
         timelineRuntime.recordEvent("camera-selected");
         streamWorkspace.autoSelect();
         if (devicesModel.activeName !== "" && streamWorkspace.state.primaryId !== "")
             startSelected();
     }
     function disconnectDevice() {
+        w.restoringScreen = true;  // the station puts it back: the pilot's choice stays for the next flight
         primaryDetached = false;
+        w.restoringScreen = false;
         secondaryDetached = false;
         stopPrimary();
         setPip(false);
@@ -286,11 +332,17 @@ ApplicationWindow {
         account.setInFlight(connected);
         if (!connected) {
             dvrRuntime.stop();
-            extraWindows.closeAll();
+            extraWindows.suspend();  // the windows come back as they were when the drone is here again
             w.mainSource = -1;
             connectionsRuntime.resumeListening();
-        } else
+        } else {
             connectionsRuntime.pauseListening();
+            // The flight screen as the pilot left it last time (owner, 2026-12-08), also after a restart.
+            if (!setupMode) {
+                extraWindows.restoreSession();
+                mainZoom.showView(extraWindows.mainZoom);
+            }
+        }
     }
     function attachDvrSink() {
         var sink = player.videoOutput ? player.videoOutput.videoSink : null;
@@ -742,10 +794,15 @@ ApplicationWindow {
             w.enterVideoFull();
     }
     // Left another way (the panel shown again with F10 or «▾ Панель», the window made smaller): no longer on.
-    onFlightBarHiddenChanged: if (w.videoFull && !w.flightBarHidden) {
-        w.videoFull = false;
-        w.videoFullBefore = null;
-        w.rememberVideoFull(false);
+    onFlightBarHiddenChanged: {
+        if (w.videoFull && !w.flightBarHidden) {
+            w.videoFull = false;
+            w.videoFullBefore = null;
+            w.rememberVideoFull(false);
+        }
+        // The pilot's own choice (F10, «▾ Панель»); «На весь екран» hides it as part of itself.
+        if (!w.videoFull && w.prefs && !w.closingDown)
+            w.prefs.remember("flightBarHidden", w.flightBarHidden);
     }
     // Arranging the OSD on the flight screen (sidebar "OSD"): drag elements, they stick to each other.
     property bool osdMoving: false
@@ -1029,8 +1086,6 @@ ApplicationWindow {
                 screenCount: Qt.application.screens.length
                 onMoveToScreenRequested: w.moveToNextScreen()
                 onOpenOsdSettings: w.openOsdSettings()
-                onLostRequested: if (!w.setupMode)
-                    lostConfirm.open()
                 onLeaveFlight: {
                     if (w.setupMode)
                         setupScreen.stop();
@@ -1290,6 +1345,16 @@ ApplicationWindow {
                         onPicked: function (fx, fy) {
                             extraWindows.setZone(fx, fy);
                         }
+                        // Remembered per camera (owner, 2026-12-08), a moment after the wheel stops.
+                        onTargetFactorChanged: mainZoomSave.restart()
+                        onRxChanged: mainZoomSave.restart()
+                        onRyChanged: mainZoomSave.restart()
+                        Timer {
+                            id: mainZoomSave
+                            interval: 500
+                            onTriggered: if (w.connected && !w.setupMode && !w.closingDown)
+                                extraWindows.setMainZoom(mainZoom.targetFactor, mainZoom.rx, mainZoom.ry)
+                        }
                     }
                     // The link is lost: the very last frame stays under the OSD instead of black (the banner says so).
                     Image {
@@ -1538,6 +1603,7 @@ ApplicationWindow {
                     fcFrame: fcOsd.frame
                     fcColumns: fcOsd.columns
                     fcRows: fcOsd.rows
+                    fcLook: station.osdFcLook
                     // The controller's OSD covers the main video's picture (a window swapped onto the big screen:
                     // the whole area).
                     videoItem: videoOut.box ? null : (w.setupMode ? setupPicture : videoOut)
@@ -2183,6 +2249,8 @@ ApplicationWindow {
         function onCurrentIndexChanged() {
             if (pages.currentIndex === 1 && !w.videoFull && typeof uiPreferences !== "undefined" && uiPreferences !== null && uiPreferences.videoFullScreen === true)
                 w.enterVideoFull();
+            if (pages.currentIndex === 1)
+                w.restoreFlightScreen();
         }
     }
     function moveToNextScreen() {
@@ -2253,6 +2321,7 @@ ApplicationWindow {
                     Layout.preferredHeight: theme.target
                     onClicked: {
                         quitConfirm.close();
+                        w.closingDown = true;
                         w.close();
                     }
                     background: Rectangle {
@@ -2272,14 +2341,21 @@ ApplicationWindow {
         anchors.centerIn: Overlay.overlay
         title: "Дрон втрачено?"
         standardButtons: Dialog.Cancel
-        readonly property string deviceId: devicesModel.activeId
+        // The camera that flew (owner, 2026-12-08: «Втрачено» is in «Підсумок польоту», after the flight screen).
+        property string deviceId: ""
+        property string deviceName: ""
+        function ask(id, name) {
+            deviceId = id;
+            deviceName = name;
+            open();
+        }
         Column {
             spacing: 14
             width: 420
             Text {
                 objectName: "lostConfirmText"
                 width: parent.width
-                text: "Камера «" + (devicesModel.activeName || "") + "» піде в архів як втрачена. Станція сама:\n• зупинить керування дроном через станцію;\n• запише останню точку дрона, хто й коли натиснув;\n• прибере камеру з мережі групи й перестане приймати її відео;\n• більше не підключатиметься до неї.\nПовернути камеру можна з архіву (її варто перепрошити)."
+                text: "Камера «" + (lostConfirm.deviceName || "") + "» піде в архів як втрачена. Станція сама:\n• зупинить керування дроном через станцію;\n• запише останню точку дрона, хто й коли натиснув;\n• прибере камеру з мережі групи й перестане приймати її відео;\n• більше не підключатиметься до неї.\nПовернути камеру можна з архіву (її варто перепрошити)."
                 color: fg
                 wrapMode: Text.Wrap
             }
@@ -2289,8 +2365,9 @@ ApplicationWindow {
                 onClicked: {
                     var id = lostConfirm.deviceId;
                     lostConfirm.close();
-                    cameraLost.markLost(id);  // first: the drone's last position is still on the track
-                    disconnectDevice();
+                    cameraLost.markLost(id);  // the drone's last position: kept from the flight
+                    if (connected && devicesModel.activeId === id)
+                        disconnectDevice();
                     homePanel.openArchive();  // the archive card says what was done
                 }
                 contentItem: Text {
@@ -2412,6 +2489,32 @@ ApplicationWindow {
                 }
                 Item {
                     Layout.fillWidth: true
+                }
+                // «Втрачено» (owner, 2026-12-08): here, after the flight, not on the flight bar.
+                Button {
+                    objectName: "flightSummaryLost"
+                    readonly property string cameraId: blackBox.lastSummary.cameraId || ""
+                    visible: cameraId !== "" && !devicesModel.archivedItems.some(function (d) { return d.id === cameraId; })
+                    text: "⚠ Втрачено"
+                    font.bold: true
+                    onClicked: {
+                        flightSummaryPopup.close();
+                        lostConfirm.ask(cameraId, blackBox.lastSummary.camera || "");
+                    }
+                    contentItem: Text {
+                        text: parent.text
+                        font: parent.font
+                        color: "white"
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                    background: Rectangle {
+                        radius: 7
+                        color: parent.hovered ? Qt.darker(theme.bad, 1.2) : theme.bad
+                    }
+                    HoverHint {
+                        text: "Дрон втрачено: станція спершу перепитає, потім зупинить керування через станцію, запише останню точку польоту, відправить камеру в архів і закриє їй доступ."
+                    }
                 }
                 Button {
                     objectName: "flightSummaryClose"

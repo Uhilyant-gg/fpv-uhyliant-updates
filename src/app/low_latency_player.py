@@ -714,9 +714,11 @@ class FrameMirror(QObject):
 
     Nothing is decoded or received again: the same decoded frame (shared, not copied) goes into the other output,
     which may be in another Windows window (a second display). `source` and `target` are a VideoOutput or its
-    QVideoSink.
+    QVideoSink. `mirrored(startTime)` says which frame (its time, µs) went in: the zone's cut takes the place found
+    in that very frame (zone_tracker.showFrame).
     """
 
+    mirrored = Signal("qint64", arguments=["startTime"])
     sourceChanged = Signal()
     targetChanged = Signal()
     activeChanged = Signal()
@@ -742,6 +744,12 @@ class FrameMirror(QObject):
         if sink is self._frame_tap.sink:
             return
         self._frame_tap.watch(sink)  # only the newest frame waits (frame_tap)
+        if sink is None:
+            # Stopped: the target keeps no mirrored frame (a window reused for the map or another stream never
+            # shows the zone's last picture).
+            target = self._sink_of(self._target)
+            if target is not None:
+                target.setVideoFrame(QVideoFrame())
         if sink is not None:
             frame = sink.videoFrame()
             if frame.isValid():
@@ -752,6 +760,7 @@ class FrameMirror(QObject):
         target = self._sink_of(self._target)
         if target is not None and target is not self._frame_tap.sink:
             target.setVideoFrame(frame)
+            self.mirrored.emit(int(frame.startTime()))
 
     def _get_source(self):
         return self._source
