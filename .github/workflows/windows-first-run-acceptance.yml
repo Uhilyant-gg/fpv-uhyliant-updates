@@ -6,6 +6,7 @@ on:
       - 'src/app/**'
       - 'src/requirements.txt'
       - 'tools/build_icon.py'
+      - 'tools/slim_package.py'
       - 'assets/**'
       - 'test/release-public-key.pem'
       - '.github/workflows/windows-first-run-acceptance.yml'
@@ -15,6 +16,7 @@ on:
       - 'src/app/**'
       - 'src/requirements.txt'
       - 'tools/build_icon.py'
+      - 'tools/slim_package.py'
       - 'assets/**'
       - 'test/release-public-key.pem'
       - '.github/workflows/windows-first-run-acceptance.yml'
@@ -47,7 +49,18 @@ jobs:
         run: |
           $qmlArgs = Get-ChildItem src\app\*.qml | Sort-Object Name | ForEach-Object { @('--add-data', "$($_.FullName);.") }
           python -m pip install ziglang; python tools/build_agent.py; if ($LASTEXITCODE -ne 0) { throw 'Camera agent build failed' }
-          & .\.venv\Scripts\pyinstaller --noconfirm --clean --onedir --windowed --name FPV-Uhyliant-First-Run --paths src/app @qmlArgs --add-data "src/app/setup-field.jpg;." --add-data "src/app/setup-field-thermal.jpg;." --add-data "src/app/fpv-uhyliant.png;." --add-data "src/app/fpv-uhyliant.ico;." --add-data "src/app/security;security" --add-data "src/app/shaders;shaders" --add-data "src/app/radio;radio" --add-data "src/app/flashart;flashart" --add-data "src/app/agent;agent" --hidden-import PySide6.QtQml --hidden-import PySide6.QtQuick --hidden-import PySide6.QtQuickControls2 --hidden-import PySide6.QtLocation --hidden-import PySide6.QtPositioning --hidden-import PySide6.QtMultimedia --hidden-import PySide6.QtSerialPort --hidden-import pymavlink --hidden-import pymavlink.mavutil --hidden-import paramiko --collect-all PySide6.QtMultimedia --collect-all pymavlink --collect-all paramiko --hidden-import av --collect-all av --collect-submodules numpy src/app/main.py
+          & .\.venv\Scripts\pyinstaller --noconfirm --clean --onedir --windowed --exclude-module PIL --exclude-module lxml --exclude-module tkinter --name FPV-Uhyliant-First-Run --paths src/app @qmlArgs --add-data "src/app/setup-field.jpg;." --add-data "src/app/setup-field-thermal.jpg;." --add-data "src/app/fpv-uhyliant.png;." --add-data "src/app/fpv-uhyliant.ico;." --add-data "src/app/security;security" --add-data "src/app/shaders;shaders" --add-data "src/app/radio;radio" --add-data "src/app/flashart;flashart" --add-data "src/app/agent;agent" --hidden-import PySide6.QtQml --hidden-import PySide6.QtQuick --hidden-import PySide6.QtQuickControls2 --hidden-import PySide6.QtLocation --hidden-import PySide6.QtPositioning --hidden-import PySide6.QtMultimedia --hidden-import PySide6.QtSerialPort --hidden-import pymavlink --hidden-import pymavlink.mavutil --hidden-import paramiko --collect-all PySide6.QtMultimedia --collect-all pymavlink --collect-all paramiko --hidden-import av --collect-all av --collect-submodules numpy src/app/main.py
+      - name: Take out what the station never loads (as the release does)
+        shell: pwsh
+        run: |
+          .\.venv\Scripts\python tools\slim_package.py dist\FPV-Uhyliant-First-Run
+          if ($LASTEXITCODE -ne 0) { throw 'Slimming the package failed' }
+          $exe = Resolve-Path 'dist\FPV-Uhyliant-First-Run\FPV-Uhyliant-First-Run.exe'
+          foreach ($check in '--smoke-test', '--mavlink-self-test') {
+            $p = Start-Process -FilePath $exe -ArgumentList $check -PassThru
+            if (-not $p.WaitForExit(60000)) { Stop-Process -Id $p.Id -Force; throw "$check did not finish" }
+            if ($p.ExitCode -ne 0) { throw "$check failed: $($p.ExitCode)" }
+          }
       - name: The flight map plugin is in the package
         # Without Qt's OpenStreetMap plugin the flight map stays empty (2.0.29 shipped without it).
         shell: pwsh
