@@ -45,3 +45,13 @@ class SourceText(str):
 
 def read_source(path: str | Path) -> SourceText:
     return SourceText(Path(path).read_text(encoding="utf-8"))
+
+
+# The station's start: main.py and the parts it builds the runtimes in (startup_objects → startup_cameras →
+# startup_flight → startup_context). Policy tests about the start read them together.
+STARTUP_FILES = ('main.py', 'startup_objects.py', 'startup_cameras.py', 'startup_flight.py', 'startup_context.py')
+
+
+def startup_text(root: Path | None = None) -> str:
+    root = root or Path(__file__).resolve().parent
+    return '\n'.join((root / name).read_text(encoding='utf-8') for name in STARTUP_FILES)

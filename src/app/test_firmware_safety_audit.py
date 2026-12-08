@@ -1,4 +1,4 @@
-from source_text import read_source
+from source_text import read_source, startup_text
 import unittest
 from pathlib import Path
 
@@ -31,7 +31,7 @@ class Tests(unittest.TestCase):
         self.assertIn('FirmwareUpdateLifecycle', session)
 
     def test_application_startup_keeps_destructive_transport_disabled(self):
-        text = read_source(self.root / 'main.py')
+        text = startup_text(self.root)
         self.assertNotIn('AuthenticatedCameraTransport(', text)
         self.assertNotIn('ExistingSshTransport(', text)
         self.assertNotIn('configure_transport(', text)

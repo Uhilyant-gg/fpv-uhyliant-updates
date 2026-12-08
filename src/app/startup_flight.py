@@ -1,0 +1,383 @@
+"""The station's start, part 3: the flight (broadcast video, «Авто», the black box and the flight recorder, map,
+wind, landing zone, link test, reports, preflight check, «Заборона арму»)."""
+
+from app_paths import PERSONAL_DATA
+from startup_objects import publish
+from version import VERSION, WINDOW_TITLE
+
+
+def broadcast_video_available(player_state, link_lost):
+    """Pushed UDP video keeps the player «playing» when packets stop: the link monitor says it is lost."""
+    return str(player_state) == 'playing' and not link_lost
+
+
+def build(rt):
+    (
+        DATA,
+        app,
+        broadcast,
+        camera_agent,
+        camera_audio,
+        camera_features,
+        camera_flash,
+        camera_lost,
+        camera_prepare,
+        connections,
+        controller_actions,
+        d,
+        diag,
+        dish_shell,
+        dvr_runtime,
+        extra_windows,
+        fc_link,
+        flight_alerts,
+        fwsession,
+        group,
+        key_frame,
+        link_doctor,
+        link_monitor,
+        pc_network,
+        starlink_dish,
+        telemetry,
+        v,
+        video_fec,
+        video_preset_runtime,
+        wireguard_hub,
+        x,
+    ) = (
+        rt.DATA,
+        rt.app,
+        rt.broadcast,
+        rt.camera_agent,
+        rt.camera_audio,
+        rt.camera_features,
+        rt.camera_flash,
+        rt.camera_lost,
+        rt.camera_prepare,
+        rt.connections,
+        rt.controller_actions,
+        rt.d,
+        rt.diag,
+        rt.dish_shell,
+        rt.dvr_runtime,
+        rt.extra_windows,
+        rt.fc_link,
+        rt.flight_alerts,
+        rt.fwsession,
+        rt.group,
+        rt.key_frame,
+        rt.link_doctor,
+        rt.link_monitor,
+        rt.pc_network,
+        rt.starlink_dish,
+        rt.telemetry,
+        rt.v,
+        rt.video_fec,
+        rt.video_preset_runtime,
+        rt.wireguard_hub,
+        rt.x,
+    )
+
+    def sync_broadcast_video():
+        # The broadcast never opens its own connection to the camera: it encodes the main player's
+        # frames (or the composed flight screen) and keeps going through a lost signal.
+        # A frozen frame is never sent as live: with lost packets the viewers get «Немає сигналу з дрона».
+        broadcast.setVideoAvailable(broadcast_video_available(v.state, link_monitor.lost))
+
+    v.changed.connect(sync_broadcast_video)
+    link_monitor.changed.connect(sync_broadcast_video)
+
+    def feed_auto():
+        # Once a second in flight: how the link behaves, for the "Auto" video preset.
+        device_id = d.activeId
+        kind = connections.selected.get(device_id, '')
+        status = connections.statuses.get(device_id, {}).get(kind, {})
+        details = link_doctor.details
+        video_preset_runtime.observe(
+            {
+                'lost': link_monitor.lost,
+                'lossPct': details.get('lossPct', 0),
+                'jitterMs': details.get('jitterMs', 0),
+                'latencyMs': status.get('latencyMs'),
+                'smoothingMs': details.get('smoothingMs', 0),
+            }
+        )
+        key_frame.observe(0 if link_monitor.lost else details.get('lossPct', 0))
+
+    link_doctor.changed.connect(feed_auto)
+    from flight_log import BlackBoxRuntime
+
+    def flight_sample():
+        # Once a second in flight: what the station sees, for the black box.
+        device_id = d.activeId
+        kind = connections.selected.get(device_id, '')
+        status = connections.statuses.get(device_id, {}).get(kind, {})
+        details = link_doctor.details
+        tel = telemetry.telemetry or {}
+        dish = starlink_dish.status if starlink_dish.available else {}
+        sample = {
+            'fps': link_monitor.fps,
+            'lost': link_monitor.lost,
+            'frameSize': link_monitor.frameSize,
+            'latencyMs': status.get('latencyMs'),
+            'verdictLevel': link_doctor.level,
+            'verdictCode': link_doctor.code,
+            'verdictText': link_doctor.text if link_doctor.level != 'ok' else '',
+            'preset': video_preset_runtime.label,
+            'recording': dvr_runtime.recording,
+            'windows': extra_windows.openCount,
+            'sound': camera_audio.playing,
+            'autoReason': video_preset_runtime.autoReason,
+        }
+        if group.serverPingMs > 0:
+            sample['serverPingMs'] = group.serverPingMs
+        extra = [w.get('fps', 0) for w in extra_windows.windows if w.get('open') and w.get('kind') == 'video']
+        if extra:
+            sample['extraFps'] = extra
+        if wind_runtime.available:
+            sample['windMs'] = wind_runtime.wind.get('speedMs')
+            sample['windFromDeg'] = wind_runtime.wind.get('fromDeg')
+        # The flight alerts on now: each new one is a cause in «Підсумок польоту» (flight_verdict).
+        sample['alerts'] = {
+            a['code']: {'level': a.get('level', ''), 'text': a.get('text', '')} for a in flight_alerts.alerts
+        }
+        for key in ('lossPct', 'jitterMs', 'kbps', 'smoothingMs', 'internet', 'hiddenFrames', 'frozenMs'):
+            if key in details:
+                sample[key] = details[key]
+        for key in (
+            'armed',
+            'flightMode',
+            'batteryVoltage',
+            'batteryRemaining',
+            'altitude',
+            'groundSpeed',
+            'heading',
+            'satellites',
+            'homeDistance',
+            'linkQuality',
+            'roll',
+            'pitch',
+        ):
+            if tel.get(key) is not None:
+                sample[key] = tel[key]
+        if dish:
+            sample['starlinkLatencyMs'] = dish.get('latencyMs')
+            sample['starlinkDropPct'] = dish.get('dropPct')
+            sample['starlinkObstructed'] = bool(dish.get('currentlyObstructed'))
+        return sample
+
+    def flight_header():
+        device_id = d.activeId
+        kind = connections.selected.get(device_id, '')
+        label = next((t['label'] for t in connections.types if t.get('key') == kind), kind)
+        return {'camera': d.activeName, 'cameraId': device_id, 'link': label, 'station': WINDOW_TITLE}
+
+    # The full flight recorder (owner, 2026-12-08, «А»): 10×/s, a cheap dict here, JSON + gzip in its own thread.
+    import flight_recorder
+    import low_latency_player
+    import psutil
+
+    station_process = psutil.Process()
+    station_process.cpu_percent(None)
+
+    def recorder_sample(slow):
+        device_id = d.activeId
+        link = camera_agent.link
+        tel = telemetry.telemetry or {}
+        age = controller_actions.channelsAge()
+        sample = {
+            'fps': link_monitor.fps,
+            'lost': link_monitor.lost if link_monitor.watching else None,
+            'held': link_monitor.held,
+            'ctrl': (link.get('state') or 'silent')
+            if link.get('on') and link.get('answering')
+            else ('silent' if link.get('on') else 'off'),
+            'ctrlAgeMs': link.get('ageMs'),
+            'ctrlLossPct': link.get('lossPct'),
+            'agentRttMs': link.get('rttMs'),
+            'radioAgeMs': round(age * 1000) if age is not None else None,
+            'armed': tel.get('armed'),
+            'vbat': tel.get('batteryVoltage'),
+            'cellV': tel.get('cellVoltage'),
+            'batPct': tel.get('batteryRemaining'),
+            'currentA': tel.get('current'),
+            'roll': tel.get('roll'),
+            'pitch': tel.get('pitch'),
+            'yaw': tel.get('yaw'),
+            'rssi': tel.get('rssi'),
+            'rssiDbm': tel.get('rssiDbm'),
+            'lq': tel.get('linkQuality'),
+            **low_latency_player.PRIMARY_STATS.take(),
+        }
+        if not slow:
+            return sample
+        kind = connections.selected.get(device_id, '')
+        status = connections.statuses.get(device_id, {}).get(kind, {})
+        details = link_doctor.details
+        report = camera_agent.report_for(device_id)
+        fec = video_fec.last_window()
+        dish = starlink_dish.status if starlink_dish.available else {}
+        pc = pc_network.state
+        try:
+            with station_process.oneshot():
+                cpu = station_process.cpu_percent(None)
+                ram = station_process.memory_info().rss / 1048576
+                threads = station_process.num_threads()
+        except psutil.Error:
+            cpu = ram = threads = None
+        sample.update(
+            {
+                'lossPct': details.get('lossPct'),
+                'jitterMs': details.get('jitterMs'),
+                'kbps': details.get('kbps'),
+                'smoothingMs': details.get('smoothingMs'),
+                'hiddenFrames': details.get('hiddenFrames'),
+                'frozenMs': details.get('frozenMs'),
+                'frameSize': link_monitor.frameSize,
+                'fecLost': fec.get('lost'),
+                'fecRebuilt': fec.get('recovered'),
+                'fecUnrebuilt': fec.get('unrecovered'),
+                'fecBurst': fec.get('burst'),
+                'fec': (video_fec.status or {}).get('state'),
+                'pingMs': status.get('latencyMs'),
+                'verdict': link_doctor.code,
+                'verdictText': link_doctor.text if link_doctor.level != 'ok' else '',
+                'internet': details.get('internet'),
+                'link': kind,
+                'preset': video_preset_runtime.label,
+                'armBlock': arm_block.current(),
+                'camTempC': report.get('tempC'),
+                'camLoad': report.get('load'),
+                'camCpu': report.get('cpuBusy'),
+                'camUptimeS': report.get('uptimeS'),
+                'camKbps': (report.get('sent') or {}).get('0'),
+                'pcNet': pc.get('state'),
+                'pcNetText': pc.get('text'),
+                'dishMs': dish.get('latencyMs'),
+                'dishDropPct': dish.get('dropPct'),
+                'dishBlocked': dish.get('currentlyObstructed') if dish else None,
+                'dishState': dish.get('state') if dish else None,
+                'cpuPct': cpu,
+                'ramMb': ram,
+                'threads': threads,
+                'mode': tel.get('flightMode'),
+                'mah': tel.get('consumedMah'),
+                'cells': tel.get('cellCount'),
+                'gpsFix': tel.get('gpsFix'),
+                'sats': tel.get('satellites'),
+                'lat': tel.get('latitude'),
+                'lon': tel.get('longitude'),
+                'alt': tel.get('relativeAltitude') if tel.get('relativeAltitude') is not None else tel.get('altitude'),
+                'speed': tel.get('groundSpeed'),
+                'heading': tel.get('heading'),
+                'homeM': tel.get('homeDistance'),
+                'fcProto': tel.get('provider'),
+            }
+        )
+        return sample
+
+    def pull_camera_logs(folder, header):
+        # After the flight: the camera's own logs, read-only, over the station's key login (when it answers).
+        import camera_logs
+
+        device_id = header.get('cameraId') or ''
+        camera_logs.pull(folder, lambda: connections.control_host(device_id) if device_id else '', dish_shell)
+
+    black_box = BlackBoxRuntime(
+        flight_sample, flight_header, recorder_sample=recorder_sample, after_flight=pull_camera_logs
+    )
+    wireguard_hub.networkChanged.connect(lambda: flight_recorder.event('pc-network', 'мережа ПК змінилась'))
+    from map_marks import MapMarksRuntime
+
+    map_marks = MapMarksRuntime(PERSONAL_DATA / 'map-marks.json')
+    from flight_track import FlightTrackRuntime
+
+    flight_track = FlightTrackRuntime(telemetry)
+    camera_lost.watch(flight_track)  # «Втрачено» notes the drone's last position from it, also after the flight
+    from wind import WindRuntime
+
+    wind_runtime = WindRuntime(telemetry, fallback=lambda: starlink_dish.position)
+    from landing_zone import LandingZoneRuntime
+
+    landing_zone_runtime = LandingZoneRuntime(telemetry, wind_runtime)
+    from map_tiles import MapTilesRuntime
+
+    map_tiles = MapTilesRuntime(
+        DATA / 'map-tiles', telemetry, serve=not x.first_run_acceptance_smoke, fallback=lambda: starlink_dish.position
+    )
+    from link_test import LinkTestRuntime
+
+    def link_test_sample():
+        device_id = d.activeId
+        kind = connections.selected.get(device_id, '')
+        status = connections.statuses.get(device_id, {}).get(kind, {})
+        sample = {'reachable': status.get('state') == 'available', 'latencyMs': status.get('latencyMs')}
+        if link_monitor.watching:
+            details = link_doctor.details
+            sample.update(video=True, fps=link_monitor.fps, lost=link_monitor.lost)
+            # Video that arrives is an answer too (a camera that pushes to a static IP is not pinged).
+            sample['reachable'] = sample['reachable'] or (not link_monitor.lost and link_monitor.fps > 0)
+            if kind == 'static':
+                sample.update(latencyMs=None, pushed=True)
+            for key in ('lossPct', 'jitterMs', 'smoothingMs'):
+                if key in details:
+                    sample[key] = details[key]
+        return sample
+
+    from dns_ping import DnsPingRuntime
+
+    dns_ping = DnsPingRuntime()
+    link_test = LinkTestRuntime(link_test_sample, probe=lambda: connections.probeSelected(d.activeId))
+    # «Польотні логи» → «Звіти» and the silent check at «Почати політ» (owner, 2026-12-05, «менше кнопок»).
+    from preflight_check import PreflightCheck
+    from station_reports import StationReports
+
+    station_reports = StationReports(DATA / 'reports', DATA / 'crash-reports', diagnostics=diag, version=VERSION)
+    station_reports.watch_firmware_session(fwsession)
+    station_reports.watch_camera_flash(camera_flash)
+    station_reports.watch_flight(black_box, link_doctor)
+    group.reports = station_reports  # a failed group creation leaves its real reason there
+    # «Камера зникла»: the station's last actions on a camera that stopped answering (owner, 2026-12-07, «А + Б»).
+    from camera_blackbox import CameraBlackBox
+
+    camera_black_box = CameraBlackBox(station_reports, dish_shell)
+    camera_black_box.cameraEvent.connect(black_box.noteCamera)  # «камера зависла…» in «Підсумок польоту»
+    if not x.first_run_acceptance_smoke:
+        camera_black_box.start()
+    preflight_check = PreflightCheck(
+        link_test,
+        telemetry=lambda: telemetry.telemetry or {},
+        starlink=lambda: starlink_dish.safety,
+        reports=station_reports,
+    )
+    preflight_check.problemFound.connect(lambda: black_box.notePreflight(preflight_check.problems))
+    # «Заборона арму» (owner, 2026-12-08): a critical problem = red «Обладнання» + the arm switch held low (control on).
+    from arm_block import ArmBlock, ArmHold
+
+    arm_block = ArmBlock(
+        problems=lambda: preflight_check.problems,
+        prepare_block=lambda: camera_prepare.blockFor(d.activeId) if d.activeId else {},
+        video_lost=lambda: bool(link_monitor.watching and link_monitor.lost),
+    )
+    camera_agent.arm_hold = ArmHold(arm_block.current)
+    app._runtime_refs = app._runtime_refs + (
+        starlink_dish,
+        camera_features,
+        arm_block,
+        camera_audio,
+        black_box,
+        link_test,
+        station_reports,
+        camera_black_box,
+        preflight_check,
+        map_marks,
+        wind_runtime,
+        map_tiles,
+        fc_link,
+        flight_alerts,
+        dvr_runtime,
+        connections,
+        link_monitor,
+        link_doctor,
+    )
+    publish(rt, locals())

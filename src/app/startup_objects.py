@@ -1,0 +1,214 @@
+"""The station's start, part 1: the core runtimes (station, devices, account, group, video, firmware, copies,
+telemetry, updater, diagnostics, controller, alerts, recording, broadcast).
+
+The start used to be one long function in main.py; each part is a piece of it, in the same order. The names a part
+makes stay visible to the next parts through ``rt`` (``publish``), as they were in the one function.
+"""
+
+import low_latency_player  # noqa: F401 - registers LowLatencyPlayer for QML (import Uhyliant.Video)
+from app_paths import ACCOUNT_DATA, PERSONAL_DATA
+from automatic_backup import AutomaticBackup
+from backend import HomeDashboard, Station
+from camera_credentials import CameraCredentials
+from camera_preset_executor import CameraPresetExecutor
+from camera_presets import CameraPresets
+from controller_discovery import default_source as default_controller_source
+from controller_onboarding import ControllerOnboarding
+from controller_profile_store import JsonControllerProfileStore
+from controller_runtime import ControllerRuntime
+from devices_routeaware import Devices
+from diagnostic_events import DiagnosticEvents
+from diagnostics_runtime import DiagnosticsRuntime
+from display_runtime import DisplayRuntime
+from dvr_runtime import DvrRuntime
+from firmware_center import FirmwareCenter
+from firmware_executor import FirmwareExecutor
+from firmware_update_session import FirmwareUpdateSession
+from flight_alerts_runtime import FlightAlertsRuntime
+from hardware_e2e_runtime import HardwareE2ERuntime
+from link_diagnostics import LinkDiagnostics
+from link_monitor import LinkMonitor
+from openipc_firmware_acquisition import OpenIPCFirmwareAcquisition
+from pairing import JsonMetadataStore, PairingRegistry
+from settings_presets import PresetStore
+from station_backup import StationBackup
+from stream_workspace import StreamWorkspace
+from telemetry_provider import CrsfProvider, MavlinkProvider, MspProvider, TelemetryRouter
+from timeline_runtime import TimelineRuntime
+from updater_engine import Updater
+from vehicle import VehicleRuntime
+from version import VERSION
+from video import VideoWorkspaceRuntime
+from windows_secret_store import WindowsCredentialSecretStore
+
+
+def build(rt):
+    DATA, app, crsf, crsf_serial, e, harness, m, msp, msp_serial, x = (
+        rt.DATA,
+        rt.app,
+        rt.crsf,
+        rt.crsf_serial,
+        rt.e,
+        rt.harness,
+        rt.m,
+        rt.msp,
+        rt.msp_serial,
+        rt.x,
+    )
+    from ui_preferences import UiPreferences
+
+    ui_preferences = UiPreferences(DATA / 'ui-preferences.json')
+    s = Station()
+    from osd_presets import OsdPresetsRuntime
+
+    d = Devices()
+    # The station always starts on the home screen (owner's camera, 2026-12-08): a camera left active opened the flight
+    # screen at start with no video receiver started («Відео немає, дані польотника є») and past «Підготовка» /
+    # «Оновити». The flight screen opens only through «▶ Політ» / «Почати політ» (Main.qml connectDevice).
+    d.clearActive()
+    osd_presets = OsdPresetsRuntime(s, PERSONAL_DATA / 'osd-presets.json', d)
+    from account import AccountRuntime
+    from changelog import Changelog
+
+    account = AccountRuntime(
+        None,
+        d,
+        wizard=not x.first_run_acceptance_smoke,
+        vault=WindowsCredentialSecretStore(),
+    )
+    changelog = Changelog()
+    from setup_screen import SetupScreen
+
+    setup_screen = SetupScreen()
+    from group_runtime import GroupRuntime
+
+    group = GroupRuntime(
+        account,
+        ACCOUNT_DATA / 'group-server.json',
+        serve=not x.first_run_acceptance_smoke,
+        vault=WindowsCredentialSecretStore(),
+    )
+    harness.mark('restore', detail={'savedDevices': d.count})
+    home = HomeDashboard(d)
+    video = VideoWorkspaceRuntime(d)
+    v = video.primary
+    secondary = video.secondary
+    streams = StreamWorkspace(d)
+    fw = FirmwareCenter(d)
+    acquisition = OpenIPCFirmwareAcquisition(fw, DATA / 'firmware-cache')
+    from camera_flash import CameraFlash
+
+    # Flashing a camera without the network: a USB-UART adapter or a CH341A programmer (owner, 2026-12-04).
+    from flash_mark import FlashRegistry
+
+    # Only cameras flashed from scratch by this station (or its group) are prepared (owner, 2026-12-05).
+    flash_marks = FlashRegistry(
+        WindowsCredentialSecretStore(), ACCOUNT_DATA / 'flash-marks.json', group_id=lambda: group._main_network()
+    )
+    group.flash_marks = flash_marks
+    camera_flash = CameraFlash(acquisition, DATA / 'camera-backups', marks=flash_marks)
+    fwexec = FirmwareExecutor(fw)
+    credentials = CameraCredentials()
+    presets = CameraPresets(d)
+    presetexec = CameraPresetExecutor(presets)
+    links = LinkDiagnostics()
+    automatic = AutomaticBackup(ACCOUNT_DATA / 'automatic-backups', WindowsCredentialSecretStore(), d, s)
+    preset_store = PresetStore(ACCOUNT_DATA / 'presets.json')
+    backup = StationBackup(
+        d, automatic, station=s, presets=preset_store, server_dir=ACCOUNT_DATA, personal_dir=PERSONAL_DATA
+    )
+    from data_transfer import DataTransfer
+
+    transfer = DataTransfer(backup, account, d, preset_store, ACCOUNT_DATA, PERSONAL_DATA)
+    pairing = PairingRegistry(metadata_store=JsonMetadataStore(ACCOUNT_DATA / 'pairing-trust.json'))
+    telemetry = TelemetryRouter([MavlinkProvider(m), MspProvider(msp), CrsfProvider(crsf)])
+    vehicle = VehicleRuntime(telemetry, v)
+
+    def update_guard():
+        # An automatic copy of the station's data before an update.
+        ok, why = s.canInstallUpdate()
+        if ok and not transfer.before_update():
+            return False, 'Не вдалося зробити копію даних станції перед оновленням. Перевірте місце на диску.'
+        return ok, why
+
+    import app_paths as _paths
+
+    u = Updater(
+        x.install_root,
+        update_guard,
+        network=not x.first_run_acceptance_smoke,
+        settings=_paths.settings(_paths.MAIN),  # the station-wide «must update» stays known offline
+    )
+    diag_events = DiagnosticEvents()
+    timeline = TimelineRuntime()
+    fwsession = FirmwareUpdateSession(fwexec, d, events=diag_events)
+    diag = DiagnosticsRuntime(VERSION, d, links, telemetry, u, diag_events, ACCOUNT_DATA, video)
+    hardware_e2e = HardwareE2ERuntime(d, diag, credentials, fw, fwsession)
+    app._runtime_refs = (
+        e,
+        s,
+        d,
+        home,
+        video,
+        v,
+        secondary,
+        streams,
+        fw,
+        acquisition,
+        camera_flash,
+        fwexec,
+        fwsession,
+        credentials,
+        presets,
+        presetexec,
+        links,
+        backup,
+        pairing,
+        telemetry,
+        vehicle,
+        u,
+        diag_events,
+        timeline,
+        diag,
+        hardware_e2e,
+        m,
+        msp,
+        crsf,
+        msp_serial,
+        crsf_serial,
+    )
+    harness.mark('application-objects-complete')
+    d.streamsChanged.connect(streams.autoSelect)
+    streams.autoSelect()
+    pairing.reconcile()
+    display_runtime = DisplayRuntime(app)
+    controller_source = default_controller_source()
+    controller_profiles = JsonControllerProfileStore(PERSONAL_DATA / 'controller-profiles.json')
+    controller = ControllerRuntime(ControllerOnboarding(controller_source, controller_profiles))
+    from controller_actions import ControllerActions
+
+    def controller_sticks(controller_id):
+        # The stick channels of the connected radio, so a switch is never assigned to a stick.
+        record = controller_profiles.load().get(controller_id) or {}
+        return (record.get('profile') or {}).get('mapping') or {}
+
+    controller_actions = ControllerActions(
+        controller_source, PERSONAL_DATA / 'controller-actions.json', sticks=controller_sticks
+    )
+    app._runtime_refs = app._runtime_refs + (display_runtime, controller, controller_actions)
+    home.setController(controller)
+    flight_alerts = FlightAlertsRuntime(telemetry, s)
+    dvr_runtime = DvrRuntime()
+    from broadcast_runtime import BroadcastRuntime
+
+    # The broadcast address may carry a password or a stream key: it lives in Credential Manager.
+    broadcast = BroadcastRuntime(vault=WindowsCredentialSecretStore())
+    link_monitor = LinkMonitor()
+    publish(rt, locals())
+
+
+def publish(rt, names):
+    """The names a part made, for the next parts (as one function's locals were)."""
+    for name, value in names.items():
+        if name != 'rt':
+            setattr(rt, name, value)

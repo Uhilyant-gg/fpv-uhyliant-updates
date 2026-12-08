@@ -1,4 +1,4 @@
-from source_text import read_source
+from source_text import SourceText, read_source, startup_text
 from pathlib import Path
 import unittest
 
@@ -8,7 +8,7 @@ class Tests(unittest.TestCase):
         root = Path(__file__).parent
         self.root = root
         self.main = read_source(root / 'Main.qml')
-        self.bootstrap = read_source(root / 'main.py')
+        self.bootstrap = SourceText(startup_text(root))
 
     def test_update_confirmation_does_not_claim_to_accept_connection_keys(self):
         qml = (self.root / 'FirmwareCenter.qml').read_text(encoding='utf-8')
@@ -28,7 +28,7 @@ class Tests(unittest.TestCase):
 
     def test_runtime_is_registered_and_bound_to_firmware_lifecycle(self):
         self.assertIn('HardwareE2ERuntime(d,diag,credentials,fw,fwsession)', self.bootstrap)
-        self.assertIn("('hardwareE2ERuntime',hardware_e2e)", self.bootstrap)
+        self.assertIn("('hardwareE2ERuntime',rt.hardware_e2e)", self.bootstrap)
 
 
 if __name__ == '__main__':

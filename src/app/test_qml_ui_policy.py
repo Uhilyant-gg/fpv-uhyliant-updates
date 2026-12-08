@@ -2,7 +2,7 @@ from pathlib import Path
 import re
 import unittest
 
-from source_text import read_source
+from source_text import read_source, startup_text
 
 
 class QmlUiPolicyAuditTests(unittest.TestCase):
@@ -188,7 +188,7 @@ def test_the_station_opens_on_the_whole_screen_and_remembers_a_window():
         and "readonly property bool startFullScreen:windowPrefs.fullScreen" in main
     )
     assert "else w.showFullScreen()}" in main, "□ from a window goes back to the whole screen"
-    py = (here / "main.py").read_text(encoding="utf-8")
+    py = startup_text(here)
     assert "window_memory.restore(root, window_ini)" in py, "the window as the pilot left it (window_memory)"
     memory = (here / "window_memory.py").read_text(encoding="utf-8")
     assert "window.showFullScreen()" in memory and "mode = FULL if" in memory, "nothing saved: the whole screen"
