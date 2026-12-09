@@ -1464,7 +1464,8 @@ def test_the_camera_keeps_the_presets_and_applies_one_by_its_number(tmp_path, ag
         # No request for 1.5 s (owner «2 Б»): a preset chosen by hand comes down to «Авто»'s lowest, back when heard.
         ask(6)
         time.sleep(2.0)
-        assert waybeam.values["video0.bitrate"] == 512
+        # «Авто»'s lowest is 512, but Waybeam never runs under 1000 (VP_ENC_FLOOR): the encoder is asked for 1000.
+        assert waybeam.values["video0.bitrate"] == 1000
         back = until(lambda v: v["bitrateKbps"] == 2048 and not v["noStation"], number=6)
         assert waybeam.values["video0.bitrate"] == 2048, back
     finally:
@@ -1508,7 +1509,7 @@ def test_auto_runs_on_the_camera_and_goes_lowest_without_the_station(tmp_path, a
         assert waybeam.values["video0.bitrate"] == 1536 and waybeam.values["video0.size"] == "1280x720"
         # The station is gone (owner «1 А»): the lowest bitrate at once.
         time.sleep(2.2)
-        assert waybeam.values["video0.bitrate"] == 512
+        assert waybeam.values["video0.bitrate"] == 1000, "the lowest, 512, as far as Waybeam goes (VP_ENC_FLOOR)"
         heard = ask({"lossPct": 0, "jitterMs": 2, "latencyMs": 40})
         assert heard["bitrateKbps"] == 512 and heard["reason"] in (0, 7)
         up = seconds(12, {"lossPct": 0, "jitterMs": 2, "latencyMs": 40})
