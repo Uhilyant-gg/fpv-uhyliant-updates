@@ -124,6 +124,12 @@
   Now rtp_relay.FrameGate: after any damage (broken frame or join) the camera is asked for a full frame at once and
   every KEY_ASK_S 0.5 s until a whole one came (KEY_ASK_MAX_S 30 s); the screen waits for it (≤ FREEZE_MAX_S 1.5 s,
   join ≤ 3 s); HEAL_WAVES gone. test_rtp_relay: asked again until the full frame. Test day: no smear after loss.
+- SMEAR WITH 0 % LOSS (owner 2026-12-09 18:08, 2.1.1, «Мінімум» ~1 Mbit/s; NOT released): packets were lost INSIDE
+  the PC: rtp_relay forwards to FFmpeg over loopback UDP, FFmpeg's own receive buffer is 384 KB, the station froze
+  up to 2.4 s (recorder guiLagMs/decodeMaxMs) → Windows dropped packets nobody counted, the decoder lost its
+  reference, no key frame was asked. low_latency_player.DEMUX_OPTIONS buffer_size 16 MB (PLAYER_BUFFER_BYTES).
+  test_player_buffer (Windows only): a 2.4 s pause at ≈2 Mbit/s loses packets with 384 KB, none with 16 MB.
+  Left: why the station freezes 1-2.4 s (GUI thread) with the camera at 80 °C / «Камера перевантажена».
 - CLEAN PICTURE UNDER LOSS (owner chose «А + Г», 2026-12-05; NOT released; NOT verified on hardware). Found on
   the virtual camera: a frame's last packet overtakes the others and the player (reorder_queue_size=0) dropped
   late packets → every frame smeared at 0 % loss while the bar said 0 %; one lost packet spoils the picture
@@ -490,6 +496,11 @@
   our firmware only, in a thread; again every 10 s while lost; banner «На екрані — фото з камери · N с тому». Firmware
   PR fw#20 turns snapshot on (q90; image v0.2.8); older images answer 503 = the video frame stays. Test day: MMA memory
   with PiP, the photo's time on the SSC30KQ.
+- SCREEN STALLS NAMED (2.1.1 on the owner's drone 2026-12-09: 70 stalls ≥100 ms an hour, up to 2.4 s, clustered;
+  NOT released): gui_stall.py — a 50 ms beat on the screen's thread, a watcher samples its Python stack while the
+  beat is ≥300 ms late → recorder event «gui-stall» (stack, heldMs = all Python held, gcMs, CPU per thread) and from
+  1 s a crash report «stall» (≤20 a run). Cause not proven yet (shared note gui-freeze-watch.md: two kinds — GIL/
+  process held, and the screen waiting at low CPU; 12-07 reports caught it in Thread.start). Next flight: read them.
 - SSH LOGIN EVERY 6 S IN FLIGHT (real camera 2026-12-09, 2.1.0; NOT released): the cause was the Starlink dish poll
   (starlink_runtime, every 3 s through the camera's SSH): no dish at 192.168.100.1 → 5-s channel timeout → the working
   session thrown away → a new login each time. Not fc_link (FC data came through the agent). Now a dish failure keeps

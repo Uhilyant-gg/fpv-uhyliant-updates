@@ -289,13 +289,18 @@ class DisplayPortScreen(QObject):
     @Slot(float, float, float, float, result=bool)
     def busy(self, x0, y0, x1, y1):
         """Whether the drawn screen has anything inside a part of it (fractions 0…1 of its width and height): the
-        logo's free corner never lies over the controller's OSD (osd_logo, owner 2026-12-09)."""
-        columns, rows, cells = self.picture()
-        if not cells or columns <= 0 or rows <= 0:
+        logo's free corner (osd_logo) and the station's tiles in «OSD польотника + OSD станції» (owner 2026-12-09)
+        never lie over the controller's OSD. A blinking cell counts in both halves of its blink (nothing jumps with
+        it); only the part asked is looked at (called many times a second)."""
+        with self._lock:
+            if not self._fresh():
+                return False
+            front, columns, rows = self._front, self._cols, self._rows
+        if not front or columns <= 0 or rows <= 0:
             return False
-        c0, c1 = max(0, int(x0 * columns)), min(columns, int(-(-x1 * columns // 1)))
-        r0, r1 = max(0, int(y0 * rows)), min(rows, int(-(-y1 * rows // 1)))
-        return any(code and code not in BLANK for line in cells[r0:r1] for code in line[c0:c1])
+        c0, c1 = max(0, int(x0 * columns)), max(0, min(columns, int(-(-x1 * columns // 1))))
+        r0, r1 = max(0, int(y0 * rows)), max(0, min(rows, int(-(-y1 * rows // 1))))
+        return any(cell and cell[0] not in BLANK for line in front[r0:r1] for cell in line[c0:c1])
 
 
 # One character cell of the picture, in pixels: a glyph's height (36 for 24×36 HD glyphs), 0.6 of it wide like

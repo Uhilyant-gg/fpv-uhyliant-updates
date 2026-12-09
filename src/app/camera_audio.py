@@ -182,16 +182,17 @@ def qt_sink():
     return Sink()
 
 
-def none_text(version: str, audio_enabled=None) -> str:
-    """«Звук» when the camera sends none: the image's version and Waybeam's audio.enabled say why. Sound switched off
-    in the camera's firmware settings (Uhiles 0.2.10 shipped audio.enabled false) is never «no microphone»: only with
-    the sound on in Waybeam and still none coming is the board without a microphone."""
+def none_text(version: str, enabled=None) -> str:
+    """«Звук» when the camera sends none. The station cannot see a microphone on the board, only what it can tell:
+    the image's version and Waybeam's audio.enabled (``enabled``: True / False / None = not known; live test
+    2026-12-09: audio.enabled false on the camera, «немає мікрофона» was a guess). «Немає мікрофона» only when the
+    sound is on and still nothing arrives."""
     have = firmware_pin._numbers(version) if version else None
     if have is not None and have < SOUND_FROM:
         return "камера не надсилає звук: оновіть прошивку камери (звук є з Uhiles 0.2.8)"
-    if audio_enabled is False:
-        return "камера не надсилає звук: звук вимкнено в прошивці камери"
-    if have is None or audio_enabled is None:
+    if enabled is False:
+        return "звук вимкнено в прошивці камери · оновіть прошивку"
+    if have is None or enabled is not True:
         return "камера не надсилає звук"
     return "камера не надсилає звук: на платі камери немає мікрофона"
 
@@ -418,7 +419,7 @@ class AudioRuntime(QObject):
     def _audio_enabled(self):
         try:
             value = self.audio_enabled()
-        except Exception:  # noqa: BLE001 - unknown = not said
+        except Exception:  # noqa: BLE001 - unknown = the plain text
             return None
         return value if isinstance(value, bool) else None
 

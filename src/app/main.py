@@ -164,6 +164,10 @@ def main():
     import crash_report
 
     crashes = crash_report.install(app, DATA / 'crash-reports', VERSION)
+    # Every stall of the screen from 0.3 s with where it stood (gui_stall: the recorder + crash reports from 1 s).
+    import gui_stall
+
+    stall_watch = gui_stall.install(app, crashes)  # noqa: F841 - kept alive with its timer
     harness.mark('qgui-application-complete')
     harness.mark('protocol-runtimes-begin')
     m = MavlinkRuntime(auto_start=False)

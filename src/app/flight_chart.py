@@ -41,6 +41,7 @@ EVENT_WORDS = {
     "meet": "uh-meet",
     "camera-lost": "Камера зникла",
     "camera-back": "Камера повернулась",
+    "gui-stall": "Екран станції стояв",
 }
 
 

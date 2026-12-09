@@ -42,9 +42,9 @@ READ_COMMANDS = {
     "load": "cat /proc/loadavg",
     # Waybeam, Uhiles' encoder.
     "videoService": "pidof waybeam",
-    # Is the microphone's sound on in Waybeam's settings (Uhiles 0.2.10 shipped «false»: «Звук» must say so, not «no
-    # microphone»).
-    "audio": "json_cli -g .audio.enabled -i /etc/waybeam.json 2>/dev/null",
+    # Does Waybeam send the microphone's sound at all (audio.enabled in its settings): «Звук» tells «вимкнено в
+    # прошивці» from «немає мікрофона» by it.
+    "audio": "json_cli -g .audio.enabled -i /etc/waybeam.json",
 }
 
 # Real CPU busy % (from the agent) held this long at or above CPU_WARN_PCT = the camera is overloaded.
@@ -114,8 +114,7 @@ def parse_features(answers: dict) -> dict:
         "ours": is_ours(get("release")),
         "software": software_of(get("release")),
         "health": {"tempC": temp, "load": load, "videoService": service},
-        # True / False as Waybeam's audio.enabled says, None = not known (no file, older image).
-        "audioEnabled": _flag(get("audio")),
+        "audio": {"enabled": _flag(get("audio"))},
         "usb": {
             "device": usb_name,
             "thermal": bool(_THERMAL.search(usb_name)),

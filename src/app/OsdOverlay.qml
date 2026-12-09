@@ -36,6 +36,11 @@ Item {
  // Its look (station.osdFcLook, owner 2026-12-08): a real OSD font (osd_fonts; «auto» = the controller's own),
  // ink («font» = the font's own colours), added outline; the pilot's font (owner 2026-12-09) also for the tiles.
  property var fcLook: ({})
+ // The controller's OSD screen itself (fcOsd: DisplayPortScreen) for its busy(): in «OSD польотника + OSD станції»
+ // a station tile never lies over the controller's own elements (owner, live test 2026-12-09: «ALT» over the FC's
+ // battery, «0KM» over its voltage). name → [x, y] of a tile moved off them; empty = every tile where it stands.
+ property var fcScreen: null
+ property var fcAvoid: ({})
  readonly property string fcInk: String(root.fcLook.ink || "font").replace("#", "")
  readonly property string fcOutline: root.fcLook.outline || "font"
  readonly property string fcFont: root.fcLook.font || "auto"
@@ -204,6 +209,58 @@ Item {
   return ""
  }
  // A dropped element never covers another: it goes just below (or above) what it would cover.
+ // «OSD польотника + OSD станції»: each shown tile, in order, at the nearest spot (whole cells of the controller's
+ // grid away from where it stands) whose text covers none of the controller's drawn cells and no tile placed
+ // before it; none within reach = it stays. Twice a second, not on every OSD frame; set only on a real change.
+ readonly property bool fcAvoiding: root.fcShown && root.source === "both" && root.fcScreen !== null && root.fcScreen !== undefined
+ function fcCovers(x, y, w, h) {
+  var a = root.fcArea
+  if (a.width <= 0 || a.height <= 0) return false
+  return root.fcScreen.busy((x - a.x) / a.width, (y - a.y) / a.height, (x + w - a.x) / a.width, (y + h - a.y) / a.height)
+ }
+ function placeAroundFc() {
+  var moved = ({})
+  if (root.fcAvoiding) {
+   var cellW = root.fcArea.width / Math.max(1, root.fcColumns), cellH = root.fcArea.height / Math.max(1, root.fcRows)
+   var reachX = 10, reachY = 8
+   var steps = []
+   for (var dy = -reachY; dy <= reachY; dy++)
+    for (var dx = -reachX; dx <= reachX; dx++) steps.push([dx, dy, dx * dx * cellW * cellW + dy * dy * cellH * cellH])
+   steps.sort(function(a, b) { return a[2] - b[2] })
+   var placed = []
+   for (var i = 0; i < root.children.length; i++) {
+    var t = root.children[i]
+    if (t.osdTile !== true || !t.visible || t.width <= 0) continue
+    // The text inside the tile's transparent padding is what must stay clear.
+    var padX = 9, padY = 7
+    var w = Math.max(1, t.width - 2 * padX), h = Math.max(1, t.height - 2 * padY)
+    var spot = null
+    for (var k = 0; k < steps.length && spot === null; k++) {
+     var x = t.baseX + steps[k][0] * cellW, y = t.baseY + steps[k][1] * cellH
+     if (x < 0 || y < 0 || x + t.width > root.width || y + t.height > root.height) continue
+     var clash = false
+     for (var p = 0; p < placed.length && !clash; p++) {
+      var o = placed[p]
+      clash = x < o[0] + o[2] && x + t.width > o[0] && y < o[1] + o[3] && y + t.height > o[1]
+     }
+     if (!clash && !root.fcCovers(x + padX, y + padY, w, h)) spot = [x, y]
+    }
+    if (spot === null) spot = [t.baseX, t.baseY]
+    placed.push([spot[0], spot[1], t.width, t.height])
+    if (spot[0] !== t.baseX || spot[1] !== t.baseY) moved[t.modelData.name] = [Math.round(spot[0]), Math.round(spot[1])]
+   }
+  }
+  if (JSON.stringify(moved) !== JSON.stringify(root.fcAvoid)) root.fcAvoid = moved
+ }
+ Timer {
+  objectName: "osdFcAvoidTimer"
+  interval: 500
+  repeat: true
+  triggeredOnStart: true
+  running: root.fcAvoiding
+  onTriggered: root.placeAroundFc()
+  onRunningChanged: if (!running) root.placeAroundFc()
+ }
  function freeSpot(name, x, y, w, h) {
   var gap = 6 * root.scaleFactor
   for (var tries = 0; tries < 12; tries++) {
@@ -463,8 +520,12 @@ Item {
    onWidthChanged: { var widths = Object.assign({}, root.tileWidths); widths[modelData.name] = width; root.tileWidths = widths }
    Component.onCompleted: { var widths = Object.assign({}, root.tileWidths); widths[modelData.name] = width; root.tileWidths = widths }
    height: (root.fontTiles ? root.osdCellPx : label.implicitHeight) + 14
-   x: moving ? movingX : Math.min(Math.max(0, root.width - width), root.width * root.tilePosition(modelData, 0, width) / 100)
-   y: moving ? movingY : Math.min(Math.max(0, root.height - height), root.height * root.tilePosition(modelData, 1, height) / 100)
+   readonly property bool osdTile: true
+   readonly property real baseX: Math.min(Math.max(0, root.width - width), root.width * root.tilePosition(modelData, 0, width) / 100)
+   readonly property real baseY: Math.min(Math.max(0, root.height - height), root.height * root.tilePosition(modelData, 1, height) / 100)
+   readonly property var avoided: root.fcAvoid[modelData.name]
+   x: moving ? movingX : (avoided ? avoided[0] : baseX)
+   y: moving ? movingY : (avoided ? avoided[1] : baseY)
    // Only the text on the video, never a frame (owner decision); while arranging, the element under
    // the mouse gets a light highlight and a hand cursor. The station itself never lets one lie on another.
    radius: 4
