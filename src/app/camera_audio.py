@@ -182,14 +182,17 @@ def qt_sink():
     return Sink()
 
 
-def none_text(version: str) -> str:
-    """«Звук» when the camera sends none: the image's version says why (owner 2026-12-09: on Uhiles 0.2.8 «оновіть
-    прошивку» was wrong — that board simply has no microphone)."""
+def none_text(version: str, audio_enabled=None) -> str:
+    """«Звук» when the camera sends none: the image's version and Waybeam's audio.enabled say why. Sound switched off
+    in the camera's firmware settings (Uhiles 0.2.10 shipped audio.enabled false) is never «no microphone»: only with
+    the sound on in Waybeam and still none coming is the board without a microphone."""
     have = firmware_pin._numbers(version) if version else None
-    if have is None:
-        return "камера не надсилає звук"
-    if have < SOUND_FROM:
+    if have is not None and have < SOUND_FROM:
         return "камера не надсилає звук: оновіть прошивку камери (звук є з Uhiles 0.2.8)"
+    if audio_enabled is False:
+        return "камера не надсилає звук: звук вимкнено в прошивці камери"
+    if have is None or audio_enabled is None:
+        return "камера не надсилає звук"
     return "камера не надсилає звук: на платі камери немає мікрофона"
 
 
@@ -213,10 +216,12 @@ class AudioRuntime(QObject):
         clock=time.monotonic,
         run_async=True,
         firmware_version=lambda: "",
+        audio_enabled=lambda: None,
     ):
         super().__init__()
         self._devices = devices
         self.firmware_version = firmware_version  # () -> the active camera's Uhiles version ("" = not known)
+        self.audio_enabled = audio_enabled  # () -> Waybeam's audio.enabled on the active camera (None = not known)
         self._connections = connections
         self._store = Path(store_path) if store_path else None
         self._sink_factory = sink_factory
@@ -410,13 +415,20 @@ class AudioRuntime(QObject):
         except Exception:  # noqa: BLE001 - unknown version = the plain text
             return ""
 
+    def _audio_enabled(self):
+        try:
+            value = self.audio_enabled()
+        except Exception:  # noqa: BLE001 - unknown = not said
+            return None
+        return value if isinstance(value, bool) else None
+
     @Property(str, notify=changed)
     def text(self) -> str:
         state = self.state
         if state == "off":
             return "звук з’явиться в польоті"
         if state == "none":
-            return none_text(self._firmware())
+            return none_text(self._firmware(), self._audio_enabled())
         if state == "no-output":
             return "на цьому ПК немає виходу звуку"
         if self._muted:

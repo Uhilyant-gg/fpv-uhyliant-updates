@@ -71,6 +71,11 @@ def item(node, name):
 assert item(panel, "osdSource-video") is None
 titles = [item(panel, "osdSource-" + v).childItems()[0] for v in ("fc", "both", "station")]
 assert all(t is not None for t in titles)
+# S7 (drone test 2026-12-09): no hover tip on the choices (it stayed over the card's heading): a plain line under them.
+assert all(not [c for c in item(panel, "osdSource-" + v).childItems() if c.property("delay") is not None]
+           for v in ("fc", "both", "station"))
+note = item(panel, "osdSourceNote")
+assert note is not None and "не змінюється" in note.property("text")
 item(panel, "osdSource-station").clicked.emit()
 app.processEvents()
 assert station.osdSourceMode == "station"

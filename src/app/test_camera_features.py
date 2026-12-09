@@ -237,3 +237,11 @@ def test_our_firmware_version_in_software_line():
     assert cf.software_text(old).startswith("Uhiles 0.1.0 · є нова v")
     official = cf.parse_features(answers(release=(0, LITE_RELEASE)))
     assert cf.software_text(official) == "", "another firmware: «Додати» flashes Uhiles"
+
+
+def test_waybeam_sound_setting_is_read():
+    """Drone test 2026-12-09: Uhiles 0.2.10's waybeam.json had audio.enabled false — «Звук» must say that."""
+    assert "audio.enabled" in cf.READ_COMMANDS["audio"]
+    assert cf.parse_features(answers(audio=(0, "false\n")))["audioEnabled"] is False
+    assert cf.parse_features(answers(audio=(0, "true\n")))["audioEnabled"] is True
+    assert cf.parse_features(answers(audio=(1, "")))["audioEnabled"] is None

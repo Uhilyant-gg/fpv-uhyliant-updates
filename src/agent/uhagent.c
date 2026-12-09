@@ -1054,6 +1054,10 @@ static int state_at(int64_t now) {
 #define VP_FPS_HIGH_FROM 4096 /* below: 30 frames look better than 60 (the station's quality bench) */
 #define VP_LOW_LINK_FPS 30
 #define VP_SHARE_MAX 35  /* % of the bitrate the spares take at most */
+/* Waybeam's own floor (VENC_BITRATE_MIN_KBPS in include/venc_config.h): any video0.bitrate below it is clamped up
+ * to it inside the encoder while /api/v1/get and waybeam.json keep the number asked for (drone test 2026-12-09:
+ * preset 0.5 Mbit/s, the camera sent 1.0-1.2). The agent asks no less and reports the encoder's real figure. */
+#define VP_ENC_FLOOR 1000
 
 typedef struct { int ok, w, h, fps, kbps; } vpreset;
 static pthread_mutex_t vp_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -1222,7 +1226,9 @@ static void vp_read_encoder(void) {
     int kbps = atoi(v);
     if (w <= 0 || h <= 0 || fps <= 0 || kbps <= 0) return;
     fps = vp_check_fps(fps, w, h);
-    ap_w = w; ap_h = h; ap_fps = fps; ap_kbps = ap_enc = kbps; ap_known = 1;
+    ap_w = w; ap_h = h; ap_fps = fps; ap_kbps = kbps;
+    ap_enc = kbps < VP_ENC_FLOOR ? VP_ENC_FLOOR : kbps;  /* what the encoder really runs at */
+    ap_known = 1;
 }
 
 static const int fps_steps[] = {5, 10, 15, 20, 25, 30, 45, 60, 90, 120};
@@ -1401,8 +1407,7 @@ static void *vp_loop(void *unused) {
         if (!kbps) continue;  /* an empty slot: the encoder keeps what it has */
         if (second) share_pct = vp_share();
         int enc = (int)((int64_t)kbps * (100 - share_pct) / 100);
-        int least = kbps < 256 ? kbps : 256;
-        if (enc < least) enc = least;
+        if (enc < VP_ENC_FLOOR) enc = VP_ENC_FLOOR;  /* the encoder gives no less (see VP_ENC_FLOOR) */
         char v[32];
         int ok = 1, idr = 0;
         if (w && h && (!ap_known || w != ap_w || h != ap_h)) {
@@ -1458,7 +1463,8 @@ static void vp_request(const uint8_t *v, int count, int64_t now) {
 
 /* The block in the status answer (little endian, after the /metrics lines): table id(u32) number(u8) flags(u8: bit 0
  * the encoder's values known, bit 1 no station for a while, bit 2 the encoder refused the last change) width(u16)
- * height(u16) fps(u8) kbps(u16, the pilot's, before the spares) enc_kbps(u16) share(u8 %) reason(u8) why(u8: bit 0
+ * height(u16) fps(u8) kbps(u16, the pilot's, before the spares) enc_kbps(u16: the encoder's real rate, never under
+ * VP_ENC_FLOOR) share(u8 %) reason(u8) why(u8: bit 0
  * ping, bit 1 losses, bit 2 uneven) trend(u8: 1 down, 2 up). */
 #define VP_BLOCK 19
 static void vp_block(uint8_t *r) {

@@ -397,7 +397,7 @@ class VideoPresetsRuntime(QObject):
 
     @staticmethod
     def _brief(video):
-        text = f"{mbps(video.get('bitrateKbps') or 0)} Мбіт/с"
+        text = f"{mbps(real_kbps(video))} Мбіт/с"
         return text + (f" · {video['fps']} к/с" if video.get("fps") else "")
 
     @Property("QVariantList", notify=changed)
@@ -436,7 +436,11 @@ class VideoPresetsRuntime(QObject):
         kbps = self.bitrateKbps or preset["bitrateKbps"]
         mark = "*" if kbps != preset["bitrateKbps"] else ""
         head = f"Авто · {key}" if self.auto else key
-        return f"{head} · {preset['name']}{mark} · {mbps(kbps)} Мбіт/с"
+        text = f"{head} · {preset['name']}{mark} · {mbps(kbps)} Мбіт/с"
+        real = real_kbps(video) if video.get("known") and video.get("number") == number_of(key) else 0
+        if real > kbps:  # the camera cannot go this low: say what it really sends
+            text += f" (камера шле {mbps(real)} Мбіт/с)"
+        return text
 
     @Property(bool, notify=changed)
     def auto(self):
@@ -530,7 +534,7 @@ class VideoPresetsRuntime(QObject):
             template = AUTO_REASONS.get(int(video.get("reason") or 0), "")
             return {
                 "auto": True,
-                "kbps": video.get("bitrateKbps") or 0,
+                "kbps": real_kbps(video),
                 "fps": video.get("fps") or 0,
                 "reason": template.format(why=why_text(int(video.get("why") or 0), self._report)),
                 "trend": video.get("trend") or "",
@@ -647,7 +651,7 @@ class VideoPresetsRuntime(QObject):
         video = self._video()
         if not video.get("known"):
             return {"known": False, "at": ""}
-        out = {"fps": video.get("fps") or 0, "bitrateKbps": video.get("bitrateKbps") or 0, "at": video.get("at", "")}
+        out = {"fps": video.get("fps") or 0, "bitrateKbps": real_kbps(video), "at": video.get("at", "")}
         if video.get("size"):
             out["size"] = video["size"]
         return {**out, "known": True}
@@ -838,6 +842,12 @@ class VideoPresetsRuntime(QObject):
     @Property("QVariantList", constant=True)
     def gopChoices(self):
         return list(GOPS)
+
+
+def real_kbps(video) -> int:
+    """What the camera really sends for the video, from its agent's block: the pilot's bitrate, or the encoder's own
+    when that is higher — Waybeam never runs below 1000 kbit/s (drone test 2026-12-09: «0,5 Мбіт/с», 1.0–1.2 sent)."""
+    return max(int(video.get("bitrateKbps") or 0), int(video.get("encoderKbps") or 0))
 
 
 def mbps(kbps) -> str:

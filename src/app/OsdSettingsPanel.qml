@@ -132,7 +132,6 @@ Item {
          checkable: true
          checked: station.osdSourceMode === modelData.value
          onClicked: station.setOSDSourceMode(modelData.value)
-         HoverHint { delay: 600; text: "Відео з камери не змінюється. Якщо її OSD вбудоване в зображення, прибрати його тут неможливо." }
          background: Rectangle { radius: theme.radius; color: parent.checked ? theme.hover : theme.surface; border.color: parent.checked ? theme.accent : theme.line; border.width: parent.checked ? 2 : 1 }
          contentItem: ColumnLayout {
           id: sourceText
@@ -141,6 +140,13 @@ Item {
           Text { visible: parent.parent.checked; text: modelData.detail; color: theme.textDim; font.pixelSize: 11; wrapMode: Text.Wrap; Layout.fillWidth: true }
          }
         }
+       }
+       // A plain line, not a hover tip: the tip opened above the first choice and stayed over the card's heading
+       // (drone test 2026-12-09, S7).
+       Text {
+        objectName: "osdSourceNote"
+        text: "Відео з камери не змінюється: OSD, вбудоване камерою в зображення, тут не прибрати."
+        color: theme.textDim; font.pixelSize: 11; wrapMode: Text.Wrap; Layout.fillWidth: true
        }
        // Only when something is missing: a working FC OSD needs no words (maximum automation).
        Text {
