@@ -1,3 +1,3 @@
-VERSION = "2.1.1"
+VERSION = "2.1.2"
 PRODUCT_NAME = "ФПВ Ухилянт"
 WINDOW_TITLE = f"{PRODUCT_NAME} {VERSION}"

@@ -13,6 +13,10 @@ import re
 
 # Our own firmware (fpv-uhyliant-firmware, docs/OWN_FIRMWARE_PLAN_UA.md) per chip, from that repository's Releases.
 OWN = {
+    # v0.2.11 (2026-12-09): v0.2.10 + Waybeam's bitrate floor 64 kbit/s instead of 1000 (firmware #27; back to 1000 by
+    # itself when the encoder refuses), the last boot's log copied every 10 s during the first 3 minutes (firmware #26),
+    # Waybeam's settings of a new image applied after an update (firmware #24), the station's agent of aa7897b (presets
+    # down to 100 kbit/s · 10 fps, bitrate and fps tied, max QP 51 below 512 kbit/s, FC port read in batches).
     # v0.2.10 (2026-12-09; v0.2.9 was built with the old number 0.2.8): v0.2.8 + a network watchdog (uhnetwatch: network
     # dead 1 min → restarted, 2 min → reboot; never during an update or while armed), the last 3 boots' logs kept, a
     # MAC from the chip's serial when U-Boot has none (uhmac, firmware #21), the station's agent with presets on the
@@ -36,12 +40,12 @@ OWN = {
         "sensor": "imx335",
         "variant": "uhyliant",
         "channel": "pinned",
-        "build": "v0.2.10",
-        "version": "0.2.10-b5d57da",
-        "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/v0.2.10/"
+        "build": "v0.2.11",
+        "version": "0.2.11-4dd24a5",
+        "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/v0.2.11/"
         "uhiles.ssc30kq-nor-split.tgz",
-        "sha256": "ac594d6a266b1a3b8bcc9fab20743bf8a4adc9b38acd9536df52d81b69f36f8a",
-        "size": 6987125,
+        "sha256": "74201adba857bbe4f059dd4c59028c199232d424332bbe888b4a7f8dc1f6908a",
+        "size": 6990718,
     },
 }
 OWN_RELEASES = "/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/"
