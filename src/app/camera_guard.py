@@ -148,6 +148,13 @@ class CameraGuard(QObject):
         self._on_ground = on_ground
         self._report_for = ""  # the camera the last check / reboot was about
         self._run_async = run_async
+        # The notes go through ONE kept SSH session (owner's camera, 2026-12-09: a fresh login for every note was the
+        # ~1 «Pubkey auth succeeded» a minute left while the agent answered); a failed one is dropped, the next note
+        # logs in again.
+        self._lock = threading.Lock()
+        self._session = None
+        self._session_cm = None
+        self._session_host = ""
         self._busy = False
         self._installed_on = ""
         self._noted = "none"  # the arm state of the last note the camera got (True / False / None)
@@ -192,6 +199,34 @@ class CameraGuard(QObject):
     def stop(self):
         self._timer.stop()
         self._watch.stop()
+        self._drop_session()
+
+    def _with_session(self, host, action):
+        with self._lock:
+            if self._session is None or self._session_host != host:
+                self._drop_locked()
+                cm = self._shell_for(host)
+                self._session = cm.__enter__()
+                self._session_cm, self._session_host = cm, host
+            session = self._session
+        try:
+            return action(session)
+        except Exception:
+            self._drop_session()
+            raise
+
+    def _drop_session(self):
+        with self._lock:
+            self._drop_locked()
+
+    def _drop_locked(self):
+        if self._session_cm is not None:
+            try:
+                self._session_cm.__exit__(None, None, None)
+            except Exception:
+                pass
+        self._session = self._session_cm = None
+        self._session_host = ""
 
     def _host(self):
         device = getattr(self._devices, "activeId", "") or ""
@@ -239,12 +274,14 @@ class CameraGuard(QObject):
             self._busy = False
             return
 
+        def note(shell):
+            if install:
+                shell.run(f"pidof uhguard >/dev/null || {{ [ -x {INIT} ] && {INIT} start; }}; true")
+            shell.run(note_command(armed))
+
         def work():
             try:
-                with self._shell_for(host) as shell:
-                    if install:
-                        shell.run(f"pidof uhguard >/dev/null || {{ [ -x {INIT} ] && {INIT} start; }}; true")
-                    shell.run(note_command(armed))
+                self._with_session(host, note)
                 result = ("note", device if install else "", armed)
             except Exception:
                 result = ("note", None, "none")

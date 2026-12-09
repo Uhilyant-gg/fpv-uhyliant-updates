@@ -300,3 +300,27 @@ def test_an_unknown_password_points_to_flashing():
     import camera_prepare
 
     assert "Прошити через адаптер" in camera_prepare.TEXT["no-access"]
+
+
+def test_the_5_minute_check_waits_while_the_agent_answers_and_the_camera_runs_on(monkeypatch):
+    """Owner's camera, 2026-12-09: SSH logins while the agent answered. A camera whose agent answers and has run since
+    the last check was not reset, reflashed or updated by hand (each restarts it): no login for the check."""
+    import camera_journal
+
+    camera_journal.clear()
+    now = {"t": 1000.0}
+    item = camera_item(openipcIdentity={"prepared": {"v": VERSION}})
+    prep, _ = make(Camera(), items=[item], clock=lambda: now["t"])
+    rechecks = []
+    real = prep._recheck
+    prep._recheck = lambda did, host: rechecks.append(did) or real(did, host)
+    prep.check()
+    assert rechecks == ["c1"], "checked once at the start"
+    camera_journal.heard("192.168.1.10", agent=True, state={"uptimeS": 5000}, device="c1")
+    now["t"] += camera_prepare.RECHECK_S + 1
+    prep.check()
+    assert rechecks == ["c1"], "agent answers, camera up since: no login"
+    camera_journal.heard("192.168.1.10", agent=True, state={"uptimeS": 20}, device="c1")
+    prep.check()
+    assert rechecks == ["c1", "c1"], "the camera restarted since: checked again"
+    camera_journal.clear()

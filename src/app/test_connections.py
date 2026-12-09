@@ -1194,3 +1194,37 @@ def test_our_camera_is_not_knocked_while_its_agent_answers(tmp_path):
     rt.refresh()
     assert ("192.168.1.10", 22) in prober.calls, "knocked at once"
     camera_journal.clear()
+
+
+def test_another_address_of_a_camera_whose_agent_answers_is_knocked_every_5_minutes(tmp_path):
+    """Owner's camera, 2026-12-09 (2.1.1): ~2 «Exit before auth» a minute from the station while the agent answered over
+    the LAN: its WireGuard address was knocked every 30 s (and by the hub's rendezvous look once a minute). The agent
+    proves the whole camera is there: its other addresses are knocked only every OTHER_KNOCK_S."""
+    import camera_journal
+
+    camera_journal.clear()
+    clock, prober = Clock(), Prober()
+    prober.reachable = {"192.168.1.10": 4, "10.47.1.0": 40}
+    devices = FakeDevices()
+    devices.items[0]["openipcIdentity"] = {"prepared": {"ours": True}}
+    rt = ConnectionsRuntime(
+        devices,
+        cp.ConnectionStore(tmp_path / "c.json"),
+        prober=prober,
+        run_async=False,
+        listen=False,
+        sdp_folder=tmp_path / "sdp",
+        clock=clock,
+        wireguard=FakeHub({"c1": "10.47.1.0"}),
+    )
+    knocks = []
+    for _ in range(12 * 10):  # ten minutes of the station's 5-second look
+        camera_journal.heard("192.168.1.10", agent=True, state={"rttMs": 7}, device="c1")
+        prober.calls.clear()
+        rt.refresh()
+        knocks += prober.calls
+        clock.now += 5
+    assert ("192.168.1.10", 22) not in knocks, "the LAN, where the agent answers, is never knocked"
+    assert len(knocks) <= 2, knocks  # the tunnel address: at 0 and at 5 minutes
+    assert rt.statuses["c1"]["cloud"]["state"] == "available", "its status stays from the rare knock"
+    camera_journal.clear()

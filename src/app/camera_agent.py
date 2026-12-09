@@ -1196,6 +1196,7 @@ class CameraAgent(QObject):
             camera_journal.heard(
                 self._host,
                 agent=True,
+                device=self._device,
                 state={
                     **{k: status.get(k) for k in ("tempC", "cpuBusy", "uptimeS", "control", "state", "failsafe")},
                     "sent": dict(status.get("sent") or {}),

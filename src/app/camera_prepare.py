@@ -43,6 +43,7 @@ import time
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
 import camera_identity
+import camera_journal
 import camera_refind
 import camera_setup
 import firmware_pin
@@ -283,7 +284,12 @@ class CameraPreparation(QObject):
                 "prepared"
             ):
                 continue  # only cameras on the home screen
-            if now - self._checked.get(device_id, -1e9) < RECHECK_S:
+            since = now - self._checked.get(device_id, -1e9)
+            if since < RECHECK_S:
+                continue
+            if camera_journal.device_up_for(device_id, since):
+                # Its agent answers and has run since the last check: not reset, reflashed or updated by hand (each
+                # restarts the camera), nothing to log in for (owner's camera, 2026-12-09: logins with the agent on).
                 continue
             self._busy = device_id
             self._checked[device_id] = now

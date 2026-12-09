@@ -188,3 +188,32 @@ def test_check_and_reboot_one_camera_from_its_settings_on_the_home_screen():
     assert "не знає" in guard.message, "the flight screen's rule is unchanged"
     guard.checkFor("nope")
     assert guard.message == "Камера не підключена"
+
+
+def test_notes_go_through_one_kept_session(monkeypatch):
+    """Owner's camera, 2026-12-09: a fresh SSH login for every note (~1 «Pubkey auth succeeded» a minute with the agent
+    answering). One session is kept for the notes; a failed one is dropped and the next note logs in again."""
+    import camera_journal
+
+    monkeypatch.setattr(camera_journal, "agent_alive", lambda host, *a, **k: False)
+    logins, shell = [], Shell()
+
+    def shell_for(host):
+        logins.append(host)
+        return shell
+
+    guard = g.CameraGuard(Devices(), Connections(), shell_for, armed=lambda: False, run_async=False)
+    for _ in range(5):
+        guard.tick()
+    assert len(logins) == 1 and sum("armed=0" in c for c in shell.ran) == 5
+
+    def broken(command):
+        raise OSError("gone")
+
+    shell.run = broken
+    guard.tick()
+    del shell.run
+    guard._quiet_until = 0
+    guard.tick()
+    assert len(logins) == 2, "the broken session is dropped, the next note logs in again"
+    guard.stop()

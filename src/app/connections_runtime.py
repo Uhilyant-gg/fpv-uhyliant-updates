@@ -1151,8 +1151,10 @@ class ConnectionsRuntime(QObject):
             rtt = camera_journal.last_state(host).get("rttMs")
             self._apply_probe(device_id, kind, host, max(1, int(rtt)) if isinstance(rtt, (int, float)) else 1)
             return
-        if not force and not self._knocks.needed(host):
-            return  # answered a knock less than KNOCK_KEEP_S ago: its status stays
+        if not force and not self._knocks.needed(host, device_id):
+            # Answered a knock less than KNOCK_KEEP_S ago, or the camera's agent answers at its other address (its
+            # WireGuard / IPv6 address is then knocked only every OTHER_KNOCK_S): its status stays.
+            return
         self._in_flight.add((device_id, kind))
 
         def work():
