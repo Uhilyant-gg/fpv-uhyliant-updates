@@ -213,3 +213,32 @@ def test_saturation_scale():
     assert cp.saturation_to_camera(100) == 32 and cp.saturation_to_camera(0) == 0 and cp.saturation_to_camera(200) == 64
     assert cp.saturation_to_ui(32) == 100 and cp.saturation_to_ui(127) == 200
     assert not cp.differs("saturation", 101, 100), "the same camera value is no change"
+
+
+def test_the_block_says_why_it_shows_nothing(tmp_path):
+    """«Тести 2.1.3» (2026-12-10): the flight screen's ⚙ had no «Камера» block and said nothing. Now one line says why."""
+    pic, camera = make(tmp_path)
+    assert pic.stateFor("")["reason"] == "Невідомо, з якої камери цей потік."
+    assert "не на зв’язку" in pic.stateFor("stream-uuid")["reason"], "a stream's id has no camera address"
+    camera.ours = False
+    pic.watch("cam")
+    assert "Агент камери ще не відповідає" in pic.stateFor("cam")["reason"]
+    camera.ours, camera.silent = True, True
+    pic._watched_at = -1e9
+    pic.tick()
+    assert "не відповіла" in pic.stateFor("cam")["reason"]
+    camera.silent = False
+    pic._watched_at = -1e9
+    pic.tick()
+    assert pic.stateFor("cam")["known"], "the agent answers: the controls, no reason"
+
+
+def test_a_firmware_without_any_of_it_says_so(tmp_path):
+    class Old(Camera):
+        def encoder_json(self, host, path):
+            self.calls.append(path)
+            return {"httpStatus": 404}
+
+    pic, camera = make(tmp_path, Old())
+    pic.watch("cam")
+    assert pic.stateFor("cam")["reason"] == "Прошивка камери не має цих налаштувань: оновіть Uhiles."

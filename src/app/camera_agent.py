@@ -80,7 +80,7 @@ STATUS_MS = 500  # the camera's status 2×/s (P0.12 step 1)
 ANSWER_MAX_AGE = 1.5  # s: an older status = «камера не відповідає» on the OSD
 LOSS_WINDOW = 10  # status answers (≈5 s) the loss of control frames is counted over
 LOSS_MIN_SENT = 50  # fewer frames sent in the window: no loss figure yet
-ENSURE_MS = 5000  # how often the station checks that the agent runs on the connected camera
+ENSURE_MS = 5000  # how often the station checks that the agent runs on the connected camera (and at once on a new one)
 SILENT_S = 20.0  # no status answer this long: the station looks whether the agent still runs
 RETRY_FAILED_S = 60.0  # the agent could not be put on the camera: next try after this
 RETRY_RUNNING_S = 30.0  # another agent runs and the drone may be flying: look again after this
@@ -97,6 +97,11 @@ CONF = "/etc/uhagent.conf"
 INIT = "/etc/init.d/S98uhagent"  # 2.0.39–2.0.42 started the agent at boot: removed now
 BINARY = Path(__file__).resolve().parent / "agent" / "uhagent-armv7"
 FAILSAFE_MODES = ("stop", "hold", "values")
+# «Тримати останні команди» (owner, 2026-12-10): how long the agent keeps the last channels after the link is gone
+# (after the 0.5 s timeout), typed by the pilot in seconds; 3 s recommended. The agent takes 0…HOLD_MAX_S.
+HOLD_DEFAULT_S = 3.0
+HOLD_MIN_S = 0.5
+HOLD_MAX_S = 10.0
 STATES = {0: "idle", 1: "active", 2: "hold", 3: "failsafe"}
 
 # Start: the agent reads its config once, then the config (with the key) is deleted. No init script.
@@ -134,7 +139,13 @@ def _u16(value, low=0, high=0xFFFF) -> int:
 
 
 def build_status_request(
-    seq: int, fec_pct: int, key: bytes, fc_data: bool = False, control: bool = False, video: dict | None = None
+    seq: int,
+    fec_pct: int,
+    key: bytes,
+    fc_data: bool = False,
+    control: bool = False,
+    video: dict | None = None,
+    hold_ms: int | None = None,
 ) -> bytes:
     """A status request: the spares for the video in % (0 = none), whether the flight controller's data are wanted
     (bit 0) and, for an agent started with control=2, whether the controls are on (bit 1). With ``video`` (the presets
@@ -144,6 +155,8 @@ def build_status_request(
     pct = max(0, min(50, int(fec_pct)))
     flags = (1 if fc_data else 0) | (2 if control else 0)
     values = [pct, flags]
+    if video is None and hold_ms is not None:
+        video = {"number": 0}
     if video is not None:
         report = video.get("report") or {}
         own = tuple(video.get("own") or (0, 0, 0, 0))
@@ -156,6 +169,9 @@ def build_status_request(
             (1 if report else 0) | (2 if report.get("lost") else 0),
             *(_u16(v) for v in own[:4]),
         ]
+        values += [0] * (4 - len(own[:4]))
+    if hold_ms is not None:
+        values.append(_u16(hold_ms, 0, int(HOLD_MAX_S * 1000)))
     body = b"UH" + bytes([VERSION, 2]) + struct.pack(f"<IB{len(values)}H", seq & 0xFFFFFFFF, len(values), *values)
     return body + mac(key, body)
 
@@ -336,6 +352,7 @@ def parse_status(data: bytes, key: bytes) -> dict | None:
         "encoderBridge": bool(flags & 8),
         # control=2: the controls are switched by the status request, the agent is never restarted for it.
         "switchable": bool(flags & 16),
+        "holdLive": bool(flags & 64),  # takes the hold time from the status request (no restart)
         "sent": camera_metrics.parse_sent(metrics) if flags & 1 else {},
         "fec": {
             "pct": fec_pct,
@@ -366,6 +383,13 @@ def parse_status(data: bytes, key: bytes) -> dict | None:
 # station's requests to it (type 3) and counts the video's bitrate itself (Waybeam has no venc /metrics).
 OWN_ENCODER = "127.0.0.1:80"
 ENCODER_WAIT_S = 1.5  # an answer from the camera's encoder through the agent
+# A full frame before the agent answers («Тести 2.1.3», 2026-12-10: the picture came ≈14 s after «Почати політ» — our
+# firmware sends a full frame only when asked, and the ask went only through the agent, which starts after the FC port's
+# stty and its own start). Meanwhile Waybeam is asked over SSH: one login, a wget on the camera's 127.0.0.1. At most
+# SSH_IDR_TRIES times, SSH_IDR_GAP_S apart, until the agent carries the asks again.
+SSH_IDR = "wget -q -T 2 -O /dev/null http://127.0.0.1/request/idr"
+SSH_IDR_GAP_S = 3.0
+SSH_IDR_TRIES = 3
 
 
 def config_text(
@@ -377,6 +401,7 @@ def config_text(
     ours: bool = False,
     ircut_pins=None,
     switchable: bool = False,
+    hold_ms: int = int(HOLD_DEFAULT_S * 1000),
 ) -> str:
     """The agent's config. link: the flight controller's port (read on the station's request; written only with
     control, and MSP read questions). control needs an MSP or MAVLink link. ours: a camera with our own firmware (the
@@ -398,7 +423,7 @@ def config_text(
         f"failsafe={failsafe if failsafe in FAILSAFE_MODES else 'stop'}",
         f"temp_cmd={camera_temp.COMMAND}",
         "timeout_ms=500",
-        "hold_ms=1000",
+        f"hold_ms={_u16(hold_ms, 0, int(HOLD_MAX_S * 1000))}",
     ]
     if ours:
         lines += [f"encoder={OWN_ENCODER}", "watch=1"]
@@ -440,6 +465,29 @@ def start_command(link) -> str:
     return f"{fc_link_mod.speed_once(port, baud, hold=NO_FC)}; {START}"
 
 
+def clean_hold(value) -> float:
+    """The pilot's hold time in seconds, kept to HOLD_MIN_S…HOLD_MAX_S in steps of 0.1 s (unknown = the default)."""
+    try:
+        seconds = float(str(value).replace(",", "."))
+    except (TypeError, ValueError):
+        return HOLD_DEFAULT_S
+    if seconds != seconds:  # NaN
+        return HOLD_DEFAULT_S
+    return round(max(HOLD_MIN_S, min(HOLD_MAX_S, seconds)), 1)
+
+
+def wait_text(why: str, seconds: float) -> str:
+    """Why the flight controller's port is not set up yet, for the pilot."""
+    left = max(1, round(seconds))
+    if why == "young":
+        return f"камера щойно ввімкнулась, порт польотника налаштую за {left} с."
+    if why == "busy":
+        return "процесор камери зайнятий: порт польотника налаштую, щойно він звільниться."
+    return (
+        "швидкість порту польотника вже мінялась після ввімкнення камери: перезавантажте камеру (вимкнути й увімкнути)."
+    )
+
+
 def _uptime_text(seconds) -> str:
     seconds = int(seconds)
     days, rest = divmod(seconds, 86400)
@@ -459,12 +507,12 @@ def health_line(online: bool, report: dict, video: dict) -> str:
     dash = "—"
     temp = report.get("tempC")
     busy = report.get("cpuBusy")
-    load = report.get("load")
     uptime = report.get("uptimeS")
     sent = (report.get("sent") or {}).get("0")
     kbps = sent if sent else video.get("bitrateKbps")
     fps = video.get("fps")
-    cpu = f"{busy} %" if busy is not None else (f"{load:.2f}".replace(".", ",") if load is not None else dash)
+    # The CPU busy % only: the load average is no CPU figure on the SSC30KQ (12–13 with the CPU 90 % idle).
+    cpu = f"{busy} %" if busy is not None else dash
     parts = [
         "На зв’язку" if online else "Не в мережі",
         "чип " + (f"{temp:.0f} °C" if temp is not None else dash),
@@ -559,6 +607,8 @@ class CameraAgent(QObject):
         self._encoder_waits: dict[int, dict] = {}  # seq -> {"event", "status", "host"}
         self._fc_conf = None  # the flight controller's port the running agent has in its config
         self._fc_wait_until = 0.0  # the port could not go in yet (young or busy camera): not tried before then
+        self._fc_wait_why = ""  # why: young / busy / once (fc_link.parse_wait)
+        self._fc_wait_uptime = None  # the camera's uptime (the agent's report) when the port had to wait
         self._fc_on = False  # fc_link wants the flight controller's data through the agent
         self._fc_sink = None  # where they go (fc_link's parsers), called in the FC thread
         self._fc_gen = 0  # a new fc_start or agent session: pieces of the old one are not mixed in
@@ -588,10 +638,33 @@ class CameraAgent(QObject):
         self._ensure_timer = QTimer(self)
         self._ensure_timer.setInterval(ENSURE_MS)
         self._ensure_timer.timeout.connect(self._ensure)
+        self._seen_active = ""
+        self._idr_lock = threading.Lock()
+        self._idr_ssh_busy = False
+        self._idr_ssh_at = -1e9
+        self._idr_ssh_left = SSH_IDR_TRIES
+        self.idr_over_ssh = 0  # how many full frames were asked over SSH (tests, the flight log)
+        notify = getattr(devices, "changed", None)
+        if notify is not None and hasattr(notify, "connect"):
+            notify.connect(self._active_changed)
 
     def start(self):
         """The station runs: keep the agent on the connected camera (status only until the pilot turns control on)."""
         self._ensure_timer.start()
+
+    def _active_changed(self):
+        """«Почати політ» (another active camera): its agent is started at once, not at the next 5-s look."""
+        device = getattr(self._devices, "activeId", "") or ""
+        if device == self._seen_active:
+            return
+        self._seen_active = device
+        if not device or not self._ensure_timer.isActive():
+            return
+        self._next_try = 0.0
+        if self._session and device != self._device:
+            self._ask_status()  # the old camera's agent is dropped first; _finish then starts the new one
+            return
+        QTimer.singleShot(0, self._ensure)
 
     def attach(self, *feeds):
         """Objects with take_agent_report(report) get every fresh status (bitrate, temperature, load)."""
@@ -602,6 +675,7 @@ class CameraAgent(QObject):
         data = read_json(self._settings_path, {})
         mode = data.get("failsafe") if data.get("failsafe") in FAILSAFE_MODES else "stop"
         values = [int(v) for v in data.get("values", []) if isinstance(v, (int, float))][:CHANNELS]
+        self._hold_s = clean_hold(data.get("holdS"))
         return mode, values
 
     def _save(self):
@@ -611,7 +685,7 @@ class CameraAgent(QObject):
 
         self._settings_path.parent.mkdir(parents=True, exist_ok=True)
         self._settings_path.write_text(
-            json.dumps({"failsafe": self._failsafe, "values": self._values}), encoding="utf-8"
+            json.dumps({"failsafe": self._failsafe, "values": self._values, "holdS": self._hold_s}), encoding="utf-8"
         )
 
     # --- what QML shows ------------------------------------------------------------------
@@ -631,6 +705,80 @@ class CameraAgent(QObject):
     @Property(bool, notify=changed)
     def available(self):
         return self._has_agent()
+
+    @Property(float, notify=changed)
+    def holdSeconds(self):
+        return self._hold_s
+
+    @Property(float, constant=True)
+    def holdDefault(self):
+        return HOLD_DEFAULT_S
+
+    @Property(float, constant=True)
+    def holdMax(self):
+        return HOLD_MAX_S
+
+    @Property(float, constant=True)
+    def holdMin(self):
+        return HOLD_MIN_S
+
+    def hold_ms(self) -> int:
+        return int(round(self._hold_s * 1000))
+
+    @Slot("QVariant", result=bool)
+    def setHoldSeconds(self, value):
+        """The pilot typed the hold time. Goes to the running agent with the next status request (≤0.5 s, in the air
+        too: no restart); an agent that does not take it from there gets it at its next start on the ground."""
+        try:
+            typed = float(str(value).replace(",", "."))
+        except (TypeError, ValueError):
+            self._refuse(f"Час тримання — число секунд від {HOLD_MIN_S:g} до {HOLD_MAX_S:g}.".replace(".", ","))
+            return False
+        seconds = clean_hold(typed)
+        changed = seconds != self._hold_s
+        self._hold_s = seconds
+        self._save()
+        if self._session and not self._status.get("holdLive"):
+            self._message = "Новий час тримання діятиме після перезапуску агента камери на землі."
+        elif changed:
+            self._message = ""
+        if self._session and not self._busy:
+            self._ask_status()  # at once, not at the next half second
+        self.changed.emit()
+        return seconds == round(typed, 1)
+
+    @Slot()
+    def resetHold(self):
+        self.setHoldSeconds(HOLD_DEFAULT_S)
+
+    @Property(str, notify=changed)
+    def blockReason(self):
+        """Why «Керування дроном через станцію» cannot be switched on now («Тести 2.1.3»: it stayed off without a
+        word); "" = it can (or it is on)."""
+        return self.block_reason()
+
+    def block_reason(self) -> str:
+        if self._enabled:
+            return ""
+        if not self._has_agent():
+            return "У цій збірці станції немає програми для камери."
+        if getattr(self._actions, "via", "") != "script":
+            return "Пульт не через наш скрипт (усі канали): «Інструкції» на головному екрані."
+        try:
+            link = self._fc_link._link() if hasattr(self._fc_link, "_link") else {}
+        except Exception:  # noqa: BLE001 - no flight controller known
+            link = {}
+        if not link or link.get("protocol") not in ("MSP", "MAVLink"):
+            return "Польотник не знайдено на порту камери (потрібен MSP або MAVLink)."
+        left = self._fc_wait_until - time.monotonic()
+        if self._fc_wait_why:  # until the port went in (busy: as soon as the camera is calm; once: after a restart)
+            return "Порт польотника ще не налаштовано: " + wait_text(self._fc_wait_why, left)
+        armed = (getattr(self._telemetry, "telemetry", None) or {}).get("armed")
+        if armed is None:
+            return "Немає даних від польотника: станція не знає, чи дрон на землі."
+        if armed:
+            return "Дрон заармлено: керування вмикається лише на землі."
+        return ""
 
     @Property(str, notify=changed)
     def failsafe(self):
@@ -915,6 +1063,7 @@ class CameraAgent(QObject):
             ours=self._runs_ours(device),
             ircut_pins=self._ircut_pins(device),
             switchable=True,
+            hold_ms=self.hold_ms(),
         )
         # Our firmware carries the agent in /usr/bin: a station without its own build starts that one.
         binary = self._binary.read_bytes() if self._binary.is_file() else None
@@ -941,7 +1090,7 @@ class CameraAgent(QObject):
                 if waited:  # started without the flight controller's port (and so without the controls)
                     result = (
                         "start",
-                        (host, key, None, waited[1], control, False) if code == 0 else ("failed", control),
+                        (host, key, None, waited[1], control, waited[0], False) if code == 0 else ("failed", control),
                     )
                 else:
                     result = ("start", (host, key, link, control) if code == 0 else ("failed", control))
@@ -981,7 +1130,7 @@ class CameraAgent(QObject):
                     # An older agent (no presets on the camera, owner «3 А»): our own build replaces it on the ground.
                     self._install(link, control=False, kill=True)
                     return
-                if link and link != self._fc_conf and not self._armed() and time.monotonic() >= self._fc_wait_until:
+                if link and link != self._fc_conf and not self._armed() and self._fc_may_retry():
                     # The flight controller was found (or set by hand) after the agent started: its port goes into a
                     # fresh config, so its data come through the agent. Only on the ground.
                     self._install(link, control=False, kill=True)
@@ -1026,15 +1175,16 @@ class CameraAgent(QObject):
                     self._message = "Не вдалося встановити програму на камеру."
             else:
                 self._host, self._key, self._fc_conf = result[0], result[1], result[2]
-                if len(result) == 6:  # the port had to wait: in again once the camera has settled
-                    wait_s, asked = result[3], result[4]
+                if len(result) == 7:  # the port had to wait: in again once the camera has settled
+                    wait_s, asked, why = result[3], result[4], result[5]
                     self._fc_wait_until = time.monotonic() + wait_s
+                    self._fc_wait_why = why
+                    self._fc_wait_uptime = (self._report() or {}).get("uptimeS")
                     if asked:
-                        self._message = (
-                            f"Камера щойно ввімкнулась: керування дроном можна ввімкнути через {round(wait_s)} с."
-                        )
+                        self._message = "Керування не ввімкнулось: " + wait_text(why, wait_s)
                 else:
                     self._fc_wait_until = 0.0
+                    self._fc_wait_why = ""
                 self._fc_restart()
                 self._session = True
                 self._started_at = time.monotonic()
@@ -1054,6 +1204,8 @@ class CameraAgent(QObject):
                     self._message = "Керування через станцію вимкнено."
         elif kind == "stop":
             self._message = "Керування через станцію вимкнено."
+        if kind in ("stop", "drop") and self._ensure_timer.isActive():
+            QTimer.singleShot(0, self._ensure)  # another camera may be waiting for its agent
         self.changed.emit()
 
     # --- the channels, 50 times a second ------------------------------------------------
@@ -1176,6 +1328,7 @@ class CameraAgent(QObject):
             fc_data=self._fc_on,
             control=self._enabled and self._live,
             video=self._video_request(),
+            hold_ms=self.hold_ms(),
         )
         try:
             self._sock.sendto(request, (self._host, UDP_PORT))
@@ -1330,15 +1483,63 @@ class CameraAgent(QObject):
     NOT_OURS = {"state": "unsupported", "message": "Камера ще не на прошивці Uhiles"}
 
     def encoder_call(self, host, path) -> dict:
-        """KeyFrameRequester / CameraNight on our firmware (Waybeam through the agent): {"state": ...}."""
+        """KeyFrameRequester / CameraNight on our firmware (Waybeam through the agent): {"state": ...}. A full frame
+        asked while the agent does not answer yet goes over SSH (SSH_IDR), from a worker thread only."""
         status = self.encoder(host, path)
         if status is None and not self.runs_ours_at(host):
+            if (
+                path == "/request/idr"
+                and self.ours_host(host)
+                and threading.current_thread() is not threading.main_thread()
+            ):
+                return self._idr_over_ssh(host)
             return dict(self.NO_AGENT if self.ours_host(host) else self.NOT_OURS)
+        self._idr_ssh_left = SSH_IDR_TRIES  # the agent carries the asks again
         if status is None or 200 <= status < 300:
             return {"state": "applied"}
         return {"state": "failed", "message": "Камера не відповіла. Спробуйте ще раз"}
 
+    def _idr_over_ssh(self, host) -> dict:
+        """One full frame asked over SSH while the agent does not answer (see SSH_IDR)."""
+        with self._idr_lock:
+            now = time.monotonic()
+            if self._idr_ssh_busy or self._idr_ssh_left <= 0 or now - self._idr_ssh_at < SSH_IDR_GAP_S:
+                return dict(self.NO_AGENT)
+            self._idr_ssh_busy, self._idr_ssh_at = True, now
+            self._idr_ssh_left -= 1
+        code = -1
+        try:
+            with self._shell_for(host) as shell:
+                code, _ = shell.run(SSH_IDR)
+        except Exception:  # noqa: BLE001 - a full frame is a help, never a failure
+            code = -1
+        finally:
+            with self._idr_lock:
+                self._idr_ssh_busy = False
+        self.idr_over_ssh += 1
+        camera_journal.note(host, "повний кадр через SSH (агент ще не відповідає)", "так" if code == 0 else "ні")
+        return {"state": "applied"} if code == 0 else dict(self.NO_AGENT)
+
     # --- the flight controller's data through the agent (protocol v5) -----------------------------
+    def _fc_may_retry(self) -> bool:
+        """The flight controller's port may go into the agent's config again (one SSH login, fc_link.speed_once).
+        Decided from the agent's own report, never by asking the camera: «young»/«busy» = once the camera has settled
+        (uptime and CPU busy %; an agent without the CPU figure: the old timer); «once» (a speed already changed in
+        this boot) = only after the camera restarted (its uptime went back), never again in the same boot."""
+        why = self._fc_wait_why
+        if not why:
+            return time.monotonic() >= self._fc_wait_until
+        report = self._report() or {}
+        uptime = report.get("uptimeS")
+        if isinstance(uptime, (int, float)) and isinstance(self._fc_wait_uptime, (int, float)):
+            if uptime + 5 < self._fc_wait_uptime:
+                return True  # the camera restarted: a new boot, the port is looked at afresh
+        if why == "once":
+            return False
+        if report.get("cpuBusy") is None:
+            return time.monotonic() >= self._fc_wait_until
+        return fc_link_mod.camera_calm(report)
+
     def fc_ready(self, link) -> bool:
         """The agent on the connected camera has this port in its config and can read it: fc_link may take the data
         from it instead of its own SSH reader."""

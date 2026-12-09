@@ -68,11 +68,10 @@ SURVEY_EVERY_S = 600  # a camera whose flight controller was not found is looked
 SURVEY_TICK_MS = 30000
 ROUTE_TICK_MS = 1000  # how often the station looks whether the data should come through the agent or SSH
 READER_WAIT_MS = 30000  # the SSH reader could not set the port's speed yet (WAIT_CODE): tried again after this
-# … unless the camera's agent answers (2.1.2 on the owner's drone, 2026-12-09: a login every 30 s the whole flight while
-# the camera's load stayed 12, each one only to hear «wait»): its own uptime and load tell when the camera has settled,
-# so the reader logs in again only then, at least CALM_RETRY_S after the last try, or after WAIT_MAX_S at the latest.
-CALM_RETRY_S = 120
-WAIT_MAX_S = 600
+# … unless the camera's agent answers: then the SSH reader never logs in at all; the data wait for the agent, which the
+# station starts again with the port once its own report says the camera has settled (camera_agent). 2.1.2 logged in
+# every 30 s to hear «wait»; 2.1.3 still every 10 minutes, and the third hang of «Тести 2.1.3» (2026-12-10 01:03:11)
+# came right in such a login's `stty -F /dev/ttyS3` while Betaflight streamed. The agent silent: the 30-s retry.
 AGENT_GRACE_S = 6.0  # through the agent and it cannot give the data this long: the SSH reader instead
 VARIANTS = {"BTFL": "Betaflight", "INAV": "INAV", "ARDU": "ArduPilot", "EMUF": "EmuFlight"}
 AUTOPILOTS = {3: "ArduPilot", 12: "PX4"}
@@ -108,20 +107,36 @@ BOOT_ID = "/proc/sys/kernel/random/boot_id"
 # a reboot). An agent (re)started in the same boot then does not touch the port at all (not even `stty -F` to read
 # it: every open of the UART runs its driver's start-up). Any speed change the station makes removes it first.
 SPEED_MARK = "/tmp/uh-fc-speed"
+# Uhiles 0.2.13+ (S00uhuart): every UART but the console set to 115200 raw at boot, before anything opens it, and held
+# open from then on (never read), one line «<port> 115200» each. The station trusts it like SPEED_MARK: a port listed
+# there at the wanted speed is never opened only to read or set its speed (the third hang of «Тести 2.1.3», 2026-12-10
+# 01:03:11: the camera died during the SSH reader's `stty -F /dev/ttyS3` READ while Betaflight streamed at 115200).
+UART_BOOT = "/tmp/uh-uart-boot"
 # A camera's UART speed is changed only once the camera has settled (owner's SSC30KQ 2026-12-08 21:11/21:13 and
 # 2026-12-09 17:18: it hung ~70 s after power-on, CPU at 100 %, right after the station started its agent with the
-# flight controller's port): at least SETTLE_S after boot and with the 1-minute load below BUSY_LOAD, and the agent's
+# flight controller's port): at least SETTLE_S after boot and with the CPU less than BUSY_CPU % busy, and the agent's
 # start changes it at most once a boot (CHANGED_MARK). A change that has to wait is not made: the command exits
 # WAIT_CODE (the reader, the search) or the agent starts without the port (camera_agent), and the station tries again.
+# The CPU, NEVER the load average («Тести 2.1.3», 2026-12-10): on the SSC30KQ with Waybeam ~12 SigmaStar MI driver
+# threads (vpe0_P0_MAIN, vif0_P0_MAIN, venc0_P0_MAIN, mi_log…) always sit in D state, so the load stays at 12–13 with
+# the CPU 90 % idle; «load < 2» never came true and the port stayed at 9600 for good («польотник не видно»).
 SETTLE_S = 120
-BUSY_LOAD = 2
+BUSY_CPU = 70  # % of the CPU busy over half a second (/proc/stat: idle + iowait = not busy)
 CHANGED_MARK = "/tmp/uh-fc-speed-changed"
 WAIT_CODE = 5
-CALM = f'[ "$(cut -d. -f1 /proc/uptime)" -ge {SETTLE_S} ] && [ "$(cut -d. -f1 /proc/loadavg)" -lt {BUSY_LOAD} ]'
+# The CPU busy % on the camera (busybox ash): /proc/stat's «cpu» line twice, half a second apart.
+_STAT_READ = "read -r _ ka kb kc kd ke kf kg kh _ < /proc/stat"
+_STAT_SUM = "${ka:-0}+${kb:-0}+${kc:-0}+${kd:-0}+${ke:-0}+${kf:-0}+${kg:-0}+${kh:-0}"
+CPU_BUSY = (
+    f"$( {_STAT_READ}; t=$(({_STAT_SUM})); i=$((${{kd:-0}}+${{ke:-0}})); "
+    f"sleep 0.5 2>/dev/null || sleep 1; {_STAT_READ}; t=$(({_STAT_SUM}-t)); i=$((${{kd:-0}}+${{ke:-0}}-i)); "
+    'if [ "$t" -gt 0 ]; then echo $(( (t-i)*100/t )); else echo 0; fi )'
+)
+CALM = f'[ "$(cut -d. -f1 /proc/uptime)" -ge {SETTLE_S} ] && [ "{CPU_BUSY}" -lt {BUSY_CPU} ]'
 # Why a change must wait, as the camera says it: «young» / «busy» / «once» (already changed in this boot).
 WHY_WAIT = (
     f'if ! [ "$(cut -d. -f1 /proc/uptime)" -ge {SETTLE_S} ]; then echo young; '
-    f'elif ! [ "$(cut -d. -f1 /proc/loadavg)" -lt {BUSY_LOAD} ]; then echo busy; else echo once; fi'
+    f'elif ! [ "{CPU_BUSY}" -lt {BUSY_CPU} ]; then echo busy; else echo once; fi'
 )
 WAIT_S = {"busy": 60, "once": 600}  # «young»: until SETTLE_S after boot
 QUIET_BYTES = 8  # fewer bytes than this in a second = a quiet port (a floating wire gives a byte or two)
@@ -129,32 +144,46 @@ READ_1S = "(timeout 1 cat <&4 2>/dev/null || timeout -t 1 cat <&4 2>/dev/null)"
 
 
 def _mark(port: str, baud: int) -> str:
-    return f"echo '{port} {baud}' > {SPEED_MARK}"
+    """This port's line in SPEED_MARK (one line a port: the others kept)."""
+    keep = f"grep -v '^{port} ' {SPEED_MARK} 2>/dev/null"
+    return f"{{ {keep}; echo '{port} {baud}'; }} > {SPEED_MARK}.t && mv {SPEED_MARK}.t {SPEED_MARK}"
 
 
-def _may_change() -> str:
-    """True on the camera when the agent's start (or the SSH reader) may change a speed now."""
-    return f"{{ {CALM} && [ ! -f {CHANGED_MARK} ]; }}"
+def _known(port: str, baud: int) -> str:
+    """True on the camera when this port is known at this speed in this boot (set by the station or by the image at
+    boot): nothing opens it to read or set its speed then."""
+    return f"grep -qx '{port} {baud}' {SPEED_MARK} {UART_BOOT} 2>/dev/null"
+
+
+def _may_change(port: str) -> str:
+    """True on the camera when the agent's start (or the SSH reader) may change this port's speed now: a settled camera,
+    and not changed by the station in this boot yet (CHANGED_MARK: one line a port changed)."""
+    return f"{{ {CALM} && ! grep -qx '{port}' {CHANGED_MARK} 2>/dev/null; }}"
+
+
+def _changed(port: str) -> str:
+    return f"echo '{port}' >> {CHANGED_MARK}"
 
 
 def stty(port: str, baud: int) -> str:
-    """The port to this speed in raw mode. Already at it: only the raw mode. Another speed: changed only when the
-    camera has settled and the station has not changed it in this boot yet, else the command exits WAIT_CODE."""
+    """The port to this speed in raw mode. Known at it in this boot (_known): nothing at all, the port is not even
+    opened. Else set at once, in ONE open (never read first: every open of the camera's UART runs its driver's
+    start-up, and a read was what the camera died on), only when the camera has settled and the station has not
+    changed a speed in this boot yet; else the command exits WAIT_CODE."""
     port, baud = check_port(port), check_baud(baud)
     return (
-        f"{{ [ -c {port} ] || exit 3; "
-        f'case "$(stty -F {port} 2>/dev/null | head -n 1)" in *"speed {baud} baud"*) '
-        f"stty -F {port} {STTY_FLAGS} 2>/dev/null && {{ {_mark(port, baud)}; true; }};; "
-        f"*) {_may_change()} || exit {WAIT_CODE}; {_note('begin', port, baud)}; touch {CHANGED_MARK}; "
+        f"{{ [ -c {port} ] || exit 3; if {_known(port, baud)}; then true; else "
+        f"{_may_change(port)} || exit {WAIT_CODE}; {_note('begin', port, baud)}; {_changed(port)}; "
         f"stty -F {port} {baud} {STTY_FLAGS} 2>/dev/null && {_mark(port, baud)}; s=$?; {_note('end', port, baud)}; "
-        f"[ $s = 0 ];; esac; }}"
+        f"[ $s = 0 ]; fi; }}"
     )
 
 
 def _note(word: str, port: str, baud: int) -> str:
     """The camera's own log line, and the same into its syslog (tag uhuart: the camera black box keeps it across
     a watchdog reset on our firmware)."""
-    forget = f"rm -f {SPEED_MARK}; " if word == "begin" else ""
+    drop = f"sed -i '\\#^{port} #d'"
+    forget = f"{drop} {SPEED_MARK} 2>/dev/null; {drop} {UART_BOOT} 2>/dev/null; " if word == "begin" else ""
     return (
         f'{forget}echo "$(cat {BOOT_ID} 2>/dev/null) $(date +%s) {word} {port} {baud}" >> {PROBE_LOG}; '
         f'logger -t uhuart "probe {port} {baud} {word}" 2>/dev/null; sync'
@@ -162,28 +191,32 @@ def _note(word: str, port: str, baud: int) -> str:
 
 
 def speed_command(port: str) -> str:
-    """The speed the port has now (stty only reads it: no change)."""
+    """The speed the port has now: from the marks when it is known in this boot (the port is not opened), else
+    stty reads it (no change)."""
     port = check_port(port)
-    return f"{STOP_OLD}; [ -c {port} ] || exit 3; stty -F {port} 2>/dev/null | head -n 1"
+    known = f"sed -n 's#^{port} ##p' {SPEED_MARK} {UART_BOOT} 2>/dev/null | head -n 1"
+    return (
+        f'{STOP_OLD}; [ -c {port} ] || exit 3; s=$({known}); if [ -n "$s" ]; then echo "speed $s baud;"; '
+        f"else stty -F {port} 2>/dev/null | head -n 1; fi"
+    )
 
 
 WAIT_WORD = "UHFC-WAIT"  # speed_once's answer when the change has to wait: «UHFC-WAIT <why> <uptime s>»
 
 
 def speed_once(port: str, baud: int, hold: str = "") -> str:
-    """The port to this speed only when it has another one now (read first: a port at the right speed is never
-    touched again). The change is noted begin/end in the camera's log like a search's (PROBE_LOG). Once seen right
-    in this boot (SPEED_MARK), the port is not even read again: an agent restarted in the same boot touches nothing.
-    A change only on a settled camera and once a boot (_may_change); else nothing is changed, hold runs (the agent
-    starts without the port) and the camera answers WAIT_WORD with the reason and its uptime."""
+    """The port to this speed unless it is known at it in this boot (_known: set by the station, or by the image at
+    boot): then the port is not touched at all, not even opened to read it. Else it is set in ONE open, never read
+    first, only on a settled camera and once a boot (_may_change), noted begin/end in the camera's log like a
+    search's (PROBE_LOG); else nothing is changed, hold runs (the agent starts without the port) and the camera
+    answers WAIT_WORD with the reason and its uptime."""
     port, baud = check_port(port), check_baud(baud)
     wait = f"{hold}; " if hold else ""
     return (
-        f'[ "$(cat {SPEED_MARK} 2>/dev/null)" = "{port} {baud}" ] || '
-        f'{{ case "$(stty -F {port} 2>/dev/null | head -n 1)" in *"speed {baud} baud"*) {_mark(port, baud)};; '
-        f"*) [ -c {port} ] && if {_may_change()}; then {_note('begin', port, baud)}; touch {CHANGED_MARK}; "
-        f"stty -F {port} {baud} {STTY_FLAGS} 2>/dev/null && {_mark(port, baud)}; {_note('end', port, baud)}; "
-        f'else {wait}echo "{WAIT_WORD} $({WHY_WAIT}) $(cut -d. -f1 /proc/uptime)"; fi;; esac; }}'
+        f"{_known(port, baud)} || {{ [ -c {port} ] && if {_may_change(port)}; then {_note('begin', port, baud)}; "
+        f"{_changed(port)}; stty -F {port} {baud} {STTY_FLAGS} 2>/dev/null && {_mark(port, baud)}; "
+        f"{_note('end', port, baud)}; "
+        f'else {wait}echo "{WAIT_WORD} $({WHY_WAIT}) $(cut -d. -f1 /proc/uptime)"; fi; }}'
     )
 
 
@@ -228,20 +261,30 @@ def probe_command(port: str, baud: int, current, ask: bool, guard: bool, limit: 
 HANG_COMMAND = (
     f"[ -f {PROBE_LOG} ] && tail -n 80 {PROBE_LOG} > {PROBE_LOG}.t && mv {PROBE_LOG}.t {PROBE_LOG}; "
     f"echo BOOT $(cat {BOOT_ID} 2>/dev/null); tail -n 1 {PROBE_LOG} 2>/dev/null; "
-    f"echo UP $(cut -d. -f1 /proc/uptime) $(cut -d. -f1 /proc/loadavg)"
+    f'echo UP $(cut -d. -f1 /proc/uptime) "{CPU_BUSY}"'
 )
 
 
 def parse_settle(text: str):
-    """Seconds to wait before a search may change speeds on this camera (0 = now), from HANG_COMMAND's «UP» line
-    (none = an older answer: the probe's own CALM check still guards every change)."""
+    """Seconds to wait before a search may change speeds on this camera (0 = now), from HANG_COMMAND's «UP» line:
+    its uptime and the CPU busy % (none = an older answer: the probe's own CALM check still guards every change)."""
     found = re.search(r"^UP (\d+) (\d+)\s*$", str(text or ""), re.M)
     if not found:
         return 0
-    uptime, load = int(found.group(1)), int(found.group(2))
+    uptime, busy = int(found.group(1)), int(found.group(2))
     if uptime < SETTLE_S:
         return max(10, SETTLE_S - uptime + 5)
-    return WAIT_S["busy"] if load >= BUSY_LOAD else 0
+    return WAIT_S["busy"] if busy >= BUSY_CPU else 0
+
+
+def camera_calm(report) -> bool:
+    """The agent's report says the camera has settled: SETTLE_S after boot and the CPU less than BUSY_CPU % busy.
+    The load average is not looked at (see BUSY_CPU); an agent that sends no CPU figure = not known calm."""
+    report = report or {}
+    uptime, busy = report.get("uptimeS"), report.get("cpuBusy")
+    return (
+        isinstance(uptime, (int, float)) and isinstance(busy, (int, float)) and uptime >= SETTLE_S and busy < BUSY_CPU
+    )
 
 
 class _Wait(Exception):
@@ -279,6 +322,20 @@ def stream_command(port: str, baud: int) -> str:
         f"{STOP_OLD}; {stty(port, baud)} || exit 3; "
         f"exec 3<&0; cat <&3 > {port} & echo $! > {PID_FILE}; echo $$ >> {PID_FILE}; exec cat {port}"
     )
+
+
+def reader_action(port: str, baud: int) -> str:
+    """The SSH reader's line in the camera's black box (camera_journal)."""
+    return f"fc-link: SSH-читач {port} {baud} (stty лише коли швидкість невідома)"
+
+
+def _journal(host, action, result):
+    try:
+        import camera_journal
+
+        camera_journal.note(host, action, result)
+    except Exception:  # noqa: BLE001 - only the report
+        pass
 
 
 def parse_hex(text: str) -> bytes:
@@ -989,6 +1046,11 @@ class FcLinkRuntime(QObject):
         if self._agent_can(link):
             self._open_agent(link)
             return
+        if not self._external and self._agent_report():
+            # The agent answers but has not got this port yet (the camera was young or busy at its start): no SSH
+            # login to the camera's UART meanwhile; the data come through the agent once it has the port.
+            self._wait_for_agent()
+            return
         self._generation += 1
         generation = self._generation
         self._state = "waiting"
@@ -999,13 +1061,19 @@ class FcLinkRuntime(QObject):
         self.changed.emit()
         command = stream_command(link["port"], link["baud"])
         protocol = link["protocol"]
+        action = reader_action(link["port"], link["baud"])
 
         def work():
+            started, result = time.monotonic(), "не почато"
             try:
                 shell = self._shell_for(host)
                 session = shell.__enter__()
                 channel = session.client.get_transport().open_session()
+                # The reader's own command in the camera's black box too (it is no session.run: before, only the
+                # login showed, 2026-12-10).
+                _journal(host, action, "почато")
                 channel.exec_command(command)
+                result = "читаю"
                 self._shell, self._channel = shell, channel
                 while generation == self._generation:
                     data = channel.recv(4096)
@@ -1013,9 +1081,14 @@ class FcLinkRuntime(QObject):
                         break
                     self._take(generation, protocol, bytes(data))
                 if generation == self._generation:  # the camera ended it: its exit status says why
-                    self._reader_wait = channel.recv_exit_status() == WAIT_CODE
-            except Exception:
-                pass
+                    code = channel.recv_exit_status()
+                    self._reader_wait = code == WAIT_CODE
+                    result = "чекає спокійної камери" if code == WAIT_CODE else f"код {code}"
+                else:
+                    result = "зупинено станцією"
+            except Exception as error:
+                result = f"помилка {type(error).__name__}"
+            _journal(host, action, f"{result} · {round(time.monotonic() - started, 1)} с")
             self._ended.emit(generation)
 
         self._run(work)
@@ -1146,10 +1219,10 @@ class FcLinkRuntime(QObject):
         wait, self._reader_wait = self._reader_wait, False
         if self._active and wait:
             # The port's speed has to change and the camera is young or busy: not a login every 3 s meanwhile.
-            self._waited_at = self._clock()
             if self._agent_report():
-                self._calm_timer.start()  # the agent tells when the camera is calm: no login to ask it
+                self._wait_for_agent()  # the agent gets the port when the camera has settled: no login to ask it
             else:
+                self._waited_at = self._clock()
                 QTimer.singleShot(READER_WAIT_MS, self._start)
         elif self._active:
             self._retry.start()
@@ -1163,26 +1236,23 @@ class FcLinkRuntime(QObject):
         except Exception:  # noqa: BLE001 - no report: the camera itself says it, as before
             return {}
 
+    def _wait_for_agent(self):
+        self._waited_at = self._clock()
+        self._state = "waiting"
+        self.changed.emit()
+        self._calm_timer.start()
+
     def _after_wait(self):
-        """Every second while the SSH reader waits for a calm camera and the agent answers: start again when the agent
-        can read the port itself, or the camera has settled (its uptime and load, as the agent says them), or after
-        WAIT_MAX_S anyway. The agent gone silent: the old 30-s retry."""
+        """Every second while the data wait for the agent: start again when the agent can read the port itself. Never an
+        SSH login while the agent answers. The agent gone silent: the old 30-s retry (the SSH reader)."""
         if not self._active or self._waited_at is None:
             self._calm_timer.stop()
             return
         since = self._clock() - self._waited_at
-        report = self._agent_report()
-        if not report:
-            ready = since >= READER_WAIT_MS / 1000
+        if self._agent_report():
+            ready = self._agent_can(self._link()) or self._external
         else:
-            uptime, load = report.get("uptimeS"), report.get("load")
-            calm = (
-                isinstance(uptime, (int, float))
-                and isinstance(load, (int, float))
-                and uptime >= SETTLE_S
-                and load < BUSY_LOAD
-            )
-            ready = self._agent_can(self._link()) or (calm and since >= CALM_RETRY_S) or since >= WAIT_MAX_S
+            ready = since >= READER_WAIT_MS / 1000
         if ready:
             self._calm_timer.stop()
             self._waited_at = None

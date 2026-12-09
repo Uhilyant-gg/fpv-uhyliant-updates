@@ -27,6 +27,10 @@ Item {
  readonly property var sticks: controllerActions.sticks || ({})
  readonly property bool hasNight: typeof cameraNight !== "undefined" && cameraNight !== null
  readonly property bool hasAgent: typeof cameraAgent !== "undefined" && cameraAgent !== null
+ // Why the controls cannot go on now ("" = they can); re-read with the agent's state line (it changes 2×/s).
+ readonly property string agentBlock: hasAgent && !cameraAgent.enabled ? (cameraAgent.text, cameraAgent.blockReason || "") : ""
+ function secondsText(v) { return Number(v).toLocaleString(Qt.locale("uk_UA"), "f", Number(v) % 1 === 0 ? 0 : 1) }
+ readonly property string holdText: hasAgent ? secondsText(cameraAgent.holdSeconds) : "3"
  property bool confirmAgent: false
  property bool confirmAgentOff: false
  // Owner, 2026-12-04 (option 1): the main things on top, the rare ones folded.
@@ -313,7 +317,9 @@ Item {
        Switch {
         objectName: "agentSwitch"
         checked: root.hasAgent && cameraAgent.enabled
+        // Off and it cannot go on: greyed, the reason under it («Тести 2.1.3»: it stayed off without a word).
         enabled: root.hasAgent && !cameraAgent.busy && !root.confirmAgent && !root.confirmAgentOff
+                 && (cameraAgent.enabled || root.agentBlock === "")
         // Both ways only after «Так»: switching off by a stray click would hand the drone to its failsafe. The switch
         // always shows the agent's real state (owner's recording 2026-12-08: a broken binding showed «вимкнено» and
         // asked «Вимкнути?»): the click only asks, by what is running now, and the binding is put back.
@@ -324,6 +330,12 @@ Item {
          else root.confirmAgent = true
         }
        }
+      }
+      Text {
+       objectName: "agentBlock"
+       visible: text !== ""
+       text: root.agentBlock !== "" ? "Не вмикається: " + root.agentBlock : ""
+       color: root.amber; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true
       }
       ColumnLayout {
        objectName: "agentDetails"
@@ -364,7 +376,7 @@ Item {
        Repeater {
         model: [
          {key: "stop", label: "Без сигналу (рекомендовано)"},
-         {key: "hold", label: "Тримати 1 с, далі без сигналу"},
+         {key: "hold", label: "Тримати " + root.holdText + " с, далі без сигналу"},
          {key: "values", label: "Задані положення"}
         ]
         Button {
@@ -375,6 +387,39 @@ Item {
          highlighted: checked
          onClicked: cameraAgent.setFailsafe(modelData.key)
         }
+       }
+      }
+      // «Тримати останні команди» in seconds (owner, 2026-12-10): typed by hand, 3 s recommended, «Як із заводу» back.
+      RowLayout {
+       objectName: "agentHold"
+       visible: root.hasAgent && cameraAgent.failsafe === "hold"
+       Layout.fillWidth: true
+       spacing: 6
+       Text { text: "Тримати останні команди пульта"; color: root.fg; font.pixelSize: 12 }
+       TextField {
+        id: holdField
+        objectName: "agentHoldField"
+        text: root.holdText
+        implicitWidth: 56
+        horizontalAlignment: TextInput.AlignHCenter
+        inputMethodHints: Qt.ImhFormattedNumbersOnly
+        validator: RegularExpressionValidator { regularExpression: /^[0-9]{0,2}([.,][0-9])?$/ }
+        onEditingFinished: { cameraAgent.setHoldSeconds(text); text = Qt.binding(function() { return root.holdText }) }
+        HoverHint { text: "Скільки секунд після втрати зв’язку (і ще 0,5 с очікування) камера шле польотнику останні положення стіків, далі — failsafe польотника. Від " + root.secondsText(cameraAgent.holdMin) + " до " + root.secondsText(cameraAgent.holdMax) + " с." }
+       }
+       Text { text: "с"; color: root.fg; font.pixelSize: 12 }
+       Button {
+        objectName: "agentHoldReset"
+        text: "↺ Як із заводу"
+        flat: true
+        enabled: cameraAgent.holdSeconds !== cameraAgent.holdDefault
+        onClicked: cameraAgent.resetHold()
+        HoverHint { text: "Повернути рекомендовані " + root.secondsText(cameraAgent.holdDefault) + " с." }
+       }
+       Text {
+        text: cameraAgent.holdSeconds === cameraAgent.holdDefault ? "· рекомендовано" : "· рекомендовано " + root.secondsText(cameraAgent.holdDefault) + " с"
+        color: cameraAgent.holdSeconds === cameraAgent.holdDefault ? root.green : root.sub; font.pixelSize: 11
+        Layout.fillWidth: true; elide: Text.ElideRight
        }
       }
       Text {

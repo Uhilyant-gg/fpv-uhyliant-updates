@@ -17,8 +17,8 @@ Item {
  property color green: theme.ok
  // A stream of an Uhiles camera: its own picture first (owner, 2026-12-09: «ці налаштування мають бути на польотному
  // екрані в значку налаштування біля потоку»), then this PC's.
- readonly property bool ours: (stream.id || "") !== "" && typeof connectionsRuntime !== "undefined" && connectionsRuntime !== null
-                              ? (connectionsRuntime.statuses, connectionsRuntime.oursFor(stream.id)) : false
+ readonly property bool ours: (stream.deviceId || "") !== "" && typeof connectionsRuntime !== "undefined" && connectionsRuntime !== null
+                              ? (connectionsRuntime.statuses, connectionsRuntime.oursFor(stream.deviceId)) : false
  implicitWidth: cameraBox.visible ? 440 : 360
  implicitHeight: column.implicitHeight + 24
 
@@ -61,7 +61,8 @@ Item {
   Text { text: stream.name || "Потік"; color: root.fg; font.pixelSize: 16; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
   CameraPictureBox {
    id: cameraBox
-   deviceId: root.ours ? (root.stream.id || "") : ""
+   // The CAMERA's id, never the stream's («Тести 2.1.3»: the stream's id has no camera, the block never showed).
+   deviceId: root.ours ? (root.stream.deviceId || "") : ""
    watching: root.visible && root.ours
   }
   Rectangle { visible: cameraBox.visible; Layout.fillWidth: true; Layout.preferredHeight: 1; Layout.topMargin: 4; color: theme.line }

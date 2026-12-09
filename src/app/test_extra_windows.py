@@ -441,3 +441,21 @@ def test_zooms_come_back_with_the_camera(tmp_path):
     assert zooms == {"thermal": {"f": 2.5, "rx": 0.1, "ry": 0.3}, "zone": None}
     rt.setWindowZoom(thermal, 1.0, 0.0, 0.0)  # back to 1×: nothing kept
     assert "zoom" not in restart(tmp_path)._camera_data()["session"][0]
+
+
+def test_the_main_streams_gear_asks_the_camera_not_the_stream(tmp_path):
+    """«Тести 2.1.3» (2026-12-10): the main stream's ⚙ gave the «Камера» block the stream's own id (a uuid); no camera
+    has it, so the block never showed. It gets the camera's id now."""
+    from pathlib import Path
+
+    devices = Devices()
+    for stream in devices.activeStreams:
+        stream["device_id"] = "c1"
+    rt = ExtraWindowsRuntime(devices, Workspace(), tmp_path / "windows.json", runtime_factory=lambda: Runtime(True))
+    assert rt.mainId == "main" and rt.mainDeviceId == "c1"
+    assert {s["deviceId"] for s in rt.sources if s["kind"] not in ("zone", "map")} == {"c1"}
+    here = Path(__file__).parent
+    sidebar = (here / "StreamsSidebar.qml").read_text(encoding="utf-8")
+    panel = (here / "StreamSettingsPanel.qml").read_text(encoding="utf-8")
+    assert "deviceId: extraWindows.mainDeviceId" in sidebar
+    assert 'deviceId: root.ours ? (root.stream.deviceId || "") : ""' in panel
