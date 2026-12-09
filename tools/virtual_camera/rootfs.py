@@ -429,6 +429,31 @@ case "$1" in
 esac
 """
 
+# Our image 0.2.13+: the camera finds its flight controller itself at every power-on (the image's own S00uhfc /
+# S94uhfc, fpv-uhyliant-firmware): `uhagent --scan-fc --hold` over every UART but the console, the result in
+# /tmp/uhfc.state, the saved one in /etc/uhfc.conf, the ports then held open. Waybeam waits for it.
+S00UHFC = """#!/bin/sh
+STATE=/tmp/uhfc.state
+case "$1" in
+  start)
+    rm -f "$STATE"
+    ( /usr/bin/uhagent --scan-fc --hold >/dev/null 2>&1; [ -f "$STATE" ] || echo "status=failed" > "$STATE" )       </dev/null >/dev/null 2>&1 &
+    ;;
+  stop)
+    [ -f /tmp/uh-uart-hold.pid ] && kill "$(cat /tmp/uh-uart-hold.pid)" 2>/dev/null
+    rm -f /tmp/uh-uart-hold.pid /tmp/uh-uart-boot
+    ;;
+esac
+"""
+S94UHFC = """#!/bin/sh
+case "$1" in
+  start)
+    n=0
+    while [ ! -f /tmp/uhfc.state ] && [ "$n" -lt 40 ]; do sleep 0.5; n=$((n + 1)); done
+    ;;
+esac
+"""
+
 S01UHFORGET_OURS = f"""#!/bin/sh
 # Our image: the station's address is forgotten at every power-on (Waybeam then sends nowhere).
 case "$1" in
@@ -566,7 +591,9 @@ def scripts(mac: str, kind: str = OFFICIAL) -> dict[str, str]:
                 "/usr/bin/json_cli": JSON_CLI,
                 "/usr/bin/waybeam": WAYBEAM,
                 "/usr/bin/uhguard": UHGUARD_OURS,
+                "/etc/init.d/S00uhfc": S00UHFC,
                 "/etc/init.d/S01uhforget": S01UHFORGET_OURS,
+                "/etc/init.d/S94uhfc": S94UHFC,
                 "/etc/init.d/S02uhfirstboot": S02UHFIRSTBOOT,
                 "/etc/init.d/S95waybeam": S95WAYBEAM,
                 "/etc/init.d/S99uhguard": S99UHGUARD_OURS,
