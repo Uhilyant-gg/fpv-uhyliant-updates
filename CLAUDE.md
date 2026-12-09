@@ -277,6 +277,13 @@
   Changelog line: «Налаштування камери Uhiles: розділ «Картинка» — яскравість, контраст, насиченість, найдовша
   витримка, захист від мерехтіння ламп 50/60 Гц, шумозаглушення 3DNR і WDR; застосовується одразу і зберігається для
   кожної камери.»
+- «НІЧ» = ЧОРНО-БІЛА (Тести 2.1.3 item 9: the filter clicked, the picture stayed colour while the station said
+  «чорно-біла»; NOT released, NOT verified on hardware): Uhiles uh_picture got «mono» (ISP MI_ISP_IQ_SetColorToGray,
+  kept in /etc/uhpicture.conf; firmware PR fpv-uhyliant-firmware#30 → image v0.2.13, to pin). camera_night: after
+  /night/on|off it sends /api/v1/picture?mono=on|off through the agent and says only what the camera confirmed
+  (older image: «…ця прошивка камери не робить — оновіть Uhiles»); the remote's channel 10 goes the same way. e2e
+  10d++. Test day: grey picture at «Ніч», colour back at «День». Changelog line: ««Ніч» справді робить картинку
+  чорно-білою (прошивка Uhiles 0.2.13); станція пише лише те, що камера підтвердила.»
 - CAMERA MICROPHONE SOUND (owner 2026-12-09: mandatory; NOT released, goes into 2.1.0; NOT verified on hardware): Uhiles
   (firmware PR #19 → image v0.2.8) has Waybeam send Opus ≈24 kbit/s (FEC, complexity 3) as RTP type 98 in the video's own
   stream (outgoing.audioPort 0: same port, so IPv6/WireGuard/NAT as the video). rtp_relay hands type 98 to camera_audio

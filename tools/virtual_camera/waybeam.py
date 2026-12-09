@@ -24,7 +24,7 @@ GET /api/v1/pip?enabled=1&swap=0&size=30   picture-in-picture with a USB camera 
                                       changes (400 for a bad key/value); the USB camera is «plugged in» from the
                                       console (`usb yuyv|mjpg|вимк`). The picture itself is not composed here.
 GET /api/v1/picture?brightness=60&nr3d=auto   picture settings (our uh_picture, image 0.2.8+): state, and changes
-                                      (0..100 / saturation 0..127 / nr3d, wdr 0|1|on|off; each also auto), kept in
+                                      (0..100 / saturation 0..127 / nr3d, wdr, mono 0|1|on|off; each also auto), kept in
                                       /etc/uhpicture.conf; 400 for a bad value. Nothing is drawn differently here.
 GET /api/v1/flicker?hz=off|50|60      anti-flicker (our uh_flicker), kept in /etc/uhflicker.conf (default 50).
 GET /api/v1/get|set?isp.shutterMaxUs  the longest exposure in µs (0 = the camera's own).
@@ -387,15 +387,15 @@ class Pip:
 PICTURE_CONFIG = "/etc/uhpicture.conf"
 FLICKER_CONFIG = "/etc/uhflicker.conf"
 PICTURE_LEVELS = {"brightness": 100, "contrast": 100, "saturation": 127}
-PICTURE_SWITCHES = ("nr3d", "wdr")
+PICTURE_SWITCHES = ("nr3d", "wdr", "mono")  # mono: night mode's colour-to-grey (image v0.2.13+)
 
 
 class Picture:
     """Our picture module (uh_picture.c) and anti-flicker (uh_flicker.c) as the station sees them through the agent:
     the same answers, kept in /etc/uhpicture.conf and /etc/uhflicker.conf. The sensor bin's own: brightness/contrast
-    50, saturation 32, 3DNR on, WDR off (all «auto» until set)."""
+    50, saturation 32, 3DNR on, WDR off, colour (all «auto» until set)."""
 
-    BIN = {"brightness": 50, "contrast": 50, "saturation": 32, "nr3d": 1, "wdr": 0}
+    BIN = {"brightness": 50, "contrast": 50, "saturation": 32, "nr3d": 1, "wdr": 0, "mono": 0}
 
     def __init__(self, path: Path, flicker_path: Path):
         self.path = Path(path)
