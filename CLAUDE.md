@@ -161,11 +161,15 @@
   a «begin» of another boot = hung → /etc/uhfc.avoid + hung= once. Result /tmp/uhfc.state. The station (fc_link
   SCAN_COMMAND/parse_scan/scan_link) only reads it on a camera that has S00uhfc (no search, no speed change; again
   after the camera restarted, from the agent's uptime), «Польотник» line says «камера знайшла сама» / why not /
-  «Перезапустіть камеру…» when a scanned FC sends nothing. Manual port stays the fallback. Kernel fix (firmware v0.2.14
+  «Перезапустіть камеру…» when a scanned FC sends nothing. Manual port stays the fallback. Kernel fix (its own firmware PR,
   linux-ms-uart-busy.patch, ms_uart.c: divisor/LCR were written unlocked with RX IRQ on, a busy DesignWare UART
   ignores them, an RX IRQ with DLAB set spins forever; now lock + IER off + MCR loopback, LCR read back). Tests:
   test_fc_scan.py (ptys, 30 boots, resets mid-scan; Linux only), e2e step 11/12а (Betaflight 115200 + MAVLink 57600
   found after a boot). Test day: ≥30 boots on the SSC30KQ with the FC (owner's OK first), 200 opens under the stream.
+  Changelog line (with the version bump that pins Uhiles 0.2.14): «Польотник камера знаходить сама: підключіть будь-який
+  (Betaflight, INAV, ArduPilot, PX4, ELRS/CRSF) — під час ввімкнення камера перевіряє свої порти на всіх звичних
+  швидкостях, запам’ятовує знайдений і наступного разу бере його менш ніж за секунду; станція лише показує
+  результат («Обладнання» → «Польотник»). Інший польотник — перезапустіть камеру.»
 - SMEAR WITH 0 % LOSS (owner 2026-12-09 18:08, 2.1.1, «Мінімум» ~1 Mbit/s; NOT released): packets were lost INSIDE
   the PC: rtp_relay forwards to FFmpeg over loopback UDP, FFmpeg's own receive buffer is 384 KB, the station froze
   up to 2.4 s (recorder guiLagMs/decodeMaxMs) → Windows dropped packets nobody counted, the decoder lost its
