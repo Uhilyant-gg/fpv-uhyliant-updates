@@ -58,7 +58,10 @@ _SIZE = re.compile(r"\d{3,4}x\d{3,4}")
 
 def default_config() -> dict:
     return {
-        "outgoing": {"enabled": False, "server": "", "audioPort": 0},
+        # Our image 0.2.13+ (firmware post-build.sh): unconnected UDP (the kernel picks the source address for every
+        # packet: a connected socket kept the LAN source after the station pointed the video at the WireGuard tunnel,
+        # and the hub dropped it) and a packet whole inside the tunnel (1360 + RTP 12 + UDP/IPv4 28 = 1400 ≤ 1420).
+        "outgoing": {"enabled": False, "server": "", "audioPort": 0, "connectedUdp": False, "maxPayloadSize": 1360},
         # Our image 0.2.8+: the microphone's Opus in the video's own stream (audioPort 0; rtsp.AudioStreamer).
         "audio": {"enabled": True, "codec": "opus", "sampleRate": 48000, "channels": 1, "mute": False},
         "video0": {
@@ -303,6 +306,14 @@ class Encoder:
     def target(self):
         with self._lock:
             return target(self.live)
+
+    def send_settings(self) -> tuple[bool, int]:
+        """(connected UDP, the largest RTP payload) Waybeam sends the video with: outgoing.connectedUdp (taken at its
+        start; Waybeam's default true) and outgoing.maxPayloadSize (its default 1400)."""
+        with self._lock:
+            outgoing = self.live.get("outgoing") or {}
+            payload = outgoing.get("maxPayloadSize", 1400)
+            return outgoing.get("connectedUdp", True) is not False, int(payload) if isinstance(payload, int) else 1400
 
     def audio_on(self) -> bool:
         """Waybeam sends the microphone's sound beside the video (audio.enabled, not muted, the video's own port)."""

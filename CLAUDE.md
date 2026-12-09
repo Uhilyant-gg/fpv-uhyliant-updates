@@ -548,6 +548,15 @@
   Sound: 10 s of pure digital silence (peak ≤4) = «камера шле тишу — мабуть, немає мікрофона», the tile hides, back
   with real sound. That silent Opus costs ≈19 kbit/s on a LAN / ≈43 over WireGuard (50 packets/s of 8 B + headers):
   proposed (not built) Opus DTX in the firmware's apply.py (OPUS_SET_DTX 4016 → ≈1–2 kbit/s, no Waybeam restart).
+- VIDEO OVER «WIREGUARD» (owner's drone 2026-12-10, 2.1.3 + Uhiles 0.2.12: «відео так і не з’явилось»; NOT released):
+  NOT hairpin NAT and NOT MTU (pings 64…1450 B through the tunnel pass). Waybeam kept a CONNECTED UDP socket and the
+  station points it at the tunnel live: Linux keeps the source address of the first connect() (the camera's LAN), the
+  hub drops a packet whose source is not the camera's tunnel address. Firmware PR fpv-uhyliant-firmware#31 → image
+  v0.2.13 (not tagged): outgoing.connectedUdp false + maxPayloadSize 1360 (whole in wg0's 1420, the agent's spares too;
+  waybeam-image.conf), uhwg tries the PC's LAN address first when it answers ARP on the camera's own network. Station:
+  the virtual camera models connectedUdp/maxPayloadSize; e2e 10г-WG (wg_video.py) = a REAL tunnel in a network
+  namespace (sudo, wireguard-tools): LAN → tunnel live, whole packets at 1420, still video at MTU 1280, old Waybeam = 0.
+  To do with the release: pin v0.2.13. Test day: the WireGuard type on the SSC30KQ, /proc/net/udp, `uhwg status`.
 - SSH LOGIN EVERY 6 S IN FLIGHT (real camera 2026-12-09, 2.1.0; NOT released): the cause was the Starlink dish poll
   (starlink_runtime, every 3 s through the camera's SSH): no dish at 192.168.100.1 → 5-s channel timeout → the working
   session thrown away → a new login each time. Not fc_link (FC data came through the agent). Now a dish failure keeps

@@ -20,8 +20,9 @@ SSRC = 0x56434D30
 class Streamer:
     """Plays the recording at its frame rate for as long as the camera is on; sends each frame to every viewer."""
 
-    def __init__(self, clip: video.Clip, link, outgoing=lambda: None):
-        self.clip, self.link, self.outgoing = clip, link, outgoing
+    def __init__(self, clip: video.Clip, link, outgoing=lambda: None, settings=lambda: (False, video.MTU_PAYLOAD)):
+        """settings() → (connected, payload): how Waybeam sends the push (waybeam.Encoder.send_settings)."""
+        self.clip, self.link, self.outgoing, self.settings = clip, link, outgoing, settings
         self.viewers: dict[str, callable] = {}
         self.seq = 0
         self.timestamp = 0
@@ -33,13 +34,28 @@ class Streamer:
         self._thread = None
         self._push = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self._push6 = None  # our firmware's «IPv6»: Waybeam to udp://[v6]:port
+        self._connected = {}  # socket → the target it is connect()ed to
 
-    def _sender(self, target):
+    def _sender(self, target, connected=False):
+        """send(packet, target) for the push. Connected like Waybeam's connectedUdp: a new target is connect()ed on
+        the SAME socket (Waybeam's output_socket_configure), and the kernel keeps the source address the socket's
+        first connect() chose (the camera's LAN address even toward the WireGuard tunnel)."""
         if ":" not in str(target[0]):
-            return self._push.sendto
-        if self._push6 is None:
-            self._push6 = socket.socket(socket.AF_INET6, socket.SOCK_DGRAM)
-        return self._push6.sendto
+            sock = self._push
+        else:
+            if self._push6 is None:
+                self._push6 = socket.socket(socket.AF_INET6, socket.SOCK_DGRAM)
+            sock = self._push6
+        if not connected:
+            return sock.sendto
+        if self._connected.get(sock) != target:
+            try:
+                sock.connect(target)
+            except OSError:  # no route yet: Waybeam sends unconnected then
+                self._connected.pop(sock, None)
+                return sock.sendto
+            self._connected[sock] = target
+        return lambda packet, _target: sock.send(packet)
 
     def start(self):
         self._stop.clear()
@@ -80,8 +96,9 @@ class Streamer:
                 self._index = (self._index + 1) % len(self.clip.frames)
                 viewers = list(self.viewers.values())
             target = self.outgoing()
+            connected, payload = self.settings()
             if viewers or target:
-                pieces = [p for nal in frame for p in video.payload_pieces(nal, self.clip.codec)]
+                pieces = [p for nal in frame for p in video.payload_pieces(nal, self.clip.codec, payload)]
                 for i, piece in enumerate(pieces):
                     packet = video.rtp_packet(
                         piece, self.seq, int(self.timestamp), i == len(pieces) - 1, self.clip.payload_type, SSRC
@@ -90,7 +107,7 @@ class Streamer:
                     for send in viewers:
                         self.link.send(send, packet)
                     if target:
-                        self.link.send(self._sender(target), packet, target)
+                        self.link.send(self._sender(target, connected), packet, target)
                 self.frames_sent += 1
             self.timestamp = (self.timestamp + tick) % (1 << 32)
             wait = nxt - time.monotonic()

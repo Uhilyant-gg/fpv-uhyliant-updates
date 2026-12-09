@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import socket
 import sys
 import tempfile
@@ -937,6 +938,7 @@ def run_ours(t, host):
     )
     run_ours_ircut(t, host, shell, login)
     run_ours_meet(t, host, shell, login)
+    run_wireguard_video(t)
     run_ours_update(t, host, devices, prep, add, marks, shell, login, forget, pump)
     log("13. «Втрачено»")
     agent._ensure()  # after the update the agent runs again
@@ -1079,6 +1081,54 @@ def run_ours_ircut(t, host, shell, login):
     t.check(
         "свої піни для камери зберігаються (U-Boot) і скидаються", own == [78, 79] and back == [23, 24], (own, back)
     )
+
+
+def run_wireguard_video(t):
+    """10г-WG. Video through a REAL WireGuard tunnel (owner's drone, 2026-12-10: «відео так і не з’явилось» with the
+    WireGuard type; wg_video.py). The camera and the PC on one LAN, the tunnel over it; the video first by the cable,
+    then pointed at the PC's tunnel address live. Our image's Waybeam (unconnected, 1360-byte payloads) reaches the PC
+    through the tunnel, whole at the usual MTU and still with a small one; Waybeam's own way (one connected socket)
+    loses everything there, as on the owner's drone."""
+    from virtual_camera import waybeam, wg_video
+
+    t.log("10г-WG. Відео через справжній тунель WireGuard (камера й ПК в одній мережі, тип перемкнули в польоті)")
+    why = wg_video.available()
+    if why:
+        if os.environ.get("CI"):
+            t.check("справжній WireGuard для перевірки є", False, why)
+        else:
+            t.log(f"   пропущено: {why}")
+        return
+    image = waybeam.default_config()["outgoing"]
+    connected, payload = image["connectedUdp"] is not False, image["maxPayloadSize"]
+    budget = wg_video.TUNNEL_MTU - 28  # the largest datagram inside the tunnel without splitting it (IPv4 + UDP)
+    try:
+        _wireguard_video_checks(t, connected, payload, budget)
+    except (RuntimeError, OSError) as error:
+        t.check("справжній тунель WireGuard зібрано", False, error)
+
+
+def _wireguard_video_checks(t, connected, payload, budget):
+    from virtual_camera import wg_video
+
+    with wg_video.Bench() as bench:
+        t.check("тунель піднявся (рукостискання по кабелю)", bench.handshake())
+        got = bench.run(connected, payload)
+        t.check("спершу відео йде кабелем", got["lan"] > 20, got)
+        t.check(
+            f"після перемикання відео йде тунелем (за {got['first'] if got['first'] is None else round(got['first'], 2)} с)",
+            got["tunnel"] > 20 and got["first"] is not None and got["first"] <= 1.0,
+            got,
+        )
+        t.check(f"кожен пакет цілий у тунелі (найбільший {got['biggest']} ≤ {budget} Б)", 0 < got["biggest"] <= budget)
+        small = bench.run(connected, payload, mtu=1280)
+        t.check("малий MTU тунелю (1280): відео все одно доходить", small["tunnel"] > 20, small)
+        old = bench.run(True, 1400)
+        t.check(
+            "старий Waybeam (один «підключений» сокет): у тунелі губиться все — так було на 0.2.12",
+            old["lan"] > 20 and old["tunnel"] == 0,
+            old,
+        )
 
 
 def run_ours_meet(t, host, shell, login):
