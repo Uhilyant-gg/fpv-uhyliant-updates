@@ -12,7 +12,13 @@ Packet loss is a cause only when it really disturbed the picture: the relay hid 
 paused («⏸ втрати»). Loss the spares repaired is no problem for the pilot.
 
 The video lost while the flight screen closes is not counted when the drone was known disarmed (the battery was
-unplugged after landing); with no flight controller it is told as «наприкінці» (amber), never red.
+unplugged after landing); with no flight controller it is told as «наприкінці» (amber), never red. A camera that
+vanished (camera_blackbox «Камера зникла») is always told, red, at the end too (2026-12-09: a camera hung 6 minutes
+before the exit and the summary said nothing).
+
+An outage while the station itself stalled (its screen thread stood still ≥ GUI_FREEZE_MS: the recorder's guiLagMs,
+else a late 1-s sample) is the station's, not the camera's (2026-12-09: «камера не давала повного кадру» while the
+PC's station stood 2,4 s).
 """
 
 from __future__ import annotations
@@ -25,6 +31,9 @@ DISTURBED_HIDDEN = 3  # or this many broken frames hidden
 DISTURBED_GAP_S = 5  # stretches of disturbed picture closer than this are one
 CAMERA_BEFORE_S = 5  # «Камера зникла» is noted ~10 s after the camera's last answer: it matches an outage that
 CAMERA_AFTER_S = 20  # began up to this long before it and ended up to this long after it
+GUI_FREEZE_MS = 1000  # the station's screen stood still this long around an outage = the station's fault
+GUI_FREEZE_BEFORE_S = 3  # a stall up to this long before the outage began (the video is noticed lost late)
+GUI_FREEZE_AFTER_S = 2  # … or up to this long after it ended
 STARLINK_REFINE_S = 25  # the link doctor tells a Starlink outage's cause up to 20 s after it ended
 
 LEVEL_OK, LEVEL_WARN, LEVEL_BAD = "ok", "warn", "bad"
@@ -59,6 +68,9 @@ CAMERA_REASON = {
 CAMERA_RESTARTED = "камера перезапустилась"
 CAMERA_LINK_ONLY = "камера не відповідала (зник зв’язок до неї), сама працювала"
 CAMERA_SILENT = "камера перестала відповідати"
+CAMERA_GONE = "камера перестала відповідати (зависла або вимкнулась) і до кінця польоту не повернулась"
+GUI_FROZEN = "станція на ПК підвисла на {s}, відео на екрані зупинялось"
+GUI_FROZEN_MANY = "станція на ПК підвисала (до {s}), відео на екрані зупинялось"
 
 # Flight alerts (flight_alerts.evaluate_alerts codes): their own words, a few said shorter; red only for failsafe.
 ALERT_TEXT = {
@@ -173,13 +185,50 @@ def _camera_cause(lost: dict, events: list[dict]) -> str:
         None,
     )
     if back is None:
-        return CAMERA_SILENT
+        return CAMERA_GONE
     data = back.get("data") or {}
     if data.get("restarted"):
         return CAMERA_REASON.get(str(data.get("reason") or ""), CAMERA_RESTARTED)
     if data.get("restarted") is False:
         return CAMERA_LINK_ONLY
     return CAMERA_SILENT
+
+
+def _seconds_text(seconds: float) -> str:
+    return f"{round(seconds, 1):g} с".replace(".", ",")
+
+
+def gui_stalls(samples: list[dict]) -> list[tuple[float, float]]:
+    """(t, ms): how long the station's screen thread stood still before each 1-s sample. The recorder's guiLagMs
+    when written, else the sample's own lateness (the 1-s timer runs on the same thread)."""
+    stalls, previous = [], None
+    for sample in samples:
+        t = _number(sample.get("t"))
+        if t is None:
+            continue
+        lag = _number(sample.get("guiLagMs")) or 0.0
+        if previous is not None:
+            lag = max(lag, (t - previous - 1.0) * 1000)
+        previous = t
+        if lag > 0:
+            stalls.append((t, lag))
+    return stalls
+
+
+def _gui_freeze(run: dict, stalls: list[tuple[float, float]]) -> float:
+    """The station's longest stall around an outage (ms), 0 when under GUI_FREEZE_MS or when the outage lasted
+    much longer than the stall (then the stall explains only its start: the doctor's cause stays)."""
+    worst = max(
+        (
+            lag
+            for t, lag in stalls
+            if run["start"] - GUI_FREEZE_BEFORE_S <= t <= run["end"] + GUI_FREEZE_AFTER_S + lag / 1000
+        ),
+        default=0.0,
+    )
+    if worst < GUI_FREEZE_MS or run["seconds"] > worst / 1000 + GUI_FREEZE_AFTER_S:
+        return 0.0
+    return worst
 
 
 def _disturbed(samples: list[dict]) -> list[dict]:
@@ -216,6 +265,7 @@ def build(samples: list[dict], events: list[dict], started: str, duration: float
     # A camera the station itself restarted (an update, «Перезавантажити») is no failure.
     camera_lost = [e for e in events if e.get("kind") == "camera-lost" and not (e.get("data") or {}).get("expected")]
     outage_events = [e for e in events if e.get("kind") == "outage"]
+    stalls = gui_stalls(samples)
     used: set[int] = set()
     groups: dict[str, dict] = {}  # cause (its text, an alert's code) -> {text, time, t, n, seconds, level}
 
@@ -238,23 +288,28 @@ def build(samples: list[dict], events: list[dict], started: str, duration: float
                 return event
         return None
 
-    counted = []
-    for run in runs:
-        lost = camera_for(run)
+    def add_run(run, lost):
         clock = _clock_at(started, run["start"])
         if lost is not None:
             add(_camera_cause(lost, events), run["start"], clock, LEVEL_BAD, run["seconds"])
-        else:
-            level = LEVEL_BAD if run["seconds"] > RED_NO_VIDEO_S else LEVEL_WARN
-            add(_run_code_cause(run, outage_events), run["start"], clock, level, run["seconds"])
+            return
+        level = LEVEL_BAD if run["seconds"] > RED_NO_VIDEO_S else LEVEL_WARN
+        frozen = _gui_freeze(run, stalls)
+        if frozen:
+            add(GUI_FROZEN, run["start"], clock, level, run["seconds"])
+            groups[GUI_FROZEN]["freezeMs"] = max(groups[GUI_FROZEN].get("freezeMs", 0.0), frozen)
+            return
+        add(_run_code_cause(run, outage_events), run["start"], clock, level, run["seconds"])
+
+    counted = []
+    for run in runs:
+        add_run(run, camera_for(run))
         counted.append(run["seconds"])
     if trailing is not None:
         lost = camera_for(trailing)
-        if last_armed is True:
-            clock = _clock_at(started, trailing["start"])
-            cause = _camera_cause(lost, events) if lost else _run_code_cause(trailing, outage_events)
-            level = LEVEL_BAD if lost or trailing["seconds"] > RED_NO_VIDEO_S else LEVEL_WARN
-            add(cause, trailing["start"], clock, level, trailing["seconds"])
+        if last_armed is True or lost is not None:
+            # In the air, or the camera itself vanished (a hang is a failure whether the drone flew or stood).
+            add_run(trailing, lost)
             counted.append(trailing["seconds"])
         elif last_armed is None:
             add(
@@ -291,6 +346,8 @@ def build(samples: list[dict], events: list[dict], started: str, duration: float
     causes = []
     for group in sorted(groups.values(), key=lambda g: g["t"]):
         text = group["text"]
+        if "freezeMs" in group:
+            text = (GUI_FROZEN_MANY if group["n"] > 1 else text).format(s=_seconds_text(group["freezeMs"] / 1000))
         details = []
         if group["n"] > 1:
             details.append(times_word(group["n"]))

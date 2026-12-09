@@ -355,6 +355,7 @@ class BlackBoxRuntime(QObject):
         self._slow: dict = {}
         self._fast_n = 0
         self._fast_at = None
+        self._lag_max = 0.0  # the GUI's longest stall since the last 1-s sample (flight_verdict: «станція підвисла»)
         self._fast = QTimer(self)
         self._fast.setInterval(flight_recorder.SAMPLE_MS)
         self._fast.timeout.connect(self.record)
@@ -619,6 +620,7 @@ class BlackBoxRuntime(QObject):
             self._slow = {k: v for k, v in values.items() if k in _SLOW_KEYS}
         if lag is not None:
             values["guiLagMs"] = round(lag) if lag >= 20 else 0
+            self._lag_max = max(self._lag_max, lag)
         recorder = flight_recorder._current
         if recorder is not None:
             recorder.sample({**self._slow, **values})
@@ -681,6 +683,9 @@ class BlackBoxRuntime(QObject):
             sample = dict(self._sample() or {})
         except Exception:
             sample = {}
+        if self._lag_max >= 20:
+            sample["guiLagMs"] = round(self._lag_max)
+        self._lag_max = 0.0
         try:
             self._log.write(sample)
         except OSError:

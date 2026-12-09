@@ -292,6 +292,14 @@ assert hist['drone'][-1] == 58 and hist['fps'][-1] == 30 and hist['server'][-1] 
 assert hist['loss'][-1] == 2.5 and hist['kbps'][-1] == 3200, hist
 cp = load('ConnectionPanel.qml', history=hist, outages=2, linkLabel='Starlink IPv6', lastCause='перешкода в небі', starlink=True)
 assert child(cp, 'connectionSummary').property('text') == 'Обривів за політ: 2 · останній: перешкода в небі'
+# 2026-12-09: «Обривів за політ: 4» over 2 rows — the count is the list's; more than 8 rows says how many more.
+_o = {'time': '17:49:03', 'seconds': 1, 'side': 'камера', 'cause': ''}
+cp2 = load('ConnectionPanel.qml', outages=4, outageList=[_o, _o])
+assert child(cp2, 'connectionSummary').property('text') == 'Обривів за політ: 2'
+assert not child(cp2, 'connectionOutagesMore').property('visible')
+cp3 = load('ConnectionPanel.qml', outages=3, outageList=[_o] * 11)
+assert child(cp3, 'connectionSummary').property('text') == 'Обривів за політ: 11'
+assert child(cp3, 'connectionOutagesMore').property('text') == 'і ще 3 раніше'
 assert child(cp, 'chartPing').property('current') == 'дрон 58 · сервер 41'
 assert child(cp, 'chartStarlink').property('visible')
 # Owner 2026-12-09: a red bar over a green chain — the panel says why (the preflight link test's cause).

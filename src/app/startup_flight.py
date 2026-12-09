@@ -280,8 +280,22 @@ def build(rt):
         # After the flight: the camera's own logs, read-only, over the station's key login (when it answers).
         import camera_logs
 
+        # The camera may have come back at another address after a hang (2026-12-09): by its id, the live connection
+        # first, then its tunnel address, the record's address (a search keeps it current) and where it was seen last.
         device_id = header.get('cameraId') or ''
-        camera_logs.pull(folder, lambda: connections.control_host(device_id) if device_id else '', dish_shell)
+
+        def hosts():
+            if not device_id:
+                return []
+            record = next((x for x in d.items if x.get('id') == device_id), {})
+            return camera_logs.candidates(
+                connections.control_host(device_id),
+                wireguard_hub.address_of(device_id),
+                record.get('host'),
+                d.last_seen_address(device_id),
+            )
+
+        camera_logs.pull(folder, hosts, dish_shell)
 
     def camera_photo_now():
         # A photo from the camera itself in place of the last video frame (owner, 2026-12-09): our firmware only

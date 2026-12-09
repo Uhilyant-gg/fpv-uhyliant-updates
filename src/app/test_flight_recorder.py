@@ -160,6 +160,35 @@ def test_camera_logs_are_read_only_and_retried_until_the_camera_answers(tmp_path
             assert word not in command.replace("2>/dev/null", ""), command
 
 
+def test_camera_logs_try_every_known_address_of_the_camera(tmp_path):
+    # 2026-12-09: after a hang the camera came back at another address; the live connection knew none.
+    tries = []
+
+    @contextmanager
+    def shell_for(host):
+        tries.append(host)
+        if host != "192.0.2.10":
+            raise OSError("no route")
+        yield Shell(0, [])
+
+    hosts = camera_logs.candidates("", "10.47.1.0", "192.0.2.10", "8.8.8.8", "10.47.1.0")
+    assert hosts == ["10.47.1.0", "192.0.2.10"], "own networks only, each once"
+    assert camera_logs.pull(tmp_path, lambda: hosts, shell_for, tries=2, sleep=lambda s: None)
+    assert tries == ["10.47.1.0", "192.0.2.10"]
+    assert "192.0.2.10" in (tmp_path / fr.CAMERA_LOGS / "README.txt").read_text(encoding="utf-8")
+
+
+def test_camera_logs_say_which_addresses_were_tried(tmp_path):
+    @contextmanager
+    def shell_for(host):
+        raise OSError("no route")
+        yield
+
+    assert not camera_logs.pull(tmp_path, lambda: ["10.47.1.0"], shell_for, tries=2, sleep=lambda s: None)
+    text = (tmp_path / fr.CAMERA_LOGS / "README.txt").read_text(encoding="utf-8")
+    assert "пробував: 10.47.1.0" in text and "невідома" not in text
+
+
 def test_black_box_records_ten_times_a_second_and_offers_the_chart(tmp_path):
     clock = Clock()
     shown, opened = [], []
@@ -191,6 +220,13 @@ def test_black_box_records_ten_times_a_second_and_offers_the_chart(tmp_path):
         rt.tick()
         for _ in range(10):
             rt.record()
+    rt._fast_at = time.monotonic() - 2.5  # the screen thread stood still 2,5 s (2026-12-09 17:49)
+    rt.record()
+    clock.t += 1
+    rt.tick()
+    assert 2300 <= rt._log.samples[-1]["guiLagMs"] <= 2600, "the 1-s sample keeps the stall for the summary"
+    rt.tick()
+    assert "guiLagMs" not in rt._log.samples[-1]
     rt.setActive(False)
     assert asked[:11] == [True] + [False] * 9 + [True]
     folder = next((tmp_path / "box").iterdir())

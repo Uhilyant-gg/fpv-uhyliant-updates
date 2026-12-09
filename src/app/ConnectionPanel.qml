@@ -32,7 +32,9 @@ Item {
   video: typeof videoRuntime !== "undefined" && videoRuntime !== null ? videoRuntime.diagnostics : ({})
  }
  readonly property var chain: check.links.filter(function(l) { return !l.hidden })
- readonly property int outageCount: Math.max(root.outages, root.outageList.length)
+ // The count and the rows come from one place (2026-12-09: «Обривів за політ: 4» over 2 rows — the bar counted every
+ // flicker of the picture, the link doctor only whole outages): the doctor's list when there is one.
+ readonly property int outageCount: root.outageList.length > 0 ? root.outageList.length : root.outages
  // What the silent check at «Почати політ» found on the link (preflight_check.py): the exact cause of a red bar
  // (owner 2026-12-09: the chain was green, the bar said «Краще не летіти» and nothing here said why).
  readonly property var preflightLink: typeof preflightCheck !== "undefined" && preflightCheck !== null ? (preflightCheck.problems, preflightCheck.problemsFor("link")) : []
@@ -271,6 +273,12 @@ Item {
       Text { text: o.side; color: o.side === "не визначено" ? theme.textDim : theme.warn; font.pixelSize: 12; font.bold: true; Layout.preferredWidth: 110 }
       Text { text: o.cause; color: theme.textDim; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true }
      }
+    }
+    Text {
+     objectName: "connectionOutagesMore"
+     visible: root.outageList.length > 8
+     text: "і ще " + (root.outageList.length - 8) + " раніше"
+     color: theme.textDim; font.pixelSize: 12
     }
    }
    // What to do about what the station sees («втрати на боці дрона → знизьте пресет»).
