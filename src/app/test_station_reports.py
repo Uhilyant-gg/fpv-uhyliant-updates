@@ -115,8 +115,8 @@ class LinkTest(QObject):
     def stop(self):
         self.running = False
 
-    def finish(self, level):
-        self.running, self.result = False, {"level": level, "title": "Зв’язок " + level}
+    def finish(self, level, cause=""):
+        self.running, self.result = False, {"level": level, "title": "Зв’язок " + level, "cause": cause}
         self.changed.emit()
 
 
@@ -138,12 +138,32 @@ def test_silent_check_puts_problems_on_the_flight_bar_blocks(tmp_path):
     # No window (owner, 2026-12-08): «Зв’язок» shows both, red; «Обладнання» nothing.
     assert [p["level"] for p in check.problemsFor("link")] == ["problem", "problem"]
     assert check.problemsFor("hardware") == []
-    # The dish is back: Starlink leaves the bar, the link test's verdict stays for the flight.
+    # The dish is back: Starlink leaves the bar; the link stays red until a link test passes.
     state["starlink"] = {}
     check.recheck()
     assert [p["label"] for p in check.problems] == ["Зв’язок"]
     check.stop()  # the flight ended
     assert check.problems == []
+
+
+def test_a_bad_link_is_tested_again_until_it_passes(tmp_path):
+    """Owner 2026-12-09: «Краще не летіти» (and «ARM заборонено») stayed red the whole flight over a green chain."""
+    link = LinkTest()
+    check = pc.PreflightCheck(link, reports=reports(tmp_path))
+    check.start()
+    link.finish("bad", cause="відео зникало 6 с")
+    assert check.retesting and not link.running
+    assert (
+        check.problems[0]["text"] == "відео зникало 6 с · перевіряю ще раз"
+    ), "the exact cause, and that it is retried"
+    check._start_retest()  # the 1-s pause between tests
+    assert link.running and check.problems, "the old verdict stays while the new test runs"
+    link.finish("bad", cause="відео зникало 4 с")
+    assert check.problems[0]["text"] == "відео зникало 4 с · перевіряю ще раз" and check.retesting
+    check._start_retest()
+    link.finish("ok")
+    assert check.problems == [] and not check.retesting, "the link passed: nothing red any more"
+    check.stop()
 
 
 def test_battery_and_gps_only_when_the_flight_controller_sends_them():

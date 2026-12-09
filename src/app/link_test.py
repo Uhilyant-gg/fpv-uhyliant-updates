@@ -25,10 +25,27 @@ def _num(text):
     return f"{text:g}".replace(".", ",")
 
 
+def _before_picture(samples: list[dict]) -> int:
+    """How many first samples came before the first picture: at «Почати політ» the video starts with the test and
+    waits for its first whole key frame (owner 2026-12-09: those seconds made «Краще не летіти» for the whole flight).
+    0 when the picture never came (then it is a real outage)."""
+    for i, s in enumerate(samples):
+        if s.get("video") and not s.get("lost") and (s.get("fps") or 0) > 0:
+            return i
+    return 0
+
+
 def judge(samples: list[dict]) -> dict:
-    """{level: ok|warning|bad, title, lines} from one sample a second."""
+    """{level: ok|warning|bad, title, lines, cause} from one sample a second. ``cause``: the short reason of a
+    warning/bad verdict in words («відео зникало 6 с»), for the flight bar and the «ARM заборонено» line."""
     if not samples:
-        return {"level": "bad", "title": "Тест не відбувся", "lines": ["Немає даних про зв’язок."]}
+        return {
+            "level": "bad",
+            "title": "Тест не відбувся",
+            "lines": ["Немає даних про зв’язок."],
+            "cause": "немає даних",
+        }
+    samples = samples[_before_picture(samples) :]
     reachable = [s for s in samples if s.get("reachable")]
     if not reachable:
         return {
@@ -38,12 +55,14 @@ def judge(samples: list[dict]) -> dict:
                 "Жодна перевірка за 20 с не дісталася камери через вибране з’єднання.",
                 "Перевірте живлення камери і з’єднання (Starlink, WireGuard або локальна мережа).",
             ],
+            "cause": "камера не відповідає",
         }
-    lines, level = [], "ok"
+    lines, level, causes = [], "ok", {}
     silent = len(samples) - len(reachable)
     if silent:
         lines.append(f"Камера не відповіла {silent} раз(и) з {len(samples)}: зв’язок переривається.")
         level = "warning" if silent <= len(samples) // 5 else "bad"
+        causes[level] = causes.get(level) or f"камера не відповіла {silent} раз(и) з {len(samples)}"
 
     latency = [s["latencyMs"] for s in reachable if isinstance(s.get("latencyMs"), (int, float))]
     if latency:
@@ -58,9 +77,11 @@ def judge(samples: list[dict]) -> dict:
                 "Радимо пресет «Авто» (клавіша 1) або слабший пресет."
             )
             level = "warning" if level == "ok" else level
+            causes.setdefault("warning", f"затримка до екрана ≈{screen} мс")
         if spread > 80:
             lines.append(f"Затримка скаче на {_num(spread)} мс: можливі посмикування відео.")
             level = "warning" if level == "ok" else level
+            causes.setdefault("warning", f"затримка скаче на {_num(spread)} мс")
     elif any(s.get("pushed") for s in samples):
         lines.append("Затримку зв’язку не виміряти: камера сама надсилає відео на статичний IP.")
     else:
@@ -74,6 +95,7 @@ def judge(samples: list[dict]) -> dict:
         if lost:
             lines.append(f"Відео зникало на {lost} с за тест.")
             level = "bad" if lost >= 3 else ("warning" if level == "ok" else level)
+            causes.setdefault("bad" if lost >= 3 else "warning", f"відео зникало {lost} с")
         if fps:
             lines.append(f"Кадрів за секунду: у середньому {_num(round(_avg(fps), 1))}, найменше {_num(min(fps))}.")
         if loss and max(loss) >= 1:
@@ -81,6 +103,7 @@ def judge(samples: list[dict]) -> dict:
                 f"Втрачається до {_num(round(max(loss), 1))}% пакетів відео: радимо «Авто» або слабший пресет."
             )
             level = "warning" if level == "ok" else level
+            causes.setdefault("warning", f"втрати пакетів до {_num(round(max(loss), 1))}%")
     else:
         lines.append("Відео не перевірялося: відкрийте екран польоту, і тест перевірить і картинку.")
 
@@ -89,7 +112,8 @@ def judge(samples: list[dict]) -> dict:
         "warning": "Можна летіти, але зверніть увагу",
         "bad": "Краще не летіти, поки зв’язок не стане кращим",
     }[level]
-    return {"level": level, "title": title, "lines": lines}
+    cause = (causes.get(level) or causes.get("warning") or "") if level != "ok" else ""
+    return {"level": level, "title": title, "lines": lines, "cause": cause}
 
 
 class LinkTestRuntime(QObject):

@@ -8,10 +8,11 @@ camera. While a configurator is connected the station stops its own questions to
 
 from __future__ import annotations
 
-from PySide6.QtCore import Property, QObject, Signal, Slot
+from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 from PySide6.QtNetwork import QHostAddress, QTcpServer
 
 PORT = 5760
+RETRY_MS = 5000  # a port another program held is tried again this often (it is often free a moment later)
 
 
 class FcPortBridge(QObject):
@@ -27,8 +28,25 @@ class FcPortBridge(QObject):
         self.agent_on = lambda: False
         self._server = QTcpServer(self)
         self._server.newConnection.connect(self._accept)
-        self._listening = self._server.listen(QHostAddress(QHostAddress.SpecialAddress.LocalHost), port)
+        self._listening = False
+        # Another program (often the station's own previous copy still closing) may hold the port at start: tried
+        # again until it is free, so «зайнятий» never stays after the port was let go (owner 2026-12-09).
+        self._retry = QTimer(self)
+        self._retry.setInterval(RETRY_MS)
+        self._retry.timeout.connect(self._listen)
+        self._listen()
         fc_link.rawData.connect(self._from_fc)
+
+    def _listen(self):
+        if self._listening:
+            self._retry.stop()
+            return
+        self._listening = self._server.listen(QHostAddress(QHostAddress.SpecialAddress.LocalHost), self._port)
+        if self._listening:
+            self._retry.stop()
+            self.changed.emit()
+        elif not self._retry.isActive():
+            self._retry.start()
 
     @Property(str, notify=changed)
     def address(self):
@@ -41,7 +59,7 @@ class FcPortBridge(QObject):
     @Property(str, notify=changed)
     def text(self):
         if not self._listening:
-            return f"порт {self._port} на цьому ПК зайнятий іншою програмою"
+            return f"порт {self._port} на цьому ПК зайнятий іншою програмою, пробую ще"
         if self.agent_on():
             return "недоступно, поки дроном керують через станцію"
         if self._clients:

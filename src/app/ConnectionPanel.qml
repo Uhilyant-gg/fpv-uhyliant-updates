@@ -33,6 +33,9 @@ Item {
  }
  readonly property var chain: check.links.filter(function(l) { return !l.hidden })
  readonly property int outageCount: Math.max(root.outages, root.outageList.length)
+ // What the silent check at «Почати політ» found on the link (preflight_check.py): the exact cause of a red bar
+ // (owner 2026-12-09: the chain was green, the bar said «Краще не летіти» and nothing here said why).
+ readonly property var preflightLink: typeof preflightCheck !== "undefined" && preflightCheck !== null ? (preflightCheck.problems, preflightCheck.problemsFor("link")) : []
  readonly property bool hasHistory: {
   for (var k in root.history) if ((root.history[k] || []).length) return true
   return false
@@ -160,6 +163,34 @@ Item {
     visible: check.actions.length > 0
     text: "Станція: " + check.actions.join(" · ")
     color: theme.text; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true
+   }
+   Rectangle {
+    objectName: "connectionPreflight"
+    readonly property string firstLine: root.preflightLink.length ? root.preflightLink[0].label + ": " + root.preflightLink[0].text : ""
+    visible: root.preflightLink.length > 0 && !check.setup
+    Layout.fillWidth: true
+    implicitHeight: preflightCol.implicitHeight + 16
+    radius: 8; color: theme.badTint; border.color: theme.bad
+    ColumnLayout {
+     id: preflightCol
+     anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 8
+     spacing: 3
+     Text { text: "Чому червоне: перевірка зв’язку перед польотом"; color: theme.bad; font.pixelSize: 12; font.bold: true }
+     Repeater {
+      model: root.preflightLink
+      ColumnLayout {
+       Layout.fillWidth: true
+       spacing: 1
+       Text { objectName: "connectionPreflightLine"; text: modelData.label + ": " + modelData.text; color: theme.text; font.pixelSize: 13; font.bold: true; wrapMode: Text.Wrap; Layout.fillWidth: true }
+       Text { visible: !!modelData.detail; text: modelData.detail || ""; color: theme.textDim; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true }
+      }
+     }
+     Text {
+      text: "Станція перевіряє зв’язок ще раз по 20 с; щойно перевірка пройде, червоне зникне само."
+        + (typeof armBlock !== "undefined" && armBlock !== null && armBlock.reason !== "" ? " Доти ARM заборонено." : "")
+      color: theme.textDim; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true
+     }
+    }
    }
    // The unfolded link: its numbers, and only the buttons that need the pilot.
    Rectangle {

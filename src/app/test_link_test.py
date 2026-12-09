@@ -63,3 +63,23 @@ def test_a_camera_pushing_to_a_static_ip():
     result = run([{"reachable": True, "pushed": True, "video": True, "fps": 30, "lossPct": 0}])
     assert result["level"] == "ok"
     assert "Затримку зв’язку не виміряти: камера сама надсилає відео на статичний IP." in result["lines"]
+
+
+def test_the_seconds_before_the_first_picture_are_no_outage():
+    """Owner 2026-12-09: at «Почати політ» the video waits for its first whole frame (6 s): that made «Краще не
+    летіти» for the whole flight. A dropout after the picture came is still one, and named as the cause."""
+    start = [{"reachable": True, "latencyMs": 30, "video": True, "lost": True, "fps": 0}] * 6
+    good = [{"reachable": True, "latencyMs": 30, "video": True, "fps": 30, "lossPct": 0}] * 14
+    rt = lt.LinkTestRuntime(lambda: (start + good)[len(rt._samples)], duration_s=20)
+    rt.start()
+    for _ in range(20):
+        rt.tick()
+    assert rt.result["level"] == "ok" and rt.result["cause"] == "", rt.result
+    later = good[:8] + start[:4] + good[:8]
+    rt = lt.LinkTestRuntime(lambda: later[len(rt._samples)], duration_s=20)
+    rt.start()
+    for _ in range(20):
+        rt.tick()
+    assert rt.result["level"] == "bad" and rt.result["cause"] == "відео зникало 4 с", rt.result
+    never = run([{"reachable": True, "latencyMs": 30, "video": True, "lost": True, "fps": 0}])
+    assert never["level"] == "bad" and never["cause"] == "відео зникало 20 с", "no picture at all is an outage"
