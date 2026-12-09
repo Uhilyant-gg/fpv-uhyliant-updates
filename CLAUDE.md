@@ -153,7 +153,7 @@
   (known in this boot = /tmp/uh-fc-speed or /tmp/uh-uart-boot: untouched; else ONE open, calm camera, once per port a
   boot); while the agent answers the SSH reader never logs in; fc-link's reader command is in camera_journal.
   FC AUTO-SCAN ON THE CAMERA (owner 2026-12-10: «підключаєш будь-який польотник, камера сканує і зберігає»; NOT
-  verified on hardware): `uhagent --scan-fc --hold` (src/agent/uhagent.c sc_*) run by Uhiles 0.2.13's S00uhfc at
+  verified on hardware): `uhagent --scan-fc --hold` (src/agent/uhagent.c sc_*) run by Uhiles 0.2.14's S00uhfc at
   boot (S94uhfc holds Waybeam ≤20 s): every UART but the console opened ONCE (speeds by termios/termios2 on that fd,
   then held open, never read); saved /etc/uhfc.conf that answers = quick (<1 s), else 115200, 57600, 420000, 230400,
   416666, 38400, 19200, 9600, listen first (≥8 unknown bytes = a stream, never written), quiet ports get only MSP
@@ -161,7 +161,7 @@
   a «begin» of another boot = hung → /etc/uhfc.avoid + hung= once. Result /tmp/uhfc.state. The station (fc_link
   SCAN_COMMAND/parse_scan/scan_link) only reads it on a camera that has S00uhfc (no search, no speed change; again
   after the camera restarted, from the agent's uptime), «Польотник» line says «камера знайшла сама» / why not /
-  «Перезапустіть камеру…» when a scanned FC sends nothing. Manual port stays the fallback. Kernel fix (fw#32
+  «Перезапустіть камеру…» when a scanned FC sends nothing. Manual port stays the fallback. Kernel fix (firmware v0.2.14
   linux-ms-uart-busy.patch, ms_uart.c: divisor/LCR were written unlocked with RX IRQ on, a busy DesignWare UART
   ignores them, an RX IRQ with DLAB set spins forever; now lock + IER off + MCR loopback, LCR read back). Tests:
   test_fc_scan.py (ptys, 30 boots, resets mid-scan; Linux only), e2e step 11/12а (Betaflight 115200 + MAVLink 57600

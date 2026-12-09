@@ -112,7 +112,7 @@ SPEED_MARK = "/tmp/uh-fc-speed"
 # there at the wanted speed is never opened only to read or set its speed (the third hang of «Тести 2.1.3», 2026-12-10
 # 01:03:11: the camera died during the SSH reader's `stty -F /dev/ttyS3` READ while Betaflight streamed at 115200).
 UART_BOOT = "/tmp/uh-uart-boot"
-# Uhiles 0.2.13+ finds the flight controller itself at every boot (S00uhfc → `uhagent --scan-fc --hold`; owner
+# Uhiles 0.2.14+ finds the flight controller itself at every boot (S00uhfc → `uhagent --scan-fc --hold`; owner
 # 2026-12-10: «підключаєш будь-який польотник, камера сканує і зберігає»): every UART but the console opened once,
 # the saved one (/etc/uhfc.conf) taken in under a second, else every port at the common speeds. The station then
 # only reads its result (SCAN_STATE) and never searches or changes a speed on that camera.
@@ -1059,7 +1059,7 @@ class FcLinkRuntime(QObject):
 
     def _detect(self, session, device, ports, try_ports=None, bauds=AUTO_BAUDS, protocol=""):
         """detect() with the speed changes this camera hung on before left out; what was heard is kept. A camera that
-        scans by itself (Uhiles 0.2.13+) is only read: nothing is opened, listened to or changed."""
+        scans by itself (Uhiles 0.2.14+) is only read: nothing is opened, listened to or changed."""
         _code, text = session.run(SCAN_COMMAND)
         scan = parse_scan(text)
         if scan is not None:

@@ -664,7 +664,7 @@ def touched(camera):
 
 
 def test_a_camera_that_scans_by_itself_is_only_read(tmp_path):
-    """Uhiles 0.2.13 finds its flight controller at boot (owner 2026-12-10: «підключаєш будь-який польотник, камера
+    """Uhiles 0.2.14 finds its flight controller at boot (owner 2026-12-10: «підключаєш будь-який польотник, камера
     сканує і зберігає»): the station reads the result and never searches, listens or changes a speed there."""
     rt, camera = scanning_station(tmp_path, SCAN_BETAFLIGHT)
     rt.surveyOnce()

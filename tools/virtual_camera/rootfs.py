@@ -429,7 +429,7 @@ case "$1" in
 esac
 """
 
-# Our image 0.2.13+: the camera finds its flight controller itself at every power-on (the image's own S00uhfc /
+# Our image 0.2.14+: the camera finds its flight controller itself at every power-on (the image's own S00uhfc /
 # S94uhfc, fpv-uhyliant-firmware): `uhagent --scan-fc --hold` over every UART but the console, the result in
 # /tmp/uhfc.state, the saved one in /etc/uhfc.conf, the ports then held open. Waybeam waits for it.
 S00UHFC = """#!/bin/sh
