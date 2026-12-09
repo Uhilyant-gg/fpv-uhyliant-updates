@@ -167,15 +167,15 @@ def test_camera_logs_try_every_known_address_of_the_camera(tmp_path):
     @contextmanager
     def shell_for(host):
         tries.append(host)
-        if host != "192.168.0.11":
+        if host != "192.0.2.10":
             raise OSError("no route")
         yield Shell(0, [])
 
-    hosts = camera_logs.candidates("", "10.47.1.0", "192.168.0.11", "8.8.8.8", "10.47.1.0")
-    assert hosts == ["10.47.1.0", "192.168.0.11"], "own networks only, each once"
+    hosts = camera_logs.candidates("", "10.47.1.0", "192.0.2.10", "8.8.8.8", "10.47.1.0")
+    assert hosts == ["10.47.1.0", "192.0.2.10"], "own networks only, each once"
     assert camera_logs.pull(tmp_path, lambda: hosts, shell_for, tries=2, sleep=lambda s: None)
-    assert tries == ["10.47.1.0", "192.168.0.11"]
-    assert "192.168.0.11" in (tmp_path / fr.CAMERA_LOGS / "README.txt").read_text(encoding="utf-8")
+    assert tries == ["10.47.1.0", "192.0.2.10"]
+    assert "192.0.2.10" in (tmp_path / fr.CAMERA_LOGS / "README.txt").read_text(encoding="utf-8")
 
 
 def test_camera_logs_say_which_addresses_were_tried(tmp_path):
