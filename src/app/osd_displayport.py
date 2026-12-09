@@ -525,8 +525,8 @@ def text_cells(text):
 
 
 def text_image_provider(screen):
-    """QML's «image://osdtext/<rrggbb>/<outline>/<cell height px>/<text, percent-encoded>»: a station tile's line
-    drawn with the controller's own OSD font (screen.variant; HD set), off the GUI thread."""
+    """QML's «image://osdtext/<rrggbb>/<outline>/<cell height px>/<font>/<text, percent-encoded>»: a station tile's
+    line drawn with the pilot's OSD font («auto»: the controller's own HD set, screen.variant), off the GUI thread."""
     from urllib.parse import unquote
 
     import osd_fonts
@@ -544,13 +544,13 @@ def text_image_provider(screen):
             self._cache = {}
 
         def requestImage(self, image_id, size, requested_size):
-            parts = str(image_id).split("/", 3)
-            color, outline, _shape, _font, cell_px = look_from_address(parts[:2] + ["", "auto"] + parts[2:3])
-            cells = text_cells(unquote(parts[3]) if len(parts) > 3 else "")
-            key = (cells, color, outline, cell_px, screen.variant)
+            parts = str(image_id).split("/", 4)
+            color, outline, _shape, font, cell_px = look_from_address(parts[:2] + [""] + parts[3:4] + parts[2:3])
+            cells = text_cells(unquote(parts[4]) if len(parts) > 4 else "")
+            key = (cells, color, outline, cell_px, font, screen.variant)
             image = self._cache.get(key)
             if image is None:
-                font = osd_fonts.resolve("auto", screen.variant, 53)[0]  # the HD set: crisp at a tile's size
+                font = osd_fonts.resolve(font, screen.variant, 53)[0]  # «auto»: the HD set, crisp at a tile's size
                 image = render(
                     max(1, len(cells)), 1, (cells,), color, outline, TEXT_SHAPE, font, cell_px, screen.variant
                 )

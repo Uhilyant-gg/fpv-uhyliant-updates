@@ -3,8 +3,8 @@
 
 Only the best built-in fonts (owner 2026-12-09: «прибрати лишні шрифти, залишити самі топові»; fonts/, built by
 tools/build_osd_fonts.py, licences in fonts/LICENSES.md): per firmware one HD and one analogue, each tied to its
-firmware's character map, and NO choice in the station — it takes the controller's own (MSP_FC_VARIANT), HD on an
-HD grid (more than 30 columns), else analogue:
+firmware's character map. The PILOT chooses (owner 2026-12-09: «шрифт обирає не станція, а користувач»); the
+default «auto» takes the controller's own (MSP_FC_VARIANT), HD on an HD grid (more than 30 columns), else analogue:
 * Betaflight: the HDZero goggles' BTFL sheets (MIT) + Betaflight's analogue «clarity» (GPL-3.0);
 * INAV: INAV's own HD font (INAV Configurator, GPL-3.0, composed from its per-glyph pictures) + INAV's «clarity»;
 * ArduPilot: the HDZero goggles' ARDU sheets (MIT) + ArduPilot's analogue «clarity» (GPL-3.0).
@@ -17,6 +17,7 @@ or HDZero's 16 glyphs a row. Sheets are read in any thread (Qt's image thread dr
 from __future__ import annotations
 
 import math
+import re
 import threading
 from pathlib import Path
 
@@ -54,10 +55,11 @@ COLORS = {
 FONT_COLOR = "font"  # the sheet's own colours
 COLOR_CHOICES = (FONT_COLOR,) + tuple(COLORS)
 OUTLINES = ("font", "thick", "box")
-DEFAULT_LOOK = {"color": FONT_COLOR, "outline": "font"}
+DEFAULT_LOOK = {"font": AUTO, "color": FONT_COLOR, "outline": "font"}
 # Choices the window no longer offers (owner 2026-12-09, «оптимізувати вікно»): a look saved with one (also inside
-# an OSD preset) takes the default for that key; the font choice, own colour and opacity are dropped.
+# an OSD preset) takes the default for that key (a font no longer shipped: «auto»); own colour and opacity dropped.
 _RETIRED = {"color": {"red", "custom"}, "outline": {"shadow"}}
+_FONT_ID = re.compile(r"^[a-z0-9-]{1,40}$")
 
 GREY_KEY = (127, 127, 127)  # HDZero's background: transparent
 
@@ -70,10 +72,14 @@ _sheets: dict = {}  # path → Sheet (or None when unreadable)
 
 def validate_look(value) -> dict:
     """A complete, checked look or ValueError (a missing key takes its default, a retired choice too; keys the
-    station no longer has — font, custom, opacity — are left out)."""
+    station no longer has — custom, opacity — are left out)."""
     if not isinstance(value, dict):
         raise ValueError("fc-look-invalid")
     look = dict(DEFAULT_LOOK)
+    if "font" in value:
+        if not isinstance(value["font"], str) or not _FONT_ID.match(value["font"]):
+            raise ValueError("fc-look-invalid")
+        look["font"] = value["font"] if value["font"] in BUILTIN else AUTO  # one no longer shipped: automatic
     for key, choices in (("color", COLOR_CHOICES), ("outline", OUTLINES)):
         if key not in value:
             continue
@@ -91,6 +97,15 @@ def color_of(look: dict) -> str:
 
 
 # ---------------------------------------------------------------- choosing the font
+
+
+def catalogue() -> list[dict]:
+    """The pilot's choice (owner 2026-12-09: «шрифт обирає не станція, а користувач»): «Як у польотника», then the
+    six built-in fonts ({value, label, fc})."""
+    out = [{"value": AUTO, "label": "Як у польотника (HD на HD-сітці)", "fc": ""}]
+    for font_id, (label, fc, _sheets) in BUILTIN.items():
+        out.append({"value": font_id, "label": label, "fc": fc})
+    return out
 
 
 def resolve(font_id: str, variant: str = "", columns: int = 30):

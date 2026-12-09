@@ -165,12 +165,28 @@ Item {
        readonly property string colorChosen: showFc ? (look.color === "font" ? "auto" : look.color) : station.osdFontColor
        readonly property string fcVariant: typeof fcOsd !== "undefined" && fcOsd !== null ? (fcOsd.variant || "") : ""
        readonly property var fcNames: ({BTFL: "Betaflight", INAV: "INAV", ARDU: "ArduPilot"})
+       // The pilot chooses the font (owner 2026-12-09: «шрифт обирає не станція, а користувач»): for the controller's
+       // OSD and the station's tiles alike; «Як у польотника» = the controller's own (HD on an HD grid).
+       readonly property var fonts: station.osdFcFonts
+       readonly property var chosenFont: fonts.find(function(f) { return f.value === look.font }) || fonts[0]
+       RowLayout {
+        Layout.fillWidth: true; spacing: 10
+        Text { text: "Шрифт"; color: theme.text; Layout.preferredWidth: 110 }
+        ComboBox {
+         objectName: "osdFcFont"
+         Layout.fillWidth: true
+         model: lookCard.fonts.map(function(f) { return f.label })
+         currentIndex: Math.max(0, lookCard.fonts.findIndex(function(f) { return f.value === lookCard.look.font }))
+         onActivated: function(index) { station.setOSDFcLook("font", lookCard.fonts[index].value) }
+         HoverHint { delay: 600; text: "Шрифт OSD польотника і плиток станції. «Як у польотника» — шрифт підключеного польотника (Betaflight, INAV чи ArduPilot), HD на HD-сітці. Шрифти: HD — з прошивки окулярів HDZero (MIT) і власний HD-шрифт INAV (GPL-3.0); аналогові «clarity» — з Betaflight, INAV і ArduPilot (GPL-3.0). Тексти ліцензій — у папці програми fonts." }
+        }
+       }
        Text {
-        objectName: "osdFcFontAuto"
-        visible: lookCard.showFc
-        text: "Шрифт OSD польотника станція бере сама: " + (lookCard.fcNames[lookCard.fcVariant] ? "зараз — шрифт " + lookCard.fcNames[lookCard.fcVariant] + "." : "шрифт Betaflight, INAV чи ArduPilot — за польотником.")
-        color: theme.textDim; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true
-        HoverHint { delay: 600; text: "HD-шрифт, коли польотник малює HD-сітку, інакше аналоговий — як в окулярах. Шрифти: HD — з прошивки окулярів HDZero (MIT) і власний HD-шрифт INAV (GPL-3.0); аналогові «clarity» — з Betaflight, INAV і ArduPilot (GPL-3.0). Тексти ліцензій — у папці програми fonts." }
+        objectName: "osdFcFontMismatch"
+        readonly property string fontFc: lookCard.chosenFont ? (lookCard.chosenFont.fc || "") : ""
+        visible: lookCard.showFc && fontFc !== "" && lookCard.fcNames[lookCard.fcVariant] !== undefined && fontFc !== lookCard.fcVariant
+        text: "Цей шрифт для " + (lookCard.fcNames[fontFc] || fontFc) + ", а польотник — " + (lookCard.fcNames[lookCard.fcVariant] || lookCard.fcVariant) + ": значки OSD польотника можуть не збігатися."
+        color: theme.warn; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true
        }
        RowLayout {
         Layout.fillWidth: true; spacing: 6

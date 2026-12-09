@@ -34,7 +34,7 @@ Item {
  property int fcColumns: 30
  property int fcRows: 16
  // Its look (station.osdFcLook, owner 2026-12-08): a real OSD font (osd_fonts; «auto» = the controller's own),
- // ink («font» = the font's own colours), added outline; empty = the font as it is (owner 2026-12-09: no font choice).
+ // ink («font» = the font's own colours), added outline; the pilot's font (owner 2026-12-09) also for the tiles.
  property var fcLook: ({})
  readonly property string fcInk: String(root.fcLook.ink || "font").replace("#", "")
  readonly property string fcOutline: root.fcLook.outline || "font"
@@ -478,7 +478,7 @@ Item {
     retainWhileLoading: true
     smooth: true
     fillMode: Image.Stretch
-    source: root.fontTiles && root.fontTilesReady && tile.osdText !== "" ? "image://osdtext/" + root.osdInk(tile.modelData.name) + "/" + root.fcOutline + "/" + Math.round(root.osdCellPx) + "/" + encodeURIComponent(tile.osdText) : ""
+    source: root.fontTiles && root.fontTilesReady && tile.osdText !== "" ? "image://osdtext/" + root.osdInk(tile.modelData.name) + "/" + root.fcOutline + "/" + Math.round(root.osdCellPx) + "/" + root.fcFont + "/" + encodeURIComponent(tile.osdText) : ""
    }
    Text {
     id: label

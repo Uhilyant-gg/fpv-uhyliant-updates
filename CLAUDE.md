@@ -386,14 +386,15 @@
   окулярах: HD-шрифти HDZero і INAV, шрифти Betaflight / INAV / ArduPilot; шрифт підбирається під польотник сам.»
   TRIMMED (owner 2026-12-09: «прибрати лишні шрифти, залишити самі топові, та оптимізувати вікно налаштування осд»; «6
   шрифтів» + window «від вибору в пункті 2 має мінятися налаштування в 3»; NOT released): 18 → 6 fonts, one HD + one
-  analogue «clarity» per firmware (hdzero-btfl, bf-clarity, inav-hd, inav-clarity, hdzero-ardu, ardu-clarity), NO font
-  choice (always the controller's own). OSD settings: cards 3+4 → «3 · Вигляд OSD» showing only what card 2 shows (FC:
+  analogue «clarity» per firmware (hdzero-btfl, bf-clarity, inav-hd, inav-clarity, hdzero-ardu, ardu-clarity); the
+  PILOT chooses the font (owner «шрифт обирає не станція, а користувач»): «Шрифт» = «Як у польотника» (default) + the 6,
+  for the FC OSD and the tiles; amber warning when it is another firmware's font. OSD settings: cards 3+4 → «3 · Вигляд OSD» showing only what card 2 shows (FC:
   font line + colour + outline; tiles: colour + size; both: all), one colour row for both (Авто / white / yellow / green /
   cyan), outline Звичайне / Товще / Темна підкладка; gone: own/red colour, FC opacity, «М’яка тінь», station outline
   switch (tiles always outlined), «Де стоять спочатку», marks' thickness (follows size) and opacity, «Банок в
   акумуляторі» (the FC's cellCount first). Old looks/presets: retired values → defaults (osd_fonts._RETIRED).
-  Changelog line: «Налаштування OSD простіші: шрифт польотника станція бере сама (залишено 6 найкращих шрифтів), картка
-  «Вигляд OSD» показує лише те, що вибрано в «Що показувати».»
+  Changelog line: «Налаштування OSD простіші: залишено 6 найкращих шрифтів OSD (стандартно — як у польотника), картка
+  «Вигляд OSD» показує лише те, що вибрано в «Що показувати»; плитки станції — тим самим шрифтом OSD.»
   Station tiles in the same OSD font (owner «Плитки станції тим самим шрифтом» → «Шрифт OSD, коротко»): short Latin
   lines (OsdOverlay.osdLine: «16.4V 87%», «ALT 125M», «IP 32MS 0.0%», «CTL 14MS 0.4%»), image://osdtext (the FC's HD set,
   ForceAsynchronousImageLoading; source only after Component.onCompleted, else a deadlock on Python's lock); without

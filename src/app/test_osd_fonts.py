@@ -135,7 +135,8 @@ def test_only_the_best_fonts_one_hd_and_one_analogue_per_firmware():
     }
     used = {name for _label, _fc, sheets in osd_fonts.BUILTIN.values() for name, _w, _h in sheets}
     assert shipped == used, shipped ^ used
-    assert not hasattr(osd_fonts, "catalogue"), "no font choice in the station"
+    fonts = osd_fonts.catalogue()
+    assert fonts[0]["value"] == "auto" and [f["value"] for f in fonts[1:]] == list(osd_fonts.BUILTIN)
 
 
 def test_the_look_is_checked():
@@ -143,9 +144,13 @@ def test_the_look_is_checked():
     look = osd_fonts.validate_look(
         {"font": "inav-hd", "color": "red", "outline": "thick", "opacity": 0.5, "custom": "#123456"}
     )
-    assert look == {"color": "font", "outline": "thick"}
-    assert osd_fonts.validate_look({"outline": "shadow", "color": "cyan"}) == {"color": "cyan", "outline": "font"}
-    for bad in ({"color": "pink"}, {"outline": "black"}, {"color": ["x"]}, []):
+    assert look == {"font": "inav-hd", "color": "font", "outline": "thick"}
+    assert osd_fonts.validate_look({"font": "bf-bold", "outline": "shadow", "color": "cyan"}) == {
+        "font": "auto",
+        "color": "cyan",
+        "outline": "font",
+    }, "a font no longer shipped: automatic"
+    for bad in ({"color": "pink"}, {"outline": "black"}, {"color": ["x"]}, {"font": "../x"}, {"font": 5}, []):
         try:
             osd_fonts.validate_look(bad)
             raise AssertionError(bad)

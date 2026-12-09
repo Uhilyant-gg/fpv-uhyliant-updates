@@ -251,9 +251,13 @@ class Station(QObject):
 
     @Property("QVariantMap", notify=changed)
     def osdFcLook(self):
-        """How the flight controller's own OSD is drawn: colour and outline (osd_fonts; the font is the controller's
-        own, picked by the station)."""
+        """How the OSD is drawn: the pilot's font («auto» = the controller's own), colour and outline (osd_fonts)."""
         return {**self._fc_look, "ink": osd_fonts.color_of(self._fc_look)}
+
+    @Property("QVariantList", constant=True)
+    def osdFcFonts(self):
+        """The fonts the pilot chooses from: «Як у польотника», then the built-in ones (osd_fonts.catalogue)."""
+        return osd_fonts.catalogue()
 
     @Slot(str, "QVariant", result=bool)
     def setOSDFcLook(self, key, value):

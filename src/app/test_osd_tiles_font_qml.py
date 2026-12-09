@@ -61,7 +61,7 @@ picture = next(c for c in tile.childItems() if c.objectName() == "osdTileText")
 label = next(c for c in tile.childItems() if c.objectName() != "osdTileText" and c.property("text") is not None)
 assert picture.property("visible") is True and label.property("visible") is False
 src = picture.property("source").toString()
-assert src.startswith("image://osdtext/") and src.endswith("/16.4V 87%25"), src
+assert src.startswith("image://osdtext/") and src.endswith("/auto/16.4V 87%25"), src
 import time
 for _ in range(200):
     app.processEvents()
@@ -97,6 +97,9 @@ def test_a_line_is_drawn_with_the_controllers_hd_font():
 
     assert osd_displayport.text_cells("ip 32ms ✓") == tuple(ord(c) for c in "IP 32MS ")
     provider = osd_displayport.text_image_provider(Screen())
-    image = provider.requestImage("ffffff/font/26/ALT%20125M", None, None)
+    image = provider.requestImage("ffffff/font/26/auto/ALT%20125M", None, None)
     assert image.height() == 36 and image.width() == 8 * 24, (image.width(), image.height())
     assert any(image.pixelColor(x, 18).alpha() > 200 for x in range(image.width())), "glyphs drawn"
+    # The pilot's font: an analogue one is drawn with its own 12 × 18 glyphs, enlarged whole.
+    analogue = provider.requestImage("ffffff/font/36/bf-clarity/ALT", None, None)
+    assert analogue.height() == 36, analogue.height()
