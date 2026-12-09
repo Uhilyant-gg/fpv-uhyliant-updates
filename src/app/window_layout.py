@@ -11,8 +11,6 @@ What the station does with them:
 - the pilot drops a window: it snaps to the edges and to the other windows; where it lands it stays, the windows
   it would cover move aside (onto its old place when it was dropped right onto one: they swap), and only when they
   have no room anywhere it goes to the free place nearest to the drop itself (`drop`);
-- «Вільне розміщення» on: a dropped window stays exactly where it was put, and only when it would cover another one
-  it stops right next to it; the others never move (`free_drop`);
 - the pilot resizes a window: never past its neighbours or the area's edges (`max_width`);
 - the area changes its shape, or saved places overlap: moved apart, smaller together if needed, tiled as the last
   resort (`settle`).
@@ -264,22 +262,6 @@ def drop(index, rect, rects, aspect, old=None):
         return settle(keep, aspect, order=[j for j in range(len(rects)) if j != index] + [index])
     keep[index] = spot
     return keep
-
-
-def free_drop(index, rect, rects, aspect):
-    """«Вільне розміщення» (owner, 2026-12-07: «вільне розміщення не прибирати, просто прибрати накладання»): the
-    dropped window stays exactly where and as big as the pilot put it (no snapping); only when it would lie over another
-    window it stops at the nearest free place next to it (its side against the neighbour's). The others never move."""
-    out = list(rects)
-    out[index] = None
-    w = max(min(rect[2], widest(aspect)), min(MIN_WIDTH, widest(aspect)))
-    x, y, w = _clamp_rect(rect[0], rect[1], w, aspect)
-    spot = fit((x, y, w), out, aspect)
-    if spot is None:  # no room at all, even small: the others make room the usual way
-        out[index] = (x, y, w)
-        return settle(out, aspect, order=[j for j in range(len(rects)) if j != index] + [index])
-    out[index] = spot
-    return out
 
 
 def _area_over(a, b, aspect):

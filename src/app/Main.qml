@@ -965,7 +965,6 @@ ApplicationWindow {
                 anchors.top: flightBar.visible ? flightBar.bottom : parent.top
                 anchors.bottom: parent.bottom
                 width: visible ? implicitWidth : 0
-                onOpenLayouts: layoutsPopup.open()
                 mainDetached: primaryDetached
                 canDetachMain: player.playbackState === MediaPlayer.PlayingState
                 onDetachMainRequested: primaryDetached = !primaryDetached
@@ -1009,21 +1008,6 @@ ApplicationWindow {
                 }
                 contentItem: AudioPanel {
                     onCloseRequested: audioPopup.close()
-                }
-            }
-            Popup {
-                id: layoutsPopup
-                objectName: "layoutsPopup"
-                x: streamsSidebar.width + 6
-                y: parent.height - height - 12
-                padding: 0
-                background: Rectangle {
-                    color: theme.glass
-                    border.color: theme.lineStrong
-                    radius: 12
-                }
-                contentItem: LayoutsPanel {
-                    onCloseRequested: layoutsPopup.close()
                 }
             }
             Item {

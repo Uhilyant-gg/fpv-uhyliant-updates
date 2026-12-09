@@ -3,7 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 // Left strip of the flight screen: one square tile per source, no captions. Video streams at the
-// top (only those the camera has now), sound, map and layouts at the bottom. A tile shows what the
+// top (only those the camera has now), sound, map and OSD at the bottom. A tile shows what the
 // source is (an icon) and its number (1 is the main video; the same number is on its window).
 // The name, what a click does and the settings appear under the mouse.
 //   click — show in a window / close it (a closed stream is paused: no bitrate);
@@ -13,7 +13,6 @@ import QtQuick.Layouts
 Rectangle {
  Theme { id: theme }
  id: root
- signal openLayouts()
  // The main video to another display and back (was in the flight-screen menu, owner 2026-12-02).
  signal detachMainRequested()
  property bool mainDetached: false
@@ -237,7 +236,7 @@ Rectangle {
   }
  }
 
- // Bottom: sound, map, OSD, layouts.
+ // Bottom: sound, map, OSD.
  ColumnLayout {
   id: bottomGroup
   anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
@@ -284,13 +283,6 @@ Rectangle {
    hint: "Імовірна зона приземлення: " + (landingZoneRuntime.enabled ? "увімкнено" : "вимкнено")
          + ". Показує приблизну область, де може опинитися дрон у разі втрати тяги. Не впливає на керування дроном."
    onClicked: landingZoneRuntime.toggle()
-  }
-  Tile {
-   objectName: "sideLayouts"
-   iconKind: "layouts"
-   settings: false
-   hint: "Розташування вікон: зберегти поточне, відкрити збережене, як минулого разу"
-   onClicked: root.openLayouts()
   }
  }
 }

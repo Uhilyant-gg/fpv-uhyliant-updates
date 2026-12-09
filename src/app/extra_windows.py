@@ -2,9 +2,9 @@
 
 The pilot presses "+" on a stream to see it in a window and "−" to close it; a
 closed stream is stopped, so it spends no bitrate. The station never opens or
-moves windows by itself; it only remembers the pilot's last arrangement for the
-"open as last time" button. Places and sizes are kept as fractions of the
-flight area, so they survive a window resize.
+moves windows by itself; it remembers the windows of the last session and opens
+them again where they stood (window_layout keeps them apart). Places and sizes
+are kept as fractions of the flight area, so they survive a window resize.
 """
 
 from __future__ import annotations
@@ -29,9 +29,8 @@ ZONE_MIN, ZONE_MAX, ZONE_DEFAULT = 2.0, 8.0, 3.0
 # Pseudo-streams: windows of the station's own, nothing to play for them.
 OWN_IDS = (MAP_ID, ZONE_ID)
 # Windows never lie over each other (owner's rule, 2026-12-07: «вікна ніколи не накладаються»): window_layout.py
-# places them. «Вільне розміщення» (owner, 2026-12-07: «не прибирати, просто прибрати накладання»): a window stays
-# exactly where the pilot drops it, only never over another one (it stops right next to it, the others stay).
-FREE_KEY = "freePlacement"  # a setting of the pilot, next to the cameras' arrangements
+# places them: a drop snaps to edges and neighbours, covered windows move aside. The «Розкладки вікон» panel and its
+# «Вільне розміщення» are gone (owner, 2026-12-09: «просто прибери вікно і все»).
 
 
 DISPLAY_DEFAULT = {
@@ -378,10 +377,6 @@ class ExtraWindowsRuntime(QObject):
     def lastUsed(self):
         return self._last_used if 0 <= self._last_used < MAX_WINDOWS and self._slots[self._last_used]["open"] else -1
 
-    @Property(bool, notify=changed)
-    def canRestore(self):
-        return bool(self._saved()) and self.openCount == 0
-
     # --- actions ----------------------------------------------------------------
     @Slot(str, result=int)
     def open(self, stream_id):
@@ -402,7 +397,6 @@ class ExtraWindowsRuntime(QObject):
         self._slots[free] = {**self._empty(), "open": True, "streamId": stream_id}
         self._settle_new(free, place, from_bottom=stream_id == ZONE_ID)
         self._last_used = free
-        self._save()
         self._remember()
         self.changed.emit()
         return free
@@ -416,7 +410,6 @@ class ExtraWindowsRuntime(QObject):
     def _close(self, index):
         if not 0 <= index < MAX_WINDOWS or not self._slots[index]["open"]:
             return
-        self._save()  # the arrangement before closing is what "as last time" brings back
         if self._slots[index]["streamId"] not in OWN_IDS:
             self._runtimes[index].stop()
         self._slots[index] = self._empty()
@@ -425,17 +418,9 @@ class ExtraWindowsRuntime(QObject):
         self.changed.emit()
 
     @Slot()
-    def closeAll(self):
-        """The pilot chose «only the main video»: the next start opens no windows either."""
-        self.suspend()
-        self._remember()
-
-    @Slot()
     def suspend(self):
         """The windows close for a while (the drone disconnected, another camera, setting up the flight screen):
         the session stays as it was, restoreSession() opens it again."""
-        if self.openCount:
-            self._save()
         for index in range(MAX_WINDOWS):
             if self._slots[index]["open"]:
                 self._runtimes[index].stop()
@@ -543,27 +528,19 @@ class ExtraWindowsRuntime(QObject):
     @Slot(int, float, float, float)
     def place(self, index, x, y, w):
         """The pilot dropped or resized a window (fractions of the flight area): it stays there and the windows it would
-        cover move aside (window_layout.drop); with «Вільне розміщення» it stops right next to them instead and nothing
-        else moves (window_layout.free_drop)."""
+        cover move aside (window_layout.drop)."""
         if 0 <= index < MAX_WINDOWS and self._slots[index]["open"]:
             rects = self._rects()
             if rects[index] is None:
                 return
-            if self.freePlacement:
-                self._apply(layout.free_drop(index, (x, y, w), rects, self._aspect))
-            else:
-                self._apply(layout.drop(index, (x, y, w), rects, self._aspect, old=rects[index]))
+            self._apply(layout.drop(index, (x, y, w), rects, self._aspect, old=rects[index]))
             self._last_used = index
-            self._save()
             self._remember()
             self.changed.emit()
 
     @Slot(int, float, float, float, result="QVariantMap")
     def snapped(self, index, x, y, w):
-        """While the pilot drags a window: where it would stick (the area's edges, the other windows' sides); with
-        «Вільне розміщення» exactly under the mouse."""
-        if self.freePlacement:
-            return {"x": float(x), "y": float(y)}
+        """While the pilot drags a window: where it would stick (the area's edges, the other windows' sides)."""
         rects = self._rects()
         if 0 <= index < MAX_WINDOWS:
             rects[index] = None
@@ -632,15 +609,13 @@ class ExtraWindowsRuntime(QObject):
         if 0 <= index < MAX_WINDOWS:
             self._runtimes[index].playbackError(message)
 
-    # --- "open as last time" and saved layouts -----------------------------------
+    # --- the store: per camera, the last session's windows ---------------------------
     def _load(self) -> dict:
         return read_json_dict(self._path)
 
     def _camera_data(self, data=None) -> dict:
         data = self._load() if data is None else data
         entry = data.get(self._camera_key())
-        if isinstance(entry, list):  # older files kept only the last arrangement
-            entry = {"last": entry}
         return entry if isinstance(entry, dict) else {}
 
     def forget(self, device_id):
@@ -654,177 +629,8 @@ class ExtraWindowsRuntime(QObject):
         data[self._camera_key()] = entry
         write_json_atomic(self._path, data, ensure_ascii=False)
 
-    @Property(bool, notify=changed)
-    def freePlacement(self):
-        """The pilot places the windows exactly where they want them (never over each other); off: the station snaps
-        them and moves the others aside."""
-        return bool(self._load().get(FREE_KEY))
-
-    @Slot(bool)
-    def setFreePlacement(self, value):
-        data = self._load()
-        data[FREE_KEY] = bool(value)
-        write_json_atomic(self._path, data, ensure_ascii=False)
-        self.changed.emit()
-
     def _current(self):
         return [{"streamId": s["streamId"], "x": s["x"], "y": s["y"], "w": s["w"]} for s in self._slots if s["open"]]
-
-    def _saved(self):
-        last = self._camera_data().get("last")
-        return last if isinstance(last, list) else []
-
-    def _save(self):
-        current = self._current()
-        if not current:
-            return
-        entry = self._camera_data()
-        entry["last"] = current
-        self._write_camera(entry)
-
-    def _open_all(self, windows) -> int:
-        opened = 0
-        for item in windows[:MAX_WINDOWS]:
-            try:
-                place = (float(item["x"]), float(item["y"]), float(item["w"]))
-            except (KeyError, TypeError, ValueError):
-                continue
-            if self._open(str(item.get("streamId", "")), place) >= 0:
-                opened += 1
-        return opened
-
-    @Slot(result=int)
-    def restoreLast(self):
-        """Only on the pilot's press: open the windows of the last arrangement again."""
-        return self._open_all(self._saved())
-
-    @Property("QVariantList", notify=changed)
-    def layouts(self):
-        """The pilot's saved arrangements of windows for this camera."""
-        items = self._camera_data().get("layouts")
-        if not isinstance(items, list):
-            return []
-        return [
-            {
-                "name": str(i.get("name", "")),
-                "count": len(i.get("windows") or []),
-                "windows": self._shapes(i.get("windows")),
-            }
-            for i in items
-            if isinstance(i, dict)
-        ]
-
-    @staticmethod
-    def _shapes(windows):
-        """Where the windows of an arrangement stand, for its little picture in the menu."""
-        out = []
-        for item in windows or []:
-            try:
-                out.append({"x": float(item["x"]), "y": float(item["y"]), "w": float(item["w"])})
-            except (KeyError, TypeError, ValueError):
-                continue
-        return out
-
-    def _standard(self):
-        """Ready arrangements built from what this device has: the second video (another stream,
-        a thermal or USB camera) and the map. One is offered only when there is something for it."""
-        primary = self._primary_id()
-        others = [s for s in self._streams() if s.get("id") != primary]
-        # A thermal camera first: it is what a pilot puts next to the main video.
-        videos = [s.get("id") for s in sorted(others, key=lambda s: s.get("kind") != "thermal")]
-        out = []
-        if videos:
-            out.append(
-                {
-                    "key": "pip",
-                    "name": "Картинка в картинці",
-                    "windows": [{"streamId": videos[0], "x": 0.73, "y": 0.72, "w": 0.25}],
-                }
-            )
-        out.append(
-            {"key": "map", "name": "Мапа в куті", "windows": [{"streamId": MAP_ID, "x": 0.73, "y": 0.03, "w": 0.25}]}
-        )
-        if videos:
-            row = videos[: MAX_WINDOWS - 1] + [MAP_ID]
-            width = 0.22
-            gap = (1 - width * len(row)) / (len(row) + 1)
-            out.append(
-                {
-                    "key": "row",
-                    "name": "Усе знизу рядком",
-                    "windows": [
-                        {"streamId": sid, "x": round(gap + i * (width + gap), 3), "y": 0.74, "w": width}
-                        for i, sid in enumerate(row)
-                    ],
-                }
-            )
-            # The owner's scheme: everything in the top-right corner, one right under another.
-            column = videos[: MAX_WINDOWS - 1] + [MAP_ID]
-            cw = round(min(0.3, (0.98 - GAP * (len(column) - 1)) / len(column) / (9 / 16 * self._aspect)), 3)
-            ch = self._height(cw)
-            out.append(
-                {
-                    "key": "column",
-                    "name": "Усе стовпчиком праворуч",
-                    "windows": [
-                        {"streamId": sid, "x": round(0.99 - cw, 3), "y": round(0.01 + i * (ch + GAP), 3), "w": cw}
-                        for i, sid in enumerate(column)
-                    ],
-                }
-            )
-        return out
-
-    @Property("QVariantList", notify=changed)
-    def standardLayouts(self):
-        """Ready arrangements (not deletable), before the pilot's own."""
-        return [{"key": i["key"], "name": i["name"], "windows": self._shapes(i["windows"])} for i in self._standard()]
-
-    @Slot(str, result=int)
-    def applyStandard(self, key):
-        item = next((i for i in self._standard() if i["key"] == key), None)
-        if item is None:
-            return 0
-        self.closeAll()
-        return self._open_all(item["windows"])
-
-    @Property("QVariantList", notify=changed)
-    def lastWindows(self):
-        return self._shapes(self._saved())
-
-    @Slot(result=int)
-    def saveLayout(self):
-        current = self._current()
-        if not current:
-            return -1
-        entry = self._camera_data()
-        items = entry.get("layouts") if isinstance(entry.get("layouts"), list) else []
-        used = {i.get("name") for i in items if isinstance(i, dict)}
-        number = 1
-        while f"Розташування {number}" in used:
-            number += 1
-        items.append({"name": f"Розташування {number}", "windows": current})
-        entry["layouts"] = items[-9:]
-        self._write_camera(entry)
-        self.changed.emit()
-        return len(entry["layouts"]) - 1
-
-    @Slot(int, result=int)
-    def applyLayout(self, index):
-        items = self._camera_data().get("layouts") or []
-        if not 0 <= index < len(items):
-            return 0
-        self.closeAll()
-        return self._open_all(items[index].get("windows") or [])
-
-    @Slot(int)
-    def deleteLayout(self, index):
-        entry = self._camera_data()
-        items = entry.get("layouts") or []
-        if 0 <= index < len(items):
-            items.pop(index)
-            entry["layouts"] = items
-            self._write_camera(entry)
-            self.changed.emit()
 
     def _camera_changed(self):
         if self._demo:

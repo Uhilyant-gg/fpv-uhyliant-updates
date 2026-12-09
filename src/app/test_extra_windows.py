@@ -120,21 +120,6 @@ def test_fullscreen_detach_and_last_used_for_tab(tmp_path):
     assert rt.lastUsed == 1
 
 
-def test_open_as_last_time_only_on_the_pilots_press(tmp_path):
-    rt, devices = make(tmp_path)
-    rt.open("thermal")
-    rt.place(0, 0.05, 0.6, 0.25)
-    rt.open("sub")
-    rt.closeAll()
-    assert rt.openCount == 0 and rt.canRestore
-    again = ExtraWindowsRuntime(devices, Workspace(), tmp_path / "windows.json", runtime_factory=Runtime)
-    assert again.openCount == 0, "nothing opens by itself"
-    assert again.restoreLast() == 2
-    w = again.windows[0]
-    assert w["streamId"] == "thermal" and (w["x"], w["y"], w["w"]) == (0.05, 0.6, 0.25)
-    assert not again.canRestore, "already open"
-
-
 def test_a_stream_that_cannot_start_opens_no_window(tmp_path):
     rt, _ = make(tmp_path, ok=False)
     assert rt.open("sub") == -1 and rt.openCount == 0
@@ -146,31 +131,6 @@ def test_another_camera_closes_the_windows(tmp_path):
     devices.activeId = "c2"
     devices.changed.emit()
     assert rt.openCount == 0
-
-
-def test_layout_presets_are_saved_and_applied_by_the_pilot(tmp_path):
-    rt, _ = make(tmp_path)
-    assert rt.saveLayout() == -1, "nothing open: nothing to save"
-    rt.open("thermal")
-    rt.place(0, 0.0, 0.0, 0.4)
-    assert rt.saveLayout() == 0
-    rt.open("sub")
-    assert rt.saveLayout() == 1
-    assert [x["name"] for x in rt.layouts] == ["Розташування 1", "Розташування 2"]
-    assert [x["count"] for x in rt.layouts] == [1, 2]
-    assert rt.layouts[0]["windows"] == [{"x": 0.0, "y": 0.0, "w": 0.4}], "a little picture of the arrangement"
-    assert rt.applyLayout(0) == 1
-    assert rt.openCount == 1 and rt.windows[0]["streamId"] == "thermal" and rt.windows[0]["w"] == 0.4
-    rt.deleteLayout(0)
-    assert [x["name"] for x in rt.layouts] == ["Розташування 2"]
-
-
-def test_an_older_file_with_only_the_last_arrangement_still_restores(tmp_path):
-    import json
-
-    (tmp_path / "windows.json").write_text(json.dumps({"c1": [{"streamId": "sub", "x": 0.1, "y": 0.1, "w": 0.3}]}))
-    rt, _ = make(tmp_path)
-    assert rt.canRestore and rt.restoreLast() == 1
 
 
 def overlap(a, b, aspect):
@@ -252,43 +212,6 @@ def test_which_camera_encoder_sends_a_stream():
     assert channel_for({"kind": "thermal", "path": "/thermal"}) == -1
 
 
-def test_ready_layouts_come_from_what_the_device_has(tmp_path):
-    rt, devices = make(tmp_path)
-    assert [x["key"] for x in rt.standardLayouts] == ["pip", "map", "row", "column"]
-    assert rt.applyStandard("pip") == 1
-    assert rt.windows[0]["streamId"] == "thermal", "a thermal camera first"
-    assert rt.applyStandard("map") == 1 and rt.windows[0]["streamId"] == "map", "the others are closed"
-    assert rt.applyStandard("row") == 3
-    shown = [w for w in rt.windows if w["open"]] if "open" in rt.windows[0] else rt.windows
-    assert {w["streamId"] for w in shown} == {"thermal", "sub", "map"}
-    assert rt.applyStandard("nothing") == 0
-    devices.activeStreams = devices.activeStreams[:1]
-    assert [x["key"] for x in rt.standardLayouts] == ["map"], "with only the main video: the map alone"
-
-
-def test_free_placement_keeps_the_drop_but_never_over_another_window(tmp_path):
-    rt, _ = make(tmp_path)
-    a, b = rt.open("thermal"), rt.open("sub")
-    assert not rt.freePlacement
-    rt.setFreePlacement(True)
-    again, _ = make(tmp_path)
-    assert again.freePlacement, "remembered"
-    rt.place(b, 0.123, 0.4567, 0.21)
-    wb = rt.windows[b]
-    assert (round(wb["x"], 4), round(wb["y"], 4), wb["w"]) == (0.123, 0.4567, 0.21), "exactly there, no snapping"
-    assert rt.snapped(b, 0.0031, 0.0042, 0.21) == {"x": 0.0031, "y": 0.0042}, "follows the mouse while dragged"
-    wa = dict(rt.windows[a])
-    rt.place(b, wa["x"] - 0.05, wa["y"] + 0.02, 0.21)
-    assert no_overlaps(rt), "never over another window"
-    assert (rt.windows[a]["x"], rt.windows[a]["y"], rt.windows[a]["w"]) == (
-        wa["x"],
-        wa["y"],
-        wa["w"],
-    ), "the other stays"
-    wb = rt.windows[b]
-    assert wb["w"] == 0.21 and abs(wb["x"] + wb["w"] + 0.006 - wa["x"]) < 1e-6, "stopped right next to it, own size"
-
-
 def test_a_window_dropped_onto_another_stays_and_the_other_moves_aside(tmp_path):
     rt, _ = make(tmp_path)
     a, b = rt.open("thermal"), rt.open("sub")
@@ -332,13 +255,13 @@ def test_saved_places_that_overlap_are_moved_apart_when_opened(tmp_path):
     rt, _ = make(tmp_path)
     rt._write_camera(
         {
-            "last": [
+            "session": [
                 {"streamId": "thermal", "x": 0.1, "y": 0.1, "w": 0.3},
                 {"streamId": "zone", "x": 0.12, "y": 0.15, "w": 0.3},
             ]
         }
     )
-    assert rt.restoreLast() == 2 and no_overlaps(rt)
+    assert rt.restoreSession() == 2 and no_overlaps(rt)
 
 
 def test_setting_up_the_screen_offers_the_sample_streams_with_no_files(tmp_path):
@@ -372,18 +295,6 @@ def test_new_windows_go_top_right_then_each_right_under_the_one_before(tmp_path)
     assert abs(wa["x"] + wa["w"] - 0.99) < 1e-6 and abs(wa["y"] - 0.01) < 1e-6, "first: the top-right corner"
     assert abs(wb["x"] - wa["x"]) < 1e-6 and abs(wb["y"] - (wa["y"] + h + 0.006)) < 1e-6, "next: right under it"
     assert abs(wc["x"] - wa["x"]) < 1e-6 and abs(wc["y"] - (wb["y"] + h + 0.006)) < 1e-6
-
-
-def test_the_ready_column_puts_everything_top_right_one_under_another(tmp_path):
-    rt, _ = make(tmp_path)
-    assert rt.applyStandard("column") == 3
-    wins = sorted((w for w in rt.windows if w["open"]), key=lambda w: w["y"])
-    assert [w["streamId"] for w in wins][-1] == "map", "the map at the bottom of the column"
-    assert len({round(w["x"], 3) for w in wins}) == 1 and abs(wins[0]["x"] + wins[0]["w"] - 0.99) < 0.002
-    h = wins[0]["w"] * 9 / 16 * rt._aspect
-    for upper, lower in zip(wins, wins[1:]):
-        assert lower["y"] >= upper["y"] + h - 1e-6, "no window over another"
-    assert wins[-1]["y"] + h <= 1.0 + 1e-6, "all on screen"
 
 
 def test_the_zone_is_cut_from_the_main_video_and_spends_no_bitrate(tmp_path):
@@ -473,7 +384,7 @@ def test_a_window_the_pilot_closed_stays_closed(tmp_path):
     again = restart(tmp_path)
     again.restoreSession()
     assert [w["streamId"] for w in again.windows if w["open"]] == ["zone"]
-    rt.closeAll()  # «Тільки основне відео»
+    rt.close(next(i for i, w in enumerate(rt.windows) if w["open"]))  # every window closed: only the main video
     third = restart(tmp_path)
     assert third.restoreSession() == 0 and third.openCount == 0
 

@@ -52,7 +52,6 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "HoverHint.qml",
                 "InstructionsPanel.qml",
                 "LandingAreaMarker.qml",
-                "LayoutsPanel.qml",
                 "Main.qml",
                 "PrimaryVideoWindow.qml",
                 "SecondaryVideoWindow.qml",
