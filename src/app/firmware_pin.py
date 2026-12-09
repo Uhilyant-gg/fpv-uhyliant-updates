@@ -13,6 +13,10 @@ import re
 
 # Our own firmware (fpv-uhyliant-firmware, docs/OWN_FIRMWARE_PLAN_UA.md) per chip, from that repository's Releases.
 OWN = {
+    # v0.2.10 (2026-12-09; v0.2.9 was built with the old number 0.2.8): v0.2.8 + a network watchdog (uhnetwatch: network
+    # dead 1 min → restarted, 2 min → reboot; never during an update or while armed), the last 3 boots' logs kept, a
+    # MAC from the chip's serial when U-Boot has none (uhmac, firmware #21), the station's agent with presets on the
+    # camera (#457, firmware #22).
     # v0.2.8 (2026-12-09): v0.2.7 + night mode from the camera's own IR-cut pins (uhircut, firmware #17), picture
     # settings for the station (/api/v1/picture: brightness, contrast, saturation, 3DNR, WDR, firmware #18), the
     # camera's microphone as Opus in the video stream (firmware #19) and a full-quality snapshot (firmware #20).
@@ -32,12 +36,12 @@ OWN = {
         "sensor": "imx335",
         "variant": "uhyliant",
         "channel": "pinned",
-        "build": "v0.2.8",
-        "version": "0.2.8-9452956",
-        "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/v0.2.8/"
+        "build": "v0.2.10",
+        "version": "0.2.10-b5d57da",
+        "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/v0.2.10/"
         "uhiles.ssc30kq-nor-split.tgz",
-        "sha256": "ddaee0109cddae06ee34e9cc730a150150370d07964da21f4ee6c52e879fae0c",
-        "size": 6981177,
+        "sha256": "ac594d6a266b1a3b8bcc9fab20743bf8a4adc9b38acd9536df52d81b69f36f8a",
+        "size": 6987125,
     },
 }
 OWN_RELEASES = "/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/"
