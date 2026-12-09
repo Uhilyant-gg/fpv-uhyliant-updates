@@ -192,6 +192,14 @@ def test_video_service_is_waybeam():
     assert cf.READ_COMMANDS["videoService"] == "pidof waybeam"
 
 
+def test_waybeams_audio_switch_is_read():
+    """«Звук» tells «вимкнено в прошивці» from «немає мікрофона» by Waybeam's audio.enabled (live test 2026-12-09)."""
+    assert ".audio.enabled" in cf.READ_COMMANDS["audio"]
+    assert cf.parse_features(answers(audio=(0, "false" + chr(10))))["audio"] == {"enabled": False}
+    assert cf.parse_features(answers(audio=(0, "true")))["audio"] == {"enabled": True}
+    assert cf.parse_features(answers(audio=(1, "")))["audio"] == {"enabled": None}
+
+
 def test_our_firmwares_release_names_our_version():
     import camera_inspect as ci
 
@@ -224,7 +232,7 @@ def test_our_firmware_gets_no_majestic_cli_reads():
     features = cf.parse_features(cf.read_answers(Session()))
     assert not [c for c in asked if c.startswith("cli ") or "api/v1" in c], asked
     assert "pidof waybeam" in asked and cf.camera_temp.COMMAND in asked
-    assert features["ours"] and "audio" not in features
+    assert features["ours"] and features["audio"] == {"enabled": None}  # only Waybeam's json, never majestic's
 
 
 def test_our_firmware_version_in_software_line():

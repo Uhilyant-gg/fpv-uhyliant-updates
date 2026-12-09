@@ -296,9 +296,12 @@ def build(rt):
         d,
         connections,
         store_path=ACCOUNT_DATA / 'camera-audio.json',
-        # «Звук» says why a camera sends none: an image before Uhiles 0.2.8, or no microphone on the board.
+        # «Звук» says why a camera sends none: an image before Uhiles 0.2.8…
         firmware_version=lambda: ((camera_features.features or {}).get('software') or {}).get('version', ''),
+        # …or the sound switched off in Waybeam's settings (audio.enabled false).
+        audio_enabled=lambda: ((camera_features.features or {}).get('audio') or {}).get('enabled'),
     )
+    camera_features.changed.connect(camera_audio.changed)  # the version / audio.enabled read again: «Звук» anew
     camera_audio.pcm.connect(dvr_runtime.pushAudio)
     camera_audio.pcm.connect(rt.broadcast.pushAudio)
     from camera_guard import CameraGuard

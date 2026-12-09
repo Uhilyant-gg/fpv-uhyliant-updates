@@ -1356,6 +1356,7 @@ ApplicationWindow {
                     outline: station.osdOutline || station.osdFontColor === "auto"
                     thresholds: station.alertThresholds
                     fcActive: fcOsd.active
+                    fcScreen: fcOsd
                     fcFrame: fcOsd.frame
                     fcColumns: fcOsd.columns
                     fcRows: fcOsd.rows

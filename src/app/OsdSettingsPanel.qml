@@ -132,7 +132,7 @@ Item {
          checkable: true
          checked: station.osdSourceMode === modelData.value
          onClicked: station.setOSDSourceMode(modelData.value)
-         HoverHint { delay: 600; text: "Відео з камери не змінюється. Якщо її OSD вбудоване в зображення, прибрати його тут неможливо." }
+         HoverHint { delay: 600; below: true; text: "Відео з камери не змінюється. Якщо її OSD вбудоване в зображення, прибрати його тут неможливо." }
          background: Rectangle { radius: theme.radius; color: parent.checked ? theme.hover : theme.surface; border.color: parent.checked ? theme.accent : theme.line; border.width: parent.checked ? 2 : 1 }
          contentItem: ColumnLayout {
           id: sourceText
