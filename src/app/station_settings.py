@@ -57,7 +57,7 @@ DEFAULT_SOURCE = "fc"
 # Choices taken away: a saved one becomes this ("video", the station drawing nothing, was dropped by the owner
 # on 2026-12-07; the controller's own OSD is the nearest to «only what the drone shows»).
 FONT_COLORS = ("auto", "white", "yellow", "green", "cyan")
-DEFAULT_FONT_COLOR = "white"
+DEFAULT_FONT_COLOR = "auto"  # owner 2026-12-09: «Авто» as the recommended OSD look
 SCALE_MIN, SCALE_MAX = 0.7, 2.0
 
 # The reticle and the horizon line: always in the centre of the picture, their look chosen by the
