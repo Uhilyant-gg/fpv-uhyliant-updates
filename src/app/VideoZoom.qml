@@ -46,9 +46,11 @@ Item {
  }
  // «Чіткість відео» on a video smaller than its window (720p on a 1080p screen, owner chose «Б», 2026-12-06):
  // the layer keeps the stream's own pixels and the shader enlarges them (Catmull-Rom + sharpening, PictureEffect)
- // instead of the plain bilinear stretch of the video output.
+ // instead of the plain bilinear stretch of the video output. Counted with the zoom (owner 2026-12-09, «при русі
+ // вікно призумлювання змазується»): the zone window is smaller than the stream but shows a fifth of it, so its
+ // stream pixels are enlarged too; it used to stretch the stream twice with plain smoothing, unsharpened.
  readonly property bool upscale: typeof station !== "undefined" && station !== null && station.videoSharpen === true
-                                 && videoScale > 0 && videoScale < 0.98
+                                 && videoScale > 0 && videoScale / Math.max(factor, targetFactor, 1) < 0.98
  // The layer's size: the stream's own pixels while enlarging, bigger while zoomed (the stream's detail kept).
  // Whole steps of the zoom: the layer is not made again on every frame of the glide.
  readonly property size layerSize: textureSize(width, height)
