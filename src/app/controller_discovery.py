@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import math
 import sys
+import threading
 import time
 from typing import Any, Callable, Iterable, Mapping
 
@@ -164,21 +165,118 @@ def select_controller(discovery: Mapping[str, Any], saved_ids: Iterable[str] = (
     }
 
 
+def _raw_input_joysticks():
+    """Handles of the HID joysticks/gamepads Windows sees now (Raw Input: ~0.03 ms, no registry, nothing left
+    open). ``None`` when Raw Input cannot be used."""
+    import ctypes
+    from ctypes import wintypes
+
+    class RAWINPUTDEVICELIST(ctypes.Structure):
+        _fields_ = [("hDevice", wintypes.HANDLE), ("dwType", wintypes.DWORD)]
+
+    class RID_DEVICE_INFO_HID(ctypes.Structure):
+        _fields_ = [
+            ("dwVendorId", wintypes.DWORD),
+            ("dwProductId", wintypes.DWORD),
+            ("dwVersionNumber", wintypes.DWORD),
+            ("usUsagePage", wintypes.USHORT),
+            ("usUsage", wintypes.USHORT),
+        ]
+
+    class RID_DEVICE_INFO(ctypes.Structure):  # the union is as big as its keyboard part: 24 bytes
+        _fields_ = [
+            ("cbSize", wintypes.DWORD),
+            ("dwType", wintypes.DWORD),
+            ("hid", RID_DEVICE_INFO_HID),
+            ("_rest", ctypes.c_byte * 8),
+        ]
+
+    user32 = ctypes.WinDLL("user32")
+    user32.GetRawInputDeviceList.argtypes = [ctypes.c_void_p, ctypes.POINTER(wintypes.UINT), wintypes.UINT]
+    user32.GetRawInputDeviceList.restype = ctypes.c_int  # UINT, (UINT)-1 on failure
+    user32.GetRawInputDeviceInfoW.argtypes = [
+        wintypes.HANDLE,
+        wintypes.UINT,
+        ctypes.c_void_p,
+        ctypes.POINTER(wintypes.UINT),
+    ]
+    user32.GetRawInputDeviceInfoW.restype = ctypes.c_int
+    count = wintypes.UINT(0)
+    item = ctypes.sizeof(RAWINPUTDEVICELIST)
+    if user32.GetRawInputDeviceList(None, ctypes.byref(count), item) != 0:
+        return None
+    room = count.value + 8
+    devices = (RAWINPUTDEVICELIST * room)()
+    count = wintypes.UINT(room)
+    got = int(user32.GetRawInputDeviceList(devices, ctypes.byref(count), item))
+    if got < 0 or got > room:
+        return None
+    found = set()
+    for device in devices[:got]:
+        if device.dwType != _RIM_TYPEHID:
+            continue
+        info = RID_DEVICE_INFO()
+        info.cbSize = ctypes.sizeof(RID_DEVICE_INFO)
+        size = wintypes.UINT(ctypes.sizeof(RID_DEVICE_INFO))
+        if (
+            int(user32.GetRawInputDeviceInfoW(device.hDevice, _RIDI_DEVICEINFO, ctypes.byref(info), ctypes.byref(size)))
+            <= 0
+        ):
+            continue
+        if info.hid.usUsagePage == 0x01 and info.hid.usUsage in _JOYSTICK_USAGES:
+            found.add(int(device.hDevice or 0))
+    return frozenset(found)
+
+
+_RIM_TYPEHID = 2
+_RIDI_DEVICEINFO = 0x2000000B
+_JOYSTICK_USAGES = (0x04, 0x05, 0x08)  # joystick, gamepad, multi-axis controller
+
+READ_S = 0.05  # 20×/s while someone reads the channels
+IDLE_READ_S = 0.2  # a joystick is there but nobody reads it now: keep the last values fresh enough
+WANTED_S = 1.5  # poll() within this long = someone reads the channels
+PRESENCE_S = 2.0  # how often to look whether a joystick was plugged in or out
+REPROBE_S = 30.0  # a joystick is there but WinMM shows none: look again this seldom
+STALE_S = 0.3  # older values are no values (the same rule as the radio script's channels)
+
+
 class WinMMJoystickSource:
-    """Read USB HID joysticks through ``winmm.dll``; Windows only."""
+    """Read USB HID joysticks through ``winmm.dll``; Windows only.
+
+    Found on the owner's PC (2026-12-09, no joystick plugged in): ``joyGetPosEx`` and ``joyGetDevCapsW`` on an
+    empty slot each take ~11 ms and leave ~5 registry keys open; at 20×/s that was 130 000 open handles in 30 min
+    and a GUI thread stalled 9 ms each time. So WinMM is never asked while Windows has no joystick (Raw Input
+    says so, every 2 s), the slots and the device's name are found once per plug-in, only the found slot is read,
+    and all of it runs in its own thread: ``poll()`` only hands over the last values.
+    """
 
     _JOY_RETURNALL = 0x000000FF
     _JOYERR_NOERROR = 0
 
-    def __init__(self, dll: Any = None):
+    def __init__(self, dll: Any = None, present: Callable[[], Any] | None = None, clock=None, threaded=True):
         if dll is None:
             if sys.platform != "win32":
                 raise ControllerSourceUnavailable("winmm-unavailable")
             import ctypes
 
             dll = ctypes.WinDLL("winmm")
+            if present is None:
+                present = _raw_input_joysticks
         self._dll = dll
+        self._present = present
+        self._clock = clock or time.monotonic
         self._structs = self._build_structs()
+        self._lock = threading.Lock()
+        self._wake = threading.Event()
+        self._stop = threading.Event()
+        self._threaded = threaded
+        self._thread = None
+        self._wanted_at = None
+        self._snapshot: tuple[float, list[dict[str, Any]]] | None = None
+        self._seen = None  # the joystick handles Raw Input gave last time
+        self._slots: dict[int, dict[str, Any]] | None = None  # slot → vendor/product/name/axes, None = look again
+        self._next_presence = 0.0
+        self._probed_at = None
 
     @staticmethod
     def _build_structs():
@@ -232,31 +330,125 @@ class WinMMJoystickSource:
 
         return JOYCAPSW, JOYINFOEX
 
-    def poll(self) -> list[dict[str, Any]]:
+    # -- WinMM (only from step()) -------------------------------------------------------
+    def _read(self, index):
         import ctypes
 
-        JOYCAPSW, JOYINFOEX = self._structs
-        devices: list[dict[str, Any]] = []
+        _, JOYINFOEX = self._structs
+        info = JOYINFOEX()
+        info.dwSize = ctypes.sizeof(JOYINFOEX)
+        info.dwFlags = self._JOY_RETURNALL
+        if self._dll.joyGetPosEx(index, ctypes.byref(info)) != self._JOYERR_NOERROR:
+            return None
+        return [info.dwXpos, info.dwYpos, info.dwZpos, info.dwRpos, info.dwUpos, info.dwVpos]
+
+    def _probe(self):
+        """Which slots hold a joystick, with its name and axis count (read once per plug-in)."""
+        import ctypes
+
+        JOYCAPSW, _ = self._structs
+        slots = {}
         for index in range(int(self._dll.joyGetNumDevs())):
-            info = JOYINFOEX()
-            info.dwSize = ctypes.sizeof(JOYINFOEX)
-            info.dwFlags = self._JOY_RETURNALL
-            if self._dll.joyGetPosEx(index, ctypes.byref(info)) != self._JOYERR_NOERROR:
+            if self._read(index) is None:
                 continue  # empty slot or unplugged device: no evidence, no entry
             caps = JOYCAPSW()
             if self._dll.joyGetDevCapsW(index, ctypes.byref(caps), ctypes.sizeof(JOYCAPSW)) != self._JOYERR_NOERROR:
                 continue
-            axes = [info.dwXpos, info.dwYpos, info.dwZpos, info.dwRpos, info.dwUpos, info.dwVpos]
-            count = max(0, min(int(caps.wNumAxes), len(axes)))
+            slots[index] = {
+                "vendorId": int(caps.wMid),
+                "productId": int(caps.wPid),
+                "name": caps.szPname,
+                "axes": max(0, min(int(caps.wNumAxes), 6)),
+            }
+        return slots
+
+    def _look_for_joysticks(self, now):
+        if now < self._next_presence:
+            return
+        self._next_presence = now + PRESENCE_S
+        try:
+            seen = self._present() if self._present is not None else None
+        except Exception:  # noqa: BLE001 - Raw Input failed: treat as "cannot tell"
+            seen = None
+        if seen is not None:
+            seen = frozenset(seen)
+            if not seen:
+                self._seen, self._slots, self._probed_at = seen, {}, None
+                return
+            if seen != self._seen:
+                self._seen, self._slots = seen, None  # plugged in, out or another one: find the slots again
+                return
+        if self._slots == {} and (self._probed_at is None or now - self._probed_at >= REPROBE_S):
+            self._slots = None  # Windows has a joystick but WinMM showed none (or Raw Input is unknown)
+
+    def step(self, now=None):
+        """One look: whether a joystick is there (every 2 s, no WinMM), its slots once, then its axes."""
+        now = self._clock() if now is None else now
+        self._look_for_joysticks(now)
+        if self._slots is None:
+            self._slots, self._probed_at = self._probe(), now
+        devices = []
+        for index, caps in list(self._slots.items()):
+            axes = self._read(index)
+            if axes is None:
+                self._slots.pop(index, None)  # unplugged: found again when it is back
+                continue
             devices.append(
                 {
-                    "vendorId": int(caps.wMid),
-                    "productId": int(caps.wPid),
-                    "name": caps.szPname,
-                    "channels": [int(v) for v in axes[:count]],
+                    "vendorId": caps["vendorId"],
+                    "productId": caps["productId"],
+                    "name": caps["name"],
+                    "channels": [int(v) for v in axes[: caps["axes"]]],
                 }
             )
-        return devices
+        with self._lock:
+            self._snapshot = (now, devices)
+
+    def _wanted(self, now):
+        with self._lock:
+            return self._wanted_at is not None and now - self._wanted_at <= WANTED_S
+
+    def _run(self):
+        while not self._stop.is_set():
+            try:
+                self.step()
+            except Exception:  # noqa: BLE001 - a WinMM failure must not end the reader
+                with self._lock:
+                    self._snapshot = None
+                self._slots, self._probed_at = {}, self._clock()  # looked at again on a plug-in or in 30 s
+            now = self._clock()
+            if self._slots:
+                pause = READ_S if self._wanted(now) else IDLE_READ_S
+            else:
+                pause = max(0.05, self._next_presence - now)
+            self._wake.wait(pause)
+            self._wake.clear()
+
+    def stop(self):
+        self._stop.set()
+        self._wake.set()
+
+    # -- the station's side -------------------------------------------------------------
+    def poll(self) -> list[dict[str, Any]]:
+        """The joysticks' last values (never older than 0.3 s); never waits for WinMM."""
+        now = self._clock()
+        with self._lock:
+            idle = self._wanted_at is None or now - self._wanted_at > WANTED_S
+            self._wanted_at = now
+            snapshot = self._snapshot
+        if self._threaded:
+            if self._thread is None:
+                self._thread = threading.Thread(target=self._run, name="joystick", daemon=True)
+                self._thread.start()
+            elif idle:
+                self._wake.set()  # read at 20×/s from now on
+        else:
+            self.step(now)
+            with self._lock:
+                snapshot = self._snapshot
+        if snapshot is None or now - snapshot[0] > STALE_S:
+            return []
+        return [dict(d, channels=list(d["channels"])) for d in snapshot[1]]
 
 
 def default_source() -> Any:
