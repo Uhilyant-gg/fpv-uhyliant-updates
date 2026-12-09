@@ -6,7 +6,8 @@ All of it goes through our agent's encoder bridge (the camera's Waybeam listens 
   saturation 0..127 (32 = as shot), nr3d / wdr on/off; each also «auto» (the sensor bin's own);
 - ``/api/v1/flicker`` (uh_flicker, v0.2.2+): off / 50 / 60;
 - ``/api/v1/get|set?isp.shutterMaxUs`` (Waybeam itself): the longest exposure in µs, 0 = the camera's own.
-What the camera does not answer is hidden (a firmware before v0.2.8 shows only the shutter and anti-flicker).
+What the camera does not answer is hidden (a firmware before v0.2.8 shows only the shutter and anti-flicker); when
+nothing can be shown, ``stateFor`` gives the reason as one line (``reason``), never an empty block.
 
 The operator's choices are kept per camera here (``camera-picture.json``) and are the truth: applied live while the
 ⚙ window is open, and checked again whenever the camera's agent comes back (power cycle, reflash, another station
@@ -30,6 +31,7 @@ PICTURE = "/api/v1/picture"
 FLICKER = "/api/v1/flicker"
 SHUTTER_GET = "/api/v1/get?isp.shutterMaxUs"
 SHUTTER_SET = "/api/v1/set?isp.shutterMaxUs="
+PATHS = (PICTURE, FLICKER, SHUTTER_GET)  # what a look asks
 
 LEVELS = ("brightness", "contrast", "saturation")  # a value or «auto»
 SWITCHES = ("nr3d", "wdr")  # on/off or «auto»
@@ -147,6 +149,8 @@ class CameraPicture(QObject):
         self._synced: set[str] = set()  # checked against the saved choices since its agent came
         self._missing: dict[tuple[str, str], float] = {}  # (camera, path) → when it answered 404
         self._message: dict[str, str] = {}
+        self._unanswered: set[str] = set()  # the last look got no answer at all
+        self._reason: dict[str, str] = {}  # the last reason told to QML (a change bumps the revision)
         self._watch = ""
         self._watched_at = -1e9
         self._revision = 0
@@ -164,7 +168,12 @@ class CameraPicture(QObject):
         """{known, keys: what the camera has, <key>: value in the operator's units, busy, message}."""
         have = self._state.get(camera)
         if have is None:
-            return {"known": False, "busy": camera in self._busy, "message": self._message.get(camera, "")}
+            return {
+                "known": False,
+                "busy": camera in self._busy,
+                "message": self._message.get(camera, ""),
+                "reason": self.reason(camera),
+            }
         shown = dict(have)
         shown.update(self._saved.get(camera, {}))
         shown.update(self._pending.get(camera, {}))
@@ -182,6 +191,27 @@ class CameraPicture(QObject):
     @Property("QVariantList", constant=True)
     def shutters(self):
         return list(SHUTTERS)
+
+    def reason(self, camera) -> str:
+        """Why the «Камера» block shows no controls for this camera, as one line for the operator."""
+        if not camera:
+            return "Невідомо, з якої камери цей потік."
+        if camera in self._busy:
+            return "Читаю налаштування камери…"
+        try:
+            host = self._connections.control_host(camera)
+        except Exception:  # noqa: BLE001 - no address yet
+            host = ""
+        if not host:
+            return "Камера не на зв’язку: налаштування з’являться, коли вона відповість."
+        if not self._agent.runs_ours_at(host):
+            return "Агент камери ще не відповідає: налаштування з’являться, щойно він запрацює."
+        now = self._clock()
+        if all(now - self._missing.get((camera, p.split("?")[0]), -1e9) < UNSUPPORTED_S for p in PATHS):
+            return "Прошивка камери не має цих налаштувань: оновіть Uhiles."
+        if camera in self._unanswered:
+            return "Камера не відповіла на запит налаштувань. Пробую ще раз…"
+        return "Читаю налаштування камери…"
 
     # --- actions ------------------------------------------------------------------------------
     @Slot(str)
@@ -232,6 +262,11 @@ class CameraPicture(QObject):
     @Slot()
     def tick(self):
         """The watched camera every few seconds; a camera with saved choices once each time its agent comes back."""
+        if self._watch:
+            reason = "" if self._watch in self._state else self.reason(self._watch)
+            if reason != self._reason.get(self._watch):
+                self._reason[self._watch] = reason
+                self.changed.emit()  # the agent came or went: the open ⚙ says so
         for camera in self._cameras():
             host = self._host(camera)
             if not host:
@@ -359,6 +394,9 @@ class CameraPicture(QObject):
     def _take(self, camera, state, message, final):
         if state is not None:
             self._state[camera] = state
+            self._unanswered.discard(camera)
+        elif final:
+            self._unanswered.add(camera)
         if message:
             self._message[camera] = message
         if final:

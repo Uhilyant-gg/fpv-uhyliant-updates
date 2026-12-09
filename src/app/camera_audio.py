@@ -43,11 +43,14 @@ SILENT_CAMERA_S = 5.0  # video comes, no sound this long = the camera sends none
 ATTACH_MS = 500  # how often the active camera's relay is looked at (it comes and goes with the flight)
 LEVEL_FLOOR_DB = -60.0
 LEVEL_EVERY_S = 0.1  # the meter moves at most 10×/s
-# Pure digital silence this long = the camera has no microphone (2.1.2, 2026-12-09: the owner's board has none, Waybeam
-# still sends Opus of zeros; the tile showed and «Звук» never said why it was quiet). A real microphone's own noise is
-# far above SILENT_PEAK (−78 dBFS), even in a quiet room. Real sound brings the tile back at once.
+# Only near-silence this long = the camera has no microphone (2.1.2, 2026-12-09: the owner's board has none, Waybeam
+# still sends Opus of it; the tile showed and «Звук» never said why it was quiet). «Тести 2.1.3» (2026-12-10): the
+# board's empty input is NOT digital zeros (the old limit, peak ≤ 4 = −78 dBFS, never caught it, muted or not): its
+# own noise floor comes through. So every piece at or under SILENT_PEAK (−48 dBFS) for SILENCE_S counts; speech or
+# motors near a real microphone are far louder. The level heard is said in the text (calibration on the test day).
+# Real sound brings the tile back at once. Found from the decoded sound, whether the speakers are muted or not.
 SILENCE_S = 10.0
-SILENT_PEAK = 4
+SILENT_PEAK = 130  # ≈ −48 dBFS
 SILENT_TEXT = "камера шле тишу — мабуть, немає мікрофона"
 
 
@@ -345,7 +348,8 @@ class AudioRuntime(QObject):
         self._attached_at = None
         self._heard_at = None
         self._heard: set[str] = set()  # cameras that sent sound in this run
-        self._silence_from = None  # clock() since when every piece was pure digital silence (None: real sound)
+        self._silence_from = None  # clock() since when every piece was near-silence (None: real sound)
+        self._quiet_top = 0  # the loudest sample since then
         self._level = LEVEL_FLOOR_DB
         self._level_at = None
         self._stream = None
@@ -443,8 +447,12 @@ class AudioRuntime(QObject):
         top = peak(piece)
         if top > SILENT_PEAK:
             self._silence_from = None
+            self._quiet_top = 0
         elif self._silence_from is None:
             self._silence_from = self._heard_at
+            self._quiet_top = top
+        else:
+            self._quiet_top = max(self._quiet_top, top)
         self._level = level_db(piece, top)
         if self._level_at is None or self._heard_at - self._level_at >= LEVEL_EVERY_S:
             self._level_at = self._heard_at
@@ -560,6 +568,9 @@ class AudioRuntime(QObject):
         if state == "none":
             return none_text(self._firmware(), self._audio_enabled())
         if state == "silent":
+            if self._quiet_top:
+                db = round(level_db(b"", self._quiet_top))
+                return f"камера шле лише шум ({db} дБ) — мабуть, немає мікрофона".replace("-", "−")
             return SILENT_TEXT
         if state == "no-output":
             return "на цьому ПК немає виходу звуку"

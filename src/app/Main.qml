@@ -214,7 +214,15 @@ ApplicationWindow {
         if (devicesModel.activeName !== "" && streamWorkspace.state.primaryId !== "")
             startSelected();
     }
+    // The flight bar's side sheets belong to the flight: «Вийти» closes them (Тести 2.1.3: «Обладнання» stayed open on
+    // the home screen).
+    function closeFlightSheets() {
+        for (var sheet of [hardwarePopup, connectionPopup, controllerSidePopup, videoPresetsPopup, starlinkPopup])
+            if (sheet.opened || sheet.visible)
+                sheet.close();
+    }
     function disconnectDevice() {
+        closeFlightSheets();
         w.restoringScreen = true;  // the station puts it back: the pilot's choice stays for the next flight
         primaryDetached = false;
         w.restoringScreen = false;

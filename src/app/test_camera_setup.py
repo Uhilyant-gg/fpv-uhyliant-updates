@@ -259,3 +259,80 @@ def test_a_refused_login_is_not_tried_again_at_once(monkeypatch, tmp_path):
     with pytest.raises(cs.SetupError):
         cs.CameraShell("192.168.0.9", "root", "12345", known).__enter__()
     assert len(tries) == 3, "tried again after the pause"
+
+
+def test_refusals_in_a_row_space_every_next_login_to_that_camera(tmp_path, monkeypatch):
+    """Тести 2.1.3: in the first seconds after the update's reboot the camera refused the station ~3 times a second
+    («1 fails» in its log), several pollers each with its own login. After a refusal every login to that camera waits
+    its turn, one at a time, the gap doubling; the login it takes clears it."""
+    import threading
+    import time
+
+    import paramiko
+
+    import camera_setup as cs
+
+    tries = []
+    accept = {"yes": False}
+
+    class Client:
+        def load_host_keys(self, _path):
+            pass
+
+        def set_missing_host_key_policy(self, _policy):
+            pass
+
+        def connect(self, host, **kwargs):
+            tries.append((time.monotonic(), kwargs.get("password")))
+            if not accept["yes"]:
+                raise paramiko.AuthenticationException("no")
+
+        def save_host_keys(self, _path):
+            pass
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(paramiko, "SSHClient", Client)
+    monkeypatch.setattr(cs, "BACKOFF_FIRST_S", 0.1)
+    monkeypatch.setattr(cs, "BACKOFF_MAX_S", 0.4)
+    known = tmp_path / "known_hosts"
+
+    def login(secret):
+        try:
+            cs.CameraShell("192.168.0.9", "root", secret, known).__enter__()
+            return "ok"
+        except cs.SetupError as error:
+            return error.state
+
+    def in_thread(secrets):
+        out = []
+        worker = threading.Thread(target=lambda: out.extend(login(s) for s in secrets))
+        worker.start()
+        worker.join(10)
+        return out
+
+    assert in_thread(["a", "b", "c", "d"]) == ["no-access"] * 4
+    gaps = [round(b[0] - a[0], 2) for a, b in zip(tries, tries[1:])]
+    assert gaps[0] >= 0.09 and gaps[1] >= 0.19 and gaps[2] >= 0.39, gaps
+    # Three pollers at once, each with its own login: one at a time, never together.
+    tries.clear()
+    threads = [threading.Thread(target=login, args=(s,)) for s in ("e", "f", "g")]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(10)
+    times = sorted(t for t, _ in tries)
+    assert len(times) == 3 and all(b - a >= 0.35 for a, b in zip(times, times[1:])), times
+    # The camera takes a login: the next ones go at once again.
+    accept["yes"] = True
+    assert in_thread(["h"]) == ["ok"]
+    tries.clear()
+    started = time.monotonic()
+    assert in_thread(["i"]) == ["ok"] and time.monotonic() - started < 0.1
+    # The screen's thread never waits here.
+    accept["yes"] = False
+    login("j")
+    started = time.monotonic()
+    login("k")
+    assert time.monotonic() - started < 0.1

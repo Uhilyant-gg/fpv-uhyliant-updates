@@ -712,6 +712,11 @@ def test_picture_stand_in_keeps_settings_like_uh_picture(tmp_path):
     assert again.status()["brightness"] == {"v": 60, "max": 100, "auto": False}
     assert again.status()["nr3d"] == {"on": False, "auto": False}
     assert again.apply("brightness=auto")[1]["brightness"]["auto"] is True
+    # Night mode's black and white (image v0.2.13+): colour by default, kept like the rest.
+    assert st["mono"] == {"on": False, "auto": True} and again.apply("mono=on")[1]["mono"] == {
+        "on": True,
+        "auto": False,
+    }
     assert pic.flicker("")[1]["hz"] == "50" and pic.flicker("hz=60")[1]["hz"] == "60"
     assert pic.flicker("hz=55")[0] == 400
     assert waybeam.Picture(tmp_path / "uhpicture.conf", tmp_path / "uhflicker.conf").flicker("")[1]["hz"] == "60"

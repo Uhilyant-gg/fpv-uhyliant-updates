@@ -41,13 +41,22 @@ def free_port():
 
 
 def start(
-    tmp_path, binary, protocol="MSP", failsafe="stop", values=None, control=True, extra="", switchable=False, env=None
+    tmp_path,
+    binary,
+    protocol="MSP",
+    failsafe="stop",
+    values=None,
+    control=True,
+    extra="",
+    switchable=False,
+    env=None,
+    hold_ms=1000,
 ):
     out = tmp_path / "uart"
     out.write_bytes(b"")
     port = free_port()
     link = {"port": str(out), "baud": 115200, "protocol": protocol}
-    conf = ca.config_text(link, KEY, failsafe, values or [], control=control, switchable=switchable)
+    conf = ca.config_text(link, KEY, failsafe, values or [], control=control, switchable=switchable, hold_ms=hold_ms)
     conf = conf.replace(f"udp={ca.UDP_PORT}", f"udp={port}") + extra
     (tmp_path / "conf").write_text(conf)
     proc = subprocess.Popen([str(binary), str(tmp_path / "conf")], env=env)
@@ -219,6 +228,41 @@ def test_values_failsafe(tmp_path, agent_binary):
         assert msp_frames(out.read_bytes())[-1] == [1500, 1500, 988, 1500, 2000]
     finally:
         proc.kill()
+
+
+def test_the_hold_time_changes_live_from_the_status_request(tmp_path, agent_binary):
+    """Owner 2026-12-10: «тримання останніх команд пульта в секундах», 3 s recommended. The station sends it in every
+    status request: the running agent takes it at once (no restart, in the air too), up to 10 s."""
+    proc, sock, addr, out = start(tmp_path, agent_binary, failsafe="hold", hold_ms=3000)
+
+    def ask(seq, hold):
+        sock.sendto(ca.build_status_request(seq, 0, KEY, hold_ms=hold), addr)
+        return ca.parse_status(sock.recv(2048), KEY)
+
+    try:
+        assert ask(1, 300)["holdLive"], "this agent takes the hold time live"
+        sock.sendto(ca.build_frame(2, [1600] * 4, KEY), addr)
+        time.sleep(0.65)
+        assert ask(3, 300)["state"] == "hold"
+        time.sleep(0.3)
+        assert ask(4, 300)["state"] == "failsafe", "0.5 s + the new 0.3 s, not the config's 3 s"
+        sock.sendto(ca.build_frame(5, [1600] * 4, KEY), addr)
+        ask(6, 20000)  # more than allowed: the agent keeps 10 s at most
+        time.sleep(1.5)
+        assert ask(7, 20000)["state"] == "hold"
+    finally:
+        proc.kill()
+
+
+def test_the_status_request_carries_the_hold_time_after_the_presets_block():
+    raw = ca.build_status_request(1, 0, KEY, hold_ms=3000)
+    count = raw[8]
+    values = struct.unpack_from(f"<{count}H", raw, 9)
+    assert count == 12 and values[2] == 0 and values[11] == 3000, "number 0 = no preset chosen; the hold last"
+    video = ca.build_status_request(1, 0, KEY, video={"number": 3, "own": (1, 2)}, hold_ms=99999)
+    values = struct.unpack_from(f"<{video[8]}H", video, 9)
+    assert len(values) == 12 and values[2] == 3 and values[11] == 10000, "kept to 10 s"
+    assert ca.build_status_request(1, 0, KEY)[8] == 2, "nothing more without it (older callers)"
 
 
 def test_hold_then_nothing(tmp_path, agent_binary):
@@ -542,6 +586,7 @@ def test_status_parse_roundtrip():
         "metricsOk": True,
         "encoderBridge": False,
         "switchable": False,
+        "holdLive": False,
         "sent": {"0": 4012},
         "fec": {"pct": 0, "watching": False, "samePort": False, "flows": 0, "data": 0, "spares": 0},
         "copies": 0,
@@ -667,8 +712,8 @@ def test_the_agent_runs_on_every_connected_camera_with_status_only(tmp_path):
     start = next(c for c in shell.ran if "start-stop-daemon" in c)
     assert start.startswith(
         fl.speed_once("/dev/ttyS2", 115200, hold=ca.NO_FC)
-    ), "speed read first, changed only when it differs"
-    assert 'case "$(stty -F /dev/ttyS2 2>/dev/null | head -n 1)" in *"speed 115200 baud"*)' in start
+    ), "the port is never opened only to read its speed: known = untouched, else set in one open"
+    assert "grep -qx '/dev/ttyS2 115200'" in start and "stty -F /dev/ttyS2 2>" not in start
     assert "stty -F /dev/ttyS2 115200 raw" in start and "begin /dev/ttyS2 115200" in start
     assert any("start-stop-daemon" in c for c in shell.ran) and not agent.enabled
     assert actions.feeding is None, "the radio is not read for the status alone"
@@ -1705,6 +1750,42 @@ def test_a_young_camera_gets_the_agent_without_the_fc_port_and_the_port_later(tm
     assert sum("start-stop-daemon" in c for c in shell.ran) == 2 and agent._fc_conf is not None, "port in once settled"
 
 
+def test_the_fc_port_goes_in_when_the_agents_report_says_calm_and_once_only_after_a_restart(tmp_path):
+    """«Тести 2.1.3» third hang (2026-12-10 01:03:11): no blind retries. Busy: the port goes in (one login) as soon as
+    the agent's own report says the camera is calm, not on a timer. «once» (a speed already changed in this boot):
+    never again until the camera restarted (its uptime went back)."""
+    agent, shell, *_ = make(tmp_path)
+    answers = iter([(0, "UHFC-WAIT busy 900"), (0, "UHFC-WAIT once 1000"), (0, "")])
+
+    def run(command):
+        shell.ran.append(command)
+        return next(answers) if "start-stop-daemon" in command else (0, "")
+
+    def starts():
+        return sum("start-stop-daemon" in c for c in shell.ran)
+
+    shell.run = run
+    agent._status = {"uptimeS": 900, "cpuBusy": 95}
+    agent._status_at = time.monotonic()
+    agent._ensure()
+    assert starts() == 1 and agent._fc_conf is None and agent._fc_wait_why == "busy"
+    agent._status, agent._status_at = {"uptimeS": 950, "cpuBusy": 90}, time.monotonic()
+    agent._ensure()
+    assert starts() == 1, "still busy: no login"
+    agent._status, agent._status_at = {"uptimeS": 960, "cpuBusy": 15}, time.monotonic()
+    agent._ensure()
+    assert starts() == 2 and agent._fc_wait_why == "once", "calm: at once (no 60-s timer)"
+    agent._fc_wait_until = time.monotonic() - 1  # even long after
+    for uptime in (2000, 5000):
+        agent._status, agent._status_at = {"uptimeS": uptime, "cpuBusy": 5}, time.monotonic()
+        agent._ensure()
+    assert starts() == 2, "«once»: never again in the same boot"
+    assert "перезавантажте камеру" in agent.blockReason
+    agent._status, agent._status_at = {"uptimeS": 300, "cpuBusy": 5}, time.monotonic()  # it restarted
+    agent._ensure()
+    assert starts() == 3 and agent._fc_conf is not None and agent._fc_wait_why == ""
+
+
 def test_no_fc_strips_the_port_and_the_controls_from_the_config(tmp_path):
     sh = shutil.which("sh")
     if not sh:
@@ -1770,3 +1851,181 @@ def test_auto_never_lowers_the_bitrate_without_lowering_the_frames(tmp_path, age
     finally:
         proc.kill()
         waybeam.close()
+
+
+# --- «Почати політ» → the first full frame («Тести 2.1.3», 2026-12-10: the picture came ≈14 s late) -----------------
+def test_the_agent_is_not_put_again_when_its_md5_matches(tmp_path):
+    import hashlib
+
+    agent, shell, *_ = make(tmp_path)
+    same = hashlib.md5((tmp_path / "uhagent-armv7").read_bytes()).hexdigest()
+
+    def run(command):
+        shell.ran.append(command)
+        return (0, same + "\n") if command.startswith("md5sum") else (0, "")
+
+    shell.run = run
+    agent._ensure()
+    assert ca.AGENT not in shell.files, "the same program is not sent again"
+    assert not any(c == "killall uhagent 2>/dev/null; true" for c in shell.ran), "nor the running one killed for it"
+    assert ca.CONF in shell.files and any("start-stop-daemon" in c for c in shell.ran)
+
+
+def test_a_full_frame_goes_over_ssh_while_the_agent_does_not_answer(tmp_path):
+    import threading
+
+    agent, shell, *_ = make(tmp_path)
+    agent._devices.items = [{"id": "cam", "host": "10.1.1.2", "openipcIdentity": {"prepared": {"ours": True}}}]
+    out = {}
+    worker = threading.Thread(target=lambda: out.update(first=agent.encoder_call("10.1.1.2", "/request/idr")))
+    worker.start()
+    worker.join()
+    assert out["first"] == {"state": "applied"} and shell.ran == [ca.SSH_IDR] and agent.idr_over_ssh == 1
+    worker = threading.Thread(target=lambda: out.update(again=agent.encoder_call("10.1.1.2", "/request/idr")))
+    worker.start()
+    worker.join()
+    assert out["again"]["state"] == "failed" and len(shell.ran) == 1, f"not again within {ca.SSH_IDR_GAP_S} s"
+    assert (
+        agent.encoder_call("10.1.1.2", "/request/idr")["state"] == "failed" and len(shell.ran) == 1
+    ), "never an SSH login from the station's own thread"
+    night = {}
+    worker = threading.Thread(target=lambda: night.update(r=agent.encoder_call("10.1.1.2", "/night/on")))
+    worker.start()
+    worker.join()
+    assert len(shell.ran) == 1, "only the full frame goes over SSH"
+
+
+def test_the_first_full_frame_is_asked_within_2_s_of_starting_the_flight(tmp_path):
+    """Measured with a real camera's timings (SSH login 0.4 s, the FC port's stty 2.2 s, the agent's START 2 s): the
+    active camera's agent is started at once (not at the next 5-s look) and the full frame the waiting video asks for
+    goes over SSH before the agent answers. Before: ≈5 + 0.4 + 2.2 + 2 + 0.5 s ≈ 10 s and more (14 s on the drone)."""
+    import hashlib
+    import threading
+
+    from PySide6.QtCore import QObject, Signal
+
+    import key_frame as kf
+
+    exe = tmp_path / "uhagent-armv7"
+    exe.write_bytes(b"\x7fELF fake")
+    md5 = hashlib.md5(exe.read_bytes()).hexdigest()
+    t0 = [time.monotonic()]
+    seen = {}
+    lock = threading.Lock()
+
+    def mark(what):
+        with lock:
+            seen.setdefault(what, time.monotonic() - t0[0])
+
+    class Devices(QObject):
+        changed = Signal()
+
+        def __init__(self):
+            super().__init__()
+            self.activeId = ""
+            self.items = [{"id": "cam", "host": "10.1.1.2", "openipcIdentity": {"prepared": {"ours": True}}}]
+
+    class Camera:
+        """One SSH login with the real SSC30KQ's timings."""
+
+        def __enter__(self):
+            time.sleep(0.4)
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def run(self, command):
+            if "request/idr" in command:
+                mark("full frame asked")
+                return 0, ""
+            if "start-stop-daemon" in command:
+                mark("agent starting")
+                time.sleep(2.2 + 2.0)
+                return 0, ""
+            if command.startswith("md5sum"):
+                return 0, md5 + "\n"
+            return 0, ""
+
+        def put(self, path, data, mode):
+            time.sleep(0.05)
+
+    devices = Devices()
+    agent = ca.CameraAgent(
+        devices,
+        Obj(control_host=lambda d: "10.1.1.2" if d == "cam" else ""),
+        lambda h: Camera(),
+        Fc(""),
+        Obj(via="", channels=[], age=None, feeding=None, setFeeding=lambda on: None, channelsAge=lambda: None),
+        Obj(telemetry={"armed": False}),
+        settings_path=tmp_path / "agent.json",
+        binary=exe,
+        socket_factory=lambda h: Sock(),
+        random=lambda n: b"k" * n,
+    )
+    key = kf.KeyFrameRequester(agent.encoder_call, lambda: "10.1.1.2" if devices.activeId else "")
+    agent.start()
+    t0[0] = time.monotonic()
+    devices.activeId = "cam"  # «Почати політ»
+    devices.changed.emit()
+    end = time.monotonic() + 6
+    while time.monotonic() < end and not {"full frame asked", "agent starting"} <= set(seen):
+        app.processEvents()
+        key.observe(0, waiting=True)  # the video comes, no picture yet: the relay/player waits for a full frame
+        time.sleep(0.05)
+    print(f"«Почати політ» → повний кадр запитано за {seen.get('full frame asked', -1):.2f} с; агент: {seen}")
+    assert seen.get("full frame asked", 99) <= 2.0, seen
+    assert seen.get("agent starting", 99) <= 1.5, "the agent's start begins at once, not at the next 5-s look"
+    agent._ensure_timer.stop()
+
+
+# --- «Тримати останні команди» in seconds, «Керування» says why it cannot switch on («Тести 2.1.3») -----------------
+def test_the_hold_time_is_typed_in_seconds_kept_and_sent(tmp_path):
+    agent, shell, sock, *_ = make(tmp_path)
+    assert agent.holdSeconds == ca.HOLD_DEFAULT_S == 3.0, "3 s recommended by default"
+    agent._ensure()
+    assert "hold_ms=3000" in shell.files[ca.CONF][0].decode()
+    agent._status = {"holdLive": True}
+    assert agent.setHoldSeconds("4,5") is True and agent.holdSeconds == 4.5
+    data, _ = sock.sent[-1]
+    values = struct.unpack_from(f"<{data[8]}H", data, 9)
+    assert values[11] == 4500, "the running agent gets it at once with a status request, no restart"
+    assert agent.setHoldSeconds(25) is False and agent.holdSeconds == ca.HOLD_MAX_S, "kept to 10 s"
+    assert agent.setHoldSeconds("abc") is False and agent.holdSeconds == ca.HOLD_MAX_S and "секунд" in agent.message
+    again, *_ = make(tmp_path)
+    assert again.holdSeconds == ca.HOLD_MAX_S, "kept across a restart of the station"
+    again.resetHold()
+    assert again.holdSeconds == 3.0
+    agent._status = {}  # an older agent: takes it only at its next start
+    agent.setHoldSeconds(2)
+    assert "після перезапуску" in agent.message
+
+
+def test_the_control_switch_says_why_it_cannot_turn_on(tmp_path):
+    agent, shell, sock, telemetry, actions = make(tmp_path)
+    telemetry.telemetry = {}  # the flight controller's data never came (2.1.3: the port stayed at 9600)
+    assert agent.blockReason == "Немає даних від польотника: станція не знає, чи дрон на землі."
+    agent._fc_wait_until, agent._fc_wait_why = time.monotonic() + 60, "busy"
+    assert agent.blockReason.startswith("Порт польотника ще не налаштовано: процесор камери зайнятий")
+    agent._fc_wait_until, agent._fc_wait_why = 0, ""
+    telemetry.telemetry = {"armed": True}
+    assert "заармлено" in agent.blockReason
+    telemetry.telemetry = {"armed": False}
+    assert agent.blockReason == ""
+    actions.via = "joystick"
+    assert "скрипт" in agent.blockReason
+    actions.via = "script"
+    agent._fc_link.protocol = ""
+    assert "Польотник не знайдено" in agent.blockReason
+
+
+def test_a_port_that_must_wait_says_why_when_control_is_asked(tmp_path):
+    agent, shell, *_ = make(tmp_path)
+    shell.run = lambda c: (shell.ran.append(c) or ((0, "UHFC-WAIT busy 400") if "start-stop-daemon" in c else (0, "")))
+    agent.setEnabled(True)
+    assert not agent.enabled
+    assert (
+        agent.message
+        == "Керування не ввімкнулось: процесор камери зайнятий: порт польотника налаштую, щойно він звільниться."
+    )
+    assert agent.blockReason.startswith("Порт польотника ще не налаштовано: процесор камери зайнятий")

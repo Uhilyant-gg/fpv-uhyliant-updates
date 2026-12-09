@@ -370,17 +370,18 @@ class WaitChannel(Channel):
 
 
 class ReportingAgent(FakeAgent):
-    def __init__(self, load=12.0, uptime=900):
+    def __init__(self, busy=95, uptime=900):
         super().__init__(ready=False)
-        self.report = {"load": load, "uptimeS": uptime}
+        self.report = {"load": 12.9, "cpuBusy": busy, "uptimeS": uptime}
 
     def report_for(self, device_id):
         return self.report
 
 
-def test_a_busy_camera_whose_agent_answers_is_not_logged_in_to_every_30_s(tmp_path):
-    # 2.1.2 on the owner's drone, 2026-12-09: the agent answered, the camera's load stayed 12, the SSH reader logged
-    # in every 30 s the whole flight only to hear «wait» (the FC port's speed could not change yet).
+def test_no_ssh_reader_login_while_the_agent_answers(tmp_path):
+    # 2.1.2 logged in every 30 s, 2.1.3 every 10 minutes only to hear «wait»; the third hang of «Тести 2.1.3»
+    # (2026-12-10 01:03:11) came right in such a login's `stty -F /dev/ttyS3`. While the agent answers: never a login,
+    # busy or calm; the data come through the agent once it has the port. The agent silent: the 30-s SSH retry.
     clock = [100.0]
     logins = []
 
@@ -393,32 +394,34 @@ def test_a_busy_camera_whose_agent_answers_is_not_logged_in_to_every_30_s(tmp_pa
     )
     agent = ReportingAgent()
     rt.use_agent(agent)
-    rt.setManual("/dev/ttyS3", 115200, "MSP")
+    rt.setManual("/dev/ttyS2", 115200, "MSP")
     rt.setActive(True)
     APP.processEvents()
-    assert len(logins) == 1 and rt._calm_timer.isActive()
-    for _ in range(300):  # 5 minutes, the camera still busy
+    assert logins == [] and rt._calm_timer.isActive(), "the agent answers: no login at all"
+    assert rt._state == "waiting"
+    for second in range(3600):  # an hour: busy, then calm
         clock[0] += 1
+        if second == 600:
+            agent.report = {"load": 12.9, "cpuBusy": 12, "uptimeS": 1500}
         rt._after_wait()
-    assert len(logins) == 1, "no login while the agent says the camera is busy"
-    agent.report = {"load": 0.4, "uptimeS": 1200}  # settled
+    assert logins == [], "an hour, busy or calm: never a login while the agent answers"
+    agent.ready = True  # the agent got the port: through it, still no SSH
     rt._after_wait()
-    assert len(logins) == 2, "calm again: the reader tries at once"
-    clock[0] += 30
-    rt._after_wait()
-    assert len(logins) == 2, "still waits: at least CALM_RETRY_S between tries"
-    clock[0] += fl.CALM_RETRY_S
-    rt._after_wait()
-    assert len(logins) == 3
-    agent.report = {"load": 12.0, "uptimeS": 1300}
-    clock[0] += fl.WAIT_MAX_S
-    rt._after_wait()
-    assert len(logins) == 4, "busy for WAIT_MAX_S: tried anyway (≤ once in 10 minutes)"
-    agent.ready = True  # the agent reads the port now: through it, no SSH
-    rt._after_wait()
-    agent.report = {}
+    assert logins == [] and rt.route == "agent"
     rt.setActive(False)
-    assert not rt._calm_timer.isActive()
+    agent.ready = False
+    agent.report = {}  # the agent silent: the old SSH reader, a login at once …
+    rt.setActive(True)
+    APP.processEvents()
+    assert len(logins) == 1
+    import camera_journal
+
+    lines = [e for e in camera_journal.recent(rt._host()) if e["action"].startswith("fc-link: SSH-читач /dev/ttyS2")]
+    assert lines and lines[-1]["result"].startswith("чекає спокійної камери"), "the reader's command in the black box"
+    clock[0] += 10
+    rt._after_wait()
+    assert len(logins) == 1, "… and on «wait» again only after 30 s"
+    rt.setActive(False)
 
 
 def test_with_no_agent_the_reader_retries_after_30_s_as_before(tmp_path):
@@ -432,9 +435,31 @@ def test_with_no_agent_the_reader_retries_after_30_s_as_before(tmp_path):
     rt.setActive(False)
 
 
-def _run_on_fake_camera(tmp_path, command, speed, uptime=500, load="0.30", out=None):
+def _proc_stat_pair(tmp_path, busy, load="12.93"):
+    """Two /proc/stat readings half a second apart with the CPU ``busy`` % busy (and a load average of the SSC30KQ's
+    D-state threads, which must not matter)."""
+    first, second = tmp_path / "stat1", tmp_path / "stat2"
+    first.write_text("cpu  1000 0 500 8000 100 0 20 0 0 0\ncpu0 1000 0 500 8000 100 0 20 0 0 0\n")
+    second.write_text(
+        f"cpu  {1000 + busy} 0 500 {8000 + 100 - busy} 100 0 20 0 0 0\ncpu0 1000 0 500 8000 100 0 20 0 0 0\n"
+    )
+    (tmp_path / "loadavg").write_text(f"{load} 12.80 12.70 1/50 99\n")
+    return first.as_posix(), second.as_posix()
+
+
+def _stat_files(command, pair):
+    """Every first read of /proc/stat in CPU_BUSY takes the first file, every second read the second."""
+    parts = command.split("/proc/stat")
+    out = parts[0]
+    for index, part in enumerate(parts[1:]):
+        out += pair[index % 2] + part
+    return out
+
+
+def _run_on_fake_camera(tmp_path, command, speed, uptime=500, busy=10, out=None):
     """Runs a speed command in a real POSIX shell against a stand-in `stty` that logs every call (paths moved into
-    tmp_path; the port is /dev/null so `[ -c port ]` holds)."""
+    tmp_path; the port is /dev/null so `[ -c port ]` holds). ``busy``: the camera's CPU busy %, its load average
+    stays 12.93 (the SSC30KQ's at rest)."""
     import shutil
     import subprocess
 
@@ -452,10 +477,12 @@ def _run_on_fake_camera(tmp_path, command, speed, uptime=500, load="0.30", out=N
         "logger() { :; }; sync() { :; }; "
     )
     (tmp_path / "uptime").write_text(f"{uptime}.27 400.00\n")
-    (tmp_path / "loadavg").write_text(f"{load} 0.20 0.10 1/50 99\n")
+    pair = _proc_stat_pair(tmp_path, busy)
     command = (
-        command.replace(fl.CHANGED_MARK, (tmp_path / "changed").as_posix())
+        _stat_files(command, pair)
+        .replace(fl.CHANGED_MARK, (tmp_path / "changed").as_posix())
         .replace(fl.SPEED_MARK, (tmp_path / "mark").as_posix())
+        .replace(fl.UART_BOOT, (tmp_path / "uartboot").as_posix())
         .replace("/proc/uptime", (tmp_path / "uptime").as_posix())
         .replace("/proc/loadavg", (tmp_path / "loadavg").as_posix())
         .replace(fl.PROBE_LOG, (tmp_path / "probe.log").as_posix())
@@ -472,64 +499,89 @@ def _run_on_fake_camera(tmp_path, command, speed, uptime=500, load="0.30", out=N
 
 
 def test_an_agent_restarted_in_the_same_boot_never_touches_the_fc_port(tmp_path):
-    """Real camera 2026-12-08/09: the camera hung right after the agent's start touched ttyS3. The speed is read once
-    per boot; a restart in the same boot runs no stty at all; a station speed change forgets the mark."""
+    """Real camera 2026-12-08/09: the camera hung right after the agent's start touched ttyS3; «Тести 2.1.3» 01:03:11:
+    it died during a mere `stty -F /dev/ttyS3` READ. The port is never opened to read its speed: unknown in this boot =
+    set in one open (on a settled camera, once a boot); known = not touched at all."""
     once = fl.speed_once("/dev/ttyS3", 115200)
-    assert _run_on_fake_camera(tmp_path, once, 115200) == ["-F /dev/null"], "right speed: only read, never set"
-    assert _run_on_fake_camera(tmp_path, once, 115200) == [], "same boot: the port is not even read"
-    (tmp_path / "mark").unlink()  # a reboot (/tmp is empty again)
-    (tmp_path / "speed").write_text("57600")
-    calls = _run_on_fake_camera(tmp_path, once, 57600)
-    assert calls == ["-F /dev/null", "-F /dev/null 115200 raw -echo -echoe -echok"], "a wrong speed is changed once"
+    assert _run_on_fake_camera(tmp_path, once, 115200) == [
+        "-F /dev/null 115200 raw -echo -echoe -echok"
+    ], "unknown: set once, never read first"
+    assert _run_on_fake_camera(tmp_path, once, 115200) == [], "same boot: the port is not even opened"
     assert "begin /dev/null 115200" in (tmp_path / "probe.log").read_text(), "noted before the change"
-    assert _run_on_fake_camera(tmp_path, once, 115200) == []
     change = fl.probe_command("/dev/ttyS3", 57600, 115200, ask=False, guard=False)
     assert fl.SPEED_MARK in change.split("stty -F /dev/ttyS3 57600")[0], "a search's speed change forgets the mark"
-    assert f"rm -f {fl.SPEED_MARK}" in change
+    assert fl.UART_BOOT in change.split("stty -F /dev/ttyS3 57600")[0]
+    # One change per PORT a boot: another port (the search found the FC elsewhere) may still be set once.
+    (tmp_path / "speed").write_text("9600")
+    other = fl.speed_once("/dev/ttyS2", 57600).replace("/dev/ttyS2", "/dev/zero")
+    calls = _run_on_fake_camera(tmp_path, other, 9600)
+    assert calls == ["-F /dev/zero 57600 raw -echo -echoe -echok"]
+    assert (tmp_path / "mark").read_text().splitlines() == ["/dev/null 115200", "/dev/zero 57600"], "both kept"
+
+
+def test_the_images_boot_speed_is_trusted_without_opening_the_port(tmp_path):
+    """Uhiles 0.2.13 (S00uhuart) sets every UART but the console to 115200 raw at boot and lists it in UART_BOOT:
+    the agent's start, the SSH reader and the search's speed look never open the port then, even on a young camera."""
+    (tmp_path / "uartboot").write_text("/dev/ttyS2 115200\n/dev/null 115200\n")
+    once = fl.speed_once("/dev/ttyS3", 115200, hold="echo HOLD")
+    out = {}
+    assert _run_on_fake_camera(tmp_path, once, 9600, uptime=20, busy=99, out=out) == []
+    assert "HOLD" not in out["text"] and fl.parse_wait(out["text"]) is None, "young and busy: nothing to wait for"
+    reader = fl.stty("/dev/ttyS3", 115200) + "; echo READ"
+    assert _run_on_fake_camera(tmp_path, reader, 9600, uptime=20, busy=99, out=out) == []
+    assert out["code"] == 0 and "READ" in out["text"]
+    assert _run_on_fake_camera(tmp_path, fl.speed_command("/dev/ttyS3"), 9600, out=out) == []
+    assert fl.parse_speed(out["text"]) == 115200, "the search reads the speed from the list, not the port"
+    # Another speed wanted (an FC at 57600): changed once on a settled camera, the image's line for it gone.
+    calls = _run_on_fake_camera(tmp_path, fl.speed_once("/dev/ttyS3", 57600), 115200, uptime=300)
+    assert calls == ["-F /dev/null 57600 raw -echo -echoe -echok"]
+    assert (tmp_path / "uartboot").read_text() == "/dev/ttyS2 115200\n", "only that port's line forgotten"
+    assert _run_on_fake_camera(tmp_path, fl.speed_command("/dev/ttyS3"), 57600, out=out) == []
+    assert fl.parse_speed(out["text"]) == 57600
+    (tmp_path / "mark").unlink()
+    (tmp_path / "uartboot").unlink()  # an older image, nothing known: the search reads the port as before
+    assert _run_on_fake_camera(tmp_path, fl.speed_command("/dev/ttyS3"), 57600, out=out) == ["-F /dev/null"]
 
 
 def test_a_young_or_busy_camera_never_gets_its_fc_port_speed_changed(tmp_path):
     """Real camera 2026-12-09 17:18 (and 2026-12-08 21:11/21:13): it hung ~70 s after power-on, CPU 100 %, right after
-    the agent's start touched ttyS3. A speed change waits until the camera is up SETTLE_S with a low load, and the
-    agent's start changes it at most once a boot; meanwhile the agent starts without the port (hold)."""
+    the agent's start touched ttyS3. A speed change waits until the camera is up SETTLE_S with a calm CPU, and the
+    agent's start changes it at most once a boot; meanwhile the agent starts without the port (hold) and the port is
+    not even opened. Busy = the CPU («Тести 2.1.3»: the SSC30KQ's load average is 12–13 at rest)."""
     once = fl.speed_once("/dev/ttyS3", 115200, hold="echo HOLD")
     out = {}
     calls = _run_on_fake_camera(tmp_path, once, 57600, uptime=46, out=out)
-    assert calls == ["-F /dev/null"], "young: only read, never set"
+    assert calls == [], "young: the port is not touched"
     assert "HOLD" in out["text"] and fl.parse_wait(out["text"]) == ("young", fl.SETTLE_S - 46 + 5)
     assert not (tmp_path / "probe.log").exists() and not (tmp_path / "mark").exists()
-    calls = _run_on_fake_camera(tmp_path, once, 57600, uptime=300, load="2.40", out=out)
-    assert calls == ["-F /dev/null"] and fl.parse_wait(out["text"]) == ("busy", fl.WAIT_S["busy"])
-    calls = _run_on_fake_camera(tmp_path, once, 57600, uptime=300)
-    assert calls[-1] == "-F /dev/null 115200 raw -echo -echoe -echok", "settled: changed"
+    calls = _run_on_fake_camera(tmp_path, once, 57600, uptime=300, busy=85, out=out)
+    assert calls == [] and fl.parse_wait(out["text"]) == ("busy", fl.WAIT_S["busy"])
+    calls = _run_on_fake_camera(tmp_path, once, 57600, uptime=300, busy=10)
+    assert calls == ["-F /dev/null 115200 raw -echo -echoe -echok"], "settled (load 12.93, CPU 10 %): set in one open"
     (tmp_path / "mark").unlink()  # someone else put another speed on it in the same boot
-    (tmp_path / "speed").write_text("57600")
     calls = _run_on_fake_camera(tmp_path, once, 57600, uptime=400, out=out)
-    assert calls == ["-F /dev/null"] and fl.parse_wait(out["text"])[0] == "once", "never a second change a boot"
-    (tmp_path / "speed").write_text("115200")
-    calls = _run_on_fake_camera(tmp_path, once, 115200, uptime=30)
-    assert calls == ["-F /dev/null"], "the right speed is only read, even on a young camera"
+    assert calls == [] and fl.parse_wait(out["text"])[0] == "once", "never a second change a boot"
 
 
 def test_the_ssh_reader_waits_too_on_a_young_camera(tmp_path):
     reader = fl.stty("/dev/ttyS3", 115200) + "; echo READ"
     out = {}
     calls = _run_on_fake_camera(tmp_path, reader, 57600, uptime=40, out=out)
-    assert out["code"] == fl.WAIT_CODE and "READ" not in out["text"] and calls == ["-F /dev/null"]
+    assert out["code"] == fl.WAIT_CODE and "READ" not in out["text"] and calls == []
     calls = _run_on_fake_camera(tmp_path, reader, 57600, uptime=200, out=out)
-    assert out["code"] == 0 and "READ" in out["text"] and "-F /dev/null 115200 raw -echo -echoe -echok" in calls
-    calls = _run_on_fake_camera(tmp_path, reader, 115200, uptime=200, out=out)
-    assert calls[-1] == "-F /dev/null raw -echo -echoe -echok", "right speed: raw mode only"
+    assert out["code"] == 0 and "READ" in out["text"] and calls == ["-F /dev/null 115200 raw -echo -echoe -echok"]
     calls = _run_on_fake_camera(tmp_path, reader, 115200, uptime=10, out=out)
-    assert out["code"] == 0, "a port at the right speed is read on a young camera too"
+    assert out["code"] == 0 and calls == [], "known at the right speed: read on a young camera too, no stty"
     change = fl.probe_command("/dev/ttyS3", 57600, 115200, ask=False, guard=False)
     assert change.index(fl.CALM) < change.index("stty -F /dev/ttyS3 57600"), "a search's change waits too"
 
 
 def test_a_search_on_a_young_camera_waits_without_touching_a_port():
     assert fl.parse_settle("BOOT x\nUP 46 3") == fl.SETTLE_S - 46 + 5
-    assert fl.parse_settle("BOOT x\nUP 400 2") == fl.WAIT_S["busy"]
+    assert fl.parse_settle("BOOT x\nUP 400 85") == fl.WAIT_S["busy"], "the CPU 85 % busy"
+    assert fl.parse_settle("BOOT x\nUP 400 13") == 0, "13 % busy is calm (the load average 13 is no CPU figure)"
     assert fl.parse_settle("BOOT x\nUP 400 0") == 0 and fl.parse_settle("BOOT x") == 0
+    assert "loadavg" not in fl.HANG_COMMAND and "/proc/stat" in fl.HANG_COMMAND
 
     class Young:
         def __init__(self):
@@ -544,6 +596,27 @@ def test_a_search_on_a_young_camera_waits_without_touching_a_port():
     assert result["found"] is None and result["wait"] == fl.SETTLE_S - 50 + 5
     assert camera.ran == [fl.HANG_COMMAND], "nothing listened to, nothing changed"
     assert fl.parse_hang("BOOT b\nb 1 begin /dev/ttyS3 57600\nUP 50 0") is None
+
+
+def test_nothing_gates_on_the_load_average():
+    """«Тести 2.1.3» (2026-12-10): the SSC30KQ with Waybeam idles at a load of 12–13 with the CPU 90 % idle (~12
+    SigmaStar driver threads in D state), so «load < 2» kept the FC port at 9600 for good. Only the CPU busy % counts."""
+    import inspect
+
+    for command in (
+        fl.CALM,
+        fl.WHY_WAIT,
+        fl.HANG_COMMAND,
+        fl.speed_once("/dev/ttyS3", 115200),
+        fl.stty("/dev/ttyS3", 9600),
+    ):
+        assert "loadavg" not in command, command
+    assert not hasattr(fl, "BUSY_LOAD")
+    assert "load" not in inspect.getsource(fl.camera_calm).split('"""')[-1]
+    assert fl.camera_calm({"load": 12.93, "cpuBusy": 10, "uptimeS": 600})
+    assert not fl.camera_calm({"load": 0.1, "cpuBusy": 95, "uptimeS": 600}), "busy CPU, whatever the load"
+    assert not fl.camera_calm({"load": 0.1, "uptimeS": 600}), "no CPU figure: not known calm"
+    assert not fl.camera_calm({"cpuBusy": 10, "uptimeS": 30}), "young"
 
 
 def test_a_search_that_had_to_wait_is_tried_again_once_the_camera_settled(tmp_path):
