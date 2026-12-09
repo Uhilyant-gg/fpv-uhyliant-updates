@@ -398,7 +398,8 @@ class ExtraWindowsRuntime(QObject):
         self._settle_new(free, place, from_bottom=stream_id == ZONE_ID)
         self._last_used = free
         self._remember()
-        self.changed.emit()
+        if not self._restoring:  # restoreSession tells QML once, after all its windows (each «changed» re-reads all)
+            self.changed.emit()
         return free
 
     @Slot(int)

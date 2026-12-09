@@ -297,19 +297,21 @@ def build(rt):
 
         camera_logs.pull(folder, hosts, dish_shell)
 
+    import camera_photo
+
+    # One login kept between the photos (asked every 10 s while the video is lost), not a new one each time.
+    photo_login = camera_photo.KeptLogin(dish_shell)
+
     def camera_photo_now():
         # A photo from the camera itself in place of the last video frame (owner, 2026-12-09): our firmware only
         # (the station's key login); runs in link_monitor's photo thread. None = the video frame stays.
-        import camera_photo
-
         device_id = d.activeId
         if not device_id or not connections.oursFor(device_id):
             return None
         host = connections.control_host(device_id)
         if not host:
             return None
-        with dish_shell(host) as shell:
-            return camera_photo.fetch(shell)
+        return photo_login.fetch(host)
 
     link_monitor.photo = camera_photo_now
 

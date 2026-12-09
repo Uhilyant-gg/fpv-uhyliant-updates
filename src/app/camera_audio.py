@@ -26,7 +26,7 @@ import threading
 import time
 from pathlib import Path
 
-from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
+from PySide6.QtCore import Property, QObject, QThread, QTimer, Signal, Slot
 
 import firmware_pin
 from json_store import read_json, write_json_atomic
@@ -180,6 +180,103 @@ def qt_sink():
             sink.stop()
 
     return Sink()
+
+
+class _SpeakerWorker(QObject):
+    """Lives in the speakers' own thread: makes the PC's sound output there and writes to it there."""
+
+    failed = Signal()
+
+    def __init__(self, factory):
+        super().__init__()
+        self._factory = factory
+        self._sink = None
+        self._volume = 1.0
+
+    @Slot(float)
+    def open(self, volume):
+        self._volume = volume
+        if self._sink is not None:
+            return
+        try:
+            self._sink = self._factory()
+        except Exception:  # noqa: BLE001 - no sound device: said once, the rest goes on
+            self._sink = None
+        if self._sink is None:
+            self.failed.emit()
+            return
+        self._sink.setVolume(volume)
+
+    @Slot(bytes)
+    def write(self, pcm):
+        if self._sink is not None:
+            self._sink.write(pcm)
+
+    @Slot(float)
+    def set_volume(self, volume):
+        self._volume = volume
+        if self._sink is not None:
+            self._sink.setVolume(volume)
+
+    @Slot()
+    def close(self):
+        """The sound output stopped, then this thread ends (after every piece handed over before it)."""
+        if self._sink is not None:
+            try:
+                self._sink.stop()
+            except Exception:  # noqa: BLE001
+                pass
+        self._sink = None
+        QThread.currentThread().quit()
+
+
+class ThreadedSink(QObject):
+    """The PC's speakers in their own thread (2.1.2 on the owner's drone, 2026-12-09: the screen stood 1,3 s while the
+    sound output started — QAudioSink.start ≈0,5 s here — and ~400 ms every ~15 s in its write). The interface thread
+    only hands the pieces over; nothing it does waits for the sound device. Same write/setVolume/stop as a sink."""
+
+    _open = Signal(float)
+    _write = Signal(bytes)
+    _volume = Signal(float)
+    _close = Signal()
+
+    def __init__(self, factory, volume, on_failed):
+        super().__init__()
+        self._thread = QThread()
+        self._thread.setObjectName("camera-audio-out")
+        self._worker = _SpeakerWorker(factory)
+        self._worker.moveToThread(self._thread)
+        self._open.connect(self._worker.open)
+        self._write.connect(self._worker.write)
+        self._volume.connect(self._worker.set_volume)
+        self._close.connect(self._worker.close)
+        self._worker.failed.connect(on_failed)  # back in the interface thread
+        self._thread.start()
+        self._open.emit(float(volume))
+
+    def write(self, pcm):
+        self._write.emit(bytes(pcm))
+
+    def setVolume(self, volume):
+        self._volume.emit(float(volume))
+
+    def stop(self, wait=False):
+        """The sound output closed in its thread, then the thread ends. Not waited for (muting must not stand the
+        screen while a start is still going on there): kept alive until its thread has finished; ``wait`` only when
+        the station closes."""
+        self._close.emit()  # the worker stops the sound output and ends its thread itself
+        if wait:
+            self._thread.wait(1000)
+        if self._thread.isRunning():
+            _CLOSING.add(self)
+            self._thread.finished.connect(self._finished)  # queued to this object's (the interface) thread
+
+    @Slot()
+    def _finished(self):
+        _CLOSING.discard(self)
+
+
+_CLOSING: set = set()  # ThreadedSinks whose thread is still finishing (never destroyed while it runs)
 
 
 def none_text(version: str, enabled=None) -> str:
@@ -344,21 +441,34 @@ class AudioRuntime(QObject):
 
     def _ensure_sink(self):
         if self._sink is None and not self._no_output:
+            if self._run_async:  # made, started and written in its own thread: the screen never waits for it
+                self._sink = ThreadedSink(self._sink_factory, self._volume / 100, self._no_sound_output)
+                return self._sink
             try:
                 self._sink = self._sink_factory()
             except Exception:  # noqa: BLE001 - no sound device: said once, the rest goes on
                 self._sink = None
             if self._sink is None:
-                self._no_output = True
-                self._update(force=True)
+                self._no_sound_output()
             else:
                 self._sink.setVolume(self._volume / 100)
         return self._sink
 
-    def _drop_sink(self):
+    @Slot()
+    def _no_sound_output(self):
+        sink, self._sink = self._sink, None
+        if isinstance(sink, ThreadedSink):
+            sink.stop()
+        self._no_output = True
+        self._update(force=True)
+
+    def _drop_sink(self, wait=False):
         if self._sink is not None:
             try:
-                self._sink.stop()
+                if isinstance(self._sink, ThreadedSink):
+                    self._sink.stop(wait=wait)
+                else:
+                    self._sink.stop()
             except Exception:  # noqa: BLE001
                 pass
         self._sink = None
@@ -463,4 +573,4 @@ class AudioRuntime(QObject):
         if self._relay is not None:
             self._relay.on_audio = None
         self._relay = None
-        self._drop_sink()
+        self._drop_sink(wait=True)

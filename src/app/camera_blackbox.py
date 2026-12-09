@@ -1,6 +1,11 @@
 """«Камера зникла» (owner, 2026-12-07, «А + Б»): the station watches the cameras whose agent answers; one that goes
 silent for camera_journal.SILENT_S and does not even take a TCP connection gets a report in «Польотні логи» →
-«Звіти» with the station's last actions on it (camera_journal), completed when it answers again."""
+«Звіти» with the station's last actions on it (camera_journal), completed when it answers again.
+
+A camera whose agent never answered (its start failed, 2.1.2 on the owner's drone 2026-12-09 22:54: the camera hung
+while the agent was being started and the summary said nothing) restarts unseen by that watch: its boot time
+(camera_pace, from the agent's status or a login's uptime look) moving on by more than RESTART_SLACK_S tells it, and
+«Підсумок польоту» gets the same «back» event (restarted, the reason from the camera's last-boot log)."""
 
 from __future__ import annotations
 
@@ -25,6 +30,8 @@ from camera_journal import (
     parse_lastboot,
     recent,
 )
+
+RESTART_SLACK_S = 10.0  # a boot time later than the one known by more than this = the camera restarted
 
 REASONS = {
     "watchdog": "сторожовий таймер (камера зависла і перезапустилася сама)",
@@ -58,6 +65,7 @@ class CameraBlackBox(QObject):
     cameraEvent = Signal(str, "QVariantMap")
     _probed = Signal(str, bool)
     _came_back = Signal(str, object)
+    _restart_found = Signal(str, object)
 
     def __init__(self, reports, shell_for, knock=knock, run_async=True, clock=time.monotonic):
         super().__init__()
@@ -67,6 +75,9 @@ class CameraBlackBox(QObject):
         self._run_async = run_async
         self._clock = clock
         self._watch: dict[str, dict] = {}  # host -> {"agent": last agent answer seen, "busy": bool, lost...}
+        self._boots: dict[str, float] = {}  # host -> its boot time (camera_pace clock) last looked at
+        self._told: list[float] = []  # boot times already told (one camera has a LAN and a WireGuard address)
+        self._restart_found.connect(self._tell_restart)
         self._probed.connect(self._after_probe)
         self._came_back.connect(self._finish)
         self._timer = QTimer(self)
@@ -108,6 +119,67 @@ class CameraBlackBox(QObject):
                 else:
                     lost["probed"] = now
                     self._probe(host)
+        self._look_at_boots()
+
+    # --- a restart no agent told ---------------------------------------------------------------------------------
+    def _already_told(self, boot: float) -> bool:
+        return any(abs(boot - told) < RESTART_SLACK_S for told in self._told)
+
+    def _remember_told(self, boot):
+        if boot is not None:
+            self._told = [b for b in self._told if camera_pace.clock() - b < GIVE_UP_S] + [boot]
+
+    def _look_at_boots(self):
+        for host, boot in camera_pace.booted_all().items():
+            known = self._boots.get(host)
+            w = self._watch.get(host)
+            if w is not None and w["busy"] and w["lost"] is None:
+                continue  # a knock is on its way: looked at after it
+            self._boots[host] = boot
+            if known is None or boot - known < RESTART_SLACK_S:
+                continue
+            if w is not None and w["lost"] is not None:
+                continue  # «Камера зникла» is on: its «back» tells the restart
+            if self._already_told(boot):
+                continue
+            self._remember_told(boot)
+            self._restarted(host, boot)
+
+    def _restarted(self, host, boot):
+        uptime = max(0, round(camera_pace.clock() - boot))  # camera_pace's clock: the boot times are on it
+        expected = any(
+            re.search(r"\b(reboot|sysupgrade|poweroff)\b", a["action"]) and a["at"] >= boot - 120 for a in recent(host)
+        )
+
+        def work():
+            found = {"uptimeS": uptime, "expected": expected}
+            try:
+                with self._shell_for(host) as shell:
+                    _code, text = shell.run(f"cat {LASTBOOT} 2>/dev/null | head -c {LOG_BYTES}")
+                    found["lastBoot"] = parse_lastboot(text) if str(text).strip() else {}
+            except Exception as error:  # noqa: BLE001 - told without the reason
+                found["readError"] = type(error).__name__
+            self._restart_found.emit(host, found)
+
+        self._run(work)
+
+    def _tell_restart(self, host, found):
+        reason = str((found.get("lastBoot") or {}).get("reason") or "")
+        text = f"камера перезапустилась (uptime {found.get('uptimeS')} с)"
+        if reason in REASONS:
+            text += f" — {REASONS[reason]}"
+        note(host, "камера перезапустилась без «Камера зникла»", text[:120], answered=True)
+        self.cameraEvent.emit(
+            "back",
+            {
+                "host": host,
+                "restarted": True,
+                "reason": reason,
+                "uptimeS": found.get("uptimeS"),
+                "unseen": True,
+                "expected": bool(found.get("expected")),
+            },
+        )
 
     def _after_probe(self, host, answered):
         w = self._watch.get(host)
@@ -221,7 +293,12 @@ class CameraBlackBox(QObject):
         else:
             back = f"повернулась через {gap:g} с, uptime {uptime} с — без перезапуску (зникав лише зв’язок)"
         note(host, "камера повернулася", back[:120], answered=True)
-        told = {"host": host, "gapSeconds": gap}
+        told = {"host": host, "gapSeconds": gap, "expected": bool(lost["extra"].get("expected"))}
+        boot = camera_pace.booted_all().get(host)
+        if boot is not None:  # this restart is told here: never again by its boot time
+            self._boots[host] = boot
+            if found.get("restarted"):
+                self._remember_told(boot)
         if uptime is not None:
             told.update(restarted=bool(found.get("restarted")), uptimeS=uptime)
             told["reason"] = str((found.get("lastBoot") or {}).get("reason") or "")

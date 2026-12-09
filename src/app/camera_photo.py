@@ -6,16 +6,22 @@ on request, so the live video pays nothing while nobody asks). The encoder's HTT
 127.0.0.1 only: the request goes through the station's SSH login (a direct-tcpip channel, no command run).
 
 A camera whose image has the snapshot switched off answers 503, an older one 404: no photo, the video frame stays.
+
+The photo is asked again every 10 s while the video stays lost: one SSH login kept between them (KeptLogin), closed
+KEEP_S after the last photo (2.1.2 on the owner's drone, 2026-12-09: a new login every 10 s the whole time the video
+was gone).
 """
 
 from __future__ import annotations
 
 import socket
+import threading
 
 PATH = "/api/v1/snapshot.jpg"
 PORT = 80
 MAX_BYTES = 4 * 1024 * 1024  # a 1080p JPEG at q90 is ≈0.5 MB
 TIMEOUT_S = 6.0  # Waybeam waits ≤1.5 s for a frame of the MJPEG channel
+KEEP_S = 30.0  # the login kept this long after the last photo (link_monitor asks every 10 s while the video is lost)
 
 
 def parse(raw: bytes) -> bytes | None:
@@ -82,3 +88,67 @@ def _expected_size(raw: bytes) -> int | None:
             except ValueError:
                 return None
     return None
+
+
+def _alive(shell) -> bool:
+    try:
+        return bool(shell.client.get_transport().is_active())
+    except Exception:  # noqa: BLE001 - no transport: not alive
+        return False
+
+
+class KeptLogin:
+    """Photos through one SSH login kept between them: ``shell_for(host)`` (a camera_setup.CameraShell) is logged in
+    once, used again while it is alive and the camera the same, and closed KEEP_S after the last photo (or at once
+    when a photo fails on it)."""
+
+    def __init__(self, shell_for, keep_s: float = KEEP_S, timer=threading.Timer):
+        self._shell_for = shell_for
+        self._keep_s = keep_s
+        self._timer_factory = timer
+        self._lock = threading.Lock()
+        self._shell = None
+        self._host = ""
+        self._timer = None
+
+    def fetch(self, host: str) -> bytes | None:
+        with self._lock:
+            if self._timer is not None:
+                self._timer.cancel()
+                self._timer = None
+            shell, self._shell = self._shell, None
+            if shell is not None and (self._host != host or not _alive(shell)):
+                _exit(shell)
+                shell = None
+        if shell is None:
+            shell = self._shell_for(host).__enter__()
+        try:
+            data = fetch(shell)
+        except Exception:
+            _exit(shell)  # a broken session is never kept
+            raise
+        with self._lock:
+            if self._shell is not None:  # another photo kept its own meanwhile: one is enough
+                _exit(shell)
+            else:
+                self._shell, self._host = shell, host
+                self._timer = self._timer_factory(self._keep_s, self.close)
+                self._timer.daemon = True
+                self._timer.start()
+        return data
+
+    def close(self):
+        with self._lock:
+            shell, self._shell, self._host = self._shell, None, ""
+            if self._timer is not None:
+                self._timer.cancel()
+                self._timer = None
+        if shell is not None:
+            _exit(shell)
+
+
+def _exit(shell):
+    try:
+        shell.__exit__(None, None, None)
+    except Exception:  # noqa: BLE001 - the SSH goodbye of a dead session
+        pass

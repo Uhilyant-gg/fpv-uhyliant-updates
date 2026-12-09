@@ -377,6 +377,7 @@ Rectangle {
   }
   // «Пульт» is a line in «Обладнання» (owner, 2026-12-05 «менше кнопок»), no block of its own here.
   Info {
+   id: starlinkStatus
    objectName: "flightBarStarlinkStatus"
    readonly property bool known: typeof starlinkDish !== "undefined" && starlinkDish !== null
    readonly property var safety: known ? (starlinkDish.safety || ({})) : ({})
@@ -388,7 +389,9 @@ Rectangle {
    level: safety.blocked === true ? "problem"
      : (known && starlinkDish.available ? (starlinkDish.status.stateText === "на зв’язку" ? "ready" : "attention") : "unknown")
    onClicked: root.openStarlink()
-   HoverHint { text: (safety.blocked === true && safety.text ? safety.text + ": зліт заборонено. " : "") + "Стан антени Starlink і якість зв’язку за останню хвилину (100% — без втрат). Натисніть, щоб побачити графік і подробиці." }
+   // The hint is a child of the block, not the block itself: its own properties are named through its id
+   // (2.1.2: «ReferenceError: safety is not defined»).
+   HoverHint { text: (starlinkStatus.safety.blocked === true && starlinkStatus.safety.text ? starlinkStatus.safety.text + ": зліт заборонено. " : "") + "Стан антени Starlink і якість зв’язку за останню хвилину (100% — без втрат). Натисніть, щоб побачити графік і подробиці." }
   }
 
   Text {

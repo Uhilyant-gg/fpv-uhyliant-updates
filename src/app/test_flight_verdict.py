@@ -183,3 +183,48 @@ def test_a_short_stall_or_a_long_outage_keeps_the_doctors_cause():
     assert "камера не давала повного кадру" in fv.build(short, [], STARTED, 480)["causes"][0]["text"]
     long = lost(flight(**{"119": {"guiLagMs": 1500}}), 120, 60, verdictCode="no-picture")
     assert "камера не давала повного кадру" in fv.build(long, [], STARTED, 480)["causes"][0]["text"]
+
+
+def test_a_restart_with_no_camera_gone_in_this_flight_is_a_cause():
+    # 2026-12-09 22:53: the station's own «Перезавантажити» just before «Почати політ» (back at 22:53:58, expected),
+    # then the camera hung at 22:54 while the agent was being started: no agent answered, only its uptime told the
+    # watchdog restart. The summary said nothing of it.
+    never = [{"t": i, "fps": 0, "lost": True} for i in range(150)]
+    events = [
+        {"t": 14, "kind": "camera-back", "data": {"host": "10.47.1.0", "restarted": True, "expected": True}},
+        {"t": 50, "kind": "camera-back", "data": {"host": "10.47.1.0", "restarted": True, "reason": "watchdog"}},
+        {"t": 90, "kind": "camera-back", "data": {"host": "10.47.1.0", "restarted": False}},  # only the link
+        {"t": 120, "kind": "camera-back", "data": {"host": "10.47.1.0", "restarted": True, "reason": "power-on"}},
+    ]
+    verdict = fv.build(never, events, STARTED, 150)
+    assert [c["text"] for c in verdict["causes"]] == [
+        "21:00 — відео так і не з’явилось",
+        "21:00 — камера зависла і перезапустилась сама",
+        "21:02 — у камери зникало живлення, вона перезапустилась",
+    ]
+
+
+def test_a_restart_after_its_camera_gone_is_one_cause_not_two():
+    samples = lost(flight(), 60, 25, verdictCode="camera-unreachable")
+    events = [
+        {"t": 62, "kind": "camera-lost", "data": {"host": "10.0.0.5"}},
+        {"t": 85, "kind": "camera-back", "data": {"host": "10.0.0.5", "restarted": True, "reason": "watchdog"}},
+    ]
+    assert [c["text"] for c in fv.build(samples, events, STARTED, 480)["causes"]] == [
+        "21:01 — камера зависла і перезапустилась сама (без відео 25 с)"
+    ]
+    # An outage the station saw while the camera restarted with no «Камера зникла» (no agent): the camera's cause.
+    events = [{"t": 84, "kind": "camera-back", "data": {"host": "10.0.0.5", "restarted": True, "reason": "watchdog"}}]
+    assert [c["text"] for c in fv.build(samples, events, STARTED, 480)["causes"]] == [
+        "21:01 — камера зависла і перезапустилась сама (без відео 25 с)"
+    ]
+
+
+def test_a_flight_without_any_video_is_its_whole_length_without_video():
+    # 2026-12-09: «Без відео 0 с» while the video never came in 2 min 32 s.
+    never = [{"t": i, "fps": 0, "lost": True} for i in range(152)]
+    verdict = fv.build(never, [], STARTED, 152)
+    assert verdict["noVideoS"] == 152 and verdict["videoNever"] is True
+    tiles = fv.tiles({"durationS": 152, "lostS": verdict["noVideoS"], "videoNever": True, "outages": 0})
+    assert (tiles[1]["value"], tiles[1]["hint"]) == ("2 хв 32 с", "відео не було весь політ")
+    assert fv.build(flight(), [], STARTED, 480)["videoNever"] is False

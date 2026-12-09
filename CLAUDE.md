@@ -522,6 +522,15 @@
   beat is ≥300 ms late → recorder event «gui-stall» (stack, heldMs = all Python held, gcMs, CPU per thread) and from
   1 s a crash report «stall» (≤20 a run). Cause not proven yet (shared note gui-freeze-watch.md: two kinds — GIL/
   process held, and the screen waiting at low CPU; 12-07 reports caught it in Thread.start). Next flight: read them.
+- STATION FIXES FROM «ТЕСТИ 2.1.2» (2026-12-09; NOT released): «Підсумок польоту»: a flight with no video at all =
+  «Без відео» its whole length («відео не було весь політ»); a camera restart with no «Камера зникла» in the flight
+  (lost before the start, or no agent: camera_blackbox now sees the boot time in camera_pace move on >10 s, reads the
+  reason from uh-lastboot) is a red cause; the station's own reboot stays «expected» on the «back» too. Screen stalls:
+  the speakers (QAudioSink start ≈0.5 s, writes) live in their own QThread (camera_audio.ThreadedSink); the map's
+  Loader is asynchronous and restoreSession tells QML once. FlightBar Starlink hint via id. SSH logins with the agent
+  answering: fc_link's SSH reader got «wait» (FC port speed, camera load 12) and logged in every 30 s → now it waits
+  for the agent's own uptime/load (≥120 s apart, ≤10 min); camera_photo keeps one login between photos (KeptLogin,
+  closed 30 s after the last); every login's journal line names its thread («так · fc-link»).
 - SSH LOGIN EVERY 6 S IN FLIGHT (real camera 2026-12-09, 2.1.0; NOT released): the cause was the Starlink dish poll
   (starlink_runtime, every 3 s through the camera's SSH): no dish at 192.168.100.1 → 5-s channel timeout → the working
   session thrown away → a new login each time. Not fc_link (FC data came through the agent). Now a dish failure keeps

@@ -145,6 +145,9 @@ Item {
   id: mapContent
   objectName: "extraMap" + root.slot
   active: root.isMap && root.win.open === true
+  // Made over several frames (2.1.2, 2026-12-09: the screen stood ~420 ms at every flight start while the map the
+  // pilot had open last time was made at once, inside the camera's choice).
+  asynchronous: true
   // In its own Windows window the map moves there (the map itself stays, nothing is reloaded).
   parent: root.detached ? detachedWindow.contentItem : (root.shownAsMain && !root.fullscreen ? root.parent : root)
   readonly property bool big: root.fullscreen || root.shownAsMain

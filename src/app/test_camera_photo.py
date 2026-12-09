@@ -152,3 +152,54 @@ def test_a_photo_arriving_after_the_video_came_back_is_dropped(tmp_path):
     gate.set()
     wait_for(lambda: not monitor._photo_busy)
     assert not monitor.lost and monitor.lastFrameUrl == "" and not monitor.lastFramePhoto
+
+
+class LoginShell:
+    """A camera_setup.CameraShell stand-in: a login, a live transport, each photo a fresh channel."""
+
+    def __init__(self, logins):
+        self.logins, self.exited, self.active = logins, False, True
+        transport = type("T", (), {"is_active": lambda _s: self.active})()
+        self.client = type("C", (), {"get_transport": lambda _s: transport})()
+
+    def __enter__(self):
+        self.logins.append(self)
+        return self
+
+    def __exit__(self, *exc):
+        self.exited = True
+        return False
+
+    def open_tcp(self, host, port, timeout=5.0):
+        return Channel(answer())
+
+
+class Timer:
+    made = []
+
+    def __init__(self, seconds, action):
+        self.seconds, self.action, self.cancelled, self.daemon = seconds, action, False, False
+        Timer.made.append(self)
+
+    def start(self):
+        pass
+
+    def cancel(self):
+        self.cancelled = True
+
+
+def test_the_photos_while_the_video_is_lost_share_one_login():
+    # 2.1.2 on the owner's drone, 2026-12-09: a new SSH login every 10 s the whole time the video was gone.
+    logins = []
+    kept = camera_photo.KeptLogin(lambda host: LoginShell(logins), timer=Timer)
+    for _ in range(6):  # one minute of a lost video
+        assert kept.fetch("10.47.1.0") == JPEG
+    assert len(logins) == 1 and not logins[0].exited
+    Timer.made[-1].action()  # KEEP_S after the last photo: the login closes
+    assert logins[0].exited
+    assert kept.fetch("10.47.1.0") == JPEG and len(logins) == 2
+    logins[1].active = False  # the session died (the camera restarted): a new login
+    assert kept.fetch("10.47.1.0") == JPEG and len(logins) == 3 and logins[1].exited
+    assert kept.fetch("192.168.1.20") == JPEG and len(logins) == 4 and logins[2].exited, "another camera: its own"
+    kept.close()
+    assert logins[3].exited

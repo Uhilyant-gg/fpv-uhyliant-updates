@@ -3,6 +3,7 @@ import json
 import pytest
 
 import camera_journal as cj
+import camera_pace
 from camera_blackbox import CameraBlackBox
 from station_reports import StationReports
 
@@ -12,8 +13,10 @@ HOST = "192.168.0.9"
 @pytest.fixture(autouse=True)
 def fresh():
     cj.clear()
+    camera_pace.reset()
     yield
     cj.clear()
+    camera_pace.reset()
 
 
 class Clock:
@@ -177,6 +180,70 @@ def test_gives_up_after_an_hour(tmp_path):
     clock.t += cj.GIVE_UP_S + 10
     box.tick()
     assert "не повернулась за годину" in read_report(reports)["summary"]
+
+
+def test_a_restart_no_agent_told_is_seen_by_the_boot_time_once_for_both_addresses(tmp_path, monkeypatch):
+    # 2.1.2, 2026-12-09 22:54: the agent's start timed out, the camera hung and the watchdog restarted it; only the
+    # uptime read at the next login told it, and «Підсумок польоту» said nothing.
+    lastboot = "format=1\nreason=watchdog\ncrash=0\nram=0\nflash=1\n---\n"
+    box, reports, clock = make_box(tmp_path, FakeSession(lastboot=lastboot), [])
+    monkeypatch.setattr(camera_pace, "clock", clock)
+    told = []
+    box.cameraEvent.connect(lambda kind, data: told.append((kind, dict(data))))
+    camera_pace.note_uptime(HOST, 300)  # a login read its uptime
+    camera_pace.note_uptime("10.47.1.0", 300)  # the same camera over WireGuard
+    box.tick()
+    clock.t += 40
+    camera_pace.note_uptime(HOST, 340)  # still the same boot
+    box.tick()
+    assert told == []
+    clock.t += 60
+    camera_pace.note_uptime(HOST, 20)  # restarted
+    box.tick()
+    camera_pace.note_uptime("10.47.1.0", 21)  # the other address tells the same restart
+    box.tick()
+    assert told == [
+        (
+            "back",
+            {"host": HOST, "restarted": True, "reason": "watchdog", "uptimeS": 20, "unseen": True, "expected": False},
+        )
+    ]
+    assert not list(reports.folder.glob("*.json"))  # no «Камера зникла» report: it was never seen gone
+
+
+def test_a_restart_after_the_stations_reboot_is_expected(tmp_path, monkeypatch):
+    box, _reports, clock = make_box(tmp_path, FakeSession(), [])
+    monkeypatch.setattr(camera_pace, "clock", clock)
+    told = []
+    box.cameraEvent.connect(lambda kind, data: told.append((kind, dict(data))))
+    camera_pace.note_uptime(HOST, 300)
+    box.tick()
+    clock.t += 30
+    cj.note(HOST, "sync; reboot", "код 0", answered=True, clock=clock)
+    clock.t += 30
+    camera_pace.note_uptime(HOST, 15)
+    box.tick()
+    assert told[0][1]["expected"] is True and told[0][1]["reason"] == ""
+
+
+def test_a_restart_told_by_camera_gone_is_not_told_again_by_its_boot(tmp_path, monkeypatch):
+    lastboot = "format=1\nreason=watchdog\n---\n"
+    box, _reports, clock = make_box(tmp_path, FakeSession(uptime="20.1 5.0", lastboot=lastboot), [False, True])
+    monkeypatch.setattr(camera_pace, "clock", clock)
+    told = []
+    box.cameraEvent.connect(lambda kind, data: told.append(kind))
+    agent_answers(clock)
+    camera_pace.note_uptime(HOST, 400)
+    box.tick()
+    clock.t += cj.SILENT_S + 1
+    box.tick()  # gone
+    clock.t += cj.PROBE_EVERY_S
+    box.tick()  # back, restarted: the black box reads uptime 20 (camera_pace too)
+    for _ in range(3):
+        clock.t += 1
+        camera_pace.note_uptime(HOST, 20 + clock.t - 1000)
+        box.tick()
+    assert told == ["lost", "back"]
 
 
 def test_parse_lastboot_without_header():
