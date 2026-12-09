@@ -394,6 +394,10 @@
   акумуляторі» (the FC's cellCount first). Old looks/presets: retired values → defaults (osd_fonts._RETIRED).
   Changelog line: «Налаштування OSD простіші: шрифт польотника станція бере сама (залишено 6 найкращих шрифтів), картка
   «Вигляд OSD» показує лише те, що вибрано в «Що показувати».»
+  Station tiles in the same OSD font (owner «Плитки станції тим самим шрифтом» → «Шрифт OSD, коротко»): short Latin
+  lines (OsdOverlay.osdLine: «16.4V 87%», «ALT 125M», «IP 32MS 0.0%», «CTL 14MS 0.4%»), image://osdtext (the FC's HD set,
+  ForceAsynchronousImageLoading; source only after Component.onCompleted, else a deadlock on Python's lock); without
+  the provider (tests) the Ukrainian Text as before. Default station colour «Авто» (owner kept «OSD як на польотнику»).
 - WINDOWS NEVER OVERLAP (owner, 2026-12-07, screenshot: the map over the zone; PR #403 merged, NOT released): the
   cause was «Вільне розміщення» allowing overlap. window_layout.py places every flight-screen window (zone, map, camera
   streams): new = top-right then down (zone bottom-right); a drop snaps to edges and neighbours (also while dragging),

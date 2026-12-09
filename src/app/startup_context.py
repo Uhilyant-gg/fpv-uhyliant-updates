@@ -95,3 +95,8 @@ def expose(rt):
     fc_osd_images = image_provider(rt.msp.displayport)
     rt.e.addImageProvider('fcosd', fc_osd_images)
     rt.fc_osd_images = fc_osd_images
+    # The station's tiles in the same OSD font (owner 2026-12-09), short Latin lines (OsdOverlay.osdLine).
+    from osd_displayport import text_image_provider
+
+    rt.e.addImageProvider('osdtext', text_image_provider(rt.msp.displayport))
+    ctx.setContextProperty('osdTextFont', True)
