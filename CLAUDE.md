@@ -496,6 +496,11 @@
   our firmware only, in a thread; again every 10 s while lost; banner «На екрані — фото з камери · N с тому». Firmware
   PR fw#20 turns snapshot on (q90; image v0.2.8); older images answer 503 = the video frame stays. Test day: MMA memory
   with PiP, the photo's time on the SSC30KQ.
+- SCREEN STALLS NAMED (2.1.1 on the owner's drone 2026-12-09: 70 stalls ≥100 ms an hour, up to 2.4 s, clustered;
+  NOT released): gui_stall.py — a 50 ms beat on the screen's thread, a watcher samples its Python stack while the
+  beat is ≥300 ms late → recorder event «gui-stall» (stack, heldMs = all Python held, gcMs, CPU per thread) and from
+  1 s a crash report «stall» (≤20 a run). Cause not proven yet (shared note gui-freeze-watch.md: two kinds — GIL/
+  process held, and the screen waiting at low CPU; 12-07 reports caught it in Thread.start). Next flight: read them.
 - SSH LOGIN EVERY 6 S IN FLIGHT (real camera 2026-12-09, 2.1.0; NOT released): the cause was the Starlink dish poll
   (starlink_runtime, every 3 s through the camera's SSH): no dish at 192.168.100.1 → 5-s channel timeout → the working
   session thrown away → a new login each time. Not fc_link (FC data came through the agent). Now a dish failure keeps
