@@ -60,6 +60,7 @@ import time
 from pathlib import Path
 
 import camera_journal
+import camera_pace
 import camera_metrics
 from PySide6.QtCore import Property, QObject, Qt, QTimer, Signal, Slot
 import camera_temp
@@ -103,6 +104,9 @@ START = (
     f"killall uhagent 2>/dev/null; rm -f {INIT}; sleep 1; "
     f"start-stop-daemon -S -b -q -x {AGENT} -- {CONF}; sleep 1; rm -f {CONF}; pidof uhagent >/dev/null"
 )
+# The flight controller's port has to wait (a young or busy camera, fc_link.speed_once): the agent starts without it
+# and without the controls; the station puts the port in once the camera has settled.
+NO_FC = f"sed -i -e '/^port=/d' -e '/^baud=/d' -e '/^protocol=/d' -e 's/^control=.*/control=0/' {CONF}"
 STOP = f"killall uhagent 2>/dev/null; rm -f {CONF} {INIT}; true"
 FORGET = f"rm -f {CONF} {INIT}; true"  # in the air: the agent keeps its failsafe, nothing restarts it at boot
 
@@ -433,7 +437,7 @@ def start_command(link) -> str:
         port, baud = fc_link_mod.check_port(link["port"]), fc_link_mod.check_baud(link["baud"])
     except (TypeError, ValueError):  # no link, or not a camera port name
         return START
-    return f"{fc_link_mod.speed_once(port, baud)}; {START}"
+    return f"{fc_link_mod.speed_once(port, baud, hold=NO_FC)}; {START}"
 
 
 def _uptime_text(seconds) -> str:
@@ -554,6 +558,7 @@ class CameraAgent(QObject):
         self._failsafe, self._values = self._load()
         self._encoder_waits: dict[int, dict] = {}  # seq -> {"event", "status", "host"}
         self._fc_conf = None  # the flight controller's port the running agent has in its config
+        self._fc_wait_until = 0.0  # the port could not go in yet (young or busy camera): not tried before then
         self._fc_on = False  # fc_link wants the flight controller's data through the agent
         self._fc_sink = None  # where they go (fc_link's parsers), called in the FC thread
         self._fc_gen = 0  # a new fc_start or agent session: pieces of the old one are not mixed in
@@ -931,8 +936,15 @@ class CameraAgent(QObject):
                         shell.run("killall uhagent 2>/dev/null; true")
                         shell.put(AGENT, binary, 0o755)
                     shell.put(CONF, conf.encode(), 0o600)
-                    code, _ = shell.run(start_command(link))
-                result = ("start", (host, key, link, control) if code == 0 else ("failed", control))
+                    code, out = shell.run(start_command(link))
+                waited = fc_link_mod.parse_wait(out) if link else None
+                if waited:  # started without the flight controller's port (and so without the controls)
+                    result = (
+                        "start",
+                        (host, key, None, waited[1], control, False) if code == 0 else ("failed", control),
+                    )
+                else:
+                    result = ("start", (host, key, link, control) if code == 0 else ("failed", control))
             except Exception:
                 result = ("start", ("failed", control))
             camera_journal.note(
@@ -969,7 +981,7 @@ class CameraAgent(QObject):
                     # An older agent (no presets on the camera, owner «3 А»): our own build replaces it on the ground.
                     self._install(link, control=False, kill=True)
                     return
-                if link and link != self._fc_conf and not self._armed():
+                if link and link != self._fc_conf and not self._armed() and time.monotonic() >= self._fc_wait_until:
                     # The flight controller was found (or set by hand) after the agent started: its port goes into a
                     # fresh config, so its data come through the agent. Only on the ground.
                     self._install(link, control=False, kill=True)
@@ -1014,6 +1026,15 @@ class CameraAgent(QObject):
                     self._message = "Не вдалося встановити програму на камеру."
             else:
                 self._host, self._key, self._fc_conf = result[0], result[1], result[2]
+                if len(result) == 6:  # the port had to wait: in again once the camera has settled
+                    wait_s, asked = result[3], result[4]
+                    self._fc_wait_until = time.monotonic() + wait_s
+                    if asked:
+                        self._message = (
+                            f"Камера щойно ввімкнулась: керування дроном можна ввімкнути через {round(wait_s)} с."
+                        )
+                else:
+                    self._fc_wait_until = 0.0
                 self._fc_restart()
                 self._session = True
                 self._started_at = time.monotonic()
@@ -1192,6 +1213,8 @@ class CameraAgent(QObject):
                 self._counts = (self._counts + [(sent, status["frames"])])[-LOSS_WINDOW:]
             self._status = status
             self._status_at = time.monotonic()
+            if status.get("uptimeS"):
+                camera_pace.note_uptime(self._host, status["uptimeS"])  # a young camera's SSH work is spaced
             self._send_table()
             camera_journal.heard(
                 self._host,

@@ -8,6 +8,7 @@ import re
 import threading
 import time
 
+import camera_pace
 from PySide6.QtCore import QObject, QTimer, Signal
 
 from camera_journal import (
@@ -182,6 +183,7 @@ class CameraBlackBox(QObject):
                     _code, up = shell.run("cut -d' ' -f1 /proc/uptime")
                     try:
                         found["uptimeS"] = round(float(str(up).split()[0]))
+                        camera_pace.note_uptime(host, found["uptimeS"])
                     except (ValueError, IndexError):
                         pass
                     restarted = found.get("uptimeS") is not None and found["uptimeS"] < gap + 5

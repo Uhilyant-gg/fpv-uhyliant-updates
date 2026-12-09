@@ -665,7 +665,9 @@ def test_the_agent_runs_on_every_connected_camera_with_status_only(tmp_path):
     conf = shell.files[ca.CONF][0].decode()
     assert "control=2" in conf and "port=/dev/ttyS2" in conf, "status only: the FC's port read, steered only once on"
     start = next(c for c in shell.ran if "start-stop-daemon" in c)
-    assert start.startswith(fl.speed_once("/dev/ttyS2", 115200)), "speed read first, changed only when it differs"
+    assert start.startswith(
+        fl.speed_once("/dev/ttyS2", 115200, hold=ca.NO_FC)
+    ), "speed read first, changed only when it differs"
     assert 'case "$(stty -F /dev/ttyS2 2>/dev/null | head -n 1)" in *"speed 115200 baud"*)' in start
     assert "stty -F /dev/ttyS2 115200 raw" in start and "begin /dev/ttyS2 115200" in start
     assert any("start-stop-daemon" in c for c in shell.ran) and not agent.enabled
@@ -1557,3 +1559,40 @@ def test_the_camera_never_asks_for_more_frames_than_its_sensor_gives(tmp_path, a
     finally:
         proc.kill()
         waybeam.close()
+
+
+def test_a_young_camera_gets_the_agent_without_the_fc_port_and_the_port_later(tmp_path):
+    """Real camera 2026-12-09 17:18: the agent's start on a camera 46 s after power-on (CPU 100 %) and the camera hung.
+    When the port's speed has to wait, the camera starts the agent without the port (NO_FC) and says how long; the
+    station puts the port in only after that, never restarting the agent meanwhile."""
+    agent, shell, *_ = make(tmp_path)
+    answers = iter([(0, "UHFC-WAIT young 46"), (0, "")])
+
+    def run(command):
+        shell.ran.append(command)
+        return next(answers) if "start-stop-daemon" in command else (0, "")
+
+    shell.run = run
+    agent._ensure()
+    start = next(c for c in shell.ran if "start-stop-daemon" in c)
+    assert ca.NO_FC in start and start.index(ca.NO_FC) < start.index("start-stop-daemon")
+    assert agent._fc_conf is None, "the agent runs without the port"
+    left = agent._fc_wait_until - time.monotonic()
+    assert fl.SETTLE_S - 46 + 5 - 2 < left <= fl.SETTLE_S - 46 + 5
+    agent._status_at = time.monotonic()  # it answers
+    count = len(shell.ran)
+    agent._ensure()
+    assert len(shell.ran) == count, "no restart with the port while the camera is young"
+    agent._fc_wait_until = time.monotonic() - 1
+    agent._ensure()
+    assert sum("start-stop-daemon" in c for c in shell.ran) == 2 and agent._fc_conf is not None, "port in once settled"
+
+
+def test_no_fc_strips_the_port_and_the_controls_from_the_config(tmp_path):
+    sh = shutil.which("sh")
+    if not sh:
+        pytest.skip("no POSIX shell")
+    conf = tmp_path / "uhagent.conf"
+    conf.write_text("udp=5770\ncontrol=2\nport=/dev/ttyS3\nbaud=115200\nprotocol=msp\nfailsafe=stop\n")
+    subprocess.run([sh, "-c", ca.NO_FC.replace(ca.CONF, conf.as_posix())], check=True, timeout=10)
+    assert conf.read_text() == "udp=5770\ncontrol=0\nfailsafe=stop\n"
