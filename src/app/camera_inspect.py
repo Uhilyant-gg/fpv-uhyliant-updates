@@ -24,7 +24,9 @@ READ_ONLY_COMMANDS = {
     # U-Boot's «soc» first: on the official firmware 2026-12 ``ipcinfo --chip-name`` names only the family
     # («ssc33x» on the owner's SSC30KQ, 2026-12-07), which no firmware is pinned for.
     "chip": "fw_printenv -n soc 2>/dev/null | grep . || ipcinfo --chip-name",
-    "sensor": "ipcinfo --short-sensor",
+    # The sensor from U-Boot only, NEVER `ipcinfo --short-sensor`: it probes the sensor itself (/dev/mem + I2C) while
+    # Waybeam drives it; on the real SSC30KQ it ran 5-10 s, failed and the camera hung (2026-12-08 21:58, 12-09 17:18).
+    "sensor": "fw_printenv -n sensor 2>/dev/null",
     # The IR-cut filter's two pins: Uhiles v0.2.8 knows them (uhircut: U-Boot uh_ircut or the board's own; there is
     # no majestic to read nightMode from). camera_agent passes them to the agent.
     "ircut": "uhircut",
