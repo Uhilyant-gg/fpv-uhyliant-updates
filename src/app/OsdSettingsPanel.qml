@@ -145,7 +145,7 @@ Item {
        // (drone test 2026-12-09, S7).
        Text {
         objectName: "osdSourceNote"
-        text: "Відео з камери не змінюється: OSD, вбудоване камерою в зображення, тут не прибрати."
+        text: "Відео з камери не змінюється: якщо OSD камери вбудоване в зображення, прибрати його тут неможливо."
         color: theme.textDim; font.pixelSize: 11; wrapMode: Text.Wrap; Layout.fillWidth: true
        }
        // Only when something is missing: a working FC OSD needs no words (maximum automation).
