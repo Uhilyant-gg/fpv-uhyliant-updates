@@ -576,8 +576,10 @@ def test_waybeam_api_sets_live_values_and_refuses_bad_ones(tmp_path):
     path = tmp_path / "waybeam.json"
     path.write_text(waybeam.dump(waybeam.default_config()), encoding="utf-8")
 
+    flag = tmp_path / "waybeam-started"
+
     class Camera:
-        encoder = waybeam.Encoder(path)
+        encoder = waybeam.Encoder(path, start_flag=flag)
         idr = 0
 
         def note_http(self, *a):
@@ -612,9 +614,23 @@ def test_waybeam_api_sets_live_values_and_refuses_bad_ones(tmp_path):
         assert get("/api/v1/set?video0.size=big")[0] == 409
         assert get("/api/v1/set?video0.nothing=1")[0] == 409
         assert get("/request/idr") == (200, {"ok": True}) and Camera.idr == 1
-        assert json.loads(path.read_text())["video0"]["bitrate"] == 4096, "live only, the file as it was"
+        assert json.loads(path.read_text())["video0"]["bitrate"] == 3000, "saved like the real one (/api/v1/set)"
+        # The video's address: live (the socket re-pointed), saved, no restart; several keys at once.
+        server_url = "/api/v1/set?outgoing.server=udp%3A%2F%2F192.0.2.7%3A5600&outgoing.enabled=true"
+        status, answer = get(server_url)
+        assert status == 200 and "reinit_pending" not in answer.get("data", {})
+        assert camera.encoder.target() == ("192.0.2.7", 5600) and not flag.exists()
+        assert json.loads(path.read_text())["outgoing"] == {
+            "enabled": True,
+            "server": "udp://192.0.2.7:5600",
+            "audioPort": 0,
+        }
+        assert get("/api/v1/set?outgoing.server=udp%3A%2F%2Fx%3B%20reboot%3A5600")[0] == 409
+        # A key outside Waybeam's live groups: it starts itself again, even for the same value.
+        status, answer = get("/api/v1/set?video0.size=1280x720")
+        assert status == 200 and answer["data"]["reinit_pending"] is True and flag.exists()
         camera.encoder.reload()
-        assert camera.encoder.snapshot()["video0"]["bitrate"] == 4096 and camera.encoder.target() is None
+        assert camera.encoder.snapshot()["video0"]["bitrate"] == 3000 and camera.encoder.target() == ("192.0.2.7", 5600)
     finally:
         server.shutdown()
         server.server_close()
@@ -665,7 +681,7 @@ def test_fake_betaflight_answers_only_identity_questions():
 
 
 def test_waybeam_tells_its_intra_refresh_like_the_real_one():
-    """GET /api/v1/intra/status: off by Waybeam's default; our image's «uhyliant» = a 0.5 s wave (720p60: one row a
+    """GET /api/v1/intra/status: off by Waybeam's own default; our image's «uhyliant» = a 0.5 s wave (720p60: one row a
     frame, 23 frames); the station's camera_refresh reads it."""
     import sys as _sys
 
@@ -675,6 +691,8 @@ def test_waybeam_tells_its_intra_refresh_like_the_real_one():
     from virtual_camera import waybeam
 
     config = waybeam.default_config()
+    assert config["video0"]["resilience"] == "uhyliant", "our image's own (firmware post-build.sh)"
+    config["video0"]["resilience"] = "off"  # Waybeam's own default
     assert camera_refresh.wave_frames(waybeam.intra_status(config)) is None
     config["video0"]["resilience"] = "uhyliant"
     assert camera_refresh.wave_frames(waybeam.intra_status(config)) == 23

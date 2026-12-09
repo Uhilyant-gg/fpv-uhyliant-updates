@@ -54,7 +54,7 @@ def push_target(address: str, port: int) -> str:
 
 
 def setup_commands(target: str) -> list[str]:
-    """Waybeam's outgoing.server = the station's address, then Waybeam restarts (camera_outgoing)."""
+    """Waybeam's outgoing.server = the station's address, set live (camera_outgoing: never a Waybeam restart)."""
     if not re.fullmatch(camera_outgoing.TARGET_PATTERN, target):
         raise ValueError("target-invalid")
     return [camera_outgoing.set_command(target)]

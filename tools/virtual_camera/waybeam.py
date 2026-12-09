@@ -4,7 +4,13 @@
 push to ``outgoing.server`` while ``outgoing.enabled`` is true. Its HTTP API is on the camera itself only
 (127.0.0.1:80; the station reaches it through our agent):
 
-GET /api/v1/set?video0.bitrate=3000   applied live ({"ok": true, ...}; 409 for a bad value or an unknown key)
+GET /api/v1/set?video0.bitrate=3000   applied ({"ok": true, ...}; 409 for a bad value or an unknown key) and, like the
+                                      real one, the whole running config saved to /etc/waybeam.json. Live keys
+                                      (bitrate, fps, outgoing.server/enabled: the socket is re-pointed) change the
+                                      running Waybeam; a key outside its live groups (video0.size, resilience,
+                                      codec, audio.* but mute) makes it start itself again (fork+exec): answered
+                                      with "reinit_pending": true and counted as a Waybeam start (camera.py
+                                      «waybeamStarts»; e2e: the station never causes one it does not need).
 GET /api/v1/get?video0.bitrate        {"ok": true, "key": ..., "value": ...}
 GET /request/idr                      a full frame now
 GET /api/v1/fps/live                  {"ok": true, "data": {"fps": 30}}: the frames really delivered. Like the real
@@ -62,9 +68,10 @@ def default_config() -> dict:
             "bitrate": 4096,
             "gop_size": 1.0,
             "rc_mode": "cbr",
-            # Waybeam's own defaults (config/waybeam.default.json); the station sets them (camera_outgoing.OWN_VIDEO).
-            "resilience": "off",
-            "qpDelta": -12,
+            # Our image's (firmware post-build.sh: intra refresh «uhyliant», a sharp full frame); Waybeam's own are
+            # «off» and −12. The image sets them itself (S01uhforget + waybeam-image.conf), never the station.
+            "resilience": "uhyliant",
+            "qpDelta": 0,
         },
     }
 
@@ -139,8 +146,29 @@ def _size(text):
     return text
 
 
+def _server(text):
+    if text and not re.fullmatch(r"udp://(?:[A-Za-z0-9.-]+|\[[0-9a-fA-F:]+\]):\d{1,5}", text):
+        raise ValueError(text)
+    return text
+
+
+def _bool(text):
+    return {"true": True, "false": False}[str(text).lower()]
+
+
+def _one_of(*values):
+    def check(text):
+        if text not in values:
+            raise ValueError(text)
+        return text
+
+    return check
+
+
 # What /api/v1/set takes: key → check (raises ValueError for a bad value).
 LIVE = {
+    "outgoing.server": _server,
+    "outgoing.enabled": _bool,
     "video0.bitrate": lambda t: _int(t, 100, 50000),
     "video0.fps": lambda t: _int(t, 1, 120),
     "video0.gop_size": _gop,
@@ -149,8 +177,14 @@ LIVE = {
     "video0.max_qp": lambda t: _int(t, 0, 48),
     "video0.min_qp": lambda t: _int(t, 0, 51),
     "isp.shutter_max_us": lambda t: _int(t, 0, 1000000),
-    "audio.mute": lambda t: {"true": True, "false": False}[str(t).lower()],
+    "audio.mute": _bool,
+    "video0.resilience": _one_of("off", "uhyliant", "balanced", "low_latency"),
+    "video0.codec": _one_of("h264", "h265"),
+    "audio.enabled": _bool,
 }
+# Not in Waybeam's live groups: a /api/v1/set of any of them (even with the same value) restarts Waybeam
+# (venc_api_request_reinit, «Reinit requested: cold restart via fork+exec»).
+RESTART = {"video0.size", "video0.resilience", "video0.codec", "audio.enabled"}
 # Waybeam's camelCase spellings of the same keys (its canonicalize_field_key).
 ALIASES = {"isp.shutterMaxUs": "isp.shutter_max_us"}
 # A key Waybeam knows but the file may not have: its built-in value.
@@ -158,10 +192,18 @@ BUILT_IN = {"isp.shutter_max_us": 0}
 
 
 class Encoder:
-    """What Waybeam runs with: taken from the file at its start, changed live by the API (not saved)."""
+    """What Waybeam runs with: taken from the file at its start, changed by the API (and saved, as the real one)."""
 
-    def __init__(self, path: Path, sensor_fps=lambda: 0, floor_file: Path | None = None, seen_file: Path | None = None):
+    def __init__(
+        self,
+        path: Path,
+        sensor_fps=lambda: 0,
+        floor_file: Path | None = None,
+        seen_file: Path | None = None,
+        start_flag: Path | None = None,
+    ):
         self.path = Path(path)
+        self.start_flag = start_flag  # START_FLAG inside the camera: touched when Waybeam starts itself again
         self._lock = threading.Lock()
         self.live = load(self.path)
         self.sensor_fps = sensor_fps  # the sensor mode's most frames (0: no limit), the camera's (console `сенсор`)
@@ -200,21 +242,43 @@ class Encoder:
             self.live = load(self.path)
 
     def set(self, key: str, text: str) -> tuple[int, dict]:
-        key = ALIASES.get(key, key)
-        check = LIVE.get(key)
-        if check is None:
-            return 409, {"ok": False, "error": f"unknown key {key}"}
-        try:
-            value = check(text)
-        except (TypeError, ValueError):
-            return 409, {"ok": False, "error": f"bad value for {key}"}
-        section, name = key.split(".", 1)
+        """One key of /api/v1/set (see apply for several)."""
+        return self.apply([(key, text)])
+
+    def apply(self, pairs) -> tuple[int, dict]:
+        """/api/v1/set with one or more keys: all checked first (a bad one changes nothing), applied, the whole
+        running config saved to the file (the real Waybeam's venc_api_save_config_to_disk); a key outside the live
+        groups = Waybeam starts itself again (the file is taken again at that start)."""
+        checked = []
+        for key, text in pairs:
+            key = ALIASES.get(key, key)
+            check = LIVE.get(key)
+            if check is None:
+                return 409, {"ok": False, "error": f"unknown key {key}"}
+            try:
+                checked.append((key, check(text)))
+            except (TypeError, ValueError, KeyError):
+                return 409, {"ok": False, "error": f"bad value for {key}"}
         with self._lock:
-            self.live.setdefault(section, {})[name] = value
-        if key == "video0.bitrate" and value < self.refuse_below and value < OLD_FLOOR_KBPS and self.seen_file:
-            # Our Waybeam: the encoder refused it, so it runs at the old floor and says so before it answers.
-            Path(self.seen_file).write_text(f"{OLD_FLOOR_KBPS}\n")
-        return 200, {"ok": True, "key": key, "value": value}
+            for key, value in checked:
+                section, name = key.split(".", 1)
+                self.live.setdefault(section, {})[name] = value
+            try:
+                self.path.write_text(dump(self.live), encoding="utf-8")
+            except OSError:
+                pass
+        for key, value in checked:
+            if key == "video0.bitrate" and value < self.refuse_below and value < OLD_FLOOR_KBPS and self.seen_file:
+                # Our Waybeam: the encoder refused it, so it runs at the old floor and says so before it answers.
+                Path(self.seen_file).write_text(f"{OLD_FLOOR_KBPS}\n")
+        restart = any(key in RESTART for key, _ in checked)
+        if restart and self.start_flag:
+            Path(self.start_flag).write_text("reinit\n")  # camera.py's watcher: a Waybeam start (reload, counted)
+        key, value = checked[-1]
+        answer = {"ok": True, "key": key, "value": value}
+        if restart:
+            answer["data"] = {"reinit_pending": True}
+        return 200, answer
 
     def get(self, key: str) -> tuple[int, dict]:
         key = ALIASES.get(key, key)
@@ -433,12 +497,7 @@ def handler(camera):
                 pairs = urllib.parse.parse_qsl(query, keep_blank_values=True)
                 if not pairs:
                     return self._send(409, {"ok": False, "error": "nothing to set"})
-                answer = {}
-                for key, value in pairs:
-                    status, answer = encoder.set(key, value)
-                    if status != 200:
-                        return self._send(status, answer)
-                return self._send(200, answer)
+                return self._send(*encoder.apply(pairs))
             if path == "/api/v1/fps/live":
                 return self._send(200, {"ok": True, "data": {"fps": encoder.live_fps()}})
             if path == "/metrics/isp":

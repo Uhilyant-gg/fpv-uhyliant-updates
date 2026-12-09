@@ -1,26 +1,33 @@
 """Where the camera sends its video by itself: Waybeam's ``outgoing.server`` in /etc/waybeam.json (Uhiles).
 
 Uhiles keeps one destination, ``outgoing.server`` with ``outgoing.enabled``; its S01uhforget empties them at every
-power-on. The station sets it with json_cli and restarts Waybeam; the read answers in majestic's old «outgoing:» form
-(``parse`` reads that), so every caller stays as it is. A camera without /etc/waybeam.json (not Uhiles: only to be
-flashed) is never changed: the write fails there.
+power-on. The station sets them LIVE through Waybeam's own HTTP API on the camera (``/api/v1/set`` on 127.0.0.1, run
+over SSH with wget): both keys are Waybeam's live «outgoing» group (the socket is re-pointed, the sound follows the
+video's socket), and /api/v1/set also saves them to /etc/waybeam.json, so the read below sees them. The read answers
+in majestic's old «outgoing:» form (``parse`` reads that), so every caller stays as it is. A camera without
+/etc/waybeam.json (not Uhiles: only to be flashed) is never changed: the write fails there.
 
-The same write keeps Uhiles' video on intra refresh (owner, 2026-12-07): ``video0.resilience`` «uhyliant» (no
-periodic full frames, a wave heals losses; our image from 0.2.3 knows it, an older one falls back to «off») and
-``video0.qpDelta`` 0 (a full frame asked for after a loss is as sharp as the others, never Waybeam's starved −12). An
-update that keeps the settings (sysupgrade without -n) keeps the old waybeam.json too: this sets them on every camera
-at the next connect, with the restart the address needs anyway.
+NEVER a Waybeam restart (2026-12-09, the owner's SSC30KQ hung four times in 20 minutes): the station used to write
+the file with json_cli and run ``S95waybeam restart`` after every power-on; the restart killed Waybeam while it was
+still bringing the sensor up, the next start found the MI pipeline half torn down («MI_VENC_IMPL_DestroyChn Unable to
+stop»), vpe/vif/venc threads stayed in D state, the load climbed to 13 and the watchdog reset the camera a few minutes
+later. Waybeam itself documents the same wedge (CRASH_LOG.md: a restart wedges vpe0_P0_MAIN). Waybeam still starting
+(its API not up yet) = tried for a few seconds, then the write fails and the station tries again later; Waybeam not
+running = fails, nothing is started.
+
+The image sets the rest of the video's own settings (intra refresh «uhyliant», qpDelta 0, sound, snapshot) itself,
+once after every new image (firmware S01uhforget + waybeam-image.conf): the station no longer writes them.
 """
 
 from __future__ import annotations
 
 import re
+import urllib.parse
 
 OWN_CONFIG = "/etc/waybeam.json"  # our own firmware
 OWN = f"[ -f {OWN_CONFIG} ]"
-# Our firmware's video settings the station owns (Waybeam's keys; see above).
-OWN_VIDEO = (("video0.resilience", "uhyliant"), ("video0.qpDelta", "0"))
-OWN_RESTART = "for s in /etc/init.d/S*waybeam*; do [ -x \"$s\" ] && \"$s\" restart >/dev/null 2>&1; done; true"
+API = "http://127.0.0.1/api/v1/set"  # Waybeam's own HTTP API, on the camera itself only
+API_TRIES = 3  # Waybeam still starting: tried this many times, a second apart (the SSH command's 10 s cover them)
 TARGET_PATTERN = r"udp://(?:[A-Za-z0-9.-]+|\[[0-9a-fA-F:]+\]):\d{4,5}"  # never a shell word
 _TARGET = re.compile(TARGET_PATTERN)
 
@@ -33,16 +40,21 @@ READ_COMMAND = f"if {OWN}; then {_READ_OWN}; fi; true"
 
 
 def set_command(target: str) -> str:
-    """Waybeam's one destination: the station's udp address (validated: never a shell word), then Waybeam
-    restarts. Fails on a camera without Uhiles."""
+    """Waybeam's one destination, the station's udp address (validated: never a shell word), set live through its
+    API (see the module's notes: never a restart). Exit 0 = applied; 3 = Waybeam not running; 4 = its API did not
+    take it; 5 = Waybeam asked for a restart (it never should for these keys). Fails on a camera without Uhiles."""
     if not _TARGET.fullmatch(str(target or "")):
         raise ValueError("target-invalid")
-    video = "".join(f" && json_cli -s .{key} {value} -i {OWN_CONFIG}" for key, value in OWN_VIDEO)
-    own = (
-        f"json_cli -s .outgoing.server '{target}' -i {OWN_CONFIG}"
-        f" && json_cli -s .outgoing.enabled true -i {OWN_CONFIG}{video} && {OWN_RESTART}"
+    query = f"outgoing.server={urllib.parse.quote(target, safe='')}&outgoing.enabled=true"
+    live = (
+        "i=0; while :; do"
+        f" r=$(wget -q -T 2 -O - '{API}?{query}' 2>/dev/null);"
+        " case \"$r\" in *reinit_pending*) exit 5;; *'\"ok\":true'* | *'\"ok\": true'*) exit 0;; esac;"
+        " pidof waybeam >/dev/null || exit 3;"
+        f" i=$((i+1)); [ $i -ge {API_TRIES} ] && exit 4; sleep 1;"
+        " done"
     )
-    return f"{OWN} && {{ {own}; }}"  # braces: the restart's «; true» never hides a missing file
+    return f"{OWN} && ( {live} )"
 
 
 def parse(text) -> dict:

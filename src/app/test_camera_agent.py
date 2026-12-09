@@ -1374,6 +1374,10 @@ class FakeWaybeam:
         # and writes /tmp/uhvenc-floor (here seen_file) before it answers; the config keeps the number asked for.
         self.refuse_below, self.seen_file = refuse_below, seen_file
         self.log = []
+        # Waybeam starting (its API not up yet, or starting itself again): every request answered 503 until then.
+        self.down_until = 0.0
+        # video0.size is not one of Waybeam's live keys: setting it makes Waybeam start itself again (this long down).
+        self.restart_s = 0.0
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -1383,12 +1387,19 @@ class FakeWaybeam:
             def do_GET(self):
                 path, _, query = self.path.partition("?")
                 body, code = b'{"ok":true}', 200
+                if time.monotonic() < outer.down_until:
+                    outer.log.append(("down", path))
+                    self.send_response(503)
+                    self.end_headers()
+                    return
                 if path == "/api/v1/set":
                     key, _, value = unquote(query).partition("=")
                     outer.values[key] = int(value) if value.isdigit() else value
                     outer.log.append((key, outer.values[key]))
                     if key == "video0.bitrate" and int(value) < outer.refuse_below and outer.seen_file:
                         outer.seen_file.write_text("1000\n")
+                    if key == "video0.size" and outer.restart_s:
+                        outer.down_until = time.monotonic() + outer.restart_s
                 elif path == "/api/v1/get":
                     value = outer.values.get(query)
                     body = json.dumps({"ok": True, "key": query, "value": value}).encode()
@@ -1484,6 +1495,52 @@ def test_the_camera_keeps_the_presets_and_applies_one_by_its_number(tmp_path, ag
     proc, sock, addr, _ = presets_agent(tmp_path, agent_binary, waybeam)
     try:
         assert ask(0)["tableId"] == table_id, "the table survives the agent's restart (a reboot)"
+    finally:
+        proc.kill()
+        waybeam.close()
+
+
+def test_the_picture_size_is_never_written_blind_or_twice(tmp_path, agent_binary):
+    """video0.size makes Waybeam start itself again, and a restart can wedge the camera (2026-12-09, SSC30KQ: MI
+    pipeline in D state, watchdog resets). The agent writes it only when it knows the size Waybeam runs with and it
+    differs: never while Waybeam is still starting (it used to write it «unknown»), and once only even when the next
+    writes fail while Waybeam restarts (that used to loop: 3 restarts in 45 s)."""
+    import zlib
+
+    waybeam = FakeWaybeam()
+    waybeam.down_until = time.monotonic() + 3.0  # the camera just booted: Waybeam's API answers in 3 s
+    proc, sock, addr, _ = presets_agent(tmp_path, agent_binary, waybeam)
+    table_id = zlib.crc32(TABLE.encode())
+    seq = [0]
+
+    def ask(number, own=None):
+        seq[0] += 1
+        video = {"number": number, "report": {}, "own": own}
+        sock.sendto(ca.build_status_request(seq[0], 0, KEY, video=video), addr)
+        return ca.parse_status(sock.recv(2048), KEY)["video"]
+
+    def for_seconds(n, **kw):
+        video = None
+        end = time.monotonic() + n
+        while time.monotonic() < end:
+            video = ask(**kw)
+            time.sleep(0.25)
+        return video
+
+    def sizes():
+        return [v for k, v in waybeam.log if k == "video0.size"]
+
+    try:
+        seq[0] += 1
+        sock.sendto(ca.build_presets_table(seq[0], f"id={table_id:08x}\n{TABLE}", KEY), addr)
+        video = for_seconds(9, number=6)  # the agent reads the encoder every 5 s until it answers
+        assert any(k == "down" for k, _ in waybeam.log), "the agent did meet Waybeam still starting"
+        assert sizes() == [], "the same size is never written, not even while it was unknown"
+        assert waybeam.values["video0.bitrate"] == 2048 and video["known"], video
+        waybeam.restart_s = 2.0  # from here a size written = Waybeam down for 2 s
+        for_seconds(7, number=11, own=(1536, 30, 960, 540))
+        assert sizes() == ["960x540"], "a new size once, even though the writes after it failed during the restart"
+        assert waybeam.values["video0.bitrate"] == 1536, "the rest followed once Waybeam was back"
     finally:
         proc.kill()
         waybeam.close()

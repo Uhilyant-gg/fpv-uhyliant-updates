@@ -2,6 +2,7 @@
 
 import socket
 import threading
+import urllib.parse
 
 import paramiko
 import pytest
@@ -35,8 +36,10 @@ class FakeCameraServer(paramiko.ServerInterface):
             output = "h265"
         elif "json_cli -g .outgoing.server" in command:
             output = "outgoing:\n  servers:\n    - " + config["server"] + "\n" if config.get("server") else ""
-        elif "json_cli -s .outgoing.server '" in command:
-            config["server"] = command.split("json_cli -s .outgoing.server '")[1].split("'")[0]
+        elif "/api/v1/set?outgoing.server=" in command:
+            # Waybeam's live API through wget on the camera (camera_outgoing): applied and saved by Waybeam itself
+            server = command.split("/api/v1/set?outgoing.server=")[1].split("&")[0]
+            config["server"] = urllib.parse.unquote(server)
         elif command in self.camera.get("answers", {}):
             output = self.camera["answers"][command]
         else:
@@ -96,7 +99,7 @@ def test_real_ssh_configures_the_camera_and_remembers_its_key(camera, tmp_path):
     assert result["state"] == "configured", result
     assert result["codec"] == "h265"
     assert camera["config"] == {"server": "udp://93.170.12.5:5602"}
-    assert any("waybeam" in c and "restart" in c for c in camera["commands"]), "Waybeam restarts to take it"
+    assert not any("restart" in c for c in camera["commands"]), "never a Waybeam restart (it wedged the camera)"
     assert known.exists() and known.read_text().strip(), "the camera's key is remembered"
 
     again = cs.configure_push("127.0.0.1", "93.170.12.5", 5602, cs.DEFAULT_CREDENTIALS, shell_for(camera, known))

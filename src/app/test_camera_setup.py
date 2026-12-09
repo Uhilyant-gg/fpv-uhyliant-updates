@@ -1,4 +1,5 @@
 import re
+import urllib.parse
 
 import pytest
 
@@ -36,8 +37,9 @@ class FakeCamera:
                     if not camera.servers:
                         return 0, ""
                     return 0, "outgoing:\n  servers:\n" + "".join(f"    - {x}\n" for x in camera.servers)
-                if "json_cli -s .outgoing.server" in command:
-                    camera.servers = [re.search(r"'(udp://[^']+)'", command).group(1)]
+                if camera_outgoing.API in command:
+                    server = re.search(r"outgoing\.server=([^&']+)", command).group(1)
+                    camera.servers = [urllib.parse.unquote(server)]
                     return 0, ""
                 return 127, ""
 
@@ -67,7 +69,7 @@ def test_nothing_is_changed_when_already_configured():
     camera = FakeCamera(servers=["udp://93.170.12.5:5600"], codec="H264")
     result = cs.configure_push("192.168.1.10", "93.170.12.5", 5600, cs.DEFAULT_CREDENTIALS, camera.shell)
     assert result["state"] == "already" and result["codec"] == "h264"
-    assert not any("json_cli -s" in c for c in camera.commands)
+    assert not any(camera_outgoing.API in c for c in camera.commands)
 
 
 def test_wrong_passwords_ask_for_the_camera_password():
@@ -93,7 +95,7 @@ def test_camera_refusing_the_setting_is_reported():
     def shell(*args):
         session = original(*args)
         run = session.run
-        session.run = lambda command: (1, "") if "json_cli -s .outgoing.server" in command else run(command)
+        session.run = lambda command: (4, "") if camera_outgoing.API in command else run(command)
         return session
 
     assert cs.configure_push("192.168.1.10", "93.170.12.5", 5600, cs.DEFAULT_CREDENTIALS, shell)["state"] == "failed"
@@ -110,7 +112,9 @@ def test_only_validated_values_reach_the_camera(address, port):
 
 
 def test_setup_commands_reject_anything_but_a_plain_target():
-    assert "'udp://drone.example.net:5600'" in cs.setup_commands("udp://drone.example.net:5600")[0]
+    assert (
+        "outgoing.server=udp%3A%2F%2Fdrone.example.net%3A5600&" in cs.setup_commands("udp://drone.example.net:5600")[0]
+    )
     with pytest.raises(ValueError):
         cs.setup_commands("udp://x:5600;reboot")
 
