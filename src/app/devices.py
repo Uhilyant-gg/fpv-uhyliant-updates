@@ -1,4 +1,4 @@
-import json, sqlite3, time, uuid
+import json, queue, sqlite3, threading, time, uuid
 from contextlib import closing, contextmanager
 from PySide6.QtCore import QObject, Property, Signal, Slot
 from camera_identity import normalize_mac
@@ -42,6 +42,39 @@ SEEN_WRITE_S = 60
 
 
 from app_paths import ACCOUNT_DATA as DATA  # noqa: E402
+
+
+class _DiskWriter:
+    """Small writes off the screen's thread, one at a time in order (Тести 2.1.3: «Почати політ» stood 1.0 s in
+    noteSeen's UPDATE while the disk was slow). A daemon thread, started at the first write."""
+
+    def __init__(self, name):
+        self._name = name
+        self._jobs = queue.Queue()
+        self._thread = None
+        self._lock = threading.Lock()
+
+    def put(self, job):
+        with self._lock:
+            if self._thread is None or not self._thread.is_alive():
+                self._thread = threading.Thread(target=self._loop, name=self._name, daemon=True)
+                self._thread.start()
+        self._jobs.put(job)
+
+    def _loop(self):
+        while True:
+            job = self._jobs.get()
+            try:
+                job()
+            except Exception:  # noqa: BLE001 - a lost «last seen» is no reason to stop the station
+                pass
+            finally:
+                self._jobs.task_done()
+
+    def flush(self):
+        """Waits until every queued write is done (tests, the end of a run)."""
+        self._jobs.join()
+
 
 DB = DATA / 'station.db'
 
@@ -91,6 +124,7 @@ class Devices(QObject):
         self._discovered = []
         self._seen = {}
         self._seen_stored = {}
+        self._seen_writer = _DiskWriter('devices-seen')
         # Who moves a camera to the archive (owner, 2026-12-05): {'by': the pilot's name, 'pc': this PC's name}.
         self.archive_author = lambda: {}
         self._scanning = False
@@ -776,7 +810,8 @@ class Devices(QObject):
         """A connection of the camera answers (connections_runtime): when and at which address it was seen last, for
         the ⚙ of a camera that is not online (owner, 2026-12-05). In memory at once, on disk at most once a minute
         (or when the address changes); nothing is announced and the camera's record is not touched (a changed record
-        would rebuild the home cards at every probe): the probe's own change refreshes the screen."""
+        would rebuild the home cards at every probe): the probe's own change refreshes the screen. The disk write
+        runs in its own thread: the probes answer on the screen's thread."""
         now = int(time.time() if now is None else now)
         item = next((x for x in self._items if x.get('id') == did), None)
         if item is None:
@@ -787,9 +822,16 @@ class Devices(QObject):
         if now - stored[0] < SEEN_WRITE_S and stored[1] == address:
             return True
         self._seen_stored[did] = (now, address)
-        with self._connect() as d:
-            d.execute('UPDATE devices SET last_observed_at=?,last_seen_address=? WHERE id=?', (now, address, did))
+
+        def write():
+            with self._connect() as d:
+                d.execute('UPDATE devices SET last_observed_at=?,last_seen_address=? WHERE id=?', (now, address, did))
+
+        self._seen_writer.put(write)
         return True
+
+    def flushSeen(self):
+        self._seen_writer.flush()
 
     def last_seen_address(self, did) -> str:
         """Where the camera answered last (this run, else the stored one): the camera's logs after a flight."""
