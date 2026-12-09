@@ -5,16 +5,15 @@ import QtQuick.Layouts
 // Settings of one camera from the home screen: name, addresses for every
 // connection type, firmware and moving to the archive, and «Обслуговування»: what is rarely needed and never in
 // flight (owner, 2026-12-05 «менше кнопок»; was in «Обладнання» on the flight screen).
-// A camera on our firmware Uhiles (owner «Б», 2026-12-08): nothing typed — one status line, the
-// connection type (the same choice as on the home card), a read-only «Зв’язок» block, «Польотник», and
-// «Прошивка камери» only when an update exists. Official OpenIPC cameras keep their address fields.
+// Uhiles, the only camera firmware (owner «Б», 2026-12-08): nothing typed — one status line, the connection type
+// (the same choice as on the home card), a read-only «Зв’язок» block, «Польотник», and «Оновити прошивку» only when
+// an update exists.
 // A camera that is not online (owner, 2026-12-05): only when and where it was seen last, its name, «В архів» and
 // «Видалити»; the rest comes back by itself as soon as it answers again (also while the window is open).
 Popup {
  Theme { id: theme }
  id: root
  objectName: "cameraSettingsDialog"
- signal openFirmware(string deviceId)
  property string deviceId: ""
  property var camera: ({})
  property string error: ""
@@ -43,8 +42,8 @@ Popup {
   var p = cameraPrepare.preparedFor(deviceId)
   return !!p.v && (!p.agent || !p.guard || !p.video || (p.password !== "own" && p.password !== "group" && p.password !== "key"))
  }
- // Our firmware Uhiles: everything shown, nothing typed.
- readonly property bool ours: deviceId !== "" ? (connectionsRuntime.statuses, connectionsRuntime.oursFor(deviceId)) : false
+ // Uhiles: everything shown, nothing typed.
+ readonly property bool ours: deviceId !== ""
  readonly property var links: ours ? (connectionsRuntime.statuses, connectionsRuntime.selected, connectionsRuntime.linksFor(deviceId)) : ({})
  readonly property bool agentKnown: typeof cameraAgent !== "undefined" && cameraAgent !== null
  readonly property string healthText: ours && agentKnown ? (cameraAgent.report, cameraAgent.healthFor(deviceId, online, (connectionsRuntime.cameraFacts[deviceId] || {}).video || {})) : ""
@@ -73,17 +72,6 @@ Popup {
   if (kind === "starlink" && !link.address) return name + ": немає (" + (link.reason || "у камери немає IPv6") + ")"
   return name + ": " + (link.address ? link.address + " " : "") + "✗ " + (link.reason || "не відповідає")
  }
- readonly property bool bindForThis: connectionsRuntime.bindStatus.deviceId === deviceId
- readonly property bool binding: bindForThis && connectionsRuntime.bindStatus.busy === true
- Connections {
-  target: connectionsRuntime
-  function onChanged() {
-   if (root.bindForThis && !root.binding && root.opened) {
-    var address = connectionsRuntime.addressFor(root.deviceId, "static")
-    if (address !== "") staticField.text = address
-   }
-  }
- }
  property color fg: theme.text
  property color sub: theme.textDim
  property color red: theme.bad
@@ -98,18 +86,12 @@ Popup {
   deviceId = device.id
   camera = device
   nameField.text = device.name
-  hostField.text = device.host
-  staticField.text = connectionsRuntime.addressFor(device.id, "static")
-  starlinkField.text = connectionsRuntime.addressFor(device.id, "starlink")
   error = ""
   confirmReboot = false
   confirmDelete = false
   manualOpen = false
   open()
-  if (ours) nameField.forceActiveFocus()
-  else if (focusKind === "starlink") starlinkField.forceActiveFocus()
-  else if (focusKind === "static") staticField.forceActiveFocus()
-  else nameField.forceActiveFocus()
+  nameField.forceActiveFocus()
  }
 
  function forget() {
@@ -118,40 +100,12 @@ Popup {
   else error = "Не вдалося видалити камеру."
  }
 
- function saveAddress(kind, text) {
-  var value = text.trim()
-  if (value === "") { connectionsRuntime.clearAddress(deviceId, kind); return true }
-  if (value === connectionsRuntime.addressFor(deviceId, kind)) return true
-  return connectionsRuntime.setAddress(deviceId, kind, value)
- }
-
  function save() {
-  if (!online) {
-   // Not online: only the name is shown, so only the name is saved.
-   if (nameField.text.trim() !== camera.name && !devicesModel.updateDevice(deviceId, nameField.text, camera.host, camera.port || 80, camera.notes || "")) {
-    error = "Не вдалося зберегти назву."
-    return
-   }
-   close()
+  // Only the name is typed; the station keeps every address itself.
+  if (nameField.text.trim() !== camera.name && !devicesModel.updateDevice(deviceId, nameField.text, camera.host, camera.port || 80, camera.notes || "")) {
+   error = "Не вдалося зберегти назву."
    return
   }
-  if (ours) {
-   // Uhiles: only the name is typed; the station keeps every address itself.
-   if (nameField.text.trim() !== camera.name && !devicesModel.updateDevice(deviceId, nameField.text, camera.host, camera.port || 80, camera.notes || "")) {
-    error = "Не вдалося зберегти назву."
-    return
-   }
-   close()
-   return
-  }
-  if (nameField.text.trim() !== camera.name || hostField.text.trim() !== camera.host) {
-   if (!devicesModel.updateDevice(deviceId, nameField.text, hostField.text, camera.port || 80, camera.notes || "")) {
-    error = "Не вдалося зберегти назву чи локальну адресу. Перевірте адресу камери."
-    return
-   }
-  }
-  if (!saveAddress("static", staticField.text)) { error = "Статична адреса має неправильний формат."; return }
-  if (!saveAddress("starlink", starlinkField.text)) { error = "Адреса Starlink має бути IPv6-адресою, наприклад 2001:db8::10."; return }
   close()
  }
 
@@ -329,76 +283,6 @@ Popup {
    Text { objectName: "cameraOursError"; visible: text !== ""; text: root.error; color: root.red; wrapMode: Text.WordWrap; Layout.fillWidth: true }
   }
 
-  // Official OpenIPC: addresses typed or bound here, as before.
-  ColumnLayout {
-   objectName: "cameraOfficialAddresses"
-   visible: !root.ours
-   Layout.fillWidth: true
-   spacing: 8
-   readonly property var facts: settingsColumn.facts
-  Text { text: "Локальна мережа — адреса камери в мережі станції"; color: root.sub; font.pixelSize: 12; Layout.topMargin: 4 }
-  TextField { id: hostField; objectName: "cameraHostField"; Layout.fillWidth: true; placeholderText: "192.168.1.10" }
-
-  Text { text: "Адреса камери — її адреса в інтернеті (IPv6, напр. Starlink)" + (parent.facts.starlinkFromCamera ? " — зчитано з камери" : ""); color: root.sub; font.pixelSize: 12; Layout.topMargin: 4; wrapMode: Text.WordWrap; Layout.fillWidth: true }
-  TextField { id: starlinkField; objectName: "cameraStarlinkField"; Layout.fillWidth: true; placeholderText: "2001:db8::10" }
-
-  Text { text: "Адреса станції — біла адреса цього ПК в інтернеті, куди камера надсилає відео"; color: root.sub; font.pixelSize: 12; Layout.topMargin: 4; wrapMode: Text.WordWrap; Layout.fillWidth: true }
-  RowLayout {
-   Layout.fillWidth: true
-   spacing: 8
-   TextField { id: staticField; objectName: "cameraStaticField"; Layout.fillWidth: true; placeholderText: "93.170.12.5 або drone.example.net" }
-   Button {
-    objectName: "cameraBindNetwork"
-    text: root.binding ? "Перевіряю…" : "Прив’язати до цієї мережі"
-    enabled: !root.binding
-    onClicked: connectionsRuntime.bindThisNetwork(root.deviceId)
-    HoverHint { text: "Визначити білу адресу цього інтернету, перевірити її та відкрити порт для відео на роутері." }
-   }
-  }
-  Text {
-   objectName: "cameraBindMessage"
-   visible: text !== ""
-   text: root.bindForThis ? (connectionsRuntime.bindStatus.message || "") : ""
-   color: root.binding ? root.sub : ({ready: theme.ok, manual: theme.warn})[connectionsRuntime.bindStatus.state] || root.red
-   wrapMode: Text.WordWrap
-   Layout.fillWidth: true
-   font.pixelSize: 12
-  }
-  readonly property var setup: connectionsRuntime.cameraSetup[root.deviceId] || ({})
-  Text {
-   objectName: "cameraSetupMessage"
-   visible: text !== ""
-   text: parent.setup.message || ""
-   color: ({configured: theme.ok, already: theme.ok, working: root.sub})[parent.setup.state] || theme.warn
-   wrapMode: Text.WordWrap
-   Layout.fillWidth: true
-   font.pixelSize: 12
-  }
-  RowLayout {
-   visible: parent.setup.state === "no-access"
-   Layout.fillWidth: true
-   spacing: 8
-   TextField { id: cameraPassword; objectName: "cameraPasswordField"; Layout.fillWidth: true; echoMode: TextInput.Password; placeholderText: "Пароль камери" }
-   Button {
-    objectName: "cameraPasswordApply"
-    text: "Спробувати"
-    enabled: cameraPassword.text !== ""
-    onClicked: { cameraCredentials.password = cameraPassword.text; cameraPassword.text = ""; connectionsRuntime.retryCameraSetup(root.deviceId) }
-   }
-  }
-  Text {
-   // statuses is read so the text refreshes when the runtime changes (a port is assigned on binding)
-   readonly property int port: connectionsRuntime.statuses && root.deviceId ? connectionsRuntime.pushPortFor(root.deviceId) : 0
-   visible: port > 0
-   text: "Порт для відео цієї камери: " + port + " (UDP)"
-   color: root.sub
-   font.pixelSize: 11
-  }
-
-  Text { text: "Порожнє поле — цей спосіб зв’язку не використовується."; color: root.sub; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true }
-  Text { objectName: "cameraSettingsError"; visible: text !== ""; text: root.error; color: root.red; wrapMode: Text.WordWrap; Layout.fillWidth: true }
-  }
-
   Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; Layout.topMargin: 6; color: theme.line }
 
   RowLayout {
@@ -406,15 +290,14 @@ Popup {
    spacing: 8
    Button {
     objectName: "cameraFirmware"
-    visible: !root.ours || root.hasUpdate
-    text: root.ours ? "Оновити прошивку" + ((root.updateBlock.update || {}).label ? " до " + root.updateBlock.update.label : "") : "Прошивка камери"
-    enabled: !root.ours || (root.addKnown && root.flyingBy === "")
+    visible: root.hasUpdate
+    text: "Оновити прошивку" + ((root.updateBlock.update || {}).label ? " до " + root.updateBlock.update.label : "")
+    enabled: root.addKnown && root.flyingBy === ""
     onClicked: {
      var id = root.deviceId
      root.close()
      // Uhiles: the same one-press update as the home card's «Оновити» (one question, then by itself).
-     if (root.ours) cameraAdd.update(id)
-     else root.openFirmware(id)
+     cameraAdd.update(id)
     }
    }
    Button {

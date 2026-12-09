@@ -21,14 +21,10 @@ from diagnostic_events import DiagnosticEvents
 from diagnostics_runtime import DiagnosticsRuntime
 from display_runtime import DisplayRuntime
 from dvr_runtime import DvrRuntime
-from firmware_center import FirmwareCenter
-from firmware_executor import FirmwareExecutor
-from firmware_update_session import FirmwareUpdateSession
+from firmware_download import FirmwareDownload
 from flight_alerts_runtime import FlightAlertsRuntime
-from hardware_e2e_runtime import HardwareE2ERuntime
 from link_diagnostics import LinkDiagnostics
 from link_monitor import LinkMonitor
-from openipc_firmware_acquisition import OpenIPCFirmwareAcquisition
 from pairing import JsonMetadataStore, PairingRegistry
 from settings_presets import PresetStore
 from station_backup import StationBackup
@@ -94,8 +90,7 @@ def build(rt):
     v = video.primary
     secondary = video.secondary
     streams = StreamWorkspace(d)
-    fw = FirmwareCenter(d)
-    acquisition = OpenIPCFirmwareAcquisition(fw, DATA / 'firmware-cache')
+    acquisition = FirmwareDownload(DATA / 'firmware-cache')
     from camera_flash import CameraFlash
 
     # Flashing a camera without the network: a USB-UART adapter or a CH341A programmer (owner, 2026-12-04).
@@ -106,8 +101,12 @@ def build(rt):
         WindowsCredentialSecretStore(), ACCOUNT_DATA / 'flash-marks.json', group_id=lambda: group._main_network()
     )
     group.flash_marks = flash_marks
-    camera_flash = CameraFlash(acquisition, DATA / 'camera-backups', marks=flash_marks)
-    fwexec = FirmwareExecutor(fw)
+    # Our camera firmware Uhiles (own_firmware), the only one the station puts on a camera (owner, 2026-12-08):
+    # the station's SSH key (Uhiles takes keys only).
+    from station_ssh_key import StationSshKey
+
+    station_ssh = StationSshKey(WindowsCredentialSecretStore())
+    camera_flash = CameraFlash(acquisition, DATA / 'camera-backups', marks=flash_marks, ssh_key=station_ssh)
     credentials = CameraCredentials()
     presets = CameraPresets(d)
     presetexec = CameraPresetExecutor(presets)
@@ -141,9 +140,7 @@ def build(rt):
     )
     diag_events = DiagnosticEvents()
     timeline = TimelineRuntime()
-    fwsession = FirmwareUpdateSession(fwexec, d, events=diag_events)
     diag = DiagnosticsRuntime(VERSION, d, links, telemetry, u, diag_events, ACCOUNT_DATA, video)
-    hardware_e2e = HardwareE2ERuntime(d, diag, credentials, fw, fwsession)
     app._runtime_refs = (
         e,
         s,
@@ -153,11 +150,8 @@ def build(rt):
         v,
         secondary,
         streams,
-        fw,
         acquisition,
         camera_flash,
-        fwexec,
-        fwsession,
         credentials,
         presets,
         presetexec,
@@ -170,7 +164,6 @@ def build(rt):
         diag_events,
         timeline,
         diag,
-        hardware_e2e,
         m,
         msp,
         crsf,

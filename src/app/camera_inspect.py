@@ -12,19 +12,12 @@ import re
 
 import camera_outgoing
 import camera_setup as cs
-import majestic_config
 
 READ_ONLY_COMMANDS = {
     "ipv6": "ip -6 -o addr show scope global",
     "release": "cat /etc/os-release",
     "mtd": "cat /proc/mtd",
     "overlay": "df -k /overlay",
-    # What the camera's video service (majestic) is set to send.
-    "videoCodec": "cli -g .video0.codec",
-    "videoSize": "cli -g .video0.size",
-    "videoFps": "cli -g .video0.fps",
-    "videoBitrate": "cli -g .video0.bitrate",
-    "videoGop": "cli -g .video0.gopSize",
     # Where the camera sends its video by itself (the station's static IP): it forgets it at power-on (camera_guard).
     "outgoing": camera_outgoing.READ_COMMAND,
     # The camera's chip and sensor, so the station knows the hardware without asking anyone.
@@ -128,15 +121,6 @@ def read_facts(session) -> dict:
     facts["ircutPins"] = parse_ircut(run("ircut"))
     facts["platform"] = parse_token(run("chip"))
     facts["sensor"] = parse_token(run("sensor"))
-    # A key at majestic's default is not in /etc/majestic.yaml (official firmware 2026-12): majestic says its value.
-    video_keys = ("videoCodec", "videoSize", "videoFps", "videoBitrate", "videoGop")
-    read = {k: run(k) for k in video_keys}
-    video = majestic_config.fill(
-        {k: (0, text) if text.strip() else (1, "") for k, text in read.items()},
-        {k: READ_ONLY_COMMANDS[k] for k in video_keys},
-        session,
-    )
-    facts["video"] = parse_video(*(video[k][1] for k in video_keys))
     # "" = the camera sends to nobody (no «outgoing:» section: it forgot at power-off).
     facts["push"] = camera_outgoing.parse(run("outgoing"))["target"]
     return facts

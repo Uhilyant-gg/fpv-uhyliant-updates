@@ -13,7 +13,6 @@ class UiLanguagePolicyTests(unittest.TestCase):
             for name in (
                 "ReportsPanel.qml",
                 "DataTransferPanel.qml",
-                "FirmwareCenter.qml",
                 "UpdatePanel.qml",
                 "DevicesPanel.qml",
                 "Main.qml",
@@ -27,23 +26,6 @@ class UiLanguagePolicyTests(unittest.TestCase):
 
     def hover_hint_count(self, source):
         return len(re.findall(r"\bHoverHint\s*\{", source))
-
-    def test_firmware_surface_is_ukrainian(self):
-        source = self.sources["FirmwareCenter.qml"]
-        visible = self.visible(source)
-        for text in ("Прошивка камери", "Перевірити оновлення", "Оновити камеру"):
-            self.assertIn(text, visible)
-        self.assertIn('advanced?"Сховати додатково":"Додатково"', source)
-        for obsolete in (
-            "FIRMWARE CENTER",
-            "IMAGE VERIFIED",
-            "PRE-CHECK APPROVED",
-            "EXECUTION PLAN READY",
-            "Expected SHA-256",
-            "Flash layout verified",
-            "Recovery path verified",
-        ):
-            self.assertNotIn(obsolete, visible)
 
     def test_devices_surface_core_copy_is_ukrainian(self):
         visible = self.visible(self.sources["DevicesPanel.qml"])
@@ -98,15 +80,6 @@ class UiLanguagePolicyTests(unittest.TestCase):
     def test_update_surface_has_delayed_help(self):
         # One button since 2026-12-04 (owner, after the UI audit): it explains itself.
         self.assertGreaterEqual(self.hover_hint_count(self.sources["UpdatePanel.qml"]), 1)
-
-    def test_firmware_surface_keeps_explanatory_copy(self):
-        visible = self.visible(self.sources["FirmwareCenter.qml"])
-        for expected in (
-            "Безпечне автоматичне оновлення OpenIPC-камери",
-            "Дані потрібні лише для цього сеансу й не зберігаються.",
-            "Це окремий експертний сценарій, не рекомендоване автоматичне оновлення.",
-        ):
-            self.assertIn(expected, visible)
 
     def test_devices_have_delayed_help(self):
         self.assertGreaterEqual(self.hover_hint_count(self.sources["DevicesPanel.qml"]), 8)

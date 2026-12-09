@@ -61,11 +61,10 @@ class Reflash(QObject):
 
     def __init__(self):
         super().__init__()
-        self.job, self.started, self.firmware = {}, [], []
+        self.job, self.started, self.keep = {}, [], False
 
-    def start(self, did, firmware="official", keep=False):
+    def start(self, did, keep=False):
         self.started.append(did)
-        self.firmware.append(firmware)
         self.keep = keep
         self.job = {"state": "working", "text": "Передаю прошивку на камеру…"}
         self.changed.emit()
@@ -98,7 +97,7 @@ def test_untrusted_camera_one_question_then_flash_prepare_video_home():
     assert add.shown and add.phase == "check" and prepare.driven == ["c1"]
     assert devices.items[0]["onboardingState"] == "found", "not on the home screen while only looked at"
     prepare.say("c1", "needs-flash")
-    assert add.asking and add.question.startswith("Якою прошивкою прошити камеру?")
+    assert add.asking and add.question == camera_add.QUESTION and "Uhiles" in add.question
     assert states(add) == {
         "check": "ok",
         "flash": "ask",
@@ -108,8 +107,8 @@ def test_untrusted_camera_one_question_then_flash_prepare_video_home():
         "home": "wait",
     }
     assert reflash.started == [], "nothing is wiped before the answer"
-    add.confirm("official")
-    assert add.phase == "flash" and reflash.started == ["c1"] and reflash.firmware == ["official"]
+    add.confirm()
+    assert add.phase == "flash" and reflash.started == ["c1"] and not reflash.keep
     assert "Передаю" in add.text
     reflash.finish(state="done", text="Камеру прошито")
     assert add.phase == "reboot" and devices.items[0]["onboardingState"] == "adding"
@@ -159,33 +158,18 @@ def test_a_camera_with_an_unknown_password_asks_for_a_reset_or_the_adapter():
     assert add.phase == "prepare" and devices.items[0]["onboardingState"] == "adding"
 
 
-def test_the_person_chooses_the_firmware_every_time(monkeypatch):
-    """Owner, 2026-12-07: «вибір прошивки має бути в "додати пристрій"», «поки кожного разу питає»."""
-    monkeypatch.setattr(camera_add.own_firmware, "pinned", lambda platform: {"version": "0.1.0-x"})
+def test_only_uhiles_is_offered_and_try_again_flashes_it_again():
+    """Owner, 2026-12-08: «залиш тільки нашу» — one question, no choice of firmware."""
     add, devices, prepare, reflash, now = make()
     add.start("c1")
     prepare.say("c1", "needs-flash")
-    assert add.choosesFirmware
-    add.confirm("uhyliant")
-    assert reflash.firmware == ["uhyliant"]
+    assert not hasattr(add, "choosesFirmware")
+    add.confirm()
+    assert reflash.started == ["c1"]
     reflash.finish(state="failed", text="Камера відмовилась записати прошивку, нічого не змінено: …")
     assert add.phase == "failed" and add.action == "retry" and "нічого не змінено" in add.text
     add.act()
-    assert reflash.firmware == ["uhyliant", "uhyliant"], "«Спробувати ще раз» keeps this add's choice"
-    add.close()
-    add.start("c1")
-    prepare.say("c1", "needs-flash")
-    assert add.choosesFirmware, "asked again: nothing remembered"
-    add.confirm()
-    assert reflash.firmware[-1] == "official"
-
-
-def test_without_an_image_of_ours_only_the_official_firmware_is_offered(monkeypatch):
-    monkeypatch.setattr(camera_add.own_firmware, "pinned", lambda platform: None)
-    add, devices, prepare, reflash, now = make()
-    add.start("c1")
-    prepare.say("c1", "needs-flash")
-    assert add.asking and not add.choosesFirmware
+    assert reflash.started == ["c1", "c1"]
 
 
 def test_a_camera_set_up_with_a_password_the_station_does_not_know_asks_for_a_reset():
@@ -495,23 +479,16 @@ def test_update_asks_once_then_flashes_the_same_family_and_keeps_the_camera_on_t
     add.update("c1")
     assert add.shown and add.updating and add.phase == "confirm"
     assert add.question == "Оновити прошивку камери до Uhiles v0.2.1?" and "пропелери" in add.text
-    assert not add.choosesFirmware and reflash.started == []  # never by itself
+    assert reflash.started == []  # never by itself
     assert "check" not in states(add) and add.steps[0]["title"] == "Оновлення прошивки"
-    add.confirm("official")  # whatever the button says: the family on the camera (ours)
-    assert reflash.firmware == ["uhyliant"] and reflash.keep and add.phase == "flash"
+    add.confirm()
+    assert reflash.started == ["c1"] and reflash.keep and add.phase == "flash"
     reflash.finish(state="done", text="Камеру прошито")
     assert add.phase == "reboot" and prepare.driven == ["c1"]
     assert devices.items[0]["onboardingState"] == "ready"  # never «adding»: it stays on the home screen
     prepare.update = {}
     devices.prepared()
     assert add.phase == "done" and "Прошивку оновлено до Uhiles v0.2.1" in add.text
-
-
-def test_update_of_the_official_family_flashes_the_official_build():
-    add, devices, prepare, reflash, now = make_update({"family": "official", "label": "2.6.12.05-lite"})
-    add.update("c1")
-    add.confirm("uhyliant")
-    assert reflash.firmware == ["official"]
 
 
 def test_update_never_starts_while_the_drone_may_fly():

@@ -5,8 +5,8 @@ with one «Додати». The window then runs by itself, step after step:
 
   1. «Перевірка камери»  — camera_prepare reads the camera (the station's signed mark, its id);
   2. «Прошивка з нуля»   — only when the camera is not flashed by this station / its group: ONE question first,
-                          which firmware («Якою прошивкою прошити камеру?»: «Uhiles (тестова)» / «Офіційна OpenIPC»,
-                          asked every time, nothing remembered: owner, 2026-12-07), then camera_reflash over
+                          («Камеру буде прошито прошивкою Uhiles з нуля…»; Uhiles is the only firmware the station
+                          puts on a camera: owner, 2026-12-08), then camera_reflash over
                           the network; when that cannot work the window itself shows the adapter / programmer steps
                           (CameraFlashPanel) and goes on when the flashed camera is found;
   3. «Підготовка»       — camera_prepare: mark, own password, agent, guard, «forget», id (the camera reaches the home
@@ -40,7 +40,6 @@ import time
 from PySide6.QtCore import Property, QObject, QTimer, QUrl, Signal, Slot
 
 import camera_refind
-import own_firmware
 
 STEPS = (
     ("check", "Перевірка камери"),
@@ -50,8 +49,8 @@ STEPS = (
     ("video", "Перевірка відео"),
     ("home", "Камера на головному екрані"),
 )
-QUESTION = "Якою прошивкою прошити камеру? Усе на ній зітреться."
-QUESTION_ADAPTER = "Камеру буде прошито з нуля, все на ній зітреться. Продовжити?"
+QUESTION = "Камеру буде прошито прошивкою Uhiles з нуля, усе на ній зітреться. Продовжити?"
+QUESTION_ADAPTER = "Камеру буде прошито прошивкою Uhiles з нуля, все на ній зітреться. Продовжити?"
 PLATFORM = "ssc30kq"
 WAIT_S = 360.0  # after a flash: the camera writes it (1–3 min) and boots again
 CHECK_S = 90.0  # the first look at the camera
@@ -177,7 +176,6 @@ class CameraAdd(QObject):
         self._host = ""
         self._phase = ""  # check / confirm / flash / reboot / prepare / video / done / failed / adapter
         self._adapter_way = False  # the question leads to the adapter, not to the network flash
-        self._firmware = own_firmware.OFFICIAL  # what the person chose in this add (for «Спробувати ще раз»)
         self._skipped_flash = False
         self._flashed = False
         self._updating = False  # «Оновити»: a camera on the home screen gets the pinned build of its family
@@ -236,13 +234,6 @@ class CameraAdd(QObject):
         if self._updating and not self._adapter_way:
             return UPDATE_QUESTION.format(label=self._update_label or "нової версії")
         return QUESTION_ADAPTER if self._adapter_way else QUESTION
-
-    @Property(bool, notify=changed)
-    def choosesFirmware(self):
-        """The question offers «Uhiles (тестова)» beside «Офіційна OpenIPC» (network flash, our image pinned)."""
-        if self._updating:
-            return False  # the same family as on the camera: nothing to choose
-        return self._phase == "confirm" and not self._adapter_way and own_firmware.pinned(PLATFORM) is not None
 
     @Property(str, notify=changed)
     def text(self):
@@ -404,7 +395,6 @@ class CameraAdd(QObject):
         self._id, self._host, self._shown = device_id, str(item.get("host") or ""), True
         self._updating, self._update_label = False, ""
         self._skipped_flash = self._flashed = self._adapter_way = False
-        self._firmware = own_firmware.OFFICIAL
         self._claimed = self._copied = self._refound = False
         self._found_host = ""
         self._claim_host, self._claim_why = "", "claim"
@@ -430,7 +420,6 @@ class CameraAdd(QObject):
             return
         self._id, self._host, self._shown = device_id, str(item.get("host") or ""), True
         self._updating, self._update_label = True, str(update.get("label") or "")
-        self._firmware = own_firmware.OURS if update.get("family") == own_firmware.OURS else own_firmware.OFFICIAL
         self._skipped_flash = self._flashed = self._adapter_way = False
         self._claimed = self._copied = self._refound = False
         self._found_host = ""
@@ -446,9 +435,9 @@ class CameraAdd(QObject):
         return bool(armed_now()) if callable(armed_now) else False
 
     @Slot()
-    @Slot(str)
-    def confirm(self, firmware=own_firmware.OFFICIAL):
-        """«Uhiles (тестова)» / «Офіційна OpenIPC» (or «Так, прошити» on the adapter's way, always the official one)."""
+    def confirm(self):
+        """«Так, прошити» / «Оновити»: Uhiles, the only firmware the station puts on a camera (owner, 2026-12-08),
+        over the network or, on the adapter's way, through the adapter / programmer."""
         if self._phase != "confirm":
             return
         if self._adapter_way:
@@ -461,8 +450,7 @@ class CameraAdd(QObject):
                 return
             self._flash()
             return
-        self._firmware = firmware if firmware in own_firmware.CHOICES else own_firmware.OFFICIAL
-        if self._firmware == own_firmware.OURS and self._on_ours is not None:
+        if self._on_ours is not None:
             self._on_ours()
         self._flash()
 
@@ -610,9 +598,9 @@ class CameraAdd(QObject):
         self._found_host = ""
         self._set("flash")
         if self._updating:  # the camera's settings kept: its keys, id, mark come back with it (camera_reflash)
-            self._reflash.start(self._id, self._firmware, True)
+            self._reflash.start(self._id, True)
         else:
-            self._reflash.start(self._id, self._firmware)
+            self._reflash.start(self._id)
         self._update()
 
     def _prepare_now(self):

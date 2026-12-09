@@ -19,16 +19,13 @@ db.parent.mkdir(parents=True)
 c = sqlite3.connect(db)
 c.execute('CREATE TABLE devices(id TEXT PRIMARY KEY,name TEXT NOT NULL,type TEXT NOT NULL,host TEXT NOT NULL,port INTEGER NOT NULL,connection TEXT NOT NULL,notes TEXT NOT NULL,active INTEGER NOT NULL DEFAULT 0,identity_json TEXT NOT NULL DEFAULT "{}",last_observed_at INTEGER NOT NULL DEFAULT 0)')
 c.execute('CREATE TABLE streams(id TEXT PRIMARY KEY,device_id TEXT NOT NULL,name TEXT NOT NULL,kind TEXT NOT NULL,port INTEGER NOT NULL,path TEXT NOT NULL,protocol TEXT NOT NULL,enabled INTEGER NOT NULL DEFAULT 1)')
-c.execute('INSERT INTO devices VALUES(?,?,?,?,?,?,?,?,?,?)', ('c1', 'Квадрик', 'OpenIPC', '192.168.1.10', 80, 'Network', '', 0, json.dumps({'onboardingState': 'ready', 'prepared': {'v': 1, 'password': 'own', 'agent': True, 'guard': True, 'video': True}}), 0))
+import firmware_pin  # a camera on Uhiles prepared by this station: nothing to wait for
+PREPARED = {'v': 3, 'ours': True, 'password': 'key', 'agent': True, 'guard': True, 'video': True, 'flash': {'trust': 'own'}, 'fw': firmware_pin.TAG}
+c.execute('INSERT INTO devices VALUES(?,?,?,?,?,?,?,?,?,?)', ('c1', 'Квадрик', 'OpenIPC', '192.168.1.10', 80, 'Network', '', 0, json.dumps({'onboardingState': 'ready', 'prepared': PREPARED}), 0))
 c.execute('INSERT INTO streams VALUES(?,?,?,?,?,?,?,?)', ('s1', 'c1', 'Основний', 'main', 554, '/stream=0', 'rtsp', 1))
 c.commit(); c.close()
 
 import backend, updater_engine, connections_runtime, station_backup, traceback
-# The firmware catalog is never read from the internet here; the card's «Оновити» follows the rows.
-import types, openipc_firmware_acquisition as ofa
-ofa.threading = types.SimpleNamespace(Thread=lambda **k: types.SimpleNamespace(start=lambda: None))
-firmware_rows = []
-ofa.device_rows = lambda devices, catalog, ready: list(firmware_rows)
 # Changing a camera first makes an automatic backup, which needs the Windows secret store.
 station_backup.StationBackup._protect_change = lambda self: True
 original_station = backend.Station
@@ -88,7 +85,6 @@ def single_shot(delay, callback):
         add = context.contextProperty('cameraAdd')
         agent = root / 'uhagent'
         agent.write_bytes(b'agent')
-        prep._binary = agent  # the agent's build may be missing here: the card only needs «there is one»
         prep._note_update('c1', {'family': 'uhyliant', 'from': '0.2.0-a1261e7', 'to': '0.2.1-b', 'label': 'Uhiles v0.2.1'})
         prep.changed.emit()
         app.processEvents()

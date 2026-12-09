@@ -9,11 +9,8 @@ class DynamicUiLanguagePolicyTests(unittest.TestCase):
         names = (
             'video.py',
             'msp_runtime.py',
-            'firmware_center.py',
-            'firmware_executor.py',
             'camera_presets.py',
             'camera_preset_executor.py',
-            'post_flash_verify.py',
             'updater_engine.py',
             'pairing.py',
         )
@@ -42,23 +39,7 @@ class DynamicUiLanguagePolicyTests(unittest.TestCase):
         self.assertIn('MSP: відповідь із помилкою для команди', self.sources['msp_runtime.py'])
         self.assertNotIn('MSP error response for command', self.sources['msp_runtime.py'])
 
-    def test_firmware_dynamic_copy_is_ukrainian_without_changing_enum_values(self):
-        source = self.sources['firmware_center.py']
-        for obsolete in (
-            'Primary installation',
-            '"title":"Upgrade"',
-            '"title":"Unknown"',
-            'Firmware image не',
-            'Execution plan не',
-            'Destructive flashing',
-            'Plan prepared; hardware executor not attached',
-        ):
-            self.assertNotIn(obsolete, source)
-        for enum_value in ('"primary"', '"upgrade"', '"recovery-fullflash"'):
-            self.assertIn(enum_value, source)
-
-    def test_executor_user_messages_are_ukrainian_without_changing_states(self):
-        firmware = self.sources['firmware_executor.py']
+    def test_preset_executor_user_messages_are_ukrainian(self):
         preset = self.sources['camera_preset_executor.py']
         for obsolete in (
             'firmware operation',
@@ -73,30 +54,7 @@ class DynamicUiLanguagePolicyTests(unittest.TestCase):
             'verified hardware identity',
             'Post-preset verified hardware observation unavailable',
         ):
-            self.assertNotIn(obsolete, firmware + '\n' + preset)
-        for state in (
-            "'blocked'",
-            "'hardware-validation-pending'",
-            "'executing'",
-            "'reboot-pending'",
-            "'verified'",
-            "'applied-pending-verification'",
-        ):
-            self.assertIn(state, firmware + '\n' + preset)
-
-    def test_post_flash_details_are_ukrainian(self):
-        source = self.sources['post_flash_verify.py']
-        for obsolete in (
-            'Device rediscovered',
-            'Device not rediscovered',
-            'OpenIPC evidence',
-            'Platform/sensor',
-            'Observed firmware',
-            'Hardware identity',
-        ):
-            self.assertNotIn(obsolete, source)
-        self.assertIn('Пристрій повторно виявлено', source)
-        self.assertIn('Спостережувана прошивка', source)
+            self.assertNotIn(obsolete, preset)
 
     def test_camera_preset_dynamic_copy_is_ukrainian(self):
         source = self.sources['camera_presets.py']

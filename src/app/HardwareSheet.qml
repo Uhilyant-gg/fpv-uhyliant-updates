@@ -19,10 +19,6 @@ SideSheet {
                 decoder: player.decoder
                 telemetry: telemetryRuntime.fields
                 onCloseRequested: hardwarePopup.close()
-                onOpenFirmwareFor: function (deviceId) {
-                    hardwarePopup.close();
-                    w.openFirmwareFor(deviceId);
-                }
                 // «Пульт» is a line here (owner, 2026-12-05 «менше кнопок»): its ▸ opens the sticks and switches.
                 onOpenController: {
                     hardwarePopup.close();

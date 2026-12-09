@@ -13,22 +13,6 @@ app = QCoreApplication.instance() or QCoreApplication([])
 
 
 @pytest.mark.skipif(os.name == "nt", reason="the guard is a Linux (busybox) script for the camera")
-def test_scripts_are_valid_shell():
-    for text in (g.SCRIPT, g.INIT_SCRIPT):
-        assert subprocess.run(["sh", "-n"], input=text, text=True).returncode == 0
-
-
-def test_watchdog_rules_are_in_the_script():
-    s = g.SCRIPT
-    assert '[ "$armed" = 0 ] || continue' in s, "never restart or reboot while armed or unknown"
-    assert s.index('[ "$armed" = 0 ] || continue') > s.index("wlan0"), "Wi-Fi still follows ARM"
-    assert "date" not in s and "/proc/uptime" in s, "a wall-clock jump (NTP) never looks like silence"
-    assert "-lt 180" in s and "-ge 900" in s
-    assert '[ -f "$NOTE" ] || continue' in s, "no station since boot = nothing to do"
-    assert 'grep -q "dev wlan0"' in s, "Wi-Fi stays on when the station comes through it"
-
-
-@pytest.mark.skipif(os.name == "nt", reason="the guard is a Linux (busybox) script for the camera")
 def test_note_runs_on_a_shell(tmp_path):
     cmd = g.note_command(True).replace(g.NOTE, str(tmp_path / "note"))
     subprocess.run(["sh", "-c", cmd], check=True, env={"SSH_CLIENT": "10.0.0.5 5000 22", "PATH": "/usr/bin:/bin"})
@@ -40,22 +24,11 @@ def test_note_runs_on_a_shell(tmp_path):
     assert "armed=u" in g.note_command(None) and "armed=0" in g.note_command(False)
 
 
-@pytest.mark.skipif(os.name == "nt", reason="the guard is a Linux (busybox) script for the camera")
-def test_install_writes_the_same_script(tmp_path):
-    line = g.install_commands()[0].replace(g.GUARD, str(tmp_path / "uhguard"))
-    subprocess.run(["sh", "-c", line], check=True)
-    assert (tmp_path / "uhguard").read_text() == g.SCRIPT
-
-
-def test_the_camera_forgets_the_station_at_power_on():
-    """The early boot script clears the station's address."""
-    assert "S01" in g.FORGET, "before the network (S40) and the video"
-    assert g.OUTGOING_CLEAR in g.FORGET_SCRIPT, "majestic's whole «outgoing:» section goes (outgoing.servers)"
-    assert "peers.d" not in g.FORGET_SCRIPT, "no ZeroTier (removed 2026-12-08)"
-    lines = g.install_commands()
-    assert any(g.FORGET in line and g.FORGET_SCRIPT in line for line in lines)
-    assert f"chmod 755 {g.FORGET}" in lines
-    report = {line["name"]: line["ok"] for line in g.check_report({"forget": (0, g.FORGET_MD5)})}
+def test_the_forget_script_is_checked_never_installed():
+    """Uhiles carries uhguard and S01uhforget in its image (2026-12-08): the station only looks at them."""
+    assert "S01" in g.FORGET, "before the network and the video"
+    assert not hasattr(g, "install_commands") and not hasattr(g, "FORGET_SCRIPT")
+    report = {line["name"]: line["ok"] for line in g.check_report({"forget": (0, "yes")})}
     assert report["Забування після вимкнення"] is True
     assert {line["name"]: line["ok"] for line in g.check_report({})}["Забування після вимкнення"] is False
 
@@ -147,9 +120,9 @@ def test_check_report():
     answers = {
         "os-release": (0, "2.6.03.01"),
         "/overlay": (0, "/dev/mtdblock5 5120 3000 2120 59% /overlay"),
-        "pidof majestic": (0, "812"),
-        "uhforget": (0, g.FORGET_MD5),
-        "md5sum": (0, f"{g.SCRIPT_MD5}\n933"),
+        "pidof waybeam": (0, "812"),
+        "uhforget": (0, "yes"),
+        "pidof uhguard": (0, "933"),
         "dmesg": (1, "0"),
         "ipcinfo": (0, "61.5"),
         "/proc/uptime": (0, "7260"),
@@ -159,7 +132,7 @@ def test_check_report():
     assert guard.reportText == "✓ Камера в порядку"
     names = [line["name"] for line in guard.report]
     assert names[:4] == ["Прошивка", "Вільне місце", "Відео-сервіс", "Сторож камери"]
-    answers["pidof majestic"] = (1, "")
+    answers["pidof waybeam"] = (1, "")
     answers["dmesg"] = (0, "3")
     guard.check()
     assert guard.reportText.startswith("⚠") and "Відео-сервіс" in guard.reportText and "помилок: 3" in guard.reportText
@@ -169,58 +142,6 @@ def test_unknown_stays_unknown():
     lines = g.check_report({})
     assert {line["name"]: line["ok"] for line in lines}["Прошивка"] is None
     assert {line["name"]: line["ok"] for line in lines}["Пам’ять камери"] is None
-
-
-def _run_guard(tmp_path, age, armed, station="10.0.0.5", route="dev eth0", loops=2, default="dev eth0"):
-    """Runs the real script for a few rounds with reboot/ifconfig/ip/logger replaced by recorders."""
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir(exist_ok=True)
-    log = tmp_path / "log"
-    for name in ("reboot", "ifconfig", "logger", "ifdown", "ifup", "sync"):
-        (bin_dir / name).write_text(f'#!/bin/sh\necho "{name} $*" >> {log}\n')
-        (bin_dir / name).chmod(0o755)
-    (bin_dir / "ip").write_text(
-        f'#!/bin/sh\nif [ "$3" = default ]; then echo "default via x {default}"; else echo "{station} via x {route}"; fi\n'
-    )
-    (bin_dir / "ip").chmod(0o755)
-    (bin_dir / "sleep").write_text(
-        f'#!/bin/sh\nn=$(cat {tmp_path}/n 2>/dev/null || echo 0); n=$((n+1)); echo $n > {tmp_path}/n; [ $n -gt {loops} ] && kill $PPID; exit 0\n'
-    )
-    (bin_dir / "sleep").chmod(0o755)
-    note = tmp_path / "note"
-    uptime = tmp_path / "uptime"
-    uptime.write_text("5000.42 100.00\n")
-    note.write_text(f"at={5000 - age}\narmed={armed}\nstation={station}\n")
-    script = g.SCRIPT.replace(g.NOTE, str(note)).replace("/sys/class/net/wlan0", str(tmp_path))
-    script = script.replace(g.UPTIME, str(uptime))
-    script = script.replace("/etc/init.d/S40network", str(tmp_path / "none"))
-    subprocess.run(["sh", "-c", script], env={"PATH": f"{bin_dir}:/usr/bin:/bin"}, timeout=20)
-    return log.read_text() if log.exists() else ""
-
-
-@pytest.mark.skipif(os.name == "nt", reason="the guard is a Linux (busybox) script for the camera")
-def test_guard_behaviour(tmp_path):
-    import shutil
-
-    def fresh(name):
-        d = tmp_path / name
-        d.mkdir()
-        return d
-
-    assert _run_guard(fresh("ok"), 30, 0).strip() == "", "fresh note: nothing happens"
-    out = _run_guard(fresh("net"), 200, 0)
-    assert "ifdown" in out and "reboot" not in out and out.count("ifdown") == 1, "3 min: network once"
-    assert "reboot" in _run_guard(fresh("boot"), 1000, 0)
-    out = _run_guard(fresh("armed"), 1000, 1)
-    assert "reboot" not in out and "ifdown" not in out, "armed: never"
-    assert "ifconfig wlan0 down" in out, "armed: Wi-Fi off"
-    out = _run_guard(fresh("viawifi"), 10, 1, route="dev wlan0")
-    assert "ifconfig" not in out, "the station comes through Wi-Fi: keep it"
-    out = _run_guard(fresh("ztwifi"), 10, 1, route="dev zt0", default="dev wlan0")
-    assert "ifconfig" not in out, "ZeroTier rides on Wi-Fi (default route): keep it"
-    out = _run_guard(fresh("unknown"), 1000, "u")
-    assert "reboot" not in out and "ifdown" not in out and "ifconfig" not in out, "unknown = maybe armed"
-    shutil.rmtree(tmp_path / "ok")
 
 
 def test_reboot_only_on_the_ground():

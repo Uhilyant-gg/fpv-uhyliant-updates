@@ -22,7 +22,7 @@ import zlib
 PATH = "/vcam/firmware.tgz"
 PATH_OWN = "/vcam/firmware-uhyliant.tgz"
 PLATFORM = "ssc30kq"
-OFFICIAL, OURS = "official", "uhyliant"  # own_firmware.OFFICIAL / OURS
+OFFICIAL, OURS = "official", "uhyliant"  # the factory state; own_firmware.OURS = Uhiles
 NAMES = {OFFICIAL: b"Linux-virtual-ssc30kq", OURS: b"Linux-virtual-uhyliant"}
 
 

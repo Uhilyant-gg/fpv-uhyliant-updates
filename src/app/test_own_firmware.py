@@ -19,10 +19,9 @@ class Vault:
         self.data[key] = bytes(value)
 
 
-def test_labels_name_both_choices():
-    assert own_firmware.CHOICES == ("official", "uhyliant")
-    assert own_firmware.LABELS["uhyliant"] == "Uhiles (тестова)"
-    assert not hasattr(own_firmware, "FirmwareChoice"), "asked every time, never remembered (owner, 2026-12-07)"
+def test_only_uhiles_is_left():
+    assert own_firmware.OURS == "uhyliant"
+    assert not hasattr(own_firmware, "OFFICIAL") and not hasattr(own_firmware, "CHOICES"), "owner, 2026-12-08"
 
 
 def test_is_ours_reads_the_release_mark():
@@ -50,7 +49,7 @@ def test_release_ok_takes_only_the_pinned_version_of_ours(monkeypatch):
     monkeypatch.setattr(own_firmware.firmware_pin, "OWN", {"ssc30kq": {"version": "0.1.0-8a30714"}})
     assert own_firmware.firmware_pin.release_ok(ours)
     assert not own_firmware.firmware_pin.release_ok(ours.replace("8a30714", "1234567"))
-    assert own_firmware.firmware_pin.release_ok('OPENIPC_VERSION="2.6.12.05-lite"\n')  # the official pin still is
+    assert not own_firmware.firmware_pin.release_ok('OPENIPC_VERSION="2.6.12.05-lite"\n')  # only Uhiles (2026-12-08)
 
 
 def test_reflash_with_ours_writes_the_station_key_and_id_before_the_flash(tmp_path, monkeypatch):
@@ -87,7 +86,7 @@ def test_reflash_with_ours_writes_the_station_key_and_id_before_the_flash(tmp_pa
         run_async=False,
         sleep=lambda s: None,
     )
-    reflash.start("c1", "uhyliant")
+    reflash.start("c1")
     assert fetched == ["ssc30kq"] and reflash.stateFor("c1")["state"] == "done"
     env = next(c for c in camera.ran if c.startswith("fw_setenv uh_keys"))
     assert key.public_line() in env and "uh_id 'c1'" in env
@@ -118,7 +117,7 @@ def test_an_update_of_ours_to_ours_keeps_the_overlay(tmp_path, monkeypatch):
             sleep=lambda s: None,
         )
         reflash._acq.fetch_own = lambda platform: str(reflash._acq.path)
-        reflash.start("c1", "uhyliant")
+        reflash.start("c1")
         assert reflash.stateFor("c1")["state"] == "done"
         return camera
 
@@ -151,7 +150,7 @@ def test_reflash_with_ours_stops_without_a_station_key(tmp_path, monkeypatch):
         ssh_key=station_ssh_key.StationSshKey(Off()),
         run_async=False,
     )
-    reflash.start("c1", "uhyliant")
+    reflash.start("c1")
     assert reflash.stateFor("c1")["state"] == "failed" and "ключа" in reflash.stateFor("c1")["text"]
     assert not any("sysupgrade" in c for c in camera.ran)
 
@@ -175,7 +174,7 @@ def test_a_camera_with_ours_is_marked_and_checked_but_nothing_is_installed(tmp_p
     assert prepared["ours"] and prepared["password"] == "key" and prepared["flash"]["trust"] == "own"
     assert prepared["video"] and prepared["agent"] and prepared["guard"]
     assert passwords.calls == [], "no password is set on our firmware"
-    assert not tfm.installed(camera) and own_firmware_check_ran(camera)
+    assert own_firmware_check_ran(camera)
 
 
 def test_our_image_with_the_id_from_its_first_start_is_still_taken_as_wiped(tmp_path, monkeypatch):
@@ -361,6 +360,6 @@ def test_reflash_with_ours_takes_the_virtual_camera_s_image_of_ours(tmp_path, mo
         run_async=False,
         sleep=lambda s: None,
     )
-    reflash.start("c1", "uhyliant")
+    reflash.start("c1")
     assert asked == [("192.168.1.10", True)] and reflash.stateFor("c1")["state"] == "done"
     assert any(c.startswith("fw_setenv uh_keys") for c in camera.ran), "our image still gets the station's key"

@@ -31,11 +31,6 @@ def full():
         "cat /etc/os-release": RELEASE,
         "cat /proc/mtd": MTD,
         "df -k /overlay": DF,
-        "cli -g .video0.codec": "h265\n",
-        "cli -g .video0.size": "1920x1080\n",
-        "cli -g .video0.fps": "60\n",
-        "cli -g .video0.bitrate": "4096\n",
-        "cli -g .video0.gopSize": "1\n",
         ci.READ_ONLY_COMMANDS["chip"]: "gk7205v300\n",
         "ipcinfo --short-sensor": "imx307\n",
         ci.READ_ONLY_COMMANDS["ircut"]: "78\n79\n",
@@ -55,7 +50,6 @@ def test_reads_every_fact():
         "version": "2.5.06.12",
         "platform": "gk7205v300",
         "sensor": "imx307",
-        "video": {"codec": "h265", "size": "1920x1080", "fps": 60, "bitrateKbps": 4096, "gopS": 1},
         "push": "udp://93.170.12.5:5600",
         "ircutPins": [78, 79],
     }
@@ -74,34 +68,8 @@ def test_unknown_answers():
     session = Session({"cat /proc/mtd": "garbage", "df -k /overlay": "nothing"})
     facts = ci.read_facts(session)
     assert facts["flashMb"] == 0 and facts["freeKb"] == 0 and facts["ipv6"] == []
-    assert facts["video"] == {}, "a camera without majestic's cli gives no video settings"
     assert not any("zerotier" in c for c in session.commands), "no ZeroTier (removed 2026-12-08)"
     assert ci.summary(facts) == ""
-
-
-def test_official_firmware_2026_12_with_an_empty_majestic_yaml():
-    """The owner's SSC30KQ (2026-12-07): /etc/majestic.yaml empty (majestic on its defaults, cli -g answers nothing),
-    ``ipcinfo --chip-name`` says only «ssc33x»; U-Boot's soc and majestic's own API say the rest."""
-    import json
-
-    import majestic_config
-
-    answers = full()
-    for key in ("videoCodec", "videoSize", "videoFps", "videoBitrate", "videoGop"):
-        answers.pop(ci.READ_ONLY_COMMANDS[key])
-    answers[majestic_config.COMMAND] = json.dumps(
-        {"video0": {"codec": "h265", "size": "2560x1920", "fps": 20, "bitrate": 4096, "gopSize": 1.0}}
-    )
-    answers[ci.READ_ONLY_COMMANDS["chip"]] = "ssc30kq\n"
-    answers["cat /etc/os-release"] = (
-        "NAME=Buildroot\nID=buildroot\nVERSION_ID=2024.02.10\nOPENIPC_VERSION=2.6.12.05\nBUILD_OPTION=lite\n"
-        "BUILD_ID=nightly-20261205-2ec49d0\n"
-    )
-    facts = ci.read_facts(Session(answers))
-    assert (facts["firmware"], facts["variant"], facts["version"]) == ("OpenIPC", "lite", "2.6.12.05")
-    assert facts["video"] == {"codec": "h265", "size": "2560x1920", "fps": 20, "bitrateKbps": 4096, "gopS": 1}
-    assert facts["platform"] == "ssc30kq"
-    assert ci.READ_ONLY_COMMANDS["chip"].startswith("fw_printenv -n soc"), "U-Boot's soc before ipcinfo's family"
 
 
 def test_link_local_and_private_ipv6_are_ignored():

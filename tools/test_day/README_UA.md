@@ -41,15 +41,3 @@ intra-refresh, кадр-інтервал, 60 к/с), на кожному кро�
 python tools\test_day\motion.py --host 192.168.1.10 --steps base,noflicker,exp8,exp4,exp2
 python tools\test_day\motion.py --host 192.168.1.10 --restore .\motion-20261210-101500
 ```
-
-## Наша прошивка проти офіційної (`tools/firmware_compare/compare.py`)
-
-Однакові заміри на камері з офіційною і з нашою прошивкою (план, блок «Наша прошивка проти офіційної»). На час замірів
-камера шле відео на цей ПК, потім її налаштування повертаються. Вхід на нашу прошивку — ключем станції з Windows
-(Credential Manager, лише в пам’яті), на офіційну — як у `collect.py`.
-
-```
-python tools\firmware_compare\compare.py measure --host 192.168.1.10 --kind official --label офіційна --out official.json
-python tools\firmware_compare\compare.py measure --host 192.168.1.10 --kind uhyliant --label наша --reboot --out ours.json
-python tools\firmware_compare\compare.py report official.json ours.json --out порівняння.html
-```

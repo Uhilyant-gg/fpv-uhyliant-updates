@@ -17,7 +17,6 @@ def build(rt):
         app,
         broadcast,
         camera_agent,
-        camera_audio,
         camera_features,
         camera_flash,
         camera_lost,
@@ -31,7 +30,6 @@ def build(rt):
         extra_windows,
         fc_link,
         flight_alerts,
-        fwsession,
         group,
         key_frame,
         link_doctor,
@@ -49,7 +47,6 @@ def build(rt):
         rt.app,
         rt.broadcast,
         rt.camera_agent,
-        rt.camera_audio,
         rt.camera_features,
         rt.camera_flash,
         rt.camera_lost,
@@ -63,7 +60,6 @@ def build(rt):
         rt.extra_windows,
         rt.fc_link,
         rt.flight_alerts,
-        rt.fwsession,
         rt.group,
         rt.key_frame,
         rt.link_doctor,
@@ -126,7 +122,6 @@ def build(rt):
             'preset': video_preset_runtime.label,
             'recording': dvr_runtime.recording,
             'windows': extra_windows.openCount,
-            'sound': camera_audio.playing,
             'autoReason': video_preset_runtime.autoReason,
         }
         if group.serverPingMs > 0:
@@ -349,7 +344,6 @@ def build(rt):
     from station_reports import StationReports
 
     station_reports = StationReports(DATA / 'reports', DATA / 'crash-reports', diagnostics=diag, version=VERSION)
-    station_reports.watch_firmware_session(fwsession)
     station_reports.watch_camera_flash(camera_flash)
     station_reports.watch_flight(black_box, link_doctor)
     group.reports = station_reports  # a failed group creation leaves its real reason there
@@ -380,7 +374,6 @@ def build(rt):
         starlink_dish,
         camera_features,
         arm_block,
-        camera_audio,
         black_box,
         link_test,
         station_reports,

@@ -2,7 +2,8 @@
 
 from typing import Any, Mapping
 
-from firmware_center import SUPPORTED_PROFILES
+# The cameras the station can flash with Uhiles (firmware_pin.OWN) and fly.
+SUPPORTED_PROFILES = {"ssc30kq-imx335": {"platform": "ssc30kq", "sensor": "imx335"}}
 
 
 def camera_onboarding(candidate: Mapping[str, Any] | None) -> dict[str, Any]:

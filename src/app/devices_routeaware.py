@@ -485,40 +485,6 @@ class RouteAwareDevices(LegacyDevices):
         item = next((x for x in self._items if x.get("id") == did), {})
         return item.get("onboardingState") in ("ready", "adding", "pending-firmware", "pending-video")
 
-    @Slot(str, "QVariantMap", result=bool)
-    def completeFirmwareOnboarding(self, device_id, verification):
-        if not isinstance(verification, dict) or verification.get("ok") is not True:
-            return False
-        existing = next((device for device in self._items if device.get("id") == device_id), None)
-        identity = verification.get("identity")
-        if not existing or not isinstance(identity, dict):
-            return False
-        before = existing.get("openipcIdentity") or {}
-        observed = normalize_openipc_identity(identity, identity.get("evidence", []))
-        if (
-            observed.get("verified") is not True
-            or str(observed.get("platform") or "").strip().lower() != str(before.get("platform") or "").strip().lower()
-            or str(observed.get("sensor") or "").strip().lower() != str(before.get("sensor") or "").strip().lower()
-            or not observed.get("firmware")
-        ):
-            return False
-        rediscovered_host = _safe_private_host(verification.get("rediscoveredHost") or existing.get("host"))
-        if not rediscovered_host:
-            return False
-        streams = verification.get("streams") if isinstance(verification.get("streams"), list) else []
-        assessed = camera_onboarding({"openipc": True, "identity": observed, "streams": streams})
-        state = assessed["state"] if assessed["ready"] else "pending-video"
-        return bool(
-            self.saveDiscoveredCamera(
-                existing.get("name") or "",
-                rediscovered_host,
-                observed,
-                streams,
-                state,
-                device_id,
-            )
-        )
-
     @Slot(str, str, str, int, str, result=bool)
     def updateDevice(self, did, name, host, port, notes):
         name = name.strip()

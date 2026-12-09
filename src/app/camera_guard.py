@@ -1,7 +1,7 @@
 """Our small guard on the camera (owner, 2026-12-03, from the R2D2 list: items 10, 15, 16).
 
-A busybox shell script, installed and kept up to date by the station itself over SSH (official OpenIPC +
-our add-ons, nothing for the pilot to do), started at boot:
+A busybox shell script in Uhiles' image (/usr/bin/uhguard, fpv-uhyliant-firmware), started at boot; the station
+leaves it notes and asks it for a report:
 
 * 10 — the network watchdog: while the station talks to the camera it leaves a note on it every 20 s and
   at once when the arm state changes (``/tmp/uh_station``: armed 1 / 0 / u = unknown, the station's
@@ -11,18 +11,16 @@ our add-ons, nothing for the pilot to do), started at boot:
   never rebooted in a loop.
 * 16 — Wi-Fi off after ARM: the camera's Wi-Fi is switched off while armed (less heat and radio noise near
   the video), unless the station or the camera's default route goes through that Wi-Fi; back on after disarm.
-* the camera forgets the operator at power-on (owner, 2026-12-05, option «А»): an early boot script clears the
-  station's address from the video settings (the station writes it again after every connection). What stays on
-  the camera: its own password.
+* the camera forgets the operator at power-on (owner, 2026-12-05, option «А»): an early boot script (S01uhforget in
+  the image) clears the station's address from the video settings (the station writes it again after every
+  connection).
 * 15 — a read-only integrity check on request («Обладнання» → «Камера» → «⋯» → «Перевірити камеру»):
   firmware, free space, video service, our guard, file system errors, temperature.
 
-The C camera agent (DELIVERY_ROADMAP P0.12) takes these over later; until then this stays tiny and safe.
 """
 
 from __future__ import annotations
 
-import hashlib
 import re
 import threading
 import time
@@ -30,7 +28,6 @@ import time
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
 import camera_journal
-import camera_outgoing
 import camera_temp
 
 NOTE_EVERY_MS = 20000
@@ -44,74 +41,6 @@ FORGET = "/etc/init.d/S01uhforget"
 NOTE = "/tmp/uh_station"
 UPTIME = "/proc/uptime"  # seconds since boot: never jumps, unlike `date +%s`
 
-SCRIPT = f"""#!/bin/sh
-# FPV Uhyliant camera guard (installed by the station; do not edit, the station rewrites it).
-# with {FORGET} v1
-NOTE={NOTE}
-net_done=0
-wifi_off=0
-while true; do
-  sleep 10
-  [ -f "$NOTE" ] || continue
-  now=$(cut -d. -f1 {UPTIME})
-  seen=$(sed -n 's/^at=//p' "$NOTE")
-  armed=$(sed -n 's/^armed=//p' "$NOTE")
-  station=$(sed -n 's/^station=//p' "$NOTE")
-  [ -n "$seen" ] && [ -n "$now" ] || continue
-  age=$((now - seen))
-  [ $age -lt 0 ] && age=0
-  # 16: Wi-Fi off while armed, unless the station or the default route comes through it.
-  if [ -d /sys/class/net/wlan0 ]; then
-    via_wifi=0
-    [ -n "$station" ] && ip route get "$station" 2>/dev/null | grep -q "dev wlan0" && via_wifi=1
-    ip route show default 2>/dev/null | grep -q "dev wlan0" && via_wifi=1
-    if [ "$armed" = 1 ] && [ $via_wifi = 0 ] && [ $wifi_off = 0 ]; then
-      ifconfig wlan0 down && wifi_off=1 && logger -t uhguard "wifi off: armed"
-    elif [ "$armed" = 0 ] && [ $wifi_off = 1 ]; then
-      ifconfig wlan0 up && wifi_off=0 && logger -t uhguard "wifi on: disarmed"
-    fi
-  fi
-  # 10: the network watchdog, only when the last note said "not armed" (0): armed (1) or unknown (u) =
-  # maybe in the air, never.
-  [ "$armed" = 0 ] || continue
-  if [ $age -lt {RESTART_NET_S} ]; then net_done=0; continue; fi
-  if [ $age -ge {REBOOT_S} ]; then
-    logger -t uhguard "no station for $age s: reboot"
-    rm -f "$NOTE"; sync; reboot; exit 0
-  fi
-  if [ $net_done = 0 ]; then
-    net_done=1
-    logger -t uhguard "no station for $age s: network restart"
-    if [ -x /etc/init.d/S40network ]; then /etc/init.d/S40network restart; else ifdown -a; ifup -a; fi
-  fi
-done
-"""
-
-INIT_SCRIPT = f"""#!/bin/sh
-case "$1" in
-  start) start-stop-daemon -S -b -q -x {GUARD} ;;
-  stop) killall uhguard 2>/dev/null ;;
-  restart) killall uhguard 2>/dev/null; sleep 1; start-stop-daemon -S -b -q -x {GUARD} ;;
-esac
-"""
-
-OUTGOING_CLEAR = camera_outgoing.CLEAR_COMMAND
-# Before the network and the video start: nothing that leads to the operator survives a power-off.
-FORGET_SCRIPT = f"""#!/bin/sh
-# FPV Uhyliant: the camera forgets where the station is (installed by the station; do not edit).
-case "$1" in
-  start)
-    # The station's address for the video: the station writes it again after every connection.
-    # majestic's outgoing.servers (2026-08+): no «outgoing:» section = the camera publishes nowhere.
-    {OUTGOING_CLEAR}
-    rm -f {NOTE}
-    ;;
-esac
-"""
-FORGET_MD5 = hashlib.md5(FORGET_SCRIPT.encode()).hexdigest()
-
-SCRIPT_MD5 = hashlib.md5(SCRIPT.encode()).hexdigest()
-
 
 def note_command(armed: bool | None) -> str:
     """The station's note: armed 1 / 0 / u (unknown); the camera fills in its uptime and the station's address."""
@@ -122,27 +51,15 @@ def note_command(armed: bool | None) -> str:
     )
 
 
-def install_commands() -> list[str]:
-    return [
-        f"cat > {GUARD} <<'UHGUARD_EOF'\n{SCRIPT}UHGUARD_EOF",
-        f"chmod 755 {GUARD}",
-        f"cat > {INIT} <<'UHGUARD_EOF'\n{INIT_SCRIPT}UHGUARD_EOF",
-        f"chmod 755 {INIT}",
-        f"cat > {FORGET} <<'UHGUARD_EOF'\n{FORGET_SCRIPT}UHGUARD_EOF",
-        f"chmod 755 {FORGET}",
-        f"{INIT} restart",
-    ]
-
-
 CHECK_COMMANDS = {
-    "release": "sed -n 's/^OPENIPC_VERSION=//p;s/^BUILD_ID=//p' /etc/os-release | head -1",
+    "release": "sed -n 's/^PRETTY_NAME=//p' /etc/os-release | tr -d '\"' | head -1",
     "overlay": "df -k /overlay 2>/dev/null | tail -1",
-    "majestic": "pidof majestic waybeam",  # Waybeam on our firmware
-    "guard": f"md5sum {GUARD} 2>/dev/null | cut -d' ' -f1; pidof uhguard",
+    "majestic": "pidof waybeam",
+    "guard": "pidof uhguard",
     "fsErrors": "dmesg 2>/dev/null | grep -ciE 'squashfs error|jffs2.*(error|crc)|ubifs.*error|I/O error'",
     "temp": camera_temp.COMMAND,
     "uptime": "cut -d. -f1 /proc/uptime",
-    "forget": f"md5sum {FORGET} 2>/dev/null | cut -d' ' -f1",
+    "forget": f"[ -x {FORGET} ] && echo yes",
 }
 
 
@@ -170,19 +87,18 @@ def check_report(answers: dict) -> list[dict]:
     lines.append(
         {"name": "Відео-сервіс", "ok": bool(code_ok and pid), "text": "працює" if code_ok and pid else "не працює"}
     )
-    _, guard = _ok(answers.get("guard"))
-    rows = guard.splitlines()
-    guard_ok = bool(rows) and rows[0] == SCRIPT_MD5 and len(rows) > 1
+    code_ok, guard = _ok(answers.get("guard"))
+    guard_ok = bool(code_ok and guard)
     lines.append(
         {"name": "Сторож камери", "ok": guard_ok, "text": "працює" if guard_ok else "не встановлено або зупинено"}
     )
     _, forget = _ok(answers.get("forget"))
-    forget_ok = forget == FORGET_MD5
+    forget_ok = forget == "yes"
     lines.append(
         {
             "name": "Забування після вимкнення",
             "ok": forget_ok,
-            "text": "увімкнено" if forget_ok else "не встановлено (станція поставить сама на землі)",
+            "text": "увімкнено" if forget_ok else "немає (перепрошийте камеру)",
         }
     )
     _, errors = _ok(answers.get("fsErrors"))

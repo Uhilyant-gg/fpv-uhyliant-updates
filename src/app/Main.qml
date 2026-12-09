@@ -225,13 +225,9 @@ ApplicationWindow {
         devicesModel.clearActive();
         streamWorkspace.autoSelect();
     }
+    // A camera that needs firmware: «Пристрої» → «Додати» flashes Uhiles (the only firmware, owner 2026-12-08).
     function openFirmwareFor(deviceId) {
-        devices.close();
-        firmwarePopup.open();
-        Qt.callLater(function () {
-            if (firmwarePanelLoader.item)
-                firmwarePanelLoader.item.selectDevice(deviceId);
-        });
+        devices.open();
     }
     function openOsdSettings() {
         if (!osdSettingsLoader.active) {
@@ -372,7 +368,6 @@ ApplicationWindow {
         linkDoctor.setActive(linkWatchActive);
         controllerActions.setActive(linkWatchActive);
         starlinkDish.setActive(linkWatchActive);
-        cameraAudio.setActive(linkWatchActive);
         blackBox.setActive(linkWatchActive);
         windRuntime.setActive(linkWatchActive);
         mapTiles.setActive(linkWatchActive);
@@ -561,15 +556,6 @@ ApplicationWindow {
         }
     }
     Connections {
-        target: firmwareUpdateSession
-        function onChanged() {
-            var result = firmwareUpdateSession.result;
-            timelineRuntime.observe("camera-firmware", result.state);
-            if (result.state === "verified" && result.transaction.deviceId && result.verification.ok === true)
-                devicesModel.completeFirmwareOnboarding(result.transaction.deviceId, result.verification);
-        }
-    }
-    Connections {
         target: linkDiagnostics
         function onChanged() {
             timelineRuntime.observe("network", net.state === "ready" ? "ready" : (net.state === "degraded" ? "degraded" : (net.state === "error" || net.state === "stale" ? "lost" : "unknown")));
@@ -727,11 +713,6 @@ ApplicationWindow {
         enabled: w.osdMoving
         onActivated: w.finishOsdMove(false)
     }
-    Shortcut {
-        sequence: "M"
-        enabled: pages.currentIndex === 1
-        onActivated: cameraAudio.toggleMute()
-    }
     // − / + step the bitrate of the stream on the big screen (the flight bar's buttons left it, owner 2026-12-07).
     function stepBitrate(direction) {
         if (keysChannel >= 0 && !videoPresets.busy && !videoPresets.autoFor(keysChannel))
@@ -876,9 +857,6 @@ ApplicationWindow {
             onMinimizeRequested: w.showMinimized()
             onMaximizeToggleRequested: w.toggleMaximized()
             onMoveToScreenRequested: w.moveToNextScreen()
-            onOpenFirmwareFor: function (deviceId) {
-                w.openFirmwareFor(deviceId);
-            }
             onOpenStationSettings: w.openStationSettings("")
             onOpenVehicleSettings: w.openVehicleSettings("")
             onOpenService: w.openService("")
@@ -887,7 +865,6 @@ ApplicationWindow {
             onOpenFlights: flightsPopup.open()
             onOpenController: w.openStationSettings("controller")
             onOpenDevices: devices.open()
-            onOpenFirmware: w.openService("firmware")
             onOpenUpdate: updatePopup.open()
             onOpenDiagnostics: w.openService("diagnostics")
             onOpenTimeline: w.openService("timeline")
@@ -987,7 +964,6 @@ ApplicationWindow {
                 mainDetached: primaryDetached
                 canDetachMain: player.playbackState === MediaPlayer.PlayingState
                 onDetachMainRequested: primaryDetached = !primaryDetached
-                onOpenAudio: audioPopup.open()
                 osdArranging: w.osdMoving
                 onArrangeOsd: w.osdMoving ? w.finishOsdMove(true) : w.startOsdMove()
                 onOpenOsdSettings: w.openOsdSettings()
@@ -1012,21 +988,6 @@ ApplicationWindow {
                 contentItem: StreamSettingsPanel {
                     id: streamSettingsContent
                     onCloseRequested: streamSettingsPopup.close()
-                }
-            }
-            Popup {
-                id: audioPopup
-                objectName: "audioPopup"
-                x: streamsSidebar.width + 6
-                y: (flightBar.visible ? flightBar.height : 0) + 6
-                padding: 0
-                background: Rectangle {
-                    color: theme.glass
-                    border.color: theme.lineStrong
-                    radius: 12
-                }
-                contentItem: AudioPanel {
-                    onCloseRequested: audioPopup.close()
                 }
             }
             Popup {
@@ -1596,7 +1557,7 @@ ApplicationWindow {
     // tests): its file for the developer is the «Звіт» line in «Зв’язок».
     function openService(key) {
         if (key === "firmware") {
-            firmwarePopup.open();
+            devices.open();
             return;
         }
         connectionPopup.open();
@@ -2016,29 +1977,6 @@ ApplicationWindow {
                     anchors.fill: parent
                     anchors.margins: 16
                     onCloseRequested: starlinkPopup.close()
-                }
-            }
-        }
-    }
-    CenterPopup {
-        id: firmwarePopup
-        objectName: "firmwarePopup"
-        maxWidth: 900
-        maxHeight: 700
-        onAboutToShow: firmwarePanelLoader.active = true
-        onOpened: if (firmwarePanelLoader.item)
-            firmwarePanelLoader.item.activeDevice()
-        edge: theme.warn
-        contentItem: Loader {
-            id: firmwarePanelLoader
-            objectName: "firmwarePanelLoader"
-            anchors.fill: parent
-            active: false
-            sourceComponent: Component {
-                FirmwareCenter {
-                    anchors.fill: parent
-                    anchors.margins: 18
-                    onCloseRequested: firmwarePopup.close()
                 }
             }
         }

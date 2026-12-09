@@ -73,18 +73,8 @@ pings = []
 steps = []
 Metrics = make('Metrics', {'sent': 'QVariantMap'})
 Doctor = make('Doctor', {'details': 'QVariantMap', 'text': str, 'level': str, 'delaySplit': 'QVariantMap', 'advice': 'QVariantList'})
-mic = []
-Features = make('Features', {'features': 'QVariantMap', 'usbText': str, 'healthText': str, 'audioText': str, 'audioSupported': bool, 'micEnabled': bool,
-                             'softwareText': str, 'softwareUpdate': bool,
-                             'micRate': int, 'micVolume': int, 'message': str},
-                {'setMicEnabled': ((bool,), None, lambda self, v: mic.append(('on', v))),
-                 'setMicVolume': ((int,), None, lambda self, v: mic.append(('volume', v))),
-                 'setMicRate': ((int,), None, lambda self, v: mic.append(('rate', v)))})
-heard = []
-Audio = make('Audio', {'text': str, 'playing': bool, 'muted': bool, 'volume': int},
-             {'setMuted': ((bool,), None, lambda self, v: heard.append(('muted', v))),
-              'setVolume': ((int,), None, lambda self, v: heard.append(('volume', v))),
-              'toggleMute': ((), None, lambda self: heard.append('toggle'))})
+Features = make('Features', {'features': 'QVariantMap', 'usbText': str, 'healthText': str,
+                             'softwareText': str, 'softwareUpdate': bool})
 FcLink = make('FcLink', {'text': str, 'streaming': bool, 'manual': 'QVariantMap', 'bauds': 'QVariantList', 'ports': 'QVariantList', 'auditBusy': bool, 'uartAuditText': str},
                {'search': ((), None, lambda self: None), 'setManual': ((str, int, str), None, lambda self, p, b, pr: manual_set.append((p, b, pr)))})
 manual_set = []
@@ -128,12 +118,10 @@ props = dict(
     starlinkDish=Dish(available=True, status={'stateText': 'на зв’язку', 'latencyMs': 42, 'dropPct': 0.5, 'obstructedPct': 3.1, 'currentlyObstructed': False, 'downMbps': 85.3, 'upMbps': 12.4, 'alerts': ['антена перегріта, швидкість знижена']}, reason='', lastOutageCause='перешкода в небі (дерева, будівлі, корпус дрона)', safety={'blocked': False, 'text': '', 'progress': 0},
                      position={}, skyMap={'rows': 2, 'cols': 2, 'snr': [1.0, 0.1, -1.0, 0.8]}),
     cameraFeatures=Features(features={'usb': {'device': 'P2 Pro', 'enabled': True}, 'health': {'videoService': True, 'tempC': 61}}, healthText='відеосервіс працює · чип 61 °C · процесор 40 %', usbText='P2 Pro: камера кодує, потік на бічній панелі',
-                            audioText='мікрофон увімкнено · 8 кГц', audioSupported=True, micEnabled=True, micRate=8000, micVolume=60, message='',
                             softwareText='', softwareUpdate=False),
     fcLink=FcLink(text='дані надходять · MAVLink · порт ttyS2 · 57600 · ArduPilot', streaming=True, manual={}, bauds=[115200, 57600], ports=['/dev/ttyS2'], auditBusy=False, uartAuditText=''),
     cameraGuard=Guard(report=[{'name': 'Відео-сервіс', 'ok': True, 'text': 'працює'}, {'name': 'Пам’ять камери', 'ok': False, 'text': 'помилок: 3'}],
                       reportText='⚠ Пам’ять камери: помилок: 3', message='Перевірено о 12:00', busy=False),
-    cameraAudio=Audio(text='звук грає', playing=True, muted=False, volume=80),
     cameraMetrics=Metrics(sent={'0': 4000}),
     linkDoctor=Doctor(details={'internet': False, 'hasStream': True, 'lossPct': 2.5, 'jitterMs': 4.2, 'kbps': 3200, 'codec': 'H.265', 'keyframeS': 1.0}, text='', level='ok',
                       delaySplit={'channel': 29, 'pc': 100, 'total': 129, 'measured': False, 'words': 'Більша частина — цей ПК.'},
@@ -488,33 +476,17 @@ assert child(sl, 'starlinkLastOutage').property('text') == 'Останній о�
 assert 'відеосервіс працює · чип 61 °C · процесор 40 %' in value_texts(hw)
 assert 'дані надходять · MAVLink · порт ttyS2 · 57600 · ArduPilot' in value_texts(hw)
 assert hw.findChild(QObject, 'fcLinkPort') is None, 'the port by hand is in the camera settings on the home screen'
-assert 'P2 Pro: камера кодує, потік на бічній панелі' in value_texts(hw) and 'звук грає' in value_texts(hw)
-assert child(hw, 'hardwareAudio').property('visible') is True, 'a camera with sound has the line'
+assert 'P2 Pro: камера кодує, потік на бічній панелі' in value_texts(hw)
+assert hw.findChild(QObject, 'hardwareAudio') is None, 'no sound on Uhiles: no «Звук» line (2026-12-08)'
 
-audio = load('AudioPanel.qml')
-child(audio, 'audioRate16000').clicked.emit()
-assert mic == [('rate', 16000)], mic
-assert child(audio, 'audioRate8000').property('on') and not child(audio, 'audioRate48000').property('on')
-child(audio, 'audioPlay').clicked.emit()
-assert heard == [('muted', True)], heard
-assert not child(audio, 'audioState').property('visible'), 'minimal: nothing said while the sound plays'
-props['cameraFeatures']._v.update(audioSupported=False, micEnabled=False, audioText='у прошивці FPV звуку немає (потрібна Lite або Ultimate)')
-props['cameraAudio']._v.update(text='у прошивці FPV звуку немає (потрібна Lite або Ultimate)', playing=False)
-props['cameraFeatures'].changed.emit(); props['cameraAudio'].changed.emit(); app.processEvents()
-assert not child(audio, 'audioMic').property('visible') and not child(audio, 'audioPlay').property('visible')
-assert 'FPV' in child(audio, 'audioState').property('text') and child(audio, 'audioState').property('visible')
 # Setting up the flight screen: no simulation (owner, 2026-12-05) — the panels show the real camera's state.
 props['setupScreen']._v['active'] = True
 props['setupScreen'].changed.emit(); app.processEvents()
 assert child(bar, 'setupOsd').property('visible'), 'the OSD settings on the bar'
-assert not child(audio, 'audioPlay').property('visible'), 'no make-believe sound controls'
 props['extraWindows']._v.update(windows=[{'open': True, 'kind': 'video', 'streamId': 'thermal', 'number': 2, 'name': 'Кам 2', 'fps': 25, 'channel': 2}],
                                 sources=[{'id': 'thermal', 'name': 'Кам 2', 'kind': 'thermal', 'number': 2, 'slot': 0, 'channel': 2}])
 props['extraWindows'].changed.emit(); app.processEvents()
 assert bar.property('streamRows').toVariant()[1]['fps'] == 25, 'only the window count, nothing made up'
-assert child(hw, 'hardwareAudio').property('value') == props['cameraAudio']._v['text']
-# A camera without sound (our firmware, FPV build): no «Звук» line at all (2026-12-07).
-assert child(hw, 'hardwareAudio').property('visible') is False
 props['setupScreen']._v['active'] = False
 props['setupScreen'].changed.emit(); app.processEvents()
 assert not child(bar, 'setupOsd').property('visible')

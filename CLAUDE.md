@@ -207,70 +207,24 @@
   «Авто» default lowest frames 10 (owner: «аж до 10»); bench stage «lowfps» shows the cost (PR #315). Test day: tools/test_day/motion.py (exposure cap, anti-flicker, 3DNR,
   intra-refresh, GOP, 60 fps on the real SSC30KQ; plan section «Відео в русі»); D3D11VA on other video cards;
   CAS GPU cost on a weak laptop. Majestic keys: shared notes video-quality-majestic-keys.md.
-- NEW OFFICIAL OPENIPC FIRMWARE (owner chose «А», 2026-12-06; NOT released; NOT verified on hardware except the
-  read-only /metrics + redirect check): the owner's SSC30KQ came back from «Прошивка з нуля» as OpenIPC 2.6.12.05-lite
-  at 192.168.0.2 (DHCP, new MAC 02:37:f2:b2:ee:0d) with NO factory password: every page → /setup.html until a PERSON
-  accepts the Majestic EULA and sets the root password (never automated: the station never posts /setup). Now:
-  route_discovery reads chip AND sensor from /metrics nodename «ssc30kq-imx335» (old «openipc-ssc30kq»), majestic's
-  /metrics counters count as OpenIPC, setup_pending() = `/` 302 → setup.html (search: setupRequired); camera_prepare
-  state «needs-claim» (nothing installed; outside the window → «Пристрої»); «Додавання камери» step «Перше
-  налаштування камери» (camera_add phase claim): the station's password (camera_passwords.claim_password, pending in
-  Credential Manager BEFORE it is shown), «Скопіювати пароль», «Відкрити сторінку камери», polls, logs in by itself;
-  another password typed / a camera set up by someone else (no-access) → phase «reset»: reset it on its page (or
-  «Прошити через адаптер»), the station goes on by itself. Network flash: camera_refind writes a token
-  `fw_setenv uh_flash` (+ `ethaddr` only when U-Boot has none) before sysupgrade -n, pending flash keeps token+host;
-  after the flash, if the old address is silent ≥40 s the window looks in this PC's networks + mDNS
-  ssc30kq-imx335.local (unclaimed → claim there; old builds → token over SSH), the token read after login proves the
-  camera (another token → «інша камера»); the record takes the address, a «found» duplicate there is forgotten. A
-  fresh new-firmware camera = 2 claims (before the flash, then after it: the wipe removes the password; same station
-  password both times). Later updates: openipc_upgrade `sysupgrade -k -r` (no -n, settings kept). Preparation
-  VERSION 2 adds camera_fpv over `cli` (only keys the camera has; missing ones noted in prepared.fpv): video0 1280x720,
-  gopSize 1, fpv.enabled true, isp.slowShutter disabled; off (owner «так» to the whole list on the page «Камера
-  SSC30KQ: можливості й рішення», 2026-12-06): telemetry, OpenWall, P2P/NETIP, Telegram, Ntfy, MQTT, webrtc STUN,
-  ONVIF, JPEG/MJPEG, HLS, video1, auto-update, NTP (the station sets the clock: `date -u -s`); kept: watchdog, mDNS,
-  system.unsafe false. DONE next (NOT released, NOT verified on hardware): «Адреса станції» = majestic's
-  outgoing.servers (2026-08+; outgoing.enabled/server gone): camera_outgoing rewrites the whole «outgoing:» section of
-  /etc/majestic.yaml with awk (one udp entry, the station's; never depends on the camera's yaml-cli, which got list
-  support only in 2026-07 and cannot start a list), S01uhforget deletes the section (= publishes nowhere), the
-  inspector reads it (first enabled udp entry); overheat amber ≥80 °C / red ≥90 °C (camera_temp: ipcinfo --temp, else
-  /metrics node_hwmon_temp_celsius; flight alerts, «Обладнання», the agent's temp_cmd). LATER: presets with intra
-  refresh (video0.intraLine/intraQp) + slices (bench first). Found (wiki majestic-encoder-tuning, 2026-12-06): on
-  SigmaStar intraLine/intraQp/noiseLevel/refEnhance/refPred need fpv.enabled true, which ALSO turns off auto exposure
-  and white balance (userspace 3A); owner 2026-12-06 «Б»: KEEP fpv.enabled true — test day: sun→shade exposure on
-  the SSC30KQ (too dark / blown out = revisit); rtsp.naluSize
-  (1200) also sizes udp:// destinations; rtsp.keyframeOnSkip is TCP only. Virtual camera = the new firmware (no 12345, /setup.html stand-in, nodename, fw_setenv/U-Boot env kept across
-  flash/reset; console `налаштувати <пароль>`); e2e does both claims as «the person». NOT done: SSH key login (the
-  station's key onto the camera) — later. Test day: majestic key names vs /api/v1/config.schema.json, `cli` on the
-  new firmware, fw_setenv there, the claim with the real page, the owner's camera: reset on its page → claim → flash
-  with token → claim again.
-- CAMERA FIRMWARE IS PINNED (owner, 2026-12-06: «оберемо версію, яка нам підходе і будемо її ставити»; NOT
-  released): firmware_pin.PINNED per chip — SSC30KQ = OpenIPC 2.6.12.05-lite, release nightly-20261205-2ec49d0,
-  openipc.ssc30kq-nor-lite-split.tgz, SHA-256 c8a047ad… (from GitHub's release API). Network flash and UART/programmer
-  (fetch_package) take only it, straight from OpenIPC's release, refused on another SHA-256; the catalog's entries for a
-  pinned chip are replaced by the pin (a newer build only noted in acquisition.newer, never offered). Owner (same
-  day): «завжди ставиться наша перевірена версія, інші не приймаються» — «Підготовка камери» reads /etc/os-release
-  (firmware_pin.release_ok: OPENIPC_VERSION/BUILD_ID/GITHUB_VERSION + BUILD_OPTION) after the flash mark; another build
-  (even with our mark) = needs-flash, reason «Прошивка не перевірена…», the record leaves the home screen for
-  «Пристрої» («found», kept), «Додати» reflashes it with the pinned build (asks first, ground only, never by itself);
-  prepared["fw"] = firmware_pin.TAG (another pin → every camera checked again); the 5-minute check of a camera on the
-  home screen also reads os-release (updated by hand → off the home screen; never while armed, then after landing).
-  Owner: the program is only on his PC, in development — no migration of old records (delete and add again). The virtual camera's build
-  (2.6.virtual) counts only for a camera answering as virtual (port 8099). Camera rows: «Перевірена версія
-  2.6.12.05-lite» / «Прошивка не перевірена — перепрошийте». Test day: the real os-release fields on 2.6.12.05-lite.
-  UPDATE BY ONE PRESS (owner 2026-12-07 «Б»; NOT released, goes with 2.0.63; NOT verified on hardware): a trusted camera
-  (own/group mark) on an OLDER build of the pinned family (firmware_pin.update_for: ours by UHYLIANT_VERSION, official by
-  OPENIPC_VERSION + variant; a newer/foreign one = «Пристрої» as before) stays on the home screen: «Є нова прошивка vX ·
-  Оновити» (camera_prepare.blockFor state «update», flight blocked), red «Оновити» on the card / «⬆ Спершу оновіть
-  прошивку камери» → camera_add.update: ONE question (≈3 хв, без пропелерів), then sysupgrade WITHOUT -n (settings
-  kept: station keys, SSH host key, id, flash mark, WireGuard; camera_reflash.UPGRADE_KEEP; refused for room → once
-  with -n, uh_keys in U-Boot first), token in U-Boot → found at a new address (camera_refind) → «Підготовка» (pending
-  dropped when its own mark is back); never «adding»/«found», never while armed; not back in 4 min = «Камера не
-  повернулась…» + «Спробувати ще раз» on the card (looks again, never flashes twice). Video target + agent are set by
-  the station as at every start (S01uhforget clears them at boot anyway). Waybeam.json on the overlay shadows new image
-  defaults (black-box session). VIRTUAL_OWN = 0.1-virtual; e2e 10f: 0.0-virtual → «Оновити» → new address → ready,
-  video, agent.
-  Only cameras exist as device kinds now (a Pi etc. gets the same rule when added). A newer build = change the pin
-  after the virtual camera e2e + a test day on the real camera, released with the station.
+- ONLY UHILES (owner 2026-12-08: «видаляй … офіційну прошивку, залиш тільки нашу»; NOT released, NOT verified on
+  hardware): the station works only with Uhiles. Gone: «Офіційна OpenIPC» in «Додати» and its pin (firmware_pin = OWN
+  only; release_ok/update_for take only UHYLIANT_VERSION), the Majestic runtime (camera_fpv, majestic_config,
+  camera_audio + «Звук», the second stream / USB-encoder switching, «Прошивка камери» centre and its update session,
+  openipc_upgrade, hardware_e2e, tools/firmware_compare), the guard/forget install (they are in the image: only checked).
+  Kept only to flash Uhiles from another firmware: search (setupRequired, chip/sensor from /metrics), the claim on
+  /setup.html (camera_add phase claim, station password), network sysupgrade -n with the token (camera_refind),
+  UART/CH341A (both now write uh_keys + uh_id into U-Boot with the boot settings; firmware_download.FirmwareDownload
+  fetches only the pinned Uhiles image). Any non-Uhiles camera → «needs-flash» → «Пристрої» → «Додати» = ONE question
+  «Камеру буде прошито прошивкою Uhiles з нуля…». Pinned + «Оновити» by one press as before (older Uhiles stays on the
+  home screen, sysupgrade without -n). Camera ⚙ = the Uhiles view only. Left for a follow-up (dead for Uhiles, still
+  in the code): video_presets' CameraApi/cli, connections_runtime static/push/bind (official «Адреса станції»),
+  camera_setup.configure_push, camera_metrics HTTP polling, camera_night/key_frame majestic fallbacks, rtsp_udp pull,
+  camera_passwords (now only for the claim). The network flash writes no «Звіти» before/after report any more (adapter
+  flashing still does). Virtual camera: the official mode stays only as the factory state; e2e = claim → network flash
+  to Uhiles → the rest on Uhiles. Changelog line (add with the version bump): «Станція працює лише з прошивкою Uhiles:
+  камеру з іншою прошивкою (і з офіційною OpenIPC) «Додати» прошиває Uhiles — по мережі або через адаптер; вибору
+  «Офіційна OpenIPC», звуку камери й «Центру прошивки» більше немає.»
 - OWN FIRMWARE (owner, 2026-12-06; decisions taken; built only after the current PRs → release → test day): plan
   docs/OWN_FIRMWARE_PLAN_UA.md, owner page https://claude.ai/artifact/NpFy5pjnGXFJHKRfngd27s. Owner chose: straight
   to Waybeam, NO Majestic stage (1Б); password + station key + WireGuard via U-Boot env at flash, no person (3А);

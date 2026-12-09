@@ -1,9 +1,6 @@
-"""Our own camera firmware (docs/OWN_FIRMWARE_PLAN_UA.md) next to the official OpenIPC one.
-
-Owner, 2026-12-06: «вибір додаємо тимчасово, лише для порівняння»; 2026-12-07: the choice is asked in «Додавання
-камери» every time a camera is flashed from scratch (camera_add), nothing remembered, no station-wide setting and no
-«Перепрошити» on the camera's ⚙ (another firmware = delete the camera and add it again). Both pinned builds are
-accepted on the home screen.
+"""Uhiles, our own camera firmware (docs/OWN_FIRMWARE_PLAN_UA.md): the only firmware the station puts on a camera and
+works with (owner, 2026-12-08: «залиш тільки нашу»). A camera with any other firmware is flashed with it in
+«Додавання камери» (camera_add).
 
 Our image takes no password at all: before flashing it the station writes into the camera's U-Boot environment its
 own public SSH key (``uh_keys``) and the camera's id (``uh_id``); the camera's first start moves them into place and
@@ -17,9 +14,7 @@ import re
 import firmware_pin
 import station_ssh_key
 
-OFFICIAL, OURS = "official", "uhyliant"
-CHOICES = (OFFICIAL, OURS)
-LABELS = {OFFICIAL: "Офіційна OpenIPC", OURS: "Uhiles (тестова)"}
+OURS = "uhyliant"
 _ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 

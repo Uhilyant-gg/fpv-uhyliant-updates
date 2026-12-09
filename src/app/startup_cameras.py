@@ -163,11 +163,7 @@ def build(rt):
     camera_passwords.on_own = own_camera_password
     # A member of a group cannot set it: the group's server keeps the group's one password.
     camera_passwords.may_set_own = lambda: not (group._main_network() and group._account.mode == 'member')
-    # Our own camera firmware (own_firmware): the station's SSH key (cameras with ours take keys only). Which firmware
-    # a camera gets is asked in «Додавання камери» every time (owner, 2026-12-07).
-    from station_ssh_key import StationSshKey
-
-    station_ssh = StationSshKey(WindowsCredentialSecretStore())
+    station_ssh = rt.station_ssh  # Uhiles takes the station's key only (made before the adapter flashing)
     camera_passwords.ssh_key = station_ssh
     import route_discovery as _rd
 
@@ -287,7 +283,6 @@ def build(rt):
     starlink_dish = StarlinkRuntime(
         d, connections, dish_shell, telemetry=telemetry, mount_path=ACCOUNT_DATA / 'starlink-mount.json'
     )
-    from camera_audio import AudioRuntime
     from camera_features import CameraFeaturesRuntime
 
     def not_armed():
@@ -297,10 +292,7 @@ def build(rt):
         armed = tel.get('armed')
         return armed is False or (armed is None and tel.get('connected') is not True)
 
-    camera_features = CameraFeaturesRuntime(d, connections, dish_shell, may_restart_video=not_armed)
-    camera_audio = AudioRuntime(
-        d, connections, camera_features, logins=http_logins_for, store_path=ACCOUNT_DATA / 'camera-audio.json'
-    )
+    camera_features = CameraFeaturesRuntime(d, connections, dish_shell)
     from camera_guard import CameraGuard
 
     # Our small guard on the camera: network watchdog, Wi-Fi off after ARM, integrity check.

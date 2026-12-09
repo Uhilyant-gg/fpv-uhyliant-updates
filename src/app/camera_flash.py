@@ -194,9 +194,20 @@ class CameraFlash(QObject):
     _done = Signal(str, object)
 
     def __init__(
-        self, acquisition, backup_dir, run_async=True, serial_open=None, spi_open=None, ports=serial_ports, marks=None
+        self,
+        acquisition,
+        backup_dir,
+        run_async=True,
+        serial_open=None,
+        spi_open=None,
+        ports=serial_ports,
+        marks=None,
+        ssh_key=None,
     ):
         super().__init__()
+        # The station's SSH key (station_ssh_key): Uhiles takes no password, its first start reads this key and the
+        # camera's id from U-Boot's settings (uh_keys / uh_id), written here with the boot settings.
+        self._ssh_key = ssh_key
         # flash_mark.FlashRegistry: a camera flashed here is noted (its MAC from the boot settings), so it gets
         # this station's mark when it comes back (owner, 2026-12-05: only cameras flashed by us are trusted).
         self._marks = marks
@@ -468,8 +479,21 @@ class CameraFlash(QObject):
         return self._backup_dir / f"{PLATFORM}-{safe}-{stamp}-{suffix}.bin"
 
     def _package(self):
-        path = self._acq.fetch_package(PLATFORM, SENSOR)
+        """Uhiles, the only firmware the station puts on a camera (owner, 2026-12-08)."""
+        path = self._acq.fetch_own(PLATFORM)
         return nl.unpack_firmware(Path(path).read_bytes(), PLATFORM)
+
+    def _first_start(self):
+        """U-Boot settings Uhiles reads at its first start: the station's key (no password on our image) and a new id
+        for the camera. Without the key the camera could never be logged into: nothing is written then."""
+        import uuid
+
+        import station_ssh_key
+
+        line = self._ssh_key.public_line() if self._ssh_key is not None else ""
+        if not line:
+            raise FlashError("У станції немає власного ключа SSH: перезапустіть станцію й спробуйте ще раз.")
+        return {"uh_keys": station_ssh_key.env_keys([line]), "uh_id": uuid.uuid4().hex}
 
     # --- the console ------------------------------------------------------------------------------------------
     def _uart_boot(self):
@@ -542,6 +566,7 @@ class CameraFlash(QObject):
         if not self._backup_path:
             raise FlashError("Спершу збережіть копію завантажувача камери (попередній крок)")
         kernel, rootfs = self._package()
+        first_start = self._first_start()
         layout = nl.layout_for(self._flash[1])
         names = {f"uImage.{PLATFORM}": kernel, f"rootfs.squashfs.{PLATFORM}": rootfs}
         # Windows Firewall blocks the camera's download by default: one rule for the station, asked once.
@@ -574,7 +599,7 @@ class CameraFlash(QObject):
                 self.changed.emit()
         finally:
             server.stop()
-        wanted = nl.boot_settings(self._env, layout)
+        wanted = dict(nl.boot_settings(self._env, layout), **first_start)
         for name, value in wanted.items():
             if self._env.get(name) != value:
                 out = s.run(f"setenv {name} {quote(value)}")
@@ -651,7 +676,7 @@ class CameraFlash(QObject):
     def _clip_flash(self):
         nor = self._open_spi()
         kernel, rootfs = self._package()
-        image = nl.compose_image(self._original, kernel, rootfs)
+        image = nl.compose_image(self._original, kernel, rootfs, self._first_start())
         written = nor.write_image(image, self._original, lambda d, t: (self._set_progress(d, t), self.changed.emit()))
         self._note_flashed(nl.parse_env(self._original[nl.ENV_ADDR : nl.ENV_ADDR + nl.ENV_SIZE]))
         return f"Прошивку записано й перевірено ({written} блоків)."

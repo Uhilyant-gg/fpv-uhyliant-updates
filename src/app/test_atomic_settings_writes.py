@@ -7,7 +7,6 @@ import json
 import pytest
 from PySide6.QtCore import QCoreApplication
 
-import camera_audio
 import controller_actions
 import extra_windows
 import fc_link
@@ -15,7 +14,7 @@ import json_store
 import map_marks
 
 APP = QCoreApplication.instance() or QCoreApplication([])
-MODULES = (fc_link, camera_audio, controller_actions, map_marks, extra_windows)
+MODULES = (fc_link, controller_actions, map_marks, extra_windows)
 
 
 def cut_power(monkeypatch):

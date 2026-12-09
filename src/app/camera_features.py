@@ -3,16 +3,12 @@
 Every few seconds (also in flight) the station asks the camera, over its own SSH
 session, a fixed set of read-only questions:
 
-* is the camera's second stream (video1) on;
-* is a USB video device (a capture card or a UVC camera, e.g. a thermal one)
-  plugged into the camera, and can this firmware encode it (majestic "usbcam");
-* does the firmware have sound, is the microphone on, at what sample rate.
+* which Uhiles build runs (its version, a newer pinned one);
+* is a USB video device (a capture card or a UVC camera, e.g. a thermal one) plugged into the camera (Uhiles shows
+  it as a small picture in the main one: camera_pip);
+* the camera's own health: chip temperature, load, is the video encoder running.
 
-Streams that exist appear on the flight screen's side panel by themselves and
-disappear when they are gone. A USB device that the firmware can encode is
-switched on by the station (the camera's own encoder compresses it, so the
-station controls its bitrate); this restarts the camera's video for a moment,
-so it is done only while the drone is not armed.
+Uhiles (the only firmware, owner 2026-12-08) has no sound and no second stream.
 
 Only fixed commands, or commands built from checked numbers, are sent.
 """
@@ -28,7 +24,6 @@ from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 import camera_journal
 import camera_temp
 import firmware_pin
-import majestic_config
 import own_firmware
 
 POLL_MS = 15000
@@ -36,43 +31,22 @@ AGENT_POLL_S = 60.0  # while the camera's agent answers (temperature and CPU com
 
 READ_COMMANDS = {
     "release": "cat /etc/os-release",
-    "video1": "cli -g .video1.enabled",
-    "usbEnabled": "cli -g .usbcam.enabled",
-    "usbCodec": "cli -g .usbcam.codec",
-    # What the firmware lets the station set for the USB device (the presets of the thermal camera).
-    "usbBitrate": "cli -g .usbcam.bitrate",
-    "usbSize": "cli -g .usbcam.size",
-    "usbFps": "cli -g .usbcam.fps",
-    "usbGopSize": "cli -g .usbcam.gopSize",
     # The modes the capture card gives (size × frames), when the firmware has v4l2-ctl.
     "usbModes": "v4l2-ctl --list-formats-ext -d /dev/video0 2>/dev/null",
     # Names of the USB video devices plugged into the camera (the sensor is not one of them).
     "usbDevices": "cat /sys/class/video4linux/*/name",
-    "audioEnabled": "cli -g .audio.enabled",
-    "audioRate": "cli -g .audio.srate",
-    "audioVolume": "cli -g .audio.volume",
     # The camera's own health: chip temperature, load average (kept, never shown or warned on: on the SSC30KQ the
     # vendor's kernel threads in D state keep it at 12–13 with the CPU 40 % idle), is the video service running.
     # The real CPU busy % comes from our agent (take_agent_report).
     "temp": camera_temp.COMMAND,
     "load": "cat /proc/loadavg",
-    # majestic on the official firmware, Waybeam on ours (own_firmware: no majestic there).
-    "videoService": "pidof majestic waybeam",
+    # Waybeam, Uhiles' encoder.
+    "videoService": "pidof waybeam",
 }
 
 # Real CPU busy % (from the agent) held this long at or above CPU_WARN_PCT = the camera is overloaded.
 CPU_WARN_PCT = 90
 CPU_WARN_S = 5.0
-
-# RTSP paths of majestic: the second stream, and the USB camera encoded by the camera.
-SECOND_PATH = "/stream=1"
-USB_PATH = "/stream=3"
-RTSP_PORT = 554
-AUTO_PATHS = (SECOND_PATH, USB_PATH)
-
-AUDIO_RATES = (8000, 16000, 48000)
-# The reload's exit code is not an error (majestic re-reads its settings).
-RELOAD = "killall -1 majestic"
 
 _THERMAL = re.compile(r"thermal|infiray|topdon|p2 ?pro|seek|flir|hikmicro|guide|ircam|tc00\d|t2l|mini2", re.I)
 
@@ -89,29 +63,12 @@ def _flag(code_text):
     return None
 
 
-def _number(code_text):
-    code, text = code_text
-    try:
-        return int(float(text.strip())) if code == 0 else None
-    except ValueError:
-        return None
-
-
 def read_answers(session) -> dict:
-    """READ_COMMANDS on the camera; a majestic key at its default (not in /etc/majestic.yaml on the official firmware
-    2026-12, so ``cli -g`` answers nothing) is answered by majestic itself (majestic_config)."""
+    """READ_COMMANDS on the camera (plain commands only: Uhiles has no majestic and no `cli`)."""
     release = session.run(READ_COMMANDS["release"])
-    if is_ours(release):
-        # Our firmware (own_firmware): Waybeam, no majestic and no `cli` there — the majestic keys (sound, usbcam,
-        # video1) would only fail over SSH every 15 s (2026-12-07, owner's camera). The USB picture-in-picture and
-        # the health come from the agent and the plain commands below.
-        commands = {k: c for k, c in READ_COMMANDS.items() if k != "release" and not c.startswith("cli ")}
-        answers = {k: session.run(c) for k, c in commands.items()}
-        answers["release"] = release
-        return answers
-    answers = {"release": release}
-    answers.update({k: session.run(c) for k, c in READ_COMMANDS.items() if k != "release"})
-    return majestic_config.fill(answers, READ_COMMANDS, session)
+    answers = {k: session.run(c) for k, c in READ_COMMANDS.items() if k != "release"}
+    answers["release"] = release
+    return answers
 
 
 def is_ours(release_answer) -> bool:
@@ -132,23 +89,8 @@ def parse_features(answers: dict) -> dict:
 
     code, names = get("usbDevices")
     devices = [line.strip() for line in names.splitlines() if line.strip()] if code == 0 else []
-    usb_enabled = _flag(get("usbEnabled"))
-    usb_codec = get("usbCodec")[1].strip().lower() if get("usbCodec")[0] == 0 else ""
-    usb_supported = usb_enabled is not None
     usb_name = devices[0] if devices else ""
     usb_modes_found = usb_modes(get("usbModes")[1]) if get("usbModes")[0] == 0 else []
-    usb_controls = [
-        name
-        for name, key in (("bitrate", "usbBitrate"), ("size", "usbSize"), ("fps", "usbFps"), ("gopSize", "usbGopSize"))
-        if get(key)[0] == 0 and get(key)[1].strip() not in ("", "null")
-    ]
-
-    audio_enabled = _flag(get("audioEnabled"))
-    rate = _number(get("audioRate"))
-    volume_code, volume_text = get("audioVolume")
-    volume = _number(get("audioVolume"))
-    # The FPV build of majestic has no sound at all; other builds answer the audio keys.
-    audio_supported = variant != "fpv" and audio_enabled is not None
     temp_code, temp_text = get("temp")
     try:
         temp = round(float(temp_text.strip().split()[0]), 1) if temp_code == 0 and temp_text.strip() else None
@@ -169,68 +111,12 @@ def parse_features(answers: dict) -> dict:
         "ours": is_ours(get("release")),
         "software": software_of(get("release")),
         "health": {"tempC": temp, "load": load, "videoService": service},
-        "second": _flag(get("video1")) is True,
         "usb": {
-            "supported": usb_supported,
             "device": usb_name,
             "thermal": bool(_THERMAL.search(usb_name)),
-            "enabled": usb_enabled is True,
-            "codec": usb_codec,
-            "controls": usb_controls,
             "modes": usb_modes_found,
         },
-        "audio": {
-            "supported": audio_supported,
-            "enabled": audio_supported and audio_enabled is True,
-            "rate": rate if rate in AUDIO_RATES else (rate or 8000),
-            "volume": volume if volume is not None else ("auto" if volume_code == 0 and volume_text.strip() else None),
-        },
     }
-
-
-def streams_for(features: dict) -> list[dict]:
-    """The camera's additional streams that exist right now."""
-    streams = []
-    if features.get("second"):
-        streams.append({"name": "Другий потік", "kind": "sub", "path": SECOND_PATH, "port": RTSP_PORT})
-    usb = features.get("usb") or {}
-    if usb.get("supported") and usb.get("enabled") and usb.get("device"):
-        name = "Тепловізор" if usb.get("thermal") else "USB-камера"
-        streams.append(
-            {
-                "name": name,
-                "kind": "thermal" if usb.get("thermal") else "usb",
-                "path": USB_PATH,
-                "port": RTSP_PORT,
-                # Its presets go to the same camera when the firmware lets the station set them.
-                "controls": list(usb.get("controls") or []),
-            }
-        )
-    return streams
-
-
-def usb_needs_enabling(features: dict) -> bool:
-    usb = features.get("usb") or {}
-    return bool(usb.get("supported") and usb.get("device") and not usb.get("enabled"))
-
-
-def usb_enable_commands() -> list[str]:
-    # "transcode": the camera's own encoder compresses the USB picture, so the station sets its bitrate.
-    return ["cli -s .usbcam.enabled true", "cli -s .usbcam.codec transcode", RELOAD]
-
-
-def audio_commands(enabled=None, volume=None, rate=None) -> list[str]:
-    """Commands for the camera's microphone, from checked values only."""
-    lines = []
-    if enabled is not None:
-        lines.append(f"cli -s .audio.enabled {'true' if enabled else 'false'}")
-    if volume is not None:
-        lines.append(f"cli -s .audio.volume {max(1, min(100, int(volume)))}")
-    if rate is not None:
-        if int(rate) not in AUDIO_RATES:
-            raise ValueError("rate")
-        lines.append(f"cli -s .audio.srate {int(rate)}")
-    return lines + [RELOAD] if lines else []
 
 
 # An analog picture (PAL/NTSC) through a capture card: larger modes only upscale it, so they are not used.
@@ -255,26 +141,14 @@ def usb_modes(text: str) -> list[dict]:
 
 
 def usb_text(features: dict) -> str:
-    """The USB video state in plain words (hardware panel)."""
+    """The USB video device in plain words (hardware panel); Uhiles shows it as a small picture (camera_pip)."""
     usb = features.get("usb") or {}
     if not features:
         return "ще не перевірено"
     if not usb.get("device"):
-        return "не підключено" if usb.get("supported") else "не підключено · ця прошивка не кодує USB-відео"
-    name = usb["device"]
-    if not usb.get("supported"):
-        return f"{name}: прошивка камери не вміє кодувати USB-відео (вміють Goke gk7205v200/v500 з OTG)"
-    if not usb.get("enabled"):
-        return f"{name}: увімкну, коли дрон не заармлено"
-    controls = {"bitrate": "бітрейт", "size": "розмір", "fps": "кадри", "gopSize": "повний кадр"}
-    can = [controls[c] for c in usb.get("controls") or [] if c in controls]
+        return "не підключено"
     modes = ", ".join(f"{m['size']} {m['fps']} к/с" for m in usb.get("modes") or [])
-    return (
-        f"{name}: камера кодує, потік на бічній панелі · "
-        + (f"режими карти захоплення: {modes}" if modes else "режими карти захоплення камера не повідомила")
-        + " · "
-        + (f"станція змінює: {', '.join(can)}" if can else "якість змінювати прошивка не дає")
-    )
+    return f"{usb['device']}" + (f" · режими: {modes}" if modes else "")
 
 
 def health_text(features: dict) -> str:
@@ -329,32 +203,15 @@ def software_text(features: dict) -> str:
     return f"{firmware_pin.OWN_NAME} {short} · " + ("перевірена" if soft.get("trusted") else "не перевірена")
 
 
-def audio_text(features: dict) -> str:
-    audio = features.get("audio") or {}
-    if not features:
-        return "ще не перевірено"
-    if features.get("ours"):
-        return "у прошивці Uhiles звуку немає"
-    if features.get("variant") == "fpv":
-        return "у прошивці FPV звуку немає (потрібна Lite або Ultimate)"
-    if not audio.get("supported"):
-        return "камера не повідомила про мікрофон"
-    if not audio.get("enabled"):
-        return "мікрофон камери вимкнено"
-    return f"мікрофон увімкнено · {audio.get('rate', 8000) // 1000} кГц"
-
-
 class CameraFeaturesRuntime(QObject):
     changed = Signal()
     _read = Signal(str, object)
-    _applied = Signal(str, object)
 
     def __init__(
         self,
         devices,
         connections,
         shell_for,
-        may_restart_video=lambda: True,
         run_async=True,
         poll_ms=POLL_MS,
         clock=time.monotonic,
@@ -363,7 +220,6 @@ class CameraFeaturesRuntime(QObject):
         self._devices = devices
         self._connections = connections
         self._shell_for = shell_for
-        self._may_restart = may_restart_video
         self._run_async = run_async
         self._clock = clock
         self._busy = False
@@ -372,12 +228,9 @@ class CameraFeaturesRuntime(QObject):
         self._lock = threading.Lock()
         self._features: dict = {}
         self._device = getattr(devices, "activeId", "") or ""
-        self._message = ""
-        self._usb_tried_at = -1e9
         self._read_at = -1e9
         self._cpu_high_since = None
         self._read.connect(self._apply)
-        self._applied.connect(self._apply_done)
         self._timer = QTimer(self)
         self._timer.setInterval(poll_ms)
         self._timer.timeout.connect(self.poll)
@@ -396,33 +249,12 @@ class CameraFeaturesRuntime(QObject):
         return usb_text(self._features)
 
     @Property(str, notify=changed)
-    def audioText(self):
-        return audio_text(self._features)
-
-    @Property(str, notify=changed)
     def softwareText(self):
         return software_text(self._features)
 
     @Property(bool, notify=changed)
     def softwareUpdate(self):
         return bool(((self._features.get("software") or {}).get("update")))
-
-    @Property(bool, notify=changed)
-    def audioSupported(self):
-        return bool((self._features.get("audio") or {}).get("supported"))
-
-    @Property(bool, notify=changed)
-    def micEnabled(self):
-        return bool((self._features.get("audio") or {}).get("enabled"))
-
-    @Property(int, notify=changed)
-    def micRate(self):
-        return int((self._features.get("audio") or {}).get("rate") or 8000)
-
-    @Property(int, notify=changed)
-    def micVolume(self):
-        volume = (self._features.get("audio") or {}).get("volume")
-        return volume if isinstance(volume, int) else -1
 
     @Property(str, notify=changed)
     def healthText(self):
@@ -442,10 +274,6 @@ class CameraFeaturesRuntime(QObject):
             every = max(every, AGENT_POLL_S)
         return self._clock() - self._read_at <= 2.5 * every
 
-    @Property(str, notify=changed)
-    def message(self):
-        return self._message
-
     # --- control ---------------------------------------------------------------
     @Slot()
     def start(self):
@@ -460,7 +288,7 @@ class CameraFeaturesRuntime(QObject):
     def _camera_changed(self):
         device = getattr(self._devices, "activeId", "") or ""
         if device != self._device:
-            self._device, self._features, self._message = device, {}, ""
+            self._device, self._features = device, {}
             self._close()
             self.changed.emit()
             if device and self._timer.isActive():
@@ -552,58 +380,4 @@ class CameraFeaturesRuntime(QObject):
             return
         self._features = result
         self._read_at = self._clock()
-        sync = getattr(self._devices, "syncAutoStreams", None)
-        if sync is not None:
-            sync(device, streams_for(result), list(AUTO_PATHS))
         self.changed.emit()
-        if usb_needs_enabling(result) and self._may_restart() and self._clock() - self._usb_tried_at > 60:
-            self._usb_tried_at = self._clock()
-            self._send(device, usb_enable_commands(), "USB-відео увімкнено на камері")
-
-    def _send(self, device, lines, done_text):
-        host = self._host()
-        if not host or not lines:
-            return
-        self._message = "Застосовую на камері…"
-        self.changed.emit()
-
-        def work():
-            def action(session):
-                for line in lines:
-                    code, _ = session.run(line)
-                    if code != 0 and line != RELOAD:
-                        return False
-                return True
-
-            try:
-                ok = self._with_session(host, action)
-            except Exception:
-                ok = False
-            self._applied.emit(device, (ok, done_text))
-
-        self._run(work)
-
-    def _apply_done(self, device, result):
-        ok, done_text = result
-        self._message = done_text if ok else "Камера не прийняла зміну"
-        self.changed.emit()
-        if ok:
-            QTimer.singleShot(3000, self.poll)
-
-    # --- the camera's microphone ------------------------------------------------------
-    @Slot(bool)
-    def setMicEnabled(self, on):
-        if self.audioSupported:
-            self._send(
-                self._device, audio_commands(enabled=bool(on)), "Мікрофон увімкнено" if on else "Мікрофон вимкнено"
-            )
-
-    @Slot(int)
-    def setMicVolume(self, volume):
-        if self.audioSupported:
-            self._send(self._device, audio_commands(volume=volume), "Гучність мікрофона змінено")
-
-    @Slot(int)
-    def setMicRate(self, rate):
-        if self.audioSupported and int(rate) in AUDIO_RATES:
-            self._send(self._device, audio_commands(rate=rate), "Якість звуку змінено")

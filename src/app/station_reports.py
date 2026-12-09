@@ -1,8 +1,7 @@
 """«Польотні логи» → «Звіти» (owner, 2026-12-05, «менше кнопок», option А): no «Звіт…» buttons anywhere; the station
 writes its reports by itself and lists them here, newest first:
 
-- the camera before and after every flashing (over the network: firmware_update_session; through an adapter or a
-  programmer: camera_flash), with the station's diagnostics at that moment;
+- the camera before and after every flashing through an adapter or a programmer (camera_flash), with the station's diagnostics at that moment;
 - crash reports (crash_report.py, DATA/crash-reports);
 - a link report after a flight that had link problems (outages from link_doctor, a bad link test or another problem
   of the silent check at «Почати політ»);
@@ -41,8 +40,6 @@ CRASH_KINDS = {
     "abnormal-exit": "програма закрилася не звичайно",
 }
 # The network update: these states mean the camera is being written / the update ended.
-SESSION_WRITING = ("executing",)
-SESSION_ENDED = ("verified", "error", "blocked")
 
 
 def _read_json(path: Path) -> dict:
@@ -65,7 +62,6 @@ class StationReports(QObject):
         self._wall = wall
         self._seq = 0
         self._items: list[dict] = []
-        self._session_state = ""
         self._flash = None
         self._flash_writing = False
         self._flight_lines: list[str] = []
@@ -185,30 +181,6 @@ class StationReports(QObject):
                 pass
 
     # --- the camera before / after flashing ----------------------------------------------------------------
-    def watch_firmware_session(self, session):
-        """The network update (firmware_update_session): before = it starts writing, after = it ended."""
-        session.changed.connect(lambda: self._session_changed(session))
-
-    def _session_changed(self, session):
-        result = dict(getattr(session, "result", {}) or {})
-        state = str(result.get("state") or "")
-        if state == self._session_state:
-            return
-        before, self._session_state = self._session_state, state
-        transaction = dict(result.get("transaction") or {})
-        extra = {
-            "camera": {k: transaction.get(k) for k in ("deviceId", "host", "platform", "sensor") if k in transaction}
-        }
-        if state in SESSION_WRITING and before not in SESSION_WRITING:
-            self.write("camera-before-flash", "Оновлення через мережу почалося", extra)
-        elif state in SESSION_ENDED and before in SESSION_WRITING + ("reboot-pending", "rediscovering"):
-            ok = state == "verified"
-            observed = str(result.get("observedFirmware") or "")
-            summary = "Оновлення через мережу: " + (
-                "камера працює" + (f", прошивка {observed}" if observed else "") if ok else "зупинилося"
-            )
-            self.write("camera-after-flash", summary, dict(extra, update=result), problem=not ok)
-
     def watch_camera_flash(self, flash):
         """Flashing through a USB-UART adapter or a programmer (camera_flash): before = the «flash» step starts
         writing, after = that step ended (done or stopped)."""

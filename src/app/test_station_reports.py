@@ -46,36 +46,6 @@ def test_crash_reports_are_listed_with_the_station_reports(tmp_path):
     assert "secret-value" not in json.dumps(saved), "passwords never go in"
 
 
-class Session(QObject):
-    changed = Signal()
-
-    def __init__(self):
-        super().__init__()
-        self.result = {"state": "ready"}
-
-    def go(self, state, **kw):
-        self.result = dict({"state": state, "transaction": {"deviceId": "c1", "host": "192.168.1.10"}}, **kw)
-        self.changed.emit()
-
-
-def test_the_camera_before_and_after_a_network_update(tmp_path):
-    r = reports(tmp_path)
-    session = Session()
-    r.watch_firmware_session(session)
-    session.go("executing")
-    session.go("executing")
-    session.go("reboot-pending")
-    session.go("verified", observedFirmware="2.6.03")
-    kinds = [item["kind"] for item in r.items]
-    assert sorted(kinds) == ["camera-after-flash", "camera-before-flash"]
-    after = next(i for i in r.items if i["kind"] == "camera-after-flash")
-    assert "2.6.03" in after["detail"] and not after["problem"]
-    session.go("ready")
-    session.go("executing")
-    session.go("error")
-    assert sum(i["kind"] == "camera-after-flash" and i["problem"] for i in r.items) == 1
-
-
 class Flash(QObject):
     changed = Signal()
     way = "uart"

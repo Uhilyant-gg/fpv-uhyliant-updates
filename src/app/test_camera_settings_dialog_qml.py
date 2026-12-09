@@ -109,42 +109,37 @@ visible = lambda name: item(name).property('visible')
 texts = [o.property('text') for o in dialog.findChildren(QObject)]
 texts = [t for t in texts if isinstance(t, str)]
 
-if OURS:
-    assert not dialog.findChildren(QObject, 'cameraPicture'), '«Картинка» moved to the stream ⚙ (owner, 2026-12-09)'
-    assert visible('cameraHealth') and item('cameraHealth').property('text').startswith('На зв’язку · чип 47 °C')
-    assert visible('cameraOursLinks') and not visible('cameraOfficialAddresses'), 'nothing typed for Uhiles'
-    for name in ('cameraStarlinkField', 'cameraStaticField', 'cameraBindNetwork'):
-        assert not visible(name), name
-    shown = [o.property('text') for o in walk(dialog.property('contentItem'), []) if o.property('visible')]
-    shown = [t for t in shown if isinstance(t, str)]
-    assert not any('ZeroTier' in t or 'статичний IP' in t or 'Адреса станції' in t for t in shown), shown
-    assert item('cameraLink-local').property('text') == 'Локальна мережа: 192.168.1.10 ✓'
-    assert item('cameraLink-cloud').property('text') == 'WireGuard: 10.47.1.0 ✗ недоступно'
-    assert item('cameraLink-starlink').property('text') == 'IPv6: немає (у камери немає IPv6)'
-    assert '2001:db8' not in ' '.join(shown), 'no fake IPv6 example'
-    assert item('cameraVideoNow').property('text') == 'Відео зараз іде: Локальна мережа → 192.168.1.5:5600 ✓'
-    assert item('cameraFcLine').property('text') == 'Польотник: Betaflight (MSP) · ttyS3 · 115200 ✓ · через агента камери'
-    assert item('cameraLinkChoice-local').property('highlighted'), 'the pilot\'s choice is marked'
-    assert item('cameraLinkChoice-cloud').property('enabled'), 'configured WireGuard can be chosen'
-    assert not item('cameraLinkChoice-starlink').property('enabled'), 'IPv6 greyed: the camera has none'
-    item('cameraLinkChoice-cloud').clicked.emit()
-    assert chosen == ['cloud'], chosen
-    assert not visible('cameraFirmware'), '«Прошивка камери» only when an update exists'
-    assert visible('cameraArchive') and visible('cameraMaintenance') and visible('cameraNameField')
-    shot = os.environ.get('UH_SHOT')
-    if shot:
-        for _ in range(40): app.processEvents()
-        win.grabWindow().save(shot)
-    UPDATE.update(state='update', update={'label': 'Uhiles v0.2.7'})
-    objs['cameraPrepare'].changed.emit()
-    app.processEvents()
-    assert visible('cameraFirmware') and item('cameraFirmware').property('text') == 'Оновити прошивку до Uhiles v0.2.7'
-    item('cameraFirmware').clicked.emit()
-    assert updates == ['c1'], 'the same one-press update as the home card'
-else:
-    assert not visible('cameraHealth') and not visible('cameraOursLinks')
-    assert visible('cameraOfficialAddresses') and visible('cameraStarlinkField') and visible('cameraStaticField')
-    assert visible('cameraFirmware') and item('cameraFirmware').property('text') == 'Прошивка камери'
+assert not dialog.findChildren(QObject, 'cameraPicture'), '«Картинка» moved to the stream ⚙ (owner, 2026-12-09)'
+assert visible('cameraHealth') and item('cameraHealth').property('text').startswith('На зв’язку · чип 47 °C')
+assert visible('cameraOursLinks'), 'nothing typed for Uhiles'
+for name in ('cameraOfficialAddresses', 'cameraStarlinkField', 'cameraStaticField', 'cameraBindNetwork'):
+    assert not dialog.findChildren(QObject, name), name + ': gone with the official firmware (2026-12-08)'
+shown = [o.property('text') for o in walk(dialog.property('contentItem'), []) if o.property('visible')]
+shown = [t for t in shown if isinstance(t, str)]
+assert not any('ZeroTier' in t or 'статичний IP' in t or 'Адреса станції' in t for t in shown), shown
+assert item('cameraLink-local').property('text') == 'Локальна мережа: 192.168.1.10 ✓'
+assert item('cameraLink-cloud').property('text') == 'WireGuard: 10.47.1.0 ✗ недоступно'
+assert item('cameraLink-starlink').property('text') == 'IPv6: немає (у камери немає IPv6)'
+assert '2001:db8' not in ' '.join(shown), 'no fake IPv6 example'
+assert item('cameraVideoNow').property('text') == 'Відео зараз іде: Локальна мережа → 192.168.1.5:5600 ✓'
+assert item('cameraFcLine').property('text') == 'Польотник: Betaflight (MSP) · ttyS3 · 115200 ✓ · через агента камери'
+assert item('cameraLinkChoice-local').property('highlighted'), 'the pilot\'s choice is marked'
+assert item('cameraLinkChoice-cloud').property('enabled'), 'configured WireGuard can be chosen'
+assert not item('cameraLinkChoice-starlink').property('enabled'), 'IPv6 greyed: the camera has none'
+item('cameraLinkChoice-cloud').clicked.emit()
+assert chosen == ['cloud'], chosen
+assert not visible('cameraFirmware'), '«Прошивка камери» only when an update exists'
+assert visible('cameraArchive') and visible('cameraMaintenance') and visible('cameraNameField')
+shot = os.environ.get('UH_SHOT')
+if shot:
+    for _ in range(40): app.processEvents()
+    win.grabWindow().save(shot)
+UPDATE.update(state='update', update={'label': 'Uhiles v0.2.7'})
+objs['cameraPrepare'].changed.emit()
+app.processEvents()
+assert visible('cameraFirmware') and item('cameraFirmware').property('text') == 'Оновити прошивку до Uhiles v0.2.7'
+item('cameraFirmware').clicked.emit()
+assert updates == ['c1'], 'the same one-press update as the home card'
 print('ok')
 """
 
@@ -166,7 +161,3 @@ def _run(kind, extra_env=None):
 
 def test_uhiles_camera_settings_are_shown_not_typed():
     _run("ours")
-
-
-def test_official_camera_keeps_its_address_fields():
-    _run("official")
