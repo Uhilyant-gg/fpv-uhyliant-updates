@@ -46,6 +46,7 @@ def expose(rt):
         ('zoneTracker', rt.zone_runtime),
         ('starlinkDish', rt.starlink_dish),
         ('cameraFeatures', rt.camera_features),
+        ('cameraAudio', rt.camera_audio),
         ('blackBox', rt.black_box),
         ('linkTest', rt.link_test),
         ('stationReports', rt.station_reports),

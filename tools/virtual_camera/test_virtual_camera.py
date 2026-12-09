@@ -475,14 +475,14 @@ def test_json_cli_gets_and_sets_like_our_image_s(tmp_path):
     assert cli("-s", ".video0.note", 'say "hi" \\ there')[0] == 0
     assert cli("-s", ".new.key", "1.5")[0] == 0
     config = json.loads(path.read_text(encoding="utf-8"))
-    assert config["outgoing"] == {"enabled": True, "server": "udp://192.168.1.5:5600"}
+    assert config["outgoing"] == {"enabled": True, "server": "udp://192.168.1.5:5600", "audioPort": 0}
     assert config["video0"]["bitrate"] == 3000 and config["video0"]["note"] == 'say "hi" \\ there'
     assert config["new"] == {"key": 1.5}
     assert waybeam.target(config) == ("192.168.1.5", 5600)
     # S01uhforget's own two lines: the station's address gone at every power-on.
     assert cli("-s", ".outgoing.enabled", "false")[0] == 0 and cli("-s", ".outgoing.server", '""')[0] == 0
     config = json.loads(path.read_text(encoding="utf-8"))
-    assert config["outgoing"] == {"enabled": False, "server": ""} and waybeam.target(config) is None
+    assert config["outgoing"] == {"enabled": False, "server": "", "audioPort": 0} and waybeam.target(config) is None
     assert path.read_text(encoding="utf-8") == waybeam.dump(config), "the layout stays json.dumps(indent=2)"
     assert _json_cli(tmp_path / "missing.json")("-g", ".a.b")[0] == 1
 
@@ -695,3 +695,35 @@ def test_picture_stand_in_keeps_settings_like_uh_picture(tmp_path):
     assert encoder.get("isp.shutterMaxUs")[1]["data"]["value"] == 0, "Waybeam's built-in: the camera's own"
     assert encoder.set("isp.shutterMaxUs", "2000")[0] == 200
     assert encoder.get("isp.shutterMaxUs")[1]["data"]["value"] == 2000
+
+
+def test_our_image_sends_the_microphone_tone_in_the_video_stream():
+    """Our image 0.2.8+ (owner, 2026-12-09): Opus every 20 ms as RTP type 98 to the video's own destination."""
+    import time
+
+    from virtual_camera import rtsp, waybeam
+
+    class Link:
+        def __init__(self):
+            self.sent = []
+
+        def send(self, send, data, *args):
+            self.sent.append((data, args))
+
+    assert waybeam.default_config()["audio"]["enabled"] is True
+    assert waybeam.default_config()["outgoing"]["audioPort"] == 0
+    packets = rtsp.tone_packets()
+    assert 90 <= len(packets) <= 110 and all(0 < len(p) < 200 for p in packets)  # 2 s of ≈24 kbit/s Opus
+    link, on = Link(), [True]
+    streamer = rtsp.AudioStreamer(link, lambda: ("127.0.0.1", 5600), lambda: on[0])
+    streamer.start()
+    time.sleep(0.25)
+    on[0] = False  # audio.mute / no audio: nothing goes out
+    time.sleep(0.1)
+    count = len(link.sent)
+    time.sleep(0.1)
+    streamer.stop()
+    assert 6 <= count == len(link.sent)
+    first, second = link.sent[0][0], link.sent[1][0]
+    assert first[1] == 98 and first[0] >> 6 == 2 and link.sent[0][1] == (("127.0.0.1", 5600),)
+    assert int.from_bytes(second[4:8], "big") - int.from_bytes(first[4:8], "big") == 960

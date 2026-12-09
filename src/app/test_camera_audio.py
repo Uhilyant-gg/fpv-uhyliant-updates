@@ -1,0 +1,229 @@
+"""The camera's microphone on the station (camera_audio): Opus in the video's stream → played, recorded, broadcast."""
+
+import socket
+import struct
+import time
+from pathlib import Path
+
+from PySide6.QtCore import QCoreApplication
+
+import camera_audio as ca
+import rtp_relay
+
+APP = QCoreApplication.instance() or QCoreApplication([])
+TONE = Path(__file__).resolve().parents[2] / "tools" / "virtual_camera" / "tone.opus"
+
+
+def tone_packets():
+    data, out, i = TONE.read_bytes(), [], 0
+    while i < len(data):
+        (n,) = struct.unpack_from("!H", data, i)
+        out.append(data[i + 2 : i + 2 + n])
+        i += 2 + n
+    return out
+
+
+def rtp(seq, payload, ssrc=7, pt=98):
+    return struct.pack("!BBHII", 0x80, pt, seq & 0xFFFF, seq * 960, ssrc) + payload
+
+
+def fake_decoder():
+    return lambda payload: payload[:1] * ca.FRAME_BYTES  # a piece «decoded» from its first byte
+
+
+class Clock:
+    def __init__(self):
+        self.t = 100.0
+
+    def __call__(self):
+        return self.t
+
+
+class Sink:
+    def __init__(self):
+        self.data = b""
+        self.volume = None
+        self.stopped = False
+
+    def write(self, pcm):
+        self.data += pcm
+
+    def setVolume(self, volume):
+        self.volume = volume
+
+    def stop(self):
+        self.stopped = True
+
+
+class Relay:
+    on_audio = None
+
+
+class Devices:
+    activeId = "cam"
+
+
+class Connections:
+    def __init__(self, relay):
+        self.relay = relay
+
+    def relay_for(self, device_id):
+        return self.relay
+
+
+def runtime(tmp_path, relay=None, sinks=None, clock=None):
+    sinks = sinks if sinks is not None else []
+
+    def make_sink():
+        sinks.append(Sink())
+        return sinks[-1]
+
+    r = ca.AudioRuntime(
+        Devices(),
+        Connections(relay),
+        store_path=tmp_path / "camera-audio.json",
+        sink_factory=make_sink,
+        decoder_factory=fake_decoder,
+        clock=clock or Clock(),
+        run_async=False,
+    )
+    r._look()
+    return r, sinks
+
+
+# --- the stream itself ----------------------------------------------------------------------------------------
+
+
+def test_real_opus_from_the_virtual_camera_decodes_to_the_beeping_tone():
+    stream = ca.OpusStream()
+    pieces = []
+    for k, payload in enumerate(tone_packets()):
+        pieces += stream.feed(rtp(k, payload), k * 0.02)
+    assert len(pieces) >= 95 and all(len(p) == ca.FRAME_BYTES for p in pieces)
+    levels = [ca.level_db(p) for p in pieces[2:30]]
+    assert max(levels) > -15  # the beep (0.3 of full scale ≈ −10 dB)
+    assert min(levels) == ca.LEVEL_FLOOR_DB  # and the silence between beeps
+
+
+def test_packets_out_of_order_come_out_in_order_and_a_lost_one_is_silence():
+    stream = ca.OpusStream(fake_decoder)
+    out = stream.feed(rtp(0, b"\x01"), 0.0)
+    out += stream.feed(rtp(2, b"\x03"), 0.001)  # 1 is late
+    assert [p[:1] for p in out] == [b"\x01"]
+    out += stream.feed(rtp(1, b"\x02"), 0.005)  # it came: both in order
+    assert [p[:1] for p in out] == [b"\x01", b"\x02", b"\x03"]
+    out = stream.feed(rtp(5, b"\x06"), 0.010)  # 3 and 4 never come
+    assert out == []
+    out = stream.feed(rtp(6, b"\x07"), 0.010 + ca.JITTER_S + 0.001)
+    assert [p[:1] for p in out] == [b"\x00", b"\x00", b"\x06", b"\x07"]
+    assert stream.lost == 2
+    assert stream.feed(rtp(4, b"\x05"), 0.2) == []  # too late: its place was filled
+
+
+def test_a_long_dropout_brings_no_burst_of_silence_and_a_new_stream_starts_again():
+    stream = ca.OpusStream(fake_decoder)
+    stream.feed(rtp(0, b"\x01"), 0.0)
+    out = stream.feed(rtp(500, b"\x02"), 1.0)
+    assert out == []
+    out = stream.feed(rtp(501, b"\x03"), 1.0 + ca.JITTER_S + 0.01)
+    assert [p[:1] for p in out] == [b"\x02", b"\x03"]  # no 10 s of silence queued up
+    out = stream.feed(rtp(9, b"\x04", ssrc=99), 2.0)  # the camera started again
+    assert [p[:1] for p in out] == [b"\x04"]
+
+
+def test_the_relay_hands_sound_aside_and_keeps_it_out_of_the_video():
+    receiver = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    receiver.bind(("127.0.0.1", 0))
+    receiver.settimeout(2)
+    probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    probe.bind(("127.0.0.1", 0))
+    port = probe.getsockname()[1]
+    probe.close()
+    relay = rtp_relay.RtpRelay(port, receiver.getsockname()[1])
+    heard = []
+    relay.on_audio = lambda data, now: heard.append(data)
+    assert relay.start()
+    try:
+        sender = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sender.sendto(rtp(1, b"opus"), ("127.0.0.1", port))
+        video = struct.pack("!BBHII", 0x80, 0x80 | 97, 1, 0, 5) + b"\x26\x01" + b"x" * 50
+        sender.sendto(video, ("127.0.0.1", port))
+        got, _ = receiver.recvfrom(2048)
+        assert got[1] & 0x7F == 97  # only the video reaches the player
+        deadline = time.monotonic() + 2
+        while not heard and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert heard and heard[0].endswith(b"opus")
+    finally:
+        relay.stop()
+        receiver.close()
+
+
+def test_the_agent_never_protects_the_sound():
+    source = (Path(__file__).resolve().parents[1] / "agent" / "uhagent.c").read_text(encoding="utf-8")
+    assert "#define AUDIO_PT 98" in source
+    assert "(rtp[1] & 0x7F) == AUDIO_PT) return;" in source
+
+
+# --- the runtime (QML's cameraAudio) -------------------------------------------------------------------------
+
+
+def test_sound_plays_records_and_broadcasts_and_mute_is_for_the_speakers_only(tmp_path):
+    relay = Relay()
+    r, sinks = runtime(tmp_path, relay)
+    assert r.state == "waiting" and not r.available
+    assert relay.on_audio is not None  # hooked onto the active camera's relay
+    handed = []
+    r.pcm.connect(lambda pcm, at: handed.append(pcm))
+    relay.on_audio(rtp(0, b"\x05"), 1.0)
+    assert r.state == "playing" and r.available and r.playing and r.text == "звук грає"
+    assert sinks[0].data[:1] == b"\x05" and sinks[0].volume == 0.8
+    r.setMuted(True)
+    assert sinks[0].stopped and r.text.startswith("звук вимкнено на станції")
+    relay.on_audio(rtp(1, b"\x06"), 1.02)
+    assert len(sinks) == 1  # muted: nothing to the speakers…
+    assert [p[:1] for p in handed] == [b"\x05", b"\x06"]  # …but the recording and the broadcast still get it
+    r.setMuted(False)
+    r.setVolume(35)
+    relay.on_audio(rtp(2, b"\x07"), 1.04)
+    assert sinks[-1].data[:1] == b"\x07" and sinks[-1].volume == 0.35
+    again, _ = runtime(tmp_path, Relay())
+    assert (again.muted, again.volume) == (False, 35)  # remembered
+
+
+def test_a_camera_without_sound_says_so_and_no_relay_means_off(tmp_path):
+    clock = Clock()
+    r, _ = runtime(tmp_path, Relay(), clock=clock)
+    clock.t += ca.SILENT_CAMERA_S + 0.1
+    r.tick()
+    assert r.state == "none" and not r.available
+    assert "оновіть прошивку камери" in r.text
+    off, _ = runtime(tmp_path, None)
+    assert off.state == "off" and off.text == "звук з’явиться в польоті"
+
+
+def test_sound_that_stops_is_waiting_again_and_no_sound_device_is_said(tmp_path):
+    clock = Clock()
+    relay = Relay()
+    r, _ = runtime(tmp_path, relay, clock=clock)
+    relay.on_audio(rtp(0, b"\x05"), 1.0)
+    clock.t += ca.PLAYING_S + 0.1
+    r.tick()
+    assert r.state == "waiting" and r.available  # the tile stays; «Обладнання» warns
+    nothing = ca.AudioRuntime(
+        Devices(), Connections(Relay()), sink_factory=lambda: None, decoder_factory=fake_decoder, run_async=False
+    )
+    nothing._look()
+    nothing._relay.on_audio(rtp(0, b"\x05"), 1.0)
+    assert nothing.state == "no-output" and nothing.text == "на цьому ПК немає виходу звуку"
+
+
+def test_another_camera_gets_its_own_stream_and_the_old_relay_is_let_go(tmp_path):
+    first = Relay()
+    r, _ = runtime(tmp_path, first)
+    second = Relay()
+    r._connections.relay = second
+    r._look()
+    assert first.on_audio is None and second.on_audio is not None
+    r.shutdown()
+    assert second.on_audio is None

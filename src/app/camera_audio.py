@@ -1,0 +1,430 @@
+"""Sound from the camera's microphone, played on the station (owner, 2026-12-09: mandatory for Uhiles cameras).
+
+Our firmware's Waybeam takes the microphone (SigmaStar mi_ai), encodes Opus (≈24 kbit/s with in-band FEC) and sends
+it as RTP type 98 in the video's own stream: same socket, address and port as the video, so IPv6, WireGuard, NAT and
+firewalls behave exactly as for the video. The station's video relay (rtp_relay) hands those packets here at once.
+
+Nothing to set up (maximum automation): a camera that sends sound is heard; the pilot only turns the sound on/off
+(M, the sound tile) and sets the loudness on this PC. The sound goes into the flight recording (DVR) and the broadcast
+whether or not it is muted here: muting is for the pilot's speakers only.
+
+Low delay: packets are decoded as they come (a gap waits at most JITTER_S for a late packet, then 20 ms of silence
+stands in for each lost one); the PC's sound output keeps at most MAX_QUEUE_S: when it falls behind, newer sound wins.
+The video's own delay on the station is of the same order (its smoothing 10–30 ms + decoding + one screen refresh),
+so the two stay together without holding the sound back.
+
+A camera with an older image sends no sound: «Обладнання» says so («оновіть прошивку камери»), nothing breaks.
+"""
+
+from __future__ import annotations
+
+import queue
+import struct
+import threading
+import time
+from pathlib import Path
+
+from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
+
+from json_store import read_json, write_json_atomic
+
+RATE = 48000  # Opus decodes at 48 kHz; the station plays, records and broadcasts 48 kHz mono 16-bit
+FRAME_SAMPLES = RATE // 50  # one 20 ms Opus frame (Waybeam sends one a packet)
+FRAME_BYTES = FRAME_SAMPLES * 2
+JITTER_S = 0.04  # a late packet is waited for this long, then its place is filled with silence
+MAX_GAP_FRAMES = 10  # more lost at once (a dropout, a restart): no silence stands in, the sound just goes on
+MAX_QUEUE_S = 0.12  # the most sound waiting in the PC's output; more = behind, dropped so the sound never lags
+PLAYING_S = 1.5  # sound within this long = «звук грає»
+SILENT_CAMERA_S = 5.0  # video comes, no sound this long = the camera sends none (an older image)
+ATTACH_MS = 500  # how often the active camera's relay is looked at (it comes and goes with the flight)
+LEVEL_FLOOR_DB = -60.0
+LEVEL_EVERY_S = 0.1  # the meter moves at most 10×/s
+
+
+def parse(packet: bytes):
+    """(sequence, timestamp, source id, Opus payload) of an RTP packet, None for anything else."""
+    if len(packet) < 12 or packet[0] >> 6 != 2:
+        return None
+    first, _, seq, ts, ssrc = struct.unpack("!BBHII", packet[:12])
+    offset = 12 + 4 * (first & 0x0F)
+    if first & 0x10:  # header extension
+        if len(packet) < offset + 4:
+            return None
+        offset += 4 + 4 * struct.unpack_from("!H", packet, offset + 2)[0]
+    end = len(packet)
+    if first & 0x20:  # padding
+        end -= packet[-1]
+    if offset >= end:
+        return None
+    return seq, ts, ssrc, packet[offset:end]
+
+
+def pyav_decoder():
+    """Opus → 48 kHz mono s16 bytes, through PyAV (FFmpeg's own Opus decoder)."""
+    import av
+
+    context = av.codec.CodecContext.create("opus", "r")
+    context.sample_rate = RATE
+    try:
+        context.layout = "mono"
+    except (AttributeError, ValueError):
+        pass
+    resampler = av.AudioResampler(format="s16", layout="mono", rate=RATE)
+
+    def decode(payload: bytes) -> bytes:
+        out = []
+        for frame in context.decode(av.Packet(payload)):
+            for piece in resampler.resample(frame):
+                out.append(bytes(piece.planes[0])[: piece.samples * 2])
+        return b"".join(out)
+
+    return decode
+
+
+def level_db(pcm: bytes) -> float:
+    """The loudest sample of a piece of sound, in dB of full scale (LEVEL_FLOOR_DB for silence)."""
+    import math
+
+    import numpy as np
+
+    if len(pcm) < 2:
+        return LEVEL_FLOOR_DB
+    peak = int(np.abs(np.frombuffer(pcm[: len(pcm) // 2 * 2], dtype="<i2").astype(np.int32)).max())
+    return max(LEVEL_FLOOR_DB, 20 * math.log10(peak / 32768)) if peak else LEVEL_FLOOR_DB
+
+
+class OpusStream:
+    """RTP packets in (any order), 20 ms pieces of 48 kHz mono s16 out, in order, with silence for lost ones."""
+
+    def __init__(self, decoder_factory=pyav_decoder):
+        self._factory = decoder_factory
+        self._decode = None
+        self._ssrc = None
+        self._next = None  # the sequence number expected next
+        self._waiting: dict[int, tuple[bytes, float]] = {}  # packets ahead of a gap: seq → (payload, arrival)
+        self.lost = 0
+        self.received = 0
+
+    def feed(self, packet: bytes, now: float) -> list[bytes]:
+        parsed = parse(packet)
+        if parsed is None:
+            return []
+        seq, _, ssrc, payload = parsed
+        self.received += 1
+        if ssrc != self._ssrc or self._decode is None:  # a new stream (the camera started again)
+            self._ssrc, self._next, self._waiting = ssrc, seq, {}
+            self._decode = self._factory()
+        behind = (self._next - seq) & 0xFFFF
+        if 0 < behind < 0x8000:
+            return []  # late: its place was already filled
+        self._waiting[seq] = (payload, now)
+        return self._drain(now)
+
+    def _drain(self, now: float) -> list[bytes]:
+        out = []
+        while self._waiting:
+            if self._next in self._waiting:
+                payload, _ = self._waiting.pop(self._next)
+                out.append(self._safe_decode(payload))
+                self._next = (self._next + 1) & 0xFFFF
+                continue
+            oldest = min(arrival for _, arrival in self._waiting.values())
+            if now - oldest < JITTER_S:
+                break  # wait a moment for the missing one
+            gap = min((seq - self._next) & 0xFFFF for seq in self._waiting)
+            self.lost += gap
+            if gap <= MAX_GAP_FRAMES:
+                out.extend(bytes(FRAME_BYTES) for _ in range(gap))
+            self._next = (self._next + gap) & 0xFFFF
+        return [piece for piece in out if piece]
+
+    def _safe_decode(self, payload: bytes) -> bytes:
+        try:
+            return self._decode(payload)
+        except Exception:  # noqa: BLE001 - one broken packet is 20 ms of silence, never the end of the sound
+            return bytes(FRAME_BYTES)
+
+
+def qt_sink():
+    """The PC's default sound output (48 kHz mono 16-bit), or None when it has none."""
+    from PySide6.QtMultimedia import QAudio, QAudioFormat, QAudioSink, QMediaDevices
+
+    device = QMediaDevices.defaultAudioOutput()
+    if device.isNull():
+        return None
+    fmt = QAudioFormat()
+    fmt.setSampleRate(RATE)
+    fmt.setChannelCount(1)
+    fmt.setSampleFormat(QAudioFormat.Int16)
+    sink = QAudioSink(device, fmt)
+    size = int(RATE * 2 * MAX_QUEUE_S)
+    sink.setBufferSize(size)
+
+    class Sink:
+        def __init__(self):
+            self.io = sink.start()
+
+        def write(self, pcm):
+            # Behind (more than MAX_QUEUE_S waiting): this piece is dropped instead of letting the sound lag.
+            if self.io is not None and sink.bytesFree() >= len(pcm):
+                self.io.write(pcm)
+
+        def setVolume(self, volume):
+            sink.setVolume(QAudio.convertVolume(volume, QAudio.LogarithmicVolumeScale, QAudio.LinearVolumeScale))
+
+        def stop(self):
+            sink.stop()
+
+    return Sink()
+
+
+class AudioRuntime(QObject):
+    """«cameraAudio» in QML: the active camera's microphone on this PC, in the recording and in the broadcast."""
+
+    changed = Signal()
+    levelChanged = Signal()
+    # Every decoded 20 ms piece (48 kHz mono s16) with the time it came (time.monotonic): the recording and the
+    # broadcast take it; emitted in the interface thread.
+    pcm = Signal(bytes, float)
+    _decoded = Signal(str, bytes, float)
+
+    def __init__(
+        self,
+        devices,
+        connections,
+        store_path=None,
+        sink_factory=qt_sink,
+        decoder_factory=pyav_decoder,
+        clock=time.monotonic,
+        run_async=True,
+    ):
+        super().__init__()
+        self._devices = devices
+        self._connections = connections
+        self._store = Path(store_path) if store_path else None
+        self._sink_factory = sink_factory
+        self._decoder_factory = decoder_factory
+        self._clock = clock
+        self._run_async = run_async
+        self._muted, self._volume = self._load()
+        self._sink = None
+        self._no_output = False
+        self._relay = None
+        self._device = ""
+        self._attached_at = None
+        self._heard_at = None
+        self._heard: set[str] = set()  # cameras that sent sound in this run
+        self._level = LEVEL_FLOOR_DB
+        self._level_at = None
+        self._stream = None
+        self._queue: queue.Queue = queue.Queue(maxsize=200)
+        self._worker = None
+        self._state_key = None
+        self._decoded.connect(self._take)
+        self._timer = QTimer(self)
+        self._timer.setInterval(ATTACH_MS)
+        self._timer.timeout.connect(self._look)
+        self._timer.start()
+
+    # --- saved choices --------------------------------------------------------------
+    def _load(self):
+        data = read_json(self._store, {}) if self._store else {}
+        if not isinstance(data, dict):
+            data = {}
+        volume = data.get("volume", 80)
+        volume = max(0, min(100, int(volume))) if isinstance(volume, (int, float)) else 80
+        return bool(data.get("muted", False)), volume
+
+    def _save(self):
+        if self._store is None:
+            return
+        try:
+            write_json_atomic(self._store, {"muted": self._muted, "volume": self._volume})
+        except OSError:
+            pass
+
+    # --- the active camera's relay --------------------------------------------------------
+    def _look(self):
+        """Hook onto the relay the active camera's video comes through now (made at the flight's start)."""
+        device = str(getattr(self._devices, "activeId", "") or "")
+        relay = None
+        if device:
+            try:
+                relay = self._connections.relay_for(device)
+            except Exception:  # noqa: BLE001 - no relay = no sound, never an error
+                relay = None
+        if relay is not self._relay or device != self._device:
+            old = self._relay
+            if old is not None and getattr(old, "on_audio", None) is not None:
+                old.on_audio = None
+            self._relay, self._device = relay, device
+            self._attached_at = self._clock() if relay is not None else None
+            self._stream = OpusStream(self._decoder_factory)
+            if relay is not None:
+                relay.on_audio = self._hear
+        self._update()
+
+    def _hear(self, packet: bytes, now: float):
+        """In the relay's thread: never waits (the video goes on at once)."""
+        try:
+            self._queue.put_nowait((self._device, packet, now))
+        except queue.Full:
+            return
+        if not self._run_async:
+            self._work_once()
+            return
+        if self._worker is None or not self._worker.is_alive():
+            self._worker = threading.Thread(target=self._work, name="camera-audio", daemon=True)
+            self._worker.start()
+
+    def _work(self):
+        while True:
+            try:
+                device, packet, now = self._queue.get(timeout=5)
+            except queue.Empty:
+                return  # started again by the next packet
+            self._decode_one(device, packet, now)
+
+    def _work_once(self):
+        while True:
+            try:
+                device, packet, now = self._queue.get_nowait()
+            except queue.Empty:
+                return
+            self._decode_one(device, packet, now)
+
+    def _decode_one(self, device, packet, now):
+        stream = self._stream
+        if stream is None:
+            return
+        for piece in stream.feed(packet, now):
+            self._decoded.emit(device, piece, now)
+
+    def _take(self, device, piece, now):
+        """In the interface thread: play it, hand it to the recording and the broadcast."""
+        if device != self._device:
+            return
+        self._heard_at = self._clock()
+        first = device not in self._heard
+        self._heard.add(device)
+        self._level = level_db(piece)
+        if self._level_at is None or self._heard_at - self._level_at >= LEVEL_EVERY_S:
+            self._level_at = self._heard_at
+            self.levelChanged.emit()
+        if not self._muted:
+            sink = self._ensure_sink()
+            if sink is not None:
+                sink.write(piece)
+        self.pcm.emit(piece, now)
+        if first:
+            self._update(force=True)
+
+    def _ensure_sink(self):
+        if self._sink is None and not self._no_output:
+            try:
+                self._sink = self._sink_factory()
+            except Exception:  # noqa: BLE001 - no sound device: said once, the rest goes on
+                self._sink = None
+            if self._sink is None:
+                self._no_output = True
+                self._update(force=True)
+            else:
+                self._sink.setVolume(self._volume / 100)
+        return self._sink
+
+    def _drop_sink(self):
+        if self._sink is not None:
+            try:
+                self._sink.stop()
+            except Exception:  # noqa: BLE001
+                pass
+        self._sink = None
+
+    def _update(self, force=False):
+        key = (self.state, self.available, self._muted, self._volume)
+        if force or key != self._state_key:
+            self._state_key = key
+            self.changed.emit()
+            self.levelChanged.emit()
+
+    def tick(self):
+        """For tests and the level meter: the state follows the clock."""
+        self._update()
+
+    # --- what QML shows --------------------------------------------------------------
+    @Property(str, notify=changed)
+    def state(self) -> str:
+        now = self._clock()
+        if self._relay is None:
+            return "off"
+        if self._heard_at is not None and now - self._heard_at < PLAYING_S:
+            return "no-output" if self._no_output and not self._muted else "playing"
+        if self._device in self._heard:
+            return "waiting"  # it sent sound before: a dropout
+        if self._attached_at is not None and now - self._attached_at >= SILENT_CAMERA_S:
+            return "none"
+        return "waiting"
+
+    @Property(bool, notify=changed)
+    def available(self) -> bool:
+        """The active camera has sent sound in this run (the sound tile shows only then)."""
+        return bool(self._device) and self._device in self._heard
+
+    @Property(bool, notify=changed)
+    def playing(self) -> bool:
+        return self.state == "playing" and not self._muted
+
+    @Property(bool, notify=changed)
+    def muted(self) -> bool:
+        return self._muted
+
+    @Property(int, notify=changed)
+    def volume(self) -> int:
+        return self._volume
+
+    @Property(float, notify=levelChanged)
+    def level(self) -> float:
+        """The last piece's loudness in dB (−60 … 0): the meter beside the loudness slider."""
+        return self._level if self.state == "playing" else LEVEL_FLOOR_DB
+
+    @Property(str, notify=changed)
+    def text(self) -> str:
+        state = self.state
+        if state == "off":
+            return "звук з’явиться в польоті"
+        if state == "none":
+            return "камера не надсилає звук: оновіть прошивку камери"
+        if state == "no-output":
+            return "на цьому ПК немає виходу звуку"
+        if self._muted:
+            return "звук вимкнено на станції (M)" if state == "playing" else "звук вимкнено на станції"
+        return "звук грає" if state == "playing" else "чекаю звук від камери"
+
+    # --- control -------------------------------------------------------------------
+    @Slot()
+    def toggleMute(self):
+        self.setMuted(not self._muted)
+
+    @Slot(bool)
+    def setMuted(self, muted):
+        self._muted = bool(muted)
+        if self._muted:
+            self._drop_sink()  # nothing waits in the speakers: on again = the newest sound at once
+        self._save()
+        self._update(force=True)
+
+    @Slot(int)
+    def setVolume(self, volume):
+        self._volume = max(0, min(100, int(volume)))
+        if self._sink is not None:
+            self._sink.setVolume(self._volume / 100)
+        self._save()
+        self._update(force=True)
+
+    @Slot()
+    def shutdown(self):
+        self._timer.stop()
+        if self._relay is not None:
+            self._relay.on_audio = None
+        self._relay = None
+        self._drop_sink()

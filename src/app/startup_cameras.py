@@ -293,6 +293,12 @@ def build(rt):
         return armed is False or (armed is None and tel.get('connected') is not True)
 
     camera_features = CameraFeaturesRuntime(d, connections, dish_shell)
+    from camera_audio import AudioRuntime
+
+    # The camera's microphone (owner, 2026-12-09): heard on this PC, in the recording and in the broadcast.
+    camera_audio = AudioRuntime(d, connections, store_path=ACCOUNT_DATA / 'camera-audio.json')
+    camera_audio.pcm.connect(dvr_runtime.pushAudio)
+    camera_audio.pcm.connect(rt.broadcast.pushAudio)
     from camera_guard import CameraGuard
 
     # Our small guard on the camera: network watchdog, Wi-Fi off after ARM, integrity check.

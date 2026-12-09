@@ -704,6 +704,11 @@ ApplicationWindow {
         onActivated: station.setOSDEnabled(!station.osdEnabled)
     }
     Shortcut {
+        sequence: "M"
+        enabled: pages.currentIndex === 1
+        onActivated: cameraAudio.toggleMute()
+    }
+    Shortcut {
         sequences: [StandardKey.Undo]
         enabled: w.osdMoving
         onActivated: w.undoOsdMove()
@@ -967,6 +972,7 @@ ApplicationWindow {
                 osdArranging: w.osdMoving
                 onArrangeOsd: w.osdMoving ? w.finishOsdMove(true) : w.startOsdMove()
                 onOpenOsdSettings: w.openOsdSettings()
+                onOpenAudio: audioPopup.open()
                 onOpenStreamSettings: function (stream) {
                     // Every stream's ⚙, the main one too, is its «Картинка» (owner, 2026-12-02): presets live on the top bar.
                     streamSettingsContent.stream = stream;
@@ -988,6 +994,21 @@ ApplicationWindow {
                 contentItem: StreamSettingsPanel {
                     id: streamSettingsContent
                     onCloseRequested: streamSettingsPopup.close()
+                }
+            }
+            Popup {
+                id: audioPopup
+                objectName: "audioPopup"
+                x: streamsSidebar.width + 6
+                y: (flightBar.visible ? flightBar.height : 0) + 6
+                padding: 0
+                background: Rectangle {
+                    color: theme.glass
+                    border.color: theme.lineStrong
+                    radius: 12
+                }
+                contentItem: AudioPanel {
+                    onCloseRequested: audioPopup.close()
                 }
             }
             Popup {

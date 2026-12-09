@@ -247,6 +247,17 @@ Item {
     value: cameraFeatures.usbText
     dot: root.dotOf(check.usb)
    }
+   // Sound from the camera's microphone (owner, 2026-12-09): what the station hears; nothing to set up.
+   Line_ {
+    id: audioLine
+    order: 22
+    objectName: "hardwareAudio"
+    visible: typeof cameraAudio !== "undefined" && cameraAudio !== null && cameraAudio.state !== "off"
+    title: "Звук"
+    value: cameraAudio.text
+    detail: "Звук з мікрофона камери: станція приймає його разом з відео й грає на цьому ПК. Вимкнути/увімкнути — клавіша M або значок звуку зліва; гучність — ⚙ біля значка. У запис і трансляцію звук іде завжди."
+    dot: root.dotOf(check.audio)
+   }
    // R2 idea 6 (owner, 2026-12-04): the camera's software follows the station. Our add-ons on the camera are
    // brought up to the station's version by the station itself on the ground; the OpenIPC firmware by one press.
    Line_ {

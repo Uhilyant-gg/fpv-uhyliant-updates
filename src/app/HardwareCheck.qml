@@ -40,6 +40,15 @@ QtObject {
   var u = typeof cameraFeatures !== "undefined" && cameraFeatures !== null ? ((cameraFeatures.features || {}).usb || {}) : {}
   return !u.enabled && !!u.device ? line("warn", "USB-відео не працює") : line("off")
  }
+ // Sound from the camera's microphone (Uhiles 0.2.8+). An older image sends none: said on the line, not a fault.
+ readonly property var audio: {
+  var a = typeof cameraAudio !== "undefined" && cameraAudio !== null ? cameraAudio : null
+  if (a === null || setup) return line("off")
+  if (a.state === "playing") return line("ok")
+  if (a.state === "no-output") return line("warn", "на цьому ПК немає виходу звуку")
+  if (a.state === "waiting" && a.available) return line("warn", "звук з камери пропав")
+  return line("off")
+ }
  readonly property var software: {
   var f = typeof connectionsRuntime !== "undefined" && connectionsRuntime !== null && typeof devicesModel !== "undefined" && devicesModel !== null
     ? (connectionsRuntime.cameraFacts[devicesModel.activeId] || {}) : {}
@@ -115,7 +124,7 @@ QtObject {
  }
 
  // In the panel's order: the camera, the drone, the station.
- readonly property var all: [camera].concat(streams, [cameraHealth, usb, software, agent, prepare, fcLinkState, fc, power, gps, controller, recording])
+ readonly property var all: [camera].concat(streams, [cameraHealth, usb, audio, software, agent, prepare, fcLinkState, fc, power, gps, controller, recording])
  function first(level) { for (var i = 0; i < all.length; i++) if (all[i].level === level) return all[i]; return null }
  function count(level) { var n = 0; for (var i = 0; i < all.length; i++) if (all[i].level === level) n++; return n }
  // For the flight bar: "problem" / "attention" / "unknown" / "ready" and a short reason.

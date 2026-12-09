@@ -121,6 +121,7 @@ def build(rt):
             'verdictText': link_doctor.text if link_doctor.level != 'ok' else '',
             'preset': video_preset_runtime.label,
             'recording': dvr_runtime.recording,
+            'sound': rt.camera_audio.state,
             'windows': extra_windows.openCount,
             'autoReason': video_preset_runtime.autoReason,
         }

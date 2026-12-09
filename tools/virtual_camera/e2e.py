@@ -546,6 +546,28 @@ def run_ours(t, host):
         got, data = False, error
     t.check("RTP приходить на адресу станції", got, f"{own_ip}:{port} {data!r:.80}")
 
+    log("10c+. Звук з мікрофона в потоці відео (Opus, тип 98)")
+    import camera_audio
+    import rtp_relay
+
+    stream, pieces, video_too = camera_audio.OpusStream(), [], False
+    deadline = time.monotonic() + 5
+    while len(pieces) < 50 and time.monotonic() < deadline:
+        try:
+            data, _ = receiver.recvfrom(4096)
+        except OSError:
+            break
+        if rtp_relay.is_audio(data):
+            pieces += stream.feed(data, time.monotonic())
+        else:
+            video_too = video_too or (len(data) > 12 and data[0] >> 6 == 2)
+    loud = max((camera_audio.level_db(p) for p in pieces), default=camera_audio.LEVEL_FLOOR_DB)
+    t.check(
+        "звук іде тим самим портом, що й відео, станція його розбирає (тестовий тон)",
+        len(pieces) >= 50 and video_too and loud > -20,
+        f"шматків {len(pieces)}, відео {video_too}, рівень {loud:.1f} дБ",
+    )
+
     log("10d. Агент: міст до Waybeam")
     connections = Connections(host)
     fc = FcLink()

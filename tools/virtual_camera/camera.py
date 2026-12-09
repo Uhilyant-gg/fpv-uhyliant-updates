@@ -145,6 +145,7 @@ class VirtualCamera:
         self.usb_camera = ""  # what is plugged into the camera's USB: "", "yuyv", "mjpg" (console `usb`)
         self.firmware = self._load_firmware()
         self.streamer = None
+        self.audio = None  # rtsp.AudioStreamer (our image: the microphone's test tone)
         self.control = None
         self.boots = 0
         self.flashes = 0
@@ -281,6 +282,7 @@ class VirtualCamera:
                 "codec": self.clip.codec,
                 "viewers": len(self.streamer.viewers) if self.streamer else 0,
                 "frames": self.streamer.frames_sent if self.streamer else 0,
+                "audioPackets": self.audio.sent if self.audio else 0,
                 "loss": self.video_link.loss,
                 "delayMs": self.video_link.delay_ms,
                 "jitterMs": self.video_link.jitter_ms,
@@ -459,6 +461,9 @@ class VirtualCamera:
         key = sshd.host_key(self.state / "ssh_host_rsa_key")
         self.streamer = rtsp.Streamer(self.clip, self.video_link, self._outgoing)
         self.streamer.start()
+        if self.ours:  # our image 0.2.8+: the microphone's sound beside the video (a test tone)
+            self.audio = rtsp.AudioStreamer(self.video_link, self._outgoing, self.encoder.audio_on)
+            self.audio.start()
         self._servers = []
         if self.ours:
             # Our image: no web page, no RTSP; Waybeam's API on the camera itself only (our agent bridges it).
@@ -502,6 +507,9 @@ class VirtualCamera:
             if self.streamer:
                 self.streamer.stop()
                 self.streamer = None
+            if self.audio:
+                self.audio.stop()
+                self.audio = None
             for pid in self._camera_pids():
                 try:
                     os.kill(pid, signal.SIGKILL)

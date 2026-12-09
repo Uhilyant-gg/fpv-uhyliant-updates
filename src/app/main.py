@@ -220,6 +220,7 @@ def main():
         rt.camera_agent.close()
         rt.group.shutdown()
         rt.credentials.clear()
+        rt.camera_audio.shutdown()
         rt.dvr_runtime.shutdown()
         rt.broadcast.shutdown()
         rt.connections.stop()

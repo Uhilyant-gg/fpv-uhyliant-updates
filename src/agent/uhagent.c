@@ -654,6 +654,7 @@ static void *health_loop(void *unused) {
 #define FEC_FLOWS 4
 #define FEC_GROUP_MS 40 /* a group with no new packet this long is closed (its spares go out) */
 #define ZT_PORT 9993    /* ZeroTier's own UDP: never taken for video */
+#define AUDIO_PT 98     /* Waybeam's Opus (the microphone, in the video's own stream): never protected */
 
 static uint8_t gf_exp[512], gf_log[256], gf_mul[256][256];
 static uint32_t fec_data = 0, fec_spares = 0;
@@ -754,6 +755,8 @@ static void fec_close(fec_flow *f) {
 static void fec_packet(int v6, const uint8_t *src, const uint8_t *dst, uint16_t sport, uint16_t dport,
                        const uint8_t *rtp, int n, int64_t now) {
     if (n < 12 || n > FEC_SYM - 2 || (rtp[0] & 0xC0) != 0x80 || (rtp[1] & 0x7F) < 96) return;
+    /* The microphone's Opus (type 98) rides the video's port: no spares for it (the station takes it apart). */
+    if ((rtp[1] & 0x7F) == AUDIO_PT) return;
     int alen = v6 ? 16 : 4;
     uint16_t seq = (uint16_t)(rtp[2] << 8 | rtp[3]);
     uint32_t ts = (uint32_t)rtp[4] << 24 | rtp[5] << 16 | rtp[6] << 8 | rtp[7];
