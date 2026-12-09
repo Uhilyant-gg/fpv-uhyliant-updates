@@ -38,7 +38,7 @@ def ink_columns(image, row):
 
 for shape in (600, 1111, 333):
     cell_w = cell_width(shape)
-    image = render(3, 1, ((0, EIGHT, 0),), "#ffffff", "font", shape, "bf-default", 36, "BTFL")
+    image = render(3, 1, ((0, EIGHT, 0),), "#ffffff", "font", shape, "bf-clarity", 36, "BTFL")
     assert (image.width(), image.height()) == (3 * cell_w, CELL_H), (image.width(), image.height())
     left, right = ink_columns(image, 0)
     middle = (left + right) / 2
@@ -49,10 +49,10 @@ for shape in (600, 1111, 333):
     if shape == 333:
         narrow = right - left
 # The narrow cell's character is smaller as a whole: its height shrinks with its width.
-image = render(1, 1, ((EIGHT,),), "#ffffff", "font", 333, "bf-default", 36, "BTFL")
+image = render(1, 1, ((EIGHT,),), "#ffffff", "font", 333, "bf-clarity", 36, "BTFL")
 ys = [y for y in range(CELL_H) for x in range(12) if image.pixelColor(x, y).alpha() > 200]
 tall = max(ys) - min(ys)
-image = render(1, 1, ((EIGHT,),), "#ffffff", "font", 1111, "bf-default", 36, "BTFL")
+image = render(1, 1, ((EIGHT,),), "#ffffff", "font", 1111, "bf-clarity", 36, "BTFL")
 ys = [y for y in range(CELL_H) for x in range(40) if image.pixelColor(x, y).alpha() > 200]
 assert tall < (max(ys) - min(ys)) * 0.8, ("not squashed: smaller in height too", tall, max(ys) - min(ys))
 assert narrow < native
@@ -140,12 +140,13 @@ for _ in range(100):
 assert picture.property("sourceSize").width() > 0, "the picture was drawn"
 src = picture.property("source").toString()
 assert src.endswith("/font/font/" + str(overlay.property("fcCellShape")) + "/auto/" + str(overlay.property("fcCellPx"))), src
-# The pilot's look (owner, 2026-12-08) reaches the picture: font, ink, outline in the address, opacity on it.
-overlay.setProperty("fcLook", {"font": "bf-bold", "ink": "#ff4d4d", "outline": "shadow", "opacity": 0.5})
+# The pilot's look (owner, 2026-12-08) reaches the picture: ink and outline in the address; the font is the
+# controller's own (owner 2026-12-09: no font choice, no opacity).
+overlay.setProperty("fcLook", {"ink": "#ffe14d", "outline": "box"})
 wait(50)
 src = picture.property("source").toString()
-assert "/ff4d4d/shadow/" in src and "/bf-bold/" in src, src
-assert abs(picture.property("opacity") - 0.5) < 1e-6
+assert "/ffe14d/box/" in src and "/auto/" in src, src
+assert abs(picture.property("opacity") - 1.0) < 1e-6
 overlay.setProperty("fcLook", {})
 wait(50)
 wait(100)

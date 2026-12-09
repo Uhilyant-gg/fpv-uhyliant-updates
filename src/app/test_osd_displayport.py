@@ -238,7 +238,7 @@ def line_heights(roll):
     extra = [write(10, 25, [0x72, 0x73, 0x74])] + [write(7 + i, 19, [0x13]) for i in range(7)]
     betaflight_frame(screen, betaflight_horizon(roll) + extra)
     cols, rows, cells = screen.picture()
-    image = render(cols, rows, cells, "font", "font", 600, "bf-default", 36, "BTFL")  # the font's own dashes
+    image = render(cols, rows, cells, "font", "font", 600, "bf-clarity", 36, "BTFL")  # the font's own dashes
     heights = []
     for col in (22, 23, 24, 28, 29, 30):  # the crosshair covers 25..27
         x = col * CELL_W + CELL_W // 2

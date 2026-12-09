@@ -310,16 +310,15 @@ def cell_width(shape_permille, cell_h=CELL_H):
 
 
 def outline_style(outline):
-    """The added outline from an address part: «font» (the font's own, nothing added), «thick», «shadow», «box»."""
+    """The added outline from an address part: «font» (the font's own, nothing added), «thick», «box»."""
     import osd_fonts
 
     return outline if outline in osd_fonts.OUTLINES else "font"
 
 
-# The added surround of «thick» / «shadow» at a 36-pixel glyph: (offsets, its colour as RGBA).
+# The added surround of «thick» at a 36-pixel glyph: (offsets, its colour as RGBA).
 _SURROUND = {
     "thick": (((-2, 0), (2, 0), (0, -2), (0, 2), (-1, -1), (1, 1), (-1, 1), (1, -1)), (0, 0, 0, 235)),
-    "shadow": (((3, 3), (2, 3), (3, 2), (2, 2), (1, 2), (2, 1)), (0, 0, 0, 70)),
 }
 BOX_RGBA = (0, 0, 0, 140)
 
@@ -514,6 +513,54 @@ def look_from_address(parts):
     except ValueError:
         cell_px = CELL_H
     return color, outline, shape, font, cell_px
+
+
+TEXT_SHAPE = 667  # a station tile's cell: the HD glyph's own shape (24 × 36)
+
+
+def text_cells(text):
+    """One line of a station tile (owner 2026-12-09: «плитки станції тим самим шрифтом»; the OSD fonts have Latin
+    capitals, digits and signs only) as font codes: upper case, anything outside printable ASCII left out."""
+    return tuple(ord(c) for c in str(text).upper() if 0x20 <= ord(c) < 0x7F)
+
+
+def text_image_provider(screen):
+    """QML's «image://osdtext/<rrggbb>/<outline>/<cell height px>/<font>/<text, percent-encoded>»: a station tile's
+    line drawn with the pilot's OSD font («auto»: the controller's own HD set, screen.variant), off the GUI thread."""
+    from urllib.parse import unquote
+
+    import osd_fonts
+    from PySide6.QtQuick import QQuickImageProvider
+
+    from PySide6.QtQml import QQmlImageProviderBase
+
+    class OsdTextImages(QQuickImageProvider):
+        def __init__(self):
+            # Always in the loader thread: a tile's line is asked for while QML builds the tiles (the GUI thread then
+            # holds Python's lock, and a synchronous call back into Python would wait for ever).
+            super().__init__(
+                QQuickImageProvider.ImageType.Image, QQmlImageProviderBase.Flag.ForceAsynchronousImageLoading
+            )
+            self._cache = {}
+
+        def requestImage(self, image_id, size, requested_size):
+            parts = str(image_id).split("/", 4)
+            color, outline, _shape, font, cell_px = look_from_address(parts[:2] + [""] + parts[3:4] + parts[2:3])
+            cells = text_cells(unquote(parts[4]) if len(parts) > 4 else "")
+            key = (cells, color, outline, cell_px, font, screen.variant)
+            image = self._cache.get(key)
+            if image is None:
+                font = osd_fonts.resolve(font, screen.variant, 53)[0]  # «auto»: the HD set, crisp at a tile's size
+                image = render(
+                    max(1, len(cells)), 1, (cells,), color, outline, TEXT_SHAPE, font, cell_px, screen.variant
+                )
+                if len(self._cache) > 256:
+                    self._cache.clear()
+                self._cache[key] = image
+            _tell_size(size, image)
+            return image
+
+    return OsdTextImages()
 
 
 def _tell_size(size, image):

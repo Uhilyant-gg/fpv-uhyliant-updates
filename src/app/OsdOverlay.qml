@@ -34,7 +34,7 @@ Item {
  property int fcColumns: 30
  property int fcRows: 16
  // Its look (station.osdFcLook, owner 2026-12-08): a real OSD font (osd_fonts; «auto» = the controller's own),
- // ink («font» = the font's own colours), added outline, opacity; empty = the font as it is.
+ // ink («font» = the font's own colours), added outline; the pilot's font (owner 2026-12-09) also for the tiles.
  property var fcLook: ({})
  readonly property string fcInk: String(root.fcLook.ink || "font").replace("#", "")
  readonly property string fcOutline: root.fcLook.outline || "font"
@@ -183,7 +183,7 @@ Item {
   if (telemetry.connected !== true) return ""
   var th = thresholds || {}
   if (name === "battery") {
-   var remaining = Number(telemetry.batteryRemaining), cells = Number(th.cellCount), volts = Number(telemetry.batteryVoltage)
+   var remaining = Number(telemetry.batteryRemaining), cells = Number(telemetry.cellCount) > 0 ? Number(telemetry.cellCount) : Number(th.cellCount), volts = Number(telemetry.batteryVoltage)
    var minRemaining = Number(th.batteryRemainingMin), minCell = Number(th.cellVoltageMin)
    if (isFinite(remaining) && telemetry.batteryRemaining !== null && telemetry.batteryRemaining !== undefined && isFinite(minRemaining)) {
     if (remaining < minRemaining) return "bad"
@@ -307,6 +307,77 @@ Item {
   layoutIssues = issues
  }
 
+ // The tiles in the controller's own OSD font (owner 2026-12-09: «плитки станції тим самим шрифтом» → short Latin
+ // lines, as a controller's OSD writes them: the OSD fonts have no Cyrillic). Without the image provider (tests,
+ // a window without it) the Ukrainian text below is drawn as before.
+ readonly property bool fontTiles: typeof osdTextFont !== "undefined" && osdTextFont === true
+ // The pictures are asked for only once the overlay is built: the provider is Python, and asked while QML still
+ // builds (Python's lock held by the caller) it would never get to run.
+ property bool fontTilesReady: false
+ Component.onCompleted: Qt.callLater(function() { root.fontTilesReady = true })
+ readonly property real osdCellPx: Math.round(26 * root.scaleFactor)
+ function osdNum(value, digits) { var n = Number(value); return isFinite(n) ? n.toFixed(digits || 0) : "-" }
+ function osdValue(field, value, suffix, digits) {
+  if (telemetry.connected !== true) return "-"
+  if ((telemetry.freshness || {})[field] === false) return "STALE"
+  if (value === undefined || value === null || value === "") return "-"
+  return osdNum(value, digits) + (suffix || "")
+ }
+ function osdOptional(field, value, prefix, suffix, digits) {
+  if (telemetry.connected !== true || value === undefined || value === null || value === "") return ""
+  return " " + prefix + osdValue(field, value, suffix, digits)
+ }
+ function osdLine(name) {
+  var c, l, status
+  switch (name) {
+  case "link":
+   if (telemetry.connected === false) return "TLM LOST"
+   if (telemetry.connected !== true) return "TLM ?"
+   var radio = (root.osdOptional("linkQuality", telemetry.linkQuality, "LQ ", "%", 0) + root.osdOptional("rssiDbm", telemetry.rssiDbm, "RSSI ", "", 0)).trim()
+   return radio !== "" ? radio : "TLM OK"
+  case "arm":
+   if (telemetry.connected !== true || telemetry.armed === null || telemetry.armed === undefined) return "ARM -"
+   if ((telemetry.freshness || {}).armed === false) return "ARM STALE"
+   return telemetry.armed ? "ARMED" : "DISARMED"
+  case "mode":
+   if (telemetry.connected !== true || telemetry.flightMode === undefined || telemetry.flightMode === null || telemetry.flightMode === "") return "MODE -"
+   return (telemetry.freshness || {}).flightMode === false ? "MODE STALE" : String(telemetry.flightMode)
+  case "battery": return root.osdValue("batteryVoltage", telemetry.batteryVoltage, "V", 1) + root.osdOptional("batteryRemaining", telemetry.batteryRemaining, "", "%", 0)
+  case "gps":
+   var fix = root.gpsFixDisplay()
+   return (fix === "3D" || fix === "2D" ? fix : "NO FIX") + root.osdOptional("satellites", telemetry.satellites, "SATS ", "", 0)
+  case "altitude": return "ALT " + root.osdValue("altitude", telemetry.altitude, "M", 0)
+  case "speed": return root.osdValue("groundSpeed", root.speedKmh(telemetry.groundSpeed), "KMH", 0)
+  case "heading": return "HDG " + root.osdValue("heading", telemetry.heading, "", 0)
+  case "homeDistance": return "HOME " + root.osdValue("homeDistance", telemetry.homeDistance, "M", 0)
+  case "video": return video.streamId ? (video.state === "playing" ? "VID OK" : "VID WAIT") : "NO VID"
+  case "ipLink":
+   l = root.ipLink || {}
+   var ip = (l.control ? "IPC " : "IP ") + (Number(l.pingMs) >= 0 ? root.osdNum(l.pingMs) + "MS" : "-")
+   return l.hasStream ? ip + " " + root.osdNum(l.lossPct, 1) + "%" : ip
+  case "ipControl":
+   c = root.ipControl || {}
+   if (!c.answering) return "CTL NO CAM"
+   if (c.state === "failsafe") return "CTL FAILSAFE"
+   if (c.state === "hold") return "CTL HOLD"
+   if (c.state === "idle") return "CTL WAIT"
+   var age = c.ageMs === null || c.ageMs === undefined ? "-" : root.osdNum(c.ageMs) + "MS"
+   return "CTL " + age + (c.lossPct === null || c.lossPct === undefined ? "" : " " + root.osdNum(c.lossPct, 1) + "%")
+  case "starlink":
+   if ((root.starlinkSafety || {}).blocked === true) return "SL UPDATE"
+   status = root.starlinkStatus || {}
+   return "SL" + (root.starlinkAvailable && isFinite(Number(status.latencyMs)) && status.latencyMs !== null ? " " + root.osdNum(status.latencyMs) + "MS" : "")
+  case "starlinkQuality":
+   status = root.starlinkStatus || {}
+   return "SL OBS " + root.osdNum(status.obstructedPct, 1) + "% DROP " + root.osdNum(status.dropPct, 1) + "%"
+  case "starlinkSignal":
+   status = root.starlinkStatus || {}
+   var snr = status.snrAboveNoise === undefined ? "-" : (status.snrAboveNoise && !status.snrPersistentlyLow ? "OK" : "LOW")
+   return "SL SNR " + snr + (status.gpsSats === undefined || status.gpsSats === null ? "" : " GPS " + (status.gpsValid ? status.gpsSats : "-"))
+  }
+  return ""
+ }
+ function osdInk(name) { return String(root.levelColor(root.tileLevel(name))).replace("#", "").slice(-6) }
  property var tiles: [
   {name:"link", data:telemetry.connected === true, group:"top-left", defaultX:5, defaultY:5, text:root.linkLabel() + root.linkDetails()},
   {name:"arm", data:root.has("armed", telemetry.armed), group:"top-left", defaultX:5, defaultY:11, text:"ARM: " + (telemetry.connected !== true ? "—" : ((telemetry.freshness || {}).armed === false ? "застаріло" : (telemetry.armed === null || telemetry.armed === undefined ? "—" : (telemetry.armed ? "активний" : "вимкнений"))))},
@@ -386,18 +457,32 @@ Item {
    property bool moving: false
    property real movingX: 0
    property real movingY: 0
-   width: Math.max(0, Math.min(root.width - 2 * root.safeMarginX, label.implicitWidth + 18))
+   readonly property string osdText: root.fontTiles ? root.osdLine(modelData.name) : ""
+   readonly property real contentWidth: root.fontTiles ? osdText.length * root.osdCellPx * 0.667 : label.implicitWidth
+   width: Math.max(0, Math.min(root.width - 2 * root.safeMarginX, contentWidth + 18))
    onWidthChanged: { var widths = Object.assign({}, root.tileWidths); widths[modelData.name] = width; root.tileWidths = widths }
    Component.onCompleted: { var widths = Object.assign({}, root.tileWidths); widths[modelData.name] = width; root.tileWidths = widths }
-   height: label.implicitHeight + 14
+   height: (root.fontTiles ? root.osdCellPx : label.implicitHeight) + 14
    x: moving ? movingX : Math.min(Math.max(0, root.width - width), root.width * root.tilePosition(modelData, 0, width) / 100)
    y: moving ? movingY : Math.min(Math.max(0, root.height - height), root.height * root.tilePosition(modelData, 1, height) / 100)
    // Only the text on the video, never a frame (owner decision); while arranging, the element under
    // the mouse gets a light highlight and a hand cursor. The station itself never lets one lie on another.
    radius: 4
    color: root.editing && (mouse.containsMouse || tile.moving) ? "#3380c5ff" : "transparent"
+   Image {
+    objectName: "osdTileText"
+    visible: root.fontTiles
+    anchors.centerIn: parent
+    width: tile.contentWidth; height: root.osdCellPx
+    asynchronous: true
+    retainWhileLoading: true
+    smooth: true
+    fillMode: Image.Stretch
+    source: root.fontTiles && root.fontTilesReady && tile.osdText !== "" ? "image://osdtext/" + root.osdInk(tile.modelData.name) + "/" + root.fcOutline + "/" + Math.round(root.osdCellPx) + "/" + root.fcFont + "/" + encodeURIComponent(tile.osdText) : ""
+   }
    Text {
     id: label
+    visible: !root.fontTiles
     anchors.centerIn: parent
     text: tile.modelData.text
     color: root.levelColor(root.tileLevel(tile.modelData.name))
@@ -702,7 +787,6 @@ Item {
    cache: false
    smooth: true
    fillMode: Image.Stretch
-   opacity: root.fcLook.opacity !== undefined ? root.fcLook.opacity : 1.0
    source: root.fcShown ? "image://fcosd/" + root.fcFrame + "/" + root.fcInk + "/" + root.fcOutline + "/" + root.fcCellShape + "/" + root.fcFont + "/" + root.fcCellPx : ""
   }
  }

@@ -113,35 +113,58 @@ def test_every_builtin_font_is_there_and_readable():
 
 def test_auto_takes_the_controllers_own_font_hd_on_an_hd_grid():
     assert osd_fonts.resolve("auto", "BTFL", 53)[0] == "hdzero-btfl"
-    assert osd_fonts.resolve("auto", "BTFL", 30)[0] == "bf-default"
+    assert osd_fonts.resolve("auto", "BTFL", 30)[0] == "bf-clarity"
     assert osd_fonts.resolve("auto", "INAV", 53)[0] == "inav-hd"
+    assert osd_fonts.resolve("auto", "INAV", 30)[0] == "inav-clarity"
+    assert osd_fonts.resolve("auto", "ARDU", 53)[0] == "hdzero-ardu"
     assert osd_fonts.resolve("auto", "ARDU", 30)[0] == "ardu-clarity"
-    assert osd_fonts.resolve("auto", "", 30)[0] == "bf-default", "unknown: Betaflight's"
-    assert osd_fonts.resolve("auto", "INAV", 60)[0] == "inav-hd", "INAV's own HD font"
-    assert osd_fonts.resolve("gone", "INAV", 30)[0] == "inav-default", "an unknown id: auto"
-    assert osd_fonts.resolve("bf-bold", "ARDU", 53)[0] == "bf-bold", "a chosen font is kept"
+    assert osd_fonts.resolve("auto", "", 30)[0] == "bf-clarity", "unknown: Betaflight's"
+    assert osd_fonts.resolve("bf-bold", "INAV", 30)[0] == "inav-clarity", "a font no longer shipped: auto"
     sheets = osd_fonts.resolve("hdzero-btfl")[2]
     assert osd_fonts.pick(sheets, 30)[2] == 36 and osd_fonts.pick(sheets, 60)[2] == 54
 
 
+def test_only_the_best_fonts_one_hd_and_one_analogue_per_firmware():
+    """Owner 2026-12-09: «прибрати лишні шрифти, залишити самі топові» — six fonts, nothing else in the package."""
+    assert set(osd_fonts.BUILTIN) == set(osd_fonts.DEFAULT_HD.values()) | set(osd_fonts.DEFAULT_SD.values())
+    assert len(osd_fonts.BUILTIN) == 6
+    shipped = {
+        p.relative_to(osd_fonts.FONT_DIR).as_posix()
+        for p in osd_fonts.FONT_DIR.rglob("*")
+        if p.suffix in (".png", ".mcm")
+    }
+    used = {name for _label, _fc, sheets in osd_fonts.BUILTIN.values() for name, _w, _h in sheets}
+    assert shipped == used, shipped ^ used
+    fonts = osd_fonts.catalogue()
+    assert fonts[0]["value"] == "auto" and [f["value"] for f in fonts[1:]] == list(osd_fonts.BUILTIN)
+
+
 def test_the_look_is_checked():
-    look = osd_fonts.validate_look({"font": "inav-hd", "color": "font", "outline": "thick", "opacity": 2})
-    assert look == {**osd_fonts.DEFAULT_LOOK, "font": "inav-hd", "outline": "thick", "opacity": 1.0}
-    for bad in ({"font": "../x"}, {"font": "user-x"}, {"color": "pink"}, {"outline": "black"}, {"opacity": True}, []):
+    # An older look (also inside an OSD preset): retired keys dropped, retired choices back to the default.
+    look = osd_fonts.validate_look(
+        {"font": "inav-hd", "color": "red", "outline": "thick", "opacity": 0.5, "custom": "#123456"}
+    )
+    assert look == {"font": "inav-hd", "color": "font", "outline": "thick"}
+    assert osd_fonts.validate_look({"font": "bf-bold", "outline": "shadow", "color": "cyan"}) == {
+        "font": "auto",
+        "color": "cyan",
+        "outline": "font",
+    }, "a font no longer shipped: automatic"
+    for bad in ({"color": "pink"}, {"outline": "black"}, {"color": ["x"]}, {"font": "../x"}, {"font": 5}, []):
         try:
             osd_fonts.validate_look(bad)
             raise AssertionError(bad)
         except ValueError:
             pass
-    assert osd_fonts.color_of({"color": "font"}) == "font" and osd_fonts.color_of({"color": "red"}) == "#ff4d4d"
+    assert osd_fonts.color_of({"color": "font"}) == "font" and osd_fonts.color_of({"color": "cyan"}) == "#6fe7ff"
 
 
-def test_the_list_has_only_built_in_fonts_each_with_its_firmware():
-    fonts = osd_fonts.catalogue()
-    assert fonts[0]["value"] == "auto" and all(f["fc"] in osd_fonts.FC_NAMES for f in fonts[1:])
-    assert {f["fc"] for f in fonts[1:]} == {"BTFL", "INAV", "ARDU"}
+def test_every_firmware_has_its_own_hd_and_analogue_font():
     for fc in osd_fonts.FC_NAMES:
-        assert osd_fonts.font_fc(osd_fonts.DEFAULT_HD[fc]) == fc and osd_fonts.font_fc(osd_fonts.DEFAULT_SD[fc]) == fc
+        assert (
+            osd_fonts.BUILTIN[osd_fonts.DEFAULT_HD[fc]][1] == fc
+            and osd_fonts.BUILTIN[osd_fonts.DEFAULT_SD[fc]][1] == fc
+        )
     assert not hasattr(osd_fonts, "import_paths"), "no loading of own fonts (owner: «не потрібно кнопку»)"
 
 

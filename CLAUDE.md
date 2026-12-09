@@ -384,6 +384,21 @@
   a built-in font for another FC than the connected one: amber «Цей шрифт для …, а польотник — …». Address
   «image://fcosd/<frame>/<rrggbb | font>/<outline>/<cell ‰>/<font>/<cell px>». Changelog line for the release: «OSD польотника малюється справжніми шрифтами OSD, як в
   окулярах: HD-шрифти HDZero і INAV, шрифти Betaflight / INAV / ArduPilot; шрифт підбирається під польотник сам.»
+  TRIMMED (owner 2026-12-09: «прибрати лишні шрифти, залишити самі топові, та оптимізувати вікно налаштування осд»; «6
+  шрифтів» + window «від вибору в пункті 2 має мінятися налаштування в 3»; NOT released): 18 → 6 fonts, one HD + one
+  analogue «clarity» per firmware (hdzero-btfl, bf-clarity, inav-hd, inav-clarity, hdzero-ardu, ardu-clarity); the
+  PILOT chooses the font (owner «шрифт обирає не станція, а користувач»): «Шрифт» = «Як у польотника» (default) + the 6,
+  for the FC OSD and the tiles; amber warning when it is another firmware's font. OSD settings: cards 3+4 → «3 · Вигляд OSD» showing only what card 2 shows (FC:
+  font line + colour + outline; tiles: colour + size; both: all), one colour row for both (Авто / white / yellow / green /
+  cyan), outline Звичайне / Товще / Темна підкладка; gone: own/red colour, FC opacity, «М’яка тінь», station outline
+  switch (tiles always outlined), «Де стоять спочатку», marks' thickness (follows size) and opacity, «Банок в
+  акумуляторі» (the FC's cellCount first). Old looks/presets: retired values → defaults (osd_fonts._RETIRED).
+  Changelog line: «Налаштування OSD простіші: залишено 6 найкращих шрифтів OSD (стандартно — як у польотника), картка
+  «Вигляд OSD» показує лише те, що вибрано в «Що показувати»; плитки станції — тим самим шрифтом OSD.»
+  Station tiles in the same OSD font (owner «Плитки станції тим самим шрифтом» → «Шрифт OSD, коротко»): short Latin
+  lines (OsdOverlay.osdLine: «16.4V 87%», «ALT 125M», «IP 32MS 0.0%», «CTL 14MS 0.4%»), image://osdtext (the FC's HD set,
+  ForceAsynchronousImageLoading; source only after Component.onCompleted, else a deadlock on Python's lock); without
+  the provider (tests) the Ukrainian Text as before. Default station colour «Авто» (owner kept «OSD як на польотнику»).
 - WINDOWS NEVER OVERLAP (owner, 2026-12-07, screenshot: the map over the zone; PR #403 merged, NOT released): the
   cause was «Вільне розміщення» allowing overlap. window_layout.py places every flight-screen window (zone, map, camera
   streams): new = top-right then down (zone bottom-right); a drop snaps to edges and neighbours (also while dragging),
