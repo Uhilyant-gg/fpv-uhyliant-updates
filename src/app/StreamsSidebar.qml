@@ -117,21 +117,34 @@ Rectangle {
  readonly property var mapSource: extraWindows.sources.filter(function(x) { return x.kind === "map" })[0] || ({ id: "map", kind: "map", name: "Мапа", slot: -1 })
 
  component SourceTile: Tile {
+  id: sourceTile
   property var source: ({})
+  // The camera lays the zone into the video itself (Uhiles 0.2.14+, owner 2026-12-10): the tile switches that window;
+  // the station's own zone window only when the camera cannot (it opens by itself then) or has no zone.
+  readonly property bool onCamera: source.kind === "zone" && root.hasZone && root.zoneModel.available === true
   iconKind: root.iconFor(source.kind)
   number: source.number || 0
-  on: source.slot >= 0
-  enabled: on || extraWindows.openCount < 3
-  dot: root.dotFor(source, source.slot)
-  settings: source.kind !== "map" && source.kind !== "zone"
-  hint: source.kind === "zone"
+  on: onCamera ? root.zoneModel.enabled : source.slot >= 0
+  enabled: onCamera || on || extraWindows.openCount < 3
+  dot: onCamera ? (root.zoneModel.active ? root.green : (on ? root.amber : "transparent")) : root.dotFor(source, source.slot)
+  settings: source.kind !== "map" && (source.kind !== "zone" || onCamera)
+  hint: onCamera
+        ? "Зона у відео — камера вирізає вибране місце з повної роздільності сенсора й кладе вікно в той самий потік (є в записі й трансляції). Правий клік на відео вибирає ціль. Клік — "
+          + (root.zoneModel.enabled ? "сховати" : "показати") + ". ⚙ — збільшення, розмір, кут, поміняти місцями."
+          + (root.zoneModel.message !== "" ? " " + root.zoneModel.message : "")
+        : source.kind === "zone"
         ? "Зона — збільшена частина основного відео, без додаткового трафіку. Правий клік на відео вибирає місце, коліщатко у вікні — 2…8×. "
           + (source.slot >= 0 ? "Клік закриває." : (enabled ? "Клік показує у вікні." : "Вже відкрито три вікна."))
         : (source.number ? source.number + " · " : "") + (source.name || "") + " — "
         + (source.slot >= 0 ? "клік закриває" + (source.kind !== "map" ? ", потік стане на паузу." : ".")
                             : (enabled ? "клік показує у вікні." : "вже відкрито три вікна."))
-  onClicked: source.slot >= 0 ? extraWindows.close(source.slot) : extraWindows.open(source.id)
-  onSettingsRequested: root.openStreamSettings(source)
+  onClicked: onCamera ? root.zoneModel.toggle() : (source.slot >= 0 ? extraWindows.close(source.slot) : extraWindows.open(source.id))
+  onSettingsRequested: {
+   if (onCamera) {
+    zonePopup.y = Math.max(6, sourceTile.mapToItem(root, 0, 0).y)
+    zonePopup.open()
+   } else root.openStreamSettings(source)
+  }
  }
 
  // Top: the video streams — the main one, then the camera's others (only those it has now).
@@ -185,6 +198,95 @@ Rectangle {
  }
 
  readonly property bool hasPip: typeof cameraPip !== "undefined" && cameraPip !== null
+ readonly property bool hasZone: typeof cameraZone !== "undefined" && cameraZone !== null
+ readonly property var zoneModel: hasZone ? cameraZone : ({ enabled: false, active: false, message: "", swapped: false, zoom: 4, size: 30, place: "br", busy: false, info: "" })
+
+ // The zone composed on the camera: the same menu as the USB picture's (owner, 2026-12-10).
+ Popup {
+  id: zonePopup
+  objectName: "zonePopup"
+  x: root.width + 6
+  padding: 12
+  width: 320
+  readonly property bool can: root.hasZone && cameraZone.available && cameraZone.enabled && !cameraZone.busy
+  background: Rectangle { color: theme.glass; border.color: theme.lineStrong; radius: 12 }
+  contentItem: ColumnLayout {
+   spacing: 8
+   Text { text: "Зона у відео"; color: root.fg; font.pixelSize: 14; font.bold: true }
+   Switch {
+    objectName: "zoneEnabled"
+    text: "Вікно зони в кутку відео"
+    enabled: root.hasZone && cameraZone.available && !cameraZone.busy
+    checked: root.zoneModel.enabled
+    onToggled: cameraZone.setEnabled(checked)
+   }
+   Text { text: "Збільшення: ×" + zoomSlider.value.toLocaleString(Qt.locale("uk_UA"), "f", 1); color: root.fg; font.pixelSize: 12 }
+   Slider {
+    id: zoomSlider
+    objectName: "zoneZoom"
+    from: 2; to: 8; stepSize: 0.5; snapMode: Slider.SnapAlways
+    value: root.zoneModel.zoom
+    enabled: zonePopup.can
+    Layout.fillWidth: true
+    onPressedChanged: if (!pressed) cameraZone.setZoom(value)
+   }
+   Text { text: "Розмір вікна: " + zoneSize.value + " %"; color: root.fg; font.pixelSize: 12 }
+   Slider {
+    id: zoneSize
+    objectName: "zoneSize"
+    from: 15; to: 50; stepSize: 5; snapMode: Slider.SnapAlways
+    value: root.zoneModel.size
+    enabled: zonePopup.can
+    Layout.fillWidth: true
+    onPressedChanged: if (!pressed) cameraZone.setSize(value)
+   }
+   Text { text: "Кут"; color: root.fg; font.pixelSize: 12 }
+   RowLayout {
+    spacing: 6
+    Repeater {
+     model: [{ key: "tl", text: "↖" }, { key: "tr", text: "↗" }, { key: "bl", text: "↙" }, { key: "br", text: "↘" }]
+     Button {
+      required property var modelData
+      objectName: "zonePlace_" + modelData.key
+      text: modelData.text
+      implicitWidth: 44
+      enabled: zonePopup.can
+      highlighted: root.zoneModel.place === modelData.key
+      onClicked: cameraZone.setPlace(modelData.key)
+     }
+    }
+   }
+   Text {
+    text: root.zoneModel.place === "free" ? "Вікно стоїть там, куди його перетягнули. Перетягнути — «Розставити OSD»."
+                                          : "Або перетягніть вікно, коли розставляєте OSD."
+    color: root.sub; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true
+   }
+   Button {
+    objectName: "zoneSwap"
+    text: root.zoneModel.swapped ? "⇄ Повернути: усе поле — велике" : "⇄ Поміняти місцями"
+    enabled: zonePopup.can
+    highlighted: root.zoneModel.swapped
+    Layout.fillWidth: true
+    onClicked: cameraZone.swap()
+   }
+   Text {
+    objectName: "zoneInfo"
+    visible: text !== ""
+    text: root.zoneModel.info
+    color: root.sub; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true
+   }
+   Text {
+    objectName: "zoneMessage"
+    visible: text !== ""
+    text: root.zoneModel.message
+    color: root.amber; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true
+   }
+   Text {
+    text: "Ціль — правий клік на відео, станція веде її сама. Камера сама відсуває вікно, щоб воно не закривало ціль."
+    color: root.sub; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true
+   }
+  }
+ }
 
  Popup {
   id: pipPopup

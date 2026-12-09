@@ -43,6 +43,7 @@ HELP = """Команди:
   температура 85               температура чипа, яку бачить станція
   ніч                          перемкнути нічний режим
   usb yuyv | mjpg | вимк       USB-камера в роз’ємі камери (наша прошивка: картинка в картинці); mjpg — непідходяща
+  зона відмова <код> | вимк    вікно зони відмовляє з цією причиною (usb-priority, overlay…)
   сенсор 30 | вимк             найбільше кадрів, які дає сенсор (Waybeam урізає video0.fps до цього; як SSC30KQ)
   кодер відмовляє 1000 | 0     кодер SigmaStar не бере бітрейт нижче 1000: наш Waybeam іде на 1000 і пише /tmp/uhvenc-floor
   сценарій                     список сценаріїв (політ, втрати, failsafe…; їх вмикає й панель «Сценарії» станції)
@@ -101,6 +102,10 @@ def command(camera, line: str) -> str:
     if head in ("ніч", "night"):
         camera.night = not camera.night
         return "Нічний режим: " + ("так" if camera.night else "ні")
+    if head in ("зона", "zone") and len(words) > 1 and words[1] in ("відмова", "fail") and camera.zone is not None:
+        code = words[2] if len(words) > 2 and words[2] not in ("вимк", "off") else ""
+        camera.zone.fail = code
+        return "Зона на камері: " + (f"відмовляє ({code})" if code else "працює")
     if head == "usb":
         kind = words[1] if len(words) > 1 else ""
         camera.usb_camera = kind if kind in ("yuyv", "mjpg") else ""

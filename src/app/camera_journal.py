@@ -46,9 +46,15 @@ _state: dict[str, dict] = {}  # host -> the camera's last known state (from the 
 _device: dict[str, tuple[float, str]] = {}  # camera id -> (when its agent last answered, at which address)
 
 
+_ZONE_TARGET = re.compile(r"/api/v1/zone\?(?:x|y|vx|vy)=[-0-9]+(?:&(?:x|y|vx|vy)=[-0-9]+)*")
+
+
 def describe(command: str) -> str:
     """A command as the report shows it: one line, no secrets, ≤160 characters."""
     text = " ".join(str(command or "").split())
+    if _ZONE_TARGET.search(text):
+        # the zone's target goes to the camera up to 5 times a second (camera_zone): one line, never 50 different
+        text = _ZONE_TARGET.sub("/api/v1/zone?ціль", text)
     if _SECRET.search(text):
         return (text.split(" ", 1)[0] or "команда") + " … (містить пароль або ключ — приховано)"
     text = _sanitize_string(text)

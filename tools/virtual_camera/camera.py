@@ -142,6 +142,7 @@ class VirtualCamera:
         self.encoder = None  # Waybeam (our image)
         self.waybeam_starts = 0  # every start of Waybeam since this program began (boots, restarts, its own respawns)
         self.pip = None  # its picture-in-picture module (our image)
+        self.zone = None  # its zone window module (our image v0.2.14+)
         self.picture = None  # its picture settings + anti-flicker modules (our image)
         self.usb_camera = ""  # what is plugged into the camera's USB: "", "yuyv", "mjpg" (console `usb`)
         self.sensor_fps = 0  # the sensor mode's most frames for Waybeam (0: no limit; console `сенсор 30`)
@@ -309,6 +310,7 @@ class VirtualCamera:
             "waybeamStarts": self.waybeam_starts,
             "night": self.night,
             "pip": self.pip.status() if self.ours and self.pip else None,
+            "zone": self.zone.status() if self.ours and self.zone else None,
             "fc": self.fc.state(),
             "betaflight": self.betaflight.state(),
             "scenarios": self.scenarios.describe(),
@@ -405,6 +407,7 @@ class VirtualCamera:
         self.pip = (
             waybeam.Pip(rootfs.inside(self.root, waybeam.PIP_CONFIG), lambda: self.usb_camera) if self.ours else None
         )
+        self.zone = waybeam.Zone(rootfs.inside(self.root, waybeam.ZONE_CONFIG), self.pip) if self.ours else None
         self.picture = (
             waybeam.Picture(
                 rootfs.inside(self.root, waybeam.PICTURE_CONFIG), rootfs.inside(self.root, waybeam.FLICKER_CONFIG)
