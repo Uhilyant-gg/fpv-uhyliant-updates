@@ -64,6 +64,10 @@ def is_audio(data: bytes) -> bool:
 
 
 CODEC_NAMES = {"h265": "H.265", "h264": "H.264"}
+# The RTP payload type the player's SDP names (push_video.CODECS): the relay hands the video on with exactly this type,
+# whatever the camera used, so the SDP and the packets can never disagree (owner's drone, 2026-12-09: the SDP said 98,
+# the camera's sound, and FFmpeg dropped every video packet: no picture for minutes).
+FORWARD_PAYLOAD = {"h265": 97, "h264": 96}
 
 
 def starts_keyframe(payload: bytes, codec: str) -> bool:
@@ -119,6 +123,14 @@ def parameter_sets(payload: bytes, codec: str) -> dict:
 
 
 SEQ_JUMP = 3000  # packets: ≈6 s of 4 Mbit/s video at once is no loss but a stream started again
+# The camera's RTP clock against real time («Тести 2.1.2», «Мінімум» 10 к/с: «Відео приходить нерівно» at 54–57 ms
+# though the frames came every 100 ms). Waybeam steps its RTP time by the SENSOR's frame (3000 ticks at 30 fps) for
+# every frame it sends, so at 10 frames a second its clock runs at a third of real time and RFC 3550's jitter counts the
+# missing 67 ms of every frame as unevenness. The rate is measured over the frames (from CLOCK_RATE_FROM_S, anchored
+# anew every CLOCK_RATE_SPAN_S) and the jitter follows the camera's real clock; within CLOCK_RATE_SNAP of 1 it is 1.
+CLOCK_RATE_FROM_S = 0.5
+CLOCK_RATE_SPAN_S = 5.0
+CLOCK_RATE_SNAP = 0.1
 
 
 class RtpStats:
@@ -143,6 +155,30 @@ class RtpStats:
         self._reset_window()
         self._restarted = False
         self._rebase = False
+        self._scale = 1.0  # real 90 kHz ticks per camera tick (CLOCK_RATE_*)
+        self._rate_ref = None  # (arrival, timestamp) of the frame the rate is measured from
+        self._rate_ts = None
+
+    def _follow_clock(self, ts, arrival):
+        """The camera's clock rate from its frames' timestamps and arrivals (see CLOCK_RATE_FROM_S)."""
+        if ts == self._rate_ts:
+            return
+        self._rate_ts = ts
+        if self._rate_ref is None:
+            self._rate_ref = (arrival, ts)
+            return
+        ref_at, ref_ts = self._rate_ref
+        span, ticks = arrival - ref_at, (ts - ref_ts) & TS_MASK
+        if span < CLOCK_RATE_FROM_S:
+            return
+        if 0 < ticks < CLOCK_HZ * 60 and span < 60:
+            rate = span * CLOCK_HZ / ticks
+            rate = 1.0 if abs(rate - 1) <= CLOCK_RATE_SNAP else max(0.25, min(8.0, rate))
+            if abs(rate - self._scale) > CLOCK_RATE_SNAP * self._scale:
+                # Another clock (or the first measure): what was counted with the old one is no unevenness.
+                self._scale, self._jitter, self._transit = rate, 0.0, None
+        if span >= CLOCK_RATE_SPAN_S or not 0 < ticks < CLOCK_HZ * 60:
+            self._rate_ref = (arrival, ts)
 
     def path_changed(self):
         """The video now comes from another address (our camera switched from WireGuard to the LAN, or back): the
@@ -179,13 +215,15 @@ class RtpStats:
             self._keyframes = self._keyframes[-1:] if self._keyframes and self._keyframes[-1] == arrival else []
             self._max_seq = seq
             self._transit = None
+            self._rate_ref = self._rate_ts = None
             self._expected += 1
             return
         delta = (seq - self._max_seq) & 0xFFFF
         if 0 < delta < 0x8000:  # newer packet; a late duplicate or reordering adds nothing
             self._expected += delta
             self._max_seq = seq
-        transit = arrival * CLOCK_HZ - ts
+        self._follow_clock(ts, arrival)
+        transit = arrival * CLOCK_HZ - ts * self._scale
         if self._transit is not None:
             d = abs(transit - self._transit)
             if d < CLOCK_HZ * 10:  # ignore timestamp jumps
@@ -526,6 +564,7 @@ class RtpRelay:
         self._gate = FrameGate(codec, clock=clock)
         self.sent_ts = None  # the RTP timestamp of the last frame handed to the player whole (its last packet)
         self._codec = codec if codec in CODEC_NAMES else "h265"
+        self.forward_payload = FORWARD_PAYLOAD[self._codec]  # the type the player's SDP must name
         self._sets: dict = {}  # the stream's newest VPS/SPS/PPS (a decoder opened mid-stream needs them)
         self._lock = threading.Lock()
         self._sock = None
@@ -584,7 +623,11 @@ class RtpRelay:
         out = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         target = ("127.0.0.1", self.forward_port)
 
+        payload = self.forward_payload
+
         def send(data):
+            if data[1] & 0x7F != payload:
+                data = bytes((data[0], (data[1] & 0x80) | payload)) + data[2:]
             try:
                 out.sendto(data, target)
             except OSError:

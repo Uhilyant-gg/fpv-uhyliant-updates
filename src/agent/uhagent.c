@@ -1151,10 +1151,12 @@ static int state_at(int64_t now) {
  * below each bitrate at most that many frames — 720p in motion holds 100 kbit/s only at ≤10 frames, ~200 at 15,
  * 30 frames from ~0.4 Mbit/s, 60 from 4. «Авто» never lowers the bitrate without lowering the frames. */
 static const int fps_for_kbps_tab[][2] = {{200, 10}, {400, 15}, {VP_FPS_HIGH_FROM, 30}};
-/* Below this the encoder may use its highest QP (51; the driver's own is 48): at 100-500 kbit/s a 48 ceiling makes
- * it overshoot the bitrate up to 2-4 times in motion (the bench). Above it the driver's default again (0). */
+/* Below this the encoder may use its highest QP. The SSC30KQ's driver (mhal.ko, CBR) takes QP only in [12, 48]: 51
+ * was refused on the real camera («Cbr invalid QP set. u32MaxQp=51 … QP range=[12 48]», «Тести 2.1.2»), the whole RC
+ * write with it, and Waybeam kept 51 in waybeam.json. 48 is the top it takes. Above VP_LOW_QP_BELOW the driver's
+ * default again (0); the first pass writes either, so a 51 left by an older agent is replaced at once. */
 #define VP_LOW_QP_BELOW 512
-#define VP_LOW_MAX_QP 51
+#define VP_LOW_MAX_QP 48
 #define VP_SHARE_MAX 35  /* % of the bitrate the spares take at most */
 /* Waybeam's own floor (VENC_BITRATE_MIN_KBPS in include/venc_config.h): any video0.bitrate below it is clamped up
  * to it inside the encoder while /api/v1/get and waybeam.json keep the number asked for (drone test 2026-12-09:

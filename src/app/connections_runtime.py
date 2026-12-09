@@ -589,6 +589,7 @@ class ConnectionsRuntime(QObject):
             return ""
         addresses = self._addresses[device_id]
         player_port = port
+        payload = addresses.get("pushPayload")
         if self._relay_factory is not None:
             self.pauseListening()  # the relay takes the push port from the pre-flight listener
             relay = self._relays.pop(device_id, None)
@@ -599,9 +600,9 @@ class ConnectionsRuntime(QObject):
             if relay is not None and relay.start():
                 self._relays[device_id] = relay
                 player_port = forward
-        path = pv.write_sdp(
-            self._sdp_folder, device_id, player_port, addresses.get("pushCodec", "h265"), addresses.get("pushPayload")
-        )
+                # The relay hands the video on with its own fixed type: the SDP names that one, never a learnt type.
+                payload = getattr(relay, "forward_payload", payload)
+        path = pv.write_sdp(self._sdp_folder, device_id, player_port, addresses.get("pushCodec", "h265"), payload)
         return path.as_uri()
 
     # --- internals -------------------------------------------------------------
