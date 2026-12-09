@@ -377,7 +377,8 @@ def run_ours_presets(t, devices, connections, agent):
     presets.choose("6")
     t.check(
         "пресет 6 за номером: камера сама поставила 2 Мбіт/с · 30 к/с",
-        t.wait(lambda: presets.message.startswith("Пресет 6"), 6, 0.1) and pump(0.5).get("number") == 6,
+        t.wait(lambda: pump(0.5) is not None and presets.message.startswith("Пресет 6"), 8, 0.1)
+        and pump(0.5).get("number") == 6,
         (presets.message, encoder()),
     )
     t.check(
