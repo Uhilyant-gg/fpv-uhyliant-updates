@@ -346,6 +346,64 @@ def run_ours_picture(t, host, devices, connections, agent, shell, login):
     )
 
 
+def run_ours_presets(t, devices, connections, agent):
+    """10d+++. Presets on the camera (owner, 2026-12-09, roadmap items 5 and 6): the station's table is kept on the
+    camera, a preset goes by its number only, «Авто» runs on the camera on the station's figures and, with no station
+    for 1.5 s, goes to its lowest bitrate by itself (owner «1 А, 2 Б»)."""
+    import tempfile
+
+    import video_presets
+
+    log = t.log
+    log("10d+++. Пресети на камері: таблиця, пресет за номером, «Авто» на камері, без станції — найнижчий бітрейт")
+    store = video_presets.VideoPresetStore(Path(tempfile.mkdtemp()) / "video-presets.json")
+    presets = video_presets.VideoPresetsRuntime(store, devices, connections, agent)
+
+    def pump(seconds, report=None):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            if report is not None:
+                presets.observe(report)
+            agent._ask_status()
+            time.sleep(0.25)
+            agent._read_answers()
+            time.sleep(0.25)
+        return agent.video_state() or {}
+
+    def encoder():
+        return (t.admin.state().get("encoder") or {}).get("video0", {})
+
+    t.check("камера тримає таблицю пресетів станції", t.wait(lambda: pump(0.5).get("tableOk"), 6, 0.1), pump(0))
+    presets.choose("6")
+    t.check(
+        "пресет 6 за номером: камера сама поставила 2 Мбіт/с · 30 к/с",
+        t.wait(lambda: pump(0.5) is not None and presets.message.startswith("Пресет 6"), 8, 0.1)
+        and pump(0.5).get("number") == 6,
+        (presets.message, encoder()),
+    )
+    t.check(
+        "у Waybeam 2048 кбіт/с і 30 к/с", encoder().get("bitrate") == 2048 and encoder().get("fps") == 30, encoder()
+    )
+    presets.choose("1")
+    bad = {"lossPct": 0, "jitterMs": 2, "latencyMs": 400, "lost": False}
+    state = pump(5, bad)
+    t.check(
+        "«Авто» на камері знизило бітрейт за пінгом станції, розмір картинки той самий",
+        state.get("number") == 1 and (state.get("bitrateKbps") or 9999) < 2048 and encoder().get("size") == "1280x720",
+        (state, encoder()),
+    )
+    time.sleep(2.5)  # the station is silent
+    t.check(
+        "станція мовчить 1,5 с: камера сама пішла на найнижчий бітрейт «Авто» (512)",
+        encoder().get("bitrate") == 512,
+        encoder(),
+    )
+    presets.choose("6")
+    t.check(
+        "знову пресет 6 — камера повертає 2048", t.wait(lambda: pump(0.5) and encoder().get("bitrate") == 2048, 6, 0.1)
+    )
+
+
 def run_ours(t, host):
     """10. Uhiles, the only firmware the station works with (owner, 2026-12-08), from the official one on the camera:
     «Додавання камери» claims the official camera, asks once «прошити Uhiles» → the station writes its SSH key and
@@ -630,6 +688,7 @@ def run_ours(t, host):
         wave = None
     t.check("станція знає хвилю камери: 23 кадри на 720p (≈0,4 с)", wave == 23, wait)
     run_ours_picture(t, host, devices, connections, agent, shell, login)
+    run_ours_presets(t, devices, connections, agent)
 
     log("11. Польотник на UART камери")
     with shell(host, *login) as session:

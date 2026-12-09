@@ -245,10 +245,6 @@ class FakeAgent:
 class FakePresets:
     def __init__(self):
         self.fecMode = "auto"
-        self.reserve = None
-
-    def setReserve(self, value):
-        self.reserve = value
 
 
 def make_runtime():
@@ -272,23 +268,21 @@ def make_runtime():
     return vfr.VideoFec(Devices(), connections, agent, presets), connections, agent, presets
 
 
-def test_the_runtime_asks_the_camera_for_spares_and_gives_their_share_to_the_presets():
+def test_the_runtime_asks_the_camera_for_spares_and_says_their_real_share():
+    # Their share comes out of the preset's bitrate on the camera itself (its agent, presets on the camera 2026-12-09).
     rt, connections, agent, presets = make_runtime()
     rt.tick()
-    assert agent.pct == 0 and presets.reserve == 0.0
+    assert agent.pct == 0
     assert rt.status["text"] == "Авто · запас не потрібен: втрат немає" and rt.status["state"] == "ok"
     connections.relay.windows = [{"expected": 900, "lost": 9, "scattered": 9, "burst": 0, "recovered": 0}]
     rt.tick()
     assert agent.pct == 12, "0.5 % scattered → 12 %"
-    assert presets.reserve == 0.0, "the bitrate is shared only once the camera sends them"
     assert "агент камери не відповідає" in rt.status["text"]
     agent.state = {"pct": 12, "watching": True, "data": 1000, "spares": 0}
     rt.tick()
-    assert presets.reserve == 0.12
     agent.state = {"pct": 12, "watching": True, "data": 1800, "spares": 200}
     connections.relay.windows = [{"expected": 900, "lost": 3, "scattered": 3, "recovered": 3}]
     rt.tick()
-    assert presets.reserve == 0.2, "the real share the camera sent (few packets a frame get relatively more)"
     assert rt.status["state"] == "ready" and "запас 20 % бітрейту" in rt.status["text"]
     assert "відновлено 3 пак." in rt.status["text"] and "поодинокі 100 %" in rt.status["text"]
 

@@ -1,6 +1,7 @@
 """The camera agent: the real C program (built natively here) takes the station's frames and feeds the
 flight controller; its failsafe; the key; the station side."""
 
+import json
 import os
 import shutil
 import socket
@@ -543,6 +544,7 @@ def test_status_parse_roundtrip():
         "sent": {"0": 4012},
         "fec": {"pct": 0, "watching": False, "samePort": False, "flows": 0, "data": 0, "spares": 0},
         "copies": 0,
+        "video": {"presets": False},
         "fc": {
             "configured": False,
             "reading": False,
@@ -888,18 +890,6 @@ def test_config_on_our_firmware_bridges_the_encoder():
     assert "encoder=" not in ca.config_text(None, KEY, "stop", [], control=False)
 
 
-def test_station_presets_in_waybeam_keys():
-    paths = ca.waybeam_paths(
-        {"video0": {"rcMode": "cbr", "bitrate": 4096, "fps": 30.0, "gopSize": 1, "size": "1280x720"}}
-    )
-    assert paths == [
-        "/api/v1/set?video0.bitrate=4096",
-        "/api/v1/set?video0.fps=30",
-        "/api/v1/set?video0.size=1280x720",
-    ], "rcMode is not sent (it would rebuild Waybeam's pipeline), nor gopSize (intra refresh: no periodic full frames)"
-    assert ca.waybeam_paths({"video1": {"bitrate": 1}}) == [] and ca.waybeam_paths({"video0": {"size": "a&b"}}) == []
-
-
 class EncoderSock(AnswerSock):
     """Status answers with the encoder bridge on, and the agent's answers to encoder requests."""
 
@@ -937,34 +927,16 @@ def ours_agent(tmp_path, sock):
     return agent
 
 
-def test_presets_and_key_frames_go_to_our_firmware_through_the_agent(tmp_path):
-    import threading as th
-
-    sock = EncoderSock(refuse=("video0.size",))
+def test_key_frames_go_to_our_firmware_through_the_agent(tmp_path):
+    sock = EncoderSock()
     agent = ours_agent(tmp_path, sock)
     assert agent.runs_ours_at("10.1.1.2") and not agent.runs_ours_at("10.1.1.9")
     assert agent.encoder_call("10.1.1.9", "/request/idr")["state"] == "unsupported", "another camera"
-    result = {}
-
-    def worker():  # the station applies presets from its own threads
-        result["ok"] = agent.encoder_apply("10.1.1.2", {"video0": {"bitrate": 3000, "fps": 30}})
-        result["bad"] = agent.encoder_apply("10.1.1.2", {"video0": {"size": "1920x1080"}})
-
-    t = th.Thread(target=worker)
-    t.start()
-    while t.is_alive():  # the station's own thread: sends the queued requests and reads the answers
-        from PySide6.QtCore import QCoreApplication
-
-        QCoreApplication.processEvents()
-        agent._read_answers()
-        t.join(0.01)
-    assert result["ok"] == {"state": "applied"} and result["bad"]["state"] == "failed"
-    assert sock.paths[:3] == ["/api/v1/set?video0.bitrate=3000", "/api/v1/set?video0.fps=30", "/request/idr"]
     assert agent.encoder_call("10.1.1.2", "/request/idr") == {"state": "applied"}, "main thread: sent, not waited"
     assert sock.paths[-1] == "/request/idr"
 
 
-def test_official_firmware_keeps_majestic_api(tmp_path):
+def test_official_firmware_takes_nothing(tmp_path):
     sock = EncoderSock()
     agent, shell, *_ = make(tmp_path)
     agent._socket_factory = lambda h: sock
@@ -972,7 +944,7 @@ def test_official_firmware_keeps_majestic_api(tmp_path):
     agent._ensure()
     agent._ask_status()
     agent._read_answers()
-    assert agent.encoder_apply("10.1.1.2", {"video0": {"bitrate": 1}})["state"] == "unsupported" and not sock.paths
+    assert agent.encoder_call("10.1.1.2", "/request/idr")["state"] == "unsupported" and not sock.paths
 
 
 def test_ircut_pins_go_to_our_agent_only_when_known():
@@ -1033,7 +1005,6 @@ def test_our_firmware_starts_its_own_agent_without_a_build_and_never_falls_back_
     agent._devices.items[0]["openipcIdentity"]["prepared"]["ours"] = True
     assert agent.available
     assert agent.encoder_call("10.1.1.2", "/request/idr")["state"] == "failed", "ours, no agent yet: no HTTP"
-    assert agent.encoder_apply("10.1.1.2", {"video0": {"bitrate": 1}})["state"] == "failed"
     agent._ensure()
     assert any("start-stop-daemon" in c for c in shell.ran) and ca.AGENT not in shell.files
     assert "control=2" in shell.files[ca.CONF][0].decode()
@@ -1260,3 +1231,281 @@ def test_the_agent_never_writes_to_mavlink_and_never_reads_a_port_at_another_spe
             proc.kill()
             os.close(master)
             os.close(slave)
+
+
+# --- video presets on the camera (owner, 2026-12-09, roadmap items 5 and 6) ---------------------------------------
+def video_block(
+    table_id=0, number=0, flags=1, w=1280, h=720, fps=30, kbps=2048, enc=2048, share=0, reason=0, why=0, trend=0
+):
+    return struct.pack("<IBBHHBHHBBBB", table_id, number, flags, w, h, fps, kbps, enc, share, reason, why, trend)
+
+
+def status_with_video(seq, block, key=KEY):
+    raw = bytearray(status_bytes(seq, control=0, key=key, fec=(0, 8, 0, 0, 0, 0))[: -ca.MAC_LEN])
+    raw[29] |= 32
+    body = bytes(raw) + block
+    return body + ca.mac(key, body)
+
+
+def test_the_chosen_preset_and_the_links_figures_go_in_the_status_request():
+    video = {"number": 11, "own": (1536, 30, 1280, 720), "report": {"lossPct": 2.5, "jitterMs": 31, "latencyMs": 412}}
+    raw = ca.build_status_request(7, 12, KEY, fc_data=True, video=video)
+    seq, count = struct.unpack_from("<IB", raw, 4)
+    values = struct.unpack_from(f"<{count}H", raw, 9)
+    assert seq == 7 and count == 11 and raw[-ca.MAC_LEN :] == ca.mac(KEY, raw[: -ca.MAC_LEN])
+    assert values == (12, 1, 11, 250, 31, 412, 1, 1536, 30, 1280, 720)
+    no_figures = struct.unpack_from("<11H", ca.build_status_request(8, 0, KEY, video={"number": 1}), 9)
+    assert no_figures[2:7] == (1, 0, 0, 0xFFFF, 0), "no figures this second: «Авто» on the camera holds"
+    lost = struct.unpack_from("<11H", ca.build_status_request(9, 0, KEY, video={"number": 1, "report": {"lost": 1}}), 9)
+    assert lost[6] == 3
+    assert ca.build_status_request(10, 0, KEY)[8] == 2, "without presets: the old two values"
+
+
+def test_the_presets_table_fits_one_tagged_packet():
+    raw = ca.build_presets_table(3, "id=0000abcd\nlim=512 6144 10 60 150 1\n", KEY)
+    assert raw[3] == 5 and raw[8] == (len(raw) - 9 - ca.MAC_LEN) // 2 and raw[-ca.MAC_LEN :] == ca.mac(KEY, raw[:-16])
+    assert raw[9:-16].rstrip(b"\0").decode() == "id=0000abcd\nlim=512 6144 10 60 150 1\n"
+    with pytest.raises(ValueError):
+        ca.build_presets_table(4, "x" * 511, KEY)
+
+
+def test_the_status_says_what_the_camera_holds():
+    st = ca.parse_status(
+        status_with_video(5, video_block(0xABCD, 1, 3, kbps=512, enc=448, share=12, reason=7, trend=1)), KEY
+    )
+    assert st["video"] == {
+        "presets": True,
+        "tableId": 0xABCD,
+        "number": 1,
+        "known": True,
+        "noStation": True,
+        "failed": False,
+        "size": "1280x720",
+        "fps": 30,
+        "bitrateKbps": 512,
+        "encoderKbps": 448,
+        "sharePct": 12,
+        "reason": 7,
+        "why": 0,
+        "trend": "down",
+    }
+    assert ca.parse_status(status_bytes(5), KEY)["video"] == {"presets": False}, "an older agent keeps none"
+    raw = bytearray(status_with_video(5, video_block()))
+    raw[29] &= ~32
+    assert ca.parse_status(bytes(raw[:-16]) + ca.mac(KEY, bytes(raw[:-16])), KEY) is None, "a block needs its flag"
+
+
+class PresetsSock(EncoderSock):
+    """Status answers of an agent that keeps the presets: the table it holds, the number asked."""
+
+    def __init__(self, presets=True):
+        super().__init__()
+        self.presets, self.table_id, self.tables = presets, 0, []
+
+    def sendto(self, data, addr):
+        if data[3] == 5:
+            Sock.sendto(self, data, addr)
+            text = data[9:-16].rstrip(b"\0").decode()
+            self.tables.append(text)
+            self.table_id = int(text.split("\n")[0][3:], 16)
+            return
+        if data[3] == 2 and self.presets:
+            Sock.sendto(self, data, addr)
+            seq, count = struct.unpack_from("<IB", data, 4)
+            number = struct.unpack_from(f"<{count}H", data, 9)[2] if count >= 11 else 0
+            self.answers.append(status_with_video(seq, video_block(self.table_id, number), key=b"k" * 16))
+            return
+        super().sendto(data, addr)
+
+
+def test_the_table_goes_when_the_camera_holds_another_and_the_number_with_every_request(tmp_path, monkeypatch):
+    sock = PresetsSock()
+    agent = ours_agent(tmp_path, sock)
+    agent.set_presets_table("id=000000aa\nlim=512 6144 10 60 150 1\n2=1280x720 30 512\n", 0xAA)
+    assert sock.tables == ["id=000000aa\nlim=512 6144 10 60 150 1\n2=1280x720 30 512\n"]
+    agent.set_video("cam", {"number": 2})
+    agent.set_video_report({"lossPct": 0, "jitterMs": 3, "latencyMs": 40})
+    agent._ask_status()
+    agent._read_answers()
+    request = [d for d, _ in sock.sent if d[3] == 2][-1]
+    assert struct.unpack_from("<11H", request, 9)[2:6] == (2, 0, 3, 40)
+    state = agent.video_state()
+    assert state["presets"] and state["number"] == 2 and state["tableOk"] and state["bitrateKbps"] == 2048
+    agent._ask_status()
+    agent._read_answers()
+    assert len(sock.tables) == 1, "the camera holds it: not sent again"
+    agent.set_video("other", {"number": 5})
+    agent._ask_status()
+    request = [d for d, _ in sock.sent if d[3] == 2][-1]
+    assert struct.unpack_from("<11H", request, 9)[2] == 0, "another camera's choice never goes to this one"
+    agent._devices.activeId = "other"
+    assert agent.video_state() is None
+
+
+def test_an_agent_without_presets_is_replaced_on_the_ground(tmp_path):
+    sock = PresetsSock(presets=False)
+    agent = ours_agent(tmp_path, sock)
+    shell = agent._shell_for("10.1.1.2")
+    assert agent.video_state() == {"presets": False, "at": agent.video_state()["at"]}
+    starts = len([c for c in shell.ran if "start-stop-daemon" in c])
+    agent._telemetry.telemetry["armed"] = True
+    agent._ensure()
+    assert len([c for c in shell.ran if "start-stop-daemon" in c]) == starts, "maybe flying: left alone"
+    agent._telemetry.telemetry["armed"] = False
+    agent._ensure()
+    assert len([c for c in shell.ran if "start-stop-daemon" in c]) == starts + 1, "on the ground: our build replaces it"
+
+
+class FakeWaybeam:
+    """Waybeam's local API as the agent uses it: /api/v1/set and /get of video0.*, /request/idr."""
+
+    def __init__(self):
+        import threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        from urllib.parse import unquote
+
+        self.values = {"video0.size": "1280x720", "video0.fps": 60, "video0.bitrate": 4096}
+        self.log = []
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                path, _, query = self.path.partition("?")
+                body, code = b'{"ok":true}', 200
+                if path == "/api/v1/set":
+                    key, _, value = unquote(query).partition("=")
+                    outer.values[key] = int(value) if value.isdigit() else value
+                    outer.log.append((key, outer.values[key]))
+                elif path == "/api/v1/get":
+                    value = outer.values.get(query)
+                    body = json.dumps({"ok": True, "key": query, "value": value}).encode()
+                elif path == "/request/idr":
+                    outer.log.append(("idr", 1))
+                else:
+                    code = 404
+                self.send_response(code)
+                self.end_headers()
+                self.wfile.write(body)
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.port = self.server.server_address[1]
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+
+
+TABLE = "lim=512 6144 10 60 150 1\n" + "".join(
+    f"{k}=1280x720 {30 if kbps < 4096 else 60} {kbps}\n"
+    for k, kbps in zip("234567890", (512, 768, 1024, 1536, 2048, 2560, 3072, 4096, 6144))
+)
+
+
+def presets_agent(tmp_path, binary, waybeam):
+    return start(
+        tmp_path,
+        binary,
+        control=False,
+        extra=f"encoder=127.0.0.1:{waybeam.port}\npresets={tmp_path / 'uhpresets.conf'}\n",
+    )
+
+
+def test_the_camera_keeps_the_presets_and_applies_one_by_its_number(tmp_path, agent_binary):
+    import zlib
+
+    waybeam = FakeWaybeam()
+    proc, sock, addr, _ = presets_agent(tmp_path, agent_binary, waybeam)
+    table_id = zlib.crc32(TABLE.encode())
+    text = f"id={table_id:08x}\n{TABLE}"
+    seq = [0]
+
+    def ask(number, report=None, own=None):
+        seq[0] += 1
+        video = {"number": number, "report": report or {}, "own": own}
+        sock.sendto(ca.build_status_request(seq[0], 0, KEY, video=video), addr)
+        return ca.parse_status(sock.recv(2048), KEY)["video"]
+
+    def until(check, timeout=3.0, **kw):
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            video = ask(**kw)
+            if check(video):
+                return video
+            time.sleep(0.1)
+        return video
+
+    try:
+        assert ask(0)["presets"] and ask(0)["tableId"] == 0
+        seq[0] += 1
+        sock.sendto(ca.build_presets_table(seq[0], text, KEY), addr)
+        assert ask(0)["tableId"] == table_id
+        kept = tmp_path / "uhpresets.conf"
+        for _ in range(20):  # written by the agent's presets thread, within 0.1 s
+            if kept.exists():
+                break
+            time.sleep(0.05)
+        assert kept.read_text() == text, "kept on the camera"
+        video = until(lambda v: v["known"] and v["bitrateKbps"] == 2048, number=6)
+        assert (video["number"], video["size"], video["fps"]) == (6, "1280x720", 30), video
+        assert ("video0.fps", 30) in waybeam.log and ("video0.bitrate", 2048) in waybeam.log
+        assert ("video0.size", "1280x720") not in waybeam.log, "the size it already had is not set again"
+        own = until(lambda v: v["bitrateKbps"] == 1536, number=11, own=(1536, 30, 1280, 720))
+        assert own["number"] == 11 and waybeam.values["video0.bitrate"] == 1536
+        # No request for 1.5 s (owner «2 Б»): a preset chosen by hand comes down to «Авто»'s lowest, back when heard.
+        ask(6)
+        time.sleep(2.0)
+        assert waybeam.values["video0.bitrate"] == 512
+        back = until(lambda v: v["bitrateKbps"] == 2048 and not v["noStation"], number=6)
+        assert waybeam.values["video0.bitrate"] == 2048, back
+    finally:
+        proc.kill()
+    proc, sock, addr, _ = presets_agent(tmp_path, agent_binary, waybeam)
+    try:
+        assert ask(0)["tableId"] == table_id, "the table survives the agent's restart (a reboot)"
+    finally:
+        proc.kill()
+        waybeam.close()
+
+
+def test_auto_runs_on_the_camera_and_goes_lowest_without_the_station(tmp_path, agent_binary):
+    import zlib
+
+    waybeam = FakeWaybeam()
+    waybeam.values.update({"video0.fps": 30, "video0.bitrate": 2048})
+    proc, sock, addr, _ = presets_agent(tmp_path, agent_binary, waybeam)
+    table_id = zlib.crc32(TABLE.encode())
+    seq = [0]
+
+    def ask(report):
+        seq[0] += 1
+        sock.sendto(ca.build_status_request(seq[0], 0, KEY, video={"number": 1, "report": report}), addr)
+        return ca.parse_status(sock.recv(2048), KEY)["video"]
+
+    def seconds(n, report):
+        video = None
+        for _ in range(n * 2):  # the station asks twice a second
+            video = ask(report)
+            time.sleep(0.5)
+        return video
+
+    try:
+        seq[0] += 1
+        sock.sendto(ca.build_presets_table(seq[0], f"id={table_id:08x}\n{TABLE}", KEY), addr)
+        start_state = seconds(1, {"lossPct": 0, "jitterMs": 2, "latencyMs": 40})
+        assert start_state["number"] == 1 and start_state["bitrateKbps"] == 2048, "starts from what the encoder holds"
+        bad = seconds(3, {"lossPct": 0, "jitterMs": 2, "latencyMs": 400})
+        assert bad["bitrateKbps"] == 1536 and bad["trend"] == "down" and bad["why"] == 1, bad
+        assert waybeam.values["video0.bitrate"] == 1536 and waybeam.values["video0.size"] == "1280x720"
+        # The station is gone (owner «1 А»): the lowest bitrate at once.
+        time.sleep(2.2)
+        assert waybeam.values["video0.bitrate"] == 512
+        heard = ask({"lossPct": 0, "jitterMs": 2, "latencyMs": 40})
+        assert heard["bitrateKbps"] == 512 and heard["reason"] in (0, 7)
+        up = seconds(12, {"lossPct": 0, "jitterMs": 2, "latencyMs": 40})
+        assert up["bitrateKbps"] > 512 and up["trend"] in ("up", ""), "climbs back the usual way"
+    finally:
+        proc.kill()
+        waybeam.close()

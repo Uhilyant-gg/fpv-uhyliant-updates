@@ -262,6 +262,20 @@
   Test day: is a microphone soldered on the owner's board, CPU of Opus on the SSC30KQ, lip sync. Changelog line (add with
   the version bump): «Звук з мікрофона камери: чути на ПК (M — увімкнути/вимкнути, гучність біля значка звуку), він
   є в записі польоту й у трансляції.»
+- PRESETS + «АВТО» ON THE CAMERA (owner 2026-12-09, roadmap items 5 and 6, «1 А, 2 Б, 3 А»; NOT released, NOT
+  verified on hardware): the agent (src/agent/uhagent.c, vp_*) keeps the station's table (agent type 5: text «id=…,
+  lim=minK maxK minF maxF delay reaction, <key>=WxH fps kbps»; /etc/uhpresets.conf, written whole) and takes the
+  preset's number in every status request (values 2…10: number 0 none / 1 «Авто» / 2…10 keys 2…9,0 / 11 the pilot's
+  own values; loss ×100, jitter, ping, flags, own kbps/fps/W/H); its status answer adds a 19-byte block (flag bit 5:
+  table id, number, held size/fps/kbps, encoder kbps after the FEC share, «Авто»'s reason/why/trend). The agent sets
+  Waybeam itself (/api/v1/set, reads /api/v1/get once at start), «Авто» = the station's old AutoRegulator in C (no GOP:
+  intra refresh), no request 1.5 s → lowest «Авто» bitrate (a hand-picked preset too, back at once). The station
+  (video_presets) only stores choices and the table, «ЗАРАЗ» = the agent's block; AutoRegulator/setReserve/encoder_apply
+  removed; an agent without the block is replaced on the ground. No firmware change needed (the station puts its agent
+  over the image's); the image's own uhagent should be bumped in the firmware repo later. e2e 10d+++. Test day: Waybeam
+  /api/v1/get on the SSC30KQ, /etc write on the overlay, «Авто» in flight. Changelog line: «Пресети відео й «Авто»
+  тепер працюють на самій камері: станція передає лише номер пресета, а камера сама знижує бітрейт, коли зв’язок
+  поганий або зник.»
 - Release history 2.0.34…2.0.47 (what each release contained, the owner's test results) is in
   `docs/archive/RELEASE_HISTORY.md`; read it only when a question needs it. Still open from there: the map
   arrow vs trail mismatch in the simulation (2.0.45, not reproduced; maybe ask the owner for a screen

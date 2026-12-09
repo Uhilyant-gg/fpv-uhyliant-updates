@@ -181,6 +181,13 @@ To try on a camera: whether an IDR request exists in the installed build.
   preset's bitrate (never on top of it), none while nothing is lost; per preset Авто (only scattered losses,
   default) / Увімкнено / Вимкнено; nothing re-requested, no queue, a packet waits ≤15 ms. Every control
   frame goes twice, 5 ms apart.
+- Presets and «Авто» live ON THE CAMERA (owner, 2026-12-09, roadmap items 5 and 6; answers «1 А, 2 Б, 3 А»):
+  the station gives the camera's agent the table (nine presets + «Авто»'s limits, kept in /etc/uhpresets.conf)
+  and then only the preset's NUMBER, in every status request (2×/s). «Авто» runs in the agent once a second on
+  the station's figures (losses, uneven arrival, ping), sent in the same requests. No request for 1.5 s:
+  «Авто» goes to its lowest bitrate at once and climbs back the usual way (1 А); a preset chosen by hand is
+  lowered the same way and comes back at once when the station is heard (2 Б). The FEC share comes out of the
+  bitrate on the camera. An agent without presets takes none; the station replaces it on the ground (3 А).
 - PC keyboard: key 1 turns on "Auto"; keys 2…0 switch the camera presets, 2 is the weakest link,
   up to 0. Choosing a preset by hand turns Auto off.
 - A controller channel swaps the streams (main ↔ additional).

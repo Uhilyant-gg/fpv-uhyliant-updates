@@ -122,12 +122,51 @@ def build_frame(seq: int, channels, key: bytes, kind: int = 1) -> bytes:
     return body + mac(key, body)
 
 
-def build_status_request(seq: int, fec_pct: int, key: bytes, fc_data: bool = False, control: bool = False) -> bytes:
+def _u16(value, low=0, high=0xFFFF) -> int:
+    try:
+        return max(low, min(high, int(round(float(value)))))
+    except (TypeError, ValueError):
+        return low
+
+
+def build_status_request(
+    seq: int, fec_pct: int, key: bytes, fc_data: bool = False, control: bool = False, video: dict | None = None
+) -> bytes:
     """A status request: the spares for the video in % (0 = none), whether the flight controller's data are wanted
-    (bit 0) and, for an agent started with control=2, whether the controls are on (bit 1)."""
+    (bit 0) and, for an agent started with control=2, whether the controls are on (bit 1). With ``video`` (the presets
+    on the camera, owner 2026-12-09): the chosen preset's number (0 none, 1 «Авто», 2…10 the keys 2…9 and 0, 11 the
+    pilot's own values), the link's last second as the station saw it (losses ×100 %, uneven arrival ms, ping ms or
+    0xFFFF, flags: bit 0 measured, bit 1 the video is lost) and the pilot's own kbps, fps, width, height."""
     pct = max(0, min(50, int(fec_pct)))
     flags = (1 if fc_data else 0) | (2 if control else 0)
-    body = b"UH" + bytes([VERSION, 2]) + struct.pack("<IBHH", seq & 0xFFFFFFFF, 2, pct, flags)
+    values = [pct, flags]
+    if video is not None:
+        report = video.get("report") or {}
+        own = tuple(video.get("own") or (0, 0, 0, 0))
+        ping = report.get("latencyMs")
+        values += [
+            _u16(video.get("number"), 0, 11),
+            _u16(float(report.get("lossPct") or 0) * 100),
+            _u16(report.get("jitterMs") or 0),
+            0xFFFF if ping is None else _u16(ping, 0, 0xFFFE),
+            (1 if report else 0) | (2 if report.get("lost") else 0),
+            *(_u16(v) for v in own[:4]),
+        ]
+    body = b"UH" + bytes([VERSION, 2]) + struct.pack(f"<IB{len(values)}H", seq & 0xFFFFFFFF, len(values), *values)
+    return body + mac(key, body)
+
+
+PRESETS_TEXT_MAX = 510  # bytes of the presets' table in one packet (255 values)
+
+
+def build_presets_table(seq: int, text: str, key: bytes) -> bytes:
+    """The station's video presets for the camera to keep (type 5): their text, NUL-padded to whole values."""
+    raw = text.encode("ascii")
+    if len(raw) > PRESETS_TEXT_MAX:
+        raise ValueError("presets table too long")
+    if len(raw) % 2:
+        raw += bytes(1)
+    body = b"UH" + bytes([VERSION, 5]) + struct.pack("<IB", seq & 0xFFFFFFFF, len(raw) // 2) + raw
     return body + mac(key, body)
 
 
@@ -233,11 +272,38 @@ def parse_encoder_answer(data: bytes, key: bytes) -> dict | None:
 _CPU_LINE = re.compile(r"^uh_cpu_busy_pct (\d+)$", re.M)
 
 
+VIDEO_BLOCK = 19  # the presets' block after the /metrics lines (flag bit 5)
+TRENDS = {1: "down", 2: "up"}
+
+
+def _video_block(data: bytes, at: int) -> dict:
+    table_id, number, flags, w, h, fps, kbps, enc, share, reason, why, trend = struct.unpack_from(
+        "<IBBHHBHHBBBB", data, at
+    )
+    return {
+        "presets": True,
+        "tableId": table_id,
+        "number": number,
+        "known": bool(flags & 1),
+        "noStation": bool(flags & 2),
+        "failed": bool(flags & 4),
+        "size": f"{w}x{h}" if w and h else "",
+        "fps": fps,
+        "bitrateKbps": kbps,
+        "encoderKbps": enc,
+        "sharePct": share,
+        "reason": reason,
+        "why": why,
+        "trend": TRENDS.get(trend, ""),
+    }
+
+
 def parse_status(data: bytes, key: bytes) -> dict | None:
     if len(data) < STATUS_HEAD + MAC_LEN or data[:2] != b"UH" or data[2] != VERSION or data[3] != 0x82:
         return None
     mlen = struct.unpack_from("<H", data, STATUS_HEAD - 2)[0]
-    if len(data) != STATUS_HEAD + mlen + MAC_LEN:
+    extra = len(data) - (STATUS_HEAD + mlen + MAC_LEN)
+    if extra not in (0, VIDEO_BLOCK) or (extra and not data[29] & 32):
         return None
     if not key or not hmac.compare_digest(mac(key, data[:-MAC_LEN]), data[-MAC_LEN:]):
         return None
@@ -276,6 +342,8 @@ def parse_status(data: bytes, key: bytes) -> dict | None:
             "spares": fec_spares,
         },
         "copies": copies,
+        # The presets on the camera (agents from 2026-12-09): what its encoder holds and what «Авто» does.
+        "video": _video_block(data, STATUS_HEAD + mlen) if extra else {"presets": False},
         "fc": {
             "configured": bool(fc_flags & 1),
             "reading": bool(fc_flags & 2),
@@ -294,35 +362,6 @@ def parse_status(data: bytes, key: bytes) -> dict | None:
 # station's requests to it (type 3) and counts the video's bitrate itself (Waybeam has no venc /metrics).
 OWN_ENCODER = "127.0.0.1:80"
 ENCODER_WAIT_S = 1.5  # an answer from the camera's encoder through the agent
-# A station preset (video_presets.api_changes, majestic's names) in Waybeam's keys. Each goes alone: Waybeam takes
-# several in one request only when all are live, and a size change rebuilds its pipeline. rcMode is not sent: our
-# image already runs cbr, and a change would rebuild the pipeline at every connect. gopSize is not sent either: our
-# camera runs intra refresh (camera_outgoing.OWN_VIDEO) and asks for full frames only on a loss; a live GOP would
-# bring a full frame every second back (the 1 Hz stutter, owner 2026-12-07).
-WAYBEAM_KEYS = {
-    "bitrate": "video0.bitrate",
-    "fps": "video0.fps",
-    "size": "video0.size",
-    "maxQp": "video0.max_qp",
-    "minQp": "video0.min_qp",
-}
-
-
-def waybeam_paths(changes: dict) -> list[str]:
-    """Waybeam API requests (/api/v1/set?key=value) for a station preset; only the main stream (video0)."""
-    section = (changes or {}).get("video0") or {}
-    out = []
-    for field, key in WAYBEAM_KEYS.items():
-        value = section.get(field)
-        if value is None or isinstance(value, bool):
-            continue
-        if isinstance(value, float) and value.is_integer():
-            value = int(value)
-        text = str(value)
-        if not text or any(c in text for c in "&?= #%/"):
-            continue
-        out.append(f"/api/v1/set?{key}={text}")
-    return out
 
 
 def config_text(
@@ -503,6 +542,14 @@ class CameraAgent(QObject):
         self._sent_count = 0  # control frames sent this session
         self._counts: list = []  # (frames sent when asked, frames the camera had taken) per status answer
         self._fec_pct = 0  # spares for the video the station wants (VideoFec sets it)
+        # The presets on the camera (video_presets): the camera it is meant for, its chosen number (None: nothing chosen,
+        # the camera keeps what it has), the link's last second, the table and when it was last sent.
+        self._video_device = ""
+        self._video_want: dict | None = None
+        self._video_report: dict = {}
+        self._video_report_at = 0.0
+        self._table: tuple[str, int] | None = None
+        self._table_sent_at = 0.0
         self._message = ""
         self._failsafe, self._values = self._load()
         self._encoder_waits: dict[int, dict] = {}  # seq -> {"event", "status", "host"}
@@ -913,6 +960,15 @@ class CameraAgent(QObject):
             heard = max(self._status_at, self._started_at)
             if time.monotonic() - heard < SILENT_S:
                 link = self._fc_link_now()
+                old = (
+                    self._status.get("encoderBridge")
+                    and not (self._status.get("video") or {}).get("presets")
+                    and self._binary.is_file()
+                )
+                if old and not self._armed():
+                    # An older agent (no presets on the camera, owner «3 А»): our own build replaces it on the ground.
+                    self._install(link, control=False, kill=True)
+                    return
                 if link and link != self._fc_conf and not self._armed():
                     # The flight controller was found (or set by hand) after the agent started: its port goes into a
                     # fresh config, so its data come through the agent. Only on the ground.
@@ -1093,7 +1149,12 @@ class CameraAgent(QObject):
         self._seq += 1
         self._pings[self._seq] = (time.monotonic(), self._sent_count)
         request = build_status_request(
-            self._seq, self._fec_pct, self._key, fc_data=self._fc_on, control=self._enabled and self._live
+            self._seq,
+            self._fec_pct,
+            self._key,
+            fc_data=self._fc_on,
+            control=self._enabled and self._live,
+            video=self._video_request(),
         )
         try:
             self._sock.sendto(request, (self._host, UDP_PORT))
@@ -1131,6 +1192,7 @@ class CameraAgent(QObject):
                 self._counts = (self._counts + [(sent, status["frames"])])[-LOSS_WINDOW:]
             self._status = status
             self._status_at = time.monotonic()
+            self._send_table()
             camera_journal.heard(
                 self._host,
                 agent=True,
@@ -1252,19 +1314,6 @@ class CameraAgent(QObject):
             return {"state": "applied"}
         return {"state": "failed", "message": "Камера не відповіла. Спробуйте ще раз"}
 
-    def encoder_apply(self, host, changes) -> dict:
-        """A station preset on our firmware (Waybeam through the agent)."""
-        if not self.runs_ours_at(host):
-            return dict(self.NO_AGENT if self.ours_host(host) else self.NOT_OURS)
-        for path in waybeam_paths(changes):
-            status = self.encoder(host, path)
-            if status is not None and status in (400, 409):
-                return {"state": "failed", "message": "Камера не прийняла це значення"}
-            if status is not None and not 200 <= status < 300:
-                return {"state": "failed", "message": "Камера не відповіла. Спробуйте ще раз"}
-        self.encoder(host, "/request/idr")
-        return {"state": "applied"}
-
     # --- the flight controller's data through the agent (protocol v5) -----------------------------
     def fc_ready(self, link) -> bool:
         """The agent on the connected camera has this port in its config and can read it: fc_link may take the data
@@ -1371,6 +1420,62 @@ class CameraAgent(QObject):
         if not self._session or not st or time.monotonic() - self._status_at > ANSWER_MAX_AGE:
             return None
         return dict(st.get("fec") or {})
+
+    # --- the video presets on the camera (video_presets) -------------------------------------------
+    def set_video(self, device: str, want: dict | None):
+        """The chosen preset of the active camera ({"number", "own"}; None: nothing chosen): goes with every status
+        request to that camera's agent."""
+        self._video_device, self._video_want = device or "", want
+
+    def set_video_report(self, report: dict):
+        """Once a second in flight: the link as the station saw it (losses, uneven arrival, ping, video lost)."""
+        self._video_report = dict(report or {})
+        self._video_report_at = time.monotonic()
+
+    def set_presets_table(self, text: str, table_id: int):
+        """The station's presets and «Авто»'s limits: sent when the camera holds another table."""
+        self._table = (text, int(table_id))
+        self._table_sent_at = 0.0
+        self._send_table()
+
+    def _video_request(self) -> dict | None:
+        if self._video_want is None or not self._video_device or self._video_device != self._device:
+            return {"number": 0} if self._table else None
+        fresh = time.monotonic() - self._video_report_at < 2.5  # figures older than this are not «this second»
+        return {**self._video_want, "report": self._video_report if fresh else {}}
+
+    def _send_table(self):
+        """The table to the camera's agent when its status shows another one (≤ once a second: a lost one goes again)."""
+        st = self._status
+        video = st.get("video") or {}
+        if self._table is None or self._sock is None or not video.get("presets"):
+            return
+        text, table_id = self._table
+        if video.get("tableId") == table_id or time.monotonic() - self._table_sent_at < 1.0:
+            return
+        self._table_sent_at = time.monotonic()
+        self._seq += 1
+        try:
+            self._sock.sendto(build_presets_table(self._seq, text, self._key), (self._host, UDP_PORT))
+        except (OSError, ValueError):
+            pass
+
+    def video_state(self) -> dict | None:
+        """What the camera's encoder holds and what «Авто» on it does (None while its agent does not answer, or for a
+        camera that is not the active one); "presets" False from an agent that keeps none."""
+        st = self._status
+        if (
+            not self._session
+            or not st
+            or time.monotonic() - self._status_at > ANSWER_MAX_AGE
+            or (getattr(self._devices, "activeId", "") or "") != self._device
+        ):
+            return None
+        video = dict(st.get("video") or {"presets": False})
+        if video.get("presets") and self._table is not None:
+            video["tableOk"] = video.get("tableId") == self._table[1]
+        video["at"] = time.strftime("%H:%M:%S")
+        return video
 
     def lost(self):
         """«Втрачено»: nothing more goes to the drone and the station forgets this agent's key at once. No SSH:
