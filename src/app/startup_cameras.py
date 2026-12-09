@@ -292,7 +292,13 @@ def build(rt):
     from camera_audio import AudioRuntime
 
     # The camera's microphone (owner, 2026-12-09): heard on this PC, in the recording and in the broadcast.
-    camera_audio = AudioRuntime(d, connections, store_path=ACCOUNT_DATA / 'camera-audio.json')
+    camera_audio = AudioRuntime(
+        d,
+        connections,
+        store_path=ACCOUNT_DATA / 'camera-audio.json',
+        # «Звук» says why a camera sends none: an image before Uhiles 0.2.8, or no microphone on the board.
+        firmware_version=lambda: ((camera_features.features or {}).get('software') or {}).get('version', ''),
+    )
     camera_audio.pcm.connect(dvr_runtime.pushAudio)
     camera_audio.pcm.connect(rt.broadcast.pushAudio)
     from camera_guard import CameraGuard

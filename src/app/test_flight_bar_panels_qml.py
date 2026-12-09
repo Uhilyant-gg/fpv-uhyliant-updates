@@ -287,6 +287,20 @@ cp = load('ConnectionPanel.qml', history=hist, outages=2, linkLabel='Starlink IP
 assert child(cp, 'connectionSummary').property('text') == 'Обривів за політ: 2 · останній: перешкода в небі'
 assert child(cp, 'chartPing').property('current') == 'дрон 58 · сервер 41'
 assert child(cp, 'chartStarlink').property('visible')
+# Owner 2026-12-09: a red bar over a green chain — the panel says why (the preflight link test's cause).
+assert not child(cp, 'connectionPreflight').property('visible')
+props['preflightCheck']._v['problems'] = [{'label': 'Зв’язок', 'text': 'відео зникало 6 с · перевіряю ще раз',
+    'group': 'link', 'level': 'problem', 'detail': 'Краще не летіти. Відео зникало на 6 с за тест.'}]
+props['preflightCheck'].changed.emit(); app.processEvents()
+assert child(cp, 'connectionPreflight').property('visible')
+assert child(cp, 'connectionPreflight').property('firstLine') == 'Зв’язок: відео зникало 6 с · перевіряю ще раз'
+assert ln.property('value') == 'Зв’язок: відео зникало 6 с · перевіряю ще раз', ln.property('value')
+props['armBlock']._v['reason'] = 'Зв’язок: відео зникало 6 с · перевіряю ще раз'
+props['armBlock'].changed.emit(); app.processEvents()
+assert hw.property('value') == 'ARM заборонено: зв’язок', 'the bar: the block in one word, the reason in the panel'
+props['preflightCheck']._v['problems'] = []
+props['preflightCheck'].changed.emit(); app.processEvents()
+assert not child(cp, 'connectionPreflight').property('visible')
 def chain_link(panel, key, missing=False):
     from PySide6.QtQuick import QQuickItem
     stack = [panel.findChild(QQuickItem, 'connectionChain')]
@@ -373,6 +387,12 @@ for gone in ('hardwareReboot', 'hardwareRebootYes', 'cameraCheck', 'hardwareCame
     assert hw.findChild(QObject, gone) is None, gone
 hw.setProperty('telemetry', {'connected': True, 'batteryVoltage': 16.4, 'satellites': 12, 'armed': False})
 app.processEvents()
+# «ARM заборонено» names its whole reason at the top of «Обладнання» (owner 2026-12-09).
+assert child(hw, 'hardwareArmBlock').property('visible')
+assert child(hw, 'hardwareArmBlockText').property('text') == 'ARM заборонено: Зв’язок: відео зникало 6 с · перевіряю ще раз'
+props['armBlock']._v['reason'] = ''
+props['armBlock'].changed.emit(); app.processEvents()
+assert not child(hw, 'hardwareArmBlock').property('visible')
 assert hw.findChild(QObject, 'hardwareCameraUpdate') is None, 'the camera update lives on its home card and in the preflight check'
 def value_texts(item):
     texts = [o.property('text') for o in item.findChildren(QObject)]

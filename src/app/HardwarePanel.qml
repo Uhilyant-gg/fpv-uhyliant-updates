@@ -200,6 +200,30 @@ Item {
      : "Що не працює — зверху в своїй групі. Станція вже пробує відновити сама."))
    color: root.sub; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true
   }
+  // «ARM заборонено» (arm_block.py): the whole reason first, red (owner 2026-12-09: the bar was red and nothing here
+  // said why). The reason may be on «Зв’язок» (link test, Starlink), the battery, «Підготовка» or the video.
+  Rectangle {
+   id: armBox
+   objectName: "hardwareArmBlock"
+   readonly property string reason: typeof armBlock !== "undefined" && armBlock !== null ? armBlock.reason : ""
+   readonly property bool held: typeof cameraAgent !== "undefined" && cameraAgent !== null && cameraAgent.enabled === true
+   visible: reason !== "" && !check.setup
+   Layout.fillWidth: true
+   implicitHeight: armCol.implicitHeight + 16
+   radius: 8; color: theme.badTint; border.color: root.red
+   ColumnLayout {
+    id: armCol
+    anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 8
+    spacing: 3
+    Text { objectName: "hardwareArmBlockText"; text: "ARM заборонено: " + armBox.reason; color: root.red; font.pixelSize: 14; font.bold: true; wrapMode: Text.Wrap; Layout.fillWidth: true }
+    Text {
+     text: (armBox.held ? "Станція тримає тумблер ARM (канал 5) вимкненим, поки проблема не зникне; заармлений дрон станція не вимикає."
+       : "Пульт підключено до польотника напряму: станція не може заборонити — не армте.")
+       + (armBox.reason.indexOf("Зв’язок") === 0 || armBox.reason.indexOf("Starlink") === 0 ? " Подробиці — у «Зв’язок»." : "")
+     color: root.sub; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true
+    }
+   }
+  }
 
   Group {
    name: "Камера"

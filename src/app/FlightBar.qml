@@ -82,10 +82,13 @@ Rectangle {
  readonly property string armBlocked: typeof armBlock !== "undefined" && armBlock !== null ? armBlock.reason : ""
  readonly property bool armHeldByStation: typeof cameraAgent !== "undefined" && cameraAgent !== null && cameraAgent.enabled === true
  function armText() { return "ARM заборонено: " + armBlocked }
+ // On the bar only what blocks it, in one word («ARM заборонено: зв’язок»); the whole reason is the first line of
+ // «Обладнання» and the hint (owner 2026-12-09: «не видно тексту попередження»).
+ function armShort() { var head = armBlocked.split(":")[0].trim(); return "ARM заборонено: " + (head.charAt(0).toLowerCase() + head.slice(1)) }
  function hardwareLevel() { return armBlocked !== "" ? "problem" : worse(hardwareCheck.level, problemsLevel(preflightHardware)) }
  // The block's word: the check's own reason, or what the preflight found when that is worse.
  function hardwareValue() {
-  if (armBlocked !== "") return armText()
+  if (armBlocked !== "") return armShort()
   if (preflightHardware.length && rank(problemsLevel(preflightHardware)) >= rank(hardwareCheck.level)) return problemText(worstProblem(preflightHardware))
   return hardwareCheck.reason
  }
@@ -197,7 +200,8 @@ Rectangle {
    ColumnLayout {
     spacing: 0
     Text { visible: !root.compact; text: info.caption; color: root.sub; font.pixelSize: 11 }
-    Text { text: root.compact && info.compactCaption ? info.caption : info.value; color: root.fg; font.pixelSize: 13; font.bold: true; font.features: { "tnum": 1 }; elide: Text.ElideRight; Layout.maximumWidth: root.compact ? 104 : 200 }
+    // A warning gets more room than a plain value (owner 2026-12-09: the red text was cut after 200 px).
+    Text { text: root.compact && info.compactCaption ? info.caption : info.value; color: root.fg; font.pixelSize: 13; font.bold: true; font.features: { "tnum": 1 }; elide: Text.ElideRight; Layout.maximumWidth: root.compact ? 104 : (info.level === "problem" || info.level === "attention" ? 340 : 200) }
    }
    Item { id: extraSlot; implicitWidth: children.length > 0 ? children[0].width : 0; implicitHeight: children.length > 0 ? children[0].height : 0; visible: children.length > 0 }
   }

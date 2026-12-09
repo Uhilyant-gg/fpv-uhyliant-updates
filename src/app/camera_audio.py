@@ -13,7 +13,9 @@ stands in for each lost one); the PC's sound output keeps at most MAX_QUEUE_S: w
 The video's own delay on the station is of the same order (its smoothing 10–30 ms + decoding + one screen refresh),
 so the two stay together without holding the sound back.
 
-A camera with an older image sends no sound: «Обладнання» says so («оновіть прошивку камери»), nothing breaks.
+A camera that sends no sound is said on «Обладнання» → «Звук», nothing breaks: an image older than Uhiles 0.2.8 has no
+sound («оновіть прошивку камери»); on 0.2.8+ the board has no microphone (or none soldered on); unknown = plainly «не
+надсилає звук».
 """
 
 from __future__ import annotations
@@ -26,6 +28,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
+import firmware_pin
 from json_store import read_json, write_json_atomic
 
 RATE = 48000  # Opus decodes at 48 kHz; the station plays, records and broadcasts 48 kHz mono 16-bit
@@ -35,6 +38,7 @@ JITTER_S = 0.04  # a late packet is waited for this long, then its place is fill
 MAX_GAP_FRAMES = 10  # more lost at once (a dropout, a restart): no silence stands in, the sound just goes on
 MAX_QUEUE_S = 0.12  # the most sound waiting in the PC's output; more = behind, dropped so the sound never lags
 PLAYING_S = 1.5  # sound within this long = «звук грає»
+SOUND_FROM = (0, 2, 8)  # the first Uhiles image that sends the microphone's sound
 SILENT_CAMERA_S = 5.0  # video comes, no sound this long = the camera sends none (an older image)
 ATTACH_MS = 500  # how often the active camera's relay is looked at (it comes and goes with the flight)
 LEVEL_FLOOR_DB = -60.0
@@ -178,6 +182,17 @@ def qt_sink():
     return Sink()
 
 
+def none_text(version: str) -> str:
+    """«Звук» when the camera sends none: the image's version says why (owner 2026-12-09: on Uhiles 0.2.8 «оновіть
+    прошивку» was wrong — that board simply has no microphone)."""
+    have = firmware_pin._numbers(version) if version else None
+    if have is None:
+        return "камера не надсилає звук"
+    if have < SOUND_FROM:
+        return "камера не надсилає звук: оновіть прошивку камери (звук є з Uhiles 0.2.8)"
+    return "камера не надсилає звук: на платі камери немає мікрофона"
+
+
 class AudioRuntime(QObject):
     """«cameraAudio» in QML: the active camera's microphone on this PC, in the recording and in the broadcast."""
 
@@ -197,9 +212,11 @@ class AudioRuntime(QObject):
         decoder_factory=pyav_decoder,
         clock=time.monotonic,
         run_async=True,
+        firmware_version=lambda: "",
     ):
         super().__init__()
         self._devices = devices
+        self.firmware_version = firmware_version  # () -> the active camera's Uhiles version ("" = not known)
         self._connections = connections
         self._store = Path(store_path) if store_path else None
         self._sink_factory = sink_factory
@@ -387,13 +404,19 @@ class AudioRuntime(QObject):
         """The last piece's loudness in dB (−60 … 0): the meter beside the loudness slider."""
         return self._level if self.state == "playing" else LEVEL_FLOOR_DB
 
+    def _firmware(self) -> str:
+        try:
+            return str(self.firmware_version() or "")
+        except Exception:  # noqa: BLE001 - unknown version = the plain text
+            return ""
+
     @Property(str, notify=changed)
     def text(self) -> str:
         state = self.state
         if state == "off":
             return "звук з’явиться в польоті"
         if state == "none":
-            return "камера не надсилає звук: оновіть прошивку камери"
+            return none_text(self._firmware())
         if state == "no-output":
             return "на цьому ПК немає виходу звуку"
         if self._muted:

@@ -197,6 +197,11 @@ def test_a_camera_without_sound_says_so_and_no_relay_means_off(tmp_path):
     clock.t += ca.SILENT_CAMERA_S + 0.1
     r.tick()
     assert r.state == "none" and not r.available
+    assert r.text == "камера не надсилає звук", "the image's version unknown: no guess"
+    # Owner 2026-12-09: Uhiles 0.2.8 sends sound: silence there = no microphone on the board, not «оновіть прошивку».
+    r.firmware_version = lambda: "0.2.8-9452956"
+    assert r.text == "камера не надсилає звук: на платі камери немає мікрофона"
+    r.firmware_version = lambda: "0.2.6-1a2b3c4"
     assert "оновіть прошивку камери" in r.text
     off, _ = runtime(tmp_path, None)
     assert off.state == "off" and off.text == "звук з’явиться в польоті"
