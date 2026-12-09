@@ -399,8 +399,9 @@ def run_ours_presets(t, devices, connections, agent):
     )
     time.sleep(2.5)  # the station is silent
     t.check(
-        "станція мовчить 1,5 с: камера сама пішла на найнижчий бітрейт «Авто» (512)",
-        encoder().get("bitrate") == 512,
+        # «Авто»'s lowest is 512, but Waybeam never runs under 1000 kbit/s: the agent asks it for 1000 (VP_ENC_FLOOR).
+        "станція мовчить 1,5 с: камера сама пішла на найнижчий бітрейт «Авто» (512 → 1000, менше Waybeam не дає)",
+        encoder().get("bitrate") == 1000,
         encoder(),
     )
     presets.choose("6")

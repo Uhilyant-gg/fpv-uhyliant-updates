@@ -1,5 +1,6 @@
 from PySide6.QtCore import QObject, Signal
 
+from pathlib import Path
 import video_presets as vp
 
 
@@ -388,3 +389,25 @@ def test_a_camera_deleted_from_the_archive_leaves_no_last_choice(tmp_path):
     rt.forget("c1")
     data = store.load()
     assert not [k for k in data if k.startswith("c1")] and vp.STATION_SLOTS in data, "the presets stay the station's"
+
+
+def test_the_camera_s_real_bitrate_is_shown_when_it_cannot_go_that_low(tmp_path):
+    """Drone test 2026-12-09: preset 2 «0,5 Мбіт/с», the camera sent 1.0–1.2 — Waybeam never runs under 1000 kbit/s
+    (its VENC_BITRATE_MIN_KBPS); the agent reports the encoder's real rate and the station shows it."""
+    rt, agent, _ = make(tmp_path)
+    assert rt.apply("2")
+    agent.answer(encoderKbps=1000)
+    assert rt.message == "Пресет 2 «Мінімум» застосовано в камері", "the camera did take the preset"
+    assert rt.label == "2 · Мінімум · 0,5 Мбіт/с (камера шле 1 Мбіт/с)"
+    assert rt.nowFor(0)["bitrateKbps"] == 1000
+    agent.answer(encoderKbps=1700)  # FEC spares come out of the bitrate: the encoder below the pilot's is no news
+    rt.apply("5")
+    agent.answer(encoderKbps=1300)
+    assert rt.label == "5 · Нижче середнього · 1,5 Мбіт/с"
+    assert vp.real_kbps({"bitrateKbps": 1536, "encoderKbps": 1300}) == 1536
+
+
+def test_the_agent_never_asks_the_encoder_below_waybeam_s_floor():
+    source = (Path(__file__).resolve().parents[1] / "agent" / "uhagent.c").read_text(encoding="utf-8")
+    assert "#define VP_ENC_FLOOR 1000" in source
+    assert "if (enc < VP_ENC_FLOOR) enc = VP_ENC_FLOOR;" in source
