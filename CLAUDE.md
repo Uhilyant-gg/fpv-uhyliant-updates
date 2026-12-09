@@ -399,6 +399,14 @@
   lines (OsdOverlay.osdLine: «16.4V 87%», «ALT 125M», «IP 32MS 0.0%», «CTL 14MS 0.4%»), image://osdtext (the FC's HD set,
   ForceAsynchronousImageLoading; source only after Component.onCompleted, else a deadlock on Python's lock); without
   the provider (tests) the Ukrainian Text as before. Default station colour «Авто» (owner kept «OSD як на польотнику»).
+- LOGO OVER THE VIDEO (owner 2026-12-09; NOT released): «Налаштування OSD» → card «7 · Логотип»: one PNG (transparency)
+  or SVG, the station keeps its own copy (osd_logo.py, ACCOUNT_DATA/osd-logo.json with the picture in base64 →
+  station_backup.SERVER_FILES, «Перенесення даних»); a free corner by itself (bottom-right, top-right, bottom-left,
+  top-left; never on a station tile or the FC's OSD: DisplayPortScreen.busy), dragged only with «Розставити елементи»
+  («Повернути у вільний кут»); size 3–40 % of the width (10 %), opacity 10–100 % (80 %); «на екрані / у записі польоту /
+  у трансляції» (default recording + broadcast). Main.qml recordComposite: OsdLogo follows the screen's logo; with
+  recording and broadcast wanting it differently two grabs a tick. Changelog line: «Свій логотип на відео: у записі
+  польоту, у трансляції або на екрані; станція сама ставить його у вільний кут.»
 - WINDOWS NEVER OVERLAP (owner, 2026-12-07, screenshot: the map over the zone; PR #403 merged, NOT released): the
   cause was «Вільне розміщення» allowing overlap. window_layout.py places every flight-screen window (zone, map, camera
   streams): new = top-right then down (zone bottom-right); a drop snaps to edges and neighbours (also while dragging),
