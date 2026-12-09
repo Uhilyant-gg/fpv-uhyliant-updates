@@ -13,6 +13,9 @@ import re
 
 # Our own firmware (fpv-uhyliant-firmware, docs/OWN_FIRMWARE_PLAN_UA.md) per chip, from that repository's Releases.
 OWN = {
+    # v0.2.8 (2026-12-09): v0.2.7 + night mode from the camera's own IR-cut pins (uhircut, firmware #17), picture
+    # settings for the station (/api/v1/picture: brightness, contrast, saturation, 3DNR, WDR, firmware #18), the
+    # camera's microphone as Opus in the video stream (firmware #19) and a full-quality snapshot (firmware #20).
     # v0.2.7 (2026-12-08): v0.2.6 + the camera's cable moved to another router without a power cycle: uhwg watch sees
     # the cable come back, asks DHCP again, publishes the new address in uh-meet at once (firmware #16).
     # v0.2.6 (2026-12-08): v0.2.5 + uhwg finds the PC again within 10 s after it changed network (heartbeat, firmware
@@ -29,12 +32,12 @@ OWN = {
         "sensor": "imx335",
         "variant": "uhyliant",
         "channel": "pinned",
-        "build": "v0.2.7",
-        "version": "0.2.7-96c7973",
-        "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/v0.2.7/"
+        "build": "v0.2.8",
+        "version": "0.2.8-9452956",
+        "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/v0.2.8/"
         "uhiles.ssc30kq-nor-split.tgz",
-        "sha256": "7cfa00dbc3b29275b2d4d8ae71a413ae444de4423e8deeafc809e116d76f3691",
-        "size": 6979060,
+        "sha256": "ddaee0109cddae06ee34e9cc730a150150370d07964da21f4ee6c52e879fae0c",
+        "size": 6981177,
     },
 }
 OWN_RELEASES = "/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/"
