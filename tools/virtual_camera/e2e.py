@@ -49,6 +49,11 @@ class Admin:
         with self._open(request, timeout=120) as r:
             return r.read().decode("utf-8")
 
+    def events(self) -> list:
+        """What happened on the camera (logins, SSH commands, HTTP), newest last; each with its wall-clock time."""
+        with self._open(self.base + "/vcam/events", timeout=10) as r:
+            return json.loads(r.read())
+
 
 # --- small stand-ins for the station's other objects (only what the modules under test touch) --------------
 def make_fakes():
@@ -755,6 +760,7 @@ def run_ours(t, host):
     fc.link = {"port": "/dev/ttyS2", "baud": 115200, "protocol": "MAVLink"}
     agent._ensure()
     t.wait(lambda: ask_status() and agent.fc_ready(fc.link), 10, 0.3)
+    run_ours_no_logins(t, devices, connections, agent, ask_status, shell, login)
 
     log("12. Керування по IP")
     agent.setEnabled(True)
@@ -829,6 +835,40 @@ def run_ours(t, host):
         not after["flashMark"] and marks.trust(flash_mark.parse(after["flashMark"]), [after["mac"]]) == "none",
         after["flashMark"],
     )
+
+
+def run_ours_no_logins(t, devices, connections, agent, ask_status, shell, login, seconds=60):
+    """11г. A minute of flight while the agent answers: no SSH logins (owner's camera, 2026-12-09: one every 6 s the
+    whole flight; the Starlink dish poll threw its session away each time no dish answered at 192.168.100.1). The FC
+    data keep coming through the agent; the Starlink panel asks the dish through one kept session (here: none)."""
+    import starlink_runtime
+
+    t.log(f"11г. {seconds} с польоту з агентом: жодних нових SSH-входів")
+    fc_bytes = bytearray()
+    starlink = starlink_runtime.StarlinkRuntime(devices, connections, lambda h: shell(h, *login), run_async=False)
+    since = time.time()
+    agent.fc_start(fc_bytes.extend)
+    starlink.setActive(True)  # the flight screen: the dish panel asks at once, then every 3 s
+    end, poll_at, late = time.monotonic() + seconds, time.monotonic() + 3, 0
+    while time.monotonic() < end:
+        ask_status()
+        time.sleep(0.4)
+        if time.monotonic() >= poll_at:
+            poll_at += 3
+            starlink.poll()
+        if time.monotonic() > end - 10 and not late:
+            late = len(fc_bytes)
+    starlink.setActive(False)
+    agent.fc_stop()
+    ask_status()
+    logins = [e for e in t.admin.events() if e["kind"] == "login" and e["at"] >= since]
+    t.check(
+        "за хвилину польоту — не більше одного входу SSH (одна сесія для антени Starlink на весь політ)",
+        len(logins) <= 1,
+        logins,
+    )
+    t.check("дані польотника весь час ідуть через агента", late > 0 and len(fc_bytes) > late, len(fc_bytes))
+    t.check("антени немає — станція так і каже", starlink.reason == "Антена Starlink не відповідає через камеру")
 
 
 def run_ours_ircut(t, host, shell, login):

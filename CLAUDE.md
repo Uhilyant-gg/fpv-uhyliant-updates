@@ -439,6 +439,10 @@
   our firmware only, in a thread; again every 10 s while lost; banner «На екрані — фото з камери · N с тому». Firmware
   PR fw#20 turns snapshot on (q90; image v0.2.8); older images answer 503 = the video frame stays. Test day: MMA memory
   with PiP, the photo's time on the SSC30KQ.
+- SSH LOGIN EVERY 6 S IN FLIGHT (real camera 2026-12-09, 2.1.0; NOT released): the cause was the Starlink dish poll
+  (starlink_runtime, every 3 s through the camera's SSH): no dish at 192.168.100.1 → 5-s channel timeout → the working
+  session thrown away → a new login each time. Not fc_link (FC data came through the agent). Now a dish failure keeps
+  a live session; no dish seen since the flight screen opened = asked once in 30 s. e2e 11г: 60 s with the agent, ≤1 login.
 - 2.0.65 (2026-12-08): released to the test channel on the owner's «при можливості випускай збірку» (PRs #416–#425):
   our firmware named «Uhiles», v0.2.6 pinned (fw#14 uhwg finds the PC in seconds after its network changed, fw#15
   IPv6 as a kernel module + Waybeam video over IPv6); our camera pushes video to the connection type the pilot chose

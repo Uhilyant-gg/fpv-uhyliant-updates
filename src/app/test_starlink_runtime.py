@@ -18,6 +18,7 @@ class Connections:
 class Shell:
     opened = 0
     closed = 0
+    asks = 0
     answers = {}
     fail = False
 
@@ -34,6 +35,7 @@ class Shell:
 
     def open_tcp(self, host, port):
         assert (host, port) == ("192.168.100.1", 9201)
+        Shell.asks += 1
         if Shell.fail:
             raise OSError("no route")
         return Channel(Shell.answers)
@@ -111,7 +113,58 @@ def test_no_camera_path_or_a_silent_dish_is_explained():
     Shell.fail = True
     rt.poll()
     assert not rt.available and rt.reason == "Антена Starlink не відповідає через камеру"
-    assert Shell.closed == 1, "a failed session is closed and reopened next time"
+    assert Shell.closed == 1, "a broken session is closed and reopened next time"
+
+
+class Transport:
+    active = True
+
+    def is_active(self):
+        return Transport.active
+
+
+class Client:
+    def get_transport(self):
+        return Transport()
+
+
+def test_no_dish_costs_no_new_ssh_login_and_is_asked_rarely():
+    """The owner's camera (2026-12-09, no dish on the drone) was logged in to every 6 s the whole flight: each poll
+    waited for 192.168.100.1, then threw the working SSH session away."""
+    import starlink_runtime
+
+    clock = [0.0]
+    Shell.client = Client()
+    try:
+        rt = make()
+        rt._clock = lambda: clock[0]
+        Shell.fail = True
+        Shell.asks = 0
+        rt.setActive(True)  # the first poll at once
+        for _ in range(40):  # two minutes of 3-s polls
+            clock[0] += 3
+            rt.poll()
+        assert Shell.opened == 1 and Shell.closed == 0, "one login, kept: the dish failing is no broken session"
+        assert not rt.available and rt.reason == "Антена Starlink не відповідає через камеру"
+        assert Shell.asks == 5, f"without a dish: once in 30 s, not every 3 s ({Shell.asks})"
+        Shell.fail = False  # the dish is switched on: found at the next slow poll, then every 3 s again
+        clock[0] += starlink_runtime.NO_DISH_EVERY_S
+        rt.poll()
+        assert rt.available and Shell.opened == 1
+        Shell.fail = True  # the dish reboots: still asked every 3 s (the take-off gate watches it)
+        rt.poll()
+        assert not rt.available
+        Shell.fail = False
+        clock[0] += 3
+        rt.poll()
+        assert rt.available, "a dish seen in this flight is asked every 3 s"
+        Transport.active = False  # the camera's session itself broke: thrown away, a new login next time
+        Shell.fail = True
+        rt.poll()
+        assert Shell.closed == 1
+    finally:
+        del Shell.client
+        Transport.active = True
 
 
 def lla(lat, lon, alt):
