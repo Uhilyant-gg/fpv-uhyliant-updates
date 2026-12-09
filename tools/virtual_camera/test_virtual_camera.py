@@ -733,3 +733,23 @@ def test_our_image_sends_the_microphone_tone_in_the_video_stream():
     first, second = link.sent[0][0], link.sent[1][0]
     assert first[1] == 98 and first[0] >> 6 == 2 and link.sent[0][1] == (("127.0.0.1", 5600),)
     assert int.from_bytes(second[4:8], "big") - int.from_bytes(first[4:8], "big") == 960
+
+
+def test_waybeam_never_runs_under_its_floor(tmp_path):
+    """Waybeam's VENC_BITRATE_MIN_KBPS: 1000 on an image up to v0.2.10, 64 named in venc-min-kbps from v0.2.11; an
+    encoder that refuses a lower rate makes our Waybeam run at 1000 and say so in /tmp/uhvenc-floor."""
+    from virtual_camera import waybeam
+
+    path = tmp_path / "waybeam.json"
+    path.write_text(waybeam.dump(waybeam.default_config()))
+    floor, seen = tmp_path / "venc-min-kbps", tmp_path / "uhvenc-floor"
+    old = waybeam.Encoder(path, floor_file=floor, seen_file=seen)
+    assert old.set("video0.bitrate", "512")[0] == 200
+    assert old.get("video0.bitrate")[1]["value"] == 512 and old.running_kbps() == 1000, "an older image: 1000"
+    floor.write_text("64\n")
+    assert old.floor() == 64 and old.running_kbps() == 512, "our image v0.2.11+: really 512"
+    old.refuse_below = 1000
+    old.set("video0.bitrate", "300")
+    assert seen.read_text().strip() == "1000" and old.running_kbps() == 1000, "refused: the old floor, said so"
+    old.set("video0.bitrate", "2048")
+    assert old.running_kbps() == 2048

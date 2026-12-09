@@ -293,6 +293,14 @@
   Virtual camera: console `сенсор 30`. Changelog line: «Пресети відео й «Авто»
   тепер працюють на самій камері: станція передає лише номер пресета, а камера сама знижує бітрейт, коли зв’язок
   поганий або зник.»
+- LOW BITRATE REALLY LOW (owner 2026-12-09, drone test S5: «0,5 Мбіт/с» sent 1.0–1.2; NOT released, NOT verified on
+  hardware): Waybeam floors video0.bitrate at 1000 (VENC_BITRATE_MIN_KBPS, for its SVC-T; ours has none). Firmware PR
+  fpv-uhyliant-firmware#27 → image v0.2.11: floor 64, named in /usr/share/uhyliant/venc-min-kbps; an encoder that
+  refuses a low rate → Waybeam at 1000 + /tmp/uhvenc-floor. The agent (vp_floor) reads both: older image = 1000;
+  video_presets.real_kbps shows the truth. Virtual camera: floor file, console `кодер відмовляє 1000`. Firmware
+  AGENT_COMMIT to bump. Test day: real rate at 100/512 in motion, no /tmp/uhvenc-floor. Changelog line: «Пресет
+  «0,5 Мбіт/с» і найнижчий бітрейт «Авто» тепер справжні: камера з прошивкою Uhiles 0.2.11 шле стільки, скільки
+  вибрано (раніше не менше 1 Мбіт/с).»
 - Release history 2.0.34…2.0.47 (what each release contained, the owner's test results) is in
   `docs/archive/RELEASE_HISTORY.md`; read it only when a question needs it. Still open from there: the map
   arrow vs trail mismatch in the simulation (2.0.45, not reproduced; maybe ask the owner for a screen

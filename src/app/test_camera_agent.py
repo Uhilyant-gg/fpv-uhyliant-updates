@@ -1361,7 +1361,7 @@ def test_an_agent_without_presets_is_replaced_on_the_ground(tmp_path):
 class FakeWaybeam:
     """Waybeam's local API as the agent uses it: /api/v1/set and /get of video0.*, /request/idr."""
 
-    def __init__(self, sensor_fps=0):
+    def __init__(self, sensor_fps=0, refuse_below=0, seen_file=None):
         import threading
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
         from urllib.parse import unquote
@@ -1370,6 +1370,9 @@ class FakeWaybeam:
         # The sensor mode's most frames (0: no limit): like Waybeam, video0.fps keeps what was asked, the stream (and
         # /api/v1/fps/live) runs at most this many.
         self.sensor_fps = sensor_fps
+        # Our Waybeam (image v0.2.11+) when the SigmaStar encoder refuses a rate under refuse_below: it runs at 1000
+        # and writes /tmp/uhvenc-floor (here seen_file) before it answers; the config keeps the number asked for.
+        self.refuse_below, self.seen_file = refuse_below, seen_file
         self.log = []
         outer = self
 
@@ -1384,6 +1387,8 @@ class FakeWaybeam:
                     key, _, value = unquote(query).partition("=")
                     outer.values[key] = int(value) if value.isdigit() else value
                     outer.log.append((key, outer.values[key]))
+                    if key == "video0.bitrate" and int(value) < outer.refuse_below and outer.seen_file:
+                        outer.seen_file.write_text("1000\n")
                 elif path == "/api/v1/get":
                     value = outer.values.get(query)
                     body = json.dumps({"ok": True, "key": query, "value": value}).encode()
@@ -1413,12 +1418,16 @@ TABLE = "lim=512 6144 10 60 150 1\n" + "".join(
 )
 
 
-def presets_agent(tmp_path, binary, waybeam):
+def presets_agent(tmp_path, binary, waybeam, floor=None):
+    """floor: the image's Waybeam floor (/usr/share/uhyliant/venc-min-kbps, image v0.2.11+); None = an older image."""
+    if floor is not None:
+        (tmp_path / "venc-min-kbps").write_text(f"{floor}\n")
     return start(
         tmp_path,
         binary,
         control=False,
-        extra=f"encoder=127.0.0.1:{waybeam.port}\npresets={tmp_path / 'uhpresets.conf'}\n",
+        extra=f"encoder=127.0.0.1:{waybeam.port}\npresets={tmp_path / 'uhpresets.conf'}\n"
+        f"encfloor={tmp_path / 'venc-min-kbps'}\nencfloor_seen={tmp_path / 'uhvenc-floor'}\n",
     )
 
 
@@ -1466,7 +1475,7 @@ def test_the_camera_keeps_the_presets_and_applies_one_by_its_number(tmp_path, ag
         # No request for 1.5 s (owner «2 Б»): a preset chosen by hand comes down to «Авто»'s lowest, back when heard.
         ask(6)
         time.sleep(2.0)
-        # «Авто»'s lowest is 512, but Waybeam never runs under 1000 (VP_ENC_FLOOR): the encoder is asked for 1000.
+        # «Авто»'s lowest is 512, but an image up to v0.2.10 never runs under 1000: the encoder is asked for 1000.
         assert waybeam.values["video0.bitrate"] == 1000
         back = until(lambda v: v["bitrateKbps"] == 2048 and not v["noStation"], number=6)
         assert waybeam.values["video0.bitrate"] == 2048, back
@@ -1511,11 +1520,61 @@ def test_auto_runs_on_the_camera_and_goes_lowest_without_the_station(tmp_path, a
         assert waybeam.values["video0.bitrate"] == 1536 and waybeam.values["video0.size"] == "1280x720"
         # The station is gone (owner «1 А»): the lowest bitrate at once.
         time.sleep(2.2)
-        assert waybeam.values["video0.bitrate"] == 1000, "the lowest, 512, as far as Waybeam goes (VP_ENC_FLOOR)"
+        assert waybeam.values["video0.bitrate"] == 1000, "the lowest, 512, as far as an older Waybeam goes"
         heard = ask({"lossPct": 0, "jitterMs": 2, "latencyMs": 40})
         assert heard["bitrateKbps"] == 512 and heard["reason"] in (0, 7)
         up = seconds(12, {"lossPct": 0, "jitterMs": 2, "latencyMs": 40})
         assert up["bitrateKbps"] > 512 and up["trend"] in ("up", ""), "climbs back the usual way"
+    finally:
+        proc.kill()
+        waybeam.close()
+
+
+def test_an_image_with_a_lowered_floor_really_goes_to_512_and_says_when_the_encoder_refused(tmp_path, agent_binary):
+    """Owner, 2026-12-09: «0,5 Мбіт/с» must really be 0.5 (SIM, Starlink). Image v0.2.11 lowers Waybeam's floor to
+    64 and names it; the agent then asks 512 and reports 512. Should the encoder still refuse, our Waybeam runs at
+    1000 and says so in /tmp/uhvenc-floor: the agent reports 1000 (the station shows «камера шле 1 Мбіт/с»)."""
+    import zlib
+
+    waybeam = FakeWaybeam()
+    waybeam.values.update({"video0.fps": 30, "video0.bitrate": 2048})
+    proc, sock, addr, _ = presets_agent(tmp_path, agent_binary, waybeam, floor=64)
+    table_id = zlib.crc32(TABLE.encode())
+    seq = [0]
+
+    def ask(number):
+        seq[0] += 1
+        sock.sendto(ca.build_status_request(seq[0], 0, KEY, video={"number": number, "report": {}}), addr)
+        return ca.parse_status(sock.recv(2048), KEY)["video"]
+
+    def until(check, number, timeout=3.0):
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            video = ask(number)
+            if check(video):
+                return video
+            time.sleep(0.1)
+        return video
+
+    try:
+        seq[0] += 1
+        sock.sendto(ca.build_presets_table(seq[0], f"id={table_id:08x}\n{TABLE}", KEY), addr)
+        low = until(lambda v: v["known"] and v["bitrateKbps"] == 512, number=2)
+        assert waybeam.values["video0.bitrate"] == 512, "preset 2 «0,5 Мбіт/с» really asked"
+        assert low["encoderKbps"] == 512, low
+    finally:
+        proc.kill()
+        waybeam.close()
+    (tmp_path / "uhpresets.conf").unlink()
+    waybeam = FakeWaybeam(refuse_below=1000, seen_file=tmp_path / "uhvenc-floor")
+    waybeam.values.update({"video0.fps": 30, "video0.bitrate": 2048})
+    proc, sock, addr, _ = presets_agent(tmp_path, agent_binary, waybeam, floor=64)
+    try:
+        seq[0] += 1
+        sock.sendto(ca.build_presets_table(seq[0], f"id={table_id:08x}\n{TABLE}", KEY), addr)
+        refused = until(lambda v: v["known"] and v["bitrateKbps"] == 512 and v["encoderKbps"] == 1000, number=2)
+        assert refused["encoderKbps"] == 1000, refused
+        assert waybeam.log.count(("video0.bitrate", 512)) == 1, "asked once; the agent then knows the encoder's floor"
     finally:
         proc.kill()
         waybeam.close()

@@ -23,6 +23,10 @@ GET /api/v1/picture?brightness=60&nr3d=auto   picture settings (our uh_picture, 
 GET /api/v1/flicker?hz=off|50|60      anti-flicker (our uh_flicker), kept in /etc/uhflicker.conf (default 50).
 GET /api/v1/get|set?isp.shutterMaxUs  the longest exposure in µs (0 = the camera's own).
 
+The encoder never runs below its floor while video0.bitrate keeps the number asked for (Waybeam's VENC_BITRATE_MIN_KBPS):
+1000 on an image up to v0.2.10; our image from v0.2.11 lowers it to FLOOR_KBPS and names it in FLOOR_FILE. Console
+`кодер відмовляє 1000` = the SigmaStar encoder refuses rates under 1000: our Waybeam runs at 1000 and writes SEEN_FILE.
+
 The file keeps the layout of ``json.dumps(indent=2)`` with two levels («section» → «key: value»), which is what the
 ``json_cli`` stand-in (rootfs.JSON_CLI) reads and writes.
 """
@@ -38,6 +42,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 CONFIG = "/etc/waybeam.json"
+FLOOR_FILE = "/usr/share/uhyliant/venc-min-kbps"  # our image v0.2.11+ (firmware uh_venc_floor.h)
+SEEN_FILE = "/tmp/uhvenc-floor"  # our Waybeam fell back to the old floor: the encoder refused a lower rate
+FLOOR_KBPS = 64  # our image's floor
+OLD_FLOOR_KBPS = 1000  # Waybeam's own, every image up to v0.2.10
 START_FLAG = "/tmp/.vcam-waybeam"  # written by the waybeam stand-in at every start: the config is taken again
 _SIZE = re.compile(r"\d{3,4}x\d{3,4}")
 
@@ -151,11 +159,33 @@ BUILT_IN = {"isp.shutter_max_us": 0}
 class Encoder:
     """What Waybeam runs with: taken from the file at its start, changed live by the API (not saved)."""
 
-    def __init__(self, path: Path, sensor_fps=lambda: 0):
+    def __init__(self, path: Path, sensor_fps=lambda: 0, floor_file: Path | None = None, seen_file: Path | None = None):
         self.path = Path(path)
         self._lock = threading.Lock()
         self.live = load(self.path)
         self.sensor_fps = sensor_fps  # the sensor mode's most frames (0: no limit), the camera's (console `сенсор`)
+        self.floor_file, self.seen_file = floor_file, seen_file  # FLOOR_FILE / SEEN_FILE inside the camera
+        self.refuse_below = 0  # console `кодер відмовляє N`: the SigmaStar encoder takes no rate under N
+
+    def floor(self) -> int:
+        """The lowest bitrate this Waybeam encodes: the image's (FLOOR_FILE, else 1000), raised by a refusal."""
+
+        def number(path):
+            try:
+                return int(Path(path).read_text().strip())
+            except (OSError, TypeError, ValueError):
+                return 0
+
+        floor = number(self.floor_file) if self.floor_file else 0
+        floor = floor if 64 <= floor <= OLD_FLOOR_KBPS else OLD_FLOOR_KBPS
+        seen = number(self.seen_file) if self.seen_file else 0
+        return max(floor, seen) if seen <= OLD_FLOOR_KBPS else floor
+
+    def running_kbps(self) -> int:
+        """What the encoder really sends at: video0.bitrate, never under the floor."""
+        with self._lock:
+            kbps = int((self.live.get("video0") or {}).get("bitrate") or 0)
+        return max(kbps, self.floor())
 
     def live_fps(self) -> int:
         """The frames a second really delivered: video0.fps clamped to the sensor mode's most (Waybeam's apply_fps)."""
@@ -180,6 +210,9 @@ class Encoder:
         section, name = key.split(".", 1)
         with self._lock:
             self.live.setdefault(section, {})[name] = value
+        if key == "video0.bitrate" and value < self.refuse_below and value < OLD_FLOOR_KBPS and self.seen_file:
+            # Our Waybeam: the encoder refused it, so it runs at the old floor and says so before it answers.
+            Path(self.seen_file).write_text(f"{OLD_FLOOR_KBPS}\n")
         return 200, {"ok": True, "key": key, "value": value}
 
     def get(self, key: str) -> tuple[int, dict]:

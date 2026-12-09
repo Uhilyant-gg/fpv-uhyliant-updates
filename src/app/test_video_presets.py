@@ -392,8 +392,8 @@ def test_a_camera_deleted_from_the_archive_leaves_no_last_choice(tmp_path):
 
 
 def test_the_camera_s_real_bitrate_is_shown_when_it_cannot_go_that_low(tmp_path):
-    """Drone test 2026-12-09: preset 2 «0,5 Мбіт/с», the camera sent 1.0–1.2 — Waybeam never runs under 1000 kbit/s
-    (its VENC_BITRATE_MIN_KBPS); the agent reports the encoder's real rate and the station shows it."""
+    """Drone test 2026-12-09: preset 2 «0,5 Мбіт/с», the camera sent 1.0–1.2 — Waybeam up to image v0.2.10 never runs
+    under 1000 kbit/s (its VENC_BITRATE_MIN_KBPS); the agent reports the encoder's real rate and the station shows it."""
     rt, agent, _ = make(tmp_path)
     assert rt.apply("2")
     agent.answer(encoderKbps=1000)
@@ -407,7 +407,9 @@ def test_the_camera_s_real_bitrate_is_shown_when_it_cannot_go_that_low(tmp_path)
     assert vp.real_kbps({"bitrateKbps": 1536, "encoderKbps": 1300}) == 1536
 
 
-def test_the_agent_never_asks_the_encoder_below_waybeam_s_floor():
+def test_the_agent_never_asks_the_encoder_below_the_image_s_floor():
+    """1000 on an image up to v0.2.10; v0.2.11 names its lowered floor (256) for the agent (test_camera_agent runs it)."""
     source = (Path(__file__).resolve().parents[1] / "agent" / "uhagent.c").read_text(encoding="utf-8")
-    assert "#define VP_ENC_FLOOR 1000" in source
-    assert "if (enc < VP_ENC_FLOOR) enc = VP_ENC_FLOOR;" in source
+    assert "#define VP_ENC_FLOOR_OLD 1000" in source
+    assert '"/usr/share/uhyliant/venc-min-kbps"' in source and '"/tmp/uhvenc-floor"' in source
+    assert "if (enc < vp_floor) enc = vp_floor;" in source

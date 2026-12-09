@@ -399,15 +399,37 @@ def run_ours_presets(t, devices, connections, agent):
     )
     time.sleep(2.5)  # the station is silent
     t.check(
-        # «Авто»'s lowest is 512, but Waybeam never runs under 1000 kbit/s: the agent asks it for 1000 (VP_ENC_FLOOR).
-        "станція мовчить 1,5 с: камера сама пішла на найнижчий бітрейт «Авто» (512 → 1000, менше Waybeam не дає)",
-        encoder().get("bitrate") == 1000,
-        encoder(),
+        # Our image v0.2.11+ lowers Waybeam's floor (1000 → 256) and names it: «Авто»'s lowest 512 is really 512.
+        "станція мовчить 1,5 с: камера сама пішла на найнижчий бітрейт «Авто» — справді 512 кбіт/с",
+        encoder().get("bitrate") == 512 and t.admin.state().get("runningKbps") == 512,
+        (encoder(), t.admin.state().get("runningKbps"), t.admin.state().get("floorKbps")),
     )
     presets.choose("6")
     t.check(
         "знову пресет 6 — камера повертає 2048", t.wait(lambda: pump(0.5) and encoder().get("bitrate") == 2048, 6, 0.1)
     )
+    presets.choose("2")
+    low = t.wait(lambda: pump(0.5).get("number") == 2 and pump(0).get("encoderKbps") == 512, 8, 0.1)
+    t.check(
+        "пресет 2 «0,5 Мбіт/с»: Waybeam справді шле 512 кбіт/с, агент так і каже",
+        low and encoder().get("bitrate") == 512 and t.admin.state().get("runningKbps") == 512,
+        (pump(0), encoder(), t.admin.state().get("runningKbps")),
+    )
+    # Should the SigmaStar encoder still refuse it, our Waybeam runs at 1000 and says so: the station shows the truth.
+    presets.choose("6")
+    t.wait(lambda: pump(0.5) and encoder().get("bitrate") == 2048, 6, 0.1)
+    t.admin.cmd("кодер відмовляє 1000")
+    presets.choose("2")
+    refused = t.wait(lambda: pump(0.5).get("number") == 2 and pump(0).get("encoderKbps") == 1000, 8, 0.1)
+    t.check(
+        "кодер не бере 512: камера шле 1000, агент і станція кажуть 1000, а не 512",
+        refused and t.admin.state().get("runningKbps") == 1000 and video_presets.real_kbps(pump(0)) == 1000,
+        (pump(0), t.admin.state().get("runningKbps")),
+    )
+    t.admin.cmd("кодер відмовляє 0")
+    t.admin.cmd("команда rm -f /tmp/uhvenc-floor")  # waybeam.SEEN_FILE
+    presets.choose("6")
+    t.wait(lambda: pump(0.5) and encoder().get("bitrate") == 2048, 6, 0.1)
     # The owner's SSC30KQ (2026-12-09): its sensor mode gives 30 frames, Waybeam clamps more to 30 and keeps the
     # number asked; «Авто» said 60. Preset 9 asks 60 frames: the camera must ask, keep and report only 30.
     t.admin.cmd("сенсор 30")
