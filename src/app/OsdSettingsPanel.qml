@@ -246,9 +246,18 @@ Item {
         objectName: "videoSharpen"
         text: "Чіткість відео (на відеокарті ПК)"
         Layout.fillWidth: true
+        // Basic style: on = palette.dark, off = palette.midlight — both grey in our theme, the two states looked the
+        // same (Тести 2.1.3). On is the accent colour here.
+        palette.dark: theme.accent
         checked: station.videoSharpen === true
         onToggled: station.setVideoSharpen(checked)
-        HoverHint { text: "Станція підкреслює дрібні деталі відео на відеокарті: затримки не додає, камеру не змінює. На запису «усе як на екрані» теж." }
+        HoverHint { text: "Станція підкреслює дрібні деталі відео на відеокарті: затримки не додає, камеру не змінює. На запису «усе як на екрані» теж. У темряві, коли камера сильно підсилює сигнал, слабшає сама: інакше підкреслювала б шум." }
+       }
+       Text {
+        objectName: "videoSharpenNote"
+        visible: text !== "" && station.videoSharpen === true
+        text: typeof cameraGain !== "undefined" && cameraGain ? cameraGain.note : ""
+        color: theme.textDim; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true
        }
        Button {
         objectName: "osdResetStyle"
@@ -366,6 +375,7 @@ Item {
           Switch {
            id: alertSwitch
            objectName: "alertSwitch-" + modelData.key
+           palette.dark: theme.accent  // on looked like off (Basic style, our theme's greys)
            checked: station.alertThresholds[modelData.key] !== 0
            onToggled: station.setAlertThreshold(modelData.key, checked ? 1 : 0)
           }

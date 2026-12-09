@@ -67,6 +67,7 @@ def expose(rt):
         ('cameraNight', rt.camera_night),
         ('cameraPip', rt.camera_pip),
         ('cameraPicture', rt.camera_picture),
+        ('cameraGain', rt.camera_gain),
         ('radioSetup', rt.radio_setup),
         ('videoDelay', rt.video_delay),
         ('fcPortBridge', rt.fc_port_bridge),

@@ -501,6 +501,10 @@ def build(rt):
     # whenever its agent comes back.
     camera_picture = CameraPicture(d, connections, camera_agent, store_path=ACCOUNT_DATA / 'camera-picture.json')
     d.deviceForgotten.connect(camera_picture.forget)
+    from camera_gain import CameraGain
+
+    # «Чіткість відео» follows the camera's gain (Тести 2.1.3: in the dark it doubled the sensor's noise).
+    camera_gain = CameraGain(d, connections, camera_agent, poll_ms=0 if x.first_run_acceptance_smoke else 5000)
     from camera_refresh import CameraRefresh
 
     # Intra refresh on our firmware (owner, 2026-12-07): no periodic full frames; a lost packet is healed by the
@@ -526,6 +530,7 @@ def build(rt):
         camera_night,
         camera_pip,
         camera_picture,
+        camera_gain,
         radio_setup,
         video_delay,
         decode_probe,

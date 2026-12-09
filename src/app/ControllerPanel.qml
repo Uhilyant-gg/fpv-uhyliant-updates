@@ -312,6 +312,7 @@ Item {
        }
        Switch {
         objectName: "agentSwitch"
+        palette.dark: theme.accent  // on looked like off (Basic style, our theme's greys)
         checked: root.hasAgent && cameraAgent.enabled
         enabled: root.hasAgent && !cameraAgent.busy && !root.confirmAgent && !root.confirmAgentOff
         // Both ways only after «Так»: switching off by a stray click would hand the drone to its failsafe. The switch

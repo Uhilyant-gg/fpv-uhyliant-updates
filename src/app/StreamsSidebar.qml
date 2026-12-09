@@ -200,6 +200,7 @@ Rectangle {
    Text { visible: text !== ""; text: root.hasPip ? cameraPip.usbInfo : ""; color: root.sub; font.pixelSize: 11 }
    Switch {
     objectName: "pipEnabled"
+    palette.dark: theme.accent  // on looked like off (Basic style, our theme's greys)
     text: "Мала картинка в кутку відео"
     enabled: root.hasPip && cameraPip.supported && !cameraPip.busy
     checked: root.hasPip && cameraPip.enabled
