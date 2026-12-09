@@ -117,6 +117,13 @@
   spares and loss figures (link_doctor now sees losses in pull modes too). Checked: WSL (x86 build) copies,
   spares from the same port, CPU 0.5 % at 2 Mbit/s; real H.265 decode with losses. Test day: CPU on the
   SSC30KQ, AF_PACKET/raw sockets in the OpenIPC kernel, majestic's RTSP with our client, real Starlink loss.
+- SMEAR UNTIL A FULL FRAME (owner 2026-12-09, 2.1.1 + Uhiles 0.2.10: the whole picture smeared ~10 min, gone at a
+  preset switch = a full frame; NOT released): the camera's intra-refresh wave does NOT heal a broken picture (as
+  x265 offline). At Waybeam's start after a watchdog reboot it dropped 261 packets itself (/api/v1/transport/status
+  transportDrops) and both key frame requests fell into that; FrameGate then let the picture go on after two waves.
+  Now rtp_relay.FrameGate: after any damage (broken frame or join) the camera is asked for a full frame at once and
+  every KEY_ASK_S 0.5 s until a whole one came (KEY_ASK_MAX_S 30 s); the screen waits for it (≤ FREEZE_MAX_S 1.5 s,
+  join ≤ 3 s); HEAL_WAVES gone. test_rtp_relay: asked again until the full frame. Test day: no smear after loss.
 - CLEAN PICTURE UNDER LOSS (owner chose «А + Г», 2026-12-05; NOT released; NOT verified on hardware). Found on
   the virtual camera: a frame's last packet overtakes the others and the player (reorder_queue_size=0) dropped
   late packets → every frame smeared at 0 % loss while the bar said 0 %; one lost packet spoils the picture

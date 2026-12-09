@@ -19,12 +19,13 @@ last packet costs nothing: the decoder cannot start a frame before that either.
 
 Intra refresh (owner, 2026-12-07: the best option for the 1 Hz stutter): our firmware sends no periodic full
 frames; a stripe of intra blocks sweeps the picture instead (the «wave», set_refresh: how many frames it takes),
-and a full frame comes only when the station asks. Such a camera heals a lost packet by itself within one wave,
-but only when the decoder gets every frame. So the gate then hands the player every frame, broken ones too, and
-the screen waits instead: the frames from the broken one until HEAL_WAVES waves (+ HEAL_MARGIN) of whole frames
-later are noted (hides) and the player never shows them (DisplayHold matches its frames to them; FFmpeg is told to
-hand them out at all, low_latency_player.OUTPUT_CORRUPT). A whole key frame (asked
-for at once, as before) ends the wait sooner. FREEZE_MAX_S still bounds it.
+and a full frame comes only when the station asks. The gate then hands the player every frame, broken ones too,
+and the screen waits from the broken one until a whole full frame (DisplayHold matches the player's frames to the
+hidden ones; FFmpeg is told to hand them out at all, low_latency_player.OUTPUT_CORRUPT), at most FREEZE_MAX_S.
+The wave does NOT heal a broken picture (owner's drone, 2026-12-09: the smear stayed 10 minutes and went only at a
+preset switch, i.e. at a full frame; x265 offline never healed either), so after any damage the camera is asked for
+a full frame at once and every KEY_ASK_S until a whole one came (KEY_ASK_MAX_S at most): one request lost, or its
+answer lost on the way, never leaves the picture smeared.
 
 Sound (owner, 2026-12-09: the camera's microphone is mandatory): our firmware's Waybeam sends Opus (RTP type 98) in
 the video's own stream; the relay hands those packets to ``on_audio`` (camera_audio) at once and keeps them out of the
@@ -237,15 +238,16 @@ class RtpStats:
         return max(0.25, now - self._window_from)
 
 
-# How long the screen waits after a broken frame while intra refresh heals it: waves, then a few frames more. Two
-# waves: an encoder's stripes are not tight (x265's leak; measured offline: one wave leaves a visible smear); the
-# full frame asked for at once (≈0.1–0.2 s) usually ends the wait long before. Test day: the SSC30KQ's own.
-HEAL_WAVES = 2
-HEAL_MARGIN = 3
 HELD_KEEP = 512  # how many hidden frames' timestamps the player can still ask about
-# A player opened again mid-stream (FrameGate.join): the camera is asked for a full frame this often, and after
-# JOIN_MAX_S without one the picture goes on from the wave as before (owner's drone, 2026-12-09: 5 min without it).
-JOIN_ASK_S = 0.5
+# After damage (a broken frame, or a player opened again mid-stream) the camera is asked for a full frame this
+# often until a whole one came: the request or the full frame itself may be lost (owner's drone, 2026-12-09: both
+# requests fell into the camera's own start-up drops and the picture stayed smeared). Not longer than KEY_ASK_MAX_S
+# (a camera that never answers: its own full frames come by then).
+KEY_ASK_S = 0.5
+KEY_ASK_MAX_S = 30.0
+JOIN_ASK_S = KEY_ASK_S
+# A player opened again mid-stream (FrameGate.join): the screen waits for the full frame at most this long, then
+# the picture goes on (the camera is still asked).
 JOIN_MAX_S = 3.0
 TS_MASK = 0xFFFFFFFF
 FREEZE_MAX_S = 1.5  # the longest the picture waits for a clean key frame (the player gives up at 2 s)
@@ -256,7 +258,8 @@ DAMAGE = {"listener": None}
 
 class FrameGate:
     """Whole frames only; after a gap nothing until a whole key frame (at most FREEZE_MAX_S). With intra refresh
-    (refresh_frames set) every frame goes on and the broken ones until the wave healed them are only noted."""
+    (refresh_frames set) every frame goes on and the broken ones until a whole key frame are only noted. After any
+    damage the camera is asked for a key frame until a whole one came (KEY_ASK_S, KEY_ASK_MAX_S)."""
 
     def __init__(self, codec="h265", clock=time.monotonic, max_freeze_s=FREEZE_MAX_S):
         self._codec = codec if codec in CODEC_NAMES else "h265"
@@ -270,9 +273,9 @@ class FrameGate:
         self.frozen_since = None
         self.thawed_at = None  # when the last pause ended (the «⏸ втрати» mark stays a moment longer)
         self.refresh_frames = None  # intra refresh: frames one wave takes (None: the camera sends full frames)
-        self._heal_left = 0
         self._join_until = None  # a new decoder waits for a full frame until then (join)
-        self._join_asked = None
+        self._key_wanted = None  # since when a whole key frame is wanted (damage or join); None: none wanted
+        self._key_asked = None
         self._held = collections.deque()
         self._held_set = set()
         self._reset_window()
@@ -323,30 +326,40 @@ class FrameGate:
 
     def join(self, now):
         """A new decoder starts in the middle of the stream (the player opened again). It needs a full frame: the
-        camera is asked for one at once and every JOIN_ASK_S (feed's «hidden» answer; the first request may come
-        before the player listens). With intra refresh the decoder could start from the wave, but an encoder's wave
-        does not always clean the picture (x265 measured: it never did), so the screen waits for the full frame and
-        shows the wave's pictures only when none came in JOIN_MAX_S: never stuck."""
-        self._join_until, self._join_asked = now + JOIN_MAX_S, None
-        if self.refresh_frames:
-            if self.frozen_since is None:
-                self.frozen_since = now
-                self.counts["freezes"] += 1
-            self._heal_left = self.refresh_frames * HEAL_WAVES + HEAL_MARGIN
+        camera is asked for one at once and every KEY_ASK_S (feed's «hidden» answer; the first request may come
+        before the player listens). With intra refresh the screen waits for it (the wave never cleans a decoder)
+        and shows the decoder's pictures only when none came in JOIN_MAX_S: never stuck."""
+        self._join_until = now + JOIN_MAX_S
+        self._key_wanted, self._key_asked = now, None
+        if self.refresh_frames and self.frozen_since is None:
+            self.frozen_since = now
+            self.counts["freezes"] += 1
 
     @property
     def joining(self) -> bool:
         return self._join_until is not None
 
-    def _join_wants_key(self, key, now) -> bool:
-        """While a new decoder waits for its full frame: True when the camera should be asked (again)."""
-        if self._join_until is None:
+    @property
+    def wants_key(self) -> bool:
+        """The picture is damaged and the camera is being asked for a whole key frame."""
+        return self._key_wanted is not None
+
+    def _ask_for_key(self, key, bad, now) -> bool:
+        """True when the camera should be asked (again) for a key frame now."""
+        if key and not bad:
+            self._key_wanted = self._key_asked = self._join_until = None
             return False
-        if key or now > self._join_until:
+        if self._join_until is not None and now > self._join_until:
             self._join_until = None
+        if bad and self._key_wanted is None:
+            self._key_wanted, self._key_asked = now, None
+        if self._key_wanted is None:
             return False
-        if self._join_asked is None or now - self._join_asked >= JOIN_ASK_S:
-            self._join_asked = now
+        if now - self._key_wanted > KEY_ASK_MAX_S:
+            self._key_wanted = self._key_asked = None
+            return False
+        if self._key_asked is None or now - self._key_asked >= KEY_ASK_S:
+            self._key_asked = now
             return True
         return False
 
@@ -365,16 +378,14 @@ class FrameGate:
         self.frozen_since, self.thawed_at = None, now
 
     def _finish_healing(self, frame, bad, key, now):
-        """Intra refresh: every frame goes on; from a broken one until the wave covered it the screen waits."""
-        ask = self._join_wants_key(key, now)
+        """Intra refresh: every frame goes on; from a broken one until a whole key frame the screen waits."""
+        ask = self._ask_for_key(key, bad, now)
         if bad:
             if self.frozen_since is None:
                 self.frozen_since = now
                 self.counts["freezes"] += 1
-            self._heal_left = self.refresh_frames * HEAL_WAVES + HEAL_MARGIN
         elif self.frozen:
-            self._heal_left -= 1
-            if key or (not self.joining and (self._heal_left <= 0 or now - self.frozen_since > self.max_freeze_s)):
+            if key or (not self.joining and now - self.frozen_since > self.max_freeze_s):
                 self._thaw(now)
         if self.frozen:
             self.counts["hiddenFrames"] += 1
@@ -387,7 +398,7 @@ class FrameGate:
         if self.refresh_frames:
             return self._finish_healing(frame, bad, key, now)
         # A new decoder (join) drops everything before a full frame by itself: the frames go on, the camera is asked.
-        ask = self._join_wants_key(key, now)
+        ask = self._ask_for_key(key, bad, now)
         if not bad and (not self.frozen or key):
             if self.frozen:
                 self.counts["frozenMs"] += (now - self.frozen_since) * 1000
