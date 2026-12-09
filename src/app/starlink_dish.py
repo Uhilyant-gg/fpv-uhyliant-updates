@@ -46,6 +46,15 @@ ALERT_TEXT = {
     5: "антена нахилена",
     6: "повільне підключення кабелю",
 }
+# The flight bar's one line (owner 2026-12-09: «скороти опис, тільки конкретика»): «Starlink: <це>» ≤ 26 characters.
+ALERT_SHORT = {
+    1: "двигуни стоять",
+    2: "перегрілась",
+    3: "гаряча, повільно",
+    4: "незвичне місце",
+    5: "нахилена",
+    6: "повільний кабель",
+}
 
 
 # --- protobuf wire format (only what the dish needs) ----------------------------
@@ -324,6 +333,7 @@ def status(message: dict) -> dict:
         "obstructedPct": round(100 * _float(obstruction, 1, 0.0), 1),
         "currentlyObstructed": bool(_int(obstruction, 5, 0)),
         "alerts": [ALERT_TEXT[n] for n in sorted(ALERT_TEXT) if _int(alerts, n, 0)],
+        "alertsShort": [ALERT_SHORT[n] for n in sorted(ALERT_TEXT) if _int(alerts, n, 0)],
         "uptimeS": _int(device, 1, 0),
         "software": (info.get(3) or [b""])[-1].decode("utf-8", "replace") if info.get(3) else "",
         # Signal: whether the dish hears the satellites above the noise, and whether it is low for long.

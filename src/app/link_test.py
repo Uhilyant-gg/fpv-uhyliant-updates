@@ -62,7 +62,7 @@ def judge(samples: list[dict]) -> dict:
     if silent:
         lines.append(f"Камера не відповіла {silent} раз(и) з {len(samples)}: зв’язок переривається.")
         level = "warning" if silent <= len(samples) // 5 else "bad"
-        causes[level] = causes.get(level) or f"камера не відповіла {silent} раз(и) з {len(samples)}"
+        causes[level] = causes.get(level) or f"камера мовчала {silent} з {len(samples)} с"
 
     latency = [s["latencyMs"] for s in reachable if isinstance(s.get("latencyMs"), (int, float))]
     if latency:

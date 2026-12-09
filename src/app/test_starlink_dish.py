@@ -66,6 +66,7 @@ def test_status_for_the_pilot():
         "obstructedPct": 3.1,
         "currentlyObstructed": True,
         "alerts": ["антена перегріта, швидкість знижена"],
+        "alertsShort": ["гаряча, повільно"],
         "uptimeS": 7200,
         "software": "2026.11.1.mr1",
         "softwareUpdateState": 0,

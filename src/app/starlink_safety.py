@@ -25,6 +25,13 @@ REASONS = {
     'rebooting': 'Starlink перезавантажується',
     'faulted': 'Помилка оновлення Starlink',
 }
+# The flight bar's one line after «Starlink: » (owner 2026-12-09: «скороти опис, тільки конкретика»).
+SHORT = {
+    'updating': 'оновлення',
+    'reboot-required': 'потрібен рестарт',
+    'rebooting': 'перезавантаження',
+    'faulted': 'помилка оновлення',
+}
 
 
 class StarlinkUpdateGate:
@@ -94,15 +101,18 @@ class StarlinkUpdateGate:
         return self._result()
 
     def _result(self):
-        text = ''
+        text = short = ''
         if self._blocked:
             text = REASONS.get(self._reason, 'Зліт заборонено')
+            short = SHORT.get(self._reason, 'зліт заборонено')
             if self._reason == 'updating':
                 text = f'{text} {int(self._progress)}%'
+                short = f'{short} {int(self._progress)}%'
         return {
             'blocked': self._blocked,
             'reason': self._reason,
             'text': text,
+            'short': short,
             'progress': int(self._progress) if self._blocked else 0,
             'rebootRequired': self._reason == 'reboot-required',
             'updating': self._reason == 'updating',

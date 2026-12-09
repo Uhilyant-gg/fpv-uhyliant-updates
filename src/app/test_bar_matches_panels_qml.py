@@ -76,11 +76,11 @@ low = dict(tele, cellVoltage=3.42, cellCount=4, gpsFix=1)
 bar.setProperty('telemetry', low); hw.setProperty('telemetry', low)
 app.processEvents()
 assert dot('hardwarePower') == amber and dot('hardwareGps') == amber
-assert block.property('level') == 'attention' and block.property('value') == 'батарея низька: 3,42 В/банку (+1)', block.property('value')
+assert block.property('level') == 'attention' and block.property('value') == 'батарея: 3,42 В/банку (+1)', block.property('value')
 empty = dict(low, cellVoltage=3.2)
 bar.setProperty('telemetry', empty); hw.setProperty('telemetry', empty)
 app.processEvents()
-assert dot('hardwarePower') == red and block.property('value') == 'батарея розряджена: 3,20 В/банку', block.property('value')
+assert dot('hardwarePower') == red and block.property('value') == 'батарея: 3,20 В/банку', block.property('value')
 bar.setProperty('telemetry', tele); hw.setProperty('telemetry', tele)
 app.processEvents()
 
