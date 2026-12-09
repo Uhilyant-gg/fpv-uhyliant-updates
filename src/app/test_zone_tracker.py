@@ -288,3 +288,73 @@ def qapp():
     from PySide6.QtCore import QCoreApplication
 
     return QCoreApplication.instance() or QCoreApplication([])
+
+
+def test_closing_the_zone_mid_frame_never_kills_the_tracker(qapp, monkeypatch):
+    # 2.1.1 drone tests (17:25): the zone window closed while the tracker thread was learning the patch's new look;
+    # the GUI thread reset the tracker under it (float * None) and the zone never followed again that session
+    import threading
+
+    errors = []
+    monkeypatch.setattr(threading, "excepthook", lambda args: errors.append(args.exc_value))
+    inside, go_on = threading.Event(), threading.Event()
+    real = zt._patch_sub
+
+    def slow_patch(*args):
+        if threading.current_thread().name == "zone-tracker" and not go_on.is_set():
+            inside.set()
+            go_on.wait(2.0)
+        return real(*args)
+
+    monkeypatch.setattr(zt, "_patch_sub", slow_patch)
+    runtime = zt.ZoneTrackerRuntime()
+    ground = _ground()
+    try:
+        runtime.set_active(True, 0.5, 0.5)
+        runtime.offer_gray(_view(ground, 600, 600))
+        _wait(qapp, lambda: runtime.following)
+        runtime.offer_gray(_view(ground, 602, 600))
+        assert inside.wait(2.0), "the tracker learns the new look of a sure frame"
+        runtime.set_active(False)  # the pilot closes the zone right then
+        go_on.set()
+        _wait(qapp, lambda: False, 0.2)
+        assert not errors
+        assert runtime._thread.is_alive()
+        assert not runtime.following, "a frame begun before the close does not bring the zone back"
+        runtime.set_active(True, 0.5, 0.5)
+        runtime.offer_gray(_view(ground, 600, 600))
+        _wait(qapp, lambda: runtime.following)
+        assert runtime.following
+    finally:
+        go_on.set()
+        runtime.shutdown()
+
+
+def test_one_bad_frame_never_stops_the_tracker(qapp, monkeypatch):
+    import sys
+
+    reported = []
+    monkeypatch.setattr(sys, "excepthook", lambda *exc: reported.append(exc[1]))
+    runtime = zt.ZoneTrackerRuntime()
+    ground = _ground()
+    real = runtime._tracker.update
+    bad = {"left": 3}
+
+    def update(frame):
+        if bad["left"]:
+            bad["left"] -= 1
+            raise ValueError("a bad frame")
+        return real(frame)
+
+    runtime._tracker.update = update
+    try:
+        runtime.set_active(True, 0.5, 0.5)
+        for i in range(4):
+            runtime.offer_gray(_view(ground, 600 + i, 600))
+            _wait(qapp, lambda: False, 0.05)
+        _wait(qapp, lambda: runtime.following)
+        assert runtime.following
+        assert runtime._thread.is_alive()
+        assert len(reported) == 1, "written once, not at every frame"
+    finally:
+        runtime.shutdown()
