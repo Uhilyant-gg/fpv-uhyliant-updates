@@ -124,6 +124,17 @@ Item {
   x: frame.x; y: frame.y; width: frame.width; height: frame.height
   radius: 8; color: "black"; z: root.baseZ
  }
+ // A click or the wheel inside the window stays in it (owner, 2.1.0: a right click on the map also opened «Зона»
+ // on the main video below). It lies under the window's own content: the map, the picture and the buttons get
+ // the mouse first; whatever they leave ends here instead of on the main video.
+ MouseArea {
+  objectName: "extraWindowCatch" + root.slot
+  visible: root.win.open === true && !root.detached && !root.shownAsMain
+  x: frame.x; y: frame.y; width: frame.width; height: frame.height
+  z: root.fullscreen ? 59.5 : root.baseZ
+  acceptedButtons: Qt.AllButtons
+  onWheel: function(wheel) { wheel.accepted = true }
+ }
  Rectangle { // full screen hides the main video completely, even before the first frame
   visible: root.fullscreen && !root.detached
   anchors.fill: parent

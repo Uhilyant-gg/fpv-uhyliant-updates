@@ -301,6 +301,8 @@ Item {
    // for 5 s); elsewhere it marks the place: the station names it and shows its MGRS.
    // The flag is checked first, so it always wins over adding.
    objectName: "flightMapRightClick"
+   // It keeps the click to itself (owner, 2.1.0: the same click also opened «Зона» on the main video below).
+   gesturePolicy: TapHandler.ReleaseWithinBounds
    acceptedButtons: Qt.RightButton
    enabled: root.marksAvailable
    onTapped: function(eventPoint) {
