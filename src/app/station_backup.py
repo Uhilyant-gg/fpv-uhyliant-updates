@@ -22,7 +22,7 @@ ENCRYPTED_VERSION = 5
 SUPPORTED_VERSIONS = (3, 4, 5, 6)
 LOCKED_SERVER_FILES = ('connections.json',)
 # Settings files that go into a copy whole: of the server (shared) and of the pilot (personal).
-SERVER_FILES = ('video-presets.json', 'connections.json', 'camera-audio.json', 'fc-link.json')
+SERVER_FILES = ('video-presets.json', 'connections.json', 'camera-audio.json', 'fc-link.json', 'osd-logo.json')
 PERSONAL_FILES = (
     'osd-presets.json',
     'extra-windows.json',

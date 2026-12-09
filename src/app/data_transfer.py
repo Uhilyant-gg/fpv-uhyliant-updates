@@ -33,6 +33,7 @@ FILE_LABELS = {
     'connections.json': 'Зв’язок пристроїв',
     'camera-audio.json': 'Звук камер',
     'fc-link.json': 'Порт польотного контролера',
+    'osd-logo.json': 'Логотип на відео',
     'osd-presets.json': 'Пресети OSD',
     'extra-windows.json': 'Розташування вікон',
     'controller-profiles.json': 'Пульт',

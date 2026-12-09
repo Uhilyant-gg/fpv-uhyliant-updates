@@ -67,6 +67,7 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "ConnectionSheet.qml",
                 "DevicesPopup.qml",
                 "MarkPainter.qml",
+                "OsdLogo.qml",
                 "OsdOverlay.qml",
                 "OsdSettingsPanel.qml",
                 "StreamSettingsPanel.qml",

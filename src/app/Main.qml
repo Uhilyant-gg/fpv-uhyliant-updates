@@ -1154,6 +1154,36 @@ ApplicationWindow {
                         height: flightOsd.height
                         z: flightOsd.z
                     }
+                    // The station's logo (owner 2026-12-09): in the recording and / or the broadcast, as the pilot chose;
+                    // the same place and size as on the screen.
+                    readonly property bool logoDvr: dvrWants && screenLogo.present && osdLogo.inRecording
+                    readonly property bool logoBroadcast: broadcastWants && screenLogo.present && osdLogo.inBroadcast
+                    // Both run and only one wants the logo: two pictures a tick, «dvr» then «broadcast».
+                    property string logoFor: ""
+                    OsdLogo {
+                        objectName: "recordLogo"
+                        follow: screenLogo
+                        z: 60
+                        visible: recordComposite.logoFor === "dvr" ? recordComposite.logoDvr : (recordComposite.logoFor === "broadcast" ? recordComposite.logoBroadcast : (recordComposite.logoDvr || recordComposite.logoBroadcast))
+                    }
+                    function grabFor(target, after) {
+                        logoFor = target;
+                        if (!recordComposite.grabToImage(function (result) {
+                            if (target !== "broadcast" && recordComposite.dvrWants)
+                                dvrRuntime.pushImage(result.image);
+                            if (target !== "dvr" && recordComposite.broadcastWants)
+                                broadcastRuntime.pushImage(result.image);
+                            if (after)
+                                after();
+                            else {
+                                recordComposite.logoFor = "";
+                                recordComposite.grabbing = false;
+                            }
+                        })) {
+                            logoFor = "";
+                            grabbing = false;
+                        }
+                    }
                     Timer {
                         interval: Math.max(15, Math.round(1000 / Math.max(recordComposite.dvrWants ? dvrRuntime.composeFps : 0, recordComposite.broadcastWants ? broadcastRuntime.composeFps : 0, 1)))
                         repeat: true
@@ -1162,14 +1192,12 @@ ApplicationWindow {
                             if (recordComposite.grabbing || recordComposite.width < 2)
                                 return;
                             recordComposite.grabbing = true;
-                            if (!recordComposite.grabToImage(function (result) {
-                                if (recordComposite.dvrWants)
-                                    dvrRuntime.pushImage(result.image);
-                                if (recordComposite.broadcastWants)
-                                    broadcastRuntime.pushImage(result.image);
-                                recordComposite.grabbing = false;
-                            }))
-                                recordComposite.grabbing = false;
+                            if (recordComposite.dvrWants && recordComposite.broadcastWants && recordComposite.logoDvr !== recordComposite.logoBroadcast)
+                                recordComposite.grabFor("dvr", function () {
+                                    recordComposite.grabFor("broadcast", null);
+                                });
+                            else
+                                recordComposite.grabFor("", null);
                         }
                     }
                 }
@@ -1361,6 +1389,17 @@ ApplicationWindow {
                         w.osdUndo = w.osdUndo.concat([station.osdElements]);
                         station.setOSDElementPosition(name, x, y);
                     }
+                }
+                // The station's logo on the screen (owner 2026-12-09): only when the pilot chose «на екрані»; while the
+                // OSD is arranged it is shown and dragged like the elements. The recording's copy follows it.
+                OsdLogo {
+                    id: screenLogo
+                    objectName: "screenLogo"
+                    overlay: flightOsd
+                    fc: fcOsd
+                    editing: w.osdMoving
+                    z: w.osdMoving ? 71 : 3
+                    visible: present && !primaryDetached && (w.osdMoving || model.onScreen)
                 }
                 // While arranging: only the OSD preset, a new preset, a step back and «Готово». Small, so it covers
                 // little of the screen; Esc cancels everything, Ctrl+Z steps back.

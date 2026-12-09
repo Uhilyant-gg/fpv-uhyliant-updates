@@ -20,7 +20,7 @@ from __future__ import annotations
 import threading
 import time
 
-from PySide6.QtCore import Property, QCoreApplication, QObject, Qt, QTimer, Signal
+from PySide6.QtCore import Property, QCoreApplication, QObject, Qt, QTimer, Signal, Slot
 
 import osd_symbols
 
@@ -285,6 +285,17 @@ class DisplayPortScreen(QObject):
                 tuple((cell[0] if cell and (on or not cell[1]) else 0) for cell in row) for row in self._front
             )
             return self._cols, self._rows, cells
+
+    @Slot(float, float, float, float, result=bool)
+    def busy(self, x0, y0, x1, y1):
+        """Whether the drawn screen has anything inside a part of it (fractions 0…1 of its width and height): the
+        logo's free corner never lies over the controller's OSD (osd_logo, owner 2026-12-09)."""
+        columns, rows, cells = self.picture()
+        if not cells or columns <= 0 or rows <= 0:
+            return False
+        c0, c1 = max(0, int(x0 * columns)), min(columns, int(-(-x1 * columns // 1)))
+        r0, r1 = max(0, int(y0 * rows)), min(rows, int(-(-y1 * rows // 1)))
+        return any(code and code not in BLANK for line in cells[r0:r1] for code in line[c0:c1])
 
 
 # One character cell of the picture, in pixels: a glyph's height (36 for 24×36 HD glyphs), 0.6 of it wide like

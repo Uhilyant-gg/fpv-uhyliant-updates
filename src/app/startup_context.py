@@ -5,6 +5,12 @@ from version import WINDOW_TITLE
 
 def expose(rt):
     ctx = rt.e.rootContext()
+    # The station's logo over the video (owner 2026-12-09), kept for the station (osd_logo).
+    from app_paths import ACCOUNT_DATA
+    from osd_logo import OsdLogo
+
+    rt.osd_logo = OsdLogo(ACCOUNT_DATA)
+    ctx.setContextProperty('osdLogo', rt.osd_logo)
     for name, obj in [
         ('station', rt.s),
         ('homeDashboard', rt.home),

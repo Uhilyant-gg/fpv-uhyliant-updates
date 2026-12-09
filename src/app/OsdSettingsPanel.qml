@@ -382,6 +382,109 @@ Item {
         onClicked: station.resetAlertThresholds()
        }
       }
+
+      // The station's logo over the video (owner 2026-12-09, osd_logo.py): one picture for the station, in a free
+      // corner by itself, dragged with «Розставити елементи»; where it shows is the pilot's choice.
+      Card {
+       id: logoCard
+       objectName: "osdCardLogo"
+       title: "7 · Логотип"
+       hint: "Ваш логотип поверх відео: PNG з прозорістю або SVG. Станція сама ставить його у вільний кут — не на плитки й не на OSD польотника; перетягнути можна кнопкою «Розставити елементи на екрані польоту». Один для всієї станції, переноситься разом із «Перенесенням даних»."
+       readonly property var logo: typeof osdLogo !== "undefined" ? osdLogo : null
+       RowLayout {
+        Layout.fillWidth: true; spacing: 10
+        Rectangle {
+         Layout.preferredWidth: 96; Layout.preferredHeight: 54
+         color: "#202a36"; radius: 4; border.color: theme.line
+         Image {
+          objectName: "osdLogoPreview"
+          anchors.fill: parent; anchors.margins: 4
+          source: logoCard.logo && logoCard.logo.present ? logoCard.logo.source : ""
+          fillMode: Image.PreserveAspectFit; smooth: true; mipmap: true
+         }
+         Text { anchors.centerIn: parent; visible: !(logoCard.logo && logoCard.logo.present); text: "немає"; color: theme.textDim; font.pixelSize: 12 }
+        }
+        Button {
+         objectName: "osdLogoChoose"
+         text: logoCard.logo && logoCard.logo.present ? "Замінити логотип" : "Додати логотип"
+         onClicked: logoDialog.open()
+        }
+        Button {
+         objectName: "osdLogoRemove"
+         visible: logoCard.logo !== null && logoCard.logo.present
+         text: "Прибрати"
+         onClicked: logoCard.logo.remove()
+        }
+        Item { Layout.fillWidth: true }
+       }
+       Text {
+        objectName: "osdLogoMessage"
+        visible: text !== ""
+        text: logoCard.logo ? logoCard.logo.message : ""
+        color: theme.warn; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true
+       }
+       ColumnLayout {
+        Layout.fillWidth: true; spacing: 8
+        visible: logoCard.logo !== null && logoCard.logo.present
+        RowLayout {
+         Layout.fillWidth: true; spacing: 10
+         Text { text: "Розмір"; color: theme.text; Layout.preferredWidth: 110 }
+         Slider {
+          objectName: "osdLogoSize"
+          Layout.fillWidth: true
+          from: 0.03; to: 0.4; stepSize: 0.01
+          value: logoCard.logo ? logoCard.logo.size : 0.1
+          onMoved: logoCard.logo.setSize(value)
+         }
+         Text { text: Math.round((logoCard.logo ? logoCard.logo.size : 0) * 100) + "% ширини"; color: theme.textDim; Layout.preferredWidth: 90 }
+        }
+        RowLayout {
+         Layout.fillWidth: true; spacing: 10
+         Text { text: "Прозорість"; color: theme.text; Layout.preferredWidth: 110 }
+         Slider {
+          objectName: "osdLogoOpacity"
+          Layout.fillWidth: true
+          from: 0.1; to: 1.0; stepSize: 0.05
+          value: logoCard.logo ? logoCard.logo.opacity : 0.8
+          onMoved: logoCard.logo.setOpacity(value)
+         }
+         Text { text: Math.round((logoCard.logo ? logoCard.logo.opacity : 0) * 100) + "%"; color: theme.textDim; Layout.preferredWidth: 90 }
+        }
+        RowLayout {
+         Layout.fillWidth: true; spacing: 14
+         Text { text: "Показувати"; color: theme.text; Layout.preferredWidth: 110 }
+         CheckBox {
+          objectName: "osdLogoScreen"; text: "на екрані"
+          checked: logoCard.logo ? logoCard.logo.onScreen : false
+          onToggled: logoCard.logo.setShown("screen", checked)
+         }
+         CheckBox {
+          objectName: "osdLogoRecording"; text: "у записі польоту"
+          checked: logoCard.logo ? logoCard.logo.inRecording : false
+          onToggled: logoCard.logo.setShown("recording", checked)
+         }
+         CheckBox {
+          objectName: "osdLogoBroadcast"; text: "у трансляції"
+          checked: logoCard.logo ? logoCard.logo.inBroadcast : false
+          onToggled: logoCard.logo.setShown("broadcast", checked)
+         }
+         Item { Layout.fillWidth: true }
+        }
+        Button {
+         objectName: "osdLogoCorner"
+         visible: logoCard.logo !== null && logoCard.logo.position !== null && logoCard.logo.position !== undefined
+         text: "Повернути у вільний кут"
+         onClicked: logoCard.logo.resetPosition()
+        }
+       }
+       FileDialog {
+        id: logoDialog
+        title: "Вибрати логотип"
+        fileMode: FileDialog.OpenFile
+        nameFilters: ["Логотип (*.png *.svg)"]
+        onAccepted: logoCard.logo.choose(selectedFile.toString())
+       }
+      }
      }
     }
    }
