@@ -70,12 +70,18 @@ def _close(container):
 
 READ_TIMEOUT_S = 2.0  # no packet this long: the stream is gone, the station's recovery opens it again
 # FFmpeg's own buffers off: no probing beyond the first packets, no reordering queue, frames out at once.
+PLAYER_BUFFER_BYTES = 16 * 1024 * 1024
 DEMUX_OPTIONS = {
     "fflags": "nobuffer",
     "flags": "low_delay",
     "probesize": "32",
     "analyzeduration": "0",
     "reorder_queue_size": "0",
+    # The pushed video reaches FFmpeg over this PC's loopback UDP (rtp_relay forwards it). FFmpeg's own receive
+    # buffer is 384 KB: a pause of the station (GUI or decoder held 1-2 s, owner's PC 2026-12-09: up to 2.4 s) at a
+    # few Mbit/s overflowed it and Windows dropped packets nobody counted (loss 0 % on the bar), the decoder lost
+    # its reference and the picture stayed smeared without a key frame request. 16 MB holds ≈20 s at 6 Mbit/s.
+    "buffer_size": str(PLAYER_BUFFER_BYTES),
     "protocol_whitelist": "file,crypto,data,rtsp,rtp,udp,tcp",
 }
 
