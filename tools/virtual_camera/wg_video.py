@@ -157,30 +157,35 @@ class Bench:
         """The camera's video, LAN first then the tunnel. {lan, tunnel: packets from there, first: seconds from the
         last packet by the cable to the first one through the tunnel (None: never), biggest: the largest datagram}."""
         _sudo("ip", "-n", NS, "link", "set", "wg0", "mtu", str(mtu))
-        receiver = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        receiver.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4 << 20)
-        receiver.bind(("0.0.0.0", 0))
-        port = receiver.getsockname()[1]
+        # One port on exactly the two addresses the camera sends to (the PC's LAN and its tunnel address), nowhere else.
+        receivers = []
+        for address in (LAN_PC, TUNNEL_PC):
+            receiver = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            receiver.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4 << 20)
+            receiver.bind((address, receivers[0].getsockname()[1] if receivers else 0))
+            receiver.settimeout(0.05)
+            receivers.append(receiver)
+        port = receivers[0].getsockname()[1]
         seen = {"lan": 0, "tunnel": 0, "first": None, "biggest": 0, "lanAt": None}
         stop = threading.Event()
 
         def receive():
-            receiver.settimeout(0.2)
             while not stop.is_set():
-                try:
-                    data, (source, _) = receiver.recvfrom(65536)
-                except OSError:
-                    continue
-                if len(data) < 12 or data[0] >> 6 != 2:
-                    continue
-                seen["biggest"] = max(seen["biggest"], len(data))
-                if source == LAN_CAMERA:
-                    seen["lan"] += 1
-                    seen["lanAt"] = time.monotonic()
-                elif source == TUNNEL_CAMERA:
-                    seen["tunnel"] += 1
-                    if seen["first"] is None and seen["lanAt"] is not None:
-                        seen["first"] = time.monotonic() - seen["lanAt"]
+                for receiver in receivers:
+                    try:
+                        data, (source, _) = receiver.recvfrom(65536)
+                    except OSError:
+                        continue
+                    if len(data) < 12 or data[0] >> 6 != 2:
+                        continue
+                    seen["biggest"] = max(seen["biggest"], len(data))
+                    if source == LAN_CAMERA:
+                        seen["lan"] += 1
+                        seen["lanAt"] = time.monotonic()
+                    elif source == TUNNEL_CAMERA:
+                        seen["tunnel"] += 1
+                        if seen["first"] is None and seen["lanAt"] is not None:
+                            seen["first"] = time.monotonic() - seen["lanAt"]
 
         reader = threading.Thread(target=receive, daemon=True)
         reader.start()
@@ -195,7 +200,8 @@ class Bench:
         finally:
             stop.set()
             reader.join(2)
-            receiver.close()
+            for receiver in receivers:
+                receiver.close()
         return seen
 
 
