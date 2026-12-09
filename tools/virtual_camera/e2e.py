@@ -1114,7 +1114,7 @@ def scan_now(host, shell, login) -> tuple[dict, str]:
 
 
 def run_ours_fc_scan(t, host, shell, login):
-    """The camera's own flight controller scan at power-on (Uhiles 0.2.13, S00uhfc): both found at their new speeds,
+    """The camera's own flight controller scan at power-on (Uhiles 0.2.14, S00uhfc): both found at their new speeds,
     the saved one taken quickly at the next boot, every change noted on the flash first."""
     import fc_link
 
