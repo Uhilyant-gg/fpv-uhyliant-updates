@@ -21,7 +21,6 @@ import shutil
 import socket
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 from pathlib import Path
@@ -93,13 +92,12 @@ def _sudo(*args, stdin=None) -> str:
     return done.stdout
 
 
-def _keys(folder: Path) -> tuple[Path, str]:
+def _keys() -> tuple[str, str]:
+    """A throwaway key pair for this run. `wg` gets the private half on its stdin: root's `wg` may not open a file
+    in another user's temporary folder (CI: «fopen: Permission denied»)."""
     private = subprocess.run(["wg", "genkey"], capture_output=True, text=True, check=True).stdout.strip()
     public = subprocess.run(["wg", "pubkey"], input=private, capture_output=True, text=True, check=True).stdout.strip()
-    path = folder / f"{public[:8].replace('/', '_')}.key"
-    path.write_text(private + "\n")
-    path.chmod(0o600)
-    return path, public
+    return private, public
 
 
 class Bench:
@@ -107,10 +105,9 @@ class Bench:
     at the end (also after a failure)."""
 
     def __enter__(self):
-        self.folder = Path(tempfile.mkdtemp(prefix="uh-wg-video-"))
         self.close()  # a namespace left by an interrupted run
-        hub_key, hub_pub = _keys(self.folder)
-        cam_key, cam_pub = _keys(self.folder)
+        hub_key, hub_pub = _keys()
+        cam_key, cam_pub = _keys()
         _sudo("ip", "netns", "add", NS)
         _sudo("ip", "link", "add", CABLE_PC, "type", "veth", "peer", "name", CABLE_CAMERA)
         _sudo("ip", "link", "set", CABLE_CAMERA, "netns", NS)
@@ -121,22 +118,21 @@ class Bench:
         _sudo("ip", "-n", NS, "link", "set", "lo", "up")
         # the PC's hub (wireguard_hub's uhhub)
         _sudo("ip", "link", "add", HUB, "type", "wireguard")
-        _sudo("wg", "set", HUB, "listen-port", str(HUB_PORT), "private-key", str(hub_key),
-              "peer", cam_pub, "allowed-ips", f"{TUNNEL_CAMERA}/32")  # fmt: skip
+        _sudo("wg", "set", HUB, "listen-port", str(HUB_PORT), "private-key", "/dev/stdin",
+              "peer", cam_pub, "allowed-ips", f"{TUNNEL_CAMERA}/32", stdin=hub_key + "\n")  # fmt: skip
         _sudo("ip", "address", "add", f"{TUNNEL_PC}/16", "dev", HUB)
         _sudo("ip", "link", "set", HUB, "mtu", str(TUNNEL_MTU), "up")
         # the camera's wg0 (uhwg): the hub by its LAN address
         _sudo("ip", "-n", NS, "link", "add", "wg0", "type", "wireguard")
-        _sudo("ip", "netns", "exec", NS, "wg", "set", "wg0", "private-key", str(cam_key),
+        _sudo("ip", "netns", "exec", NS, "wg", "set", "wg0", "private-key", "/dev/stdin",
               "peer", hub_pub, "allowed-ips", "10.47.0.0/16", "endpoint", f"{LAN_PC}:{HUB_PORT}",
-              "persistent-keepalive", "1")  # fmt: skip
+              "persistent-keepalive", "1", stdin=cam_key + "\n")  # fmt: skip
         _sudo("ip", "-n", NS, "address", "add", f"{TUNNEL_CAMERA}/16", "dev", "wg0")
         _sudo("ip", "-n", NS, "link", "set", "wg0", "up")
         return self
 
     def __exit__(self, *exc):
         self.close()
-        shutil.rmtree(self.folder, ignore_errors=True)
 
     @staticmethod
     def close():
