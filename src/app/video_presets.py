@@ -36,12 +36,19 @@ from json_store import read_json_dict, write_json_atomic
 AUTO_KEY = "1"
 KEYS = ("2", "3", "4", "5", "6", "7", "8", "9", "0")
 SIZES = ("640x360", "960x540", "1280x720", "1920x1080")
-FPS = (30, 60, 90, 120)
+FPS = (10, 15, 30, 60, 90, 120)
 FLIGHT_SIZE = "1280x720"  # the picture the station's presets keep in flight (owner, 2026-12-02)
 MAX_FPS_BY_SIZE = {"1920x1080": 60}  # the IMX335 sensor: 1080p up to 60, 720p up to 120 frames
 GOPS = (0.5, 1, 2)
-MIN_KBPS, MAX_KBPS = 256, 20000
-BITRATE_STEPS = (512, 768, 1024, 1536, 2048, 2560, 3072, 4096, 6144)
+MIN_KBPS, MAX_KBPS = 100, 20000
+BITRATE_STEPS = (100, 256, 512, 768, 1024, 1536, 2048, 2560, 3072, 4096, 6144)
+
+# Bitrate and frames go together (owner 2026-12-09, «А»): the most frames a bitrate carries at 720p in motion, from the
+# quality bench (tools/video_bench; shared note low-bitrate-100k-bench.md: 100 kbit/s holds only at ≤10 frames with
+# max QP 51, ~200 at 15, 30 frames from ~0.4 Mbit/s, 60 from 4). Below each limit at most that many frames; from
+# FPS_HIGH_FROM_KBPS any. The camera's agent keeps the same table (uhagent.c fps_for_kbps): «Авто» there never lowers
+# the bitrate without lowering the frames; the station's sliders and preset fields follow it both ways.
+FPS_FOR_KBPS = ((200, 10), (400, 15), (4096, 30))
 
 # The automatic ladder: nine bitrates for the keys 2…0, all at 1280×720 (owner, 2026-12-02: the
 # picture size does not change in flight, so switching presets never pauses the video); 30 fps below
@@ -51,10 +58,49 @@ BITRATE_STEPS = (512, 768, 1024, 1536, 2048, 2560, 3072, 4096, 6144)
 # the pilot may set 1920×1080 in a preset by hand.
 # Starlink on the drone carries at most ~6 Mbit/s and works reliably up to ~2.5 Mbit/s
 # (owner's measurements), so the ladder is dense below 2.5 and stops at 6.
-LADDER_KBPS = (512, 768, 1024, 1536, 2048, 2560, 3072, 4096, 6144)
+LADDER_KBPS = (100, 512, 1024, 1536, 2048, 2560, 3072, 4096, 6144)
 # Below this bitrate 30 frames a second look better than 60 (the bench), in the presets and in «Авто».
 FPS_HIGH_FROM_KBPS = 4096
 LOW_LINK_FPS = 30
+FLIGHT_TOP_FPS = 60  # the ladder's frames from FPS_HIGH_FROM_KBPS (the owner's choice, 2026-12-06)
+
+
+def fps_for_kbps(kbps) -> int:
+    """The most frames this bitrate carries (FPS_FOR_KBPS); 0 = any."""
+    for below, fps in FPS_FOR_KBPS:
+        if int(kbps) < below:
+            return fps
+    return 0
+
+
+def kbps_for_fps(fps) -> int:
+    """The least bitrate that carries this many frames (FPS_FOR_KBPS the other way round)."""
+    low = MIN_KBPS
+    for below, most in FPS_FOR_KBPS:
+        if int(fps) <= most:
+            return low
+        low = below
+    return low
+
+
+def fps_fits(kbps, fps) -> bool:
+    top = fps_for_kbps(kbps)
+    return not top or int(fps) <= top
+
+
+def link_pair(values: dict, moved: str) -> dict:
+    """Bitrate and frames of one setting kept together after ``moved`` changed (FPS_FOR_KBPS): less bitrate takes
+    the frames down to what it carries; more frames lift the bitrate to the least that carries them."""
+    kbps, fps = int(values["bitrateKbps"]), int(values["fps"])
+    if fps_fits(kbps, fps):
+        return values
+    if moved == "fps":
+        values["bitrateKbps"] = max(kbps, kbps_for_fps(fps))
+    else:
+        values["fps"] = max([f for f in FPS if fps_fits(kbps, f)] or [min(FPS)])
+    return values
+
+
 LADDER_NAMES = (
     "Мінімум",
     "Дуже слабкий канал",
@@ -74,7 +120,7 @@ LADDER_NAMES = (
 # limits for all the camera's streams.
 AUTO_LIMIT_DEFAULTS = {
     "maxKbps": 6144,
-    "minKbps": 512,
+    "minKbps": 100,  # owner 2026-12-09 «А»: down to 100 kbit/s at 10 frames (FPS_FOR_KBPS)
     "maxFps": 60,
     # Owner, 2026-12-05: «за потреби можна пожертвувати фпс аж до 10» — the worst links may go down to 10.
     "minFps": 10,
@@ -91,6 +137,32 @@ STATION_LIMITS = "_autoLimits"
 STATION_SLOTS = "_slots"
 STATION_KEYS = (STATION_LIMITS, STATION_SLOTS)
 REACTIONS = ("slow", "normal", "fast")
+
+
+def _rate_text(kbps) -> str:
+    return f"{mbps(kbps)} Мбіт/с" if kbps >= 1024 else f"{kbps} кбіт/с"
+
+
+def link_limits(limits: dict, key: str) -> dict:
+    """«Авто»'s limits with bitrate and frames linked (owner 2026-12-09, FPS_FOR_KBPS), after ``key`` was moved:
+    a bitrate limit sets its frames limit to what that bitrate carries; the lowest frames set the lowest bitrate to
+    the least that carries them; the highest frames lift the highest bitrate when it does not carry them. A lower
+    limit moved over the upper one takes it along, and the other way round."""
+    if key == "minKbps":
+        limits["minFps"] = fps_for_kbps(limits["minKbps"]) or FLIGHT_TOP_FPS
+    elif key == "maxKbps":
+        limits["maxFps"] = fps_for_kbps(limits["maxKbps"]) or FLIGHT_TOP_FPS
+    elif key == "minFps":
+        limits["minKbps"] = max(AUTO_KBPS_RANGE[0], kbps_for_fps(limits["minFps"]))
+    elif key == "maxFps":
+        limits["maxKbps"] = max(limits["maxKbps"], kbps_for_fps(limits["maxFps"]))
+    for low, high in (("minKbps", "maxKbps"), ("minFps", "maxFps")):
+        if limits[low] > limits[high]:
+            if key in (low, "minKbps", "minFps"):
+                limits[high] = limits[low]
+            else:
+                limits[low] = limits[high]
+    return limits
 
 
 def validate_limit(key, value):
@@ -114,7 +186,7 @@ def build_ladder() -> dict:
         ladder[key] = {
             "name": name,
             "size": FLIGHT_SIZE,
-            "fps": LOW_LINK_FPS if kbps < FPS_HIGH_FROM_KBPS else 60,
+            "fps": fps_for_kbps(kbps) or FLIGHT_TOP_FPS,
             "bitrateKbps": kbps,
             "gopS": 1,
             "fec": "auto",
@@ -136,6 +208,7 @@ MESSAGES = {
     "empty": "Цей слот порожній. Задайте пресет у налаштуваннях пресетів відео.",
     "invalid": "Перевірте значення пресета",
     "too-fast": "1920×1080 — щонайбільше 60 к/с (так уміє сенсор камери)",
+    "fps-bitrate": "{fps} к/с потребують щонайменше {need} — підніміть бітрейт або зменшіть кадри",
 }
 
 
@@ -155,6 +228,7 @@ def validate(preset) -> dict:
         or not MIN_KBPS <= kbps <= MAX_KBPS
         or gop not in GOPS
         or fps > MAX_FPS_BY_SIZE.get(size, fps)
+        or not fps_fits(kbps, fps)
     ):
         raise ValueError("preset")
     clean = {"name": name, "size": size, "fps": fps, "bitrateKbps": kbps, "gopS": int(gop) if gop == int(gop) else gop}
@@ -485,18 +559,31 @@ class VideoPresetsRuntime(QObject):
         except (ValueError, TypeError):
             return False
         limits = {**self._limits(), key: value}
-        # A lower limit moved over the upper one takes it along, and the other way round.
-        for low, high in (("minKbps", "maxKbps"), ("minFps", "maxFps")):
-            if limits[low] > limits[high]:
-                if key == low:
-                    limits[high] = limits[low]
-                else:
-                    limits[low] = limits[high]
+        link_limits(limits, key)
         self._data[STATION_LIMITS] = limits
         self._store.save(self._data)
         self._push_table()
         self.changed.emit()
         return True
+
+    @Slot(str, "QVariant", result="QVariantMap")
+    def linkedLimits(self, key, value):
+        """«Авто»'s limits as they would be with ``key`` moved to ``value`` (the sliders' pair moves while dragged)."""
+        limits = self._limits()
+        try:
+            limits[key] = validate_limit(key, value)
+        except (KeyError, ValueError, TypeError):
+            return limits
+        return link_limits(limits, key)
+
+    @Slot(int, result=int)
+    def fpsForKbps(self, kbps):
+        """The most frames a bitrate carries (0 = any): the preset editor follows it."""
+        return fps_for_kbps(kbps)
+
+    @Slot(int, result=int)
+    def kbpsForFps(self, fps):
+        return kbps_for_fps(fps)
 
     @Property("QVariantMap", constant=True)
     def autoRanges(self):
@@ -691,7 +778,7 @@ class VideoPresetsRuntime(QObject):
             return False
         base[key] = value
         try:
-            preset = validate(base)
+            preset = validate(link_pair(base, key) if key != "size" else base)
         except (ValueError, TypeError):
             self._say(MESSAGES["invalid"], False)
             return False
@@ -776,7 +863,7 @@ class VideoPresetsRuntime(QObject):
             self._say(MESSAGES["invalid"], False)
             return False
         base = self._base()
-        own = {"size": base["size"], "fps": base["fps"], "bitrateKbps": kbps}
+        own = link_pair({"size": base["size"], "fps": base["fps"], "bitrateKbps": kbps}, "bitrateKbps")
         return self._set_own(own, MESSAGES["bitrate"].format(mbps=mbps(kbps)))
 
     @Slot(int, result=bool)
@@ -799,7 +886,16 @@ class VideoPresetsRuntime(QObject):
             fast = str(preset.get("size")) in MAX_FPS_BY_SIZE and int(preset.get("fps") or 0) > MAX_FPS_BY_SIZE.get(
                 str(preset.get("size")), 999
             )
-            self._say(MESSAGES["too-fast" if fast else "invalid"], False)
+            try:
+                fps, kbps = int(preset.get("fps") or 0), int(preset.get("bitrateKbps") or 0)
+                short = not fast and MIN_KBPS <= kbps and not fps_fits(kbps, fps)
+            except (TypeError, ValueError):
+                short = False
+            if short:
+                need = kbps_for_fps(fps)
+                self._say(MESSAGES["fps-bitrate"].format(fps=fps, need=_rate_text(need)), False)
+            else:
+                self._say(MESSAGES["too-fast" if fast else "invalid"], False)
             return False
         clean.pop("auto", None)  # edited by the pilot: the station leaves it as it is
         self._slots_map()[key] = clean

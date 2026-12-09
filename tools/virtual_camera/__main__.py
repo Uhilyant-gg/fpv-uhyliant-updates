@@ -44,6 +44,7 @@ HELP = """Команди:
   ніч                          перемкнути нічний режим
   usb yuyv | mjpg | вимк       USB-камера в роз’ємі камери (наша прошивка: картинка в картинці); mjpg — непідходяща
   сенсор 30 | вимк             найбільше кадрів, які дає сенсор (Waybeam урізає video0.fps до цього; як SSC30KQ)
+  кодер відмовляє 1000 | 0     кодер SigmaStar не бере бітрейт нижче 1000: наш Waybeam іде на 1000 і пише /tmp/uhvenc-floor
   сценарій                     список сценаріїв (політ, втрати, failsafe…; їх вмикає й панель «Сценарії» станції)
   сценарій flight [вимк]       увімкнути / вимкнути сценарій; «сценарій усі вимк» — вимкнути всі
   польотник швидкість 57600    швидкість польотника MAVLink на ttyS2 (на ttyS3 — тихий Betaflight на 57600)
@@ -104,6 +105,10 @@ def command(camera, line: str) -> str:
         kind = words[1] if len(words) > 1 else ""
         camera.usb_camera = kind if kind in ("yuyv", "mjpg") else ""
         return "USB-камера: " + (camera.usb_camera or "немає")
+    if head in ("кодер", "encoder") and len(words) > 2 and words[1] in ("відмовляє", "refuses"):
+        below = int(words[2]) if words[2].isdigit() else 0
+        camera.encoder.refuse_below = below if camera.encoder else 0
+        return f"Кодер не бере бітрейт нижче {below} кбіт/с" if below else "Кодер бере будь-який бітрейт"
     if head in ("сенсор", "sensor"):
         top = words[1] if len(words) > 1 else ""
         camera.sensor_fps = int(top) if top.isdigit() and 1 <= int(top) <= 240 else 0

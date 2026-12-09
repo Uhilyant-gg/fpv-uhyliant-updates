@@ -74,7 +74,7 @@ def test_nine_slots_on_keys_2_to_0_with_defaults_from_the_weakest_link(tmp_path)
     rt, _, _ = make(tmp_path)
     keys = [s["key"] for s in rt.slots]
     assert keys == ["2", "3", "4", "5", "6", "7", "8", "9", "0"]
-    assert rt.slots[0]["name"] == "Мінімум" and rt.slots[0]["bitrateKbps"] == 512
+    assert rt.slots[0]["name"] == "Мінімум" and rt.slots[0]["bitrateKbps"] == 100
     assert rt.slots[8]["name"] == "Максимум" and rt.slots[8]["bitrateKbps"] == 6144
     assert not any(s["empty"] for s in rt.slots), "the station fills every slot by itself"
     assert rt.label == "Як у камері", "no preset yet: the camera keeps its own settings"
@@ -84,14 +84,14 @@ def test_the_whole_table_goes_to_the_camera_and_its_id_changes_with_any_edit(tmp
     rt, agent, _ = make(tmp_path)
     text, first = agent.table
     lines = text.splitlines()
-    assert lines[0] == f"id={first:08x}" and lines[1] == "lim=512 6144 10 60 150 1"
+    assert lines[0] == f"id={first:08x}" and lines[1] == "lim=100 6144 10 60 150 1"
     assert lines[2:] == [f"{k}=1280x720 {p['fps']} {p['bitrateKbps']}" for k, p in vp.DEFAULTS.items()]
     assert len(text) <= 510, "one packet"
     rt.setAutoLimit("maxDelayMs", 200)
-    assert agent.table[1] != first and "lim=512 6144 10 60 200 1" in agent.table[0]
+    assert agent.table[1] != first and "lim=100 6144 10 60 200 1" in agent.table[0]
     second = agent.table[1]
-    rt.saveSlot("9", {"name": "Ніч", "size": "1920x1080", "fps": 60, "bitrateKbps": 3000, "gopS": 1})
-    assert agent.table[1] != second and "9=1920x1080 60 3000" in agent.table[0]
+    rt.saveSlot("9", {"name": "Ніч", "size": "1920x1080", "fps": 60, "bitrateKbps": 5000, "gopS": 1})
+    assert agent.table[1] != second and "9=1920x1080 60 5000" in agent.table[0]
     rt.clearSlot("9")
     assert "\n9=" not in agent.table[0]
     assert vp.table_text({}, rt.autoLimits)[1] == vp.table_text({}, rt.autoLimits)[1], "same table, same id"
@@ -145,7 +145,7 @@ def test_quick_bitrate_steps_are_the_pilots_own_values_and_mark_the_preset(tmp_p
     rt.stepBitrate(+1)
     rt.stepBitrate(+1)
     assert rt.bitrateKbps == 2560 and agent.want["own"][0] == 2560
-    assert not rt.setBitrate(50000) and not rt.setBitrate(100), "out of range never reaches the camera"
+    assert not rt.setBitrate(50000) and not rt.setBitrate(99), "out of range never reaches the camera"
     assert store.load()["c1"]["own"]["bitrateKbps"] == 2560
     rt.apply("6")
     assert agent.want == {"number": 6} and "own" not in store.load()["c1"], "a preset again: its own values go"
@@ -161,7 +161,7 @@ def test_empty_slot_and_no_camera_are_explained(tmp_path):
 
 def test_saving_and_clearing_slots_validates_values(tmp_path):
     rt, agent, store = make(tmp_path)
-    good = {"name": "Ніч", "size": "1280x720", "fps": 60, "bitrateKbps": 3000, "gopS": 0.5}
+    good = {"name": "Ніч", "size": "1280x720", "fps": 60, "bitrateKbps": 4500, "gopS": 0.5}
     assert rt.saveSlot("9", good)
     assert rt.slots[7]["name"] == "Ніч" and store.load()[vp.STATION_SLOTS]["9"]["fps"] == 60
     assert "auto" not in store.load()[vp.STATION_SLOTS]["9"], "edited by the pilot"
@@ -172,6 +172,8 @@ def test_saving_and_clearing_slots_validates_values(tmp_path):
         {**good, "name": " "},
     ):
         assert not rt.saveSlot("8", bad), bad
+    assert not rt.saveSlot("8", {**good, "bitrateKbps": 3000})
+    assert rt.message == "60 к/с потребують щонайменше 4 Мбіт/с — підніміть бітрейт або зменшіть кадри"
     assert rt.slots[6]["name"] == "Високий", "a refused value changes nothing"
     rt.apply("9")
     assert rt.clearSlot("9") and rt.activeKey == "" and agent.want is None, "nothing chosen: the camera keeps its own"
@@ -242,7 +244,8 @@ def test_key_1_turns_auto_on_on_the_camera(tmp_path):
 
 def test_the_ladder_keeps_720p_so_switching_never_pauses_the_picture():
     assert {p["size"] for p in vp.DEFAULTS.values()} == {"1280x720"}, "one size in flight (owner, 2026-12-02)"
-    assert vp.DEFAULTS["2"]["fps"] == 30 and vp.DEFAULTS["8"]["fps"] == 30
+    assert vp.DEFAULTS["2"]["fps"] == 10 and vp.DEFAULTS["2"]["bitrateKbps"] == 100, "«Мінімум» (owner «А»)"
+    assert vp.DEFAULTS["3"]["fps"] == 30 and vp.DEFAULTS["8"]["fps"] == 30
     assert vp.DEFAULTS["9"]["fps"] == 60 and vp.DEFAULTS["0"]["fps"] == 60, "60 frames only from 4 Mbit/s"
     assert max(vp.LADDER_KBPS) <= 6144, "Starlink on the drone carries at most ~6 Mbit/s"
     assert sum(k <= 2560 for k in vp.LADDER_KBPS) >= 6, "most steps where Starlink works reliably"
@@ -279,12 +282,44 @@ def test_a_setting_by_hand_goes_into_the_camera(tmp_path):
     rt, agent, _ = make(tmp_path)
     rt.setAuto(True)
     assert rt.setNow("fps", 60)
-    assert agent.want == {"number": vp.NUMBER_OWN, "own": (2048, 60, 1280, 720)}
+    assert agent.want == {"number": vp.NUMBER_OWN, "own": (4096, 60, 1280, 720)}, "60 frames lift the bitrate"
     assert not rt.auto, "a choice by hand turns «Авто» off"
     agent.answer()
     assert rt.activeKey == "" and rt.message == "Застосовано в камері ✓"
     assert rt.nowFor(0)["fps"] == 60
     assert not rt.setNow("fps", 7), "only allowed values reach the camera"
+    assert rt.setNow("bitrate", 150) and agent.want["own"] == (150, 10, 1280, 720), "less bitrate, fewer frames"
+    assert rt.setNow("fps", 15) and agent.want["own"] == (200, 15, 1280, 720), "more frames, the least bitrate for them"
+
+
+def test_bitrate_and_frames_go_together_as_on_the_camera():
+    """Owner 2026-12-09 («А»): 720p holds 100 kbit/s only at ≤10 frames (the bench); the agent keeps the same table."""
+    assert [vp.fps_for_kbps(k) for k in (100, 199, 200, 399, 400, 4095, 4096)] == [10, 10, 15, 15, 30, 30, 0]
+    assert [vp.kbps_for_fps(f) for f in (10, 15, 30, 60)] == [100, 200, 400, 4096]
+    for kbps in range(100, 8000, 50):
+        top = vp.fps_for_kbps(kbps)
+        assert not top or vp.kbps_for_fps(top) <= kbps, "both ways agree"
+    agent = (Path(__file__).resolve().parents[1] / "agent" / "uhagent.c").read_text(encoding="utf-8")
+    pairs = ", ".join(f"{{{k}, {f}}}" for k, f in vp.FPS_FOR_KBPS[:-1])
+    assert f"fps_for_kbps_tab[][2] = {{{pairs}, {{VP_FPS_HIGH_FROM, 30}}}}" in agent
+    assert vp.FPS_FOR_KBPS[-1] == (vp.FPS_HIGH_FROM_KBPS, 30) and "#define VP_FPS_HIGH_FROM 4096" in agent
+    assert "#define VP_LOW_QP_BELOW 512" in agent and "#define VP_LOW_MAX_QP 51" in agent
+
+
+def test_auto_limits_move_bitrate_and_frames_together(tmp_path):
+    rt, agent, _ = make(tmp_path)
+    assert rt.autoLimits["minKbps"] == 100 and rt.autoLimits["minFps"] == 10
+    rt.setAutoLimit("minKbps", 1000)
+    assert rt.autoLimits["minFps"] == 30, "a higher lowest bitrate carries more frames"
+    rt.setAutoLimit("minKbps", 100)
+    assert rt.autoLimits["minFps"] == 10, "down to 100: the lowest frames to 10 by themselves"
+    rt.setAutoLimit("minFps", 15)
+    assert rt.autoLimits["minKbps"] == 200, "frames set: the lowest bitrate that carries them"
+    rt.setAutoLimit("maxKbps", 3000)
+    assert rt.autoLimits["maxFps"] == 30
+    rt.setAutoLimit("maxFps", 60)
+    assert rt.autoLimits["maxKbps"] == 4096, "60 frames lift the highest bitrate"
+    assert "lim=200 4096 15 60 150 1" in agent.table[0]
 
 
 def test_the_flight_bar_gets_what_the_camera_holds(tmp_path):
@@ -392,13 +427,13 @@ def test_a_camera_deleted_from_the_archive_leaves_no_last_choice(tmp_path):
 
 
 def test_the_camera_s_real_bitrate_is_shown_when_it_cannot_go_that_low(tmp_path):
-    """Drone test 2026-12-09: preset 2 «0,5 Мбіт/с», the camera sent 1.0–1.2 — Waybeam never runs under 1000 kbit/s
-    (its VENC_BITRATE_MIN_KBPS); the agent reports the encoder's real rate and the station shows it."""
+    """Drone test 2026-12-09: preset 2 «0,5 Мбіт/с», the camera sent 1.0–1.2 — Waybeam up to image v0.2.10 never runs
+    under 1000 kbit/s (its VENC_BITRATE_MIN_KBPS); the agent reports the encoder's real rate and the station shows it."""
     rt, agent, _ = make(tmp_path)
     assert rt.apply("2")
     agent.answer(encoderKbps=1000)
     assert rt.message == "Пресет 2 «Мінімум» застосовано в камері", "the camera did take the preset"
-    assert rt.label == "2 · Мінімум · 0,5 Мбіт/с (камера шле 1 Мбіт/с)"
+    assert rt.label == "2 · Мінімум · 0,1 Мбіт/с (камера шле 1 Мбіт/с)"
     assert rt.nowFor(0)["bitrateKbps"] == 1000
     agent.answer(encoderKbps=1700)  # FEC spares come out of the bitrate: the encoder below the pilot's is no news
     rt.apply("5")
@@ -407,7 +442,9 @@ def test_the_camera_s_real_bitrate_is_shown_when_it_cannot_go_that_low(tmp_path)
     assert vp.real_kbps({"bitrateKbps": 1536, "encoderKbps": 1300}) == 1536
 
 
-def test_the_agent_never_asks_the_encoder_below_waybeam_s_floor():
+def test_the_agent_never_asks_the_encoder_below_the_image_s_floor():
+    """1000 on an image up to v0.2.10; v0.2.11 names its lowered floor (256) for the agent (test_camera_agent runs it)."""
     source = (Path(__file__).resolve().parents[1] / "agent" / "uhagent.c").read_text(encoding="utf-8")
-    assert "#define VP_ENC_FLOOR 1000" in source
-    assert "if (enc < VP_ENC_FLOOR) enc = VP_ENC_FLOOR;" in source
+    assert "#define VP_ENC_FLOOR_OLD 1000" in source
+    assert '"/usr/share/uhyliant/venc-min-kbps"' in source and '"/tmp/uhvenc-floor"' in source
+    assert "if (enc < vp_floor) enc = vp_floor;" in source

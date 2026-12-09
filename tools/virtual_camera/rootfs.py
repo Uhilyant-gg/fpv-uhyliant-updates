@@ -724,6 +724,10 @@ def install_scripts(root: Path, mac: str, kind: str = OFFICIAL):
     target = inside(root, "/etc/os-release")
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(os_release(kind), encoding="utf-8", newline="\n")
+    if kind == OURS:  # our image v0.2.11+: Waybeam's lowered bitrate floor, named for the agent
+        target = inside(root, waybeam.FLOOR_FILE)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(f"{waybeam.FLOOR_KBPS}\n", encoding="utf-8", newline="\n")
 
 
 def _pbkdf2(password: str, salt: bytes) -> str:

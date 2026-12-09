@@ -19,7 +19,7 @@ Item {
 
  function mbps(kbps) { return (Math.round(kbps / 102.4) / 10).toString().replace(".", ",") }
  function describe(slot) {
-  return slot.empty ? "порожній" : slot.size.replace("x", "×") + " · " + slot.fps + " к/с · " + mbps(slot.bitrateKbps) + " Мбіт/с" + (slot.fec && slot.fec !== "auto" ? " · захист: " + fecLabel(slot.fec).toLowerCase() : "")
+  return slot.empty ? "порожній" : slot.size.replace("x", "×") + " · " + slot.fps + " к/с · " + rate(slot.bitrateKbps) + (slot.fec && slot.fec !== "auto" ? " · захист: " + fecLabel(slot.fec).toLowerCase() : "")
  }
  // «Захист від втрат» (owner, 2026-12-05): spare packets for the video, in every preset.
  readonly property var fecList: videoPresets.fecChoices
@@ -37,6 +37,11 @@ Item {
  readonly property var fpsList: videoPresets.fpsChoices
 
  readonly property var ranges: videoPresets.autoRanges
+ // Bitrate and frames go together (owner 2026-12-09): while one limit is dragged its pair moves with it, as it is
+ // saved (videoPresets.linkedLimits = the station's and the camera's own table).
+ property string dragKey: ""
+ property real dragValue: 0
+ readonly property var linked: dragKey !== "" ? videoPresets.linkedLimits(dragKey, dragValue) : videoPresets.autoLimits
  function rate(kbps) { return kbps >= 1024 ? mbps(kbps) + " Мбіт/с" : kbps + " кбіт/с" }
  readonly property string autoSummary: {
   var l = videoPresets.autoLimits
@@ -57,7 +62,8 @@ Item {
   property real to: 100
   property real step: 1
   readonly property real saved: Number(videoPresets.autoLimits[key] || 0)
-  readonly property real shown: slider.pressed ? valueOf(slider.value) : saved
+  readonly property real linkedValue: Number(root.linked[key] || saved)
+  readonly property real shown: slider.pressed ? valueOf(slider.value) : linkedValue
   function valueOf(pos) {
    if (log) return Math.min(to, Math.max(from, root.roundKbps(from * Math.pow(to / from, pos))))
    return Math.round((from + (to - from) * pos) / step) * step
@@ -79,8 +85,9 @@ Item {
   }
   function save(v) {
    videoPresets.setAutoLimit(limit.key, v)
+   root.dragKey = ""
    // Back to the saved value (dragging cut the binding; a limit may also move its pair along).
-   slider.value = Qt.binding(function() { return limit.posOf(limit.saved) })
+   slider.value = Qt.binding(function() { return limit.posOf(limit.linkedValue) })
   }
   Layout.fillWidth: true
   spacing: 10
@@ -94,7 +101,8 @@ Item {
    objectName: limit.objectName + "Slider"
    Layout.fillWidth: true
    from: 0; to: 1
-   value: limit.posOf(limit.saved)
+   value: limit.posOf(limit.linkedValue)
+   onValueChanged: if (pressed) { root.dragKey = limit.key; root.dragValue = limit.valueOf(value) }
    onPressedChanged: if (!pressed) limit.save(limit.valueOf(value))
   }
   TextField {
@@ -259,9 +267,14 @@ Item {
     color: root.sub; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true
    }
    LimitSlider { objectName: "autoMaxKbps"; key: "maxKbps"; title: "Найбільший бітрейт"; hint: "Камера ніколи не перевищує"; log: true; from: root.ranges.kbps[0]; to: root.ranges.kbps[1]; unit: "kbps" }
-   LimitSlider { objectName: "autoMinKbps"; key: "minKbps"; title: "Найменший бітрейт"; hint: "Нижче не опускається: далі зменшуються кадри"; log: true; from: root.ranges.kbps[0]; to: root.ranges.kbps[1]; unit: "kbps" }
+   LimitSlider { objectName: "autoMinKbps"; key: "minKbps"; title: "Найменший бітрейт"; hint: "Кадри/с стають самі: 100 кбіт/с — 10 к/с"; log: true; from: root.ranges.kbps[0]; to: root.ranges.kbps[1]; unit: "kbps" }
    LimitSlider { objectName: "autoMaxFps"; key: "maxFps"; title: "Найбільше кадрів/с"; hint: "На доброму каналі"; from: root.ranges.fps[0]; to: root.ranges.fps[1]; unit: "fps" }
    LimitSlider { objectName: "autoMinFps"; key: "minFps"; title: "Найменше кадрів/с"; hint: "На поганому каналі"; from: root.ranges.fps[0]; to: root.ranges.fps[1]; unit: "fps" }
+   Text {
+    objectName: "autoFpsRule"
+    text: "Бітрейт і кадри/с пов’язані: до 200 кбіт/с — 10 к/с, до 400 — 15, до 4 Мбіт/с — 30, від 4 Мбіт/с — 60. Опустите бітрейт — кадри зменшаться самі; додасте кадрів — бітрейт підніметься. Так само «Авто» працює на камері."
+    color: root.sub; font.pixelSize: 11; wrapMode: Text.Wrap; Layout.fillWidth: true
+   }
    LimitSlider { objectName: "autoMaxDelay"; key: "maxDelayMs"; title: "Пінг до дрона"; hint: "Більший — поганий канал: якість знижується"; from: root.ranges.delayMs[0]; to: root.ranges.delayMs[1]; step: 10; unit: "ms" }
    RowLayout {
     Layout.fillWidth: true
@@ -369,8 +382,18 @@ Item {
      Layout.fillWidth: true
      TextField { id: nameField; objectName: "videoPresetName"; placeholderText: "Назва"; Layout.fillWidth: true }
      ComboBox { id: sizeBox; objectName: "videoPresetSize"; model: root.sizeList; displayText: currentText.replace("x", "×"); Layout.fillWidth: true }
-     ComboBox { id: fpsBox; objectName: "videoPresetFps"; model: root.fpsList; displayText: currentText + " к/с"; Layout.fillWidth: true }
-     SpinBox { id: bitrateBox; objectName: "videoPresetBitrate"; from: 256; to: 20000; stepSize: 256; editable: true; textFromValue: function(v) { return v + " кбіт/с" }; valueFromText: function(t) { return parseInt(t) }; Layout.fillWidth: true }
+     // Bitrate and frames go together (owner 2026-12-09): more frames lift the bitrate, less bitrate drops frames.
+     ComboBox {
+      id: fpsBox; objectName: "videoPresetFps"; model: root.fpsList; displayText: currentText + " к/с"; Layout.fillWidth: true
+      onActivated: bitrateBox.value = Math.max(bitrateBox.value, videoPresets.kbpsForFps(Number(currentText)))
+     }
+     SpinBox {
+      id: bitrateBox; objectName: "videoPresetBitrate"; from: 100; to: 20000; stepSize: 100;
+      onValueModified: {
+       var top = videoPresets.fpsForKbps(value)
+       if (top > 0 && Number(fpsBox.currentText) > top) fpsBox.currentIndex = root.fpsList.indexOf(top)
+      }
+      editable: true; textFromValue: function(v) { return v + " кбіт/с" }; valueFromText: function(t) { return parseInt(t) }; Layout.fillWidth: true }
      ComboBox { id: gopBox; objectName: "videoPresetGop"; model: videoPresets.gopChoices; displayText: "кадр кожні " + currentText.replace(".", ",") + " с"; Layout.fillWidth: true }
      ComboBox {
       id: fecBox

@@ -302,6 +302,9 @@ class VirtualCamera:
             },
             "encoder": self.encoder.snapshot() if self.ours and self.encoder else None,
             "liveFps": self.encoder.live_fps() if self.ours and self.encoder else None,
+            # What the encoder really sends at (never under Waybeam's floor), and that floor.
+            "runningKbps": self.encoder.running_kbps() if self.ours and self.encoder else None,
+            "floorKbps": self.encoder.floor() if self.ours and self.encoder else None,
             "night": self.night,
             "pip": self.pip.status() if self.ours and self.pip else None,
             "fc": self.fc.state(),
@@ -387,7 +390,14 @@ class VirtualCamera:
             self.wireguard = rootfs.install_wireguard(self.root, self.state / "busybox")
         self.store = majestic.Store(rootfs.inside(self.root, "/etc/majestic.yaml"))
         self.encoder = (
-            waybeam.Encoder(rootfs.inside(self.root, waybeam.CONFIG), lambda: self.sensor_fps) if self.ours else None
+            waybeam.Encoder(
+                rootfs.inside(self.root, waybeam.CONFIG),
+                lambda: self.sensor_fps,
+                floor_file=rootfs.inside(self.root, waybeam.FLOOR_FILE),
+                seen_file=rootfs.inside(self.root, waybeam.SEEN_FILE),
+            )
+            if self.ours
+            else None
         )
         self.pip = (
             waybeam.Pip(rootfs.inside(self.root, waybeam.PIP_CONFIG), lambda: self.usb_camera) if self.ours else None
