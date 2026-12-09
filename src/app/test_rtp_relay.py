@@ -383,27 +383,67 @@ def feed_frame(gate, packets, now, drop=()):
     return out, hidden
 
 
-def test_with_intra_refresh_every_frame_goes_on_and_the_screen_waits_two_waves():
-    """Owner, 2026-12-07: the camera heals a lost packet by its intra-refresh wave, but only when the decoder gets
-    every frame; the broken frame and the ones until the wave healed it are decoded, never shown."""
-    from rtp_relay import HEAL_MARGIN, HEAL_WAVES
+def test_with_intra_refresh_every_frame_goes_on_and_the_screen_waits_for_a_full_frame():
+    """Owner, 2026-12-07: with intra refresh every frame goes to the decoder; the broken frame and the ones after it
+    are decoded, never shown, until a whole full frame (the wave does not heal a picture: owner's drone 2026-12-09)."""
+    from rtp_relay import FREEZE_MAX_S
 
     gate, seq, ts = healing_gate(wave=5), 0, 0
     got, _ = feed_frame(gate, frame(seq, ts, key=True), 0.0)
     assert len(got) == 4 and not gate.hides(ts)
     seq, ts = seq + 4, ts + 1500
     got, hidden = feed_frame(gate, frame(seq, ts), 0.02, drop={1})
-    assert got == [seq, seq + 2, seq + 3], "the broken frame goes to the decoder too (the wave heals it)"
+    assert got == [seq, seq + 2, seq + 3], "the broken frame goes to the decoder too"
     assert hidden and gate.frozen and gate.hides(ts), "…and is never shown; the station asks for a full frame"
-    hold = 5 * HEAL_WAVES + HEAL_MARGIN
-    for n in range(1, hold + 2):
+    for n in range(1, 40):  # far more than two waves of 5 frames: still waiting
         seq, ts = seq + 4, ts + 1500
-        got, hidden = feed_frame(gate, frame(seq, ts), 0.02 + n / 60)
-        assert len(got) == 4 and not hidden
-        assert gate.hides(ts) == (n < hold), f"frame {n} after the broken one"
-    assert not gate.frozen
-    window = gate.window(1.0)
-    assert window["freezes"] == 1 and window["hiddenFrames"] == hold
+        got, _ = feed_frame(gate, frame(seq, ts), 0.02 + n / 60)
+        assert len(got) == 4 and gate.hides(ts), f"frame {n} after the broken one is not shown"
+    assert 0.02 + 39 / 60 < FREEZE_MAX_S
+    seq, ts = seq + 4, ts + 1500
+    feed_frame(gate, frame(seq, ts, key=True), 0.7)
+    assert not gate.frozen and not gate.hides(ts) and not gate.wants_key
+
+
+def test_after_damage_the_camera_is_asked_again_until_a_full_frame_comes():
+    """Owner's drone, 2026-12-09: both key frame requests fell into the camera's start-up drops, the gate let the
+    picture go on after two waves, and the smear stayed 10 minutes until a preset switch brought a full frame."""
+    from rtp_relay import FREEZE_MAX_S, KEY_ASK_MAX_S, KEY_ASK_S
+
+    for wave in (12, None):
+        gate = healing_gate(wave=wave) if wave else healing_gate(wave=5)
+        gate.refresh_frames = wave
+        seq, ts = 0, 0
+        feed_frame(gate, frame(seq, ts, key=True), 0.0)
+        seq, ts = 4, 3000
+        _, hidden = feed_frame(gate, frame(seq, ts), 0.03, drop={1})
+        assert hidden, "asked at once"
+        asks, now = [], 0.03
+        for n in range(1, 30 * 20):  # 20 s of clean frames, no full frame ever answers
+            seq, ts, now = seq + 4, ts + 3000, 0.03 + n / 30
+            _, hidden = feed_frame(gate, frame(seq, ts), now)
+            if hidden:
+                asks.append(now)
+        assert not gate.frozen, "the screen is never held longer than FREEZE_MAX_S"
+        assert len(asks) >= 20 / KEY_ASK_S - 2, f"asked every {KEY_ASK_S} s the whole time (wave {wave})"
+        assert asks[-1] > 19.0 and gate.wants_key
+        later = [t for t in asks if t > FREEZE_MAX_S + 0.1]  # while held, every hidden frame says so (key_frame limits)
+        assert all(b - a >= KEY_ASK_S - 1e-9 for a, b in zip(later, later[1:])), "never more often than KEY_ASK_S"
+        seq, ts = seq + 4, ts + 3000
+        _, hidden = feed_frame(gate, frame(seq, ts, key=True), now + 0.1)
+        assert not hidden and not gate.wants_key, "the full frame came: nothing more asked"
+        for n in range(1, 60):
+            seq, ts = seq + 4, ts + 3000
+            assert not feed_frame(gate, frame(seq, ts), now + 0.1 + n / 30)[1]
+    gate = healing_gate(wave=12)
+    feed_frame(gate, frame(0, 0, key=True), 0.0)
+    feed_frame(gate, frame(4, 3000), 0.03, drop={1})
+    last = 0
+    for n in range(1, int((KEY_ASK_MAX_S + 5) * 30)):
+        if feed_frame(gate, frame(4 + 4 * n, 3000 + 3000 * n), 0.03 + n / 30)[1]:
+            last = 0.03 + n / 30
+    assert KEY_ASK_MAX_S - 1 < last <= KEY_ASK_MAX_S + 0.1, "a camera that never answers is not asked forever"
+    assert FREEZE_MAX_S < KEY_ASK_MAX_S
 
 
 def test_with_intra_refresh_a_full_frame_asked_for_ends_the_wait_at_once():
@@ -587,7 +627,7 @@ def test_parameter_sets_are_found_in_single_and_aggregated_packets():
 
 def test_a_player_opened_again_waits_for_a_full_frame_and_asks_for_it():
     """Owner's drone, 2026-12-09: the player opened again mid-stream and no full frame came for 5 minutes."""
-    from rtp_relay import JOIN_ASK_S, JOIN_MAX_S, FrameGate
+    from rtp_relay import JOIN_ASK_S, JOIN_MAX_S, KEY_ASK_S, FrameGate
 
     def frame(seq, key=False):
         nal = 19 if key else 1
@@ -611,8 +651,10 @@ def test_a_player_opened_again_waits_for_a_full_frame_and_asks_for_it():
         assert not gate.feed(frame(7), 0, 1.8)[1], "nothing more asked"
         gate.join(10.0)
         for n in range(8, 200):
-            gate.feed(frame(n), 0, 10.0 + (n - 8) / 30)
-        assert not gate.frozen and not gate.feed(frame(200), 0, 10.0 + JOIN_MAX_S + 1)[1], "never stuck"
+            now = 10.0 + (n - 8) / 30
+            gate.feed(frame(n), 0, now)
+        assert now > 10.0 + JOIN_MAX_S and not gate.frozen, "never stuck"
+        assert gate.feed(frame(200), 0, now + KEY_ASK_S)[1], "but the camera is still asked for its full frame"
 
 
 def test_the_screen_hold_covers_a_frame_ffmpeg_numbers_one_late():
