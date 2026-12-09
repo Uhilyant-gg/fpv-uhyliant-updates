@@ -32,8 +32,16 @@ class Connections:
         return '10.147.17.5'
 
 sent = []
-runtime = vp.VideoPresetsRuntime(vp.VideoPresetStore(Path(tempfile.mkdtemp()) / 'v.json'), Devices(), Connections(),
-                                 lambda host, lines: sent.append(lines) or {'state': 'applied'}, run_async=False)
+class Agent(QObject):
+    changed = Signal()
+    def set_presets_table(self, text, table_id):
+        pass
+    def set_video(self, device, want):
+        if want is not None:
+            sent.append(want)
+    def video_state(self):
+        return None
+runtime = vp.VideoPresetsRuntime(vp.VideoPresetStore(Path(tempfile.mkdtemp()) / 'v.json'), Devices(), Connections(), Agent())
 from PySide6.QtCore import Property
 from PySide6.QtQuick import QQuickView
 class Model(QObject):

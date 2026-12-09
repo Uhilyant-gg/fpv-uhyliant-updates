@@ -5,23 +5,27 @@ The presets and the limits of «Авто» are the station's, one list for every
 «А», as the OSD presets): a camera keeps only what it uses now — the last preset chosen, its bitrate and «Авто»
 on/off; when the camera connects the station sends that preset to it again.
 
-A preset goes into the camera without a pause in the picture (owner, 2026-12-02): the camera's agent passes it to
-Waybeam's API on the camera (camera_agent.encoder_apply: only what differs from what the camera holds, applied by
-the running encoder, then a full frame is asked for); the camera's answer confirms it. In flight the picture size
-stays (1280×720 by default; a change of size rebuilds the encoder, a short pause, so such presets are marked and
-«Авто» never picks them): presets differ in bitrate and frames, which the encoder changes on the fly. Uhiles has
-one stream (owner, 2026-12-08: the station works only with Uhiles). Only fixed, validated values ever go out.
+Presets live on the camera (owner, 2026-12-09, roadmap items 5 and 6): the station gives the camera's agent the
+whole table (the nine presets and the limits of «Авто», agent type 5, only when the camera holds another one) and then
+only the NUMBER of the chosen preset, in every status request (2×/s: a lost request changes nothing). The camera puts
+the whole preset into its encoder at once and says in its status what it holds — that is «ЗАРАЗ» and the flight bar.
+«Авто» runs on the camera itself (camera_agent / uhagent.c), once a second, on the station's figures of the link
+(losses, uneven arrival, ping: only the station sees them), sent in the same requests; when no request comes for
+1.5 s the camera goes to the lowest bitrate of «Авто» by itself (a preset chosen by hand too, back at once when the
+station is heard again; owner «1 А, 2 Б»). In flight the picture size stays (1280×720 by default; a change of size
+rebuilds the encoder, a short pause, so such presets are marked and «Авто» never changes the size). Uhiles has one
+stream. Only fixed, validated values ever go out. An agent without presets (older build) takes none (owner «3 А»).
 
 «Захист від втрат» (owner, 2026-12-05): every preset says whether the camera adds spare packets to the video
-(video_fec: «Авто», «Увімкнено», «Вимкнено»; the «Авто» mode has its own, kept with its limits). The spares take part of the
-bitrate the pilot chose, never more: while they go, the encoder gets the bitrate minus their share (setReserve),
-and everything shown here (presets, «ЗАРАЗ», the flight bar) stays the pilot's figure.
+(video_fec: «Авто», «Увімкнено», «Вимкнено»; the «Авто» mode has its own, kept with its limits). The spares take part of
+the bitrate the pilot chose, never more: the camera's agent gives the encoder the bitrate minus their real share, and
+everything shown here (presets, «ЗАРАЗ», the flight bar) stays the pilot's figure.
 """
 
 from __future__ import annotations
 
-import threading
 import time
+import zlib
 from pathlib import Path
 
 from PySide6.QtCore import Property, QObject, Signal, Slot
@@ -126,8 +130,9 @@ MESSAGES = {
     "bitrate": "Бітрейт {mbps} Мбіт/с застосовано в камері",
     "busy": "Камера ще застосовує попередню зміну",
     "no-camera": "Камеру не вибрано",
-    "unreachable": "Камера недоступна для керування: потрібне підключення через локальну мережу або WireGuard",
     "failed": "Камера не прийняла зміну. Спробуйте ще раз",
+    "old-agent": "Агент камери застарий: пресети не перемикаються, поки станція його не оновить (на землі, сама)",
+    "waiting": "Агент камери ще не відповідає: пресет застосується, щойно відповість",
     "empty": "Цей слот порожній. Задайте пресет у налаштуваннях пресетів відео.",
     "invalid": "Перевірте значення пресета",
     "too-fast": "1920×1080 — щонайбільше 60 к/с (так уміє сенсор камери)",
@@ -178,95 +183,105 @@ def valid_kbps(kbps) -> int:
     return int(kbps)
 
 
-API_FIELDS = (("size", "size"), ("fps", "fps"), ("bitrateKbps", "bitrate"), ("gopS", "gopSize"))
+# The presets' numbers on the camera (agent protocol, status request): 1 «Авто», 2…10 the keys 2…9 and 0, 11 the
+# pilot's own values (setNow, the quick − / + on the flight bar).
+NUMBER_AUTO = 1
+NUMBER_OWN = 11
 
 
-RESERVE_MAX = 0.35  # the spares never take more of the bitrate than this
-RESERVE_STEP = 0.03  # a smaller change of their share is not worth a request to the camera
+def number_of(key) -> int:
+    """The number of a preset key in the camera's table: "2"…"9" → 2…9, "0" → 10."""
+    return 10 if key == "0" else int(key) if key in KEYS else 0
 
 
-def scaled_kbps(kbps, reserve) -> int:
-    """The encoder's bitrate when the spares take ``reserve`` of the pilot's bitrate."""
-    return max(MIN_KBPS, int(round(int(kbps) * (1.0 - float(reserve)))))
+def table_text(slots: dict, limits: dict) -> tuple[str, int]:
+    """The station's presets and the limits of «Авто» as the camera keeps them (agent type 5) and their id: the camera
+    says the id it holds in every status answer, so the station sends the table only when it differs."""
+    reaction = REACTIONS.index(limits.get("reaction")) if limits.get("reaction") in REACTIONS else 1
+    lines = [
+        "lim={} {} {} {} {} {}".format(
+            limits["minKbps"], limits["maxKbps"], limits["minFps"], limits["maxFps"], limits["maxDelayMs"], reaction
+        )
+    ]
+    for key in KEYS:
+        preset = slots.get(key)
+        if preset:
+            lines.append(f"{key}={preset['size']} {int(preset['fps'])} {int(preset['bitrateKbps'])}")
+    body = "\n".join(lines) + "\n"
+    table_id = zlib.crc32(body.encode()) or 1
+    return f"id={table_id:08x}\n{body}", table_id
 
 
-def scaled_changes(changes: dict, reserve: float) -> tuple[dict, bool]:
-    """The main stream's bitrate in an API request made room for the spares; (changes, bitrate was in them)."""
-    section = changes.get("video0")
-    if not reserve or not isinstance(section, dict) or "bitrate" not in section:
-        return changes, isinstance(section, dict) and "bitrate" in section
-    return {**changes, "video0": {**section, "bitrate": scaled_kbps(section["bitrate"], reserve)}}, True
+# Why «Авто» on the camera made its last step (the agent's codes), in words.
+AUTO_REASONS = {
+    0: "",
+    1: "увімкнено",
+    2: "{why}",
+    3: "{why} — уже на найнижчих межах",
+    4: "канал добрий",
+    5: "канал добрий, на найвищих межах",
+    6: "нові межі",
+    7: "немає зв’язку зі станцією — найнижчий бітрейт",
+}
+APPLY_WAIT_S = 4.0  # the camera shows the chosen preset within this, else «Камера не прийняла зміну»
 
 
-def api_changes(preset: dict, now=None) -> dict:
-    """A preset for the camera's encoder (camera_agent.waybeam_paths): only what differs from what the camera
-    holds (so an unchanged size never rebuilds the encoder). Never empty."""
-    now = now or {}
-    out = {}
-    for key, field in API_FIELDS:
-        value = preset.get(key)
-        if value is None:
-            continue
-        held = now.get(key)
-        same = held is not None and (held == value if key == "size" else float(held) == float(value))
-        if not same:
-            out[field] = value
-    if not out:
-        out["bitrate"] = int(preset.get("bitrateKbps") or now.get("bitrateKbps") or 0) or 2048
-    return {"video0": out}
+def why_text(why: int, report: dict) -> str:
+    """The agent's «why» bits with the station's own figures of that second."""
+    parts = []
+    if why & 1:
+        ping = report.get("latencyMs")
+        parts.append(f"пінг {round(float(ping))} мс" if ping is not None else "пінг")
+    if why & 2:
+        parts.append(f"втрати {float(report.get('lossPct') or 0):g}%")
+    if why & 4:
+        parts.append(f"нерівність {round(float(report.get('jitterMs') or 0))} мс")
+    return ", ".join(parts) or "канал гірший"
 
 
 class VideoPresetStore:
     def __init__(self, path: Path):
-        self._path = Path(path)
+        self.path = path
 
     def load(self) -> dict:
-        return read_json_dict(self._path)
+        return read_json_dict(self.path)
 
     def save(self, data: dict):
-        write_json_atomic(self._path, data, ensure_ascii=False, indent=1)
+        write_json_atomic(self.path, data)
 
 
 class VideoPresetsRuntime(QObject):
     changed = Signal()
-    _done = Signal(str, object, object)  # device id, what was applied, result
 
-    def __init__(self, store, devices, connections, api, run_async=True, clock=None):
+    def __init__(self, store, devices, connections, agent, clock=None):
         super().__init__()
-        # The camera's encoder through its agent, (host, changes) -> {"state": ...} (camera_agent.encoder_apply).
-        self._api = api
+        # The camera's agent (camera_agent.CameraAgent): keeps the presets' table on the camera, takes the number of
+        # the chosen preset and the link's figures with every status request, says what the camera holds.
+        self._agent = agent
         self._clock = clock or time.monotonic
-        # «Авто» of each camera: camera id -> AutoRegulator. Kept apart so another camera never starts from this
-        # one's state (a drastic drop it never needed).
-        self._autos = {}
-        self._auto_reason = ""  # the last «Авто» switch and why, for the flight log
+        self._auto_reason = ""  # the last «Авто» step and why, for the flight log
         self._store = store
         self._devices = devices
         self._connections = connections
-        self._run_async = run_async
         self._data = store.load()
-        self._reapplied = set()  # cameras whose last preset was sent again since the station started
-        self._busy = False
         self._message = ""
         self._ok = True
-        # What the camera holds, as it confirmed it: device id -> {video, at}.
-        self._now = {}
-        self._reserve = 0.0  # the spares' share of the bitrate wanted now (video_fec)
-        self._reserve_sent = {}  # device id -> the share the camera's encoder was last given
-        self._done.connect(self._finish)
+        self._report: dict = {}  # the link's last second (observe), for the words of «Авто»'s reason
+        self._pending = None  # {"number", "text", "at"}: a choice the camera has not shown yet
+        self._seen = None  # what the camera held at the last look (changed is emitted only on a change)
         if hasattr(devices, "changed"):
             devices.changed.connect(self.changed)
-            devices.changed.connect(self._reapply)
-        if hasattr(connections, "changed"):
-            connections.changed.connect(self._reapply)
+            devices.changed.connect(self._push)
+        if hasattr(agent, "changed"):
+            agent.changed.connect(self._look)
+        self._push_table()
+        self._push()
 
     def forget(self, device_id):
-        """A camera deleted from the archive: its last choices go (the presets are the station's). Records of a
-        camera's second stream (official firmware, before 2026-12-08) go with it."""
+        """A camera deleted from the archive: its last choices go (the presets are the station's)."""
         gone = [k for k in self._data if k == device_id or k.startswith(f"{device_id}#")]
         for key in gone:
             self._data.pop(key, None)
-            self._reapplied.discard(key)
         if gone:
             self._store.save(self._data)
 
@@ -282,40 +297,53 @@ class VideoPresetsRuntime(QObject):
                 slots[key] = dict(DEFAULTS[key])
         return slots
 
-    def _reapply(self):
-        """A camera connected: it gets its last preset again, once per station run (another station or a reflash
-        may have changed the camera, the preset itself may have been edited meanwhile). Only what differs from
-        what the camera holds is sent; «Авто» starts by itself with the first second."""
-        if self._busy:
+    def _push_table(self):
+        """The presets and the limits of «Авто» go to the camera (the agent sends them when the camera holds another
+        table: at its start, after an edit)."""
+        clean = {k: self._preset(k) for k in KEYS}
+        text, table_id = table_text({k: v for k, v in clean.items() if v}, self._limits())
+        setter = getattr(self._agent, "set_presets_table", None)
+        if callable(setter):
+            setter(text, table_id)
+
+    def _push(self):
+        """The active camera's choice goes with every status request (a lost one changes nothing)."""
+        setter = getattr(self._agent, "set_video", None)
+        if not callable(setter):
             return
-        camera = self._device_id()
-        if not camera or camera in self._reapplied or not self._connections.control_host(camera):
+        device_id = self._device_id()
+        if not device_id:
+            setter("", None)
             return
-        self._reapplied.add(camera)
-        record = self._data.get(camera)
-        key = record.get("active") if isinstance(record, dict) and not record.get("auto") else ""
-        if key and self._preset(key) is not None:
-            self.apply(key, quiet=True)
+        camera = self._camera(device_id)
+        own = camera.get("own") if isinstance(camera.get("own"), dict) else None
+        if camera.get("auto"):
+            want = {"number": NUMBER_AUTO}
+        elif own:
+            w, h = (int(x) for x in str(own.get("size") or FLIGHT_SIZE).split("x"))
+            want = {"number": NUMBER_OWN, "own": (int(own["bitrateKbps"]), int(own["fps"]), w, h)}
+        elif camera.get("active") and self._preset(camera["active"]) is not None:
+            want = {"number": number_of(camera["active"])}
+        else:
+            want = None  # nothing chosen: the camera keeps what it has
+        setter(device_id, want)
 
     # --- state -----------------------------------------------------------------
     def _device_id(self):
         return getattr(self._devices, "activeId", "") or ""
 
-    def _reg(self):
-        """«Авто» of the active camera."""
-        key = self._device_id()
-        reg = self._autos.get(key)
-        if reg is None:
-            reg = self._autos[key] = AutoRegulator()
-        return reg
-
     def _camera(self, device_id=None):
-        """The camera's state: its last preset, «Авто» on/off and bitrate (the presets are the station's)."""
+        """The camera's state: its last preset, «Авто» on/off, the pilot's own values (the presets are the station's)."""
         device_id = device_id or self._device_id()
         camera = self._data.get(device_id)
         if not isinstance(camera, dict):
             camera = {"active": "", "bitrateKbps": 0}
         return camera
+
+    def _save_camera(self, camera):
+        self._data[self._device_id()] = camera
+        self._store.save(self._data)
+        self._push()
 
     def _preset(self, key):
         """A shared preset as it is set up (None when the slot is empty)."""
@@ -324,6 +352,53 @@ class VideoPresetsRuntime(QObject):
             return validate(preset) if preset else None
         except (ValueError, TypeError):
             return None
+
+    def _video(self) -> dict:
+        """What the camera holds and does now (the agent's status), {} while its agent does not answer."""
+        get = getattr(self._agent, "video_state", None)
+        state = get() if callable(get) else None
+        return dict(state or {})
+
+    def _look(self):
+        """The agent answered: the flight bar and «ЗАРАЗ» follow the camera; a choice it shows is confirmed."""
+        video = self._video()
+        seen = tuple(sorted((k, v) for k, v in video.items() if k != "at"))
+        pending = self._pending
+        if pending is not None:
+            kbps = pending.get("kbps")
+            if (
+                video.get("number") == pending["number"]
+                and video.get("known")
+                and not video.get("failed")
+                and (not kbps or video.get("bitrateKbps") == kbps or video.get("noStation"))
+            ):
+                self._pending = None
+                if pending["text"]:
+                    self._say(pending["text"], True)
+            elif video.get("failed") or self._clock() - pending["at"] > APPLY_WAIT_S:
+                self._pending = None
+                self._say(MESSAGES["failed"], False)
+        if video.get("number") == NUMBER_AUTO:
+            reason = self._auto_text(video)
+            if reason and reason != self._auto_reason:
+                self._auto_reason = reason
+        if seen != self._seen:
+            self._seen = seen
+            self.changed.emit()
+
+    def _auto_text(self, video):
+        template = AUTO_REASONS.get(int(video.get("reason") or 0), "")
+        text = template.format(why=why_text(int(video.get("why") or 0), self._report))
+        if not text:
+            return ""
+        trend = video.get("trend")
+        head = f"{'нижче' if trend == 'down' else 'вище' if trend == 'up' else 'тримаю'}, {self._brief(video)}"
+        return f"{head} — {text}"
+
+    @staticmethod
+    def _brief(video):
+        text = f"{mbps(video.get('bitrateKbps') or 0)} Мбіт/с"
+        return text + (f" · {video['fps']} к/с" if video.get("fps") else "")
 
     @Property("QVariantList", notify=changed)
     def slots(self):
@@ -339,13 +414,21 @@ class VideoPresetsRuntime(QObject):
 
     @Property(int, notify=changed)
     def bitrateKbps(self):
-        return int(self._camera().get("bitrateKbps") or 0) if self._device_id() else 0
+        """The pilot's bitrate now: his own, else the active preset's."""
+        if not self._device_id():
+            return 0
+        camera = self._camera()
+        own = camera.get("own") if isinstance(camera.get("own"), dict) else None
+        if own:
+            return int(own.get("bitrateKbps") or 0)
+        return int((self._preset(camera.get("active") or "") or {}).get("bitrateKbps") or 0)
 
     @Property(str, notify=changed)
     def label(self):
         """For the flight bar: "3 · Баланс · 4 Мбіт/с", * after a change by hand."""
-        if self.auto and self._reg().kbps:
-            return "Авто · " + self._reg().brief()
+        video = self._video()
+        if self.auto and video.get("number") == NUMBER_AUTO and video.get("bitrateKbps"):
+            return "Авто · " + self._brief(video)
         key = self.activeKey
         preset = self._preset(key) if key else None
         if preset is None:
@@ -361,17 +444,14 @@ class VideoPresetsRuntime(QObject):
 
     @Slot(bool)
     def setAuto(self, on):
-        """The "Auto" preset: the station moves the bitrate and the frames by itself."""
-        device_id = self._device_id()
-        if not device_id:
+        """«Авто»: the camera moves the bitrate and the frames by itself."""
+        if not self._device_id():
             return
         camera = self._camera()
         camera["auto"] = bool(on)
-        self._data[device_id] = camera
-        self._store.save(self._data)
-        self._autos[device_id] = AutoRegulator()
+        self._save_camera(camera)
         self._say(
-            "Авто: станція сама регулює бітрейт і кадри в межах, які ви задали" if on else "Авто вимкнено",
+            "Авто: камера сама регулює бітрейт і кадри в межах, які ви задали" if on else "Авто вимкнено",
             True,
         )
 
@@ -395,7 +475,7 @@ class VideoPresetsRuntime(QObject):
 
     @Slot(str, "QVariant", result=bool)
     def setAutoLimit(self, key, value):
-        """The limits of «Авто», one set for all the cameras."""
+        """The limits of «Авто», one set for all the cameras (kept on the camera too)."""
         try:
             value = validate_limit(key, value)
         except (ValueError, TypeError):
@@ -410,6 +490,7 @@ class VideoPresetsRuntime(QObject):
                     limits[low] = limits[high]
         self._data[STATION_LIMITS] = limits
         self._store.save(self._data)
+        self._push_table()
         self.changed.emit()
         return True
 
@@ -425,57 +506,35 @@ class VideoPresetsRuntime(QObject):
 
     @Slot("QVariantMap")
     def observe(self, sample):
-        """Once a second in flight: how the link behaves; «Авто» regulates the camera by it."""
-        if not self._device_id() or not self.auto or self._busy:
-            return
-        reg = self._reg()
-        now = self.cameraNow
-        undo = reg.snapshot()
-        if reg.kbps is None:
-            reg.start(self._limits(), now.get("bitrateKbps"), now.get("fps"), self._fps_cap(), AUTO_KBPS_RANGE[1])
-            self._auto_send(reg, undo)
-            return
-        step = reg.update(dict(sample), self._clock(), self._limits(), self._fps_cap(), AUTO_KBPS_RANGE[1])
-        if step:
-            self._auto_reason = f"{'нижче' if step < 0 else 'вище'}, {reg.brief()} — {reg.reason}"
-            self._auto_send(reg, undo)
+        """Once a second in flight: how the link behaves (only the station sees it). The figures go to the camera with
+        the status requests; «Авто» on the camera decides by them."""
+        self._report = dict(sample)
+        setter = getattr(self._agent, "set_video_report", None)
+        if callable(setter):
+            setter(self._report)
 
     def _on(self, channel, action):
         """A slot for one stream of the flight bar: only the camera's own (0) has presets."""
         return action() if channel_of(channel) == 0 else None
 
-    def _fps_cap(self):
-        """The most frames the camera may get in «Авто»."""
-        return MAX_FPS_BY_SIZE.get(self._held_size() or FLIGHT_SIZE, FPS[-1])
-
-    def _auto_send(self, reg, undo=None):
-        """What «Авто» decided, into the camera: only what differs from what it holds, the size kept.
-        When it does not get there, the regulator goes back to ``undo`` (what the camera still holds), so the
-        flight bar never shows a bitrate the camera never got."""
-        now = self.cameraNow
-        want = {
-            "size": now.get("size") or FLIGHT_SIZE,
-            "fps": reg.fps or now.get("fps") or 30,
-            "bitrateKbps": reg.kbps,
-            "gopS": reg.gop,
-        }
-        changes = api_changes({k: v for k, v in want.items() if k != "size" and (k != "fps" or reg.fps)}, now)
-        started = self._start(
-            {"auto": True, "bitrateKbps": reg.kbps, "want": want, "reg": reg, "undo": undo}, "", changes
-        )
-        if not started and undo is not None:
-            reg.restore(undo)
-        return started
-
     @Slot(int, result="QVariantMap")
     def autoStateFor(self, channel):
-        """For «ЗАРАЗ»: what «Авто» holds and why («auto» false when the camera is not in it)."""
+        """For «ЗАРАЗ»: what «Авто» on the camera holds and why («auto» false when the camera is not in it)."""
 
         def state():
             if not self.auto:
                 return {"auto": False}
-            reg = self._reg()
-            return {"auto": True, "kbps": reg.kbps or 0, "fps": reg.fps or 0, "reason": reg.reason, "trend": reg.trend}
+            video = self._video()
+            if video.get("number") != NUMBER_AUTO:
+                return {"auto": True, "kbps": 0, "fps": 0, "reason": "чекаю відповіді камери", "trend": ""}
+            template = AUTO_REASONS.get(int(video.get("reason") or 0), "")
+            return {
+                "auto": True,
+                "kbps": video.get("bitrateKbps") or 0,
+                "fps": video.get("fps") or 0,
+                "reason": template.format(why=why_text(int(video.get("why") or 0), self._report)),
+                "trend": video.get("trend") or "",
+            }
 
         return dict(self._on(channel, state) or {})
 
@@ -485,7 +544,8 @@ class VideoPresetsRuntime(QObject):
 
     @Property(bool, notify=changed)
     def busy(self):
-        return self._busy
+        """Never: a choice goes with the next status request, a newer one simply replaces it."""
+        return False
 
     @Property(str, notify=changed)
     def message(self):
@@ -500,45 +560,30 @@ class VideoPresetsRuntime(QObject):
         self._message, self._ok = text, ok
         self.changed.emit()
 
-    def _start(self, what, text, changes):
-        """Into the camera through its agent; the camera's answer confirms it (nothing is read back over SSH)."""
-        device_id = self._device_id()
-        if not device_id:
+    def _ready(self) -> bool:
+        """The camera can take a preset by its number: its agent answers and keeps the presets (Uhiles)."""
+        if not self._device_id():
             self._say(MESSAGES["no-camera"], False)
             return False
-        if self._busy:
-            self._say(MESSAGES["busy"], False)
+        video = self._video()
+        if video and not video.get("presets"):
+            self._say(MESSAGES["old-agent"], False)
             return False
-        host = self._connections.control_host(device_id)
-        if not host:
-            self._say(MESSAGES["unreachable"], False)
-            return False
-        self._busy = True
-        if text:
-            self._say(text, True)
-        # The spares take part of the bitrate: the encoder gets the rest (never more in all).
-        changes, sent = scaled_changes(changes, self._reserve)
-        if sent:
-            what = {**what, "reserveUsed": self._reserve}
-        api = self._api
-
-        def work():
-            try:
-                result = api(host, changes) or {"state": "failed"}
-            except Exception:  # noqa: BLE001 - the camera did not take it
-                result = {"state": "failed"}
-            self._done.emit(device_id, what, result)
-
-        if self._run_async:
-            threading.Thread(target=work, name="video-preset", daemon=True).start()
-        else:
-            work()
         return True
 
-    # --- the spares' share of the bitrate (video_fec) ----------------------------------------
+    def _chosen(self, number, text, kbps=0):
+        """The choice is sent; the camera confirms it by showing it in its status."""
+        if not self._video():
+            self._say(MESSAGES["waiting"], True)  # sent as soon as the agent answers
+            self._pending = None
+            return True
+        self._pending = {"number": number, "text": text, "at": self._clock(), "kbps": kbps}
+        self._say("Застосовую в камері…", True)
+        return True
+
     @Property(str, notify=changed)
     def fecMode(self):
-        """«Захист від втрат» now: the active preset's, «auto» in the «Авто» mode."""
+        """«Захист від втрат» now: the active preset's, «Авто»'s own in the «Авто» mode."""
         if self.auto:
             return self._limits()["fec"]  # «Авто»: its own choice, kept with its limits
         key = self.activeKey
@@ -549,38 +594,17 @@ class VideoPresetsRuntime(QObject):
     def fecChoices(self):
         return [{"value": m, "label": video_fec.MODE_LABELS[m]} for m in video_fec.MODES]
 
-    def setReserve(self, fraction):
-        """Once a second from video_fec: the spares' share of the bitrate. The encoder is given the pilot's
-        bitrate minus it, so the total never grows; a small change is not sent."""
-        try:
-            fraction = round(max(0.0, min(RESERVE_MAX, float(fraction))), 2)
-        except (TypeError, ValueError):
-            return
-        self._reserve = fraction
-        device_id = self._device_id()
-        if not device_id or self._busy:
-            return  # tried again with the next second
-        if abs(self._reserve_sent.get(device_id, 0.0) - fraction) < RESERVE_STEP and not (
-            fraction == 0.0 and self._reserve_sent.get(device_id, 0.0) > 0.0
-        ):
-            return
-        kbps = self.cameraNow.get("bitrateKbps") or self.bitrateKbps
-        if not kbps:
-            return
-        self._start({"reserve": True, "bitrateKbps": int(kbps)}, "", {"video0": {"bitrate": int(kbps)}})
-
     @Slot(str, result=bool)
     def choose(self, key):
         """A key or a click by the pilot. 1 turns Auto on; any preset key turns it off."""
         if key == AUTO_KEY:
-            self.setAuto(True)
-            reg = self._reg()
-            now = self.cameraNow
-            undo = reg.snapshot()
-            reg.start(self._limits(), now.get("bitrateKbps"), now.get("fps"), self._fps_cap(), AUTO_KBPS_RANGE[1])
-            return self._auto_send(reg, undo)
-        if self.auto:
-            self.setAuto(False)
+            if not self._ready():
+                return False
+            camera = self._camera()
+            camera["auto"] = True
+            camera.pop("own", None)
+            self._save_camera(camera)
+            return self._chosen(NUMBER_AUTO, "Авто: камера сама регулює бітрейт і кадри в межах, які ви задали")
         return self.apply(key)
 
     @Slot(str, result=bool)
@@ -592,15 +616,20 @@ class VideoPresetsRuntime(QObject):
         return self.stepBitrate(direction)
 
     @Slot(str, result=bool)
-    def apply(self, key, quiet=False):
+    def apply(self, key):
         preset = self._preset(key)
         if preset is None:
             self._say(MESSAGES["empty"], False)
             return False
-        what = {"key": key, "bitrateKbps": preset["bitrateKbps"], "want": preset}
-        if quiet:
-            what["again"] = True  # sent again on connect: the pilot's messages stay
-        return self._start(what, "" if quiet else "Застосовую в камері…", api_changes(preset, self.cameraNow))
+        if not self._ready():
+            return False
+        camera = self._camera()
+        camera.update({"active": key, "auto": False, "bitrateKbps": preset["bitrateKbps"]})
+        camera.pop("own", None)
+        self._save_camera(camera)
+        return self._chosen(
+            number_of(key), MESSAGES["applied"].format(key=key, name=preset["name"]), preset["bitrateKbps"]
+        )
 
     def _held_size(self):
         now = self.cameraNow
@@ -611,45 +640,59 @@ class VideoPresetsRuntime(QObject):
         held = self._held_size()
         return bool(held) and preset.get("size") != held
 
-    # --- «Зараз у камері»: what the camera confirmed, and settings set one by one --------
+    # --- «Зараз у камері»: what the camera holds, as its agent says, and settings set one by one ------
     @Property("QVariantMap", notify=changed)
     def cameraNow(self):
-        """{size, fps, bitrateKbps, gopS, at, known}: what the camera holds, as it confirmed it."""
-        now = self._now.get(self._device_id())
-        if now:
-            return {**now["video"], "at": now["at"], "known": bool(now["video"])}
-        return {"known": False, "at": ""}
+        """{size, fps, bitrateKbps, at, known}: what the camera holds (the pilot's bitrate, before the spares)."""
+        video = self._video()
+        if not video.get("known"):
+            return {"known": False, "at": ""}
+        out = {"fps": video.get("fps") or 0, "bitrateKbps": video.get("bitrateKbps") or 0, "at": video.get("at", "")}
+        if video.get("size"):
+            out["size"] = video["size"]
+        return {**out, "known": True}
+
+    def _set_own(self, own: dict, text: str) -> bool:
+        """The pilot's own values (not a preset): number 11 with them; «Авто» goes off."""
+        if not self._ready():
+            return False
+        camera = self._camera()
+        camera["auto"] = False
+        camera["own"] = own
+        camera["bitrateKbps"] = own["bitrateKbps"]
+        self._save_camera(camera)
+        return self._chosen(NUMBER_OWN, text, own["bitrateKbps"])
+
+    def _base(self):
+        now = self.cameraNow
+        active = self._preset(self.activeKey) if self.activeKey else None
+        own = self._camera().get("own") if isinstance(self._camera().get("own"), dict) else {}
+        return {
+            "name": "Вручну",
+            "size": own.get("size") or (active or {}).get("size") or now.get("size") or FLIGHT_SIZE,
+            "fps": own.get("fps") or (active or {}).get("fps") or now.get("fps") or 30,
+            "bitrateKbps": own.get("bitrateKbps")
+            or (active or {}).get("bitrateKbps")
+            or now.get("bitrateKbps")
+            or 2048,
+            "gopS": 1,
+        }
 
     @Slot(str, "QVariant", result=bool)
     def setNow(self, field, value):
-        """One setting changed by the pilot: written into the camera at once. A choice by hand turns «Авто» off."""
-        now = self.cameraNow
-        active = self._preset(self.activeKey) if self.activeKey else None
-        base = {
-            "name": "Вручну",
-            "size": now.get("size") or (active or {}).get("size") or FLIGHT_SIZE,
-            "fps": now.get("fps") or (active or {}).get("fps") or 30,
-            "bitrateKbps": now.get("bitrateKbps") or (active or {}).get("bitrateKbps") or 2048,
-            "gopS": now.get("gopS") or (active or {}).get("gopS") or 1,
-        }
-        key = {"bitrate": "bitrateKbps", "gopSize": "gopS"}.get(field, field)
-        if key not in ("size", "fps", "bitrateKbps", "gopS"):
+        """One setting changed by the pilot: into the camera at once. A choice by hand turns «Авто» off."""
+        base = self._base()
+        key = {"bitrate": "bitrateKbps"}.get(field, field)
+        if key not in ("size", "fps", "bitrateKbps"):
             return False
         base[key] = value
-        if base["gopS"] not in GOPS:
-            base["gopS"] = min(GOPS, key=lambda g: abs(g - float(base["gopS"])))
         try:
             preset = validate(base)
         except (ValueError, TypeError):
             self._say(MESSAGES["invalid"], False)
             return False
-        if self.auto:
-            self.setAuto(False)
-        return self._start(
-            {"manual": True, "bitrateKbps": preset["bitrateKbps"], "want": preset},
-            "Застосовую в камері…",
-            api_changes(preset, now),
-        )
+        own = {k: preset[k] for k in ("size", "fps", "bitrateKbps")}
+        return self._set_own(own, "Застосовано в камері ✓")
 
     # --- the flight bar: one row per stream (only the camera's own has presets) --------------
     @Slot(int, result=str)
@@ -702,7 +745,7 @@ class VideoPresetsRuntime(QObject):
         """The preset the camera should hold (empty when none): what differs from it is marked on the bar."""
 
         def want():
-            preset = self._preset(self.activeKey) if self._device_id() and self.activeKey else None
+            preset = self._preset(self.activeKey) if self._device_id() and self.activeKey and not self.auto else None
             if not preset:
                 return {}
             return {**_brief(preset), "bitrateKbps": self.bitrateKbps or preset["bitrateKbps"]}
@@ -728,66 +771,19 @@ class VideoPresetsRuntime(QObject):
         except (ValueError, TypeError):
             self._say(MESSAGES["invalid"], False)
             return False
-        return self._start({"bitrateKbps": kbps}, "Застосовую в камері…", {"video0": {"bitrate": kbps}})
+        base = self._base()
+        own = {"size": base["size"], "fps": base["fps"], "bitrateKbps": kbps}
+        return self._set_own(own, MESSAGES["bitrate"].format(mbps=mbps(kbps)))
 
     @Slot(int, result=bool)
     def stepBitrate(self, direction):
         """The quick − / + on the flight bar: the next step from the current bitrate."""
-        current = self.bitrateKbps or (self._preset(self.activeKey) or {}).get("bitrateKbps") or 4096
+        current = self.bitrateKbps or self.cameraNow.get("bitrateKbps") or 4096
         if direction > 0:
             target = next((s for s in BITRATE_STEPS if s > current), BITRATE_STEPS[-1])
         else:
             target = next((s for s in reversed(BITRATE_STEPS) if s < current), BITRATE_STEPS[0])
         return self.setBitrate(target)
-
-    def _confirmed(self, device_id, what):
-        """The camera took it: what it holds now (the pilot's bitrate, the spares' share is not shown)."""
-        video = dict((self._now.get(device_id) or {}).get("video") or {})
-        want = what.get("want") or {}
-        for key in ("size", "fps", "bitrateKbps", "gopS"):
-            if want.get(key):
-                video[key] = want[key]
-        if what.get("bitrateKbps") and not what.get("reserve"):
-            video["bitrateKbps"] = what["bitrateKbps"]
-        if video:
-            self._now[device_id] = {"video": video, "at": time.strftime("%H:%M:%S")}
-
-    def _finish(self, device_id, what, result):
-        self._busy = False
-        applied = result.get("state") == "applied"
-        if applied and "reserveUsed" in what:
-            self._reserve_sent[device_id] = what["reserveUsed"]
-        if what.get("reserve"):
-            self.changed.emit()  # quiet: the pilot's own messages stay; a failure is tried again next second
-            return
-        if not applied:
-            if what.get("auto") and what.get("undo") is not None:
-                what["reg"].restore(what["undo"])  # the camera did not get it: show what it still holds
-            if what.get("again"):
-                self.changed.emit()
-            else:
-                self._say(result.get("message") or MESSAGES["failed"], False)
-            return
-        self._confirmed(device_id, what)
-        camera = self._camera(device_id)
-        if "key" in what:
-            camera["active"] = what["key"]
-        if what.get("manual"):
-            camera["active"] = ""
-        camera["bitrateKbps"] = what["bitrateKbps"]
-        self._data[device_id] = camera
-        self._store.save(self._data)
-        if what.get("again"):
-            self.changed.emit()  # quiet: the pilot's own messages stay
-        elif what.get("auto"):
-            self._say("", True)  # «Авто» took over: the label says what it holds
-        elif what.get("manual"):
-            self._say("Застосовано в камері ✓", True)
-        elif "key" in what:
-            preset = self._preset(what["key"]) or {"name": ""}
-            self._say(MESSAGES["applied"].format(key=what["key"], name=preset["name"]), True)
-        else:
-            self._say(MESSAGES["bitrate"].format(mbps=mbps(what["bitrateKbps"])), True)
 
     @Slot(str, "QVariantMap", result=bool)
     def saveSlot(self, key, preset):
@@ -804,6 +800,7 @@ class VideoPresetsRuntime(QObject):
         clean.pop("auto", None)  # edited by the pilot: the station leaves it as it is
         self._slots_map()[key] = clean
         self._store.save(self._data)
+        self._push_table()
         self._say(f"Слот {key} збережено", True)
         return True
 
@@ -812,6 +809,7 @@ class VideoPresetsRuntime(QObject):
         """Back to the station's own presets (edited ones are replaced too)."""
         self._data[STATION_SLOTS] = {k: dict(v) for k, v in build_ladder().items()}
         self._store.save(self._data)
+        self._push_table()
         self._say("Стандартні пресети відновлено", True)
         return True
 
@@ -824,6 +822,8 @@ class VideoPresetsRuntime(QObject):
             if record_id not in STATION_KEYS and isinstance(record, dict) and record.get("active") == key:
                 record["active"] = ""
         self._store.save(self._data)
+        self._push_table()
+        self._push()
         self._say(f"Слот {key} очищено", True)
         return True
 
@@ -843,149 +843,3 @@ class VideoPresetsRuntime(QObject):
 def mbps(kbps) -> str:
     value = round(int(kbps) / 1024, 1)
     return (f"{value:g}").replace(".", ",")
-
-
-FPS_STEPS = (5, 10, 15, 20, 25, 30, 45, 60, 90, 120)
-# How fast «Авто» reacts: bad seconds before a step down and its size, good seconds before a step up and its size.
-REACTION_STEPS = {"slow": (4, 0.85, 20, 1.05), "normal": (2, 0.75, 10, 1.10), "fast": (1, 0.65, 5, 1.15)}
-
-
-class AutoRegulator:
-    """«Авто» of one stream: holds the ping to the drone under the pilot's target.
-
-    A bad link (ping over the target, losses or uneven arrival) for a few seconds: the bitrate goes down in
-    a step, and once it is at the pilot's lowest, the frames; below 4 Mbit/s the frames drop to 30 in the same
-    step (owner, 2026-12-06: 30 frames look better than 60 there). A good link for a while: back up, the frames
-    first while the bitrate allows them, then the bitrate (60 frames again only from 4 Mbit/s). Full frames come every 0.5 s while packets are lost (the picture heals faster),
-    every second otherwise. Never while the video is lost (the cause is elsewhere then)."""
-
-    def __init__(self):
-        self.kbps = None
-        self.fps = None
-        self.gop = 1
-        self.reason = ""
-        self.trend = ""  # "down", "up" or "" (holding)
-        self._bad = 0
-        self._good = 0
-
-    @staticmethod
-    def _fps_ceiling(kbps, fps_low, fps_high):
-        """The most frames worth sending at this bitrate (None: the camera's frames are not known)."""
-        if fps_high is None or kbps >= FPS_HIGH_FROM_KBPS:
-            return fps_high
-        return min(fps_high, max(LOW_LINK_FPS, fps_low))
-
-    @staticmethod
-    def _round(kbps):
-        return int(round(kbps / 64.0) * 64)
-
-    def snapshot(self) -> dict:
-        return dict(vars(self))
-
-    def restore(self, state: dict):
-        vars(self).update(state)
-
-    def start(self, limits, kbps, fps, fps_cap, kbps_cap):
-        """From what the camera holds, within the limits (the middle when it is not known)."""
-        low, high = limits["minKbps"], min(limits["maxKbps"], kbps_cap)
-        self.kbps = self._round(min(max(int(kbps or (low + high) / 2), low), high))
-        self.fps = (
-            None
-            if fps_cap is None
-            else min(
-                max(int(fps or limits["maxFps"]), limits["minFps"]),
-                self._fps_ceiling(self.kbps, limits["minFps"], min(limits["maxFps"], fps_cap)),
-            )
-        )
-        self.gop = 1
-        self.reason, self.trend = "увімкнено", ""
-        self._bad = self._good = 0
-
-    def brief(self):
-        text = f"{mbps(self.kbps)} Мбіт/с"
-        return text + (f" · {self.fps} к/с" if self.fps else "")
-
-    @staticmethod
-    def _why_bad(s, target):
-        parts = []
-        if s.get("latencyMs") is not None and float(s["latencyMs"]) > target:
-            parts.append(f"пінг {round(float(s['latencyMs']))} мс")
-        if float(s.get("lossPct") or 0) >= 2:
-            parts.append(f"втрати {float(s.get('lossPct')):g}%")
-        if float(s.get("jitterMs") or 0) >= 30:
-            parts.append(f"нерівність {round(float(s.get('jitterMs')))} мс")
-        return ", ".join(parts)
-
-    def update(self, s, now, limits, fps_cap, kbps_cap) -> int:
-        """One second of the link: -1 stepped down, +1 up, 0 held."""
-        if s.get("lost") or self.kbps is None:
-            self._bad = self._good = 0
-            return 0
-        target = limits["maxDelayMs"]
-        bad_for, down, good_for, up = REACTION_STEPS.get(limits.get("reaction"), REACTION_STEPS["normal"])
-        why = self._why_bad(s, target)
-        ping = s.get("latencyMs")
-        good = (
-            not why
-            and float(s.get("lossPct") or 0) < 0.5
-            and float(s.get("jitterMs") or 0) < 15
-            and (ping is None or float(ping) < target * 0.8)
-        )
-        self._bad = self._bad + 1 if why else 0
-        self._good = self._good + 1 if good else 0
-        low, high = limits["minKbps"], min(limits["maxKbps"], kbps_cap)
-        fps_low = limits["minFps"]
-        fps_high = None if fps_cap is None else min(limits["maxFps"], fps_cap)
-        lossy = float(s.get("lossPct") or 0) >= 2
-        # The pilot may have moved the limits: keep inside them at once.
-        clamped = self._clamp(low, high, fps_low, fps_high)
-        if self._bad >= bad_for:
-            self._bad = 0
-            before = (self.kbps, self.fps, self.gop)
-            # Rounding could give the same value back near the lowest limit (128 × 0.75 → 128: «Авто» stuck,
-            # never reaching the frames): then at least the 64 kbit/s step below.
-            stepped = self._round(self.kbps * down)
-            if stepped >= self.kbps:
-                stepped = (self.kbps - 1) // 64 * 64
-            stepped = max(low, stepped) if self.kbps > low else self.kbps
-            if stepped < self.kbps:
-                self.kbps = stepped
-                ceiling = self._fps_ceiling(self.kbps, fps_low, fps_high)
-                if self.fps and ceiling and self.fps > ceiling:
-                    self.fps = ceiling
-            elif self.fps and self.fps > fps_low:
-                self.fps = max([f for f in FPS_STEPS if f < self.fps and f >= fps_low] or [fps_low])
-            if lossy:
-                self.gop = 0.5
-            self.reason, self.trend = why, "down"
-            if (self.kbps, self.fps, self.gop) != before:
-                return -1
-            self.reason = why + " — уже на найнижчих межах"
-            return 1 if clamped else 0
-        if self._good >= good_for:
-            self._good = 0
-            before = (self.kbps, self.fps, self.gop)
-            ceiling = self._fps_ceiling(self.kbps, fps_low, fps_high)
-            if self.fps and ceiling and self.fps < ceiling:
-                self.fps = min([f for f in FPS_STEPS if f > self.fps and f <= ceiling] or [ceiling])
-            elif self.kbps < high:
-                stepped = self._round(self.kbps * up)
-                if stepped <= self.kbps:  # the same rounding trap on the way up
-                    stepped = self.kbps // 64 * 64 + 64
-                self.kbps = min(high, stepped)
-            self.gop = 1
-            self.reason, self.trend = "канал добрий", "up"
-            if (self.kbps, self.fps, self.gop) != before:
-                return 1
-            self.reason, self.trend = "канал добрий, на найвищих межах", ""
-        return 1 if clamped else 0
-
-    def _clamp(self, low, high, fps_low, fps_high) -> bool:
-        before = (self.kbps, self.fps)
-        self.kbps = min(max(self.kbps, low), high)
-        if self.fps and fps_high:
-            self.fps = min(max(self.fps, fps_low), fps_high)
-        if (self.kbps, self.fps) != before:
-            self.reason, self.trend = "нові межі", ""
-            return True
-        return False

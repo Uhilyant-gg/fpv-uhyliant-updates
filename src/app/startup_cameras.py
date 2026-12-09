@@ -428,8 +428,8 @@ def build(rt):
         video_presets.VideoPresetStore(ACCOUNT_DATA / 'video-presets.json'),
         d,
         connections,
-        # Uhiles: Waybeam's API only on the camera itself, through the agent.
-        camera_agent.encoder_apply,
+        # Uhiles: the presets are kept on the camera, its agent takes the number of the chosen one (and runs «Авто»).
+        camera_agent,
     )
     # «Архів пристроїв» → «Видалити» forgets the camera completely (owner, 2026-12-05, option «Б»).
     for forget in (

@@ -1,7 +1,7 @@
 """«Захист від втрат» at work (owner, 2026-12-05): once a second the station looks at what arrived of the
 main video (the relay's counters: lost on the way, scattered or a break, rebuilt from the spares), decides the
 spares in % (video_fec.ReservePolicy, by the active preset's «Авто» / «Увімкнено» / «Вимкнено»), tells the
-camera's agent, and gives the presets the spares' share of the bitrate so the total stays the pilot's.
+camera's agent; the agent takes the spares' share out of the preset's bitrate itself, so the total stays the pilot's.
 
 «Зв’язок» → line «Захист від втрат» shows it in words.
 """
@@ -55,13 +55,7 @@ class VideoFec(QObject):
             setter(pct)
         camera = self._agent.fec_state() if hasattr(self._agent, "fec_state") else None
         self._measure(camera)
-        reserve = 0.0
-        if pct and camera and camera.get("watching") and camera.get("pct") == pct:
-            # The camera really sends them: their share comes out of the pilot's bitrate.
-            reserve = self._ratio if self._ratio is not None else pct / 100.0
-        setter = getattr(self._presets, "setReserve", None)
-        if callable(setter):
-            setter(reserve)
+        # Their share comes out of the pilot's bitrate on the camera itself (its agent knows what it really sends).
         self._show(self._describe(mode, pct, relay, camera))
 
     def _measure(self, camera):
