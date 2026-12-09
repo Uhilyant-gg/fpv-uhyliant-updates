@@ -340,6 +340,34 @@ def run_ours_picture(t, host, devices, connections, agent, shell, login):
         and hz() == "60",
         st,
     )
+    # «Ніч» (Тести 2.1.3: the filter clicked, the picture stayed in colour): the station's CameraNight through the
+    # agent — the filter, then the ISP's colour-to-grey, said only once the camera confirms it.
+    import camera_night
+
+    def night_call(h, path):
+        wait = {"event": threading.Event(), "status": 0, "body": "", "host": h, "at": time.monotonic()}
+        agent._send_encoder(path, wait)
+        end = time.monotonic() + 3
+        while not wait["event"].is_set() and time.monotonic() < end:
+            time.sleep(0.05)
+            agent._read_answers()
+        return {"state": "applied" if 200 <= wait["status"] < 300 else "failed"}
+
+    night = camera_night.CameraNight(devices, connections, night_call, Bridge().encoder_json, run_async=False)
+    night.setNight(True)
+    t.check(
+        "«Ніч»: шторка + чорно-біла картинка, станція каже це лише після камери",
+        night.mode == "night"
+        and (ask(camera_picture.PICTURE).get("mono") or {}).get("on") is True
+        and night.message == "Ніч: шторку прибрано, картинка чорно-біла",
+        night.message,
+    )
+    night.setNight(False)
+    t.check(
+        "«День»: колір повернувся",
+        (ask(camera_picture.PICTURE).get("mono") or {}).get("on") is False and "кольорова" in night.message,
+        night.message,
+    )
     again.resetAll(DEVICE_ID)
     st = ask(camera_picture.PICTURE)
     t.check(
