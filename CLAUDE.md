@@ -543,6 +543,10 @@
   beat is ≥300 ms late → recorder event «gui-stall» (stack, heldMs = all Python held, gcMs, CPU per thread) and from
   1 s a crash report «stall» (≤20 a run). Cause not proven yet (shared note gui-freeze-watch.md: two kinds — GIL/
   process held, and the screen waiting at low CPU; 12-07 reports caught it in Thread.start). Next flight: read them.
+  Тести 2.1.3 (NOT released): start 1.0 s (devices.noteSeen's UPDATE → its own writer thread, flushSeen), «Вийти»
+  1.4 s (camera_features._close waited for a login's lock → _close_soon in a thread, sessions made after kept),
+  route_discovery.system_routes 0.4–2.5 s (discoverOpenIPC plans its targets in the DiscoveryWorker).
+  test_gui_stall_start_exit: each made 1 s slow and watched by StallWatch — old code 1.0 s stalls, now none.
 - STATION FIXES FROM «ТЕСТИ 2.1.2» (2026-12-09; NOT released): «Підсумок польоту»: a flight with no video at all =
   «Без відео» its whole length («відео не було весь політ»); a camera restart with no «Камера зникла» in the flight
   (lost before the start, or no agent: camera_blackbox now sees the boot time in camera_pace move on >10 s, reads the

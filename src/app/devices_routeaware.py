@@ -40,9 +40,10 @@ class DiscoveryWorker(QThread):
     found_one = Signal(object)  # each camera the moment it answers
     done = Signal(object, bool, str)
 
-    def __init__(self, targets):
+    def __init__(self, targets, plan=None):
         super().__init__()
         self.targets = targets
+        self.plan = plan  # targets worked out here, off the screen's thread (`route print` takes 0.4-2.5 s)
         self.cancel = threading.Event()
 
     def stop(self):
@@ -51,6 +52,8 @@ class DiscoveryWorker(QThread):
 
     def run(self):
         try:
+            if self.plan is not None:
+                self.targets = self.plan()
             self.progress.emit("Перевірка маршрутів", 0, len(self.targets), 0)
 
             def update(done, total, found):
@@ -194,16 +197,17 @@ class RouteAwareDevices(LegacyDevices):
     def discoverOpenIPC(self):
         if self._scanning:
             return
-        targets = plan_targets(interfaces(), system_routes(), self._known_hosts())
+        # Тести 2.1.3: system_routes (`route print`) on the screen's thread stood 0.4-2.5 s at start and «Вийти»:
+        # the plan is made in the worker.
         self._discovered = []
         self._scanning = True
         self._stage = "Планування"
         self._pd = 0
-        self._pt = len(targets)
+        self._pt = 0
         self._found = 0
         self._status = "Скануються лише безпечні приватні маршрути"
         self.discoveryChanged.emit()
-        worker = DiscoveryWorker(targets)
+        worker = DiscoveryWorker([], plan=lambda: plan_targets(interfaces(), system_routes(), self._known_hosts()))
         self._worker = worker
         worker.progress.connect(self._on_progress)
         worker.live.connect(self._on_live)
