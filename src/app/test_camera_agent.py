@@ -1359,12 +1359,15 @@ def test_an_agent_without_presets_is_replaced_on_the_ground(tmp_path):
 class FakeWaybeam:
     """Waybeam's local API as the agent uses it: /api/v1/set and /get of video0.*, /request/idr."""
 
-    def __init__(self):
+    def __init__(self, sensor_fps=0):
         import threading
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
         from urllib.parse import unquote
 
         self.values = {"video0.size": "1280x720", "video0.fps": 60, "video0.bitrate": 4096}
+        # The sensor mode's most frames (0: no limit): like Waybeam, video0.fps keeps what was asked, the stream (and
+        # /api/v1/fps/live) runs at most this many.
+        self.sensor_fps = sensor_fps
         self.log = []
         outer = self
 
@@ -1384,6 +1387,10 @@ class FakeWaybeam:
                     body = json.dumps({"ok": True, "key": query, "value": value}).encode()
                 elif path == "/request/idr":
                     outer.log.append(("idr", 1))
+                elif path == "/api/v1/fps/live":
+                    fps = int(outer.values["video0.fps"])
+                    fps = min(fps, outer.sensor_fps) if outer.sensor_fps else fps
+                    body = json.dumps({"ok": True, "data": {"fps": fps}}).encode()
                 else:
                     code = 404
                 self.send_response(code)
@@ -1506,6 +1513,47 @@ def test_auto_runs_on_the_camera_and_goes_lowest_without_the_station(tmp_path, a
         assert heard["bitrateKbps"] == 512 and heard["reason"] in (0, 7)
         up = seconds(12, {"lossPct": 0, "jitterMs": 2, "latencyMs": 40})
         assert up["bitrateKbps"] > 512 and up["trend"] in ("up", ""), "climbs back the usual way"
+    finally:
+        proc.kill()
+        waybeam.close()
+
+
+def test_the_camera_never_asks_for_more_frames_than_its_sensor_gives(tmp_path, agent_binary):
+    """The owner's SSC30KQ (2026-12-09): «Авто» said 60 frames and Waybeam kept 60 in its file while the sensor mode
+    gives 30 (Waybeam clamps it). The agent reads what is really delivered, puts the saved number back to it, reports
+    30, and neither «Авто» nor a preset of 60 frames asks for more again."""
+    import zlib
+
+    waybeam = FakeWaybeam(sensor_fps=30)
+    waybeam.values.update({"video0.fps": 60, "video0.bitrate": 4096})  # 60 saved earlier, the sensor gives 30
+    proc, sock, addr, _ = presets_agent(tmp_path, agent_binary, waybeam)
+    table_id = zlib.crc32(TABLE.encode())
+    seq = [0]
+
+    def ask(number, report):
+        seq[0] += 1
+        sock.sendto(ca.build_status_request(seq[0], 0, KEY, video={"number": number, "report": report}), addr)
+        return ca.parse_status(sock.recv(2048), KEY)["video"]
+
+    good = {"lossPct": 0, "jitterMs": 2, "latencyMs": 40}
+    try:
+        seq[0] += 1
+        sock.sendto(ca.build_presets_table(seq[0], f"id={table_id:08x}\n{TABLE}", KEY), addr)
+        video = None
+        for _ in range(24):  # 12 s of a good link: «Авто» climbs as far as it may
+            video = ask(1, good)
+            time.sleep(0.5)
+        assert video["known"] and video["fps"] == 30, video
+        assert waybeam.values["video0.fps"] == 30, "the saved number is put back to what the sensor gives"
+        assert video["bitrateKbps"] >= 4096, video
+        asked = [v for k, v in waybeam.log if k == "video0.fps"]
+        assert asked and max(asked) <= 30, asked
+        for _ in range(6):  # preset 9: 4 Mbit/s · 60 frames in the table
+            video = ask(9, good)
+            time.sleep(0.5)
+        assert video["number"] == 9 and video["fps"] == 30 and video["bitrateKbps"] == 4096, video
+        asked = [v for k, v in waybeam.log if k == "video0.fps"]
+        assert max(asked) <= 30 and waybeam.values["video0.fps"] == 30, asked
     finally:
         proc.kill()
         waybeam.close()

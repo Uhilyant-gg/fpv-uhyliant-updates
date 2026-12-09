@@ -1164,6 +1164,54 @@ static int enc_get(const char *key, char *out, size_t cap) {
     return 0;
 }
 
+/* The frames a second the encoder really delivers now: Waybeam clamps video0.fps to the sensor mode's most («FPS %u
+ * exceeds sensor mode max %u, clamping») while /api/v1/get and /etc/waybeam.json keep the number asked for (seen on
+ * the SSC30KQ: 60 asked, 30 delivered). /api/v1/fps/live first, else the ISP's isp_fps; -1 unknown (older image). */
+static int enc_live_fps(void) {
+    static char buf[16384];
+    char *body;
+    if (http_get(enc_host, enc_port, "/api/v1/fps/live", buf, sizeof buf, 1000, &body) == 200) {
+        char *f = strstr(body, "\"fps\"");
+        if (f && (f = strchr(f, ':'))) {
+            double v = strtod(f + 1, NULL);
+            if (v >= 1 && v <= 240) return (int)(v + 0.5);
+        }
+    }
+    if (http_get(enc_host, enc_port, "/metrics/isp", buf, sizeof buf, 1000, &body) == 200) {
+        char *save = NULL;
+        for (char *line = strtok_r(body, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
+            if (strncmp(line, "isp_fps", 7) || (line[7] != ' ' && line[7] != '{')) continue;
+            char *sp = strrchr(line, ' ');
+            double v = sp ? strtod(sp + 1, NULL) : 0;
+            if (v >= 1 && v <= 240) return (int)(v + 0.5);
+        }
+    }
+    return -1;
+}
+
+/* The most frames the sensor gives at the picture size it was seen at (0: not seen to clamp yet). */
+static int sensor_fps = 0, sensor_w = 0, sensor_h = 0;
+
+/* After the encoder was given `asked` frames at w×h: what it really delivers. Fewer = the sensor's most, kept for
+ * that size, and the number in the encoder (and its file) put back to it, so nothing above the sensor stays saved.
+ * Returns the frames to report (`asked` when the encoder cannot say). */
+static int vp_check_fps(int asked, int w, int h) {
+    int live = enc_live_fps();
+    if (live <= 0 || live >= asked - 1) return asked;
+    usleep(300 * 1000);  /* once more: not a passing dip */
+    int again = enc_live_fps();
+    if (again <= 0 || again >= asked - 1) return asked;
+    if (again > live) live = again;
+    char v[16];
+    snprintf(v, sizeof v, "%d", live);
+    enc_set("video0.fps", v);
+    pthread_mutex_lock(&vp_lock);
+    sensor_fps = live; sensor_w = w; sensor_h = h;
+    if (au_fps > live) au_fps = live;
+    pthread_mutex_unlock(&vp_lock);
+    return live;
+}
+
 static void vp_read_encoder(void) {
     char v[32];
     int w = 0, h = 0;
@@ -1173,14 +1221,19 @@ static void vp_read_encoder(void) {
     if (enc_get("video0.bitrate", v, sizeof v)) return;
     int kbps = atoi(v);
     if (w <= 0 || h <= 0 || fps <= 0 || kbps <= 0) return;
+    fps = vp_check_fps(fps, w, h);
     ap_w = w; ap_h = h; ap_fps = fps; ap_kbps = ap_enc = kbps; ap_known = 1;
 }
 
 static const int fps_steps[] = {5, 10, 15, 20, 25, 30, 45, 60, 90, 120};
 #define FPS_STEPS_N ((int)(sizeof fps_steps / sizeof fps_steps[0]))
 
-/* The most frames worth sending at this bitrate (the sensor: 1080p up to 60). */
-static int fps_cap_for(int w) { return w >= 1920 ? 60 : 120; }
+/* The most frames the camera can give at this size: the sensor mode's, once seen (else 1080p up to 60). */
+static int fps_cap_for(int w, int h) {
+    int cap = w >= 1920 ? 60 : 120;
+    if (sensor_fps > 0 && w == sensor_w && h == sensor_h && sensor_fps < cap) cap = sensor_fps;
+    return cap;
+}
 static int fps_ceiling(int kbps, int low, int high) {
     if (kbps >= VP_FPS_HIGH_FROM) return high;
     int c = low > VP_LOW_LINK_FPS ? low : VP_LOW_LINK_FPS;
@@ -1188,8 +1241,9 @@ static int fps_ceiling(int kbps, int low, int high) {
 }
 static int round64(double kbps) { return (int)((kbps / 64.0) + 0.5) * 64; }
 
-static void au_start(int kbps, int fps, int w) {
-    int high = lim_max_k < VP_KBPS_CAP ? lim_max_k : VP_KBPS_CAP, fhigh = lim_max_f < fps_cap_for(w) ? lim_max_f : fps_cap_for(w);
+static void au_start(int kbps, int fps, int w, int h) {
+    int high = lim_max_k < VP_KBPS_CAP ? lim_max_k : VP_KBPS_CAP;
+    int fhigh = lim_max_f < fps_cap_for(w, h) ? lim_max_f : fps_cap_for(w, h);
     if (kbps <= 0) kbps = (lim_min_k + high) / 2;
     if (kbps < lim_min_k) kbps = lim_min_k;
     if (kbps > high) kbps = high;
@@ -1205,12 +1259,12 @@ static void au_start(int kbps, int fps, int w) {
 
 /* One second of «Авто» on the station's figures (the station's AutoRegulator.update, without the GOP: our camera runs
  * intra refresh, its GOP is never set). */
-static void au_second(int w) {
+static void au_second(int w, int h) {
     static const int react[3][2] = {{4, 20}, {2, 10}, {1, 5}};
     static const double down_k[3] = {0.85, 0.75, 0.65}, up_k[3] = {1.05, 1.10, 1.15};
     int r = lim_react < 0 || lim_react > 2 ? 1 : lim_react;
     int low = lim_min_k, high = lim_max_k < VP_KBPS_CAP ? lim_max_k : VP_KBPS_CAP;
-    int flow = lim_min_f, fhigh = lim_max_f < fps_cap_for(w) ? lim_max_f : fps_cap_for(w);
+    int flow = lim_min_f, fhigh = lim_max_f < fps_cap_for(w, h) ? lim_max_f : fps_cap_for(w, h);
     if (rep_lost) { au_bad = au_good = 0; return; }  /* the video is lost: the cause is elsewhere */
     int why = (rep_ping >= 0 && rep_ping > lim_delay ? 1 : 0) | (rep_loss100 >= 200 ? 2 : 0) | (rep_jitter >= 30 ? 4 : 0);
     int good = !why && rep_loss100 < 50 && rep_jitter < 15 && (rep_ping < 0 || rep_ping * 10 < lim_delay * 8);
@@ -1308,8 +1362,8 @@ static void *vp_loop(void *unused) {
         if (second) next_second = now + 1000;
         int w = 0, h = 0, fps = 0, kbps = 0;
         if (sel == 1) {
-            if (!au_on || was_sel != 1) au_start(ap_known ? ap_kbps : 0, ap_known ? ap_fps : 0, ap_w);
-            int fhigh = lim_max_f < fps_cap_for(ap_w) ? lim_max_f : fps_cap_for(ap_w);
+            if (!au_on || was_sel != 1) au_start(ap_known ? ap_kbps : 0, ap_known ? ap_fps : 0, ap_w, ap_h);
+            int fhigh = lim_max_f < fps_cap_for(ap_w, ap_h) ? lim_max_f : fps_cap_for(ap_w, ap_h);
             if (out) {
                 /* No station (owner «1 А»): the lowest bitrate at once, climbing back the usual way later. */
                 if (au_kbps != lim_min_k || au_reason != AR_NO_STATION) {
@@ -1324,7 +1378,7 @@ static void *vp_loop(void *unused) {
             }
             if (!out && second && rep_valid && rep_count != seen) {
                 seen = rep_count;
-                au_second(ap_w);
+                au_second(ap_w, ap_h);
             }
             kbps = au_kbps; fps = au_fps;  /* the picture size stays */
         } else {
@@ -1332,10 +1386,11 @@ static void *vp_loop(void *unused) {
             vpreset p = vp_slots[sel];
             if (p.ok) {
                 w = p.w; h = p.h; fps = p.fps; kbps = p.kbps;
+                if (fps > fps_cap_for(w, h)) fps = fps_cap_for(w, h);  /* never more than the sensor gives */
                 if (out && kbps > lim_min_k) {
                     /* No station (owner «2 Б»): the preset is lowered too and comes back as soon as it is heard. */
                     kbps = lim_min_k;
-                    int c = fps_ceiling(kbps, lim_min_f, fps < fps_cap_for(w) ? fps : fps_cap_for(w));
+                    int c = fps_ceiling(kbps, lim_min_f, fps);
                     if (fps > c) fps = c;
                 }
             }
@@ -1356,7 +1411,10 @@ static void *vp_loop(void *unused) {
         }
         if (ok && fps && (!ap_known || fps != ap_fps)) {
             snprintf(v, sizeof v, "%d", fps);
-            if (enc_set("video0.fps", v)) { ap_fps = fps; idr = 1; } else ok = 0;
+            if (enc_set("video0.fps", v)) {
+                ap_fps = vp_check_fps(fps, w ? w : ap_w, h ? h : ap_h);  /* what it really delivers (the sensor) */
+                idr = 1;
+            } else ok = 0;
         }
         if (ok && (!ap_known || enc != ap_enc)) {
             snprintf(v, sizeof v, "%d", enc);

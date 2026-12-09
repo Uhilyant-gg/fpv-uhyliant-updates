@@ -43,6 +43,7 @@ HELP = """Команди:
   температура 85               температура чипа, яку бачить станція
   ніч                          перемкнути нічний режим
   usb yuyv | mjpg | вимк       USB-камера в роз’ємі камери (наша прошивка: картинка в картинці); mjpg — непідходяща
+  сенсор 30 | вимк             найбільше кадрів, які дає сенсор (Waybeam урізає video0.fps до цього; як SSC30KQ)
   сценарій                     список сценаріїв (політ, втрати, failsafe…; їх вмикає й панель «Сценарії» станції)
   сценарій flight [вимк]       увімкнути / вимкнути сценарій; «сценарій усі вимк» — вимкнути всі
   польотник швидкість 57600    швидкість польотника MAVLink на ttyS2 (на ttyS3 — тихий Betaflight на 57600)
@@ -103,6 +104,10 @@ def command(camera, line: str) -> str:
         kind = words[1] if len(words) > 1 else ""
         camera.usb_camera = kind if kind in ("yuyv", "mjpg") else ""
         return "USB-камера: " + (camera.usb_camera or "немає")
+    if head in ("сенсор", "sensor"):
+        top = words[1] if len(words) > 1 else ""
+        camera.sensor_fps = int(top) if top.isdigit() and 1 <= int(top) <= 240 else 0
+        return "Сенсор: " + (f"щонайбільше {camera.sensor_fps} к/с" if camera.sensor_fps else "без обмеження")
     if head in ("сценарій", "scenario"):
         from . import scenarios
 
