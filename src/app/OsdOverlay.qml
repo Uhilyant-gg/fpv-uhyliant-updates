@@ -34,7 +34,7 @@ Item {
  property int fcColumns: 30
  property int fcRows: 16
  // Its look (station.osdFcLook, owner 2026-12-08): a real OSD font (osd_fonts; «auto» = the controller's own),
- // ink («font» = the font's own colours), added outline, opacity; empty = the font as it is.
+ // ink («font» = the font's own colours), added outline; empty = the font as it is (owner 2026-12-09: no font choice).
  property var fcLook: ({})
  readonly property string fcInk: String(root.fcLook.ink || "font").replace("#", "")
  readonly property string fcOutline: root.fcLook.outline || "font"
@@ -183,7 +183,7 @@ Item {
   if (telemetry.connected !== true) return ""
   var th = thresholds || {}
   if (name === "battery") {
-   var remaining = Number(telemetry.batteryRemaining), cells = Number(th.cellCount), volts = Number(telemetry.batteryVoltage)
+   var remaining = Number(telemetry.batteryRemaining), cells = Number(telemetry.cellCount) > 0 ? Number(telemetry.cellCount) : Number(th.cellCount), volts = Number(telemetry.batteryVoltage)
    var minRemaining = Number(th.batteryRemainingMin), minCell = Number(th.cellVoltageMin)
    if (isFinite(remaining) && telemetry.batteryRemaining !== null && telemetry.batteryRemaining !== undefined && isFinite(minRemaining)) {
     if (remaining < minRemaining) return "bad"
@@ -702,7 +702,6 @@ Item {
    cache: false
    smooth: true
    fillMode: Image.Stretch
-   opacity: root.fcLook.opacity !== undefined ? root.fcLook.opacity : 1.0
    source: root.fcShown ? "image://fcosd/" + root.fcFrame + "/" + root.fcInk + "/" + root.fcOutline + "/" + root.fcCellShape + "/" + root.fcFont + "/" + root.fcCellPx : ""
   }
  }

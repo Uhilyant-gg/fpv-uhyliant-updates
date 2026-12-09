@@ -171,7 +171,7 @@ def _telemetry_alerts(telemetry, limits, session) -> list[dict[str, str]]:
         )
 
     voltage = _fresh(telemetry, "batteryVoltage")
-    cells = limits["cellCount"] or int(_number(telemetry.get("cellCount")) or 0)
+    cells = int(_number(telemetry.get("cellCount")) or 0) or limits["cellCount"]  # the controller's own count first
     if limits["cellVoltageMin"] and 0 < cells <= 12 and voltage is not None:
         per_cell = voltage / cells
         if per_cell < limits["cellVoltageMin"]:

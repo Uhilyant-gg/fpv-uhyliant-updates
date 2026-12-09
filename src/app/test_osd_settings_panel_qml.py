@@ -50,19 +50,12 @@ panel = component.create()
 assert panel is not None, [e.toString() for e in component.errors()]
 panel.setProperty("width", 1000); panel.setProperty("height", 680)
 app.processEvents()
-selector = panel.findChild(QObject, "osdLayoutSelector")
-assert selector is not None
-assert station.osdPosition == "corners"
-assert selector.property("currentIndex") == 0
-selector.activated.emit(2)
-app.processEvents()
-assert station.osdPosition == "top-right"
-assert selector.property("currentIndex") == 2
+# Owner 2026-12-09 («оптимізувати вікно»): no «Де стоять спочатку» (the tiles start in the corners and are dragged on
+# the flight screen), no separate outline switch, no «Банок в акумуляторі» (the controller tells it).
+for gone in ("osdLayoutSelector", "osdOutline", "alertCellCount", "osdFcFont", "osdFcOpacity", "osdFcFontMismatch",
+             "osdFcFontLicences", "osdFcColor-custom", "osdMark-reticle-thickness", "osdMark-reticle-opacity"):
+    assert panel.findChild(QObject, gone) is None, gone
 assert panel.findChild(QObject, "osdPreviewOverlay") is None, "no preview: arranging is on the flight screen"
-station.resetOSDStyle()
-app.processEvents()
-assert station.osdPosition == "corners"
-assert selector.property("currentIndex") == 0
 from PySide6.QtQuick import QQuickItem
 
 
@@ -118,55 +111,54 @@ station.setOSDMark("reticle", "shape", "chevron")
 app.processEvents()
 assert item(panel, "osdMark-reticle-kind-chevron").property("chosen") is True
 assert item(panel, "osdMark-reticle-kind-cross").property("chosen") is False
-# The controller's OSD look (owner, 2026-12-08): a real OSD font («Автоматично» first), colour («Як у шрифті»
-# first, + own), added outline, opacity; no preview picture any more (owner: «прибери відображення»).
-assert item(panel, "osdFcPreviewPicture") is None
-font_box = item(panel, "osdFcFont")
-assert font_box.property("currentIndex") == 0 and station.osdFcLook["font"] == "auto"
-assert station.osdFcLook["color"] == "font" and station.osdFcLook["ink"] == "font"
-labels = [f["label"] for f in station.osdFcFonts]
-assert labels[0].startswith("Автоматично") and any("HDZero" in label for label in labels), labels
-index = [f["value"] for f in station.osdFcFonts].index("ardu-clarity")
-font_box.activated.emit(index)
+# The marks' size takes the line's thickness with it (owner 2026-12-09: no separate «Товщина»).
+item(panel, "osdMark-reticle-size").activated.emit(2)
 app.processEvents()
-assert station.osdFcLook["font"] == "ardu-clarity" and font_box.property("currentIndex") == index
-item(panel, "osdFcColor-red").clicked.emit()
-item(panel, "osdFcOutline").activated.emit(3)
+assert station.osdMarks["reticle"]["size"] == "large" and station.osdMarks["reticle"]["thickness"] == "thick"
+# Card 3 «Вигляд OSD» (owner 2026-12-09): the font is the controller's own, picked by the station (no choice);
+# one colour row for both; what it shows follows card 2's choice.
+card = item(panel, "osdCardLook")
+font_line, outline_box, size = item(panel, "osdFcFontAuto"), item(panel, "osdFcOutline"), item(panel, "osdScaleSlider")
+assert "MIT" in font_line.childItems()[0].property("text") and "GPL" in font_line.childItems()[0].property("text")
+item(panel, "osdSource-fc").clicked.emit()
+app.processEvents()
+assert card.property("title") == "3 · Вигляд OSD польотника"
+assert font_line.property("visible") and outline_box.parentItem().property("visible")
+assert not size.parentItem().property("visible"), "tiles are only the fallback here"
+item(panel, "osdSource-station").clicked.emit()
+app.processEvents()
+assert card.property("title") == "3 · Вигляд плиток станції"
+assert not font_line.property("visible") and not outline_box.parentItem().property("visible")
+assert size.parentItem().property("visible")
+item(panel, "osdSource-both").clicked.emit()
+app.processEvents()
+assert card.property("title") == "3 · Вигляд OSD" and font_line.property("visible") and size.parentItem().property("visible")
+fc_osd._variant = "INAV"; fc_osd.changed.emit()
+app.processEvents()
+assert "INAV" in font_line.property("text"), font_line.property("text")
+station.setOSDOutline(False)
+item(panel, "osdColor-cyan").clicked.emit()
+outline_box.activated.emit(2)
 app.processEvents()
 look = station.osdFcLook
-assert (look["color"], look["ink"], look["outline"]) == ("red", "#ff4d4d", "box"), look
-assert station.setOSDFcLook("opacity", 0.1) and station.osdFcLook["opacity"] == 0.3, "never below 30 %"
-assert not station.setOSDFcLook("font", "Comic Sans!") and not station.setOSDFcLook("custom", "red")
-assert not station.setOSDFcLook("outline", "black"), "the TTF outlines are gone"
-station.setOSDFcLook("custom", "#12AB34"); station.setOSDFcLook("color", "custom")
-assert station.osdFcLook["ink"] == "#12ab34"
-item(panel, "osdFcColor-font").clicked.emit()
-assert station.osdFcLook["ink"] == "font"
-# No controller known: no warning; an ArduPilot font with a Betaflight controller: the warning.
-mismatch = item(panel, "osdFcFontMismatch")
-station.setOSDFcLook("font", "ardu-clarity")
+assert (look["color"], look["ink"], look["outline"]) == ("cyan", "#6fe7ff", "box"), look
+assert station.osdFontColor == "cyan" and station.osdOutline is True, "the tiles take the same colour, outlined"
+assert "font" not in look and "opacity" not in look
+assert not station.setOSDFcLook("font", "bf-bold") and not station.setOSDFcLook("color", "pink")
+item(panel, "osdColor-auto").clicked.emit()
 app.processEvents()
-assert mismatch.property("visible") is False
-fc_osd._variant = "BTFL"; fc_osd.changed.emit()
-app.processEvents()
-assert mismatch.property("visible") is True
-assert mismatch.property("text").startswith("Цей шрифт для ArduPilot, а польотник — Betaflight"), mismatch.property("text")
-station.setOSDFcLook("font", "auto")
-app.processEvents()
-assert mismatch.property("visible") is False, "«Автоматично» always fits"
-assert "MIT" in item(panel, "osdFcFontLicences").property("text") and "GPL" in item(panel, "osdFcFontLicences").property("text")
-assert item(panel, "osdFcImport") is None and item(panel, "osdFcRemove") is None, "no own fonts (owner)"
-station.setOSDFcLook("font", "ardu-clarity")
+assert station.osdFcLook["ink"] == "font" and station.osdFontColor == "auto"
 # Kept with the OSD preset, back to standard with the rest.
-assert presets.presets and station.exportSettings()["osd"]["fcLook"]["font"] == "ardu-clarity"
+station.setOSDFcLook("outline", "thick")
+assert station.exportSettings()["osd"]["fcLook"] == {"color": "font", "outline": "thick"}
 station.resetOSDStyle()
-assert station.osdFcLook["font"] == "auto" and station.osdFcLook["opacity"] == 1.0
+assert station.osdFcLook == {"color": "font", "outline": "font", "ink": "font"}
 assert not [e for e in errors if 'of null' not in e], errors
 print("ok")
 """
 
 
-def test_layout_selector_changes_station_layout():
+def test_osd_settings_panel():
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
     result = subprocess.run(
         [sys.executable, "-c", SCRIPT],

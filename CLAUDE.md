@@ -384,6 +384,16 @@
   a built-in font for another FC than the connected one: amber «Цей шрифт для …, а польотник — …». Address
   «image://fcosd/<frame>/<rrggbb | font>/<outline>/<cell ‰>/<font>/<cell px>». Changelog line for the release: «OSD польотника малюється справжніми шрифтами OSD, як в
   окулярах: HD-шрифти HDZero і INAV, шрифти Betaflight / INAV / ArduPilot; шрифт підбирається під польотник сам.»
+  TRIMMED (owner 2026-12-09: «прибрати лишні шрифти, залишити самі топові, та оптимізувати вікно налаштування осд»; «6
+  шрифтів» + window «від вибору в пункті 2 має мінятися налаштування в 3»; NOT released): 18 → 6 fonts, one HD + one
+  analogue «clarity» per firmware (hdzero-btfl, bf-clarity, inav-hd, inav-clarity, hdzero-ardu, ardu-clarity), NO font
+  choice (always the controller's own). OSD settings: cards 3+4 → «3 · Вигляд OSD» showing only what card 2 shows (FC:
+  font line + colour + outline; tiles: colour + size; both: all), one colour row for both (Авто / white / yellow / green /
+  cyan), outline Звичайне / Товще / Темна підкладка; gone: own/red colour, FC opacity, «М’яка тінь», station outline
+  switch (tiles always outlined), «Де стоять спочатку», marks' thickness (follows size) and opacity, «Банок в
+  акумуляторі» (the FC's cellCount first). Old looks/presets: retired values → defaults (osd_fonts._RETIRED).
+  Changelog line: «Налаштування OSD простіші: шрифт польотника станція бере сама (залишено 6 найкращих шрифтів), картка
+  «Вигляд OSD» показує лише те, що вибрано в «Що показувати».»
 - WINDOWS NEVER OVERLAP (owner, 2026-12-07, screenshot: the map over the zone; PR #403 merged, NOT released): the
   cause was «Вільне розміщення» allowing overlap. window_layout.py places every flight-screen window (zone, map, camera
   streams): new = top-right then down (zone bottom-right); a drop snaps to edges and neighbours (also while dragging),

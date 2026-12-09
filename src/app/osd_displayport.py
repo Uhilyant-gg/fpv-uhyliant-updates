@@ -310,16 +310,15 @@ def cell_width(shape_permille, cell_h=CELL_H):
 
 
 def outline_style(outline):
-    """The added outline from an address part: «font» (the font's own, nothing added), «thick», «shadow», «box»."""
+    """The added outline from an address part: «font» (the font's own, nothing added), «thick», «box»."""
     import osd_fonts
 
     return outline if outline in osd_fonts.OUTLINES else "font"
 
 
-# The added surround of «thick» / «shadow» at a 36-pixel glyph: (offsets, its colour as RGBA).
+# The added surround of «thick» at a 36-pixel glyph: (offsets, its colour as RGBA).
 _SURROUND = {
     "thick": (((-2, 0), (2, 0), (0, -2), (0, 2), (-1, -1), (1, 1), (-1, 1), (1, -1)), (0, 0, 0, 235)),
-    "shadow": (((3, 3), (2, 3), (3, 2), (2, 2), (1, 2), (2, 1)), (0, 0, 0, 70)),
 }
 BOX_RGBA = (0, 0, 0, 140)
 

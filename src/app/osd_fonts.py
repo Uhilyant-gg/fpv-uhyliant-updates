@@ -1,23 +1,22 @@
 """The flight controller's OSD fonts: real glyph sheets, as the goggles draw them (owner, 2026-12-08: «шрифти не
 оригінальні, а придумані» → «А»: every cell is the picture of the code the controller sent, no TTF look-alikes).
 
-Only built-in fonts that may be shipped (owner 2026-12-08: no loading of own fonts, «не потрібно кнопку»; fonts/,
-built by tools/build_osd_fonts.py, licences in fonts/LICENSES.md), each tied to its firmware's character map:
-* INAV's own HD font (INAV Configurator, GPL-3.0), 24×36 and 36×54, composed from its per-glyph pictures;
-* HD sheets of the HDZero goggles' firmware (MIT): 24×36 and 36×54 glyphs, colour, for BTFL / INAV / ARDU;
-* the analogue MAX7456 fonts (`.mcm`, 12×18) of Betaflight, INAV and ArduPilot themselves (GPL-3.0, unchanged).
-«Автоматично» (the default) takes the controller's own firmware (MSP_FC_VARIANT) and its HD set on an HD grid
-(more than 30 columns), the analogue default on 30×16.
+Only the best built-in fonts (owner 2026-12-09: «прибрати лишні шрифти, залишити самі топові»; fonts/, built by
+tools/build_osd_fonts.py, licences in fonts/LICENSES.md): per firmware one HD and one analogue, each tied to its
+firmware's character map, and NO choice in the station — it takes the controller's own (MSP_FC_VARIANT), HD on an
+HD grid (more than 30 columns), else analogue:
+* Betaflight: the HDZero goggles' BTFL sheets (MIT) + Betaflight's analogue «clarity» (GPL-3.0);
+* INAV: INAV's own HD font (INAV Configurator, GPL-3.0, composed from its per-glyph pictures) + INAV's «clarity»;
+* ArduPilot: the HDZero goggles' ARDU sheets (MIT) + ArduPilot's analogue «clarity» (GPL-3.0).
+HD sets have 24×36 and 36×54 glyphs; the analogue ones are MAX7456 fonts (`.mcm`, 12×18), unchanged.
 
-A sheet's layout is told by its size: one or more columns of glyphs side by side (Walksnail, msp-osd: a column is a
-font page of 256), or HDZero's 16 glyphs a row. Sheets are read in any thread (Qt's image thread draws the OSD)
-and kept once read.
+A sheet's layout is told by its size: one or more columns of glyphs side by side (a column is a font page of 256),
+or HDZero's 16 glyphs a row. Sheets are read in any thread (Qt's image thread draws the OSD) and kept once read.
 """
 
 from __future__ import annotations
 
 import math
-import re
 import threading
 from pathlib import Path
 
@@ -32,58 +31,33 @@ BUILTIN = {
         "BTFL",
         (("hdzero/BTFL_000.png", 24, 36), ("hdzero/BTFL_FHD_000.png", 36, 54)),
     ),
-    "bf-default": ("Betaflight · default (аналоговий)", "BTFL", (("betaflight/default.mcm", 12, 18),)),
-    "bf-bold": ("Betaflight · bold (аналоговий)", "BTFL", (("betaflight/bold.mcm", 12, 18),)),
-    "bf-large": ("Betaflight · large (аналоговий)", "BTFL", (("betaflight/large.mcm", 12, 18),)),
     "bf-clarity": ("Betaflight · clarity (аналоговий)", "BTFL", (("betaflight/clarity.mcm", 12, 18),)),
-    "bf-impact": ("Betaflight · impact (аналоговий)", "BTFL", (("betaflight/impact.mcm", 12, 18),)),
-    "bf-vision": ("Betaflight · vision (аналоговий)", "BTFL", (("betaflight/vision.mcm", 12, 18),)),
     "inav-hd": ("INAV · HD (шрифт INAV)", "INAV", (("inav/hd_24x36.png", 24, 36), ("inav/hd_36x54.png", 36, 54))),
-    "hdzero-inav": (
-        "INAV · HD (HDZero)",
-        "INAV",
-        (("hdzero/INAV_000.png", 24, 36), ("hdzero/INAV_FHD_000.png", 36, 54)),
-    ),
-    "inav-default": ("INAV · default (аналоговий)", "INAV", (("inav/default.mcm", 12, 18),)),
-    "inav-bold": ("INAV · bold (аналоговий)", "INAV", (("inav/bold.mcm", 12, 18),)),
     "inav-clarity": ("INAV · clarity (аналоговий)", "INAV", (("inav/clarity.mcm", 12, 18),)),
-    "inav-vision": ("INAV · vision (аналоговий)", "INAV", (("inav/vision.mcm", 12, 18),)),
     "hdzero-ardu": (
         "ArduPilot · HD (HDZero)",
         "ARDU",
         (("hdzero/ARDU_000.png", 24, 36), ("hdzero/ARDU_FHD_000.png", 36, 54)),
     ),
     "ardu-clarity": ("ArduPilot · clarity (аналоговий)", "ARDU", (("ardupilot/clarity.mcm", 12, 18),)),
-    "ardu-clarity-medium": (
-        "ArduPilot · clarity medium (аналоговий)",
-        "ARDU",
-        (("ardupilot/clarity_medium.mcm", 12, 18),),
-    ),
-    "ardu-bfstyle": ("ArduPilot · bfstyle (аналоговий)", "ARDU", (("ardupilot/bfstyle.mcm", 12, 18),)),
-    "ardu-bold": ("ArduPilot · bold (аналоговий)", "ARDU", (("ardupilot/bold.mcm", 12, 18),)),
 }
 DEFAULT_HD = {"BTFL": "hdzero-btfl", "INAV": "inav-hd", "ARDU": "hdzero-ardu"}
-DEFAULT_SD = {"BTFL": "bf-default", "INAV": "inav-default", "ARDU": "ardu-clarity"}
+DEFAULT_SD = {"BTFL": "bf-clarity", "INAV": "inav-clarity", "ARDU": "ardu-clarity"}
 
+# One colour row for the controller's OSD and the station's tiles alike (OsdSettingsPanel «Вигляд OSD»).
 COLORS = {
     "white": "#ffffff",
     "green": "#5cf08f",
     "yellow": "#ffe14d",
     "cyan": "#6fe7ff",
-    "red": "#ff4d4d",
 }
 FONT_COLOR = "font"  # the sheet's own colours
-COLOR_CHOICES = (FONT_COLOR,) + tuple(COLORS) + ("custom",)
-OUTLINES = ("font", "thick", "shadow", "box")
-OPACITY_MIN, OPACITY_MAX = 0.3, 1.0
-DEFAULT_LOOK = {"font": AUTO, "color": FONT_COLOR, "custom": "#ff9f1a", "outline": "font", "opacity": 1.0}
-_HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
-
-# The licences of the built-in fonts (shown in the OSD settings, listed in fonts/LICENSES.md).
-LICENCES = (
-    ("HDZero (HD)", "MIT", "hdzero/LICENSE-MIT.txt"),
-    ("INAV (HD), Betaflight, INAV, ArduPilot (аналогові)", "GPL-3.0", "GPL-3.0.txt"),
-)
+COLOR_CHOICES = (FONT_COLOR,) + tuple(COLORS)
+OUTLINES = ("font", "thick", "box")
+DEFAULT_LOOK = {"color": FONT_COLOR, "outline": "font"}
+# Choices the window no longer offers (owner 2026-12-09, «оптимізувати вікно»): a look saved with one (also inside
+# an OSD preset) takes the default for that key; the font choice, own colour and opacity are dropped.
+_RETIRED = {"color": {"red", "custom"}, "outline": {"shadow"}}
 
 GREY_KEY = (127, 127, 127)  # HDZero's background: transparent
 
@@ -95,61 +69,33 @@ _sheets: dict = {}  # path → Sheet (or None when unreadable)
 
 
 def validate_look(value) -> dict:
-    """A complete, checked look or ValueError (a missing key takes its default)."""
+    """A complete, checked look or ValueError (a missing key takes its default, a retired choice too; keys the
+    station no longer has — font, custom, opacity — are left out)."""
     if not isinstance(value, dict):
         raise ValueError("fc-look-invalid")
     look = dict(DEFAULT_LOOK)
-    if "font" in value:
-        if value["font"] != AUTO and value["font"] not in BUILTIN:
-            raise ValueError("fc-look-invalid")
-        look["font"] = value["font"]
-    for key in ("color", "outline"):
-        if key in value:
-            if value[key] not in {"color": COLOR_CHOICES, "outline": OUTLINES}[key]:
-                raise ValueError("fc-look-invalid")
+    for key, choices in (("color", COLOR_CHOICES), ("outline", OUTLINES)):
+        if key not in value:
+            continue
+        if value[key] in choices:
             look[key] = value[key]
-    if "custom" in value:
-        if not isinstance(value["custom"], str) or not _HEX.match(value["custom"]):
+        elif not (isinstance(value[key], str) and value[key] in _RETIRED[key]):
             raise ValueError("fc-look-invalid")
-        look["custom"] = value["custom"].lower()
-    if "opacity" in value:
-        opacity = value["opacity"]
-        if isinstance(opacity, bool) or not isinstance(opacity, (int, float)) or opacity != opacity:
-            raise ValueError("fc-look-invalid")
-        look["opacity"] = round(max(OPACITY_MIN, min(OPACITY_MAX, float(opacity))), 2)
     return look
 
 
 def color_of(look: dict) -> str:
     """The look's ink as #rrggbb, or «font» for the sheet's own colours."""
     color = look.get("color", FONT_COLOR)
-    if color == FONT_COLOR:
-        return FONT_COLOR
-    if color == "custom":
-        custom = str(look.get("custom", ""))
-        return custom.lower() if _HEX.match(custom) else COLORS["white"]
-    return COLORS.get(color, COLORS["white"])
+    return COLORS.get(color, FONT_COLOR)
 
 
-# ---------------------------------------------------------------- the catalogue
-
-
-def catalogue() -> list[dict]:
-    """Every font to choose from: «Автоматично», then the built-in ones ({value, label, fc})."""
-    out = [{"value": AUTO, "label": "Автоматично (за польотником; HD на HD-сітці)", "fc": ""}]
-    for font_id, (label, fc, _sheets) in BUILTIN.items():
-        out.append({"value": font_id, "label": label, "fc": fc})
-    return out
-
-
-def font_fc(font_id: str) -> str:
-    """The firmware a font is made for («» = unknown / automatic)."""
-    return BUILTIN[font_id][1] if font_id in BUILTIN else ""
+# ---------------------------------------------------------------- choosing the font
 
 
 def resolve(font_id: str, variant: str = "", columns: int = 30):
-    """(id, firmware, sheets with absolute paths) a screen is drawn with: the chosen font, or for «Автоматично» /
-    an unknown id the controller's own (its HD set on an HD grid)."""
+    """(id, firmware, sheets with absolute paths) a screen is drawn with: the controller's own font (its HD set on an
+    HD grid) for «auto» / an unknown id; a built-in id is kept (tests, the address part)."""
     if font_id not in BUILTIN:
         fc = variant if variant in FC_NAMES else "BTFL"
         font_id = (DEFAULT_HD if columns > 30 else DEFAULT_SD)[fc]
