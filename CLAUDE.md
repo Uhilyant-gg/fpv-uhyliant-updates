@@ -531,6 +531,9 @@
   answering: fc_link's SSH reader got «wait» (FC port speed, camera load 12) and logged in every 30 s → now it waits
   for the agent's own uptime/load (≥120 s apart, ≤10 min); camera_photo keeps one login between photos (KeptLogin,
   closed 30 s after the last); every login's journal line names its thread («так · fc-link»).
+  Sound: 10 s of pure digital silence (peak ≤4) = «камера шле тишу — мабуть, немає мікрофона», the tile hides, back
+  with real sound. That silent Opus costs ≈19 kbit/s on a LAN / ≈43 over WireGuard (50 packets/s of 8 B + headers):
+  proposed (not built) Opus DTX in the firmware's apply.py (OPUS_SET_DTX 4016 → ≈1–2 kbit/s, no Waybeam restart).
 - SSH LOGIN EVERY 6 S IN FLIGHT (real camera 2026-12-09, 2.1.0; NOT released): the cause was the Starlink dish poll
   (starlink_runtime, every 3 s through the camera's SSH): no dish at 192.168.100.1 → 5-s channel timeout → the working
   session thrown away → a new login each time. Not fc_link (FC data came through the agent). Now a dish failure keeps

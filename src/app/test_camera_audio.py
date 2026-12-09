@@ -284,3 +284,29 @@ def test_no_sound_device_in_the_speakers_thread_is_said(tmp_path):
     r._take("cam", b"\x05" * ca.FRAME_BYTES, 1.0)
     assert pump(lambda: r.state == "no-output")
     r.shutdown()
+
+
+def test_a_camera_sending_only_silence_has_no_microphone_and_no_tile(tmp_path):
+    # 2.1.2, 2026-12-09: the owner's board has no microphone, Waybeam sends Opus of zeros; the tile showed and «Звук»
+    # never said why nothing was heard.
+    clock = Clock()
+    relay = Relay()
+    r, _ = runtime(tmp_path, relay, clock=clock)
+    told = []
+    r.changed.connect(lambda: told.append(r.state))
+    seq = 0
+
+    def send(byte, seconds):
+        nonlocal seq
+        for _ in range(int(seconds / 0.02)):
+            relay.on_audio(rtp(seq, byte), clock.t)
+            seq += 1
+            clock.t += 0.02
+
+    send(b"\x00", 5)
+    assert r.state == "playing" and r.available, "a few quiet seconds are no verdict"
+    send(b"\x00", ca.SILENCE_S)
+    assert r.state == "silent" and not r.available and not r.playing
+    assert r.text == "камера шле тишу — мабуть, немає мікрофона" and "silent" in told
+    send(b"\x05", 0.04)  # real sound: the tile is back at once
+    assert r.state == "playing" and r.available and r.text == "звук грає"
