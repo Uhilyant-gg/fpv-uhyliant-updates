@@ -841,9 +841,10 @@ Item {
             objectName: "cameraPrepareState"
             readonly property var block: root.prepareBlock(cameraCell.cameraId)
             readonly property bool updating: root.updatingNow(cameraCell.cameraId)
-            visible: !!block.state || updating
-            // The update's own progress while it runs (the window may be hidden).
-            text: updating ? "Оновлення прошивки: " + (cameraAdd.phase === "failed" ? cameraAdd.text : (cameraAdd.text || "…")) : (block.text || "")
+            readonly property bool failed: updating && cameraAdd.phase === "failed"
+            // While the update runs the card shows only a spinner (owner 2026-12-09 «Б»); a failure keeps its reason.
+            visible: failed || (!!block.state && !updating)
+            text: failed ? "Оновлення прошивки: " + cameraAdd.text : (block.text || "")
             color: block.problem ? theme.bad : theme.warn
             font.pixelSize: 11
             wrapMode: Text.WordWrap; Layout.fillWidth: true
@@ -892,6 +893,16 @@ Item {
              }
             }
            }
+          }
+          // The firmware update running: only a spinner; hover = what it is, click = the window with the steps.
+          BusyIndicator {
+           objectName: "cameraUpdating"
+           palette.dark: theme.warn
+           visible: root.updatingNow(cameraCell.cameraId) && cameraAdd.phase !== "failed" && cameraAdd.phase !== "confirm"
+           running: visible
+           Layout.preferredWidth: 28; Layout.preferredHeight: 28
+           HoverHint { delay: 400; text: "Оновлюю прошивку камери — не вимикайте її. Натисніть, щоб побачити кроки." }
+           TapHandler { onTapped: cameraAdd.show() }
           }
           Button {
            id: updateButton
