@@ -550,8 +550,10 @@ def test_our_image_has_waybeam_and_our_parts_and_no_majestic():
         "/usr/bin/json_cli",
         "/usr/bin/waybeam",
         "/usr/bin/uhguard",
+        "/etc/init.d/S00uhfc",
         "/etc/init.d/S01uhforget",
         "/etc/init.d/S02uhfirstboot",
+        "/etc/init.d/S94uhfc",
         "/etc/init.d/S95waybeam",
         "/usr/sbin/fw_setenv",
         "/usr/bin/ipcinfo",
@@ -559,6 +561,7 @@ def test_our_image_has_waybeam_and_our_parts_and_no_majestic():
         assert path in ours, path
     assert not {"/usr/bin/majestic", "/etc/init.d/S95majestic", "/usr/bin/cli"} & set(ours)
     assert "/usr/bin/majestic" in rootfs.scripts("02:00:00:00:00:01")
+    assert "/usr/bin/uhagent --scan-fc --hold" in ours["/etc/init.d/S00uhfc"]
     forget = ours["/etc/init.d/S01uhforget"]
     assert "json_cli -s .outgoing.enabled false -i /etc/waybeam.json" in forget
     assert "json_cli -s .outgoing.server '\"\"' -i /etc/waybeam.json" in forget

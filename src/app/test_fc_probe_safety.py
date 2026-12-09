@@ -62,6 +62,9 @@ class Camera:
             return 0, "/dev/ttyS0\n" + "\n".join(self.uarts) + "\n---\nconsole=ttyS0,115200"
         if command == fl.HANG_COMMAND:
             return 0, self.hang_log
+        if command == fl.SCAN_COMMAND:  # an image that scans by itself (Uhiles 0.2.13+) answers with its result
+            scan = getattr(self, "scan", None)  # None: an older image without the scanner
+            return (1, "") if scan is None else (0, "scanner=1\n" + scan)
         if command == fl.READER_BUSY:
             return 0, ""
         assert "/dev/ttyS0" not in command, "the console is never touched"

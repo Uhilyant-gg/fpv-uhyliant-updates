@@ -1,0 +1,278 @@
+"""The camera finds its flight controller itself at boot (uhagent --scan-fc, Uhiles S00uhfc; owner 2026-12-10:
+«польотник визначався автоматично і бaудрейт його теж»). Flight controllers on pseudo-terminals that talk only when
+the camera's side is at their speed (else garbage, like a wire)."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import struct
+import subprocess
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+SOURCE = Path(__file__).resolve().parents[1] / "agent" / "uhagent.c"
+TCGETS2 = 0x802C542A  # _IOR('T', 0x2A, struct termios2): x86-64 / generic
+
+
+@pytest.fixture(scope="module")
+def binary(tmp_path_factory):
+    if os.environ.get("UHAGENT_BINARY") and os.name != "nt":  # a build made elsewhere (zig, no gcc here)
+        return Path(os.environ["UHAGENT_BINARY"])
+    cc = shutil.which("gcc") or shutil.which("cc") or shutil.which("clang")
+    if not cc or os.name == "nt":
+        pytest.skip("no C compiler / not Linux")
+    out = tmp_path_factory.mktemp("agent") / "uhagent"
+    subprocess.run([cc, "-Wall", "-Werror", "-O2", "-pthread", "-o", str(out), str(SOURCE)], check=True)
+    return out
+
+
+def msp_answer(cmd: int, payload: bytes) -> bytes:
+    body = bytes([len(payload), cmd]) + payload
+    x = 0
+    for b in body:
+        x ^= b
+    return b"$M>" + body + bytes([x])
+
+
+def crsf_frame(kind: int, payload: bytes) -> bytes:
+    def crc8(data):
+        c = 0
+        for a in data:
+            c ^= a
+            for _ in range(8):
+                c = ((c << 1) ^ 0xD5) & 0xFF if c & 0x80 else (c << 1) & 0xFF
+        return c
+
+    body = bytes([kind]) + payload
+    return bytes([0xC8, len(body) + 1]) + body + bytes([crc8(body)])
+
+
+class FakeFc:
+    """One flight controller on a pseudo-terminal. kind: «msp» (Betaflight: quiet, answers MSP questions), «mavlink»
+    (ArduPilot: a heartbeat a second and attitude 10×/s), «crsf» (a stream). Counts what the camera wrote to it."""
+
+    def __init__(self, kind: str, baud: int):
+        import tty
+
+        self.kind, self.baud = kind, baud
+        self.master, self.slave = os.openpty()
+        tty.setraw(self.slave)
+        os.set_blocking(self.master, False)
+        self.path = os.ttyname(self.slave)
+        self.written = b""
+        self.stop = False
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread.start()
+
+    def speed(self) -> int:
+        import fcntl
+
+        try:
+            raw = fcntl.ioctl(self.slave, TCGETS2, bytes(44))
+        except OSError:
+            return 0
+        return struct.unpack_from("<I", raw, 36)[0]
+
+    def _send(self, data: bytes):
+        if self.speed() != self.baud:
+            data = bytes((b * 37 + 11) & 0xFF for b in data)  # a UART at the wrong speed: never a valid packet
+        try:
+            os.write(self.master, data)
+        except OSError:
+            pass
+
+    def _run(self):
+        from pymavlink.dialects.v20 import ardupilotmega as mavlink
+
+        mav = mavlink.MAVLink(None, srcSystem=1, srcComponent=1)
+        tick = 0
+        while not self.stop:
+            time.sleep(0.02)
+            tick += 1
+            try:
+                got = os.read(self.master, 4096)
+            except (BlockingIOError, OSError):
+                got = b""
+            if got:
+                self.written += got
+            if self.kind == "msp" and got and self.speed() == self.baud:
+                if b"$M<\x00\x01\x01" in got:
+                    self._send(msp_answer(1, bytes([0, 1, 46])))
+                if b"$M<\x00\x02\x02" in got:
+                    self._send(msp_answer(2, b"BTFL"))
+            elif self.kind == "mavlink":
+                if tick % 50 == 0:
+                    self._send(mav.heartbeat_encode(2, 3, 81, 0, 3).pack(mav))
+                if tick % 5 == 0:
+                    self._send(mav.attitude_encode(tick, 0.1, 0.2, 0.3, 0, 0, 0).pack(mav))
+            elif self.kind == "crsf" and tick % 2 == 0:
+                self._send(crsf_frame(0x1E, bytes(6)))  # attitude
+
+    def close(self):
+        self.stop = True
+        self.thread.join(1)
+        for fd in (self.master, self.slave):
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+
+@pytest.fixture
+def fcs():
+    made = []
+
+    def make(kind, baud):
+        fc = FakeFc(kind, baud)
+        made.append(fc)
+        return fc
+
+    yield make
+    for fc in made:
+        fc.close()
+
+
+def scan(binary, tmp_path, ports, extra=()):
+    (tmp_path / "bootid").write_text(getattr(scan, "boot", "boot-1") + "\n")
+    args = [str(binary), "--scan-fc", "--ports", " ".join(ports)]
+    for name in ("state", "conf", "list", "log", "avoid", "bootid"):
+        args += [f"--{name}", str(tmp_path / name)]
+    args += ["--listen", "150", "--probe", "200", "--slow-probe", "1100", *extra]
+    started = time.monotonic()
+    subprocess.run(args, check=True, timeout=60, capture_output=True)
+    took = time.monotonic() - started
+    state = {}
+    found = []
+    for line in (tmp_path / "state").read_text().splitlines():
+        key, _, value = line.partition("=")
+        if key == "found":
+            found.append(value)
+        else:
+            state[key] = value
+    state["found"] = found
+    return state, took
+
+
+def test_both_flight_controllers_are_found_with_their_speeds(binary, tmp_path, fcs):
+    bf, ap, empty = fcs("msp", 115200), fcs("mavlink", 57600), fcs("none", 0)
+    state, _took = scan(binary, tmp_path, [bf.path, ap.path, empty.path])
+    assert state["status"] == "found" and state["quick"] == "0"
+    assert state["port"] == bf.path and state["baud"] == "115200" and state["protocol"] == "MSP"
+    assert state["variant"] == "BTFL"
+    assert f"{bf.path} 115200 MSP BTFL" in state["found"]
+    assert f"{ap.path} 57600 MAVLink ARDU" in state["found"]
+    assert (tmp_path / "conf").read_text() == f"port={bf.path}\nbaud=115200\nprotocol=MSP\nvariant=BTFL\n"
+    log = (tmp_path / "log").read_text()
+    assert f"begin {ap.path} 57600" in log and f"end {ap.path} 57600" in log, "every change noted first"
+    probes = b"$M<\x00\x01\x01$M<\x00\x02\x02"  # MSP_API_VERSION, MSP_FC_VARIANT (then MAVLink's request)
+    for fc in (bf, ap, empty):  # nothing but the read-only questions is ever written to a port
+        chunks = [c for c in fc.written.split(probes) if c]
+        assert all(c[:1] == b"\xfd" and c[7] == 76 for c in chunks), fc.written  # COMMAND_LONG only
+
+
+def test_a_saved_flight_controller_is_taken_in_under_a_second(binary, tmp_path, fcs):
+    bf, ap = fcs("msp", 115200), fcs("mavlink", 57600)
+    scan(binary, tmp_path, [bf.path, ap.path])
+    log_before = (tmp_path / "log").read_text()
+    conf_before = (tmp_path / "conf").stat().st_mtime_ns
+    state, took = scan(binary, tmp_path, [bf.path, ap.path])
+    assert state["status"] == "found" and state["quick"] == "1" and state["port"] == bf.path
+    assert int(state["ms"]) < 1000 and took < 2
+    assert (tmp_path / "conf").stat().st_mtime_ns == conf_before, "the flash is not written when nothing changed"
+    assert (tmp_path / "log").read_text() == log_before, "already at its speed: no change at all"
+
+
+def test_another_flight_controller_is_found_at_the_next_boot(binary, tmp_path, fcs):
+    """Owner: «підключаєш будь-який польотник, камера сканує і зберігає»: the saved one gone, a CRSF one at 420000."""
+    bf = fcs("msp", 115200)
+    scan(binary, tmp_path, [bf.path])
+    bf.close()
+    crsf = fcs("crsf", 420000)
+    (tmp_path / "conf").write_text(f"port={crsf.path}\nbaud=115200\nprotocol=MSP\nvariant=BTFL\n")
+    state, _ = scan(binary, tmp_path, [crsf.path])
+    assert state["status"] == "found" and state["quick"] == "0"
+    assert state["protocol"] == "CRSF" and state["baud"] == "420000", state
+    assert "baud=420000" in (tmp_path / "conf").read_text()
+
+
+def test_a_reset_in_the_middle_of_a_change_is_never_repeated(binary, tmp_path, fcs):
+    """A watchdog reset during detection must not loop: the «begin» left by the earlier boot = that port and speed are
+    skipped from then on, and the state says so once."""
+    ap = fcs("mavlink", 57600)
+    (tmp_path / "log").write_text(f"boot-0 100 begin {ap.path} 57600\n")
+    scan.boot = "boot-1"
+    state, _ = scan(binary, tmp_path, [ap.path])
+    assert state["hung"] == f"{ap.path} 57600" and state["status"] == "none", state
+    assert (tmp_path / "avoid").read_text() == f"{ap.path} 57600\n"
+    assert f"begin {ap.path} 57600" not in (tmp_path / "log").read_text().split("hung", 1)[1]
+    scan.boot = "boot-2"
+    state, _ = scan(binary, tmp_path, [ap.path])
+    assert "hung" not in state and state["status"] == "none", "said once; still never tried"
+    scan.boot = "boot-1"
+
+
+def test_nothing_connected_says_none_and_lists_the_held_ports(binary, tmp_path, fcs):
+    empty = fcs("none", 0)
+    state, took = scan(binary, tmp_path, [empty.path], extra=("--hold", "--pid", str(tmp_path / "pid")))
+    assert state["status"] == "none" and state["found"] == []
+    assert not (tmp_path / "conf").exists()
+    assert took < 8
+    pid = int((tmp_path / "pid").read_text())
+    try:
+        held = [os.readlink(f"/proc/{pid}/fd/{fd}") for fd in os.listdir(f"/proc/{pid}/fd")]
+        assert empty.path in held, "the port stays open for the rest of the boot"
+        assert (tmp_path / "list").read_text().split()[0] == empty.path
+    finally:
+        os.kill(pid, 9)
+
+
+def test_thirty_boots_in_a_row_take_the_saved_flight_controller_quickly(binary, tmp_path, fcs):
+    """Peer request (2026-12-10): ≥30 boots with the flight controller connected, virtual first."""
+    bf, ap = fcs("msp", 115200), fcs("mavlink", 57600)
+    times = []
+    try:
+        for boot in range(30):
+            scan.boot = f"boot-{boot + 10}"
+            state, took = scan(binary, tmp_path, [bf.path, ap.path])
+            assert state["status"] == "found" and state["port"] == bf.path and state["baud"] == "115200", (boot, state)
+            assert state["quick"] == ("0" if boot == 0 else "1"), (boot, state)
+            times.append(took)
+    finally:
+        scan.boot = "boot-1"
+    assert max(times[1:]) < 2, times
+    assert len((tmp_path / "log").read_text().splitlines()) <= 120, "the flash log stays small"
+    assert not (tmp_path / "avoid").exists()
+
+
+def test_resets_in_the_middle_of_a_scan_never_loop(binary, tmp_path, fcs):
+    """A watchdog reset at any moment of the scan (killed here) and the next boot still finishes and finds the flight
+    controller; a reset inside a speed change marks only that one change."""
+    import random
+
+    rng = random.Random(7)
+    bf, ap = fcs("msp", 115200), fcs("mavlink", 57600)
+    try:
+        for boot in range(10):
+            scan.boot = f"cut-{boot}"
+            (tmp_path / "bootid").write_text(scan.boot + "\n")
+            (tmp_path / "conf").unlink(missing_ok=True)  # a full scan every time: the long, risky one
+            args = [str(binary), "--scan-fc", "--ports", f"{bf.path} {ap.path}"]
+            for name in ("state", "conf", "list", "log", "avoid", "bootid"):
+                args += [f"--{name}", str(tmp_path / name)]
+            proc = subprocess.Popen(args + ["--listen", "150", "--probe", "200"], stdout=subprocess.DEVNULL)
+            time.sleep(rng.uniform(0.05, 2.5))
+            proc.kill()
+            proc.wait()
+            scan.boot = f"after-{boot}"
+            state, took = scan(binary, tmp_path, [bf.path, ap.path])
+            assert state["status"] in ("found", "none") and took < 15, (boot, state)
+            avoided = (tmp_path / "avoid").read_text().splitlines() if (tmp_path / "avoid").exists() else []
+            if f"{bf.path} 115200" not in avoided:
+                assert state["port"] == bf.path, (boot, state)
+            assert len(avoided) <= boot + 1, "at most the one change each reset was in"
+    finally:
+        scan.boot = "boot-1"

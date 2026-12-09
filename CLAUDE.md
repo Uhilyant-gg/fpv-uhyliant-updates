@@ -148,12 +148,24 @@
   hold_ms + status request value 11 (agent flag bit 6 holdLive, taken live); the firmware image's uhagent to bump.
   No microphone = every piece ≤ −48 dBFS for 10 s (the board's empty input is noise, not zeros), level shown in the text
   — test day: the real level on the owner's board.
-  Third hang (01:03:11, during the SSH reader's `stty -F /dev/ttyS3` READ under Betaflight's stream): the station never
-  opens a port only to read its speed: known in this boot (/tmp/uh-fc-speed, or Uhiles 0.2.13's /tmp/uh-uart-boot =
-  fw#32 S00uhuart: every UART but the console 115200 raw at boot, held open by a non-reading process) = untouched;
-  else set in ONE open (calm camera, once per PORT a boot). While the agent answers the SSH reader never logs in (data
-  wait for the agent; camera_agent puts the port in when its report says calm; «once» only after a camera restart).
-  fc-link's reader command is in camera_journal. Virtual camera still acts as an older image (no uh-uart-boot).
+  Third hang (01:03:11, during the SSH reader's `stty -F /dev/ttyS3` READ under Betaflight's stream; port bench
+  2026-12-10: ~1 open in 10 hangs under the stream, ttyS1 0/20): the station never opens a port only to read its speed
+  (known in this boot = /tmp/uh-fc-speed or /tmp/uh-uart-boot: untouched; else ONE open, calm camera, once per port a
+  boot); while the agent answers the SSH reader never logs in; fc-link's reader command is in camera_journal.
+  FC AUTO-SCAN ON THE CAMERA (owner 2026-12-10: «підключаєш будь-який польотник, камера сканує і зберігає»; NOT
+  verified on hardware): `uhagent --scan-fc --hold` (src/agent/uhagent.c sc_*) run by Uhiles 0.2.13's S00uhfc at
+  boot (S94uhfc holds Waybeam ≤20 s): every UART but the console opened ONCE (speeds by termios/termios2 on that fd,
+  then held open, never read); saved /etc/uhfc.conf that answers = quick (<1 s), else 115200, 57600, 420000, 230400,
+  416666, 38400, 19200, 9600, listen first (≥8 unknown bytes = a stream, never written), quiet ports get only MSP
+  API/FC_VARIANT + MAVLink REQUEST_MESSAGE; MSP/MAVLink/CRSF/LTM/SmartPort; each change begin/end in PROBE_LOG first,
+  a «begin» of another boot = hung → /etc/uhfc.avoid + hung= once. Result /tmp/uhfc.state. The station (fc_link
+  SCAN_COMMAND/parse_scan/scan_link) only reads it on a camera that has S00uhfc (no search, no speed change; again
+  after the camera restarted, from the agent's uptime), «Польотник» line says «камера знайшла сама» / why not /
+  «Перезапустіть камеру…» when a scanned FC sends nothing. Manual port stays the fallback. Kernel fix (fw#32
+  linux-ms-uart-busy.patch, ms_uart.c: divisor/LCR were written unlocked with RX IRQ on, a busy DesignWare UART
+  ignores them, an RX IRQ with DLAB set spins forever; now lock + IER off + MCR loopback, LCR read back). Tests:
+  test_fc_scan.py (ptys, 30 boots, resets mid-scan; Linux only), e2e step 11/12а (Betaflight 115200 + MAVLink 57600
+  found after a boot). Test day: ≥30 boots on the SSC30KQ with the FC (owner's OK first), 200 opens under the stream.
 - SMEAR WITH 0 % LOSS (owner 2026-12-09 18:08, 2.1.1, «Мінімум» ~1 Mbit/s; NOT released): packets were lost INSIDE
   the PC: rtp_relay forwards to FFmpeg over loopback UDP, FFmpeg's own receive buffer is 384 KB, the station froze
   up to 2.4 s (recorder guiLagMs/decodeMaxMs) → Windows dropped packets nobody counted, the decoder lost its

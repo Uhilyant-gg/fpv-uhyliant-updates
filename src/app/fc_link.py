@@ -73,7 +73,7 @@ READER_WAIT_MS = 30000  # the SSH reader could not set the port's speed yet (WAI
 # every 30 s to hear «wait»; 2.1.3 still every 10 minutes, and the third hang of «Тести 2.1.3» (2026-12-10 01:03:11)
 # came right in such a login's `stty -F /dev/ttyS3` while Betaflight streamed. The agent silent: the 30-s retry.
 AGENT_GRACE_S = 6.0  # through the agent and it cannot give the data this long: the SSH reader instead
-VARIANTS = {"BTFL": "Betaflight", "INAV": "INAV", "ARDU": "ArduPilot", "EMUF": "EmuFlight"}
+VARIANTS = {"BTFL": "Betaflight", "INAV": "INAV", "ARDU": "ArduPilot", "EMUF": "EmuFlight", "PX4": "PX4"}
 AUTOPILOTS = {3: "ArduPilot", 12: "PX4"}
 
 
@@ -112,6 +112,14 @@ SPEED_MARK = "/tmp/uh-fc-speed"
 # there at the wanted speed is never opened only to read or set its speed (the third hang of «Тести 2.1.3», 2026-12-10
 # 01:03:11: the camera died during the SSH reader's `stty -F /dev/ttyS3` READ while Betaflight streamed at 115200).
 UART_BOOT = "/tmp/uh-uart-boot"
+# Uhiles 0.2.13+ finds the flight controller itself at every boot (S00uhfc → `uhagent --scan-fc --hold`; owner
+# 2026-12-10: «підключаєш будь-який польотник, камера сканує і зберігає»): every UART but the console opened once,
+# the saved one (/etc/uhfc.conf) taken in under a second, else every port at the common speeds. The station then
+# only reads its result (SCAN_STATE) and never searches or changes a speed on that camera.
+SCAN_INIT = "/etc/init.d/S00uhfc"
+SCAN_STATE = "/tmp/uhfc.state"
+SCAN_COMMAND = f"[ -e {SCAN_INIT} ] && {{ echo scanner=1; cat {SCAN_STATE} 2>/dev/null; }}"
+SCAN_WAIT_S = 5  # the camera is still scanning (≈7 s at most): read again after this
 # A camera's UART speed is changed only once the camera has settled (owner's SSC30KQ 2026-12-08 21:11/21:13 and
 # 2026-12-09 17:18: it hung ~70 s after power-on, CPU at 100 %, right after the station started its agent with the
 # flight controller's port): at least SETTLE_S after boot and with the CPU less than BUSY_CPU % busy, and the agent's
@@ -513,12 +521,82 @@ def detect(session, ports=None, bauds=AUTO_BAUDS, wanted_protocol="", pause=time
     return result["found"]
 
 
+def parse_scan(text: str):
+    """The camera's own scan (SCAN_COMMAND's output): None for an image without the scanner, else {status: found /
+    none / failed / scanning, port, baud, protocol, variant, quick, found: [{port, baud, protocol, detail}], unknown:
+    [ports], hung: "port speed"}."""
+    out = {"found": [], "unknown": []}
+    scanner = False
+    for line in (text or "").splitlines():
+        key, sep, value = line.strip().partition("=")
+        if not sep:
+            continue
+        if key == "scanner":
+            scanner = True
+        elif key == "found":
+            parts = value.split()
+            if len(parts) >= 3 and parts[1].isdigit():
+                variant = parts[3] if len(parts) > 3 and parts[3] != "-" else ""
+                out["found"].append(
+                    {
+                        "port": parts[0],
+                        "baud": int(parts[1]),
+                        "protocol": parts[2],
+                        "detail": VARIANTS.get(variant, variant),
+                    }
+                )
+        elif key == "unknown":
+            if value.split():
+                out["unknown"].append(value.split()[0])
+        else:
+            out[key] = value
+    if not scanner:
+        return None
+    out.setdefault("status", "scanning")
+    return out
+
+
+def scan_link(scan: dict) -> dict | None:
+    """The flight controller the station reads from the camera's scan: its chosen one when the station has a reader
+    for that protocol, else the first that has one (LTM / SmartPort are only shown)."""
+    found = list((scan or {}).get("found") or [])
+    chosen = [f for f in found if f["port"] == scan.get("port") and str(f["baud"]) == str(scan.get("baud"))]
+    for item in chosen + found:
+        if item["protocol"] in PROTOCOLS:
+            try:
+                check_port(item["port"])
+                check_baud(item["baud"])
+            except (TypeError, ValueError):
+                continue
+            return dict(item)
+    return None
+
+
 def link_text(link: dict) -> str:
     if not link:
         return ""
     port = link["port"].replace("/dev/", "")
     detail = f" · {link['detail']}" if link.get("detail") else ""
     return f"{link['protocol']} · порт {port} · {link['baud']}{detail}"
+
+
+def scan_reason(scan: dict, streams=None) -> str:
+    """Why the camera's own scan found no flight controller the station can read."""
+    if scan.get("status") == "failed":
+        return "камера не змогла перевірити порти; перезапустіть камеру"
+    others = [f for f in scan.get("found") or [] if f["protocol"] not in PROTOCOLS]
+    if others:
+        item = others[0]
+        return f"на {item['port'].replace('/dev/', '')} {item['protocol']} ({item['baud']}) — станція його не читає"
+    hung = scan.get("hung", "")
+    text = "на портах камери нічого не відповідає; підключіть польотник і перезапустіть камеру"
+    names = [p.replace("/dev/", "") for p in streams or scan.get("unknown") or []]
+    if names:
+        text = f"на {', '.join(names)} невідомий потік; задайте порт і швидкість вручну"
+    if hung:
+        port, _, speed = hung.partition(" ")
+        text += f" (камера колись зависла на {port.replace('/dev/', '')} {speed} — цю швидкість пропущено)"
+    return text
 
 
 class FcLinkRuntime(QObject):
@@ -710,6 +788,9 @@ class FcLinkRuntime(QObject):
         live = device_id == self._device()
         if live and self._state == "searching":
             return {"text": "шукаю на портах камери…", "ok": None}
+        scan = self._entry(device_id).get("scan")
+        if not link and scan:
+            return {"text": "не знайдено: " + scan_reason(scan, self._entry(device_id).get("streams")), "ok": False}
         if not link:
             if live and self._state == "none":
                 streams = [p.replace("/dev/", "") for p in self._entry(device_id).get("streams") or []]
@@ -724,10 +805,20 @@ class FcLinkRuntime(QObject):
         text = " · ".join(parts)
         if live and self._state == "streaming":
             return {"text": text + " ✓" + (" · через агента камери" if self._via_agent else ""), "ok": True}
-        if live and self._state == "waiting":
-            return {"text": text + " · чекаю дані", "ok": None}
         manual = (self._entry(device_id).get("manual") or {}).get("port")
-        return {"text": text + (" · задано вручну" if manual else " · знайдено раніше"), "ok": True}
+        if live and self._state == "waiting":
+            if scan and not manual:
+                return {
+                    "text": text + " · даних немає: підключили інший польотник? Перезапустіть камеру, щоб вона його"
+                    " знайшла",
+                    "ok": None,
+                }
+            return {"text": text + " · чекаю дані", "ok": None}
+        if manual:
+            return {"text": text + " · задано вручну", "ok": True}
+        if scan:
+            return {"text": text + " · камера знайшла сама", "ok": True}
+        return {"text": text + " · знайдено раніше", "ok": True}
 
     @Slot(str, result="QVariantMap")
     def manualFor(self, device_id):
@@ -851,6 +942,17 @@ class FcLinkRuntime(QObject):
         self._survey.start()
         QTimer.singleShot(5000, self.surveyOnce)
 
+    def _scan_stale(self, device) -> bool:
+        """The camera restarted since its scan was read (the agent's uptime says so): a new flight controller may have
+        been found at that boot, so the result is read again (one short login per camera restart)."""
+        scan = self._entry(device).get("scan") or {}
+        if not scan.get("at") or device != self._device():
+            return False
+        uptime = self._agent_report().get("uptimeS")
+        if not isinstance(uptime, (int, float)) or uptime <= 0:
+            return False
+        return time.time() - uptime > float(scan["at"]) + 30
+
     def _wants_survey(self, item) -> bool:
         device = item.get("id", "")
         if not device or item.get("archived") or item.get("onboardingState", "ready") != "ready":
@@ -925,7 +1027,8 @@ class FcLinkRuntime(QObject):
             return
         link = self._link()
         manual = self._entry().get("manual") or {}
-        if not link or (manual and not all(k in manual for k in ("port", "baud", "protocol"))):
+        stale = not manual and self._scan_stale(self._device())
+        if stale or not link or (manual and not all(k in manual for k in ("port", "baud", "protocol"))):
             device = self._device()
             # Searching listens on every port: never while armed, and not more than once a minute.
             settled = self._clock() >= self._wait_until.get(device, -1e9)
@@ -955,7 +1058,15 @@ class FcLinkRuntime(QObject):
         self._run(work)
 
     def _detect(self, session, device, ports, try_ports=None, bauds=AUTO_BAUDS, protocol=""):
-        """detect() with the speed changes this camera hung on before left out; what was heard is kept."""
+        """detect() with the speed changes this camera hung on before left out; what was heard is kept. A camera that
+        scans by itself (Uhiles 0.2.13+) is only read: nothing is opened, listened to or changed."""
+        _code, text = session.run(SCAN_COMMAND)
+        scan = parse_scan(text)
+        if scan is not None:
+            if scan["status"] == "scanning":
+                return {"ports": ports, "found": None, "streams": [], "wait": SCAN_WAIT_S, "scan": scan}
+            scan["at"] = time.time()
+            return {"ports": ports, "found": scan_link(scan), "streams": scan["unknown"], "wait": 0, "scan": scan}
         report = {}
         avoid = [tuple(pair) for pair in self._entry(device).get("avoid") or []]
         found = detect(session, ports if try_ports is None else try_ports, bauds, protocol, avoid=avoid, report=report)
@@ -985,6 +1096,11 @@ class FcLinkRuntime(QObject):
         entry = dict(self._store.get(device, {}))
         if result is not None:
             entry["ports"] = result["ports"]
+            if result.get("scan") is not None:
+                # The camera's own scan is the truth: another flight controller, or none, replaces the old find.
+                entry["scan"] = {k: v for k, v in result["scan"].items() if k != "unknown"}
+                if not result["found"]:
+                    entry.pop("found", None)
             if result["found"]:
                 entry["found"] = result["found"]
             entry["streams"] = list(result.get("streams") or [])
