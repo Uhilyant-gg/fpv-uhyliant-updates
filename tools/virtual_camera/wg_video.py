@@ -88,16 +88,28 @@ def available() -> str:
 def _sudo(*args, stdin=None) -> str:
     done = subprocess.run(["sudo", "-n", *args], input=stdin, capture_output=True, text=True, timeout=30)
     if done.returncode != 0:
-        raise RuntimeError(f"{' '.join(args)}: {done.stderr.strip()}")
+        why = done.stderr.strip()
+        if args[:1] == ("wg",) or "wg" in args[3:5]:  # what confines `wg` here, if anything (AppArmor)
+            log = subprocess.run(
+                ["sudo", "-n", "sh", "-c", "dmesg 2>/dev/null | grep -i apparmor | grep -i wg | tail -n 3"],
+                capture_output=True,
+                text=True,
+            )
+            why += " | " + " ".join(log.stdout.split())[:600]
+        raise RuntimeError(f"{' '.join(args)}: {why}")
     return done.stdout
 
 
-def _keys() -> tuple[str, str]:
-    """A throwaway key pair for this run. `wg` gets the private half on its stdin: root's `wg` may not open a file
-    in another user's temporary folder (CI: «fopen: Permission denied»)."""
+KEY_DIR = "/etc/wireguard"  # where AppArmor lets `wg` read a key on Ubuntu (CI: /tmp and /dev/stdin were refused)
+
+
+def _keys(name: str) -> tuple[str, str]:
+    """A throwaway key pair for this run: (the private half's file, root's only, removed by Bench.close; public)."""
     private = subprocess.run(["wg", "genkey"], capture_output=True, text=True, check=True).stdout.strip()
     public = subprocess.run(["wg", "pubkey"], input=private, capture_output=True, text=True, check=True).stdout.strip()
-    return private, public
+    path = f"{KEY_DIR}/{NS}-{name}.key"
+    _sudo("sh", "-c", f'mkdir -p {KEY_DIR} && umask 077 && cat > "{path}"', stdin=private + "\n")
+    return path, public
 
 
 class Bench:
@@ -106,8 +118,8 @@ class Bench:
 
     def __enter__(self):
         self.close()  # a namespace left by an interrupted run
-        hub_key, hub_pub = _keys()
-        cam_key, cam_pub = _keys()
+        hub_key, hub_pub = _keys("hub")
+        cam_key, cam_pub = _keys("camera")
         _sudo("ip", "netns", "add", NS)
         _sudo("ip", "link", "add", CABLE_PC, "type", "veth", "peer", "name", CABLE_CAMERA)
         _sudo("ip", "link", "set", CABLE_CAMERA, "netns", NS)
@@ -118,15 +130,15 @@ class Bench:
         _sudo("ip", "-n", NS, "link", "set", "lo", "up")
         # the PC's hub (wireguard_hub's uhhub)
         _sudo("ip", "link", "add", HUB, "type", "wireguard")
-        _sudo("wg", "set", HUB, "listen-port", str(HUB_PORT), "private-key", "/dev/stdin",
-              "peer", cam_pub, "allowed-ips", f"{TUNNEL_CAMERA}/32", stdin=hub_key + "\n")  # fmt: skip
+        _sudo("wg", "set", HUB, "listen-port", str(HUB_PORT), "private-key", hub_key,
+              "peer", cam_pub, "allowed-ips", f"{TUNNEL_CAMERA}/32")  # fmt: skip
         _sudo("ip", "address", "add", f"{TUNNEL_PC}/16", "dev", HUB)
         _sudo("ip", "link", "set", HUB, "mtu", str(TUNNEL_MTU), "up")
         # the camera's wg0 (uhwg): the hub by its LAN address
         _sudo("ip", "-n", NS, "link", "add", "wg0", "type", "wireguard")
-        _sudo("ip", "netns", "exec", NS, "wg", "set", "wg0", "private-key", "/dev/stdin",
+        _sudo("ip", "netns", "exec", NS, "wg", "set", "wg0", "private-key", cam_key,
               "peer", hub_pub, "allowed-ips", "10.47.0.0/16", "endpoint", f"{LAN_PC}:{HUB_PORT}",
-              "persistent-keepalive", "1", stdin=cam_key + "\n")  # fmt: skip
+              "persistent-keepalive", "1")  # fmt: skip
         _sudo("ip", "-n", NS, "address", "add", f"{TUNNEL_CAMERA}/16", "dev", "wg0")
         _sudo("ip", "-n", NS, "link", "set", "wg0", "up")
         return self
@@ -136,7 +148,12 @@ class Bench:
 
     @staticmethod
     def close():
-        for args in (("ip", "link", "del", HUB), ("ip", "link", "del", CABLE_PC), ("ip", "netns", "del", NS)):
+        for args in (
+            ("ip", "link", "del", HUB),
+            ("ip", "link", "del", CABLE_PC),
+            ("ip", "netns", "del", NS),
+            ("rm", "-f", f"{KEY_DIR}/{NS}-hub.key", f"{KEY_DIR}/{NS}-camera.key"),
+        ):
             subprocess.run(["sudo", "-n", *args], capture_output=True)
 
     def handshake(self, timeout=5.0) -> bool:
