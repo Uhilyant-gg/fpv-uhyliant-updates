@@ -282,6 +282,7 @@ Item {
   thresholds: station.alertThresholds
   fcActive: typeof fcOsd !== "undefined" && fcOsd ? fcOsd.active : false
   fcFrame: typeof fcOsd !== "undefined" && fcOsd ? fcOsd.frame : 0
+  fcScreen: typeof fcOsd !== "undefined" && fcOsd ? fcOsd : null
   fcColumns: typeof fcOsd !== "undefined" && fcOsd ? fcOsd.columns : 30
   fcRows: typeof fcOsd !== "undefined" && fcOsd ? fcOsd.rows : 16
   fcLook: station.osdFcLook
@@ -511,6 +512,7 @@ Item {
    thresholds: station.alertThresholds
    fcActive: typeof fcOsd !== "undefined" && fcOsd ? fcOsd.active : false
   fcFrame: typeof fcOsd !== "undefined" && fcOsd ? fcOsd.frame : 0
+  fcScreen: typeof fcOsd !== "undefined" && fcOsd ? fcOsd : null
    fcColumns: typeof fcOsd !== "undefined" && fcOsd ? fcOsd.columns : 30
    fcRows: typeof fcOsd !== "undefined" && fcOsd ? fcOsd.rows : 16
    fcLook: station.osdFcLook
