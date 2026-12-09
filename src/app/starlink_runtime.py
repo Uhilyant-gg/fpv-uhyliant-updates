@@ -23,6 +23,10 @@ LOCATION_EVERY_S = 30  # while the dish gives its position
 LOCATION_RETRY_S = 600  # while it does not (Starlink stopped giving it in May 2026)
 SKY_MAP_EVERY_S = 30  # the sky map changes slowly (the dish fills it as satellites pass)
 HISTORY_EVERY_S = 10  # the dish's quality: its per-second history, 5 minutes of it
+# No dish answered since the flight screen opened (a drone without Starlink, the usual case): asked again only this
+# often. The owner's camera (2026-12-09) was logged in to every 6 s the whole flight: each 3-s poll waited 5 s for
+# 192.168.100.1, then threw the SSH session away, so the next one logged in again.
+NO_DISH_EVERY_S = 30
 
 
 class StarlinkRuntime(QObject):
@@ -82,6 +86,8 @@ class StarlinkRuntime(QObject):
         self._position: dict = {}
         self._location_at = -1e9
         self._location_busy = False
+        self._dish_seen = False  # a dish answered since the flight screen opened
+        self._no_dish_at = -1e9  # when the last poll found no dish (while none was seen)
         self._timer = QTimer(self)
         self._timer.setInterval(poll_ms)
         self._timer.timeout.connect(self.poll)
@@ -215,6 +221,7 @@ class StarlinkRuntime(QObject):
         self._active = bool(active)
         if self._active:
             self._flight_bytes, self._traffic_at = 0.0, None
+            self._dish_seen, self._no_dish_at = False, -1e9
             self._timer.start()
             self.poll()
         else:
@@ -290,8 +297,18 @@ class StarlinkRuntime(QObject):
         try:
             return action(session)
         except Exception:
-            self._close()
+            # The dish did not answer (no dish next to the camera, or it is busy): the camera's SSH session itself is
+            # fine and is kept, so the next read needs no new login. Only a broken session is thrown away.
+            if not self._alive(session):
+                self._close()
             raise
+
+    @staticmethod
+    def _alive(session) -> bool:
+        try:
+            return bool(session.client.get_transport().is_active())
+        except Exception:  # noqa: BLE001 - no transport: not alive
+            return False
 
     def _close(self):
         """Forget the session at once; the SSH goodbye itself goes on a worker thread."""
@@ -312,6 +329,8 @@ class StarlinkRuntime(QObject):
     def poll(self):
         if self._busy:
             return
+        if not self._dish_seen and self._clock() - self._no_dish_at < NO_DISH_EVERY_S:
+            return  # no dish on this drone so far: not every 3 s
         host = self._host()
         if not host:
             self._apply({"error": "Антену видно лише через WireGuard або локальну мережу камери"})
@@ -384,7 +403,10 @@ class StarlinkRuntime(QObject):
         self._busy = False
         if "error" in result:
             self._available, self._reason = False, result["error"]
+            if not self._dish_seen and self._host():
+                self._no_dish_at = self._clock()
         else:
+            self._dish_seen = True
             self._available, self._reason, self._data = True, "", result
             self._learn_mount()
             self._count_traffic()
