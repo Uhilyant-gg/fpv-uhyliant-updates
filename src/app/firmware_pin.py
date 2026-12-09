@@ -13,6 +13,9 @@ import re
 
 # Our own firmware (fpv-uhyliant-firmware, docs/OWN_FIRMWARE_PLAN_UA.md) per chip, from that repository's Releases.
 OWN = {
+    # v0.2.13 (2026-12-10): «Ніч» = real black-and-white (ISP colour-to-grey, #30), video over WireGuard reaches the PC
+    # (whole packet inside the tunnel, a PC on the same LAN directly, #31), FC UARTs at 115200 from boot and held open
+    # (S00uhuart, #32), the station's agent of 2.1.4.
     # v0.2.12 (2026-12-10): v0.2.11 + the station's agent of d00e078 (the picture size is written only when known and
     # different, so Waybeam is never restarted in a loop; max QP 48 at «Мінімум», the driver's CBR range).
     # v0.2.11 (2026-12-09): v0.2.10 + Waybeam's bitrate floor 64 kbit/s instead of 1000 (firmware #27; back to 1000 by
@@ -42,12 +45,12 @@ OWN = {
         "sensor": "imx335",
         "variant": "uhyliant",
         "channel": "pinned",
-        "build": "v0.2.12",
-        "version": "0.2.12-6da963b",
-        "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/v0.2.12/"
+        "build": "v0.2.13",
+        "version": "0.2.13-ed7dc9c",
+        "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/v0.2.13/"
         "uhiles.ssc30kq-nor-split.tgz",
-        "sha256": "6ba27d2f034f6af4dcfd69ef835035cabb9f90a5e4d9c8f28eb420f3d3655255",
-        "size": 6990971,
+        "sha256": "58c5c9d88209d2ae821455a46f98324af86cef79fc4563156a39b0fb9ab8ef17",
+        "size": 6992474,
     },
 }
 OWN_RELEASES = "/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/"
