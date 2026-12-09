@@ -459,9 +459,11 @@
   cause was «Вільне розміщення» allowing overlap. window_layout.py places every flight-screen window (zone, map, camera
   streams): new = top-right then down (zone bottom-right); a drop snaps to edges and neighbours (also while dragging),
   covered windows move aside (dropped right onto one = swap), no room = the drop goes to the nearest free place; resize
-  stops at a neighbour (maxWidth); area change / saved overlaps / no room = all smaller together, then tiled. Owner
-  then: «вільне розміщення не прибирати, просто прибрати накладання» → «Вільне розміщення» is back (free_drop): exactly
-  where and as big as dropped, no snapping; over another window = stops right next to it; neighbours never move.
+  stops at a neighbour (maxWidth); area change / saved overlaps / no room = all smaller together, then tiled.
+  «Розкладки вікон» REMOVED (owner 2026-12-09: «просто прибери вікно і все»; NOT released): LayoutsPanel.qml, its
+  side-panel tile, saved/ready layouts, «Як минулого разу» and «Вільне розміщення» (free_drop) gone; the station only
+  remembers the last session's windows (restoreSession) and places them itself. Changelog line: «Вікно «Розкладки
+  вікон» прибрано: станція сама запам’ятовує й розставляє вікна.»
 - OUR FIRMWARE IS «Uhiles» (owner, 2026-12-08; NOT released, goes with the next release): every text the operator
   sees says «Uhiles» («Uhiles 0.2.5 · перевірена», «Uhiles (тестова)» / «Офіційна OpenIPC» in «Додати», «Є нова прошивка
   Uhiles v0.2.5 · Оновити»: firmware_pin.OWN_NAME, update_for label). Firmware v0.2.5 (fpv-uhyliant-firmware #13):

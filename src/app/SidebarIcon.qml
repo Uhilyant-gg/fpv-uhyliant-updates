@@ -1,7 +1,7 @@
 import QtQuick
 
 // Small line icons of the side panel, drawn so they stay sharp at any size and in any color:
-// camera, USB camera, thermal camera, map, sound, layouts.
+// camera, USB camera, thermal camera, map, sound, zone.
 Canvas {
  id: icon
  property string kind: "main"
@@ -196,11 +196,6 @@ Canvas {
    ctx.beginPath(); ctx.arc(0.42 * s, 0.42 * s, 0.24 * s, 0, Math.PI * 2); ctx.stroke()
    ctx.beginPath(); ctx.moveTo(0.6 * s, 0.6 * s); ctx.lineTo(0.86 * s, 0.86 * s); ctx.stroke()
    ctx.beginPath(); ctx.moveTo(0.32 * s, 0.42 * s); ctx.lineTo(0.52 * s, 0.42 * s); ctx.moveTo(0.42 * s, 0.32 * s); ctx.lineTo(0.42 * s, 0.52 * s); ctx.stroke()
-  } else if (kind === "layouts") {
-   // A screen with two windows.
-   ctx.beginPath(); ctx.roundedRect(0.08 * s, 0.2 * s, 0.84 * s, 0.6 * s, 0.07 * s, 0.07 * s); ctx.stroke()
-   ctx.fillRect(0.56 * s, 0.3 * s, 0.26 * s, 0.16 * s)
-   ctx.globalAlpha = 0.6; ctx.fillRect(0.56 * s, 0.54 * s, 0.26 * s, 0.16 * s); ctx.globalAlpha = 1
   }
  }
 }
