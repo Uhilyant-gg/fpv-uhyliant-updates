@@ -45,7 +45,7 @@ BITRATE_STEPS = (100, 256, 512, 768, 1024, 1536, 2048, 2560, 3072, 4096, 6144)
 
 # Bitrate and frames go together (owner 2026-12-09, «А»): the most frames a bitrate carries at 720p in motion, from the
 # quality bench (tools/video_bench; shared note low-bitrate-100k-bench.md: 100 kbit/s holds only at ≤10 frames with
-# max QP 51, ~200 at 15, 30 frames from ~0.4 Mbit/s, 60 from 4). Below each limit at most that many frames; from
+# the highest max QP, ~200 at 15, 30 frames from ~0.4 Mbit/s, 60 from 4). Below each limit at most that many frames; from
 # FPS_HIGH_FROM_KBPS any. The camera's agent keeps the same table (uhagent.c fps_for_kbps): «Авто» there never lowers
 # the bitrate without lowering the frames; the station's sliders and preset fields follow it both ways.
 FPS_FOR_KBPS = ((200, 10), (400, 15), (4096, 30))

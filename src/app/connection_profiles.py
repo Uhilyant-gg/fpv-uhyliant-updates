@@ -135,7 +135,8 @@ class ConnectionStore:
             if addresses.get("pushCodec") in ("h264", "h265"):
                 clean["pushCodec"] = addresses["pushCodec"]
             payload = addresses.get("pushPayload")
-            if isinstance(payload, int) and not isinstance(payload, bool) and 96 <= payload <= 127:
+            # 98 is the camera's sound, never its video (a station before 2.1.3 could learn it: no picture at all).
+            if isinstance(payload, int) and not isinstance(payload, bool) and 96 <= payload <= 127 and payload != 98:
                 clean["pushPayload"] = payload
             if isinstance(addresses.get("pushConfigured"), str) and addresses["pushConfigured"].startswith("udp://"):
                 clean["pushConfigured"] = addresses["pushConfigured"]

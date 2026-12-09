@@ -303,7 +303,7 @@ def test_bitrate_and_frames_go_together_as_on_the_camera():
     pairs = ", ".join(f"{{{k}, {f}}}" for k, f in vp.FPS_FOR_KBPS[:-1])
     assert f"fps_for_kbps_tab[][2] = {{{pairs}, {{VP_FPS_HIGH_FROM, 30}}}}" in agent
     assert vp.FPS_FOR_KBPS[-1] == (vp.FPS_HIGH_FROM_KBPS, 30) and "#define VP_FPS_HIGH_FROM 4096" in agent
-    assert "#define VP_LOW_QP_BELOW 512" in agent and "#define VP_LOW_MAX_QP 51" in agent
+    assert "#define VP_LOW_QP_BELOW 512" in agent and "#define VP_LOW_MAX_QP 48" in agent
 
 
 def test_auto_limits_move_bitrate_and_frames_together(tmp_path):

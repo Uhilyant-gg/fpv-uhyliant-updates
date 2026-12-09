@@ -59,6 +59,27 @@ def test_jitter_is_zero_for_even_arrival_and_grows_for_uneven():
     assert uneven.window(2.0)["jitterMs"] > 20
 
 
+def test_ten_frames_a_second_with_the_sensors_clock_are_not_uneven():
+    """«Тести 2.1.2» («Мінімум», 10 к/с): «Відео приходить нерівно» with jitter 54–57 ms though the frames came every
+    100 ms. Waybeam steps the RTP time by the SENSOR's frame (3000 ticks at 30 fps) for each frame it sends, so at 10
+    frames a second its clock runs at a third of real time. Two packets a frame, as at 100 kbit/s."""
+    stats = RtpStats()
+    seq = 0
+    for frame in range(50):
+        for part in range(2):
+            stats.feed(packet(seq, frame * 3000, marker=part == 1), frame * 0.1 + part * 0.002)
+            seq += 1
+    assert stats.window(5.0)["jitterMs"] < 5, "even frames are even, whatever the camera's clock rate"
+    uneven = RtpStats()
+    seq = 0
+    for frame in range(50):
+        for part in range(2):
+            late = 0.04 if frame % 2 else 0.0
+            uneven.feed(packet(seq, frame * 3000, marker=part == 1), frame * 0.1 + late + part * 0.002)
+            seq += 1
+    assert uneven.window(5.0)["jitterMs"] > 15, "really uneven frames still count"
+
+
 def test_restarted_stream_is_noticed_by_its_new_source_id():
     stats = RtpStats()
     stats.feed(packet(1, ssrc=1), 0.0)

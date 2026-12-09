@@ -400,11 +400,11 @@ def run_ours_presets(t, devices, connections, agent):
     time.sleep(2.5)  # the station is silent
     t.check(
         # Our image v0.2.11+ lowers Waybeam's floor (1000 → 64) and names it: «Авто»'s lowest 100 is really 100,
-        # at 10 frames (bitrate and frames together, owner 2026-12-09 «А») and QP up to 51.
-        "станція мовчить 1,5 с: камера сама пішла на найнижче «Авто» — справді 100 кбіт/с · 10 к/с, QP до 51",
+        # at 10 frames (bitrate and frames together, owner 2026-12-09 «А») and QP up to 48 (the SSC30KQ driver's top).
+        "станція мовчить 1,5 с: камера сама пішла на найнижче «Авто» — справді 100 кбіт/с · 10 к/с, QP до 48",
         encoder().get("bitrate") == 100
         and encoder().get("fps") == 10
-        and encoder().get("max_qp") == 51
+        and encoder().get("max_qp") == 48
         and t.admin.state().get("runningKbps") == 100,
         (encoder(), t.admin.state().get("runningKbps"), t.admin.state().get("floorKbps")),
     )

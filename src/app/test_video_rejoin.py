@@ -206,3 +206,114 @@ def test_a_camera_that_never_answers_still_gets_a_picture_not_a_stuck_screen(cam
     shown = [n for n, hidden, _ in decoded if not hidden]
     assert shown, "never stuck: after JOIN_MAX_S the decoder's pictures are shown"
     assert shown[0] - JOIN_AT <= (rtp_relay.JOIN_MAX_S + 0.5) * 30
+
+
+# --- The flight start that never showed a picture (owner's drone, 2026-12-09, «Тести 2.1.2»: 4 of 5 starts) ----------
+# Uhiles' Waybeam sends the microphone's Opus (RTP type 98) in the video's own stream (type 97). The station learnt the
+# video's payload type from whatever packet came last on the port, often a sound packet: the player's SDP then said the
+# video was type 98, and FFmpeg's RTP demuxer drops every packet of another type, so the decoder never got one video
+# packet and «Відео приходить, але не показується · чекаю повного кадру» stayed for minutes.
+
+AUDIO = bytes([0xFC, 0xFF, 0xFE]) * 20  # an Opus-sized payload; FFmpeg must never see it as video
+
+
+def camera_with_sound(clip, loops=3):
+    """The camera's packets in order: the clip a few times over (its full frame with VPS/SPS/PPS at the start of each
+    loop, as when the station asks), every video frame (type 97) followed by two sound packets (type 98)."""
+    out, seq, aseq, n = [], 0, 0, 0
+    for _ in range(loops):
+        for nals in clip.frames:
+            pieces = [p for nal in nals for p in vcam.payload_pieces(nal, clip.codec)]
+            packets = []
+            for i, piece in enumerate(pieces):
+                packets.append(vcam.rtp_packet(piece, seq, n * 3000, i == len(pieces) - 1, 97, 0x55))
+                seq += 1
+            for _ in range(2):
+                packets.append(vcam.rtp_packet(AUDIO, aseq, aseq * 960, True, rtp_relay.AUDIO_PT, 0x66))
+                aseq += 1
+            out.append(packets)
+            n += 1
+    return out
+
+
+def start_flight(clip, tmp_path, stored_payload):
+    """The station's own way at «Почати політ»: the push port's relay (connections_runtime), the SDP it writes from what
+    it learnt, the player's opening (_join + _open), the camera streaming with sound. Decoded frames' lumas."""
+    from PySide6.QtCore import QObject, Signal
+
+    import connection_profiles as cp
+    from connections_runtime import ConnectionsRuntime
+
+    class Devices(QObject):
+        changed = Signal()
+        streamsChanged = Signal()
+        items = [{"id": "cam", "host": "127.0.0.1", "onboardingState": "ready"}]
+        streams = []
+        homeItems = items
+
+    listen = free_udp_port()
+    store = cp.ConnectionStore(tmp_path / "c.json")
+    store.save({"cam": {"pushPort": listen, "pushPayload": stored_payload, "pushCodec": "h265"}})
+    relays = []
+
+    def make_relay(port, forward, codec="h265"):
+        relay = rtp_relay.RtpRelay(port, forward, codec=codec, smoothing=False)
+        relays.append(relay)
+        return relay
+
+    rt = ConnectionsRuntime(
+        Devices(), store, prober=lambda h, p: None, run_async=False, listen=False, sdp_folder=tmp_path, relay=make_relay
+    )
+    source = rt.push_url_for({"id": "cam"})
+    assert relays and source
+    relay = relays[0]
+    camera = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    opened, decoded, container = threading.Event(), [], None
+
+    def send():
+        opened.wait(10)
+        time.sleep(0.2)  # FFmpeg's socket is listening by now
+        for packets in camera_with_sound(clip):
+            for p in packets:
+                camera.sendto(p, ("127.0.0.1", listen))
+            time.sleep(1 / 120)
+
+    sender = threading.Thread(target=send, daemon=True)
+    sender.start()
+    threading.Timer(0.5, opened.set).start()
+    try:
+        source = llp.LowLatencyPlayer._join(relay, source)
+        container, stream = llp.LowLatencyPlayer._open(source)
+        opened.set()
+        deadline = time.monotonic() + 6
+        for packet in container.demux(stream):
+            for frame in packet.decode():
+                decoded.append(frame.to_ndarray(format="gray").astype(float))
+            if not sender.is_alive() or time.monotonic() > deadline or len(decoded) >= 20:
+                break
+    except Exception:  # noqa: BLE001 - FFmpeg gives up (nothing it can read): no picture
+        pass
+    finally:
+        opened.set()
+        sender.join(10)
+        if container is not None:
+            container.close()
+        relay.stop()
+        camera.close()
+        rtp_relay.DAMAGE["listener"] = None
+    return decoded
+
+
+@pytest.mark.parametrize("stored_payload", [98, 97, None])
+def test_the_picture_comes_at_once_whatever_payload_type_the_station_learnt(camera_silent, tmp_path, stored_payload):
+    clip, clean = camera_silent
+    decoded = start_flight(clip, tmp_path, stored_payload)
+    assert len(decoded) >= 10, f"the picture comes (learnt type {stored_payload}; before the fix 98 = nothing at all)"
+    assert psnr(decoded[0], clean[0]) > 35, "from the camera's first full frame, clean"
+
+
+def test_a_sound_packet_never_teaches_the_video_payload_type():
+    video = vcam.rtp_packet(b"\x40\x01" + bytes(20), 1, 0, True, 97, 0x55)
+    sound = vcam.rtp_packet(AUDIO, 1, 0, True, rtp_relay.AUDIO_PT, 0x66)
+    assert pv.rtp_payload_type(video) == 97
+    assert pv.rtp_payload_type(sound) is None, "the microphone's type 98 is not the video's"

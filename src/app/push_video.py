@@ -87,12 +87,20 @@ def write_sdp(folder: Path, device_id: str, port: int, codec: str = "h265", payl
     return path
 
 
+# The camera's microphone (Opus) in the video's own stream (Uhiles' Waybeam, rtp_relay.AUDIO_PT): never the video's type.
+AUDIO_PAYLOAD = 98
+
+
 def rtp_payload_type(packet: bytes) -> int | None:
-    """Dynamic RTP payload type (96-127) of a packet, or None if it is not RTP version 2."""
+    """Dynamic RTP payload type (96-127) of a video packet, or None if it is not RTP version 2 or is the camera's sound.
+
+    Owner's drone, 2026-12-09 («Тести 2.1.2», 4 of 5 flight starts without a picture): the type was learnt from whatever
+    packet came last on the port, often a sound packet (98); the player's SDP then named the video 98 and FFmpeg dropped
+    every real video packet (97)."""
     if len(packet) < 12 or packet[0] >> 6 != 2:
         return None
     payload = packet[1] & 0x7F
-    return payload if 96 <= payload <= 127 else None
+    return payload if 96 <= payload <= 127 and payload != AUDIO_PAYLOAD else None
 
 
 def is_public_ipv4(value: str) -> bool:

@@ -124,6 +124,20 @@
   Now rtp_relay.FrameGate: after any damage (broken frame or join) the camera is asked for a full frame at once and
   every KEY_ASK_S 0.5 s until a whole one came (KEY_ASK_MAX_S 30 s); the screen waits for it (≤ FREEZE_MAX_S 1.5 s,
   join ≤ 3 s); HEAL_WAVES gone. test_rtp_relay: asked again until the full frame. Test day: no smear after loss.
+- NO PICTURE AFTER «ПОЧАТИ ПОЛІТ» («Тести 2.1.2», 4 of 5 starts stuck 2–5 min at «чекаю повного кадру»; NOT released):
+  NOT the encoder or FrameGate (the full frame came ≈0.5 s after each ask). Uhiles' Waybeam sends the microphone's Opus as
+  RTP type 98 in the video's stream (video = 97); the pre-flight listener (connections_runtime._drain) learnt the payload
+  type from the LAST packet it read, often sound → connections.json pushPayload 98 → the player's SDP named the video 98
+  → FFmpeg's RTP demuxer dropped every video packet (it takes one payload type). Started only with audio on (0.2.11).
+  Now: push_video.rtp_payload_type never takes 98; a stored 98 is dropped on load; the relay hands the video on with its
+  own fixed type (rtp_relay.FORWARD_PAYLOAD, 97 for H.265) and the SDP names that one. test_video_rejoin: the station's
+  own start (relay + SDP + FFmpeg, camera with sound) shows the first full frame for a learnt 98/97/none.
+  Also: «Мінімум» max QP 48 (the SSC30KQ driver mhal.ko takes CBR QP only in [12, 48]: 51 was refused, «Cbr invalid QP
+  set»; 48 = its default, so 720p does NOT hold 100 kbit/s — bench: 640×360 · 10 does; owner to decide the size);
+  jitter follows the camera's real clock (Waybeam steps RTP time by the SENSOR's 30-fps frame, at 10 fps its clock runs
+  at 1/3: false «Відео приходить нерівно» at 54–57 ms; RtpStats CLOCK_RATE_*). Follow-up: Waybeam's timestamps should
+  follow video0.fps (firmware), else the frame pacer/recording see a 3× slow clock at 10 fps.
+  Changelog line: «Відео після «Почати політ» з’являється одразу: станція більше не плутає звук камери з відео.»
 - SMEAR WITH 0 % LOSS (owner 2026-12-09 18:08, 2.1.1, «Мінімум» ~1 Mbit/s; NOT released): packets were lost INSIDE
   the PC: rtp_relay forwards to FFmpeg over loopback UDP, FFmpeg's own receive buffer is 384 KB, the station froze
   up to 2.4 s (recorder guiLagMs/decodeMaxMs) → Windows dropped packets nobody counted, the decoder lost its

@@ -145,7 +145,8 @@ LIVE = {
     "video0.fps": lambda t: _int(t, 1, 120),
     "video0.gop_size": _gop,
     "video0.size": _size,
-    "video0.max_qp": lambda t: _int(t, 0, 51),
+    # The SSC30KQ's driver takes CBR QP only in [12, 48] (0 = its default): Waybeam answers an error for 51.
+    "video0.max_qp": lambda t: _int(t, 0, 48),
     "video0.min_qp": lambda t: _int(t, 0, 51),
     "isp.shutter_max_us": lambda t: _int(t, 0, 1000000),
     "audio.mute": lambda t: {"true": True, "false": False}[str(t).lower()],

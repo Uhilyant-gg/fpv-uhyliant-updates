@@ -1660,7 +1660,8 @@ def test_no_fc_strips_the_port_and_the_controls_from_the_config(tmp_path):
 
 def test_auto_never_lowers_the_bitrate_without_lowering_the_frames(tmp_path, agent_binary):
     """Owner 2026-12-09 («А»): «Авто» down to 100 kbit/s at 720p, the frames following the station's table
-    (video_presets.FPS_FOR_KBPS: <200 → 10, <400 → 15, <4096 → 30); under 512 kbit/s the encoder may use QP 51."""
+    (video_presets.FPS_FOR_KBPS: <200 → 10, <400 → 15, <4096 → 30); under 512 kbit/s the encoder may use its highest QP
+    the driver takes (48 on the SSC30KQ: 51 was refused, «Тести 2.1.2»)."""
     import zlib
 
     import video_presets as vp
@@ -1695,9 +1696,11 @@ def test_auto_never_lowers_the_bitrate_without_lowering_the_frames(tmp_path, age
                 fps = value
             elif key == "video0.bitrate":
                 assert vp.fps_fits(value, fps), (value, fps, waybeam.log)
-        assert waybeam.values["video0.max_qp"] == 51, "under 512 kbit/s the encoder may use its highest QP"
+        assert (
+            waybeam.values["video0.max_qp"] == 48
+        ), "under 512 kbit/s the encoder may use the highest QP its driver takes"
         first_low = next(i for i, (k, v) in enumerate(waybeam.log) if k == "video0.bitrate" and v < 512)
-        assert ("video0.max_qp", 51) in waybeam.log[:first_low], "set before the bitrate goes down"
+        assert ("video0.max_qp", 48) in waybeam.log[:first_low], "set before the bitrate goes down"
         # A preset over 512 kbit/s gives the driver its own ceiling back.
         seq[0] += 1
         sock.sendto(ca.build_status_request(seq[0], 0, KEY, video={"number": 6, "report": {}}), addr)
