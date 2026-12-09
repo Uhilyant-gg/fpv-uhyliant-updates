@@ -80,6 +80,7 @@
 #include <sys/select.h>
 #include <sys/socket.h>
 #include <sys/time.h>
+#include <sys/uio.h>
 #include <termios.h>
 #include <time.h>
 #include <unistd.h>
@@ -93,6 +94,7 @@
 #define KEY_LEN 16
 #define MAC_LEN 16
 #define TICK_MS 20
+#define IDLE_TICK_MS 50 /* the loop's clock with no controls and no spares (only the video counted) */
 #define FC_CHUNK 1200   /* bytes of the flight controller's data in one packet */
 #define FC_FLUSH_MS 10  /* the bytes read go out at least this often (fewer, bigger packets) */
 #define FC_IDLE_MS 3000 /* no status request asking for the data this long: the port is let go */
@@ -141,6 +143,12 @@ static int64_t now_ms(void) {
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
     return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+static int64_t now_us(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (int64_t)t.tv_sec * 1000000 + t.tv_nsec / 1000;
 }
 
 static int hexval(char c) {
@@ -383,6 +391,9 @@ static uint32_t uptime_s = 0;
  * with ~40 % of the CPU idle. Sent as a line «uh_cpu_busy_pct N» after the /metrics lines (old stations skip it). */
 static int cpu_busy = -1;
 static int metrics_ok = 0;
+/* No /metrics there (Waybeam answers 404): asked again only this rarely, not every second (each ask is a TCP
+ * connection the encoder serves; real SSC30KQ 2026-12-09: the agent took 11 % of the CPU). */
+#define METRICS_RETRY_S 60
 static char metrics_text[METRICS_MAX + 1] = "";
 
 static void read_temp(void) {
@@ -493,9 +504,14 @@ static void update_video_kbps(void) {
 static void read_metrics(void) {
     static char buf[65536];
     char kept[METRICS_MAX + 1] = "", *text;
+    static int64_t next_ms = 0;
     size_t used = 0;
-    int ok = 0;
-    if (http_get(metrics_host, metrics_port, "/metrics", buf, sizeof buf, 400, &text) == 200) {
+    int ok = 0, status = 0;
+    if (now_ms() >= next_ms) {
+        status = http_get(metrics_host, metrics_port, "/metrics", buf, sizeof buf, 400, &text);
+        if (status != 200) next_ms = now_ms() + METRICS_RETRY_S * 1000;
+    }
+    if (status == 200) {
         char *save = NULL;
         for (char *line = strtok_r(text, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
             size_t len = strcspn(line, "\r");
@@ -811,8 +827,15 @@ static int fec_flows_live(int64_t now) {
     return n;
 }
 
-/* Only outgoing UDP that looks like RTP video (version 2, a dynamic payload type), never ZeroTier's own. */
-static int fec_open_watch(void) {
+/* Only outgoing UDP that looks like RTP video (version 2, a dynamic payload type), never ZeroTier's own. While no
+ * spares are wanted the video is only counted (watch=1): the kernel then keeps just the packet's headers
+ * (WATCH_HEAD bytes, the lengths are in the IP header) and the agent takes them in batches every tick instead of
+ * waking for every packet. With spares the whole packet, read at once. */
+#define WATCH_HEAD 128
+#define WATCH_FULL 2048
+static int watch_full = -1;  /* what the filter on fec_sock keeps now: 1 whole packets, 0 headers only */
+
+static int fec_filter(int s, int full) {
     static struct sock_filter code[] = {
         BPF_STMT(BPF_LD | BPF_W | BPF_ABS, SKF_AD_OFF + SKF_AD_PKTTYPE),
         BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, PACKET_OUTGOING, 0, 31),
@@ -848,13 +871,23 @@ static int fec_open_watch(void) {
         BPF_STMT(BPF_LD | BPF_B | BPF_ABS, 49),
         BPF_STMT(BPF_ALU | BPF_AND | BPF_K, 0x7F),
         BPF_JUMP(BPF_JMP | BPF_JGE | BPF_K, 96, 0, 1),
-        BPF_STMT(BPF_RET | BPF_K, 2048), /* 32: accept */
-        BPF_STMT(BPF_RET | BPF_K, 0),    /* 33: drop */
+        BPF_STMT(BPF_RET | BPF_K, WATCH_FULL), /* 32: accept (how many bytes: set below) */
+        BPF_STMT(BPF_RET | BPF_K, 0),          /* 33: drop */
     };
+    code[32].k = full ? WATCH_FULL : WATCH_HEAD;
     struct sock_fprog prog = {sizeof code / sizeof code[0], code};
+    return setsockopt(s, SOL_SOCKET, SO_ATTACH_FILTER, &prog, sizeof prog);
+}
+
+static int fec_open_watch(int full) {
     int s = socket(AF_PACKET, SOCK_DGRAM | SOCK_NONBLOCK, htons(ETH_P_ALL));
     if (s < 0) return -1;
-    if (setsockopt(s, SOL_SOCKET, SO_ATTACH_FILTER, &prog, sizeof prog) < 0) { close(s); return -1; }
+    if (fec_filter(s, full) < 0) { close(s); return -1; }
+    /* Room for a tick of video while it is only counted (a packet's memory counts whole, even cut to its headers). */
+    int room = 1 << 19;
+    if (setsockopt(s, SOL_SOCKET, SO_RCVBUFFORCE, &room, sizeof room) < 0)
+        setsockopt(s, SOL_SOCKET, SO_RCVBUF, &room, sizeof room);
+    watch_full = full;
     return s;
 }
 
@@ -874,11 +907,61 @@ static void fec_set(int pct) {
     fec_pct = pct;
     if (fec_test_port) return;  /* tests: the test socket stays open */
     if (pct > 0 && fec_sock < 0) {
-        fec_sock = fec_open_watch();
+        fec_sock = fec_open_watch(1);
         fec_open_senders();
     } else if (pct == 0 && fec_sock >= 0 && !watch_always) {
         close(fec_sock);
         fec_sock = -1;
+    } else if (fec_sock >= 0 && watch_full != (pct > 0)) {
+        if (pct > 0) fec_open_senders();
+        if (fec_filter(fec_sock, pct > 0) == 0) watch_full = pct > 0;
+    }
+}
+
+/* The UDP payload's length from the IP header (the kernel may have kept only the headers): -1 not IPv4/6 UDP. */
+static int udp_payload(const uint8_t *b, int n, int v6) {
+    if (!v6) {
+        if (n < 28 || (b[0] >> 4) != 4 || b[9] != 17) return -1;
+        int ihl = (b[0] & 0x0F) * 4, total = b[2] << 8 | b[3];
+        return n < ihl + 8 || total < ihl + 8 ? -1 : total - ihl - 8;
+    }
+    if (n < 48 || (b[0] >> 4) != 6 || b[6] != 17) return -1;
+    int plen = b[4] << 8 | b[5];
+    return plen < 8 ? -1 : plen - 8;
+}
+
+/* Only counting (no spares wanted): everything the socket holds, in batches, headers only. Called every tick. */
+static void watch_drain(void) {
+    enum { BATCH = 32 };
+    static uint8_t head[BATCH][WATCH_HEAD];
+    struct iovec iov[BATCH];
+    struct mmsghdr m[BATCH];
+    struct sockaddr_ll from[BATCH];
+    for (int round = 0; round < 64; round++) {
+        memset(m, 0, sizeof m);
+        for (int i = 0; i < BATCH; i++) {
+            iov[i].iov_base = head[i];
+            iov[i].iov_len = WATCH_HEAD;
+            m[i].msg_hdr.msg_iov = &iov[i];
+            m[i].msg_hdr.msg_iovlen = 1;
+            if (!fec_test_port) {
+                m[i].msg_hdr.msg_name = &from[i];
+                m[i].msg_hdr.msg_namelen = sizeof from[i];
+            }
+        }
+        /* MSG_TRUNC: a plain UDP socket (tests) says the whole length even when only the start fits. */
+        int got = recvmmsg(fec_sock, m, BATCH, MSG_DONTWAIT | MSG_TRUNC, NULL);
+        if (got <= 0) return;
+        for (int i = 0; i < got; i++) {
+            int n = (int)m[i].msg_len;
+            if (fec_test_port) { count_video(n); continue; }
+            if (from[i].sll_pkttype != PACKET_OUTGOING) continue;
+            int v6 = ntohs(from[i].sll_protocol) == ETH_P_IPV6;
+            if (!v6 && ntohs(from[i].sll_protocol) != ETH_P_IP) continue;
+            int len = udp_payload(head[i], n < WATCH_HEAD ? n : WATCH_HEAD, v6);
+            if (len >= 0) count_video(len);
+        }
+        if (got < BATCH) return;
     }
 }
 
@@ -900,19 +983,17 @@ static void fec_read(int64_t now) {
         int n = (int)recvfrom(fec_sock, b, sizeof b, MSG_DONTWAIT, (struct sockaddr *)&from, &fl);
         if (n <= 0) return;
         if (from.sll_pkttype != PACKET_OUTGOING) continue;
-        if (ntohs(from.sll_protocol) == ETH_P_IP && n >= 20 && (b[0] >> 4) == 4 && b[9] == 17) {
-            int ihl = (b[0] & 0x0F) * 4;
-            if (n < ihl + 8) continue;
-            const uint8_t *u = b + ihl;
-            count_video(n - ihl - 8);
-            if (!fec_pct) continue;
-            fec_packet(0, b + 12, b + 16, (uint16_t)(u[0] << 8 | u[1]), (uint16_t)(u[2] << 8 | u[3]), u + 8, n - ihl - 8, now);
-        } else if (ntohs(from.sll_protocol) == ETH_P_IPV6 && n >= 48 && (b[0] >> 4) == 6 && b[6] == 17) {
-            const uint8_t *u = b + 40;
-            count_video(n - 48);
-            if (!fec_pct) continue;
-            fec_packet(1, b + 8, b + 24, (uint16_t)(u[0] << 8 | u[1]), (uint16_t)(u[2] << 8 | u[3]), u + 8, n - 48, now);
-        }
+        int v6 = ntohs(from.sll_protocol) == ETH_P_IPV6;
+        if (!v6 && ntohs(from.sll_protocol) != ETH_P_IP) continue;
+        int len = udp_payload(b, n, v6);
+        if (len < 0) continue;
+        count_video(len);
+        int ihl = v6 ? 40 : (b[0] & 0x0F) * 4;
+        /* Kept before the spares were wanted (headers only): counted, never protected. */
+        if (!fec_pct || n < ihl + 8 + len) continue;
+        const uint8_t *u = b + ihl;
+        fec_packet(v6, v6 ? b + 8 : b + 12, v6 ? b + 24 : b + 16, (uint16_t)(u[0] << 8 | u[1]),
+                   (uint16_t)(u[2] << 8 | u[3]), u + 8, len, now);
     }
 }
 
@@ -931,7 +1012,7 @@ static int fec_start(void) {
     int pct = fec_pct;
     fec_pct = -1;
     fec_set(pct);
-    if (watch_always && fec_sock < 0) fec_sock = fec_open_watch();
+    if (watch_always && fec_sock < 0) fec_sock = fec_open_watch(0);
     return 0;
 }
 
@@ -943,7 +1024,7 @@ static struct sockaddr_storage fc_to; /* where the data go: the station's addres
 static socklen_t fc_tolen = 0;
 static uint8_t fc_buf[FC_CHUNK];
 static int fc_len = 0;
-static int64_t fc_first_ms = 0;
+static int64_t fc_first_ms = 0, fc_next_ms = 0;
 static uint32_t fc_seq = 0, fc_bytes = 0, fc_packets = 0, fc_asks = 0, fc_refused = 0;
 static int64_t fc_ask_window_ms = 0;
 static int fc_ask_in_window = 0;
@@ -983,6 +1064,13 @@ static int fc_reading(int64_t now) {
     return fc_want && port[0] && fc_want_ms >= 0 && now - fc_want_ms <= FC_IDLE_MS;
 }
 
+/* The port is read on a clock, every FC_FLUSH_MS, everything it gathered in one read, and sent as one piece (a byte
+ * waits at most FC_FLUSH_MS, as before). Woken by the port for every byte instead, the agent spent most of its time in
+ * the kernel (real SSC30KQ 2026-12-09: Betaflight's OSD at 3.3 KB/s, the agent 11 % of the CPU). */
+static int fc_watch(int64_t now) {
+    return fc_reading(now) && fc_fd >= 0 && !fc_speed_bad;
+}
+
 /* Opens the port while the station asks for the data (or for the channels); lets it go when neither is wanted. */
 static void fc_keep(int sock, int64_t now) {
     int want = fc_reading(now);
@@ -997,15 +1085,17 @@ static void fc_keep(int sock, int64_t now) {
 
 static void fc_read(int sock, int64_t now) {
     if (fc_fd < 0 || fc_speed_bad) return;
-    while (fc_len < FC_CHUNK) {
-        ssize_t n = read(fc_fd, fc_buf + fc_len, (size_t)(FC_CHUNK - fc_len));
+    for (;;) {
+        size_t room = (size_t)(FC_CHUNK - fc_len);
+        ssize_t n = read(fc_fd, fc_buf + fc_len, room);
         if (n < 0 && (errno == EAGAIN || errno == EINTR)) break;
         if (n <= 0) { close(fc_fd); fc_fd = -1; break; }  /* gone (or hung up): opened again when wanted */
         if (!fc_len) fc_first_ms = now;
         fc_len += (int)n;
         fc_bytes += (uint32_t)n;
+        if ((size_t)n < room) break;  /* a tty gives all it has at once: no second read just to hear «nothing» */
+        fc_flush(sock);               /* a full piece: out, and read on */
     }
-    if (fc_len >= FC_CHUNK) fc_flush(sock);
 }
 
 /* The station's MSP questions: each id checked against the read-only list; the frame is built here, no payload. */
@@ -1642,23 +1732,20 @@ int main(int argc, char **argv) {
     if (fec_start() < 0) { perror("uhagent: fec"); return 3; }
     int64_t next = now_ms();
     for (;;) {
-        int64_t now = now_ms();
-        int wait = (int)(next - now);
-        if (fc_len && fc_first_ms + FC_FLUSH_MS - now < wait) wait = (int)(fc_first_ms + FC_FLUSH_MS - now);
+        /* Slept to the microsecond: a wait cut to whole milliseconds woke the loop several times a tick for nothing. */
+        int64_t due = next;
+        if (fc_watch(now_ms()) && fc_next_ms < due) due = fc_next_ms;
+        int64_t wait = due * 1000 - now_us();
         if (wait < 0) wait = 0;
-        struct timeval tv = {wait / 1000, (wait % 1000) * 1000};
+        struct timeval tv = {(time_t)(wait / 1000000), (suseconds_t)(wait % 1000000)};
+        int64_t now = now_ms();
         fd_set rd;
         FD_ZERO(&rd);
         FD_SET(sock, &rd);
         int top = sock;
-        if (fec_sock >= 0) {
+        if (fec_sock >= 0 && fec_pct > 0) {  /* spares: each packet at once; only counting: every tick */
             FD_SET(fec_sock, &rd);
             if (fec_sock > top) top = fec_sock;
-        }
-        int fc_in = fc_reading(now) && fc_fd >= 0 && !fc_speed_bad;
-        if (fc_in) {
-            FD_SET(fc_fd, &rd);
-            if (fc_fd > top) top = fc_fd;
         }
         if (select(top + 1, &rd, NULL, NULL, &tv) > 0) {
             if (FD_ISSET(sock, &rd)) {
@@ -1668,16 +1755,25 @@ int main(int argc, char **argv) {
                 int n = (int)recvfrom(sock, b, sizeof b, 0, (struct sockaddr *)&from, &fl);
                 if (n > 0) handle(sock, b, n, &from, fl);
             }
-            if (fec_sock >= 0 && FD_ISSET(fec_sock, &rd)) fec_read(now_ms());
-            if (fc_in && fc_fd >= 0 && FD_ISSET(fc_fd, &rd)) fc_read(sock, now_ms());
+            if (fec_sock >= 0 && fec_pct > 0 && FD_ISSET(fec_sock, &rd)) fec_read(now_ms());
         }
         now = now_ms();
         fec_tick(now);
-        if (fc_len && now - fc_first_ms >= FC_FLUSH_MS) fc_flush(sock);
+        if (fc_watch(now) && now >= fc_next_ms) {
+            fc_read(sock, now);
+            fc_flush(sock);
+            fc_next_ms += FC_FLUSH_MS;
+            if (fc_next_ms <= now) fc_next_ms = now + FC_FLUSH_MS;
+        } else if (fc_len && now - fc_first_ms >= FC_FLUSH_MS) {
+            fc_flush(sock);
+        }
         if (fc_fd >= 0 && !fc_reading(now)) fc_keep(sock, now);
         if (now < next) continue;
-        next += TICK_MS;
-        if (next < now) next = now + TICK_MS;
+        /* 50 times a second only while the channels may go out or the spares' groups need closing; else 20. */
+        int tick = control || fec_pct > 0 ? TICK_MS : IDLE_TICK_MS;
+        next += tick;
+        if (next < now) next = now + tick;
+        if (fec_sock >= 0 && fec_pct <= 0) watch_drain();
         int st = state_at(now);
         const uint16_t *out = NULL;
         int n = 0;
