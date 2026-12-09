@@ -102,6 +102,7 @@ def summarize(samples: list[dict], events: list[dict], started: str, ended: str,
         "outages": verdict["outages"],
         "longestOutageS": verdict["longestOutageS"],
         "lostS": verdict["noVideoS"],
+        "videoNever": verdict["videoNever"],
         "fpsAvg": round(sum(fps) / len(fps), 1) if fps else None,
         "fpsMin": min(fps) if fps else None,
         "latencyMaxMs": max(latency) if latency else None,
@@ -560,6 +561,8 @@ class BlackBoxRuntime(QObject):
         if self._log is not None and kind in ("lost", "back"):
             data = dict(data or {})
             text = "Камера не відповідає" if kind == "lost" else "Камера знову відповідає"
+            if kind == "back" and data.get("unseen"):
+                text = "Камера перезапустилась"  # told only by its uptime: nobody saw it gone (no agent)
             self._log.event(f"{text}: {data.get('host', '')}", f"camera-{kind}", data)
 
     @Slot("QVariantList")

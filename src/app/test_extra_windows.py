@@ -372,7 +372,10 @@ def test_the_last_session_comes_back_after_a_restart(tmp_path):
     before = shown(rt)
     again = restart(tmp_path)
     assert again.openCount == 0, "nothing opens before the flight screen"
+    told = []
+    again.changed.connect(lambda: told.append(1))
     assert again.restoreSession() == 3
+    assert len(told) == 1, "QML told once for the whole session, not once a window (2.1.2: ~420 ms at a start)"
     assert shown(again) == before
     assert again.restoreSession() == 0, "already open: nothing twice"
 

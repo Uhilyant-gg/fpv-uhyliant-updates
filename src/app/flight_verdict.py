@@ -14,7 +14,10 @@ paused («⏸ втрати»). Loss the spares repaired is no problem for the pi
 The video lost while the flight screen closes is not counted when the drone was known disarmed (the battery was
 unplugged after landing); with no flight controller it is told as «наприкінці» (amber), never red. A camera that
 vanished (camera_blackbox «Камера зникла») is always told, red, at the end too (2026-12-09: a camera hung 6 minutes
-before the exit and the summary said nothing).
+before the exit and the summary said nothing). A camera that came back restarted with no «Камера зникла» in this
+flight (it vanished before «Почати політ», or no agent answered, so only its uptime told the restart) is a cause too
+(2026-12-09 22:53: the watchdog restart at 22:54 was missing). A flight that never had video counts its whole length
+without video («Без відео 0 с» said the opposite).
 
 An outage while the station itself stalled (its screen thread stood still ≥ GUI_FREEZE_MS: the recorder's guiLagMs,
 else a late 1-s sample) is the station's, not the camera's (2026-12-09: «камера не давала повного кадру» while the
@@ -173,6 +176,28 @@ def _run_code_cause(run: dict, outage_events: list[dict]) -> str:
     return lower_first(texts[-1]) if texts else UNKNOWN_CAUSE
 
 
+def _camera_events(events: list[dict]) -> list[dict]:
+    """«Камера зникла» events that count, each with the camera's restart that came back without one (a camera lost
+    before the flight began, or a restart seen only by its uptime): ordered by time. Expected ones (the station's own
+    «Перезавантажити», an update) are no failure."""
+    pending: dict[str, bool] = {}  # host -> a «Камера зникла» waits for its «back»
+    found = []
+    for event in sorted(events, key=lambda e: _number(e.get("t")) or 0.0):
+        kind = event.get("kind")
+        data = event.get("data") or {}
+        host = str(data.get("host") or "")
+        if kind == "camera-lost":
+            pending[host] = True
+            if not data.get("expected"):
+                found.append(event)
+        elif kind == "camera-back":
+            if pending.pop(host, False):
+                continue
+            if data.get("restarted") and not data.get("expected"):
+                found.append(event)
+    return found
+
+
 def _camera_cause(lost: dict, events: list[dict]) -> str:
     back = next(
         (
@@ -258,12 +283,12 @@ def _pct(value: float) -> str:
 
 
 def build(samples: list[dict], events: list[dict], started: str, duration: float) -> dict:
-    """{level, title, causes: [{time, text, level}], noVideoS, outages, longestOutageS, notice}."""
+    """{level, title, causes: [{time, text, level}], noVideoS, videoNever, outages, longestOutageS, notice}."""
     runs, trailing, seen = outage_runs(samples)
     armed = [s["armed"] for s in samples if isinstance(s.get("armed"), bool)]
     last_armed = armed[-1] if armed else None
     # A camera the station itself restarted (an update, «Перезавантажити») is no failure.
-    camera_lost = [e for e in events if e.get("kind") == "camera-lost" and not (e.get("data") or {}).get("expected")]
+    camera_lost = _camera_events(events)
     outage_events = [e for e in events if e.get("kind") == "outage"]
     stalls = gui_stalls(samples)
     used: set[int] = set()
@@ -322,7 +347,8 @@ def build(samples: list[dict], events: list[dict], started: str, duration: float
     for i, event in enumerate(camera_lost):  # the camera went silent while the video still came (another camera)
         if i not in used:
             add(_camera_cause(event, events), _number(event.get("t")) or 0.0, _event_clock(event, started), LEVEL_BAD)
-    if not seen and samples and duration >= RED_NO_VIDEO_S:
+    never = not seen and bool(samples) and duration >= RED_NO_VIDEO_S
+    if never:
         add("відео так і не з’явилось", 0.0, _clock_at(started, 0), LEVEL_BAD)
     for stretch in _disturbed(samples):
         text = "канал не встигав, картинка зупинялась"
@@ -362,7 +388,7 @@ def build(samples: list[dict], events: list[dict], started: str, duration: float
         if details:
             line += " (" + ", ".join(details) + ")"
         causes.append({"time": group["time"], "text": line, "level": group["level"]})
-    no_video = sum(counted)
+    no_video = round(float(duration)) if never else sum(counted)
     level = LEVEL_OK
     if causes:
         level = LEVEL_WARN
@@ -373,6 +399,7 @@ def build(samples: list[dict], events: list[dict], started: str, duration: float
         "title": TITLES[level],
         "causes": causes,
         "noVideoS": no_video,
+        "videoNever": never,
         "outages": len(counted),
         "longestOutageS": max(counted) if counted else 0,
         "notice": f"Політ {short_duration(duration)} · без проблем",
@@ -384,12 +411,16 @@ def tiles(summary: dict) -> list[dict]:
     fps_avg, fps_min = summary.get("fpsAvg"), summary.get("fpsMin")
     latency = summary.get("latencyMaxMs")
     no_video = summary.get("lostS", 0) or 0
+    if summary.get("videoNever"):
+        hint = "відео не було весь політ"
+    else:
+        hint = "" if not no_video else times_word(int(summary.get("outages") or 0)).replace("раз", "обрив", 1)
     return [
         {"label": "Тривалість", "value": short_duration(summary.get("durationS", 0)), "hint": ""},
         {
             "label": "Без відео",
             "value": short_duration(no_video),
-            "hint": "" if not no_video else times_word(int(summary.get("outages") or 0)).replace("раз", "обрив", 1),
+            "hint": hint,
         },
         {
             "label": "Кадри",

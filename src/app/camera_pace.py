@@ -42,6 +42,12 @@ def note_uptime(host: str, seconds) -> None:
         _heard[host] = now
 
 
+def booted_all() -> dict[str, float]:
+    """host → clock() of its boot, as last told (camera_blackbox sees a restart no agent told: the boot moved on)."""
+    with _lock:
+        return dict(_booted)
+
+
 def needs_look(host: str) -> bool:
     """Nothing told the camera's uptime lately: a login reads it once."""
     with _lock:

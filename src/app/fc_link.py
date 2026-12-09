@@ -68,6 +68,11 @@ SURVEY_EVERY_S = 600  # a camera whose flight controller was not found is looked
 SURVEY_TICK_MS = 30000
 ROUTE_TICK_MS = 1000  # how often the station looks whether the data should come through the agent or SSH
 READER_WAIT_MS = 30000  # the SSH reader could not set the port's speed yet (WAIT_CODE): tried again after this
+# … unless the camera's agent answers (2.1.2 on the owner's drone, 2026-12-09: a login every 30 s the whole flight while
+# the camera's load stayed 12, each one only to hear «wait»): its own uptime and load tell when the camera has settled,
+# so the reader logs in again only then, at least CALM_RETRY_S after the last try, or after WAIT_MAX_S at the latest.
+CALM_RETRY_S = 120
+WAIT_MAX_S = 600
 AGENT_GRACE_S = 6.0  # through the agent and it cannot give the data this long: the SSH reader instead
 VARIANTS = {"BTFL": "Betaflight", "INAV": "INAV", "ARDU": "ArduPilot", "EMUF": "EmuFlight"}
 AUTOPILOTS = {3: "ArduPilot", 12: "PX4"}
@@ -531,6 +536,10 @@ class FcLinkRuntime(QObject):
         self._route_timer = QTimer(self)
         self._route_timer.setInterval(ROUTE_TICK_MS)
         self._route_timer.timeout.connect(self._check_route)
+        self._waited_at = None  # the SSH reader's last try had to wait (WAIT_CODE): when
+        self._calm_timer = QTimer(self)  # while it waits and the agent answers: no login until the camera is calm
+        self._calm_timer.setInterval(ROUTE_TICK_MS)
+        self._calm_timer.timeout.connect(self._after_wait)
 
     def use_agent(self, agent):
         """The camera agent (protocol v5) brings the flight controller's data when it can; SSH otherwise."""
@@ -1137,9 +1146,47 @@ class FcLinkRuntime(QObject):
         wait, self._reader_wait = self._reader_wait, False
         if self._active and wait:
             # The port's speed has to change and the camera is young or busy: not a login every 3 s meanwhile.
-            QTimer.singleShot(READER_WAIT_MS, self._start)
+            self._waited_at = self._clock()
+            if self._agent_report():
+                self._calm_timer.start()  # the agent tells when the camera is calm: no login to ask it
+            else:
+                QTimer.singleShot(READER_WAIT_MS, self._start)
         elif self._active:
             self._retry.start()
+
+    def _agent_report(self) -> dict:
+        agent = self._agent
+        if agent is None:
+            return {}
+        try:
+            return dict(agent.report_for(self._device()) or {})
+        except Exception:  # noqa: BLE001 - no report: the camera itself says it, as before
+            return {}
+
+    def _after_wait(self):
+        """Every second while the SSH reader waits for a calm camera and the agent answers: start again when the agent
+        can read the port itself, or the camera has settled (its uptime and load, as the agent says them), or after
+        WAIT_MAX_S anyway. The agent gone silent: the old 30-s retry."""
+        if not self._active or self._waited_at is None:
+            self._calm_timer.stop()
+            return
+        since = self._clock() - self._waited_at
+        report = self._agent_report()
+        if not report:
+            ready = since >= READER_WAIT_MS / 1000
+        else:
+            uptime, load = report.get("uptimeS"), report.get("load")
+            calm = (
+                isinstance(uptime, (int, float))
+                and isinstance(load, (int, float))
+                and uptime >= SETTLE_S
+                and load < BUSY_LOAD
+            )
+            ready = self._agent_can(self._link()) or (calm and since >= CALM_RETRY_S) or since >= WAIT_MAX_S
+        if ready:
+            self._calm_timer.stop()
+            self._waited_at = None
+            self._start()
 
     def _close(self):
         self._poll.stop()
@@ -1161,6 +1208,8 @@ class FcLinkRuntime(QObject):
     def _stop(self):
         self._generation += 1
         self._retry.stop()
+        self._calm_timer.stop()
+        self._waited_at = None
         self._close()
         if self._state in ("streaming", "waiting"):
             self._state = "idle"

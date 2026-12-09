@@ -238,6 +238,14 @@ assert any('«додому» не повернеться' in str(o.property('tex
 props['preflightCheck']._v['problems'] = []
 props['preflightCheck'].changed.emit(); app.processEvents()
 assert (hw.property('level'), ln.property('level')) == before, 'cleared: the blocks show their own state again'
+# The Starlink block's hint reads the block's own «safety» (2.1.2: «ReferenceError: safety is not defined»).
+_sl_block = child(bar, 'flightBarStarlinkStatus')
+props['starlinkDish']._v['safety'] = {'blocked': True, 'text': 'Антена оновлюється', 'short': 'оновлення', 'progress': 40}
+props['starlinkDish'].changed.emit(); app.processEvents()
+assert any(str(o.property('text') or '').startswith('Антена оновлюється: зліт заборонено.')
+           for o in _sl_block.findChildren(QObject)), 'the dish blocking the take-off is in its hint'
+props['starlinkDish']._v['safety'] = {'blocked': False, 'text': '', 'progress': 0}
+props['starlinkDish'].changed.emit(); app.processEvents()
 # «Заборона арму» (owner, 2026-12-08): a critical problem = red «Обладнання» with the reason.
 props['armBlock']._v['reason'] = 'відео втрачено'
 props['armBlock'].changed.emit(); app.processEvents()
@@ -546,6 +554,7 @@ def test_flight_bar_link_graph_and_panels():
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "ok" in result.stdout
+    assert "ReferenceError" not in result.stderr, result.stderr
 
 
 HOVER = r"""

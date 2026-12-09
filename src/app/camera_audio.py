@@ -26,7 +26,7 @@ import threading
 import time
 from pathlib import Path
 
-from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
+from PySide6.QtCore import Property, QObject, QThread, QTimer, Signal, Slot
 
 import firmware_pin
 from json_store import read_json, write_json_atomic
@@ -43,6 +43,12 @@ SILENT_CAMERA_S = 5.0  # video comes, no sound this long = the camera sends none
 ATTACH_MS = 500  # how often the active camera's relay is looked at (it comes and goes with the flight)
 LEVEL_FLOOR_DB = -60.0
 LEVEL_EVERY_S = 0.1  # the meter moves at most 10×/s
+# Pure digital silence this long = the camera has no microphone (2.1.2, 2026-12-09: the owner's board has none, Waybeam
+# still sends Opus of zeros; the tile showed and «Звук» never said why it was quiet). A real microphone's own noise is
+# far above SILENT_PEAK (−78 dBFS), even in a quiet room. Real sound brings the tile back at once.
+SILENCE_S = 10.0
+SILENT_PEAK = 4
+SILENT_TEXT = "камера шле тишу — мабуть, немає мікрофона"
 
 
 def parse(packet: bytes):
@@ -85,16 +91,21 @@ def pyav_decoder():
     return decode
 
 
-def level_db(pcm: bytes) -> float:
-    """The loudest sample of a piece of sound, in dB of full scale (LEVEL_FLOOR_DB for silence)."""
-    import math
-
+def peak(pcm: bytes) -> int:
+    """The loudest sample of a piece of sound (0 … 32768)."""
     import numpy as np
 
     if len(pcm) < 2:
-        return LEVEL_FLOOR_DB
-    peak = int(np.abs(np.frombuffer(pcm[: len(pcm) // 2 * 2], dtype="<i2").astype(np.int32)).max())
-    return max(LEVEL_FLOOR_DB, 20 * math.log10(peak / 32768)) if peak else LEVEL_FLOOR_DB
+        return 0
+    return int(np.abs(np.frombuffer(pcm[: len(pcm) // 2 * 2], dtype="<i2").astype(np.int32)).max())
+
+
+def level_db(pcm: bytes, top=None) -> float:
+    """The loudest sample of a piece of sound, in dB of full scale (LEVEL_FLOOR_DB for silence)."""
+    import math
+
+    top = peak(pcm) if top is None else top
+    return max(LEVEL_FLOOR_DB, 20 * math.log10(top / 32768)) if top else LEVEL_FLOOR_DB
 
 
 class OpusStream:
@@ -182,6 +193,103 @@ def qt_sink():
     return Sink()
 
 
+class _SpeakerWorker(QObject):
+    """Lives in the speakers' own thread: makes the PC's sound output there and writes to it there."""
+
+    failed = Signal()
+
+    def __init__(self, factory):
+        super().__init__()
+        self._factory = factory
+        self._sink = None
+        self._volume = 1.0
+
+    @Slot(float)
+    def open(self, volume):
+        self._volume = volume
+        if self._sink is not None:
+            return
+        try:
+            self._sink = self._factory()
+        except Exception:  # noqa: BLE001 - no sound device: said once, the rest goes on
+            self._sink = None
+        if self._sink is None:
+            self.failed.emit()
+            return
+        self._sink.setVolume(volume)
+
+    @Slot(bytes)
+    def write(self, pcm):
+        if self._sink is not None:
+            self._sink.write(pcm)
+
+    @Slot(float)
+    def set_volume(self, volume):
+        self._volume = volume
+        if self._sink is not None:
+            self._sink.setVolume(volume)
+
+    @Slot()
+    def close(self):
+        """The sound output stopped, then this thread ends (after every piece handed over before it)."""
+        if self._sink is not None:
+            try:
+                self._sink.stop()
+            except Exception:  # noqa: BLE001
+                pass
+        self._sink = None
+        QThread.currentThread().quit()
+
+
+class ThreadedSink(QObject):
+    """The PC's speakers in their own thread (2.1.2 on the owner's drone, 2026-12-09: the screen stood 1,3 s while the
+    sound output started — QAudioSink.start ≈0,5 s here — and ~400 ms every ~15 s in its write). The interface thread
+    only hands the pieces over; nothing it does waits for the sound device. Same write/setVolume/stop as a sink."""
+
+    _open = Signal(float)
+    _write = Signal(bytes)
+    _volume = Signal(float)
+    _close = Signal()
+
+    def __init__(self, factory, volume, on_failed):
+        super().__init__()
+        self._thread = QThread()
+        self._thread.setObjectName("camera-audio-out")
+        self._worker = _SpeakerWorker(factory)
+        self._worker.moveToThread(self._thread)
+        self._open.connect(self._worker.open)
+        self._write.connect(self._worker.write)
+        self._volume.connect(self._worker.set_volume)
+        self._close.connect(self._worker.close)
+        self._worker.failed.connect(on_failed)  # back in the interface thread
+        self._thread.start()
+        self._open.emit(float(volume))
+
+    def write(self, pcm):
+        self._write.emit(bytes(pcm))
+
+    def setVolume(self, volume):
+        self._volume.emit(float(volume))
+
+    def stop(self, wait=False):
+        """The sound output closed in its thread, then the thread ends. Not waited for (muting must not stand the
+        screen while a start is still going on there): kept alive until its thread has finished; ``wait`` only when
+        the station closes."""
+        self._close.emit()  # the worker stops the sound output and ends its thread itself
+        if wait:
+            self._thread.wait(1000)
+        if self._thread.isRunning():
+            _CLOSING.add(self)
+            self._thread.finished.connect(self._finished)  # queued to this object's (the interface) thread
+
+    @Slot()
+    def _finished(self):
+        _CLOSING.discard(self)
+
+
+_CLOSING: set = set()  # ThreadedSinks whose thread is still finishing (never destroyed while it runs)
+
+
 def none_text(version: str, enabled=None) -> str:
     """«Звук» when the camera sends none. The station cannot see a microphone on the board, only what it can tell:
     the image's version and Waybeam's audio.enabled (``enabled``: True / False / None = not known; live test
@@ -237,6 +345,7 @@ class AudioRuntime(QObject):
         self._attached_at = None
         self._heard_at = None
         self._heard: set[str] = set()  # cameras that sent sound in this run
+        self._silence_from = None  # clock() since when every piece was pure digital silence (None: real sound)
         self._level = LEVEL_FLOOR_DB
         self._level_at = None
         self._stream = None
@@ -283,6 +392,7 @@ class AudioRuntime(QObject):
             self._relay, self._device = relay, device
             self._attached_at = self._clock() if relay is not None else None
             self._stream = OpusStream(self._decoder_factory)
+            self._silence_from = None
             if relay is not None:
                 relay.on_audio = self._hear
         self._update()
@@ -330,7 +440,12 @@ class AudioRuntime(QObject):
         self._heard_at = self._clock()
         first = device not in self._heard
         self._heard.add(device)
-        self._level = level_db(piece)
+        top = peak(piece)
+        if top > SILENT_PEAK:
+            self._silence_from = None
+        elif self._silence_from is None:
+            self._silence_from = self._heard_at
+        self._level = level_db(piece, top)
         if self._level_at is None or self._heard_at - self._level_at >= LEVEL_EVERY_S:
             self._level_at = self._heard_at
             self.levelChanged.emit()
@@ -339,26 +454,38 @@ class AudioRuntime(QObject):
             if sink is not None:
                 sink.write(piece)
         self.pcm.emit(piece, now)
-        if first:
-            self._update(force=True)
+        self._update(force=first)  # only on a change: the first sound, silence found, real sound again
 
     def _ensure_sink(self):
         if self._sink is None and not self._no_output:
+            if self._run_async:  # made, started and written in its own thread: the screen never waits for it
+                self._sink = ThreadedSink(self._sink_factory, self._volume / 100, self._no_sound_output)
+                return self._sink
             try:
                 self._sink = self._sink_factory()
             except Exception:  # noqa: BLE001 - no sound device: said once, the rest goes on
                 self._sink = None
             if self._sink is None:
-                self._no_output = True
-                self._update(force=True)
+                self._no_sound_output()
             else:
                 self._sink.setVolume(self._volume / 100)
         return self._sink
 
-    def _drop_sink(self):
+    @Slot()
+    def _no_sound_output(self):
+        sink, self._sink = self._sink, None
+        if isinstance(sink, ThreadedSink):
+            sink.stop()
+        self._no_output = True
+        self._update(force=True)
+
+    def _drop_sink(self, wait=False):
         if self._sink is not None:
             try:
-                self._sink.stop()
+                if isinstance(self._sink, ThreadedSink):
+                    self._sink.stop(wait=wait)
+                else:
+                    self._sink.stop()
             except Exception:  # noqa: BLE001
                 pass
         self._sink = None
@@ -381,6 +508,8 @@ class AudioRuntime(QObject):
         if self._relay is None:
             return "off"
         if self._heard_at is not None and now - self._heard_at < PLAYING_S:
+            if self._silence_from is not None and now - self._silence_from >= SILENCE_S:
+                return "silent"  # only zeros for SILENCE_S: no microphone on the board
             return "no-output" if self._no_output and not self._muted else "playing"
         if self._device in self._heard:
             return "waiting"  # it sent sound before: a dropout
@@ -390,8 +519,8 @@ class AudioRuntime(QObject):
 
     @Property(bool, notify=changed)
     def available(self) -> bool:
-        """The active camera has sent sound in this run (the sound tile shows only then)."""
-        return bool(self._device) and self._device in self._heard
+        """The active camera has sent sound in this run (the sound tile shows only then), not only silence."""
+        return bool(self._device) and self._device in self._heard and self.state != "silent"
 
     @Property(bool, notify=changed)
     def playing(self) -> bool:
@@ -430,6 +559,8 @@ class AudioRuntime(QObject):
             return "звук з’явиться в польоті"
         if state == "none":
             return none_text(self._firmware(), self._audio_enabled())
+        if state == "silent":
+            return SILENT_TEXT
         if state == "no-output":
             return "на цьому ПК немає виходу звуку"
         if self._muted:
@@ -463,4 +594,4 @@ class AudioRuntime(QObject):
         if self._relay is not None:
             self._relay.on_audio = None
         self._relay = None
-        self._drop_sink()
+        self._drop_sink(wait=True)

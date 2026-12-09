@@ -362,6 +362,76 @@ def test_the_ssh_reader_stays_while_the_agent_cannot_and_takes_over_when_it_stop
     assert channel.command.count("exec cat") == 1 and agent.started == 1
 
 
+class WaitChannel(Channel):
+    """The SSH reader's command ends at once: the port's speed has to change and the camera is busy (WAIT_CODE)."""
+
+    def recv_exit_status(self):
+        return fl.WAIT_CODE
+
+
+class ReportingAgent(FakeAgent):
+    def __init__(self, load=12.0, uptime=900):
+        super().__init__(ready=False)
+        self.report = {"load": load, "uptimeS": uptime}
+
+    def report_for(self, device_id):
+        return self.report
+
+
+def test_a_busy_camera_whose_agent_answers_is_not_logged_in_to_every_30_s(tmp_path):
+    # 2.1.2 on the owner's drone, 2026-12-09: the agent answered, the camera's load stayed 12, the SSH reader logged
+    # in every 30 s the whole flight only to hear «wait» (the FC port's speed could not change yet).
+    clock = [100.0]
+    logins = []
+
+    def shell(host):
+        logins.append(clock[0])
+        return Shell(Session(), WaitChannel([]))
+
+    rt = fl.FcLinkRuntime(
+        Devices(), Connections(), shell, tmp_path / "fc.json", run_async=False, clock=lambda: clock[0]
+    )
+    agent = ReportingAgent()
+    rt.use_agent(agent)
+    rt.setManual("/dev/ttyS3", 115200, "MSP")
+    rt.setActive(True)
+    APP.processEvents()
+    assert len(logins) == 1 and rt._calm_timer.isActive()
+    for _ in range(300):  # 5 minutes, the camera still busy
+        clock[0] += 1
+        rt._after_wait()
+    assert len(logins) == 1, "no login while the agent says the camera is busy"
+    agent.report = {"load": 0.4, "uptimeS": 1200}  # settled
+    rt._after_wait()
+    assert len(logins) == 2, "calm again: the reader tries at once"
+    clock[0] += 30
+    rt._after_wait()
+    assert len(logins) == 2, "still waits: at least CALM_RETRY_S between tries"
+    clock[0] += fl.CALM_RETRY_S
+    rt._after_wait()
+    assert len(logins) == 3
+    agent.report = {"load": 12.0, "uptimeS": 1300}
+    clock[0] += fl.WAIT_MAX_S
+    rt._after_wait()
+    assert len(logins) == 4, "busy for WAIT_MAX_S: tried anyway (≤ once in 10 minutes)"
+    agent.ready = True  # the agent reads the port now: through it, no SSH
+    rt._after_wait()
+    agent.report = {}
+    rt.setActive(False)
+    assert not rt._calm_timer.isActive()
+
+
+def test_with_no_agent_the_reader_retries_after_30_s_as_before(tmp_path):
+    rt = fl.FcLinkRuntime(
+        Devices(), Connections(), lambda h: Shell(Session(), WaitChannel([])), tmp_path / "fc.json", run_async=False
+    )
+    rt.setManual("/dev/ttyS3", 115200, "MSP")
+    rt.setActive(True)
+    APP.processEvents()
+    assert not rt._calm_timer.isActive()
+    rt.setActive(False)
+
+
 def _run_on_fake_camera(tmp_path, command, speed, uptime=500, load="0.30", out=None):
     """Runs a speed command in a real POSIX shell against a stand-in `stty` that logs every call (paths moved into
     tmp_path; the port is /dev/null so `[ -c port ]` holds)."""

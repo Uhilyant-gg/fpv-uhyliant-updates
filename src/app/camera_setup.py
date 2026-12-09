@@ -195,7 +195,9 @@ class CameraShell:
             self.known_hosts.parent.mkdir(parents=True, exist_ok=True)
             client.save_host_keys(str(self.known_hosts))
         self.client = client
-        camera_journal.note(self.host, self._login_text(), "так", answered=True)
+        # Who logged in (its thread's name: «fc-link», «starlink-dish», «camera-photo»…): repeated logins in the flight
+        # recorder name their caller (2.1.2: a login every ~10 s, its caller had to be guessed).
+        camera_journal.note(self.host, self._login_text(), "так · " + threading.current_thread().name, answered=True)
         if not self.client_factory and camera_pace.needs_look(self.host):
             self._look_uptime()
         return self
