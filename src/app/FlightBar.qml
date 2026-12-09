@@ -77,7 +77,7 @@ Rectangle {
  function problemsLevel(list) { var out = "ready"; for (var i = 0; i < list.length; i++) out = worse(out, list[i].level || "attention"); return out }
  function problemText(p) { return p.label + ": " + p.text }
  // The bar's one line: only the facts («GPS: немає фіксу»); the whole cause stays in the hover hint and the panels.
- function problemShort(p) { return p.short || problemText(p) }
+ function problemShort(p) { return p["short"] || problemText(p) }
  function worstProblem(list) { var out = list[0]; for (var i = 1; i < list.length; i++) if (rank(list[i].level) > rank(out.level)) out = list[i]; return out }
  function problemsText(list) { var out = []; for (var i = 0; i < list.length; i++) out.push(problemText(list[i])); return out.join("; ") }
  // «Заборона арму» (arm_block.py, owner 2026-12-08): a critical problem = red «Обладнання» with «ARM заборонено: …».
@@ -382,7 +382,7 @@ Rectangle {
    readonly property var safety: known ? (starlinkDish.safety || ({})) : ({})
    visible: known && (root.dishShown || starlinkDish.available || safety.blocked === true)
    caption: "Starlink"
-   value: safety.blocked === true ? (safety.short || safety.text)
+   value: safety.blocked === true ? (safety["short"] || safety.text)
      : (known && starlinkDish.available ? (starlinkDish.status.stateText || "стан невідомий") : "антена не відповідає")
        + (known && starlinkDish.available && safety.blocked !== true && (starlinkDish.quality || {}).pct !== undefined ? " · " + starlinkDish.quality.pct + "%" : "")
    level: safety.blocked === true ? "problem"

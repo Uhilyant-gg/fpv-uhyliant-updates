@@ -29,11 +29,11 @@ QtObject {
  readonly property bool playing: !lost && (video.state === "playing" || pushing || (typeof linkMonitor !== "undefined" && linkMonitor !== null && linkMonitor.fps > 0))
  readonly property bool lan: kind === "" || kind === "local"
 
- // reason: the whole cause (the chain in «Зв’язок», the hover hint); short: what the flight bar shows in one line,
+ // reason: the whole cause (the chain in «Зв’язок», the hover hint); brief («short» is a reserved word in older Qt JS): what the flight bar shows in one line,
  // «<що>: <стан>» ≤ SHORT_MAX characters (owner 2026-12-09: «скороти опис, тільки конкретика»).
  readonly property int shortMax: 26
  readonly property int barMax: 31  // with « · 12 с» / « (+2)» only when it still fits
- function line(level, reason, short) { return {level: level, reason: reason || "", short: short || reason || ""} }
+ function line(level, reason, brief) { return {level: level, reason: reason || "", brief: brief || reason || ""} }
  // The text itself when it is short enough, else its first part, else the fixed short words.
  function fit(text, fallback) {
   text = String(text || "")
@@ -254,7 +254,7 @@ QtObject {
   var lv = level === "problem" ? "bad" : (level === "attention" ? "warn" : "unknown")
   var n = count(lv), f = first(lv)
   var tail = lost && level === "problem" && f !== camera ? " · " + lostSeconds + " с" : (n > 1 ? " (+" + (n - 1) + ")" : "")
-  return (f.short + tail).length <= barMax ? f.short + tail : f.short
+  return (f.brief + tail).length <= barMax ? f.brief + tail : f.brief
  }
  readonly property var reasons: {
   var out = []

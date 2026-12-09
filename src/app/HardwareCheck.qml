@@ -17,11 +17,11 @@ QtObject {
  readonly property var health: typeof cameraFeatures !== "undefined" && cameraFeatures !== null ? ((cameraFeatures.features || {}).health || {}) : ({})
 
  function known(v) { return v !== undefined && v !== null && v !== "" && isFinite(Number(v)) && Number(v) >= 0 }
- // reason: the whole cause (the panel, the hover hint); short: what the flight bar shows in one line, «<що>: <стан>»
+ // reason: the whole cause (the panel, the hover hint); brief («short» is a reserved word in older Qt JS): what the flight bar shows in one line, «<що>: <стан>»
  // ≤ shortMax characters (owner 2026-12-09: «скороти опис, тільки конкретика»).
  readonly property int shortMax: 26
  readonly property int barMax: 31  // with « (+2)» only when it still fits
- function line(level, reason, short) { return {level: level, reason: reason || "", short: short || reason || ""} }
+ function line(level, reason, brief) { return {level: level, reason: reason || "", brief: brief || reason || ""} }
  function fit(text, fallback) {
   text = String(text || "")
   var head = text.split(" (")[0].split(" · ")[0].trim()  // without its explanation in brackets or after «·»
@@ -144,7 +144,7 @@ QtObject {
   if (lv === "unknown") return setup ? "дрона немає" : "ще перевіряю"
   var n = count(lv), f = first(lv)
   var tail = n > 1 ? " (+" + (n - 1) + ")" : ""
-  return (f.short + tail).length <= barMax ? f.short + tail : f.short
+  return (f.brief + tail).length <= barMax ? f.brief + tail : f.brief
  }
  readonly property var reasons: {
   var out = []
