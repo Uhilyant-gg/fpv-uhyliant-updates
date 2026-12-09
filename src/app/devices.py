@@ -791,6 +791,14 @@ class Devices(QObject):
             d.execute('UPDATE devices SET last_observed_at=?,last_seen_address=? WHERE id=?', (now, address, did))
         return True
 
+    def last_seen_address(self, did) -> str:
+        """Where the camera answered last (this run, else the stored one): the camera's logs after a flight."""
+        address = self._seen.get(did, (0, ''))[1]
+        if address:
+            return address
+        item = next((x for x in self._items if x.get('id') == did), {})
+        return str(item.get('lastSeenAddress') or '')
+
     @Slot(str, result=str)
     def lastSeenText(self, did):
         item = next((x for x in self._items if x.get('id') == did), {})

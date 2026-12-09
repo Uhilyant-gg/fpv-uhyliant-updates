@@ -483,6 +483,11 @@
   (flight_chart: lanes, outages red, held amber, events) + camera-logs/ (camera_logs: logread, uh-lastboot, FC probe
   log, dmesg, state; read-only, 6 tries 30 s apart). «Підсумок польоту»: «Відкрити графік», «Показати файл».
   Detail kept for the newest 50 flights / ≤500 MB (prune_detail), summaries as before (200).
+  FIXES (drone tests 2026-12-09; NOT released): a camera that vanished (camera_blackbox) is a red cause even in the
+  trailing outage while disarmed («…і до кінця польоту не повернулась» when no camera-back); an outage with the station's
+  own GUI stall ≥1 s around it (1-s samples now carry guiLagMs = the recorder's max, else a late 1-s sample) and not much
+  longer than the stall = «станція на ПК підвисла на N с»; camera-logs tries every known address of the camera (control
+  host, WireGuard, record, last seen; README lists them); «Зв’язок» «Обривів за політ» = the link doctor's list length.
 - PHOTO FROM THE CAMERA IN PLACE OF THE LAST FRAME (owner 2026-12-09; NOT released, goes with 2.1.0; NOT verified on
   hardware): the only place the station keeps a frame is link_monitor's last frame at a video loss. Now the video frame
   shows at once, then camera_photo asks Waybeam's /api/v1/snapshot.jpg (MJPEG channel on the video's VPE port, encodes

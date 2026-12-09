@@ -146,3 +146,40 @@ def test_the_tiles_are_four_numbers_in_a_row():
     assert fv.lower_first("GPS втрачено") == "GPS втрачено" and fv.lower_first("Starlink: x") == "Starlink: x"
     assert fv.lower_first("Камера гаряча") == "камера гаряча"
     assert fv.times_word(1) == "1 раз" and fv.times_word(5) == "5 разів" and fv.times_word(12) == "12 разів"
+
+
+def test_a_camera_that_vanished_at_the_end_is_red_even_when_disarmed():
+    # 2026-12-09 13:59: the camera hung 6 min before the exit, drone disarmed: the summary said nothing.
+    samples = lost(flight(armed=False), 300, 180, verdictCode="camera-unreachable")
+    events = [{"t": 310, "time": "21:05:10", "kind": "camera-lost", "data": {"host": "10.47.1.0"}}]
+    verdict = fv.build(samples, events, STARTED, 480)
+    assert verdict["level"] == "bad" and verdict["noVideoS"] == 180
+    assert [c["text"] for c in verdict["causes"]] == [
+        "21:05 — камера перестала відповідати (зависла або вимкнулась) і до кінця польоту не повернулась"
+        " (без відео 3 хв)"
+    ]
+
+
+def test_an_outage_while_the_station_froze_is_the_stations_not_the_cameras():
+    # 2026-12-09 17:49: the station's screen stood 2,4 s, the video «lost» 1 s, blamed on the camera.
+    samples = lost(flight(**{"119": {"guiLagMs": 2384}}), 120, 1, verdictCode="no-picture")
+    verdict = fv.build(samples, [], STARTED, 480)
+    assert [c["text"] for c in verdict["causes"]] == [
+        "21:02 — станція на ПК підвисла на 2,4 с, відео на екрані зупинялось (без відео 1 с)"
+    ]
+    assert verdict["level"] == "warn"
+
+
+def test_a_late_one_second_sample_shows_the_freeze_in_old_flights():
+    samples = lost(flight(), 120, 1, verdictCode="no-picture")
+    for s in samples[121:]:
+        s["t"] += 2.2  # the 1-s timer came 2,2 s late: the screen thread stood still
+    verdict = fv.build(samples, [], STARTED, 480)
+    assert "станція на ПК підвисла на 2,2 с" in verdict["causes"][0]["text"]
+
+
+def test_a_short_stall_or_a_long_outage_keeps_the_doctors_cause():
+    short = lost(flight(**{"119": {"guiLagMs": 600}}), 120, 1, verdictCode="no-picture")
+    assert "камера не давала повного кадру" in fv.build(short, [], STARTED, 480)["causes"][0]["text"]
+    long = lost(flight(**{"119": {"guiLagMs": 1500}}), 120, 60, verdictCode="no-picture")
+    assert "камера не давала повного кадру" in fv.build(long, [], STARTED, 480)["causes"][0]["text"]

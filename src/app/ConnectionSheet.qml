@@ -17,7 +17,7 @@ SideSheet {
                 anchors.margins: 16
                 transport: player.transport
                 history: flightBar.history
-                outages: flightBar.outages
+                outages: typeof linkDoctor !== "undefined" && linkDoctor ? linkDoctor.outages.length : flightBar.outages
                 linkLabel: flightBar.linkKindLabel
                 starlink: flightBar.linkKind === "starlink"
                 lastCause: typeof starlinkDish !== "undefined" && starlinkDish ? starlinkDish.lastOutageCause : ""

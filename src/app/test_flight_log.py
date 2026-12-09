@@ -211,4 +211,7 @@ def test_alerts_camera_and_preflight_become_causes_of_the_summary(tmp_path):
     assert verdict["level"] == "bad", "a camera that stopped answering is serious"
     assert texts[0] == "10:00 — перед польотом: Батарея — 3,4 В на банку", texts
     assert any(t.endswith("камера гаряча: 84 °C") for t in texts), "said once, not every second"
-    assert any(t.endswith("камера перестала відповідати") for t in texts), texts
+    assert any(
+        t.endswith("камера перестала відповідати (зависла або вимкнулась) і до кінця польоту не повернулась")
+        for t in texts
+    ), texts
