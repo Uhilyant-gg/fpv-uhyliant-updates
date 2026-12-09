@@ -916,37 +916,104 @@ def run_ours(t, host):
 
 
 def run_ours_no_logins(t, devices, connections, agent, ask_status, shell, login, seconds=60):
-    """11г. A minute of flight while the agent answers: no SSH logins (owner's camera, 2026-12-09: one every 6 s the
-    whole flight; the Starlink dish poll threw its session away each time no dish answered at 192.168.100.1). The FC
-    data keep coming through the agent; the Starlink panel asks the dish through one kept session (here: none)."""
+    """11г. A minute of flight while the agent answers: no SSH logins and no knocks on the SSH port. Owner's camera,
+    2026-12-09: one login every 6 s the whole flight (the Starlink dish poll threw its session away each time no dish
+    answered at 192.168.100.1); then, with 2.1.1, still ~2 «Exit before auth» a minute (the camera's WireGuard address
+    knocked every 30 s and by the hub's rendezvous look while the agent answered over the LAN) and ~1 «Pubkey auth
+    succeeded» a minute (a fresh login for every guard note). Here the station's background work runs as in flight:
+    the agent's status 2×/s, the dish panel every 3 s, the guard's notes, the connection look every 5 s with a second
+    (tunnel) address of the same camera. Each kept session logs in once before the minute; in it: nothing new."""
+    import camera_guard
+    import camera_journal
+    import connection_profiles as cp
     import starlink_runtime
+    from connections_runtime import ConnectionsRuntime, tcp_probe
 
-    t.log(f"11г. {seconds} с польоту з агентом: жодних нових SSH-входів")
+    t.log(f"11г. {seconds} с польоту з агентом: жодних нових SSH-входів і «стуків» у порт 22")
+    tunnel_ip = "192.0.2.77"  # the camera's tunnel address: nobody answers there, a knock would still go out
+
+    class Devices:
+        items = [
+            {
+                "id": DEVICE_ID,
+                "host": host_of(connections),
+                "onboardingState": "ready",
+                "openipcIdentity": {"prepared": {"ours": True}},
+            }
+        ]
+        homeItems = items
+        streams: list = []
+
+    class Tunnel:
+        state = "ready"
+
+        def address_of(self, _device_id):
+            return tunnel_ip
+
+        def own_address(self):
+            return ""
+
+    knocks = []
+
+    def prober(h, port):
+        knocks.append((h, port))
+        return None if h == tunnel_ip else tcp_probe(h, port)
+
+    work = Path(tempfile.mkdtemp(prefix="vcam-e2e-knocks-"))
+    rt = ConnectionsRuntime(
+        Devices(),
+        cp.ConnectionStore(work / "connections.json"),
+        prober=prober,
+        run_async=False,
+        listen=False,
+        sdp_folder=work / "sdp",
+        wireguard=Tunnel(),
+    )
+    guard = camera_guard.CameraGuard(
+        devices, connections, lambda h: shell(h, *login), armed=lambda: False, run_async=False
+    )
     fc_bytes = bytearray()
     starlink = starlink_runtime.StarlinkRuntime(devices, connections, lambda h: shell(h, *login), run_async=False)
-    since = time.time()
     agent.fc_start(fc_bytes.extend)
+    ask_status()
+    t.check("агент відповідає від імені цієї камери", camera_journal.device_agent_alive(DEVICE_ID))
     starlink.setActive(True)  # the flight screen: the dish panel asks at once, then every 3 s
-    end, poll_at, late = time.monotonic() + seconds, time.monotonic() + 3, 0
+    guard.tick()  # the guard's note: its session is kept from now on
+    rt.refresh()  # the first look: the tunnel address is knocked once (then only every 5 minutes)
+    knocks.clear()
+    since = time.time()
+    end, poll_at, look_at, late = time.monotonic() + seconds, time.monotonic() + 3, time.monotonic() + 5, 0
     while time.monotonic() < end:
         ask_status()
         time.sleep(0.4)
         if time.monotonic() >= poll_at:
             poll_at += 3
             starlink.poll()
+            guard.tick()
+        if time.monotonic() >= look_at:
+            look_at += 5
+            rt.refresh()
         if time.monotonic() > end - 10 and not late:
             late = len(fc_bytes)
+    guard._noted_at = -1e9  # a note due now goes through the kept session too
+    guard.tick()
     starlink.setActive(False)
     agent.fc_stop()
     ask_status()
-    logins = [e for e in t.admin.events() if e["kind"] == "login" and e["at"] >= since]
-    t.check(
-        "за хвилину польоту — не більше одного входу SSH (одна сесія для антени Starlink на весь політ)",
-        len(logins) <= 1,
-        logins,
-    )
+    events = [e for e in t.admin.events() if e["at"] >= since]
+    logins = [e for e in events if e["kind"] == "login"]
+    connects = [e for e in events if e["kind"] == "connect"]
+    notes = [e for e in events if e["kind"] == "ssh" and camera_guard.NOTE in e["text"]]
+    t.check("за хвилину польоту — жодного нового входу SSH (сесії тримаються)", not logins, logins)
+    t.check("жодного «стуку» в порт 22 камери (агент відповідає)", not connects and not knocks, (connects, knocks))
+    t.check("нотатка сторожа пішла через ту саму сесію", len(notes) >= 1, len(notes))
     t.check("дані польотника весь час ідуть через агента", late > 0 and len(fc_bytes) > late, len(fc_bytes))
     t.check("антени немає — станція так і каже", starlink.reason == "Антена Starlink не відповідає через камеру")
+    guard.stop()
+
+
+def host_of(connections):
+    return connections.control_host(DEVICE_ID)
 
 
 def run_ours_ircut(t, host, shell, login):

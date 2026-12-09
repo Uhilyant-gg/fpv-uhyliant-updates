@@ -158,6 +158,10 @@ class VirtualCamera:
     def note_ssh(self, command):
         self._event("ssh", command)
 
+    def note_connect(self, peer):
+        """A TCP connection to the SSH port (one that never logs in is a «knock»: dropbear's «Exit before auth»)."""
+        self._event("connect", str(peer[0] if isinstance(peer, tuple) else peer))
+
     def note_login(self, user, ok):
         self._event("login", f"{user} {'ok' if ok else 'refused'}")
 

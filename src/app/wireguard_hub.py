@@ -1245,13 +1245,15 @@ class WireGuardHub(QObject):
         else:
             work()
 
-    def _peer_alive(self, ip) -> bool:
+    def _peer_alive(self, ip, camera_id="") -> bool:
         """A camera answers over the tunnel: its agent there just now (no packet at all), else its SSH port (a TCP
         connect, no login: once a minute, every 2 s only for a minute after this PC moved). A knock that answered is
-        never kept: a camera gone silent must be looked for at once."""
+        never kept: a camera gone silent must be looked for at once. A camera whose agent answers at another of its
+        addresses (the LAN) is there: no knock (owner's camera, 2026-12-09: one «Exit before auth» a minute); its own
+        uhwg keeps the tunnel and finds the hub through the rendezvous by itself."""
         import camera_journal
 
-        if camera_journal.agent_alive(ip):
+        if camera_journal.agent_alive(ip) or (camera_id and camera_journal.device_agent_alive(camera_id)):
             return True
         return bool(self._alive(ip))
 
@@ -1269,7 +1271,7 @@ class WireGuardHub(QObject):
         for camera_id, peer in self._book.items().items():
             if camera_id.startswith(STATION_PREFIX):
                 continue
-            if self._peer_alive(peer["ip"]):
+            if self._peer_alive(peer["ip"], camera_id):
                 self._hints.pop(camera_id, None)  # the camera's own handshakes keep its address on the hub
                 self._finder.forget(camera_id)
                 continue

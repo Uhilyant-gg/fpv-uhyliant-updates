@@ -43,6 +43,7 @@ _rings: dict[str, OrderedDict] = {}
 _heard: dict[str, float] = {}  # host -> when anything last answered (monotonic)
 _agent: dict[str, float] = {}  # host -> when the agent last answered
 _state: dict[str, dict] = {}  # host -> the camera's last known state (from the agent)
+_device: dict[str, tuple[float, str]] = {}  # camera id -> (when its agent last answered, at which address)
 
 
 def describe(command: str) -> str:
@@ -76,8 +77,10 @@ def note(host: str, action: str, result: str = "", answered: bool = False, wall=
     flight_recorder.event("camera-action", describe(action), host=host, result=str(result or "")[:120])
 
 
-def heard(host: str, agent: bool = False, state: dict | None = None, clock=time.monotonic):
-    """The camera answered (the agent's status, a login, a command); state: what the agent said about it."""
+def heard(host: str, agent: bool = False, state: dict | None = None, clock=time.monotonic, device: str = ""):
+    """The camera answered (the agent's status, a login, a command); state: what the agent said about it; device:
+    the camera's id (its agent answering at one address proves the whole camera is there, whatever other addresses
+    — WireGuard, IPv6 — it has)."""
     host = str(host or "").strip()
     if not host:
         return
@@ -86,6 +89,8 @@ def heard(host: str, agent: bool = False, state: dict | None = None, clock=time.
         _heard[host] = now
         if agent:
             _agent[host] = now
+            if device:
+                _device[str(device)] = (now, host)
         if state:
             _state[host] = dict(state, at=now)
 
@@ -112,6 +117,7 @@ def agent_heard_all() -> dict[str, float]:
 
 AGENT_FRESH_S = 3.0  # the agent answers 2×/s: an answer this fresh means the camera is there, no knock needed
 KNOCK_KEEP_S = 30.0  # a camera that answered a knock (agent elsewhere) is knocked again only this often
+OTHER_KNOCK_S = 300.0  # another address of a camera whose agent answers (WireGuard / IPv6 beside the LAN)
 
 
 def agent_alive(host: str, within: float = AGENT_FRESH_S, clock=time.monotonic) -> bool:
@@ -122,25 +128,51 @@ def agent_alive(host: str, within: float = AGENT_FRESH_S, clock=time.monotonic) 
     return bool(at) and clock() - at <= within
 
 
+def device_agent_alive(device_id: str, within: float = AGENT_FRESH_S, clock=time.monotonic) -> bool:
+    """The camera's agent answered just now at any of its addresses: the camera is there."""
+    with _lock:
+        at, _host = _device.get(str(device_id or ""), (0.0, ""))
+    return bool(at) and clock() - at <= within
+
+
+def device_up_for(device_id: str, seconds: float, clock=time.monotonic) -> bool:
+    """The camera's agent answers now and has run at least this long (its own uptime): the camera has not restarted,
+    been reset or reflashed in that time (each of those restarts it)."""
+    with _lock:
+        at, host = _device.get(str(device_id or ""), (0.0, ""))
+        up = (_state.get(host) or {}).get("uptimeS")
+    if not at or clock() - at > AGENT_FRESH_S or not isinstance(up, (int, float)):
+        return False
+    return up >= seconds
+
+
 class Knocks:
     """When to knock on a camera's SSH port (no login): never while its agent answers at that address; at once when
     the agent just went silent there (the camera may be gone); otherwise a camera that answered the last knock is
-    knocked again only every KNOCK_KEEP_S (one that did not answer: every time, it is not in the camera's log)."""
+    knocked again only every KNOCK_KEEP_S (one that did not answer: every time, it is not in the camera's log).
+    Another address of a camera whose agent answers elsewhere (its WireGuard or IPv6 address while the agent talks
+    over the LAN): only every OTHER_KNOCK_S (owner's camera, 2026-12-09: these were the ~2 «Exit before auth» a
+    minute left with the agent answering)."""
 
-    def __init__(self, keep_s: float = KNOCK_KEEP_S, clock=time.monotonic):
+    def __init__(self, keep_s: float = KNOCK_KEEP_S, clock=time.monotonic, other_s: float = None):
         self._keep_s, self._clock = keep_s, clock
+        self._other_s = OTHER_KNOCK_S if other_s is None else other_s
         self._ok: dict[str, float] = {}  # host -> when it last answered a knock
+        self._at: dict[str, float] = {}  # host -> when it was last knocked
         self.sent = 0  # knocks that went out (tests, measurements)
 
-    def needed(self, host: str) -> bool:
+    def needed(self, host: str, device_id: str = "") -> bool:
         if agent_alive(host):
             return False
         if agent_alive(host, within=self._keep_s):
             return True  # the agent went quiet just now: is the camera still there?
+        if device_id and device_agent_alive(device_id):
+            return self._clock() - self._at.get(host, -1e18) >= self._other_s
         return self._clock() - self._ok.get(host, -1e18) >= self._keep_s
 
     def done(self, host: str, answered: bool):
         self.sent += 1
+        self._at[host] = self._clock()
         if answered:
             self._ok[host] = self._clock()
         else:
@@ -159,6 +191,7 @@ def clear():
         _heard.clear()
         _agent.clear()
         _state.clear()
+        _device.clear()
 
 
 def knock(host: str, port: int = 22, timeout: float = PROBE_TIMEOUT_S) -> bool:

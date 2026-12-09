@@ -372,3 +372,20 @@ def test_a_gateway_mac_that_could_not_be_read_is_no_move():
     assert wh.same_place(a, ("192.168.0.20", "", "192.168.0.1/19/"))
     assert not wh.same_place(a, ("192.168.0.20", "", "192.168.0.1/19/aa:bb:cc:dd:ee:ff"))
     assert not wh.same_place(a, ("10.0.0.5", "", "10.0.0.1/7/"))
+
+
+def test_the_hub_never_knocks_a_camera_whose_agent_answers_over_the_lan(tmp_path):
+    """Owner's camera, 2026-12-09: the rendezvous look knocked the tunnel address once a minute while the agent answered
+    over the LAN. The camera is there: its own uhwg keeps the tunnel."""
+    import camera_journal
+
+    camera_journal.clear()
+    knocks, clock = [], Clock()
+    h, _ = make_hub(tmp_path, FakeMeet(), alive=lambda ip: knocks.append(ip) or True, clock=clock)
+    h.camera_config("cam-1", key(7))
+    for _ in range(6):
+        camera_journal.heard("192.168.1.10", agent=True, device="cam-1")
+        h.meetTick()
+        clock.now += 60
+    assert knocks == []
+    camera_journal.clear()

@@ -163,6 +163,7 @@ class SshServer:
                 client, peer = self.sock.accept()
             except OSError:
                 return
+            self.camera.note_connect(peer)
             threading.Thread(target=self._session, args=(client, peer), daemon=True).start()
 
     def _session(self, client, peer):
