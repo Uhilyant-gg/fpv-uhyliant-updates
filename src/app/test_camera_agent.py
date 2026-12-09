@@ -14,6 +14,7 @@ import pytest
 from PySide6.QtCore import QCoreApplication
 
 import camera_agent as ca
+import fc_link as fl
 
 app = QCoreApplication.instance() or QCoreApplication([])
 ROOT = Path(__file__).resolve().parents[2]
@@ -664,9 +665,8 @@ def test_the_agent_runs_on_every_connected_camera_with_status_only(tmp_path):
     conf = shell.files[ca.CONF][0].decode()
     assert "control=2" in conf and "port=/dev/ttyS2" in conf, "status only: the FC's port read, steered only once on"
     start = next(c for c in shell.ran if "start-stop-daemon" in c)
-    assert start.startswith(
-        'case "$(stty -F /dev/ttyS2 2>/dev/null | head -n 1)" in *"speed 115200 baud"*) ;;'
-    ), "the speed is read first and changed only when it differs (real camera 2026-12-08)"
+    assert start.startswith(fl.speed_once("/dev/ttyS2", 115200)), "speed read first, changed only when it differs"
+    assert 'case "$(stty -F /dev/ttyS2 2>/dev/null | head -n 1)" in *"speed 115200 baud"*)' in start
     assert "stty -F /dev/ttyS2 115200 raw" in start and "begin /dev/ttyS2 115200" in start
     assert any("start-stop-daemon" in c for c in shell.ran) and not agent.enabled
     assert actions.feeding is None, "the radio is not read for the status alone"

@@ -258,3 +258,10 @@ def test_station_key_login_is_tried_first_and_never_made():
     vault.get = lambda key: raw if key == "station/ssh-key" else None
     kinds = [kind for kind, _user, _secret in camera.logins("", vault)]
     assert kinds[0] == "key" and kinds[-1] == "factory"
+
+
+def test_the_kit_never_probes_the_sensor():
+    """`ipcinfo --short-sensor` hung the real SSC30KQ (2026-12-09 17:18): the kit reads the sensor from U-Boot."""
+    from test_day import camera as kit
+
+    assert not any("ipcinfo" in c and "sensor" in c for c in kit.FACTS.values())

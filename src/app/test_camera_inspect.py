@@ -32,7 +32,7 @@ def full():
         "cat /proc/mtd": MTD,
         "df -k /overlay": DF,
         ci.READ_ONLY_COMMANDS["chip"]: "gk7205v300\n",
-        "ipcinfo --short-sensor": "imx307\n",
+        ci.READ_ONLY_COMMANDS["sensor"]: "imx307\n",
         ci.READ_ONLY_COMMANDS["ircut"]: "78\n79\n",
         camera_outgoing.READ_COMMAND: "outgoing:\n  servers:\n    - udp://93.170.12.5:5600\n",
     }
@@ -62,6 +62,13 @@ def test_reads_every_fact():
         "outgoing:\n  servers:\n    - url: udp://1.2.3.4:5600\n      enabled: false\n"
     )
     assert ci.read_facts(Session(answers))["push"] == "", "a switched-off entry sends nothing"
+
+
+def test_the_sensor_is_never_probed_on_the_camera():
+    """Real camera 2026-12-08 21:58 and 2026-12-09 17:18: `ipcinfo --short-sensor` (raw /dev/mem + I2C to the sensor
+    Waybeam is driving) ran 5-10 s, failed, and the camera hung (watchdog). The sensor's name is read from U-Boot."""
+    assert not any("ipcinfo" in c and "sensor" in c for c in ci.READ_ONLY_COMMANDS.values())
+    assert ci.READ_ONLY_COMMANDS["sensor"].startswith("fw_printenv -n sensor")
 
 
 def test_unknown_answers():

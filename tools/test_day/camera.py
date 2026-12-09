@@ -51,7 +51,9 @@ FACTS = {
     "os_release": "cat /etc/os-release",
     "uptime": "cat /proc/uptime; cat /proc/loadavg",
     "chip": "ipcinfo --chip-name 2>&1; ipcinfo --chip-id 2>&1",
-    "sensor": "ipcinfo --short-sensor 2>&1; ipcinfo --long-sensor 2>&1",
+    # From U-Boot only: `ipcinfo --short/--long-sensor` probes the sensor (/dev/mem + I2C) while Waybeam drives it,
+    # and the real SSC30KQ hung right after it (2026-12-09 17:18).
+    "sensor": "fw_printenv -n sensor 2>&1",
     "flash_type": "ipcinfo --flash-type 2>&1; ipcinfo --vendor 2>&1",
     "temp": "ipcinfo --temp 2>&1",
     "cpuinfo": "cat /proc/cpuinfo",

@@ -360,3 +360,50 @@ def test_the_ssh_reader_stays_while_the_agent_cannot_and_takes_over_when_it_stop
     rt._check_route()
     assert not rt._via_agent and agent.stopped == 1, "the agent stopped giving the data: SSH again"
     assert channel.command.count("exec cat") == 1 and agent.started == 1
+
+
+def _run_on_fake_camera(tmp_path, command, speed):
+    """Runs a speed command in a real POSIX shell against a stand-in `stty` that logs every call (paths moved into
+    tmp_path; the port is /dev/null so `[ -c port ]` holds)."""
+    import shutil
+    import subprocess
+
+    import pytest
+
+    sh = shutil.which("sh")
+    if not sh:
+        pytest.skip("no POSIX shell")
+    calls, state = tmp_path / "calls", tmp_path / "speed"
+    if not state.exists():
+        state.write_text(str(speed))
+    fake = (
+        f'stty() {{ echo "$*" >> "{calls.as_posix()}"; if [ "$3" ] && [ "$3" != raw ]; then echo "$3" > '
+        f'"{state.as_posix()}"; else echo "speed $(cat "{state.as_posix()}") baud; line = 0;"; fi; }}; '
+        "logger() { :; }; sync() { :; }; "
+    )
+    command = (
+        command.replace(fl.SPEED_MARK, (tmp_path / "mark").as_posix())
+        .replace(fl.PROBE_LOG, (tmp_path / "probe.log").as_posix())
+        .replace("/dev/ttyS3", "/dev/null")
+    )
+    subprocess.run([sh, "-c", fake + command], check=True, timeout=10)
+    text = calls.read_text() if calls.exists() else ""
+    calls.unlink(missing_ok=True)
+    return text.splitlines()
+
+
+def test_an_agent_restarted_in_the_same_boot_never_touches_the_fc_port(tmp_path):
+    """Real camera 2026-12-08/09: the camera hung right after the agent's start touched ttyS3. The speed is read once
+    per boot; a restart in the same boot runs no stty at all; a station speed change forgets the mark."""
+    once = fl.speed_once("/dev/ttyS3", 115200)
+    assert _run_on_fake_camera(tmp_path, once, 115200) == ["-F /dev/null"], "right speed: only read, never set"
+    assert _run_on_fake_camera(tmp_path, once, 115200) == [], "same boot: the port is not even read"
+    (tmp_path / "mark").unlink()  # a reboot (/tmp is empty again)
+    (tmp_path / "speed").write_text("57600")
+    calls = _run_on_fake_camera(tmp_path, once, 57600)
+    assert calls == ["-F /dev/null", "-F /dev/null 115200 raw -echo -echoe -echok"], "a wrong speed is changed once"
+    assert "begin /dev/null 115200" in (tmp_path / "probe.log").read_text(), "noted before the change"
+    assert _run_on_fake_camera(tmp_path, once, 115200) == []
+    change = fl.probe_command("/dev/ttyS3", 57600, 115200, ask=False, guard=False)
+    assert fl.SPEED_MARK in change.split("stty -F /dev/ttyS3 57600")[0], "a search's speed change forgets the mark"
+    assert f"rm -f {fl.SPEED_MARK}" in change

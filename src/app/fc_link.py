@@ -98,19 +98,29 @@ STTY_FLAGS = "raw -echo -echoe -echok"
 # <port> <speed>». A «begin» without its «end» from an earlier boot = the camera hung on that step.
 PROBE_LOG = "/etc/uhyliant-fc-probe.log"
 BOOT_ID = "/proc/sys/kernel/random/boot_id"
+# «<port> <speed>» once the station saw (or set) the flight controller's port at that speed in this boot (/tmp: gone at
+# a reboot). An agent (re)started in the same boot then does not touch the port at all (not even `stty -F` to read
+# it: every open of the UART runs its driver's start-up). Any speed change the station makes removes it first.
+SPEED_MARK = "/tmp/uh-fc-speed"
 QUIET_BYTES = 8  # fewer bytes than this in a second = a quiet port (a floating wire gives a byte or two)
 READ_1S = "(timeout 1 cat <&4 2>/dev/null || timeout -t 1 cat <&4 2>/dev/null)"
 
 
+def _mark(port: str, baud: int) -> str:
+    return f"echo '{port} {baud}' > {SPEED_MARK}"
+
+
 def stty(port: str, baud: int) -> str:
-    return f"stty -F {check_port(port)} {check_baud(baud)} {STTY_FLAGS} 2>/dev/null"
+    port, baud = check_port(port), check_baud(baud)
+    return f"stty -F {port} {baud} {STTY_FLAGS} 2>/dev/null && {{ {_mark(port, baud)}; true; }}"
 
 
 def _note(word: str, port: str, baud: int) -> str:
     """The camera's own log line, and the same into its syslog (tag uhuart: the camera black box keeps it across
     a watchdog reset on our firmware)."""
+    forget = f"rm -f {SPEED_MARK}; " if word == "begin" else ""
     return (
-        f'echo "$(cat {BOOT_ID} 2>/dev/null) $(date +%s) {word} {port} {baud}" >> {PROBE_LOG}; '
+        f'{forget}echo "$(cat {BOOT_ID} 2>/dev/null) $(date +%s) {word} {port} {baud}" >> {PROBE_LOG}; '
         f'logger -t uhuart "probe {port} {baud} {word}" 2>/dev/null; sync'
     )
 
@@ -123,12 +133,14 @@ def speed_command(port: str) -> str:
 
 def speed_once(port: str, baud: int) -> str:
     """The port to this speed only when it has another one now (read first: a port at the right speed is never
-    touched again). The change is noted begin/end in the camera's log like a search's (PROBE_LOG)."""
+    touched again). The change is noted begin/end in the camera's log like a search's (PROBE_LOG). Once seen right
+    in this boot (SPEED_MARK), the port is not even read again: an agent restarted in the same boot touches nothing."""
     port, baud = check_port(port), check_baud(baud)
     return (
-        f'case "$(stty -F {port} 2>/dev/null | head -n 1)" in *"speed {baud} baud"*) ;; '
-        f"*) [ -c {port} ] && {{ {_note('begin', port, baud)}; stty -F {port} {baud} {STTY_FLAGS} 2>/dev/null; "
-        f"{_note('end', port, baud)}; }};; esac"
+        f'[ "$(cat {SPEED_MARK} 2>/dev/null)" = "{port} {baud}" ] || '
+        f'{{ case "$(stty -F {port} 2>/dev/null | head -n 1)" in *"speed {baud} baud"*) {_mark(port, baud)};; '
+        f"*) [ -c {port} ] && {{ {_note('begin', port, baud)}; stty -F {port} {baud} {STTY_FLAGS} 2>/dev/null && "
+        f"{_mark(port, baud)}; {_note('end', port, baud)}; }};; esac; }}"
     )
 
 
