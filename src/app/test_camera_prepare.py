@@ -83,7 +83,7 @@ class Camera:
         class Session:
             def __enter__(self):
                 if camera.refuse:
-                    raise camera_setup.SetupError("no-access")
+                    raise camera_setup.SetupError(camera.refuse if isinstance(camera.refuse, str) else "no-access")
                 return self
 
             def __exit__(self, *a):
@@ -205,6 +205,21 @@ def test_no_video_no_home_screen_and_a_reset_camera_is_prepared_again():
     assert item["openipcIdentity"] == {}, "prepared again"
     prep.check()
     assert devices.prepared["c1"]["v"] == VERSION
+
+
+def test_a_switched_off_camera_says_nothing_about_preparing():
+    """Owner, 2026-12-09 (after 2.1.0, the camera off): the card said «Не вдалося підготувати камеру» under «Не в
+    мережі». A camera that does not answer is «offline»: no text, no problem, looked at again in 15 s, and prepared
+    as soon as it answers."""
+    camera = Camera(refuse="unreachable")
+    prep, devices = make(camera)
+    prep.check()
+    assert prep.states["c1"] == "offline" and prep.blockFor("c1") == {} and prep.stateText("c1") == ""
+    assert prep._next["c1"] - prep._clock() <= camera_prepare.OFFLINE_RETRY_S
+    prep._next.pop("c1")
+    camera.refuse = False
+    prep.check()
+    assert "c1" in devices.prepared and "c1" not in prep.states
 
 
 def test_prepare_again_by_hand():
