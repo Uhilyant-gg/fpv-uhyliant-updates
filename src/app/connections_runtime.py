@@ -297,19 +297,13 @@ class ConnectionsRuntime(QObject):
         self._relays.clear()
 
     def relay_window(self, device_id):
-        """Stream counters of the last window for pushed video, or the main player's pulled video (the station's
-        own RTSP client, 2026-12-05); None without either."""
+        """Stream counters of the last window of the camera's pushed video; None without it."""
         relay = self.relay_for(device_id)
         return relay.window() if relay is not None else None
 
     def relay_for(self, device_id):
-        """The relay the main video of this camera goes through now: pushed, else pulled; None without one."""
-        relay = self._relays.get(device_id)
-        if relay is None and device_id:
-            import rtp_relay
-
-            relay = rtp_relay.pulled_relay()
-        return relay
+        """The relay the camera's pushed video goes through now; None without one."""
+        return self._relays.get(device_id)
 
     def pushCodecFor(self, device_id) -> str:
         """The codec of the camera's pushed video (h264/h265), or '' when it is not known."""
@@ -326,11 +320,7 @@ class ConnectionsRuntime(QObject):
 
         statuses = self._statuses.get(device_id, {})
         selected = self._selected.get(device_id)
-        if (
-            selected == "starlink"
-            and self._ours(device_id)
-            and statuses.get("starlink", {}).get("state") == "available"
-        ):
+        if selected == "starlink" and statuses.get("starlink", {}).get("state") == "available":
             # «IPv6» chosen for our firmware (owner, 2026-12-08): the agent and the settings go to the camera's own
             # IPv6 address (key-only SSH, the agent's frames signed with a key).
             return self._host(device_id, "starlink")
@@ -391,9 +381,7 @@ class ConnectionsRuntime(QObject):
         read again now («Адреса станції» rebound) and every camera of ours is pointed at this PC's new address on
         the chosen way (a new LAN address); WireGuard's own address does not change."""
         self._public_at = -1e9
-        for device_id in self._statuses:
-            if self._ours(device_id):
-                self._urgent.add(device_id)
+        self._urgent.update(self._statuses)
         self.refresh()
 
     @Slot(str, str, result=bool)
@@ -403,12 +391,11 @@ class ConnectionsRuntime(QObject):
         self._selected[device_id] = kind
         self._keep_choice(device_id, kind)
         self.changed.emit()
-        if kind == "static" and self._ours(device_id) and self._by_station(self._addresses.get(device_id, {})):
+        if kind == "static" and self._by_station(self._addresses.get(device_id, {})):
             # Our firmware keeps «Адреса станції» fresh only while it is chosen (_pushed): looked at again now.
             self._public_at = -1e9
             self._watch_addresses()
-        if self._ours(device_id) and kind in ("local", "static", "cloud", "starlink"):
-            self._urgent.add(device_id)
+        self._urgent.add(device_id)
         if kind == "cloud" and self._wg(device_id):
             self._probe(device_id, kind, force=True)
             self._auto_setup(device_id)
@@ -527,29 +514,10 @@ class ConnectionsRuntime(QObject):
             self._auto_inspect(device_id)
 
     # --- used by the video runtime ---------------------------------------------
-    def _ours(self, device_id) -> bool:
-        """The camera runs our own firmware (Waybeam: video only pushed, no RTSP).
-
-        Remembered: while «Підготовка камери» prepares it again (after «Оновити», a 5-minute check) its «prepared»
-        note is gone for a while, and the camera taken for an official one got «Адреса станції» — the PC's public
-        address — as its video target (real camera, 2026-12-08: no video after the PC changed network)."""
-        device = next((d for d in getattr(self._devices, "items", []) if d.get("id") == device_id), {})
-        prepared = (device.get("openipcIdentity") or {}).get("prepared") or {}
-        addresses = self._addresses.get(device_id)
-        if not prepared:
-            return bool((addresses or {}).get("ours"))
-        ours = bool(prepared.get("ours"))
-        if addresses is not None and bool(addresses.get("ours")) != ours:
-            if ours:
-                addresses["ours"] = True
-            else:
-                addresses.pop("ours", None)
-            self._store.save(self._addresses)
-        return ours
-
     @Slot(str, result=bool)
     def oursFor(self, device_id):
-        return self._ours(device_id)
+        """Every camera the station connects to runs Uhiles (owner, 2026-12-08): video only pushed, no RTSP."""
+        return True
 
     @Slot(str, result="QVariantMap")
     def linksFor(self, device_id):
@@ -586,7 +554,7 @@ class ConnectionsRuntime(QObject):
 
     def _wg(self, device_id) -> bool:
         """Our firmware: its «cloud» way is WireGuard (the group's hub)."""
-        return self._ours(device_id) and self._wireguard is not None
+        return self._wireguard is not None
 
     @Slot(str, result=bool)
     def wireguardFor(self, device_id):
@@ -597,14 +565,13 @@ class ConnectionsRuntime(QObject):
         """The connection's name for this camera: «Через WireGuard» for our firmware's «cloud» way."""
         if kind == "cloud" and self._wg(device_id):
             return "Через WireGuard"
-        if kind == "starlink" and self._ours(device_id):
+        if kind == "starlink":
             return "IPv6"
         return cp.LABELS.get(kind, "")
 
     def _pushes(self, device_id) -> bool:
-        """The camera's video comes pushed to this PC: «Адреса станції», or our firmware on the LAN / WireGuard."""
-        selected = self._selected.get(device_id)
-        return selected == "static" or (self._ours(device_id) and selected in (None, "local", "cloud", "starlink"))
+        """The camera's video comes pushed to this PC: always (Uhiles' Waybeam only pushes)."""
+        return True
 
     def host_for(self, device) -> str:
         """Address the video should use for this camera, by the selected connection type."""
@@ -642,15 +609,7 @@ class ConnectionsRuntime(QObject):
         self._rebuild()
 
     def _port(self, device_id):
-        if self._ours(device_id):
-            return OURS_PROBE_PORT  # no RTSP on our firmware: the camera is reachable when its SSH answers
-        for stream in getattr(self._devices, "streams", []):
-            if stream.get("device_id") == device_id and stream.get("enabled"):
-                try:
-                    return int(stream.get("port"))
-                except (TypeError, ValueError):
-                    break
-        return cp.DEFAULT_VIDEO_PORT
+        return OURS_PROBE_PORT  # no RTSP on Uhiles: the camera is reachable when its SSH answers
 
     def _host(self, device_id, kind):
         if kind == "local":
@@ -676,19 +635,17 @@ class ConnectionsRuntime(QObject):
             device_id = device.get("id", "")
             old = self._statuses.get(device_id, {})
             entry = {}
-            ours = self._ours(device_id)
-            if ours:
-                self._ensure_push_port(device_id)
+            self._ensure_push_port(device_id)
             for kind in cp.TYPES:
-                if kind == "cloud" and not (ours and self._wireguard is not None):
-                    # «Через WireGuard»: only our firmware has it (the group's hub).
-                    entry[kind] = cp.status_entry("unsupported", None, "лише для прошивки Uhiles")
-                elif ours and kind == "starlink" and not self._host(device_id, kind):
+                if kind == "cloud" and self._wireguard is None:
+                    # «Через WireGuard»: the group's hub.
+                    entry[kind] = cp.status_entry("unsupported", None, "WireGuard не запущено")
+                elif kind == "starlink" and not self._host(device_id, kind):
                     # «IPv6»: shown, not chosen until both sides have a public IPv6 address.
                     entry[kind] = cp.status_entry("unconfigured", None, "у камери немає IPv6")
-                elif ours and kind == "starlink" and not self._pc_ipv6():
+                elif kind == "starlink" and not self._pc_ipv6():
                     entry[kind] = cp.status_entry("unconfigured", None, "на ПК немає IPv6")
-                elif ours and kind == "cloud" and not self._host(device_id, kind):
+                elif kind == "cloud" and not self._host(device_id, kind):
                     entry[kind] = cp.status_entry("unconfigured", None, "WireGuard: " + self._wg_hint())
                 elif not self._host(device_id, kind):
                     entry[kind] = cp.status_entry("unconfigured")
@@ -871,10 +828,7 @@ class ConnectionsRuntime(QObject):
         return [
             (d, a)
             for d, a in self._addresses.items()
-            if d in self._statuses
-            and a.get("static")
-            and a.get("pushPort")
-            and (not self._ours(d) or self._selected.get(d) == "static")
+            if d in self._statuses and a.get("static") and a.get("pushPort") and self._selected.get(d) == "static"
         ]
 
     @staticmethod
@@ -925,7 +879,7 @@ class ConnectionsRuntime(QObject):
         try:
             self._follow_public(ip)
         finally:
-            for device_id in [d for d in self._statuses if self._ours(d) and self._selected.get(d) == "static"]:
+            for device_id in [d for d in self._statuses if self._selected.get(d) == "static"]:
                 if device_id not in self._rebinding:
                     self._auto_setup(device_id)  # held while the address was read (_video_target)
 
@@ -960,7 +914,7 @@ class ConnectionsRuntime(QObject):
         address, port = self._video_target(device_id)
         # In flight the station leaves the camera alone — unless its video is gone anyway: a camera of ours whose
         # video does not arrive is pointed at the way it answers now (the PC moved to another network mid-flight).
-        silent = self._ours(device_id) and not self._video_arrives(device_id)
+        silent = not self._video_arrives(device_id)
         urgent = device_id in self._force_setup or device_id in self._urgent
         paused = self._listening_paused and not urgent and not silent
         if self._camera_setup is None or not address or not port or paused:
@@ -1020,7 +974,7 @@ class ConnectionsRuntime(QObject):
     def _watch_pc_ipv6(self):
         """The PC's IPv6 address changed (another network, a new temporary address): «IPv6» cameras are pointed at
         the new one at once, in flight too (≤10 s, owner 2026-12-08); the type's state follows."""
-        users = [d for d in self._statuses if self._ours(d)]
+        users = list(self._statuses)
         if not users:
             return
         address = self._pc_ipv6()
@@ -1034,7 +988,7 @@ class ConnectionsRuntime(QObject):
     def _punch(self, device_id):
         """«IPv6»: a tiny packet from the video port to the camera's address opens the routers' IPv6 firewalls
         (stateful: a reply is let in) for the video the camera pushes back to that port."""
-        if self._selected.get(device_id) != "starlink" or not self._ours(device_id):
+        if self._selected.get(device_id) != "starlink":
             return
         camera = self._host(device_id, "starlink")
         port = self._addresses.get(device_id, {}).get("pushPort")
@@ -1053,14 +1007,11 @@ class ConnectionsRuntime(QObject):
     def _video_target(self, device_id):
         """(address, port) the camera should send its video to; ('', port) when none is known yet.
 
-        The official firmware: «Адреса станції» (its RTSP is pulled otherwise). Our firmware (pushed only): the PC's
-        public address ONLY when the pilot chose «Адреса станції»; «Через WireGuard» = this station's tunnel address;
+        Uhiles (pushed only): the PC's public address ONLY when the pilot chose «Адреса станції»; «Через WireGuard» = this station's tunnel address;
         else this PC's address on the LAN toward the camera. Always the type the pilot chose: the station never
         moves to another one by itself (owner, 2026-12-08). Real camera 2026-12-08: after the PC changed network its
         video went to the PC's public address the router never passes."""
         addresses = self._addresses.get(device_id, {})
-        if not self._ours(device_id):
-            return addresses.get("static"), addresses.get("pushPort")
         port = self._ensure_push_port(device_id)
         if self._selected.get(device_id) == "static":
             # A public address not read again yet after the PC changed network is never written (_apply_public).
@@ -1081,9 +1032,9 @@ class ConnectionsRuntime(QObject):
         # always pushed, so it plays from the start: what was never read (firmware version, video settings) is read
         # once even then (2.0.62: «ПЗ камери: версію ще не прочитано» on our firmware).
         facts = (self._addresses.get(device_id) or {}).get("facts") or {}
-        # Facts kept from the official firmware before the camera was flashed with ours do not count.
-        known = bool(facts) and (not self._ours(device_id) or str(facts.get("variant", "")).lower() == "uhyliant")
-        if self._listening_paused and (known or not self._ours(device_id)):
+        # Facts kept from another firmware before the camera was flashed with Uhiles do not count.
+        known = bool(facts) and str(facts.get("variant", "")).lower() == "uhyliant"
+        if self._listening_paused and known:
             return
         statuses = self._statuses.get(device_id, {})
         if statuses.get("local", {}).get("state") == "available":
@@ -1095,7 +1046,7 @@ class ConnectionsRuntime(QObject):
         at, ok = self._inspect_at.get(device_id, (-1e9, False))
         host = self._host(device_id, channel)
         every = INSPECT_EVERY_S if ok else INSPECT_RETRY_S
-        if ok and self._ours(device_id) and camera_journal.agent_alive(host):
+        if ok and camera_journal.agent_alive(host):
             # Our camera's agent answers: it has not restarted, what was read stays true (a full SSH login every 5 s
             # was the rest of the load on the owner's camera, 2026-12-08). Read again once a minute.
             every = OURS_INSPECT_EVERY_S
@@ -1133,7 +1084,7 @@ class ConnectionsRuntime(QObject):
             fill(device_id, {k: result.get(k) for k in ("platform", "sensor")})
         addresses_changed = False
         camera_v6 = [a for a in result.get("ipv6") or [] if _ipv6_global(a)]
-        if (channel == "cloud" or self._ours(device_id)) and camera_v6 and addresses.get("starlinkSource") != "manual":
+        if camera_v6 and addresses.get("starlinkSource") != "manual":
             # Seen through the tunnel the camera is in the field: its public IPv6 comes from Starlink. Our firmware:
             # always its own (the «IPv6» way), read wherever it answers.
             if addresses.get("starlink") != camera_v6[0] or addresses.get("starlinkSource") != "camera":
@@ -1194,14 +1145,13 @@ class ConnectionsRuntime(QObject):
         if not host or (device_id, kind) in self._in_flight:
             return
         port = self._port(device_id)
-        ours = port == OURS_PROBE_PORT and self._ours(device_id)
-        if ours and camera_journal.agent_alive(host):
+        if camera_journal.agent_alive(host):
             # Our camera's agent answers there (2×/s): alive, its SSH port is left alone (owner's camera, 2026-12-08:
             # a knock every 5 s per connection type was most of the ~90 «Exit before auth» a minute).
             rtt = camera_journal.last_state(host).get("rttMs")
             self._apply_probe(device_id, kind, host, max(1, int(rtt)) if isinstance(rtt, (int, float)) else 1)
             return
-        if ours and not force and not self._knocks.needed(host):
+        if not force and not self._knocks.needed(host):
             return  # answered a knock less than KNOCK_KEEP_S ago: its status stays
         self._in_flight.add((device_id, kind))
 
@@ -1210,8 +1160,7 @@ class ConnectionsRuntime(QObject):
                 latency = self._prober(host, port)
             except Exception:
                 latency = None
-            if ours:
-                self._knocks.done(host, latency is not None)
+            self._knocks.done(host, latency is not None)
             self._probed.emit(device_id, kind, host, latency)
 
         if self._run_async:
@@ -1232,7 +1181,7 @@ class ConnectionsRuntime(QObject):
             # pick another on the camera's card.
             self._selected[device_id] = kind
         self.changed.emit()
-        if state == "available" and (kind in ("local", "cloud") or (kind == "starlink" and self._ours(device_id))):
+        if state == "available" and kind in ("local", "cloud", "starlink"):
             # React at once: the camera just became reachable.
             self._auto_inspect(device_id)
             self._auto_setup(device_id)

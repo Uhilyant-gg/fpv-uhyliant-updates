@@ -65,10 +65,8 @@ VP = make('VP', {'busy': bool, 'label': str},
            'nowFor': ((int,), 'QVariantMap', lambda self, c: dict(NOW0) if c == 0 else {}),
            'wantFor': ((int,), 'QVariantMap', lambda self, c: {'name': 'Середній', 'size': '1920x1080', 'fps': 30, 'bitrateKbps': 2048} if c == 0 else {}),
            'autoLimitsFor': ((int,), 'QVariantMap', lambda self, c: {'maxKbps': 6144, 'minKbps': 512, 'maxFps': 60, 'minFps': 15, 'maxDelayMs': 150, 'reaction': 'normal'}),
-           'readFor': ((int,), bool, lambda self, c: reads.append(c) or False),
            'chooseFor': ((int, str), bool, lambda self, c, k: chosen.append((c, k)) or True)})
 chosen = []
-reads = []
 Windows = make('Windows', {'windows': 'QVariantList', 'sources': 'QVariantList'})
 Group = make('Group', {'serverPingMs': int}, {'measurePing': ((), None, lambda self: pings.append(1))})
 pings = []
@@ -219,7 +217,6 @@ props['linkDoctor'].changed.emit(); props['videoPresets'].changed.emit(); app.pr
 assert child(bar, 'flightBarStreamCodec1').property('text') == 'H.265', 'what the decoder sees'
 NOW0['codec'] = 'h265'; props['linkDoctor']._v['details'] = _had
 props['linkDoctor'].changed.emit(); props['videoPresets'].changed.emit(); app.processEvents()
-assert 0 in reads, 'the station reads the stream by itself'
 assert child(bar, 'flightBarHardware').property('caption') == 'Обладнання', 'the hardware block in the style of «Зв’язок» (owner)'
 # No «Передпольотна перевірка» window (owner, 2026-12-08): the silent check's problems are on the bar's blocks.
 hw, ln = child(bar, 'flightBarHardware'), child(bar, 'flightBarLink')

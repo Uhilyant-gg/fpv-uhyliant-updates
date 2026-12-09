@@ -248,9 +248,8 @@ def test_each_stream_has_its_own_way_of_showing(tmp_path):
 def test_which_camera_encoder_sends_a_stream():
     from extra_windows import channel_for
 
-    assert channel_for({"kind": "sub", "path": "/stream=1"}) == 1
+    assert channel_for({"kind": "sub", "path": "/stream=1"}) == -1, "Uhiles has one stream"
     assert channel_for({"kind": "thermal", "path": "/thermal"}) == -1
-    assert channel_for({"kind": "main", "path": "/stream=1"}) == 1
 
 
 def test_ready_layouts_come_from_what_the_device_has(tmp_path):
@@ -353,8 +352,8 @@ def test_setting_up_the_screen_offers_the_sample_streams_with_no_files(tmp_path)
         "map",
     ], "two streams, as on the camera; the main one is big"
     assert (
-        rt.sources[0]["name"] == "Кам 2" and rt.sources[0]["channel"] == 2
-    ), "the thermal camera's presets: USB on the camera"
+        rt.sources[0]["name"] == "Кам 2" and rt.sources[0]["channel"] == -1
+    ), "a window's quality is not set by the station (Uhiles has one stream)"
     index = rt.open("demo-thermal")
     assert index >= 0, "a sample stream opens without a camera"
     win = rt.windows[index]

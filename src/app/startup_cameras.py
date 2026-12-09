@@ -79,10 +79,6 @@ def build(rt):
         # SSH: the camera's own password only once it has one (camera_passwords), else the station's old logins.
         return camera_passwords.logins(host)
 
-    def http_logins_for(host):
-        # The camera's web API: its own password first, the old ones after.
-        return camera_passwords.http_logins(host)
-
     def configure_camera(host, address, port):
         return camera_setup.configure_push(
             host,
@@ -311,7 +307,7 @@ def build(rt):
     link_doctor = LinkDoctor(link_monitor, d, connections, starlink=starlink_dish, camera=camera_features)
     from camera_metrics import CameraMetrics
 
-    camera_metrics = CameraMetrics(d, connections)  # what the camera really sends (majestic /metrics)
+    camera_metrics = CameraMetrics(d, connections)  # what the camera really sends (the agent's report)
     if not x.first_run_acceptance_smoke:
         camera_metrics.start()
     flight_alerts.attach(dvr=dvr_runtime, camera=camera_features)
@@ -432,16 +428,8 @@ def build(rt):
         video_presets.VideoPresetStore(ACCOUNT_DATA / 'video-presets.json'),
         d,
         connections,
-        lambda host, lines: video_presets.run_on_camera(
-            host,
-            logins_for(host),
-            lambda h, u, p: camera_setup.CameraShell(h, u, p, ACCOUNT_DATA / 'camera_known_hosts'),
-            lines,
-        ),
-        usb_info=lambda: camera_features.features.get('usb') or {},
-        # Our own firmware: Waybeam's API only on the camera itself, through the agent (camera_agent.encoder_apply).
-        api=lambda host, changes, _api=video_presets.CameraApi(): camera_agent.encoder_apply(host, changes)
-        or _api.apply(host, http_logins_for(host), changes),
+        # Uhiles: Waybeam's API only on the camera itself, through the agent.
+        camera_agent.encoder_apply,
     )
     # «Архів пристроїв» → «Видалити» forgets the camera completely (owner, 2026-12-05, option «Б»).
     for forget in (
@@ -463,8 +451,7 @@ def build(rt):
 
     # A lost packet spoils the picture until the next full frame: the station asks the camera for one at once.
     key_frame = KeyFrameRequester(
-        lambda host, path, _api=video_presets.CameraApi(): camera_agent.encoder_call(host, path)
-        or _api.call(host, http_logins_for(host), path),
+        camera_agent.encoder_call,
         lambda: connections.control_host(d.activeId) if d.activeId else '',
     )
     app._runtime_refs = app._runtime_refs + (key_frame,)
@@ -493,8 +480,7 @@ def build(rt):
     camera_night = CameraNight(
         d,
         connections,
-        lambda host, path, _api=video_presets.CameraApi(): camera_agent.encoder_call(host, path)
-        or _api.call(host, http_logins_for(host), path),
+        camera_agent.encoder_call,
     )
     from camera_pip import CameraPip
 

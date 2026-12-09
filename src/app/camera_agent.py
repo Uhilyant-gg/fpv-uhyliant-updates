@@ -1240,19 +1240,22 @@ class CameraAgent(QObject):
 
     NO_AGENT = {"state": "failed", "message": "Агент камери ще не відповідає. Спробуйте за хвилину"}
 
-    def encoder_call(self, host, path) -> dict | None:
-        """KeyFrameRequester / CameraApi.call on our firmware: {"state": ...}, or None = not ours (the old way)."""
+    # A camera without Uhiles (only to be flashed): nothing on it takes the station's video settings.
+    NOT_OURS = {"state": "unsupported", "message": "Камера ще не на прошивці Uhiles"}
+
+    def encoder_call(self, host, path) -> dict:
+        """KeyFrameRequester / CameraNight on our firmware (Waybeam through the agent): {"state": ...}."""
         status = self.encoder(host, path)
         if status is None and not self.runs_ours_at(host):
-            return dict(self.NO_AGENT) if self.ours_host(host) else None
+            return dict(self.NO_AGENT if self.ours_host(host) else self.NOT_OURS)
         if status is None or 200 <= status < 300:
             return {"state": "applied"}
         return {"state": "failed", "message": "Камера не відповіла. Спробуйте ще раз"}
 
-    def encoder_apply(self, host, changes) -> dict | None:
-        """A station preset on our firmware (Waybeam through the agent), or None = not ours (majestic's API)."""
+    def encoder_apply(self, host, changes) -> dict:
+        """A station preset on our firmware (Waybeam through the agent)."""
         if not self.runs_ours_at(host):
-            return dict(self.NO_AGENT) if self.ours_host(host) else None
+            return dict(self.NO_AGENT if self.ours_host(host) else self.NOT_OURS)
         for path in waybeam_paths(changes):
             status = self.encoder(host, path)
             if status is not None and status in (400, 409):

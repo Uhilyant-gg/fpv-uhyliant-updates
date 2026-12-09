@@ -17,80 +17,28 @@ class _Devices:
     activeId = "cam"
 
 
-class _Connections:
-    def control_host(self, device):
-        return "10.0.0.5"
-
-
-def test_polls_the_active_camera_and_forgets_after_silence():
+def test_the_agent_gives_the_numbers_and_a_silent_agent_drops_them():
     now = [100.0]
-    answers = [{"0": 4000}, {}, {}]
-    hosts = []
-
-    def fetcher(host):
-        hosts.append(host)
-        return answers.pop(0)
-
-    metrics = CameraMetrics(_Devices(), _Connections(), fetcher=fetcher, run_async=False, clock=lambda: now[0])
-    metrics.poll()
-    assert hosts == ["10.0.0.5"] and metrics.sent == {"0": 4000}
+    devices = _Devices()
+    metrics = CameraMetrics(devices, None, clock=lambda: now[0])
+    metrics.take_agent_report({"metricsOk": True, "sent": {"0": 3900}})
+    assert metrics.sent == {"0": 3900}
+    metrics.take_agent_report({"metricsOk": False, "sent": {}})
     now[0] += 3
     metrics.poll()
-    assert metrics.sent == {"0": 4000}, "one missed answer keeps the number"
+    assert metrics.sent == {"0": 3900}, "one missed report keeps the number"
     now[0] += 10
     metrics.poll()
     assert metrics.sent == {}
 
 
-def test_another_camera_starts_afresh_and_late_answers_are_dropped():
-    class Conn:
-        host = "10.0.0.5"
-
-        def control_host(self, device):
-            return self.host
-
-    conn = Conn()
-    metrics = CameraMetrics(
-        _Devices(), conn, fetcher=lambda h: {"0": 4000 if h == "10.0.0.5" else 2000}, run_async=False
-    )
-    metrics.poll()
-    assert metrics.sent == {"0": 4000}
-    conn.host = "10.0.0.9"
-    metrics._on_fetched("10.0.0.5", {"0": 4000})  # still in flight from the old camera
-    metrics.poll()
-    assert metrics.sent == {"0": 2000}
-    metrics._on_fetched("10.0.0.5", {"0": 4000})
-    assert metrics.sent == {"0": 2000}, "the old camera's late answer is dropped"
-
-
-def test_the_camera_agent_gives_the_numbers_and_the_polling_waits():
-    now = [100.0]
-    hosts = []
-    metrics = CameraMetrics(
-        _Devices(), _Connections(), fetcher=lambda h: hosts.append(h) or {"0": 1}, run_async=False, clock=lambda: now[0]
-    )
+def test_another_camera_starts_afresh():
+    devices = _Devices()
+    metrics = CameraMetrics(devices, None)
     metrics.take_agent_report({"metricsOk": True, "sent": {"0": 3900}})
-    assert metrics.sent == {"0": 3900}
+    devices.activeId = "other"
     metrics.poll()
-    assert not hosts, "no /metrics over the network while the agent gives them"
-    metrics.take_agent_report({"metricsOk": False, "sent": {}})
-    now[0] += 4
-    metrics.poll()
-    assert hosts == ["10.0.0.5"], "the agent stopped giving them: the station reads /metrics again"
-
-
-def test_our_firmware_is_never_polled_over_the_network():
-    """Waybeam listens on 127.0.0.1 only: the agent counts the bitrate, the station never asks port 80."""
-    import camera_metrics as cm
-
-    asked = []
-    devices = type(
-        "D", (), {"activeId": "cam", "items": [{"id": "cam", "openipcIdentity": {"prepared": {"ours": True}}}]}
-    )()
-    connections = type("C", (), {"control_host": lambda self, d: "10.1.1.2"})()
-    metrics = cm.CameraMetrics(devices, connections, fetcher=lambda h: asked.append(h) or {}, run_async=False)
-    metrics.poll()
-    assert asked == []
+    assert metrics.sent == {}
 
 
 def test_our_agents_own_count_and_other_encoder_names_are_kbit_per_second():

@@ -30,15 +30,16 @@ class FakeCameraServer(paramiko.ServerInterface):
         self.camera["commands"].append(command)
         config = self.camera["config"]
         output, code = "", 0
-        if command == "cli -g .video0.codec":
+        # Uhiles: Waybeam's /etc/waybeam.json through json_cli
+        if command.startswith("json_cli -g .video0.codec"):
             output = "h265"
-        elif "awk '/^outgoing:/{s=1;print" in command:
+        elif "json_cli -g .outgoing.server" in command:
             output = "outgoing:\n  servers:\n    - " + config["server"] + "\n" if config.get("server") else ""
-        elif "touch /etc/majestic.yaml" in command:
-            config["server"] = command.split("'")[-2]
+        elif "json_cli -s .outgoing.server '" in command:
+            config["server"] = command.split("json_cli -s .outgoing.server '")[1].split("'")[0]
         elif command in self.camera.get("answers", {}):
             output = self.camera["answers"][command]
-        elif command != "killall -1 majestic":
+        else:
             code = 127
 
         def reply():
@@ -95,7 +96,7 @@ def test_real_ssh_configures_the_camera_and_remembers_its_key(camera, tmp_path):
     assert result["state"] == "configured", result
     assert result["codec"] == "h265"
     assert camera["config"] == {"server": "udp://93.170.12.5:5602"}
-    assert "killall -1 majestic" in camera["commands"]
+    assert any("waybeam" in c and "restart" in c for c in camera["commands"]), "Waybeam restarts to take it"
     assert known.exists() and known.read_text().strip(), "the camera's key is remembered"
 
     again = cs.configure_push("127.0.0.1", "93.170.12.5", 5602, cs.DEFAULT_CREDENTIALS, shell_for(camera, known))

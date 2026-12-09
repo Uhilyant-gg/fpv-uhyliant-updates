@@ -112,7 +112,6 @@ def test_one_password_for_every_camera_and_only_it_once_set():
     assert camera.password == shared and len(shared) == 20 and changes == ["c1"]
     assert record(vault) == {"on": shared, "at": record(vault)["at"]}, "the camera's note: which one it has"
     assert runtime.logins(HOST) == [("root", shared)], "no factory password tried any more"
-    assert runtime.http_logins(HOST) == [("root", shared), ("root", "12345")]
     assert runtime.logins("fd00::1") == [("root", shared)], "the ZeroTier address is the same camera"
     assert runtime.first_login(HOST) == ("root", shared)
 
@@ -143,14 +142,14 @@ def test_lost_a_new_password_and_cameras_that_missed_it_are_known_and_changed_wh
     runtime, vault, _ = make(camera)
     runtime.ensure_now("c1", HOST)
     old = station(vault)[-1]
-    assert runtime.own_state("c1", HOST) == "ok" and not runtime.staleFor("c1")
+    assert runtime.own_state("c1", HOST) == "ok"
     assert runtime.new_station_password()
     new = station(vault)[-1]
     assert new != old and station(vault) == [old, new]
-    assert runtime.staleFor("c1") and runtime.own_state("c1", HOST) == "stale"
+    assert runtime.own_state("c1", HOST) == "stale"
     assert runtime.logins(HOST) == [("root", old), ("root", new)], "the old one still logs in"
     assert runtime.ensure_now("c1", HOST)
-    assert camera.password == new and not runtime.staleFor("c1") and runtime.own_state("c1", HOST) == "ok"
+    assert camera.password == new and runtime.own_state("c1", HOST) == "ok"
     camera.password = "12345"  # reflashed
     assert runtime.own_state("c1", HOST) == "refused"
     assert runtime.own_state("c1", "192.168.1.250") == "unreachable"
@@ -167,7 +166,7 @@ def test_in_a_group_the_groups_password_is_used_and_the_stations_kept_as_a_login
     assert runtime.set_group("8056c2e21c000001", [{"p": "Grp2345678", "at": 1}, {"p": "bad pass;", "at": 2}])
     assert runtime.current() == mine, "outside that group the station's own"
     network.append("8056c2e21c000001")
-    assert runtime.current() == "Grp2345678" and runtime.staleFor("c1")
+    assert runtime.current() == "Grp2345678" and runtime.own_state("c1", HOST) == "stale"
     assert runtime.ensure_now("c1", HOST) and camera.password == "Grp2345678"
     assert runtime.logins(HOST) == [("root", "Grp2345678"), ("root", mine)]
     assert not runtime.set_group("8056c2e21c000001", [{"p": "Grp2345678", "at": 1}]), "nothing new"
@@ -248,7 +247,6 @@ def test_the_station_key_comes_first_only_for_a_camera_with_our_firmware():
     # Our firmware takes the key only: no password is ever tried there (each refused try costs the camera).
     assert len(runtime.logins(HOST)) == 1 and len(runtime.with_factory(HOST)) == 1
     assert isinstance(runtime.first_login(HOST)[1], station_ssh_key.KeyLogin), "the Starlink/FC/agent shell too"
-    assert runtime.http_logins(HOST) == [], "Waybeam's API is not asked over the network"
     runtime.ssh_key = None
     assert runtime.logins(HOST) == [] and runtime.first_login(HOST) is None, "no key: nothing tried at all"
 
@@ -264,7 +262,7 @@ def test_the_owners_own_password_goes_on_every_camera_and_no_copy_is_asked():
     assert runtime.setOwnPassword("short1") != "" and not runtime.ownPassword
     assert runtime.setOwnPassword("with space1") != ""
     assert runtime.setOwnPassword("Owner01234") == "" and runtime.ownPassword and told == ["Owner01234"]
-    assert runtime.current() == "Owner01234" and runtime.staleFor("c1"), "the camera is changed at its next check"
+    assert runtime.current() == "Owner01234" and runtime.own_state("c1", HOST) == "stale", "changed at its next check"
     assert runtime.ensure_now("c1", HOST) and camera.password == "Owner01234"
     assert runtime.logins(HOST)[0] == ("root", "Owner01234") and ("root", random_one) in runtime.logins(HOST)
     assert runtime.new_station_password() and runtime.current() == "Owner01234", "«Втрачено» keeps the owner's"

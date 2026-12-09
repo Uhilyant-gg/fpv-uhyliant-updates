@@ -159,12 +159,6 @@ Rectangle {
  }
  // «Обладнання»: the worst of the very lines the panel shows (owner, 2026-12-05: «усе працює» over a red line).
  HardwareCheck { id: hardwareCheck; video: root.video; telemetry: root.telemetry }
- // The station reads each stream's settings from the camera by itself when it does not know them yet.
- Timer {
-  interval: 5000; repeat: true; triggeredOnStart: true
-  running: root.visible && typeof videoPresets !== "undefined" && videoPresets !== null
-  onTriggered: { var rows = root.streamRows; for (var i = 0; i < rows.length; i++) if (rows[i].channel >= 0) videoPresets.readFor(rows[i].channel) }
- }
  // The group server's delay: looked at every 5 s while the bar is shown.
  Timer { interval: 5000; repeat: true; triggeredOnStart: true; running: root.visible && typeof groupServer !== "undefined" && groupServer !== null; onTriggered: groupServer.measurePing() }
  readonly property real bitrateKbps: typeof linkDoctor !== "undefined" && linkDoctor && linkDoctor.details ? Number(linkDoctor.details.kbps || 0) : 0

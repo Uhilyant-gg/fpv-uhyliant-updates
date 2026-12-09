@@ -180,17 +180,6 @@ def test_pool_reports_a_wrong_password():
     assert pool.open_sessions == 0
 
 
-def test_video_settings_tolerate_odd_answers():
-    assert ci.parse_video("H264", "1280x720", "30", "2048", "0.5") == {
-        "codec": "h264",
-        "size": "1280x720",
-        "fps": 30,
-        "bitrateKbps": 2048,
-        "gopS": 0.5,
-    }
-    assert ci.parse_video("mjpeg", "big", "x", "-1", "") == {}
-
-
 def test_hardware_names_are_checked():
     assert ci.parse_token("gk7205v300\n") == "gk7205v300"
     assert ci.parse_token("rm -rf /; echo") == ""

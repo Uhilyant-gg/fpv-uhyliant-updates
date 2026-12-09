@@ -943,7 +943,7 @@ def test_presets_and_key_frames_go_to_our_firmware_through_the_agent(tmp_path):
     sock = EncoderSock(refuse=("video0.size",))
     agent = ours_agent(tmp_path, sock)
     assert agent.runs_ours_at("10.1.1.2") and not agent.runs_ours_at("10.1.1.9")
-    assert agent.encoder_call("10.1.1.9", "/request/idr") is None, "another camera: the old way"
+    assert agent.encoder_call("10.1.1.9", "/request/idr")["state"] == "unsupported", "another camera"
     result = {}
 
     def worker():  # the station applies presets from its own threads
@@ -972,7 +972,7 @@ def test_official_firmware_keeps_majestic_api(tmp_path):
     agent._ensure()
     agent._ask_status()
     agent._read_answers()
-    assert agent.encoder_apply("10.1.1.2", {"video0": {"bitrate": 1}}) is None and not sock.paths
+    assert agent.encoder_apply("10.1.1.2", {"video0": {"bitrate": 1}})["state"] == "unsupported" and not sock.paths
 
 
 def test_ircut_pins_go_to_our_agent_only_when_known():
@@ -1029,7 +1029,7 @@ def test_our_firmware_starts_its_own_agent_without_a_build_and_never_falls_back_
     agent._devices.items = [{"id": "cam", "host": "10.1.1.2", "openipcIdentity": {"prepared": {}}}]
     agent._ensure()
     assert not shell.ran, "official firmware without a build: nothing to put there"
-    assert agent.encoder_call("10.1.1.2", "/request/idr") is None, "official firmware: majestic's API as before"
+    assert agent.encoder_call("10.1.1.2", "/request/idr")["state"] == "unsupported", "not Uhiles: nothing"
     agent._devices.items[0]["openipcIdentity"]["prepared"]["ours"] = True
     assert agent.available
     assert agent.encoder_call("10.1.1.2", "/request/idr")["state"] == "failed", "ours, no agent yet: no HTTP"

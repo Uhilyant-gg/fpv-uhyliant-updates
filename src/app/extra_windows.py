@@ -65,14 +65,8 @@ DEMO_KEY = "setup-demo"  # the windows arranged while setting up are kept apart 
 
 
 def channel_for(stream) -> int:
-    """Which of the camera's own encoders sends this stream: 1 for the second stream, 2 for the USB
-    device the camera encodes (the thermal camera on the capture card) when its firmware lets the station
-    set it, -1 when the station cannot set its quality."""
-    path = str(stream.get("path", ""))
-    if stream.get("kind") in ("sub", "secondary") or path.rstrip("/").endswith(("=1", "/1")):
-        return 1
-    if path.rstrip("/").endswith("=3") and stream.get("controls"):
-        return 2
+    """Which of the camera's own encoders sends this stream: -1 for every window (Uhiles has one stream, on the
+    main video; the station cannot set another window's quality)."""
     return -1
 
 
