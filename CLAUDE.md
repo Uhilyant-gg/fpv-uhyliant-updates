@@ -273,7 +273,11 @@
   (video_presets) only stores choices and the table, «ЗАРАЗ» = the agent's block; AutoRegulator/setReserve/encoder_apply
   removed; an agent without the block is replaced on the ground. No firmware change needed (the station puts its agent
   over the image's); the image's own uhagent should be bumped in the firmware repo later. e2e 10d+++. Test day: Waybeam
-  /api/v1/get on the SSC30KQ, /etc write on the overlay, «Авто» in flight. Changelog line: «Пресети відео й «Авто»
+  /api/v1/get on the SSC30KQ, /etc write on the overlay, «Авто» in flight. SENSOR FPS (real SSC30KQ 2026-12-09: «Авто»
+  said 60 к/с, Waybeam clamps to the sensor mode's 30 and kept 60 in waybeam.json; NOT released): the agent reads the
+  delivered fps (/api/v1/fps/live, else /metrics/isp isp_fps) at start and after each fps write; fewer = the sensor's
+  most for that size (vp_check_fps), video0.fps put back to it, «Авто» and presets capped, the block reports it.
+  Virtual camera: console `сенсор 30`. Changelog line: «Пресети відео й «Авто»
   тепер працюють на самій камері: станція передає лише номер пресета, а камера сама знижує бітрейт, коли зв’язок
   поганий або зник.»
 - Release history 2.0.34…2.0.47 (what each release contained, the owner's test results) is in

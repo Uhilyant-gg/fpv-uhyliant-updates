@@ -602,6 +602,12 @@ def test_waybeam_api_sets_live_values_and_refuses_bad_ones(tmp_path):
         assert get("/api/v1/set?video0.bitrate=3000") == (200, {"ok": True, "key": "video0.bitrate", "value": 3000})
         assert get("/api/v1/get?video0.bitrate")[1]["value"] == 3000
         assert get("/api/v1/set?video0.fps=30")[0] == 200 and camera.encoder.snapshot()["video0"]["fps"] == 30
+        assert get("/api/v1/fps/live")[1]["data"]["fps"] == 30
+        camera.encoder.sensor_fps = lambda: 25  # a sensor mode of 25: 60 asked, kept as asked, 25 delivered
+        assert get("/api/v1/set?video0.fps=60")[0] == 200 and get("/api/v1/get?video0.fps")[1]["value"] == 60
+        assert get("/api/v1/fps/live")[1]["data"]["fps"] == 25
+        with opener.open(base + "/metrics/isp", timeout=5) as r:
+            assert "isp_fps 25" in r.read().decode()
         assert get("/api/v1/set?video0.bitrate=999999")[0] == 409
         assert get("/api/v1/set?video0.size=big")[0] == 409
         assert get("/api/v1/set?video0.nothing=1")[0] == 409

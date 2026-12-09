@@ -407,6 +407,25 @@ def run_ours_presets(t, devices, connections, agent):
     t.check(
         "знову пресет 6 — камера повертає 2048", t.wait(lambda: pump(0.5) and encoder().get("bitrate") == 2048, 6, 0.1)
     )
+    # The owner's SSC30KQ (2026-12-09): its sensor mode gives 30 frames, Waybeam clamps more to 30 and keeps the
+    # number asked; «Авто» said 60. Preset 9 asks 60 frames: the camera must ask, keep and report only 30.
+    t.admin.cmd("сенсор 30")
+    presets.choose("9")
+    t.wait(lambda: pump(0.5).get("number") == 9 and encoder().get("bitrate") == 4096, 8, 0.1)
+    held = t.wait(lambda: pump(0.5).get("fps") == 30 and encoder().get("fps") == 30, 6, 0.1)
+    t.check(
+        "сенсор дає 30 к/с: пресет 9 (60 к/с) — камера тримає й показує 30, а не 60",
+        held and t.admin.state().get("liveFps") == 30,
+        (pump(0), encoder()),
+    )
+    presets.choose("1")
+    pump(6, {"lossPct": 0, "jitterMs": 2, "latencyMs": 20, "lost": False})
+    t.check(
+        "«Авто» на добрій лінії не просить більше кадрів, ніж дає сенсор",
+        encoder().get("fps") == 30 and pump(0).get("fps") == 30,
+        (pump(0), encoder()),
+    )
+    t.admin.cmd("сенсор вимк")
 
 
 def run_ours(t, host):

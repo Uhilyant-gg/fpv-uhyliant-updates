@@ -7,6 +7,10 @@ push to ``outgoing.server`` while ``outgoing.enabled`` is true. Its HTTP API is 
 GET /api/v1/set?video0.bitrate=3000   applied live ({"ok": true, ...}; 409 for a bad value or an unknown key)
 GET /api/v1/get?video0.bitrate        {"ok": true, "key": ..., "value": ...}
 GET /request/idr                      a full frame now
+GET /api/v1/fps/live                  {"ok": true, "data": {"fps": 30}}: the frames really delivered. Like the real
+                                      Waybeam, video0.fps keeps what was asked while the stream runs at most the
+                                      sensor mode's (console `сенсор 30`; the owner's SSC30KQ: 60 asked, 30 given).
+GET /metrics/isp                      the ISP's figures as text; «isp_fps 30» the same delivered frames.
 GET /api/v1/intra/status              the intra refresh it runs (video0.resilience at its start: «uhyliant» = the
                                       «balanced» wave of our image 0.2.3+, else off), in Waybeam's numbers. The
                                       clip itself keeps its full frames: only the station's side is exercised.
@@ -147,10 +151,18 @@ BUILT_IN = {"isp.shutter_max_us": 0}
 class Encoder:
     """What Waybeam runs with: taken from the file at its start, changed live by the API (not saved)."""
 
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, sensor_fps=lambda: 0):
         self.path = Path(path)
         self._lock = threading.Lock()
         self.live = load(self.path)
+        self.sensor_fps = sensor_fps  # the sensor mode's most frames (0: no limit), the camera's (console `сенсор`)
+
+    def live_fps(self) -> int:
+        """The frames a second really delivered: video0.fps clamped to the sensor mode's most (Waybeam's apply_fps)."""
+        with self._lock:
+            fps = int((self.live.get("video0") or {}).get("fps") or 30)
+        top = int(self.sensor_fps() or 0)
+        return min(fps, top) if top > 0 else fps
 
     def reload(self):
         with self._lock:
@@ -393,6 +405,16 @@ def handler(camera):
                     if status != 200:
                         return self._send(status, answer)
                 return self._send(200, answer)
+            if path == "/api/v1/fps/live":
+                return self._send(200, {"ok": True, "data": {"fps": encoder.live_fps()}})
+            if path == "/metrics/isp":
+                body = f"# TYPE isp_fps gauge\nisp_fps {encoder.live_fps()}\n".encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain; version=0.0.4")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return None
             if path == "/api/v1/intra/status":
                 return self._send(200, intra_status(encoder.snapshot()))
             if path == "/api/v1/pip" and camera.pip is not None:

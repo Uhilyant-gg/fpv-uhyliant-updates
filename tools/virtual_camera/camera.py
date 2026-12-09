@@ -143,6 +143,7 @@ class VirtualCamera:
         self.pip = None  # its picture-in-picture module (our image)
         self.picture = None  # its picture settings + anti-flicker modules (our image)
         self.usb_camera = ""  # what is plugged into the camera's USB: "", "yuyv", "mjpg" (console `usb`)
+        self.sensor_fps = 0  # the sensor mode's most frames for Waybeam (0: no limit; console `сенсор 30`)
         self.firmware = self._load_firmware()
         self.streamer = None
         self.audio = None  # rtsp.AudioStreamer (our image: the microphone's test tone)
@@ -296,6 +297,7 @@ class VirtualCamera:
                 "dropped": self.control_link.dropped,
             },
             "encoder": self.encoder.snapshot() if self.ours and self.encoder else None,
+            "liveFps": self.encoder.live_fps() if self.ours and self.encoder else None,
             "night": self.night,
             "pip": self.pip.status() if self.ours and self.pip else None,
             "fc": self.fc.state(),
@@ -380,7 +382,9 @@ class VirtualCamera:
         if self.ours:  # uhwg (our firmware's own script) and its stand-ins: the rendezvous e2e (step 10g)
             self.wireguard = rootfs.install_wireguard(self.root, self.state / "busybox")
         self.store = majestic.Store(rootfs.inside(self.root, "/etc/majestic.yaml"))
-        self.encoder = waybeam.Encoder(rootfs.inside(self.root, waybeam.CONFIG)) if self.ours else None
+        self.encoder = (
+            waybeam.Encoder(rootfs.inside(self.root, waybeam.CONFIG), lambda: self.sensor_fps) if self.ours else None
+        )
         self.pip = (
             waybeam.Pip(rootfs.inside(self.root, waybeam.PIP_CONFIG), lambda: self.usb_camera) if self.ours else None
         )
