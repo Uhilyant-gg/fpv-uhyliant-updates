@@ -628,6 +628,13 @@ class CameraAdd(QObject):
             self._set("video")
 
     @Slot()
+    def show(self):
+        """The window again (the home card's spinner was clicked while an update or an adding runs)."""
+        if self._id and not self._shown:
+            self._shown = True
+            self.changed.emit()
+
+    @Slot()
     def tick(self):
         """After a flash the camera is away for a while: preparation is tried again until it answers."""
         if self._phase == "claim":

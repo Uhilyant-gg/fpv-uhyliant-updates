@@ -106,6 +106,25 @@ def single_shot(delay, callback):
         assert window.findChild(QObject, 'cameraAddDialog') is not None
         add.close()
         app.processEvents()
+        # The update running (owner 2026-12-09 «Б»): only a spinner on the card, no step text; a click shows the window.
+        add._phase = 'flash'; add._shown = False; add.changed.emit()
+        app.processEvents()
+        assert one(window, 'cameraUpdating').property('visible'), 'spinner while updating'
+        assert not one(window, 'cameraPrepareState').property('visible'), 'no step text on the card'
+        shot = os.environ.get('UH_SCREENSHOT_UPDATING')
+        if shot:
+            window.resize(1100, 420)
+            for _ in range(20):
+                app.processEvents(); time.sleep(0.05)
+            window.grabWindow().save(shot)
+        add.show()
+        assert add.property('shown')
+        add._phase = 'failed'; add.changed.emit()
+        app.processEvents()
+        assert not one(window, 'cameraUpdating').property('visible')
+        assert one(window, 'cameraPrepareState').property('visible'), 'a failure keeps its reason'
+        add.close()
+        app.processEvents()
         (root / 'home-connection-tested').write_text('ok')
         app.quit()
     return original_single_shot(delay, verify)
