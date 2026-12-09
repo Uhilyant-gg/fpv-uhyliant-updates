@@ -311,6 +311,9 @@
   the seconds. uh-meet moved from KV (~60 s to be seen elsewhere) to a Durable Object (owner «А»; tools/meet_worker
   wrangler.toml, same API/address; the OWNER deploys: `cd tools\meet_worker; npx wrangler deploy`; station and
   firmware still work with the old KV worker, only slower). Image v0.2.6 pinned (uhwg fast return #14 + IPv6 #15).
+  Image v0.2.10 pinned (2026-12-09; v0.2.9 = same code built with the old number 0.2.8, never pinned): fw#21 network
+  watchdog uhnetwatch (dead 1 min → network restarted, 2 min → reboot; never in an update or armed), last 3 boot logs,
+  uhmac (MAC from the chip serial when U-Boot has none), fw#22 the station's agent @3703e23 (#457 presets on the camera).
   Image v0.2.8 pinned (2026-12-09): fw#17 IR-cut pins (uhircut), #18 picture settings, #19 microphone (Opus in the
   video stream), #20 snapshot; the firmware's own uhagent is still 4ba45bb (the station puts its own build over it).
   Image v0.2.7 pinned (fw#16, 2026-12-08, owner «А»): the camera's cable moved to another router (home → Starlink)
