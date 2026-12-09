@@ -32,8 +32,13 @@ class KeyFrameRequester(QObject):
         self._busy = False
         self.asked = 0  # how many times the camera was asked (for tests and the flight log)
 
-    def observe(self, loss_pct):
-        """Once a second: the loss the station measured on the video."""
+    def observe(self, loss_pct, waiting=False):
+        """Once a second: the loss the station measured on the video, and whether packets come while no picture does
+        (``waiting``: the player opened again or its decoder waits for a full frame). Owner's drone, 2026-12-09: the
+        picture stayed away 5 minutes while the video kept coming; our firmware sends a full frame only when asked,
+        and nothing asked while the link counted as lost. Now it is asked every time until the picture is back."""
+        if waiting:
+            return self.damaged()
         try:
             loss = float(loss_pct or 0)
         except (TypeError, ValueError):

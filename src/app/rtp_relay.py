@@ -82,6 +82,41 @@ def starts_keyframe(payload: bytes, codec: str) -> bool:
     return 16 <= nal <= 21
 
 
+# The stream's parameter sets (owner's drone, 2026-12-09: no picture for 5 min after the player was opened again while
+# the video kept coming): our firmware sends VPS/SPS/PPS only with a full frame, and with intra refresh a full frame
+# comes only when asked. A decoder opened in the middle of the stream cannot decode anything without them, so the
+# relay keeps the newest ones and the player's SDP carries them (push_video.with_parameter_sets).
+PARAMETER_NALS = {"h265": {32: "vps", 33: "sps", 34: "pps"}, "h264": {7: "sps", 8: "pps"}}
+
+
+def parameter_sets(payload: bytes, codec: str) -> dict:
+    """{"vps"/"sps"/"pps": NAL bytes} carried by this RTP payload (a single NAL or an aggregation packet)."""
+    names = PARAMETER_NALS.get(codec, PARAMETER_NALS["h265"])
+    if not payload:
+        return {}
+    if codec == "h264":
+        nal, header = payload[0] & 0x1F, 1
+        aggregate = nal == 24  # STAP-A
+    else:
+        if len(payload) < 2:
+            return {}
+        nal, header = (payload[0] >> 1) & 0x3F, 2
+        aggregate = nal == 48  # AP
+    if not aggregate:
+        return {names[nal]: bytes(payload)} if nal in names else {}
+    found, at = {}, header
+    while at + 2 <= len(payload):
+        size = int.from_bytes(payload[at : at + 2], "big")
+        unit = payload[at + 2 : at + 2 + size]
+        at += 2 + size
+        if not unit or len(unit) < size:
+            break
+        kind = (unit[0] & 0x1F) if codec == "h264" else (unit[0] >> 1) & 0x3F
+        if kind in names:
+            found[names[kind]] = bytes(unit)
+    return found
+
+
 SEQ_JUMP = 3000  # packets: ≈6 s of 4 Mbit/s video at once is no loss but a stream started again
 
 
@@ -208,6 +243,10 @@ class RtpStats:
 HEAL_WAVES = 2
 HEAL_MARGIN = 3
 HELD_KEEP = 512  # how many hidden frames' timestamps the player can still ask about
+# A player opened again mid-stream (FrameGate.join): the camera is asked for a full frame this often, and after
+# JOIN_MAX_S without one the picture goes on from the wave as before (owner's drone, 2026-12-09: 5 min without it).
+JOIN_ASK_S = 0.5
+JOIN_MAX_S = 3.0
 TS_MASK = 0xFFFFFFFF
 FREEZE_MAX_S = 1.5  # the longest the picture waits for a clean key frame (the player gives up at 2 s)
 # Who wants to know that a frame was hidden (main.py: ask the active camera for a key frame); called with the
@@ -232,6 +271,8 @@ class FrameGate:
         self.thawed_at = None  # when the last pause ended (the «⏸ втрати» mark stays a moment longer)
         self.refresh_frames = None  # intra refresh: frames one wave takes (None: the camera sends full frames)
         self._heal_left = 0
+        self._join_until = None  # a new decoder waits for a full frame until then (join)
+        self._join_asked = None
         self._held = collections.deque()
         self._held_set = set()
         self._reset_window()
@@ -280,6 +321,35 @@ class FrameGate:
             hidden = hidden or h
         return out, hidden
 
+    def join(self, now):
+        """A new decoder starts in the middle of the stream (the player opened again). It needs a full frame: the
+        camera is asked for one at once and every JOIN_ASK_S (feed's «hidden» answer; the first request may come
+        before the player listens). With intra refresh the decoder could start from the wave, but an encoder's wave
+        does not always clean the picture (x265 measured: it never did), so the screen waits for the full frame and
+        shows the wave's pictures only when none came in JOIN_MAX_S: never stuck."""
+        self._join_until, self._join_asked = now + JOIN_MAX_S, None
+        if self.refresh_frames:
+            if self.frozen_since is None:
+                self.frozen_since = now
+                self.counts["freezes"] += 1
+            self._heal_left = self.refresh_frames * HEAL_WAVES + HEAL_MARGIN
+
+    @property
+    def joining(self) -> bool:
+        return self._join_until is not None
+
+    def _join_wants_key(self, key, now) -> bool:
+        """While a new decoder waits for its full frame: True when the camera should be asked (again)."""
+        if self._join_until is None:
+            return False
+        if key or now > self._join_until:
+            self._join_until = None
+            return False
+        if self._join_asked is None or now - self._join_asked >= JOIN_ASK_S:
+            self._join_asked = now
+            return True
+        return False
+
     def hides(self, ts) -> bool:
         """The frame with this RTP timestamp went to the decoder only (intra refresh): never on the screen."""
         return ts in self._held_set
@@ -296,6 +366,7 @@ class FrameGate:
 
     def _finish_healing(self, frame, bad, key, now):
         """Intra refresh: every frame goes on; from a broken one until the wave covered it the screen waits."""
+        ask = self._join_wants_key(key, now)
         if bad:
             if self.frozen_since is None:
                 self.frozen_since = now
@@ -303,28 +374,30 @@ class FrameGate:
             self._heal_left = self.refresh_frames * HEAL_WAVES + HEAL_MARGIN
         elif self.frozen:
             self._heal_left -= 1
-            if key or self._heal_left <= 0 or now - self.frozen_since > self.max_freeze_s:
+            if key or (not self.joining and (self._heal_left <= 0 or now - self.frozen_since > self.max_freeze_s)):
                 self._thaw(now)
         if self.frozen:
             self.counts["hiddenFrames"] += 1
             self._hold(parse_rtp(frame[0][0])[1])
-        return frame, bad
+        return frame, bad or ask
 
     def _finish(self, bad, now):
         frame, self._frame, self._bad = self._frame, [], False
         key = any(starts_keyframe(p[12 + 4 * (p[0] & 0x0F) :], self._codec) for p, _ in frame)
         if self.refresh_frames:
             return self._finish_healing(frame, bad, key, now)
+        # A new decoder (join) drops everything before a full frame by itself: the frames go on, the camera is asked.
+        ask = self._join_wants_key(key, now)
         if not bad and (not self.frozen or key):
             if self.frozen:
                 self.counts["frozenMs"] += (now - self.frozen_since) * 1000
                 self.frozen_since, self.thawed_at = None, now
-            return frame, False
+            return frame, ask
         if not bad and now - self.frozen_since > self.max_freeze_s:
             # No key frame came: the frames go on as before (the player must not time out).
             self.counts["frozenMs"] += (now - self.frozen_since) * 1000
             self.frozen_since, self.thawed_at = None, now
-            return frame, False
+            return frame, ask
         if self.frozen_since is None:
             self.frozen_since = now
             self.counts["freezes"] += 1
@@ -441,6 +514,8 @@ class RtpRelay:
         self._fec = video_fec.FecReceiver()
         self._gate = FrameGate(codec, clock=clock)
         self.sent_ts = None  # the RTP timestamp of the last frame handed to the player whole (its last packet)
+        self._codec = codec if codec in CODEC_NAMES else "h265"
+        self._sets: dict = {}  # the stream's newest VPS/SPS/PPS (a decoder opened mid-stream needs them)
         self._lock = threading.Lock()
         self._sock = None
         self._thread = None
@@ -548,6 +623,7 @@ class RtpRelay:
                     for packet, arrival in ready:
                         # The figures see every packet that arrived (or was rebuilt), hidden frames too.
                         self._stats.feed(packet, arrival)
+                        self._note_sets(packet)
                         got, h = self._gate.feed(packet, arrival, now)
                         passed += got
                         hidden = hidden or h
@@ -582,6 +658,23 @@ class RtpRelay:
             pacer.schedule(at, data)
         return at
 
+    def _note_sets(self, packet):
+        found = parameter_sets(packet[12 + 4 * (packet[0] & 0x0F) :], self._codec)
+        if found:
+            if found.get("sps") and self._sets.get("sps") not in (None, found["sps"]):
+                self._sets = {}  # another resolution/encoder: the old sets do not fit
+            self._sets.update(found)
+
+    def parameter_sets(self) -> dict:
+        """The stream's newest parameter sets ({"vps"?, "sps", "pps"}: NAL bytes), {} before they came."""
+        with self._lock:
+            return dict(self._sets)
+
+    def joined(self):
+        """The player opens the video again (a new decoder in the middle of the stream): see FrameGate.join."""
+        with self._lock:
+            self._gate.join(self._clock())
+
     def set_refresh(self, frames):
         """The camera's intra refresh: frames one wave takes (None/0: it sends full frames, the old way)."""
         frames = int(frames) if frames else None
@@ -595,6 +688,11 @@ class RtpRelay:
     def hides(self, ts) -> bool:
         """This frame (RTP timestamp) went to the decoder only, to heal the picture: the player never shows it."""
         return self._gate.hides(ts)
+
+    @property
+    def frame_step(self):
+        """RTP ticks from one frame to the next (None before two frames came)."""
+        return self._stats.frame_step
 
     @property
     def frozen(self) -> bool:
@@ -670,7 +768,12 @@ class DisplayHold:
             ahead = _ts_after(guess, self.base)
             if ahead < 0 or ahead > CLOCK_HZ:  # closer to the truth, or a new stream (start again)
                 self.base = guess
-        return relay.hides((self.base + pts) & TS_MASK)
+        ts = (self.base + pts) & TS_MASK
+        # FFmpeg's H.265 parser hands a frame on only when the next one starts, so the relay has usually sent one
+        # frame more than the decoder has: the guess may be one frame late. The frame before it counts too (offline:
+        # one broken frame was shown at the end of every pause; now at most one clean frame waits with them).
+        step = getattr(relay, "frame_step", None)
+        return relay.hides(ts) or bool(step and relay.hides((ts - step) & TS_MASK))
 
 
 def _ts_after(a: int, b: int) -> int:

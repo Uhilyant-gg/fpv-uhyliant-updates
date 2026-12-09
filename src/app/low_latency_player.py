@@ -411,7 +411,13 @@ class LowLatencyPlayer(QObject):
         (None, error)."""
         container = None
         try:
+            relay = self._relay() if self._primary else None
+            if relay is not None:
+                source = self._join(relay, source)
             container, stream = self._opener(source, transport)
+            if relay is not None:
+                self._heals = False
+                self._heal_with(container)  # from the first packet: never stuck when no full frame comes
             packets = iter(container.demux(stream))
             for packet in packets:
                 if generation != self._generation or (cancel is not None and cancel.is_set()):
@@ -563,6 +569,24 @@ class LowLatencyPlayer(QObject):
             return True
         self._present((generation, qt_frame))
         return True
+
+    @staticmethod
+    def _join(relay, source):
+        """A decoder opens in the middle of the camera's stream (owner's drone, 2026-12-09: no picture for 5 minutes
+        after the player opened again; our firmware sends no full frame unless asked). The relay's newest parameter
+        sets go into the SDP, the relay asks the camera for a full frame and keeps the screen waiting for it (with intra
+        refresh at most rtp_relay.JOIN_MAX_S, then the wave's pictures)."""
+        try:
+            target, fmt = media_target(source)
+            if fmt == "sdp" and hasattr(relay, "parameter_sets"):
+                import push_video
+
+                source = push_video.with_parameter_sets(target, relay.parameter_sets())
+            if hasattr(relay, "joined"):
+                relay.joined()
+        except Exception:  # noqa: BLE001 - the old way: the decoder waits for a full frame
+            pass
+        return source
 
     def _relay(self):
         lookup = HOLD["relay"]

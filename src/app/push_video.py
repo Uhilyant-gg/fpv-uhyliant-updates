@@ -10,6 +10,7 @@ router to forward the port (UPnP).
 
 from __future__ import annotations
 
+import base64
 import ipaddress
 import re
 import socket
@@ -39,6 +40,43 @@ def sdp_text(port: int, codec: str = "h265", payload: int | None = None) -> str:
         "v=0\r\no=- 0 0 IN IP4 0.0.0.0\r\ns=FPV Uhyliant\r\nc=IN IP4 0.0.0.0\r\nt=0 0\r\n"
         f"m=video {int(port)} RTP/AVP {payload}\r\na=rtpmap:{payload} {name}/90000\r\n"
     )
+
+
+def fmtp_line(payload: int, codec: str, sets: dict) -> str:
+    """The SDP's parameter sets line (RFC 7798 / 6184): FFmpeg gives them to the decoder before any packet."""
+    b64 = {k: base64.b64encode(v).decode("ascii") for k, v in (sets or {}).items() if v}
+    if not (b64.get("sps") and b64.get("pps")):
+        return ""
+    if codec == "h264":
+        return f"a=fmtp:{payload} packetization-mode=1;sprop-parameter-sets={b64['sps']},{b64['pps']}\r\n"
+    parts = [f"sprop-{k}={b64[k]}" for k in ("vps", "sps", "pps") if b64.get(k)]
+    return f"a=fmtp:{payload} " + ";".join(parts) + "\r\n"
+
+
+def with_parameter_sets(sdp_path, sets: dict):
+    """A copy of the player's SDP that carries the stream's parameter sets (rtp_relay keeps the newest): a decoder
+    opened in the middle of the stream decodes at once instead of waiting for a full frame (owner's drone,
+    2026-12-09). The path as it was when there are none yet or the file cannot be read."""
+    path = Path(sdp_path)
+    try:
+        text = path.read_text(encoding="ascii")
+    except (OSError, UnicodeDecodeError):
+        return sdp_path
+    match = re.search(r"a=rtpmap:(\d+) (H26[45])/", text)
+    if not match:
+        return sdp_path
+    line = fmtp_line(int(match.group(1)), "h264" if match.group(2) == "H264" else "h265", sets)
+    if not line:
+        return sdp_path
+    text = re.sub(r"a=fmtp:[^\r\n]*\r?\n", "", text)
+    if not text.endswith("\n"):
+        text += "\r\n"
+    target = path.with_name(path.stem + "-ps.sdp")
+    try:
+        target.write_text(text + line, encoding="ascii", newline="")
+    except OSError:
+        return sdp_path
+    return str(target)
 
 
 def write_sdp(folder: Path, device_id: str, port: int, codec: str = "h265", payload: int | None = None) -> Path:
