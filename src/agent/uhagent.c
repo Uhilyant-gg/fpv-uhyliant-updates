@@ -1179,6 +1179,13 @@ static int rep_loss100 = 0, rep_jitter = 0, rep_ping = -1, rep_valid = 0, rep_lo
 static uint32_t rep_count = 0;        /* status requests with the block, ever (a new second of figures) */
 /* What the encoder holds (as the agent set or read it), the pilot's bitrate before the spares' share. */
 static int ap_known = 0, ap_w = 0, ap_h = 0, ap_fps = 0, ap_kbps = 0, ap_enc = 0, ap_failed = 0, vp_out = 0;
+/* The picture size Waybeam runs with is known (read from it, or set by us). video0.size is NOT one of Waybeam's live
+ * keys: every write of it, even of the same size, makes Waybeam start itself again (fork+exec), and a restart can
+ * wedge the camera's MI pipeline (vpe/vif/venc in D state → watchdog reset; seen 2026-12-09 on the SSC30KQ, and
+ * Waybeam's own CRASH_LOG.md). So the size is written only when it is known AND differs; while unknown (Waybeam
+ * still starting, its API not up) the agent reads it first and never writes it blind — that used to loop: size
+ * written (restart) → the next write fails during the restart → nothing «known» → size written again. */
+static int ap_size_known = 0;
 static int ap_qp = -1;  /* video0.max_qp as the agent set it (-1 not yet) */
 static int share_pct = 0;
 /* «Авто»: its bitrate/frames, the reason of its last step (codes the station turns into words), the trend. */
@@ -1345,7 +1352,8 @@ static void vp_read_encoder(void) {
     char v[32];
     vp_read_floor();
     int w = 0, h = 0;
-    if (enc_get("video0.size", v, sizeof v) || sscanf(v, "%dx%d", &w, &h) != 2) return;
+    if (enc_get("video0.size", v, sizeof v) || sscanf(v, "%dx%d", &w, &h) != 2 || w <= 0 || h <= 0) return;
+    ap_w = w; ap_h = h; ap_size_known = 1;
     if (enc_get("video0.fps", v, sizeof v)) return;
     int fps = atoi(v);
     if (enc_get("video0.bitrate", v, sizeof v)) return;
@@ -1491,7 +1499,7 @@ static void *vp_loop(void *unused) {
             continue;
         }
         pthread_mutex_unlock(&vp_lock);
-        if (!ap_known && now - read_ms > 5000) { read_ms = now; vp_read_encoder(); }
+        if ((!ap_known || !ap_size_known) && now - read_ms > 5000) { read_ms = now; vp_read_encoder(); }
         pthread_mutex_lock(&vp_lock);
         int second = now >= next_second;
         if (second) next_second = now + 1000;
@@ -1545,7 +1553,8 @@ static void *vp_loop(void *unused) {
         if (enc < vp_floor) enc = vp_floor;  /* the encoder gives no less (see VP_ENC_FLOOR_OLD) */
         char v[32];
         int ok = 1, idr = 0;
-        if (w && h && (!ap_known || w != ap_w || h != ap_h)) {
+        if (w && h && ap_size_known && (w != ap_w || h != ap_h)) {
+            /* Waybeam restarts itself to take it (see ap_size_known): kept as set even if what follows fails meanwhile. */
             snprintf(v, sizeof v, "%dx%d", w, h);
             if (enc_set("video0.size", v)) { ap_w = w; ap_h = h; idr = 1; } else ok = 0;
         }

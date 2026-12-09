@@ -638,6 +638,9 @@ def run_ours(t, host):
     t.check("на камері підписана мітка цієї станції", marks.trust(mark, [back["mac"]]) == "own", mark)
 
     log("10c. Відео на «Адресу станції» (waybeam.json)")
+    # Every Waybeam start from here on is counted: the station must never restart it (2026-12-09: a restart while
+    # Waybeam was starting wedged the real SSC30KQ's MI pipeline and the watchdog reset it, four times in 20 min).
+    starts = t.admin.state().get("waybeamStarts")
     probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     probe.connect((host, 9))
     own_ip = probe.getsockname()[0]
@@ -661,6 +664,11 @@ def run_ours(t, host):
     except OSError as error:
         got, data = False, error
     t.check("RTP приходить на адресу станції", got, f"{own_ip}:{port} {data!r:.80}")
+    t.check(
+        "адреса відео поставлена наживо: Waybeam не перезапускався",
+        t.admin.state().get("waybeamStarts") == starts,
+        (starts, t.admin.state().get("waybeamStarts")),
+    )
 
     log("10c+. Звук з мікрофона в потоці відео (Opus, тип 98)")
     import camera_audio
@@ -730,7 +738,7 @@ def run_ours(t, host):
     log("10d+. Intra refresh замість повних кадрів щосекунди (власник, 2026-12-07)")
     video0 = (t.admin.state().get("encoder") or {}).get("video0", {})
     t.check(
-        "станція поставила режим «uhyliant» і qpDelta 0 (у waybeam.json, разом з адресою)",
+        "режим «uhyliant» і qpDelta 0 тримає сам образ (станція їх не пише: це перезапуск Waybeam)",
         video0.get("resilience") == "uhyliant" and video0.get("qpDelta") == 0,
         video0,
     )
@@ -747,6 +755,11 @@ def run_ours(t, host):
     t.check("станція знає хвилю камери: 23 кадри на 720p (≈0,4 с)", wave == 23, wait)
     run_ours_picture(t, host, devices, connections, agent, shell, login)
     run_ours_presets(t, devices, connections, agent)
+    t.check(
+        "агент, картинка й пресети — без жодного перезапуску Waybeam (розмір картинки не змінювався)",
+        t.admin.state().get("waybeamStarts") == starts,
+        (starts, t.admin.state().get("waybeamStarts")),
+    )
 
     log("11. Польотник на UART камери")
     with shell(host, *login) as session:

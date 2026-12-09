@@ -1148,7 +1148,10 @@ def test_ipv6_target_is_written_in_brackets():
     import camera_setup
 
     assert camera_setup.push_target("2001:db8:a::5", 5600) == "udp://[2001:db8:a::5]:5600"
-    assert "udp://[2001:db8:a::5]:5600" in camera_outgoing.set_command("udp://[2001:db8:a::5]:5600")
+    # Percent-encoded for Waybeam's API (it decodes the query): the brackets arrive whole.
+    assert "outgoing.server=udp%3A%2F%2F%5B2001%3Adb8%3Aa%3A%3A5%5D%3A5600&" in camera_outgoing.set_command(
+        "udp://[2001:db8:a::5]:5600"
+    )
     with pytest.raises(ValueError):
         camera_outgoing.set_command("udp://[2001:db8::5;reboot]:5600")
 

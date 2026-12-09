@@ -140,6 +140,7 @@ class VirtualCamera:
         self._watch_stop = threading.Event()
         self.store = None
         self.encoder = None  # Waybeam (our image)
+        self.waybeam_starts = 0  # every start of Waybeam since this program began (boots, restarts, its own respawns)
         self.pip = None  # its picture-in-picture module (our image)
         self.picture = None  # its picture settings + anti-flicker modules (our image)
         self.usb_camera = ""  # what is plugged into the camera's USB: "", "yuyv", "mjpg" (console `usb`)
@@ -305,6 +306,7 @@ class VirtualCamera:
             # What the encoder really sends at (never under Waybeam's floor), and that floor.
             "runningKbps": self.encoder.running_kbps() if self.ours and self.encoder else None,
             "floorKbps": self.encoder.floor() if self.ours and self.encoder else None,
+            "waybeamStarts": self.waybeam_starts,
             "night": self.night,
             "pip": self.pip.status() if self.ours and self.pip else None,
             "fc": self.fc.state(),
@@ -395,6 +397,7 @@ class VirtualCamera:
                 lambda: self.sensor_fps,
                 floor_file=rootfs.inside(self.root, waybeam.FLOOR_FILE),
                 seen_file=rootfs.inside(self.root, waybeam.SEEN_FILE),
+                start_flag=rootfs.inside(self.root, waybeam.START_FLAG),
             )
             if self.ours
             else None
@@ -654,6 +657,7 @@ class VirtualCamera:
                     if stamp is not None:
                         self.encoder.reload()
                         self.request_idr()
+                        self.waybeam_starts += 1
                         self._event("waybeam", "start")
             try:
                 stamp = reload.stat().st_mtime_ns
