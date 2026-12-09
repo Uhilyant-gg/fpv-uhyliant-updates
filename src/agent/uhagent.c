@@ -1147,7 +1147,14 @@ static int state_at(int64_t now) {
 #define VP_TABLE_MAX 600
 #define VP_KBPS_CAP 12288
 #define VP_FPS_HIGH_FROM 4096 /* below: 30 frames look better than 60 (the station's quality bench) */
-#define VP_LOW_LINK_FPS 30
+/* Bitrate and frames go together (owner 2026-12-09, «А»; the station's video_presets.FPS_FOR_KBPS, the same table):
+ * below each bitrate at most that many frames — 720p in motion holds 100 kbit/s only at ≤10 frames, ~200 at 15,
+ * 30 frames from ~0.4 Mbit/s, 60 from 4. «Авто» never lowers the bitrate without lowering the frames. */
+static const int fps_for_kbps_tab[][2] = {{200, 10}, {400, 15}, {VP_FPS_HIGH_FROM, 30}};
+/* Below this the encoder may use its highest QP (51; the driver's own is 48): at 100-500 kbit/s a 48 ceiling makes
+ * it overshoot the bitrate up to 2-4 times in motion (the bench). Above it the driver's default again (0). */
+#define VP_LOW_QP_BELOW 512
+#define VP_LOW_MAX_QP 51
 #define VP_SHARE_MAX 35  /* % of the bitrate the spares take at most */
 /* Waybeam's own floor (VENC_BITRATE_MIN_KBPS in include/venc_config.h): any video0.bitrate below it is clamped up
  * to it inside the encoder while /api/v1/get and waybeam.json keep the number asked for (drone test 2026-12-09:
@@ -1163,7 +1170,7 @@ static pthread_mutex_t vp_lock = PTHREAD_MUTEX_INITIALIZER;
 static char vp_path[128] = "/etc/uhpresets.conf";
 static vpreset vp_slots[VP_OWN + 1];
 static uint32_t vp_id = 0;
-static int lim_min_k = 512, lim_max_k = 6144, lim_min_f = 10, lim_max_f = 60, lim_delay = 150, lim_react = 1;
+static int lim_min_k = 100, lim_max_k = 6144, lim_min_f = 10, lim_max_f = 60, lim_delay = 150, lim_react = 1;
 static char vp_text[VP_TABLE_MAX + 1];
 static int vp_dirty = 0;              /* a new table to be written to vp_path */
 static int vp_sel = 0;                /* 0 nothing, 1 «Авто», 2…10 the keys 2…9 and 0, 11 the pilot's own values */
@@ -1172,6 +1179,7 @@ static int rep_loss100 = 0, rep_jitter = 0, rep_ping = -1, rep_valid = 0, rep_lo
 static uint32_t rep_count = 0;        /* status requests with the block, ever (a new second of figures) */
 /* What the encoder holds (as the agent set or read it), the pilot's bitrate before the spares' share. */
 static int ap_known = 0, ap_w = 0, ap_h = 0, ap_fps = 0, ap_kbps = 0, ap_enc = 0, ap_failed = 0, vp_out = 0;
+static int ap_qp = -1;  /* video0.max_qp as the agent set it (-1 not yet) */
 static int share_pct = 0;
 /* «Авто»: its bitrate/frames, the reason of its last step (codes the station turns into words), the trend. */
 static int au_on = 0, au_kbps = 0, au_fps = 0, au_bad = 0, au_good = 0, au_reason = 0, au_why = 0, au_trend = 0;
@@ -1358,9 +1366,12 @@ static int fps_cap_for(int w, int h) {
     if (sensor_fps > 0 && w == sensor_w && h == sensor_h && sensor_fps < cap) cap = sensor_fps;
     return cap;
 }
+/* The most frames this bitrate carries (fps_for_kbps_tab), never under the pilot's lowest nor over the highest. */
 static int fps_ceiling(int kbps, int low, int high) {
-    if (kbps >= VP_FPS_HIGH_FROM) return high;
-    int c = low > VP_LOW_LINK_FPS ? low : VP_LOW_LINK_FPS;
+    int c = high;
+    for (int i = 0; i < (int)(sizeof fps_for_kbps_tab / sizeof fps_for_kbps_tab[0]); i++)
+        if (kbps < fps_for_kbps_tab[i][0]) { c = fps_for_kbps_tab[i][1]; break; }
+    if (c < low) c = low;
     return c < high ? c : high;
 }
 static int round64(double kbps) { return (int)((kbps / 64.0) + 0.5) * 64; }
@@ -1544,6 +1555,14 @@ static void *vp_loop(void *unused) {
                 ap_fps = vp_check_fps(fps, w ? w : ap_w, h ? h : ap_h);  /* what it really delivers (the sensor) */
                 idr = 1;
             } else ok = 0;
+        }
+        int qp = enc < VP_LOW_QP_BELOW ? VP_LOW_MAX_QP : 0;
+        static int64_t qp_tried_ms = -100000;
+        if (ok && qp != ap_qp && now - qp_tried_ms >= 10000) {
+            /* Before the bitrate goes down (no overshoot meanwhile); a refusal is tried again in 10 s, never blocks. */
+            snprintf(v, sizeof v, "%d", qp);
+            if (enc_set("video0.max_qp", v)) ap_qp = qp;
+            else qp_tried_ms = now;
         }
         if (ok && (!ap_known || enc != ap_enc)) {
             snprintf(v, sizeof v, "%d", enc);

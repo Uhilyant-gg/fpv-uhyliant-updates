@@ -1656,3 +1656,57 @@ def test_no_fc_strips_the_port_and_the_controls_from_the_config(tmp_path):
     conf.write_text("udp=5770\ncontrol=2\nport=/dev/ttyS3\nbaud=115200\nprotocol=msp\nfailsafe=stop\n")
     subprocess.run([sh, "-c", ca.NO_FC.replace(ca.CONF, conf.as_posix())], check=True, timeout=10)
     assert conf.read_text() == "udp=5770\ncontrol=0\nfailsafe=stop\n"
+
+
+def test_auto_never_lowers_the_bitrate_without_lowering_the_frames(tmp_path, agent_binary):
+    """Owner 2026-12-09 («А»): «Авто» down to 100 kbit/s at 720p, the frames following the station's table
+    (video_presets.FPS_FOR_KBPS: <200 → 10, <400 → 15, <4096 → 30); under 512 kbit/s the encoder may use QP 51."""
+    import zlib
+
+    import video_presets as vp
+
+    table = "lim=100 6144 10 60 150 2\n" + "".join(
+        f"{k}=1280x720 {p['fps']} {p['bitrateKbps']}\n" for k, p in vp.DEFAULTS.items()
+    )
+    waybeam = FakeWaybeam()
+    waybeam.values.update({"video0.fps": 30, "video0.bitrate": 2048})
+    proc, sock, addr, _ = presets_agent(tmp_path, agent_binary, waybeam, floor=64)
+    table_id = zlib.crc32(table.encode())
+    seq = [0]
+
+    def ask(report):
+        seq[0] += 1
+        sock.sendto(ca.build_status_request(seq[0], 0, KEY, video={"number": 1, "report": report}), addr)
+        return ca.parse_status(sock.recv(2048), KEY)["video"]
+
+    try:
+        seq[0] += 1
+        sock.sendto(ca.build_presets_table(seq[0], f"id={table_id:08x}\n{table}", KEY), addr)
+        end = time.monotonic() + 20
+        video = ask({"lossPct": 0, "jitterMs": 2, "latencyMs": 40})
+        while time.monotonic() < end and not (video["bitrateKbps"] == 100 and video["fps"] == 10):
+            video = ask({"lossPct": 0, "jitterMs": 2, "latencyMs": 400})  # ping over the limit: down each second
+            time.sleep(0.5)
+        assert (video["bitrateKbps"], video["fps"]) == (100, 10), video
+        assert waybeam.values["video0.bitrate"] == 100 and waybeam.values["video0.fps"] == 10
+        fps = 30
+        for key, value in waybeam.log:  # the frames were always down before the bitrate went under their limit
+            if key == "video0.fps":
+                fps = value
+            elif key == "video0.bitrate":
+                assert vp.fps_fits(value, fps), (value, fps, waybeam.log)
+        assert waybeam.values["video0.max_qp"] == 51, "under 512 kbit/s the encoder may use its highest QP"
+        first_low = next(i for i, (k, v) in enumerate(waybeam.log) if k == "video0.bitrate" and v < 512)
+        assert ("video0.max_qp", 51) in waybeam.log[:first_low], "set before the bitrate goes down"
+        # A preset over 512 kbit/s gives the driver its own ceiling back.
+        seq[0] += 1
+        sock.sendto(ca.build_status_request(seq[0], 0, KEY, video={"number": 6, "report": {}}), addr)
+        sock.recv(2048)
+        for _ in range(30):
+            if waybeam.values.get("video0.max_qp") == 0 and waybeam.values["video0.bitrate"] == 2048:
+                break
+            time.sleep(0.1)
+        assert waybeam.values["video0.max_qp"] == 0 and waybeam.values["video0.bitrate"] == 2048
+    finally:
+        proc.kill()
+        waybeam.close()

@@ -399,20 +399,31 @@ def run_ours_presets(t, devices, connections, agent):
     )
     time.sleep(2.5)  # the station is silent
     t.check(
-        # Our image v0.2.11+ lowers Waybeam's floor (1000 → 256) and names it: «Авто»'s lowest 512 is really 512.
-        "станція мовчить 1,5 с: камера сама пішла на найнижчий бітрейт «Авто» — справді 512 кбіт/с",
-        encoder().get("bitrate") == 512 and t.admin.state().get("runningKbps") == 512,
+        # Our image v0.2.11+ lowers Waybeam's floor (1000 → 64) and names it: «Авто»'s lowest 100 is really 100,
+        # at 10 frames (bitrate and frames together, owner 2026-12-09 «А») and QP up to 51.
+        "станція мовчить 1,5 с: камера сама пішла на найнижче «Авто» — справді 100 кбіт/с · 10 к/с, QP до 51",
+        encoder().get("bitrate") == 100
+        and encoder().get("fps") == 10
+        and encoder().get("max_qp") == 51
+        and t.admin.state().get("runningKbps") == 100,
         (encoder(), t.admin.state().get("runningKbps"), t.admin.state().get("floorKbps")),
     )
     presets.choose("6")
     t.check(
-        "знову пресет 6 — камера повертає 2048", t.wait(lambda: pump(0.5) and encoder().get("bitrate") == 2048, 6, 0.1)
+        "знову пресет 6 — камера повертає 2048 · 30 к/с і звичайну межу QP",
+        t.wait(lambda: pump(0.5) and encoder().get("bitrate") == 2048, 6, 0.1)
+        and encoder().get("fps") == 30
+        and encoder().get("max_qp") == 0,
+        encoder(),
     )
     presets.choose("2")
-    low = t.wait(lambda: pump(0.5).get("number") == 2 and pump(0).get("encoderKbps") == 512, 8, 0.1)
+    low = t.wait(lambda: pump(0.5).get("number") == 2 and pump(0).get("encoderKbps") == 100, 8, 0.1)
     t.check(
-        "пресет 2 «0,5 Мбіт/с»: Waybeam справді шле 512 кбіт/с, агент так і каже",
-        low and encoder().get("bitrate") == 512 and t.admin.state().get("runningKbps") == 512,
+        "пресет 2 «Мінімум»: Waybeam справді шле 100 кбіт/с · 10 к/с, агент так і каже",
+        low
+        and encoder().get("bitrate") == 100
+        and encoder().get("fps") == 10
+        and t.admin.state().get("runningKbps") == 100,
         (pump(0), encoder(), t.admin.state().get("runningKbps")),
     )
     # Should the SigmaStar encoder still refuse it, our Waybeam runs at 1000 and says so: the station shows the truth.
@@ -422,7 +433,7 @@ def run_ours_presets(t, devices, connections, agent):
     presets.choose("2")
     refused = t.wait(lambda: pump(0.5).get("number") == 2 and pump(0).get("encoderKbps") == 1000, 8, 0.1)
     t.check(
-        "кодер не бере 512: камера шле 1000, агент і станція кажуть 1000, а не 512",
+        "кодер не бере 100: камера шле 1000, агент і станція кажуть 1000, а не 100",
         refused and t.admin.state().get("runningKbps") == 1000 and video_presets.real_kbps(pump(0)) == 1000,
         (pump(0), t.admin.state().get("runningKbps")),
     )

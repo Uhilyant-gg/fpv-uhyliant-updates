@@ -97,6 +97,16 @@ field.setProperty('text', '50')
 field.accepted.emit()
 app.processEvents()
 assert runtime.autoLimits['minKbps'] == 100 and field.property('text') == '100', 'a value out of the limits is not taken'
+fps_field = all_named('autoMinFpsField')[0]
+fps_field.setProperty('text', '30')
+fps_field.accepted.emit()
+app.processEvents()
+assert runtime.autoLimits['minKbps'] == 400 and field.property('text') == '400', 'frames set: the bitrate follows'
+field.setProperty('text', '100')
+field.accepted.emit()
+app.processEvents()
+assert runtime.autoLimits['minFps'] == 10 and fps_field.property('text') == '10', 'down to 100 kbit/s: 10 frames'
+assert all_named('autoFpsRule'), 'the rule is said in the window'
 field = all_named('autoMaxKbpsField')[0]
 field.setProperty('text', '4,5')
 field.accepted.emit()
@@ -109,6 +119,15 @@ assert runtime.activeKey == '' and not sent, 'a click here opens the settings, i
 editors = all_named('videoPresetEditor')
 assert len(editors) == 1 and editors[0].property('visible')
 assert all_named('videoPresetName')[0].property('text') == 'Ощадливий'
+fps_box, bitrate_box = all_named('videoPresetFps')[0], all_named('videoPresetBitrate')[0]
+fps_box.setProperty('currentIndex', runtime.fpsChoices.index(60))
+fps_box.activated.emit(runtime.fpsChoices.index(60))
+app.processEvents()
+assert bitrate_box.property('value') == 4096, '60 frames lift the bitrate'
+bitrate_box.setProperty('value', 150)
+bitrate_box.valueModified.emit()
+app.processEvents()
+assert fps_box.property('currentText') == '10', 'less bitrate, fewer frames'
 rows[7].clicked.emit()
 app.processEvents()
 assert len(all_named('videoPresetEditor')) == 1, 'one preset open at a time'
