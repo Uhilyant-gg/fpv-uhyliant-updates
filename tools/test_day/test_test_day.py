@@ -219,3 +219,42 @@ def test_motion_puts_the_values_back_after_an_error(tmp_path, monkeypatch):
     except KeyboardInterrupt:
         pass
     assert cam.values == {".isp.exposure": "20"}
+
+
+def test_uhiles_judge_skips_majestic_rows():
+    facts = {
+        "os_release": 'NAME=Uhiles\nBUILD_OPTION="uhyliant"\nOPENIPC_VERSION="2.6.12.09"',
+        "chip": "ssc33x",
+        "fw_printenv": "soc=ssc30kq\nethaddr=02:00:00:00:00:01",
+        "waybeam_json": '{"outgoing": {"server": "udp://10.47.0.1:5600"}}',
+    }
+    checks = {name: (ok, value) for name, ok, value in camera.judge(facts, {})}
+    assert checks["Чип SSC30KQ"] == (True, "ssc30kq")
+    assert "/metrics має бітрейт venc" not in checks and "majestic.yaml лише в RAM" not in checks
+    assert checks["Куди камера шле відео (Waybeam)"] == (True, "udp://10.47.0.1:5600")
+
+
+def test_station_key_login_is_tried_first_and_never_made():
+    class Vault:
+        available = True
+
+        def __init__(self):
+            self.puts = []
+
+        def get(self, key):
+            return None
+
+        def put(self, key, value):
+            self.puts.append(key)
+
+    vault = Vault()
+    assert camera.station_key(vault) is None and vault.puts == []
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    raw = Ed25519PrivateKey.generate().private_bytes(
+        serialization.Encoding.Raw, serialization.PrivateFormat.Raw, serialization.NoEncryption()
+    )
+    vault.get = lambda key: raw if key == "station/ssh-key" else None
+    kinds = [kind for kind, _user, _secret in camera.logins("", vault)]
+    assert kinds[0] == "key" and kinds[-1] == "factory"

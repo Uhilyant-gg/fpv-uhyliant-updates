@@ -1,8 +1,9 @@
 """The camera's facts for the test day, over SSH with the station's own logins. Read-only: nothing on the camera
 is changed, nothing the station keeps is changed (its known_hosts is read, never written).
 
-Logins, in the station's order: the camera's own password (Windows Credential Manager, ``camera/<device id>``),
-then the factory root/12345. Which one worked is noted («own» / «factory»), the password never is.
+Logins, in the station's order: the station's SSH key (Uhiles accepts keys only; read from Windows Credential Manager
+``station/ssh-key``, used from memory, never made here), the camera's own password (``camera/<device id>``), then the
+factory root/12345. Which one worked is noted («key» / «own» / «factory»), the key or password never is.
 """
 
 from __future__ import annotations
@@ -83,6 +84,13 @@ FACTS = {
     "serial": "ls -la /dev/ttyS* /dev/ttyAMA* /dev/ttyUSB* 2>/dev/null",
     "modules": "lsmod 2>/dev/null | head -40",
     "dmesg_tail": "dmesg 2>/dev/null | tail -60",
+    # Uhiles (our firmware): Waybeam's settings, the last boot's log, the watchdog, the system log, memory and load.
+    "waybeam_json": "cat /etc/waybeam.json 2>&1",
+    "lastboot": "cat /tmp/uh-lastboot.log 2>&1 | tail -80",
+    "watchdog": "ls /dev/watchdog* 2>&1; pidof watchdog; ps w 2>/dev/null | grep -v grep | grep watchdog",
+    "logread_tail": "logread 2>/dev/null | tail -80",
+    "free": "free 2>&1",
+    "top": "top -b -n1 2>/dev/null | head -25",
     "metrics_local": "wget -q -T 3 -O - http://127.0.0.1/metrics 2>&1 | head -80",
     # Video in motion (2026-12-05, tools/test_day/motion.py): what majestic holds for the shutter, flicker, noise
     # reduction, intra refresh and rate control, and which of these keys this build knows (an empty answer: none).
@@ -91,7 +99,7 @@ FACTS = {
 }
 
 # Once a second for N seconds: uptime, the whole CPU, each interesting process' ticks, load, memory, temperature.
-WATCH = ("majestic", "uhagent", "uhguard", "uhwg", "msposd", "telemetry", "wfb_tx", "dropbear")
+WATCH = ("majestic", "waybeam", "uhagent", "uhguard", "uhwg", "msposd", "telemetry", "wfb_tx", "dropbear")
 SAMPLE = (
     "i=0; while [ $i -lt {n} ]; do i=$((i+1)); "
     'echo "T $(cut -d" " -f1 /proc/uptime)"; echo "S $(head -1 /proc/stat)"; '
@@ -168,11 +176,43 @@ def own_passwords(device_id: str, vault=None) -> list:
     return seen
 
 
+def station_key(vault=None):
+    """The station's SSH key (paramiko) or None. Only read: a station without a key gets none from here."""
+    try:
+        if vault is None:
+            from windows_secret_store import WindowsCredentialSecretStore
+
+            vault = WindowsCredentialSecretStore()
+        if not getattr(vault, "available", False):
+            return None
+        raw = vault.get("station/ssh-key")
+        if not raw:
+            return None
+        import io
+
+        import paramiko
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+        text = (
+            Ed25519PrivateKey.from_private_bytes(bytes(raw))
+            .private_bytes(
+                serialization.Encoding.PEM, serialization.PrivateFormat.OpenSSH, serialization.NoEncryption()
+            )
+            .decode("ascii")
+        )
+        return paramiko.Ed25519Key(file_obj=io.StringIO(text))
+    except Exception:  # noqa: BLE001 - no key readable: passwords are still tried
+        return None
+
+
 def logins(device_id: str, vault=None) -> list:
     """[(kind, user, password)] in the station's order. UH_TEST_CAMERA_PASSWORD (environment, never a command-line
     argument): a camera set up by hand on its first-setup page (the official firmware since 2026-12 has no factory
     password; CI sets the virtual camera up so)."""
-    out = [("own", "root", p) for p in own_passwords(device_id, vault)]
+    key = station_key(vault)
+    out = [("key", "root", key)] if key is not None else []
+    out += [("own", "root", p) for p in own_passwords(device_id, vault)]
     given = os.environ.get("UH_TEST_CAMERA_PASSWORD", "")
     if given:
         out.append(("given", "root", given))
@@ -222,7 +262,8 @@ class Shell:
             host,
             port=port,
             username=user,
-            password=password,
+            password=password if isinstance(password, str) else None,
+            pkey=None if isinstance(password, str) else password,
             timeout=TIMEOUT,
             auth_timeout=TIMEOUT,
             banner_timeout=TIMEOUT,
@@ -333,7 +374,17 @@ def judge(facts: dict, samples: dict) -> list:
     os_release = facts.get("os_release", "")
     chip = facts.get("chip", "").lower()
     sensor = facts.get("sensor", "").lower()
-    checks.append(("Чип SSC30KQ", "ssc30kq" in chip if chip else None, facts.get("chip", "").splitlines()[:1]))
+    uhiles = "uhyliant" in os_release.lower() or "uhiles" in os_release.lower()
+    soc = re.search(r"^soc=(\S+)", facts.get("fw_printenv", ""), re.MULTILINE)
+    if soc:  # ipcinfo names the SSC30KQ «ssc33x» (its family); U-Boot's soc is exact
+        chip = soc.group(1).lower()
+    checks.append(
+        (
+            "Чип SSC30KQ",
+            "ssc30kq" in chip if chip else None,
+            soc.group(1) if soc else facts.get("chip", "").splitlines()[:1],
+        )
+    )
     checks.append(("Сенсор IMX335", "imx335" in sensor if sensor else None, facts.get("sensor", "").splitlines()[:1]))
     build = re.search(r"BUILD_OPTION=\"?([\w-]+)", os_release)
     version = re.search(r"OPENIPC_VERSION=\"?([\w.\-]+)", os_release) or re.search(
@@ -344,8 +395,9 @@ def judge(facts: dict, samples: dict) -> list:
     )
     temp = _float(facts.get("temp", ""))
     checks.append(("ipcinfo --temp дає число", temp is not None, temp))
-    venc = {k: v for k, v in metric_names(facts.get("metrics_local", "")).items() if "venc" in k and "bitrate" in k}
-    checks.append(("/metrics має бітрейт venc", bool(venc), ", ".join(venc) or "немає"))
+    if not uhiles:  # Majestic only: Uhiles (Waybeam) has no /metrics, the agent reports the bitrate
+        venc = {k: v for k, v in metric_names(facts.get("metrics_local", "")).items() if "venc" in k and "bitrate" in k}
+        checks.append(("/metrics має бітрейт venc", bool(venc), ", ".join(venc) or "немає"))
     packet = facts.get("kernel_packet", "")
     checks.append(
         (
@@ -363,13 +415,14 @@ def judge(facts: dict, samples: dict) -> list:
         for line in on_flash.splitlines()
         if "/overlay/" in line and "majestic.yaml" in line and "No such" not in line
     ]
-    checks.append(
-        (
-            "majestic.yaml лише в RAM",
-            not copies if on_flash else None,
-            "є копія на флеші" if copies else "немає копії на флеші",
+    if not uhiles:
+        checks.append(
+            (
+                "majestic.yaml лише в RAM",
+                not copies if on_flash else None,
+                "є копія на флеші" if copies else "немає копії на флеші",
+            )
         )
-    )
     tmp_free = None
     for line in facts.get("df", "").splitlines():
         parts = line.split()
@@ -397,7 +450,13 @@ def judge(facts: dict, samples: dict) -> list:
     processes = facts.get("processes", "")
     checks.append(("Агент працює", "uhagent" in processes if processes else None, None))
     outgoing = facts.get("outgoing", "")
-    checks.append(("«Адреса станції» на камері", None, " / ".join(outgoing.splitlines()[:2]) or None))
+    if uhiles:
+        target = re.search(r'"server":\s*"([^"]*)"', facts.get("waybeam_json", ""))
+        checks.append(
+            ("Куди камера шле відео (Waybeam)", bool(target and target.group(1)) or None, target and target.group(1))
+        )
+    else:
+        checks.append(("«Адреса станції» на камері", None, " / ".join(outgoing.splitlines()[:2]) or None))
     macs = [
         line.split()[-1]
         for line in facts.get("macs", "").splitlines()
@@ -489,8 +548,9 @@ def collect(host, seconds=30, vault=None, data_dir=None, shell=Shell, log=print)
     candidates = logins(record.get("id", ""), vault)
     if not known_key(known_hosts, host):
         # An own password goes only to the camera whose key the station already knows (never to a stranger).
-        candidates = [c for c in candidates if c[0] in ("factory", "given")]  # «given»: set by the person
-    used = [p for kind, _u, p in candidates if kind != "factory"]
+        # The station's key proves nothing secret to a stranger (a signature only), so it stays.
+        candidates = [c for c in candidates if c[0] in ("key", "factory", "given")]  # «given»: set by the person
+    used = [p for kind, _u, p in candidates if kind not in ("factory", "key")]
     session, kind, _password, state = connect(host, candidates, known_hosts, shell)
     evidence["login"] = {"state": state, "kind": kind}
     if session is None:
