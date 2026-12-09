@@ -362,7 +362,7 @@ def test_the_ssh_reader_stays_while_the_agent_cannot_and_takes_over_when_it_stop
     assert channel.command.count("exec cat") == 1 and agent.started == 1
 
 
-def _run_on_fake_camera(tmp_path, command, speed):
+def _run_on_fake_camera(tmp_path, command, speed, uptime=500, load="0.30", out=None):
     """Runs a speed command in a real POSIX shell against a stand-in `stty` that logs every call (paths moved into
     tmp_path; the port is /dev/null so `[ -c port ]` holds)."""
     import shutil
@@ -381,12 +381,21 @@ def _run_on_fake_camera(tmp_path, command, speed):
         f'"{state.as_posix()}"; else echo "speed $(cat "{state.as_posix()}") baud; line = 0;"; fi; }}; '
         "logger() { :; }; sync() { :; }; "
     )
+    (tmp_path / "uptime").write_text(f"{uptime}.27 400.00\n")
+    (tmp_path / "loadavg").write_text(f"{load} 0.20 0.10 1/50 99\n")
     command = (
-        command.replace(fl.SPEED_MARK, (tmp_path / "mark").as_posix())
+        command.replace(fl.CHANGED_MARK, (tmp_path / "changed").as_posix())
+        .replace(fl.SPEED_MARK, (tmp_path / "mark").as_posix())
+        .replace("/proc/uptime", (tmp_path / "uptime").as_posix())
+        .replace("/proc/loadavg", (tmp_path / "loadavg").as_posix())
         .replace(fl.PROBE_LOG, (tmp_path / "probe.log").as_posix())
         .replace("/dev/ttyS3", "/dev/null")
     )
-    subprocess.run([sh, "-c", fake + command], check=True, timeout=10)
+    done = subprocess.run([sh, "-c", fake + command], timeout=10, capture_output=True, text=True)
+    if out is None:
+        assert done.returncode == 0, done.stderr
+    else:
+        out.update(code=done.returncode, text=done.stdout)
     text = calls.read_text() if calls.exists() else ""
     calls.unlink(missing_ok=True)
     return text.splitlines()
@@ -407,3 +416,75 @@ def test_an_agent_restarted_in_the_same_boot_never_touches_the_fc_port(tmp_path)
     change = fl.probe_command("/dev/ttyS3", 57600, 115200, ask=False, guard=False)
     assert fl.SPEED_MARK in change.split("stty -F /dev/ttyS3 57600")[0], "a search's speed change forgets the mark"
     assert f"rm -f {fl.SPEED_MARK}" in change
+
+
+def test_a_young_or_busy_camera_never_gets_its_fc_port_speed_changed(tmp_path):
+    """Real camera 2026-12-09 17:18 (and 2026-12-08 21:11/21:13): it hung ~70 s after power-on, CPU 100 %, right after
+    the agent's start touched ttyS3. A speed change waits until the camera is up SETTLE_S with a low load, and the
+    agent's start changes it at most once a boot; meanwhile the agent starts without the port (hold)."""
+    once = fl.speed_once("/dev/ttyS3", 115200, hold="echo HOLD")
+    out = {}
+    calls = _run_on_fake_camera(tmp_path, once, 57600, uptime=46, out=out)
+    assert calls == ["-F /dev/null"], "young: only read, never set"
+    assert "HOLD" in out["text"] and fl.parse_wait(out["text"]) == ("young", fl.SETTLE_S - 46 + 5)
+    assert not (tmp_path / "probe.log").exists() and not (tmp_path / "mark").exists()
+    calls = _run_on_fake_camera(tmp_path, once, 57600, uptime=300, load="2.40", out=out)
+    assert calls == ["-F /dev/null"] and fl.parse_wait(out["text"]) == ("busy", fl.WAIT_S["busy"])
+    calls = _run_on_fake_camera(tmp_path, once, 57600, uptime=300)
+    assert calls[-1] == "-F /dev/null 115200 raw -echo -echoe -echok", "settled: changed"
+    (tmp_path / "mark").unlink()  # someone else put another speed on it in the same boot
+    (tmp_path / "speed").write_text("57600")
+    calls = _run_on_fake_camera(tmp_path, once, 57600, uptime=400, out=out)
+    assert calls == ["-F /dev/null"] and fl.parse_wait(out["text"])[0] == "once", "never a second change a boot"
+    (tmp_path / "speed").write_text("115200")
+    calls = _run_on_fake_camera(tmp_path, once, 115200, uptime=30)
+    assert calls == ["-F /dev/null"], "the right speed is only read, even on a young camera"
+
+
+def test_the_ssh_reader_waits_too_on_a_young_camera(tmp_path):
+    reader = fl.stty("/dev/ttyS3", 115200) + "; echo READ"
+    out = {}
+    calls = _run_on_fake_camera(tmp_path, reader, 57600, uptime=40, out=out)
+    assert out["code"] == fl.WAIT_CODE and "READ" not in out["text"] and calls == ["-F /dev/null"]
+    calls = _run_on_fake_camera(tmp_path, reader, 57600, uptime=200, out=out)
+    assert out["code"] == 0 and "READ" in out["text"] and "-F /dev/null 115200 raw -echo -echoe -echok" in calls
+    calls = _run_on_fake_camera(tmp_path, reader, 115200, uptime=200, out=out)
+    assert calls[-1] == "-F /dev/null raw -echo -echoe -echok", "right speed: raw mode only"
+    calls = _run_on_fake_camera(tmp_path, reader, 115200, uptime=10, out=out)
+    assert out["code"] == 0, "a port at the right speed is read on a young camera too"
+    change = fl.probe_command("/dev/ttyS3", 57600, 115200, ask=False, guard=False)
+    assert change.index(fl.CALM) < change.index("stty -F /dev/ttyS3 57600"), "a search's change waits too"
+
+
+def test_a_search_on_a_young_camera_waits_without_touching_a_port():
+    assert fl.parse_settle("BOOT x\nUP 46 3") == fl.SETTLE_S - 46 + 5
+    assert fl.parse_settle("BOOT x\nUP 400 2") == fl.WAIT_S["busy"]
+    assert fl.parse_settle("BOOT x\nUP 400 0") == 0 and fl.parse_settle("BOOT x") == 0
+
+    class Young:
+        def __init__(self):
+            self.ran = []
+
+        def run(self, command):
+            self.ran.append(command)
+            return 0, "BOOT b\nUP 50 2"
+
+    camera = Young()
+    result = fl.survey(camera, ["/dev/ttyS2", "/dev/ttyS3"], pause=lambda s: None)
+    assert result["found"] is None and result["wait"] == fl.SETTLE_S - 50 + 5
+    assert camera.ran == [fl.HANG_COMMAND], "nothing listened to, nothing changed"
+    assert fl.parse_hang("BOOT b\nb 1 begin /dev/ttyS3 57600\nUP 50 0") is None
+
+
+def test_a_search_that_had_to_wait_is_tried_again_once_the_camera_settled(tmp_path):
+    now = [1000.0]
+    rt = fl.FcLinkRuntime(
+        Devices(), Connections(), lambda h: None, tmp_path / "fc.json", run_async=False, clock=lambda: now[0]
+    )
+    item = {"id": "cam", "openipcIdentity": {"prepared": {"v": 3}}}
+    rt._searched_at["cam"] = now[0]
+    rt._apply_detected("cam", {"ports": ["/dev/ttyS3"], "found": None, "hung": None, "streams": [], "wait": 79})
+    assert "cam" not in rt._store or not rt._store["cam"].get("ports"), "nothing searched: nothing noted"
+    assert not rt._wants_survey(item), "not on a young camera"
+    now[0] += 80
+    assert rt._wants_survey(item), "once settled: again at once, not after 10 minutes"

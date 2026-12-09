@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Callable, Iterable
 
 import camera_journal
+import camera_pace
 import camera_outgoing
 import connection_profiles as cp
 
@@ -164,18 +165,19 @@ class CameraShell:
         try:
             # A station_ssh_key.KeyLogin in place of the password: our firmware takes keys only.
             pkey = getattr(self.password, "pkey", None)
-            client.connect(
-                self.host,
-                port=self.port,
-                username=self.username,
-                password=None if pkey is not None else self.password,
-                pkey=pkey,
-                timeout=self.timeout,
-                auth_timeout=self.timeout,
-                banner_timeout=self.timeout,
-                allow_agent=False,
-                look_for_keys=False,
-            )
+            with camera_pace.turn(self.host):  # a young camera: one login or command at a time, spaced
+                client.connect(
+                    self.host,
+                    port=self.port,
+                    username=self.username,
+                    password=None if pkey is not None else self.password,
+                    pkey=pkey,
+                    timeout=self.timeout,
+                    auth_timeout=self.timeout,
+                    banner_timeout=self.timeout,
+                    allow_agent=False,
+                    look_for_keys=False,
+                )
         except Exception as error:
             client.close()
             name = type(error).__name__
@@ -194,7 +196,17 @@ class CameraShell:
             client.save_host_keys(str(self.known_hosts))
         self.client = client
         camera_journal.note(self.host, self._login_text(), "так", answered=True)
+        if not self.client_factory and camera_pace.needs_look(self.host):
+            self._look_uptime()
         return self
+
+    def _look_uptime(self):
+        """How long the camera has been up (nothing told it lately): a young one gets its commands spaced."""
+        try:
+            _stdin, stdout, _stderr = self.client.exec_command(camera_pace.UPTIME_COMMAND, timeout=self.timeout)
+            camera_pace.note_uptime(self.host, stdout.read().decode("ascii", "replace").strip())
+        except Exception:  # noqa: BLE001 - only a hint
+            pass
 
     def _login_text(self) -> str:
         return "SSH: вхід " + ("ключем станції" if getattr(self.password, "pkey", None) is not None else "паролем")
@@ -202,9 +214,11 @@ class CameraShell:
     def run(self, command: str) -> tuple[int, str]:
         started = time.monotonic()
         try:
-            _stdin, stdout, _stderr = self.client.exec_command(command, timeout=self.timeout)
-            output = stdout.read().decode("utf-8", "replace").strip()
-            code = exit_status(stdout.channel, self.timeout)
+            with camera_pace.turn(self.host):
+                started = time.monotonic()
+                _stdin, stdout, _stderr = self.client.exec_command(command, timeout=self.timeout)
+                output = stdout.read().decode("utf-8", "replace").strip()
+                code = exit_status(stdout.channel, self.timeout)
         except Exception as error:
             camera_journal.note(
                 self.host,
@@ -225,6 +239,10 @@ class CameraShell:
         progress(sent, total) is told after every piece (the firmware's «Передаю прошивку · N %»)."""
         tmp = f"{path}.new"
         camera_journal.note(self.host, f"запис файлу {path} ({len(data)} Б)", "")
+        with camera_pace.turn(self.host):
+            self._put(path, tmp, data, mode, progress)
+
+    def _put(self, path, tmp, data, mode, progress):
         stdin, stdout, _stderr = self.client.exec_command(
             f"cat > {tmp} && chmod {mode:o} {tmp} && mv {tmp} {path}", timeout=self.timeout * 6
         )
