@@ -98,6 +98,8 @@ assert find("agentConfirm").property("visible") and not agent.enabled, "nothing 
 find("agentConfirmYes").clicked.emit()
 app.processEvents()
 assert not agent.enabled and "скрипт" in text("agentMessage")
+assert "Не вмикається: Пульт не через наш скрипт" in text("agentBlock"), "the reason is said before any click"
+assert not switch.property("enabled"), "off and it cannot go on: greyed («Тести 2.1.3»)"
 assert not find("agentDetails").property("visible"), "the rare settings stay folded"
 find("agentToggle").clicked.emit()
 app.processEvents()
@@ -106,6 +108,29 @@ assert find("agentFailsafe_stop").property("checked")
 find("agentFailsafe_values").clicked.emit()
 app.processEvents()
 assert agent.failsafe == "values" and find("agentCapture").property("visible")
+assert not find("agentHold").property("visible"), "the hold time only with «Тримати»"
+find("agentFailsafe_hold").clicked.emit()
+app.processEvents()
+assert agent.failsafe == "hold" and find("agentHold").property("visible")
+assert text("agentFailsafe_hold") == "Тримати 3 с, далі без сигналу" and text("agentHoldField") == "3"
+assert not find("agentHoldReset").property("enabled"), "3 s is already the recommended one"
+field = find("agentHoldField")
+field.setProperty("text", "4,5")
+field.editingFinished.emit()
+app.processEvents()
+assert agent.holdSeconds == 4.5 and text("agentFailsafe_hold") == "Тримати 4,5 с, далі без сигналу"
+assert find("agentHoldReset").property("enabled")
+import os as _os
+if _os.environ.get("HOLD_SHOT"):
+    from PySide6.QtQuick import QQuickWindow
+    shot = QQuickWindow(); shot.resize(720, 1700); shot.setColor("#1d2430")
+    panel.setProperty("parent", shot.contentItem()); panel.setProperty("width", 720); panel.setProperty("height", 1700)
+    shot.show()
+    for _ in range(20): app.processEvents()
+    shot.grabWindow().save(_os.environ["HOLD_SHOT"])
+find("agentHoldReset").clicked.emit()
+app.processEvents()
+assert agent.holdSeconds == 3.0 and text("agentHoldField") == "3"
 
 # Switching off asks too (a stray click must not hand the drone to its failsafe).
 agent._enabled = True; agent.changed.emit(); app.processEvents()

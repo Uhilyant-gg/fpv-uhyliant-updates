@@ -310,3 +310,41 @@ def test_a_camera_sending_only_silence_has_no_microphone_and_no_tile(tmp_path):
     assert r.text == "камера шле тишу — мабуть, немає мікрофона" and "silent" in told
     send(b"\x05", 0.04)  # real sound: the tile is back at once
     assert r.state == "playing" and r.available and r.text == "звук грає"
+
+
+def test_a_board_without_microphone_sends_its_noise_floor_and_muting_changes_nothing(tmp_path):
+    """«Тести 2.1.3» (2026-12-10): with the station muted (M) «Звук» said «звук вимкнено на станції (M)» and the tile
+    stayed. Muting was not it (the decoded sound is looked at either way): the board's empty input is no digital zeros,
+    its noise floor (here −55 dBFS) passed the old «peak ≤ 4» test."""
+    import struct
+
+    noise = struct.pack("<4h", 60, -58, 41, -60) * (ca.FRAME_BYTES // 8)
+    loud = struct.pack("<4h", 3000, -2800, 900, -3100) * (ca.FRAME_BYTES // 8)
+    pieces = {b"n": noise, b"l": loud}
+    clock, relay = Clock(), Relay()
+    r = ca.AudioRuntime(
+        Devices(),
+        Connections(relay),
+        store_path=tmp_path / "camera-audio.json",
+        sink_factory=Sink,
+        decoder_factory=lambda: (lambda payload: pieces[payload[:1]]),
+        clock=clock,
+        run_async=False,
+    )
+    r._look()
+    r.setMuted(True)
+    seq = 0
+
+    def send(byte, seconds):
+        nonlocal seq
+        for _ in range(int(seconds / 0.02)):
+            relay.on_audio(rtp(seq, byte), clock.t)
+            seq += 1
+            clock.t += 0.02
+
+    send(b"n", ca.SILENCE_S + 1)
+    assert r.state == "silent" and not r.available, "muted or not: no microphone wins"
+    assert r.text == "камера шле лише шум (−55 дБ) — мабуть, немає мікрофона", r.text
+    send(b"l", 0.04)
+    assert r.state == "playing" and r.available and r.text == "звук вимкнено на станції (M)"
+    r.shutdown()

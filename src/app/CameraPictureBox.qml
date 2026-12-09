@@ -5,7 +5,8 @@ import QtQuick.Layouts
 // «Картинка» of an Uhiles camera, on the camera itself (owner, 2026-12-09; on the flight screen's stream ⚙, owner chose
 // it there the same day): brightness, contrast, saturation, the longest shutter, anti-flicker, 3DNR, WDR — never
 // mirror/flip. Applied live, kept per camera by the station (camera_picture.py); only what this camera's firmware has.
-// The camera is asked while ``watching`` is true (the ⚙ open).
+// The camera is asked while ``watching`` is true (the ⚙ open). The block is there for every camera of ours: when it
+// cannot show the controls, one line says why («Тести 2.1.3», 2026-12-10: it used to hide without a word).
 ColumnLayout {
  id: box
  objectName: "cameraPicture"
@@ -22,16 +23,18 @@ ColumnLayout {
  onWatchingChanged: follow()
  onDeviceIdChanged: follow()
  Component.onCompleted: follow()
- visible: ready
+ readonly property string reason: ready ? "" : (picture.reason || "Читаю налаштування камери…")
+ visible: deviceId !== ""
  Layout.fillWidth: true
  spacing: 6
  function has(key) { return (box.picture.keys || []).indexOf(key) >= 0 }
  RowLayout {
   Layout.fillWidth: true
   Text { text: "Камера"; color: box.fg; font.pixelSize: 15; font.bold: true; Layout.fillWidth: true }
-  Text { visible: box.picture.busy === true; text: "застосовую…"; color: box.sub; font.pixelSize: 11 }
+  Text { visible: box.ready && box.picture.busy === true; text: "застосовую…"; color: box.sub; font.pixelSize: 11 }
   Button {
    objectName: "pictureReset"
+   visible: box.ready
    text: "Як у камери"
    onClicked: cameraPicture.resetAll(box.deviceId)
    HoverHint { text: "Повернути все, як задумав виробник сенсора: яскравість, контраст, насиченість, шумозаглушення і WDR — «Авто», витримка — як у камери, мерехтіння — 50 Гц." }
@@ -118,5 +121,6 @@ ColumnLayout {
    }
   }
  }
- Text { objectName: "pictureMessage"; visible: text !== ""; text: box.picture.message || ""; color: box.red; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+ Text { objectName: "pictureReason"; visible: !box.ready; text: box.reason; color: box.sub; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+ Text { objectName: "pictureMessage"; visible: box.ready && text !== ""; text: box.picture.message || ""; color: box.red; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
 }

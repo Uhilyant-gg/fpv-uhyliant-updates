@@ -138,6 +138,22 @@
   at 1/3: false «Відео приходить нерівно» at 54–57 ms; RtpStats CLOCK_RATE_*). Follow-up: Waybeam's timestamps should
   follow video0.fps (firmware), else the frame pacer/recording see a 3× slow clock at 10 fps.
   Changelog line: «Відео після «Почати політ» з’являється одразу: станція більше не плутає звук камери з відео.»
+- «ТЕСТИ 2.1.3» FIXES (2026-12-10, version 2.1.4; NOT verified on hardware): FC port speed gated by the CPU busy %
+  (/proc/stat twice 0.5 s apart, fc_link.BUSY_CPU 70, camera_calm), NEVER loadavg (12–13 at rest on the SSC30KQ: D-state
+  MI threads; the port stayed 9600 → no FC, no control); the reader retries at once when a young camera settles. Video
+  start: CameraAgent starts the agent at once on a new active camera; /request/idr over SSH (≤3, 3 s apart) while the
+  agent does not answer (test: 0.4 s). Stream ⚙ «Камера» block gets the camera's id (extraWindows.mainDeviceId), not the
+  stream's uuid; a reason line when it cannot show (camera_picture.reason). «Керування» says why it cannot switch on
+  (cameraAgent.blockReason). «Тримати» failsafe time typed in seconds (0.5–10, default 3, «Як із заводу»): config
+  hold_ms + status request value 11 (agent flag bit 6 holdLive, taken live); the firmware image's uhagent to bump.
+  No microphone = every piece ≤ −48 dBFS for 10 s (the board's empty input is noise, not zeros), level shown in the text
+  — test day: the real level on the owner's board.
+  Third hang (01:03:11, during the SSH reader's `stty -F /dev/ttyS3` READ under Betaflight's stream): the station never
+  opens a port only to read its speed: known in this boot (/tmp/uh-fc-speed, or Uhiles 0.2.13's /tmp/uh-uart-boot =
+  fw#32 S00uhuart: every UART but the console 115200 raw at boot, held open by a non-reading process) = untouched;
+  else set in ONE open (calm camera, once per PORT a boot). While the agent answers the SSH reader never logs in (data
+  wait for the agent; camera_agent puts the port in when its report says calm; «once» only after a camera restart).
+  fc-link's reader command is in camera_journal. Virtual camera still acts as an older image (no uh-uart-boot).
 - SMEAR WITH 0 % LOSS (owner 2026-12-09 18:08, 2.1.1, «Мінімум» ~1 Mbit/s; NOT released): packets were lost INSIDE
   the PC: rtp_relay forwards to FFmpeg over loopback UDP, FFmpeg's own receive buffer is 384 KB, the station froze
   up to 2.4 s (recorder guiLagMs/decodeMaxMs) → Windows dropped packets nobody counted, the decoder lost its

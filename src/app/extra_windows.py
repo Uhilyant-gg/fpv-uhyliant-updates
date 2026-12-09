@@ -223,6 +223,7 @@ class ExtraWindowsRuntime(QObject):
                 "slot": open_by_stream.get(s.get("id"), -1),
                 "channel": channel_for(s),
                 "number": numbers.get(s.get("id"), 0),
+                "deviceId": s.get("device_id") or "",
             }
             for s in self._streams()
             if s.get("id") != primary
@@ -242,6 +243,16 @@ class ExtraWindowsRuntime(QObject):
     def mainId(self):
         """The main stream's id (in the simulation the teaching one): its ⚙ «Картинка» is kept under it."""
         return self._primary_id() or ""
+
+    @Property(str, notify=changed)
+    def mainDeviceId(self):
+        """The camera the main stream comes from: the ⚙'s «Камера» block asks THAT id («Тести 2.1.3», 2026-12-10: it was
+        given the stream's own id, no camera has it, so the block never showed)."""
+        primary = self._primary_id()
+        stream = next((s for s in self._streams() if s.get("id") == primary), None)
+        if stream is not None and stream.get("device_id"):
+            return str(stream["device_id"])
+        return "" if self._demo else str(getattr(self._devices, "activeId", "") or "")
 
     @Property(str, notify=changed)
     def mainName(self):

@@ -58,8 +58,9 @@ def test_health_line_with_and_without_the_agent():
     assert (
         camera_agent.health_line(True, {}, {}) == "На зв’язку · чип — · процесор — · працює — · — Мбіт/с · — к/с"
     ), "unknown values are «—», never guessed"
-    assert camera_agent.health_line(True, {"load": 0.42}, {"bitrateKbps": 2048}).split(" · ")[2:5] == [
-        "процесор 0,42",
+    # An agent without the CPU figure: «—», never the load average (12–13 on the SSC30KQ with the CPU 90 % idle).
+    assert camera_agent.health_line(True, {"load": 12.93}, {"bitrateKbps": 2048}).split(" · ")[2:5] == [
+        "процесор —",
         "працює —",
         "2,0 Мбіт/с",
     ]

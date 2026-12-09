@@ -150,7 +150,7 @@ Rectangle {
     on: true
     number: 1
     dot: root.dotFor({ kind: "main" }, 0)
-    readonly property var stream: ({ id: extraWindows.mainId || streamWorkspace.state.primaryId || "", name: extraWindows.mainName || "Кам 1", kind: "main", channel: 0 })
+    readonly property var stream: ({ id: extraWindows.mainId || streamWorkspace.state.primaryId || "", deviceId: extraWindows.mainDeviceId || "", name: extraWindows.mainName || "Кам 1", kind: "main", channel: 0 })
     hint: root.mainDetached ? "Кам 1 — на іншому дисплеї. Клік — повернути на польотний екран. ⚙ — картинка."
           : (Qt.application.screens.length > 1 ? "Кам 1 — на великому екрані. Клік — перенести на інший дисплей. ⚙ — картинка (яскравість, контраст…)."
                                                : "Кам 1 — на великому екрані. ⚙ — картинка (яскравість, контраст…).")
