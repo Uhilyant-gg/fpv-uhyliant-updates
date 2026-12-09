@@ -570,3 +570,61 @@ def test_the_camera_switching_its_path_is_not_counted_as_loss():
         if seq % 10:
             stats.feed(packet(seq, seq * 1500), 12.1)
     assert stats.window(13.0)["lossPct"] == 10.0
+
+
+def test_parameter_sets_are_found_in_single_and_aggregated_packets():
+    from rtp_relay import parameter_sets
+
+    vps, sps, pps = b"\x40\x01v", b"\x42\x01s", b"\x44\x01p"
+    assert parameter_sets(sps, "h265") == {"sps": sps}
+    assert parameter_sets(b"\x26\x01frame", "h265") == {}, "an ordinary frame"
+    ap = b"\x60\x01" + b"".join(len(x).to_bytes(2, "big") + x for x in (vps, sps, pps))
+    assert parameter_sets(ap, "h265") == {"vps": vps, "sps": sps, "pps": pps}
+    stap = b"\x18" + b"".join(len(x).to_bytes(2, "big") + x for x in (b"\x67s", b"\x68p"))
+    assert parameter_sets(stap, "h264") == {"sps": b"\x67s", "pps": b"\x68p"}
+    assert parameter_sets(b"\x60\x01\x00\x09\x40", "h265") == {}, "a cut aggregation packet"
+
+
+def test_a_player_opened_again_waits_for_a_full_frame_and_asks_for_it():
+    """Owner's drone, 2026-12-09: the player opened again mid-stream and no full frame came for 5 minutes."""
+    from rtp_relay import JOIN_ASK_S, JOIN_MAX_S, FrameGate
+
+    def frame(seq, key=False):
+        nal = 19 if key else 1
+        header = struct.pack("!BBHII", 0x80, 0x80 | 97, seq, seq * 3000, 0x55)
+        return header + bytes([nal << 1, 1]) + b"x" * 50
+
+    for wave in (None, 12):
+        gate = FrameGate()
+        gate.refresh_frames = wave
+        assert gate.feed(frame(1), 0, 0.0) == ([(frame(1), 0)], False)
+        gate.join(1.0)
+        got, ask = gate.feed(frame(2), 0, 1.01)
+        assert ask and got, "asked at once; the decoder gets every frame"
+        assert not gate.feed(frame(3), 0, 1.02)[1], "not again before JOIN_ASK_S"
+        assert gate.feed(frame(4), 0, 1.02 + JOIN_ASK_S)[1], "and again while it waits"
+        assert gate.feed(frame(5), 0, 1.6)[1] is False
+        if wave:
+            assert gate.hides(4 * 3000) and gate.hides(5 * 3000), "the wave's pictures stay off the screen"
+        got, ask = gate.feed(frame(6, key=True), 0, 1.7)
+        assert not ask and not gate.frozen and not gate.hides(6 * 3000), "the full frame ends the wait"
+        assert not gate.feed(frame(7), 0, 1.8)[1], "nothing more asked"
+        gate.join(10.0)
+        for n in range(8, 200):
+            gate.feed(frame(n), 0, 10.0 + (n - 8) / 30)
+        assert not gate.frozen and not gate.feed(frame(200), 0, 10.0 + JOIN_MAX_S + 1)[1], "never stuck"
+
+
+def test_the_screen_hold_covers_a_frame_ffmpeg_numbers_one_late():
+    from rtp_relay import DisplayHold
+
+    class Relay:
+        refresh_frames, frame_step, sent_ts = 12, 3000, 15000
+
+        def hides(self, ts):
+            return ts == 6000
+
+    hold = DisplayHold()
+    hold.base = 0
+    shown = {ts: hold.hidden(Relay(), ts / 90000) for ts in (3000, 6000, 9000, 12000)}
+    assert shown == {3000: False, 6000: True, 9000: True, 12000: False}, "the held frame and the one after it"

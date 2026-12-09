@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 
 import push_video as pv
@@ -121,3 +123,21 @@ def test_rtp_payload_type_is_read_from_the_header():
     assert pv.rtp_payload_type(b"\x80\x61") is None, "too short"
     assert pv.rtp_payload_type(bytes([0x80, 0x21]) + bytes(10)) is None, "static payload types are not video here"
     assert "RTP/AVP 100" in pv.sdp_text(5600, "h265", 100)
+
+
+def test_the_players_sdp_carries_the_streams_parameter_sets(tmp_path):
+    """A decoder opened mid-stream decodes at once (owner's drone, 2026-12-09)."""
+    import base64
+
+    path = pv.write_sdp(tmp_path, "cam", 5600)
+    sets = {"vps": b"\x40\x01v", "sps": b"\x42\x01s", "pps": b"\x44\x01p"}
+    with_sets = pv.with_parameter_sets(path, sets)
+    text = Path(with_sets).read_text(encoding="ascii")
+    assert text.startswith(path.read_text(encoding="ascii")), "the player's SDP as it was, one line more"
+    line = [x for x in text.splitlines() if x.startswith("a=fmtp:97 ")]
+    assert line == ["a=fmtp:97 " + ";".join(f"sprop-{k}={base64.b64encode(v).decode()}" for k, v in sets.items())]
+    assert pv.with_parameter_sets(path, {}) == path, "none yet: the old SDP"
+    assert pv.with_parameter_sets(path, {"sps": b"s"}) == path, "an incomplete set is never given"
+    h264 = pv.write_sdp(tmp_path, "cam2", 5602, "h264")
+    text = Path(pv.with_parameter_sets(h264, {"sps": b"\x67s", "pps": b"\x68p"})).read_text(encoding="ascii")
+    assert "a=fmtp:96 packetization-mode=1;sprop-parameter-sets=Z3M=,aHA=" in text

@@ -98,7 +98,11 @@ def build(rt):
                 'smoothingMs': details.get('smoothingMs', 0),
             }
         )
-        key_frame.observe(0 if link_monitor.lost else details.get('lossPct', 0))
+        # Packets come but no picture (a new decoder waits for a full frame): ask the camera for one, every time.
+        key_frame.observe(
+            0 if link_monitor.lost else details.get('lossPct', 0),
+            waiting=bool(link_monitor.lost and link_doctor.code == 'no-picture'),
+        )
 
     link_doctor.changed.connect(feed_auto)
     from flight_log import BlackBoxRuntime
