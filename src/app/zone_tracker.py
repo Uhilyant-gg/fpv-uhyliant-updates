@@ -17,6 +17,7 @@ its cut always belong to one frame (owner, 2026-12-08: the zone shook while the 
 
 from __future__ import annotations
 
+import sys
 import threading
 import time
 from collections import OrderedDict
@@ -56,6 +57,7 @@ RIDGE = 16.0  # the match slides this far with the same score: a plain edge, not
 NEAR = 1e-5  # among matches as good (an edge), the one nearest where it should be wins: score − NEAR·distance²
 FLAT = 4.0  # a patch whose brightness varies less than this (0..255) has nothing to follow
 SYNCED_S = 0.5  # the zone window said which frame it shows this recently: its place follows that frame
+RESTART_AFTER = 5  # frames in a row the tracker failed on: it starts anew where the zone stands
 KEEP = 32  # places of the newest frames kept for the zone window's frame
 
 
@@ -376,6 +378,13 @@ class ZoneTrackerRuntime(QObject):
         self._shown = {"valid": False, "x": 0.0, "y": 0.0, "w": 0.0, "h": 0.0}
         self._thread = None
         self._stop = False
+        # 2.1.1 drone tests: the GUI thread reset the tracker while its thread was inside a frame (float * None) and
+        # the zone never followed again. Only the tracker's own thread touches the tracker; a close or a new aim is
+        # a request it takes before its next frame, and a frame begun before it is thrown away (`_generation`).
+        self._reset = False
+        self._generation = 0
+        self._errors = set()  # kinds of error already written to the crash reports (each once)
+        self._failed = 0  # frames in a row the tracker could not take
         self._moved.connect(self._publish)
 
     # --- from the decoder thread -----------------------------------------------------------------------
@@ -409,12 +418,16 @@ class ZoneTrackerRuntime(QObject):
             with self._lock:
                 frame, self._frame = self._frame, None
                 aim, self._aim = self._aim, None
+                reset, self._reset = self._reset, False
+                generation = self._generation
+            if reset:
+                self._tracker.reset()
             if aim is not None:
                 self._tracker.aim(*aim)
             if frame is None or self._stop:
                 continue
             frame, when = frame
-            pos = self._tracker.update(frame)
+            pos = self._take(frame)
             if pos is None:
                 continue
             state = {
@@ -424,6 +437,8 @@ class ZoneTrackerRuntime(QObject):
                 "lost": self._tracker.lost,
             }
             with self._lock:
+                if generation != self._generation:  # closed or aimed anew while this frame was looked at
+                    continue
                 self._state = state
                 if when is not None:
                     self._places[when] = state
@@ -431,6 +446,27 @@ class ZoneTrackerRuntime(QObject):
                     while len(self._places) > KEEP:
                         self._places.popitem(last=False)
             self._moved.emit()
+
+    def _take(self, frame):
+        """One frame into the tracker: a frame it cannot take is skipped (written to the crash reports once per kind
+        of error), the thread and the zone go on; after several in a row it starts anew where the zone stands."""
+        try:
+            pos = self._tracker.update(frame)
+        except Exception as exc:  # noqa: BLE001 - one bad frame must never stop the zone for the whole session
+            key = (type(exc).__name__, str(exc))
+            if key not in self._errors:
+                self._errors.add(key)
+                sys.excepthook(type(exc), exc, exc.__traceback__)
+            self._failed += 1
+            if self._failed >= RESTART_AFTER:
+                self._failed = 0
+                shown = self._tracker.position
+                self._tracker.reset()
+                if shown is not None:
+                    self._tracker.aim(*shown)
+            return None
+        self._failed = 0
+        return pos
 
     def _ensure_thread(self):
         if self._thread is None or not self._thread.is_alive():
@@ -484,6 +520,7 @@ class ZoneTrackerRuntime(QObject):
         """The pilot right-clicked (fractions of the main video's frame): follow the ground there."""
         with self._lock:
             self._aim = (float(fx), float(fy))
+            self._generation += 1
             self._frame = None
             self._places.clear()  # places of the old aim never come back
             self._state = {"x": float(fx), "y": float(fy), "following": False, "lost": False}
@@ -507,8 +544,11 @@ class ZoneTrackerRuntime(QObject):
             with self._lock:
                 self._frame = None
                 self._aim = None
+                self._reset = True  # done by the tracker's own thread, never under it
+                self._generation += 1
+                self._places.clear()
                 self._state = {**self._state, "following": False, "lost": False}
-            self._tracker.reset()
+            self._wake.set()
             self._published = dict(self._state)
             self.changed.emit()
 
