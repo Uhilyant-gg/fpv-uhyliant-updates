@@ -55,6 +55,7 @@ OURS_CHECK = "[ -x /usr/bin/uhagent ] && [ -x /usr/bin/uhguard ] && [ -x /etc/in
 VERSION = 3  # 2: the FPV settings; 3: ZeroTier installed (both for the official firmware, gone 2026-12-08; kept)
 CHECK_MS = 10_000
 RETRY_S = 60.0
+OFFLINE_RETRY_S = 15.0  # a switched-off camera: one SSH connect attempt, prepared within seconds of coming back
 RECHECK_S = 300.0
 
 TEXT = {
@@ -192,6 +193,10 @@ class CameraPreparation(QObject):
         if item is None or not self.needs(item) or not _private(self._host(item)):
             return {}
         state = self._states.get(device_id, "") or "working"
+        if state == "offline":
+            # Switched off (nothing answers at its address): the card says «Не в мережі», nothing about preparing
+            # (owner, 2026-12-09, after 2.1.0: «Не вдалося підготувати камеру» under a camera that was off).
+            return {}
         update = self._updates.get(device_id)
         if update and device_id not in self._driven:
             # Flight waits for the update (owner, 2026-12-07 «Б»); the card offers «Оновити».
@@ -261,7 +266,8 @@ class CameraPreparation(QObject):
             if self._busy_for(device_id):
                 continue
             self._busy = device_id
-            self._states[device_id] = "working"
+            if self._states.get(device_id) != "offline":  # a switched-off camera stays quiet while looked at again
+                self._states[device_id] = "working"
             self.changed.emit()
             self._start(self._work, device_id, host)
             return
@@ -523,6 +529,12 @@ class CameraPreparation(QObject):
                 self._shell,
                 lambda session: self._read_first(session, device_id),
             )
+            if first.get("state") == "unreachable":
+                result["state"] = "offline"  # switched off: looked at again soon, no failure shown
+                if self._on_home(device_id):
+                    result.update(self._where(item, host, None))  # or answering at a new address (its MAC there)
+                self._finished.emit(device_id, result)
+                return
             if first.get("state") == "done" and first.get("action") in ("other", "adopt"):
                 result.update(first, state="identity")
                 self._finished.emit(device_id, result)
@@ -751,8 +763,11 @@ class CameraPreparation(QObject):
         else:
             self._states[device_id] = state
             # A camera the window adds is tried again only when the window says so.
-            self._next[device_id] = float("inf") if device_id in self._driven else self._clock() + RETRY_S
-            if state == "elsewhere" and moved and moved != host:
+            retry = OFFLINE_RETRY_S if state == "offline" else RETRY_S
+            self._next[device_id] = float("inf") if device_id in self._driven else self._clock() + retry
+            if state in ("elsewhere", "offline") and moved and moved != host:
+                if state == "offline":
+                    self._devices.take_host(device_id, moved, "")
                 self._next.pop(device_id, None)  # seen at its new address: prepared there at once
         self.changed.emit()
         self._soon()

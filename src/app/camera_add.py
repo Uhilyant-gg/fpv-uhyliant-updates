@@ -652,15 +652,21 @@ class CameraAdd(QObject):
             if self._clock() >= self._deadline:  # never looked at (not in this PC's networks, no agent build)
                 self._fail("check", FAIL["unreachable"], "retry")
             return
-        state = (self._prepare.states or {}).get(self._id, "")
+        state = self._prep_state()
         if state in ("failed", "needs-flash", "no-access") and self._clock() < self._deadline:
             self._prepare.again(self._id)
         else:
             self._update()
 
+    def _prep_state(self) -> str:
+        """camera_prepare's state for this camera; a camera that does not answer («offline», kept quiet on the home
+        screen) is a failed look for this window: it says so and offers «Спробувати ще раз»."""
+        state = (self._prepare.states or {}).get(self._id, "")
+        return "failed" if state == "offline" else state
+
     def _update(self):
         if self._phase == "reset" and self._id and not self._prepare.busy_with(self._id):
-            state = (self._prepare.states or {}).get(self._id, "")
+            state = self._prep_state()
             if state and state not in ("no-access", "failed"):
                 self._phase = "check"  # reset (or set up) on its page: on as a first look
         if not self._id or self._phase in ("", "done", "failed", "confirm", "adapter", "claim", "reset"):
@@ -694,7 +700,7 @@ class CameraAdd(QObject):
             return
         if self._prepare.busy_with(self._id):
             return
-        state = (self._prepare.states or {}).get(self._id, "")
+        state = self._prep_state()
         late = self._clock() >= self._deadline
         if state == "needs-claim":
             self._claim(str(item.get("host") or self._host))
@@ -750,7 +756,7 @@ class CameraAdd(QObject):
     def _should_refind(self) -> bool:
         if self._refind is None or self._looking or not self._token():
             return False
-        state = (self._prepare.states or {}).get(self._id, "")
+        state = self._prep_state()
         now = self._clock()
         late = now - self._flashed_at >= REFIND_AFTER_S and now - self._looked_at >= REFIND_EVERY_S
         return state in ("failed", "") and late
