@@ -126,7 +126,7 @@ def test_a_login_reads_the_uptime_when_nothing_told_it(tmp_path):
         def close(self):
             pass
 
-    shell = camera_setup.CameraShell("192.168.0.11", "root", "x", tmp_path / "kh")
+    shell = camera_setup.CameraShell("192.0.2.10", "root", "x", tmp_path / "kh")
     import paramiko
 
     real = paramiko.SSHClient
@@ -134,7 +134,7 @@ def test_a_login_reads_the_uptime_when_nothing_told_it(tmp_path):
     try:
         with shell:
             pass
-        assert ran == [cp.UPTIME_COMMAND] and cp.young("192.168.0.11")
+        assert ran == [cp.UPTIME_COMMAND] and cp.young("192.0.2.10")
         with shell:
             pass
         assert ran == [cp.UPTIME_COMMAND], "heard lately: not read again"
