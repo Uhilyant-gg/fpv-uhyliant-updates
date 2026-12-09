@@ -490,6 +490,7 @@ def build(rt):
         d,
         connections,
         camera_agent.encoder_call,
+        camera_agent.encoder_json,
     )
     from camera_pip import CameraPip
 

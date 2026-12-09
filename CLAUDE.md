@@ -277,6 +277,13 @@
   Changelog line: «Налаштування камери Uhiles: розділ «Картинка» — яскравість, контраст, насиченість, найдовша
   витримка, захист від мерехтіння ламп 50/60 Гц, шумозаглушення 3DNR і WDR; застосовується одразу і зберігається для
   кожної камери.»
+- «НІЧ» = ЧОРНО-БІЛА (Тести 2.1.3 item 9: the filter clicked, the picture stayed colour while the station said
+  «чорно-біла»; NOT released, NOT verified on hardware): Uhiles uh_picture got «mono» (ISP MI_ISP_IQ_SetColorToGray,
+  kept in /etc/uhpicture.conf; firmware PR fpv-uhyliant-firmware#30 → image v0.2.13, to pin). camera_night: after
+  /night/on|off it sends /api/v1/picture?mono=on|off through the agent and says only what the camera confirmed
+  (older image: «…ця прошивка камери не робить — оновіть Uhiles»); the remote's channel 10 goes the same way. e2e
+  10d++. Test day: grey picture at «Ніч», colour back at «День». Changelog line: ««Ніч» справді робить картинку
+  чорно-білою (прошивка Uhiles 0.2.13); станція пише лише те, що камера підтвердила.»
 - CAMERA MICROPHONE SOUND (owner 2026-12-09: mandatory; NOT released, goes into 2.1.0; NOT verified on hardware): Uhiles
   (firmware PR #19 → image v0.2.8) has Waybeam send Opus ≈24 kbit/s (FEC, complexity 3) as RTP type 98 in the video's own
   stream (outgoing.audioPort 0: same port, so IPv6/WireGuard/NAT as the video). rtp_relay hands type 98 to camera_audio
@@ -536,6 +543,10 @@
   beat is ≥300 ms late → recorder event «gui-stall» (stack, heldMs = all Python held, gcMs, CPU per thread) and from
   1 s a crash report «stall» (≤20 a run). Cause not proven yet (shared note gui-freeze-watch.md: two kinds — GIL/
   process held, and the screen waiting at low CPU; 12-07 reports caught it in Thread.start). Next flight: read them.
+  Тести 2.1.3 (NOT released): start 1.0 s (devices.noteSeen's UPDATE → its own writer thread, flushSeen), «Вийти»
+  1.4 s (camera_features._close waited for a login's lock → _close_soon in a thread, sessions made after kept),
+  route_discovery.system_routes 0.4–2.5 s (discoverOpenIPC plans its targets in the DiscoveryWorker).
+  test_gui_stall_start_exit: each made 1 s slow and watched by StallWatch — old code 1.0 s stalls, now none.
 - STATION FIXES FROM «ТЕСТИ 2.1.2» (2026-12-09; NOT released): «Підсумок польоту»: a flight with no video at all =
   «Без відео» its whole length («відео не було весь політ»); a camera restart with no «Камера зникла» in the flight
   (lost before the start, or no agent: camera_blackbox now sees the boot time in camera_pace move on >10 s, reads the
@@ -558,6 +569,12 @@
   VideoOutput keeps 1,5×); the owner's remote has «Зум» on channel 16 learnt 1462…2012, an idle 1500 = 1,48×: most likely the
   remote set both (not proven); now every knob step ≥5 % is a recorder event «remote-zoom». NOT done blind (test day): a stronger
   3DNR at high gain (Waybeam's NR3D fields not known), a softer intra refresh at ≤200 kbit/s.
+- SMALL FIXES FROM «ТЕСТИ 2.1.3» (NOT released): «Вийти» closes the flight bar's side sheets (Main.qml closeFlightSheets:
+  «Обладнання» stayed open on the home screen); FlightOkNotice's click is a TapHandler (no anchors warning in its Row);
+  SSH back-off (camera_setup: after the update's reboot the camera refused ~3 logins a second, «1 fails», several
+  pollers with their own logins): after a refusal every login to that camera waits its turn, one at a time, 1→2→4→8 s,
+  a login it takes clears it, worker threads only. Which poller tried is not proven (no station journal from then):
+  look at the camera's logread after the next update.
 - SSH LOGIN EVERY 6 S IN FLIGHT (real camera 2026-12-09, 2.1.0; NOT released): the cause was the Starlink dish poll
   (starlink_runtime, every 3 s through the camera's SSH): no dish at 192.168.100.1 → 5-s channel timeout → the working
   session thrown away → a new login each time. Not fc_link (FC data came through the agent). Now a dish failure keeps

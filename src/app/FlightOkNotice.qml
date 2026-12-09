@@ -34,8 +34,9 @@ Popup {
             font.pixelSize: 15
         }
     }
-    MouseArea {
-        anchors.fill: parent
-        onClicked: flightOkNotice.close()
+    // A click closes it. A handler, not a MouseArea: the Popup's children go into the Row, where anchors are refused
+    // («Cannot specify … anchors for items inside Row», Тести 2.1.3).
+    TapHandler {
+        onTapped: flightOkNotice.close()
     }
 }

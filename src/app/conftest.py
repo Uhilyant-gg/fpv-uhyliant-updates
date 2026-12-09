@@ -40,5 +40,7 @@ def _forget_refused_camera_logins():
     # the next test's login to the same local SSH server.
     yield
     camera_setup = sys.modules.get("camera_setup")
-    if camera_setup is not None and hasattr(camera_setup, "_refused"):
+    if camera_setup is not None and hasattr(camera_setup, "forget_refusals"):
+        camera_setup.forget_refusals()
+    elif camera_setup is not None and hasattr(camera_setup, "_refused"):
         camera_setup._refused.clear()

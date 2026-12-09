@@ -229,6 +229,9 @@ class CameraFeaturesRuntime(QObject):
         self._busy = False
         self._session = None
         self._session_host = ""
+        # Sessions made before the last camera change are closed (in a thread: _close_soon).
+        self._gen = 0
+        self._session_gen = 0
         self._lock = threading.Lock()
         self._features: dict = {}
         self._device = getattr(devices, "activeId", "") or ""
@@ -287,13 +290,13 @@ class CameraFeaturesRuntime(QObject):
     @Slot()
     def stop(self):
         self._timer.stop()
-        self._close()
+        self._close_soon()
 
     def _camera_changed(self):
         device = getattr(self._devices, "activeId", "") or ""
         if device != self._device:
             self._device, self._features = device, {}
-            self._close()
+            self._close_soon()
             self.changed.emit()
             if device and self._timer.isActive():
                 self.poll()
@@ -309,11 +312,13 @@ class CameraFeaturesRuntime(QObject):
             work()
 
     def _with_session(self, host, action):
+        gen = self._gen  # a login that began before a camera change belongs to the old camera
         with self._lock:
             if self._session is None or self._session_host != host:
                 self._close_locked()
                 self._session = self._shell_for(host).__enter__()
                 self._session_host = host
+                self._session_gen = gen
             session = self._session
         try:
             return action(session)
@@ -324,6 +329,23 @@ class CameraFeaturesRuntime(QObject):
     def _close(self):
         with self._lock:
             self._close_locked()
+
+    def _close_soon(self):
+        """From the screen's thread (camera change, «Вийти»): the session made so far closes in a thread of its own.
+        Тести 2.1.3: «Вийти» stood 1.4 s here — the lock was held by a login to the camera (_with_session). A session
+        made after this call (the next camera's) is kept."""
+        self._gen += 1
+        want = self._gen
+
+        def work():
+            with self._lock:
+                if self._session is not None and self._session_gen < want:
+                    self._close_locked()
+
+        if self._run_async:
+            threading.Thread(target=work, name="camera-features-close", daemon=True).start()
+        else:
+            work()
 
     def _close_locked(self):
         if self._session is not None:

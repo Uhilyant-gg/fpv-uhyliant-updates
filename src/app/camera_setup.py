@@ -107,6 +107,17 @@ REFUSED_PAUSE_S = 15.0  # a login the camera refused is not tried on it again th
 PUT_PIECE = 65536  # put(): written in pieces of this size when progress is wanted
 _refused: dict = {}
 _refused_lock = threading.Lock()
+# Refusals in a row on one camera, whatever the login (Тести 2.1.3: in the first seconds after the update's reboot the
+# camera refused the station ~3 times a second, «1 fails» in its log, from several pollers each with its own login):
+# the next login to it waits its turn, one at a time, BACKOFF_FIRST_S, then twice as long after each refusal, up to
+# BACKOFF_MAX_S. A login it takes clears it; forgotten BACKOFF_FORGET_S after the last refusal. Worker threads only.
+BACKOFF_FIRST_S = 1.0
+BACKOFF_MAX_S = 8.0
+BACKOFF_FORGET_S = 60.0
+_streak: dict = {}  # host → (refusals in a row, clock() of the last one)
+_next_slot: dict = {}  # host → clock() the next waiting login may start
+clock = time.monotonic
+sleep = time.sleep
 
 
 def _login_mark(host, username, secret) -> tuple:
@@ -130,6 +141,39 @@ def _note_refused(mark):
         if len(_refused) > 256:
             _refused.clear()
         _refused[mark] = time.monotonic() + REFUSED_PAUSE_S
+        host = mark[0]
+        count, at = _streak.get(host, (0, 0.0))
+        now = clock()
+        _streak[host] = ((count if now - at <= BACKOFF_FORGET_S else 0) + 1, now)
+
+
+def _backoff(host) -> float:
+    """Seconds this login waits before it may try the camera (0 = at once): after refusals, one at a time."""
+    if threading.current_thread() is threading.main_thread():
+        return 0.0
+    with _refused_lock:
+        count, at = _streak.get(host, (0, 0.0))
+        now = clock()
+        if not count or now - at > BACKOFF_FORGET_S:
+            return 0.0
+        gap = min(BACKOFF_MAX_S, BACKOFF_FIRST_S * 2 ** (count - 1))
+        slot = max(at + gap, _next_slot.get(host, 0.0), now)
+        _next_slot[host] = slot + gap
+        return slot - now
+
+
+def _note_taken(host):
+    with _refused_lock:
+        _streak.pop(host, None)
+        _next_slot.pop(host, None)
+
+
+def forget_refusals():
+    """For the tests."""
+    with _refused_lock:
+        _refused.clear()
+        _streak.clear()
+        _next_slot.clear()
 
 
 class CameraShell:
@@ -153,6 +197,11 @@ class CameraShell:
         mark = _login_mark(self.host, self.username, self.password)
         if not self.client_factory and _refused_recently(mark):
             raise SetupError("no-access")
+        wait = 0.0 if self.client_factory else _backoff(self.host)
+        if wait > 0:
+            sleep(wait)
+            if _refused_recently(mark):  # refused meanwhile by another poller's try of this same login
+                raise SetupError("no-access")
         if self.client_factory:
             client = self.client_factory()
         else:
@@ -192,6 +241,7 @@ class CameraShell:
             camera_journal.note(self.host, self._login_text(), "не відповідає: " + name)
             raise SetupError("unreachable") from None
         if not self.client_factory:
+            _note_taken(self.host)
             self.known_hosts.parent.mkdir(parents=True, exist_ok=True)
             client.save_host_keys(str(self.known_hosts))
         self.client = client
