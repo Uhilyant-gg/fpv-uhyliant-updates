@@ -19,6 +19,13 @@ LEFT_LOW_PCT = 20
 RECHECK_MS = 3000  # battery, GPS and Starlink judged again this often while a problem is shown
 RETEST_GAP_MS = 1000  # a «bad» link: the next 20-s test starts this long after the last one ended
 RETESTING = "перевіряю ще раз"
+SHORT_MAX = (
+    30  # «short»: the flight bar's one line, «<що>: <стан>» (owner 2026-12-09: «скороти опис, тільки конкретика»)
+)
+
+
+def _fit(text: str, fallback: str) -> str:
+    return text if text and len(text) <= SHORT_MAX else fallback
 
 
 def _number(value):
@@ -30,34 +37,42 @@ def _number(value):
 
 
 def problems(link: dict, telemetry: dict, starlink: dict, retesting: bool = False) -> list[dict]:
-    """[{label, text, group, level, detail?}] of what should stop the pilot; [] = fly. group: the flight bar's block
-    that shows it ("link" = «Зв’язок», "hardware" = «Обладнання»); level: "problem" (red) / "attention" (amber).
-    text: the short exact cause; detail: the whole verdict for the panels."""
+    """[{label, text, short, group, level, detail?}] of what should stop the pilot; [] = fly. group: the flight bar's
+    block that shows it ("link" = «Зв’язок», "hardware" = «Обладнання»); level: "problem" (red) / "attention" (amber).
+    text: the exact cause (panels, hover hint); short: the bar's one line ≤ SHORT_MAX, only the facts; detail: the
+    whole verdict for the panels."""
     out = []
     link = dict(link or {})
     if link.get("level") == "bad":
-        text = str(link.get("cause") or link.get("title") or "зв’язок поганий")
-        if retesting:
-            text += " · " + RETESTING
+        cause = str(link.get("cause") or link.get("title") or "зв’язок поганий")
+        text = cause + (" · " + RETESTING if retesting else "")
         detail = " ".join([str(link.get("title") or "")] + [str(x) for x in link.get("lines") or []]).strip()
-        out.append({"label": "Зв’язок", "text": text, "group": "link", "level": "problem", "detail": detail})
+        short = _fit(cause, "зв’язок поганий")  # the bar's caption already says «Зв’язок»
+        out.append(
+            {"label": "Зв’язок", "text": text, "short": short, "group": "link", "level": "problem", "detail": detail}
+        )
     t = dict(telemetry or {})
     if t.get("connected") is True and t.get("health") != "stale":
         cell, left = _number(t.get("cellVoltage")), _number(t.get("batteryRemaining"))
         if cell is not None and 0 < cell < CELL_LOW_V:
-            text = f"{cell:.2f} В на банку".replace(".", ",") + " — замало для польоту"
-            out.append({"label": "Батарея", "text": text, "group": "hardware", "level": "problem"})
+            volts = f"{cell:.2f} В/банку".replace(".", ",")
+            text = volts + " — замало для польоту"
+            short = "Батарея: " + volts
+            out.append({"label": "Батарея", "text": text, "short": short, "group": "hardware", "level": "problem"})
         elif left is not None and 0 <= left < LEFT_LOW_PCT:
             text = f"залишок {round(left)}% — замало для польоту"
-            out.append({"label": "Батарея", "text": text, "group": "hardware", "level": "problem"})
+            short = f"Батарея: {round(left)} %"
+            out.append({"label": "Батарея", "text": text, "short": short, "group": "hardware", "level": "problem"})
         fix = _number(t.get("gpsFix"))
         if fix is not None and fix <= 1 and t.get("provider") != "CRSF":
             text = "немає фіксу: дрон не знає, де він, «додому» не повернеться"
-            out.append({"label": "GPS", "text": text, "group": "hardware", "level": "attention"})
+            short = "GPS: немає фіксу"
+            out.append({"label": "GPS", "text": text, "short": short, "group": "hardware", "level": "attention"})
     s = dict(starlink or {})
     if s.get("blocked") is True:
         text = str(s.get("text") or "антена оновлюється або перезавантажується")
-        out.append({"label": "Starlink", "text": text, "group": "link", "level": "problem"})
+        short = _fit("Starlink: " + str(s["short"]) if s.get("short") else text, "Starlink: зліт заборонено")
+        out.append({"label": "Starlink", "text": text, "short": short, "group": "link", "level": "problem"})
     return out
 
 

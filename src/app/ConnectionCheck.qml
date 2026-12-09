@@ -29,7 +29,17 @@ QtObject {
  readonly property bool playing: !lost && (video.state === "playing" || pushing || (typeof linkMonitor !== "undefined" && linkMonitor !== null && linkMonitor.fps > 0))
  readonly property bool lan: kind === "" || kind === "local"
 
- function line(level, reason) { return {level: level, reason: reason || ""} }
+ // reason: the whole cause (the chain in «Зв’язок», the hover hint); brief («short» is a reserved word in older Qt JS): what the flight bar shows in one line,
+ // «<що>: <стан>» ≤ SHORT_MAX characters (owner 2026-12-09: «скороти опис, тільки конкретика»).
+ readonly property int shortMax: 26
+ readonly property int barMax: 31  // with « · 12 с» / « (+2)» only when it still fits
+ function line(level, reason, brief) { return {level: level, reason: reason || "", brief: brief || reason || ""} }
+ // The text itself when it is short enough, else its first part, else the fixed short words.
+ function fit(text, fallback) {
+  text = String(text || "")
+  var head = text.split(" (")[0].split(" · ")[0].trim()  // without its explanation in brackets or after «·»
+  return text !== "" && text.length <= shortMax ? text : (head !== "" && head.length <= shortMax ? head : fallback)
+ }
  function pct(v) { return String(Math.round(Number(v) * 10) / 10).replace(".", ",") + " %" }
  function mbps(kbps) { return (Number(kbps) / 1000).toFixed(1).replace(".", ",") + " Мбіт/с" }
  function known(v) { return v !== null && v !== undefined }
@@ -71,6 +81,11 @@ QtObject {
   if ((dishStatus.alerts || []).length) return "Starlink: " + dishStatus.alerts[0]
   return dishStatus.currentlyObstructed ? "Starlink: перешкода в небі" : ""
  }
+ readonly property string dishShort: {
+  var shorts = dishStatus.alertsShort || []
+  if ((dishStatus.alerts || []).length) return shorts.length ? "Starlink: " + shorts[0] : fit(dishWarning, "Starlink: тривога антени")
+  return dishWarning
+ }
  // What happened to the PC's address for pushed video (★2): working / done go to «Станція: …», failed is the break.
  readonly property var addressNote: rtKnown && deviceId !== "" && connectionsRuntime.addressNotes ? (connectionsRuntime.addressNotes[deviceId] || ({})) : ({})
  // The camera looked for by its MAC after its address changed (★3).
@@ -89,58 +104,59 @@ QtObject {
  readonly property var camera: {
   if (none) return line("off")
   if (lost) {
-   if (code === "camera-silent") return line("bad", "камера на зв’язку, але не надсилає відео")
-   if (code === "camera-service") return line("bad", "відеосервіс камери не працює, камера перезапускає його")
-   if (code === "video-only") return line("bad", "дані польотника є, а відео немає")
+   if (code === "camera-silent") return line("bad", "камера на зв’язку, але не надсилає відео", "камера не шле відео")
+   if (code === "camera-service") return line("bad", "відеосервіс камери не працює, камера перезапускає його", "відеосервіс камери впав")
+   if (code === "video-only") return line("bad", "дані польотника є, а відео немає", "відео немає")
    if (code === "checking" || code === "" || code === "ok") return line("bad", "немає відео " + lostSeconds + " с")
    return line("unknown")  // the break is further along: the camera cannot be seen from here
   }
-  if (code === "camera-health" && doctorKnown) return line("warn", linkDoctor.text)
+  if (code === "camera-health" && doctorKnown) return line("warn", linkDoctor.text, fit(linkDoctor.text, "камера перевантажена"))
   return playing ? line("ok") : line("warn", "чекаю відео")
  }
  readonly property var channel: {
   if (none) return line("off")
-  if (wgProblem !== "") return line(lost || !playing ? "bad" : "warn", wgProblem)
-  if (udpBlocked && (kind === "static" || transport === "tcp" || lost)) return line(lost || !playing ? "bad" : "warn", "брандмауер Windows не пропускає відео по UDP")
-  if (kind === "static" && addressNote.state === "failed") return line(lost || !playing ? "bad" : "warn", addressNote.text)
+  if (wgProblem !== "") return line(lost || !playing ? "bad" : "warn", wgProblem, fit(wgProblem, hubKnown && wireguardHub.state === "ready" ? "WireGuard: ПК недосяжний" : "WireGuard: не готовий"))
+  if (udpBlocked && (kind === "static" || transport === "tcp" || lost)) return line(lost || !playing ? "bad" : "warn", "брандмауер Windows не пропускає відео по UDP", "брандмауер блокує UDP")
+  if (kind === "static" && addressNote.state === "failed") return line(lost || !playing ? "bad" : "warn", addressNote.text, fit(addressNote.text, "адресу станції не задано"))
   if (lost) {
    if (pc.state === "problem") return line("unknown")  // the PC's own network is gone: that is the break (★1)
-   if (code === "camera-unreachable" && lan && followNote.state === "failed") return line("bad", followNote.text)
+   if (code === "camera-unreachable" && lan && followNote.state === "failed") return line("bad", followNote.text, fit(followNote.text, "камеру не знайдено"))
    if (code === "camera-unreachable") {
     if (kind === "starlink" || dish) {
      var cause = dishWarning || (dishKnown ? (starlinkDish.lastOutageCause || "") : "")
-     return line("bad", cause ? (cause.indexOf("Starlink") === 0 ? cause : "Starlink: " + cause) : "камера не відповідає: ймовірно, зник зв’язок Starlink на дроні")
+     var said = cause ? (cause.indexOf("Starlink") === 0 ? cause : "Starlink: " + cause) : "камера не відповідає: ймовірно, зник зв’язок Starlink на дроні"
+     return line("bad", said, dishWarning ? dishShort : fit(said.split(" (")[0], "Starlink дрона: немає"))
     }
     // Our firmware over WireGuard: why the camera is not found (the rendezvous, wireguard_hub.meetReason).
-    if (wg && meetReason !== "") return line("bad", meetReason)
-    return line("bad", kind === "cloud" ? "камера не відповідає через WireGuard" : (lan ? "камера не відповідає в локальній мережі" : "камера не відповідає"))
+    if (wg && meetReason !== "") return line("bad", meetReason, fit(meetReason, "WireGuard: камери немає"))
+    return line("bad", kind === "cloud" ? "камера не відповідає через WireGuard" : (lan ? "камера не відповідає в локальній мережі" : "камера не відповідає"), "камера не відповідає")
    }
-   if (code === "no-packets") return line("bad", "від камери не приходить жодного пакета відео")
+   if (code === "no-packets") return line("bad", "від камери не приходить жодного пакета відео", "пакетів відео немає")
    if (code === "pc-offline" || code === "no-picture") return line("unknown")
    return line("unknown")
   }
-  if (!pushing && link.state === "unavailable" && !playing) return line("bad", "канал: " + (link.label || "недоступний"))
+  if (!pushing && link.state === "unavailable" && !playing) return line("bad", "канал: " + (link.label || "недоступний"), fit("канал: " + (link.label || "недоступний"), "канал недоступний"))
   var loss = Number(doctor.lossPct || 0)
   if (loss >= 3) return line(loss >= 10 ? "bad" : "warn", "втрати " + pct(loss))
-  if (dishWarning !== "") return line("warn", dishWarning)
-  if (Number(doctor.jitterMs || 0) >= 30) return line("warn", "відео приходить нерівно: " + Math.round(doctor.jitterMs) + " мс")
-  if (transport === "tcp") return line("warn", "відео по TCP: UDP не проходить")
-  if (fecStatus.state === "attention") return line("warn", "захист від втрат: " + (fecStatus.text || "не працює"))
+  if (dishWarning !== "") return line("warn", dishWarning, dishShort)
+  if (Number(doctor.jitterMs || 0) >= 30) return line("warn", "відео приходить нерівно: " + Math.round(doctor.jitterMs) + " мс", "джитер " + Math.round(doctor.jitterMs) + " мс")
+  if (transport === "tcp") return line("warn", "відео по TCP: UDP не проходить", "відео по TCP")
+  if (fecStatus.state === "attention") return line("warn", "захист від втрат: " + (fecStatus.text || "не працює"), "захист від втрат: збій")
   if (pushing || link.state === "available" || playing) return line("ok")
   return line("unknown", "перевіряю канал")
  }
  readonly property var internet: {
   if (none || lan) return line("off")
   if (doctor.internet === false || code === "pc-offline") return line("bad", "Інтернет ПК: немає")
-  if (dns.length && dnsBest < 0) return line("bad", "Інтернет ПК: немає (жоден DNS-сервер не відповів)")
-  if (dnsBest > 150) return line("warn", "Інтернет ПК повільний: " + dnsBest + " мс")
+  if (dns.length && dnsBest < 0) return line("bad", "Інтернет ПК: немає (жоден DNS-сервер не відповів)", "Інтернет ПК: немає")
+  if (dnsBest > 150) return line("warn", "Інтернет ПК повільний: " + dnsBest + " мс", "Інтернет ПК: " + dnsBest + " мс")
   if (doctor.internet === true || dnsBest >= 0) return line("ok")
   return line("unknown", "перевіряю інтернет")
  }
  readonly property var pcLink: {
   if (none) return line("off")
-  if (lost && code === "no-picture") return line("bad", "відео приходить, але не показується: чекаю повного кадру")
-  if (pc.state === "problem") return line("bad", "Мережа ПК: " + (pc.text || "немає"))
+  if (lost && code === "no-picture") return line("bad", "відео приходить, але не показується: чекаю повного кадру", "чекаю повного кадру")
+  if (pc.state === "problem") return line("bad", "Мережа ПК: " + (pc.text || "немає"), fit("Мережа ПК: " + (pc.text || "немає"), fit(pc.text, "Мережа ПК пропала")))
   if (delayMs > 300) return line("bad", "затримка відео " + delayMs + " мс")
   if (delayMs > 150) return line("warn", "затримка відео " + delayMs + " мс")
   return lost ? line("unknown") : line("ok")
@@ -237,8 +253,8 @@ QtObject {
   if (setup) return "дрона немає"
   var lv = level === "problem" ? "bad" : (level === "attention" ? "warn" : "unknown")
   var n = count(lv), f = first(lv)
-  if (lost && level === "problem" && f !== camera) return "немає відео " + lostSeconds + " с · " + f.reason
-  return f.reason + (n > 1 ? " (+" + (n - 1) + ")" : "")
+  var tail = lost && level === "problem" && f !== camera ? " · " + lostSeconds + " с" : (n > 1 ? " (+" + (n - 1) + ")" : "")
+  return (f.brief + tail).length <= barMax ? f.brief + tail : f.brief
  }
  readonly property var reasons: {
   var out = []

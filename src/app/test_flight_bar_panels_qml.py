@@ -117,7 +117,7 @@ props = dict(
                                   {'open': False, 'kind': 'video', 'streamId': '', 'number': 0, 'name': ''}],
                          sources=[{'id': 'thermal', 'channel': -1}]),
     groupServer=Group(serverPingMs=41),
-    starlinkDish=Dish(available=True, status={'stateText': 'на зв’язку', 'latencyMs': 42, 'dropPct': 0.5, 'obstructedPct': 3.1, 'currentlyObstructed': False, 'downMbps': 85.3, 'upMbps': 12.4, 'alerts': ['антена перегріта, швидкість знижена']}, reason='', lastOutageCause='перешкода в небі (дерева, будівлі, корпус дрона)', safety={'blocked': False, 'text': '', 'progress': 0},
+    starlinkDish=Dish(available=True, status={'stateText': 'на зв’язку', 'latencyMs': 42, 'dropPct': 0.5, 'obstructedPct': 3.1, 'currentlyObstructed': False, 'downMbps': 85.3, 'upMbps': 12.4, 'alerts': ['антена перегріта, швидкість знижена'], 'alertsShort': ['гаряча, повільно']}, reason='', lastOutageCause='перешкода в небі (дерева, будівлі, корпус дрона)', safety={'blocked': False, 'text': '', 'progress': 0},
                      position={}, skyMap={'rows': 2, 'cols': 2, 'snr': [1.0, 0.1, -1.0, 0.8]}),
     cameraFeatures=Features(features={'usb': {'device': 'P2 Pro', 'enabled': True}, 'health': {'videoService': True, 'tempC': 61}}, healthText='відеосервіс працює · чип 61 °C · процесор 40 %', usbText='P2 Pro: камера кодує, потік на бічній панелі',
                             softwareText='', softwareUpdate=False),
@@ -168,7 +168,8 @@ props['connectionsRuntime']._v['selected'] = {'c1': 'starlink'}
 _doc = props['linkDoctor']._v['details']
 props['linkDoctor']._v['details'] = dict(_doc, internet=True)
 props['connectionsRuntime'].changed.emit(); props['linkDoctor'].changed.emit(); app.processEvents()
-assert link.property('level') == 'attention' and link.property('value') == 'Starlink: антена перегріта, швидкість знижена', link.property('value')
+# The bar says only the facts (owner 2026-12-09: «скороти опис»); the whole alert is in the panel's chain.
+assert link.property('level') == 'attention' and link.property('value') == 'Starlink: гаряча, повільно', link.property('value')
 _alerts = props['starlinkDish']._v['status']
 props['starlinkDish']._v['status'] = dict(_alerts, alerts=[])
 props['starlinkDish'].changed.emit(); app.processEvents()
@@ -221,13 +222,19 @@ assert child(bar, 'flightBarHardware').property('caption') == 'Обладнан�
 # No «Передпольотна перевірка» window (owner, 2026-12-08): the silent check's problems are on the bar's blocks.
 hw, ln = child(bar, 'flightBarHardware'), child(bar, 'flightBarLink')
 before = (hw.property('level'), ln.property('level'))
-props['preflightCheck']._v['problems'] = [
-    {'label': 'GPS', 'text': 'немає фіксу', 'group': 'hardware', 'level': 'attention'},
-    {'label': 'Батарея', 'text': '3,40 В на банку — замало для польоту', 'group': 'hardware', 'level': 'problem'},
-    {'label': 'Зв’язок', 'text': 'втрати 15 %', 'group': 'link', 'level': 'problem'}]
+# The real problems (preflight_check.problems): the bar says only the facts, ≤ 30 characters (owner 2026-12-09:
+# «GPS: немає фіксу: дрон не знає, де він…» was cut off, «скороти опис, тільки конкретика»).
+import preflight_check
+_found = preflight_check.problems(
+    {'level': 'bad', 'cause': 'відео зникало 6 с', 'title': 'Зв’язок поганий'},
+    {'connected': True, 'cellVoltage': 3.4, 'gpsFix': 0, 'provider': 'MSP'}, {}, retesting=True)
+props['preflightCheck']._v['problems'] = _found
 props['preflightCheck'].changed.emit(); app.processEvents()
-assert hw.property('level') == 'problem' and hw.property('value') == 'Батарея: 3,40 В на банку — замало для польоту', hw.property('value')
-assert ln.property('level') == 'problem' and ln.property('value') == 'Зв’язок: втрати 15 %', ln.property('value')
+assert hw.property('level') == 'problem' and hw.property('value') == 'Батарея: 3,40 В/банку', hw.property('value')
+assert ln.property('level') == 'problem' and ln.property('value') == 'відео зникало 6 с', ln.property('value')
+assert [p['short'] for p in _found if p['label'] == 'GPS'] == ['GPS: немає фіксу']
+hint = hw.findChildren(QObject)
+assert any('«додому» не повернеться' in str(o.property('text') or '') for o in hint), 'the whole cause stays in the hint'
 props['preflightCheck']._v['problems'] = []
 props['preflightCheck'].changed.emit(); app.processEvents()
 assert (hw.property('level'), ln.property('level')) == before, 'cleared: the blocks show their own state again'
@@ -290,11 +297,11 @@ assert child(cp, 'chartStarlink').property('visible')
 # Owner 2026-12-09: a red bar over a green chain — the panel says why (the preflight link test's cause).
 assert not child(cp, 'connectionPreflight').property('visible')
 props['preflightCheck']._v['problems'] = [{'label': 'Зв’язок', 'text': 'відео зникало 6 с · перевіряю ще раз',
-    'group': 'link', 'level': 'problem', 'detail': 'Краще не летіти. Відео зникало на 6 с за тест.'}]
+    'short': 'відео зникало 6 с', 'group': 'link', 'level': 'problem', 'detail': 'Краще не летіти. Відео зникало на 6 с за тест.'}]
 props['preflightCheck'].changed.emit(); app.processEvents()
 assert child(cp, 'connectionPreflight').property('visible')
 assert child(cp, 'connectionPreflight').property('firstLine') == 'Зв’язок: відео зникало 6 с · перевіряю ще раз'
-assert ln.property('value') == 'Зв’язок: відео зникало 6 с · перевіряю ще раз', ln.property('value')
+assert ln.property('value') == 'відео зникало 6 с', 'the bar: only the facts; «перевіряю ще раз» in the panel'
 props['armBlock']._v['reason'] = 'Зв’язок: відео зникало 6 с · перевіряю ще раз'
 props['armBlock'].changed.emit(); app.processEvents()
 assert hw.property('value') == 'ARM заборонено: зв’язок', 'the bar: the block in one word, the reason in the panel'

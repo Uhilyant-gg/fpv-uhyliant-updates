@@ -55,7 +55,7 @@ Rectangle {
  // «Зв’язок»: the worst of the link's lines in its panel (owner, 2026-12-05); the delays when all is well.
  ConnectionCheck { id: connectionCheck; video: root.video; transport: root.mainTransport; lost: root.linkLost; lostSeconds: root.linkLostSeconds }
  function linkValue() {
-  if (preflightLink.length && rank(problemsLevel(preflightLink)) >= rank(connectionCheck.level)) return problemText(worstProblem(preflightLink))
+  if (preflightLink.length && rank(problemsLevel(preflightLink)) >= rank(connectionCheck.level)) return problemShort(worstProblem(preflightLink))
   if (connectionCheck.level !== "ready") return connectionCheck.reason
   var parts = []
   parts.push("дрон " + (root.droneMs >= 0 ? root.droneMs + " мс" : "—"))
@@ -76,6 +76,8 @@ Rectangle {
  function worse(a, b) { return rank(b) > rank(a) ? b : a }
  function problemsLevel(list) { var out = "ready"; for (var i = 0; i < list.length; i++) out = worse(out, list[i].level || "attention"); return out }
  function problemText(p) { return p.label + ": " + p.text }
+ // The bar's one line: only the facts («GPS: немає фіксу»); the whole cause stays in the hover hint and the panels.
+ function problemShort(p) { return p["short"] || problemText(p) }
  function worstProblem(list) { var out = list[0]; for (var i = 1; i < list.length; i++) if (rank(list[i].level) > rank(out.level)) out = list[i]; return out }
  function problemsText(list) { var out = []; for (var i = 0; i < list.length; i++) out.push(problemText(list[i])); return out.join("; ") }
  // «Заборона арму» (arm_block.py, owner 2026-12-08): a critical problem = red «Обладнання» with «ARM заборонено: …».
@@ -89,7 +91,7 @@ Rectangle {
  // The block's word: the check's own reason, or what the preflight found when that is worse.
  function hardwareValue() {
   if (armBlocked !== "") return armShort()
-  if (preflightHardware.length && rank(problemsLevel(preflightHardware)) >= rank(hardwareCheck.level)) return problemText(worstProblem(preflightHardware))
+  if (preflightHardware.length && rank(problemsLevel(preflightHardware)) >= rank(hardwareCheck.level)) return problemShort(worstProblem(preflightHardware))
   return hardwareCheck.reason
  }
  // A drone without a flight-controller link is not a fault until its data has been seen in this flight.
@@ -380,13 +382,13 @@ Rectangle {
    readonly property var safety: known ? (starlinkDish.safety || ({})) : ({})
    visible: known && (root.dishShown || starlinkDish.available || safety.blocked === true)
    caption: "Starlink"
-   value: safety.blocked === true ? safety.text
+   value: safety.blocked === true ? (safety["short"] || safety.text)
      : (known && starlinkDish.available ? (starlinkDish.status.stateText || "стан невідомий") : "антена не відповідає")
        + (known && starlinkDish.available && safety.blocked !== true && (starlinkDish.quality || {}).pct !== undefined ? " · " + starlinkDish.quality.pct + "%" : "")
    level: safety.blocked === true ? "problem"
      : (known && starlinkDish.available ? (starlinkDish.status.stateText === "на зв’язку" ? "ready" : "attention") : "unknown")
    onClicked: root.openStarlink()
-   HoverHint { text: "Стан антени Starlink і якість зв’язку за останню хвилину (100% — без втрат). Натисніть, щоб побачити графік і подробиці." }
+   HoverHint { text: (safety.blocked === true && safety.text ? safety.text + ": зліт заборонено. " : "") + "Стан антени Starlink і якість зв’язку за останню хвилину (100% — без втрат). Натисніть, щоб побачити графік і подробиці." }
   }
 
   Text {

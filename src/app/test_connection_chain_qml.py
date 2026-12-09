@@ -79,8 +79,12 @@ def doctor(**details):
 def links():
     return {l['key']: l for l in check.property('links').toVariant()}
 
+BAR_MAX = 31  # the flight bar's one line: only the facts (owner 2026-12-09: «скороти опис, тільки конкретика»)
+
 def state(key):
     l = links()[key]
+    bar = check.property('reason')
+    assert len(bar) <= BAR_MAX, 'the bar line is too long: ' + bar
     return l['level'], l['value']
 
 def actions():
@@ -125,12 +129,13 @@ put('linkDoctor', code='camera-unreachable', level='lost', text='Камера н
 assert state('channel') == ('bad', 'камера не відповідає в локальній мережі'), state('channel')
 assert state('camera') == ('unknown', 'невідомо')
 assert actions() == ['шукаю камеру кожні 2 с і перепідключаю відео'], actions()
-assert check.property('reason') == 'немає відео 4 с · камера не відповідає в локальній мережі', check.property('reason')
+assert check.property('reason') == 'камера не відповідає · 4 с', check.property('reason')
 # ★3: the station looks for the camera by its MAC; not found is the reason, found is said.
 put('cameraFollow', notes={'c1': {'state': 'working', 'text': 'камера не відповідає за адресою 192.168.1.10: шукаю її за MAC у мережі ПК'}})
 assert 'камера не відповідає за адресою 192.168.1.10: шукаю її за MAC у мережі ПК' in actions(), actions()
 put('cameraFollow', notes={'c1': {'state': 'failed', 'text': 'камера не відповідає за адресою 192.168.1.10 і в мережі ПК її не видно'}})
 assert state('channel') == ('bad', 'камера не відповідає за адресою 192.168.1.10 і в мережі ПК її не видно'), state('channel')
+assert check.property('reason') == 'камеру не знайдено · 4 с', check.property('reason')
 put('cameraFollow', notes={})
 # The camera answers but sends nothing: the camera is the red link.
 put('linkDoctor', code='camera-silent')
@@ -216,7 +221,7 @@ put('linkMonitor', lost=True, lostSeconds=3, fps=0)
 put('linkDoctor', code='camera-unreachable', level='lost')
 put('pcNetwork', state={'state': 'problem', 'text': 'Wi-Fi ПК відключився (був 192.168.31.15)', 'detail': ''})
 assert state('pc') == ('bad', 'Мережа ПК: Wi-Fi ПК відключився (був 192.168.31.15)') and state('channel')[0] == 'unknown'
-assert check.property('reason') == 'немає відео 3 с · Мережа ПК: Wi-Fi ПК відключився (був 192.168.31.15)', check.property('reason')
+assert check.property('reason') == 'Wi-Fi ПК відключився · 3 с', check.property('reason')
 put('pcNetwork', state={'state': 'ready', 'text': 'Wi-Fi 192.168.31.15', 'detail': ''})
 put('linkMonitor', lost=False, lostSeconds=0, fps=30)
 put('linkDoctor', code='ok')

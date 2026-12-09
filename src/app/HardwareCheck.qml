@@ -17,7 +17,16 @@ QtObject {
  readonly property var health: typeof cameraFeatures !== "undefined" && cameraFeatures !== null ? ((cameraFeatures.features || {}).health || {}) : ({})
 
  function known(v) { return v !== undefined && v !== null && v !== "" && isFinite(Number(v)) && Number(v) >= 0 }
- function line(level, reason) { return {level: level, reason: reason || ""} }
+ // reason: the whole cause (the panel, the hover hint); brief («short» is a reserved word in older Qt JS): what the flight bar shows in one line, «<що>: <стан>»
+ // ≤ shortMax characters (owner 2026-12-09: «скороти опис, тільки конкретика»).
+ readonly property int shortMax: 26
+ readonly property int barMax: 31  // with « (+2)» only when it still fits
+ function line(level, reason, brief) { return {level: level, reason: reason || "", brief: brief || reason || ""} }
+ function fit(text, fallback) {
+  text = String(text || "")
+  var head = text.split(" (")[0].split(" · ")[0].trim()  // without its explanation in brackets or after «·»
+  return text !== "" && text.length <= shortMax ? text : (head !== "" && head.length <= shortMax ? head : fallback)
+ }
  function deg(v) { return String(Math.round(Number(v))) + " °C" }
 
  readonly property var camera: {
@@ -29,7 +38,7 @@ QtObject {
   return line("ok")
  }
  readonly property var cameraHealth: {
-  if (health.videoService === false) return line("bad", "камера: відеосервіс не працює")
+  if (health.videoService === false) return line("bad", "камера: відеосервіс не працює", "відеосервіс камери впав")
   var t = health.tempC
   if (t === undefined || t === null) return health.videoService ? line("ok") : line(setup ? "off" : "unknown", "стан камери ще не перевірено")
   if (t >= 90) return line("bad", "камера: перегрів " + deg(t))
@@ -45,7 +54,7 @@ QtObject {
   var a = typeof cameraAudio !== "undefined" && cameraAudio !== null ? cameraAudio : null
   if (a === null || setup) return line("off")
   if (a.state === "playing") return line("ok")
-  if (a.state === "no-output") return line("warn", "на цьому ПК немає виходу звуку")
+  if (a.state === "no-output") return line("warn", "на цьому ПК немає виходу звуку", "звук: немає виходу на ПК")
   if (a.state === "waiting" && a.available) return line("warn", "звук з камери пропав")
   return line("off")
  }
@@ -54,27 +63,27 @@ QtObject {
     ? (connectionsRuntime.cameraFacts[devicesModel.activeId] || {}) : {}
   var cf = typeof cameraFeatures !== "undefined" && cameraFeatures !== null ? cameraFeatures : null
   if (cf && cf.softwareText !== "") return cf.softwareUpdate ? line("warn", "є нова прошивка камери") : line("ok")
-  return f.firmware || f.variant || f.version ? line("ok") : line(setup ? "off" : "unknown", "версію ПЗ камери ще не прочитано")
+  return f.firmware || f.variant || f.version ? line("ok") : line(setup ? "off" : "unknown", "версію ПЗ камери ще не прочитано", "прошивка: ще читаю")
  }
  readonly property var agent: {
   var s = typeof cameraAgent !== "undefined" && cameraAgent !== null ? cameraAgent.agentText : ""
   if (s === "") return line("off")
   if (s.indexOf("працює") === 0) return line("ok")
   if (s === "не відповідає") return line("warn", "агент камери не відповідає")
-  return line("unknown", "агент камери: " + s)
+  return line("unknown", "агент камери: " + s, fit("агент камери: " + s, "агент камери: невідомо"))
  }
  readonly property var prepare: {
   var id = typeof devicesModel !== "undefined" && devicesModel !== null ? devicesModel.activeId : ""
   if (typeof cameraPrepare === "undefined" || cameraPrepare === null || id === "") return line("off")
   var busy = (cameraPrepare.states, cameraPrepare.stateText(id))
   if (busy !== "") return line("warn", "камеру ще готую")
-  return (cameraPrepare.states, cameraPrepare.preparedFor(id)).v ? line("ok") : line(setup ? "off" : "unknown", "камеру ще не підготовлено")
+  return (cameraPrepare.states, cameraPrepare.preparedFor(id)).v ? line("ok") : line(setup ? "off" : "unknown", "камеру ще не підготовлено", "камера: не підготовлена")
  }
  readonly property var fcLinkState: {
   if (typeof fcLink === "undefined" || fcLink === null) return line("off")
   if (fcLink.streaming) return line("ok")
   if (setup) return line("off")
-  return fcLink.text.indexOf("не знайдено") >= 0 ? line("warn", "польотник на портах камери не знайдено") : line("unknown", "порт польотника: " + fcLink.text)
+  return fcLink.text.indexOf("не знайдено") >= 0 ? line("warn", "польотник на портах камери не знайдено", "польотник: не знайдено") : line("unknown", "порт польотника: " + fcLink.text, fit("порт польотника: " + fcLink.text, "порт польотника: шукаю"))
  }
  readonly property var fc: {
   if (setup) return line("off")
@@ -86,8 +95,8 @@ QtObject {
   if (!fcLive || !known(t.batteryVoltage) || Number(t.batteryVoltage) <= 0) return line("off")
   var cell = known(t.cellVoltage) ? Number(t.cellVoltage) : -1, left = known(t.batteryRemaining) ? Number(t.batteryRemaining) : -1
   var words = cell > 0 ? String(cell.toFixed(2)).replace(".", ",") + " В/банку" : Math.round(left) + "%"
-  if ((cell > 0 && cell < 3.3) || (left >= 0 && left < 10)) return line("bad", "батарея розряджена: " + words)
-  if ((cell > 0 && cell < 3.5) || (left >= 0 && left < 20)) return line("warn", "батарея низька: " + words)
+  if ((cell > 0 && cell < 3.3) || (left >= 0 && left < 10)) return line("bad", "батарея розряджена: " + words, "батарея: " + words)
+  if ((cell > 0 && cell < 3.5) || (left >= 0 && left < 20)) return line("warn", "батарея низька: " + words, "батарея: " + words)
   return line("ok")
  }
  readonly property var gps: {
@@ -99,8 +108,8 @@ QtObject {
   var h = typeof controllerRuntime !== "undefined" && controllerRuntime !== null ? controllerRuntime.health : ""
   var why = typeof controllerRuntime !== "undefined" && controllerRuntime !== null ? controllerRuntime.summary : ""
   if (h === "ready") return line("ok")
-  if (h === "problem") return line("bad", "пульт: " + (why || "не працює"))
-  if (h === "attention") return line("warn", "пульт: " + (why || "потребує уваги"))
+  if (h === "problem") return line("bad", "пульт: " + (why || "не працює"), fit(why ? "пульт: " + why : "", "пульт: не працює"))
+  if (h === "attention") return line("warn", "пульт: " + (why || "потребує уваги"), fit(why ? "пульт: " + why : "", "пульт: потребує уваги"))
   return line("off")  // no radio on this PC: the drone flies from its own radio
  }
  readonly property var recording: {
@@ -118,7 +127,7 @@ QtObject {
    // The map and the zone have no frames of their own (the zone is cut from the main video: the camera's line).
    if (s.kind === "map" || s.kind === "zone") continue
    var w = s.slot >= 0 ? (wins[s.slot] || {}) : {}
-   out.push(s.slot < 0 || setup ? line("off") : ((w.fps || 0) > 0 ? line("ok") : line("warn", (s.name || "потік") + ": немає кадрів")))
+   out.push(s.slot < 0 || setup ? line("off") : ((w.fps || 0) > 0 ? line("ok") : line("warn", (s.name || "потік") + ": немає кадрів", fit((s.name || "потік") + ": немає кадрів", "потік: немає кадрів"))))
   }
   return out
  }
@@ -134,7 +143,8 @@ QtObject {
   if (lv === "") return "усе працює"
   if (lv === "unknown") return setup ? "дрона немає" : "ще перевіряю"
   var n = count(lv), f = first(lv)
-  return f.reason + (n > 1 ? " (+" + (n - 1) + ")" : "")
+  var tail = n > 1 ? " (+" + (n - 1) + ")" : ""
+  return (f.brief + tail).length <= barMax ? f.brief + tail : f.brief
  }
  readonly property var reasons: {
   var out = []
