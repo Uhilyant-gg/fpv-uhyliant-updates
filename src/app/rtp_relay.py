@@ -345,6 +345,11 @@ class FrameGate:
         out, hidden = [], False
         if ssrc != self._ssrc or (self._last_seq is not None and abs(_seq_after(seq, self._last_seq)) >= 512):
             # A new stream: whatever was gathered is dropped, the picture waits for nothing old.
+            if self._ssrc is None and self._key_wanted is None and not self._clean:
+                # The very first packets: no decoder has had a full frame yet, and our firmware sends one only when
+                # asked. Asked from the first packet, not only when the player opens («Тести 2.1.13» item 10: 6 s
+                # of video without a picture at the first connection).
+                self._key_wanted, self._key_asked = now, None
             if self._ssrc is not None:
                 # The camera started its stream again (restarted, power cycle in flight; owner's drone 2026-12-10):
                 # the decoder needs a full frame of it, asked at once; the player is opened again (link_monitor).

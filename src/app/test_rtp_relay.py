@@ -503,6 +503,22 @@ def test_the_wave_learnt_after_the_first_connection_never_shows_the_grey_haze():
     assert not stuck.frozen
 
 
+def test_the_first_packets_ask_the_camera_for_a_full_frame_before_any_player_opens():
+    """«Тести 2.1.13» item 10: 6 s of video without a picture at the first connection; nothing asked for a full frame
+    until the player opened. Now from the first packet, every KEY_ASK_S, until a whole one passed."""
+    from rtp_relay import KEY_ASK_S, FrameGate
+
+    gate, asks = FrameGate(clock=lambda: 0.0), []
+    for n in range(0, 60):
+        now = n / 30
+        if feed_frame(gate, frame(4 * n, 3000 * n), now)[1]:
+            asks.append(now)
+    assert asks[0] == 0.0 and len(asks) >= 2 / KEY_ASK_S - 1
+    feed_frame(gate, frame(240, 180000, key=True), 2.0)
+    assert not gate.wants_key
+    assert not feed_frame(gate, frame(244, 183000), 2.6)[1], "a whole full frame came: nothing more asked"
+
+
 def test_a_wave_learnt_after_a_clean_full_frame_holds_nothing():
     from rtp_relay import FrameGate
 
@@ -709,7 +725,8 @@ def test_a_player_opened_again_waits_for_a_full_frame_and_asks_for_it():
     for wave in (None, 12):
         gate = FrameGate()
         gate.refresh_frames = wave
-        assert gate.feed(frame(1), 0, 0.0) == ([(frame(1), 0)], False)
+        # The first packet ever: no decoder has had a full frame, the camera is asked at once («Тести 2.1.13»).
+        assert gate.feed(frame(1), 0, 0.0) == ([(frame(1), 0)], True)
         gate.join(1.0)
         got, ask = gate.feed(frame(2), 0, 1.01)
         assert ask and got, "asked at once; the decoder gets every frame"
