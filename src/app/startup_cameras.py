@@ -421,7 +421,7 @@ def build(rt):
     if not x.first_run_acceptance_smoke:
         camera_agent.start()
     app._runtime_refs = app._runtime_refs + (fc_port_bridge, camera_guard, camera_agent, camera_metrics)
-    from extra_windows import ZONE_ID, ExtraWindowsRuntime
+    from extra_windows import ExtraWindowsRuntime
 
     extra_windows = ExtraWindowsRuntime(
         d,
@@ -434,17 +434,6 @@ def build(rt):
 
     zone_runtime = zone_tracker.ZoneTrackerRuntime(app)
     zone_tracker.install(zone_runtime)
-    extra_windows.zoneAimed.connect(zone_runtime.aim)
-
-    camera_zone = None  # set below: the zone composed on the camera itself
-
-    def _sync_zone_tracking():
-        z = extra_windows.zone
-        on_camera = camera_zone is not None and camera_zone.wants_tracking()
-        zone_runtime.set_active(extra_windows.zoneOpen or on_camera, z['x'], z['y'])
-
-    extra_windows.changed.connect(_sync_zone_tracking)
-    _sync_zone_tracking()
     video_preset_runtime = video_presets.VideoPresetsRuntime(
         video_presets.VideoPresetStore(ACCOUNT_DATA / 'video-presets.json'),
         d,
@@ -517,25 +506,15 @@ def build(rt):
     from camera_zone import CameraZone
 
     # «Зона» composed on the camera (owner, 2026-12-10): a window into the same stream, cut from the sensor at full
-    # resolution. The station's own zone window only when the camera cannot (USB first) or has no zone (older image).
+    # resolution. The ONLY zoom window (owner, 2026-12-10): when the camera cannot show it, its ⚙ says why.
     camera_zone = CameraZone(d, connections, camera_agent, tracker=zone_runtime)
-    extra_windows.zone_elsewhere = camera_zone.takes_zone
-    zone_fallback = {'opened': False}
 
-    def _zone_mode(mode):
-        index = extra_windows.zoneIndex()
-        if mode == 'camera' and index >= 0:
-            extra_windows.close(index)  # the camera's window shows it now
-            zone_fallback['opened'] = False
-        elif mode == 'fallback' and index < 0 and extra_windows.live:
-            zone_fallback['opened'] = extra_windows.open(ZONE_ID) >= 0
-        elif mode == 'off' and zone_fallback['opened']:
-            if index >= 0:
-                extra_windows.close(index)
-            zone_fallback['opened'] = False
-        _sync_zone_tracking()
+    def _zone_mode(_mode=''):
+        # the tracker follows the ground only while there is a target (a right click) and the camera shows the zone
+        zone_runtime.set_active(camera_zone.wants_tracking(), *camera_zone.aim_point())
 
-    camera_zone.modeChanged.connect(_zone_mode)
+    camera_zone.trackingChanged.connect(_zone_mode)
+    _zone_mode()
     camera_zone.changed.connect(lambda: zone_runtime.set_mask(camera_zone.window if camera_zone.showing else None))
     from camera_picture import CameraPicture
 

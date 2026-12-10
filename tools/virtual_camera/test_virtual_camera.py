@@ -668,7 +668,10 @@ def test_pip_stand_in_keeps_settings_and_reports_the_usb_camera(tmp_path):
     assert status["error"] == "format" and status["active"] is False
 
 
-def test_zone_stand_in_keeps_settings_moves_aside_and_yields_to_the_usb_picture(tmp_path):
+OLD_ZONE_CONF = ("enabled=1", "size=15", "zoom=80", "place=free", "wx=100", "wy=700")
+
+
+def test_zone_stand_in_keeps_settings_stays_put_flush_and_yields_to_the_usb_picture(tmp_path):
     from virtual_camera import waybeam
 
     usb = {"kind": ""}
@@ -683,17 +686,23 @@ def test_zone_stand_in_keeps_settings_moves_aside_and_yields_to_the_usb_picture(
     assert st["active"] is True and st["target"] is True and zone.target == (2000, 3000, 100, -50)
     fw, fh = st["frame"]
     x, y, w, h = st["win"]
-    assert (x + w, y + h) == (fw - 16, fh - 20)  # bottom-right
+    assert (x + w, y + h) == (fw, fh)  # bottom-right, flush against both edges (Uhiles 0.2.17)
     assert st["native"] == 2592 * 10 // w and st["crop"][2] == 2592 * 10 // 60 // 2 * 2
-    # the target in the bottom-right corner: the window goes to the farthest clear corner
+    # the target in the bottom-right corner: the window stays where the pilot put it (owner 2026-12-10)
     st = zone.apply("x=9500&y=9300")[1]
-    assert st["win"][:2] == [16, 20]
-    assert zone.apply("place=free&wx=400&wy=300")[1]["place"] == "free"
-    assert zone.apply("zoom=99")[0] == 400 and zone.apply("x=20000")[0] == 400
+    assert st["win"][:2] == [x, y]
+    assert zone.apply("place=tl")[1]["win"][:2] == [0, 0]
+    # corners only (owner 2026-12-10): an older station's dragged place goes to the nearest corner
+    st = zone.apply("place=free&wx=740&wy=5")[1]
+    assert st["place"] == "tr" and st["win"][:2] == [fw - w, 0]
+    # size 20–50 %, ×2–×6: out of range is clamped
+    assert zone.apply("zoom=99")[1]["zoom"] == 60 and zone.apply("x=20000")[0] == 400
+    assert zone.apply("size=15")[1]["size"] == 20
+    zone.apply("size=25")
     saved = (tmp_path / "uhzone.conf").read_text().splitlines()
     assert not any(line.startswith(("x=", "y=", "vx=")) for line in saved)  # the target is never saved
     # swapped, the main picture is capped at the sensor's own detail
-    assert zone.apply("swap=1&zoom=80")[1]["zoomNow"] == 2592 * 10 // 1280
+    assert zone.apply("swap=1&zoom=60")[1]["zoomNow"] == 2592 * 10 // 1280
     # the USB picture wins: swapped it takes the second scaler
     usb["kind"] = "yuyv"
     pip.apply("enabled=1&swap=1")
@@ -703,6 +712,10 @@ def test_zone_stand_in_keeps_settings_moves_aside_and_yields_to_the_usb_picture(
     zone.fail = "usb-priority"
     assert zone.status()["error"] == "usb-priority"
     assert zone.apply("off=1")[1]["target"] is False
+    # an older camera's conf: into the new ranges
+    (tmp_path / "old.conf").write_text("".join(f"{line}\n" for line in OLD_ZONE_CONF))
+    old = waybeam.Zone(tmp_path / "old.conf", pip).settings
+    assert (old["size"], old["zoom"], old["place"]) == (20, 60, "bl")
 
 
 def test_fake_betaflight_answers_only_identity_questions():

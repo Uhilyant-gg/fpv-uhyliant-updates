@@ -86,7 +86,7 @@ def apart(boxes):
     return all(b[1] >= -0.5 and b[2] >= -0.5 and b[1] + b[3] <= 1200.5 and b[2] + b[4] <= 600.5 for b in boxes)
 
 pump(0.4)
-a = rt.open("zone"); b = rt.open("map")
+a = rt.open("demo-thermal"); b = rt.open("map")
 pump(0.5)
 boxes = frames()
 assert len(boxes) == 2 and apart(boxes), boxes
@@ -103,7 +103,7 @@ QTest.mouseRelease(window, Qt.LeftButton, Qt.NoModifier, end); pump(0.4)
 after = frames()
 assert apart(after), after
 fb2 = [x for x in after if x[0] == b][0]
-assert abs(fb2[2] - fa[2]) < 60, ("the map lands where it was dropped", fa, fb2)
+assert abs(fb2[2] + 10 - end.y()) < 60, ("the map lands where it was dropped", end.y(), fb2)
 
 # A smaller flight area: still apart.
 window.setProperty("height", 380); pump(0.4)

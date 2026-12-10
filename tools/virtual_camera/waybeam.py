@@ -448,14 +448,31 @@ class Pip:
 ZONE_CONFIG = "/etc/uhzone.conf"
 ZONE_FRAME = (1280, 720)  # the main picture Waybeam encodes
 ZONE_INPUT = (2592, 1458)  # the IMX335's 16:9 field the camera crops the zone from (VPE input)
-ZONE_PLACES = ("tr", "tl", "br", "bl", "free")
-ZONE_FALLBACK = ("usb-priority", "usb-swap", "port1-busy", "port1", "overlay", "debug-osd")
+ZONE_PLACES = ("tr", "tl", "br", "bl")
+ZONE_LIMITS = {"size": (20, 50), "zoom": (20, 60), "wx": (0, 1000), "wy": (0, 1000), "roi": (-12, 0)}
+
+
+def zone_corner(wx: int, wy: int, size: int) -> str:
+    """An older conf's dragged place → the corner its middle is nearest to (uh_zone_core.c uh_zone_nearest_corner)."""
+    half = max(20, min(50, size)) * 5
+    return ("t" if wy + half < 500 else "b") + ("l" if wx + half < 500 else "r")
+
+
+def zone_fit(s: dict) -> dict:
+    """Into Uhiles 0.2.17's ranges (owner 2026-12-10: size 20–50 %, ×2–×6, corners only): clamped, free → a corner."""
+    s = dict(s)
+    for key, (lo, hi) in ZONE_LIMITS.items():
+        s[key] = max(lo, min(hi, int(s[key])))
+    if s["place"] not in ZONE_PLACES:
+        s["place"] = zone_corner(s["wx"], s["wy"], s["size"])
+    return s
 
 
 class Zone:
     """Our zone module (uh_zone.c, image v0.2.14+) as the station sees it through the agent: the same keys and
-    answers, settings in /etc/uhzone.conf (the target is never saved), the window's place chosen as the camera does
-    (the pilot's corner, or the corner farthest from the target when it would cover it). The USB picture wins: swapped,
+    answers, settings in /etc/uhzone.conf (the target is never saved), the window in the pilot's corner as Uhiles 0.2.17
+    does (flush against the frame's edges, never moved aside by itself; size 20–50 %, ×2–×6: an older value clamped,
+    an older dragged place → the nearest corner). The USB picture wins: swapped,
     it takes the camera's second scaler («usb-swap»); console `зона відмова <код>` makes it refuse with any reason."""
 
     def __init__(self, path: Path, pip=None):
@@ -481,12 +498,13 @@ class Zone:
                 value = value.strip()
                 if key in ("enabled", "swap"):
                     self.settings[key] = value == "1"
-                elif key == "place" and value in ZONE_PLACES:
+                elif key == "place" and value in ZONE_PLACES + ("free",):
                     self.settings["place"] = value
                 elif key in ("size", "zoom", "wx", "wy", "roi") and value.lstrip("-").isdigit():
                     self.settings[key] = int(value)
         except OSError:
             pass
+        self.settings = zone_fit(self.settings)
 
     def _save(self):
         s = self.settings
@@ -494,7 +512,6 @@ class Zone:
         self.path.write_text(text, encoding="utf-8")
 
     def apply(self, query: str) -> tuple[int, dict]:
-        limits = {"size": (15, 50), "zoom": (20, 80), "wx": (0, 1000), "wy": (0, 1000), "roi": (-12, 0)}
         with self._lock:
             new = dict(self.settings)
             target = list(self.target) if self.target else [5000, 5000, 0, 0]
@@ -505,9 +522,9 @@ class Zone:
                     new["enabled"] = value == "1"
                 elif key == "swap" and value in ("0", "1", "toggle"):
                     new["swap"] = (not new["swap"]) if value == "toggle" else value == "1"
-                elif key in limits and number and limits[key][0] <= int(value) <= limits[key][1]:
-                    new[key] = int(value)
-                elif key == "place" and value in ZONE_PLACES:
+                elif key in ZONE_LIMITS and number:
+                    new[key] = int(value)  # clamped below, as uh_zone_core.c
+                elif key == "place" and value in ZONE_PLACES + ("free",):
                     new["place"] = value
                 elif key in ("x", "y") and value.isdigit() and int(value) <= 10000:
                     target[0 if key == "x" else 1] = int(value)
@@ -519,6 +536,7 @@ class Zone:
                     forget = True
                 else:
                     return 400, {"ok": False, "error": f"bad {key}"}
+            new = zone_fit(new)
             if new != self.settings:
                 self.settings = new
                 self._save()
@@ -552,27 +570,14 @@ class Zone:
         active = bool(s["enabled"] and not error)
         ww = fw * s["size"] // 100 // 16 * 16
         wh = ww * fh // fw // 2 * 2
-        mx, my = 16, 20
+        xmax, ymax = fw - ww, fh - wh
         corners = {
-            "tl": (mx, my),
-            "tr": (fw - ww - mx, my),
-            "bl": (mx, fh - wh - my),
-            "br": (fw - ww - mx, fh - wh - my),
+            "tl": (0, 0),
+            "tr": (xmax // 16 * 16, 0),
+            "bl": (0, ymax // 2 * 2),
+            "br": (xmax // 16 * 16, ymax // 2 * 2),
         }
-        if s["place"] == "free":
-            spot = (min(fw - ww, fw * s["wx"] // 1000) // 16 * 16, min(fh - wh, fh * s["wy"] // 1000) // 2 * 2)
-        else:
-            spot = corners[s["place"]]
-        if target is not None:
-            tx, ty, margin = target[0] * fw // 10000, target[1] * fh // 10000, fw * 4 // 100
-
-            def covers(p):
-                return p[0] - margin <= tx <= p[0] + ww + margin and p[1] - margin <= ty <= p[1] + wh + margin
-
-            if covers(spot):
-                clear = [p for p in corners.values() if not covers(p)]
-                if clear:
-                    spot = max(clear, key=lambda p: (p[0] + ww / 2 - tx) ** 2 + (p[1] + wh / 2 - ty) ** 2)
+        spot = corners[s["place"]]
         native = iw * 10 // ww if ww else 0
         zoom_now = min(s["zoom"], iw * 10 // fw) if s["swap"] else s["zoom"]
         crop = [0, 0, 0, 0]

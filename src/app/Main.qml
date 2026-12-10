@@ -425,6 +425,8 @@ ApplicationWindow {
         function onActionValue(key, v) {
             if (key === "zoom")
                 mainZoom.setFactor(1 + v * (mainZoom.maxFactor - 1));
+            else if (key === "zoneZoom" && typeof cameraZone !== "undefined" && cameraZone)
+                cameraZone.setZoomFraction(v);
         }
     }
     // The controller's switches in flight (the «Пульт» panel): what each one does.
@@ -459,6 +461,9 @@ ApplicationWindow {
             });
             if (rows.length)
                 videoPresets.chooseFor(0, rows[Math.min(pos - 1, rows.length - 1)].key);
+        } else if (key === "zone") {
+            if (typeof cameraZone !== "undefined" && cameraZone && cameraZone.available)
+                cameraZone.setEnabled(pos > 0);
         } else if (key === "rec") {
             var on = dvrRuntime.recording;
             if ((pos === 2) !== on && (pos === 2 || pos === 0)) {
@@ -737,6 +742,13 @@ ApplicationWindow {
         sequence: "Esc"
         enabled: w.osdMoving
         onActivated: w.finishOsdMove(false)
+    }
+    // Esc clears the zone's target: its window closes (owner 2026-12-10).
+    Shortcut {
+        sequence: "Esc"
+        enabled: !w.osdMoving && pages.currentIndex === 1 && typeof cameraZone !== "undefined" && cameraZone !== null
+                 && cameraZone.hasTarget
+        onActivated: cameraZone.clearTarget()
     }
     // − / + step the bitrate of the stream on the big screen (the flight bar's buttons left it, owner 2026-12-07).
     function stepBitrate(direction) {
@@ -1066,15 +1078,6 @@ ApplicationWindow {
                     width: box ? box.width : parent.width
                     height: box ? box.height : parent.height
                     z: box ? videoOut.z : -1
-                    // The zone window on the photo too: a right click sets the zone's middle.
-                    TapHandler {
-                        acceptedButtons: Qt.RightButton
-                        enabled: w.setupMode && !setupPicture.box
-                        onTapped: function (eventPoint) {
-                            var pw = Math.max(setupPicture.paintedWidth, 1), ph = Math.max(setupPicture.paintedHeight, 1);
-                            extraWindows.setZone((eventPoint.position.x - (setupPicture.width - pw) / 2) / pw, (eventPoint.position.y - (setupPicture.height - ph) / 2) / ph);
-                        }
-                    }
                     layer.enabled: w.setupMode && extraWindows.mainDisplay.antifog === true
                     layer.effect: PictureEffect {
                         settings: extraWindows.mainDisplay
@@ -1235,11 +1238,12 @@ ApplicationWindow {
                         id: mainZoom
                         objectName: "mainVideoZoom"
                         enabled: !w.setupMode
-                        // A right click sets the zone (owner, 2026-12-07): nothing is drawn on the main video, the
-                        // zone shows in its own window (the side panel's «Зона»). Not while swapped into a window.
+                        // A right click aims the zone (owner, 2026-12-07): the camera lays its window into the video
+                        // (the only zoom window, 2026-12-10). Not while swapped into a window.
                         pickEnabled: !videoOut.box
                         onPicked: function (fx, fy) {
-                            extraWindows.setZone(fx, fy);
+                            if (typeof cameraZone !== "undefined" && cameraZone)
+                                cameraZone.aim(fx, fy);
                         }
                         // Remembered per camera (owner, 2026-12-08), a moment after the wheel stops.
                         onTargetFactorChanged: mainZoomSave.restart()
@@ -1295,7 +1299,6 @@ ApplicationWindow {
                         slot: index
                         win: extraWindows.windows[index] || ({})
                         shownAsMain: w.mainSource === index
-                        mainSink: player.videoSink
                         baseZ: 30 + (extraWindows.lastUsed === index ? 12 : index * 4)
                         visible: win.open === true
                         onSwapRequested: function (s) {

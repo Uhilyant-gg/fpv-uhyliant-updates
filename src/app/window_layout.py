@@ -6,8 +6,7 @@ h = w * 9 / 16 * aspect, aspect = the area's width / height. A missing window (c
 window) is None in the lists and takes no room.
 
 What the station does with them:
-- a new window: the first free place, top-right then down, then the next column to the left (the zone starts
-  bottom-right, `next_spot`); no room: every window gets smaller together, then they are tiled (`settle`);
+- a new window: the first free place, top-right then down, then the next column to the left (`next_spot`); no room: every window gets smaller together, then they are tiled (`settle`);
 - the pilot drops a window: it snaps to the edges and to the other windows; where it lands it stays, the windows
   it would cover move aside (onto its old place when it was dropped right onto one: they swap), and only when they
   have no room anywhere it goes to the free place nearest to the drop itself (`drop`);
@@ -133,38 +132,25 @@ def snap(rect, others, aspect, threshold=SNAP):
     return _clamp_rect(x, y, w, aspect)
 
 
-def next_spot(rects, w, aspect, from_bottom=False):
+def next_spot(rects, w, aspect):
     """Where a new window goes (owner decision): the first in the top-right corner, each next one right under the one
-    before; when the column is full, a new column to its left. The zone window starts in the bottom-right corner (the
-    top-right corner is kept for the camera's own USB picture, owner 2026-12-07). None: no free place at that size."""
+    before; when the column is full, a new column to its left. None: no free place at that size."""
     w = min(w, widest(aspect))
     h = height(w, aspect)
     others = [r for r in rects if r is not None]
     x = 1 - w - MARGIN
     while x >= -EPS:
-        if from_bottom:
-            y = 1 - h - MARGIN
-            while y >= -EPS:
-                if is_free((x, y, w), others, aspect):
-                    return x, y, w
-                above = [
-                    oy - h - GAP
-                    for ox, oy, ow, oh in (_box(o, aspect) for o in others)
-                    if ox < x + w and x < ox + ow and oy - h - GAP < y
-                ]
-                y = max(above) if above else y - h - GAP
-        else:
-            y = MARGIN
-            while y + h <= 1 + EPS:
-                if is_free((x, y, w), others, aspect):
-                    return x, y, w
-                # Right under the lowest window that is in the way in this column.
-                below = [
-                    oy + oh + GAP
-                    for ox, oy, ow, oh in (_box(o, aspect) for o in others)
-                    if ox < x + w and x < ox + ow and oy + oh + GAP > y
-                ]
-                y = min(below) if below else y + h + GAP
+        y = MARGIN
+        while y + h <= 1 + EPS:
+            if is_free((x, y, w), others, aspect):
+                return x, y, w
+            # Right under the lowest window that is in the way in this column.
+            below = [
+                oy + oh + GAP
+                for ox, oy, ow, oh in (_box(o, aspect) for o in others)
+                if ox < x + w and x < ox + ow and oy + oh + GAP > y
+            ]
+            y = min(below) if below else y + h + GAP
         x -= w + GAP
     return None
 

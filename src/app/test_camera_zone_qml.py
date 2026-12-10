@@ -29,8 +29,8 @@ class Zone(QObject):
     values = {'available': MODE != 'old', 'enabled': True, 'active': True, 'swapped': False, 'zoom': 4.0, 'size': 30,
               'place': 'br', 'busy': False, 'mode': 'camera', 'showing': True,
               'info': 'зараз ×4,0 · без втрати чіткості до ×6,7 · процесор камери 7 %',
-              'message': 'Камері не вистачає ресурсу на дві картинки: USB-камера в пріоритеті, зона — у вікні станції'
-              if MODE == 'usb' else '', 'window': {'valid': False}}
+              'message': {'usb': 'Камері не вистачає ресурсу на дві картинки: USB-камера в пріоритеті. Вимкніть USB-картинку',
+                          'old': 'Прошивка камери не має зони: оновіть Uhiles'}.get(MODE, ''), 'window': {'valid': False}}
     available = prop(bool, 'available', changed)
     enabled = prop(bool, 'enabled', changed)
     active = prop(bool, 'active', changed)
@@ -44,6 +44,7 @@ class Zone(QObject):
     info = prop(str, 'info', changed)
     message = prop(str, 'message', changed)
     window = prop('QVariantMap', 'window', changed)
+    hasTarget = prop(bool, 'active', changed)
 
     @Slot()
     def toggle(self):
@@ -69,9 +70,13 @@ class Zone(QObject):
     def swap(self):
         calls.append('swap')
 
-    @Slot(float, float)
-    def setFree(self, x, y):
-        calls.append(('free', x, y))
+    @Slot()
+    def clearTarget(self):
+        calls.append('clear')
+
+    @Slot(float)
+    def zoomBy(self, s):
+        calls.append(('zoomBy', s))
 
 
 class Windows(QObject):
@@ -79,8 +84,7 @@ class Windows(QObject):
 
     @Property('QVariantList', notify=changed)
     def sources(self):
-        return [{'id': 'zone', 'kind': 'zone', 'name': 'Зона', 'slot': -1, 'number': 0},
-                {'id': 'map', 'kind': 'map', 'name': 'Мапа', 'slot': -1, 'number': 0}]
+        return [{'id': 'map', 'kind': 'map', 'name': 'Мапа', 'slot': -1, 'number': 0}]
 
     @Property('QVariantList', notify=changed)
     def windows(self):
@@ -136,10 +140,7 @@ here = Path(os.environ['APP_DIR'])
 engine.addImportPath(str(here))
 ctx = engine.rootContext()
 zone, windows = Zone(), Windows()
-if MODE != 'old':
-    ctx.setContextProperty('cameraZone', zone)
-else:
-    ctx.setContextProperty('cameraZone', None)
+ctx.setContextProperty('cameraZone', zone)  # 'old': a camera whose image has no zone
 ctx.setContextProperty('cameraPip', None)
 ctx.setContextProperty('extraWindows', windows)
 ctx.setContextProperty('linkMonitor', simple(lost=False))
@@ -179,13 +180,24 @@ def tiles(item, name, out):
     return out
 
 
-zone_tile = [t for t in tiles(bar, 'sideStream', []) if t.property('iconKind') == 'zone'][0]
+assert not [t for t in tiles(bar, 'sideStream', []) if t.property('iconKind') == 'zone'], 'not among the streams'
+zone_tile = find(bar, 'sideZone')  # owner 2026-12-10: in the bottom group, with the map and the OSD
+assert zone_tile is not None and zone_tile.property('iconKind') == 'zone'
+assert zone_tile.mapToItem(bar, 0, 0).y() > find(bar, 'sideMap').mapToItem(bar, 0, 0).y()
 QMetaObject.invokeMethod(zone_tile, 'clicked')
 for _ in range(5):
     app.processEvents()
 if MODE == 'old':
-    assert calls == [('open', 'zone')], calls  # an image without the zone: the station's own window, as before
-    assert not zone_tile.property('settings')
+    # an image without the zone: no window of the station's (owner 2026-12-10: one zoom window, the camera's); the
+    # click opens the zone's ⚙, which says why
+    assert calls == [], calls
+    assert not zone_tile.property('on') and zone_tile.property('muted') and zone_tile.property('settings')
+    for _ in range(20):
+        app.processEvents()
+    popup = bar.findChild(QObject, 'zonePopup')
+    assert popup is not None and popup.property('visible'), 'the ⚙ opens and says why'
+    msg = find(popup.property('contentItem'), 'zoneMessage')
+    assert msg.property('visible') and 'оновіть Uhiles' in msg.property('text')
     print('OK')
     sys.exit(0)
 assert calls == ['toggle'], calls
@@ -229,5 +241,5 @@ def test_the_menu_says_when_the_usb_picture_took_the_camera():
     _run("usb")
 
 
-def test_an_image_without_the_zone_keeps_the_stations_own_window():
+def test_an_image_without_the_zone_says_why_and_opens_no_window():
     _run("old")

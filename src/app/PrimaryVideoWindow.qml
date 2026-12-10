@@ -29,10 +29,11 @@ Window {
         }
         VideoZoom {
             id: detachedPrimaryZoom
-            // A right click sets the zone (owner, 2026-12-07): nothing is drawn here, its window shows it.
+            // A right click aims the zone (owner, 2026-12-07): the camera lays its window into the video.
             pickEnabled: true
             onPicked: function (fx, fy) {
-                extraWindows.setZone(fx, fy);
+                if (typeof cameraZone !== "undefined" && cameraZone)
+                    cameraZone.aim(fx, fy);
             }
         }
     }

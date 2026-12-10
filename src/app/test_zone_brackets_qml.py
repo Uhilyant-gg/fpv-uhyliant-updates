@@ -18,12 +18,17 @@ import zone_tracker
 app = QGuiApplication(sys.argv)
 
 
-class Windows(QObject):
+class Zone(QObject):
+    # the camera lays its zone window into the video (camera_zone): the only zoom window (owner 2026-12-10)
     changed = Signal()
 
     @Property(bool, notify=changed)
-    def zoneOpen(self):
+    def showing(self):
         return True
+
+    @Property(bool, notify=changed)
+    def swapped(self):
+        return False
 
 
 qml = b'''
@@ -44,10 +49,10 @@ path = Path('_zone_marks_scene.qml')
 path.write_bytes(qml)
 try:
     tracker = zone_tracker.ZoneTrackerRuntime()
-    windows = Windows()
+    zone = Zone()
     view = QQuickView()
     view.rootContext().setContextProperty('zoneTracker', tracker)
-    view.rootContext().setContextProperty('extraWindows', windows)
+    view.rootContext().setContextProperty('cameraZone', zone)
     view.setSource(QUrl.fromLocalFile(str(path.resolve())))
     assert view.status() == QQuickView.Ready, [e.toString() for e in view.errors()]
     view.show()

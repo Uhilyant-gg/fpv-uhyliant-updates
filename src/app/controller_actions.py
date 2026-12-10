@@ -11,7 +11,9 @@ Actions (Main.qml does them):
           stuck filter loose;
   preset  a three-position switch: down «Авто», middle and up the presets in the menu's order;
   rec     up = recording, down = stopped;
-  zoom    a knob: the main video's zoom, 1…8×.
+  zoom    a knob: the main video's zoom, 1…8×;
+  zone    up = «Зона» on (the camera's zoom window, a right click picks its target), down = off;
+  zoneZoom a knob: the zone's zoom, ×2…×6.
 """
 
 from __future__ import annotations
@@ -59,8 +61,12 @@ ACTIONS = (
     },
     {"key": "rec", "name": "Запис", "kind": "switch", "hint": "вгору — пише, вниз — зупинено"},
     {"key": "zoom", "name": "Зум основного відео", "kind": "axis", "hint": "крутилка або слайдер: 1…8×"},
+    # owner 2026-12-10: optional channels for the camera's zone
+    {"key": "zone", "name": "Зона", "kind": "switch", "hint": "вгору — зона увімкнена, вниз — вимкнена"},
+    {"key": "zoneZoom", "name": "Зум зони", "kind": "axis", "hint": "крутилка або слайдер: ×2…×6"},
 )
 KEYS = tuple(a["key"] for a in ACTIONS)
+AXES = tuple(a["key"] for a in ACTIONS if a["kind"] == "axis")
 AXIS_NAMES = {"roll": "крен", "pitch": "тангаж", "yaw": "рискання", "throttle": "газ"}
 
 
@@ -198,7 +204,7 @@ class ControllerActions(QObject):
     # -- QML: the panel -------------------------------------------------------------
     def _text(self, key):
         if self._learning is not None and self._learning["key"] == key:
-            return "Покрутіть крутилку до упору туди й назад…" if key == "zoom" else "Перемкніть тумблер…"
+            return "Покрутіть крутилку до упору туди й назад…" if key in AXES else "Перемкніть тумблер…"
         entry = self._config.get(key)
         return f"канал {entry['channel'] + 1}" if entry else "не призначено"
 
@@ -376,11 +382,12 @@ class ControllerActions(QObject):
         )
 
     def _act(self, key, entry, value):
-        if key == "zoom":
+        if key in AXES:
             now = fraction(value, entry["low"], entry["high"])
             if key not in self._last or abs(now - self._last[key]) >= 0.01:
                 self._last[key] = now
-                self._note_zoom(entry, value, now)
+                if key == "zoom":
+                    self._note_zoom(entry, value, now)
                 self.actionValue.emit(key, now)
             return
         now = position(value, entry["low"], entry["high"])
@@ -406,7 +413,7 @@ class ControllerActions(QObject):
         key = learn["key"]
         if self._clock() - learn["started"] > LEARN_SECONDS:
             self._learning = None
-            what = "Крутилку" if key == "zoom" else "Тумблер"
+            what = "Крутилку" if key in AXES else "Тумблер"
             self._message = f"{what} не помічено. Натисніть «Призначити» і перемкніть його ще раз."
             self._sync_timer()
             self.changed.emit()

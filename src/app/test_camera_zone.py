@@ -74,6 +74,10 @@ class Agent:
                 self.st[key] = value == "1"
             elif key == "place":
                 self.st[key] = value
+            elif key == "x":
+                self.st.update(target=True, active=True, error="")
+            elif key == "off":
+                self.st.update(target=False, active=False, error="no-target")
             elif key == "zoom" and not 20 <= int(value) <= 80:
                 return {"ok": False, "error": "bad zoom", "httpStatus": 400}
             elif key in ("size", "zoom", "wx", "wy"):
@@ -131,39 +135,59 @@ def targets(agent):
 def test_shown_only_on_a_firmware_with_the_zone():
     zone, agent, _ = make(Agent(ours=False))
     zone.refresh()
-    assert not zone.available and agent.calls == []
+    assert not zone.available and agent.calls == [] and zone.message == ""
     zone, agent, clock = make(Agent())
     agent.missing = True
     zone.refresh()
     assert not zone.available and zone.mode == "off"
+    assert zone.message == camera_zone.NO_ZONE_TEXT, "the zone's ⚙ says why: no second window of the station's"
     zone.refresh()
     assert len(agent.calls) == 1, "an image without the zone is asked again only after five minutes"
     clock.t += camera_zone.NO_ZONE_S + 1
     agent.missing = False
     zone.refresh()
-    assert zone.available and zone.enabled and zone.active and zone.mode == "camera" and zone.takes_zone()
+    assert zone.available and zone.enabled and zone.mode == "camera"
+    assert agent.calls[-1] == "/api/v1/zone?off=1", "no target from before: the window opens only at a right click"
+    assert not zone.active and not zone.wants_tracking()
 
 
 def test_settings_go_to_the_camera():
     zone, agent, _ = make(Agent(enabled=False, active=False))
     zone.refresh()
-    assert zone.mode == "off" and not zone.takes_zone()
+    assert zone.mode == "off" and not zone.wants_tracking()
     modes = []
     zone.modeChanged.connect(modes.append)
     zone.setEnabled(True)
-    assert agent.calls[-1] == "/api/v1/zone?enabled=1" and zone.enabled and modes == ["camera"]
-    zone.setZoom(6.0)
-    assert agent.calls[-1] == "/api/v1/zone?zoom=60" and zone.zoom == 6.0
+    assert agent.calls[-1] == "/api/v1/zone?enabled=1&off=1" and zone.enabled and modes == ["camera"]
+    zone.setZoom(5.0)
+    assert agent.calls[-1] == "/api/v1/zone?zoom=50" and zone.zoom == 5.0
     zone.setZoom(30)
-    assert agent.calls[-1] == "/api/v1/zone?zoom=80", "at most 8×"
+    assert agent.calls[-1] == "/api/v1/zone?zoom=60", "at most ×6 (owner 2026-12-10)"
+    zone.zoomBy(-2)
+    assert agent.calls[-1] == "/api/v1/zone?zoom=50", "the wheel: half a step a notch"
+    zone.setZoomFraction(0.0)
+    assert agent.calls[-1] == "/api/v1/zone?zoom=20", "the remote's knob: ×2 … ×6"
     zone.setSize(70)
     assert agent.calls[-1] == "/api/v1/zone?size=50" and zone.size == 50
+    zone.setSize(10)
+    assert agent.calls[-1] == "/api/v1/zone?size=20", "at least 20 %"
     zone.setPlace("tl")
     assert agent.calls[-1] == "/api/v1/zone?place=tl" and zone.place == "tl"
-    zone.setPlace("middle")
+    zone.setPlace("free")
     assert agent.calls[-1] == "/api/v1/zone?place=tl", "only the four corners"
-    zone.setFree(0.4, 0.25)
-    assert agent.calls[-1] == "/api/v1/zone?place=free&wx=400&wy=250" and zone.place == "free"
+    assert not hasattr(zone, "setFree")
+
+
+def test_an_older_cameras_values_go_into_the_new_ranges_once():
+    zone, agent, _ = make(Agent(size=15, zoom=80, place="free", wx=100, wy=700))
+    zone.refresh()
+    assert agent.calls[-1] == "/api/v1/zone?place=bl&size=20&zoom=60" or set(
+        agent.calls[-1].partition("?")[2].split("&")
+    ) == {"size=20", "zoom=60", "place=bl"}, agent.calls
+    assert zone.size == 20 and zone.zoom == 6.0 and zone.place == "bl"
+    n = len(agent.calls)
+    zone.refresh()
+    assert len(agent.calls) == n + 1, "only the poll: the camera took them"
 
 
 def test_a_refused_value_puts_back_what_the_camera_had():
@@ -174,28 +198,78 @@ def test_a_refused_value_puts_back_what_the_camera_had():
     assert zone.size == 30 and zone.message == "Камера не відповіла. Спробуйте ще раз"
 
 
-def test_the_usb_picture_wins_and_the_station_window_takes_over():
+def test_the_usb_picture_wins_and_the_zone_says_why():
+    """Owner 2026-12-10: one zoom window, the camera's: when the camera cannot show it, only its ⚙ says why."""
     zone, agent, _ = make(Agent(active=False, error="usb-priority"))
     modes = []
     zone.modeChanged.connect(modes.append)
     zone.refresh()
-    assert zone.mode == "fallback" and not zone.takes_zone() and modes == ["fallback"]
-    assert "USB-камера в пріоритеті" in zone.message
+    assert zone.mode == "problem" and not zone.wants_tracking() and modes == ["problem"]
+    assert "USB-камера в пріоритеті" in zone.message and "вікні станції" not in zone.message
     agent.st.update(active=True, error="")
     zone.refresh()
-    assert zone.mode == "camera" and modes == ["fallback", "camera"]
+    assert zone.mode == "camera" and modes == ["problem", "camera"]
     agent.st.update(active=False, error="no-target")
     zone.refresh()
     assert zone.mode == "camera" and zone.message == "", "no target yet is no problem: a right click gives one"
 
 
-def test_a_window_the_camera_cannot_draw_goes_to_the_station():
+def test_a_window_the_camera_cannot_draw_is_said_in_the_menu():
     """Real drone 2026-12-10: the camera's window stayed black (Uhiles 0.2.14). 0.2.16 takes it off with «no-picture»:
-    the station's own zone window shows the zone instead."""
+    the zone's ⚙ says so (no station window any more)."""
     zone, agent, _ = make(Agent(active=False, error="no-picture", pics=0, picErr=57))
     zone.refresh()
-    assert zone.mode == "fallback" and not zone.takes_zone()
-    assert zone.message == "Камера не змогла намалювати зону у відео: зона — у вікні станції"
+    assert zone.mode == "problem" and not zone.wants_tracking()
+    assert zone.message.startswith("Камера не змогла намалювати зону у відео")
+
+
+def test_a_right_click_picks_the_target_and_only_then_is_there_a_window():
+    """Owner 2026-12-10: the zone shows ONLY a target. A right click picks it; the «Зона» tile is the switch."""
+    tracker = Tracker()
+    zone, agent, _ = make(Agent(enabled=False, active=False), tracker=tracker)
+    zone.refresh()
+    told = []
+    zone.trackingChanged.connect(lambda: told.append(zone.wants_tracking()))
+    zone.aim(0.2, 0.7)
+    assert not zone.enabled and not zone.hasTarget and told == [], "the tile has the zone off: a click does nothing"
+    zone.setEnabled(True)
+    assert not zone.hasTarget and not zone.wants_tracking()
+    zone.aim(0.2, 0.7)
+    assert zone.hasTarget and zone.wants_tracking() and told == [True] and zone.aim_point() == (0.2, 0.7)
+    zone.aim(1.5, -1)
+    assert zone.aim_point() == (1.0, 0.0) and tracker.aimed[-1] == (1.0, 0.0), "followed: the tracker goes there"
+    zone.clearTarget()
+    assert not zone.hasTarget and told == [True, False] and agent.calls[-1] == "/api/v1/zone?off=1"
+    assert tracker.shown is None, "no corner marks without a target"
+
+
+def test_a_lost_target_closes_the_window_after_a_moment(qapp):
+    tracker = Tracker()
+    zone, agent, clock = make(tracker=tracker)
+    zone.refresh()
+    zone.aim(0.5, 0.5)
+    tracker.lost = True
+    tracker.move(0.5, 0.5)
+    assert zone.hasTarget, "one bad match never closes it"
+    clock.t += 0.3
+    tracker.lost = False
+    tracker.move(0.5, 0.5)
+    zone._check_lost()
+    assert zone.hasTarget
+    tracker.lost = True
+    tracker.move(0.5, 0.5)
+    clock.t += camera_zone.LOST_GRACE_S + 0.01
+    zone._check_lost()
+    assert not zone.hasTarget and agent.calls[-1] == "/api/v1/zone?off=1"
+
+
+def test_switched_off_the_target_is_gone():
+    tracker = Tracker()
+    zone, agent, _ = make(tracker=tracker)
+    zone.refresh()
+    zone.aim(0.4, 0.4)
+    zone.setEnabled(False)
+    assert not zone.hasTarget and agent.calls[-1] == "/api/v1/zone?enabled=0"
 
 
 @pytest.fixture
@@ -214,8 +288,9 @@ def test_the_tracked_target_goes_to_the_camera_with_its_motion(qapp):
     tracker = Tracker()
     zone, agent, clock = make(tracker=tracker)
     zone.refresh()
+    zone.aim(0.5, 0.5)
     first = targets(agent)
-    assert first == ["/api/v1/zone?x=5000&y=5000&vx=0&vy=0"], "the target at once when the camera takes the zone"
+    assert first == ["/api/v1/zone?x=5000&y=5000&vx=0&vy=0"], "the target at once when picked"
     clock.t += 0.05
     tracker.move(0.52, 0.5)  # too soon: waits for its turn
     assert len(targets(agent)) == 1 and zone._send_timer.isActive()
@@ -227,7 +302,8 @@ def test_the_tracked_target_goes_to_the_camera_with_its_motion(qapp):
     tracker.lost = True
     tracker.move(0.52, 0.5)
     flush(zone, clock)
-    assert targets(agent)[-1] == "/api/v1/zone?x=5200&y=5000&vx=0&vy=0", "lost: the zone stands on the last good spot"
+    assert targets(agent)[-1] == "/api/v1/zone?x=5200&y=5000&vx=0&vy=0", "lost: stands on the last good spot a moment"
+    tracker.lost = False
     n = len(targets(agent))
     clock.t += 2
     tracker.move(0.52, 0.5)
@@ -239,6 +315,7 @@ def test_corner_marks_lie_on_what_the_camera_window_shows():
     tracker = Tracker()
     zone, agent, _ = make(tracker=tracker)
     zone.refresh()
+    zone.aim(0.3, 0.6)
     tracker.move(0.3, 0.6)
     assert tracker.shown == (0.175, 0.475, 0.25, 0.25)  # 4×: a quarter of the picture around the target
     assert zone.window == {"valid": True, "x": 880 / 1280, "y": 470 / 720, "w": 384 / 1280, "h": 216 / 720}
@@ -248,6 +325,7 @@ def test_swapped_the_tracker_starts_anew_on_the_zone_picture_and_maps_back(qapp)
     tracker = Tracker()
     zone, agent, clock = make(tracker=tracker)
     zone.refresh()
+    zone.aim(0.3, 0.6)
     clock.t += 1
     tracker.move(0.3, 0.6)
     flush(zone, clock)
@@ -270,7 +348,7 @@ def test_swapped_the_tracker_starts_anew_on_the_zone_picture_and_maps_back(qapp)
 
 def test_texts():
     assert problem_text(None) == "" and problem_text({"error": "no-target"}) == ""
-    assert "у вікні станції" in problem_text({"error": "overlay"})
+    assert problem_text({"error": "overlay"}) == "Камера не змогла накласти вікно зони"
     assert "(weird)" in problem_text({"error": "weird"})
 
 
@@ -302,16 +380,16 @@ class Runtime(QObject):
         pass
 
 
-def test_a_right_click_only_aims_when_the_camera_shows_the_zone(tmp_path):
-    rt = ExtraWindowsRuntime(WinDevices(), Workspace(), tmp_path / "w.json", runtime_factory=Runtime)
-    on_camera = {"v": True}
-    rt.zone_elsewhere = lambda: on_camera["v"]
-    aimed = []
-    rt.zoneAimed.connect(lambda x, y: aimed.append((x, y)))
-    assert rt.setZone(0.2, 0.7) == -1 and not rt.zoneOpen and aimed == [(0.2, 0.7)]
-    on_camera["v"] = False
-    assert rt.setZone(0.3, 0.7) >= 0 and rt.zoneOpen, "the station's own window when the camera cannot"
-    rt.suspend()
-    on_camera["v"] = True
+def test_the_station_has_no_zone_window_of_its_own(tmp_path):
+    """Owner 2026-12-10: «вікна призумлювання 2, потрібно залишити 1, яке з камери». The «Зона» tile stays (it switches
+    the camera's window), but nothing opens a zone window on the station, not even an old session's."""
+    import json
+
+    path = tmp_path / "w.json"
+    path.write_text(json.dumps({"c1": {"session": [{"streamId": "zone", "x": 0.6, "y": 0.6, "w": 0.3}]}}), "utf-8")
+    rt = ExtraWindowsRuntime(WinDevices(), Workspace(), path, runtime_factory=Runtime)
+    assert not any(s["id"] == "zone" for s in rt.sources), "its tile is in the side panel's bottom group"
+    assert rt.open("zone") == -1
     rt.restoreSession()
-    assert not rt.zoneOpen and rt.live, "the camera's window shows it: the station's is not opened again"
+    assert rt.openCount == 0 and rt.live
+    assert not hasattr(rt, "setZone") and not hasattr(rt, "zone_elsewhere")
