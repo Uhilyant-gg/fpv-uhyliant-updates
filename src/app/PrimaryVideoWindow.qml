@@ -37,6 +37,9 @@ Window {
             }
         }
     }
+    ZoneNotice {
+        z: 5
+    }
     ZoneBrackets {
         objectName: "detachedZoneBrackets"
         video: detachedPrimaryVideoOut

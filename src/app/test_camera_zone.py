@@ -230,8 +230,6 @@ def test_a_right_click_picks_the_target_and_only_then_is_there_a_window():
     zone.refresh()
     told = []
     zone.trackingChanged.connect(lambda: told.append(zone.wants_tracking()))
-    zone.aim(0.2, 0.7)
-    assert not zone.enabled and not zone.hasTarget and told == [], "the tile has the zone off: a click does nothing"
     zone.setEnabled(True)
     assert not zone.hasTarget and not zone.wants_tracking()
     zone.aim(0.2, 0.7)
@@ -404,3 +402,44 @@ def test_the_station_has_no_zone_window_of_its_own(tmp_path):
     rt.restoreSession()
     assert rt.openCount == 0 and rt.live
     assert not hasattr(rt, "setZone") and not hasattr(rt, "zone_elsewhere")
+
+
+def test_a_right_click_on_a_switched_off_zone_switches_it_on_with_the_target():
+    """Owner 2.1.13: «не запускається натисканням правої кнопки» while the tile had it off. Now the click switches the
+    zone on with its target in ONE request (no off=1 after it that could wipe the target), and the window opens."""
+    tracker = Tracker()
+    zone, agent, clock = make(Agent(enabled=False, active=False, target=False, error=""), tracker=tracker)
+    zone.refresh()
+    assert not zone.enabled
+    zone.aim(0.25, 0.75)
+    assert zone.enabled and zone.hasTarget and zone.wants_tracking() and zone.notice == ""
+    sent = [c for c in agent.calls if c != "/api/v1/zone"]
+    assert sent == ["/api/v1/zone?enabled=1&x=2500&y=7500&vx=0&vy=0"], sent
+    tracker.move(0.25, 0.75)  # the tracker's first answer on the same spot: nothing sent twice
+    clock.t += 1
+    zone._send_timer.stop()
+    zone._send_target()
+    assert [c for c in agent.calls if c != "/api/v1/zone"] == sent
+
+
+def test_a_right_click_that_opens_no_window_says_why(qapp):
+    zone, agent, _ = make(Agent(missing=False))
+    agent.missing = True
+    zone.refresh()
+    zone.aim(0.5, 0.5)
+    assert zone.notice == camera_zone.NO_ZONE_TEXT, "an image without the zone"
+    zone, agent, _ = make(Agent(ours=False))
+    zone.refresh()
+    zone.aim(0.5, 0.5)
+    assert zone.notice == camera_zone.NO_ANSWER_TEXT, "no answer from the camera yet"
+    zone, agent, _ = make(Agent(error="usb-swap", active=False))
+    zone.refresh()
+    zone.aim(0.5, 0.5)
+    assert zone.mode == "problem" and "USB" in zone.notice
+    zone, agent, _ = make(Agent(enabled=False, active=False))
+    zone.refresh()
+    agent.answer = False  # the switch-on gets no answer
+    zone.aim(0.5, 0.5)
+    assert not zone.enabled and not zone.hasTarget and zone.notice, zone.notice
+    zone._notice_timer.timeout.emit()
+    assert zone.notice == "", "gone after a moment"
