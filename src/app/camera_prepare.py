@@ -334,6 +334,8 @@ class CameraPreparation(QObject):
         """This address's logins, then every other saved camera's own password: a camera that swapped addresses
         with another one takes that one's password, and its id tells which record it is. factory: a camera this
         station has just flashed from scratch (its own password went with the wipe)."""
+        if self._key_only(device_id):
+            return self._logins(device_id, host)  # Uhiles: one station key for all its cameras, no password tried
         out = list(self._passwords.logins(host))
         with_factory = getattr(self._passwords, "with_factory", None)
         if factory and callable(with_factory):
@@ -344,6 +346,22 @@ class CameraPreparation(QObject):
                 if item.get("id") != device_id and not item.get("archived"):
                     out += [tuple(x) for x in own(item.get("id", "")) if tuple(x) not in out]
         return out
+
+    def _key_only(self, device_id) -> bool:
+        """Uhiles on this camera: the record says so, or it is being updated from Uhiles to Uhiles («Оновити» keeps
+        its keys). Its «prepared» note may be gone meanwhile (a search saw the new build, «again»), and a password tried
+        on it is only one more refused login (owner's camera after «Оновити», 2026-12-10)."""
+        key_only = getattr(self._passwords, "key_only", None)
+        return bool(callable(key_only) and key_only(device_id)) or (
+            (self._updates.get(device_id) or {}).get("family") == "uhyliant"
+        )
+
+    def _logins(self, device_id, host) -> list:
+        """The logins at ``host`` for this camera: the station's key only on Uhiles."""
+        key_logins = getattr(self._passwords, "key_logins", None)
+        if callable(key_logins) and self._key_only(device_id):
+            return list(key_logins())
+        return list(self._passwords.logins(host))
 
     def _decide(self, device_id, camera_id):
         item = next((x for x in self._devices.items if x.get("id") == device_id), {})
@@ -419,7 +437,7 @@ class CameraPreparation(QObject):
             if state == "ok" and self._marks is not None:
                 answer = camera_setup.with_camera(
                     host,
-                    self._passwords.logins(host),
+                    self._logins(device_id, host),
                     self._shell,
                     lambda session: {"state": "done", "release": session.run(firmware_pin.RELEASE_COMMAND)[1]},
                 )
@@ -602,7 +620,7 @@ class CameraPreparation(QObject):
             wireguard = self._wireguard_step(session, device_id)
             return dict(ident, state="done", parts=code == 0, encoder=encoder == 0, wireguard=wireguard)
 
-        answer = camera_setup.with_camera(host, self._passwords.logins(host), self._shell, apply)
+        answer = camera_setup.with_camera(host, self._logins(device_id, host), self._shell, apply)
         state = answer.get("state")
         if state in ("no-access", "failed"):
             result["state"] = state
@@ -655,7 +673,7 @@ class CameraPreparation(QObject):
         try:
             answer = camera_setup.with_camera(
                 host,
-                self._passwords.logins(host),
+                self._logins(device_id, host),
                 self._shell,
                 lambda session: {"state": "done", "wireguard": self._wireguard_step(session, device_id)},
             )
