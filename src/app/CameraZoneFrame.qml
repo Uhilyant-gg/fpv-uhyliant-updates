@@ -6,6 +6,9 @@ import QtQuick
 // the OSD elements and dropped into the nearest of the 4 corners, flush against the edges (no free place, no gap).
 // The camera keeps that corner and never moves the window by itself. Put it over the video item, as ZoneBrackets;
 // `video` is the main VideoOutput, `zoom` its wheel zoom.
+// The zone's state on its window (owner 2026-12-10), on the screen only (this item is outside recordComposite: never in
+// the recording or the broadcast): the zoom «×4» (+ «авто») in its corner; the target lost: an amber frame and
+// «ціль втрачено · шукаю…» while the station searches the frame for it.
 Item {
  id: root
  property Item video: null
@@ -69,10 +72,56 @@ Item {
    enabled: !root.editing
    acceptedButtons: Qt.RightButton
    onClicked: root.model.clearTarget()
+   // Every notch counts (drone test 2.1.13: fast scrolling lost steps): the turn is added up, each whole notch is one
+   // step (a fine wheel or a touchpad sends parts of one), several at once go as one call.
+   property real wheelSum: 0
    onWheel: function(wheel) {
-    var steps = wheel.angleDelta.y !== 0 ? wheel.angleDelta.y / 120 : wheel.pixelDelta.y / 60
-    if (steps !== 0) root.model.zoomBy(steps > 0 ? 1 : -1)
+    wheelSum += wheel.angleDelta.y !== 0 ? wheel.angleDelta.y / 120 : wheel.pixelDelta.y / 60
+    var steps = wheelSum > 0 ? Math.floor(wheelSum) : Math.ceil(wheelSum)
+    if (steps !== 0) {
+     wheelSum -= steps
+     root.model.zoomBy(steps)
+    }
     wheel.accepted = true
+   }
+  }
+  // The target is lost and searched for: an amber frame round the window, the window stays on its last place.
+  Rectangle {
+   objectName: "cameraZoneSearching"
+   anchors.fill: parent
+   visible: !root.editing && root.model !== null && root.model.searching === true
+   color: "transparent"
+   border.color: "#ffb84d"; border.width: 2
+   Rectangle { // a dark plate: readable on any ground
+    anchors.horizontalCenter: parent.horizontalCenter
+    anchors.bottom: parent.bottom; anchors.bottomMargin: 6
+    width: Math.min(parent.width - 12, lostText.implicitWidth + 14); height: lostText.implicitHeight + 6
+    radius: 4; color: "#a6000000"
+    Text {
+     id: lostText
+     anchors.centerIn: parent
+     width: parent.width - 14
+     horizontalAlignment: Text.AlignHCenter
+     elide: Text.ElideRight
+     text: "ціль втрачено · шукаю…"
+     color: "#ffb84d"; font.pixelSize: 14; font.bold: true
+    }
+   }
+  }
+  // The window's zoom, small in its top-left corner.
+  Rectangle {
+   objectName: "cameraZoneZoom"
+   readonly property string text: zoomText.text
+   visible: !root.editing && root.model !== null && (root.model.zoomText || "") !== ""
+   x: 6; y: 6
+   width: zoomText.implicitWidth + 12; height: zoomText.implicitHeight + 4
+   radius: 4; color: "#8c000000"
+   Text {
+    id: zoomText
+    anchors.centerIn: parent
+    text: root.model ? (root.model.zoomText || "") + (root.model.autoZoomNow === true ? " авто" : "") : ""
+    color: root.model && root.model.searching === true ? "#ffb84d" : "#e6f2ff"
+    font.pixelSize: 13; font.bold: true
    }
   }
   Text {
