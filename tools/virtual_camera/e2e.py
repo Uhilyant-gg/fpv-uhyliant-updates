@@ -266,6 +266,25 @@ def run(host, log=print) -> bool:
     return not t.failed
 
 
+def agent_ask(agent, h, paths):
+    """Requests to the camera's encoder through the station's queue (camera_agent: one at a time in the agent's bridge,
+    a «busy» one sent again), driven on this thread: each one's waiter (status 0 = no answer)."""
+    import threading
+
+    from PySide6.QtCore import QCoreApplication
+
+    waits = []
+    for path in paths:
+        waits.append({"event": threading.Event(), "status": 0, "body": "", "host": h})
+        agent._send_encoder(path, waits[-1])
+    end = time.monotonic() + 3 * len(paths)
+    while not all(w["event"].is_set() for w in waits) and time.monotonic() < end:
+        time.sleep(0.02)
+        QCoreApplication.processEvents()  # the queue's timers (no answer, «busy» sent again)
+        agent._read_answers()
+    return waits
+
+
 class AgentBridge:
     """camera_agent.encoder_json, but read on this thread (the e2e drives the agent by hand)."""
 
@@ -276,23 +295,23 @@ class AgentBridge:
         return self.agent.runs_ours_at(h)
 
     def encoder_json(self, h, path):
-        import threading
+        return self.encoder_json_many(h, [path])[0]
 
-        agent = self.agent
-        wait = {"event": threading.Event(), "status": 0, "body": "", "host": h, "at": time.monotonic()}
-        agent._send_encoder(path, wait)
-        end = time.monotonic() + 3
-        while not wait["event"].is_set() and time.monotonic() < end:
-            time.sleep(0.05)
-            agent._read_answers()
-        if not wait["status"]:
-            return None
-        try:
-            data = json.loads(wait["body"] or "{}")
-        except ValueError:
-            return {"httpStatus": wait["status"]}
-        data["httpStatus"] = wait["status"]
-        return data
+    def encoder_json_many(self, h, paths):
+        """Several requests at the same moment through the station's queue: each one's JSON answer."""
+        out = []
+        for wait in agent_ask(self.agent, h, paths):
+            if not wait["status"]:
+                out.append(None)
+                continue
+            try:
+                data = json.loads(wait["body"] or "{}")
+            except ValueError:
+                out.append({"httpStatus": wait["status"]})
+                continue
+            data["httpStatus"] = wait["status"]
+            out.append(data)
+        return out
 
 
 def run_ours_zone(t, host, devices, connections, agent, shell, login):
@@ -373,12 +392,22 @@ def run_ours_zone(t, host, devices, connections, agent, shell, login):
     t.admin.cmd("usb вимк")
     zone.setEnabled(False)
     t.check("зону вимкнено", ask().get("enabled") is False and zone.mode == "off")
+    # «Тести 2.1.5»: the tile sent the target and «enabled=1» at the same moment, the agent's bridge answered the
+    # second 503 «busy» and the zone never came on. The station queues them now (one at a time, «busy» sent again).
+    answers = bridge.encoder_json_many(
+        host, [camera_zone.PATH + "?x=5000&y=5000&vx=0&vy=0", camera_zone.PATH + "?enabled=1"]
+    )
+    t.check(
+        "ціль і «увімкнути» одночасно: обидва застосовано (черга, без 503)",
+        all(a and a.get("httpStatus") == 200 for a in answers) and ask().get("enabled") is True,
+        answers,
+    )
+    bridge.encoder_json(host, camera_zone.PATH + "?enabled=0")
 
 
 def run_ours_picture(t, host, devices, connections, agent, shell, login):
     """10d++. «Картинка» (owner, 2026-12-09): the station's CameraPicture through the real agent: what the camera has,
     live changes, kept on the camera, and the saved look sent again to a camera that lost it."""
-    import threading
 
     import camera_picture
 
@@ -435,12 +464,7 @@ def run_ours_picture(t, host, devices, connections, agent, shell, login):
     import camera_night
 
     def night_call(h, path):
-        wait = {"event": threading.Event(), "status": 0, "body": "", "host": h, "at": time.monotonic()}
-        agent._send_encoder(path, wait)
-        end = time.monotonic() + 3
-        while not wait["event"].is_set() and time.monotonic() < end:
-            time.sleep(0.05)
-            agent._read_answers()
+        wait = agent_ask(agent, h, [path])[0]
         return {"state": "applied" if 200 <= wait["status"] < 300 else "failed"}
 
     night = camera_night.CameraNight(devices, connections, night_call, Bridge().encoder_json, run_async=False)
@@ -606,7 +630,6 @@ def run_ours(t, host):
     password, no web page, no RTSP) → prepared → the station's address lands in waybeam.json → video arrives; the
     agent bridges Waybeam's local API; the flight controller on the camera's UART, its data and the controls over IP
     through the agent; power off/on; «Втрачено»; factory reset."""
-    import threading
 
     from PySide6.QtCore import QCoreApplication
 
@@ -856,13 +879,7 @@ def run_ours(t, host):
         return agent.report
 
     def encoder(path):
-        wait = {"event": threading.Event(), "status": 0, "host": host, "at": time.monotonic()}
-        agent._send_encoder(path, wait)
-        end = time.monotonic() + 3
-        while not wait["event"].is_set() and time.monotonic() < end:
-            time.sleep(0.05)
-            agent._read_answers()
-        return wait["status"]
+        return agent_ask(agent, host, [path])[0]["status"]
 
     t.check("бітрейт через агента: Waybeam прийняв", encoder("/api/v1/set?video0.bitrate=3000") == 200)
     t.check(
@@ -879,12 +896,7 @@ def run_ours(t, host):
         video0.get("resilience") == "uhyliant" and video0.get("qpDelta") == 0,
         video0,
     )
-    wait = {"event": threading.Event(), "status": 0, "body": "", "host": host, "at": time.monotonic()}
-    agent._send_encoder(camera_refresh.PATH, wait)
-    end = time.monotonic() + 3
-    while not wait["event"].is_set() and time.monotonic() < end:
-        time.sleep(0.05)
-        agent._read_answers()
+    wait = agent_ask(agent, host, [camera_refresh.PATH])[0]
     try:
         wave = camera_refresh.wave_frames(json.loads(wait["body"] or "{}"))
     except ValueError:

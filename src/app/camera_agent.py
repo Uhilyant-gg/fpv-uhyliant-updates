@@ -57,6 +57,7 @@ import socket
 import struct
 import threading
 import time
+import urllib.parse
 from pathlib import Path
 
 import camera_journal
@@ -402,6 +403,25 @@ def parse_status(data: bytes, key: bytes) -> dict | None:
 # station's requests to it (type 3) and counts the video's bitrate itself (Waybeam has no venc /metrics).
 OWN_ENCODER = "127.0.0.1:80"
 ENCODER_WAIT_S = 1.5  # an answer from the camera's encoder through the agent
+# The agent's bridge makes ONE HTTP request at a time and answers 503 «busy» to any other meanwhile («Тести 2.1.5»: the
+# «Зона» tile sent its target and «enabled=1» at once, the second came back 503 and the zone never came on). So the
+# station sends one at a time per camera and queues the rest (GUI thread); a «busy» answer is sent again after
+# ENCODER_BUSY_PAUSE_MS, at most ENCODER_TRIES sends in all; a newer queued request to the same path with the same keys
+# replaces the older one (the zone's target at ≤5×/s never piles up). A waiter queued behind others waits up to
+# ENCODER_QUEUE_S longer than one answer.
+ENCODER_BUSY_PAUSE_MS = 150
+ENCODER_TRIES = 5
+ENCODER_QUEUE_S = 4.0
+
+
+def encoder_key(host, path) -> tuple:
+    """What makes two encoder requests the same kind: the camera, the path and the set of its query keys (the values
+    may differ: the newer one is what the station wants now)."""
+    base, _, query = str(path).partition("?")
+    keys = tuple(sorted({k for k, _ in urllib.parse.parse_qsl(query, keep_blank_values=True)}))
+    return host, base, keys
+
+
 # A full frame before the agent answers («Тести 2.1.3», 2026-12-10: the picture came ≈14 s after «Почати політ» — our
 # firmware sends a full frame only when asked, and the ask went only through the agent, which starts after the FC port's
 # stty and its own start). Meanwhile Waybeam is asked over SSH: one login, a wget on the camera's 127.0.0.1. At most
@@ -625,7 +645,10 @@ class CameraAgent(QObject):
         self._table_sent_at = 0.0
         self._message = ""
         self._failsafe, self._values = self._load()
-        self._encoder_waits: dict[int, dict] = {}  # seq -> {"event", "status", "host"}
+        # The encoder bridge, one request at a time (GUI thread): the queue, the one sent ({"seq", "item"}; seq None
+        # while a «busy» one waits to be sent again). An item = {"path", "key", "waits": [waiter...], "tries"}.
+        self._enc_queue: list[dict] = []
+        self._enc_flight: dict | None = None
         self._fc_conf = None  # the flight controller's port the running agent has in its config
         self._fc_wait_until = 0.0  # the port could not go in yet (young or busy camera): not tried before then
         self._fc_wait_why = ""  # why: young / busy / once (fc_link.parse_wait)
@@ -638,6 +661,13 @@ class CameraAgent(QObject):
         self._fc_thread = None
         self._fc_heard_at = 0.0  # the last piece of the flight controller's data
         self._encoder_out.connect(self._send_encoder)
+        self._enc_timer = QTimer(self)  # no answer to the one sent
+        self._enc_timer.setSingleShot(True)
+        self._enc_timer.timeout.connect(self._enc_timeout)
+        self._enc_retry = QTimer(self)  # a «busy» one is sent again
+        self._enc_retry.setSingleShot(True)
+        self._enc_retry.setInterval(ENCODER_BUSY_PAUSE_MS)
+        self._enc_retry.timeout.connect(self._enc_resend)
         self._done.connect(self._finish)
         self._send_timer = QTimer(self)
         self._send_timer.setInterval(SEND_MS)
@@ -1369,11 +1399,7 @@ class CameraAgent(QObject):
                 continue
             answer = parse_encoder_answer(data, self._key)
             if answer is not None:
-                wait = self._encoder_waits.pop(answer["seq"], None)
-                if wait is not None:
-                    wait["status"] = answer["status"]
-                    wait["body"] = answer["body"]
-                    wait["event"].set()
+                self._enc_answer(answer)
                 continue
             status = parse_status(data, self._key)
             if status is None:
@@ -1421,18 +1447,99 @@ class CameraAgent(QObject):
         )
 
     def _send_encoder(self, path, wait):
+        """GUI thread: the request joins the queue (a queued one of the same kind is replaced: its waiters get the
+        newer one's answer) and goes when the bridge is free."""
         if self._sock is None or not self._key or wait.get("host") != self._host:
             wait["event"].set()
             return
-        self._seq += 1
-        self._encoder_waits[self._seq] = wait
-        try:
-            self._sock.sendto(build_encoder_request(self._seq, path, self._key), (self._host, UDP_PORT))
-        except (OSError, ValueError):
-            self._encoder_waits.pop(self._seq, None)
+        key = encoder_key(wait.get("host"), path)
+        waits = []
+        for i, item in enumerate(self._enc_queue):
+            if item["key"] == key:
+                waits = self._enc_queue.pop(i)["waits"]
+                break
+        self._enc_queue.append({"path": path, "key": key, "waits": waits + [wait], "tries": 0})
+        self._enc_next()
+
+    @staticmethod
+    def _enc_finish(item, status, body=""):
+        for wait in item["waits"]:
+            wait["status"], wait["body"] = status, body
             wait["event"].set()
-        cutoff = time.monotonic() - 10
-        self._encoder_waits = {k: v for k, v in self._encoder_waits.items() if v["at"] > cutoff}
+
+    def _enc_live(self, item) -> bool:
+        """Still wanted and still for the camera the agent runs on; else its waiters hear «no answer»."""
+        item["waits"] = [w for w in item["waits"] if not w.get("gone")]
+        if not item["waits"]:
+            return False
+        if self._sock is None or not self._key or any(w.get("host") != self._host for w in item["waits"]):
+            self._enc_finish(item, 0)
+            return False
+        return True
+
+    def _enc_transmit(self, item) -> bool:
+        if not self._enc_live(item):
+            return False
+        self._seq += 1
+        try:
+            self._sock.sendto(build_encoder_request(self._seq, item["path"], self._key), (self._host, UDP_PORT))
+        except (OSError, ValueError):
+            self._enc_finish(item, 0)
+            return False
+        item["tries"] += 1
+        self._enc_flight = {"seq": self._seq, "item": item}
+        wait_s = max(float(w.get("wait_s") or ENCODER_WAIT_S) for w in item["waits"])
+        self._enc_timer.start(int(wait_s * 1000))
+        return True
+
+    def _enc_next(self):
+        while self._enc_flight is None and self._enc_queue:
+            self._enc_transmit(self._enc_queue.pop(0))
+
+    def _enc_answer(self, answer):
+        flight = self._enc_flight
+        if flight is None or flight["seq"] != answer["seq"]:
+            return  # a late answer to one the station stopped waiting for
+        self._enc_timer.stop()
+        item = flight["item"]
+        if answer["status"] == 503 and str(answer["body"]).strip() == "busy" and item["tries"] < ENCODER_TRIES:
+            # The bridge still works on another request (one the station gave up on): the same one again shortly.
+            self._enc_flight = {"seq": None, "item": item}
+            self._enc_retry.start()
+            return
+        self._enc_flight = None
+        self._enc_finish(item, answer["status"], answer["body"])
+        self._enc_next()
+
+    def _enc_resend(self):
+        flight = self._enc_flight
+        if flight is None or flight["seq"] is not None:
+            return
+        self._enc_flight = None
+        item = flight["item"]
+        for i, newer in enumerate(self._enc_queue):
+            if newer["key"] == item["key"]:  # a newer one of the same kind came meanwhile: that one goes instead
+                newer = self._enc_queue.pop(i)
+                item = {**newer, "waits": item["waits"] + newer["waits"], "tries": item["tries"]}
+                break
+        self._enc_transmit(item)
+        self._enc_next()
+
+    def _enc_timeout(self):
+        flight = self._enc_flight
+        if flight is None or flight["seq"] is None:
+            return
+        self._enc_flight = None
+        self._enc_finish(flight["item"], 0)
+        self._enc_next()
+
+    def _enc_wait(self, host, path, wait_s) -> dict:
+        """A worker thread: the request through the GUI thread's queue, and its answer (status 0 = none)."""
+        wait = {"event": threading.Event(), "status": 0, "body": "", "host": host, "wait_s": wait_s}
+        self._encoder_out.emit(path, wait)
+        if not wait["event"].wait(wait_s + ENCODER_QUEUE_S):
+            wait["gone"] = True  # still queued: never sent now
+        return wait
 
     def encoder(self, host, path, wait_s: float = ENCODER_WAIT_S) -> int | None:
         """One request to the camera's encoder through the agent: its HTTP status (0 = no answer), or None when this
@@ -1440,13 +1547,12 @@ class CameraAgent(QObject):
         back after sending: the answer is not needed there)."""
         if not self.runs_ours_at(host):
             return None
-        wait = {"event": threading.Event(), "status": 0, "host": host, "at": time.monotonic()}
         if threading.current_thread() is threading.main_thread():
-            self._send_encoder(path, wait)
+            wait = {"event": threading.Event(), "status": 0, "body": "", "host": host, "wait_s": wait_s}
+            self._send_encoder(path, wait)  # queued like any other; nobody waits for the answer
             camera_journal.note(host, "агент → відео " + camera_journal.describe(path), "надіслано")
             return None
-        self._encoder_out.emit(path, wait)
-        wait["event"].wait(wait_s)
+        wait = self._enc_wait(host, path, wait_s)
         camera_journal.note(
             host,
             "агент → відео " + camera_journal.describe(path),
@@ -1460,9 +1566,7 @@ class CameraAgent(QObject):
         Only from a worker thread (it waits). None = not ours / no answer / not JSON; {"httpStatus": N, ...} else."""
         if not self.runs_ours_at(host) or threading.current_thread() is threading.main_thread():
             return None
-        wait = {"event": threading.Event(), "status": 0, "body": "", "host": host, "at": time.monotonic()}
-        self._encoder_out.emit(path, wait)
-        wait["event"].wait(wait_s)
+        wait = self._enc_wait(host, path, wait_s)
         camera_journal.note(
             host,
             "агент → відео " + camera_journal.describe(path),
@@ -1487,9 +1591,7 @@ class CameraAgent(QObject):
         cut short). (0, "") = not ours / no answer. Only from a worker thread (it waits)."""
         if not self.runs_ours_at(host) or threading.current_thread() is threading.main_thread():
             return 0, ""
-        wait = {"event": threading.Event(), "status": 0, "body": "", "host": host, "at": time.monotonic()}
-        self._encoder_out.emit(path, wait)
-        wait["event"].wait(wait_s)
+        wait = self._enc_wait(host, path, wait_s)
         return int(wait["status"] or 0), str(wait["body"] or "")
 
     def ours_host(self, host) -> bool:
