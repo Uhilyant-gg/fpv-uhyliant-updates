@@ -57,7 +57,9 @@ class MarksTests(unittest.TestCase):
     def test_home_from_distance_and_bearing(self):
         marks, reason = compass_marks(self.tel(homeDistance=872, homeBearing=251), [])
         self.assertEqual(reason, "")
-        self.assertEqual(marks, [{"name": "Дім", "kind": "home", "bearing": 251.0, "distance": 872.0, "distanceText": "872 м"}])
+        self.assertEqual(
+            marks, [{"name": "Дім", "kind": "home", "bearing": 251.0, "distance": 872.0, "distanceText": "872 м"}]
+        )
 
     def test_grey_reasons(self):
         self.assertEqual(compass_marks({}, [])[1], "немає даних з польотника")

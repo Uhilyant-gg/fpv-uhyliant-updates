@@ -52,9 +52,7 @@ class FormulaTests(unittest.TestCase):
 
     def test_trip_home_is_taken_off(self):
         # 300 s of battery; home 1200 m at 15 m/s → 80 s × 1.25 + 20 = 120 s → 180 s left.
-        est, now = flight(
-            20, current=24.0, batteryRemaining=50, consumedMah=1000, homeDistance=1200, groundSpeed=15.0
-        )
+        est, now = flight(20, current=24.0, batteryRemaining=50, consumedMah=1000, homeDistance=1200, groundSpeed=15.0)
         r = est.estimate(now, floor_percent=0, floor_cell_volts=0)
         flight_s = 1000 / (24000 / 3600)
         self.assertAlmostEqual(r["homeSeconds"], 1200 / 15 * ftl.HOME_MARGIN + ftl.LANDING_S, delta=0.5)
@@ -66,7 +64,13 @@ class FormulaTests(unittest.TestCase):
         r = est.estimate(now, 0, 0)
         self.assertAlmostEqual(r["homeSeconds"], 1000 / ftl.RETURN_SPEED_DEFAULT * ftl.HOME_MARGIN + ftl.LANDING_S, 0.5)
         est, now = flight(
-            20, current=24.0, batteryRemaining=50, consumedMah=1000, homeDistance=1000, groundSpeed=72.0, provider="CRSF"
+            20,
+            current=24.0,
+            batteryRemaining=50,
+            consumedMah=1000,
+            homeDistance=1000,
+            groundSpeed=72.0,
+            provider="CRSF",
         )
         r = est.estimate(now, 0, 0)
         self.assertAlmostEqual(r["homeSeconds"], 1000 / 20.0 * ftl.HOME_MARGIN + ftl.LANDING_S, 0.5)
@@ -96,7 +100,9 @@ class FormulaTests(unittest.TestCase):
         self.assertEqual(r["basis"], "voltage")
         self.assertTrue(r["rough"])
         self.assertTrue(r["osdText"].endswith("?"))
-        self.assertTrue(r["hint"].startswith("Немає датчика струму і відсотка заряду — оцінка за напругою, грубо"), r["hint"])
+        self.assertTrue(
+            r["hint"].startswith("Немає датчика струму і відсотка заряду — оцінка за напругою, грубо"), r["hint"]
+        )
         self.assertGreater(r["seconds"], 0)
 
     def test_cell_count_guessed_from_the_voltage(self):
@@ -116,9 +122,7 @@ class FormulaTests(unittest.TestCase):
         self.assertFalse(est.estimate(0.0)["available"])
 
     def test_stale_values_are_not_used(self):
-        est, now = flight(
-            20, current=20.0, batteryRemaining=50, consumedMah=1000, freshness={"current": False}
-        )
+        est, now = flight(20, current=20.0, batteryRemaining=50, consumedMah=1000, freshness={"current": False})
         self.assertNotEqual(est.estimate(now, 0, 0)["basis"], "current")
 
 

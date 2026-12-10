@@ -92,7 +92,9 @@ def compass_marks(tel: dict, points) -> tuple[list[dict], str]:
             if lat is None or lon is None:
                 continue
             marks.append(
-                _mark(str(point.get("name") or "")[:8], "point", bearing_deg(*here, lat, lon), distance_m(*here, lat, lon))
+                _mark(
+                    str(point.get("name") or "")[:8], "point", bearing_deg(*here, lat, lon), distance_m(*here, lat, lon)
+                )
             )
     if not any(m["kind"] == "home" for m in marks):
         # MSP/CRSF give home only as a distance and a direction from the drone.

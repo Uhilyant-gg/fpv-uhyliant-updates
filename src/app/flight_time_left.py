@@ -226,7 +226,7 @@ class TimeLeftEstimator:
         level = "bad" if left < BAD_S else ("warn" if left < WARN_S else "")
         rough = basis == "voltage"
         lead = [m for m in missing if "додому" not in m]
-        hint = (" — ".join(["; ".join(lead), "оцінка " + BASIS_TEXT[basis]]) if lead else "оцінка " + BASIS_TEXT[basis])
+        hint = " — ".join(["; ".join(lead), "оцінка " + BASIS_TEXT[basis]]) if lead else "оцінка " + BASIS_TEXT[basis]
         hint += " (" + detail + ")"
         if home_m is not None:
             hint += f"; запас на дорогу додому {clock_text(home_s)} ({home_m:.0f} м)"
