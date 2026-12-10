@@ -388,6 +388,44 @@ Rectangle {
   }
   Item { visible: root.sentence() === ""; Layout.fillWidth: true }
 
+  // The states on the right, just left of REC (owner 2026-12-10/11: «обладнання, зв’язок і старлінк перемісти в
+  // правий край панелі», «лівіше від кнопки запису»): Зв’язок, Starlink, Обладнання. «Пульт» is a line in «Обладнання».
+  Info {
+   objectName: "flightBarLink"
+   compactCaption: false
+   caption: "Зв’язок" + (root.linkKindLabel ? " · " + root.linkKindLabel : "")
+   value: root.linkValue()
+   level: root.linkLevel()
+   onClicked: root.openConnection()
+   HoverHint { text: (connectionCheck.reasons.length ? "Зараз: " + connectionCheck.reasons.join("; ") + ". " : "") + (root.preflightLink.length ? "Перевірка перед польотом: " + root.problemsText(root.preflightLink) + ". " : "") + "Тип зв’язку, пінг до дрона і до сервера групи. Затримка за останню хвилину — графік біля пресета. Натисніть — графіки зв’язку." }
+  }
+  Info {
+   id: starlinkStatus
+   objectName: "flightBarStarlinkStatus"
+   readonly property bool known: typeof starlinkDish !== "undefined" && starlinkDish !== null
+   readonly property var safety: known ? (starlinkDish.safety || ({})) : ({})
+   visible: known && (root.dishShown || starlinkDish.available || safety.blocked === true)
+   caption: "Starlink"
+   value: safety.blocked === true ? (safety["short"] || safety.text)
+     : (known && starlinkDish.available ? (starlinkDish.status.stateText || "стан невідомий") : "антена не відповідає")
+       + (known && starlinkDish.available && safety.blocked !== true && (starlinkDish.quality || {}).pct !== undefined ? " · " + starlinkDish.quality.pct + "%" : "")
+   level: safety.blocked === true ? "problem"
+     : (known && starlinkDish.available ? (starlinkDish.status.stateText === "на зв’язку" ? "ready" : "attention") : "unknown")
+   onClicked: root.openStarlink()
+   // The hint is a child of the block, not the block itself: its own properties are named through its id
+   // (2.1.2: «ReferenceError: safety is not defined»).
+   HoverHint { text: (starlinkStatus.safety.blocked === true && starlinkStatus.safety.text ? starlinkStatus.safety.text + ": зліт заборонено. " : "") + "Стан антени Starlink і якість зв’язку за останню хвилину (100% — без втрат). Натисніть, щоб побачити графік і подробиці." }
+  }
+  // «Обладнання»: the hardware's state in a word (owner, 2026-12-02), last at the right edge.
+  Info {
+   objectName: "flightBarHardware"
+   caption: "Обладнання"
+   level: root.hardwareLevel()
+   value: root.hardwareValue()
+   onClicked: root.openHardware()
+   HoverHint { text: (hardwareCheck.level === "ready" ? "Обладнання: усе працює." : "Обладнання: " + (hardwareCheck.reasons.length ? hardwareCheck.reasons.join("; ") : hardwareCheck.reason) + ".") + (root.armBlocked !== "" ? " " + root.armText() + (root.armHeldByStation ? " — станція тримає тумблер ARM (канал 5) вимкненим, поки проблема не зникне; заармлений дрон станція не вимикає." : " — пульт підключено до польотника напряму: станція не може заборонити, не армте.") : "") + (root.preflightHardware.length ? " Перевірка перед польотом: " + root.problemsText(root.preflightHardware) + "." : "") + " Натисніть, щоб побачити подробиці." }
+  }
+  Rectangle { Layout.preferredWidth: 1; Layout.preferredHeight: 26; color: theme.hover }
   // No free-space display on the bar (owner 2026-12-10): REC shows the recording's time.
   BarButton {
    objectName: "dvrToggle"
@@ -456,44 +494,6 @@ Rectangle {
    HoverHint { visible: root.cleanScreen; text: "Повернути панелі (H). Зараз «Чистий екран»: панелі видно, лише поки миша біля краю екрана." }
    HoverHint {
     visible: !root.cleanScreen; text: "Чистий екран (H або F10): сховати верхню й бічну панелі — лишаються відео й OSD. Мишу до краю екрана — панелі з’являться." }
-  }
-  // The states at the right edge (owner 2026-12-10: «обладнання, зв’язок і старлінк перемісти в правий край
-  // панелі»): Зв’язок, Starlink, Обладнання after the buttons. «Пульт» is a line in «Обладнання» (2026-12-05).
-  Rectangle { Layout.preferredWidth: 1; Layout.preferredHeight: 26; color: theme.hover }
-  Info {
-   objectName: "flightBarLink"
-   compactCaption: false
-   caption: "Зв’язок" + (root.linkKindLabel ? " · " + root.linkKindLabel : "")
-   value: root.linkValue()
-   level: root.linkLevel()
-   onClicked: root.openConnection()
-   HoverHint { text: (connectionCheck.reasons.length ? "Зараз: " + connectionCheck.reasons.join("; ") + ". " : "") + (root.preflightLink.length ? "Перевірка перед польотом: " + root.problemsText(root.preflightLink) + ". " : "") + "Тип зв’язку, пінг до дрона і до сервера групи. Затримка за останню хвилину — графік біля пресета. Натисніть — графіки зв’язку." }
-  }
-  Info {
-   id: starlinkStatus
-   objectName: "flightBarStarlinkStatus"
-   readonly property bool known: typeof starlinkDish !== "undefined" && starlinkDish !== null
-   readonly property var safety: known ? (starlinkDish.safety || ({})) : ({})
-   visible: known && (root.dishShown || starlinkDish.available || safety.blocked === true)
-   caption: "Starlink"
-   value: safety.blocked === true ? (safety["short"] || safety.text)
-     : (known && starlinkDish.available ? (starlinkDish.status.stateText || "стан невідомий") : "антена не відповідає")
-       + (known && starlinkDish.available && safety.blocked !== true && (starlinkDish.quality || {}).pct !== undefined ? " · " + starlinkDish.quality.pct + "%" : "")
-   level: safety.blocked === true ? "problem"
-     : (known && starlinkDish.available ? (starlinkDish.status.stateText === "на зв’язку" ? "ready" : "attention") : "unknown")
-   onClicked: root.openStarlink()
-   // The hint is a child of the block, not the block itself: its own properties are named through its id
-   // (2.1.2: «ReferenceError: safety is not defined»).
-   HoverHint { text: (starlinkStatus.safety.blocked === true && starlinkStatus.safety.text ? starlinkStatus.safety.text + ": зліт заборонено. " : "") + "Стан антени Starlink і якість зв’язку за останню хвилину (100% — без втрат). Натисніть, щоб побачити графік і подробиці." }
-  }
-  // «Обладнання»: the hardware's state in a word (owner, 2026-12-02), last at the right edge.
-  Info {
-   objectName: "flightBarHardware"
-   caption: "Обладнання"
-   level: root.hardwareLevel()
-   value: root.hardwareValue()
-   onClicked: root.openHardware()
-   HoverHint { text: (hardwareCheck.level === "ready" ? "Обладнання: усе працює." : "Обладнання: " + (hardwareCheck.reasons.length ? hardwareCheck.reasons.join("; ") : hardwareCheck.reason) + ".") + (root.armBlocked !== "" ? " " + root.armText() + (root.armHeldByStation ? " — станція тримає тумблер ARM (канал 5) вимкненим, поки проблема не зникне; заармлений дрон станція не вимикає." : " — пульт підключено до польотника напряму: станція не може заборонити, не армте.") : "") + (root.preflightHardware.length ? " Перевірка перед польотом: " + root.problemsText(root.preflightHardware) + "." : "") + " Натисніть, щоб побачити подробиці." }
   }
  }
 }
