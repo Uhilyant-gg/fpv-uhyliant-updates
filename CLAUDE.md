@@ -629,9 +629,8 @@
   pickEnabled false, a held target released via released → camera_zone.clearTarget), shape corners (default) / frame /
   circle / cross / dot (TargetMark.qml, used by ZoneBrackets and the ⚙ preview), size in «ящик N м з 40 м» (0.25–8,
   presets 0,5/1/2/4, default 1; side = N/2/40/tan(60°) of the width, ≥12 px), opacity 20–100 % (60). ⚙ = targetPopup in
-  StreamsSidebar with a live preview (1920-wide picture 1:1 and ×3), «Як із заводу». Changelog line: «Плитка «Захват
-  цілі» (T): вмикає й вимикає захват кліком; у її ⚙ — форма рамки (кутики, рамка, коло, хрестик, крапка), розмір «як
-  ящик N м з 40 м» і прозорість, з попереднім переглядом.»
+  StreamsSidebar, NO preview (owner «живий перегляд не потрібно»: changes show on the video), «Як із заводу». Changelog
+  line in 2.1.16.
 - «ЗОНА» СТЕЖИТЬ ЗА ЗЕМЛЕЮ (owner 2026-12-07; NOT released, NOT verified on hardware): zone_tracker.py follows the
   right-clicked ground in the main video (gray 320 px wide, a 40 px patch, FFT normalised correlation near the
   predicted spot, the patch learns slowly while sure; ≈1.3 ms a frame, own thread, fed by the primary

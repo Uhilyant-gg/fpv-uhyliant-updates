@@ -209,6 +209,8 @@ assert top >= 0 and top + h <= 720 + 0.5, (top, h)
 content = popup.property('contentItem')
 size = find(content, 'targetSizeText')
 assert 'ящик 1 м з 40 м' in size.property('text') and '≈14 px' in size.property('text'), size.property('text')
+if SHOT:  # as it opens: the owner's defaults
+    window.grabWindow().save(SHOT)
 assert find(content, 'targetPreviewMark1') is None, 'no live preview (owner 2026-12-11): the video shows it'
 QMetaObject.invokeMethod(find(content, 'targetPreset_2'), 'clicked')
 pump()
@@ -225,12 +227,6 @@ assert (look.shape, look.metres, look.opacity) == ('corners', 1.0, 60)
 look.setShape('corners')
 look.setMetres(1)
 pump(20)
-if SHOT:
-    import time
-    for _ in range(10):
-        pump(5)
-        time.sleep(0.05)
-    window.grabWindow().save(SHOT)
 print('OK')
 """
 
