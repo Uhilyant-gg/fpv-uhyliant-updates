@@ -76,6 +76,7 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "VideoZoom.qml",
                 "ZoneBrackets.qml",
                 "CameraZoneFrame.qml",
+                "ZoneKeys.qml",
                 "RecordingPanel.qml",
                 "RecordingSettingsPanel.qml",
                 "TabbedHub.qml",
