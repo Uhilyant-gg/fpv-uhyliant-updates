@@ -448,3 +448,25 @@ def test_the_agent_never_asks_the_encoder_below_the_image_s_floor():
     assert "#define VP_ENC_FLOOR_OLD 1000" in source
     assert '"/usr/share/uhyliant/venc-min-kbps"' in source and '"/tmp/uhvenc-floor"' in source
     assert "if (enc < vp_floor) enc = vp_floor;" in source
+
+
+def test_fewer_frames_than_set_are_said_with_the_reason(tmp_path):
+    """Real SSC30KQ 2026-12-10 on «Максимум»: 5 fps for minutes after a watchdog reboot, only the bar's figures showed
+    it. The camera's agent reads the frames really delivered; the bar and «Обладнання» say the truth and why."""
+    rt, agent, _ = make(tmp_path)
+    assert rt.apply("6")
+    agent.answer(realFps=30.0, sensorFps=30, wantFps=30, fpsReason="", fpsFixes=0)
+    assert rt.fpsNote == "" and rt.fpsBrief == "" and rt.label == "6 · Середній · 2 Мбіт/с"
+    agent.answer(realFps=4.99, sensorFps=5, wantFps=30, fpsReason="sensor-fixing", fpsFixes=1)
+    assert rt.fpsNote == "камера дає 5 к/с замість 30: сенсор сповільнився — камера сама повертає його частоту"
+    assert rt.fpsBrief == "камера: 5 к/с замість 30" and len(rt.fpsBrief) <= 26
+    assert rt.label == "6 · Середній · 2 Мбіт/с · 5 к/с"
+    agent.answer(realFps=4.99, sensorFps=5, wantFps=30, fpsReason="sensor-stuck", fpsFixes=0)
+    assert "оновлення прошивки камери" in rt.fpsNote
+    agent.answer(realFps=12.0, sensorFps=30, wantFps=30, fpsReason="encoder", fpsFixes=1)
+    assert rt.fpsNote.startswith("камера дає 12 к/с замість 30: кодер")
+    rt.choose("1")
+    agent.answer(bitrateKbps=1536, fps=30, realFps=5.0, wantFps=30, fpsReason="sensor-fixing")
+    assert rt.label == "Авто · 1,5 Мбіт/с · 5 к/с", "«Авто» shows the frames really given"
+    agent.answer(realFps=5.0, wantFps=30)  # an agent's figures without a reason: nothing said
+    assert rt.fpsNote == ""

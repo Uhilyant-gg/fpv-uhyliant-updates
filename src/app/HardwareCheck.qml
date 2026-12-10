@@ -35,6 +35,9 @@ QtObject {
   if (lost) return line("bad", "камера: немає кадрів")
   if (video.state === "error") return line("bad", "камера: помилка відео")
   if (video.state !== "playing") return line("warn", "камера: підключення…")
+  // Fewer frames than set (real SSC30KQ 2026-12-10: 5 instead of 30 after a reboot; the camera's agent reads them).
+  var vp = typeof videoPresets !== "undefined" && videoPresets !== null ? videoPresets : null
+  if (vp !== null && vp.fpsNote) return line("warn", vp.fpsNote, vp.fpsBrief)
   return line("ok")
  }
  readonly property var cameraHealth: {
