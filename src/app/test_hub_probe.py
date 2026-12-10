@@ -250,3 +250,20 @@ def test_a_real_wireguard_hub_answers_the_probe(tmp_path):
         assert out.stdout.strip() == "silent:False", out.stdout + out.stderr
     finally:
         subprocess.run(["ip", "netns", "del", ns], capture_output=True)
+
+
+def test_the_video_ports_packet_goes_out_through_the_relay():
+    # «Адреса станції» (station_reach): the relay only sends; the station's own listener looks whether it came.
+    turn = FakeTurn()
+    listener = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    listener.bind(("127.0.0.1", 0))
+    listener.settimeout(2)
+    try:
+        ice = dict(ICE, urls=[f"turn:127.0.0.1:{turn.address[1]}?transport=udp"])
+        assert hp.send_from_outside("127.0.0.1", listener.getsockname()[1], b"UHUDPabc", ice, turn_factory=hp.Turn)
+        assert listener.recvfrom(64)[0] == b"UHUDPabc"
+        assert turn.refreshed_to_zero, "the allocation is given back"
+        assert hp.send_from_outside("127.0.0.1", 9, b"x", {"urls": []}) is None, "no relay"
+    finally:
+        listener.close()
+        turn.close()

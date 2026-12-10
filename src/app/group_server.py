@@ -195,7 +195,9 @@ class GroupServerState:
         pilots = self.data.get('pilots')
         if isinstance(pilots, dict):
             self.data['pilots'] = {
-                norm_email(k): dict(v, email=norm_email(v.get('email') or k)) for k, v in pilots.items() if isinstance(v, dict)
+                norm_email(k): dict(v, email=norm_email(v.get('email') or k))
+                for k, v in pilots.items()
+                if isinstance(v, dict)
             }
         for req in self.data['requests'].values():
             if isinstance(req, dict) and req.get('email'):

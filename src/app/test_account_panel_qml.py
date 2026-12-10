@@ -1,5 +1,6 @@
 """«Акаунт» (owner, 2026-12-10): no «Зберегти» (saved by itself, «✓ Збережено» only when written), the cameras' password
 on how many cameras, the encrypted copy's state with a button, deleting set apart and asked. UH_SHOT=<file> saves a picture."""
+
 import os
 import subprocess
 import sys

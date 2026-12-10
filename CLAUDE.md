@@ -62,6 +62,14 @@
   pilot (owner's record had no stationName; members POST /v1/me/station on a rename). «Новий код» beside the copy
   button, asks first; window as tall as its content; «Видалити сервер групи…» set apart. Real WireGuard answers the
   probe (WSL + CI test_hub_probe UH_REAL_WG=1). Test day: the probe on the owner's router, Cloudflare TURN to his IP.
+  Same PR: «Адреса станції»'s video port checked from outside the same way (station_reach._outside_next: the hub's TURN
+  credentials, WireGuardHub.send_from_outside sends «UHUDP<nonce>» to <public IP>:<port>, the video port's listener sees
+  it; 45 s while closed, 10 min open, at once after a network change; a port forwarded by hand = green even when the
+  router refuses UPnP). Needs a hub on this PC (else not checked). verdict gives gateway/steps/outside (connections_runtime
+  _static_link) for the camera ⚙ (CameraSettingsDialog, another session); never switches the type. Shared
+  station_reach.forward_steps. «Акаунт»: e-mail lower case everywhere (account/group_server normalise on load), saved
+  by itself (no «Зберегти»), camera_passwords.coverage «стоїть на N з M», dataTransfer.lockedCopy + saveLockedCopy,
+  «Видалити акаунт» apart.
 - FASTER PICTURE AFTER A POWER CYCLE (owner's drone 2026-12-10, 2.1.12: picture 9 s after the camera answered; version
   2.1.13; NOT verified on hardware): the station's agent session stood 20 s after the camera died, so every full-frame
   ask waited for the gone agent (no SSH fallback); the agent came back only ≈7 s later. Now camera_outgoing.set_command

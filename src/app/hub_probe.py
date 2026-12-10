@@ -315,3 +315,28 @@ def probe(
         return False
     finally:
         turn.close()
+
+
+def send_from_outside(public_ip: str, port: int, data: bytes, ice: dict, turn_factory=None, copies: int = 2):
+    """«Адреса станції»'s check from outside: ``data`` sent from a TURN relay to ``public_ip:port`` (the station's own
+    listener on the video port looks whether it came). True: sent; None: no relay to send from."""
+    server = udp_server((ice or {}).get("urls"))
+    if not server or not public_ip:
+        return None
+    try:
+        address = socket.gethostbyname(server[0]) if turn_factory is None else server[0]
+    except OSError:
+        return None
+    make = turn_factory or Turn
+    turn = make((address, server[1]), str(ice.get("username") or ""), str(ice.get("credential") or ""))
+    try:
+        try:
+            turn.allocate()
+            turn.permit(public_ip)
+            for _ in range(max(1, copies)):
+                turn.send(public_ip, port, data)
+        except OSError:
+            return None
+        return True
+    finally:
+        turn.close()

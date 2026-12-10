@@ -297,15 +297,10 @@ CHECK_BAD_S = 45  # not open: looked at again soon, so a port forwarded by hand 
 
 
 def forward_steps(port, lan, gateway) -> list:
-    """How to forward the port by hand, step by step (under «▸ Як це зробити»)."""
-    where = f" ({gateway})" if gateway else ""
-    return [
-        f"Натисніть «Відкрити налаштування роутера»{where} і увійдіть: логін і пароль зазвичай на наклейці роутера.",
-        "Знайдіть розділ «Переадресація портів» (Port Forwarding, Virtual Server або NAT).",
-        f"Додайте правило: протокол UDP, порт {port} (зовнішній і внутрішній), адреса ПК {lan or 'цього ПК'}.",
-        "Збережіть. Або просто увімкніть там UPnP — тоді станція відкриє порт сама.",
-        "Станція перевіряє сама кожні 45 с: коли порт відкриється, тут стане зелено.",
-    ]
+    """How to forward the hub's port by hand (station_reach.forward_steps: the same for the video port)."""
+    import station_reach
+
+    return station_reach.forward_steps(port, lan, gateway)
 
 
 def reachability(port, opener, public_ip, lan_ip, ipv6=lambda: "", probe=None, gateway="") -> dict:
@@ -1371,6 +1366,19 @@ class WireGuardHub(QObject):
         if not ice:
             return None
         return hub_probe.probe(ip, port, hub_key, self._probe_key(), ice)
+
+    def send_from_outside(self, ip: str, port: int, data: bytes):
+        """«Адреса станції» (station_reach): ``data`` to ``ip:port`` from a TURN relay — True sent, None no relay
+        (no hub on this PC, or the rendezvous has no TURN key). Never on the screen's thread."""
+        import hub_probe
+
+        hub_key = self.hub_key()
+        if self._publisher is None or self._meet_client is None or not hub_key:
+            return None
+        ice = self._ice(hub_key)
+        if not ice:
+            return None
+        return hub_probe.send_from_outside(ip, port, data, ice)
 
     def _default_reach(self) -> dict:
         import ipv6_check

@@ -451,6 +451,20 @@ def test_without_a_turn_key_the_hub_says_not_checked(tmp_path, monkeypatch):
     assert plain._probe("198.51.100.7", 51847) is None and plain._probe_public() == ""
 
 
+def test_the_video_port_is_sent_to_from_the_same_relay(tmp_path, monkeypatch):
+    # «Адреса станції» (station_reach): the hub's TURN credentials, only a send (the listener looks).
+    import hub_probe
+
+    sent = []
+    monkeypatch.setattr(
+        hub_probe, "send_from_outside", lambda ip, port, data, ice: sent.append((ip, port, data)) or True
+    )
+    h, _ = make_hub(tmp_path, TurnMeet(), alive=lambda ip: True)
+    assert h.send_from_outside("198.51.100.7", 5600, b"UHUDPx") is True and sent == [("198.51.100.7", 5600, b"UHUDPx")]
+    none, _ = make_hub(tmp_path, TurnMeet(has_turn=False), alive=lambda ip: True)
+    assert none.send_from_outside("198.51.100.7", 5600, b"UHUDPx") is None
+
+
 def test_a_closed_port_is_looked_at_again_soon_and_after_a_network_change(tmp_path):
     server = TurnMeet()
     answers = [{"state": "closed", "ok": False, "message": "x", "endpoints": []}]

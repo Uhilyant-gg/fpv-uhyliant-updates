@@ -12,7 +12,10 @@ With «Адреса станції» the camera sends its video (and the sound i
    PC's public address and port, and the station looks whether it came. From the camera in the field (over
    WireGuard) it is the real way; from the home network the router must turn the packet back (NAT loopback, many
    cannot): then it is said so, never as a failure. Video arriving on «Адреса станції» is a proof too.
-   An outside echo through the uh-meet rendezvous is not possible: a Cloudflare Worker cannot send UDP.
+   From outside too (owner 2026-12-10, «як у сервера групи»): a Cloudflare TURN relay (credentials from uh-meet, as
+   wireguard_hub's check) sends the same kind of packet to the public address and port; the listener on the video port
+   sees it or not: «відкрито ✓ (перевірено ззовні)» / «закрито». Looked at again every 45 s while closed, 10 min when
+   open, at once after a network change. A port forwarded by hand turns green by itself.
 4. looks again when this PC changes network (wireguard_hub.networkChanged), every 10 minutes and at each renewal.
 
 What is wrong is said in simple Ukrainian in «Зв’язок» and in the camera's ⚙ «Тип підключення» (greyed with the
@@ -30,7 +33,7 @@ from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
 import nat_pmp
 import push_video as pv
-from udp_probes import PROBES, note_probe  # noqa: F401 - note_probe: connections_runtime's listener
+from udp_probes import PROBE_PREFIX, PROBES, note_probe  # noqa: F401 - note_probe: connections_runtime's listener
 
 TICK_MS = 5000
 CHECK_EVERY_S = 600.0
@@ -42,6 +45,9 @@ PROOF_BAD_EVERY_S = 60.0
 PROOF_UNKNOWN_EVERY_S = 300.0
 PROOF_WAIT_S = 2.5
 CLOSE_WAIT_S = 4.0
+OUTSIDE_OK_EVERY_S = 600.0
+OUTSIDE_BAD_EVERY_S = 45.0
+OUTSIDE_NONE_EVERY_S = 600.0  # no relay to send from (no hub / no TURN key): asked again later
 
 METHODS = {"upnp": "UPnP", "pcp": "PCP", "natpmp": "NAT-PMP"}
 # States of this PC's network for «Адреса станції».
@@ -88,6 +94,12 @@ NET_TEXT = {
     "no-internet": ("немає інтернету", "На ПК немає інтернету — «Адреса станції» не працює."),
 }
 PROOF_TEXT = {
+    "outside": ("відкрито ✓ (перевірено ззовні)", "Перевірено ззовні: пакет з інтернету дійшов на {ip}:{port}."),
+    "closed": (
+        "закрито",
+        "Перевірено ззовні: пакет з інтернету на {ip}:{port} не дійшов. Роутер не пропускає порт або його блокує"
+        " брандмауер.",
+    ),
     "ok": ("перевірено ✓", "Перевірено: пакет з камери дійшов на {ip}:{port}."),
     "manual": (
         "порт відкрито вручну ✓",
@@ -105,6 +117,40 @@ PROOF_TEXT = {
         " його блокує брандмауер — виберіть WireGuard.",
     ),
 }
+
+
+def forward_steps(port, lan, gateway, every_s=OUTSIDE_BAD_EVERY_S) -> list:
+    """How to forward a UDP port by hand, step by step (under «▸ Як це зробити»): the same for the group server's
+    port (wireguard_hub) and the camera's video port («Адреса станції»)."""
+    where = f" ({gateway})" if gateway else ""
+    return [
+        f"Натисніть «Відкрити налаштування роутера»{where} і увійдіть: логін і пароль зазвичай на наклейці роутера.",
+        "Знайдіть розділ «Переадресація портів» (Port Forwarding, Virtual Server або NAT).",
+        f"Додайте правило: протокол UDP, порт {port} (зовнішній і внутрішній), адреса ПК {lan or 'цього ПК'}.",
+        "Збережіть. Або просто увімкніть там UPnP — тоді станція відкриє порт сама.",
+        f"Станція перевіряє сама кожні {int(every_s)} с: коли порт відкриється, тут стане зелено.",
+    ]
+
+
+def run_outside(outside, address, port, wait_s=PROOF_WAIT_S, probes=PROBES, sleep=time.sleep) -> str:
+    """The check from outside: 'ok' (the relay's packet arrived) / 'lost' / 'unknown' (no relay to send from)."""
+    nonce = secrets.token_hex(6)
+    probes.expect(nonce)
+    try:
+        try:
+            sent = outside(address, port, PROBE_PREFIX + nonce.encode())
+        except Exception:  # noqa: BLE001 - the relay could not be reached
+            sent = None
+        if not sent:
+            return "unknown"
+        end = time.monotonic() + wait_s
+        while time.monotonic() < end:
+            if probes.arrived(nonce):
+                return "ok"
+            sleep(0.05)
+        return "ok" if probes.arrived(nonce) else "lost"
+    finally:
+        probes.forget(nonce)
 
 
 def default_gateway() -> str:
@@ -278,6 +324,7 @@ class StationReach(QObject):
     changed = Signal()
     _assessed = Signal(object)
     _proved = Signal(str, object)
+    _outside_done = Signal(int, object)
 
     def __init__(
         self,
@@ -290,8 +337,15 @@ class StationReach(QObject):
         clock=time.monotonic,
         run_async=True,
         timer=True,
+        outside=None,
+        gateway=default_gateway,
     ):
         super().__init__()
+        # The check from outside (wireguard_hub.send_from_outside): data to the public ip:port from a TURN relay.
+        self._outside_fn = outside
+        self._gateway_fn = gateway
+        self._outside: dict[int, dict] = {}  # external port -> {state: ok|lost|unknown, at, ip}
+        self._outside_busy = False
         self._connections = connections
         self._devices = devices
         self._send = send_probe
@@ -314,6 +368,7 @@ class StationReach(QObject):
         self._closed = False
         self._assessed.connect(self._apply)
         self._proved.connect(self._apply_proof)
+        self._outside_done.connect(self._apply_outside)
         self._timer = QTimer(self)
         self._timer.setInterval(TICK_MS)
         self._timer.timeout.connect(self.tick)
@@ -349,6 +404,7 @@ class StationReach(QObject):
         self._dirty = True
         self._maps = {}
         self._proof = {}
+        self._outside = {}
         self.tick()
 
     @Slot()
@@ -405,6 +461,30 @@ class StationReach(QObject):
             }
         short, text = self._net_words(state, port)
         out["detail"] = self._detail(port)
+        out["gateway"] = net.get("gateway", "")
+        outside = self._outside.get(external, {}) if ip and self._outside.get(external, {}).get("ip") == ip else {}
+        out["outside"] = outside.get("state", "")
+        if outside.get("state") == "ok" and state != "no-internet":  # proven from the internet: forwarded by hand too
+            words = PROOF_TEXT["outside"]
+            return {
+                **out,
+                "level": "ok",
+                "blocked": False,
+                "short": words[0],
+                "text": _fmt(words[1], ip=ip, port=external),
+            }
+        steps = forward_steps(external, net.get("lanIp", ""), net.get("gateway", "")) if state not in NEVER else []
+        opened = state == "public" or int(port or 0) in self._maps
+        if outside.get("state") == "lost" and opened and not self._video_arrives(device_id):
+            words = PROOF_TEXT["closed"]
+            return {
+                **out,
+                "level": "bad",
+                "blocked": False,  # said, never switched: the pilot chooses (owner 2026-12-10)
+                "short": words[0],
+                "text": _fmt(words[1], ip=ip, port=external),
+                "steps": steps,
+            }
         proof = self._proof.get(device_id, {})
         proved = proof.get("state")
         if self._video_arrives(device_id):
@@ -420,7 +500,7 @@ class StationReach(QObject):
                 "text": _fmt(words[1], ip=ip, port=external),
             }
         if state in NEVER or state in NO_PORT:
-            return {**out, "level": "bad", "blocked": True, "short": short, "text": text}
+            return {**out, "level": "bad", "blocked": True, "short": short, "text": text, "steps": steps}
         if proved == "lost" and proof.get("where") == "outside":
             words = PROOF_TEXT["blocked"]
             return {
@@ -429,6 +509,7 @@ class StationReach(QObject):
                 "blocked": True,
                 "short": words[0],
                 "text": _fmt(words[1], ip=ip, port=external),
+                "steps": steps,
             }
         if proved == "lost":
             words = PROOF_TEXT["hairpin"]
@@ -495,6 +576,10 @@ class StationReach(QObject):
                 net = assess(ports, opener, self._public_ip, lan, test, clock=self._clock)
             except Exception:  # noqa: BLE001 - a broken router answer is «no UPnP», never a crash
                 net = {"state": "no-upnp", "publicIp": "", "lanIp": lan, "maps": {}, "at": self._clock()}
+            try:
+                net["gateway"] = self._gateway_fn() or ""
+            except Exception:  # noqa: BLE001 - no router known: no «Відкрити налаштування роутера»
+                net["gateway"] = ""
             net["opener"] = opener
             net["ports"] = frozenset(ports)
             return net
@@ -525,6 +610,7 @@ class StationReach(QObject):
 
             self._start(work, "station-reach")
         self._prove_next()
+        self._outside_next()
 
     def _start(self, work, name):
         if self._run_async:
@@ -546,6 +632,7 @@ class StationReach(QObject):
         self._net = net
         if before and before != net.get("publicIp"):
             self._proof = {}
+            self._outside = {}
         ip = net.get("publicIp", "")
         adopt = getattr(self._connections, "adopt_public", None)
         if ip and adopt is not None:
@@ -593,6 +680,52 @@ class StationReach(QObject):
 
             self._start(work, "station-reach-proof")
             return
+
+    # --- the check from outside --------------------------------------------------------------------------------
+    def _outside_next(self):
+        """One video port at a time: a packet from a TURN relay to the public ip:port, seen by whoever holds the port
+        (the pre-flight listener or the flight's relay). Only a port somebody listens on: else it could not be seen."""
+        if self._outside_fn is None or self._outside_busy or not self._net:
+            return
+        net = self._net
+        ip = net.get("publicIp", "")
+        if not ip or net.get("state") in NEVER:
+            return
+        selected = getattr(self._connections, "selected", {}) or {}
+        held = getattr(self._connections, "push_port_held", None)
+        candidates = [d for d, kind in selected.items() if kind == "static"]
+        active = getattr(self._devices, "activeId", "") or ""
+        if active and net.get("state") in NO_PORT:  # the router refuses: only a port forwarded by hand can work
+            candidates.append(active)
+        for device_id in dict.fromkeys(candidates):
+            if held is not None and not held(device_id):
+                continue
+            port = self._port(device_id)
+            if not port:
+                continue
+            external = self.external_port(port)
+            last = self._outside.get(external, {})
+            every = {"ok": OUTSIDE_OK_EVERY_S, "lost": OUTSIDE_BAD_EVERY_S}.get(last.get("state"), OUTSIDE_NONE_EVERY_S)
+            if last and last.get("ip") == ip and self._clock() - last.get("at", -1e9) < every:
+                continue
+            self._outside_busy = True
+
+            def work(external=external):
+                result = run_outside(self._outside_fn, ip, external)
+                self._outside_done.emit(external, {"state": result, "ip": ip})
+
+            self._start(work, "station-reach-outside")
+            return
+
+    def _apply_outside(self, port, result):
+        self._outside_busy = False
+        result = dict(result or {})
+        if result.get("ip") != self._net.get("publicIp"):
+            return  # this PC moved meanwhile: the answer is about the old address
+        before = self._outside.get(int(port), {}).get("state")
+        self._outside[int(port)] = {**result, "at": self._clock()}
+        if before != result.get("state"):
+            self._emit()
 
     def _apply_proof(self, device_id, result):
         self._proof_busy = False
