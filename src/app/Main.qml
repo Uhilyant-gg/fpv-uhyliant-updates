@@ -1259,6 +1259,14 @@ ApplicationWindow {
                     z: (w.setupMode ? setupPicture.z : videoOut.z) + 0.5
                     opacity: (w.setupMode ? setupPicture.box : videoOut.box) ? 0 : 1
                 }
+                // The camera's own zone window while arranging the OSD (owner, 2026-12-10): dragged like the elements.
+                CameraZoneFrame {
+                    objectName: "cameraZoneFrame"
+                    video: videoOut
+                    zoom: mainZoom
+                    editing: w.osdMoving && !w.setupMode
+                    z: 72
+                }
                 // The older single second stream keeps an output; its window is replaced by the windows below.
                 VideoOutput {
                     id: secondaryVideoOut

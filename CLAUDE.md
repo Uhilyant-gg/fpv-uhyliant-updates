@@ -409,6 +409,22 @@
   (our firmware, fpv-uhyliant-firmware PR #6: pstore/ramoops at 0x25000000 + reset reason + pmsg log + flash copy
   1×/min, and the hardware WATCHDOG armed 15 s — it was inactive: nobody held it without Majestic), else logread.
   Not in the ring yet: fc_link's MSP/MAVLink reader start (its own exec_command; PR #380 was open there).
+- «ЗОНА» НА КАМЕРІ (owner 2026-12-10; NOT released, NOT verified on hardware): the camera crops the zone from the
+  sensor (IMX335 field 2592 px) with VPE port1 and lays it as a window INTO the main video before encoding (MI_RGN
+  handle 8, RGB565; encoder ROI index 7, QP −6): one stream, the zone is in the recording and the broadcast. Firmware
+  PR fpv-uhyliant-firmware#33 (uh_zone, GET /api/v1/zone + UDP 127.0.0.1:5771 for the agent's fast path later; image
+  v0.2.14, to pin). Station camera_zone.CameraZone (cameraZone): polls /api/v1/zone, the «Зона» tile switches the
+  camera's window, its ⚙ = zonePopup (on/off, ×2–8, size 15–50 %, corners; dragged in «Розставити OSD»:
+  CameraZoneFrame → place=free; «Поміняти місцями» = the zone full screen, capped at the sensor's own detail ≈2×);
+  zone_tracker follows the right-clicked ground and the target goes with its speed (≤5×/s through the agent's
+  bridge, sent 0.12 s ahead; the camera extrapolates ≤0.3 s); the camera moves the window aside from the target and the
+  USB picture by itself; USB first: «usb-swap»/«usb-priority»/no overlay → the station's own zone window opens by itself
+  (extra_windows.zone_elsewhere; an image without the zone = as before). Tracker never matches inside the camera's
+  window (mask). e2e 10d++++. LEFT: agent type 6 (target at frame rate over UDP 5771, uhagent.c + camera_agent.py,
+  after the 2.1.4 fixes) and the firmware pin. Test day: the detail at 4–8×, CPU/MMA with the USB picture too.
+  Changelog line: «Зона тепер у самому відео: камера вирізає вибране місце з повної роздільності сенсора й кладе його
+  вікном у той самий потік (видно в записі й трансляції); збільшення, розмір, кут і «Поміняти місцями» — у ⚙ плитки
+  «Зона».»
 - «ЗОНА» СТЕЖИТЬ ЗА ЗЕМЛЕЮ (owner 2026-12-07; NOT released, NOT verified on hardware): zone_tracker.py follows the
   right-clicked ground in the main video (gray 320 px wide, a 40 px patch, FFT normalised correlation near the
   predicted spot, the patch learns slowly while sure; ≈1.3 ms a frame, own thread, fed by the primary

@@ -265,6 +265,115 @@ def run(host, log=print) -> bool:
     return not t.failed
 
 
+class AgentBridge:
+    """camera_agent.encoder_json, but read on this thread (the e2e drives the agent by hand)."""
+
+    def __init__(self, agent):
+        self.agent = agent
+
+    def runs_ours_at(self, h):
+        return self.agent.runs_ours_at(h)
+
+    def encoder_json(self, h, path):
+        import threading
+
+        agent = self.agent
+        wait = {"event": threading.Event(), "status": 0, "body": "", "host": h, "at": time.monotonic()}
+        agent._send_encoder(path, wait)
+        end = time.monotonic() + 3
+        while not wait["event"].is_set() and time.monotonic() < end:
+            time.sleep(0.05)
+            agent._read_answers()
+        if not wait["status"]:
+            return None
+        try:
+            data = json.loads(wait["body"] or "{}")
+        except ValueError:
+            return {"httpStatus": wait["status"]}
+        data["httpStatus"] = wait["status"]
+        return data
+
+
+def run_ours_zone(t, host, devices, connections, agent, shell, login):
+    """10d++++. «Зона» composed on the camera (owner, 2026-12-10): the station's CameraZone through the real agent —
+    the window switched on, the tracked target sent with its motion, settings kept on the camera, the window moved
+    aside from the target, and the USB picture taking priority (the station's own zone window then)."""
+    from PySide6.QtCore import QObject, Signal
+
+    import camera_zone
+
+    log = t.log
+    log("10d++++. Зона у відео: вікно камери, ціль від трекера, USB у пріоритеті")
+
+    class Tracker(QObject):
+        changed = Signal()
+
+        def __init__(self):
+            super().__init__()
+            self.x, self.y, self.following, self.lost = 0.5, 0.5, True, False
+
+        def move(self, x, y):
+            self.x, self.y = x, y
+            self.changed.emit()
+
+        def aim(self, x, y):
+            pass
+
+        def setShown(self, *a):
+            pass
+
+        def clearShown(self):
+            pass
+
+    bridge = AgentBridge(agent)
+
+    def ask():
+        return bridge.encoder_json(host, camera_zone.PATH) or {}
+
+    tracker = Tracker()
+    zone = camera_zone.CameraZone(devices, connections, bridge, tracker=tracker, run_async=False, poll_ms=0)
+    zone.refresh()
+    t.check("станція бачить зону камери (вимкнена)", zone.available and not zone.enabled and zone.mode == "off", ask())
+    zone.setEnabled(True)
+    t.check("зону увімкнено: її показує камера, вікна станції не треба", zone.mode == "camera" and zone.takes_zone())
+    time.sleep(camera_zone.SEND_GAP_S)
+    tracker.move(0.3, 0.4)
+    zone._send_timer.stop()
+    zone._send_target()
+    st = ask()
+    t.check(
+        "ціль від трекера дійшла до камери: вікно в потоці",
+        st.get("active") is True and st.get("target") is True and st.get("error") == "",
+        st,
+    )
+    zone.setZoom(6)
+    zone.setSize(25)
+    zone.setPlace("tl")
+    with shell(host, *login) as session:
+        _, conf = session.run("cat /etc/uhzone.conf")
+    t.check("камера зберегла налаштування зони", "zoom=60" in conf and "size=25" in conf and "place=tl" in conf, conf)
+    time.sleep(camera_zone.SEND_GAP_S)
+    tracker.move(0.1, 0.1)  # the target under the pilot's corner: the camera moves the window aside
+    zone._send_timer.stop()
+    zone._send_target()
+    win = ask().get("win") or [0, 0]
+    t.check("камера відсунула вікно від цілі", win[0] > 600 or win[1] > 300, win)
+    t.admin.cmd("usb yuyv")
+    bridge.encoder_json(host, "/api/v1/pip?enabled=1&swap=1")
+    zone.refresh()
+    t.check(
+        "USB-картинка поміняна місцями зайняла камеру: зона — у вікні станції",
+        zone.mode == "fallback" and not zone.takes_zone() and "у вікні станції" in zone.message,
+        zone.message,
+    )
+    bridge.encoder_json(host, "/api/v1/pip?swap=0")
+    zone.refresh()
+    t.check("USB повернули: зону знову показує камера", zone.mode == "camera", ask())
+    t.admin.cmd("usb вимк")
+    zone.setEnabled(False)
+    t.check("зону вимкнено", ask().get("enabled") is False and zone.mode == "off")
+
+
 def run_ours_picture(t, host, devices, connections, agent, shell, login):
     """10d++. «Картинка» (owner, 2026-12-09): the station's CameraPicture through the real agent: what the camera has,
     live changes, kept on the camera, and the saved look sent again to a camera that lost it."""
@@ -275,27 +384,7 @@ def run_ours_picture(t, host, devices, connections, agent, shell, login):
     log = t.log
     log("10d++. Картинка: яскравість, контраст, насиченість, витримка, мерехтіння, 3DNR, WDR")
 
-    class Bridge:
-        """camera_agent.encoder_json, but read on this thread (the e2e drives the agent by hand)."""
-
-        def runs_ours_at(self, h):
-            return agent.runs_ours_at(h)
-
-        def encoder_json(self, h, path):
-            wait = {"event": threading.Event(), "status": 0, "body": "", "host": h, "at": time.monotonic()}
-            agent._send_encoder(path, wait)
-            end = time.monotonic() + 3
-            while not wait["event"].is_set() and time.monotonic() < end:
-                time.sleep(0.05)
-                agent._read_answers()
-            if not wait["status"]:
-                return None
-            try:
-                data = json.loads(wait["body"] or "{}")
-            except ValueError:
-                return {"httpStatus": wait["status"]}
-            data["httpStatus"] = wait["status"]
-            return data
+    Bridge = lambda: AgentBridge(agent)  # noqa: E731
 
     def ask(path):
         return Bridge().encoder_json(host, path) or {}
@@ -782,6 +871,7 @@ def run_ours(t, host):
         wave = None
     t.check("станція знає хвилю камери: 23 кадри на 720p (≈0,4 с)", wave == 23, wait)
     run_ours_picture(t, host, devices, connections, agent, shell, login)
+    run_ours_zone(t, host, devices, connections, agent, shell, login)
     run_ours_presets(t, devices, connections, agent)
     t.check(
         "агент, картинка й пресети — без жодного перезапуску Waybeam (розмір картинки не змінювався)",
