@@ -35,6 +35,15 @@
   2.1.6 (station only): the encoder bridge is single-flight on the camera (503 «busy» to an overlap), so
   camera_agent queues encoder requests (one in flight per camera, «busy» re-sent ≤5× 150 ms apart, a newer queued one
   with the same path + keys replaces the older): the «Зона» tile's target + «enabled=1» at once never came on before.
+- PC STAYS ON IN FLIGHT (owner 2026-12-10; version 2.1.10; NOT verified on a real sleep/Windows Update restart):
+  pc_power.PcPowerRuntime («pcPower», Main.qml pcHoldActive = connected && !setupMode): keep_awake.PowerHold = ONE
+  shared SetThreadExecutionState holder, reference-counted by name (broadcast = system only, flight = system + display),
+  every call from its own «power-hold» thread; ShutdownBlockReasonCreate «Іде політ» on the main window + a native
+  filter (installed only while flying) answering WM_QUERYENDSESSION with FALSE. A FORCED restart cannot be refused;
+  active hours / pausing updates need admin (HKLM) → not built; power plan (battery, lid) untouched. Restart pending
+  (HKLM …WindowsUpdate\Auto Update\RebootRequired, CBS\RebootPending, read every 60 s) → home banner
+  «homeRestartPending». «Обладнання» → «ПК» line. Recorder events pc-hold/pc-release/pc-restart-refused/pc-ending/
+  pc-restart-pending. Test day: `powercfg /requests` during a flight, display stays on past its timeout.
 - CODE CLEANUP (owner 2026-12-08 «все приймаю» to the 10 audit points; NOT released): merged #436 (CI no longer runs
   the tests twice; unused files/zeroconf gone), #438 (package slimming, tools/slim_package.py: 667 → 398 MB on a copy of
   2.0.65; check map/video/recording/broadcast after the next release), #439 (old release scripts, manual Hardware E2E
