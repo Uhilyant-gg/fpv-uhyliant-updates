@@ -17,6 +17,7 @@ from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 import camera_journal
 import connection_profiles as cp
 import push_video as pv
+import udp_probes
 
 PUSH_FRESH_S = 3.0
 # Read the camera on every periodic check (5 s); it never happens in flight, and the
@@ -163,6 +164,8 @@ class ConnectionsRuntime(QObject):
         self._sdp_folder = sdp_folder
         self._binder = binder
         self._bind_status: dict = {}
+        # «Адреса станції» works by itself (station_reach, owner 2026-12-10 «А»): the router's port, the check, why not.
+        self._reach = None
         self._bound.connect(self._apply_bind)
         self._devices = devices
         self._store = store
@@ -365,7 +368,11 @@ class ConnectionsRuntime(QObject):
         port = self._ensure_push_port(device_id)
         self._bind_status = {"deviceId": device_id, "busy": True, "state": "", "message": "Перевіряю мережу…"}
         self._update_push_statuses()
-        binder = self._binder or (lambda p: pv.bind_this_network(p, pv.Upnp(), pv.public_ip_https, pv.lan_address))
+        binder = self._binder or (
+            self._reach.bind
+            if self._reach is not None
+            else (lambda p: pv.bind_this_network(p, pv.Upnp(), pv.public_ip_https, pv.lan_address))
+        )
 
         def work():
             try:
@@ -540,8 +547,31 @@ class ConnectionsRuntime(QObject):
                 "reason": "" if state in ("available", "checking", "") else str(status.get("label") or ""),
                 "label": self.labelFor(device_id, kind),
             }
+        out["static"] = self._static_link(device_id, statuses.get("static") or {})
         out["video"] = self._video_text(device_id)
         return out
+
+    def _static_link(self, device_id, status) -> dict:
+        """«Адреса станції» in the camera ⚙: the PC's public address and port, and why it cannot work now."""
+        state = status.get("state", "")
+        address = self._addresses.get(device_id, {}).get("static", "")
+        port = self._external_port(self.pushPortFor(device_id))
+        verdict = self._reach.verdict(device_id) if self._reach is not None else {}
+        reason = ""
+        if state not in ("available", "checking", ""):
+            reason = verdict.get("text") or str(status.get("label") or "")
+        return {
+            "address": f"{address}:{port}" if address and port else address,
+            "state": state,
+            "ok": state == "available",
+            "reason": reason,
+            "label": self.labelFor(device_id, "static"),
+            "level": verdict.get("level", ""),
+            "text": verdict.get("text", ""),
+            "short": verdict.get("short", ""),
+            "detail": verdict.get("detail", ""),
+            "blocked": bool(verdict.get("blocked")),
+        }
 
     def _video_text(self, device_id) -> str:
         """«Відео зараз іде: <type> → <where>» for our firmware (the camera pushes to the chosen type only)."""
@@ -608,6 +638,57 @@ class ConnectionsRuntime(QObject):
                 payload = getattr(relay, "forward_payload", payload)
         path = pv.write_sdp(self._sdp_folder, device_id, player_port, addresses.get("pushCodec", "h265"), payload)
         return path.as_uri()
+
+    # --- «Адреса станції» by itself (station_reach) -------------------------------------
+    def set_reach(self, reach):
+        self._reach = reach
+
+    def _external_port(self, port) -> int:
+        return self._reach.external_port(port) if self._reach is not None and port else int(port or 0)
+
+    def static_ports(self) -> dict:
+        """{device id: video port} of the cameras with «Адреса станції» chosen: the ports kept open on the router."""
+        return {
+            d: int(a["pushPort"])
+            for d, a in self._addresses.items()
+            if d in self._statuses and a.get("pushPort") and self._selected.get(d) == "static"
+        }
+
+    def video_arrives(self, device_id) -> bool:
+        return self._video_arrives(device_id)
+
+    def push_port_held(self, device_id) -> bool:
+        """Somebody on this PC listens on the camera's video port now (the pre-flight listener or the relay)."""
+        port = self.pushPortFor(device_id)
+        return bool(port) and (port in self._sockets or device_id in self._relays)
+
+    def adopt_public(self, ip, lan=""):
+        """The station's own check found this PC's public address: every camera without one takes it, nothing is
+        typed (owner 2026-12-10). A camera with «Адреса станції» chosen follows a change by _follow_public (notes, the
+        camera rewritten); an address the pilot typed is never replaced."""
+        if not cp.is_ipv4(ip):
+            return
+        changed = False
+        for device_id in self._statuses:
+            if self._selected.get(device_id) == "static":
+                continue
+            addresses = self._addresses.setdefault(device_id, {})
+            if addresses.get("static") and not self._by_station(addresses):
+                continue
+            if addresses.get("static") == ip:
+                continue
+            addresses.update(static=ip, staticSource="station", lanIp=lan or addresses.get("lanIp", ""))
+            self._ensure_push_port(device_id)
+            changed = True
+        if changed:
+            try:
+                self._store.save(self._addresses)
+            except OSError:
+                pass
+            self._rebuild()
+
+    def reach_changed(self):
+        self._update_push_statuses()
 
     # --- internals -------------------------------------------------------------
     def _devices_changed(self):
@@ -715,10 +796,17 @@ class ConnectionsRuntime(QObject):
         for device_id, statuses in self._statuses.items():
             if "static" not in statuses:
                 continue
-            if statuses["static"]["state"] == "unconfigured":
+            verdict = self._reach.verdict(device_id) if self._reach is not None else {}
+            if statuses["static"]["state"] == "unconfigured" or (
+                statuses["static"]["state"] == "unsupported" and not self._addresses.get(device_id, {}).get("static")
+            ):
                 bind = self._bind_status if self._bind_status.get("deviceId") == device_id else {}
                 label = "визначаю адресу…" if bind.get("busy") else BIND_LABELS.get(bind.get("state"))
-                statuses["static"] = cp.status_entry("unconfigured", None, label)
+                if verdict.get("blocked"):
+                    # Greyed with the reason (owner 2026-12-10): the station knows it cannot work on this network.
+                    statuses["static"] = cp.status_entry("unsupported", None, verdict.get("short"))
+                else:
+                    statuses["static"] = cp.status_entry("unconfigured", None, label)
                 continue
             port = self.pushPortFor(device_id)
             fresh = port and now - self._push_seen.get(port, -1e9) <= PUSH_FRESH_S
@@ -729,11 +817,14 @@ class ConnectionsRuntime(QObject):
             setup = self._setup.get(device_id, {}).get("state")
             bind = self._bind_status.get("state") if self._bind_status.get("deviceId") == device_id else None
             waiting = SETUP_LABELS.get(setup) or BIND_LABELS.get(bind) or "чекає камеру"
-            statuses["static"] = (
-                cp.status_entry("available", None, "камера надсилає")
-                if fresh
-                else cp.status_entry("unavailable", None, waiting)
-            )
+            if not fresh and verdict.get("level") == "warn":
+                waiting = verdict.get("short") or waiting
+            if fresh:
+                statuses["static"] = cp.status_entry("available", None, "камера надсилає")
+            elif verdict.get("blocked"):
+                statuses["static"] = cp.status_entry("unsupported", None, verdict.get("short"))
+            else:
+                statuses["static"] = cp.status_entry("unavailable", None, waiting)
             if fresh:
                 self._note_seen(device_id, "")
         if emit:
@@ -772,11 +863,15 @@ class ConnectionsRuntime(QObject):
                 sock.deleteLater()
 
     def _drain(self, port, sock):
-        payload = None
+        payload, video = None, False
         while sock.hasPendingDatagrams():
             packet = bytes(sock.receiveDatagram(2048).data())
+            if udp_probes.note_probe(packet):
+                continue  # the camera's test packet for «Адреса станції» (station_reach), never video
+            video = True
             payload = pv.rtp_payload_type(packet) or payload
-        self._note_packet(port, payload=payload)
+        if video:
+            self._note_packet(port, payload=payload)
 
     def _close_listeners(self):
         for sock in self._sockets.values():
@@ -1029,7 +1124,7 @@ class ConnectionsRuntime(QObject):
         port = self._ensure_push_port(device_id)
         if self._selected.get(device_id) == "static":
             # A public address not read again yet after the PC changed network is never written (_apply_public).
-            return ("" if self._public_busy else addresses.get("static")), port
+            return ("" if self._public_busy else addresses.get("static")), self._external_port(port)
         if self._selected.get(device_id) == "cloud":
             return (self._wireguard.own_address() if self._wg(device_id) else ""), port
         if self._selected.get(device_id) == "starlink":

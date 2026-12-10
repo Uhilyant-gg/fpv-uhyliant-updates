@@ -1,0 +1,624 @@
+"""«Адреса станції» works by itself (owner, 2026-12-10, option «А»: «доробити, щоб працювало саме»).
+
+With «Адреса станції» the camera sends its video (and the sound in it) to this PC's public IPv4 address. The station:
+
+1. opens the camera's video port on the router itself: UPnP-IGD first, then PCP, then NAT-PMP (where UPnP is
+   missing), for an hour at a time, renewed at half the time; a router that keeps only permanent mappings gets one,
+   and every mapping the station made is given back at exit. A port of another device is never taken.
+2. tells a network where it cannot work: a shared (grey) address from the provider (the router's own address is
+   100.64/10, or not the one the internet sees), two routers one behind the other (the router's address is private),
+   a router that refuses or has UPnP off;
+3. proves it: on the ground the camera (through its SSH, the station's key) sends one small UDP packet to the
+   PC's public address and port, and the station looks whether it came. From the camera in the field (over
+   WireGuard) it is the real way; from the home network the router must turn the packet back (NAT loopback, many
+   cannot): then it is said so, never as a failure. Video arriving on «Адреса станції» is a proof too.
+   An outside echo through the uh-meet rendezvous is not possible: a Cloudflare Worker cannot send UDP.
+4. looks again when this PC changes network (wireguard_hub.networkChanged), every 10 minutes and at each renewal.
+
+What is wrong is said in simple Ukrainian in «Зв’язок» and in the camera's ⚙ «Тип підключення» (greyed with the
+reason). The pilot still chooses the type: the station never switches by itself.
+"""
+
+from __future__ import annotations
+
+import ipaddress
+import secrets
+import threading
+import time
+
+from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
+
+import nat_pmp
+import push_video as pv
+from udp_probes import PROBES, note_probe  # noqa: F401 - note_probe: connections_runtime's listener
+
+TICK_MS = 5000
+CHECK_EVERY_S = 600.0
+CHECK_IDLE_S = 1800.0  # no camera has «Адреса станції» chosen: only whether it could work
+LEASE_S = 3600
+TEST_LEASE_S = 120
+PROOF_OK_EVERY_S = 600.0
+PROOF_BAD_EVERY_S = 60.0
+PROOF_UNKNOWN_EVERY_S = 300.0
+PROOF_WAIT_S = 2.5
+CLOSE_WAIT_S = 4.0
+
+METHODS = {"upnp": "UPnP", "pcp": "PCP", "natpmp": "NAT-PMP"}
+# States of this PC's network for «Адреса станції».
+WORKS = ("public", "open")
+NEVER = ("no-internet", "cgnat", "double-nat", "mismatch")
+NO_PORT = ("refused", "conflict", "no-upnp")
+
+# (short words for a chip / the flight bar, the whole reason).
+NET_TEXT = {
+    "public": ("біла адреса ПК", "ПК має білу адресу {ip}: камера шле відео прямо сюди, роутер не потрібен."),
+    "open": (
+        "порт відкрито ({method})",
+        "Роутер сам відкрив порт {port} ({method}): камера шле відео на {ip}:{port}. Станція тримає порт відкритим і"
+        " закриє його при виході.",
+    ),
+    "cgnat": (
+        "сіра адреса провайдера",
+        "Сіра адреса від провайдера (Starlink/SIM) — «Адреса станції» не працюватиме, виберіть WireGuard.",
+    ),
+    "double-nat": (
+        "два роутери (подвійний NAT)",
+        "Два роутери один за одним (подвійний NAT): порт відкривається лише на ближньому — «Адреса станції» не"
+        " працюватиме. Виберіть WireGuard або переведіть модем провайдера в режим моста.",
+    ),
+    "mismatch": (
+        "сіра адреса або VPN",
+        "Роутер має адресу {router}, а інтернет бачить {ip}: сіра адреса провайдера або увімкнено VPN — «Адреса"
+        " станції» не працюватиме. Вимкніть VPN або виберіть WireGuard.",
+    ),
+    "refused": (
+        "роутер не відкрив порт",
+        "Роутер не дозволяє відкрити порт — увімкніть UPnP у налаштуваннях роутера або виберіть WireGuard.",
+    ),
+    "conflict": (
+        "порт {port} зайнятий",
+        "Роутер уже віддав порт {port} іншому пристрою ({holder}) — звільніть його в налаштуваннях роутера або"
+        " виберіть WireGuard.",
+    ),
+    "no-upnp": (
+        "UPnP вимкнено",
+        "Роутер не дозволяє відкрити порт (UPnP вимкнено) — увімкніть UPnP у налаштуваннях роутера або виберіть"
+        " WireGuard.",
+    ),
+    "no-internet": ("немає інтернету", "На ПК немає інтернету — «Адреса станції» не працює."),
+}
+PROOF_TEXT = {
+    "ok": ("перевірено ✓", "Перевірено: пакет з камери дійшов на {ip}:{port}."),
+    "manual": (
+        "порт відкрито вручну ✓",
+        "Роутер сам порт не відкрив, але його відкрито вручну: пакет з камери дійшов на {ip}:{port}.",
+    ),
+    "video": ("відео надходить ✓", "Відео з камери надходить на {ip}:{port}."),
+    "hairpin": (
+        "вдома не перевірити",
+        "Порт відкрито, але з домашньої мережі роутер не повертає пакети на свою ж адресу (немає «NAT loopback»)."
+        " Вдома виберіть «Локальна мережа»; з SIM/Starlink на дроні «Адреса станції» має працювати.",
+    ),
+    "blocked": (
+        "камера не достукується",
+        "Порт відкрито, але камера не достукується: її пакет не дійшов на {ip}:{port}. Роутер не пересилає порт або"
+        " його блокує брандмауер — виберіть WireGuard.",
+    ),
+}
+
+
+def default_gateway() -> str:
+    """This PC's router (Windows: the best route's next hop), or "" when unknown."""
+    try:
+        from wireguard_hub import _gateway
+
+        return _gateway().split("/")[0]
+    except Exception:  # noqa: BLE001 - no gateway known: no NAT-PMP/PCP
+        return ""
+
+
+# --- the router ----------------------------------------------------------------------------------------------------
+class PortOpener:
+    """UPnP-IGD, then PCP, then NAT-PMP: whichever the router speaks."""
+
+    def __init__(self, upnp, lan: str, gateway: str = "", natpmp=None, pcp=None):
+        self.upnp = upnp
+        self.lan = lan
+        self.natpmp = natpmp if natpmp is not None else (nat_pmp.NatPmp(gateway) if gateway else None)
+        self.pcp = pcp if pcp is not None else (nat_pmp.Pcp(gateway, lan) if gateway and lan else None)
+        self._pmp_answered: bool | None = None
+
+    def router_ip(self) -> str:
+        """The router's own internet address (UPnP, else NAT-PMP), "" when the router does not tell."""
+        ip = self.upnp.external_ip()
+        if not ip and self.natpmp is not None:
+            ip = self.natpmp.external_ip()
+            self._pmp_answered = bool(ip) or self._pmp_answered
+        return ip
+
+    def open(self, port: int, lease: int) -> dict:
+        """{ok, method, lease, externalPort, answered, code, holder}."""
+        answered, code, holder = False, 0, ""
+        if self.upnp.found():
+            result = self.upnp.add(port, self.lan, lease)
+            if result.get("ok"):
+                return {"ok": True, "method": "upnp", "lease": result["lease"], "externalPort": int(port)}
+            answered, code, holder = bool(result.get("answered")), result.get("code", 0), result.get("holder", "")
+        lifetime = lease or LEASE_S
+        try_natpmp = self.natpmp is not None
+        if self.pcp is not None:
+            result = self.pcp.map_udp(port, lifetime)
+            if result.get("ok"):
+                return {
+                    "ok": True,
+                    "method": "pcp",
+                    "lease": result.get("lifetime", lifetime),
+                    "externalPort": result.get("externalPort") or int(port),
+                }
+            if not result.get("answered"):
+                try_natpmp = try_natpmp and self._pmp_answered is True  # the same router port: silent for both
+            elif result.get("code") != nat_pmp.PCP_UNSUPP_VERSION:
+                answered, code = True, code or result.get("code", 0)
+                try_natpmp = False
+        if try_natpmp:
+            result = self.natpmp.map_udp(port, lifetime)
+            if result.get("ok"):
+                return {
+                    "ok": True,
+                    "method": "natpmp",
+                    "lease": result.get("lifetime", lifetime),
+                    "externalPort": result.get("externalPort") or int(port),
+                }
+            if result.get("answered"):
+                answered, code = True, code or result.get("code", 0)
+        return {"ok": False, "method": "", "answered": answered, "code": code, "holder": holder}
+
+    def close(self, port: int, method: str) -> bool:
+        try:
+            if method == "upnp":
+                return self.upnp.remove(port)
+            if method == "pcp" and self.pcp is not None:
+                return self.pcp.unmap(port)
+            if method == "natpmp" and self.natpmp is not None:
+                return self.natpmp.unmap(port)
+        except OSError:
+            return False
+        return False
+
+
+def default_opener(lan: str):
+    return PortOpener(pv.Upnp(), lan, default_gateway())
+
+
+def router_state(router: str, seen: str) -> str:
+    """'' when the router's address is this network's public one (or unknown), else why it is not."""
+    if not router:
+        return ""
+    try:
+        address = ipaddress.IPv4Address(router)
+    except ValueError:
+        return ""
+    if address in pv.CGNAT:
+        return "cgnat"
+    if address.is_private:
+        return "double-nat"
+    if not pv.is_public_ipv4(router):
+        return "cgnat"
+    return "mismatch" if router != seen else ""
+
+
+def assess(ports, opener, public_ip, lan: str, test_port: int, clock=time.monotonic, lease=LEASE_S) -> dict:
+    """This PC's network for «Адреса станції»: {state, publicIp, routerIp, lanIp, method, code, holder, maps, at}.
+
+    The ``ports`` wanted (cameras with «Адреса станції» chosen) are opened and kept; with none, ``test_port`` is
+    opened for a short time and given back at once: only to learn whether the router lets the station do it."""
+    seen = ""
+    try:
+        seen = public_ip() or ""
+    except Exception:  # noqa: BLE001 - no answer = no internet
+        seen = ""
+    net = {"publicIp": seen, "routerIp": "", "lanIp": lan, "method": "", "code": 0, "holder": "", "maps": {}}
+    net["at"] = clock()
+    if not seen:
+        return {**net, "state": "no-internet"}
+    if lan and lan == seen:
+        return {**net, "state": "public"}
+    router = opener.router_ip() if opener is not None else ""
+    net["routerIp"] = router
+    blocked = router_state(router, seen)
+    if blocked:
+        return {**net, "state": blocked}
+    if opener is None or not lan:
+        return {**net, "state": "no-upnp"}
+    wanted = sorted({int(p) for p in ports if p})
+    first = None
+    for port in wanted or [int(test_port)]:
+        result = opener.open(port, lease if wanted else TEST_LEASE_S)
+        first = first or result
+        if result.get("ok"):
+            if wanted:
+                net["maps"][port] = {**result, "at": clock(), "lan": lan}
+            else:
+                opener.close(port, result["method"])
+            first = result if not first.get("ok") else first
+    if first and first.get("ok"):
+        return {**net, "state": "open", "method": first["method"]}
+    state = "no-upnp"
+    if first and first.get("answered"):
+        state = "conflict" if first.get("code") == pv.CONFLICT else "refused"
+    return {**net, "state": state, "code": (first or {}).get("code", 0), "holder": (first or {}).get("holder", "")}
+
+
+def run_proof(send, host, address, port, wait_s=PROOF_WAIT_S, probes=PROBES, sleep=time.sleep) -> str:
+    """'ok' (arrived) / 'lost' (sent, not arrived) / 'unknown' (the camera could not send)."""
+    nonce = secrets.token_hex(6)
+    probes.expect(nonce)
+    try:
+        try:
+            sent = send(host, address, port, nonce)
+        except Exception:  # noqa: BLE001 - the camera could not be asked
+            sent = False
+        if not sent:
+            return "unknown"
+        end = time.monotonic() + wait_s
+        while time.monotonic() < end:
+            if probes.arrived(nonce):
+                return "ok"
+            sleep(0.05)
+        return "ok" if probes.arrived(nonce) else "lost"
+    finally:
+        probes.forget(nonce)
+
+
+def _fmt(text: str, **values) -> str:
+    return text.format(**{k: (v if v not in (None, "") else "—") for k, v in values.items()})
+
+
+class StationReach(QObject):
+    changed = Signal()
+    _assessed = Signal(object)
+    _proved = Signal(str, object)
+
+    def __init__(
+        self,
+        connections,
+        devices,
+        send_probe=None,
+        make_opener=default_opener,
+        public_ip=pv.public_ip_https,
+        lan_ip=pv.lan_address,
+        clock=time.monotonic,
+        run_async=True,
+        timer=True,
+    ):
+        super().__init__()
+        self._connections = connections
+        self._devices = devices
+        self._send = send_probe
+        self._make_opener = make_opener
+        self._public_ip = public_ip
+        self._lan_ip = lan_ip
+        self._clock = clock
+        self._run_async = run_async
+        self._router_lock = threading.Lock()
+        self._net: dict = {}
+        self._opener = None
+        self._maps: dict[int, dict] = {}  # every port the station opened on the router (closed at exit)
+        self._assessed_ports: frozenset = frozenset()
+        self._busy = False
+        self._dirty = True
+        self._flying = False
+        self._proof: dict[str, dict] = {}
+        self._proof_busy = False
+        self._revision = 0
+        self._closed = False
+        self._assessed.connect(self._apply)
+        self._proved.connect(self._apply_proof)
+        self._timer = QTimer(self)
+        self._timer.setInterval(TICK_MS)
+        self._timer.timeout.connect(self.tick)
+        if timer:
+            self._timer.start()
+            QTimer.singleShot(1500, self.tick)
+
+    # --- for QML -----------------------------------------------------------------------------------------------
+    @Property(int, notify=changed)
+    def revision(self):
+        return self._revision
+
+    @Property("QVariantMap", notify=changed)
+    def network(self):
+        net = {k: v for k, v in self._net.items() if k not in ("maps", "opener")}
+        if net:
+            short, text = self._net_words(self._net.get("state", ""), next(iter(self._maps), 0))
+            net.update(short=short, text=text)
+        return net
+
+    @Slot(str, result="QVariantMap")
+    def verdictFor(self, device_id):
+        return self.verdict(device_id)
+
+    @Slot(bool)
+    def setFlying(self, flying):
+        self._flying = bool(flying)
+
+    @Slot()
+    def networkChanged(self):
+        """This PC moved to another network: the old router's mappings are not ours to keep (that router is gone);
+        everything is looked at again now."""
+        self._dirty = True
+        self._maps = {}
+        self._proof = {}
+        self.tick()
+
+    # --- used by connections_runtime -----------------------------------------------------------------------------
+    def external_port(self, port: int) -> int:
+        """The router's port the camera sends to (PCP/NAT-PMP may give another one than asked)."""
+        mapped = self._maps.get(int(port or 0))
+        return int(mapped.get("externalPort") or port) if mapped else int(port or 0)
+
+    def bind(self, port: int) -> dict:
+        """«Визначити адресу» for one camera (connections_runtime's binder, in its worker thread): the network is
+        checked and ``port`` opened and kept. The old bind_this_network answer: ready / manual / grey / no-internet."""
+        ports = set(self._wanted().values()) | {int(port)}
+        net = self._assess(ports)
+        self._assessed.emit(net)
+        state = net.get("state", "")
+        legacy = (
+            "ready"
+            if state in WORKS
+            else ("manual" if state in NO_PORT else ("no-internet" if state == "no-internet" else "grey"))
+        )
+        return {
+            "state": legacy,
+            "publicIp": net.get("publicIp", ""),
+            "routerIp": net.get("routerIp", ""),
+            "lanIp": net.get("lanIp", ""),
+            "port": int(port),
+            "forwarded": int(port) in net.get("maps", {}),
+            "message": self._net_words(state, port)[1],
+        }
+
+    def verdict(self, device_id) -> dict:
+        """{level: ok|warn|bad|checking, blocked, short, text, detail, publicIp, port, method}."""
+        port = self._port(device_id)
+        net = self._net
+        state = net.get("state", "")
+        ip = net.get("publicIp", "")
+        external = self.external_port(port)
+        out = {"publicIp": ip, "port": external, "method": net.get("method", ""), "state": state}
+        if not net:
+            return {
+                **out,
+                "level": "checking",
+                "blocked": False,
+                "short": "перевіряю мережу…",
+                "text": "",
+                "detail": "",
+            }
+        short, text = self._net_words(state, port)
+        out["detail"] = self._detail(port)
+        proof = self._proof.get(device_id, {})
+        proved = proof.get("state")
+        if self._video_arrives(device_id):
+            proved = "video"
+        if proved in ("ok", "video") and state not in ("no-internet",):
+            key = "manual" if state in NO_PORT + ("double-nat",) and proved == "ok" else proved
+            words = PROOF_TEXT[key]
+            return {
+                **out,
+                "level": "ok",
+                "blocked": False,
+                "short": words[0],
+                "text": _fmt(words[1], ip=ip, port=external),
+            }
+        if state in NEVER or state in NO_PORT:
+            return {**out, "level": "bad", "blocked": True, "short": short, "text": text}
+        if proved == "lost" and proof.get("where") == "outside":
+            words = PROOF_TEXT["blocked"]
+            return {
+                **out,
+                "level": "bad",
+                "blocked": True,
+                "short": words[0],
+                "text": _fmt(words[1], ip=ip, port=external),
+            }
+        if proved == "lost":
+            words = PROOF_TEXT["hairpin"]
+            return {**out, "level": "warn", "blocked": False, "short": words[0], "text": words[1]}
+        return {**out, "level": "ok", "blocked": False, "short": short, "text": text}
+
+    # --- the work ----------------------------------------------------------------------------------------------
+    def _net_words(self, state, port):
+        net = self._net
+        short, text = NET_TEXT.get(state, ("", ""))
+        values = {
+            "ip": net.get("publicIp", ""),
+            "router": net.get("routerIp", ""),
+            "port": self.external_port(port) if port else "",
+            "method": METHODS.get(net.get("method", ""), ""),
+            "holder": net.get("holder", ""),
+        }
+        return _fmt(short, **values), _fmt(text, **values)
+
+    def _detail(self, port) -> str:
+        mapped = self._maps.get(int(port or 0))
+        if not mapped:
+            return ""
+        method = METHODS.get(mapped.get("method", ""), "")
+        lease = int(mapped.get("lease") or 0)
+        every = min(CHECK_EVERY_S, lease / 2) if lease else CHECK_EVERY_S
+        when = f"оновлюю кожні {max(1, round(every / 60))} хв" + (
+            "" if lease else " (роутер дає лише постійний — закрию при виході)"
+        )
+        return f"порт {mapped.get('externalPort', port)} відкрито ({method}) · {when}"
+
+    def _port(self, device_id) -> int:
+        try:
+            return int(self._connections.pushPortFor(device_id) or 0)
+        except Exception:  # noqa: BLE001
+            return 0
+
+    def _video_arrives(self, device_id) -> bool:
+        selected = (getattr(self._connections, "selected", {}) or {}).get(device_id)
+        if selected != "static":
+            return False
+        arrives = getattr(self._connections, "video_arrives", None)
+        return bool(arrives and arrives(device_id))
+
+    def _wanted(self) -> dict:
+        ports = getattr(self._connections, "static_ports", None)
+        return dict(ports()) if ports else {}
+
+    def _assess(self, ports) -> dict:
+        with self._router_lock:
+            if self._closed:
+                return dict(self._net)
+            try:
+                lan = self._lan_ip() or ""
+            except Exception:  # noqa: BLE001
+                lan = ""
+            opener = None
+            try:
+                opener = self._make_opener(lan) if lan else None
+            except Exception:  # noqa: BLE001
+                opener = None
+            test = next(iter(sorted(ports)), 0) or pv.BASE_PORT
+            try:
+                net = assess(ports, opener, self._public_ip, lan, test, clock=self._clock)
+            except Exception:  # noqa: BLE001 - a broken router answer is «no UPnP», never a crash
+                net = {"state": "no-upnp", "publicIp": "", "lanIp": lan, "maps": {}, "at": self._clock()}
+            net["opener"] = opener
+            net["ports"] = frozenset(ports)
+            return net
+
+    def _due(self) -> bool:
+        if not self._net or self._dirty:
+            return True
+        age = self._clock() - self._net.get("at", -1e9)
+        renew = [int(m.get("lease") or 0) / 2 for m in self._maps.values() if m.get("lease")]
+        wanted = frozenset(self._wanted().values())
+        if age >= min([CHECK_EVERY_S if wanted else CHECK_IDLE_S] + renew):
+            return True
+        return wanted != self._assessed_ports and self._net.get("state") not in NEVER
+
+    @Slot()
+    def tick(self):
+        if self._closed:
+            return
+        if not (getattr(self._connections, "statuses", None) or {}):
+            return  # no camera on the home screen: nothing to look at
+        if not self._busy and self._due():
+            self._busy = True
+            self._dirty = False
+            ports = set(self._wanted().values())
+
+            def work():
+                self._assessed.emit(self._assess(ports))
+
+            self._start(work, "station-reach")
+        self._prove_next()
+
+    def _start(self, work, name):
+        if self._run_async:
+            threading.Thread(target=work, name=name, daemon=True).start()
+        else:
+            work()
+
+    def _apply(self, net):
+        net = dict(net or {})
+        if not net:
+            self._busy = False
+            return
+        self._busy = False
+        before = self._net.get("publicIp")
+        self._opener = net.pop("opener", None) or self._opener
+        self._assessed_ports = net.pop("ports", frozenset())
+        for port, mapped in (net.get("maps") or {}).items():
+            self._maps[int(port)] = {**mapped, "opener": self._opener}
+        self._net = net
+        if before and before != net.get("publicIp"):
+            self._proof = {}
+        ip = net.get("publicIp", "")
+        adopt = getattr(self._connections, "adopt_public", None)
+        if ip and adopt is not None:
+            adopt(ip, net.get("lanIp", ""))
+        self._emit()
+
+    def _emit(self):
+        self._revision += 1
+        self.changed.emit()
+        refresh = getattr(self._connections, "reach_changed", None)
+        if refresh is not None:
+            refresh()
+
+    # --- the camera's test packet ------------------------------------------------------------------------------
+    def _prove_next(self):
+        if self._send is None or self._flying or self._proof_busy or not self._net:
+            return
+        net = self._net
+        ip = net.get("publicIp", "")
+        if not ip or net.get("state") in NEVER:
+            return
+        selected = getattr(self._connections, "selected", {}) or {}
+        active = getattr(self._devices, "activeId", "") or ""
+        candidates = [d for d, kind in selected.items() if kind == "static"] + ([active] if active else [])
+        for device_id in dict.fromkeys(candidates):
+            proof = self._proof.get(device_id, {})
+            every = {"ok": PROOF_OK_EVERY_S, "lost": PROOF_BAD_EVERY_S}.get(proof.get("state"), PROOF_UNKNOWN_EVERY_S)
+            if proof and self._clock() - proof.get("at", -1e9) < every:
+                continue
+            held = getattr(self._connections, "push_port_held", None)
+            if held is not None and not held(device_id):
+                continue  # nobody listens on the video port: the packet could not be seen
+            host = self._connections.control_host(device_id)
+            port = self._port(device_id)
+            if not host or not port:
+                continue
+            statuses = (getattr(self._connections, "statuses", {}) or {}).get(device_id, {})
+            where = "lan" if statuses.get("local", {}).get("state") == "available" else "outside"
+            external = self.external_port(port)
+            self._proof_busy = True
+
+            def work(device_id=device_id, host=host, external=external, where=where):
+                result = run_proof(self._send, host, ip, external, wait_s=PROOF_WAIT_S)
+                self._proved.emit(device_id, {"state": result, "where": where, "ip": ip, "port": external})
+
+            self._start(work, "station-reach-proof")
+            return
+
+    def _apply_proof(self, device_id, result):
+        self._proof_busy = False
+        result = dict(result or {})
+        if result.get("ip") != self._net.get("publicIp"):
+            return  # the PC moved meanwhile: looked at again
+        if result.get("state") == "unknown" and self._proof.get(device_id, {}).get("state") in ("ok", "lost"):
+            result["state"] = self._proof[device_id]["state"]  # a camera that could not send now changes nothing
+        result["at"] = self._clock()
+        old = self._proof.get(device_id, {}).get("state")
+        self._proof[device_id] = result
+        if old != result.get("state"):
+            self._emit()
+
+    # --- at exit -------------------------------------------------------------------------------------------------
+    def close_all(self) -> int:
+        """Every port the station opened on the router is given back; the number closed."""
+        closed = 0
+        with self._router_lock:
+            self._closed = True
+            for port, mapped in list(self._maps.items()):
+                opener = mapped.get("opener") or self._opener
+                if opener is not None and opener.close(port, mapped.get("method", "")):
+                    closed += 1
+            self._maps = {}
+        return closed
+
+    @Slot()
+    def shutdown(self):
+        self._timer.stop()
+        if not self._maps:
+            self._closed = True
+            return
+        worker = threading.Thread(target=self.close_all, name="station-reach-close", daemon=True)
+        worker.start()
+        worker.join(CLOSE_WAIT_S)
