@@ -9,6 +9,7 @@ from PySide6.QtCore import QCoreApplication, QObject, Property, QThread, QTimer,
 from pymavlink import mavutil
 
 from app_paths import ACCOUNT_DATA as DATA  # noqa: E402
+from fc_switches import ardupilot_switches, is_switch_param  # noqa: E402
 
 DEFAULT_ENDPOINT = "udpin:0.0.0.0:14550"
 HEARTBEAT_TIMEOUT = 3.0
@@ -120,6 +121,7 @@ class MavlinkWorker(QThread):
         self._window = deque()
         self._last_packet = 0.0
         self._vehicle = None
+        self._switch_params = {}  # FLTMODE_CH / RCn_OPTION as they went by (fc_switches)
 
     def stop(self):
         self._stop.set()
@@ -273,6 +275,10 @@ class MavlinkWorker(QThread):
             name = str(getattr(msg, "param_id", "") or "").split("\x00")[0]
             field = BATTERY_PARAMS.get(name)
             value = _num(getattr(msg, "param_value", None))
+            if is_switch_param(name) and value is not None and math.isfinite(value):
+                # Which switch is ARM / the mode switch: the «Пульт» never puts a station action on it.
+                self._switch_params[name] = int(value)
+                self._emit(fcSwitches=ardupilot_switches(self._switch_params))
             if field and value is not None and math.isfinite(value) and value > 0:
                 self._emit(**{field: value})
         elif kind == "SYS_STATUS":

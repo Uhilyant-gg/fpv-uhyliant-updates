@@ -86,3 +86,30 @@ def test_old_firmware_and_no_camera():
     night, calls = make(host="")
     night.setNight(True)
     assert calls == [] and night.message == "Камера не на зв’язку"
+
+
+def test_the_camera_settings_window_picks_its_camera():
+    """«День / Ніч / Клацнути» moved to the camera ⚙ (owner 2026-12-10): that camera, also with none flown."""
+    seen = []
+
+    class Hosts:
+        def control_host(self, camera):
+            seen.append(camera)
+            return "10.0.0.7" if camera == "other" else ""
+
+    class NoneFlown:
+        activeId = ""
+
+    calls = []
+    night = CameraNight(
+        NoneFlown(),
+        Hosts(),
+        lambda h, p: calls.append((h, p)) or {"state": "applied"},
+        Camera(),
+        run_async=False,
+        sleep=lambda s: None,
+    )
+    night.setNightFor("other", True)
+    assert seen == ["other"] and calls == [("10.0.0.7", "/night/on")] and night.mode == "night"
+    night.unstickFor("other")
+    assert night.mode == "day"

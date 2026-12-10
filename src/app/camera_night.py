@@ -68,6 +68,16 @@ class CameraNight(QObject):
     def unstick(self):
         self._run(UNSTICK, unstick=True)
 
+    # The camera ⚙ («Налаштування камери», owner 2026-12-10: «День / Ніч / Клацнути» moved there from «Пульт»): that
+    # camera, not only the one flown (with none flown the agent follows the ⚙'s camera, cameraAgent.watchFor).
+    @Slot(str, bool)
+    def setNightFor(self, camera, night):
+        self._run((bool(night),), camera=str(camera or ""))
+
+    @Slot(str)
+    def unstickFor(self, camera):
+        self._run(UNSTICK, unstick=True, camera=str(camera or ""))
+
     def _mono(self, host, night) -> str:
         """The ISP's colour-to-grey after the filter: "ok" (the camera says it is so now), "unsupported" (an image
         without it: no «mono» in the answer, or no picture module at all), "failed" (no answer / another state)."""
@@ -100,10 +110,10 @@ class CameraNight(QObject):
             "failed": "День: шторка на місці, але колір камера не повернула",
         }[mono]
 
-    def _run(self, steps, unstick=False):
+    def _run(self, steps, unstick=False, camera=""):
         if self._busy:
             return
-        camera = getattr(self._devices, "activeId", "") or ""
+        camera = camera or getattr(self._devices, "activeId", "") or ""
         host = self._connections.control_host(camera) if camera else ""
         if not host:
             self._message = "Камера не на зв’язку"

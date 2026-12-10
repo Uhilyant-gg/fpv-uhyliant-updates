@@ -54,6 +54,8 @@ NORMALIZED_FIELDS = (
     "fcLowVolt",
     "fcLowMah",
     "fcCapacityMah",
+    # Which radio switch is the controller's ARM / a flight mode (fc_switches): the «Пульт» never takes those.
+    "fcSwitches",
     "health",
     "ages",
     "freshness",
