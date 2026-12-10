@@ -55,6 +55,20 @@ class OnboardingTests(unittest.TestCase):
         r = ControllerOnboarding(None, self.store).refresh()
         self.assertEqual((r["health"], r["restored"]), ("unknown", False))
 
+    def test_radio_through_our_script_needs_no_calibration(self):
+        # «Тести 2.1.13» item 13: CRSF control through the camera worked, «Пульт» stayed amber «Налаштуйте його».
+        class ScriptSource(LiveSource):
+            def poll(self):
+                return [dict(row, via="script") for row in super().poll()]
+
+        r = ControllerOnboarding(ScriptSource(), self.store, Clock()).refresh()
+        self.assertEqual((r["health"], r["reasonCode"]), ("ready", "controller-script-ready"))
+        self.assertEqual(r["safeActions"], [])
+        broken = ScriptSource()
+        broken.frames[0] = []
+        r = ControllerOnboarding(broken, self.store, Clock()).refresh()
+        self.assertNotEqual(r["health"], "ready")
+
     def test_new_controller_needs_calibration(self):
         r = self.flow.refresh()
         self.assertEqual((r["health"], r["reasonCode"]), ("attention", "controller-profile-unavailable"))

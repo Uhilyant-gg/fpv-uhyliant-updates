@@ -28,6 +28,7 @@ ZONE_ID = "zone"
 ZOOM_MAX = 8.0  # the wheel zoom of the main video and of a window
 # Pseudo-streams: windows of the station's own, nothing to play for them.
 OWN_IDS = (MAP_ID,)
+MAX_CLOSED = 16  # closed windows whose place is kept (per camera)
 # Windows never lie over each other (owner's rule, 2026-12-07: «вікна ніколи не накладаються»): window_layout.py
 # places them: a drop snaps to edges and neighbours, covered windows move aside. The «Розкладки вікон» panel and its
 # «Вільне розміщення» are gone (owner, 2026-12-09: «просто прибери вікно і все»).
@@ -325,7 +326,22 @@ class ExtraWindowsRuntime(QObject):
     # --- actions ----------------------------------------------------------------
     @Slot(str, result=int)
     def open(self, stream_id):
-        return self._open(stream_id, None)
+        """The pilot opens a window: where it stood when it was closed last (also across a restart; «Тести 2.1.13»
+        item 18: the map came back in the default corner), else the first free place."""
+        was = self._camera_data().get("closed")
+        item = was.get(stream_id) if isinstance(was, dict) else None
+        place = None
+        if isinstance(item, dict):
+            try:
+                place = (float(item["x"]), float(item["y"]), float(item["w"]))
+            except (KeyError, TypeError, ValueError):
+                place = None
+        index = self._open(stream_id, place)
+        if place is not None and index >= 0 and item.get("detached") is True and not self._slots[index]["detached"]:
+            self._slots[index]["detached"] = True
+            self._remember()
+            self.changed.emit()
+        return index
 
     def _open(self, stream_id, place):
         if not stream_id or stream_id == ZONE_ID or stream_id == self._primary_id():
@@ -349,7 +365,19 @@ class ExtraWindowsRuntime(QObject):
 
     @Slot(int)
     def close(self, index):
-        """The pilot closed a window: the next start opens the others only."""
+        """The pilot closed a window: the next start opens the others only; its place is kept for when it opens again."""
+        if 0 <= index < MAX_WINDOWS and self._slots[index]["open"]:
+            slot = self._slots[index]
+            entry = self._camera_data()
+            closed = entry.get("closed") if isinstance(entry.get("closed"), dict) else {}
+            closed[slot["streamId"]] = {
+                "x": slot["x"],
+                "y": slot["y"],
+                "w": slot["w"],
+                "detached": bool(slot["detached"]),
+            }
+            entry["closed"] = dict(list(closed.items())[-MAX_CLOSED:])
+            self._write_camera(entry)
         self._close(index)
         self._remember()
 

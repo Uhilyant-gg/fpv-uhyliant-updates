@@ -208,7 +208,80 @@ def test_a_restart_no_agent_told_is_seen_by_the_boot_time_once_for_both_addresse
             {"host": HOST, "restarted": True, "reason": "watchdog", "uptimeS": 20, "unseen": True, "expected": False},
         )
     ]
-    assert not list(reports.folder.glob("*.json"))  # no «Камера зникла» report: it was never seen gone
+    # No «Камера зникла» (it was never seen gone), but «Камера перезапустилась» with the reason («Тести 2.1.13» п. 2).
+    report = read_report(reports)
+    assert report["kind"] == "camera-restart" and report["problem"] is True
+    assert "сторожовий таймер" in report["summary"] and report["reason"] == "watchdog"
+
+
+def test_a_restart_while_the_station_was_closed_is_in_the_reports_at_the_next_start(tmp_path, monkeypatch):
+    # «Тести 2.1.13» item 2: the station closed, Uhiles 0.2.20 restarted the camera after 3 min without it, the station
+    # started again and found the camera: «Звіти» said nothing.
+    boots = tmp_path / "camera-boots.json"
+    wall = Clock()
+    wall.t = 1_000_000.0
+    lastboot = "format=1\nreason=guard\n---\nno station for 189 s: reboot"
+    clock = Clock()
+    monkeypatch.setattr(camera_pace, "clock", clock)
+    reports = StationReports(tmp_path / "reports", tmp_path / "crash", wall=wall)
+
+    def box_now():
+        return CameraBlackBox(
+            reports,
+            lambda host: FakeSession(lastboot=lastboot),
+            knock=lambda h: True,
+            run_async=False,
+            clock=clock,
+            boots_file=boots,
+            wall=wall,
+        )
+
+    first = box_now()
+    camera_pace.note_uptime(HOST, 600)
+    first.tick()
+    assert boots.is_file() and not list(reports.folder.glob("*.json"))
+    # The station closes; 5 min later it starts again (a new process: camera_pace forgot), the camera up 100 s.
+    camera_pace.reset()
+    wall.t += 300
+    clock.t = 50.0
+    told = []
+    second = box_now()
+    second.cameraEvent.connect(lambda kind, data: told.append(kind))
+    camera_pace.note_uptime(HOST, 100)
+    second.tick()
+    report = read_report(reports)
+    assert report["kind"] == "camera-restart" and report["unwatched"] is True and report["reason"] == "guard"
+    assert "поки станцію було закрито" in report["summary"] and "станції не було 3 хв" in report["summary"]
+    assert report["problem"] is False  # planned by the camera
+    assert told == []  # no flight of this run to tell
+    # The same boot at a third start: nothing new.
+    camera_pace.reset()
+    wall.t += 60
+    third = box_now()
+    camera_pace.note_uptime(HOST, 160)
+    third.tick()
+    assert len(list(reports.folder.glob("*.json"))) == 1
+
+
+def test_a_restart_whose_reason_cannot_be_read_is_still_reported(tmp_path, monkeypatch):
+    class Refused:
+        def __enter__(self):
+            raise OSError("no login")
+
+        def __exit__(self, *exc):
+            return False
+
+    clock = Clock()
+    monkeypatch.setattr(camera_pace, "clock", clock)
+    reports = StationReports(tmp_path / "reports", tmp_path / "crash")
+    box = CameraBlackBox(reports, lambda host: Refused(), knock=lambda h: True, run_async=False, clock=clock)
+    camera_pace.note_uptime(HOST, 300)
+    box.tick()
+    clock.t += 60
+    camera_pace.note_uptime(HOST, 5)
+    box.tick()
+    report = read_report(reports)
+    assert "причину прочитати не вдалося (OSError)" in report["summary"] and report["problem"] is True
 
 
 def test_a_restart_after_the_stations_reboot_is_expected(tmp_path, monkeypatch):

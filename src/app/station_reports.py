@@ -30,6 +30,7 @@ TITLES = {
     "crash": "Збій програми",
     "group-create": "Не вдалося створити групу",
     "camera-lost": "Камера зникла",
+    "camera-restart": "Камера перезапустилась",
 }
 CRASH_KINDS = {
     "error": "помилка в програмі",
