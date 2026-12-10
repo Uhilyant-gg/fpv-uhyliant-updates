@@ -13,6 +13,8 @@ import re
 
 # Our own firmware (fpv-uhyliant-firmware, docs/OWN_FIRMWARE_PLAN_UA.md) per chip, from that repository's Releases.
 OWN = {
+    # v0.2.18 (2026-12-10): «Зона» drawn several times cheaper (same pixels), settings written to flash only after
+    # 1.5 s without a change (fw#43).
     # v0.2.17 (2026-12-10): «Зона» = one camera window only while a target is picked, flush in one of 4 corners, never
     # moves by itself; refreshed every frame, RGB565 dithering, roiOn in the status (fw#42).
     # v0.2.16 (2026-12-10): «Зона» window shows the picture (GetBuf's own mapping, canvas always given back), a resize
@@ -54,12 +56,12 @@ OWN = {
         "sensor": "imx335",
         "variant": "uhyliant",
         "channel": "pinned",
-        "build": "v0.2.17",
-        "version": "0.2.17-8ea797c",
-        "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/v0.2.17/"
+        "build": "v0.2.18",
+        "version": "0.2.18-4c4176d",
+        "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/v0.2.18/"
         "uhiles.ssc30kq-nor-split.tgz",
-        "sha256": "ea3d10fa43d57aee024a87c2b520d7f92381f1e0afb8aa071fbcc5519cf2fd90",
-        "size": 7011729,
+        "sha256": "ee5872a08769e5c0224d5cba4e095b468b3799d4cfd62de5b72bcc2c73bed203",
+        "size": 7012810,
     },
 }
 OWN_RELEASES = "/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/"
