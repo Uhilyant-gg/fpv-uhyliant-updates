@@ -510,7 +510,9 @@ def build(rt):
 
     # «Зона» composed on the camera (owner, 2026-12-10): a window into the same stream, cut from the sensor at full
     # resolution. The ONLY zoom window (owner, 2026-12-10): when the camera cannot show it, its ⚙ says why.
-    camera_zone = CameraZone(d, connections, camera_agent, tracker=zone_runtime)
+    camera_zone = CameraZone(
+        d, connections, camera_agent, tracker=zone_runtime, store_path=ACCOUNT_DATA / 'camera-zone.json'
+    )
 
     def _zone_mode(_mode=''):
         # the tracker follows the ground only while there is a target (a right click) and the camera shows the zone
