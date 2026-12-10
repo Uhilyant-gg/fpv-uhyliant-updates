@@ -1504,11 +1504,18 @@ def run_ours_power_on_picture(t, host, shell, login, agent, ask_status, encoder)
     as soon as it answers, and a whole full frame reaches the station's relay within 5 s of the camera answering."""
     import camera_outgoing
     import camera_setup
+    import key_frame
     import rtp_relay
     import video_presets
 
     t.log("12в. Перезапуск живлення зі збереженим «Авто» (6 Мбіт/с · 5 к/с у Waybeam): картинка за ≤5 с")
-    answered_at = time.monotonic()  # the agent answered just now (12б)
+    # Like Uhiles: a full frame only when asked (intra refresh). The station's session to the camera's agent still
+    # stands but nothing answers it (owner's drone 2026-12-10, a power cycle in flight: the asks waited for the gone
+    # agent and the picture came 9 s after the camera answered): the station's real ask path has to manage without it.
+    t.admin.cmd("кадр на запит")
+    agent._status_at = time.monotonic() - 10
+    requester = key_frame.KeyFrameRequester(agent.encoder_call, lambda: host)
+    answered_at = time.monotonic()
     agent.set_video(DEVICE_ID, {"number": 1})
     agent.set_video_report({"lossPct": 0, "jitterMs": 2, "latencyMs": 20, "lost": True})
     probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -1533,8 +1540,7 @@ def run_ours_power_on_picture(t, host, shell, login, agent, ask_status, encoder)
             now = time.monotonic()
             if gate.wants_key and now - asked >= rtp_relay.KEY_ASK_S:
                 asked = now
-                encoder("/request/idr")  # what the station's DAMAGE listener does
-                ask_status()
+                requester.damaged()  # what the station's DAMAGE listener does (a worker thread asks)
             try:
                 data, _ = receiver.recvfrom(65536)
             except OSError:
@@ -1546,8 +1552,9 @@ def run_ours_power_on_picture(t, host, shell, login, agent, ask_status, encoder)
                 whole_key = time.monotonic() - answered_at
     finally:
         receiver.close()
+        t.admin.cmd("кадр на запит вимк")
     t.check(
-        "повний кадр цілим дійшов до станції за ≤5 с після відповіді камери",
+        "повний кадр цілим дійшов до станції за ≤5 с після відповіді камери (агента ще немає)",
         whole_key is not None and whole_key <= 5.0,
         whole_key,
     )
