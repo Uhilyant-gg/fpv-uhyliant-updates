@@ -72,9 +72,16 @@ Item {
    enabled: !root.editing
    acceptedButtons: Qt.RightButton
    onClicked: root.model.clearTarget()
+   // Every notch counts (drone test 2.1.13: fast scrolling lost steps): the turn is added up, each whole notch is one
+   // step (a fine wheel or a touchpad sends parts of one), several at once go as one call.
+   property real wheelSum: 0
    onWheel: function(wheel) {
-    var steps = wheel.angleDelta.y !== 0 ? wheel.angleDelta.y / 120 : wheel.pixelDelta.y / 60
-    if (steps !== 0) root.model.zoomBy(steps > 0 ? 1 : -1)
+    wheelSum += wheel.angleDelta.y !== 0 ? wheel.angleDelta.y / 120 : wheel.pixelDelta.y / 60
+    var steps = wheelSum > 0 ? Math.floor(wheelSum) : Math.ceil(wheelSum)
+    if (steps !== 0) {
+     wheelSum -= steps
+     root.model.zoomBy(steps)
+    }
     wheel.accepted = true
    }
   }

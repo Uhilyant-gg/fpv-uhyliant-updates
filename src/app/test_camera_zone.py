@@ -606,3 +606,24 @@ def test_a_right_click_that_opens_no_window_says_why(qapp):
     assert not zone.enabled and not zone.hasTarget and zone.notice, zone.notice
     zone._notice_timer.timeout.emit()
     assert zone.notice == "", "gone after a moment"
+
+
+def test_fast_wheel_steps_are_never_lost(qapp):
+    """Drone test 2.1.13: fast scrolling over the zone window lost steps (a step while the last one was on its way to
+    the camera was dropped). Every notch counts now: they go one after another."""
+    zone, agent, _ = make()
+    zone.refresh()
+    zone.setAutoZoom(False)
+    waiting = []
+    real_run = zone._run
+    zone._run = lambda *a: waiting.append(a)  # the camera answers later
+    zone.zoomBy(1)  # ×4 → ×4,5 on its way
+    zone.zoomBy(1)
+    zone.zoomBy(1)  # ×5,5 wanted
+    assert len(waiting) == 1
+    while waiting:
+        real_run(*waiting.pop(0))
+    assert zone.zoom == 5.5 and [c for c in agent.calls if "zoom=" in c] == [
+        "/api/v1/zone?zoom=45",
+        "/api/v1/zone?zoom=55",
+    ]

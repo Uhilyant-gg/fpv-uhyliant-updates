@@ -12,8 +12,8 @@ SCRIPT = r"""
 import os
 import sys
 from pathlib import Path
-from PySide6.QtCore import Property, QObject, Qt, QUrl, Signal, Slot
-from PySide6.QtGui import QGuiApplication
+from PySide6.QtCore import Property, QObject, QPoint, QPointF, Qt, QUrl, Signal, Slot
+from PySide6.QtGui import QGuiApplication, QWheelEvent
 from PySide6.QtQuick import QQuickItem, QQuickView
 from PySide6.QtTest import QTest
 
@@ -130,6 +130,21 @@ try:
     box = find(root, 'cameraZoneFrame')
     p = box.mapToItem(root, 0, 0)
     assert abs(p.x() - 896) < 1 and abs(p.y() - 504) < 1 and abs(box.property('width') - 384) < 1, (p, box.property('width'))
+
+    # The wheel over the window: every notch counts (drone test 2.1.13), parts of a notch are added up.
+    def wheel(dy):
+        at = QPointF(1000, 600)
+        ev = QWheelEvent(at, view.mapToGlobal(at), QPoint(0, 0), QPoint(0, dy), Qt.NoButton, Qt.NoModifier,
+                         Qt.NoScrollPhase, False)
+        QGuiApplication.sendEvent(view, ev)
+        app.processEvents()
+
+    for _ in range(3):
+        wheel(40)
+    wheel(360)
+    wheel(-120)
+    assert calls == [('zoomBy', 1.0), ('zoomBy', 3.0), ('zoomBy', -1.0)], calls
+    del calls[:]
 
     # Z switches the zone like the tile; not when the zone is unknown to the camera, not off the flight screen.
     QTest.keyClick(view, Qt.Key_Z)

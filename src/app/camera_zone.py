@@ -160,6 +160,7 @@ class CameraZone(QObject):
         self._manual = False  # the pilot changed the zoom himself: no «Авто» until the next target
         self._auto = AutoZoom(clock)
         self._knob: float | None = None  # the remote's zoom knob, last half step
+        self._pending_zoom: int | None = None  # a zoom (×10) asked while another setting was on its way
         self._got.connect(self._take)
         self._reaim.connect(self._do_reaim)
         self._send_timer = QTimer(self)
@@ -453,6 +454,11 @@ class CameraZone(QObject):
         self._set_zoom(z10)
 
     def _set_zoom(self, z10: int):
+        if self._busy and self._state is not None:
+            # another setting is on its way (drone test 2.1.13: fast wheel steps were lost): this zoom goes right after
+            self._pending_zoom = z10
+            return
+        self._pending_zoom = None
         if z10 != int(self._s("zoom") or 0):
             self._settings({"zoom": z10}, {"zoom": z10})
 
@@ -495,7 +501,8 @@ class CameraZone(QObject):
     @Slot(float)
     def zoomBy(self, steps):
         """The mouse wheel over the window: half a step of zoom a notch."""
-        self.setZoom(self.zoom + 0.5 * float(steps))
+        base = self._pending_zoom / 10 if self._pending_zoom is not None else self.zoom
+        self.setZoom(base + 0.5 * float(steps))  # every notch counts, also while the last one is on its way
 
     @Slot(float)
     def setZoomFraction(self, f):
@@ -821,6 +828,10 @@ class CameraZone(QObject):
         self.changed.emit()
         if self.wants_tracking() and not self._sending:
             self._schedule()  # a newer target came while this one was on its way
+        if was_busy and self._pending_zoom is not None:
+            pending, self._pending_zoom = self._pending_zoom, None
+            if state is not None:  # refused: the steps on top of it are dropped too
+                self._set_zoom(pending)
 
     def _fix_old_values(self):
         """A camera saved with older ranges (15 %, ×8, a dragged place; Uhiles ≤0.2.16 keeps them): put into the
