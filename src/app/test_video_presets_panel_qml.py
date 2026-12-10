@@ -141,6 +141,19 @@ assert runtime.slots[7]['name'] == 'Ніч' and runtime.slots[7]['size'] == '128
 assert runtime.slots[7]['fec'] == 'off', 'the choice is kept in the preset'
 assert not all_named('videoPresetEditor'), 'closed after saving'
 assert not sent, 'nothing sent to the camera from this window'
+
+# The title and «Закрити» stand still while the presets scroll under them (owner 2.1.14).
+from PySide6.QtCore import QPointF
+view.resize(860, 260)
+for _ in range(5):
+    app.processEvents()
+flick = all_named('videoPresetsScroll')[0].property('contentItem')
+flick.setProperty('contentY', flick.property('contentHeight') - flick.property('height'))
+app.processEvents()
+assert flick.property('contentY') > 100, flick.property('contentY')
+close = all_named('closeVideoPresets')[0]
+top = close.mapToItem(panel, QPointF(0, 0)).y()
+assert 0 <= top and top + close.property('height') <= panel.property('height'), top
 print('ok')
 """
 

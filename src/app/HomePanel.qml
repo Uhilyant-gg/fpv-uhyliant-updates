@@ -330,6 +330,8 @@ Item {
     Popup {
      id: accountsPopup
      objectName: "accountsPopup"
+     // A list: a click outside or Esc closes it and does nothing else (owner 2.1.14).
+     modal: true; dim: false; focus: true
      y: accountsButton.height + 6
      x: accountsButton.width - width
      width: 380
@@ -426,6 +428,8 @@ Item {
     Popup {
      id: serversPopup
      objectName: "serversPopup"
+     // A list: a click outside or Esc closes it and does nothing else (owner 2.1.14).
+     modal: true; dim: false; focus: true
      y: serversButton.height + 6
      x: serversButton.width - width
      width: 420
@@ -1091,6 +1095,8 @@ Item {
   property bool forSettings: false
   function ask(server, settings) { target = server; forSettings = settings; serversPopup.close(); open() }
   modal: true
+  // A question: only its buttons answer it, never a click outside or Esc (owner 2.1.14).
+  closePolicy: Popup.NoAutoClose
   anchors.centerIn: Overlay.overlay
   width: Math.min(440, root.width - 40)
   padding: 20
@@ -1120,6 +1126,8 @@ Item {
   function ask(server) { target = server; error = ""; serversPopup.close(); open() }
   readonly property string mode: target.mode || ""
   modal: true
+  // A question: only its buttons answer it, never a click outside or Esc (owner 2.1.14).
+  closePolicy: Popup.NoAutoClose
   anchors.centerIn: Overlay.overlay
   width: Math.min(460, root.width - 40)
   padding: 20
@@ -1174,6 +1182,8 @@ Item {
    if (error === "") close()
   }
   modal: true
+  // A question: only its buttons answer it, never a click outside or Esc (owner 2.1.14).
+  closePolicy: Popup.NoAutoClose
   anchors.centerIn: Overlay.overlay
   width: Math.min(440, root.width - 40)
   padding: 20

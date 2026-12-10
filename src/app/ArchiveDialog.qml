@@ -42,6 +42,9 @@ Popup {
  property color sub: theme.textDim
  property color red: theme.bad
  modal: true
+ // A click outside or Esc closes it (owner 2.1.14), not while «Повернути / Видалити?» waits: only its buttons then.
+ focus: true
+ closePolicy: confirmId !== "" || restoreId !== "" || bulk !== "" ? Popup.NoAutoClose : (Popup.CloseOnEscape | Popup.CloseOnPressOutside)
  padding: 20
  width: Math.min(780, parent ? parent.width - 40 : 780)
  height: Math.min(620, parent ? parent.height - 48 : 620)

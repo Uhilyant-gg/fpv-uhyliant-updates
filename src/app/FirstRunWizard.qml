@@ -29,7 +29,12 @@ Popup {
  // «Далі» waits until the step has finished, with success or an error.
  readonly property bool groupBusy: page === "network" && ["creating", "joining"].indexOf(groupServer.status) >= 0
  modal: true
- closePolicy: Popup.NoAutoClose
+ // A click outside or Esc = «Пізніше» / «Скасувати», only where that button is (owner 2.1.14): nothing typed yet, nothing
+ // half-made. In the middle of the steps (typed data, an account or a group being made) only the wizard's buttons.
+ readonly property bool canLeave: page === "welcome" || ((page === "kind" || page === "account") && addMode)
+ focus: true
+ closePolicy: canLeave ? (Popup.CloseOnEscape | Popup.CloseOnPressOutside) : Popup.NoAutoClose
+ onAboutToHide: if (canLeave && !addMode && page === "welcome") account.dismissSetup()
  anchors.centerIn: Overlay.overlay
  width: Math.min(760, (parent ? parent.width : 800) - 40)
  padding: 28
@@ -270,10 +275,10 @@ Popup {
    Layout.fillWidth: true; Layout.topMargin: 6
    Button {
     objectName: "wizardLater"
-    visible: root.page === "welcome" || ((root.page === "kind" || root.page === "account") && root.addMode)
+    visible: root.canLeave
     text: root.addMode ? "Скасувати" : "Пізніше"; flat: true
     Layout.preferredHeight: theme.target
-    onClicked: { if (!root.addMode) account.dismissSetup(); root.close() }
+    onClicked: root.close()  // «Пізніше» postpones the setup (onAboutToHide)
    }
    Button {
     objectName: "wizardBack"

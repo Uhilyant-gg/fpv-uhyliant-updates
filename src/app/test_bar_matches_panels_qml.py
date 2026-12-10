@@ -150,8 +150,8 @@ ApplicationWindow {
     Item { id: flightBar; height: 44; visible: true }
     property var sideSheets: []
 ''' + MAIN_FUNCTIONS + '''
-    SideSheet { id: a; objectName: "a"; stays: true }
-    SideSheet { id: b; objectName: "b"; stays: true }
+    SideSheet { id: a; objectName: "a" }
+    SideSheet { id: b; objectName: "b" }
     SideSheet { id: c; objectName: "c" }
 }
 '''

@@ -568,6 +568,26 @@ assert bar.property('streamRows').toVariant()[1]['fps'] == 25, 'only the window 
 props['setupScreen']._v['active'] = False
 props['setupScreen'].changed.emit(); app.processEvents()
 assert not child(bar, 'setupOsd').property('visible')
+
+# The title and «Закрити» stand still while the content scrolls under them (owner 2.1.14: «Обладнання» scrolled down
+# could not be closed).
+from PySide6.QtCore import QPointF
+def header_stays(panel, scroll_name, close_name):
+    panel.setProperty('width', 420); panel.setProperty('height', 150)
+    app.processEvents()
+    scroll = child(panel, scroll_name)
+    flick = scroll if scroll.property('contentY') is not None else scroll.property('contentItem')
+    bottom = flick.property('contentHeight') - flick.property('height')
+    assert bottom > 10, (scroll_name, 'the content is taller than the window', bottom)
+    flick.setProperty('contentY', bottom); app.processEvents()
+    assert flick.property('contentY') > 10, scroll_name
+    close = child(panel, close_name)
+    top = close.mapToItem(panel, QPointF(0, 0)).y()
+    assert 0 <= top and top + close.property('height') <= panel.property('height'), (close_name, top)
+    assert close.property('visible'), close_name
+for panel, scroll_name, close_name in ((hw, 'hardwareScroll', 'closeHardware'), (cp, 'connectionScroll', 'closeConnection'),
+                                       (sl, 'starlinkScroll', 'closeStarlink')):
+    header_stays(panel, scroll_name, close_name)
 print('ok')
 """
 

@@ -6,6 +6,7 @@ Popup {
     id: flightSummaryPopup
     objectName: "flightSummaryPopup"
     modal: true
+    focus: true  // Esc closes it (owner 2.1.14)
     anchors.centerIn: Overlay.overlay
     width: Math.min(600, w.width - 40)
     padding: 18

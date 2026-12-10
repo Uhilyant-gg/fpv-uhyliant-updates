@@ -11,11 +11,28 @@ Item {
  property string message: ""
  property string nameMessage: ""
  // The window is only as tall as what it shows (owner, 2026-12-10: no empty space).
- readonly property real wantedHeight: body.implicitHeight
+ readonly property real wantedHeight: header.implicitHeight + 12 + body.implicitHeight
+ // Closed by a click outside or Esc (CenterPopup.saveEdits): a typed station name is saved first, like «Зберегти».
+ function saveBeforeClose() {
+  if (stationField.text === account.stationName) return true
+  var ok = account.saveStationName(stationField.text)
+  root.nameMessage = ok ? "" : "Не вдалося зберегти назву станції."
+  return ok
+ }
+ // A group being made or joined, or a «…?» question asked: only the explicit buttons.
+ readonly property bool closeBlocked: leave.asking || local.asking || invite.asking || ["creating", "joining", "moving"].indexOf(groupServer.status) >= 0
 
+ // The title and «Закрити» stand still; only the rest scrolls under them (owner 2.1.14).
+ RowLayout {
+  id: header
+  anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+  Text { text: "Налаштування сервера"; color: theme.text; font.pixelSize: 20; font.bold: true; Layout.fillWidth: true }
+  Button { text: "Закрити"; flat: true; onClicked: root.closeRequested() }
+ }
  Flickable {
   id: scroll
-  anchors.fill: parent
+  anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
+  anchors.top: header.bottom; anchors.topMargin: 12
   contentHeight: body.implicitHeight
   clip: true
   boundsBehavior: Flickable.StopAtBounds
@@ -24,11 +41,6 @@ Item {
   id: body
   width: scroll.width - theme.scrollGutter
   spacing: 12
-  RowLayout {
-   Layout.fillWidth: true
-   Text { text: "Налаштування сервера"; color: theme.text; font.pixelSize: 20; font.bold: true; Layout.fillWidth: true }
-   Button { text: "Закрити"; flat: true; onClicked: root.closeRequested() }
-  }
   // The name of this station: the pilots of the group see it in the list of stations.
   ColumnLayout {
    visible: groupServer.role !== ""

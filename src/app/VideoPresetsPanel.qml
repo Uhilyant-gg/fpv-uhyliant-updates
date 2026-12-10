@@ -134,37 +134,44 @@ Item {
   Rectangle { width: Math.max(4, parent.width * Math.min(100, parent.value) / 100); height: parent.height; radius: 4; color: parent.tint }
  }
 
+ // The title and «Закрити» stand still; only the content under them scrolls (owner 2.1.14).
+ RowLayout {
+  id: header
+  objectName: "videoPresetsHeader"
+  anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+  Text { text: "ПРЕСЕТИ ВІДЕО"; color: root.fg; font.pixelSize: 20; font.bold: true }
+  Text {
+   text: "ⓘ"; color: root.sub; font.pixelSize: 16
+   HoverHint { delay: 300; text: "«Авто» — головний режим: камера сама підбирає бітрейт і кадри/с за каналом. Або один із 9 пресетів (клавіші 2…9, 0): кожен наступний — помітно чіткіша або плавніша картинка й ≈1,7 раза більше каналу. Пресети однакові для всіх камер; станція пам’ятає, який пресет кожна камера мала останнім. Станція позначає, що канал не витягне і що радить, але сама нічого не перемикає." }
+  }
+  Item { Layout.fillWidth: true }
+  Button {
+   id: presetsMore
+   objectName: "videoPresetsMenu"
+   flat: true; text: "⚙"; font.pixelSize: 16
+   onClicked: presetsMenu.open()
+   HoverHint { text: "Як із заводу та інше" }
+   Menu {
+    id: presetsMenu
+    // A click outside closes the list and does nothing else (owner 2.1.14).
+    modal: true; dim: false
+    y: presetsMore.height
+    MenuItem { objectName: "videoPresetsRebuild"; text: "Як із заводу: стандартні 9 пресетів"; onTriggered: { root.editKey = ""; videoPresets.rebuildLadder() } }
+   }
+  }
+  Button { objectName: "closeVideoPresets"; flat: true; text: "Закрити"; onClicked: root.closeRequested() }
+ }
  ScrollView {
   id: scroll
-  anchors.fill: parent
+  objectName: "videoPresetsScroll"
+  anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
+  anchors.top: header.bottom; anchors.topMargin: 10
   contentWidth: availableWidth
   ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
  ColumnLayout {
   width: scroll.availableWidth - theme.scrollGutter
   spacing: 10
 
-  RowLayout {
-   Layout.fillWidth: true
-   Text { text: "ПРЕСЕТИ ВІДЕО"; color: root.fg; font.pixelSize: 20; font.bold: true }
-   Text {
-    text: "ⓘ"; color: root.sub; font.pixelSize: 16
-    HoverHint { delay: 300; text: "«Авто» — головний режим: камера сама підбирає бітрейт і кадри/с за каналом. Або один із 9 пресетів (клавіші 2…9, 0): кожен наступний — помітно чіткіша або плавніша картинка й ≈1,7 раза більше каналу. Пресети однакові для всіх камер; станція пам’ятає, який пресет кожна камера мала останнім. Станція позначає, що канал не витягне і що радить, але сама нічого не перемикає." }
-   }
-   Item { Layout.fillWidth: true }
-   Button {
-    id: presetsMore
-    objectName: "videoPresetsMenu"
-    flat: true; text: "⚙"; font.pixelSize: 16
-    onClicked: presetsMenu.open()
-    HoverHint { text: "Як із заводу та інше" }
-    Menu {
-     id: presetsMenu
-     y: presetsMore.height
-     MenuItem { objectName: "videoPresetsRebuild"; text: "Як із заводу: стандартні 9 пресетів"; onTriggered: { root.editKey = ""; videoPresets.rebuildLadder() } }
-    }
-   }
-   Button { objectName: "closeVideoPresets"; flat: true; text: "Закрити"; onClicked: root.closeRequested() }
-  }
 
   // A good news line fades by itself after 3 s (videoPresets clears it); an error stays until the next action.
   Text {
@@ -380,6 +387,17 @@ Item {
     fpsBox.currentIndex = Math.max(0, root.fpsList.indexOf(slot.empty ? 30 : slot.fps))
     bitrateBox.value = slot.empty ? 2048 : slot.bitrateKbps
     fecBox.currentIndex = root.fecIndex(slot.empty ? "auto" : (slot.fec || "auto"))
+    start = JSON.stringify(values())
+   }
+   // What the editor shows now, as «Зберегти» sends it.
+   function values() { return {name: nameField.text, size: sizeBox.currentText, fps: Number(fpsBox.currentText), bitrateKbps: bitrateBox.value, fec: fecBox.currentValue} }
+   property string start: ""
+   // The window closed by a click outside or Esc (CenterPopup.saveEdits): a changed preset is saved first, like «Зберегти».
+   function saveBeforeClose() {
+    if (root.editKey === "" || JSON.stringify(values()) === start) return true
+    if (!videoPresets.saveSlot(root.editKey, values())) return false
+    start = JSON.stringify(values())
+    return true
    }
    implicitHeight: editor.implicitHeight + 20
    radius: 8

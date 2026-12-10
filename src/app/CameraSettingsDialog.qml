@@ -83,6 +83,10 @@ Popup {
  property color sub: theme.textDim
  property color red: theme.bad
  modal: true
+ // A click outside or Esc closes it (owner 2.1.14; the name is saved on close), not while «Перезавантажити / Видалити?»
+ // waits: only its buttons then.
+ focus: true
+ closePolicy: confirmReboot || confirmDelete ? Popup.NoAutoClose : (Popup.CloseOnEscape | Popup.CloseOnPressOutside)
  padding: 20
  width: Math.min(520, parent ? parent.width - 40 : 520)
  height: Math.min(implicitHeight, parent ? parent.height - 40 : implicitHeight)
@@ -114,9 +118,21 @@ Popup {
   if (devicesModel.updateDevice(deviceId, nameField.text, camera.host, camera.port || 80, camera.notes || "")) camera.name = nameField.text.trim()
  }
 
- contentItem: Flickable {
+ // The title and ✕ stand still; only the rest scrolls under them (owner 2.1.14).
+ contentItem: Item {
+  implicitHeight: settingsHeader.implicitHeight + 8 + settingsColumn.implicitHeight
+ RowLayout {
+  id: settingsHeader
+  objectName: "cameraSettingsHeader"
+  anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+  Text { text: "Налаштування камери"; color: root.fg; font.pixelSize: 18; font.bold: true; Layout.fillWidth: true }
+  Button { text: "✕"; flat: true; onClicked: root.close() }
+ }
+ Flickable {
   id: settingsScroll
-  implicitHeight: settingsColumn.implicitHeight
+  objectName: "cameraSettingsScroll"
+  anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
+  anchors.top: settingsHeader.bottom; anchors.topMargin: 8
   contentHeight: settingsColumn.implicitHeight
   clip: true
   boundsBehavior: Flickable.StopAtBounds
@@ -126,11 +142,6 @@ Popup {
   width: settingsScroll.width - (settingsScroll.contentHeight > settingsScroll.height ? theme.scrollGutter : 0)
   spacing: 8
 
-  RowLayout {
-   Layout.fillWidth: true
-   Text { text: "Налаштування камери"; color: root.fg; font.pixelSize: 18; font.bold: true; Layout.fillWidth: true }
-   Button { text: "✕"; flat: true; onClicked: root.close() }
-  }
 
   Text {
    objectName: "cameraOfflineState"
@@ -417,6 +428,7 @@ Popup {
 
   }
 
+ }
  }
  }
 }

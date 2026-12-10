@@ -12,6 +12,9 @@ Item {
  readonly property bool known: typeof cameraAdd !== "undefined" && cameraAdd !== null
  readonly property string phase: known ? cameraAdd.phase : ""
  readonly property bool adapter: phase === "adapter"
+ // The one question («Камеру буде прошито з нуля…»), the login being checked or asked, or the adapter flashing: only the
+ // explicit buttons (owner 2.1.14). Flashing over the network goes on by itself: the window may close then.
+ readonly property bool closeBlocked: phase === "confirm" || phase === "claim" || phase === "reset" || (adapter && typeof cameraFlash !== "undefined" && cameraFlash !== null && cameraFlash.busy)
  // The window is only as tall as what it shows (no empty half): Main.qml sizes the popup by it.
  readonly property real contentHeight: mainColumn.implicitHeight
 

@@ -244,9 +244,20 @@ Item {
   titleWidth: 120
  }
 
+ // The title and «Закрити» stand still; only the lines under them scroll (owner 2.1.14: scrolled down, the window
+ // could not be closed).
+ RowLayout {
+  id: hwHeader
+  objectName: "hardwareHeader"
+  anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+  Text { text: "ОБЛАДНАННЯ"; color: root.fg; font.pixelSize: 20; font.bold: true; Layout.fillWidth: true }
+  Button { objectName: "closeHardware"; flat: true; text: "Закрити"; onClicked: root.closeRequested() }
+ }
  Flickable {
   id: hwScroll
-  anchors.fill: parent
+  objectName: "hardwareScroll"
+  anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
+  anchors.top: hwHeader.bottom; anchors.topMargin: 6
   contentHeight: hwColumn.implicitHeight
   clip: true
   boundsBehavior: Flickable.StopAtBounds
@@ -256,11 +267,6 @@ Item {
   width: hwScroll.width - theme.scrollGutter
   spacing: 6
 
-  RowLayout {
-   Layout.fillWidth: true
-   Text { text: "ОБЛАДНАННЯ"; color: root.fg; font.pixelSize: 20; font.bold: true; Layout.fillWidth: true }
-   Button { objectName: "closeHardware"; flat: true; text: "Закрити"; onClicked: root.closeRequested() }
-  }
   // The main thing in one line (point 1): «✓ Готово до польоту» or «ARM заборонено: … → що робити».
   Rectangle {
    id: topBox

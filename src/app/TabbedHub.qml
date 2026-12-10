@@ -22,6 +22,8 @@ Item {
   return tabs.length ? tabs[0].key : ""
  }
  onCurrentKeyChanged: if (prefs && title !== "" && currentKey !== "") prefs.rememberTab(title, currentKey)
+ // A busy page keeps the window open: also against a click outside and Esc (CenterPopup.busy).
+ readonly property bool closeBlocked: page.item !== null && page.item.closeBlocked === true
  property color fg: theme.text
  property color sub: theme.textDim
 
@@ -76,7 +78,7 @@ Item {
     objectName: "hubClose"
     Layout.fillWidth: true
     text: "Закрити"
-    enabled: !(page.item && page.item.closeBlocked === true)
+    enabled: !root.closeBlocked
     onClicked: root.requestClose()
     HoverHint { text: "Закрити (Esc)." }
    }

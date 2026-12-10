@@ -20,6 +20,8 @@ Item {
  property string selected: ""
  property var details: ({})
  property bool confirmDelete: false
+ // «Точно видалити?» waits: only its button or a click on the list (owner 2.1.14).
+ readonly property bool closeBlocked: confirmDelete
 
  function choose(path) {
   selected = path
