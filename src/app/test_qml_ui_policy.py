@@ -75,6 +75,7 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "PictureEffect.qml",
                 "VideoZoom.qml",
                 "ZoneBrackets.qml",
+                "TargetMark.qml",
                 "ZoneNotice.qml",
                 "CameraZoneFrame.qml",
                 "ZoneKeys.qml",
@@ -288,7 +289,9 @@ def test_the_main_video_marks_where_the_zone_is():
     """Owner (2026-12-07): four corner marks on the main video, pinned to the zone's part of the frame."""
     here = Path(__file__).parent
     marks = (here / "ZoneBrackets.qml").read_text(encoding="utf-8")
-    assert "model: 4" in marks and "v.contentRect" in marks, "fit or fill: the frame as the video output lays it"
+    assert "TargetMark {" in marks and "v.contentRect" in marks, "fit or fill: the frame as the video output lays it"
+    mark = (here / "TargetMark.qml").read_text(encoding="utf-8")
+    assert 'root.shape === "corners" ? 4 : 0' in mark, "four corner marks by default (owner 2026-12-11: or his shape)"
     assert "zoom.factor" in marks, "the main video's own wheel zoom moves them too"
     assert "root.lost ? root.lostColour" in marks
     main = main_qml_text(here)

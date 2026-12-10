@@ -180,17 +180,18 @@ try:
     assert abs(marks.property('sideFraction') - 0.0125 / 3 ** 0.5) < 1e-6
     assert abs(side - max(12.0, 0.0125 / 3 ** 0.5 * f.width())) < 1e-6 and side < 20, side
     c0, c3 = find(root, 'zoneBracket0'), find(root, 'zoneBracket3')
-    cx = (c0.property('x') + c3.property('x') + c3.property('width')) / 2
-    cy = (c0.property('y') + c3.property('y') + c3.property('height')) / 2
+    p0, p3 = c0.mapToItem(marks, 0, 0), c3.mapToItem(marks, 0, 0)
+    cx = (p0.x() + p3.x() + c3.property('width')) / 2
+    cy = (p0.y() + p3.y() + c3.property('height')) / 2
     assert abs(cx - (f.x() + 0.525 * f.width())) < 0.5 and abs(cy - (f.y() + 0.525 * f.height())) < 0.5, (cx, cy)
-    assert abs(c3.property('x') + c3.property('width') - c0.property('x') - side) < 1e-6, 'the box is side wide'
+    assert abs(p3.x() + c3.property('width') - p0.x() - side) < 1e-6, 'the box is side wide'
     assert c0.property('width') == 4 and abs(c0.property('opacity') - 0.6) < 1e-6, 'short, semi-transparent corners'
     state = find(root, 'zoneBracketsState')
     assert not state.property('visible'), 'held: no text on or beside the box'
     zone.set(searching=True)
     app.processEvents()
     assert state.property('visible') and state.property('text') == 'шукаю…'
-    assert state.property('x') >= c3.property('x') + c3.property('width'), 'beside the box, not on it'
+    assert state.property('x') >= p3.x() + c3.property('width'), 'beside the box, not on it'
     zone.set(outside=True)
     app.processEvents()
     assert state.property('text') == 'ціль за кадром'
