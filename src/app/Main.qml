@@ -1289,6 +1289,11 @@ ApplicationWindow {
                     editing: w.osdMoving && !w.setupMode
                     z: 72
                 }
+                // Why a right click opened no zone window (owner 2.1.13): never silent.
+                ZoneNotice {
+                    visible: text !== "" && !w.setupMode
+                    z: 90
+                }
                 // The older single second stream keeps an output; its window is replaced by the windows below.
                 VideoOutput {
                     id: secondaryVideoOut
