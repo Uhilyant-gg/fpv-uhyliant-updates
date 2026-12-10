@@ -53,7 +53,7 @@ show({"on": True, "answering": True, "state": "active", "ageMs": 130, "lossPct":
 assert overlay.tileLevel("ipControl") == "warn", "a few frames in a row lost"
 show({"on": True, "answering": True, "state": "active", "ageMs": 14, "lossPct": 6.0})
 assert overlay.tileLevel("ipControl") == "bad"
-assert show({"on": True, "answering": True, "state": "failsafe", "ageMs": 900}) == "КЕР: FAILSAFE"
+assert show({"on": True, "answering": True, "state": "failsafe", "ageMs": 900}) == "КЕР: аварійний режим"
 assert overlay.tileLevel("ipControl") == "bad"
 assert show({"on": True, "answering": False}) == "КЕР: камера не відповідає"
 assert overlay.tileLevel("ipControl") == "bad"

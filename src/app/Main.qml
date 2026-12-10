@@ -138,7 +138,7 @@ ApplicationWindow {
     }
     property var vd: setupMode ? setupScreen.video : videoRuntime.diagnostics
     // What «Скільки ще летіти» and the compass tape show while setting up the flight screen (no drone).
-    readonly property var setupTimeLeft: ({available: true, text: "7:30", osdText: "FLY 7:30", level: "", rough: false, hint: "Зразок. У польоті — оцінка з батареї польотника."})
+    readonly property var setupTimeLeft: ({available: true, text: "7:30", osdText: "ЛЕТІТИ 7:30", level: "", rough: false, hint: "Зразок. У польоті — оцінка з батареї польотника."})
     readonly property var setupCompassMarks: [{name: "Дім", kind: "home", bearing: 251, distance: 872, distanceText: "872 м"}, {name: "1", kind: "point", bearing: 20, distance: 1400, distanceText: "1,4 км"}]
     property var sd: secondaryVideoRuntime.diagnostics
     property var ext: linkDiagnostics.externalNavigation
