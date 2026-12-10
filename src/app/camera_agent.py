@@ -1461,6 +1461,16 @@ class CameraAgent(QObject):
         data["httpStatus"] = wait["status"]
         return data
 
+    def encoder_text(self, host, path, wait_s: float = ENCODER_WAIT_S) -> tuple[int, str]:
+        """One request to the camera's encoder through the agent: (HTTP status, the answer's text, ≤600 bytes, maybe
+        cut short). (0, "") = not ours / no answer. Only from a worker thread (it waits)."""
+        if not self.runs_ours_at(host) or threading.current_thread() is threading.main_thread():
+            return 0, ""
+        wait = {"event": threading.Event(), "status": 0, "body": "", "host": host, "at": time.monotonic()}
+        self._encoder_out.emit(path, wait)
+        wait["event"].wait(wait_s)
+        return int(wait["status"] or 0), str(wait["body"] or "")
+
     def ours_host(self, host) -> bool:
         """A saved camera at this address runs our firmware: its encoder API is never asked over the network
         (Waybeam listens on 127.0.0.1 only), only through the agent."""

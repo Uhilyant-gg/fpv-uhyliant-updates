@@ -591,6 +591,16 @@
   Sound: 10 s of pure digital silence (peak ≤4) = «камера шле тишу — мабуть, немає мікрофона», the tile hides, back
   with real sound. That silent Opus costs ≈19 kbit/s on a LAN / ≈43 over WireGuard (50 packets/s of 8 B + headers):
   proposed (not built) Opus DTX in the firmware's apply.py (OPUS_SET_DTX 4016 → ≈1–2 kbit/s, no Waybeam restart).
+- «ЧІТКІСТЬ ВІДЕО» У ТЕМРЯВІ («Тести 2.1.3» пункт 17, «черв’яки» на стіні в темряві; NOT released, NOT verified on
+  hardware): at a gain of ≈85× the sharpening (CAS) doubled the sensor noise (changed pixels off/on: 0.2/1.0 % at
+  100 kbit/s, 11.6/17.6 % at 2, 18.9/37.5 % at 4 Mbit/s). camera_gain.py reads the active Uhiles camera's gain from
+  Waybeam's /api/v1/ae through the agent (camera_agent.encoder_text, ≤600 B, every 5 s; 404/501 = asked again in
+  5 min): sharpening whole up to 8×, none from 64×, log-even between (PictureEffect cas = strength, picture.frag
+  scales the CAS weight; the enlarging stays); a line under the switch says why. The switches (4, Basic style: on =
+  palette.dark = our grey) are accent-coloured when on. Zoom 1,5× → 1×: NOT the switch (repro on a real
+  VideoOutput keeps 1,5×); the owner's remote has «Зум» on channel 16 learnt 1462…2012, an idle 1500 = 1,48×: most likely the
+  remote set both (not proven); now every knob step ≥5 % is a recorder event «remote-zoom». NOT done blind (test day): a stronger
+  3DNR at high gain (Waybeam's NR3D fields not known), a softer intra refresh at ≤200 kbit/s.
 - SMALL FIXES FROM «ТЕСТИ 2.1.3» (NOT released): «Вийти» closes the flight bar's side sheets (Main.qml closeFlightSheets:
   «Обладнання» stayed open on the home screen); FlightOkNotice's click is a TapHandler (no anchors warning in its Row);
   SSH back-off (camera_setup: after the update's reboot the camera refused ~3 logins a second, «1 fails», several

@@ -316,6 +316,7 @@ Item {
        }
        Switch {
         objectName: "agentSwitch"
+        palette.dark: theme.accent  // on looked like off (Basic style, our theme's greys)
         checked: root.hasAgent && cameraAgent.enabled
         // Off and it cannot go on: greyed, the reason under it («Тести 2.1.3»: it stayed off without a word).
         enabled: root.hasAgent && !cameraAgent.busy && !root.confirmAgent && !root.confirmAgentOff
