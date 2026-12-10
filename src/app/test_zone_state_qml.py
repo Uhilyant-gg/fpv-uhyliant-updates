@@ -32,7 +32,7 @@ class Zone(QObject):
 
     def __init__(self):
         super().__init__()
-        self.v = {'available': True, 'showing': True, 'swapped': False, 'active': True, 'searching': False,
+        self.v = {'hasTarget': True, 'available': True, 'showing': True, 'swapped': False, 'active': True, 'searching': False,
                   'zoomText': '×4', 'autoZoomNow': True,
                   'window': {'valid': True, 'x': 0.7, 'y': 0.7, 'w': 0.3, 'h': 0.3}}
 
@@ -41,6 +41,7 @@ class Zone(QObject):
         self.changed.emit()
 
     available = _p('available', changed)
+    hasTarget = _p('hasTarget', changed)
     showing = _p('showing', changed)
     swapped = _p('swapped', changed)
     active = _p('active', changed)
@@ -85,7 +86,8 @@ Item {
  }
  ZoneBrackets { objectName: "marks"; video: photo }
  CameraZoneFrame { objectName: "frame"; video: photo }
- ZoneKeys { objectName: "keys"; active: parent.keys }
+ ZoneKeys { objectName: "keys"; active: parent.keys; onEscaped: escapes.push(1) }
+ property var escapes: []
 }
 '''
 path = Path('_zone_state_scene.qml')
@@ -140,6 +142,15 @@ try:
     QTest.keyClick(view, Qt.Key_Z)
     app.processEvents()
     assert calls == ['toggle'], calls
+    # Esc: the target first (one Esc on the flight screen: it really fires), then what Main.qml goes back from
+    root.setProperty('keys', True)
+    QTest.keyClick(view, Qt.Key_Escape)
+    app.processEvents()
+    assert calls == ['toggle', 'clear'] and len(root.property('escapes').toVariant()) == 0, calls
+    zone.set(hasTarget=False)
+    QTest.keyClick(view, Qt.Key_Escape)
+    app.processEvents()
+    assert calls == ['toggle', 'clear'] and len(root.property('escapes').toVariant()) == 1, calls
 
     out = os.environ.get('ZONE_STATE_SHOT')
     if out:
