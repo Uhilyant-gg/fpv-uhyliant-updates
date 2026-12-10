@@ -46,10 +46,12 @@ def own_addresses() -> list[str]:
     return list(dict.fromkeys(found))
 
 
-def capture(port: int, seconds: float, out: Path, bind: str = "") -> dict:
+def capture(port: int, seconds: float, out: Path, bind: str | None = None) -> dict:
     """Every UDP packet that reaches ``port`` on this PC's own addresses (or only ``bind``) for ``seconds``."""
     sockets = []
-    for host in [bind] if bind else own_addresses():
+    hosts = [bind] if bind else own_addresses()
+    hosts = [h for h in hosts if h]  # never "" (= every interface)
+    for host in hosts:
         family = socket.AF_INET6 if ":" in host else socket.AF_INET
         try:
             s = socket.socket(family, socket.SOCK_DGRAM)
@@ -371,7 +373,7 @@ def main(argv=None) -> int:
     c = sub.add_parser("capture", help="записати відео камери (станцію спершу закрити)")
     c.add_argument("--port", type=int, default=5600)
     c.add_argument("--seconds", type=float, default=30)
-    c.add_argument("--bind", default="", help="лише ця адреса ПК (типово — усі власні адреси ПК)")
+    c.add_argument("--bind", default=None, help="лише ця адреса ПК (типово — усі власні адреси ПК)")
     c.add_argument("--out", type=Path, required=True)
     a = sub.add_parser("analyze", help="розібрати записане")
     a.add_argument("dump", type=Path)
