@@ -384,6 +384,7 @@ ApplicationWindow {
         // the window is open, so the «ПК» link and the bar can say when the PC's own Wi-Fi or cable is gone.
         pcNetwork.setActive(linkWatchActive);
         udpCheck.setFlying(linkWatchActive);  // the real UDP test (SSH to the camera) only on the ground
+        stationReach.setFlying(linkWatchActive);  // «Адреса станції»: the camera's test packet only on the ground
         if (linkWatchActive) {
             flightAlerts.resetSession();
             flightSummaryPopup.close();

@@ -88,6 +88,9 @@ QtObject {
  }
  // What happened to the PC's address for pushed video (★2): working / done go to «Станція: …», failed is the break.
  readonly property var addressNote: rtKnown && deviceId !== "" && connectionsRuntime.addressNotes ? (connectionsRuntime.addressNotes[deviceId] || ({})) : ({})
+ // «Адреса станції» by itself (station_reach, owner 2026-12-10): the router's port, the camera's test packet, why not.
+ readonly property bool reachKnown: typeof stationReach !== "undefined" && stationReach !== null
+ readonly property var reach: kind === "static" && reachKnown && deviceId !== "" ? (stationReach.revision, connectionsRuntime.statuses, stationReach.verdictFor(deviceId)) : ({})
  // The camera looked for by its MAC after its address changed (★3).
  readonly property var followNote: typeof cameraFollow !== "undefined" && cameraFollow !== null && deviceId !== "" ? (cameraFollow.notes[deviceId] || ({})) : ({})
  // The camera's test UDP packet did not reach this PC (★8, udp_check): the firewall is the break.
@@ -117,6 +120,8 @@ QtObject {
   if (none) return line("off")
   if (wgProblem !== "") return line(lost || !playing ? "bad" : "warn", wgProblem, fit(wgProblem, hubKnown && wireguardHub.state === "ready" ? "WireGuard: ПК недосяжний" : "WireGuard: не готовий"))
   if (udpBlocked && (kind === "static" || transport === "tcp" || lost)) return line(lost || !playing ? "bad" : "warn", "брандмауер Windows не пропускає відео по UDP", "брандмауер блокує UDP")
+  if (kind === "static" && reach.blocked === true && !pushing) return line(lost || !playing ? "bad" : "warn", reach.text, fit("Адреса станції: " + reach.short, fit(reach.short, "Адреса станції не працює")))
+  if (kind === "static" && reach.level === "warn" && !pushing && !playing) return line("warn", reach.text, fit("Адреса станції: " + reach.short, fit(reach.short, "Адреса станції: перевірка")))
   if (kind === "static" && addressNote.state === "failed") return line(lost || !playing ? "bad" : "warn", addressNote.text, fit(addressNote.text, "адресу станції не задано"))
   if (lost) {
    if (pc.state === "problem") return line("unknown")  // the PC's own network is gone: that is the break (★1)
@@ -207,6 +212,8 @@ QtObject {
    if (fecStatus.text) out.push(row("Захист від втрат", fecStatus.text))
    if (dish) out.push(row("Starlink", (dishStatus.stateText || "") + " · " + dishStatus.latencyMs + " мс · небо закрите " + String(dishStatus.obstructedPct || 0).replace(".", ",") + " %"))
    else if (dishKnown && (kind === "starlink") && starlinkDish.reason) out.push(row("Starlink", starlinkDish.reason))
+   if (kind === "static" && reach.text) out.push(row("Адреса станції", reach.text))
+   if (kind === "static" && reach.detail) out.push(row("Порт на роутері", reach.detail))
    if (wg) out.push(row("WireGuard", hubKnown ? (wireguardHub.state === "ready" ? (hubReach.message || "хаб працює") : wireguardHub.message) : "—"))
    // The group's hub (the group server) works or does not answer.
    if (groupKnown && groupServer.wireguardText) out.push(row("WireGuard групи", groupServer.wireguardText))

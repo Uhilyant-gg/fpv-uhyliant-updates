@@ -227,6 +227,7 @@ def main():
         rt.camera_audio.shutdown()
         rt.dvr_runtime.shutdown()
         rt.broadcast.shutdown()
+        rt.station_reach.shutdown()  # the router's ports the station opened are given back
         rt.connections.stop()
         rt.camera_features.stop()
         rt.black_box.setActive(False)

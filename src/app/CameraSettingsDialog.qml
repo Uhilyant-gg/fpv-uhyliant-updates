@@ -56,17 +56,27 @@ Popup {
  // The pilot's choice, as on the home card's chips (never automatic).
  function choose(kind) {
   if (kind === "cloud" && hubKnown && wireguardHub.state === "absent" && wireguardHub.canInstall) wireguardHub.install()
+  // «Адреса станції» not known yet: the station finds the PC's public address and opens the router's port itself.
+  if (kind === "static" && (links.static || {}).state === "unconfigured") connectionsRuntime.bindThisNetwork(deviceId)
   connectionsRuntime.select(deviceId, kind)
  }
  function canChoose(kind) {
   var link = links[kind] || {}
-  if (link.state === "unsupported") return false
+  if (link.state === "unsupported" || link.blocked === true) return false
   if (kind === "cloud" && link.state === "unconfigured") return hubKnown && wireguardHub.state === "absent" && wireguardHub.canInstall
+  if (kind === "static") return true  // not known yet: the station determines it on the press
   return link.state !== "unconfigured"
  }
  function linkLine(kind) {
   var link = links[kind] || {}
-  var name = ({local: "Локальна мережа", cloud: "WireGuard", starlink: "IPv6"})[kind]
+  var name = ({local: "Локальна мережа", cloud: "WireGuard", starlink: "IPv6", static: "Адреса станції"})[kind]
+  if (kind === "static") {
+   // station_reach: the router's port, the camera's test packet, or why it cannot work on this network.
+   if (link.ok) return name + ": " + link.address + " ✓" + (link.detail ? " · " + link.detail : "")
+   if (link.blocked) return name + ": ✗ " + (link.text || link.reason)
+   if (link.state === "unconfigured" && !link.text) return name + ": станція визначить адресу ПК, коли виберете"
+   return name + ": " + (link.address ? link.address + " · " : "") + (link.text || link.reason || "чекає камеру") + (link.detail ? " (" + link.detail + ")" : "")
+  }
   if (link.ok) return name + ": " + link.address + " ✓"
   if (link.state === "checking") return name + ": " + (link.address || "—") + " · перевіряю…"
   if (kind === "starlink" && !link.address) return name + ": немає (" + (link.reason || "у камери немає IPv6") + ")"
@@ -234,7 +244,7 @@ Popup {
     Layout.fillWidth: true
     spacing: 6
     Repeater {
-     model: [{key: "local", label: "Локальна мережа"}, {key: "cloud", label: "WireGuard"}, {key: "starlink", label: "IPv6"}]
+     model: [{key: "local", label: "Локальна мережа"}, {key: "cloud", label: "WireGuard"}, {key: "starlink", label: "IPv6"}, {key: "static", label: "Адреса станції"}]
      Button {
       required property var modelData
       objectName: "cameraLinkChoice-" + modelData.key
@@ -244,19 +254,19 @@ Popup {
       enabled: chosen || root.canChoose(modelData.key)
       onClicked: root.choose(modelData.key)
       Layout.fillWidth: true
-      HoverHint { text: (root.links[modelData.key] || {}).reason ? "Зараз не працює: " + root.links[modelData.key].reason : "Відео піде цим шляхом. Станція сама не перемикає тип." }
+      HoverHint { text: (root.links[modelData.key] || {}).reason ? "Зараз не працює: " + root.links[modelData.key].reason : (modelData.key === "static" ? "Камера шле відео на білу адресу цього ПК; порт на роутері станція відкриває сама. Станція сама не перемикає тип." : "Відео піде цим шляхом. Станція сама не перемикає тип.") }
      }
     }
    }
    Text { text: "Зв’язок"; color: root.sub; font.pixelSize: 12; Layout.topMargin: 4 }
    Repeater {
-    model: ["local", "cloud", "starlink"]
+    model: ["local", "cloud", "starlink", "static"]
     Text {
      required property string modelData
      objectName: "cameraLink-" + modelData
      readonly property var link: root.links[modelData] || ({})
      text: root.linkLine(modelData)
-     color: link.ok ? theme.ok : (link.state === "checking" ? root.sub : (modelData === "starlink" && !link.address ? root.sub : theme.warn))
+     color: link.ok || (modelData === "static" && link.level === "ok") ? theme.ok : (link.state === "checking" || (modelData === "static" && link.state === "unconfigured" && !link.blocked) ? root.sub : (modelData === "starlink" && !link.address ? root.sub : (link.blocked ? theme.bad : theme.warn)))
      font.pixelSize: 13
      wrapMode: Text.WordWrap
      Layout.fillWidth: true
