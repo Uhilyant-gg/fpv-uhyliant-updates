@@ -70,7 +70,7 @@ def checklist(problems, prepare_block=None, video_lost=False, telemetry=None, ca
     if gps_quiet and not (fix is not None and fix >= 2 and fc_live):
         items.append(("gps", "GPS", "ok" if gps_from == "starlink" else "unknown", gps_text or "не потрібен"))
     elif gps is not None:
-        items.append(("gps", "GPS", "warn", "немає фіксу"))
+        items.append(("gps", "GPS", "warn", "лише 2D" if fix == 2 else "немає фіксу"))
     elif fc_live and fix is not None:
         items.append(("gps", "GPS", "ok", "3D-фікс" if fix >= 3 else "2D"))
     else:

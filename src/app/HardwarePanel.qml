@@ -567,7 +567,7 @@ Item {
     show: root.fcLive
     title: "GPS дрона"
     hint: "Чи знає дрон, де він: без 3D-фіксу «додому» не повернеться. Дрон без GPS станція бачить сама — тоді це не проблема; координати тоді можуть бути від антени Starlink на дроні."
-    value: root.gpsKnown && gpsSource.text !== "" ? gpsSource.text : root.gpsValue()
+    value: root.gpsKnown ? gpsSource.value : root.gpsValue()
     dot: root.dotOf(check.gps)
     // Б (owner 2026-12-10): beside the GPS warning, for this drone only and for good; given back in the camera's ⚙.
     beforeArrow: Button {

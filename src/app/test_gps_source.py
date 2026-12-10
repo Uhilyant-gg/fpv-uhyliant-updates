@@ -144,4 +144,107 @@ def test_the_screens_use_it():
     assert "readonly property bool fromStarlink: !fcHasDrone && starlinkPosition.lat !== undefined" in fmap
     assert '" · джерело: Starlink"' in fmap and "gpsSource.noGps ? gpsSource.text" in fmap
     check = (here / "HardwareCheck.qml").read_text(encoding="utf-8")
-    assert "src.quiet" in check
+    assert "line(src.level, src.brief)" in check  # the one verdict (gps_source.verdict)
+
+
+# --- owner's drone 2026-12-10: «gps стан інколи то появляється жовтим то зеленим» (indoors, Betaflight MSP, no fix) ---
+def test_a_sample_without_the_gps_values_does_not_flip_the_verdict(tmp_path):
+    """A polled MSP answer came late: one sample lacked gpsFix → the line went «off» and «Дрон» said «усе працює»."""
+    full = dict(LIVE, gpsPresent=True, gpsFix=0, satellites=0)
+    tel = dict(full)
+    src, now = make(tmp_path, tel)
+    seen = []
+    for second in range(30):
+        tel.clear()
+        tel.update(full if second % 2 == 0 else LIVE)  # every other sample has no GPS values at all
+        now[0] += 1
+        src.tick()
+        seen.append((src.level, src.brief, src.value))
+    assert set(seen) == {("warn", "GPS: немає фіксу", "немає фіксу · супутників 0")}, set(seen)
+    assert not src.noGps and not src.quiet
+
+
+def test_the_hold_ends_when_the_controller_really_stops_sending_gps(tmp_path):
+    tel = dict(LIVE, gpsPresent=True, gpsFix=0, satellites=0)
+    src, now = make(tmp_path, tel)
+    src.tick()
+    assert src.level == "warn"
+    for key in ("gpsPresent", "gpsFix", "satellites"):
+        tel.pop(key)
+    now[0] += 11
+    src.tick()
+    assert src.level == "off" and src.value == "польотник не надсилає дані GPS"
+
+
+def test_ignored_is_grey_steadily_never_green(tmp_path):
+    full = dict(LIVE, gpsPresent=True, gpsFix=0, satellites=0)
+    tel = dict(full)
+    src, now = make(tmp_path, tel)
+    src.setIgnored(True)
+    for second in range(10):
+        tel.clear()
+        tel.update(full if second % 3 else LIVE)
+        now[0] += 1
+        src.tick()
+        assert src.level == "off" and src.quiet
+
+
+def test_msp_polling_with_a_lost_answer_keeps_the_gps_amber_end_to_end(tmp_path):
+    """The real chain: MspRuntime fed like fc_link's round (10 questions, 250 ms apart, one RAW_GPS answer lost)."""
+    from msp_runtime import MSP_ATTITUDE, MSP_RAW_GPS, MSP_STATUS, MspRuntime
+    from test_msp_runtime import response_v1
+
+    now = [100.0]
+    runtime = MspRuntime(clock=lambda: now[0])
+    src = GpsSource(
+        telemetry=lambda: dict(runtime.telemetry, provider="MSP"),
+        devices=Devices(),
+        starlink_position=lambda: {},
+        path=tmp_path / "gps-ignore.json",
+        clock=lambda: now[0],
+        timer=False,
+    )
+    levels = set()
+    for step in range(120):
+        now[0] += 0.25
+        if step % 10 == 0 and step not in (40, 50):  # two GPS answers in a row lost
+            runtime.feed(response_v1(MSP_RAW_GPS, struct.pack("<BBiihHH", 0, 0, 0, 0, 0, 0, 0)))
+        elif step % 10 == 1:
+            runtime.feed(response_v1(MSP_STATUS, struct.pack("<HHHIB", 125, 0, 0x09, 0x0, 0)))
+        else:
+            runtime.feed(response_v1(MSP_ATTITUDE, struct.pack("<hhh", 0, 0, 0)))
+        if step % 4 == 0:
+            src.tick()
+            levels.add(src.level)
+    assert levels == {"warn"}, levels
+
+
+def test_preflight_takes_the_same_verdict(tmp_path):
+    tel = dict(LIVE, gpsPresent=True, gpsFix=0, satellites=0)
+    src, now = make(tmp_path, tel)
+    src.tick()
+    del tel["gpsFix"]  # a late answer: the raw sample has no fix, the verdict still has it
+    now[0] += 1
+    src.tick()
+    found = [p for p in preflight_check.problems({}, tel, {}, gps=src.state) if p["label"] == "GPS"]
+    assert [p["short"] for p in found] == ["GPS: немає фіксу"]
+    src.setIgnored(True)
+    assert not any(p["label"] == "GPS" for p in preflight_check.problems({}, tel, {}, gps=src.state))
+
+
+def test_starlink_one_failed_location_ask_keeps_the_position():
+    import starlink_runtime
+    from test_starlink_runtime import make as make_starlink
+
+    rt = make_starlink()
+    t = [1000.0]
+    rt._clock = lambda: t[0]
+    rt._apply_location({"lat": 50.45, "lon": 30.52})
+    rt._apply_location(starlink_runtime.KEEP)  # the dish did not answer this once
+    assert rt.position.get("lat") == 50.45
+    t[0] += starlink_runtime.POSITION_HOLD_S + 1
+    rt._apply_location(starlink_runtime.KEEP)
+    assert rt.position == {}, "no answer for long: the position is not kept for ever"
+    rt._apply_location({"lat": 50.45, "lon": 30.52})
+    rt._apply_location(None)  # the dish says it gives none: cleared at once
+    assert rt.position == {}

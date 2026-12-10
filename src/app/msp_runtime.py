@@ -146,6 +146,11 @@ class MspRuntime(QObject):
     changed = Signal()
     _wake = Signal()
     STALE_SECONDS = 3.0
+    # A value is kept this long after its last answer while the link is alive. The station asks the controller its
+    # values in turn, one every 250 ms (fc_link._ask_msp: 10 questions = 2.5 s a round), so a value answered 2.5 s
+    # apart lost its place at 3 s after one late or lost answer: GPS «немає фіксу» flickered amber ↔ «усе працює»
+    # (owner's drone 2026-12-10). 8 s = three rounds. The link itself (any frame) and «armed» keep STALE_SECONDS.
+    FIELD_STALE_SECONDS = 8.0
 
     def __init__(self, clock=time.monotonic):
         super().__init__()
@@ -188,8 +193,12 @@ class MspRuntime(QObject):
         now = self._clock()
         observed = self._last_frame is not None
         fresh = observed and now - self._last_frame <= self.STALE_SECONDS
-        data = {k: v for k, v in self._values.items() if now - self._updated.get(k, 0) <= self.STALE_SECONDS}
-        armed = data.pop('armed', None)  # unknown (None) once MSP_STATUS is older than STALE_SECONDS
+        data = {
+            k: v for k, v in self._values.items() if fresh and now - self._updated.get(k, 0) <= self.FIELD_STALE_SECONDS
+        }
+        armed = data.pop('armed', None)
+        if now - self._updated.get('armed', -1e9) > self.STALE_SECONDS:
+            armed = None  # unknown once MSP_STATUS is older than STALE_SECONDS: an old answer is not «disarmed»
         data.update(self._config)
         if self._mode_ranges is not None:
             data['fcSwitches'] = msp_switches(self._mode_ranges, self._fc_variant)
@@ -200,7 +209,9 @@ class MspRuntime(QObject):
                 'flightMode': None,
                 'health': 'ok' if fresh else ('stale' if observed else None),
                 'ages': {k: round(now - v, 3) for k, v in self._updated.items()},
-                'freshness': {k: now - stamp <= self.STALE_SECONDS for k, stamp in self._updated.items()},
+                'freshness': {
+                    k: fresh and now - stamp <= self.FIELD_STALE_SECONDS for k, stamp in self._updated.items()
+                },
                 'link': {
                     'protocol': 'MSP',
                     'fcVariant': self._fc_variant or None,
@@ -256,7 +267,8 @@ class MspRuntime(QObject):
         """Which values are fresh now: the 4-a-second check tells the screen only when this flips."""
         now = self._clock()
         fresh = self._last_frame is not None and now - self._last_frame <= self.STALE_SECONDS
-        return fresh, frozenset(k for k, stamp in self._updated.items() if now - stamp <= self.STALE_SECONDS)
+        kept = frozenset(k for k, stamp in self._updated.items() if fresh and now - stamp <= self.FIELD_STALE_SECONDS)
+        return fresh, kept, fresh and now - self._updated.get('armed', -1e9) <= self.STALE_SECONDS
 
     def _emit_changed(self):
         with self._lock:

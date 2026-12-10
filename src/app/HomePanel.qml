@@ -161,9 +161,10 @@ Item {
    var fix = Number(telemetry.gpsFix)
    // gps_source.py: a drone without GPS / ignored / the position from Starlink is no warning.
    var gpsSrc = typeof gpsSource !== "undefined" && gpsSource !== null ? gpsSource : null
-   if (gpsSrc !== null && gpsSrc.quiet && !(fix >= 3) && gpsSrc.text !== "")
-    list.push({label: "GPS", level: gpsSrc.source === "starlink" ? "ready" : "unknown", detail: gpsSrc.text})
-   else if (telemetry.gpsFix !== undefined && telemetry.gpsFix !== null)
+   if (gpsSrc !== null) {  // the one GPS verdict (gps_source.verdict); nothing when it is not used / not sent
+    if (gpsSrc.level !== "off" || gpsSrc.quiet && gpsSrc.text !== "")
+     list.push({label: "GPS", level: ({ok: "ready", warn: "attention"})[gpsSrc.level] || "unknown", detail: gpsSrc.value})
+   } else if (telemetry.gpsFix !== undefined && telemetry.gpsFix !== null)
     list.push({label: "GPS", level: fix >= 3 ? "ready" : "attention",
                detail: (fix >= 3 ? "3D" : (fix === 2 ? "2D" : "Немає фіксу")) + (telemetry.satellites !== undefined && telemetry.satellites !== null ? " · супутників: " + telemetry.satellites : "")})
   }
