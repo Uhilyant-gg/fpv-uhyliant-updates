@@ -42,7 +42,7 @@ Item {
  readonly property bool targetLost: isZone && live && tracker !== null && tracker.lost
  readonly property real zoneX: tracked ? tracker.x : Number(zone.x === undefined ? 0.5 : zone.x)
  readonly property real zoneY: tracked ? tracker.y : Number(zone.y === undefined ? 0.5 : zone.y)
- // The picture settings: the zone shows the main stream's own (brightness, contrast...).
+ // «Антитуман»: the zone follows the main stream's.
  readonly property var picture: isZone ? (extraWindows.mainDisplay || ({})) : (win.display || ({}))
  readonly property real boxX: (win.x || 0) * width
  readonly property real boxY: (win.y || 0) * height
@@ -174,7 +174,7 @@ Item {
   // How the pilot wants this stream shown: fit or fill (the button by the number), and its picture
   // settings (brightness, contrast...: the stream's ⚙), drawn on the graphics card.
   fillMode: (root.win.display || {}).fill && !root.isZone ? VideoOutput.PreserveAspectCrop : VideoOutput.PreserveAspectFit
-  layer.enabled: root.picture.adjusted === true || outZoom.zoomed || (station.videoSharpen === true && !root.isMap)
+  layer.enabled: root.picture.antifog === true || outZoom.zoomed || (station.videoSharpen === true && !root.isMap)
   layer.textureSize: outZoom.layerSize
   layer.smooth: true
   layer.effect: PictureEffect { settings: root.picture; zoom: outZoom.rect; sourceSize: outZoom.layerSize }
@@ -236,7 +236,7 @@ Item {
   source: visible ? (root.win.streamKind === "thermal" ? "setup-field-thermal.jpg" : "setup-field.jpg") : ""
   asynchronous: true
   fillMode: (root.win.display || {}).fill && !root.isZone ? Image.PreserveAspectCrop : Image.PreserveAspectFit
-  layer.enabled: visible && (root.picture.adjusted === true || root.isZone)
+  layer.enabled: visible && (root.picture.antifog === true || root.isZone)
   layer.textureSize: setupZoom.layerSize
   layer.smooth: true
   layer.effect: PictureEffect { settings: root.picture; zoom: setupZoom.rect; sourceSize: setupZoom.layerSize }
@@ -474,7 +474,7 @@ Item {
   VideoOutput {
    id: detachedOut; anchors.fill: parent
    fillMode: (root.win.display || {}).fill && !root.isZone ? VideoOutput.PreserveAspectCrop : VideoOutput.PreserveAspectFit
-   layer.enabled: root.picture.adjusted === true || detachedZoom.zoomed || (station.videoSharpen === true && !root.isMap)
+   layer.enabled: root.picture.antifog === true || detachedZoom.zoomed || (station.videoSharpen === true && !root.isMap)
    layer.textureSize: detachedZoom.layerSize
    layer.smooth: true
    layer.effect: PictureEffect { settings: root.picture; zoom: detachedZoom.rect; sourceSize: detachedZoom.layerSize }

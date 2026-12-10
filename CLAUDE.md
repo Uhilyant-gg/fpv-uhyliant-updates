@@ -35,7 +35,7 @@
   2.1.6 (station only): the encoder bridge is single-flight on the camera (503 «busy» to an overlap), so
   camera_agent queues encoder requests (one in flight per camera, «busy» re-sent ≤5× 150 ms apart, a newer queued one
   with the same path + keys replaces the older): the «Зона» tile's target + «enabled=1» at once never came on before.
-- PC STAYS ON IN FLIGHT (owner 2026-12-10; version 2.1.9; NOT verified on a real sleep/Windows Update restart):
+- PC STAYS ON IN FLIGHT (owner 2026-12-10; version 2.1.10; NOT verified on a real sleep/Windows Update restart):
   pc_power.PcPowerRuntime («pcPower», Main.qml pcHoldActive = connected && !setupMode): keep_awake.PowerHold = ONE
   shared SetThreadExecutionState holder, reference-counted by name (broadcast = system only, flight = system + display),
   every call from its own «power-hold» thread; ShutdownBlockReasonCreate «Іде політ» on the main window + a native
