@@ -33,18 +33,13 @@ OWN_IDS = (MAP_ID, ZONE_ID)
 # «Вільне розміщення» are gone (owner, 2026-12-09: «просто прибери вікно і все»).
 
 
-DISPLAY_DEFAULT = {
-    "fill": False,
-    "osd": False,
-    # The picture settings of a stream (PictureEffect.qml): -100..100, sharpness 0..100; 0 = as sent.
-    "brightness": 0,
-    "contrast": 0,
-    "saturation": 0,
-    "gamma": 0,
-    "sharpness": 0,
-    "antifog": False,
-}
-PICTURE_KEYS = ("brightness", "contrast", "saturation", "gamma", "sharpness", "antifog")
+# «Антитуман» (PictureEffect.qml): this PC's own haze removal for a stream, on the video card.
+DISPLAY_DEFAULT = {"fill": False, "osd": False, "antifog": False}
+# This PC's other picture settings of a stream (brightness, contrast, saturation, shadows, sharpness on the video card)
+# are GONE (owner, 2026-12-10: «приберай, але потрібно щоб був антитуман»): they doubled the camera's own «Картинка»
+# (which also reaches the recording, the broadcast and the encoder) and a forgotten −95 darkened the owner's picture.
+# Values stored by older versions are ignored (= as the camera sends) and dropped at the next write.
+RETIRED_PICTURE_KEYS = ("brightness", "contrast", "saturation", "gamma", "sharpness")
 
 # «Налаштування польотного екрана» (no drone): the streams a camera would have; their windows show a still
 # picture (ExtraVideoWindow.qml), nothing plays.
@@ -267,46 +262,26 @@ class ExtraWindowsRuntime(QObject):
     def display(self, stream_id):
         saved = (self._camera_data().get("display") or {}).get(stream_id) or {}
         out = dict(DISPLAY_DEFAULT)
-        out.update({k: saved[k] for k in DISPLAY_DEFAULT if k in saved})
-        # Whether the picture is changed at all: only then does the screen spend work on it.
-        out["adjusted"] = any(out[k] for k in PICTURE_KEYS)
+        out.update({k: bool(saved[k]) for k in DISPLAY_DEFAULT if k in saved})
         return out
 
     @Property("QVariantMap", notify=changed)
     def mainDisplay(self):
-        """How the main stream is shown: its picture settings, for the big video."""
+        """How the main stream is shown (fit/fill, the OSD, «Антитуман»), for the big video."""
         return self.display(self._primary_id() or "")
 
     @Slot(str, str, "QVariant")
     def setDisplay(self, stream_id, key, value):
-        """Fit or fill the window, the OSD in it, the picture settings (brightness, contrast...)."""
+        """Fit or fill the window, the OSD in it, «Антитуман»."""
         if key not in DISPLAY_DEFAULT or not stream_id:
             return
-        if isinstance(DISPLAY_DEFAULT[key], bool):
-            value = bool(value)
-        else:
-            try:
-                value = int(round(float(value)))
-            except (TypeError, ValueError):
-                return
-            value = max(0 if key == "sharpness" else -100, min(100, value))
         entry = self._camera_data()
         display = entry.get("display") if isinstance(entry.get("display"), dict) else {}
-        display.setdefault(stream_id, {})[key] = value
-        entry["display"] = display
-        self._write_camera(entry)
-        self.changed.emit()
-
-    @Slot(str)
-    def resetPicture(self, stream_id):
-        """The picture of one stream back to what the camera sends."""
-        entry = self._camera_data()
-        display = entry.get("display") if isinstance(entry.get("display"), dict) else {}
-        saved = display.get(stream_id)
-        if not stream_id or not isinstance(saved, dict):
-            return
-        for key in PICTURE_KEYS:
-            saved.pop(key, None)
+        for saved in display.values():
+            if isinstance(saved, dict):
+                for old in RETIRED_PICTURE_KEYS:
+                    saved.pop(old, None)
+        display.setdefault(stream_id, {})[key] = bool(value)
         entry["display"] = display
         self._write_camera(entry)
         self.changed.emit()

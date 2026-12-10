@@ -182,27 +182,37 @@ def test_each_stream_has_its_own_way_of_showing(tmp_path):
     from extra_windows import DISPLAY_DEFAULT
 
     rt, _ = make(tmp_path)
-    assert rt.display("thermal") == dict(DISPLAY_DEFAULT, adjusted=False)
-    assert "rotate" not in DISPLAY_DEFAULT and "mirror" not in DISPLAY_DEFAULT, "owner: not needed"
+    assert rt.display("thermal") == DISPLAY_DEFAULT == {"fill": False, "osd": False, "antifog": False}
     rt.setDisplay("thermal", "fill", True)
     rt.setDisplay("thermal", "unknown", 1)
     rt.setDisplay("thermal", "osd", True)
-    assert rt.display("thermal")["osd"] is True and rt.display("thermal")["fill"] is True
-    assert rt.display("thermal")["adjusted"] is False, "fit/fill and the OSD do not change the picture"
-    rt.setDisplay("thermal", "brightness", 250)
-    rt.setDisplay("thermal", "contrast", -30.4)
-    rt.setDisplay("thermal", "sharpness", -20)
-    rt.setDisplay("thermal", "gamma", "nonsense")
-    rt.setDisplay("thermal", "antifog", True)
-    d = rt.display("thermal")
-    assert (d["brightness"], d["contrast"], d["sharpness"], d["gamma"]) == (100, -30, 0, 0)
-    assert d["antifog"] is True and d["adjusted"] is True
+    rt.setDisplay("thermal", "antifog", 1)
+    assert rt.display("thermal") == {"fill": True, "osd": True, "antifog": True}
     rt.open("thermal")
-    assert rt.windows[0]["display"]["brightness"] == 100
-    assert rt.display("sub")["brightness"] == 0, "other streams are untouched"
-    rt.resetPicture("thermal")
-    d = rt.display("thermal")
-    assert d["adjusted"] is False and d["fill"] is True and d["osd"] is True, "reset: only the picture"
+    assert rt.windows[0]["display"] == {"fill": True, "osd": True, "antifog": True}
+    assert rt.display("sub") == DISPLAY_DEFAULT, "other streams are untouched"
+
+
+def test_this_pcs_own_picture_settings_are_gone(tmp_path):
+    """Owner (2026-12-10, his recording of 2.1.5): «приберай, але потрібно щоб був антитуман» — the camera's own picture
+    is the one; a brightness of −95 kept from before darkened his video. Old values are ignored and dropped, «Антитуман»
+    stays."""
+    from extra_windows import RETIRED_PICTURE_KEYS
+
+    rt, _ = make(tmp_path)
+    rt.setDisplay("thermal", "fill", True)
+    entry = rt._camera_data()
+    entry["display"]["thermal"].update({"brightness": -95, "sharpness": 40, "antifog": True})
+    entry["display"]["main"] = {"contrast": 30, "gamma": 10}
+    rt._write_camera(entry)
+    assert rt.display("thermal") == {"fill": True, "osd": False, "antifog": True}, "as the camera sends it + anti-fog"
+    assert rt.mainDisplay == {"fill": False, "osd": False, "antifog": False} and "adjusted" not in rt.mainDisplay
+    rt.setDisplay("thermal", "brightness", 50)  # no such setting any more
+    assert "brightness" not in rt.display("thermal")
+    rt.setDisplay("thermal", "osd", True)
+    stored = rt._camera_data()["display"]
+    assert not any(k in RETIRED_PICTURE_KEYS for saved in stored.values() for k in saved), stored
+    assert not hasattr(rt, "resetPicture")
 
 
 def test_which_camera_encoder_sends_a_stream():

@@ -103,15 +103,32 @@ def test_the_window_shows_what_the_camera_has(tmp_path):
     assert sets(camera) == [], "looking changes nothing"
 
 
+class Clock:
+    def __init__(self):
+        self.now = 1000.0
+
+    def __call__(self):
+        return self.now
+
+
+def look(pic, clock, seconds=10.0):
+    clock.now += seconds
+    pic._watched_at = -1e9
+    pic.tick()
+
+
 def test_an_image_before_uh_picture_shows_only_shutter_and_flicker(tmp_path):
-    pic, camera = make(tmp_path, Camera(picture=False))
+    clock = Clock()
+    pic, camera = make(tmp_path, Camera(picture=False), clock=clock)
     pic.watch("cam")
     assert pic.stateFor("cam")["keys"] == ["flicker", "shutter"]
     pic.set("cam", "brightness", 70)  # kept for when the camera gets the new image, never sent to this one
     assert not any("brightness" in c for c in camera.calls)
+    for _ in range(7):  # «not here» for a minute: believed
+        look(pic, clock)
     camera.calls.clear()
-    pic.tick()
-    assert "/api/v1/picture" not in camera.calls, "a 404 path is not asked again every few seconds"
+    look(pic, clock)
+    assert "/api/v1/picture" not in camera.calls, "a path the firmware lacks is not asked again every few seconds"
 
 
 def test_changes_go_to_the_camera_at_once_and_are_kept(tmp_path):
@@ -120,20 +137,22 @@ def test_changes_go_to_the_camera_at_once_and_are_kept(tmp_path):
     pic.set("cam", "brightness", 60)
     pic.set("cam", "saturation", 150)  # % → the SDK's 32 = 1×
     pic.set("cam", "nr3d", 0)
-    pic.set("cam", "flicker", "60")
+    pic.set("cam", "flicker", "60")  # no choice any more: always 50 (owner, 2026-12-10)
     pic.set("cam", "shutter", 2000)
     assert sets(camera) == [
         "/api/v1/picture?brightness=60",
         "/api/v1/picture?saturation=48",
         "/api/v1/picture?nr3d=0",
-        "/api/v1/flicker?hz=60",
         "/api/v1/set?isp.shutterMaxUs=2000",
     ]
     assert camera.levels["saturation"] == 48 and camera.switches["nr3d"] == 0 and camera.shutter == 2000
     st = pic.stateFor("cam")
-    assert st["brightness"] == 60 and st["saturation"] == 150 and st["nr3d"] == 0 and st["flicker"] == "60"
+    assert st["brightness"] == 60 and st["saturation"] == 150 and st["nr3d"] == 0 and st["flicker"] == "50"
     saved = json.loads((tmp_path / "pic.json").read_text(encoding="utf-8"))
-    assert saved == {"cam": {"brightness": 60, "saturation": 150, "nr3d": 0, "flicker": "60", "shutter": 2000}}
+    assert saved == {
+        "cam": {"brightness": 60, "saturation": 150, "nr3d": 0, "shutter": 2000},
+        cp.CAPABILITIES: {"cam": list(cp.KEYS)},
+    }
     pic.set("cam", "brightness", "auto")
     assert sets(camera)[-1] == "/api/v1/picture?brightness=auto" and camera.levels["brightness"] is None
 
@@ -151,7 +170,8 @@ def test_bad_values_are_refused_before_the_camera(tmp_path):
         ("flip", True),
     ):
         pic.set("cam", key, value)
-    assert sets(camera) == [] and not (tmp_path / "pic.json").exists()
+    assert sets(camera) == []
+    assert "cam" not in json.loads((tmp_path / "pic.json").read_text(encoding="utf-8")), "no choice kept"
 
 
 def test_the_saved_look_comes_back_when_the_camera_does(tmp_path):
@@ -205,7 +225,7 @@ def test_reset_all_and_forget(tmp_path):
     pic.resetAll("cam")
     assert camera.levels["brightness"] is None and camera.shutter == 0 and camera.hz == "50"
     pic.forget("cam")
-    assert json.loads((tmp_path / "pic.json").read_text(encoding="utf-8")) == {}
+    assert json.loads((tmp_path / "pic.json").read_text(encoding="utf-8")) == {}, "its capabilities go too"
     assert pic.stateFor("cam")["known"] is False
 
 
@@ -242,6 +262,153 @@ def test_a_firmware_without_any_of_it_says_so(tmp_path):
     pic, camera = make(tmp_path, Old())
     pic.watch("cam")
     assert pic.stateFor("cam")["reason"] == "Прошивка камери не має цих налаштувань: оновіть Uhiles."
+
+
+def test_a_failed_look_never_hides_a_row(tmp_path):
+    """Owner's recording (2.1.5, 2026-12-10): «Яскравість/Контраст/Насиченість», 3DNR and WDR came and went every few
+    seconds — one look got 503 «busy» from the encoder bridge for /api/v1/picture and the rows vanished."""
+    pic, camera = make(tmp_path)
+    pic.watch("cam")
+    assert pic.stateFor("cam")["keys"] == list(cp.KEYS)
+    real = camera.encoder_json
+
+    def busy(host, path):
+        if path.startswith("/api/v1/picture"):
+            camera.calls.append(path)
+            return {"ok": False, "httpStatus": 503}
+        return real(host, path)
+
+    camera.encoder_json = busy
+    pic._watched_at = -1e9
+    pic.tick()
+    st = pic.stateFor("cam")
+    assert st["keys"] == list(cp.KEYS) and st["brightness"] == "auto" and st["nr3dOn"] is True, "kept as known"
+    camera.silent = True  # and no answer at all
+    pic._watched_at = -1e9
+    pic.tick()
+    assert pic.stateFor("cam")["keys"] == list(cp.KEYS)
+    # The station restarts while the camera is busy: the rows are there from the first moment.
+    camera.silent = False
+    pic2, _ = make(tmp_path, camera)
+    assert pic2.stateFor("cam")["keys"] == list(cp.KEYS), "remembered in camera-picture.json"
+
+
+def test_rows_go_only_when_the_firmware_has_no_such_path(tmp_path):
+    clock = Clock()
+    pic, camera = make(tmp_path, clock=clock)
+    pic.watch("cam")
+    camera.picture = False  # reflashed with an image before uh_picture: 404, not «busy»
+    look(pic, clock)
+    assert pic.stateFor("cam")["keys"] == list(cp.KEYS), "one «not here» is not believed (just after a boot)"
+    for _ in range(6):
+        look(pic, clock)
+    assert pic.stateFor("cam")["keys"] == ["flicker", "shutter"], "«not here» for a minute: gone"
+    saved = json.loads((tmp_path / "pic.json").read_text(encoding="utf-8"))
+    assert saved[cp.CAPABILITIES] == {"cam": ["flicker", "shutter"]}
+
+
+def test_the_last_click_wins_whatever_order_the_answers_come_in(tmp_path):
+    """Owner's recording: «Найдовша витримка» went Авто → 1/500 → 1/250 → 1/120 → Авто under quick clicks. The last
+    click shows at once, «застосовую…» until the camera took it; a stale answer never flips it back."""
+    pic, camera = make(tmp_path)
+    pic.watch("cam")
+    real = camera.encoder_json
+    clicks = iter([4000, 8333])
+
+    def slow(host, path):
+        answer = real(host, path)
+        if path.startswith("/api/v1/set"):
+            nxt = next(clicks, None)
+            if nxt is not None:  # the pilot clicks again while the camera is still taking the previous value
+                pic.set("cam", "shutter", nxt)
+                st = pic.stateFor("cam")
+                assert st["shutter"] == nxt and "shutter" in st["applying"], "shown at once, marked as being applied"
+        if path.startswith("/api/v1/get"):  # a stale read-back: the camera still says the first value
+            return {"ok": True, "data": {"field": "isp.shutterMaxUs", "value": 2000}, "httpStatus": 200}
+        return answer
+
+    camera.encoder_json = slow
+    pic.set("cam", "shutter", 2000)
+    assert sets(camera) == [
+        "/api/v1/set?isp.shutterMaxUs=2000",
+        "/api/v1/set?isp.shutterMaxUs=4000",
+        "/api/v1/set?isp.shutterMaxUs=8333",
+    ], "in the order clicked, the last one last"
+    st = pic.stateFor("cam")
+    assert st["shutter"] == 8333 and st["applying"] == [] and st["failed"] == {}, "the stale 2000 never shows"
+    assert camera.shutter == 8333
+    # The stale read-back makes the next look send the pilot's choice again, never take the camera's.
+    camera.encoder_json = real
+    pic._watched_at = -1e9
+    pic.tick()
+    assert pic.stateFor("cam")["shutter"] == 8333 and camera.shutter == 8333
+
+
+def test_a_refused_choice_stays_with_its_reason_and_is_tried_again(tmp_path):
+    pic, camera = make(tmp_path)
+    pic.watch("cam")
+    real = camera.encoder_json
+    camera.refuse = True
+
+    def refusing(host, path):
+        if camera.refuse and path.startswith("/api/v1/set?isp.shutterMaxUs="):
+            camera.calls.append(path)
+            return {"ok": False, "httpStatus": 503}
+        return real(host, path)
+
+    camera.encoder_json = refusing
+    pic.set("cam", "shutter", 2000)
+    assert sets(camera).count("/api/v1/set?isp.shutterMaxUs=2000") == 1, "not hammered in a loop"
+    pic.set("cam", "wdr", 1)  # the next click also tries the refused one once more
+    st = pic.stateFor("cam")
+    assert st["shutter"] == 2000 and st["failed"] == {"shutter": "камера зайнята, пробую ще раз"}, "the choice stays"
+    assert st["applying"] == [] and camera.switches["wdr"] == 1, "the other click still went"
+    camera.refuse = False
+    pic._watched_at = -1e9
+    pic.tick()
+    st = pic.stateFor("cam")
+    assert camera.shutter == 2000 and st["shutter"] == 2000 and st["failed"] == {}
+
+
+def test_lamps_are_always_50_hz(tmp_path):
+    """Owner (2026-12-10): «мерехтіння лампи не потрібна функція, просто вистав 50 і прибери налаштування на станції».
+    Every camera of ours gets 50 Hz when its agent comes, choices saved or not; a stored 60/off is dropped."""
+    (tmp_path / "pic.json").write_text(json.dumps({"cam": {"flicker": "60", "wdr": 1}}), encoding="utf-8")
+    camera = Camera()
+    camera.hz = "60"  # set so by an older station
+    pic, _ = make(tmp_path, camera)
+    pic.tick()  # nobody looks at it: still put back when its agent is there
+    assert camera.hz == "50" and "/api/v1/flicker?hz=50" in sets(camera)
+    pic.set("cam", "flicker", "off")
+    assert camera.hz == "50", "no choice from the station"
+    assert "flicker" not in json.loads((tmp_path / "pic.json").read_text(encoding="utf-8"))["cam"]
+    fresh = Camera()
+    fresh.hz = "off"
+    pic2, _ = make(tmp_path / "x" if (tmp_path / "x").mkdir() is None else tmp_path, fresh)
+    pic2.tick()
+    assert fresh.hz == "50", "a camera with no choices saved gets 50 too"
+
+
+def test_a_path_missing_just_after_a_boot_comes_back_with_the_agent(tmp_path):
+    """Test session on the real drone (2.1.5): read just after a boot, /api/v1/picture answered 404 once, the window
+    showed only the shutter and flicker and never asked again although the camera has them."""
+    clock = Clock()
+    pic, camera = make(tmp_path, clock=clock)
+    camera.picture = False  # Waybeam up, uh_picture not yet
+    pic.watch("cam")
+    assert pic.stateFor("cam")["keys"] == ["flicker", "shutter"]
+    camera.picture = True
+    look(pic, clock, 5.0)
+    assert pic.stateFor("cam")["keys"] == list(cp.KEYS), "asked at the next look, the rows come"
+    # Believed gone after a long «not here»… and asked afresh as soon as the agent comes back (a reboot, a reflash).
+    camera.picture = False
+    for _ in range(8):
+        look(pic, clock)
+    assert pic.stateFor("cam")["keys"] == ["flicker", "shutter"]
+    camera.picture, camera.ours = True, False
+    look(pic, clock)
+    camera.ours = True
+    look(pic, clock)
 
 
 def test_what_the_camera_could_not_answer_is_read_again_and_again_when_its_agent_comes_back(tmp_path):

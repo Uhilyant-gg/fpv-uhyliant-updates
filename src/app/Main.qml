@@ -1001,6 +1001,8 @@ ApplicationWindow {
                 }
                 contentItem: StreamSettingsPanel {
                     id: streamSettingsContent
+                    // Never over the bottom of the video and the OSD there (owner's recording of 2.1.5): scrolls inside.
+                    maxHeight: Math.max(240, (streamSettingsPopup.parent ? streamSettingsPopup.parent.height : 800) - streamSettingsPopup.y - 60)
                     onCloseRequested: streamSettingsPopup.close()
                 }
             }
@@ -1062,7 +1064,7 @@ ApplicationWindow {
                             extraWindows.setZone((eventPoint.position.x - (setupPicture.width - pw) / 2) / pw, (eventPoint.position.y - (setupPicture.height - ph) / 2) / ph);
                         }
                     }
-                    layer.enabled: w.setupMode && extraWindows.mainDisplay.adjusted === true
+                    layer.enabled: w.setupMode && extraWindows.mainDisplay.antifog === true
                     layer.effect: PictureEffect {
                         settings: extraWindows.mainDisplay
                     }
@@ -1109,7 +1111,7 @@ ApplicationWindow {
                         anchors.fill: parent
                         color: "black"
                     }
-                    // A copy of an item leaves out the item's own effect: the main video's picture settings are put on again.
+                    // A copy of an item leaves out the item's own effect: «Антитуман» and «Чіткість відео» are put on again.
                     ShaderEffectSource {
                         sourceItem: videoOut
                         live: true
@@ -1118,7 +1120,7 @@ ApplicationWindow {
                         width: videoOut.width
                         height: videoOut.height
                         z: videoOut.z
-                        layer.enabled: extraWindows.mainDisplay.adjusted === true || station.videoSharpen === true
+                        layer.enabled: extraWindows.mainDisplay.antifog === true || station.videoSharpen === true
                         layer.effect: PictureEffect {
                             settings: extraWindows.mainDisplay
                         }
@@ -1207,8 +1209,8 @@ ApplicationWindow {
                     // «Вписати» (the whole frame, bars) or «Заповнити» (no bars, edges cut off; never stretched), owner
                     // 2026-12-07. Swapped into a window it keeps the whole frame.
                     fillMode: w.videoFill && !box ? VideoOutput.PreserveAspectCrop : VideoOutput.PreserveAspectFit
-                    // The main stream's picture settings (its ⚙): brightness, contrast... on the graphics card; the wheel zoom.
-                    layer.enabled: extraWindows.mainDisplay.adjusted === true || mainZoom.zoomed || station.videoSharpen === true
+                    // «Антитуман» (its ⚙) and «Чіткість відео» on the graphics card; the wheel zoom.
+                    layer.enabled: extraWindows.mainDisplay.antifog === true || mainZoom.zoomed || station.videoSharpen === true
                     layer.textureSize: mainZoom.layerSize
                     layer.smooth: true
                     layer.effect: PictureEffect {
