@@ -120,6 +120,12 @@ QtObject {
   if (dvrRuntime.lowSpace) return line("warn", "мало місця для запису")
   return dvrRuntime.recording ? line("ok") : line("off")
  }
+ // «ПК» (pc_power): the PC will not sleep or restart during the flight; amber when Windows did not take it or waits to restart.
+ readonly property var pc: {
+  if (typeof pcPower === "undefined" || pcPower === null) return line("off")
+  var lv = pcPower.level
+  return lv === "warn" ? line("warn", "ПК: " + pcPower.text, pcPower.brief) : line(lv === "ok" ? "ok" : "off")
+ }
  // The camera's other streams (their windows): a window with no frames is amber.
  readonly property var streams: {
   var out = []
@@ -136,7 +142,7 @@ QtObject {
  }
 
  // In the panel's order: the camera, the drone, the station.
- readonly property var all: [camera].concat(streams, [cameraHealth, usb, audio, software, agent, prepare, fcLinkState, fc, power, gps, controller, recording])
+ readonly property var all: [camera].concat(streams, [cameraHealth, usb, audio, software, agent, prepare, fcLinkState, fc, power, gps, controller, recording, pc])
  function first(level) { for (var i = 0; i < all.length; i++) if (all[i].level === level) return all[i]; return null }
  function count(level) { var n = 0; for (var i = 0; i < all.length; i++) if (all[i].level === level) n++; return n }
  // For the flight bar: "problem" / "attention" / "unknown" / "ready" and a short reason.

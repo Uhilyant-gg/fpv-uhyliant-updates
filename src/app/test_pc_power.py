@@ -1,0 +1,229 @@
+"""The PC stays on for the flight (pc_power, keep_awake): the hold is taken and given back in every case."""
+
+import sys
+
+import pytest
+from PySide6.QtCore import QCoreApplication
+
+import keep_awake
+import pc_power
+from keep_awake import ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, KeepAwake, PowerHold
+from pc_power import WM_ENDSESSION, WM_QUERYENDSESSION, PcPowerRuntime
+
+FLIGHT = ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED
+BROADCAST = ES_CONTINUOUS | ES_SYSTEM_REQUIRED
+
+
+@pytest.fixture(scope='module', autouse=True)
+def app():
+    yield QCoreApplication.instance() or QCoreApplication([])
+
+
+class FakeKernel32:
+    """SetThreadExecutionState: remembers every request and the thread it came from."""
+
+    def __init__(self, answer=1):
+        self.calls: list[int] = []
+        self.threads: list[str] = []
+        self.answer = answer
+
+    def __call__(self, flags):
+        import threading
+
+        self.calls.append(flags)
+        self.threads.append(threading.current_thread().name)
+        return self.answer
+
+
+class FakeUser32:
+    def __init__(self, ok=True):
+        self.ok = ok
+        self.blocked: dict[int, str] = {}
+
+    def ShutdownBlockReasonCreate(self, hwnd, reason):
+        if self.ok:
+            self.blocked[hwnd] = reason
+        return self.ok
+
+    def ShutdownBlockReasonDestroy(self, hwnd):
+        return self.blocked.pop(hwnd, None) is not None
+
+
+class FakeFilters:
+    def __init__(self):
+        self.installed = []
+
+    def installNativeEventFilter(self, f):
+        self.installed.append(f)
+
+    def removeNativeEventFilter(self, f):
+        self.installed.remove(f)
+
+
+def runtime(kernel=None, user=None, pending=lambda: False, events=None):
+    kernel = kernel or FakeKernel32()
+    user = user or FakeUser32()
+    events = events if events is not None else []
+    hold = PowerHold(call=kernel, own_thread=False)
+    filters = FakeFilters()
+    rt = PcPowerRuntime(
+        hold=hold,
+        shutdown_block=pc_power.ShutdownBlock(user32=user),
+        pending=pending,
+        window=lambda: 4242,
+        event=lambda kind, text='', **data: events.append((kind, text, data)),
+        defer=lambda fn: fn(),
+        filters=filters,
+    )
+    return rt, kernel, user, events, hold, filters
+
+
+def test_flight_holds_sleep_and_screen_and_gives_them_back():
+    rt, kernel, user, events, hold, filters = runtime()
+    rt.setFlying(True)
+    assert kernel.calls == [FLIGHT]
+    assert rt.held and rt.level == 'ok'
+    assert rt.text == 'не засне й не перезавантажиться під час польоту'
+    assert user.blocked == {4242: 'Іде політ'}
+    assert filters.installed == [rt.filter] and rt.filter.blocking
+    rt.setFlying(True)  # repeated: nothing new asked
+    assert kernel.calls == [FLIGHT]
+    rt.setFlying(False)
+    assert kernel.calls == [FLIGHT, ES_CONTINUOUS]
+    assert user.blocked == {} and filters.installed == [] and not rt.filter.blocking
+    assert not rt.held and rt.level == 'off'
+    assert [e[0] for e in events] == ['pc-hold', 'pc-release']
+    assert events[0][2]['held'] is True and events[0][2]['restartBlocked'] is True
+
+
+def test_flight_start_that_fails_still_gives_everything_back():
+    # Windows refuses the request (SetThreadExecutionState returns 0) and no window handle yet.
+    rt, kernel, user, events, hold, filters = runtime(kernel=FakeKernel32(answer=0), user=FakeUser32(ok=False))
+    rt.setFlying(True)
+    assert not rt.held and rt.level == 'warn'
+    assert 'може заснути' in rt.text and rt.brief == 'ПК: може заснути'
+    assert events[0][0] == 'pc-hold' and events[0][2]['held'] is False
+    rt.setFlying(False)  # «Вийти» right after a start that went wrong
+    assert kernel.calls[-1] == ES_CONTINUOUS
+    assert hold.flags == ES_CONTINUOUS and filters.installed == []
+
+
+def test_station_exit_mid_flight_gives_everything_back():
+    rt, kernel, user, events, hold, filters = runtime()
+    rt.setFlying(True)
+    rt.shutdown()
+    assert kernel.calls[-1] == ES_CONTINUOUS
+    assert user.blocked == {} and filters.installed == [] and not rt.flying
+
+
+def test_broadcast_and_flight_never_release_each_other():
+    kernel = FakeKernel32()
+    hold = PowerHold(call=kernel, own_thread=False)
+    broadcast = KeepAwake(hold=hold)
+    rt = PcPowerRuntime(
+        hold=hold,
+        shutdown_block=pc_power.ShutdownBlock(user32=FakeUser32()),
+        pending=lambda: False,
+        event=lambda *a, **k: None,
+        defer=lambda fn: fn(),
+        filters=FakeFilters(),
+    )
+    broadcast.set(True)
+    rt.setFlying(True)
+    broadcast.set(False)  # the broadcast stops mid-flight: the flight still holds the PC and its screen
+    assert kernel.calls == [BROADCAST, FLIGHT]
+    broadcast.set(True)
+    rt.setFlying(False)  # the flight ends while on air: the PC still may not sleep (the screen may)
+    assert kernel.calls[-1] == BROADCAST
+    broadcast.set(False)
+    assert kernel.calls[-1] == ES_CONTINUOUS
+
+
+def test_shared_hold_calls_windows_from_one_thread_of_its_own():
+    kernel = FakeKernel32()
+    hold = PowerHold(call=kernel, own_thread=True)
+    assert hold.hold('flight', display=True)
+    assert hold.release('flight')
+    assert kernel.calls == [FLIGHT, ES_CONTINUOUS]
+    assert kernel.threads == ['power-hold', 'power-hold']
+
+
+def test_release_shared_gives_back_whatever_is_left(monkeypatch):
+    kernel = FakeKernel32()
+    monkeypatch.setattr(keep_awake, '_shared', PowerHold(call=kernel, own_thread=False))
+    keep_awake.shared().hold('flight', display=True)
+    keep_awake.release_shared()
+    assert kernel.calls == [FLIGHT, ES_CONTINUOUS]
+
+
+def test_windows_restart_refused_only_while_flying():
+    assert pc_power.answer(WM_QUERYENDSESSION, blocking=True) == 0
+    assert pc_power.answer(WM_QUERYENDSESSION, blocking=False) is None
+    assert pc_power.answer(WM_ENDSESSION, blocking=True, wparam=1) is None
+    assert pc_power.answer(0x0200, blocking=True) is None  # any other message: Qt's own
+
+
+def test_refused_restart_and_forced_end_are_recorded():
+    rt, kernel, user, events, hold, filters = runtime()
+    rt.setFlying(True)
+    rt.filter._on_refused(1)
+    rt.filter._on_ending()
+    kinds = [e[0] for e in events]
+    assert 'pc-restart-refused' in kinds and 'pc-ending' in kinds
+    rt.setFlying(False)
+    assert events[-1][0] == 'pc-release' and events[-1][2]['refusals'] == 1
+
+
+def test_restart_pending_is_shown_and_recorded_in_flight():
+    state = {'pending': False}
+    rt, kernel, user, events, hold, filters = runtime(pending=lambda: state['pending'])
+    rt.checkPending()
+    assert not rt.restartPending and rt.pendingText == ''
+    state['pending'] = True
+    rt.checkPending()  # on the ground: the home screen says it, nothing recorded
+    assert rt.restartPending
+    assert rt.pendingText == 'Windows чекає перезавантаження — краще перезавантажте ПК до польоту'
+    assert events == []
+    state['pending'] = False
+    rt.checkPending()
+    rt.setFlying(True)
+    state['pending'] = True
+    rt.checkPending()
+    assert rt.level == 'warn' and rt.brief == 'ПК: чекає перезапуску'
+    assert ('pc-restart-pending', 'Windows чекає перезавантаження', {}) in events
+
+
+REAL_WINDOW = r"""
+import ctypes, sys
+from PySide6.QtCore import QCoreApplication
+from PySide6.QtGui import QGuiApplication, QWindow
+import pc_power
+from keep_awake import PowerHold
+app = QGuiApplication(sys.argv)
+window = QWindow(); window.resize(40, 40); window.show(); app.processEvents()
+rt = pc_power.PcPowerRuntime(hold=PowerHold(call=lambda flags: 1, own_thread=False), pending=lambda: False,
+                             window=lambda: window.winId(), event=lambda *a, **k: None, defer=lambda fn: fn())
+send = ctypes.windll.user32.SendMessageW
+send.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_ssize_t]
+send.restype = ctypes.c_ssize_t
+rt.setFlying(True)
+flying = send(int(window.winId()), pc_power.WM_QUERYENDSESSION, 0, 0)
+rt.setFlying(False)
+print('answers', flying)
+"""
+
+
+@pytest.mark.skipif(sys.platform != 'win32', reason='Windows messages')
+def test_real_window_answers_windows_no_while_flying():
+    import subprocess
+    from pathlib import Path
+
+    result = subprocess.run(
+        [sys.executable, '-c', REAL_WINDOW],
+        cwd=Path(__file__).resolve().parent,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert 'answers 0' in result.stdout, result.stdout + result.stderr

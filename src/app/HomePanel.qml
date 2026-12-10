@@ -630,6 +630,23 @@ Item {
       Button { objectName: "homePasswordsSetOwn"; text: "Задати пароль"; highlighted: true; onClicked: root.openCameraPassword() }
      }
     }
+    // Windows waits to restart after an update (pc_power): during a flight the station refuses it, but a forced
+    // restart cannot be refused — better restart before flying (owner, 2026-12-10).
+    Rectangle {
+     objectName: "homeRestartPending"
+     visible: typeof pcPower !== "undefined" && pcPower !== null && pcPower.restartPending
+     Layout.fillWidth: true
+     implicitHeight: 44
+     radius: 10
+     color: theme.warnTint
+     border.color: theme.warn
+     Text {
+      anchors.fill: parent; anchors.leftMargin: 14; anchors.rightMargin: 14
+      verticalAlignment: Text.AlignVCenter
+      text: "⚠ " + (parent.visible ? pcPower.pendingText : "")
+      color: theme.text; font.pixelSize: 14; font.bold: true; elide: Text.ElideRight
+     }
+    }
     // A pilot asks to join the group of this station's server: the owner decides here.
     Rectangle {
      objectName: "homeJoinRequest"

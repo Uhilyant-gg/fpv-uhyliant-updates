@@ -219,6 +219,7 @@ def main():
     harness.mark('qml-load-complete')
 
     def shutdown():
+        rt.pc_power.shutdown()  # the PC may sleep and restart again (also when the station quits mid-flight)
         rt.zone_runtime.shutdown()
         # First, while the camera's login still works: stop (on the ground) or forget the camera agent.
         rt.camera_agent.close()
@@ -242,6 +243,9 @@ def main():
         rt.controller.stopIdleObservation()
         rt.controller.deactivate()
         rt.u.shutdown()
+        import keep_awake
+
+        keep_awake.release_shared()
 
     if not e.rootObjects():
         harness.mark('launch', 'error', {'reasonCode': 'qml-root-not-created'})
@@ -274,6 +278,9 @@ def main():
         root.requestActivate()
 
     one_station.show.connect(come_to_front)
+    # «Іде політ» on Windows' restart screen is given to the main window.
+    main_window = root
+    rt.pc_power.set_window(lambda: main_window.winId())
     # The taskbar icon, handed to Windows for every station window (Qt's own did not reach the taskbar).
     from windows_icon import WindowIcons
 

@@ -43,6 +43,7 @@ def expose(rt):
         ('broadcastRuntime', rt.broadcast),
         ('linkMonitor', rt.link_monitor),
         ('armBlock', rt.arm_block),
+        ('pcPower', rt.pc_power),
         ('linkDoctor', rt.link_doctor),
         ('cameraFollow', rt.camera_follow),
         ('udpCheck', rt.udp_test),
