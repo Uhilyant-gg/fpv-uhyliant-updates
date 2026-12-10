@@ -391,10 +391,17 @@ def build(rt):
         video_lost=lambda: bool(link_monitor.watching and link_monitor.lost),
     )
     camera_agent.arm_hold = ArmHold(arm_block.current)
+    # The PC stays on for the whole flight (owner, 2026-12-10): no sleep, no dark screen, no Windows Update restart.
+    from pc_power import PcPowerRuntime
+
+    pc_power = PcPowerRuntime()
+    if not x.first_run_acceptance_smoke:
+        pc_power.start()
     app._runtime_refs = app._runtime_refs + (
         starlink_dish,
         camera_features,
         arm_block,
+        pc_power,
         black_box,
         link_test,
         station_reports,

@@ -419,6 +419,15 @@ Item {
     value: (dvrRuntime.recording ? "йде запис " + dvrRuntime.elapsedText : "запис вимкнено") + (dvrRuntime.freeSpaceText ? " · " + dvrRuntime.freeSpaceText : "")
     dot: root.dotOf(check.recording)
    }
+   Line_ {
+    order: 2
+    objectName: "hardwarePc"
+    visible: typeof pcPower !== "undefined" && pcPower !== null
+    title: "ПК"
+    value: visible ? pcPower.text : ""
+    detail: "Поки йде політ, Windows не засинає, не вимикає й не пригашує екран і не перезавантажується на оновлення. Примусове перезавантаження (адміністратора) жодна програма не зупинить — тому перезавантажуйте ПК до польоту, коли Windows цього чекає."
+    dot: root.dotOf(check.pc)
+   }
   }
 
  }

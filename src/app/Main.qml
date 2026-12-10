@@ -370,6 +370,10 @@ ApplicationWindow {
     // The drone's way on the map is kept for the whole time on the flight screen.
     property bool trackActive: connected
     onTrackActiveChanged: flightTrack.setActive(trackActive)
+    // The PC stays on for the flight (owner, 2026-12-10, pc_power): no sleep, no dark screen, no Windows Update restart.
+    // Its own handler: whatever the flight's start does, «Вийти» always gives the PC back.
+    property bool pcHoldActive: connected && !setupMode
+    onPcHoldActiveChanged: if (typeof pcPower !== "undefined" && pcPower !== null) pcPower.setFlying(pcHoldActive)
     onLinkWatchActiveChanged: {
         linkMonitor.setActive(linkWatchActive);
         if (typeof armBlock !== "undefined" && armBlock !== null) armBlock.setActive(linkWatchActive);
