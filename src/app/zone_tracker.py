@@ -337,6 +337,9 @@ class ZoneTracker:
         self._aim = None  # (fx, fy): taken at the next frame
         self._offset = (0.0, 0.0)
         self.lost = False
+        # lost because it left the frame (owner 2026-12-11: «ціль за кадром», released after 2 s unless it comes back),
+        # not lost inside it (searched for as long as it takes)
+        self.outside = False
         self.score = 0.0
         self.size = 0.0  # the target's size at the click, fraction of the frame's width (0 = not known)
 
@@ -385,7 +388,7 @@ class ZoneTracker:
         self._found, self._vel = self._pos, (0.0, 0.0)
         self._tied = True
         self._shape = frame.shape
-        self.lost = False
+        self.lost = self.outside = False
 
     def _search(self, frame, cx, cy, radius, templ=None):
         """The best place of the patch (or `templ`) within `radius` of (cx, cy): (middle x, middle y, score, error)."""
@@ -510,8 +513,10 @@ class ZoneTracker:
         COAST_MAX frames, then lost and searched for over the whole frame, never inside the window. Gone out of the
         frame meanwhile: lost (never held at the frame's edge)."""
         self._coast += 1
-        if self._coast > COAST_MAX or not (0.0 <= x <= w - 1.0 and 0.0 <= y <= h - 1.0):
+        gone = not (0.0 <= x <= w - 1.0 and 0.0 <= y <= h - 1.0)
+        if self._coast > COAST_MAX or gone:
             self.lost = True
+            self.outside = gone
             self._since_search = 0
             return self._shown
         self._weak = 0
@@ -564,7 +569,7 @@ class ZoneTracker:
             self.score = score
             if score < FIND_AGAIN:
                 return self._shown
-            self.lost, self._weak, self._carried, self._tied = False, 0, 0, True
+            self.lost, self.outside, self._weak, self._carried, self._tied = False, False, 0, 0, True
             self._pos = self._found = (x, y)
             self._vel = self._rel = (0.0, 0.0)
             self._steady = SteadyPoint(x, y)
@@ -595,7 +600,7 @@ class ZoneTracker:
             return self._coast_on(guess_x, guess_y, w, h)
         if guess_x < margin or guess_y < margin or guess_x > w - margin or guess_y > h - margin:
             # the ground leaves the frame: the patch no longer fits, whatever matches at the edge is not it
-            self.lost = True
+            self.lost = self.outside = True
             self._since_search = 0
             return self._shown
         came_out = self._coast > 0
@@ -630,7 +635,7 @@ class ZoneTracker:
             self._steady = SteadyPoint(x, y)
             px, py = x - self._vel[0], y - self._vel[1]  # the motion from before the window goes on
         if x < margin + 0.5 or y < margin + 0.5 or x > w - margin - 0.5 or y > h - margin - 0.5:
-            self.lost = True  # the patch touches the frame's edge: the ground is leaving it
+            self.lost = self.outside = True  # the patch touches the frame's edge: the ground is leaving it
             self._since_search = 0
             return self._shown
         if score < WEAK:
@@ -707,7 +712,7 @@ class ZoneTrackerRuntime(QObject):
         self._frame = None  # the newest gray frame waiting for the tracker
         self._active = False
         self._aim = None
-        self._state = {"x": 0.5, "y": 0.5, "following": False, "lost": False, "size": 0.0}
+        self._state = {"x": 0.5, "y": 0.5, "following": False, "lost": False, "outside": False, "size": 0.0}
         self._published = dict(self._state)
         self._places = OrderedDict()  # frame time (µs) → the zone's state found in that frame, newest last
         self._showing = None  # the frame time the zone window shows, waiting for its place
@@ -774,6 +779,7 @@ class ZoneTrackerRuntime(QObject):
                 "y": float(pos[1]),
                 "following": self._tracker.following,
                 "lost": self._tracker.lost,
+                "outside": self._tracker.lost and self._tracker.outside,
                 "size": float(self._tracker.size),
             }
             with self._lock:
@@ -863,7 +869,14 @@ class ZoneTrackerRuntime(QObject):
             self._generation += 1
             self._frame = None
             self._places.clear()  # places of the old aim never come back
-            self._state = {"x": float(fx), "y": float(fy), "following": False, "lost": False, "size": 0.0}
+            self._state = {
+                "x": float(fx),
+                "y": float(fy),
+                "following": False,
+                "lost": False,
+                "outside": False,
+                "size": 0.0,
+            }
         self._showing = None
         self._synced_at = -1.0
         self._published = dict(self._state)
@@ -887,7 +900,7 @@ class ZoneTrackerRuntime(QObject):
                 self._reset = True  # done by the tracker's own thread, never under it
                 self._generation += 1
                 self._places.clear()
-                self._state = {**self._state, "following": False, "lost": False}
+                self._state = {**self._state, "following": False, "lost": False, "outside": False}
             self._wake.set()
             self._published = dict(self._state)
             self.changed.emit()
@@ -927,6 +940,11 @@ class ZoneTrackerRuntime(QObject):
     def lost(self):
         """The followed ground is out of sight: the zone stands on the last good spot."""
         return bool(self._published["lost"])
+
+    @Property(bool, notify=changed)
+    def outside(self):
+        """Lost because the target left the frame (not lost inside it)."""
+        return bool(self._published["lost"] and self._published.get("outside"))
 
     @Property(bool, notify=changed)
     def searchable(self):

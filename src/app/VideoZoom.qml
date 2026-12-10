@@ -166,7 +166,8 @@ Item {
  TapHandler {
   objectName: "videoZoomPick"
   enabled: root.pickEnabled
-  acceptedButtons: Qt.RightButton
+  // a LEFT click captures the object under the cursor (owner 2026-12-11; a drag pans a zoomed picture, no click)
+  acceptedButtons: Qt.LeftButton
   acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
   onTapped: function(eventPoint) {
    var u = root.rx + eventPoint.position.x / Math.max(root.width, 1) / root.factor

@@ -1,4 +1,5 @@
-"""ZoneBrackets.qml: the corner marks on the main video lie on the zone's part of the frame (owner, 2026-12-07)."""
+"""ZoneBrackets.qml: the held target's small box on the main video (owner 2026-12-07; 2026-12-11: a fixed size, 1 × 1 m
+at 40 m, never under 12 px), its middle on the target in fit, fill and the wheel zoom."""
 
 import os
 import subprocess
@@ -72,16 +73,18 @@ try:
         item = next(c for c in marks.childItems() if c.objectName() == 'zoneBracket%d' % i)
         return item.property('x'), item.property('y'), item.property('width')
 
-    # «Вписати»: 1920×1080 in 800×600 → 800×450 from y 75.
+    # «Вписати»: 1920×1080 in 800×600 → 800×450 from y 75; the target (the middle of the shown part) at (400, 255); the
+    # box 0.72 % of 800 px = 5.8 px → its least, 12 px
+    assert abs(marks.property('side') - 12) < 1e-6
     x, y, _ = corner(0)
-    assert abs(x - 320) < 0.5 and abs(y - (75 + 135)) < 0.5, (x, y)
+    assert abs(x - 394) < 0.5 and abs(y - 249) < 0.5, (x, y)
     x, y, arm = corner(3)
-    assert abs(x + arm - 480) < 0.5 and abs(y + arm - (75 + 225)) < 0.5, (x, y, arm)
-    # «Заповнити»: 1066.7×600 from x −133.3.
+    assert abs(x + arm - 406) < 0.5 and abs(y + arm - 261) < 0.5, (x, y, arm)
+    # «Заповнити»: 1066.7×600 from x −133.3: the target at (400, 240).
     photo.setProperty('fillMode', 2)  # Image.PreserveAspectCrop
     app.processEvents()
     x, y, _ = corner(0)
-    assert abs(x - (-133.333 + 0.4 * 1066.667)) < 0.5 and abs(y - 180) < 0.5, (x, y)
+    assert abs(x - 394) < 0.5 and abs(y - 234) < 0.5, (x, y)
     photo.setProperty('fillMode', 1)  # back to fit
     # The main video's own wheel zoom: 2× around its middle.
     zoom = root.findChild(QQuickItem, 'zoom')
@@ -90,13 +93,13 @@ try:
     zoom.focusOn(0.5, 0.5)
     app.processEvents()
     x, y, _ = corner(0)
-    assert abs(x - (320 - 200) * 2) < 0.5 and abs(y - (210 - 150) * 2) < 0.5, (x, y)
+    assert abs(x - ((400 - 200) * 2 - 6)) < 0.5 and abs(y - ((255 - 150) * 2 - 6)) < 0.5, (x, y)
     zoom.setProperty('targetFactor', 1)
     zoom.jump()
     # The tracked ground moves: the marks move in the same event.
     tracker.setShown(0.1, 0.5, 0.2, 0.2)
     x, y, _ = corner(0)
-    assert abs(x - 80) < 0.5 and abs(y - (75 + 225)) < 0.5, (x, y)
+    assert abs(x - (160 - 6)) < 0.5 and abs(y - (75 + 270 - 6)) < 0.5, (x, y)
     tracker.clearShown()
     assert not marks.property('visible')
     out = os.environ.get('ZONE_MARKS_SHOT')

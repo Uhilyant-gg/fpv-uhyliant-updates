@@ -1,4 +1,4 @@
-"""The zone follows the ground the pilot right-clicked (zone_tracker.py) on made-up moving ground."""
+"""The zone follows the ground the pilot clicked (zone_tracker.py) on made-up moving ground."""
 
 import os
 import time

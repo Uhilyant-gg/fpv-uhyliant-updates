@@ -1,7 +1,7 @@
 import QtQuick
 
 // The camera's own zone window (camera_zone, owner 2026-12-10). The window itself is in the video: nothing is drawn
-// here in flight, only its input: the mouse wheel over it changes the zone's zoom, a right click on it clears the
+// here in flight, only its input: the mouse wheel over it changes the zone's zoom, a left click on it releases the
 // target (the window closes). While the OSD is arranged: a light frame where the camera lays the window, dragged like
 // the OSD elements and dropped into the nearest of the 4 corners, flush against the edges (no free place, no gap).
 // The camera keeps that corner and never moves the window by itself. Put it over the video item, as ZoneBrackets;
@@ -65,12 +65,12 @@ Item {
   height: (root.win.h || 0) * root.frame.height * root.k
   color: !root.editing ? "transparent" : drag.containsMouse || root.moving ? "#3380c5ff" : "#1a80c5ff"
   border.color: "#80c5ff"; border.width: root.editing ? 1 : 0; radius: root.editing ? 3 : 0
-  // In flight: the wheel zooms the zone, a right click clears the target (left clicks go on to what is under it).
+  // In flight: the wheel zooms the zone, a left click on it releases the target (owner 2026-12-11).
   MouseArea {
    objectName: "cameraZoneInput"
    anchors.fill: parent
    enabled: !root.editing
-   acceptedButtons: Qt.RightButton
+   acceptedButtons: Qt.LeftButton
    onClicked: root.model.clearTarget()
    // Every notch counts (drone test 2.1.13: fast scrolling lost steps): the turn is added up, each whole notch is one
    // step (a fine wheel or a touchpad sends parts of one), several at once go as one call.
@@ -103,7 +103,7 @@ Item {
      width: parent.width - 14
      horizontalAlignment: Text.AlignHCenter
      elide: Text.ElideRight
-     text: "ціль втрачено · шукаю…"
+     text: root.model !== null && root.model.outside === true ? "ціль за кадром" : "ціль втрачено · шукаю…"
      color: "#ffb84d"; font.pixelSize: 14; font.bold: true
     }
    }
