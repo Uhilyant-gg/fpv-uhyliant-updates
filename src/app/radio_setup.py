@@ -1,6 +1,6 @@
 """Our Lua script onto the radio by itself (owner, 2026-12-03): the radio connected by USB as a drive
 ("USB Storage (SD)") shows its SD card; the station finds it (EdgeTX's folders) and copies
-``radio/uhpult.lua`` into SCRIPTS/FUNCTIONS. «Зберегти скрипт» saves a copy anywhere for doing it by hand.
+``radio/uhpult.lua`` into SCRIPTS/FUNCTIONS. (No «Зберегти скрипт»: owner 2026-12-10.)
 
 What the pilot still does on the radio (the station cannot change the radio's settings): USB-VCP = LUA,
 a global function «Lua Script → uhpult», and USB as "USB Serial (VCP)". The instructions say how.
@@ -11,7 +11,7 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
-from PySide6.QtCore import Property, QObject, QTimer, QUrl, Signal, Slot
+from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
 SCRIPT = Path(__file__).resolve().parent / "radio" / "uhpult.lua"
 TARGET = Path("SCRIPTS") / "FUNCTIONS" / "uhpult.lua"
@@ -99,7 +99,6 @@ class RadioSetup(QObject):
                 return
             self.changed.emit()
 
-    @Slot()
     def install(self):
         if not self._card:
             self._message = "Пульт не видно як флешку. Підключіть його по USB і виберіть на пульті «USB Storage (SD)»."
@@ -109,14 +108,4 @@ class RadioSetup(QObject):
                 self._message = f"Скрипт записано на пульт ({self._card}). Тепер відключіть USB і зробіть кроки 2–5."
             except OSError:
                 self._message = "Не вдалося записати на пульт: перевірте, що картка не захищена від запису."
-        self.changed.emit()
-
-    @Slot(QUrl)
-    def saveScript(self, url):
-        path = Path(url.toLocalFile()) if isinstance(url, QUrl) else Path(str(url))
-        try:
-            shutil.copyfile(self._script, path)
-            self._message = f"Скрипт збережено: {path}"
-        except OSError:
-            self._message = "Не вдалося зберегти скрипт у цю папку."
         self.changed.emit()

@@ -31,18 +31,12 @@ Item {
     RowLayout {
      Layout.fillWidth: true
      Text { text: "Вийшла версія " + updater.availableVersion; color: theme.text; font.pixelSize: 17; font.bold: true; Layout.fillWidth: true }
+     // Downloads by itself, never in flight (owner 2026-12-10): only «Перезапустити й оновити».
+     Text { visible: updater.updateState === "available"; text: "завантажу після польоту"; color: theme.textDim; font.pixelSize: 14 }
      Button {
-      objectName: "whatsNewUpdateButton"
-      visible: updater.updateState === "available"
-      text: "⬆  Оновити"; font.bold: true
-      Layout.preferredHeight: theme.target
-      onClicked: { updater.download(); root.closeRequested() }
-      background: Rectangle { radius: theme.radius; color: parent.hovered ? Qt.lighter(theme.ok, 1.15) : theme.ok }
-      contentItem: Text { text: parent.text; font: parent.font; color: theme.dark ? "#06200f" : "white"; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-     }
-     Button {
+      objectName: "whatsNewRestart"
       visible: updater.updateState === "ready"
-      text: "Перезапустити станцію"; font.bold: true
+      text: "⟳  Перезапустити й оновити"; font.bold: true
       Layout.preferredHeight: theme.target
       onClicked: updater.install()
      }

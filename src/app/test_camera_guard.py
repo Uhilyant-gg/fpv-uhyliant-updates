@@ -28,9 +28,6 @@ def test_the_forget_script_is_checked_never_installed():
     """Uhiles carries uhguard and S01uhforget in its image (2026-12-08): the station only looks at them."""
     assert "S01" in g.FORGET, "before the network and the video"
     assert not hasattr(g, "install_commands") and not hasattr(g, "FORGET_SCRIPT")
-    report = {line["name"]: line["ok"] for line in g.check_report({"forget": (0, "yes")})}
-    assert report["Забування після вимкнення"] is True
-    assert {line["name"]: line["ok"] for line in g.check_report({})}["Забування після вимкнення"] is False
 
 
 class Shell:
@@ -116,32 +113,9 @@ def test_a_changed_arm_state_is_noted_at_once():
     assert len(shell.ran) == 1 and "armed=1" in shell.ran[0]
 
 
-def test_check_report():
-    answers = {
-        "os-release": (0, "2.6.03.01"),
-        "/overlay": (0, "/dev/mtdblock5 5120 3000 2120 59% /overlay"),
-        "pidof waybeam": (0, "812"),
-        "uhforget": (0, "yes"),
-        "pidof uhguard": (0, "933"),
-        "dmesg": (1, "0"),
-        "ipcinfo": (0, "61.5"),
-        "/proc/uptime": (0, "7260"),
-    }
-    guard = g.CameraGuard(Devices(), Connections(), lambda host: Shell(answers), run_async=False)
-    guard.check()
-    assert guard.reportText == "✓ Камера в порядку"
-    names = [line["name"] for line in guard.report]
-    assert names[:4] == ["Прошивка", "Вільне місце", "Відео-сервіс", "Сторож камери"]
-    answers["pidof waybeam"] = (1, "")
-    answers["dmesg"] = (0, "3")
-    guard.check()
-    assert guard.reportText.startswith("⚠") and "Відео-сервіс" in guard.reportText and "помилок: 3" in guard.reportText
-
-
-def test_unknown_stays_unknown():
-    lines = g.check_report({})
-    assert {line["name"]: line["ok"] for line in lines}["Прошивка"] is None
-    assert {line["name"]: line["ok"] for line in lines}["Пам’ять камери"] is None
+def test_no_check_by_hand():
+    """«Перевірити камеру» is gone (owner 2026-12-10): the station checks by itself and shows only problems."""
+    assert not hasattr(g, "check_report") and not hasattr(g.CameraGuard, "checkFor")
 
 
 def test_reboot_only_on_the_ground():
@@ -159,8 +133,8 @@ def test_reboot_only_on_the_ground():
     assert not guard.busy
 
 
-def test_check_and_reboot_one_camera_from_its_settings_on_the_home_screen():
-    """«Менше кнопок» (owner, 2026-12-05): the camera's ⚙ checks / restarts that camera, not the flying one; there
+def test_reboot_one_camera_from_its_settings_on_the_home_screen():
+    """«Менше кнопок» (owner, 2026-12-05): the camera's ⚙ restarts that camera, not the flying one; there
     the station has no flight-controller link, so «no FC data at all» counts as the ground (the UART audit's rule)."""
 
     class Hosts:
@@ -177,16 +151,16 @@ def test_check_and_reboot_one_camera_from_its_settings_on_the_home_screen():
     guard = g.CameraGuard(
         Devices(), Hosts(), shell_for, armed=lambda: None, run_async=False, on_ground=lambda: ground["ok"]
     )
-    guard.checkFor("other")
-    assert hosts == ["192.168.1.20"] and guard.reportFor == "other" and guard.report
     guard.rebootFor("other")
-    assert hosts == ["192.168.1.20"] and "не знає" in guard.message, "FC data that say nothing = maybe armed"
+    assert (
+        hosts == [] and guard.reportFor == "other" and "не знає" in guard.message
+    ), "FC data that say nothing = maybe armed"
     ground["ok"] = True
     guard.rebootFor("other")
     assert hosts[-1] == "192.168.1.20" and guard.message.startswith("Камера перезавантажується")
     guard.reboot()
     assert "не знає" in guard.message, "the flight screen's rule is unchanged"
-    guard.checkFor("nope")
+    guard.rebootFor("nope")
     assert guard.message == "Камера не підключена"
 
 

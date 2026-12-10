@@ -431,18 +431,7 @@ Item {
    onClicked: saved.showHome = !saved.showHome
    HoverHint { text: saved.showHome ? "Точку дому показано. Натисніть — сховати." : "Точку дому сховано. Натисніть — показати."; delay: 500 }
   }
-  MapButton {
-   objectName: "flightMapZoomIn"
-   text: "+"
-   onClicked: root.zoomAt(1, Qt.point(view.width / 2, view.height / 2))
-   HoverHint { text: "Ближче (або колесо миші над мапою)"; delay: 500 }
-  }
-  MapButton {
-   objectName: "flightMapZoomOut"
-   text: "−"
-   onClicked: root.zoomAt(-1, Qt.point(view.width / 2, view.height / 2))
-   HoverHint { text: "Далі (або колесо миші над мапою)"; delay: 500 }
-  }
+  // No «+»/«−» (owner 2026-12-10): the mouse wheel over the map zooms.
   MapButton {
    objectName: "flightMapMarks"
    visible: root.marksAvailable

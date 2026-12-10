@@ -100,7 +100,8 @@ Item {
    Button { text: "Закрити"; flat: true; onClicked: root.closeRequested(); HoverHint { text: "Повернутися до попереднього екрана." } }
   }
 
-  // One line, one action (owner, 2026-12-05, «А»): what the search is doing and «Шукати ще раз».
+  // One line (owner, 2026-12-05, «А»): what the search is doing. No «Шукати ще раз» (owner 2026-12-10): while this
+  // window is open the station looks again by itself (searchAgain).
   Rectangle {
    objectName: "devicesSearch"
    Layout.fillWidth: true; implicitHeight: searchColumn.implicitHeight + 24; radius: theme.radius; color: theme.surface2; border.color: theme.line
@@ -113,9 +114,16 @@ Item {
      Text {
       objectName: "devicesSearchText"
       Layout.fillWidth: true; color: devicesModel.scanning || root.cameraCount > 0 ? fg : muted; font.pixelSize: 15; font.bold: true; elide: Text.ElideRight
-      text: devicesModel.scanning ? "Шукаю… " + devicesModel.scanDone + " з " + Math.max(devicesModel.scanTotal, devicesModel.scanDone) : (root.cameraCount > 0 ? "Знайдено камер: " + root.cameraCount : "Камер не знайдено")
+      text: devicesModel.scanning ? "Шукаю… " + devicesModel.scanDone + " з " + Math.max(devicesModel.scanTotal, devicesModel.scanDone) : (root.cameraCount > 0 ? "Знайдено камер: " + root.cameraCount : "Камер не знайдено") + " · шукаю знову сам"
      }
-     Button { objectName: "devicesSearchAgain"; text: devicesModel.scanning ? "Скасувати" : "Шукати ще раз"; Layout.preferredHeight: theme.target; onClicked: devicesModel.scanning ? devicesModel.cancelDiscovery() : devicesModel.discoverOpenIPC(); HoverHint { text: devicesModel.scanning ? "Зупинити поточний пошук." : "Ще раз перевірити мережі цього ПК." } }
+    }
+    Timer {
+     id: searchAgain
+     objectName: "devicesSearchAgainTimer"
+     interval: 20000
+     repeat: true
+     running: root.visible && !devicesModel.scanning
+     onTriggered: devicesModel.discoverOpenIPC()
     }
     ProgressBar { visible: devicesModel.scanning; Layout.fillWidth: true; from: 0; to: Math.max(1, devicesModel.scanTotal); value: devicesModel.scanDone }
    }
@@ -232,7 +240,7 @@ Item {
   property string verifiedHost: ""
   property string addedHost: ""
   // Owner's option «Б» (2026-12-05): one action button at a time, never a disabled one.
-  // check → «Перевірити»; ready → «Додати»; auth → «Ввести логін»; retry → «Спробувати ще раз»; done → «Готово».
+  // check → «Перевірити»; ready → «Додати»; auth → «Ввести пароль»; retry → «Спробувати ще раз»; done → «Готово».
   readonly property bool hostMatches: verifiedHost !== "" && manualIp.text.trim() === verifiedHost
   readonly property string step: devicesModel.manualBusy ? "busy"
    : (devicesModel.manualStatus === "added" || devicesModel.manualStatus === "staged") ? "done"
@@ -274,7 +282,7 @@ Item {
     Button {
      visible: manualPopup.step !== "busy"
      font.bold: true
-     text: ({ check: "Перевірити", ready: "Додати", auth: "Ввести логін", retry: "Спробувати ще раз", done: "Готово" })[manualPopup.step] || "Перевірити"
+     text: ({ check: "Перевірити", ready: "Додати", auth: "Ввести пароль", retry: "Спробувати ще раз", done: "Готово" })[manualPopup.step] || "Перевірити"
      onClicked: manualPopup.primary()
      HoverHint { text: manualPopup.step === "ready" ? "Відкрити «Додавання камери»: станція сама перевірить, за потреби прошиє, підготує камеру й покаже її на головному екрані." : (manualPopup.step === "done" ? "Закрити вікно." : "Перевірити доступність, OpenIPC та ідентичність пристрою.") }
     }
@@ -292,14 +300,14 @@ Item {
    width: parent.width; spacing: 12
    Text { text: "Доступ до пристрою"; color: fg; font.pixelSize: 22; font.bold: true }
    Text { text: root.authHost; color: muted }
-   TextField { id: authUser; Layout.fillWidth: true; text: "root"; placeholderText: "Логін" }
+   // Only the password: the camera's login is always root (owner 2026-12-10).
    TextField { id: authPassword; Layout.fillWidth: true; placeholderText: "Пароль"; echoMode: TextInput.Password }
    Text { visible: devicesModel.manualError !== ""; text: devicesModel.manualError; color: danger; wrapMode: Text.WordWrap; Layout.fillWidth: true }
    RowLayout {
     Layout.fillWidth: true
     Button {
      text: "Перевірити й додати"; font.bold: true
-     onClicked: { var added = devicesModel.authenticateAndAdd(root.authHost, root.authName, authUser.text, authPassword.text); authPassword.text = ""; if (added !== "") { authPopup.close(); if (devicesModel.manualStatus === "found") { manualPopup.close(); root.startAdding(added) } } }
+     onClicked: { var added = devicesModel.authenticateAndAdd(root.authHost, root.authName, "root", authPassword.text); authPassword.text = ""; if (added !== "") { authPopup.close(); if (devicesModel.manualStatus === "found") { manualPopup.close(); root.startAdding(added) } } }
      HoverHint { text: "Дані доступу використовуються лише для перевірки цієї сесії." }
     }
     Item { Layout.fillWidth: true }

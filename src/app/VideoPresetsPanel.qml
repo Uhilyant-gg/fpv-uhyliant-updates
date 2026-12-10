@@ -268,11 +268,9 @@ Item {
    }
    LimitSlider { objectName: "autoMaxKbps"; key: "maxKbps"; title: "Найбільший бітрейт"; hint: "Камера ніколи не перевищує"; log: true; from: root.ranges.kbps[0]; to: root.ranges.kbps[1]; unit: "kbps" }
    LimitSlider { objectName: "autoMinKbps"; key: "minKbps"; title: "Найменший бітрейт"; hint: "Кадри/с стають самі: 100 кбіт/с — 10 к/с"; log: true; from: root.ranges.kbps[0]; to: root.ranges.kbps[1]; unit: "kbps" }
-   LimitSlider { objectName: "autoMaxFps"; key: "maxFps"; title: "Найбільше кадрів/с"; hint: "На доброму каналі"; from: root.ranges.fps[0]; to: root.ranges.fps[1]; unit: "fps" }
-   LimitSlider { objectName: "autoMinFps"; key: "minFps"; title: "Найменше кадрів/с"; hint: "На поганому каналі"; from: root.ranges.fps[0]; to: root.ranges.fps[1]; unit: "fps" }
    Text {
     objectName: "autoFpsRule"
-    text: "Бітрейт і кадри/с пов’язані: до 200 кбіт/с — 10 к/с, до 400 — 15, до 4 Мбіт/с — 30, від 4 Мбіт/с — 60. Опустите бітрейт — кадри зменшаться самі; додасте кадрів — бітрейт підніметься. Так само «Авто» працює на камері."
+    text: "Бітрейт і кадри/с пов’язані: до 200 кбіт/с — 10 к/с, до 400 — 15, до 4 Мбіт/с — 30, від 4 Мбіт/с — 60. Кадри/с «Авто» бере за бітрейтом сам; так само «Авто» працює на камері."
     color: root.sub; font.pixelSize: 11; wrapMode: Text.Wrap; Layout.fillWidth: true
    }
    LimitSlider { objectName: "autoMaxDelay"; key: "maxDelayMs"; title: "Пінг до дрона"; hint: "Більший — поганий канал: якість знижується"; from: root.ranges.delayMs[0]; to: root.ranges.delayMs[1]; step: 10; unit: "ms" }
@@ -364,7 +362,6 @@ Item {
     sizeBox.currentIndex = Math.max(0, root.sizeList.indexOf(slot.empty ? "1280x720" : slot.size))
     fpsBox.currentIndex = Math.max(0, root.fpsList.indexOf(slot.empty ? 30 : slot.fps))
     bitrateBox.value = slot.empty ? 2048 : slot.bitrateKbps
-    gopBox.currentIndex = Math.max(0, videoPresets.gopChoices.indexOf(slot.empty ? 1 : slot.gopS))
     fecBox.currentIndex = root.fecIndex(slot.empty ? "auto" : (slot.fec || "auto"))
    }
    implicitHeight: editor.implicitHeight + 20
@@ -394,7 +391,6 @@ Item {
        if (top > 0 && Number(fpsBox.currentText) > top) fpsBox.currentIndex = root.fpsList.indexOf(top)
       }
       editable: true; textFromValue: function(v) { return v + " кбіт/с" }; valueFromText: function(t) { return parseInt(t) }; Layout.fillWidth: true }
-     ComboBox { id: gopBox; objectName: "videoPresetGop"; model: videoPresets.gopChoices; displayText: "кадр кожні " + currentText.replace(".", ",") + " с"; Layout.fillWidth: true }
      ComboBox {
       id: fecBox
       objectName: "videoPresetFec"
@@ -407,7 +403,7 @@ Item {
      }
     }
     Text {
-     text: "1280×720 — стандарт, до 120 к/с; 1920×1080 — до 60 к/с. Пресет з іншим розміром, ніж зараз у камері, при перемиканні дає коротку паузу картинки (⚠ у меню). USB-камері (тепловізор): якщо розмір у пресеті більший, ніж вона дає, — найбільший, який дає; бітрейт до 3 Мбіт/с."
+     text: "1280×720 — стандарт; кадрів/с — до 60. Пресет з іншим розміром, ніж зараз у камері, при перемиканні дає коротку паузу картинки (⚠ у меню). USB-камері (тепловізор): якщо розмір у пресеті більший, ніж вона дає, — найбільший, який дає; бітрейт до 3 Мбіт/с."
      color: root.sub; font.pixelSize: 11; wrapMode: Text.Wrap; Layout.fillWidth: true
     }
     Text {
@@ -421,7 +417,7 @@ Item {
      Button {
       objectName: "videoPresetSave"
       text: "Зберегти"
-      onClicked: if (videoPresets.saveSlot(root.editKey, {name: nameField.text, size: sizeBox.currentText, fps: Number(fpsBox.currentText), bitrateKbps: bitrateBox.value, gopS: Number(gopBox.currentText), fec: fecBox.currentValue})) root.editKey = ""
+      onClicked: if (videoPresets.saveSlot(root.editKey, {name: nameField.text, size: sizeBox.currentText, fps: Number(fpsBox.currentText), bitrateKbps: bitrateBox.value, fec: fecBox.currentValue})) root.editKey = ""
      }
      Button { objectName: "videoPresetClear"; flat: true; text: "Очистити"; onClicked: { videoPresets.clearSlot(root.editKey); root.editKey = "" } }
      Button { flat: true; text: "Скасувати"; onClicked: root.editKey = "" }

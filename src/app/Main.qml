@@ -380,7 +380,11 @@ ApplicationWindow {
     // The PC stays on for the flight (owner, 2026-12-10, pc_power): no sleep, no dark screen, no Windows Update restart.
     // Its own handler: whatever the flight's start does, «Вийти» always gives the PC back.
     property bool pcHoldActive: connected && !setupMode
-    onPcHoldActiveChanged: if (typeof pcPower !== "undefined" && pcPower !== null) pcPower.setFlying(pcHoldActive)
+    onPcHoldActiveChanged: {
+        if (typeof pcPower !== "undefined" && pcPower !== null) pcPower.setFlying(pcHoldActive)
+        // A new station version downloads by itself, never in flight (owner 2026-12-10).
+        if (typeof updater !== "undefined" && updater !== null && updater.setFlying) updater.setFlying(pcHoldActive)
+    }
     onLinkWatchActiveChanged: {
         linkMonitor.setActive(linkWatchActive);
         if (typeof armBlock !== "undefined" && armBlock !== null) armBlock.setActive(linkWatchActive);

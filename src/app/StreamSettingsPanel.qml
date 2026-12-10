@@ -7,7 +7,7 @@ import QtQuick.Layouts
 // the quality presets are switched on the top bar (owner, 2026-12-02).
 // This PC's own brightness/contrast/saturation/shadows/sharpness («Лише на цьому ПК») are gone (owner, 2026-12-10,
 // his recording of 2.1.5: «приберай, але потрібно щоб був антитуман»): they doubled the camera's and a forgotten −95
-// darkened his picture. «Антитуман» stays as one switch (the video card of this PC); «Чіткість відео» stays (OSD settings).
+// darkened his picture. «Антитуман» stays as one switch (the video card of this PC); «Чіткість відео» is in the camera ⚙ on the home screen (owner 2026-12-10).
 // The window never runs past the space it is given (``maxHeight``): what does not fit scrolls inside.
 Item {
  Theme { id: theme }

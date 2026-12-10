@@ -7,7 +7,6 @@ import QtQuick.Layouts
 // the flight screen (the silent preflight check shows on the flight bar). Cameras that do not answer fold into "Не в мережі".
 Item {
  id: root
- property bool restartLater: false
  signal openDevices()
  signal openUpdate()
  signal openDiagnostics()
@@ -197,7 +196,7 @@ Item {
   return {text: "▶  Почати політ", action: "fly", enabled: false}
  }
  function runPrimary() {
-  if (primary.action === "update") { if (updater.updateState === "ready") updater.install(); else if (updater.updateState === "available") updater.download(); else root.openUpdate() }
+  if (primary.action === "update") { if (updater.updateState === "ready") updater.install(); else root.openUpdate() }
   else if (primary.action === "fly") root.connectDevice(root.focusId)
   else if (primary.action === "camera-fw-update") root.startUpdate(root.focusId)
   else if (primary.action === "find-camera") root.openDevices()
@@ -263,34 +262,27 @@ Item {
     Text { text: "ФПВ УХИЛЯНТ"; color: theme.text; font.pixelSize: 20; font.bold: true; font.letterSpacing: 1 }
     Text { text: "НАЗЕМНА СТАНЦІЯ  ·  v" + updater.currentVersion; color: theme.textDim; font.pixelSize: 12 }
    }
-   // Update next to the version: a bright button, then the progress, then "restart?".
-   Button {
-    objectName: "homeUpdate"
-    visible: updater.updateState === "available"
-    text: "⬆  Оновити до " + updater.availableVersion
-    font.pixelSize: 15; font.bold: true
-    Layout.preferredHeight: theme.target
-    onClicked: updateAsk.open()
-    background: Rectangle { radius: theme.radius; color: parent.hovered ? Qt.lighter(theme.ok, 1.15) : theme.ok }
-    contentItem: Text { text: parent.text; font: parent.font; color: theme.dark ? "#06200f" : "white"; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-    HoverHint { text: "Вийшла нова версія програми. Натисніть, щоб побачити зміни й оновити." }
-   }
-   // The bar under the words (owner, 2026-12-04).
+   // A new version downloads by itself, never in flight (owner 2026-12-10): the progress, then one button
+   // «Перезапустити й оновити» + «Що нового». The bar under the words (owner, 2026-12-04).
    ColumnLayout {
     objectName: "homeUpdateProgress"
-    visible: updater.updateState === "download"
+    visible: updater.updateState === "download" || updater.updateState === "available"
     spacing: 4
-    Text { id: updateProgressText; text: "Оновлення до " + updater.availableVersion + ": " + updater.progress + "%"; color: theme.text; font.pixelSize: 14; font.bold: true }
-    ProgressBar { from: 0; to: 100; value: updater.progress; Layout.preferredWidth: updateProgressText.implicitWidth }
+    Text {
+     id: updateProgressText
+     text: updater.updateState === "available" ? "Вийшла версія " + updater.availableVersion + " · завантажу після польоту"
+           : "Оновлення до " + updater.availableVersion + ": " + updater.progress + "%"
+     color: theme.text; font.pixelSize: 14; font.bold: true
+    }
+    ProgressBar { visible: updater.updateState === "download"; from: 0; to: 100; value: updater.progress; Layout.preferredWidth: updateProgressText.implicitWidth }
    }
-   // A downloaded update: one green button like «Оновити до…», a small ✕ hides it until the next start.
    RowLayout {
     objectName: "homeUpdateReady"
-    visible: updater.updateState === "ready" && !root.restartLater
-    spacing: 2
+    visible: updater.updateState === "ready"
+    spacing: 6
     Button {
      objectName: "homeUpdateRestart"
-     text: "⟳  Перезапустити: " + updater.availableVersion
+     text: "⟳  Перезапустити й оновити"
      font.pixelSize: 15; font.bold: true
      Layout.preferredHeight: theme.target
      onClicked: updater.install()
@@ -299,19 +291,18 @@ Item {
      HoverHint { text: "Оновлення " + updater.availableVersion + " завантажене. Станція закриється, встановить нову версію і відкриється знову." }
     }
     Button {
-     objectName: "homeUpdateLater"
-     text: "✕"; flat: true
-     Layout.preferredWidth: 32; Layout.preferredHeight: theme.target
-     onClicked: root.restartLater = true
-     HoverHint { text: "Пізніше: сховати до наступного запуску станції." }
+     objectName: "homeUpdateNotes"
+     text: "Що нового"; flat: true
+     Layout.preferredHeight: theme.target
+     onClicked: root.openWhatsNew()
+     HoverHint { text: "Що змінилося у версії " + updater.availableVersion + "." }
     }
    }
    RowLayout {
     objectName: "homeUpdateFailed"
     visible: updater.updateState === "error" && updater.availableVersion !== ""
     spacing: 8
-    Text { text: "Оновлення не вдалося"; color: theme.bad; font.pixelSize: 14; font.bold: true }
-    Button { text: "Спробувати ще"; Layout.preferredHeight: theme.target; onClicked: updater.download() }
+    Text { text: "Оновлення не вдалося, спробую ще сам"; color: theme.bad; font.pixelSize: 14; font.bold: true }
     Button { text: "Деталі"; flat: true; Layout.preferredHeight: theme.target; onClicked: root.openUpdate() }
    }
    Item { Layout.fillWidth: true }
@@ -824,12 +815,12 @@ Item {
            Text {
             objectName: "cameraNoFc"
             readonly property bool known: typeof fcLink !== "undefined" && fcLink !== null
-            visible: known && !root.prepareBlock(cameraCell.cameraId).state && !(fcLink.text, fcLink.manual, fcLink.hasFcFor(cameraCell.cameraId))
+            visible: known && !root.prepareBlock(cameraCell.cameraId).state && !(fcLink.text, fcLink.hasFcFor(cameraCell.cameraId))
             text: "⚠ Польотник не видно: політ без телеметрії"
             color: theme.warn
             font.pixelSize: 11
             wrapMode: Text.WordWrap; Layout.fillWidth: true
-            HoverHint { text: "Станція ще не знайшла польотник цієї камери. Летіти можна, але без батареї, GPS і висоти на екрані. Якщо польотник підключений — ⚙ → «Перевірити UART» або «Задати порт вручну…»." }
+            HoverHint { text: "Станція ще не знайшла польотник цієї камери. Летіти можна, але без батареї, GPS і висоти на екрані. Камера шукає польотник сама під час увімкнення: підключіть його й перезапустіть камеру; чому не знайдено — ⚙ → «Польотник»." }
            }
            // ★8 (owner, 2026-12-05): the camera's test UDP packet did not reach this PC — allowed here, on the ground.
            RowLayout {
@@ -1087,39 +1078,6 @@ Item {
  Timer {
   interval: 10 * 60 * 1000; repeat: true; running: true
   onTriggered: if (!updater.busy && (updater.updateState === "current" || updater.updateState === "idle" || updater.updateState === "error")) updater.check()
- }
- // "Do you want to update?" with what changes; "Yes" downloads and the header shows the progress.
- Popup {
-  id: updateAsk
-  objectName: "updateAsk"
-  parent: Overlay.overlay
-  anchors.centerIn: parent
-  modal: true; padding: 22
-  width: Math.min(600, root.width - 40)
-  background: Rectangle { color: theme.surface; radius: 14; border.color: theme.lineStrong }
-  ColumnLayout {
-   width: parent.width; spacing: 12
-   Text { text: "Бажаєте оновити станцію до " + updater.availableVersion + "?"; color: theme.text; font.pixelSize: 22; font.bold: true; wrapMode: Text.Wrap; Layout.fillWidth: true }
-   Text { text: "Зараз: " + updater.currentVersion + ". Оновлення завантажиться у фоні; коли буде готове, станція запитає, чи перезапуститися."; color: theme.textDim; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true }
-   Text { text: "Що нового"; color: theme.text; font.bold: true; font.pixelSize: 15; Layout.topMargin: 4 }
-   Repeater {
-    model: updater.releaseNotes
-    delegate: Text { required property var modelData; text: "•  " + modelData; color: theme.text; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true }
-   }
-   RowLayout {
-    Layout.fillWidth: true; Layout.topMargin: 8; spacing: 10
-    Item { Layout.fillWidth: true }
-    Button { objectName: "updateAskNo"; text: "Ні"; Layout.preferredHeight: theme.target; onClicked: updateAsk.close() }
-    Button {
-     objectName: "updateAskYes"
-     text: "Так, оновити"; font.bold: true
-     Layout.preferredHeight: theme.target
-     onClicked: { updateAsk.close(); updater.download() }
-     background: Rectangle { radius: theme.radius; color: parent.hovered ? theme.accentHover : theme.accent }
-     contentItem: Text { text: parent.text; font: parent.font; color: theme.onAccent; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-    }
-   }
-  }
  }
  // Moving to another server restarts the station with that server's cameras and settings.
  Popup {

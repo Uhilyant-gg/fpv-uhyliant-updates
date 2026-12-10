@@ -97,7 +97,9 @@ AGENT = "/usr/bin/uhagent"
 CONF = "/etc/uhagent.conf"
 INIT = "/etc/init.d/S98uhagent"  # 2.0.39–2.0.42 started the agent at boot: removed now
 BINARY = Path(__file__).resolve().parent / "agent" / "uhagent-armv7"
-FAILSAFE_MODES = ("stop", "hold", "values")
+FAILSAFE_MODES = ("stop", "hold", "values")  # the agent's numbering (its status answer)
+# What the station offers: «Задані положення» is gone (owner 2026-12-10); an old saved «values» reads as «stop».
+STATION_FAILSAFES = ("stop", "hold")
 # «Тримати останні команди» (owner, 2026-12-10): how long the agent keeps the last channels after the link is gone
 # (after the 0.5 s timeout), typed by the pilot in seconds; 3 s recommended. The agent takes 0…HOLD_MAX_S.
 HOLD_DEFAULT_S = 3.0
@@ -705,7 +707,7 @@ class CameraAgent(QObject):
         self._table: tuple[str, int] | None = None
         self._table_sent_at = 0.0
         self._message = ""
-        self._failsafe, self._values = self._load()
+        self._failsafe = self._load()
         # The encoder bridge, one request at a time (GUI thread): the queue, the one sent ({"seq", "item"}; seq None
         # while a «busy» one waits to be sent again). An item = {"path", "key", "waits": [waiter...], "tries"}.
         self._enc_queue: list[dict] = []
@@ -785,13 +787,12 @@ class CameraAgent(QObject):
     # --- settings: the failsafe stays, control itself is off at every start ------------------
     def _load(self):
         data = read_json(self._settings_path, {})
-        mode = data.get("failsafe") if data.get("failsafe") in FAILSAFE_MODES else "stop"
-        values = [int(v) for v in data.get("values", []) if isinstance(v, (int, float))][:CHANNELS]
+        mode = data.get("failsafe") if data.get("failsafe") in STATION_FAILSAFES else "stop"
         self._hold_s = clean_hold(data.get("holdS"))
         # The station's agent had the controls when the station last stopped (a crash, or «Вийти» from the station in
         # the air): an agent left on the camera may be steering the drone, it is replaced only on the known ground.
         self._steering = data.get("steering") is True
-        return mode, values
+        return mode
 
     def _save(self):
         if not self._settings_path:
@@ -803,7 +804,6 @@ class CameraAgent(QObject):
             json.dumps(
                 {
                     "failsafe": self._failsafe,
-                    "values": self._values,
                     "holdS": self._hold_s,
                     "steering": self._steering,
                 }
@@ -906,10 +906,6 @@ class CameraAgent(QObject):
     @Property(str, notify=changed)
     def failsafe(self):
         return self._failsafe
-
-    @Property("QVariantList", notify=changed)
-    def failsafeValues(self):
-        return list(self._values)
 
     @Property(str, notify=changed)
     def message(self):
@@ -1089,7 +1085,7 @@ class CameraAgent(QObject):
             self._session
             and self._status.get("switchable")
             and fc_conf(link) == self._fc_conf
-            and self._running_fs == (self._failsafe, tuple(self._values))
+            and self._running_fs == self._failsafe
         ):
             # The agent runs with this port and control=2: switched on by the next status request, no restart.
             self._control_on(live=True)
@@ -1138,27 +1134,11 @@ class CameraAgent(QObject):
 
     @Slot(str)
     def setFailsafe(self, mode):
-        if mode in FAILSAFE_MODES and mode != self._failsafe:
+        if mode in STATION_FAILSAFES and mode != self._failsafe:
             self._failsafe = mode
             self._save()
             self._message = "Новий failsafe діятиме, коли знову ввімкнете керування." if self._enabled else ""
             self.changed.emit()
-
-    @Slot()
-    def captureFailsafe(self):
-        """The radio's present positions become the failsafe positions."""
-        channels = list(getattr(self._actions, "channels", []) or [])[:CHANNELS]
-        if not channels or getattr(self._actions, "via", "") != "script":
-            self._refuse("Пульт не підключено через наш скрипт: нема що запам’ятати.")
-            return
-        if len(channels) > 4 and channels[4] > 1500:
-            # Channel 5 (AUX1) is the usual arm switch: a failsafe must never arm the drone.
-            self._refuse("Канал 5 (зазвичай тумблер ARM) увімкнено. Вимкніть ARM на пульті й запам’ятайте ще раз.")
-            return
-        self._values = [int(round(v)) for v in channels]
-        self._save()
-        self._message = "Положення стіків і тумблерів запам’ятовано як failsafe."
-        self.changed.emit()
 
     # --- on the camera ------------------------------------------------------------------
     def _control_host(self, device=None):
@@ -1216,12 +1196,12 @@ class CameraAgent(QObject):
             return
         self._device = device
         key = self._random(16)
-        self._installing_fs = (self._failsafe, tuple(self._values))
+        self._installing_fs = self._failsafe
         conf = config_text(
             link,
             key,
             self._failsafe,
-            self._values,
+            [],
             control=control,
             ours=self._runs_ours(device),
             ircut_pins=self._ircut_pins(device),

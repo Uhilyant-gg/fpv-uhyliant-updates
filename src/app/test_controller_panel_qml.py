@@ -105,9 +105,7 @@ find("agentToggle").clicked.emit()
 app.processEvents()
 assert find("agentDetails").property("visible")
 assert find("agentFailsafe_stop").property("checked")
-find("agentFailsafe_values").clicked.emit()
-app.processEvents()
-assert agent.failsafe == "values" and find("agentCapture").property("visible")
+assert find("agentFailsafe_values") is None and find("agentCapture") is None, "no «Задані положення» (owner 2026-12-10)"
 assert not find("agentHold").property("visible"), "the hold time only with «Тримати»"
 find("agentFailsafe_hold").clicked.emit()
 app.processEvents()

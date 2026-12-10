@@ -215,13 +215,7 @@ Rectangle {
   contentItem: ColumnLayout {
    spacing: 8
    Text { text: "Зона у відео"; color: root.fg; font.pixelSize: 14; font.bold: true }
-   Switch {
-    objectName: "zoneEnabled"
-    text: "Зона увімкнена"
-    enabled: root.hasZone && cameraZone.available && !cameraZone.busy
-    checked: root.zoneModel.enabled
-    onToggled: cameraZone.setEnabled(checked)
-   }
+   // No on/off switch here (owner 2026-12-10): a click on the «Зона» tile switches it.
    Text { text: "Збільшення: ×" + zoomSlider.value.toLocaleString(Qt.locale("uk_UA"), "f", 1); color: root.fg; font.pixelSize: 12 }
    Slider {
     id: zoomSlider

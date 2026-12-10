@@ -1,8 +1,9 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
-// «Оновлення» (owner, 2026-12-04, after the UI audit): one line of state and one button that does the next step
-// (check → download → restart). The guarded updater checks the signature and SHA-256 by itself.
+// «Оновлення» (owner, 2026-12-04, after the UI audit): one line of state. A new version is looked for and downloaded
+// by itself, never in flight (owner 2026-12-10); the only button is «Перезапустити й оновити». The guarded updater
+// checks the signature and SHA-256 by itself.
 Item {
  Theme { id: theme }
  id: root
@@ -15,7 +16,7 @@ Item {
   if (st === "installing") return "Встановлюю…"
   if (updater.busy) return "Перевіряю…"
   if (st === "ready") return "Версію " + updater.availableVersion + " завантажено й перевірено. Перезапустіть станцію, щоб оновитися."
-  if (st === "available") return "Вийшла версія " + updater.availableVersion + "."
+  if (st === "available") return "Вийшла версія " + updater.availableVersion + ": завантажу сам, щойно закінчиться політ."
   if (st === "current") return "У вас найновіша версія."
   if (st === "error" || st === "blocked") return updater.updateStatus
   return "Ще не перевірено."
@@ -42,9 +43,10 @@ Item {
   Button {
    objectName: "updateAction"
    highlighted: true
+   visible: st === "ready" && updater.installReady
    enabled: !updater.busy
-   text: st === "ready" && updater.installReady ? "⟳ Перезапустити й оновити" : (st === "available" ? "Завантажити версію " + updater.availableVersion : "Перевірити ще раз")
-   onClicked: st === "ready" && updater.installReady ? updater.install() : (st === "available" ? updater.download() : updater.check())
+   text: "⟳ Перезапустити й оновити"
+   onClicked: updater.install()
    HoverHint { text: "Станція сама перевіряє підпис оновлення й цілісність файлу; встановлює лише перевірену версію, новішу за поточну." }
   }
   Text { visible: updater.releaseNotes.length > 0; text: "Що нового:"; color: sub; font.bold: true }

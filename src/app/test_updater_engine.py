@@ -276,7 +276,7 @@ def test_only_a_newer_version_is_offered_downloaded_or_installed(monkeypatch):
     up._done('check', 'worker', True, {'version': newer, 'releaseNotes': []})
     assert up.updateState == 'available' and up.availableVersion == newer
     up._done('download', 'worker', False, 'Не вдалося завантажити оновлення.')
-    assert up.updateState == 'error' and up.availableVersion == newer, '«Спробувати ще» downloads the newer one'
+    assert up.updateState == 'error' and up.availableVersion == newer, 'a retry downloads the newer one'
     up.download()
     assert len(started) == 1 and started[0][1]['m']['version'] == newer
 
@@ -316,3 +316,22 @@ def test_a_check_stops_between_sources_when_the_station_closes():
         pass
     assert seen == ['https://a/x']
     assert updater_engine.FETCH_TIMEOUT <= 10 and updater_engine.DOWNLOAD_TIMEOUT <= 30
+
+
+def test_a_new_version_downloads_by_itself_but_never_in_flight(monkeypatch):
+    """Owner 2026-12-10: no «Завантажити»: a newer version is downloaded by itself, never while flying."""
+    from version import VERSION
+
+    major, minor, patch = (int(x) for x in VERSION.split('-')[0].split('.'))
+    newer = f'{major}.{minor}.{patch + 1}'
+    up = updater_engine.Updater(None, network=True)
+    started = []
+    monkeypatch.setattr(up, '_start', lambda *a: started.append(a[0]))
+    up.setFlying(True)
+    up.w = 'worker'
+    up._done('check', 'worker', True, {'version': newer, 'releaseNotes': []})
+    up.w = None
+    up._auto_download()
+    assert up.updateState == 'available' and started == [], 'in flight: waits'
+    up.setFlying(False)
+    assert started == ['download'], 'the flight ended: downloads by itself'

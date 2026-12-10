@@ -118,7 +118,7 @@ def single_shot(delay, callback):
         assert dialog.property('visible')
         assert window.findChild(QObject, 'cameraStarlinkField') is None and window.findChild(QObject, 'cameraStaticField') is None
         window.findChild(QObject, 'cameraNameField').setProperty('text', 'Квадрик 7')
-        window.findChild(QObject, 'cameraSettingsSave').clicked.emit()
+        dialog.close()  # the name is kept when the window closes (no «Зберегти»)
         app.processEvents()
         assert not dialog.property('visible')
         names = [d['name'] for d in runtime._devices.items]
@@ -151,7 +151,7 @@ def single_shot(delay, callback):
         runtime.refresh()
         app.processEvents()
         window.findChild(QObject, 'cameraNameField').setProperty('text', 'Квадрик 8')
-        window.findChild(QObject, 'cameraSettingsSave').clicked.emit()
+        dialog.close()  # the name is kept when the window closes (no «Зберегти»)
         app.processEvents()
         assert not dialog.property('visible') and [d['name'] for d in runtime._devices.items] == ['Квадрик 8']
         reachable.update(saved_reachable)
@@ -162,9 +162,9 @@ def single_shot(delay, callback):
         app.processEvents()
         assert dialog.property('visible')
         # «Обслуговування» (owner, 2026-12-05 «менше кнопок»): what is rarely needed, in the camera's ⚙.
-        assert visible('cameraCheck') and visible('cameraReboot'), 'check and restart are here'
-        assert not visible('cameraPrepareAgain'), 'only when «Підготовка» has ✗'
-        assert visible('fcUartAudit') and visible('fcLinkManualToggle'), 'no flight controller found for this camera yet'
+        assert visible('cameraReboot'), 'the restart is here'
+        for gone in ('cameraCheck', 'cameraPrepareAgain', 'fcUartAudit', 'fcLinkManualToggle'):
+            assert window.findChild(QObject, gone) is None, gone + ': the station does it by itself (owner 2026-12-10)'
         window.findChild(QObject, 'cameraReboot').clicked.emit()
         app.processEvents()
         assert visible('cameraRebootRow'), 'it asks first'
