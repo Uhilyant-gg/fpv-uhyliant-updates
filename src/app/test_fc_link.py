@@ -424,6 +424,90 @@ def test_no_ssh_reader_login_while_the_agent_answers(tmp_path):
     rt.setActive(False)
 
 
+def test_a_camera_that_scans_itself_is_never_read_over_ssh_while_its_agent_starts(tmp_path):
+    """2.1.5 on the owner's drone: at every «Почати політ» the agent was not running yet (the station had stopped it
+    at «Вийти») and the SSH reader opened /dev/ttyS3 for ~5 s, the open that hangs the SSC30KQ under Betaflight's
+    stream ~1 in 10. A camera with S00uhfc's scan result is never read over SSH: the data wait for the agent."""
+    import json
+    import time as _time
+
+    store = tmp_path / "fc.json"
+    found = {"port": "/dev/ttyS2", "baud": 115200, "protocol": "MSP", "detail": "Betaflight"}
+    scan = {"status": "found", "port": "/dev/ttyS2", "baud": "115200", "protocol": "MSP", "at": _time.time()}
+    store.write_text(json.dumps({"cam": {"found": found, "scan": scan}}), encoding="utf-8")
+    clock = [100.0]
+    logins = []
+
+    def shell(host):
+        logins.append(clock[0])
+        return Shell(Session(), Channel([]))
+
+    rt = fl.FcLinkRuntime(Devices(), Connections(), shell, store, run_async=False, clock=lambda: clock[0])
+    agent = FakeAgent(ready=False)  # started a moment ago: no answer, no report yet
+    agent.report_for = lambda device_id: {}
+    rt.use_agent(agent)
+    rt.setActive(True)
+    APP.processEvents()
+    assert logins == [] and rt._state == "waiting" and rt._calm_timer.isActive(), "no SSH login to the FC's port"
+    for _ in range(600):  # ten minutes without the agent: still never
+        clock[0] += 1
+        rt._after_wait()
+        rt._start()
+    assert logins == [], "the camera's FC port is opened only by the camera itself"
+    agent.ready = True  # the agent answers with the port: the data through it
+    rt._after_wait()
+    assert logins == [] and rt.route == "agent" and agent.started == 1
+    agent.ready = agent.flowing = False  # the agent stops giving the data: waits for it again, no SSH reader
+    clock[0] += 3
+    rt._check_route()
+    clock[0] += fl.AGENT_GRACE_S
+    rt._check_route()
+    assert logins == [] and not rt._via_agent and rt._calm_timer.isActive()
+    rt.setActive(False)
+
+
+def test_a_camera_the_station_puts_its_agent_on_waits_for_it_before_any_ssh_reader(tmp_path):
+    """2.1.5, 12:05:54: no scan result known yet, the SSH reader opened /dev/ttyS3 for 6 s while the agent started.
+    A camera the station keeps its agent on waits for it; only after AGENT_START_WAIT_S in vain the SSH reader."""
+    import json
+
+    store = tmp_path / "fc.json"
+    found = {"port": "/dev/ttyS2", "baud": 115200, "protocol": "MSP", "detail": "Betaflight"}
+    store.write_text(json.dumps({"cam": {"found": found}}), encoding="utf-8")
+    clock = [100.0]
+    logins = []
+
+    def shell(host):
+        logins.append(clock[0])
+        return Shell(Session(), Channel([]))
+
+    rt = fl.FcLinkRuntime(Devices(), Connections(), shell, store, run_async=False, clock=lambda: clock[0])
+    agent = FakeAgent(ready=False)
+    agent.report_for = lambda device_id: {}
+    agent.coming_for = lambda device_id: device_id == "cam"
+    rt.use_agent(agent)
+    rt.setActive(True)
+    APP.processEvents()
+    assert logins == [] and rt._state == "waiting", "no SSH login while the station's agent starts"
+    for _ in range(int(fl.AGENT_START_WAIT_S) - 2):
+        clock[0] += 1
+        rt._after_wait()
+    assert logins == []
+    agent.ready = True  # the agent answers in time: its data, never an SSH reader
+    rt._after_wait()
+    assert logins == [] and rt.route == "agent"
+    rt.setActive(False)
+
+    agent.ready = False  # another flight: the agent never comes
+    rt.setActive(True)
+    APP.processEvents()
+    for _ in range(int(fl.AGENT_START_WAIT_S) + 1):
+        clock[0] += 1
+        rt._after_wait()
+    assert logins, "waited in vain: the SSH reader as the fallback"
+    rt.setActive(False)
+
+
 def test_with_no_agent_the_reader_retries_after_30_s_as_before(tmp_path):
     rt = fl.FcLinkRuntime(
         Devices(), Connections(), lambda h: Shell(Session(), WaitChannel([])), tmp_path / "fc.json", run_async=False

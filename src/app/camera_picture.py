@@ -151,6 +151,8 @@ class CameraPicture(QObject):
         self._message: dict[str, str] = {}
         self._unanswered: set[str] = set()  # the last look got no answer at all
         self._reason: dict[str, str] = {}  # the last reason told to QML (a change bumps the revision)
+        self._had_host: dict[str, bool] = {}  # the camera's agent answered at the last tick
+        self._partial: set[str] = set()  # read while the camera could not answer everything: read again
         self._watch = ""
         self._watched_at = -1e9
         self._revision = 0
@@ -256,6 +258,8 @@ class CameraPicture(QObject):
             self._pending.pop(camera, None)
         self._state.pop(camera, None)
         self._synced.discard(camera)
+        self._partial.discard(camera)
+        self._had_host.pop(camera, None)
         self._store()
         self.changed.emit()
 
@@ -269,14 +273,22 @@ class CameraPicture(QObject):
                 self.changed.emit()  # the agent came or went: the open ⚙ says so
         for camera in self._cameras():
             host = self._host(camera)
+            had = self._had_host.get(camera, False)
+            self._had_host[camera] = bool(host)
             if not host:
                 self._synced.discard(camera)
                 continue
+            if not had:
+                # The agent came back (power-on, a reboot in flight): what it could not answer before is asked again
+                # (2.1.5: read while the agent was missing, only the shutter and anti-flicker showed, for ever).
+                for key in [k for k in self._missing if k[0] == camera]:
+                    self._missing.pop(key, None)
+                self._partial.add(camera)
             watched = camera == self._watch
             if watched and self._clock() - self._watched_at >= WATCH_POLL_S:
                 self._watched_at = self._clock()
                 self._kick(camera, look=True)
-            elif camera not in self._synced and self._saved.get(camera):
+            elif camera not in self._synced and (self._saved.get(camera) or camera in self._partial):
                 self._kick(camera, look=True)
 
     # --- inside -------------------------------------------------------------------------------
@@ -286,6 +298,7 @@ class CameraPicture(QObject):
     def _cameras(self):
         ids = [self._watch] if self._watch else []
         ids += [c for c in self._saved if c not in ids]
+        ids += [c for c in self._state if c not in ids]  # read once: looked at again when its agent comes back
         return ids
 
     def _host(self, camera) -> str:
@@ -353,6 +366,16 @@ class CameraPicture(QObject):
         shutter = self._ask(camera, host, SHUTTER_GET)
         if picture is None and flicker is None and shutter is None:
             return None
+        # A part that did not answer (no 404: the camera was busy or still starting) is asked again at the next tick.
+        whole = all(
+            answer is not None or self._clock() - self._missing.get((camera, path.split("?")[0]), -1e9) < UNSUPPORTED_S
+            for answer, path in ((picture, PICTURE), (flicker, FLICKER), (shutter, SHUTTER_GET))
+        )
+        with self._lock:
+            if whole and (picture is None or picture.get("ok")):
+                self._partial.discard(camera)
+            else:
+                self._partial.add(camera)
         return read_state(picture if picture and picture.get("ok") else None, flicker, shutter if shutter else None)
 
     def _send(self, camera, host, state) -> tuple[str, bool]:
@@ -405,7 +428,7 @@ class CameraPicture(QObject):
                 again = bool(self._pending.get(camera))
             if state is not None and not message:
                 self._message.pop(camera, None)
-                if not again:
+                if not again and camera not in self._partial:
                     self._synced.add(camera)
             if again and not message:
                 QTimer.singleShot(0, lambda c=camera: self._kick(c))

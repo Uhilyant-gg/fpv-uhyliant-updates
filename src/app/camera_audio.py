@@ -52,6 +52,10 @@ LEVEL_EVERY_S = 0.1  # the meter moves at most 10×/s
 SILENCE_S = 10.0
 SILENT_PEAK = 130  # ≈ −48 dBFS
 SILENT_TEXT = "камера шле тишу — мабуть, немає мікрофона"
+# The tile shows only once REAL sound came (2.1.5 on the owner's drone, 2026-12-10: no microphone on the board, the tile
+# flashed for the first SILENCE_S of every flight, until «no microphone» was proven): this many pieces in a row louder
+# than SILENT_PEAK (2 × 20 ms; one odd sample of the board's noise is no sound).
+REAL_SOUND_PIECES = 2
 
 
 def parse(packet: bytes):
@@ -348,6 +352,8 @@ class AudioRuntime(QObject):
         self._attached_at = None
         self._heard_at = None
         self._heard: set[str] = set()  # cameras that sent sound in this run
+        self._real: set[str] = set()  # cameras whose sound was louder than their empty input (REAL_SOUND_PIECES)
+        self._loud_run = 0  # loud pieces in a row now
         self._silence_from = None  # clock() since when every piece was near-silence (None: real sound)
         self._quiet_top = 0  # the loudest sample since then
         self._level = LEVEL_FLOOR_DB
@@ -397,6 +403,7 @@ class AudioRuntime(QObject):
             self._attached_at = self._clock() if relay is not None else None
             self._stream = OpusStream(self._decoder_factory)
             self._silence_from = None
+            self._loud_run = 0
             if relay is not None:
                 relay.on_audio = self._hear
         self._update()
@@ -448,10 +455,16 @@ class AudioRuntime(QObject):
         if top > SILENT_PEAK:
             self._silence_from = None
             self._quiet_top = 0
+            self._loud_run += 1
+            if self._loud_run >= REAL_SOUND_PIECES and device not in self._real:
+                self._real.add(device)
+                first = True
         elif self._silence_from is None:
+            self._loud_run = 0
             self._silence_from = self._heard_at
             self._quiet_top = top
         else:
+            self._loud_run = 0
             self._quiet_top = max(self._quiet_top, top)
         self._level = level_db(piece, top)
         if self._level_at is None or self._heard_at - self._level_at >= LEVEL_EVERY_S:
@@ -527,8 +540,9 @@ class AudioRuntime(QObject):
 
     @Property(bool, notify=changed)
     def available(self) -> bool:
-        """The active camera has sent sound in this run (the sound tile shows only then), not only silence."""
-        return bool(self._device) and self._device in self._heard and self.state != "silent"
+        """The active camera has sent REAL sound in this run (the sound tile shows only then): never for its empty
+        input's silence or noise, not even in the first seconds before «no microphone» is proven."""
+        return bool(self._device) and self._device in self._real and self.state != "silent"
 
     @Property(bool, notify=changed)
     def playing(self) -> bool:
@@ -576,6 +590,8 @@ class AudioRuntime(QObject):
             return "на цьому ПК немає виходу звуку"
         if self._muted:
             return "звук вимкнено на станції (M)" if state == "playing" else "звук вимкнено на станції"
+        if state == "playing" and self._device not in self._real:
+            return "чекаю звук від камери"  # only its empty input so far: no microphone proven yet either way
         return "звук грає" if state == "playing" else "чекаю звук від камери"
 
     # --- control -------------------------------------------------------------------
