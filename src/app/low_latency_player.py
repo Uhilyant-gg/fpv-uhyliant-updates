@@ -553,6 +553,8 @@ class LowLatencyPlayer(QObject):
         """The newest decoded frame waits for the screen; True when it was a picture."""
         if self._primary and self._held(frame):
             return True  # decoded to heal the picture (intra refresh), the screen keeps the last clean frame
+        if self._primary and self._corrupt(frame):
+            return True  # drawn over a lost reference (grey haze): the screen keeps the last clean frame
         decoder = "gpu" if frame.format.name == "nv12" else "cpu"
         if self._primary:
             PRIMARY_STATS.decoder = decoder
@@ -610,6 +612,17 @@ class LowLatencyPlayer(QObject):
             self._heals = want
         except Exception:  # noqa: BLE001 - the old way: FFmpeg waits for a full frame
             pass
+
+    def _corrupt(self, frame) -> bool:
+        """FFmpeg's own «corrupt» mark (a reference the decoder never had: owner's drone 2026-12-10, grey haze at
+        0 % loss for many seconds): the relay hides it and asks the camera for a full frame (rtp_relay.decoder_frame)."""
+        relay = self._relay()
+        if relay is None or not hasattr(relay, "decoder_frame"):
+            return False
+        try:
+            return bool(relay.decoder_frame(bool(getattr(frame, "is_corrupt", False))))
+        except Exception:  # noqa: BLE001 - a doubt shows the frame
+            return False
 
     def _held(self, frame) -> bool:
         relay = self._relay()
