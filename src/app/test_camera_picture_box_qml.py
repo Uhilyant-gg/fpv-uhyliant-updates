@@ -143,6 +143,9 @@ if READY:
     assert find(panel, 'pictureChoice-flicker') is None and not any('Лампи' in t for t in shown), shown
     assert find(panel, 'pictureOption-shutter-4000').property('chosen')
     assert find(panel, 'pictureOption-nr3d-auto').property('text') == 'Авто · увімк.'
+    # 3DNR on: what it can bring, without hovering (owner 2026-12-10: «додай пояснення, що може бути»).
+    warning = find(panel, 'pictureNr3dWarning')
+    assert warning.property('visible') and 'мозаїка' in warning.property('text'), warning.property('text')
     fog = find(panel, 'pictureAntifog')
     assert fog.property('visible') and not fog.property('checked'), 'owner: «потрібно щоб був антитуман»'
     assert find(panel, 'antifogLabel').property('text') == 'Антитуман'
