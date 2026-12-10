@@ -46,6 +46,7 @@ AGENT_PATH = "/opt/vcam/uhagent"  # the agent's x86-64 build: runs in place of t
 AGENT_UDP_INSIDE = 15770  # the agent listens here; the control-path link passes 5770 to it
 FC_PORT = "/dev/ttyS2"  # the MAVLink flight controller (115200, streams)
 MSP_PORT = "/dev/ttyS3"  # a quiet Betaflight (57600, answers only when asked)
+CRSF_PORT = "/dev/ttyS4"  # Betaflight's CRSF receiver input (420000; console «crsf увімк», silent while off)
 POWER_FLAG = "/tmp/.vcam-power"
 RELOAD_FLAG = "/tmp/.majestic-reload"
 TEMP_FILE = "/etc/vcam/temp"

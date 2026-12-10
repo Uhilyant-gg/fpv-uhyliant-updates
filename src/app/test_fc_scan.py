@@ -111,6 +111,8 @@ class FakeFc:
                     self._send(mav.attitude_encode(tick, 0.1, 0.2, 0.3, 0, 0, 0).pack(mav))
             elif self.kind == "crsf" and tick % 2 == 0:
                 self._send(crsf_frame(0x1E, bytes(6)))  # attitude
+            elif self.kind == "crsfrx" and tick % 2 == 0:
+                self._send(crsf_frame(0x16, bytes(22)))  # a radio receiver's channels, TO the camera
 
     def close(self):
         self.stop = True
@@ -165,7 +167,7 @@ def test_both_flight_controllers_are_found_with_their_speeds(binary, tmp_path, f
     assert state["variant"] == "BTFL"
     assert f"{bf.path} 115200 MSP BTFL" in state["found"]
     assert f"{ap.path} 57600 MAVLink ARDU" in state["found"]
-    assert (tmp_path / "conf").read_text() == f"port={bf.path}\nbaud=115200\nprotocol=MSP\nvariant=BTFL\n"
+    assert (tmp_path / "conf").read_text() == f"port={bf.path}\nbaud=115200\nprotocol=MSP\nvariant=BTFL\nrc=none\n"
     log = (tmp_path / "log").read_text()
     assert f"begin {ap.path} 57600" in log and f"end {ap.path} 57600" in log, "every change noted first"
     probes = b"$M<\x00\x01\x01$M<\x00\x02\x02"  # MSP_API_VERSION, MSP_FC_VARIANT (then MAVLink's request)
@@ -276,3 +278,60 @@ def test_resets_in_the_middle_of_a_scan_never_loop(binary, tmp_path, fcs):
             assert len(avoided) <= boot + 1, "at most the one change each reset was in"
     finally:
         scan.boot = "boot-1"
+
+
+def test_the_flight_controllers_crsf_receiver_input_is_named_beside_its_msp_port(binary, tmp_path, fcs):
+    """The owner's drone (2026-12-10): Betaflight's MSP on one UART, its CRSF receiver input on another («на польотнику
+    режим crsf … на камері задіяно 2 порта»): the scan names the second as «rc=», where the channels go."""
+    bf, crsf = fcs("msp", 115200), fcs("crsf", 420000)
+    state, _ = scan(binary, tmp_path, [bf.path, crsf.path])
+    assert state["port"] == bf.path and state["protocol"] == "MSP", "telemetry: MSP first"
+    assert f"{crsf.path} 420000 CRSF -" in state["found"]
+    assert state["rc"] == f"{crsf.path} 420000 CRSF"
+    assert (tmp_path / "conf").read_text().endswith(f"rc={crsf.path} 420000 CRSF\n")
+    # The next boot: both checked at their speeds, quickly; nothing written to the flash.
+    conf_before = (tmp_path / "conf").stat().st_mtime_ns
+    state, took = scan(binary, tmp_path, [bf.path, crsf.path])
+    assert state["quick"] == "1" and state["rc"] == f"{crsf.path} 420000 CRSF" and took < 3, state
+    assert (tmp_path / "conf").stat().st_mtime_ns == conf_before
+    # The receiver input gone: a full scan, «rc» gone.
+    crsf.close()
+    state, _ = scan(binary, tmp_path, [bf.path])
+    assert state["quick"] == "0" and "rc" not in state
+    assert (tmp_path / "conf").read_text().endswith("rc=none\n")
+
+
+def test_a_receiver_sending_its_channels_to_the_camera_is_never_the_receiver_input(binary, tmp_path, fcs):
+    bf, rx = fcs("msp", 115200), fcs("crsfrx", 420000)
+    state, _ = scan(binary, tmp_path, [bf.path, rx.path])
+    assert f"{rx.path} 420000 CRSF RX" in state["found"] and "rc" not in state
+
+
+def test_a_conf_from_an_older_scan_gets_one_full_scan(binary, tmp_path, fcs):
+    """An older scanner saved no «rc=»: the first boot with this one scans every port once (a CRSF input beside the
+    saved MSP port is found), then boots are quick again."""
+    bf, crsf = fcs("msp", 115200), fcs("crsf", 420000)
+    (tmp_path / "conf").write_text(f"port={bf.path}\nbaud=115200\nprotocol=MSP\nvariant=BTFL\n")
+    state, _ = scan(binary, tmp_path, [bf.path, crsf.path])
+    assert state["quick"] == "0" and state["rc"] == f"{crsf.path} 420000 CRSF"
+    state, _ = scan(binary, tmp_path, [bf.path, crsf.path])
+    assert state["quick"] == "1"
+
+
+def test_msp_and_the_crsf_receiver_input_are_both_named_at_every_boot(binary, tmp_path, fcs):
+    """Real drone 2026-12-10 (2.1.5 + Uhiles 0.2.14, 10 power cycles): the older quick path kept only the saved MSP
+    port, the CRSF input was gone from boot 2 on. Now the conf keeps both and every quick boot checks and names both
+    (the CRSF one by the same proof as the full scan: the flight controller's own CRSF frames, only listened to)."""
+    bf, crsf = fcs("msp", 115200), fcs("crsf", 420000)
+    for boot in range(1, 6):
+        scan.boot = f"boot-{boot}"
+        try:
+            state, took = scan(binary, tmp_path, [bf.path, crsf.path])
+        finally:
+            del scan.boot
+        assert state["quick"] == ("0" if boot == 1 else "1"), (boot, state)
+        assert f"{bf.path} 115200 MSP BTFL" in state["found"], (boot, state)
+        assert f"{crsf.path} 420000 CRSF -" in state["found"], (boot, state)
+        assert state["port"] == bf.path and state["rc"] == f"{crsf.path} 420000 CRSF", (boot, state)
+        if boot > 1:
+            assert took < 3, (boot, took)

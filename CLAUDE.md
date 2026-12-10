@@ -180,6 +180,19 @@
   (Betaflight, INAV, ArduPilot, PX4, ELRS/CRSF) — під час ввімкнення камера перевіряє свої порти на всіх звичних
   швидкостях, запам’ятовує знайдений і наступного разу бере його менш ніж за секунду; станція лише показує
   результат («Обладнання» → «Польотник»). Інший польотник — перезапустіть камеру.»
+- CONTROL OVER CRSF (owner 2026-12-10: «на польотнику режим crsf, тож камера має автоматично це виявити і посилати
+  сигнал crsf. на камері задіяно 2 порта»; version 2.1.8; NOT verified on hardware: the test session, props off, owner's
+  OK). Owner's drone: Betaflight MSP on ttyS3 115200, its CRSF receiver input on ttyS2 420000 (the scan saw its CRSF
+  telemetry). Scan (uhagent.c sc_*): «rc=<port> <speed> CRSF» in /tmp/uhfc.state and /etc/uhfc.conf («rc=none» when
+  none); a CRSF port carrying 0x16/0x14 = a receiver's OUTPUT (variant RX), never driven; a conf without «rc=» (older
+  scanner) = one full scan; quick boots check the saved rc port too (listen only). Agent: config rc_port/rc_baud/
+  rc_protocol; CRSF RC_CHANNELS_PACKED 50 Hz (µs → 992 + (µs−1500)·8/5, 172…1811, unsent channels 992), same failsafe
+  (stop / hold / values), the port's speed only CHECKED (±3 %, ioctl), never set; at another speed nothing is written
+  (status flag bit 7 «rcBad»); fc flags bit 7 = CRSF. Station: fc_link.scan_rc (also an old scan's «found=… CRSF -»),
+  link["rc"], camera_agent.rc_of/rc_route: «керування йде · через CRSF (ttyS2)», MSP RX hint only for MSP, a CRSF
+  hint for CRSF, «Обладнання» FC line «· приймач CRSF: ttyS2». Virtual camera: FakeCrsfRx on ttyS4 (console «crsf
+  увімк»), e2e 12б. Known limit: a CRSF wire added later while the saved FC still answers is found only after the
+  conf changes (quick boot). Firmware repo: the image's own uhagent to bump (the station puts its build over it).
 - REAL FRAMES A SECOND (real SSC30KQ 2026-12-10 on «Максимум»: 5 fps at 1.1 Mbit/s for minutes after a watchdog reboot,
   kernel «AeInit Init Fps = 5», mi_venc Fps_1s 4.99, while Waybeam's video0.fps, fps/live and isp_fps said 30; NOT
   released, NOT verified on hardware): Waybeam set the SENSOR from the saved video0.fps at its start (a start at 5/10 fps
