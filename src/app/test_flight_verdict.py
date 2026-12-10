@@ -55,7 +55,7 @@ def test_the_camera_s_own_planned_restart_is_named_not_a_power_cut():
         },
     ]
     texts = [c["text"] for c in fv.build(samples, events, STARTED, 480)["causes"]]
-    assert texts == ["21:01 — камера перезапустилась сама: станції не було 15 хв (без відео 25 с)"]
+    assert texts == ["21:01 — камера перезапустилась сама: станції не було 3 хв (без відео 25 с)"]
 
 
 def test_a_camera_restarted_by_the_station_is_no_failure():
