@@ -91,6 +91,8 @@ QtObject {
  readonly property var fc: {
   if (setup) return line("off")
   if (fcLive) return line("ok")
+  var stuck = typeof cameraAgent !== "undefined" && cameraAgent !== null ? cameraAgent.stuckText : ""
+  if (stuck) return line("bad", "польотник: немає даних — " + stuck, "агент камери: перезапустіть камеру")
   return fcSeen ? line("bad", "польотник: немає даних") : line("warn", "польотник не видно")
  }
  readonly property var power: {

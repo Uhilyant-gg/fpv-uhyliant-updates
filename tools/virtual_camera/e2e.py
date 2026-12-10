@@ -1109,6 +1109,7 @@ def run_ours(t, host):
         return agent.runs_ours_at(host)
 
     t.check("агент відповідає й має міст до енкодера", t.wait(bridged, 10, 0.3))
+    run_ours_restart_resume(t, host, devices, connections, agent, fc, actions, telemetry, lambda h: shell(h, *login))
 
     def ask_status():
         agent._ask_status()
@@ -1370,6 +1371,49 @@ def run_ours(t, host):
         not after["flashMark"] and marks.trust(flash_mark.parse(after["flashMark"]), [after["mac"]]) == "none",
         after["flashMark"],
     )
+
+
+def run_ours_restart_resume(t, host, devices, connections, agent, fc, actions, telemetry, shell_for):
+    """10d0. The station is closed in flight and opened again within the camera guard's 180 s, its agent still running
+    (2.1.15 on the owner's drone, 2026-12-11: the key was never kept, no status and no FC data for good). The new
+    station process has NO key in Credential Manager: it reads the running agent's session from the camera and goes on
+    with the SAME agent — no kill, no start, its pid unchanged."""
+    import camera_agent
+
+    t.log("10d0. Станцію відкрили знову за <180 с, агент на камері працює: станція бере того самого агента")
+    with shell_for(host) as session:
+        _, before = session.run(f"cat {camera_agent.PID_FILE}")
+    work = Path(tempfile.mkdtemp(prefix="vcam-e2e-resume-"))
+    (work / "camera-agent.json").write_text(json.dumps({"failsafe": "stop", "steering": True}), encoding="utf-8")
+    again = camera_agent.CameraAgent(
+        devices,
+        connections,
+        shell_for,
+        fc,
+        actions,
+        telemetry,
+        settings_path=work / "camera-agent.json",
+        run_async=False,
+    )
+    again._ensure()  # no key stored: read from the camera
+
+    def answered():
+        again._ask_status()
+        time.sleep(0.1)
+        again._read_answers()
+        return bool(again.report) and not again._adopting_until
+
+    t.check("нова станція говорить із тим самим агентом (ключ із камери)", t.wait(answered, 10, 0.3), again.message)
+    with shell_for(host) as session:
+        _, after = session.run(f"cat {camera_agent.PID_FILE}")
+    t.check("агента не перезапускали", before.strip() and before.strip() == after.strip(), (before, after))
+    t.check("не «агент не відповідає станції»", again.stuckText == "", again.stuckText)
+    # The rest of the run goes on with the first station object: its numbers past the resumed ones (the agent takes
+    # only growing numbers); the second one stops talking, nothing on the camera.
+    agent._seq = max(agent._seq, again._seq) + 1000
+    agent._zone_seq = max(agent._zone_seq, again._zone_seq) + 1000
+    again._ensure_timer.stop()
+    again._stop_sending()
 
 
 def run_ours_no_logins(t, devices, connections, agent, ask_status, shell, login, seconds=60):
