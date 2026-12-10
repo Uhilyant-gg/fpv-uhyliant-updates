@@ -718,6 +718,38 @@ def test_zone_stand_in_keeps_settings_stays_put_flush_and_yields_to_the_usb_pict
     assert (old["size"], old["zoom"], old["place"]) == (20, 60, "bl")
 
 
+def test_zone_takes_the_agents_fast_path_on_udp(tmp_path):
+    """uh_zone's UDP 127.0.0.1:5771 (the agent's type 6): the same query text; each target noted with its arrival."""
+    import socket
+    import time
+
+    from virtual_camera import waybeam
+
+    zone = waybeam.Zone(tmp_path / "uhzone.conf")
+    zone.apply("enabled=1")
+    probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    probe.bind(("127.0.0.1", 0))
+    addr = probe.getsockname()
+    probe.close()
+    udp = waybeam.ZoneUdp(zone, addr)
+    try:
+        sender = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sender.sendto(b"x=1234&y=4321&vx=10&vy=-5", addr)
+        end = time.monotonic() + 2
+        while zone.target is None and time.monotonic() < end:
+            time.sleep(0.01)
+        assert zone.target == (1234, 4321, 10, -5) and zone.status()["active"] is True
+        zone.apply("x=2000&y=2000")
+        assert [a[1:] for a in zone.log()] == [["udp", 1234, 4321], ["http", 2000, 2000]]
+        sender.sendto(b"off=1", addr)
+        end = time.monotonic() + 2
+        while zone.target is not None and time.monotonic() < end:
+            time.sleep(0.01)
+        assert zone.target is None
+    finally:
+        udp.close()
+
+
 def test_fake_betaflight_answers_only_identity_questions():
     import sys as _sys
 

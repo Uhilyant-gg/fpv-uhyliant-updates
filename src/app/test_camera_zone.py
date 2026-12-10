@@ -418,6 +418,60 @@ def test_the_tracked_target_goes_to_the_camera_with_its_motion(qapp):
     assert len(targets(agent)) == n, "an unchanged still target is not sent again"
 
 
+class FastAgent(Agent):
+    """An agent that takes the target as type 6 (camera_agent.zone_target): every frame, no answer."""
+
+    def __init__(self, fast=True, **over):
+        super().__init__(**over)
+        self.fast = fast
+        self.datagrams = []
+
+    def zone_fast_at(self, host):
+        return self.fast
+
+    def zone_target(self, host, x, y, vx=0, vy=0, off=False):
+        if not self.fast:
+            return False
+        self.datagrams.append("off" if off else (x, y, vx, vy))
+        return True
+
+
+def test_an_agent_that_takes_type_6_gets_the_target_every_frame(qapp):
+    tracker = Tracker()
+    agent = FastAgent()
+    zone, _, clock = make(agent, tracker=tracker)
+    zone.refresh()
+    zone.setAutoZoom(False)  # the send path alone (a zoom change's answer sends the target once more)
+    zone.aim(0.5, 0.5)
+    assert targets(agent) == ["/api/v1/zone?x=5000&y=5000&vx=0&vy=0"], "the first through the bridge: its answer opens"
+    before = len(agent.datagrams)
+    for i in range(1, 31):  # one second of frames at 30 a second
+        clock.t += 1 / 30
+        tracker.move(0.5 + i * 0.002, 0.5)
+    assert len(agent.datagrams) - before == 30, "every tracked frame, no gap"
+    assert len(targets(agent)) == 1 and not zone._send_timer.isActive(), "nothing through the bridge meanwhile"
+    x, y, vx, vy = agent.datagrams[-1]
+    # 0.002 of the width each 1/30 s = 0.06 a second → vx 600, sent LEAD_S ahead
+    lead = round((0.56 + 0.06 * camera_zone.LEAD_S) * 10000)
+    assert abs(vx - 600) <= 2 and abs(x - lead) <= 2 and y == 5000, agent.datagrams[-1]
+    zone.clearTarget()
+    assert agent.datagrams[-1] == "off" and agent.calls[-1] == "/api/v1/zone?off=1", "forgotten both ways"
+
+
+def test_an_older_agent_keeps_the_bridge(qapp):
+    tracker = Tracker()
+    agent = FastAgent(fast=False)
+    zone, _, clock = make(agent, tracker=tracker)
+    zone.refresh()
+    zone.aim(0.5, 0.5)
+    for i in range(1, 7):
+        clock.t += 1 / 30
+        tracker.move(0.5 + i * 0.01, 0.5)
+    assert agent.datagrams == [] and zone._send_timer.isActive(), "≤5 a second, the bridge's way"
+    flush(zone, clock)
+    assert len(targets(agent)) == 2 and "vx=" in targets(agent)[-1]
+
+
 def test_corner_marks_lie_on_what_the_camera_window_shows():
     tracker = Tracker()
     zone, agent, _ = make(tracker=tracker)

@@ -322,6 +322,7 @@ class VirtualCamera:
             "night": self.night,
             "pip": self.pip.status() if self.ours and self.pip else None,
             "zone": self.zone.status() if self.ours and self.zone else None,
+            "zoneLog": self.zone.log() if self.ours and self.zone else [],
             "fc": self.fc.state(),
             "betaflight": self.betaflight.state(),
             "crsf": self.crsf.state(),
@@ -510,6 +511,8 @@ class VirtualCamera:
         if self.ours:
             # Our image: no web page, no RTSP; Waybeam's API on the camera itself only (our agent bridges it).
             self._servers.append(waybeam.serve(self, "127.0.0.1", 80))
+            if self.zone is not None:
+                self._servers.append(waybeam.ZoneUdp(self.zone))  # the agent's fast path (type 6)
         else:
             # Only the camera's own address (and loopback for majestic: our agent reads /metrics there).
             self._servers.append(majestic.serve(self, self.ip, 80))
