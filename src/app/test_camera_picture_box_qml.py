@@ -36,7 +36,8 @@ class Picture(QObject):
                     'reason': 'Агент камери ще не відповідає: налаштування з’являться, щойно він запрацює.'}
         return {'known': True, 'busy': False, 'message': '', 'keys': ['brightness', 'contrast', 'saturation', 'nr3d',
                 'wdr', 'flicker', 'shutter'], 'brightness': 'auto', 'contrast': 60, 'saturation': 100, 'nr3d': 'auto',
-                'nr3dOn': True, 'wdr': 0, 'flicker': '50', 'shutter': 0}
+                'nr3dOn': True, 'wdr': 0, 'flicker': '50', 'shutter': 4000, 'applying': ['shutter'],
+                'failed': {'wdr': 'камера зайнята, пробую ще раз'}}
 
     @Slot(str)
     def watch(self, camera):
@@ -68,13 +69,18 @@ class Connections(QObject):
 
 
 class Windows(QObject):
+    def __init__(self):
+        super().__init__()
+        self.fog = False
+
     @Slot(str, result='QVariantMap')
     def display(self, stream):
-        return {}
+        return {'fill': False, 'osd': False, 'antifog': self.fog}
 
     @Slot(str, str, 'QVariant')
     def setDisplay(self, stream, key, value):
-        pass
+        if key == 'antifog':
+            self.fog = bool(value)
 
 
 engine = QQmlEngine()
@@ -90,9 +96,9 @@ panel = component.create()
 assert panel is not None, component.errorString()
 panel.setProperty('stream', {'id': '5f0c-stream-uuid', 'deviceId': 'c1', 'name': 'Кам 1', 'kind': 'main'})
 window = QQuickWindow()
-window.resize(460, 720 if READY else 520)
+window.resize(460, 640 if READY else 300)
 panel.setParentItem(window.contentItem())
-panel.setProperty('width', 440)
+panel.setProperty('width', 460)
 panel.setProperty('height', panel.property('implicitHeight'))
 window.setColor('#1d2430')
 window.show()
@@ -113,9 +119,43 @@ reason = find(panel, 'pictureReason')
 assert box is not None and box.property('visible'), 'the block is there for a camera of ours'
 assert 'c1' in asked and '5f0c-stream-uuid' not in asked, asked
 assert 'watch:c1' in asked, asked
+def texts(item, out):
+    if item.property('text') is not None and item.property('visible'):
+        out.append(str(item.property('text')))
+    for child in item.childItems():
+        texts(child, out)
+    return out
+
+
+shown = texts(panel, [])
+assert not any('Лише на цьому ПК' in t for t in shown), 'the PC-only picture settings are gone'
 if READY:
     assert not reason.property('visible')
     assert find(panel, 'pictureLevel-brightness').property('visible')
+    # The explanations are visible lines, not hover-only; a click being applied and a refusal on their own rows.
+    assert any(t.startswith('Сила кольорів') for t in shown), shown
+    assert 'застосовую…' in shown and '⚠ камера зайнята, пробую ще раз' in shown, shown
+    assert find(panel, 'pictureOption-shutter-4000').property('chosen')
+    assert find(panel, 'pictureOption-nr3d-auto').property('text') == 'Авто · увімк.'
+    fog = find(panel, 'pictureAntifog')
+    assert fog.property('visible') and not fog.property('checked'), 'owner: «потрібно щоб був антитуман»'
+    assert any(t.startswith('Прибирає білу пелену') for t in shown), shown
+    # Never taller than the room it has: the rest scrolls inside.
+    full = panel.property('implicitHeight')
+    assert full > 380, full
+    panel.setProperty('maxHeight', 380)
+    for _ in range(5):
+        app.processEvents()
+    assert panel.property('implicitHeight') == 380
+    scroll = find(panel, 'streamSettingsScroll')
+    assert scroll.property('contentHeight') > scroll.property('height'), 'scrolls inside'
+    panel.setProperty('maxHeight', 100000)
+    for _ in range(5):
+        app.processEvents()
+    panel.setProperty('height', panel.property('implicitHeight'))
+    window.resize(460, int(panel.property('implicitHeight')))
+    for _ in range(10):
+        app.processEvents()
 else:
     assert reason.property('visible') and 'Агент камери' in reason.property('text')
     assert not find(panel, 'pictureLevel-brightness').property('visible')

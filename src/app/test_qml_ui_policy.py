@@ -219,15 +219,23 @@ def test_every_video_stream_has_the_same_camera_icon():
 
 
 def test_stream_picture_settings_replace_turn_and_mirror():
-    """Owner (2026-12-02): fit/fill is one button by the window's number; the stream's ⚙ has the
-    picture (brightness, contrast, saturation, shadows, sharpness, anti-fog) and nothing else."""
+    """Owner (2026-12-02): fit/fill is one button by the window's number; the stream's ⚙ has the picture and nothing
+    else — since 2026-12-10 the camera's own + this PC's «Антитуман» (the rest of «Лише на цьому ПК» removed)."""
     here = Path(__file__).parent
     panel = (here / "StreamSettingsPanel.qml").read_text(encoding="utf-8")
     window = (here / "ExtraVideoWindow.qml").read_text(encoding="utf-8")
     main = SourceText(main_qml_text(here))
-    for key in ("brightness", "contrast", "saturation", "gamma", "sharpness"):
-        assert f'key: "{key}"' in panel, key
-    assert 'objectName: "pictureAntifog"' in panel and "resetPicture" in panel
+    assert "CameraPictureBox {" in panel
+    for gone in ('text: "Лише на цьому ПК"', "resetPicture", 'key: "gamma"', 'key: "sharpness"', 'key: "brightness"'):
+        assert gone not in panel, gone
+    assert 'objectName: "pictureAntifog"' in panel, "owner: «потрібно щоб був антитуман»"
+    effect = (here / "PictureEffect.qml").read_text(encoding="utf-8")
+    shader = (here / "shaders" / "picture.frag").read_text(encoding="utf-8")
+    for gone in ("brightness", "contrast", "saturation", "gamma", "sharpness", "blocks", "grain", "soft"):
+        assert f"float {gone}" not in shader and f"property real {gone}" not in effect
+    assert "float antifog" in shader and "property real antifog" in effect
+    for text in (window, str(main), (here / "PrimaryVideoWindow.qml").read_text(encoding="utf-8")):
+        assert ".adjusted" not in text
     for gone in ("streamRotate", "streamMirror", "streamFit", "streamFill", "streamPresets", "stabil"):
         assert gone not in panel, gone
     assert "orientation:" not in window and "xScale" not in window
@@ -235,7 +243,7 @@ def test_stream_picture_settings_replace_turn_and_mirror():
     assert (
         window.count("layer.effect: PictureEffect") == 3
     ), "the window, its second-display copy and the set-up picture"
-    assert main.count("layer.effect: PictureEffect") == 4, "+ the teaching video"
+    assert main.count("layer.effect: PictureEffect") == 4, "+ the set-up picture"
     assert (here / "shaders" / "picture.frag.qsb").is_file()
 
 

@@ -2,102 +2,89 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// The picture of one stream (its ⚙ on the side panel): brightness, contrast, saturation, shadows,
-// sharpness and anti-fog, for this stream's window only. Drawn on this PC's graphics card: no delay, the
-// camera is not touched. Fit/fill is a button by the window's number; the quality presets are switched
-// on the top bar (owner, 2026-12-02).
+// The picture of one stream (its ⚙ on the side panel): the camera's own «Картинка» (CameraPictureBox), set on the
+// camera, so it is in the recording, the broadcast and the encoder too. Fit/fill is a button by the window's number;
+// the quality presets are switched on the top bar (owner, 2026-12-02).
+// This PC's own brightness/contrast/saturation/shadows/sharpness («Лише на цьому ПК») are gone (owner, 2026-12-10,
+// his recording of 2.1.5: «приберай, але потрібно щоб був антитуман»): they doubled the camera's and a forgotten −95
+// darkened his picture. «Антитуман» stays as one switch (the video card of this PC); «Чіткість відео» stays (OSD settings).
+// The window never runs past the space it is given (``maxHeight``): what does not fit scrolls inside.
 Item {
  Theme { id: theme }
  id: root
+ objectName: "streamSettingsPanel"
  signal closeRequested()
  property var stream: ({})
- property int revision: 0  // re-read after a change
+ property real maxHeight: 100000  // the popup's room on the flight screen
  property color fg: theme.text
  property color sub: theme.textDim
- property color green: theme.ok
- // A stream of an Uhiles camera: its own picture first (owner, 2026-12-09: «ці налаштування мають бути на польотному
- // екрані в значку налаштування біля потоку»), then this PC's.
+ property int revision: 0  // «Антитуман» re-read after a change
+ function value(key) { root.revision; return (extraWindows.display(stream.id || "") || {})[key] }
+ // A stream of an Uhiles camera: its own picture (owner, 2026-12-09: «ці налаштування мають бути на польотному
+ // екрані в значку налаштування біля потоку»).
  readonly property bool ours: (stream.deviceId || "") !== "" && typeof connectionsRuntime !== "undefined" && connectionsRuntime !== null
                               ? (connectionsRuntime.statuses, connectionsRuntime.oursFor(stream.deviceId)) : false
- implicitWidth: cameraBox.visible ? 440 : 360
- implicitHeight: column.implicitHeight + 24
+ implicitWidth: 460  // the same for every state: nothing jumps
+ implicitHeight: Math.min(head.implicitHeight + body.implicitHeight + 30, maxHeight)
 
- function value(key) { root.revision; return (extraWindows.display(stream.id || "") || {})[key] }
- function set(key, v) { extraWindows.setDisplay(stream.id, key, v); root.revision++ }
-
- component Setting: RowLayout {
-  id: setting
-  property string key: ""
-  property string label: ""
-  property int from: -100
-  readonly property int current: Number(root.value(key) || 0)
-  Layout.fillWidth: true
-  spacing: 6
-  Text { text: setting.label; color: root.fg; font.pixelSize: 13; Layout.preferredWidth: 92 }
-  Slider {
-   objectName: "picture_" + setting.key
-   Layout.fillWidth: true
-   from: setting.from; to: 100; stepSize: 5; snapMode: Slider.SnapAlways
-   value: setting.current
-   onMoved: root.set(setting.key, value)
-  }
-  Text { text: (setting.current > 0 ? "+" : "") + setting.current; color: setting.current !== 0 ? root.green : root.sub; font.pixelSize: 12; horizontalAlignment: Text.AlignRight; Layout.preferredWidth: 34 }
+ RowLayout {
+  id: head
+  anchors { left: parent.left; right: parent.right; top: parent.top; margins: 12 }
+  Text { text: root.stream.name || "Потік"; color: root.fg; font.pixelSize: 16; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
   Button {
-   objectName: "pictureReset_" + setting.key
-   enabled: setting.current !== 0
-   flat: true; implicitWidth: 26; implicitHeight: 26; padding: 0
-   text: "↺"
-   contentItem: Text { text: parent.text; color: parent.enabled ? root.fg : theme.line; font.pixelSize: 15; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-   onClicked: root.set(setting.key, 0)
-   HoverHint { text: "Як знімає камера." }
+   objectName: "streamSettingsClose"
+   text: "Закрити"; flat: true; implicitHeight: 28
+   onClicked: root.closeRequested()
+   contentItem: Text { text: parent.text; color: root.fg; font.pixelSize: 13; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
   }
  }
-
- ColumnLayout {
-  id: column
-  anchors.fill: parent
-  anchors.margins: 12
-  spacing: 6
-  Text { text: stream.name || "Потік"; color: root.fg; font.pixelSize: 16; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
-  CameraPictureBox {
-   id: cameraBox
-   // The CAMERA's id, never the stream's («Тести 2.1.3»: the stream's id has no camera, the block never showed).
-   deviceId: root.ours ? (root.stream.deviceId || "") : ""
-   watching: root.visible && root.ours
-  }
-  Rectangle { visible: cameraBox.visible; Layout.fillWidth: true; Layout.preferredHeight: 1; Layout.topMargin: 4; color: theme.line }
-  Text { text: cameraBox.visible ? "Лише на цьому ПК" : "Картинка"; color: cameraBox.visible ? root.fg : root.sub; font.pixelSize: cameraBox.visible ? 15 : 12; font.bold: cameraBox.visible }
-
-  Setting { key: "brightness"; label: "Яскравість" }
-  Setting { key: "contrast"; label: "Контраст" }
-  Setting { key: "saturation"; label: "Насиченість" }
-  Setting { key: "gamma"; label: "Тіні" }
-  Setting { key: "sharpness"; label: "Різкість"; from: 0 }
-  CheckBox {
-   objectName: "pictureAntifog"
-   text: "Антитуман"
-   checked: root.value("antifog") === true
-   onToggled: root.set("antifog", checked)
-   contentItem: Text { leftPadding: parent.indicator.width + parent.spacing; text: parent.text; color: root.fg; font.pixelSize: 13; verticalAlignment: Text.AlignVCenter; wrapMode: Text.Wrap }
-  }
-  Text {
-   text: cameraBox.visible ? "Відеокарта цього ПК: без затримки, камера й запис на ній не змінюються." : "Лише для цього потоку на цьому ПК."
-   color: root.sub; font.pixelSize: 11; wrapMode: Text.Wrap; Layout.fillWidth: true
-  }
-  RowLayout {
-   Button {
-    objectName: "pictureResetAll"
-    text: "↺ Скинути все"
-    enabled: root.value("adjusted") === true
-    implicitHeight: 32
-    background: Rectangle { radius: 7; color: parent.hovered ? theme.hover : theme.surface2; border.color: theme.line; opacity: parent.enabled ? 1 : 0.5 }
-    contentItem: Text { text: parent.text; color: parent.enabled ? root.fg : root.sub; font.pixelSize: 13; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; leftPadding: 10; rightPadding: 10 }
-    onClicked: { extraWindows.resetPicture(stream.id || ""); root.revision++ }
+ Flickable {
+  id: scroller
+  objectName: "streamSettingsScroll"
+  anchors { left: parent.left; right: parent.right; top: head.bottom; bottom: parent.bottom; leftMargin: 12; rightMargin: 4; topMargin: 6; bottomMargin: 12 }
+  contentWidth: width
+  contentHeight: body.implicitHeight
+  clip: true
+  boundsBehavior: Flickable.StopAtBounds
+  interactive: contentHeight > height
+  ScrollBar.vertical: ScrollBar { policy: scroller.contentHeight > scroller.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
+  ColumnLayout {
+   id: body
+   width: scroller.width - 10  // room for the scroll bar
+   spacing: 6
+   CameraPictureBox {
+    id: cameraBox
+    // The CAMERA's id, never the stream's («Тести 2.1.3»: the stream's id has no camera, the block never showed).
+    deviceId: root.ours ? (root.stream.deviceId || "") : ""
+    watching: root.visible && root.ours
    }
-   Item { Layout.fillWidth: true }
-   Button {
-    text: "Закрити"; flat: true; onClicked: root.closeRequested()
-    contentItem: Text { text: parent.text; color: root.fg; font.pixelSize: 14; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+   // «Антитуман»: this PC's video card, for this stream's window (any camera).
+   Rectangle { visible: cameraBox.visible; Layout.fillWidth: true; Layout.preferredHeight: 1; Layout.topMargin: 4; color: theme.line }
+   RowLayout {
+    Layout.fillWidth: true
+    spacing: 8
+    Switch {
+     id: antifog
+     objectName: "pictureAntifog"
+     palette.dark: theme.accent  // on looked like off (Basic style, our theme's greys)
+     checked: root.value("antifog") === true
+     onToggled: { extraWindows.setDisplay(root.stream.id || "", "antifog", checked); root.revision++ }
+    }
+    ColumnLayout {
+     Layout.fillWidth: true
+     spacing: 1
+     Text { text: "Антитуман"; color: root.fg; font.pixelSize: 13 }
+     Text {
+      text: "Прибирає білу пелену туману й серпанку: глибше чорне, живіші кольори. Робить відеокарта цього ПК, камера не змінюється."
+      color: root.sub; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true
+     }
+    }
+   }
+   Text {
+    objectName: "streamSettingsNotOurs"
+    visible: !cameraBox.visible
+    text: "Яскравість, витримку й інше можна змінювати лише на камері з прошивкою Uhiles: тоді вони з’являться тут."
+    color: root.sub; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }
   }
  }

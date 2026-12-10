@@ -19,7 +19,7 @@ Window {
         id: detachedPrimaryVideoOut
         anchors.fill: parent
         fillMode: extraWindows.mainDisplay.fill === true ? VideoOutput.PreserveAspectCrop : VideoOutput.PreserveAspectFit
-        layer.enabled: extraWindows.mainDisplay.adjusted === true || detachedPrimaryZoom.zoomed || station.videoSharpen === true
+        layer.enabled: extraWindows.mainDisplay.antifog === true || detachedPrimaryZoom.zoomed || station.videoSharpen === true
         layer.textureSize: detachedPrimaryZoom.layerSize
         layer.smooth: true
         layer.effect: PictureEffect {
