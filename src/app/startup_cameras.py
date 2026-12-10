@@ -236,8 +236,10 @@ def build(rt):
             interfaces(), route_discovery.system_routes(), camera_refind.mdns_hosts()
         )
 
-        def logins(h):
-            return list(camera_passwords.own(device_id)) + list(camera_passwords.with_factory(h))
+        def logins(_h):
+            # By the record, not by the address: Uhiles takes the station's key only (2026-12-10: the refind tried
+            # only passwords, 22 refused logins on the owner's camera after «Оновити», never found it).
+            return camera_passwords.refind_logins(device_id, key_only=bool(camera_prepare.updateFor(device_id)))
 
         return camera_refind.find(
             token,
@@ -264,6 +266,7 @@ def build(rt):
         on_ours=lambda: wireguard_hub.install()
         if wireguard_hub.state == 'absent' and wireguard_hub.canInstall
         else None,
+        log_path=DATA / 'camera-updates.log',
     )
     transfer.camera_passwords = camera_passwords
     camera_passwords.changed.connect(transfer.changed)

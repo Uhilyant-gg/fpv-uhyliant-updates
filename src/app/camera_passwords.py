@@ -33,6 +33,7 @@ import time
 from PySide6.QtCore import Property, QObject, Signal, Slot
 
 import camera_setup
+import firmware_pin
 
 USER = "root"
 PREFIX = "camera/"
@@ -260,8 +261,34 @@ class CameraPasswords(QObject):
         return self._with_key(device_id, out)
 
     def _runs_ours(self, device_id) -> bool:
+        """Uhiles on this camera: prepared as ours, or the search recognised it (its os-release read with the station's
+        key). A search that saw a NEW Uhiles build drops «prepared» (it is prepared again), so «prepared» alone said
+        «not ours» right after «Оновити» and every poller tried passwords on a key-only camera (owner's camera,
+        2026-12-10: 22 refused logins, the update window never finished)."""
         item = next((x for x in self._devices.items if x.get("id") == device_id), {}) if device_id else {}
-        return bool(((item.get("openipcIdentity") or {}).get("prepared") or {}).get("ours"))
+        identity = item.get("openipcIdentity") or {}
+        if (identity.get("prepared") or {}).get("ours"):
+            return True
+        return str(identity.get("firmware") or "").startswith(firmware_pin.OWN_NAME + " ")
+
+    def key_only(self, device_id) -> bool:
+        """The camera takes the station's key only (Uhiles): no password is ever tried on it."""
+        return self._runs_ours(str(device_id or ""))
+
+    def key_logins(self) -> list:
+        """The station's key as the only login ([] without it)."""
+        key = self._key()
+        return [("root", key)] if key else []
+
+    def refind_logins(self, device_id, key_only=False) -> list:
+        """The logins for the camera just flashed, wherever it answers (camera_refind): by the record, not by the
+        address it answers at (a new DHCP address belongs to no record yet). Uhiles (or key_only: an update from
+        Uhiles to Uhiles keeps its keys): the station's key only."""
+        device_id = str(device_id or "")
+        if key_only:
+            return self.key_logins()
+        out = self.own(device_id)
+        return self._with_key(device_id, out + [tuple(x) for x in self._fallback() if tuple(x) not in out])
 
     def _key(self):
         key = self.ssh_key.login() if self.ssh_key is not None else None
@@ -380,8 +407,8 @@ class CameraPasswords(QObject):
         """'ok', 'stale' (takes an older password of ours: change it), 'refused' (reflashed or reset) or
         'unreachable'."""
         on = self._camera(device_id).get("on")
-        if not valid(on):
-            return "ok"
+        if not valid(on) or self._runs_ours(device_id):
+            return "ok"  # Uhiles takes the station's key only: a password tried there is only a refused login
         state = self._try(host, on)
         if state == "ok" and on != self.current(create=False):
             return "stale"

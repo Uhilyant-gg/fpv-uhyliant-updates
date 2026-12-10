@@ -324,3 +324,48 @@ def test_the_5_minute_check_waits_while_the_agent_answers_and_the_camera_runs_on
     prep.check()
     assert rechecks == ["c1", "c1"], "the camera restarted since: checked again"
     camera_journal.clear()
+
+
+def test_a_uhiles_camera_is_logged_into_with_the_station_key_only_even_while_its_prepared_note_is_gone():
+    """Owner's camera after «Оновити» 2026-12-10: the search dropped «prepared» (a new build); the station then tried
+    passwords (its own, the factory one, other cameras') on a key-only camera: refused logins, the window never ended."""
+
+    class KeyPasswords(Passwords):
+        def __init__(self, ours):
+            super().__init__()
+            self.ours = ours
+
+        def key_only(self, did):
+            return self.ours
+
+        def key_logins(self):
+            return [("root", "KEY")]
+
+        def logins(self, host):
+            return [("root", "own"), ("root", "12345"), ("root", "KEY")]
+
+        def with_factory(self, host):
+            return [("root", "12345")]
+
+        def own(self, did):
+            return [("root", "other-camera")]
+
+    tried = []
+    camera = Camera()
+    shell = camera.shell
+
+    def logging_shell(host, user, password):
+        tried.append(password)
+        return shell(host, user, password)
+
+    items = [camera_item(), camera_item(id="c2", host="192.168.1.11")]
+    prep, devices = make(camera, items=items, passwords=KeyPasswords(True))
+    prep._shell = logging_shell
+    assert prep._identity_logins("c1", "192.168.1.10", factory=True) == [("root", "KEY")]
+    prep.check()
+    assert devices.prepared["c1"]["ours"] and tried and set(tried) == {"KEY"}, tried
+    # Being updated from Uhiles to Uhiles counts too, whatever the record says.
+    prep2, _ = make(Camera(), passwords=KeyPasswords(False))
+    assert ("root", "12345") in prep2._identity_logins("c1", "192.168.1.10", factory=True)
+    prep2._updates["c1"] = {"family": "uhyliant", "label": "Uhiles 0.2.16"}
+    assert prep2._identity_logins("c1", "192.168.1.10", factory=True) == [("root", "KEY")]

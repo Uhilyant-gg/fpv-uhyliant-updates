@@ -748,8 +748,8 @@ def run_ours(t, host):
     )
 
     def refind(device_id, token, cancel):
-        def logins(h):
-            return list(passwords.own(device_id)) + list(passwords.with_factory(h))
+        def logins(_h):  # as startup_cameras: by the record, the station's key only on Uhiles
+            return passwords.refind_logins(device_id, key_only=bool(prep.updateFor(device_id)))
 
         return camera_refind.find(
             token, [host], logins, shell, route_discovery._tcp_open, cancel, setup_check=route_discovery.setup_pending
@@ -2136,20 +2136,42 @@ def run_ours_update(t, host, devices, prep, add, marks, shell, login, forget, pu
             shown.append((add.text, add.percent, add.detail))
 
     add.changed.connect(note)
+    # Owner's camera 2026-12-10: after «Оновити» it took a new DHCP address and the station's logins were refused (22×,
+    # «1 fails»: passwords on a key-only camera), the window searched for minutes. Every refused login is counted here.
+    refused = []
+    note_refused = camera_setup._note_refused
+
+    def count_refused(mark):
+        refused.append(mark[:3])
+        note_refused(mark)
+
+    camera_setup._note_refused = count_refused
     add.confirm()
     t.check("камера прийняла оновлення й перезапускається", add.phase in ("reboot", "prepare"), (add.phase, add.text))
     # The router gave the camera another address meanwhile: the record still points at the old one.
     gone = "10.255.255.1"
     devices.items[0]["host"] = gone
     back = t.wait(lambda: (lambda s: s["powered"] and s["boots"] > boots and s)(t.admin.state()), timeout=180, every=1)
+    # What a search does when it sees the camera's new build: the record's firmware says so, «prepared» dropped
+    # (devices.saveDiscoveredCamera). Right after it the station tried passwords on the owner's camera.
+    identity = devices.items[0].setdefault("openipcIdentity", {})
+    identity.pop("prepared", None)
+    identity["firmware"] = firmware_pin.OWN_NAME + " " + str((back or {}).get("version") or "0.0-new")
     t.check("камера повернулась з нашою прошивкою", bool(back) and back.get("firmware") == "uhyliant", back)
     t.check(
         "налаштування камери не стерто (sysupgrade без -n): мітка й ID на місці",
         bool(back) and back.get("flashMark") == mark_before and back.get("cameraId") == DEVICE_ID,
         back,
     )
+    started = time.monotonic()
     pump(lambda: add.phase in ("done", "failed"), 300)
+    camera_setup._note_refused = note_refused
     add.changed.disconnect(note)
+    t.check(
+        f"після перезапуску вікно дійшло до кінця за {round(time.monotonic() - started)} с без жодного відхиленого входу",
+        add.phase == "done" and not refused,
+        (add.phase, add.text, refused),
+    )
     t.check("«✓ Прошивку оновлено»", add.phase == "done" and "Прошивку оновлено" in add.text, (add.phase, add.text))
     texts = [x[0] for x in shown]
     t.check(

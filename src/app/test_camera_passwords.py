@@ -251,6 +251,34 @@ def test_the_station_key_comes_first_only_for_a_camera_with_our_firmware():
     assert runtime.logins(HOST) == [] and runtime.first_login(HOST) is None, "no key: nothing tried at all"
 
 
+def test_a_camera_the_search_recognised_as_uhiles_takes_only_the_key_even_without_prepared():
+    """Owner's camera after «Оновити» 2026-12-10: the search saw the new Uhiles build and dropped «prepared»; the station
+    then tried passwords (and the refind only passwords) on a key-only camera: 22 refused logins, never found."""
+    import station_ssh_key
+
+    class KeyStore:
+        available, data = True, {}
+
+        def get(self, key):
+            return self.data.get(key)
+
+        def put(self, key, value):
+            self.data[key] = bytes(value)
+
+    runtime, _vault, _ = make(Camera())
+    runtime.ssh_key = station_ssh_key.StationSshKey(KeyStore())
+    runtime._devices.items[0]["openipcIdentity"] = {"firmware": "Uhiles 0.2.16"}  # no «prepared»
+    assert runtime.key_only("c1") and not runtime.key_only("c2")
+    for logins in (runtime.logins(HOST), runtime.with_factory(HOST), runtime.refind_logins("c1")):
+        assert len(logins) == 1 and isinstance(logins[0][1], station_ssh_key.KeyLogin)
+    # The refind goes by the record: an address no record has yet still gets the key only.
+    assert runtime.device_for("192.168.1.77") == ""
+    assert [type(p) for _, p in runtime.refind_logins("c1")] == [station_ssh_key.KeyLogin]
+    # Another firmware's camera keeps its passwords (the key last).
+    others = runtime.refind_logins("c2")
+    assert isinstance(others[-1][1], station_ssh_key.KeyLogin) and len(others) > 1
+
+
 def test_the_owners_own_password_goes_on_every_camera_and_no_copy_is_asked():
     # Owner, 2026-12-07: one password of his own for all cameras for now (typed in «Акаунт», never in the code).
     camera = Camera()
