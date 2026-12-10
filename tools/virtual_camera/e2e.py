@@ -708,23 +708,32 @@ def run_ours_presets(t, devices, connections, agent):
     def encoder():
         return (t.admin.state().get("encoder") or {}).get("video0", {})
 
+    # The station's ladder (nine even steps, 2026-12-10): a 30-frame preset of ~2 Mbit/s and the 60-frame top one.
+    mid = "8"
+    mid_kbps = video_presets.DEFAULTS[mid]["bitrateKbps"]
+    top = "0"
+    top_kbps = video_presets.DEFAULTS[top]["bitrateKbps"]
     t.check("камера тримає таблицю пресетів станції", t.wait(lambda: pump(0.5).get("tableOk"), 6, 0.1), pump(0))
-    presets.choose("6")
+    presets.choose(mid)
     t.check(
-        "пресет 6 за номером: камера сама поставила 2 Мбіт/с · 30 к/с",
-        t.wait(lambda: pump(0.5) is not None and presets.message.startswith("Пресет 6"), 8, 0.1)
-        and pump(0.5).get("number") == 6,
+        f"пресет {mid} за номером: камера сама поставила {mid_kbps} кбіт/с · 30 к/с",
+        t.wait(lambda: pump(0.5) is not None and presets.message.startswith(f"Пресет {mid}"), 8, 0.1)
+        and pump(0.5).get("number") == int(mid),
         (presets.message, encoder()),
     )
     t.check(
-        "у Waybeam 2048 кбіт/с і 30 к/с", encoder().get("bitrate") == 2048 and encoder().get("fps") == 30, encoder()
+        f"у Waybeam {mid_kbps} кбіт/с і 30 к/с",
+        encoder().get("bitrate") == mid_kbps and encoder().get("fps") == 30,
+        encoder(),
     )
     presets.choose("1")
     bad = {"lossPct": 0, "jitterMs": 2, "latencyMs": 400, "lost": False}
     state = pump(5, bad)
     t.check(
         "«Авто» на камері знизило бітрейт за пінгом станції, розмір картинки той самий",
-        state.get("number") == 1 and (state.get("bitrateKbps") or 9999) < 2048 and encoder().get("size") == "1280x720",
+        state.get("number") == 1
+        and (state.get("bitrateKbps") or 99999) < mid_kbps
+        and encoder().get("size") == "1280x720",
         (state, encoder()),
     )
     time.sleep(2.5)  # the station is silent
@@ -738,10 +747,10 @@ def run_ours_presets(t, devices, connections, agent):
         and t.admin.state().get("runningKbps") == 100,
         (encoder(), t.admin.state().get("runningKbps"), t.admin.state().get("floorKbps")),
     )
-    presets.choose("6")
+    presets.choose(mid)
     t.check(
-        "знову пресет 6 — камера повертає 2048 · 30 к/с і звичайну межу QP",
-        t.wait(lambda: pump(0.5) and encoder().get("bitrate") == 2048, 6, 0.1)
+        f"знову пресет {mid} — камера повертає {mid_kbps} · 30 к/с і звичайну межу QP",
+        t.wait(lambda: pump(0.5) and encoder().get("bitrate") == mid_kbps, 6, 0.1)
         and encoder().get("fps") == 30
         and encoder().get("max_qp") == 0,
         encoder(),
@@ -757,8 +766,8 @@ def run_ours_presets(t, devices, connections, agent):
         (pump(0), encoder(), t.admin.state().get("runningKbps")),
     )
     # Should the SigmaStar encoder still refuse it, our Waybeam runs at 1000 and says so: the station shows the truth.
-    presets.choose("6")
-    t.wait(lambda: pump(0.5) and encoder().get("bitrate") == 2048, 6, 0.1)
+    presets.choose(mid)
+    t.wait(lambda: pump(0.5) and encoder().get("bitrate") == mid_kbps, 6, 0.1)
     t.admin.cmd("кодер відмовляє 1000")
     presets.choose("2")
     refused = t.wait(lambda: pump(0.5).get("number") == 2 and pump(0).get("encoderKbps") == 1000, 8, 0.1)
@@ -769,16 +778,16 @@ def run_ours_presets(t, devices, connections, agent):
     )
     t.admin.cmd("кодер відмовляє 0")
     t.admin.cmd("команда rm -f /tmp/uhvenc-floor")  # waybeam.SEEN_FILE
-    presets.choose("6")
-    t.wait(lambda: pump(0.5) and encoder().get("bitrate") == 2048, 6, 0.1)
+    presets.choose(mid)
+    t.wait(lambda: pump(0.5) and encoder().get("bitrate") == mid_kbps, 6, 0.1)
     # The owner's SSC30KQ (2026-12-09): its sensor mode gives 30 frames, Waybeam clamps more to 30 and keeps the
-    # number asked; «Авто» said 60. Preset 9 asks 60 frames: the camera must ask, keep and report only 30.
+    # number asked; «Авто» said 60. Preset 0 asks 60 frames: the camera must ask, keep and report only 30.
     t.admin.cmd("сенсор 30")
-    presets.choose("9")
-    t.wait(lambda: pump(0.5).get("number") == 9 and encoder().get("bitrate") == 4096, 8, 0.1)
+    presets.choose(top)
+    t.wait(lambda: pump(0.5).get("number") == 10 and encoder().get("bitrate") == top_kbps, 8, 0.1)
     held = t.wait(lambda: pump(0.5).get("fps") == 30 and encoder().get("fps") == 30, 6, 0.1)
     t.check(
-        "сенсор дає 30 к/с: пресет 9 (60 к/с) — камера тримає й показує 30, а не 60",
+        f"сенсор дає 30 к/с: пресет {top} (60 к/с) — камера тримає й показує 30, а не 60",
         held and t.admin.state().get("liveFps") == 30,
         (pump(0), encoder()),
     )
@@ -792,8 +801,8 @@ def run_ours_presets(t, devices, connections, agent):
     t.admin.cmd("сенсор вимк")
     # The owner's SSC30KQ (2026-12-10): 5 frames for minutes after a watchdog reboot while Waybeam's API said 30.
     # The agent reads the frames really delivered; the station says how many and why.
-    presets.choose("6")
-    t.wait(lambda: pump(0.5).get("number") == 6 and pump(0).get("realFps") == 30.0, 8, 0.1)
+    presets.choose(mid)
+    t.wait(lambda: pump(0.5).get("number") == int(mid) and pump(0).get("realFps") == 30.0, 8, 0.1)
     t.admin.cmd("сенсор повільно 5")
     slow = t.wait(lambda: pump(0.5).get("fpsReason") == "sensor-fixing", 10, 0.1)
     presets._look()
