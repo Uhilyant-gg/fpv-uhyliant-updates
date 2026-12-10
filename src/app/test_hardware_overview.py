@@ -25,7 +25,9 @@ def test_checklist_bad_exactly_when_arm_is_blocked():
     problem_sets = [[], [LINK_BAD], [STARLINK], [BATTERY], [GPS], [LINK_BAD, BATTERY, GPS], [STARLINK, GPS]]
     blocks = [{}, {"state": "working", "text": "Готую камеру…"}, {"state": "update", "text": "Є нова прошивка"}]
     n = 0
-    for problems, block, lost, tele, temp in itertools.product(problem_sets, blocks, (False, True), TELE, (None, 60, 85, 95)):
+    for problems, block, lost, tele, temp in itertools.product(
+        problem_sets, blocks, (False, True), TELE, (None, 60, 85, 95)
+    ):
         reason = arm_block.critical(problems, block, lost)
         items = arm_block.checklist(problems, block, lost, tele, temp)
         assert [i["key"] for i in items] == ["video", "control", "fc", "battery", "gps", "temp"]
@@ -43,7 +45,11 @@ def test_checklist_names_each_cause_on_its_tick():
     assert items["control"]["level"] == "ok" and items["video"]["level"] == "ok" and items["fc"]["level"] == "ok"
     items = {i["key"]: i for i in arm_block.checklist([LINK_BAD], {}, True, {}, None)}
     assert items["video"]["text"] == "відео втрачено" and items["control"]["text"].startswith("Зв’язок: відео")
-    assert items["fc"]["level"] == "warn" and items["battery"]["level"] == "unknown" and items["temp"]["level"] == "unknown"
+    assert (
+        items["fc"]["level"] == "warn"
+        and items["battery"]["level"] == "unknown"
+        and items["temp"]["level"] == "unknown"
+    )
 
 
 def test_arm_block_object_publishes_the_checklist_only_on_the_flight_screen():
