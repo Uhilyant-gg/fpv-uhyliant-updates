@@ -43,7 +43,7 @@ def test_battery_config_is_a_read_only_ask_on_both_paths():
     assert MSP_BATTERY_CONFIG in READ_ONLY_COMMANDS and build_request(MSP_BATTERY_CONFIG) == b"$M<\x00\x20\x20"
     assert MSP_BATTERY_CONFIG in camera_agent.MSP_READS
     agent = (Path(__file__).resolve().parents[1] / "agent" / "uhagent.c").read_text("utf-8")
-    assert "MSP_READS[] = {1, 2, 3, 4, 5, 10, 32, 101," in agent
+    assert "MSP_READS[] = {1, 2, 3, 4, 5, 10, 32, 34, 101," in agent
 
 
 def test_mavlink_parameters_give_thresholds_when_they_go_by():

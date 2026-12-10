@@ -92,7 +92,7 @@ FC_HOLD_S = 0.05  # a piece of the FC's data that overtook a lost one waits this
 FC_HOLD_MAX = 64  # pieces held at most
 FC_FRESH_S = 3.0  # fc_ready: the agent answered this recently, saying it reads the port
 # MSP commands that only read the flight controller (the agent keeps the same list: it writes no other).
-MSP_READS = frozenset({1, 2, 3, 4, 5, 10, 32, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 130, 134, 150})
+MSP_READS = frozenset({1, 2, 3, 4, 5, 10, 32, 34, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 130, 134, 150})
 CHANNELS = 16
 AGENT = "/usr/bin/uhagent"
 CONF = "/etc/uhagent.conf"

@@ -41,6 +41,14 @@
   2.1.6 (station only): the encoder bridge is single-flight on the camera (503 «busy» to an overlap), so
   camera_agent queues encoder requests (one in flight per camera, «busy» re-sent ≤5× 150 ms apart, a newer queued one
   with the same path + keys replaces the older): the «Зона» tile's target + «enabled=1» at once never came on before.
+- «ПУЛЬТ» REWORKED (owner 2026-12-10, items 2–8; item 1 failsafe test NOT approved; goes with 2.1.15; NOT verified on
+  hardware): fc_switches.py reads the FC's own ARM / mode switches (MSP_MODE_RANGES 34 polled now and then — added to
+  the agent's MSP_READS, uhagent.c too; ArduPilot FLTMODE_CH / RCn_OPTION from PARAM_VALUE as they go by) → telemetry
+  «fcSwitches»; controller_actions refuses them («Канал 5 — ARM польотника»), takes an action off one once (recorder
+  event remote-unassigned), labels channels; conflicts + fixConflict, «Призначити» on a used switch → offer/acceptOffer;
+  live (position + effect); status_line on top. ControllerPanel: status line → «Керування дроном» (failsafe unfolded)
+  → switches → channels; stick wizard only for a joystick. «День / Ніч / Клацнути» → camera ⚙ (cameraNight.setNightFor /
+  unstickFor). Test day: MSP 34 on the owner's Betaflight (K5 = ARM shown), INAV ids.
 - «ЗВ’ЯЗОК» WINDOW REWORKED (owner 2026-12-10, all 6 points; version 2.1.14; NOT verified on hardware): top line
   (ConnectionCheck.headline: worst link's reason → station action / what the pilot does, «Усе гаразд · LAN · 12 мс»);
   link_autofix.LinkAutoFix («linkAutoFix»: firewall asked ONCE a run, ground only, after udp_check's real block — admin

@@ -1273,7 +1273,7 @@ static int fc_ask_in_window = 0;
  * ever asked. 1 API_VERSION, 2 FC_VARIANT, 3 FC_VERSION, 4 BOARD_INFO, 5 BUILD_INFO, 10 NAME, 32 BATTERY_CONFIG, 101 STATUS, 102 RAW_IMU,
  * 103 SERVO, 104 MOTOR, 105 RC, 106 RAW_GPS, 107 COMP_GPS, 108 ATTITUDE, 109 ALTITUDE, 110 ANALOG, 111 RC_TUNING,
  * 130 BATTERY_STATE, 134 ESC_SENSOR_DATA, 150 STATUS_EX. */
-static const uint8_t MSP_READS[] = {1, 2, 3, 4, 5, 10, 32, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 130, 134, 150};
+static const uint8_t MSP_READS[] = {1, 2, 3, 4, 5, 10, 32, 34, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 130, 134, 150};
 
 static int msp_read_ok(int cmd) {
     for (size_t i = 0; i < sizeof MSP_READS; i++)
