@@ -351,6 +351,13 @@ class StationReach(QObject):
         self._proof = {}
         self.tick()
 
+    @Slot()
+    def recheck(self):
+        """Look at the router again now (link_autofix: the video on «Адреса станції» is lost), keeping the ports
+        already opened: the same as the 10-minute look, only sooner."""
+        self._dirty = True
+        self.tick()
+
     # --- used by connections_runtime -----------------------------------------------------------------------------
     def external_port(self, port: int) -> int:
         """The router's port the camera sends to (PCP/NAT-PMP may give another one than asked)."""
