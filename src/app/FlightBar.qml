@@ -472,9 +472,9 @@ Rectangle {
   BarButton {
    objectName: "flightBarHotkeys"
    Layout.preferredWidth: 34
-   text: "⌨"
    onClicked: root.openHotkeys()
    Accessible.name: "Гарячі клавіші"
+   contentItem: Item { SidebarIcon { anchors.centerIn: parent; width: 20; height: 20; kind: "keys"; color: theme.text } }
    HoverHint { text: "Гарячі клавіші (F1)" }
   }
   // «⚠ Втрачено» left the bar for «Підсумок польоту» (owner, 2026-12-08): Main.qml flightSummaryLost.
