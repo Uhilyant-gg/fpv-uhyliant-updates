@@ -367,6 +367,7 @@ def run_ours_zone(t, host, devices, connections, agent, shell, login):
         def __init__(self):
             super().__init__()
             self.x, self.y, self.following, self.lost = 0.5, 0.5, True, False
+            self.size, self.searchable = 0.0, True
 
         def move(self, x, y):
             self.x, self.y = x, y
@@ -407,7 +408,29 @@ def run_ours_zone(t, host, devices, connections, agent, shell, login):
         zone.wants_tracking() and st.get("active") is True and st.get("target") is True and st.get("error") == "",
         st,
     )
-    zone.setZoom(8)  # at most ×6
+    # «Збільшення: Авто» (owner 2026-12-10): the target (6 % of the frame wide) takes a third of the window
+    tracker.size = 0.06
+    tracker.move(0.3, 0.4)
+    st = ask()
+    t.check("«Авто»: ціль займає третину вікна (×5,5)", zone.autoZoomNow and st.get("zoom") == 55, st)
+    # the target lost: the window stays on its place while the station searches; found again it goes on by itself
+    tracker.lost = True
+    tracker.move(0.3, 0.4)
+    st = ask()
+    t.check(
+        "ціль втрачено: вікно лишається, станція шукає її",
+        zone.searching and zone.hasTarget and st.get("active") is True,
+        st,
+    )
+    tracker.lost = False
+    time.sleep(camera_zone.SEND_GAP_S)
+    tracker.move(0.35, 0.4)
+    zone._send_timer.stop()
+    zone._send_target()
+    st = ask()
+    t.check("ціль знайдено знову: зона веде її далі сама", not zone.searching and st.get("active") is True, st)
+    zone.setZoom(8)  # at most ×6; the pilot's own zoom: «Авто» waits for the next target
+    t.check("свій зум пілота вимикає «Авто» до нової цілі", not zone.autoZoomNow and zone.autoZoom)
     zone.setSize(25)
     zone.setPlace("tl")
     with shell(host, *login) as session:
