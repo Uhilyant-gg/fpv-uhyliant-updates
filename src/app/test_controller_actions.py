@@ -258,3 +258,129 @@ def test_script_sticks_teach_the_channel_order(tmp_path):
     again = ControllerActions(RetaRadio(), path, clock=Clock())
     again.poll()
     assert again.sticks["крен"] == 3
+
+
+# --- «Пульт» 2026-12-10: the controller's ARM / mode switches, two actions on one switch, live positions, status --
+ARM_ON_5 = {
+    "fcSwitches": [
+        {"channel": 4, "name": "ARM", "kind": "arm", "block": True},
+        {"channel": 6, "name": "BEEPER", "kind": "other", "block": False},
+    ]
+}
+
+
+def five_channel_source():
+    source = Source()
+    source.channels = [0.0, 0.0, -1.0, 0.0, -1.0, -1.0, -1.0]
+    return source
+
+
+def test_the_fc_arm_switch_is_refused(tmp_path):
+    source = five_channel_source()
+    actions = ControllerActions(source, tmp_path / "a.json", clock=Clock())
+    assert not actions.fcKnown
+    actions.noteFcTelemetry(ARM_ON_5)
+    assert actions.fcKnown and actions.fcSwitches[0]["name"] == "ARM"
+    actions.learn("rec")
+    flip(actions, source, 4, (-1.0, -1.0, 1.0, 1.0, 1.0))
+    assert actions.textFor("rec") == "не призначено"
+    assert actions.message.startswith("Канал 5 — ARM польотника"), actions.message
+    actions.setWatching(True)
+    actions.poll()
+    assert actions.channelRoles[4] == "ARM · польотник" and actions.channelFc[4] == "ARM"
+
+
+def test_a_switch_found_to_be_arm_is_taken_off_once(tmp_path, monkeypatch):
+    import flight_recorder
+
+    noted = []
+    monkeypatch.setattr(flight_recorder, "event", lambda kind, text, **kw: noted.append(kind))
+    (tmp_path / "a.json").write_text('{"actions": {"rec": {"channel": 4, "low": -1, "high": 1}}}', encoding="utf-8")
+    actions = ControllerActions(five_channel_source(), tmp_path / "a.json", clock=Clock())
+    actions.noteFcTelemetry(ARM_ON_5)
+    assert actions.textFor("rec") == "не призначено"
+    assert "«Запис» з нього прибрано" in actions.message and noted == ["remote-unassigned"]
+    actions.noteFcTelemetry(ARM_ON_5)
+    assert noted == ["remote-unassigned"], "said once"
+    again = ControllerActions(five_channel_source(), tmp_path / "a.json")
+    assert again.textFor("rec") == "не призначено", "saved"
+
+
+def test_a_non_arm_fc_function_is_allowed_with_a_note(tmp_path):
+    source = five_channel_source()
+    actions = ControllerActions(source, tmp_path / "a.json", clock=Clock())
+    actions.noteFcTelemetry(ARM_ON_5)
+    actions.learn("rec")
+    flip(actions, source, 6, (-1.0, -1.0, 1.0, 1.0, 1.0))
+    assert actions.textFor("rec") == "канал 7" and "BEEPER" in actions.message
+    assert next(a for a in actions.actions if a["key"] == "rec")["fc"] == "BEEPER"
+
+
+def test_two_actions_on_one_switch_warned_and_fixed(tmp_path):
+    (tmp_path / "a.json").write_text(
+        '{"actions": {"swap": {"channel": 2, "low": -1, "high": 1}, "rec": {"channel": 2, "low": -1, "high": 1}}}',
+        encoding="utf-8",
+    )
+    actions = ControllerActions(Source(), tmp_path / "a.json", clock=Clock())
+    assert actions.conflicts == [{"channel": 2, "keys": ["swap", "rec"], "names": ["Поміняти потоки місцями", "Запис"]}]
+    actions.fixConflict(2)
+    assert (
+        actions.conflicts == [] and actions.textFor("swap") == "канал 3" and actions.textFor("rec") == "не призначено"
+    )
+
+
+def test_assigning_a_used_switch_offers_to_move_it(tmp_path):
+    actions, source, clock, swaps = make(tmp_path)
+    actions.learnSwap()
+    flip(actions, source, 2, (-1.0, -1.0, 1.0, 1.0, 1.0))
+    actions.learn("rec")
+    flip(actions, source, 2, (-1.0, -1.0, 1.0, 1.0, 1.0))
+    assert actions.offer == {"key": "rec", "name": "Запис", "channel": 2, "other": "Поміняти потоки місцями"}
+    actions.acceptOffer()
+    assert actions.offer == {} and actions.textFor("rec") == "канал 3" and actions.textFor("swap") == "не призначено"
+
+
+def test_live_position_in_words(tmp_path):
+    from controller_actions import live_text
+
+    entry = {"channel": 0, "low": 1000.0, "high": 2000.0}
+    assert live_text("rec", entry, 2000) == "вгору · пише"
+    assert live_text("rec", entry, 1000) == "вниз · не пише"
+    assert live_text("preset", entry, 1500) == "посередині · пресет 1"
+    assert live_text("swap", entry, 1000) == "вниз"
+    assert live_text("zoom", entry, 1500) == "4,5×"
+    assert live_text("zoneZoom", entry, 2000) == "6,0×"
+    actions, source, clock, swaps = make(tmp_path)
+    actions.learn("rec")
+    flip(actions, source, 2, (-1.0, -1.0, 1.0, 1.0, 1.0))
+    actions.setWatching(True)
+    actions.poll()
+    assert actions.live == {"rec": "вгору · пише"}
+
+
+def test_status_line():
+    from controller_actions import status_line
+
+    assert status_line("", 0, True, {})["level"] == "bad"
+    ok = status_line(
+        "script",
+        16,
+        True,
+        {"present": True, "enabled": True, "link": {"answering": True, "state": "active", "ageMs": 12}},
+    )
+    assert ok == {"text": "✓ Пульт: наш скрипт · 16 каналів · керування дроном: увімкнено · 12 мс", "level": "ok"}
+    off = status_line("script", 16, True, {"present": True, "enabled": False})
+    assert off["text"] == "✓ Пульт: наш скрипт · 16 каналів · керування дроном: вимкнено"
+    silent = status_line("script", 16, True, {"present": True, "enabled": True, "link": {"answering": False}})
+    assert silent["level"] == "bad" and "камера не відповідає" in silent["text"] and silent["text"].startswith("✗")
+    late = status_line(
+        "script",
+        16,
+        True,
+        {"present": True, "enabled": True, "link": {"answering": True, "state": "active", "ageMs": 150}},
+    )
+    assert late["level"] == "warn" and "150 мс" in late["text"]
+    assert "старий скрипт" in status_line("script", 16, False, {})["text"]
+    assert "два дії" not in status_line("script", 16, True, {}, conflicts=1)["text"]
+    assert "один тумблер на дві дії" in status_line("script", 16, True, {}, conflicts=1)["text"]
+    assert status_line("joystick", 4, True, {})["text"].startswith("⚠ Пульт: як джойстик · 4 канали")

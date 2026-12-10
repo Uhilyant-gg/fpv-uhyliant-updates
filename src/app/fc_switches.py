@@ -1,0 +1,227 @@
+"""Which radio channels the flight controller itself uses for ARM and its flight modes (owner 2026-12-10, «Пульт» item 2).
+
+The station never puts one of its own actions (streams, recording, zoom…) on such a switch: flipping it in flight
+would also arm/disarm the drone or change its mode. Read only, from what the controller tells anyway:
+
+* Betaflight / INAV (MSP): MSP_MODE_RANGES (34) — up to 20/40 ranges of 4 bytes: the mode's permanent id, the AUX
+  channel (0 = AUX1 = channel 5), start and end step (900 + 25·step µs). A range with start ≥ end is unused; a range
+  over the whole travel is always on (no switch). The permanent ids differ between the two firmwares: names come from
+  the firmware's own table, an unknown firmware's ranges all count as «режим польотника» (never assigned).
+* ArduPilot (MAVLink): FLTMODE_CH (the mode switch's channel, 0 = none) and RCn_OPTION (any function on a switch,
+  41/153/154 = ARM) as their PARAM_VALUE go by (the station never asks for parameters itself).
+
+The result, ``fcSwitches`` in the telemetry: a list of {channel (0-based), name, kind "arm"|"mode"|"other", block}
+(one entry per channel, names joined), or None while nothing is known.
+"""
+
+from __future__ import annotations
+
+import struct
+
+MSP_MODE_RANGES = 34
+STEP_US = 25
+MIN_US = 900
+AUX_BASE = 4  # AUX1 is the fifth channel
+
+# Betaflight's permanent box ids (src/main/msp/msp_box.c).
+BTFL_BOXES = {
+    0: "ARM",
+    1: "ANGLE",
+    2: "HORIZON",
+    3: "ALTHOLD",
+    4: "ANTI GRAVITY",
+    5: "MAG",
+    6: "HEADFREE",
+    7: "HEADADJ",
+    8: "CAMSTAB",
+    11: "POS HOLD",
+    12: "PASSTHRU",
+    13: "BEEPER",
+    15: "LEDLOW",
+    17: "CALIB",
+    19: "OSD DISABLE",
+    20: "TELEMETRY",
+    26: "BLACKBOX",
+    27: "FAILSAFE",
+    28: "AIR MODE",
+    29: "3D",
+    30: "FPV ANGLE MIX",
+    31: "BLACKBOX ERASE",
+    32: "CAMERA CONTROL 1",
+    33: "CAMERA CONTROL 2",
+    34: "CAMERA CONTROL 3",
+    35: "FLIP OVER AFTER CRASH",
+    36: "PREARM",
+    37: "BEEP GPS COUNT",
+    39: "VTX PIT MODE",
+    40: "USER1",
+    41: "USER2",
+    42: "USER3",
+    43: "USER4",
+    44: "PID AUDIO",
+    45: "PARALYZE",
+    46: "GPS RESCUE",
+    47: "ACRO TRAINER",
+    48: "VTX CONTROL DISABLE",
+    49: "LAUNCH CONTROL",
+    50: "MSP OVERRIDE",
+    51: "STICK COMMANDS DISABLE",
+    52: "BEEPER MUTE",
+    53: "READY",
+    54: "LAP TIMER RESET",
+}
+# What the station never shares a switch with on Betaflight: arming, the flight modes, anything that stops or flips.
+BTFL_ARM = {0, 36}
+BTFL_MODES = {1, 2, 3, 5, 6, 11, 12, 27, 28, 29, 35, 45, 46, 47, 49, 50}
+
+# INAV's permanent box ids (src/main/fc/fc_msp_box.c).
+INAV_BOXES = {
+    0: "ARM",
+    1: "ANGLE",
+    2: "HORIZON",
+    3: "NAV ALTHOLD",
+    5: "HEADING HOLD",
+    6: "HEADFREE",
+    7: "HEADADJ",
+    8: "CAMSTAB",
+    10: "NAV RTH",
+    11: "NAV POSHOLD",
+    12: "MANUAL",
+    13: "BEEPER",
+    15: "LEDS OFF",
+    16: "LIGHTS",
+    19: "OSD OFF",
+    20: "TELEMETRY",
+    21: "AUTO TUNE",
+    26: "BLACKBOX",
+    27: "FAILSAFE",
+    28: "NAV WP",
+    29: "AIR MODE",
+    30: "HOME RESET",
+    31: "GCS NAV",
+    33: "SURFACE",
+    34: "FLAPERON",
+    35: "TURN ASSIST",
+    36: "NAV LAUNCH",
+    37: "SERVO AUTOTRIM",
+    38: "KILLSWITCH",
+    39: "CAMERA CONTROL 1",
+    40: "CAMERA CONTROL 2",
+    41: "CAMERA CONTROL 3",
+    45: "NAV COURSE HOLD",
+    46: "MC BRAKING",
+    47: "USER1",
+    48: "USER2",
+    49: "LOITER CHANGE",
+    50: "MSP RC OVERRIDE",
+    51: "PREARM",
+    52: "TURTLE",
+    53: "NAV CRUISE",
+    54: "AUTO LEVEL",
+    55: "WP PLANNER",
+    56: "SOARING",
+    57: "USER3",
+    58: "USER4",
+    59: "MISSION CHANGE",
+    60: "BEEPER MUTE",
+    61: "MULTI FUNCTION",
+    62: "MIXER PROFILE 2",
+    63: "MIXER TRANSITION",
+    64: "ANGLE HOLD",
+}
+INAV_ARM = {0, 51}
+INAV_MODES = {1, 2, 3, 5, 6, 10, 11, 12, 21, 27, 28, 29, 31, 33, 36, 38, 45, 46, 50, 52, 53, 54, 56, 62, 63, 64}
+
+# ArduPilot RCn_OPTION: arming and what stops the motors; every other function on a switch is shown and kept off too.
+ARDU_ARM = {41, 153, 154, 165}
+ARDU_NAMES = {41: "ARM", 153: "ARM", 154: "ARM", 165: "ARM / стоп моторів", 31: "стоп моторів", 4: "RTL", 18: "LAND"}
+
+
+def _variant_table(variant: str):
+    v = (variant or "").upper()
+    if v == "BTFL":
+        return BTFL_BOXES, BTFL_ARM, BTFL_MODES
+    if v == "INAV":
+        return INAV_BOXES, INAV_ARM, INAV_MODES
+    return None
+
+
+def parse_mode_ranges(payload: bytes) -> list[tuple[int, int, int, int]]:
+    """MSP_MODE_RANGES → [(permanent id, aux index, start step, end step)] of the ranges in use."""
+    out = []
+    for i in range(len(payload) // 4):
+        box, aux, start, end = struct.unpack_from("<BBBB", payload, i * 4)
+        if start >= end:
+            continue  # an unused slot
+        if start * STEP_US + MIN_US <= 1000 and end * STEP_US + MIN_US >= 2000:
+            continue  # always on: the switch does not change it
+        out.append((box, aux, start, end))
+    return out
+
+
+def _merge(found: dict[int, dict], channel: int, name: str, kind: str) -> None:
+    entry = found.setdefault(channel, {"channel": channel, "names": [], "kind": "other"})
+    if name not in entry["names"]:
+        entry["names"].append(name)
+    rank = {"other": 0, "mode": 1, "arm": 2}
+    if rank[kind] > rank[entry["kind"]]:
+        entry["kind"] = kind
+
+
+def _finish(found: dict[int, dict]) -> list[dict]:
+    out = []
+    for channel in sorted(found):
+        entry = found[channel]
+        out.append(
+            {
+                "channel": channel,
+                "name": ", ".join(entry["names"]),
+                "kind": entry["kind"],
+                "block": entry["kind"] in ("arm", "mode"),
+            }
+        )
+    return out
+
+
+def msp_switches(ranges, variant: str) -> list[dict]:
+    """The channels a Betaflight / INAV uses for its modes (from parse_mode_ranges)."""
+    table = _variant_table(variant)
+    found: dict[int, dict] = {}
+    for box, aux, _start, _end in ranges:
+        channel = AUX_BASE + aux
+        if table is None:
+            # A firmware whose ids the station does not know: id 0 is ARM everywhere, the rest is «a mode».
+            _merge(found, channel, "ARM" if box == 0 else f"режим {box}", "arm" if box == 0 else "mode")
+            continue
+        names, arm, modes = table
+        kind = "arm" if box in arm else ("mode" if box in modes else "other")
+        _merge(found, channel, names.get(box, f"функція {box}"), kind)
+    return _finish(found)
+
+
+def ardupilot_switches(params: dict) -> list[dict] | None:
+    """ArduPilot: FLTMODE_CH and RCn_OPTION as seen. None while neither was seen."""
+    found: dict[int, dict] = {}
+    seen = False
+    mode_ch = params.get("FLTMODE_CH")
+    if mode_ch is not None:
+        seen = True
+        ch = int(mode_ch)
+        if 1 <= ch <= 16:
+            _merge(found, ch - 1, "режими польоту", "mode")
+    for n in range(1, 17):
+        option = params.get(f"RC{n}_OPTION")
+        if option is None:
+            continue
+        seen = True
+        option = int(option)
+        if option <= 0:
+            continue
+        name = ARDU_NAMES.get(option, f"функція {option}")
+        _merge(found, n - 1, name, "arm" if option in ARDU_ARM else "mode")
+    return _finish(found) if seen else None
+
+
+def is_switch_param(name: str) -> bool:
+    """A PARAM_VALUE the switches are read from."""
+    return name == "FLTMODE_CH" or (name.startswith("RC") and name.endswith("_OPTION"))

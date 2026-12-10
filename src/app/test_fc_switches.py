@@ -1,0 +1,85 @@
+import struct
+
+from fc_switches import ardupilot_switches, msp_switches, parse_mode_ranges
+
+
+def ranges(*items):
+    return b"".join(struct.pack("<BBBB", *item) for item in items)
+
+
+def test_betaflight_arm_and_modes_from_mode_ranges():
+    payload = ranges(
+        (0, 0, 32, 48),  # ARM on AUX1 (channel 5), upper third
+        (1, 1, 0, 16),  # ANGLE on AUX2 (channel 6)
+        (2, 1, 16, 32),  # HORIZON on AUX2 too
+        (13, 2, 32, 48),  # BEEPER on AUX3: not blocked
+        (28, 3, 0, 48),  # AIR MODE always on: no switch
+        (0, 0, 0, 0),  # an unused slot
+    )
+    found = msp_switches(parse_mode_ranges(payload), "BTFL")
+    assert found == [
+        {"channel": 4, "name": "ARM", "kind": "arm", "block": True},
+        {"channel": 5, "name": "ANGLE, HORIZON", "kind": "mode", "block": True},
+        {"channel": 6, "name": "BEEPER", "kind": "other", "block": False},
+    ]
+
+
+def test_inav_ids_differ():
+    found = msp_switches(parse_mode_ranges(ranges((10, 2, 32, 48), (51, 0, 32, 48))), "INAV")
+    assert found[0] == {"channel": 4, "name": "PREARM", "kind": "arm", "block": True}
+    assert found[1]["name"] == "NAV RTH" and found[1]["block"]
+
+
+def test_unknown_firmware_blocks_every_range():
+    found = msp_switches(parse_mode_ranges(ranges((0, 0, 32, 48), (13, 2, 32, 48))), "XXXX")
+    assert [f["block"] for f in found] == [True, True] and found[0]["name"] == "ARM"
+
+
+def test_ardupilot_params():
+    assert ardupilot_switches({}) is None
+    found = ardupilot_switches({"FLTMODE_CH": 5, "RC7_OPTION": 153, "RC8_OPTION": 0, "RC9_OPTION": 9})
+    assert found == [
+        {"channel": 4, "name": "режими польоту", "kind": "mode", "block": True},
+        {"channel": 6, "name": "ARM", "kind": "arm", "block": True},
+        {"channel": 8, "name": "функція 9", "kind": "mode", "block": True},
+    ]
+    assert ardupilot_switches({"FLTMODE_CH": 0}) == []
+
+
+def test_msp_runtime_tells_the_switches():
+    from msp_runtime import MSP_MODE_RANGES, MspRuntime
+
+    msp = MspRuntime()
+    assert "fcSwitches" not in msp.telemetry
+    msp._decode(2, b"BTFL")
+    msp._decode(MSP_MODE_RANGES, ranges((0, 1, 32, 48)))
+    assert msp.telemetry["fcSwitches"] == [{"channel": 5, "name": "ARM", "kind": "arm", "block": True}]
+
+
+def test_mode_ranges_are_a_read_the_agent_passes():
+    from pathlib import Path
+
+    from camera_agent import MSP_READS
+
+    assert 34 in MSP_READS
+    c = (Path(__file__).resolve().parents[1] / "agent" / "uhagent.c").read_text(encoding="utf-8")
+    assert "{1, 2, 3, 4, 5, 10, 32, 34, 101," in c
+
+
+def test_mavlink_param_values_tell_the_switches():
+    from pymavlink.dialects.v20 import ardupilotmega as mavlink
+
+    from mavlink_runtime import MavlinkWorker
+
+    worker = MavlinkWorker("udp:0", 0)
+    out = []
+    worker.telemetry.connect(out.append)
+    mav = mavlink.MAVLink(None, srcSystem=1, srcComponent=1)
+    for name, value in (("FLTMODE_CH", 6.0), ("RC7_OPTION", 153.0)):
+        msg = mavlink.MAVLink_param_value_message(name.encode(), value, 9, 900, 0)
+        msg.pack(mav)  # gives it a header (system, component, sequence) as if it came over the wire
+        worker._handle(msg)
+    assert out[-1]["fcSwitches"] == [
+        {"channel": 5, "name": "режими польоту", "kind": "mode", "block": True},
+        {"channel": 6, "name": "ARM", "kind": "arm", "block": True},
+    ]
