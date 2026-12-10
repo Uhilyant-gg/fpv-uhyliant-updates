@@ -409,6 +409,7 @@ def build(rt):
         starlink=lambda: starlink_dish.safety,
         reports=station_reports,
         gps_quiet=lambda: gps_source.quiet,
+        gps=lambda: gps_source.state,
     )
     preflight_check.problemFound.connect(lambda: black_box.notePreflight(preflight_check.problems))
     # «Заборона арму» (owner, 2026-12-08): a critical problem = red «Обладнання» + the arm switch held low (control on).

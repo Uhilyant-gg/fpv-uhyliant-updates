@@ -23,6 +23,10 @@ from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
 # The flight controller's data must have come this long before «no GPS» is said (its sensor list may come late).
 DECIDE_AFTER_S = 5.0
+# The GPS values a live controller sent last are kept this long when a sample lacks them (a polled answer came late):
+# the GPS state never flickers to «no data» between two answers (owner's drone 2026-12-10: amber ↔ green).
+HOLD_S = 10.0
+GPS_KEYS = ("gpsFix", "satellites", "hdop", "gpsPresent", "latitude", "longitude")
 TICK_MS = 1000
 NO_GPS_TEXT = "дрон без GPS"
 
@@ -63,6 +67,35 @@ def has_fix(tel: dict) -> bool:
     )
 
 
+def _fix_words(tel: dict) -> str:
+    """«немає фіксу · супутників 0 · точність HDOP 1,2» — what the controller says of its GPS, for the line's value."""
+    fix = _num(tel.get("gpsFix"))
+    if fix is None:
+        return "польотник не надсилає дані GPS"
+    parts = ["немає фіксу" if fix <= 1 else ("2D" if fix == 2 else "3D-фікс")]
+    sats, hdop = _num(tel.get("satellites")), _num(tel.get("hdop"))
+    if sats is not None and sats >= 0:
+        parts.append(f"супутників {int(sats)}")
+    if hdop is not None and hdop >= 0:
+        parts.append(f"точність HDOP {hdop:.1f}".replace(".", ","))
+    return " · ".join(parts)
+
+
+def verdict(tel: dict, live: bool, quiet: bool, source: str, text: str = "") -> dict:
+    """THE one decision on the drone's GPS: «Обладнання» (line, dot, the «Дрон» header), the flight bar, the
+    preflight check and «ARM» all take it from here. level: ok (green) / warn (amber) / off (grey: not used, no data,
+    or the pilot said «Не вважати за проблему»); brief: the bar's words; value: the line's text."""
+    fix = _num(tel.get("gpsFix")) if live else None
+    value = text or (_fix_words(tel) if live else "польотник не надсилає дані GPS")
+    if quiet and not (fix is not None and fix >= 3):
+        return {"level": "ok" if source == "starlink" else "off", "brief": "", "value": value}
+    if fix is None:
+        return {"level": "off", "brief": "", "value": value}
+    if fix >= 3:
+        return {"level": "ok", "brief": "", "value": value}
+    return {"level": "warn", "brief": "GPS: лише 2D" if fix == 2 else "GPS: немає фіксу", "value": value}
+
+
 class GpsSource(QObject):
     changed = Signal()
 
@@ -89,6 +122,8 @@ class GpsSource(QObject):
         self._seen = False  # a GPS was seen in this connection: watched again for good
         self._no_gps = False
         self._state = {}
+        self._held = {}  # the GPS values the controller sent last in this connection
+        self._held_at = None
         self._timer = QTimer(self)
         self._timer.setInterval(TICK_MS)
         self._timer.timeout.connect(self.tick)
@@ -124,11 +159,15 @@ class GpsSource(QObject):
         device = self._active()
         if device != self._device:
             self._device, self._since, self._seen, self._no_gps = device, None, False, False
+            self._held, self._held_at = {}, None
         tel = dict(self._telemetry() or {})
-        live = tel.get("connected") is True and tel.get("health") != "stale"
+        live = tel.get("connected") is True and tel.get("health") != "stale" and tel.get("provider") != "setup"
         if not live:
             self._since = None if tel.get("connected") is not True else self._since
+            if tel.get("connected") is not True:
+                self._held, self._held_at = {}, None
         else:
+            tel = self._hold(tel)
             if self._since is None:
                 self._since = self._clock()
             if gps_seen(tel):
@@ -141,6 +180,17 @@ class GpsSource(QObject):
             self._state = state
             self.changed.emit()
         return state
+
+    def _hold(self, tel: dict) -> dict:
+        """The last GPS values stand in for a sample that lacks them, ≤ HOLD_S (one late answer is no change)."""
+        if tel.get("gpsFix") is not None:
+            self._held = {k: tel.get(k) for k in GPS_KEYS if tel.get(k) is not None}
+            self._held_at = self._clock()
+            return tel
+        if self._held_at is not None and self._clock() - self._held_at <= HOLD_S:
+            return {**self._held, **{k: v for k, v in tel.items() if v is not None}}
+        self._held, self._held_at = {}, None
+        return tel
 
     def judge(self, tel: dict, live: bool) -> dict:
         dish = dict(self._starlink_position() or {})
@@ -170,6 +220,7 @@ class GpsSource(QObject):
         else:
             text = ""
         return {
+            **{"gps" + k.capitalize(): v for k, v in verdict(tel, live, quiet, source, text).items()},
             "noGps": self._no_gps,
             "ignored": ignored,
             "source": source,
@@ -204,6 +255,23 @@ class GpsSource(QObject):
     @Property(str, notify=changed)
     def text(self):
         return str(self._state.get("text") or "")
+
+    @Property(str, notify=changed)
+    def level(self):
+        """ok / warn / off — the one GPS verdict (verdict())."""
+        return str(self._state.get("gpsLevel") or "off")
+
+    @Property(str, notify=changed)
+    def brief(self):
+        return str(self._state.get("gpsBrief") or "")
+
+    @Property(str, notify=changed)
+    def value(self):
+        return str(self._state.get("gpsValue") or "польотник не надсилає дані GPS")
+
+    @property
+    def state(self) -> dict:
+        return dict(self._state)
 
     @Slot(str, result=bool)
     def ignoredFor(self, device_id):

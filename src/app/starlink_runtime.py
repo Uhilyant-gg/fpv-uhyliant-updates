@@ -22,6 +22,8 @@ POLL_MS = 3000
 LOCATION_EVERY_S = 30  # while the dish gives its position
 # While it does not (owner 2026-12-10: a drone without GPS needs it): asked again every minute; at once on start.
 LOCATION_RETRY_S = 60
+POSITION_HOLD_S = 3 * LOCATION_EVERY_S  # a position kept through failed asks this long after the last answer
+KEEP = object()  # a location ask that failed (no answer): keep the last position for a while
 SKY_MAP_EVERY_S = 30  # the sky map changes slowly (the dish fills it as satellites pass)
 HISTORY_EVERY_S = 10  # the dish's quality: its per-second history, 5 minutes of it
 # No dish answered since the flight screen opened (a drone without Starlink, the usual case): asked again only this
@@ -85,6 +87,7 @@ class StarlinkRuntime(QObject):
         self._sky_at = -1e9
         self._sky_busy = False
         self._position: dict = {}
+        self._position_at = -1e9  # when the dish last gave its position
         self._location_at = -1e9
         self._location_busy = False
         self._dish_seen = False  # a dish answered since the flight screen opened
@@ -358,7 +361,7 @@ class StarlinkRuntime(QObject):
             try:
                 found = self._with_session(host, lambda s: sd.ask_location(s.open_tcp))
             except Exception:
-                found = None
+                found = KEEP  # the dish did not answer this time: not «it gives no position»
             self._located.emit(found)
 
         self._run(work)
@@ -396,6 +399,14 @@ class StarlinkRuntime(QObject):
 
     def _apply_location(self, found):
         self._location_busy = False
+        if found is KEEP:
+            # One failed ask keeps the last position ≤ POSITION_HOLD_S (it flickered the GPS line green ↔ amber);
+            # a dish that says it gives none clears it at once.
+            if not self._position or self._clock() - self._position_at <= POSITION_HOLD_S:
+                return
+            found = None
+        elif found:
+            self._position_at = self._clock()
         if (found or {}) != self._position:
             self._position = dict(found or {})
             self.changed.emit()

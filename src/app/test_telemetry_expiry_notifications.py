@@ -66,9 +66,11 @@ class TelemetryExpiryNotificationTests(unittest.TestCase):
                 snapshots = []
                 provider.changed.connect(lambda p=provider: snapshots.append(p.telemetry))
                 runtime.feed(initial)
-                now[0] = 3.5
+                # MSP keeps a value through a polling round or three (FIELD_STALE_SECONDS); CRSF streams: 3 s.
+                keep = getattr(runtime, 'FIELD_STALE_SECONDS', runtime.STALE_SECONDS)
+                now[0] = keep + 0.5
                 runtime.feed(later)
-                now[0] = 4.1
+                now[0] = keep + 1.1
                 loop = QEventLoop()
                 QTimer.singleShot(400, loop.quit)
                 loop.exec()

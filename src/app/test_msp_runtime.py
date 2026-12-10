@@ -82,15 +82,40 @@ class MspRuntimeTests(unittest.TestCase):
         now = [10.0]
         runtime = MspRuntime(clock=lambda: now[0])
         runtime.feed(response_v1(MSP_ANALOG, struct.pack('<BHHH', 12, 100, 75, 250)))
-        now[0] += 2.5
-        runtime.feed(response_v1(MSP_ATTITUDE, struct.pack('<hhh', 125, -35, 270)))
-        now[0] += 1.0
+        for _ in range(4):  # other answers keep the link alive while ANALOG is not answered again
+            now[0] += 2.5
+            runtime.feed(response_v1(MSP_ATTITUDE, struct.pack('<hhh', 125, -35, 270)))
         telemetry = runtime.telemetry
         self.assertTrue(telemetry['connected'])
         self.assertFalse(telemetry['freshness']['batteryVoltage'])
         self.assertNotIn('batteryVoltage', telemetry)
         self.assertTrue(telemetry['freshness']['roll'])
         self.assertEqual(telemetry['roll'], 12.5)
+
+    def test_a_value_survives_a_late_or_lost_answer_in_the_polling_round(self):
+        # Owner's drone 2026-12-10: RAW_GPS is asked once every 2.5 s (10 questions, 250 ms apart); an answer a bit
+        # late or lost dropped «gpsFix» at 3 s and «GPS: немає фіксу» flickered amber ↔ «усе працює».
+        now = [10.0]
+        runtime = MspRuntime(clock=lambda: now[0])
+        gps = struct.pack('<BBiihHH', 0, 0, 0, 0, 0, 0, 0)
+        for step in range(40):
+            now[0] += 0.25
+            if step % 10 == 0 and step != 20:  # the round's GPS answer; the one at step 20 was lost
+                runtime.feed(response_v1(MSP_RAW_GPS, gps))
+            else:
+                runtime.feed(response_v1(MSP_ATTITUDE, struct.pack('<hhh', 0, 0, 0)))
+            self.assertEqual(runtime.telemetry.get('gpsFix'), 0, f'at step {step}')
+            self.assertEqual(runtime.telemetry.get('satellites'), 0)
+
+    def test_armed_still_goes_unknown_after_three_seconds_while_other_answers_come(self):
+        now = [10.0]
+        runtime = MspRuntime(clock=lambda: now[0])
+        runtime.feed(response_v1(MSP_STATUS, struct.pack('<HHHIB', 125, 0, 1, 0x0, 0)))
+        self.assertIs(runtime.telemetry['armed'], False)
+        for _ in range(4):
+            now[0] += 1.0
+            runtime.feed(response_v1(MSP_ATTITUDE, struct.pack('<hhh', 0, 0, 0)))
+        self.assertIsNone(runtime.telemetry['armed'])
 
     def test_v2_request_crc_is_self_consistent(self):
         request = build_request(MSP_ATTITUDE, version=2)

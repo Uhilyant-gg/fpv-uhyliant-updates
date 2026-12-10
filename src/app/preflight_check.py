@@ -37,7 +37,12 @@ def _number(value):
 
 
 def problems(
-    link: dict, telemetry: dict, starlink: dict, retesting: bool = False, gps_quiet: bool = False
+    link: dict,
+    telemetry: dict,
+    starlink: dict,
+    retesting: bool = False,
+    gps_quiet: bool = False,
+    gps: dict | None = None,
 ) -> list[dict]:
     """[{label, text, short, group, level, detail?}] of what should stop the pilot; [] = fly. group: the flight bar's
     block that shows it ("link" = «Зв’язок», "hardware" = «Обладнання»); level: "problem" (red) / "attention" (amber).
@@ -66,8 +71,16 @@ def problems(
             short = f"Батарея: {round(left)} %"
             out.append({"label": "Батарея", "text": text, "short": short, "group": "hardware", "level": "problem"})
         fix = _number(t.get("gpsFix"))
+        verdict = dict(gps or {})
+        if verdict.get("gpsLevel"):
+            # gps_source.verdict: the same decision «Обладнання» shows (the last answer held through a late poll).
+            if verdict["gpsLevel"] == "warn":
+                two_d = verdict.get("gpsBrief") == "GPS: лише 2D"
+                text = ("лише 2D-фікс" if two_d else "немає фіксу") + ": дрон не знає, де він, «додому» не повернеться"
+                short = str(verdict.get("gpsBrief") or "GPS: немає фіксу")
+                out.append({"label": "GPS", "text": text, "short": short, "group": "hardware", "level": "attention"})
         # gps_quiet (gps_source.py): a drone without GPS, «Не вважати за проблему», or the position from Starlink.
-        if fix is not None and fix <= 1 and t.get("provider") != "CRSF" and not gps_quiet:
+        elif fix is not None and fix <= 1 and t.get("provider") != "CRSF" and not gps_quiet:
             text = "немає фіксу: дрон не знає, де він, «додому» не повернеться"
             short = "GPS: немає фіксу"
             out.append({"label": "GPS", "text": text, "short": short, "group": "hardware", "level": "attention"})
@@ -86,9 +99,18 @@ class PreflightCheck(QObject):
     changed = Signal()
     problemFound = Signal()
 
-    def __init__(self, link_test, telemetry=lambda: {}, starlink=lambda: {}, reports=None, gps_quiet=lambda: False):
+    def __init__(
+        self,
+        link_test,
+        telemetry=lambda: {},
+        starlink=lambda: {},
+        reports=None,
+        gps_quiet=lambda: False,
+        gps=lambda: None,
+    ):
         super().__init__()
         self._gps_quiet = gps_quiet
+        self._gps = gps  # () -> gps_source's state (its verdict), None without one
         self._link_test = link_test
         self._telemetry, self._starlink = telemetry, starlink
         self._reports = reports
@@ -162,7 +184,14 @@ class PreflightCheck(QObject):
 
     def _judge(self, link):
         retest = (link or {}).get("level") == "bad"
-        return problems(link, self._telemetry(), self._starlink(), retesting=retest, gps_quiet=bool(self._gps_quiet()))
+        return problems(
+            link,
+            self._telemetry(),
+            self._starlink(),
+            retesting=retest,
+            gps_quiet=bool(self._gps_quiet()),
+            gps=self._gps(),
+        )
 
     def _start_retest(self):
         self._retest.stop()
