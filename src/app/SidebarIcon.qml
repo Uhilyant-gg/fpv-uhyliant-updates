@@ -182,6 +182,13 @@ Canvas {
    ctx.beginPath(); ctx.roundedRect(0.1 * s, 0.2 * s, 0.62 * s, 0.44 * s, 0.05 * s, 0.05 * s); ctx.stroke()
    ctx.beginPath(); ctx.moveTo(0.41 * s, 0.64 * s); ctx.lineTo(0.41 * s, 0.78 * s); ctx.moveTo(0.27 * s, 0.8 * s); ctx.lineTo(0.55 * s, 0.8 * s); ctx.stroke()
    ctx.beginPath(); ctx.moveTo(0.6 * s, 0.42 * s); ctx.lineTo(0.92 * s, 0.42 * s); ctx.moveTo(0.82 * s, 0.32 * s); ctx.lineTo(0.92 * s, 0.42 * s); ctx.lineTo(0.82 * s, 0.52 * s); ctx.stroke()
+  } else if (kind === "keys") {
+   // «Гарячі клавіші» (owner 2026-12-11): a «?» in a thin circle.
+   ctx.lineWidth = Math.max(1.2, s * 0.06)
+   ctx.beginPath(); ctx.arc(0.5 * s, 0.5 * s, 0.4 * s, 0, Math.PI * 2); ctx.stroke()
+   ctx.lineWidth = Math.max(1.5, s * 0.08)
+   ctx.beginPath(); ctx.arc(0.5 * s, 0.4 * s, 0.12 * s, Math.PI * 1.1, Math.PI * 2.35); ctx.quadraticCurveTo(0.5 * s, 0.5 * s, 0.5 * s, 0.6 * s); ctx.stroke()
+   ctx.beginPath(); ctx.arc(0.5 * s, 0.73 * s, 0.045 * s, 0, Math.PI * 2); ctx.fill()
   } else if (kind === "power") {
    // The power sign: leave the program.
    ctx.beginPath(); ctx.arc(0.5 * s, 0.54 * s, 0.28 * s, -Math.PI * 0.32, Math.PI * 1.32); ctx.stroke()
@@ -205,6 +212,15 @@ Canvas {
    ctx.beginPath(); ctx.arc(0.68 * s, 0.61 * s, 0.09 * s, 0, Math.PI * 2); ctx.stroke()
    ctx.beginPath(); ctx.moveTo(0.68 * s, 0.47 * s); ctx.lineTo(0.68 * s, 0.75 * s); ctx.moveTo(0.53 * s, 0.61 * s); ctx.lineTo(0.83 * s, 0.61 * s); ctx.stroke()
    ctx.restore()
+  } else if (kind === "target") {
+   // Target capture (owner 2026-12-11): the held target's four corner marks round a dot.
+   var c = [[0.14, 0.14, 1, 1], [0.86, 0.14, -1, 1], [0.14, 0.86, 1, -1], [0.86, 0.86, -1, -1]]
+   for (var k = 0; k < 4; k++) {
+    ctx.beginPath()
+    ctx.moveTo(c[k][0] * s, (c[k][1] + c[k][3] * 0.22) * s); ctx.lineTo(c[k][0] * s, c[k][1] * s)
+    ctx.lineTo((c[k][0] + c[k][2] * 0.22) * s, c[k][1] * s); ctx.stroke()
+   }
+   ctx.beginPath(); ctx.arc(0.5 * s, 0.5 * s, 0.08 * s, 0, Math.PI * 2); ctx.fill()
   }
  }
 }

@@ -76,6 +76,7 @@ def expose(rt):
         ('cameraNight', rt.camera_night),
         ('cameraPip', rt.camera_pip),
         ('cameraZone', rt.camera_zone),
+        ('targetLook', rt.target_look),
         ('cameraPicture', rt.camera_picture),
         ('cameraGain', rt.camera_gain),
         ('radioSetup', rt.radio_setup),
