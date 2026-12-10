@@ -290,6 +290,24 @@ def parse_encoder_answer(data: bytes, key: bytes) -> dict | None:
 
 # The agent's own line after the /metrics lines (old stations skip it: no «venc» in it).
 _CPU_LINE = re.compile(r"^uh_cpu_busy_pct (\d+)$", re.M)
+# «uh_fps <delivered ×10> <sensor> <wanted> <reason> <fixes>» (agents from 2026-12-10): the frames the camera really
+# gives, read on the camera from SigmaStar's /proc (Waybeam's own figures give the configured rate, never the real).
+_FPS_LINE = re.compile(r"^uh_fps (-?\d+) (-?\d+) (-?\d+) (\d+) (\d+)$", re.M)
+FPS_REASONS = {1: "sensor-fixing", 2: "sensor-stuck", 3: "encoder"}
+
+
+def _fps_line(metrics: str) -> dict:
+    found = _FPS_LINE.search(metrics)
+    if not found:
+        return {}
+    real10, sensor, want, reason, fixes = (int(v) for v in found.groups())
+    return {
+        "realFps": round(real10 / 10, 1) if real10 >= 0 else None,
+        "sensorFps": sensor if sensor >= 0 else None,
+        "wantFps": want or None,
+        "fpsReason": FPS_REASONS.get(reason, ""),
+        "fpsFixes": fixes,
+    }
 
 
 VIDEO_BLOCK = 19  # the presets' block after the /metrics lines (flag bit 5)
@@ -365,6 +383,7 @@ def parse_status(data: bytes, key: bytes) -> dict | None:
         "copies": copies,
         # The presets on the camera (agents from 2026-12-09): what its encoder holds and what «Авто» does.
         "video": _video_block(data, STATUS_HEAD + mlen) if extra else {"presets": False},
+        "fps": _fps_line(metrics),
         "fc": {
             "configured": bool(fc_flags & 1),
             "reading": bool(fc_flags & 2),
@@ -510,7 +529,9 @@ def health_line(online: bool, report: dict, video: dict) -> str:
     uptime = report.get("uptimeS")
     sent = (report.get("sent") or {}).get("0")
     kbps = sent if sent else video.get("bitrateKbps")
-    fps = video.get("fps")
+    # The frames the camera really gives (the agent reads them on the camera), else its setting.
+    real = video.get("realFps")
+    fps = round(real) if real is not None else video.get("fps")
     # The CPU busy % only: the load average is no CPU figure on the SSC30KQ (12–13 with the CPU 90 % idle).
     cpu = f"{busy} %" if busy is not None else dash
     parts = [
@@ -1461,6 +1482,16 @@ class CameraAgent(QObject):
         data["httpStatus"] = wait["status"]
         return data
 
+    def encoder_text(self, host, path, wait_s: float = ENCODER_WAIT_S) -> tuple[int, str]:
+        """One request to the camera's encoder through the agent: (HTTP status, the answer's text, ≤600 bytes, maybe
+        cut short). (0, "") = not ours / no answer. Only from a worker thread (it waits)."""
+        if not self.runs_ours_at(host) or threading.current_thread() is threading.main_thread():
+            return 0, ""
+        wait = {"event": threading.Event(), "status": 0, "body": "", "host": host, "at": time.monotonic()}
+        self._encoder_out.emit(path, wait)
+        wait["event"].wait(wait_s)
+        return int(wait["status"] or 0), str(wait["body"] or "")
+
     def ours_host(self, host) -> bool:
         """A saved camera at this address runs our firmware: its encoder API is never asked over the network
         (Waybeam listens on 127.0.0.1 only), only through the agent."""
@@ -1697,6 +1728,7 @@ class CameraAgent(QObject):
         ):
             return None
         video = dict(st.get("video") or {"presets": False})
+        video.update(st.get("fps") or {})  # the frames really delivered (realFps…), when the agent reads them
         if video.get("presets") and self._table is not None:
             video["tableOk"] = video.get("tableId") == self._table[1]
         video["at"] = time.strftime("%H:%M:%S")

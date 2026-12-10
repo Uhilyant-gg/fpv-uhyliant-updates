@@ -192,7 +192,25 @@ class ZoneTracker:
     """Follows one patch of a gray frame from frame to frame (no Qt, no threads: the tests drive it)."""
 
     def __init__(self):
+        # The camera's own zone window lies in the frame (camera_zone, owner 2026-12-10): it shows the same ground
+        # enlarged, so the patch is never taken from inside it (fractions x0, y0, x1, y1; None = nothing there).
+        self.mask = None
         self.reset()
+
+    def _in_mask(self, x, y, w, h) -> bool:
+        m = self.mask
+        return m is not None and m[0] <= x / w <= m[2] and m[1] <= y / h <= m[3]
+
+    def _masked(self, score, w, h):
+        """The score of every place whose middle lies in the mask set to -1 (a copy)."""
+        m = self.mask
+        if m is None:
+            return score
+        score = score.copy()
+        x0, x1 = max(0, int(m[0] * w - PATCH / 2)), max(0, int(m[2] * w - PATCH / 2) + 1)
+        y0, y1 = max(0, int(m[1] * h - PATCH / 2)), max(0, int(m[3] * h - PATCH / 2) + 1)
+        score[y0:y1, x0:x1] = -1.0
+        return score
 
     def reset(self):
         self._templ = None  # zero-mean float patch, the current look
@@ -266,8 +284,9 @@ class ZoneTracker:
 
     def _find_again(self, frame):
         best = (0.0, 0.0, -1.0)
+        h, w = frame.shape
         for templ in (self._templ, self._first):
-            py, px, score, _ = _peak(_ncc(frame, templ))
+            py, px, score, _ = _peak(self._masked(_ncc(frame, templ), w, h))
             if score > best[2]:
                 best = (px + PATCH / 2, py + PATCH / 2, score)
         return best
@@ -317,6 +336,8 @@ class ZoneTracker:
             self.lost = True  # the patch touches the frame's edge: the ground is leaving it
             self._since_search = 0
             return self._shown
+        if score >= WEAK and self._in_mask(x, y, w, h):
+            score = -1.0  # inside the camera's zone window: the same ground enlarged, never the target itself
         if score < WEAK:
             self._weak += 1
             if self._weak >= LOST_AFTER:
@@ -385,6 +406,7 @@ class ZoneTrackerRuntime(QObject):
         self._generation = 0
         self._errors = set()  # kinds of error already written to the crash reports (each once)
         self._failed = 0  # frames in a row the tracker could not take
+        self._mask = None  # the camera's zone window in the frame (set_mask), taken by the tracker's thread
         self._moved.connect(self._publish)
 
     # --- from the decoder thread -----------------------------------------------------------------------
@@ -420,6 +442,7 @@ class ZoneTrackerRuntime(QObject):
                 aim, self._aim = self._aim, None
                 reset, self._reset = self._reset, False
                 generation = self._generation
+                self._tracker.mask = self._mask
             if reset:
                 self._tracker.reset()
             if aim is not None:
@@ -551,6 +574,20 @@ class ZoneTrackerRuntime(QObject):
             self._wake.set()
             self._published = dict(self._state)
             self.changed.emit()
+
+    def set_mask(self, rect):
+        """The camera's zone window in the main picture (fractions {valid, x, y, w, h}): the patch is never found
+        inside it. An invalid rect clears it."""
+        mask = None
+        try:
+            if rect and rect.get("valid"):
+                x, y, w, h = (float(rect[k]) for k in ("x", "y", "w", "h"))
+                if w > 0 and h > 0:
+                    mask = (x, y, x + w, y + h)
+        except (TypeError, ValueError, KeyError):
+            mask = None
+        with self._lock:
+            self._mask = mask
 
     def shutdown(self):
         self._stop = True

@@ -144,6 +144,26 @@ def test_switch_positions_and_the_zoom_knob_in_flight(tmp_path):
     assert actions.textFor("preset") == "не призначено"
 
 
+def test_the_knob_zoom_is_in_the_flight_record(tmp_path, monkeypatch):
+    """Тести 2.1.3: the zoom went 1,5× → 1× by itself; the record now says the remote did it, without its jitter."""
+    import controller_actions
+
+    noted = []
+    monkeypatch.setattr(
+        controller_actions.flight_recorder, "event", lambda kind, text="", **d: noted.append((kind, text, d))
+    )
+    source, clock = Source(), Clock()
+    actions = ControllerActions(source, tmp_path / "a.json", clock=clock)
+    actions.learn("zoom")
+    flip(actions, source, 3, (-1.0, -1.0, 1.0, 1.0, 1.0))
+    actions.setActive(True)
+    for v in (-0.86, -0.85, -0.84, -1.0):  # 0,07 (≈1,5×), two steps of jitter, then the bottom (1×)
+        source.channels[3] = v
+        actions.poll()
+    assert [t for _k, t, _d in noted] == ["Пульт, канал 4: зум 1,5×", "Пульт, канал 4: зум 1,0×"], noted
+    assert noted[0][0] == "remote-zoom" and noted[0][2]["channel"] == 4
+
+
 def test_channels_for_the_panel_in_1000_2000():
     from controller_actions import to_us
 

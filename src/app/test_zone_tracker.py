@@ -358,3 +358,23 @@ def test_one_bad_frame_never_stops_the_tracker(qapp, monkeypatch):
         assert len(reported) == 1, "written once, not at every frame"
     finally:
         runtime.shutdown()
+
+
+def test_never_found_inside_the_cameras_own_zone_window():
+    """The camera lays its zone window into the frame (camera_zone, owner 2026-12-10): the same ground enlarged.
+    The patch is never taken from inside it, even when the ground itself is there."""
+    ground = _ground()
+    tracker = zt.ZoneTracker()
+    tracker.aim(0.5, 0.5)
+    tracker.update(_view(ground, 600, 600))
+    for _ in range(6):
+        tracker.update(_view(ground, 300, 300))
+    assert tracker.lost
+    tracker.mask = (0.35, 0.35, 0.65, 0.65)  # the window lies where the ground comes back
+    for _ in range(zt.FIND_EVERY * 3):
+        tracker.update(_view(ground, 610, 600))
+    assert tracker.lost
+    tracker.mask = None
+    for _ in range(zt.FIND_EVERY + 1):
+        tracker.update(_view(ground, 610, 600))
+    assert not tracker.lost

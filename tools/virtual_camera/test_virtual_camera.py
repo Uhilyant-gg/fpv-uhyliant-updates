@@ -668,6 +668,43 @@ def test_pip_stand_in_keeps_settings_and_reports_the_usb_camera(tmp_path):
     assert status["error"] == "format" and status["active"] is False
 
 
+def test_zone_stand_in_keeps_settings_moves_aside_and_yields_to_the_usb_picture(tmp_path):
+    from virtual_camera import waybeam
+
+    usb = {"kind": ""}
+    pip = waybeam.Pip(tmp_path / "uhpip.conf", lambda: usb["kind"])
+    zone = waybeam.Zone(tmp_path / "uhzone.conf", pip)
+    st = zone.status()
+    assert st["enabled"] is False and st["active"] is False and st["error"] == ""
+    st = zone.apply("enabled=1&zoom=60&size=25")[1]
+    assert st["error"] == "no-target" and st["active"] is False
+    assert waybeam.Zone(tmp_path / "uhzone.conf", pip).status()["zoom"] == 60  # kept
+    st = zone.apply("x=2000&y=3000&vx=100&vy=-50")[1]
+    assert st["active"] is True and st["target"] is True and zone.target == (2000, 3000, 100, -50)
+    fw, fh = st["frame"]
+    x, y, w, h = st["win"]
+    assert (x + w, y + h) == (fw - 16, fh - 20)  # bottom-right
+    assert st["native"] == 2592 * 10 // w and st["crop"][2] == 2592 * 10 // 60 // 2 * 2
+    # the target in the bottom-right corner: the window goes to the farthest clear corner
+    st = zone.apply("x=9500&y=9300")[1]
+    assert st["win"][:2] == [16, 20]
+    assert zone.apply("place=free&wx=400&wy=300")[1]["place"] == "free"
+    assert zone.apply("zoom=99")[0] == 400 and zone.apply("x=20000")[0] == 400
+    saved = (tmp_path / "uhzone.conf").read_text().splitlines()
+    assert not any(line.startswith(("x=", "y=", "vx=")) for line in saved)  # the target is never saved
+    # swapped, the main picture is capped at the sensor's own detail
+    assert zone.apply("swap=1&zoom=80")[1]["zoomNow"] == 2592 * 10 // 1280
+    # the USB picture wins: swapped it takes the second scaler
+    usb["kind"] = "yuyv"
+    pip.apply("enabled=1&swap=1")
+    assert zone.status()["error"] == "usb-swap" and zone.status()["active"] is False
+    pip.apply("swap=0")
+    assert zone.status()["usb"] is True and zone.status()["active"] is True
+    zone.fail = "usb-priority"
+    assert zone.status()["error"] == "usb-priority"
+    assert zone.apply("off=1")[1]["target"] is False
+
+
 def test_fake_betaflight_answers_only_identity_questions():
     import sys as _sys
 
@@ -779,3 +816,23 @@ def test_waybeam_never_runs_under_its_floor(tmp_path):
     assert seen.read_text().strip() == "1000" and old.running_kbps() == 1000, "refused: the old floor, said so"
     old.set("video0.bitrate", "2048")
     assert old.running_kbps() == 2048
+
+
+def test_the_frames_really_delivered_are_written_like_sigmastars_proc(tmp_path):
+    """The agent reads the delivered frames from /proc/mi_modules (real SSC30KQ 2026-12-10: 5 fps while Waybeam's API
+    said 30): the virtual camera writes the same lines where the agent's config points, and slows its sensor down."""
+    from virtual_camera import waybeam
+
+    config = tmp_path / "waybeam.json"
+    config.write_text('{"video0": {"fps": 30, "bitrate": 2048, "size": "1280x720"}}')
+    mi, uhfps = tmp_path / "mi", tmp_path / "uhfps"
+    enc = waybeam.Encoder(config, lambda: 30, mi_dir=mi, uhfps_file=uhfps)
+    enc.publish_fps()
+    venc = (mi / "mi_venc" / "mi_venc0").read_text()
+    assert "Fps_1s" in venc and "30.00" in venc
+    assert (mi / "mi_sensor" / "mi_sensor0").read_text().split("\n")[1].split()[2] == "30"
+    assert uhfps.read_text().startswith("sensor 30 30 kicks 0")
+    enc.sensor_slow = 5
+    enc.publish_fps()
+    assert enc.delivered() == (5.0, 5) and "5.00" in (mi / "mi_venc" / "mi_venc0").read_text()
+    assert uhfps.read_text().startswith("sensor 5 30 kicks 1"), "the watcher tries to put it back"

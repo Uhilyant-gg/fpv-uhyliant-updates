@@ -20,8 +20,12 @@ Item {
  width: video ? video.width : 0
  height: video ? video.height : 0
  clip: true
- visible: video !== null && video.visible && typeof extraWindows !== "undefined" && extraWindows.zoneOpen === true
-          && shown.valid === true && box.width > 0
+ // the station's zone window is open, or the camera lays the zone into the video itself (camera_zone; not while
+ // swapped: the main picture is the zone then)
+ readonly property bool cameraShows: typeof cameraZone !== "undefined" && cameraZone !== null && cameraZone.showing === true
+                                     && cameraZone.swapped !== true
+ visible: video !== null && video.visible && typeof extraWindows !== "undefined"
+          && (extraWindows.zoneOpen === true || cameraShows) && shown.valid === true && box.width > 0
 
  // Where the whole frame lies in the video item, before the wheel zoom.
  readonly property rect frame: {

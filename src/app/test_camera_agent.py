@@ -591,6 +591,7 @@ def test_status_parse_roundtrip():
         "fec": {"pct": 0, "watching": False, "samePort": False, "flows": 0, "data": 0, "spares": 0},
         "copies": 0,
         "video": {"presets": False},
+        "fps": {},
         "fc": {
             "configured": False,
             "reading": False,
@@ -614,6 +615,16 @@ def test_status_parse_roundtrip():
     assert cpu["cpuBusy"] == 58 and cpu["sent"] == {} and cpu["load"] == 13.03
     both = ca.parse_status(status_bytes(4, metrics=b"venc0_bitrate_kbps 4012\nuh_cpu_busy_pct 97\n"), KEY)
     assert both["cpuBusy"] == 97 and both["sent"] == {"0": 4012}, "the CPU line is no bitrate"
+    # The frames the camera really gives and why fewer (agents from 2026-12-10): its own line, no bitrate either.
+    fps = ca.parse_status(status_bytes(5, metrics=b"venc0_bitrate_kbps 1065\nuh_fps 50 5 30 1 2\n"), KEY)
+    assert fps["fps"] == {"realFps": 5.0, "sensorFps": 5, "wantFps": 30, "fpsReason": "sensor-fixing", "fpsFixes": 2}
+    assert fps["sent"] == {"0": 1065}
+    unknown_fps = ca.parse_status(status_bytes(6, metrics=b"uh_fps -1 30 0 0 0\n"), KEY)["fps"]
+    assert unknown_fps["realFps"] is None and unknown_fps["wantFps"] is None and unknown_fps["fpsReason"] == ""
+    assert ca.parse_status(status_bytes(7), KEY)["fps"] == {}, "an older agent"
+    # «Обладнання» → «Камера»: the frames really delivered, not the setting.
+    line = ca.health_line(True, {}, {"fps": 30, "realFps": 4.99})
+    assert line.endswith("· 5 к/с"), line
     assert ca.parse_status(raw[:-1], KEY) is None, "a cut answer"
 
 
@@ -1474,7 +1485,7 @@ TABLE = "lim=512 6144 10 60 150 1\n" + "".join(
 )
 
 
-def presets_agent(tmp_path, binary, waybeam, floor=None):
+def presets_agent(tmp_path, binary, waybeam, floor=None, extra=""):
     """floor: the image's Waybeam floor (/usr/share/uhyliant/venc-min-kbps, image v0.2.11+); None = an older image."""
     if floor is not None:
         (tmp_path / "venc-min-kbps").write_text(f"{floor}\n")
@@ -1483,8 +1494,138 @@ def presets_agent(tmp_path, binary, waybeam, floor=None):
         binary,
         control=False,
         extra=f"encoder=127.0.0.1:{waybeam.port}\npresets={tmp_path / 'uhpresets.conf'}\n"
-        f"encfloor={tmp_path / 'venc-min-kbps'}\nencfloor_seen={tmp_path / 'uhvenc-floor'}\n",
+        f"encfloor={tmp_path / 'venc-min-kbps'}\nencfloor_seen={tmp_path / 'uhvenc-floor'}\n" + extra,
     )
+
+
+def mi_files(root, venc_fps, sensor_fps):
+    """SigmaStar's /proc/mi_modules as the agent reads them (real SSC30KQ 2026-12-10: a line of names, the values on
+    the next line; «fps» of the sensor pad, «MaxFps» of its mode further down)."""
+    (root / "mi_venc").mkdir(parents=True, exist_ok=True)
+    (root / "mi_sensor").mkdir(parents=True, exist_ok=True)
+    (root / "mi_venc" / "mi_venc0").write_text(
+        "  ChnId  Width Height  CODEC  Profile\n      0   1280    720   H265        0\n"
+        f"  ChnId  State  Fps_1s  kbps  Fps10s  kbps\n      0      1    {venc_fps:.2f}  1065    {venc_fps:.2f}  1070\n"
+    )
+    (root / "mi_sensor" / "mi_sensor0").write_text(
+        f"  PadId  bEnable  fps  ResCnt\n      0        1    {sensor_fps}       5\n"
+        "  strResDesc  MaxFps  MinFps\n  2560x1920@30fps  30  3\n"
+    )
+
+
+def test_the_frames_really_delivered_and_why(tmp_path, agent_binary):
+    """Real SSC30KQ 2026-12-10: 5 fps for minutes after a watchdog reboot while Waybeam's fps/live and isp_fps said 30.
+    The agent reads the real frames on the camera and says why they are fewer: the sensor slowed down (our Waybeam's
+    watcher puts it back, image v0.2.15+; an older image cannot) or the encoder gives fewer (the agent re-binds the
+    rate with a live video0.fps away and back, never a Waybeam restart)."""
+    import zlib
+
+    waybeam = FakeWaybeam()
+    proc_dir, uhfps = tmp_path / "mi", tmp_path / "uhfps"
+    mi_files(proc_dir, 30.0, 30)
+    # No sensor driver and no ISP bin known here: the agent cannot kick the sensor itself (see the next test).
+    extra = f"mi_proc={proc_dir}\nuhfps={uhfps}\nmodules={tmp_path / 'none'}\nsensors={tmp_path / 'none'}\n"
+    proc, sock, addr, _ = presets_agent(tmp_path, agent_binary, waybeam, extra=extra)
+    table_id = zlib.crc32(TABLE.encode())
+    seq = [0]
+
+    def ask():
+        seq[0] += 1
+        sock.sendto(ca.build_status_request(seq[0], 0, KEY, video={"number": 6, "report": {}}), addr)
+        return ca.parse_status(sock.recv(2048), KEY)["fps"]
+
+    def until(check, timeout=8.0):
+        end = time.monotonic() + timeout
+        fps = {}
+        while time.monotonic() < end:
+            fps = ask()
+            if check(fps):
+                return fps
+            time.sleep(0.25)
+        return fps
+
+    try:
+        seq[0] += 1
+        sock.sendto(ca.build_presets_table(seq[0], f"id={table_id:08x}\n{TABLE}", KEY), addr)
+        ok = until(lambda f: f.get("wantFps") == 30 and f.get("realFps") == 30.0)
+        assert ok == {"realFps": 30.0, "sensorFps": 30, "wantFps": 30, "fpsReason": "", "fpsFixes": 0}, ok
+        mi_files(proc_dir, 4.99, 5)  # the sensor slowed down, an image without the watcher
+        stuck = until(lambda f: f.get("fpsReason"))
+        assert stuck["fpsReason"] == "sensor-stuck" and stuck["realFps"] == 5.0 and stuck["sensorFps"] == 5, stuck
+        assert not [v for k, v in waybeam.log if k == "video0.fps" and v != 30], "the encoder is not touched for it"
+        uhfps.write_text("sensor 5 30 kicks 1\n")  # our Waybeam's watcher (image v0.2.15+) put it back once
+        fixing = until(lambda f: f.get("fpsReason") == "sensor-fixing")
+        assert fixing["fpsReason"] == "sensor-fixing" and fixing["fpsFixes"] == 1, fixing
+        mi_files(proc_dir, 4.99, 30)  # the sensor at its rate, the encoder gives fewer: re-bound live
+        encoder = until(lambda f: f.get("fpsReason") == "encoder")
+        assert encoder["fpsReason"] == "encoder", encoder
+        until(lambda f: f.get("fpsFixes", 0) >= 2, timeout=3.0)
+        fps_writes = [v for k, v in waybeam.log if k == "video0.fps"]
+        assert fps_writes[-2:] == [29, 30], fps_writes
+        mi_files(proc_dir, 30.0, 30)
+        back = until(lambda f: not f.get("fpsReason"))
+        assert back["fpsReason"] == "" and back["realFps"] == 30.0, back
+    finally:
+        proc.kill()
+        waybeam.close()
+
+
+def test_a_sensor_stuck_low_is_kicked_through_the_isp_bin(tmp_path, agent_binary):
+    """Real SSC30KQ 2026-12-10: the sensor stayed at its start-up 5 fps through a preset change and «Авто» (a live
+    video0.fps only re-binds VPE→VENC). The one live way into MI_SNR_SetFps in that Waybeam is an ISP bin reload: the
+    agent hands it the same bin under another name (a link), then the old value back — no Waybeam restart."""
+    import zlib
+
+    waybeam = FakeWaybeam()
+    proc_dir, sensors, link = tmp_path / "mi", tmp_path / "sensors", tmp_path / "kick.bin"
+    sensors.mkdir()
+    (sensors / "imx335.bin").write_bytes(b"bin")
+    (sensors / "imx415.bin").write_bytes(b"other")
+    (tmp_path / "modules").write_text("mi_sensor 98304 4 - Live 0x0\nsensor_imx335_mipi 24576 0 - Live 0x0\n")
+    mi_files(proc_dir, 30.0, 30)
+    extra = (
+        f"mi_proc={proc_dir}\nuhfps={tmp_path / 'uhfps'}\nmodules={tmp_path / 'modules'}\nsensors={sensors}\n"
+        f"snrkick={link}\n"
+    )
+    proc, sock, addr, _ = presets_agent(tmp_path, agent_binary, waybeam, extra=extra)
+    seq = [0]
+
+    def ask():
+        seq[0] += 1
+        sock.sendto(ca.build_status_request(seq[0], 0, KEY, video={"number": 6, "report": {}}), addr)
+        return ca.parse_status(sock.recv(2048), KEY)["fps"]
+
+    def until(check, timeout=8.0):
+        end = time.monotonic() + timeout
+        fps = {}
+        while time.monotonic() < end:
+            fps = ask()
+            if check(fps):
+                return fps
+            time.sleep(0.25)
+        return fps
+
+    def bins():
+        return [v for k, v in waybeam.log if k == "isp.sensorBin"]
+
+    try:
+        seq[0] += 1
+        table_id = zlib.crc32(TABLE.encode())
+        sock.sendto(ca.build_presets_table(seq[0], f"id={table_id:08x}\n{TABLE}", KEY), addr)
+        assert until(lambda f: f.get("wantFps") == 30 and f.get("realFps") == 30.0).get("fpsReason") == ""
+        assert bins() == [], "nothing done while the frames are right"
+        mi_files(proc_dir, 4.99, 5)  # stuck at the start-up 5, an image without our watcher
+        fixing = until(lambda f: f.get("fpsFixes", 0) >= 1)
+        assert fixing["fpsReason"] == "sensor-fixing" and fixing["fpsFixes"] == 1, fixing
+        assert bins() == [str(link), ""], "the same bin under another name, then the old value back"
+        assert not link.exists() and not link.is_symlink(), "the link is gone once the value is back"
+        assert not [v for k, v in waybeam.log if k == "video0.fps" and v != 30], "the encoder is not touched for it"
+        mi_files(proc_dir, 30.0, 30)  # the kick worked
+        back = until(lambda f: not f.get("fpsReason"))
+        assert back["fpsReason"] == "" and back["fpsFixes"] == 1 and bins() == [str(link), ""], back
+    finally:
+        proc.kill()
+        waybeam.close()
 
 
 def test_the_camera_keeps_the_presets_and_applies_one_by_its_number(tmp_path, agent_binary):

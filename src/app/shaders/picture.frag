@@ -20,7 +20,8 @@ layout(std140, binding = 0) uniform buf {
     float grain;      // 0..1: a weak signal adds grain, rolling and torn lines ("noise" is reserved)
     float aspect;     // width / height
     float soft;       // 0..1: a weak preset in the simulation, a softer picture
-    float cas;        // 0 or 1: «Чіткість відео»: Catmull-Rom enlarging + contrast-adaptive sharpening (as AMD's CAS)
+    float cas;        // 0 = off; above 0 «Чіткість відео»: Catmull-Rom enlarging + contrast-adaptive sharpening (as AMD's
+                      // CAS) of this strength (≤1: weaker when the camera amplifies a dark picture, camera_gain.py)
     vec2 srcTexel;    // one pixel of the layer: the stream's own pixel while the shader enlarges the video
     vec4 zoom;        // the part of the picture shown: x, y, width, height (0,0,1,1 = all; the mouse wheel)
 };
@@ -98,7 +99,7 @@ void main() {
         vec3 mn = min(c, min(min(n, w), min(e, s)));
         vec3 mx = max(c, max(max(n, w), max(e, s)));
         vec3 amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, vec3(1e-4)), 0.0, 1.0));
-        vec3 k = amp * (-1.0 / mix(8.0, 5.0, 0.6));
+        vec3 k = amp * (-1.0 / mix(8.0, 5.0, 0.6)) * min(cas, 1.0);
         c = clamp((c + (n + w + e + s) * k) / (1.0 + 4.0 * k), 0.0, 1.0);
     }
     if (sharpness > 0.0)

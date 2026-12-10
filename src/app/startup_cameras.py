@@ -412,7 +412,7 @@ def build(rt):
     if not x.first_run_acceptance_smoke:
         camera_agent.start()
     app._runtime_refs = app._runtime_refs + (fc_port_bridge, camera_guard, camera_agent, camera_metrics)
-    from extra_windows import ExtraWindowsRuntime
+    from extra_windows import ZONE_ID, ExtraWindowsRuntime
 
     extra_windows = ExtraWindowsRuntime(
         d,
@@ -427,9 +427,12 @@ def build(rt):
     zone_tracker.install(zone_runtime)
     extra_windows.zoneAimed.connect(zone_runtime.aim)
 
+    camera_zone = None  # set below: the zone composed on the camera itself
+
     def _sync_zone_tracking():
         z = extra_windows.zone
-        zone_runtime.set_active(extra_windows.zoneOpen, z['x'], z['y'])
+        on_camera = camera_zone is not None and camera_zone.wants_tracking()
+        zone_runtime.set_active(extra_windows.zoneOpen or on_camera, z['x'], z['y'])
 
     extra_windows.changed.connect(_sync_zone_tracking)
     _sync_zone_tracking()
@@ -496,12 +499,39 @@ def build(rt):
 
     # Picture-in-picture from a USB camera on our own firmware (owner, 2026-12-07): composed on the camera.
     camera_pip = CameraPip(d, connections, camera_agent)
+    from camera_zone import CameraZone
+
+    # «Зона» composed on the camera (owner, 2026-12-10): a window into the same stream, cut from the sensor at full
+    # resolution. The station's own zone window only when the camera cannot (USB first) or has no zone (older image).
+    camera_zone = CameraZone(d, connections, camera_agent, tracker=zone_runtime)
+    extra_windows.zone_elsewhere = camera_zone.takes_zone
+    zone_fallback = {'opened': False}
+
+    def _zone_mode(mode):
+        index = extra_windows.zoneIndex()
+        if mode == 'camera' and index >= 0:
+            extra_windows.close(index)  # the camera's window shows it now
+            zone_fallback['opened'] = False
+        elif mode == 'fallback' and index < 0 and extra_windows.live:
+            zone_fallback['opened'] = extra_windows.open(ZONE_ID) >= 0
+        elif mode == 'off' and zone_fallback['opened']:
+            if index >= 0:
+                extra_windows.close(index)
+            zone_fallback['opened'] = False
+        _sync_zone_tracking()
+
+    camera_zone.modeChanged.connect(_zone_mode)
+    camera_zone.changed.connect(lambda: zone_runtime.set_mask(camera_zone.window if camera_zone.showing else None))
     from camera_picture import CameraPicture
 
     # «Картинка» of an Uhiles camera (owner, 2026-12-09): brightness … WDR, kept per camera, applied live and again
     # whenever its agent comes back.
     camera_picture = CameraPicture(d, connections, camera_agent, store_path=ACCOUNT_DATA / 'camera-picture.json')
     d.deviceForgotten.connect(camera_picture.forget)
+    from camera_gain import CameraGain
+
+    # «Чіткість відео» follows the camera's gain (Тести 2.1.3: in the dark it doubled the sensor's noise).
+    camera_gain = CameraGain(d, connections, camera_agent, poll_ms=0 if x.first_run_acceptance_smoke else 5000)
     from camera_refresh import CameraRefresh
 
     # Intra refresh on our firmware (owner, 2026-12-07): no periodic full frames; a lost packet is healed by the
@@ -526,7 +556,9 @@ def build(rt):
     app._runtime_refs = app._runtime_refs + (
         camera_night,
         camera_pip,
+        camera_zone,
         camera_picture,
+        camera_gain,
         radio_setup,
         video_delay,
         decode_probe,

@@ -22,11 +22,13 @@ from stick_order import StickOrder
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
+import flight_recorder
 from controller_discovery import discover_controllers
 from json_store import read_json, write_json_atomic
 
 
 POLL_MS = 50
+ZOOM_SPAN = 7  # the knob's 0…1 is the main video's zoom 1…8× (Main.qml: 1 + v * (maxFactor - 1))
 LEARN_SECONDS = 10.0
 STABLE_SAMPLES = 2  # a new position counts after it holds for this many samples
 
@@ -130,6 +132,7 @@ class ControllerActions(QObject):
         self._fresh_at = None  # when the radio last gave channels (the clock above)
         self._learning = None
         self._last = {}
+        self._zoom_noted = None
         self._pending = {}
         self._values = []
         self._controller = None
@@ -358,11 +361,26 @@ class ControllerActions(QObject):
             if entry["channel"] < len(values):
                 self._act(key, entry, values[entry["channel"]])
 
+    def _note_zoom(self, entry, value, now):
+        """The remote's knob moved the main video's zoom: in the flight's record, so a zoom that changed by itself
+        (Тести 2.1.3: 1,5× → 1× while «Чіткість відео» was switched; an idle channel at 1500 is ≈1,5× on a knob
+        learnt 1462…2012) shows where it came from. Only steps of 5 % of the knob's travel, not its jitter."""
+        if self._zoom_noted is not None and abs(now - self._zoom_noted) < 0.05:
+            return
+        self._zoom_noted = now
+        flight_recorder.event(
+            "remote-zoom",
+            f"Пульт, канал {entry['channel'] + 1}: зум {1 + now * ZOOM_SPAN:.1f}×".replace(".", ","),
+            channel=entry["channel"] + 1,
+            value=round(float(value)),
+        )
+
     def _act(self, key, entry, value):
         if key == "zoom":
             now = fraction(value, entry["low"], entry["high"])
             if key not in self._last or abs(now - self._last[key]) >= 0.01:
                 self._last[key] = now
+                self._note_zoom(entry, value, now)
                 self.actionValue.emit(key, now)
             return
         now = position(value, entry["low"], entry["high"])
