@@ -155,6 +155,10 @@ class VirtualCamera:
         self.control = None
         self.boots = 0
         self.flashes = 0
+        # The radio link gone both ways (console «обрив»): no video, no control frames or answers, SSH silent (a
+        # connection is taken and never answered, as through a dead link: the station's login times out).
+        self.cut = False
+        self._before_cut = None
 
     # --- what happened (for the log and the tests) ---------------------------------------------------
     def _event(self, kind, text):
@@ -246,6 +250,29 @@ class VirtualCamera:
         except OSError:
             return ""
 
+    def set_cut(self, on: bool) -> str:
+        """The whole link to the station down (True) or back (False): video, control both ways and SSH."""
+        on = bool(on)
+        if on and not self.cut:
+            self._before_cut = (
+                (self.video_link.loss, self.video_link.delay_ms, self.video_link.jitter_ms),
+                (self.control_link.loss, self.control_link.delay_ms, self.control_link.jitter_ms),
+            )
+            self.video_link.set(100)
+            self.control_link.set(100)
+            self.cut = True
+            for server in list(self._servers):
+                drop = getattr(server, "drop_sessions", None)
+                if drop is not None:
+                    drop()
+        elif not on and self.cut:
+            video, control = self._before_cut or ((0, 0, 0), (0, 0, 0))
+            self.cut = False
+            self.video_link.set(*video)
+            self.control_link.set(*control)
+        self._event("link", "cut" if on else "back")
+        return "Зв’язок обірвано (відео, керування й SSH)." if self.cut else "Зв’язок відновлено."
+
     def video_running(self) -> bool:
         return bool(self.powered and self.streamer and self.streamer.running)
 
@@ -290,6 +317,7 @@ class VirtualCamera:
             "cameraId": self.camera_id(),
             "boots": self.boots,
             "flashes": self.flashes,
+            "cut": self.cut,
             "flashMark": self.flash_mark(),
             "agentRunning": self._agent_pid() is not None,
             "wireguard": bool(getattr(self, "wireguard", False)),
