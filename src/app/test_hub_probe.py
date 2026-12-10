@@ -209,7 +209,9 @@ print("answered" if ok else "silent:" + repr(ok))
 )
 def test_a_real_wireguard_hub_answers_the_probe(tmp_path):
     def sh(*args, **kw):
-        return subprocess.run(args, check=True, capture_output=True, text=True, **kw)
+        done = subprocess.run(args, capture_output=True, text=True, **kw)
+        assert done.returncode == 0, f"{' '.join(args[:6])}…: {done.returncode} {done.stdout} {done.stderr}"
+        return done
 
     ns = "uhprobe"
     subprocess.run(["ip", "netns", "del", ns], capture_output=True)
@@ -219,7 +221,9 @@ def test_a_real_wireguard_hub_answers_the_probe(tmp_path):
         sh("ip", "-n", ns, "link", "add", "uhhub", "type", "wireguard")
         hub_priv, probe_priv = hp.new_key(), hp.new_key()
         key_file = tmp_path / "hub.key"
-        key_file.write_text(hub_priv)
+        key_file.touch(mode=0o600)
+        key_file.write_text(hub_priv + "
+")
         sh(
             "ip",
             "netns",
