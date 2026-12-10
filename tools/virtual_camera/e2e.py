@@ -128,6 +128,9 @@ def make_fakes():
         def put(self, key, value):
             self.data[key] = bytes(value)
 
+        def delete(self, key):
+            self.data.pop(key, None)
+
     class Connections:
         def __init__(self, host):
             self.host = host
@@ -1095,8 +1098,9 @@ def run_ours(t, host):
     fc = FcLink()
     actions = Actions()
     telemetry = Telemetry()
+    station_vault = Vault()  # Credential Manager of this PC: the agent's session key, the station's own secret
     agent = camera_agent.CameraAgent(
-        devices, connections, lambda h: shell(h, *login), fc, actions, telemetry, run_async=False
+        devices, connections, lambda h: shell(h, *login), fc, actions, telemetry, run_async=False, vault=station_vault
     )
     devices.activeId = DEVICE_ID
     agent._ensure()
@@ -1109,7 +1113,9 @@ def run_ours(t, host):
         return agent.runs_ours_at(host)
 
     t.check("агент відповідає й має міст до енкодера", t.wait(bridged, 10, 0.3))
-    run_ours_restart_resume(t, host, devices, connections, agent, fc, actions, telemetry, lambda h: shell(h, *login))
+    run_ours_restart_resume(
+        t, host, devices, connections, agent, fc, actions, telemetry, lambda h: shell(h, *login), station_vault, Vault
+    )
 
     def ask_status():
         agent._ask_status()
@@ -1373,7 +1379,7 @@ def run_ours(t, host):
     )
 
 
-def run_ours_restart_resume(t, host, devices, connections, agent, fc, actions, telemetry, shell_for):
+def run_ours_restart_resume(t, host, devices, connections, agent, fc, actions, telemetry, shell_for, vault, Vault):
     """10d0. The station is closed in flight and opened again within the camera guard's 180 s, its agent still running
     (2.1.15 on the owner's drone, 2026-12-11: the key was never kept, no status and no FC data for good). The new
     station process has NO key in Credential Manager: it reads the running agent's session from the camera and goes on
@@ -1385,6 +1391,10 @@ def run_ours_restart_resume(t, host, devices, connections, agent, fc, actions, t
         _, before = session.run(f"cat {camera_agent.PID_FILE}")
     work = Path(tempfile.mkdtemp(prefix="vcam-e2e-resume-"))
     (work / "camera-agent.json").write_text(json.dumps({"failsafe": "stop", "steering": True}), encoding="utf-8")
+    # Credential Manager without the session (as 2.1.15 left it): only the station's own secret the camera's copy of
+    # the key is wrapped with.
+    fresh = Vault()
+    fresh.put(camera_agent.RESUME_SECRET, vault.get(camera_agent.RESUME_SECRET))
     again = camera_agent.CameraAgent(
         devices,
         connections,
@@ -1394,6 +1404,7 @@ def run_ours_restart_resume(t, host, devices, connections, agent, fc, actions, t
         telemetry,
         settings_path=work / "camera-agent.json",
         run_async=False,
+        vault=fresh,
     )
     again._ensure()  # no key stored: read from the camera
 
@@ -1408,6 +1419,25 @@ def run_ours_restart_resume(t, host, devices, connections, agent, fc, actions, t
         _, after = session.run(f"cat {camera_agent.PID_FILE}")
     t.check("агента не перезапускали", before.strip() and before.strip() == after.strip(), (before, after))
     t.check("не «агент не відповідає станції»", again.stuckText == "", again.stuckText)
+    with shell_for(host) as session:
+        _, session_file = session.run(f"cat {camera_agent.SESSION}")
+    t.check(
+        "на камері ключа відкритим текстом немає (лише для своєї станції)",
+        "wkey=" in session_file and "\nkey=" not in "\n" + session_file,
+        session_file.count("\n"),
+    )
+    # Another station of the group (its own secret): reads only who owns the agent, never stops one that may steer.
+    other = camera_agent.CameraAgent(
+        devices, connections, shell_for, fc, actions, telemetry, run_async=False, vault=Vault()
+    )
+    owned = camera_agent.session_record(session_file + "now=1000000\n", 0.0)
+    if owned and owned["control"] != "0":
+        other._ensure()
+        with shell_for(host) as session:
+            _, still = session.run(f"cat {camera_agent.PID_FILE}")
+        t.check("інша станція групи не чіпає агента", not other._session and still.strip() == before.strip(), still)
+    other._ensure_timer.stop()
+    other._stop_sending()
     # The rest of the run goes on with the first station object: its numbers past the resumed ones (the agent takes
     # only growing numbers); the second one stops talking, nothing on the camera.
     agent._seq = max(agent._seq, again._seq) + 1000

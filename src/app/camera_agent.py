@@ -136,10 +136,13 @@ AGENT_PIDS = (
 KILL_AGENTS = f"for p in $({AGENT_PIDS}); do kill $p 2>/dev/null; done"
 AGENT_RUNS = f'[ -n "$({AGENT_PIDS})" ]'
 PID_FILE = "/tmp/uhagent.pid"
-# The running agent's config (with its key) in RAM, root only (0600, gone at power-off; never in /etc, the flash): a
-# station opened again without the key in Credential Manager reads it over its own SSH login and resumes the same agent
-# (status + controls), never restarting it. Whoever logs in as root there could stop or replace the agent anyway.
+# The running agent's session on the camera, in RAM (0600, gone at power-off; never in /etc, the flash): its settings,
+# WHICH STATION owns it, and its key wrapped with that station's own secret (RESUME_SECRET, Credential Manager). Every
+# station of a group logs in as root on the camera (uh_keys): only the owning station can resume the agent (opened
+# again without the key in Credential Manager); another one reads only «керує станція X» and never stops that agent.
 SESSION = "/tmp/uhagent.session"
+RESUME_SECRET = "station/agent-resume-secret"
+WRAP_LABEL = b"uhagent-session"
 # The session file, only while the agent it belongs to runs (our pid file, the agent's own command line), and the
 # camera's clock: the resumed session's numbers start past everything the old one can have sent.
 READ_SESSION = (
@@ -147,15 +150,17 @@ READ_SESSION = (
     f'case "$c" in *--scan-fc*) ;; *uhagent*) cat {SESSION} 2>/dev/null ;; esac; '
     "echo now=$(cut -d. -f1 /proc/uptime)"
 )
-# Start: the agent reads its config once, then the config (with the key) leaves /etc for SESSION in RAM. No init script.
+# Start: the agent reads its config once, then the config (with the key) is deleted; SESSION (put beside it) gets the
+# camera's clock at the start. No init script.
 START = (
     f"{KILL_AGENTS}; rm -f {INIT}; sleep 1; "
     f"start-stop-daemon -S -b -q -m -p {PID_FILE} -x {AGENT} -- {CONF}; sleep 1; "
-    f"mv -f {CONF} {SESSION} 2>/dev/null; echo started=$(cut -d. -f1 /proc/uptime) >> {SESSION}; {AGENT_RUNS}"
+    f"rm -f {CONF}; echo started=$(cut -d. -f1 /proc/uptime) >> {SESSION}; {AGENT_RUNS}"
 )
 # The flight controller's port has to wait (a young or busy camera, fc_link.speed_once): the agent starts without it
 # and without the controls; the station puts the port in once the camera has settled.
-NO_FC = f"sed -i -e '/^port=/d' -e '/^baud=/d' -e '/^protocol=/d' -e 's/^control=.*/control=0/' {CONF}"
+_NO_FC_SED = "sed -i -e '/^port=/d' -e '/^baud=/d' -e '/^protocol=/d' -e 's/^control=.*/control=0/'"
+NO_FC = f"{_NO_FC_SED} {SESSION} 2>/dev/null; {_NO_FC_SED} {CONF}"
 STOP = f"{KILL_AGENTS}; rm -f {CONF} {INIT} {PID_FILE} {SESSION}; true"
 FORGET = f"rm -f {CONF} {INIT}; true"  # in the air: the agent keeps its failsafe, nothing restarts it at boot
 
@@ -547,22 +552,71 @@ def config_text(
     return "\n".join(lines) + "\n"
 
 
-def session_record(text, wall: float) -> dict | None:
-    """READ_SESSION's answer → the same record Credential Manager keeps (key, port, failsafe, epoch), or None (no running
-    agent of ours, an older start without the file, or a broken one). epoch: the wall time the agent started, from the
-    camera's own clock (its uptime then and now), so the resumed numbers start past the old session's."""
+def foreign_text(name: str) -> str:
+    return f"камерою керує інша станція («{name}»): цю камеру не чіпаю — перезапустіть камеру, щоб керувати звідси"
+
+
+def wrap_key(secret: bytes, key: bytes) -> str:
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+    nonce = os.urandom(12)
+    return (nonce + AESGCM(secret).encrypt(nonce, key, WRAP_LABEL)).hex()
+
+
+def unwrap_key(secret: bytes, text: str) -> bytes | None:
+    from cryptography.exceptions import InvalidTag
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+    try:
+        raw = bytes.fromhex(text)
+        return AESGCM(secret).decrypt(raw[:12], raw[12:], WRAP_LABEL)
+    except (ValueError, InvalidTag):
+        return None
+
+
+def owner_of(secret: bytes) -> str:
+    """A station's id in the session file: from its secret, telling nothing of it."""
+    return hashlib.sha256(b"uhagent-owner" + secret).hexdigest()[:16]
+
+
+def _plain(text) -> str:
+    return "".join(c for c in str(text or "") if c.isprintable() and c not in "=")[:40].strip()
+
+
+def session_text(conf: str, key: bytes, secret: bytes | None, name: str) -> str:
+    """SESSION: the agent's config without its key, the owning station and the key wrapped for that station only."""
+    lines = [line for line in conf.splitlines() if not line.startswith("key=")]
+    if secret:
+        lines += [f"owner={owner_of(secret)}", f"wkey={wrap_key(secret, key)}"]
+    lines.append(f"owner_name={_plain(name) or 'станція'}")
+    return "\n".join(lines) + "\n"
+
+
+def session_record(text, wall: float, secret: bytes | None = None) -> dict | None:
+    """READ_SESSION's answer → {owner, ownerName, mine} and, for the owning station (its secret unwraps the key), the same
+    record Credential Manager keeps (key, port, failsafe, epoch); None when no agent of ours runs there with a session
+    (an older start, a camera started again). epoch: the agent's start in wall time, from the camera's own clock."""
     values = {}
     for line in str(text or "").splitlines():
         name, sep, value = line.partition("=")
         if sep and name.strip() and name.strip() not in values:
             values[name.strip()] = value.strip()
     try:
-        key = bytes.fromhex(values["key"])
         started, now = int(values["started"]), int(values["now"])
     except (KeyError, ValueError):
         return None
-    if len(key) != 16 or not 0 <= started <= now:
+    if not 0 <= started <= now or not (values.get("owner") or values.get("owner_name")):
         return None
+    mine = bool(secret) and values.get("owner") == owner_of(secret)
+    record = {
+        "owner": values.get("owner", ""),
+        "ownerName": _plain(values.get("owner_name")) or "інша станція",
+        "mine": mine,
+        "control": values.get("control", ""),
+    }
+    key = unwrap_key(secret, values.get("wkey", "")) if mine else None
+    if not key or len(key) != 16:
+        return record
     names = {p.lower(): p for p in fc_link_mod.PROTOCOLS}
     link = None
     if values.get("port"):
@@ -578,13 +632,13 @@ def session_record(text, wall: float) -> dict | None:
                 "protocol": names.get(values.get("rc_protocol", "").lower()),
             }
     failsafe = values.get("failsafe")
-    return {
-        "key": key.hex(),
-        "epoch": wall - (now - started),
-        "fc": fc_conf(link),
-        "failsafe": failsafe if failsafe in FAILSAFE_MODES else "stop",
-        "control": values.get("control", ""),
-    }
+    record.update(
+        key=key.hex(),
+        epoch=wall - (now - started),
+        fc=fc_conf(link),
+        failsafe=failsafe if failsafe in FAILSAFE_MODES else "stop",
+    )
+    return record
 
 
 def fc_conf(link) -> dict | None:
@@ -847,6 +901,9 @@ class CameraAgent(QObject):
         # in Credential Manager, not on the camera: an agent started by 2.1.15 or older): nobody can talk to it; it is
         # never killed while the drone may fly, and the pilot is told to restart the camera.
         self._orphan = ""
+        self._foreign: dict[str, str] = {}  # camera -> the other station whose agent runs there (never stopped by us)
+        self._secret = None  # RESUME_SECRET, read once
+        self._station_name = socket.gethostname()
         self._auto_next = 0.0
         self._held_off = False  # setEnabled(False) (no button any more: tests, a future «off»): no auto-on this run
         self._enabled = False  # the controls go through the agent
@@ -1137,7 +1194,7 @@ class CameraAgent(QObject):
             return {"text": "запускаю агента камери…", "level": "unknown"}
         reason = self.auto_reason()
         # Only what keeps the controls off for good is red; waiting, the radio, the flight controller: amber.
-        bad = reason.startswith("у цій збірці") or reason == ORPHAN_TEXT
+        bad = reason.startswith("у цій збірці") or (reason != "" and reason == self.stuckText)
         return {"text": reason or "вмикаю…", "level": "bad" if bad else "warn"}
 
     @Property(str, notify=changed)
@@ -1182,15 +1239,23 @@ class CameraAgent(QObject):
             parts.append("⚠ польотник не бере канали")
         return " · ".join(parts)
 
+    def foreign_for(self, device_id) -> str:
+        """The other station of the group whose agent runs on this camera ("" = none): this one leaves it alone."""
+        return self._foreign.get(device_id, "") if device_id and not self._session else ""
+
     def stuck_for(self, device_id) -> bool:
         """The agent on this camera runs, may still steer the drone, and the station has no key to talk to it: no status,
         no flight controller data, no presets until the camera is restarted."""
-        return bool(device_id) and device_id == self._orphan and not self._session
+        return bool(device_id) and not self._session and (device_id == self._orphan or device_id in self._foreign)
 
     @Property(str, notify=changed)
     def stuckText(self):
         """«Обладнання»: why nothing comes from the camera's agent, for the camera flown now ("" = nothing stuck)."""
-        return ORPHAN_TEXT if self.stuck_for(self._wanted()) else ""
+        device = self._wanted()
+        other = self.foreign_for(device)
+        if other:
+            return foreign_text(other)
+        return ORPHAN_TEXT if self.stuck_for(device) else ""
 
     @Property("QVariantMap", notify=changed)
     def report(self):
@@ -1263,6 +1328,8 @@ class CameraAgent(QObject):
             if self._session:
                 return "не відповідає · перезапускаю…"
             return "запускаю…" if self._runs_ours(self._wanted()) else "ставлю на камеру…"
+        if self.foreign_for(self._wanted()):
+            return f"працює для іншої станції («{self.foreign_for(self._wanted())}»): ця станція його не чіпає"
         if self.stuck_for(self._wanted()):
             return "не відповідає станції (лишився від станції до перезапуску) — перезапустіть камеру"
         if not self._session:
@@ -1355,8 +1422,8 @@ class CameraAgent(QObject):
         left = self._fc_wait_until - time.monotonic()
         if self._fc_wait_why:
             return "порт польотника ще не налаштовано: " + wait_text(self._fc_wait_why, left)
-        if self.stuck_for(self._wanted()):
-            return ORPHAN_TEXT
+        if self.stuckText:
+            return self.stuckText
         telemetry = getattr(self._telemetry, "telemetry", None) or {}
         receiver = own_receiver(telemetry)
         if receiver:
@@ -1563,6 +1630,7 @@ class CameraAgent(QObject):
             switchable=True,
             hold_ms=self.hold_ms(),
         )
+        session = session_text(conf, key, self._resume_secret(), self._station_name)
         # Our firmware carries the agent in /usr/bin: a station without its own build starts that one.
         binary = self._binary.read_bytes() if self._binary.is_file() else None
         self._busy = True
@@ -1583,6 +1651,7 @@ class CameraAgent(QObject):
                         shell.run(f"{KILL_AGENTS}; true")  # the scanner runs on: put = a new file moved in
                         shell.put(AGENT, binary, 0o755)
                     shell.put(CONF, conf.encode(), 0o600)
+                    shell.put(SESSION, session.encode(), 0o600)
                     code, out = shell.run(start_command(link))
                 waited = fc_link_mod.parse_wait(out) if link else None
                 if waited:  # started without the flight controller's port (and so without the controls)
@@ -1670,10 +1739,12 @@ class CameraAgent(QObject):
             return
         if not host:
             return
-        if not self._session and self._steering:
+        if not self._session:
             # The station's agent may still steer the drone (the station closed or crashed with the controls on): the
-            # same agent is resumed with its key — from Credential Manager at once, else read from the camera.
-            if self._adopt_tried != device and self._adopt(device, host):
+            # same agent is resumed with its key — from Credential Manager at once, else read from the camera. The
+            # camera's session file is read before ANY agent there is replaced: one owned by another station of the
+            # group is never stopped by this one (it may be flying the drone).
+            if self._steering and self._adopt_tried != device and self._adopt(device, host):
                 return
             if self._adopt_read != device:
                 self._read_session(device, host)
@@ -1747,6 +1818,8 @@ class CameraAgent(QObject):
                 self._epoch = self._wall()
                 self._store_session()
                 self._orphan = ""
+                self._adopt_read = ""  # a later loss of this session reads the camera's session file again
+                self._foreign.pop(self._device, None)
                 if control:
                     self._control_on()
                 else:
@@ -1756,13 +1829,27 @@ class CameraAgent(QObject):
 
         elif kind == "session":
             device, host, out = result
-            record = session_record(out, self._wall())
-            if record and not self._session and device == self._wanted():
+            record = session_record(out, self._wall(), self._resume_secret(create=False))
+            if self._session or device != self._wanted():
+                pass
+            elif record and record.get("key"):
+                self._foreign.pop(device, None)
                 record["device"] = device
+                if not self._steering:
+                    record["control"] = "0"  # this station never gave it the controls: status only
                 self._adopt(device, host, record)
+                return
+            elif record and not record["mine"] and record["control"] != "0":
+                # Another station's agent, maybe steering the drone: left alone, looked at again later (it may stop).
+                if self._foreign.get(device) != record["ownerName"]:
+                    camera_journal.note(host, f"агент: керує інша станція («{record['ownerName']}»), не чіпаю", "так")
+                self._foreign[device] = record["ownerName"]
+                self._adopt_read = ""
+                self._next_try = time.monotonic() + RETRY_RUNNING_S
             else:
+                self._foreign.pop(device, None)
                 self._next_try = 0.0  # no key there: the usual rules (an agent that may steer the drone stays)
-                QTimer.singleShot(0, self._ensure)
+                self._ensure()
         elif kind == "stop":
             self._message = "Керування через станцію вимкнено."
         if kind in ("stop", "drop") and self._ensure_timer.isActive():
@@ -1989,6 +2076,7 @@ class CameraAgent(QObject):
             if self._adopting_until:
                 self._adopting_until = 0.0  # the agent left steering answered with our stored key: going on
                 self._orphan = ""
+                self._adopt_read = ""
                 self._store_session()  # a key read from the camera is kept too, for the next start
                 camera_journal.note(self._host, "агент: станція повернулась, керування продовжено", "так")
             self._idr_ssh_left = SSH_IDR_TRIES  # the agent answers: a later silence may ask over SSH again
@@ -2476,6 +2564,19 @@ class CameraAgent(QObject):
             self._vault.put(VAULT_KEY, json.dumps(record).encode())
         except Exception:  # noqa: BLE001 - no Credential Manager: no resume, nothing else changes
             pass
+
+    def _resume_secret(self, create=True) -> bytes | None:
+        """This station's own secret the session file's key is wrapped with (Credential Manager; made once)."""
+        if self._secret is None and self._vault is not None:
+            try:
+                raw = self._vault.get(RESUME_SECRET)
+                if (not raw or len(bytes(raw)) != 32) and create:
+                    raw = self._random(32)
+                    self._vault.put(RESUME_SECRET, raw)
+                self._secret = bytes(raw) if raw and len(bytes(raw)) == 32 else None
+            except Exception:  # noqa: BLE001 - no Credential Manager: the file names the owner, no key in it
+                self._secret = None
+        return self._secret
 
     def _stored_session(self) -> dict:
         if self._vault is None:

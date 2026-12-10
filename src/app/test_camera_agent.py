@@ -449,7 +449,7 @@ def test_station_installs_sends_and_checks(tmp_path):
     assert "fs=" not in conf and "protocol=msp" in conf and "port=/dev/ttyS2" in conf
     assert shell.files[ca.AGENT][1] == 0o755 and ca.INIT not in shell.files, "nothing starts it at boot"
     start_cmd = next(c for c in shell.ran if "start-stop-daemon" in c)
-    assert f"mv -f {ca.CONF} /tmp/" in start_cmd and f"rm -f {ca.INIT}" in start_cmd, "the key does not stay on disk"
+    assert f"rm -f {ca.CONF}" in start_cmd and f"rm -f {ca.INIT}" in start_cmd, "the key does not stay on disk"
     assert actions.feeding is True, "the radio is read all the time while the agent is on"
     agent._send()
     data, addr = sock.sent[-1]
@@ -3051,7 +3051,16 @@ def _steering_left(tmp_path):
     (tmp_path / "agent.json").write_text(json.dumps({"failsafe": "hold", "holdS": 3.0, "steering": True}))
 
 
-def _session_file(key=b"s" * 16, started=500, now=573, control=2):
+SECRET = b"r" * 32  # this station's own secret (Credential Manager), the session's key wrapped with it
+
+
+def _vault(secret=SECRET):
+    vault = Vault()
+    vault.put(ca.RESUME_SECRET, secret)
+    return vault
+
+
+def _session_file(key=b"s" * 16, started=500, now=573, control=2, secret=SECRET, name="ПК пілота"):
     conf = ca.config_text(
         {
             "port": "/dev/ttyS3",
@@ -3065,29 +3074,34 @@ def _session_file(key=b"s" * 16, started=500, now=573, control=2):
         control=False,
         switchable=control == 2,
     )
-    return conf + f"started={started}\nnow={now}\n"
+    return ca.session_text(conf, key, secret, name) + f"started={started}\nnow={now}\n"
 
 
-def test_start_keeps_the_running_agents_session_in_ram_only():
-    assert f"mv -f {ca.CONF} {ca.SESSION}" in ca.START and ca.SESSION.startswith("/tmp/"), "never left in /etc (flash)"
+def test_the_session_file_holds_the_key_only_for_its_own_station():
+    assert f"rm -f {ca.CONF}" in ca.START and ca.SESSION.startswith("/tmp/"), "never left in /etc (flash)"
     assert ca.SESSION in ca.STOP and ca.SESSION not in ca.FORGET, "gone with the agent; kept while it may still steer"
-    record = ca.session_record(_session_file(), wall=10_000.0)
-    assert record["key"] == (b"s" * 16).hex() and record["epoch"] == 10_000.0 - 73 and record["failsafe"] == "hold"
+    text = _session_file()
+    assert (b"s" * 16).hex() not in text and "key=" not in text.replace("wkey=", ""), "no plain key on the camera"
+    record = ca.session_record(text, wall=10_000.0, secret=SECRET)
+    assert record["mine"] and record["key"] == (b"s" * 16).hex() and record["epoch"] == 10_000.0 - 73
+    assert record["failsafe"] == "hold" and record["ownerName"] == "ПК пілота"
     assert record["fc"] == {
         "port": "/dev/ttyS3",
         "baud": 115200,
         "protocol": "MSP",
         "rc": {"port": "/dev/ttyS2", "baud": 420000, "protocol": "CRSF"},
     }
-    assert ca.session_record("now=12\n", 1.0) is None, "no running agent of ours: nothing"
-    assert ca.session_record("key=zz\nstarted=1\nnow=2\n", 1.0) is None
+    other = ca.session_record(text, wall=10_000.0, secret=b"o" * 32)
+    assert not other["mine"] and "key" not in other, "another station of the group cannot resume it"
+    assert other["ownerName"] == "ПК пілота" and other["control"] == "2"
+    assert ca.session_record("now=12\n", 1.0, SECRET) is None, "no running agent of ours: nothing"
 
 
 def test_a_restart_without_a_stored_key_resumes_the_agent_with_the_key_on_the_camera(tmp_path):
     """The bug: the restarted station had no key, the old agent (controls on) ran on, no status, no FC data, for good.
     Now the key is read from the camera and the SAME agent goes on: status, data and the controls; nothing restarted."""
     _steering_left(tmp_path)
-    vault = Vault()
+    vault = _vault()
     agent, shell, sock, telemetry, actions = make(tmp_path, armed=None, auto=True, vault=vault, wall=lambda: 10_000.0)
     plain = shell.run
     shell.run = lambda c: (shell.ran.append(c) or (0, _session_file())) if c == ca.READ_SESSION else plain(c)
@@ -3105,6 +3119,38 @@ def test_a_restart_without_a_stored_key_resumes_the_agent_with_the_key_on_the_ca
     agent._read_answers()
     assert not agent._adopting_until and agent.report, "the agent answers: status (and FC data) again"
     assert json.loads(vault.get(ca.VAULT_KEY))["key"] == (b"s" * 16).hex(), "kept for the next start"
+
+
+def test_another_station_of_the_group_never_stops_or_takes_a_running_agent(tmp_path):
+    """Owner 2026-12-11: «а що як підключиться інший ПК з групи?» Every group station is root on the camera. Before, a
+    station that never steered replaced ANY agent there (maybe flying the drone). Now it reads whose agent it is: another
+    station's is left alone, its key cannot be read, and the pilot sees who steers."""
+    agent, shell, sock, telemetry, actions = make(tmp_path, armed=None, auto=True, vault=_vault(b"o" * 32))
+    plain = shell.run
+    shell.run = lambda c: (shell.ran.append(c) or (0, _session_file())) if c == ca.READ_SESSION else plain(c)
+    agent._ensure()
+    assert shell.ran == [ca.READ_SESSION] and not shell.files, "nothing killed, nothing written"
+    assert not agent._session and not agent.enabled
+    assert agent.foreign_for("cam") == "ПК пілота" and "інша станція («ПК пілота»)" in agent.stuckText
+    assert agent.state["level"] == "bad" and "іншої станції" in agent.agentText
+    agent._next_try = 0.0
+    agent._ensure()
+    assert shell.ran == [ca.READ_SESSION] * 2, "looked at again later, still left alone"
+    # The owning station stopped it (or the camera restarted): no session file any more → this one starts its own.
+    shell.run = lambda c: (shell.ran.append(c) or (0, "now=600\n")) if c == ca.READ_SESSION else plain(c)
+    agent._next_try = 0.0
+    agent._ensure()
+    assert agent._session and agent.foreign_for("cam") == "" and agent.stuckText == ""
+    assert "owner_name=" in shell.files[ca.SESSION][0].decode() and shell.files[ca.SESSION][1] == 0o600
+
+
+def test_a_status_only_agent_of_another_station_may_be_replaced(tmp_path):
+    """No port to steer (control=0): it cannot fly the drone, so it is no reason to leave the camera without status."""
+    agent, shell, *_ = make(tmp_path, armed=None, auto=True, vault=_vault(b"o" * 32))
+    plain = shell.run
+    shell.run = lambda c: (shell.ran.append(c) or (0, _session_file(control=0))) if c == ca.READ_SESSION else plain(c)
+    agent._ensure()
+    assert agent._session and any("start-stop-daemon" in c for c in shell.ran)
 
 
 def test_a_resume_survives_a_gui_stall_at_the_stations_start(tmp_path):
