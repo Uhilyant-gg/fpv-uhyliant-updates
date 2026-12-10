@@ -1,5 +1,5 @@
 """«Захват цілі» on the flight screen's side panel (owner 2026-12-11): the tile switches capture on/off (T), its ⚙
-sets the box's shape, size («ящик N м з 40 м» → px) and opacity with a live preview; kept by the station."""
+sets the box's shape, size («ящик N м з 40 м» → px) and opacity (no preview: the video shows it); kept by the station."""
 
 import os
 import subprocess
@@ -209,31 +209,27 @@ assert top >= 0 and top + h <= 720 + 0.5, (top, h)
 content = popup.property('contentItem')
 size = find(content, 'targetSizeText')
 assert 'ящик 1 м з 40 м' in size.property('text') and '≈14 px' in size.property('text'), size.property('text')
-mark = find(content, 'targetPreviewMark1')
-assert abs(mark.property('side') - look.pxFor(1920)) < 1e-6 and mark.property('shape') == 'corners'
-assert abs(find(content, 'targetPreviewMark3').property('side') - 3 * look.pxFor(1920)) < 1e-6
+assert find(content, 'targetPreviewMark1') is None, 'no live preview (owner 2026-12-11): the video shows it'
 QMetaObject.invokeMethod(find(content, 'targetPreset_2'), 'clicked')
 pump()
 assert look.metres == 2.0 and '≈28 px' in size.property('text'), size.property('text')
 assert find(content, 'targetPreset_2').property('highlighted')
 QMetaObject.invokeMethod(find(content, 'targetShape_circle'), 'clicked')
 pump()
-assert look.shape == 'circle' and mark.property('shape') == 'circle'
-assert find(mark, 'targetMarkOutline').property('visible') and find(mark, 'zoneBracket0') is None
+assert look.shape == 'circle' and find(content, 'targetShape_circle').property('highlighted')
 look.setOpacity(80)
 pump()
-assert abs(mark.property('markOpacity') - 0.8) < 1e-6
 QMetaObject.invokeMethod(find(content, 'targetReset'), 'clicked')
 pump()
 assert (look.shape, look.metres, look.opacity) == ('corners', 1.0, 60)
-for shape in ('frame', 'cross', 'dot', 'corners'):
-    look.setShape(shape)
-    pump()
-    assert mark.property('shape') == shape
 look.setShape('corners')
 look.setMetres(1)
 pump(20)
 if SHOT:
+    import time
+    for _ in range(10):
+        pump(5)
+        time.sleep(0.05)
     window.grabWindow().save(SHOT)
 print('OK')
 """

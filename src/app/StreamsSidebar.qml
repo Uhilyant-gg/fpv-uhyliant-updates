@@ -417,8 +417,8 @@ Rectangle {
   }
  }
 
- // The held target's box (owner 2026-12-11): capture on/off, shape, size as «a box N m at 40 m», opacity; a live
- // preview of a 1920 px wide video at its real size and enlarged. Kept by the station (targetLook).
+ // The held target's box (owner 2026-12-11): capture on/off, shape, size as «a box N m at 40 m», opacity; no preview
+ // (owner: «живий перегляд не потрібно») — a change shows on the video at once. Kept by the station (targetLook).
  readonly property bool hasLook: typeof targetLook !== "undefined" && targetLook !== null
  Popup {
   id: targetPopup
@@ -458,41 +458,6 @@ Rectangle {
     text: root.hasLook && targetLook.enabled ? "Клік (ліва кнопка) на відео захоплює ціль. T — вимкнути."
                                              : "Вимкнено: клік на відео нічого не захоплює. T — увімкнути."
     color: root.sub; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true
-   }
-   // Live preview: the same mark over a piece of a picture, as on a 1920 px wide video and three times larger.
-   RowLayout {
-    spacing: 6
-    Layout.fillWidth: true
-    Repeater {
-     model: [{ k: 1, t: "як на екрані" }, { k: 3, t: "збільшено ×3" }]
-     ColumnLayout {
-      required property var modelData
-      spacing: 2
-      Layout.fillWidth: true
-      Rectangle {
-       objectName: "targetPreview" + modelData.k
-       Layout.fillWidth: true
-       Layout.preferredHeight: 84
-       color: "#202020"; radius: 6; clip: true
-       Image {
-        // a 1920 px wide picture, enlarged k times round the target's spot
-        source: "setup-field.jpg"
-        fillMode: Image.Stretch
-        width: targetPopup.videoWidth * modelData.k; height: width * 9 / 16
-        x: parent.width / 2 - width * 0.47; y: parent.height / 2 - height * 0.37
-        smooth: true
-       }
-       TargetMark {
-        objectName: "targetPreviewMark" + modelData.k
-        side: targetPopup.px * modelData.k
-        x: (parent.width - side) / 2; y: (parent.height - side) / 2
-        shape: root.hasLook ? targetLook.shape : "corners"
-        markOpacity: root.hasLook ? targetLook.opacity / 100 : 0.6
-       }
-      }
-      Text { text: modelData.t; color: root.sub; font.pixelSize: 10; Layout.alignment: Qt.AlignHCenter }
-     }
-    }
    }
    Text { text: "Форма"; color: root.fg; font.pixelSize: 12 }
    Flow {

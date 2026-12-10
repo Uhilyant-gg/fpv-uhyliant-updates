@@ -186,6 +186,16 @@ try:
     assert abs(cx - (f.x() + 0.525 * f.width())) < 0.5 and abs(cy - (f.y() + 0.525 * f.height())) < 0.5, (cx, cy)
     assert abs(p3.x() + c3.property('width') - p0.x() - side) < 1e-6, 'the box is side wide'
     assert c0.property('width') == 4 and abs(c0.property('opacity') - 0.6) < 1e-6, 'short, semi-transparent corners'
+    # the pilot's shape (targetLook, owner 2026-12-11) is drawn on the video itself
+    for shape, part in (('frame', 'targetMarkOutline'), ('circle', 'targetMarkOutline'), ('cross', 'targetMarkCross0'),
+                        ('dot', 'targetMarkDot')):
+        marks.setProperty('shape', shape)
+        app.processEvents()
+        assert find(marks, part) is not None and find(marks, part).property('visible'), shape
+        assert find(marks, 'zoneBracket0') is None, shape
+    marks.setProperty('shape', 'corners')
+    app.processEvents()
+    c0, c3 = find(root, 'zoneBracket0'), find(root, 'zoneBracket3')
     state = find(root, 'zoneBracketsState')
     assert not state.property('visible'), 'held: no text on or beside the box'
     zone.set(searching=True)
