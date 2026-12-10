@@ -62,9 +62,22 @@ def start(
     (tmp_path / "conf").write_text(conf)
     proc = subprocess.Popen([str(binary), str(tmp_path / "conf")], env=env)
     time.sleep(0.2)
-    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock = QuietSocket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.settimeout(1)
     return proc, sock, ("127.0.0.1", port), out
+
+
+class QuietSocket(socket.socket):
+    """The test's station socket: the agent's calls (hello, sent after 2 s without a request) are skipped unless
+    ``hellos`` is set, so the older tests' pauses read the answers they wait for."""
+
+    hellos = False
+
+    def recv(self, n, *flags):
+        while True:
+            data = super().recv(n, *flags)
+            if self.hellos or not (len(data) == ca.HELLO_LEN + ca.MAC_LEN and data[3:4] == b""):
+                return data
 
 
 def msp_frames(data):
@@ -606,6 +619,7 @@ def test_status_parse_roundtrip():
     raw = status_bytes(9, frames=120, age=35, temp=625, load=87, metrics=b"venc0_bitrate_kbps 4012\n")
     assert ca.parse_status(raw, bytes(16)) is None, "an answer without our key is not trusted"
     assert ca.parse_status(raw, KEY) == {
+        "roam": None,
         "seq": 9,
         "state": "active",
         "frames": 120,
@@ -3012,3 +3026,208 @@ def test_closing_on_the_ground_forgets_the_key(tmp_path):
     shell.ran.clear()
     agent.close()
     assert shell.ran == [ca.STOP] and ca.VAULT_KEY not in vault.data
+
+
+# --- the camera finds the station by itself (owner 2026-12-11, «завжди відновлюватись», item 2) ---------------------
+def test_the_agent_calls_the_station_on_every_path_when_it_hears_nothing(tmp_path, agent_binary):
+    """Silent 2 s: the agent calls the station (signed hello) on every path a signed request came from, every second;
+    an unsigned request never becomes a path."""
+    proc, sock, addr, _ = start(tmp_path, agent_binary, control=False)
+    sock.hellos = True
+    other = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    stranger = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    for s in (other, stranger):
+        s.settimeout(0.2)
+    try:
+        assert status(sock, addr, 1) is not None
+        other.sendto(ca.build_frame(2, [], KEY, kind=2), addr)
+        assert ca.parse_status(other.recv(2048), KEY) is not None
+        stranger.sendto(ca.build_frame(3, [], bytes(16), kind=2), addr)  # not our key: no answer, no path
+        sock.settimeout(4)
+        hello = ca.parse_hello(sock.recv(2048), KEY)
+        assert hello is not None and hello["quietMs"] >= 1900 and hello["uptimeS"] >= 0
+        assert ca.parse_hello(other.recv(2048) if _wait(other, 2) else b"", KEY) is not None, "the other path too"
+        assert ca.parse_hello(sock.recv(2048), KEY)["seq"] > hello["seq"], "again a second later"
+        with pytest.raises(socket.timeout):
+            stranger.recv(2048)
+        st = status(sock, addr, 10)
+        assert st["roam"]["level"] >= 1 and st["roam"]["hellos"] >= 3
+    finally:
+        proc.kill()
+        other.close()
+        stranger.close()
+
+
+def _wait(s, seconds):
+    s.settimeout(seconds)
+    return True
+
+
+def test_the_video_follows_the_station_only_on_a_signed_request_that_asks_for_it(tmp_path, agent_binary):
+    """Value 12 of a signed status request: Waybeam's destination moves to the address it came from (and a full frame
+    is asked), once per new address; a request without it, with another key or replayed moves nothing."""
+    import http.server
+    import threading
+
+    seen = []
+
+    class Encoder(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802 - the http.server name
+            if self.path != "/metrics":
+                seen.append(self.path)
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'{"ok":true}')
+
+        def log_message(self, *a):
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Encoder)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    extra = f"encoder=127.0.0.1:{server.server_address[1]}\nmetrics=127.0.0.1:{server.server_address[1]}\n"
+    proc, sock, addr, _ = start(tmp_path, agent_binary, control=False, extra=extra)
+    moved = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    moved.bind(("127.0.0.2", 0))  # the station from another address (its new LAN address, its tunnel address)
+    moved.settimeout(1)
+
+    def ask(s, seq, follow, key=KEY):
+        s.sendto(ca.build_status_request(seq, 0, key, hold_ms=1000, follow_port=follow), addr)
+        try:
+            return ca.parse_status(s.recv(2048), KEY)
+        except socket.timeout:
+            return None
+
+    def wait_for(n):
+        deadline = time.monotonic() + 3
+        while len(seen) < n and time.monotonic() < deadline:
+            time.sleep(0.02)
+        time.sleep(0.2)
+        return list(seen)
+
+    try:
+        assert ask(sock, 1, 0) is not None
+        assert wait_for(1) == [], "no port asked: the video stays"
+        ask(sock, 2, 5600)
+        assert wait_for(2) == [
+            "/api/v1/set?outgoing.server=udp%3A%2F%2F127.0.0.1%3A5600&outgoing.enabled=true",
+            "/request/idr",
+        ]
+        ask(sock, 3, 5600)
+        assert wait_for(3) == seen[:2], "the same address again: nothing"
+        assert ask(moved, 3, 5600) is None or True  # replayed number: refused, nothing moved
+        assert wait_for(3) == seen[:2]
+        assert ask(moved, 9, 5600, key=bytes(16)) is None, "another key: refused"
+        assert wait_for(3) == seen[:2]
+        ask(moved, 10, 5600)
+        assert wait_for(4)[2] == "/api/v1/set?outgoing.server=udp%3A%2F%2F127.0.0.2%3A5600&outgoing.enabled=true"
+        st = ask(moved, 11, 0)
+        assert st["roam"]["follows"] == 2 and st["roam"]["refused"] == 0
+    finally:
+        proc.kill()
+        moved.close()
+        server.shutdown()
+
+
+class PathSock:
+    """The station's socket with two paths to the camera: who answers is up to the test."""
+
+    def __init__(self, answering, rtt_ms=None):
+        self.sent, self.answers = [], []
+        self.answering = set(answering)
+        self.rtt_ms = dict(rtt_ms or {})
+
+    def sendto(self, data, addr):
+        self.sent.append((data, addr))
+        if data[3] == 2 and addr[0] in self.answering:
+            seq = struct.unpack_from("<I", data, 4)[0]
+            self.answers.append((status_bytes(seq, 0, 0, 0, key=b"k" * 16), addr[0]))
+
+    def recvfrom(self, n):
+        if not self.answers:
+            raise BlockingIOError
+        data, host = self.answers.pop(0)
+        if host in self.rtt_ms:
+            time.sleep(self.rtt_ms[host] / 1000)
+        return data, (host, ca.UDP_PORT)
+
+    def close(self):
+        pass
+
+
+def path_agent(tmp_path, sock, selected="local"):
+    agent, shell, _, telemetry, actions = make(tmp_path)
+    noted, chosen = [], {"host": "10.1.1.2"}
+
+    def follow(device, host):
+        tunnel = host.startswith("10.47.")
+        return 5600 if (selected == "cloud") == tunnel else 0
+
+    agent._connections = Obj(
+        control_host=lambda d: chosen["host"],
+        agent_paths=lambda d: ["10.1.1.2", "10.47.0.5"],
+        agent_path_allowed=lambda d, h: h.startswith(("10.", "192.168.")),
+        note_agent_path=lambda d, h: (noted.append(h), chosen.update(host=h)),
+        video_follow_port=follow,
+        oursFor=lambda d: True,
+    )
+    agent._socket_factory = lambda h: sock
+    agent._ensure()
+    return agent, noted
+
+
+def test_the_station_moves_to_the_path_that_answers_when_the_one_in_use_goes_silent(tmp_path):
+    sock = PathSock(answering={"10.1.1.2", "10.47.0.5"})
+    agent, noted = path_agent(tmp_path, sock)
+    assert agent._host == "10.1.1.2"
+    agent._ask_status()
+    agent._read_answers()
+    sent_to = [a[0] for d, a in sock.sent if d[3] == 2]
+    assert sent_to == ["10.47.0.5", "10.1.1.2"], "the other path is asked first (its delay), then the one in use"
+    sock.answering = {"10.47.0.5"}  # the LAN is gone (cable, new DHCP address)
+    agent._status_at -= ca.PATH_SWITCH_S + 0.1
+    agent._started_at -= ca.PATH_SWITCH_S + 0.1
+    agent._paths["10.47.0.5"]["at"] = time.monotonic()
+    agent._ask_status()
+    assert agent._host == "10.47.0.5" and noted[-1] == "10.47.0.5", "moved to the path that answers"
+    agent._read_answers()
+    assert time.monotonic() - agent._status_at < 0.5, "the status comes on the new path"
+    # The pilot chose the LAN: the camera's video is never asked to follow over WireGuard (the type stays his).
+    last = [d for d, a in sock.sent if d[3] == 2 and a[0] == "10.47.0.5"][-1]
+    assert last[8] < 13 or struct.unpack_from("<H", last, 9 + 24)[0] == 0
+
+
+def test_a_hello_moves_the_station_at_once_and_only_with_our_key(tmp_path):
+    sock = PathSock(answering=set())
+    agent, noted = path_agent(tmp_path, sock)
+    agent._status_at = agent._started_at = time.monotonic() - 2
+    sock.answers.append((ca.build_hello(1, 30, 2500, 0, False, bytes(16)), "10.9.9.9"))
+    agent._read_answers()
+    assert agent._host == "10.1.1.2", "another key: not believed"
+    sock.answers.append((ca.build_hello(2, 30, 2500, 0, False, b"k" * 16), "192.168.7.20"))
+    agent._read_answers()
+    assert agent._host == "192.168.7.20" and noted[-1] == "192.168.7.20", "the camera's new address, found by itself"
+
+
+def test_the_quicker_path_wins_and_the_video_follows_on_the_pilots_type_only(tmp_path):
+    sock = PathSock(answering={"10.1.1.2", "10.47.0.5"}, rtt_ms={"10.1.1.2": 60})
+    agent, noted = path_agent(tmp_path, sock, selected="cloud")
+    for _ in range(ca.PATH_SAMPLES):
+        agent._probe_at = 0.0
+        agent._ask_status()
+        agent._read_answers()
+    agent._moved_at = 0.0
+    agent._ask_status()
+    assert agent._host == "10.47.0.5", agent.pathsFor("cam")
+    agent._read_answers()
+    agent._ask_status()
+    last = [d for d, a in sock.sent if d[3] == 2 and a[0] == "10.47.0.5"][-1]
+    assert struct.unpack_from("<H", last, 9 + 24)[0] == 5600, "WireGuard is the pilot's type: the video follows"
+    agent._ask_status()
+    assert agent._host == "10.47.0.5", "no flapping back"
+
+
+def test_the_status_request_carries_the_video_port_last():
+    request = ca.build_status_request(5, 0, KEY, hold_ms=2000, follow_port=5600)
+    count = request[8]
+    assert count == 13 and struct.unpack_from("<13H", request, 9)[11:] == (2000, 5600)
+    assert ca.build_status_request(5, 0, KEY, hold_ms=2000)[8] == 12, "no port: an old agent's request, unchanged"

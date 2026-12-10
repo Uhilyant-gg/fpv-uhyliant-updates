@@ -20,6 +20,10 @@ import push_video as pv
 import udp_probes
 
 PUSH_FRESH_S = 3.0
+# The path the camera's agent answered on last (camera_agent, owner 2026-12-11 «завжди відновлюватись»): the station's
+# other work (settings, SSH) goes that way while it is this fresh.
+AGENT_PATH_FRESH_S = 3.0
+WG_NETWORK = "10.47.0.0/16"  # wireguard_hub.NETWORK: the group's tunnel addresses
 # Read the camera on every periodic check (5 s); it never happens in flight, and the
 # SSH session stays open between reads. After a failed login wait a minute.
 INSPECT_EVERY_S = 5.0
@@ -183,6 +187,7 @@ class ConnectionsRuntime(QObject):
         # everything); only noted, nothing is joined or set up until the camera is checked as usual.
         self._selected: dict[str, str] = {d: a["chosen"] for d, a in self._addresses.items() if a.get("chosen")}
         self._statuses: dict[str, dict[str, dict]] = {}
+        self._agent_path: dict[str, tuple[str, float]] = {}  # device -> (host the agent answered on, time.monotonic())
         self._knocks = camera_journal.Knocks(clock=clock)  # our camera's SSH port knocked only when its agent is silent
         self._in_flight: set[tuple[str, str]] = set()
         self._probed.connect(self._apply_probe)
@@ -334,6 +339,11 @@ class ConnectionsRuntime(QObject):
 
         statuses = self._statuses.get(device_id, {})
         selected = self._selected.get(device_id)
+        # The path the camera's agent answers on right now wins (it is proven, the probes below are seconds old):
+        # after a change of address the station follows the camera at once.
+        host, at = self._agent_path.get(device_id, ("", -1e9))
+        if host and time.monotonic() - at <= AGENT_PATH_FRESH_S and self.agent_path_allowed(device_id, host):
+            return host
         if selected == "starlink" and statuses.get("starlink", {}).get("state") == "available":
             # «IPv6» chosen for our firmware (owner, 2026-12-08): the agent and the settings go to the camera's own
             # IPv6 address (key-only SSH, the agent's frames signed with a key).
@@ -351,6 +361,62 @@ class ConnectionsRuntime(QObject):
                 if private:
                     return host
         return ""
+
+    # --- the camera's agent finds its way (owner 2026-12-11, «камера сама знаходить станцію») ---------------------
+    def note_agent_path(self, device_id, host):
+        """camera_agent: its agent answered (or was moved) on this path."""
+        if device_id and host:
+            self._agent_path[device_id] = (str(host), time.monotonic())
+
+    def agent_path_allowed(self, device_id, host) -> bool:
+        """A path the station may talk to the camera's agent on: its own networks (private IPv4: the LAN, WireGuard),
+        or the camera's global IPv6 only when the pilot chose «IPv6». Never the open IPv4 internet."""
+        import ipaddress
+
+        try:
+            address = ipaddress.ip_address(str(host or "").split("%", 1)[0])
+        except ValueError:
+            return False
+        if address.version == 4:
+            return address.is_private and not address.is_loopback and not address.is_unspecified
+        return self._selected.get(device_id) == "starlink" and address.is_global
+
+    def agent_paths(self, device_id) -> list:
+        """Every way to the camera's agent the station knows: the pilot's own type first, then the LAN and WireGuard
+        (and the camera's IPv6 with «IPv6»). Whether it works is what the agent's answers say, not a TCP probe."""
+        hosts = []
+        selected = self._selected.get(device_id)
+        for kind in ([selected] if selected in ("local", "cloud", "starlink") else []) + ["local", "cloud", "starlink"]:
+            try:
+                host = self._host(device_id, kind)
+            except Exception:  # noqa: BLE001 - that way is not set up
+                host = ""
+            if host and host not in hosts and self.agent_path_allowed(device_id, host):
+                hosts.append(host)
+        return hosts
+
+    def video_follow_port(self, device_id, host) -> int:
+        """The video's port when the camera may move its video to the address the station talks to it from on this
+        path: only a path of the pilot's own type (LAN / WireGuard / IPv6), never «Адреса станції» (its public address
+        is not where the requests come from). 0 = the video stays where it is."""
+        import ipaddress
+
+        selected = self._selected.get(device_id, "local")
+        port = self.pushPortFor(device_id)
+        if not port or not self._pushes(device_id):
+            return 0
+        try:
+            address = ipaddress.ip_address(str(host or "").split("%", 1)[0])
+        except ValueError:
+            return 0
+        tunnel = address.version == 4 and address in ipaddress.ip_network(WG_NETWORK)
+        if selected == "cloud":
+            return port if tunnel and self._wg(device_id) else 0
+        if selected == "starlink":
+            return port if address.version == 6 and address.is_global else 0
+        if selected == "local":
+            return port if address.version == 4 and address.is_private and not tunnel else 0
+        return 0
 
     @Slot(str)
     def probeSelected(self, device_id):

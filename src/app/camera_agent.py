@@ -75,6 +75,20 @@ import rc_readback
 from json_store import read_json
 
 UDP_PORT = 5770
+# The station's own port for the agent (owner 2026-12-11, «камера сама знаходить станцію»): the agent answers to it and,
+# when it hears nothing, calls it there (hello, below), so a station started again on this PC hears the camera at once.
+# Busy (another program) = any free port, as before.
+STATION_PORT = 5769
+# Paths to the camera (LAN, WireGuard, IPv6): the one in use silent this long = the others are asked too, every status
+# request; anyway each of them is asked every PATH_PROBE_S to measure its delay.
+PATH_SILENT_S = 1.0
+PATH_SWITCH_S = 1.5  # the one in use silent this long and another answered (or the camera called from it): moved there
+PATH_FRESH_S = 1.0  # «answered» above: within this long
+PATH_PROBE_S = 5.0
+PATH_SAMPLES = 3  # a quicker path wins on the median of its last delays...
+PATH_FASTER_MS = 15  # ...when it is this much quicker
+PATH_FASTER_PART = 0.3  # ...and this part of the delay in use
+PATH_HOLD_S = 10.0  # after a move for speed, no other move for speed this long (never flaps)
 # 2: HMAC-SHA256 tag instead of the key; 3: status with the camera's health and /metrics; 4: copies of control
 # frames, spares for the video (the percent in the status request, their counts in the answer); 5: the flight
 # controller's data through the agent (type 0x84), MSP questions (type 4)
@@ -171,6 +185,7 @@ def build_status_request(
     control: bool = False,
     video: dict | None = None,
     hold_ms: int | None = None,
+    follow_port: int = 0,
 ) -> bytes:
     """A status request: the spares for the video in % (0 = none), whether the flight controller's data are wanted
     (bit 0) and, for an agent started with control=2, whether the controls are on (bit 1). With ``video`` (the presets
@@ -179,6 +194,8 @@ def build_status_request(
     0xFFFF, flags: bit 0 measured, bit 1 the video is lost) and the pilot's own kbps, fps, width, height."""
     pct = max(0, min(50, int(fec_pct)))
     flags = (1 if fc_data else 0) | (2 if control else 0)
+    if follow_port and hold_ms is None:
+        hold_ms = int(HOLD_DEFAULT_S * 1000)  # value 12 comes after the hold time
     values = [pct, flags]
     if video is None and hold_ms is not None:
         video = {"number": 0}
@@ -197,6 +214,9 @@ def build_status_request(
         values += [0] * (4 - len(own[:4]))
     if hold_ms is not None:
         values.append(_u16(hold_ms, 0, int(HOLD_MAX_S * 1000)))
+    if follow_port:
+        # (value 12, agents with «uh_roam») the camera's video goes to the address this request comes from, this port.
+        values.append(_u16(follow_port, 0, 0xFFFF))
     body = b"UH" + bytes([VERSION, 2]) + struct.pack(f"<IB{len(values)}H", seq & 0xFFFFFFFF, len(values), *values)
     return body + mac(key, body)
 
@@ -381,6 +401,51 @@ def _video_block(data: bytes, at: int) -> dict:
     }
 
 
+HELLO_LEN = 18
+
+
+def _median(values) -> float:
+    ordered = sorted(values)
+    return float(ordered[len(ordered) // 2]) if ordered else 0.0
+
+
+def flight_recorder_mod():
+    """flight_recorder, imported late (it is optional in tests); None when missing."""
+    try:
+        import flight_recorder
+
+        return flight_recorder
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def build_hello(seq: int, uptime_s: int, quiet_ms: int | None, state: int, control: bool, key: bytes) -> bytes:
+    """The agent's call to the station (type 0x86, tests; the agent makes it itself)."""
+    quiet = 0xFFFFFFFF if quiet_ms is None else max(0, min(0xFFFFFFFE, int(quiet_ms)))
+    body = b"UH" + bytes([VERSION, 0x86]) + struct.pack("<IIIBB", seq, uptime_s, quiet, state, int(control))
+    return body + mac(key, body)
+
+
+def parse_hello(data: bytes, key: bytes) -> dict | None:
+    """The agent calls the station (it heard nothing from it for 2 s, or keeps a path open): signed with the session
+    key, so only this station's agent is believed. None = not a hello or not ours."""
+    if len(data) != HELLO_LEN + MAC_LEN or data[:2] != b"UH" or data[2] != VERSION or data[3] != 0x86:
+        return None
+    if not key or not hmac.compare_digest(mac(key, data[:HELLO_LEN]), data[HELLO_LEN:]):
+        return None
+    seq, uptime, quiet, state, control = struct.unpack_from("<IIIBB", data, 4)
+    return {
+        "seq": seq,
+        "uptimeS": uptime,
+        "quietMs": None if quiet == 0xFFFFFFFF else quiet,
+        "state": STATES.get(state, "idle"),
+        "control": bool(control),
+    }
+
+
+_ROAM_LINE = re.compile(r"^uh_roam (\d+) (\d+) (\d+) (\d+)$", re.M)
+
+
 def parse_status(data: bytes, key: bytes) -> dict | None:
     if len(data) < STATUS_HEAD + MAC_LEN or data[:2] != b"UH" or data[2] != VERSION or data[3] != 0x82:
         return None
@@ -397,7 +462,19 @@ def parse_status(data: bytes, key: bytes) -> dict | None:
     fc_flags, fc_bytes, fc_packets, fc_asks, fc_refused = struct.unpack_from("<BIIII", data, 44)
     metrics = data[STATUS_HEAD : STATUS_HEAD + mlen].decode("utf-8", "replace")
     busy = _CPU_LINE.search(metrics)
+    roam = _ROAM_LINE.search(metrics)
     return {
+        # The agent calls the station when it is quiet and moves the video to it (value 12): its counts, or None.
+        "roam": (
+            {
+                "level": int(roam.group(1)),
+                "follows": int(roam.group(2)),
+                "hellos": int(roam.group(3)),
+                "refused": int(roam.group(4)),
+            }
+            if roam
+            else None
+        ),
         "seq": seq,
         "state": STATES.get(state, "idle"),
         "frames": frames,
@@ -744,8 +821,13 @@ class CameraAgent(QObject):
         self._sock = None
         self._status: dict = {}
         self._status_at = 0.0
-        self._pings: dict[int, tuple] = {}  # seq -> (asked at, frames sent by then)
+        self._pings: dict[int, tuple] = {}  # seq -> (asked at, frames sent by then, the path asked)
         self._rtt_ms = None
+        # The paths to the camera the agent answered on (or called the station from): host -> {"rtt": [ms...],
+        # "at": last answer, "hello": last call}; owner 2026-12-11, «завжди відновлюватись»: whichever works, quickest.
+        self._paths: dict[str, dict] = {}
+        self._probe_at = 0.0
+        self._moved_at = 0.0  # the last move to a quicker path
         self._sent: list = []
         self._judge = rc_readback.TakesJudge()  # does the flight controller take them (its read-back, over time)
         self._sent_count = 0  # control frames sent this session
@@ -1582,6 +1664,10 @@ class CameraAgent(QObject):
         family = socket.AF_INET6 if ":" in host else socket.AF_INET
         sock = socket.socket(family, socket.SOCK_DGRAM)
         sock.setblocking(False)
+        try:  # the agent calls the station back on this port (hello): the same after the station starts again
+            sock.bind(("::" if family == socket.AF_INET6 else "0.0.0.0", STATION_PORT))
+        except OSError:
+            pass  # busy: any free port, as before (the camera then finds the station only by its requests)
         try:  # the flight controller's data wait here while the GUI thread is busy
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1 << 20)
         except OSError:
@@ -1620,6 +1706,7 @@ class CameraAgent(QObject):
         self._live = False
         self._session = False
         self._key = b""
+        self._paths = {}
         self._sent = []
         self._judge.reset()
         self._sent_count = 0
@@ -1702,16 +1789,22 @@ class CameraAgent(QObject):
         if self._sock is None:
             return
         self._judge_read()
+        self._choose_path()
+        video = self._video_request()
+        # The other paths first (a quicker one's answer comes before the one in use: never a later number that makes
+        # the request in use «old» on the agent).
+        self._probe_paths(video)
         self._seq += 1
-        self._pings[self._seq] = (time.monotonic(), self._sent_count)
+        self._pings[self._seq] = (time.monotonic(), self._sent_count, self._host)
         request = build_status_request(
             self._seq,
             self._fec_pct,
             self._key,
             fc_data=self._fc_on,
             control=self._enabled and self._live,
-            video=self._video_request(),
+            video=video,
             hold_ms=self.hold_ms(),
+            follow_port=self._follow_port(self._host),
         )
         try:
             self._sock.sendto(request, (self._host, UDP_PORT))
@@ -1722,12 +1815,27 @@ class CameraAgent(QObject):
         self._auto()
         self.changed.emit()
 
+    def _recv(self):
+        """(data, the address it came from) or None; a test socket without recvfrom = the path in use."""
+        recvfrom = getattr(self._sock, "recvfrom", None)
+        if not callable(recvfrom):
+            return self._sock.recv(2048), self._host
+        data, source = recvfrom(2048)
+        host = str(source[0] if isinstance(source, tuple) else source or "")
+        if host.startswith("::ffff:"):
+            host = host[7:]
+        return data, host.split("%", 1)[0] or self._host
+
     def _read_answers(self):
         while self._sock is not None:
             try:
-                data = self._sock.recv(2048)
+                data, source = self._recv()
             except (BlockingIOError, OSError):
                 break
+            hello = parse_hello(data, self._key)
+            if hello is not None:
+                self._heard_hello(source, hello)
+                continue
             piece = parse_fc_data(data, self._key)
             if piece is not None:
                 self._fc_take(*piece)
@@ -1741,8 +1849,12 @@ class CameraAgent(QObject):
                 continue
             asked = self._pings.pop(status["seq"], None)
             if asked is not None:
-                at, sent = asked
-                self._rtt_ms = round((time.monotonic() - at) * 1000)
+                at, sent, path = asked
+                rtt = round((time.monotonic() - at) * 1000)
+                self._path_answered(path or source, rtt)
+                if path and path != self._host:
+                    continue  # a probe of another path: its delay only (the one in use gives the status)
+                self._rtt_ms = rtt
                 if self._counts and status["frames"] < self._counts[-1][1]:
                     self._counts = []  # the agent started again: its count began from zero
                 self._counts = (self._counts + [(sent, status["frames"])])[-LOSS_WINDOW:]
@@ -1773,6 +1885,154 @@ class CameraAgent(QObject):
                     pass
         cutoff = time.monotonic() - 10
         self._pings = {k: v for k, v in self._pings.items() if v[0] > cutoff}
+
+    # --- whichever path works, the quickest (owner 2026-12-11, «камера сама знаходить станцію») ---------------------
+    def _path(self, host) -> dict:
+        return self._paths.setdefault(host, {"rtt": [], "at": 0.0, "hello": 0.0})
+
+    def _path_answered(self, host, rtt):
+        if not host:
+            return
+        path = self._path(host)
+        path["at"] = time.monotonic()
+        path["rtt"] = (path["rtt"] + [rtt])[-PATH_SAMPLES:]
+        note = getattr(self._connections, "note_agent_path", None)
+        if callable(note) and host == self._host and self._device:
+            note(self._device, host)  # the station's other work (settings, SSH) goes this way too
+
+    def _heard_hello(self, host, hello):
+        """The camera called: it heard nothing from the station for a while (or keeps this path open). The path it
+        called from works camera → station; the station moves there at once when the one in use is silent."""
+        if not host or not self._session:
+            return
+        self._path(host)["hello"] = time.monotonic()
+        if host != self._host and self._silent_for() >= PATH_SILENT_S and self._path_allowed(host):
+            self._move_to(host, "камера сама знайшла станцію")
+
+    def _silent_for(self) -> float:
+        heard = max(self._status_at, self._started_at)
+        return time.monotonic() - heard
+
+    def _path_candidates(self) -> list:
+        """Every way to the camera the station may use: the connections' (LAN, WireGuard, the IPv6 the pilot chose) and
+        the addresses the camera called from; only the station's own networks (never the open internet)."""
+        hosts = []
+        listed = getattr(self._connections, "agent_paths", None)
+        if callable(listed) and self._device:
+            try:
+                hosts = [str(h) for h in listed(self._device) if h]
+            except Exception:  # noqa: BLE001 - only the path in use then
+                hosts = []
+        hosts += [h for h in self._paths if h not in hosts and self._path_allowed(h)]
+        return [h for h in hosts if h != self._host and (":" in h) == (":" in self._host)]
+
+    def _path_allowed(self, host) -> bool:
+        allowed = getattr(self._connections, "agent_path_allowed", None)
+        if callable(allowed) and self._device:
+            try:
+                return bool(allowed(self._device, host))
+            except Exception:  # noqa: BLE001 - unknown = no
+                return False
+        return False
+
+    def _probe_paths(self, video):
+        """The other paths get a status request too: every request while the one in use is silent, else every
+        PATH_PROBE_S (their delay). Same flags as the one in use (never switches the controls or the FC's data off),
+        never the video's port (the pilot's type is never changed by a probe)."""
+        if not self._session or self._sock is None or not self._key:
+            return
+        now = time.monotonic()
+        if self._silent_for() < PATH_SILENT_S and now - self._probe_at < PATH_PROBE_S:
+            return
+        others = self._path_candidates()
+        if not others:
+            return
+        self._probe_at = now
+        for host in others:
+            self._seq += 1
+            self._pings[self._seq] = (now, self._sent_count, host)
+            request = build_status_request(
+                self._seq,
+                self._fec_pct,
+                self._key,
+                fc_data=self._fc_on,
+                control=self._enabled and self._live,
+                video=video,
+                hold_ms=self.hold_ms(),
+            )
+            try:
+                self._sock.sendto(request, (host, UDP_PORT))
+            except OSError:
+                pass
+
+    def _choose_path(self):
+        """The one in use silent and another answered (or the camera called from it): moved there at once. Both
+        answer: the clearly quicker one (median of its last delays), at most once per PATH_HOLD_S."""
+        if not self._session:
+            return
+        now = time.monotonic()
+        fresh = {
+            h: p
+            for h, p in self._paths.items()
+            if h != self._host
+            and (now - p["at"] <= PATH_FRESH_S or now - p["hello"] <= PATH_FRESH_S)
+            and (":" in h) == (":" in self._host)
+            and self._path_allowed(h)
+        }
+        if not fresh:
+            return
+        if self._silent_for() >= PATH_SWITCH_S:
+            best = min(fresh, key=lambda h: _median(fresh[h]["rtt"]) if fresh[h]["rtt"] else 1e9)
+            self._move_to(best, "шлях до камери змінився")
+            return
+        mine = self._paths.get(self._host, {}).get("rtt") or []
+        if len(mine) < PATH_SAMPLES or now - self._moved_at < PATH_HOLD_S:
+            return
+        ours = _median(mine)
+        quick = {h: _median(p["rtt"]) for h, p in fresh.items() if len(p["rtt"]) >= PATH_SAMPLES}
+        if not quick:
+            return
+        best = min(quick, key=quick.get)
+        if quick[best] <= ours - max(PATH_FASTER_MS, ours * PATH_FASTER_PART):
+            self._moved_at = now
+            self._move_to(best, f"швидший шлях до камери ({quick[best]:.0f} мс замість {ours:.0f})")
+
+    def _move_to(self, host, why):
+        """The same session (key, count) goes on over another path; the agent answers wherever a signed request
+        comes from, and the video follows only on the pilot's own type (_follow_port)."""
+        if not host or host == self._host:
+            return
+        old = self._host
+        self._host = host
+        self._status_at = max(self._status_at, time.monotonic() - PATH_SILENT_S)  # one quiet second to answer
+        note = getattr(self._connections, "note_agent_path", None)
+        if callable(note) and self._device:
+            note(self._device, host)
+        camera_journal.note(host, f"агент: {why} ({old} → {host})", "так")
+        recorder = getattr(flight_recorder_mod(), "event", None)
+        if callable(recorder):
+            recorder("agent-path", why, old=old, new=host)
+        self.changed.emit()
+
+    def _follow_port(self, host) -> int:
+        """The video's port when the camera's video should follow the station to the address this request comes
+        from: only on the path of the pilot's own type (LAN, WireGuard, IPv6), never «Адреса станції»."""
+        follow = getattr(self._connections, "video_follow_port", None)
+        if not callable(follow) or not self._device or not self._runs_ours(self._device):
+            return 0
+        try:
+            return int(follow(self._device, host) or 0)
+        except Exception:  # noqa: BLE001 - not known = never moved
+            return 0
+
+    def pathsFor(self, device_id) -> dict:
+        """The paths to the camera and their last delays (Зв’язок / tests)."""
+        if device_id != self._device:
+            return {}
+        return {
+            h: {"rttMs": _median(p["rtt"]) if p["rtt"] else None, "inUse": h == self._host}
+            for h, p in self._paths.items()
+        }
 
     # --- the camera's encoder through the agent (our own firmware) ---------------------------
     def _answering(self, host) -> bool:
