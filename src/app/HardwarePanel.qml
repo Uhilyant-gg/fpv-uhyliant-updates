@@ -232,8 +232,10 @@ Item {
     order: 0
     objectName: "hardwareCamera"
     title: "Кам 1"
-    value: check.setup ? "дрона немає · налаштування екрана" : (linkMonitor.lost ? "немає кадрів " + linkMonitor.lostSeconds + " с · відновлюю" : root.videoValue2())
-    detail: [root.facts.summary || devicesModel.activeName || "", root.videoDetail()].filter(function(p) { return p }).join(" · ")
+    // Fewer frames than set (real SSC30KQ 2026-12-10: 5 instead of 30): the reason in place of the figures, which unfold.
+    readonly property string fpsNote: typeof videoPresets !== "undefined" && videoPresets !== null && videoPresets.fpsNote ? videoPresets.fpsNote : ""
+    value: check.setup ? "дрона немає · налаштування екрана" : (linkMonitor.lost ? "немає кадрів " + linkMonitor.lostSeconds + " с · відновлюю" : (fpsNote || root.videoValue2()))
+    detail: [fpsNote ? root.videoValue2() : "", root.facts.summary || devicesModel.activeName || "", root.videoDetail()].filter(function(p) { return p }).join(" · ")
     dot: root.dotOf(check.camera)
    }
    // Every other stream of the camera (Кам 2: the thermal camera on its USB capture card...).

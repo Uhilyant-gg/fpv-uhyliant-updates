@@ -44,6 +44,7 @@ HELP = """Команди:
   ніч                          перемкнути нічний режим
   usb yuyv | mjpg | вимк       USB-камера в роз’ємі камери (наша прошивка: картинка в картинці); mjpg — непідходяща
   сенсор 30 | вимк             найбільше кадрів, які дає сенсор (Waybeam урізає video0.fps до цього; як SSC30KQ)
+  сенсор повільно 5 | вимк     сенсор дає стільки кадрів, хоч задано більше (SSC30KQ 2026-12-10: 5 замість 30)
   кодер відмовляє 1000 | 0     кодер SigmaStar не бере бітрейт нижче 1000: наш Waybeam іде на 1000 і пише /tmp/uhvenc-floor
   сценарій                     список сценаріїв (політ, втрати, failsafe…; їх вмикає й панель «Сценарії» станції)
   сценарій flight [вимк]       увімкнути / вимкнути сценарій; «сценарій усі вимк» — вимкнути всі
@@ -109,6 +110,11 @@ def command(camera, line: str) -> str:
         below = int(words[2]) if words[2].isdigit() else 0
         camera.encoder.refuse_below = below if camera.encoder else 0
         return f"Кодер не бере бітрейт нижче {below} кбіт/с" if below else "Кодер бере будь-який бітрейт"
+    if head in ("сенсор", "sensor") and len(words) > 2 and words[1] in ("повільно", "slow"):
+        slow = int(words[2]) if words[2].isdigit() and 1 <= int(words[2]) <= 240 else 0
+        if camera.encoder:
+            camera.encoder.sensor_slow = slow
+        return f"Сенсор сповільнився: {slow} к/с, хоч задано більше" if slow else "Сенсор на своїй частоті"
     if head in ("сенсор", "sensor"):
         top = words[1] if len(words) > 1 else ""
         camera.sensor_fps = int(top) if top.isdigit() and 1 <= int(top) <= 240 else 0

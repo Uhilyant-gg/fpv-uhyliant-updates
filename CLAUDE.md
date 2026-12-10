@@ -154,6 +154,19 @@
   else set in ONE open (calm camera, once per PORT a boot). While the agent answers the SSH reader never logs in (data
   wait for the agent; camera_agent puts the port in when its report says calm; «once» only after a camera restart).
   fc-link's reader command is in camera_journal. Virtual camera still acts as an older image (no uh-uart-boot).
+- REAL FRAMES A SECOND (real SSC30KQ 2026-12-10 on «Максимум»: 5 fps at 1.1 Mbit/s for minutes after a watchdog reboot,
+  kernel «AeInit Init Fps = 5», mi_venc Fps_1s 4.99, while Waybeam's video0.fps, fps/live and isp_fps said 30; NOT
+  released, NOT verified on hardware): Waybeam set the SENSOR from the saved video0.fps at its start (a start at 5/10 fps
+  stuck: live fps changes never touch the sensor). Firmware PR fpv-uhyliant-firmware#35 → image v0.2.15 (to pin): the
+  sensor always starts at its mode's most; uh_fps watcher (1 s) kicks the sensor back (MI_SNR_SetFps) and sizes the intra
+  refresh to the frames really delivered (≥6 frames a wave), /tmp/uhfps. Agent: reads /proc/mi_modules (mi_venc0 Fps_1s,
+  mi_sensor0 fps) + /tmp/uhfps, line «uh_fps real×10 sensor want reason fixes» after the /metrics lines (no protocol
+  change); 3 s low → reason: sensor-fixing / sensor-stuck (older image) / encoder (the agent re-binds video0.fps
+  want−1→want live, ≤2 per rate, never a Waybeam restart). Station: camera_agent «fps» (realFps…), «Обладнання» → «Кам 1»
+  amber «камера: 5 к/с замість 30» + reason, the bar's preset label and the camera's health line show the real frames.
+  Virtual camera: console `сенсор повільно 5`, e2e step. Test day: Fps_1s/fps columns on the SSC30KQ, the kick, IR rows at
+  10 fps. Changelog line: «Станція показує, скільки кадрів камера дає насправді, і чому менше; прошивка Uhiles 0.2.15
+  завжди запускає сенсор на повній частоті й сама повертає її.»
 - SMEAR WITH 0 % LOSS (owner 2026-12-09 18:08, 2.1.1, «Мінімум» ~1 Mbit/s; NOT released): packets were lost INSIDE
   the PC: rtp_relay forwards to FFmpeg over loopback UDP, FFmpeg's own receive buffer is 384 KB, the station froze
   up to 2.4 s (recorder guiLagMs/decodeMaxMs) → Windows dropped packets nobody counted, the decoder lost its

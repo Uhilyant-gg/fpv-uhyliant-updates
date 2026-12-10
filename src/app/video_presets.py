@@ -472,7 +472,8 @@ class VideoPresetsRuntime(QObject):
     @staticmethod
     def _brief(video):
         text = f"{mbps(real_kbps(video))} Мбіт/с"
-        return text + (f" · {video['fps']} к/с" if video.get("fps") else "")
+        fps = round(video["realFps"]) if fps_low(video) else video.get("fps")  # the truth when the camera gives fewer
+        return text + (f" · {fps} к/с" if fps else "")
 
     @Property("QVariantList", notify=changed)
     def slots(self):
@@ -514,7 +515,18 @@ class VideoPresetsRuntime(QObject):
         real = real_kbps(video) if video.get("known") and video.get("number") == number_of(key) else 0
         if real > kbps:  # the camera cannot go this low: say what it really sends
             text += f" (камера шле {mbps(real)} Мбіт/с)"
+        if fps_low(video):
+            text += f" · {round(video['realFps'])} к/с"
         return text
+
+    @Property(str, notify=changed)
+    def fpsNote(self):
+        """Why the camera gives fewer frames than set, "" when it gives them all («Обладнання» → «Кам 1»)."""
+        return fps_note(self._video()) if self._device_id() else ""
+
+    @Property(str, notify=changed)
+    def fpsBrief(self):
+        return fps_brief(self._video()) if self._device_id() else ""
 
     @Property(bool, notify=changed)
     def auto(self):
@@ -944,6 +956,32 @@ def real_kbps(video) -> int:
     """What the camera really sends for the video, from its agent's block: the pilot's bitrate, or the encoder's own
     when that is higher — Waybeam never runs below 1000 kbit/s (drone test 2026-12-09: «0,5 Мбіт/с», 1.0–1.2 sent)."""
     return max(int(video.get("bitrateKbps") or 0), int(video.get("encoderKbps") or 0))
+
+
+def fps_low(video) -> bool:
+    """The camera gives clearly fewer frames than it was set to (its agent said so after 3 s; agents from 2026-12-10)."""
+    return bool(video.get("fpsReason")) and video.get("realFps") is not None and bool(video.get("wantFps"))
+
+
+FPS_WHY = {
+    "sensor-fixing": "сенсор сповільнився — камера сама повертає його частоту",
+    "sensor-stuck": "сенсор сповільнився — допоможе оновлення прошивки камери або її перезапуск на землі",
+    "encoder": "кодер віддає менше кадрів — камера перепідключає його",
+}
+
+
+def fps_note(video) -> str:
+    """«камера дає 5 к/с замість 30: сенсор сповільнився — …»; "" while the frames are as set (or not known)."""
+    if not fps_low(video):
+        return ""
+    head = f"камера дає {round(video['realFps'])} к/с замість {video['wantFps']}"
+    why = FPS_WHY.get(video["fpsReason"], "")
+    return f"{head}: {why}" if why else head
+
+
+def fps_brief(video) -> str:
+    """For the flight bar, ≤26 characters: «камера: 5 к/с замість 30»."""
+    return f"камера: {round(video['realFps'])} к/с замість {video['wantFps']}" if fps_low(video) else ""
 
 
 def mbps(kbps) -> str:

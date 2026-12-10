@@ -776,3 +776,23 @@ def test_waybeam_never_runs_under_its_floor(tmp_path):
     assert seen.read_text().strip() == "1000" and old.running_kbps() == 1000, "refused: the old floor, said so"
     old.set("video0.bitrate", "2048")
     assert old.running_kbps() == 2048
+
+
+def test_the_frames_really_delivered_are_written_like_sigmastars_proc(tmp_path):
+    """The agent reads the delivered frames from /proc/mi_modules (real SSC30KQ 2026-12-10: 5 fps while Waybeam's API
+    said 30): the virtual camera writes the same lines where the agent's config points, and slows its sensor down."""
+    from virtual_camera import waybeam
+
+    config = tmp_path / "waybeam.json"
+    config.write_text('{"video0": {"fps": 30, "bitrate": 2048, "size": "1280x720"}}')
+    mi, uhfps = tmp_path / "mi", tmp_path / "uhfps"
+    enc = waybeam.Encoder(config, lambda: 30, mi_dir=mi, uhfps_file=uhfps)
+    enc.publish_fps()
+    venc = (mi / "mi_venc" / "mi_venc0").read_text()
+    assert "Fps_1s" in venc and "30.00" in venc
+    assert (mi / "mi_sensor" / "mi_sensor0").read_text().split("\n")[1].split()[2] == "30"
+    assert uhfps.read_text().startswith("sensor 30 30 kicks 0")
+    enc.sensor_slow = 5
+    enc.publish_fps()
+    assert enc.delivered() == (5.0, 5) and "5.00" in (mi / "mi_venc" / "mi_venc0").read_text()
+    assert uhfps.read_text().startswith("sensor 5 30 kicks 1"), "the watcher tries to put it back"

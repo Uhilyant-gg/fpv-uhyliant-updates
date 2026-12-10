@@ -488,6 +488,25 @@ def run_ours_presets(t, devices, connections, agent):
         (pump(0), encoder()),
     )
     t.admin.cmd("сенсор вимк")
+    # The owner's SSC30KQ (2026-12-10): 5 frames for minutes after a watchdog reboot while Waybeam's API said 30.
+    # The agent reads the frames really delivered; the station says how many and why.
+    presets.choose("6")
+    t.wait(lambda: pump(0.5).get("number") == 6 and pump(0).get("realFps") == 30.0, 8, 0.1)
+    t.admin.cmd("сенсор повільно 5")
+    slow = t.wait(lambda: pump(0.5).get("fpsReason") == "sensor-fixing", 10, 0.1)
+    presets._look()
+    t.check(
+        "сенсор сповільнився до 5 к/с: станція показує 5 замість 30 і причину",
+        slow
+        and pump(0).get("realFps") == 5.0
+        and presets.fpsBrief == "камера: 5 к/с замість 30"
+        and "сенсор сповільнився" in presets.fpsNote,
+        (pump(0), presets.fpsNote),
+    )
+    t.admin.cmd("сенсор повільно вимк")
+    back = t.wait(lambda: not pump(0.5).get("fpsReason") and pump(0).get("realFps") == 30.0, 10, 0.1)
+    presets._look()
+    t.check("сенсор знову дає 30 к/с: попередження зникло", back and presets.fpsNote == "", pump(0))
 
 
 def run_ours(t, host):

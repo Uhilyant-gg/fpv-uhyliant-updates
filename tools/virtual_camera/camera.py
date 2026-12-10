@@ -303,6 +303,8 @@ class VirtualCamera:
             },
             "encoder": self.encoder.snapshot() if self.ours and self.encoder else None,
             "liveFps": self.encoder.live_fps() if self.ours and self.encoder else None,
+            # The frames SigmaStar's /proc says are delivered (console `сенсор повільно N`).
+            "deliveredFps": self.encoder.delivered()[0] if self.ours and self.encoder else None,
             # What the encoder really sends at (never under Waybeam's floor), and that floor.
             "runningKbps": self.encoder.running_kbps() if self.ours and self.encoder else None,
             "floorKbps": self.encoder.floor() if self.ours and self.encoder else None,
@@ -398,6 +400,8 @@ class VirtualCamera:
                 floor_file=rootfs.inside(self.root, waybeam.FLOOR_FILE),
                 seen_file=rootfs.inside(self.root, waybeam.SEEN_FILE),
                 start_flag=rootfs.inside(self.root, waybeam.START_FLAG),
+                mi_dir=rootfs.inside(self.root, waybeam.MI_DIR),
+                uhfps_file=rootfs.inside(self.root, waybeam.UHFPS_FILE),
             )
             if self.ours
             else None
@@ -648,6 +652,7 @@ class VirtualCamera:
         seen_start = None
         while not self._watch_stop.wait(0.3):
             if self.encoder:
+                self.encoder.publish_fps()
                 try:
                     stamp = started.stat().st_mtime_ns
                 except OSError:

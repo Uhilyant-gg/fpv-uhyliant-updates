@@ -336,6 +336,7 @@ case " $* " in
     umask 077
     sed 's/^udp=.*/udp={AGENT_UDP_INSIDE}/' "$conf" > /tmp/.vcam-agent.conf
     grep -q '^udp=' /tmp/.vcam-agent.conf || echo udp={AGENT_UDP_INSIDE} >> /tmp/.vcam-agent.conf
+    echo mi_proc=/tmp/.vcam-mi >> /tmp/.vcam-agent.conf  # waybeam.MI_DIR: /proc here is this computer's
     /bin/busybox start-stop-daemon -S -b -q -x {AGENT_PATH} -- /tmp/.vcam-agent.conf
     rc=$?
     (sleep 2; rm -f /tmp/.vcam-agent.conf) >/dev/null 2>&1 &
