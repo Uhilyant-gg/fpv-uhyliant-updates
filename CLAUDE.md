@@ -491,7 +491,13 @@
   bridge, sent 0.12 s ahead; the camera extrapolates ≤0.3 s); the camera moves the window aside from the target and the
   USB picture by itself; USB first: «usb-swap»/«usb-priority»/no overlay → the station's own zone window opens by itself
   (extra_windows.zone_elsewhere; an image without the zone = as before). Tracker never matches inside the camera's
-  window (mask). e2e 10d++++. LEFT: agent type 6 (target at frame rate over UDP 5771, uhagent.c + camera_agent.py,
+  window (mask). e2e 10d++++. BLACK WINDOW on the owner's drone (2026-12-10, 2.1.9 + 0.2.14; fixed in firmware PR
+  fpv-uhyliant-firmware#41 → image v0.2.16, to pin; NOT verified on hardware): port1 frames were read by MI_SYS_Mmap per
+  plane, the kernel refused every chroma map (logread «MI_SYS_IMPL_Mmap») → nothing drawn; the RGN canvas was taken and
+  not given back on that path, then quick resizes → CPU MMU faults (ClientId 0x70) and Waybeam died (not restarted).
+  Now uh_zone_planes reads through GetBuf's own mapping (pVirAddr), canvas always given back, 2 s without a picture =
+  window off «no-picture» → the station's own zone window (camera_zone PROBLEMS); status pics/picErr. uh_pip's tap had
+  the same mapping. Follow-up: nobody restarts Waybeam when it dies. LEFT: agent type 6 (target at frame rate over UDP 5771, uhagent.c + camera_agent.py,
   after the 2.1.4 fixes) and the firmware pin. Test day: the detail at 4–8×, CPU/MMA with the USB picture too.
   Changelog line: «Зона тепер у самому відео: камера вирізає вибране місце з повної роздільності сенсора й кладе його
   вікном у той самий потік (видно в записі й трансляції); збільшення, розмір, кут і «Поміняти місцями» — у ⚙ плитки

@@ -189,6 +189,15 @@ def test_the_usb_picture_wins_and_the_station_window_takes_over():
     assert zone.mode == "camera" and zone.message == "", "no target yet is no problem: a right click gives one"
 
 
+def test_a_window_the_camera_cannot_draw_goes_to_the_station():
+    """Real drone 2026-12-10: the camera's window stayed black (Uhiles 0.2.14). 0.2.16 takes it off with «no-picture»:
+    the station's own zone window shows the zone instead."""
+    zone, agent, _ = make(Agent(active=False, error="no-picture", pics=0, picErr=57))
+    zone.refresh()
+    assert zone.mode == "fallback" and not zone.takes_zone()
+    assert zone.message == "Камера не змогла намалювати зону у відео: зона — у вікні станції"
+
+
 @pytest.fixture
 def qapp():
     return QCoreApplication.instance() or QCoreApplication([])

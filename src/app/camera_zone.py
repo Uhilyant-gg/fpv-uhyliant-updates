@@ -49,6 +49,8 @@ PROBLEMS = {
     "overlay": "Камера не змогла накласти вікно зони: зона — у вікні станції",
     "debug-osd": "Вимкніть налагоджувальний OSD Waybeam: він займає накладку. Зона — у вікні станції",
     "no-input": "Камера ще не знає розміру картинки: зона — у вікні станції",
+    # Uhiles 0.2.16+: the window could not draw a picture for 2 s (0.2.14 left it black over the video instead)
+    "no-picture": "Камера не змогла намалювати зону у відео: зона — у вікні станції",
 }
 FALLBACK = frozenset(PROBLEMS)
 
