@@ -1755,7 +1755,7 @@ ApplicationWindow {
         objectName: "cameraAddPopup"
         readonly property bool wanted: typeof cameraAdd !== "undefined" && cameraAdd !== null && cameraAdd.shown
         maxWidth: cameraAddContent.item && cameraAddContent.item.adapter ? 1000 : 620
-        maxHeight: cameraAddContent.item && cameraAddContent.item.adapter ? 760 : 520
+        maxHeight: cameraAddContent.item && cameraAddContent.item.adapter ? 760 : (cameraAddContent.item ? Math.min(640, Math.max(220, cameraAddContent.item.contentHeight + 70)) : 520)
         fill: theme.glassDense
         closePolicy: Popup.NoAutoClose
         onWantedChanged: wanted ? open() : close()

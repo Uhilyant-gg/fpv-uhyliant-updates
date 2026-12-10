@@ -41,12 +41,13 @@ from pathlib import Path
 from PySide6.QtCore import Property, QObject, QTimer, QUrl, Signal, Slot
 
 import camera_refind
+import update_timing
 
 STEPS = (
     ("check", "Перевірка камери"),
     ("flash", "Прошивка з нуля"),
     ("claim", "Перше налаштування камери"),
-    ("prepare", "Підготовка: пароль, агент, сторож, ID"),
+    ("prepare", "Підготовка камери"),
     ("video", "Перевірка відео"),
     ("home", "Камера на головному екрані"),
 )
@@ -67,12 +68,8 @@ LOG_LINES = 200  # camera-updates.log keeps the newest lines only
 RESET_EVERY_S = 10.0  # waiting for a reset on the camera's page: looked at again so often
 
 TEXT = {
-    "check": "Перевіряю камеру…",
     "confirm": "Камеру прошила не ця станція (і не станція вашої групи). Щоб їй довіряти, станція прошиє її сама.",
     "confirm-adapter": "По мережі цю камеру прошити не можна. Станція покаже, як прошити її через адаптер або програматор.",
-    "reboot": "Камера записує прошивку й перезапускається (1–3 хв)…",
-    "prepare": "Готую камеру: пароль, агент, сторож, ID…",
-    "video": "Перевіряю відео…",
     "done": "✓ Камера на головному екрані",
     "adapter": "Прошийте камеру через адаптер або програматор. Після прошивки станція знайде її й продовжить сама.",
     "claim": "Камера з новою прошивкою OpenIPC чекає першого налаштування. Його робить людина на сторінці камери: "
@@ -87,13 +84,10 @@ TEXT = {
 }
 # After the flash (owner, 2026-12-08: «потрібно відображати реальні дії камери»): what happens, with the seconds.
 AFTER = {
-    "boot": "Камера записує прошивку й перезапускається · {s} с",
     "silent": "Камера ще не відповідає за адресою {host} · {s} с",
     "found": "Камеру знайдено за адресою {host}",
-    "check": "Перевіряю прошивку{label} і готую камеру: пароль, агент, сторож, ID · {s} с",
 }
 DETAIL = {
-    "boot": "Зазвичай це 1–4 хв. Не вимикайте живлення камери.",
     "refind": "Шукаю її в мережах цього ПК і за іменем {mdns}: роутер міг дати їй іншу адресу, станція впізнає її за "
     "міткою, записаною перед прошивкою.",
     "wait": "Станція чекає, поки вона відповість. Перевірте живлення камери й мережу.",
@@ -131,6 +125,25 @@ UPDATE_TEXT = (
     "на ній буде записано заново. Дрон має стояти на землі: зніміть пропелери й не вимикайте живлення."
 )
 UPDATE_STEPS = {"flash": "Оновлення прошивки", "home": "Камера готова до польоту"}
+# The window's steps while the station flashes over the network (owner, 2026-12-10, option «А»: plain Ukrainian, each
+# with its state; done = with the seconds it took, the current one with a bar and the time left): (name while waiting
+# or failed, while running, when done). The flash is three steps once it started (send / write / reboot); before it
+# (the question) and on the adapter's way it is ONE step, «Прошивка з нуля» / «Оновлення прошивки».
+FLASH_STEPS = ("send", "write", "reboot")
+TITLES = {
+    "check": ("Перевірка камери", "Перевіряю камеру…", "Камеру перевірено"),
+    "send": ("Передача прошивки на камеру", "Передаю прошивку на камеру…", "Прошивку передано на камеру"),
+    "write": ("Запис прошивки", "Записую прошивку…", "Прошивку записано"),
+    "reboot": ("Перезапуск камери", "Камера перезапускається…", "Камера перезапустилась"),
+    "prepare": ("Підготовка камери", "Готую камеру…", "Камеру підготовлено"),
+    "video": ("Перевірка відео", "Перевіряю відео…", "Відео перевірено"),
+}
+TIMED = ("send", "write", "reboot", "prepare", "video")  # steps with a bar, a time left and the seconds they took
+POWER = "⚠ Не вимикайте живлення камери"
+CLOSE_NOTE = {
+    True: "Вікно можна закрити: оновлення продовжиться, станція сама все доробить.",
+    False: "Вікно можна закрити: станція сама все доробить, камера з’явиться на головному екрані.",
+}
 # After the update's flash: back and prepared within 7 min, else said with one action (the owner's camera needed ~4 min
 # on 2026-12-10, so the old 4 min nearly said «не повернулась» about a camera that was fine).
 UPDATE_WAIT_S = 420.0
@@ -165,8 +178,14 @@ class CameraAdd(QObject):
         run_async=True,
         on_ours=None,
         log_path=None,
+        times_path=None,
     ):
         super().__init__()
+        # How long each step took before (DATA/camera-update-times.json): the bar's estimate (update_timing).
+        self._times = update_timing.StepTimes(times_path)
+        self._net_flash = False  # the network flash started: the flash is shown as send / write / reboot
+        self._step_key, self._step_at = "", 0.0  # the timed step running now, since when
+        self._took = {}  # step -> seconds it took in this flash
         self._log_path = log_path  # DATA/camera-updates.log: one line per flash, the seconds of each step
         self._timeline = []  # [(seconds since the flash started, step)]
         self._timeline_at = 0.0
@@ -212,6 +231,7 @@ class CameraAdd(QObject):
         prepare.progress.connect(self._progress)
         reflash.changed.connect(self._update)
         devices.changed.connect(self._update)
+        self.changed.connect(self._track)
         self._timer = QTimer(self)
         self._timer.setInterval(TICK_MS)
         self._timer.timeout.connect(self.tick)
@@ -267,8 +287,8 @@ class CameraAdd(QObject):
             if self._updating and not self._adapter_way:
                 return UPDATE_TEXT
             return TEXT["confirm-adapter" if self._adapter_way else "confirm"]
-        if self._phase == "flash":
-            return str((self._reflash.stateFor(self._id) or {}).get("text") or "Прошиваю камеру…")
+        if self._phase in ("check", "flash", "prepare", "video"):
+            return ""  # the step itself says it (with its bar)
         if self._phase == "claim":
             return TEXT["claim"]
         if self._phase == "reset":
@@ -280,18 +300,16 @@ class CameraAdd(QObject):
             return after
         if self._phase == "done" and self._updating:
             return f"✓ Прошивку оновлено{' до ' + self._update_label if self._update_label else ''}: камера готова до польоту"
-        return TEXT.get(self._phase, "")
+        return "" if self._phase == "reboot" else TEXT.get(self._phase, "")
 
     @Property(str, notify=changed)
     def detail(self):
         """A grey line under the text: the camera's own words while it writes, or what the station does about it."""
         if self._phase == "flash":
-            return str((self._reflash.stateFor(self._id) or {}).get("detail") or "")
+            return ""  # the camera's own (English) lines are never shown: its step is said in Ukrainian
         if self._phase == "reboot":
-            if self._found_host:
-                return ""
-            if self._seconds_since_flash() < REBOOT_EXPECT_S:
-                return DETAIL["boot"]
+            if self._found_host or self._seconds_since_flash() < REBOOT_EXPECT_S:
+                return ""  # the reboot's own step, with its bar and the power warning, says it
             if self._refind is not None and (self._looking or self._token()):
                 return DETAIL["refind"].format(mdns=camera_refind.MDNS_NAMES[0])
             return DETAIL["wait"]
@@ -319,13 +337,12 @@ class CameraAdd(QObject):
             return ""
         seconds = self._seconds_since_flash()
         if self._phase == "prepare":
-            label = f" {self._update_label}" if self._updating and self._update_label else ""
-            return AFTER["check"].format(label=label, s=seconds)
+            return ""
         if self._found_host:
             return AFTER["found"].format(host=self._found_host)
         if seconds >= REBOOT_EXPECT_S and self._host:
             return AFTER["silent"].format(host=self._host, s=seconds)
-        return AFTER["boot"].format(s=seconds)
+        return ""  # usual: the reboot's step with its bar
 
     @Slot()
     def _second(self):
@@ -369,9 +386,19 @@ class CameraAdd(QObject):
     def actionText(self):
         return ACTION.get(self.action, "")
 
-    @Property("QVariantList", notify=changed)
-    def steps(self):
-        order = [key for key, _ in STEPS]
+    def _flash_step(self) -> str:
+        """Which of send / write / reboot runs now (the network flash): from camera_reflash's step and the camera's
+        own stage (it says «rebooting» while the station still reads its log)."""
+        if self._phase == "reboot":
+            return "reboot"
+        if self._phase != "flash":
+            return "write"  # after the flash went: a camera that was not flashed failed at the writing
+        job = self._reflash.stateFor(self._id) or {}
+        if job.get("stage") == "reboot" or job.get("state") == "done":
+            return "reboot"
+        return "write" if job.get("step") == "write" else "send"
+
+    def _current(self) -> str:
         current = {
             "check": "check",
             "confirm": "flash",
@@ -385,15 +412,52 @@ class CameraAdd(QObject):
             "done": "home",
             "failed": self._failed_at or "check",
         }.get(self._phase, "check")
-        at = order.index(current)
+        if current == "flash" and self._net_flash and self._phase != "failed":
+            current = self._flash_step()
+        if current in FLASH_STEPS and not self._net_flash:
+            current = "flash"
+        return current
+
+    def _timed(self) -> str:
+        """The timed step running now ("" when none: asking, done, failed)."""
+        if self._phase in ("", "done", "failed", "confirm", "adapter", "claim", "reset", "check"):
+            return ""
+        current = self._current()
+        return current if current in TIMED else ""
+
+    @Slot()
+    def _track(self):
+        """Each change: when a timed step ended (the next one began, or the camera is ready), its seconds are kept for
+        the window («· 12 с») and for the next update's estimate (update_timing)."""
+        key = self._timed()
+        if key == self._step_key:
+            return
+        now = self._clock()
+        if self._step_key and self._phase != "failed" and self._step_key not in self._took:
+            seconds = now - self._step_at
+            self._took[self._step_key] = seconds
+            self._times.record(self._step_key, seconds)
+        self._step_key, self._step_at = key, now
+
+    @Property("QVariantList", notify=changed)
+    def steps(self):
+        """The window's steps: {key, title, state (ok/skip/work/ask/fail/wait), note, sub, bar (0…0.95, -1 none),
+        left («~1 хв 20 с» / «ще трохи…»)}."""
+        current = self._current()
+        keys = []
+        for key, _ in STEPS:
+            if key == "check" and self._updating:
+                continue  # the camera is known: the update starts at its question
+            if key == "claim" and not self._claimed and current != "claim":
+                continue  # shown only when a first setup comes
+            if key == "flash" and self._net_flash:
+                keys += FLASH_STEPS
+                continue
+            keys.append(key)
+        at = keys.index(current) if current in keys else 0
+        names = dict(STEPS)
         out = []
-        for index, (key, title) in enumerate(STEPS):
-            if self._updating:
-                if key == "check":
-                    continue  # the camera is known: the update starts at its question
-                if key == "claim" and not self._claimed and current != "claim":
-                    continue  # the update keeps the camera's settings: no first setup (shown only if it comes)
-                title = UPDATE_STEPS.get(key, title)
+        for index, key in enumerate(keys):
             if self._phase == "done" or index < at:
                 state = "ok"
             elif index == at:
@@ -402,14 +466,54 @@ class CameraAdd(QObject):
             else:
                 state = "wait"
             note = ""
-            if key == "flash" and current == "claim" and not self._flashed and self._phase != "done":
+            if key in ("flash",) + FLASH_STEPS and current == "claim" and not self._flashed and self._phase != "done":
                 state = "wait"  # its first setup comes before any flash of ours
             if key == "flash" and self._skipped_flash and state == "ok":
                 state, note = "skip", "не потрібна, камеру прошила ваша станція"
             if key == "claim" and not self._claimed and state == "ok":
                 state, note = "skip", "не потрібне"
-            out.append({"key": key, "title": title, "state": state, "note": note})
+            titles = TITLES.get(key)
+            if titles:
+                title = titles[{"work": 1, "ok": 2}.get(state, 0)]
+            else:
+                title = names[key]
+                if self._updating:
+                    title = UPDATE_STEPS.get(key, title)
+            if state == "ok" and key in self._took:
+                title += " · " + update_timing.took_text(self._took[key])
+            item = {"key": key, "title": title, "state": state, "note": note, "sub": "", "bar": -1.0, "left": ""}
+            if state == "work" and key in TIMED and key == self._step_key:
+                percent = -1
+                job = (self._reflash.stateFor(self._id) or {}) if key in ("send", "write") else {}
+                if key == "send":
+                    try:
+                        percent = int(job.get("percent", -1))
+                    except (TypeError, ValueError):
+                        percent = -1
+                shown = update_timing.progress(self._clock() - self._step_at, self._times.estimate(key), percent)
+                item["bar"], item["left"] = shown["fraction"], shown["left"]
+                sub = str(job.get("text") or "")
+                if key == "write" and sub and not sub.startswith("Записую прошивку"):
+                    item["sub"] = sub  # the camera's real stage, in Ukrainian («Стираю місце під прошивку»)
+            out.append(item)
         return out
+
+    @Property(bool, notify=changed)
+    def powerWarning(self):
+        """«⚠ Не вимикайте живлення камери»: while the camera is written, boots, or gets its keys after a flash."""
+        return self._phase in ("flash", "reboot") or (self._phase in ("prepare", "video") and self._flashed)
+
+    @Property(str, notify=changed)
+    def powerText(self):
+        return POWER
+
+    @Property(str, notify=changed)
+    def closeNote(self):
+        """The window can be closed: the flash runs in its own thread and the station's 3-s tick drives the rest
+        whether the window is shown or not (close() only hides it in these phases)."""
+        if self._phase in ("flash", "reboot", "prepare", "video"):
+            return CLOSE_NOTE[self._updating]
+        return ""
 
     # --- the person's buttons ---------------------------------------------------------------------------
     @Slot(str)
@@ -421,7 +525,7 @@ class CameraAdd(QObject):
             return
         self._id, self._host, self._shown = device_id, str(item.get("host") or ""), True
         self._updating, self._update_label = False, ""
-        self._skipped_flash = self._flashed = self._adapter_way = False
+        self._skipped_flash = self._flashed = self._adapter_way = self._net_flash = False
         self._claimed = self._copied = self._refound = False
         self._found_host = ""
         self._claim_host, self._claim_why = "", "claim"
@@ -447,7 +551,7 @@ class CameraAdd(QObject):
             return
         self._id, self._host, self._shown = device_id, str(item.get("host") or ""), True
         self._updating, self._update_label = True, str(update.get("label") or "")
-        self._skipped_flash = self._flashed = self._adapter_way = False
+        self._skipped_flash = self._flashed = self._adapter_way = self._net_flash = False
         self._claimed = self._copied = self._refound = False
         self._found_host = ""
         self._claim_host, self._claim_why = "", "claim"
@@ -548,7 +652,7 @@ class CameraAdd(QObject):
         """The ONE action of a failure."""
         action = self.action
         if action == "retry":
-            if self._failed_at == "flash" and not self._flashed:
+            if self._failed_at in ("flash",) + FLASH_STEPS and not self._flashed:
                 if self._updating and self._armed():
                     self._fail("flash", ARMED, "close")
                     return
@@ -610,6 +714,8 @@ class CameraAdd(QObject):
         self.changed.emit()
 
     def _fail(self, step, reason, action):
+        if step == "flash" and self._net_flash:
+            step = self._flash_step()  # which of send / write / reboot it stopped at
         self._failed_at, self._reason, self._action = step, reason, action
         self._give_back()
         self._write_timeline(reason)
@@ -654,6 +760,7 @@ class CameraAdd(QObject):
 
     def _flash(self):
         self._flashed = False
+        self._net_flash, self._took = True, {}
         self._found_host = ""
         self._timeline, self._timeline_at, self._logged_state = [(0, "flash")], self._clock(), ""
         self._set("flash")
