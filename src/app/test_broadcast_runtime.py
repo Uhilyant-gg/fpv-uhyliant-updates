@@ -1,10 +1,31 @@
 """The broadcast runtime: the pilot's choice of picture, no second camera connection, a secret
 address, honest states, retries after a drop, and a broadcast that survives a lost drone signal."""
 
+import pytest
 from PySide6.QtCore import QCoreApplication
 
 import broadcast_runtime
 from broadcast_runtime import RETRY_SECONDS, TEXT, BroadcastRuntime
+
+# Every runtime a test makes is kept until the process ends. A runtime's connecting thread holds it; when that thread
+# dropped the last reference, Python destroyed the QObject and its timer IN THAT THREAD, and a later test's Qt event
+# loop crashed (access violation on the Windows release runner, 2.1.10). In the station the runtime lives as long as
+# the program, so only the tests let go of it.
+_KEPT: list = []
+
+
+@pytest.fixture(autouse=True)
+def _kept_until_the_end(monkeypatch):
+    original = BroadcastRuntime.__init__
+
+    def init(self, *args, **kwargs):
+        original(self, *args, **kwargs)
+        _KEPT.append(self)
+
+    monkeypatch.setattr(BroadcastRuntime, '__init__', init)
+    yield
+    for runtime in _KEPT:
+        runtime._timer.stop()  # on the main thread, where the timer lives
 
 
 class FakeSettings:
