@@ -491,9 +491,24 @@ def msp_frame(command: int, payload: bytes) -> bytes:
     return b"$M>" + bytes((len(payload), command)) + payload + bytes((checksum & 0xFF,))
 
 
+MSP_RC = 105
+BF_ORDER = "AERT"  # Betaflight's own channel order (roll, pitch, yaw, throttle): what MSP_RC reports
+RXFAIL = [1500, 1500, 1500, 885] + [1500] * 12  # Betaflight's receiver failsafe values (sticks centre, throttle low)
+
+
+def rc_map(text: str) -> list[int]:
+    """Betaflight's `map TAER1234` as its rcmap: for each of its channels (AERT1234), which receiver channel it takes."""
+    text = text.upper()
+    if sorted(text) != sorted("AERT1234"):
+        raise ValueError(text)
+    return [text.index(c) for c in BF_ORDER + "1234"]
+
+
 class FakeBetaflight:
     """A Betaflight on another UART (/dev/ttyS3 inside the camera) at 57600 that sends nothing by itself and answers
-    only MSP's identity questions (API version, «BTFL», its version, board) when asked at its speed."""
+    only MSP's identity questions (API version, «BTFL», its version, board) when asked at its speed, and MSP_RC: the
+    channels of its CRSF receiver input (`rx`, FakeCrsfRx) through its channel map (`map`, AETR1234 by default) in
+    its own order, else its receiver failsafe values (the station's «польотник бере канали» check reads that)."""
 
     ANSWERS = {1: bytes((0, 1, 46)), 2: b"BTFL", 3: bytes((4, 5, 1)), 4: b"S7X2"}
 
@@ -501,12 +516,24 @@ class FakeBetaflight:
         self.line = Line(baud)
         self.slave_path = self.line.slave_path
         self.asked = 0
+        self.rx = None  # FakeCrsfRx: the receiver input
+        self.map = "AETR1234"
         self._stop = threading.Event()
         threading.Thread(target=self._read, name="fake-betaflight", daemon=True).start()
         threading.Thread(target=self._watch, name="fake-betaflight-speed", daemon=True).start()
 
     def state(self) -> dict:
-        return {"protocol": "MSP", "asked": self.asked, **self.line.state()}
+        return {"protocol": "MSP", "asked": self.asked, "map": self.map, "rc": self.rc_channels(), **self.line.state()}
+
+    def rc_channels(self) -> list[int]:
+        """What MSP_RC reports: the receiver's channels after the map (fresh ≤0.5 s), else the receiver failsafe."""
+        rx = self.rx
+        got = list(rx.channels) if rx is not None and rx.on and rx.last_at else []
+        if not got or time.monotonic() - rx.last_at > 0.5:
+            return list(RXFAIL)
+        got += [1500] * (16 - len(got))
+        mapping = rc_map(self.map)
+        return [got[mapping[i]] for i in range(8)] + got[8:16]
 
     def answer(self, data: bytes) -> bytes:
         """MSP v1 questions in, answers out (only the identity ones)."""
@@ -519,6 +546,9 @@ class FakeBetaflight:
             if command in self.ANSWERS:
                 self.asked += 1
                 out += msp_frame(command, self.ANSWERS[command])
+            elif command == MSP_RC:
+                self.asked += 1
+                out += msp_frame(command, struct.pack(f"<{16}H", *self.rc_channels()))
             data = data[i + 6 + size :]
             i = data.find(b"$M<")
         return out

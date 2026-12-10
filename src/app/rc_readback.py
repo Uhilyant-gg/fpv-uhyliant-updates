@@ -1,0 +1,107 @@
+"""Does the flight controller really take the channels the station sends over IP? (its own RC read-back)
+
+The station compares what it sent with the channels the flight controller reports (MSP_RC / MAVLink RC_CHANNELS).
+2.1.12 on the owner's drone (CRSF on ttyS2, Betaflight) said «⚠ польотник не бере канали» while the throttle moved
+the controller's channel: the plain «channel i = channel i, ±15 µs, right now» check was wrong three ways:
+
+* order: the station sends the radio's channels as they are (the owner's TX16S: 1 = рискання, 2 = тангаж,
+  3 = газ, 4 = крен), the flight controller reports them after its channel map (Betaflight / INAV `map`, ArduPilot
+  RCMAP) in its own order (AETR). The four sticks are matched by value in any order; AUX channels keep their place
+  (a map moving AUX channels is not a thing pilots do);
+* CRSF: the agent sends 11-bit values kept to 172…1811, so the controller reads 988…2012 µs, ≈1 µs off;
+* time: the read-back is a poll that comes up to a second late; a moving stick never matched «right now».
+
+So a read-back is compared with every frame sent in the second before it, and the verdict needs clear evidence:
+taken = the read-back matched while a stick moved (or matched for TAKES_SURE_S); not taken = no match at all for
+TAKES_FAIL_S while the station kept sending. Until then: unknown (no line).
+"""
+
+from __future__ import annotations
+
+import itertools
+from collections import deque
+
+COMPARED = 8  # the sticks and AUX 1…4: what every flight controller reports and maps
+STICKS = 4
+TOLERANCE_US = 15
+CRSF_MIN, CRSF_MAX = 172, 1811
+WINDOW_S = 1.0  # a read-back is compared with what was sent this long before it (the FC's poll + the link)
+MOVE_US = 60  # a channel moved this much between two matched read-backs: proof it is followed
+SURE_S = 2.0  # matched this long with the sticks still: taken
+FAIL_S = 4.0  # not one match for this long while sending: not taken
+LOST_MATCH_S = 1.0  # no match this long: the matched state to move from is forgotten
+
+
+def fc_sees(us, protocol: str = "") -> int:
+    """The µs the flight controller reads for what the station sent: CRSF goes as 11 bits kept to 172…1811
+    (the agent's crsf_value), read back as Betaflight's 0.62477 · value + 881."""
+    us = int(round(us))
+    if str(protocol).upper() != "CRSF":
+        return us
+    d = (us - 1500) * 8
+    value = 992 + (d + 2) // 5 if d >= 0 else 992 - (-d + 2) // 5
+    value = max(CRSF_MIN, min(CRSF_MAX, value))
+    return int(round(0.62477120195241 * value + 881))
+
+
+def channels_match(sent, read, protocol: str = "") -> bool | None:
+    """Do these read-back channels come from this sent frame? Sticks in any order, AUX in place. None: nothing to
+    compare."""
+    if not sent or not read:
+        return None
+    n = min(len(sent), len(read), COMPARED)
+    expect = [fc_sees(v, protocol) for v in sent[:n]]
+    got = [int(v) for v in read[:n]]
+    if any(abs(expect[i] - got[i]) > TOLERANCE_US for i in range(STICKS, n)):
+        return False
+    sticks = min(n, STICKS)
+    return any(
+        all(abs(expect[order[i]] - got[i]) <= TOLERANCE_US for i in range(sticks))
+        for order in itertools.permutations(range(sticks))
+    )
+
+
+def _moved(a, b) -> bool:
+    n = min(len(a), len(b), COMPARED)
+    return any(abs(int(a[i]) - int(b[i])) >= MOVE_US for i in range(n))
+
+
+class TakesJudge:
+    """The verdict over time: True taken, False not taken, None cannot tell yet."""
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.verdict = None
+        self._sent = deque()  # (time, channels)
+        self._matched = None  # (time, the sent frame it matched) since the last proof
+        self._last_match = None
+        self._miss_since = None
+
+    def note_sent(self, now: float, channels) -> None:
+        self._sent.append((now, list(channels)))
+        while self._sent and now - self._sent[0][0] > WINDOW_S:
+            self._sent.popleft()
+
+    def note_read(self, now: float, read, protocol: str = "") -> bool | None:
+        """One look at the flight controller's channels; returns the verdict."""
+        recent = [c for t, c in self._sent if now - WINDOW_S <= t <= now]
+        if not recent or not read:
+            return self.verdict  # nothing sent lately or no read-back: no evidence either way
+        hit = next((c for c in reversed(recent) if channels_match(c, read, protocol)), None)
+        if hit is None:
+            if self._miss_since is None:
+                self._miss_since = now
+            if self._last_match is None or now - self._last_match >= LOST_MATCH_S:
+                self._matched = None
+            if now - self._miss_since >= FAIL_S:
+                self.verdict = False
+            return self.verdict
+        self._miss_since = None
+        self._last_match = now
+        if self._matched is None:
+            self._matched = (now, hit)
+        elif _moved(hit, self._matched[1]) or now - self._matched[0] >= SURE_S:
+            self.verdict = True
+        return self.verdict

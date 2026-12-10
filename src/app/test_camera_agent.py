@@ -452,8 +452,18 @@ def test_station_installs_sends_and_checks(tmp_path):
     data, addr = sock.sent[-1]
     assert addr == ("10.1.1.2", ca.UDP_PORT) and b"k" * 16 not in data and data[3] == 1
     assert data[-ca.MAC_LEN :] == ca.mac(b"k" * 16, data[: -ca.MAC_LEN])
+    assert agent.takes is None, "one look is no evidence"
+    now = time.monotonic()
+    agent._judge_read(now)
+    agent._judge.note_sent(now + 2.5, agent._sent)
+    agent._judge_read(now + 2.5)  # read back the same for 2 s+
     assert agent.takes is True
     telemetry.telemetry = {"armed": False, "rcChannels": [1500, 1500, 1500, 1500]}
+    agent._send()
+    now = time.monotonic()
+    agent._judge_read(now)
+    agent._judge.note_sent(now + 4.5, agent._sent)
+    agent._judge_read(now + 4.5)
     assert agent.takes is False and "MSP RX" in agent.fixHint
     telemetry.telemetry = {"armed": True}
     agent.setEnabled(False)
@@ -2660,6 +2670,9 @@ def test_the_control_line_says_crsf_and_the_msp_hint_only_for_msp(tmp_path):
     assert "керування йде · через CRSF (ttyS3)" in agent.text
     telemetry.telemetry = {"armed": False, "rcChannels": [1000] * 4}
     agent._sent = [1500, 1600, 1800, 1400]
+    for t in (0.0, 2.0, 4.5):
+        agent._judge.note_sent(t, agent._sent)
+        agent._judge_read(t)
     assert agent.takes is False
     assert "MSP RX" not in agent.fixHint and "CRSF" in agent.fixHint and "ttyS3" in agent.fixHint
     agent._fc_link.rc = None
