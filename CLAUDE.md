@@ -25,6 +25,13 @@
 
 ## Open items (keep current)
 
+- RELEASED 2026-12-10 (test channel; NOT verified on hardware): 2.1.3 (Uhiles v0.2.12), 2.1.4 (v0.2.13: «Ніч» ч/б,
+  WireGuard video fix, «Тримати» in seconds, stream ⚙ «Камера» block), 2.1.5 (v0.2.14, PR #500, firmware #38: FC auto-scan
+  S00uhfc #497, ms_uart hang fix, sensor full rate + real fps #499, zone on the camera #498, «Чіткість» in the dark #495,
+  WireGuard e2e #493). Items below marked «NOT released» from these PRs are in those releases. Check list «Тести 2.1.5»:
+  https://claude.ai/artifact/SRcG65UtwiSWLtkXpdrMMo (carries 2.1.4's). The test session «Тести 2.1.2 на дроні власника»
+  (branch claude/sad-davinci-94966d, reports ЗВІТ_ТЕСТИ_*.md) waits for the owner's «увімкнув» to update and run it.
+  Proposed, not built: Opus DTX in the firmware (silent sound costs 19–43 kbit/s).
 - CODE CLEANUP (owner 2026-12-08 «все приймаю» to the 10 audit points; NOT released): merged #436 (CI no longer runs
   the tests twice; unused files/zeroconf gone), #438 (package slimming, tools/slim_package.py: 667 → 398 MB on a copy of
   2.0.65; check map/video/recording/broadcast after the next release), #439 (old release scripts, manual Hardware E2E
