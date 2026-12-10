@@ -604,6 +604,14 @@
   68 → 56 → 37; so −6 stays. RGB565 costs ≈1 VMAF. Firmware #42: window drawn every stream frame (≤60), Bayer
   dither in RGB565, status roiOn; ⚙ info says «кодер не дав вікну більше бітів» / «без нових деталей» above native.
   Test day: roiOn on the SSC30KQ (if false the smear is that), the window at 1 Mbit/s.
+- TARGET LOCK FIXED (owner's recording 2026-12-10 «ремонтуй захват правою кнопкою»: dark room, one lamp, drone held
+  by hand; the zone slid off the clicked box onto the plain lit wall, 14 % of frames on target; NOT released, NOT verified
+  on hardware): zone_tracker matches band-passed texture (_bandpass, the lamp's slope out), finds the target's 96 px
+  surroundings first (half size) and matches the patch only near where they put it; unsure = carried by them, nothing
+  learnt; the patch learns only where its look at the click still matches («template drift»); under the window only the
+  surroundings; out of the frame = lost. Replay of the recording: 14 % → 97 % of frames within 8 px. Changelog line (with
+  the version bump): «Захват правою кнопкою тримає ціль і в темному приміщенні з лампою, і коли дрон смикається: рамка
+  більше не з’їжджає на освітлену стіну.»
 - «ЗОНА» СТЕЖИТЬ ЗА ЗЕМЛЕЮ (owner 2026-12-07; NOT released, NOT verified on hardware): zone_tracker.py follows the
   right-clicked ground in the main video (gray 320 px wide, a 40 px patch, FFT normalised correlation near the
   predicted spot, the patch learns slowly while sure; ≈1.3 ms a frame, own thread, fed by the primary
