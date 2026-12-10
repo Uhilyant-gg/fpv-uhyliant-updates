@@ -18,7 +18,8 @@ from PySide6.QtCore import QObject, QTimer, Signal
 
 PATH = "/api/v1/intra/status"
 POLL_MS = 10_000
-KNOWN_S = 60.0  # a wave once known changes only with the camera's settings: asked again once a minute
+KNOWN_S = 60.0
+KEEP = "keep"  # the camera did not answer: what was known stays  # a wave once known changes only with the camera's settings: asked again once a minute
 
 
 def wave_frames(answer) -> int | None:
@@ -63,8 +64,8 @@ class CameraRefresh(QObject):
             return
         host = self._connections.control_host(camera)
         if not host or not self._agent.runs_ours_at(host):
-            if self._frames.pop(camera, None) is not None:
-                self._apply(camera)
+            # The agent is silent (the camera restarts, owner's drone 2026-12-10): its wave stays as last known, so
+            # the relay keeps healing the picture by it the moment the video comes back; asked again then.
             return
         relay = id(self._connections.relay_for(camera))  # a new video (reconnect) is asked again at once
         at, seen = self._asked.get(camera, (-1e9, None))
@@ -75,10 +76,12 @@ class CameraRefresh(QObject):
 
         def work():
             try:
-                frames = wave_frames(self._agent.encoder_json(host, PATH))
-            except Exception:  # noqa: BLE001 - an unknown wave keeps the old way
-                frames = None
-            self._got.emit(camera, frames)
+                answer = self._agent.encoder_json(host, PATH)
+            except Exception:  # noqa: BLE001 - no answer
+                answer = None
+            # No answer (the camera still starting, the bridge busy): the last known wave stays, asked again in
+            # POLL_MS. Only the camera's own answer changes it (404 of an older image, intra refresh off: the old way).
+            self._got.emit(camera, KEEP if answer is None else wave_frames(answer))
 
         if self._run_async:
             threading.Thread(target=work, name="camera-refresh", daemon=True).start()
@@ -87,6 +90,12 @@ class CameraRefresh(QObject):
 
     def _take(self, camera, frames):
         self._busy = False
+        if frames == KEEP:
+            if self._frames.get(camera) is not None:
+                self._asked[camera] = (-1e9, None)  # known, but not confirmed: asked again at the next poll
+                self._apply(camera)
+                return
+            frames = None
         self._frames[camera] = frames
         self._apply(camera)
 

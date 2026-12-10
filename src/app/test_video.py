@@ -319,6 +319,29 @@ class VideoRuntimeTests(unittest.TestCase):
         self.assertFalse(r.reconnect())
         self.assertEqual(r.streamId, '')
 
+    def test_pushed_video_keeps_its_source_when_the_camera_record_changes(self):
+        # Owner's drone, 2026-12-10 13:18 (2.1.9): the camera's power went off and on mid-flight. Its record changed
+        # meanwhile (when it was last seen, the station's notes after the restart), devices.changed → reconcile
+        # cleared the pushed video («оберіть потік ще раз»), and every recovery then found no URL: the relay got
+        # 6.8 Mbit/s for minutes, the player was never opened again, the screen stayed black until «Вийти».
+        d = FakeDevices()
+        w = VideoWorkspaceRuntime(d)
+        w.primary.push_resolver = lambda device: 'file:///C:/data/push-video/push-cam.sdp'
+        self.assertTrue(w.preparePrimary('main'))
+        w.primary.markPlaying()
+        d.items[0] = dict(
+            d.items[0], name='Кам 1', lastObservedAt=1765365512, lastSeenAddress='10.47.0.2', identity={'prepared': 1}
+        )
+        d.changed.emit()
+        self.assertEqual(w.primary.streamId, 'main')
+        self.assertTrue(w.primary.reconnect())
+        self.assertEqual(w.primary.url, 'file:///C:/data/push-video/push-cam.sdp')
+        self.assertEqual(w.primary.state, 'ready')
+        # The stream itself gone: chosen again, as before.
+        d.streams[0]['enabled'] = False
+        d.changed.emit()
+        self.assertEqual(w.primary.streamId, '')
+
     def test_playback_events_do_not_resurrect_stopped_runtime(self):
         r = VideoRuntime(FakeDevices())
         r.stop()

@@ -4,6 +4,7 @@ import pytest
 from PySide6.QtCore import QObject, Signal
 
 import connection_profiles as cp
+import connections_runtime as cr
 from connections_runtime import ConnectionsRuntime
 
 
@@ -381,6 +382,42 @@ def test_failed_setup_is_retried_later_and_shown_on_the_card(setup_runtime):
     rt.refresh()
     assert len(rt.calls) == 2 and rt.cameraSetup["c1"]["state"] == "configured"
     assert rt.statuses["c1"]["static"]["label"] == "чекає камеру"
+
+
+def test_a_write_that_missed_the_restarting_camera_is_tried_again_within_seconds(setup_runtime):
+    # Owner's drone, 2026-12-10: the write fell into the camera's power-off (13:18:14, «unreachable»), the camera
+    # answered at 13:18:33, the target was written only at 13:19:15 (the minute's wait of a written target).
+    rt = setup_runtime
+    rt.result = {"state": "unreachable", "message": "недоступна"}
+    rt.refresh()
+    assert len(rt.calls) == 1
+    rt.result = {"state": "configured", "message": "ok", "codec": "h265"}
+    rt.clock.now += 1
+    rt.refresh()
+    assert len(rt.calls) == 1, "not at every look"
+    rt.clock.now += cr.SETUP_UNREACHABLE_RETRY_S
+    rt.refresh()
+    assert len(rt.calls) == 2 and rt.cameraSetup["c1"]["state"] == "configured"
+
+
+def test_a_camera_that_restarted_since_the_write_gets_its_target_at_once(setup_runtime):
+    import camera_journal
+
+    rt = setup_runtime
+    rt.refresh()
+    assert len(rt.calls) == 1
+    rt.clock.now += 10  # the camera's power went off and on: no video, its agent answers with uptime 4 s
+    camera_journal.clear()
+    try:
+        camera_journal.heard("192.168.1.10", agent=True, state={"uptimeS": 4}, device="c1")
+        rt.refresh()
+        assert len(rt.calls) == 2, "the camera forgot the target at power-off: written again now, not in a minute"
+        camera_journal.heard("192.168.1.10", agent=True, state={"uptimeS": 3600}, device="c1")
+        rt.clock.now += 10
+        rt.refresh()
+        assert len(rt.calls) == 2, "a camera up since the write: the usual minute"
+    finally:
+        camera_journal.clear()
 
 
 def test_retry_runs_at_once_after_a_new_password(setup_runtime):

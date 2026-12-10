@@ -152,13 +152,21 @@ class VideoRuntime(QObject):
 
     def _follow_new_host(self):
         """The same camera at a new address (its DHCP lease changed): the video goes on there, not «оберіть ще раз»."""
-        if not self._stream_id or self._push:
+        if not self._stream_id:
             return False
         stream, device, profile = self._current_source(self._stream_id)
         if stream is None or device is None or profile is None:
             return False
         if self._canonical_stream(stream) != self._stream or dict(profile) != self._profile:
             return False
+        if self._push:
+            # Pushed video (every Uhiles camera): it comes through the station's own relay on the push port, whatever
+            # the camera's record says (owner's drone 2026-12-10: the record changed while the camera restarted,
+            # the source was dropped and the player was never opened again: black for minutes with the video there).
+            if device.get('id') != self._device.get('id'):
+                return False
+            self._device = dict(device)
+            return True
         same = lambda d: {k: v for k, v in dict(d).items() if k not in self._FOLLOWED}  # noqa: E731
         if same(device) != same(self._device):
             return False

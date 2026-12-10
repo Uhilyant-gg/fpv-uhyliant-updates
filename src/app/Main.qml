@@ -274,8 +274,15 @@ ApplicationWindow {
         }
     }
     function recoverPrimary() {
-        if (!connected || videoRuntime.url === "")
+        if (!connected)
             return;
+        if (videoRuntime.url === "") {
+            // The source was dropped meanwhile (owner's drone 2026-12-10): never give up on the flight's video, the
+            // stream is chosen again as at «Почати політ».
+            if (selectedStreamId !== "")
+                startSelected();
+            return;
+        }
         videoRecoveryCount++;
         videoRecovery.interval = videoRecoveryCount < 10 ? 1000 : 2000;
         player.stop();
