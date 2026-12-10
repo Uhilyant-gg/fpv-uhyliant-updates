@@ -631,3 +631,105 @@ def test_a_search_that_had_to_wait_is_tried_again_once_the_camera_settled(tmp_pa
     assert not rt._wants_survey(item), "not on a young camera"
     now[0] += 80
     assert rt._wants_survey(item), "once settled: again at once, not after 10 minutes"
+
+
+SCAN_BETAFLIGHT = (
+    "status=found\nquick=0\nms=4210\nports=3\nport=/dev/ttyS3\nbaud=115200\nprotocol=MSP\nvariant=BTFL\n"
+    "found=/dev/ttyS3 115200 MSP BTFL\nfound=/dev/ttyS2 57600 MAVLink ARDU\n"
+)
+
+
+def scanning_station(tmp_path, scan, clock=None, agent=None):
+    camera = BetaflightCamera()
+    camera.scan = scan
+    devices = HomeDevices([ready("cam")])
+    conn = type("C", (), {"control_host": lambda _s, d: "10.0.0.9" if d == "cam" else ""})()
+    clock = clock or [1000.0]
+    rt = fl.FcLinkRuntime(
+        devices,
+        conn,
+        lambda host: Shell(camera, Channel([])),
+        tmp_path / "fc.json",
+        run_async=False,
+        clock=lambda: clock[0],
+    )
+    if agent is not None:
+        rt.use_agent(agent)
+    return rt, camera
+
+
+def touched(camera):
+    """Anything that opens a UART, listens to it or changes its speed."""
+    return [c for c in camera.commands if c != fl.LIST_COMMAND and ("stty" in c or "/dev/ttyS" in c)]
+
+
+def test_a_camera_that_scans_by_itself_is_only_read(tmp_path):
+    """Uhiles 0.2.14 finds its flight controller at boot (owner 2026-12-10: «підключаєш будь-який польотник, камера
+    сканує і зберігає»): the station reads the result and never searches, listens or changes a speed there."""
+    rt, camera = scanning_station(tmp_path, SCAN_BETAFLIGHT)
+    rt.surveyOnce()
+    assert touched(camera) == [], camera.commands
+    assert rt.hasFcFor("cam")
+    assert rt._link("cam") == {"port": "/dev/ttyS3", "baud": 115200, "protocol": "MSP", "detail": "Betaflight"}
+    assert rt.lineFor("cam") == {"text": "Betaflight (MSP) · ttyS3 · 115200 · камера знайшла сама", "ok": True}
+
+
+def test_a_scan_still_running_is_read_again(tmp_path):
+    clock = [1000.0]
+    rt, camera = scanning_station(tmp_path, "", clock)
+    rt.surveyOnce()
+    assert not rt.hasFcFor("cam") and touched(camera) == []
+    camera.scan = SCAN_BETAFLIGHT
+    clock[0] += fl.SCAN_WAIT_S + 1
+    rt.surveyOnce()
+    assert rt.hasFcFor("cam")
+
+
+def test_the_scan_saying_none_replaces_an_old_find_and_says_why(tmp_path):
+    rt, camera = scanning_station(tmp_path, "status=none\nquick=0\nunknown=/dev/ttyS2 300\n")
+    rt._store["cam"] = {"found": {"port": "/dev/ttyS3", "baud": 115200, "protocol": "MSP", "detail": ""}}
+    rt._searched_at.clear()
+    rt._active = True
+    rt._search("cam", "10.0.0.9", {})
+    assert not rt.hasFcFor("cam") and touched(camera) == []
+    assert rt.lineFor("cam") == {
+        "text": "не знайдено: на ttyS2 невідомий потік; задайте порт і швидкість вручну",
+        "ok": False,
+    }
+    rt._store["cam"]["scan"] = {"status": "none", "hung": "/dev/ttyS3 57600", "found": []}
+    rt._store["cam"]["streams"] = []
+    assert "зависла на ttyS3 57600" in rt.lineFor("cam")["text"]
+    rt._store["cam"]["scan"] = {"status": "found", "found": [{"port": "/dev/ttyS1", "baud": 9600, "protocol": "LTM"}]}
+    assert rt.lineFor("cam")["text"] == "не знайдено: на ttyS1 LTM (9600) — станція його не читає"
+
+
+def test_no_data_from_a_scanned_flight_controller_says_restart_the_camera(tmp_path):
+    rt, _camera = scanning_station(tmp_path, SCAN_BETAFLIGHT)
+    rt.surveyOnce()
+    rt._state = "waiting"
+    assert "Перезапустіть камеру, щоб вона його знайшла" in rt.lineFor("cam")["text"]
+
+
+def test_the_scan_is_read_again_after_the_camera_restarted(tmp_path):
+    import time
+
+    class Agent:
+        uptime = 10_000
+
+        def report_for(self, _device):
+            return {"uptimeS": self.uptime}
+
+    agent = Agent()
+    clock = [1000.0]
+    rt, camera = scanning_station(tmp_path, SCAN_BETAFLIGHT, clock, agent=agent)
+    rt.surveyOnce()
+    assert not rt._scan_stale("cam"), "no restart since the read"
+    agent.uptime = 5
+    rt._store["cam"]["scan"]["at"] = time.time() - 120
+    assert rt._scan_stale("cam")
+    camera.scan = "status=found\nport=/dev/ttyS2\nbaud=57600\nprotocol=MAVLink\nfound=/dev/ttyS2 57600 MAVLink ARDU\n"
+    rt._active = True
+    clock[0] += 61
+    rt._start()
+    assert rt._link("cam")["port"] == "/dev/ttyS2" and rt._link("cam")["detail"] == "ArduPilot"
+    assert touched(camera) == []

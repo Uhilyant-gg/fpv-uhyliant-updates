@@ -901,7 +901,15 @@ def run_ours(t, host):
 
     log("11. Польотник на UART камери")
     with shell(host, *login) as session:
+        _, text = session.run(fc_link.SCAN_COMMAND)
+        scan = fc_link.parse_scan(text) or {}
         found_fc = fc_link.detect(session, ports=["/dev/ttyS2"], bauds=(115200,))
+    seen = {(f["port"], f["baud"], f["protocol"]) for f in scan.get("found") or []}
+    t.check(
+        "камера сама знайшла обидва польотники при ввімкненні (MAVLink 115200, Betaflight 57600)",
+        {("/dev/ttyS2", 115200, "MAVLink"), ("/dev/ttyS3", 57600, "MSP")} <= seen and scan.get("protocol") == "MSP",
+        text,
+    )
     t.check(
         "станція знайшла польотник (MAVLink, ArduPilot)",
         bool(found_fc) and found_fc.get("protocol") == "MAVLink" and found_fc.get("detail") == "ArduPilot",
@@ -1059,8 +1067,13 @@ def run_ours(t, host):
     t.check("втрати на каналі керування видно (≈20 %)", loss is not None and 8 <= loss <= 35, agent.link)
     t.admin.cmd("керування втрати 0")
 
-    log("12а. Вимкнути й увімкнути: камера забула адресу станції")
+    log("12а. Вимкнути й увімкнути: камера забула адресу станції і знайшла польотники на нових швидкостях")
+    # Owner 2026-12-10: «підключаєш будь-який польотник, камера сканує і зберігає»: Betaflight now at 115200, the
+    # MAVLink one at 57600; the camera finds both by itself at the next power-on, the station only reads it.
+    t.admin.cmd("польотник швидкість 57600")
+    t.admin.cmd("betaflight швидкість 115200")
     t.admin.cmd("перезавантажити")
+    run_ours_fc_scan(t, host, shell, login)
     with shell(host, *login) as session:
         _, after = session.run(camera_outgoing.READ_COMMAND)
         code, _ = session.run("pidof uhagent")
@@ -1200,6 +1213,55 @@ def run_ours_no_logins(t, devices, connections, agent, ask_status, shell, login,
 
 def host_of(connections):
     return connections.control_host(DEVICE_ID)
+
+
+def scan_now(host, shell, login) -> tuple[dict, str]:
+    import fc_link
+
+    with shell(host, *login) as session:
+        _, text = session.run(fc_link.SCAN_COMMAND)
+        _, conf = session.run("cat /etc/uhfc.conf")
+    return fc_link.parse_scan(text) or {}, conf
+
+
+def run_ours_fc_scan(t, host, shell, login):
+    """The camera's own flight controller scan at power-on (Uhiles 0.2.14, S00uhfc): both found at their new speeds,
+    the saved one taken quickly at the next boot, every change noted on the flash first."""
+    import fc_link
+
+    scan, conf = scan_now(host, shell, login)
+    seen = {(f["port"], f["baud"], f["protocol"]) for f in scan.get("found") or []}
+    t.check(
+        "після ввімкнення камера сама знайшла Betaflight на 115200 і MAVLink на 57600",
+        {("/dev/ttyS3", 115200, "MSP"), ("/dev/ttyS2", 57600, "MAVLink")} <= seen,
+        scan,
+    )
+    t.check(
+        "збережено польотник Betaflight: ttyS3 · 115200 · MSP",
+        "port=/dev/ttyS3\nbaud=115200\nprotocol=MSP\n" in conf and scan.get("status") == "found",
+        conf,
+    )
+    link = fc_link.scan_link(scan) or {}
+    t.check(
+        "станція бере результат камери", link.get("port") == "/dev/ttyS3" and link.get("detail") == "Betaflight", link
+    )
+    # Back to the usual speeds for the rest; the saved Betaflight is now at another speed: found again by a full scan.
+    t.admin.cmd("польотник швидкість 115200")
+    t.admin.cmd("betaflight швидкість 57600")
+    t.admin.cmd("перезавантажити")
+    scan, conf = scan_now(host, shell, login)
+    t.check(
+        "інша швидкість польотника → камера знайшла його знову і зберегла",
+        scan.get("quick") == "0" and "baud=57600" in conf and scan.get("port") == "/dev/ttyS3",
+        (scan, conf),
+    )
+    t.admin.cmd("перезавантажити")
+    scan, _ = scan_now(host, shell, login)
+    t.check(
+        "наступне ввімкнення: збережений польотник узято швидко (<1 с)",
+        scan.get("quick") == "1" and int(scan.get("ms") or 9999) < 1000,
+        scan,
+    )
 
 
 def run_ours_ircut(t, host, shell, login):
