@@ -161,8 +161,12 @@
   sensor always starts at its mode's most; uh_fps watcher (1 s) kicks the sensor back (MI_SNR_SetFps) and sizes the intra
   refresh to the frames really delivered (≥6 frames a wave), /tmp/uhfps. Agent: reads /proc/mi_modules (mi_venc0 Fps_1s,
   mi_sensor0 fps) + /tmp/uhfps, line «uh_fps real×10 sensor want reason fixes» after the /metrics lines (no protocol
-  change); 3 s low → reason: sensor-fixing / sensor-stuck (older image) / encoder (the agent re-binds video0.fps
-  want−1→want live, ≤2 per rate, never a Waybeam restart). Station: camera_agent «fps» (realFps…), «Обладнання» → «Кам 1»
+  change); 3 s low → reason: sensor-fixing / sensor-stuck / encoder (the agent re-binds video0.fps want−1→want live,
+  ≤2 per rate). Owner 2026-12-10: a preset change and «Авто» left the sensor at 5 (live video0.fps only re-binds
+  VPE→VENC), so on an image without the watcher the agent kicks the sensor itself: isp.sensorBin set to a /tmp link to
+  the same bin (Waybeam reloads the ISP bin live and calls MI_SNR_SetFps(pad, mode max)), then the old value back
+  (≤3 per rate, 15 s apart; the bin from sensor_<name>_mipi in /proc/modules when isp.sensorBin is empty). Never a
+  Waybeam restart. Test day: the kick on the SSC30KQ, whether «Картинка»/«Ніч» survive the bin reload. Station: camera_agent «fps» (realFps…), «Обладнання» → «Кам 1»
   amber «камера: 5 к/с замість 30» + reason, the bar's preset label and the camera's health line show the real frames.
   Virtual camera: console `сенсор повільно 5`, e2e step. Test day: Fps_1s/fps columns on the SSC30KQ, the kick, IR rows at
   10 fps. Changelog line: «Станція показує, скільки кадрів камера дає насправді, і чому менше; прошивка Uhiles 0.2.15

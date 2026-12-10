@@ -1523,7 +1523,9 @@ def test_the_frames_really_delivered_and_why(tmp_path, agent_binary):
     waybeam = FakeWaybeam()
     proc_dir, uhfps = tmp_path / "mi", tmp_path / "uhfps"
     mi_files(proc_dir, 30.0, 30)
-    proc, sock, addr, _ = presets_agent(tmp_path, agent_binary, waybeam, extra=f"mi_proc={proc_dir}\nuhfps={uhfps}\n")
+    # No sensor driver and no ISP bin known here: the agent cannot kick the sensor itself (see the next test).
+    extra = f"mi_proc={proc_dir}\nuhfps={uhfps}\nmodules={tmp_path / 'none'}\nsensors={tmp_path / 'none'}\n"
+    proc, sock, addr, _ = presets_agent(tmp_path, agent_binary, waybeam, extra=extra)
     table_id = zlib.crc32(TABLE.encode())
     seq = [0]
 
@@ -1563,6 +1565,64 @@ def test_the_frames_really_delivered_and_why(tmp_path, agent_binary):
         mi_files(proc_dir, 30.0, 30)
         back = until(lambda f: not f.get("fpsReason"))
         assert back["fpsReason"] == "" and back["realFps"] == 30.0, back
+    finally:
+        proc.kill()
+        waybeam.close()
+
+
+def test_a_sensor_stuck_low_is_kicked_through_the_isp_bin(tmp_path, agent_binary):
+    """Real SSC30KQ 2026-12-10: the sensor stayed at its start-up 5 fps through a preset change and «Авто» (a live
+    video0.fps only re-binds VPE→VENC). The one live way into MI_SNR_SetFps in that Waybeam is an ISP bin reload: the
+    agent hands it the same bin under another name (a link), then the old value back — no Waybeam restart."""
+    import zlib
+
+    waybeam = FakeWaybeam()
+    proc_dir, sensors, link = tmp_path / "mi", tmp_path / "sensors", tmp_path / "kick.bin"
+    sensors.mkdir()
+    (sensors / "imx335.bin").write_bytes(b"bin")
+    (sensors / "imx415.bin").write_bytes(b"other")
+    (tmp_path / "modules").write_text("mi_sensor 98304 4 - Live 0x0\nsensor_imx335_mipi 24576 0 - Live 0x0\n")
+    mi_files(proc_dir, 30.0, 30)
+    extra = (
+        f"mi_proc={proc_dir}\nuhfps={tmp_path / 'uhfps'}\nmodules={tmp_path / 'modules'}\nsensors={sensors}\n"
+        f"snrkick={link}\n"
+    )
+    proc, sock, addr, _ = presets_agent(tmp_path, agent_binary, waybeam, extra=extra)
+    seq = [0]
+
+    def ask():
+        seq[0] += 1
+        sock.sendto(ca.build_status_request(seq[0], 0, KEY, video={"number": 6, "report": {}}), addr)
+        return ca.parse_status(sock.recv(2048), KEY)["fps"]
+
+    def until(check, timeout=8.0):
+        end = time.monotonic() + timeout
+        fps = {}
+        while time.monotonic() < end:
+            fps = ask()
+            if check(fps):
+                return fps
+            time.sleep(0.25)
+        return fps
+
+    def bins():
+        return [v for k, v in waybeam.log if k == "isp.sensorBin"]
+
+    try:
+        seq[0] += 1
+        table_id = zlib.crc32(TABLE.encode())
+        sock.sendto(ca.build_presets_table(seq[0], f"id={table_id:08x}\n{TABLE}", KEY), addr)
+        assert until(lambda f: f.get("wantFps") == 30 and f.get("realFps") == 30.0).get("fpsReason") == ""
+        assert bins() == [], "nothing done while the frames are right"
+        mi_files(proc_dir, 4.99, 5)  # stuck at the start-up 5, an image without our watcher
+        fixing = until(lambda f: f.get("fpsFixes", 0) >= 1)
+        assert fixing["fpsReason"] == "sensor-fixing" and fixing["fpsFixes"] == 1, fixing
+        assert bins() == [str(link), ""], "the same bin under another name, then the old value back"
+        assert not link.exists() and not link.is_symlink(), "the link is gone once the value is back"
+        assert not [v for k, v in waybeam.log if k == "video0.fps" and v != 30], "the encoder is not touched for it"
+        mi_files(proc_dir, 30.0, 30)  # the kick worked
+        back = until(lambda f: not f.get("fpsReason"))
+        assert back["fpsReason"] == "" and back["fpsFixes"] == 1 and bins() == [str(link), ""], back
     finally:
         proc.kill()
         waybeam.close()

@@ -65,6 +65,8 @@
  */
 #define _GNU_SOURCE
 #include <arpa/inet.h>
+#include <ctype.h>
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/filter.h>
@@ -139,6 +141,11 @@ static char floor_seen_path[128] = "/tmp/uhvenc-floor";
  * watcher (image v0.2.15+, uh_fps: keeps the sensor at its rate); the virtual camera points them elsewhere. */
 static char mi_proc[96] = "/proc/mi_modules";
 static char uhfps_path[96] = "/tmp/uhfps";
+/* modules=<file> / sensors=<dir> / snrkick=<link>: which sensor driver runs (sensor_<name>_mipi), where its ISP bins
+ * are, and the link the agent hands Waybeam to make it reload the same bin (fps_kick_sensor). */
+static char modules_path[96] = "/proc/modules";
+static char sensors_dir[96] = "/etc/sensors";
+static char kick_link[96] = "/tmp/uh-snr-kick.bin";
 static int fec_to_port = 0;
 
 static uint16_t ch[MAX_CH];
@@ -204,6 +211,9 @@ static void load_config(const char *path) {
         else if (!strcmp(line, "encfloor_seen")) snprintf(floor_seen_path, sizeof floor_seen_path, "%s", v);
         else if (!strcmp(line, "mi_proc")) snprintf(mi_proc, sizeof mi_proc, "%s", v);
         else if (!strcmp(line, "uhfps")) snprintf(uhfps_path, sizeof uhfps_path, "%s", v);
+        else if (!strcmp(line, "modules")) snprintf(modules_path, sizeof modules_path, "%s", v);
+        else if (!strcmp(line, "sensors")) snprintf(sensors_dir, sizeof sensors_dir, "%s", v);
+        else if (!strcmp(line, "snrkick")) snprintf(kick_link, sizeof kick_link, "%s", v);
         else if (!strcmp(line, "fec_test")) fec_test_port = atoi(v);
         else if (!strcmp(line, "fec_to")) {
             char *colon = strrchr(v, ':');
@@ -521,6 +531,7 @@ static void update_video_kbps(void) {
 enum { FR_OK, FR_SENSOR_FIXING, FR_SENSOR_STUCK, FR_ENCODER };
 #define FPS_LOW_S 3
 #define FPS_REBINDS 2 /* the agent's own re-binds for one wanted rate, at most */
+#define FPS_KICKS 3   /* the agent's own sensor kicks (ISP bin reload) for one wanted rate, at most */
 static int fps_real10 = -1, fps_sensor = -1, fps_want = 0, fps_reason = FR_OK, fps_fixes = 0, fps_watcher = 0;
 
 /* The value under `column` (a whole word in a header line) on the next line of a SigmaStar proc file. */
@@ -1463,24 +1474,111 @@ static void vp_read_encoder(void) {
     ap_known = 1;
 }
 
+/* isp.sensorBin as Waybeam holds it ("" = its /etc/sensors/<sensor>.bin); -1 when it does not answer. */
+static int sensor_bin_get(char *out, size_t cap) {
+    static char buf[2048];
+    char *body;
+    if (http_get(enc_host, enc_port, "/api/v1/get?isp.sensorBin", buf, sizeof buf, 2000, &body) != 200) return -1;
+    char *v = strstr(body, "\"value\"");
+    if (!v || !(v = strchr(v, ':'))) return -1;
+    v++;
+    while (*v == ' ') v++;
+    out[0] = 0;
+    if (*v != '"') return 0; /* null: none set */
+    v++;
+    size_t n = strcspn(v, "\"");
+    if (n >= cap) return -1;
+    memcpy(out, v, n);
+    out[n] = 0;
+    return 0;
+}
+
+/* isp.sensorBin set (a path longer than enc_set's ENC_PATH_MAX). */
+static int sensor_bin_set(const char *value) {
+    static char buf[2048];
+    char path[320], *body;
+    if ((size_t)snprintf(path, sizeof path, "/api/v1/set?isp.sensorBin=%s", value) >= sizeof path) return 0;
+    int status = http_get(enc_host, enc_port, path, buf, sizeof buf, 3000, &body);
+    return status >= 200 && status < 300;
+}
+
+/* The bin Waybeam loaded when isp.sensorBin is empty: the running sensor driver's (sensor_imx335_mipi → imx335.bin),
+ * else the only bin there is. */
+static int sensor_bin_auto(char *out, size_t cap) {
+    char line[256];
+    FILE *f = fopen(modules_path, "r");
+    if (f) {
+        while (fgets(line, sizeof line, f)) {
+            if (strncmp(line, "sensor_", 7)) continue;
+            char name[64];
+            size_t n = 0;
+            for (const char *c = line + 7; *c && *c != '_' && *c != ' ' && n + 1 < sizeof name; c++)
+                name[n++] = (char)tolower((unsigned char)*c);
+            name[n] = 0;
+            snprintf(out, cap, "%s/%s.bin", sensors_dir, name);
+            if (n && access(out, R_OK) == 0) { fclose(f); return 0; }
+        }
+        fclose(f);
+    }
+    DIR *d = opendir(sensors_dir);
+    int found = 0;
+    if (d) {
+        struct dirent *e;
+        while ((e = readdir(d))) {
+            size_t n = strlen(e->d_name);
+            if (n < 5 || strcmp(e->d_name + n - 4, ".bin")) continue;
+            if (found++) break;
+            snprintf(out, cap, "%s/%s", sensors_dir, e->d_name);
+        }
+        closedir(d);
+    }
+    return found == 1 ? 0 : -1;
+}
+
+/* The sensor stuck at a low rate on an image without our watcher (real SSC30KQ 2026-12-10: 5 fps from Waybeam's start
+ * on, a preset or «Авто» changing video0.fps did not touch it — that only re-binds VPE→VENC). The one live way into
+ * MI_SNR_SetFps in that Waybeam: isp.sensorBin set to another path reloads the ISP bin and sets the sensor to its
+ * mode's rate (star6e_pipeline_load_isp_bin_live, sensor_fps = mode maxFps). The same bin under another name (a link
+ * in /tmp), then the old value back = two such kicks, the config as it was; a /tmp path left after a failure is
+ * unreadable at the next boot and Waybeam falls back to its own bin. Never a Waybeam restart. 1 = done. */
+static int fps_kick_sensor(void) {
+    char orig[160], real[200];
+    if (sensor_bin_get(orig, sizeof orig) != 0) return 0;
+    if (orig[0]) snprintf(real, sizeof real, "%s", orig);
+    else if (sensor_bin_auto(real, sizeof real) != 0) return 0;
+    if (access(real, R_OK) != 0) return 0;
+    unlink(kick_link);
+    if (symlink(real, kick_link) != 0) return 0;
+    if (!sensor_bin_set(kick_link)) { unlink(kick_link); return 0; }
+    usleep(500 * 1000);
+    if (sensor_bin_set(orig)) unlink(kick_link);
+    return 1;
+}
+
 /* Once a second, presets thread: the frames really delivered against the ones the agent set. Low FPS_LOW_S seconds
  * running: the sensor slower than wanted = our Waybeam's watcher puts it back (uh_fps, image v0.2.15+; an older image
  * cannot: the camera's power cycle or an update does); the sensor fine but the encoder gives fewer = the agent re-binds
  * the rate (a live video0.fps away and back: VPE→VENC re-bound, never a Waybeam restart, see ap_size_known), at most
  * FPS_REBINDS times for one wanted rate. */
 static void fps_watch(void) {
-    static int low_s = 0, enc_s = 0, rebinds = 0, rebinds_total = 0, last_want = -1;
+    static int low_s = 0, enc_s = 0, snr_s = 0, rebinds = 0, rebinds_total = 0, kicks = 0, kicks_total = 0,
+               kick_bad = 0, last_want = -1;
     int want = ap_known ? ap_fps : 0;
     pthread_mutex_lock(&health_lock);
     int real10 = fps_real10, sensor = fps_sensor, watcher = fps_watcher;
     pthread_mutex_unlock(&health_lock);
-    if (want != last_want) { last_want = want; low_s = 0; rebinds = 0; }
+    if (want != last_want) { last_want = want; low_s = 0; rebinds = 0; kicks = 0; kick_bad = 0; }
     int tol = want / 5 > 2 ? want / 5 : 2;
     low_s = want > 0 && real10 >= 0 && real10 < (want - tol) * 10 ? low_s + 1 : 0;
     int reason = FR_OK;
     if (low_s >= FPS_LOW_S) {
         if (sensor >= 0 && sensor < want - tol) {
-            reason = watcher ? FR_SENSOR_FIXING : FR_SENSOR_STUCK;
+            /* Our Waybeam's watcher kicks it itself; else the agent, FPS_KICKS times for one wanted rate. */
+            if (!watcher && !kick_bad && kicks < FPS_KICKS && snr_s++ % 15 == 0) {
+                if (fps_kick_sensor()) { kicks++; kicks_total++; }
+                else kick_bad = 1; /* this Waybeam cannot (no isp.sensorBin, no bin found) */
+            }
+            reason = watcher || (!kick_bad && kicks < FPS_KICKS) ? FR_SENSOR_FIXING : FR_SENSOR_STUCK;
         } else {
             reason = FR_ENCODER;
             if (rebinds < FPS_REBINDS && enc_s++ % 10 == 0) { /* at once, then every 10 s */
@@ -1496,10 +1594,11 @@ static void fps_watch(void) {
         }
     }
     if (reason != FR_ENCODER) enc_s = 0;
+    if (reason != FR_SENSOR_FIXING && reason != FR_SENSOR_STUCK) snr_s = 0;
     pthread_mutex_lock(&health_lock);
     fps_want = want;
     fps_reason = reason;
-    fps_fixes = (watcher > 1 ? watcher - 1 : 0) + rebinds_total;
+    fps_fixes = (watcher > 1 ? watcher - 1 : 0) + rebinds_total + kicks_total;
     pthread_mutex_unlock(&health_lock);
 }
 
