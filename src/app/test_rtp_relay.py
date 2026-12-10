@@ -834,3 +834,20 @@ def test_a_300_kb_key_frame_at_5_fps_after_the_camera_restarted_comes_out_whole(
         relay.stop()
         for s in (player, old, new):
             s.close()
+
+
+def test_a_held_picture_without_packets_is_no_pause_but_a_lost_link():
+    # Bench 2026-12-11: the flight began while the camera restarted; the gate waited for a full frame from the player's
+    # join with nothing arriving, so the link monitor never said «lost» (65 s without picture, two 1-s outages).
+    import rtp_relay
+
+    now = [100.0]
+    relay = RtpRelay(0, 0, clock=lambda: now[0])
+    relay.set_refresh(23)
+    relay.joined()
+    assert relay._gate.frozen
+    assert relay.paused() == (False, False), "no packet ever came: not a pause"
+    relay._stats.feed(packet(0, ts=0), now[0])
+    assert relay.paused()[0], "packets come and the picture waits for a full frame: a pause"
+    now[0] += rtp_relay.PAUSE_NEEDS_PACKETS_S + 0.5
+    assert relay.paused() == (False, False), "the packets stopped: a lost link again"

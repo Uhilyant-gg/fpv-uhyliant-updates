@@ -460,6 +460,7 @@ def test_the_flight_bar_gets_what_the_camera_holds(tmp_path):
         "fps": rt.slots[4]["fps"],
         "bitrateKbps": rt.slots[4]["bitrateKbps"],
         "active": False,
+        "givenFps": 0,
         "heavy": False,
         "unavailable": "",
     }, "the menu shows each preset in short"
@@ -598,3 +599,22 @@ def test_fewer_frames_than_set_are_said_with_the_reason(tmp_path):
     assert rt.label == "Авто · 1,5 Мбіт/с · 5 к/с", "«Авто» shows the frames really given"
     agent.answer(realFps=5.0, wantFps=30)  # an agent's figures without a reason: nothing said
     assert rt.fpsNote == ""
+
+
+def test_labels_say_the_frames_the_camera_really_gives(tmp_path):
+    """Bench 2026-12-11: «Авто · 2,5 Мбіт/с · 5 к/с» for an hour after a power-on (the agent held the boot's 5) while 30
+    came; «0 · Максимум — 60 к/с» while the sensor's mode gives 30. The labels follow the frames really given."""
+    rt, agent, _ = make(tmp_path)
+    rt.choose("1")
+    agent.answer(bitrateKbps=2560, fps=5, realFps=5.0, wantFps=5, fpsReason="")
+    assert rt.label == "Авто · 2,5 Мбіт/с · 5 к/с", "just after the boot the camera does give 5"
+    agent.answer(bitrateKbps=2560, fps=5, realFps=29.9, wantFps=5, fpsReason="")
+    assert rt.label == "Авто · 2,5 Мбіт/с · 30 к/с", "the camera settled: its real 30, not the held 5"
+    assert rt.apply("0")
+    agent.answer(realFps=30.0, sensorFps=30, wantFps=60, fpsReason="")
+    assert rt.label.endswith(" · 30 к/с"), rt.label
+    top = next(p for p in rt.presetsFor(0) if p["key"] == "0")
+    assert top["fps"] == 60 and top["givenFps"] == 30
+    assert all(p["givenFps"] == 0 for p in rt.presetsFor(0) if p["key"] != "0")
+    agent.answer(realFps=59.0, sensorFps=60, wantFps=60, fpsReason="")
+    assert not rt.label.endswith("к/с") and next(p for p in rt.presetsFor(0) if p["key"] == "0")["givenFps"] == 0
