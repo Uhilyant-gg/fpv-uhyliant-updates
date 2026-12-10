@@ -1,10 +1,23 @@
 """The broadcast runtime: the pilot's choice of picture, no second camera connection, a secret
 address, honest states, retries after a drop, and a broadcast that survives a lost drone signal."""
 
+import gc
+
+import pytest
 from PySide6.QtCore import QCoreApplication
 
 import broadcast_runtime
 from broadcast_runtime import RETRY_SECONDS, TEXT, BroadcastRuntime
+
+
+@pytest.fixture(autouse=True)
+def _collect_on_the_gui_thread():
+    """The runtimes these tests leave sit in reference cycles; collected later by a background thread of another test
+    (the cyclic collector runs in whichever thread allocates), their Qt objects die off the GUI thread: an access
+    violation on Windows that killed the release's test run (2.1.10, 2.1.11: in test_camera_agent's first-frame test,
+    whose worker threads allocate). Collected here, on the test's own thread, right after each test."""
+    yield
+    gc.collect()
 
 
 class FakeSettings:
