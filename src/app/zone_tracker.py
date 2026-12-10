@@ -231,9 +231,10 @@ class ZoneTracker:
         self.mask = None
         self.reset()
 
-    def _in_mask(self, x, y, w, h) -> bool:
+    def _in_mask(self, x, y, w, h, pad: float = 0.0) -> bool:
+        """(x, y) working px lies in the camera's window (grown by `pad` working px on every side)."""
         m = self.mask
-        return m is not None and m[0] <= x / w <= m[2] and m[1] <= y / h <= m[3]
+        return m is not None and m[0] * w - pad <= x <= m[2] * w + pad and m[1] * h - pad <= y <= m[3] * h + pad
 
     def _masked(self, score, w, h):
         """The score of every place whose middle lies in the mask set to -1 (a copy)."""
@@ -331,6 +332,21 @@ class ZoneTracker:
                 best = (px + PATCH / 2, py + PATCH / 2, score)
         return best
 
+    def _coast_on(self, x, y, w, h):
+        """Hidden under the camera's window: the zone's middle goes on as it moved (at most COAST_MAX frames, then
+        lost and searched for over the whole frame, never inside the window)."""
+        self._coast += 1
+        if self._coast > COAST_MAX:
+            self.lost = True
+            self._since_search = 0
+            return self._shown
+        self._weak = 0
+        x, y = min(max(x, 0.0), w - 1.0), min(max(y, 0.0), h - 1.0)
+        self._found = self._pos = (x, y)
+        self._steady = SteadyPoint(x, y)
+        self._shown = ((x + self._offset[0]) / w, (y + self._offset[1]) / h)
+        return self._shown
+
     def update(self, frame) -> tuple[float, float] | None:
         """A new gray frame (float, 0..255): the zone's middle now, fractions (or None before any aim)."""
         if self._aim is not None:
@@ -361,35 +377,37 @@ class ZoneTracker:
             return self._shown
         px, py = self._found
         guess_x, guess_y = px + self._vel[0], py + self._vel[1]
+        # Owner 2.1.13: «ціль не тримається за вікном зони». The window covers the ground with the zone's own picture,
+        # so the patch matched worse (and slid, and slowed down) as soon as it TOUCHED the window, its middle still
+        # outside: those weak frames counted as lost. While the patch overlaps the window nothing is matched: the
+        # zone's middle goes on with the motion from before it (the window's corner may lie on the frame's edges: no
+        # edge check there). Out again, the target is taken back only on a sure match, else it coasts on.
+        if self._in_mask(guess_x, guess_y, w, h, PATCH / 2 + 1):
+            return self._coast_on(guess_x, guess_y, w, h)
         if guess_x < margin or guess_y < margin or guess_x > w - margin or guess_y > h - margin:
             # the ground leaves the frame: the patch no longer fits, whatever matches at the edge is not it
             self.lost = True
             self._since_search = 0
             return self._shown
-        if self._in_mask(guess_x, guess_y, w, h):
-            # under the camera's window: hidden there, it goes on as it moved (never matched inside the window)
-            self._coast += 1
-            if self._coast > COAST_MAX:
-                self.lost = True
-                self._since_search = 0
-                return self._shown
-            self._found = self._pos = (guess_x, guess_y)
-            self._steady = SteadyPoint(guess_x, guess_y)
-            self._shown = ((guess_x + self._offset[0]) / w, (guess_y + self._offset[1]) / h)
-            return self._shown
-        self._coast = 0
-        x, y, score, error = self._search(frame, guess_x, guess_y, RADIUS)
-        if score < WEAK:  # a jolt: look wider once
+        came_out = self._coast > 0
+        x, y, score, error = self._search(frame, guess_x, guess_y, RADIUS * 2 if came_out else RADIUS)
+        if score < WEAK and not came_out:  # a jolt: look wider once
             x2, y2, score2, error2 = self._search(frame, px, py, RADIUS * 2)
             if score2 > score:
                 x, y, score, error = x2, y2, score2, error2
         self.score = score
+        if score >= WEAK and self._in_mask(x, y, w, h, PATCH / 2):
+            score = -1.0  # (partly) inside the camera's zone window: the same ground enlarged, never the target itself
+        if came_out:
+            if score < GOOD:
+                return self._coast_on(guess_x, guess_y, w, h)  # not sure yet: coasts on, looked for again next frame
+            self._coast = 0
+            self._steady = SteadyPoint(x, y)
+            px, py = x - self._vel[0], y - self._vel[1]  # the motion from before the window goes on
         if x < margin + 0.5 or y < margin + 0.5 or x > w - margin - 0.5 or y > h - margin - 0.5:
             self.lost = True  # the patch touches the frame's edge: the ground is leaving it
             self._since_search = 0
             return self._shown
-        if score >= WEAK and self._in_mask(x, y, w, h):
-            score = -1.0  # inside the camera's zone window: the same ground enlarged, never the target itself
         if score < WEAK:
             self._weak += 1
             if self._weak >= LOST_AFTER:
