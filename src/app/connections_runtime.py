@@ -30,7 +30,13 @@ SETUP_RETRY_S = 60.0
 # its power was off, the video target written only at 13:19:15, 40 s after it answered): tried again this soon, and at
 # once when it answers (_apply_probe).
 SETUP_UNREACHABLE_RETRY_S = 3.0
+# Waybeam on the camera not up yet (camera_setup «starting»: just after a reboot or power-on): tried again every
+# SETUP_STARTING_RETRY_S for SETUP_STARTING_FAST_S after the first such answer, then at the usual SETUP_RETRY_S
+# (bench 2026-12-11: the minute's wait made the picture come 73 s after the camera was back instead of ≤5 s).
+SETUP_STARTING_RETRY_S = 2.0
+SETUP_STARTING_FAST_S = 40.0
 SETUP_LABELS = {
+    "starting": "камера запускає відео",
     "no-access": "потрібен пароль камери",
     "unsafe": "ключ камери змінився",
     "failed": "камера не налаштувалась",
@@ -155,6 +161,7 @@ class ConnectionsRuntime(QObject):
         self._camera_setup = camera_setup
         self._setup: dict[str, dict] = {}
         self._setup_busy: set[str] = set()
+        self._starting_since: dict[str, float] = {}  # device → clock() of the first «Waybeam not up yet» in a row
         self._setupDone.connect(self._apply_setup)
         self._listen = listen
         self._listening_paused = False
@@ -1044,8 +1051,11 @@ class ConnectionsRuntime(QObject):
         # S01uhforget) gets it at once.
         last = self._setup.get(device_id, {})
         since = self._clock() - last.get("at", -1e9)
-        wait = SETUP_UNREACHABLE_RETRY_S if last.get("state") == "unreachable" else SETUP_RETRY_S
-        if last.get("target") == target and since < wait and not self._restarted_since(device_id, since):
+        restarted = self._restarted_since(device_id, since)
+        if restarted:
+            self._starting_since.pop(device_id, None)  # a new boot: its own quick tries
+        wait = self._setup_wait(device_id, last.get("state"))
+        if last.get("target") == target and since < wait and not restarted:
             return
         self._setup_busy.add(device_id)
         self._setup[device_id] = {
@@ -1067,6 +1077,22 @@ class ConnectionsRuntime(QObject):
             threading.Thread(target=work, daemon=True).start()
         else:
             work()
+
+    def _setup_wait(self, device_id, state) -> float:
+        """How long after a write that ended in ``state`` it is tried again."""
+        if state == "unreachable":
+            return SETUP_UNREACHABLE_RETRY_S
+        if state == "starting":
+            since = self._starting_since.get(device_id)
+            if since is not None and self._clock() - since < SETUP_STARTING_FAST_S:
+                return SETUP_STARTING_RETRY_S
+        return SETUP_RETRY_S
+
+    def _retry_setup_soon(self, device_id, seconds):
+        """The periodic check runs every 5 s: a quicker retry gets its own one-shot timer (the real station only)."""
+        if not self._run_async:
+            return
+        QTimer.singleShot(int(seconds * 1000) + 50, self, lambda: self._auto_setup(device_id))
 
     @staticmethod
     def _restarted_since(device_id, seconds) -> bool:
@@ -1220,7 +1246,7 @@ class ConnectionsRuntime(QObject):
 
     def _apply_setup(self, device_id, result):
         self._setup_busy.discard(device_id)
-        if device_id in self._force_setup:
+        if device_id in self._force_setup and result.get("state") != "starting":  # «starting»: still being tried
             self._force_setup.discard(device_id)
             if result.get("state") in ("configured", "already"):
                 self._note(device_id, "done", f"о {self._wall()} камеру переналаштовано на нову адресу ПК")
@@ -1231,6 +1257,13 @@ class ConnectionsRuntime(QObject):
                     "IP ПК змінилась, а камеру не вдалося переналаштувати: вона шле на стару адресу",
                 )
         self._setup[device_id] = dict(result, at=self._clock())
+        if result.get("state") == "starting":
+            self._starting_since.setdefault(device_id, self._clock())
+        else:
+            self._starting_since.pop(device_id, None)
+        wait = self._setup_wait(device_id, result.get("state"))
+        if wait < SETUP_RETRY_S:
+            self._retry_setup_soon(device_id, wait)
         import flight_recorder
 
         flight_recorder.event(
