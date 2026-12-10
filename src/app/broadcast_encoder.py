@@ -517,7 +517,19 @@ class BroadcastEncoder:
                 process.terminate()
             except OSError:
                 pass
-            threading.Thread(target=self._finish, args=(process,), name='broadcast-stop', daemon=True).start()
+            # Usually ffmpeg and the writer end within a few ms: waited for here (≤0.1 s), so nothing of this broadcast
+            # outlives the stop; only a hung ffmpeg is left to a thread.
+            try:
+                process.wait(timeout=0.05)
+            except subprocess.TimeoutExpired:
+                pass
+            writer = self._writer
+            if writer is not None and writer is not threading.current_thread():
+                writer.join(timeout=0.05)
+            if process.poll() is not None and (writer is None or not writer.is_alive()):
+                self._finish(process)
+            else:
+                threading.Thread(target=self._finish, args=(process,), name='broadcast-stop', daemon=True).start()
         self._state = STATE_STOPPED
 
     def _finish(self, process):
