@@ -138,7 +138,7 @@ ApplicationWindow {
     }
     property var vd: setupMode ? setupScreen.video : videoRuntime.diagnostics
     // What «Скільки ще летіти» and the compass tape show while setting up the flight screen (no drone).
-    readonly property var setupTimeLeft: ({available: true, text: "7:30", osdText: "FLY 7:30", level: "", rough: false, hint: "Зразок. У польоті — оцінка з батареї польотника."})
+    readonly property var setupTimeLeft: ({available: true, text: "7:30", osdText: "ЛЕТІТИ 7:30", level: "", rough: false, hint: "Зразок. У польоті — оцінка з батареї польотника."})
     readonly property var setupCompassMarks: [{name: "Дім", kind: "home", bearing: 251, distance: 872, distanceText: "872 м"}, {name: "1", kind: "point", bearing: 20, distance: 1400, distanceText: "1,4 км"}]
     property var sd: secondaryVideoRuntime.diagnostics
     property var ext: linkDiagnostics.externalNavigation
@@ -420,6 +420,7 @@ ApplicationWindow {
             flightOkNotice.close();
         } else {
             preflightCheck.stop();
+            flightAlerts.endSession();  // no «Телеметрію втрачено» on the ground: the FC link stops with the flight
         }
     }
     Connections {
@@ -1359,9 +1360,9 @@ ApplicationWindow {
                         id: mainZoom
                         objectName: "mainVideoZoom"
                         enabled: !w.setupMode
-                        // A right click aims the zone (owner, 2026-12-07): the camera lays its window into the video
-                        // (the only zoom window, 2026-12-10). Not while swapped into a window.
-                        pickEnabled: !videoOut.box
+                        // A left click captures the target (owner 2026-12-11; was the right one): the camera lays its
+                        // zoom window into the video. Not while swapped into a window, nor while the OSD is arranged.
+                        pickEnabled: !videoOut.box && !w.osdMoving
                         onPicked: function (fx, fy) {
                             if (typeof cameraZone !== "undefined" && cameraZone)
                                 cameraZone.aim(fx, fy);

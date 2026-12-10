@@ -32,7 +32,7 @@ class Zone(QObject):
 
     def __init__(self):
         super().__init__()
-        self.v = {'hasTarget': True, 'available': True, 'showing': True, 'swapped': False, 'active': True, 'searching': False,
+        self.v = {'hasTarget': True, 'available': True, 'showing': True, 'swapped': False, 'active': True, 'searching': False, 'outside': False,
                   'zoomText': '×4', 'autoZoomNow': True,
                   'window': {'valid': True, 'x': 0.7, 'y': 0.7, 'w': 0.3, 'h': 0.3}}
 
@@ -46,6 +46,7 @@ class Zone(QObject):
     swapped = _p('swapped', changed)
     active = _p('active', changed)
     searching = _p('searching', changed)
+    outside = _p('outside', changed)
     autoZoomNow = _p('autoZoomNow', changed)
     zoomText = _p('zoomText', changed, str)
     window = _p('window', changed, 'QVariantMap')
@@ -167,16 +168,48 @@ try:
     app.processEvents()
     assert calls == ['toggle', 'clear'] and len(root.property('escapes').toVariant()) == 1, calls
 
+    # The held target's box (owner 2026-12-11): small, a FIXED size (1 × 1 m at 40 m through a 120° lens ≈ 0.72 % of the
+    # picture's width, never under 12 px), thin corners only, its middle on the target; lost = a small label beside it.
+    zone.set(hasTarget=True, searching=False, outside=False)
+    tracker.setShown(0.4, 0.4, 0.25, 0.25)  # the window's part round the target at (0.525, 0.525)
+    for _ in range(5):
+        app.processEvents()
+    marks = find(root, 'marks')
+    f = marks.property('frame')
+    side = marks.property('side')
+    assert abs(marks.property('sideFraction') - 0.0125 / 3 ** 0.5) < 1e-6
+    assert abs(side - max(12.0, 0.0125 / 3 ** 0.5 * f.width())) < 1e-6 and side < 20, side
+    c0, c3 = find(root, 'zoneBracket0'), find(root, 'zoneBracket3')
+    cx = (c0.property('x') + c3.property('x') + c3.property('width')) / 2
+    cy = (c0.property('y') + c3.property('y') + c3.property('height')) / 2
+    assert abs(cx - (f.x() + 0.525 * f.width())) < 0.5 and abs(cy - (f.y() + 0.525 * f.height())) < 0.5, (cx, cy)
+    assert abs(c3.property('x') + c3.property('width') - c0.property('x') - side) < 1e-6, 'the box is side wide'
+    assert c0.property('width') == 4 and abs(c0.property('opacity') - 0.6) < 1e-6, 'short, semi-transparent corners'
+    state = find(root, 'zoneBracketsState')
+    assert not state.property('visible'), 'held: no text on or beside the box'
+    zone.set(searching=True)
+    app.processEvents()
+    assert state.property('visible') and state.property('text') == 'шукаю…'
+    assert state.property('x') >= c3.property('x') + c3.property('width'), 'beside the box, not on it'
+    zone.set(outside=True)
+    app.processEvents()
+    assert state.property('text') == 'ціль за кадром'
+    zone.set(searching=False, outside=False)
+
     out = os.environ.get('ZONE_STATE_SHOT')
     if out:
         find(root, 'cameraPicture').setProperty('visible', True)
-        zone.set(searching=True, zoomText='×4', autoZoomNow=True)
-        tracker._published = {**tracker._published, 'lost': True}
-        tracker.changed.emit()
+        zone.set(searching=False, zoomText='×4', autoZoomNow=True)
         tracker.setShown(0.36, 0.40, 0.25, 0.25)
         for _ in range(30):
             app.processEvents()
-        view.grabWindow().save(out)
+        view.grabWindow().save(out)  # held: green
+        zone.set(searching=True)
+        tracker._published = {**tracker._published, 'lost': True}
+        tracker.changed.emit()
+        for _ in range(30):
+            app.processEvents()
+        view.grabWindow().save(out.replace('.png', '-lost.png'))
     print('ok')
 finally:
     path.unlink()

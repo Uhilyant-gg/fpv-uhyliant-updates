@@ -1,6 +1,6 @@
-"""A right click on the main video reaches cameraZone.aim (owner 2.1.13: «вікно призумлювання не запускається
-натисканням правої кнопки миші»), through the OSD's left-button areas above it, and a click that opens no window is
-said on the video (ZoneNotice), never silent."""
+"""A LEFT click on the main video reaches cameraZone.aim (owner 2026-12-11: the target is captured with the left button,
+«не правою, а лівою»; 2.1.13: «вікно призумлювання не запускається»), through the OSD's hover areas above it, a right
+click does nothing, and a click that opens no window is said on the video (ZoneNotice), never silent."""
 
 import os
 import subprocess
@@ -51,8 +51,8 @@ Item {
             onPicked: function (fx, fy) { cameraZone.aim(fx, fy) }
         }
     }
-    // the OSD's elements over the video: left-button areas and hover hints
-    MouseArea { anchors.fill: parent; hoverEnabled: true }
+    // the OSD's elements over the video: hover hints only (no button of its own)
+    MouseArea { anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.NoButton }
     Item { anchors.fill: parent; HoverHint { text: "OSD" } }
     ZoneNotice { z: 90 }
 }
@@ -90,15 +90,17 @@ assert notice is not None and not notice.property('visible')
 QTest.mouseClick(window, Qt.RightButton, Qt.NoModifier, QPoint(160, 270))
 for _ in range(10):
     app.processEvents()
+assert aimed == [], 'a right click does nothing'
+QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, QPoint(160, 270))
+for _ in range(10):
+    app.processEvents()
 assert aimed == [(0.25, 0.75)], aimed
 assert notice.property('visible') and 'Uhiles' in find(notice, 'zoneNoticeText').property('text')
-QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, QPoint(160, 270))
-assert len(aimed) == 1, 'a left click is no target'
 print('OK')
 """
 
 
-def test_a_right_click_reaches_the_zone_and_a_refusal_is_said_on_the_video():
+def test_a_left_click_reaches_the_zone_and_a_refusal_is_said_on_the_video():
     env = dict(
         os.environ, APP_DIR=str(Path(__file__).parent), QT_QPA_PLATFORM=os.environ.get("QT_QPA_PLATFORM", "offscreen")
     )

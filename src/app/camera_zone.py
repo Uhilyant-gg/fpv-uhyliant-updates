@@ -3,15 +3,18 @@
 The camera (Uhiles, Waybeam module uh_zone, image v0.2.14+) cuts the chosen ground from the sensor at its full
 resolution with its second scaler and lays it into the frame before encoding, with more bits for it (ROI). ONE
 stream: the zone is in the recording and the broadcast too, and it is far sharper than the PC's own enlargement
-of the 720p picture. The station keeps choosing the target (right click) and following it (zone_tracker); this
+of the 720p picture. The station keeps choosing the target (left click) and following it (zone_tracker); this
 sends the camera where the target is, how it moves and the window's settings: on/off, zoom ×2–×6, size 20–50 %, one
-of the 4 corners, «Поміняти місцями» (the zone full screen, the whole field small).
+of the 4 corners. «Поміняти місцями» (the zone full screen) is gone (owner 2026-12-10: «тут ця кнопка не потрібна»);
+a camera that kept it on from before is put back once (the whole field big).
 
-The zone shows ONLY a target (owner 2026-12-10): a right click on the main video picks it, the window opens; a right
-click on the window or Esc clear it and the window closes (the camera forgets it: off=1). No target, no window. The
-«Зона» tile (or the Z key) switches the whole feature. The tracker losing it (out of the frame, no match): the window
-stays on the last good place for SEARCH_S («шукаю ціль…», amber on screen) while the tracker searches the whole frame;
-found again, it goes on by itself, else it closes (a click on plain ground, nothing to search for: LOST_GRACE_S).
+The zone shows ONLY a target. The lock (owner 2026-12-11, «не правою, а лівою»): a LEFT click on the main video captures
+the object under the cursor and holds it, the window opens; a left click on another object = a new capture, on the held
+one (within RELEASE_RADIUS) or on the window = release; Esc releases. A right click on the video does nothing. Held, it
+is let go only (1) by the pilot or (2) when it left the frame: «ціль за кадром» for OUT_S, back in that time = taken up
+again, else released. Lost INSIDE the frame (a dark or smeared frame, covered for a moment) = «шукаю…» (amber) for as
+long as it takes: no time-out. Released = the window closes (the camera forgets it: off=1). A click on plain ground
+captures nothing (no look to follow: closed after LOST_GRACE_S). The «Зона» tile (or Z) switches the whole feature.
 
 «Збільшення: Авто» (owner 2026-12-10, default; kept in camera-zone.json): the station picks the zoom so the target
 takes about a third of the window (zone_autozoom); the pilot's own zoom (wheel, remote, the ⚙ slider) turns it off
@@ -49,7 +52,8 @@ SIZE_MIN, SIZE_MAX, SIZE_DEFAULT = 20, 50, 30  # owner 2026-12-10
 ZOOM_MIN, ZOOM_MAX, ZOOM_DEFAULT = 2.0, 6.0, 4.0
 PLACES = ("tr", "tl", "br", "bl")  # corners only: no free place (owner 2026-12-10)
 LOST_GRACE_S = 0.8  # nothing to search for (a click on plain ground) this long: the window closes
-SEARCH_S = 5.0  # a lost target is searched for this long (the window stays, amber), then the window closes
+OUT_S = 2.0  # the target left the frame: «ціль за кадром» this long (back = taken up again), then released
+RELEASE_RADIUS = 0.03  # a click this close to the held target (a part of the picture's width) releases it
 SEND_GAP_S = 0.2  # through the agent's bridge (an older agent): the target at most this often, one HTTP request each
 # An agent that takes type 6 (camera_agent.zone_target) gets the target with every tracked frame instead: one datagram,
 # no answer, no queue, passed at once to the camera's uh_zone (owner 2026-12-10: the window keeps up with the target).
@@ -57,7 +61,6 @@ RESEND_S = 1.0  # an unchanged target is sent again this often while it moves (t
 MOVE_MIN = 12  # units: a smaller change of the target is not sent
 VEL_MAX = 40000  # units a second (as the camera's limit)
 LEAD_S = 0.12  # the station sees the ground this much later than the camera's sensor (video delay): sent ahead
-REAIM_S = 0.4  # after a swap / zoom change in swap: the tracker starts anew on the new picture after this
 
 # Why the camera does not show the zone (uh_zone.c) → what the pilot reads in the zone's ⚙ (no second window).
 PROBLEMS = {
@@ -75,7 +78,7 @@ PROBLEMS = {
 }
 # The camera's firmware answers 404: an image before the zone.
 NO_ZONE_TEXT = "Прошивка камери не має зони: оновіть Uhiles"
-# A right click that cannot open the window says why on the video (owner 2.1.13: «не запускається правою кнопкою»,
+# A click that cannot open the window says why on the video (owner 2.1.13: «не запускається правою кнопкою»,
 # nothing happened and nothing said why).
 NOTICE_S = 4.0
 NO_ANSWER_TEXT = "Зона: камера ще не відповіла — спробуйте за мить"
@@ -107,7 +110,6 @@ class CameraZone(QObject):
     trackingChanged = Signal()  # wants_tracking() changed (the tracker starts at aim_point() / stops)
     noticeChanged = Signal()
     _got = Signal(str, object, str, bool)  # camera id, the camera's state (or None), message, a target send
-    _reaim = Signal()
 
     def __init__(
         self,
@@ -137,11 +139,12 @@ class CameraZone(QObject):
         self._before: dict | None = None
         self._message = ""
         self._mode = "off"
-        self._notice = ""  # why a right click opened no window (shown on the video a moment)
-        self._aim_point = (0.5, 0.5)  # the last right click (fractions of the main picture)
+        self._notice = ""  # why a click opened no window (shown on the video a moment)
+        self._aim_point = (0.5, 0.5)  # the last capturing click (fractions of the main picture)
         self._has_target = False  # the pilot picked a target and it is not lost: only then is there a window
         self._tracking = False
         self._lost_since: float | None = None
+        self._out = False  # lost because it left the frame
         self._fixed: tuple | None = None  # an older camera's out-of-range settings already corrected (once)
         # The target in the camera's coordinates (the whole field) and how it moves.
         self._target: tuple[float, float] | None = None
@@ -149,12 +152,6 @@ class CameraZone(QObject):
         self._last_point: tuple[float, float, float] | None = None  # x, y, when (whole field)
         self._sent: tuple[int, int, int, int] | None = None
         self._sent_at = -1e9
-        self._swap_shown = False  # the picture the tracker follows is the zone itself (swap confirmed)
-        self._picture = (False, 0)  # what the main picture shows: (swapped, zoom × 10 while swapped)
-        self._reaim_pending = False
-        # A swap (or the zoom while swapped) was asked: the picture the tracker follows changes under it, so no target
-        # is sent until the tracker starts anew on the new picture (else the crop would jump to a wrong place).
-        self._hold = False
         self._store_path = Path(store_path) if store_path else None
         self._auto_zoom = self._load().get("autoZoom", True) is not False  # the pilot's choice (default Авто)
         self._manual = False  # the pilot changed the zoom himself: no «Авто» until the next target
@@ -162,7 +159,6 @@ class CameraZone(QObject):
         self._knob: float | None = None  # the remote's zoom knob, last half step
         self._pending_zoom: int | None = None  # a zoom (×10) asked while another setting was on its way
         self._got.connect(self._take)
-        self._reaim.connect(self._do_reaim)
         self._send_timer = QTimer(self)
         self._send_timer.setSingleShot(True)
         self._send_timer.timeout.connect(self._send_target)
@@ -193,10 +189,6 @@ class CameraZone(QObject):
     @Property(bool, notify=changed)
     def enabled(self):
         return bool(self._s("enabled"))
-
-    @Property(bool, notify=changed)
-    def swapped(self):
-        return bool(self._s("swap"))
 
     @Property(int, notify=changed)
     def size(self):
@@ -234,6 +226,11 @@ class CameraZone(QObject):
         return self._has_target and self._lost_since is not None
 
     @Property(bool, notify=changed)
+    def outside(self):
+        """The held target left the frame: «ціль за кадром» (released after OUT_S unless it comes back)."""
+        return self.searching and self._out
+
+    @Property(bool, notify=changed)
     def autoZoom(self):
         """«Збільшення: Авто» chosen (the pilot's setting, kept)."""
         return self._auto_zoom
@@ -267,7 +264,7 @@ class CameraZone(QObject):
 
     @Property(str, notify=noticeChanged)
     def notice(self):
-        """Why the last right click opened no window (empty again after a moment)."""
+        """Why the last click opened no window (empty again after a moment)."""
         return self._notice
 
     def _say(self, text: str):
@@ -324,13 +321,16 @@ class CameraZone(QObject):
     # --- actions ------------------------------------------------------------------------------
     @Slot(float, float)
     def aim(self, x, y):
-        """A right click on the main video (fractions of its frame): the target. The window opens on it and the zone
-        follows that ground. With the zone off a right click switches it on with this target in ONE request (owner
-        2.1.13: the click did nothing while the tile was off; maximum automation). When no window can come, the pilot
-        reads why on the video (notice)."""
+        """A left click on the main video (fractions of its frame). On the held target: released. Anywhere else: the
+        object there is captured and held, the window opens on it. With the zone off the click switches it on with
+        this target in ONE request (owner 2.1.13: the click did nothing while the tile was off; maximum automation).
+        When no window can come, the pilot reads why on the video (notice)."""
         try:
             x, y = _clamp(float(x), 0.0, 1.0), _clamp(float(y), 0.0, 1.0)
         except (TypeError, ValueError):
+            return
+        if self._on_target(x, y):
+            self.clearTarget()
             return
         if self._state is None:
             self._say(self.message or NO_ANSWER_TEXT)
@@ -340,8 +340,7 @@ class CameraZone(QObject):
             if self._busy:
                 self._say(NO_ANSWER_TEXT)
                 return
-            fx, fy = self._picture_to_field(x, y)
-            ux, uy = int(_clamp(fx, 0.0, 1.0) * UNIT), int(_clamp(fy, 0.0, 1.0) * UNIT)
+            ux, uy = int(x * UNIT), int(y * UNIT)
             self._settings({"enabled": 1, "x": ux, "y": uy, "vx": 0, "vy": 0}, {"enabled": True})
             if not self.enabled:
                 self._say(self.message or NO_ANSWER_TEXT)
@@ -364,20 +363,32 @@ class CameraZone(QObject):
         self._tell_tracking()
         if was and self._tracker is not None:
             self._tracker.aim(x, y)  # else the tracker starts there (startup_cameras, trackingChanged)
-        if self.wants_tracking() and not self._hold:
-            fx, fy = self._picture_to_field(x, y)
-            self._target = (_clamp(fx, 0.0, 1.0), _clamp(fy, 0.0, 1.0))
+        if self.wants_tracking():
+            self._target = (x, y)
             self._last_point = (*self._target, self._clock())
             self._update_shown()
             self._schedule()  # the camera opens the window at once
         self.changed.emit()
 
+    def _on_target(self, x, y) -> bool:
+        """(x, y) lies on the held target (as the pilot sees it: the box on the video), within RELEASE_RADIUS."""
+        if not self._has_target or self._target is None:
+            return False
+        frame = self._s("frame") or []
+        try:
+            aspect = float(frame[1]) / float(frame[0])
+        except (IndexError, TypeError, ValueError, ZeroDivisionError):
+            aspect = 9 / 16
+        dx, dy = x - self._target[0], (y - self._target[1]) * aspect
+        return dx * dx + dy * dy <= RELEASE_RADIUS * RELEASE_RADIUS
+
     @Slot()
     def clearTarget(self):
-        """No target any more (a right click on the window, Esc, the tracker lost it): the window closes, the camera
-        forgets the target."""
+        """Released (a click on the held target or on the window, Esc, it stayed out of the frame): the window
+        closes, the camera forgets the target."""
         self._lost_timer.stop()
         self._lost_since = None
+        self._out = False
         if not self._has_target and self._target is None:
             return
         self._has_target = False
@@ -408,15 +419,28 @@ class CameraZone(QObject):
             self._tracking = now
             self.trackingChanged.emit()
 
+    def _limit(self) -> float | None:
+        """How long a lost target is held: out of the frame OUT_S, nothing to look for LOST_GRACE_S, lost inside the
+        frame for ever (None: «шукаю…» until it is found or the pilot lets it go)."""
+        tr = self._tracker
+        if self._out:
+            return OUT_S
+        if not getattr(tr, "searchable", True):
+            return LOST_GRACE_S
+        return None
+
     def _check_lost(self):
         tr = self._tracker
         if tr is None or not self._has_target or self._lost_since is None:
             return
         if not tr.lost:
             self._lost_since = None
+            self._out = False
             self.changed.emit()
             return
-        limit = SEARCH_S if getattr(tr, "searchable", True) else LOST_GRACE_S
+        limit = self._limit()
+        if limit is None:
+            return
         left = limit - (self._clock() - self._lost_since)
         if left > 0:
             self._lost_timer.start(int(left * 1000) + 1)
@@ -427,16 +451,12 @@ class CameraZone(QObject):
     def setEnabled(self, on):
         if not on:
             self.clearTarget()
-        # on: no target from before (the window opens only at a right click)
+        # on: no target from before (the window opens only at a click on the video)
         self._settings({"enabled": 1, "off": 1} if on else {"enabled": 0}, {"enabled": bool(on)})
 
     @Slot()
     def toggle(self):
         self.setEnabled(not self.enabled)
-
-    @Slot()
-    def swap(self):
-        self._settings({"swap": 0 if self.swapped else 1}, {"swap": not self.swapped})
 
     @Slot(int)
     def setSize(self, pct):
@@ -478,9 +498,9 @@ class CameraZone(QObject):
     def _auto_step(self):
         """«Авто»: the zoom that makes the target about a third of the window, moved slowly (zone_autozoom)."""
         tr = self._tracker
-        if tr is None or not self._auto_zoom or self._manual or self._busy or self.swapped:
+        if tr is None or not self._auto_zoom or self._manual or self._busy:
             return
-        if not self.wants_tracking() or self._lost_since is not None or self._hold:
+        if not self.wants_tracking() or self._lost_since is not None:
             return
         speed = (self._vel[0] ** 2 + self._vel[1] ** 2) ** 0.5
         zoom = self._auto.step(float(getattr(tr, "size", 0.0) or 0.0), speed, self.zoom)
@@ -534,32 +554,12 @@ class CameraZone(QObject):
         self._run(camera, lambda: self._agent.encoder_json(host, PATH), "", False)
 
     # --- the target from the tracker ----------------------------------------------------------------
-    def _picture_to_field(self, px, py) -> tuple[float, float]:
-        """A point of the main picture (fractions) → the whole field (fractions). Swapped, the main picture is the
-        zone: its middle is where the camera's crop stands (the target sent, kept inside the field)."""
-        if not self._swap_shown or self._target is None:
-            return px, py
-        z = max(1.0, float(self._s("zoomNow") or self._s("zoom") or 10) / 10.0)
-        half = 0.5 / z
-        cx = _clamp(self._target[0], half, 1 - half)
-        cy = _clamp(self._target[1], half, 1 - half)
-        return cx + (px - 0.5) / z, cy + (py - 0.5) / z
-
-    def _field_to_picture(self, fx, fy) -> tuple[float, float]:
-        if not self.swapped:
-            return fx, fy
-        z = max(1.0, float(self._s("zoomNow") or self._s("zoom") or 10) / 10.0)
-        half = 0.5 / z
-        cx, cy = _clamp(fx, half, 1 - half), _clamp(fy, half, 1 - half)
-        return 0.5 + (fx - cx) * z, 0.5 + (fy - cy) * z
-
     def _tracked(self):
         """The tracker moved (GUI thread): the target in the whole field, how fast it goes, sent soon."""
         tr = self._tracker
-        if tr is None or not self.wants_tracking() or self._hold or self._reaim_pending:
+        if tr is None or not self.wants_tracking():
             return
-        x, y = self._picture_to_field(float(tr.x), float(tr.y))
-        x, y = _clamp(x, 0.0, 1.0), _clamp(y, 0.0, 1.0)
+        x, y = _clamp(float(tr.x), 0.0, 1.0), _clamp(float(tr.y), 0.0, 1.0)
         now = self._clock()
         if tr.following and self._last_point is not None:
             lx, ly, lt = self._last_point
@@ -569,17 +569,24 @@ class CameraZone(QObject):
                 self._vel = (0.5 * vx + 0.5 * self._vel[0], 0.5 * vy + 0.5 * self._vel[1])
         else:
             self._vel = (0.0, 0.0)
-        was_searching = self._lost_since is not None
+        was = (self._lost_since is not None, self._out)
         if tr.lost:
             self._vel = (0.0, 0.0)  # the zone stands on the last good spot while the target is searched for
-            if self._lost_since is None:
-                self._lost_since = now
-                limit = SEARCH_S if getattr(tr, "searchable", True) else LOST_GRACE_S
-                self._lost_timer.start(int(limit * 1000) + 1)
+            out = bool(getattr(tr, "outside", False))
+            if self._lost_since is None or out != self._out:
+                self._lost_since = now  # (lost inside the frame, then gone out of it: its OUT_S from now)
+                self._out = out
+                limit = self._limit()
+                if limit is None:
+                    self._lost_timer.stop()
+                else:
+                    self._lost_timer.start(int(limit * 1000) + 1)
         else:
             self._lost_since = None
-        if was_searching != (self._lost_since is not None):
-            self.changed.emit()  # «шукаю ціль…» on / off
+            self._out = False
+            self._lost_timer.stop()
+        if was != (self._lost_since is not None, self._out):
+            self.changed.emit()  # «шукаю…» / «ціль за кадром» on / off
         self._auto_step()
         self._last_point = (x, y, now)
         self._target = (x, y)
@@ -653,41 +660,15 @@ class CameraZone(QObject):
         self._run(camera, lambda: self._agent.encoder_json(host, path), "", True)
 
     def _update_shown(self):
-        """The corner marks on the main video lie on the part the camera's window shows (not while swapped: the
-        main picture is the zone itself)."""
+        """The part of the picture the camera's window shows, round the target (its middle IS the target: the small box
+        on the main video, ZoneBrackets, is drawn there; never moved inside the frame)."""
         tr = self._tracker
         if tr is None:
             return
-        if not self.wants_tracking() or self.swapped or self._target is None:
+        if not self.wants_tracking() or self._target is None:
             return
-        z = self.zoom
-        w = h = 1.0 / z
-        x = _clamp(self._target[0] - w / 2, 0.0, 1.0 - w)
-        y = _clamp(self._target[1] - h / 2, 0.0, 1.0 - h)
-        tr.setShown(x, y, w, h)
-
-    def _picture_now(self) -> tuple[bool, int]:
-        if not self.swapped:
-            return (False, 0)
-        return (True, int(self._s("zoomNow") or self._s("zoom") or 0))
-
-    def _do_reaim(self):
-        """The main picture changed what it shows (swap on/off, zoom while swapped): the tracker starts anew on the
-        target where it now lies in the picture."""
-        self._reaim_pending = False
-        self._hold = False
-        self._picture = self._picture_now()
-        self._swap_shown = self.swapped
-        if self._tracker is None or self._target is None or not self.wants_tracking():
-            return
-        px, py = self._field_to_picture(*self._target)
-        self._last_point = None
-        self._vel = (0.0, 0.0)
-        self._tracker.aim(_clamp(px, 0.0, 1.0), _clamp(py, 0.0, 1.0))
-        if self.swapped:
-            self._tracker.clearShown()
-        else:
-            self._update_shown()
+        w = h = 1.0 / self.zoom
+        tr.setShown(self._target[0] - w / 2, self._target[1] - h / 2, w, h)
 
     # --- inside -------------------------------------------------------------------------------
     def _target_camera(self):
@@ -738,7 +719,7 @@ class CameraZone(QObject):
                 self._tracked()
             self._tell_tracking()
             if mode == "problem" and self._has_target:
-                self._say(self.message)  # the pilot right-clicked, the camera then said it cannot
+                self._say(self.message)  # the pilot clicked a target, the camera then said it cannot
             self.modeChanged.emit(mode)
 
     def _settings(self, query: dict, optimistic: dict):
@@ -751,7 +732,6 @@ class CameraZone(QObject):
             return
         camera, host = target
         self._busy = True
-        self._hold = "swap" in query or ("zoom" in query and self.swapped)
         self._message = ""
         self._before = self._state
         self._state = {**self._state, **optimistic}
@@ -814,17 +794,7 @@ class CameraZone(QObject):
         self._set_mode()
         if state is not None and not self._busy:
             self._fix_old_values()
-        if state is not None and self._picture_now() != self._picture and not self._reaim_pending:
-            # the camera now shows another picture big: the tracker starts anew once that picture is on screen
-            self._reaim_pending = True
-            if self._run_async:
-                QTimer.singleShot(int(REAIM_S * 1000), self._reaim.emit)
-            else:
-                self._do_reaim()
-        else:
-            if was_busy:
-                self._hold = False  # refused, or nothing changed on the screen
-            self._update_shown()
+        self._update_shown()
         self.changed.emit()
         if self.wants_tracking() and not self._sending:
             self._schedule()  # a newer target came while this one was on its way
@@ -835,7 +805,8 @@ class CameraZone(QObject):
 
     def _fix_old_values(self):
         """A camera saved with older ranges (15 %, ×8, a dragged place; Uhiles ≤0.2.16 keeps them): put into the
-        new ones once (owner 2026-12-10: size 20–50 %, ×2–×6, corners only)."""
+        new ones once (owner 2026-12-10: size 20–50 %, ×2–×6, corners only; no «Поміняти місцями» any more: the zone
+        full screen from before is put back)."""
         s = self._state or {}
         query = {}
         try:
@@ -848,6 +819,8 @@ class CameraZone(QObject):
             query["zoom"] = int(_clamp(zoom, ZOOM_MIN * 10, ZOOM_MAX * 10))
         if str(s.get("place") or "br") not in PLACES:
             query["place"] = self.place
+        if s.get("swap"):
+            query["swap"] = 0
         key = tuple(sorted(query.items()))
         if not query or key == self._fixed:
             return

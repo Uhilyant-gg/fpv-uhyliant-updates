@@ -39,7 +39,7 @@ class FormulaTests(unittest.TestCase):
         self.assertAlmostEqual(r["seconds"], 650 / (26000 / 3600), delta=0.5)
         self.assertEqual(r["level"], "warn")  # under 2 minutes
         self.assertEqual(r["text"], "1:30")
-        self.assertEqual(r["osdText"], "FLY 1:30")
+        self.assertEqual(r["osdText"], "ЛЕТІТИ 1:30")
         self.assertEqual(r["hint"][:20], "Оцінка за струмом (2")
         self.assertIn("немає відстані додому", r["hint"])
 

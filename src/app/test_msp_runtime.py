@@ -117,6 +117,57 @@ class MspRuntimeTests(unittest.TestCase):
             runtime.feed(response_v1(MSP_ATTITUDE, struct.pack('<hhh', 0, 0, 0)))
         self.assertIsNone(runtime.telemetry['armed'])
 
+    def test_armed_never_goes_unknown_on_a_live_link_with_the_real_schedule(self):
+        # Safety (owner 2026-12-11): «armed» drives the controls over IP and the ground-only rules. MSP_STATUS was asked
+        # once in 2.5 s and went unknown at 3 s after one late answer; now every other question.
+        from msp_runtime import MSP_RC, poll_command
+
+        def answer(command):
+            if command == MSP_STATUS:
+                return response_v1(MSP_STATUS, struct.pack('<HHHIB', 125, 0, 0x09, 0x0, 0))
+            if command == MSP_RAW_GPS:
+                return response_v1(MSP_RAW_GPS, struct.pack('<BBiihHH', 0, 0, 0, 0, 0, 0, 0))
+            if command == MSP_RC:
+                return response_v1(MSP_RC, struct.pack('<4H', 1500, 1500, 1000, 1500))
+            return response_v1(MSP_ATTITUDE, struct.pack('<hhh', 0, 0, 0))
+
+        now = [10.0]
+        runtime = MspRuntime(clock=lambda: now[0])
+        lost = {41, 43, 45, 47}  # four status answers in a row lost
+        for index in range(400):
+            now[0] += 0.25
+            if index not in lost:
+                runtime.feed(answer(poll_command(index)))
+            if index >= 2:
+                t = runtime.telemetry
+                self.assertIs(t['armed'], False, f'question {index}')
+                if index >= 30:  # every live value answered once by now
+                    self.assertEqual(t.get('gpsFix'), 0, f'question {index}')
+                    self.assertIsNotNone(t.get('rcChannels'), f'question {index}')
+
+    def test_the_schedule_asks_every_value_and_status_every_other_time(self):
+        from msp_runtime import POLL_LIVE, POLL_SLOW, READ_ONLY_COMMANDS, poll_command
+
+        asked = [poll_command(i) for i in range(200)]
+        self.assertEqual(asked[0], 1, 'the controller identity first')
+        self.assertTrue(all(c == MSP_STATUS for c in asked[1::2]))
+        self.assertTrue(set(POLL_LIVE) | set(POLL_SLOW) <= set(asked))
+        self.assertTrue(set(asked) <= set(READ_ONLY_COMMANDS), 'only read-only questions')
+        for command in POLL_LIVE:  # each live value at most 3.5 s apart (FIELD_STALE_SECONDS 8 s)
+            at = [i for i, c in enumerate(asked) if c == command]
+            self.assertLessEqual(max(b - a for a, b in zip(at, at[1:])) * 0.25, 3.5)
+
+    def test_msp_fix_numbers_become_fix_types(self):
+        # Betaflight: STATE(GPS_FIX) = 2 with its fix; INAV: 0 none, 1 = 2D, 2 = 3D. A real outdoor fix is green (3).
+        from msp_runtime import msp_fix_type
+
+        self.assertEqual([msp_fix_type(v) for v in (0, 1, 2, 3)], [0, 2, 3, 3])
+        runtime = MspRuntime(clock=lambda: 10.0)
+        runtime.feed(response_v1(MSP_RAW_GPS, struct.pack('<BBiihHH', 2, 11, 500000000, 300000000, 123, 0, 0)))
+        self.assertEqual(runtime.telemetry['gpsFix'], 3)
+        runtime.feed(response_v1(MSP_RAW_GPS, struct.pack('<BBiihHH', 1, 5, 500000000, 300000000, 123, 0, 0)))
+        self.assertEqual(runtime.telemetry['gpsFix'], 2)
+
     def test_v2_request_crc_is_self_consistent(self):
         request = build_request(MSP_ATTITUDE, version=2)
         self.assertEqual(request[:3], b'$X<')

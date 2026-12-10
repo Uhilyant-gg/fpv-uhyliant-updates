@@ -610,7 +610,7 @@ class VideoPresetsRuntime(QObject):
     @staticmethod
     def _brief(video):
         text = f"{mbps(real_kbps(video))} Мбіт/с"
-        fps = round(video["realFps"]) if fps_low(video) else video.get("fps")  # the truth when the camera gives fewer
+        fps = given_fps(video) or video.get("fps")  # the frames the camera really gives, else what it holds
         return text + (f" · {fps} к/с" if fps else "")
 
     @Property("QVariantList", notify=changed)
@@ -719,8 +719,9 @@ class VideoPresetsRuntime(QObject):
         real = real_kbps(video) if video.get("known") and video.get("number") == number_of(key) else 0
         if real > kbps:  # the camera cannot go this low: say what it really sends
             text += f" (камера шле {mbps(real)} Мбіт/с)"
-        if fps_low(video):
-            text += f" · {round(video['realFps'])} к/с"
+        given = given_fps(video) if video.get("number") == number_of(key) else 0
+        if fps_low(video) or (given and fps_differs(given, preset["fps"])):
+            text += f" · {given or round(video['realFps'])} к/с"
         return text
 
     @Property(str, notify=changed)
@@ -1032,15 +1033,21 @@ class VideoPresetsRuntime(QObject):
 
         def rows():
             out = []
+            video = self._video()
             for k in KEYS:
                 preset = self._preset(k)
                 if preset is None:
                     continue
+                active = k == self.activeKey and not self.auto
+                given = given_fps(video) if active and video.get("number") == number_of(k) else 0
                 out.append(
                     {
                         **_brief(preset),
                         "key": k,
-                        "active": k == self.activeKey and not self.auto,
+                        "active": active,
+                        # The frames the camera really gives for the preset in use, when they differ (the sensor's mode
+                        # holds 30 for «Максимум — 60 к/с», bench 2026-12-11); 0 = as set.
+                        "givenFps": given if given and fps_differs(given, preset["fps"]) else 0,
                         "heavy": self._heavy(preset),
                         "unavailable": "",
                     }
@@ -1166,6 +1173,29 @@ def real_kbps(video) -> int:
 def fps_low(video) -> bool:
     """The camera gives clearly fewer frames than it was set to (its agent said so after 3 s; agents from 2026-12-10)."""
     return bool(video.get("fpsReason")) and video.get("realFps") is not None and bool(video.get("wantFps"))
+
+
+def given_fps(video) -> int:
+    """The frames a second the camera really gives now (its agent reads them on the camera), 0 when not known.
+
+    Bench 2026-12-11: the labels showed the agent's held rate — «Авто · 2,5 Мбіт/с · 5 к/с» for an hour after a power-on
+    (the sensor gives 5 at boot) while 30 came, «Максимум — 60 к/с» while the sensor's mode gives 30. The agent's
+    figure follows the camera, so the label follows it once the camera settled."""
+    real = video.get("realFps")
+    try:
+        real = float(real)
+    except (TypeError, ValueError):
+        return 0
+    return int(round(real)) if real > 0 else 0
+
+
+def fps_differs(given, wanted) -> bool:
+    """The camera's real frames clearly differ from the set ones (a frame or two of jitter is not worth a word)."""
+    try:
+        wanted = float(wanted)
+    except (TypeError, ValueError):
+        return False
+    return bool(given) and wanted > 0 and abs(given - wanted) > max(2.0, wanted * 0.1)
 
 
 FPS_WHY = {

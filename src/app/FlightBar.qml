@@ -323,7 +323,8 @@ Rectangle {
    property bool auto: false
    property string limitsText: ""
    function mbps(kbps) { return (Math.round(kbps / 102.4) / 10).toString().replace(".", ",") }
-   function brief(p) { return (p.size || "").replace("x", "×") + " · " + p.fps + " к/с · " + mbps(p.bitrateKbps) + " Мбіт/с" }
+   // The preset in use says the frames the camera really gives when they differ («60 к/с (камера дає 30)»).
+   function brief(p) { return (p.size || "").replace("x", "×") + " · " + p.fps + " к/с" + (p.givenFps > 0 ? " (камера дає " + p.givenFps + ")" : "") + " · " + mbps(p.bitrateKbps) + " Мбіт/с" }
    // Only the preset in use is marked (one ✓): the marks come from the station, not from clicks.
    function refresh() {
     if (channel < 0) { items = []; auto = false; return }
@@ -370,9 +371,12 @@ Rectangle {
   LatencyPulse {
    objectName: "flightBarLatency"
    Layout.alignment: Qt.AlignVCenter
-   Layout.preferredWidth: implicitWidth; Layout.preferredHeight: 30
+   // The bar's full height (owner 2026-12-11 «збільш його розмір»); narrow bar: the number only, a little smaller.
+   Layout.preferredWidth: implicitWidth; Layout.fillHeight: true; Layout.topMargin: 4; Layout.bottomMargin: 4
    graph: root.watchGraph
    lineShown: !root.compact
+   lineWidth: 180
+   numberSize: root.compact ? 17 : 22
    TapHandler { onTapped: root.openConnection() }
   }
   Text {

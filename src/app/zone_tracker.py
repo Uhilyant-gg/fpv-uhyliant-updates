@@ -54,11 +54,14 @@ ERROR_OUT = 5.0  # from this many on the ground really moved: the zone goes ther
 ERROR_K = 0.08  # the match's error ≈ ERROR_K·√((1 − score) / curvature) (measured on made-up ground with noise)
 ERROR_MIN = 0.05  # working pixels
 ERROR_MAX = 3.0
+CARRY_MIN = 1.5  # working px: along a plain edge the zone goes with its surroundings from this far a frame on
 SLIDE_STEPS = (2.0, 4.0, 8.0, 16.0)  # how far along its flattest direction the match is tried (working px)
 SLIDE_DROP = 0.01  # the score falls less than this (or than twice the match's own 1 − score) = it could be there too
 RIDGE = 16.0  # the match slides this far with the same score: a plain edge, nothing known along it
 NEAR = 1e-5  # among matches as good (an edge), the one nearest where it should be wins: score − NEAR·distance²
 FLAT = 4.0  # a patch whose brightness varies less than this (0..255) has nothing to follow
+FLAT_TEXTURE = 1.0  # … or whose texture (the band-passed picture) varies less than this
+BAND = 8.0  # σ (working px) of the light taken out of the picture before matching (_bandpass)
 SYNCED_S = 0.5  # the zone window said which frame it shows this recently: its place follows that frame
 RESTART_AFTER = 5  # frames in a row the tracker failed on: it starts anew where the zone stands
 KEEP = 32  # places of the newest frames kept for the zone window's frame
@@ -68,6 +71,66 @@ KEEP = 32  # places of the newest frames kept for the zone window's frame
 BLOB_SIGMAS = (1.5, 2.0, 3.0, 4.0, 6.0, 8.0, 11.0, 16.0, 22.0)
 BLOB_K = 1.6
 BLOB_MIN = 3.0  # a difference (0..255) below this at every scale: no blob, the size is not known
+# The target's surroundings first (owner 2026-12-10, «ремонтуй захват правою кнопкою»: his recording indoors, a dark
+# room, the drone held by hand). A jolt smears the frame and changes its exposure: the small patch alone then matched a
+# plain lit wall 27 px away (score 0.79 ≥ WEAK), the zone jumped there and learnt the wall. So every frame the much
+# bigger piece of picture AROUND the target is found first (plenty of texture even in the dark, smear and all): it
+# says where the target must be now. The patch is matched only close to that place; a frame where it does not match
+# there moves the zone with its surroundings (the ground does not jump) and teaches the patch nothing.
+CTX = 96  # the surroundings: this square around the target (working px), never inside the camera's window
+CTX_RADIUS = 48  # how far the surroundings are looked for around where they should be, working px a frame
+CTX_SPREAD = 2  # half-size px: the surroundings match as well this far off = they slide (an edge)
+CTX_GAP = 6  # working px the surroundings keep from the frame's edges and the camera's window
+CTX_OK = 0.5  # the surroundings found at least this sure: the target is where they say
+CTX_EQUAL = 0.04  # places of the surroundings scoring at most this much below the best count as equally good
+FINE_RADIUS = 8  # the patch is looked for this close to where its surroundings put it (parallax, a moving target)
+CARRIED_MAX = 45  # frames in a row the patch did not match while its surroundings carried the zone: then lost
+REL_KEEP = 0.8  # the target's own motion against its surroundings (a moving car) fades by this a frame unseen
+DISTINCT = 0.1  # a lost target is taken back only where it matches this much better than anywhere else
+ANCHOR_OK = 0.6  # the look at the click must still match this well where the patch learns its new look
+ANCHOR_PX = 2.0  # … and this close to it (working px)
+
+
+_KERNELS: dict = {}
+
+
+def _bandpass(frame):
+    """The picture's texture without its light (owner 2026-12-10, a dark room lit by one lamp): the picture minus its
+    blur of σ BAND (the lamp's glow, the exposure's swings out). Matched on the plain picture, a patch was mostly its
+    brightness slope: any lit wall with the same slope matched it by 0.8–0.99. Nothing finer is taken out: the fine
+    grain is what tells where along an edge the target is."""
+    h, w = frame.shape
+    kernel = _KERNELS.get((h, w))
+    if kernel is None:
+        ky = np.fft.fftfreq(h)[:, None]
+        kx = np.fft.rfftfreq(w)[None, :]
+        f2 = (kx * kx + ky * ky) * (2.0 * np.pi * np.pi)
+        kernel = 1.0 - np.exp(-f2 * BAND**2)
+        _KERNELS.clear()
+        _KERNELS[(h, w)] = kernel
+    return np.fft.irfft2(np.fft.rfft2(frame) * kernel, (h, w))
+
+
+def _fast_len(n: int) -> int:
+    """The smallest length ≥ n made of 2, 3 and 5 only: the FFT of an awkward length (a prime) is many times slower."""
+    best = 1 << max(0, (n - 1).bit_length())
+    p5 = 1
+    while p5 < best:
+        p35 = p5
+        while p35 < best:
+            m = p35
+            while m < n:
+                m *= 2
+            best = min(best, m)
+            p35 *= 3
+        p5 *= 5
+    return best
+
+
+def _half(frame):
+    """The picture at half the size (2×2 averages): the surroundings are found there, 4× cheaper."""
+    h, w = frame.shape[0] // 2 * 2, frame.shape[1] // 2 * 2
+    return frame[:h:2, :w:2] + frame[1:h:2, :w:2] + frame[:h:2, 1:w:2] + frame[1:h:2, 1:w:2]
 
 
 def _ncc(image, templ):
@@ -75,7 +138,7 @@ def _ncc(image, templ):
     h, w = image.shape
     ph, pw = templ.shape
     n = ph * pw
-    shape = (h, w)
+    shape = (_fast_len(h), _fast_len(w))  # the places that fit never wrap round, whatever the padding
     corr = np.fft.irfft2(np.fft.rfft2(image, shape) * np.conj(np.fft.rfft2(templ, shape)), shape)
     corr = corr[: h - ph + 1, : w - pw + 1]
     s = np.zeros((h + 1, w + 1))
@@ -200,7 +263,9 @@ class SteadyPoint:
         self.error = None  # smoothed error of the match, working px (the first match's own at first)
         self.ridge = False  # the last match was a plain edge: only the way across it counted
 
-    def update(self, x: float, y: float, error=None):
+    def update(self, x: float, y: float, error=None, carried=None):
+        """`carried`: how the target's surroundings moved it since the last frame (dx, dy), when known: along a plain
+        edge the zone goes with them (the match says nothing that way), never stays behind its target."""
         across, directions = error or (ERROR_MAX, [((1.0, 0.0), 1.0), ((0.0, 1.0), 1.0)])
         self.error = across if self.error is None else self.error + 0.3 * (across - self.error)
         diff = np.array([x, y]) - self.pos
@@ -210,6 +275,9 @@ class SteadyPoint:
             u = np.asarray(u, dtype=np.float64)
             if k == float("inf"):  # nothing known this way
                 diff = diff - float(diff @ u) * u
+                along = 0.0 if carried is None else float(np.asarray(carried, dtype=np.float64) @ u)
+                if abs(along) >= CARRY_MIN:  # less is within what the surroundings themselves can tell
+                    self.pos = self.pos + along * u
                 self.ridge = True
             else:
                 parts.append(float(diff @ u) / (self.error * k))
@@ -254,6 +322,13 @@ class ZoneTracker:
         self._steady = None  # SteadyPoint of the patch's middle
         self._found = None  # where the next search starts from (the zone's middle, working px)
         self._vel = (0.0, 0.0)  # how the zone's middle moves a frame
+        self._rel = (0.0, 0.0)  # how the target moves against its surroundings a frame (0 for the ground)
+        self._prev = None  # the last frame: its surroundings of the target are found in the next one
+        self._carried = 0  # frames in a row the surroundings carried the zone (the patch did not match)
+        # the zone's place is tied to the picture: the patch matched, or the surroundings carried it from a frame where it
+        # was tied. A frame where neither held breaks the tie: surroundings found after it are of some other place.
+        self._tied = False
+        self._ctx_slides = True  # the last surroundings matched as well along a line (an edge)
         self._shown = None  # the smoothed middle, fractions of the frame
         self._shape = None
         self._weak = 0
@@ -262,6 +337,9 @@ class ZoneTracker:
         self._aim = None  # (fx, fy): taken at the next frame
         self._offset = (0.0, 0.0)
         self.lost = False
+        # lost because it left the frame (owner 2026-12-11: «ціль за кадром», released after 2 s unless it comes back),
+        # not lost inside it (searched for as long as it takes)
+        self.outside = False
         self.score = 0.0
         self.size = 0.0  # the target's size at the click, fraction of the frame's width (0 = not known)
 
@@ -286,7 +364,7 @@ class ZoneTracker:
         x0, y0 = min(max(x0, 0), w - PATCH), min(max(y0, 0), h - PATCH)
         return frame[y0 : y0 + PATCH, x0 : x0 + PATCH], x0, y0
 
-    def _start(self, frame):
+    def _start(self, raw, frame):
         fx, fy = self._aim
         self._aim = None
         h, w = frame.shape
@@ -294,12 +372,13 @@ class ZoneTracker:
         patch, x0, y0 = self._patch_at(frame, cx, cy)
         self._shown = (fx, fy)
         try:
-            self.size = target_size(frame, cx, cy) / w
+            self.size = target_size(raw, cx, cy) / w
         except Exception:  # noqa: BLE001 - the size only helps the zoom; the tracking goes on without it
             self.size = 0.0
         # a click near the edge: the patch lies inside the frame, the zone's middle keeps its distance to it
         self._offset = (cx - (x0 + PATCH / 2), cy - (y0 + PATCH / 2))
-        if float(patch.std()) < FLAT:  # sky, water, a plain field: nothing to follow
+        plain, _, _ = self._patch_at(raw, cx, cy)
+        if float(plain.std()) < FLAT or float(patch.std()) < FLAT_TEXTURE:  # sky, water, a plain field: nothing there
             self.lost = True
             return
         self._templ = patch - patch.mean()
@@ -307,11 +386,12 @@ class ZoneTracker:
         self._pos = (x0 + PATCH / 2, y0 + PATCH / 2)
         self._steady = SteadyPoint(*self._pos)
         self._found, self._vel = self._pos, (0.0, 0.0)
+        self._tied = True
         self._shape = frame.shape
-        self.lost = False
+        self.lost = self.outside = False
 
-    def _search(self, frame, cx, cy, radius):
-        """The best place of the patch within `radius` of (cx, cy): (middle x, middle y, score)."""
+    def _search(self, frame, cx, cy, radius, templ=None):
+        """The best place of the patch (or `templ`) within `radius` of (cx, cy): (middle x, middle y, score, error)."""
         h, w = frame.shape
         x0 = max(0, int(cx - PATCH / 2 - radius))
         y0 = max(0, int(cy - PATCH / 2 - radius))
@@ -320,28 +400,126 @@ class ZoneTracker:
         if x1 - x0 < PATCH or y1 - y0 < PATCH:
             return cx, cy, -1.0, None
         near = (cy - PATCH / 2 - y0, cx - PATCH / 2 - x0)
-        py, px, best, error = _peak(_ncc(frame[y0:y1, x0:x1], self._templ), near)
+        py, px, best, error = _peak(_ncc(frame[y0:y1, x0:x1], self._templ if templ is None else templ), near)
         return x0 + px + PATCH / 2, y0 + py + PATCH / 2, best, error
 
+    def _search_both(self, frame, cx, cy, radius):
+        """The patch's look now within `radius` of (cx, cy); when that is not sure, its look at the click too (the look
+        now may have taken in a smeared frame): the surer place, and whether the look at the click found it."""
+        found = self._search(frame, cx, cy, radius)
+        if found[2] >= GOOD:
+            return (*found, False)
+        first = self._search(frame, cx, cy, radius, self._first)
+        if first[2] > found[2]:
+            return (*first, True)
+        return (*found, False)
+
+    def _keeps_its_look(self, frame, x, y) -> bool:
+        """The patch may take in the look at (x, y) only when the look at the click is still found right there: else a
+        smeared or flashed frame would teach it something else and it would creep away from the target («template
+        drift»: the owner's recording, the zone slid off the clicked box onto the wall)."""
+        fx, fy, score, _ = self._search(frame, x, y, ANCHOR_PX + 1, self._first)
+        return score >= ANCHOR_OK and abs(fx - x) <= ANCHOR_PX and abs(fy - y) <= ANCHOR_PX
+
     def _find_again(self, frame):
+        """The whole frame (never inside the camera's window): the place that matches the target's look (now or at the
+        click) best, and only when it matches clearly better than anywhere else (a lit wall that matches a little
+        everywhere is no target)."""
         best = (0.0, 0.0, -1.0)
         h, w = frame.shape
         for templ in (self._templ, self._first):
-            py, px, score, _ = _peak(self._masked(_ncc(frame, templ), w, h))
-            if score > best[2]:
-                best = (px + PATCH / 2, py + PATCH / 2, score)
+            score = self._masked(_ncc(frame, templ), w, h)
+            py, px, top, _ = _peak(score)
+            iy, ix = int(round(py)), int(round(px))
+            others = score.copy()
+            others[max(0, iy - PATCH // 2) : iy + PATCH // 2 + 1, max(0, ix - PATCH // 2) : ix + PATCH // 2 + 1] = -1.0
+            if top - float(others.max()) < DISTINCT:
+                continue
+            if top > best[2]:
+                best = (px + PATCH / 2, py + PATCH / 2, top)
         return best
 
+    def _context_box(self, cx, cy, w, h):
+        """The surroundings of (cx, cy): a CTX square inside the frame and outside the camera's window (cut away on the
+        side that keeps most of it). None when too little is left."""
+        # CTX_GAP from the frame's edges and the window: the surroundings must be able to move every way (a box at the
+        # edge cannot be found past it, and its motion that way read as none: the zone stayed behind its target)
+        g = CTX_GAP
+        x0, x1 = max(g, int(cx - CTX / 2)), min(w - g, int(cx + CTX / 2))
+        y0, y1 = max(g, int(cy - CTX / 2)), min(h - g, int(cy + CTX / 2))
+        m = self.mask
+        if m is not None:
+            mx0, my0, mx1, my1 = m[0] * w - g, m[1] * h - g, m[2] * w + g, m[3] * h + g
+            if x0 < mx1 and mx0 < x1 and y0 < my1 and my0 < y1:
+                cuts = [
+                    (x0, y0, min(x1, int(mx0)), y1),
+                    (max(x0, int(mx1) + 1), y0, x1, y1),
+                    (x0, y0, x1, min(y1, int(my0))),
+                    (x0, max(y0, int(my1) + 1), x1, y1),
+                ]
+                x0, y0, x1, y1 = max(cuts, key=lambda c: max(0, c[2] - c[0]) * max(0, c[3] - c[1]))
+        if x1 - x0 < PATCH or y1 - y0 < PATCH:
+            return None
+        return x0, y0, x1, y1
+
+    def _surroundings(self, frame, cx, cy, vx, vy):
+        """How the picture around the target moved since the last frame (dx, dy, working px), or None when it cannot
+        be told (no texture there, or nothing matches sure enough). Looked for around the motion so far (vx, vy), at
+        half the working size (the patch then finds the exact place close by)."""
+        prev = self._prev
+        if prev is None or prev.shape != frame.shape:
+            return None
+        h, w = frame.shape
+        box = self._context_box(cx, cy, w, h)
+        if box is None:
+            return None
+        x0, y0, x1, y1 = (v // 2 for v in box)
+        small_prev, small = _half(prev), _half(frame)
+        templ = small_prev[y0:y1, x0:x1]
+        if float(templ.std()) < FLAT_TEXTURE / 2:
+            return None
+        templ = templ - templ.mean()
+        r, hx, hy = CTX_RADIUS / 2, vx / 2, vy / 2
+        sh, sw = small.shape
+        sx0, sy0 = max(0, int(x0 + hx - r)), max(0, int(y0 + hy - r))
+        sx1, sy1 = min(sw, int(x1 + hx + r) + 1), min(sh, int(y1 + hy + r) + 1)
+        if sx1 - sx0 < x1 - x0 or sy1 - sy0 < y1 - y0:
+            return None
+        score = _ncc(small[sy0:sy1, sx0:sx1], templ)
+        best = float(score.max())
+        if best < CTX_OK:
+            return None
+        # Of the places that match as well as the best (within its own noise: a long edge, a row of equal boxes, grain)
+        # the one nearest to where the surroundings should be (the motion so far) is taken. A guess slid along an edge
+        # would feed the next one and the zone would run along it (the owner's recording of 2026-12-08: a door's edge).
+        ys = (np.arange(score.shape[0]) - (y0 + hy - sy0)) ** 2
+        xs = (np.arange(score.shape[1]) - (x0 + hx - sx0)) ** 2
+        equal = score >= best - min(max(SLIDE_DROP, 2.0 * (1.0 - best)), CTX_EQUAL)
+        iy, ix = np.unravel_index(int(np.argmin(np.where(equal, ys[:, None] + xs[None, :], np.inf))), score.shape)
+        # as good somewhere farther (they lie along an edge themselves): their motion that way is not known
+        ey, ex = np.nonzero(equal)
+        self._ctx_slides = bool(np.max((ey - iy) ** 2 + (ex - ix) ** 2) > CTX_SPREAD**2)
+        fy = fx = 0.0
+        if 0 < iy < score.shape[0] - 1:  # to a fraction of a pixel (a parabola through the peak)
+            a, b, c = score[iy - 1, ix], score[iy, ix], score[iy + 1, ix]
+            fy = float(min(0.5, max(-0.5, 0.5 * (a - c) / (a - 2 * b + c)))) if a - 2 * b + c < -1e-9 else 0.0
+        if 0 < ix < score.shape[1] - 1:
+            a, b, c = score[iy, ix - 1], score[iy, ix], score[iy, ix + 1]
+            fx = float(min(0.5, max(-0.5, 0.5 * (a - c) / (a - 2 * b + c)))) if a - 2 * b + c < -1e-9 else 0.0
+        return 2.0 * (sx0 + ix + fx - x0), 2.0 * (sy0 + iy + fy - y0)
+
     def _coast_on(self, x, y, w, h):
-        """Hidden under the camera's window: the zone's middle goes on as it moved (at most COAST_MAX frames, then
-        lost and searched for over the whole frame, never inside the window)."""
+        """Hidden under the camera's window: the zone's middle goes on with its surroundings (or as it moved), at most
+        COAST_MAX frames, then lost and searched for over the whole frame, never inside the window. Gone out of the
+        frame meanwhile: lost (never held at the frame's edge)."""
         self._coast += 1
-        if self._coast > COAST_MAX:
+        gone = not (0.0 <= x <= w - 1.0 and 0.0 <= y <= h - 1.0)
+        if self._coast > COAST_MAX or gone:
             self.lost = True
+            self.outside = gone
             self._since_search = 0
             return self._shown
         self._weak = 0
-        x, y = min(max(x, 0.0), w - 1.0), min(max(y, 0.0), h - 1.0)
         self._found = self._pos = (x, y)
         self._steady = SteadyPoint(x, y)
         self._shown = ((x + self._offset[0]) / w, (y + self._offset[1]) / h)
@@ -349,8 +527,29 @@ class ZoneTracker:
 
     def update(self, frame) -> tuple[float, float] | None:
         """A new gray frame (float, 0..255): the zone's middle now, fractions (or None before any aim)."""
+        texture = _bandpass(np.asarray(frame, dtype=np.float32))
+        try:
+            return self._update(frame, texture)
+        finally:
+            self._prev = texture
+
+    def _carry(self, x, y, w, h):
+        """The patch did not match close to where its surroundings put it (a smeared frame, a flash of the lamp): the
+        zone goes on with its surroundings, the patch learns nothing; for long = lost."""
+        self._carried += 1
+        self._rel = (self._rel[0] * REL_KEEP, self._rel[1] * REL_KEEP)
+        if self._carried > CARRIED_MAX:
+            self.lost = True
+            self._since_search = 0
+            return self._shown
+        self._found = self._pos = (x, y)
+        self._steady.pos = np.array([x, y], dtype=np.float64)
+        self._shown = ((x + self._offset[0]) / w, (y + self._offset[1]) / h)
+        return self._shown
+
+    def _update(self, raw, frame):
         if self._aim is not None:
-            self._start(frame)
+            self._start(raw, frame)
             return self._shown
         if self._templ is None:
             return self._shown
@@ -358,6 +557,7 @@ class ZoneTracker:
             self.lost = True
             self._shape = frame.shape
             self._pos = None
+            self._prev = None
         h, w = frame.shape
         margin = PATCH / 2
         if self.lost:
@@ -369,32 +569,62 @@ class ZoneTracker:
             self.score = score
             if score < FIND_AGAIN:
                 return self._shown
-            self.lost, self._weak = False, 0
+            self.lost, self.outside, self._weak, self._carried, self._tied = False, False, 0, 0, True
             self._pos = self._found = (x, y)
-            self._vel = (0.0, 0.0)
+            self._vel = self._rel = (0.0, 0.0)
             self._steady = SteadyPoint(x, y)
             self._shown = ((x + self._offset[0]) / w, (y + self._offset[1]) / h)
             return self._shown
         px, py = self._found
-        guess_x, guess_y = px + self._vel[0], py + self._vel[1]
+        self._ctx_slides = True
+        moved = self._surroundings(frame, px, py, *self._vel) if self._tied else None
+        if moved is not None:
+            # the target is where its surroundings went (plus its own motion against them): a jolt, a smeared frame or
+            # a change of light moves them as it moves the target, and they are far bigger than the patch
+            guess_x, guess_y = px + moved[0] + self._rel[0], py + moved[1] + self._rel[1]
+        else:
+            guess_x, guess_y = px + self._vel[0], py + self._vel[1]
         # Owner 2.1.13: «ціль не тримається за вікном зони». The window covers the ground with the zone's own picture,
         # so the patch matched worse (and slid, and slowed down) as soon as it TOUCHED the window, its middle still
         # outside: those weak frames counted as lost. While the patch overlaps the window nothing is matched: the
-        # zone's middle goes on with the motion from before it (the window's corner may lie on the frame's edges: no
-        # edge check there). Out again, the target is taken back only on a sure match, else it coasts on.
+        # zone's middle goes on with its surroundings (or the motion from before it). Out again, the target is taken
+        # back only on a sure match, else it coasts on.
         if self._in_mask(guess_x, guess_y, w, h, PATCH / 2 + 1):
+            if moved is not None:
+                # nothing to match here: the surroundings alone say where it is (never the motion from before: it
+                # would carry the zone on across a scene that stands still)
+                self._rel = (self._rel[0] * REL_KEEP, self._rel[1] * REL_KEEP)
+                self._vel = (guess_x - px, guess_y - py)
+            else:
+                self._tied = False  # coasting on the motion so far only: no surroundings to trust after it
             return self._coast_on(guess_x, guess_y, w, h)
         if guess_x < margin or guess_y < margin or guess_x > w - margin or guess_y > h - margin:
             # the ground leaves the frame: the patch no longer fits, whatever matches at the edge is not it
-            self.lost = True
+            self.lost = self.outside = True
             self._since_search = 0
             return self._shown
         came_out = self._coast > 0
-        x, y, score, error = self._search(frame, guess_x, guess_y, RADIUS * 2 if came_out else RADIUS)
-        if score < WEAK and not came_out:  # a jolt: look wider once
-            x2, y2, score2, error2 = self._search(frame, px, py, RADIUS * 2)
-            if score2 > score:
-                x, y, score, error = x2, y2, score2, error2
+        by_first = False
+        if moved is not None and not came_out:
+            # close to where the surroundings put it, with its look now or at the click: only a sure match moves the
+            # zone. Looked for a little wider than that (a long edge must show it is one: RIDGE), taken only that close.
+            x, y, score, error, by_first = self._search_both(frame, guess_x, guess_y, RIDGE + 2)
+            off = np.array([x - guess_x, y - guess_y])
+            if error is not None:
+                for u, k in error[1]:
+                    if k == float("inf"):  # along a plain edge: any place on it is as close
+                        u = np.asarray(u, dtype=np.float64)
+                        off = off - float(off @ u) * u
+            if float(np.hypot(*off)) > FINE_RADIUS and score < GOOD + DISTINCT:
+                score = -1.0  # far from its surroundings and not clearly it: not the target
+            if score < GOOD:
+                score = min(score, WEAK - 1e-6)  # unsure where its surroundings are sure: they carry the zone
+        else:
+            x, y, score, error = self._search(frame, guess_x, guess_y, RADIUS * 2 if came_out else RADIUS)
+            if score < WEAK and not came_out:  # a jolt: look wider once
+                x2, y2, score2, error2 = self._search(frame, px, py, RADIUS * 2)
+                if score2 > score:
+                    x, y, score, error = x2, y2, score2, error2
         self.score = score
         if score >= WEAK and self._in_mask(x, y, w, h, PATCH / 2):
             score = -1.0  # (partly) inside the camera's zone window: the same ground enlarged, never the target itself
@@ -405,21 +635,42 @@ class ZoneTracker:
             self._steady = SteadyPoint(x, y)
             px, py = x - self._vel[0], y - self._vel[1]  # the motion from before the window goes on
         if x < margin + 0.5 or y < margin + 0.5 or x > w - margin - 0.5 or y > h - margin - 0.5:
-            self.lost = True  # the patch touches the frame's edge: the ground is leaving it
+            self.lost = self.outside = True  # the patch touches the frame's edge: the ground is leaving it
             self._since_search = 0
             return self._shown
         if score < WEAK:
+            if moved is not None:
+                self._vel = (guess_x - px, guess_y - py)
+                return self._carry(guess_x, guess_y, w, h)
             self._weak += 1
+            self._tied = False
             if self._weak >= LOST_AFTER:
                 self.lost = True
                 self._since_search = 0
             return self._shown
         self._weak = 0
-        self._pos = self._steady.update(x, y, error)
+        self._carried = 0
+        self._tied = True
+        carried = (
+            None
+            if moved is None or came_out or self._ctx_slides
+            else (moved[0] + self._rel[0], moved[1] + self._rel[1])
+        )
+        self._pos = self._steady.update(x, y, error, carried)
+        anchored = score >= GOOD and (by_first or self._keeps_its_look(frame, x, y))
+        if moved is not None and not came_out and anchored:
+            own = np.array([self._pos[0] - px - moved[0], self._pos[1] - py - moved[1]])
+            for u, k in error[1]:
+                if k == float("inf"):  # along a plain edge its own motion is not known
+                    u = np.asarray(u, dtype=np.float64)
+                    own = own - float(own @ u) * u
+            self._rel = (0.5 * own[0] + 0.5 * self._rel[0], 0.5 * own[1] + 0.5 * self._rel[1])
+        else:  # not proven by its look at the click: what it showed of its own motion fades
+            self._rel = (self._rel[0] * REL_KEEP, self._rel[1] * REL_KEEP)
         # the next search starts from where the zone stands, moved as it moves (never from a point slid along an edge)
         self._vel = (0.6 * (self._pos[0] - px) + 0.4 * self._vel[0], 0.6 * (self._pos[1] - py) + 0.4 * self._vel[1])
         self._found = self._pos
-        if score >= GOOD:
+        if anchored:
             # the new look is taken to a fraction of a pixel: where it was found across an edge, where the zone
             # stands along it (only the way across is sure there): the patch never creeps along an edge
             (ux, uy), _ = error[1][0]
@@ -461,7 +712,7 @@ class ZoneTrackerRuntime(QObject):
         self._frame = None  # the newest gray frame waiting for the tracker
         self._active = False
         self._aim = None
-        self._state = {"x": 0.5, "y": 0.5, "following": False, "lost": False, "size": 0.0}
+        self._state = {"x": 0.5, "y": 0.5, "following": False, "lost": False, "outside": False, "size": 0.0}
         self._published = dict(self._state)
         self._places = OrderedDict()  # frame time (µs) → the zone's state found in that frame, newest last
         self._showing = None  # the frame time the zone window shows, waiting for its place
@@ -528,6 +779,7 @@ class ZoneTrackerRuntime(QObject):
                 "y": float(pos[1]),
                 "following": self._tracker.following,
                 "lost": self._tracker.lost,
+                "outside": self._tracker.lost and self._tracker.outside,
                 "size": float(self._tracker.size),
             }
             with self._lock:
@@ -617,7 +869,14 @@ class ZoneTrackerRuntime(QObject):
             self._generation += 1
             self._frame = None
             self._places.clear()  # places of the old aim never come back
-            self._state = {"x": float(fx), "y": float(fy), "following": False, "lost": False, "size": 0.0}
+            self._state = {
+                "x": float(fx),
+                "y": float(fy),
+                "following": False,
+                "lost": False,
+                "outside": False,
+                "size": 0.0,
+            }
         self._showing = None
         self._synced_at = -1.0
         self._published = dict(self._state)
@@ -641,7 +900,7 @@ class ZoneTrackerRuntime(QObject):
                 self._reset = True  # done by the tracker's own thread, never under it
                 self._generation += 1
                 self._places.clear()
-                self._state = {**self._state, "following": False, "lost": False}
+                self._state = {**self._state, "following": False, "lost": False, "outside": False}
             self._wake.set()
             self._published = dict(self._state)
             self.changed.emit()
@@ -681,6 +940,11 @@ class ZoneTrackerRuntime(QObject):
     def lost(self):
         """The followed ground is out of sight: the zone stands on the last good spot."""
         return bool(self._published["lost"])
+
+    @Property(bool, notify=changed)
+    def outside(self):
+        """Lost because the target left the frame (not lost inside it)."""
+        return bool(self._published["lost"] and self._published.get("outside"))
 
     @Property(bool, notify=changed)
     def searchable(self):

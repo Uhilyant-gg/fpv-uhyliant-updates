@@ -96,6 +96,7 @@ class Tracker(QObject):
         super().__init__()
         self.x, self.y = 0.5, 0.5
         self.following, self.lost = True, False
+        self.outside = False
         self.searchable = True
         self.size = 0.0
         self.aimed = []
@@ -149,7 +150,9 @@ def test_shown_only_on_a_firmware_with_the_zone():
     agent.missing = False
     zone.refresh()
     assert zone.available and zone.enabled and zone.mode == "camera"
-    assert agent.calls[-1] == "/api/v1/zone?off=1", "no target from before: the window opens only at a right click"
+    assert (
+        agent.calls[-1] == "/api/v1/zone?off=1"
+    ), "no target from before: the window opens only at a click on the video"
     assert not zone.active and not zone.wants_tracking()
 
 
@@ -213,7 +216,7 @@ def test_the_usb_picture_wins_and_the_zone_says_why():
     assert zone.mode == "camera" and modes == ["problem", "camera"]
     agent.st.update(active=False, error="no-target")
     zone.refresh()
-    assert zone.mode == "camera" and zone.message == "", "no target yet is no problem: a right click gives one"
+    assert zone.mode == "camera" and zone.message == "", "no target yet is no problem: a click gives one"
 
 
 def test_a_window_the_camera_cannot_draw_is_said_in_the_menu():
@@ -226,7 +229,7 @@ def test_a_window_the_camera_cannot_draw_is_said_in_the_menu():
 
 
 def test_a_right_click_picks_the_target_and_only_then_is_there_a_window():
-    """Owner 2026-12-10: the zone shows ONLY a target. A right click picks it; the «Зона» tile is the switch."""
+    """Owner 2026-12-10: the zone shows ONLY a target. A left click picks it; the «Зона» tile is the switch."""
     tracker = Tracker()
     zone, agent, _ = make(Agent(enabled=False, active=False), tracker=tracker)
     zone.refresh()
@@ -244,8 +247,8 @@ def test_a_right_click_picks_the_target_and_only_then_is_there_a_window():
 
 
 def test_a_lost_target_is_searched_for_and_followed_again(qapp):
-    """Owner 2026-12-10: a lost target keeps the window on its last place for SEARCH_S («шукаю ціль…») while the
-    tracker searches the whole frame; found again, the zone goes on by itself."""
+    """Owner 2026-12-11: lost INSIDE the frame (a dark or smeared frame, covered a moment) the target is held with no
+    time-out: «шукаю…» while the tracker searches the whole frame; found again, the zone goes on by itself."""
     tracker = Tracker()
     zone, agent, clock = make(tracker=tracker)
     zone.refresh()
@@ -254,9 +257,11 @@ def test_a_lost_target_is_searched_for_and_followed_again(qapp):
     tracker.lost = True
     tracker.move(0.52, 0.5)
     assert zone.hasTarget and zone.searching
-    clock.t += camera_zone.SEARCH_S - 0.5
+    assert not zone.outside
+    clock.t += 600.0
     zone._check_lost()
-    assert zone.hasTarget and zone.searching, "still searched: the window stays"
+    assert zone.hasTarget and zone.searching, "still searched after 10 minutes: no time-out inside the frame"
+    assert not zone._lost_timer.isActive()
     assert "off=1" not in agent.calls[-1]
     tracker.lost = False
     tracker.move(0.7, 0.3)  # found again elsewhere in the frame
@@ -268,16 +273,49 @@ def test_a_lost_target_is_searched_for_and_followed_again(qapp):
     assert targets(agent)[-1].startswith("/api/v1/zone?x=7000&y=3000"), "the camera follows it there"
 
 
-def test_a_target_not_found_in_time_closes_the_window(qapp):
+def test_a_target_out_of_the_frame_is_released_after_two_seconds(qapp):
+    """Owner 2026-12-11: the object left the camera's frame: «ціль за кадром» for OUT_S, then released and the window
+    closes; back in time = taken up again."""
     tracker = Tracker()
     zone, agent, clock = make(tracker=tracker)
     zone.refresh()
-    zone.aim(0.5, 0.5)
-    tracker.lost = True
-    tracker.move(0.5, 0.5)
-    clock.t += camera_zone.SEARCH_S + 0.01
+    zone.aim(0.9, 0.5)
+    tracker.lost = tracker.outside = True
+    tracker.move(0.97, 0.5)
+    assert zone.searching and zone.outside
+    clock.t += camera_zone.OUT_S - 0.5
+    zone._check_lost()
+    assert zone.hasTarget, "still waited for"
+    tracker.lost = tracker.outside = False
+    tracker.move(0.93, 0.5)  # back in the frame: taken up again
+    assert zone.hasTarget and not zone.searching and not zone.outside
+    tracker.lost = True  # lost inside the frame first (no time-out) …
+    tracker.move(0.95, 0.5)
+    clock.t += 30.0
+    zone._check_lost()
+    assert zone.hasTarget and not zone.outside
+    tracker.outside = True  # … then it left the frame: OUT_S from now
+    tracker.move(0.99, 0.5)
+    assert zone.outside
+    clock.t += camera_zone.OUT_S + 0.01
     zone._check_lost()
     assert not zone.hasTarget and not zone.searching and agent.calls[-1] == "/api/v1/zone?off=1"
+
+
+def test_a_click_on_the_held_target_releases_it_and_elsewhere_captures_anew(qapp):
+    """Owner 2026-12-11: a left click on another object = a new capture; on the held one = release."""
+    tracker = Tracker()
+    zone, agent, clock = make(tracker=tracker)
+    zone.refresh()
+    zone.aim(0.3, 0.6)
+    tracker.move(0.32, 0.6)  # the object moved a little
+    zone.aim(0.7, 0.2)  # another object
+    assert zone.hasTarget and zone.aim_point() == (0.7, 0.2) and tracker.aimed[-1] == (0.7, 0.2)
+    tracker.move(0.71, 0.21)
+    zone.aim(0.71 + 0.02, 0.21)  # on it (the box is tiny: a little beside it counts)
+    assert not zone.hasTarget and agent.calls[-1] == "/api/v1/zone?off=1"
+    zone.aim(0.71, 0.21)  # released: the same place captures again
+    assert zone.hasTarget
 
 
 def test_a_click_on_plain_ground_closes_at_once(qapp):
@@ -294,7 +332,7 @@ def test_a_click_on_plain_ground_closes_at_once(qapp):
     assert not zone.hasTarget
 
 
-def test_esc_or_a_right_click_close_a_searched_target_at_once(qapp):
+def test_esc_or_a_click_on_the_window_release_a_searched_target_at_once(qapp):
     tracker = Tracker()
     zone, agent, _ = make(tracker=tracker)
     zone.refresh()
@@ -482,28 +520,20 @@ def test_corner_marks_lie_on_what_the_camera_window_shows():
     assert zone.window == {"valid": True, "x": 880 / 1280, "y": 470 / 720, "w": 384 / 1280, "h": 216 / 720}
 
 
-def test_swapped_the_tracker_starts_anew_on_the_zone_picture_and_maps_back(qapp):
+def test_no_swap_and_a_swap_kept_from_before_is_put_back(qapp):
+    """Owner 2026-12-10 «тут ця кнопка не потрібна»: «Поміняти місцями» of the zone is gone. A camera that kept the
+    zone full screen from before is put back once (the whole field big), and the target maps 1:1 to the field."""
     tracker = Tracker()
-    zone, agent, clock = make(tracker=tracker)
+    zone, agent, clock = make(Agent(swap=True), tracker=tracker)
+    assert not hasattr(zone, "swap") and not hasattr(zone, "swapped")
     zone.refresh()
+    assert agent.calls[-1] == "/api/v1/zone?swap=0", agent.calls
+    assert agent.st["swap"] is False
     zone.aim(0.3, 0.6)
     clock.t += 1
     tracker.move(0.3, 0.6)
     flush(zone, clock)
     assert targets(agent)[-1].startswith("/api/v1/zone?x=3000&y=6000")
-    zone.swap()
-    assert zone.swapped and tracker.aimed[-1] == (0.5, 0.5), "the target is in the middle of the zone picture"
-    assert tracker.shown is None, "no corner marks: the main picture is the zone"
-    # 2× (capped at the sensor's detail): the ground a tenth of the picture to the right = a twentieth of the field
-    clock.t += 1
-    tracker.following = False  # just aimed: no speed yet
-    tracker.move(0.6, 0.5)
-    flush(zone, clock)
-    assert targets(agent)[-1] == "/api/v1/zone?x=3500&y=6000&vx=0&vy=0", targets(agent)[-1]
-    clock.t += 1
-    zone.swap()
-    assert not zone.swapped
-    assert tracker.aimed[-1] == (0.35, 0.6), "back on the whole field, where the target is"
     assert tracker.shown is not None
 
 
