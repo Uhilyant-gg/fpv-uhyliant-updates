@@ -132,7 +132,8 @@ props = dict(
 Watch = make('Watch', {'graph': 'QVariantMap', 'worsening': bool, 'trendText': str})
 props['linkWatch'] = Watch(graph={'lost': [False, False, True, False], 'at': ['12:00:01', '12:00:02', '12:00:03', '12:00:04'],
                                   'loss': {'values': [0.0, 4.0, None, 12.0], 'levels': ['ok', 'warn', '', 'bad']},
-                                  'delay': {'values': [90.0, 200.0, None, 400.0], 'levels': ['ok', 'warn', '', 'bad']}},
+                                  'delay': {'values': [90.0, 200.0, None, 400.0], 'levels': ['ok', 'warn', '', 'bad'],
+                                            'bands': [150.0, 300.0], 'normal': 145.0, 'spike': True}},
                            worsening=False, trendText='')
 for name, obj in props.items():
     ctx.setContextProperty(name, obj)
@@ -167,15 +168,31 @@ bar = load('FlightBar.qml', linkKind='starlink', linkKindLabel='Starlink IPv6', 
 bar.setProperty('width', 1366)
 app.processEvents()
 link = child(bar, 'flightBarLink')
-# Owner (2026-12-10): the link's minute as two coloured strips — quality (an outage red) and, under it, the delay.
-strips = child(bar, 'flightBarLinkStrips')
-assert strips.property('visible') and strips.property('count') == 4
+# Owner (2026-12-10): no strips under «Зв’язок»; right of the preset a line of the delay's minute + the delay right now.
+assert bar.findChild(QObject, 'flightBarLinkStrips') is None
+pulse = child(bar, 'flightBarLatency')
+assert pulse.property('visible') and pulse.property('lineShown') and pulse.property('count') == 4
+now = child(pulse, 'latencyPulseNow')
+assert now.property('text') == '400 мс' and now.property('level') == 'bad' and pulse.property('spike'), now.property('text')
 from PySide6.QtCore import QMetaObject, Q_RETURN_ARG, Q_ARG
-_desc = QMetaObject.invokeMethod(strips, 'describe', Q_RETURN_ARG('QVariant'), Q_ARG('QVariant', 2))
+_desc = QMetaObject.invokeMethod(pulse, 'describe', Q_RETURN_ARG('QVariant'), Q_ARG('QVariant', 2))
 assert '12:00:03' in _desc and 'обрив' in _desc, _desc
-_desc = QMetaObject.invokeMethod(strips, 'describe', Q_RETURN_ARG('QVariant'), Q_ARG('QVariant', 3))
+_desc = QMetaObject.invokeMethod(pulse, 'describe', Q_RETURN_ARG('QVariant'), Q_ARG('QVariant', 3))
 assert 'втрати 12 %' in _desc and 'затримка 400 мс' in _desc, _desc
-assert QMetaObject.invokeMethod(strips, 'qualityLevel', Q_RETURN_ARG('QVariant'), Q_ARG('QVariant', 2)) == 'bad', 'an outage is red'
+# All three sit in the bar's one row: their x is in the same frame.
+from PySide6.QtQuick import QQuickItem
+_streams = bar.findChild(QQuickItem, 'flightBarStreams')  # as an item first: PySide keeps the first wrapper's type
+assert _streams.property('x') + _streams.property('width') <= pulse.property('x') < link.property('x'), 'right of the preset, before «Зв’язок»'
+# A jump above the minute's normal is lit even while still green; an outage right now says so.
+_g = props['linkWatch']._v['graph']
+props['linkWatch']._v['graph'] = dict(_g, lost=[False] * 4, delay=dict(_g['delay'], values=[50.0, 50.0, 50.0, 110.0], levels=['ok'] * 4, spike=True))
+props['linkWatch'].changed.emit(); app.processEvents()
+assert now.property('level') == 'warn' and now.property('text') == '110 мс'
+props['linkWatch']._v['graph'] = dict(_g, lost=[False, False, False, True], delay=dict(_g['delay'], values=[50.0, 50.0, 50.0, None], spike=False))
+props['linkWatch'].changed.emit(); app.processEvents()
+assert now.property('text') == 'обрив' and now.property('level') == 'bad'
+props['linkWatch']._v['graph'] = _g
+props['linkWatch'].changed.emit(); app.processEvents()
 # The bar's «Зв’язок» is the worst of the panel's link lines (owner, 2026-12-05): the dish's alert is amber there.
 # (the dish is on the way only over the internet: not for a local connection)
 props['connectionsRuntime']._v['selected'] = {'c1': 'starlink'}

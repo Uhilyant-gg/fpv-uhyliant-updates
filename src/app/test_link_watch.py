@@ -116,3 +116,23 @@ def test_watch_raises_and_holds_the_warning_then_drops_it():
     clock.t += 1.0
     watch.sample()
     assert watch.graph["lost"][-1] is True and watch.graph["loss"]["values"][-1] is None
+
+
+def test_delay_spike_against_the_minutes_normal():
+    assert lw.spike([60.0] * 10 + [70.0])["spike"] is False  # ordinary wobble
+    jump = lw.spike([60.0] * 10 + [110.0])
+    assert jump["spike"] is True and jump["normal"] == 60.0  # +50 ms over its normal: lit at once
+    assert lw.spike([600.0] * 10 + [660.0])["spike"] is False  # a slow link: +60 ms is under half its normal
+    assert lw.spike([60.0, 60.0, 300.0])["spike"] is False  # too few seconds to know the normal
+    assert lw.spike([60.0] * 10 + [None])["spike"] is False  # no delay now (an outage)
+    assert lw.spike([60.0, None] * 5 + [120.0])["spike"] is True  # gaps do not count
+
+
+def test_graph_gives_the_delay_bands_and_the_spike():
+    watch, doctor, monitor, clock, _ = make()
+    for _ in range(6):
+        clock.t += 1.0
+        watch.sample()
+    graph = watch.graph
+    assert graph["delay"]["bands"] == list(lw.BANDS["delay"]) and graph["delay"]["spike"] is False
+    assert graph["delay"]["normal"] == 90

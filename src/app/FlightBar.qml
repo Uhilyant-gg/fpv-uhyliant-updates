@@ -364,7 +364,32 @@ Rectangle {
    // At the bottom, after «0» (owner, 2026-12-02): the presets and the «Авто» limits.
    MenuItem { objectName: "flightBarPresetSettings"; visible: presetMenu.channel >= 0; height: visible ? implicitHeight : 0; text: "⚙  Налаштування"; onTriggered: root.openPresets(presetMenu.channel, presetMenu.streamName) }
   }
-  Rectangle { Layout.preferredWidth: 1; Layout.preferredHeight: 26; color: theme.hover }
+  // Right of the preset (owner 2026-12-10, in place of the two strips under «Зв’язок»): the delay's last minute as a
+  // line and the delay right now, lit at once when it jumps above its normal (LatencyPulse.qml); a click = «Зв’язок».
+  LatencyPulse {
+   objectName: "flightBarLatency"
+   Layout.alignment: Qt.AlignVCenter
+   Layout.preferredWidth: implicitWidth; Layout.preferredHeight: 30
+   graph: root.watchGraph
+   lineShown: !root.compact
+   TapHandler { onTapped: root.openConnection() }
+  }
+  Text {
+   objectName: "flightBarSentence"
+   visible: text !== ""
+   text: root.sentence()
+   color: root.linkLost ? theme.bad : theme.warn
+   font.pixelSize: 14
+   font.bold: true
+   elide: Text.ElideRight
+   horizontalAlignment: Text.AlignHCenter
+   Layout.fillWidth: true
+   Layout.leftMargin: 10
+  }
+  Item { visible: root.sentence() === ""; Layout.fillWidth: true }
+
+  // The states on the right, just left of REC (owner 2026-12-10/11: «обладнання, зв’язок і старлінк перемісти в
+  // правий край панелі», «лівіше від кнопки запису»): Зв’язок, Starlink, Обладнання. «Пульт» is a line in «Обладнання».
   Info {
    objectName: "flightBarLink"
    compactCaption: false
@@ -372,19 +397,8 @@ Rectangle {
    value: root.linkValue()
    level: root.linkLevel()
    onClicked: root.openConnection()
-   LinkStrips { id: linkStrips; objectName: "flightBarLinkStrips"; visible: !root.compact; width: 120; height: 26; graph: root.watchGraph }
-   HoverHint { visible: !linkStrips.hovered; text: (connectionCheck.reasons.length ? "Зараз: " + connectionCheck.reasons.join("; ") + ". " : "") + (root.preflightLink.length ? "Перевірка перед польотом: " + root.problemsText(root.preflightLink) + ". " : "") + "Тип зв’язку, пінг до дрона і до сервера групи. Графік — остання хвилина, секунда на стовпчик: угорі якість (зелена — добре, жовта — втрати, червона — багато втрат або обрив), унизу затримка (зелена до 150 мс, жовта до 300 мс, червона — більше). Наведіть на стовпчик — цифри тієї секунди. Натисніть — графіки зв’язку." }
+   HoverHint { text: (connectionCheck.reasons.length ? "Зараз: " + connectionCheck.reasons.join("; ") + ". " : "") + (root.preflightLink.length ? "Перевірка перед польотом: " + root.problemsText(root.preflightLink) + ". " : "") + "Тип зв’язку, пінг до дрона і до сервера групи. Затримка за останню хвилину — графік біля пресета. Натисніть — графіки зв’язку." }
   }
-  // «Обладнання» between «Зв’язок» and Starlink, in their style (owner, 2026-12-02): the hardware's state in a word.
-  Info {
-   objectName: "flightBarHardware"
-   caption: "Обладнання"
-   level: root.hardwareLevel()
-   value: root.hardwareValue()
-   onClicked: root.openHardware()
-   HoverHint { text: (hardwareCheck.level === "ready" ? "Обладнання: усе працює." : "Обладнання: " + (hardwareCheck.reasons.length ? hardwareCheck.reasons.join("; ") : hardwareCheck.reason) + ".") + (root.armBlocked !== "" ? " " + root.armText() + (root.armHeldByStation ? " — станція тримає тумблер ARM (канал 5) вимкненим, поки проблема не зникне; заармлений дрон станція не вимикає." : " — пульт підключено до польотника напряму: станція не може заборонити, не армте.") : "") + (root.preflightHardware.length ? " Перевірка перед польотом: " + root.problemsText(root.preflightHardware) + "." : "") + " Натисніть, щоб побачити подробиці." }
-  }
-  // «Пульт» is a line in «Обладнання» (owner, 2026-12-05 «менше кнопок»), no block of its own here.
   Info {
    id: starlinkStatus
    objectName: "flightBarStarlinkStatus"
@@ -402,21 +416,16 @@ Rectangle {
    // (2.1.2: «ReferenceError: safety is not defined»).
    HoverHint { text: (starlinkStatus.safety.blocked === true && starlinkStatus.safety.text ? starlinkStatus.safety.text + ": зліт заборонено. " : "") + "Стан антени Starlink і якість зв’язку за останню хвилину (100% — без втрат). Натисніть, щоб побачити графік і подробиці." }
   }
-
-  Text {
-   objectName: "flightBarSentence"
-   visible: text !== ""
-   text: root.sentence()
-   color: root.linkLost ? theme.bad : theme.warn
-   font.pixelSize: 14
-   font.bold: true
-   elide: Text.ElideRight
-   horizontalAlignment: Text.AlignHCenter
-   Layout.fillWidth: true
-   Layout.leftMargin: 10
+  // «Обладнання»: the hardware's state in a word (owner, 2026-12-02), last at the right edge.
+  Info {
+   objectName: "flightBarHardware"
+   caption: "Обладнання"
+   level: root.hardwareLevel()
+   value: root.hardwareValue()
+   onClicked: root.openHardware()
+   HoverHint { text: (hardwareCheck.level === "ready" ? "Обладнання: усе працює." : "Обладнання: " + (hardwareCheck.reasons.length ? hardwareCheck.reasons.join("; ") : hardwareCheck.reason) + ".") + (root.armBlocked !== "" ? " " + root.armText() + (root.armHeldByStation ? " — станція тримає тумблер ARM (канал 5) вимкненим, поки проблема не зникне; заармлений дрон станція не вимикає." : " — пульт підключено до польотника напряму: станція не може заборонити, не армте.") : "") + (root.preflightHardware.length ? " Перевірка перед польотом: " + root.problemsText(root.preflightHardware) + "." : "") + " Натисніть, щоб побачити подробиці." }
   }
-  Item { visible: root.sentence() === ""; Layout.fillWidth: true }
-
+  Rectangle { Layout.preferredWidth: 1; Layout.preferredHeight: 26; color: theme.hover }
   // No free-space display on the bar (owner 2026-12-10): REC shows the recording's time.
   BarButton {
    objectName: "dvrToggle"
@@ -486,6 +495,5 @@ Rectangle {
    HoverHint {
     visible: !root.cleanScreen; text: "Чистий екран (H або F10): сховати верхню й бічну панелі — лишаються відео й OSD. Мишу до краю екрана — панелі з’являться." }
   }
-
  }
 }
