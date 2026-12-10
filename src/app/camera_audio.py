@@ -13,6 +13,12 @@ stands in for each lost one); the PC's sound output keeps at most MAX_QUEUE_S: w
 The video's own delay on the station is of the same order (its smoothing 10–30 ms + decoding + one screen refresh),
 so the two stay together without holding the sound back.
 
+Silence costs (almost) nothing (owner 2026-12-10: «вимикається сам і вмикається сам, якщо є звук»): Uhiles 0.2.15
+encodes with Opus DTX, so a board without a microphone or a quiet room sends one comfort-noise packet about every 0.4 s
+instead of 50 a second, and real sound goes out again from its first 20 ms. Such a pause keeps the sequence unbroken
+(no loss here) and is far shorter than PLAYING_S (no dropout); the decoded pieces are just fewer, the recording and the
+broadcast put silence where none came, as for any gap.
+
 A camera that sends no sound is said on «Обладнання» → «Звук», nothing breaks: an image older than Uhiles 0.2.8 has no
 sound («оновіть прошивку камери»); on 0.2.8+ the board has no microphone (or none soldered on); unknown = plainly «не
 надсилає звук».
