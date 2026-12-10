@@ -14,6 +14,10 @@ under the mouse and clicks landed on the wrong value): what a camera has is reme
 ``camera-picture.json``) and dropped only when its path answers 404 (another firmware), never because one look failed
 (the encoder bridge's 503 «busy»). A look that got only some answers keeps the rest of what was known.
 
+Anti-flicker is no choice any more (owner, 2026-12-10: «мерехтіння лампи не потрібна функція, просто вистав 50 і
+прибери налаштування на станції»): the station puts 50 Hz on every camera of ours whenever its agent comes (``FIXED``),
+a stored 60/off is dropped.
+
 The pilot's last click is what shows, at once: the row says «застосовую…» until the camera took it, a refusal says why
 on that row and the choice stays (sent again at the next look); a late or stale answer never flips it back.
 
@@ -49,6 +53,7 @@ SATURATION_ONE = 32  # the SDK's 1× (u8SatAllStr)
 SATURATION_UI_MAX = 200  # % shown to the operator
 SHUTTERS = (0, 8333, 4000, 2000, 1000)  # µs; 0 = the camera's own (≤ 1/fps)
 FLICKERS = ("50", "60", "off")
+FIXED = {"flicker": "50"}  # set on every camera by the station itself, never by the pilot (Ukraine's mains: 50 Hz)
 
 CAPABILITIES = "_capabilities"  # camera-picture.json: camera id → the keys its firmware has (never a camera id)
 PATH_KEYS = {PICTURE: LEVELS + SWITCHES, FLICKER: ("flicker",), SHUTTER_GET.split("?")[0]: ("shutter",)}
@@ -155,7 +160,9 @@ class CameraPicture(QObject):
         self._path = Path(store_path) if store_path else None
         stored = json_store.read_json_dict(self._path)
         self._saved: dict[str, dict] = {
-            k: v for k, v in stored.items() if isinstance(v, dict) and not k.startswith("_")
+            k: {key: value for key, value in v.items() if key not in FIXED}
+            for k, v in stored.items()
+            if isinstance(v, dict) and not k.startswith("_")
         }
         caps = stored.get(CAPABILITIES) if isinstance(stored.get(CAPABILITIES), dict) else {}
         # camera id → the keys its firmware has: once seen, kept (a failed look never hides a row)
@@ -263,7 +270,7 @@ class CameraPicture(QObject):
     @Slot(str, str, "QVariant")
     def set(self, camera, key, value):
         choice = clean(key, value)
-        if not camera or choice is None:
+        if not camera or choice is None or key in FIXED:
             return
         with self._lock:
             self._saved.setdefault(camera, {})[key] = choice
@@ -282,8 +289,6 @@ class CameraPicture(QObject):
         for key in LEVELS + SWITCHES:
             if key in keys:
                 self.set(camera, key, "auto")
-        if "flicker" in keys:
-            self.set(camera, "flicker", "50")
         if "shutter" in keys:
             self.set(camera, "shutter", 0)
 
@@ -317,7 +322,7 @@ class CameraPicture(QObject):
             if watched and self._clock() - self._watched_at >= WATCH_POLL_S:
                 self._watched_at = self._clock()
                 self._kick(camera, look=True)
-            elif camera not in self._synced and self._saved.get(camera):
+            elif camera not in self._synced:
                 self._kick(camera, look=True)
 
     # --- inside -------------------------------------------------------------------------------
@@ -325,8 +330,14 @@ class CameraPicture(QObject):
         self._revision += 1
 
     def _cameras(self):
+        """The watched camera first, then every saved camera (FIXED goes to all of ours, choices or not)."""
         ids = [self._watch] if self._watch else []
-        ids += [c for c in self._saved if c not in ids]
+        known = [getattr(self._devices, "activeId", "") or ""]
+        try:
+            known += [x.get("id", "") for x in list(getattr(self._devices, "items", []) or []) if not x.get("archived")]
+        except Exception:  # noqa: BLE001 - a store without a list: the active camera only
+            pass
+        ids += [c for c in known + list(self._saved) if c and c not in ids]
         return ids
 
     def _host(self, camera) -> str:
@@ -433,7 +444,7 @@ class CameraPicture(QObject):
                 if key is None:
                     wanted = {
                         k: v
-                        for k, v in (self._saved.get(camera) or {}).items()
+                        for k, v in {**(self._saved.get(camera) or {}), **FIXED}.items()
                         if k in state and k not in tried and differs(k, v, state.get(k))
                     }
                     if not wanted:

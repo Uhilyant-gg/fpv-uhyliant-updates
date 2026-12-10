@@ -137,21 +137,20 @@ def test_changes_go_to_the_camera_at_once_and_are_kept(tmp_path):
     pic.set("cam", "brightness", 60)
     pic.set("cam", "saturation", 150)  # % → the SDK's 32 = 1×
     pic.set("cam", "nr3d", 0)
-    pic.set("cam", "flicker", "60")
+    pic.set("cam", "flicker", "60")  # no choice any more: always 50 (owner, 2026-12-10)
     pic.set("cam", "shutter", 2000)
     assert sets(camera) == [
         "/api/v1/picture?brightness=60",
         "/api/v1/picture?saturation=48",
         "/api/v1/picture?nr3d=0",
-        "/api/v1/flicker?hz=60",
         "/api/v1/set?isp.shutterMaxUs=2000",
     ]
     assert camera.levels["saturation"] == 48 and camera.switches["nr3d"] == 0 and camera.shutter == 2000
     st = pic.stateFor("cam")
-    assert st["brightness"] == 60 and st["saturation"] == 150 and st["nr3d"] == 0 and st["flicker"] == "60"
+    assert st["brightness"] == 60 and st["saturation"] == 150 and st["nr3d"] == 0 and st["flicker"] == "50"
     saved = json.loads((tmp_path / "pic.json").read_text(encoding="utf-8"))
     assert saved == {
-        "cam": {"brightness": 60, "saturation": 150, "nr3d": 0, "flicker": "60", "shutter": 2000},
+        "cam": {"brightness": 60, "saturation": 150, "nr3d": 0, "shutter": 2000},
         cp.CAPABILITIES: {"cam": list(cp.KEYS)},
     }
     pic.set("cam", "brightness", "auto")
@@ -352,23 +351,42 @@ def test_a_refused_choice_stays_with_its_reason_and_is_tried_again(tmp_path):
     camera.refuse = True
 
     def refusing(host, path):
-        if camera.refuse and path.startswith("/api/v1/flicker?hz="):
+        if camera.refuse and path.startswith("/api/v1/set?isp.shutterMaxUs="):
             camera.calls.append(path)
             return {"ok": False, "httpStatus": 503}
         return real(host, path)
 
     camera.encoder_json = refusing
-    pic.set("cam", "flicker", "60")
-    assert sets(camera).count("/api/v1/flicker?hz=60") == 1, "not hammered in a loop"
+    pic.set("cam", "shutter", 2000)
+    assert sets(camera).count("/api/v1/set?isp.shutterMaxUs=2000") == 1, "not hammered in a loop"
     pic.set("cam", "wdr", 1)  # the next click also tries the refused one once more
     st = pic.stateFor("cam")
-    assert st["flicker"] == "60" and st["failed"] == {"flicker": "камера зайнята, пробую ще раз"}, "the choice stays"
+    assert st["shutter"] == 2000 and st["failed"] == {"shutter": "камера зайнята, пробую ще раз"}, "the choice stays"
     assert st["applying"] == [] and camera.switches["wdr"] == 1, "the other click still went"
     camera.refuse = False
     pic._watched_at = -1e9
     pic.tick()
     st = pic.stateFor("cam")
-    assert camera.hz == "60" and st["flicker"] == "60" and st["failed"] == {}
+    assert camera.shutter == 2000 and st["shutter"] == 2000 and st["failed"] == {}
+
+
+def test_lamps_are_always_50_hz(tmp_path):
+    """Owner (2026-12-10): «мерехтіння лампи не потрібна функція, просто вистав 50 і прибери налаштування на станції».
+    Every camera of ours gets 50 Hz when its agent comes, choices saved or not; a stored 60/off is dropped."""
+    (tmp_path / "pic.json").write_text(json.dumps({"cam": {"flicker": "60", "wdr": 1}}), encoding="utf-8")
+    camera = Camera()
+    camera.hz = "60"  # set so by an older station
+    pic, _ = make(tmp_path, camera)
+    pic.tick()  # nobody looks at it: still put back when its agent is there
+    assert camera.hz == "50" and "/api/v1/flicker?hz=50" in sets(camera)
+    pic.set("cam", "flicker", "off")
+    assert camera.hz == "50", "no choice from the station"
+    assert "flicker" not in json.loads((tmp_path / "pic.json").read_text(encoding="utf-8"))["cam"]
+    fresh = Camera()
+    fresh.hz = "off"
+    pic2, _ = make(tmp_path / "x" if (tmp_path / "x").mkdir() is None else tmp_path, fresh)
+    pic2.tick()
+    assert fresh.hz == "50", "a camera with no choices saved gets 50 too"
 
 
 def test_a_path_missing_just_after_a_boot_comes_back_with_the_agent(tmp_path):

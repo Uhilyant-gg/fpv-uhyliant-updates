@@ -69,15 +69,12 @@ Item {
      palette.dark: theme.accent  // on looked like off (Basic style, our theme's greys)
      checked: root.value("antifog") === true
      onToggled: { extraWindows.setDisplay(root.stream.id || "", "antifog", checked); root.revision++ }
+     HoverHint { text: "Прибирає білу пелену туману й серпанку: глибше чорне, живіші кольори. Робить відеокарта цього ПК, камера не змінюється."; delay: 600 }
     }
-    ColumnLayout {
-     Layout.fillWidth: true
-     spacing: 1
-     Text { text: "Антитуман"; color: root.fg; font.pixelSize: 13 }
-     Text {
-      text: "Прибирає білу пелену туману й серпанку: глибше чорне, живіші кольори. Робить відеокарта цього ПК, камера не змінюється."
-      color: root.sub; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true
-     }
+    Text {
+     objectName: "antifogLabel"
+     text: "Антитуман"; color: root.fg; font.pixelSize: 13; Layout.fillWidth: true
+     HoverHint { text: "Прибирає білу пелену туману й серпанку: глибше чорне, живіші кольори. Робить відеокарта цього ПК, камера не змінюється."; delay: 600 }
     }
    }
    Text {
