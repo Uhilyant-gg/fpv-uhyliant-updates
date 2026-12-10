@@ -604,6 +604,25 @@
   68 → 56 → 37; so −6 stays. RGB565 costs ≈1 VMAF. Firmware #42: window drawn every stream frame (≤60), Bayer
   dither in RGB565, status roiOn; ⚙ info says «кодер не дав вікну більше бітів» / «без нових деталей» above native.
   Test day: roiOn on the SSC30KQ (if false the smear is that), the window at 1 Mbit/s.
+- TARGET LOCK FIXED (owner's recording 2026-12-10 «ремонтуй захват правою кнопкою»: dark room, one lamp, drone held
+  by hand; the zone slid off the clicked box onto the plain lit wall, 14 % of frames on target; NOT released, NOT verified
+  on hardware): zone_tracker matches band-passed texture (_bandpass, the lamp's slope out), finds the target's 96 px
+  surroundings first (half size) and matches the patch only near where they put it; unsure = carried by them, nothing
+  learnt; the patch learns only where its look at the click still matches («template drift»); under the window only the
+  surroundings; out of the frame = lost. Replay of the recording: 14 % → 97 % of frames within 8 px.
+  Same PR, owner 2026-12-11 rules: capture with the LEFT button (right click on the video does nothing); left click on
+  another object = new capture, on the held one (≤3 % of the width, RELEASE_RADIUS) or on the zone window or Esc =
+  release; lost inside the frame = amber «шукаю…» with NO time-out; out of the frame (tracker.outside) = «ціль за кадром»
+  OUT_S 2 s, back = taken up again, else released; a click on plain ground still captures nothing (LOST_GRACE_S). Box
+  (ZoneBrackets): thin corners only, 1.5 px, 60 %, faint dark edge, arms max(4, 15 %), FIXED size = 1 × 1 m at 40 m
+  through lensHfovDeg 120 (0.72 % of the width ≈ 14 px at 1920), min 12 px, × the main video's wheel zoom; state label
+  beside it. The zone's «Поміняти місцями» removed (camera_zone sends swap=0 once to a camera that kept it). Changelog
+  lines (given to the coordinator for 2.1.16): «Захват цілі тепер лівою кнопкою: клік на об’єкт — станція тримає його,
+  поки ви не клікнете на нього ще раз (або Esc); клік на інший об’єкт — захоплює його. Ціль загубилась у кадрі — станція
+  шукає її скільки треба («шукаю…»); вийшла з кадру — 2 с «ціль за кадром», потім відпускається.»; «Рамка цілі маленька й
+  ледь помітна: лише тонкі кутики розміром як ящик 1×1 м з 40 м, не заважає дивитись.»; «Захват тримає ціль і в темному
+  приміщенні з лампою, і коли дрон смикається: рамка більше не з’їжджає на освітлену стіну.»; «У вікні зони прибрано
+  кнопку «Поміняти місцями».»
 - «ЗОНА» СТЕЖИТЬ ЗА ЗЕМЛЕЮ (owner 2026-12-07; NOT released, NOT verified on hardware): zone_tracker.py follows the
   right-clicked ground in the main video (gray 320 px wide, a 40 px patch, FFT normalised correlation near the
   predicted spot, the patch learns slowly while sure; ≈1.3 ms a frame, own thread, fed by the primary
@@ -726,7 +745,8 @@
   flight_verdict.py = the verdict + cause lines (thresholds there): red «Серйозні збої» = >5 s without video (one
   outage or in total), the camera gone/restarted («Камера зникла»: camera_blackbox.cameraEvent → blackBox.noteCamera;
   one the station itself restarted is no failure), failsafe, video never came; amber «Були збої» = any other cause
-  line; green = none → no window, a 5-s notice «Політ 8 хв · без проблем» (flightOkNotice). One line per cause with
+  line; green = none → the window too (owner 2026-12-11: after EVERY flight ≥ SHORT_FLIGHT_S 20 s, «✓ Політ без
+  проблем», no cause lines; the 5-s FlightOkNotice is gone). One line per cause with
   its time, duplicates merged («21:11 — камера зависла і перезапустилась сама (без відео 25 с)»); packet loss only
   when the picture really paused/hid frames (frozenMs/hiddenFrames); flight alerts (sample «alerts», far-from-home
   skipped) and preflight problems (problemFound → notePreflight) are causes too; video lost at the very end while

@@ -59,7 +59,6 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "FlightLogsPopup.qml",
                 "QuitConfirm.qml",
                 "LostConfirmDialog.qml",
-                "FlightOkNotice.qml",
                 "FlightSummaryPopup.qml",
                 "HardwareSheet.qml",
                 "VideoDelayPopup.qml",
@@ -277,9 +276,9 @@ def test_the_horizon_is_not_cut_by_a_box():
 
 
 def test_the_zone_follows_the_tracked_ground_and_says_when_it_lost_it():
-    """Owner (2026-12-07): «зона має слідкувати за точкою, на якій був клік правої кнопки мишки»."""
+    """Owner (2026-12-07): «зона має слідкувати за точкою, на якій був клік» (2026-12-11: лівою кнопкою)."""
     zone = (Path(__file__).parent / "camera_zone.py").read_text(encoding="utf-8")
-    assert "x, y = self._picture_to_field(float(tr.x), float(tr.y))" in zone, "the camera's crop follows the tracker"
+    assert "x, y = _clamp(float(tr.x), 0.0, 1.0), _clamp(float(tr.y), 0.0, 1.0)" in zone, "the crop follows the tracker"
     player = (Path(__file__).parent / "low_latency_player.py").read_text(encoding="utf-8")
     assert "if self._primary:" in player and "zone_tracker.offer(frame)" in player, "fed by the main video only"
 

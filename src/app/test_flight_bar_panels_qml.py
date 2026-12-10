@@ -173,6 +173,19 @@ assert bar.findChild(QObject, 'flightBarLinkStrips') is None
 pulse = child(bar, 'flightBarLatency')
 assert pulse.property('visible') and pulse.property('lineShown') and pulse.property('count') == 4
 now = child(pulse, 'latencyPulseNow')
+# Owner (2026-12-11, «збільш його розмір»): the line ≈2× wider and the bar's full height, the number large and bold.
+_line = child(pulse, 'latencyPulseLine')
+assert _line.property('width') >= 170, _line.property('width')
+assert pulse.property('height') >= bar.property('height') - 10 and _line.property('height') == pulse.property('height'), (pulse.property('height'), bar.property('height'))
+_label = now.findChildren(QObject)[0]
+assert _label.property('font').pixelSize() >= 20 and _label.property('font').bold(), _label.property('font')
+assert now.property('height') <= pulse.property('height'), 'the number stays inside the bar'
+# A narrow bar: the number only, a little smaller; the bar stays one line.
+bar.setProperty('width', 1000); app.processEvents()
+assert not pulse.property('lineShown') and not _line.property('visible') and _label.property('font').pixelSize() < 20
+assert pulse.property('width') == now.property('width'), 'no room taken by the hidden line'
+bar.setProperty('width', 1366); app.processEvents()
+assert _line.property('visible') and _label.property('font').pixelSize() >= 20
 assert now.property('text') == '400 мс' and now.property('level') == 'bad' and pulse.property('spike'), now.property('text')
 from PySide6.QtCore import QMetaObject, Q_RETURN_ARG, Q_ARG
 _desc = QMetaObject.invokeMethod(pulse, 'describe', Q_RETURN_ARG('QVariant'), Q_ARG('QVariant', 2))

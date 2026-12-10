@@ -6,7 +6,7 @@ The verdict (thresholds kept here, in one place):
   restarted (the station's «Камера зникла» black box), failsafe, or the video never came at all;
 - amber «Були збої»: any other cause line (a short outage, a picture that really stopped because of lost packets,
   a flight alert such as a hot camera or lost telemetry, a problem found before the flight);
-- green «Політ без проблем»: no cause line. Then no window at all, only a 5-second notice.
+- green «Політ без проблем»: no cause line. The window opens after every flight (owner 2026-12-11), green too.
 
 Packet loss is a cause only when it really disturbed the picture: the relay hid broken frames or the picture
 paused («⏸ втрати»). Loss the spares repaired is no problem for the pilot.
@@ -90,7 +90,7 @@ ALERT_SKIP = {"far-from-home"}  # a distance the pilot chose to fly is no failur
 
 
 def short_duration(seconds) -> str:
-    """«8 хв», «1 хв 30 с», «45 с» — for the notice and the tiles."""
+    """«8 хв», «1 хв 30 с», «45 с» — for the tiles."""
     seconds = int(round(float(seconds or 0)))
     if seconds < 60:
         return f"{seconds} с"
@@ -286,7 +286,7 @@ def _pct(value: float) -> str:
 
 
 def build(samples: list[dict], events: list[dict], started: str, duration: float) -> dict:
-    """{level, title, causes: [{time, text, level}], noVideoS, videoNever, outages, longestOutageS, notice}."""
+    """{level, title, causes: [{time, text, level}], noVideoS, videoNever, outages, longestOutageS}."""
     runs, trailing, seen = outage_runs(samples)
     armed = [s["armed"] for s in samples if isinstance(s.get("armed"), bool)]
     last_armed = armed[-1] if armed else None
@@ -405,7 +405,6 @@ def build(samples: list[dict], events: list[dict], started: str, duration: float
         "videoNever": never,
         "outages": len(counted),
         "longestOutageS": max(counted) if counted else 0,
-        "notice": f"Політ {short_duration(duration)} · без проблем",
     }
 
 

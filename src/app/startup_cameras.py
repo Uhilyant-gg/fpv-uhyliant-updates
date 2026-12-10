@@ -526,7 +526,7 @@ def build(rt):
     )
 
     def _zone_mode(_mode=''):
-        # the tracker follows the ground only while there is a target (a right click) and the camera shows the zone
+        # the tracker follows the ground only while there is a target (a left click) and the camera shows the zone
         zone_runtime.set_active(camera_zone.wants_tracking(), *camera_zone.aim_point())
 
     camera_zone.trackingChanged.connect(_zone_mode)

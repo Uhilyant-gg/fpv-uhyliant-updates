@@ -140,7 +140,7 @@ Item {
  function ipControlLine() {
   var c = root.ipControl || {}
   if (!c.answering) return "КЕР: камера не відповідає"
-  if (c.state === "failsafe") return "КЕР: FAILSAFE"
+  if (c.state === "failsafe") return "КЕР: аварійний режим"
   if (c.state === "hold") return "КЕР: зв’язку немає, тримаю"
   if (c.state === "idle") return "КЕР: чекаю канали"
   var age = Number(c.ageMs), loss = Number(c.lossPct)
@@ -324,8 +324,8 @@ Item {
  }
  function linkDetails() {
   // Radio link quality (CRSF LQ %) and signal strength, only from fresh telemetry.
-  return root.optionalTelemetryText("linkQuality", telemetry.linkQuality, "%", 0).replace(" · ", " · LQ ") +
-   root.optionalTelemetryText("rssiDbm", telemetry.rssiDbm, " dBm", 0)
+  return root.optionalTelemetryText("linkQuality", telemetry.linkQuality, "%", 0).replace(" · ", " · якість ") +
+   root.optionalTelemetryText("rssiDbm", telemetry.rssiDbm, " дБм", 0)
  }
  function linkLabel() {
   if (telemetry.connected === true) return "Телеметрія: зв’язок є"
@@ -389,7 +389,7 @@ Item {
  function osdNum(value, digits) { var n = Number(value); return isFinite(n) ? n.toFixed(digits || 0) : "-" }
  function osdValue(field, value, suffix, digits) {
   if (telemetry.connected !== true) return "-"
-  if ((telemetry.freshness || {})[field] === false) return "STALE"
+  if ((telemetry.freshness || {})[field] === false) return "ЗАСТАР"
   if (value === undefined || value === null || value === "") return "-"
   return osdNum(value, digits) + (suffix || "")
  }
@@ -401,52 +401,74 @@ Item {
   var c, l, status
   switch (name) {
   case "link":
-   if (telemetry.connected === false) return "TLM LOST"
-   if (telemetry.connected !== true) return "TLM ?"
-   var radio = (root.osdOptional("linkQuality", telemetry.linkQuality, "LQ ", "%", 0) + root.osdOptional("rssiDbm", telemetry.rssiDbm, "RSSI ", "", 0)).trim()
-   return radio !== "" ? radio : "TLM OK"
+   if (telemetry.connected === false) return "ТЕЛЕМ НЕМАЄ"
+   if (telemetry.connected !== true) return "ТЕЛЕМ ?"
+   var radio = (root.osdOptional("linkQuality", telemetry.linkQuality, "ЯКІСТЬ ", "%", 0) + root.osdOptional("rssiDbm", telemetry.rssiDbm, "СИГН ", "ДБМ", 0)).trim()
+   return radio !== "" ? radio : "ТЕЛЕМ ОК"
   case "arm":
-   if (telemetry.connected !== true || telemetry.armed === null || telemetry.armed === undefined) return "ARM -"
-   if ((telemetry.freshness || {}).armed === false) return "ARM STALE"
-   return telemetry.armed ? "ARMED" : "DISARMED"
+   if (telemetry.connected !== true || telemetry.armed === null || telemetry.armed === undefined) return "МОТОРИ -"
+   if ((telemetry.freshness || {}).armed === false) return "МОТОРИ ЗАСТАР"
+   return telemetry.armed ? "МОТОРИ УВІМК" : "МОТОРИ ВИМК"
   case "mode":
-   if (telemetry.connected !== true || telemetry.flightMode === undefined || telemetry.flightMode === null || telemetry.flightMode === "") return "MODE -"
-   return (telemetry.freshness || {}).flightMode === false ? "MODE STALE" : String(telemetry.flightMode)
-  case "battery": return root.osdValue("batteryVoltage", telemetry.batteryVoltage, "V", 1) + root.osdOptional("batteryRemaining", telemetry.batteryRemaining, "", "%", 0)
+   if (telemetry.connected !== true || telemetry.flightMode === undefined || telemetry.flightMode === null || telemetry.flightMode === "") return "РЕЖИМ -"
+   return (telemetry.freshness || {}).flightMode === false ? "РЕЖИМ ЗАСТАР" : root.modeName(telemetry.flightMode)
+  case "battery": return root.osdValue("batteryVoltage", telemetry.batteryVoltage, "В", 1) + root.osdOptional("batteryRemaining", telemetry.batteryRemaining, "", "%", 0)
   case "gps":
    var fix = root.gpsFixDisplay()
-   return (fix === "3D" || fix === "2D" ? fix : "NO FIX") + root.osdOptional("satellites", telemetry.satellites, "SATS ", "", 0)
-  case "altitude": return "ALT " + root.osdValue("altitude", telemetry.altitude, "M", 0)
-  case "speed": return root.osdValue("groundSpeed", root.speedKmh(telemetry.groundSpeed), "KMH", 0)
-  case "heading": return "HDG " + root.osdValue("heading", telemetry.heading, "", 0)
-  case "homeDistance": return "HOME " + root.osdValue("homeDistance", telemetry.homeDistance, "M", 0)
-  case "timeLeft": return root.timeLeft.available === true ? root.timeLeft.osdText : (root.timeLeftCounting() ? "FLY ..." : "FLY -")
-  case "video": return video.streamId ? (video.state === "playing" ? "VID OK" : "VID WAIT") : "NO VID"
+   return "GPS " + (fix === "3D" || fix === "2D" ? fix : "БЕЗ ФІКСУ") + root.osdOptional("satellites", telemetry.satellites, "СУПУТН ", "", 0)
+  case "altitude": return "ВИС " + root.osdValue("altitude", telemetry.altitude, "М", 0)
+  case "speed": return root.osdValue("groundSpeed", root.speedKmh(telemetry.groundSpeed), "КМ/ГОД", 0)
+  case "heading": return "КУРС " + root.osdValue("heading", telemetry.heading, "", 0)
+  case "homeDistance": return "ДОДОМУ " + root.osdValue("homeDistance", telemetry.homeDistance, "М", 0)
+  case "timeLeft": return root.timeLeft.available === true ? root.timeLeft.osdText : (root.timeLeftCounting() ? "ЛЕТІТИ ..." : "ЛЕТІТИ -")
+  case "video": return video.streamId ? (video.state === "playing" ? "ВІДЕО ОК" : "ВІДЕО ЧЕКАЮ") : "ВІДЕО НЕМАЄ"
   case "ipLink":
    l = root.ipLink || {}
-   var ip = (l.control ? "IPC " : "IP ") + (Number(l.pingMs) >= 0 ? root.osdNum(l.pingMs) + "MS" : "-")
+   var ip = (l.control ? "IP КЕР " : "IP ") + (Number(l.pingMs) >= 0 ? root.osdNum(l.pingMs) + "МС" : "-")
    return l.hasStream ? ip + " " + root.osdNum(l.lossPct, 1) + "%" : ip
   case "ipControl":
    c = root.ipControl || {}
-   if (!c.answering) return "CTL NO CAM"
-   if (c.state === "failsafe") return "CTL FAILSAFE"
-   if (c.state === "hold") return "CTL HOLD"
-   if (c.state === "idle") return "CTL WAIT"
-   var age = c.ageMs === null || c.ageMs === undefined ? "-" : root.osdNum(c.ageMs) + "MS"
-   return "CTL " + age + (c.lossPct === null || c.lossPct === undefined ? "" : " " + root.osdNum(c.lossPct, 1) + "%")
+   if (!c.answering) return "КЕР КАМЕРА МОВЧИТЬ"
+   if (c.state === "failsafe") return "КЕР АВАРІЯ"
+   if (c.state === "hold") return "КЕР ТРИМАЮ"
+   if (c.state === "idle") return "КЕР ЧЕКАЮ"
+   var age = c.ageMs === null || c.ageMs === undefined ? "-" : root.osdNum(c.ageMs) + "МС"
+   return "КЕР " + age + (c.lossPct === null || c.lossPct === undefined ? "" : " " + root.osdNum(c.lossPct, 1) + "%")
   case "starlink":
-   if ((root.starlinkSafety || {}).blocked === true) return "SL UPDATE"
+   if ((root.starlinkSafety || {}).blocked === true) return "СТАРЛІНК ОНОВЛЮЄТЬСЯ"
    status = root.starlinkStatus || {}
-   return "SL" + (root.starlinkAvailable && isFinite(Number(status.latencyMs)) && status.latencyMs !== null ? " " + root.osdNum(status.latencyMs) + "MS" : "")
+   return "СТАРЛІНК" + (root.starlinkAvailable && isFinite(Number(status.latencyMs)) && status.latencyMs !== null ? " " + root.osdNum(status.latencyMs) + "МС" : "")
   case "starlinkQuality":
    status = root.starlinkStatus || {}
-   return "SL OBS " + root.osdNum(status.obstructedPct, 1) + "% DROP " + root.osdNum(status.dropPct, 1) + "%"
+   return "СТАРЛІНК ПЕРЕШК " + root.osdNum(status.obstructedPct, 1) + "% ВТРАТ " + root.osdNum(status.dropPct, 1) + "%"
   case "starlinkSignal":
    status = root.starlinkStatus || {}
-   var snr = status.snrAboveNoise === undefined ? "-" : (status.snrAboveNoise && !status.snrPersistentlyLow ? "OK" : "LOW")
-   return "SL SNR " + snr + (status.gpsSats === undefined || status.gpsSats === null ? "" : " GPS " + (status.gpsValid ? status.gpsSats : "-"))
+   var snr = status.snrAboveNoise === undefined ? "-" : (status.snrAboveNoise && !status.snrPersistentlyLow ? "ОК" : "СЛАБКИЙ")
+   return "СТАРЛІНК СИГНАЛ " + snr + (status.gpsSats === undefined || status.gpsSats === null ? "" : " СУПУТН " + (status.gpsValid ? status.gpsSats : "-"))
   }
   return ""
+ }
+ // The controller's flight mode in Ukrainian (owner 2026-12-11: «українізуй осд станції»): Betaflight / INAV /
+ // ArduPilot / PX4 names → short words; an unknown one stays as the controller wrote it. A trailing «*» (Betaflight's
+ // CRSF «disarmed» mark) is kept.
+ readonly property var modeWords: ({
+  "ACRO": "АКРО", "ANGLE": "СТАБ", "ANGL": "СТАБ", "STAB": "СТАБ", "STABILIZE": "СТАБ", "STABILIZED": "СТАБ",
+  "HORIZON": "ГОРИЗОНТ", "HOR": "ГОРИЗОНТ", "AIR": "ЕЙРМОД", "AIRMODE": "ЕЙРМОД", "ACRO TRAINER": "АКРО-ТРЕНЕР",
+  "FAILSAFE": "АВАРІЯ", "!FS!": "АВАРІЯ", "FS": "АВАРІЯ", "RTH": "ДОДОМУ", "RTL": "ДОДОМУ", "SMART_RTL": "ДОДОМУ",
+  "SMARTRTL": "ДОДОМУ", "GPS RESCUE": "ДОДОМУ", "GPS_RESCUE": "ДОДОМУ", "RESC": "ДОДОМУ", "RETURN": "ДОДОМУ",
+  "LAND": "ПОСАДКА", "LANDING": "ПОСАДКА", "ALT_HOLD": "ВИСОТА", "ALTHOLD": "ВИСОТА", "ALT HOLD": "ВИСОТА",
+  "ALTCTL": "ВИСОТА", "LOITER": "УТРИМ", "POSHOLD": "УТРИМ", "POS HOLD": "УТРИМ", "POSCTL": "УТРИМ", "HOLD": "УТРИМ",
+  "AUTO": "АВТО", "MISSION": "АВТО", "NAV WP": "АВТО", "GUIDED": "КЕРОВАНИЙ", "MANUAL": "РУЧНИЙ", "BRAKE": "ГАЛЬМО",
+  "CIRCLE": "КОЛО", "SPORT": "СПОРТ", "DRIFT": "ДРЕЙФ", "FLIP": "ФЛІП", "AUTOTUNE": "АВТОНАЛАШТ", "THROW": "КИДОК",
+  "TAKEOFF": "ЗЛІТ", "FOLLOW": "СЛІДУЮ", "CRUISE": "КРУЇЗ", "COURSE HOLD": "КУРС", "TURTLE": "ЧЕРЕПАХА",
+  "FLIP OVER AFTER CRASH": "ЧЕРЕПАХА", "HEADFREE": "БЕЗ НОСА", "PASSTHRU": "НАПРЯМУ", "PASS": "НАПРЯМУ"
+ })
+ function modeName(mode) {
+  var text = String(mode === undefined || mode === null ? "" : mode).trim()
+  var star = text.length > 1 && text.charAt(text.length - 1) === "*"
+  var key = (star ? text.slice(0, -1) : text).trim().toUpperCase()
+  var word = root.modeWords[key]
+  return word === undefined ? text : word + (star ? "*" : "")
  }
  function timeLeftCounting() { return String(root.timeLeft.hint || "").indexOf("Рахую") === 0 }
  function timeLeftLine() {
@@ -457,8 +479,8 @@ Item {
  function osdInk(name) { return String(root.levelColor(root.tileLevel(name))).replace("#", "").slice(-6) }
  property var tiles: [
   {name:"link", data:telemetry.connected === true, group:"top-left", defaultX:5, defaultY:5, text:root.linkLabel() + root.linkDetails()},
-  {name:"arm", data:root.has("armed", telemetry.armed), group:"top-left", defaultX:5, defaultY:11, text:"ARM: " + (telemetry.connected !== true ? "—" : ((telemetry.freshness || {}).armed === false ? "застаріло" : (telemetry.armed === null || telemetry.armed === undefined ? "—" : (telemetry.armed ? "активний" : "вимкнений"))))},
-  {name:"mode", data:root.has("flightMode", telemetry.flightMode), group:"top-left", defaultX:5, defaultY:17, text:"Режим: " + root.telemetryText("flightMode", telemetry.flightMode)},
+  {name:"arm", data:root.has("armed", telemetry.armed), group:"top-left", defaultX:5, defaultY:11, text:"Мотори: " + (telemetry.connected !== true ? "—" : ((telemetry.freshness || {}).armed === false ? "застаріло" : (telemetry.armed === null || telemetry.armed === undefined ? "—" : (telemetry.armed ? "увімкнені" : "вимкнені"))))},
+  {name:"mode", data:root.has("flightMode", telemetry.flightMode), group:"top-left", defaultX:5, defaultY:17, text:"Режим: " + root.modeName(root.telemetryText("flightMode", telemetry.flightMode))},
   {name:"battery", data:root.has("batteryVoltage", telemetry.batteryVoltage), group:"top-right", defaultX:5, defaultY:23, text:"АКБ: " + root.telemetryText("batteryVoltage", telemetry.batteryVoltage, " В", 1) + root.optionalTelemetryText("batteryRemaining", telemetry.batteryRemaining, "%", 0)},
   {name:"gps", data:root.has("gpsFix", telemetry.gpsFix), group:"top-right", defaultX:5, defaultY:29, text:"GPS: " + root.gpsFixDisplay() + root.optionalTelemetryText("satellites", telemetry.satellites, " супутн.", 0)},
   {name:"altitude", data:root.has("altitude", telemetry.altitude), group:"bottom-left", defaultX:5, defaultY:35, text:"Висота: " + root.telemetryText("altitude", telemetry.altitude, " м", 0)},

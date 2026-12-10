@@ -151,9 +151,9 @@ assert overlay.telemetryText('altitude', 123, ' м', 0) == '123 м'
 overlay.setProperty('telemetry', {'connected': False})
 assert overlay.telemetryText('altitude', 123, ' м', 0) == '—'
 overlay.setProperty('telemetry', {'connected': True, 'linkQuality': 98, 'rssiDbm': -72, 'freshness': {'linkQuality': True, 'rssiDbm': True}})
-assert overlay.linkDetails() == ' · LQ 98% · -72 dBm', overlay.linkDetails()
+assert overlay.linkDetails() == ' · якість 98% · -72 дБм', overlay.linkDetails()
 overlay.setProperty('telemetry', {'connected': True, 'freshness': {'linkQuality': False}})
-assert overlay.linkDetails() == ' · LQ застаріло', overlay.linkDetails()
+assert overlay.linkDetails() == ' · якість застаріло', overlay.linkDetails()
 overlay.setProperty('telemetry', {'connected': True})
 assert overlay.linkDetails() == '', overlay.linkDetails()
 overlay.setProperty('telemetry', {'connected': True, 'heading': 90, 'homeBearing': 0})

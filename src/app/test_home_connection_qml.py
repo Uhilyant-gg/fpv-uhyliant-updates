@@ -215,11 +215,11 @@ def single_shot(delay, callback):
         app.processEvents()
         assert devices.items == [], 'camera deleted from the archive'
 
-        # «Підсумок польоту» (owner, 2026-12-08): verdict, causes, four tiles, «Втрачено» on the left; green = notice.
+        # «Підсумок польоту» (owner, 2026-12-08): verdict, causes, four tiles, «Втрачено» on the left;
+        # 2026-12-11: the window after every flight, green «✓ Політ без проблем» with no cause lines.
         archive.close()
         box = QQmlEngine.contextForObject(lost_dialog).contextProperty('blackBox')
         summary_popup = window.findChild(QObject, 'flightSummaryPopup')
-        notice = window.findChild(QObject, 'flightOkNotice')
         import flight_verdict
         samples = [{'t': i, 'fps': 30, 'lost': False, 'armed': True} for i in range(60)]
         for i in range(20, 45):
@@ -229,11 +229,11 @@ def single_shot(delay, callback):
         verdict = flight_verdict.build(samples, events, '2026-12-08 21:11:00', 60)
         box._summary = {'camera': 'Кам', 'cameraId': 'c9', 'started': '2026-12-08 21:11:00', 'durationS': 60,
                         'outages': 1, 'lostS': 25, 'fpsAvg': 29.7, 'fpsMin': 7, 'latencyMaxMs': 16,
-                        'verdict': {k: verdict[k] for k in ('level', 'title', 'causes', 'notice')}}
+                        'verdict': {k: verdict[k] for k in ('level', 'title', 'causes')}}
         box.changed.emit()
         box.finished.emit()
         app.processEvents()
-        assert summary_popup.property('visible') and not notice.property('visible')
+        assert summary_popup.property('visible')
         content = summary_popup.property('contentItem')
         def item_texts(item, out):
             if isinstance(item.property('text'), str):
@@ -254,12 +254,16 @@ def single_shot(delay, callback):
         close_btn.clicked.emit()
         app.processEvents()
         ok = flight_verdict.build(samples[:20], [], '2026-12-08 21:11:00', 480)
-        box._summary = dict(box._summary, verdict={k: ok[k] for k in ('level', 'title', 'causes', 'notice')})
+        box._summary = dict(box._summary, verdict={k: ok[k] for k in ('level', 'title', 'causes')})
         box.changed.emit()
         box.finished.emit()
         app.processEvents()
-        assert not summary_popup.property('visible') and notice.property('visible'), 'green: no window, a notice'
-        assert window.findChild(QObject, 'flightOkNoticeText').property('text') == 'Політ 8 хв · без проблем'
+        assert summary_popup.property('visible'), 'green: the window opens too (owner 2026-12-11)'
+        texts = item_texts(summary_popup.property('contentItem'), [])
+        assert '✓ Політ без проблем' in texts, texts
+        assert not find_all(summary_popup.property('contentItem'), 'flightSummaryCause', []), 'no cause lines'
+        assert len(find_all(summary_popup.property('contentItem'), 'flightSummaryTile', [])) == 4
+        summary_popup.close()
         (root / 'home-connection-tested').write_text('ok')
         app.quit()
     return original_single_shot(delay, verify)

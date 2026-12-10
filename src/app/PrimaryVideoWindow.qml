@@ -29,7 +29,7 @@ Window {
         }
         VideoZoom {
             id: detachedPrimaryZoom
-            // A right click aims the zone (owner, 2026-12-07): the camera lays its window into the video.
+            // A left click captures the target (owner 2026-12-11): the camera lays its zoom window into the video.
             pickEnabled: true
             onPicked: function (fx, fy) {
                 if (typeof cameraZone !== "undefined" && cameraZone)
