@@ -590,16 +590,16 @@ Item {
   id: reticleEditor
   MarkEditor {
    element: "reticle"; kindKey: "shape"
-   kinds: [{value: "cross", label: "Хрестик"}, {value: "dot", label: "Крапка"}, {value: "circle", label: "Коло з крапкою"}, {value: "brackets", label: "Кутові дужки"}, {value: "fpm", label: "«Пташка»"},
-           {value: "tee", label: "Т-подібний"}, {value: "chevron", label: "Шеврон «^»"}, {value: "diamond", label: "Ромб з крапкою"}]
+   kinds: [{value: "cross", label: "Хрестик з просвітом: центр відкритий, ціль видно"}, {value: "dot", label: "Точка: найменше закриває"}, {value: "circle", label: "Коло з точкою (як коліматор): ціль у колі"},
+           {value: "brackets", label: "Кутові дужки: рамка навколо цілі"}, {value: "fpm", label: "«Пташка» (як у HUD літака)"}, {value: "ticks", label: "Хрестик зі шкалою: оцінити розмір і відстань"}]
   }
  }
  Component {
   id: horizonEditor
   MarkEditor {
    element: "horizon"; kindKey: "type"
-   kinds: [{value: "wings", label: "Лінія з «крилами»"}, {value: "ladder", label: "Зі шкалою нахилу"}, {value: "rollarc", label: "Зі шкалою крену (дуга)"},
-           {value: "dotted", label: "Пунктирна (як у Betaflight)"}, {value: "sidebars", label: "З бічними рамками (як в INAV)"}]
+   kinds: [{value: "wings", label: "Лінія з «крилами»"}, {value: "ladder", label: "Шкала тангажу (як у HUD винищувача)"}, {value: "rollarc", label: "Зі шкалою крену (дуга)"},
+           {value: "hud", label: "Повний HUD: лінія на весь екран, шкала тангажу і крену"}, {value: "sidebars", label: "З бічними шкалами (як в INAV)"}]
   }
  }
 
@@ -750,7 +750,7 @@ Item {
        ctx.save(); ctx.beginPath(); ctx.rect(0, 0, width, height); ctx.clip()
        if (editor.element === "horizon") {
         if (kind === "rollarc") markPainter.horizon(ctx, kind, width / 2, height - 9, width * 0.62, height * 0.7, 12, 0, true, ink, 1.5, 7)
-        else if (kind === "ladder") markPainter.horizon(ctx, kind, width / 2 - 6, height / 2, width * 0.7, height * 2.6, 12, 0, true, ink, 1.5, 7)
+        else if (kind === "ladder" || kind === "hud") markPainter.horizon(ctx, kind, width / 2 - 6, height / 2, width * 0.7, height * 2.6, 12, 0, true, ink, 1.5, 7)
         else markPainter.horizon(ctx, kind, width / 2, height / 2 + 4, width * 0.78, height * 0.7, 12, 0, true, ink, 1.5, 7)
        } else {
         var side = Math.min(width, height) - 6
@@ -767,6 +767,19 @@ Item {
   }
   Text { text: "Колір"; color: theme.textDim }
   ComboBox { objectName: "osdMark-" + editor.element + "-color"; Layout.fillWidth: true; model: editor.colors.map(function(k) { return k.label }); currentIndex: editor.indexOf(editor.colors, editor.look.color); onActivated: function(i) { station.setOSDMark(editor.element, "color", editor.colors[i].value) } }
+  // How far up the camera looks (only the pilot knows): the horizon lies where the real one is in the picture.
+  Text { visible: editor.element === "horizon"; text: "Нахил камери вгору"; color: theme.textDim }
+  SpinBox {
+   objectName: "osdMark-" + editor.element + "-tilt"
+   visible: editor.element === "horizon"
+   Layout.fillWidth: true
+   from: 0; to: 60; stepSize: 5; editable: true
+   value: Number(editor.look.tilt) || 0
+   textFromValue: function(v) { return v + "°" }
+   valueFromText: function(t) { return parseInt(t) || 0 }
+   onValueModified: station.setOSDMark("horizon", "tilt", value)
+   HoverHint { delay: 400; text: "На скільки градусів камера дивиться вгору від корпусу дрона (видно на рамі). Тоді лінія горизонту лягає на справжній горизонт на відео." }
+  }
   Text { text: "Розмір"; color: theme.textDim }
   ComboBox { objectName: "osdMark-" + editor.element + "-size"; Layout.fillWidth: true; model: editor.sizes.map(function(k) { return k.label }); currentIndex: editor.indexOf(editor.sizes, editor.look.size); onActivated: function(i) { station.setOSDMark(editor.element, "size", editor.sizes[i].value); station.setOSDMark(editor.element, "thickness", editor.lines[i].value) } }
  }

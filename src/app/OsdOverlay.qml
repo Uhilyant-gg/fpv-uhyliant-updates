@@ -47,6 +47,12 @@ Item {
  // Read-only landing-area prediction of the station (see landing_zone.py). An empty object keeps
  // the overlay invisible; the card shows only when the pilot turned it on.
  property var landingZone: ({})
+ // «Скільки ще летіти» (flightTimeLeft.state, flight_time_left.py): {available, text, osdText, level, rough, hint}.
+ property var timeLeft: ({})
+ // The compass tape's marks (osdCompass, osd_compass.py): home and the map's points with bearing and distance;
+ // compassReason = why they are not shown («» = they are).
+ property var compassMarks: []
+ property string compassReason: ""
  readonly property var landingPrediction: root.landingZone.prediction || ({})
  readonly property bool landingShown: root.landingZone.enabled === true && root.width > 220
  // The main video can show a map window instead of a camera; the landing ring does not belong there.
@@ -98,7 +104,7 @@ Item {
   if (enabledElements[name] !== undefined) return enabledElements[name] === true
   // The video state is on the flight bar already; these stay off unless the pilot turns them on.
   return name !== "homeDistance" && name !== "reticle" && name !== "horizon" && name !== "video"
-    && name !== "starlink" && name !== "starlinkQuality" && name !== "starlinkSignal"
+    && name !== "starlink" && name !== "starlinkQuality" && name !== "starlinkSignal" && name !== "timeLeft"
  }
  // A tile is shown only when it has something to say: no flight controller, no empty "—" boxes.
  // While the pilot arranges the OSD every enabled tile is shown.
@@ -185,6 +191,7 @@ Item {
  // Warning colour from the alert thresholds: red under the limit, amber close to it.
  function levelColor(level) { return level === "bad" ? "#ff6b6b" : (level === "warn" ? "#ffcf4d" : root.textColor) }
  function tileLevel(name) {
+  if (name === "timeLeft") return root.timeLeft.available === true ? (root.timeLeft.level || "") : ""
   if (name === "ipLink") return root.ipLinkLevel()  // the IP link needs no flight controller
   if (name === "ipControl") return root.ipControlLevel()
   if (telemetry.connected !== true) return ""
@@ -270,6 +277,7 @@ Item {
    for (var i = 0; i < root.children.length; i++) {
     var o = root.children[i], on = (o.objectName || "")
     if (on.indexOf("osd-") !== 0 || on === "osd-" + name || !o.visible || o.width <= 0) continue
+    if (on === "osd-horizon" || on === "osd-reticle") continue  // over the whole picture by design
     if (x < o.x + o.width && x + w > o.x && y < o.y + o.height && y + h > o.y) { hit = o; break }
    }
    if (hit === null) return [x, y]
@@ -345,6 +353,8 @@ Item {
    var item = root.children[i]
    var objectName = item.objectName || ""
    if (objectName.indexOf("osd-") !== 0 || !item.visible || item.width <= 0 || item.height <= 0) continue
+   // The centre marks lie over the whole picture by design.
+   if (objectName === "osd-horizon" || objectName === "osd-reticle") continue
    items.push({name: objectName.substring(4), item: item})
   }
   var issues = []
@@ -357,7 +367,6 @@ Item {
    }
    for (var second = first + 1; second < items.length; second++) {
     var b = items[second]
-    if ((a.name === "reticle" && b.name === "horizon") || (a.name === "horizon" && b.name === "reticle")) continue
     var overlaps = a.item.x < b.item.x + b.item.width && a.item.x + a.item.width > b.item.x &&
       a.item.y < b.item.y + b.item.height && a.item.y + a.item.height > b.item.y
     if (overlaps) issues.push({kind: "overlap", first: a.name, second: b.name})
@@ -409,6 +418,7 @@ Item {
   case "speed": return root.osdValue("groundSpeed", root.speedKmh(telemetry.groundSpeed), "KMH", 0)
   case "heading": return "HDG " + root.osdValue("heading", telemetry.heading, "", 0)
   case "homeDistance": return "HOME " + root.osdValue("homeDistance", telemetry.homeDistance, "M", 0)
+  case "timeLeft": return root.timeLeft.available === true ? root.timeLeft.osdText : (root.timeLeftCounting() ? "FLY ..." : "FLY -")
   case "video": return video.streamId ? (video.state === "playing" ? "VID OK" : "VID WAIT") : "NO VID"
   case "ipLink":
    l = root.ipLink || {}
@@ -436,6 +446,12 @@ Item {
   }
   return ""
  }
+ function timeLeftCounting() { return String(root.timeLeft.hint || "").indexOf("Рахую") === 0 }
+ function timeLeftLine() {
+  var t = root.timeLeft || {}
+  if (t.available !== true) return "Летіти ще: " + (root.timeLeftCounting() ? "рахую…" : "—")
+  return "Летіти ще: " + (t.rough ? "≈" : "") + t.text + (t.rough ? " (за напругою)" : "")
+ }
  function osdInk(name) { return String(root.levelColor(root.tileLevel(name))).replace("#", "").slice(-6) }
  property var tiles: [
   {name:"link", data:telemetry.connected === true, group:"top-left", defaultX:5, defaultY:5, text:root.linkLabel() + root.linkDetails()},
@@ -452,7 +468,9 @@ Item {
   {name:"starlinkSignal", data:root.starlinkAvailable && root.starlinkStatus.snrAboveNoise !== undefined, group:"top-right", defaultX:5, defaultY:77, text:root.starlinkSignalLine()},
   {name:"ipLink", data:Number((root.ipLink || {}).pingMs) >= 0 || (root.ipLink || {}).hasStream === true, group:"top-left", defaultX:5, defaultY:83, text:root.ipLinkLine()},
   {name:"ipControl", data:(root.ipControl || {}).on === true, group:"top-left", defaultX:5, defaultY:89, text:root.ipControlLine()},
-  {name:"homeDistance", data:root.has("homeDistance", telemetry.homeDistance), group:"bottom-left", defaultX:5, defaultY:59, text:"До точки повернення: " + root.telemetryText("homeDistance", telemetry.homeDistance, " м", 0) + root.homeArrow()}
+  {name:"homeDistance", data:root.has("homeDistance", telemetry.homeDistance), group:"bottom-left", defaultX:5, defaultY:59, text:"До точки повернення: " + root.telemetryText("homeDistance", telemetry.homeDistance, " м", 0) + root.homeArrow()},
+  // Shown while flying even before it knows (then «рахую…» / «—»); the mouse over it tells what it is based on.
+  {name:"timeLeft", data:(root.timeLeft || {}).available === true || (telemetry.connected === true && telemetry.armed === true), group:"top-right", defaultX:5, defaultY:95, text:root.timeLeftLine(), hint:(root.timeLeft || {}).hint || ""}
  ]
  property var visibleTiles: root.tiles.filter(function(tileData) { return root.elementEnabled(tileData.name) && (root.editing || tileData.data) })
  function groupRank(tile) {
@@ -558,6 +576,8 @@ Item {
     elide: Text.ElideRight
     width: Math.min(implicitWidth, Math.max(0, tile.width - 18))
    }
+   // What the value is based on and what is missing (only «Скільки ще летіти» has one).
+   HoverHint { objectName: "osdTileHint"; visible: !root.editing && (tile.modelData.hint || "") !== ""; text: tile.modelData.hint || ""; delay: 400; below: true }
    MouseArea {
     id: mouse
     anchors.fill: parent
@@ -727,42 +747,127 @@ Item {
  function markSize(name) { return name === "small" ? 0.75 : (name === "large" ? 1.35 : 1.0) }
  function markLine(name) { return (name === "thin" ? 1 : (name === "thick" ? 3 : 2)) * Math.max(1, root.scaleFactor) }
  readonly property var reticleLook: Object.assign({shape: "cross", color: "white", size: "medium", thickness: "normal", opacity: 0.9}, (marks || {}).reticle || {})
- readonly property var horizonLook: Object.assign({type: "wings", color: "white", size: "medium", thickness: "normal", opacity: 0.8}, (marks || {}).horizon || {})
+ readonly property var horizonLook: Object.assign({type: "wings", color: "white", size: "medium", thickness: "normal", opacity: 0.8, tilt: 0}, (marks || {}).horizon || {})
+ // The camera's lens (as LandingAreaMarker): 120° across the frame, the usual FPV lens on the SSC30KQ cameras. The
+ // horizon lies where the real one is in the picture: its distance from the centre = f·tan(how far the camera looks
+ // above the horizon), f from the lens and the video's width, with the camera's up-tilt (card 5) counted in.
+ readonly property real lensHfovDeg: 120
  Item {
   id: horizon
   objectName: "osd-horizon"
   visible: root.tilesShown && root.elementEnabled("horizon")
   z: 2
-  width: Math.min(root.width * 0.6, 300 * root.scaleFactor * root.markSize(root.horizonLook.size))
-  height: Math.min(root.height * 0.8, (root.horizonLook.type === "ladder" ? 260 : 120) * root.scaleFactor * root.markSize(root.horizonLook.size))
-  x: (root.width - width) / 2
-  y: (root.height - height) / 2
+  width: root.width; height: root.height
+  clip: true
   opacity: root.horizonLook.opacity
+  readonly property string type: root.horizonLook.type
+  readonly property real cx: root.videoRect.x + root.videoRect.width / 2
+  readonly property real cy: root.videoRect.y + root.videoRect.height / 2
+  // Half the line's length: the OSD scale and the mark's size.
+  readonly property real half: Math.min(root.width * 0.3, 150 * root.scaleFactor * root.markSize(root.horizonLook.size))
+  readonly property real focal: Math.max(1, root.videoRect.width / 2 / Math.tan(root.lensHfovDeg * Math.PI / 360))
+  readonly property real ppd: focal * Math.PI / 180
+  readonly property real lw: root.markLine(root.horizonLook.thickness)
+  readonly property real fontPx: Math.max(9, 11 * root.scaleFactor * root.markSize(root.horizonLook.size))
+  readonly property color ink: root.markColor(root.horizonLook.color)
   readonly property real pitch: Number(root.telemetry.pitch) || 0
   readonly property real roll: Number(root.telemetry.roll) || 0
   readonly property bool known: root.attitudeAvailable()
+  // How far the camera looks above the horizon (body x forward; the camera tilted up by «tilt»).
+  readonly property real elevation: {
+   var t = (Number(root.horizonLook.tilt) || 0) * Math.PI / 180
+   var p = pitch * Math.PI / 180, r = roll * Math.PI / 180
+   var e = known ? Math.asin(Math.max(-1, Math.min(1, Math.cos(t) * Math.sin(p) + Math.sin(t) * Math.cos(r) * Math.cos(p)))) : t
+   return Math.max(-85, Math.min(85, e * 180 / Math.PI))
+  }
+  // Pixels below the centre (along the turned picture) where the horizon lies.
+  readonly property real offset: focal * Math.tan(elevation * Math.PI / 180)
+  // What stays on the screen: drawn again only when the look or the size changes.
   Canvas {
-   id: horizonCanvas
-   objectName: "osd-horizon-canvas"
-   // The whole picture: the line and the ladder go as far as the screen, not just the centre box
-   // (owner, 2026-12-02: they hid behind an invisible wall at a steep pitch).
-   x: -horizon.x; y: -horizon.y
-   width: root.width; height: root.height
-   property var look: root.horizonLook
-   onLookChanged: requestPaint()
-   onWidthChanged: requestPaint()
-   onHeightChanged: requestPaint()
-   Connections { target: horizon; function onPitchChanged() { horizonCanvas.requestPaint() } function onRollChanged() { horizonCanvas.requestPaint() } function onKnownChanged() { horizonCanvas.requestPaint() } }
+   id: horizonFixed
+   objectName: "osd-horizon-fixed"
+   anchors.fill: parent
+   property var key: [horizon.type, horizon.cx, horizon.cy, horizon.half, horizon.lw, String(horizon.ink), horizon.fontPx]
+   onKeyChanged: requestPaint()
    onPaint: {
     var ctx = getContext("2d")
     ctx.reset()
-    markPainter.horizon(ctx, look.type, horizon.x + horizon.width / 2, horizon.y + horizon.height / 2, horizon.width, horizon.height,
-                        horizon.roll, horizon.pitch, horizon.known, root.markColor(look.color), root.markLine(look.thickness), 10 * root.scaleFactor)
+    markPainter.horizonFixed(ctx, horizon.type, horizon.cx, horizon.cy, horizon.half, horizon.ink, horizon.lw, horizon.fontPx)
+   }
+  }
+  // What turns and moves with the drone: drawn once, then only turned and moved on the GPU (smooth at the
+  // screen's frame rate between the telemetry's 10–20 updates a second).
+  Item {
+   id: attitude
+   objectName: "osd-horizon-attitude"
+   x: horizon.cx; y: horizon.cy
+   width: 0; height: 0
+   rotation: horizon.known ? -horizon.roll : 0
+   Behavior on rotation { RotationAnimation { duration: 50; direction: RotationAnimation.Shortest } }
+   // The line: drawn once, moved along the turned picture.
+   Canvas {
+    id: horizonCanvas
+    objectName: "osd-horizon-canvas"
+    readonly property real span: Math.hypot(root.width, root.height) / 2 + 8
+    readonly property real reachX: horizon.type === "hud" ? span : horizon.half * 1.15 + 4
+    width: Math.ceil(2 * reachX); height: Math.ceil(4 * Math.max(4, horizon.half * 0.06) + 16)
+    x: -width / 2
+    y: -height / 2 + offsetShown
+    property real offsetShown: horizon.offset
+    Behavior on offsetShown { NumberAnimation { duration: 50 } }
+    property var key: [horizon.type, horizon.half, horizon.lw, String(horizon.ink), width, height]
+    onKeyChanged: requestPaint()
+    onPaint: {
+     var ctx = getContext("2d")
+     ctx.reset()
+     ctx.translate(width / 2, height / 2)
+     markPainter.horizonMoving(ctx, horizon.type, horizon.half, horizon.ppd, horizon.ink, horizon.lw, horizon.fontPx, span, "line")
+    }
+   }
+   // The pitch ladder: only the rungs within ±24° of the picture's centre are seen (as a HUD), so
+   // it never fills the picture; the window stays on the centre while the ladder slides through it.
+   Item {
+    objectName: "osd-horizon-ladder-window"
+    visible: markPainter.ladderStyle(horizon.type)
+    readonly property real reach: 24 * horizon.ppd
+    width: 2 * (horizon.half * 0.42 + 4 * horizon.fontPx); height: 2 * reach
+    x: -width / 2; y: -height / 2
+    clip: true
+    Canvas {
+     id: ladderCanvas
+     objectName: "osd-horizon-ladder"
+     width: parent.width; height: Math.ceil(2 * 82 * horizon.ppd)
+     x: 0
+     y: parent.height / 2 - height / 2 + horizonCanvas.offsetShown
+     property var key: [horizon.type, horizon.half, horizon.ppd, horizon.lw, String(horizon.ink), horizon.fontPx, width, height, parent.visible]
+     onKeyChanged: if (parent.visible) requestPaint()
+     onPaint: {
+      var ctx = getContext("2d")
+      ctx.reset()
+      ctx.translate(width / 2, height / 2)
+      markPainter.horizonMoving(ctx, horizon.type, horizon.half, horizon.ppd, horizon.ink, horizon.lw, horizon.fontPx, 0, "ladder")
+     }
+    }
+   }
+  }
+  // The roll pointer on the fixed scale, turned with the drone.
+  Canvas {
+   objectName: "osd-horizon-pointer"
+   visible: horizon.known && markPainter.hasRollScale(horizon.type)
+   width: 2 * horizon.half + 4; height: width
+   x: horizon.cx - width / 2; y: horizon.cy - height / 2
+   rotation: attitude.rotation
+   property var key: [horizon.half, String(horizon.ink)]
+   onKeyChanged: requestPaint()
+   onPaint: {
+    var ctx = getContext("2d")
+    ctx.reset()
+    markPainter.rollPointer(ctx, width / 2, height / 2, horizon.half, horizon.ink)
    }
   }
   Text {
    objectName: "osd-horizon-unavailable"
-   anchors.horizontalCenter: parent.horizontalCenter; anchors.top: parent.verticalCenter; anchors.topMargin: 8
+   x: horizon.cx - width / 2; y: horizon.cy + 8
    visible: !horizon.known
    text: "Нахил: немає даних"
    color: root.foreground
@@ -777,8 +882,8 @@ Item {
   z: 4
   width: 44 * root.scaleFactor * root.markSize(root.reticleLook.size)
   height: width
-  x: (root.width - width) / 2
-  y: (root.height - height) / 2
+  x: root.videoRect.x + root.videoRect.width / 2 - width / 2
+  y: root.videoRect.y + root.videoRect.height / 2 - height / 2
   opacity: root.reticleLook.opacity
   Canvas {
    objectName: "osd-reticle-canvas"
@@ -791,6 +896,206 @@ Item {
     ctx.reset()
     markPainter.reticle(ctx, look.shape, width, root.markColor(look.color), root.markLine(look.thickness))
    }
+  }
+ }
+ // The compass tape (2.1.14): the drone's heading at the top centre, home and the pilot's map points on it at their
+ // bearing from the drone with their distance; one off the tape = an arrow at its edge. The scale is drawn once and
+ // slid on the GPU, so it turns smoothly. No heading or no GPS: grey, with the reason under it.
+ Item {
+  id: compass
+  objectName: "osd-compass"
+  readonly property real k: root.scaleFactor
+  visible: root.tilesShown && root.elementEnabled("compass") && (root.editing || telemetry.connected === true)
+  z: 3
+  // Between the top corners' tiles; when they leave too little room, under them.
+  readonly property real cornerWidth: {
+   var widest = 0
+   for (var i = 0; i < root.visibleTiles.length; i++) {
+    var t = root.visibleTiles[i]
+    if ((t.group === "top-left" || t.group === "top-right") && !root.positions[t.name]) widest = Math.max(widest, root.tileWidths[t.name] || 0)
+   }
+   return widest
+  }
+  readonly property real roomBetween: root.width - 2 * (root.safeMarginX + cornerWidth + 8 * k)
+  readonly property bool underCorners: roomBetween < 220 * k
+  readonly property real cornersBottom: {
+   var bottom = 0
+   for (var i = 0; i < root.children.length; i++) {
+    var c = root.children[i]
+    if (c.osdTile === true && c.visible && c.y < root.height / 2 && (c.modelData.group === "top-left" || c.modelData.group === "top-right")) bottom = Math.max(bottom, c.y + c.height)
+   }
+   return bottom
+  }
+  width: Math.min(root.width * 0.6, 440 * k, underCorners ? root.width - 2 * root.safeMarginX : roomBetween)
+  height: 62 * k
+  x: moving ? movingX : root.centeredLeft("compass", width, 50)
+  y: moving ? movingY : root.centeredTop("compass", height, root.height > 0 ? (Math.max(root.safeMarginY, root.topInset, underCorners ? cornersBottom + 4 * k : 0) + height / 2) * 100 / root.height : 6)
+  property bool moving: false
+  property real movingX: 0
+  property real movingY: 0
+  readonly property real span: 100  // degrees across the tape
+  readonly property real ppd: width / span
+  readonly property bool hasHeading: telemetry.connected === true && (telemetry.freshness || {}).heading !== false
+    && telemetry.heading !== null && telemetry.heading !== undefined && telemetry.heading !== "" && isFinite(Number(telemetry.heading))
+  readonly property string reason: !hasHeading ? (telemetry.connected === true ? "немає напрямку з польотника" : "немає даних з польотника") : root.compassReason
+  readonly property bool grey: !hasHeading || root.compassReason !== ""
+  readonly property color ink: grey ? "#a9b4bf" : root.textColor
+  // The heading followed by the shortest way round, eased over one telemetry step.
+  property real shown: 0
+  property bool started: false
+  readonly property real target: Number(telemetry.heading)
+  onTargetChanged: {
+   if (!hasHeading || !isFinite(target)) return
+   if (!started) { started = true; shownAnim.enabled = false; shown = target; shownAnim.enabled = true; return }
+   var now = ((shown % 360) + 360) % 360
+   shown = shown + ((target - now + 540) % 360 - 180)
+  }
+  Behavior on shown { id: shownAnim; NumberAnimation { duration: 80 } }
+  readonly property real heading: ((shown % 360) + 360) % 360
+  readonly property real tapeTop: 16 * k
+  readonly property real tapeHeight: 22 * k
+  function rel(bearing) { return ((Number(bearing) - compass.heading + 540) % 360) - 180 }
+  // The tape's backing: barely there, so the scale reads on a bright sky.
+  Rectangle { x: 0; y: compass.tapeTop; width: parent.width; height: compass.tapeHeight; radius: 3 * compass.k; color: "#33000000" }
+  Item {
+   objectName: "osd-compass-tape"
+   x: 0; y: compass.tapeTop; width: parent.width; height: compass.tapeHeight
+   clip: true
+   opacity: compass.grey ? 0.55 : 1
+   Canvas {
+    id: compassScale
+    objectName: "osd-compass-scale"
+    // −60…420°: wherever the heading is, the window shows a whole piece.
+    width: Math.ceil(480 * compass.ppd); height: parent.height
+    x: Math.round((compass.width / 2 - (compass.heading + 60) * compass.ppd) * 2) / 2
+    property var key: [compass.ppd, height, String(compass.ink), compass.k]
+    onKeyChanged: requestPaint()
+    onPaint: {
+     var ctx = getContext("2d")
+     ctx.reset()
+     var names = {0: "ПН", 90: "СХ", 180: "ПД", 270: "ЗХ", 360: "ПН"}
+     var lw = Math.max(1, compass.k)
+     for (var d = -60; d <= 420; d += 5) {
+      var x = (d + 60) * compass.ppd, deg = ((d % 360) + 360) % 360
+      var len = d % 30 === 0 ? 7 : (d % 10 === 0 ? 5 : 3)
+      markPainter.strokeBoth(ctx, String(compass.ink), lw, function() { ctx.moveTo(x, height); ctx.lineTo(x, height - len * compass.k) }, false)
+      if (d % 30 === 0) {
+       var text = names[deg] !== undefined ? names[deg] : String(deg)
+       markPainter.label(ctx, text, x, height * 0.38, deg === 0 ? "#ff8f80" : String(compass.ink), (deg % 90 === 0 ? 11 : 10) * compass.k, "center")
+      }
+     }
+    }
+   }
+  }
+  // The heading: a pointer into the tape and the number under it.
+  Canvas {
+   objectName: "osd-compass-pointer"
+   width: 12 * compass.k; height: 7 * compass.k
+   x: (compass.width - width) / 2; y: compass.tapeTop + compass.tapeHeight - 1
+   property var key: [String(compass.ink), width]
+   onKeyChanged: requestPaint()
+   onPaint: {
+    var ctx = getContext("2d")
+    ctx.reset()
+    ctx.beginPath(); ctx.moveTo(width / 2, 0); ctx.lineTo(width - 1, height - 1); ctx.lineTo(1, height - 1); ctx.closePath()
+    ctx.fillStyle = String(compass.ink); ctx.fill(); ctx.strokeStyle = "rgba(0,0,0,0.6)"; ctx.lineWidth = 1; ctx.stroke()
+   }
+  }
+  Text {
+   objectName: "osd-compass-heading"
+   anchors.horizontalCenter: parent.horizontalCenter
+   y: compass.tapeTop + compass.tapeHeight + 6 * compass.k
+   text: compass.hasHeading ? Math.round(compass.heading) % 360 + "°" : (compass.reason || "—")
+   color: compass.hasHeading ? compass.ink : root.warning
+   style: Text.Outline; styleColor: "#cc000000"
+   font.pixelSize: (compass.hasHeading ? 13 : 11) * compass.k; font.bold: true
+   font.features: { "tnum": 1 }
+  }
+  Text {
+   objectName: "osd-compass-reason"
+   visible: compass.hasHeading && root.compassReason !== ""
+   anchors.right: parent.right
+   y: compass.tapeTop + compass.tapeHeight + 7 * compass.k
+   text: root.compassReason
+   color: root.warning
+   style: Text.Outline; styleColor: "#cc000000"
+   font.pixelSize: 10 * compass.k
+  }
+  // Home and the map's points.
+  Repeater {
+   model: compass.hasHeading ? root.compassMarks : []
+   delegate: Item {
+    id: mark
+    required property var modelData
+    readonly property real r: compass.rel(modelData.bearing)
+    readonly property real limit: compass.span / 2 - 4
+    readonly property int edge: r > limit ? 1 : (r < -limit ? -1 : 0)
+    readonly property bool home: modelData.kind === "home"
+    objectName: "osd-compass-mark-" + (home ? "home" : modelData.name)
+    z: home ? 2 : 1
+    width: 1; height: 1
+    x: compass.width / 2 + Math.max(-limit, Math.min(limit, r)) * compass.ppd
+    y: compass.tapeTop + 4 * compass.k
+    readonly property color tint: home ? "#5cf08f" : "#6fe7ff"
+    Canvas {
+     objectName: "osd-compass-icon"
+     width: 12 * compass.k; height: 12 * compass.k
+     x: -width / 2; y: 0
+     property var key: [mark.home, mark.edge, String(mark.tint), width]
+     onKeyChanged: requestPaint()
+     onPaint: {
+      var ctx = getContext("2d")
+      ctx.reset()
+      var w = width, h = height
+      ctx.beginPath()
+      if (mark.edge !== 0) {  // off the tape: an arrow to the side to turn
+       var e = mark.edge
+       ctx.moveTo(w / 2 + e * w * 0.45, h / 2); ctx.lineTo(w / 2 - e * w * 0.35, h * 0.1); ctx.lineTo(w / 2 - e * w * 0.35, h * 0.9)
+      } else if (mark.home) {  // a little house
+       ctx.moveTo(w / 2, 1); ctx.lineTo(w - 1, h * 0.48); ctx.lineTo(w * 0.8, h * 0.48); ctx.lineTo(w * 0.8, h - 1)
+       ctx.lineTo(w * 0.2, h - 1); ctx.lineTo(w * 0.2, h * 0.48); ctx.lineTo(1, h * 0.48)
+      } else {  // a diamond
+       ctx.moveTo(w / 2, 1); ctx.lineTo(w - 2, h / 2); ctx.lineTo(w / 2, h - 1); ctx.lineTo(2, h / 2)
+      }
+      ctx.closePath()
+      ctx.fillStyle = String(mark.tint); ctx.fill()
+      ctx.lineWidth = 1.2; ctx.strokeStyle = "rgba(0,0,0,0.75)"; ctx.stroke()
+     }
+    }
+    Text {
+     objectName: "osd-compass-label"
+     text: (mark.home ? "Дім" : mark.modelData.name) + " · " + mark.modelData.distanceText
+     x: mark.edge > 0 ? -width + 6 * compass.k : (mark.edge < 0 ? -6 * compass.k : -width / 2)
+     y: -height - 1
+     color: mark.tint
+     style: Text.Outline; styleColor: "#cc000000"
+     font.pixelSize: 10 * compass.k; font.bold: true
+     font.features: { "tnum": 1 }
+    }
+   }
+  }
+  // Moved like the tiles while arranging (its centre is kept).
+  Rectangle { anchors.fill: parent; visible: root.editing && (compassMouse.containsMouse || compass.moving); radius: 4; color: "#3380c5ff" }
+  MouseArea {
+   id: compassMouse
+   anchors.fill: parent
+   enabled: root.editing
+   hoverEnabled: true
+   cursorShape: pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+   property real offsetX: 0
+   property real offsetY: 0
+   onPressed: function(event) { offsetX = event.x; offsetY = event.y; compass.movingX = compass.x; compass.movingY = compass.y; compass.moving = true }
+   onPositionChanged: function(event) {
+    if (!pressed) return
+    var point = mapToItem(root, event.x, event.y)
+    compass.movingX = Math.max(0, Math.min(root.width - compass.width, root.onGrid(point.x - offsetX, root.width)))
+    compass.movingY = Math.max(0, Math.min(root.height - compass.height, root.onGrid(point.y - offsetY, root.height)))
+   }
+   onReleased: {
+    root.positionChanged("compass", root.snapPercent(compass.x + compass.width / 2, root.width), root.snapPercent(compass.y + compass.height / 2, root.height))
+    compass.moving = false
+   }
+   onCanceled: compass.moving = false
   }
  }
  MarkPainter { id: markPainter }

@@ -178,18 +178,55 @@ if __name__ == "__main__":
 
 
 class MarkKindsTests(unittest.TestCase):
-    def test_new_kinds_are_accepted_and_the_removed_sky_and_ground_becomes_a_line(self):
+    def test_kinds_are_accepted_and_removed_ones_become_the_nearest_kept_one(self):
         import json
 
         station = Station(Settings())
-        for shape in ("tee", "chevron", "diamond"):
+        for shape in ("cross", "dot", "circle", "brackets", "fpm", "ticks"):
             self.assertTrue(station.setOSDMark("reticle", "shape", shape))
-        for kind in ("rollarc", "dotted", "sidebars"):
+        for kind in ("wings", "ladder", "rollarc", "hud", "sidebars"):
             self.assertTrue(station.setOSDMark("horizon", "type", kind))
-        self.assertFalse(station.setOSDMark("horizon", "type", "skyground"))
-        # A station that saved «Небо й земля» keeps its other choices; the horizon becomes the plain line.
+        for gone in ("skyground", "dotted"):
+            self.assertFalse(station.setOSDMark("horizon", "type", gone))
+        for gone in ("tee", "chevron", "diamond"):
+            self.assertFalse(station.setOSDMark("reticle", "shape", gone))
+        # A station that saved a removed kind keeps its other choices; the kind becomes the nearest kept one.
         saved = {"reticle": {"shape": "diamond"}, "horizon": {"type": "skyground", "color": "green"}}
         old = Station(Settings({Station.OSD_MARKS_KEY: json.dumps(saved)}))
         self.assertEqual(old.osdMarks["horizon"]["type"], "wings")
         self.assertEqual(old.osdMarks["horizon"]["color"], "green")
-        self.assertEqual(old.osdMarks["reticle"]["shape"], "diamond")
+        self.assertEqual(old.osdMarks["reticle"]["shape"], "circle")
+        for gone, kept in (("tee", "cross"), ("chevron", "fpm")):
+            old = Station(Settings({Station.OSD_MARKS_KEY: json.dumps({"reticle": {"shape": gone}})}))
+            self.assertEqual(old.osdMarks["reticle"]["shape"], kept)
+        old = Station(Settings({Station.OSD_MARKS_KEY: json.dumps({"horizon": {"type": "dotted"}})}))
+        self.assertEqual(old.osdMarks["horizon"]["type"], "wings")
+
+    def test_camera_tilt_is_whole_degrees_up_to_sixty(self):
+        station = Station(Settings())
+        self.assertEqual(station.osdMarks["horizon"]["tilt"], 0)
+        self.assertTrue(station.setOSDMark("horizon", "tilt", 25.4))
+        self.assertEqual(station.osdMarks["horizon"]["tilt"], 25)
+        for bad in (-5, 61, "30", True):
+            self.assertFalse(station.setOSDMark("horizon", "tilt", bad))
+        self.assertFalse(station.setOSDMark("reticle", "tilt", 10))
+
+    def test_new_elements_in_the_registry_compass_on_time_left_off(self):
+        from station_settings import DEFAULT_ELEMENT_VISIBILITY, ELEMENT_NAMES
+
+        self.assertIn("timeLeft", ELEMENT_NAMES)
+        self.assertIn("compass", ELEMENT_NAMES)
+        self.assertTrue(DEFAULT_ELEMENT_VISIBILITY["compass"])
+        self.assertFalse(DEFAULT_ELEMENT_VISIBILITY["timeLeft"])
+        station = Station(Settings())
+        self.assertTrue(station.setOSDElementPosition("compass", 50, 8))
+        self.assertEqual(station.osdElements["compass"], [50, 8])
+
+    def test_settings_panel_registry_has_group_and_hint(self):
+        # The elements live in one registry (osd_elements): the window lists them by its group field.
+        import osd_elements
+
+        by_name = {e["name"]: e for e in osd_elements.ELEMENTS}
+        for name, group in (("timeLeft", "power"), ("compass", "flight")):
+            self.assertEqual(by_name[name]["group"], group)
+            self.assertIn("Дані", by_name[name]["hint"])

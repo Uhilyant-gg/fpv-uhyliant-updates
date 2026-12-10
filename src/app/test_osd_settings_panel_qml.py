@@ -187,15 +187,29 @@ assert presets.activeName == "Нічний" and panel.findChild(QObject, "osdPre
 item(panel, "osd-style-reticle").clicked.emit()
 item(panel, "osd-style-horizon").clicked.emit()
 app.processEvents()
-for kind in ("cross", "tee", "chevron", "diamond"):
+for kind in ("cross", "dot", "circle", "brackets", "fpm", "ticks"):
     assert item(panel, "osdMark-reticle-kind-" + kind) is not None, kind
-for kind in ("wings", "ladder", "rollarc", "dotted", "sidebars"):
+for kind in ("wings", "ladder", "rollarc", "hud", "sidebars"):
     assert item(panel, "osdMark-horizon-kind-" + kind) is not None, kind
-assert item(panel, "osdMark-horizon-kind-skyground") is None
-assert item(panel, "osdMark-reticle-kind-cross").property("chosen") is True
-station.setOSDMark("reticle", "shape", "chevron")
+for gone in ("skyground", "dotted"):
+    assert item(panel, "osdMark-horizon-kind-" + gone) is None, gone
+for gone in ("tee", "chevron", "diamond"):
+    assert item(panel, "osdMark-reticle-kind-" + gone) is None, gone
+# The camera's up-tilt (only the pilot knows it): the horizon's own setting.
+assert item(panel, "osdMark-horizon-tilt").property("visible") is True
+assert item(panel, "osdMark-reticle-tilt").property("visible") is False
+station.setOSDMark("horizon", "tilt", 25)
 app.processEvents()
-assert item(panel, "osdMark-reticle-kind-chevron").property("chosen") is True
+assert item(panel, "osdMark-horizon-tilt").property("value") == 25
+# The new elements are in the list with their switch and hint.
+for name in ("timeLeft", "compass"):
+    assert item(panel, "osd-toggle-" + name) is not None, name
+assert item(panel, "osd-toggle-compass").property("checked") is True
+assert item(panel, "osd-toggle-timeLeft").property("checked") is False
+assert item(panel, "osdMark-reticle-kind-cross").property("chosen") is True
+station.setOSDMark("reticle", "shape", "ticks")
+app.processEvents()
+assert item(panel, "osdMark-reticle-kind-ticks").property("chosen") is True
 assert item(panel, "osdMark-reticle-kind-cross").property("chosen") is False
 # The marks' size takes the line's thickness with it (owner 2026-12-09: no separate «Товщина»).
 item(panel, "osdMark-reticle-size").activated.emit(2)

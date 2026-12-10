@@ -143,6 +143,7 @@ def test_the_reticle_and_horizon_look_is_kept_in_the_preset_and_they_never_move(
         "size": "medium",
         "thickness": "normal",
         "opacity": 0.8,
+        "tilt": 0,
     }, "kept after a restart"
     assert not station.setOSDElementPosition("reticle", 10, 10), "always in the centre"
 

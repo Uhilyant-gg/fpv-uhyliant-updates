@@ -67,6 +67,8 @@ def expose(rt):
         ('mapMarks', rt.map_marks),
         ('windRuntime', rt.wind_runtime),
         ('landingZoneRuntime', rt.landing_zone_runtime),
+        ('flightTimeLeft', rt.flight_time_left),
+        ('osdCompass', rt.osd_compass),
         ('mapTiles', rt.map_tiles),
         ('fcLink', rt.fc_link),
         ('controllerActions', rt.controller_actions),
