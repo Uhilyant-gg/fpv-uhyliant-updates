@@ -1,10 +1,11 @@
 import QtQuick
 
-// The camera's own zone window (camera_zone, owner 2026-12-10) while the OSD is arranged: a light frame where the
-// camera lays the window into its picture, dragged like the OSD elements; the camera keeps that place (it still
-// moves the window aside by itself when it would cover the target). The window itself is in the video: nothing is
-// drawn here otherwise. Put it over the video item, as ZoneBrackets; `video` is the main VideoOutput, `zoom` its
-// wheel zoom.
+// The camera's own zone window (camera_zone, owner 2026-12-10). The window itself is in the video: nothing is drawn
+// here in flight, only its input: the mouse wheel over it changes the zone's zoom, a right click on it clears the
+// target (the window closes). While the OSD is arranged: a light frame where the camera lays the window, dragged like
+// the OSD elements and dropped into the nearest of the 4 corners, flush against the edges (no free place, no gap).
+// The camera keeps that corner and never moves the window by itself. Put it over the video item, as ZoneBrackets;
+// `video` is the main VideoOutput, `zoom` its wheel zoom.
 Item {
  id: root
  property Item video: null
@@ -16,8 +17,8 @@ Item {
  y: video ? video.y : 0
  width: video ? video.width : 0
  height: video ? video.height : 0
- visible: editing && video !== null && video.visible && model !== null && model.showing === true && win.valid === true
-          && frame.width > 0
+ visible: video !== null && video.visible && model !== null && model.showing === true && win.valid === true
+          && frame.width > 0 && (editing || model.active === true)
 
  readonly property rect frame: {
   var v = video
@@ -42,6 +43,13 @@ Item {
   return Qt.point((px - frame.x) / frame.width, (py - frame.y) / frame.height)
  }
  readonly property real k: zoom && zoom.factor > 1.0001 ? zoom.factor : 1
+ // Where a drop at (fx, fy) (the window's top-left, frame fractions) lands: the corner its middle is nearest to,
+ // flush against both edges ({x, y, place}: place "tl"/"tr"/"bl"/"br").
+ function landing(fx, fy) {
+  var w = win.w || 0, h = win.h || 0
+  var left = fx + w / 2 < 0.5, top = fy + h / 2 < 0.5
+  return { x: left ? 0 : Math.max(0, 1 - w), y: top ? 0 : Math.max(0, 1 - h), place: (top ? "t" : "b") + (left ? "l" : "r") }
+ }
  property bool moving: false
  property point movingAt: Qt.point(0, 0)
  readonly property point at: moving ? movingAt : toItem(win.x || 0, win.y || 0)
@@ -52,9 +60,23 @@ Item {
   y: root.at.y
   width: (root.win.w || 0) * root.frame.width * root.k
   height: (root.win.h || 0) * root.frame.height * root.k
-  color: drag.containsMouse || root.moving ? "#3380c5ff" : "#1a80c5ff"
-  border.color: "#80c5ff"; border.width: 1; radius: 3
+  color: !root.editing ? "transparent" : drag.containsMouse || root.moving ? "#3380c5ff" : "#1a80c5ff"
+  border.color: "#80c5ff"; border.width: root.editing ? 1 : 0; radius: root.editing ? 3 : 0
+  // In flight: the wheel zooms the zone, a right click clears the target (left clicks go on to what is under it).
+  MouseArea {
+   objectName: "cameraZoneInput"
+   anchors.fill: parent
+   enabled: !root.editing
+   acceptedButtons: Qt.RightButton
+   onClicked: root.model.clearTarget()
+   onWheel: function(wheel) {
+    var steps = wheel.angleDelta.y !== 0 ? wheel.angleDelta.y / 120 : wheel.pixelDelta.y / 60
+    if (steps !== 0) root.model.zoomBy(steps > 0 ? 1 : -1)
+    wheel.accepted = true
+   }
+  }
   Text {
+   visible: root.editing
    anchors.centerIn: parent
    text: "Зона"
    color: "#e6f2ff"; font.pixelSize: 13; font.bold: true
@@ -63,6 +85,7 @@ Item {
   MouseArea {
    id: drag
    anchors.fill: parent
+   enabled: root.editing
    hoverEnabled: true
    cursorShape: pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
    property real offsetX: 0
@@ -75,12 +98,14 @@ Item {
    onPositionChanged: function(event) {
     if (!pressed) return
     var p = mapToItem(root, event.x, event.y)
-    root.movingAt = Qt.point(p.x - offsetX, p.y - offsetY)
+    var f = root.toFrame(p.x - offsetX, p.y - offsetY)
+    var l = root.landing(f.x, f.y)  // shown where it will land: the nearest corner, flush
+    root.movingAt = root.toItem(l.x, l.y)
    }
    onReleased: {
     var f = root.toFrame(root.movingAt.x, root.movingAt.y)
-    var maxX = 1 - (root.win.w || 0), maxY = 1 - (root.win.h || 0)
-    root.model.setFree(Math.max(0, Math.min(maxX, f.x)), Math.max(0, Math.min(maxY, f.y)))
+    var l = root.landing(f.x, f.y)
+    root.model.setPlace(l.place)
     root.moving = false
    }
    onCanceled: root.moving = false

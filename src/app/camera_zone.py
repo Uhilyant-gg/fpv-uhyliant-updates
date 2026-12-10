@@ -4,13 +4,21 @@ The camera (Uhiles, Waybeam module uh_zone, image v0.2.14+) cuts the chosen grou
 resolution with its second scaler and lays it into the frame before encoding, with more bits for it (ROI). ONE
 stream: the zone is in the recording and the broadcast too, and it is far sharper than the PC's own enlargement
 of the 720p picture. The station keeps choosing the target (right click) and following it (zone_tracker); this
-sends the camera where the target is, how it moves and the window's settings: on/off, zoom 2–8×, size 15–50 %, a
-corner or a place dragged while arranging the OSD, «Поміняти місцями» (the zone full screen, the whole field small).
-The camera moves the window aside by itself when it would cover the target or the USB picture.
+sends the camera where the target is, how it moves and the window's settings: on/off, zoom ×2–×6, size 20–50 %, one
+of the 4 corners, «Поміняти місцями» (the zone full screen, the whole field small).
+
+The zone shows ONLY a target (owner 2026-12-10): a right click on the main video picks it, the window opens; the
+tracker losing it (out of the frame, no match) for LOST_GRACE_S, a right click on the window or Esc clear it and the
+window closes (the camera forgets it: off=1). No target, no window. The «Зона» tile switches the whole feature.
+
+ONE zoom window, the camera's (owner 2026-12-10: «вікна призумлювання 2, потрібно залишити 1, яке з камери … щоб воно
+не гуляло по екрану … прибрати щілинки»): the station has no zone window of its own any more. The camera's window stays
+where the pilot put it, flush against the frame's edges in its corner (Uhiles 0.2.17; 0.2.14–0.2.16 still move it aside
+from the target and keep a margin). When the camera cannot show it (the USB picture took its scaler — «USB в
+пріоритеті» —, no overlay left, no picture, …) or its firmware has no zone (older image), the zone's ⚙ says why.
 
 The camera answers GET /api/v1/zone (any of enabled swap size zoom place wx wy x y vx vy) with its state, through
-our agent's encoder bridge. When it cannot show the zone (the USB picture took its scaler — «USB в пріоритеті» —,
-no overlay left, …) or its firmware has no zone (older image), the station's own zone window is used as before.
+our agent's encoder bridge.
 
 NOT verified on the real SSC30KQ (test day: the detail at 4–8×, CPU and MMA with the USB picture too).
 """
@@ -27,9 +35,10 @@ PATH = "/api/v1/zone"
 POLL_MS = 3000
 NO_ZONE_S = 300.0  # a firmware without the zone (404) is asked again only after this
 UNIT = 10000  # the camera's coordinates: the main picture's width / height
-SIZE_MIN, SIZE_MAX, SIZE_DEFAULT = 15, 50, 30
-ZOOM_MIN, ZOOM_MAX, ZOOM_DEFAULT = 2.0, 8.0, 4.0
-PLACES = ("tr", "tl", "br", "bl", "free")
+SIZE_MIN, SIZE_MAX, SIZE_DEFAULT = 20, 50, 30  # owner 2026-12-10
+ZOOM_MIN, ZOOM_MAX, ZOOM_DEFAULT = 2.0, 6.0, 4.0
+PLACES = ("tr", "tl", "br", "bl")  # corners only: no free place (owner 2026-12-10)
+LOST_GRACE_S = 0.8  # the tracker lost the target this long: it is gone, the window closes (one bad match never)
 SEND_GAP_S = 0.2  # the target goes to the camera at most this often (the agent's bridge: one HTTP request each)
 RESEND_S = 1.0  # an unchanged target is sent again this often while it moves (the camera extrapolates ≤ 0.3 s)
 MOVE_MIN = 12  # units: a smaller change of the target is not sent
@@ -37,38 +46,48 @@ VEL_MAX = 40000  # units a second (as the camera's limit)
 LEAD_S = 0.12  # the station sees the ground this much later than the camera's sensor (video delay): sent ahead
 REAIM_S = 0.4  # after a swap / zoom change in swap: the tracker starts anew on the new picture after this
 
-# Why the camera does not show the zone (uh_zone.c) → what the pilot reads; the ones that need the station's
-# own zone window instead.
+# Why the camera does not show the zone (uh_zone.c) → what the pilot reads in the zone's ⚙ (no second window).
 PROBLEMS = {
-    "usb-priority": "Камері не вистачає ресурсу на дві картинки: USB-камера в пріоритеті, зона — у вікні станції",
-    "usb-swap": "USB-картинка поміняна місцями й зайняла камеру: зона — у вікні станції",
-    "port1-busy": "Камера зайнята стабілізацією або розпізнаванням: зона — у вікні станції",
-    "port1": "Камера не змогла вирізати зону: зона — у вікні станції",
-    "port1-no-frames": "Камера не змогла вирізати зону: зона — у вікні станції",
-    "mi-sys": "Камера не змогла вирізати зону: зона — у вікні станції",
-    "overlay": "Камера не змогла накласти вікно зони: зона — у вікні станції",
-    "debug-osd": "Вимкніть налагоджувальний OSD Waybeam: він займає накладку. Зона — у вікні станції",
-    "no-input": "Камера ще не знає розміру картинки: зона — у вікні станції",
-    # Uhiles 0.2.16+: the window could not draw a picture for 2 s (0.2.14 left it black over the video instead)
-    "no-picture": "Камера не змогла намалювати зону у відео: зона — у вікні станції",
+    "usb-priority": "Камері не вистачає ресурсу на дві картинки: USB-камера в пріоритеті. Вимкніть USB-картинку",
+    "usb-swap": "USB-картинка поміняна місцями й зайняла камеру. Поверніть її, щоб побачити зону",
+    "port1-busy": "Камера зайнята стабілізацією або розпізнаванням: зону зараз не показати",
+    "port1": "Камера не змогла вирізати зону",
+    "port1-no-frames": "Камера не змогла вирізати зону",
+    "mi-sys": "Камера не змогла вирізати зону",
+    "overlay": "Камера не змогла накласти вікно зони",
+    "debug-osd": "Вимкніть налагоджувальний OSD Waybeam: він займає накладку",
+    "no-input": "Камера ще не знає розміру картинки",
+    # Uhiles 0.2.16+: the window could not draw a picture for 2 s (it is taken off; another setting tries again)
+    "no-picture": "Камера не змогла намалювати зону у відео. Змініть розмір або збільшення, щоб спробувати ще раз",
 }
-FALLBACK = frozenset(PROBLEMS)
+# The camera's firmware answers 404: an image before the zone.
+NO_ZONE_TEXT = "Прошивка камери не має зони: оновіть Uhiles"
 
 
 def problem_text(state: dict | None) -> str:
     code = str((state or {}).get("error") or "")
     if not code or code == "no-target":
         return ""
-    return PROBLEMS.get(code, f"Камера не показує зону ({code}): зона — у вікні станції")
+    return PROBLEMS.get(code, f"Камера не показує зону ({code})")
 
 
 def _clamp(v, lo, hi):
     return lo if v < lo else hi if v > hi else v
 
 
+def nearest_corner(wx: int, wy: int, size_pct: int) -> str:
+    """An older camera's dragged place (top-left ‰, width %): the corner its middle lies nearest to."""
+    half = int(_clamp(size_pct, SIZE_MIN, SIZE_MAX)) * 5
+    left, top = wx + half < 500, wy + half < 500
+    return ("t" if top else "b") + ("l" if left else "r")
+
+
 class CameraZone(QObject):
     changed = Signal()
-    modeChanged = Signal(str)  # "camera" (shown by the camera), "fallback" (the station's window), "off"
+    modeChanged = Signal(
+        str
+    )  # "camera" (shown by the camera), "problem" (wanted, the camera cannot: ⚙ says why), "off"
+    trackingChanged = Signal()  # wants_tracking() changed (the tracker starts at aim_point() / stops)
     _got = Signal(str, object, str, bool)  # camera id, the camera's state (or None), message, a target send
     _reaim = Signal()
 
@@ -92,6 +111,11 @@ class CameraZone(QObject):
         self._before: dict | None = None
         self._message = ""
         self._mode = "off"
+        self._aim_point = (0.5, 0.5)  # the last right click (fractions of the main picture)
+        self._has_target = False  # the pilot picked a target and it is not lost: only then is there a window
+        self._tracking = False
+        self._lost_since: float | None = None
+        self._fixed: tuple | None = None  # an older camera's out-of-range settings already corrected (once)
         # The target in the camera's coordinates (the whole field) and how it moves.
         self._target: tuple[float, float] | None = None
         self._vel = (0.0, 0.0)
@@ -114,6 +138,9 @@ class CameraZone(QObject):
         self._timer.timeout.connect(self.refresh)
         if poll_ms > 0:
             self._timer.start()
+        self._lost_timer = QTimer(self)
+        self._lost_timer.setSingleShot(True)
+        self._lost_timer.timeout.connect(self._check_lost)
         if tracker is not None:
             tracker.changed.connect(self._tracked)
 
@@ -136,7 +163,7 @@ class CameraZone(QObject):
 
     @Property(int, notify=changed)
     def size(self):
-        return int(self._s("size") or SIZE_DEFAULT)
+        return int(_clamp(int(self._s("size") or SIZE_DEFAULT), SIZE_MIN, SIZE_MAX))
 
     @Property(float, notify=changed)
     def zoom(self):
@@ -145,6 +172,8 @@ class CameraZone(QObject):
     @Property(str, notify=changed)
     def place(self):
         place = str(self._s("place") or "br")
+        if place == "free":
+            return nearest_corner(int(self._s("wx") or 0), int(self._s("wy") or 0), self.size)
         return place if place in PLACES else "br"
 
     @Property(bool, notify=changed)
@@ -154,8 +183,13 @@ class CameraZone(QObject):
 
     @Property(bool, notify=changed)
     def showing(self):
-        """The camera shows the zone (or will, as soon as it has a target): the station's window is not needed."""
+        """The camera shows the zone (or will, as soon as it has a target)."""
         return self.mode == "camera"
+
+    @Property(bool, notify=changed)
+    def hasTarget(self):
+        """A target is picked and followed: the window is there (or comes as soon as the camera shows it)."""
+        return self._has_target
 
     @Property(str, notify=changed)
     def mode(self):
@@ -167,7 +201,11 @@ class CameraZone(QObject):
 
     @Property(str, notify=changed)
     def message(self):
-        return self._message or problem_text(self._state)
+        if self._message:
+            return self._message
+        if self._state is None and self._camera and self._camera in self._absent:
+            return NO_ZONE_TEXT
+        return problem_text(self._state)
 
     @Property(str, notify=changed)
     def info(self):
@@ -184,6 +222,12 @@ class CameraZone(QObject):
         cpu = self._s("cpu")
         if isinstance(cpu, (int, float)) and cpu > 0:
             parts.append(f"процесор камери {cpu:.0f} %")
+        if now and native and now > native:
+            parts.append("далі — лише збільшення, без нових деталей")
+        if self._s("roiOn") is False:
+            # Uhiles 0.2.17+ says whether the encoder took the window's ROI: without it the window gets the frame's
+            # average bits and looks smeared (bench: VMAF 64 → 93–99 with it at 2–4 Mbit/s)
+            parts.append("кодер не дав вікну більше бітів — воно може бути розмитим")
         return " · ".join(parts)
 
     @Property("QVariantMap", notify=changed)
@@ -199,17 +243,94 @@ class CameraZone(QObject):
             return {"valid": False, "x": 0.0, "y": 0.0, "w": 0.0, "h": 0.0}
         return {"valid": True, "x": x / fw, "y": y / fh, "w": w / fw, "h": h / fh}
 
-    def takes_zone(self) -> bool:
-        """The camera shows the zone: a right click must not open the station's zone window."""
-        return self._mode == "camera"
-
     def wants_tracking(self) -> bool:
-        return self._mode == "camera"
+        return self._mode == "camera" and self._has_target
+
+    def aim_point(self) -> tuple[float, float]:
+        return self._aim_point
 
     # --- actions ------------------------------------------------------------------------------
+    @Slot(float, float)
+    def aim(self, x, y):
+        """A right click on the main video (fractions of its frame): the target. The window opens on it and the zone
+        follows that ground. Nothing while the «Зона» tile has the zone off (the tile is the switch)."""
+        try:
+            x, y = _clamp(float(x), 0.0, 1.0), _clamp(float(y), 0.0, 1.0)
+        except (TypeError, ValueError):
+            return
+        if self._state is None or not self.enabled:
+            return
+        self._aim_point = (x, y)
+        self._lost_since = None
+        self._lost_timer.stop()
+        self._last_point = None
+        self._vel = (0.0, 0.0)
+        self._sent = None
+        was = self._tracking
+        self._has_target = True
+        self._tell_tracking()
+        if was and self._tracker is not None:
+            self._tracker.aim(x, y)  # else the tracker starts there (startup_cameras, trackingChanged)
+        if self.wants_tracking() and not self._hold:
+            fx, fy = self._picture_to_field(x, y)
+            self._target = (_clamp(fx, 0.0, 1.0), _clamp(fy, 0.0, 1.0))
+            self._last_point = (*self._target, self._clock())
+            self._update_shown()
+            self._schedule()  # the camera opens the window at once
+        self.changed.emit()
+
+    @Slot()
+    def clearTarget(self):
+        """No target any more (a right click on the window, Esc, the tracker lost it): the window closes, the camera
+        forgets the target."""
+        self._lost_timer.stop()
+        self._lost_since = None
+        if not self._has_target and self._target is None:
+            return
+        self._has_target = False
+        self._target = None
+        self._sent = None
+        self._last_point = None
+        self._vel = (0.0, 0.0)
+        if self._tracker is not None:
+            self._tracker.clearShown()
+        self._tell_tracking()
+        self._forget_on_camera()
+        self.changed.emit()
+
+    def _forget_on_camera(self):
+        target = self._target_camera()
+        if target is None or self._mode == "off":
+            return
+        camera, host = target
+        self._sending = True
+        self._run(camera, lambda: self._agent.encoder_json(host, PATH + "?off=1"), "", True)
+
+    def _tell_tracking(self):
+        now = self.wants_tracking()
+        if now != self._tracking:
+            self._tracking = now
+            self.trackingChanged.emit()
+
+    def _check_lost(self):
+        tr = self._tracker
+        if tr is None or not self._has_target or self._lost_since is None:
+            return
+        if not tr.lost:
+            self._lost_since = None
+            return
+        left = LOST_GRACE_S - (self._clock() - self._lost_since)
+        if left > 0:
+            self._lost_timer.start(int(left * 1000) + 1)
+        else:
+            self.clearTarget()
+
     @Slot(bool)
     def setEnabled(self, on):
-        self._settings({"enabled": 1 if on else 0}, {"enabled": bool(on)})
+        if not on:
+            self.clearTarget()
+        # on: no target from before (the window opens only at a right click)
+        self._settings({"enabled": 1, "off": 1} if on else {"enabled": 0}, {"enabled": bool(on)})
 
     @Slot()
     def toggle(self):
@@ -231,20 +352,21 @@ class CameraZone(QObject):
         if z10 != int(self._s("zoom") or 0):
             self._settings({"zoom": z10}, {"zoom": z10})
 
+    @Slot(float)
+    def zoomBy(self, steps):
+        """The mouse wheel over the window: half a step of zoom a notch."""
+        self.setZoom(self.zoom + 0.5 * float(steps))
+
+    @Slot(float)
+    def setZoomFraction(self, f):
+        """The remote's zoom knob: 0..1 over ×2–×6, in half steps (sent only when that half step changed)."""
+        z = ZOOM_MIN + _clamp(float(f), 0.0, 1.0) * (ZOOM_MAX - ZOOM_MIN)
+        self.setZoom(round(z * 2) / 2)
+
     @Slot(str)
     def setPlace(self, place):
-        if place in PLACES and place != "free" and place != self.place:
+        if place in PLACES and place != self.place:
             self._settings({"place": place}, {"place": place})
-
-    @Slot(float, float)
-    def setFree(self, fx, fy):
-        """Dragged while arranging the OSD: the window's top-left corner, fractions of the frame."""
-        wx, wy = int(round(_clamp(fx, 0.0, 1.0) * 1000)), int(round(_clamp(fy, 0.0, 1.0) * 1000))
-        optimistic = {"place": "free", "wx": wx, "wy": wy}
-        win, frame = self._s("win"), self._s("frame")
-        if isinstance(win, list) and len(win) == 4 and isinstance(frame, list) and len(frame) == 2:
-            optimistic["win"] = [int(frame[0] * wx / 1000), int(frame[1] * wy / 1000), win[2], win[3]]
-        self._settings({"place": "free", "wx": wx, "wy": wy}, optimistic)
 
     @Slot()
     def refresh(self):
@@ -284,7 +406,7 @@ class CameraZone(QObject):
     def _tracked(self):
         """The tracker moved (GUI thread): the target in the whole field, how fast it goes, sent soon."""
         tr = self._tracker
-        if tr is None or self._mode != "camera" or self._hold or self._reaim_pending:
+        if tr is None or not self.wants_tracking() or self._hold or self._reaim_pending:
             return
         x, y = self._picture_to_field(float(tr.x), float(tr.y))
         x, y = _clamp(x, 0.0, 1.0), _clamp(y, 0.0, 1.0)
@@ -298,7 +420,12 @@ class CameraZone(QObject):
         else:
             self._vel = (0.0, 0.0)
         if tr.lost:
-            self._vel = (0.0, 0.0)  # the zone stands on the last good spot, as the station's own
+            self._vel = (0.0, 0.0)  # the zone stands on the last good spot until the target counts as gone
+            if self._lost_since is None:
+                self._lost_since = now
+                self._lost_timer.start(int(LOST_GRACE_S * 1000) + 1)
+        else:
+            self._lost_since = None
         self._last_point = (x, y, now)
         self._target = (x, y)
         self._update_shown()
@@ -329,7 +456,7 @@ class CameraZone(QObject):
         return {"x": x, "y": y, "vx": vx, "vy": vy}
 
     def _send_target(self):
-        if self._sending or self._mode != "camera":
+        if self._sending or not self.wants_tracking():
             return
         query = self._query_for_target()
         if query is None:
@@ -350,7 +477,7 @@ class CameraZone(QObject):
         tr = self._tracker
         if tr is None:
             return
-        if self._mode != "camera" or self.swapped or self._target is None:
+        if not self.wants_tracking() or self.swapped or self._target is None:
             return
         z = self.zoom
         w = h = 1.0 / z
@@ -370,7 +497,7 @@ class CameraZone(QObject):
         self._hold = False
         self._picture = self._picture_now()
         self._swap_shown = self.swapped
-        if self._tracker is None or self._target is None or self._mode != "camera":
+        if self._tracker is None or self._target is None or not self.wants_tracking():
             return
         px, py = self._field_to_picture(*self._target)
         self._last_point = None
@@ -391,6 +518,8 @@ class CameraZone(QObject):
             self._message = ""
             self._target = None
             self._sent = None
+            self._has_target = False  # another camera: the old target means nothing there
+            self._fixed = None
             self._set_mode()
             self.changed.emit()
         if not host or not self._agent.runs_ours_at(host):
@@ -404,17 +533,29 @@ class CameraZone(QObject):
     def _set_mode(self):
         if self._state is None or not self._state.get("enabled"):
             mode = "off"
-        elif str(self._state.get("error") or "") in FALLBACK:
-            mode = "fallback"
+        elif str(self._state.get("error") or "") in PROBLEMS:
+            mode = "problem"
         else:
             mode = "camera"
         if mode != self._mode:
+            old = self._mode
             self._mode = mode
-            if mode == "camera" and self._tracker is not None:
+            if mode == "off" or (mode == "camera" and old == "off" and not self._has_target):
+                # off: no target; on without a pick: the camera must not keep one from before (a station restart)
+                self._has_target = False
+                self._target = None
+                if self._tracker is not None:
+                    self._tracker.clearShown()
+                if mode == "camera" and old == "off" and not self._busy:  # enabling sends off=1 itself
+                    if self._run_async:
+                        QTimer.singleShot(0, self._forget_on_camera)
+                    else:
+                        self._forget_on_camera()
+            if mode == "camera" and self._tracker is not None and self._has_target:
                 self._sent = None  # the camera gets the target again at once
+                self._tell_tracking()
                 self._tracked()
-            elif self._tracker is not None and mode == "off":
-                self._tracker.clearShown()
+            self._tell_tracking()
             self.modeChanged.emit(mode)
 
     def _settings(self, query: dict, optimistic: dict):
@@ -488,6 +629,8 @@ class CameraZone(QObject):
             if self._misses >= 3:
                 self._state = None
         self._set_mode()
+        if state is not None and not self._busy:
+            self._fix_old_values()
         if state is not None and self._picture_now() != self._picture and not self._reaim_pending:
             # the camera now shows another picture big: the tracker starts anew once that picture is on screen
             self._reaim_pending = True
@@ -500,5 +643,26 @@ class CameraZone(QObject):
                 self._hold = False  # refused, or nothing changed on the screen
             self._update_shown()
         self.changed.emit()
-        if self._mode == "camera" and not self._sending:
+        if self.wants_tracking() and not self._sending:
             self._schedule()  # a newer target came while this one was on its way
+
+    def _fix_old_values(self):
+        """A camera saved with older ranges (15 %, ×8, a dragged place; Uhiles ≤0.2.16 keeps them): put into the
+        new ones once (owner 2026-12-10: size 20–50 %, ×2–×6, corners only)."""
+        s = self._state or {}
+        query = {}
+        try:
+            size, zoom = int(s.get("size") or SIZE_DEFAULT), int(s.get("zoom") or ZOOM_DEFAULT * 10)
+        except (TypeError, ValueError):
+            return
+        if not SIZE_MIN <= size <= SIZE_MAX:
+            query["size"] = int(_clamp(size, SIZE_MIN, SIZE_MAX))
+        if not ZOOM_MIN * 10 <= zoom <= ZOOM_MAX * 10:
+            query["zoom"] = int(_clamp(zoom, ZOOM_MIN * 10, ZOOM_MAX * 10))
+        if str(s.get("place") or "br") not in PLACES:
+            query["place"] = self.place
+        key = tuple(sorted(query.items()))
+        if not query or key == self._fixed:
+            return
+        self._fixed = key
+        self._settings(query, dict(query))

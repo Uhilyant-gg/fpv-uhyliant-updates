@@ -36,6 +36,9 @@ RADIUS = 32  # how far the patch is looked for around where it should be, workin
 GOOD = 0.8  # a match this sure lets the patch take in the new look of the ground
 WEAK = 0.65  # below: this frame did not find it
 LOST_AFTER = 4  # weak frames in a row before the target counts as lost
+# The target went under the camera's own zone window (it stays where the pilot put it, owner 2026-12-10): the ground
+# there is hidden by the window, so the zone's middle goes on as it moved, at most this many frames, then lost.
+COAST_MAX = 150
 FIND_AGAIN = 0.85  # a whole-frame match this sure brings a lost target back
 FIND_EVERY = 3  # while lost, the whole frame is searched every N-th frame
 LEARN = 0.12  # how much of the new look the patch takes in a sure frame
@@ -222,6 +225,7 @@ class ZoneTracker:
         self._shown = None  # the smoothed middle, fractions of the frame
         self._shape = None
         self._weak = 0
+        self._coast = 0
         self._since_search = 0
         self._aim = None  # (fx, fy): taken at the next frame
         self._offset = (0.0, 0.0)
@@ -326,6 +330,18 @@ class ZoneTracker:
             self.lost = True
             self._since_search = 0
             return self._shown
+        if self._in_mask(guess_x, guess_y, w, h):
+            # under the camera's window: hidden there, it goes on as it moved (never matched inside the window)
+            self._coast += 1
+            if self._coast > COAST_MAX:
+                self.lost = True
+                self._since_search = 0
+                return self._shown
+            self._found = self._pos = (guess_x, guess_y)
+            self._steady = SteadyPoint(guess_x, guess_y)
+            self._shown = ((guess_x + self._offset[0]) / w, (guess_y + self._offset[1]) / h)
+            return self._shown
+        self._coast = 0
         x, y, score, error = self._search(frame, guess_x, guess_y, RADIUS)
         if score < WEAK:  # a jolt: look wider once
             x2, y2, score2, error2 = self._search(frame, px, py, RADIUS * 2)
