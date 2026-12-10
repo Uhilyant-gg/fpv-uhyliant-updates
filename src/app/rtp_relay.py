@@ -300,6 +300,8 @@ FREEZE_MAX_S = 1.5  # the longest the picture waits for a clean key frame (the p
 # The longest the screen keeps the last clean frame while the decoder hands out only «corrupt» ones (a lost reference
 # nobody counted); then its pictures are shown again (never stuck), the camera still being asked.
 CORRUPT_HIDE_MAX_S = 3.0
+# A held picture is a pause only while packets come: none for this long = the link is lost (RtpRelay.paused).
+PAUSE_NEEDS_PACKETS_S = 1.0
 # Who wants to know that a frame was hidden (main.py: ask the active camera for a key frame); called with the
 # relay, from the relay's thread.
 DAMAGE = {"listener": None}
@@ -878,9 +880,17 @@ class RtpRelay:
             return None if last is None else self._clock() - last
 
     def paused(self, recent_s: float = 1.0) -> tuple[bool, bool]:
-        """(the picture is held now, held now or within recent_s): for the link monitor and the mark."""
+        """(the picture is held now, held now or within recent_s): for the link monitor and the mark.
+
+        Held only while the camera's packets come (PAUSE_NEEDS_PACKETS_S): a gate that waits for a full frame with
+        nothing arriving is a lost link, not a pause (bench 2026-12-11: the flight began while the camera restarted,
+        the gate waited from the player's join, the link monitor never said «lost» and 65 s without picture were
+        reported as two 1-s outages)."""
         gate = self._gate
         now = self._clock()
+        age = self.last_packet_age()
+        if age is None or age > PAUSE_NEEDS_PACKETS_S:
+            return False, False
         recent = gate.thawed_at is not None and now - gate.thawed_at < recent_s
         held = gate.frozen or gate.corrupt_hidden(now)
         return held, held or recent
