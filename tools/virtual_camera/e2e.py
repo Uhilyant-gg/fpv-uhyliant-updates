@@ -2210,11 +2210,22 @@ def run_ours_update(t, host, devices, prep, add, marks, shell, login, forget, pu
     before = t.admin.state()
     boots, mark_before = before["boots"], before["flashMark"]
     t.check("кроку «Перше налаштування» в оновленні немає", "claim" not in [x["key"] for x in add.steps], add.steps)
-    shown = []  # what the window said while the camera updated (owner, 2026-12-08: «реальні дії камери»)
+    # What the window showed while the camera updated (owner 2026-12-10, option «А»): the running step, the camera's
+    # own Ukrainian stage, the grey line under it and the camera's own (English) line, which is never shown.
+    shown = []
 
     def note():
-        if add.text and (not shown or shown[-1][0] != add.text):
-            shown.append((add.text, add.percent, add.detail))
+        running = next((x for x in add.steps if x["state"] == "work"), None)
+        job = add._reflash.stateFor(DEVICE_ID) or {}
+        entry = (
+            running["key"] if running else add.phase,
+            str(job.get("text") or ""),
+            add.detail,
+            str(job.get("detail") or "") if add.phase == "flash" else "",
+            running is not None and running["bar"] >= 0,
+        )
+        if not shown or shown[-1] != entry:
+            shown.append(entry)
 
     add.changed.connect(note)
     # Owner's camera 2026-12-10: after «Оновити» it took a new DHCP address and the station's logins were refused (22×,
@@ -2254,14 +2265,18 @@ def run_ours_update(t, host, devices, prep, add, marks, shell, login, forget, pu
         (add.phase, add.text, refused),
     )
     t.check("«✓ Прошивку оновлено»", add.phase == "done" and "Прошивку оновлено" in add.text, (add.phase, add.text))
-    texts = [x[0] for x in shown]
+    keys = [x[0] for x in shown]
     t.check(
-        "вікно показувало реальні дії камери: передача з %, запис, перезапуск, перевірка",
-        any(x.startswith("Передаю прошивку на камеру ·") for x in texts)
-        and any(x[0].startswith("Записую прошивку") or x[1] >= 0 for x in shown if not x[0].startswith("Передаю"))
-        and any("перезапускається" in x for x in texts)
-        and any(x.startswith("Перевіряю прошивку") for x in texts),
-        texts,
+        "вікно показувало кроки зі смужкою: передача з %, запис, перезапуск, підготовка",
+        any(x[1].startswith("Передаю прошивку на камеру ·") for x in shown)
+        and {"send", "write", "reboot", "prepare"} <= set(keys)
+        and all(x[4] for x in shown if x[0] in ("send", "write", "reboot")),
+        shown,
+    )
+    t.check(
+        "англійських рядків камери у вікні немає",
+        all(not x[3] or x[2] != x[3] for x in shown) and not any("SSH" in x[1] for x in shown),
+        shown,
     )
     t.check("станція сама знайшла камеру на новій адресі", devices.items[0].get("host") == host, devices.items[0])
     with shell(host, *login) as session:

@@ -73,6 +73,10 @@ PROBLEMS = {
 }
 # The camera's firmware answers 404: an image before the zone.
 NO_ZONE_TEXT = "Прошивка камери не має зони: оновіть Uhiles"
+# A right click that cannot open the window says why on the video (owner 2.1.13: «не запускається правою кнопкою»,
+# nothing happened and nothing said why).
+NOTICE_S = 4.0
+NO_ANSWER_TEXT = "Зона: камера ще не відповіла — спробуйте за мить"
 
 
 def problem_text(state: dict | None) -> str:
@@ -99,6 +103,7 @@ class CameraZone(QObject):
         str
     )  # "camera" (shown by the camera), "problem" (wanted, the camera cannot: ⚙ says why), "off"
     trackingChanged = Signal()  # wants_tracking() changed (the tracker starts at aim_point() / stops)
+    noticeChanged = Signal()
     _got = Signal(str, object, str, bool)  # camera id, the camera's state (or None), message, a target send
     _reaim = Signal()
 
@@ -130,6 +135,7 @@ class CameraZone(QObject):
         self._before: dict | None = None
         self._message = ""
         self._mode = "off"
+        self._notice = ""  # why a right click opened no window (shown on the video a moment)
         self._aim_point = (0.5, 0.5)  # the last right click (fractions of the main picture)
         self._has_target = False  # the pilot picked a target and it is not lost: only then is there a window
         self._tracking = False
@@ -165,6 +171,10 @@ class CameraZone(QObject):
         self._lost_timer = QTimer(self)
         self._lost_timer.setSingleShot(True)
         self._lost_timer.timeout.connect(self._check_lost)
+        self._notice_timer = QTimer(self)
+        self._notice_timer.setSingleShot(True)
+        self._notice_timer.setInterval(int(NOTICE_S * 1000))
+        self._notice_timer.timeout.connect(lambda: self._say(""))
         if tracker is not None:
             tracker.changed.connect(self._tracked)
 
@@ -252,6 +262,20 @@ class CameraZone(QObject):
             return NO_ZONE_TEXT
         return problem_text(self._state)
 
+    @Property(str, notify=noticeChanged)
+    def notice(self):
+        """Why the last right click opened no window (empty again after a moment)."""
+        return self._notice
+
+    def _say(self, text: str):
+        if text:
+            self._notice_timer.start()
+        else:
+            self._notice_timer.stop()
+        if text != self._notice:
+            self._notice = text
+            self.noticeChanged.emit()
+
     @Property(str, notify=changed)
     def info(self):
         """A short line for the popup: the zoom really shown, the detail limit, the camera's cost."""
@@ -298,13 +322,31 @@ class CameraZone(QObject):
     @Slot(float, float)
     def aim(self, x, y):
         """A right click on the main video (fractions of its frame): the target. The window opens on it and the zone
-        follows that ground. Nothing while the «Зона» tile has the zone off (the tile is the switch)."""
+        follows that ground. With the zone off a right click switches it on with this target in ONE request (owner
+        2.1.13: the click did nothing while the tile was off; maximum automation). When no window can come, the pilot
+        reads why on the video (notice)."""
         try:
             x, y = _clamp(float(x), 0.0, 1.0), _clamp(float(y), 0.0, 1.0)
         except (TypeError, ValueError):
             return
-        if self._state is None or not self.enabled:
+        if self._state is None:
+            self._say(self.message or NO_ANSWER_TEXT)
             return
+        switched = False
+        if not self.enabled:
+            if self._busy:
+                self._say(NO_ANSWER_TEXT)
+                return
+            fx, fy = self._picture_to_field(x, y)
+            ux, uy = int(_clamp(fx, 0.0, 1.0) * UNIT), int(_clamp(fy, 0.0, 1.0) * UNIT)
+            self._settings({"enabled": 1, "x": ux, "y": uy, "vx": 0, "vy": 0}, {"enabled": True})
+            if not self.enabled:
+                self._say(self.message or NO_ANSWER_TEXT)
+                return
+            self._sent = (ux, uy, 0, 0)  # the target went with the switch: not sent again
+            self._sent_at = self._clock()
+            switched = True
+        self._say("" if self._mode != "problem" else self.message)
         self._aim_point = (x, y)
         self._lost_since = None
         self._lost_timer.stop()
@@ -312,7 +354,8 @@ class CameraZone(QObject):
         self._auto.reset()
         self._last_point = None
         self._vel = (0.0, 0.0)
-        self._sent = None
+        if not switched:
+            self._sent = None
         was = self._tracking
         self._has_target = True
         self._tell_tracking()
@@ -656,6 +699,8 @@ class CameraZone(QObject):
                 self._tell_tracking()
                 self._tracked()
             self._tell_tracking()
+            if mode == "problem" and self._has_target:
+                self._say(self.message)  # the pilot right-clicked, the camera then said it cannot
             self.modeChanged.emit(mode)
 
     def _settings(self, query: dict, optimistic: dict):

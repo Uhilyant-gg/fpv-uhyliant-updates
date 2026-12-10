@@ -143,7 +143,7 @@ Rectangle {
                     : (source.slot >= 0 ? extraWindows.close(source.slot) : extraWindows.open(source.id))
   onSettingsRequested: {
    if (isZone) {
-    zonePopup.y = Math.max(6, sourceTile.mapToItem(root, 0, 0).y)
+    zonePopup.tileY = sourceTile.mapToItem(root, 0, 0).y
     zonePopup.open()
    } else root.openStreamSettings(source)
   }
@@ -199,6 +199,11 @@ Rectangle {
   }
  }
 
+ // A side-panel menu beside its tile, moved up so its bottom stays on the screen (never above the top).
+ function popupY(tileY, h) {
+  var bottom = root.height - 6
+  return Math.max(6, Math.min(tileY, bottom - h))
+ }
  readonly property bool hasPip: typeof cameraPip !== "undefined" && cameraPip !== null
  readonly property bool hasZone: typeof cameraZone !== "undefined" && cameraZone !== null
  readonly property var zoneModel: hasZone ? cameraZone : ({ enabled: false, active: false, message: "", swapped: false, zoom: 4, size: 30, place: "br", busy: false, info: "", autoZoom: true, autoZoomNow: true })
@@ -208,11 +213,26 @@ Rectangle {
   id: zonePopup
   objectName: "zonePopup"
   x: root.width + 6
+  // Beside its tile, but always whole on the screen (owner 2.1.13: opened from the bottom tile it ran off the
+  // screen, «Кут» cut off): moved up; a window too low for it scrolls (margins keep Qt's popup inside the window).
+  property real tileY: 6
+  y: root.popupY(tileY, height)
+  margins: 6
   padding: 12
   width: 320
   readonly property bool can: root.hasZone && cameraZone.available && cameraZone.enabled && !cameraZone.busy
-  background: Rectangle { color: theme.glass; border.color: theme.lineStrong; radius: 12 }
-  contentItem: ColumnLayout {
+  // Opaque (owner 2.1.13: the FC OSD showed through the half see-through menu, it could not be read).
+  background: Rectangle { color: theme.surface; border.color: theme.lineStrong; radius: 12 }
+  contentItem: Flickable {
+   objectName: "zonePopupScroll"
+   implicitHeight: zoneColumn.implicitHeight
+   contentHeight: zoneColumn.implicitHeight
+   clip: true
+   boundsBehavior: Flickable.StopAtBounds
+   ScrollBar.vertical: ScrollBar { policy: zonePopup.availableHeight < zoneColumn.implicitHeight - 1 ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
+  ColumnLayout {
+   id: zoneColumn
+   width: zonePopup.availableWidth
    spacing: 8
    Text { text: "Зона у відео"; color: root.fg; font.pixelSize: 14; font.bold: true }
    // No on/off switch here (owner 2026-12-10): a click on the «Зона» tile switches it.
@@ -299,9 +319,10 @@ Rectangle {
     color: root.amber; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }
    Text {
-    text: "Вікно є лише з ціллю: правий клік на відео — ціль, станція веде її сама; правий клік на вікні або Esc — вікно закривається; ціль зникла — станція шукає її до 5 с. Колесо над вікном — збільшення. Z — увімкнути чи вимкнути зону. Вікно саме не рухається."
+    text: "Вікно є лише з ціллю: правий клік на відео — ціль (вимкнену зону правий клік вмикає сам), станція веде її сама; правий клік на вікні або Esc — вікно закривається; ціль зникла — станція шукає її до 5 с. Колесо над вікном — збільшення. Z — увімкнути чи вимкнути зону. Вікно саме не рухається."
     color: root.sub; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }
+  }
   }
  }
 
@@ -309,10 +330,11 @@ Rectangle {
   id: pipPopup
   objectName: "pipPopup"
   x: root.width + 6
-  y: Math.max(6, usbTile.mapToItem(root, 0, 0).y)
+  y: root.popupY(usbTile.mapToItem(root, 0, 0).y, height)
+  margins: 6
   padding: 12
   width: 300
-  background: Rectangle { color: theme.glass; border.color: theme.lineStrong; radius: 12 }
+  background: Rectangle { color: theme.surface; border.color: theme.lineStrong; radius: 12 }
   contentItem: ColumnLayout {
    spacing: 8
    Text { text: root.hasPip ? cameraPip.usbName : ""; color: root.fg; font.pixelSize: 14; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }

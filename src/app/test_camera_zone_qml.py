@@ -213,6 +213,12 @@ for _ in range(20):
     app.processEvents()
 popup = bar.findChild(QObject, 'zonePopup')
 assert popup is not None and popup.property('visible'), 'the ⚙ opens the zone menu'
+# Owner 2.1.13: opened from the bottom tile the menu ran off the screen and the FC OSD showed through it.
+for _ in range(10):
+    app.processEvents()
+top, h = popup.property('y'), popup.property('height')
+assert top >= 0 and top + h <= 640 + 0.5, (top, h)
+assert popup.property('background').property('color').alphaF() == 1.0, 'opaque'
 content = popup.property('contentItem')
 assert find(content, 'zoneEnabled') is None, 'no on/off switch: the tile click does it (owner 2026-12-10)'
 place = find(content, 'zonePlace_tl')
@@ -228,6 +234,23 @@ QMetaObject.invokeMethod(auto, 'toggled')
 assert ('auto', False) in calls, calls
 assert find(content, 'zoneInfo').property('visible')
 assert find(content, 'zoneMessage').property('visible') == (MODE == 'usb')
+# a window lower than the menu: it stays inside and scrolls
+popup.close()
+window.resize(420, 300)
+bar.setProperty('height', 300)
+for _ in range(10):
+    app.processEvents()
+QMetaObject.invokeMethod(zone_tile, 'settingsRequested')
+for _ in range(20):
+    app.processEvents()
+top, h = popup.property('y'), popup.property('height')
+assert top >= 0 and top + h <= 300 + 0.5, (top, h)
+scroll = find(popup.property('contentItem'), 'zonePopupScroll') or popup.property('contentItem')
+assert scroll.property('contentHeight') > scroll.property('height') + 1, 'the rest scrolls'
+popup.close()
+window.resize(420, 640)
+bar.setProperty('height', 640)
+QMetaObject.invokeMethod(zone_tile, 'settingsRequested')
 if SHOT:
     for _ in range(10):
         app.processEvents()

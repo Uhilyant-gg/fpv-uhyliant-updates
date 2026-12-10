@@ -75,6 +75,7 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "PictureEffect.qml",
                 "VideoZoom.qml",
                 "ZoneBrackets.qml",
+                "ZoneNotice.qml",
                 "CameraZoneFrame.qml",
                 "ZoneKeys.qml",
                 "RecordingPanel.qml",

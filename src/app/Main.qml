@@ -1293,6 +1293,11 @@ ApplicationWindow {
                     editing: w.osdMoving && !w.setupMode
                     z: 72
                 }
+                // Why a right click opened no zone window (owner 2.1.13): never silent.
+                ZoneNotice {
+                    visible: text !== "" && !w.setupMode
+                    z: 90
+                }
                 // The older single second stream keeps an output; its window is replaced by the windows below.
                 VideoOutput {
                     id: secondaryVideoOut
@@ -1754,7 +1759,7 @@ ApplicationWindow {
         objectName: "cameraAddPopup"
         readonly property bool wanted: typeof cameraAdd !== "undefined" && cameraAdd !== null && cameraAdd.shown
         maxWidth: cameraAddContent.item && cameraAddContent.item.adapter ? 1000 : 620
-        maxHeight: cameraAddContent.item && cameraAddContent.item.adapter ? 760 : 520
+        maxHeight: cameraAddContent.item && cameraAddContent.item.adapter ? 760 : (cameraAddContent.item ? Math.min(640, Math.max(220, cameraAddContent.item.contentHeight + 70)) : 520)
         fill: theme.glassDense
         closePolicy: Popup.NoAutoClose
         onWantedChanged: wanted ? open() : close()
