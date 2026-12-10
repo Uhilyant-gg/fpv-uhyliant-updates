@@ -166,3 +166,17 @@ def test_the_backup_key_is_separate_from_the_group_key(tmp_path):
     assert a.backup_key() != a.server_key() and a.server_key() not in a.backup_key()
     a.save('Сокіл', 'new@x.com', '')
     assert a.backup_key() == '', 'a key made for the old e-mail is not used'
+
+
+def test_the_email_is_kept_in_lower_case_and_older_records_are_mended(tmp_path):
+    path = tmp_path / 'accounts.json'
+    a = AccountRuntime(path)
+    assert a.createLocal('Сокіл', '  Sokil@Example.COM ', '') == ''
+    assert a.email == 'sokil@example.com'
+    assert a.save('Сокіл', 'Other@X.com', '')
+    assert a.email == 'other@x.com'
+    saved = json.loads(path.read_text(encoding='utf-8'))
+    saved['accounts'][0]['email'] = ' Old@X.Com'
+    path.write_text(json.dumps(saved), encoding='utf-8')
+    assert AccountRuntime(path).email == 'old@x.com'
+    assert account_module.norm_email(None) == ''

@@ -571,6 +571,10 @@ class ConnectionsRuntime(QObject):
             "short": verdict.get("short", ""),
             "detail": verdict.get("detail", ""),
             "blocked": bool(verdict.get("blocked")),
+            # For «Відкрити налаштування роутера» and «▸ Як це зробити» (the same as the group server's port).
+            "gateway": verdict.get("gateway", ""),
+            "steps": list(verdict.get("steps") or []),
+            "outside": verdict.get("outside", ""),
         }
 
     def _video_text(self, device_id) -> str:

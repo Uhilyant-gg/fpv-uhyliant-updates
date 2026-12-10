@@ -103,6 +103,7 @@ class GroupRuntime(QObject):
         self._flights = {}
         self._flying = ''
         self._sync_busy = False
+        self._name_sent = None  # the station name the group last took (None: not sent in this run)
         self._my_node = ''
         self._restart_pending = False
         self._probe = probe or reachable
@@ -315,6 +316,9 @@ class GroupRuntime(QObject):
             self._sync_timer.start()
         if mode == 'owner':
             if self._state.ready:
+                # «Назва цієї станції» changed here: the group's list of stations shows it at once.
+                if self._state.set_station_name(self._state.node_id, self._account.stationName)[0] == 200:
+                    self._name_sent = self._account.stationName
                 if self._status not in ('ready',):
                     self._status, self._message = 'ready', STATE_TEXT['ready']
                 self._start_server()
@@ -328,6 +332,8 @@ class GroupRuntime(QObject):
             if server.get('status') == 'approved':
                 if self._status != 'approved':
                     self._status, self._message = 'approved', 'Ви в групі «' + server.get('name', '') + '»'
+                if self._account.stationName != self._name_sent:  # a new station name goes to the group at once
+                    QTimer.singleShot(0, self.syncNow)
             elif self._join is None and server.get('requestId') and server.get('status') == 'pending':
                 self._start_join(self._account.activeId, server, '')
             elif (
@@ -367,7 +373,11 @@ class GroupRuntime(QObject):
             if account_id == self._account.activeId
             else GroupServerState(self._path_for(account_id), vault=self._vault)
         )
-        owner = {'callsign': entry.get('callsign', ''), 'email': entry.get('email', '')}
+        owner = {
+            'callsign': entry.get('callsign', ''),
+            'email': entry.get('email', ''),
+            'stationName': self._account.stationName,
+        }
         name = (entry.get('server') or {}).get('name', '')
         hub = self.wireguard_hub
 
@@ -620,6 +630,7 @@ class GroupRuntime(QObject):
             return
         self._sync_busy = True
         hub = self.wireguard_hub
+        name = self._account.stationName
 
         def work():
             result = {
@@ -634,6 +645,10 @@ class GroupRuntime(QObject):
             try:
                 if not result['me'] and hub is not None:
                     result['me'] = wg_node(hub.own_key())  # the server knows this station by its WireGuard key
+                if name != self._name_sent:
+                    code, _ = http_json('POST', self._server_url('/v1/me/station'), {'stationName': name})
+                    if code == 200:
+                        result['nameSent'] = name
                 for record in changes:
                     code, body = http_json('POST', self._server_url('/v1/cameras'), {'camera': record})
                     if code == 200:
@@ -673,6 +688,8 @@ class GroupRuntime(QObject):
 
     def _on_synced(self, result):
         self._sync_busy = False
+        if 'nameSent' in result:
+            self._name_sent = result['nameSent']
         self._my_node = result.get('me') or self._my_node
         marks = getattr(self, 'flash_marks', None)
         if result.get('flash') and marks is not None:

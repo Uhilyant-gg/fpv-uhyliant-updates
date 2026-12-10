@@ -302,3 +302,45 @@ def test_nothing_is_left_queued_for_a_runtime_that_is_gone(tmp_path):
     shiboken6.delete(group)
     account.changed.emit()  # the account outlives the runtime: nothing is called on it any more
     app.processEvents()
+
+
+def test_the_owner_station_name_shows_in_the_group_and_follows_a_rename(tmp_path, monkeypatch):
+    account = AccountRuntime(tmp_path / 'accounts.json')
+    group, _ = wg_runtime(tmp_path, monkeypatch, account)
+    group.start()
+    assert account.createAccount('owner', 'Ухилянт', 'u@x.com', 'протидія', 'Захід') == ''
+    group.setUp(account.lastCreatedId, 'sokil-pass')
+    assert group.status == 'ready'
+    assert [(m['stationName'], m['callsign']) for m in group.members] == [('протидія', 'Ухилянт')]
+    seen = []
+    group.changed.connect(lambda: seen.append(1))
+    assert account.saveStationName('Штаб')
+    assert group.members[0]['stationName'] == 'Штаб' and seen, 'the list shows the new name at once'
+
+
+def test_a_member_station_sends_its_new_name_to_the_group(tmp_path, monkeypatch):
+    import group_runtime
+
+    posted = []
+
+    def http(method, url, body=None, timeout=5):
+        if url.endswith('/v1/me/station'):
+            posted.append(body)
+        return 200, {}
+
+    monkeypatch.setattr(group_runtime, 'http_json', http)
+    account = AccountRuntime(tmp_path / 'accounts.json')
+    assert account.createAccount('member', 'Орел', 'o@x.com', 'Ноут', CODE.lower()) == ''
+    account.update_server(status='approved')
+    group = GroupRuntime(account, tmp_path / 'g.json', serve=False, run_async=False)
+    group._sync = type(
+        'Sync', (), {'changes': lambda self: [], 'apply': lambda self, c: None, 'sent': lambda self, r: None}
+    )()
+    group._in_group = lambda: True
+    group.syncNow()
+    assert posted == [{'stationName': 'Ноут'}]
+    group.syncNow()
+    assert posted == [{'stationName': 'Ноут'}], 'sent once, not at every sync'
+    account.saveStationName('Ноут-2')
+    group.syncNow()
+    assert posted[-1] == {'stationName': 'Ноут-2'}

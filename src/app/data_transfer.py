@@ -224,13 +224,35 @@ class DataTransfer(QObject):
         """A camera got a new password: an encrypted copy is made by itself where «Зберегти у файл» puts it (a
         flash drive when one is plugged in, otherwise Documents), one file kept up to date. Without the account's
         key on this PC the home screen asks for a copy instead."""
-        key = self._account.backup_key()
-        if key:
-            name = 'FPV-Uhyliant-%s-автокопія%s' % (_safe(self._account.stationName) or 'станція', SUFFIX)
-            path = self._target_folder() / name
-            if self._backup.write_file(str(path), self._meta(), key, self._servers_for_copy()):
-                self._note_locked_copy()
+        self._write_locked_copy()
         self.changed.emit()
+
+    def _write_locked_copy(self) -> str:
+        """'' when the encrypted copy (with the 🔒 part: cameras' passwords) was written, else why not."""
+        key = self._account.backup_key()
+        if not key:
+            return 'Спершу введіть пароль акаунта на цьому ПК — ним шифрується копія.'
+        name = 'FPV-Uhyliant-%s-автокопія%s' % (_safe(self._account.stationName) or 'станція', SUFFIX)
+        path = self._target_folder() / name
+        if not self._backup.write_file(str(path), self._meta(), key, self._servers_for_copy()):
+            return 'Не вдалося записати копію в %s.' % path.parent
+        self._note_locked_copy()
+        return ''
+
+    @Slot(result=str)
+    def saveLockedCopy(self):
+        """«Акаунт» → «Зробити копію»: the same encrypted copy, now; '' or the reason in plain words."""
+        error = self._write_locked_copy()
+        self.changed.emit()
+        return error
+
+    @Property('QVariantMap', notify=changed)
+    def lockedCopy(self):
+        """«Акаунт»: {at, when: «сьогодні 14:05» or '', needed: a password no copy holds yet}."""
+        at = self._locked_saved_at()
+        cp = self.camera_passwords
+        never = at == 0 and cp is not None and cp.count > 0
+        return {'at': at, 'when': when_text(at, self._clock()) if at else '', 'needed': self.passwordsUnsaved or never}
 
     @Property(str, notify=changed)
     def overview(self):

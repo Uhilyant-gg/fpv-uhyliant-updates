@@ -178,12 +178,30 @@ class GroupServerState:
             self.data = {}
         self.data.setdefault('members', {})
         self.data.setdefault('requests', {})
+        self._norm_emails()
         self.sealed = SealedKeys(self.path.with_name(self.path.name + '.keys'), vault)
         self.keys = self.sealed.load()
         self.keys.setdefault('pilots', {})
         self.keys.setdefault('requests', {})
+        self.keys['pilots'] = {norm_email(k): v for k, v in self.keys['pilots'].items()}
         self.failures = {}  # e-mail or node -> (wrong tries, not before)
         self.checks = threading.BoundedSemaphore(PARALLEL_CHECKS)
+
+    def _norm_emails(self):
+        """Older records may keep an e-mail as typed (capitals): one lower-case form everywhere."""
+        for member in self.data['members'].values():
+            if isinstance(member, dict) and member.get('email'):
+                member['email'] = norm_email(member['email'])
+        pilots = self.data.get('pilots')
+        if isinstance(pilots, dict):
+            self.data['pilots'] = {
+                norm_email(k): dict(v, email=norm_email(v.get('email') or k))
+                for k, v in pilots.items()
+                if isinstance(v, dict)
+            }
+        for req in self.data['requests'].values():
+            if isinstance(req, dict) and req.get('email'):
+                req['email'] = norm_email(req['email'])
 
     # --- storage --------------------------------------------------------------
     def save(self):
@@ -635,6 +653,18 @@ class GroupServerState:
     def member(self, node):
         return self.data['members'].get(node)
 
+    def set_station_name(self, node, name):
+        """A station renamed itself (its own «Назва цієї станції»): the group's list shows the new name at once."""
+        name = clean(name, 40)
+        with self.lock:
+            member = self.data['members'].get(node)
+            if member is None:
+                return 403, {'error': 'member'}
+            if member.get('stationName', '') != name:
+                member['stationName'] = name
+                self.save()
+            return 200, {'stationName': name}
+
     def cameras(self):
         with self.lock:
             now = self.clock()
@@ -820,6 +850,8 @@ def make_handler(state, node_of, member_of=None):
             if self.path in ('/v1/me/settings', '/v1/group/settings'):
                 scope = 'group' if self.path.startswith('/v1/group') else 'me'
                 return self._answer(*state.put_settings(member, scope, body))
+            if self.path == '/v1/me/station':
+                return self._answer(*state.set_station_name(member, body.get('stationName')))
             if self.path == '/v1/me/password':
                 return self._answer(*state.change_password(member, body.get('old'), body.get('new')))
             if self.path == '/v1/camera-password/rotate':

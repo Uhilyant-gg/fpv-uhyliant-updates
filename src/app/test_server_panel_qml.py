@@ -1,0 +1,170 @@
+"""«Налаштування сервера» (owner, 2026-12-10, all 8 points): one status line on top checked from outside, the router's
+help folded, «Новий код» beside the copy button and asked first, the station list by the station's own name, the
+dangerous action set apart. UH_SHOT=<file> saves a picture of the window."""
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+SCRIPT = r"""
+import os, sys
+from pathlib import Path
+from PySide6.QtCore import Property, QMetaObject, QObject, QUrl, Signal, Slot
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtQml import QQmlComponent, QQmlEngine
+
+app = QGuiApplication(sys.argv)
+from PySide6.QtQuickControls2 import QQuickStyle
+QQuickStyle.setStyle('Basic')
+
+def make(cls_name, fields, slots=None):
+    attrs = {'changed': Signal()}
+    for name, kind in fields.items():
+        attrs[name] = Property(kind, (lambda n: lambda self: self._v[n])(name), notify=attrs['changed'])
+    for name, (args, result, fn) in (slots or {}).items():
+        fn.__name__ = name
+        attrs[name] = Slot(*args, result=result)(fn)
+    attrs['__init__'] = lambda self, **v: (QObject.__init__(self), setattr(self, '_v', v))[0]
+    attrs['set'] = lambda self, **v: (self._v.update(v), self.changed.emit())
+    return type(cls_name, (QObject,), attrs)
+
+calls = []
+Account = make('Account', {'stationName': str, 'servers': 'QVariantList', 'hasServer': bool, 'inFlight': bool,
+                           'mode': str, 'localSummary': 'QVariantMap'},
+               {'saveStationName': ((str,), bool, lambda self, n: calls.append(('name', n)) or True)})
+Group = make('Group', {'role': str, 'status': str, 'message': str, 'serverName': str, 'inviteCode': str,
+                       'requests': 'QVariantList', 'pilots': 'QVariantList', 'members': 'QVariantList',
+                       'wireguardState': str, 'wireguardText': str},
+             {'newInviteCode': ((), None, lambda self: calls.append('newcode')),
+              'copyInviteCode': ((), None, lambda self: calls.append('copy')),
+              'leaveServer': ((), bool, lambda self: calls.append('leave') or True)})
+Hub = make('Hub', {'state': str, 'message': str, 'reach': 'QVariantMap', 'canInstall': bool, 'groupReach': 'QVariantMap'},
+           {'install': ((), None, lambda self: None), 'checkGroupReach': ((), None, lambda self: None)})
+
+STEPS = ['Натисніть «Відкрити налаштування роутера» (192.168.0.1) і увійдіть.', 'Знайдіть розділ «Переадресація портів».',
+         'Додайте правило: протокол UDP, порт 51847, адреса ПК 192.168.0.20.']
+CLOSED = {'state': 'closed', 'ok': False, 'message': 'Роутер не пропускає дрони з інтернету до цього ПК.',
+          'gateway': '192.168.0.1', 'steps': STEPS, 'port': 51847, 'lan': '192.168.0.20', 'publicIp': '93.184.216.34'}
+account = Account(stationName='протидія', servers=[{'name': 'Захід', 'active': True}], hasServer=True, inFlight=False,
+                  mode='owner', localSummary={})
+group = Group(role='owner', status='ready', message='Сервер групи працює', serverName='Захід', inviteCode='Wabc',
+              requests=[], pilots=[{'callsign': 'Ухилянт', 'owner': True, 'email': 'o@example.com', 'stations': 1}],
+              members=[{'callsign': 'Ухилянт', 'role': 'owner', 'stationName': 'протидія', 'nodeId': 'n0'}],
+              wireguardState='bad', wireguardText='…')
+hub = Hub(state='ready', message='', reach=CLOSED, canInstall=False, groupReach={})
+
+engine = QQmlEngine()
+ctx = engine.rootContext()
+for name, obj in (('account', account), ('groupServer', group), ('wireguardHub', hub)):
+    ctx.setContextProperty(name, obj)
+WRAP = b'''import QtQuick
+ServerPanel {
+ property var found: []
+ function walk(it, out) {
+  if (it.visible && typeof it.text === "string" && it.text) out.push((it.objectName || "") + "|" + it.text)
+  for (var i = 0; i < it.children.length; i++) walk(it.children[i], out)
+ }
+ function collect() { var out = []; walk(this, out); found = out }
+}
+'''
+component = QQmlComponent(engine)
+component.setData(WRAP, QUrl.fromLocalFile(str(Path('ServerPanelWrap.qml').resolve())))
+panel = component.create()
+assert panel is not None, component.errors()
+panel.setProperty('width', 700); panel.setProperty('height', 900)
+app.processEvents()
+
+def find(name):
+    return panel.findChild(QObject, name)
+
+def found():
+    QMetaObject.invokeMethod(panel, 'collect')
+    return [str(x).split('|', 1) for x in panel.property('found').toVariant()] if hasattr(panel.property('found'), 'toVariant') else [str(x).split('|', 1) for x in panel.property('found')]
+
+def texts():
+    return [t for _, t in found()]
+
+def named(name):
+    return [t for n, t in found() if n == name]
+
+# 6: one line on top; no green «Сервер групи працює» next to the red error, no «WireGuard · UDP 51847» in it.
+status = find('groupNetStatus').property('text')
+assert status == '⚠ Лише локальна мережа: Роутер не пропускає дрони з інтернету до цього ПК.', status
+assert 'Сервер групи працює' not in texts(), texts()
+assert 'UDP' not in status and 'WireGuard' not in status
+# 5: the router's settings in one press, the steps folded.
+assert find('openRouter').property('visible') is True
+assert find('routerSteps').property('visible') is False
+QMetaObject.invokeMethod(find('routerHow'), 'clicked')
+app.processEvents()
+assert find('routerSteps').property('visible') is True
+assert any(t.startswith('3. Додайте правило: протокол UDP') for t in texts()), texts()
+# 1: the station's own name first, the pilot after it.
+assert named('memberStation') == ['протидія · Ухилянт · сервер'], named('memberStation')
+# 7: «Новий код» beside the copy button, asked first.
+assert find('inviteNew').property('visible') is True and 'старий код перестане діяти' in texts()
+QMetaObject.invokeMethod(find('inviteNew'), 'clicked')
+app.processEvents()
+assert 'newcode' not in calls and find('inviteNewAsk').property('visible') is True
+QMetaObject.invokeMethod(find('inviteNewConfirm'), 'clicked')
+app.processEvents()
+assert calls.count('newcode') == 1
+# 8: deleting the group asks first.
+QMetaObject.invokeMethod(find('accountLeaveStart'), 'clicked')
+app.processEvents()
+assert 'leave' not in calls and find('accountLeaveConfirm').property('visible') is True
+QMetaObject.invokeMethod(panel.findChild(QObject, 'accountLeaveConfirm'), 'clicked')
+app.processEvents()
+assert calls.count('leave') == 1
+# Shared address (Starlink/SIM): no forwarding advice at all.
+hub.set(reach={'state': 'cgnat', 'ok': False, 'message': 'Спільна адреса.', 'cgnatHelp': 'Порт тут відкрити не можна.',
+               'steps': [], 'gateway': '192.168.1.1'})
+app.processEvents()
+assert find('openRouter').property('visible') is False and find('routerHow').property('visible') is False
+assert find('groupNetCgnat').property('visible') is True
+# Checked from outside: green, one line.
+hub.set(reach={'state': 'open', 'ok': True, 'message': 'Перевірено ззовні: дрони з’єднуються з цим ПК через інтернет.'})
+app.processEvents()
+assert find('groupNetStatus').property('text') == '✓ Дрони з’єднуються через інтернет'
+assert find('groupNetDetail').property('visible') is True
+# The window is as tall as its content.
+assert 200 < panel.property('wantedHeight') < 700, panel.property('wantedHeight')
+shot = os.environ.get('UH_SHOT')
+if shot:
+    hub.set(reach=CLOSED)
+    SHOT = b'''import QtQuick
+import QtQuick.Controls
+ApplicationWindow {
+ Theme { id: theme }
+ visible: true; width: 760; height: Math.ceil(p.wantedHeight) + 40; color: theme.surface
+ font.family: theme.font; font.pixelSize: 14
+ palette.window: theme.surface; palette.windowText: theme.text; palette.text: theme.text
+ palette.buttonText: theme.text; palette.button: theme.surface2; palette.base: theme.surface
+ palette.mid: theme.lineStrong; palette.midlight: theme.hover; palette.dark: theme.lineStrong; palette.light: theme.hover
+ palette.highlight: theme.accent; palette.placeholderText: theme.textFaint
+ ServerPanel { id: p; anchors.fill: parent; anchors.margins: 20 }
+}
+'''
+    shot_component = QQmlComponent(engine)
+    shot_component.setData(SHOT, QUrl.fromLocalFile(str(Path('ServerPanelShot.qml').resolve())))
+    window = shot_component.create()
+    assert window is not None, shot_component.errors()
+    for _ in range(60): app.processEvents()
+    window.grabWindow().save(shot)
+print('ok')
+"""
+
+
+def test_server_panel():
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
+    result = subprocess.run(
+        [sys.executable, "-c", SCRIPT],
+        cwd=Path(__file__).resolve().parent,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "ok" in result.stdout

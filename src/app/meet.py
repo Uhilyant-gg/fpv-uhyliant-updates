@@ -152,6 +152,15 @@ class Client:
         flight_recorder.event("meet", "uh-meet: запис камери прочитано" if status == 200 else "uh-meet", status=status)
         return status, (body if status == 200 and isinstance(body, dict) else None)
 
+    def turn(self, record_id: str, token: str) -> tuple[int, dict | None]:
+        """(status, {urls, username, credential}): short-lived TURN credentials for the outside check of the hub's
+        port (hub_probe); 501 = the worker has no TURN key, 0 = not reached."""
+        if not ID.fullmatch(record_id):
+            return 404, None
+        status, body = self._call("POST", f"/v1/turn/{record_id}", {}, token)
+        ice = body.get("iceServers") if status == 200 and isinstance(body, dict) else None
+        return status, (ice if isinstance(ice, dict) else None)
+
     def put(self, record_id: str, token: str, record: dict) -> int:
         if not ID.fullmatch(record_id):
             return 404

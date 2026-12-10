@@ -117,39 +117,82 @@ def test_parse_status():
     }
 
 
-class Upnp:
-    def __init__(self, router="", forwards=True):
-        self.router, self.forwards, self.calls = router, forwards, []
+class Opener:
+    """station_reach.PortOpener's face: the router's own address and a UDP mapping (UPnP / PCP / NAT-PMP)."""
 
-    def external_ip(self):
+    def __init__(self, router="", forwards=True, method="upnp", external=51847):
+        self.router, self.forwards, self.method, self.external, self.calls = router, forwards, method, external, []
+
+    def router_ip(self):
         return self.router
 
-    def forward_udp(self, port, lan, description=""):
-        self.calls.append((port, lan, description))
-        return self.forwards
+    def open(self, port, lease):
+        self.calls.append((port, lease))
+        if not self.forwards:
+            return {"ok": False, "answered": bool(self.router), "code": 0}
+        return {"ok": True, "method": self.method, "lease": lease, "externalPort": self.external}
 
 
-def reach(seen="", router="", lan="192.168.1.10", v6="", forwards=True):
-    upnp = Upnp(router, forwards)
-    return wh.reachability(51847, upnp, lambda: seen, lambda: lan, lambda: v6), upnp
+def reach(seen="", router="", lan="192.168.1.10", v6="", forwards=True, probe=None, **kw):
+    opener = Opener(router, forwards, **kw)
+    out = wh.reachability(51847, opener, lambda: seen, lambda: lan, lambda: v6, probe, "192.168.1.1")
+    return out, opener
 
 
 def test_reachability_says_how_drones_reach_this_pc():
-    out, upnp = reach("93.184.216.34", "93.184.216.34")
-    assert out["state"] == "upnp" and out["ok"] and upnp.calls == [(51847, "192.168.1.10", "FPV Uhyliant WireGuard")]
-    assert out["endpoints"] == ["93.184.216.34:51847", "192.168.1.10:51847"]
-    out, _ = reach("93.184.216.34", "93.184.216.34", forwards=False)
-    assert out["state"] == "manual" and not out["ok"] and "UDP-порт 51847" in out["message"]
-    out, upnp = reach("93.184.216.34", lan="93.184.216.34")
-    assert out["state"] == "public" and not upnp.calls
-    # The router's address is not what the internet sees: CGNAT (no relay, owner's decision 9)
-    out, upnp = reach("198.51.100.7", "100.64.3.2")
-    assert out["state"] == "cgnat" and not out["ok"] and not upnp.calls
-    assert "недосяжний з інтернету" in out["message"] and out["endpoints"] == ["192.168.1.10:51847"]
+    out, opener = reach("93.184.216.34", "93.184.216.34")
+    assert out["state"] == "upnp" and out["ok"] and opener.calls == [(51847, wh.LEASE_S)]
+    assert out["endpoints"] == ["93.184.216.34:51847", "192.168.1.10:51847"] and out["verified"] is None
+    assert out["map"] == {"method": "upnp", "externalPort": 51847} and out["steps"] == []
+    # No router answered and nothing checked from outside: unknown, never «open»; the steps say how to forward it.
+    out, _ = reach("93.184.216.34", "", forwards=False)
+    assert out["state"] == "manual" and not out["ok"] and "UDP" not in out["message"]
+    assert any("UDP, порт 51847" in s and "192.168.1.10" in s for s in out["steps"])
+    assert any("Starlink або SIM" in s for s in out["steps"]) and out["gateway"] == "192.168.1.1"
+    out, opener = reach("93.184.216.34", lan="93.184.216.34")
+    assert out["state"] == "public" and not opener.calls
+    # A shared (CGNAT) address: never any port forwarding advice.
+    out, opener = reach("198.51.100.7", "100.64.3.2")
+    assert out["state"] == "cgnat" and not out["ok"] and not opener.calls and out["steps"] == []
+    assert out["endpoints"] == ["192.168.1.10:51847"] and "Польоти в локальній мережі" in out["cgnatHelp"]
     out, _ = reach("198.51.100.7", "100.64.3.2", v6="2001:db8::5")
     assert out["state"] == "ipv6" and out["ok"] and out["endpoints"] == ["[2001:db8::5]:51847", "192.168.1.10:51847"]
+    out, _ = reach("198.51.100.7", "192.168.100.1")
+    assert out["state"] == "double-nat" and any("режим моста" in s for s in out["steps"])
     out, _ = reach("", "")
     assert out["state"] == "no-internet" and out["endpoints"] == ["192.168.1.10:51847"]
+
+
+def test_reachability_is_checked_from_outside():
+    asked = []
+
+    def probe(answer):
+        return lambda ip, port: asked.append((ip, port)) or answer
+
+    out, _ = reach("93.184.216.34", "93.184.216.34", probe=probe(True))
+    assert out["state"] == "open" and out["ok"] and out["verified"] is True and asked == [("93.184.216.34", 51847)]
+    assert "Перевірено ззовні" in out["message"]
+    # The router said yes, but nothing came from outside: another router in front of it.
+    out, _ = reach("93.184.216.34", "93.184.216.34", probe=probe(False))
+    assert out["state"] == "closed-mapped" and not out["ok"] and out["steps"]
+    # No router answered, but the port was forwarded by hand: green, checked.
+    out, _ = reach("93.184.216.34", "", forwards=False, probe=probe(True))
+    assert out["state"] == "open" and out["ok"]
+    out, _ = reach("93.184.216.34", "", forwards=False, probe=probe(False))
+    assert out["state"] == "closed" and not out["ok"] and out["message"] == wh.REACH_TEXT["closed"]
+    # PCP / NAT-PMP may give another outside port: the camera dials that one and the probe checks it.
+    asked.clear()
+    out, _ = reach("93.184.216.34", "93.184.216.34", method="pcp", external=61000, probe=probe(True))
+    assert asked == [("93.184.216.34", 61000)] and out["endpoints"][0] == "93.184.216.34:61000"
+    assert out["method"] == "pcp"
+    out, _ = reach("93.184.216.34", lan="93.184.216.34", probe=probe(False))
+    assert out["state"] == "closed-public"
+    out, _ = reach("93.184.216.34", "", forwards=False, probe=lambda ip, port: 1 / 0)
+    assert out["state"] == "manual" and out["verified"] is None  # a broken check is «not checked»
+    # Behind CGNAT the probe is never sent (it could only fail).
+    asked.clear()
+    reach("198.51.100.7", "100.64.3.2", probe=probe(True))
+    assert asked == []
 
 
 def test_runtime_gives_a_camera_its_config_and_takes_it_off_when_lost(tmp_path):
@@ -348,7 +391,7 @@ def test_group_reach_is_checked_before_anything_is_installed(tmp_path):
         tmp_path, reach=lambda: {"state": "cgnat", "ok": False, "message": wh.REACH_TEXT["cgnat"], "endpoints": []}
     )
     cgnat.checkGroupReach()
-    assert not cgnat.groupReach["ok"] and "недосяжний" in cgnat.groupReach["message"]
+    assert not cgnat.groupReach["ok"] and "не дістатися" in cgnat.groupReach["message"]
 
     def broken():
         raise OSError("no network")

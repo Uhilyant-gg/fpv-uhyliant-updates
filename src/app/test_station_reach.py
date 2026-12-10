@@ -375,7 +375,7 @@ class Devices:
     activeId = "c1"
 
 
-def runtime(igd, send=None, conns=None, clock=None):
+def runtime(igd, send=None, conns=None, clock=None, outside=None):
     conns = conns or FakeConnections()
     clock = clock or Clock()
     reach = sr.StationReach(
@@ -388,6 +388,8 @@ def runtime(igd, send=None, conns=None, clock=None):
         clock=clock,
         run_async=False,
         timer=False,
+        outside=outside,
+        gateway=lambda: "192.168.1.1",
     )
     return reach, conns, clock
 
@@ -582,3 +584,81 @@ def test_a_typed_address_is_never_replaced():
     rt.setAddress("c1", "static", "drone.ddns.net")
     rt.adopt_public("93.170.12.5", "192.168.1.20")
     assert rt.addressFor("c1", "static") == "drone.ddns.net"
+
+
+def relay(arrive=True, sent=True, calls=None):
+    """wireguard_hub.send_from_outside: a TURN relay sending to the PC's public ip:port (None = no relay)."""
+
+    def send(ip, port, data):
+        if calls is not None:
+            calls.append((ip, port))
+        if sent and arrive:
+            udp_probes.note_probe(data)
+        return True if sent else None
+
+    return send
+
+
+def test_the_video_port_checked_from_outside_and_again_by_itself(monkeypatch):
+    # Owner 2026-12-10: «Адреса станції» checked from outside as the group server's port, again by itself.
+    monkeypatch.setattr(sr, "PROOF_WAIT_S", 0.05)
+    calls = []
+    state = {"arrive": False}
+
+    def send(ip, port, data):
+        calls.append((ip, port))
+        if state["arrive"]:
+            udp_probes.note_probe(data)
+        return True
+
+    reach, conns, clock = runtime(FakeIgd(), outside=send)
+    reach.tick()
+    assert calls == [("93.170.12.5", 5600)]
+    verdict = reach.verdict("c1")
+    assert verdict["level"] == "bad" and verdict["short"] == "закрито" and not verdict["blocked"], verdict
+    assert verdict["gateway"] == "192.168.1.1" and "UDP, порт 5600" in verdict["steps"][2]
+    clock.now += 30
+    reach.tick()
+    assert len(calls) == 1, "not before 45 s"
+    clock.now += 20
+    state["arrive"] = True
+    reach.tick()
+    assert len(calls) == 2
+    verdict = reach.verdict("c1")
+    assert verdict["level"] == "ok" and verdict["short"] == "відкрито ✓ (перевірено ззовні)"
+    clock.now += 300
+    reach.tick()
+    assert len(calls) == 2, "open: looked at again only in 10 min"
+    reach.networkChanged()
+    assert len(calls) == 3, "at once after this PC changed network"
+
+
+def test_a_port_forwarded_by_hand_turns_green_from_outside_and_the_type_is_never_switched():
+    reach, conns, _ = runtime(FakeIgd(refuse=606), outside=relay())
+    conns.selected = {}
+    reach.tick()
+    verdict = reach.verdict("c1")
+    assert verdict["level"] == "ok" and not verdict["blocked"] and "ззовні" in verdict["short"]
+    assert conns.selected == {}, "the pilot chooses: nothing switched"
+
+
+def test_without_a_relay_nothing_is_said_and_the_router_steps_are_given():
+    reach, conns, _ = runtime(FakeIgd(refuse=606), outside=relay(sent=False))
+    reach.tick()
+    verdict = reach.verdict("c1")
+    assert verdict["outside"] == "unknown" and verdict["blocked"] and len(verdict["steps"]) == 5
+
+
+def test_no_router_help_on_a_grey_network():
+    reach, conns, _ = runtime(FakeIgd(external="100.71.4.9"), outside=relay())
+    reach.tick()
+    verdict = reach.verdict("c1")
+    assert verdict["steps"] == [] and verdict["short"] == "сіра адреса провайдера"
+
+
+def test_the_shared_steps_say_the_port_and_the_pc():
+    steps = sr.forward_steps(5600, "192.168.1.20", "192.168.1.1")
+    assert "(192.168.1.1)" in steps[0] and "UDP, порт 5600" in steps[2] and "192.168.1.20" in steps[2]
+    import wireguard_hub
+
+    assert wireguard_hub.forward_steps(51847, "a", "b") == sr.forward_steps(51847, "a", "b")

@@ -110,6 +110,9 @@ jobs:
         run: |
           python tools/build_agent.py
           python tools/build_agent.py --x86
+      - name: Outside check of the group hub's port against a real WireGuard (hub_probe through a TURN relay)
+        working-directory: src/app
+        run: sudo UH_REAL_WG=1 "$(which python)" -m pytest -v -p no:cacheprovider test_hub_probe.py
       - name: Start the virtual camera
         run: |
           sudo systemctl stop ssh.socket ssh 2>/dev/null || true

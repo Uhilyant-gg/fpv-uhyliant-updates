@@ -1823,8 +1823,8 @@ ApplicationWindow {
     CenterPopup {
         id: accountSettingsPopup
         objectName: "accountSettingsPopup"
-        maxWidth: 820
-        maxHeight: 720
+        maxWidth: 760
+        maxHeight: Math.min(720, (accountSettingsContent.item ? accountSettingsContent.item.wantedHeight : 360) + 2 * padding)
         padding: 20
         onClosed: accountSettingsContent.active = false
         contentItem: Loader {
@@ -1843,8 +1843,8 @@ ApplicationWindow {
     CenterPopup {
         id: serverSettingsPopup
         objectName: "serverSettingsPopup"
-        maxWidth: 980
-        maxHeight: 800
+        maxWidth: 760
+        maxHeight: Math.min(800, (serverSettingsContent.item ? serverSettingsContent.item.wantedHeight : 360) + 2 * padding)
         padding: 20
         onClosed: serverSettingsContent.active = false
         contentItem: Loader {

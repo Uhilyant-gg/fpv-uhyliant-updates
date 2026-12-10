@@ -7,6 +7,11 @@
 //   An id is 32 hex chars (the writers use sha256 of their WireGuard public key: not guessable from outside).
 // GET /v1/where/<id>   → {"rec": {...}, "ip": "<writer's public IP>", "at": <unix s>, "you": "<caller's IP>"}  or 404
 // GET /v1/ip           → {"ip": "<caller's public IP>"}
+// POST /v1/turn/<id>   Authorization: Bearer <token of that id>  → {"iceServers": {urls, username, credential}}
+//   Short-lived (10 min) credentials of Cloudflare's TURN service, only for a hub that owns its record: the station
+//   checks FROM OUTSIDE that its WireGuard port is open (a TURN relay sends one WireGuard handshake to the hub's
+//   public address; owner, 2026-12-10). Needs the worker secrets TURN_KEY_ID and TURN_KEY_API_TOKEN (README_UA.md);
+//   without them 501 {"error": "no turn"} and the station says «не перевірено ззовні».
 //
 // Storage (owner, 2026-12-08: video back in under 10 s after the PC changed network): one Durable Object per id,
 // SQLite-backed (the kind the free plan has). A new record is seen by the next read wherever it comes from; Workers
@@ -47,6 +52,11 @@ export class Where extends DurableObject {
     return this.read();
   }
 
+  async owns(th) {
+    const stored = await this.read();
+    return Boolean(stored && stored.th === th);
+  }
+
   async put(th, rec, ip) {
     const now = Math.floor(Date.now() / 1000);
     const stored = await this.read();
@@ -64,11 +74,42 @@ export class Where extends DurableObject {
   }
 }
 
+function bearer(request) {
+  const auth = request.headers.get("authorization") || "";
+  return auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
+}
+
+async function turnCredentials(request, env, id) {
+  if (request.method !== "POST") return json({ error: "method" }, 405);
+  if (!ID.test(id)) return json({ error: "not found" }, 404);
+  const token = bearer(request);
+  if (token.length < 20 || token.length > 200) return json({ error: "token" }, 401);
+  const where = env.WHERE.get(env.WHERE.idFromName(id));
+  if (!(await where.owns(await sha256hex(token)))) return json({ error: "taken" }, 403);
+  if (!env.TURN_KEY_ID || !env.TURN_KEY_API_TOKEN) return json({ error: "no turn" }, 501);
+  const answer = await fetch(
+    `https://rtc.live.cloudflare.com/v1/turn/keys/${env.TURN_KEY_ID}/credentials/generate-ice-servers`,
+    {
+      method: "POST",
+      headers: { authorization: `Bearer ${env.TURN_KEY_API_TOKEN}`, "content-type": "application/json" },
+      body: JSON.stringify({ ttl: 600 }),
+    },
+  );
+  if (!answer.ok) return json({ error: "turn" }, 502);
+  const body = await answer.json();
+  const servers = Array.isArray(body.iceServers) ? body.iceServers : [body.iceServers];
+  const found = servers.find((s) => s && s.username && s.credential);
+  if (!found) return json({ error: "turn" }, 502);
+  return json({ iceServers: { urls: found.urls, username: found.username, credential: found.credential } });
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     const ip = request.headers.get("cf-connecting-ip") || "";
     if (url.pathname === "/v1/ip") return json({ ip });
+    const turn = url.pathname.match(/^\/v1\/turn\/([^/]+)$/);
+    if (turn) return turnCredentials(request, env, turn[1]);
     const match = url.pathname.match(/^\/v1\/where\/([^/]+)$/);
     if (!match || !ID.test(match[1])) return json({ error: "not found" }, 404);
     const where = env.WHERE.get(env.WHERE.idFromName(match[1]));
@@ -80,8 +121,7 @@ export default {
     }
 
     if (request.method === "PUT") {
-      const auth = request.headers.get("authorization") || "";
-      const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
+      const token = bearer(request);
       if (token.length < 20 || token.length > 200) return json({ error: "token" }, 401);
       const body = await request.text();
       if (body.length > MAX_BODY) return json({ error: "too big" }, 413);

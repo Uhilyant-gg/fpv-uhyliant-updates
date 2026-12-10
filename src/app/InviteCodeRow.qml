@@ -8,9 +8,12 @@ ColumnLayout {
  Theme { id: theme }
  spacing: 6
  property bool copied: false
+ // Extra controls right next to the copy button (ServerPanel: «Новий код»).
+ default property alias extra: copyRow.data
  Text { text: "Код запрошення для інших пілотів"; color: theme.textDim; font.pixelSize: 13 }
  // The code is never shown, only copied (owner, 2026-12-07: a WireGuard code is too long).
  RowLayout {
+  id: copyRow
   spacing: 8
   Layout.fillWidth: true
   Button {

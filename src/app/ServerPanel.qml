@@ -10,6 +10,8 @@ Item {
  signal closeRequested()
  property string message: ""
  property string nameMessage: ""
+ // The window is only as tall as what it shows (owner, 2026-12-10: no empty space).
+ readonly property real wantedHeight: body.implicitHeight
 
  Flickable {
   id: scroll
@@ -17,7 +19,7 @@ Item {
   contentHeight: body.implicitHeight
   clip: true
   boundsBehavior: Flickable.StopAtBounds
-  ScrollBar.vertical: ScrollBar { policy: scroll.contentHeight > scroll.height ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded }
+  ScrollBar.vertical: ScrollBar { policy: scroll.contentHeight > scroll.height + 1 ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
  ColumnLayout {
   id: body
   width: scroll.width - theme.scrollGutter
@@ -105,8 +107,10 @@ Item {
     }
     Text { visible: local.error !== ""; text: local.error; color: theme.bad; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
    }
+   // Progress or a problem of the group itself (creating, joining, failed); «працює» is said by the line below.
    RowLayout {
-    visible: groupServer.role !== ""
+    visible: groupServer.role !== "" && groupServer.status !== "ready" && groupServer.status !== "approved" && groupServer.message !== ""
+    Layout.fillWidth: true
     Text { text: groupServer.message; color: groupServer.status === "failed" || groupServer.status === "declined" ? theme.bad : theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
     Button {
      visible: groupServer.status === "failed" || groupServer.status === "declined"
@@ -114,31 +118,109 @@ Item {
      onClicked: { if (groupServer.role === "owner") groupServer.retryCreate(""); else groupServer.retryJoin("") }
     }
    }
-   // The group's network: its WireGuard hub works or does not answer (owner, 2026-12-07: visible, not silent).
-   RowLayout {
-    objectName: "groupWireguard"
-    visible: groupServer.role !== ""
+   // ONE line on top (owner, 2026-12-10): can the drones reach the group over the internet — checked from outside
+   // (wireguard_hub.reachability + hub_probe), never a green «працює» next to a red error.
+   ColumnLayout {
+    id: net
+    objectName: "groupNet"
+    visible: groupServer.role !== "" && (groupServer.status === "ready" || groupServer.status === "approved")
     Layout.fillWidth: true
-    spacing: 8
-    Rectangle { Layout.preferredWidth: 10; Layout.preferredHeight: 10; radius: 5; color: groupServer.wireguardState === "ok" ? theme.ok : (groupServer.wireguardState === "bad" ? theme.bad : theme.textDim) }
+    spacing: 6
+    readonly property bool hubKnown: typeof wireguardHub !== "undefined" && wireguardHub !== null
+    readonly property var reach: hubKnown ? (wireguardHub.reach || ({})) : ({})
+    readonly property bool hubDown: !hubKnown || wireguardHub.state !== "ready"
+    readonly property bool memberDown: groupServer.role === "member" && groupServer.wireguardState === "bad"
+    readonly property string level: hubDown || memberDown ? "bad" : (!reach.state ? "checking" : (reach.ok === true ? "ok" : "warn"))
+    readonly property var steps: groupServer.role === "owner" ? (reach.steps || []) : []
+    property bool howOpen: false
     Text {
-     objectName: "groupWireguardText"
-     text: "Мережа групи: WireGuard · " + (groupServer.wireguardText || "перевіряю…")
-     color: groupServer.wireguardState === "bad" ? theme.bad : theme.textDim
-     font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true
+     objectName: "groupNetStatus"
+     text: net.level === "bad" ? (net.hubDown ? "⚠ Мережа групи не працює: " + (net.hubKnown ? wireguardHub.message : "хаба немає")
+                                              : "⚠ Сервер групи не відповідає — перевірте інтернет на обох ПК")
+       : net.level === "checking" ? "⏳ Перевіряю, чи дістануться дрони з інтернету…"
+       : net.level === "ok" ? "✓ Дрони з’єднуються через інтернет"
+       : "⚠ Лише локальна мережа: " + (net.reach.message || "")
+     color: net.level === "ok" ? theme.ok : (net.level === "bad" ? theme.bad : (net.level === "warn" ? theme.warn : theme.textDim))
+     font.pixelSize: 15; font.bold: net.level !== "checking"; wrapMode: Text.WordWrap; Layout.fillWidth: true
     }
-    Button {
-     visible: groupServer.role === "owner" && typeof wireguardHub !== "undefined" && (wireguardHub.state === "absent" || wireguardHub.state === "failed") && wireguardHub.canInstall
-     text: "Налаштувати WireGuard"
-     onClicked: wireguardHub.install()
+    Text {
+     objectName: "groupNetDetail"
+     visible: net.level === "ok" && !!net.reach.message
+     text: net.reach.message || ""
+     color: theme.textDim; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true
+    }
+    Text {
+     objectName: "groupNetCgnat"
+     visible: net.level === "warn" && !!net.reach.cgnatHelp
+     text: net.reach.cgnatHelp || ""
+     color: theme.textDim; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true
+    }
+    RowLayout {
+     visible: net.level === "warn" && net.steps.length > 0 || (groupServer.role === "owner" && net.hubKnown && (wireguardHub.state === "absent" || wireguardHub.state === "failed") && wireguardHub.canInstall)
+     spacing: 8
+     Button {
+      objectName: "openRouter"
+      visible: net.level === "warn" && net.steps.length > 0 && !!net.reach.gateway
+      text: "Відкрити налаштування роутера"
+      Layout.preferredHeight: theme.target
+      onClicked: Qt.openUrlExternally("http://" + net.reach.gateway + "/")
+     }
+     Button {
+      objectName: "routerHow"
+      visible: net.level === "warn" && net.steps.length > 0
+      flat: true
+      text: (net.howOpen ? "▾" : "▸") + " Як це зробити"
+      onClicked: net.howOpen = !net.howOpen
+     }
+     Button {
+      visible: groupServer.role === "owner" && net.hubKnown && (wireguardHub.state === "absent" || wireguardHub.state === "failed") && wireguardHub.canInstall
+      text: "Налаштувати WireGuard"
+      onClicked: wireguardHub.install()
+     }
+    }
+    ColumnLayout {
+     objectName: "routerSteps"
+     visible: net.howOpen && net.level === "warn" && net.steps.length > 0
+     Layout.fillWidth: true
+     Layout.leftMargin: 12
+     spacing: 3
+     Repeater {
+      model: net.steps
+      delegate: Text { required property var modelData; required property int index; text: (index + 1) + ". " + modelData; color: theme.textDim; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+     }
+     Text { text: "Порт: UDP " + (net.reach.port || 51847) + " · адреса цього ПК: " + (net.reach.lan || "—") + (net.reach.publicIp ? " · біла адреса: " + net.reach.publicIp : ""); color: theme.textFaint; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true }
     }
    }
-   RowLayout {
+   // The invitation code: copy it; «Новий код» right beside it, asks first (the old one stops working).
+   ColumnLayout {
+    id: invite
     visible: groupServer.role === "owner" && groupServer.inviteCode !== ""
     Layout.fillWidth: true
-    InviteCodeRow { Layout.fillWidth: true }
-    Button { objectName: "inviteNew"; text: "Новий код"; flat: true; onClicked: groupServer.newInviteCode()
-     ToolTip.visible: hovered; ToolTip.text: "Старий код перестане діяти" }
+    Layout.topMargin: 4
+    spacing: 6
+    property bool asking: false
+    InviteCodeRow {
+     Layout.fillWidth: true
+     Button {
+      objectName: "inviteNew"
+      visible: !invite.asking
+      text: "↻ Новий код"
+      flat: true
+      Layout.preferredHeight: 44
+      onClicked: invite.asking = true
+      ToolTip.visible: hovered; ToolTip.text: "Старий код перестане діяти"
+     }
+     Text { visible: !invite.asking; text: "старий код перестане діяти"; color: theme.textFaint; font.pixelSize: 11 }
+    }
+    RowLayout {
+     objectName: "inviteNewAsk"
+     visible: invite.asking
+     Layout.fillWidth: true
+     spacing: 8
+     Text { text: "Зробити новий код? Старий код перестане діяти: хто його ще не використав, попросить новий."; color: theme.text; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+     Button { text: "Скасувати"; flat: true; onClicked: invite.asking = false }
+     Button { objectName: "inviteNewConfirm"; text: "Новий код"; onClicked: { invite.asking = false; groupServer.newInviteCode() } }
+    }
    }
    Text { visible: groupServer.requests.length > 0; text: "Запити на приєднання"; color: theme.text; font.pixelSize: 14; font.bold: true; Layout.topMargin: 4 }
    Repeater {
@@ -168,7 +250,7 @@ Item {
     delegate: RowLayout {
      required property var modelData
      Layout.fillWidth: true
-     Text { text: modelData.callsign + (modelData.role === "owner" ? " · сервер" : "") + (modelData.stationName ? " · " + modelData.stationName : ""); color: theme.textDim; font.pixelSize: 13; Layout.fillWidth: true; elide: Text.ElideRight }
+     Text { objectName: "memberStation"; text: (modelData.stationName || "Станція без назви") + (modelData.callsign ? " · " + modelData.callsign : "") + (modelData.role === "owner" ? " · сервер" : ""); color: theme.textDim; font.pixelSize: 13; Layout.fillWidth: true; elide: Text.ElideRight }
      Button { visible: modelData.role !== "owner"; text: "Відключити станцію"; flat: true; onClicked: groupServer.removeMember(modelData.nodeId)
       ToolTip.visible: hovered; ToolTip.text: "Ця станція одразу втратить доступ до мережі групи (наприклад, якщо ноутбук загублено)" }
     }
@@ -176,7 +258,8 @@ Item {
   }
   // Leaving the current server (a member), deleting the own group (the owner) or removing the local
   // server: asked first, the station then restarts on the account's next server.
-  Rectangle { visible: account.hasServer; Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.line; Layout.topMargin: 8 }
+  // Set apart at the very bottom (owner, 2026-12-10): a dangerous action, always asked first.
+  Rectangle { visible: account.hasServer; Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.line; Layout.topMargin: 18 }
   ColumnLayout {
    id: leave
    objectName: "accountLeave"
@@ -193,15 +276,17 @@ Item {
    RowLayout {
     visible: !leave.asking
     Layout.fillWidth: true
-    Text { text: account.inFlight ? "Під час польоту недоступно." : ""; color: theme.textDim; font.pixelSize: 13; Layout.fillWidth: true }
+    spacing: 10
     Button {
      objectName: "accountLeaveStart"
-     text: leave.what
+     text: leave.what + "…"
+     flat: true
      enabled: !account.inFlight
      Layout.preferredHeight: theme.target
      onClicked: leave.asking = true
-     contentItem: Text { text: parent.text; color: theme.bad; font.pixelSize: 14; font.bold: true; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+     contentItem: Text { text: parent.text; color: parent.enabled ? theme.bad : theme.textFaint; font.pixelSize: 13; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
     }
+    Text { text: account.inFlight ? "Під час польоту недоступно." : "Спершу спитаю підтвердження."; color: theme.textFaint; font.pixelSize: 12; Layout.fillWidth: true }
    }
    Text { visible: leave.asking; text: leave.what + "?"; color: theme.bad; font.pixelSize: 16; font.bold: true }
    Text { visible: leave.asking; text: leave.consequence + " Станція перезапуститься."; color: theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
@@ -218,7 +303,6 @@ Item {
    }
    Text { visible: root.message !== ""; text: root.message; color: theme.bad; font.pixelSize: 13 }
   }
-  Item { Layout.fillHeight: true }
  }
  }
 }

@@ -229,6 +229,7 @@ def main():
         rt.dvr_runtime.shutdown()
         rt.broadcast.shutdown()
         rt.station_reach.shutdown()  # the router's ports the station opened are given back
+        rt.wireguard_hub.shutdown()  # and the group hub's port too (UPnP / PCP / NAT-PMP)
         rt.connections.stop()
         rt.camera_features.stop()
         rt.black_box.setActive(False)
