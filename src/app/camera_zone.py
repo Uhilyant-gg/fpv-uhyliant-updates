@@ -39,7 +39,9 @@ SIZE_MIN, SIZE_MAX, SIZE_DEFAULT = 20, 50, 30  # owner 2026-12-10
 ZOOM_MIN, ZOOM_MAX, ZOOM_DEFAULT = 2.0, 6.0, 4.0
 PLACES = ("tr", "tl", "br", "bl")  # corners only: no free place (owner 2026-12-10)
 LOST_GRACE_S = 0.8  # the tracker lost the target this long: it is gone, the window closes (one bad match never)
-SEND_GAP_S = 0.2  # the target goes to the camera at most this often (the agent's bridge: one HTTP request each)
+SEND_GAP_S = 0.2  # through the agent's bridge (an older agent): the target at most this often, one HTTP request each
+# An agent that takes type 6 (camera_agent.zone_target) gets the target with every tracked frame instead: one datagram,
+# no answer, no queue, passed at once to the camera's uh_zone (owner 2026-12-10: the window keeps up with the target).
 RESEND_S = 1.0  # an unchanged target is sent again this often while it moves (the camera extrapolates ≤ 0.3 s)
 MOVE_MIN = 12  # units: a smaller change of the target is not sent
 VEL_MAX = 40000  # units a second (as the camera's limit)
@@ -346,6 +348,9 @@ class CameraZone(QObject):
         if target is None or self._mode == "off":
             return
         camera, host = target
+        fast = getattr(self._agent, "zone_target", None)
+        if fast is not None:
+            fast(host, 0, 0, off=True)  # at once, in order after the targets sent that way; the bridge says it too
         self._sending = True
         self._run(camera, lambda: self._agent.encoder_json(host, PATH + "?off=1"), "", True)
 
@@ -475,6 +480,8 @@ class CameraZone(QObject):
         self._schedule()
 
     def _schedule(self):
+        if self._send_fast():
+            return
         if self._sending or self._send_timer.isActive():
             return
         wait = SEND_GAP_S - (self._clock() - self._sent_at)
@@ -483,13 +490,37 @@ class CameraZone(QObject):
         else:
             self._send_timer.start(int(wait * 1000) + 1)
 
-    def _query_for_target(self) -> dict | None:
+    def _target_values(self) -> dict | None:
+        """The target as the camera takes it: sent LEAD_S ahead along its speed (the station sees the ground late)."""
         if self._target is None:
             return None
         vx = int(_clamp(self._vel[0] * UNIT, -VEL_MAX, VEL_MAX))
         vy = int(_clamp(self._vel[1] * UNIT, -VEL_MAX, VEL_MAX))
         x = int(_clamp((self._target[0] + self._vel[0] * LEAD_S) * UNIT, 0, UNIT))
         y = int(_clamp((self._target[1] + self._vel[1] * LEAD_S) * UNIT, 0, UNIT))
+        return {"x": x, "y": y, "vx": vx, "vy": vy}
+
+    def _send_fast(self) -> bool:
+        """Every tracked frame straight to the camera (type 6); False = an older agent: the bridge's way. The first
+        target after a pick goes through the bridge too: its answer brings the window's state at once."""
+        fast = getattr(self._agent, "zone_target", None)
+        if fast is None or self._sent is None or not self.wants_tracking() or self._target is None:
+            return False
+        target = self._target_camera()
+        if target is None or not self._agent.zone_fast_at(target[1]):
+            return False
+        query = self._target_values()
+        if not fast(target[1], query["x"], query["y"], query["vx"], query["vy"]):
+            return False
+        self._sent = (query["x"], query["y"], query["vx"], query["vy"])
+        self._sent_at = self._clock()
+        return True
+
+    def _query_for_target(self) -> dict | None:
+        values = self._target_values()
+        if values is None:
+            return None
+        x, y, vx, vy = values["x"], values["y"], values["vx"], values["vy"]
         moving = vx != 0 or vy != 0
         if self._sent is not None:
             sx, sy, svx, svy = self._sent

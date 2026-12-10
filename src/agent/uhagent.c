@@ -62,6 +62,8 @@
  *   metrics=127.0.0.1:80  temp_cmd=ipcinfo --temp      (tests point them elsewhere)
  *   fec=0                     (spares in %, until the station asks otherwise)
  *   encoder=127.0.0.1:80      (the encoder's local HTTP API for type 3; empty = none)
+ *   zone=127.0.0.1:5771       (Uhiles' uh_zone fast path for type 6; default: the encoder's host, port 5771; empty
+ *                              = none)
  *   watch=0|1                 (1: watch the outgoing video even without spares, to count its bitrate)
  *   presets=/etc/uhpresets.conf  (where the station's video presets are kept on the camera; with encoder= only)
  *   fec_test=<udp port>  fec_to=<ipv4>:<port>   (tests only: the video comes to this port instead of being
@@ -99,7 +101,7 @@
 
 #define VERSION 5
 #define METRICS_MAX 700 /* bytes of /metrics lines in one status answer */
-#define METRICS_OWN 64  /* room kept at the end for the agent's own lines (uh_cpu_busy_pct, uh_fps) */
+#define METRICS_OWN 96  /* room kept at the end for the agent's own lines (uh_cpu_busy_pct, uh_fps, uh_zone_fast) */
 #define ENC_PATH_MAX 64  /* bytes of an encoder request's path */
 #define ENC_BODY_MAX 600 /* bytes of the encoder's answer passed back */
 #define MAX_CH 16
@@ -144,6 +146,13 @@ static char temp_cmd[128] = "ipcinfo --temp";
 static int fec_pct = 0, fec_test_port = 0;
 static char enc_host[64] = "";
 static int enc_port = 80, watch_always = 0;
+/* «Зона» (type 6, owner 2026-12-10): the station's target every video frame, passed at once to Uhiles' uh_zone on
+ * UDP (the same query text its HTTP API takes, one per datagram). Its own sequence (never the controls' one: a target
+ * that overtakes a control frame on the way must not make that frame «old»); an older or repeated one is dropped. */
+static char zone_host[64] = "";
+static int zone_port = 5771, zone_set = 0, zone_sock = -1;
+static struct sockaddr_in zone_to;
+static uint32_t zone_seq = 0, zone_fwd = 0, zone_old = 0;
 /* Our own firmware: the IR-cut filter's two GPIO pins (config ircut=P1,P2, from the station). None given: the camera's
  * own (`uhircut`, firmware v0.2.8: U-Boot uh_ircut or the board's pins), asked at the first «night on/off».
  * -1 = still unknown: «night on/off» answers 404. Night mode is manual only (owner, 2026-12-09). IR LEDs: only when
@@ -224,6 +233,12 @@ static void load_config(const char *path) {
             char *colon = strrchr(v, ':');
             if (colon) { *colon = 0; enc_port = atoi(colon + 1); }
             snprintf(enc_host, sizeof enc_host, "%s", v);
+        }
+        else if (!strcmp(line, "zone")) {
+            char *colon = strrchr(v, ':');
+            if (colon) { *colon = 0; zone_port = atoi(colon + 1); }
+            snprintf(zone_host, sizeof zone_host, "%s", v);
+            zone_set = 1;
         }
         else if (!strcmp(line, "presets")) snprintf(vp_path_conf, sizeof vp_path_conf, "%s", v);
         else if (!strcmp(line, "auto_good")) snprintf(au_good_path, sizeof au_good_path, "%s", v);
@@ -751,6 +766,10 @@ static void read_metrics(void) {
     if (fps_real10 >= 0 || fps_sensor >= 0)
         used += (size_t)snprintf(kept + used, sizeof kept - used, "uh_fps %d %d %d %d %d\n", fps_real10, fps_sensor,
                                  fps_want, fps_reason, fps_fixes);
+    /* «uh_zone_fast <forwarded> <dropped as old>»: this agent takes type 6 (the station then sends the zone's target
+     * every frame; without the line it uses the encoder bridge). */
+    if (zone_sock >= 0)
+        used += (size_t)snprintf(kept + used, sizeof kept - used, "uh_zone_fast %u %u\n", zone_fwd, zone_old);
     metrics_ok = ok;
     memcpy(metrics_text, kept, used + 1);
     pthread_mutex_unlock(&health_lock);
@@ -2124,7 +2143,23 @@ static void vp_block(uint8_t *r) {
     pthread_mutex_unlock(&vp_lock);
 }
 
-/* Packet: "UH" version type(1 = channels, 2 = status, 3 = encoder request, 4 = MSP questions, 5 = video presets)
+/* Type 6, the zone's target: values x y (0..10000 of the main picture) vx vy (int16, units a second) flags (bit 0:
+ * forget the target), a sequence of its own. Sent to uh_zone at once, never waited for (MSG_DONTWAIT, loopback). */
+static void zone_forward(uint32_t seq, const uint8_t *v, int count) {
+    if (zone_sock < 0 || count < 5) { rejected++; return; }
+    if (seq <= zone_seq) { zone_old++; return; }
+    zone_seq = seq;
+    unsigned x = (unsigned)(v[0] | v[1] << 8), y = (unsigned)(v[2] | v[3] << 8);
+    int vx = (int16_t)(v[4] | v[5] << 8), vy = (int16_t)(v[6] | v[7] << 8), flags = v[8] | v[9] << 8;
+    char q[80];
+    int n = (flags & 1) ? snprintf(q, sizeof q, "off=1")
+                        : snprintf(q, sizeof q, "x=%u&y=%u&vx=%d&vy=%d", x > 10000 ? 10000 : x, y > 10000 ? 10000 : y,
+                                   vx, vy);
+    if (sendto(zone_sock, q, (size_t)n, MSG_DONTWAIT, (struct sockaddr *)&zone_to, sizeof zone_to) == n) zone_fwd++;
+}
+
+/* Packet: "UH" version type(1 = channels, 2 = status, 3 = encoder request, 4 = MSP questions, 5 = video presets,
+ * 6 = the zone's target with its own sequence)
  * seq(u32 LE) count(u8) count*u16 LE, then HMAC-SHA256(key, everything before) cut to 16 bytes. A status request
  * carries the spares for the video in % (0 = none) and (v5) bit 0 of a second value: send the flight controller's
  * data; a station that keeps its presets on the camera adds values 2…10: the preset's number, losses (×100 %),
@@ -2139,6 +2174,7 @@ static void handle(int sock, const uint8_t *b, int n, struct sockaddr_storage *f
         return;
     }
     uint32_t seq = b[4] | b[5] << 8 | b[6] << 16 | (uint32_t)b[7] << 24;
+    if (b[3] == 6) { zone_forward(seq, b + 9, count); return; }
     int64_t now = now_ms();
     /* Only newer than anything seen with this key (channels and status share the count): no replay. */
     if (seq <= last_seq) {
@@ -2867,6 +2903,13 @@ int main(int argc, char **argv) {
         vp_load();
         pthread_t presets;
         pthread_create(&presets, NULL, vp_loop, NULL);
+    }
+    if (!zone_set && enc_host[0]) snprintf(zone_host, sizeof zone_host, "%s", enc_host);
+    if (zone_host[0] && zone_port > 0) {
+        memset(&zone_to, 0, sizeof zone_to);
+        zone_to.sin_family = AF_INET;
+        zone_to.sin_port = htons((uint16_t)zone_port);
+        if (inet_pton(AF_INET, zone_host, &zone_to.sin_addr) == 1) zone_sock = socket(AF_INET, SOCK_DGRAM, 0);
     }
     /* IPv6 and IPv4 on one socket (ZeroTier gives IPv6); plain IPv4 where the kernel has no IPv6. */
     int sock = socket(AF_INET6, SOCK_DGRAM, 0);

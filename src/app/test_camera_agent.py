@@ -623,6 +623,7 @@ def test_status_parse_roundtrip():
         "copies": 0,
         "video": {"presets": False},
         "fps": {},
+        "zoneFast": False,
         "fc": {
             "configured": False,
             "reading": False,
@@ -2783,3 +2784,69 @@ def test_a_camera_that_rebooted_in_flight_gets_its_agent_back_with_the_controls_
     assert any("start-stop-daemon" in c for c in shell.ran) and not any(ca.KILL_AGENTS == c for c in shell.ran)
     assert "control=1" in shell.files[ca.CONF][0].decode(), "started again with the controls the pilot turned on"
     assert agent.enabled and agent._session
+
+
+def test_zone_target_packet():
+    """«Зона»'s target (type 6): x, y, speed and a flags word, tagged; values kept in range."""
+    raw = ca.build_zone_target(7, 5120, 4300, -200, 35, KEY)
+    assert raw[:4] == b"UH" + bytes([ca.VERSION, 6])
+    body = raw[: -ca.MAC_LEN]
+    assert raw[-ca.MAC_LEN :] == ca.mac(KEY, body)
+    assert struct.unpack("<IB2H2hH", body[4:]) == (7, 5, 5120, 4300, -200, 35, 0)
+    clamped = struct.unpack("<IB2H2hH", ca.build_zone_target(8, 20000, -5, 90000, -90000, KEY)[4 : -ca.MAC_LEN])
+    assert clamped == (8, 5, 10000, 0, 32767, -32767, 0)
+    assert struct.unpack("<IB2H2hH", ca.build_zone_target(9, 0, 0, 0, 0, KEY, off=True)[4 : -ca.MAC_LEN])[-1] == 1
+    st = ca.parse_status(status_bytes(3, metrics=b"uh_zone_fast 12 0\n", metrics_ok=False), KEY)
+    assert st["zoneFast"] is True and st["sent"] == {}, "the zone line is no bitrate"
+    assert ca.parse_status(status_bytes(4), KEY)["zoneFast"] is False, "an older agent: the bridge's way"
+
+
+def test_zone_target_goes_only_to_an_agent_that_takes_it():
+    agent = ca.CameraAgent.__new__(ca.CameraAgent)
+    sent = []
+
+    class Sock:
+        def sendto(self, data, addr):
+            sent.append((data, addr))
+
+    agent._session, agent._host, agent._device, agent._key, agent._sock = True, "10.0.0.2", "cam", KEY, Sock()
+    agent._zone_seq = 0
+    agent._runs_ours = lambda device: True
+    agent._status = {"encoderBridge": True}
+    assert not agent.zone_fast_at("10.0.0.2") and not agent.zone_target("10.0.0.2", 1, 2)
+    agent._status["zoneFast"] = True
+    assert agent.zone_target("10.0.0.2", 1, 2, 3, 4) and agent.zone_target("10.0.0.2", 5, 6)
+    assert not agent.zone_target("10.0.0.9", 1, 2), "another camera's address"
+    seqs = [struct.unpack_from("<I", data, 4)[0] for data, _ in sent]
+    assert seqs == [1, 2] and all(addr == ("10.0.0.2", ca.UDP_PORT) for _, addr in sent)
+
+
+def test_agent_forwards_the_zone_target_to_uh_zone(tmp_path, agent_binary):
+    """Type 6 goes at once to uh_zone's UDP port as its query text; its own sequence: an older one is dropped and a
+    newer target never makes a control/status frame «old»."""
+    zone = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    zone.bind(("127.0.0.1", 0))
+    zone.settimeout(1)
+    proc, sock, addr, _ = start(tmp_path, agent_binary, extra=f"zone=127.0.0.1:{zone.getsockname()[1]}\n")
+    try:
+        sock.sendto(ca.build_zone_target(1000, 5120, 4300, -200, 35, KEY), addr)
+        assert zone.recv(200) == b"x=5120&y=4300&vx=-200&vy=35"
+        sock.sendto(ca.build_zone_target(999, 1, 1, 0, 0, KEY), addr)  # older: dropped
+        sock.sendto(ca.build_zone_target(1000, 1, 1, 0, 0, KEY), addr)  # repeated: dropped
+        sock.sendto(ca.build_zone_target(1001, 0, 0, 0, 0, KEY, off=True), addr)
+        assert zone.recv(200) == b"off=1"
+        bad = bytearray(ca.build_zone_target(1002, 7, 7, 0, 0, KEY))
+        bad[-1] ^= 1
+        sock.sendto(bytes(bad), addr)  # untagged: nothing
+        st = status(sock, addr, 1)
+        assert st is not None and st["seq"] == 1, "the controls' sequence is its own"
+        time.sleep(1.3)  # the agent's own lines come with its 1-s health read
+        st = status(sock, addr, 2)
+        assert st["zoneFast"] is True, "the status says the agent takes type 6"
+        assert st["rejected"] == 1, "only the untagged one"
+        zone.settimeout(0.3)
+        with pytest.raises(socket.timeout):
+            zone.recv(200)
+    finally:
+        proc.kill()
+        proc.wait()
