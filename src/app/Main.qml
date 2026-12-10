@@ -116,7 +116,16 @@ ApplicationWindow {
         if (!w.setupMode && ui.mainDetached === true && Qt.application.screens.length > 1)
             w.primaryDetached = true;
     }
-    onClosing: closingDown = true
+    // Closing the window by accident in flight (Alt+F4, the taskbar's «Закрити вікно», another program) asks first
+    // (owner 2026-12-11); the pilot's «Вийти» there = control as on a link loss (the camera agent's failsafe).
+    onClosing: function (close) {
+        if (!closingDown && w.watchFlying) {
+            close.accepted = false;
+            quitConfirm.open();
+            return;
+        }
+        closingDown = true;
+    }
     onPrimaryDetachedChanged: if (prefs && !closingDown && !restoringScreen && pages.currentIndex === 1 && !setupMode)
         prefs.remember("mainDetached", primaryDetached)
     onSetupModeChanged: {
@@ -394,6 +403,20 @@ ApplicationWindow {
     // The PC stays on for the flight (owner, 2026-12-10, pc_power): no sleep, no dark screen, no Windows Update restart.
     // Its own handler: whatever the flight's start does, «Вийти» always gives the PC back.
     property bool pcHoldActive: connected && !setupMode
+    // In flight for the watchdog (station_watch.py, owner 2026-12-11): the flight screen open or the drone armed. A
+    // station that dies or hangs then is started again and comes back to this camera's flight screen by itself.
+    readonly property var watchFields: typeof telemetryRuntime !== "undefined" && telemetryRuntime !== null ? telemetryRuntime.fields : null
+    readonly property bool watchArmed: watchFields !== null && watchFields.connected === true && watchFields.armed === true
+    readonly property bool watchFlying: pcHoldActive || watchArmed
+    readonly property string watchState: (watchFlying ? "1" : "0") + (watchArmed ? "1" : "0") + devicesModel.activeId
+    onWatchStateChanged: if (typeof stationWatch !== "undefined" && stationWatch !== null)
+        stationWatch.setFlight(watchFlying, devicesModel.activeId, watchFields !== null && watchFields.connected === true ? watchFields.armed === true : null)
+    Connections {
+        target: typeof stationWatch !== "undefined" ? stationWatch : null
+        function onResumeFlight(id) {
+            w.connectDevice(id);
+        }
+    }
     onPcHoldActiveChanged: {
         if (typeof pcPower !== "undefined" && pcPower !== null) pcPower.setFlying(pcHoldActive)
         // A new station version downloads by itself, never in flight (owner 2026-12-10).

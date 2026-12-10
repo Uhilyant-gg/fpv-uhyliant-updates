@@ -46,6 +46,7 @@ def expose(rt):
         ('hardwareTrends', rt.hardware_trends),
         ('hardwareAutoFix', rt.hardware_autofix),
         ('pcPower', rt.pc_power),
+        ('stationWatch', rt.station_watch),
         ('linkDoctor', rt.link_doctor),
         ('linkWatch', rt.link_watch),
         ('linkAutoFix', rt.link_autofix),

@@ -71,6 +71,7 @@ def main():
     a.add_argument('--startup-marker')
     a.add_argument('--acceptance-report', action='store_true')
     a.add_argument('--first-run-acceptance-smoke', action='store_true')
+    a.add_argument('--watched-by', type=int)  # started again by the watchdog (station_watchdog.py): it watches already
     x, _ = a.parse_known_args()
     here = Path(__file__).resolve().parent
     from startup_harness import StartupHarness, default_path, read_startup_acceptance, run_import_probes, run_qt_probe
@@ -213,12 +214,17 @@ def main():
     startup_objects.build(rt)
     startup_cameras.build(rt)
     startup_flight.build(rt)
+    # The watchdog (owner 2026-12-11): the station brought back within seconds if it dies or hangs in flight.
+    from station_watch import StationWatch
+
+    rt.station_watch = StationWatch(DATA, crashes, rt.station_reports, watched_by=x.watched_by)
     startup_context.expose(rt)
     harness.mark('qml-load-begin')
     e.load(QUrl.fromLocalFile(str(here / 'Main.qml')))
     harness.mark('qml-load-complete')
 
     def shutdown():
+        rt.station_watch.exit()  # first: a normal end (also the pilot's confirmed close in flight), no restart
         rt.pc_power.shutdown()  # the PC may sleep and restart again (also when the station quits mid-flight)
         rt.zone_runtime.shutdown()
         # First, while the camera's login still works: stop (on the ground) or forget the camera agent.
@@ -326,6 +332,11 @@ def main():
         except Exception as exc:
             harness.failed('discovery', exc)
 
+    def watchdog_wanted():
+        if x.first_run_acceptance_smoke or os.environ.get('FPV_NO_WATCHDOG') == '1':
+            return False
+        return True
+
     def show_home():
         # As the pilot left it (window_memory): the display, the whole screen / maximised / a window of its size.
         import app_paths as _window_paths
@@ -338,6 +349,10 @@ def main():
         visible = root.isVisible()
         harness.mark('window-visible', 'ok' if visible else 'error', {'windowVisible': visible})
         start_discovery()
+        if watchdog_wanted():
+            rt.station_watch.start()
+        # Started again by the watchdog in flight: straight back to that camera's flight screen.
+        QTimer.singleShot(0, rt.station_watch.beginResume)
         harness.mark('health', detail={'health': rt.home.health, 'summary': rt.home.summary})
         harness.mark(
             'devices',
@@ -400,6 +415,10 @@ def main():
 
 
 if __name__ == '__main__':
+    if sys.argv[1:2] == ['--watchdog']:  # the station's watchdog: the same program, standard library only
+        import station_watchdog
+
+        raise SystemExit(station_watchdog.main(sys.argv[2:]))
     try:
         raise SystemExit(main())
     except SystemExit:

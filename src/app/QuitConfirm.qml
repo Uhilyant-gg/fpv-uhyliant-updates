@@ -17,18 +17,19 @@ Popup {
         border.color: theme.lineStrong
     }
     readonly property bool armed: t.armed === true && t.connected === true
+    readonly property bool flying: w.watchFlying === true
     ColumnLayout {
         width: parent.width
         spacing: 12
         Text {
-            text: "Вийти з FPV Uhyliant?"
+            text: quitConfirm.flying ? "Дрон у польоті — справді закрити?" : "Вийти з FPV Uhyliant?"
             color: fg
             font.pixelSize: 22
             font.bold: true
         }
         Text {
-            text: quitConfirm.armed ? "Дрон заармлено. Після виходу на станції зникнуть відео й телеметрія; на сам дрон це не впливає." : (connected ? "Відео й телеметрія на станції зупиняться. Запис і чорна скринька збережуться." : "Програму буде закрито.")
-            color: quitConfirm.armed ? theme.bad : sub
+            text: quitConfirm.flying ? "Станція закриється: керування по IP зупиниться, і дрон поведеться як при втраті зв’язку (failsafe польотника). Відео й телеметрія на станції зникнуть." : quitConfirm.armed ? "Дрон заармлено. Після виходу на станції зникнуть відео й телеметрія; на сам дрон це не впливає." : (connected ? "Відео й телеметрія на станції зупиняться. Запис і чорна скринька збережуться." : "Програму буде закрито.")
+            color: quitConfirm.armed || quitConfirm.flying ? theme.bad : sub
             wrapMode: Text.Wrap
             Layout.fillWidth: true
             font.pixelSize: 14
@@ -47,7 +48,7 @@ Popup {
             }
             Button {
                 objectName: "quitAccept"
-                text: "Вийти"
+                text: quitConfirm.flying ? "Закрити" : "Вийти"
                 font.bold: true
                 Layout.preferredHeight: theme.target
                 onClicked: {
