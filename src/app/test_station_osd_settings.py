@@ -41,7 +41,7 @@ class StationOsdSettingsTests(unittest.TestCase):
         station = Station(settings)
 
         self.assertFalse(station.osdEnabled)
-        self.assertEqual(station.osdSourceMode, "fc")
+        self.assertEqual(station.osdSourceMode, "auto")
 
     def test_enabling_station_overlay_does_not_change_source_osd_mode(self):
         station = Station(Settings({Station.OSD_ENABLED_KEY: False}))
@@ -49,7 +49,7 @@ class StationOsdSettingsTests(unittest.TestCase):
         station.setOSDEnabled(True)
 
         self.assertTrue(station.osdEnabled)
-        self.assertEqual(station.osdSourceMode, "fc")
+        self.assertEqual(station.osdSourceMode, "auto")
 
     def test_osd_style_and_position_persist(self):
         settings = Settings()
@@ -222,14 +222,11 @@ class MarkKindsTests(unittest.TestCase):
         self.assertTrue(station.setOSDElementPosition("compass", 50, 8))
         self.assertEqual(station.osdElements["compass"], [50, 8])
 
-    def test_settings_panel_registry_has_group_hint_and_default_position(self):
-        import re
-        from pathlib import Path
+    def test_settings_panel_registry_has_group_and_hint(self):
+        # The elements live in one registry (osd_elements): the window lists them by its group field.
+        import osd_elements
 
-        text = Path(__file__).with_name("OsdSettingsPanel.qml").read_text(encoding="utf-8")
-        for name, group in (("timeLeft", "Живлення"), ("compass", "Політ")):
-            line = next(ln for ln in text.splitlines() if re.search(r'\{name:"%s"' % name, ln))
-            self.assertIn('group:"%s"' % group, line)
-            self.assertIn("hint:", line)
-            self.assertIn("defaultX:", line)
-            self.assertIn("defaultY:", line)
+        by_name = {e["name"]: e for e in osd_elements.ELEMENTS}
+        for name, group in (("timeLeft", "power"), ("compass", "flight")):
+            self.assertEqual(by_name[name]["group"], group)
+            self.assertIn("Дані", by_name[name]["hint"])

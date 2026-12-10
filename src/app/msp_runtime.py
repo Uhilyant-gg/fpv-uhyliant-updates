@@ -10,6 +10,7 @@ from osd_displayport import MSP_DISPLAYPORT, MSP_OSD_CANVAS, DisplayPortScreen
 MSP_API_VERSION = 1
 MSP_FC_VARIANT = 2
 MSP_FC_VERSION = 3
+MSP_BATTERY_CONFIG = 32  # read only: the battery limits set in the controller (no MSP_SET_*)
 MSP_STATUS = 101
 MSP_RC = 105
 MSP_RAW_GPS = 106
@@ -22,6 +23,7 @@ READ_ONLY_COMMANDS = (
     MSP_API_VERSION,
     MSP_FC_VARIANT,
     MSP_FC_VERSION,
+    MSP_BATTERY_CONFIG,
     MSP_STATUS,
     MSP_RAW_GPS,
     MSP_ATTITUDE,
@@ -155,6 +157,8 @@ class MspRuntime(QObject):
         self._parser = MspParser()
         self._values = {}
         self._updated = {}
+        # The controller's own settings (battery limits): they do not go stale, they are its configuration.
+        self._config = {}
         self._last_frame = None
         self._error = ''
         self._fc_variant = ''
@@ -182,6 +186,7 @@ class MspRuntime(QObject):
         fresh = observed and now - self._last_frame <= self.STALE_SECONDS
         data = {k: v for k, v in self._values.items() if now - self._updated.get(k, 0) <= self.STALE_SECONDS}
         armed = data.pop('armed', None)  # unknown (None) once MSP_STATUS is older than STALE_SECONDS
+        data.update(self._config)
         data.update(
             {
                 'connected': True if fresh else (False if observed else None),
@@ -297,6 +302,18 @@ class MspRuntime(QObject):
             # voltage in 0.01 V after the current.
             volts = struct.unpack_from('<H', payload, 7)[0] / 100 if len(payload) >= 9 else voltage / 10
             self._set({'batteryVoltage': volts, 'current': current / 100, 'rssi': rssi, 'consumedMah': mah})
+        elif command == MSP_BATTERY_CONFIG and len(payload) >= 3:
+            # vbatmincellvoltage, vbatmaxcellvoltage, vbatwarningcellvoltage (0.1 V), capacity u16, voltage and
+            # current meter source; Betaflight 4+ repeats the three voltages in 0.01 V from byte 7.
+            warn = payload[2] / 10
+            if len(payload) >= 13:
+                warn = struct.unpack_from('<H', payload, 11)[0] / 100
+            config = {'fcWarnCellVoltage': round(warn, 2)} if warn > 0 else {}
+            if len(payload) >= 5:
+                capacity = struct.unpack_from('<H', payload, 3)[0]
+                if capacity:
+                    config['fcCapacityMah'] = capacity
+            self._config.update(config)
         elif command == MSP_BATTERY_STATE and len(payload) >= 9:
             # cells, capacity (mAh), voltage (0.1 V), drawn (mAh), amperage (0.01 A), state; newer: voltage (0.01 V) at 9
             cells, _capacity, volt_dv, drawn, _amps = struct.unpack_from('<BHBHH', payload)

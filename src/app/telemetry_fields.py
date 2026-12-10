@@ -46,6 +46,11 @@ NORMALIZED_FIELDS = (
     "rssiDbm",
     "linkQuality",
     "rcChannels",
+    # The controller's own battery warnings (its configuration, flight_alerts.fc_thresholds).
+    "fcWarnCellVoltage",
+    "fcLowVolt",
+    "fcLowMah",
+    "fcCapacityMah",
     "health",
     "ages",
     "freshness",

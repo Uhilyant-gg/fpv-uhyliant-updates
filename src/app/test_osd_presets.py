@@ -90,7 +90,7 @@ def test_a_file_of_a_wrong_shape_never_stops_the_start(tmp_path):
 
 def test_station_osd_look_is_validated():
     station = Station(Settings())
-    assert station.osdSourceMode == "fc" and station.osdFontColor == "auto" and station.osdOutline
+    assert station.osdSourceMode == "auto" and station.osdFontColor == "auto" and station.osdOutline
     assert not station.setOSDSourceMode("satellite") and station.setOSDSourceMode("both")
     assert not station.setOSDFontColor("pink") and station.setOSDFontColor("white")
     assert station.setOSDStyle(0.5, 2.0) and not station.setOSDStyle(0.5, 2.1)

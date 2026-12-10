@@ -628,6 +628,16 @@
   lines (OsdOverlay.osdLine: «16.4V 87%», «ALT 125M», «IP 32MS 0.0%», «CTL 14MS 0.4%»), image://osdtext (the FC's HD set,
   ForceAsynchronousImageLoading; source only after Component.onCompleted, else a deadlock on Python's lock); without
   the provider (tests) the Ukrainian Text as before. Default station colour «Авто» (owner kept «OSD як на польотнику»).
+- «НАЛАШТУВАННЯ OSD» REDESIGN (owner 2026-12-10, 5 points; goes with 2.1.14; NOT verified on hardware): live preview
+  (the real OsdOverlay at 960×540 scaled, over videoOut's live picture or setup-field.jpg; no drone = setupScreen.sample);
+  4 cards «Що показувати / Вигляд / Елементи / Попередження», preset in the header (＋ ⋯); reticle/horizon look and the
+  logo are rows of «Елементи». Element registry src/app/osd_elements.py (name, short, group flight/link/power/camera,
+  needs → grey reason, shown, style, hint): ELEMENT_NAMES and defaults come from it, new elements = one entry there.
+  Source «auto» (default): FC DisplayPort OSD when sent, else tiles. Battery thresholds from the FC by itself
+  (flight_alerts.fc_thresholds): MSP 130 cell count + MSP 32 BATTERY_CONFIG warning V/cell (now polled; agent MSP_READS
+  +32), MAVLink BATT_LOW_VOLT/BATT_LOW_MAH/BATT_CAPACITY when PARAM_VALUE goes by; Station.alertThresholds = pilot's
+  typed («manual», per preset in alerts.manual) > FC's > defaults; «↺ з польотника» = useFcAlert; «Стандартні пороги»
+  gone. Test day: MSP 32 on the owner's Betaflight, the preview CPU while the window is open.
 - LOGO OVER THE VIDEO (owner 2026-12-09; NOT released): «Налаштування OSD» → card «7 · Логотип»: one PNG (transparency)
   or SVG, the station keeps its own copy (osd_logo.py, ACCOUNT_DATA/osd-logo.json with the picture in base64 →
   station_backup.SERVER_FILES, «Перенесення даних»); a free corner by itself (bottom-right, top-right, bottom-left,
